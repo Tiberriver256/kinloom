@@ -1222,3 +1222,180 @@ describe('Archival Wall Prints engine (@kinloom/core/prints)', () => {
     expect(shortRes.svg).toContain('1905');
   });
 });
+
+describe('Plate I Canterbury Roll barycenter, multi-spouse, and marginalia invariants', () => {
+  it('renders 3-spouse clusters, dense 13+ rows, wrapped scholarly marginalia, and single-word long names cleanly', () => {
+    const places: Place[] = [
+      makePlace({
+        id: 'pl_long_name',
+        name: 'Saint Bartholomew-upon-Thames Parish',
+        full_name: 'Saint Bartholomew-upon-Thames Parish, England',
+        place_type: 'town',
+      }),
+    ];
+
+    const people: Person[] = [
+      makePerson({
+        id: 'p_g1_left',
+        full_name: 'Edmund Aldridge',
+        branch: 'aldridge',
+        birth_year: 1700,
+        death_year: 1770,
+        portrait_url: 'edmund.jpg',
+      }),
+      makePerson({
+        id: 'p_g1_right',
+        full_name: 'Beatrice Holloway',
+        branch: 'holloway',
+        birth_year: 1704,
+        death_year: 1775,
+      }),
+      // Gen 2: 3-person spouse cluster (hub married to 2 spouses) + 11 extra siblings = 14 people
+      makePerson({
+        id: 'p_hub',
+        full_name: 'Nathaniel Aldridge',
+        branch: 'aldridge',
+        birth_year: 1735,
+        death_year: 1808,
+        portrait_url: 'nat.jpg',
+        event_count: 10,
+      }),
+      makePerson({
+        id: 'p_sp1',
+        full_name: 'Margaret Holloway',
+        branch: 'holloway',
+        birth_year: 1738,
+        death_year: 1775,
+        portrait_url: 'marg.jpg',
+      }),
+      makePerson({
+        id: 'p_sp2',
+        full_name: 'Catherine Whitfield',
+        branch: 'whitfield',
+        birth_year: 1742,
+        death_year: 1815,
+      }),
+      makePerson({
+        id: 'p_mononym',
+        full_name: 'Bartholomewandersonson',
+        branch: 'aldridge',
+        birth_year: 1740,
+        death_year: 1805,
+      }),
+      ...Array.from({ length: 10 }, (_, idx) =>
+        makePerson({
+          id: `p_dense_${idx}`,
+          full_name: `Sibling Number${idx + 1} Aldridge`,
+          branch: idx % 2 === 0 ? 'aldridge' : 'holloway',
+          birth_year: 1741 + idx,
+          death_year: 1810 + idx,
+          portrait_url: idx % 3 === 0 ? `sib${idx}.jpg` : null,
+        })
+      ),
+      // Gen 3 child of focal hub + sp1
+      makePerson({
+        id: 'p_child',
+        full_name: 'Jonathan Aldridge',
+        branch: 'aldridge',
+        birth_year: 1768,
+        death_year: 1842,
+      }),
+      // Gen 3 child of sp2 alone (single-parent ribbon)
+      makePerson({
+        id: 'p_stepchild',
+        full_name: 'Clara Whitfield',
+        branch: 'whitfield',
+        birth_year: 1770,
+        death_year: 1845,
+      }),
+    ];
+
+    const kinship: KinshipEdge[] = [
+      { from: 'p_g1_left', to: 'p_hub', relation: 'parent' },
+      { from: 'p_g1_right', to: 'p_sp1', relation: 'parent' },
+      { from: 'p_hub', to: 'p_sp1', relation: 'spouse' },
+      { from: 'p_hub', to: 'p_sp2', relation: 'spouse' },
+      { from: 'p_g1_left', to: 'p_mononym', relation: 'parent' },
+      ...Array.from({ length: 10 }, (_, idx) => ({
+        from: 'p_g1_left',
+        to: `p_dense_${idx}`,
+        relation: 'parent' as const,
+      })),
+      { from: 'p_hub', to: 'p_child', relation: 'parent' },
+      { from: 'p_sp1', to: 'p_child', relation: 'parent' },
+      { from: 'p_sp2', to: 'p_stepchild', relation: 'parent' },
+    ];
+
+    const events: ArchiveEvent[] = [
+      makeEvent({
+        id: 'ev_long_summary',
+        title: 'Founding Charter',
+        summary:
+          'Nathaniel Aldridge established the riverfront mill and stone granary along the valley creek, welcoming settlers from neighboring parishes and recording the family charter in full across five generations of local stewards.',
+        scope: 'national',
+        year: 1760,
+        place_id: 'pl_long_name',
+        severity_rank: 5,
+        participants: [{ person_id: 'p_hub', role: 'principal' }],
+      }),
+      makeEvent({
+        id: 'ev_no_place',
+        title: 'Winter Crossing of the Ridge',
+        summary:
+          'The extended household crossed the ridge in November 1782. They settled permanently beside the spring before winter arrived and built a timber cabin.',
+        scope: 'family',
+        year: 1782,
+        place_id: null,
+        severity_rank: 4,
+        participants: [{ person_id: 'p_hub', role: 'principal' }],
+      }),
+      makeEvent({
+        id: 'ev_clean_sentence_overflow',
+        title: 'Parish Grant',
+        summary:
+          'Jonathan Aldridge signed the parish deed in 1812 after decades of farming. He later endowed the schoolhouse on North Road. Additional remarks follow here to overflow five lines cleanly.',
+        scope: 'family',
+        year: 1812,
+        place_id: 'pl_long_name',
+        severity_rank: 4,
+        participants: [{ person_id: 'p_child', role: 'principal' }],
+      }),
+    ];
+
+    const bundle: ArchiveBundle = {
+      meta: {
+        build_mode: 'public',
+        generated_at: '2026-01-01T00:00:00Z',
+        counts: {
+          people: people.length,
+          living_redacted: 0,
+          events: events.length,
+          residence_spans: 0,
+          places: places.length,
+          sources: 0,
+        },
+      },
+      people,
+      events,
+      residence_spans: [],
+      places,
+      place_ancestors: {},
+      kinship,
+      sources: [],
+    };
+
+    const res = renderArchivalWallPrint(bundle, {
+      preset: 'canterbury-roll',
+      focalPersonId: 'p_hub',
+    });
+
+    expect(res.svg).toContain('Nathaniel Aldridge');
+    expect(res.svg).toContain('Margaret');
+    expect(res.svg).toContain('Holloway');
+    expect(res.svg).toContain('Catherine');
+    expect(res.svg).toContain('Whitfield');
+    expect(res.svg).toContain('1782 · CHRONICLE');
+    expect(res.svg).toContain('SAINT BARTHOLOMEW-U…');
+    expect(res.svg).toContain('feTurbulence');
+  });
+});
