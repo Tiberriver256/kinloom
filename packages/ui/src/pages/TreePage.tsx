@@ -3,6 +3,7 @@ import { buildPersonThumbMap, resolveDefaultBranchId } from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { ArchivalWallPrintModal } from '../components/ArchivalWallPrintModal.js';
 import { EmptyStateNotice } from '../components/Atoms.js';
 import canvasSurfaceStyles from '../components/CanvasSurfacePrimitives.module.css';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
@@ -58,6 +59,7 @@ export const TreePage: React.FC = () => {
   const [expandedUnionIds, setExpandedUnionIds] = useState<ReadonlySet<string>>(() => new Set<string>());
   const [liveAnnouncement, setLiveAnnouncement] = useState<string>('');
   const [createPersonOpen, setCreatePersonOpen] = useState<boolean>(false);
+  const [wallPrintOpen, setWallPrintOpen] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [anchorQuery, setAnchorQuery] = useState<string>('');
   const [mobileSearchOpen, setMobileSearchOpen] = useState<boolean>(false);
@@ -169,7 +171,7 @@ export const TreePage: React.FC = () => {
   const interactions = useTreeCanvasInteractions({
     isReady,
     surface,
-    createPersonOpen,
+    createPersonOpen: createPersonOpen || wallPrintOpen,
     containerRef,
     viewport,
   });
@@ -246,7 +248,7 @@ export const TreePage: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (!selectedPersonId || createPersonOpen) {
+    if (!selectedPersonId || createPersonOpen || wallPrintOpen) {
       return undefined;
     }
     const onKeyDown = (e: KeyboardEvent): void => {
@@ -260,7 +262,7 @@ export const TreePage: React.FC = () => {
     return (): void => {
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [selectedPersonId, createPersonOpen, restoreFocusedNode]);
+  }, [selectedPersonId, createPersonOpen, wallPrintOpen, restoreFocusedNode]);
 
   const handleToggleUnionSiblings = useCallback((unionId: string): void => {
     setExpandedUnionIds((prev) => {
@@ -649,6 +651,9 @@ export const TreePage: React.FC = () => {
           onAddPerson={() => {
             setCreatePersonOpen(true);
           }}
+          onOpenWallPrint={() => {
+            setWallPrintOpen(true);
+          }}
           activeAnchor={activeAnchorPerson}
           anchorQuery={anchorQuery}
           onAnchorQueryChange={setAnchorQuery}
@@ -816,6 +821,17 @@ export const TreePage: React.FC = () => {
         defaultKind="person"
         onClose={() => {
           setCreatePersonOpen(false);
+        }}
+      />
+      <ArchivalWallPrintModal
+        open={wallPrintOpen}
+        bundle={bundle}
+        familyName={siteConfig.site.familyName}
+        baseUrl={baseUrl}
+        branches={siteConfig.branches}
+        initialFocalPersonId={selectedPerson?.id ?? activeAnchorPerson?.id ?? null}
+        onClose={() => {
+          setWallPrintOpen(false);
         }}
       />
     </div>

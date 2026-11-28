@@ -326,8 +326,30 @@
   flex-shrink: 0;
 }
 
-.tree-toolbar :global(.tree-add-person-btn) {
+.tree-wall-print-btn {
   order: 6;
+  min-height: var(--control-height-sm);
+  padding: 4px 11px;
+  border: var(--border-width-thin) solid var(--border-control);
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+  color: var(--text-primary);
+  font-weight: 600;
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tree-wall-print-btn:hover {
+    border-color: var(--accent-primary);
+    background: var(--surface-linen);
+    color: var(--surface-header);
+  }
+}
+
+.tree-toolbar :global(.tree-add-person-btn) {
+  order: 7;
   min-height: var(--control-height-sm);
   padding: 4px 11px;
   border: var(--border-width-thin) solid var(--accent-primary);
@@ -845,9 +867,11 @@
     box-shadow: none;
   }
 
+  .tree-toolbar-filters-panel .tree-wall-print-btn,
   .tree-toolbar-filters-panel :global(.tree-add-person-btn) {
     order: 0;
     width: 100%;
+    min-height: var(--control-height-touch);
     justify-content: center;
   }
 }

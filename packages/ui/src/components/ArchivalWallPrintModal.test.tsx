@@ -1,0 +1,423 @@
+/** @vitest-environment jsdom */
+import {
+  type ArchiveBundle,
+  type ArchiveDataSource,
+  compileArchive,
+  type KinloomSiteConfig,
+  parseKinloomConfig,
+} from '@kinloom/core';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ArchiveProvider } from '../context/ArchiveProvider.js';
+import { TreePage } from '../pages/TreePage.js';
+import { ArchivalWallPrintModal } from './ArchivalWallPrintModal.js';
+
+declare global {
+  var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
+}
+
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+window.scrollTo = () => {};
+
+const SITE_CONFIG: KinloomSiteConfig = parseKinloomConfig({
+  site: {
+    title: 'Mercer Archive',
+    familyName: 'Mercer',
+    gedcomSourceName: 'WALL_PRINT_TEST',
+  },
+  branches: [
+    { id: 'mercer', label: 'Mercer Line', supportsDirectMode: true },
+    { id: 'whitfield', label: 'Whitfield Line', supportsDirectMode: false },
+  ],
+});
+
+function createTestBundle(includeLiving = true): ArchiveBundle {
+  return compileArchive({
+    siteConfig: SITE_CONFIG,
+    mode: 'public',
+    people: [
+      {
+        id: 'p_arthur',
+        slug: 'arthur-mercer',
+        full_name: 'Arthur Mercer',
+        given_name: 'Arthur',
+        surname: 'Mercer',
+        alt_names: [],
+        sex: 'M',
+        is_living: false,
+        lineage_group: 'pivot_ancestor',
+        branch: 'mercer',
+        birth_edtf: '1780',
+        death_edtf: '1850',
+        portrait_url: null,
+      },
+      ...(includeLiving
+        ? [
+            {
+              id: 'p_clara',
+              slug: 'clara-whitfield',
+              full_name: 'Clara Whitfield',
+              given_name: 'Clara',
+              surname: 'Whitfield',
+              alt_names: [],
+              sex: 'F',
+              is_living: false,
+              lineage_group: 'spouse',
+              branch: 'whitfield',
+              birth_edtf: '',
+              death_edtf: '1856',
+              portrait_url: null,
+            },
+            {
+              id: 'p_ben',
+              slug: 'benjamin-mercer',
+              full_name: 'Benjamin Mercer',
+              given_name: 'Benjamin',
+              surname: 'Mercer',
+              alt_names: [],
+              sex: 'M',
+              is_living: false,
+              lineage_group: 'descendant',
+              branch: 'mercer',
+              birth_edtf: '1812',
+              death_edtf: '1888',
+              portrait_url: null,
+            },
+            {
+              id: 'p_living',
+              slug: 'jordan-living',
+              full_name: 'Jordan LivingHidden',
+              given_name: 'Jordan',
+              surname: 'LivingHidden',
+              alt_names: [],
+              sex: 'U',
+              is_living: true,
+              lineage_group: 'descendant',
+              branch: 'mercer',
+              birth_edtf: '1999',
+              death_edtf: '',
+              portrait_url: null,
+            },
+          ]
+        : []),
+    ],
+    places: [
+      {
+        id: 'pl_albany',
+        slug: 'albany',
+        name: 'Albany',
+        full_name: 'Albany, New York',
+        place_type: 'town',
+        parent_id: null,
+        lat: 42.65,
+        lng: -73.75,
+      },
+    ],
+    events: [
+      {
+        id: 'ev_1812',
+        title: 'Albany Homestead',
+        summary: 'Settled in Albany',
+        scope: 'family',
+        event_kind: 'residence_anchor',
+        category: 'migration',
+        edtf_date: '1812',
+        place_id: 'pl_albany',
+        participants: [{ person_id: 'p_arthur', role: 'principal' }],
+        sources: [],
+      },
+    ],
+    sources: [],
+    kinship: includeLiving
+      ? [
+          { from: 'p_arthur', to: 'p_clara', relation: 'spouse' },
+          { from: 'p_arthur', to: 'p_ben', relation: 'parent' },
+          { from: 'p_clara', to: 'p_ben', relation: 'parent' },
+        ]
+      : [],
+    narratives: [],
+    media: [],
+  }).bundle;
+}
+
+describe('ArchivalWallPrintModal & TreePage integration', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+    vi.restoreAllMocks();
+  });
+
+  it('renders nothing when closed and renders dialog with live SVG preview, stats, and privacy badge when open', () => {
+    const bundle = createTestBundle(true);
+    const onClose = vi.fn();
+
+    act(() => {
+      root.render(
+        <ArchivalWallPrintModal open={false} bundle={bundle} familyName="Mercer" onClose={onClose} />
+      );
+    });
+    expect(container.querySelector('dialog')).toBeNull();
+
+    act(() => {
+      root.render(
+        <ArchivalWallPrintModal
+          open
+          bundle={bundle}
+          familyName="Mercer"
+          branches={SITE_CONFIG.branches}
+          onClose={onClose}
+        />
+      );
+    });
+
+    const dialog = container.querySelector('dialog');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.getAttribute('aria-modal')).toBe('true');
+    expect(container.textContent).toContain('3 lives');
+    expect(container.textContent).toContain('1 living redacted');
+    expect(container.textContent).toContain('1:1 Print Scale');
+
+    const preview = container.querySelector('[data-testid="wall-print-svg-preview"]');
+    expect(preview?.innerHTML).toContain('<svg');
+    expect(preview?.innerHTML).toContain('Arthur Mercer');
+    expect(preview?.innerHTML).not.toContain('Jordan LivingHidden');
+
+    // Also render single-person bundle without familyName or living records
+    const soloBundle = createTestBundle(false);
+    act(() => {
+      root.render(<ArchivalWallPrintModal open bundle={soloBundle} onClose={onClose} />);
+    });
+    expect(container.textContent).toContain('1 life');
+    expect(container.textContent).toContain('1 generation');
+    expect(container.textContent).toContain('1 place');
+    expect(container.textContent).not.toContain('living redacted');
+  });
+
+  it('switches across all 5 presets, changes controls, and closes on Escape', () => {
+    const bundle = createTestBundle(true);
+    const onClose = vi.fn();
+
+    act(() => {
+      root.render(
+        <ArchivalWallPrintModal
+          open
+          bundle={bundle}
+          familyName="Mercer"
+          initialFocalPersonId="p_arthur"
+          onClose={onClose}
+        />
+      );
+    });
+
+    const radios = [...container.querySelectorAll<HTMLButtonElement>('button[role="radio"]')];
+    expect(radios.length).toBe(5);
+
+    const expectedPlates = [
+      'Space–Time Tapestry',
+      'Roll of Descent',
+      'Chart of Biography',
+      'Celestial Ahnentafel',
+      'Braided Lithograph',
+    ];
+
+    for (let i = 0; i < radios.length; i += 1) {
+      const btn = radios[i];
+      act(() => {
+        btn?.click();
+      });
+      expect(btn?.getAttribute('aria-checked')).toBe('true');
+      expect(container.querySelector('h2')?.textContent).toBe(expectedPlates[i]);
+      expect(container.querySelector('[data-testid="wall-print-svg-preview"]')?.innerHTML).toContain('<svg');
+    }
+
+    const selects = [...container.querySelectorAll<HTMLSelectElement>('select')];
+    expect(selects.length).toBe(2);
+    act(() => {
+      const sizeSelect = selects[0];
+      if (sizeSelect) {
+        sizeSelect.value = '24x36';
+        sizeSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      const focalSelect = selects[1];
+      if (focalSelect) {
+        focalSelect.value = 'p_ben';
+        focalSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+    expect(container.textContent).toContain('24" × 36" Vertical Roll');
+
+    const checkboxes = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+    expect(checkboxes.length).toBe(2);
+    for (const cb of checkboxes) {
+      act(() => {
+        cb.click();
+      });
+    }
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('triggers SVG download, PNG export (including error cases), and Print/Save PDF actions', () => {
+    const bundle = createTestBundle(true);
+    const createObjectURL = vi.fn(() => 'blob:mock-url');
+    const revokeObjectURL = vi.fn();
+    Object.defineProperty(URL, 'createObjectURL', { value: createObjectURL, configurable: true });
+    Object.defineProperty(URL, 'revokeObjectURL', { value: revokeObjectURL, configurable: true });
+
+    const anchorClickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    act(() => {
+      root.render(<ArchivalWallPrintModal open bundle={bundle} familyName="Mercer" onClose={vi.fn()} />);
+    });
+
+    const buttons = [...container.querySelectorAll<HTMLButtonElement>('button')];
+    const svgBtn = buttons.find((b) => b.textContent?.includes('Download SVG'));
+    const pngBtn = buttons.find((b) => b.textContent?.includes('Download Print PNG'));
+    const pdfBtn = buttons.find((b) => b.textContent?.includes('Print / Save PDF'));
+
+    act(() => {
+      svgBtn?.click();
+    });
+    expect(createObjectURL).toHaveBeenCalled();
+    expect(anchorClickSpy).toHaveBeenCalled();
+    expect(container.textContent).toContain('Downloaded kinloom-spacetime-tapestry-48x30.svg');
+
+    const openSpy = vi.spyOn(window, 'open').mockReturnValue(null);
+    act(() => {
+      pdfBtn?.click();
+    });
+    expect(container.textContent).toContain('Allow pop-ups');
+
+    const mockPrintWin = {
+      document: { open: vi.fn(), write: vi.fn(), close: vi.fn() },
+      focus: vi.fn(),
+      print: vi.fn(),
+    };
+    openSpy.mockReturnValue(mockPrintWin as unknown as Window);
+    act(() => {
+      pdfBtn?.click();
+    });
+    expect(mockPrintWin.print).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain('Opened print dialog');
+
+    const origImage = globalThis.Image;
+    const drawImage = vi.fn();
+    const ctxSpy = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      drawImage,
+    } as unknown as CanvasRenderingContext2D);
+    const toBlobSpy = vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((cb) => {
+      cb(new Blob(['png'], { type: 'image/png' }));
+    });
+
+    class MockSuccessImage {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_val: string) {
+        this.onload?.();
+      }
+    }
+    globalThis.Image = MockSuccessImage as unknown as typeof Image;
+
+    act(() => {
+      pngBtn?.click();
+    });
+    expect(drawImage).toHaveBeenCalled();
+    expect(container.textContent).toContain('Downloaded kinloom-spacetime-tapestry-48x30.png');
+
+    // Null blob branch
+    toBlobSpy.mockImplementationOnce((cb) => {
+      cb(null);
+    });
+    act(() => {
+      pngBtn?.click();
+    });
+    expect(container.textContent).toContain('Unable to encode PNG image.');
+
+    // Null canvas context branch
+    ctxSpy.mockReturnValueOnce(null);
+    act(() => {
+      pngBtn?.click();
+    });
+    expect(container.textContent).toContain('Canvas rendering is unavailable');
+
+    // Exception thrown during drawImage
+    drawImage.mockImplementationOnce(() => {
+      throw new Error('tainted canvas');
+    });
+    act(() => {
+      pngBtn?.click();
+    });
+    expect(container.textContent).toContain('PNG export failed');
+
+    // Error branch for PNG image load
+    class MockErrorImage {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_val: string) {
+        this.onerror?.();
+      }
+    }
+    globalThis.Image = MockErrorImage as unknown as typeof Image;
+    act(() => {
+      pngBtn?.click();
+    });
+    expect(container.textContent).toContain('Unable to rasterize SVG to PNG.');
+
+    globalThis.Image = origImage;
+  });
+
+  it('opens and closes ArchivalWallPrintModal from TreePage via the Wall Print toolbar button', async () => {
+    const bundle = createTestBundle(true);
+    const dataSource: ArchiveDataSource = {
+      loadArchive: async () => ({ bundle, etag: null, notModified: false }),
+      loadReadings: async () => ({ version: 1, documents: {}, event_page_map: {} }),
+    };
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/tree?surface=roll']}>
+          <ArchiveProvider dataSource={dataSource} siteConfig={SITE_CONFIG} baseUrl="/">
+            <TreePage />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    const wallPrintBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Wall Print'
+    );
+    expect(wallPrintBtn).toBeDefined();
+
+    act(() => {
+      wallPrintBtn?.click();
+    });
+
+    expect(container.querySelector('dialog')).not.toBeNull();
+    expect(container.querySelector('[data-testid="wall-print-svg-preview"]')?.innerHTML).toContain('<svg');
+
+    const closeBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Close'
+    );
+    act(() => {
+      closeBtn?.click();
+    });
+    expect(container.querySelector('dialog')).toBeNull();
+  });
+});

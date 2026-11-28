@@ -29,6 +29,7 @@ export interface TreeToolbarProps {
   readonly onMobileSearchOpenChange: (open: boolean) => void;
   readonly canEdit: boolean;
   readonly onAddPerson: () => void;
+  readonly onOpenWallPrint?: () => void;
   readonly activeAnchor?: Person | null;
   readonly anchorQuery?: string;
   readonly onAnchorQueryChange?: (nextQuery: string) => void;
@@ -57,6 +58,7 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
   onMobileSearchOpenChange,
   canEdit,
   onAddPerson,
+  onOpenWallPrint,
   activeAnchor = null,
   anchorQuery = '',
   onAnchorQueryChange,
@@ -307,6 +309,22 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
               }}
               onResetAnchor={onResetAnchor}
             />
+          )}
+
+          {onOpenWallPrint && (
+            <button
+              type="button"
+              className={joinClasses(
+                cx(controlStyles, 'pill-btn'),
+                cx(treeToolbarStyles, 'tree-wall-print-btn')
+              )}
+              onClick={() => {
+                setMobileFiltersOpen(false);
+                onOpenWallPrint();
+              }}
+            >
+              Wall Print
+            </button>
           )}
 
           {canEdit && (

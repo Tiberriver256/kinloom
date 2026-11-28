@@ -1,0 +1,229 @@
+import { escapeXml, KINLOOM_BRAND_PALETTE, renderKinloomMarkPaths } from '../brandkitSvg.js';
+import type { ArchivalWallPrintSize } from './types.js';
+import { ARCHIVAL_WALL_PRINT_SIZES } from './types.js';
+
+export const PRINT_SERIF_FONT = `'Newsreader', Georgia, 'Times New Roman', serif`;
+export const PRINT_MONO_FONT = `'IBM Plex Mono', 'DejaVu Sans Mono', ui-monospace, monospace`;
+
+export function esc(value: string | number | null | undefined): string {
+  return escapeXml(String(value ?? ''));
+}
+
+const ROMAN_TABLE: readonly (readonly [number, string])[] = [
+  [1000, 'M'],
+  [900, 'CM'],
+  [500, 'D'],
+  [400, 'CD'],
+  [100, 'C'],
+  [90, 'XC'],
+  [50, 'L'],
+  [40, 'XL'],
+  [10, 'X'],
+  [9, 'IX'],
+  [5, 'V'],
+  [4, 'IV'],
+  [1, 'I'],
+];
+
+export function romanNumeral(n: number): string {
+  if (!Number.isFinite(n) || n <= 0) {
+    return String(n);
+  }
+  let rem = Math.floor(n);
+  let out = '';
+  for (const [val, sym] of ROMAN_TABLE) {
+    while (rem >= val) {
+      out += sym;
+      rem -= val;
+    }
+  }
+  return out;
+}
+
+export function initials(name: string): string {
+  const cleaned = name
+    .replace(/\(.*?\)/g, '')
+    .replace(/^(?:Capt\.|Col\.|Dr\.|Gen\.|Gov\.|Hon\.|Lt\.|Maj\.|Rev\.|Sen\.|Senator)\s+/i, '')
+    .trim();
+  const parts = cleaned.split(/\s+/).filter(Boolean);
+  const first = parts[0];
+  if (!first) {
+    return '?';
+  }
+  const last = parts[parts.length - 1];
+  if (parts.length === 1 || !last) {
+    return first.slice(0, 2).toUpperCase();
+  }
+  return `${first.charAt(0)}${last.charAt(0)}`.toUpperCase();
+}
+
+export function shortName(fullName: string, maxLen = 22): string {
+  const trimmed = fullName.trim();
+  if (trimmed.length <= maxLen) {
+    return trimmed;
+  }
+  const parts = trimmed.split(/\s+/).filter(Boolean);
+  if (parts.length >= 3) {
+    const first = parts[0] as string;
+    const last = parts[parts.length - 1] as string;
+    const mid = parts
+      .slice(1, -1)
+      .map((w) => (w.length > 2 ? `${w.charAt(0)}.` : w))
+      .join(' ');
+    const candidate = `${first} ${mid} ${last}`;
+    if (candidate.length <= maxLen) {
+      return candidate;
+    }
+    const twoPart = `${first} ${last}`;
+    if (twoPart.length <= maxLen) {
+      return twoPart;
+    }
+    return `${twoPart.slice(0, Math.max(4, maxLen - 1)).trimEnd()}…`;
+  }
+  return `${trimmed.slice(0, Math.max(4, maxLen - 1)).trimEnd()}…`;
+}
+
+export function formatLifespan(
+  birthYear: number | null,
+  deathYear: number | null,
+  birthApprox: boolean,
+  deathApprox: boolean
+): string {
+  if (birthYear === null && deathYear === null) {
+    return 'Dates unrecorded';
+  }
+  const b = birthYear !== null ? (birthApprox ? `c.${birthYear}` : `${birthYear}`) : '?';
+  const d = deathYear !== null ? (deathApprox ? `c.${deathYear}` : `${deathYear}`) : '?';
+  if (birthYear !== null && deathYear !== null && birthYear === deathYear) {
+    return b;
+  }
+  return `${b}–${d}`;
+}
+
+export function formatYearSpan(minYear: number | null, maxYear: number | null): string {
+  if (minYear !== null && maxYear !== null) {
+    return minYear === maxYear ? `${minYear}` : `${minYear}–${maxYear}`;
+  }
+  if (minYear !== null) {
+    return `From ${minYear}`;
+  }
+  if (maxYear !== null) {
+    return `Until ${maxYear}`;
+  }
+  return 'Undated Archive';
+}
+
+export function formatBranchTitle(rawKey: string): string {
+  const cleaned = rawKey.replace(/[_-]+/g, ' ').trim();
+  if (!cleaned) {
+    return 'Family Line';
+  }
+  return cleaned
+    .split(/\s+/)
+    .map((word) => `${word.charAt(0).toUpperCase()}${word.slice(1)}`)
+    .join(' ');
+}
+
+export interface RectBox {
+  readonly left: number;
+  readonly right: number;
+  readonly top: number;
+  readonly bottom: number;
+}
+
+export function rectsOverlap(a: RectBox, b: RectBox, pad = 4): boolean {
+  return !(
+    a.right + pad < b.left ||
+    a.left - pad > b.right ||
+    a.bottom + pad < b.top ||
+    a.top - pad > b.bottom
+  );
+}
+
+export interface CenturySpan {
+  readonly start: number;
+  readonly end: number;
+  readonly label: string;
+}
+
+export function computeCenturySpans(yearMin: number, yearMax: number): readonly CenturySpan[] {
+  const spans: CenturySpan[] = [];
+  let cursor = yearMin;
+  while (cursor < yearMax) {
+    const centuryIndex = Math.floor(cursor / 100) + 1;
+    const nextBoundary = Math.min(yearMax, centuryIndex * 100);
+    spans.push({
+      start: cursor,
+      end: nextBoundary,
+      label: `${romanNumeral(centuryIndex)} CENTURY`,
+    });
+    cursor = nextBoundary;
+  }
+  return spans;
+}
+
+export function renderBuiltWithKinloomBadge(options: {
+  readonly x: number;
+  readonly y: number;
+  readonly dark: boolean;
+  readonly scale?: number;
+}): string {
+  const scale = options.scale ?? 1.45;
+  const primary = options.dark ? KINLOOM_BRAND_PALETTE.ivory : KINLOOM_BRAND_PALETTE.navy;
+  const accent = options.dark ? '#D89C56' : KINLOOM_BRAND_PALETTE.ochre;
+  const wordFill = options.dark ? KINLOOM_BRAND_PALETTE.ivory : KINLOOM_BRAND_PALETTE.navy;
+  const mark = renderKinloomMarkPaths(primary, accent);
+  const textX = Math.round(24 * scale + 14);
+  return `<g transform="translate(${options.x.toFixed(1)}, ${options.y.toFixed(1)})">
+    <g transform="scale(${scale.toFixed(2)})">${mark}</g>
+    <text x="${textX}" y="15" font-family="${PRINT_MONO_FONT}" font-size="11.5" font-weight="500" fill="${accent}" letter-spacing="1.4">BUILT WITH</text>
+    <text x="${textX}" y="38" font-family="${PRINT_SERIF_FONT}" font-size="24" font-weight="600" fill="${wordFill}">Kinloom</text>
+  </g>`;
+}
+
+export function resolveOutputDimensions(
+  requestedSize: ArchivalWallPrintSize | undefined,
+  defaultSize: ArchivalWallPrintSize
+): {
+  readonly physicalSize: ArchivalWallPrintSize;
+  readonly physicalSizeLabel: string;
+  readonly widthPx: number;
+  readonly heightPx: number;
+} {
+  const spec = ARCHIVAL_WALL_PRINT_SIZES[requestedSize ?? defaultSize];
+  return {
+    physicalSize: spec.id,
+    physicalSizeLabel: spec.label,
+    widthPx: spec.widthPx,
+    heightPx: spec.heightPx,
+  };
+}
+
+export function renderEmptyArchivePlate(options: {
+  readonly width: number;
+  readonly height: number;
+  readonly dark: boolean;
+  readonly plateNumber: string;
+  readonly plateTitle: string;
+  readonly archiveTitle: string;
+  readonly redactedCount: number;
+}): string {
+  const bg = options.dark ? '#142033' : KINLOOM_BRAND_PALETTE.parchment;
+  const ink = options.dark ? KINLOOM_BRAND_PALETTE.ivory : KINLOOM_BRAND_PALETTE.navy;
+  const accent = options.dark ? '#D89C56' : KINLOOM_BRAND_PALETTE.ochre;
+  const muted = options.dark ? '#B8C7D9' : '#5D4F41';
+  const note =
+    options.redactedCount > 0
+      ? `All ${options.redactedCount} living ${options.redactedCount === 1 ? 'record is' : 'records are'} excluded for archival privacy.`
+      : 'Add documented ancestors to generate this archival wall print.';
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${options.width} ${options.height}" width="${options.width}" height="${options.height}">
+  <rect width="${options.width}" height="${options.height}" fill="${bg}" />
+  <rect x="44" y="44" width="${options.width - 88}" height="${options.height - 88}" fill="none" stroke="${ink}" stroke-width="2.4" />
+  <rect x="56" y="56" width="${options.width - 112}" height="${options.height - 112}" fill="none" stroke="${accent}" stroke-width="1" />
+  <text x="${options.width / 2}" y="${options.height / 2 - 64}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="18" font-weight="600" fill="${accent}" letter-spacing="4">KINLOOM ARCHIVAL PLATE ${esc(options.plateNumber)} · ${esc(options.plateTitle.toUpperCase())}</text>
+  <text x="${options.width / 2}" y="${options.height / 2}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="56" font-weight="600" fill="${ink}">${esc(options.archiveTitle)}</text>
+  <text x="${options.width / 2}" y="${options.height / 2 + 54}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="24" fill="${muted}">${esc(note)}</text>
+  ${renderBuiltWithKinloomBadge({ x: options.width - 260, y: options.height - 120, dark: options.dark })}
+</svg>`;
+}

@@ -38,6 +38,8 @@ export * from './gedcom/slice.js';
 // Zero-Dependency State Machine Guards & Entity Lifecycle Table
 export * from './machines/index.js';
 export * from './patchArchive.js';
+// Archival Wall Prints Engine (5 Heirloom Plates)
+export * from './prints/index.js';
 // Living-Person Privacy Filter
 export * from './privacy.js';
 // Standalone PWA Manifest, Asset Specs & Privacy-Safe Service Worker

@@ -1,0 +1,1001 @@
+import { describe, expect, it } from 'vitest';
+import type {
+  ArchiveBundle,
+  ArchiveEvent,
+  KinshipEdge,
+  Person,
+  Place,
+  ResidenceSpan,
+} from '../schemas/entities.js';
+import {
+  ARCHIVAL_WALL_PRINT_PRESETS,
+  type ArchivalWallPrintPreset,
+  getArchivalWallPrintPresetMeta,
+  preparePrintArchive,
+  renderArchivalWallPrint,
+} from './index.js';
+import {
+  formatBranchTitle,
+  formatLifespan,
+  formatYearSpan,
+  initials,
+  romanNumeral,
+  shortName,
+} from './svgHelpers.js';
+
+function makePerson(overrides: Partial<Person> & { id: string; full_name: string }): Person {
+  const parts = overrides.full_name.split(' ');
+  return {
+    id: overrides.id,
+    slug: overrides.slug ?? overrides.id,
+    full_name: overrides.full_name,
+    given_name: overrides.given_name ?? parts[0] ?? 'Person',
+    surname: overrides.surname ?? parts[parts.length - 1] ?? 'Unknown',
+    alt_names: overrides.alt_names ?? [],
+    sex: overrides.sex ?? 'U',
+    is_living: overrides.is_living ?? false,
+    lineage_group: overrides.lineage_group ?? 'direct',
+    branch: overrides.branch,
+    birth_edtf: overrides.birth_edtf ?? (overrides.birth_year ? String(overrides.birth_year) : ''),
+    death_edtf: overrides.death_edtf ?? (overrides.death_year ? String(overrides.death_year) : ''),
+    portrait_url: overrides.portrait_url ?? null,
+    thumb_url: overrides.thumb_url ?? null,
+    birth_year: overrides.birth_year ?? null,
+    death_year: overrides.death_year ?? null,
+    event_count: overrides.event_count ?? 1,
+    primary_place_id: overrides.primary_place_id ?? null,
+  };
+}
+
+function makePlace(overrides: Partial<Place> & { id: string; name: string }): Place {
+  return {
+    id: overrides.id,
+    slug: overrides.slug ?? overrides.id,
+    name: overrides.name,
+    full_name: overrides.full_name ?? overrides.name,
+    place_type: overrides.place_type ?? 'town',
+    parent_id: overrides.parent_id ?? null,
+    lat: overrides.lat ?? 42.0,
+    lng: overrides.lng ?? -83.0,
+    photo_url: overrides.photo_url ?? null,
+    photo_caption: overrides.photo_caption ?? null,
+  };
+}
+
+function makeEvent(overrides: Partial<ArchiveEvent> & { id: string; title: string }): ArchiveEvent {
+  return {
+    id: overrides.id,
+    title: overrides.title,
+    scope: overrides.scope ?? 'family',
+    event_kind: overrides.event_kind ?? 'point_event',
+    category: overrides.category ?? null,
+    edtf_date: overrides.edtf_date ?? (overrides.year ? String(overrides.year) : ''),
+    place_id: overrides.place_id ?? null,
+    summary: overrides.summary ?? '',
+    severity_rank: overrides.severity_rank ?? null,
+    participants: overrides.participants ?? [],
+    sources: overrides.sources ?? [],
+    display_date: overrides.display_date ?? (overrides.year ? String(overrides.year) : 'Undated'),
+    year: overrides.year ?? null,
+    time_min: overrides.time_min ?? null,
+    time_max: overrides.time_max ?? null,
+  };
+}
+
+function makeMultiGenBundle(): ArchiveBundle {
+  const places: Place[] = [
+    makePlace({
+      id: 'pl_country_uk',
+      name: 'United Kingdom',
+      full_name: 'United Kingdom',
+      place_type: 'country',
+      lat: 52.6,
+      lng: 1.2,
+    }),
+    makePlace({
+      id: 'pl_norwich',
+      name: 'Norwich',
+      full_name: 'Norwich, United Kingdom',
+      place_type: 'town',
+      parent_id: 'pl_country_uk',
+      lat: 52.63,
+      lng: 1.29,
+    }),
+    makePlace({
+      id: 'pl_state_ny',
+      name: 'New York',
+      full_name: 'New York, USA',
+      place_type: 'state',
+      lat: 42.9,
+      lng: -75.5,
+    }),
+    makePlace({
+      id: 'pl_county_albany',
+      name: 'Albany County',
+      full_name: 'Albany County, NY',
+      place_type: 'county',
+      parent_id: 'pl_state_ny',
+      lat: 42.6,
+      lng: -73.9,
+    }),
+    makePlace({
+      id: 'pl_albany',
+      name: 'Albany',
+      full_name: 'Albany, New York',
+      place_type: 'town',
+      parent_id: 'pl_county_albany',
+      lat: 42.65,
+      lng: -73.75,
+      photo_url: 'media/albany.jpg',
+      photo_caption: 'Albany Riverfront',
+    }),
+    makePlace({
+      id: 'pl_state_oh',
+      name: 'Ohio',
+      full_name: 'Ohio, USA',
+      place_type: 'state',
+      lat: 40.3,
+      lng: -82.8,
+    }),
+    makePlace({
+      id: 'pl_cleveland',
+      name: 'Cleveland',
+      full_name: 'Cleveland, Ohio',
+      place_type: 'town',
+      parent_id: 'pl_state_oh',
+      lat: 41.5,
+      lng: -81.69,
+      photo_url: 'media/cleveland.jpg',
+    }),
+    makePlace({
+      id: 'pl_state_mi',
+      name: 'Michigan',
+      full_name: 'Michigan, USA',
+      place_type: 'state',
+      lat: 43.0,
+      lng: -85.6,
+    }),
+    makePlace({
+      id: 'pl_grand_rapids',
+      name: 'Grand Rapids',
+      full_name: 'Grand Rapids, Michigan',
+      place_type: 'town',
+      parent_id: 'pl_state_mi',
+      lat: 42.96,
+      lng: -85.66,
+    }),
+  ];
+
+  const people: Person[] = [
+    makePerson({
+      id: 'p_g1_a',
+      full_name: 'Arthur Mercer',
+      branch: 'mercer',
+      birth_year: 1740,
+      death_year: 1810,
+      birth_edtf: '1740~',
+      death_edtf: '1810?',
+      primary_place_id: 'pl_norwich',
+      portrait_url: 'media/arthur.jpg',
+      event_count: 4,
+    }),
+    makePerson({
+      id: 'p_g1_b',
+      full_name: 'Clara Whitfield',
+      branch: 'whitfield',
+      birth_year: 1745,
+      death_year: 1815,
+      primary_place_id: 'pl_albany',
+      event_count: 2,
+    }),
+    makePerson({
+      id: 'p_g2_a',
+      full_name: 'Benjamin Mercer',
+      branch: 'mercer',
+      birth_year: 1775,
+      death_year: 1848,
+      primary_place_id: 'pl_cleveland',
+      portrait_url: 'https://example.org/ben.jpg',
+      event_count: 6,
+    }),
+    makePerson({
+      id: 'p_g2_b',
+      full_name: 'Hannah Lindqvist',
+      branch: 'lindqvist',
+      birth_year: 1780,
+      death_year: 1852,
+      primary_place_id: 'pl_cleveland',
+      portrait_url: 'data:image/png;base64,AA==',
+      event_count: 5,
+    }),
+    makePerson({
+      id: 'p_g2_sib',
+      full_name: 'Samuel Mercer',
+      branch: 'mercer',
+      birth_year: 1778,
+      death_year: 1840,
+      primary_place_id: 'pl_albany',
+      event_count: 2,
+    }),
+    makePerson({
+      id: 'p_g2_c',
+      full_name: 'Martha Mercer',
+      branch: 'mercer',
+      birth_year: 1782,
+      death_year: 1782,
+      primary_place_id: 'pl_albany',
+      event_count: 1,
+    }),
+    makePerson({
+      id: 'p_g3_a',
+      full_name: 'Eleanor Mercer',
+      branch: 'mercer',
+      birth_year: 1812,
+      death_year: 1888,
+      primary_place_id: 'pl_grand_rapids',
+      event_count: 4,
+    }),
+    makePerson({
+      id: 'p_g3_b',
+      full_name: 'Thomas Caldwell',
+      branch: 'caldwell',
+      birth_year: 1810,
+      death_year: 1882,
+      primary_place_id: 'pl_grand_rapids',
+      event_count: 3,
+    }),
+    makePerson({
+      id: 'p_g4_a',
+      full_name: 'Frederick Mercer Caldwell',
+      branch: 'caldwell',
+      birth_year: 1844,
+      death_year: 1918,
+      primary_place_id: 'pl_grand_rapids',
+      event_count: 3,
+    }),
+    makePerson({
+      id: 'p_g4_single_parent',
+      full_name: 'Clara Solo',
+      branch: 'mercer',
+      birth_year: 1846,
+      death_year: 1912,
+      primary_place_id: 'pl_grand_rapids',
+      event_count: 1,
+    }),
+    makePerson({
+      id: 'p_unconnected',
+      full_name: 'Orson Isolated',
+      branch: 'isolated',
+      birth_year: 1820,
+      death_year: 1890,
+      primary_place_id: 'pl_cleveland',
+      event_count: 1,
+    }),
+    makePerson({
+      id: 'p_living_secret',
+      full_name: 'Jordan SecretLiving',
+      branch: 'mercer',
+      is_living: true,
+      birth_year: 1998,
+      death_year: null,
+      primary_place_id: 'pl_grand_rapids',
+      portrait_url: 'media/secret-living.jpg',
+      event_count: 2,
+    }),
+  ];
+
+  const kinship: KinshipEdge[] = [
+    { from: 'p_g1_a', to: 'p_g1_b', relation: 'spouse' },
+    { from: 'p_g1_a', to: 'p_g2_a', relation: 'parent' },
+    { from: 'p_g1_b', to: 'p_g2_a', relation: 'parent' },
+    { from: 'p_g2_sib', to: 'p_g1_a', relation: 'child' },
+    { from: 'p_g1_a', to: 'p_g2_c', relation: 'parent' },
+    { from: 'p_g2_a', to: 'p_g2_b', relation: 'spouse' },
+    { from: 'p_g2_a', to: 'p_g3_a', relation: 'parent' },
+    { from: 'p_g2_b', to: 'p_g3_a', relation: 'parent' },
+    { from: 'p_g3_a', to: 'p_g3_b', relation: 'spouse' },
+    { from: 'p_g3_a', to: 'p_g4_a', relation: 'parent' },
+    { from: 'p_g3_b', to: 'p_g4_a', relation: 'parent' },
+    { from: 'p_g3_a', to: 'p_g4_single_parent', relation: 'parent' },
+    { from: 'p_g4_a', to: 'p_living_secret', relation: 'parent' },
+  ];
+
+  const spans: ResidenceSpan[] = [
+    {
+      id: 'sp_1',
+      person_id: 'p_g2_a',
+      place_id: 'pl_albany',
+      time_min: 1785,
+      time_max: 1805,
+      start_year: 1785,
+      end_year: 1805,
+      confidence_tier: 'Confirmed',
+      from_event_id: 'e1',
+      to_event_id: 'e2',
+    },
+    {
+      id: 'sp_2',
+      person_id: 'p_g2_a',
+      place_id: 'pl_cleveland',
+      time_min: 1805,
+      time_max: 1848,
+      start_year: 1805,
+      end_year: 1848,
+      confidence_tier: 'Confirmed',
+      from_event_id: 'e2',
+      to_event_id: 'e3',
+    },
+    {
+      id: 'sp_2_dup',
+      person_id: 'p_g2_a',
+      place_id: 'pl_cleveland',
+      time_min: 1805,
+      time_max: 1848,
+      start_year: 1805,
+      end_year: 1848,
+      confidence_tier: 'Confirmed',
+      from_event_id: 'e2',
+      to_event_id: 'e3',
+    },
+    {
+      id: 'sp_3',
+      person_id: 'p_g3_a',
+      place_id: 'pl_cleveland',
+      time_min: 1812,
+      time_max: 1838,
+      start_year: 1812,
+      end_year: 1838,
+      confidence_tier: 'Confirmed',
+      from_event_id: 'e3',
+      to_event_id: 'e4',
+    },
+    {
+      id: 'sp_4',
+      person_id: 'p_g3_a',
+      place_id: 'pl_grand_rapids',
+      time_min: 1838,
+      time_max: 1888,
+      start_year: 1838,
+      end_year: 1888,
+      confidence_tier: 'Confirmed',
+      from_event_id: 'e4',
+      to_event_id: 'e5',
+    },
+    {
+      id: 'sp_living',
+      person_id: 'p_living_secret',
+      place_id: 'pl_grand_rapids',
+      time_min: 1998,
+      time_max: 2025,
+      start_year: 1998,
+      end_year: 2025,
+      confidence_tier: 'Confirmed',
+      from_event_id: 'e6',
+      to_event_id: 'e6',
+    },
+  ];
+
+  const events: ArchiveEvent[] = [
+    makeEvent({
+      id: 'e1',
+      title: 'Settlement in the Hudson and Albany River Valley Colony',
+      scope: 'family',
+      category: 'migration',
+      event_kind: 'residence_anchor',
+      year: 1765,
+      place_id: 'pl_albany',
+      participants: [{ person_id: 'p_g1_a', role: 'principal' }],
+    }),
+    makeEvent({
+      id: 'e2',
+      title: 'Mercer–Lindqvist Union in Cleveland',
+      scope: 'family',
+      category: 'family_milestone',
+      year: 1805,
+      place_id: 'pl_cleveland',
+      severity_rank: 4,
+      participants: [
+        { person_id: 'p_g2_a', role: 'principal' },
+        { person_id: 'p_g2_b', role: 'principal' },
+      ],
+    }),
+    makeEvent({
+      id: 'e2_move',
+      title: 'Benjamin Moves to Ohio',
+      scope: 'family',
+      category: 'migration',
+      event_kind: 'residence_anchor',
+      year: 1805,
+      place_id: 'pl_cleveland',
+      participants: [{ person_id: 'p_g2_a', role: 'principal' }],
+    }),
+    makeEvent({
+      id: 'e3',
+      title: 'Move West to Michigan Territory',
+      scope: 'national',
+      category: 'migration',
+      year: 1838,
+      place_id: 'pl_grand_rapids',
+      severity_rank: 5,
+      participants: [{ person_id: 'p_g3_a', role: 'principal' }],
+    }),
+    makeEvent({
+      id: 'e_macro',
+      title: 'Regional Canal Opening',
+      scope: 'global',
+      year: 1825,
+      place_id: 'pl_albany',
+      participants: [],
+    }),
+    makeEvent({
+      id: 'e4',
+      title: 'Living Person Private Birthday',
+      scope: 'personal',
+      year: 1998,
+      place_id: 'pl_grand_rapids',
+      participants: [{ person_id: 'p_living_secret', role: 'principal' }],
+    }),
+  ];
+
+  return {
+    meta: {
+      build_mode: 'public',
+      generated_at: '2026-01-01T00:00:00Z',
+      counts: {
+        people: people.length,
+        living_redacted: 1,
+        events: events.length,
+        residence_spans: spans.length,
+        places: places.length,
+        sources: 0,
+      },
+    },
+    people,
+    events,
+    residence_spans: spans,
+    places,
+    place_ancestors: {
+      pl_norwich: ['pl_country_uk'],
+      pl_cleveland: ['pl_state_oh'],
+      pl_grand_rapids: ['pl_state_mi'],
+    },
+    kinship,
+    sources: [],
+  };
+}
+
+describe('Archival Wall Prints engine (@kinloom/core/prints)', () => {
+  const ALL_PRESETS: readonly ArchivalWallPrintPreset[] = ARCHIVAL_WALL_PRINT_PRESETS.map((p) => p.id);
+
+  it('renders valid, self-contained SVG across all 5 presets and strictly redacts living people', () => {
+    const bundle = makeMultiGenBundle();
+
+    // Default options call (no 2nd argument)
+    const defaultResult = renderArchivalWallPrint(bundle);
+    expect(defaultResult.preset).toBe('spacetime-tapestry');
+
+    for (const preset of ALL_PRESETS) {
+      const result = renderArchivalWallPrint(bundle, {
+        preset,
+        mediaBaseUrl: 'https://archive.example.org/',
+        portraitDataUris: { p_g1_b: 'data:image/jpeg;base64,BB==' },
+        placePhotoDataUris: { pl_grand_rapids: 'data:image/jpeg;base64,CC==' },
+      });
+
+      expect(result.preset).toBe(preset);
+      expect(result.svg).toContain('<svg xmlns="http://www.w3.org/2000/svg"');
+      expect(result.svg.trim().endsWith('</svg>')).toBe(true);
+      expect(result.svg).toContain('Kinloom');
+      expect(result.svg).toContain('Arthur Mercer');
+      expect(result.svg).toContain('Benjamin Mercer');
+
+      // Privacy invariant: living person's name, id, portrait, and private event NEVER leak
+      expect(result.svg).not.toContain('Jordan SecretLiving');
+      expect(result.svg).not.toContain('p_living_secret');
+      expect(result.svg).not.toContain('secret-living.jpg');
+      expect(result.svg).not.toContain('Living Person Private Birthday');
+
+      expect(result.stats.peopleCount).toBe(11);
+      expect(result.stats.redactedCount).toBe(1);
+      expect(result.stats.generationsCount).toBeGreaterThanOrEqual(4);
+      expect(result.stats.placesCount).toBe(9);
+      expect(result.stats.spansCount).toBe(5);
+      expect(result.stats.portraitsCount).toBe(4);
+    }
+  });
+
+  it('dynamically clusters places into chronological bands and handles >8 regions, >6 branches, and staggered 8+ rows', () => {
+    const base = makeMultiGenBundle();
+    const extraPlaces: Place[] = [];
+    const extraPeople: Person[] = [];
+    const extraKinship: KinshipEdge[] = [];
+    for (let i = 1; i <= 10; i += 1) {
+      extraPlaces.push(
+        makePlace({
+          id: `pl_reg_${i}`,
+          name: `Region ${i}`,
+          full_name: `Region ${i}`,
+          place_type: 'state',
+          lat: 35 + i,
+          lng: -90 + i,
+        })
+      );
+      extraPeople.push(
+        makePerson({
+          id: `p_extra_${i}`,
+          full_name: `Pat Extra${i}`,
+          branch: `branch_${i}`,
+          birth_year: 1750 + i * 10,
+          death_year: 1810 + i * 10,
+          primary_place_id: `pl_reg_${i}`,
+        })
+      );
+      extraKinship.push({ from: 'p_g1_a', to: `p_extra_${i}`, relation: 'parent' });
+    }
+    // Add a spouse pair on the staggered generation row
+    extraKinship.push({ from: 'p_extra_1', to: 'p_extra_2', relation: 'spouse' });
+
+    const expanded: ArchiveBundle = {
+      ...base,
+      places: [...base.places, ...extraPlaces],
+      people: [...base.people, ...extraPeople],
+      kinship: [...base.kinship, ...extraKinship],
+    };
+
+    const prepared = preparePrintArchive(expanded, {
+      branchLabels: { mercer: 'Mercer Direct' },
+    });
+    expect(prepared.placeBands.length).toBeLessThanOrEqual(8);
+    expect(prepared.placeBands.some((b) => b.title === 'OTHER REGIONS')).toBe(true);
+    expect(prepared.branches.length).toBeLessThanOrEqual(6);
+    expect(prepared.branches.some((b) => b.key === 'allied')).toBe(true);
+
+    const roll = renderArchivalWallPrint(expanded, { preset: 'canterbury-roll' });
+    expect(roll.svg).toContain('Pat Extra1');
+  });
+
+  it('supports focalPersonId switching, poster size overrides, and portrait/event toggles', () => {
+    const bundle = makeMultiGenBundle();
+
+    const astrolabeDefault = renderArchivalWallPrint(bundle, {
+      preset: 'celestial-astrolabe',
+    });
+    const astrolabeCustom = renderArchivalWallPrint(bundle, {
+      preset: 'celestial-astrolabe',
+      focalPersonId: 'p_g3_a',
+      size: '48x30',
+      includePortraits: false,
+      includeEvents: false,
+    });
+
+    expect(astrolabeCustom.widthPx).toBe(4800);
+    expect(astrolabeCustom.heightPx).toBe(3000);
+    expect(astrolabeCustom.physicalSize).toBe('48x30');
+    expect(astrolabeCustom.stats.portraitsCount).toBe(0);
+    expect(astrolabeCustom.svg).not.toBe(astrolabeDefault.svg);
+    expect(astrolabeCustom.svg).not.toContain('<image ');
+
+    const spacetimeNoExtras = renderArchivalWallPrint(bundle, {
+      preset: 'spacetime-tapestry',
+      includePortraits: false,
+      includeEvents: false,
+    });
+    expect(spacetimeNoExtras.svg).not.toContain('data-qa-label="event"');
+    expect(spacetimeNoExtras.svg).not.toContain('ARCHIVAL PLACE GALLERY');
+  });
+
+  it('handles empty and living-only archives gracefully across all 5 presets', () => {
+    const livingOnly: ArchiveBundle = {
+      meta: {
+        build_mode: 'public',
+        generated_at: '2026-01-01T00:00:00Z',
+        counts: {
+          people: 1,
+          living_redacted: 1,
+          events: 0,
+          residence_spans: 0,
+          places: 0,
+          sources: 0,
+        },
+      },
+      people: [makePerson({ id: 'p_only_living', full_name: 'Hidden Living', is_living: true })],
+      events: [],
+      residence_spans: [],
+      places: [],
+      place_ancestors: {},
+      kinship: [],
+      sources: [],
+    };
+
+    const completelyEmpty: ArchiveBundle = {
+      ...livingOnly,
+      meta: { ...livingOnly.meta, counts: { ...livingOnly.meta.counts, people: 0, living_redacted: 0 } },
+      people: [],
+    };
+
+    for (const preset of ALL_PRESETS) {
+      const res = renderArchivalWallPrint(livingOnly, { preset });
+      expect(res.stats.peopleCount).toBe(0);
+      expect(res.stats.redactedCount).toBe(1);
+      expect(res.svg).toContain('excluded for archival privacy');
+      expect(res.svg).not.toContain('Hidden Living');
+
+      const emptyRes = renderArchivalWallPrint(completelyEmpty, { preset });
+      expect(emptyRes.svg).toContain('Add documented ancestors');
+    }
+  });
+
+  it('handles minimal single-person archive and svgHelper formatting edge cases', () => {
+    const minimal: ArchiveBundle = {
+      meta: {
+        build_mode: 'public',
+        generated_at: '2026-01-01T00:00:00Z',
+        counts: {
+          people: 1,
+          living_redacted: 0,
+          events: 0,
+          residence_spans: 0,
+          places: 0,
+          sources: 0,
+        },
+      },
+      people: [makePerson({ id: 'p_solo', full_name: 'Solo Ancestor' })],
+      events: [],
+      residence_spans: [],
+      places: [],
+      place_ancestors: {},
+      kinship: [],
+      sources: [],
+    };
+
+    for (const preset of ALL_PRESETS) {
+      const res = renderArchivalWallPrint(minimal, { preset });
+      expect(res.stats.peopleCount).toBe(1);
+      expect(res.svg).toContain('Solo Ancestor');
+    }
+
+    expect(getArchivalWallPrintPresetMeta('spacetime-tapestry').plateNumber).toBe('V');
+    expect(romanNumeral(0)).toBe('0');
+    expect(romanNumeral(14)).toBe('XIV');
+    expect(initials('')).toBe('?');
+    expect(initials('Madonna')).toBe('MA');
+    expect(initials('Col. Arthur Mercer')).toBe('AM');
+    expect(shortName('John Jacob Jingleheimer Schmidt', 20)).toBe('John J. J. Schmidt');
+    expect(shortName('John Jacob Jingleheimer Schmidt', 14)).toBe('John Schmidt');
+    expect(shortName('Bartholomew Alexander Featherstonehaugh', 14)).toContain('…');
+    expect(shortName('Alexandria Featherstonehaugh', 12)).toContain('…');
+    expect(formatLifespan(1850, 1850, false, false)).toBe('1850');
+    expect(formatLifespan(1850, null, true, false)).toBe('c.1850–?');
+    expect(formatLifespan(null, 1900, false, true)).toBe('?–c.1900');
+    expect(formatLifespan(null, null, false, false)).toBe('Dates unrecorded');
+    expect(formatYearSpan(1850, 1850)).toBe('1850');
+    expect(formatYearSpan(1850, null)).toBe('From 1850');
+    expect(formatYearSpan(null, 1900)).toBe('Until 1900');
+    expect(formatYearSpan(null, null)).toBe('Undated Archive');
+    expect(formatBranchTitle('')).toBe('Family Line');
+    expect(formatBranchTitle('todd_edwards')).toBe('Todd Edwards');
+  });
+
+  it('handles dense 320-year multi-era archive with crowding, tie-breakers, and partial place/date metadata', () => {
+    const places: Place[] = [
+      makePlace({
+        id: 'pl_zero',
+        name: 'Zero Island',
+        full_name: 'Zero Island',
+        place_type: 'town',
+        lat: 0,
+        lng: 0,
+      }),
+      makePlace({
+        id: 'pl_state_a',
+        name: 'Massachusetts',
+        full_name: 'Massachusetts, USA',
+        place_type: 'state',
+        lat: 42.3,
+        lng: -71.0,
+      }),
+      makePlace({
+        id: 'pl_orphan_parent',
+        name: 'Lost Town',
+        full_name: 'Lost Town',
+        place_type: 'town',
+        parent_id: 'pl_missing',
+        lat: 41.0,
+        lng: -72.0,
+      }),
+      makePlace({
+        id: 'pl_boston',
+        name: 'Boston',
+        full_name: 'Boston, MA',
+        place_type: 'town',
+        parent_id: 'pl_state_a',
+        lat: 42.36,
+        lng: -71.05,
+        photo_url: 'boston.jpg',
+      }),
+      makePlace({
+        id: 'pl_state_b',
+        name: 'Illinois',
+        full_name: 'Illinois, USA',
+        place_type: 'state',
+        lat: 40.0,
+        lng: -89.0,
+      }),
+      makePlace({
+        id: 'pl_chicago',
+        name: 'Chicago',
+        full_name: 'Chicago, IL',
+        place_type: 'town',
+        parent_id: 'pl_state_b',
+        lat: 41.88,
+        lng: -87.63,
+        photo_url: '   ',
+      }),
+    ];
+
+    const people: Person[] = [
+      makePerson({
+        id: 'p_root',
+        full_name: 'Elder Founder',
+        branch: 'alpha',
+        birth_year: 1640,
+        death_year: 1710,
+        primary_place_id: 'pl_boston',
+        portrait_url: 'elder.jpg',
+        event_count: 10,
+      }),
+      makePerson({
+        id: 'p_root_sp',
+        full_name: 'Mary Founder',
+        branch: 'beta',
+        birth_year: 1644,
+        death_year: 1715,
+        primary_place_id: 'pl_boston',
+        portrait_url: '   ',
+        event_count: 5,
+      }),
+      // 5 people in Gen 2 (hits n <= 5 branch in Canterbury Roll)
+      makePerson({
+        id: 'p_g2_1',
+        full_name: 'GenTwo One',
+        branch: 'alpha',
+        birth_year: 1670,
+        death_year: 1740,
+        primary_place_id: 'pl_boston',
+        portrait_url: 'g2_1.jpg',
+      }),
+      makePerson({
+        id: 'p_g2_2',
+        full_name: 'GenTwo Two',
+        branch: 'alpha',
+        birth_year: 1672,
+        death_year: 1742,
+        primary_place_id: 'pl_boston',
+        portrait_url: 'g2_2.jpg',
+      }),
+      makePerson({
+        id: 'p_g2_3',
+        full_name: 'GenTwo Three',
+        branch: 'beta',
+        birth_year: 1674,
+        death_year: 1744,
+        primary_place_id: 'pl_orphan_parent',
+      }),
+      makePerson({
+        id: 'p_g2_4',
+        full_name: 'GenTwo Four',
+        branch: 'gamma',
+        birth_year: 1676,
+        death_year: 1746,
+        primary_place_id: 'pl_zero',
+      }),
+      makePerson({
+        id: 'p_g2_5',
+        full_name: 'GenTwo Five',
+        branch: 'alpha',
+        birth_year: 1678,
+        death_year: 1748,
+        primary_place_id: 'pl_chicago',
+      }),
+      // 6 people in Gen 3 (hits n <= 7 branch in Canterbury Roll)
+      makePerson({
+        id: 'p_g3_1',
+        full_name: 'GenThree One',
+        branch: 'alpha',
+        birth_year: 1710,
+        death_year: 1790,
+        primary_place_id: 'pl_chicago',
+        portrait_url: 'g3_1.jpg',
+      }),
+      makePerson({
+        id: 'p_g3_2',
+        full_name: 'GenThree Two',
+        branch: 'alpha',
+        birth_year: 1712,
+        death_year: 1792,
+        primary_place_id: 'pl_chicago',
+        portrait_url: 'g3_2.jpg',
+      }),
+      makePerson({
+        id: 'p_g3_3',
+        full_name: 'GenThree Three',
+        branch: 'beta',
+        birth_year: 1714,
+        death_year: 1794,
+        primary_place_id: 'pl_chicago',
+      }),
+      makePerson({
+        id: 'p_g3_4',
+        full_name: 'GenThree Four',
+        branch: 'beta',
+        birth_year: 1716,
+        death_year: 1796,
+        primary_place_id: 'pl_chicago',
+      }),
+      makePerson({
+        id: 'p_g3_5',
+        full_name: 'GenThree Five',
+        branch: 'gamma',
+        birth_year: 1718,
+        death_year: 1798,
+        primary_place_id: 'pl_chicago',
+      }),
+      makePerson({
+        id: 'p_g3_6',
+        full_name: 'GenThree Six',
+        branch: 'gamma',
+        birth_year: 1720,
+        death_year: 1800,
+        primary_place_id: 'pl_chicago',
+      }),
+      // Descendant in 1960 (320-year span!)
+      makePerson({
+        id: 'p_g4_modern',
+        full_name: 'Modern Descendant',
+        branch: 'alpha',
+        birth_year: 1890,
+        death_year: 1960,
+        primary_place_id: 'pl_chicago',
+      }),
+      makePerson({
+        id: 'p_nodates',
+        full_name: 'Undated Relative',
+        branch: 'alpha',
+        birth_year: null,
+        death_year: null,
+        primary_place_id: 'pl_missing',
+      }),
+    ];
+
+    const kinship: KinshipEdge[] = [
+      { from: 'p_root', to: 'p_root_sp', relation: 'spouse' },
+      { from: 'p_root', to: 'p_g2_1', relation: 'parent' },
+      { from: 'p_root', to: 'p_g2_2', relation: 'parent' },
+      { from: 'p_root', to: 'p_g2_3', relation: 'parent' },
+      { from: 'p_root', to: 'p_g2_4', relation: 'parent' },
+      { from: 'p_root', to: 'p_g2_5', relation: 'parent' },
+      { from: 'p_g2_1', to: 'p_g3_1', relation: 'parent' },
+      { from: 'p_g2_1', to: 'p_g3_2', relation: 'parent' },
+      { from: 'p_g2_1', to: 'p_g3_3', relation: 'parent' },
+      { from: 'p_g2_1', to: 'p_g3_4', relation: 'parent' },
+      { from: 'p_g2_1', to: 'p_g3_5', relation: 'parent' },
+      { from: 'p_g2_1', to: 'p_g3_6', relation: 'parent' },
+      { from: 'p_g3_1', to: 'p_g4_modern', relation: 'parent' },
+    ];
+
+    const spans: ResidenceSpan[] = [
+      {
+        id: 'sp_null',
+        person_id: 'p_g2_1',
+        place_id: 'pl_boston',
+        time_min: 1680,
+        time_max: 1700,
+        start_year: null,
+        end_year: 1700,
+        confidence_tier: 'Confirmed',
+        from_event_id: 'e1',
+        to_event_id: 'e2',
+      },
+      {
+        id: 'sp_a',
+        person_id: 'p_g2_1',
+        place_id: 'pl_boston',
+        time_min: 1680,
+        time_max: 1700,
+        start_year: 1680,
+        end_year: 1700,
+        confidence_tier: 'Confirmed',
+        from_event_id: 'e1',
+        to_event_id: 'e2',
+      },
+      {
+        id: 'sp_b',
+        person_id: 'p_g2_1',
+        place_id: 'pl_chicago',
+        time_min: 1700,
+        time_max: 1740,
+        start_year: 1700,
+        end_year: 1740,
+        confidence_tier: 'Confirmed',
+        from_event_id: 'e2',
+        to_event_id: 'e3',
+      },
+    ];
+
+    // 16 events across 1650-1950 including closely spaced ones and an undated one
+    const events: ArchiveEvent[] = [
+      makeEvent({
+        id: 'ev_undated',
+        title: 'Undated Notice',
+        year: null,
+        place_id: 'pl_boston',
+        participants: [{ person_id: 'p_g2_1', role: 'principal' }],
+      }),
+      makeEvent({
+        id: 'ev_move_same',
+        title: 'Move Same Year as Span',
+        category: 'migration',
+        year: 1700,
+        place_id: 'pl_chicago',
+        participants: [{ person_id: 'p_g2_1', role: 'principal' }],
+      }),
+      makeEvent({
+        id: 'ev_before_birth',
+        title: 'Early Family Charter Before Birth',
+        scope: 'national',
+        year: 1650,
+        place_id: 'pl_boston',
+        participants: [{ person_id: 'p_g2_1', role: 'principal' }],
+      }),
+      makeEvent({
+        id: 'ev_long_note',
+        title: 'Very Long Historical Milestone Event Title Spanning Many Words For Wrapping',
+        scope: 'national',
+        year: 1660,
+        place_id: 'pl_boston',
+        severity_rank: 5,
+        participants: [{ person_id: 'p_root', role: 'principal' }],
+      }),
+      ...Array.from({ length: 14 }, (_, idx) =>
+        makeEvent({
+          id: `ev_dense_${idx}`,
+          title: `Historical Turning Point ${idx + 1}`,
+          scope: idx % 2 === 0 ? 'national' : 'family',
+          year: 1680 + idx * 18,
+          place_id: idx % 2 === 0 ? 'pl_boston' : 'pl_chicago',
+          severity_rank: 3,
+          participants: [{ person_id: 'p_g2_1', role: 'principal' }],
+        })
+      ),
+    ];
+
+    const denseBundle: ArchiveBundle = {
+      meta: {
+        build_mode: 'public',
+        generated_at: '2026-01-01T00:00:00Z',
+        counts: {
+          people: people.length,
+          living_redacted: 0,
+          events: events.length,
+          residence_spans: spans.length,
+          places: places.length,
+          sources: 0,
+        },
+      },
+      people,
+      events,
+      residence_spans: spans,
+      places,
+      place_ancestors: { pl_boston: ['pl_state_a'], pl_chicago: ['pl_state_b'] },
+      kinship,
+      sources: [],
+    };
+
+    for (const preset of ALL_PRESETS) {
+      const res = renderArchivalWallPrint(denseBundle, { preset });
+      expect(res.svg).toContain('<svg');
+      expect(res.svg).toContain('Elder Founder');
+      expect(res.svg).toContain('Modern Descendant');
+    }
+  });
+});
