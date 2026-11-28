@@ -369,7 +369,7 @@ export function renderBraidedLithographSvg(archive: PreparedPrintArchive, physic
 
   const pivotGen = archive.focalPerson?.generation ?? Math.ceil(gens / 2);
 
-  // Architectural column guides & Roman generation headers
+  // Architectural column guides & Roman generation headers (dx compensates trailing letter-spacing)
   const colGuides: string[] = [];
   for (let g = 1; g <= gens; g += 1) {
     const { cx, maxBottom } = colBounds(g);
@@ -378,9 +378,9 @@ export function renderBraidedLithographSvg(archive: PreparedPrintArchive, physic
     const isPivotCol = g === pivotGen;
     colGuides.push(`
       <line x1="${cx.toFixed(1)}" y1="194" x2="${cx.toFixed(1)}" y2="${guideBottom.toFixed(1)}" stroke="${isPivotCol ? '#C9B18B' : '#D9CDB8'}" stroke-width="${isPivotCol ? 1.15 : 0.85}" stroke-dasharray="3,6" opacity="0.78" />
-      <text x="${cx.toFixed(1)}" y="146" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="13.5" font-weight="600" fill="${isPivotCol ? '#8C5319' : '#7A4612'}" letter-spacing="2.2">GEN ${romanNumeral(g)}</text>
+      <text x="${cx.toFixed(1)}" y="146" dx="1.1" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="13.5" font-weight="600" fill="${isPivotCol ? '#8C5319' : '#7A4612'}" letter-spacing="2.2">GEN ${romanNumeral(g)}</text>
       <text x="${cx.toFixed(1)}" y="168" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="12" fill="#5D4E3D">${esc(genYears[g - 1] as string)} · ${cnt} ${cnt === 1 ? 'LIFE' : 'LIVES'}</text>
-      <line x1="${(cx - 48).toFixed(1)}" y1="180" x2="${(cx + 48).toFixed(1)}" y2="180" stroke="${isPivotCol ? '#B57A2B' : '#1B2A41'}" stroke-width="${isPivotCol ? 1.8 : 1.25}" />
+      <line x1="${(cx - 58).toFixed(1)}" y1="180" x2="${(cx + 58).toFixed(1)}" y2="180" stroke="${isPivotCol ? '#B57A2B' : '#1B2A41'}" stroke-width="${isPivotCol ? 1.8 : 1.25}" />
     `);
   }
 
@@ -395,34 +395,34 @@ export function renderBraidedLithographSvg(archive: PreparedPrintArchive, physic
     const parent = archive.byId.get(parentId) as PrintPerson;
     const child = archive.byId.get(childId) as PrintPerson;
 
-    const x1 = a.cx + a.w / 2;
+    const x1 = a.cx + a.w / 2 - 1.5;
     const y1 = a.cy;
-    const x2 = b.cx - b.w / 2;
+    const x2 = b.cx - b.w / 2 + 1.5;
     const y2 = b.cy;
-    // Route edges crossing into title-block columns cleanly through the left architectural gutter
+    // Route edges crossing into title-block columns cleanly through the architectural gutter center
     const crossesGutter = x2 > titleBlockX - 20 && x1 < titleBlockX;
-    const xMid = crossesGutter ? Math.min((x1 + x2) / 2, titleBlockX - 26) : (x1 + x2) / 2;
+    const xMid = crossesGutter ? Math.min((x1 + x2) / 2, (x1 + titleBlockX) / 2 - 4) : (x1 + x2) / 2;
     const d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${xMid.toFixed(1)} ${y1.toFixed(1)}, ${xMid.toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
 
     if (parent.isDirectLine && child.isDirectLine) {
       threadsDirect.push(`
-        <path d="${d}" fill="none" stroke="#F5EFE2" stroke-width="11.6" stroke-linecap="round" opacity="0.92" />
-        <path d="${d}" fill="none" stroke="#1B2A41" stroke-width="7.2" stroke-linecap="round" opacity="0.95" />
-        <path d="${d}" fill="none" stroke="#D89C56" stroke-width="1.8" stroke-linecap="round" opacity="0.92" />
+        <path d="${d}" fill="none" stroke="#F5EFE2" stroke-width="11.6" stroke-linecap="butt" opacity="0.92" />
+        <path d="${d}" fill="none" stroke="#1B2A41" stroke-width="7.2" stroke-linecap="butt" opacity="0.95" />
+        <path d="${d}" fill="none" stroke="#D89C56" stroke-width="1.8" stroke-linecap="butt" opacity="0.92" />
       `);
     } else if (parent.isSpouseAncestor && (child.isSpouseAncestor || child.isDirectDescendant)) {
       threadsSpouse.push(`
-        <path d="${d}" fill="none" stroke="#F5EFE2" stroke-width="8.2" stroke-linecap="round" opacity="0.86" />
-        <path d="${d}" fill="none" stroke="#7A4612" stroke-width="4.6" stroke-linecap="round" opacity="0.86" />
-        <path d="${d}" fill="none" stroke="#DFAB64" stroke-width="1.25" stroke-linecap="round" opacity="0.88" />
+        <path d="${d}" fill="none" stroke="#F5EFE2" stroke-width="8.2" stroke-linecap="butt" opacity="0.86" />
+        <path d="${d}" fill="none" stroke="#7A4612" stroke-width="4.6" stroke-linecap="butt" opacity="0.86" />
+        <path d="${d}" fill="none" stroke="#DFAB64" stroke-width="1.25" stroke-linecap="butt" opacity="0.88" />
       `);
     } else {
       const palette = archive.branchByKey.get(child.branchKey) as NonNullable<
         ReturnType<typeof archive.branchByKey.get>
       >;
       threadsCollateral.push(`
-        <path d="${d}" fill="none" stroke="#F5EFE2" stroke-width="5.0" stroke-linecap="round" opacity="0.72" />
-        <path d="${d}" fill="none" stroke="${palette.soft}" stroke-width="2.2" stroke-linecap="round" opacity="0.62" />
+        <path d="${d}" fill="none" stroke="#F5EFE2" stroke-width="5.0" stroke-linecap="butt" opacity="0.72" />
+        <path d="${d}" fill="none" stroke="${palette.soft}" stroke-width="2.2" stroke-linecap="butt" opacity="0.62" />
       `);
     }
   }
@@ -441,17 +441,19 @@ export function renderBraidedLithographSvg(archive: PreparedPrintArchive, physic
       const x = a.cx;
       const my = (y1 + y2) / 2;
       const strokeCol = isFocalUnion ? '#B57A2B' : '#9B7544';
-      const sw = isFocalUnion ? 2.2 : 1.4;
-      const dSize = isFocalUnion ? 6.2 : 4.8;
+      const railOffset = isFocalUnion ? 3.0 : 2.6;
+      const sw = isFocalUnion ? 1.85 : 1.35;
+      const dSize = isFocalUnion ? 6.2 : 5.2;
+      const dStroke = isFocalUnion ? 1.65 : 1.35;
       spouseClasps.push(`
-        <line x1="${(x - 3.2).toFixed(1)}" y1="${y1.toFixed(1)}" x2="${(x - 3.2).toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${strokeCol}" stroke-width="${sw}" />
-        <line x1="${(x + 3.2).toFixed(1)}" y1="${y1.toFixed(1)}" x2="${(x + 3.2).toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${strokeCol}" stroke-width="${sw}" />
-        <polygon points="${x.toFixed(1)},${(my - dSize).toFixed(1)} ${(x + dSize).toFixed(1)},${my.toFixed(1)} ${x.toFixed(1)},${(my + dSize).toFixed(1)} ${(x - dSize).toFixed(1)},${my.toFixed(1)}" fill="${isFocalUnion ? '#FFFDF8' : '#F5EFE2'}" stroke="${strokeCol}" stroke-width="1.5" />
+        <line x1="${(x - railOffset).toFixed(1)}" y1="${y1.toFixed(1)}" x2="${(x - railOffset).toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${strokeCol}" stroke-width="${sw}" />
+        <line x1="${(x + railOffset).toFixed(1)}" y1="${y1.toFixed(1)}" x2="${(x + railOffset).toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${strokeCol}" stroke-width="${sw}" />
+        <polygon points="${x.toFixed(1)},${(my - dSize).toFixed(1)} ${(x + dSize).toFixed(1)},${my.toFixed(1)} ${x.toFixed(1)},${(my + dSize).toFixed(1)} ${(x - dSize).toFixed(1)},${my.toFixed(1)}" fill="${isFocalUnion ? '#FFFDF8' : '#F5EFE2'}" stroke="${strokeCol}" stroke-width="${dStroke}" />
       `);
     }
   }
 
-  // Museum-grade archival cards with 3.5px branch bar, circular sepia portraits, full wrapped names
+  // Museum-grade archival cards with rounded-corner branch bar, circular sepia portraits, full wrapped names
   const clipDefs: string[] = [];
   const cardsSvg: string[] = [];
 
@@ -465,18 +467,18 @@ export function renderBraidedLithographSvg(archive: PreparedPrintArchive, physic
     const borderCol = pt.isFocal ? '#B57A2B' : p.isDirectLine ? '#1B2A41' : palette.soft;
     const fillCol = pt.isFocal ? '#FFFDF8' : '#FCF9F2';
 
-    const barSvg = `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="3.5" height="${pt.h}" fill="${pt.isFocal ? '#B57A2B' : palette.main}" />`;
-    const innerGildedRule = pt.isFocal
-      ? `<rect x="${(x + 4.5).toFixed(1)}" y="${(y + 4.5).toFixed(1)}" width="${(pt.w - 9).toFixed(1)}" height="${pt.h - 9}" rx="1.5" fill="none" stroke="#DFBF88" stroke-width="0.9" />`
-      : '';
+    // Symmetric double-gilded frame on focal cards; flush rounded-left branch bar on standard cards
+    const barSvg = pt.isFocal
+      ? `<rect x="${(x + 5).toFixed(1)}" y="${(y + 5).toFixed(1)}" width="${(pt.w - 10).toFixed(1)}" height="${pt.h - 10}" rx="1.5" fill="none" stroke="#DFBF88" stroke-width="0.95" />`
+      : `<path d="M ${(x + 3.5).toFixed(1)} ${y.toFixed(1)} L ${(x + 3).toFixed(1)} ${y.toFixed(1)} Q ${x.toFixed(1)} ${y.toFixed(1)} ${x.toFixed(1)} ${(y + 3).toFixed(1)} L ${x.toFixed(1)} ${(y + pt.h - 3).toFixed(1)} Q ${x.toFixed(1)} ${(y + pt.h).toFixed(1)} ${(x + 3).toFixed(1)} ${(y + pt.h).toFixed(1)} L ${(x + 3.5).toFixed(1)} ${(y + pt.h).toFixed(1)} Z" fill="${palette.main}" />`;
 
     let portraitSvg = '';
-    let textLeftX = x + 15;
+    let textLeftX = x + 16;
     let maxNameChars = pt.isFocal ? 24 : 25;
 
     if (p.portraitHref) {
       const pr = pt.isFocal ? 30 : 26;
-      const pcx = x + 12 + pr;
+      const pcx = x + (pt.isFocal ? 16 : 14) + pr;
       const pcy = pt.cy;
       clipDefs.push(
         `<clipPath id="p4_clip_${esc(p.id)}"><circle cx="${pcx.toFixed(1)}" cy="${pcy.toFixed(1)}" r="${(pr - 2).toFixed(1)}" /></clipPath>`
@@ -497,10 +499,14 @@ export function renderBraidedLithographSvg(archive: PreparedPrintArchive, physic
     const nameFontSize = 16.5 + focalBoost * 1.5 - multi;
     const dateFontSize = 12 + focalBoost * 0.5;
     const placeFontSize = 12.5 + focalBoost * 0.5;
-    const lineStep = 18 + focalBoost * 1.5;
-    const l1Y = pt.cy - (placeShort ? 13 : 4) - multi * 8.5;
-    const dateY = l1Y + multi * lineStep + 18.5 + focalBoost * 1.5;
-    const placeY = dateY + 16.5 + focalBoost * 1.5;
+    const lineStep = 16.5 + focalBoost * 1.5;
+    const dateGap = 16.5 + focalBoost * 1.5;
+    const placeGap = 15.5 + focalBoost;
+    const capH = nameFontSize * 0.72;
+    const blockH = capH + multi * lineStep + dateGap + (placeShort ? placeGap : 0);
+    const l1Y = pt.cy - blockH / 2 + capH - 0.5;
+    const dateY = l1Y + multi * lineStep + dateGap;
+    const placeY = dateY + placeGap;
     const nameWeight = pt.isFocal || p.isDirectLine ? 600 : 500;
     const nameMarkup = nameLines
       .map(
@@ -511,10 +517,8 @@ export function renderBraidedLithographSvg(archive: PreparedPrintArchive, physic
 
     cardsSvg.push(`
       <g class="loom-card" data-id="${esc(p.id)}">
-        <rect x="${(x + 2.5).toFixed(1)}" y="${(y + 3.5).toFixed(1)}" width="${pt.w.toFixed(1)}" height="${pt.h}" rx="3" fill="#1B2A41" opacity="0.075" />
-        <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${pt.w.toFixed(1)}" height="${pt.h}" rx="3" fill="${fillCol}" stroke="${borderCol}" stroke-width="${pt.isFocal ? 2.4 : p.isDirectLine ? 1.5 : 1.0}" />
+        <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${pt.w.toFixed(1)}" height="${pt.h}" rx="3" fill="${fillCol}" stroke="${borderCol}" stroke-width="${pt.isFocal ? 2.2 : p.isDirectLine ? 1.5 : 1.0}" filter="url(#cardShadow4)" />
         ${barSvg}
-        ${innerGildedRule}
         ${portraitSvg}
         ${nameMarkup}
         <text x="${textLeftX.toFixed(1)}" y="${dateY.toFixed(1)}" font-family="${PRINT_MONO_FONT}" font-size="${dateFontSize}" font-weight="500" fill="${palette.main}">${esc(p.lifespanLabel)}</text>
@@ -526,8 +530,8 @@ export function renderBraidedLithographSvg(archive: PreparedPrintArchive, physic
   // Swiss/Beaux-Arts Title Block: Lives per Generation bar chart
   const maxGenCount = Math.max(1, ...genCounts);
   const visibleCounts = genCounts.slice(0, 12);
-  const barStep = Math.min(40, Math.floor(405 / Math.max(1, visibleCounts.length)));
-  const barW = Math.max(14, Math.min(25, barStep - 10));
+  const barStep = Math.min(44, Math.floor(460 / Math.max(1, visibleCounts.length)));
+  const barW = Math.max(14, Math.min(28, barStep - 12));
   const barChartSvg = visibleCounts
     .map((cnt, idx) => {
       const bx = idx * barStep;
@@ -535,7 +539,7 @@ export function renderBraidedLithographSvg(archive: PreparedPrintArchive, physic
       const by = 86 - bh;
       const isPivot = idx + 1 === pivotGen;
       return `
-        <rect x="${bx}" y="${by}" width="${barW}" height="${bh}" rx="1" fill="${isPivot ? '#8C5319' : '#1B2A41'}" opacity="${isPivot ? 0.94 : 0.82}" />
+        <rect x="${bx}" y="${by}" width="${barW}" height="${bh}" fill="${isPivot ? '#8C5319' : '#1B2A41'}" opacity="${isPivot ? 0.94 : 0.82}" />
         <text x="${bx + barW / 2}" y="${by - 6}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="11.5" font-weight="600" fill="#1B2A41">${cnt}</text>
         <text x="${bx + barW / 2}" y="104" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="10.5" fill="#6B5A45">${romanNumeral(idx + 1)}</text>
       `;
@@ -551,7 +555,7 @@ export function renderBraidedLithographSvg(archive: PreparedPrintArchive, physic
     const isHalf = i % 2 === 0;
     const th = isInch ? 15 : isHalf ? 10 : 5.5;
     rulerTicks.push(
-      `<line x1="${rx}" y1="0" x2="${rx}" y2="${th}" stroke="#1B2A41" stroke-width="${isInch ? 1.6 : 0.9}" />`
+      `<line x1="${rx}" y1="0" x2="${rx}" y2="${th}" stroke="#1B2A41" stroke-width="${isInch ? 1.6 : 0.9}" shape-rendering="crispEdges" />`
     );
     if (isInch) {
       rulerTicks.push(
@@ -560,21 +564,21 @@ export function renderBraidedLithographSvg(archive: PreparedPrintArchive, physic
     }
   }
 
-  // Weighted thread legend reflecting actual double-ink weave + marriage clasp key
+  // Weighted thread legend reflecting actual double-ink weave + marriage clasp key (exact 0..54 edge alignment)
   const branchLegendRows = archive.branches.slice(0, 4).map((b, idx) => {
     const y = 40 + idx * 33;
     const lineMarkup =
       idx === 0
         ? `
-          <line x1="0" y1="${y}" x2="54" y2="${y}" stroke="#1B2A41" stroke-width="7.0" stroke-linecap="round" />
-          <line x1="0" y1="${y}" x2="54" y2="${y}" stroke="#D89C56" stroke-width="1.8" stroke-linecap="round" />
+          <line x1="3.5" y1="${y}" x2="50.5" y2="${y}" stroke="#1B2A41" stroke-width="7.0" stroke-linecap="round" />
+          <line x1="3.5" y1="${y}" x2="50.5" y2="${y}" stroke="#D89C56" stroke-width="1.8" stroke-linecap="round" />
         `
         : idx === 1
           ? `
-            <line x1="0" y1="${y}" x2="54" y2="${y}" stroke="#7A4612" stroke-width="4.5" stroke-linecap="round" />
-            <line x1="0" y1="${y}" x2="54" y2="${y}" stroke="#DFAB64" stroke-width="1.2" stroke-linecap="round" />
+            <line x1="2.25" y1="${y}" x2="51.75" y2="${y}" stroke="#7A4612" stroke-width="4.5" stroke-linecap="round" />
+            <line x1="2.25" y1="${y}" x2="51.75" y2="${y}" stroke="#DFAB64" stroke-width="1.2" stroke-linecap="round" />
           `
-          : `<line x1="0" y1="${y}" x2="54" y2="${y}" stroke="${b.soft}" stroke-width="2.4" stroke-linecap="round" />`;
+          : `<line x1="1.2" y1="${y}" x2="52.8" y2="${y}" stroke="${b.soft}" stroke-width="2.4" stroke-linecap="round" />`;
     return `
       ${lineMarkup}
       <text x="68" y="${y + 5}" font-family="${PRINT_SERIF_FONT}" font-size="15.5" font-weight="${idx === 0 ? 600 : 400}" fill="#1B2A41">${esc(b.label)}</text>
@@ -582,9 +586,9 @@ export function renderBraidedLithographSvg(archive: PreparedPrintArchive, physic
   });
   const claspLegendY = 40 + branchLegendRows.length * 33;
   const marriageLegendRow = `
-    <line x1="0" y1="${claspLegendY - 2.6}" x2="54" y2="${claspLegendY - 2.6}" stroke="#B57A2B" stroke-width="1.5" />
-    <line x1="0" y1="${claspLegendY + 2.6}" x2="54" y2="${claspLegendY + 2.6}" stroke="#B57A2B" stroke-width="1.5" />
-    <polygon points="27,${claspLegendY - 5.2} 32.2,${claspLegendY} 27,${claspLegendY + 5.2} 21.8,${claspLegendY}" fill="#FCF9F2" stroke="#B57A2B" stroke-width="1.4" />
+    <line x1="0" y1="${claspLegendY - 2.6}" x2="54" y2="${claspLegendY - 2.6}" stroke="#B57A2B" stroke-width="1.35" />
+    <line x1="0" y1="${claspLegendY + 2.6}" x2="54" y2="${claspLegendY + 2.6}" stroke="#B57A2B" stroke-width="1.35" />
+    <polygon points="27,${claspLegendY - 5.2} 32.2,${claspLegendY} 27,${claspLegendY + 5.2} 21.8,${claspLegendY}" fill="#FCF9F2" stroke="#B57A2B" stroke-width="1.35" />
     <text x="68" y="${claspLegendY + 5}" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="15" fill="#5D4E3D">Documented Marriage Union</text>
   `;
 
@@ -612,6 +616,12 @@ export function renderBraidedLithographSvg(archive: PreparedPrintArchive, physic
       <filter id="sepiaCameo4">
         <feColorMatrix type="matrix" values="0.39 0.72 0.17 0 0.02  0.34 0.65 0.15 0 0.01  0.26 0.50 0.13 0 0  0 0 0 1 0" />
       </filter>
+      <filter id="cardShadow4" x="-8%" y="-12%" width="116%" height="132%">
+        <feDropShadow dx="0" dy="2.5" stdDeviation="3.2" flood-color="#1B2A41" flood-opacity="0.11" />
+      </filter>
+      <filter id="titleShadow4" x="-4%" y="-4%" width="108%" height="112%">
+        <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#1B2A41" flood-opacity="0.09" />
+      </filter>
       ${clipDefs.join('\n')}
     </defs>
 
@@ -621,7 +631,7 @@ export function renderBraidedLithographSvg(archive: PreparedPrintArchive, physic
     <rect x="54" y="54" width="${W - 108}" height="${H - 108}" fill="none" stroke="#7A4612" stroke-width="0.95" />
 
     <text x="92" y="96" font-family="${PRINT_MONO_FONT}" font-size="13.5" font-weight="600" fill="#7A4612" letter-spacing="3.5">KINLOOM SIGNATURE PLATE IV · BRAIDED ARCHITECTURAL LOOM LITHOGRAPH</text>
-    <text x="3508" y="96" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="13.5" font-weight="500" fill="#1B2A41" letter-spacing="2">CHRONOLOGICAL FLOW ${esc(yearSpan)} · ${esc(physicalSizeLabel.toUpperCase())}</text>
+    <text x="3508" y="96" dx="2" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="13.5" font-weight="500" fill="#1B2A41" letter-spacing="2">CHRONOLOGICAL FLOW ${esc(yearSpan)} · ${esc(physicalSizeLabel.toUpperCase())}</text>
     <line x1="92" y1="112" x2="3508" y2="112" stroke="#1B2A41" stroke-width="1.2" />
 
     <g id="column-guides">${colGuides.join('\n')}</g>
@@ -632,8 +642,7 @@ export function renderBraidedLithographSvg(archive: PreparedPrintArchive, physic
     <g id="cards">${cardsSvg.join('\n')}</g>
 
     <g id="title-block" transform="translate(${titleBlockX}, ${titleBlockY})">
-      <rect x="4" y="5" width="${titleBlockW}" height="${titleBlockH}" fill="#1B2A41" opacity="0.06" />
-      <rect x="0" y="0" width="${titleBlockW}" height="${titleBlockH}" fill="#FCF9F2" stroke="#1B2A41" stroke-width="2.2" />
+      <rect x="0" y="0" width="${titleBlockW}" height="${titleBlockH}" fill="#FCF9F2" stroke="#1B2A41" stroke-width="2.2" filter="url(#titleShadow4)" />
       <rect x="8" y="8" width="${titleBlockW - 16}" height="${titleBlockH - 16}" fill="none" stroke="#B57A2B" stroke-width="0.9" />
       <path d="M 16 26 L 16 16 L 26 16 M ${titleBlockW - 26} 16 L ${titleBlockW - 16} 16 L ${titleBlockW - 16} 26 M 16 ${titleBlockH - 26} L 16 ${titleBlockH - 16} L 26 ${titleBlockH - 16} M ${titleBlockW - 26} ${titleBlockH - 16} L ${titleBlockW - 16} ${titleBlockH - 16} L ${titleBlockW - 16} ${titleBlockH - 26}" fill="none" stroke="#1B2A41" stroke-width="1.2" />
 
@@ -648,12 +657,12 @@ export function renderBraidedLithographSvg(archive: PreparedPrintArchive, physic
         ${marriageLegendRow}
       </g>
 
-      <line x1="466" y1="${titleRuleY + 18}" x2="466" y2="452" stroke="#C9B99B" stroke-width="1" />
+      <line x1="436" y1="${titleRuleY + 18}" x2="436" y2="452" stroke="#C9B99B" stroke-width="1" />
 
-      <g transform="translate(500, ${titleRuleY + 30})">
+      <g transform="translate(472, ${titleRuleY + 30})">
         <text x="0" y="14" font-family="${PRINT_MONO_FONT}" font-size="12" font-weight="600" fill="#7A4612" letter-spacing="2">LIVES PER GENERATION (TOTAL ${archive.stats.peopleCount})</text>
-        <g transform="translate(8, 56)">
-          <line x1="0" y1="86" x2="${chartBaseW}" y2="86" stroke="#C9B99B" stroke-width="1" />
+        <g transform="translate(0, 56)">
+          <line x1="-3" y1="86" x2="${chartBaseW + 3}" y2="86" stroke="#B5A486" stroke-width="1.2" shape-rendering="crispEdges" />
           ${barChartSvg}
         </g>
       </g>
@@ -663,14 +672,14 @@ export function renderBraidedLithographSvg(archive: PreparedPrintArchive, physic
       <g transform="translate(36, 504)">
         <text x="0" y="12" font-family="${PRINT_MONO_FONT}" font-size="12" font-weight="600" fill="#7A4612" letter-spacing="2">PRINT SIZING RULER (1:1 AT ${esc(physicalSizeLabel.toUpperCase())})</text>
         <g transform="translate(0, 28)">
-          <line x1="0" y1="0" x2="500" y2="0" stroke="#1B2A41" stroke-width="1.6" />
+          <line x1="-0.8" y1="0" x2="500.8" y2="0" stroke="#1B2A41" stroke-width="1.6" shape-rendering="crispEdges" />
           ${rulerTicks.join('\n')}
         </g>
         <text x="0" y="102" font-family="${PRINT_MONO_FONT}" font-size="12" fill="#5A4B3A">${archive.stats.peopleCount} DOCUMENTED LIVES · ${archive.stats.portraitsCount} PORTRAITS${archive.stats.redactedCount > 0 ? ` · ${archive.stats.redactedCount} LIVING REDACTED` : ''}</text>
         <text x="0" y="128" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="14.5" fill="#6B5A45">Kinloom Architectural Braided Lineage · Printed on Warm Rag</text>
       </g>
 
-      ${renderBuiltWithKinloomBadge({ x: 746, y: 558, dark: false, scale: 1.65 })}
+      ${renderBuiltWithKinloomBadge({ x: 762, y: 548, dark: false, scale: 1.65 })}
     </g>
   </svg>`;
 }
