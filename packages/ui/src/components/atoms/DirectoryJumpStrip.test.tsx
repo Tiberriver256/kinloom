@@ -32,63 +32,62 @@ function mountEl(element: React.ReactElement): HTMLDivElement {
   return container;
 }
 
+function makeRect(top: number, left = 0, width = 100, height = 40): DOMRect {
+  return {
+    top,
+    left,
+    width,
+    height,
+    right: left + width,
+    bottom: top + height,
+    x: left,
+    y: top,
+    toJSON: () => ({}),
+  };
+}
+
+function setWindowScroll(scrollY: number, innerHeight = 800, scrollHeight = 2400): void {
+  Object.defineProperty(window, 'scrollY', { configurable: true, value: scrollY });
+  Object.defineProperty(window, 'innerHeight', { configurable: true, value: innerHeight });
+  Object.defineProperty(document.documentElement, 'scrollHeight', {
+    configurable: true,
+    value: scrollHeight,
+  });
+}
+
 afterEach(() => {
   while (cleanups.length > 0) {
     cleanups.pop()?.();
   }
+  setWindowScroll(0, 768, 0);
   vi.restoreAllMocks();
 });
 
 describe('DirectoryJumpStrip shared primitive (#85)', () => {
-  it('tracks scroll-spy via IntersectionObserver, marks active aria-current="location", centers active link, and supports click lock + keyboard traversal', () => {
-    const callbacks: Array<{
-      cb: IntersectionObserverCallback;
-      options?: IntersectionObserverInit | undefined;
-      targets: Element[];
-    }> = [];
-
-    class MockIntersectionObserver implements IntersectionObserver {
-      readonly root = null;
-      readonly rootMargin = '';
-      readonly scrollMargin = '';
-      readonly thresholds = [0];
-      private readonly record: {
-        cb: IntersectionObserverCallback;
-        options?: IntersectionObserverInit | undefined;
-        targets: Element[];
-      };
-
-      constructor(cb: IntersectionObserverCallback, options?: IntersectionObserverInit) {
-        this.record = { cb, options, targets: [] };
-        callbacks.push(this.record);
-      }
-
-      observe(target: Element): void {
-        this.record.targets.push(target);
-      }
-
-      unobserve(): void {}
-      disconnect(): void {}
-      takeRecords(): IntersectionObserverEntry[] {
-        return [];
-      }
-    }
-
-    const originalIO = globalThis.IntersectionObserver;
-    globalThis.IntersectionObserver = MockIntersectionObserver;
-    const originalCssSupports = globalThis.CSS?.supports;
-    if (globalThis.CSS) {
-      globalThis.CSS.supports = () => false;
-    }
-
-    const scrollSpy = vi.fn();
+  it('highlights the first era at scrollY = 0, tracks vertical scroll deterministically without calling scrollIntoView, and restores the first era when scrolling back to top', () => {
+    const scrollIntoViewSpy = vi.fn();
     const originalScrollIntoView = Element.prototype.scrollIntoView;
-    Element.prototype.scrollIntoView = scrollSpy;
+    Element.prototype.scrollIntoView = scrollIntoViewSpy;
+
+    const windowScrollToSpy = vi.fn();
+    const originalWindowScrollTo = window.scrollTo;
+    window.scrollTo = windowScrollToSpy;
+
+    // Run rAF synchronously in test for deterministic scroll-spy assertions.
+    const rafSpy = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((cb: FrameRequestCallback) => {
+        cb(0);
+        return 1;
+      });
+
+    setWindowScroll(0, 800, 2600);
 
     const onSelectLiving = vi.fn();
     const items: DirectoryJumpStripItem[] = [
-      { id: 'sec-1700s', label: '1700s', count: 12 },
-      { id: 'sec-1800s', label: '1800–49', count: 18 },
+      { id: 'sec-before-1700', label: 'Before 1700', count: 5 },
+      { id: 'sec-1700s', label: '1700s', count: 14 },
+      { id: 'sec-1800s', label: '1800–49', count: 12 },
       { id: 'sec-living', label: 'Living', count: 4, onSelect: onSelectLiving },
     ];
 
@@ -96,50 +95,145 @@ describe('DirectoryJumpStrip shared primitive (#85)', () => {
       const container = mountEl(
         <div>
           <DirectoryJumpStrip items={items} ariaLabel="Jump to era" showCounts={true} />
+          <section id="sec-before-1700" />
           <section id="sec-1700s" />
           <section id="sec-1800s" />
           <section id="sec-living" />
         </div>
       );
 
-      const nav = container.querySelector('nav[aria-label="Jump to era"]');
+      const nav = container.querySelector('nav[aria-label="Jump to era"]') as HTMLElement;
       expect(nav).not.toBeNull();
       const links = [...container.querySelectorAll<HTMLAnchorElement>('nav a')];
-      expect(links).toHaveLength(3);
-      expect(links[0]?.getAttribute('aria-current')).toBe('location');
-      expect(links[0]?.textContent).toBe('1700s (12)');
+      expect(links).toHaveLength(4);
 
-      // Trigger overflow edge-fade fallback observer (first observer)
-      const fadeObserver = callbacks.find((c) => c.options?.root === nav);
-      expect(fadeObserver).toBeDefined();
-      act(() => {
-        fadeObserver?.cb(
-          [
-            { target: links[0] as Element, intersectionRatio: 0.5 } as IntersectionObserverEntry,
-            { target: links[2] as Element, intersectionRatio: 0.5 } as IntersectionObserverEntry,
-          ],
-          {} as IntersectionObserver
-        );
+      const secBefore1700 = container.querySelector('#sec-before-1700') as HTMLElement;
+      const sec1700s = container.querySelector('#sec-1700s') as HTMLElement;
+      const sec1800s = container.querySelector('#sec-1800s') as HTMLElement;
+      const secLiving = container.querySelector('#sec-living') as HTMLElement;
+
+      // Simulate sticky jump strip at bottom=150 (threshold = 174), overflowing horizontally (width 320, scrollWidth 640).
+      let navScrollLeft = 0;
+      const navScrollToSpy = vi.fn((options?: ScrollToOptions | number) => {
+        if (typeof options === 'object' && options !== null && typeof options.left === 'number') {
+          navScrollLeft = options.left;
+        }
       });
-      expect(nav?.classList.contains('is-scrollable-start')).toBe(true);
-      expect(nav?.classList.contains('is-scrollable-end')).toBe(true);
+      Object.defineProperty(nav, 'scrollWidth', { configurable: true, value: 640 });
+      Object.defineProperty(nav, 'clientWidth', { configurable: true, value: 320 });
+      Object.defineProperty(nav, 'scrollLeft', {
+        configurable: true,
+        get: () => navScrollLeft,
+        set: (v: number) => {
+          navScrollLeft = v;
+        },
+      });
+      nav.scrollTo = navScrollToSpy as unknown as typeof nav.scrollTo;
+      vi.spyOn(nav, 'getBoundingClientRect').mockReturnValue(makeRect(102, 0, 320, 48));
 
-      // Trigger scroll-spy observer for sec-1800s
-      const spyObserver = callbacks.find((c) => c.options?.root === undefined);
-      expect(spyObserver).toBeDefined();
-      const sec1800 = container.querySelector('#sec-1800s') as Element;
+      // Place pills horizontally across the 640px strip.
+      vi.spyOn(links[0] as HTMLElement, 'getBoundingClientRect').mockImplementation(() =>
+        makeRect(102, 8 - navScrollLeft, 130, 44)
+      );
+      vi.spyOn(links[1] as HTMLElement, 'getBoundingClientRect').mockImplementation(() =>
+        makeRect(102, 146 - navScrollLeft, 110, 44)
+      );
+      vi.spyOn(links[2] as HTMLElement, 'getBoundingClientRect').mockImplementation(() =>
+        makeRect(102, 360 - navScrollLeft, 120, 44)
+      );
+      vi.spyOn(links[3] as HTMLElement, 'getBoundingClientRect').mockImplementation(() =>
+        makeRect(102, 500 - navScrollLeft, 110, 44)
+      );
+
+      // At scrollY = 0, first section is below the fold/header (~380px): first era MUST be active, never second.
+      const sectionTops = {
+        before1700: 380,
+        s1700s: 920,
+        s1800s: 1600,
+        living: 2200,
+      };
+      vi.spyOn(secBefore1700, 'getBoundingClientRect').mockImplementation(() =>
+        makeRect(sectionTops.before1700, 0, 360, 500)
+      );
+      vi.spyOn(sec1700s, 'getBoundingClientRect').mockImplementation(() =>
+        makeRect(sectionTops.s1700s, 0, 360, 600)
+      );
+      vi.spyOn(sec1800s, 'getBoundingClientRect').mockImplementation(() =>
+        makeRect(sectionTops.s1800s, 0, 360, 500)
+      );
+      vi.spyOn(secLiving, 'getBoundingClientRect').mockImplementation(() =>
+        makeRect(sectionTops.living, 0, 360, 350)
+      );
+
+      expect(links[0]?.getAttribute('aria-current')).toBe('location');
+      expect(links[0]?.classList.contains('is-active')).toBe(true);
+      expect(links[1]?.getAttribute('aria-current')).toBeNull();
+      expect(links[0]?.textContent).toBe('Before 1700 (5)');
+
+      // Scroll slightly (scrollY = 80) while Before 1700 hasn't crossed threshold yet -> still first era.
+      setWindowScroll(80, 800, 2600);
+      sectionTops.before1700 = 300;
+      sectionTops.s1700s = 840;
       act(() => {
-        spyObserver?.cb(
-          [{ target: sec1800, isIntersecting: true } as IntersectionObserverEntry],
-          {} as IntersectionObserver
-        );
+        window.dispatchEvent(new Event('scroll'));
+      });
+      expect(links[0]?.getAttribute('aria-current')).toBe('location');
+
+      // Scroll past 1700s heading (top = 150 <= threshold 174) -> 1700s becomes active.
+      setWindowScroll(770, 800, 2600);
+      sectionTops.before1700 = -390;
+      sectionTops.s1700s = 150;
+      sectionTops.s1800s = 830;
+      act(() => {
+        window.dispatchEvent(new Event('scroll'));
       });
       expect(links[1]?.getAttribute('aria-current')).toBe('location');
       expect(links[0]?.getAttribute('aria-current')).toBeNull();
-      expect(scrollSpy).toHaveBeenCalled();
 
-      // Keyboard navigation: ArrowRight, ArrowLeft, End, Home
+      // Scroll past 1800-49 heading (pill is off-screen right at left=360) -> horizontally scrolls strip ONLY.
+      setWindowScroll(1450, 800, 2600);
+      sectionTops.before1700 = -1070;
+      sectionTops.s1700s = -530;
+      sectionTops.s1800s = 150;
+      sectionTops.living = 750;
+      act(() => {
+        window.dispatchEvent(new Event('scroll'));
+      });
+      expect(links[2]?.getAttribute('aria-current')).toBe('location');
+      expect(navScrollToSpy).toHaveBeenCalledWith({ left: expect.any(Number), behavior: 'auto' });
+      expect(navScrollLeft).toBeGreaterThan(0);
+
+      // Scroll all the way to the bottom -> bottom-of-page guard activates Living even if its top > threshold.
+      setWindowScroll(1800, 800, 2600);
+      sectionTops.living = 400;
+      act(() => {
+        window.dispatchEvent(new Event('scroll'));
+      });
+      expect(links[3]?.getAttribute('aria-current')).toBe('location');
+
+      // Scroll all the way back to top (scrollY = 0) -> immediately restores first era (Before 1700).
+      setWindowScroll(0, 800, 2600);
+      sectionTops.before1700 = 380;
+      sectionTops.s1700s = 920;
+      sectionTops.s1800s = 1600;
+      sectionTops.living = 2200;
+      act(() => {
+        window.dispatchEvent(new Event('scroll'));
+      });
+      expect(links[0]?.getAttribute('aria-current')).toBe('location');
+      expect(links[1]?.getAttribute('aria-current')).toBeNull();
+
+      // Verify scrollIntoView and window.scrollTo were NEVER called during any scroll-spy update!
+      expect(scrollIntoViewSpy).not.toHaveBeenCalled();
+      expect(windowScrollToSpy).not.toHaveBeenCalled();
+      expect(window.scrollY).toBe(0);
+
+      // Keyboard navigation: ArrowRight, End, Home, ArrowLeft, and unhandled key no-op
       links[0]?.focus();
+      act(() => {
+        links[0]?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      });
+      expect(document.activeElement).toBe(links[0]);
       act(() => {
         links[0]?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
       });
@@ -147,34 +241,162 @@ describe('DirectoryJumpStrip shared primitive (#85)', () => {
       act(() => {
         links[1]?.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
       });
-      expect(document.activeElement).toBe(links[2]);
+      expect(document.activeElement).toBe(links[3]);
       act(() => {
-        links[2]?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+        links[3]?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
       });
       expect(document.activeElement).toBe(links[0]);
       act(() => {
         links[0]?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
       });
-      expect(document.activeElement).toBe(links[2]);
+      expect(document.activeElement).toBe(links[3]);
 
-      // Click activates immediately and invokes onSelect
+      // Click activates immediately, invokes onSelect, and holds lock during programmatic scroll...
       act(() => {
-        links[2]?.click();
+        links[3]?.click();
       });
-      expect(links[2]?.getAttribute('aria-current')).toBe('location');
+      expect(links[3]?.getAttribute('aria-current')).toBe('location');
       expect(onSelectLiving).toHaveBeenCalledTimes(1);
+
+      setWindowScroll(770, 800, 2600);
+      sectionTops.before1700 = -390;
+      sectionTops.s1700s = 150;
+      sectionTops.s1800s = 830;
+      act(() => {
+        window.dispatchEvent(new Event('scroll'));
+      });
+      // Still locked on Living while click lock is active
+      expect(links[3]?.getAttribute('aria-current')).toBe('location');
+
+      // ...but manual user input (wheel / touchstart / pointerdown) immediately cancels the click lock!
+      act(() => {
+        window.dispatchEvent(new Event('touchstart'));
+        window.dispatchEvent(new Event('scroll'));
+      });
+      expect(links[1]?.getAttribute('aria-current')).toBe('location');
+      expect(scrollIntoViewSpy).not.toHaveBeenCalled();
     } finally {
-      globalThis.IntersectionObserver = originalIO;
-      if (globalThis.CSS && originalCssSupports) {
-        globalThis.CSS.supports = originalCssSupports;
-      }
+      rafSpy.mockRestore();
       Element.prototype.scrollIntoView = originalScrollIntoView;
+      window.scrollTo = originalWindowScrollTo;
+    }
+  });
+
+  it('falls back to nav.scrollLeft when nav.scrollTo is unavailable, coalesces async rAF frames, handles missing DOM targets, and skips no-op horizontal scrolls', () => {
+    const queuedFrames: FrameRequestCallback[] = [];
+    const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+    const rafSpy = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((cb: FrameRequestCallback) => {
+        queuedFrames.push(cb);
+        return queuedFrames.length;
+      });
+
+    setWindowScroll(0, 800, 2000);
+
+    const items: DirectoryJumpStripItem[] = [
+      { id: 'sec-a', label: 'A' },
+      { id: 'sec-b', label: 'B' },
+    ];
+
+    try {
+      // Also verify missing DOM targets when scrolled past top guard defaults cleanly to first item.
+      setWindowScroll(400, 800, 2000);
+      const missingDomContainer = mountEl(
+        <DirectoryJumpStrip
+          items={[
+            { id: 'missing-1', label: 'One' },
+            { id: 'missing-2', label: 'Two' },
+          ]}
+          ariaLabel="Missing targets"
+        />
+      );
+      expect(missingDomContainer.querySelector('a')?.getAttribute('aria-current')).toBe('location');
+
+      setWindowScroll(0, 800, 2000);
+      const container = mountEl(
+        <div>
+          <DirectoryJumpStrip items={items} ariaLabel="Jump to letter" compact={true} showCounts={false} />
+          <section id="sec-a" />
+          <section id="sec-b" />
+        </div>
+      );
+
+      const nav = container.querySelector('nav') as HTMLElement;
+      const links = [...container.querySelectorAll<HTMLAnchorElement>('nav a')];
+      const secA = container.querySelector('#sec-a') as HTMLElement;
+      const secB = container.querySelector('#sec-b') as HTMLElement;
+
+      // Remove nav.scrollTo to exercise the direct nav.scrollLeft fallback.
+      Object.defineProperty(nav, 'scrollTo', { configurable: true, value: undefined });
+      Object.defineProperty(nav, 'scrollWidth', { configurable: true, value: 600 });
+      Object.defineProperty(nav, 'clientWidth', { configurable: true, value: 300 });
+      let currentScrollLeft = 0;
+      const scrollLeftSetter = vi.fn((v: number) => {
+        currentScrollLeft = v;
+      });
+      Object.defineProperty(nav, 'scrollLeft', {
+        configurable: true,
+        get: () => currentScrollLeft,
+        set: scrollLeftSetter,
+      });
+      // navBottom = 0 exercises DEFAULT_STICKY_THRESHOLD_PX (140).
+      vi.spyOn(nav, 'getBoundingClientRect').mockReturnValue(makeRect(0, 0, 300, 0));
+      vi.spyOn(links[0] as HTMLElement, 'getBoundingClientRect').mockReturnValue(makeRect(0, 8, 80, 40));
+      vi.spyOn(links[1] as HTMLElement, 'getBoundingClientRect').mockReturnValue(makeRect(0, 420, 80, 40));
+      vi.spyOn(secA, 'getBoundingClientRect').mockReturnValue(makeRect(-100, 0, 300, 200));
+      vi.spyOn(secB, 'getBoundingClientRect').mockReturnValue(makeRect(100, 0, 300, 200));
+
+      // Dispatch two rapid scroll events before rAF flushes -> coalesced to 1 rAF call per mounted strip.
+      setWindowScroll(500, 800, 2000);
+      const beforeCount = queuedFrames.length;
+      act(() => {
+        window.dispatchEvent(new Event('scroll'));
+        window.dispatchEvent(new Event('scroll'));
+      });
+      expect(queuedFrames.length - beforeCount).toBe(2);
+
+      act(() => {
+        while (queuedFrames.length > 0) {
+          queuedFrames.shift()?.(16);
+        }
+      });
+      expect(links[1]?.getAttribute('aria-current')).toBe('location');
+      expect(currentScrollLeft).toBeGreaterThan(0);
+
+      // When pill is already clamped at scrollLeft = 0 (left=8 < edgeBuffer=36, targetLeft=0), no-op write is skipped.
+      currentScrollLeft = 0;
+      scrollLeftSetter.mockClear();
+      act(() => {
+        links[0]?.click();
+      });
+      expect(scrollLeftSetter).not.toHaveBeenCalled();
+
+      // Queue one more frame before unmount to exercise cancelAnimationFrame cleanup.
+      act(() => {
+        window.dispatchEvent(new Event('scroll'));
+      });
+      cleanups.pop()?.();
+      expect(cancelSpy).toHaveBeenCalled();
+    } finally {
+      rafSpy.mockRestore();
+      cancelSpy.mockRestore();
     }
   });
 
   it('supports compact A–Z mode without counts, hides when empty, and preserves edge-fade CSS rules', () => {
     const empty = mountEl(<DirectoryJumpStrip items={[]} ariaLabel="Empty strip" />);
     expect(empty.innerHTML).toBe('');
+
+    const single = mountEl(
+      <DirectoryJumpStrip items={[{ id: 'only-one', label: 'Only' }]} ariaLabel="Single strip" />
+    );
+    const onlyLink = single.querySelector('a') as HTMLAnchorElement;
+    onlyLink.focus();
+    act(() => {
+      onlyLink.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    });
+    expect(document.activeElement).toBe(onlyLink);
 
     const container = mountEl(
       <DirectoryJumpStrip

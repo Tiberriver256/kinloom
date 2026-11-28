@@ -21,13 +21,83 @@ export interface DirectoryJumpStripProps {
 }
 
 const CLICK_SCROLL_LOCK_MS = 650;
+const TOP_OF_PAGE_GUARD_PX = 32;
+const BOTTOM_OF_PAGE_GUARD_PX = 4;
+const DEFAULT_STICKY_THRESHOLD_PX = 140;
+const STICKY_THRESHOLD_BUFFER_PX = 24;
 
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  );
+function resolveActiveSectionId(orderedIds: readonly string[], navEl: HTMLElement | null): string | null {
+  const firstId = orderedIds[0] ?? null;
+  if (!firstId) {
+    return null;
+  }
+
+  const scrollY = window.scrollY;
+  if (scrollY <= TOP_OF_PAGE_GUARD_PX) {
+    return firstId;
+  }
+
+  const targets: Array<{ id: string; el: HTMLElement }> = [];
+  for (const id of orderedIds) {
+    const el = document.getElementById(id);
+    if (el) {
+      targets.push({ id, el });
+    }
+  }
+  const lastTarget = targets.at(-1);
+  if (!lastTarget) {
+    return firstId;
+  }
+
+  const scrollHeight = document.documentElement.scrollHeight;
+  const innerHeight = window.innerHeight;
+  if (
+    scrollHeight > innerHeight + TOP_OF_PAGE_GUARD_PX &&
+    scrollY + innerHeight >= scrollHeight - BOTTOM_OF_PAGE_GUARD_PX
+  ) {
+    return lastTarget.id;
+  }
+
+  const navBottom = navEl ? navEl.getBoundingClientRect().bottom : 0;
+  const threshold = navBottom > 0 ? navBottom + STICKY_THRESHOLD_BUFFER_PX : DEFAULT_STICKY_THRESHOLD_PX;
+
+  let active = firstId;
+  for (const { id, el } of targets) {
+    if (el.getBoundingClientRect().top <= threshold) {
+      active = id;
+    }
+  }
+  return active;
+}
+
+function syncHorizontalStripPosition(nav: HTMLElement, activeLink: HTMLElement): void {
+  const maxScrollLeft = nav.scrollWidth - nav.clientWidth;
+  if (maxScrollLeft <= 0) {
+    return;
+  }
+
+  const navRect = nav.getBoundingClientRect();
+  const linkRect = activeLink.getBoundingClientRect();
+  const edgeBuffer = Math.min(36, nav.clientWidth * 0.15);
+  const visibleLeft = navRect.left + edgeBuffer;
+  const visibleRight = navRect.right - edgeBuffer;
+
+  if (linkRect.left >= visibleLeft && linkRect.right <= visibleRight) {
+    return;
+  }
+
+  const linkCenterOffset = nav.scrollLeft + (linkRect.left - navRect.left) + linkRect.width / 2;
+  const targetLeft = Math.max(0, Math.min(maxScrollLeft, Math.round(linkCenterOffset - nav.clientWidth / 2)));
+
+  if (Math.abs(targetLeft - nav.scrollLeft) < 1) {
+    return;
+  }
+
+  if (typeof nav.scrollTo === 'function') {
+    nav.scrollTo({ left: targetLeft, behavior: 'auto' });
+  } else {
+    nav.scrollLeft = targetLeft;
+  }
 }
 
 export const DirectoryJumpStrip: React.FC<DirectoryJumpStripProps> = ({
@@ -58,74 +128,74 @@ export const DirectoryJumpStrip: React.FC<DirectoryJumpStripProps> = ({
 
   useHorizontalScrollFade(navRef, navKey && firstItemId && lastItemId ? navKey : '');
 
-  // Scroll-spy sync: observe rendered section containers and highlight the topmost visible section.
+  // Deterministic, passive, rAF-throttled scroll-spy with top-of-page and bottom-of-page guards.
   useEffect(() => {
-    if (typeof document === 'undefined' || typeof IntersectionObserver !== 'function' || !itemIdsKey) {
+    if (typeof window === 'undefined' || !itemIdsKey) {
       return;
     }
     const orderedIds = itemIdsKey.split('|').filter(Boolean);
-    const targets: HTMLElement[] = [];
-    for (const id of orderedIds) {
-      const el = document.getElementById(id);
-      if (el) {
-        targets.push(el);
-      }
-    }
-    if (targets.length === 0) {
-      return;
-    }
 
-    const visibleIds = new Set<string>();
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          const targetId = entry.target.id;
-          if (!targetId) {
-            continue;
-          }
-          if (entry.isIntersecting) {
-            visibleIds.add(targetId);
-          } else {
-            visibleIds.delete(targetId);
-          }
-        }
-        if (Date.now() < clickLockUntilRef.current) {
-          return;
-        }
-        const firstVisible = orderedIds.find((id) => visibleIds.has(id));
-        if (firstVisible) {
-          setActiveId(firstVisible);
-        }
-      },
-      {
-        rootMargin: '-96px 0px -60% 0px',
-        threshold: [0, 0.1, 0.5],
-      }
-    );
+    let pendingFrame = false;
+    let rafId: number | null = null;
 
-    for (const el of targets) {
-      observer.observe(el);
-    }
+    const updateActiveFromScroll = (): void => {
+      pendingFrame = false;
+      rafId = null;
+      if (Date.now() < clickLockUntilRef.current) {
+        return;
+      }
+      const nextId = resolveActiveSectionId(orderedIds, navRef.current);
+      if (nextId) {
+        setActiveId((current) => (current === nextId ? current : nextId));
+      }
+    };
+
+    const scheduleUpdate = (): void => {
+      if (pendingFrame) {
+        return;
+      }
+      pendingFrame = true;
+      const id = window.requestAnimationFrame(updateActiveFromScroll);
+      if (pendingFrame) {
+        rafId = id;
+      }
+    };
+
+    const cancelClickLock = (): void => {
+      clickLockUntilRef.current = 0;
+    };
+
+    updateActiveFromScroll();
+
+    window.addEventListener('scroll', scheduleUpdate, { passive: true });
+    window.addEventListener('resize', scheduleUpdate, { passive: true });
+    window.addEventListener('wheel', cancelClickLock, { passive: true });
+    window.addEventListener('touchstart', cancelClickLock, { passive: true });
+    window.addEventListener('pointerdown', cancelClickLock, { passive: true });
 
     return () => {
-      observer.disconnect();
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+      window.removeEventListener('scroll', scheduleUpdate);
+      window.removeEventListener('resize', scheduleUpdate);
+      window.removeEventListener('wheel', cancelClickLock);
+      window.removeEventListener('touchstart', cancelClickLock);
+      window.removeEventListener('pointerdown', cancelClickLock);
     };
   }, [itemIdsKey]);
 
-  // Keep the active jump link horizontally visible and clear of edge fades inside the sticky pocket.
+  // Horizontally center the active jump pill inside the strip container only (never scrollIntoView).
   useEffect(() => {
     if (!activeId) {
       return;
     }
+    const nav = navRef.current;
     const activeLink = linkRefs.current.get(activeId);
-    if (!activeLink || typeof activeLink.scrollIntoView !== 'function') {
+    if (!nav || !activeLink) {
       return;
     }
-    activeLink.scrollIntoView({
-      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
-      block: 'nearest',
-      inline: 'center',
-    });
+    syncHorizontalStripPosition(nav, activeLink);
   }, [activeId]);
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLAnchorElement>, index: number): void => {
