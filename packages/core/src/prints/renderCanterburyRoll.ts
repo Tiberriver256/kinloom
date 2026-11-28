@@ -600,10 +600,10 @@ function buildMarginaliaChronicle(
 
 function renderCornerFleuron(cx: number, cy: number, flipX: number, flipY: number): string {
   return `<g transform="translate(${cx}, ${cy}) scale(${flipX}, ${flipY})">
-    <path d="M 0 -10 L 4 -4 L 10 0 L 4 4 L 0 10 L -4 4 L -10 0 L -4 -4 Z" fill="#F5EFE2" stroke="#7A4612" stroke-width="1.2" />
-    <circle cx="0" cy="0" r="2.4" fill="#1B2A41" />
-    <path d="M 10 0 C 16 0, 20 3, 24 7" fill="none" stroke="#B89B72" stroke-width="0.9" />
-    <path d="M 0 10 C 0 16, 3 20, 7 24" fill="none" stroke="#B89B72" stroke-width="0.9" />
+    <path d="M 8.4 0 C 13 0, 16 4, 21 8" fill="none" stroke="#B89B72" stroke-width="0.9" stroke-linecap="round" />
+    <path d="M 0 8.4 C 0 13, 4 16, 8 21" fill="none" stroke="#B89B72" stroke-width="0.9" stroke-linecap="round" />
+    <path d="M 0 -8.4 L 3.4 -3.4 L 8.4 0 L 3.4 3.4 L 0 8.4 L -3.4 3.4 L -8.4 0 L -3.4 -3.4 Z" fill="#F5EFE2" stroke="#7A4612" stroke-width="1.15" />
+    <circle cx="0" cy="0" r="2.0" fill="#7A4612" />
   </g>`;
 }
 
@@ -612,7 +612,7 @@ function renderFocalFoliateHalo(cx: number, cy: number, rOuter: number): string 
   const petals: string[] = [];
   const count = 20;
   for (let i = 0; i < count; i += 1) {
-    const angle = (i * Math.PI * 2) / count;
+    const angle = ((i + 0.5) * Math.PI * 2) / count;
     const px = cx + Math.cos(angle) * rHalo;
     const py = cy + Math.sin(angle) * rHalo;
     petals.push(
@@ -685,17 +685,17 @@ export function renderCanterburyRollSvg(archive: PreparedPrintArchive, physicalS
     const pt = pos.get(p.id) as NodePlacement;
     const slotW = slotWidthById.get(p.id) as number;
     const fontSize = pt.isFocal ? 16 : pt.r >= 36 ? 14.2 : 13.2;
-    const maxPillW = Math.min(200, Math.max(106, slotW - 10));
+    const maxPillW = Math.min(200, Math.max(104, slotW - 14));
     const nameLines = formatPersonNameLines(p.fullName, maxPillW, fontSize);
     const longestNameChars = Math.max(...nameLines.map((l) => l.length));
-    const estNameW = longestNameChars * (fontSize * 0.54) + 18;
-    const estDateW = p.lifespanLabel.length * 7.0 + 18;
+    const estNameW = longestNameChars * (fontSize * 0.53) + 20;
+    const estDateW = p.lifespanLabel.length * 7.0 + 20;
     const pillW = Math.min(maxPillW, Math.max(92, estNameW, estDateW));
 
-    const lineStep = pt.isFocal ? 17 : 15;
-    const firstLabelY = pt.y + pt.r + (pt.isFocal ? 24 : 18);
-    const datesY = firstLabelY + (nameLines.length - 1) * lineStep + 15;
-    const pillTop = firstLabelY - 13.5;
+    const lineStep = pt.isFocal ? 17.5 : 15;
+    const firstLabelY = pt.y + pt.r + (pt.isFocal ? 30.5 : 19.5);
+    const datesY = firstLabelY + (nameLines.length - 1) * lineStep + (pt.isFocal ? 16.5 : 15.5);
+    const pillTop = firstLabelY - fontSize * 0.72 - 5.5;
     const pillH = datesY - pillTop + 7.5;
     pt.pillBottom = pillTop + pillH;
 
@@ -718,7 +718,7 @@ export function renderCanterburyRollSvg(archive: PreparedPrintArchive, physicalS
       continue;
     }
     const pt = pos.get(p.id) as NodePlacement;
-    const rInner = Math.max(6, pt.r - 5.2);
+    const rInner = Math.max(5, pt.r - (pt.isFocal ? 6.2 : 5.4));
     clipDefs.push(
       `<clipPath id="p1_clip_${esc(p.id)}"><circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${rInner.toFixed(1)}" /></clipPath>`
     );
@@ -731,10 +731,10 @@ export function renderCanterburyRollSvg(archive: PreparedPrintArchive, physicalS
     const yrLabel = genEarliestYear.get(g) as string;
     genGuides.push(`
       <line x1="422" y1="${y.toFixed(1)}" x2="1978" y2="${y.toFixed(1)}" stroke="#C9B99B" stroke-width="0.7" stroke-dasharray="3,6" opacity="0.52" />
-      <text x="414" y="${(y - 4).toFixed(1)}" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="11.5" font-weight="500" fill="#8C6D46" letter-spacing="1.1">GEN ${romanNumeral(g)}</text>
-      <text x="414" y="${(y + 13).toFixed(1)}" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="11" fill="#A08663">${esc(yrLabel)}</text>
-      <text x="1986" y="${(y - 4).toFixed(1)}" text-anchor="start" font-family="${PRINT_MONO_FONT}" font-size="11.5" font-weight="500" fill="#8C6D46" letter-spacing="1.1">GEN ${romanNumeral(g)}</text>
-      <text x="1986" y="${(y + 13).toFixed(1)}" text-anchor="start" font-family="${PRINT_MONO_FONT}" font-size="11" fill="#A08663">${esc(yrLabel)}</text>
+      <text x="414" y="${(y - 4.5).toFixed(1)}" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="11.5" font-weight="500" fill="#8C6D46" letter-spacing="1.1">GEN ${romanNumeral(g)}</text>
+      <text x="414" y="${(y + 12.0).toFixed(1)}" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="11" fill="#A08663">${esc(yrLabel)}</text>
+      <text x="1986" y="${(y - 4.5).toFixed(1)}" text-anchor="start" font-family="${PRINT_MONO_FONT}" font-size="11.5" font-weight="500" fill="#8C6D46" letter-spacing="1.1">GEN ${romanNumeral(g)}</text>
+      <text x="1986" y="${(y + 12.0).toFixed(1)}" text-anchor="start" font-family="${PRINT_MONO_FONT}" font-size="11" fill="#A08663">${esc(yrLabel)}</text>
     `);
   }
 
@@ -750,8 +750,8 @@ export function renderCanterburyRollSvg(archive: PreparedPrintArchive, physicalS
     const my = (left.y + right.y) / 2;
 
     if (Math.abs(left.y - right.y) < 12) {
-      const x1 = left.x + left.r + (left.isFocal ? 8 : 1);
-      const x2 = right.x - right.r - (right.isFocal ? 8 : 1);
+      const x1 = left.x + left.r + (left.isFocal ? 12.5 : 1.5);
+      const x2 = right.x - right.r - (right.isFocal ? 12.5 : 1.5);
       const barStroke = isFocalPair ? '#B57A2B' : '#9B7544';
       const barW = isFocalPair ? 2.4 : 1.5;
       const clasp = isFocalPair
@@ -793,20 +793,22 @@ export function renderCanterburyRollSvg(archive: PreparedPrintArchive, physicalS
       sx = (p1.x + p2.x) / 2;
       const isFocalParentPair = p1.isFocal && p2.isFocal;
       sy = (p1.y + p2.y) / 2 + (isFocalParentPair ? 9 : 6);
-      parentClearY = Math.max(p1.pillBottom, p2.pillBottom) + 12;
+      parentClearY = Math.max(p1.pillBottom, p2.pillBottom) + 10;
     } else {
       const p1 = pos.get(child.parents[0] as string) as NodePlacement;
       sx = p1.x;
-      sy = p1.pillBottom + 3;
-      parentClearY = sy + 12;
+      sy = p1.pillBottom + 5.5;
+      parentClearY = sy + 10;
       isSingleParent = true;
     }
 
     const tx = cp.x;
-    const ty = cp.y - cp.r - (cp.isFocal ? 9 : 2);
-    const stemY = Math.min(ty - 34, Math.max(sy + 18, parentClearY));
-    const midY = (stemY + ty) / 2;
-    const dPath = `M ${sx.toFixed(1)} ${sy.toFixed(1)} L ${sx.toFixed(1)} ${stemY.toFixed(1)} C ${sx.toFixed(1)} ${midY.toFixed(1)}, ${tx.toFixed(1)} ${midY.toFixed(1)}, ${tx.toFixed(1)} ${ty.toFixed(1)}`;
+    const ty = cp.y - cp.r - (cp.isFocal ? 12.5 : 2.5);
+    const stemY = Math.min(ty - 42, Math.max(sy + 16, parentClearY));
+    const dropSpan = ty - stemY;
+    const c1y = stemY + dropSpan * 0.56;
+    const c2y = ty - dropSpan * 0.56;
+    const dPath = `M ${sx.toFixed(1)} ${sy.toFixed(1)} L ${sx.toFixed(1)} ${stemY.toFixed(1)} C ${sx.toFixed(1)} ${c1y.toFixed(1)}, ${tx.toFixed(1)} ${c2y.toFixed(1)}, ${tx.toFixed(1)} ${ty.toFixed(1)}`;
 
     const palette = archive.branchByKey.get(child.branchKey) as NonNullable<
       ReturnType<typeof archive.branchByKey.get>
@@ -835,20 +837,21 @@ export function renderCanterburyRollSvg(archive: PreparedPrintArchive, physicalS
     >;
     const ringColor = pt.isFocal ? '#B57A2B' : palette.main;
     const rOuter = pt.r;
-    const rFillet = Math.max(6, pt.r - 3.6);
-    const rInner = Math.max(5, pt.r - 5.2);
+    const rFillet = Math.max(6, pt.r - (pt.isFocal ? 4.4 : 3.6));
+    const rInner = Math.max(5, pt.r - (pt.isFocal ? 6.2 : 5.4));
+    const monoSize = pt.isFocal ? 20 : rOuter >= 36 ? 16 : 14;
 
     const interior = p.portraitHref
       ? `
         <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${rInner.toFixed(1)}" fill="#E9DEC9" />
         <image href="${esc(p.portraitHref)}" x="${(pt.x - rInner).toFixed(1)}" y="${(pt.y - rInner).toFixed(1)}" width="${(rInner * 2).toFixed(1)}" height="${(rInner * 2).toFixed(1)}" preserveAspectRatio="xMidYMin slice" clip-path="url(#p1_clip_${esc(p.id)})" filter="url(#sepiaCameo)" />
-        <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${rInner.toFixed(1)}" fill="none" stroke="#2A1E12" stroke-width="1.8" opacity="0.22" />
-        <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${rFillet.toFixed(1)}" fill="none" stroke="${pt.isFocal ? '#D4A455' : '#C9B080'}" stroke-width="1.0" opacity="0.9" />
+        <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${rInner.toFixed(1)}" fill="none" stroke="#2A1E12" stroke-width="1.3" opacity="0.20" />
+        <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${rFillet.toFixed(1)}" fill="none" stroke="${pt.isFocal ? '#D4A455' : '#C9B080'}" stroke-width="0.95" opacity="0.92" />
       `
       : `
         <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${rFillet.toFixed(1)}" fill="#FAF5EA" stroke="${pt.isFocal ? '#D4A455' : palette.soft}" stroke-width="0.95" opacity="0.96" />
         <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${Math.max(4, rFillet - 3.6).toFixed(1)}" fill="none" stroke="${pt.isFocal ? '#B57A2B' : palette.soft}" stroke-width="0.55" stroke-dasharray="2,2" opacity="0.58" />
-        <text x="${pt.x.toFixed(1)}" y="${(pt.y + (pt.isFocal ? 7 : 5.5)).toFixed(1)}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="${pt.isFocal ? 20 : rOuter >= 36 ? 16 : 14}" font-weight="600" fill="${pt.isFocal ? '#7A4612' : palette.main}" letter-spacing="0.9">${esc(initials(p.fullName))}</text>
+        <text x="${pt.x.toFixed(1)}" y="${(pt.y + monoSize * 0.34).toFixed(1)}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="${monoSize}" font-weight="600" fill="${pt.isFocal ? '#7A4612' : palette.main}" letter-spacing="0.6">${esc(initials(p.fullName))}</text>
       `;
 
     const nameSvg = meta.nameLines
@@ -883,23 +886,23 @@ export function renderCanterburyRollSvg(archive: PreparedPrintArchive, physicalS
     const count = items.length;
     let lastY = 260;
     const colTop = isLeft ? 455 : 640;
-    const colBottom = 3070;
+    const colBottom = 3010;
 
     items.forEach((me, colIdx) => {
       const { eyebrow, lines } = buildMarginaliaChronicle(me, archive);
       const yearFrac = Math.max(0, Math.min(1, (me.year - archive.yearMin) / yearRange));
       const rankFrac = count <= 1 ? 0 : colIdx / (count - 1);
-      const blendedFrac = rankFrac * 0.72 + yearFrac * 0.28;
+      const blendedFrac = rankFrac * 0.58 + yearFrac * 0.42;
       const idealY = colTop + blendedFrac * (colBottom - colTop);
-      const y = Math.min(3130, Math.max(idealY, lastY + 185));
+      const y = Math.min(3110, Math.max(idealY, lastY + 195));
       lastY = y;
 
-      const x = isLeft ? 88 : 2312;
+      const x = isLeft ? 96 : 2304;
       const align = isLeft ? 'start' : 'end';
       const ruleX1 = isLeft ? x : x - 220;
       const ruleX2 = isLeft ? x + 220 : x;
-      const dotX = isLeft ? x + 3 : x - 3;
-      const eyebrowX = isLeft ? x + 13 : x - 13;
+      const dotX = isLeft ? x + 3.5 : x - 3.5;
+      const eyebrowX = isLeft ? x + 12.5 : x - 11.5;
 
       const textLines = lines
         .map(
@@ -981,9 +984,9 @@ export function renderCanterburyRollSvg(archive: PreparedPrintArchive, physicalS
       <text x="${W / 2}" y="128" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="14" font-weight="500" fill="#7A4612" letter-spacing="4.2">KINLOOM ARCHIVAL PLATE I · ROTULUS GENEALOGICUS · ${esc(yearSpan)}</text>
       <text x="${W / 2}" y="206" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="64" font-weight="600" fill="#1B2A41" letter-spacing="0.6">${esc(archive.title)}</text>
       <text x="${W / 2}" y="254" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="24" fill="#4A3D2E">${esc(archive.subtitle)}</text>
-      <line x1="340" y1="296" x2="1165" y2="296" stroke="#7A4612" stroke-width="1.1" />
-      <polygon points="1200,289 1208,296 1200,303 1192,296" fill="#7A4612" />
-      <line x1="1235" y1="296" x2="2060" y2="296" stroke="#7A4612" stroke-width="1.1" />
+      <line x1="348" y1="296" x2="1174" y2="296" stroke="#7A4612" stroke-width="1.1" />
+      <polygon points="1200,289.5 1207.5,296 1200,302.5 1192.5,296" fill="#7A4612" />
+      <line x1="1226" y1="296" x2="2052" y2="296" stroke="#7A4612" stroke-width="1.1" />
       <text x="${W / 2}" y="330" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="13" fill="#6B5A45" letter-spacing="1.8">${archive.stats.peopleCount} DOCUMENTED LIVES · ${archive.stats.portraitsCount} ARCHIVAL PORTRAITS${esc(privacyTag)}</text>
     </g>
 
@@ -1002,7 +1005,7 @@ export function renderCanterburyRollSvg(archive: PreparedPrintArchive, physicalS
       <text x="${W / 2}" y="3416" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="18" font-weight="600" fill="#1B2A41">Archival Wall Print · ${esc(physicalSizeLabel)}</text>
       <text x="${W / 2}" y="3444" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="12.5" fill="#5A4B3A">${archive.stats.peopleCount} DOCUMENTED LIVES · ${archive.stats.generationsCount} GENERATIONS · ${esc(yearSpan)}</text>
       <text x="${W / 2}" y="3468" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="14.5" fill="#6B5A45">Inspired by the 15th-century Canterbury Roll &amp; UPenn Ms. Roll 1066</text>
-      ${renderBuiltWithKinloomBadge({ x: 2058, y: 3412, dark: false, scale: 1.5 })}
+      ${renderBuiltWithKinloomBadge({ x: 2158, y: 3414, dark: false, scale: 1.5 })}
     </g>
   </svg>`;
 }
