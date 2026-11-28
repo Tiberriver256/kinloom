@@ -90,7 +90,7 @@ function computeWeightedRadii(
   let totalWeight = 0;
   for (let i = 0; i < k - 1; i += 1) {
     const isSparseOuter = i >= k - 3 && (rings[i] as RingBucket).members.length <= 3;
-    const w = isSparseOuter ? 0.56 : 1.0;
+    const w = isSparseOuter ? 0.56 : i === 0 ? 1.18 : 1.0;
     weights.push(w);
     totalWeight += w;
   }
@@ -175,18 +175,18 @@ export function renderCelestialAstrolabeSvg(
 
   if (focalSpouse) {
     pos.set(focal.id, {
-      x: CX - 70,
-      y: CY - 16,
-      r: 58,
+      x: CX - 74,
+      y: CY - 22,
+      r: 56,
       deg: -180,
       ring: 0,
       isFocal: true,
       labelMode: 'focal',
     });
     pos.set(focalSpouse.id, {
-      x: CX + 70,
-      y: CY - 16,
-      r: 58,
+      x: CX + 74,
+      y: CY - 22,
+      r: 56,
       deg: 0,
       ring: 0,
       isFocal: true,
@@ -197,7 +197,7 @@ export function renderCelestialAstrolabeSvg(
   } else {
     pos.set(focal.id, {
       x: CX,
-      y: CY - 16,
+      y: CY - 22,
       r: 64,
       deg: -90,
       ring: 0,
@@ -284,7 +284,7 @@ export function renderCelestialAstrolabeSvg(
   };
 
   // Place North Arc rings (inner to outer) with density-weighted radial clearance
-  const northRadii = computeWeightedRadii(northRings, 338, 1272, 580);
+  const northRadii = computeWeightedRadii(northRings, 322, 1268, 580);
   northRings.forEach((ring, idx) => {
     const members = ring.members;
     const n = members.length;
@@ -295,7 +295,7 @@ export function renderCelestialAstrolabeSvg(
     const minGap = labelMode === 'tangent-side' ? 16 : radius < 650 ? 12 : 8.5;
     const targetGap = labelMode === 'tangent-side' ? 22 : radius < 650 ? 22 : 24;
     const spread = n === 1 ? 0 : Math.min(220, Math.max(26, (n - 1) * targetGap));
-    const phase = n >= 4 ? (idx % 2 === 0 ? -3.5 : 3.5) : 0;
+    const phase = n >= 4 ? (idx % 2 === 0 ? -5.5 : 5.5) : 0;
     const startDeg = -90 - spread / 2 + phase;
     const endDeg = -90 + spread / 2 + phase;
 
@@ -390,41 +390,44 @@ export function renderCelestialAstrolabeSvg(
     }
   }
 
-  // Engraved double-brass outer ecliptic ring with 1° minor, 5° medium, 15° major ticks & 30° degree labels
+  // Engraved double-brass outer ecliptic ring with 1° minor, 5° medium, 15° major ticks & tangent 30° degree labels
   const eclipticTicks: string[] = [];
   for (let d = 0; d < 360; d += 1) {
     const rad = deg2rad(d);
     const isMajor = d % 15 === 0;
     const isMid = d % 5 === 0;
     const r1 = 1344;
-    const r2 = isMajor ? 1384 : isMid ? 1369 : 1356;
+    const r2 = isMajor ? 1384 : isMid ? 1368 : 1355;
     const x1 = CX + r1 * Math.cos(rad);
     const y1 = CY + r1 * Math.sin(rad);
     const x2 = CX + r2 * Math.cos(rad);
     const y2 = CY + r2 * Math.sin(rad);
     eclipticTicks.push(
-      `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${isMajor ? '#F6D191' : '#D89C56'}" stroke-width="${isMajor ? 1.8 : isMid ? 1.0 : 0.55}" opacity="${isMajor ? 0.92 : isMid ? 0.65 : 0.42}" />`
+      `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${isMajor ? '#F6D191' : '#D89C56'}" stroke-width="${isMajor ? 1.9 : isMid ? 1.15 : 0.7}" opacity="${isMajor ? 0.95 : isMid ? 0.72 : 0.48}" />`
     );
     // Omit numeric degree labels at cardinal poles (0°, 90°, 180°, 270°) so cardinal cartouches breathe cleanly
     if (d % 30 === 0 && d % 90 !== 0) {
-      const tx = CX + 1404 * Math.cos(rad);
-      const ty = CY + 1404 * Math.sin(rad);
+      const tx = CX + 1401 * Math.cos(rad);
+      const ty = CY + 1401 * Math.sin(rad);
       const labelDeg = (d + 90) % 360;
+      const rot = d < 180 ? d - 90 : d + 90;
       eclipticTicks.push(
-        `<text x="${tx.toFixed(1)}" y="${(ty + 4.5).toFixed(1)}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="12.5" font-weight="500" fill="#F6D191" opacity="0.88">${labelDeg}°</text>`
+        `<text transform="translate(${tx.toFixed(1)}, ${ty.toFixed(1)}) rotate(${rot})" x="0" y="4.2" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="12.5" font-weight="500" fill="#F6D191" opacity="0.9">${labelDeg}°</text>`
       );
     }
   }
 
-  // Subtle 30° celestial meridian rays
-  const meridianRays = Array.from({ length: 12 }, (_, idx) => {
-    const rad = deg2rad(idx * 30);
-    const x1 = CX + MEDALLION_R * Math.cos(rad);
-    const y1 = CY + MEDALLION_R * Math.sin(rad);
-    const x2 = CX + 1334 * Math.cos(rad);
-    const y2 = CY + 1334 * Math.sin(rad);
-    return `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="#9FB4D1" stroke-width="0.65" stroke-dasharray="4,10" opacity="0.14" />`;
-  }).join('\n');
+  // Subtle 30° celestial meridian rays (excluding 90°/270° cardinal axis owned by sectorRays)
+  const meridianRays = [0, 1, 2, 4, 5, 6, 7, 8, 10, 11]
+    .map((idx) => {
+      const rad = deg2rad(idx * 30);
+      const x1 = CX + MEDALLION_R * Math.cos(rad);
+      const y1 = CY + MEDALLION_R * Math.sin(rad);
+      const x2 = CX + 1334 * Math.cos(rad);
+      const y2 = CY + 1334 * Math.sin(rad);
+      return `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="#9FB4D1" stroke-width="0.65" stroke-dasharray="4,10" opacity="0.14" />`;
+    })
+    .join('\n');
 
   const ringsSvg = [...orbitalRadii]
     .sort((a, b) => a - b)
@@ -496,7 +499,7 @@ export function renderCelestialAstrolabeSvg(
 
   const clipDefs: string[] = [];
   const nodesSvg: string[] = [];
-  const labelHalo = `paint-order="stroke" stroke="#0B1424" stroke-width="6" stroke-linejoin="round"`;
+  const labelHalo = `paint-order="stroke" stroke="#132035" stroke-width="3.6" stroke-linejoin="round" stroke-opacity="0.9"`;
 
   for (const p of archive.people) {
     const pt = pos.get(p.id) as OrbitalNodePos;
@@ -511,14 +514,14 @@ export function renderCelestialAstrolabeSvg(
         clipDefs.push(
           `<clipPath id="p3_clip_${esc(p.id)}"><circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${rIn}" /></clipPath>`
         );
-        inner = `<image href="${esc(p.portraitHref)}" x="${(pt.x - rIn).toFixed(1)}" y="${(pt.y - rIn).toFixed(1)}" width="${rIn * 2}" height="${rIn * 2}" preserveAspectRatio="xMidYMin slice" clip-path="url(#p3_clip_${esc(p.id)})" />`;
+        inner = `<image href="${esc(p.portraitHref)}" x="${(pt.x - rIn).toFixed(1)}" y="${(pt.y - rIn).toFixed(1)}" width="${rIn * 2}" height="${rIn * 2}" preserveAspectRatio="xMidYMid slice" clip-path="url(#p3_clip_${esc(p.id)})" />`;
       } else {
         inner = `<text x="${pt.x.toFixed(1)}" y="${(pt.y + 9).toFixed(1)}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="26" font-weight="600" fill="#FCF9F2">${esc(initials(p.fullName))}</text>`;
       }
       nodesSvg.push(`
         <g class="astrolabe-focal" data-id="${esc(p.id)}">
-          <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${pt.r + 5}" fill="none" stroke="#F6D191" stroke-width="1.2" stroke-dasharray="3,2.5" opacity="0.85" />
-          <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${pt.r}" fill="#142238" stroke="#D89C56" stroke-width="2.8" />
+          <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${pt.r + 4.5}" fill="none" stroke="#F6D191" stroke-width="1.15" stroke-dasharray="3,2.5" opacity="0.85" />
+          <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${pt.r}" fill="#142238" stroke="#D89C56" stroke-width="2.6" />
           ${inner}
           <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${rIn}" fill="none" stroke="#FCF9F2" stroke-width="0.9" opacity="0.65" />
         </g>
@@ -535,29 +538,29 @@ export function renderCelestialAstrolabeSvg(
       nodeMark = `
         <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${pt.r + 2.5}" fill="none" stroke="#F6D191" stroke-width="0.8" opacity="0.55" />
         <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${pt.r}" fill="#101B2D" stroke="#D89C56" stroke-width="2.2" />
-        <image href="${esc(p.portraitHref)}" x="${(pt.x - rIn).toFixed(1)}" y="${(pt.y - rIn).toFixed(1)}" width="${rIn * 2}" height="${rIn * 2}" preserveAspectRatio="xMidYMin slice" clip-path="url(#p3_clip_${esc(p.id)})" />
+        <image href="${esc(p.portraitHref)}" x="${(pt.x - rIn).toFixed(1)}" y="${(pt.y - rIn).toFixed(1)}" width="${rIn * 2}" height="${rIn * 2}" preserveAspectRatio="xMidYMid slice" clip-path="url(#p3_clip_${esc(p.id)})" />
         <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${rIn}" fill="none" stroke="#FCF9F2" stroke-width="0.7" opacity="0.5" />
       `;
     } else {
       nodeMark = `
         <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${pt.r}" fill="#122036" stroke="${accent}" stroke-width="1.8" />
         <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${(pt.r - 4.5).toFixed(1)}" fill="none" stroke="#D89C56" stroke-width="0.75" opacity="0.7" />
-        <text x="${pt.x.toFixed(1)}" y="${(pt.y + 4).toFixed(1)}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="10" font-weight="600" fill="#FCF9F2">${esc(initials(p.fullName))}</text>
+        <text x="${pt.x.toFixed(1)}" y="${(pt.y + 3.5).toFixed(1)}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="10" font-weight="600" fill="#FCF9F2">${esc(initials(p.fullName))}</text>
       `;
     }
 
-    const displayName = shortName(p.fullName, pt.labelMode === 'radial' ? 19 : 22);
+    const displayName = shortName(p.fullName, pt.labelMode === 'radial' ? 18 : 22);
     let labelSvg: string;
     if (pt.labelMode === 'radial') {
       const a = ((((pt.deg + 180) % 360) + 360) % 360) - 180;
       const onLeft = a > 90 || a < -90;
       const rot = onLeft ? a + 180 : a;
       const anchor = onLeft ? 'end' : 'start';
-      const offset = onLeft ? -(pt.r + 10) : pt.r + 10;
+      const offset = onLeft ? -(pt.r + 8) : pt.r + 8;
       labelSvg = `
         <g transform="translate(${pt.x.toFixed(1)}, ${pt.y.toFixed(1)}) rotate(${rot.toFixed(2)})">
-          <text x="${offset.toFixed(1)}" y="-2" text-anchor="${anchor}" font-family="${PRINT_SERIF_FONT}" font-size="${p.isDirectLine ? 14.5 : 13.8}" font-weight="${p.isDirectLine ? 600 : 500}" fill="${p.isDirectLine ? '#FCF9F2' : '#E6EDF7'}" ${labelHalo}>${esc(displayName)}</text>
-          <text x="${offset.toFixed(1)}" y="13.5" text-anchor="${anchor}" font-family="${PRINT_MONO_FONT}" font-size="11.5" fill="#F6D191" opacity="0.94" ${labelHalo}>${esc(p.lifespanLabel)}</text>
+          <text x="${offset.toFixed(1)}" y="-2" text-anchor="${anchor}" font-family="${PRINT_SERIF_FONT}" font-size="${p.isDirectLine ? 14.2 : 13.4}" font-weight="${p.isDirectLine ? 600 : 500}" fill="${p.isDirectLine ? '#FCF9F2' : '#E6EDF7'}" ${labelHalo}>${esc(displayName)}</text>
+          <text x="${offset.toFixed(1)}" y="13" text-anchor="${anchor}" font-family="${PRINT_MONO_FONT}" font-size="11.2" fill="#F6D191" opacity="0.94" ${labelHalo}>${esc(p.lifespanLabel)}</text>
         </g>
       `;
     } else if (pt.labelMode === 'tangent-bottom') {
@@ -567,7 +570,7 @@ export function renderCelestialAstrolabeSvg(
       `;
     } else {
       const isLeft = pt.deg < -91;
-      const tx = isLeft ? pt.x - pt.r - 14 : pt.x + pt.r + 14;
+      const tx = isLeft ? pt.x - pt.r - 16 : pt.x + pt.r + 16;
       const anchor = isLeft ? 'end' : 'start';
       labelSvg = `
         <text x="${tx.toFixed(1)}" y="${(pt.y - 2).toFixed(1)}" text-anchor="${anchor}" font-family="${PRINT_SERIF_FONT}" font-size="16" font-weight="600" fill="#FCF9F2" ${labelHalo}>${esc(displayName)}</text>
@@ -651,16 +654,16 @@ export function renderCelestialAstrolabeSvg(
     <g id="ecliptic-ticks">${eclipticTicks.join('\n')}</g>
 
     <g id="cardinal-cartouches">
-      <polygon points="${CX - 188},70 ${CX - 183},65 ${CX - 178},70 ${CX - 183},75" fill="#D89C56" opacity="0.88" />
-      <text x="${CX}" y="75" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="14" font-weight="600" fill="#F6D191" letter-spacing="4">NORTH · ANCESTRAL ROOTS</text>
-      <polygon points="${CX + 178},70 ${CX + 183},65 ${CX + 188},70 ${CX + 183},75" fill="#D89C56" opacity="0.88" />
+      <polygon points="${CX - 188},66 ${CX - 183},61 ${CX - 178},66 ${CX - 183},71" fill="#D89C56" opacity="0.88" />
+      <text x="${CX + 2}" y="71" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="14" font-weight="600" fill="#F6D191" letter-spacing="4">NORTH · ANCESTRAL ROOTS</text>
+      <polygon points="${CX + 178},66 ${CX + 183},61 ${CX + 188},66 ${CX + 183},71" fill="#D89C56" opacity="0.88" />
 
-      <polygon points="${CX - 154},${H - 68} ${CX - 149},${H - 73} ${CX - 144},${H - 68} ${CX - 149},${H - 63}" fill="#D89C56" opacity="0.88" />
-      <text x="${CX}" y="${H - 63}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="14" font-weight="600" fill="#F6D191" letter-spacing="4">SOUTH · DESCENDANTS</text>
-      <polygon points="${CX + 144},${H - 68} ${CX + 149},${H - 73} ${CX + 154},${H - 68} ${CX + 149},${H - 63}" fill="#D89C56" opacity="0.88" />
+      <polygon points="${CX - 154},${H - 66} ${CX - 149},${H - 71} ${CX - 144},${H - 66} ${CX - 149},${H - 61}" fill="#D89C56" opacity="0.88" />
+      <text x="${CX + 2}" y="${H - 61}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="14" font-weight="600" fill="#F6D191" letter-spacing="4">SOUTH · DESCENDANTS</text>
+      <polygon points="${CX + 144},${H - 66} ${CX + 149},${H - 71} ${CX + 154},${H - 66} ${CX + 149},${H - 61}" fill="#D89C56" opacity="0.88" />
 
-      <text x="72" y="${CY}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="13.5" font-weight="600" fill="#F6D191" letter-spacing="4" transform="rotate(-90, 72, ${CY})">WEST</text>
-      <text x="${W - 72}" y="${CY}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="13.5" font-weight="600" fill="#F6D191" letter-spacing="4" transform="rotate(90, ${W - 72}, ${CY})">EAST</text>
+      <text x="72" y="${CY + 2}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="13.5" font-weight="600" fill="#F6D191" letter-spacing="4" transform="rotate(-90, 72, ${CY})">WEST</text>
+      <text x="${W - 72}" y="${CY + 2}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="13.5" font-weight="600" fill="#F6D191" letter-spacing="4" transform="rotate(90, ${W - 72}, ${CY})">EAST</text>
     </g>
 
     <g id="meridian-rays">${meridianRays}</g>
@@ -675,14 +678,14 @@ export function renderCelestialAstrolabeSvg(
       ${medallionTicks}
       ${
         focalSpouse
-          ? `<line x1="${CX - 14}" y1="${CY - 16}" x2="${CX + 14}" y2="${CY - 16}" stroke="#D89C56" stroke-width="2.4" />
-             <polygon points="${CX},${CY - 24} ${CX + 8},${CY - 16} ${CX},${CY - 8} ${CX - 8},${CY - 16}" fill="#0E182A" stroke="#F6D191" stroke-width="1.6" />`
+          ? `<line x1="${CX - 13.5}" y1="${CY - 22}" x2="${CX + 13.5}" y2="${CY - 22}" stroke="#D89C56" stroke-width="2.2" />
+             <polygon points="${CX},${CY - 28.5} ${CX + 6.5},${CY - 22} ${CX},${CY - 15.5} ${CX - 6.5},${CY - 22}" fill="#0E182A" stroke="#F6D191" stroke-width="1.5" />`
           : ''
       }
-      <text x="${CX}" y="${CY - 122}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="12.5" font-weight="600" fill="#F6D191" letter-spacing="2.8">${esc(focalHeading)}</text>
-      <text x="${CX}" y="${CY + 78}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="19.5" font-weight="600" fill="#FCF9F2">${esc(focalLabel)}</text>
-      <text x="${CX}" y="${CY + 104}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="13" fill="#F6D191">${esc(focalDates)}</text>
-      <text x="${CX}" y="${CY + 130}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="15" fill="#B8C7D9">Generation ${romanNumeral(pivotGen)} Pivot</text>
+      <text x="${CX}" y="${CY - 124}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="12.5" font-weight="600" fill="#F6D191" letter-spacing="2.8">${esc(focalHeading)}</text>
+      <text x="${CX}" y="${CY + 74}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="19.5" font-weight="600" fill="#FCF9F2">${esc(focalLabel)}</text>
+      <text x="${CX}" y="${CY + 100}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="13" fill="#F6D191">${esc(focalDates)}</text>
+      <text x="${CX}" y="${CY + 126}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="15" fill="#B8C7D9">Generation ${romanNumeral(pivotGen)} Pivot</text>
     </g>
 
     <g id="nodes">${nodesSvg.join('\n')}</g>
@@ -691,7 +694,7 @@ export function renderCelestialAstrolabeSvg(
       <text x="0" y="24" font-family="${PRINT_MONO_FONT}" font-size="13" font-weight="500" fill="#D89C56" letter-spacing="3.2">KINLOOM PLATE III</text>
       <text x="0" y="76" font-family="${PRINT_SERIF_FONT}" font-size="48" font-weight="600" fill="#FCF9F2">Celestial</text>
       <text x="0" y="128" font-family="${PRINT_SERIF_FONT}" font-size="48" font-weight="600" fill="#FCF9F2">Ahnentafel</text>
-      <line x1="0" y1="148" x2="296" y2="148" stroke="#D89C56" stroke-width="1.2" />
+      <line x1="0" y1="148" x2="268" y2="148" stroke="#D89C56" stroke-width="1.2" />
       ${titleSvg}
       <text x="0" y="${yearSpanY}" font-family="${PRINT_MONO_FONT}" font-size="12.5" fill="#9FB4D1" letter-spacing="1.2">${esc(yearSpan.toUpperCase())}</text>
     </g>
@@ -699,7 +702,7 @@ export function renderCelestialAstrolabeSvg(
     <g id="cartouche-tr" transform="translate(2912, 92)">
       <text x="0" y="24" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="13" font-weight="500" fill="#D89C56" letter-spacing="3">ARCHIVE CATALOG</text>
       <text x="0" y="64" text-anchor="end" font-family="${PRINT_SERIF_FONT}" font-size="28" font-weight="600" fill="#FCF9F2">${archive.stats.peopleCount} Documented ${archive.stats.peopleCount === 1 ? 'Life' : 'Lives'}</text>
-      <line x1="-296" y1="84" x2="0" y2="84" stroke="#D89C56" stroke-width="1.2" />
+      <line x1="-268" y1="84" x2="0" y2="84" stroke="#D89C56" stroke-width="1.2" />
       <text x="0" y="114" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="13" fill="#D5DFEC">${archive.stats.generationsCount} GENERATIONS · ${archive.stats.placesCount} PLACES</text>
       <text x="0" y="138" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="13" fill="#D5DFEC">${archive.stats.portraitsCount} PORTRAIT CAMEOS</text>
       ${archive.stats.redactedCount > 0 ? `<text x="0" y="162" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="13" fill="#D5DFEC">${archive.stats.redactedCount} LIVING RECORD${archive.stats.redactedCount === 1 ? '' : 'S'} REDACTED</text>` : ''}
@@ -721,14 +724,18 @@ export function renderCelestialAstrolabeSvg(
       <text x="0" y="98" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="12.5" fill="#D5DFEC">VECTOR ARCHIVAL EDITION · 3000 × 3000 PX</text>
       <g transform="translate(-300, 122)">
         <rect x="0" y="0" width="100" height="7" fill="#D89C56" />
-        <rect x="100" y="0" width="100" height="7" fill="none" stroke="#D89C56" stroke-width="1.2" />
+        <rect x="100" y="0.6" width="100" height="5.8" fill="none" stroke="#D89C56" stroke-width="1.2" />
         <rect x="200" y="0" width="100" height="7" fill="#D89C56" />
-        <text x="0" y="24" font-family="${PRINT_MONO_FONT}" font-size="11.5" fill="#F6D191">0"</text>
-        <text x="100" y="24" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="11.5" fill="#F6D191">1"</text>
-        <text x="200" y="24" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="11.5" fill="#F6D191">2"</text>
-        <text x="300" y="24" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="11.5" fill="#F6D191">3" AT 1:1</text>
+        <line x1="0" y1="7" x2="0" y2="10.5" stroke="#D89C56" stroke-width="1" />
+        <line x1="100" y1="7" x2="100" y2="10.5" stroke="#D89C56" stroke-width="1" />
+        <line x1="200" y1="7" x2="200" y2="10.5" stroke="#D89C56" stroke-width="1" />
+        <line x1="300" y1="7" x2="300" y2="10.5" stroke="#D89C56" stroke-width="1" />
+        <text x="0" y="22.5" font-family="${PRINT_MONO_FONT}" font-size="11" fill="#F6D191">0"</text>
+        <text x="100" y="22.5" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="11" fill="#F6D191">1"</text>
+        <text x="200" y="22.5" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="11" fill="#F6D191">2"</text>
+        <text x="300" y="22.5" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="11" fill="#F6D191">3" AT 1:1</text>
       </g>
-      ${renderBuiltWithKinloomBadge({ x: -196, y: 178, dark: true, scale: 1.5 })}
+      ${renderBuiltWithKinloomBadge({ x: -142, y: 182, dark: true, scale: 1.5 })}
     </g>
   </svg>`;
 }
