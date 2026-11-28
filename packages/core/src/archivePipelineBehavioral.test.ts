@@ -545,7 +545,7 @@ describe('GEDCOM slicing behavioral contract', () => {
       parent_revision_id: 3,
       data: { full_name: 'Henry Alder Restored' },
     });
-    expect(restored.after?.['full_name']).toBe('Henry Alder Restored');
+    expect(restored.after?.full_name).toBe('Henry Alder Restored');
 
     // YAML scalar helpers, empty parse, and deterministic sorted serializers
     expect(parseYaml('   ')).toBeNull();

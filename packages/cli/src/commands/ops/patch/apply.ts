@@ -107,14 +107,14 @@ function mergePersonRecord(
     }
   }
 
-  if (Object.hasOwn(rawObj, 'alt_names') && rawObj['alt_names'] !== undefined) {
-    next['alt_names'] = dedupeStrings(existing.alt_names, parsedIncoming.alt_names);
+  if (Object.hasOwn(rawObj, 'alt_names') && rawObj.alt_names !== undefined) {
+    next.alt_names = dedupeStrings(existing.alt_names, parsedIncoming.alt_names);
   }
 
-  if (Object.hasOwn(rawObj, 'extensions') && rawObj['extensions'] !== undefined) {
+  if (Object.hasOwn(rawObj, 'extensions') && rawObj.extensions !== undefined) {
     const mergedExt = mergeRecordExtensions(existing.extensions, parsedIncoming.extensions);
     if (mergedExt !== undefined) {
-      next['extensions'] = mergedExt;
+      next.extensions = mergedExt;
     }
   }
 
@@ -156,19 +156,15 @@ function mergePeopleForPatch(input: {
     if (!isPlainObject(raw)) {
       throw new CliValidationError(`${label} must be an object.`);
     }
-    if (
-      typeof raw['id'] !== 'string' ||
-      !SAFE_PERSON_ID_RE.test(raw['id']) ||
-      raw['id'] !== raw['id'].trim()
-    ) {
+    if (typeof raw.id !== 'string' || !SAFE_PERSON_ID_RE.test(raw.id) || raw.id !== raw.id.trim()) {
       throw new CliValidationError(
-        `${label} has invalid id '${String(raw['id'])}'. Only ASCII letters, digits, _, and - are allowed.`
+        `${label} has invalid id '${String(raw.id)}'. Only ASCII letters, digits, _, and - are allowed.`
       );
     }
-    if (seenPatchIds.has(raw['id'])) {
-      throw new CliValidationError(`Duplicate person id '${raw['id']}' in patch.people.`);
+    if (seenPatchIds.has(raw.id)) {
+      throw new CliValidationError(`Duplicate person id '${raw.id}' in patch.people.`);
     }
-    seenPatchIds.add(raw['id']);
+    seenPatchIds.add(raw.id);
 
     const parsedResult = RawPersonSchema.safeParse(raw);
     if (!parsedResult.success) {
@@ -271,21 +267,21 @@ function mergeNarrativesForPatch(input: {
       return rawNar;
     }
     const copy: Record<string, unknown> = { ...rawNar };
-    if (typeof copy['body_md'] === 'string') {
+    if (typeof copy.body_md === 'string') {
       const citationErrors = validateNarrativeCitations(
-        [{ id: typeof copy['id'] === 'string' ? copy['id'] : 'unknown', body_md: copy['body_md'] }],
+        [{ id: typeof copy.id === 'string' ? copy.id : 'unknown', body_md: copy.body_md }],
         sourceIds,
         mediaIds
       );
       if (citationErrors.length > 0) {
         throw new CliValidationError(citationErrors[0] ?? 'Invalid narrative citation.');
       }
-      const extracted = extractNarrativeCitations(copy['body_md']);
+      const extracted = extractNarrativeCitations(copy.body_md);
       if (extracted.references.length > 0) {
         const citedSourceIds = extracted.references.map((ref) => ref.sourceId);
-        copy['source_ids'] = dedupeStrings(
-          Array.isArray(copy['source_ids'])
-            ? copy['source_ids'].filter((id): id is string => typeof id === 'string')
+        copy.source_ids = dedupeStrings(
+          Array.isArray(copy.source_ids)
+            ? copy.source_ids.filter((id): id is string => typeof id === 'string')
             : [],
           citedSourceIds
         );
@@ -303,17 +299,17 @@ function mergeNarrativesForPatch(input: {
         const next: Record<string, unknown> = { ...incoming };
         const hasPrimary = mergedPrimarySourceFlag(prev.has_primary_source, incoming.has_primary_source);
         if (hasPrimary !== undefined) {
-          next['has_primary_source'] = hasPrimary;
+          next.has_primary_source = hasPrimary;
         }
         if (incoming.updated_at === undefined && prev.updated_at !== undefined) {
-          next['updated_at'] = prev.updated_at;
+          next.updated_at = prev.updated_at;
         }
         if (incoming.summary === undefined && prev.summary !== undefined) {
-          next['summary'] = prev.summary;
+          next.summary = prev.summary;
         }
         const mergedExt = mergeRecordExtensions(prev.extensions, incoming.extensions);
         if (mergedExt !== undefined) {
-          next['extensions'] = mergedExt;
+          next.extensions = mergedExt;
         }
         return next;
       }
@@ -514,7 +510,7 @@ export function applyAndValidateMultiEntityPatch(input: {
   });
 
   const patchMediaItems = mediaMerge.items.filter((m) =>
-    patch.media.some((raw) => isPlainObject(raw) && raw['id'] === m.id)
+    patch.media.some((raw) => isPlainObject(raw) && raw.id === m.id)
   );
 
   validateMultiEntityReferentialIntegrity({

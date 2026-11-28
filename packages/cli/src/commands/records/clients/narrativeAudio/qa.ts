@@ -211,8 +211,8 @@ function parseDbLevel(value: unknown): number | null {
 }
 
 function formatErrorDetail(err: unknown): string {
-  if (isPlainRecord(err) && Buffer.isBuffer(err['stderr'])) {
-    const text = err['stderr'].toString('utf8').trim();
+  if (isPlainRecord(err) && Buffer.isBuffer(err.stderr)) {
+    const text = err.stderr.toString('utf8').trim();
     if (text) return text;
   }
   return err instanceof Error ? err.message : String(err);
@@ -262,7 +262,7 @@ export async function probeAudioFile(options: {
     );
     streamProbeRaw = res.stdout.toString('utf8');
   } catch (err: unknown) {
-    if (isPlainRecord(err) && err['code'] === 'ENOENT') {
+    if (isPlainRecord(err) && err.code === 'ENOENT') {
       throw new RecordRuntimeError('ffprobe not found on PATH');
     }
     return makeFailedQaResult(options.filePath, `ffprobe failed: ${formatErrorDetail(err)}`);
@@ -280,15 +280,15 @@ export async function probeAudioFile(options: {
   }
 
   const issues: string[] = [];
-  const formatRec = isPlainRecord(parsedProbe['format']) ? parsedProbe['format'] : undefined;
+  const formatRec = isPlainRecord(parsedProbe.format) ? parsedProbe.format : undefined;
   const formatName =
-    formatRec && typeof formatRec['format_name'] === 'string' && formatRec['format_name'].trim()
-      ? formatRec['format_name'].trim()
+    formatRec && typeof formatRec.format_name === 'string' && formatRec.format_name.trim()
+      ? formatRec.format_name.trim()
       : null;
 
-  const streams = Array.isArray(parsedProbe['streams']) ? parsedProbe['streams'] : [];
+  const streams = Array.isArray(parsedProbe.streams) ? parsedProbe.streams : [];
   const audioStream = streams.find(
-    (s): s is Record<string, unknown> => isPlainRecord(s) && s['codec_type'] === 'audio'
+    (s): s is Record<string, unknown> => isPlainRecord(s) && s.codec_type === 'audio'
   );
 
   let codecName: string | null = null;
@@ -299,11 +299,11 @@ export async function probeAudioFile(options: {
     issues.push('no audio stream found');
   } else {
     codecName =
-      typeof audioStream['codec_name'] === 'string' && audioStream['codec_name'].trim()
-        ? audioStream['codec_name'].trim()
+      typeof audioStream.codec_name === 'string' && audioStream.codec_name.trim()
+        ? audioStream.codec_name.trim()
         : null;
-    sampleRate = parseFiniteNumeric(audioStream['sample_rate']);
-    channels = parseFiniteNumeric(audioStream['channels']);
+    sampleRate = parseFiniteNumeric(audioStream.sample_rate);
+    channels = parseFiniteNumeric(audioStream.channels);
 
     if (!isValidMp3OrWavStream(formatName, codecName)) {
       issues.push(
@@ -319,8 +319,8 @@ export async function probeAudioFile(options: {
   }
 
   const durationSeconds =
-    parseFiniteNumeric(formatRec?.['duration']) ??
-    (audioStream ? parseFiniteNumeric(audioStream['duration']) : null);
+    parseFiniteNumeric(formatRec?.duration) ??
+    (audioStream ? parseFiniteNumeric(audioStream.duration) : null);
   if (durationSeconds === null || durationSeconds <= 0) {
     issues.push('missing or non-positive audio duration');
   } else {
@@ -359,12 +359,12 @@ export async function probeAudioFile(options: {
       );
       const parsedStats: unknown = JSON.parse(astatsRes.stdout.toString('utf8'));
       const frames =
-        isPlainRecord(parsedStats) && Array.isArray(parsedStats['frames']) ? parsedStats['frames'] : [];
+        isPlainRecord(parsedStats) && Array.isArray(parsedStats.frames) ? parsedStats.frames : [];
       let lastTags: Record<string, unknown> | undefined;
       for (let i = frames.length - 1; i >= 0; i -= 1) {
         const frame = frames[i];
-        if (isPlainRecord(frame) && isPlainRecord(frame['tags'])) {
-          lastTags = frame['tags'];
+        if (isPlainRecord(frame) && isPlainRecord(frame.tags)) {
+          lastTags = frame.tags;
           break;
         }
       }
@@ -390,7 +390,7 @@ export async function probeAudioFile(options: {
         }
       }
     } catch (err: unknown) {
-      if (isPlainRecord(err) && err['code'] === 'ENOENT') {
+      if (isPlainRecord(err) && err.code === 'ENOENT') {
         throw new RecordRuntimeError('ffprobe not found on PATH');
       }
       issues.push(`silence/clipping probe failed: ${formatErrorDetail(err)}`);

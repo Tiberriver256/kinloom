@@ -250,7 +250,7 @@ function bindStopClicks(map: MapLibreMap, onSelect: (id: string | null) => void)
       return;
     }
     const hits = map.queryRenderedFeatures(event.point, { layers: [STOP_LAYER_ID] });
-    const raw: unknown = hits[0]?.properties?.['id'];
+    const raw: unknown = hits[0]?.properties?.id;
     onSelect(typeof raw === 'string' ? raw : null);
   });
 }

@@ -146,13 +146,13 @@ export function normalizeMultiEntityPatch(rawPatch: unknown): NormalizedMultiEnt
     sources: readOptionalArrayField(rawPatch, 'sources'),
     media: readOptionalArrayField(rawPatch, 'media'),
     narratives: readOptionalArrayField(rawPatch, 'narratives'),
-    remove_event_ids: parseOptionalStringListField(rawPatch['remove_event_ids'], 'patch.remove_event_ids'),
-    remove_source_ids: parseOptionalStringListField(rawPatch['remove_source_ids'], 'patch.remove_source_ids'),
-    remove_media_ids: parseOptionalStringListField(rawPatch['remove_media_ids'], 'patch.remove_media_ids'),
+    remove_event_ids: parseOptionalStringListField(rawPatch.remove_event_ids, 'patch.remove_event_ids'),
+    remove_source_ids: parseOptionalStringListField(rawPatch.remove_source_ids, 'patch.remove_source_ids'),
+    remove_media_ids: parseOptionalStringListField(rawPatch.remove_media_ids, 'patch.remove_media_ids'),
     remove_narrative_ids: parseOptionalStringListField(
-      rawPatch['remove_narrative_ids'],
+      rawPatch.remove_narrative_ids,
       'patch.remove_narrative_ids'
     ),
-    remove_kinship: parseRemoveKinshipEntries(rawPatch['remove_kinship'], 'patch.remove_kinship'),
+    remove_kinship: parseRemoveKinshipEntries(rawPatch.remove_kinship, 'patch.remove_kinship'),
   };
 }

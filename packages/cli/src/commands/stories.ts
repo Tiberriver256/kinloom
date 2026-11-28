@@ -112,7 +112,7 @@ async function tryHydratePersonFromSite(
   const trimmed = siteUrl.replace(/\/+$/, '');
   const headers: Record<string, string> = { accept: 'application/json' };
   if (token) {
-    headers['authorization'] = `Bearer ${token}`;
+    headers.authorization = `Bearer ${token}`;
   }
   const res = await fetchImpl(`${trimmed}/api/bundle`, { headers });
   if (!res.ok) {
@@ -349,7 +349,7 @@ async function runStoriesInit(args: readonly string[], ctx: CliDispatchContext):
   let hydrated: HydratedPersonFacts | null = null;
   const siteUrl = parsed.values.get('--site');
   if (siteUrl) {
-    const token = parsed.values.get('--token') ?? process.env['KINLOOM_TOKEN'];
+    const token = parsed.values.get('--token') ?? process.env.KINLOOM_TOKEN;
     const fetchFn = ctx.fetchImpl ?? globalThis.fetch;
     hydrated = await tryHydratePersonFromSite(siteUrl, personId, token, fetchFn).catch(() => null);
   }
@@ -508,11 +508,11 @@ async function runStoriesPublish(args: readonly string[], ctx: CliDispatchContex
 
   if (siteUrl) {
     const trimmed = siteUrl.replace(/\/+$/, '');
-    const token = parsed.values.get('--token') ?? process.env['KINLOOM_TOKEN'];
+    const token = parsed.values.get('--token') ?? process.env.KINLOOM_TOKEN;
     const fetchFn = ctx.fetchImpl ?? globalThis.fetch;
     const headers: Record<string, string> = { 'content-type': 'application/json' };
     if (token) {
-      headers['authorization'] = `Bearer ${token}`;
+      headers.authorization = `Bearer ${token}`;
     }
     const res = await fetchFn(`${trimmed}/api/plugins/stories/publish`, {
       method: 'POST',
@@ -565,11 +565,11 @@ async function runStoriesList(args: readonly string[], ctx: CliDispatchContext):
   let stories: readonly StoryManifestEntry[];
   if (siteUrl) {
     const trimmed = siteUrl.replace(/\/+$/, '');
-    const token = parsed.values.get('--token') ?? process.env['KINLOOM_TOKEN'];
+    const token = parsed.values.get('--token') ?? process.env.KINLOOM_TOKEN;
     const fetchFn = ctx.fetchImpl ?? globalThis.fetch;
     const headers: Record<string, string> = { accept: 'application/json' };
     if (token) {
-      headers['authorization'] = `Bearer ${token}`;
+      headers.authorization = `Bearer ${token}`;
     }
     const qs = personFilter ? `?person=${encodeURIComponent(personFilter)}` : '';
     const res = await fetchFn(`${trimmed}/api/plugins/stories${qs}`, { headers });

@@ -315,7 +315,7 @@ function readCachedExtractedPages(cachePath: string): string[] | null {
   try {
     const raw: unknown = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
     if (!isPlainRecord(raw)) return null;
-    const pages = raw['pages'];
+    const pages = raw.pages;
     if (!Array.isArray(pages) || !pages.every((item): item is string => typeof item === 'string')) {
       return null;
     }

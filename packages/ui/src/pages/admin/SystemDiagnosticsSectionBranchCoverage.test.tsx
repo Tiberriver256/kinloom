@@ -1,0 +1,224 @@
+import type { AdminDiagnosticsReport } from '@kinloom/core';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { KinloomPluginProvider } from '../../plugins/PluginContext.js';
+import type { KinloomUiPlugin } from '../../plugins/types.js';
+import { SystemDiagnosticsSection } from './SystemDiagnosticsSection.js';
+
+let host: HTMLDivElement | null = null;
+let root: Root | null = null;
+
+afterEach(() => {
+  if (root) {
+    act(() => {
+      root?.unmount();
+    });
+    root = null;
+  }
+  host?.remove();
+  host = null;
+  vi.restoreAllMocks();
+});
+
+function makeReport(): AdminDiagnosticsReport {
+  return {
+    generated_at: '2026-11-28T12:00:00Z',
+    versions: {
+      core_version: '0.88.0',
+      server_version: '0.88.0',
+      worker_version: '0.88.0',
+      build_commit_sha: '5bfcf3c',
+      build_timestamp: '2026-11-28T00:00:00Z',
+      schema_migration_level: '0024_init',
+    },
+    runtime: {
+      platform: 'cloudflare-workers',
+      node_version: null,
+      workers_compatibility_date: '2026-11-01',
+      adapters: {
+        repository: 'd1',
+        bundle_cache: 'r2',
+        media_store: 'r2',
+        email_sender: 'resend',
+        auth_provider_configured: true,
+        auth_provider_id: 'google',
+        pronunciation_generator: 'gemini',
+        pronunciation_lexicon_store: 'd1',
+      },
+    },
+    config: {
+      mode: 'private',
+      read_only_demo: false,
+      auth_methods: {
+        google_oauth: true,
+        magic_link: true,
+        invite_links: true,
+        agent_tokens: true,
+      },
+      observability: {
+        enabled: true,
+        server_timing: true,
+        security_telemetry: false,
+        web_analytics: true,
+      },
+      wiki: {
+        allow_talk: true,
+        allow_watchlists: true,
+        max_upload_bytes: 15 * 1024 * 1024,
+      },
+      privacy: {
+        living_cutoff_years: 110,
+        private_mode_shows_birth_year: true,
+        strip_living_portraits: true,
+        strip_living_residence_spans: true,
+        mark_gedcom_living_confidential: true,
+      },
+    },
+    archive: {
+      head_revision_id: 42,
+      bundle_cache_status: 'hit',
+      counts: {
+        people_deceased: 120,
+        people_living: 15,
+        events: 300,
+        places: 45,
+        sources: 80,
+        media: 50,
+        narratives: 12,
+      },
+    },
+    health_checks: [
+      { name: 'repository', status: 'pass', latency_ms: 4.2, detail: 'Head revision r42' },
+      { name: 'bundle_cache', status: 'warn', latency_ms: 8.1, detail: 'Cache cold' },
+      { name: 'media_store', status: 'fail', latency_ms: 12.0, detail: 'Unreachable' },
+    ],
+    plugins: [
+      {
+        id: 'test-ui',
+        name: 'Test UI Plugin',
+        version: '1.0.0',
+        status: 'active',
+        surface: 'server',
+        route_count: 1,
+        hooks: ['onRequestStart'],
+        detail: 'OK',
+      },
+    ],
+    recent_errors: [
+      {
+        timestamp: '2026-11-28T11:55:00Z',
+        route: '/api/health',
+        method: 'GET',
+        status: 500,
+        error_code: 'INTERNAL',
+        message: 'Timeout',
+      },
+      {
+        timestamp: '2026-11-28T11:55:00Z',
+        route: '/api/health',
+        method: 'GET',
+        status: 500,
+        error_code: 'INTERNAL',
+        message: 'Timeout',
+      },
+    ],
+  };
+}
+
+describe('SystemDiagnosticsSection behavioral branch coverage', () => {
+  it('renders unsupported, error, loading, and full report states with copy success/failure and UI plugin hooks', async () => {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+
+    const samplePlugin: KinloomUiPlugin = {
+      id: 'test-ui',
+      name: 'Test UI Plugin',
+      version: '1.0.0',
+      provider: ({ children }) => <>{children}</>,
+      slots: { indexWidgets: () => null },
+      mediaRenderers: [{ kind: 'custom', render: () => null } as never],
+      entityEditForms: { person: () => null } as never,
+      entityCreateForms: { person: () => null } as never,
+    };
+
+    act(() => {
+      root?.render(
+        <KinloomPluginProvider plugins={[samplePlugin]}>
+          <SystemDiagnosticsSection
+            report={null}
+            loading={false}
+            error={null}
+            supported={false}
+            onRefresh={vi.fn()}
+          />
+        </KinloomPluginProvider>
+      );
+    });
+    expect(host.textContent).toMatch(/not provided/i);
+
+    act(() => {
+      root?.render(
+        <KinloomPluginProvider plugins={[samplePlugin]}>
+          <SystemDiagnosticsSection
+            report={null}
+            loading={true}
+            error="Load failed"
+            supported={true}
+            onRefresh={vi.fn()}
+          />
+        </KinloomPluginProvider>
+      );
+    });
+    expect(host.textContent).toContain('Load failed');
+
+    const writeText = vi
+      .fn()
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('denied'));
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    const onRefresh = vi.fn().mockResolvedValue(undefined);
+    act(() => {
+      root?.render(
+        <KinloomPluginProvider plugins={[samplePlugin]}>
+          <SystemDiagnosticsSection
+            report={makeReport()}
+            loading={false}
+            error={null}
+            supported={true}
+            onRefresh={onRefresh}
+            maxIssueUrlLength={400}
+          />
+        </KinloomPluginProvider>
+      );
+    });
+
+    const copyBtn = [...host.querySelectorAll('button')].find((b) => /copy/i.test(b.textContent ?? ''));
+    expect(copyBtn).toBeDefined();
+    await act(async () => {
+      copyBtn?.click();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      copyBtn?.click();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      copyBtn?.click();
+      await Promise.resolve();
+    });
+    expect(writeText).toHaveBeenCalledTimes(3);
+
+    const refreshBtn = [...host.querySelectorAll('button')].find((b) => /refresh/i.test(b.textContent ?? ''));
+    await act(async () => {
+      refreshBtn?.click();
+    });
+    expect(onRefresh).toHaveBeenCalled();
+  });
+});

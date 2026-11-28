@@ -54,7 +54,7 @@ function createCaptureIo(): { io: OpsIo; stdout: string[]; stderr: string[] } {
 }
 
 afterEach(async () => {
-  delete process.env['KINLOOM_TELEMETRY_FILE'];
+  delete process.env.KINLOOM_TELEMETRY_FILE;
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
     if (dir) {
@@ -440,9 +440,9 @@ describe('ops/dates historical JDN arithmetic and convert command', () => {
       json: true,
     });
     const parsedJson = JSON.parse(convertJson.rendered) as Record<string, unknown>;
-    expect(parsedJson['convertedDate']).toBe('1712-03-11');
-    expect(parsedJson['weekday']).toBe('Friday');
-    expect(parsedJson['offsetDays']).toBe(10);
+    expect(parsedJson.convertedDate).toBe('1712-03-11');
+    expect(parsedJson.weekday).toBe('Friday');
+    expect(parsedJson.offsetDays).toBe(10);
 
     // Exercise weekday text/JSON, diff forward/reversed/same/leap/JSON, and age single/multi/beforeBirth/JSON
     const weekdayText = runDatesCommand({ subcommand: 'weekday', date: '1898-02-07' });
@@ -501,7 +501,7 @@ describe('ops/dates historical JDN arithmetic and convert command', () => {
 
   it('dispatches kinloom dates convert via runCli and validates CLI flags and errors', async () => {
     const tmp = await makeTempDir('kinloom-dates-convert-cli-');
-    process.env['KINLOOM_TELEMETRY_FILE'] = path.join(tmp, 'telemetry.jsonl');
+    process.env.KINLOOM_TELEMETRY_FILE = path.join(tmp, 'telemetry.jsonl');
 
     // Valid JSON invocation
     const jsonCap = createCaptureIo();

@@ -185,7 +185,7 @@ function detectBuiltInPluginsFromConfigYaml(
     if (!isPlainRecord(parsed)) {
       continue;
     }
-    const pluginsField = parsed['plugins'];
+    const pluginsField = parsed.plugins;
     if (Array.isArray(pluginsField)) {
       for (const entry of pluginsField) {
         if (typeof entry === 'string') {
@@ -193,13 +193,9 @@ function detectBuiltInPluginsFromConfigYaml(
           if (spec) {
             matched.set(spec.pluginId, spec);
           }
-        } else if (isPlainRecord(entry) && entry['enabled'] !== false) {
+        } else if (isPlainRecord(entry) && entry.enabled !== false) {
           const idCandidate =
-            typeof entry['id'] === 'string'
-              ? entry['id']
-              : typeof entry['name'] === 'string'
-                ? entry['name']
-                : '';
+            typeof entry.id === 'string' ? entry.id : typeof entry.name === 'string' ? entry.name : '';
           const spec = resolveSpecByAlias(idCandidate);
           if (spec) {
             matched.set(spec.pluginId, spec);
@@ -212,7 +208,7 @@ function detectBuiltInPluginsFromConfigYaml(
         if (!spec) {
           continue;
         }
-        if (value === true || (isPlainRecord(value) && value['enabled'] !== false)) {
+        if (value === true || (isPlainRecord(value) && value.enabled !== false)) {
           matched.set(spec.pluginId, spec);
         }
       }

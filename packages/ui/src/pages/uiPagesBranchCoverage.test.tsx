@@ -2341,7 +2341,7 @@ describe('TreePage, ArchiveDataContext, and IndexPage branch coverage', () => {
     act(() => {
       ctxHolder.current?.setPronunciations({ Birch: { phonetic: 'BURCH' } });
     });
-    expect(ctxHolder.current?.pronunciations['Birch']?.phonetic).toBe('BURCH');
+    expect(ctxHolder.current?.pronunciations.Birch?.phonetic).toBe('BURCH');
 
     // Swap dataSource, remove explicit session prop, update capabilities -> sync effects run
     mounted.rerender(

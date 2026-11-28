@@ -150,74 +150,68 @@ export function parseAstiaFolderJson(raw: unknown, folderId: string, sourceUrl: 
   if (!isPlainRecord(raw)) {
     throw new RecordRuntimeError('Unexpected non-object JSON payload from Astia.');
   }
-  const title = extractLabel(raw['label'] ?? raw['title'], `Astia ${folderId}`);
+  const title = extractLabel(raw.label ?? raw.title, `Astia ${folderId}`);
   const scans: AstiaScanItem[] = [];
 
-  const sequences = Array.isArray(raw['sequences']) ? raw['sequences'] : [];
+  const sequences = Array.isArray(raw.sequences) ? raw.sequences : [];
   const firstSeq = isPlainRecord(sequences[0]) ? sequences[0] : undefined;
-  const canvases = firstSeq && Array.isArray(firstSeq['canvases']) ? firstSeq['canvases'] : [];
+  const canvases = firstSeq && Array.isArray(firstSeq.canvases) ? firstSeq.canvases : [];
   for (const canvas of canvases) {
     if (!isPlainRecord(canvas)) continue;
-    const images = Array.isArray(canvas['images']) ? canvas['images'] : [];
+    const images = Array.isArray(canvas.images) ? canvas.images : [];
     const firstImg = isPlainRecord(images[0]) ? images[0] : undefined;
-    const resource = firstImg && isPlainRecord(firstImg['resource']) ? firstImg['resource'] : undefined;
+    const resource = firstImg && isPlainRecord(firstImg.resource) ? firstImg.resource : undefined;
     const imgUrl =
       (resource && typeof resource['@id'] === 'string' ? resource['@id'] : undefined) ??
-      (resource && typeof resource['id'] === 'string' ? resource['id'] : undefined);
+      (resource && typeof resource.id === 'string' ? resource.id : undefined);
     if (!imgUrl) continue;
-    const thumbObj = isPlainRecord(canvas['thumbnail']) ? canvas['thumbnail'] : undefined;
+    const thumbObj = isPlainRecord(canvas.thumbnail) ? canvas.thumbnail : undefined;
     const thumbUrl =
-      typeof canvas['thumbnail'] === 'string'
-        ? canvas['thumbnail']
+      typeof canvas.thumbnail === 'string'
+        ? canvas.thumbnail
         : thumbObj && typeof thumbObj['@id'] === 'string'
           ? thumbObj['@id']
           : null;
     scans.push({
       index: scans.length + 1,
-      label: extractLabel(canvas['label'], `Page ${scans.length + 1}`),
+      label: extractLabel(canvas.label, `Page ${scans.length + 1}`),
       file_id: typeof canvas['@id'] === 'string' ? canvas['@id'] : null,
       image_url: imgUrl,
       thumbnail_url: thumbUrl,
     });
   }
 
-  const listCandidate = Array.isArray(raw['items'])
-    ? raw['items']
-    : Array.isArray(raw['scans'])
-      ? raw['scans']
-      : Array.isArray(raw['files'])
-        ? raw['files']
+  const listCandidate = Array.isArray(raw.items)
+    ? raw.items
+    : Array.isArray(raw.scans)
+      ? raw.scans
+      : Array.isArray(raw.files)
+        ? raw.files
         : [];
 
   if (scans.length === 0) {
     for (const item of listCandidate) {
       if (!isPlainRecord(item)) continue;
       let imgUrl: string | undefined =
-        (typeof item['image_url'] === 'string' ? item['image_url'] : undefined) ??
-        (typeof item['url'] === 'string' ? item['url'] : undefined);
-      if (!imgUrl && Array.isArray(item['items'])) {
-        const page = isPlainRecord(item['items'][0]) ? item['items'][0] : undefined;
+        (typeof item.image_url === 'string' ? item.image_url : undefined) ??
+        (typeof item.url === 'string' ? item.url : undefined);
+      if (!imgUrl && Array.isArray(item.items)) {
+        const page = isPlainRecord(item.items[0]) ? item.items[0] : undefined;
         const anno =
-          page && Array.isArray(page['items']) && isPlainRecord(page['items'][0])
-            ? page['items'][0]
-            : undefined;
-        const body = anno && isPlainRecord(anno['body']) ? anno['body'] : undefined;
-        if (body && typeof body['id'] === 'string') {
-          imgUrl = body['id'];
+          page && Array.isArray(page.items) && isPlainRecord(page.items[0]) ? page.items[0] : undefined;
+        const body = anno && isPlainRecord(anno.body) ? anno.body : undefined;
+        if (body && typeof body.id === 'string') {
+          imgUrl = body.id;
         }
       }
       if (!imgUrl) continue;
       scans.push({
         index: scans.length + 1,
-        label: extractLabel(item['label'] ?? item['name'], `Page ${scans.length + 1}`),
+        label: extractLabel(item.label ?? item.name, `Page ${scans.length + 1}`),
         file_id:
-          typeof item['file_id'] === 'string'
-            ? item['file_id']
-            : typeof item['id'] === 'string'
-              ? item['id']
-              : null,
+          typeof item.file_id === 'string' ? item.file_id : typeof item.id === 'string' ? item.id : null,
         image_url: imgUrl,
-        thumbnail_url: typeof item['thumbnail_url'] === 'string' ? item['thumbnail_url'] : null,
+        thumbnail_url: typeof item.thumbnail_url === 'string' ? item.thumbnail_url : null,
       });
     }
   }
@@ -276,7 +270,7 @@ export function classifyAstiaImageExtension(bytes: Buffer, contentType: string):
 }
 
 function isAstiaFolderListing(value: unknown): value is AstiaFolderListing {
-  return isPlainRecord(value) && Array.isArray(value['scans']) && typeof value['folder_id'] === 'string';
+  return isPlainRecord(value) && Array.isArray(value.scans) && typeof value.folder_id === 'string';
 }
 
 async function fetchCachedAstiaFolder(

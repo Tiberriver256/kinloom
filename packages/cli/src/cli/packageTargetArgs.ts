@@ -19,7 +19,7 @@ export function readPersonIdFromPackageDir(packageDir: string): string | undefin
   try {
     const raw: unknown = JSON.parse(fs.readFileSync(patchPath, 'utf8'));
     if (typeof raw === 'object' && raw !== null && !Array.isArray(raw)) {
-      const personId = (raw as Record<string, unknown>)['person_id'];
+      const personId = (raw as Record<string, unknown>).person_id;
       if (typeof personId === 'string' && personId.trim().length > 0) {
         return personId.trim();
       }

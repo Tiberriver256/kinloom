@@ -141,7 +141,7 @@ describe('kinloom nara aad', () => {
     expect(p1.cache_hit).toBe(false);
     expect(p1.records[0]?.record_id).toBe('987654');
     expect(p1.records[1]?.record_id).toBeNull();
-    expect(p1.records[0]?.fields['Name']).toBe('STOUT JOHN H');
+    expect(p1.records[0]?.fields.Name).toBe('STOUT JOHN H');
 
     // Second call hits cache with zero network requests and renders text with [cache].
     const r2 = await invokeNara(
@@ -230,7 +230,7 @@ describe('kinloom nara aad', () => {
     };
     expect(pd1.mode).toBe('record');
     expect(pd1.title).toBe('WWII Army Enlistment Record');
-    expect(pd1.fields['NAME']).toBe('STOUT JOHN H');
+    expect(pd1.fields.NAME).toBe('STOUT JOHN H');
     expect(pd1.cache_hit).toBe(false);
 
     const d2 = await invokeNara(['aad', '--record', '987654', '--db', 'WR26'], cacheDir, fetchImpl);
@@ -243,7 +243,7 @@ describe('kinloom nara aad', () => {
       fetchImpl
     );
     expect(d3.exitCode).toBe(0);
-    expect((JSON.parse(d3.stdout) as { fields: Record<string, string> }).fields['CAMP']).toBe('STALAG');
+    expect((JSON.parse(d3.stdout) as { fields: Record<string, string> }).fields.CAMP).toBe('STALAG');
 
     const d4 = await invokeNara(['aad', '--record', '556', '--json'], cacheDir, fetchImpl);
     expect(d4.exitCode).toBe(0);

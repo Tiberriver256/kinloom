@@ -1,0 +1,502 @@
+import {
+  type AtomicMutationOp,
+  type KinloomSiteConfig,
+  parseKinloomConfig,
+  toEntityPayload,
+} from '@kinloom/core';
+import { describe, expect, it } from 'vitest';
+import { createInMemoryServerPorts } from '../../adapters/inMemory.js';
+import type { FixedClock } from '../../adapters/systemClock.js';
+import { createKinloomServer } from '../../http/router.js';
+import { getSessionCookieName, signSessionToken } from '../../http/session.js';
+import {
+  BOOK_PUBLISHING_ARTIFACTS_ROUTE,
+  BOOK_PUBLISHING_COMPILE_ROUTE,
+  BOOK_PUBLISHING_ESTIMATE_ROUTE,
+  BOOK_PUBLISHING_JOBS_ROUTE,
+  BOOK_PUBLISHING_PLUGIN_ID,
+  BOOK_PUBLISHING_STATUS_ROUTE,
+  BOOK_PUBLISHING_WEBHOOK_LULU_ROUTE,
+  type BookPublisherProvider,
+  type BookShippingAddress,
+  computeCoverDimensionsOffline,
+  createBookPublishingServerPlugin,
+  createMockBookPublisherAdapter,
+  signLuluWebhookHmacHex,
+} from '../bookPublishing.js';
+
+const SESSION_SECRET = 'test-book-publishing-branch-secret-32-chars!!';
+
+const SAMPLE_ADDRESS: BookShippingAddress = {
+  name: 'Rowan Alder',
+  street1: '100 Maple Archival Lane',
+  city: 'Springfield',
+  stateCode: 'IL',
+  countryCode: 'US',
+  postalCode: '62701',
+  phoneNumber: '+15555550100',
+};
+
+function makeSiteConfig(): KinloomSiteConfig {
+  return parseKinloomConfig({
+    site: {
+      title: 'Alder Chronicle',
+      familyName: 'Alder',
+      gedcomSourceName: 'ALDER_BRANCH_TEST',
+    },
+    branches: [{ id: 'alder', label: 'Alder Branch', surnames: ['Alder'], lineageGroups: ['direct'] }],
+  });
+}
+
+async function seedAdminAndPerson(ports: ReturnType<typeof createInMemoryServerPorts>): Promise<string> {
+  await ports.repository.upsertUser({
+    email: 'admin@archive.example',
+    display_name: 'Admin',
+    role: 'admin',
+    added_by: 'system',
+    added_at: '2026-11-27T10:00:00.000Z',
+    last_login_at: '2026-11-27T10:00:00.000Z',
+  });
+  const op: AtomicMutationOp = {
+    entity_type: 'person',
+    entity_id: 'p-thomas',
+    slug: 'thomas-alder',
+    action: 'create',
+    expected_parent_revision_id: null,
+    summary: 'Seed Thomas Alder',
+    has_primary_source: true,
+    before_json: null,
+    after_json: toEntityPayload({
+      id: 'p-thomas',
+      slug: 'thomas-alder',
+      full_name: 'Thomas Alder',
+      given_name: 'Thomas',
+      surname: 'Alder',
+      alt_names: [],
+      sex: 'M',
+      is_living: false,
+      lineage_group: 'direct',
+      branch: 'alder',
+      birth_edtf: '1840',
+      death_edtf: '1912',
+      portrait_url: null,
+    }),
+  };
+  await ports.repository.commitAtomicMutations({
+    batch_id: null,
+    author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+    nowIso: '2026-11-27T12:00:00.000Z',
+    operations: [op],
+  });
+  const token = await signSessionToken({
+    secret: SESSION_SECRET,
+    clock: ports.clock as FixedClock,
+    ttlSeconds: 3600,
+    payload: { kind: 'user', email: 'admin@archive.example', display_name: 'Admin', role: 'admin' },
+  });
+  return `${getSessionCookieName(true)}=${token}`;
+}
+
+describe('BookPublishing serverPlugin behavioral edge cases and HTTP error contracts', () => {
+  it('validates route paths, malformed JSON, schema validation, inline base64, privacy errors, and settings validation', async () => {
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    const adminCookie = await seedAdminAndPerson(ports);
+
+    const plugin = createBookPublishingServerPlugin({
+      defaultProvider: 'mock',
+      defaultEnvironment: 'sandbox',
+      artifactSigningSecret: 'fixed-signing-secret-for-branch-tests-32',
+    });
+    const server = createKinloomServer({
+      siteConfig,
+      ports: { ...ports, plugins: [plugin] },
+      sessionSecret: SESSION_SECRET,
+    });
+
+    const authHeaders = {
+      cookie: adminCookie,
+      origin: 'https://archive.example',
+      'content-type': 'application/json',
+    };
+
+    // Subpath 404 guards on every route
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${BOOK_PUBLISHING_STATUS_ROUTE}/extra`, {
+            headers: { cookie: adminCookie },
+          })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${BOOK_PUBLISHING_COMPILE_ROUTE}/extra`, {
+            method: 'POST',
+            headers: authHeaders,
+            body: '{}',
+          })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${BOOK_PUBLISHING_ESTIMATE_ROUTE}/extra`, {
+            method: 'POST',
+            headers: authHeaders,
+            body: '{}',
+          })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${BOOK_PUBLISHING_JOBS_ROUTE}/extra`, {
+            method: 'POST',
+            headers: authHeaders,
+            body: '{}',
+          })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${BOOK_PUBLISHING_JOBS_ROUTE}/a/b`, {
+            headers: { cookie: adminCookie },
+          })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (await server.fetch(new Request(`https://archive.example${BOOK_PUBLISHING_ARTIFACTS_ROUTE}`))).status
+    ).toBe(404);
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${BOOK_PUBLISHING_WEBHOOK_LULU_ROUTE}/extra`, {
+            method: 'POST',
+            body: '{}',
+          })
+        )
+      ).status
+    ).toBe(404);
+
+    // Malformed JSON -> 400 on compile, estimate, jobs
+    for (const route of [
+      BOOK_PUBLISHING_COMPILE_ROUTE,
+      BOOK_PUBLISHING_ESTIMATE_ROUTE,
+      BOOK_PUBLISHING_JOBS_ROUTE,
+    ]) {
+      const badJsonRes = await server.fetch(
+        new Request(`https://archive.example${route}`, {
+          method: 'POST',
+          headers: authHeaders,
+          body: '{not-json',
+        })
+      );
+      expect(badJsonRes.status).toBe(400);
+    }
+
+    // Schema validation failures -> 422 on compile, estimate, jobs
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${BOOK_PUBLISHING_COMPILE_ROUTE}`, {
+            method: 'POST',
+            headers: authHeaders,
+            body: JSON.stringify({ edition: 'bogus' }),
+          })
+        )
+      ).status
+    ).toBe(422);
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${BOOK_PUBLISHING_ESTIMATE_ROUTE}`, {
+            method: 'POST',
+            headers: authHeaders,
+            body: JSON.stringify({ interiorPageCount: 5, shippingAddress: SAMPLE_ADDRESS }),
+          })
+        )
+      ).status
+    ).toBe(422);
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${BOOK_PUBLISHING_JOBS_ROUTE}`, {
+            method: 'POST',
+            headers: authHeaders,
+            body: JSON.stringify({ quantity: 0 }),
+          })
+        )
+      ).status
+    ).toBe(422);
+
+    // Compile with includeInlineBase64=true and privacy gate failure on private edition without includeLiving
+    const inlineRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ includeInlineBase64: true }),
+      })
+    );
+    expect(inlineRes.status).toBe(200);
+    const inlineJson = (await inlineRes.json()) as {
+      artifacts: { interior_pdf_base64?: string; cover_pdf_base64?: string };
+    };
+    expect(inlineJson.artifacts.interior_pdf_base64).toBeTruthy();
+    expect(inlineJson.artifacts.cover_pdf_base64).toBeTruthy();
+
+    const privErrRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ edition: 'private', includeLiving: false }),
+      })
+    );
+    expect(privErrRes.status).toBe(422);
+
+    // Estimate with odd interiorPageCount rounds up to even
+    const oddEstRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_ESTIMATE_ROUTE}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ interiorPageCount: 25, quantity: 1, shippingAddress: SAMPLE_ADDRESS }),
+      })
+    );
+    expect(oddEstRes.status).toBe(200);
+
+    // GET /jobs list and GET /jobs/:unknown -> 404
+    const listJobsRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_JOBS_ROUTE}`, {
+        headers: { cookie: adminCookie },
+      })
+    );
+    expect(listJobsRes.status).toBe(200);
+    expect(((await listJobsRes.json()) as { jobs: unknown[] }).jobs).toEqual([]);
+
+    const missingJobRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_JOBS_ROUTE}/does-not-exist`, {
+        headers: { cookie: adminCookie },
+      })
+    );
+    expect(missingJobRes.status).toBe(404);
+
+    // Artifact token edge cases: no dot, empty part
+    expect(
+      (await server.fetch(new Request(`https://archive.example${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/nodot`)))
+        .status
+    ).toBe(401);
+    expect(
+      (await server.fetch(new Request(`https://archive.example${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/.onlysig`)))
+        .status
+    ).toBe(401);
+
+    // Settings contact_email validator: invalid email rejected, empty string allowed
+    const badEmailRes = await server.fetch(
+      new Request(`https://archive.example/api/admin/plugin-settings/${BOOK_PUBLISHING_PLUGIN_ID}`, {
+        method: 'PUT',
+        headers: authHeaders,
+        body: JSON.stringify({ values: { contact_email: 'not-an-email' } }),
+      })
+    );
+    expect(badEmailRes.status).toBe(422);
+
+    const clearEmailRes = await server.fetch(
+      new Request(`https://archive.example/api/admin/plugin-settings/${BOOK_PUBLISHING_PLUGIN_ID}`, {
+        method: 'PUT',
+        headers: authHeaders,
+        body: JSON.stringify({ values: { contact_email: '' } }),
+      })
+    );
+    expect(clearEmailRes.status).toBe(200);
+
+    // Switch provider to lulu without credentials -> estimate returns 422 BOOK_PUBLISHER_CREDENTIALS_MISSING
+    await server.fetch(
+      new Request(`https://archive.example/api/admin/plugin-settings/${BOOK_PUBLISHING_PLUGIN_ID}`, {
+        method: 'PUT',
+        headers: authHeaders,
+        body: JSON.stringify({ values: { publisher_provider: 'lulu', environment: 'sandbox' } }),
+      })
+    );
+    const noCredsRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_ESTIMATE_ROUTE}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ interiorPageCount: 24, quantity: 1, shippingAddress: SAMPLE_ADDRESS }),
+      })
+    );
+    expect(noCredsRes.status).toBe(422);
+    expect(await noCredsRes.text()).toContain('BOOK_PUBLISHER_CREDENTIALS_MISSING');
+  });
+
+  it('handles production confirmation, preflight failures, cached job fallback, and webhook edge payloads', async () => {
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    const adminCookie = await seedAdminAndPerson(ports);
+
+    let failPreflight = false;
+    let failGetStatus = false;
+    const baseMock = createMockBookPublisherAdapter({ webhookSecret: 'wh-secret-123' });
+
+    const customProvider: BookPublisherProvider = {
+      providerId: 'custom-prod',
+      sandbox: false,
+      getCoverDimensions: (spec) => Promise.resolve(computeCoverDimensionsOffline(spec)),
+      estimateCost: (req) => baseMock.estimateCost(req),
+      validateInteriorAndCover: async (req) => {
+        if (failPreflight) {
+          return {
+            interior: { ok: false, status: 'ERROR', errors: ['Bleed too small'] },
+            cover: { ok: true, status: 'NORMALIZED', errors: [] },
+          };
+        }
+        return baseMock.validateInteriorAndCover(req);
+      },
+      createPrintJob: (req) => baseMock.createPrintJob(req),
+      getPrintJobStatus: async (jobId) => {
+        if (failGetStatus) {
+          throw new Error('upstream timeout');
+        }
+        return baseMock.getPrintJobStatus(jobId);
+      },
+      verifyWebhookSignature: (raw, headers) => baseMock.verifyWebhookSignature!(raw, headers),
+    };
+
+    const plugin = createBookPublishingServerPlugin({
+      defaultProvider: 'lulu',
+      defaultEnvironment: 'production',
+      publisherFactory: () => customProvider,
+    });
+    const server = createKinloomServer({
+      siteConfig,
+      ports: { ...ports, plugins: [plugin] },
+      sessionSecret: SESSION_SECRET,
+    });
+
+    const authHeaders = {
+      cookie: adminCookie,
+      origin: 'https://archive.example',
+      'content-type': 'application/json',
+    };
+
+    // Store webhook secret
+    await server.fetch(
+      new Request(`https://archive.example/api/admin/plugin-settings/${BOOK_PUBLISHING_PLUGIN_ID}`, {
+        method: 'PUT',
+        headers: authHeaders,
+        body: JSON.stringify({
+          secrets: { lulu_webhook_secret: { action: 'set', value: 'wh-secret-123' } },
+        }),
+      })
+    );
+
+    // 1. Non-sandbox provider rejects without confirmProduction=true
+    const unconfirmedRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_JOBS_ROUTE}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ quantity: 1, shippingAddress: SAMPLE_ADDRESS }),
+      })
+    );
+    expect(unconfirmedRes.status).toBe(422);
+    expect(await unconfirmedRes.text()).toContain('PRODUCTION_CONFIRMATION_REQUIRED');
+
+    // 2. Preflight failure deletes artifacts and returns 422 BOOK_PREFLIGHT_FAILED
+    failPreflight = true;
+    const preflightFailRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_JOBS_ROUTE}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          quantity: 1,
+          shippingAddress: SAMPLE_ADDRESS,
+          confirmProduction: true,
+          contactEmail: 'steward@archive.example',
+        }),
+      })
+    );
+    expect(preflightFailRes.status).toBe(422);
+    expect(await preflightFailRes.text()).toContain('BOOK_PREFLIGHT_FAILED');
+    failPreflight = false;
+
+    // 3. Successful production job creation + fallback to cached job when provider poll fails
+    const okJobRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_JOBS_ROUTE}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          quantity: 1,
+          shippingAddress: SAMPLE_ADDRESS,
+          confirmProduction: true,
+          contactEmail: 'steward@archive.example',
+        }),
+      })
+    );
+    expect(okJobRes.status).toBe(201);
+    const { job } = (await okJobRes.json()) as { job: { jobId: string } };
+
+    failGetStatus = true;
+    const cachedJobRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_JOBS_ROUTE}/${job.jobId}`, {
+        headers: { cookie: adminCookie },
+      })
+    );
+    expect(cachedJobRes.status).toBe(200);
+    expect(((await cachedJobRes.json()) as { job: { jobId: string } }).job.jobId).toBe(job.jobId);
+
+    // 4. Webhooks: valid HMAC with invalid JSON -> 400; valid HMAC with no data -> updated:false; unknown jobId with string status -> creates record
+    const badJsonBytes = new TextEncoder().encode('{bad');
+    const badJsonSig = await signLuluWebhookHmacHex('wh-secret-123', badJsonBytes);
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${BOOK_PUBLISHING_WEBHOOK_LULU_ROUTE}`, {
+            method: 'POST',
+            headers: { 'Lulu-HMAC-SHA256': badJsonSig },
+            body: badJsonBytes,
+          })
+        )
+      ).status
+    ).toBe(400);
+
+    const pingBytes = new TextEncoder().encode(JSON.stringify({ topic: 'PING' }));
+    const pingSig = await signLuluWebhookHmacHex('wh-secret-123', pingBytes);
+    const pingRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_WEBHOOK_LULU_ROUTE}`, {
+        method: 'POST',
+        headers: { 'Lulu-HMAC-SHA256': pingSig },
+        body: pingBytes,
+      })
+    );
+    expect(pingRes.status).toBe(200);
+    expect(await pingRes.json()).toEqual({ accepted: true, updated: false });
+
+    const newJobBytes = new TextEncoder().encode(
+      JSON.stringify({
+        topic: 'PRINT_JOB_STATUS_CHANGED',
+        data: { id: 'ext-unknown-99', status: 'IN_PRODUCTION' },
+      })
+    );
+    const newJobSig = await signLuluWebhookHmacHex('wh-secret-123', newJobBytes);
+    const newJobRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_WEBHOOK_LULU_ROUTE}`, {
+        method: 'POST',
+        headers: { 'Lulu-HMAC-SHA256': newJobSig },
+        body: newJobBytes,
+      })
+    );
+    expect(newJobRes.status).toBe(200);
+    expect(await newJobRes.json()).toMatchObject({
+      accepted: true,
+      updated: true,
+      job_id: 'ext-unknown-99',
+      status: 'in_production',
+    });
+  });
+});

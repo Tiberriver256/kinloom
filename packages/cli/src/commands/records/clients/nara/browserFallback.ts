@@ -138,9 +138,9 @@ export async function defaultBrowserSearchMany(
         for (let i = captured.length - 1; i >= 0; i -= 1) {
           const cap = captured[i];
           if (cap === undefined) continue;
-          const body = isPlainRecord(cap['body']) ? cap['body'] : cap;
-          const hitsObj = isPlainRecord(body['hits']) ? body['hits'] : {};
-          if (Array.isArray(hitsObj['hits'])) {
+          const body = isPlainRecord(cap.body) ? cap.body : cap;
+          const hitsObj = isPlainRecord(body.hits) ? body.hits : {};
+          if (Array.isArray(hitsObj.hits)) {
             entry = buildSearchPayload(query, searchUrl, cap);
             break;
           }
@@ -226,9 +226,9 @@ export async function defaultBrowserGetRecords(
                 if (!isPlainRecord(payload)) {
                   return;
                 }
-                const body = isPlainRecord(payload['body']) ? payload['body'] : payload;
-                const hitsObj = isPlainRecord(body['hits']) ? body['hits'] : {};
-                const hits = Array.isArray(hitsObj['hits']) ? hitsObj['hits'] : [];
+                const body = isPlainRecord(payload.body) ? payload.body : payload;
+                const hitsObj = isPlainRecord(body.hits) ? body.hits : {};
+                const hits = Array.isArray(hitsObj.hits) ? hitsObj.hits : [];
                 if (hits.length > 0) {
                   capturedRecord = extractRecord(hits[0], {
                     includeObjects: options.includeObjects,
@@ -327,10 +327,10 @@ export async function defaultBrowserGetRecords(
           if (options.includeText && contributions.length > 0) {
             const transcriptions: string[] = [];
             for (const c of contributions) {
-              if (c['contributionType'] === 'transcription') {
+              if (c.contributionType === 'transcription') {
                 const textVal =
-                  (typeof c['text'] === 'string' && c['text']) ||
-                  (typeof c['transcription'] === 'string' && c['transcription']) ||
+                  (typeof c.text === 'string' && c.text) ||
+                  (typeof c.transcription === 'string' && c.transcription) ||
                   '';
                 if (textVal) {
                   transcriptions.push(textVal);

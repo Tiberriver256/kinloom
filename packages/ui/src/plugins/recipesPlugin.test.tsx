@@ -1497,7 +1497,7 @@ describe('ArchivalLightbox, ArchivalFileDropzone, and RecipeDetailPage photo man
             ...(found.id === 'rec_1'
               ? [
                   {
-                    ...must(SAMPLE_PHOTOS['rec_1']?.[0]),
+                    ...must(SAMPLE_PHOTOS.rec_1?.[0]),
                     id: 'pho_2',
                     url: '/media/biscuits-back.jpg',
                     caption: 'Handwritten card back',
@@ -1954,7 +1954,7 @@ describe('ArchivalLightbox, ArchivalFileDropzone, and RecipeDetailPage photo man
         }
         return {
           recipe: must(SAMPLE_RECIPES[0]),
-          photos: [...(SAMPLE_PHOTOS['rec_1'] ?? [])],
+          photos: [...(SAMPLE_PHOTOS.rec_1 ?? [])],
           viewer_has_starred: true,
           permissions: {
             can_edit: true,

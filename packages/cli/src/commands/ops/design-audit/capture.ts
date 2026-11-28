@@ -479,7 +479,7 @@ export async function runDesignAuditCaptureMatrix(options: {
   const cookieSpecs = trimmedCookie ? parseDesignAuditCookieSpecs(trimmedCookie, plan.baseUrl) : [];
   const mergedHeaders: Record<string, string> = { ...(options.authHeaders ?? {}) };
   if (trimmedCookie) {
-    mergedHeaders['Cookie'] = trimmedCookie;
+    mergedHeaders.Cookie = trimmedCookie;
   }
   const authContextConfig = {
     extraHTTPHeaders: Object.keys(mergedHeaders).length > 0 ? mergedHeaders : undefined,

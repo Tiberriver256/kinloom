@@ -216,9 +216,9 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
       }
       const isLiving = resolveEffectiveLiving(
         {
-          is_living: Boolean(op.after_json['is_living']),
-          birth_edtf: op.after_json['birth_edtf'] == null ? '' : String(op.after_json['birth_edtf']),
-          death_edtf: op.after_json['death_edtf'] == null ? '' : String(op.after_json['death_edtf']),
+          is_living: Boolean(op.after_json.is_living),
+          birth_edtf: op.after_json.birth_edtf == null ? '' : String(op.after_json.birth_edtf),
+          death_edtf: op.after_json.death_edtf == null ? '' : String(op.after_json.death_edtf),
         },
         this.privacyConfig,
         referenceYear

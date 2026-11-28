@@ -281,7 +281,7 @@ describe('--with-temp-auth wiring across probe, screenshots, and design-audit', 
     expect(
       addedCookies.some((c) => c.name === '__Host-kinloom_session' && c.value === 'viewer_sess_shots')
     ).toBe(true);
-    expect(seenHeaders.some((h) => h?.['Cookie'] === '__Host-kinloom_session=viewer_sess_shots')).toBe(true);
+    expect(seenHeaders.some((h) => h?.Cookie === '__Host-kinloom_session=viewer_sess_shots')).toBe(true);
     expect(sqlLog.some((s) => s.includes('INSERT INTO invites'))).toBe(true);
     expect(sqlLog.some((s) => s.includes('DELETE FROM invites'))).toBe(true);
 
@@ -404,7 +404,7 @@ describe('--with-temp-auth wiring across probe, screenshots, and design-audit', 
     // Both main capture contexts and reduced-motion context received the session cookie & custom header
     expect(capturedContextHeaders.length).toBeGreaterThanOrEqual(2);
     for (const hdrs of capturedContextHeaders) {
-      expect(hdrs?.['Cookie']).toBe('__Host-kinloom_session=viewer_sess_audit');
+      expect(hdrs?.Cookie).toBe('__Host-kinloom_session=viewer_sess_audit');
       expect(hdrs?.['X-Audit-Run']).toBe('ci-114');
     }
     expect(

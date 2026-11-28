@@ -9,7 +9,7 @@ import type {
 import { compileArchive, parseKinloomConfig } from '@kinloom/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createHttpStoriesClient,
   createStaticStoriesClient,
@@ -166,6 +166,61 @@ const PORTRAIT_AUDIO_STORY: DocumentaryStory = {
   },
 };
 
+const FAST_AUTO_DOC_STORY: DocumentaryStory = {
+  schemaVersion: 1,
+  id: 'story-doc-fast',
+  slug: 'fast-auto-doc',
+  personId: 'person-ada',
+  title: 'Quick Vignette',
+  summary: 'Fast-advancing documentary without audio or citations.',
+  format: 'documentary',
+  aspectRatio: '16:9',
+  citations: [],
+  beats: [
+    {
+      id: 'fb1',
+      title: 'Fast Beat One',
+      startMs: 0,
+      durationMs: 25,
+      narration: 'First beat.',
+      caption: 'Fast Caption 1',
+      citationIds: ['missing-cite'],
+    },
+    {
+      id: 'fb2',
+      title: 'Fast Beat Two',
+      startMs: 25,
+      durationMs: 25,
+      narration: 'Second beat.',
+      caption: 'Fast Caption 2',
+      citationIds: [],
+    },
+  ],
+};
+
+const SINGLE_BEAT_MINIMAL_DOC: DocumentaryStory = {
+  schemaVersion: 1,
+  id: 'story-doc-single',
+  slug: 'single-beat-doc',
+  personId: 'person-ada',
+  title: 'Single Beat Film',
+  summary: 'Single beat without personName.',
+  format: 'documentary',
+  aspectRatio: '16:9',
+  citations: [{ id: 'c-plain', label: 'Plain Citation' }],
+  beats: [
+    {
+      id: 'sb1',
+      title: 'Only Scene',
+      startMs: 0,
+      durationMs: 15_000,
+      narration: 'One archival scene.',
+      caption: 'Only Caption',
+      citationIds: ['c-plain'],
+    },
+  ],
+};
+
 const SCROLL_STORY: ScrollStory = {
   schemaVersion: 1,
   id: 'story-scroll-1',
@@ -237,6 +292,14 @@ const MAP_STORY: MapStory = {
   ],
 };
 
+const SINGLE_STOP_MAP_STORY: MapStory = {
+  ...MAP_STORY,
+  id: 'story-map-single',
+  slug: 'single-stop-map',
+  title: 'Single Place Map',
+  beats: [MAP_STORY.beats[0]!],
+};
+
 const ContextOutsideProbe: React.FC = () => {
   useStoriesPlugin();
   return null;
@@ -272,6 +335,10 @@ describe('storiesModel and storiesClient helpers', () => {
     expect(projected).toHaveLength(2);
     expect(projected[0]?.x).toBeGreaterThan(0);
     expect(projectMapStops([])).toEqual([]);
+    // Single-stop projection centers at 0.5 when spanLat/spanLng are 0
+    const singleProjected = projectMapStops(SINGLE_STOP_MAP_STORY.beats);
+    expect(singleProjected).toHaveLength(1);
+    expect(singleProjected[0]?.x).toBe(320);
 
     const staticClient = createStaticStoriesClient({ stories: [DOC_STORY, SCROLL_STORY, MAP_STORY] });
     const allSummaries = await staticClient.listStories();
@@ -346,6 +413,7 @@ describe('storiesUiPlugin behavioral rendering', () => {
     }
     container?.remove();
     container = null;
+    vi.restoreAllMocks();
   });
 
   async function renderAt(
@@ -354,6 +422,8 @@ describe('storiesUiPlugin behavioral rendering', () => {
       readonly stories?: readonly (DocumentaryStory | ScrollStory | MapStory)[];
       readonly client?: StoriesClient;
       readonly basePath?: string;
+      readonly pageTitle?: string;
+      readonly pageDescription?: string;
     } = {}
   ): Promise<HTMLDivElement> {
     container = document.createElement('div');
@@ -363,7 +433,9 @@ describe('storiesUiPlugin behavioral rendering', () => {
       ...(options.client
         ? { client: options.client }
         : { staticStories: options.stories ?? [DOC_STORY, PORTRAIT_AUDIO_STORY, SCROLL_STORY, MAP_STORY] }),
-      ...(options.basePath ? { basePath: options.basePath } : {}),
+      ...(options.basePath !== undefined ? { basePath: options.basePath } : {}),
+      ...(options.pageTitle !== undefined ? { pageTitle: options.pageTitle } : {}),
+      ...(options.pageDescription !== undefined ? { pageDescription: options.pageDescription } : {}),
     });
     await act(async () => {
       root?.render(
@@ -396,12 +468,25 @@ describe('storiesUiPlugin behavioral rendering', () => {
     tempRoot.unmount();
   });
 
-  it('renders Specialty Stories in personDetail slot, handles errors, and hides cleanly when none exist', async () => {
-    const adaDom = await renderAt('/person/ada-lovelace', { basePath: '/stories/' });
+  it('renders Specialty Stories in personDetail slot, handles errors, singular counts, and living redaction', async () => {
+    const adaDom = await renderAt('/person/ada-lovelace', {
+      basePath: '/stories///',
+      stories: [SINGLE_BEAT_MINIMAL_DOC],
+    });
     await waitForCondition(() => (adaDom.textContent ?? '').includes('Specialty Stories'));
-    expect(adaDom.textContent).toContain('The Analytical Engine');
-    expect(adaDom.textContent).toContain('Documentary');
+    expect(adaDom.textContent).toContain('Single Beat Film');
+    expect(adaDom.textContent).toContain('1 beat');
+    expect(adaDom.textContent).toContain('15s');
     expect(adaDom.textContent).toContain('Launch story');
+
+    act(() => {
+      root?.unmount();
+    });
+    container?.remove();
+
+    const livingDom = await renderAt('/person/living-descendant');
+    await waitForCondition(() => (livingDom.textContent ?? '').includes('Living'));
+    expect(livingDom.textContent).not.toContain('Specialty Stories');
 
     act(() => {
       root?.unmount();
@@ -430,10 +515,18 @@ describe('storiesUiPlugin behavioral rendering', () => {
     expect(errPersonDom.textContent).not.toContain('Specialty Stories');
   });
 
-  it('renders /stories index with format filters and empty states', async () => {
-    const dom = await renderAt('/stories', { stories: [DOC_STORY, MAP_STORY] });
-    await waitForCondition(() => (dom.textContent ?? '').includes('The Analytical Engine'));
-    expect(dom.textContent).toContain('Across England');
+  it('renders /stories index with format filters, singular metadata, custom copy, and error/empty states', async () => {
+    const dom = await renderAt('/stories', {
+      stories: [SINGLE_BEAT_MINIMAL_DOC, MAP_STORY],
+      pageTitle: 'Custom Stories',
+      pageDescription: 'Curated archive tales.',
+    });
+    await waitForCondition(() => (dom.textContent ?? '').includes('Single Beat Film'));
+    expect(dom.textContent).toContain('Custom Stories');
+    expect(dom.textContent).toContain('Curated archive tales.');
+    expect(dom.textContent).toContain('1 beat · 15s · 1 source');
+    expect(dom.textContent).toContain('Open story →');
+    expect(dom.textContent).toContain('About Ada Lovelace · Open →');
 
     const mapBtn = Array.from(dom.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Journey Map')
@@ -442,100 +535,262 @@ describe('storiesUiPlugin behavioral rendering', () => {
       mapBtn?.click();
     });
     expect(dom.textContent).toContain('Across England');
-    expect(dom.textContent).not.toContain('The Analytical Engine');
+    expect(dom.textContent).not.toContain('Single Beat Film');
 
-    // Scroll Story filter has 0 stories -> empty state
+    // Scroll Story filter has 0 stories -> format-specific empty state
     const scrollBtn = Array.from(dom.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Scroll Story')
     );
     await act(async () => {
       scrollBtn?.click();
     });
-    expect(dom.textContent).toContain('No specialty stories found');
-  });
-
-  it('plays, scrubs, toggles captions, and handles keyboard nav and audio in Documentary player', async () => {
-    const dom = await renderAt('/stories/ada-engine-film');
-    await waitForCondition(() => (dom.textContent ?? '').includes('Opening Scene'));
-    expect(dom.textContent).toContain('Caption One: 1843 London');
-    expect(dom.textContent).toContain('Scientific Memoirs (1843)');
-
-    // Jump via beat scrubber segment 2
-    const beat2Btn = dom.querySelector('button[aria-label*="Jump to beat 2"]') as HTMLButtonElement | null;
-    await act(async () => {
-      beat2Btn?.click();
-    });
-    expect(dom.textContent).toContain('Closing Vision');
-
-    // Previous via button
-    const prevBtn = Array.from(dom.querySelectorAll('button')).find((b) => b.textContent === 'Previous');
-    await act(async () => {
-      prevBtn?.click();
-    });
-    expect(dom.textContent).toContain('Opening Scene');
-
-    // Keyboard ArrowRight / ArrowLeft / c / Space
-    await act(async () => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
-    });
-    expect(dom.textContent).toContain('Closing Vision');
-    await act(async () => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
-    });
-    expect(dom.textContent).toContain('Opening Scene');
-    await act(async () => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'c' }));
-    });
-    expect(dom.textContent).not.toContain('Caption One: 1843 London');
-
-    // Captions toggle button brings it back
-    const capBtn = Array.from(dom.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Show Captions')
-    );
-    await act(async () => {
-      capBtn?.click();
-    });
-    expect(dom.textContent).toContain('Caption One: 1843 London');
-
-    // Play via Space
-    await act(async () => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space' }));
-    });
-    expect(dom.textContent).toContain('Pause');
+    expect(dom.textContent).toContain('No Scroll Story stories have been published yet.');
 
     act(() => {
       root?.unmount();
     });
     container?.remove();
 
-    // Portrait 9:16 with <audio> element
-    const portraitDom = await renderAt('/stories/ada-portrait-short');
-    await waitForCondition(() => (portraitDom.textContent ?? '').includes('Opening Scene'));
-    const audioEl = portraitDom.querySelector('audio');
-    expect(audioEl).not.toBeNull();
-    if (audioEl) {
-      Object.defineProperty(audioEl, 'currentTime', { value: 4.5, writable: true });
+    // Error state on index -> 'all' format empty state
+    const errClient: StoriesClient = {
+      listStories: async () => {
+        throw new Error('offline');
+      },
+      getStory: async () => {
+        throw new Error('offline');
+      },
+    };
+    const errIndexDom = await renderAt('/stories', { client: errClient });
+    await waitForCondition(() => (errIndexDom.textContent ?? '').includes('No specialty stories found'));
+    expect(errIndexDom.textContent).toContain('kinloom stories publish');
+  });
+
+  it('plays, auto-advances, scrubs, toggles captions, and handles keyboard, audio, and reduced-motion in Documentary player', async () => {
+    let mqListener: ((e: MediaQueryListEvent) => void) | null = null;
+    const origMatchMedia = window.matchMedia;
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: false,
+        media: query,
+        addEventListener: (_ev: string, cb: (e: MediaQueryListEvent) => void) => {
+          mqListener = cb;
+        },
+        removeEventListener: vi.fn(),
+      })),
+    });
+
+    try {
+      const dom = await renderAt('/stories/ada-engine-film');
+      await waitForCondition(() => (dom.textContent ?? '').includes('Opening Scene'));
+      expect(dom.textContent).toContain('Caption One: 1843 London');
+      expect(dom.textContent).toContain('Scientific Memoirs (1843)');
+
+      // Trigger reduced-motion media query change
       await act(async () => {
-        audioEl.dispatchEvent(new Event('timeupdate'));
+        mqListener?.({ matches: true } as MediaQueryListEvent);
       });
-      expect(portraitDom.textContent).toContain('Closing Vision');
+
+      // Next button advances to beat 2
+      const nextBtn = Array.from(dom.querySelectorAll('button')).find((b) => b.textContent === 'Next');
       await act(async () => {
-        audioEl.dispatchEvent(new Event('ended'));
+        nextBtn?.click();
+      });
+      expect(dom.textContent).toContain('Closing Vision');
+
+      // Previous button returns to beat 1
+      const prevBtn = Array.from(dom.querySelectorAll('button')).find((b) => b.textContent === 'Previous');
+      await act(async () => {
+        prevBtn?.click();
+      });
+      expect(dom.textContent).toContain('Opening Scene');
+
+      // Jump via beat scrubber segment 2
+      const beat2Btn = dom.querySelector('button[aria-label*="Jump to beat 2"]') as HTMLButtonElement | null;
+      await act(async () => {
+        beat2Btn?.click();
+      });
+      expect(dom.textContent).toContain('Closing Vision');
+
+      // Keyboard ArrowLeft / ArrowRight / c / Space + ignored input target
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
+      });
+      expect(dom.textContent).toContain('Opening Scene');
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+      });
+      expect(dom.textContent).toContain('Closing Vision');
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
+      });
+
+      const input = document.createElement('input');
+      dom.appendChild(input);
+      await act(async () => {
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      });
+      expect(dom.textContent).toContain('Opening Scene');
+      input.remove();
+
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'c' }));
+      });
+      expect(dom.textContent).not.toContain('Caption One: 1843 London');
+
+      const capBtn = Array.from(dom.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('Show Captions')
+      );
+      await act(async () => {
+        capBtn?.click();
+      });
+      expect(dom.textContent).toContain('Caption One: 1843 London');
+
+      // Play via Space (with reducedMotion true) then pause
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space' }));
+      });
+      expect(dom.textContent).toContain('Pause');
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space' }));
+      });
+      expect(dom.textContent).toContain('Play');
+
+      act(() => {
+        root?.unmount();
+      });
+      container?.remove();
+
+      // Auto-advance through a fast 2-beat story without audio or citations until playback ends
+      const fastDom = await renderAt('/stories/fast-auto-doc', { stories: [FAST_AUTO_DOC_STORY] });
+      await waitForCondition(() => (fastDom.textContent ?? '').includes('Fast Beat One'));
+      expect(fastDom.textContent).not.toContain('Sources & Citations');
+      const playBtn = Array.from(fastDom.querySelectorAll('button')).find((b) => b.textContent === 'Play');
+      await act(async () => {
+        playBtn?.click();
+      });
+      await waitForCondition(() => (fastDom.textContent ?? '').includes('Fast Beat Two'));
+      await waitForCondition(() => (fastDom.textContent ?? '').includes('Play'));
+
+      act(() => {
+        root?.unmount();
+      });
+      container?.remove();
+
+      // Portrait 9:16 with <audio> element: play/pause, scrub currentTime, same-beat & next-beat timeupdate, ended
+      const portraitDom = await renderAt('/stories/ada-portrait-short');
+      await waitForCondition(() => (portraitDom.textContent ?? '').includes('Opening Scene'));
+      const audioEl = portraitDom.querySelector('audio');
+      expect(audioEl).not.toBeNull();
+      if (audioEl) {
+        const playSpy = vi.spyOn(audioEl, 'play').mockRejectedValue(new Error('autoplay blocked'));
+        const pauseSpy = vi.spyOn(audioEl, 'pause').mockImplementation(() => {});
+        const audioPlayBtn = Array.from(portraitDom.querySelectorAll('button')).find(
+          (b) => b.textContent === 'Play'
+        );
+        await act(async () => {
+          audioPlayBtn?.click();
+        });
+        expect(playSpy).toHaveBeenCalled();
+        const audioPauseBtn = Array.from(portraitDom.querySelectorAll('button')).find(
+          (b) => b.textContent === 'Pause'
+        );
+        await act(async () => {
+          audioPauseBtn?.click();
+        });
+        expect(pauseSpy).toHaveBeenCalled();
+
+        // Scrub to beat 2 updates audio.currentTime
+        const scrub2 = portraitDom.querySelector(
+          'button[aria-label*="Jump to beat 2"]'
+        ) as HTMLButtonElement | null;
+        await act(async () => {
+          scrub2?.click();
+        });
+        expect(audioEl.currentTime).toBe(4);
+
+        // Same-beat timeupdate (stays on beat 2) then jump back to beat 1
+        Object.defineProperty(audioEl, 'currentTime', { value: 4.5, writable: true });
+        await act(async () => {
+          audioEl.dispatchEvent(new Event('timeupdate'));
+        });
+        expect(portraitDom.textContent).toContain('Closing Vision');
+
+        Object.defineProperty(audioEl, 'currentTime', { value: 0.5, writable: true });
+        await act(async () => {
+          audioEl.dispatchEvent(new Event('timeupdate'));
+        });
+        expect(portraitDom.textContent).toContain('Opening Scene');
+
+        await act(async () => {
+          audioEl.dispatchEvent(new Event('ended'));
+        });
+      }
+    } finally {
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: origMatchMedia,
       });
     }
   });
 
-  it('synchronizes Scroll player stage and steps through Map player stops via buttons, pins, and keyboard', async () => {
-    const scrollDom = await renderAt('/stories/ada-letters-scroll');
-    await waitForCondition(() => (scrollDom.textContent ?? '').includes('Stage Caption One'));
-    const focusSecondBtn = scrollDom.querySelector(
-      '[data-beat-index="1"] button'
-    ) as HTMLButtonElement | null;
-    expect(focusSecondBtn).not.toBeNull();
-    await act(async () => {
-      focusSecondBtn?.click();
-    });
-    expect(scrollDom.textContent).toContain('Stage Caption Two');
+  it('synchronizes Scroll player via IntersectionObserver and focus, and steps Map player via buttons, pins, and keyboard', async () => {
+    let ioCallback: IntersectionObserverCallback | null = null;
+    const origIO = globalThis.IntersectionObserver;
+    class MockIntersectionObserver implements IntersectionObserver {
+      readonly root = null;
+      readonly rootMargin = '';
+      readonly thresholds = [0.5];
+      constructor(cb: IntersectionObserverCallback) {
+        ioCallback = cb;
+      }
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+      takeRecords(): IntersectionObserverEntry[] {
+        return [];
+      }
+    }
+    globalThis.IntersectionObserver = MockIntersectionObserver;
+
+    try {
+      const scrollDom = await renderAt('/stories/ada-letters-scroll');
+      await waitForCondition(() => (scrollDom.textContent ?? '').includes('Stage Caption One'));
+
+      const secondCard = scrollDom.querySelector('[data-beat-index="1"]');
+      const fakeCard = document.createElement('div');
+      await act(async () => {
+        ioCallback?.(
+          [
+            { isIntersecting: false, target: secondCard! } as IntersectionObserverEntry,
+            { isIntersecting: true, target: fakeCard } as IntersectionObserverEntry,
+            { isIntersecting: true, target: secondCard! } as IntersectionObserverEntry,
+          ],
+          {} as IntersectionObserver
+        );
+      });
+      expect(scrollDom.textContent).toContain('Stage Caption Two');
+
+      const focusFirstBtn = scrollDom.querySelector(
+        '[data-beat-index="0"] button'
+      ) as HTMLButtonElement | null;
+      await act(async () => {
+        focusFirstBtn?.focus();
+      });
+      expect(scrollDom.textContent).toContain('Stage Caption One');
+
+      const focusSecondBtn = scrollDom.querySelector(
+        '[data-beat-index="1"] button'
+      ) as HTMLButtonElement | null;
+      await act(async () => {
+        focusSecondBtn?.click();
+      });
+      expect(scrollDom.textContent).toContain('Stage Caption Two');
+    } finally {
+      globalThis.IntersectionObserver = origIO;
+    }
 
     act(() => {
       root?.unmount();
@@ -545,7 +800,6 @@ describe('storiesUiPlugin behavioral rendering', () => {
     const mapDom = await renderAt('/stories/ada-england-map');
     await waitForCondition(() => (mapDom.textContent ?? '').includes('Piccadilly, London'));
 
-    // Next Stop button
     const nextStopBtn = Array.from(mapDom.querySelectorAll('button')).find(
       (b) => b.textContent === 'Next Stop'
     );
@@ -554,7 +808,6 @@ describe('storiesUiPlugin behavioral rendering', () => {
     });
     expect(mapDom.textContent).toContain('Ockham Park');
 
-    // Previous Stop button
     const prevStopBtn = Array.from(mapDom.querySelectorAll('button')).find(
       (b) => b.textContent === 'Previous Stop'
     );
@@ -563,7 +816,6 @@ describe('storiesUiPlugin behavioral rendering', () => {
     });
     expect(mapDom.textContent).toContain('London Birthplace');
 
-    // Keyboard ArrowRight / ArrowLeft
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
     });
@@ -573,14 +825,31 @@ describe('storiesUiPlugin behavioral rendering', () => {
     });
     expect(mapDom.textContent).toContain('London Birthplace');
 
-    // Click year button 1838 and SVG pin 1
+    // Keyboard activation on SVG pin circle (Enter, Space, and ignored key)
+    const pins = mapDom.querySelectorAll('circle[role="button"]');
+    const secondPin = pins[1];
+    await act(async () => {
+      secondPin?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(mapDom.textContent).toContain('Ockham Park');
+
+    const firstPin = pins[0];
+    await act(async () => {
+      firstPin?.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+    });
+    expect(mapDom.textContent).toContain('London Birthplace');
+
+    await act(async () => {
+      secondPin?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(mapDom.textContent).toContain('London Birthplace');
+
     const yearBtn = Array.from(mapDom.querySelectorAll('button')).find((b) => b.textContent === '1838');
     await act(async () => {
       yearBtn?.click();
     });
     expect(mapDom.textContent).toContain('Ockham Park');
 
-    const firstPin = mapDom.querySelector('circle[role="button"]');
     await act(async () => {
       firstPin?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
@@ -591,7 +860,32 @@ describe('storiesUiPlugin behavioral rendering', () => {
     });
     container?.remove();
 
+    // Single-stop map renders without polyline
+    const singleMapDom = await renderAt('/stories/single-stop-map', { stories: [SINGLE_STOP_MAP_STORY] });
+    await waitForCondition(() => (singleMapDom.textContent ?? '').includes('Piccadilly, London'));
+    expect(singleMapDom.querySelector('polyline')).toBeNull();
+
+    act(() => {
+      root?.unmount();
+    });
+    container?.remove();
+
+    // Missing story + rejected getStory error fallback
     const missingDom = await renderAt('/stories/does-not-exist');
     await waitForCondition(() => (missingDom.textContent ?? '').includes('Story not found'));
+
+    act(() => {
+      root?.unmount();
+    });
+    container?.remove();
+
+    const failClient: StoriesClient = {
+      listStories: async () => [],
+      getStory: async () => {
+        throw new Error('boom');
+      },
+    };
+    const errStoryDom = await renderAt('/stories/any-slug', { client: failClient });
+    await waitForCondition(() => (errStoryDom.textContent ?? '').includes('Story not found'));
   });
 });

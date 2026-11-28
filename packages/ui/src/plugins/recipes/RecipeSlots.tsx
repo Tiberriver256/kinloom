@@ -172,7 +172,7 @@ export const IndexRecipesWidget: React.FC = () => {
 
   useEffect(() => {
     return subscribePluginSettings(RECIPES_SERVER_PLUGIN_ID, (evt) => {
-      const nextShow = evt.snapshot?.values['show_home_widget'];
+      const nextShow = evt.snapshot?.values.show_home_widget;
       if (typeof nextShow === 'boolean') {
         setAllowedByServer(nextShow);
         if (!nextShow) {

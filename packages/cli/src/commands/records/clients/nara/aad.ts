@@ -372,18 +372,14 @@ function parseAadSearchJson(
   if (!isPlainRecord(raw)) {
     throw new RecordRuntimeError('Unexpected non-object JSON payload from NARA AAD.');
   }
-  const rawRecords = Array.isArray(raw['records'])
-    ? raw['records']
-    : Array.isArray(raw['results'])
-      ? raw['results']
-      : [];
+  const rawRecords = Array.isArray(raw.records) ? raw.records : Array.isArray(raw.results) ? raw.results : [];
   const records: AadSearchRecord[] = [];
   for (const entry of rawRecords.slice(0, meta.limit)) {
     if (!isPlainRecord(entry)) {
       continue;
     }
     const fields: Record<string, string> = {};
-    const rawFields = isPlainRecord(entry['fields']) ? entry['fields'] : entry;
+    const rawFields = isPlainRecord(entry.fields) ? entry.fields : entry;
     for (const [k, v] of Object.entries(rawFields)) {
       if (k === 'record_id' || k === 'detail_url') continue;
       if (v !== null && v !== undefined && String(v).trim().length > 0) {
@@ -391,16 +387,15 @@ function parseAadSearchJson(
       }
     }
     const rid =
-      typeof entry['record_id'] === 'string'
-        ? entry['record_id']
-        : typeof entry['rid'] === 'string'
-          ? entry['rid']
+      typeof entry.record_id === 'string'
+        ? entry.record_id
+        : typeof entry.rid === 'string'
+          ? entry.rid
           : null;
-    const detailUrl = typeof entry['detail_url'] === 'string' ? entry['detail_url'] : null;
+    const detailUrl = typeof entry.detail_url === 'string' ? entry.detail_url : null;
     records.push({ record_id: rid, detail_url: detailUrl, fields });
   }
-  const total =
-    typeof raw['total'] === 'number' && Number.isFinite(raw['total']) ? raw['total'] : records.length;
+  const total = typeof raw.total === 'number' && Number.isFinite(raw.total) ? raw.total : records.length;
   return {
     query: meta.query,
     database: meta.database,
@@ -413,11 +408,11 @@ function parseAadSearchJson(
 }
 
 function isAadSearchPayload(value: unknown): value is AadSearchPayload {
-  return isPlainRecord(value) && Array.isArray(value['records']) && typeof value['url'] === 'string';
+  return isPlainRecord(value) && Array.isArray(value.records) && typeof value.url === 'string';
 }
 
 function isAadRecordDetailPayload(value: unknown): value is AadRecordDetailPayload {
-  return isPlainRecord(value) && isPlainRecord(value['fields']) && typeof value['url'] === 'string';
+  return isPlainRecord(value) && isPlainRecord(value.fields) && typeof value.url === 'string';
 }
 
 async function fetchAadPage(
@@ -526,7 +521,7 @@ export async function runAad(
           if (!isPlainRecord(parsedJson)) {
             throw new RecordRuntimeError('Unexpected non-object JSON payload from NARA AAD record.');
           }
-          const rawFields = isPlainRecord(parsedJson['fields']) ? parsedJson['fields'] : parsedJson;
+          const rawFields = isPlainRecord(parsedJson.fields) ? parsedJson.fields : parsedJson;
           const fields: Record<string, string> = {};
           for (const [k, v] of Object.entries(rawFields)) {
             if (v !== null && v !== undefined && String(v).trim().length > 0) {
@@ -537,7 +532,7 @@ export async function runAad(
             record_id: recordId,
             database,
             url,
-            title: typeof parsedJson['title'] === 'string' ? parsedJson['title'] : `AAD Record ${recordId}`,
+            title: typeof parsedJson.title === 'string' ? parsedJson.title : `AAD Record ${recordId}`,
             fields,
           };
         }

@@ -38,7 +38,8 @@ describe('kinloom stories CLI', () => {
     for (const argv of [
       ['stories'],
       ['stories', '--help'],
-      ['stories', 'init', '--help'],
+      ['stories', '-h'],
+      ['stories', 'init', '-h'],
       ['stories', 'validate', '--help'],
       ['stories', 'build', '--help'],
       ['stories', 'publish', '--help'],
@@ -55,6 +56,7 @@ describe('kinloom stories CLI', () => {
       ['stories', 'unknown-sub'],
       ['stories', 'init', '--bogus'],
       ['stories', 'init', '--person'],
+      ['stories', 'init', '--person', '--format', 'scroll'],
       ['stories', 'init', '--format', 'scroll'],
       ['stories', 'init', '--person', 'p1', '--format', 'invalid'],
       ['stories', 'init', '--person', 'p1', '--format', 'documentary', '--aspect-ratio', '4:3'],
@@ -117,6 +119,51 @@ describe('kinloom stories CLI', () => {
     expect(createdJson.personName).toBe('Ada Lovelace');
     expect(createdJson.aspectRatio).toBe('9:16');
 
+    // Default --out + hydration where person is missing from bundle or fetch throws
+    const missingPersonFetch: typeof fetch = (async () =>
+      new Response(JSON.stringify({ people: [{ id: 'other' }] }), { status: 200 })) as typeof fetch;
+    const defaultOutIo = createMemoryIo();
+    expect(
+      await runCli(
+        [
+          'stories',
+          'init',
+          '--person',
+          'person-babbage',
+          '--format',
+          'documentary',
+          '--site',
+          'https://archive.example/',
+        ],
+        { cwd, io: defaultOutIo.io, fetchImpl: missingPersonFetch }
+      )
+    ).toBe(EXIT_OK);
+    expect(defaultOutIo.out.join('\n')).toContain('person-babbage');
+
+    const throwingFetch: typeof fetch = (async () => {
+      throw new Error('network error');
+    }) as typeof fetch;
+    const partialHydrateDir = path.join(cwd, 'stories', 'partial-hydrate');
+    expect(
+      await runCli(
+        [
+          'stories',
+          'init',
+          '--person',
+          'person-ada',
+          '--format',
+          'scroll',
+          '--title',
+          'Zebra Scroll',
+          '--site',
+          'https://archive.example',
+          '--out',
+          partialHydrateDir,
+        ],
+        { cwd, io: createMemoryIo().io, fetchImpl: throwingFetch }
+      )
+    ).toBe(EXIT_OK);
+
     // Refuses overwrite without --force, succeeds with --force (and gracefully handles 404 hydration)
     const dupIo = createMemoryIo();
     expect(
@@ -160,7 +207,7 @@ describe('kinloom stories CLI', () => {
     );
     expect(JSON.parse(valJsonIo.out.join('\n'))).toMatchObject({ valid: true });
 
-    // Build produces portable JSON and HTML and copies assets
+    // Build produces portable JSON and HTML and copies assets; also test default --out without assets dir
     const distDir = path.join(cwd, 'dist-stories');
     const buildIo = createMemoryIo();
     expect(await runCli(['stories', 'build', storyDir, '--out', distDir], { cwd, io: buildIo.io })).toBe(
@@ -168,6 +215,12 @@ describe('kinloom stories CLI', () => {
     );
     const html = await readFile(path.join(distDir, 'ada-documentary.html'), 'utf8');
     expect(html).toContain('Ada Documentary');
+
+    await rm(path.join(partialHydrateDir, 'assets'), { recursive: true, force: true });
+    const defaultBuildIo = createMemoryIo();
+    expect(await runCli(['stories', 'build', partialHydrateDir], { cwd, io: defaultBuildIo.io })).toBe(
+      EXIT_OK
+    );
 
     // Publish --dry-run does not write manifest
     const pubDryIo = createMemoryIo();
@@ -181,12 +234,25 @@ describe('kinloom stories CLI', () => {
     expect(await runCli(['stories', 'list'], { cwd, io: preListIo.io })).toBe(EXIT_OK);
     expect(preListIo.out.join('\n')).toContain('No published specialty stories found.');
 
-    // Publish locally and list (all + filtered by --person + --json)
+    // Publish locally (two stories to verify alphabetical sorting + republish replacement)
     const pubOut = path.join(cwd, 'public', 'stories');
     const pubIo = createMemoryIo();
     expect(await runCli(['stories', 'publish', storyDir, '--out', pubOut], { cwd, io: pubIo.io })).toBe(
       EXIT_OK
     );
+    expect(
+      await runCli(['stories', 'publish', partialHydrateDir, '--out', pubOut], {
+        cwd,
+        io: createMemoryIo().io,
+      })
+    ).toBe(EXIT_OK);
+    expect(
+      await runCli(['stories', 'publish', storyDir, '--out', pubOut], { cwd, io: createMemoryIo().io })
+    ).toBe(EXIT_OK);
+
+    const listAllIo = createMemoryIo();
+    expect(await runCli(['stories', 'list'], { cwd, io: listAllIo.io })).toBe(EXIT_OK);
+    expect(listAllIo.out.join('\n')).toContain('Published specialty stories (2)');
 
     const listIo = createMemoryIo();
     expect(await runCli(['stories', 'list', '--person', 'person-ada'], { cwd, io: listIo.io })).toBe(EXIT_OK);
@@ -201,7 +267,7 @@ describe('kinloom stories CLI', () => {
     const listJsonIo = createMemoryIo();
     expect(await runCli(['stories', 'list', '--json'], { cwd, io: listJsonIo.io })).toBe(EXIT_OK);
     const parsedList = JSON.parse(listJsonIo.out.join('\n')) as { stories: Array<{ slug: string }> };
-    expect(parsedList.stories.map((s) => s.slug)).toEqual(['ada-documentary']);
+    expect(parsedList.stories.map((s) => s.slug)).toEqual(['ada-documentary', 'zebra-scroll']);
   });
 
   it('handles missing paths, corrupt JSON/manifests, warnings, and validation failures cleanly', async () => {
@@ -294,24 +360,30 @@ describe('kinloom stories CLI', () => {
       if (url.endsWith('/publish')) {
         return new Response(JSON.stringify({ ok: true }), { status: 200 });
       }
-      return new Response(
-        JSON.stringify({
-          stories: [
-            {
-              id: 'story-1',
-              slug: 'remote-slug',
-              personId: 'person-r',
-              title: 'Remote Story',
-              summary: 'Remote',
-              format: 'scroll',
-              beatCount: 2,
-              citationCount: 1,
-              publishedAt: '2026-11-28T00:00:00.000Z',
-            },
-          ],
-        }),
-        { status: 200, headers: { 'content-type': 'application/json' } }
-      );
+      if (url.includes('person=')) {
+        return new Response(
+          JSON.stringify({
+            stories: [
+              {
+                id: 'story-1',
+                slug: 'remote-slug',
+                personId: 'person-r',
+                title: 'Remote Story',
+                summary: 'Remote',
+                format: 'scroll',
+                beatCount: 2,
+                citationCount: 1,
+                publishedAt: '2026-11-28T00:00:00.000Z',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
     }) as typeof fetch;
 
     const pubIo = createMemoryIo();
@@ -331,6 +403,16 @@ describe('kinloom stories CLI', () => {
       )
     ).toBe(EXIT_OK);
     expect(listIo.out.join('\n')).toContain('remote-slug');
+
+    const listEmptyRemoteIo = createMemoryIo();
+    expect(
+      await runCli(['stories', 'list', '--site', 'https://archive.example/'], {
+        cwd,
+        io: listEmptyRemoteIo.io,
+        fetchImpl: okFetch,
+      })
+    ).toBe(EXIT_OK);
+    expect(listEmptyRemoteIo.out.join('\n')).toContain('No published specialty stories found.');
 
     const failFetch: typeof fetch = (async () => new Response('fail', { status: 500 })) as typeof fetch;
     const errPub = createMemoryIo();
