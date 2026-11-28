@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type {
   ArchiveBundle,
@@ -21,6 +23,7 @@ import {
   initials,
   romanNumeral,
   shortName,
+  shortTitle,
 } from './svgHelpers.js';
 
 function makePerson(overrides: Partial<Person> & { id: string; full_name: string }): Person {
@@ -102,10 +105,19 @@ function makeMultiGenBundle(): ArchiveBundle {
       lng: 1.29,
     }),
     makePlace({
+      id: 'pl_country_us',
+      name: 'United States',
+      full_name: 'United States',
+      place_type: 'country',
+      lat: 39.5,
+      lng: -84.0,
+    }),
+    makePlace({
       id: 'pl_state_ny',
       name: 'New York',
       full_name: 'New York, USA',
       place_type: 'state',
+      parent_id: 'pl_country_us',
       lat: 42.9,
       lng: -75.5,
     }),
@@ -126,14 +138,15 @@ function makeMultiGenBundle(): ArchiveBundle {
       parent_id: 'pl_county_albany',
       lat: 42.65,
       lng: -73.75,
-      photo_url: 'media/albany.jpg',
-      photo_caption: 'Albany Riverfront',
+      photo_url: '/media/albany.jpg',
+      photo_caption: 'Albany Riverfront (1785), Albany, New York — Historic Survey',
     }),
     makePlace({
       id: 'pl_state_oh',
       name: 'Ohio',
       full_name: 'Ohio, USA',
       place_type: 'state',
+      parent_id: 'pl_country_us',
       lat: 40.3,
       lng: -82.8,
     }),
@@ -152,6 +165,7 @@ function makeMultiGenBundle(): ArchiveBundle {
       name: 'Michigan',
       full_name: 'Michigan, USA',
       place_type: 'state',
+      parent_id: 'pl_country_us',
       lat: 43.0,
       lng: -85.6,
     }),
@@ -163,6 +177,15 @@ function makeMultiGenBundle(): ArchiveBundle {
       parent_id: 'pl_state_mi',
       lat: 42.96,
       lng: -85.66,
+    }),
+    makePlace({
+      id: 'pl_dc',
+      name: 'Washington, D.C.',
+      full_name: 'Washington, D.C.',
+      place_type: 'town',
+      parent_id: 'pl_country_us',
+      lat: 38.9,
+      lng: -77.04,
     }),
   ];
 
@@ -176,7 +199,7 @@ function makeMultiGenBundle(): ArchiveBundle {
       birth_edtf: '1740~',
       death_edtf: '1810?',
       primary_place_id: 'pl_norwich',
-      portrait_url: 'media/arthur.jpg',
+      portrait_url: '/media/arthur.jpg',
       event_count: 4,
     }),
     makePerson({
@@ -196,7 +219,7 @@ function makeMultiGenBundle(): ArchiveBundle {
       death_year: 1848,
       primary_place_id: 'pl_cleveland',
       portrait_url: 'https://example.org/ben.jpg',
-      event_count: 6,
+      event_count: 14,
     }),
     makePerson({
       id: 'p_g2_b',
@@ -206,7 +229,7 @@ function makeMultiGenBundle(): ArchiveBundle {
       death_year: 1852,
       primary_place_id: 'pl_cleveland',
       portrait_url: 'data:image/png;base64,AA==',
-      event_count: 5,
+      event_count: 9,
     }),
     makePerson({
       id: 'p_g2_sib',
@@ -259,7 +282,7 @@ function makeMultiGenBundle(): ArchiveBundle {
       branch: 'mercer',
       birth_year: 1846,
       death_year: 1912,
-      primary_place_id: 'pl_grand_rapids',
+      primary_place_id: 'pl_dc',
       event_count: 1,
     }),
     makePerson({
@@ -420,6 +443,15 @@ function makeMultiGenBundle(): ArchiveBundle {
       participants: [{ person_id: 'p_g3_a', role: 'principal' }],
     }),
     makeEvent({
+      id: 'e_peak_2',
+      title: 'National Civic Charter',
+      scope: 'national',
+      year: 1842,
+      place_id: 'pl_dc',
+      severity_rank: 5,
+      participants: [{ person_id: 'p_g2_a', role: 'principal' }],
+    }),
+    makeEvent({
       id: 'e_macro',
       title: 'Regional Canal Opening',
       scope: 'global',
@@ -456,8 +488,9 @@ function makeMultiGenBundle(): ArchiveBundle {
     places,
     place_ancestors: {
       pl_norwich: ['pl_country_uk'],
-      pl_cleveland: ['pl_state_oh'],
-      pl_grand_rapids: ['pl_state_mi'],
+      pl_cleveland: ['pl_state_oh', 'pl_country_us'],
+      pl_grand_rapids: ['pl_state_mi', 'pl_country_us'],
+      pl_dc: ['pl_country_us'],
     },
     kinship,
     sources: [],
@@ -473,11 +506,13 @@ describe('Archival Wall Prints engine (@kinloom/core/prints)', () => {
     // Default options call (no 2nd argument)
     const defaultResult = renderArchivalWallPrint(bundle);
     expect(defaultResult.preset).toBe('spacetime-tapestry');
+    expect(defaultResult.svg).toContain('ORIGIN INSET');
+    expect(defaultResult.svg).toContain('paperGrain');
 
     for (const preset of ALL_PRESETS) {
       const result = renderArchivalWallPrint(bundle, {
         preset,
-        mediaBaseUrl: 'https://archive.example.org/',
+        mediaBaseUrl: 'https://archive.example.org/kinloom/',
         portraitDataUris: { p_g1_b: 'data:image/jpeg;base64,BB==' },
         placePhotoDataUris: { pl_grand_rapids: 'data:image/jpeg;base64,CC==' },
       });
@@ -498,17 +533,35 @@ describe('Archival Wall Prints engine (@kinloom/core/prints)', () => {
       expect(result.stats.peopleCount).toBe(11);
       expect(result.stats.redactedCount).toBe(1);
       expect(result.stats.generationsCount).toBeGreaterThanOrEqual(4);
-      expect(result.stats.placesCount).toBe(9);
+      expect(result.stats.placesCount).toBe(11);
       expect(result.stats.spansCount).toBe(5);
       expect(result.stats.portraitsCount).toBe(4);
     }
+
+    // Verify subpath-safe mediaBaseUrl resolution for root-relative /media/... URLs
+    const preparedSubpath = preparePrintArchive(bundle, { mediaBaseUrl: '/kinloom' });
+    expect(preparedSubpath.byId.get('p_g1_a')?.portraitHref).toBe('/kinloom/media/arthur.jpg');
+    expect(preparedSubpath.placeFrieze.some((f) => f.photoHref === '/kinloom/media/albany.jpg')).toBe(true);
+    // Already prefixed URLs are not double-prefixed
+    const preparedAlreadyPrefixed = preparePrintArchive(
+      {
+        ...bundle,
+        people: bundle.people.map((p) =>
+          p.id === 'p_g1_a' ? { ...p, portrait_url: '/kinloom/media/arthur.jpg' } : p
+        ),
+      },
+      { mediaBaseUrl: '/kinloom' }
+    );
+    expect(preparedAlreadyPrefixed.byId.get('p_g1_a')?.portraitHref).toBe('/kinloom/media/arthur.jpg');
   });
 
-  it('dynamically clusters places into chronological bands and handles >8 regions, >6 branches, and staggered 8+ rows', () => {
+  it('dynamically clusters >8 regions chronologically without an OTHER REGIONS catch-all and smooths brief excursions', () => {
     const base = makeMultiGenBundle();
     const extraPlaces: Place[] = [];
     const extraPeople: Person[] = [];
     const extraKinship: KinshipEdge[] = [];
+    const extraSpans: ResidenceSpan[] = [];
+
     for (let i = 1; i <= 10; i += 1) {
       extraPlaces.push(
         makePlace({
@@ -532,7 +585,45 @@ describe('Archival Wall Prints engine (@kinloom/core/prints)', () => {
       );
       extraKinship.push({ from: 'p_g1_a', to: `p_extra_${i}`, relation: 'parent' });
     }
-    // Add a spouse pair on the staggered generation row
+    // Brief 2-year distant schooling excursion spike on p_extra_8 (Band 8 -> Band 1 -> Band 8)
+    extraSpans.push(
+      {
+        id: 'sp_exc_1',
+        person_id: 'p_extra_8',
+        place_id: 'pl_reg_8',
+        time_min: 1830,
+        time_max: 1850,
+        start_year: 1830,
+        end_year: 1850,
+        confidence_tier: 'Confirmed',
+        from_event_id: 'e1',
+        to_event_id: 'e2',
+      },
+      {
+        id: 'sp_exc_spike',
+        person_id: 'p_extra_8',
+        place_id: 'pl_norwich',
+        time_min: 1850,
+        time_max: 1852,
+        start_year: 1850,
+        end_year: 1852,
+        confidence_tier: 'Confirmed',
+        from_event_id: 'e2',
+        to_event_id: 'e3',
+      },
+      {
+        id: 'sp_exc_return',
+        person_id: 'p_extra_8',
+        place_id: 'pl_reg_8',
+        time_min: 1852,
+        time_max: 1890,
+        start_year: 1852,
+        end_year: 1890,
+        confidence_tier: 'Confirmed',
+        from_event_id: 'e3',
+        to_event_id: 'e4',
+      }
+    );
     extraKinship.push({ from: 'p_extra_1', to: 'p_extra_2', relation: 'spouse' });
 
     const expanded: ArchiveBundle = {
@@ -540,15 +631,18 @@ describe('Archival Wall Prints engine (@kinloom/core/prints)', () => {
       places: [...base.places, ...extraPlaces],
       people: [...base.people, ...extraPeople],
       kinship: [...base.kinship, ...extraKinship],
+      residence_spans: [...base.residence_spans, ...extraSpans],
     };
 
     const prepared = preparePrintArchive(expanded, {
       branchLabels: { mercer: 'Mercer Direct' },
     });
     expect(prepared.placeBands.length).toBeLessThanOrEqual(8);
-    expect(prepared.placeBands.some((b) => b.title === 'OTHER REGIONS')).toBe(true);
+    expect(prepared.placeBands.some((b) => b.title === 'OTHER REGIONS')).toBe(false);
     expect(prepared.branches.length).toBeLessThanOrEqual(6);
     expect(prepared.branches.some((b) => b.key === 'allied')).toBe(true);
+    // Brief 2-year distant spike is smoothed cleanly into a single segment
+    expect(prepared.trajectories.get('p_extra_8')?.segments.length).toBe(1);
 
     const roll = renderArchivalWallPrint(expanded, { preset: 'canterbury-roll' });
     expect(roll.svg).toContain('Pat Extra1');
@@ -625,7 +719,7 @@ describe('Archival Wall Prints engine (@kinloom/core/prints)', () => {
     }
   });
 
-  it('handles minimal single-person archive and svgHelper formatting edge cases', () => {
+  it('handles minimal single-person archive and svgHelper formatting edge cases including dignified titles', () => {
     const minimal: ArchiveBundle = {
       meta: {
         build_mode: 'public',
@@ -664,6 +758,10 @@ describe('Archival Wall Prints engine (@kinloom/core/prints)', () => {
     expect(shortName('John Jacob Jingleheimer Schmidt', 14)).toBe('John Schmidt');
     expect(shortName('Bartholomew Alexander Featherstonehaugh', 14)).toContain('…');
     expect(shortName('Alexandria Featherstonehaugh', 12)).toContain('…');
+    // Archive titles must NEVER be abbreviated into initials like "The L. & T. F. Archive"
+    expect(shortName('The Lincoln & Todd Family Archive', 28)).not.toContain('L.');
+    expect(shortName('The Lincoln & Todd Family Archive', 28)).toContain('Lincoln');
+    expect(shortTitle('Superlongunbrokenwordtitle', 12)).toContain('…');
     expect(formatLifespan(1850, 1850, false, false)).toBe('1850');
     expect(formatLifespan(1850, null, true, false)).toBe('c.1850–?');
     expect(formatLifespan(null, 1900, false, true)).toBe('?–c.1900');
@@ -754,7 +852,6 @@ describe('Archival Wall Prints engine (@kinloom/core/prints)', () => {
         portrait_url: '   ',
         event_count: 5,
       }),
-      // 5 people in Gen 2 (hits n <= 5 branch in Canterbury Roll)
       makePerson({
         id: 'p_g2_1',
         full_name: 'GenTwo One',
@@ -797,7 +894,6 @@ describe('Archival Wall Prints engine (@kinloom/core/prints)', () => {
         death_year: 1748,
         primary_place_id: 'pl_chicago',
       }),
-      // 6 people in Gen 3 (hits n <= 7 branch in Canterbury Roll)
       makePerson({
         id: 'p_g3_1',
         full_name: 'GenThree One',
@@ -848,7 +944,6 @@ describe('Archival Wall Prints engine (@kinloom/core/prints)', () => {
         death_year: 1800,
         primary_place_id: 'pl_chicago',
       }),
-      // Descendant in 1960 (320-year span!)
       makePerson({
         id: 'p_g4_modern',
         full_name: 'Modern Descendant',
@@ -922,7 +1017,6 @@ describe('Archival Wall Prints engine (@kinloom/core/prints)', () => {
       },
     ];
 
-    // 16 events across 1650-1950 including closely spaced ones and an undated one
     const events: ArchiveEvent[] = [
       makeEvent({
         id: 'ev_undated',
@@ -997,5 +1091,134 @@ describe('Archival Wall Prints engine (@kinloom/core/prints)', () => {
       expect(res.svg).toContain('Elder Founder');
       expect(res.svg).toContain('Modern Descendant');
     }
+  });
+  it('selects Abraham Lincoln & Mary Ann Todd as focal union on the Lincoln demo archive with 8 clean bands', () => {
+    const demoPath = path.resolve(process.cwd(), 'examples/demo/public/data/archive.json');
+    const demoBundle = JSON.parse(fs.readFileSync(demoPath, 'utf8')) as ArchiveBundle;
+    const prepared = preparePrintArchive(demoBundle, {
+      archiveTitle: 'The Lincoln & Todd Family Archive',
+    });
+    expect(prepared.focalPerson?.fullName).toBe('Abraham Lincoln');
+    expect(prepared.focalSpouse?.fullName).toBe('Mary Ann Todd');
+    expect(prepared.placeBands.length).toBe(8);
+    expect(prepared.placeBands.some((b) => b.title === 'OTHER REGIONS')).toBe(false);
+    expect(prepared.placeFrieze.length).toBe(8);
+
+    const rendered = renderArchivalWallPrint(demoBundle, {
+      preset: 'spacetime-tapestry',
+      archiveTitle: 'The Lincoln & Todd Family Archive',
+    });
+    expect(rendered.svg).toContain('THE LINCOLN &amp; TODD FAMILY ARCHIVE');
+    expect(rendered.svg).toContain('ORIGIN INSET');
+    expect(rendered.svg).toContain('Farm at Little Pigeon Creek');
+    expect(rendered.svg).not.toContain('The L. &amp; T. F. Archive');
+  });
+  it('covers short-span archives, country-level spans, undated place photos, and duplicate marriage events', () => {
+    const base = makeMultiGenBundle();
+    const extraEvents: ArchiveEvent[] = [
+      makeEvent({
+        id: 'e_dup_marr',
+        title: 'Duplicate Union Record',
+        scope: 'family',
+        category: 'family_milestone',
+        year: 1805,
+        place_id: null,
+        participants: [
+          { person_id: 'p_g2_b', role: 'principal' },
+          { person_id: 'p_g2_a', role: 'principal' },
+        ],
+      }),
+      makeEvent({
+        id: 'e_noplace_noperson',
+        title: 'Regional Charter',
+        scope: 'national',
+        year: 1854,
+        place_id: null,
+        severity_rank: 5,
+        participants: [],
+      }),
+    ];
+    const extraSpans: ResidenceSpan[] = [
+      {
+        id: 'sp_country_only',
+        person_id: 'p_g2_a',
+        place_id: 'pl_country_us',
+        time_min: 1810,
+        time_max: 1820,
+        start_year: 1810,
+        end_year: null,
+        confidence_tier: 'Confirmed',
+        from_event_id: 'e1',
+        to_event_id: 'e2',
+      },
+    ];
+    const extraPlaces: Place[] = [
+      makePlace({
+        id: 'pl_undated_photo',
+        name: 'Old Mill',
+        full_name: 'Old Mill',
+        place_type: 'town',
+        lat: 40.3,
+        lng: -82.8,
+        photo_url: '/media/mill.jpg',
+        photo_caption:
+          'A very long descriptive archival caption exceeding thirty-two characters without commas',
+      }),
+    ];
+    const augBundle: ArchiveBundle = {
+      ...base,
+      places: [...base.places, ...extraPlaces],
+      events: [...base.events, ...extraEvents],
+      residence_spans: [...base.residence_spans, ...extraSpans],
+    };
+    const res = renderArchivalWallPrint(augBundle, { preset: 'spacetime-tapestry' });
+    expect(res.svg).toContain('Old Mill');
+
+    // Short 50-year archive (gridStep = 5, compact era bands)
+    const shortBundle: ArchiveBundle = {
+      ...base,
+      people: [
+        makePerson({
+          id: 'p_s1',
+          full_name: 'Short One',
+          birth_year: 1900,
+          death_year: 1945,
+          primary_place_id: 'pl_albany',
+          event_count: 5,
+        }),
+        makePerson({
+          id: 'p_s2',
+          full_name: 'Short Two',
+          birth_year: 1902,
+          death_year: 1950,
+          primary_place_id: 'pl_cleveland',
+          event_count: 4,
+        }),
+      ],
+      kinship: [{ from: 'p_s1', to: 'p_s2', relation: 'spouse' }],
+      residence_spans: [],
+      events: [
+        makeEvent({
+          id: 'ev_s1',
+          title: 'Founding',
+          scope: 'national',
+          year: 1915,
+          place_id: 'pl_albany',
+          severity_rank: 5,
+          participants: [{ person_id: 'p_s1', role: 'principal' }],
+        }),
+        makeEvent({
+          id: 'ev_s2',
+          title: 'Milestone',
+          scope: 'national',
+          year: 1927,
+          place_id: 'pl_cleveland',
+          severity_rank: 5,
+          participants: [{ person_id: 'p_s1', role: 'principal' }],
+        }),
+      ],
+    };
+    const shortRes = renderArchivalWallPrint(shortBundle, { preset: 'spacetime-tapestry' });
+    expect(shortRes.svg).toContain('1905');
   });
 });

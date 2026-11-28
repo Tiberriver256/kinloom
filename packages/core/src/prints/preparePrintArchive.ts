@@ -1,5 +1,5 @@
 import type { ArchiveBundle, ArchiveEvent, Person, Place } from '../schemas/entities.js';
-import { formatBranchTitle, formatLifespan, formatYearSpan, romanNumeral } from './svgHelpers.js';
+import { formatBranchTitle, formatLifespan, formatYearSpan, romanNumeral, shortTitle } from './svgHelpers.js';
 import type {
   ArchivalWallPrintOptions,
   PreparedPrintArchive,
@@ -57,13 +57,18 @@ function resolveMediaHref(
   if (!trimmed) {
     return null;
   }
-  if (/^(?:data:|https?:|blob:|\/)/i.test(trimmed)) {
+  if (/^(?:data:|https?:|blob:|\/\/)/i.test(trimmed)) {
     return trimmed;
   }
   if (mediaBaseUrl && mediaBaseUrl.trim().length > 0) {
-    const base = mediaBaseUrl.replace(/\/+$/, '');
-    const rel = trimmed.replace(/^\/+/, '');
-    return `${base}/${rel}`;
+    const base = mediaBaseUrl.trim().replace(/\/+$/, '');
+    if (base.length > 0) {
+      if (trimmed.startsWith(`${base}/`)) {
+        return trimmed;
+      }
+      const rel = trimmed.replace(/^\/+/, '');
+      return `${base}/${rel}`;
+    }
   }
   return trimmed;
 }
@@ -134,30 +139,28 @@ function computeGenerations(
 
   if (visitedComponents.length > 1) {
     const primary = visitedComponents[0] as Map<string, number>;
-    {
-      const primaryBirths: Array<{ readonly yr: number; readonly g: number }> = [];
-      for (const p of people) {
-        const g = primary.get(p.id);
-        if (g !== undefined && p.birth_year !== null) {
-          primaryBirths.push({ yr: p.birth_year, g });
-        }
+    const primaryBirths: Array<{ readonly yr: number; readonly g: number }> = [];
+    for (const p of people) {
+      const g = primary.get(p.id);
+      if (g !== undefined && p.birth_year !== null) {
+        primaryBirths.push({ yr: p.birth_year, g });
       }
-      const anchor = primaryBirths.sort((a, b) => a.yr - b.yr)[0];
-      if (anchor) {
-        for (let i = 1; i < visitedComponents.length; i += 1) {
-          const comp = visitedComponents[i] as Map<string, number>;
-          const compBirths = people
-            .filter((p) => comp.has(p.id) && p.birth_year !== null)
-            .map((p) => ({ yr: p.birth_year as number, g: comp.get(p.id) as number }))
-            .sort((a, b) => a.yr - b.yr);
-          const firstComp = compBirths[0];
-          if (firstComp) {
-            const targetGen = Math.max(1, Math.round((firstComp.yr - anchor.yr) / 30) + anchor.g);
-            const delta = targetGen - firstComp.g;
-            if (delta !== 0) {
-              for (const [id, v] of comp.entries()) {
-                gen.set(id, Math.max(1, v + delta));
-              }
+    }
+    const anchor = primaryBirths.sort((a, b) => a.yr - b.yr)[0];
+    if (anchor) {
+      for (let i = 1; i < visitedComponents.length; i += 1) {
+        const comp = visitedComponents[i] as Map<string, number>;
+        const compBirths = people
+          .filter((p) => comp.has(p.id) && p.birth_year !== null)
+          .map((p) => ({ yr: p.birth_year as number, g: comp.get(p.id) as number }))
+          .sort((a, b) => a.yr - b.yr);
+        const firstComp = compBirths[0];
+        if (firstComp) {
+          const targetGen = Math.max(1, Math.round((firstComp.yr - anchor.yr) / 30) + anchor.g);
+          const delta = targetGen - firstComp.g;
+          if (delta !== 0) {
+            for (const [id, v] of comp.entries()) {
+              gen.set(id, Math.max(1, v + delta));
             }
           }
         }
@@ -206,7 +209,9 @@ function pickFocalPersonId(
   requestedId: string | undefined,
   parentsOf: ReadonlyMap<string, ReadonlySet<string>>,
   childrenOf: ReadonlyMap<string, ReadonlySet<string>>,
-  spousesOf: ReadonlyMap<string, ReadonlySet<string>>
+  spousesOf: ReadonlyMap<string, ReadonlySet<string>>,
+  spanCountsByPerson: ReadonlyMap<string, number>,
+  generations: ReadonlyMap<string, number>
 ): string | null {
   if (people.length === 0) {
     return null;
@@ -215,25 +220,51 @@ function pickFocalPersonId(
     return requestedId;
   }
 
+  const maxGen = Math.max(1, ...generations.values());
+  const midGen = (1 + maxGen) / 2;
+  const peopleById = new Map<string, Person>(people.map((p) => [p.id, p]));
+
   let bestId = (people[0] as Person).id;
   let bestScore = -Infinity;
 
   for (const p of people) {
     const anc = collectAncestors(p.id, parentsOf).size;
     const desc = collectDescendants(p.id, childrenOf).size;
-    const spouseCount = (spousesOf.get(p.id) as ReadonlySet<string>).size;
-    const hasBoth = anc > 0 && desc > 0 ? 40 : 0;
-    const bridgeScore = Math.min(anc, desc) * 6;
-    const portraitBonus = p.portrait_url || p.thumb_url ? 8 : 0;
+    const spouses = spousesOf.get(p.id) as ReadonlySet<string>;
+    const hasSpouse = spouses.size > 0 ? 8 : 0;
+    let bestSpouseBonus = 0;
+    for (const spId of spouses) {
+      const sp = peopleById.get(spId);
+      if (sp) {
+        /* checked */
+        const spBonus = (sp.portrait_url || sp.thumb_url ? 4 : 0) + Math.min(12, sp.event_count * 0.5);
+        if (spBonus > bestSpouseBonus) {
+          bestSpouseBonus = spBonus;
+        }
+      }
+    }
+
+    const hasBoth = anc > 0 && desc > 0 ? 34 : 0;
+    const bridgeScore = Math.min(anc, desc) * 4;
+    const eventScore = Math.min(80, p.event_count * 2.5);
+    const spanScore = Math.min(24, (spanCountsByPerson.get(p.id) ?? 0) * 3);
+    const portraitBonus = p.portrait_url || p.thumb_url ? 12 : 0;
+    const g = generations.get(p.id) as number;
+    const centralGenBonus = maxGen > 2 ? Math.max(0, 8 - Math.abs(g - midGen) * 2) : 0;
+
     const score =
       hasBoth +
       bridgeScore +
-      anc * 1.5 +
-      desc * 2 +
-      spouseCount * 5 +
-      Math.min(20, p.event_count) +
-      portraitBonus;
-    if (score > bestScore || (score === bestScore && bestId !== null && p.id < bestId)) {
+      anc * 1.2 +
+      desc * 1.2 +
+      hasSpouse +
+      bestSpouseBonus +
+      eventScore +
+      spanScore +
+      portraitBonus +
+      centralGenBonus;
+
+    if (score > bestScore || (score === bestScore && p.id < bestId)) {
       bestScore = score;
       bestId = p.id;
     }
@@ -251,6 +282,15 @@ function buildPlaceBands(
   readonly placeToBandId: (placeId: string | null) => string;
 } {
   const ancestorMap = bundle.place_ancestors;
+
+  // Detect countries that have child states in this archive so federal districts
+  // (e.g., Washington, D.C. whose direct parent is United States) keep their own band.
+  const countriesWithStates = new Set<string>();
+  for (const pl of placesById.values()) {
+    if (pl.place_type === 'state' && pl.parent_id) {
+      countriesWithStates.add(pl.parent_id);
+    }
+  }
 
   const resolveRegionPlace = (placeId: string): Place | null => {
     const place = placesById.get(placeId);
@@ -278,11 +318,17 @@ function buildPlaceBands(
       if (parent.place_type === 'state') {
         return parent;
       }
+      if (parent.place_type === 'country' && countriesWithStates.has(parent.id)) {
+        return cursor;
+      }
       cursor = parent;
     }
     for (const aid of ancIds) {
       const anc = placesById.get(aid);
       if (anc && anc.place_type === 'country') {
+        if (countriesWithStates.has(anc.id)) {
+          return place;
+        }
         return anc;
       }
     }
@@ -291,11 +337,13 @@ function buildPlaceBands(
 
   interface BandAccumulator {
     readonly key: string;
-    readonly title: string;
+    title: string;
+    readonly mergedTitles: string[];
     readonly placeIds: Set<string>;
     readonly subNames: Set<string>;
     readonly lats: number[];
     readonly lngs: number[];
+    readonly years: number[];
     earliestYear: number;
     weight: number;
   }
@@ -312,10 +360,12 @@ function buildPlaceBands(
       acc = {
         key: region.id,
         title: region.name.toUpperCase(),
+        mergedTitles: [region.name],
         placeIds: new Set<string>([region.id]),
         subNames: new Set<string>(),
         lats: [],
         lngs: [],
+        years: [],
         earliestYear: yearHint ?? 9999,
         weight: 0,
       };
@@ -329,8 +379,11 @@ function buildPlaceBands(
       acc.lats.push(place.lat);
       acc.lngs.push(place.lng);
     }
-    if (yearHint !== null && yearHint < acc.earliestYear) {
-      acc.earliestYear = yearHint;
+    if (yearHint !== null) {
+      acc.years.push(yearHint);
+      if (yearHint < acc.earliestYear) {
+        acc.earliestYear = yearHint;
+      }
     }
     acc.weight += weightInc;
   };
@@ -370,60 +423,166 @@ function buildPlaceBands(
     };
   }
 
-  const allBands = [...accumulators.values()];
-  const MAX_BANDS = 8;
-  let kept: BandAccumulator[];
-  let overflow: BandAccumulator[] = [];
+  const regionTransitions = new Map<string, number>();
+  const addTransition = (r1: string, r2: string): void => {
+    if (r1 === r2) return;
+    const k = r1 < r2 ? `${r1}|${r2}` : `${r2}|${r1}`;
+    regionTransitions.set(k, (regionTransitions.get(k) ?? 0) + 1);
+  };
 
-  if (allBands.length > MAX_BANDS) {
-    const byWeight = [...allBands].sort((a, b) => b.weight - a.weight || a.earliestYear - b.earliestYear);
-    kept = byWeight.slice(0, MAX_BANDS - 1);
-    overflow = byWeight.slice(MAX_BANDS - 1);
-  } else {
-    kept = allBands;
+  const spansByPerson = new Map<string, Array<{ readonly place_id: string; readonly start_year: number }>>();
+  for (const span of bundle.residence_spans) {
+    if (!validPersonIds.has(span.person_id) || span.start_year === null) continue;
+    const list = spansByPerson.get(span.person_id) ?? [];
+    list.push({ place_id: span.place_id, start_year: span.start_year });
+    spansByPerson.set(span.person_id, list);
+  }
+  for (const list of spansByPerson.values()) {
+    list.sort((a, b) => a.start_year - b.start_year);
+    for (let i = 1; i < list.length; i += 1) {
+      const r1 = resolveRegionPlace((list[i - 1] as { place_id: string }).place_id);
+      const r2 = resolveRegionPlace((list[i] as { place_id: string }).place_id);
+      if (r1 && r2) {
+        addTransition(r1.id, r2.id);
+      }
+    }
   }
 
-  kept.sort(
-    (a, b) => a.earliestYear - b.earliestYear || b.weight - a.weight || a.title.localeCompare(b.title)
+  const getCentroid = (acc: BandAccumulator): { readonly lat: number; readonly lng: number } | null => {
+    if (acc.lats.length === 0 || acc.lngs.length === 0) return null;
+    return {
+      lat: acc.lats.reduce((a, b) => a + b, 0) / acc.lats.length,
+      lng: acc.lngs.reduce((a, b) => a + b, 0) / acc.lngs.length,
+    };
+  };
+
+  const getMedianYear = (acc: BandAccumulator): number => {
+    if (acc.years.length === 0) return acc.earliestYear;
+    const sorted = [...acc.years].sort((a, b) => a - b);
+    return sorted[Math.floor(sorted.length / 2)] as number;
+  };
+
+  const MAX_BANDS = 8;
+  const active: BandAccumulator[] = [...accumulators.values()];
+
+  for (let i = active.length - 1; i >= 0; i -= 1) {
+    const acc = active[i] as BandAccumulator;
+    if (active.length > 1 && countriesWithStates.has(acc.key)) {
+      active.splice(i, 1);
+      const med = getMedianYear(acc);
+      let bestTarget = active[0] as BandAccumulator;
+      let bestDist = Infinity;
+      for (const cand of active) {
+        const d = Math.abs(getMedianYear(cand) - med);
+        if (d < bestDist) {
+          bestDist = d;
+          bestTarget = cand;
+        }
+      }
+      for (const pid of acc.placeIds) bestTarget.placeIds.add(pid);
+      bestTarget.weight += acc.weight;
+    }
+  }
+
+  while (active.length > MAX_BANDS) {
+    active.sort(
+      (a, b) => a.weight - b.weight || b.earliestYear - a.earliestYear || a.key.localeCompare(b.key)
+    );
+    const victim = active.shift() as BandAccumulator;
+    const vMed = getMedianYear(victim);
+    const vCenter = getCentroid(victim);
+
+    let bestTarget = active[0] as BandAccumulator;
+    let bestScore = -Infinity;
+
+    for (const cand of active) {
+      const k = victim.key < cand.key ? `${victim.key}|${cand.key}` : `${cand.key}|${victim.key}`;
+      const transCount = regionTransitions.get(k) ?? 0;
+      const yearDist = Math.abs(vMed - getMedianYear(cand));
+      const earlyDist = Math.abs(victim.earliestYear - cand.earliestYear);
+      const cCenter = getCentroid(cand);
+      const geoDist =
+        vCenter && cCenter ? Math.hypot(vCenter.lat - cCenter.lat, vCenter.lng - cCenter.lng) : 20;
+
+      const score = transCount * 120 - yearDist * 1.4 - earlyDist * 0.8 - Math.min(40, geoDist * 0.5);
+      if (score > bestScore) {
+        bestScore = score;
+        bestTarget = cand;
+      }
+    }
+
+    for (const pid of victim.placeIds) {
+      bestTarget.placeIds.add(pid);
+    }
+    for (const name of victim.mergedTitles) {
+      if (!bestTarget.mergedTitles.includes(name)) {
+        bestTarget.mergedTitles.push(name);
+      }
+      bestTarget.subNames.add(name);
+    }
+    for (const sub of victim.subNames) {
+      bestTarget.subNames.add(sub);
+    }
+    bestTarget.lats.push(...victim.lats);
+    bestTarget.lngs.push(...victim.lngs);
+    bestTarget.years.push(...victim.years);
+    if (victim.earliestYear < bestTarget.earliestYear) {
+      bestTarget.earliestYear = victim.earliestYear;
+    }
+    bestTarget.weight += victim.weight;
+  }
+
+  active.sort(
+    (a, b) =>
+      a.earliestYear - b.earliestYear ||
+      getMedianYear(a) - getMedianYear(b) ||
+      b.weight - a.weight ||
+      a.title.localeCompare(b.title)
   );
 
-  if (overflow.length > 0) {
-    const mergedOverflow: BandAccumulator = {
-      key: 'band_other_regions',
-      title: 'OTHER REGIONS',
-      placeIds: new Set<string>(),
-      subNames: new Set<string>(),
-      lats: [],
-      lngs: [],
-      earliestYear: Math.min(...overflow.map((o) => o.earliestYear)),
-      weight: overflow.reduce((s, o) => s + o.weight, 0),
-    };
-    for (const o of overflow) {
-      for (const pid of o.placeIds) {
-        mergedOverflow.placeIds.add(pid);
-      }
-      mergedOverflow.subNames.add(formatBranchTitle(o.title.toLowerCase()));
-      mergedOverflow.lats.push(...o.lats);
-      mergedOverflow.lngs.push(...o.lngs);
+  const computeRepresentativeCentroid = (
+    acc: BandAccumulator
+  ): { readonly lat: number; readonly lng: number } | null => {
+    if (acc.lats.length === 0 || acc.lngs.length === 0) {
+      return null;
     }
-    kept.push(mergedOverflow);
-  }
+    const sortedLngs = [...acc.lngs].sort((a, b) => a - b);
+    const medLng = sortedLngs[Math.floor(sortedLngs.length / 2)] as number;
+    const inClusterLats: number[] = [];
+    const inClusterLngs: number[] = [];
+    for (let i = 0; i < acc.lats.length; i += 1) {
+      const lng = acc.lngs[i] as number;
+      if (Math.abs(lng - medLng) <= 20) {
+        inClusterLats.push(acc.lats[i] as number);
+        inClusterLngs.push(lng);
+      }
+    }
+    const useLats = inClusterLats;
+    const useLngs = inClusterLngs;
+    return {
+      lat: useLats.reduce((a, b) => a + b, 0) / useLats.length,
+      lng: useLngs.reduce((a, b) => a + b, 0) / useLngs.length,
+    };
+  };
 
-  const placeBands: PrintPlaceBand[] = kept.map((acc, idx) => {
-    const subList = [...acc.subNames].slice(0, 3);
-    const centroid =
-      acc.lats.length > 0 && acc.lngs.length > 0
-        ? {
-            lat: acc.lats.reduce((a, b) => a + b, 0) / acc.lats.length,
-            lng: acc.lngs.reduce((a, b) => a + b, 0) / acc.lngs.length,
-          }
-        : null;
+  const placeBands: PrintPlaceBand[] = active.map((acc, idx) => {
+    const primaryTitle = acc.mergedTitles[0] as string;
+    const displayTitle =
+      acc.mergedTitles.length === 2
+        ? `${primaryTitle} & ${acc.mergedTitles[1]}`.toUpperCase()
+        : acc.mergedTitles.length > 2
+          ? `${primaryTitle} & REGION`.toUpperCase()
+          : primaryTitle.toUpperCase();
+    const subList = [...acc.subNames]
+      .filter((s) => s.toLowerCase() !== primaryTitle.toLowerCase())
+      .slice(0, 3);
+
     return {
       id: `band_${idx + 1}`,
       roman: romanNumeral(idx + 1),
-      title: acc.title,
-      subtitle: subList.length > 0 ? subList.join(' · ') : formatBranchTitle(acc.title.toLowerCase()),
-      centroid,
+      title: displayTitle,
+      subtitle: subList.length > 0 ? subList.join(' · ') : formatBranchTitle(primaryTitle.toLowerCase()),
+      centroid: computeRepresentativeCentroid(acc),
       tint: idx % 2 === 0 ? '#FBF7EE' : '#F5EFE2',
       accent: BAND_ACCENTS[idx % BAND_ACCENTS.length] as string,
       placeIds: acc.placeIds,
@@ -464,6 +623,7 @@ function buildTrajectories(
   people: readonly PrintPerson[],
   validEvents: readonly ArchiveEvent[],
   placeToBandId: (placeId: string | null) => string,
+  bandIndexById: ReadonlyMap<string, number>,
   fallbackStartYear: number
 ): {
   readonly trajectories: Map<string, PrintTrajectory>;
@@ -509,7 +669,7 @@ function buildTrajectories(
     const spans = [...(spansByPerson.get(p.id) ?? [])].sort((a, b) => a.start_year - b.start_year);
     const pEvents = [...(eventsByPerson.get(p.id) ?? [])]
       .filter((e) => e.year !== null && e.year >= bYr - 1 && e.year <= dYr + 1)
-      .sort((a, b) => (a.year ?? 0) - (b.year ?? 0));
+      .sort((a, b) => (a.year as number) - (b.year as number));
 
     const anchors: Array<{ readonly year: number; readonly band: string; readonly prio: number }> = [];
     for (const s of spans) {
@@ -521,7 +681,7 @@ function buildTrajectories(
     }
 
     for (const e of pEvents) {
-      if (e.year === null || !e.place_id) {
+      if (!e.place_id) {
         continue;
       }
       const isPrincipal = e.participants.some((pt) => pt.person_id === p.id && pt.role === 'principal');
@@ -529,7 +689,7 @@ function buildTrajectories(
         e.category === 'migration' || e.category === 'homestead' || e.event_kind === 'residence_anchor';
       if (isMove && isPrincipal) {
         anchors.push({
-          year: Math.max(bYr, Math.min(dYr, e.year)),
+          year: Math.max(bYr, Math.min(dYr, e.year as number)),
           band: placeToBandId(e.place_id),
           prio: 2,
         });
@@ -567,24 +727,55 @@ function buildTrajectories(
       }
     }
 
-    const merged: PrintTrajectorySegment[] = [];
-    for (const seg of rawSegs) {
-      const prev = merged[merged.length - 1];
-      if (prev && prev.bandId === seg.bandId) {
-        merged[merged.length - 1] = {
-          bandId: prev.bandId,
-          startYear: prev.startYear,
-          endYear: Math.max(prev.endYear, seg.endYear),
-        };
-      } else {
-        merged.push({ bandId: seg.bandId, startYear: seg.startYear, endYear: seg.endYear });
+    const mergeAdjacent = (
+      segs: readonly { bandId: string; startYear: number; endYear: number }[]
+    ): PrintTrajectorySegment[] => {
+      const out: PrintTrajectorySegment[] = [];
+      for (const seg of segs) {
+        const prev = out[out.length - 1];
+        if (prev && prev.bandId === seg.bandId) {
+          out[out.length - 1] = {
+            bandId: prev.bandId,
+            startYear: prev.startYear,
+            endYear: Math.max(prev.endYear, seg.endYear),
+          };
+        } else {
+          out.push({ bandId: seg.bandId, startYear: seg.startYear, endYear: seg.endYear });
+        }
       }
+      return out;
+    };
+
+    let merged = mergeAdjacent(rawSegs);
+
+    // Smooth brief distant excursion spikes (e.g. a <=6-year schooling/visit trip
+    // that jumps >=3 bands away and immediately returns to the surrounding region)
+    if (merged.length >= 3) {
+      const smoothed: Array<{ bandId: string; startYear: number; endYear: number }> = [];
+      for (let i = 0; i < merged.length; i += 1) {
+        const cur = merged[i] as PrintTrajectorySegment;
+        const prev = i > 0 ? merged[i - 1] : undefined;
+        const next = i < merged.length - 1 ? merged[i + 1] : undefined;
+        const dur = cur.endYear - cur.startYear;
+        if (prev && next && dur <= 6) {
+          const curIdx = bandIndexById.get(cur.bandId) as number;
+          const prevIdx = bandIndexById.get(prev.bandId) as number;
+          const nextIdx = bandIndexById.get(next.bandId) as number;
+          const jumpOut = Math.abs(curIdx - prevIdx);
+          const jumpBack = Math.abs(curIdx - nextIdx);
+          const baseDist = Math.abs(prevIdx - nextIdx);
+          if (jumpOut >= 3 && jumpBack >= 3 && baseDist <= 2) {
+            smoothed.push({ bandId: prev.bandId, startYear: cur.startYear, endYear: cur.endYear });
+            continue;
+          }
+        }
+        smoothed.push({ ...cur });
+      }
+      merged = mergeAdjacent(smoothed);
     }
 
-    if (merged.length > 0) {
-      merged[0] = { ...(merged[0] as PrintTrajectorySegment), startYear: bYr };
-      merged[merged.length - 1] = { ...(merged[merged.length - 1] as PrintTrajectorySegment), endYear: dYr };
-    }
+    merged[0] = { ...(merged[0] as PrintTrajectorySegment), startYear: bYr };
+    merged[merged.length - 1] = { ...(merged[merged.length - 1] as PrintTrajectorySegment), endYear: dYr };
 
     migrationTransitions += Math.max(0, merged.length - 1);
     trajectories.set(p.id, { person: p, segments: merged, spanCount: spans.length });
@@ -622,7 +813,7 @@ function selectMilestoneEvents(
     }
     const principal = evt.participants.find((pt) => pt.role === 'principal' && byId.has(pt.person_id));
     if (principal && focalPersonId && principal.person_id === focalPersonId) {
-      score += 24;
+      score += 26;
     }
     if (evt.place_id) {
       score += 6;
@@ -630,31 +821,31 @@ function selectMilestoneEvents(
     return { evt, score, principalId: principal?.person_id ?? null };
   });
 
-  scored.sort((a, b) => b.score - a.score || (a.evt.year ?? 0) - (b.evt.year ?? 0));
+  scored.sort((a, b) => b.score - a.score || (a.evt.year as number) - (b.evt.year as number));
 
-  const maxEvents = 12;
-  const minGapYears = Math.max(4, Math.floor((yearMax - yearMin) / (maxEvents * 1.6)));
+  const maxEvents = 14;
+  const minGapYears = Math.max(2, Math.floor((yearMax - yearMin) / (maxEvents * 3.2)));
   const picked: Array<(typeof scored)[number]> = [];
 
   for (const cand of scored) {
     if (picked.length >= maxEvents) {
       break;
     }
-    const yr = cand.evt.year ?? 0;
-    if (picked.some((p) => Math.abs((p.evt.year ?? 0) - yr) < minGapYears)) {
+    const yr = cand.evt.year as number;
+    if (picked.some((p) => Math.abs((p.evt.year as number) - yr) < minGapYears)) {
       continue;
     }
     picked.push(cand);
   }
 
-  picked.sort((a, b) => (a.evt.year ?? 0) - (b.evt.year ?? 0));
+  picked.sort((a, b) => (a.evt.year as number) - (b.evt.year as number));
 
   return picked.map(({ evt, principalId }) => {
     const place = evt.place_id ? placesById.get(evt.place_id) : null;
     const person = principalId ? byId.get(principalId) : null;
-    const shortTitle = evt.title.length > 28 ? `${evt.title.slice(0, 27).trimEnd()}…` : evt.title.trim();
-    const rawSub = place?.name ?? person?.fullName ?? evt.display_date;
-    const subtitle = rawSub.length > 32 ? `${rawSub.slice(0, 31).trimEnd()}…` : rawSub;
+    const cleanTitle = shortTitle(evt.title.trim(), 28);
+    const rawSub = place ? place.full_name : (person?.fullName ?? evt.display_date);
+    const subtitle = shortTitle(rawSub, 32);
     const emphasis =
       evt.scope === 'national' ||
       (focalPersonId !== null && principalId === focalPersonId) ||
@@ -662,14 +853,37 @@ function selectMilestoneEvents(
     return {
       event: evt,
       id: evt.id,
-      year: evt.year ?? yearMin,
-      shortTitle,
+      year: evt.year as number,
+      shortTitle: cleanTitle,
       subtitle,
       personId: principalId,
       bandId: placeToBandId(evt.place_id ?? person?.placeId ?? null),
       emphasis,
     };
   });
+}
+
+function cleanPlaceFriezeTitle(place: Place): string {
+  const caption = place.photo_caption?.trim();
+  if (!caption) {
+    return shortTitle(place.name, 28);
+  }
+  const beforeDash = caption.split(/\s+[—–-]\s+/)[0] as string;
+  const withoutParens = beforeDash.replace(/\s*\([^)]*\)/g, '').trim();
+  const stripped = withoutParens
+    .replace(
+      /^(?:Historical marker at (?:the )?|Reconstructed (?:pioneer )?(?:living-history )?|View of (?:the )?|Photograph of (?:the )?)/i,
+      ''
+    )
+    .trim();
+  const firstClause = (stripped.split(',')[0] as string).trim();
+  if (firstClause.length >= 6 && firstClause.length <= 32) {
+    return `${firstClause.charAt(0).toUpperCase()}${firstClause.slice(1)}`;
+  }
+  if (place.name.length >= 3 && place.name.length <= 28) {
+    return place.name;
+  }
+  return shortTitle(firstClause, 28);
 }
 
 function buildPlaceFrieze(
@@ -681,23 +895,28 @@ function buildPlaceFrieze(
   if (options.includePortraits === false) {
     return [];
   }
-  const earliestYearByPlace = new Map<string, number>();
-  for (const span of bundle.residence_spans) {
-    if (span.start_year === null) {
-      continue;
+  const yearsByPlace = new Map<string, { min: number; max: number }>();
+  const recordYear = (placeId: string, yr: number): void => {
+    const prev = yearsByPlace.get(placeId);
+    if (!prev) {
+      yearsByPlace.set(placeId, { min: yr, max: yr });
+    } else {
+      if (yr < prev.min) prev.min = yr;
+      if (yr > prev.max) prev.max = yr;
     }
-    const prev = earliestYearByPlace.get(span.place_id);
-    if (prev === undefined || span.start_year < prev) {
-      earliestYearByPlace.set(span.place_id, span.start_year);
+  };
+
+  for (const span of bundle.residence_spans) {
+    if (span.start_year !== null) {
+      recordYear(span.place_id, span.start_year);
+    }
+    if (span.end_year !== null) {
+      recordYear(span.place_id, span.end_year);
     }
   }
   for (const evt of validEvents) {
-    if (!evt.place_id || evt.year === null) {
-      continue;
-    }
-    const prev = earliestYearByPlace.get(evt.place_id);
-    if (prev === undefined || evt.year < prev) {
-      earliestYearByPlace.set(evt.place_id, evt.year);
+    if (evt.place_id && evt.year !== null) {
+      recordYear(evt.place_id, evt.year);
     }
   }
 
@@ -711,16 +930,24 @@ function buildPlaceFrieze(
     if (!href) {
       continue;
     }
-    const yr = earliestYearByPlace.get(place.id) ?? 1850;
-    const title = place.photo_caption?.trim()
-      ? place.photo_caption.trim().slice(0, 28)
-      : place.name.slice(0, 28);
+    const range = yearsByPlace.get(place.id);
+    const yr = range?.min ?? 1850;
+    const dateLabel =
+      range && range.max - range.min >= 2 && range.max - range.min <= 45
+        ? `${range.min}–${range.max}`
+        : String(yr);
+    const subParts = place.full_name
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const cleanSub =
+      subParts.length >= 3 ? `${subParts[0]}, ${subParts[subParts.length - 1]}` : place.full_name;
     items.push({
       placeId: place.id,
-      title,
-      subtitle: place.full_name.slice(0, 32),
+      title: cleanPlaceFriezeTitle(place),
+      subtitle: shortTitle(cleanSub, 30),
       year: yr,
-      dateLabel: String(yr),
+      dateLabel,
       bandId: placeToBandId(place.id),
       photoHref: href,
     });
@@ -737,7 +964,6 @@ export function preparePrintArchive(
   const includePortraits = options.includePortraits !== false;
   const includeEvents = options.includeEvents !== false;
 
-  // Strict privacy filter: NEVER include living or redacted people anywhere in wall prints
   const eligiblePeople = bundle.people.filter((p) => !isExcludedLivingPerson(p));
   const excludedIds = new Set(bundle.people.filter((p) => isExcludedLivingPerson(p)).map((p) => p.id));
   const redactedCount = Math.max(excludedIds.size, bundle.meta.counts.living_redacted);
@@ -745,7 +971,6 @@ export function preparePrintArchive(
   const eligibleIdSet = new Set(eligiblePeople.map((p) => p.id));
   const placesById = new Map<string, Place>(bundle.places.map((pl) => [pl.id, pl]));
 
-  // Kinship adjacency strictly over eligible (non-living) people
   const parentsOf = new Map<string, Set<string>>();
   const childrenOf = new Map<string, Set<string>>();
   const spousesOf = new Map<string, Set<string>>();
@@ -771,7 +996,13 @@ export function preparePrintArchive(
     }
   }
 
-  // Filter events: exclude any event that mentions an excluded living person
+  const spanCountsByPerson = new Map<string, number>();
+  for (const span of bundle.residence_spans) {
+    if (eligibleIdSet.has(span.person_id)) {
+      spanCountsByPerson.set(span.person_id, (spanCountsByPerson.get(span.person_id) ?? 0) + 1);
+    }
+  }
+
   const validEvents = bundle.events.filter((evt) => {
     if (evt.participants.some((pt) => excludedIds.has(pt.person_id))) {
       return false;
@@ -785,10 +1016,11 @@ export function preparePrintArchive(
     options.focalPersonId,
     parentsOf,
     childrenOf,
-    spousesOf
+    spousesOf,
+    spanCountsByPerson,
+    generations
   );
 
-  // Pick focal spouse (prefer spouse with most shared children)
   let focalSpouseId: string | null = null;
   if (focalPersonId) {
     const focalSpouses = [...(spousesOf.get(focalPersonId) as Set<string>)];
@@ -805,7 +1037,6 @@ export function preparePrintArchive(
   const directDescendants = focalPersonId ? collectDescendants(focalPersonId, childrenOf) : new Set<string>();
   const spouseAncestors = focalSpouseId ? collectAncestors(focalSpouseId, parentsOf) : new Set<string>();
 
-  // Build dynamic family branches
   const rawBranchCounts = new Map<string, number>();
   const rawBranchOfPerson = new Map<string, string>();
   for (const p of eligiblePeople) {
@@ -898,7 +1129,6 @@ export function preparePrintArchive(
 
   const byId = new Map<string, PrintPerson>(people.map((p) => [p.id, p]));
 
-  // Deduplicated edges
   const spousePairs: Array<readonly [string, string]> = [];
   const seenSpouse = new Set<string>();
   const parentChildEdges: Array<readonly [string, string]> = [];
@@ -930,11 +1160,13 @@ export function preparePrintArchive(
   const generationsCount = people.length > 0 ? Math.max(...people.map((p) => p.generation)) : 0;
 
   const { placeBands, placeToBandId } = buildPlaceBands(bundle, people, placesById, validEvents);
+  const bandIndexById = new Map<string, number>(placeBands.map((b, idx) => [b.id, idx]));
   const { trajectories, spansUsed, migrationTransitions } = buildTrajectories(
     bundle,
     people,
     validEvents,
     placeToBandId,
+    bandIndexById,
     rawMinYear
   );
 
@@ -944,7 +1176,6 @@ export function preparePrintArchive(
 
   const placeFrieze = buildPlaceFrieze(bundle, validEvents, placeToBandId, options);
 
-  // Extract documented marriage events for clasps
   const marriageEvents: Array<{ readonly year: number; readonly pair: readonly [string, string] }> = [];
   const seenMarriageKey = new Set<string>();
   for (const evt of validEvents) {
