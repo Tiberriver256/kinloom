@@ -256,7 +256,7 @@ export function renderCelestialAstrolabeSvg(
     southRings.push(...splitIntoRings(sorted, 124, 13.5));
   }
 
-  const orbitalRadii = new Set<number>([MEDALLION_R]);
+  const orbitalRadii = new Set<number>();
 
   const computeConnectedAngle = (
     p: PrintPerson,
@@ -396,8 +396,8 @@ export function renderCelestialAstrolabeSvg(
     const rad = deg2rad(d);
     const isMajor = d % 15 === 0;
     const isMid = d % 5 === 0;
-    const r1 = 1344;
-    const r2 = isMajor ? 1384 : isMid ? 1368 : 1355;
+    const r1 = 1344.5;
+    const r2 = isMajor ? 1383.2 : isMid ? 1368 : 1355;
     const x1 = CX + r1 * Math.cos(rad);
     const y1 = CY + r1 * Math.sin(rad);
     const x2 = CX + r2 * Math.cos(rad);
@@ -412,7 +412,7 @@ export function renderCelestialAstrolabeSvg(
       const labelDeg = (d + 90) % 360;
       const rot = d < 180 ? d - 90 : d + 90;
       eclipticTicks.push(
-        `<text transform="translate(${tx.toFixed(1)}, ${ty.toFixed(1)}) rotate(${rot})" x="0" y="4.2" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="12.5" font-weight="500" fill="#F6D191" opacity="0.9">${labelDeg}°</text>`
+        `<text transform="translate(${tx.toFixed(1)}, ${ty.toFixed(1)}) rotate(${rot})" x="0" y="4.5" dx="2" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="12.5" font-weight="500" fill="#F6D191" opacity="0.9">${labelDeg}°</text>`
       );
     }
   }
@@ -429,22 +429,24 @@ export function renderCelestialAstrolabeSvg(
     })
     .join('\n');
 
-  const ringsSvg = [...orbitalRadii]
-    .sort((a, b) => a - b)
+  const sortedOrbitalRadii = [...orbitalRadii].sort((a, b) => a - b);
+  const outerOrbitalR = sortedOrbitalRadii[sortedOrbitalRadii.length - 1] ?? 0;
+  const ringsSvg = sortedOrbitalRadii
     .map(
-      (r, idx) =>
-        `<circle cx="${CX}" cy="${CY}" r="${r}" fill="none" stroke="${idx === 0 ? '#D89C56' : '#C99A5B'}" stroke-width="${idx === 0 ? 2.0 : 0.85}" stroke-dasharray="${idx === 0 ? 'none' : '3,7'}" opacity="${idx === 0 ? 0.85 : 0.34}" />`
+      (r) =>
+        `<circle cx="${CX}" cy="${CY}" r="${r}" fill="none" stroke="#C99A5B" stroke-width="${r === outerOrbitalR ? 0.9 : 0.75}" stroke-dasharray="2.5,7.5" opacity="${r === outerOrbitalR ? 0.4 : 0.27}" />`
     )
     .join('\n');
 
   const sectorRays = [24, 156, -90, 90]
     .map((deg) => {
       const rad = deg2rad(deg);
+      const isAxis = deg === -90 || deg === 90;
       const x1 = CX + MEDALLION_R * Math.cos(rad);
       const y1 = CY + MEDALLION_R * Math.sin(rad);
-      const x2 = CX + 1344 * Math.cos(rad);
-      const y2 = CY + 1344 * Math.sin(rad);
-      return `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="#D89C56" stroke-width="1.0" stroke-dasharray="6,8" opacity="0.32" />`;
+      const x2 = CX + 1334 * Math.cos(rad);
+      const y2 = CY + 1334 * Math.sin(rad);
+      return `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="#D89C56" stroke-width="1.0" stroke-dasharray="6,8" opacity="${isAxis ? 0.22 : 0.32}" />`;
     })
     .join('\n');
 
@@ -452,8 +454,8 @@ export function renderCelestialAstrolabeSvg(
   const medallionTicks = Array.from({ length: 24 }, (_, idx) => {
     const rad = deg2rad(idx * 15);
     const isCard = idx % 6 === 0;
-    const r1 = isCard ? MEDALLION_R - 12 : MEDALLION_R - 7;
-    const r2 = MEDALLION_R - 1;
+    const r1 = isCard ? MEDALLION_R - 11 : MEDALLION_R - 6.5;
+    const r2 = MEDALLION_R - 1.3;
     const x1 = CX + r1 * Math.cos(rad);
     const y1 = CY + r1 * Math.sin(rad);
     const x2 = CX + r2 * Math.cos(rad);
@@ -499,7 +501,7 @@ export function renderCelestialAstrolabeSvg(
 
   const clipDefs: string[] = [];
   const nodesSvg: string[] = [];
-  const labelHalo = `paint-order="stroke" stroke="#132035" stroke-width="3.6" stroke-linejoin="round" stroke-opacity="0.9"`;
+  const labelHalo = `paint-order="stroke" stroke="#142238" stroke-width="5.2" stroke-linejoin="round" stroke-opacity="0.96"`;
 
   for (const p of archive.people) {
     const pt = pos.get(p.id) as OrbitalNodePos;
@@ -556,7 +558,8 @@ export function renderCelestialAstrolabeSvg(
       const onLeft = a > 90 || a < -90;
       const rot = onLeft ? a + 180 : a;
       const anchor = onLeft ? 'end' : 'start';
-      const offset = onLeft ? -(pt.r + 8) : pt.r + 8;
+      const pad = p.portraitHref ? 11 : 8.5;
+      const offset = onLeft ? -(pt.r + pad) : pt.r + pad;
       labelSvg = `
         <g transform="translate(${pt.x.toFixed(1)}, ${pt.y.toFixed(1)}) rotate(${rot.toFixed(2)})">
           <text x="${offset.toFixed(1)}" y="-2" text-anchor="${anchor}" font-family="${PRINT_SERIF_FONT}" font-size="${p.isDirectLine ? 14.2 : 13.4}" font-weight="${p.isDirectLine ? 600 : 500}" fill="${p.isDirectLine ? '#FCF9F2' : '#E6EDF7'}" ${labelHalo}>${esc(displayName)}</text>
@@ -647,11 +650,11 @@ export function renderCelestialAstrolabeSvg(
 
     <circle cx="${CX}" cy="${CY}" r="280" fill="url(#sunCore)" />
 
+    <g id="ecliptic-ticks">${eclipticTicks.join('\n')}</g>
     <circle cx="${CX}" cy="${CY}" r="1418" fill="none" stroke="#D89C56" stroke-width="1.2" opacity="0.48" />
     <circle cx="${CX}" cy="${CY}" r="1384" fill="none" stroke="#D89C56" stroke-width="2.0" opacity="0.88" />
     <circle cx="${CX}" cy="${CY}" r="1344" fill="none" stroke="#D89C56" stroke-width="1.4" opacity="0.78" />
     <circle cx="${CX}" cy="${CY}" r="1334" fill="none" stroke="#F6D191" stroke-width="0.6" opacity="0.35" />
-    <g id="ecliptic-ticks">${eclipticTicks.join('\n')}</g>
 
     <g id="cardinal-cartouches">
       <polygon points="${CX - 188},66 ${CX - 183},61 ${CX - 178},66 ${CX - 183},71" fill="#D89C56" opacity="0.88" />
@@ -662,8 +665,8 @@ export function renderCelestialAstrolabeSvg(
       <text x="${CX + 2}" y="${H - 61}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="14" font-weight="600" fill="#F6D191" letter-spacing="4">SOUTH · DESCENDANTS</text>
       <polygon points="${CX + 144},${H - 66} ${CX + 149},${H - 71} ${CX + 154},${H - 66} ${CX + 149},${H - 61}" fill="#D89C56" opacity="0.88" />
 
-      <text x="72" y="${CY + 2}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="13.5" font-weight="600" fill="#F6D191" letter-spacing="4" transform="rotate(-90, 72, ${CY})">WEST</text>
-      <text x="${W - 72}" y="${CY + 2}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="13.5" font-weight="600" fill="#F6D191" letter-spacing="4" transform="rotate(90, ${W - 72}, ${CY})">EAST</text>
+      <text x="71" y="${CY}" dx="2" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="13.5" font-weight="600" fill="#F6D191" letter-spacing="4" transform="rotate(-90, 71, ${CY})">WEST</text>
+      <text x="${W - 71}" y="${CY}" dx="2" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="13.5" font-weight="600" fill="#F6D191" letter-spacing="4" transform="rotate(90, ${W - 71}, ${CY})">EAST</text>
     </g>
 
     <g id="meridian-rays">${meridianRays}</g>
@@ -678,11 +681,11 @@ export function renderCelestialAstrolabeSvg(
       ${medallionTicks}
       ${
         focalSpouse
-          ? `<line x1="${CX - 13.5}" y1="${CY - 22}" x2="${CX + 13.5}" y2="${CY - 22}" stroke="#D89C56" stroke-width="2.2" />
+          ? `<line x1="${CX - 18}" y1="${CY - 22}" x2="${CX + 18}" y2="${CY - 22}" stroke="#D89C56" stroke-width="2.2" />
              <polygon points="${CX},${CY - 28.5} ${CX + 6.5},${CY - 22} ${CX},${CY - 15.5} ${CX - 6.5},${CY - 22}" fill="#0E182A" stroke="#F6D191" stroke-width="1.5" />`
           : ''
       }
-      <text x="${CX}" y="${CY - 124}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="12.5" font-weight="600" fill="#F6D191" letter-spacing="2.8">${esc(focalHeading)}</text>
+      <text x="${CX}" y="${CY - 118}" dx="1.4" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="12.5" font-weight="600" fill="#F6D191" letter-spacing="2.8">${esc(focalHeading)}</text>
       <text x="${CX}" y="${CY + 74}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="19.5" font-weight="600" fill="#FCF9F2">${esc(focalLabel)}</text>
       <text x="${CX}" y="${CY + 100}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="13" fill="#F6D191">${esc(focalDates)}</text>
       <text x="${CX}" y="${CY + 126}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="15" fill="#B8C7D9">Generation ${romanNumeral(pivotGen)} Pivot</text>
@@ -700,7 +703,7 @@ export function renderCelestialAstrolabeSvg(
     </g>
 
     <g id="cartouche-tr" transform="translate(2912, 92)">
-      <text x="0" y="24" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="13" font-weight="500" fill="#D89C56" letter-spacing="3">ARCHIVE CATALOG</text>
+      <text x="0" y="24" dx="3.2" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="13" font-weight="500" fill="#D89C56" letter-spacing="3.2">ARCHIVE CATALOG</text>
       <text x="0" y="64" text-anchor="end" font-family="${PRINT_SERIF_FONT}" font-size="28" font-weight="600" fill="#FCF9F2">${archive.stats.peopleCount} Documented ${archive.stats.peopleCount === 1 ? 'Life' : 'Lives'}</text>
       <line x1="-268" y1="84" x2="0" y2="84" stroke="#D89C56" stroke-width="1.2" />
       <text x="0" y="114" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="13" fill="#D5DFEC">${archive.stats.generationsCount} GENERATIONS · ${archive.stats.placesCount} PLACES</text>
@@ -718,7 +721,7 @@ export function renderCelestialAstrolabeSvg(
     </g>
 
     <g id="cartouche-br" transform="translate(2912, 2670)">
-      <text x="0" y="24" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="13" font-weight="600" fill="#D89C56" letter-spacing="2.8">PRINT SPECIFICATION</text>
+      <text x="0" y="24" dx="2.8" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="13" font-weight="600" fill="#D89C56" letter-spacing="2.8">PRINT SPECIFICATION</text>
       <line x1="-316" y1="40" x2="0" y2="40" stroke="#D89C56" stroke-width="1.1" />
       <text x="0" y="72" text-anchor="end" font-family="${PRINT_SERIF_FONT}" font-size="20" font-weight="600" fill="#FCF9F2">${esc(physicalSizeLabel)}</text>
       <text x="0" y="98" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="12.5" fill="#D5DFEC">VECTOR ARCHIVAL EDITION · 3000 × 3000 PX</text>
