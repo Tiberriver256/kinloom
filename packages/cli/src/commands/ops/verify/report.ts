@@ -5,6 +5,7 @@ import type {
   VerifyCitationsResult,
   VerifyCommandResult,
   VerifyCompileResult,
+  VerifyExtensionThemeTokensResult,
   VerifyExternalMediaResult,
   VerifyLivingNamesResult,
   VerifyMediaResult,
@@ -25,6 +26,7 @@ export function collectVerifyDiagnostics(input: {
   externalMedia: VerifyExternalMediaResult;
   trackedMedia: VerifyTrackedMediaResult;
   brandkitManifest: VerifyBrandkitManifestResult;
+  extensionThemeTokens: VerifyExtensionThemeTokensResult;
   pluginDiscoveryWarnings: readonly string[];
   pluginChecks: readonly ExecutedPluginCheckResult[];
   strictHygiene: boolean;
@@ -32,6 +34,7 @@ export function collectVerifyDiagnostics(input: {
   strictExternalMedia: boolean;
   strictTrackedMedia: boolean;
   strictBrandkit: boolean;
+  strictExtensionCss: boolean;
 }): { warnings: string[]; errors: string[] } {
   const warnings = [
     ...input.hygiene.warnings.map((warning) => `[${warning.category}] ${warning.message}`),
@@ -45,6 +48,10 @@ export function collectVerifyDiagnostics(input: {
         `[tracked-media] ${file.path} (${file.extension}) is tracked in Git; host audio/video binaries in R2 instead of committing them.`
     ),
     ...input.brandkitManifest.warnings.map((w) => `[brandkit-manifest] ${w}`),
+    ...input.extensionThemeTokens.hits.map(
+      (hit) =>
+        `[extension-theme-tokens] ${hit.file}:${hit.line} uses hardcoded color '${hit.literal}'; use @kinloom/tokens CSS variables (e.g. var(--bg-primary), var(--text-primary)) or add /* kinloom-allow-color */ for intentional media backdrops.`
+    ),
     ...input.pluginDiscoveryWarnings.map((w) => `[plugin] ${w}`),
     ...input.pluginChecks.flatMap((pc) => pc.warnings.map((w) => `[plugin:${pc.id}] ${w}`)),
   ];
@@ -84,6 +91,12 @@ export function collectVerifyDiagnostics(input: {
         )
       : []),
     ...(input.strictBrandkit ? input.brandkitManifest.warnings.map((w) => `brandkit-manifest: ${w}`) : []),
+    ...(input.strictExtensionCss
+      ? input.extensionThemeTokens.hits.map(
+          (hit) =>
+            `extension-theme-tokens: ${hit.file}:${hit.line} uses hardcoded color '${hit.literal}'; use @kinloom/tokens CSS variables or add /* kinloom-allow-color */.`
+        )
+      : []),
     ...(input.strictHygiene || input.strictPronunciation
       ? input.pluginChecks.flatMap((pc) => pc.strictFailures.map((f) => `plugin(${pc.id}): ${f}`))
       : []),
@@ -109,6 +122,11 @@ export function formatVerifyTextReport(report: Omit<VerifyCommandResult, 'render
     : report.strictBrandkit
       ? 'FAIL'
       : 'WARN';
+  const extensionThemeTokensStatus = report.checks.extensionThemeTokens.ok
+    ? 'PASS'
+    : report.strictExtensionCss
+      ? 'FAIL'
+      : 'WARN';
 
   const lines: string[] = [
     `Verify [${status}] ${report.repo} (${report.duration_ms} ms)`,
@@ -131,6 +149,7 @@ export function formatVerifyTextReport(report: Omit<VerifyCommandResult, 'render
     `  9. External media CSP: ${externalMediaStatus} | checked=${report.checks.externalMedia.checkedCount} hits=${report.checks.externalMedia.hits.length}`,
     `  10. Tracked binary media: ${trackedMediaStatus} | git=${report.checks.trackedMedia.isGitRepo ? 'yes' : 'no'} tracked=${report.checks.trackedMedia.trackedCount} hits=${report.checks.trackedMedia.files.length}`,
     `  11. Brandkit manifest: ${brandkitManifestStatus} | present=${report.checks.brandkitManifest.manifestExists ? 'yes' : 'no'} name=${report.checks.brandkitManifest.manifestName ?? 'none'} warnings=${report.checks.brandkitManifest.warnings.length}`,
+    `  12. Extension theme tokens: ${extensionThemeTokensStatus} | files=${report.checks.extensionThemeTokens.filesScanned} hits=${report.checks.extensionThemeTokens.hits.length}`,
     ...report.pluginChecks.map((pc) => {
       const pcStatus = !pc.ok ? 'FAIL' : pc.warnings.length > 0 || !pc.strictOk ? 'WARN' : 'PASS';
       return `  Plugin [${pc.pluginId}/${pc.id}] ${pc.name}: ${pcStatus} (${pc.durationMs} ms) | errors=${pc.errors.length} warnings=${pc.warnings.length}`;

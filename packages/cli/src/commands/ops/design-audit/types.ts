@@ -35,6 +35,7 @@ export interface DesignAuditViewport {
 
 export interface DesignAuditRouteConfig {
   readonly path: string;
+  readonly label?: string | undefined;
   readonly archetype: DesignAuditArchetypeId;
   readonly uiStates?: readonly DesignAuditUiState[];
   readonly apiInterceptPattern?: string;

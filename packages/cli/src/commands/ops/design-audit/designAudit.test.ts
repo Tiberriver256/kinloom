@@ -1528,3 +1528,212 @@ describe('design-audit Issue #115 auth modes, --auto-routes discovery, and fold/
     expect(contrastFinding?.message).toContain('Muddy low-contrast display');
   });
 });
+
+describe('design-audit Issue #125 extension route discovery', () => {
+  it('discovers extension routes from kinloom.config.yaml with live bundle and 401 fallback', async () => {
+    const tmp = await makeTempDir('kinloom-da-ext-auto-');
+    fs.writeFileSync(
+      path.join(tmp, 'kinloom.config.yaml'),
+      [
+        'schemaVersion: 1',
+        'site:',
+        '  title: Alder Family Archive',
+        '  familyName: Alder',
+        '  gedcomSourceName: ALDER_ARCHIVE',
+        'extensions:',
+        '  alder-story:',
+        '    enabled: true',
+        '    route: /stories/frontier-memoir',
+        '  quilt-showcase:',
+        '    routes:',
+        '      - /showcase/quilt-gallery',
+        '      - /tree',
+        '      - /recipes',
+        '      - /api/secret',
+        '  disabled-ext:',
+        '    enabled: false',
+        '    route: /stories/disabled',
+      ].join('\n'),
+      'utf8'
+    );
+
+    const liveFetch: typeof fetch = async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url === 'https://alder.example.org/api/bundle') {
+        return new Response(
+          JSON.stringify({
+            people: [{ id: 'p_1', slug: 'ada-lovelace', full_name: 'Ada Lovelace', is_living: false }],
+            places: [{ id: 'pl_1', slug: 'london-england', name: 'London, England' }],
+            plugins: ['recipes'],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      return new Response('not found', { status: 404 });
+    };
+
+    const liveAuto = await discoverDesignAuditAutoRoutes({
+      baseUrl: 'https://alder.example.org',
+      repoRoot: tmp,
+      fetchImpl: liveFetch,
+    });
+
+    expect(liveAuto.source).toBe('api-bundle');
+    expect(liveAuto.extensionRoutes).toEqual([
+      {
+        extensionKey: 'alder-story',
+        route: '/stories/frontier-memoir',
+        label: 'Extension: alder-story',
+      },
+      {
+        extensionKey: 'quilt-showcase',
+        route: '/showcase/quilt-gallery',
+        label: 'Extension: quilt-showcase',
+      },
+    ]);
+    expect(liveAuto.routes).toContain('/stories/frontier-memoir');
+    expect(liveAuto.routes).toContain('/showcase/quilt-gallery');
+    expect(liveAuto.routes).not.toContain('/stories/disabled');
+    expect(liveAuto.routes).not.toContain('/api/secret');
+    expect(liveAuto.routes.filter((r) => r === '/tree')).toHaveLength(1);
+    expect(liveAuto.routes.filter((r) => r === '/recipes')).toHaveLength(1);
+
+    const unauthFetch: typeof fetch = async () => new Response('unauthorized', { status: 401 });
+    const fallbackAuto = await discoverDesignAuditAutoRoutes({
+      baseUrl: 'https://alder.example.org',
+      repoRoot: tmp,
+      explicitRoutes: ['/places'],
+      fetchImpl: unauthFetch,
+    });
+
+    expect(fallbackAuto.source).toBe('none');
+    expect(fallbackAuto.extensionRoutes.map((e) => e.route)).toEqual([
+      '/stories/frontier-memoir',
+      '/showcase/quilt-gallery',
+      '/tree',
+      '/recipes',
+    ]);
+    expect(fallbackAuto.routes).toEqual([
+      '/places',
+      '/stories/frontier-memoir',
+      '/showcase/quilt-gallery',
+      '/tree',
+      '/recipes',
+    ]);
+  });
+
+  it('writes discovered extension routes with labels into plan.json for runDesignAuditCommand and CLI init', async () => {
+    const tmp = await makeTempDir('kinloom-da-ext-plan-');
+    process.env['KINLOOM_TELEMETRY_FILE'] = path.join(tmp, 'calls.jsonl');
+    fs.writeFileSync(
+      path.join(tmp, 'kinloom.config.yaml'),
+      [
+        'extensions:',
+        '  frontier-memoir:',
+        '    route: /stories/frontier-memoir',
+        '  quilt-showcase:',
+        '    routes:',
+        '      - /showcase/quilt-gallery',
+      ].join('\n'),
+      'utf8'
+    );
+
+    const bundleFetch: typeof fetch = async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith('/api/bundle')) {
+        return new Response(
+          JSON.stringify({
+            people: [{ id: 'p_1', slug: 'grace-hopper', full_name: 'Grace Hopper', is_living: false }],
+            places: [{ id: 'pl_1', slug: 'new-york-ny', name: 'New York, NY' }],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      return new Response('not found', { status: 404 });
+    };
+
+    const runOutDir = path.join(tmp, 'run-out');
+    const runRes = await runDesignAuditCommand({
+      url: 'https://alder.example.org',
+      repoRoot: tmp,
+      outDir: runOutDir,
+      autoRoutes: true,
+      fetchImpl: bundleFetch,
+      browserFactory: async () => {
+        throw new Error('headless skipped in test');
+      },
+    });
+    expect(runRes.discoveredRoutes).toContain('/stories/frontier-memoir');
+    expect(runRes.discoveredRoutes).toContain('/showcase/quilt-gallery');
+
+    const runPlan = JSON.parse(fs.readFileSync(path.join(runOutDir, 'plan.json'), 'utf8')) as DesignAuditPlan;
+    const storyRoute = runPlan.routes.find((r) => r.path === '/stories/frontier-memoir');
+    const quiltRoute = runPlan.routes.find((r) => r.path === '/showcase/quilt-gallery');
+    const homeRoute = runPlan.routes.find((r) => r.path === '/');
+    expect(storyRoute?.label).toBe('Extension: frontier-memoir');
+    expect(quiltRoute?.label).toBe('Extension: quilt-showcase');
+    expect(homeRoute?.label).toBeUndefined();
+
+    const existingPlanPath = path.join(tmp, 'seed-plan.json');
+    fs.writeFileSync(
+      existingPlanPath,
+      JSON.stringify({
+        runId: 'seed-ext-run',
+        baseUrl: 'https://alder.example.org',
+        mode: 'audit-only',
+        repoRoot: tmp,
+        themes: ['light'],
+        routes: [{ path: '/stories/frontier-memoir', archetype: 'editorial', uiStates: ['ideal'] }],
+      }),
+      'utf8'
+    );
+    const planRunOutDir = path.join(tmp, 'plan-run-out');
+    await runDesignAuditCommand({
+      planPath: existingPlanPath,
+      outDir: planRunOutDir,
+      autoRoutes: true,
+      fetchImpl: bundleFetch,
+      browserFactory: async () => {
+        throw new Error('headless skipped in test');
+      },
+    });
+    const mergedPlan = JSON.parse(
+      fs.readFileSync(path.join(planRunOutDir, 'plan.json'), 'utf8')
+    ) as DesignAuditPlan;
+    expect(mergedPlan.routes.find((r) => r.path === '/stories/frontier-memoir')?.label).toBe(
+      'Extension: frontier-memoir'
+    );
+    expect(mergedPlan.routes.find((r) => r.path === '/showcase/quilt-gallery')?.label).toBe(
+      'Extension: quilt-showcase'
+    );
+    expect(mergedPlan.routes.find((r) => r.path === '/')?.label).toBeUndefined();
+
+    const cliPlanOut = path.join(tmp, 'cli-init.plan.json');
+    const initIo = createCaptureIo();
+    const exitCode = await runCli(
+      [
+        'design-audit',
+        'init',
+        '--out',
+        cliPlanOut,
+        '--url',
+        'https://alder.example.org',
+        '--auto-routes',
+        '--repo',
+        tmp,
+        '--json',
+      ],
+      { cwd: os.tmpdir(), io: initIo.io, fetchImpl: bundleFetch }
+    );
+    expect(exitCode).toBe(EXIT_OK);
+
+    const cliPlan = JSON.parse(fs.readFileSync(cliPlanOut, 'utf8')) as DesignAuditPlan;
+    expect(cliPlan.routes.find((r) => r.path === '/stories/frontier-memoir')?.label).toBe(
+      'Extension: frontier-memoir'
+    );
+    expect(cliPlan.routes.find((r) => r.path === '/showcase/quilt-gallery')?.label).toBe(
+      'Extension: quilt-showcase'
+    );
+    expect(cliPlan.routes.find((r) => r.path === '/')?.label).toBeUndefined();
+  });
+});

@@ -171,7 +171,8 @@ Run full-archive invariants across local data/*.yaml files:
   9. External media/audio URL CSP check (flags non-local audio_url, token_audio_urls, portrait_url, or media asset URLs pointing to external hosts; ignores sources.yaml citation URLs; warns unless --strict-external-media or --strict is set)
   10. Tracked binary media check (flags .mp3, .wav, or .mp4 files tracked in Git via git ls-files; warns unless --strict-tracked-media or --strict is set)
   11. Brandkit manifest & asset check (warns when public/site.webmanifest uses generic "Kinloom" defaults or drifts from kinloom.config.yaml site.title, or when public/favicon-light.svg or public/sw.js accent drifts; fails under --strict-brandkit or --strict)
-  12. Site plugin verifyChecks (auto-discovered from extensions/*/cli.{mjs,js} and kinloom.config.yaml plugins)
+  12. Extension stylesheet theme-token check (scans extensions/**/*.css excluding vendor/, node_modules/, and dist/ for hardcoded hex/rgb/hsl/oklch/lab colors outside var(...) fallbacks and /* kinloom-allow-color */ lines; warns unless --strict-extension-css or --strict is set)
+  13. Site plugin verifyChecks (auto-discovered from extensions/*/cli.{mjs,js} and kinloom.config.yaml plugins)
 
 Options:
   --repo <dir>              Archive repository root (default: current working directory)
@@ -180,8 +181,9 @@ Options:
   --strict-external-media   Fail verification (exit 1) when any rendered media/audio asset points to an external host
   --strict-tracked-media    Fail verification (exit 1) when any .mp3, .wav, or .mp4 binary is tracked in Git
   --strict-brandkit         Fail verification (exit 1) when public/site.webmanifest, public/favicon-light.svg, or public/sw.js drifts from kinloom.config.yaml
-  --strict                  Enable --strict-hygiene, --strict-pronunciation, --strict-external-media, --strict-tracked-media, --strict-brandkit, and plugin strictFailures
-  --json                    Emit structured JSON scorecard (includes hygiene.warnings, externalMedia.hits, trackedMedia.files, brandkitManifest.warnings)
+  --strict-extension-css    Fail verification (exit 1) when any extension stylesheet uses hardcoded non-token colors
+  --strict                  Enable --strict-hygiene, --strict-pronunciation, --strict-external-media, --strict-tracked-media, --strict-brandkit, --strict-extension-css, and plugin strictFailures
+  --json                    Emit structured JSON scorecard (includes hygiene.warnings, externalMedia.hits, trackedMedia.files, brandkitManifest.warnings, extensionThemeTokens.hits)
   -h, --help                Show this help message`;
 
 export const SYNC_HELP = `Usage: kinloom sync [options]
@@ -375,7 +377,7 @@ Options:
   --repo <dir>         Repository root for CSS and DTCG token discovery (default: cwd)
   --archetype <id>     UI archetype: editorial (default), saas, ecommerce, or mobile-app
   --routes <csv>       Comma-separated or repeatable route paths (default: /)
-  --auto-routes        Discover core, deceased /person/<slug>, /place/<slug>, and enabled plugin routes from /api/bundle
+  --auto-routes        Discover core, deceased /person/<slug>, /place/<slug>, enabled plugin routes from /api/bundle, and extension routes from kinloom.config.yaml
   --themes <csv>       Color schemes: light, dark, more-contrast (default: light,dark)
   --states <csv>       UI Stack states: ideal, loading, empty-first, empty-zero, partial, error
   --css <path>         Explicit CSS file path(s) to audit (repeatable or comma-separated)

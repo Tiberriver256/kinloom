@@ -2,11 +2,16 @@ import {
   type AuthHeader,
   type BundleDiscoveryResult,
   CORE_KINLOOM_PAGE_ROUTES,
+  type DiscoveredExtensionRoute,
+  discoverExtensionRoutesFromRepo,
   extractEnabledPluginRoutesFromBundle,
+  extractExtensionRoutesFromConfig,
   extractSamplesFromBundle,
   fetchArchiveBundlePayloadForDiscovery,
   normalizeRoutePath,
 } from '../shared/routeDiscovery.js';
+
+export { type DiscoveredExtensionRoute, discoverExtensionRoutesFromRepo, extractExtensionRoutesFromConfig };
 
 const CORE_ROUTE_ORDER: readonly string[] = [
   '/',
@@ -33,6 +38,7 @@ export interface DesignAuditAutoRoutesResult {
   readonly personRoute: string | null;
   readonly placeRoute: string | null;
   readonly pluginRoutes: readonly string[];
+  readonly extensionRoutes: readonly DiscoveredExtensionRoute[];
   readonly fallbackReason?: string | undefined;
 }
 
@@ -64,11 +70,13 @@ export function mergeUniqueRoutes(...lists: ReadonlyArray<readonly string[] | un
 export async function discoverDesignAuditAutoRoutes(options: {
   readonly baseUrl: string;
   readonly explicitRoutes?: readonly string[] | undefined;
+  readonly repoRoot?: string | undefined;
   readonly authCookie?: string | undefined;
   readonly authHeaders?: Readonly<Record<string, string>> | undefined;
   readonly timeoutMs?: number | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
 }): Promise<DesignAuditAutoRoutesResult> {
+  const configRepoRoot = options.repoRoot ?? process.cwd();
   const fetched = await fetchArchiveBundlePayloadForDiscovery({
     baseUrl: options.baseUrl,
     authCookie: options.authCookie,
@@ -78,16 +86,22 @@ export async function discoverDesignAuditAutoRoutes(options: {
   });
 
   if (!fetched.payload) {
-    const fallbackRoutes =
+    const baseFallback =
       options.explicitRoutes && options.explicitRoutes.length > 0
         ? mergeUniqueRoutes(options.explicitRoutes)
         : ['/'];
+    const extensionRoutes = discoverExtensionRoutesFromRepo(configRepoRoot, new Set(baseFallback));
+    const fallbackRoutes = mergeUniqueRoutes(
+      baseFallback,
+      extensionRoutes.map((entry) => entry.route)
+    );
     return {
       source: 'none',
       routes: fallbackRoutes,
       personRoute: null,
       placeRoute: null,
       pluginRoutes: [],
+      extensionRoutes,
       fallbackReason: 'Archive bundle unavailable at /api/bundle (unauthenticated or static-only mode)',
     };
   }
@@ -103,11 +117,22 @@ export async function discoverDesignAuditAutoRoutes(options: {
   const personRoute = firstDeceased ? `/person/${firstDeceased.slug}` : null;
   const placeRoute = firstPlace ? `/place/${firstPlace.slug}` : null;
 
+  const excludeRoutes = new Set(
+    mergeUniqueRoutes(
+      DESIGN_AUDIT_CORE_ROUTES,
+      personRoute ? [personRoute] : undefined,
+      placeRoute ? [placeRoute] : undefined,
+      pluginRoutes
+    )
+  );
+  const extensionRoutes = discoverExtensionRoutesFromRepo(configRepoRoot, excludeRoutes);
+
   const routes = mergeUniqueRoutes(
     DESIGN_AUDIT_CORE_ROUTES,
     personRoute ? [personRoute] : undefined,
     placeRoute ? [placeRoute] : undefined,
     pluginRoutes,
+    extensionRoutes.map((entry) => entry.route),
     options.explicitRoutes
   );
 
@@ -117,5 +142,6 @@ export async function discoverDesignAuditAutoRoutes(options: {
     personRoute,
     placeRoute,
     pluginRoutes,
+    extensionRoutes,
   };
 }

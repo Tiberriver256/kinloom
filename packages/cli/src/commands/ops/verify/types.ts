@@ -22,6 +22,7 @@ export interface VerifyCommandOptions {
   strictExternalMedia?: boolean;
   strictTrackedMedia?: boolean;
   strictBrandkit?: boolean;
+  strictExtensionCss?: boolean;
   plugins?: readonly KinloomCliPlugin[];
 }
 
@@ -131,6 +132,18 @@ export interface VerifyBrandkitManifestResult {
   warnings: string[];
 }
 
+export interface VerifyExtensionColorHit {
+  file: string;
+  line: number;
+  literal: string;
+}
+
+export interface VerifyExtensionThemeTokensResult {
+  ok: boolean;
+  filesScanned: number;
+  hits: VerifyExtensionColorHit[];
+}
+
 export interface VerifyCommandResult {
   ok: boolean;
   repo: string;
@@ -140,6 +153,7 @@ export interface VerifyCommandResult {
   strictExternalMedia: boolean;
   strictTrackedMedia: boolean;
   strictBrandkit: boolean;
+  strictExtensionCss: boolean;
   checks: {
     citations: VerifyCitationsResult;
     places: VerifyPlacesResult;
@@ -151,6 +165,7 @@ export interface VerifyCommandResult {
     externalMedia: VerifyExternalMediaResult;
     trackedMedia: VerifyTrackedMediaResult;
     brandkitManifest: VerifyBrandkitManifestResult;
+    extensionThemeTokens: VerifyExtensionThemeTokensResult;
   };
   pluginChecks: ExecutedPluginCheckResult[];
   hygiene: TreeHygieneSummary;

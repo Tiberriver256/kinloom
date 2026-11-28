@@ -31,6 +31,7 @@ import {
   scanYamlFilesForSsns,
   validatePlaceCoordinates,
 } from './verify/checks.js';
+import { checkExtensionThemeTokens, scanCssForHardcodedColors } from './verify/extensionThemeTokens.js';
 import { loadVerifyArchive } from './verify/loader.js';
 import { findDuplicateNormalizedMediaFiles, verifyMediaFilesOnDisk } from './verify/mediaCheck.js';
 import { collectVerifyDiagnostics, formatVerifyTextReport } from './verify/report.js';
@@ -44,6 +45,8 @@ export type {
   VerifyCommandResult,
   VerifyCompileResult,
   VerifyDuplicateMediaFile,
+  VerifyExtensionColorHit,
+  VerifyExtensionThemeTokensResult,
   VerifyExternalMediaHit,
   VerifyExternalMediaResult,
   VerifyInvalidPlace,
@@ -60,6 +63,7 @@ export type {
 export {
   analyzeTreeHygiene,
   checkBrandkitManifest,
+  checkExtensionThemeTokens,
   diffTreeHygieneWarnings,
   extractExternalAssetHost,
   findDuplicateNormalizedMediaFiles,
@@ -67,6 +71,7 @@ export {
   formatAuditHygieneWarningMessage,
   formatVerifyTextReport,
   runDualCompileCheck,
+  scanCssForHardcodedColors,
   scanExternalMediaUrls,
   scanPublicLivingNames,
   scanTrackedBinaryMedia,
@@ -138,6 +143,7 @@ export async function runVerifyCommand(options: VerifyCommandOptions = {}): Prom
   const strictExternalMedia = Boolean(options.strictExternalMedia);
   const strictTrackedMedia = Boolean(options.strictTrackedMedia);
   const strictBrandkit = Boolean(options.strictBrandkit);
+  const strictExtensionCss = Boolean(options.strictExtensionCss);
   const hygiene = analyzeTreeHygiene({ people, events, kinship });
 
   // 8. Built-in pronunciation check + site plugin verifyChecks.
@@ -170,6 +176,9 @@ export async function runVerifyCommand(options: VerifyCommandOptions = {}): Prom
   // 11. Brandkit manifest and asset drift check (warnings by default; fail with --strict-brandkit or --strict).
   const brandkitManifest = checkBrandkitManifest(repoDir, siteConfig);
 
+  // 12. Extension stylesheet theme-token check (warnings by default; fail with --strict-extension-css or --strict).
+  const extensionThemeTokens = checkExtensionThemeTokens(repoDir);
+
   let pluginDiscoveryWarnings: string[] = [];
   let resolvedPluginVerifyChecks = resolvePluginCommands(options.plugins ?? []);
   if (options.plugins === undefined) {
@@ -194,6 +203,7 @@ export async function runVerifyCommand(options: VerifyCommandOptions = {}): Prom
     externalMedia,
     trackedMedia,
     brandkitManifest,
+    extensionThemeTokens,
     pluginDiscoveryWarnings,
     pluginChecks,
     strictHygiene,
@@ -201,6 +211,7 @@ export async function runVerifyCommand(options: VerifyCommandOptions = {}): Prom
     strictExternalMedia,
     strictTrackedMedia,
     strictBrandkit,
+    strictExtensionCss,
   });
 
   const durationMs = Math.round(performance.now() - t0);
@@ -213,6 +224,7 @@ export async function runVerifyCommand(options: VerifyCommandOptions = {}): Prom
     strictExternalMedia,
     strictTrackedMedia,
     strictBrandkit,
+    strictExtensionCss,
     checks: {
       citations,
       places: placesCheck,
@@ -224,6 +236,7 @@ export async function runVerifyCommand(options: VerifyCommandOptions = {}): Prom
       externalMedia,
       trackedMedia,
       brandkitManifest,
+      extensionThemeTokens,
     },
     pluginChecks,
     hygiene,

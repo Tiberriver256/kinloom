@@ -1489,6 +1489,11 @@ describe('ops reports and treeHygiene (verify/report, sync/report, integrateBatc
         swAccent: null,
         warnings: [],
       },
+      extensionThemeTokens: {
+        ok: false,
+        filesScanned: 1,
+        hits: [{ file: 'extensions/sample-story/styles.css', line: 4, literal: '#111111' }],
+      },
       pluginDiscoveryWarnings: ['disc warn'],
       pluginChecks,
       strictHygiene: true,
@@ -1496,6 +1501,7 @@ describe('ops reports and treeHygiene (verify/report, sync/report, integrateBatc
       strictExternalMedia: true,
       strictTrackedMedia: true,
       strictBrandkit: true,
+      strictExtensionCss: true,
     });
     expect(diag.errors.length).toBeGreaterThan(30);
     expect(diag.warnings.length).toBeGreaterThan(60);
@@ -1509,6 +1515,7 @@ describe('ops reports and treeHygiene (verify/report, sync/report, integrateBatc
       strictExternalMedia: true,
       strictTrackedMedia: true,
       strictBrandkit: true,
+      strictExtensionCss: true,
       checks: {
         citations: { ok: false, narrativesChecked: 1, errors: ['bad cite'] },
         places: { ok: false, placesChecked: 1, invalidPlaces: [] },
@@ -1558,6 +1565,11 @@ describe('ops reports and treeHygiene (verify/report, sync/report, integrateBatc
           swAccent: null,
           warnings: [],
         },
+        extensionThemeTokens: {
+          ok: false,
+          filesScanned: 1,
+          hits: [{ file: 'extensions/sample-story/styles.css', line: 4, literal: '#111111' }],
+        },
       },
       pluginChecks,
       hygiene: {
@@ -1577,13 +1589,19 @@ describe('ops reports and treeHygiene (verify/report, sync/report, integrateBatc
     expect(txt).toContain('more error(s).');
     expect(txt).toContain('more warning(s).');
     expect(txt).toContain('8. Pronunciation: FAIL');
+    expect(txt).toContain('12. Extension theme tokens: FAIL | files=1 hits=1');
 
     // Non-strict WARN branches + failing pronunciation.ok === false
     const txtWarn = formatVerifyTextReport({
       ...reportObj,
       strictHygiene: false,
       strictPronunciation: false,
-      checks: { ...reportObj.checks, pronunciation: { ...pronCheck, ok: false, errors: ['leak'] } },
+      strictExtensionCss: false,
+      checks: {
+        ...reportObj.checks,
+        pronunciation: { ...pronCheck, ok: false, errors: ['leak'] },
+        extensionThemeTokens: { ok: true, filesScanned: 0, hits: [] },
+      },
       hygiene: {
         warnings: [],
         counts: {
@@ -1599,11 +1617,13 @@ describe('ops reports and treeHygiene (verify/report, sync/report, integrateBatc
     });
     expect(txtWarn).toContain('7. Tree hygiene: PASS');
     expect(txtWarn).toContain('8. Pronunciation: FAIL');
+    expect(txtWarn).toContain('12. Extension theme tokens: PASS | files=0 hits=0');
 
     const txtPronWarn = formatVerifyTextReport({
       ...reportObj,
       strictHygiene: false,
       strictPronunciation: false,
+      strictExtensionCss: false,
       hygiene: {
         warnings: manyHygiene.slice(0, 1),
         counts: {
@@ -1619,6 +1639,7 @@ describe('ops reports and treeHygiene (verify/report, sync/report, integrateBatc
     });
     expect(txtPronWarn).toContain('7. Tree hygiene: WARN');
     expect(txtPronWarn).toContain('8. Pronunciation: WARN');
+    expect(txtPronWarn).toContain('12. Extension theme tokens: WARN | files=1 hits=1');
   });
 
   it('covers sync/report formatSyncReport across dry-run, live, verification failures, and optional sections', () => {

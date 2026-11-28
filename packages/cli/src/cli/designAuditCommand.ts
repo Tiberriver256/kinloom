@@ -142,8 +142,10 @@ export async function runDesignAudit(rest: readonly string[], ctx: CliDispatchCo
       },
     });
     const outPath = path.resolve(ctx.cwd, values.out ?? 'design-audit.plan.json');
+    const repoRoot = values.repo ? path.resolve(ctx.cwd, values.repo) : ctx.cwd;
     const arch = values.archetype ? mod.resolveDesignAuditArchetype(values.archetype).id : undefined;
     let routes: readonly string[] = splitCsvFlags(values.routes);
+    let routeLabels: ReadonlyMap<string, string> | undefined;
     if (values['auto-routes'] && values.url) {
       if (values['auth-cookie']?.trim() && values['invite-token']?.trim()) {
         throw new CliValidationError('Specify either `--auth-cookie` or `--invite-token`, not both.');
@@ -166,18 +168,23 @@ export async function runDesignAudit(rest: readonly string[], ctx: CliDispatchCo
       const auto = await mod.discoverDesignAuditAutoRoutes({
         baseUrl: values.url,
         explicitRoutes: routes.length > 0 ? routes : undefined,
+        repoRoot,
         authCookie,
         authHeaders,
         fetchImpl: ctx.fetchImpl,
       });
       routes = auto.routes;
+      if (auto.extensionRoutes.length > 0) {
+        routeLabels = new Map(auto.extensionRoutes.map((entry) => [entry.route, entry.label]));
+      }
     }
     const result = mod.initDesignAuditPlan({
       outPath,
       baseUrl: values.url,
       archetype: arch,
       routes: routes.length > 0 ? routes : undefined,
-      repoRoot: values.repo ? path.resolve(ctx.cwd, values.repo) : ctx.cwd,
+      routeLabels,
+      repoRoot,
       force: values.force,
       json: values.json,
     });

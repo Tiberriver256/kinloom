@@ -1,4 +1,13 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { parseKinloomConfigYaml, parseYaml } from '@kinloom/core';
 import { CliValidationError } from '../../../errors.js';
+
+export interface DiscoveredExtensionRoute {
+  readonly extensionKey: string;
+  readonly route: string;
+  readonly label: string;
+}
 
 export interface AuthHeader {
   readonly name: string;
@@ -562,4 +571,94 @@ export function classifyDiscoveredNavLinks(
   }
 
   return { extraCoreRoutes, pluginRoutes };
+}
+
+function resolveExtensionRouteCandidate(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//')) {
+    return null;
+  }
+  let normalized: string;
+  try {
+    normalized = normalizeRoutePath(trimmed);
+  } catch {
+    return null;
+  }
+  const pathnameLower = (normalized.split('?')[0] ?? '').toLowerCase();
+  if (
+    pathnameLower === '/api' ||
+    pathnameLower.startsWith('/api/') ||
+    pathnameLower === '/admin' ||
+    pathnameLower.startsWith('/admin/')
+  ) {
+    return null;
+  }
+  return normalized;
+}
+
+export function extractExtensionRoutesFromConfig(
+  config: unknown,
+  excludeRoutes?: ReadonlySet<string>
+): readonly DiscoveredExtensionRoute[] {
+  if (!isRecord(config) || !isRecord(config['extensions'])) {
+    return [];
+  }
+  const results: DiscoveredExtensionRoute[] = [];
+  const seen = new Set<string>(excludeRoutes);
+
+  for (const [key, entry] of Object.entries(config['extensions'])) {
+    if (!isRecord(entry) || entry['enabled'] === false) {
+      continue;
+    }
+    const candidates: string[] = [];
+    if (typeof entry['route'] === 'string') {
+      candidates.push(entry['route']);
+    }
+    if (Array.isArray(entry['routes'])) {
+      for (const item of entry['routes']) {
+        if (typeof item === 'string') {
+          candidates.push(item);
+        }
+      }
+    }
+    for (const candidate of candidates) {
+      const route = resolveExtensionRouteCandidate(candidate);
+      if (!route || seen.has(route)) {
+        continue;
+      }
+      seen.add(route);
+      results.push({
+        extensionKey: key,
+        route,
+        label: `Extension: ${key}`,
+      });
+    }
+  }
+
+  return results;
+}
+
+export function discoverExtensionRoutesFromRepo(
+  repoDir: string,
+  excludeRoutes?: ReadonlySet<string>
+): readonly DiscoveredExtensionRoute[] {
+  let rawYaml: string;
+  try {
+    rawYaml = fs.readFileSync(path.join(repoDir, 'kinloom.config.yaml'), 'utf8');
+  } catch {
+    return [];
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = parseKinloomConfigYaml(rawYaml);
+  } catch {
+    try {
+      parsed = parseYaml(rawYaml);
+    } catch {
+      return [];
+    }
+  }
+
+  return extractExtensionRoutesFromConfig(parsed, excludeRoutes);
 }

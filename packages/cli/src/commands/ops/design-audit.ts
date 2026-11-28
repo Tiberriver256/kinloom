@@ -39,6 +39,7 @@ export interface DesignAuditInitOptions {
   readonly baseUrl?: string | undefined;
   readonly archetype?: DesignAuditArchetypeId | undefined;
   readonly routes?: readonly string[] | undefined;
+  readonly routeLabels?: ReadonlyMap<string, string> | undefined;
   readonly repoRoot?: string | undefined;
   readonly force?: boolean | undefined;
 }
@@ -107,11 +108,16 @@ export function initDesignAuditPlan(
     throw new CliValidationError(`Plan file already exists: ${planPath}. Pass --force to overwrite.`);
   }
   const arch = resolveDesignAuditArchetype(options.archetype ?? 'editorial');
-  const routes = (options.routes && options.routes.length > 0 ? options.routes : ['/']).map((routePath) => ({
-    path: routePath.startsWith('/') ? routePath : `/${routePath}`,
-    archetype: arch.id,
-    uiStates: ['ideal'] as readonly DesignAuditUiState[],
-  }));
+  const routes = (options.routes && options.routes.length > 0 ? options.routes : ['/']).map((routePath) => {
+    const normalizedPath = routePath.startsWith('/') ? routePath : `/${routePath}`;
+    const label = options.routeLabels?.get(normalizedPath);
+    return {
+      path: normalizedPath,
+      ...(label ? { label } : {}),
+      archetype: arch.id,
+      uiStates: ['ideal'] as readonly DesignAuditUiState[],
+    };
+  });
 
   const plan: DesignAuditPlan = {
     runId: defaultRunId(),
@@ -277,24 +283,31 @@ async function executeDesignAuditCommand(options: DesignAuditRunOptions): Promis
       const auto = await discoverDesignAuditAutoRoutes({
         baseUrl: plan.baseUrl,
         explicitRoutes: plan.routes.map((r) => r.path),
+        repoRoot: options.repoRoot ?? plan.repoRoot ?? process.cwd(),
         authCookie: options.authCookie,
         authHeaders: options.authHeaders,
         fetchImpl: options.fetchImpl,
       });
       discoveredRoutes = auto.routes;
+      const extensionLabels = new Map(auto.extensionRoutes.map((entry) => [entry.route, entry.label]));
       const defaultArchetype = options.archetype ?? plan.routes[0]?.archetype ?? 'editorial';
       const defaultStates = options.states ?? plan.routes[0]?.uiStates ?? (['ideal'] as const);
       const existingByPath = new Map(plan.routes.map((r) => [r.path, r]));
       plan = {
         ...plan,
-        routes: auto.routes.map(
-          (routePath) =>
-            existingByPath.get(routePath) ?? {
-              path: routePath,
-              archetype: defaultArchetype,
-              uiStates: defaultStates,
-            }
-        ),
+        routes: auto.routes.map((routePath) => {
+          const existing = existingByPath.get(routePath);
+          const label = extensionLabels.get(routePath);
+          if (existing) {
+            return existing.label || !label ? existing : { ...existing, label };
+          }
+          return {
+            path: routePath,
+            ...(label ? { label } : {}),
+            archetype: defaultArchetype,
+            uiStates: defaultStates,
+          };
+        }),
       };
     }
   } else {
@@ -302,22 +315,32 @@ async function executeDesignAuditCommand(options: DesignAuditRunOptions): Promis
     const runId = defaultRunId();
     let routePaths: readonly string[] =
       options.routes && options.routes.length > 0 ? mergeUniqueRoutes(options.routes) : ['/'];
+    let extensionLabels: ReadonlyMap<string, string> | undefined;
     if (options.autoRoutes && !options.staticOnly && options.url) {
       const auto = await discoverDesignAuditAutoRoutes({
         baseUrl: options.url,
         explicitRoutes: options.routes,
+        repoRoot: options.repoRoot ?? process.cwd(),
         authCookie: options.authCookie,
         authHeaders: options.authHeaders,
         fetchImpl: options.fetchImpl,
       });
       routePaths = auto.routes;
       discoveredRoutes = auto.routes;
+      if (auto.extensionRoutes.length > 0) {
+        extensionLabels = new Map(auto.extensionRoutes.map((entry) => [entry.route, entry.label]));
+      }
     }
-    const routes = routePaths.map((routePath) => ({
-      path: routePath.startsWith('/') ? routePath : `/${routePath}`,
-      archetype: arch.id,
-      uiStates: options.states && options.states.length > 0 ? options.states : (['ideal'] as const),
-    }));
+    const routes = routePaths.map((routePath) => {
+      const normalizedPath = routePath.startsWith('/') ? routePath : `/${routePath}`;
+      const label = extensionLabels?.get(normalizedPath);
+      return {
+        path: normalizedPath,
+        ...(label ? { label } : {}),
+        archetype: arch.id,
+        uiStates: options.states && options.states.length > 0 ? options.states : (['ideal'] as const),
+      };
+    });
     plan = {
       runId,
       baseUrl: options.url ?? 'http://127.0.0.1:4173',
