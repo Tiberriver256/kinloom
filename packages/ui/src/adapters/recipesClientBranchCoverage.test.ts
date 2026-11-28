@@ -12,7 +12,7 @@ function makeRecipe(overrides: Partial<UiRecipeDetail> = {}): UiRecipeDetail {
     category: 'desserts',
     summary: 'Classic family apple pie',
     body_md: 'Bake at 375F',
-    ingredients: ['6 apples'],
+    ingredients: [{ id: 'ing-1', quantity: '6', unit: '', item: 'apples', note: '', group: '' }],
     instructions: ['Bake'],
     servings: '8',
     prep_time_minutes: 20,
@@ -30,7 +30,7 @@ function makeRecipe(overrides: Partial<UiRecipeDetail> = {}): UiRecipeDetail {
     author_user_id: 'u1',
     author_display_name: 'Micah',
     ...overrides,
-  };
+  } as unknown as UiRecipeDetail;
 }
 
 describe('recipesClient behavioral branch coverage', () => {
@@ -48,7 +48,7 @@ describe('recipesClient behavioral branch coverage', () => {
 
     const apiClient: PluginApiClient = {
       resolveUrl: (u) => `https://archive.example${u}`,
-      requestJson,
+      requestJson: requestJson as unknown as PluginApiClient['requestJson'],
       uploadMultipart: vi.fn(),
       deleteNoContent: vi.fn().mockResolvedValue(undefined),
     };
@@ -117,7 +117,7 @@ describe('recipesClient behavioral branch coverage', () => {
     const deleteNoContent = vi.fn().mockResolvedValue(undefined);
     const apiClient: PluginApiClient = {
       resolveUrl: (u) => `https://archive.example${u}`,
-      requestJson,
+      requestJson: requestJson as unknown as PluginApiClient['requestJson'],
       uploadMultipart,
       deleteNoContent,
     };

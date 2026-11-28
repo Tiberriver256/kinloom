@@ -236,7 +236,7 @@ describe('HttpWikiDataSource', () => {
     });
 
     const loaded = await ds.loadPronunciations();
-    expect(loaded?.Alder?.phonetic).toBe('AWL-der');
+    expect(loaded?.['Alder']?.phonetic).toBe('AWL-der');
     expect(requests[0]).toEqual({
       url: 'https://archive.example.test/api/pronunciations',
       method: 'GET',
@@ -250,7 +250,7 @@ describe('HttpWikiDataSource', () => {
       phonetic: 'AHL-der',
       ipa: '/ˈɑːl.dər/',
     });
-    expect(upserted.pronunciations.Alder?.phonetic).toBe('AHL-der');
+    expect(upserted.pronunciations['Alder']?.phonetic).toBe('AHL-der');
 
     const generated = await ds.generatePronunciationAudio({
       entity_type: 'person',

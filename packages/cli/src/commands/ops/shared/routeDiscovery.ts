@@ -142,7 +142,7 @@ export function buildAuthRequestHeaders(options: {
     }
   }
   if (options.authCookie?.trim()) {
-    headers.Cookie = options.authCookie.trim();
+    headers['Cookie'] = options.authCookie.trim();
   }
   return headers;
 }
@@ -172,15 +172,17 @@ function readArray(obj: Record<string, unknown>, key: string): readonly unknown[
 function isArchiveBundlePayload(payload: unknown): payload is Record<string, unknown> {
   return (
     isRecord(payload) &&
-    (Array.isArray(payload.people) || Array.isArray(payload.places) || Array.isArray(payload.narratives))
+    (Array.isArray(payload['people']) ||
+      Array.isArray(payload['places']) ||
+      Array.isArray(payload['narratives']))
   );
 }
 
 function hasNarrativeAudioExtension(narrative: Record<string, unknown>): boolean {
-  const extensions = narrative.extensions;
+  const extensions = narrative['extensions'];
   if (!isRecord(extensions)) return false;
-  const audio = extensions.narrative_audio ?? extensions.audio;
-  return isRecord(audio) && typeof audio.file === 'string' && audio.file.trim().length > 0;
+  const audio = extensions['narrative_audio'] ?? extensions['audio'];
+  return isRecord(audio) && typeof audio['file'] === 'string' && audio['file'].trim().length > 0;
 }
 
 function deriveSearchTerm(fullName: string): string {
@@ -265,7 +267,7 @@ export function extractSamplesFromBundle(
     ) {
       continue;
     }
-    const hasPronunciation = isRecord(rawPerson.pronunciation);
+    const hasPronunciation = isRecord(rawPerson['pronunciation']);
     const hasMedia = mediaPersonIds.has(id) || Boolean(readString(rawPerson, 'portrait_url'));
     const hasBiography = bioPersonIds.has(id);
     const hasNarrativeAudio = audioPersonIds.has(id);
@@ -301,14 +303,14 @@ export function extractSamplesFromBundle(
     const name = readString(rawPlace, 'name');
     if (!id || !slug || !name) continue;
     const hasCoords =
-      typeof rawPlace.lat === 'number' &&
-      Number.isFinite(rawPlace.lat) &&
-      typeof rawPlace.lng === 'number' &&
-      Number.isFinite(rawPlace.lng);
+      typeof rawPlace['lat'] === 'number' &&
+      Number.isFinite(rawPlace['lat']) &&
+      typeof rawPlace['lng'] === 'number' &&
+      Number.isFinite(rawPlace['lng']);
     const score =
       (hasCoords ? 2 : 0) +
       (readString(rawPlace, 'description') ? 3 : 0) +
-      (isRecord(rawPlace.pronunciation) ? 2 : 0);
+      (isRecord(rawPlace['pronunciation']) ? 2 : 0);
     rankedPlaces.push({ score, sample: { id, slug, name } });
   }
   rankedPlaces.sort((a, b) => b.score - a.score || a.sample.slug.localeCompare(b.sample.slug));
@@ -369,7 +371,7 @@ function collectPluginEntries(value: unknown, out: string[], seen: Set<string>):
         addCandidate(item);
         continue;
       }
-      if (!isRecord(item) || item.enabled === false) {
+      if (!isRecord(item) || item['enabled'] === false) {
         continue;
       }
       const explicitRoute =
@@ -392,7 +394,7 @@ function collectPluginEntries(value: unknown, out: string[], seen: Set<string>):
         continue;
       }
       if (isRecord(entry)) {
-        if (entry.enabled === false) {
+        if (entry['enabled'] === false) {
           continue;
         }
         const explicitRoute =
@@ -416,19 +418,19 @@ export function extractEnabledPluginRoutesFromBundle(rawBundle: unknown): readon
   }
   const routes: string[] = [];
   const seen = new Set<string>();
-  const meta = isRecord(rawBundle.meta) ? rawBundle.meta : undefined;
+  const meta = isRecord(rawBundle['meta']) ? rawBundle['meta'] : undefined;
 
-  collectPluginEntries(rawBundle.plugins, routes, seen);
-  collectPluginEntries(rawBundle.enabled_plugins, routes, seen);
-  collectPluginEntries(rawBundle.plugin_routes, routes, seen);
-  collectPluginEntries(rawBundle.pluginRoutes, routes, seen);
-  collectPluginEntries(rawBundle.extensions, routes, seen);
+  collectPluginEntries(rawBundle['plugins'], routes, seen);
+  collectPluginEntries(rawBundle['enabled_plugins'], routes, seen);
+  collectPluginEntries(rawBundle['plugin_routes'], routes, seen);
+  collectPluginEntries(rawBundle['pluginRoutes'], routes, seen);
+  collectPluginEntries(rawBundle['extensions'], routes, seen);
   if (meta) {
-    collectPluginEntries(meta.plugins, routes, seen);
-    collectPluginEntries(meta.enabled_plugins, routes, seen);
-    collectPluginEntries(meta.plugin_routes, routes, seen);
-    collectPluginEntries(meta.pluginRoutes, routes, seen);
-    collectPluginEntries(meta.extensions, routes, seen);
+    collectPluginEntries(meta['plugins'], routes, seen);
+    collectPluginEntries(meta['enabled_plugins'], routes, seen);
+    collectPluginEntries(meta['plugin_routes'], routes, seen);
+    collectPluginEntries(meta['pluginRoutes'], routes, seen);
+    collectPluginEntries(meta['extensions'], routes, seen);
   }
   return routes;
 }
@@ -598,22 +600,22 @@ export function extractExtensionRoutesFromConfig(
   config: unknown,
   excludeRoutes?: ReadonlySet<string>
 ): readonly DiscoveredExtensionRoute[] {
-  if (!isRecord(config) || !isRecord(config.extensions)) {
+  if (!isRecord(config) || !isRecord(config['extensions'])) {
     return [];
   }
   const results: DiscoveredExtensionRoute[] = [];
   const seen = new Set<string>(excludeRoutes);
 
-  for (const [key, entry] of Object.entries(config.extensions)) {
-    if (!isRecord(entry) || entry.enabled === false) {
+  for (const [key, entry] of Object.entries(config['extensions'])) {
+    if (!isRecord(entry) || entry['enabled'] === false) {
       continue;
     }
     const candidates: string[] = [];
-    if (typeof entry.route === 'string') {
-      candidates.push(entry.route);
+    if (typeof entry['route'] === 'string') {
+      candidates.push(entry['route']);
     }
-    if (Array.isArray(entry.routes)) {
-      for (const item of entry.routes) {
+    if (Array.isArray(entry['routes'])) {
+      for (const item of entry['routes']) {
         if (typeof item === 'string') {
           candidates.push(item);
         }

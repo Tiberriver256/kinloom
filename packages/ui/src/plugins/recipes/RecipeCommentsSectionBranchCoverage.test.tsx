@@ -39,7 +39,6 @@ const { bundle: TEST_BUNDLE }: { bundle: ArchiveBundle } = compileArchive({
 
 const ROOT_COMMENT: UiRecipeComment = {
   id: 'c-root',
-  recipe_id: 'rec-1',
   parent_comment_id: null,
   depth: 0,
   author_name: 'Clara Baker',
@@ -55,7 +54,6 @@ const ROOT_COMMENT: UiRecipeComment = {
 
 const REPLY_COMMENT: UiRecipeComment = {
   id: 'c-reply',
-  recipe_id: 'rec-1',
   parent_comment_id: 'c-root',
   depth: 1,
   author_name: null,
@@ -81,6 +79,8 @@ function makeBaseClient(overrides: Partial<RecipesClient> = {}): RecipesClient {
       recipes: [],
       facets: { courses: [], tags: [], eras: [], attributed_people: [] },
       total: 0,
+      limit: 20,
+      offset: 0,
       page: 1,
       page_size: 20,
       total_pages: 1,
@@ -93,7 +93,6 @@ function makeBaseClient(overrides: Partial<RecipesClient> = {}): RecipesClient {
       throw new Error('unused');
     },
     deleteRecipe: async () => {},
-    toggleStar: async () => ({ starred: true, star_count: 1 }),
     uploadRecipePhoto: async () => {
       throw new Error('unused');
     },
@@ -101,9 +100,9 @@ function makeBaseClient(overrides: Partial<RecipesClient> = {}): RecipesClient {
       throw new Error('unused');
     },
     deleteRecipePhoto: async () => {},
-    reorderRecipePhotos: async () => [],
+    reorderRecipePhotos: async () => ({ photos: [] }),
     ...overrides,
-  };
+  } as RecipesClient;
 }
 
 describe('RecipeCommentsSection behavioral interactions and error paths', () => {
@@ -140,17 +139,10 @@ describe('RecipeCommentsSection behavioral interactions and error paths', () => 
                 ? {
                     authenticated: true,
                     role: 'editor',
-                    display_name: 'Clara',
+                    displayName: 'Clara',
                     email: 'clara@example.org',
-                    capabilities: { canEdit: true, canManageSite: false, canUploadMedia: true },
                   }
-                : {
-                    authenticated: false,
-                    role: 'public',
-                    display_name: null,
-                    email: null,
-                    capabilities: { canEdit: false, canManageSite: false, canUploadMedia: false },
-                  }
+                : null
             }
           >
             <KinloomPluginProvider plugins={[]}>
@@ -159,7 +151,7 @@ describe('RecipeCommentsSection behavioral interactions and error paths', () => 
                 basePath="/recipes"
                 pageTitle="Recipes"
                 pageDescription="Desc"
-                showHomeWidget={false}
+                showIndexWidget={false}
               >
                 <RecipeCommentsSection
                   recipeSlug="oatmeal-biscuits"
@@ -233,7 +225,7 @@ describe('RecipeCommentsSection behavioral interactions and error paths', () => 
             ...ROOT_COMMENT,
             id: input.parent_comment_id ? 'c-reply-new' : 'c-new',
             parent_comment_id: input.parent_comment_id ?? null,
-            depth: input.parent_comment_id ? 1 : 0,
+            depth: (input.parent_comment_id ? 1 : 0) as 0 | 1,
             body_md: input.body_md,
           },
           comment_count: 3,

@@ -66,7 +66,11 @@ function makeDeps(
 
   return {
     repository: repo as unknown as BatchCompilerDeps['repository'],
-    clock: { nowIso: () => '2026-11-28T00:00:00Z', currentYear: () => 2026 },
+    clock: {
+      now: () => new Date('2026-11-28T00:00:00Z'),
+      nowIso: () => '2026-11-28T00:00:00Z',
+      currentYear: () => 2026,
+    },
     siteConfig: SITE_CONFIG,
     commitPipeline,
   };

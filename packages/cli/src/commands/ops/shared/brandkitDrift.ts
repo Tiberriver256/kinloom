@@ -78,11 +78,11 @@ export function checkWebManifestDrift(
     };
   }
 
-  const rawName = typeof parsed.name === 'string' ? parsed.name.trim() : '';
-  const rawShortName = typeof parsed.short_name === 'string' ? parsed.short_name.trim() : '';
+  const rawName = typeof parsed['name'] === 'string' ? parsed['name'].trim() : '';
+  const rawShortName = typeof parsed['short_name'] === 'string' ? parsed['short_name'].trim() : '';
   const manifestName = rawName.length > 0 ? rawName : null;
   const manifestShortName = rawShortName.length > 0 ? rawShortName : null;
-  const hasIcons = Array.isArray(parsed.icons) && parsed.icons.length > 0;
+  const hasIcons = Array.isArray(parsed['icons']) && parsed['icons'].length > 0;
 
   let driftMessage: string | null = null;
   if (expected) {

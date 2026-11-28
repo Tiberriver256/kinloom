@@ -184,7 +184,12 @@ describe('pluginMigrations SQL scope guard and ledger behavioral coverage', () =
       ])
     ).toThrow(/Duplicate plugin databaseNamespace/);
 
-    const clock = { nowIso: () => '2026-11-28T00:00:00.000Z', nowMs: () => 1764288000000 };
+    const clock = {
+      now: () => new Date('2026-11-28T00:00:00Z'),
+      nowIso: () => '2026-11-28T00:00:00Z',
+      currentYear: () => 2026,
+      nowMs: () => 0,
+    };
     const noopResult = await runPluginMigrations(
       { listAppliedMigrations: async () => [], applyMigration: async () => {} },
       [{ id: 'p-empty' }],

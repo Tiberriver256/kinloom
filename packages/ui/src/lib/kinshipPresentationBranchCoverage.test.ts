@@ -6,17 +6,17 @@ import {
   partitionKinshipTopology,
 } from './kinshipPresentation.js';
 
-function makeResult(overrides: Partial<KinshipPathResult> = {}): KinshipPathResult {
+function makeResult(overrides: Record<string, unknown> = {}): KinshipPathResult {
   return {
     connected: true,
     relationshipLabel: 'first cousin',
-    steps: [],
+    steps: [] as never,
     pathPersonIds: [],
     commonAncestorIds: [],
     sharedPlaces: [],
     overlapYears: null,
     ...overrides,
-  };
+  } as unknown as KinshipPathResult;
 }
 
 describe('kinshipPresentation behavioral branch coverage', () => {
@@ -47,7 +47,7 @@ describe('kinshipPresentation behavioral branch coverage', () => {
       personBName: 'Bob',
       result: makeResult({
         relationshipLabel: 'mother of',
-        steps: [{ fromPersonId: 'p1', toPersonId: 'p2', relation: 'parent' }],
+        steps: [{ fromPersonId: 'p1', toPersonId: 'p2', relation: 'parent' }] as never,
       }),
     });
     expect(connectedOf.kind).toBe('connected_of');
@@ -63,7 +63,7 @@ describe('kinshipPresentation behavioral branch coverage', () => {
         steps: [
           { fromPersonId: 'p1', toPersonId: 'p3', relation: 'child' },
           { fromPersonId: 'p3', toPersonId: 'p2', relation: 'parent' },
-        ],
+        ] as never,
       }),
     });
     expect(connectedPhrase.kind).toBe('connected_phrase');
@@ -73,54 +73,42 @@ describe('kinshipPresentation behavioral branch coverage', () => {
   it('partitions V-topology and linear-topology fallback chains accurately', () => {
     // Short path (< 3 people) -> linear
     const short = partitionKinshipTopology(
-      ['p1', 'p2'],
-      [{ fromPersonId: 'p1', toPersonId: 'p2', relation: 'child' }]
+      ['p1', 'p2'] as never,
+      [{ fromPersonId: 'p1', toPersonId: 'p2', relation: 'child' }] as unknown as KinshipStep[]
     );
     expect(short.topology).toBe('linear');
     expect(short.orderedNodes.map((n) => n.role)).toEqual(['endpoint', 'endpoint']);
 
     // Starts with parent -> cannot be V
-    const startsParent = partitionKinshipTopology(
-      ['p1', 'p2', 'p3'],
-      [
-        { fromPersonId: 'p1', toPersonId: 'p2', relation: 'parent' },
-        { fromPersonId: 'p2', toPersonId: 'p3', relation: 'parent' },
-      ]
-    );
+    const startsParent = partitionKinshipTopology(['p1', 'p2', 'p3'], [
+      { fromPersonId: 'p1', toPersonId: 'p2', relation: 'parent' },
+      { fromPersonId: 'p2', toPersonId: 'p3', relation: 'parent' },
+    ] as unknown as KinshipStep[]);
     expect(startsParent.topology).toBe('linear');
     expect(startsParent.orderedNodes[1]?.role).toBe('linear');
 
     // Child after parent (zig-zag) -> linear
-    const zigZag = partitionKinshipTopology(
-      ['p1', 'p2', 'p3', 'p4'],
-      [
-        { fromPersonId: 'p1', toPersonId: 'p2', relation: 'child' },
-        { fromPersonId: 'p2', toPersonId: 'p3', relation: 'parent' },
-        { fromPersonId: 'p3', toPersonId: 'p4', relation: 'child' },
-      ]
-    );
+    const zigZag = partitionKinshipTopology(['p1', 'p2', 'p3', 'p4'], [
+      { fromPersonId: 'p1', toPersonId: 'p2', relation: 'child' },
+      { fromPersonId: 'p2', toPersonId: 'p3', relation: 'parent' },
+      { fromPersonId: 'p3', toPersonId: 'p4', relation: 'child' },
+    ] as unknown as KinshipStep[]);
     expect(zigZag.topology).toBe('linear');
 
     // Non-parent/child relation (spouse) -> linear
-    const spouseChain = partitionKinshipTopology(
-      ['p1', 'p2', 'p3'],
-      [
-        { fromPersonId: 'p1', toPersonId: 'p2', relation: 'child' },
-        { fromPersonId: 'p2', toPersonId: 'p3', relation: 'spouse' as KinshipStep['relation'] },
-      ]
-    );
+    const spouseChain = partitionKinshipTopology(['p1', 'p2', 'p3'], [
+      { fromPersonId: 'p1', toPersonId: 'p2', relation: 'child' },
+      { fromPersonId: 'p2', toPersonId: 'p3', relation: 'spouse' as KinshipStep['relation'] },
+    ] as unknown as KinshipStep[]);
     expect(spouseChain.topology).toBe('linear');
 
     // Valid V-topology with ascending, apex, and descending nodes
-    const validV = partitionKinshipTopology(
-      ['p1', 'p2', 'p3', 'p4', 'p5'],
-      [
-        { fromPersonId: 'p1', toPersonId: 'p2', relation: 'child' },
-        { fromPersonId: 'p2', toPersonId: 'p3', relation: 'child' },
-        { fromPersonId: 'p3', toPersonId: 'p4', relation: 'parent' },
-        { fromPersonId: 'p4', toPersonId: 'p5', relation: 'parent' },
-      ]
-    );
+    const validV = partitionKinshipTopology(['p1', 'p2', 'p3', 'p4', 'p5'], [
+      { fromPersonId: 'p1', toPersonId: 'p2', relation: 'child' },
+      { fromPersonId: 'p2', toPersonId: 'p3', relation: 'child' },
+      { fromPersonId: 'p3', toPersonId: 'p4', relation: 'parent' },
+      { fromPersonId: 'p4', toPersonId: 'p5', relation: 'parent' },
+    ] as unknown as KinshipStep[]);
     expect(validV.topology).toBe('v');
     if (validV.topology === 'v') {
       expect(validV.apex.personId).toBe('p3');

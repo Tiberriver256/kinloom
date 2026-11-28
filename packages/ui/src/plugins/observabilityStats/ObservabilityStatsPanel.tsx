@@ -95,7 +95,7 @@ export const ObservabilityStatsPanel: React.FC = () => {
   useEffect(() => {
     return subscribePluginSettings(OBSERVABILITY_STATS_SERVER_PLUGIN_ID, (evt) => {
       if (evt.source === 'plugin-settings-section') {
-        const nextFlag = evt.snapshot?.values.show_public_visit_badges;
+        const nextFlag = evt.snapshot?.values['show_public_visit_badges'];
         if (typeof nextFlag === 'boolean') {
           setStats((prev) => (prev ? { ...prev, public_badges_enabled: nextFlag } : prev));
         }

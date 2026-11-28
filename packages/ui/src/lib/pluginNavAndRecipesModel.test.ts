@@ -335,10 +335,10 @@ describe('recipesModel pure helpers and parsers', () => {
     });
     expect(invalid.ok).toBe(false);
     if (!invalid.ok) {
-      expect(invalid.fieldErrors.title).toBeDefined();
-      expect(invalid.fieldErrors.slug).toBeDefined();
-      expect(invalid.fieldErrors.prep_minutes).toBeDefined();
-      expect(invalid.fieldErrors.cook_minutes).toBeDefined();
+      expect(invalid.fieldErrors['title']).toBeDefined();
+      expect(invalid.fieldErrors['slug']).toBeDefined();
+      expect(invalid.fieldErrors['prep_minutes']).toBeDefined();
+      expect(invalid.fieldErrors['cook_minutes']).toBeDefined();
       expect(invalid.fieldErrors['ingredients.0.item']).toBeDefined();
       expect(invalid.fieldErrors['steps.0.instruction']).toBeDefined();
     }

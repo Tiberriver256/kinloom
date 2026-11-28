@@ -977,7 +977,7 @@ describe('EntityEditDrawer pronunciation editing and audio generation', () => {
     expect(container.querySelector('.wiki-error-list')?.textContent ?? null).toBeNull();
     expect(savedSnapshots).toHaveLength(1);
     // audio_url was still set from Generate Audio, so only audio_url remains without empty strings
-    expect(savedSnapshots[0]?.pronunciation).toEqual({
+    expect(savedSnapshots[0]?.['pronunciation']).toEqual({
       audio_url: '/audio/generated-leiden.mp3',
     });
 
@@ -1057,7 +1057,7 @@ describe('EntityEditDrawer pronunciation editing and audio generation', () => {
     });
 
     expect(emptySaveSnapshots).toHaveLength(1);
-    expect(emptySaveSnapshots[0]?.pronunciation).toBeNull();
+    expect(emptySaveSnapshots[0]?.['pronunciation']).toBeNull();
     secondRender.unmount();
   });
 
@@ -1123,7 +1123,7 @@ describe('EntityEditDrawer pronunciation editing and audio generation', () => {
       const { pronunciations } = useArchiveData();
       return (
         <div data-testid="lexicon-probe">
-          {pronunciations.Mercer?.phonetic ?? 'none'}|{pronunciations.Mercer?.audio_url ?? ''}
+          {pronunciations['Mercer']?.phonetic ?? 'none'}|{pronunciations['Mercer']?.audio_url ?? ''}
         </div>
       );
     };

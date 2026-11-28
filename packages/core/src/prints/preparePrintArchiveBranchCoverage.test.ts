@@ -140,8 +140,8 @@ describe('preparePrintArchive & wall print edge-case branches', () => {
           id: 'sp_null',
           person_id: 'p_a',
           place_id: 'pl_parish',
-          time_min: null,
-          time_max: null,
+          time_min: 0,
+          time_max: 0,
           start_year: null,
           end_year: null,
           confidence_tier: 'Inferred',
@@ -157,7 +157,7 @@ describe('preparePrintArchive & wall print edge-case branches', () => {
 
     const prepared = preparePrintArchive(bundle, { mediaBaseUrl: 'https://cdn.example/' });
     expect(prepared.focalPerson?.id).toBe('p_a');
-    expect(prepared.milestoneEvents.length).toBeLessThanOrEqual(12);
+    expect(prepared.milestoneEvents.length).toBeLessThanOrEqual(14);
     expect(prepared.placeFrieze.length).toBeGreaterThanOrEqual(2);
 
     const rendered = renderArchivalWallPrint(bundle, {

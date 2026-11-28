@@ -36,7 +36,7 @@ describe('collectPronounceSynthTargets behavioral branch coverage', () => {
         scope: 'lexicon',
         voice: 'Charon',
         format: 'mp3',
-        phonemeMode: 'phonetic',
+        phonemeMode: 'ipa',
       })
     ).toThrow(/Repository directory does not exist/);
 
@@ -47,7 +47,7 @@ describe('collectPronounceSynthTargets behavioral branch coverage', () => {
         scope: 'lexicon',
         voice: 'Charon',
         format: 'mp3',
-        phonemeMode: 'phonetic',
+        phonemeMode: 'ipa',
       })
     ).toThrow(/Missing .*kinloom\.config\.yaml/);
 
@@ -74,7 +74,7 @@ describe('collectPronounceSynthTargets behavioral branch coverage', () => {
         scope: 'all',
         voice: 'Charon',
         format: 'mp3',
-        phonemeMode: 'phonetic',
+        phonemeMode: 'ipa',
       })
     ).toThrow(/Privacy fence blocked synthesis/);
   });
@@ -155,7 +155,7 @@ describe('collectPronounceSynthTargets behavioral branch coverage', () => {
       scope: 'all',
       voice: 'Charon',
       format: 'mp3',
-      phonemeMode: 'phonetic',
+      phonemeMode: 'ipa',
     });
 
     expect(allScope.livingExcluded).toBe(1);

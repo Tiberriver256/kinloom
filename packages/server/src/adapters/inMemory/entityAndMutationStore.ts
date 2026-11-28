@@ -86,7 +86,7 @@ export class InMemoryEntityAndMutationStore
       if (row.slug === slugOrId || row.entity_id === slugOrId) {
         return structuredClone(row);
       }
-      const rawDataSlug = (row.data as Record<string, unknown>).slug;
+      const rawDataSlug = (row.data as Record<string, unknown>)['slug'];
       if (typeof rawDataSlug === 'string' && rawDataSlug === slugOrId) {
         return structuredClone(row);
       }
@@ -303,8 +303,8 @@ export class InMemoryEntityAndMutationStore
         const nextSlug =
           op.slug !== undefined
             ? op.slug
-            : typeof nextData.slug === 'string'
-              ? nextData.slug
+            : typeof nextData['slug'] === 'string'
+              ? nextData['slug']
               : (prevRow?.slug ?? null);
         const nextRow: StoredEntityRow = {
           entity_type: op.entity_type,

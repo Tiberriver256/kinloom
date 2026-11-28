@@ -124,7 +124,7 @@ export function assertPatchedRelationsLivingPrivacy(input: {
     }
     if (item.event_id) {
       const ev = allEventsById.get(item.event_id);
-      if (ev?.participants.some((pt) => livingIds.has(pt.person_id))) {
+      if (ev && ev.participants.some((pt) => livingIds.has(pt.person_id))) {
         throw new CliValidationError(
           `LIVING PRIVACY VIOLATION in media '${item.id}': media cannot reference event '${item.event_id}' involving a living person.`
         );

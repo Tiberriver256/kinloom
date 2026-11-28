@@ -144,7 +144,11 @@ describe('D1EntityReadStore behavioral branch coverage', () => {
         }),
     });
 
-    const clock = { nowIso: () => '2026-11-28T00:00:00Z', currentYear: () => 2026 };
+    const clock = {
+      now: () => new Date('2026-11-28T00:00:00Z'),
+      nowIso: () => '2026-11-28T00:00:00Z',
+      currentYear: () => 2026,
+    };
     const store = new D1EntityReadStore(db, undefined, clock);
 
     // Cold getLivingPersonIds populates cache at headRev=10

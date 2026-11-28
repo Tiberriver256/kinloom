@@ -130,6 +130,8 @@ function makeClient(overrides: Partial<RecipesClient> = {}): RecipesClient {
       recipes: [],
       facets: { courses: [], tags: [], eras: [], attributed_people: [] },
       total: 0,
+      limit: 20,
+      offset: 0,
       page: 1,
       page_size: 20,
       total_pages: 1,
@@ -157,7 +159,7 @@ function makeClient(overrides: Partial<RecipesClient> = {}): RecipesClient {
     deleteRecipePhoto: async () => {},
     reorderRecipePhotos: async () => ({ photos: [PHOTO_2, PHOTO_1] }),
     ...overrides,
-  };
+  } as RecipesClient;
 }
 
 describe('RecipeDetailPage behavioral interactions and error recovery', () => {
@@ -190,7 +192,7 @@ describe('RecipeDetailPage behavioral interactions and error recovery', () => {
                 basePath="/recipes"
                 pageTitle="Recipes"
                 pageDescription="Desc"
-                showHomeWidget={false}
+                showIndexWidget={false}
               >
                 <Routes>
                   <Route path="/recipes" element={<div data-testid="recipes-list-page">List</div>} />

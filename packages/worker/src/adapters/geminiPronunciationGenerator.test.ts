@@ -377,8 +377,8 @@ describe('Chirp3HdPronunciationAudioGenerator', () => {
     });
     expect(plainRes.bytes).toEqual(existingWav);
     expect(sentPayloads[0]?.headers['x-goog-user-project']).toBeUndefined();
-    expect(sentPayloads[0]?.body.input).toEqual({ text: 'TOM-us MER-ser' });
-    expect(sentPayloads[0]?.body.voice).toEqual({
+    expect(sentPayloads[0]?.body['input']).toEqual({ text: 'TOM-us MER-ser' });
+    expect(sentPayloads[0]?.body['voice']).toEqual({
       languageCode: 'en-GB',
       name: 'en-GB-Chirp3-HD-Kore',
     });
@@ -390,8 +390,8 @@ describe('Chirp3HdPronunciationAudioGenerator', () => {
       language: 'en_us',
       phonemeMode: 'arpabet',
     });
-    expect(sentPayloads[1]?.body.input).toEqual({ text: 'BRAM-wel' });
-    expect(sentPayloads[1]?.body.voice).toEqual({
+    expect(sentPayloads[1]?.body['input']).toEqual({ text: 'BRAM-wel' });
+    expect(sentPayloads[1]?.body['voice']).toEqual({
       languageCode: 'en-US',
       name: DEFAULT_CHIRP3_HD_VOICE,
     });
@@ -445,7 +445,7 @@ describe('Chirp3HdPronunciationAudioGenerator', () => {
     await genCustom.generate({ text: 'Alder', language: 'xx' });
     await genCustom.generate({ text: 'Mercer', phonemeMode: 'plain' });
     expect(customBodies[0]?.url).toBe('https://tts-proxy.example.test/v1/text:synthesize');
-    expect(customBodies[0]?.body.voice).toEqual({ languageCode: 'en-GB', name: 'Chirp3-HD-Puck' });
-    expect(customBodies[1]?.body.input).toEqual({ text: 'Mercer' });
+    expect(customBodies[0]?.body['voice']).toEqual({ languageCode: 'en-GB', name: 'Chirp3-HD-Puck' });
+    expect(customBodies[1]?.body['input']).toEqual({ text: 'Mercer' });
   });
 });

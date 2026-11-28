@@ -85,9 +85,9 @@ function formatSearchDocsLines(
   effectiveStart: number,
   cacheHit: boolean
 ): string[] {
-  const resp = isPlainRecord(data.response) ? data.response : {};
-  const total = typeof resp.number_found === 'number' ? resp.number_found : 0;
-  const docs = Array.isArray(resp.docs) ? resp.docs : [];
+  const resp = isPlainRecord(data['response']) ? data['response'] : {};
+  const total = typeof resp['number_found'] === 'number' ? resp['number_found'] : 0;
+  const docs = Array.isArray(resp['docs']) ? resp['docs'] : [];
   const marker = cacheHit ? ' [cache]' : '';
   const lines: string[] = [
     `Found ${total} records (showing ${docs.length} from offset ${effectiveStart})${marker}`,
@@ -96,23 +96,24 @@ function formatSearchDocsLines(
     if (!isPlainRecord(rawDoc)) {
       continue;
     }
-    const code = typeof rawDoc.archive_code === 'string' ? rawDoc.archive_code : '';
-    const ident = typeof rawDoc.identifier === 'string' ? rawDoc.identifier : '';
+    const code = typeof rawDoc['archive_code'] === 'string' ? rawDoc['archive_code'] : '';
+    const ident = typeof rawDoc['identifier'] === 'string' ? rawDoc['identifier'] : '';
     const person =
-      typeof rawDoc.personname === 'string' && rawDoc.personname ? rawDoc.personname : '(unnamed)';
-    const role = typeof rawDoc.relationtype === 'string' ? rawDoc.relationtype : '';
+      typeof rawDoc['personname'] === 'string' && rawDoc['personname'] ? rawDoc['personname'] : '(unnamed)';
+    const role = typeof rawDoc['relationtype'] === 'string' ? rawDoc['relationtype'] : '';
     const stype =
-      (typeof rawDoc.sourcetype === 'string' && rawDoc.sourcetype) ||
-      (typeof rawDoc.eventtype === 'string' && rawDoc.eventtype) ||
+      (typeof rawDoc['sourcetype'] === 'string' && rawDoc['sourcetype']) ||
+      (typeof rawDoc['eventtype'] === 'string' && rawDoc['eventtype']) ||
       '';
-    const dateStr = fmtEventdate(rawDoc.eventdate);
-    const places = rawDoc.eventplace;
+    const dateStr = fmtEventdate(rawDoc['eventdate']);
+    const places = rawDoc['eventplace'];
     const placeStr = Array.isArray(places)
       ? places.map((p) => String(p)).join(', ')
       : places !== undefined && places !== null
         ? String(places)
         : '';
-    const url = typeof rawDoc.url === 'string' && rawDoc.url ? rawDoc.url : `${WEB_BASE}/${code}:${ident}`;
+    const url =
+      typeof rawDoc['url'] === 'string' && rawDoc['url'] ? rawDoc['url'] : `${WEB_BASE}/${code}:${ident}`;
     lines.push(`- ${code}:${ident} | ${person} (${role}) | ${stype} | ${dateStr} | ${placeStr}`);
     lines.push(`  ${url}`);
   }
@@ -191,29 +192,29 @@ export async function runSearch(
     lang,
   };
   if (place) {
-    sharedParams.eventplace = place;
+    sharedParams['eventplace'] = place;
   }
   if (birthPlace) {
-    sharedParams.birthplace = birthPlace;
+    sharedParams['birthplace'] = birthPlace;
   }
   if (sourceType) {
-    sharedParams.sourcetype = sourceType;
+    sharedParams['sourcetype'] = sourceType;
   }
   if (eventType) {
     if (isSourceType(eventType) && !('sourcetype' in sharedParams)) {
-      sharedParams.sourcetype = eventType;
+      sharedParams['sourcetype'] = eventType;
     } else {
-      sharedParams.eventtype = eventType;
+      sharedParams['eventtype'] = eventType;
     }
   }
   if (archive) {
-    sharedParams.archive = archive;
+    sharedParams['archive'] = archive;
   }
   if (relation) {
-    sharedParams.relationtype = relation;
+    sharedParams['relationtype'] = relation;
   }
   if (country) {
-    sharedParams.country_code = country;
+    sharedParams['country_code'] = country;
   }
 
   const ttlHours = resolveTtlHours(cliTtl, ctx);
@@ -254,16 +255,16 @@ export async function runSearch(
       ...sharedParams,
     };
     const { data, cacheHit } = await loadSearch(ctx, cacheDir, params, { refresh, ttlHours });
-    const resp = isPlainRecord(data.response) ? data.response : {};
-    const total = typeof resp.number_found === 'number' ? resp.number_found : 0;
-    const docs = Array.isArray(resp.docs) ? resp.docs : [];
+    const resp = isPlainRecord(data['response']) ? data['response'] : {};
+    const total = typeof resp['number_found'] === 'number' ? resp['number_found'] : 0;
+    const docs = Array.isArray(resp['docs']) ? resp['docs'] : [];
     batchEntries.push({
       query,
       name_param: nameParam,
       number_found: total,
       returned: docs.length,
       cache_hit: Boolean(cacheHit),
-      response: data.response ?? resp,
+      response: data['response'] ?? resp,
       data,
     });
   }

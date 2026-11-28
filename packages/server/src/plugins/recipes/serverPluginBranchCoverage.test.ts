@@ -46,8 +46,8 @@ async function createCookie(
 describe('Recipes serverPlugin permission helpers and HTTP error/edge branches', () => {
   it('evaluates permission helpers across principal kinds and runtime settings', () => {
     const anon = { kind: 'anonymous' as const };
-    const agent = { kind: 'agent' as const, token_id: 'tok1', label: 'Bot', scopes: ['read' as const] };
-    const viewer = { kind: 'invite_viewer' as const, invite_id: 'inv1', label: 'Guest' };
+    const agent = { kind: 'agent' as const, token_id: 'tok1', label: 'Bot', scope: 'read_backup' as const };
+    const viewer = { kind: 'invite_viewer' as const, invite_token: 'inv1', label: 'Guest' };
     const editor = { kind: 'user' as const, email: 'ed@a.org', display_name: 'Ed', role: 'editor' as const };
     const admin = { kind: 'user' as const, email: 'ad@a.org', display_name: 'Ad', role: 'admin' as const };
 
@@ -583,10 +583,11 @@ describe('Recipes serverPlugin permission helpers and HTTP error/edge branches',
     expect(await missingTablePlugin.getStatus?.()).toMatchObject({ status: 'degraded' });
     expect(
       await missingTablePlugin.getReadonlySettings?.({
-        pluginId: 'kinloom-recipes',
         values: {},
         configuredSecrets: {},
         ports,
+        mode: 'public',
+        siteConfig: {} as never,
       })
     ).toMatchObject({ recipe_count: 'migration required' });
 
@@ -605,10 +606,11 @@ describe('Recipes serverPlugin permission helpers and HTTP error/edge branches',
     });
     expect(
       await genericErrPlugin.getReadonlySettings?.({
-        pluginId: 'kinloom-recipes',
         values: {},
         configuredSecrets: {},
         ports,
+        mode: 'public',
+        siteConfig: {} as never,
       })
     ).toMatchObject({ recipe_count: 0 });
   });

@@ -315,9 +315,9 @@ describe('mapOverlayData', () => {
       ]),
     });
 
-    const routeFeature = overlay.features.find((f) => f.properties?.kind === 'route');
-    expect(routeFeature?.properties?.dashed).toBe(true);
-    expect(routeFeature?.properties?.latest).toBe(true);
+    const routeFeature = overlay.features.find((f) => f.properties?.['kind'] === 'route');
+    expect(routeFeature?.properties?.['dashed']).toBe(true);
+    expect(routeFeature?.properties?.['latest']).toBe(true);
 
     const fallbackBounds = computeDefaultMapBounds([], {
       centerLng: -90,
@@ -585,7 +585,7 @@ describe('entityForms registry seam', () => {
     expect(built.ok).toBe(true);
     if (built.ok) {
       expect(built.entityId).toBe('per_clara_vance');
-      expect(built.payload.full_name).toBe('Clara Vance');
+      expect(built.payload['full_name']).toBe('Clara Vance');
     }
 
     const emptyEvent = ENTITY_CREATE_FORM_REGISTRY.event.validateAndBuild(draft, {

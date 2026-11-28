@@ -105,8 +105,8 @@ describe('D1PluginSettingsStore behavioral branch coverage', () => {
       updatedBy: 'u1',
       updatedAt: '2026-01-02T00:00:00Z',
     });
-    expect(saved.secretMetadata.api_key?.configured).toBe(true);
-    expect(saved.secretMetadata.no_ts?.updated_at).toBeNull();
+    expect(saved.secretMetadata['api_key']?.configured).toBe(true);
+    expect(saved.secretMetadata['no_ts']?.updated_at).toBeNull();
 
     const missingTableDb = makeMockD1({
       first: () => {
@@ -152,11 +152,11 @@ describe('D1PluginDatabasePort and migrations behavioral branch coverage', () =>
 
     const factory = new D1PluginDatabaseFactory(db);
     const port = factory.forPlugin('demo', 'demo') as D1PluginDatabasePort;
-    expect(await port.query('SELECT id FROM plugin_demo_items', [], (r) => String(r.id))).toEqual(['1']);
+    expect(await port.query('SELECT id FROM plugin_demo_items', [], (r) => String(r['id']))).toEqual(['1']);
     expect(
-      await port.first('SELECT id FROM plugin_demo_items WHERE id = ?', ['42'], (r) => String(r.id))
+      await port.first('SELECT id FROM plugin_demo_items WHERE id = ?', ['42'], (r) => String(r['id']))
     ).toBe('42');
-    expect(await port.first('SELECT id FROM plugin_demo_items', [], (r) => String(r.id))).toBeNull();
+    expect(await port.first('SELECT id FROM plugin_demo_items', [], (r) => String(r['id']))).toBeNull();
 
     const runRes = await port.run('DELETE FROM plugin_demo_items');
     expect(runRes).toEqual({ changes: 2, lastRowId: 7 });
@@ -186,7 +186,11 @@ describe('D1PluginDatabasePort and migrations behavioral branch coverage', () =>
           ],
         },
       ],
-      { nowIso: () => '2026-11-28T00:00:00Z', currentYear: () => 2026 }
+      {
+        now: () => new Date('2026-11-28T00:00:00Z'),
+        nowIso: () => '2026-11-28T00:00:00Z',
+        currentYear: () => 2026,
+      }
     );
     expect(migRes.applied).toHaveLength(1);
     expect(createD1RecipesRepository(db)).toBeDefined();

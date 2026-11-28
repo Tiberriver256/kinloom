@@ -564,7 +564,7 @@ function parseSingleGedcomDate(text: string): string {
   }
 
   const mYr = /\b(1[4-9]\d{2}|20\d{2})\b/.exec(t);
-  if (mYr?.[1]) {
+  if (mYr && mYr[1]) {
     return mYr[1];
   }
   return '';

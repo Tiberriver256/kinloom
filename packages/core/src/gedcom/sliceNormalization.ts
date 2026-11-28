@@ -228,7 +228,7 @@ export function normalizePersonNames(
   }
 
   const parenMatch = /^(.+?)\s*\(([A-Za-z][A-Za-z'-]+)\)\s+([A-Za-z][A-Za-z'-]+)$/.exec(fallbackName);
-  if (parenMatch?.[1] && parenMatch[2] && parenMatch[3]) {
+  if (parenMatch && parenMatch[1] && parenMatch[2] && parenMatch[3]) {
     const given = parenMatch[1].trim();
     const maiden = parenMatch[2].trim();
     const married = parenMatch[3].trim();

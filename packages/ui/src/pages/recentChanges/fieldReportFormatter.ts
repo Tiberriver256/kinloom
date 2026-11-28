@@ -66,14 +66,14 @@ function resolvePrimaryParticipantName(
   payload: EntityPayload | null,
   entityLinkByKey: ReadonlyMap<string, ResolvedEntityLink>
 ): string | null {
-  if (!payload || !Array.isArray(payload.participants)) {
+  if (!payload || !Array.isArray(payload['participants'])) {
     return null;
   }
-  for (const raw of payload.participants) {
+  for (const raw of payload['participants']) {
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
       continue;
     }
-    const personId = (raw as Record<string, unknown>).person_id;
+    const personId = (raw as Record<string, unknown>)['person_id'];
     if (typeof personId !== 'string') {
       continue;
     }
@@ -375,28 +375,30 @@ export function detectDuplicateEventWarnings(
       if (candidatesById.has(rev.entity_id) || !rev.after_json) {
         continue;
       }
-      const scope = rev.after_json.scope;
+      const scope = rev.after_json['scope'];
       if (scope !== undefined && scope !== 'personal' && scope !== 'family') {
         continue;
       }
-      const year = extractYearFromEdtf(rev.after_json.edtf_date ?? rev.after_json.year);
-      const participants = Array.isArray(rev.after_json.participants) ? rev.after_json.participants : [];
+      const year = extractYearFromEdtf(rev.after_json['edtf_date'] ?? rev.after_json['year']);
+      const participants = Array.isArray(rev.after_json['participants'])
+        ? rev.after_json['participants']
+        : [];
       const firstParticipant = participants[0];
       const primaryPersonId =
         typeof firstParticipant === 'object' &&
         firstParticipant !== null &&
-        typeof (firstParticipant as Record<string, unknown>).person_id === 'string'
-          ? String((firstParticipant as Record<string, unknown>).person_id)
+        typeof (firstParticipant as Record<string, unknown>)['person_id'] === 'string'
+          ? String((firstParticipant as Record<string, unknown>)['person_id'])
           : null;
       if (year === null || !primaryPersonId) {
         continue;
       }
       const title =
-        typeof rev.after_json.title === 'string' && rev.after_json.title.trim().length > 0
-          ? rev.after_json.title.trim()
+        typeof rev.after_json['title'] === 'string' && rev.after_json['title'].trim().length > 0
+          ? rev.after_json['title'].trim()
           : rev.entity_id;
       const category =
-        typeof rev.after_json.category === 'string' ? rev.after_json.category.trim().toLowerCase() : '';
+        typeof rev.after_json['category'] === 'string' ? rev.after_json['category'].trim().toLowerCase() : '';
       candidatesById.set(rev.entity_id, {
         id: rev.entity_id,
         title,

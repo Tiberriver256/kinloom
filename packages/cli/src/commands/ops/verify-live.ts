@@ -211,7 +211,7 @@ export function evaluateLiveBundlePrivacy(
   url: string,
   httpStatus: number
 ): LiveBundlePrivacyResult {
-  if (!isRecord(payload) || !Array.isArray(payload.people)) {
+  if (!isRecord(payload) || !Array.isArray(payload['people'])) {
     return {
       status: 'fail',
       url,
@@ -222,20 +222,20 @@ export function evaluateLiveBundlePrivacy(
     };
   }
 
-  const meta = isRecord(payload.meta) ? payload.meta : null;
+  const meta = isRecord(payload['meta']) ? payload['meta'] : null;
   const rawMode = meta ? readTrimmedString(meta, 'build_mode') : '';
   const buildMode: 'private' | 'public' | 'unknown' =
     rawMode === 'private' || rawMode === 'public' ? rawMode : 'unknown';
 
   const livingPeople: Record<string, unknown>[] = [];
   const livingIds = new Set<string>();
-  for (const rawPerson of payload.people) {
+  for (const rawPerson of payload['people']) {
     if (!isRecord(rawPerson)) {
       continue;
     }
     const id = readTrimmedString(rawPerson, 'id');
     const fullName = readTrimmedString(rawPerson, 'full_name');
-    if (rawPerson.is_living === true || fullName.toLowerCase() === 'living') {
+    if (rawPerson['is_living'] === true || fullName.toLowerCase() === 'living') {
       livingPeople.push(rawPerson);
       if (id) {
         livingIds.add(id);
@@ -260,7 +260,7 @@ export function evaluateLiveBundlePrivacy(
     const primaryPlaceId = readTrimmedString(person, 'primary_place_id');
     const portraitUrl = readTrimmedString(person, 'portrait_url');
     const thumbUrl = readTrimmedString(person, 'thumb_url');
-    const mediaCount = typeof person.media_count === 'number' ? person.media_count : 0;
+    const mediaCount = typeof person['media_count'] === 'number' ? person['media_count'] : 0;
 
     if (buildMode === 'public') {
       if (fullName !== 'Living') {
@@ -295,12 +295,12 @@ export function evaluateLiveBundlePrivacy(
   }
 
   const livingEventIds = new Set<string>();
-  const events = Array.isArray(payload.events) ? payload.events : [];
+  const events = Array.isArray(payload['events']) ? payload['events'] : [];
   for (const rawEvent of events) {
     if (!isRecord(rawEvent)) {
       continue;
     }
-    const participants = Array.isArray(rawEvent.participants) ? rawEvent.participants : [];
+    const participants = Array.isArray(rawEvent['participants']) ? rawEvent['participants'] : [];
     const hasLiving = participants.some(
       (part) => isRecord(part) && livingIds.has(readTrimmedString(part, 'person_id'))
     );
@@ -324,7 +324,7 @@ export function evaluateLiveBundlePrivacy(
     }
   }
 
-  const residenceSpans = Array.isArray(payload.residence_spans) ? payload.residence_spans : [];
+  const residenceSpans = Array.isArray(payload['residence_spans']) ? payload['residence_spans'] : [];
   for (const rawSpan of residenceSpans) {
     if (!isRecord(rawSpan)) {
       continue;
@@ -336,7 +336,7 @@ export function evaluateLiveBundlePrivacy(
     }
   }
 
-  const mediaItems = Array.isArray(payload.media) ? payload.media : [];
+  const mediaItems = Array.isArray(payload['media']) ? payload['media'] : [];
   for (const rawMedia of mediaItems) {
     if (!isRecord(rawMedia)) {
       continue;
@@ -352,7 +352,7 @@ export function evaluateLiveBundlePrivacy(
     }
   }
 
-  const narratives = Array.isArray(payload.narratives) ? payload.narratives : [];
+  const narratives = Array.isArray(payload['narratives']) ? payload['narratives'] : [];
   for (const rawNarrative of narratives) {
     if (!isRecord(rawNarrative)) {
       continue;
@@ -442,9 +442,9 @@ async function checkAuthenticatedBundlePrivacy(input: {
   const url = `${input.baseUrl}/api/bundle`;
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (input.bearerToken) {
-    headers.Authorization = `Bearer ${input.bearerToken}`;
+    headers['Authorization'] = `Bearer ${input.bearerToken}`;
   } else if (input.sessionCookie) {
-    headers.Cookie = input.sessionCookie;
+    headers['Cookie'] = input.sessionCookie;
   }
 
   try {
@@ -524,10 +524,10 @@ interface PlaywrightChromiumLauncher {
 }
 
 function isPlaywrightChromiumLauncher(value: unknown): value is PlaywrightChromiumLauncher {
-  if (!isRecord(value) || !isRecord(value.chromium)) {
+  if (!isRecord(value) || !isRecord(value['chromium'])) {
     return false;
   }
-  return typeof value.chromium.launch === 'function';
+  return typeof value['chromium']['launch'] === 'function';
 }
 
 async function defaultVerifyLiveBrowserFactory(): Promise<VerifyLiveBrowserHandle> {
@@ -580,9 +580,9 @@ async function runBrowserSmokeCheck(input: {
     browser = await (input.browserFactory ?? defaultVerifyLiveBrowserFactory)();
     const extraHTTPHeaders: Record<string, string> = {};
     if (input.sessionCookie) {
-      extraHTTPHeaders.Cookie = input.sessionCookie;
+      extraHTTPHeaders['Cookie'] = input.sessionCookie;
     } else if (input.bearerToken) {
-      extraHTTPHeaders.Authorization = `Bearer ${input.bearerToken}`;
+      extraHTTPHeaders['Authorization'] = `Bearer ${input.bearerToken}`;
     }
 
     context = await browser.newContext({
@@ -675,9 +675,9 @@ async function runPwaChecks(input: {
 }): Promise<VerifyLivePwaCheckResult> {
   const headers: Record<string, string> = {};
   if (input.bearerToken) {
-    headers.Authorization = `Bearer ${input.bearerToken}`;
+    headers['Authorization'] = `Bearer ${input.bearerToken}`;
   } else if (input.sessionCookie) {
-    headers.Cookie = input.sessionCookie;
+    headers['Cookie'] = input.sessionCookie;
   }
 
   const assets: VerifyLivePwaAssetStatus[] = [];

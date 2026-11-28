@@ -34,7 +34,7 @@ export function reconcileNewlyLivingEntities(state: PatchWorkingState): void {
 
   for (let i = state.events.length - 1; i >= 0; i -= 1) {
     const ev = state.events[i];
-    if (!ev?.participants.some((pt) => state.newlyLivingPersonIds.has(pt.person_id))) {
+    if (!ev || !ev.participants.some((pt) => state.newlyLivingPersonIds.has(pt.person_id))) {
       continue;
     }
     const redacted = redactSingleEvent(ev, living, livingPattern, state.mode, {
@@ -97,7 +97,7 @@ export function reconcileAffectedMedia(state: PatchWorkingState): void {
     if (!drop && state.stripLivingPortraits && item.event_id) {
       const eIdx = evIdxMap.get(item.event_id);
       const ev = eIdx !== undefined ? state.events[eIdx] : undefined;
-      if (ev?.participants.some((pt) => living.has(pt.person_id))) {
+      if (ev && ev.participants.some((pt) => living.has(pt.person_id))) {
         drop = true;
       }
     }

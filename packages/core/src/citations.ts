@@ -74,7 +74,7 @@ export type ResolvableCitationMedia = MediaItem & {
  */
 export function parseInlineCitationToken(rawToken: string): ParsedInlineCitationToken | null {
   const match = SINGLE_CITATION_TOKEN_RE.exec(rawToken);
-  if (!match?.[1]) {
+  if (!match || !match[1]) {
     return null;
   }
   return {
@@ -190,7 +190,7 @@ export function isPreviewableCitationImage(media: MediaItem): boolean {
   if (mime.startsWith('video/') || mime.startsWith('audio/') || mime === 'application/pdf') {
     return false;
   }
-  if (media.person_name === 'Living' || media.extensions?.living_redacted === true) {
+  if (media.person_name === 'Living' || media.extensions?.['living_redacted'] === true) {
     return false;
   }
   const candidatePath = (media.thumb_file || media.file || '').trim();

@@ -636,7 +636,7 @@ describe('kinloom query people & living privacy defaults', () => {
     })) as QueryEntitiesReport & { rendered: string };
 
     expect(res.count).toBe(4);
-    expect(res.items.map((row) => (row as Record<string, unknown>).id)).toEqual([
+    expect(res.items.map((row) => (row as Record<string, unknown>)['id'])).toEqual([
       'p_gen1',
       'p_gen2',
       'p_gen3',
@@ -754,7 +754,7 @@ describe('kinloom query bounded BFS kinship traversal', () => {
       missing: 'portrait_url',
     })) as QueryEntitiesReport & { rendered: string };
     expect(missingDeathTrav.count).toBe(1);
-    expect((missingDeathTrav.items[0] as Record<string, unknown>).id).toBe('p_gen4');
+    expect((missingDeathTrav.items[0] as Record<string, unknown>)['id']).toBe('p_gen4');
   });
 });
 

@@ -162,7 +162,7 @@ function findPathSystemChromium(
   env: NodeJS.ProcessEnv,
   isExecutable: (filePath: string) => boolean
 ): string | undefined {
-  const pathVar = env.PATH ?? '';
+  const pathVar = env['PATH'] ?? '';
   for (const dir of pathVar.split(path.delimiter)) {
     if (!dir) {
       continue;
@@ -231,7 +231,7 @@ export function buildSanitizedBrowserEnv(env: NodeJS.ProcessEnv): Record<string,
     delete cleaned[key];
   }
   // Prevent Arch/Omarchy /usr/bin/chromium wrappers from reading ~/.config/chromium-flags.conf.
-  cleaned.XDG_CONFIG_HOME = path.join(os.tmpdir(), 'kinloom-headless-xdg-config');
+  cleaned['XDG_CONFIG_HOME'] = path.join(os.tmpdir(), 'kinloom-headless-xdg-config');
   return cleaned;
 }
 

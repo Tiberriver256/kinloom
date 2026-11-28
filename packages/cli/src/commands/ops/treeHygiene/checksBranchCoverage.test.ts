@@ -17,7 +17,7 @@ function makePerson(id: string, overrides: Partial<RawPerson> = {}): RawPerson {
   } as unknown as RawPerson;
 }
 
-function makeEvent(id: string, overrides: Partial<RawEvent> = {}): RawEvent {
+function makeEvent(id: string, overrides: Record<string, unknown> = {}): RawEvent {
   return {
     id,
     type: 'other',

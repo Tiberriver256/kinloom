@@ -414,7 +414,7 @@ export class KinloomApiClient {
 }
 
 export function resolveAuthToken(explicitToken?: string): string | undefined {
-  const candidate = explicitToken ?? process.env.KINLOOM_TOKEN;
+  const candidate = explicitToken ?? process.env['KINLOOM_TOKEN'];
   const trimmed = candidate?.trim();
   return trimmed ? trimmed : undefined;
 }

@@ -219,8 +219,12 @@ describe('pronunciationPlayback behavioral coverage', () => {
     expect(playTokenAudioUrls(['/tok1.mp3', '/tok2.mp3'], onWebAudioDone, { gapMs: 10 })).toBe(true);
     await new Promise((r) => setTimeout(r, 20));
     expect(resumeSpy).toHaveBeenCalled();
-    expect(lastSource?.start).toHaveBeenCalledWith(0);
-    lastSource?.onended?.();
+    const src = lastSource as unknown as {
+      start: ReturnType<typeof vi.fn>;
+      onended?: (() => void) | null;
+    } | null;
+    expect(src?.start).toHaveBeenCalledWith(0);
+    src?.onended?.();
     expect(onWebAudioDone).toHaveBeenCalledTimes(1);
     expect(closeSpy).toHaveBeenCalled();
 

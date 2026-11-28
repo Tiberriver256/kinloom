@@ -742,6 +742,7 @@ describe('storiesUiPlugin behavioral rendering', () => {
     class MockIntersectionObserver implements IntersectionObserver {
       readonly root = null;
       readonly rootMargin = '';
+      readonly scrollMargin = '';
       readonly thresholds = [0.5];
       constructor(cb: IntersectionObserverCallback) {
         ioCallback = cb;
@@ -764,9 +765,9 @@ describe('storiesUiPlugin behavioral rendering', () => {
       await act(async () => {
         ioCallback?.(
           [
-            { isIntersecting: false, target: secondCard! } as IntersectionObserverEntry,
-            { isIntersecting: true, target: fakeCard } as IntersectionObserverEntry,
-            { isIntersecting: true, target: secondCard! } as IntersectionObserverEntry,
+            { isIntersecting: false, target: secondCard! } as unknown as IntersectionObserverEntry,
+            { isIntersecting: true, target: fakeCard } as unknown as IntersectionObserverEntry,
+            { isIntersecting: true, target: secondCard! } as unknown as IntersectionObserverEntry,
           ],
           {} as IntersectionObserver
         );

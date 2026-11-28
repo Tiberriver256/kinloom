@@ -105,9 +105,9 @@ export function createHttpObservabilityStatsClient(
         typeof raw.plugin.values === 'object' &&
         raw.plugin.values !== null &&
         'show_public_visit_badges' in raw.plugin.values &&
-        typeof (raw.plugin.values as Record<string, unknown>).show_public_visit_badges === 'boolean'
+        typeof (raw.plugin.values as Record<string, unknown>)['show_public_visit_badges'] === 'boolean'
       ) {
-        return (raw.plugin.values as Record<string, boolean>).show_public_visit_badges ?? false;
+        return (raw.plugin.values as Record<string, boolean>)['show_public_visit_badges'] ?? false;
       }
       return enabled;
     },

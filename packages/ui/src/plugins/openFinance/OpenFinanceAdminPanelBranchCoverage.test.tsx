@@ -11,7 +11,10 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { OpenFinanceClient } from '../../adapters/openFinanceClient.js';
 import { ArchiveProvider } from '../../context/ArchiveProvider.js';
-import { normalizeUiOpenFinanceConfig, type UiOpenFinanceAdminResponse } from '../../lib/openFinanceModel.js';
+import {
+  normalizeUiOpenFinanceConfig,
+  type UiOpenFinanceAdminConfigPayload,
+} from '../../lib/openFinanceModel.js';
 import { KinloomPluginProvider } from '../PluginContext.js';
 import { OpenFinanceAdminPanel } from './OpenFinanceAdminPanel.js';
 import { OpenFinanceProvider } from './OpenFinanceContext.js';
@@ -37,7 +40,9 @@ const { bundle: TEST_BUNDLE }: { bundle: ArchiveBundle } = compileArchive({
   narratives: [],
 });
 
-const INITIAL_ADMIN_RESPONSE: UiOpenFinanceAdminResponse = {
+const INITIAL_ADMIN_RESPONSE: UiOpenFinanceAdminConfigPayload = {
+  summary: {} as never,
+  persistence_available: true,
   config: normalizeUiOpenFinanceConfig({
     page_title: 'Support the Archive',
     nav_label: 'Support',
@@ -116,7 +121,11 @@ describe('OpenFinanceAdminPanel behavioral editing, validation, and error states
         <MemoryRouter>
           <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={TEST_BUNDLE}>
             <KinloomPluginProvider plugins={[]}>
-              <OpenFinanceProvider client={client} initialConfig={INITIAL_ADMIN_RESPONSE.config}>
+              <OpenFinanceProvider
+                client={client ?? null}
+                routePath="/finances"
+                initialConfig={INITIAL_ADMIN_RESPONSE.config}
+              >
                 <OpenFinanceAdminPanel />
               </OpenFinanceProvider>
             </KinloomPluginProvider>
@@ -140,7 +149,7 @@ describe('OpenFinanceAdminPanel behavioral editing, validation, and error states
     container?.remove();
 
     const errClient: OpenFinanceClient = {
-      getPublicConfig: async () => null,
+      getPublicSummary: async () => null,
       getAdminConfig: async () => {
         throw new Error('admin endpoint down');
       },
@@ -155,7 +164,7 @@ describe('OpenFinanceAdminPanel behavioral editing, validation, and error states
     container?.remove();
 
     const disabledClient: OpenFinanceClient = {
-      getPublicConfig: async () => null,
+      getPublicSummary: async () => null,
       getAdminConfig: async () => null,
       saveAdminConfig: async () => INITIAL_ADMIN_RESPONSE,
     };
@@ -166,12 +175,14 @@ describe('OpenFinanceAdminPanel behavioral editing, validation, and error states
   it('validates invalid fields, adds/moves/removes platforms and cost items, handles save error and save success', async () => {
     let failSave = true;
     const client: OpenFinanceClient = {
-      getPublicConfig: async () => INITIAL_ADMIN_RESPONSE.config,
+      getPublicSummary: async () => null,
       getAdminConfig: vi.fn(async () => INITIAL_ADMIN_RESPONSE),
       saveAdminConfig: vi.fn(async (payload) => {
         if (failSave) throw new Error('save rejected');
         return {
           config: normalizeUiOpenFinanceConfig(payload),
+          summary: INITIAL_ADMIN_RESPONSE.summary,
+          persistence_available: true,
           updated_at: '2026-11-28T12:00:00.000Z',
           updated_by: 'admin@archive.example',
         };

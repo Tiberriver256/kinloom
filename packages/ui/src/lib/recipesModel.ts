@@ -680,52 +680,52 @@ export function validateRecipeDraft(draft: RecipeEditorDraft): ValidateRecipeDra
 
   const title = draft.title.trim();
   if (title.length < 2) {
-    fieldErrors.title = 'Enter a recipe title of at least 2 characters.';
+    fieldErrors['title'] = 'Enter a recipe title of at least 2 characters.';
   } else if (title.length > 140) {
-    fieldErrors.title = 'Recipe title must be 140 characters or fewer.';
+    fieldErrors['title'] = 'Recipe title must be 140 characters or fewer.';
   }
 
   const slug = draft.slug.trim();
   if (slug.length > 0) {
     if (slug.length < 2 || slug.length > 96 || !RECIPE_SLUG_RE.test(slug)) {
-      fieldErrors.slug =
+      fieldErrors['slug'] =
         'Use 2 to 96 lowercase letters, numbers, and single hyphens (for example honey-biscuits).';
     }
   }
 
   const summary = draft.summary.trim();
   if (summary.length > 400) {
-    fieldErrors.summary = 'Summary must be 400 characters or fewer.';
+    fieldErrors['summary'] = 'Summary must be 400 characters or fewer.';
   }
 
   const storyMd = draft.story_md.trim();
   if (storyMd.length > 16000) {
-    fieldErrors.story_md = 'Family story must be 16,000 characters or fewer.';
+    fieldErrors['story_md'] = 'Family story must be 16,000 characters or fewer.';
   }
 
   const prepParsed = parseOptionalDurationField(draft.prep_minutes, 'Prep time');
   if (!prepParsed.ok) {
-    fieldErrors.prep_minutes = prepParsed.error;
+    fieldErrors['prep_minutes'] = prepParsed.error;
   }
 
   const cookParsed = parseOptionalDurationField(draft.cook_minutes, 'Cook time');
   if (!cookParsed.ok) {
-    fieldErrors.cook_minutes = cookParsed.error;
+    fieldErrors['cook_minutes'] = cookParsed.error;
   }
 
   const servings = draft.servings.trim();
   if (servings.length > 60) {
-    fieldErrors.servings = 'Servings must be 60 characters or fewer.';
+    fieldErrors['servings'] = 'Servings must be 60 characters or fewer.';
   }
 
   const provenanceNote = draft.provenance_note.trim();
   if (provenanceNote.length > 400) {
-    fieldErrors.provenance_note = 'Provenance note must be 400 characters or fewer.';
+    fieldErrors['provenance_note'] = 'Provenance note must be 400 characters or fewer.';
   }
 
   const sourceEra = draft.source_era.trim();
   if (sourceEra.length > 60) {
-    fieldErrors.source_era = 'Source era must be 60 characters or fewer.';
+    fieldErrors['source_era'] = 'Source era must be 60 characters or fewer.';
   }
 
   const cleanedIngredients: UiRecipeIngredient[] = [];
@@ -757,7 +757,7 @@ export function validateRecipeDraft(draft: RecipeEditorDraft): ValidateRecipeDra
     });
   }
   if (cleanedIngredients.length > 100) {
-    fieldErrors.ingredients = 'Recipes may include at most 100 ingredients.';
+    fieldErrors['ingredients'] = 'Recipes may include at most 100 ingredients.';
   }
 
   const cleanedSteps: UiRecipeStep[] = [];
@@ -782,7 +782,7 @@ export function validateRecipeDraft(draft: RecipeEditorDraft): ValidateRecipeDra
     });
   }
   if (cleanedSteps.length > 60) {
-    fieldErrors.steps = 'Recipes may include at most 60 preparation steps.';
+    fieldErrors['steps'] = 'Recipes may include at most 60 preparation steps.';
   }
 
   const normalizedTags: string[] = [];
@@ -790,7 +790,7 @@ export function validateRecipeDraft(draft: RecipeEditorDraft): ValidateRecipeDra
   for (const rawTag of draft.tags) {
     const parsedTag = normalizeDraftTagInput(rawTag);
     if (!parsedTag.ok || !parsedTag.tag) {
-      fieldErrors.tags = parsedTag.error ?? 'Invalid tag format.';
+      fieldErrors['tags'] = parsedTag.error ?? 'Invalid tag format.';
       break;
     }
     if (!seenTags.has(parsedTag.tag)) {
@@ -799,7 +799,7 @@ export function validateRecipeDraft(draft: RecipeEditorDraft): ValidateRecipeDra
     }
   }
   if (normalizedTags.length > 20) {
-    fieldErrors.tags = 'Recipes can have at most 20 tags.';
+    fieldErrors['tags'] = 'Recipes can have at most 20 tags.';
   }
 
   const errorKeys = Object.keys(fieldErrors);

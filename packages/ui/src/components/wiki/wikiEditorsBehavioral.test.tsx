@@ -514,7 +514,7 @@ describe('EntityEditDrawer, CreateEntityModal, WikiActionBar, and BlankScreenWat
     for (const sub of submissions) {
       expect(sub.entityType).toBe('person');
       expect(sub.entityId).toMatch(/^per_/);
-      expect(sub.data.full_name).toBe('Evelyn Alder');
+      expect(sub.data['full_name']).toBe('Evelyn Alder');
     }
   });
 

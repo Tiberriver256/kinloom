@@ -98,11 +98,11 @@ export function readDraftPronunciation(value: unknown): Pronunciation | null {
       out[key] = val;
     }
   }
-  const variants = parseValidVariants(value.variants);
+  const variants = parseValidVariants(value['variants']);
   if (variants.length > 0) {
     out.variants = variants;
   }
-  const matchContains = parseMatchFullNameContains(value.match_full_name_contains, false);
+  const matchContains = parseMatchFullNameContains(value['match_full_name_contains'], false);
   if (matchContains !== undefined) {
     out.match_full_name_contains = matchContains;
   }
@@ -128,12 +128,12 @@ export function cleanPronunciation(value: unknown, trimValues: boolean): Pronunc
       }
     }
   }
-  const variants = parseValidVariants(value.variants);
+  const variants = parseValidVariants(value['variants']);
   if (variants.length > 0) {
     out.variants = variants;
     hasAnyNonWhitespace = true;
   }
-  const matchContains = parseMatchFullNameContains(value.match_full_name_contains, trimValues);
+  const matchContains = parseMatchFullNameContains(value['match_full_name_contains'], trimValues);
   if (matchContains !== undefined) {
     out.match_full_name_contains = matchContains;
   }

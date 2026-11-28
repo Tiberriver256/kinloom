@@ -28,7 +28,10 @@ function makeModel(
   anchorPersonId: string | null = null
 ): ArchivalTreeModel {
   const genByPersonId = new Map<string, number>();
-  people.forEach((p, idx) => genByPersonId.set(p.id, idx % 3));
+  for (let idx = 0; idx < people.length; idx += 1) {
+    const p = people[idx];
+    if (p) genByPersonId.set(p.id, idx % 3);
+  }
   return {
     visiblePeople: people,
     generations: [[], [], []],

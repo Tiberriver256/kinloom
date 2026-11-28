@@ -521,7 +521,7 @@ describe('createRecipesServerPlugin (Issue #47 read API & #44 settings)', () => 
       storage_adapter: 'in-memory',
       recipe_count: 1,
     });
-    expect(recipesSnap?.values.show_home_widget).toBe(true);
+    expect(recipesSnap?.values['show_home_widget']).toBe(true);
 
     // Update settings via #44 endpoint
     const updateRes = await server.fetch(

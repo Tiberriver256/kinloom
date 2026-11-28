@@ -345,15 +345,21 @@ describe('BookPublishing serverPlugin behavioral edge cases and HTTP error contr
     const baseMock = createMockBookPublisherAdapter({ webhookSecret: 'wh-secret-123' });
 
     const customProvider: BookPublisherProvider = {
-      providerId: 'custom-prod',
+      ...baseMock,
       sandbox: false,
       getCoverDimensions: (spec) => Promise.resolve(computeCoverDimensionsOffline(spec)),
       estimateCost: (req) => baseMock.estimateCost(req),
       validateInteriorAndCover: async (req) => {
         if (failPreflight) {
           return {
-            interior: { ok: false, status: 'ERROR', errors: ['Bleed too small'] },
-            cover: { ok: true, status: 'NORMALIZED', errors: [] },
+            interior: {
+              validationId: 'val-err',
+              ok: false,
+              status: 'error',
+              errors: ['Bleed too small'],
+              warnings: [],
+            },
+            cover: { validationId: 'val-ok', ok: true, status: 'normalized', errors: [], warnings: [] },
           };
         }
         return baseMock.validateInteriorAndCover(req);

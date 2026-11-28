@@ -86,7 +86,7 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
         let runEnd = i;
         while (runEnd < ops.length) {
           const runOp = ops[runEnd];
-          if (runOp?.action !== 'create') {
+          if (!runOp || runOp.action !== 'create') {
             break;
           }
           mutatedInBatch.add(entityCompositeKey(runOp.entity_type, runOp.entity_id));

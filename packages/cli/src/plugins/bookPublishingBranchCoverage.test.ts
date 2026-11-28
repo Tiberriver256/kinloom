@@ -23,8 +23,8 @@ function makeCtx(cwd: string): { ctx: KinloomCliPluginContext; out: string[]; er
     ctx: {
       cwd,
       io: {
-        stdout: (msg) => out.push(msg),
-        stderr: (msg) => err.push(msg),
+        stdout: (msg: string) => out.push(msg),
+        stderr: (msg: string) => err.push(msg),
       },
     } as unknown as KinloomCliPluginContext,
   };
@@ -45,7 +45,7 @@ describe('createBookPublishingCliPlugin behavioral branch coverage', () => {
     expect(disabled.commands).toEqual([]);
 
     const plugin = createBookPublishingCliPlugin();
-    const cmd = plugin.commands[0];
+    const cmd = plugin.commands?.[0];
     expect(cmd).toBeDefined();
 
     const { ctx, out } = makeCtx(process.cwd());
@@ -59,7 +59,7 @@ describe('createBookPublishingCliPlugin behavioral branch coverage', () => {
   it('validates quote, status, and submit error paths including provider credentials and production confirmation', async () => {
     const dir = makeTempDir();
     const plugin = createBookPublishingCliPlugin({ env: {} });
-    const cmd = plugin.commands[0]!;
+    const cmd = (plugin.commands ?? [])[0]!;
     const { ctx, out } = makeCtx(dir);
 
     // quote validation errors
@@ -96,8 +96,8 @@ describe('createBookPublishingCliPlugin behavioral branch coverage', () => {
         }),
       } as never,
     });
-    expect(await statusPlugin.commands[0]!.run(['status', '--job-id', 'job-99'], ctx)).toBe(EXIT_OK);
-    expect(await statusPlugin.commands[0]!.run(['status', '--job-id', 'job-99', '--json'], ctx)).toBe(
+    expect(await (statusPlugin.commands ?? [])[0]!.run(['status', '--job-id', 'job-99'], ctx)).toBe(EXIT_OK);
+    expect(await (statusPlugin.commands ?? [])[0]!.run(['status', '--job-id', 'job-99', '--json'], ctx)).toBe(
       EXIT_OK
     );
 
@@ -191,7 +191,7 @@ describe('createBookPublishingCliPlugin behavioral branch coverage', () => {
     });
     const { ctx: errCtx, err } = makeCtx(dir);
     expect(
-      await failingProviderPlugin.commands[0]!.run(
+      await (failingProviderPlugin.commands ?? [])[0]!.run(
         ['submit', '--dir', distDir, '--address-file', addrPath],
         errCtx
       )

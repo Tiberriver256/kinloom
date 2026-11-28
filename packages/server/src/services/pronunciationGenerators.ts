@@ -229,7 +229,7 @@ function normalizeChirpLanguageCode(language: string | undefined, fallback: stri
 
 function extractLanguageCodeFromChirpVoice(voice: string): string | null {
   const match = /^([a-z]{2,3})-([a-z]{2})-/i.exec(voice.trim());
-  if (!match?.[1] || !match[2]) {
+  if (!match || !match[1] || !match[2]) {
     return null;
   }
   return `${match[1].toLowerCase()}-${match[2].toUpperCase()}`;
@@ -494,7 +494,7 @@ export class Chirp3HdPronunciationAudioGenerator implements PronunciationAudioGe
 
     const inputPayload: Record<string, unknown> = { text: spokenText };
     if (customPronunciations) {
-      inputPayload.customPronunciations = customPronunciations;
+      inputPayload['customPronunciations'] = customPronunciations;
     }
 
     const response = await this.fetchFn(this.endpointUrl, {
@@ -583,7 +583,7 @@ export class OpenAiSpeechPronunciationGenerator implements PronunciationAudioGen
       'content-type': 'application/json',
     };
     if (this.apiKey) {
-      headers.authorization = `Bearer ${this.apiKey}`;
+      headers['authorization'] = `Bearer ${this.apiKey}`;
     }
 
     const response = await this.fetchFn(this.endpointUrl, {

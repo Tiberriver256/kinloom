@@ -509,7 +509,7 @@ describe('TreePage', () => {
     const scrollCalls: Array<{ id: string; block?: string }> = [];
     const origScrollIntoView = Element.prototype.scrollIntoView;
     Element.prototype.scrollIntoView = function mockScroll(arg?: boolean | ScrollIntoViewOptions) {
-      const id = (this as HTMLElement).dataset?.personId ?? '';
+      const id = (this as HTMLElement).dataset?.['personId'] ?? '';
       const block = typeof arg === 'object' && arg ? arg.block : undefined;
       scrollCalls.push({ id, ...(block !== undefined ? { block } : {}) });
     };
@@ -576,7 +576,7 @@ describe('TreePage', () => {
     expect(main).not.toBeNull();
 
     // Initial zoom on 145-person / 12-gen archive stays legible (>= 0.75) instead of shrinking to 28%
-    const initialZoom = Number(main?.dataset.zoom ?? '0');
+    const initialZoom = Number(main?.dataset['zoom'] ?? '0');
     expect(initialZoom).toBeGreaterThanOrEqual(0.75);
 
     // Interactive minimap renders expanded on desktop with viewport rectangle
@@ -602,7 +602,7 @@ describe('TreePage', () => {
           toJSON: () => ({}),
         }) as DOMRect;
     }
-    const beforePanX = Number(main?.dataset.panX ?? '0');
+    const beforePanX = Number(main?.dataset['panX'] ?? '0');
     act(() => {
       minimapSurface?.dispatchEvent(
         new window.MouseEvent('pointerdown', { clientX: 165, clientY: 80, bubbles: true })
@@ -614,7 +614,7 @@ describe('TreePage', () => {
         new window.MouseEvent('pointerup', { clientX: 20, clientY: 15, bubbles: true })
       );
     });
-    const afterMinimapPanX = Number(main?.dataset.panX ?? '0');
+    const afterMinimapPanX = Number(main?.dataset['panX'] ?? '0');
     expect(afterMinimapPanX).not.toBe(beforePanX);
 
     // Keyboard navigation and collapse toggle on minimap
@@ -710,14 +710,14 @@ describe('TreePage', () => {
     expect(filtersBtn?.querySelector('.tree-filters-badge')).toBeNull();
 
     const filtersPanel = container.querySelector<HTMLElement>('.tree-toolbar-filters-panel');
-    expect(filtersPanel?.dataset.filtersOpen).toBe('false');
+    expect(filtersPanel?.dataset['filtersOpen']).toBe('false');
 
     // Open Filters popover
     act(() => {
       filtersBtn?.click();
     });
     expect(filtersBtn?.getAttribute('aria-expanded')).toBe('true');
-    expect(filtersPanel?.dataset.filtersOpen).toBe('true');
+    expect(filtersPanel?.dataset['filtersOpen']).toBe('true');
     expect(filtersPanel?.querySelector('input.tree-search-input')).not.toBeNull();
     expect(filtersPanel?.querySelector('select.tree-branch-select')).not.toBeNull();
     expect(filtersPanel?.querySelector('.tree-anchor-picker')).not.toBeNull();
@@ -770,7 +770,7 @@ describe('TreePage', () => {
       document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
     expect(filtersBtn?.getAttribute('aria-expanded')).toBe('false');
-    expect(filtersPanel?.dataset.filtersOpen).toBe('false');
+    expect(filtersPanel?.dataset['filtersOpen']).toBe('false');
 
     // Opaque zoom controls hook classes are present on diagram view (including Loom toggle)
     const zoomControls = container.querySelector('.tree-controls.tree-zoom-controls');

@@ -602,7 +602,7 @@ describe('MapPage behavioral migration journey flows', () => {
   });
 
   it('mounts dark-mode offline archival basemap immediately without waiting on OHM fetch', async () => {
-    document.documentElement.dataset.theme = 'dark';
+    document.documentElement.dataset['theme'] = 'dark';
     vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise(() => {}));
     try {
       const container = mountEl(
@@ -616,7 +616,7 @@ describe('MapPage behavioral migration journey flows', () => {
       expect(mapInstances.length).toBeGreaterThanOrEqual(1);
       expect(container.querySelector('select[aria-label="Filter migration map by stage"]')).not.toBeNull();
     } finally {
-      delete document.documentElement.dataset.theme;
+      delete document.documentElement.dataset['theme'];
     }
   });
 });

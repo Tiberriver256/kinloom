@@ -109,18 +109,14 @@ function makeReport(): AdminDiagnosticsReport {
       {
         timestamp: '2026-11-28T11:55:00Z',
         route: '/api/health',
-        method: 'GET',
         status: 500,
         error_code: 'INTERNAL',
-        message: 'Timeout',
       },
       {
         timestamp: '2026-11-28T11:55:00Z',
         route: '/api/health',
-        method: 'GET',
         status: 500,
         error_code: 'INTERNAL',
-        message: 'Timeout',
       },
     ],
   };

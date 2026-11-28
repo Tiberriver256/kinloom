@@ -393,13 +393,12 @@ describe('pageVisitStats plugin edge cases, validation, privacy, and onResponse 
     await errPlugin.onResponse?.({
       mode: 'public',
       status: 200,
+      durationMs: 1,
+      errorCode: null,
       principal: { kind: 'anonymous' },
       ports,
       response: new Response('<html>ok</html>', { headers: { 'content-type': 'text/html' } }),
-      telemetry: {
-        request: new Request('https://archive.example/'),
-        cacheStatus: 'hit',
-      },
+      telemetry: { request: new Request('https://archive.example/'), cacheStatus: 'hit' } as never,
       waitUntil: (p) => {
         waitPromises.push(p);
       },

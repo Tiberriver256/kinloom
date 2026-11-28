@@ -75,7 +75,7 @@ describe('clientTelemetry browser lifecycle, sanitization, and transport fallbac
     expect(telemetry.isChunkLoadError({ detail: 'Unable to preload CSS chunk' })).toBe(true);
 
     const circular: Record<string, unknown> = {};
-    circular.self = circular;
+    circular['self'] = circular;
     expect(telemetry.isChunkLoadError(circular)).toBe(false);
 
     // Malformed URL fallback in sanitizeRoute and stripSensitiveUrl

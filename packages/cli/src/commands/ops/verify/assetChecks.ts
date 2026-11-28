@@ -132,21 +132,21 @@ export function scanExternalMediaUrls(
     if (!isPlainRecord(pron)) {
       return;
     }
-    inspectUrl(file, entityId, `${fieldPrefix}.audio_url`, pron.audio_url);
-    inspectTokenAudioArray(file, entityId, `${fieldPrefix}.token_audio_urls`, pron.token_audio_urls);
-    const variants = pron.variants;
+    inspectUrl(file, entityId, `${fieldPrefix}.audio_url`, pron['audio_url']);
+    inspectTokenAudioArray(file, entityId, `${fieldPrefix}.token_audio_urls`, pron['token_audio_urls']);
+    const variants = pron['variants'];
     if (Array.isArray(variants)) {
       for (let i = 0; i < variants.length; i += 1) {
         const variant = variants[i];
         if (!isPlainRecord(variant)) {
           continue;
         }
-        inspectUrl(file, entityId, `${fieldPrefix}.variants[${i}].audio_url`, variant.audio_url);
+        inspectUrl(file, entityId, `${fieldPrefix}.variants[${i}].audio_url`, variant['audio_url']);
         inspectTokenAudioArray(
           file,
           entityId,
           `${fieldPrefix}.variants[${i}].token_audio_urls`,
-          variant.token_audio_urls
+          variant['token_audio_urls']
         );
       }
     }
@@ -272,10 +272,11 @@ export function scanExternalMediaUrls(
         if (!isPlainRecord(entry)) {
           continue;
         }
-        const entityId = typeof entry.id === 'string' && entry.id.trim() ? entry.id.trim() : 'unknown';
-        inspectTokenAudioArray(relFile, entityId, 'token_audio_urls', entry.token_audio_urls);
-        if (isPlainRecord(entry.pronunciation)) {
-          inspectPronunciation(relFile, entityId, entry.pronunciation, 'pronunciation');
+        const entityId =
+          typeof entry['id'] === 'string' && entry['id'].trim() ? entry['id'].trim() : 'unknown';
+        inspectTokenAudioArray(relFile, entityId, 'token_audio_urls', entry['token_audio_urls']);
+        if (isPlainRecord(entry['pronunciation'])) {
+          inspectPronunciation(relFile, entityId, entry['pronunciation'], 'pronunciation');
         }
       }
     } catch {

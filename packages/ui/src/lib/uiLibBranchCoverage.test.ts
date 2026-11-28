@@ -1433,7 +1433,7 @@ describe('createRegistry, MediaPlayer, and PronunciationBadge pure helpers', () 
     const surnameOnly = buildPersonCreatePayload({ ...baseDraft, surname: 'Alder' }, [], false);
     expect(surnameOnly.ok).toBe(true);
     if (surnameOnly.ok) {
-      expect(surnameOnly.payload.given_name).toBe('Alder');
+      expect(surnameOnly.payload['given_name']).toBe('Alder');
     }
 
     expect(
@@ -1455,8 +1455,8 @@ describe('createRegistry, MediaPlayer, and PronunciationBadge pure helpers', () 
     );
     expect(placeRes.ok).toBe(true);
     if (placeRes.ok) {
-      expect(placeRes.payload.lat).toBe(0);
-      expect(placeRes.payload.lng).toBe(-85.5);
+      expect(placeRes.payload['lat']).toBe(0);
+      expect(placeRes.payload['lng']).toBe(-85.5);
     }
 
     expect(

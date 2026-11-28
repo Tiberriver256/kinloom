@@ -20,7 +20,7 @@ const TEST_SITE_CONFIG: KinloomSiteConfig = {
   },
 } as unknown as KinloomSiteConfig;
 
-function makePorts(overrides: Partial<KinloomServerPorts> = {}): KinloomServerPorts {
+function makePorts(overrides: Record<string, unknown> = {}): KinloomServerPorts {
   return {
     clock: { nowIso: () => '2026-11-28T12:00:00Z' },
     repository: {
