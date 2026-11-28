@@ -460,30 +460,40 @@ function buildDynamicCorridorMapSvg(
 
   // Non-overlapping band centroid dots & crisp map labels
   const labelsSvgParts: string[] = [];
+  const mapDotBoxes: Array<RectBox & { readonly bandId: string }> = [];
   for (const bf of bandFrames) {
     if (!bf.centroid) continue;
     const [px, py] = proj(bf.centroid.lat, bf.centroid.lng);
     if (px < mx + 4 || px > mx + mw - 4 || py < my + 4 || py > my + mh - 4) continue;
     const isDarkAccent = bf.accent === '#7F231B';
+    mapDotBoxes.push({ bandId: bf.id, left: px - 5, right: px + 5, top: py - 5, bottom: py + 5 });
     labelsSvgParts.push(
       `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${isDarkAccent ? 4.8 : 4.0}" fill="${bf.accent}" stroke="#FCF9F2" stroke-width="1.35" />`
     );
+  }
+  for (const bf of bandFrames) {
+    if (!bf.centroid) continue;
+    const [px, py] = proj(bf.centroid.lat, bf.centroid.lng);
+    if (px < mx + 4 || px > mx + mw - 4 || py < my + 4 || py > my + mh - 4) continue;
+    const isDarkAccent = bf.accent === '#7F231B';
 
-    const primaryWord = (bf.title.split('&')[0] as string).trim().replace(/,\s*D\.C\.$/i, ' D.C.');
+    const primaryWord = (bf.title.split('&')[0] as string)
+      .trim()
+      .replace(/^Washington,?\s*D\.C\.$/i, 'WASH. D.C.');
     const shortLbl = shortTitle(primaryWord, 13);
     const labelText = `${bf.roman}·${shortLbl}`;
-    const lw = labelText.length * 5.8 + 10;
+    const lw = labelText.length * 5.8 + 8;
     const lh = 13;
 
     const offsets: Array<readonly [number, number, 'start' | 'end' | 'middle']> = [
-      [7, 4, 'start'],
-      [-7, 4, 'end'],
-      [0, -10, 'middle'],
-      [0, 16, 'middle'],
-      [7, -9, 'start'],
-      [-7, -9, 'end'],
-      [7, 15, 'start'],
-      [-7, 15, 'end'],
+      [8.5, 3.5, 'start'],
+      [-8.5, 3.5, 'end'],
+      [0, -10.5, 'middle'],
+      [0, 16.5, 'middle'],
+      [8.5, -9.5, 'start'],
+      [-8.5, -9.5, 'end'],
+      [8.5, 15.5, 'start'],
+      [-8.5, 15.5, 'end'],
     ];
 
     for (const [dx, dy, anchor] of offsets) {
@@ -495,10 +505,12 @@ function buildDynamicCorridorMapSvg(
       const bottom = ty + 2;
       if (left < mx + 6 || right > mx + mw - 6 || top < my + 6 || bottom > my + mh - 6) continue;
       const box: RectBox = { left, right, top, bottom };
-      if (!mapOccupied.some((r) => rectsOverlap(box, r, 3))) {
+      const hitsLabel = mapOccupied.some((r) => rectsOverlap(box, r, 3.5));
+      const hitsOtherDot = mapDotBoxes.some((d) => d.bandId !== bf.id && rectsOverlap(box, d, 2));
+      if (!hitsLabel && !hitsOtherDot) {
         mapOccupied.push(box);
         labelsSvgParts.push(
-          `<text x="${tx.toFixed(1)}" y="${ty.toFixed(1)}" text-anchor="${anchor}" font-family="${PRINT_MONO_FONT}" font-size="9.5" font-weight="600" fill="${isDarkAccent ? '#7F231B' : '#2E261E'}" stroke="#F8F3E8" stroke-width="2.6" paint-order="stroke">${esc(labelText)}</text>`
+          `<text x="${tx.toFixed(1)}" y="${ty.toFixed(1)}" text-anchor="${anchor}" font-family="${PRINT_MONO_FONT}" font-size="9.5" font-weight="600" fill="${isDarkAccent ? '#7F231B' : '#2E261E'}" stroke="#F8F3E8" stroke-width="2.8" paint-order="stroke">${esc(labelText)}</text>`
         );
         break;
       }
@@ -523,14 +535,17 @@ function buildDynamicCorridorMapSvg(
       (bf): bf is BandFrame & { readonly centroid: { readonly lat: number; readonly lng: number } } =>
         bf.centroid !== null
     )
-    .map((bf) => {
-      const [rawX, rawY] = proj(bf.centroid.lat, bf.centroid.lng);
-      const cx = Math.max(mx + 8, Math.min(mx + mw - 4, rawX));
-      const cy = Math.max(my + 8, Math.min(my + mh - 8, rawY));
-      const targetX = mx + mw + 18;
+    .map((bf, idx) => {
+      const [, rawY] = proj(bf.centroid.lat, bf.centroid.lng);
+      const edgeX = mx + mw;
+      const cy = Math.max(my + 10, Math.min(my + mh - 10, rawY));
+      const targetX = edgeX + 18;
       const targetY = (bf.yTop + bf.yBottom) / 2;
-      const midX = mx + mw + 6;
-      return `<path d="M${cx.toFixed(1)},${cy.toFixed(1)} C${(mx + mw + 4).toFixed(1)},${cy.toFixed(1)} ${midX.toFixed(1)},${targetY.toFixed(1)} ${targetX.toFixed(1)},${targetY.toFixed(1)}" fill="none" stroke="${bf.accent}" stroke-width="1.05" stroke-dasharray="3,3" opacity="0.46" />`;
+      const gutterX = edgeX + 4 + (idx % 5) * 2.4;
+      const dy = targetY - cy;
+      const r = Math.min(4.5, Math.abs(dy) / 2) * Math.sign(dy);
+      const absR = Math.abs(r);
+      return `<path d="M${edgeX.toFixed(1)},${cy.toFixed(1)} L${(gutterX - absR).toFixed(1)},${cy.toFixed(1)} Q${gutterX.toFixed(1)},${cy.toFixed(1)} ${gutterX.toFixed(1)},${(cy + r).toFixed(1)} L${gutterX.toFixed(1)},${(targetY - r).toFixed(1)} Q${gutterX.toFixed(1)},${targetY.toFixed(1)} ${(gutterX + absR).toFixed(1)},${targetY.toFixed(1)} L${targetX.toFixed(1)},${targetY.toFixed(1)}" fill="none" stroke="${bf.accent}" stroke-width="1.05" stroke-dasharray="3,3" opacity="0.52" />`;
     })
     .join('\n');
 
@@ -905,8 +920,10 @@ export function renderSpacetimeTapestrySvg(archive: PreparedPrintArchive, physic
     const isCentury = yr % 100 === 0;
     const isHalf = yr % 50 === 0;
     gridLines.push(`
-      <line x1="${x.toFixed(1)}" y1="${isCentury ? 274 : 332}" x2="${x.toFixed(1)}" y2="${plotBottom}" stroke="${isCentury ? '#B7A78E' : isHalf ? '#CEC2AC' : '#DFD5C3'}" stroke-width="${isCentury ? 1.4 : isHalf ? 1.0 : 0.7}" stroke-dasharray="${isCentury ? '' : '3,4'}" />
-      <text x="${x.toFixed(1)}" y="328" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="${isHalf ? 14 : 12}" font-weight="${isHalf ? '600' : '400'}" fill="${isHalf ? '#3A3026' : '#7D6E5C'}">${yr}</text>
+      ${isCentury ? `<line x1="${x.toFixed(1)}" y1="274" x2="${x.toFixed(1)}" y2="304" stroke="#B7A78E" stroke-width="1.3" />` : ''}
+      <line x1="${x.toFixed(1)}" y1="${isHalf ? 344 : 349}" x2="${x.toFixed(1)}" y2="${plotTop}" stroke="${isHalf ? '#8C7B63' : '#B7A78E'}" stroke-width="${isHalf ? 1.3 : 0.9}" />
+      <line x1="${x.toFixed(1)}" y1="${plotTop}" x2="${x.toFixed(1)}" y2="${plotBottom}" stroke="${isCentury ? '#B7A78E' : isHalf ? '#CEC2AC' : '#DFD5C3'}" stroke-width="${isCentury ? 1.4 : isHalf ? 1.0 : 0.7}" stroke-dasharray="${isCentury ? '' : '3,4'}" />
+      <text x="${x.toFixed(1)}" y="332" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="${isHalf ? 14 : 12}" font-weight="${isHalf ? '600' : '400'}" fill="${isHalf ? '#3A3026' : '#7D6E5C'}">${yr}</text>
     `);
   }
 
@@ -915,9 +932,9 @@ export function renderSpacetimeTapestrySvg(archive: PreparedPrintArchive, physic
       const bh = bf.yBottom - bf.yTop;
       const midY = (bf.yTop + bf.yBottom) / 2;
       const compact = bh < 84;
-      const yEye = compact ? midY - 14 : midY - 19;
-      const yTitle = compact ? midY + 4 : midY + 4;
-      const ySub = compact ? midY + 20 : midY + 24;
+      const yEye = compact ? midY - 13.5 : midY - 17.5;
+      const yTitle = midY + 3.5;
+      const ySub = compact ? midY + 19 : midY + 22.5;
       const bandTitle = shortTitle(bf.title, 28);
       const titleFont = bandTitle.length > 20 ? (compact ? 14.5 : 15.8) : compact ? 16 : 18;
       return `
@@ -926,7 +943,7 @@ export function renderSpacetimeTapestrySvg(archive: PreparedPrintArchive, physic
         <line x1="${plotLeft}" y1="${bf.yBottom.toFixed(1)}" x2="${plotRight}" y2="${bf.yBottom.toFixed(1)}" stroke="#CFC3AE" stroke-width="1.1" />
         <g>
           <rect x="448" y="${bf.yTop.toFixed(1)}" width="276" height="${bh.toFixed(1)}" rx="3" fill="#FAF6EC" stroke="#C8BBA4" stroke-width="1.2" />
-          <rect x="448" y="${bf.yTop.toFixed(1)}" width="6" height="${bh.toFixed(1)}" rx="2" fill="${bf.accent}" />
+          <rect x="448.6" y="${(bf.yTop + 0.6).toFixed(1)}" width="5.2" height="${(bh - 1.2).toFixed(1)}" rx="2" fill="${bf.accent}" />
           <text x="464" y="${yEye.toFixed(1)}" font-family="${PRINT_MONO_FONT}" font-size="${compact ? 10.5 : 11.5}" font-weight="600" fill="${bf.accent}" letter-spacing="1.5">BAND ${esc(bf.roman)} · ${bf.peopleCount} ${bf.peopleCount === 1 ? 'LIFE' : 'LIVES'}</text>
           <text x="464" y="${yTitle.toFixed(1)}" font-family="${PRINT_SERIF_FONT}" font-size="${titleFont}" font-weight="600" fill="#1E2530" letter-spacing="0.2">${esc(bandTitle)}</text>
           <text x="464" y="${ySub.toFixed(1)}" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="${compact ? 12 : 13}" fill="#635547">${esc(shortTitle(bf.subtitle, 32))}</text>
@@ -995,8 +1012,19 @@ export function renderSpacetimeTapestrySvg(archive: PreparedPrintArchive, physic
     const sig = segs.find((s) => s.isSig) as BandSegmentItem;
     const isHero = p.isFocal || p.isFocalSpouse;
     const pr = isHero ? 20 : 15;
-    const cx = sig.x1 + pr + 5;
+    let cx = sig.x1 + pr + 5;
     const cy = sig.y;
+    for (let pass = 0; pass < 3; pass += 1) {
+      const cand: RectBox = {
+        left: cx - pr - 5,
+        right: cx + pr + 5,
+        top: cy - pr - 5,
+        bottom: cy + pr + 5,
+      };
+      const hit = portraitRects.find((prev) => rectsOverlap(cand, prev, 3));
+      if (!hit) break;
+      cx = Math.min(plotRight - pr - 8, hit.right + pr + 4);
+    }
     const rect: PortraitBox = {
       personId: p.id,
       left: cx - pr - 5,
@@ -1083,12 +1111,12 @@ export function renderSpacetimeTapestrySvg(archive: PreparedPrintArchive, physic
       `;
     }
 
-    const baseTextX = pInfo ? pInfo.cx + pInfo.pr + 9 : sig.x1 + 8;
-    const baseTextY = sig.y - (p.isFocal ? 9 : 6.5);
+    const baseTextX = pInfo ? pInfo.cx + pInfo.pr + (p.isFocal || p.isFocalSpouse ? 12 : 9) : sig.x1 + 8;
+    const baseTextY = sig.y - (p.isFocal ? 11.5 : p.isFocalSpouse ? 10 : 8.5);
     const nameSize = p.isFocal ? 18.5 : p.isFocalSpouse ? 17 : p.isDirectLine ? 15.8 : 15;
     const dateSize = p.isFocal ? 14.2 : 13.8;
-    const pillW = sig.dispName.length * (nameSize * 0.54) + p.lifespanLabel.length * (dateSize * 0.62) + 22;
-    const pillH = nameSize + 5;
+    const pillW = sig.dispName.length * (nameSize * 0.46) + p.lifespanLabel.length * (dateSize * 0.58) + 16;
+    const pillH = nameSize + 4.5;
 
     let textX = Math.min(plotRight - pillW - 10, baseTextX);
     let textY = baseTextY;
@@ -1144,7 +1172,7 @@ export function renderSpacetimeTapestrySvg(archive: PreparedPrintArchive, physic
 
     personLabelsSvg.push(`
       <g data-id="${esc(p.id)}" data-qa-label="person">
-        <rect x="${(textX - 4).toFixed(1)}" y="${(textY - nameSize + 1).toFixed(1)}" width="${pillW.toFixed(1)}" height="${pillH.toFixed(1)}" rx="3" fill="#FCF9F2" fill-opacity="0.88" />
+        <rect x="${(textX - 5).toFixed(1)}" y="${(textY - nameSize + 0.5).toFixed(1)}" width="${pillW.toFixed(1)}" height="${pillH.toFixed(1)}" rx="2.5" fill="#FCF9F2" fill-opacity="0.90" />
         <text x="${textX.toFixed(1)}" y="${textY.toFixed(1)}" font-family="${PRINT_SERIF_FONT}" font-size="${nameSize}" font-weight="${p.isFocal || p.isFocalSpouse || p.isDirectLine ? '600' : '500'}" fill="${p.isFocal ? '#142136' : bc.main}">${esc(sig.dispName)}<tspan dx="7" font-family="${PRINT_MONO_FONT}" font-size="${dateSize}" font-weight="400" fill="#635547">${esc(p.lifespanLabel)}</tspan></text>
         ${portraitSvg}
       </g>
@@ -1157,8 +1185,12 @@ export function renderSpacetimeTapestrySvg(archive: PreparedPrintArchive, physic
     const bf = bandFrames.find((b) => b.id === me.bandId) as BandFrame;
     const pinY = me.personId ? getPersonYAtYear(me.personId, me.year) : (bf.yTop + bf.yBottom) / 2;
 
-    const cardW = Math.max(me.shortTitle.length * 8.6 + 62, me.subtitle.length * 7.6 + 26, 204);
-    const cardH = 44;
+    const cardW = Math.max(
+      (String(me.year).length + 3) * 8.2 + me.shortTitle.length * 7.6 + 26,
+      me.subtitle.length * 6.8 + 26,
+      196
+    );
+    const cardH = 48;
 
     const candidates: Array<readonly [number, number]> = [];
     for (const dyMag of [38, 62, 90, 122, 158, 198, 240]) {
@@ -1210,24 +1242,37 @@ export function renderSpacetimeTapestrySvg(archive: PreparedPrintArchive, physic
     }
     occupiedLabelRects.push(chosenRect);
 
-    const anchorX = ex < chosenRect.left ? chosenRect.left : Math.min(ex, chosenRect.right);
-    const anchorY =
-      pinY < chosenRect.top
-        ? chosenRect.top
-        : pinY > chosenRect.bottom
-          ? chosenRect.bottom
-          : (chosenRect.top + chosenRect.bottom) / 2;
+    const cardMidY = (chosenRect.top + chosenRect.bottom) / 2;
+    const insideX = ex >= chosenRect.left + 12 && ex <= chosenRect.right - 12;
+    let leaderPath: string;
+    let endX: number;
+    let endY: number;
+    if (insideX) {
+      endX = ex;
+      endY = pinY < chosenRect.top ? chosenRect.top : chosenRect.bottom;
+      leaderPath = `M${ex.toFixed(1)},${pinY.toFixed(1)} L${endX.toFixed(1)},${endY.toFixed(1)}`;
+    } else {
+      endX = ex < chosenRect.left ? chosenRect.left : chosenRect.right;
+      endY = cardMidY;
+      const dy = endY - pinY;
+      const dx = endX - ex;
+      const r = Math.min(5, Math.abs(dy) / 2, Math.abs(dx) / 2);
+      const sY = Math.sign(dy);
+      const sX = Math.sign(dx);
+      leaderPath = `M${ex.toFixed(1)},${pinY.toFixed(1)} L${ex.toFixed(1)},${(endY - sY * r).toFixed(1)} Q${ex.toFixed(1)},${endY.toFixed(1)} ${(ex + sX * r).toFixed(1)},${endY.toFixed(1)} L${endX.toFixed(1)},${endY.toFixed(1)}`;
+    }
     const pinColor = me.emphasis ? '#7F231B' : '#9A5B1A';
     const pinFill = me.emphasis ? '#A62D22' : '#D89C56';
 
     eventCalloutsSvg.push(`
       <g data-qa-label="event" data-event-id="${esc(me.id)}">
-        <line x1="${ex.toFixed(1)}" y1="${pinY.toFixed(1)}" x2="${anchorX.toFixed(1)}" y2="${anchorY.toFixed(1)}" stroke="${pinColor}" stroke-width="1.35" stroke-dasharray="2.5,2.5" opacity="0.85" />
+        <path d="${leaderPath}" fill="none" stroke="${pinColor}" stroke-width="1.3" stroke-dasharray="2.5,2.5" opacity="0.86" />
+        <circle cx="${endX.toFixed(1)}" cy="${endY.toFixed(1)}" r="2.2" fill="${pinColor}" />
         <polygon points="${ex.toFixed(1)},${(pinY - 8).toFixed(1)} ${(ex + 6.5).toFixed(1)},${pinY.toFixed(1)} ${ex.toFixed(1)},${(pinY + 8).toFixed(1)} ${(ex - 6.5).toFixed(1)},${pinY.toFixed(1)}" fill="${pinFill}" stroke="#FCF9F2" stroke-width="1.5" />
         <rect x="${chosenRect.left.toFixed(1)}" y="${chosenRect.top.toFixed(1)}" width="${cardW.toFixed(1)}" height="${cardH.toFixed(1)}" rx="3" fill="#FFFDF8" stroke="${pinColor}" stroke-width="1.25" filter="url(#softShadow)" />
-        <rect x="${chosenRect.left.toFixed(1)}" y="${chosenRect.top.toFixed(1)}" width="4" height="${cardH.toFixed(1)}" rx="1.5" fill="${pinColor}" />
-        <text x="${(chosenRect.left + 11).toFixed(1)}" y="${(chosenRect.top + 18).toFixed(1)}" font-family="${PRINT_MONO_FONT}" font-size="13.5" font-weight="600" fill="${pinColor}">${me.year} <tspan font-family="${PRINT_SERIF_FONT}" font-size="14.8" font-weight="600" fill="#1F242D">· ${esc(me.shortTitle)}</tspan></text>
-        <text x="${(chosenRect.left + 11).toFixed(1)}" y="${(chosenRect.top + 35).toFixed(1)}" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="13.2" fill="#5D4F41">${esc(me.subtitle)}</text>
+        <rect x="${(chosenRect.left + 0.8).toFixed(1)}" y="${(chosenRect.top + 0.8).toFixed(1)}" width="4" height="${(cardH - 1.6).toFixed(1)}" rx="2" fill="${pinColor}" />
+        <text x="${(chosenRect.left + 12).toFixed(1)}" y="${(chosenRect.top + 19.5).toFixed(1)}" font-family="${PRINT_MONO_FONT}" font-size="13.5" font-weight="600" fill="${pinColor}">${me.year} <tspan font-family="${PRINT_SERIF_FONT}" font-size="14.8" font-weight="600" fill="#1F242D">· ${esc(me.shortTitle)}</tspan></text>
+        <text x="${(chosenRect.left + 12).toFixed(1)}" y="${(chosenRect.top + 38).toFixed(1)}" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="13.2" fill="#5D4F41">${esc(me.subtitle)}</text>
       </g>
     `);
   }
@@ -1372,6 +1417,7 @@ export function renderSpacetimeTapestrySvg(archive: PreparedPrintArchive, physic
     const photoImgH = 248;
     const photoCardH = 342;
 
+    const friezeConnectors: string[] = [];
     const cards = archive.placeFrieze
       .map((sp, i) => {
         const cx = startX + i * (photoCardW + cardGap);
@@ -1379,19 +1425,23 @@ export function renderSpacetimeTapestrySvg(archive: PreparedPrintArchive, physic
         const cardMidX = cx + photoCardW / 2;
         const targetX = Math.max(plotLeft, Math.min(plotRight, yearToX(sp.year)));
         const targetY = plotBottom;
-        return `
+        const badgeW = sp.dateLabel.length * 8.2 + 20;
+        const badgeX = cx + 20;
+        friezeConnectors.push(`
           <path d="M${cardMidX.toFixed(1)},${photoTop} C${cardMidX.toFixed(1)},${photoTop - 42} ${targetX.toFixed(1)},${targetY + 42} ${targetX.toFixed(1)},${targetY}" fill="none" stroke="#9A5B1A" stroke-width="1.25" stroke-dasharray="3,3" opacity="0.68" />
           <circle cx="${targetX.toFixed(1)}" cy="${targetY}" r="3.8" fill="#9A5B1A" stroke="#FCF9F2" stroke-width="1.2" />
+        `);
+        return `
           <g>
             <clipPath id="${clipId}"><rect x="${(cx + 12).toFixed(1)}" y="${photoTop + 12}" width="${(photoCardW - 24).toFixed(1)}" height="${photoImgH}" rx="2" /></clipPath>
             <rect x="${cx.toFixed(1)}" y="${photoTop}" width="${photoCardW.toFixed(1)}" height="${photoCardH}" rx="3" fill="#FCF9F2" stroke="#9B8B73" stroke-width="1.4" filter="url(#softShadow)" />
             <rect x="${(cx + 5).toFixed(1)}" y="${photoTop + 5}" width="${(photoCardW - 10).toFixed(1)}" height="${photoCardH - 10}" rx="2" fill="none" stroke="#D5C8B2" stroke-width="0.9" />
             <image href="${esc(sp.photoHref)}" x="${(cx + 12).toFixed(1)}" y="${photoTop + 12}" width="${(photoCardW - 24).toFixed(1)}" height="${photoImgH}" clip-path="url(#${clipId})" preserveAspectRatio="xMidYMid slice" filter="url(#sepiaPhoto)" />
             <rect x="${(cx + 12).toFixed(1)}" y="${photoTop + 12}" width="${(photoCardW - 24).toFixed(1)}" height="${photoImgH}" fill="none" stroke="#8C7B63" stroke-width="1" />
-            <rect x="${(cx + 20).toFixed(1)}" y="${photoTop + 20}" width="${(sp.dateLabel.length * 8.6 + 18).toFixed(1)}" height="24" rx="2" fill="#1B2A41" fill-opacity="0.88" />
-            <text x="${(cx + 29).toFixed(1)}" y="${photoTop + 36}" font-family="${PRINT_MONO_FONT}" font-size="12.5" font-weight="600" fill="#F4EAD7" letter-spacing="0.8">${esc(sp.dateLabel)}</text>
-            <text x="${cardMidX.toFixed(1)}" y="${photoTop + photoImgH + 38}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="18.5" font-weight="600" fill="#1E2530">${esc(sp.title)}</text>
-            <text x="${cardMidX.toFixed(1)}" y="${photoTop + photoImgH + 60}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="14.5" fill="#635547">${esc(sp.subtitle)}</text>
+            <rect x="${badgeX.toFixed(1)}" y="${photoTop + 20}" width="${badgeW.toFixed(1)}" height="24" rx="2" fill="#1B2A41" fill-opacity="0.88" stroke="#F4EAD7" stroke-opacity="0.38" stroke-width="0.8" />
+            <text x="${(badgeX + badgeW / 2).toFixed(1)}" y="${photoTop + 36.5}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="12.5" font-weight="600" fill="#F4EAD7" letter-spacing="0.8">${esc(sp.dateLabel)}</text>
+            <text x="${cardMidX.toFixed(1)}" y="${photoTop + photoImgH + 41}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="18.5" font-weight="600" fill="#1E2530">${esc(sp.title)}</text>
+            <text x="${cardMidX.toFixed(1)}" y="${photoTop + photoImgH + 63}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="14.5" fill="#635547">${esc(sp.subtitle)}</text>
           </g>
         `;
       })
@@ -1402,11 +1452,14 @@ export function renderSpacetimeTapestrySvg(archive: PreparedPrintArchive, physic
       archive.placeFrieze[archive.placeFrieze.length - 1] as (typeof archive.placeFrieze)[number]
     ).year;
     const friezeSpan = ` (${friezeMinYr === friezeMaxYr ? friezeMinYr : `${friezeMinYr}–${friezeMaxYr}`})`;
+    const friezeHeader = `ARCHIVAL PLACE GALLERY · CHRONOLOGICAL LANDMARKS${friezeSpan}`;
+    const friezeLineX = Math.min(4600, 96 + friezeHeader.length * 10.6 + 24);
 
     friezeSectionSvg = `
       <g>
-        <text x="96" y="2414" font-family="${PRINT_MONO_FONT}" font-size="13" font-weight="600" fill="#4B3E31" letter-spacing="2.4">ARCHIVAL PLACE GALLERY · CHRONOLOGICAL LANDMARKS${esc(friezeSpan)}</text>
-        <line x1="690" y1="2410" x2="4660" y2="2410" stroke="#D1C4AE" stroke-width="1" />
+        ${friezeConnectors.join('\n')}
+        <text x="96" y="2414" font-family="${PRINT_MONO_FONT}" font-size="13" font-weight="600" fill="#4B3E31" letter-spacing="2.4" stroke="#FCF9F2" stroke-width="6" paint-order="stroke">${esc(friezeHeader)}</text>
+        <line x1="${friezeLineX.toFixed(0)}" y1="2410" x2="4660" y2="2410" stroke="#D1C4AE" stroke-width="1" />
         ${cards}
       </g>
     `;
@@ -1454,20 +1507,20 @@ export function renderSpacetimeTapestrySvg(archive: PreparedPrintArchive, physic
 
   <g>
     <rect x="96" y="88" width="334" height="114" rx="3" fill="#FAF5EA" stroke="#C8BBA4" stroke-width="1.2" />
-    <text x="116" y="118" font-family="${PRINT_MONO_FONT}" font-size="13" font-weight="600" fill="#7F231B" letter-spacing="2.2">PLATE V · WALL TAPESTRY</text>
-    <text x="116" y="146" font-family="${PRINT_SERIF_FONT}" font-size="20" font-weight="600" fill="#1B2A41">Space–Time Kinship Atlas</text>
-    <text x="116" y="172" font-family="${PRINT_MONO_FONT}" font-size="12" fill="#635547">${esc(physicalSizeLabel.toUpperCase())}</text>
-    <text x="116" y="191" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="13" fill="#635547">After Minard (1869), Marey (1885) &amp; Adams (1871)</text>
+    <text x="116" y="114" font-family="${PRINT_MONO_FONT}" font-size="13" font-weight="600" fill="#7F231B" letter-spacing="2.2">PLATE V · WALL TAPESTRY</text>
+    <text x="116" y="141" font-family="${PRINT_SERIF_FONT}" font-size="20" font-weight="600" fill="#1B2A41">Space–Time Kinship Atlas</text>
+    <text x="116" y="166" font-family="${PRINT_MONO_FONT}" font-size="12" fill="#635547">${esc(physicalSizeLabel.toUpperCase())}</text>
+    <text x="116" y="188" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="13" fill="#635547">After Minard (1869), Marey (1885) &amp; Adams (1871)</text>
 
     <text x="${W / 2}" y="112" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="14" font-weight="600" fill="#8C6B48" letter-spacing="4.8">KINLOOM ARCHIVAL ATLAS · HISTORICAL EXHIBITION SERIES</text>
     <text x="${W / 2}" y="170" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="52" font-weight="600" fill="#1B2A41" letter-spacing="2">${esc(archive.title.toUpperCase())} · SPACE–TIME TAPESTRY</text>
     <text x="${W / 2}" y="208" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="22.5" fill="#5A4B3C">${esc(archive.subtitle)}</text>
 
     <rect x="4326" y="88" width="334" height="114" rx="3" fill="#FAF5EA" stroke="#C8BBA4" stroke-width="1.2" />
-    <text x="4346" y="118" font-family="${PRINT_MONO_FONT}" font-size="13" font-weight="600" fill="#1B2A41" letter-spacing="1.8">VERIFIED ARCHIVAL CORPUS</text>
-    <text x="4346" y="146" font-family="${PRINT_SERIF_FONT}" font-size="18.5" font-weight="600" fill="#2A241E">${archive.stats.peopleCount} Lives · ${archive.stats.placesCount} Places · ${archive.stats.spansCount} Spans</text>
-    <text x="4346" y="172" font-family="${PRINT_MONO_FONT}" font-size="12" fill="#635547">${archive.stats.eventsCount} EVENTS · ${archive.stats.portraitsCount} PORTRAITS · ${archive.placeFrieze.length} PLACES</text>
-    <text x="4346" y="191" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="13" fill="#7F231B">${archive.stats.redactedCount > 0 ? `${archive.stats.redactedCount} Living Record${archive.stats.redactedCount === 1 ? '' : 's'} Redacted for Privacy` : 'Public Privacy-Filtered Edition'}</text>
+    <text x="4346" y="114" font-family="${PRINT_MONO_FONT}" font-size="13" font-weight="600" fill="#1B2A41" letter-spacing="1.8">VERIFIED ARCHIVAL CORPUS</text>
+    <text x="4346" y="141" font-family="${PRINT_SERIF_FONT}" font-size="18.5" font-weight="600" fill="#2A241E">${archive.stats.peopleCount} Lives · ${archive.stats.placesCount} Places · ${archive.stats.spansCount} Spans</text>
+    <text x="4346" y="166" font-family="${PRINT_MONO_FONT}" font-size="12" fill="#635547">${archive.stats.eventsCount} EVENTS · ${archive.stats.portraitsCount} PORTRAITS · ${archive.placeFrieze.length} PLACES</text>
+    <text x="4346" y="188" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="13" fill="#7F231B">${archive.stats.redactedCount > 0 ? `${archive.stats.redactedCount} Living Record${archive.stats.redactedCount === 1 ? '' : 's'} Redacted for Privacy` : 'Public Privacy-Filtered Edition'}</text>
 
     <line x1="96" y1="226" x2="4660" y2="226" stroke="#B7A68D" stroke-width="1.4" />
   </g>
@@ -1499,7 +1552,7 @@ export function renderSpacetimeTapestrySvg(archive: PreparedPrintArchive, physic
     <text x="96" y="2850" font-family="${PRINT_MONO_FONT}" font-size="13" font-weight="600" fill="#3A3026" letter-spacing="1.4">COLOPHON · ${esc(archive.title.toUpperCase())}</text>
     <text x="96" y="2876" font-family="${PRINT_SERIF_FONT}" font-size="15.5" fill="#5D4F41">Generated from ${archive.stats.peopleCount} documented lives, ${archive.stats.placesCount} places, ${archive.stats.spansCount} residence spans, ${archive.migrationTransitions} migrations, and ${eventCalloutsSvg.length} pinned milestones (${esc(yearSpan)}).${archive.stats.redactedCount > 0 ? ` ${archive.stats.redactedCount} living record${archive.stats.redactedCount === 1 ? '' : 's'} redacted.` : ''}</text>
 
-    <g transform="translate(2160, 2834)">
+    <g transform="translate(2200, 2838)">
       <line x1="0" y1="18" x2="400" y2="18" stroke="#6E5D4B" stroke-width="1.5" />
       ${[0, 100, 200, 300, 400]
         .map(
@@ -1512,7 +1565,7 @@ export function renderSpacetimeTapestrySvg(archive: PreparedPrintArchive, physic
       <text x="200" y="6" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="11.5" font-weight="600" fill="#4B3E31" letter-spacing="1.6">1:1 PRINT SCALE · ${esc(physicalSizeLabel.toUpperCase())}</text>
     </g>
 
-    ${renderBuiltWithKinloomBadge({ x: 4410, y: 2834, dark: false, scale: 1.25 })}
+    ${renderBuiltWithKinloomBadge({ x: 4478, y: 2838, dark: false, scale: 1.25 })}
   </g>
 </svg>`;
 }
