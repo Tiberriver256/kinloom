@@ -147,9 +147,9 @@ export function renderPriestleyChartSvg(archive: PreparedPrintArchive, physicalS
 
       const nameWidth = dispName.length * (isFocal ? 9.6 : 8.9);
       const dateWidth = p.lifespanLabel.length * 7.6 + 10;
-      const textWidth = nameWidth + dateWidth + 14;
+      const textWidth = nameWidth + dateWidth + 18;
 
-      const startPad = p.birthApprox ? 2 : 4;
+      const startPad = p.portraitHref ? 6 : p.birthApprox ? 2 : 4;
       const minStartLabelX =
         estCameoCx !== null ? Math.max(x1 + startPad, estCameoCx + cameoRadius + 8) : x1 + startPad;
       const labelX = Math.min(minStartLabelX, Math.max(plotLeft + 6, plotRight - textWidth - 10));
@@ -247,12 +247,12 @@ export function renderPriestleyChartSvg(archive: PreparedPrintArchive, physicalS
         <rect x="${x1.toFixed(1)}" y="${plotTop}" width="${w.toFixed(1)}" height="${plotBottom - plotTop}" fill="${fill}" opacity="${opacity}" />
         ${
           era.isPeak
-            ? `<rect x="${x1.toFixed(1)}" y="${plotTop - 24}" width="${w.toFixed(1)}" height="24" fill="#D8B074" opacity="0.22" />
-               <line x1="${x1.toFixed(1)}" y1="${plotTop - 24}" x2="${x1.toFixed(1)}" y2="${plotTop}" stroke="#B57A2B" stroke-width="0.85" opacity="0.55" />
-               <line x1="${x2.toFixed(1)}" y1="${plotTop - 24}" x2="${x2.toFixed(1)}" y2="${plotTop}" stroke="#B57A2B" stroke-width="0.85" opacity="0.55" />`
+            ? `<rect x="${x1.toFixed(1)}" y="${(plotTop - 23.3).toFixed(1)}" width="${w.toFixed(1)}" height="22.6" fill="#D8B074" opacity="0.22" />
+               <line x1="${x1.toFixed(1)}" y1="${(plotTop - 23.3).toFixed(1)}" x2="${x1.toFixed(1)}" y2="${(plotTop - 0.7).toFixed(1)}" stroke="#B57A2B" stroke-width="0.85" opacity="0.55" />
+               <line x1="${x2.toFixed(1)}" y1="${(plotTop - 23.3).toFixed(1)}" x2="${x2.toFixed(1)}" y2="${(plotTop - 0.7).toFixed(1)}" stroke="#B57A2B" stroke-width="0.85" opacity="0.55" />`
             : ''
         }
-        <text x="${mx.toFixed(1)}" y="${(plotTop - 8.2).toFixed(1)}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="${era.isPeak ? 11.5 : 10.5}" font-weight="${era.isPeak ? 600 : 500}" fill="${era.isPeak ? '#7A4612' : '#7A654D'}" letter-spacing="1.2">${esc(eraCaption)}</text>
+        <text x="${mx.toFixed(1)}" dx="-0.6" y="${(era.isPeak ? plotTop - 7.9 : plotTop - 8.3).toFixed(1)}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="${era.isPeak ? 11.5 : 10.5}" font-weight="${era.isPeak ? 600 : 500}" fill="${era.isPeak ? '#7A4612' : '#7A654D'}" letter-spacing="1.2">${esc(eraCaption)}</text>
       `;
     })
     .join('\n');
@@ -273,7 +273,7 @@ export function renderPriestleyChartSvg(archive: PreparedPrintArchive, physicalS
       <line x1="${x.toFixed(1)}" y1="${plotBottom + 8}" x2="${x.toFixed(1)}" y2="${(plotBottom + 8 + tickH).toFixed(1)}" stroke="#1B2A41" stroke-width="${isCentury ? 1.75 : isHalf ? 1.3 : 0.85}" />
       ${
         showLabel
-          ? `<text x="${x.toFixed(1)}" y="${plotTop - 41}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="${isCentury ? 14.5 : 12.5}" font-weight="${isCentury ? 600 : 400}" fill="${isCentury ? '#1B2A41' : '#3E352B'}">${yr}</text>
+          ? `<text x="${x.toFixed(1)}" y="${(plotTop - 43.0).toFixed(1)}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="${isCentury ? 14.5 : 12.5}" font-weight="${isCentury ? 600 : 400}" fill="${isCentury ? '#1B2A41' : '#3E352B'}">${yr}</text>
              <text x="${x.toFixed(1)}" y="${(plotBottom + 38.5).toFixed(1)}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="${isCentury ? 14.5 : 12.5}" font-weight="${isCentury ? 600 : 400}" fill="${isCentury ? '#1B2A41' : '#3E352B'}">${yr}</text>`
           : ''
       }
@@ -294,8 +294,8 @@ export function renderPriestleyChartSvg(archive: PreparedPrintArchive, physicalS
           : '';
       return `
         ${divider}
-        <text x="${mx.toFixed(1)}" y="${(plotTop - 68.5).toFixed(1)}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="16" font-weight="700" fill="#7A4612" letter-spacing="3.4">${esc(c.label)}</text>
-        <text x="${mx.toFixed(1)}" y="${(plotBottom + 67.5).toFixed(1)}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="16" font-weight="700" fill="#7A4612" letter-spacing="3.4">${esc(c.label)}</text>
+        <text x="${mx.toFixed(1)}" dx="-1.7" y="${(plotTop - 68.4).toFixed(1)}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="16" font-weight="700" fill="#7A4612" letter-spacing="3.4">${esc(c.label)}</text>
+        <text x="${mx.toFixed(1)}" dx="-1.7" y="${(plotBottom + 67.6).toFixed(1)}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="16" font-weight="700" fill="#7A4612" letter-spacing="3.4">${esc(c.label)}</text>
       `;
     })
     .join('\n');
@@ -318,7 +318,7 @@ export function renderPriestleyChartSvg(archive: PreparedPrintArchive, physicalS
       const titleBlock = titleLines
         .map(
           (line, li) =>
-            `<text x="${bandCenterX.toFixed(1)}" y="${(titleStartY + li * 25).toFixed(1)}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="21.5" font-weight="700" fill="${bf.branch.main}" letter-spacing="2.0">${esc(line)}</text>`
+            `<text x="${bandCenterX.toFixed(1)}" dx="-1.0" y="${(titleStartY + li * 25).toFixed(1)}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="21.5" font-weight="700" fill="${bf.branch.main}" letter-spacing="2.0">${esc(line)}</text>`
         )
         .join('\n');
       const ruleY = titleLines.length === 2 ? midY + 13 : midY + 3;
@@ -344,11 +344,11 @@ export function renderPriestleyChartSvg(archive: PreparedPrintArchive, physicalS
     const x = cNode.x1;
     const isDirect = cNode.person.isDirectLine && pNode.person.isDirectLine;
     const dir = cNode.y >= pNode.y ? 1 : -1;
-    const pEdgeY = pNode.y + dir * (pNode.barH / 2 + 0.8);
-    const cEdgeY = cNode.y - dir * (cNode.barH / 2 + 0.8);
+    const pEdgeY = pNode.y + dir * (pNode.barH / 2);
+    const cEdgeY = cNode.y - dir * (cNode.barH / 2 + (cNode.person.birthApprox ? 1.0 : 4.4));
     dropLinesSvg.push(`
       <line x1="${x.toFixed(1)}" y1="${pEdgeY.toFixed(1)}" x2="${x.toFixed(1)}" y2="${cEdgeY.toFixed(1)}" stroke="${isDirect ? '#1B2A41' : '#8C7355'}" stroke-width="${isDirect ? 1.15 : 0.8}" stroke-dasharray="${isDirect ? 'none' : '2.5,3'}" opacity="${isDirect ? 0.34 : 0.24}" />
-      <circle cx="${x.toFixed(1)}" cy="${pEdgeY.toFixed(1)}" r="${isDirect ? 2.5 : 2.0}" fill="${isDirect ? '#1B2A41' : '#8C7355'}" stroke="#FAF6EC" stroke-width="0.85" opacity="${isDirect ? 0.78 : 0.62}" />
+      <circle cx="${x.toFixed(1)}" cy="${pEdgeY.toFixed(1)}" r="${isDirect ? 2.2 : 1.8}" fill="${isDirect ? '#1B2A41' : '#8C7355'}" stroke="#FAF6EC" stroke-width="0.9" opacity="${isDirect ? 0.82 : 0.66}" />
     `);
   }
 
@@ -429,23 +429,23 @@ export function renderPriestleyChartSvg(archive: PreparedPrintArchive, physicalS
       portraitSvg = `
         <circle cx="${cameoCx.toFixed(1)}" cy="${pcy.toFixed(1)}" r="${(pr + 1.4).toFixed(1)}" fill="#FAF6EC" />
         <circle cx="${cameoCx.toFixed(1)}" cy="${pcy.toFixed(1)}" r="${pr.toFixed(1)}" fill="#FAF6EC" stroke="#B57A2B" stroke-width="${isFocal ? 2.1 : 1.5}" />
-        <image href="${esc(p.portraitHref)}" x="${(cameoCx - innerR).toFixed(1)}" y="${(pcy - innerR).toFixed(1)}" width="${(innerR * 2).toFixed(1)}" height="${(innerR * 2).toFixed(1)}" preserveAspectRatio="xMidYMin slice" clip-path="url(#p2_clip_${esc(p.id)})" filter="url(#sepiaCameo2)" />
+        <image href="${esc(p.portraitHref)}" x="${(cameoCx - innerR).toFixed(1)}" y="${(pcy - innerR).toFixed(1)}" width="${(innerR * 2).toFixed(1)}" height="${(innerR * 2).toFixed(1)}" preserveAspectRatio="xMidYMid slice" clip-path="url(#p2_clip_${esc(p.id)})" filter="url(#sepiaCameo2)" />
         <circle cx="${cameoCx.toFixed(1)}" cy="${pcy.toFixed(1)}" r="${innerR.toFixed(1)}" fill="none" stroke="${capColor}" stroke-width="0.6" opacity="0.55" />
       `;
     }
 
     const leftEnd = p.birthApprox
       ? `<line x1="${(x1 - 2.4).toFixed(1)}" y1="${y.toFixed(1)}" x2="${(x1 - 14.4).toFixed(1)}" y2="${y.toFixed(1)}" stroke="${capColor}" stroke-width="2.0" stroke-dasharray="2.4,2.4" />
-         <circle cx="${(x1 - 17.4).toFixed(1)}" cy="${y.toFixed(1)}" r="1.35" fill="${capColor}" opacity="0.72" />`
+         <circle cx="${(x1 - 17.85).toFixed(1)}" cy="${y.toFixed(1)}" r="1.05" fill="${capColor}" opacity="0.78" />`
       : `<line x1="${x1.toFixed(1)}" y1="${(y - barH / 2 - 4).toFixed(1)}" x2="${x1.toFixed(1)}" y2="${(y + barH / 2 + 4).toFixed(1)}" stroke="${capColor}" stroke-width="2.0" />`;
     const rightEnd = p.deathApprox
       ? `<line x1="${(x2 + 2.4).toFixed(1)}" y1="${y.toFixed(1)}" x2="${(x2 + 14.4).toFixed(1)}" y2="${y.toFixed(1)}" stroke="${capColor}" stroke-width="2.0" stroke-dasharray="2.4,2.4" />
-         <circle cx="${(x2 + 17.4).toFixed(1)}" cy="${y.toFixed(1)}" r="1.35" fill="${capColor}" opacity="0.72" />`
+         <circle cx="${(x2 + 17.85).toFixed(1)}" cy="${y.toFixed(1)}" r="1.05" fill="${capColor}" opacity="0.78" />`
       : `<line x1="${x2.toFixed(1)}" y1="${(y - barH / 2 - 4).toFixed(1)}" x2="${x2.toFixed(1)}" y2="${(y + barH / 2 + 4).toFixed(1)}" stroke="${capColor}" stroke-width="2.0" />`;
 
     const nameSize = (isFocal ? 17 : p.isDirectLine ? 15.8 : 15) * denseScale;
     const dateSize = 12.5 * denseScale;
-    const labelY = y - barH / 2 - 9.0;
+    const labelY = y - barH / 2 - 9.8;
 
     barsSvg.push(`
       <g class="lifespan-bar" data-id="${esc(p.id)}">
@@ -458,7 +458,7 @@ export function renderPriestleyChartSvg(archive: PreparedPrintArchive, physicalS
         }
         ${leftEnd}
         ${rightEnd}
-        <text x="${labelX.toFixed(1)}" y="${labelY.toFixed(1)}" font-family="${PRINT_SERIF_FONT}" font-size="${nameSize.toFixed(1)}" font-weight="${isFocal || p.isDirectLine ? 600 : 500}" fill="#1B2A41" paint-order="stroke" stroke="#FAF6EC" stroke-opacity="0.72" stroke-width="2.4" stroke-linejoin="round">${esc(dispName)} <tspan font-family="${PRINT_MONO_FONT}" font-size="${dateSize.toFixed(1)}" font-weight="400" fill="#5E4D3B">${esc(p.lifespanLabel)}</tspan></text>
+        <text x="${labelX.toFixed(1)}" y="${labelY.toFixed(1)}" font-family="${PRINT_SERIF_FONT}" font-size="${nameSize.toFixed(1)}" font-weight="${isFocal || p.isDirectLine ? 600 : 500}" fill="#1B2A41" paint-order="stroke" stroke="#FAF6EC" stroke-opacity="0.86" stroke-width="2.6" stroke-linejoin="round">${esc(dispName)} <tspan dx="3.5" font-family="${PRINT_MONO_FONT}" font-size="${dateSize.toFixed(1)}" font-weight="400" fill="#5E4D3B">${esc(p.lifespanLabel)}</tspan></text>
       </g>
     `);
   }
@@ -492,8 +492,8 @@ export function renderPriestleyChartSvg(archive: PreparedPrintArchive, physicalS
     <rect x="${W - 60}" y="${H - 60}" width="12" height="12" fill="none" stroke="#7A4612" stroke-width="1.0" />
 
     <g id="header">
-      <text x="${W / 2}" y="96" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="13.5" font-weight="500" fill="#7A4612" letter-spacing="4.2">KINLOOM ARCHIVAL PLATE II · AFTER JOSEPH PRIESTLEY (1765) · UNIFORM CHRONOLOGICAL SCALE</text>
-      <text x="${W / 2}" y="156" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="${titleFontSize}" font-weight="600" fill="#1B2A41" letter-spacing="2.0">${esc(fullTitle)}</text>
+      <text x="${W / 2}" dx="-2.1" y="96" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="13.5" font-weight="500" fill="#7A4612" letter-spacing="4.2">KINLOOM ARCHIVAL PLATE II · AFTER JOSEPH PRIESTLEY (1765) · UNIFORM CHRONOLOGICAL SCALE</text>
+      <text x="${W / 2}" dx="-1.0" y="156" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="${titleFontSize}" font-weight="600" fill="#1B2A41" letter-spacing="2.0">${esc(fullTitle)}</text>
       <text x="${W / 2}" y="194" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="21" fill="#4A3D2E">${esc(archive.subtitle)}</text>
     </g>
 
@@ -527,11 +527,11 @@ export function renderPriestleyChartSvg(archive: PreparedPrintArchive, physicalS
       <line x1="116" y1="2296" x2="116" y2="2314" stroke="#1B2A41" stroke-width="2.0" />
       <text x="128" y="2310" font-family="${PRINT_SERIF_FONT}" font-size="15" fill="#1B2A41">Exact dates</text>
 
-      <circle cx="238.6" cy="2305" r="1.35" fill="#7A4612" opacity="0.72" />
+      <circle cx="238.15" cy="2305" r="1.05" fill="#7A4612" opacity="0.78" />
       <line x1="253.6" y1="2305" x2="241.6" y2="2305" stroke="#7A4612" stroke-width="2.0" stroke-dasharray="2.4,2.4" />
       <rect x="256" y="2301" width="38" height="8" fill="#7A4612" rx="1" />
       <line x1="296.4" y1="2305" x2="308.4" y2="2305" stroke="#7A4612" stroke-width="2.0" stroke-dasharray="2.4,2.4" />
-      <circle cx="311.4" cy="2305" r="1.35" fill="#7A4612" opacity="0.72" />
+      <circle cx="311.85" cy="2305" r="1.05" fill="#7A4612" opacity="0.78" />
       <text x="324" y="2310" font-family="${PRINT_SERIF_FONT}" font-size="15" fill="#1B2A41">Approximate (c.) dates</text>
 
       <rect x="518" y="2300.2" width="44" height="9.5" fill="#A66A1E" stroke="#6E420D" stroke-width="0.9" rx="1" />
@@ -555,7 +555,7 @@ export function renderPriestleyChartSvg(archive: PreparedPrintArchive, physicalS
       <text x="${W / 2}" y="2284" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="17.5" font-weight="600" fill="#1B2A41">${esc(physicalSizeLabel)} · Scale ${yearMin}–${yearMax} (${yearMax - yearMin} Years)</text>
       <text x="${W / 2}" y="2310" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="12.5" fill="#5A4B3A">${archive.stats.peopleCount} DOCUMENTED LIVES · ${archive.stats.portraitsCount} PORTRAITS · ${esc(yearSpan)}${archive.stats.redactedCount > 0 ? ` · ${archive.stats.redactedCount} LIVING REDACTED` : ''}</text>
 
-      ${renderBuiltWithKinloomBadge({ x: 3294, y: 2262, dark: false, scale: 1.45 })}
+      ${renderBuiltWithKinloomBadge({ x: 3380, y: 2270, dark: false, scale: 1.45 })}
     </g>
   </svg>`;
 }
