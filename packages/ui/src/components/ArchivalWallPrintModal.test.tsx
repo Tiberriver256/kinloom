@@ -12,7 +12,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
 import { TreePage } from '../pages/TreePage.js';
-import { ArchivalWallPrintModal } from './ArchivalWallPrintModal.js';
+import { ArchivalWallPrintModal, resolveArchivalAssetUrl } from './ArchivalWallPrintModal.js';
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
@@ -33,7 +33,7 @@ const SITE_CONFIG: KinloomSiteConfig = parseKinloomConfig({
   ],
 });
 
-function createTestBundle(includeLiving = true): ArchiveBundle {
+function createTestBundle(includeLiving = true, includeMedia = false): ArchiveBundle {
   return compileArchive({
     siteConfig: SITE_CONFIG,
     mode: 'public',
@@ -51,7 +51,7 @@ function createTestBundle(includeLiving = true): ArchiveBundle {
         branch: 'mercer',
         birth_edtf: '1780',
         death_edtf: '1850',
-        portrait_url: null,
+        portrait_url: includeMedia ? '/media/arthur.jpg' : null,
       },
       ...(includeLiving
         ? [
@@ -68,7 +68,7 @@ function createTestBundle(includeLiving = true): ArchiveBundle {
               branch: 'whitfield',
               birth_edtf: '',
               death_edtf: '1856',
-              portrait_url: null,
+              portrait_url: includeMedia ? '/media/missing.jpg' : null,
             },
             {
               id: 'p_ben',
@@ -98,7 +98,7 @@ function createTestBundle(includeLiving = true): ArchiveBundle {
               branch: 'mercer',
               birth_edtf: '1999',
               death_edtf: '',
-              portrait_url: null,
+              portrait_url: includeMedia ? '/media/secret.jpg' : null,
             },
           ]
         : []),
@@ -113,7 +113,23 @@ function createTestBundle(includeLiving = true): ArchiveBundle {
         parent_id: null,
         lat: 42.65,
         lng: -73.75,
+        photo_url: includeMedia ? '/media/albany.jpg' : null,
       },
+      ...(includeLiving
+        ? [
+            {
+              id: 'pl_cleveland',
+              slug: 'cleveland',
+              name: 'Cleveland',
+              full_name: 'Cleveland, Ohio',
+              place_type: 'town' as const,
+              parent_id: null,
+              lat: 41.5,
+              lng: -81.69,
+              photo_url: null,
+            },
+          ]
+        : []),
     ],
     events: [
       {
@@ -204,6 +220,64 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
     expect(container.textContent).toContain('1 generation');
     expect(container.textContent).toContain('1 place');
     expect(container.textContent).not.toContain('living redacted');
+  });
+
+  it('resolves archival asset URLs cleanly and inlines portraits and place photos as base64 data URIs', async () => {
+    expect(resolveArchivalAssetUrl('data:image/png;base64,AA==')).toBe('data:image/png;base64,AA==');
+    expect(resolveArchivalAssetUrl('https://cdn.example.org/p.jpg')).toBe('https://cdn.example.org/p.jpg');
+    expect(resolveArchivalAssetUrl('/media/p.jpg', '/kinloom/')).toContain('/kinloom/media/p.jpg');
+    expect(resolveArchivalAssetUrl('/media/p.jpg', '/')).toContain('/media/p.jpg');
+    expect(resolveArchivalAssetUrl('media/p.jpg')).toContain('/media/p.jpg');
+
+    const bundle = createTestBundle(true, true);
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes('missing.jpg')) {
+        return { ok: false, status: 404 } as Response;
+      }
+      return {
+        ok: true,
+        headers: new Headers({ 'content-type': 'image/png' }),
+        arrayBuffer: async () => new Uint8Array([137, 80, 78, 71]).buffer,
+      } as Response;
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await act(async () => {
+      root.render(
+        <ArchivalWallPrintModal
+          open
+          bundle={bundle}
+          familyName="Mercer"
+          baseUrl="/kinloom/"
+          onClose={vi.fn()}
+        />
+      );
+      await new Promise((r) => setTimeout(r, 40));
+    });
+
+    // Living person's portrait must NEVER be fetched
+    const calledUrls = fetchMock.mock.calls.map((c) => String(c[0]));
+    expect(calledUrls.some((u) => u.includes('/kinloom/media/arthur.jpg'))).toBe(true);
+    expect(calledUrls.some((u) => u.includes('/kinloom/media/albany.jpg'))).toBe(true);
+    expect(calledUrls.some((u) => u.includes('secret.jpg'))).toBe(false);
+
+    const previewHtml = container.querySelector('[data-testid="wall-print-svg-preview"]')?.innerHTML ?? '';
+    expect(previewHtml).toContain('data:image/png;base64,');
+
+    // Re-rendering with a different preset reuses the in-memory data-URI cache without refetching
+    const callCountAfterOpen = fetchMock.mock.calls.length;
+    const rollBtn = [...container.querySelectorAll<HTMLButtonElement>('button[role="radio"]')][1];
+    await act(async () => {
+      rollBtn?.click();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(fetchMock.mock.calls.length).toBe(callCountAfterOpen);
+    expect(container.querySelector('[data-testid="wall-print-svg-preview"]')?.innerHTML).toContain(
+      'data:image/png;base64,'
+    );
+
+    vi.unstubAllGlobals();
   });
 
   it('switches across all 5 presets, changes controls, and closes on Escape', () => {
@@ -419,5 +493,30 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
       closeBtn?.click();
     });
     expect(container.querySelector('dialog')).toBeNull();
+  });
+  it('handles fetch network rejections and missing content-type headers gracefully', async () => {
+    const bundle = createTestBundle(true, true);
+    let callIdx = 0;
+    const fetchMock = vi.fn(async () => {
+      callIdx += 1;
+      if (callIdx === 1) {
+        throw new Error('network offline');
+      }
+      return {
+        ok: true,
+        headers: new Headers(),
+        arrayBuffer: async () => new Uint8Array([255, 216, 255]).buffer,
+      } as Response;
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await act(async () => {
+      root.render(<ArchivalWallPrintModal open bundle={bundle} familyName="Mercer" onClose={vi.fn()} />);
+      await new Promise((r) => setTimeout(r, 40));
+    });
+
+    const previewHtml = container.querySelector('[data-testid="wall-print-svg-preview"]')?.innerHTML ?? '';
+    expect(previewHtml).toContain('data:image/jpeg;base64,');
+    vi.unstubAllGlobals();
   });
 });

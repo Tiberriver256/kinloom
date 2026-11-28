@@ -28,6 +28,7 @@ export interface ArchivalWallPrintModalProps {
 }
 
 const SIZE_OPTIONS: readonly ArchivalWallPrintSize[] = ['48x30', '24x36', '36x24', '30x30'];
+const REDACTED_NAME_RE = /^(?:living(?:\s+person)?|redacted|private(?:\s+person)?)$/i;
 
 function triggerBlobDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
@@ -38,6 +39,42 @@ function triggerBlobDownload(blob: Blob, filename: string): void {
   anchor.click();
   anchor.remove();
   URL.revokeObjectURL(url);
+}
+
+export function resolveArchivalAssetUrl(rawUrl: string, baseUrl?: string): string {
+  const trimmed = rawUrl.trim();
+  if (/^(?:data:|blob:|https?:)/i.test(trimmed)) {
+    return trimmed;
+  }
+  const pageBase = document.baseURI || window.location.href;
+  if (baseUrl && baseUrl.trim().length > 0) {
+    const cleanBase = baseUrl.trim().replace(/\/+$/, '');
+    const rel = trimmed.replace(/^\/+/, '');
+    const joined = cleanBase.length > 0 ? `${cleanBase}/${rel}` : `/${rel}`;
+    return new URL(joined, pageBase).href;
+  }
+  return new URL(trimmed, pageBase).href;
+}
+
+async function fetchImageAsDataUri(url: string): Promise<string | null> {
+  try {
+    const response = await fetch(url);
+    if (!response.ok) {
+      return null;
+    }
+    const rawType = response.headers.get('content-type');
+    const contentType = rawType ? (rawType.split(';')[0] as string).trim() : 'image/jpeg';
+    const buffer = await response.arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+    let binary = '';
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+    }
+    return `data:${contentType};base64,${btoa(binary)}`;
+  } catch {
+    return null;
+  }
 }
 
 export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
@@ -53,6 +90,7 @@ export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
   const sizeSelectId = useId();
   const focalSelectId = useId();
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const mediaCacheRef = useRef<Map<string, string>>(new Map());
 
   const [preset, setPreset] = useState<ArchivalWallPrintPreset>('spacetime-tapestry');
   const [size, setSize] = useState<ArchivalWallPrintSize>('48x30');
@@ -61,6 +99,9 @@ export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
   const [includeEvents, setIncludeEvents] = useState<boolean>(true);
   const [exportStatus, setExportStatus] = useState<string>('');
   const [exportingPng, setExportingPng] = useState<boolean>(false);
+  const [portraitDataUris, setPortraitDataUris] = useState<Readonly<Record<string, string>>>({});
+  const [placePhotoDataUris, setPlacePhotoDataUris] = useState<Readonly<Record<string, string>>>({});
+  const [inliningMedia, setInliningMedia] = useState<boolean>(false);
 
   const dialogRef = useDialogFocusTrap({
     open,
@@ -78,6 +119,90 @@ export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
     }
   }, [open, initialFocalPersonId]);
 
+  // Inline all archival portrait & place photo URLs into base64 data URIs so
+  // live preview, standalone SVG downloads, canvas PNG rasterization, and PDF print
+  // render every photograph crisply without cross-origin or blob-SVG blocking.
+  useEffect(() => {
+    if (!open || !includePortraits) {
+      return;
+    }
+
+    const portraitEntries: Array<readonly [string, string]> = [];
+    for (const p of bundle.people) {
+      if (p.is_living || REDACTED_NAME_RE.test(p.full_name.trim())) {
+        continue;
+      }
+      const rawUrl = p.portrait_url ?? p.thumb_url;
+      if (rawUrl && rawUrl.trim().length > 0 && !rawUrl.trim().startsWith('data:')) {
+        portraitEntries.push([p.id, resolveArchivalAssetUrl(rawUrl, baseUrl)]);
+      }
+    }
+
+    const placeEntries: Array<readonly [string, string]> = [];
+    for (const pl of bundle.places) {
+      if (pl.photo_url && pl.photo_url.trim().length > 0 && !pl.photo_url.trim().startsWith('data:')) {
+        placeEntries.push([pl.id, resolveArchivalAssetUrl(pl.photo_url, baseUrl)]);
+      }
+    }
+
+    if (portraitEntries.length === 0 && placeEntries.length === 0) {
+      return;
+    }
+
+    const uniqueUrls = new Set<string>();
+    for (const [, url] of portraitEntries) uniqueUrls.add(url);
+    for (const [, url] of placeEntries) uniqueUrls.add(url);
+
+    const cache = mediaCacheRef.current;
+    const uncachedUrls = [...uniqueUrls].filter((url) => !cache.has(url));
+
+    const applyFromCache = (): void => {
+      const nextPortraits: Record<string, string> = {};
+      for (const [id, url] of portraitEntries) {
+        const uri = cache.get(url);
+        if (uri) {
+          nextPortraits[id] = uri;
+        }
+      }
+      const nextPlaces: Record<string, string> = {};
+      for (const [id, url] of placeEntries) {
+        const uri = cache.get(url);
+        if (uri) {
+          nextPlaces[id] = uri;
+        }
+      }
+      setPortraitDataUris(nextPortraits);
+      setPlacePhotoDataUris(nextPlaces);
+    };
+
+    if (uncachedUrls.length === 0) {
+      applyFromCache();
+      return;
+    }
+
+    let cancelled = false;
+    setInliningMedia(true);
+
+    void Promise.all(
+      uncachedUrls.map(async (url) => {
+        const dataUri = await fetchImageAsDataUri(url);
+        if (dataUri) {
+          cache.set(url, dataUri);
+        }
+      })
+    ).then(() => {
+      if (cancelled) {
+        return;
+      }
+      applyFromCache();
+      setInliningMedia(false);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open, includePortraits, bundle.people, bundle.places, baseUrl]);
+
   const branchLabels = useMemo(() => {
     const map: Record<string, string> = {};
     for (const b of branches) {
@@ -88,7 +213,7 @@ export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
 
   const eligibleFocalOptions = useMemo(() => {
     return bundle.people
-      .filter((p) => !p.is_living && !/^(?:living(?:\s+person)?|redacted)$/i.test(p.full_name.trim()))
+      .filter((p) => !p.is_living && !REDACTED_NAME_RE.test(p.full_name.trim()))
       .sort((a, b) => a.full_name.localeCompare(b.full_name));
   }, [bundle.people]);
 
@@ -106,6 +231,8 @@ export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
       includePortraits,
       includeEvents,
       mediaBaseUrl: baseUrl,
+      portraitDataUris,
+      placePhotoDataUris,
       branchLabels,
     });
   }, [
@@ -118,6 +245,8 @@ export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
     includePortraits,
     includeEvents,
     baseUrl,
+    portraitDataUris,
+    placePhotoDataUris,
     branchLabels,
   ]);
 
@@ -405,7 +534,9 @@ svg { width: 100%; height: auto; max-width: 100vw; max-height: 100vh; display: b
         <div className={cx(styles, 'wall-print-footer')}>
           <output className={cx(styles, 'wall-print-status')} aria-live="polite">
             {exportStatus ||
-              `Ready to export ${printResult.physicalSizeLabel} (${printResult.widthPx} × ${printResult.heightPx} px).`}
+              (inliningMedia
+                ? 'Embedding archival portraits & place photographs…'
+                : `Ready to export ${printResult.physicalSizeLabel} (${printResult.widthPx} × ${printResult.heightPx} px).`)}
           </output>
           <div className={cx(styles, 'wall-print-actions')}>
             <button

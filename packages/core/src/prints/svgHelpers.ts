@@ -57,10 +57,36 @@ export function initials(name: string): string {
   return `${first.charAt(0)}${last.charAt(0)}`.toUpperCase();
 }
 
+const TITLE_PHRASE_RE =
+  /(?:^the\s+|\b(?:archive|family|lineage|line|chronicle|tapestry|atlas|corridor|regions?|county|valley|frontier|prairie|woods)\b|&)/i;
+
+/**
+ * Truncates an archive title, branch label, or place heading at a clean word
+ * boundary without ever reducing words to single-letter initials.
+ */
+export function shortTitle(text: string, maxLen = 36): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= maxLen) {
+    return trimmed;
+  }
+  const slice = trimmed.slice(0, Math.max(4, maxLen - 1)).trimEnd();
+  const lastSpace = slice.lastIndexOf(' ');
+  if (lastSpace >= Math.floor(maxLen * 0.5)) {
+    return `${slice
+      .slice(0, lastSpace)
+      .replace(/[,;·&–-]+$/, '')
+      .trimEnd()}…`;
+  }
+  return `${slice.replace(/[,;·&–-]+$/, '').trimEnd()}…`;
+}
+
 export function shortName(fullName: string, maxLen = 22): string {
   const trimmed = fullName.trim();
   if (trimmed.length <= maxLen) {
     return trimmed;
+  }
+  if (TITLE_PHRASE_RE.test(trimmed)) {
+    return shortTitle(trimmed, maxLen);
   }
   const parts = trimmed.split(/\s+/).filter(Boolean);
   if (parts.length >= 3) {
