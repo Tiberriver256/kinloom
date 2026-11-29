@@ -19,7 +19,7 @@ import type {
 } from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import atomStyles from '../components/Atoms.module.css';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../components/KinloomFooter.js';
@@ -32,7 +32,8 @@ import { cx } from '../lib/cx.js';
 import { useKinloomPlugins } from '../plugins/PluginContext.js';
 import controlStyles from '../styles/Controls.module.css';
 import layoutStyles from '../styles/Layout.module.css';
-import { AdminSettingsShell } from './admin/AdminSettingsShell.js';
+import navStyles from './admin/AdminNavShell.module.css';
+import { type AdminSectionTabId, AdminSettingsShell } from './admin/AdminSettingsShell.js';
 import { AgentTokensSection } from './admin/AgentTokensSection.js';
 import type { AdminConfirmState } from './admin/adminHelpers.js';
 import { FirstRunChecklist } from './admin/FirstRunChecklist.js';
@@ -46,7 +47,69 @@ export interface AdminPageProps {
   extraSettingsPanels?: React.ReactNode;
 }
 
+const ADMIN_TABS: readonly { readonly id: AdminSectionTabId; readonly label: string }[] = [
+  { id: 'access', label: 'People & Access' },
+  { id: 'updates', label: 'Updates & Backups' },
+  { id: 'plugins', label: 'Plugins & Publishing' },
+  { id: 'system', label: 'Diagnostics & Docs' },
+];
+
+function resolveAdminTabFromLocation(searchTab: string | null, hash: string): AdminSectionTabId {
+  if (
+    searchTab === 'access' ||
+    searchTab === 'updates' ||
+    searchTab === 'plugins' ||
+    searchTab === 'system'
+  ) {
+    return searchTab;
+  }
+  const cleanHash = hash.replace(/^#/, '').toLowerCase();
+  if (cleanHash === 'updates' || cleanHash === 'site-updates') {
+    return 'updates';
+  }
+  if (cleanHash === 'plugin-settings' || cleanHash === 'plugins') {
+    return 'plugins';
+  }
+  if (cleanHash === 'diagnostics' || cleanHash === 'docs' || cleanHash === 'changelogs') {
+    return 'system';
+  }
+  return 'access';
+}
+
 export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettingsPanels }) => {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
+  const activeTab = resolveAdminTabFromLocation(searchParams.get('tab'), location.hash);
+  const selectTab = useCallback(
+    (nextTab: AdminSectionTabId) => {
+      const next = new URLSearchParams(searchParams);
+      next.set('tab', nextTab);
+      setSearchParams(next, { replace: true });
+    },
+    [searchParams, setSearchParams]
+  );
+  const handleTabKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
+      let nextTab: (typeof ADMIN_TABS)[number] | undefined;
+      if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        nextTab = ADMIN_TABS[(currentIndex + 1) % ADMIN_TABS.length];
+      } else if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        nextTab = ADMIN_TABS[(currentIndex - 1 + ADMIN_TABS.length) % ADMIN_TABS.length];
+      } else if (event.key === 'Home') {
+        event.preventDefault();
+        nextTab = ADMIN_TABS[0];
+      } else if (event.key === 'End') {
+        event.preventDefault();
+        nextTab = ADMIN_TABS[ADMIN_TABS.length - 1];
+      }
+      if (nextTab) {
+        selectTab(nextTab.id);
+      }
+    },
+    [selectTab]
+  );
   const { session, dataSource, adminDataSource, capabilities } = useArchiveData();
   const onboarding = useOptionalOnboarding();
   const recordOnboardingSignal = onboarding?.recordSignal;
@@ -534,71 +597,129 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
         )}
         {loading && <p className={cx(controlStyles, 'empty-ring-note')}>Loading administration records…</p>}
 
-        <OnboardingChecklistCard surface="admin" />
+        <div
+          className={cx(navStyles, 'admin-nav-bar')}
+          role="tablist"
+          aria-label="Site administration sections"
+          data-testid="admin-nav-tabs"
+        >
+          {ADMIN_TABS.map((tab, idx) => {
+            const selected = activeTab === tab.id;
+            const badge =
+              tab.id === 'access'
+                ? String(users.length)
+                : tab.id === 'updates' && siteUpdates?.available_release
+                  ? `v${siteUpdates.available_release.version}`
+                  : tab.id === 'plugins' && pluginSettings.length > 0
+                    ? String(pluginSettings.length)
+                    : null;
+            return (
+              <button
+                key={tab.id}
+                id={`admin-tab-${tab.id}`}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                aria-controls={`admin-panel-${tab.id}`}
+                tabIndex={selected ? 0 : -1}
+                className={cx(navStyles, selected ? 'admin-nav-tab is-active' : 'admin-nav-tab')}
+                onClick={() => {
+                  selectTab(tab.id);
+                }}
+                onKeyDown={(e) => {
+                  handleTabKeyDown(e, idx);
+                }}
+              >
+                <span>{tab.label}</span>
+                {badge && (
+                  <span
+                    className={cx(
+                      navStyles,
+                      tab.id === 'updates' ? 'admin-nav-badge is-highlight' : 'admin-nav-badge'
+                    )}
+                  >
+                    {badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
 
-        <FirstRunChecklist hasInvites={invites.length > 0} hasAdditionalMembers={users.length > 1} />
+        <div
+          id="admin-panel-access"
+          role="tabpanel"
+          aria-labelledby="admin-tab-access"
+          className={cx(navStyles, 'admin-tab-panel')}
+          hidden={activeTab !== 'access'}
+        >
+          <OnboardingChecklistCard surface="admin" />
 
-        <MembersSection
-          users={users}
-          adminCount={adminCount}
-          currentAdminEmail={currentAdminEmail}
-          busyKey={busyKey}
-          pendingConfirm={pendingConfirm}
-          onSetPendingConfirm={setPendingConfirm}
-          onToggleRole={handleToggleRole}
-        />
+          <FirstRunChecklist hasInvites={invites.length > 0} hasAdditionalMembers={users.length > 1} />
 
-        <InvitesSection
-          invites={invites}
-          inviteLabel={inviteLabel}
-          inviteDays={inviteDays}
-          createdInviteUrl={createdInviteUrl}
-          busyKey={busyKey}
-          copiedKey={copiedKey}
-          pendingConfirm={pendingConfirm}
-          onInviteLabelChange={setInviteLabel}
-          onInviteDaysChange={setInviteDays}
-          onCreateInvite={handleCreateInvite}
-          onDismissCreatedInvite={() => {
-            setCreatedInviteUrl(null);
-          }}
-          onCopyText={copyText}
-          onSetPendingConfirm={setPendingConfirm}
-          onRevokeInvite={handleRevokeInvite}
-        />
+          <MembersSection
+            users={users}
+            adminCount={adminCount}
+            currentAdminEmail={currentAdminEmail}
+            busyKey={busyKey}
+            pendingConfirm={pendingConfirm}
+            onSetPendingConfirm={setPendingConfirm}
+            onToggleRole={handleToggleRole}
+          />
 
-        <AgentTokensSection
-          tokens={tokens}
-          tokenLabel={tokenLabel}
-          tokenScope={tokenScope}
-          revealedSecret={revealedSecret}
-          copiedSecret={copiedSecret}
-          busyKey={busyKey}
-          pendingConfirm={pendingConfirm}
-          onTokenLabelChange={setTokenLabel}
-          onTokenScopeChange={setTokenScope}
-          onCreateToken={handleCreateToken}
-          onCopySecret={() => {
-            if (!revealedSecret) {
-              return;
-            }
-            void navigator.clipboard
-              ?.writeText(revealedSecret.plaintext_secret)
-              .then(() => {
-                setCopiedSecret(true);
-              })
-              .catch(() => {
-                setCopiedSecret(false);
-              });
-          }}
-          onDismissSecret={() => {
-            setRevealedSecret(null);
-          }}
-          onSetPendingConfirm={setPendingConfirm}
-          onRevokeToken={handleRevokeToken}
-        />
+          <InvitesSection
+            invites={invites}
+            inviteLabel={inviteLabel}
+            inviteDays={inviteDays}
+            createdInviteUrl={createdInviteUrl}
+            busyKey={busyKey}
+            copiedKey={copiedKey}
+            pendingConfirm={pendingConfirm}
+            onInviteLabelChange={setInviteLabel}
+            onInviteDaysChange={setInviteDays}
+            onCreateInvite={handleCreateInvite}
+            onDismissCreatedInvite={() => {
+              setCreatedInviteUrl(null);
+            }}
+            onCopyText={copyText}
+            onSetPendingConfirm={setPendingConfirm}
+            onRevokeInvite={handleRevokeInvite}
+          />
+
+          <AgentTokensSection
+            tokens={tokens}
+            tokenLabel={tokenLabel}
+            tokenScope={tokenScope}
+            revealedSecret={revealedSecret}
+            copiedSecret={copiedSecret}
+            busyKey={busyKey}
+            pendingConfirm={pendingConfirm}
+            onTokenLabelChange={setTokenLabel}
+            onTokenScopeChange={setTokenScope}
+            onCreateToken={handleCreateToken}
+            onCopySecret={() => {
+              if (!revealedSecret) {
+                return;
+              }
+              void navigator.clipboard
+                ?.writeText(revealedSecret.plaintext_secret)
+                .then(() => {
+                  setCopiedSecret(true);
+                })
+                .catch(() => {
+                  setCopiedSecret(false);
+                });
+            }}
+            onDismissSecret={() => {
+              setRevealedSecret(null);
+            }}
+            onSetPendingConfirm={setPendingConfirm}
+            onRevokeToken={handleRevokeToken}
+          />
+        </div>
 
         <AdminSettingsShell
+          activeTab={activeTab}
           diagnostics={diagnostics}
           diagnosticsLoading={diagnosticsLoading}
           diagnosticsError={diagnosticsError}

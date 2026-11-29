@@ -11,14 +11,19 @@ import type {
   UpdateSiteUpdatePolicyRequest,
 } from '@kinloom/core';
 import type React from 'react';
+import { cx } from '../../lib/cx.js';
 import { PluginSlot } from '../../plugins/PluginContext.js';
 import { AdminDocsSection } from './AdminDocsSection.js';
+import navStyles from './AdminNavShell.module.css';
 import { ChangelogsSection } from './ChangelogsSection.js';
 import { PluginSettingsSection } from './PluginSettingsSection.js';
 import { SiteUpdatesSection } from './SiteUpdatesSection.js';
 import { SystemDiagnosticsSection } from './SystemDiagnosticsSection.js';
 
+export type AdminSectionTabId = 'access' | 'updates' | 'plugins' | 'system';
+
 export interface AdminSettingsShellProps {
+  readonly activeTab?: AdminSectionTabId;
   readonly diagnostics: AdminDiagnosticsReport | null;
   readonly diagnosticsLoading: boolean;
   readonly diagnosticsError: string | null;
@@ -55,12 +60,31 @@ export interface AdminSettingsShellProps {
   readonly extraPanels?: React.ReactNode;
 }
 
+const PanelContainer: React.FC<{
+  readonly id: string;
+  readonly tabId: string;
+  readonly isTabbed: boolean;
+  readonly hidden: boolean;
+  readonly className: string;
+  readonly children: React.ReactNode;
+}> = ({ id, tabId, isTabbed, hidden, className, children }) =>
+  isTabbed ? (
+    <div id={id} role="tabpanel" aria-labelledby={tabId} className={className} hidden={hidden}>
+      {children}
+    </div>
+  ) : (
+    <div id={id} className={className}>
+      {children}
+    </div>
+  );
+
 /**
  * Composable Admin Settings area inside AdminPage.
- * Hosts Core Application Settings & Diagnostics, declarative Plugins & Integrations settings,
- * and plugin-contributed adminSettings panels.
+ * Hosts Updates & Backups, Plugins & Publishing, and Diagnostics & Docs in dedicated tab panels
+ * when `activeTab` is provided, or renders all sections directly when mounted standalone.
  */
 export const AdminSettingsShell: React.FC<AdminSettingsShellProps> = ({
+  activeTab,
   diagnostics,
   diagnosticsLoading,
   diagnosticsError,
@@ -91,60 +115,91 @@ export const AdminSettingsShell: React.FC<AdminSettingsShellProps> = ({
   onApplySiteUpdate,
   onRollbackSiteUpdate,
   extraPanels,
-}) => (
-  <div data-testid="admin-settings-shell">
-    {siteUpdatesSupported &&
-      onCheckSiteUpdates &&
-      onUpdateSiteUpdatePolicy &&
-      onApplySiteUpdate &&
-      onRollbackSiteUpdate && (
-        <SiteUpdatesSection
-          updates={siteUpdates}
-          loading={siteUpdatesLoading}
-          error={siteUpdatesError}
-          supported={siteUpdatesSupported}
-          onCheckUpdates={onCheckSiteUpdates}
-          onUpdatePolicy={onUpdateSiteUpdatePolicy}
-          onApplyUpdate={onApplySiteUpdate}
-          onRollbackUpdate={onRollbackSiteUpdate}
+}) => {
+  const isTabbed = activeTab !== undefined;
+  const panelClass = cx(navStyles, 'admin-tab-panel');
+
+  return (
+    <div data-testid="admin-settings-shell">
+      <PanelContainer
+        id="admin-panel-updates"
+        tabId="admin-tab-updates"
+        isTabbed={isTabbed}
+        className={panelClass}
+        hidden={isTabbed && activeTab !== 'updates'}
+      >
+        {siteUpdatesSupported &&
+          onCheckSiteUpdates &&
+          onUpdateSiteUpdatePolicy &&
+          onApplySiteUpdate &&
+          onRollbackSiteUpdate && (
+            <SiteUpdatesSection
+              updates={siteUpdates}
+              loading={siteUpdatesLoading}
+              error={siteUpdatesError}
+              supported={siteUpdatesSupported}
+              onCheckUpdates={onCheckSiteUpdates}
+              onUpdatePolicy={onUpdateSiteUpdatePolicy}
+              onApplyUpdate={onApplySiteUpdate}
+              onRollbackUpdate={onRollbackSiteUpdate}
+            />
+          )}
+      </PanelContainer>
+
+      <PanelContainer
+        id="admin-panel-plugins"
+        tabId="admin-tab-plugins"
+        isTabbed={isTabbed}
+        className={panelClass}
+        hidden={isTabbed && activeTab !== 'plugins'}
+      >
+        {pluginSettingsSupported && onRefreshPluginSettings && onUpdatePluginSettings && (
+          <div id="plugin-settings">
+            <PluginSettingsSection
+              plugins={pluginSettings}
+              loading={pluginSettingsLoading}
+              error={pluginSettingsError}
+              supported={pluginSettingsSupported}
+              onRefresh={onRefreshPluginSettings}
+              onUpdatePlugin={onUpdatePluginSettings}
+            />
+          </div>
+        )}
+        <PluginSlot name="adminSettings" />
+        {extraPanels}
+      </PanelContainer>
+
+      <PanelContainer
+        id="admin-panel-system"
+        tabId="admin-tab-system"
+        isTabbed={isTabbed}
+        className={panelClass}
+        hidden={isTabbed && activeTab !== 'system'}
+      >
+        <div id="diagnostics">
+          <SystemDiagnosticsSection
+            report={diagnostics}
+            loading={diagnosticsLoading}
+            error={diagnosticsError}
+            supported={diagnosticsSupported}
+            onRefresh={onRefreshDiagnostics}
+          />
+        </div>
+        <AdminDocsSection
+          docs={docs}
+          loading={docsLoading}
+          error={docsError}
+          supported={docsSupported}
+          onRefresh={onRefreshDocs ?? (async () => {})}
         />
-      )}
-    <div id="diagnostics">
-      <SystemDiagnosticsSection
-        report={diagnostics}
-        loading={diagnosticsLoading}
-        error={diagnosticsError}
-        supported={diagnosticsSupported}
-        onRefresh={onRefreshDiagnostics}
-      />
+        <ChangelogsSection
+          changelogs={changelogs}
+          loading={changelogsLoading}
+          error={changelogsError}
+          supported={changelogsSupported}
+          onRefresh={onRefreshChangelogs ?? (async () => {})}
+        />
+      </PanelContainer>
     </div>
-    {pluginSettingsSupported && onRefreshPluginSettings && onUpdatePluginSettings && (
-      <div id="plugin-settings">
-        <PluginSettingsSection
-          plugins={pluginSettings}
-          loading={pluginSettingsLoading}
-          error={pluginSettingsError}
-          supported={pluginSettingsSupported}
-          onRefresh={onRefreshPluginSettings}
-          onUpdatePlugin={onUpdatePluginSettings}
-        />
-      </div>
-    )}
-    <AdminDocsSection
-      docs={docs}
-      loading={docsLoading}
-      error={docsError}
-      supported={docsSupported}
-      onRefresh={onRefreshDocs ?? (async () => {})}
-    />
-    <ChangelogsSection
-      changelogs={changelogs}
-      loading={changelogsLoading}
-      error={changelogsError}
-      supported={changelogsSupported}
-      onRefresh={onRefreshChangelogs ?? (async () => {})}
-    />
-    <PluginSlot name="adminSettings" />
-    {extraPanels}
-  </div>
-);
+  );
+};

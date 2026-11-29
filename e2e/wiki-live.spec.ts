@@ -590,6 +590,7 @@ test('10. Admin Settings & Diagnostics enforces admin RBAC and renders redacted 
   ]);
 
   await page.goto(`${wiki.baseUrl}/admin`);
+  await page.getByRole('tab', { name: /Diagnostics & Docs/i }).click();
   const diagSection = page.getByTestId('admin-system-diagnostics');
   await expect(diagSection).toBeVisible();
   await expect(diagSection).toContainText('Core Application Settings & Diagnostics');
@@ -651,6 +652,7 @@ test('11. Declarative Plugin Settings UI enforces RBAC, masks write-only secrets
   ]);
 
   await page.goto(`${wiki.baseUrl}/admin`);
+  await page.getByRole('tab', { name: /Plugins & Publishing/i }).click();
   const pluginSection = page.getByTestId('admin-plugin-settings');
   await expect(pluginSection).toBeVisible();
   await expect(pluginSection).toContainText('Plugins & Integrations');
