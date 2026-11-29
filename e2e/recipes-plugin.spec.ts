@@ -110,10 +110,13 @@ test('opt-in Family Recipe Box browse, filter, detail, PersonPage slot, IndexPag
 
     await page.goto(`${wiki.baseUrl}/api/auth/invite/${wiki.inviteToken}`);
 
-    // 1. IndexPage renders IndexRecipesWidget shelf and Recipes nav pill
+    // 1. IndexPage renders IndexRecipesWidget shelf and Recipes nav item under More
     const primaryNav = page.getByRole('navigation', { name: 'Primary' });
+    const moreBtn = primaryNav.getByRole('button', { name: 'More archive sections' });
+    await moreBtn.click();
     const recipesLink = primaryNav.getByRole('link', { name: 'Recipes' });
     await expect(recipesLink).toBeVisible();
+    await moreBtn.click();
     await expect(page.locator('[data-slot="indexWidgets"]')).toContainText('Prairie Cornmeal Johnnycakes');
 
     // 2. PersonPage renders personRelated Heirloom Recipes panel for deceased Abraham Lincoln
@@ -121,20 +124,25 @@ test('opt-in Family Recipe Box browse, filter, detail, PersonPage slot, IndexPag
     await expect(page.getByRole('heading', { name: 'Heirloom Recipes' })).toBeVisible();
     await expect(page.locator('[data-slot="personRelated"]')).toContainText('Prairie Cornmeal Johnnycakes');
 
-    // 3. Click Recipes nav link -> browse & filter catalog
+    // 3. Click Recipes nav link under More -> browse & filter catalog
+    await moreBtn.click();
     await recipesLink.click();
     await expect(page).toHaveURL(/\/recipes$/);
     await expect(page.getByRole('heading', { name: 'Family Recipe Box', level: 1 })).toBeVisible();
+    await moreBtn.click();
     await expect(recipesLink).toHaveAttribute('aria-current', 'page');
+    await moreBtn.click();
 
     await page.getByLabel('Course').selectOption('breakfast');
     await expect(page.getByRole('link', { name: 'Prairie Cornmeal Johnnycakes' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Spiced Gingerbread Loaf' })).toHaveCount(0);
 
-    // 4. Open recipe detail -> nav pill remains active via navMatchPrefix
+    // 4. Open recipe detail -> nav link remains active via navMatchPrefix
     await page.getByRole('link', { name: 'Prairie Cornmeal Johnnycakes' }).click();
     await expect(page).toHaveURL(/\/recipes\/prairie-cornmeal-johnnycakes$/);
+    await moreBtn.click();
     await expect(recipesLink).toHaveAttribute('aria-current', 'page');
+    await moreBtn.click();
     await expect(page.getByRole('heading', { name: 'Prairie Cornmeal Johnnycakes', level: 1 })).toBeVisible();
     await expect(page.getByRole('link', { name: /Attributed to Abraham Lincoln/ })).toBeVisible();
     await expect(page.getByText('1 cup stone-ground cornmeal')).toBeVisible();

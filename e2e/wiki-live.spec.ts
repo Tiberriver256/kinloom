@@ -546,6 +546,10 @@ test('9. KinloomUiPlugin mounts custom /stories/demo-reel route and personDetail
   await expect(slot).toBeVisible();
   await expect(slot).toContainText('Archival Story Spotlight: Abraham Lincoln');
 
+  await page
+    .getByRole('navigation', { name: 'Primary' })
+    .getByRole('button', { name: 'More archive sections' })
+    .click();
   await page.locator('.nav-links a', { hasText: 'Stories' }).click();
   await expect(page).toHaveURL(/\/stories\/demo-reel$/);
   await expect(page.getByTestId('demo-reel-page')).toBeVisible();

@@ -14,14 +14,18 @@ test('map route filters by migration era, steps through journey stops, and handl
   await expect(page.getByLabel('Filter migration map by person')).toContainText(/All People \(\d+\)/);
   await expect(page.locator('.map-canvas')).toBeVisible();
 
-  // Era filter buttons from kinloom.config.yaml
-  const prairieBtn = page.getByRole('button', { name: /Illinois Prairie/ });
-  await expect(prairieBtn).toBeVisible();
-  await prairieBtn.click();
-  await expect(prairieBtn).toHaveAttribute('aria-pressed', 'true');
+  // Stage filter select from kinloom.config.yaml
+  const stageSelect = page.getByLabel('Filter migration map by stage');
+  await expect(stageSelect).toBeVisible();
+  const prairieVal = await stageSelect
+    .locator('option', { hasText: 'Illinois Prairie' })
+    .getAttribute('value');
+  expect(prairieVal).toBeTruthy();
+  await stageSelect.selectOption(prairieVal ?? '');
+  await expect(stageSelect).toHaveValue(prairieVal ?? '');
 
-  // Reset to all eras and step through journey playback
-  await page.getByRole('button', { name: /All Stages/ }).click();
+  // Reset to all stages and step through journey playback
+  await stageSelect.selectOption('all');
   await page.getByRole('button', { name: 'Next →' }).click();
   const stopCard = page.getByRole('region', { name: 'Selected stop details' });
   await expect(stopCard).toBeVisible();
@@ -62,9 +66,9 @@ test('map toolbar prevents desktop era clipping, keeps mobile selects and route 
   );
 
   for (const vp of [
-    { width: 1440, height: 900, expectIllinoisPrairie: true, expectMoreMenu: false },
-    { width: 1280, height: 800, expectIllinoisPrairie: true, expectMoreMenu: false },
-    { width: 1024, height: 768, expectIllinoisPrairie: false, expectMoreMenu: true },
+    { width: 1440, height: 900 },
+    { width: 1280, height: 800 },
+    { width: 1024, height: 768 },
   ]) {
     await page.setViewportSize({ width: vp.width, height: vp.height });
     await page.goto('/map');
@@ -77,40 +81,18 @@ test('map toolbar prevents desktop era clipping, keeps mobile selects and route 
       const canvasHost = document.querySelector('.map-canvas')?.getBoundingClientRect();
       const glCanvas = document.querySelector('.maplibregl-canvas')?.getBoundingClientRect();
       const toolbar = document.querySelector('.map-toolbar')?.getBoundingClientRect();
-      const presets = document
-        .querySelector('fieldset[aria-label="Filter migration map by era"]')
-        ?.getBoundingClientRect();
-      const routeMode = document
-        .querySelector('fieldset[aria-label="Full lineage route mode"]')
-        ?.getBoundingClientRect();
-      const eraButtons = [
-        ...document.querySelectorAll<HTMLButtonElement>(
-          'fieldset[aria-label="Filter migration map by era"] button'
-        ),
-      ].map((btn) => {
-        const rect = btn.getBoundingClientRect();
-        return {
-          text: btn.textContent?.trim() ?? '',
-          left: Math.round(rect.left),
-          right: Math.round(rect.right),
-          overflowsPresets: presets ? rect.right - presets.right : 999,
-          overlapsRouteMode: routeMode ? rect.right - routeMode.left : -999,
-          clippedText: btn.scrollWidth - btn.clientWidth,
-        };
-      });
-      const moreBtn = document.querySelector<HTMLButtonElement>('.map-toolbar button[aria-haspopup="menu"]');
       const stageLegendCount = document.querySelectorAll('.map-stage-legend').length;
-      const swatchCount = document.querySelectorAll(
-        'fieldset[aria-label="Filter migration map by era"] .map-era-swatch'
-      ).length;
+      const stageOptions = [
+        ...document.querySelectorAll<HTMLOptionElement>(
+          'select[aria-label="Filter migration map by stage"] option'
+        ),
+      ].map((opt) => opt.textContent?.trim() ?? '');
       return {
         docOverflow: document.documentElement.scrollWidth - window.innerWidth,
         toolbarHeight: toolbar ? Math.round(toolbar.height) : 999,
         toolbarRight: toolbar ? Math.round(toolbar.right) : 9999,
-        eraButtons,
         stageLegendCount,
-        swatchCount,
-        moreBtnText: moreBtn?.textContent?.trim() ?? null,
+        stageOptions,
         canvasRightGap: main && glCanvas ? Math.round(Math.abs(main.right - glCanvas.right)) : 999,
         canvasBottomGap: main && glCanvas ? Math.round(Math.abs(main.bottom - glCanvas.bottom)) : 999,
         hostRightGap: main && canvasHost ? Math.round(Math.abs(main.right - canvasHost.right)) : 999,
@@ -123,63 +105,14 @@ test('map toolbar prevents desktop era clipping, keeps mobile selects and route 
     expect(metrics.toolbarRight, `Toolbar right edge at ${vp.width}px`).toBeLessThanOrEqual(vp.width);
     expect(metrics.stageLegendCount, `Duplicate stage legend removed at ${vp.width}px`).toBe(0);
     expect(
-      metrics.swatchCount,
-      `Era color swatches embedded in toolbar at ${vp.width}px`
-    ).toBeGreaterThanOrEqual(1);
-    expect(metrics.eraButtons.length, `Visible era buttons at ${vp.width}px`).toBeGreaterThanOrEqual(2);
-    if (vp.expectIllinoisPrairie) {
-      expect(
-        metrics.eraButtons.some((btn) => /Illinois Prairie/.test(btn.text)),
-        `Illinois Prairie stage directly visible without More popover at ${vp.width}px`
-      ).toBe(true);
-    }
-    if (vp.expectMoreMenu) {
-      expect(metrics.moreBtnText, `Overflow More menu rendered at ${vp.width}px`).not.toBeNull();
-    }
-    for (const btn of metrics.eraButtons) {
-      expect(btn.overflowsPresets, `Button "${btn.text}" clipped at ${vp.width}px`).toBeLessThanOrEqual(1);
-      expect(
-        btn.overlapsRouteMode,
-        `Button "${btn.text}" overlaps route mode at ${vp.width}px`
-      ).toBeLessThanOrEqual(0);
-      expect(btn.clippedText, `Button "${btn.text}" text clipped at ${vp.width}px`).toBeLessThanOrEqual(1);
-    }
+      metrics.stageOptions.some((opt) => /Illinois Prairie/.test(opt)),
+      `Illinois Prairie stage available in Stage select at ${vp.width}px`
+    ).toBe(true);
     expect(metrics.canvasRightGap, `Canvas right sliver at ${vp.width}px`).toBeLessThanOrEqual(1);
     expect(metrics.canvasBottomGap, `Canvas bottom sliver at ${vp.width}px`).toBeLessThanOrEqual(1);
     expect(metrics.hostRightGap, `Host right sliver at ${vp.width}px`).toBeLessThanOrEqual(1);
     expect(metrics.hostBottomGap, `Host bottom sliver at ${vp.width}px`).toBeLessThanOrEqual(1);
-
-    if (metrics.moreBtnText) {
-      const moreBtn = page.locator('.map-toolbar button[aria-haspopup="menu"]');
-      await moreBtn.click();
-      const menuItems = page.locator('[role="menu"] [role="menuitemradio"]');
-      await expect(menuItems.first()).toBeVisible();
-      const promotedText = (await menuItems.first().textContent())?.trim() ?? '';
-      await menuItems.first().click();
-      await expect(page.locator('[role="menu"]')).toHaveCount(0);
-      const promotedLabel = promotedText.replace(/\(\d+\)$/, '').trim();
-      await expect(
-        page.locator('fieldset[aria-label="Filter migration map by era"] button[aria-pressed="true"]')
-      ).toContainText(promotedLabel);
-    }
   }
-
-  // Verify 1280x720 retains direct stage visibility even under wider Linux font metrics
-  await page.setViewportSize({ width: 1280, height: 720 });
-  await page.goto('/map');
-  await expect(page.locator('.map-toolbar')).toBeVisible();
-  await page.addStyleTag({
-    content: '.map-toolbar button, .map-toolbar span { letter-spacing: 0.02em !important; }',
-  });
-  await page.evaluate(() => window.dispatchEvent(new Event('resize')));
-  await expect(page.getByRole('button', { name: /Illinois Prairie/ })).toBeVisible();
-  const wide1280Right = await page.evaluate(() => {
-    const toolbar = document.querySelector('.map-toolbar')?.getBoundingClientRect();
-    return toolbar ? Math.ceil(toolbar.right) : 9999;
-  });
-  expect(wide1280Right, 'Toolbar fits within 1280px even under widened font metrics').toBeLessThanOrEqual(
-    1280
-  );
 
   await page.setViewportSize({ width: 360, height: 800 });
   await page.goto('/map');
@@ -255,9 +188,7 @@ test('map toolbar prevents desktop era clipping, keeps mobile selects and route 
   // Open mobile Filters popover, verify person select + era swatch buttons, close cleanly
   await page.locator('.map-filters-toggle-btn').click();
   await expect(page.getByLabel('Filter migration map by person')).toBeVisible();
-  await expect(
-    page.locator('fieldset[aria-label="Filter migration map by era"] .map-era-swatch').first()
-  ).toBeVisible();
+  await expect(page.getByLabel('Filter migration map by stage')).toBeVisible();
   await page.getByRole('button', { name: 'Close map filters' }).click();
 
   await page.getByRole('button', { name: 'Chronological' }).click();

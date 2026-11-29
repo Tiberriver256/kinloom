@@ -189,11 +189,12 @@ export const PersonProfileHeader: React.FC<PersonProfileHeaderProps> = ({
                 </span>
                 <span>{completeness.label}</span>
               </span>
-            ) : (
-              person.has_primary_source !== undefined && (
-                <CitationBadge hasPrimarySource={person.has_primary_source} />
-              )
-            )}
+            ) : null}
+            {person.has_primary_source === false ? (
+              <CitationBadge hasPrimarySource={false} />
+            ) : !completeness && person.has_primary_source !== undefined ? (
+              <CitationBadge hasPrimarySource={person.has_primary_source} />
+            ) : null}
           </div>
           {person.alt_names.length > 0 && (
             <div className={cx(personStyles, 'person-alt-names')}>

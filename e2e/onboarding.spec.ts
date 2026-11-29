@@ -24,22 +24,19 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
       waitUntil: 'networkidle',
     });
     const card = page.getByTestId('onboarding-checklist-card');
-    await expect(card).toBeVisible();
-    await expect(card).toContainText('Reader guide');
-    await expect(card).toContainText('0/5');
-    await expect(card).not.toContainText('Listen to a narrated story');
-    const collapsedHeight = await card.evaluate((el) => Math.round(el.getBoundingClientRect().height));
-    expect(collapsedHeight).toBeLessThanOrEqual(48);
+    await expect(card).toHaveCount(0);
 
     const mobileOverflowCollapsed = await page.evaluate(
       () => document.documentElement.scrollWidth - window.innerWidth
     );
     expect(mobileOverflowCollapsed).toBeLessThanOrEqual(1);
 
-    // Expand checklist on demand from the compact strip
-    const openBtn = card.getByRole('button', { name: 'Open Reader guide' });
-    await expect(openBtn).toHaveAttribute('aria-expanded', 'false');
-    await openBtn.click();
+    // Open checklist on demand via Archive menu -> Getting Started Checklist
+    await page.getByRole('button', { name: 'Archive menu' }).click();
+    await expect(page.getByRole('button', { name: 'Getting Started Checklist' })).toBeVisible();
+    await page.getByRole('button', { name: 'Getting Started Checklist' }).click();
+    await expect(card).toBeVisible();
+    await expect(card).toContainText('Reader Guide');
     await expect(card).toContainText('Listen to a narrated story');
 
     const mobileOverflow = await page.evaluate(
@@ -110,15 +107,18 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
 
     const guideBtn = page.getByRole('button', { name: 'Guide', exact: true });
     await guideBtn.click();
-    await page.getByRole('menuitem', { name: 'Getting Started Checklist' }).click();
-    await expect(page.getByTestId('onboarding-checklist-card')).toBeVisible();
-
-    await guideBtn.click();
     await page.getByRole('menuitem', { name: 'Keyboard Shortcuts' }).click();
     await expect(page.getByRole('heading', { name: 'Keyboard Shortcuts' })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('heading', { name: 'Keyboard Shortcuts' })).toHaveCount(0);
 
+    await guideBtn.click();
+    await page.getByRole('menuitem', { name: 'Getting Started Checklist' }).click();
+    await expect(page.getByTestId('onboarding-checklist-card')).toBeVisible();
+
+    // Dismiss inline checklist so Guide button reappears (#111 deduplication), then reset progress
+    await page.getByRole('button', { name: 'Dismiss checklist' }).click();
+    await expect(page.getByTestId('onboarding-checklist-card')).toHaveCount(0);
     await guideBtn.click();
     await page.getByRole('menuitem', { name: 'Reset Tutorial & Onboarding Progress' }).click();
     await expect(page.getByTestId('onboarding-checklist-card')).toContainText('0 of 5 steps completed');

@@ -525,9 +525,9 @@ test.describe('Full-stack Miniflare D1+R2 all-plugins E2E (ARCHIVE_MODE=private)
 
     const bars = page.getByTestId('narrative-audio-margin-bar');
     await expect(bars).toHaveCount(3);
-    const bioBar = bars.filter({ hasText: 'Listen to Biography · Charon' });
-    const storyBar = bars.filter({ hasText: 'Listen to Story · Puck' });
-    const noteBar = bars.filter({ hasText: 'Listen to Research Note · Aoede' });
+    const bioBar = bars.filter({ hasText: 'Listen to Biography' });
+    const storyBar = bars.filter({ hasText: 'Listen to Story' });
+    const noteBar = bars.filter({ hasText: 'Listen to Research Note' });
     await expect(bioBar).toHaveCount(1);
     await expect(storyBar).toHaveCount(1);
     await expect(noteBar).toHaveCount(1);
@@ -536,18 +536,18 @@ test.describe('Full-stack Miniflare D1+R2 all-plugins E2E (ARCHIVE_MODE=private)
     await storyBar.getByRole('button', { name: /Listen to Evening on Eighth Street/i }).click();
     const dock = page.getByTestId('narrative-audio-dock');
     await expect(dock).toBeVisible();
-    await expect(dock).toContainText('Story Narration (Puck)');
+    await expect(dock).toContainText('Story Narration');
 
     await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Places' }).click();
     await expect(page).toHaveURL(/\/places$/);
     await expect(dock).toBeVisible();
-    await expect(dock).toContainText('Story Narration (Puck)');
+    await expect(dock).toContainText('Story Narration');
 
     // Return to person page and trigger missing-audio Research Note -> graceful onError alert!
     await page.goto(`${harness.baseUrl}/person/abraham-lincoln-1809`);
     await page
       .getByTestId('narrative-audio-margin-bar')
-      .filter({ hasText: 'Listen to Research Note · Aoede' })
+      .filter({ hasText: 'Listen to Research Note' })
       .getByRole('button', { name: /Listen to Sangamon County Deed Proof Note/i })
       .click();
     await expect(page.getByTestId('narrative-audio-error')).toBeVisible();
@@ -697,7 +697,9 @@ test.describe('Full-stack Miniflare D1+R2 all-plugins E2E (ARCHIVE_MODE=public)'
       .first<{ total: number }>();
     expect(viewsAfterPublicVisit?.total ?? 0).toBe(1);
 
-    await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Recipes' }).click();
+    const primaryNav = page.getByRole('navigation', { name: 'Primary' });
+    await primaryNav.getByRole('button', { name: 'More archive sections' }).click();
+    await primaryNav.getByRole('link', { name: 'Recipes' }).click();
     await expect(page).toHaveURL(/\/recipes$/);
     await expect(page.getByRole('heading', { name: 'Family Recipe Box', level: 1 })).toBeVisible();
   });

@@ -18,12 +18,7 @@ test.describe('People landing mobile editorial layout (#89, #90)', () => {
         expect(storageLen, `fresh visitor localStorage at ${vp.name}`).toBe(0);
 
         const guideStrip = page.getByTestId('onboarding-checklist-card');
-        await expect(guideStrip).toBeVisible();
-        await expect(guideStrip).toContainText('Reader guide');
-        await expect(guideStrip.getByRole('button', { name: 'Open Reader guide' })).toHaveAttribute(
-          'aria-expanded',
-          'false'
-        );
+        await expect(guideStrip).toHaveCount(0);
 
         const metrics = await page.evaluate(() => {
           const strip = document.querySelector('[data-testid="onboarding-checklist-card"]');
@@ -56,7 +51,7 @@ test.describe('People landing mobile editorial layout (#89, #90)', () => {
         });
 
         expect(metrics.docOverflowX, `docOverflowX at ${vp.name}`).toBeLessThanOrEqual(1);
-        expect(metrics.guideStripHeight, `guideStripHeight at ${vp.name}`).toBeLessThanOrEqual(48);
+        expect(metrics.guideStripHeight, `guideStrip absent on fresh landing at ${vp.name}`).toBe(9999);
         expect(metrics.firstCardTop, `firstCardTop at ${vp.name}`).toBeLessThan(420);
         expect(metrics.visibleAboveFold, `visibleAboveFold at ${vp.name}`).toBeGreaterThanOrEqual(3);
         expect(metrics.headingTitle).toBe('Before 1700(8)');

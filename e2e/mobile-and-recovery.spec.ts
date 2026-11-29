@@ -297,7 +297,7 @@ test('Mobile 360px/390px Dark Mode & Desktop 1280px: zero title truncation, Trun
       borderBottomWidth: cs.borderBottomWidth,
     };
   });
-  expect(jumpStyle.color).toBe('rgb(245, 204, 143)');
+  expect(jumpStyle.color).toBe('rgb(246, 209, 145)');
   expect(jumpStyle.backgroundColor).toBe('rgba(0, 0, 0, 0)');
   expect(jumpStyle.borderBottomWidth).toBe('2px');
 

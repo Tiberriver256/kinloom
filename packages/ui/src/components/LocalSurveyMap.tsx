@@ -105,7 +105,7 @@ export const LocalSurveyMap: React.FC<LocalSurveyMapProps> = ({
 
   const compassBox = useMemo<SurveyBox>(() => ({ x1: width - 34, x2: width - 2, y1: 2, y2: 34 }), [width]);
 
-  const edgeBadgeFontSize = compact ? 9.5 : isNarrow ? 9.5 : 10.5;
+  const edgeBadgeFontSize = compact ? 9.5 : 12.5;
   const edgeBadgeLayouts = useMemo(
     () =>
       computeEdgeBadgeLayouts({
@@ -398,7 +398,7 @@ export const LocalSurveyMap: React.FC<LocalSurveyMapProps> = ({
                   x={lbl.lx}
                   y={lbl.ly}
                   textAnchor={lbl.anchor}
-                  fontSize={isNarrow ? '10.5' : '11.5'}
+                  fontSize="12.5"
                   fontFamily="var(--font-ui)"
                   fill={m.inRadius ? 'var(--surface-header)' : 'var(--text-secondary)'}
                   paintOrder="stroke"
@@ -467,7 +467,7 @@ export const LocalSurveyMap: React.FC<LocalSurveyMapProps> = ({
           x={centerPlacement.x}
           y={centerPlacement.titleY}
           textAnchor={centerPlacement.anchor}
-          fontSize={compact ? '11.5' : isNarrow ? '11.5' : '12'}
+          fontSize={compact ? '11.5' : '13'}
           fontWeight="700"
           fontFamily="var(--font-ui)"
           fill="var(--surface-header)"
