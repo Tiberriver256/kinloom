@@ -3,7 +3,7 @@ import type React from 'react';
 import { useEffect, useState } from 'react';
 import { prefersReducedMotion } from '../../browser/motion.js';
 import { cx } from '../../lib/cx.js';
-import { resolveTutorialMediaMode } from '../../lib/tutorialModel.js';
+import { resolveTutorialMediaMode, type TutorialMediaDisplayMode } from '../../lib/tutorialModel.js';
 import styles from './TutorialModal.module.css';
 
 export interface TutorialMediaStageProps {
@@ -13,6 +13,7 @@ export interface TutorialMediaStageProps {
   readonly baseUrl: string;
   readonly mediaBaseUrl?: string | undefined;
   readonly reducedMotionOverride?: boolean | undefined;
+  readonly onModeKindChange?: ((kind: TutorialMediaDisplayMode['kind']) => void) | undefined;
 }
 
 export const TutorialMediaStage: React.FC<TutorialMediaStageProps> = ({
@@ -22,13 +23,16 @@ export const TutorialMediaStage: React.FC<TutorialMediaStageProps> = ({
   baseUrl,
   mediaBaseUrl,
   reducedMotionOverride,
+  onModeKindChange,
 }) => {
   const [videoFailed, setVideoFailed] = useState(false);
+  const [imageFailed, setImageFailed] = useState(false);
 
-  // Reset video error state whenever the active step changes.
+  // Reset media error state whenever the active step changes.
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset media error state per step id
   useEffect(() => {
     setVideoFailed(false);
+    setImageFailed(false);
   }, [step.id]);
 
   const reducedMotion = reducedMotionOverride ?? prefersReducedMotion();
@@ -36,11 +40,19 @@ export const TutorialMediaStage: React.FC<TutorialMediaStageProps> = ({
     step,
     reducedMotion,
     videoFailed,
+    imageFailed,
     mediaBaseUrl,
     baseUrl,
   });
 
+  useEffect(() => {
+    onModeKindChange?.(mode.kind);
+  }, [mode.kind, onModeKindChange]);
+
   if (mode.kind === 'video') {
+    const handleVideoFailure = (): void => {
+      setVideoFailed(true);
+    };
     return (
       <div className={cx(styles, 'tutorial-media-frame')} data-testid="tutorial-video-stage">
         <video
@@ -51,12 +63,16 @@ export const TutorialMediaStage: React.FC<TutorialMediaStageProps> = ({
           playsInline
           poster={mode.posterUrl}
           aria-label={mode.posterAlt}
-          onError={() => {
-            setVideoFailed(true);
-          }}
+          onError={handleVideoFailure}
         >
-          {mode.webmUrl && <source src={mode.webmUrl} type="video/webm" />}
-          {mode.mp4Url && <source src={mode.mp4Url} type="video/mp4" />}
+          {mode.webmUrl && (
+            <source
+              src={mode.webmUrl}
+              type="video/webm"
+              onError={!mode.mp4Url ? handleVideoFailure : undefined}
+            />
+          )}
+          {mode.mp4Url && <source src={mode.mp4Url} type="video/mp4" onError={handleVideoFailure} />}
           {mode.captionsVttUrl && (
             <track kind="captions" src={mode.captionsVttUrl} srcLang="en" label="English captions" default />
           )}
@@ -80,6 +96,9 @@ export const TutorialMediaStage: React.FC<TutorialMediaStageProps> = ({
             alt={mode.posterAlt}
             loading="lazy"
             className={cx(styles, 'tutorial-slide-img')}
+            onError={() => {
+              setImageFailed(true);
+            }}
           />
           <figcaption className={cx(styles, 'tutorial-slide-caption')}>{reasonNote}</figcaption>
         </figure>

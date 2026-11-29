@@ -10,6 +10,7 @@ import {
   formatTutorialDuration,
   resolveInitialTutorialChapterId,
   resolveTutorialMediaMode,
+  type TutorialMediaDisplayMode,
 } from '../../lib/tutorialModel.js';
 import type { CompiledKinloomTutorialChapter } from '../../plugins/validatePlugins.js';
 import { TutorialMediaStage } from './TutorialMediaStage.js';
@@ -35,8 +36,10 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverr
   const [stepIndex, setStepIndex] = useState(0);
   const [mobileRailOpen, setMobileRailOpen] = useState(false);
   const [suppressAutoOpenChecked, setSuppressAutoOpenChecked] = useState(true);
+  const [stageModeKind, setStageModeKind] = useState<TutorialMediaDisplayMode['kind'] | null>(null);
 
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const stageRef = useRef<HTMLElement | null>(null);
   const railButtonsRef = useRef<Array<HTMLButtonElement | null>>([]);
   const catalogRef = useRef(catalog);
   catalogRef.current = catalog;
@@ -54,6 +57,19 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverr
     setMobileRailOpen(false);
     setSuppressAutoOpenChecked(true);
   }, [open, onboarding?.activeTutorialChapterId]);
+
+  // Reset stage scroll position and media fallback state when switching steps or chapters.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset stage scroll and fallback kind on navigation
+  useEffect(() => {
+    setStageModeKind(null);
+    if (stageRef.current) {
+      stageRef.current.scrollTop = 0;
+    }
+  }, [open, selectedChapterId, stepIndex]);
+
+  const handleStageModeKindChange = useCallback((kind: TutorialMediaDisplayMode['kind']): void => {
+    setStageModeKind(kind);
+  }, []);
 
   const handleClose = useCallback((): void => {
     if (!onboarding) {
@@ -97,6 +113,7 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverr
     mediaBaseUrl,
     baseUrl,
   });
+  const effectiveMediaKind = stageModeKind ?? initialMediaMode.kind;
 
   const selectChapter = (chapterId: string): void => {
     setSelectedChapterId(chapterId);
@@ -279,7 +296,7 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverr
             )}
           </nav>
 
-          <section className={cx(styles, 'tutorial-stage')} aria-label={activeChapter.title}>
+          <section ref={stageRef} className={cx(styles, 'tutorial-stage')} aria-label={activeChapter.title}>
             <div className={cx(styles, 'tutorial-stage-header')}>
               <div className={cx(styles, 'tutorial-stage-kicker-row')}>
                 <span className={cx(styles, 'tutorial-source-pill')}>
@@ -301,9 +318,10 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverr
               baseUrl={baseUrl}
               mediaBaseUrl={mediaBaseUrl}
               reducedMotionOverride={reducedMotionOverride}
+              onModeKindChange={handleStageModeKindChange}
             />
 
-            {initialMediaMode.kind !== 'card-only' && (
+            {effectiveMediaKind !== 'card-only' && (
               <>
                 <h4 className={cx(styles, 'tutorial-step-title')}>{activeStep.title}</h4>
                 <p className={cx(styles, 'tutorial-step-instructions')}>{activeStep.instructions}</p>

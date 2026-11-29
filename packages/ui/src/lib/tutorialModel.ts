@@ -143,10 +143,11 @@ export function resolveTutorialMediaMode(params: {
   readonly step: KinloomTutorialStep;
   readonly reducedMotion: boolean;
   readonly videoFailed: boolean;
+  readonly imageFailed?: boolean | undefined;
   readonly mediaBaseUrl?: string | undefined;
   readonly baseUrl: string;
 }): TutorialMediaDisplayMode {
-  const { step, reducedMotion, videoFailed, mediaBaseUrl, baseUrl } = params;
+  const { step, reducedMotion, videoFailed, imageFailed = false, mediaBaseUrl, baseUrl } = params;
   const media = step.media;
   if (!media) {
     return { kind: 'card-only' };
@@ -170,7 +171,7 @@ export function resolveTutorialMediaMode(params: {
     };
   }
 
-  if (posterUrl) {
+  if (posterUrl && !imageFailed) {
     return {
       kind: 'static-slide',
       posterUrl,

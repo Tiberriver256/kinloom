@@ -282,3 +282,50 @@ describe('coreTutorialChapters and tutorialModel pure logic', () => {
     );
   });
 });
+
+describe('resolveTutorialMediaMode image fallback (#126)', () => {
+  it('falls back to card-only when poster image fails to load under video-error, reduced-motion, or poster-only modes', () => {
+    const baseStep = must(CORE_TUTORIAL_CHAPTERS[2]?.steps[0], 'baseStep');
+    const stepWithMedia = {
+      ...baseStep,
+      media: {
+        videoMp4Url: '/tutorials/tree.mp4',
+        posterUrl: '/tutorials/tree.png',
+        posterAlt: 'Family Tree preview',
+      },
+    };
+
+    expect(
+      resolveTutorialMediaMode({
+        step: stepWithMedia,
+        reducedMotion: false,
+        videoFailed: true,
+        imageFailed: true,
+        baseUrl: '/',
+      })
+    ).toEqual({ kind: 'card-only' });
+
+    expect(
+      resolveTutorialMediaMode({
+        step: stepWithMedia,
+        reducedMotion: true,
+        videoFailed: false,
+        imageFailed: true,
+        baseUrl: '/',
+      })
+    ).toEqual({ kind: 'card-only' });
+
+    expect(
+      resolveTutorialMediaMode({
+        step: {
+          ...baseStep,
+          media: { posterUrl: '/tutorials/only-poster.png', posterAlt: 'Static poster' },
+        },
+        reducedMotion: false,
+        videoFailed: false,
+        imageFailed: true,
+        baseUrl: '/',
+      })
+    ).toEqual({ kind: 'card-only' });
+  });
+});

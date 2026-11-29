@@ -719,3 +719,194 @@ describe('TutorialModal first-login auto-open, persistence, Guide menu reopen, d
     await fullMount.unmount();
   });
 });
+
+describe('Issue #126 regressions: mobile flex-shrink, HTML5 source/image fallback, scroll reset, and non-duplicated step copy', () => {
+  it('degrades from HTML5 last-source video error to static slide and then to card-only on poster image error', async () => {
+    const modeKinds: string[] = [];
+    const stepWithBothSources = {
+      id: 'fallback-chain-step',
+      title: 'Inspect archival sources',
+      instructions: 'Open any citation badge to read the source.',
+      transcript: 'Select a citation badge to inspect the underlying record.',
+      targetRoute: '/evidence',
+      highlights: ['Compare scan and transcription side by side'],
+      media: {
+        videoWebmUrl: '/tutorials/missing.webm',
+        videoMp4Url: '/tutorials/missing.mp4',
+        posterUrl: '/tutorials/missing.png',
+        posterAlt: 'Missing tutorial visual',
+      },
+    };
+
+    const mounted = await mountComponent(
+      <TutorialMediaStage
+        step={stepWithBothSources}
+        stepIndex={0}
+        totalSteps={2}
+        baseUrl="/"
+        reducedMotionOverride={false}
+        onModeKindChange={(kind) => {
+          modeKinds.push(kind);
+        }}
+      />
+    );
+
+    const mp4Source = mounted.container.querySelector('source[type="video/mp4"]');
+    expect(mp4Source).not.toBeNull();
+    await act(async () => {
+      mp4Source?.dispatchEvent(new Event('error'));
+    });
+
+    const slideImg = mounted.container.querySelector('img');
+    expect(mounted.container.querySelector('[data-testid="tutorial-slide-stage"]')).not.toBeNull();
+    expect(slideImg).not.toBeNull();
+
+    await act(async () => {
+      slideImg?.dispatchEvent(new Event('error'));
+    });
+
+    expect(mounted.container.querySelector('[data-testid="tutorial-card-stage"]')).not.toBeNull();
+    expect(mounted.container.textContent).toContain('Inspect archival sources');
+    expect(mounted.container.textContent).toContain('Compare scan and transcription side by side');
+    expect(modeKinds).toContain('video');
+    expect(modeKinds).toContain('static-slide');
+    expect(modeKinds.at(-1)).toBe('card-only');
+    await mounted.unmount();
+
+    // WebM-only source also falls back when its <source> fires error
+    const webmOnlyMount = await mountComponent(
+      <TutorialMediaStage
+        step={{
+          ...stepWithBothSources,
+          id: 'webm-only-step',
+          media: {
+            videoWebmUrl: '/tutorials/only.webm',
+            posterUrl: '/tutorials/only.png',
+            posterAlt: 'WebM only visual',
+          },
+        }}
+        stepIndex={0}
+        totalSteps={1}
+        baseUrl="/"
+        reducedMotionOverride={false}
+      />
+    );
+    const webmSource = webmOnlyMount.container.querySelector('source[type="video/webm"]');
+    expect(webmSource).not.toBeNull();
+    await act(async () => {
+      webmSource?.dispatchEvent(new Event('error'));
+    });
+    expect(webmOnlyMount.container.querySelector('[data-testid="tutorial-slide-stage"]')).not.toBeNull();
+    await webmOnlyMount.unmount();
+  });
+
+  it('deduplicates step headings on card-only fallback and resets stage scrollTop across step navigation', async () => {
+    const brokenMediaPlugin: KinloomUiPlugin = {
+      id: 'broken-media',
+      name: 'Broken Media',
+      tutorialChapters: [
+        {
+          id: 'broken-media:guide',
+          title: 'Broken Media Walkthrough',
+          summary: 'Verifies card fallback and scroll reset across steps.',
+          minRole: 'viewer',
+          order: 160,
+          steps: [
+            {
+              id: 'broken-step-1',
+              title: 'First Step Heading',
+              instructions: 'First step instructions.',
+              transcript: 'First step transcript.',
+              highlights: ['First highlight'],
+              media: {
+                videoMp4Url: '/tutorials/broken-1.mp4',
+                posterUrl: '/tutorials/broken-1.png',
+                posterAlt: 'Broken step 1 visual',
+              },
+            },
+            {
+              id: 'broken-step-2',
+              title: 'Second Step Heading',
+              instructions: 'Second step instructions.',
+              transcript: 'Second step transcript.',
+            },
+          ],
+        },
+      ],
+    };
+
+    const mounted = await mountComponent(
+      <KinloomApp
+        siteConfig={SITE_CONFIG}
+        initialBundle={createDemoBundle(false)}
+        plugins={[brokenMediaPlugin]}
+        session={{ authenticated: false, principal_kind: 'anonymous' }}
+        initialEntries={['/?tutorial=broken-media:guide']}
+      />
+    );
+
+    await waitFor(() => mounted.container.querySelector('[data-testid="tutorial-modal"]') !== null);
+    const modal = mounted.container.querySelector('[data-testid="tutorial-modal"]');
+    expect(modal).not.toBeNull();
+
+    // Trigger video <source> error -> static-slide -> <img> error -> card-only
+    await act(async () => {
+      modal?.querySelector('source[type="video/mp4"]')?.dispatchEvent(new Event('error'));
+    });
+    await act(async () => {
+      modal?.querySelector('img')?.dispatchEvent(new Event('error'));
+    });
+
+    expect(modal?.querySelector('[data-testid="tutorial-card-stage"]')).not.toBeNull();
+    const step1Headings = [...(modal?.querySelectorAll('h4') ?? [])].filter(
+      (h) => h.textContent?.trim() === 'First Step Heading'
+    );
+    expect(step1Headings).toHaveLength(1);
+
+    // Scroll the stage down, advance to Step 2, and confirm scrollTop resets to 0
+    const stage = modal?.querySelector<HTMLElement>('section[aria-label="Broken Media Walkthrough"]');
+    expect(stage).not.toBeNull();
+    if (stage) {
+      stage.scrollTop = 180;
+    }
+
+    await act(async () => {
+      findButtonByText(mounted.container, 'Next step')?.click();
+    });
+    expect(modal?.textContent).toContain('Step 2 of 2');
+    expect(modal?.textContent).toContain('Second Step Heading');
+    expect(stage?.scrollTop).toBe(0);
+
+    if (stage) {
+      stage.scrollTop = 120;
+    }
+    await act(async () => {
+      findButtonByText(mounted.container, 'Previous step')?.click();
+    });
+    expect(modal?.textContent).toContain('Step 1 of 2');
+    expect(stage?.scrollTop).toBe(0);
+
+    await mounted.unmount();
+  });
+
+  it('protects .tutorial-media-frame and .tutorial-stage flex children from mobile Flexbox collapse', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { resolve } = await import('node:path');
+    const css = readFileSync(
+      resolve(process.cwd(), 'packages/ui/src/components/tutorials/TutorialModal.module.css'),
+      'utf8'
+    );
+    for (const selector of [
+      '.tutorial-stage-header',
+      '.tutorial-media-frame',
+      '.tutorial-step-title',
+      '.tutorial-step-instructions',
+      '.tutorial-highlights',
+      '.tutorial-transcript',
+    ]) {
+      const escaped = selector.replace('.', '\\.');
+      const blockMatch = css.match(new RegExp(`${escaped}\\s*\\{[^}]*\\}`));
+      expect(blockMatch?.[0], `${selector} should declare flex-shrink: 0`).toMatch(/flex-shrink:\s*0\s*;/);
+    }
+  });
+});
