@@ -223,4 +223,58 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
     expect(badInviteRes.status).toBe(302);
     expect(badInviteRes.headers.get('location')).toContain('/person/arthur-stout');
   });
+
+  it('enforces editor 25-active-invite cap and tolerates malformed JSON body on /api/invites/personal', async () => {
+    const siteConfig = parseKinloomConfig({
+      site: { title: 'Stout Family Archive', familyName: 'Stout Family', gedcomSourceName: 'STOUT_CAP' },
+    });
+    const ports = createInMemoryServerPorts(siteConfig);
+    await ports.repository.upsertUser({
+      email: 'ed@stout.family',
+      display_name: 'Editor',
+      role: 'editor',
+      added_by: 'system',
+      added_at: '2026-01-01T00:00:00Z',
+      last_login_at: null,
+    });
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'private',
+      ports,
+      sessionSecret: SESSION_SECRET,
+    });
+    const editorCookie = await makeUserCookie('ed@stout.family', 'editor', 'Editor');
+
+    // Malformed JSON falls back to default personal share
+    const malformed = await server.fetch(
+      new Request(`${ORIGIN}/api/invites/personal`, {
+        method: 'POST',
+        headers: { cookie: editorCookie, origin: ORIGIN, 'content-type': 'application/json' },
+        body: '{not-json',
+      })
+    );
+    expect(malformed.status).toBe(400);
+
+    // Seed 24 more active invites for this editor -> total 25
+    for (let i = 0; i < 25; i += 1) {
+      await ports.repository.createInvite({
+        token: `inv_cap_${i}`,
+        label: `Label ${i}`,
+        created_by: 'ed@stout.family',
+        created_at: '2026-11-29T12:00:00Z',
+        expires_at: '2026-12-29T12:00:00Z',
+        revoked_at: null,
+        uses: 0,
+        last_used_at: null,
+      });
+    }
+    const capped = await server.fetch(
+      new Request(`${ORIGIN}/api/invites/personal`, {
+        method: 'POST',
+        headers: { cookie: editorCookie, origin: ORIGIN, 'content-type': 'application/json' },
+        body: JSON.stringify({ label: '26th Invite' }),
+      })
+    );
+    expect(capped.status).toBe(429);
+  });
 });

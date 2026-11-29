@@ -7,6 +7,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HttpWikiDataSource } from '../adapters/httpWikiDataSource.js';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
+import { InvitesSection } from '../pages/admin/InvitesSection.js';
 import { ShareInviteModal } from './ShareInviteModal.js';
 import { SharePageButton } from './SharePageButton.js';
 import {
@@ -583,5 +584,105 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       await Promise.resolve();
     });
     expect(container.textContent).toContain('Send by Text');
+  });
+
+  it('covers InvitesSection progressive Share button, SharePageButton fallback to modal, and nativeShare manual copy fallback', async () => {
+    const shareMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'share', { configurable: true, value: shareMock });
+    Object.defineProperty(navigator, 'canShare', { configurable: true, value: undefined });
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const origMatchMedia = window.matchMedia;
+    const origExec = document.execCommand;
+    cleanups.push(() => {
+      act(() => root.unmount());
+      container.remove();
+      window.matchMedia = origMatchMedia;
+      document.execCommand = origExec;
+    });
+
+    // InvitesSection native Share button
+    await act(async () => {
+      root.render(
+        <InvitesSection
+          invites={[
+            {
+              token: 'inv_admin_share_1',
+              label: 'Uncle Dave',
+              created_by: 'micah@example.com',
+              created_at: '2026-11-29T00:00:00Z',
+              expires_at: '2026-12-29T00:00:00Z',
+              revoked_at: null,
+              uses: 0,
+              last_used_at: null,
+            },
+          ]}
+          inviteLabel=""
+          inviteDays="30"
+          busyKey={null}
+          copiedKey={null}
+          pendingConfirm={null}
+          latestInviteUrl={null}
+          onInviteLabelChange={() => {}}
+          onInviteDaysChange={() => {}}
+          onCreateInvite={async (e) => e.preventDefault()}
+          onRevokeInvite={async () => {}}
+          onCopyText={() => {}}
+          onDismissLatestInvite={() => {}}
+          onSetPendingConfirm={() => {}}
+          buildInviteUrl={(t) => `https://stout.family/invite/${t}`}
+        />
+      );
+      await Promise.resolve();
+    });
+    const adminShareBtn = [...container.querySelectorAll('button')].find((b) => b.textContent === 'Share');
+    expect(adminShareBtn).toBeDefined();
+    await act(async () => {
+      adminShareBtn?.click();
+      await Promise.resolve();
+    });
+    expect(shareMock).toHaveBeenCalledWith({
+      title: 'Uncle Dave',
+      url: expect.stringMatching(/\/invite\/inv_admin_share_1$/),
+    });
+
+    // SharePageButton on public mobile when navigator.share rejects -> opens ShareInviteModal
+    window.matchMedia = vi.fn().mockReturnValue({ matches: true }) as unknown as typeof window.matchMedia;
+    Object.defineProperty(navigator, 'share', {
+      configurable: true,
+      value: vi.fn().mockRejectedValue(new Error('blocked')),
+    });
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+    document.execCommand = undefined as unknown as typeof document.execCommand;
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/person/arthur-stout']}>
+          <ArchiveProvider
+            siteConfig={siteConfig}
+            initialBundle={publicBundle}
+            dataSource={{
+              loadArchive: async () => ({ bundle: publicBundle, etag: '"r1"', notModified: false }),
+              loadReadings: async () => null,
+            }}
+          >
+            <SharePageButton pageTitle="Arthur Stout" />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="share-page-btn"]')?.click();
+      await Promise.resolve();
+    });
+    expect(container.querySelector('[data-testid="share-invite-modal"]')).not.toBeNull();
+    // Click native CTA when both share & clipboard fail -> reveals manual copy input
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="share-native-cta"]')?.click();
+      await Promise.resolve();
+    });
+    expect(container.querySelector('input[aria-label="Shareable link"]')).not.toBeNull();
   });
 });
