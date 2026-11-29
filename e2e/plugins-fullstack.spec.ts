@@ -131,6 +131,7 @@ test.describe('Full-stack Miniflare D1+R2 all-plugins E2E (ARCHIVE_MODE=private)
     await page.getByRole('button', { name: /Account menu/i }).click();
     await page.locator('a[href="/admin"]').first().click();
     await expect(page).toHaveURL(/\/admin$/);
+    await page.getByRole('tab', { name: /Plugins & Publishing/i }).click();
 
     const statsCard = page.getByTestId(`plugin-settings-card-${PAGE_VISIT_STATS_PLUGIN_ID}`);
     await expect(statsCard).toBeVisible();
@@ -154,6 +155,7 @@ test.describe('Full-stack Miniflare D1+R2 all-plugins E2E (ARCHIVE_MODE=private)
     // Disable public badges via SPA /admin -> return via SPA history -> badge disappears without reload.
     await page.getByRole('button', { name: /Account menu/i }).click();
     await page.locator('a[href="/admin"]').first().click();
+    await page.getByRole('tab', { name: /Plugins & Publishing/i }).click();
     await expect(statsCard).toBeVisible();
     await statsCard.locator('input[data-field-key="show_public_visit_badges"]').uncheck();
     await statsCard.locator('button[type="submit"]').click();
@@ -169,7 +171,7 @@ test.describe('Full-stack Miniflare D1+R2 all-plugins E2E (ARCHIVE_MODE=private)
     page,
   }) => {
     await harness.signInAs(page, 'admin');
-    await page.goto(`${harness.baseUrl}/admin`);
+    await page.goto(`${harness.baseUrl}/admin?tab=plugins`);
 
     // Initially unpublished -> zero nav/footer links.
     await expect(page.getByTestId('open-finance-nav-link')).toHaveCount(0);
@@ -296,7 +298,7 @@ test.describe('Full-stack Miniflare D1+R2 all-plugins E2E (ARCHIVE_MODE=private)
     await page.goto(`${harness.baseUrl}/`);
     await expect(page.locator('[data-slot="indexWidgets"]')).toContainText('Sangamon Apple Cobbler');
 
-    await page.goto(`${harness.baseUrl}/admin`);
+    await page.goto(`${harness.baseUrl}/admin?tab=plugins`);
     const recipesCard = page.getByTestId(`plugin-settings-card-${RECIPES_PLUGIN_ID}`);
     await recipesCard.locator('input[data-field-key="show_home_widget"]').uncheck();
     await recipesCard.locator('button[type="submit"]').click();
@@ -313,7 +315,7 @@ test.describe('Full-stack Miniflare D1+R2 all-plugins E2E (ARCHIVE_MODE=private)
     page,
   }) => {
     await harness.signInAs(page, 'admin');
-    await page.goto(`${harness.baseUrl}/admin`);
+    await page.goto(`${harness.baseUrl}/admin?tab=plugins`);
 
     const webhookSecret = 'lulu-e2e-webhook-secret-74';
     const bpCard = page.getByTestId(`plugin-settings-card-${BOOK_PUBLISHING_PLUGIN_ID}`);
@@ -410,7 +412,7 @@ test.describe('Full-stack Miniflare D1+R2 all-plugins E2E (ARCHIVE_MODE=private)
     page,
   }) => {
     await harness.signInAs(page, 'admin');
-    await page.goto(`${harness.baseUrl}/admin`);
+    await page.goto(`${harness.baseUrl}/admin?tab=plugins`);
 
     const secretApiKey = 'AIzaSyE2EWriteOnlyPronunciationKey_74';
     const pronCard = page.getByTestId(`plugin-settings-card-${PRONUNCIATION_PLUGIN_ID}`);
@@ -480,7 +482,7 @@ test.describe('Full-stack Miniflare D1+R2 all-plugins E2E (ARCHIVE_MODE=private)
     expect(bundleBefore.headers()['server-timing']).toBeTruthy();
 
     // Disable emit_server_timing in Admin Settings -> SystemDiagnosticsSection updates live.
-    await page.goto(`${harness.baseUrl}/admin`);
+    await page.goto(`${harness.baseUrl}/admin?tab=plugins`);
     const obsCard = page.getByTestId(`plugin-settings-card-${WORKERS_OBSERVABILITY_PLUGIN_ID}`);
     await obsCard.locator('input[data-field-key="emit_server_timing"]').uncheck();
     await obsCard.locator('button[type="submit"]').click();
