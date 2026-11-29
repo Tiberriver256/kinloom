@@ -246,7 +246,9 @@ export interface BookPublisherProvider {
 
 export type BookPageKind =
   | 'half-title'
+  | 'frontispiece'
   | 'title'
+  | 'copyright'
   | 'dedication'
   | 'toc'
   | 'preface'
@@ -271,12 +273,20 @@ export interface BookCompiledPage {
   readonly subtitle?: string | undefined;
   readonly lines: readonly string[];
   readonly footnotes: readonly string[];
+  readonly displayFolio?: string | undefined;
+  readonly suppressRunningHead?: boolean | undefined;
+  readonly suppressFolio?: boolean | undefined;
+  readonly isDropFolio?: boolean | undefined;
+  readonly htmlContent?: string | undefined;
+  readonly imageDataUri?: string | undefined;
+  readonly imageCaption?: string | undefined;
 }
 
 export interface BookChapterSummary {
   readonly id: string;
   readonly title: string;
   readonly startPage: number;
+  readonly displayStartFolio?: string | undefined;
   readonly personCount: number;
   readonly mediaCount: number;
 }
@@ -285,6 +295,8 @@ export interface BookIndexEntry {
   readonly term: string;
   readonly category: 'person' | 'place';
   readonly pages: readonly number[];
+  readonly principalPages?: readonly number[] | undefined;
+  readonly seeAlso?: string | undefined;
 }
 
 export interface BookBuildWarning {

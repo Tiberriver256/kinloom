@@ -1,0 +1,1519 @@
+import { renderKinloomMarkPaths } from '@kinloom/core';
+import { escapeHtml, typographize } from './bookFormatting.js';
+import type { BookInteriorGeometry, CoverDimensionsResult } from './types.js';
+
+export const ARCHIVAL_SERIF_STACK = "'Caladea', 'DejaVu Serif', Georgia, serif";
+export const ARCHIVAL_MONO_STACK = "'DejaVu Sans Mono', monospace";
+
+export interface BookCoverRenderParams {
+  readonly title: string;
+  readonly subtitle: string;
+  readonly familyName: string;
+  readonly colophonNotice: string;
+  readonly coverDimensions: CoverDimensionsResult;
+  readonly accentColor: string;
+  readonly proofMarks?: boolean;
+  readonly editorialSummary?: string;
+  readonly editionYear?: string;
+  readonly stats?: {
+    readonly generations: number;
+    readonly people: number;
+    readonly plates: number;
+    readonly sources: number;
+  };
+}
+
+/**
+ * Splits a long cover title into two optically balanced display lines so it never
+ * crowds the mitered gold frame edges.
+ */
+function splitBalancedTitleLines(title: string): readonly string[] {
+  const clean = typographize(title.trim());
+  if (clean.length <= 24) {
+    return [clean];
+  }
+  const words = clean.split(/\s+/);
+  if (words.length < 3) {
+    return [clean];
+  }
+  let bestSplit = Math.ceil(words.length / 2);
+  let bestDiff = Infinity;
+  for (let i = 1; i < words.length; i += 1) {
+    const a = words.slice(0, i).join(' ');
+    const b = words.slice(i).join(' ');
+    const diff = Math.abs(a.length - b.length);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      bestSplit = i;
+    }
+  }
+  return [words.slice(0, bestSplit).join(' '), words.slice(bestSplit).join(' ')];
+}
+
+/**
+ * Renders the museum-grade cloth-and-foil wraparound hardcover spread HTML
+ * (Back Cover + Top-to-Bottom Spine + Front Cover) with hinge-compensated
+ * optical centering, double-rule mitered gold framing, and barcode quiet zone.
+ */
+export function renderBookCoverHtml(params: BookCoverRenderParams): string {
+  const dims = params.coverDimensions;
+  const wrapIn = dims.wrapAllowanceIn;
+  const spineIn = dims.spineWidthIn;
+  const panelWidthIn = Number(((dims.totalWidthIn - 2 * wrapIn - spineIn) / 2).toFixed(3));
+  const panelHeightIn = Number((dims.totalHeightIn - 2 * wrapIn).toFixed(3));
+  const barcode = dims.barcodeClearanceIn;
+  const goldPrimary = '#C9A45C';
+  const goldMuted = '#9E7F47';
+  const ivory = '#F5F0E6';
+  const parchment = '#D6CFC2';
+  const clothBg = '#1D2D44';
+  const editionYear = params.editionYear ?? '2026';
+
+  const titleLines = splitBalancedTitleLines(params.title);
+  const cleanSubtitle = typographize(params.subtitle);
+  const cleanTitle = typographize(params.title);
+  const cleanColophon = typographize(params.colophonNotice);
+  const cleanSummary = typographize(
+    params.editorialSummary ??
+      `An archival family monograph preserving documented biographies, primary records, historic places, and lineage plates of the ${params.familyName} archive.`
+  );
+
+  const spineTitle = cleanTitle.toUpperCase();
+  const spineFontPt = Math.max(7.5, Math.min(10.5, Number((dims.maxSpineTextHeightIn * 36).toFixed(1))));
+
+  const stats = params.stats;
+  const statsMarkup = stats
+    ? `<div class="cover-back-stats">
+        <div class="cover-stat"><span class="cover-stat-num">${stats.generations}</span><span class="cover-stat-label">Generations</span></div>
+        <div class="cover-stat"><span class="cover-stat-num">${stats.people}</span><span class="cover-stat-label">Documented Lives</span></div>
+        <div class="cover-stat"><span class="cover-stat-num">${stats.plates}</span><span class="cover-stat-label">Archival Plates</span></div>
+        <div class="cover-stat"><span class="cover-stat-num">${stats.sources}</span><span class="cover-stat-label">Primary Sources</span></div>
+      </div>`
+    : '';
+
+  const cornerOrnaments = `
+    <span class="corner-orn corner-tl"></span>
+    <span class="corner-orn corner-tr"></span>
+    <span class="corner-orn corner-bl"></span>
+    <span class="corner-orn corner-br"></span>`;
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>${escapeHtml(cleanTitle)} — Hardcover Wraparound</title>
+  <style>
+    @page {
+      size: ${dims.totalWidthIn}in ${dims.totalHeightIn}in;
+      margin: 0;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: ${dims.totalWidthIn}in;
+      height: ${dims.totalHeightIn}in;
+      background: ${clothBg};
+      color: ${ivory};
+      font-family: ${ARCHIVAL_SERIF_STACK};
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+      overflow: hidden;
+    }
+    .cover-canvas {
+      position: relative;
+      width: ${dims.totalWidthIn}in;
+      height: ${dims.totalHeightIn}in;
+      background-color: ${clothBg};
+      /* Continuous print-safe archival indigo tone (<= 240% CMYK TAC, zero tiling seams) */
+      background-image:
+        radial-gradient(ellipse at 50% 48%, rgba(255, 250, 240, 0.04) 0%, rgba(18, 29, 46, 0.16) 100%);
+      overflow: hidden;
+    }
+    .cover-panel {
+      position: absolute;
+      top: ${wrapIn}in;
+      height: ${panelHeightIn}in;
+      ${params.proofMarks ? `outline: 1px dashed ${goldPrimary};` : ''}
+    }
+    .cover-back {
+      left: ${wrapIn}in;
+      width: ${panelWidthIn}in;
+      /* Hinge-compensated live safe area: outer 0.625in, spine-hinge 0.45in */
+      padding: 0.625in 0.45in 0.375in 0.625in;
+    }
+    .cover-spine {
+      left: ${wrapIn + panelWidthIn}in;
+      width: ${spineIn}in;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0.625in 0;
+      ${params.proofMarks ? 'border-left: 1px dashed rgba(201,164,92,0.55); border-right: 1px dashed rgba(201,164,92,0.55);' : ''}
+    }
+    .cover-front {
+      left: ${wrapIn + panelWidthIn + spineIn}in;
+      width: ${panelWidthIn}in;
+      /* Hinge-compensated live safe area: spine-hinge 0.45in, outer 0.625in */
+      padding: 0.625in 0.625in 0.625in 0.45in;
+    }
+
+    /* Front Cover Double-Rule Mitered Gold Foil Frame */
+    .front-frame-outer {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      border: 1.5pt solid ${goldPrimary};
+      padding: 6pt;
+    }
+    .front-frame-inner {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      border: 0.85pt solid ${goldMuted};
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0.55in 0.72in 0.50in;
+      text-align: center;
+    }
+    .corner-orn {
+      position: absolute;
+      width: 10pt;
+      height: 10pt;
+      border: 1pt solid ${goldPrimary};
+      background: ${clothBg};
+    }
+    .corner-tl { top: -1.5pt; left: -1.5pt; border-right: 0.8pt solid ${goldPrimary}; border-bottom: 0.8pt solid ${goldPrimary}; }
+    .corner-tr { top: -1.5pt; right: -1.5pt; border-left: 0.8pt solid ${goldPrimary}; border-bottom: 0.8pt solid ${goldPrimary}; }
+    .corner-bl { bottom: -1.5pt; left: -1.5pt; border-right: 0.8pt solid ${goldPrimary}; border-top: 0.8pt solid ${goldPrimary}; }
+    .corner-br { bottom: -1.5pt; right: -1.5pt; border-left: 0.8pt solid ${goldPrimary}; border-top: 0.8pt solid ${goldPrimary}; }
+
+    .cover-eyebrow {
+      font-family: ${ARCHIVAL_SERIF_STACK};
+      font-size: 9pt;
+      letter-spacing: 0.28em;
+      text-transform: uppercase;
+      color: ${goldPrimary};
+    }
+    .cover-crest-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 14pt;
+      margin-top: 8pt;
+    }
+    .cover-crest-rule {
+      width: 42pt;
+      height: 0.85pt;
+      background: ${goldMuted};
+    }
+    .cover-crest-box {
+      width: 42pt;
+      height: 42pt;
+      border: 0.85pt solid ${goldMuted};
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transform: rotate(45deg);
+    }
+    .cover-crest-box svg {
+      transform: rotate(-45deg);
+    }
+    .cover-title-block {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      margin: auto 0;
+      padding: 8pt 0;
+    }
+    .cover-title {
+      margin: 0;
+      font-size: 34pt;
+      line-height: 1.16;
+      font-weight: 400;
+      letter-spacing: 0.015em;
+      color: ${ivory};
+    }
+    .cover-title-line {
+      display: block;
+    }
+    .cover-divider {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8pt;
+      margin: 16pt 0 14pt;
+    }
+    .cover-divider-line {
+      width: 36pt;
+      height: 0.75pt;
+      background: ${goldPrimary};
+    }
+    .cover-divider-diamond {
+      width: 5pt;
+      height: 5pt;
+      background: ${goldPrimary};
+      transform: rotate(45deg);
+    }
+    .cover-subtitle {
+      margin: 0;
+      font-size: 13.5pt;
+      line-height: 1.4;
+      font-style: italic;
+      color: ${parchment};
+      max-width: 7.2in;
+    }
+    .cover-imprint {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 5pt;
+    }
+    .cover-imprint-rule {
+      width: 28pt;
+      height: 0.85pt;
+      background: ${goldMuted};
+      margin-bottom: 3pt;
+    }
+    .cover-imprint-name {
+      font-size: 8.5pt;
+      letter-spacing: 0.26em;
+      text-transform: uppercase;
+      color: ${goldPrimary};
+    }
+    .cover-imprint-year {
+      font-size: 7.5pt;
+      letter-spacing: 0.22em;
+      color: ${goldMuted};
+    }
+
+    /* Spine: Raised-band gold rules + Top-to-Bottom US/UK standard title */
+    .spine-band {
+      width: 68%;
+      display: flex;
+      flex-direction: column;
+      gap: 2.5pt;
+    }
+    .spine-band-thick { height: 1.5pt; background: ${goldPrimary}; }
+    .spine-band-thin { height: 0.85pt; background: ${goldMuted}; }
+    .cover-spine-text {
+      writing-mode: vertical-rl;
+      font-family: ${ARCHIVAL_SERIF_STACK};
+      font-size: ${spineFontPt}pt;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: ${ivory};
+      white-space: nowrap;
+      margin: auto 0;
+    }
+    .spine-mark {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6pt;
+    }
+
+    /* Back Cover Editorial Frame & Protected Barcode Quiet Zone */
+    .back-frame {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      border: 0.85pt solid ${goldMuted};
+      padding: 0.65in 0.78in 0.55in;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .back-editorial {
+      max-width: 6.8in;
+    }
+    .back-eyebrow {
+      font-size: 8.5pt;
+      letter-spacing: 0.25em;
+      text-transform: uppercase;
+      color: ${goldPrimary};
+      margin-bottom: 10pt;
+    }
+    .back-title-echo {
+      margin: 0 0 10pt;
+      font-size: 16pt;
+      font-weight: 400;
+      font-style: italic;
+      color: ${ivory};
+    }
+    .back-rule {
+      width: 48pt;
+      height: 0.75pt;
+      background: ${goldPrimary};
+      margin-bottom: 14pt;
+    }
+    .back-summary {
+      margin: 0;
+      font-size: 10.5pt;
+      line-height: 1.62;
+      color: ${parchment};
+    }
+    .cover-back-stats {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12pt;
+      padding: 14pt 0;
+      border-top: 0.8pt solid ${goldMuted};
+      border-bottom: 0.8pt solid ${goldMuted};
+      margin: 18pt 0;
+    }
+    .cover-stat {
+      display: flex;
+      flex-direction: column;
+      gap: 3pt;
+    }
+    .cover-stat-num {
+      font-size: 19pt;
+      line-height: 1.1;
+      color: ${goldPrimary};
+      font-variant-numeric: tabular-nums;
+    }
+    .cover-stat-label {
+      font-size: 7pt;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: ${parchment};
+    }
+    .back-footer-row {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 0.4in;
+    }
+    .back-colophon {
+      max-width: calc(100% - 2.65in);
+      display: flex;
+      flex-direction: column;
+      gap: 5pt;
+    }
+    .back-press-row {
+      display: flex;
+      align-items: center;
+      gap: 8pt;
+    }
+    .back-press-name {
+      font-size: 8pt;
+      letter-spacing: 0.22em;
+      text-transform: uppercase;
+      color: ${goldPrimary};
+    }
+    .back-edition-note {
+      margin: 0;
+      font-size: 8.5pt;
+      line-height: 1.45;
+      font-style: italic;
+      color: ${parchment};
+    }
+    .cover-barcode-safe {
+      position: absolute;
+      left: ${barcode.xIn}in;
+      bottom: ${barcode.yIn}in;
+      width: ${barcode.widthIn}in;
+      height: ${barcode.heightIn}in;
+      border: ${params.proofMarks ? '1px dashed rgba(245,240,230,0.65)' : 'none'};
+    }
+  </style>
+</head>
+<body data-spine-text="${dims.allowSpineText ? 'enabled' : 'disabled'}" data-provider-sku="${escapeHtml(dims.providerSku)}">
+  <div class="cover-canvas">
+    <section class="cover-panel cover-back" aria-label="Back cover">
+      <div class="back-frame">
+        <div class="back-editorial">
+          <div class="back-eyebrow">About This Archive</div>
+          <h2 class="back-title-echo">${escapeHtml(cleanTitle)}</h2>
+          <div class="back-rule"></div>
+          <p class="back-summary">${escapeHtml(cleanSummary)}</p>
+        </div>
+        ${statsMarkup}
+        <div class="back-footer-row">
+          <div class="back-colophon">
+            <div class="back-press-row">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">${renderKinloomMarkPaths(goldPrimary, ivory)}</svg>
+              <span class="back-press-name">Kinloom Archival Press</span>
+            </div>
+            <p class="back-edition-note">${escapeHtml(cleanColophon)}</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="cover-panel cover-spine" aria-label="Spine">
+      <div class="spine-band"><span class="spine-band-thick"></span><span class="spine-band-thin"></span></div>
+      ${
+        dims.allowSpineText
+          ? `<div class="cover-spine-text">${escapeHtml(spineTitle)}</div>`
+          : '<!-- Spine text intentionally omitted per hardcover minimum spine-width policy -->'
+      }
+      <div class="spine-mark">
+        ${
+          dims.allowSpineText
+            ? `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">${renderKinloomMarkPaths(goldPrimary, ivory)}</svg>`
+            : ''
+        }
+        <div class="spine-band" style="width: ${Math.max(0.18, spineIn * 0.68).toFixed(3)}in;"><span class="spine-band-thin"></span><span class="spine-band-thick"></span></div>
+      </div>
+    </section>
+
+    <section class="cover-panel cover-front" aria-label="Front cover">
+      <div class="front-frame-outer">
+        ${cornerOrnaments}
+        <div class="front-frame-inner">
+          <div>
+            <div class="cover-eyebrow">${escapeHtml(typographize(params.familyName).toUpperCase())} · ARCHIVAL MONOGRAPH</div>
+            <div class="cover-crest-row">
+              <span class="cover-crest-rule"></span>
+              <span class="cover-crest-box">
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true">${renderKinloomMarkPaths(goldPrimary, ivory)}</svg>
+              </span>
+              <span class="cover-crest-rule"></span>
+            </div>
+          </div>
+
+          <div class="cover-title-block">
+            <h1 class="cover-title">${titleLines.map((l) => `<span class="cover-title-line">${escapeHtml(l)}</span>`).join('')}</h1>
+            <div class="cover-divider">
+              <span class="cover-divider-line"></span>
+              <span class="cover-divider-diamond"></span>
+              <span class="cover-divider-line"></span>
+            </div>
+            <p class="cover-subtitle">${escapeHtml(cleanSubtitle)}</p>
+          </div>
+
+          <div class="cover-imprint">
+            <span class="cover-imprint-rule"></span>
+            <span class="cover-imprint-name">Kinloom Archival Press</span>
+            <span class="cover-imprint-year">Archival Edition · ${escapeHtml(editionYear)}</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div class="cover-barcode-safe" aria-label="Publisher barcode quiet zone"></div>
+  </div>
+</body>
+</html>`;
+}
+
+/**
+ * Generates the museum-grade interior print stylesheet enforcing:
+ * - Zero `@page` margin (single source of truth; fixes Chromium printToPDF overflow crash!)
+ * - Exact locked `.book-page` bleed box (`width` + `height` + `overflow: hidden`)
+ * - Van de Graaf-adapted asymmetric Recto/Verso margins (inner gutter > outer fore-edge, generous foot)
+ * - Outer-edge mirrored folios (`>= 0.50in` from trim) & mirrored single-title serif running heads
+ * - Blind folios & suppressed running heads on display pages
+ * - Modular page-class grids for dossiers, exhibition photo plates, gazetteer, endnotes, and index
+ */
+export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boolean): string {
+  const bleedIn = geom.bleedIn;
+  const innerPadIn = Number((bleedIn + Math.max(geom.insideGutterIn, 0.875)).toFixed(4));
+  const outerPadIn = Number((bleedIn + 0.825).toFixed(4));
+  const topPadIn = Number((bleedIn + 0.78).toFixed(4));
+  const bottomPadIn = Number((bleedIn + 0.96).toFixed(4));
+  const headYIn = Number((bleedIn + 0.42).toFixed(4));
+  const folioYIn = Number((bleedIn + 0.52).toFixed(4)); // Strictly >= 0.50in from trim!
+
+  return `
+    @page {
+      size: ${geom.bleedWidthIn}in ${geom.bleedHeightIn}in;
+      margin: 0;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: ${geom.bleedWidthIn}in;
+      background: #FCF9F2;
+      color: #1A1D23;
+      font-family: ${ARCHIVAL_SERIF_STACK};
+      font-kerning: normal;
+      font-variant-ligatures: common-ligatures contextual;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+
+    .book-page {
+      position: relative;
+      width: ${geom.bleedWidthIn}in;
+      height: ${geom.bleedHeightIn}in;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      background: #FCF9F2;
+      break-after: page;
+      page-break-after: always;
+      break-inside: avoid;
+      ${proofMarks ? `outline: 1px dashed #7A4612; outline-offset: -${bleedIn}in;` : ''}
+    }
+    .book-page:last-child {
+      break-after: auto;
+      page-break-after: auto;
+    }
+
+    /* True Recto (odd) / Verso (even) asymmetric binding gutter & fore-edge margins */
+    .book-page.is-recto {
+      padding: ${topPadIn}in ${outerPadIn}in ${bottomPadIn}in ${innerPadIn}in;
+    }
+    .book-page.is-verso {
+      padding: ${topPadIn}in ${innerPadIn}in ${bottomPadIn}in ${outerPadIn}in;
+    }
+
+    /* Running Heads: Mirrored single-title serif small caps (CMOS 1.10-1.14) */
+    .book-running-head {
+      position: absolute;
+      top: ${headYIn}in;
+      display: flex;
+      align-items: baseline;
+      font-family: ${ARCHIVAL_SERIF_STACK};
+      font-size: 7.8pt;
+      font-variant-caps: small-caps;
+      letter-spacing: 0.13em;
+      text-transform: uppercase;
+      color: #5C5549;
+      border-bottom: 0.5pt solid #D4C8B4;
+      padding-bottom: 4pt;
+    }
+    .book-page.is-recto .book-running-head {
+      left: ${innerPadIn}in;
+      right: ${outerPadIn}in;
+      justify-content: flex-end;
+    }
+    .book-page.is-verso .book-running-head {
+      left: ${outerPadIn}in;
+      right: ${innerPadIn}in;
+      justify-content: flex-start;
+    }
+
+    /* Outer-Edge Mirrored Folios & Centered Drop Folios (>= 0.52in from trim) */
+    .book-folio {
+      position: absolute;
+      bottom: ${folioYIn}in;
+      font-family: ${ARCHIVAL_SERIF_STACK};
+      font-size: 9pt;
+      font-variant-numeric: oldstyle-nums tabular-nums;
+      color: #4E4A42;
+      letter-spacing: 0.04em;
+    }
+    .book-page.is-recto .book-folio { right: ${outerPadIn}in; left: auto; }
+    .book-page.is-verso .book-folio { left: ${outerPadIn}in; right: auto; }
+    .book-folio.is-drop-folio {
+      left: 0 !important;
+      right: 0 !important;
+      text-align: center;
+    }
+
+    /* Display & Blank Pages: Blind Folios & Suppressed Running Heads */
+    .book-page.no-running-head .book-running-head { display: none; }
+    .book-page.no-folio .book-folio { display: none; }
+
+    /* Shared Typographic Hierarchy */
+    .book-section-kicker {
+      font-size: 8pt;
+      letter-spacing: 0.20em;
+      text-transform: uppercase;
+      color: #8A6B3E;
+      margin: 0 0 4pt;
+    }
+    .book-page-heading {
+      margin: 0 0 4pt;
+      font-size: 20pt;
+      line-height: 1.16;
+      font-weight: 400;
+      color: #1B2A4A;
+      letter-spacing: 0.01em;
+    }
+    .book-page-subtitle {
+      margin: 0 0 11pt;
+      font-style: italic;
+      color: #5C5549;
+      font-size: 10.5pt;
+      line-height: 1.35;
+    }
+    .book-heading-rule {
+      width: 100%;
+      height: 0.85pt;
+      background: #D4C8B4;
+      margin: 0 0 12pt;
+    }
+    .book-page-content {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    /* Half-Title (p. i, Recto) */
+    .display-half-title {
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-start;
+      padding-top: 2.1in;
+      text-align: center;
+    }
+    .display-half-title h1 {
+      margin: 0;
+      font-size: 24pt;
+      font-weight: 400;
+      letter-spacing: 0.04em;
+      color: #1B2A4A;
+    }
+    .orn-rule {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7pt;
+      margin: 14pt 0;
+    }
+    .orn-rule-line { width: 34pt; height: 0.85pt; background: #B08D57; }
+    .orn-rule-diamond { width: 4.5pt; height: 4.5pt; background: #B08D57; transform: rotate(45deg); }
+
+    /* Frontispiece (p. ii, Verso) */
+    .frontispiece-wrap {
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12pt;
+    }
+    .frontispiece-mat {
+      background: #F3EFE6;
+      border: 0.5pt solid #C8C1B4;
+      padding: 12pt;
+      max-width: 72%;
+      max-height: 76%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .frontispiece-mat img {
+      display: block;
+      max-width: 100%;
+      max-height: 4.6in;
+      object-fit: contain;
+      border: 0.5pt solid #C8C1B4;
+    }
+    .frontispiece-caption {
+      font-size: 8.5pt;
+      font-style: italic;
+      color: #5C5549;
+      text-align: center;
+      max-width: 4.5in;
+      text-wrap: balance;
+    }
+
+    /* Full Title Page (p. iii, Recto) */
+    .display-title-page {
+      height: 100%;
+      border: 0.8pt solid #D4C8B4;
+      padding: 5pt;
+    }
+    .display-title-inner {
+      height: 100%;
+      border: 0.5pt solid #B08D57;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0.72in 0.85in 0.55in;
+      text-align: center;
+    }
+    .display-title-eyebrow {
+      font-size: 8.5pt;
+      letter-spacing: 0.24em;
+      text-transform: uppercase;
+      color: #8A6B3E;
+    }
+    .display-title-main {
+      margin: 0;
+      font-size: 31pt;
+      line-height: 1.18;
+      font-weight: 400;
+      color: #1B2A4A;
+    }
+    .display-title-sub {
+      margin: 0 auto;
+      font-size: 13pt;
+      font-style: italic;
+      color: #4E4A42;
+      max-width: 6.4in;
+      text-align: center;
+    }
+    .display-title-imprint {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 5pt;
+    }
+    .display-title-imprint-name {
+      font-size: 8.5pt;
+      letter-spacing: 0.24em;
+      text-transform: uppercase;
+      color: #1B2A4A;
+    }
+    .display-title-imprint-meta {
+      font-size: 8.5pt;
+      font-style: italic;
+      color: #6B6458;
+    }
+
+    /* Copyright / Imprint Page (p. iv, Verso) */
+    .copyright-wrap {
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      padding-bottom: 0.25in;
+      max-width: 6.2in;
+      font-size: 9pt;
+      line-height: 1.55;
+      color: #3E3A34;
+    }
+    .copyright-wrap p { margin: 0 0 8pt; }
+    .copyright-title {
+      font-size: 10pt;
+      font-variant-caps: small-caps;
+      letter-spacing: 0.10em;
+      color: #1B2A4A;
+      margin-bottom: 8pt !important;
+    }
+    .copyright-rule {
+      width: 48pt;
+      height: 0.5pt;
+      background: #B08D57;
+      margin: 10pt 0;
+    }
+
+    /* Dedication Page (p. v, Recto — NO "Dedication" heading per CMOS 1.36) */
+    .dedication-wrap {
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-start;
+      padding-top: 2.15in;
+      text-align: center;
+    }
+    .dedication-text {
+      margin: 0;
+      max-width: 5.4in;
+      font-size: 13pt;
+      line-height: 1.65;
+      font-style: italic;
+      color: #2B2F36;
+    }
+
+    /* Table of Contents: Grouped with true CSS dotted leaders */
+    .toc-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.48in;
+      margin-top: 4pt;
+    }
+    .toc-group-label {
+      font-size: 7.8pt;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: #8A6B3E;
+      border-bottom: 0.5pt solid #D4C8B4;
+      padding-bottom: 3pt;
+      margin: 0 0 8pt;
+    }
+    .toc-group + .toc-group { margin-top: 14pt; }
+    .toc-row {
+      display: flex;
+      align-items: baseline;
+      gap: 6pt;
+      margin-bottom: 5.5pt;
+      font-size: 9.2pt;
+      line-height: 1.35;
+    }
+    .toc-chapter-num {
+      font-size: 8pt;
+      letter-spacing: 0.08em;
+      color: #8A6B3E;
+      min-width: 24pt;
+      font-variant-caps: small-caps;
+    }
+    .toc-label { color: #1A1D23; }
+    .toc-meta { font-size: 8.5pt; font-style: italic; color: #6B6458; margin-left: 4pt; }
+    .toc-dots {
+      flex: 1 1 auto;
+      border-bottom: 0.6pt dotted #A79D8A;
+      min-width: 14pt;
+      transform: translateY(-2pt);
+    }
+    .toc-folio {
+      font-variant-numeric: oldstyle-nums tabular-nums;
+      color: #1B2A4A;
+      font-weight: 500;
+      min-width: 18pt;
+      text-align: right;
+    }
+
+    /* Preface & Methodology */
+    .preface-grid {
+      display: grid;
+      grid-template-columns: 1.45fr 1fr;
+      gap: 0.45in;
+    }
+    .preface-prose p {
+      margin: 0 0 8pt;
+      font-size: 10pt;
+      line-height: 1.52;
+      text-align: justify;
+      hyphens: auto;
+    }
+    .preface-prose p.bio-para-opening::first-letter,
+    .bio-para-opening::first-letter {
+      float: left;
+      font-size: 29pt;
+      line-height: 0.86;
+      font-weight: 400;
+      color: #1B2A4A;
+      padding: 2.5pt 4pt 0 0;
+    }
+    .preface-aside {
+      border-left: 0.6pt solid #D4C8B4;
+      padding-left: 0.28in;
+    }
+    .metrics-ledger {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 14pt;
+      font-size: 9pt;
+    }
+    .metrics-ledger td {
+      padding: 3.5pt 0;
+      border-bottom: 0.5pt solid #E3DCCD;
+    }
+    .metrics-ledger td:last-child {
+      text-align: right;
+      font-family: ${ARCHIVAL_MONO_STACK};
+      font-size: 8.5pt;
+      color: #1B2A4A;
+      font-weight: 600;
+    }
+    .confidence-list {
+      margin: 6pt 0 0;
+      padding: 0;
+      list-style: none;
+      font-size: 8.6pt;
+      line-height: 1.44;
+      color: #3E3A34;
+    }
+    .confidence-list li {
+      display: grid;
+      grid-template-columns: 0.82in 1fr;
+      gap: 8pt;
+      align-items: start;
+      margin-bottom: 6pt;
+    }
+
+    /* Overview & Synoptic Timeline */
+    .overview-timeline-box {
+      margin-bottom: 8pt;
+    }
+    .book-timeline-svg,
+    .book-pedigree-svg,
+    .book-map-svg {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+    .milestone-ledger {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8pt 16pt;
+      border-top: 0.6pt solid #D4C8B4;
+      padding-top: 8pt;
+    }
+    .milestone-item {
+      font-size: 8.2pt;
+      line-height: 1.35;
+      color: #2B2F36;
+    }
+    .milestone-year {
+      font-family: ${ARCHIVAL_MONO_STACK};
+      font-size: 7.5pt;
+      font-weight: 600;
+      color: #1B2A4A;
+      margin-right: 4pt;
+    }
+    .milestone-place {
+      font-style: italic;
+      color: #6B6458;
+    }
+
+    /* Chapter Opener (Recto, Optical Sink + 2-Column Subject Roster) */
+    .chapter-opener-wrap {
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-start;
+      padding-top: 0.72in;
+    }
+    .chapter-opener-hero {
+      text-align: center;
+      margin-bottom: 0.34in;
+    }
+    .chapter-kicker {
+      font-size: 9pt;
+      letter-spacing: 0.28em;
+      text-transform: uppercase;
+      color: #8A6B3E;
+      margin: 0 0 8pt;
+    }
+    .chapter-title-main {
+      margin: 0;
+      font-size: 28pt;
+      line-height: 1.15;
+      font-weight: 400;
+      color: #1B2A4A;
+    }
+    .chapter-epigraph {
+      margin: 8pt auto 0;
+      font-size: 11pt;
+      font-style: italic;
+      color: #5C5549;
+      max-width: 6.2in;
+    }
+    .chapter-roster-box {
+      border-top: 0.6pt solid #D4C8B4;
+      padding-top: 12pt;
+    }
+    .chapter-roster-title {
+      font-size: 7.6pt;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: #8A6B3E;
+      margin: 0 0 8pt;
+    }
+    .chapter-roster-grid {
+      column-count: 3;
+      column-gap: 0.28in;
+    }
+    .roster-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 6pt;
+      font-size: 8.6pt;
+      line-height: 1.45;
+      margin-bottom: 2.5pt;
+      break-inside: avoid;
+    }
+    .roster-name { color: #1A1D23; }
+    .roster-dates {
+      font-family: ${ARCHIVAL_MONO_STACK};
+      font-size: 7.3pt;
+      color: #5C5549;
+      white-space: nowrap;
+    }
+
+    /* Biographical Dossier: 3-Zone Museum Grid */
+    .dossier-grid {
+      display: grid;
+      grid-template-columns: 2.65in 1fr;
+      gap: 0.34in;
+      height: 100%;
+    }
+    .dossier-rail {
+      border-right: 0.6pt solid #D4C8B4;
+      padding-right: 0.24in;
+      display: flex;
+      flex-direction: column;
+      gap: 9pt;
+      align-self: start;
+      overflow: hidden;
+    }
+    .portrait-bay {
+      background: #F3EFE6;
+      border: 0.5pt solid #C8C1B4;
+      padding: 5pt;
+    }
+    .portrait-bay img {
+      display: block;
+      width: 100%;
+      height: 1.85in;
+      object-fit: cover;
+      object-position: center 20%;
+      border: 0.5pt solid #C8C1B4;
+    }
+    .portrait-caption {
+      margin: 4pt 0 0;
+      font-size: 7.5pt;
+      line-height: 1.3;
+      font-style: italic;
+      color: #5C5549;
+    }
+    .rail-section-label {
+      font-size: 7.2pt;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: #8A6B3E;
+      border-bottom: 0.5pt solid #D4C8B4;
+      padding-bottom: 2pt;
+      margin: 0 0 5pt;
+    }
+    .vital-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 8.3pt;
+      line-height: 1.35;
+    }
+    .vital-table th {
+      text-align: left;
+      vertical-align: top;
+      font-weight: 600;
+      color: #5C5549;
+      padding: 2pt 6pt 2pt 0;
+      width: 0.62in;
+      font-size: 7.6pt;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .vital-table td {
+      vertical-align: top;
+      color: #1A1D23;
+      padding: 2pt 0;
+    }
+    .kinship-group {
+      font-size: 8.2pt;
+      line-height: 1.36;
+      margin-bottom: 5pt;
+    }
+    .kinship-role {
+      font-weight: 400;
+      color: #6B6458;
+      font-size: 7.2pt;
+      text-transform: uppercase;
+      letter-spacing: 0.10em;
+      display: block;
+      margin-bottom: 1.5pt;
+    }
+    .kinship-item {
+      margin: 0 0 2pt;
+      color: #2B2F36;
+    }
+    .kinship-pg {
+      font-family: ${ARCHIVAL_MONO_STACK};
+      font-size: 7pt;
+      color: #8A6B3E;
+      margin-left: 3pt;
+    }
+
+    .dossier-main {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      overflow: hidden;
+    }
+    .dossier-banner {
+      border-bottom: 0.75pt solid #1B2A4A;
+      padding-bottom: 6pt;
+      margin-bottom: 9pt;
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 10pt;
+    }
+    .dossier-name {
+      margin: 0;
+      font-size: 19pt;
+      line-height: 1.15;
+      font-weight: 500;
+      color: #1B2A4A;
+    }
+    .dossier-gen-sup {
+      font-size: 9pt;
+      color: #8A6B3E;
+      vertical-align: super;
+      margin-left: 1pt;
+    }
+    .dossier-lifespan {
+      font-size: 10.5pt;
+      font-style: italic;
+      color: #5C5549;
+      white-space: nowrap;
+    }
+    .bio-subhead {
+      margin: 5pt 0 3pt;
+      font-size: 8.6pt;
+      font-weight: 400;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: #1B2A4A;
+    }
+    .bio-para {
+      margin: 0 0 6pt;
+      max-width: 68ch;
+      font-size: 9.4pt;
+      line-height: 1.46;
+      text-align: left;
+      hyphens: auto;
+      orphans: 3;
+      widows: 3;
+    }
+    .nowrap { white-space: nowrap; }
+    sup.cite-ref {
+      font-size: 6.8pt;
+      line-height: 0;
+      vertical-align: super;
+      color: #8A6B3E;
+      margin-left: 1pt;
+    }
+    .timeline-ledger-wrap {
+      margin-top: 6pt;
+    }
+    .event-row {
+      display: grid;
+      grid-template-columns: 1.05in 1fr auto;
+      gap: 8pt;
+      align-items: baseline;
+      padding: 3.5pt 0;
+      border-bottom: 0.5pt solid #E3DCCD;
+      font-size: 8.6pt;
+      line-height: 1.35;
+      break-inside: avoid;
+    }
+    .event-date {
+      font-family: ${ARCHIVAL_MONO_STACK};
+      font-size: 7.4pt;
+      color: #1B2A4A;
+      font-weight: 600;
+    }
+    .event-desc { color: #1A1D23; }
+    .event-place { font-style: italic; color: #5C5549; }
+    .conf-badge {
+      font-family: ${ARCHIVAL_SERIF_STACK};
+      font-size: 7pt;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      padding: 0.5pt 4pt;
+      border-bottom: 0.6pt solid #B8AD99;
+      background: #F5F1E8;
+      color: #4E4A42;
+      white-space: nowrap;
+    }
+    .conf-confirmed { border-color: #3E5C4E; color: #2D473B; }
+    .conf-inferred { border-color: #9A7434; color: #7A5A22; }
+    .conf-possible { border-color: #8C4A32; color: #7A3B24; }
+
+    /* Exhibition Photo Plates (Component 7 — Derek Birdsall) */
+    .plate-hero-grid {
+      display: grid;
+      grid-template-columns: 1.75fr 1fr;
+      gap: 0.38in;
+      height: 100%;
+      align-items: center;
+    }
+    .plate-multi-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 0.32in;
+      height: 100%;
+      align-items: start;
+      padding-top: 6pt;
+    }
+    .plate-card-inner {
+      margin: 0 auto;
+      width: fit-content;
+      min-width: 2.65in;
+      max-width: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+    }
+    .plate-mat-frame {
+      background: #F4F1EA;
+      border: 0.55pt solid #C8C1B4;
+      padding: 10pt 10pt 14pt;
+      width: fit-content;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .plate-card-inner .plate-mat-frame {
+      width: 100%;
+    }
+    .plate-crop-box {
+      display: block;
+      overflow: hidden;
+      border: 0.5pt solid #C8C1B4;
+      line-height: 0;
+    }
+    .plate-crop-box img {
+      border: none !important;
+      transform: scale(1.18);
+      transform-origin: 36% 48%;
+    }
+    .plate-hero-grid .plate-mat-frame img {
+      display: block;
+      max-width: 100%;
+      max-height: 4.9in;
+      object-fit: contain;
+      border: 0.5pt solid #C8C1B4;
+    }
+    .plate-multi-grid .plate-mat-frame img {
+      display: block;
+      max-width: 100%;
+      max-height: 3.1in;
+      object-fit: contain;
+      border: 0.5pt solid #C8C1B4;
+    }
+    .plate-label {
+      display: flex;
+      flex-direction: column;
+      gap: 5pt;
+      padding-top: 6pt;
+    }
+    .plate-num {
+      font-size: 7.5pt;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: #8A6B3E;
+    }
+    .plate-title {
+      margin: 0;
+      font-size: 10.5pt;
+      line-height: 1.32;
+      font-weight: 600;
+      color: #1B2A4A;
+    }
+    .plate-context {
+      margin: 0;
+      font-size: 8.8pt;
+      line-height: 1.45;
+      color: #2B2F36;
+    }
+    .plate-provenance {
+      margin: 0;
+      font-size: 7.8pt;
+      line-height: 1.38;
+      font-style: italic;
+      color: #5C5549;
+    }
+    .plate-rights {
+      margin: 0;
+      font-size: 6.8pt;
+      color: #7A746A;
+      letter-spacing: 0.04em;
+    }
+
+    /* Historical Place Gazetteer (3-Column Atomic Cards) */
+    .gazetteer-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10pt 18pt;
+    }
+    .gazetteer-card {
+      border-top: 0.5pt solid #D4C8B4;
+      padding-top: 5pt;
+      break-inside: avoid;
+      display: flex;
+      flex-direction: column;
+      gap: 3pt;
+    }
+    .gazetteer-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 6pt;
+    }
+    .gazetteer-name {
+      font-size: 9pt;
+      font-weight: 600;
+      color: #1B2A4A;
+      display: block;
+      padding-left: 18pt;
+      text-indent: -18pt;
+    }
+    .gazetteer-badge {
+      display: inline-block;
+      font-family: ${ARCHIVAL_MONO_STACK};
+      font-size: 6.8pt;
+      font-weight: 700;
+      background: #1B2A4A;
+      color: #FCF9F2;
+      padding: 0.5pt 4pt;
+      border-radius: 2pt;
+      margin-right: 4pt;
+      text-indent: 0;
+    }
+    .gazetteer-meta {
+      font-family: ${ARCHIVAL_MONO_STACK};
+      font-size: 6.8pt;
+      color: #6B6458;
+    }
+    .gazetteer-thumb-mat {
+      margin: 2pt 0 3pt;
+      background: #F4F1EA;
+      border: 0.5pt solid #C8C1B4;
+      padding: 3pt;
+    }
+    .gazetteer-thumb {
+      display: block;
+      width: 100%;
+      height: 0.84in;
+      object-fit: cover;
+      border: 0.45pt solid #C8C1B4;
+    }
+    .gazetteer-thumb-cap {
+      margin-top: 2pt;
+      font-size: 6.6pt;
+      line-height: 1.25;
+      font-style: italic;
+      color: #5C5549;
+    }
+    .gazetteer-desc {
+      margin: 0;
+      font-size: 8.1pt;
+      line-height: 1.36;
+      color: #2B2F36;
+    }
+    .gazetteer-refs {
+      font-size: 7.4pt;
+      font-style: italic;
+      color: #8A6B3E;
+    }
+
+    /* Source Citations & Endnotes (2-Column Hanging Indent) */
+    .endnotes-list {
+      column-count: 2;
+      column-gap: 0.36in;
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      font-size: 8.5pt;
+      line-height: 1.40;
+      color: #2B2F36;
+    }
+    .endnotes-list li {
+      padding-left: 1.9em;
+      text-indent: -1.9em;
+      margin-bottom: 6pt;
+      break-inside: avoid;
+    }
+    .endnote-num {
+      display: inline-block;
+      min-width: 1.9em;
+      font-family: ${ARCHIVAL_MONO_STACK};
+      font-size: 7.8pt;
+      font-weight: 600;
+      color: #1B2A4A;
+      text-indent: 0;
+    }
+
+    /* Back-of-Book Index (3-Column, Surname Grouping, CSS Dot Leaders) */
+    .index-section-title {
+      font-size: 8pt;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: #8A6B3E;
+      border-bottom: 0.5pt solid #D4C8B4;
+      padding-bottom: 2pt;
+      margin: 0 0 6pt;
+    }
+    .index-columns {
+      column-count: 3;
+      column-gap: 0.28in;
+      font-size: 8.2pt;
+      line-height: 1.34;
+    }
+    .index-letter {
+      font-size: 10pt;
+      font-weight: 600;
+      color: #1B2A4A;
+      border-bottom: 0.5pt solid #D4C8B4;
+      margin: 6pt 0 3pt;
+      padding-bottom: 1pt;
+      break-after: avoid;
+    }
+    .index-letter:first-child { margin-top: 0; }
+    .index-entry {
+      display: flex;
+      align-items: baseline;
+      gap: 4pt;
+      padding-left: 0.9em;
+      text-indent: -0.9em;
+      margin-bottom: 2pt;
+      break-inside: avoid;
+    }
+    .index-dots {
+      flex: 1 1 auto;
+      border-bottom: 0.55pt dotted #B8AD99;
+      min-width: 10pt;
+      margin: 0 3pt;
+      text-indent: 0;
+      transform: translateY(-1.5pt);
+    }
+    .index-pages {
+      font-variant-numeric: oldstyle-nums tabular-nums;
+      color: #3E3A34;
+      text-align: right;
+      white-space: nowrap;
+      text-indent: 0;
+      padding-left: 4pt;
+    }
+    .idx-principal {
+      color: #1B2A4A;
+      font-weight: 700;
+    }
+
+    /* Colophon (Human-Readable Archival Prose) */
+    .colophon-wrap {
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      max-width: 5.6in;
+      margin: 0 auto;
+    }
+    .colophon-heading {
+      font-size: 9pt;
+      letter-spacing: 0.24em;
+      text-transform: uppercase;
+      color: #8A6B3E;
+      margin: 12pt 0 8pt;
+    }
+    .colophon-prose {
+      margin: 0 0 10pt;
+      font-size: 9.5pt;
+      line-height: 1.62;
+      color: #2B2F36;
+    }
+    .colophon-spec-note {
+      margin: 0;
+      font-size: 8.3pt;
+      line-height: 1.5;
+      font-style: italic;
+      color: #6B6458;
+    }
+
+    /* Ruled Archival Notes Ledger */
+    .ledger-lines {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      height: 100%;
+      padding: 6pt 0;
+    }
+    .ledger-rule {
+      width: 100%;
+      height: 0.5pt;
+      background: #D4C8B4;
+    }
+  `;
+}

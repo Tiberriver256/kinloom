@@ -46,6 +46,7 @@ export {
   encodePdfLiteralString,
   type InspectedPdfPrepress,
   inspectPdfPrepress,
+  stampPdfPrepressBoxes,
 } from './bookPublishing/pdfEngine.js';
 export {
   BookPrivacyError,

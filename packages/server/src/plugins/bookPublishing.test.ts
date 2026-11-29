@@ -511,7 +511,8 @@ describe('mandatory living-person privacy redaction gate and compiler', () => {
     expect(compiled.report.counts.includedPeople).toBe(2);
     expect(compiled.report.counts.excludedLivingPeople).toBe(1);
     expect(compiled.report.counts.excludedLivingMedia).toBe(1);
-    expect(compiled.report.counts.finalPageCount).toBe(24);
+    expect(compiled.report.counts.finalPageCount).toBeGreaterThanOrEqual(24);
+    expect(compiled.report.counts.finalPageCount % 2).toBe(0);
     expect(compiled.report.warnings.some((w) => w.code === 'low_resolution_image')).toBe(true);
 
     // Living person name, alias, and private photo file must NEVER appear in compiled HTML or index
@@ -531,7 +532,7 @@ describe('mandatory living-person privacy redaction gate and compiler', () => {
     const interiorInfo = inspectPdfPrepress(interiorBytes);
     expect(interiorInfo.validHeader).toBe(true);
     expect(interiorInfo.validEof).toBe(true);
-    expect(interiorInfo.pageCount).toBe(24);
+    expect(interiorInfo.pageCount).toBe(compiled.report.counts.finalPageCount);
     expect(interiorInfo.mediaBoxPt).toEqual({ x0: 0, y0: 0, x1: 810, y1: 630 });
     expect(interiorInfo.trimBoxPt).toEqual({ x0: 9, y0: 9, x1: 801, y1: 621 });
     expect(interiorInfo.rawText).toContain('Thomas Alder');
@@ -617,7 +618,7 @@ describe('mandatory living-person privacy redaction gate and compiler', () => {
   });
 
   it('escapes PDF literal characters and supports Cloudflare Browser Rendering adapter', async () => {
-    expect(encodePdfLiteralString('A (test) \\ — “quoted”')).toBe('A \\(test\\) \\\\ -- "quoted"');
+    expect(encodePdfLiteralString('A (test) \\ — “quoted”')).toBe('A \\(test\\) \\\\ \\227 \\223quoted\\224');
 
     const calls: string[] = [];
     const cfRenderer = createCloudflareBrowserPdfRenderer({

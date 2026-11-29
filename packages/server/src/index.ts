@@ -307,6 +307,7 @@ export {
   SPINE_TEXT_MIN_PAGES,
   SPINE_TEXT_MIN_WIDTH_IN,
   signLuluWebhookHmacHex,
+  stampPdfPrepressBoxes,
   verifyLuluWebhookHmac,
 } from './plugins/bookPublishing.js';
 export {
