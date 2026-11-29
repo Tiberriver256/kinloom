@@ -1,0 +1,7 @@
+site:
+  id: kinloom-family-archive
+  title: Kinloom Family Archive
+  familyName: Family
+  accentColor: "#7A4612"
+privacy:
+  livingCutoffYears: 100

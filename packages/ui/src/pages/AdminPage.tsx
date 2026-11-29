@@ -35,6 +35,7 @@ import layoutStyles from '../styles/Layout.module.css';
 import { AdminSettingsShell } from './admin/AdminSettingsShell.js';
 import { AgentTokensSection } from './admin/AgentTokensSection.js';
 import type { AdminConfirmState } from './admin/adminHelpers.js';
+import { FirstRunChecklist } from './admin/FirstRunChecklist.js';
 import { InvitesSection } from './admin/InvitesSection.js';
 import { MembersSection } from './admin/MembersSection.js';
 
@@ -534,6 +535,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
         {loading && <p className={cx(controlStyles, 'empty-ring-note')}>Loading administration records…</p>}
 
         <OnboardingChecklistCard surface="admin" />
+
+        <FirstRunChecklist hasInvites={invites.length > 0} hasAdditionalMembers={users.length > 1} />
 
         <MembersSection
           users={users}

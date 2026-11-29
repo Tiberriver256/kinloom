@@ -31,6 +31,35 @@ export interface BuiltInCliCommandMeta {
 
 export const BUILTIN_CLI_COMMAND_SPECS = [
   {
+    name: 'doctor',
+    category: 'lifecycle',
+    summary: 'Inspect Node, Cloudflare Wrangler auth, and GitHub private-repo readiness',
+    help: `Usage: kinloom doctor [options]
+
+Options:
+  --mode <mode>   Target mode: cloudflare (default) or static
+  --json          Output structured JSON for AI coding agents
+  -h, --help      Show this help message`,
+  },
+  {
+    name: 'setup',
+    category: 'lifecycle',
+    summary: 'Idempotent under-2-minute setup for Cloudflare Workers or Static GitHub Pages',
+    help: `Usage: kinloom setup --mode <cloudflare|static> --family <name> [options]
+
+Options:
+  --mode <mode>          Deployment mode: cloudflare or static (required)
+  --family <name>        Primary family surname or lineage name (required)
+  --title <title>        Display title for the archive site
+  --admin-email <email>  Admin email for Cloudflare mode
+  --accent <hex>         6-digit hex theme accent color
+  --non-interactive      Run non-interactively (for AI coding agents)
+  --dry-run              Preview steps without provisioning or writing files
+  --skip-deploy          Provision resources and secrets without running wrangler deploy
+  --allow-public-repo    Override the private-repository safety guard
+  -h, --help             Show this help message`,
+  },
+  {
     name: 'init',
     category: 'lifecycle',
     summary: 'Scaffold a thin private family archive repository',

@@ -21,6 +21,7 @@ import {
 } from '@kinloom/server';
 import { createCloudflareAssetHandler } from './adapters/cloudflareAssets.js';
 import { CloudflareEmailSender } from './adapters/cloudflareEmailSender.js';
+import { ensureD1SchemaBootstrapped } from './adapters/d1/autoBootstrap.js';
 import { probeD1SchemaMigrationLevel } from './adapters/d1/schemaProbe.js';
 import { D1PageVisitStatsStore } from './adapters/d1PageVisitStatsStore.js';
 import { D1PluginDatabaseFactory } from './adapters/d1PluginDatabase.js';
@@ -218,6 +219,11 @@ export {
   type CloudflareEmailSenderOptions,
   DEFAULT_EMAIL_FROM,
 } from './adapters/cloudflareEmailSender.js';
+export {
+  type AutoBootstrapResult,
+  CORE_BOOTSTRAP_STATEMENTS,
+  ensureD1SchemaBootstrapped,
+} from './adapters/d1/autoBootstrap.js';
 export { D1PageVisitStatsStore } from './adapters/d1PageVisitStatsStore.js';
 export {
   createD1PluginMigrationExecutor,
@@ -308,6 +314,7 @@ export interface CreateCloudflareWorkerOptions {
   buildTimestamp?: string;
   workersCompatibilityDate?: string;
   recentErrorsCapacity?: number;
+  autoBootstrapD1?: boolean;
 }
 
 /**
@@ -320,9 +327,14 @@ export function createCloudflareWorker(
   const plugins = options.plugins ? [...options.plugins] : [];
   const compiledPluginRoutes = validateAndCompilePluginRoutes(plugins);
   const isolateRecentErrors = new RecentErrorRingBuffer(options.recentErrorsCapacity);
+  let d1Bootstrapped = false;
 
   return {
     async fetch(request: Request, env: KinloomWorkerEnv, ctx?: ExecutionContext): Promise<Response> {
+      if (options.autoBootstrapD1 && !d1Bootstrapped) {
+        await ensureD1SchemaBootstrapped(env.DB);
+        d1Bootstrapped = true;
+      }
       const clock = options.clock ?? new SystemClock();
       const mode = env.ARCHIVE_MODE === 'public' ? 'public' : 'private';
 

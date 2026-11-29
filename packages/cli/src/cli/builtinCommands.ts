@@ -63,6 +63,8 @@ export async function runRecordsCliCommand(
 }
 
 const BUILTIN_COMMAND_HANDLERS: Readonly<Record<BuiltInExecutableCommandName, BuiltInCommandHandler>> = {
+  doctor: async (rest, ctx) => (await import('./coreCommands.js')).runDoctor(rest, ctx),
+  setup: async (rest, ctx) => (await import('./coreCommands.js')).runSetup(rest, ctx),
   init: async (rest, ctx) => (await import('./coreCommands.js')).runInit(rest, ctx),
   brandkit: async (rest, ctx) => (await import('./coreCommands.js')).runBrandkit(rest, ctx),
   'slice-gedcom': async (rest, ctx) => (await import('./coreCommands.js')).runSliceGedcom(rest, ctx),

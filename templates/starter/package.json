@@ -1,0 +1,30 @@
+{
+  "name": "kinloom-family-archive",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "deploy": "npm run build && wrangler deploy",
+    "doctor": "kinloom doctor",
+    "setup": "kinloom setup",
+    "migrate": "kinloom migrate --remote",
+    "verify": "kinloom verify-live"
+  },
+  "dependencies": {
+    "@kinloom/core": "^0.91.0",
+    "@kinloom/tokens": "^0.91.0",
+    "@kinloom/ui": "^0.91.0",
+    "@kinloom/worker": "^0.91.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@kinloom/cli": "^0.91.0",
+    "@vitejs/plugin-react": "^4.4.1",
+    "typescript": "^5.8.0",
+    "vite": "^6.2.0",
+    "wrangler": "^4.14.0"
+  }
+}

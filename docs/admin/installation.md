@@ -7,7 +7,9 @@ external_url: https://github.com/Tiberriver256/kinloom/blob/main/docs/admin/inst
 
 # Install and deploy a Kinloom archive
 
-This guide walks you through scaffolding a self-hosted Kinloom family archive, provisioning Cloudflare Workers, D1, and R2, applying database migrations, seeding initial records, and running the archive locally.
+For the fastest **under-2-minute setup**, use the dedicated starter template (`templates/starter/` / `Tiberriver256/kinloom-starter`) and run `npx kinloom doctor` followed by `npx kinloom setup --mode cloudflare --family "<Name>" --admin-email "<email>"` (or ask your AI coding agent *"Set this up for me"* using the bundled `AGENTS.md` playbook).
+
+For manual step-by-step control, this guide walks you through scaffolding a self-hosted Kinloom family archive, provisioning Cloudflare Workers, D1, and R2, applying database migrations, seeding initial records, and running the archive locally.
 
 For reference tables of every configuration key, Worker binding, and secret, see [Configuration reference](./configuration.md).
 

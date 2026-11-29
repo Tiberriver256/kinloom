@@ -362,3 +362,63 @@ export async function runReconcile(rest: readonly string[], ctx: CliDispatchCont
   }
   return EXIT_ERROR;
 }
+
+export async function runDoctor(rest: readonly string[], ctx: CliDispatchContext): Promise<CliExitCode> {
+  const { values } = safeParseArgs({
+    args: rest,
+    allowPositionals: false,
+    options: {
+      mode: { type: 'string' },
+      json: { type: 'boolean', default: false },
+    },
+  });
+  const mode = values.mode === 'static' ? 'static' : 'cloudflare';
+  const { runDoctorCommand } = await import('../commands/doctor.js');
+  const report = await runDoctorCommand({ targetDir: ctx.cwd, mode });
+  if (values.json) {
+    ctx.io.stdout(JSON.stringify(report, null, 2));
+  } else {
+    for (const check of report.checks) {
+      ctx.io.stdout(`[${check.status.toUpperCase()}] ${check.label}: ${check.detail}`);
+    }
+  }
+  return report.ok ? EXIT_OK : EXIT_ERROR;
+}
+
+export async function runSetup(rest: readonly string[], ctx: CliDispatchContext): Promise<CliExitCode> {
+  const { values } = safeParseArgs({
+    args: rest,
+    allowPositionals: false,
+    options: {
+      mode: { type: 'string' },
+      family: { type: 'string' },
+      title: { type: 'string' },
+      'admin-email': { type: 'string' },
+      accent: { type: 'string' },
+      'non-interactive': { type: 'boolean', default: false },
+      'dry-run': { type: 'boolean', default: false },
+      'skip-deploy': { type: 'boolean', default: false },
+      'allow-public-repo': { type: 'boolean', default: false },
+    },
+  });
+  const mode = requireStringFlag(values.mode, '--mode');
+  if (mode !== 'cloudflare' && mode !== 'static') {
+    throw new CliValidationError("Option `--mode` must be 'cloudflare' or 'static'.");
+  }
+  const { runSetupCommand } = await import('../commands/setup.js');
+  const result = await runSetupCommand({
+    targetDir: ctx.cwd,
+    mode,
+    family: requireStringFlag(values.family, '--family'),
+    ...(values.title ? { title: values.title } : {}),
+    ...(values['admin-email'] ? { adminEmail: values['admin-email'] } : {}),
+    ...(values.accent ? { accent: values.accent } : {}),
+    dryRun: values['dry-run'],
+    skipDeploy: values['skip-deploy'],
+    allowPublicRepo: values['allow-public-repo'],
+  });
+  for (const step of result.steps) {
+    ctx.io.stdout(`[${step.status.toUpperCase()}] ${step.step}: ${step.detail}`);
+  }
+  return EXIT_OK;
+}

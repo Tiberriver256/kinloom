@@ -51,6 +51,15 @@ export {
   writeArchiveDataDir,
 } from './commands/dataFiles.js';
 export {
+  type DoctorCheckItem,
+  type DoctorCheckStatus,
+  type DoctorCommandOptions,
+  type DoctorExecFn,
+  type DoctorExecResult,
+  type DoctorReport,
+  runDoctorCommand,
+} from './commands/doctor.js';
+export {
   type ExportYamlCommandOptions,
   type ExportYamlCommandResult,
   runExportYamlCommand,
@@ -72,6 +81,18 @@ export {
   type SeedCommandOptions,
   type SeedCommandResult,
 } from './commands/seed.js';
+export {
+  runSetupCommand,
+  type SetupCommandOptions,
+  type SetupCommandResult,
+  type SetupDeploymentMode,
+  type SetupExecFn,
+  type SetupExecInput,
+  type SetupExecResult,
+  type SetupStepResult,
+  STATIC_DEPLOY_PAGES_WORKFLOW_FILENAME,
+  STATIC_DEPLOY_PAGES_WORKFLOW_YAML,
+} from './commands/setup.js';
 export {
   runSliceGedcomCommand,
   type SliceGedcomCommandOptions,

@@ -87,19 +87,22 @@ Extend any private archive without forking core packages. Every built-in plugin 
 | **Security Telemetry** | Structured auth, CSRF, RBAC, and media-rejection security event logging and alerting hooks. | Server | [Observability](docs/observability.md) |
 | **Cloudflare Web Analytics** | Lightweight RUM beacon injection with automatic `/privacy` disclosure. | Server | [Observability](docs/observability.md) |
 
-## Quickstart & self-hosting
+## Quickstart & self-hosting (under 2 minutes)
 
-Launch a private family archive on Cloudflare Workers (D1 + R2) in three commands:
+Start from the dedicated thin starter template (`templates/starter/`, synced to `Tiberriver256/kinloom-starter`) — never clone the full monorepo for a private family archive:
+
+- **Lane 1 — 1-Click Cloud (zero terminal, ~75 sec):** Click [Deploy to Cloudflare](https://deploy.workers.cloudflare.com/?url=https://github.com/Tiberriver256/kinloom-starter) to clone into a private GitHub repo, auto-provision D1 + R2, and self-bootstrap the database on first boot.
+- **Lane 2 — Template Repo + AI Coding Agent (~90 sec):** Create a **Private** repo from `kinloom-starter`, open it in Claude Code, Cursor, Codex, or Gemini CLI, and say **"Set this up for me."** The bundled `AGENTS.md` playbook runs `npx kinloom doctor --json`, asks 3 plain-English questions, and runs one idempotent, secret-safe setup command:
 
 ```bash
-# 1. Scaffold kinloom.config.yaml, starter YAML records, and Wrangler config
-npx kinloom init my-family-archive --family-name "Alder Family" --title "Alder Family Archive"
+npx kinloom doctor
+npx kinloom setup --mode cloudflare --family "Alder" --admin-email "steward@example.org"
+```
 
-# 2. Seed the archive database from YAML (or slice a GEDCOM first with `npx kinloom slice-gedcom`)
-npx kinloom seed --site https://archive.example.org --token "$KINLOOM_AGENT_TOKEN" --data ./data
+- **Lane 3 — Static GitHub Pages (no backend, ~60 sec):** For public historical archives with living-person redaction enforced at build time and weekly auto-PR updates:
 
-# 3. Deploy the Cloudflare Worker and static SPA bundle
-npx wrangler deploy
+```bash
+npx kinloom setup --mode static --family "Alder"
 ```
 
 For full production setup, authentication, invites, and operations, see the **Admin Documentation**:
