@@ -49,8 +49,11 @@ describe('D1SiteUpdateAdapter (Miniflare D1 + R2)', () => {
       bucket,
       clock,
       currentVersion: '0.91.0',
-      fetchImpl: async () =>
-        new Response(
+      fetchImpl: async function (this: unknown) {
+        if (this instanceof D1SiteUpdateAdapter) {
+          throw new TypeError('Illegal invocation: function called with incorrect this reference.');
+        }
+        return new Response(
           JSON.stringify({
             tag_name: 'v0.91.1',
             name: 'Kinloom v0.91.1 — Patch release',
@@ -66,7 +69,8 @@ describe('D1SiteUpdateAdapter (Miniflare D1 + R2)', () => {
             ],
           }),
           { status: 200, headers: { 'content-type': 'application/json' } }
-        ),
+        );
+      },
       deployHook: {
         async applyRelease({ release }) {
           deployedVersion = release.version;

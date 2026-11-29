@@ -116,7 +116,7 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
     this.clock = options.clock;
     this.currentVersion = options.currentVersion;
     this.releaseRepo = options.releaseRepo ?? 'Tiberriver256/kinloom';
-    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.fetchImpl = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
     this.deployHook = options.deployHook;
     this.supportsLiveApply = Boolean(options.deployHook);
   }
@@ -126,7 +126,8 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
   }
 
   async fetchLatestRelease(_channel: SiteUpdateChannel): Promise<SiteUpdateReleaseInfo | null> {
-    const res = await this.fetchImpl(`https://api.github.com/repos/${this.releaseRepo}/releases/latest`, {
+    const fetchFn = this.fetchImpl;
+    const res = await fetchFn(`https://api.github.com/repos/${this.releaseRepo}/releases/latest`, {
       headers: {
         accept: 'application/vnd.github+json',
         'user-agent': 'kinloom-site-updater',
