@@ -15,6 +15,7 @@ import type {
   MediaItem,
   OnboardingSessionResponse,
   OptimisticConflictError,
+  PersonalShareInviteResponse,
   Pronunciation,
   PronunciationLexicon,
   ReadingsBundle,
@@ -583,6 +584,26 @@ export class HttpWikiDataSource implements ArchiveDataSource {
       body: JSON.stringify(input),
       ...(options?.signal ? { signal: options.signal } : {}),
     });
+  }
+
+  async getOrCreatePersonalShareInvite(input?: {
+    next?: string;
+    label?: string;
+  }): Promise<PersonalShareInviteResponse> {
+    return this.requestJson(
+      '/api/invites/personal',
+      (raw): PersonalShareInviteResponse => {
+        if (typeof raw !== 'object' || raw === null || !('share_url' in raw) || !('invite' in raw)) {
+          throw new Error('Invalid personal share invite response');
+        }
+        return raw as PersonalShareInviteResponse;
+      },
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(input ?? {}),
+      }
+    );
   }
 
   getGoogleSignInUrl(nextPath?: string, options?: { selectAccount?: boolean }): string {

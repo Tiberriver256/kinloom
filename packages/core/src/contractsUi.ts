@@ -106,9 +106,17 @@ export interface ArchiveCapabilities {
   hasRevisionHistory: boolean;
   hasTalk: boolean;
   canManageSite: boolean;
+  canCreateInvites?: boolean;
   canReadArchive?: boolean;
   hasReadings?: boolean;
   hasMediaChecklist?: boolean;
+}
+
+export interface PersonalShareInviteResponse {
+  readonly invite: InviteRecord;
+  readonly invite_url: string;
+  readonly share_url: string;
+  readonly reused: boolean;
 }
 
 export interface EntityWriteInput {
@@ -272,4 +280,8 @@ export interface ArchiveDataSource {
     options?: { signal?: AbortSignal }
   ): Promise<GeneratedPronunciationAudioResult>;
   getGoogleSignInUrl?(returnTo?: string, options?: { selectAccount?: boolean }): string;
+  getOrCreatePersonalShareInvite?(input?: {
+    next?: string;
+    label?: string;
+  }): Promise<PersonalShareInviteResponse>;
 }

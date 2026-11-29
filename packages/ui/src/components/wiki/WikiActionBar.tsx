@@ -2,6 +2,7 @@ import type React from 'react';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { cx } from '../../lib/cx.js';
 import controlStyles from '../../styles/Controls.module.css';
+import { SharePageButton } from '../SharePageButton.js';
 import wikiChromeStyles from './WikiChrome.module.css';
 
 export type WikiEntityTab = 'read' | 'edit' | 'history' | 'talk';
@@ -14,6 +15,7 @@ export interface WikiActionBarProps {
   onUploadMedia?: () => void;
   onCreateRecord?: () => void;
   entityLabel?: string;
+  isLiving?: boolean;
 }
 
 /**
@@ -28,6 +30,7 @@ export const WikiActionBar: React.FC<WikiActionBarProps> = ({
   talkCount,
   onUploadMedia,
   entityLabel = 'page',
+  isLiving = false,
 }) => {
   const { capabilities } = useArchiveData();
 
@@ -112,6 +115,11 @@ export const WikiActionBar: React.FC<WikiActionBarProps> = ({
       </div>
 
       <div className={cx(wikiChromeStyles, 'wiki-action-secondary')}>
+        <SharePageButton
+          pageTitle={entityLabel !== 'page' ? entityLabel : undefined}
+          isLiving={isLiving}
+          className={cx(controlStyles, 'pill-btn')}
+        />
         {capabilities.hasTalk && (
           <button
             type="button"

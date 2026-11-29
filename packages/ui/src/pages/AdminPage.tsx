@@ -24,6 +24,7 @@ import atomStyles from '../components/Atoms.module.css';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../components/KinloomFooter.js';
 import { OnboardingChecklistCard } from '../components/OnboardingChecklistCard.js';
+import { copyToClipboard } from '../components/shareHelpers.js';
 import { SignInModal } from '../components/wiki/SignInModal.js';
 import wikiPanelStyles from '../components/wiki/WikiPanels.module.css';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
@@ -361,26 +362,17 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
   };
 
   const copyText = (key: string, text: string): void => {
-    const clipboard = typeof navigator !== 'undefined' ? navigator.clipboard : undefined;
-    if (!clipboard?.writeText) {
+    void copyToClipboard(text).then((ok) => {
+      if (!mountedRef.current) {
+        return;
+      }
+      if (!ok) {
+        setCopiedKey(null);
+        return;
+      }
       setCopiedKey(key);
       scheduleCopyReset(key);
-      return;
-    }
-    void clipboard
-      .writeText(text)
-      .then(() => {
-        if (!mountedRef.current) {
-          return;
-        }
-        setCopiedKey(key);
-        scheduleCopyReset(key);
-      })
-      .catch(() => {
-        if (mountedRef.current) {
-          setCopiedKey(null);
-        }
-      });
+    });
   };
 
   const loadAll = useCallback(async (): Promise<void> => {

@@ -91,16 +91,33 @@ function resolveHttpErrorStatus(error: unknown, fallbackStatus: number): number 
   return error instanceof KinloomHttpError ? error.status : fallbackStatus;
 }
 
+const LINK_PREVIEW_BOT_UA_RE =
+  /facebookexternalhit|applebot|whatsapp|slackbot|discordbot|twitterbot|linkedinbot|telegrambot/i;
+
+function isLinkPreviewBot(userAgent: string | null): boolean {
+  return Boolean(userAgent && LINK_PREVIEW_BOT_UA_RE.test(userAgent));
+}
+
+function escapeHtmlAttr(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function buildGenericInvitePreviewHtml(siteTitle: string): string {
+  const safeTitle = escapeHtmlAttr(siteTitle || 'Family Archive');
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8" /><title>You&#39;re invited to ${safeTitle}</title><meta property="og:title" content="You&#39;re invited to ${safeTitle}" /><meta property="og:description" content="Tap to open our private family archive — no password needed." /><meta name="robots" content="noindex, nofollow" /></head><body><p>You&#39;re invited to ${safeTitle}.</p></body></html>`;
+}
+
 export interface AuthRouteHandlerDeps {
   readonly authService: AuthService;
   readonly clock: Clock;
   readonly sessionSecret: string;
   readonly sessionTtlSeconds: number;
   readonly oauthCookieTtlSeconds: number;
+  readonly siteTitle?: string | undefined;
 }
 
 export function createAuthRouteHandler(deps: AuthRouteHandlerDeps): HttpRouteHandler {
-  const { authService, clock, sessionSecret, sessionTtlSeconds, oauthCookieTtlSeconds } = deps;
+  const { authService, clock, sessionSecret, sessionTtlSeconds, oauthCookieTtlSeconds, siteTitle } = deps;
 
   return async (ctx) => {
     const { request, url, pathname, method, isSecure, segments, auth, telemetry } = ctx;
@@ -324,13 +341,36 @@ export function createAuthRouteHandler(deps: AuthRouteHandlerDeps): HttpRouteHan
     }
 
     if (
-      method === 'GET' &&
+      (method === 'GET' || method === 'HEAD') &&
       ((segments.length === 4 &&
         segments[0] === 'api' &&
         segments[1] === 'auth' &&
         segments[2] === 'invite') ||
         (segments.length === 2 && segments[0] === 'invite'))
     ) {
+      const nextPath = sanitizeNextPath(url.searchParams.get('next'));
+
+      // Link-preview crawlers (iMessage, WhatsApp, Slack, etc.) and HEAD checks must never redeem or inflate uses.
+      if (method === 'HEAD' || isLinkPreviewBot(request.headers.get('user-agent'))) {
+        const headers = new Headers({
+          'content-type': 'text/html; charset=utf-8',
+          'cache-control': 'private, no-store',
+          'referrer-policy': 'no-referrer',
+          'x-robots-tag': 'noindex, nofollow',
+        });
+        return new Response(
+          method === 'HEAD' ? null : buildGenericInvitePreviewHtml(siteTitle ?? 'Family Archive'),
+          { status: 200, headers }
+        );
+      }
+
+      // Never downgrade an already signed-in editor/admin to read-only invite_viewer.
+      if (auth.principal.kind === 'user') {
+        const res = redirectResponse(nextPath);
+        res.headers.set('referrer-policy', 'no-referrer');
+        return res;
+      }
+
       try {
         const inviteToken = decodeSegment(segments[segments.length - 1]);
         const { invite } = await authService.redeemInvite(inviteToken);
@@ -344,7 +384,7 @@ export function createAuthRouteHandler(deps: AuthRouteHandlerDeps): HttpRouteHan
             label: invite.label,
           },
         });
-        return redirectResponse('/', [
+        const res = redirectResponse(nextPath, [
           serializeSetCookie({
             name: getSessionCookieName(isSecure),
             value: sessionToken,
@@ -352,6 +392,8 @@ export function createAuthRouteHandler(deps: AuthRouteHandlerDeps): HttpRouteHan
             isSecure,
           }),
         ]);
+        res.headers.set('referrer-policy', 'no-referrer');
+        return res;
       } catch (error) {
         const browserNav = isBrowserNavigation(request);
         telemetry?.queueSecurityEvent({
@@ -365,7 +407,12 @@ export function createAuthRouteHandler(deps: AuthRouteHandlerDeps): HttpRouteHan
           if (auth.principal.kind === 'anonymous' && readSessionCookieRaw(request, isSecure)) {
             clearCookies.push(serializeClearCookie(getSessionCookieName(isSecure), isSecure));
           }
-          return redirectResponse(buildAuthErrorRedirectUrl('/', errorCode, 'invite'), clearCookies);
+          const res = redirectResponse(
+            buildAuthErrorRedirectUrl(nextPath, errorCode, 'invite'),
+            clearCookies
+          );
+          res.headers.set('referrer-policy', 'no-referrer');
+          return res;
         }
         throw error;
       }

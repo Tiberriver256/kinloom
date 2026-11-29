@@ -1,0 +1,170 @@
+/**
+ * Cross-browser sharing, honest 3-tier clipboard copy, and privacy-safe copy helpers (#129).
+ */
+
+export interface SharePayload {
+  readonly title: string;
+  readonly text?: string;
+  readonly url: string;
+}
+
+export type NativeShareOutcome = 'shared' | 'cancelled' | 'unsupported';
+
+export function canUseNativeShare(): boolean {
+  return typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+}
+
+export function isCoarsePointerMobile(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  return window.matchMedia('(pointer: coarse)').matches;
+}
+
+export function isIosUserAgent(): boolean {
+  if (typeof navigator === 'undefined') {
+    return false;
+  }
+  return /iPad|iPhone|iPod/i.test(navigator.userAgent);
+}
+
+/**
+ * Invokes the native Web Share API synchronously inside a user gesture.
+ * Swallows AbortError (user cancelled the sheet) silently.
+ */
+export async function triggerNativeShare(payload: SharePayload): Promise<NativeShareOutcome> {
+  if (!canUseNativeShare()) {
+    return 'unsupported';
+  }
+  try {
+    if (typeof navigator.canShare === 'function' && !navigator.canShare(payload)) {
+      return 'unsupported';
+    }
+    await navigator.share(payload);
+    return 'shared';
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      return 'cancelled';
+    }
+    return 'unsupported';
+  }
+}
+
+/**
+ * Honest 3-tier clipboard copy:
+ * 1. navigator.clipboard.writeText
+ * 2. Off-screen readOnly textarea + document.execCommand('copy')
+ * 3. Returns false so the UI reveals a selectable input instead of claiming "Copied".
+ */
+export async function copyToClipboard(text: string): Promise<boolean> {
+  if (
+    typeof navigator !== 'undefined' &&
+    navigator.clipboard &&
+    typeof navigator.clipboard.writeText === 'function'
+  ) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to execCommand fallback
+    }
+  }
+  if (typeof document !== 'undefined' && typeof document.execCommand === 'function') {
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.top = '-9999px';
+      textarea.style.left = '-9999px';
+      textarea.style.fontSize = '16px';
+      document.body.appendChild(textarea);
+      textarea.focus();
+      textarea.select();
+      const ok = document.execCommand('copy');
+      textarea.remove();
+      return Boolean(ok);
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+/** Uses encodeURIComponent (never URLSearchParams) so mail clients do not render '+' for spaces. */
+export function buildMailtoUrl(subject: string, body: string): string {
+  const crlfBody = body.replace(/\r?\n/g, '\r\n');
+  return `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(crlfBody)}`;
+}
+
+/** Uses iOS-safe sms:&body= or Android sms:?body= with encodeURIComponent. */
+export function buildSmsUrl(body: string): string {
+  const sep = isIosUserAgent() ? '&' : '?';
+  return `sms:${sep}body=${encodeURIComponent(body)}`;
+}
+
+export interface ShareCopyResult {
+  readonly modalTitle: string;
+  readonly modalSubtitle: string;
+  readonly nativeTitle: string;
+  readonly messageText: string;
+  readonly emailSubject: string;
+  readonly emailBody: string;
+}
+
+export function buildShareCopy(params: {
+  readonly archiveTitle: string;
+  readonly mode: 'archive' | 'page';
+  readonly pageTitle?: string | undefined;
+  readonly isLiving?: boolean | undefined;
+  readonly isPrivate: boolean;
+  readonly includeInvite: boolean;
+  readonly url: string;
+}): ShareCopyResult {
+  const archive = params.archiveTitle.trim() || 'Family Archive';
+  const safePageTitle = !params.isLiving && params.pageTitle?.trim() ? params.pageTitle.trim() : null;
+
+  if (params.mode === 'archive') {
+    const modalTitle = params.isPrivate ? `Invite family to ${archive}` : `Share ${archive}`;
+    const modalSubtitle =
+      params.isPrivate && params.includeInvite
+        ? 'Send a private link so relatives can explore right away — no password or account needed.'
+        : 'Send a link so family can explore our stories, photos, and family tree.';
+    const intro =
+      params.isPrivate && params.includeInvite
+        ? `Thought you'd enjoy seeing our ${archive} — lots of photos and family stories in here. Tap the link to look around, no sign-in needed:`
+        : `Thought you'd enjoy seeing our ${archive} — lots of photos and family stories in here:`;
+    return {
+      modalTitle,
+      modalSubtitle,
+      nativeTitle: archive,
+      messageText: `${intro}\n${params.url}`,
+      emailSubject: `Our ${archive}`,
+      emailBody: `Hi,\n\n${intro}\n\n${params.url}`,
+    };
+  }
+
+  const modalTitle = safePageTitle ? `Share ${safePageTitle}` : 'Share this page';
+  const modalSubtitle =
+    params.isPrivate && params.includeInvite
+      ? safePageTitle
+        ? `Sends a private family link straight to ${safePageTitle} — they can open and read right away, no password needed.`
+        : 'Sends a private family link straight to this page — they can open and read right away, no password needed.'
+      : safePageTitle
+        ? `Send a direct link to ${safePageTitle} so family can read it.`
+        : 'Send a direct link to this page so family can read it.';
+
+  const intro = safePageTitle
+    ? `Thought you'd like seeing ${safePageTitle} in our ${archive}:`
+    : `I wanted to share a page from our ${archive} with you:`;
+  const inviteNote = params.isPrivate && params.includeInvite ? '\n\nNo sign-in needed to read it.' : '';
+
+  return {
+    modalTitle,
+    modalSubtitle,
+    nativeTitle: safePageTitle ? `${safePageTitle} — ${archive}` : archive,
+    messageText: `${intro}\n${params.url}`,
+    emailSubject: safePageTitle ? `${safePageTitle} — ${archive}` : `A page from our ${archive}`,
+    emailBody: `Hi,\n\n${intro}\n\n${params.url}${inviteNote}`,
+  };
+}

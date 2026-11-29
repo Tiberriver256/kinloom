@@ -85,6 +85,7 @@ export {
   type GeneratedPronunciationAudioResult,
   type GeneratePronunciationAudioInput,
   isArchiveApiError,
+  type PersonalShareInviteResponse,
   type PronunciationLexicon,
   type PublicAgentTokenRecord,
   type UpsertPronunciationTermResult,

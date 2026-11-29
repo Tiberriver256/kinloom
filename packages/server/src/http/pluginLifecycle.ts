@@ -155,6 +155,7 @@ const EXACT_STATIC_ROUTES = new Set<string>([
   '/api/media/upload',
   '/api/pronunciation/generate',
   '/api/pronunciations',
+  '/api/invites/personal',
   '/api/admin/invites',
   '/api/admin/agent-tokens',
   '/api/admin/users',

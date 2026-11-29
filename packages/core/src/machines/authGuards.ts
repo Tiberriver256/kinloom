@@ -84,6 +84,7 @@ export function resolveCapabilities(
       hasRevisionHistory: false,
       hasTalk: false,
       canManageSite: false,
+      canCreateInvites: false,
     };
   }
 
@@ -94,6 +95,7 @@ export function resolveCapabilities(
       hasRevisionHistory: hasHistory,
       hasTalk: allowTalk,
       canManageSite: false,
+      canCreateInvites: false,
     };
   }
 
@@ -104,6 +106,7 @@ export function resolveCapabilities(
       hasRevisionHistory: hasHistory,
       hasTalk: allowTalk,
       canManageSite: true,
+      canCreateInvites: true,
     };
   }
 
@@ -114,6 +117,7 @@ export function resolveCapabilities(
       hasRevisionHistory: hasHistory,
       hasTalk: allowTalk,
       canManageSite: false,
+      canCreateInvites: true,
     };
   }
 

@@ -1,6 +1,7 @@
 import type { InviteRecord } from '@kinloom/core';
 import type React from 'react';
 import { EmptyStateNotice } from '../../components/Atoms.js';
+import { canUseNativeShare, triggerNativeShare } from '../../components/shareHelpers.js';
 import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import wikiFormStyles from '../../components/wiki/WikiForms.module.css';
 import wikiPanelStyles from '../../components/wiki/WikiPanels.module.css';
@@ -176,6 +177,20 @@ export const InvitesSection: React.FC<InvitesSectionProps> = ({
                   </>
                 ) : (
                   <>
+                    {canUseNativeShare() && (
+                      <button
+                        type="button"
+                        className={cx(wikiChromeStyles, 'wiki-btn-primary wiki-btn-sm')}
+                        onClick={() => {
+                          void triggerNativeShare({
+                            title: inv.label,
+                            url: buildInviteUrl(inv.token),
+                          });
+                        }}
+                      >
+                        Share
+                      </button>
+                    )}
                     <button
                       type="button"
                       className={cx(wikiChromeStyles, 'wiki-btn-secondary wiki-btn-sm')}

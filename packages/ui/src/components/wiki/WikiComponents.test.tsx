@@ -476,6 +476,7 @@ describe('Wiki UI components and tree display polish helpers', () => {
         hasRevisionHistory: false,
         hasTalk: false,
         canManageSite: false,
+        canCreateInvites: false,
       },
     });
 

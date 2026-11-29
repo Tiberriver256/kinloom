@@ -15,6 +15,7 @@ import type { KinloomUiPluginRoute } from '../plugins/types.js';
 import controlStyles from '../styles/Controls.module.css';
 import { initialsOf } from './Atoms.js';
 import topBarStyles from './ExplorerTopBar.module.css';
+import { ShareInviteModal } from './ShareInviteModal.js';
 import { SignInModal } from './wiki/SignInModal.js';
 import wikiChromeStyles from './wiki/WikiChrome.module.css';
 
@@ -96,6 +97,7 @@ export const ExplorerTopBar: React.FC = () => {
   const [moreOpen, setMoreOpen] = useState(false);
   const [chapterPickerOpen, setChapterPickerOpen] = useState(false);
   const [signInOpen, setSignInOpen] = useState(false);
+  const [shareModalMode, setShareModalMode] = useState<'archive' | 'page' | null>(null);
   const headerRef = useRef<HTMLElement | null>(null);
   const navLinksRef = useRef<HTMLElement | null>(null);
   const accountMenuRef = useRef<HTMLDivElement | null>(null);
@@ -433,6 +435,38 @@ export const ExplorerTopBar: React.FC = () => {
                     aria-label="More archive sections"
                   >
                     <ul className={cx(topBarStyles, 'topbar-disclosure-list')}>
+                      {isSignedInMember && (
+                        <li>
+                          <button
+                            type="button"
+                            className={cx(wikiChromeStyles, 'topbar-account-item')}
+                            data-testid="account-menu-invite-family"
+                            onClick={() => {
+                              setAccountOpen(false);
+                              setShareModalMode('archive');
+                            }}
+                          >
+                            Invite Family
+                          </button>
+                        </li>
+                      )}
+                      {isSignedInMember &&
+                        location.pathname !== '/' &&
+                        !location.pathname.startsWith('/admin') && (
+                          <li>
+                            <button
+                              type="button"
+                              className={cx(wikiChromeStyles, 'topbar-account-item')}
+                              data-testid="account-menu-share-page"
+                              onClick={() => {
+                                setAccountOpen(false);
+                                setShareModalMode('page');
+                              }}
+                            >
+                              Share This Page
+                            </button>
+                          </li>
+                        )}
                       <li>
                         <Link
                           to="/kinship"
@@ -1134,6 +1168,16 @@ export const ExplorerTopBar: React.FC = () => {
           inviteLabel={session?.inviteLabel}
           onClose={() => {
             setSignInOpen(false);
+          }}
+        />
+      )}
+      {shareModalMode !== null && (
+        <ShareInviteModal
+          open={true}
+          mode={shareModalMode}
+          targetPath={shareModalMode === 'page' ? `${location.pathname}${location.search}` : '/'}
+          onClose={() => {
+            setShareModalMode(null);
           }}
         />
       )}

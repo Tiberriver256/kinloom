@@ -172,6 +172,7 @@ describe('authGuards (Machine 2)', () => {
       hasRevisionHistory: false,
       hasTalk: false,
       canManageSite: false,
+      canCreateInvites: false,
     });
 
     expect(
@@ -182,6 +183,7 @@ describe('authGuards (Machine 2)', () => {
       hasRevisionHistory: true,
       hasTalk: true,
       canManageSite: false,
+      canCreateInvites: false,
     });
 
     expect(
@@ -195,6 +197,7 @@ describe('authGuards (Machine 2)', () => {
       hasRevisionHistory: true,
       hasTalk: false,
       canManageSite: false,
+      canCreateInvites: true,
     });
 
     expect(resolveCapabilities({ authenticated: true, principal_kind: 'user', role: 'admin' })).toEqual({
@@ -203,6 +206,7 @@ describe('authGuards (Machine 2)', () => {
       hasRevisionHistory: true,
       hasTalk: true,
       canManageSite: true,
+      canCreateInvites: true,
     });
   });
 });

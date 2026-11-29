@@ -12,6 +12,7 @@ import {
 import { z } from 'zod';
 import { randomBase64Url, sha256Hex } from '../crypto.js';
 import { KinloomHttpError } from '../errors.js';
+import { sanitizeNextPath } from './authService.js';
 
 const CreateUserSchema = z.object({
   email: z.string().trim().email(),
@@ -167,6 +168,77 @@ export class AdminService {
     return {
       invite,
       invite_url: `${params.origin.replace(/\/$/, '')}/api/auth/invite/${encodeURIComponent(token)}`,
+    };
+  }
+
+  async getOrCreatePersonalShareInvite(params: {
+    createdBy: string;
+    displayName: string;
+    origin: string;
+    nextPath?: string | undefined;
+    label?: string | undefined;
+    isAdmin?: boolean | undefined;
+  }): Promise<{
+    invite: InviteRecord;
+    invite_url: string;
+    share_url: string;
+    reused: boolean;
+  }> {
+    const nowMs = this.clock.now().getTime();
+    const cleanOrigin = params.origin.replace(/\/$/, '');
+    const safeNext = sanitizeNextPath(params.nextPath);
+    const buildUrls = (token: string) => {
+      const inviteUrl = `${cleanOrigin}/invite/${encodeURIComponent(token)}`;
+      const shareUrl = safeNext !== '/' ? `${inviteUrl}?next=${encodeURIComponent(safeNext)}` : inviteUrl;
+      return { invite_url: inviteUrl, share_url: shareUrl };
+    };
+
+    const normalizedCreator = params.createdBy.trim().toLowerCase();
+    const allInvites = await this.repository.listInvites();
+    const activeByCreator = allInvites.filter(
+      (inv) =>
+        inv.created_by.trim().toLowerCase() === normalizedCreator &&
+        inv.revoked_at === null &&
+        (inv.expires_at === null || Date.parse(inv.expires_at) > nowMs)
+    );
+
+    const customLabel = params.label?.trim();
+    const reuseBufferMs = 7 * 86_400_000;
+    if (!customLabel) {
+      const reusable = activeByCreator.find(
+        (inv) =>
+          inv.label.startsWith('Shared by ') &&
+          (inv.expires_at === null || Date.parse(inv.expires_at) > nowMs + reuseBufferMs)
+      );
+      if (reusable) {
+        return {
+          invite: reusable,
+          ...buildUrls(reusable.token),
+          reused: true,
+        };
+      }
+    }
+
+    if (!params.isAdmin && activeByCreator.length >= 25) {
+      throw new KinloomHttpError(
+        429,
+        'RATE_LIMITED',
+        'Active invite limit reached. Reuse an existing family link or ask a site administrator to revoke older links.'
+      );
+    }
+
+    const fallbackName = params.displayName.trim() || normalizedCreator;
+    const label = customLabel || `Shared by ${fallbackName}`.slice(0, 120);
+    const created = await this.createInvite({
+      label,
+      expires_in_days: 30,
+      createdBy: params.createdBy,
+      origin: params.origin,
+    });
+    return {
+      invite: created.invite,
+      ...buildUrls(created.invite.token),
+      reused: false,
     };
   }
 

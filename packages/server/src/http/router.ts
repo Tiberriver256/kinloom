@@ -40,6 +40,7 @@ import { assertValidPluginNamespace, validateRegisteredPluginDatabases } from '.
 import { RecentErrorRingBuffer } from './recentErrorBuffer.js';
 import { createAdminRouteHandler } from './routes/adminRoutes.js';
 import { createAuthRouteHandler } from './routes/authRoutes.js';
+import { createInviteRouteHandler } from './routes/inviteRoutes.js';
 import { createMediaAndTalkRouteHandler } from './routes/mediaAndTalkRoutes.js';
 import { createPrivacyAndOgRouteHandler } from './routes/privacyAndOgRoutes.js';
 import { createPronunciationRouteHandler } from './routes/pronunciationRoutes.js';
@@ -122,6 +123,7 @@ export const RESERVED_SERVER_ROUTE_PREFIXES: readonly string[] = [
   '/api/auth',
   '/api/media',
   '/api/talk',
+  '/api/invites',
   '/api/admin/invites',
   '/api/admin/agent-tokens',
   '/api/admin/users',
@@ -352,7 +354,9 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
       sessionSecret: config.sessionSecret,
       sessionTtlSeconds,
       oauthCookieTtlSeconds,
+      siteTitle: config.siteConfig.site.title,
     }),
+    createInviteRouteHandler({ adminService }),
     createWikiRouteHandler({ bundleReadService, wikiWriteService, mode }),
     createPronunciationRouteHandler({ pronunciationService, mode }),
     createMediaAndTalkRouteHandler({ mediaService, talkService, mode }),

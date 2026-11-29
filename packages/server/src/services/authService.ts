@@ -70,6 +70,14 @@ export function sanitizeNextPath(rawNext: string | null | undefined): string {
     if (parsed.origin !== 'https://kinloom.local') {
       return '/';
     }
+    if (
+      parsed.pathname === '/api' ||
+      parsed.pathname.startsWith('/api/') ||
+      parsed.pathname === '/invite' ||
+      parsed.pathname.startsWith('/invite/')
+    ) {
+      return '/';
+    }
     for (const key of STRIPPED_NEXT_PARAMS) {
       parsed.searchParams.delete(key);
     }

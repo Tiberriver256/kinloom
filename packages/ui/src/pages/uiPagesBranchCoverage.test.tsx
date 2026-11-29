@@ -2111,19 +2111,20 @@ describe('AdminPage branch coverage', () => {
       expect(okMount.container.textContent).toContain('https://alder.example.com/invite/inv_new');
     }
 
-    // Copy invite without navigator.clipboard, then with rejecting clipboard, then with resolving clipboard
+    // Copy invite without navigator.clipboard (honest no-op), then with rejecting clipboard, then with resolving clipboard
     Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
     act(() => {
       findBtn('Copy Invite Link')?.click();
     });
-    expect(okMount.container.textContent).toContain('Copied');
+    await flushUi();
+    expect(okMount.container.textContent).not.toContain('Copied');
 
     Object.defineProperty(navigator, 'clipboard', {
       value: { writeText: vi.fn(async () => Promise.reject(new Error('denied'))) },
       configurable: true,
     });
     act(() => {
-      findBtn('Copied')?.click();
+      findBtn('Copy Invite Link')?.click();
     });
     await flushUi();
 

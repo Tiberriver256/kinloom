@@ -29,6 +29,7 @@ const STATIC_READONLY_CAPABILITIES: ArchiveCapabilities = {
   hasRevisionHistory: false,
   hasTalk: false,
   canManageSite: false,
+  canCreateInvites: false,
 };
 
 function normalizeBaseUrl(raw?: string): string {
