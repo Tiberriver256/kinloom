@@ -1,5 +1,6 @@
 import type React from 'react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { cx } from '../lib/cx.js';
 import styles from './ShareInviteModal.module.css';
@@ -174,7 +175,7 @@ export const ShareInviteModal: React.FC<ShareInviteModalProps> = ({
     }
   };
 
-  return (
+  const modalContent = (
     <div className={cx(styles, 'share-backdrop')} data-testid="share-invite-backdrop">
       <button
         type="button"
@@ -362,4 +363,6 @@ export const ShareInviteModal: React.FC<ShareInviteModalProps> = ({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 };

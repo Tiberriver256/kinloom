@@ -2,7 +2,9 @@ import type React from 'react';
 import { useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
+import { cx } from '../lib/cx.js';
 import { ShareInviteModal } from './ShareInviteModal.js';
+import styles from './ShareInviteModal.module.css';
 import {
   buildShareCopy,
   canUseNativeShare,
@@ -58,16 +60,19 @@ export const SharePageButton: React.FC<SharePageButtonProps> = ({
     setModalOpen(true);
   };
 
+  const buttonClassName = [className, cx(styles, 'share-trigger-btn')].filter(Boolean).join(' ');
+
   return (
     <>
       <button
         type="button"
-        className={className}
+        className={buttonClassName}
         aria-label={ariaLabel}
         data-testid="share-page-btn"
         onClick={handleClick}
       >
         <svg
+          className={cx(styles, 'share-trigger-icon')}
           width="14"
           height="14"
           viewBox="0 0 16 16"
@@ -82,7 +87,7 @@ export const SharePageButton: React.FC<SharePageButtonProps> = ({
           <path d="M4.75 5.25L8 2l3.25 3.25" />
           <path d="M3 9.5v3.25A1.25 1.25 0 0 0 4.25 14h7.5A1.25 1.25 0 0 0 13 12.75V9.5" />
         </svg>
-        {label}
+        <span>{label}</span>
       </button>
       <ShareInviteModal
         open={modalOpen}

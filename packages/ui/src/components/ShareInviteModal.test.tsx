@@ -237,9 +237,9 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     });
 
     expect(getOrCreatePersonalShareInvite).toHaveBeenCalledWith({ next: '/person/arthur-stout' });
-    expect(container.textContent).toContain('Includes private details for living family');
+    expect(document.body.textContent).toContain('Includes private details for living family');
 
-    const shareBtn = container.querySelector<HTMLButtonElement>('[data-testid="share-native-cta"]');
+    const shareBtn = document.body.querySelector<HTMLButtonElement>('[data-testid="share-native-cta"]');
     await act(async () => {
       shareBtn?.click();
       await Promise.resolve();
@@ -249,10 +249,10 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
         url: 'https://stout.family/invite/inv_personal_99?next=%2Fperson%2Farthur-stout',
       })
     );
-    expect(container.textContent).toContain('Shared.');
+    expect(document.body.textContent).toContain('Shared.');
 
     // Toggle "They already have an account" -> shares plain URL without invite token
-    const checkbox = container.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    const checkbox = document.body.querySelector<HTMLInputElement>('input[type="checkbox"]');
     act(() => {
       checkbox?.click();
     });
@@ -346,8 +346,8 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       await Promise.resolve();
     });
 
-    expect(container.textContent).toContain('Network offline');
-    const retryBtn = [...container.querySelectorAll('button')].find((b) =>
+    expect(document.body.textContent).toContain('Network offline');
+    const retryBtn = [...document.body.querySelectorAll('button')].find((b) =>
       b.textContent?.includes('Try Again')
     );
     await act(async () => {
@@ -355,12 +355,12 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       await Promise.resolve();
     });
 
-    const copyBtn = container.querySelector<HTMLButtonElement>('[data-testid="share-copy-link-btn"]');
+    const copyBtn = document.body.querySelector<HTMLButtonElement>('[data-testid="share-copy-link-btn"]');
     await act(async () => {
       copyBtn?.click();
       await Promise.resolve();
     });
-    expect(container.querySelector('input[aria-label="Shareable link"]')).not.toBeNull();
+    expect(document.body.querySelector('input[aria-label="Shareable link"]')).not.toBeNull();
 
     // SharePageButton on public archive opens modal on desktop (no navigator.share)
     const pubContainer = document.createElement('div');
@@ -390,7 +390,7 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     act(() => {
       pubContainer.querySelector<HTMLButtonElement>('[data-testid="share-page-btn"]')?.click();
     });
-    expect(pubContainer.querySelector('[data-testid="share-invite-modal"]')).not.toBeNull();
+    expect(document.body.querySelector('[data-testid="share-invite-modal"]')).not.toBeNull();
   });
 
   it('supports 1-tap public mobile SharePageButton and Copy Message + backdrop dismiss', async () => {
@@ -431,7 +431,7 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     });
 
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="share-page-btn"]')?.click();
+      document.body.querySelector<HTMLButtonElement>('[data-testid="share-page-btn"]')?.click();
       await Promise.resolve();
     });
     expect(shareMock).toHaveBeenCalled();
@@ -456,16 +456,16 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       );
       await Promise.resolve();
     });
-    const copyMsgBtn = [...container.querySelectorAll('button')].find((b) =>
+    const copyMsgBtn = [...document.body.querySelectorAll('button')].find((b) =>
       b.textContent?.includes('Copy Message')
     );
     await act(async () => {
       copyMsgBtn?.click();
       await Promise.resolve();
     });
-    expect(container.textContent).toContain('Invite message copied');
+    expect(document.body.textContent).toContain('Invite message copied');
 
-    const backdropDismiss = container.querySelector<HTMLButtonElement>('button[tabindex="-1"]');
+    const backdropDismiss = document.body.querySelector<HTMLButtonElement>('button[tabindex="-1"]');
     act(() => {
       backdropDismiss?.click();
     });
@@ -519,12 +519,12 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       await Promise.resolve();
     });
 
-    const shareBtn = container.querySelector<HTMLButtonElement>('[data-testid="share-native-cta"]');
+    const shareBtn = document.body.querySelector<HTMLButtonElement>('[data-testid="share-native-cta"]');
     await act(async () => {
       shareBtn?.click();
       await Promise.resolve();
     });
-    expect(container.textContent).toContain('Link copied');
+    expect(document.body.textContent).toContain('Link copied');
   });
 
   it('covers HttpWikiDataSource.getOrCreatePersonalShareInvite valid/invalid responses and mobile SMS fallback link', async () => {
@@ -583,7 +583,7 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       );
       await Promise.resolve();
     });
-    expect(container.textContent).toContain('Send by Text');
+    expect(document.body.textContent).toContain('Send by Text');
   });
 
   it('covers InvitesSection progressive Share button, SharePageButton fallback to modal, and nativeShare manual copy fallback', async () => {
@@ -624,20 +624,23 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
           busyKey={null}
           copiedKey={null}
           pendingConfirm={null}
-          latestInviteUrl={null}
+          createdInviteUrl={null}
           onInviteLabelChange={() => {}}
           onInviteDaysChange={() => {}}
-          onCreateInvite={async (e) => e.preventDefault()}
+          onCreateInvite={async (e) => {
+            e.preventDefault();
+          }}
           onRevokeInvite={async () => {}}
           onCopyText={() => {}}
-          onDismissLatestInvite={() => {}}
+          onDismissCreatedInvite={() => {}}
           onSetPendingConfirm={() => {}}
-          buildInviteUrl={(t) => `https://stout.family/invite/${t}`}
         />
       );
       await Promise.resolve();
     });
-    const adminShareBtn = [...container.querySelectorAll('button')].find((b) => b.textContent === 'Share');
+    const adminShareBtn = [...document.body.querySelectorAll('button')].find(
+      (b) => b.textContent === 'Share'
+    );
     expect(adminShareBtn).toBeDefined();
     await act(async () => {
       adminShareBtn?.click();
@@ -674,15 +677,15 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       await Promise.resolve();
     });
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="share-page-btn"]')?.click();
+      document.body.querySelector<HTMLButtonElement>('[data-testid="share-page-btn"]')?.click();
       await Promise.resolve();
     });
-    expect(container.querySelector('[data-testid="share-invite-modal"]')).not.toBeNull();
+    expect(document.body.querySelector('[data-testid="share-invite-modal"]')).not.toBeNull();
     // Click native CTA when both share & clipboard fail -> reveals manual copy input
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="share-native-cta"]')?.click();
+      document.body.querySelector<HTMLButtonElement>('[data-testid="share-native-cta"]')?.click();
       await Promise.resolve();
     });
-    expect(container.querySelector('input[aria-label="Shareable link"]')).not.toBeNull();
+    expect(document.body.querySelector('input[aria-label="Shareable link"]')).not.toBeNull();
   });
 });

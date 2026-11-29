@@ -1,5 +1,15 @@
 /* Paper & Ink bottom-sheet (<640px) & centered modal (>=640px) for Native Share & Invite Family */
 
+.share-trigger-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.share-trigger-icon {
+  flex-shrink: 0;
+}
+
 .share-backdrop {
   position: fixed;
   inset: 0;
@@ -7,7 +17,7 @@
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  background: rgba(24, 18, 14, 0.5);
+  background: var(--backdrop-lightbox);
   overscroll-behavior: contain;
 }
 
@@ -30,19 +40,20 @@
   box-sizing: border-box;
   overflow-y: auto;
   overflow-x: clip;
-  background: var(--surface);
-  color: var(--ink);
-  border-top: 1px solid var(--border);
+  background: var(--surface-card);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  border-top: var(--border-width-thin) solid var(--border-control);
   border-radius: var(--radius-md) var(--radius-md) 0 0;
   padding: 10px 20px calc(22px + env(safe-area-inset-bottom, 0px));
-  box-shadow: 0 -10px 32px rgba(24, 18, 14, 0.18);
+  box-shadow: var(--shadow-modal);
 }
 
 .share-handle {
   width: 36px;
   height: 4px;
   border-radius: var(--radius-pill);
-  background: var(--border);
+  background: var(--border-control);
   margin: 0 auto 12px;
 }
 
@@ -59,7 +70,7 @@
   font-size: 1.25rem;
   font-weight: 500;
   line-height: 1.25;
-  color: var(--ink);
+  color: var(--text-primary);
 }
 
 .share-close-btn {
@@ -73,31 +84,32 @@
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--ink-muted);
+  color: var(--text-secondary);
   font-size: 1.5rem;
   line-height: 1;
   cursor: pointer;
 }
 
 .share-close-btn:hover {
-  color: var(--ink);
+  color: var(--text-primary);
+  background: var(--surface-linen);
 }
 
 .share-subtitle {
   margin: 6px 0 14px;
   font-size: 0.9375rem;
   line-height: 1.45;
-  color: var(--ink-muted);
+  color: var(--text-secondary);
 }
 
 .share-privacy-cue {
   margin: 0 0 12px;
   padding: 10px 12px;
   border-radius: var(--radius-sm);
-  background: var(--bg-subtle);
-  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  border: var(--border-width-thin) solid var(--border-decorative);
   font-size: 0.875rem;
-  color: var(--ink-muted);
+  color: var(--text-secondary);
 }
 
 .share-toggle-row {
@@ -106,11 +118,12 @@
   justify-content: space-between;
   gap: 12px;
   min-height: 44px;
-  padding: 8px 12px;
+  padding: 10px 12px;
   margin-bottom: 14px;
   border-radius: var(--radius-sm);
-  background: var(--bg-subtle);
-  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  border: var(--border-width-thin) solid var(--border-decorative);
+  color: var(--text-primary);
   cursor: pointer;
   font-size: 0.9375rem;
 }
@@ -119,13 +132,15 @@
   width: 20px;
   height: 20px;
   flex-shrink: 0;
-  accent-color: var(--accent);
+  accent-color: var(--accent-primary);
 }
 
 .share-toggle-help {
   display: block;
+  margin-top: 2px;
   font-size: 0.8125rem;
-  color: var(--ink-muted);
+  line-height: 1.35;
+  color: var(--text-secondary);
 }
 
 .share-link-strip {
@@ -136,11 +151,11 @@
   padding: 0 12px;
   margin-bottom: 14px;
   border-radius: var(--radius-sm);
-  background: var(--bg-subtle);
-  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  border: var(--border-width-thin) solid var(--border-decorative);
   font-family: var(--font-mono);
   font-size: 0.8125rem;
-  color: var(--ink-muted);
+  color: var(--text-secondary);
 }
 
 .share-link-text {
@@ -152,13 +167,14 @@
 
 .share-manual-input {
   width: 100%;
+  box-sizing: border-box;
   min-height: 44px;
   padding: 8px 12px;
   margin-bottom: 12px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--ink);
+  border: var(--border-width-thin) solid var(--border-control);
+  background: var(--surface-canvas);
+  color: var(--text-primary);
   font-family: var(--font-mono);
   font-size: 16px;
 }
@@ -175,19 +191,27 @@
   justify-content: center;
   gap: 8px;
   width: 100%;
+  box-sizing: border-box;
   min-height: 50px;
   padding: 0 16px;
   border-radius: var(--radius-sm);
-  border: 1px solid transparent;
-  background: var(--accent);
-  color: var(--surface);
+  border: var(--border-width-thin) solid var(--border-action-primary);
+  background: var(--surface-action-primary);
+  color: var(--text-on-action-primary);
+  font-family: var(--font-ui);
   font-size: 1rem;
   font-weight: 600;
   cursor: pointer;
 }
 
+.share-btn-primary:hover:not(:disabled) {
+  background: var(--surface-action-primary-hover);
+}
+
 .share-btn-primary:disabled {
-  opacity: 0.65;
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+  border-color: var(--border-control);
   cursor: wait;
 }
 
@@ -203,26 +227,34 @@
   justify-content: center;
   gap: 8px;
   width: 100%;
+  box-sizing: border-box;
   min-height: 44px;
   padding: 0 14px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: transparent;
-  color: var(--ink);
+  border: var(--border-width-thin) solid var(--border-control);
+  background: var(--surface-subtle);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
   font-size: 0.9375rem;
   font-weight: 500;
   text-decoration: none;
   cursor: pointer;
 }
 
-.share-btn-secondary:hover {
-  background: var(--bg-subtle);
+.share-btn-secondary:hover:not(:disabled) {
+  background: var(--surface-linen);
+  border-color: var(--surface-header);
+}
+
+.share-btn-secondary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .share-status {
   margin: 10px 0 0;
   font-size: 0.875rem;
-  color: var(--ink-muted);
+  color: var(--text-secondary);
   text-align: center;
 }
 
@@ -230,15 +262,17 @@
   margin: 0 0 12px;
   padding: 10px 12px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--danger);
-  color: var(--danger);
+  background: var(--diff-del-bg);
+  border: var(--border-width-thin) solid var(--status-conflict);
+  color: var(--diff-del-fg);
   font-size: 0.875rem;
 }
 
 .share-meta-note {
   margin: 12px 0 0;
   font-size: 0.8125rem;
-  color: var(--ink-muted);
+  line-height: 1.4;
+  color: var(--text-secondary);
   text-align: center;
 }
 
@@ -250,10 +284,10 @@
 
   .share-sheet {
     max-width: 440px;
-    border: 1px solid var(--border);
+    border: var(--border-width-thin) solid var(--border-control);
     border-radius: var(--radius-md);
     padding: 24px;
-    box-shadow: 0 16px 40px rgba(24, 18, 14, 0.2);
+    box-shadow: var(--shadow-modal);
   }
 
   .share-handle {
