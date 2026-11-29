@@ -175,6 +175,48 @@ describe('D1SiteUpdateAdapter (Miniflare D1 + R2)', () => {
     expect(adapter.supportsLiveApply).toBe(false);
     expect(await adapter.fetchLatestRelease('stable')).toBeNull();
 
+    // When api.github.com is rate-limited (403 on shared Worker IPs), falls back to un-rate-limited github.com redirect
+    const fallbackAdapter = new D1SiteUpdateAdapter({
+      db: emptyDb,
+      bucket,
+      clock,
+      currentVersion: '0.95.0',
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url.includes('api.github.com')) {
+          return new Response('API rate limit exceeded', { status: 403 });
+        }
+        return new Response(null, {
+          status: 302,
+          headers: { location: 'https://github.com/Tiberriver256/kinloom/releases/tag/v0.95.1' },
+        });
+      },
+    });
+    const fallbackRelease = await fallbackAdapter.fetchLatestRelease('stable');
+    expect(fallbackRelease?.version).toBe('0.95.1');
+    expect(fallbackRelease?.bump_kind).toBe('patch');
+    expect(fallbackRelease?.provenance_url).toBe(
+      'https://github.com/Tiberriver256/kinloom/releases/download/v0.95.1/kinloom-v0.95.1.intoto.jsonl'
+    );
+
+    // Redirect pointing to the already-installed version returns null
+    const sameVersionFallback = new D1SiteUpdateAdapter({
+      db: emptyDb,
+      bucket,
+      clock,
+      currentVersion: '0.95.1',
+      fetchImpl: async (input) => {
+        if (String(input).includes('api.github.com')) {
+          return new Response('rate limited', { status: 403 });
+        }
+        return new Response(null, {
+          status: 302,
+          headers: { location: 'https://github.com/Tiberriver256/kinloom/releases/tag/v0.95.1' },
+        });
+      },
+    });
+    expect(await sameVersionFallback.fetchLatestRelease('stable')).toBeNull();
+
     // Missing tag_name
     nextPayload = new Response(JSON.stringify({}), { status: 200 });
     expect(await adapter.fetchLatestRelease('stable')).toBeNull();

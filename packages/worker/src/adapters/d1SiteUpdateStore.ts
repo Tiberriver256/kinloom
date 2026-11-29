@@ -125,6 +125,44 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
     return this.currentVersion;
   }
 
+  private buildReleaseFromTag(tag: string): SiteUpdateReleaseInfo | null {
+    const cleanTag = tag.trim();
+    const version = cleanTag.replace(/^v/, '');
+    const bumpKind = classifySemverBump(this.currentVersion, version);
+    if (bumpKind === 'none') {
+      return null;
+    }
+    return {
+      version,
+      tag: cleanTag,
+      published_at: this.clock.now().toISOString(),
+      bump_kind: bumpKind,
+      summary: `Kinloom ${cleanTag}`,
+      highlights: [],
+      sha256: null,
+      provenance_url: `https://github.com/${this.releaseRepo}/releases/download/${cleanTag}/kinloom-${cleanTag}.intoto.jsonl`,
+      release_url: `https://github.com/${this.releaseRepo}/releases/tag/${cleanTag}`,
+      requires_migrations: [],
+      breaking_notes: bumpKind === 'major' ? 'Review major release notes before upgrading.' : null,
+    };
+  }
+
+  private async fetchLatestReleaseFromRedirect(): Promise<SiteUpdateReleaseInfo | null> {
+    const fetchFn = this.fetchImpl;
+    const res = await fetchFn(`https://github.com/${this.releaseRepo}/releases/latest`, {
+      redirect: 'manual',
+      headers: {
+        'user-agent': 'kinloom-site-updater',
+      },
+    });
+    const targetUrl = res.headers.get('location') ?? res.url ?? '';
+    const match = /\/releases\/tag\/([^/?#]+)/.exec(targetUrl);
+    if (!match?.[1]) {
+      return null;
+    }
+    return this.buildReleaseFromTag(decodeURIComponent(match[1]));
+  }
+
   async fetchLatestRelease(_channel: SiteUpdateChannel): Promise<SiteUpdateReleaseInfo | null> {
     const fetchFn = this.fetchImpl;
     const res = await fetchFn(`https://api.github.com/repos/${this.releaseRepo}/releases/latest`, {
@@ -134,7 +172,7 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
       },
     });
     if (!res.ok) {
-      return null;
+      return this.fetchLatestReleaseFromRedirect();
     }
     const data = (await res.json()) as {
       tag_name?: string;
