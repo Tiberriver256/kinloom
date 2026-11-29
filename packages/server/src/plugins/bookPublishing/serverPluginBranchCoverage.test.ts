@@ -21,6 +21,7 @@ import {
   type BookShippingAddress,
   computeCoverDimensionsOffline,
   createBookPublishingServerPlugin,
+  createDeterministicPdfRenderer,
   createMockBookPublisherAdapter,
   signLuluWebhookHmacHex,
 } from '../bookPublishing.js';
@@ -104,6 +105,7 @@ describe('BookPublishing serverPlugin behavioral edge cases and HTTP error contr
     const adminCookie = await seedAdminAndPerson(ports);
 
     const plugin = createBookPublishingServerPlugin({
+      pdfRenderer: createDeterministicPdfRenderer(),
       defaultProvider: 'mock',
       defaultEnvironment: 'sandbox',
       artifactSigningSecret: 'fixed-signing-secret-for-branch-tests-32',
@@ -375,6 +377,7 @@ describe('BookPublishing serverPlugin behavioral edge cases and HTTP error contr
     };
 
     const plugin = createBookPublishingServerPlugin({
+      pdfRenderer: createDeterministicPdfRenderer(),
       defaultProvider: 'lulu',
       defaultEnvironment: 'production',
       publisherFactory: () => customProvider,
@@ -511,6 +514,7 @@ describe('BookPublishing serverPlugin behavioral edge cases and HTTP error contr
     const adminCookie = await seedAdminAndPerson(ports);
 
     const plugin = createBookPublishingServerPlugin({
+      pdfRenderer: createDeterministicPdfRenderer(),
       defaultProvider: 'mock',
       defaultEnvironment: 'sandbox',
       artifactSigningSecret: 'fixed-signing-secret-for-artifact-tests-32',
@@ -674,6 +678,7 @@ describe('BookPublishing serverPlugin behavioral edge cases and HTTP error contr
     };
 
     const plugin = createBookPublishingServerPlugin({
+      pdfRenderer: createDeterministicPdfRenderer(),
       defaultProvider: 'mock',
       defaultEnvironment: 'sandbox',
       artifactSigningSecret: signingSecret,

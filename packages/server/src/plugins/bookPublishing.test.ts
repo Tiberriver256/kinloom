@@ -920,6 +920,7 @@ describe('createBookPublishingServerPlugin off-by-default isolation, RBAC, secre
     });
 
     const bookPlugin = createBookPublishingServerPlugin({
+      pdfRenderer: createDeterministicPdfRenderer(),
       artifactSigningSecret: 'artifact-signing-secret-for-tests-32-chars',
     });
 
@@ -1170,8 +1171,8 @@ describe('createBookPublishingServerPlugin off-by-default isolation, RBAC, secre
     let isolateAPlugin: ReturnType<typeof createBookPublishingServerPlugin>;
     let isolateBPlugin: ReturnType<typeof createBookPublishingServerPlugin>;
     try {
-      isolateAPlugin = createBookPublishingServerPlugin();
-      isolateBPlugin = createBookPublishingServerPlugin();
+      isolateAPlugin = createBookPublishingServerPlugin({ pdfRenderer: createDeterministicPdfRenderer() });
+      isolateBPlugin = createBookPublishingServerPlugin({ pdfRenderer: createDeterministicPdfRenderer() });
       expect(blockedSpy).not.toHaveBeenCalled();
       // Cloudflare Browser Rendering settings are wired in settingsSchema for museum-grade live PDFs.
       const allFieldKeys =
@@ -1520,5 +1521,55 @@ describe('createBookPublishingServerPlugin off-by-default isolation, RBAC, secre
     expect(browserPayloads[0]?.auth).toBe('Bearer cf-browser-secret-token');
     expect(browserPayloads[0]?.html).toContain('book-running-head');
     expect(browserPayloads[0]?.html).toContain('Caladea');
+  });
+
+  it('returns pdf_renderer=unconfigured and 503 PDF_RENDERER_NOT_CONFIGURED when Browser Rendering is not configured', async () => {
+    const siteConfig = makeSyntheticSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    await seedInMemoryRepo(ports);
+    await ports.repository.upsertUser({
+      email: 'admin@archive.example',
+      display_name: 'Archive Admin',
+      role: 'admin',
+      added_by: 'system',
+      added_at: '2026-11-27T10:00:00.000Z',
+      last_login_at: '2026-11-27T10:00:00.000Z',
+    });
+    const plugin = createBookPublishingServerPlugin();
+    const server = createKinloomServer({
+      siteConfig,
+      ports: { ...ports, plugins: [plugin] },
+      sessionSecret: SESSION_SECRET,
+    });
+    const adminCookie = await createSessionCookie({
+      clock: ports.clock,
+      email: 'admin@archive.example',
+      role: 'admin',
+      displayName: 'Archive Admin',
+    });
+
+    const statusRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_STATUS_ROUTE}`, {
+        headers: { cookie: adminCookie },
+      })
+    );
+    expect(statusRes.status).toBe(200);
+    expect(((await statusRes.json()) as { pdf_renderer: string }).pdf_renderer).toBe('unconfigured');
+
+    const compileRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          cookie: adminCookie,
+          origin: 'https://archive.example',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ title: 'Alder Museum Edition', edition: 'public' }),
+      })
+    );
+    expect(compileRes.status).toBe(503);
+    expect(((await compileRes.json()) as { error: { code: string } }).error.code).toBe(
+      'PDF_RENDERER_NOT_CONFIGURED'
+    );
   });
 });

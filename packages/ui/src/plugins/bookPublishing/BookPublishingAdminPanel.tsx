@@ -359,18 +359,21 @@ export const BookPublishingAdminPanel: React.FC = () => {
             </div>
           </div>
 
-          {status.pdf_renderer === 'deterministic-pdf' && (
+          {(status.pdf_renderer === 'unconfigured' || status.pdf_renderer === 'deterministic-pdf') && (
             <div
               className={cx(styles, 'bp-warning-box')}
               role="status"
               data-testid="bp-fallback-renderer-notice"
             >
-              <strong>Text-only fallback PDF renderer active (deterministic-pdf):</strong> Live exports
-              currently use the basic fallback without web fonts, portraits, or archival plates. Add your{' '}
-              <strong>Cloudflare Account ID</strong> and{' '}
+              <strong>
+                {status.pdf_renderer === 'unconfigured'
+                  ? 'Browser PDF renderer not configured:'
+                  : 'Text-only fallback PDF renderer active (deterministic-pdf):'}
+              </strong>{' '}
+              Add your <strong>Cloudflare Account ID</strong> and{' '}
               <strong>Cloudflare Browser Rendering API Token</strong> in{' '}
-              <strong>Plugin Settings → Archival Book Publishing</strong> to export the full museum-grade
-              hardcover PDF from this site (or run <code>npx kinloom book-compile</code> locally).
+              <strong>Plugins &amp; Publishing → Archival Book Publishing</strong> to compile print-ready
+              hardcover PDFs with web fonts, portraits, and archival plates.
             </div>
           )}
 

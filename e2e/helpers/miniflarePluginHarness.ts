@@ -26,6 +26,7 @@ import {
 } from '@kinloom/core';
 import {
   createBookPublishingServerPlugin,
+  createDeterministicPdfRenderer,
   createOpenFinancePlugin,
   createPageVisitStatsPlugin,
   createPronunciationPlugin,
@@ -642,7 +643,10 @@ export async function startMiniflarePluginHarness(
           },
         }),
         createRecipesServerPlugin(),
-        createBookPublishingServerPlugin({ fetchImpl: mockLuluFetch }),
+        createBookPublishingServerPlugin({
+          fetchImpl: mockLuluFetch,
+          pdfRenderer: createDeterministicPdfRenderer(),
+        }),
         createPronunciationPlugin(),
       ],
     });

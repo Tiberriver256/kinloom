@@ -30,7 +30,7 @@ import {
   InMemoryBookPublishingJobsStore,
   SqlBookPublishingJobsStore,
 } from './jobsStore.js';
-import { createCloudflareBrowserPdfRenderer, createDeterministicPdfRenderer } from './pdfEngine.js';
+import { createCloudflareBrowserPdfRenderer } from './pdfEngine.js';
 import { BookPrivacyError } from './privacyGate.js';
 import {
   createLuluBookPublisherAdapter,
@@ -225,7 +225,7 @@ function buildBookPublishingSettingsSchema(initial: BookPublishingRuntimeConfig)
             key: 'pdf_renderer',
             label: 'Active PDF Renderer',
             type: 'readonly',
-            defaultValue: 'deterministic-pdf',
+            defaultValue: 'unconfigured',
           },
           {
             key: 'configured_credentials',
@@ -480,11 +480,10 @@ export function createBookPublishingServerPlugin(
   };
   let runtimeConfig: BookPublishingRuntimeConfig = { ...initialConfig };
 
-  const defaultPdfRenderer: PdfRendererPort = options.pdfRenderer ?? createDeterministicPdfRenderer();
   function resolvePdfRenderer(params: {
     readonly config: BookPublishingRuntimeConfig;
     readonly secrets: { readonly cloudflareBrowserApiToken: string | null };
-  }): PdfRendererPort {
+  }): PdfRendererPort | null {
     if (options.pdfRenderer) {
       return options.pdfRenderer;
     }
@@ -497,7 +496,22 @@ export function createBookPublishingServerPlugin(
         ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
       });
     }
-    return defaultPdfRenderer;
+    return null;
+  }
+
+  function requirePdfRenderer(params: {
+    readonly config: BookPublishingRuntimeConfig;
+    readonly secrets: { readonly cloudflareBrowserApiToken: string | null };
+  }): PdfRendererPort {
+    const renderer = resolvePdfRenderer(params);
+    if (!renderer) {
+      throw new KinloomHttpError(
+        503,
+        'PDF_RENDERER_NOT_CONFIGURED',
+        'Cloudflare Browser Rendering is required to compile print-ready PDFs. Add your Cloudflare Account ID and Cloudflare Browser Rendering API Token in Site Administration -> Plugins & Publishing -> Archival Book Publishing.'
+      );
+    }
+    return renderer;
   }
   let fallbackRandomSigningSecret: string | null = options.artifactSigningSecret ?? null;
   async function resolveArtifactSigningSecret(
@@ -787,7 +801,7 @@ export function createBookPublishingServerPlugin(
       });
       return {
         status: 'active',
-        detail: `publisher=${resolveActivePublisherLabel(effective)}, renderer=${activeRenderer.adapterKind}`,
+        detail: `publisher=${resolveActivePublisherLabel(effective)}, renderer=${activeRenderer?.adapterKind ?? 'unconfigured'}`,
       };
     },
 
@@ -810,7 +824,7 @@ export function createBookPublishingServerPlugin(
         options.pdfRenderer?.adapterKind ??
         (effective.cloudflareAccountId.trim() && ctx.configuredSecrets['cloudflare_browser_api_token']
           ? 'cloudflare-browser-rendering'
-          : defaultPdfRenderer.adapterKind);
+          : 'unconfigured');
       return {
         active_publisher: resolveActivePublisherLabel(effective),
         pdf_renderer: resolvedRendererKind,
@@ -866,7 +880,7 @@ export function createBookPublishingServerPlugin(
               active_publisher: resolveActivePublisherLabel(config),
               publisher_provider: config.publisherProvider,
               environment: config.environment,
-              pdf_renderer: activePdfRenderer.adapterKind,
+              pdf_renderer: activePdfRenderer?.adapterKind ?? 'unconfigured',
               lulu_credentials_configured: Boolean(secrets.luluClientId && secrets.luluClientSecret),
               defaults: {
                 trim_preset: config.defaultTrimPreset,
@@ -953,7 +967,7 @@ export function createBookPublishingServerPlugin(
             mapPrivacyError(err);
           }
 
-          const activePdfRenderer = resolvePdfRenderer({ config, secrets });
+          const activePdfRenderer = requirePdfRenderer({ config, secrets });
           const [interiorPdf, coverPdf] = await Promise.all([
             activePdfRenderer.renderInterior(compiled),
             activePdfRenderer.renderCover(compiled, compiled.report.coverDimensions),
@@ -1134,7 +1148,7 @@ export function createBookPublishingServerPlugin(
           }
 
           const authoritativeCover = await provider.getCoverDimensions(compiled.report.spec);
-          const activePdfRenderer = resolvePdfRenderer(state);
+          const activePdfRenderer = requirePdfRenderer(state);
           const [interiorPdf, coverPdf] = await Promise.all([
             activePdfRenderer.renderInterior(compiled),
             activePdfRenderer.renderCover(compiled, authoritativeCover),

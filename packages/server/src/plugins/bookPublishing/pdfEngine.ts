@@ -1323,7 +1323,7 @@ export function createCloudflareBrowserPdfRenderer(
   options: CloudflareBrowserPdfRendererOptions
 ): PdfRendererPort {
   const baseUrl = trimTrailingSlashes(options.apiBaseUrl ?? 'https://api.cloudflare.com/client/v4');
-  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  const fetchImpl: typeof fetch = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
 
   async function renderHtmlToPdf(html: string, widthIn: number, heightIn: number): Promise<Uint8Array> {
     const endpoint = `${baseUrl}/accounts/${encodeURIComponent(options.accountId)}/browser-rendering/pdf`;
