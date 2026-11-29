@@ -1173,10 +1173,11 @@ describe('createBookPublishingServerPlugin off-by-default isolation, RBAC, secre
       isolateAPlugin = createBookPublishingServerPlugin();
       isolateBPlugin = createBookPublishingServerPlugin();
       expect(blockedSpy).not.toHaveBeenCalled();
-      // Dead unwired secret field is omitted from settingsSchema.
+      // Cloudflare Browser Rendering settings are wired in settingsSchema for museum-grade live PDFs.
       const allFieldKeys =
         isolateAPlugin.settingsSchema?.sections.flatMap((s) => s.fields.map((f) => f.key)) ?? [];
-      expect(allFieldKeys).not.toContain('cloudflare_browser_api_token');
+      expect(allFieldKeys).toContain('cloudflare_account_id');
+      expect(allFieldKeys).toContain('cloudflare_browser_api_token');
     } finally {
       blockedSpy.mockRestore();
     }
@@ -1416,5 +1417,108 @@ describe('createBookPublishingServerPlugin off-by-default isolation, RBAC, secre
     await expect(sqlStore.getJob('job-sql-1')).rejects.toThrow('disk full');
     await expect(sqlStore.upsertJob(sampleJob)).rejects.toThrow('disk full');
     await expect(sqlStore.clearArtifactIds('job-sql-1')).rejects.toThrow('disk full');
+  });
+
+  it('switches automatically to Cloudflare Browser Rendering when cloudflare_account_id and cloudflare_browser_api_token are stored in Admin Settings', async () => {
+    const siteConfig = makeSyntheticSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    await seedInMemoryRepo(ports);
+    await ports.repository.upsertUser({
+      email: 'admin@archive.example',
+      display_name: 'Archive Admin',
+      role: 'admin',
+      added_by: 'system',
+      added_at: '2026-11-27T10:00:00.000Z',
+      last_login_at: '2026-11-27T10:00:00.000Z',
+    });
+
+    const browserPayloads: Array<{ url: string; auth: string | null; html: string }> = [];
+    const stubFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const body = JSON.parse(String(init?.body ?? '{}')) as { html?: string };
+      const headers = new Headers(init?.headers);
+      browserPayloads.push({ url, auth: headers.get('authorization'), html: body.html ?? '' });
+      return new Response(new TextEncoder().encode('%PDF-1.4\n%browser-rendered\n%%EOF'), {
+        status: 200,
+        headers: { 'content-type': 'application/pdf' },
+      });
+    };
+
+    const plugin = createBookPublishingServerPlugin({ fetchImpl: stubFetch });
+    const server = createKinloomServer({
+      siteConfig,
+      ports: { ...ports, plugins: [plugin] },
+      sessionSecret: SESSION_SECRET,
+    });
+    const adminCookie = await createSessionCookie({
+      clock: ports.clock,
+      email: 'admin@archive.example',
+      role: 'admin',
+      displayName: 'Archive Admin',
+    });
+
+    // Save Cloudflare Account ID and write-only Browser Rendering API token via Admin Plugin Settings API
+    const saveRes = await server.fetch(
+      new Request(`https://archive.example/api/admin/plugin-settings/${BOOK_PUBLISHING_PLUGIN_ID}`, {
+        method: 'PUT',
+        headers: {
+          cookie: adminCookie,
+          origin: 'https://archive.example',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          values: { cloudflare_account_id: 'cf-acct-12345' },
+          secrets: {
+            cloudflare_browser_api_token: { action: 'set', value: 'cf-browser-secret-token' },
+          },
+        }),
+      })
+    );
+    expect(saveRes.status).toBe(200);
+    expect(await saveRes.text()).not.toContain('cf-browser-secret-token');
+
+    // Status reports cloudflare-browser-rendering
+    const statusRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_STATUS_ROUTE}`, {
+        headers: { cookie: adminCookie },
+      })
+    );
+    expect(statusRes.status).toBe(200);
+    const statusJson = (await statusRes.json()) as { pdf_renderer: string };
+    expect(statusJson.pdf_renderer).toBe('cloudflare-browser-rendering');
+
+    // Readonly settings & getStatus reflect cloudflare-browser-rendering
+    const readonlyVals = await plugin.getReadonlySettings?.({
+      siteConfig,
+      ports,
+      mode: 'private',
+      values: { cloudflare_account_id: 'cf-acct-12345' },
+      configuredSecrets: { cloudflare_browser_api_token: true },
+    });
+    expect(readonlyVals?.['pdf_renderer']).toBe('cloudflare-browser-rendering');
+    expect(String(readonlyVals?.['configured_credentials'])).toContain('cloudflare_browser_api_token');
+    const liveStatus = await plugin.getStatus?.({ siteConfig, ports, mode: 'private' });
+    expect(liveStatus?.detail).toContain('renderer=cloudflare-browser-rendering');
+
+    // Compile sends full museum-grade HTML to Cloudflare Browser Rendering
+    const compileRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          cookie: adminCookie,
+          origin: 'https://archive.example',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ title: 'Alder Museum Edition', edition: 'public' }),
+      })
+    );
+    expect(compileRes.status).toBe(200);
+    const compileJson = (await compileRes.json()) as { renderer: string };
+    expect(compileJson.renderer).toBe('cloudflare-browser-rendering');
+    expect(browserPayloads).toHaveLength(2);
+    expect(browserPayloads[0]?.url).toContain('/accounts/cf-acct-12345/browser-rendering/pdf');
+    expect(browserPayloads[0]?.auth).toBe('Bearer cf-browser-secret-token');
+    expect(browserPayloads[0]?.html).toContain('book-running-head');
+    expect(browserPayloads[0]?.html).toContain('Caladea');
   });
 });

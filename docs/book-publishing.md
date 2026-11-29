@@ -103,7 +103,7 @@ kinloom book status --job-id <jobId> --provider lulu --sandbox
 
 - **Deterministic Pure-TS PDF Engine (default):** Runs identically in Node CLI and Cloudflare Workers with zero headless browser or native binary dependencies, stamping exact PDF 1.4 `/MediaBox`, `/BleedBox`, and `/TrimBox` dictionaries.
 - **Playwright Chromium (`--renderer playwright` in CLI):** Renders print CSS `@page` HTML via local `playwright-core` when installed.
-- **Cloudflare Browser Rendering (`createCloudflareBrowserPdfRenderer`):** Optional Worker renderer targeting `/accounts/{accountId}/browser-rendering/pdf`.
+- **Cloudflare Browser Rendering (`createCloudflareBrowserPdfRenderer`):** Renders the full museum-grade HTML/CSS hardcover book (web fonts, portraits, plates, and spreads) on live Cloudflare Workers via `/accounts/{accountId}/browser-rendering/pdf`. Configure **Cloudflare Account ID** (`cloudflare_account_id`) and write-only **Cloudflare Browser Rendering API Token** (`cloudflare_browser_api_token`) under **Admin → Plugin Settings → Archival Book Publishing**; without them, live Workers fall back to the text-only `deterministic-pdf` renderer and display a notice in the Admin Panel.
 
 ## Lulu Print API credentials (Sandbox & Production)
 

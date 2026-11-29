@@ -583,6 +583,7 @@ describe('createBookPublishingPlugin Admin UI isolation and interactive flows', 
     });
 
     expect(container.querySelector('[data-testid="bp-active-publisher"]')?.textContent).toBe('mock');
+    expect(container.querySelector('[data-testid="bp-fallback-renderer-notice"]')).not.toBeNull();
     expect(statusCalls).toBe(1);
 
     await act(async () => {
@@ -596,6 +597,20 @@ describe('createBookPublishingPlugin Admin UI isolation and interactive flows', 
     expect(container.querySelector('[data-testid="bp-submit-job-btn"]')?.textContent).toBe(
       'Submit Paid Print Order'
     );
+
+    // Hide fallback renderer notice when Cloudflare Browser Rendering is active
+    const browserMounted = await mountAdminShell({
+      canManageSite: true,
+      client: {
+        ...dynamicClient,
+        getStatus: async () => ({
+          ...SAMPLE_STATUS,
+          pdf_renderer: 'cloudflare-browser-rendering',
+        }),
+      },
+    });
+    expect(browserMounted.container.querySelector('[data-testid="bp-fallback-renderer-notice"]')).toBeNull();
+    await browserMounted.unmount();
 
     await act(async () => {
       root.unmount();

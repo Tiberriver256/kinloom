@@ -30,7 +30,7 @@ import {
   InMemoryBookPublishingJobsStore,
   SqlBookPublishingJobsStore,
 } from './jobsStore.js';
-import { createDeterministicPdfRenderer } from './pdfEngine.js';
+import { createCloudflareBrowserPdfRenderer, createDeterministicPdfRenderer } from './pdfEngine.js';
 import { BookPrivacyError } from './privacyGate.js';
 import {
   createLuluBookPublisherAdapter,
@@ -74,6 +74,7 @@ export interface BookPublishingRuntimeConfig {
   readonly defaultPaperStock: BookPaperStock;
   readonly defaultShippingLevel: BookShippingLevel;
   readonly contactEmail: string;
+  readonly cloudflareAccountId: string;
 }
 
 export interface BookPublishingServerPluginOptions {
@@ -89,6 +90,7 @@ export interface BookPublishingServerPluginOptions {
   readonly defaultPaperStock?: BookPaperStock;
   readonly defaultShippingLevel?: BookShippingLevel;
   readonly defaultContactEmail?: string;
+  readonly defaultCloudflareAccountId?: string;
   /** Optional custom PDF renderer (defaults to pure-TS deterministic PDF renderer). */
   readonly pdfRenderer?: PdfRendererPort;
   /** Optional custom publisher factory override for tests or custom POD providers. */
@@ -364,6 +366,27 @@ function buildBookPublishingSettingsSchema(initial: BookPublishingRuntimeConfig)
             maxLength: 512,
             helpText: 'Write-only HMAC-SHA256 secret used to verify Lulu-HMAC-SHA256 webhook signatures.',
           },
+          {
+            key: 'cloudflare_account_id',
+            label: 'Cloudflare Account ID (Browser Rendering)',
+            type: 'string',
+            defaultValue: initial.cloudflareAccountId,
+            placeholder: '32-character Cloudflare Account ID',
+            maxLength: 64,
+            helpText:
+              'Required with the Browser Rendering API token to render full museum-grade HTML/CSS hardcover PDFs on live Cloudflare Workers.',
+          },
+          {
+            key: 'cloudflare_browser_api_token',
+            label: 'Cloudflare Browser Rendering API Token',
+            type: 'string',
+            secret: true,
+            placeholder: 'Enter Cloudflare API Token (Browser Rendering - Edit)',
+            minLength: 8,
+            maxLength: 512,
+            helpText:
+              'Write-only Cloudflare API token with Browser Rendering permission. Enables full web-font, portrait, and plate PDF rendering.',
+          },
         ],
       },
     ],
@@ -390,6 +413,10 @@ function applySettingsValuesToConfig(
     defaultShippingLevel: shippingParsed.success ? shippingParsed.data : fallback.defaultShippingLevel,
     contactEmail:
       typeof values['contact_email'] === 'string' ? values['contact_email'].trim() : fallback.contactEmail,
+    cloudflareAccountId:
+      typeof values['cloudflare_account_id'] === 'string'
+        ? values['cloudflare_account_id'].trim()
+        : fallback.cloudflareAccountId,
   };
 }
 
@@ -449,10 +476,29 @@ export function createBookPublishingServerPlugin(
     defaultPaperStock: options.defaultPaperStock ?? '80lb-coated-white-color',
     defaultShippingLevel: options.defaultShippingLevel ?? 'ground',
     contactEmail: options.defaultContactEmail ?? '',
+    cloudflareAccountId: options.defaultCloudflareAccountId ?? '',
   };
   let runtimeConfig: BookPublishingRuntimeConfig = { ...initialConfig };
 
-  const pdfRenderer: PdfRendererPort = options.pdfRenderer ?? createDeterministicPdfRenderer();
+  const defaultPdfRenderer: PdfRendererPort = options.pdfRenderer ?? createDeterministicPdfRenderer();
+  function resolvePdfRenderer(params: {
+    readonly config: BookPublishingRuntimeConfig;
+    readonly secrets: { readonly cloudflareBrowserApiToken: string | null };
+  }): PdfRendererPort {
+    if (options.pdfRenderer) {
+      return options.pdfRenderer;
+    }
+    const accountId = params.config.cloudflareAccountId.trim();
+    const apiToken = params.secrets.cloudflareBrowserApiToken?.trim() ?? '';
+    if (accountId && apiToken) {
+      return createCloudflareBrowserPdfRenderer({
+        accountId,
+        apiToken,
+        ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+      });
+    }
+    return defaultPdfRenderer;
+  }
   let fallbackRandomSigningSecret: string | null = options.artifactSigningSecret ?? null;
   async function resolveArtifactSigningSecret(
     ctx: Pick<KinloomServerPluginContext, 'derivePluginSigningKey'>
@@ -487,12 +533,14 @@ export function createBookPublishingServerPlugin(
       readonly luluClientId: string | null;
       readonly luluClientSecret: string | null;
       readonly luluWebhookSecret: string | null;
+      readonly cloudflareBrowserApiToken: string | null;
     };
   }> {
     let config = runtimeConfig;
     let luluClientId: string | null = null;
     let luluClientSecret: string | null = null;
     let luluWebhookSecret: string | null = null;
+    let cloudflareBrowserApiToken: string | null = null;
 
     if (ports.pluginSettingsStore) {
       try {
@@ -501,10 +549,14 @@ export function createBookPublishingServerPlugin(
           config = applySettingsValuesToConfig(stored.values, runtimeConfig);
         }
         if (typeof ports.pluginSettingsStore.getSecretValue === 'function') {
-          [luluClientId, luluClientSecret, luluWebhookSecret] = await Promise.all([
+          [luluClientId, luluClientSecret, luluWebhookSecret, cloudflareBrowserApiToken] = await Promise.all([
             ports.pluginSettingsStore.getSecretValue(BOOK_PUBLISHING_PLUGIN_ID, 'lulu_client_id'),
             ports.pluginSettingsStore.getSecretValue(BOOK_PUBLISHING_PLUGIN_ID, 'lulu_client_secret'),
             ports.pluginSettingsStore.getSecretValue(BOOK_PUBLISHING_PLUGIN_ID, 'lulu_webhook_secret'),
+            ports.pluginSettingsStore.getSecretValue(
+              BOOK_PUBLISHING_PLUGIN_ID,
+              'cloudflare_browser_api_token'
+            ),
           ]);
         }
       } catch {
@@ -514,7 +566,7 @@ export function createBookPublishingServerPlugin(
 
     return {
       config,
-      secrets: { luluClientId, luluClientSecret, luluWebhookSecret },
+      secrets: { luluClientId, luluClientSecret, luluWebhookSecret, cloudflareBrowserApiToken },
     };
   }
 
@@ -711,6 +763,7 @@ export function createBookPublishingServerPlugin(
 
     getStatus: async (ctx?: KinloomServerPluginStatusContext) => {
       let effective = runtimeConfig;
+      let browserToken: string | null = null;
       if (ctx?.ports.pluginSettingsStore) {
         try {
           const stored = await ctx.ports.pluginSettingsStore.getSettings(BOOK_PUBLISHING_PLUGIN_ID);
@@ -718,13 +771,23 @@ export function createBookPublishingServerPlugin(
             effective = applySettingsValuesToConfig(stored.values, initialConfig);
             runtimeConfig = effective;
           }
+          if (typeof ctx.ports.pluginSettingsStore.getSecretValue === 'function') {
+            browserToken = await ctx.ports.pluginSettingsStore.getSecretValue(
+              BOOK_PUBLISHING_PLUGIN_ID,
+              'cloudflare_browser_api_token'
+            );
+          }
         } catch {
           // Keep in-memory fallback when settings store is unavailable.
         }
       }
+      const activeRenderer = resolvePdfRenderer({
+        config: effective,
+        secrets: { cloudflareBrowserApiToken: browserToken },
+      });
       return {
         status: 'active',
-        detail: `publisher=${resolveActivePublisherLabel(effective)}, renderer=${pdfRenderer.adapterKind}`,
+        detail: `publisher=${resolveActivePublisherLabel(effective)}, renderer=${activeRenderer.adapterKind}`,
       };
     },
 
@@ -733,14 +796,24 @@ export function createBookPublishingServerPlugin(
     ): Readonly<Record<string, PluginSettingScalarValue>> => {
       const effective = applySettingsValuesToConfig(ctx.values, initialConfig);
       const configured: string[] = [];
-      for (const key of ['lulu_client_id', 'lulu_client_secret', 'lulu_webhook_secret'] as const) {
+      for (const key of [
+        'lulu_client_id',
+        'lulu_client_secret',
+        'lulu_webhook_secret',
+        'cloudflare_browser_api_token',
+      ] as const) {
         if (ctx.configuredSecrets[key]) {
           configured.push(key);
         }
       }
+      const resolvedRendererKind =
+        options.pdfRenderer?.adapterKind ??
+        (effective.cloudflareAccountId.trim() && ctx.configuredSecrets['cloudflare_browser_api_token']
+          ? 'cloudflare-browser-rendering'
+          : defaultPdfRenderer.adapterKind);
       return {
         active_publisher: resolveActivePublisherLabel(effective),
-        pdf_renderer: pdfRenderer.adapterKind,
+        pdf_renderer: resolvedRendererKind,
         configured_credentials: configured.length > 0 ? configured.join(', ') : 'none stored',
       };
     },
@@ -785,6 +858,7 @@ export function createBookPublishingServerPlugin(
 
           const jobsStore = resolveJobsStore(ctx);
           const jobs = await jobsStore.listJobs();
+          const activePdfRenderer = resolvePdfRenderer({ config, secrets });
 
           return jsonResponse(
             {
@@ -792,7 +866,7 @@ export function createBookPublishingServerPlugin(
               active_publisher: resolveActivePublisherLabel(config),
               publisher_provider: config.publisherProvider,
               environment: config.environment,
-              pdf_renderer: pdfRenderer.adapterKind,
+              pdf_renderer: activePdfRenderer.adapterKind,
               lulu_credentials_configured: Boolean(secrets.luluClientId && secrets.luluClientSecret),
               defaults: {
                 trim_preset: config.defaultTrimPreset,
@@ -846,7 +920,7 @@ export function createBookPublishingServerPlugin(
           }
 
           const serverPorts = ctx.ports as KinloomServerPorts;
-          const { config } = await loadEffectiveConfigAndSecrets(serverPorts);
+          const { config, secrets } = await loadEffectiveConfigAndSecrets(serverPorts);
           const bundle = await loadArchiveBundleForBook(serverPorts, ctx.siteConfig);
           const nowIso = serverPorts.clock.nowIso();
           const nowMs = Date.parse(nowIso) || Date.now();
@@ -879,9 +953,10 @@ export function createBookPublishingServerPlugin(
             mapPrivacyError(err);
           }
 
+          const activePdfRenderer = resolvePdfRenderer({ config, secrets });
           const [interiorPdf, coverPdf] = await Promise.all([
-            pdfRenderer.renderInterior(compiled),
-            pdfRenderer.renderCover(compiled, compiled.report.coverDimensions),
+            activePdfRenderer.renderInterior(compiled),
+            activePdfRenderer.renderCover(compiled, compiled.report.coverDimensions),
           ]);
 
           const [interiorArtifact, coverArtifact] = await Promise.all([
@@ -904,7 +979,7 @@ export function createBookPublishingServerPlugin(
           return jsonResponse(
             {
               report: compiled.report,
-              renderer: pdfRenderer.adapterKind,
+              renderer: activePdfRenderer.adapterKind,
               artifacts: {
                 interior_pdf_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${interiorArtifact.token}`,
                 cover_pdf_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${coverArtifact.token}`,
@@ -1049,6 +1124,7 @@ export function createBookPublishingServerPlugin(
                 branchId: parsed.data.branchId,
                 rootPersonId: parsed.data.rootPersonId,
                 proofMarks: false,
+                mediaBaseUrl: ctx.url.origin,
                 generatedAtIso: nowIso,
                 referenceYear: parseReferenceYear(nowIso),
               },
@@ -1058,9 +1134,10 @@ export function createBookPublishingServerPlugin(
           }
 
           const authoritativeCover = await provider.getCoverDimensions(compiled.report.spec);
+          const activePdfRenderer = resolvePdfRenderer(state);
           const [interiorPdf, coverPdf] = await Promise.all([
-            pdfRenderer.renderInterior(compiled),
-            pdfRenderer.renderCover(compiled, authoritativeCover),
+            activePdfRenderer.renderInterior(compiled),
+            activePdfRenderer.renderCover(compiled, authoritativeCover),
           ]);
 
           const externalId = `kinloom-book-${randomBase64Url(8)}`;
