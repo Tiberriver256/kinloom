@@ -201,9 +201,11 @@ export const entityEditorMachine = setup({
             },
             SET_SUMMARY: { actions: assign(({ event }) => ({ summary: event.summary })) },
             SET_CITATION: {
+              target: 'dirty',
               actions: assign(({ event }) => ({
                 citationMode: event.mode,
                 sourceIds: event.sourceIds,
+                dirty: true,
               })),
             },
             CANCEL_EDIT: { target: '#entityEditor.viewing' },
@@ -213,7 +215,16 @@ export const entityEditorMachine = setup({
         dirty: {
           tags: ['dirty'],
           on: {
-            EDIT_FIELD: { actions: assign(({ event }) => ({ draft: event.draft, dirty: true })) },
+            EDIT_FIELD: [
+              {
+                guard: ({ context, event }) =>
+                  JSON.stringify(event.draft) === JSON.stringify(context.baseSnapshot) &&
+                  context.sourceIds.length === 0,
+                target: 'clean',
+                actions: assign(({ event }) => ({ draft: event.draft, dirty: false })),
+              },
+              { actions: assign(({ event }) => ({ draft: event.draft, dirty: true })) },
+            ],
             SET_SUMMARY: { actions: assign(({ event }) => ({ summary: event.summary })) },
             SET_CITATION: {
               actions: assign(({ event }) => ({

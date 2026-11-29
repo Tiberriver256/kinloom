@@ -214,6 +214,7 @@ export interface EntityCreateFieldProps {
   readonly updateDraft: <K extends keyof CreateEntityDraft>(key: K, value: CreateEntityDraft[K]) => void;
   readonly people: readonly Person[];
   readonly places: readonly Place[];
+  readonly showErrors?: boolean | undefined;
   readonly uiStyles?: Readonly<Record<string, string>>;
 }
 
@@ -230,6 +231,7 @@ export interface EntityCreateFormEntry {
 export interface EntityEditFieldProps {
   readonly draft: EntityPayload;
   readonly isBusy: boolean;
+  readonly showErrors?: boolean | undefined;
   readonly uiStyles?: Readonly<Record<string, string>>;
   readonly updateField: (key: string, value: unknown) => void;
   readonly replaceDraft: (nextDraft: EntityPayload) => void;

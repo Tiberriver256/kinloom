@@ -952,9 +952,7 @@ describe('EntityEditDrawer pronunciation editing and audio generation', () => {
     expect(container.textContent).toContain('Pronunciation audio generated');
 
     // Now clear all pronunciation fields and submit to verify empty pronunciation cleans to null
-    const summaryInput = container.querySelector<HTMLInputElement>(
-      'input[placeholder="e.g. Corrected birth year from 1880 census or family Bible"]'
-    );
+    const summaryInput = container.querySelector<HTMLInputElement>('input[required][minlength="3"]');
     act(() => {
       setNativeInputValue(phoneticInput!, '');
     });
@@ -1043,7 +1041,7 @@ describe('EntityEditDrawer pronunciation editing and audio generation', () => {
       'input[placeholder="e.g. MER-ser or LAY-den"]'
     );
     const oxfordSummary = secondRender.container.querySelector<HTMLInputElement>(
-      'input[placeholder="e.g. Corrected birth year from 1880 census or family Bible"]'
+      'input[required][minlength="3"]'
     );
     act(() => {
       setNativeInputValue(oxfordPhonetic!, '   ');

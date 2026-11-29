@@ -1,6 +1,7 @@
 import type { EntityPayload, EntityType, Person } from '@kinloom/core';
 import { buildEntityId, deriveKinshipEdgeId } from '@kinloom/core';
 import type React from 'react';
+import { useId, useState } from 'react';
 import { cx } from '../../../lib/cx.js';
 import formStyles from '../WikiForms.module.css';
 import type {
@@ -19,6 +20,7 @@ import {
   parsePersonSex,
   slugify,
 } from './fieldTypes.js';
+import { checkVitalDateChronology, parseNaturalHistoricalDate } from './personFormAssist.js';
 
 export function buildPersonCreatePayload(
   draft: CreateEntityDraft,
@@ -28,6 +30,24 @@ export function buildPersonCreatePayload(
   const fullName = `${draft.givenName.trim()} ${draft.surname.trim()}`.trim();
   if (!fullName) {
     return { ok: false, error: 'Enter at least a given name or surname.' };
+  }
+  const birthParsed = parseNaturalHistoricalDate(draft.birthEdtf);
+  if (birthParsed.status === 'invalid') {
+    return { ok: false, error: `Birth date: ${birthParsed.hint ?? 'Enter a valid date.'}` };
+  }
+  const deathParsed = draft.isLiving
+    ? parseNaturalHistoricalDate('')
+    : parseNaturalHistoricalDate(draft.deathEdtf);
+  if (!draft.isLiving && deathParsed.status === 'invalid') {
+    return { ok: false, error: `Death date: ${deathParsed.hint ?? 'Enter a valid date.'}` };
+  }
+  const chronologyError = checkVitalDateChronology(
+    birthParsed.normalized,
+    deathParsed.normalized,
+    draft.isLiving
+  );
+  if (chronologyError) {
+    return { ok: false, error: chronologyError };
   }
   const { id: entityId, slug } = buildUniquePersonIdentity(fullName, people);
   const payload: EntityPayload = {
@@ -40,8 +60,8 @@ export function buildPersonCreatePayload(
     sex: draft.sex,
     is_living: draft.isLiving,
     lineage_group: draft.lineageGroup,
-    birth_edtf: draft.birthEdtf.trim(),
-    death_edtf: draft.deathEdtf.trim(),
+    birth_edtf: birthParsed.normalized,
+    death_edtf: draft.isLiving ? '' : deathParsed.normalized,
     portrait_url: null,
     has_primary_source: hasPrimarySource,
   };
@@ -51,99 +71,281 @@ export function buildPersonCreatePayload(
 export const PersonCreateFields: React.FC<EntityCreateFieldProps> = ({
   draft,
   updateDraft,
+  showErrors = false,
   uiStyles = formStyles,
-}) => (
-  <div className={cx(uiStyles, 'wiki-field-grid')}>
-    <label className={cx(uiStyles, 'wiki-field')}>
-      <span className={cx(uiStyles, 'wiki-field-label')}>Given name</span>
-      <input
-        type="text"
-        className={cx(uiStyles, 'wiki-input')}
-        value={draft.givenName}
-        onChange={(e) => {
-          updateDraft('givenName', e.target.value);
-        }}
-      />
-    </label>
-    <label className={cx(uiStyles, 'wiki-field')}>
-      <span className={cx(uiStyles, 'wiki-field-label')}>Surname</span>
-      <input
-        type="text"
-        className={cx(uiStyles, 'wiki-input')}
-        value={draft.surname}
-        onChange={(e) => {
-          updateDraft('surname', e.target.value);
-        }}
-      />
-    </label>
-    <label className={cx(uiStyles, 'wiki-field')}>
-      <span className={cx(uiStyles, 'wiki-field-label')}>Sex</span>
-      <select
-        className={cx(uiStyles, 'wiki-input')}
-        value={draft.sex}
-        onChange={(e) => {
-          updateDraft('sex', parsePersonSex(e.target.value));
-        }}
-      >
-        {PERSON_SEX_OPTIONS.map((opt) => (
-          <option key={opt.value} value={opt.value}>
-            {opt.label}
-          </option>
-        ))}
-      </select>
-    </label>
-    <label className={cx(uiStyles, 'wiki-field')}>
-      <span className={cx(uiStyles, 'wiki-field-label')}>Lineage group</span>
-      <select
-        className={cx(uiStyles, 'wiki-input')}
-        value={draft.lineageGroup}
-        onChange={(e) => {
-          updateDraft('lineageGroup', parsePersonLineageGroup(e.target.value));
-        }}
-      >
-        {PERSON_LINEAGE_OPTIONS.map((opt) => (
-          <option key={opt.value} value={opt.value}>
-            {opt.label}
-          </option>
-        ))}
-      </select>
-    </label>
-    <label className={cx(uiStyles, 'wiki-field')}>
-      <span className={cx(uiStyles, 'wiki-field-label')}>Birth date</span>
-      <input
-        type="text"
-        className={cx(uiStyles, 'wiki-input')}
-        placeholder="e.g. 1845-06-14 or 1845"
-        value={draft.birthEdtf}
-        onChange={(e) => {
-          updateDraft('birthEdtf', e.target.value);
-        }}
-      />
-    </label>
-    <label className={cx(uiStyles, 'wiki-field')}>
-      <span className={cx(uiStyles, 'wiki-field-label')}>Death date</span>
-      <input
-        type="text"
-        className={cx(uiStyles, 'wiki-input')}
-        placeholder="Leave blank if living"
-        value={draft.deathEdtf}
-        onChange={(e) => {
-          updateDraft('deathEdtf', e.target.value);
-        }}
-      />
-    </label>
-    <label className={cx(uiStyles, 'wiki-checkbox-row wiki-field-full')}>
-      <input
-        type="checkbox"
-        checked={draft.isLiving}
-        onChange={(e) => {
-          updateDraft('isLiving', e.target.checked);
-        }}
-      />
-      <span>Living relative (privacy redaction enforced automatically)</span>
-    </label>
-  </div>
-);
+}) => {
+  const livingGroupName = useId();
+  const nameHintId = useId();
+  const birthHintId = useId();
+  const birthFeedbackId = useId();
+  const deathHintId = useId();
+  const deathFeedbackId = useId();
+  const chronologyId = useId();
+  const [birthTouched, setBirthTouched] = useState(false);
+  const [deathTouched, setDeathTouched] = useState(false);
+  const [stashedDeath, setStashedDeath] = useState('');
+
+  const birthParsed = parseNaturalHistoricalDate(draft.birthEdtf);
+  const deathParsed = parseNaturalHistoricalDate(draft.deathEdtf);
+  const chronologyWarning = checkVitalDateChronology(draft.birthEdtf, draft.deathEdtf, draft.isLiving);
+  const hasAnyName = Boolean(draft.givenName.trim() || draft.surname.trim());
+  const showNameError = showErrors && !hasAnyName;
+  const showBirthInvalid = (birthTouched || showErrors) && birthParsed.status === 'invalid';
+  const showDeathInvalid = (deathTouched || showErrors) && deathParsed.status === 'invalid';
+  const showBirthFeedback =
+    birthParsed.status === 'valid' || birthParsed.status === 'suggestion' || showBirthInvalid;
+  const showDeathFeedback =
+    deathParsed.status === 'valid' || deathParsed.status === 'suggestion' || showDeathInvalid;
+
+  const handleToggleLiving = (living: boolean): void => {
+    if (living) {
+      if (draft.deathEdtf.trim()) {
+        setStashedDeath(draft.deathEdtf);
+        updateDraft('deathEdtf', '');
+      }
+      updateDraft('isLiving', true);
+      return;
+    }
+    if (!draft.deathEdtf.trim() && stashedDeath) {
+      updateDraft('deathEdtf', stashedDeath);
+    }
+    updateDraft('isLiving', false);
+  };
+
+  return (
+    <div className={cx(uiStyles, 'wiki-person-sections')}>
+      <div className={cx(uiStyles, 'wiki-field-grid')}>
+        <label className={cx(uiStyles, 'wiki-field')}>
+          <span className={cx(uiStyles, 'wiki-field-label')}>Given name</span>
+          <input
+            type="text"
+            className={cx(uiStyles, 'wiki-input')}
+            placeholder="Martha"
+            autoComplete="given-name"
+            autoCapitalize="words"
+            enterKeyHint="next"
+            data-autofocus-primary="true"
+            aria-invalid={showNameError ? 'true' : undefined}
+            aria-describedby={nameHintId}
+            value={draft.givenName}
+            onChange={(e) => {
+              updateDraft('givenName', e.target.value);
+            }}
+          />
+        </label>
+        <label className={cx(uiStyles, 'wiki-field')}>
+          <span className={cx(uiStyles, 'wiki-field-label')}>Surname</span>
+          <input
+            type="text"
+            className={cx(uiStyles, 'wiki-input')}
+            placeholder="Stout"
+            autoComplete="family-name"
+            autoCapitalize="words"
+            enterKeyHint="next"
+            aria-invalid={showNameError ? 'true' : undefined}
+            aria-describedby={nameHintId}
+            value={draft.surname}
+            onChange={(e) => {
+              updateDraft('surname', e.target.value);
+            }}
+          />
+        </label>
+        <span
+          id={nameHintId}
+          className={cx(
+            uiStyles,
+            showNameError ? 'wiki-field-error wiki-field-full' : 'wiki-field-helper wiki-field-full'
+          )}
+          role={showNameError ? 'alert' : undefined}
+        >
+          Enter at least a given name or surname.
+        </span>
+
+        <fieldset className={cx(uiStyles, 'wiki-citation-fieldset wiki-field-full')}>
+          <legend className={cx(uiStyles, 'wiki-field-label')}>Living status</legend>
+          <div className={cx(uiStyles, 'wiki-status-segment')}>
+            <label className={cx(uiStyles, `wiki-status-seg-btn${!draft.isLiving ? ' is-active' : ''}`)}>
+              <input
+                type="radio"
+                name={livingGroupName}
+                className="sr-only"
+                checked={!draft.isLiving}
+                onChange={() => {
+                  handleToggleLiving(false);
+                }}
+              />
+              Deceased ancestor
+            </label>
+            <label
+              className={cx(uiStyles, `wiki-status-seg-btn${draft.isLiving ? ' is-active is-living' : ''}`)}
+            >
+              <input
+                type="radio"
+                name={livingGroupName}
+                className="sr-only"
+                checked={draft.isLiving}
+                onChange={() => {
+                  handleToggleLiving(true);
+                }}
+              />
+              Living person
+            </label>
+          </div>
+          <div role="status" aria-live="polite">
+            {draft.isLiving && (
+              <div className={cx(uiStyles, 'wiki-privacy-shield')} data-testid="living-privacy-shield">
+                <strong>Privacy Shield active:</strong> Portraits, street addresses, and exact birth dates
+                stay hidden from public views — only invited family editors can see them. You can leave the
+                birth date blank if you prefer.
+              </div>
+            )}
+          </div>
+        </fieldset>
+
+        <label className={cx(uiStyles, `wiki-field${draft.isLiving ? ' wiki-field-full' : ''}`)}>
+          <span className={cx(uiStyles, 'wiki-field-label')}>Birth date (optional)</span>
+          <span id={birthHintId} className={cx(uiStyles, 'wiki-field-helper')}>
+            {draft.isLiving
+              ? 'Year or month (hidden from public views).'
+              : 'Year, full date, or "about 1842".'}
+          </span>
+          <input
+            type="text"
+            className={cx(uiStyles, 'wiki-input')}
+            placeholder={draft.isLiving ? '1984' : '1845'}
+            enterKeyHint="next"
+            aria-invalid={showBirthInvalid || chronologyWarning ? 'true' : undefined}
+            aria-describedby={
+              [
+                birthHintId,
+                showBirthFeedback ? birthFeedbackId : null,
+                chronologyWarning ? chronologyId : null,
+              ]
+                .filter(Boolean)
+                .join(' ') || undefined
+            }
+            value={draft.birthEdtf}
+            onChange={(e) => {
+              updateDraft('birthEdtf', e.target.value);
+            }}
+            onBlur={() => {
+              setBirthTouched(true);
+            }}
+          />
+          {!chronologyWarning && (birthParsed.status === 'valid' || birthParsed.status === 'suggestion') && (
+            <span id={birthFeedbackId} className={cx(uiStyles, 'wiki-date-feedback is-valid')}>
+              ✓ {birthParsed.humanLabel}
+            </span>
+          )}
+          {showBirthInvalid && (
+            <span id={birthFeedbackId} className={cx(uiStyles, 'wiki-date-feedback is-invalid')} role="alert">
+              {birthParsed.hint}
+            </span>
+          )}
+        </label>
+
+        {!draft.isLiving && (
+          <label className={cx(uiStyles, 'wiki-field')}>
+            <span className={cx(uiStyles, 'wiki-field-label')}>Death date (optional)</span>
+            <span id={deathHintId} className={cx(uiStyles, 'wiki-field-helper')}>
+              Leave blank if unknown.
+            </span>
+            <input
+              type="text"
+              className={cx(uiStyles, 'wiki-input')}
+              placeholder="1915"
+              enterKeyHint="next"
+              aria-invalid={showDeathInvalid || chronologyWarning ? 'true' : undefined}
+              aria-describedby={
+                [
+                  deathHintId,
+                  showDeathFeedback ? deathFeedbackId : null,
+                  chronologyWarning ? chronologyId : null,
+                ]
+                  .filter(Boolean)
+                  .join(' ') || undefined
+              }
+              value={draft.deathEdtf}
+              onChange={(e) => {
+                updateDraft('deathEdtf', e.target.value);
+              }}
+              onBlur={() => {
+                setDeathTouched(true);
+              }}
+            />
+            {!chronologyWarning &&
+              (deathParsed.status === 'valid' || deathParsed.status === 'suggestion') && (
+                <span id={deathFeedbackId} className={cx(uiStyles, 'wiki-date-feedback is-valid')}>
+                  ✓ {deathParsed.humanLabel}
+                </span>
+              )}
+            {showDeathInvalid && (
+              <span
+                id={deathFeedbackId}
+                className={cx(uiStyles, 'wiki-date-feedback is-invalid')}
+                role="alert"
+              >
+                {deathParsed.hint}
+              </span>
+            )}
+          </label>
+        )}
+
+        {chronologyWarning && (
+          <div
+            id={chronologyId}
+            className={cx(uiStyles, 'wiki-chronology-warning wiki-field-full')}
+            role="alert"
+          >
+            {chronologyWarning}
+          </div>
+        )}
+      </div>
+
+      <details className={cx(uiStyles, 'wiki-optional-details')}>
+        <summary className={cx(uiStyles, 'wiki-optional-summary')}>
+          More details (optional — sex, family branch)
+        </summary>
+        <div className={cx(uiStyles, 'wiki-field-grid wiki-optional-grid')}>
+          <label className={cx(uiStyles, 'wiki-field')}>
+            <span className={cx(uiStyles, 'wiki-field-label')}>Sex (optional)</span>
+            <select
+              className={cx(uiStyles, 'wiki-input')}
+              value={draft.sex}
+              onChange={(e) => {
+                updateDraft('sex', parsePersonSex(e.target.value));
+              }}
+            >
+              {PERSON_SEX_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            <span className={cx(uiStyles, 'wiki-field-helper')}>Helps match historical records.</span>
+          </label>
+          <label className={cx(uiStyles, 'wiki-field')}>
+            <span className={cx(uiStyles, 'wiki-field-label')}>Family branch (optional)</span>
+            <select
+              className={cx(uiStyles, 'wiki-input')}
+              value={draft.lineageGroup}
+              onChange={(e) => {
+                updateDraft('lineageGroup', parsePersonLineageGroup(e.target.value));
+              }}
+            >
+              {PERSON_LINEAGE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            <span className={cx(uiStyles, 'wiki-field-helper')}>Groups branches of the family tree.</span>
+          </label>
+        </div>
+      </details>
+    </div>
+  );
+};
 
 const EventCreateFields: React.FC<EntityCreateFieldProps> = ({
   draft,
@@ -328,11 +530,13 @@ const KinshipCreateFields: React.FC<EntityCreateFieldProps> = ({
         }}
       >
         <option value="">Choose person…</option>
-        {people.map((p) => (
-          <option key={p.id} value={p.id}>
-            {p.full_name}
-          </option>
-        ))}
+        {people
+          .filter((p) => p.id !== draft.fromPersonId)
+          .map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.full_name}
+            </option>
+          ))}
       </select>
     </label>
   </div>
@@ -342,7 +546,9 @@ export const LinkExistingRelativeFields: React.FC<{
   readonly linkHint: string;
   readonly existingQuery: string;
   readonly existingPersonId: string;
+  readonly selectedPerson?: Person | undefined;
   readonly candidates: readonly Person[];
+  readonly showErrors?: boolean | undefined;
   readonly uiStyles?: Readonly<Record<string, string>>;
   readonly onQueryChange: (value: string) => void;
   readonly onPersonIdChange: (value: string) => void;
@@ -350,44 +556,71 @@ export const LinkExistingRelativeFields: React.FC<{
   linkHint,
   existingQuery,
   existingPersonId,
+  selectedPerson,
   candidates,
+  showErrors = false,
   uiStyles = formStyles,
   onQueryChange,
   onPersonIdChange,
-}) => (
-  <div className={cx(uiStyles, 'wiki-field-grid')}>
-    <p className={cx(uiStyles, 'wiki-relative-hint wiki-field-full')}>{linkHint}</p>
-    <label className={cx(uiStyles, 'wiki-field wiki-field-full')}>
-      <span className={cx(uiStyles, 'wiki-field-label')}>Filter people by name</span>
-      <input
-        type="search"
-        className={cx(uiStyles, 'wiki-input')}
-        placeholder="Type a name to narrow the list…"
-        value={existingQuery}
-        onChange={(e) => {
-          onQueryChange(e.target.value);
-        }}
-      />
-    </label>
-    <label className={cx(uiStyles, 'wiki-field wiki-field-full')}>
-      <span className={cx(uiStyles, 'wiki-field-label')}>Existing person</span>
-      <select
-        className={cx(uiStyles, 'wiki-input')}
-        value={existingPersonId}
-        onChange={(e) => {
-          onPersonIdChange(e.target.value);
-        }}
-      >
-        <option value="">Choose person…</option>
-        {candidates.map((p) => (
-          <option key={p.id} value={p.id}>
-            {p.full_name} ({p.birth_year || '?'}–{p.death_year || (p.is_living ? 'Living' : '?')})
-          </option>
-        ))}
-      </select>
-    </label>
-  </div>
-);
+}) => {
+  const existingErrorId = useId();
+  const options =
+    selectedPerson && !candidates.some((p) => p.id === selectedPerson.id)
+      ? [selectedPerson, ...candidates]
+      : candidates;
+  const showSelectError = showErrors && !existingPersonId;
+
+  return (
+    <div className={cx(uiStyles, 'wiki-field-grid')}>
+      <p className={cx(uiStyles, 'wiki-relative-hint wiki-field-full')}>{linkHint}</p>
+      <label className={cx(uiStyles, 'wiki-field wiki-field-full')}>
+        <span className={cx(uiStyles, 'wiki-field-label')}>Filter people by name (optional)</span>
+        <input
+          type="search"
+          className={cx(uiStyles, 'wiki-input')}
+          placeholder="Type a name…"
+          enterKeyHint="search"
+          data-autofocus-primary="true"
+          value={existingQuery}
+          onChange={(e) => {
+            onQueryChange(e.target.value);
+          }}
+        />
+        {existingQuery.trim().length > 0 && (
+          <span className={cx(uiStyles, 'wiki-field-helper')} role="status">
+            {candidates.length === 0
+              ? `No people match “${existingQuery.trim()}”. Clear the filter or switch to Create new person.`
+              : `${candidates.length} matching ${candidates.length === 1 ? 'person' : 'people'}`}
+          </span>
+        )}
+      </label>
+      <label className={cx(uiStyles, 'wiki-field wiki-field-full')}>
+        <span className={cx(uiStyles, 'wiki-field-label')}>Existing person</span>
+        <select
+          className={cx(uiStyles, 'wiki-input')}
+          aria-invalid={showSelectError ? 'true' : undefined}
+          aria-describedby={showSelectError ? existingErrorId : undefined}
+          value={existingPersonId}
+          onChange={(e) => {
+            onPersonIdChange(e.target.value);
+          }}
+        >
+          <option value="">Choose person…</option>
+          {options.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.full_name} ({p.birth_year || '?'}–{p.death_year || (p.is_living ? 'Living' : '?')})
+            </option>
+          ))}
+        </select>
+        {showSelectError && (
+          <span id={existingErrorId} className={cx(uiStyles, 'wiki-field-error')} role="alert">
+            Choose an existing person to link.
+          </span>
+        )}
+      </label>
+    </div>
+  );
+};
 
 export const CREATABLE_KIND_ORDER: readonly CreatableKind[] = ['person', 'event', 'place', 'kinship_edge'];
 

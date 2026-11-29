@@ -291,8 +291,12 @@ describe('Citations, Source Reader/Inspector, Markdown Popovers, and Wiki Modals
     });
     const origCreateObjectURL = URL.createObjectURL;
     const origRevokeObjectURL = URL.revokeObjectURL;
-    URL.createObjectURL = vi.fn(() => 'blob:https://example.test/txt');
-    URL.revokeObjectURL = vi.fn();
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(() => 'blob:https://example.test/txt'),
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, writable: true, value: vi.fn() });
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
 
     const ds: ArchiveDataSource = {
@@ -566,8 +570,16 @@ describe('Citations, Source Reader/Inspector, Markdown Popovers, and Wiki Modals
       });
     }
 
-    URL.createObjectURL = origCreateObjectURL;
-    URL.revokeObjectURL = origRevokeObjectURL;
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      writable: true,
+      value: origCreateObjectURL,
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      configurable: true,
+      writable: true,
+      value: origRevokeObjectURL,
+    });
   });
 
   it('exercises ArchivalMarkdown blocks, CitationPopover hover/focus/pin/Escape, and InlineEntityMention outside router', async () => {

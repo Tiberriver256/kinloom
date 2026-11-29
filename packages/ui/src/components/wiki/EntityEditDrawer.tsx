@@ -2,19 +2,23 @@ import type { EditorCitationMode, EntityPayload, EntityType } from '@kinloom/cor
 import { isEditSummaryValid } from '@kinloom/core';
 import { useMachine } from '@xstate/react';
 import type React from 'react';
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { entityEditorMachine } from '../../machines/entityEditorMachine.js';
 import { useKinloomPlugins } from '../../plugins/PluginContext.js';
-import controlStyles from '../../styles/Controls.module.css';
 import overlayStyles from '../../styles/Overlays.module.css';
 import { EntityDangerZone, EntityDrawerStatusBanners } from './entityForms/EntityDrawerChrome.js';
 import { getEntityEditFormEntry } from './entityForms/editRegistry.js';
-import { asString } from './entityForms/fieldTypes.js';
+import { asString, asStringArray } from './entityForms/fieldTypes.js';
+import { PersonLivePreviewCard } from './entityForms/PersonLivePreviewCard.js';
+import {
+  checkVitalDateChronology,
+  hasInvalidVitalDate,
+  suggestPersonEditSummary,
+} from './entityForms/personFormAssist.js';
 import { PronunciationEditorSection, readDraftPronunciation } from './PronunciationEditorSection.js';
-import wikiAuthStyles from './WikiAuth.module.css';
 import { CitationBadge } from './WikiBadges.js';
 import wikiChromeStyles from './WikiChrome.module.css';
 import wikiFormStyles from './WikiForms.module.css';
@@ -51,9 +55,15 @@ export const EntityEditDrawer: React.FC<EntityEditDrawerProps> = ({
 }) => {
   const { dataSource, bundle, baseUrl, reloadArchive, pronunciations, setPronunciations } = useArchiveData();
   const { entityEditForms } = useKinloomPlugins();
+  const summaryHintId = useId();
+  const summaryErrorId = useId();
   const pronunciationFieldsetRef = useRef<HTMLFieldSetElement | null>(null);
   const pronunciationPrimaryFocusRef = useRef<HTMLElement | null>(null);
   const hasScrolledInitialSectionRef = useRef(false);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const [summaryTouched, setSummaryTouched] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
+  const [noOpNotice, setNoOpNotice] = useState<string | null>(null);
 
   const [snapshot, send] = useMachine(entityEditorMachine, {
     input: {
@@ -71,6 +81,9 @@ export const EntityEditDrawer: React.FC<EntityEditDrawerProps> = ({
     if (!open) {
       return;
     }
+    setSummaryTouched(false);
+    setSubmitted(false);
+    setNoOpNotice(null);
     send({
       type: 'OPEN_EDIT',
       entityType,
@@ -83,6 +96,13 @@ export const EntityEditDrawer: React.FC<EntityEditDrawerProps> = ({
 
   useEffect(() => {
     if (snapshot.matches('saved')) {
+      setSummaryTouched(false);
+      setSubmitted(false);
+      if (typeof bodyRef.current?.scrollTo === 'function') {
+        bodyRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+      } else if (bodyRef.current) {
+        bodyRef.current.scrollTop = 0;
+      }
       reloadArchive();
       onSaved?.(snapshot.context.baseRevisionId, snapshot.context.baseSnapshot);
     }
@@ -105,6 +125,16 @@ export const EntityEditDrawer: React.FC<EntityEditDrawerProps> = ({
       hasScrolledInitialSectionRef.current = false;
     }
   }, [open, entityId]);
+
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const closeHandlerRef = useRef<() => void>(onClose);
+  const dialogRef = useDialogFocusTrap({
+    open,
+    onClose: () => {
+      closeHandlerRef.current();
+    },
+    initialFocusRef: closeBtnRef,
+  });
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: focus pronunciation section once revision sync finishes
   useEffect(() => {
@@ -130,21 +160,45 @@ export const EntityEditDrawer: React.FC<EntityEditDrawerProps> = ({
     };
   }, [open, initialSection, syncingRevision]);
 
-  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
-  const closeHandlerRef = useRef<() => void>(onClose);
-  const dialogRef = useDialogFocusTrap({
-    open,
-    onClose: () => {
-      closeHandlerRef.current();
-    },
-    initialFocusRef: closeBtnRef,
-  });
+  // Focus the primary field on desktop once the drawer opens and finishes syncing
+  useEffect(() => {
+    if (!open || initialSection === 'pronunciation' || syncingRevision) {
+      return undefined;
+    }
+    const isCoarsePointer =
+      typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+    if (isCoarsePointer) {
+      return undefined;
+    }
+    const timer = window.setTimeout(() => {
+      const firstInput = dialogRef.current?.querySelector<HTMLElement>('[data-autofocus-primary="true"]');
+      if (firstInput && !firstInput.hasAttribute('disabled')) {
+        firstInput.focus();
+      }
+    }, 50);
+    return (): void => {
+      window.clearTimeout(timer);
+    };
+  }, [open, entityId, initialSection, syncingRevision, dialogRef]);
+
+  const focusFirstInvalidField = useCallback((): void => {
+    window.setTimeout(() => {
+      const firstInvalid = dialogRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]');
+      if (firstInvalid) {
+        if (typeof firstInvalid.scrollIntoView === 'function') {
+          firstInvalid.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        }
+        firstInvalid.focus();
+      }
+    }, 0);
+  }, [dialogRef]);
 
   if (!open) {
     return null;
   }
 
   const {
+    baseSnapshot,
     draft,
     summary,
     citationMode,
@@ -165,16 +219,72 @@ export const EntityEditDrawer: React.FC<EntityEditDrawerProps> = ({
   const isSaved = snapshot.matches('saved');
   const isConfirmingLeave = snapshot.matches('confirmingLeave');
   const isNetworkError = snapshot.matches('networkErrorRetryable');
-  const summaryValid = isEditSummaryValid(summary);
+  const isPerson = entityType === 'person';
+  const missingPersonName =
+    isPerson &&
+    !asString(draft['full_name']).trim() &&
+    !asString(draft['given_name']).trim() &&
+    !asString(draft['surname']).trim();
+  const initialCitationMode: EditorCitationMode = hasPrimarySource ? 'cited' : 'familyMemory';
+  const citationChanged = citationMode !== initialCitationMode || sourceIds.length > 0;
+  const personChanges = isPerson ? suggestPersonEditSummary(baseSnapshot, draft, { citationChanged }) : null;
+  const autoDefaultSummary = isPerson ? (personChanges?.suggestedSummary ?? '') : '';
+  const summaryValid =
+    summary.trim().length > 0 ? isEditSummaryValid(summary) : isEditSummaryValid(autoDefaultSummary);
+  const showSummaryError = (summaryTouched || submitted) && !summaryValid;
+  const personChronologyError = isPerson
+    ? checkVitalDateChronology(
+        asString(draft['birth_edtf']),
+        asString(draft['death_edtf']),
+        Boolean(draft['is_living'])
+      )
+    : null;
+  const personDateInvalid = isPerson
+    ? hasInvalidVitalDate(
+        asString(draft['birth_edtf']),
+        asString(draft['death_edtf']),
+        Boolean(draft['is_living'])
+      )
+    : false;
+  const clientValidationErrors: string[] = [];
+  if (submitted) {
+    if (missingPersonName) {
+      clientValidationErrors.push('Enter a name before saving.');
+    }
+    if (personChronologyError) {
+      clientValidationErrors.push(personChronologyError);
+    } else if (personDateInvalid) {
+      clientValidationErrors.push('Check the date format (e.g. 1850, June 14, 1850, or about 1850).');
+    }
+    if (!summaryValid) {
+      clientValidationErrors.push(
+        'Please write a short note about what you changed (at least 3 characters).'
+      );
+    }
+  }
+  const combinedValidationErrors =
+    clientValidationErrors.length > 0 ? [...clientValidationErrors, ...validationErrors] : validationErrors;
+
   const saveDisabledHint = syncingRevision
     ? 'Loading latest revision…'
     : !isSaving && !snapshot.context.dirty
-      ? 'Change any field to save.'
-      : !isSaving && !summaryValid
-        ? 'Add a short edit summary (3+ characters) to save.'
-        : null;
+      ? (noOpNotice ?? 'Change any field to save.')
+      : !isSaving && missingPersonName
+        ? 'Enter a name before saving.'
+        : !isSaving && personChronologyError
+          ? 'Check the birth and death date order before saving.'
+          : !isSaving && personDateInvalid
+            ? 'Finish entering a valid date (e.g. 1850 or June 14, 1850).'
+            : !isSaving && !summaryValid
+              ? 'Add a short edit note (3+ characters) to save.'
+              : !isSaving
+                ? personChanges && personChanges.changedCount > 0
+                  ? `✓ ${personChanges.changedCount} ${personChanges.changedCount === 1 ? 'change' : 'changes'} ready to save`
+                  : '✓ Ready to save'
+                : null;
 
   const updateField = (key: string, value: unknown): void => {
+    setNoOpNotice(null);
     send({
       type: 'EDIT_FIELD',
       draft: {
@@ -185,6 +295,7 @@ export const EntityEditDrawer: React.FC<EntityEditDrawerProps> = ({
   };
 
   const replaceDraft = (nextDraft: EntityPayload): void => {
+    setNoOpNotice(null);
     send({ type: 'EDIT_FIELD', draft: nextDraft });
   };
 
@@ -248,17 +359,15 @@ export const EntityEditDrawer: React.FC<EntityEditDrawerProps> = ({
       >
         <div className={cx(overlayStyles, 'drawer-top')}>
           <div>
-            <h2 className={'drawer-title'} style={{ marginTop: 0 }}>
-              Edit {title ?? `${entityType}/${entityId}`}
-            </h2>
+            <h2 className={'drawer-title'}>Edit {title ?? `${entityType}/${entityId}`}</h2>
             <div className={cx(wikiFormStyles, 'wiki-drawer-subtitle')}>
-              Changes are saved to the family history and can always be undone.
+              Saved to family history — can always be undone.
             </div>
           </div>
           <button
             ref={closeBtnRef}
             type="button"
-            className={cx(controlStyles, 'pill-btn')}
+            className={cx(wikiFormStyles, 'wiki-btn-ghost')}
             onClick={handleCloseAttempt}
           >
             Close
@@ -266,21 +375,42 @@ export const EntityEditDrawer: React.FC<EntityEditDrawerProps> = ({
         </div>
 
         <form
+          noValidate
           className={cx(wikiFormStyles, 'wiki-edit-drawer-form')}
           onSubmit={(e) => {
             e.preventDefault();
             const preparedDraft = formEntry.prepareSubmitDraft?.(draft);
+            if (
+              preparedDraft &&
+              !citationChanged &&
+              JSON.stringify(preparedDraft) === JSON.stringify(baseSnapshot)
+            ) {
+              send({ type: 'EDIT_FIELD', draft: preparedDraft });
+              setSubmitted(false);
+              setSummaryTouched(false);
+              setNoOpNotice('No changes to save — dates already match the saved record.');
+              return;
+            }
+            setSubmitted(true);
+            setSummaryTouched(true);
+            if (missingPersonName || personDateInvalid || personChronologyError || !summaryValid) {
+              focusFirstInvalidField();
+              return;
+            }
             if (preparedDraft) {
               send({ type: 'EDIT_FIELD', draft: preparedDraft });
+            }
+            if (!summary.trim() && autoDefaultSummary) {
+              send({ type: 'SET_SUMMARY', summary: autoDefaultSummary });
             }
             send({ type: 'SUBMIT' });
           }}
         >
-          <div className={cx(wikiFormStyles, 'wiki-edit-drawer-body')}>
+          <div ref={bodyRef} className={cx(wikiFormStyles, 'wiki-edit-drawer-body')}>
             <EntityDrawerStatusBanners
               syncingRevision={syncingRevision}
               isSaving={isSaving}
-              isConfirmingLeave={isConfirmingLeave}
+              isConfirmingLeave={false}
               isSaved={isSaved}
               baseRevisionId={snapshot.context.baseRevisionId}
               isConflict={isConflict}
@@ -288,7 +418,7 @@ export const EntityEditDrawer: React.FC<EntityEditDrawerProps> = ({
               draft={draft}
               isNetworkError={isNetworkError}
               networkError={networkError}
-              validationErrors={validationErrors}
+              validationErrors={combinedValidationErrors}
               onStayEditing={() => {
                 send({ type: 'STAY_EDITING' });
               }}
@@ -326,10 +456,23 @@ export const EntityEditDrawer: React.FC<EntityEditDrawerProps> = ({
               }}
             />
 
+            {isPerson && (
+              <PersonLivePreviewCard
+                fullName={asString(draft['full_name'])}
+                birthEdtf={asString(draft['birth_edtf'])}
+                deathEdtf={asString(draft['death_edtf'])}
+                isLiving={Boolean(draft['is_living'])}
+                hasPrimarySource={citationMode === 'cited'}
+                altNames={asStringArray(draft['alt_names'])}
+              />
+            )}
+
             <div className={cx(wikiFormStyles, 'wiki-edit-form')}>
               <EntityFields
+                key={entityId}
                 draft={draft}
                 isBusy={isBusy}
+                showErrors={submitted}
                 updateField={updateField}
                 replaceDraft={replaceDraft}
               />
@@ -395,7 +538,7 @@ export const EntityEditDrawer: React.FC<EntityEditDrawerProps> = ({
                 </div>
 
                 {citationMode === 'cited' && availableSources.length > 0 && (
-                  <label className={cx(wikiFormStyles, 'wiki-field')} style={{ marginTop: 8 }}>
+                  <label className={cx(wikiFormStyles, 'wiki-field wiki-citation-source-field')}>
                     <span className={cx(wikiFormStyles, 'wiki-field-label')}>
                       Link primary source (optional)
                     </span>
@@ -423,28 +566,70 @@ export const EntityEditDrawer: React.FC<EntityEditDrawerProps> = ({
                 )}
               </fieldset>
 
-              <label className={cx(wikiFormStyles, 'wiki-field')}>
-                <span className={cx(wikiFormStyles, 'wiki-field-label')}>
-                  What did you change? <span aria-hidden="true">*</span>
-                </span>
-                <input
-                  type="text"
-                  className={cx(wikiFormStyles, 'wiki-input')}
-                  required
-                  minLength={3}
-                  placeholder="e.g. Corrected birth year from 1880 census or family Bible"
-                  value={summary}
-                  onChange={(e) => {
-                    send({ type: 'SET_SUMMARY', summary: e.target.value });
-                  }}
-                  disabled={isBusy}
-                />
-                {summary.length > 0 && !summaryValid && (
-                  <span className={cx(wikiAuthStyles, 'wiki-field-hint is-error')}>
-                    Please write a short note (at least 3 characters).
+              <div className={cx(wikiFormStyles, 'wiki-field')}>
+                <label className={cx(wikiFormStyles, 'wiki-field')}>
+                  <span className={cx(wikiFormStyles, 'wiki-field-label')}>
+                    {autoDefaultSummary ? 'What did you change? (optional)' : 'What did you change?'}
                   </span>
+                  <span id={summaryHintId} className={cx(wikiFormStyles, 'wiki-field-helper')}>
+                    {autoDefaultSummary
+                      ? `Auto-filled on save as “${autoDefaultSummary}” if left blank.`
+                      : 'For example, corrected birth year from 1880 census or family Bible.'}
+                  </span>
+                  <input
+                    type="text"
+                    className={cx(wikiFormStyles, 'wiki-input')}
+                    required
+                    minLength={3}
+                    enterKeyHint="done"
+                    aria-invalid={showSummaryError ? 'true' : undefined}
+                    aria-describedby={[summaryHintId, showSummaryError ? summaryErrorId : null]
+                      .filter(Boolean)
+                      .join(' ')}
+                    value={summary}
+                    onChange={(e) => {
+                      send({ type: 'SET_SUMMARY', summary: e.target.value });
+                    }}
+                    onBlur={() => {
+                      setSummaryTouched(true);
+                    }}
+                    disabled={isBusy}
+                  />
+                  {showSummaryError && (
+                    <span id={summaryErrorId} className={cx(wikiFormStyles, 'wiki-field-error')} role="alert">
+                      {personChanges?.suggestedSummary
+                        ? 'Please write a short note (at least 3 characters) or pick a suggestion below.'
+                        : 'Please write a short note (at least 3 characters).'}
+                    </span>
+                  )}
+                </label>
+                {personChanges?.suggestedSummary && (
+                  <div
+                    className={cx(wikiFormStyles, 'wiki-summary-chips')}
+                    role="group"
+                    aria-label="Suggested edit note"
+                  >
+                    {(() => {
+                      const applied = summary.trim() === personChanges.suggestedSummary;
+                      return (
+                        <button
+                          type="button"
+                          aria-pressed={applied}
+                          className={cx(wikiFormStyles, `wiki-summary-chip${applied ? ' is-selected' : ''}`)}
+                          disabled={isBusy}
+                          onClick={() => {
+                            send({ type: 'SET_SUMMARY', summary: personChanges.suggestedSummary });
+                          }}
+                        >
+                          {applied
+                            ? `✓ Using “${personChanges.suggestedSummary}”`
+                            : `Use: “${personChanges.suggestedSummary}”`}
+                        </button>
+                      );
+                    })()}
+                  </div>
                 )}
-              </label>
+              </div>
             </div>
 
             {dataSource.deleteEntity && (
@@ -470,33 +655,77 @@ export const EntityEditDrawer: React.FC<EntityEditDrawerProps> = ({
           </div>
 
           <div className={cx(wikiFormStyles, 'wiki-drawer-footer')}>
-            {saveDisabledHint && (
-              <span className={cx(wikiFormStyles, 'wiki-drawer-footer-hint')}>{saveDisabledHint}</span>
+            {isConfirmingLeave ? (
+              <>
+                <span className={cx(wikiFormStyles, 'wiki-drawer-footer-hint is-warning')} role="alert">
+                  Unsaved changes — discard your edits?
+                </span>
+                <div className={cx(wikiPanelStyles, 'wiki-form-actions')}>
+                  <button
+                    type="button"
+                    className={cx(wikiFormStyles, 'wiki-btn-ghost')}
+                    onClick={() => {
+                      send({ type: 'STAY_EDITING' });
+                    }}
+                  >
+                    Keep Editing
+                  </button>
+                  <button
+                    type="button"
+                    className={cx(wikiFormStyles, 'wiki-danger-btn')}
+                    onClick={() => {
+                      send({ type: 'CONFIRM_LEAVE' });
+                      onClose();
+                    }}
+                  >
+                    Discard &amp; Close
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                {saveDisabledHint && (
+                  <span
+                    role="status"
+                    aria-live="polite"
+                    className={cx(
+                      wikiFormStyles,
+                      `wiki-drawer-footer-hint${saveDisabledHint.startsWith('✓') ? ' is-ready' : ''}`
+                    )}
+                  >
+                    {saveDisabledHint}
+                  </span>
+                )}
+                <div className={cx(wikiPanelStyles, 'wiki-form-actions')}>
+                  {isSaving ? (
+                    <button
+                      type="button"
+                      className={cx(wikiFormStyles, 'wiki-btn-ghost')}
+                      onClick={() => {
+                        send({ type: 'CANCEL_SAVE' });
+                      }}
+                    >
+                      Cancel Save
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className={cx(wikiFormStyles, 'wiki-btn-ghost')}
+                      onClick={handleCloseAttempt}
+                    >
+                      Cancel
+                    </button>
+                  )}
+                  <button
+                    type="submit"
+                    className={cx(wikiChromeStyles, 'wiki-btn-primary')}
+                    disabled={isBusy || !snapshot.context.dirty}
+                  >
+                    {isSaving ? 'Saving…' : 'Save Changes'}
+                  </button>
+                </div>
+              </>
             )}
-            <div className={cx(wikiPanelStyles, 'wiki-form-actions')}>
-              <button
-                type="submit"
-                className={cx(wikiChromeStyles, 'wiki-btn-primary wiki-btn-sm')}
-                disabled={isBusy || !snapshot.context.dirty || !summaryValid}
-              >
-                {isSaving ? 'Saving…' : 'Save Changes'}
-              </button>
-              {isSaving ? (
-                <button
-                  type="button"
-                  className={cx(controlStyles, 'pill-btn')}
-                  onClick={() => {
-                    send({ type: 'CANCEL_SAVE' });
-                  }}
-                >
-                  Cancel Save
-                </button>
-              ) : (
-                <button type="button" className={cx(controlStyles, 'pill-btn')} onClick={handleCloseAttempt}>
-                  Cancel
-                </button>
-              )}
-            </div>
           </div>
         </form>
       </aside>
