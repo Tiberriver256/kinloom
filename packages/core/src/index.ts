@@ -51,6 +51,7 @@ export * from './revisions.js';
 export * from './schemas/adminDocs.js';
 export * from './schemas/changelogs.js';
 export * from './schemas/index.js';
+export * from './schemas/siteUpdates.js';
 // Specialty Stories Validator & Portable Compiler
 export * from './stories/compileStory.js';
 export * from './stories/validateStory.js';

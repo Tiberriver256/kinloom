@@ -197,6 +197,9 @@ function createFullyMigratedCoreState(): MockD1State {
       'plugin_migrations',
       'steward_reviews',
       'user_onboarding_state',
+      'site_update_policy',
+      'site_update_checkpoints',
+      'site_update_runs',
     ]),
     indexes: new Set([
       'idx_plugin_setting_secrets_plugin_id',
@@ -204,6 +207,8 @@ function createFullyMigratedCoreState(): MockD1State {
       'idx_page_visit_daily_kind_day',
       'idx_plugin_migrations_namespace',
       'idx_steward_reviews_reviewed_at',
+      'idx_site_update_checkpoints_created_at',
+      'idx_site_update_runs_started_at',
     ]),
     columnsByTable: new Map([
       ['pronunciation_lexicon', new Set(['source_url', 'source_label', 'region', 'variants_json'])],
@@ -228,6 +233,7 @@ describe('kinloom migrate', () => {
       '0006_plugin_migrations.sql',
       '0007_steward_reviews.sql',
       '0008_user_onboarding.sql',
+      '0009_site_updates.sql',
     ]);
     expect(migrations[0]!.requirements.isInitialSchema).toBe(true);
     expect(migrations[0]!.requirements.createdTables).toContain('revisions');
@@ -319,6 +325,7 @@ database_name = "example-toml-db" # archive database
       '0006_plugin_migrations.sql',
       '0007_steward_reviews.sql',
       '0008_user_onboarding.sql',
+      '0009_site_updates.sql',
     ]);
     expect(calls.every((c) => !c.args.includes('--file'))).toBe(true);
     expect(calls.every((c) => c.args.includes('--remote'))).toBe(true);
@@ -368,6 +375,7 @@ database_name = "example-toml-db" # archive database
       '0006_plugin_migrations.sql',
       '0007_steward_reviews.sql',
       '0008_user_onboarding.sql',
+      '0009_site_updates.sql',
     ]);
     expect(first.applied.map((m) => [m.id, m.satisfiedBy])).toEqual([
       ['0001_initial.sql', 'schema'],
@@ -378,10 +386,11 @@ database_name = "example-toml-db" # archive database
       ['0006_plugin_migrations.sql', 'applied_now'],
       ['0007_steward_reviews.sql', 'applied_now'],
       ['0008_user_onboarding.sql', 'applied_now'],
+      ['0009_site_updates.sql', 'applied_now'],
     ]);
 
     const fileExecs = calls.filter((c) => c.args.includes('--file'));
-    expect(fileExecs).toHaveLength(7);
+    expect(fileExecs).toHaveLength(8);
     expect(path.basename(fileExecs[0]!.args[fileExecs[0]!.args.indexOf('--file') + 1]!)).toBe(
       '0002_pronunciations.sql'
     );
@@ -416,7 +425,7 @@ database_name = "example-toml-db" # archive database
     expect(second.verified).toBe(true);
     expect(second.executed).toEqual([]);
     expect(second.pending).toEqual([]);
-    expect(second.applied).toHaveLength(8);
+    expect(second.applied).toHaveLength(9);
     const secondCalls = calls.slice(callCountBeforeSecond);
     expect(secondCalls.every((c) => !c.args.includes('--file'))).toBe(true);
   });
@@ -440,6 +449,9 @@ database_name = "example-toml-db" # archive database
         'plugin_migrations',
         'steward_reviews',
         'user_onboarding_state',
+        'site_update_policy',
+        'site_update_checkpoints',
+        'site_update_runs',
       ]),
       indexes: new Set([
         'idx_plugin_setting_secrets_plugin_id',
@@ -447,6 +459,8 @@ database_name = "example-toml-db" # archive database
         'idx_page_visit_daily_kind_day',
         'idx_plugin_migrations_namespace',
         'idx_steward_reviews_reviewed_at',
+        'idx_site_update_checkpoints_created_at',
+        'idx_site_update_runs_started_at',
       ]),
       columnsByTable: new Map([
         ['pronunciation_lexicon', new Set(['term', 'phonetic', 'source_url', 'source_label'])],
@@ -585,12 +599,17 @@ database_name = "example-toml-db" # archive database
         'observability_cache_daily',
         'steward_reviews',
         'user_onboarding_state',
+        'site_update_policy',
+        'site_update_checkpoints',
+        'site_update_runs',
       ]),
       indexes: new Set([
         'idx_plugin_setting_secrets_plugin_id',
         'idx_page_visit_daily_day_utc',
         'idx_page_visit_daily_kind_day',
         'idx_steward_reviews_reviewed_at',
+        'idx_site_update_checkpoints_created_at',
+        'idx_site_update_runs_started_at',
       ]),
       columnsByTable: new Map([
         ['pronunciation_lexicon', new Set(['source_url', 'source_label', 'region', 'variants_json'])],
@@ -1007,7 +1026,7 @@ export const plugins = [createRecipesServerPlugin(), createBookPublishingServerP
       });
       expect(first.ok).toBe(true);
       expect(first.verified).toBe(true);
-      expect(first.executed).toHaveLength(8);
+      expect(first.executed).toHaveLength(9);
       expect(first.pluginExecuted).toEqual([
         'book_publishing/0001_book_publishing_initial',
         'recipes/0001_recipes_initial',

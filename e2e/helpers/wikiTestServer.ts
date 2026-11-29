@@ -31,6 +31,7 @@ import {
   createWorkersObservabilityPlugin,
   InMemoryRecipesRepository,
   type InMemoryServerPortsBundle,
+  InMemorySiteUpdateAdapter,
   type KinloomServer,
   sha256Hex,
 } from '@kinloom/server';
@@ -447,10 +448,35 @@ export async function startLiveWikiTestServer(
   });
 
   const recipesRepo = enableRecipes ? new InMemoryRecipesRepository() : null;
+  const siteUpdateAdapter = new InMemorySiteUpdateAdapter({
+    currentVersion: '0.91.0',
+    availableRelease: {
+      version: '0.91.1',
+      tag: 'v0.91.1',
+      published_at: new Date().toISOString(),
+      bump_kind: 'patch',
+      summary:
+        'Maintenance release with faster archival search, hardened CSP headers, and safer date parsing.',
+      highlights: [
+        'Faster live person search and smoother mobile drawer scrolling.',
+        'Hardened release provenance verification (SLSA v1 *.intoto.jsonl).',
+        'Zero database schema changes required — instant 1-click rollback supported.',
+      ],
+      sha256: 'a1ba67a130459e662b49538193e8c2e2cdf4f19ec11af902db8fd658a4b1eed0',
+      provenance_url:
+        'https://github.com/Tiberriver256/kinloom/releases/download/v0.91.1/kinloom-v0.91.1.intoto.jsonl',
+      release_url: 'https://github.com/Tiberriver256/kinloom/releases/tag/v0.91.1',
+      requires_migrations: [],
+      breaking_notes: null,
+    },
+    headRevisionId: async () => (await ports.repository.getHeadRevisionId()) ?? 1,
+    entityCount: () => 54,
+  });
   const server = createKinloomServer({
     siteConfig,
     ports: {
       ...ports,
+      siteUpdatePort: siteUpdateAdapter,
       plugins: [
         createWorkersObservabilityPlugin({ clock: ports.clock, sink: () => {} }),
         createPronunciationPlugin(),

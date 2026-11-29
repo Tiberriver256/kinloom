@@ -4,6 +4,7 @@ import { parseKinloomConfig, serializeKinloomConfigYaml } from '@kinloom/core';
 import { CliValidationError } from '../errors.js';
 import { runBrandkitCommand } from './brandkit.js';
 import { ARCHIVE_YAML_FILE_NAMES } from './dataFiles.js';
+import { STATIC_AUTO_UPDATE_WORKFLOW_YAML } from './update.js';
 
 export interface InitCommandOptions {
   targetDir: string;
@@ -398,6 +399,7 @@ export async function runInitCommand(options: InitCommandOptions): Promise<InitC
     ...ARCHIVE_YAML_FILE_NAMES.map((name): [string, string] => [path.join('data', name), '[]\n']),
     [path.join('.github', 'workflows', 'backup.yml'), BACKUP_WORKFLOW_YAML],
     [path.join('.github', 'workflows', 'reconcile.yml'), RECONCILE_WORKFLOW_YAML],
+    [path.join('.github', 'workflows', 'kinloom-auto-update.yml'), STATIC_AUTO_UPDATE_WORKFLOW_YAML],
     [path.join('extensions', 'README.md'), EXTENSIONS_README_MD],
     ['biome.json', BIOME_JSON],
     ['.gitignore', GITIGNORE_CONTENT],

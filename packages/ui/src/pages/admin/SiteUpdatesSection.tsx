@@ -1,0 +1,581 @@
+import type {
+  AdminSiteUpdatesResponse,
+  ApplySiteUpdateRequest,
+  AutoUpdateMode,
+  RollbackSiteUpdateRequest,
+  SiteUpdateMutationResponse,
+  SiteUpdateRunRecord,
+  UpdateSiteUpdatePolicyRequest,
+} from '@kinloom/core';
+import type React from 'react';
+import { useEffect, useState } from 'react';
+import wikiPanelStyles from '../../components/wiki/WikiPanels.module.css';
+import { cx } from '../../lib/cx.js';
+import styles from './SiteUpdatesSection.module.css';
+
+export interface SiteUpdatesSectionProps {
+  readonly updates: AdminSiteUpdatesResponse | null;
+  readonly loading: boolean;
+  readonly error: string | null;
+  readonly supported: boolean;
+  readonly onCheckUpdates: () => Promise<void>;
+  readonly onUpdatePolicy: (input: UpdateSiteUpdatePolicyRequest) => Promise<void>;
+  readonly onApplyUpdate: (input: ApplySiteUpdateRequest) => Promise<SiteUpdateMutationResponse>;
+  readonly onRollbackUpdate: (input: RollbackSiteUpdateRequest) => Promise<SiteUpdateMutationResponse>;
+}
+
+function formatBumpBadge(bumpKind: string): { label: string; tone: 'is-pass' | 'is-warn' | 'is-fail' } {
+  if (bumpKind === 'major') {
+    return { label: 'Major — Review before updating', tone: 'is-warn' };
+  }
+  if (bumpKind === 'minor') {
+    return { label: 'Minor — New features', tone: 'is-pass' };
+  }
+  return { label: 'Patch — Bug fixes & security', tone: 'is-pass' };
+}
+
+export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
+  updates,
+  loading,
+  error,
+  supported,
+  onCheckUpdates,
+  onUpdatePolicy,
+  onApplyUpdate,
+  onRollbackUpdate,
+}) => {
+  const [busyAction, setBusyAction] = useState<'check' | 'policy' | 'apply' | 'rollback' | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [policySavedNotice, setPolicySavedNotice] = useState<string | null>(null);
+  const [lastRun, setLastRun] = useState<SiteUpdateRunRecord | null>(null);
+
+  const [createBackup, setCreateBackup] = useState(true);
+  const [confirmMajor, setConfirmMajor] = useState(false);
+
+  const [policyMode, setPolicyMode] = useState<AutoUpdateMode>(updates?.policy.mode ?? 'patch_only');
+  const [autoBackup, setAutoBackup] = useState<boolean>(updates?.policy.auto_backup_before_update ?? true);
+  const [autoRollback, setAutoRollback] = useState<boolean>(
+    updates?.policy.auto_rollback_on_health_failure ?? true
+  );
+
+  const [pendingRollbackId, setPendingRollbackId] = useState<string | null>(null);
+  const [restoreDataSnapshot, setRestoreDataSnapshot] = useState(false);
+
+  useEffect(() => {
+    if (!updates) return;
+    setPolicyMode(updates.policy.mode);
+    setAutoBackup(updates.policy.auto_backup_before_update);
+    setAutoRollback(updates.policy.auto_rollback_on_health_failure);
+  }, [
+    updates?.policy.mode,
+    updates?.policy.auto_backup_before_update,
+    updates?.policy.auto_rollback_on_health_failure,
+    updates,
+  ]);
+
+  if (!supported) {
+    return null;
+  }
+
+  const release = updates?.available_release ?? null;
+  const hasPreflightFailure = Boolean(updates?.preflight_checks.some((c) => c.status === 'fail'));
+  const isMajorRelease = release?.bump_kind === 'major';
+  const canClickApply =
+    Boolean(updates?.supports_live_apply) &&
+    Boolean(release) &&
+    !hasPreflightFailure &&
+    (!isMajorRelease || confirmMajor) &&
+    busyAction === null;
+
+  const handleCheck = async (): Promise<void> => {
+    setBusyAction('check');
+    setActionError(null);
+    setPolicySavedNotice(null);
+    try {
+      await onCheckUpdates();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSavePolicy = async (): Promise<void> => {
+    setBusyAction('policy');
+    setActionError(null);
+    setPolicySavedNotice(null);
+    try {
+      await onUpdatePolicy({
+        mode: policyMode,
+        channel: updates?.policy.channel ?? 'stable',
+        auto_backup_before_update: autoBackup,
+        auto_rollback_on_health_failure: autoRollback,
+        maintenance_window_utc: updates?.policy.maintenance_window_utc ?? '03:00-05:00',
+      });
+      setPolicySavedNotice('Update preferences saved.');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleApply = async (): Promise<void> => {
+    if (!release) return;
+    setBusyAction('apply');
+    setActionError(null);
+    setPolicySavedNotice(null);
+    try {
+      const result = await onApplyUpdate({
+        target_version: release.version,
+        create_backup: createBackup,
+        confirm_major_upgrade: confirmMajor,
+      });
+      setLastRun(result.run);
+      setConfirmMajor(false);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleConfirmRollback = async (checkpointId: string): Promise<void> => {
+    setBusyAction('rollback');
+    setActionError(null);
+    try {
+      const result = await onRollbackUpdate({
+        checkpoint_id: checkpointId,
+        restore_data_snapshot: restoreDataSnapshot,
+      });
+      setLastRun(result.run);
+      setPendingRollbackId(null);
+      setRestoreDataSnapshot(false);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const displayRun = lastRun ?? updates?.recent_runs[0] ?? null;
+
+  return (
+    <section
+      id="updates"
+      className={`${cx(wikiPanelStyles, 'wiki-panel')} ${cx(styles, 'updates-section')}`}
+      aria-labelledby="admin-updates-heading"
+      data-testid="site-updates-section"
+    >
+      <div className={cx(styles, 'updates-header')}>
+        <div className={cx(styles, 'updates-header-copy')}>
+          <h2
+            id="admin-updates-heading"
+            className={`${cx(wikiPanelStyles, 'wiki-panel-title')} ${cx(styles, 'updates-title')}`}
+          >
+            Updates &amp; Rollback
+          </h2>
+          <p className={cx(styles, 'updates-subtitle')}>
+            Upgrade Kinloom directly from this panel — no GitHub write tokens needed on the server. Your
+            family archive data is automatically backed up before any change.
+          </p>
+        </div>
+        <div className={cx(styles, 'updates-actions')}>
+          <button
+            type="button"
+            className={cx(styles, 'updates-btn-secondary')}
+            onClick={() => {
+              void handleCheck();
+            }}
+            disabled={loading || busyAction !== null}
+          >
+            {busyAction === 'check' ? 'Checking…' : 'Check for Updates'}
+          </button>
+        </div>
+      </div>
+
+      {updates && (
+        <div className={cx(styles, 'updates-pill-row')}>
+          <span className={cx(styles, 'updates-pill')}>Installed: v{updates.current_version}</span>
+          <span className={cx(styles, 'updates-pill is-pass')}>✓ No GitHub write-back required</span>
+          <span className={cx(styles, 'updates-pill')}>
+            {updates.deployment_mode === 'live_server' ? 'Live Server Mode' : 'Static GitHub Pages (Auto-PR)'}
+          </span>
+        </div>
+      )}
+
+      {(error || actionError) && (
+        <div className={cx(styles, 'updates-banner is-fail')} role="alert">
+          {actionError ?? error}
+        </div>
+      )}
+
+      {displayRun && (
+        <div
+          className={cx(
+            styles,
+            displayRun.status === 'succeeded'
+              ? 'updates-banner is-pass'
+              : displayRun.status === 'rolled_back'
+                ? 'updates-banner is-warn'
+                : 'updates-banner is-fail'
+          )}
+          role="status"
+          data-testid="site-update-run-banner"
+        >
+          <strong>
+            {displayRun.kind === 'rollback'
+              ? displayRun.status === 'succeeded'
+                ? `✓ Restored Kinloom to v${displayRun.to_version}`
+                : `Rollback to v${displayRun.to_version} failed`
+              : displayRun.status === 'succeeded'
+                ? `✓ Updated Kinloom from v${displayRun.from_version} to v${displayRun.to_version}`
+                : displayRun.status === 'rolled_back'
+                  ? `Automatic rollback protected your site — restored v${displayRun.to_version}`
+                  : `Update to v${displayRun.to_version} stopped safely`}
+          </strong>
+          {displayRun.error_message && <div>{displayRun.error_message}</div>}
+          <ul className={cx(styles, 'updates-steps')}>
+            {displayRun.steps.map((s) => (
+              <li key={`${displayRun.run_id}-${s.step}`} className={cx(styles, 'updates-step-item')}>
+                <span className={cx(styles, 'updates-step-name')}>
+                  {s.status === 'pass' ? '✓' : s.status === 'fail' ? '✕' : '–'} {s.step}
+                </span>
+                <span>{s.detail}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {loading && !updates ? (
+        <p className={cx(styles, 'updates-empty')}>Loading update status and preflight checks…</p>
+      ) : updates ? (
+        <div className={cx(styles, 'updates-grid')}>
+          <div className={cx(styles, 'updates-card')}>
+            <h3 className={cx(styles, 'updates-card-title')}>
+              <span>{release ? `Update Available: v${release.version}` : 'Kinloom is Up to Date'}</span>
+              {release && (
+                <span className={cx(styles, `updates-pill ${formatBumpBadge(release.bump_kind).tone}`)}>
+                  {formatBumpBadge(release.bump_kind).label}
+                </span>
+              )}
+            </h3>
+
+            {release ? (
+              <>
+                <p className={cx(styles, 'updates-summary')}>{release.summary}</p>
+                {release.highlights.length > 0 && (
+                  <ul className={cx(styles, 'updates-list')}>
+                    {release.highlights.map((item) => (
+                      <li key={item}>{item}</li>
+                    ))}
+                  </ul>
+                )}
+                <div className={cx(styles, 'updates-meta-links')}>
+                  {release.release_url && (
+                    <a href={release.release_url} target="_blank" rel="noreferrer">
+                      Release notes
+                    </a>
+                  )}
+                  {release.provenance_url && (
+                    <a href={release.provenance_url} target="_blank" rel="noreferrer">
+                      SLSA provenance
+                    </a>
+                  )}
+                  {release.sha256 && <span>SHA-256: {release.sha256.slice(0, 12)}…</span>}
+                </div>
+              </>
+            ) : (
+              <p className={cx(styles, 'updates-summary')}>
+                You are running the latest verified release (v{updates.current_version}). Click{' '}
+                <strong>Check for Updates</strong> anytime to poll the signed release feed.
+              </p>
+            )}
+
+            <ul className={cx(styles, 'updates-preflight')} aria-label="Update preflight checks">
+              {updates.preflight_checks.map((check) => (
+                <li key={check.id} className={cx(styles, 'updates-preflight-item')}>
+                  <span
+                    className={cx(
+                      styles,
+                      `updates-preflight-badge ${
+                        check.status === 'pass' ? 'is-pass' : check.status === 'warn' ? 'is-warn' : 'is-fail'
+                      }`
+                    )}
+                  >
+                    {check.status === 'pass' ? 'PASS' : check.status === 'warn' ? 'WARN' : 'FAIL'}
+                  </span>
+                  <span className={cx(styles, 'updates-preflight-text')}>
+                    <span className={cx(styles, 'updates-preflight-label')}>{check.label}</span>
+                    <span className={cx(styles, 'updates-preflight-detail')}>{check.detail}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+
+            {release && updates.supports_live_apply && (
+              <>
+                <label className={cx(styles, 'updates-check-row')}>
+                  <input
+                    type="checkbox"
+                    checked={createBackup}
+                    onChange={(e) => {
+                      setCreateBackup(e.target.checked);
+                    }}
+                    disabled={busyAction !== null}
+                  />
+                  <span>
+                    Save a backup checkpoint before updating (recommended — lets you roll back in one click)
+                  </span>
+                </label>
+
+                {isMajorRelease && (
+                  <label className={cx(styles, 'updates-check-row')}>
+                    <input
+                      type="checkbox"
+                      checked={confirmMajor}
+                      onChange={(e) => {
+                        setConfirmMajor(e.target.checked);
+                      }}
+                      disabled={busyAction !== null}
+                    />
+                    <span>
+                      I have reviewed the major upgrade notes
+                      {release.breaking_notes ? ` (${release.breaking_notes})` : ''} and want to install v
+                      {release.version}.
+                    </span>
+                  </label>
+                )}
+
+                <div className={cx(styles, 'updates-btn-row')}>
+                  <button
+                    type="button"
+                    className={cx(styles, 'updates-btn-primary')}
+                    disabled={!canClickApply}
+                    onClick={() => {
+                      void handleApply();
+                    }}
+                  >
+                    {busyAction === 'apply'
+                      ? `Updating to v${release.version}…`
+                      : `Update to v${release.version}`}
+                  </button>
+                </div>
+              </>
+            )}
+
+            {release && !updates.supports_live_apply && (
+              <p className={cx(styles, 'updates-summary')}>
+                This static site is updated via automated GitHub Pull Requests so your build is verified
+                before going live. Merge the open Kinloom update PR in GitHub to upgrade to v{release.version}
+                .
+              </p>
+            )}
+          </div>
+
+          <div className={cx(styles, 'updates-card')}>
+            <h3 className={cx(styles, 'updates-card-title')}>Automatic Update Policy</h3>
+
+            <fieldset className={cx(styles, 'updates-radio-fieldset')}>
+              <legend className={cx(styles, 'updates-radio-legend')}>Update cadence</legend>
+              <div className={cx(styles, 'updates-radio-group')}>
+                <label className={cx(styles, 'updates-radio-card')}>
+                  <input
+                    type="radio"
+                    name="kinloom-auto-update-mode"
+                    value="patch_only"
+                    checked={policyMode === 'patch_only'}
+                    onChange={() => {
+                      setPolicyMode('patch_only');
+                    }}
+                    disabled={busyAction !== null}
+                  />
+                  <span>
+                    <span className={cx(styles, 'updates-radio-title')}>
+                      Patch updates only (recommended)
+                    </span>
+                    <span className={cx(styles, 'updates-radio-desc')}>
+                      Automatically installs bug fixes and security patches during your maintenance window.
+                    </span>
+                  </span>
+                </label>
+
+                <label className={cx(styles, 'updates-radio-card')}>
+                  <input
+                    type="radio"
+                    name="kinloom-auto-update-mode"
+                    value="minor_and_patch"
+                    checked={policyMode === 'minor_and_patch'}
+                    onChange={() => {
+                      setPolicyMode('minor_and_patch');
+                    }}
+                    disabled={busyAction !== null}
+                  />
+                  <span>
+                    <span className={cx(styles, 'updates-radio-title')}>Minor &amp; patch updates</span>
+                    <span className={cx(styles, 'updates-radio-desc')}>
+                      Installs new features and patches automatically; major upgrades always wait for you.
+                    </span>
+                  </span>
+                </label>
+
+                <label className={cx(styles, 'updates-radio-card')}>
+                  <input
+                    type="radio"
+                    name="kinloom-auto-update-mode"
+                    value="manual"
+                    checked={policyMode === 'manual'}
+                    onChange={() => {
+                      setPolicyMode('manual');
+                    }}
+                    disabled={busyAction !== null}
+                  />
+                  <span>
+                    <span className={cx(styles, 'updates-radio-title')}>Manual updates only</span>
+                    <span className={cx(styles, 'updates-radio-desc')}>
+                      Checks for releases and shows them here, but never installs automatically.
+                    </span>
+                  </span>
+                </label>
+              </div>
+            </fieldset>
+
+            <label className={cx(styles, 'updates-check-row')}>
+              <input
+                type="checkbox"
+                checked={autoBackup}
+                onChange={(e) => {
+                  setAutoBackup(e.target.checked);
+                }}
+                disabled={busyAction !== null}
+              />
+              <span>Always create a data backup checkpoint before updating</span>
+            </label>
+
+            <label className={cx(styles, 'updates-check-row')}>
+              <input
+                type="checkbox"
+                checked={autoRollback}
+                onChange={(e) => {
+                  setAutoRollback(e.target.checked);
+                }}
+                disabled={busyAction !== null}
+              />
+              <span>Automatically roll back if the post-update health check fails</span>
+            </label>
+
+            <div className={cx(styles, 'updates-btn-row')}>
+              <button
+                type="button"
+                className={cx(styles, 'updates-btn-secondary')}
+                disabled={busyAction !== null}
+                onClick={() => {
+                  void handleSavePolicy();
+                }}
+              >
+                {busyAction === 'policy' ? 'Saving…' : 'Save Update Policy'}
+              </button>
+              {policySavedNotice && (
+                <span className={cx(styles, 'updates-pill is-pass')} role="status">
+                  ✓ {policySavedNotice}
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {updates && (
+        <div className={cx(styles, 'updates-card')}>
+          <h3 className={cx(styles, 'updates-card-title')}>Safety Checkpoints &amp; Rollback</h3>
+          {updates.checkpoints.length === 0 ? (
+            <p className={cx(styles, 'updates-empty')}>
+              No update checkpoints yet. A safety checkpoint is created automatically before your first
+              update.
+            </p>
+          ) : (
+            <ul className={cx(styles, 'updates-checkpoint-list')}>
+              {updates.checkpoints.map((cp) => {
+                const isConfirming = pendingRollbackId === cp.checkpoint_id;
+                return (
+                  <li key={cp.checkpoint_id} className={cx(styles, 'updates-checkpoint-item')}>
+                    <div className={cx(styles, 'updates-checkpoint-top')}>
+                      <div>
+                        <strong>
+                          v{cp.from_version} → v{cp.target_version}
+                        </strong>
+                        <div className={cx(styles, 'updates-checkpoint-meta')}>
+                          {cp.checkpoint_id} · rev r{cp.head_revision_id} · {cp.entity_count} entities ·{' '}
+                          {cp.backup_ref}
+                        </div>
+                      </div>
+                      {updates.supports_live_apply && !isConfirming && (
+                        <button
+                          type="button"
+                          className={cx(styles, 'updates-btn-secondary')}
+                          disabled={busyAction !== null}
+                          onClick={() => {
+                            setPendingRollbackId(cp.checkpoint_id);
+                            setRestoreDataSnapshot(false);
+                          }}
+                        >
+                          Restore v{cp.from_version}
+                        </button>
+                      )}
+                    </div>
+
+                    {isConfirming && (
+                      <div className={cx(styles, 'updates-rollback-confirm')}>
+                        <div>
+                          <strong>Restore Kinloom to v{cp.from_version}?</strong> By default, only the Kinloom
+                          app version is rolled back so any recent family archive edits stay intact.
+                        </div>
+                        <label className={cx(styles, 'updates-check-row')}>
+                          <input
+                            type="checkbox"
+                            checked={restoreDataSnapshot}
+                            onChange={(e) => {
+                              setRestoreDataSnapshot(e.target.checked);
+                            }}
+                            disabled={busyAction !== null}
+                          />
+                          <span>
+                            Also restore family archive data to snapshot r{cp.head_revision_id} (use only if
+                            data was corrupted)
+                          </span>
+                        </label>
+                        <div className={cx(styles, 'updates-btn-row')}>
+                          <button
+                            type="button"
+                            className={cx(styles, 'updates-btn-primary')}
+                            disabled={busyAction !== null}
+                            onClick={() => {
+                              void handleConfirmRollback(cp.checkpoint_id);
+                            }}
+                          >
+                            {busyAction === 'rollback' ? 'Restoring…' : `Confirm Restore v${cp.from_version}`}
+                          </button>
+                          <button
+                            type="button"
+                            className={cx(styles, 'updates-btn-secondary')}
+                            disabled={busyAction !== null}
+                            onClick={() => {
+                              setPendingRollbackId(null);
+                            }}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      )}
+    </section>
+  );
+};

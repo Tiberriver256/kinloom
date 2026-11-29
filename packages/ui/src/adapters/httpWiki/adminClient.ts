@@ -14,8 +14,15 @@ import type {
 import {
   type AdminChangelogsResponse,
   type AdminDocsResponse,
+  type AdminSiteUpdatesResponse,
+  type ApplySiteUpdateRequest,
   parseAdminChangelogsResponse,
   parseAdminDocsResponse,
+  parseAdminSiteUpdatesResponse,
+  parseSiteUpdateMutationResponse,
+  type RollbackSiteUpdateRequest,
+  type SiteUpdateMutationResponse,
+  type UpdateSiteUpdatePolicyRequest,
 } from '@kinloom/core';
 import { parseErrorEnvelope } from './httpClient.js';
 import {
@@ -125,6 +132,35 @@ export function createHttpAdminDataSource(transport: HttpTransportCallbacks): Ad
           body: JSON.stringify(input),
         }
       );
+    },
+    async getSiteUpdates(): Promise<AdminSiteUpdatesResponse> {
+      return transport.requestJson('/api/admin/updates', parseAdminSiteUpdatesResponse);
+    },
+    async checkSiteUpdates(): Promise<AdminSiteUpdatesResponse> {
+      return transport.requestJson('/api/admin/updates/check', parseAdminSiteUpdatesResponse, {
+        method: 'POST',
+      });
+    },
+    async updateSiteUpdatePolicy(input: UpdateSiteUpdatePolicyRequest): Promise<AdminSiteUpdatesResponse> {
+      return transport.requestJson('/api/admin/updates/policy', parseAdminSiteUpdatesResponse, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+    },
+    async applySiteUpdate(input: ApplySiteUpdateRequest): Promise<SiteUpdateMutationResponse> {
+      return transport.requestJson('/api/admin/updates/apply', parseSiteUpdateMutationResponse, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+    },
+    async rollbackSiteUpdate(input: RollbackSiteUpdateRequest): Promise<SiteUpdateMutationResponse> {
+      return transport.requestJson('/api/admin/updates/rollback', parseSiteUpdateMutationResponse, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(input),
+      });
     },
   };
 }

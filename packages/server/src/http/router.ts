@@ -14,6 +14,7 @@ import { ChangelogService } from '../services/changelogService.js';
 import { MediaService } from '../services/mediaService.js';
 import { PluginSettingsService } from '../services/pluginSettingsService.js';
 import { PronunciationService } from '../services/pronunciationService.js';
+import { SiteUpdateService } from '../services/siteUpdateService.js';
 import {
   type KinloomServerDiagnosticsConfig,
   SystemDiagnosticsService,
@@ -360,7 +361,10 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
       systemDiagnosticsService,
       pluginSettingsService,
       new ChangelogService({ plugins, workerVersion: config.diagnostics?.workerVersion }),
-      new AdminDocsService({ plugins })
+      new AdminDocsService({ plugins }),
+      config.ports.siteUpdatePort
+        ? new SiteUpdateService(config.ports.siteUpdatePort, config.ports.clock)
+        : undefined
     ),
   ];
 

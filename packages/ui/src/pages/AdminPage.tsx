@@ -3,12 +3,17 @@ import type {
   AdminDataSource,
   AdminDiagnosticsReport,
   AdminDocsResponse,
+  AdminSiteUpdatesResponse,
   AgentTokenScope,
+  ApplySiteUpdateRequest,
   CreatedAgentTokenResponse,
   InviteRecord,
   PluginSettingsSnapshot,
   PluginSettingsUpdateRequest,
   PublicAgentTokenRecord,
+  RollbackSiteUpdateRequest,
+  SiteUpdateMutationResponse,
+  UpdateSiteUpdatePolicyRequest,
   UserRecord,
   UserRole,
 } from '@kinloom/core';
@@ -62,6 +67,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
   const [pluginSettings, setPluginSettings] = useState<readonly PluginSettingsSnapshot[]>([]);
   const [pluginSettingsLoading, setPluginSettingsLoading] = useState<boolean>(false);
   const [pluginSettingsError, setPluginSettingsError] = useState<string | null>(null);
+  const [siteUpdates, setSiteUpdates] = useState<AdminSiteUpdatesResponse | null>(null);
+  const [siteUpdatesLoading, setSiteUpdatesLoading] = useState<boolean>(false);
+  const [siteUpdatesError, setSiteUpdatesError] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(Boolean(client && capabilities.canManageSite));
   const [error, setError] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -95,6 +103,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
   const changelogsSupported = Boolean(client?.getChangelogs);
   const docsSupported = Boolean(client?.getAdminDocs);
   const pluginSettingsSupported = Boolean(client?.getPluginSettings && client?.updatePluginSettings);
+  const siteUpdatesSupported = Boolean(
+    client?.getSiteUpdates &&
+      client?.checkSiteUpdates &&
+      client?.updateSiteUpdatePolicy &&
+      client?.applySiteUpdate &&
+      client?.rollbackSiteUpdate
+  );
 
   const loadDiagnostics = useCallback(async (): Promise<void> => {
     if (!client?.getSystemDiagnostics || !capabilities.canManageSite) {
@@ -206,6 +221,66 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
     });
   }, [subscribePluginSettings, loadPluginSettings, loadDiagnostics]);
 
+  const loadSiteUpdates = useCallback(async (): Promise<void> => {
+    if (!client?.getSiteUpdates || !capabilities.canManageSite) {
+      setSiteUpdates(null);
+      setSiteUpdatesLoading(false);
+      setSiteUpdatesError(null);
+      return;
+    }
+    setSiteUpdatesLoading(true);
+    setSiteUpdatesError(null);
+    try {
+      const status = await client.getSiteUpdates();
+      setSiteUpdates(status);
+    } catch (err) {
+      setSiteUpdatesError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSiteUpdatesLoading(false);
+    }
+  }, [client, capabilities.canManageSite]);
+
+  const handleCheckSiteUpdates = useCallback(async (): Promise<void> => {
+    if (!client?.checkSiteUpdates) return;
+    const status = await client.checkSiteUpdates();
+    setSiteUpdates(status);
+  }, [client]);
+
+  const handleUpdateSiteUpdatePolicy = useCallback(
+    async (input: UpdateSiteUpdatePolicyRequest): Promise<void> => {
+      if (!client?.updateSiteUpdatePolicy) return;
+      const status = await client.updateSiteUpdatePolicy(input);
+      setSiteUpdates(status);
+    },
+    [client]
+  );
+
+  const handleApplySiteUpdate = useCallback(
+    async (input: ApplySiteUpdateRequest): Promise<SiteUpdateMutationResponse> => {
+      if (!client?.applySiteUpdate) {
+        throw new Error('Site updates are not supported by the active admin data source.');
+      }
+      const result = await client.applySiteUpdate(input);
+      setSiteUpdates(result.status);
+      void loadDiagnostics();
+      return result;
+    },
+    [client, loadDiagnostics]
+  );
+
+  const handleRollbackSiteUpdate = useCallback(
+    async (input: RollbackSiteUpdateRequest): Promise<SiteUpdateMutationResponse> => {
+      if (!client?.rollbackSiteUpdate) {
+        throw new Error('Site rollback is not supported by the active admin data source.');
+      }
+      const result = await client.rollbackSiteUpdate(input);
+      setSiteUpdates(result.status);
+      void loadDiagnostics();
+      return result;
+    },
+    [client, loadDiagnostics]
+  );
+
   const scheduleCopyReset = (key: string): void => {
     if (!mountedRef.current || typeof window === 'undefined') {
       return;
@@ -276,7 +351,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
     void loadChangelogs();
     void loadDocs();
     void loadPluginSettings();
-  }, [loadAll, loadDiagnostics, loadChangelogs, loadDocs, loadPluginSettings]);
+    void loadSiteUpdates();
+  }, [loadAll, loadDiagnostics, loadChangelogs, loadDocs, loadPluginSettings, loadSiteUpdates]);
 
   const handleToggleRole = async (user: UserRecord): Promise<void> => {
     if (!client) {
@@ -541,6 +617,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
           pluginSettingsSupported={pluginSettingsSupported}
           onRefreshPluginSettings={loadPluginSettings}
           onUpdatePluginSettings={handleUpdatePluginSettings}
+          siteUpdates={siteUpdates}
+          siteUpdatesLoading={siteUpdatesLoading}
+          siteUpdatesError={siteUpdatesError}
+          siteUpdatesSupported={siteUpdatesSupported}
+          onCheckSiteUpdates={handleCheckSiteUpdates}
+          onUpdateSiteUpdatePolicy={handleUpdateSiteUpdatePolicy}
+          onApplySiteUpdate={handleApplySiteUpdate}
+          onRollbackSiteUpdate={handleRollbackSiteUpdate}
           extraPanels={extraSettingsPanels}
         />
       </main>

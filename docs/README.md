@@ -18,6 +18,7 @@ Use this index to find architecture explanations, plugin authoring guides, opera
 
 | Guide | Mode | Topics covered |
 | --- | --- | --- |
+| [Automatic updates, Admin Panel upgrades, and rollback](admin/automatic-updates.md) | Reference and how-to | Hobbyist-friendly Admin Panel updates with zero GitHub write-back, TUF-inspired verification, pre-update backup checkpoints, additive migrations, one-click & automatic rollback, and static GitHub Pages auto-PR workflow. |
 | [Observability, telemetry, and page visit stats](observability.md) | Reference and how-to | Cloudflare Workers Observability, security telemetry, WAF rate-limiting rules, `kinloom probe`, CWV budgets, Cloudflare Web Analytics, and Page Visit Stats. |
 | [Open Finance and donations plugin](open-finance.md) | Reference and how-to | Opt-in transparent operating cost ledger and allowlisted zero-custody external donation links. |
 | [Archival hardcover book publishing plugin](book-publishing.md) | Reference and how-to | Opt-in landscape hardcover PDF compilation, living-person privacy gating, and Lulu Print API or mock fulfillment. |

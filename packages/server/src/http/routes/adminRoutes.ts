@@ -3,6 +3,7 @@ import type { AdminDocsService } from '../../services/adminDocsService.js';
 import type { AdminService } from '../../services/adminService.js';
 import type { ChangelogService } from '../../services/changelogService.js';
 import type { PluginSettingsService } from '../../services/pluginSettingsService.js';
+import type { SiteUpdateService } from '../../services/siteUpdateService.js';
 import type { SystemDiagnosticsService } from '../../services/systemDiagnosticsService.js';
 import { enforceCsrfOrigin, requireMinRole } from '../authMiddleware.js';
 import { decodeSegment, type HttpRouteHandler, jsonResponse, readJsonBody } from '../httpPrimitives.js';
@@ -31,6 +32,7 @@ const UpdateUserBodySchema = z.object({
 
 const BUILTIN_ADMIN_DOMAINS = new Set([
   'system',
+  'updates',
   'changelogs',
   'docs',
   'plugin-settings',
@@ -44,7 +46,8 @@ export function createAdminRouteHandler(
   systemDiagnosticsService?: SystemDiagnosticsService,
   pluginSettingsService?: PluginSettingsService,
   changelogService?: ChangelogService,
-  adminDocsService?: AdminDocsService
+  adminDocsService?: AdminDocsService,
+  siteUpdateService?: SiteUpdateService
 ): HttpRouteHandler {
   return async (ctx) => {
     const { request, url, method, segments, auth, telemetry } = ctx;
@@ -64,6 +67,32 @@ export function createAdminRouteHandler(
       bearerRejected: auth.bearerRejected,
     });
     const adminEmail = auth.principal.kind === 'user' ? auth.principal.email : 'admin';
+
+    if (segments[2] === 'updates' && siteUpdateService) {
+      if (method === 'GET' && segments.length === 3) {
+        const status = await siteUpdateService.getStatus();
+        return jsonResponse(status, 200);
+      }
+      if (method === 'POST' && segments.length === 4 && segments[3] === 'check') {
+        const status = await siteUpdateService.checkForUpdates();
+        return jsonResponse(status, 200);
+      }
+      if (method === 'PUT' && segments.length === 4 && segments[3] === 'policy') {
+        const rawPayload = await readJsonBody(request);
+        const status = await siteUpdateService.updatePolicy(rawPayload, adminEmail);
+        return jsonResponse(status, 200);
+      }
+      if (method === 'POST' && segments.length === 4 && segments[3] === 'apply') {
+        const rawPayload = await readJsonBody(request);
+        const result = await siteUpdateService.applyUpdate(rawPayload, adminEmail, 'admin_panel');
+        return jsonResponse(result, 200);
+      }
+      if (method === 'POST' && segments.length === 4 && segments[3] === 'rollback') {
+        const rawPayload = await readJsonBody(request);
+        const result = await siteUpdateService.rollback(rawPayload, adminEmail);
+        return jsonResponse(result, 200);
+      }
+    }
 
     if (segments[2] === 'system' && method === 'GET' && segments.length === 3 && systemDiagnosticsService) {
       const report = await systemDiagnosticsService.getReport();

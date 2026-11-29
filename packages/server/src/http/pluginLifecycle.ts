@@ -8,6 +8,7 @@ import type {
   KinloomSiteConfig,
 } from '@kinloom/core';
 import type { PageVisitStatsStore } from '../plugins/pageVisitStatsTypes.js';
+import type { SiteUpdatePort } from '../services/siteUpdateService.js';
 import type { ServerDocumentContributions } from './documentContributions.js';
 import type { ServerSecurityEvent, ServerSecurityEventPayload } from './securityEvents.js';
 
@@ -115,6 +116,7 @@ export interface KinloomServerPlugin extends CoreKinloomServerPlugin {
 export interface KinloomServerPorts extends Omit<CoreKinloomServerPorts, 'plugins'> {
   plugins?: readonly KinloomServerPlugin[];
   pageVisitStatsStore?: PageVisitStatsStore;
+  siteUpdatePort?: SiteUpdatePort;
 }
 
 export interface CompiledRoutePrefixMatcher {

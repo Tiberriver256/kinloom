@@ -28,6 +28,13 @@ import type {
   TalkComment,
   UserRole,
 } from './schemas/revisions.js';
+import type {
+  AdminSiteUpdatesResponse,
+  ApplySiteUpdateRequest,
+  RollbackSiteUpdateRequest,
+  SiteUpdateMutationResponse,
+  UpdateSiteUpdatePolicyRequest,
+} from './schemas/siteUpdates.js';
 
 export type PronunciationLexicon = Record<string, Pronunciation>;
 
@@ -146,6 +153,11 @@ export interface AdminDataSource {
     pluginId: string,
     input: PluginSettingsUpdateRequest
   ): Promise<PluginSettingsSnapshot>;
+  getSiteUpdates?(): Promise<AdminSiteUpdatesResponse>;
+  checkSiteUpdates?(): Promise<AdminSiteUpdatesResponse>;
+  updateSiteUpdatePolicy?(input: UpdateSiteUpdatePolicyRequest): Promise<AdminSiteUpdatesResponse>;
+  applySiteUpdate?(input: ApplySiteUpdateRequest): Promise<SiteUpdateMutationResponse>;
+  rollbackSiteUpdate?(input: RollbackSiteUpdateRequest): Promise<SiteUpdateMutationResponse>;
 }
 
 export interface ArchiveDataSource {

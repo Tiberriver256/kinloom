@@ -2,14 +2,20 @@ import type {
   AdminChangelogsResponse,
   AdminDiagnosticsReport,
   AdminDocsResponse,
+  AdminSiteUpdatesResponse,
+  ApplySiteUpdateRequest,
   PluginSettingsSnapshot,
   PluginSettingsUpdateRequest,
+  RollbackSiteUpdateRequest,
+  SiteUpdateMutationResponse,
+  UpdateSiteUpdatePolicyRequest,
 } from '@kinloom/core';
 import type React from 'react';
 import { PluginSlot } from '../../plugins/PluginContext.js';
 import { AdminDocsSection } from './AdminDocsSection.js';
 import { ChangelogsSection } from './ChangelogsSection.js';
 import { PluginSettingsSection } from './PluginSettingsSection.js';
+import { SiteUpdatesSection } from './SiteUpdatesSection.js';
 import { SystemDiagnosticsSection } from './SystemDiagnosticsSection.js';
 
 export interface AdminSettingsShellProps {
@@ -38,6 +44,14 @@ export interface AdminSettingsShellProps {
     input: PluginSettingsUpdateRequest
   ) => Promise<PluginSettingsSnapshot>;
   /** Extensible slot for additional core or plugin settings sections (e.g. plugin settingsSchema forms, observability stats). */
+  readonly siteUpdates?: AdminSiteUpdatesResponse | null;
+  readonly siteUpdatesLoading?: boolean;
+  readonly siteUpdatesError?: string | null;
+  readonly siteUpdatesSupported?: boolean;
+  readonly onCheckSiteUpdates?: () => Promise<void>;
+  readonly onUpdateSiteUpdatePolicy?: (input: UpdateSiteUpdatePolicyRequest) => Promise<void>;
+  readonly onApplySiteUpdate?: (input: ApplySiteUpdateRequest) => Promise<SiteUpdateMutationResponse>;
+  readonly onRollbackSiteUpdate?: (input: RollbackSiteUpdateRequest) => Promise<SiteUpdateMutationResponse>;
   readonly extraPanels?: React.ReactNode;
 }
 
@@ -68,9 +82,33 @@ export const AdminSettingsShell: React.FC<AdminSettingsShellProps> = ({
   pluginSettingsSupported = false,
   onRefreshPluginSettings,
   onUpdatePluginSettings,
+  siteUpdates = null,
+  siteUpdatesLoading = false,
+  siteUpdatesError = null,
+  siteUpdatesSupported = false,
+  onCheckSiteUpdates,
+  onUpdateSiteUpdatePolicy,
+  onApplySiteUpdate,
+  onRollbackSiteUpdate,
   extraPanels,
 }) => (
   <div data-testid="admin-settings-shell">
+    {siteUpdatesSupported &&
+      onCheckSiteUpdates &&
+      onUpdateSiteUpdatePolicy &&
+      onApplySiteUpdate &&
+      onRollbackSiteUpdate && (
+        <SiteUpdatesSection
+          updates={siteUpdates}
+          loading={siteUpdatesLoading}
+          error={siteUpdatesError}
+          supported={siteUpdatesSupported}
+          onCheckUpdates={onCheckSiteUpdates}
+          onUpdatePolicy={onUpdateSiteUpdatePolicy}
+          onApplyUpdate={onApplySiteUpdate}
+          onRollbackUpdate={onRollbackSiteUpdate}
+        />
+      )}
     <div id="diagnostics">
       <SystemDiagnosticsSection
         report={diagnostics}

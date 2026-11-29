@@ -628,6 +628,12 @@ export {
   type UpsertLexiconTermInput,
 } from './services/pronunciationService.js';
 export {
+  InMemorySiteUpdateAdapter,
+  type InMemorySiteUpdateAdapterOptions,
+  type SiteUpdatePort,
+  SiteUpdateService,
+} from './services/siteUpdateService.js';
+export {
   type KinloomServerDiagnosticsConfig,
   SystemDiagnosticsService,
   type SystemDiagnosticsServiceDeps,

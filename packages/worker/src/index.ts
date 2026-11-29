@@ -15,6 +15,7 @@ import {
   type KinloomServerPlugin,
   type PageVisitStatsStore,
   RecentErrorRingBuffer,
+  type SiteUpdatePort,
   SystemClock,
   validateAndCompilePluginRoutes,
 } from '@kinloom/server';
@@ -26,6 +27,7 @@ import { D1PluginDatabaseFactory } from './adapters/d1PluginDatabase.js';
 import { D1PluginSettingsStore } from './adapters/d1PluginSettingsStore.js';
 import { D1PronunciationLexiconStore } from './adapters/d1PronunciationLexiconStore.js';
 import { createD1ArchiveRepository } from './adapters/d1Repository.js';
+import { D1SiteUpdateAdapter, type D1SiteUpdateApplyHook } from './adapters/d1SiteUpdateStore.js';
 import { D1UserOnboardingStore } from './adapters/d1UserOnboardingStore.js';
 import { R2IncrementalPatchBundleCache } from './adapters/r2BundleCache.js';
 import { R2MediaStore } from './adapters/r2MediaStore.js';
@@ -231,6 +233,11 @@ export {
   D1ArchiveRepository,
   type D1ArchiveRepositoryOptions,
 } from './adapters/d1Repository.js';
+export {
+  D1SiteUpdateAdapter,
+  type D1SiteUpdateAdapterOptions,
+  type D1SiteUpdateApplyHook,
+} from './adapters/d1SiteUpdateStore.js';
 export { D1UserOnboardingStore } from './adapters/d1UserOnboardingStore.js';
 export {
   buildPronunciationPrompt,
@@ -294,6 +301,8 @@ export interface CreateCloudflareWorkerOptions {
   pluginDatabaseFactory?: PluginDatabaseFactory;
   pageVisitStatsStore?: PageVisitStatsStore;
   userOnboardingStore?: UserOnboardingStore;
+  siteUpdatePort?: SiteUpdatePort;
+  siteUpdateDeployHook?: D1SiteUpdateApplyHook;
   onPluginError?: (pluginId: string, error: unknown) => void;
   buildCommitSha?: string;
   buildTimestamp?: string;
@@ -371,6 +380,15 @@ export function createCloudflareWorker(
       const pluginDatabaseFactory = options.pluginDatabaseFactory ?? new D1PluginDatabaseFactory(env.DB);
       const pageVisitStatsStore = options.pageVisitStatsStore ?? new D1PageVisitStatsStore(env.DB);
       const userOnboardingStore = options.userOnboardingStore ?? new D1UserOnboardingStore(env.DB);
+      const siteUpdatePort =
+        options.siteUpdatePort ??
+        new D1SiteUpdateAdapter({
+          db: env.DB,
+          bucket: env.MEDIA_BUCKET,
+          clock,
+          currentVersion: KINLOOM_WORKER_VERSION,
+          ...(options.siteUpdateDeployHook !== undefined ? { deployHook: options.siteUpdateDeployHook } : {}),
+        });
 
       const server = createKinloomServer({
         siteConfig: options.siteConfig,
@@ -406,6 +424,7 @@ export function createCloudflareWorker(
           pluginDatabaseFactory,
           pageVisitStatsStore,
           userOnboardingStore,
+          siteUpdatePort,
           plugins,
         },
       });
