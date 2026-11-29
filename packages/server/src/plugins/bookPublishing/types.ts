@@ -137,6 +137,7 @@ export interface BookCompileOptions {
   readonly branchId?: string | undefined;
   readonly rootPersonId?: string | undefined;
   readonly proofMarks?: boolean | undefined;
+  readonly mediaBaseUrl?: string | undefined;
   readonly referenceYear?: number | undefined;
   readonly generatedAtIso?: string | undefined;
   readonly imageDimensionsByFile?: Readonly<Record<string, BookImageDimensions>> | undefined;

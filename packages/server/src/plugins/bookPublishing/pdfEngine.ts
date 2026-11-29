@@ -14,16 +14,16 @@ const TEXT_DECODER = new TextDecoder('latin1');
 type PdfFontKey = 'F1' | 'F2' | 'F3' | 'F4';
 
 const WINANSI_MAP: Readonly<Record<number, string>> = {
-  0x2013: '\\226', // en-dash –
-  0x2014: '\\227', // em-dash —
-  0x2018: '\\221', // left single quote ‘
-  0x2019: '\\222', // right single quote ’
-  0x201c: '\\223', // left double quote “
-  0x201d: '\\224', // right double quote ”
-  0x2022: '\\225', // bullet •
-  0x2026: '\\205', // ellipsis …
-  0x00b7: '\\267', // middle dot ·
-  0x00b0: '\\260', // degree °
+  8211: '\\226', // en-dash –
+  8212: '\\227', // em-dash —
+  8216: '\\221', // left single quote ‘
+  8217: '\\222', // right single quote ’
+  8220: '\\223', // left double quote “
+  8221: '\\224', // right double quote ”
+  8226: '\\225', // bullet •
+  8230: '\\205', // ellipsis …
+  183: '\\267', // middle dot ·
+  176: '\\260', // degree °
 };
 
 /**
@@ -74,13 +74,15 @@ function charWidthRatio(ch: string, font: PdfFontKey): number {
   if (font === 'F4') {
     return 0.6;
   }
-  const boldBoost = font === 'F2' ? 1.06 : font === 'F3' ? 0.96 : 1.0;
+  const boldBoost = font === 'F2' ? 1.02 : font === 'F3' ? 0.97 : 1.0;
   if (ch === ' ') return 0.25 * boldBoost;
-  if ("ilIjtfr.,:;!|'`()[]".includes(ch)) return 0.28 * boldBoost;
-  if ('mwMW—–'.includes(ch)) return 0.82 * boldBoost;
-  if (ch >= 'A' && ch <= 'Z') return 0.68 * boldBoost;
+  if ("ilIjtfr.,:;!|'`".includes(ch)) return 0.29 * boldBoost;
+  if ('()[]-'.includes(ch)) return 0.34 * boldBoost;
+  if ('mwMW'.includes(ch)) return 0.88 * boldBoost;
+  if ('—–'.includes(ch)) return 0.92 * boldBoost;
+  if (ch >= 'A' && ch <= 'Z') return 0.72 * boldBoost;
   if (ch >= '0' && ch <= '9') return 0.5 * boldBoost;
-  return 0.47 * boldBoost;
+  return 0.49 * boldBoost;
 }
 
 function measureTextPt(text: string, font: PdfFontKey, sizePt: number, trackingPt = 0): number {
@@ -753,7 +755,8 @@ function buildInteriorPageStream(doc: CompiledBookDocument, page: BookCompiledPa
           (rawLine.endsWith(':') && rawLine.length < 44 && !rawLine.startsWith('•')) ||
           (page.kind === 'biography' && /\(\d{4}–\d{4}\)$/.test(rawLine) && rawLine.length < 60);
         const isKeyLine =
-          page.kind === 'biography' && /^(?:Lifespan|Primary Place|Parents|Spouse):/.test(rawLine);
+          page.kind === 'biography' &&
+          /^(?:Lifespan|Primary Place|Parents|Biological Parents|Adoptive Parents|Spouse):/.test(rawLine);
         const isHanging =
           page.kind === 'endnotes' ||
           rawLine.startsWith('• ') ||
@@ -769,8 +772,18 @@ function buildInteriorPageStream(doc: CompiledBookDocument, page: BookCompiledPa
         }));
         blocks.push({ lines, height: lines.length * lineStep + (isSubhead ? 3 : 2) });
       }
+      if (page.kind === 'biography') {
+        let lastKeyIdx = -1;
+        for (let bi = 0; bi < blocks.length; bi += 1) {
+          if (blocks[bi]?.lines[0]?.isKeyLine) lastKeyIdx = bi;
+        }
+        if (lastKeyIdx >= 0 && lastKeyIdx < blocks.length - 1) {
+          blocks.splice(lastKeyIdx + 1, 0, { lines: [], height: 8 });
+        }
+      }
 
-      // Compute balanced split point for 2-column flow (or split biography cleanly before Chronological Life Events)
+      // Compute non-dropping 2-column split point: NEVER exceed available column height in Col 1!
+      const availColH = Math.max(80, y - colBottomY);
       let splitBlockIdx = blocks.length;
       if (useTwoCols) {
         const chronoIdx =
@@ -781,14 +794,16 @@ function buildInteriorPageStream(doc: CompiledBookDocument, page: BookCompiledPa
           splitBlockIdx = chronoIdx;
         } else {
           const totalH = blocks.reduce((sum, b) => sum + b.height, 0);
-          const halfH = totalH / 2;
+          const targetCol1H = Math.min(availColH - 4, totalH / 2 + 12);
           let acc = 0;
+          splitBlockIdx = blocks.length;
           for (let bi = 0; bi < blocks.length; bi += 1) {
-            acc += blocks[bi]?.height ?? 0;
-            if (acc >= halfH) {
-              splitBlockIdx = Math.min(blocks.length - 1, bi + 1);
+            const bh = blocks[bi]?.height ?? 0;
+            if (bi > 0 && acc + bh > targetCol1H) {
+              splitBlockIdx = bi;
               break;
             }
+            acc += bh;
           }
         }
       }
@@ -833,14 +848,30 @@ function buildInteriorPageStream(doc: CompiledBookDocument, page: BookCompiledPa
                 continue;
               }
             }
-            drawText(ops, {
-              text: item.text,
-              font: item.bold || item.isKeyLine ? 'F2' : 'F1',
-              sizePt: bodyFontSize,
-              x,
-              y: curY,
-              rgb: item.bold ? NAVY : INK,
-            });
+            if (item.isKeyLine && item.text.includes(':')) {
+              const colonIdx = item.text.indexOf(':');
+              const keyPart = item.text.slice(0, colonIdx + 1);
+              const valPart = item.text.slice(colonIdx + 1);
+              drawText(ops, { text: keyPart, font: 'F2', sizePt: bodyFontSize, x, y: curY, rgb: NAVY });
+              const keyW = measureTextPt(keyPart, 'F2', bodyFontSize);
+              drawText(ops, {
+                text: valPart,
+                font: 'F1',
+                sizePt: bodyFontSize,
+                x: x + keyW,
+                y: curY,
+                rgb: INK,
+              });
+            } else {
+              drawText(ops, {
+                text: item.text,
+                font: item.bold ? 'F2' : 'F1',
+                sizePt: bodyFontSize,
+                x,
+                y: curY,
+                rgb: item.bold ? NAVY : INK,
+              });
+            }
             curY -= lineStep;
           }
           curY -= 2;
@@ -1082,7 +1113,7 @@ function buildCoverSpreadStream(doc: CompiledBookDocument, dims: CoverDimensions
     { num: String(doc.report.counts.includedPeople), label: 'DOCUMENTED LIVES' },
     { num: String(doc.report.counts.includedEvents), label: 'LIFE EVENTS' },
     { num: String(doc.report.counts.includedMedia), label: 'ARCHIVAL PLATES' },
-    { num: String(doc.report.counts.includedSources), label: 'PRIMARY SOURCES' },
+    { num: String(doc.report.counts.includedSources), label: 'ARCHIVAL SOURCES' },
   ];
   const statColW = bw / 4;
   statItems.forEach((st, idx) => {
@@ -1145,11 +1176,14 @@ function buildCoverSpreadStream(doc: CompiledBookDocument, dims: CoverDimensions
 
   if (dims.allowSpineText) {
     const spineLabel = doc.report.title.toUpperCase();
-    const spineSize = Math.max(7.5, Math.min(10, dims.maxSpineTextHeightIn * 36));
+    const spineSize =
+      spinePt >= 64
+        ? Math.min(13.5, Math.max(11.5, spinePt * 0.16))
+        : Math.max(7.5, Math.min(10, dims.maxSpineTextHeightIn * 36));
     const spineTextW = measureTextPt(spineLabel, 'F2', spineSize, 1.1);
     const spineStartY = wrapPt + (trimHPt + spineTextW) / 2;
     const spineBaselineX = spineX + (spinePt - spineSize * 0.52) / 2;
-    drawKinloomMarkVector(ops, spineX + spinePt / 2, fY0 + 22, 11, GOLD, IVORY);
+    drawKinloomMarkVector(ops, spineX + spinePt / 2, fY0 + 26, spinePt >= 64 ? 16 : 11, GOLD, IVORY);
     ops.push('BT');
     ops.push('0.961 0.941 0.902 rg');
     ops.push(`/F2 ${formatPdfNumber(spineSize)} Tf`);

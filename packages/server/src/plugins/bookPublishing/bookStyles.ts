@@ -87,7 +87,7 @@ export function renderBookCoverHtml(params: BookCoverRenderParams): string {
         <div class="cover-stat"><span class="cover-stat-num">${stats.generations}</span><span class="cover-stat-label">Generations</span></div>
         <div class="cover-stat"><span class="cover-stat-num">${stats.people}</span><span class="cover-stat-label">Documented Lives</span></div>
         <div class="cover-stat"><span class="cover-stat-num">${stats.plates}</span><span class="cover-stat-label">Archival Plates</span></div>
-        <div class="cover-stat"><span class="cover-stat-num">${stats.sources}</span><span class="cover-stat-label">Primary Sources</span></div>
+        <div class="cover-stat"><span class="cover-stat-num">${stats.sources}</span><span class="cover-stat-label">Archival Sources</span></div>
       </div>`
     : '';
 
@@ -301,6 +301,7 @@ export function renderBookCoverHtml(params: BookCoverRenderParams): string {
     .spine-band-thin { height: 0.85pt; background: ${goldMuted}; }
     .cover-spine-text {
       writing-mode: vertical-rl;
+      font-weight: 600;
       font-family: ${ARCHIVAL_SERIF_STACK};
       font-size: ${spineFontPt}pt;
       letter-spacing: 0.16em;
@@ -357,14 +358,19 @@ export function renderBookCoverHtml(params: BookCoverRenderParams): string {
       color: ${parchment};
     }
     .cover-back-stats {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 12pt;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 14pt;
       padding: 14pt 0;
       border-top: 0.8pt solid ${goldMuted};
       border-bottom: 0.8pt solid ${goldMuted};
       margin: 18pt 0;
+    };
+      border-bottom: 0.8pt solid ${goldMuted};
+      margin: 18pt 0;
     }
+    .cover-back-stats > div { display: flex; flex-direction: column; gap: 3pt; }
     .cover-stat {
       display: flex;
       flex-direction: column;
@@ -455,7 +461,7 @@ export function renderBookCoverHtml(params: BookCoverRenderParams): string {
       <div class="spine-mark">
         ${
           dims.allowSpineText
-            ? `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">${renderKinloomMarkPaths(goldPrimary, ivory)}</svg>`
+            ? `<svg width="${spineIn >= 0.9 ? 20 : 14}" height="${spineIn >= 0.9 ? 20 : 14}" viewBox="0 0 24 24" fill="none" aria-hidden="true">${renderKinloomMarkPaths(goldPrimary, ivory)}</svg>`
             : ''
         }
         <div class="spine-band" style="width: ${Math.max(0.18, spineIn * 0.68).toFixed(3)}in;"><span class="spine-band-thin"></span><span class="spine-band-thick"></span></div>
@@ -628,6 +634,12 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       font-weight: 400;
       color: #1B2A4A;
       letter-spacing: 0.01em;
+    }
+    .heading-continued {
+      font-weight: 400;
+      font-style: italic;
+      font-size: 13pt;
+      color: #5C5549;
     }
     .book-page-subtitle {
       margin: 0 0 11pt;
@@ -875,11 +887,12 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     .preface-prose p.bio-para-opening::first-letter,
     .bio-para-opening::first-letter {
       float: left;
-      font-size: 29pt;
-      line-height: 0.86;
+      font-size: 25.5pt;
+      line-height: 0.78;
       font-weight: 400;
       color: #1B2A4A;
-      padding: 2.5pt 4pt 0 0;
+      padding: 2.5pt 3pt 0 0;
+      margin-bottom: -2pt;
     }
     .preface-aside {
       border-left: 0.6pt solid #D4C8B4;
@@ -937,9 +950,13 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       padding-top: 8pt;
     }
     .milestone-item {
-      font-size: 8.2pt;
-      line-height: 1.35;
-      color: #2B2F36;
+      display: grid;
+      grid-template-columns: 30pt 1fr;
+      column-gap: 5pt;
+      align-items: baseline;
+      font-size: 8.3pt;
+      line-height: 1.42;
+      color: #242933;
     }
     .milestone-year {
       font-family: ${ARCHIVAL_MONO_STACK};
@@ -1022,9 +1039,9 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     /* Biographical Dossier: 3-Zone Museum Grid */
     .dossier-grid {
       display: grid;
-      grid-template-columns: 2.65in 1fr;
-      gap: 0.34in;
-      height: 100%;
+      grid-template-columns: 3.04in 1fr;
+      gap: 0.36in;
+      align-items: start;
     }
     .dossier-rail {
       border-right: 0.6pt solid #D4C8B4;
@@ -1040,13 +1057,38 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       border: 0.5pt solid #C8C1B4;
       padding: 5pt;
     }
+    .portrait-crop-frame {
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      max-height: 2.02in;
+    }
     .portrait-bay img {
       display: block;
-      width: 100%;
-      height: 1.85in;
-      object-fit: cover;
-      object-position: center 20%;
-      border: 0.5pt solid #C8C1B4;
+      width: auto;
+      height: auto;
+      max-width: 100%;
+      max-height: 2.15in;
+      object-fit: contain;
+      border: 0.5pt solid #B8AD99;
+      background: #FCF9F2;
+    }
+    .rail-summary-card {
+      background: #F7F3EA;
+      border: 0.5pt solid #D4C8B4;
+      border-left: 2pt solid #8A6B3E;
+      padding: 6pt 7pt;
+      font-size: 7.9pt;
+      line-height: 1.38;
+      color: #3B362E;
+    }
+    .rail-summary-card strong {
+      color: #1B2A4A;
+      font-weight: 600;
+    }
+    .dossier-rail {
+      align-self: stretch;
     }
     .portrait-caption {
       margin: 4pt 0 0;
@@ -1154,29 +1196,204 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       color: #1B2A4A;
     }
     .bio-para {
-      margin: 0 0 6pt;
-      max-width: 68ch;
-      font-size: 9.4pt;
-      line-height: 1.46;
+      margin: 0 0 6.5pt;
+      max-width: none;
+      font-size: 10pt;
+      line-height: 1.48;
       text-align: left;
+      text-wrap: pretty;
       hyphens: auto;
       orphans: 3;
       widows: 3;
     }
     .nowrap { white-space: nowrap; }
-    sup.cite-ref {
-      font-size: 6.8pt;
-      line-height: 0;
-      vertical-align: super;
-      color: #8A6B3E;
-      margin-left: 1pt;
+    .no-caps { text-transform: none; font-style: italic; letter-spacing: 0.02em; }
+    .middot { display: inline-block; padding: 0 0.34em; font-style: normal; }
+    .index-letter-block { break-inside: avoid; }
+    .frontispiece-mat.crop-bottom-label { overflow: hidden; }
+    .frontispiece-mat.crop-bottom-label img { object-fit: cover; object-position: center 14%; clip-path: inset(0 0 13% 0); margin-bottom: -11%; }
+    .bio-continuation-cols {
+      column-count: 2;
+      column-gap: 0.36in;
+      column-fill: balance;
     }
+    .bio-continuation-cols .bio-para {
+      max-width: none;
+      font-size: 9.2pt;
+      line-height: 1.44;
+      margin: 0 0 6pt;
+    }
+    .bio-continuation-cols .bio-subhead {
+      break-after: avoid;
+      margin: 9pt 0 5.5pt;
+    }
+
+    /* Inline Archival Citation Proof Exhibits (Single-Mat Museum-Grade Primary-Source Inserts) */
+    .dossier-main .bio-para {
+      max-width: none;
+    }
+    .proof-exhibit {
+      margin: 6pt 0 8pt;
+      background: #F4F0E7;
+      border: 0.5pt solid #C8C1B4;
+      padding: 6pt 7.5pt 5.5pt;
+      break-inside: avoid;
+    }
+    .proof-exhibit-panoramic {
+      column-span: all;
+      margin: 9pt 0 11pt;
+      padding: 7.5pt 9pt 6.5pt;
+    }
+    .proof-exhibit-rail {
+      margin: 2pt 0 0;
+      padding: 6pt 6.5pt 5.5pt;
+    }
+    .proof-exhibit-opener {
+      margin: 9pt 0 0;
+      padding: 7pt 8pt 6.5pt;
+    }
+    .proof-exhibit-frame {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      padding: 0;
+      border: none;
+      background: transparent;
+    }
+    .proof-exhibit-frame img {
+      display: block;
+      border: 0.5pt solid #B8AD99;
+      background: #FCF9F2;
+    }
+    .proof-exhibit-panoramic .proof-exhibit-frame img {
+      width: auto;
+      max-width: 100%;
+      max-height: 2.15in;
+      object-fit: contain;
+    }
+    .proof-exhibit-card .proof-exhibit-frame img {
+      width: auto;
+      max-width: 100%;
+      height: auto;
+      max-height: 2.55in;
+      object-fit: contain;
+    }
+    .proof-exhibit-portrait {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 9pt;
+      align-items: start;
+      padding: 6.5pt 8pt;
+    }
+    .proof-exhibit-portrait .proof-exhibit-frame {
+      justify-content: flex-start;
+    }
+    .proof-exhibit-portrait .proof-exhibit-frame img {
+      width: auto;
+      height: auto;
+      max-width: 2.35in;
+      max-height: 2.85in;
+      object-fit: contain;
+    }
+    .proof-exhibit-rail .proof-exhibit-frame img {
+      width: auto;
+      max-width: 100%;
+      max-height: 1.82in;
+      object-fit: contain;
+    }
+    .proof-exhibit-opener .proof-exhibit-frame img {
+      width: auto;
+      max-width: 100%;
+      max-height: 1.28in;
+      object-fit: contain;
+    }
+    .proof-exhibit-opener-side {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 10pt;
+      align-items: center;
+      padding: 6.5pt 8pt;
+    }
+    .proof-exhibit-opener-side .proof-exhibit-frame img {
+      width: auto;
+      max-width: 2.15in;
+      max-height: 1.48in;
+      object-fit: contain;
+    }
+    .proof-exhibit-opener-side .proof-exhibit-meta {
+      margin-top: 0;
+      padding-top: 0;
+      border-top: none;
+      padding-bottom: 4pt;
+      border-bottom: 0.45pt solid #D4C8B4;
+    }
+    .proof-exhibit-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 1.5pt;
+      margin-top: 5pt;
+      padding-top: 4pt;
+      border-top: 0.45pt solid #D4C8B4;
+    }
+    .proof-exhibit-portrait .proof-exhibit-meta {
+      margin-top: 0;
+      padding-top: 0;
+      border-top: none;
+      padding-bottom: 4pt;
+      border-bottom: 0.45pt solid #D4C8B4;
+    }
+    .proof-exhibit-fig {
+      font-size: 6.9pt;
+      font-weight: 600;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: #1B2A4A;
+      white-space: nowrap;
+    }
+    .proof-exhibit-note {
+      color: #8A6B3E;
+      font-weight: 600;
+    }
+    .proof-exhibit-prov {
+      font-family: ${ARCHIVAL_MONO_STACK};
+      font-size: 6.5pt;
+      color: #6B6458;
+      text-align: left;
+      white-space: normal;
+      line-height: 1.25;
+    }
+    .proof-exhibit-caption {
+      margin: 3.5pt 0 0;
+      font-size: 7.6pt;
+      line-height: 1.36;
+      font-style: italic;
+      color: #3E3A34;
+    }
+
+    sup.cite-ref {
+      font-size: 6.7pt;
+      line-height: 0;
+      vertical-align: baseline;
+      position: relative;
+      top: -0.40em;
+      color: #8A6B3E;
+      margin-left: 0;
+      padding-left: 0;
+    }
+    .fig-callout {
+      font-style: italic;
+      color: #5C5549;
+      font-size: 8.8pt;
+      white-space: nowrap;
+    }
+    .timeline-ledger-cont .event-row { padding: 3.2pt 0; font-size: 8.1pt; line-height: 1.3; }
     .timeline-ledger-wrap {
       margin-top: 6pt;
     }
     .event-row {
       display: grid;
-      grid-template-columns: 1.05in 1fr auto;
+      grid-template-columns: 1.12in 1fr auto;
       gap: 8pt;
       align-items: baseline;
       padding: 3.5pt 0;
@@ -1327,28 +1544,26 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     .gazetteer-head {
       display: flex;
       align-items: baseline;
-      justify-content: space-between;
-      gap: 6pt;
+      justify-content: flex-start;
+      gap: 4.5pt;
     }
     .gazetteer-name {
-      font-size: 9pt;
+      font-size: 8.8pt;
+      line-height: 1.25;
       font-weight: 600;
       color: #1B2A4A;
-      display: block;
-      padding-left: 18pt;
-      text-indent: -18pt;
+      flex: 1 1 auto;
     }
     .gazetteer-badge {
       display: inline-block;
+      flex: 0 0 auto;
       font-family: ${ARCHIVAL_MONO_STACK};
-      font-size: 6.8pt;
+      font-size: 6.6pt;
       font-weight: 700;
       background: #1B2A4A;
       color: #FCF9F2;
-      padding: 0.5pt 4pt;
+      padding: 0.5pt 3.8pt;
       border-radius: 2pt;
-      margin-right: 4pt;
-      text-indent: 0;
     }
     .gazetteer-meta {
       font-family: ${ARCHIVAL_MONO_STACK};
@@ -1363,10 +1578,14 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     }
     .gazetteer-thumb {
       display: block;
-      width: 100%;
-      height: 0.84in;
-      object-fit: cover;
-      border: 0.45pt solid #C8C1B4;
+      width: auto;
+      height: auto;
+      max-width: 100%;
+      max-height: 0.90in;
+      margin: 0 auto;
+      object-fit: contain;
+      background: #FAF8F4;
+      border: 0.55pt solid #C8C1B4;
     }
     .gazetteer-thumb-cap {
       margin-top: 2pt;
@@ -1380,6 +1599,7 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       font-size: 8.1pt;
       line-height: 1.36;
       color: #2B2F36;
+      text-wrap: pretty;
     }
     .gazetteer-refs {
       font-size: 7.4pt;
@@ -1391,6 +1611,7 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     .endnotes-list {
       column-count: 2;
       column-gap: 0.36in;
+      column-fill: balance;
       list-style: none;
       margin: 0;
       padding: 0;
@@ -1441,29 +1662,22 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     }
     .index-letter:first-child { margin-top: 0; }
     .index-entry {
-      display: flex;
-      align-items: baseline;
-      gap: 4pt;
-      padding-left: 0.9em;
-      text-indent: -0.9em;
-      margin-bottom: 2pt;
+      display: block;
+      padding-left: 1.05em;
+      text-indent: -1.05em;
+      margin-bottom: 2.2pt;
       break-inside: avoid;
+      overflow-wrap: break-word;
+      word-break: break-word;
     }
-    .index-dots {
-      flex: 1 1 auto;
-      border-bottom: 0.55pt dotted #B8AD99;
-      min-width: 10pt;
-      margin: 0 3pt;
-      text-indent: 0;
-      transform: translateY(-1.5pt);
+    .index-term {
+      color: #1A1D23;
     }
     .index-pages {
       font-variant-numeric: oldstyle-nums tabular-nums;
       color: #3E3A34;
-      text-align: right;
-      white-space: nowrap;
+      white-space: normal;
       text-indent: 0;
-      padding-left: 4pt;
     }
     .idx-principal {
       color: #1B2A4A;
@@ -1477,6 +1691,7 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       flex-direction: column;
       align-items: center;
       justify-content: center;
+      padding-bottom: 0.55in;
       text-align: center;
       max-width: 5.6in;
       margin: 0 auto;

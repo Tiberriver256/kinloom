@@ -870,6 +870,7 @@ export function createBookPublishingServerPlugin(
                 branchId: parsed.data.branchId,
                 rootPersonId: parsed.data.rootPersonId,
                 proofMarks: parsed.data.proofMarks,
+                mediaBaseUrl: ctx.url.origin,
                 generatedAtIso: nowIso,
                 referenceYear: parseReferenceYear(nowIso),
               },

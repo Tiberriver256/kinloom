@@ -1,5 +1,4 @@
 import {
-  ARCHIVAL_LANDMASSES,
   type ArchiveBundle,
   buildMigrationStops,
   buildPerPersonMigrationSegments,
@@ -9,10 +8,24 @@ import {
   type Person,
   type Place,
 } from '@kinloom/core';
-import { cleanPersonDisplayName, toRomanUpper, typographize } from './bookFormatting.js';
+import {
+  type AhnentafelPedigreeChart,
+  type AhnentafelPedigreePlate,
+  type BranchLegendEntry,
+  buildBranchLegend,
+  computeGenerationalModel,
+  extractEdtfYear,
+  type GenerationalModel,
+} from './bookDataModel.js';
+import {
+  cleanPersonDisplayName,
+  restoreNordicPlaceDiacritics,
+  toRomanUpper,
+  typographize,
+} from './bookFormatting.js';
 import type { RedactedBookArchive } from './privacyGate.js';
 
-const SERIF_FONT = "'Caladea', 'DejaVu Serif', Georgia, serif";
+const SERIF_FONT = "'Caladea', serif";
 const MONO_FONT = "'DejaVu Sans Mono', monospace";
 
 const INK_NAVY = '#1B2A4A';
@@ -26,33 +39,6 @@ const PAPER = '#FCF9F2';
 const PARCHMENT = '#F2ECE0';
 const SEA = '#E7EEF3';
 const RULE = '#D5CCB9';
-
-function extractYear(edtf?: string | null): number | null {
-  if (!edtf) {
-    return null;
-  }
-  const match = /(\d{4})/.exec(edtf);
-  return match ? Number(match[1]) : null;
-}
-
-function branchColor(branchOrGroup: string): string {
-  const key = branchOrGroup.toLowerCase();
-  if (key.includes('hanks')) {
-    return INK_TERRACOTTA;
-  }
-  if (
-    key.includes('todd') ||
-    key.includes('collateral') ||
-    key.includes('extended') ||
-    key.includes('allied')
-  ) {
-    return INK_SAGE;
-  }
-  if (key.includes('national') || key.includes('modern')) {
-    return INK_OCHRE;
-  }
-  return INK_NAVY;
-}
 
 /**
  * Strips honorifics (`Col.`, `Capt.`, `Dr.`, `Rev.`) and generational suffixes (`Jr.`, `Sr.`, `II`, `III`)
@@ -114,11 +100,23 @@ function splitMedallionName(name: string, maxCharsPerLine = 17): readonly string
  * - Flush to page grid margins (no inset black bounding box!)
  * - ALL labels placed cleanly in dark ink OUTSIDE bars (zero illegible white-on-thin-bar text!)
  */
-export function renderBookTimelineSvg(people: readonly Person[]): string {
+export function renderBookTimelineSvg(people: readonly Person[], siteConfig?: KinloomSiteConfig): string {
+  const { legend: branchLegend, colorForPerson } = buildBranchLegend(people, siteConfig);
+  const normalizeBarName = (fullName: string): string =>
+    restoreNordicPlaceDiacritics(
+      cleanPersonDisplayName(fullName)
+        .replace(/\s*\([^)]*(?:Skatteg[aå]rd|Parish|Township|County)[^)]*\)/gi, '')
+        .replace(/([A-Z])\.([A-Za-z])/g, '$1. $2')
+        .replace(/\bNystrom\b/g, 'Nyström')
+        .replace(/\bHogkull\b/g, 'Högkull')
+        .replace(/\bSjogren\b/g, 'Sjögren')
+        .trim()
+    );
+
   const dated = people
     .map((p) => {
-      const b = extractYear(p.birth_edtf);
-      const d = extractYear(p.death_edtf);
+      const b = extractEdtfYear(p.birth_edtf);
+      const d = extractEdtfYear(p.death_edtf);
       if (b === null && d === null) {
         return null;
       }
@@ -126,12 +124,13 @@ export function renderBookTimelineSvg(people: readonly Person[]): string {
       const end = d ?? Math.min(start + 65, 2025);
       return {
         person: p,
-        name: cleanPersonDisplayName(p.full_name),
+        name: normalizeBarName(p.full_name),
         start,
         end: Math.max(start + 2, end),
+        openEnd: d === null,
         approxStart: b === null || (p.birth_edtf?.includes('~') ?? false),
         approxEnd: d === null || (p.death_edtf?.includes('~') ?? false),
-        color: branchColor(p.branch ?? p.lineage_group ?? ''),
+        color: colorForPerson(p),
       };
     })
     .filter((item): item is NonNullable<typeof item> => item !== null)
@@ -141,7 +140,6 @@ export function renderBookTimelineSvg(people: readonly Person[]): string {
     return '';
   }
 
-  // Disambiguate homonyms on timeline labels with birth year
   const nameCounts = new Map<string, number>();
   for (const d of dated) {
     nameCounts.set(d.name, (nameCounts.get(d.name) ?? 0) + 1);
@@ -153,21 +151,21 @@ export function renderBookTimelineSvg(people: readonly Person[]): string {
   const maxYear = Math.ceil(rawMax / 25) * 25;
   const span = Math.max(50, maxYear - minYear);
 
-  const width = 920;
-  const height = 286;
-  const plotLeft = 18;
-  const plotRight = 902;
+  // Exact 1:1 print-point scale (668 pt live width) so every stroke >= 0.55pt and glyph >= 6.2pt!
+  const width = 668;
+  const height = 238;
+  const plotLeft = 6;
+  const plotRight = 662;
   const plotW = plotRight - plotLeft;
-  const axisTop = 30;
-  const lanesTop = 48;
-  const lanesBottom = 224;
-  const sparkTop = 236;
-  const sparkBottom = 272;
+  const axisTop = 28;
+  const lanesTop = 44;
+  const lanesBottom = 186;
+  const sparkTop = 196;
+  const sparkBottom = 228;
 
   const xOf = (year: number): number => plotLeft + ((year - minYear) / span) * plotW;
 
-  // Pack bars into non-overlapping horizontal tracks (dark label to the right, or left if near right edge)
-  const maxTracks = 14;
+  const maxTracks = 12;
   const trackEnds: number[] = Array.from({ length: maxTracks }, () => -Infinity);
   const placed: Array<
     (typeof dated)[number] & {
@@ -181,16 +179,23 @@ export function renderBookTimelineSvg(people: readonly Person[]): string {
 
   for (const item of dated) {
     const x1 = xOf(item.start);
-    const x2 = Math.max(x1 + 10, xOf(item.end));
-    const displayLabel = (nameCounts.get(item.name) ?? 0) > 1 ? `${item.name} (${item.start})` : item.name;
-    const labelW = displayLabel.length * 4.5 + 10;
+    const x2 = Math.max(x1 + 8, xOf(item.end));
+    const isMononym = !item.name.includes(' ');
+    const displayLabel = item.openEnd
+      ? `${item.name} (b. ${item.start})`
+      : isMononym
+        ? `${item.name} (${item.start}–${item.end})`
+        : (nameCounts.get(item.name) ?? 0) > 1
+          ? `${item.name} (${item.start})`
+          : item.name;
+    const labelW = displayLabel.length * 3.85 + 8;
     const labelOnLeft = x2 + labelW > plotRight - 4;
     const blockStart = labelOnLeft ? Math.max(plotLeft, x1 - labelW) : x1;
     const blockEnd = labelOnLeft ? x2 : x2 + labelW;
 
     let chosen = -1;
     for (let t = 0; t < maxTracks; t += 1) {
-      if ((trackEnds[t] ?? -Infinity) + 8 <= blockStart) {
+      if ((trackEnds[t] ?? -Infinity) + 7 <= blockStart) {
         chosen = t;
         break;
       }
@@ -202,9 +207,8 @@ export function renderBookTimelineSvg(people: readonly Person[]): string {
   }
 
   const usedTracks = Math.max(1, Math.max(...placed.map((p) => p.track)) + 1);
-  const rowH = Math.min(13.5, (lanesBottom - lanesTop) / usedTracks);
+  const rowH = Math.min(12.2, (lanesBottom - lanesTop) / usedTracks);
 
-  // Subtle vertical century / 50-year gridlines (NO heavy black bounding box!)
   const gridParts: string[] = [];
   const step = span > 260 ? 50 : 25;
   const firstTick = Math.ceil(minYear / step) * step;
@@ -213,40 +217,59 @@ export function renderBookTimelineSvg(people: readonly Person[]): string {
     const isMajor = y % 100 === 0;
     const tickAnchor = x <= plotLeft + 10 ? 'start' : x >= plotRight - 10 ? 'end' : 'middle';
     gridParts.push(
-      `<line x1="${x.toFixed(1)}" y1="${axisTop}" x2="${x.toFixed(1)}" y2="${sparkBottom}" stroke="${isMajor ? '#CBC1AE' : '#E5DEC9'}" stroke-width="${isMajor ? '0.75' : '0.5'}" />`,
-      `<text x="${x.toFixed(1)}" y="${axisTop - 8}" text-anchor="${tickAnchor}" font-family="${MONO_FONT}" font-size="7.8" fill="${INK_MUTED}">${y}</text>`
+      `<line x1="${x.toFixed(1)}" y1="${axisTop}" x2="${x.toFixed(1)}" y2="${sparkBottom}" stroke="${isMajor ? '#CBC1AE' : '#E5DEC9'}" stroke-width="${isMajor ? '0.75' : '0.55'}" />`,
+      `<text x="${x.toFixed(1)}" y="${axisTop - 7}" text-anchor="${tickAnchor}" font-family="${MONO_FONT}" font-size="6.8" fill="${INK_MUTED}">${y}</text>`
     );
   }
 
-  // Historical era markers along top axis
-  const historicalMilestones = [
-    { year: 1675, label: 'King Philip’s War' },
-    { year: 1776, label: 'Independence' },
-    { year: 1861, label: 'Civil War' },
-    { year: 1929, label: 'Depression' },
-  ].filter((m) => m.year > minYear + 12 && m.year < maxYear - 12);
+  const isNordicArchive = (siteConfig?.branches ?? []).some((b) =>
+    /fostrom|shogren|swanson|nordic|swed|finn/i.test(`${b.id} ${b.label}`)
+  );
+  const historicalMilestones = (
+    isNordicArchive
+      ? [
+          { year: 1776, label: 'U.S. Independence' },
+          { year: 1861, label: 'Civil War' },
+          { year: 1880, label: 'Nordic Emigration Peak' },
+          { year: 1941, label: 'World War II' },
+        ]
+      : [
+          { year: 1675, label: 'King Philip’s War' },
+          { year: 1776, label: 'Independence' },
+          { year: 1861, label: 'Civil War' },
+          { year: 1929, label: 'Depression' },
+        ]
+  ).filter((m) => m.year > minYear + 12 && m.year < maxYear - 12);
 
-  const milestoneParts = historicalMilestones.map((m) => {
+  const milestoneParts = historicalMilestones.map((m, idx) => {
     const x = xOf(m.year);
+    const nextM = historicalMilestones[idx + 1];
+    const crowdedRight = Boolean(nextM && xOf(nextM.year) - x < 48);
+    const labelX = crowdedRight ? x - 3.5 : x + 3;
+    const anchor = crowdedRight ? 'end' : 'start';
     return `<g>
-      <line x1="${x.toFixed(1)}" y1="${axisTop + 1}" x2="${x.toFixed(1)}" y2="${lanesBottom}" stroke="${GOLD}" stroke-width="0.65" stroke-dasharray="2 2.5" opacity="0.7" />
-      <text x="${(x + 3.5).toFixed(1)}" y="${axisTop + 10}" font-family="${SERIF_FONT}" font-size="7.2" font-style="italic" fill="#7D6238">${escapeXml(m.label)}</text>
+      <line x1="${x.toFixed(1)}" y1="${axisTop + 1}" x2="${x.toFixed(1)}" y2="${lanesBottom}" stroke="${GOLD}" stroke-width="0.6" stroke-dasharray="2 2.5" opacity="0.72" />
+      <text x="${labelX.toFixed(1)}" y="${axisTop + 9.5}" text-anchor="${anchor}" font-family="${SERIF_FONT}" font-size="6.3" font-style="italic" fill="#7D6238">${escapeXml(m.label)}</text>
     </g>`;
   });
 
-  // Lifespan bars with crisp dark labels cleanly beside each bar
   const barParts = placed.map((item) => {
     const y = lanesTop + item.track * rowH + rowH * 0.5;
-    const barH = 4.2;
-    const labelX = item.labelOnLeft ? item.x1 - 4.5 : item.x2 + 4.5;
+    const barH = 3.8;
+    const labelX = item.labelOnLeft ? item.x1 - 4 : item.x2 + 4;
     const anchor = item.labelOnLeft ? 'end' : 'start';
+    const haloW = item.labelText.length * 3.55 + 3;
     return `<g>
-      <rect x="${item.x1.toFixed(1)}" y="${(y - barH / 2).toFixed(1)}" width="${(item.x2 - item.x1).toFixed(1)}" height="${barH.toFixed(1)}" rx="1.6" fill="${item.color}" opacity="${item.approxStart || item.approxEnd ? '0.74' : '0.94'}" />
-      <text x="${labelX.toFixed(1)}" y="${(y + 2.5).toFixed(1)}" text-anchor="${anchor}" font-family="${SERIF_FONT}" font-size="7.4" fill="${INK_DARK}">${escapeXml(item.labelText)}</text>
+      ${
+        item.openEnd
+          ? `<rect x="${item.x1.toFixed(1)}" y="${(y - barH / 2).toFixed(1)}" width="${Math.max(8, (item.x2 - item.x1) * 0.62).toFixed(1)}" height="${barH.toFixed(1)}" rx="1.4" fill="${item.color}" opacity="0.82" /><line x1="${(item.x1 + Math.max(8, (item.x2 - item.x1) * 0.62) + 1).toFixed(1)}" y1="${y.toFixed(1)}" x2="${item.x2.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${item.color}" stroke-width="1.6" stroke-dasharray="2.5 2" opacity="0.6" />`
+          : `<rect x="${item.x1.toFixed(1)}" y="${(y - barH / 2).toFixed(1)}" width="${(item.x2 - item.x1).toFixed(1)}" height="${barH.toFixed(1)}" rx="1.4" fill="${item.color}" opacity="${item.approxStart || item.approxEnd ? '0.74' : '0.94'}" />`
+      }
+      <rect x="${(item.labelOnLeft ? labelX - haloW + 1 : labelX - 1.5).toFixed(1)}" y="${(y - 4.6).toFixed(1)}" width="${haloW.toFixed(1)}" height="8.6" rx="1.2" fill="${PAPER}" opacity="0.93" />
+      <text x="${labelX.toFixed(1)}" y="${(y + 2.2).toFixed(1)}" text-anchor="${anchor}" font-family="${SERIF_FONT}" font-size="6.5" fill="${INK_DARK}">${escapeXml(item.labelText)}</text>
     </g>`;
   });
 
-  // Concurrency sparkline
   const buckets: { year: number; count: number }[] = [];
   for (let y = minYear; y <= maxYear; y += 5) {
     let count = 0;
@@ -260,30 +283,34 @@ export function renderBookTimelineSvg(people: readonly Person[]): string {
   const peakCount = Math.max(1, ...buckets.map((b) => b.count));
   const sparkCoords = buckets.map((b) => {
     const x = xOf(b.year);
-    const y = sparkBottom - (b.count / peakCount) * (sparkBottom - sparkTop - 6);
+    const y = sparkBottom - (b.count / peakCount) * (sparkBottom - sparkTop - 5);
     return `${x.toFixed(1)},${y.toFixed(1)}`;
   });
   const areaPath = `M ${xOf(minYear).toFixed(1)},${sparkBottom} L ${sparkCoords.join(' L ')} L ${xOf(maxYear).toFixed(1)},${sparkBottom} Z`;
   const linePath = `M ${sparkCoords.join(' L ')}`;
 
+  const legendItems = branchLegend.slice(0, 4);
+  const legendSpacing = 84;
+  const legendStartX = Math.max(plotLeft, plotRight - legendItems.length * legendSpacing + 6);
+
   return `<svg class="book-timeline-svg" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Synoptic family lifespan timeline">
     <rect x="0" y="0" width="${width}" height="${height}" fill="${PAPER}" />
-    <line x1="${plotLeft}" y1="${axisTop}" x2="${plotRight}" y2="${axisTop}" stroke="${INK_NAVY}" stroke-width="0.9" />
+    <line x1="${plotLeft}" y1="${axisTop}" x2="${plotRight}" y2="${axisTop}" stroke="${INK_NAVY}" stroke-width="0.85" />
     ${gridParts.join('\n')}
     ${milestoneParts.join('\n')}
     ${barParts.join('\n')}
     <line x1="${plotLeft}" y1="${sparkTop - 4}" x2="${plotRight}" y2="${sparkTop - 4}" stroke="${RULE}" stroke-width="0.6" />
     <line x1="${plotLeft}" y1="${sparkBottom}" x2="${plotRight}" y2="${sparkBottom}" stroke="${RULE}" stroke-width="0.6" />
     <path d="${areaPath}" fill="${INK_NAVY}" opacity="0.14" />
-    <path d="${linePath}" fill="none" stroke="${INK_NAVY}" stroke-width="1.15" />
-    <text x="${plotLeft}" y="${sparkTop + 7}" font-family="${MONO_FONT}" font-size="6.8" fill="${INK_MUTED}">CONCURRENT DOCUMENTED RELATIVES (ALL ${dated.length} DATED LIVES · PEAK: ${peakCount} · ${placed.length} REPRESENTATIVE BARS SHOWN)</text>
-    <g transform="translate(${plotRight - 275}, 10)">
-      <rect x="0" y="-6" width="8" height="4" rx="1" fill="${INK_NAVY}" />
-      <text x="12" y="-2" font-family="${SERIF_FONT}" font-size="7.5" fill="${INK_MUTED}">Lincoln Line</text>
-      <rect x="76" y="-6" width="8" height="4" rx="1" fill="${INK_TERRACOTTA}" />
-      <text x="88" y="-2" font-family="${SERIF_FONT}" font-size="7.5" fill="${INK_MUTED}">Hanks Line</text>
-      <rect x="152" y="-6" width="8" height="4" rx="1" fill="${INK_SAGE}" />
-      <text x="164" y="-2" font-family="${SERIF_FONT}" font-size="7.5" fill="${INK_MUTED}">Collateral &amp; Allied</text>
+    <path d="${linePath}" fill="none" stroke="${INK_NAVY}" stroke-width="1.05" />
+    <text x="${plotLeft}" y="${sparkTop + 6.5}" font-family="${MONO_FONT}" font-size="6.2" fill="${INK_MUTED}">CONCURRENT DOCUMENTED RELATIVES (ALL ${dated.length} DATED LIVES · PEAK: ${peakCount} · ${placed.length} REPRESENTATIVE BARS SHOWN)</text>
+    <g transform="translate(${legendStartX.toFixed(1)}, 9)">
+      ${legendItems
+        .map(
+          (item, idx) =>
+            `<rect x="${idx * legendSpacing}" y="-5.5" width="7" height="3.8" rx="1" fill="${item.color}" /><text x="${idx * legendSpacing + 10}" y="-1.8" font-family="${SERIF_FONT}" font-size="6.4" fill="${INK_MUTED}">${escapeXml(item.label.slice(0, 18))}</text>`
+        )
+        .join('')}
     </g>
   </svg>`;
 }
@@ -296,96 +323,27 @@ export function renderBookTimelineSvg(people: readonly Person[]): string {
  */
 export function renderBookPedigreeSpreadSvgs(
   archive: RedactedBookArchive,
-  scopedPeople: readonly Person[]
+  scopedPeople: readonly Person[],
+  options?: {
+    readonly generationalModel?: GenerationalModel;
+    readonly siteConfig?: KinloomSiteConfig;
+  }
 ): { readonly leftSvg: string; readonly rightSvg: string; readonly generationCount: number } {
+  const { legend: branchLegend, colorForPerson } = buildBranchLegend(scopedPeople, options?.siteConfig);
+  const model =
+    options?.generationalModel ??
+    computeGenerationalModel({
+      fullPeople: scopedPeople,
+      fullKinship: archive.kinship,
+      scopedPeople,
+      scopedKinship: archive.kinship,
+    });
   const byId = new Map(scopedPeople.map((p) => [p.id, p]));
-  const parentsOf = new Map<string, string[]>();
-  const childrenOf = new Map<string, string[]>();
-  const spousesOf = new Map<string, string[]>();
-
-  for (const edge of archive.kinship) {
-    if (!byId.has(edge.from) || !byId.has(edge.to)) {
-      continue;
-    }
-    if (edge.relation === 'parent') {
-      const ch = childrenOf.get(edge.from) ?? [];
-      if (!ch.includes(edge.to)) {
-        ch.push(edge.to);
-        childrenOf.set(edge.from, ch);
-      }
-      const pa = parentsOf.get(edge.to) ?? [];
-      if (!pa.includes(edge.from)) {
-        pa.push(edge.from);
-        parentsOf.set(edge.to, pa);
-      }
-    } else if (edge.relation === 'spouse') {
-      const sp = spousesOf.get(edge.from) ?? [];
-      if (!sp.includes(edge.to)) {
-        sp.push(edge.to);
-        spousesOf.set(edge.from, sp);
-      }
-    }
-  }
-
-  // BFS relative generation assignment from the deepest connected person so spouses
-  // and parents ALWAYS sit in true chronological kinship alignment (fixes Mary Ann Todd / Silas Harlan!)
-  const genMap = new Map<string, number>();
-  // Pick seed: person with longest ancestor chain (or earliest founder if disconnected)
-  const depthMemo = new Map<string, number>();
-  const ancestorDepth = (id: string, visiting = new Set<string>()): number => {
-    const cached = depthMemo.get(id);
-    if (cached !== undefined) return cached;
-    if (visiting.has(id)) return 0;
-    visiting.add(id);
-    const parents = parentsOf.get(id) ?? [];
-    const d = parents.length === 0 ? 0 : 1 + Math.max(...parents.map((p) => ancestorDepth(p, visiting)));
-    depthMemo.set(id, d);
-    return d;
-  };
-
-  const sortedSeeds = [...scopedPeople].toSorted(
-    (a, b) =>
-      ancestorDepth(b.id) - ancestorDepth(a.id) ||
-      (extractYear(a.birth_edtf) ?? 9999) - (extractYear(b.birth_edtf) ?? 9999)
-  );
-
-  for (const seed of sortedSeeds) {
-    if (genMap.has(seed.id)) continue;
-    const baseGen = ancestorDepth(seed.id);
-    genMap.set(seed.id, baseGen);
-    const queue: string[] = [seed.id];
-    while (queue.length > 0) {
-      const cur = queue.shift();
-      if (cur === undefined) break;
-      const curGen = genMap.get(cur) ?? 0;
-      for (const pid of parentsOf.get(cur) ?? []) {
-        if (!genMap.has(pid)) {
-          genMap.set(pid, curGen - 1);
-          queue.push(pid);
-        }
-      }
-      for (const cid of childrenOf.get(cur) ?? []) {
-        if (!genMap.has(cid)) {
-          genMap.set(cid, curGen + 1);
-          queue.push(cid);
-        }
-      }
-      for (const sid of spousesOf.get(cur) ?? []) {
-        if (!genMap.has(sid)) {
-          genMap.set(sid, curGen);
-          queue.push(sid);
-        }
-      }
-    }
-  }
-
-  const minRawGen = genMap.size > 0 ? Math.min(...genMap.values()) : 0;
-  for (const [id, g] of genMap) {
-    genMap.set(id, g - minRawGen);
-  }
-
-  const maxGen = Math.max(0, ...[...genMap.values()]);
-  const generationCount = maxGen + 1;
+  const parentsOf = model.parentsByPersonId;
+  const spousesOf = model.spousesByPersonId;
+  const genMap = model.generationByPersonId;
+  const generationCount = Math.max(1, model.generationCount);
+  const maxGen = Math.max(0, generationCount - 1);
   const splitGen = Math.max(1, Math.ceil(generationCount / 2));
 
   const renderHalfPlate = (genStart: number, genEnd: number, sideLabel: string): string => {
@@ -436,10 +394,10 @@ export function renderBookPedigreeSpreadSvgs(
       const displayRow = ordered.length > 8 ? ordered.slice(0, 8) : ordered;
       const y = topMargin + rowIdx * rowSpacing + rowSpacing * 0.42;
       const birthYears = displayRow
-        .map((p) => extractYear(p.birth_edtf))
+        .map((p) => extractEdtfYear(p.birth_edtf))
         .filter((v): v is number => v !== null);
       const deathYears = displayRow
-        .map((p) => extractYear(p.death_edtf))
+        .map((p) => extractEdtfYear(p.death_edtf))
         .filter((v): v is number => v !== null);
       const minY = birthYears.length > 0 ? Math.min(...birthYears) : null;
       const maxY =
@@ -467,10 +425,11 @@ export function renderBookPedigreeSpreadSvgs(
       displayRow.forEach((person, idx) => {
         const x = leftMargin + stepX * (idx + 0.5);
         coords.set(person.id, { x, y });
-        const accent = branchColor(person.branch ?? person.lineage_group ?? '');
+        const accent = colorForPerson(person);
         const isDirect =
           (person.lineage_group ?? '').toLowerCase().includes('direct') ||
-          (person.branch ?? '').toLowerCase().includes('lincoln');
+          (person.lineage_group ?? '').toLowerCase().includes('pivot') ||
+          (person.lineage_group ?? '').toLowerCase().includes('ancestor');
         const r = isDirect ? 13.5 : 11;
         const cleanName = cleanPersonDisplayName(person.full_name);
         const nameLines = splitMedallionName(cleanName, n <= 4 ? 26 : 17);
@@ -541,18 +500,18 @@ export function renderBookPedigreeSpreadSvgs(
       ${nodeMarkup.join('\n')}
       <line x1="6" y1="${height - 26}" x2="${width - rightMargin}" y2="${height - 26}" stroke="${RULE}" stroke-width="0.6" />
       <g transform="translate(6, ${height - 11})">
-        <circle cx="5" cy="-3" r="4" fill="${PAPER}" stroke="${INK_NAVY}" stroke-width="1" />
-        <circle cx="5" cy="-3" r="5.6" fill="none" stroke="${GOLD}" stroke-width="0.55" />
-        <text x="15" y="0" font-family="${SERIF_FONT}" font-size="7.2" fill="${INK_MUTED}">Lincoln Line</text>
-        <circle cx="76" cy="-3" r="4" fill="${PAPER}" stroke="${INK_TERRACOTTA}" stroke-width="1" />
-        <text x="84" y="0" font-family="${SERIF_FONT}" font-size="7.2" fill="${INK_MUTED}">Hanks Line</text>
-        <circle cx="142" cy="-3" r="4" fill="${PAPER}" stroke="${INK_SAGE}" stroke-width="1" />
-        <text x="150" y="0" font-family="${SERIF_FONT}" font-size="7.2" fill="${INK_MUTED}">Allied Kin</text>
-        <line x1="204" y1="-4.5" x2="218" y2="-4.5" stroke="${GOLD}" stroke-width="0.9" />
-        <line x1="204" y1="-2" x2="218" y2="-2" stroke="${GOLD}" stroke-width="0.9" />
-        <text x="224" y="0" font-family="${SERIF_FONT}" font-size="7.2" fill="${INK_MUTED}">Marriage</text>
-        <line x1="270" y1="-3" x2="286" y2="-3" stroke="#647082" stroke-width="0.8" />
-        <text x="292" y="0" font-family="${SERIF_FONT}" font-size="7.2" fill="${INK_MUTED}">Parent–Child Descent</text>
+        ${branchLegend
+          .slice(0, 3)
+          .map(
+            (item, idx) =>
+              `<circle cx="${idx * 92 + 5}" cy="-3" r="4" fill="${PAPER}" stroke="${item.color}" stroke-width="1" />${idx === 0 ? `<circle cx="5" cy="-3" r="5.6" fill="none" stroke="${GOLD}" stroke-width="0.55" />` : ''}<text x="${idx * 92 + 14}" y="0" font-family="${SERIF_FONT}" font-size="7.1" fill="${INK_MUTED}">${escapeXml(item.label.slice(0, 20))}</text>`
+          )
+          .join('')}
+        <line x1="${Math.min(3, branchLegend.length) * 92 + 8}" y1="-4.5" x2="${Math.min(3, branchLegend.length) * 92 + 22}" y2="-4.5" stroke="${GOLD}" stroke-width="0.9" />
+        <line x1="${Math.min(3, branchLegend.length) * 92 + 8}" y1="-2" x2="${Math.min(3, branchLegend.length) * 92 + 22}" y2="-2" stroke="${GOLD}" stroke-width="0.9" />
+        <text x="${Math.min(3, branchLegend.length) * 92 + 28}" y="0" font-family="${SERIF_FONT}" font-size="7.1" fill="${INK_MUTED}">Marriage</text>
+        <line x1="${Math.min(3, branchLegend.length) * 92 + 74}" y1="-3" x2="${Math.min(3, branchLegend.length) * 92 + 90}" y2="-3" stroke="#647082" stroke-width="0.8" />
+        <text x="${Math.min(3, branchLegend.length) * 92 + 96}" y="0" font-family="${SERIF_FONT}" font-size="7.1" fill="${INK_MUTED}">Descent</text>
         <text x="${width - 28}" y="0" text-anchor="end" font-family="${MONO_FONT}" font-size="7" fill="${INK_MUTED}">${escapeXml(sideLabel)}</text>
       </g>
     </svg>`;
@@ -573,18 +532,452 @@ export function renderBookPedigreeSpreadSvgs(
   };
 }
 
-export interface MigrationAtlasPlateResult {
-  readonly svg: string;
-  readonly stopCount: number;
-  readonly segmentCount: number;
-  readonly stopNumberByPlaceId: ReadonlyMap<string, number>;
+/**
+ * Splits a card display name cleanly into 1 or 2 lines (never truncating normal names).
+ */
+function wrapCardName(name: string, maxCharsSingle = 24, maxCharsLine = 26): readonly string[] {
+  if (name.length <= maxCharsSingle) {
+    return [name];
+  }
+  const words = name.split(/\s+/);
+  if (words.length <= 1) {
+    return [name.slice(0, maxCharsLine)];
+  }
+  let bestIdx = 1;
+  let bestDiff = Infinity;
+  for (let i = 1; i < words.length; i += 1) {
+    const a = words.slice(0, i).join(' ');
+    const b = words.slice(i).join(' ');
+    const diff = Math.abs(a.length - b.length);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      bestIdx = i;
+    }
+  }
+  const l1 = words.slice(0, bestIdx).join(' ');
+  const l2 = words.slice(bestIdx).join(' ');
+  return [
+    l1.length > maxCharsLine + 4 ? `${l1.slice(0, maxCharsLine + 3)}…` : l1,
+    l2.length > maxCharsLine + 4 ? `${l2.slice(0, maxCharsLine + 3)}…` : l2,
+  ];
+}
+
+interface ChartRegion {
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly h: number;
+  readonly showMiniHeader: boolean;
+}
+
+const GEN_COLUMN_LABELS = [
+  'GEN. I · SUBJECT',
+  'GEN. II · PARENTS',
+  'GEN. III · GRANDPARENTS',
+  'GEN. IV · GREAT-GRANDPARENTS',
+] as const;
+
+/**
+ * Renders a single Ahnentafel pedigree chart into an exact 1:1 print-point region
+ * (guaranteeing every stroke >= 0.55 pt and every glyph >= 6.2 pt at 100% print scale!).
+ */
+function renderChartIntoRegion(chart: AhnentafelPedigreeChart, region: ChartRegion): string {
+  const depth = chart.maxDepth;
+  const miniHeaderH = region.showMiniHeader ? 17 : 0;
+  const colHeaderH = 14;
+  const contentTop = region.y + miniHeaderH + colHeaderH + 4;
+  const contentBottom = region.y + region.h - 4;
+  const availH = Math.max(80, contentBottom - contentTop);
+
+  // Adaptive horizontal geometry locked 100% flush to region.x .. region.x + region.w
+  const gutterW = depth === 4 ? 19 : depth === 3 ? 24 : 26;
+  const cardW = (region.w - gutterW * (depth - 1)) / depth;
+
+  // Closed-form exact vertical bounding-box solver:
+  // Guarantees ZERO same-column card overlap AND ZERO overflow outside [contentTop, contentBottom]!
+  const slotU = (col: number, rowInCol: number): number => {
+    const spanRows = 1 << (depth - 1 - col);
+    return rowInCol * spanRows + spanRows * 0.5;
+  };
+
+  let minU = Infinity;
+  let maxU = -Infinity;
+  let minSameColDeltaU = Infinity;
+  for (let i = 0; i < chart.slots.length; i += 1) {
+    const a = chart.slots[i];
+    if (!a) continue;
+    const ua = slotU(a.col, a.rowInCol);
+    if (ua < minU) minU = ua;
+    if (ua > maxU) maxU = ua;
+    for (let j = i + 1; j < chart.slots.length; j += 1) {
+      const b = chart.slots[j];
+      if (!b || a.col !== b.col) continue;
+      const dU = Math.abs(ua - slotU(b.col, b.rowInCol));
+      if (dU > 0 && dU < minSameColDeltaU) minSameColDeltaU = dU;
+    }
+  }
+  const spanU = Number.isFinite(minU) ? Math.max(0, maxU - minU) : 0;
+  const rootSlot = chart.slots.find((s) => s.col === 0);
+  const rootU = rootSlot ? slotU(rootSlot.col, rootSlot.rowInCol) : minU;
+  const topCalloutExtra = rootSlot && (chart.backRef || rootSlot.companionChartRef) ? 20 : 0;
+  const bottomSpouseExtra = rootSlot?.spouseChartRef ? 15 : 0;
+
+  let cardH = 44;
+  let pitch = 48;
+  if (Number.isFinite(minSameColDeltaU)) {
+    const gap = 4.5;
+    const extraHead = rootU - minU < 0.6 ? topCalloutExtra : 0;
+    const extraFoot = maxU - rootU < 0.6 ? bottomSpouseExtra : 0;
+    const usableH = Math.max(70, availH - extraHead - extraFoot);
+    const maxCardH = Math.floor(
+      (usableH - (spanU / minSameColDeltaU) * gap) / (1 + spanU / minSameColDeltaU)
+    );
+    cardH = Math.max(36, Math.min(48, maxCardH));
+    const minPitch = (cardH + gap) / minSameColDeltaU;
+    const maxPitch = spanU > 0 ? (usableH - cardH) / spanU : minPitch;
+    pitch = Math.max(minPitch, Math.min(maxPitch, cardH + 6));
+  } else {
+    // Pure single-line chain (e.g. Chart 6 Anna Pehrsdotter): keep generous 43 pt card height!
+    cardH = 43;
+    const usableH = Math.max(60, availH - topCalloutExtra - bottomSpouseExtra);
+    pitch = spanU > 0 ? Math.min(26, Math.max(14, (usableH - cardH) / spanU)) : 44;
+  }
+
+  const colXOf = (col: number): number => region.x + col * (cardW + gutterW);
+  const rawCenterY = (col: number, rowInCol: number): number => contentTop + slotU(col, rowInCol) * pitch;
+
+  let minUsedY = Infinity;
+  let maxUsedY = -Infinity;
+  for (const slot of chart.slots) {
+    const cy = rawCenterY(slot.col, slot.rowInCol);
+    const hasTopCallout = slot.col === 0 && Boolean(chart.backRef || slot.companionChartRef);
+    const hasBottomSpouse = slot.col === 0 && Boolean(slot.spouseChartRef);
+    const topEdge = cy - cardH / 2 - (hasTopCallout ? 20 : 0);
+    const bottomEdge = cy + cardH / 2 + (hasBottomSpouse ? 15 : 0);
+    if (topEdge < minUsedY) minUsedY = topEdge;
+    if (bottomEdge > maxUsedY) maxUsedY = bottomEdge;
+  }
+  const usedH = maxUsedY - minUsedY;
+  const targetTop = contentTop + Math.max(0, (availH - usedH) * 0.48);
+  const yShift = Number.isFinite(minUsedY) ? targetTop - minUsedY : 0;
+
+  const slotCenterY = (col: number, rowInCol: number): number => rawCenterY(col, rowInCol) + yShift;
+  const slotMap = new Map(chart.slots.map((s) => [s.ahnentafelNum, s]));
+
+  // Optional mini-title bar for 2-up / 1+2 stacked continuation plates
+  const miniHeaderSvg = region.showMiniHeader
+    ? `<g>
+        <text x="${region.x.toFixed(1)}" y="${(region.y + 12.5).toFixed(1)}" font-family="${SERIF_FONT}" font-size="9.5" font-weight="700" fill="${INK_NAVY}">${escapeXml(chart.title)}</text>
+        <text x="${(region.x + region.w).toFixed(1)}" y="${(region.y + 12.5).toFixed(1)}" text-anchor="end" font-family="${SERIF_FONT}" font-size="7.2" font-style="italic" fill="${INK_MUTED}">${escapeXml(chart.subtitle.replaceAll(' · ', '  ·  '))}</text>
+      </g>`
+    : '';
+
+  // Render column headers ONLY for populated generations (1..depth) — zero ghost headers!
+  const headerY = region.y + miniHeaderH + 10.5;
+  const headerRuleY = region.y + miniHeaderH + colHeaderH;
+  const headerMarkup = Array.from({ length: depth }, (_, col) => {
+    const label = GEN_COLUMN_LABELS[col] ?? '';
+    const cx = colXOf(col) + cardW / 2;
+    return `<text x="${cx.toFixed(1)}" y="${headerY.toFixed(1)}" text-anchor="middle" font-family="${MONO_FONT}" font-size="6.4" font-weight="600" letter-spacing="0.45" fill="${INK_MUTED}">${escapeXml(label)}</text>`;
+  }).join('\n');
+
+  // Orthogonal connectors (all strokes >= 0.80 pt; crisp cream knockout behind Adoptive label!)
+  const adoptiveLabeledChildren = new Set<number>();
+  const connectorMarkup = chart.connectors
+    .map((conn) => {
+      const child = slotMap.get(conn.childAhnentafel);
+      const parent = slotMap.get(conn.parentAhnentafel);
+      if (!child || !parent) return '';
+      const x1 = colXOf(child.col) + cardW;
+      const y1 = slotCenterY(child.col, child.rowInCol);
+      const x2 = colXOf(parent.col);
+      const y2 = slotCenterY(parent.col, parent.rowInCol);
+      const midX = x1 + gutterW * 0.5;
+      const isAdoptive = conn.kind === 'adoptive';
+      const stroke = isAdoptive ? INK_TERRACOTTA : '#7A7469';
+      const dash = isAdoptive ? ' stroke-dasharray="3.2 2.2"' : '';
+      let adoptTag = '';
+      if (isAdoptive && !adoptiveLabeledChildren.has(conn.childAhnentafel)) {
+        adoptiveLabeledChildren.add(conn.childAhnentafel);
+        // Clean cream knockout pill centered cleanly above the horizontal stub exiting #1
+        const tagW = 30;
+        const tagX = x1 + 2;
+        const tagY = y1 - 13.5;
+        adoptTag = `<rect x="${tagX.toFixed(1)}" y="${tagY.toFixed(1)}" width="${tagW}" height="10" rx="1.5" fill="${PAPER}" /><text x="${(tagX + tagW / 2).toFixed(1)}" y="${(tagY + 7.4).toFixed(1)}" text-anchor="middle" font-family="${SERIF_FONT}" font-size="6.3" font-style="italic" font-weight="600" fill="${INK_TERRACOTTA}">Adoptive</text>`;
+      }
+      return `<path d="M ${x1.toFixed(1)} ${y1.toFixed(1)} H ${midX.toFixed(1)} V ${y2.toFixed(1)} H ${x2.toFixed(1)}" fill="none" stroke="${stroke}" stroke-width="${isAdoptive ? '0.95' : '0.80'}"${dash} />${adoptTag}`;
+    })
+    .join('\n');
+
+  // Ancestor cards (warm #FAF8F3 fill, crisp 1.5 pt corners, >= 6.2 pt text, >= 0.60 pt strokes)
+  const cardMarkup = chart.slots
+    .map((slot) => {
+      const x = colXOf(slot.col);
+      const cy = slotCenterY(slot.col, slot.rowInCol);
+      const y = cy - cardH / 2;
+
+      if (slot.isRedactedLiving) {
+        return `<g>
+          <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${cardW.toFixed(1)}" height="${cardH.toFixed(1)}" rx="1.5" fill="#F4EFE6" stroke="#B8B0A0" stroke-width="0.70" stroke-dasharray="3 2.5" />
+          <text x="${(x + 6.5).toFixed(1)}" y="${(y + 9.5).toFixed(1)}" font-family="${MONO_FONT}" font-size="6.2" fill="#7A7469">#${slot.ahnentafelNum}</text>
+          <text x="${(x + cardW / 2).toFixed(1)}" y="${(y + cardH / 2 + 3).toFixed(1)}" text-anchor="middle" font-family="${SERIF_FONT}" font-size="8.0" font-style="italic" fill="${INK_MUTED}">${escapeXml(slot.name)}</text>
+        </g>`;
+      }
+
+      // Compute accurate single-line character capacity from actual card width (no premature 50% wrapping!)
+      const innerTextW = cardW - 14;
+      const singleLineMaxChars = Math.max(20, Math.floor(innerTextW / 4.35));
+      const wrapLineMaxChars = Math.max(22, Math.floor(innerTextW / 4.0));
+      const nameLines = wrapCardName(slot.name, singleLineMaxChars, wrapLineMaxChars);
+      const isRoot = slot.col === 0;
+      const nameSize = nameLines.length === 1 ? (isRoot ? 8.8 : 8.2) : 7.6;
+
+      const hasPlace = Boolean(slot.vitalPlaces);
+      const hasBirthNote = Boolean(slot.birthNameNote);
+
+      // Vertical rhythm inside cardH (41..54 pt): top #num, middle Name (+ optional birthName/vitalPlace), bottom lifespan + folio
+      const topMetaY = y + 8.8;
+      const bottomMetaY = y + cardH - 4.4;
+      let nameSvg = '';
+      if (nameLines.length === 1) {
+        const contOffset = slot.continuationChartCode ? 1.5 : 0;
+        const ny =
+          (hasPlace || hasBirthNote ? y + (cardH <= 40 ? 17.6 : 19.8) : y + cardH * 0.54) + contOffset;
+        nameSvg = `<text x="${(x + 7.5).toFixed(1)}" y="${ny.toFixed(1)}" font-family="${SERIF_FONT}" font-size="${nameSize.toFixed(1)}" font-weight="700" fill="${INK_DARK}">${escapeXml(nameLines[0] ?? '')}</text>`;
+        if (slot.birthNameNote) {
+          nameSvg += `<text x="${(x + 7.5).toFixed(1)}" y="${(ny + 8.5).toFixed(1)}" font-family="${SERIF_FONT}" font-size="6.4" font-style="italic" fill="${INK_TERRACOTTA}">(${escapeXml(slot.birthNameNote)})</text>`;
+        } else if (slot.vitalPlaces) {
+          const maxPlaceChars = Math.max(24, Math.floor(innerTextW / 3.4));
+          const plText =
+            slot.vitalPlaces.length > maxPlaceChars
+              ? `${slot.vitalPlaces.slice(0, maxPlaceChars - 1)}…`
+              : slot.vitalPlaces;
+          nameSvg += `<text x="${(x + 7.5).toFixed(1)}" y="${(ny + (cardH <= 40 ? 7.6 : 8.4)).toFixed(1)}" font-family="${SERIF_FONT}" font-size="6.3" font-style="italic" fill="${INK_MUTED}">${escapeXml(plText)}</text>`;
+        }
+      } else {
+        const ny1 = y + 17.6;
+        const ny2 = y + 25.8;
+        const [l0 = '', l1 = ''] = nameLines;
+        nameSvg = `<text x="${(x + 7.5).toFixed(1)}" y="${ny1.toFixed(1)}" font-family="${SERIF_FONT}" font-size="${nameSize.toFixed(1)}" font-weight="700" fill="${INK_DARK}">${escapeXml(l0)}</text>
+          <text x="${(x + 7.5).toFixed(1)}" y="${ny2.toFixed(1)}" font-family="${SERIF_FONT}" font-size="${nameSize.toFixed(1)}" font-weight="700" fill="${INK_DARK}">${escapeXml(l1)}</text>`;
+        if (slot.vitalPlaces && cardH >= 44) {
+          const maxPlaceChars = Math.max(24, Math.floor(innerTextW / 3.4));
+          const plText =
+            slot.vitalPlaces.length > maxPlaceChars
+              ? `${slot.vitalPlaces.slice(0, maxPlaceChars - 1)}…`
+              : slot.vitalPlaces;
+          nameSvg += `<text x="${(x + 7.5).toFixed(1)}" y="${(ny2 + 7.4).toFixed(1)}" font-family="${SERIF_FONT}" font-size="6.2" font-style="italic" fill="${INK_MUTED}">${escapeXml(plText)}</text>`;
+        }
+      }
+
+      const isDatesItalic = slot.lifespan === 'dates unrecorded' || slot.lifespan.startsWith('fl.');
+      const lifeText = [slot.lifespan, slot.marriageTag].filter(Boolean).join(' · ');
+      const folioToken = slot.personId ? `{{PG:${slot.personId}}}` : '';
+
+      // Continuation badge with target Roman folio token (stroke-width 0.60 pt, font-size 6.2 pt)
+      const contLabel = slot.continuationChartCode
+        ? `${slot.continuationChartCode} ({{CHART_PG:${slot.continuationChartCode}}}) →`
+        : '';
+      const contPillW = Math.min(cardW - 26, Math.max(76, contLabel.length * 3.85 + 8));
+      const contPill = slot.continuationChartCode
+        ? `<g>
+            <rect x="${(x + cardW - contPillW - 2.5).toFixed(1)}" y="${(y + 2.0).toFixed(1)}" width="${contPillW.toFixed(1)}" height="10.2" rx="1.5" fill="${PARCHMENT}" stroke="${GOLD}" stroke-width="0.60" />
+            <text x="${(x + cardW - contPillW / 2 - 2.5).toFixed(1)}" y="${(y + 9.0).toFixed(1)}" text-anchor="middle" font-family="${MONO_FONT}" font-size="6.2" font-weight="600" fill="${INK_NAVY}">${escapeXml(contLabel)}</text>
+          </g>`
+        : '';
+
+      // Unified mirrored top callout pill above #1 (for BOTH Chart 1A companion ref AND Chart 1B/continuation backRef!)
+      const topCalloutText = slot.col === 0 ? (chart.backRef ?? slot.companionChartRef ?? '') : '';
+      const topCalloutSvg = topCalloutText
+        ? `<g>
+            <rect x="${x.toFixed(1)}" y="${(y - 20).toFixed(1)}" width="${cardW.toFixed(1)}" height="14.5" rx="1.5" fill="${PARCHMENT}" stroke="${GOLD}" stroke-width="0.65" />
+            <text x="${(x + cardW / 2).toFixed(1)}" y="${(y - 10.6).toFixed(1)}" text-anchor="middle" font-family="${MONO_FONT}" font-size="6.2" font-weight="600" fill="${INK_NAVY}">${escapeXml(topCalloutText)}</text>
+          </g>`
+        : '';
+
+      // Clean spouse cross-reference below #1 with symmetric spacing around middot
+      const spouseSvg =
+        slot.col === 0 && slot.spouseChartRef
+          ? `<text x="${(x + 1).toFixed(1)}" y="${(y + cardH + 12.5).toFixed(1)}" font-family="${SERIF_FONT}" font-size="6.8" font-style="italic" fill="${INK_MUTED}">${escapeXml(slot.spouseChartRef.replaceAll(' · ', '  ·  '))}</text>`
+          : '';
+
+      // Subtle double-hairline accent border on #1 Subject card for instant visual anchoring
+      const rootAccentBorder = isRoot
+        ? `<rect x="${(x + 3.2).toFixed(1)}" y="${(y + 1.8).toFixed(1)}" width="${(cardW - 5.0).toFixed(1)}" height="${(cardH - 3.6).toFixed(1)}" rx="1" fill="none" stroke="${GOLD}" stroke-width="0.55" stroke-opacity="0.55" />`
+        : '';
+
+      return `<g>
+        ${topCalloutSvg}
+        <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${cardW.toFixed(1)}" height="${cardH.toFixed(1)}" rx="1.5" fill="#FAF8F3" stroke="#CFC6B5" stroke-width="0.65" />
+        ${rootAccentBorder}
+        <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="3.0" height="${cardH.toFixed(1)}" rx="1" fill="${slot.branchColor}" />
+        <text x="${(x + 7.5).toFixed(1)}" y="${topMetaY.toFixed(1)}" font-family="${MONO_FONT}" font-size="6.2" fill="#6E675C">#${slot.ahnentafelNum}</text>
+        ${contPill}
+        ${nameSvg}
+        ${
+          lifeText
+            ? `<text x="${(x + 7.5).toFixed(1)}" y="${bottomMetaY.toFixed(1)}" font-family="${isDatesItalic ? SERIF_FONT : MONO_FONT}" font-size="6.3" ${isDatesItalic ? 'font-style="italic" ' : ''}fill="${INK_MUTED}">${escapeXml(lifeText)}</text>`
+            : ''
+        }
+        ${folioToken ? `<text x="${(x + cardW - 5).toFixed(1)}" y="${bottomMetaY.toFixed(1)}" text-anchor="end" font-family="${SERIF_FONT}" font-size="6.8" font-weight="700" fill="${INK_NAVY}">${folioToken}</text>` : ''}
+        ${spouseSvg}
+      </g>`;
+    })
+    .join('\n');
+
+  return `<g>
+    ${miniHeaderSvg}
+    ${headerMarkup}
+    <line x1="${region.x.toFixed(1)}" y1="${headerRuleY.toFixed(1)}" x2="${(region.x + region.w).toFixed(1)}" y2="${headerRuleY.toFixed(1)}" stroke="${RULE}" stroke-width="0.60" />
+    ${connectorMarkup}
+    ${cardMarkup}
+  </g>`;
 }
 
 /**
- * Renders a museum-grade Dual-Viewport Offline Archival Migration Atlas SVG:
- * - Relocates Trans-Atlantic Origins inset to lower-right open ocean so New England is 100% unobstructed!
- * - Labels inset stops cleanly (`Hingham, Norfolk`, `County Longford`).
- * - Era-colored smooth Bézier arcs with white-haloed, collision-avoiding clamped labels & leader lines.
+ * Pure presentation renderer for a full Pedigree Plate (supports single full-page charts,
+ * 2-up stacked continuation plates, and 1+2 stacked continuation plates) in exact 1:1 pt scale.
+ */
+export function renderAhnentafelPedigreePlateSvg(
+  plate: AhnentafelPedigreePlate,
+  branchLegend: readonly BranchLegendEntry[]
+): string {
+  const width = 668;
+  const height = 418;
+  const legendTopY = 398;
+
+  let bodyMarkup = '';
+  if (plate.layout === 'single' && plate.charts[0]) {
+    bodyMarkup = renderChartIntoRegion(plate.charts[0], {
+      x: 0,
+      y: 0,
+      w: width,
+      h: legendTopY - 6,
+      showMiniHeader: false,
+    });
+  } else if (plate.layout === 'stacked-2up' && plate.charts[0] && plate.charts[1]) {
+    const midY = Math.round((legendTopY - 8) / 2);
+    bodyMarkup = [
+      renderChartIntoRegion(plate.charts[0], { x: 0, y: 0, w: width, h: midY - 6, showMiniHeader: true }),
+      `<line x1="0" y1="${midY}" x2="${width}" y2="${midY}" stroke="${GOLD}" stroke-width="0.65" stroke-opacity="0.7" />`,
+      renderChartIntoRegion(plate.charts[1], {
+        x: 0,
+        y: midY + 8,
+        w: width,
+        h: legendTopY - midY - 14,
+        showMiniHeader: true,
+      }),
+    ].join('\n');
+  } else if (plate.layout === 'stacked-1plus2' && plate.charts[0] && plate.charts[1] && plate.charts[2]) {
+    const midY = 186;
+    const halfW = (width - 24) / 2;
+    bodyMarkup = [
+      renderChartIntoRegion(plate.charts[0], { x: 0, y: 0, w: width, h: midY - 6, showMiniHeader: true }),
+      `<line x1="0" y1="${midY}" x2="${width}" y2="${midY}" stroke="${GOLD}" stroke-width="0.65" stroke-opacity="0.7" />`,
+      renderChartIntoRegion(plate.charts[1], {
+        x: 0,
+        y: midY + 8,
+        w: halfW,
+        h: legendTopY - midY - 14,
+        showMiniHeader: true,
+      }),
+      `<line x1="${(halfW + 12).toFixed(1)}" y1="${midY + 12}" x2="${(halfW + 12).toFixed(1)}" y2="${legendTopY - 10}" stroke="${RULE}" stroke-width="0.60" />`,
+      renderChartIntoRegion(plate.charts[2], {
+        x: halfW + 24,
+        y: midY + 8,
+        w: halfW,
+        h: legendTopY - midY - 14,
+        showMiniHeader: true,
+      }),
+    ].join('\n');
+  }
+
+  // Strictly plate-contextual bottom legend: ONLY branch swatches & connector styles actually present on this plate!
+  const usedColors = new Set<string>();
+  let hasAdoptive = false;
+  let maxAhn = 1;
+  for (const ch of plate.charts) {
+    for (const s of ch.slots) {
+      if (!s.isRedactedLiving) usedColors.add(s.branchColor.toLowerCase());
+      if (s.ahnentafelNum > maxAhn) maxAhn = s.ahnentafelNum;
+    }
+    if (ch.connectors.some((c) => c.kind === 'adoptive')) {
+      hasAdoptive = true;
+    }
+  }
+  const activeBranches = branchLegend.filter((b) => usedColors.has(b.color.toLowerCase()));
+  const shownBranches = activeBranches.length > 0 ? activeBranches : branchLegend.slice(0, 1);
+
+  let lx = 0;
+  const legendSwatches = shownBranches
+    .map((item) => {
+      const label = item.label.slice(0, 22);
+      const markup = `<rect x="${lx.toFixed(1)}" y="${legendTopY + 7}" width="6.5" height="6.5" rx="1" fill="${item.color}" /><text x="${(lx + 10).toFixed(1)}" y="${legendTopY + 12.6}" font-family="${SERIF_FONT}" font-size="6.8" fill="${INK_MUTED}">${escapeXml(label)}</text>`;
+      lx += label.length * 3.6 + 24;
+      return markup;
+    })
+    .join('');
+
+  // Connector key cleanly spaced right after branch swatches
+  const keyStartX = Math.max(lx + 10, 250);
+  const adoptiveKeySvg = hasAdoptive
+    ? `<line x1="${(keyStartX + 64).toFixed(1)}" y1="${legendTopY + 10.2}" x2="${(keyStartX + 78).toFixed(1)}" y2="${legendTopY + 10.2}" stroke="${INK_TERRACOTTA}" stroke-width="0.90" stroke-dasharray="3 2" /><text x="${(keyStartX + 82).toFixed(1)}" y="${legendTopY + 12.6}" font-family="${SERIF_FONT}" font-size="6.8" fill="${INK_MUTED}">Adoptive</text>`
+    : '';
+  const connectorKeySvg = `<line x1="${keyStartX.toFixed(1)}" y1="${legendTopY + 10.2}" x2="${(keyStartX + 14).toFixed(1)}" y2="${legendTopY + 10.2}" stroke="#7A7469" stroke-width="0.85" /><text x="${(keyStartX + 18).toFixed(1)}" y="${legendTopY + 12.6}" font-family="${SERIF_FONT}" font-size="6.8" fill="${INK_MUTED}">Biological</text>${adoptiveKeySvg}`;
+
+  // Right-aligned folio key styled with bold navy serif `p. n` matching the exact card folio typography (zero `XX`!)
+  const ahnNote = maxAhn > 3 ? `  ·  Chart-local Ahnentafel nos. 1–${maxAhn}` : '';
+  const rightLegendSvg = `<text x="${width}" y="${legendTopY + 12.6}" text-anchor="end" font-family="${SERIF_FONT}" font-size="6.8" fill="${INK_MUTED}"><tspan font-weight="700" fill="${INK_NAVY}">p. n</tspan> = Biographical dossier${ahnNote}</text>`;
+
+  return `<svg class="book-pedigree-svg" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${escapeXml(plate.heading)}">
+    <rect x="0" y="0" width="${width}" height="${height}" fill="${PAPER}" />
+    ${bodyMarkup}
+    <line x1="0" y1="${legendTopY}" x2="${width}" y2="${legendTopY}" stroke="${RULE}" stroke-width="0.60" />
+    ${legendSwatches}
+    ${connectorKeySvg}
+    ${rightLegendSvg}
+  </svg>`;
+}
+
+/**
+ * Convenience wrapper for rendering a single AhnentafelPedigreeChart (keeps standalone callers compatible).
+ */
+export function renderAhnentafelPedigreeChartSvg(
+  chart: AhnentafelPedigreeChart,
+  branchLegend: readonly BranchLegendEntry[]
+): string {
+  return renderAhnentafelPedigreePlateSvg(
+    {
+      plateId: chart.chartId,
+      layout: 'single',
+      heading: `Ancestor Pedigree — ${chart.title}`,
+      subtitle: chart.subtitle,
+      charts: [chart],
+    },
+    branchLegend
+  );
+}
+
+export interface MigrationAtlasPlateResult {
+  readonly svg: string;
+  readonly stopCount: number;
+  readonly geolocatedPlaceCount: number;
+  readonly segmentCount: number;
+  readonly stopNumberByPlaceId: ReadonlyMap<string, number>;
+  readonly stopColorByPlaceId: ReadonlyMap<string, string>;
+}
+
+/**
+ * Renders a museum-grade Tri-Viewport Offline Archival Migration Atlas SVG
+ * authored in exact 1:1 print-point scale (viewBox="0 0 668 418", 100% flush edge-to-edge):
+ * - Smooth archival-grade coastlines for North America, Great Lakes (Michigan mitten,
+ *   Saginaw Bay, Traverse Bay, Straits of Mackinac), and Nordic/British Isles.
+ * - Excludes generic state/country centroids from numbered hubs so every hub 1..N is a
+ *   concrete historical town, township, parish, or county.
+ * - Automatic Lower Michigan Detail Inset whenever >= 5 hubs cluster in Lower Michigan,
+ *   eliminating marker pile-up while labeling 100% of all plotted hubs unambiguously!
+ * - Neutral chronological era palette synced 1-to-1 with Gazetteer badges.
+ * - Every stroke >= 0.55 pt and every glyph >= 6.2 pt at 100% print scale.
  */
 export function renderBookMigrationAtlasSvg(
   archive: RedactedBookArchive,
@@ -604,35 +997,82 @@ export function renderBookMigrationAtlasSvg(
   const segments = buildPerPersonMigrationSegments(rawStops);
 
   const stopCountsByPlace = new Map<string, number>();
+  const earliestYearByPlace = new Map<string, number>();
   const stops: typeof rawStops = [];
   for (const st of rawStops) {
     const prev = stopCountsByPlace.get(st.place.id) ?? 0;
     stopCountsByPlace.set(st.place.id, prev + 1);
+    const prevYr = earliestYearByPlace.get(st.place.id);
+    if (prevYr === undefined || st.year < prevYr) {
+      earliestYearByPlace.set(st.place.id, st.year);
+    }
     if (prev === 0) {
       stops.push(st);
     }
   }
 
-  const stopNumberByPlaceId = new Map<string, number>();
-  stops.forEach((s, idx) => {
-    stopNumberByPlaceId.set(s.place.id, idx + 1);
-  });
+  // Exact 1:1 print-point dimensions matching the 668x418 pt live plate frame (flush left & right!)
+  const width = 668;
+  const height = 418;
+  const mainBox = { x: 0.5, y: 0.5, w: 667, h: 374 };
 
-  const width = 920;
-  const height = 438;
-  const padL = 32;
-  const padT = 16;
-  const padR = 16;
-  const padB = 46;
-  const mapW = width - padL - padR;
-  const mapH = height - padT - padB;
+  const eraColorForYear = (yr: number): string => {
+    if (yr < 1760) return INK_NAVY;
+    if (yr < 1815) return INK_TERRACOTTA;
+    if (yr < 1860) return INK_SAGE;
+    return INK_OCHRE;
+  };
 
-  const hasEurope = stops.some((s) => s.place.lng > -20);
-  const hasAmericas = stops.some((s) => s.place.lng <= -20);
+  // Exclude generic state/country centroids from numbered hubs (keep towns, townships, parishes, counties)
+  const concreteStops = stops.filter(
+    (s) => s.place.place_type !== 'state' && s.place.place_type !== 'country'
+  );
+  const hubPool = concreteStops.length >= 4 ? concreteStops : stops;
+
+  const hasEurope = hubPool.some((s) => s.place.lng > -20);
+  const hasAmericas = hubPool.some((s) => s.place.lng <= -20);
   const useDualViewport = hasEurope && hasAmericas;
 
-  const primaryStops = useDualViewport ? stops.filter((s) => s.place.lng <= -20) : stops;
-  const insetStops = useDualViewport ? stops.filter((s) => s.place.lng > -20) : [];
+  const rawPrimaryStops = useDualViewport ? hubPool.filter((s) => s.place.lng <= -20) : hubPool;
+  const rawInsetStops = useDualViewport ? hubPool.filter((s) => s.place.lng > -20) : [];
+
+  const rankByFreq = (list: typeof stops) =>
+    [...list].toSorted(
+      (a, b) =>
+        (stopCountsByPlace.get(b.place.id) ?? 1) - (stopCountsByPlace.get(a.place.id) ?? 1) ||
+        a.place.name.localeCompare(b.place.name)
+    );
+  const sortChrono = (list: typeof stops) =>
+    [...list].toSorted(
+      (a, b) =>
+        (earliestYearByPlace.get(a.place.id) ?? a.year) - (earliestYearByPlace.get(b.place.id) ?? b.year) ||
+        a.place.name.localeCompare(b.place.name)
+    );
+
+  const selectedInset = sortChrono(
+    rawInsetStops.length > 6 ? rankByFreq(rawInsetStops).slice(0, 6) : rawInsetStops
+  );
+  const selectedPrimary = sortChrono(
+    rawPrimaryStops.length > 24 ? rankByFreq(rawPrimaryStops).slice(0, 24) : rawPrimaryStops
+  );
+
+  // Detect dense Lower Michigan cluster (>= 5 hubs in [41.7..45.2, -87.0..-82.5]) for dedicated detail inset
+  const isLowerMichigan = (s: (typeof stops)[number]): boolean =>
+    s.place.lat >= 41.7 && s.place.lat <= 45.2 && s.place.lng >= -87.0 && s.place.lng <= -82.5;
+  const michiganHubs = selectedPrimary.filter(isLowerMichigan);
+  const useMichiganInset = useDualViewport && michiganHubs.length >= 5;
+  const michiganHubIds = new Set(useMichiganInset ? michiganHubs.map((s) => s.place.id) : []);
+  const continentalHubs = useMichiganInset
+    ? selectedPrimary.filter((s) => !michiganHubIds.has(s.place.id))
+    : selectedPrimary;
+
+  // Number ONLY plotted hubs 1..N (1..insetCount = Trans-Atlantic Origins, rest = North America chronologically)
+  const stopNumberByPlaceId = new Map<string, number>();
+  const stopColorByPlaceId = new Map<string, string>();
+  [...selectedInset, ...selectedPrimary].forEach((s, idx) => {
+    stopNumberByPlaceId.set(s.place.id, idx + 1);
+    stopColorByPlaceId.set(s.place.id, eraColorForYear(earliestYearByPlace.get(s.place.id) ?? s.year));
+  });
 
   const computePanelBounds = (
     panelStops: typeof stops,
@@ -644,14 +1084,14 @@ export function renderBookMigrationAtlasSvg(
     const latSpan = Math.max(4.0, Math.max(...lats) - Math.min(...lats));
     const lngSpan = Math.max(6.0, Math.max(...lngs) - Math.min(...lngs));
     return {
-      minLat: Math.min(...lats) - latSpan * 0.28,
+      minLat: Math.min(...lats) - latSpan * 0.42,
       maxLat: Math.max(...lats) + latSpan * 0.24,
-      minLng: Math.min(...lngs) - lngSpan * 0.14,
-      maxLng: Math.max(...lngs) + lngSpan * 0.22,
+      minLng: Math.min(...lngs) - lngSpan * 0.1,
+      maxLng: Math.max(...lngs) + lngSpan * 0.14,
     };
   };
 
-  const pBounds = computePanelBounds(primaryStops, {
+  const pBounds = computePanelBounds(selectedPrimary, {
     minLat: 34,
     maxLat: 45,
     minLng: -93,
@@ -680,58 +1120,555 @@ export function renderBookMigrationAtlasSvg(
     };
   };
 
-  const mainBox = { x: padL, y: padT, w: mapW, h: mapH };
-  // Place Trans-Atlantic inset cleanly in LOWER-RIGHT open Atlantic ocean — zero occlusion of New England!
-  const insetBox = { x: padL + mapW - 228, y: padT + mapH - 134, w: 216, h: 122 };
-  const insetBounds = computePanelBounds(insetStops, {
+  // Two balanced lower-edge insets when Michigan detail is active:
+  // Lower-center: LOWER MICHIGAN DETAIL | Lower-right: TRANS-ATLANTIC ORIGINS
+  const insetBox = { x: mainBox.x + mainBox.w - 208, y: mainBox.y + mainBox.h - 146, w: 200, h: 138 };
+  const miInsetBox = { x: insetBox.x - 256, y: mainBox.y + mainBox.h - 146, w: 248, h: 138 };
+  const miBounds = { minLat: 42.0, maxLat: 45.05, minLng: -87.4, maxLng: -82.6 };
+
+  const rawInsetBounds = computePanelBounds(selectedInset, {
     minLat: 50,
     maxLat: 56,
     minLng: -10,
     maxLng: 3,
   });
+  const insetHasNordic = selectedInset.some((s) => s.place.lat >= 57);
+  const insetBounds = {
+    minLat: rawInsetBounds.minLat - 1.2,
+    maxLat: insetHasNordic ? Math.max(66.4, rawInsetBounds.maxLat + 2.4) : rawInsetBounds.maxLat + 2.2,
+    minLng: rawInsetBounds.minLng - 2.6,
+    maxLng: rawInsetBounds.maxLng + 3.4,
+  };
+
+  // Smooth, museum-grade Natural-Earth-style coastlines (North America + Detailed Great Lakes + Nordic/UK)
+  const DETAILED_LANDMASSES: ReadonlyArray<{ readonly coords: ReadonlyArray<readonly [number, number]> }> = [
+    // North America (smooth continental outline from BC/WA/CA/Mexico/Gulf/FL/Atlantic/St. Lawrence/Hudson Bay)
+    {
+      coords: [
+        [54.5, -130.5],
+        [52.0, -128.2],
+        [50.2, -125.6],
+        [49.0, -123.2],
+        [48.4, -124.7],
+        [47.0, -124.2],
+        [46.2, -124.0],
+        [44.6, -124.1],
+        [42.8, -124.5],
+        [41.8, -124.2],
+        [40.4, -124.4],
+        [38.9, -123.7],
+        [37.8, -122.5],
+        [36.6, -121.9],
+        [35.2, -120.8],
+        [34.4, -120.5],
+        [34.0, -118.5],
+        [32.5, -117.1],
+        [30.5, -116.0],
+        [28.0, -114.2],
+        [24.5, -111.5],
+        [23.0, -109.9],
+        [25.5, -110.8],
+        [28.5, -112.5],
+        [31.5, -114.5],
+        [30.0, -112.8],
+        [27.0, -110.0],
+        [23.2, -106.4],
+        [20.5, -105.5],
+        [18.5, -103.5],
+        [16.0, -96.0],
+        [18.5, -94.0],
+        [21.0, -97.3],
+        [24.0, -97.7],
+        [26.0, -97.2],
+        [27.8, -97.1],
+        [28.8, -95.4],
+        [29.7, -93.8],
+        [29.1, -89.2],
+        [30.2, -88.0],
+        [30.3, -86.5],
+        [29.8, -84.5],
+        [28.0, -82.8],
+        [25.2, -81.1],
+        [25.8, -80.1],
+        [27.5, -80.3],
+        [29.5, -81.1],
+        [31.0, -81.4],
+        [32.8, -79.9],
+        [34.0, -77.9],
+        [35.2, -75.5],
+        [36.9, -76.0],
+        [38.8, -75.1],
+        [40.5, -74.0],
+        [41.2, -72.0],
+        [41.7, -70.0],
+        [42.4, -71.0],
+        [43.6, -70.2],
+        [44.8, -67.0],
+        [45.2, -66.0],
+        [44.5, -63.6],
+        [46.0, -60.0],
+        [47.0, -64.8],
+        [48.8, -64.2],
+        [49.5, -67.2],
+        [51.5, -57.0],
+        [54.0, -57.0],
+        [58.0, -62.0],
+        [60.0, -78.0],
+        [55.0, -79.0],
+        [51.5, -79.5],
+        [53.0, -82.5],
+        [56.5, -88.0],
+        [59.0, -94.0],
+        [62.0, -94.0],
+        [62.0, -132.0],
+        [54.5, -130.5],
+      ],
+    },
+    // Great Britain (smooth)
+    {
+      coords: [
+        [50.1, -5.6],
+        [50.7, -3.5],
+        [50.8, -1.0],
+        [51.1, 1.4],
+        [52.6, 1.7],
+        [53.5, 0.1],
+        [55.0, -1.4],
+        [56.0, -2.6],
+        [57.6, -1.8],
+        [58.6, -3.1],
+        [58.5, -5.1],
+        [57.0, -5.9],
+        [55.5, -5.6],
+        [54.6, -3.5],
+        [53.4, -3.1],
+        [53.3, -4.6],
+        [51.7, -5.1],
+        [51.4, -3.0],
+        [50.1, -5.6],
+      ],
+    },
+    // Ireland (smooth)
+    {
+      coords: [
+        [51.5, -9.8],
+        [52.2, -10.4],
+        [53.4, -10.1],
+        [54.4, -8.5],
+        [55.3, -7.3],
+        [55.2, -6.1],
+        [54.1, -5.9],
+        [53.3, -6.1],
+        [52.2, -6.4],
+        [51.8, -8.3],
+        [51.5, -9.8],
+      ],
+    },
+    // Scandinavia: Norway & Sweden (smooth 38-vertex outline)
+    {
+      coords: [
+        [55.4, 12.8],
+        [56.1, 12.6],
+        [56.9, 12.5],
+        [57.7, 11.9],
+        [58.7, 11.2],
+        [59.1, 11.1],
+        [59.8, 10.6],
+        [59.0, 9.8],
+        [58.2, 8.2],
+        [58.0, 7.1],
+        [58.9, 5.6],
+        [60.4, 5.2],
+        [61.8, 5.0],
+        [62.6, 6.2],
+        [63.5, 8.8],
+        [64.5, 10.5],
+        [66.0, 12.5],
+        [67.3, 14.4],
+        [68.8, 16.5],
+        [69.9, 19.2],
+        [70.8, 25.5],
+        [70.2, 29.8],
+        [69.1, 28.5],
+        [68.4, 24.5],
+        [66.8, 23.9],
+        [65.8, 24.1],
+        [65.3, 21.6],
+        [64.4, 21.4],
+        [63.7, 20.3],
+        [62.9, 18.4],
+        [62.2, 17.5],
+        [61.1, 17.2],
+        [60.6, 17.6],
+        [60.0, 18.8],
+        [59.3, 18.3],
+        [58.5, 16.9],
+        [57.6, 16.7],
+        [56.7, 16.4],
+        [56.1, 15.8],
+        [55.9, 14.4],
+        [55.4, 14.2],
+        [55.4, 12.8],
+      ],
+    },
+    // Finland (smooth Bothnian coast + southern archipelago + eastern border)
+    {
+      coords: [
+        [60.1, 24.9],
+        [59.9, 23.0],
+        [60.4, 21.8],
+        [61.2, 21.4],
+        [62.1, 21.3],
+        [63.0, 21.5],
+        [63.7, 22.6],
+        [64.2, 23.8],
+        [64.9, 25.0],
+        [65.7, 24.3],
+        [66.8, 24.1],
+        [68.6, 26.8],
+        [67.8, 29.5],
+        [66.2, 29.8],
+        [64.6, 30.2],
+        [63.0, 31.2],
+        [61.5, 30.0],
+        [60.5, 27.9],
+        [60.1, 24.9],
+      ],
+    },
+    // Denmark (Jutland + Zealand)
+    {
+      coords: [
+        [54.9, 8.6],
+        [55.6, 8.1],
+        [56.5, 8.1],
+        [57.1, 8.6],
+        [57.7, 10.6],
+        [57.0, 10.3],
+        [56.2, 10.7],
+        [55.6, 9.8],
+        [55.0, 9.5],
+        [54.9, 8.6],
+      ],
+    },
+    {
+      coords: [
+        [55.0, 11.8],
+        [55.4, 11.2],
+        [55.9, 11.6],
+        [56.0, 12.5],
+        [55.6, 12.6],
+        [55.2, 12.3],
+        [55.0, 11.8],
+      ],
+    },
+    // Estonia / Baltic south shore (visual grounding at bottom of Nordic inset)
+    {
+      coords: [
+        [59.4, 24.7],
+        [59.5, 27.8],
+        [57.6, 27.5],
+        [56.5, 24.0],
+        [57.8, 24.4],
+        [58.9, 23.5],
+        [59.4, 24.7],
+      ],
+    },
+  ];
+
+  // Detailed Great Lakes polygons (unmistakable Michigan mitten, Traverse Bay, Saginaw Bay, Green Bay!)
+  const GREAT_LAKES: ReadonlyArray<{ readonly coords: ReadonlyArray<readonly [number, number]> }> = [
+    // Lake Superior
+    {
+      coords: [
+        [46.8, -92.1],
+        [47.3, -91.2],
+        [47.9, -89.8],
+        [48.5, -88.7],
+        [48.8, -87.4],
+        [48.6, -86.3],
+        [48.0, -85.0],
+        [47.4, -84.7],
+        [46.5, -84.4],
+        [46.8, -85.0],
+        [46.6, -86.2],
+        [46.5, -87.4],
+        [46.9, -88.0],
+        [47.4, -87.8],
+        [47.1, -88.6],
+        [46.6, -90.6],
+        [46.8, -92.1],
+      ],
+    },
+    // Lake Michigan (with Green Bay + Grand Traverse Bay + smooth Lower Peninsula west coast!)
+    {
+      coords: [
+        [45.8, -84.8],
+        [46.0, -85.5],
+        [45.9, -86.4],
+        [45.6, -87.1],
+        [44.6, -88.0],
+        [45.2, -87.0],
+        [44.6, -87.4],
+        [43.8, -87.7],
+        [43.0, -87.9],
+        [42.1, -87.8],
+        [41.6, -87.4],
+        [41.7, -86.8],
+        [42.1, -86.5],
+        [42.7, -86.2],
+        [43.2, -86.3],
+        [43.8, -86.5],
+        [44.4, -86.3],
+        [44.8, -86.1],
+        [45.2, -85.6],
+        [44.8, -85.6],
+        [45.3, -85.2],
+        [45.8, -84.8],
+      ],
+    },
+    // Lake Huron (with Saginaw Bay + Michigan Thumb + Georgian Bay!)
+    {
+      coords: [
+        [45.8, -84.7],
+        [46.1, -83.4],
+        [46.1, -82.0],
+        [45.8, -80.8],
+        [45.2, -80.0],
+        [44.6, -80.2],
+        [44.9, -81.1],
+        [45.2, -81.5],
+        [44.4, -81.6],
+        [43.6, -81.7],
+        [43.0, -82.4],
+        [43.6, -82.6],
+        [44.0, -82.9],
+        [43.8, -83.4],
+        [43.6, -83.9],
+        [44.1, -83.6],
+        [44.5, -83.3],
+        [45.1, -83.4],
+        [45.6, -84.1],
+        [45.8, -84.7],
+      ],
+    },
+    // Lake Erie
+    {
+      coords: [
+        [41.7, -83.4],
+        [42.0, -83.1],
+        [42.0, -82.5],
+        [42.5, -81.2],
+        [42.9, -78.9],
+        [42.5, -79.4],
+        [42.1, -80.2],
+        [41.7, -81.2],
+        [41.5, -82.0],
+        [41.5, -83.0],
+        [41.7, -83.4],
+      ],
+    },
+    // Lake Ontario
+    {
+      coords: [
+        [43.3, -79.8],
+        [43.7, -79.2],
+        [44.0, -77.6],
+        [44.2, -76.5],
+        [43.6, -76.2],
+        [43.3, -77.5],
+        [43.2, -79.1],
+        [43.3, -79.8],
+      ],
+    },
+  ];
+
+  // Subtle historical reference borders (49th parallel US/Canada + key state lines for visual grounding)
+  const BORDER_LINES: ReadonlyArray<ReadonlyArray<readonly [number, number]>> = [
+    // US / Canada 49th parallel
+    [
+      [49.0, -123.2],
+      [49.0, -95.1],
+    ],
+    // Michigan southern border (IN/OH)
+    [
+      [41.76, -86.8],
+      [41.76, -84.8],
+      [41.7, -83.4],
+    ],
+    // Minnesota / Dakotas & Iowa borders
+    [
+      [49.0, -97.2],
+      [45.9, -96.6],
+      [43.5, -96.45],
+      [43.5, -91.2],
+    ],
+    // Wisconsin / Illinois border
+    [
+      [42.5, -90.6],
+      [42.5, -87.8],
+    ],
+    // Ohio River / Kentucky northern border (approx)
+    [
+      [37.0, -89.1],
+      [37.9, -87.5],
+      [38.2, -85.8],
+      [39.1, -84.5],
+      [38.4, -82.6],
+    ],
+  ];
 
   const renderLandmassesInBox = (
     bounds: { minLat: number; maxLat: number; minLng: number; maxLng: number },
-    box: { x: number; y: number; w: number; h: number }
-  ): string =>
-    ARCHIVAL_LANDMASSES.map((poly) => {
+    box: { x: number; y: number; w: number; h: number },
+    includeBorders = true
+  ): string => {
+    const landPolys = DETAILED_LANDMASSES.map((poly) => {
       const pts = poly.coords
         .map(([lat, lng]) => {
           const p = projectInBox(lat, lng, bounds, box);
           return `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
         })
         .join(' ');
-      return `<polygon points="${pts}" fill="${PARCHMENT}" stroke="#7B8C99" stroke-width="0.65" />`;
-    }).join('\n');
+      return `<polygon points="${pts}" fill="${PARCHMENT}" stroke="#7B8C99" stroke-width="0.65" stroke-linejoin="round" />`;
+    });
+    const borderPaths = includeBorders
+      ? BORDER_LINES.map((line) => {
+          const d = line
+            .map(([lat, lng], i) => {
+              const p = projectInBox(lat, lng, bounds, box);
+              return `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`;
+            })
+            .join(' ');
+          return `<path d="${d}" fill="none" stroke="#C5BCAA" stroke-width="0.55" stroke-dasharray="2.5 2.2" />`;
+        })
+      : [];
+    const lakePolys = GREAT_LAKES.map((poly) => {
+      const pts = poly.coords
+        .map(([lat, lng]) => {
+          const p = projectInBox(lat, lng, bounds, box);
+          return `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
+        })
+        .join(' ');
+      return `<polygon points="${pts}" fill="${SEA}" stroke="#7B8C99" stroke-width="0.60" stroke-linejoin="round" />`;
+    });
+    return [...landPolys, ...borderPaths, ...lakePolys].join('\n');
+  };
 
-  const graticuleParts: string[] = [];
+  // Graticules: lines inside map frame, latitude ticks neatly INSIDE left border (100% flush frame!)
+  const graticuleLines: string[] = [];
+  const graticuleLabels: string[] = [];
   for (let lat = Math.ceil(pBounds.minLat / 5) * 5; lat <= pBounds.maxLat; lat += 5) {
     const p1 = projectInBox(lat, pBounds.minLng, pBounds, mainBox);
     const p2 = projectInBox(lat, pBounds.maxLng, pBounds, mainBox);
-    if (p1.y >= mainBox.y + 8 && p1.y <= mainBox.y + mainBox.h - 8) {
-      graticuleParts.push(
-        `<line x1="${mainBox.x}" y1="${p1.y.toFixed(1)}" x2="${mainBox.x + mainBox.w}" y2="${p2.y.toFixed(1)}" stroke="#CAD6DF" stroke-width="0.5" />`,
-        `<text x="${mainBox.x - 4}" y="${(p1.y + 2.5).toFixed(1)}" text-anchor="end" font-family="${MONO_FONT}" font-size="6.2" fill="${INK_MUTED}">${Math.abs(lat)}°${lat >= 0 ? 'N' : 'S'}</text>`
+    if (p1.y >= mainBox.y + 14 && p1.y <= mainBox.y + mainBox.h - 24) {
+      graticuleLines.push(
+        `<line x1="${mainBox.x}" y1="${p1.y.toFixed(1)}" x2="${mainBox.x + mainBox.w}" y2="${p2.y.toFixed(1)}" stroke="#CAD6DF" stroke-width="0.55" opacity="0.72" />`
+      );
+      graticuleLabels.push(
+        `<rect x="${(mainBox.x + 4).toFixed(1)}" y="${(p1.y - 4.8).toFixed(1)}" width="21" height="9" rx="1.2" fill="${PAPER}" fill-opacity="0.88" />`,
+        `<text x="${(mainBox.x + 6).toFixed(1)}" y="${(p1.y + 2.0).toFixed(1)}" font-family="${MONO_FONT}" font-size="6.2" fill="${INK_MUTED}">${Math.abs(lat)}°${lat >= 0 ? 'N' : 'S'}</text>`
       );
     }
   }
   for (let lng = Math.ceil(pBounds.minLng / 5) * 5; lng <= pBounds.maxLng; lng += 5) {
     const p1 = projectInBox(pBounds.maxLat, lng, pBounds, mainBox);
     const p2 = projectInBox(pBounds.minLat, lng, pBounds, mainBox);
-    if (p1.x >= mainBox.x + 14 && p1.x <= mainBox.x + mainBox.w - 14) {
-      graticuleParts.push(
-        `<line x1="${p1.x.toFixed(1)}" y1="${mainBox.y}" x2="${p2.x.toFixed(1)}" y2="${mainBox.y + mainBox.h}" stroke="#CAD6DF" stroke-width="0.5" />`,
-        `<text x="${p1.x.toFixed(1)}" y="${mainBox.y + mainBox.h + 10}" text-anchor="middle" font-family="${MONO_FONT}" font-size="6.2" fill="${INK_MUTED}">${Math.abs(lng)}°${lng >= 0 ? 'E' : 'W'}</text>`
+    if (p1.x >= mainBox.x + 28 && p1.x <= mainBox.x + mainBox.w - 18) {
+      graticuleLines.push(
+        `<line x1="${p1.x.toFixed(1)}" y1="${mainBox.y}" x2="${p2.x.toFixed(1)}" y2="${mainBox.y + mainBox.h}" stroke="#CAD6DF" stroke-width="0.55" opacity="0.72" />`
+      );
+      graticuleLabels.push(
+        `<text x="${p1.x.toFixed(1)}" y="${mainBox.y + mainBox.h + 10.5}" text-anchor="middle" font-family="${MONO_FONT}" font-size="6.2" fill="${INK_MUTED}">${Math.abs(lng)}°${lng >= 0 ? 'E' : 'W'}</text>`
       );
     }
   }
 
-  // Era-colored smooth Bézier arcs
-  const eraColorForYear = (yr: number): string => {
-    if (yr < 1760) return INK_NAVY;
-    if (yr < 1815) return INK_TERRACOTTA;
-    if (yr < 1860) return INK_SAGE;
-    return INK_OCHRE;
+  const relaxPoints = (
+    items: Array<{ pos: { x: number; y: number }; r: number }>,
+    box: { x: number; y: number; w: number; h: number },
+    padX: number,
+    padTop: number,
+    padBot: number,
+    extraGap: number,
+    avoidBoxes: ReadonlyArray<{ x: number; y: number; w: number; h: number }> = []
+  ) => {
+    for (let iter = 0; iter < 30; iter += 1) {
+      for (let i = 0; i < items.length; i += 1) {
+        for (let j = i + 1; j < items.length; j += 1) {
+          const a = items[i];
+          const b = items[j];
+          if (!a || !b) continue;
+          const minDist = a.r + b.r + extraGap;
+          let dx = b.pos.x - a.pos.x;
+          let dy = b.pos.y - a.pos.y;
+          let dist = Math.hypot(dx, dy);
+          if (dist < minDist) {
+            if (dist < 0.01) {
+              dx = 1;
+              dy = 0.5;
+              dist = Math.hypot(dx, dy);
+            }
+            const push = (minDist - dist) * 0.54;
+            const ux = dx / dist;
+            const uy = dy / dist;
+            a.pos.x -= ux * push;
+            a.pos.y -= uy * push;
+            b.pos.x += ux * push;
+            b.pos.y += uy * push;
+          }
+        }
+      }
+      for (const item of items) {
+        item.pos.x = Math.max(box.x + padX, Math.min(box.x + box.w - padX, item.pos.x));
+        item.pos.y = Math.max(box.y + padTop, Math.min(box.y + box.h - padBot, item.pos.y));
+        for (const avoid of avoidBoxes) {
+          const inX = item.pos.x + item.r + 4 > avoid.x && item.pos.x - item.r - 4 < avoid.x + avoid.w;
+          const inY = item.pos.y + item.r + 4 > avoid.y && item.pos.y - item.r - 4 < avoid.y + avoid.h;
+          if (inX && inY) {
+            item.pos.y = Math.min(item.pos.y, avoid.y - item.r - 6);
+          }
+        }
+      }
+    }
+  };
+
+  // Project continental (non-Michigan-inset) hubs with generous repulsion so Minnesota never pinches
+  const continentalProjected = continentalHubs.map((stop) => {
+    const num = stopNumberByPlaceId.get(stop.place.id) ?? 1;
+    const rawPos = projectInBox(stop.place.lat, stop.place.lng, pBounds, mainBox);
+    const evCount = stopCountsByPlace.get(stop.place.id) ?? 1;
+    const r = Math.min(6.4, 5.4 + Math.min(1.0, evCount * 0.06));
+    return { stop, num, pos: { x: rawPos.x, y: rawPos.y }, r };
+  });
+  const avoidInsets = [...(useDualViewport ? [insetBox] : []), ...(useMichiganInset ? [miInsetBox] : [])];
+  relaxPoints(continentalProjected, mainBox, 28, 14, 14, 4.4, avoidInsets);
+
+  // Also compute Michigan centroid on main map so continental arcs connect seamlessly into the Michigan zoom box!
+  const allPrimaryWithMainPos = [
+    ...continentalProjected,
+    ...(useMichiganInset
+      ? michiganHubs.map((stop) => {
+          const num = stopNumberByPlaceId.get(stop.place.id) ?? 1;
+          const rawPos = projectInBox(stop.place.lat, stop.place.lng, pBounds, mainBox);
+          return { stop, num, pos: { x: rawPos.x, y: rawPos.y }, r: 2.5 };
+        })
+      : []),
+  ];
+
+  const primaryPosById = new Map(allPrimaryWithMainPos.map((p) => [p.stop.place.id, p.pos]));
+  const nearestPrimaryHub = (lat: number, lng: number): (typeof allPrimaryWithMainPos)[number] | null => {
+    let best: (typeof allPrimaryWithMainPos)[number] | null = null;
+    let bestD2 = Infinity;
+    for (const item of allPrimaryWithMainPos) {
+      const dLat = item.stop.place.lat - lat;
+      const dLng = (item.stop.place.lng - lng) * cosLat;
+      const d2 = dLat * dLat + dLng * dLng;
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        best = item;
+      }
+    }
+    return best;
   };
 
   const arcCounts = new Map<
@@ -739,15 +1676,34 @@ export function renderBookMigrationAtlasSvg(
     { from: { x: number; y: number }; to: { x: number; y: number }; count: number; color: string }
   >();
   for (const seg of segments) {
-    if (useDualViewport && (seg.from.place.lng > -20 || seg.to.place.lng > -20)) continue;
-    const key = `${seg.from.place.lat.toFixed(2)},${seg.from.place.lng.toFixed(2)}->${seg.to.place.lat.toFixed(2)},${seg.to.place.lng.toFixed(2)}`;
-    const existing = arcCounts.get(key);
+    const fromEur = seg.from.place.lng > -20;
+    const toEur = seg.to.place.lng > -20;
+    if (useDualViewport && (fromEur || toEur)) continue;
+
+    const fromHub = primaryPosById.has(seg.from.place.id)
+      ? (allPrimaryWithMainPos.find((p) => p.stop.place.id === seg.from.place.id) ?? null)
+      : nearestPrimaryHub(seg.from.place.lat, seg.from.place.lng);
+    const toHub = primaryPosById.has(seg.to.place.id)
+      ? (allPrimaryWithMainPos.find((p) => p.stop.place.id === seg.to.place.id) ?? null)
+      : nearestPrimaryHub(seg.to.place.lat, seg.to.place.lng);
+    if (!fromHub || !toHub || fromHub.stop.place.id === toHub.stop.place.id) continue;
+    // Skip tiny internal Michigan-to-Michigan arcs on the continental scale when Michigan has its own inset
+    if (
+      useMichiganInset &&
+      michiganHubIds.has(fromHub.stop.place.id) &&
+      michiganHubIds.has(toHub.stop.place.id)
+    ) {
+      continue;
+    }
+
+    const pairKey = [fromHub.stop.place.id, toHub.stop.place.id].toSorted().join('<->');
+    const existing = arcCounts.get(pairKey);
     if (existing) {
       existing.count += 1;
     } else {
-      arcCounts.set(key, {
-        from: projectInBox(seg.from.place.lat, seg.from.place.lng, pBounds, mainBox),
-        to: projectInBox(seg.to.place.lat, seg.to.place.lng, pBounds, mainBox),
+      arcCounts.set(pairKey, {
+        from: fromHub.pos,
+        to: toHub.pos,
         count: 1,
         color: eraColorForYear(seg.from.year),
       });
@@ -758,13 +1714,38 @@ export function renderBookMigrationAtlasSvg(
     const dx = arc.to.x - arc.from.x;
     const dy = arc.to.y - arc.from.y;
     const dist = Math.hypot(dx, dy);
-    if (dist < 4) return '';
-    const lift = Math.min(30, dist * 0.14);
+    if (dist < 8) return '';
+    const lift = Math.min(24, dist * 0.13);
     const cx = (arc.from.x + arc.to.x) / 2 - (dy / dist) * lift;
     const cy = (arc.from.y + arc.to.y) / 2 + (dx / dist) * lift;
-    const strokeW = Math.min(2.2, 0.8 + Math.log2(arc.count + 1) * 0.42);
-    return `<path d="M ${arc.from.x.toFixed(1)} ${arc.from.y.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${arc.to.x.toFixed(1)} ${arc.to.y.toFixed(1)}" fill="none" stroke="${arc.color}" stroke-width="${strokeW.toFixed(2)}" opacity="0.68" />`;
+    const strokeW = Math.min(2.0, Math.max(0.75, 0.72 + Math.log2(arc.count + 1) * 0.3));
+    return `<path d="M ${arc.from.x.toFixed(1)} ${arc.from.y.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${arc.to.x.toFixed(1)} ${arc.to.y.toFixed(1)}" fill="none" stroke="${arc.color}" stroke-width="${strokeW.toFixed(2)}" opacity="0.64" />`;
   });
+
+  // Subtle dashed zoom-extent box over Lower Michigan on the continental map + delicate leader to Michigan inset
+  let miZoomOverlay = '';
+  if (useMichiganInset) {
+    const nw = projectInBox(miBounds.maxLat, miBounds.minLng, pBounds, mainBox);
+    const se = projectInBox(miBounds.minLat, miBounds.maxLng, pBounds, mainBox);
+    const zx = nw.x;
+    const zy = nw.y;
+    const zw = Math.max(16, se.x - nw.x);
+    const zh = Math.max(18, se.y - nw.y);
+    const miDots = michiganHubs
+      .map((s) => {
+        const p = projectInBox(s.place.lat, s.place.lng, pBounds, mainBox);
+        const col = stopColorByPlaceId.get(s.place.id) ?? INK_OCHRE;
+        return `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="2.1" fill="${col}" stroke="${PAPER}" stroke-width="0.55" />`;
+      })
+      .join('\n');
+    miZoomOverlay = `<g>
+      ${miDots}
+      <rect x="${zx.toFixed(1)}" y="${zy.toFixed(1)}" width="${zw.toFixed(1)}" height="${zh.toFixed(1)}" fill="none" stroke="${INK_NAVY}" stroke-width="0.75" stroke-dasharray="2.5 2" />
+      <line x1="${(zx + zw * 0.25).toFixed(1)}" y1="${(zy + zh).toFixed(1)}" x2="${(miInsetBox.x + miInsetBox.w - 28).toFixed(1)}" y2="${miInsetBox.y.toFixed(1)}" stroke="${GOLD}" stroke-width="0.65" stroke-dasharray="2.5 2" />
+      <rect x="${(zx + zw + 3).toFixed(1)}" y="${(zy + 2).toFixed(1)}" width="62" height="10" rx="1.5" fill="${PAPER}" fill-opacity="0.92" />
+      <text x="${(zx + zw + 5.5).toFixed(1)}" y="${(zy + 9.2).toFixed(1)}" font-family="${SERIF_FONT}" font-size="6.3" font-style="italic" fill="${INK_NAVY}">See Michigan inset</text>
+    </g>`;
+  }
 
   interface LabelBox {
     x0: number;
@@ -772,60 +1753,37 @@ export function renderBookMigrationAtlasSvg(
     x1: number;
     y1: number;
   }
-  const occupied: LabelBox[] = [];
-  if (useDualViewport) {
-    occupied.push({
-      x0: insetBox.x - 8,
-      y0: insetBox.y - 8,
-      x1: insetBox.x + insetBox.w + 8,
-      y1: insetBox.y + insetBox.h + 8,
-    });
-  }
   const overlaps = (a: LabelBox, b: LabelBox): boolean =>
     !(a.x1 < b.x0 || a.x0 > b.x1 || a.y1 < b.y0 || a.y0 > b.y1);
 
-  // Project primary stops and apply deterministic pairwise repulsion so closely clustered
-  // localities (e.g. Kentucky / Massachusetts neighbors) never stack marker numerals atop each other.
-  const primaryProjected = primaryStops.map((stop) => {
-    const num = stopNumberByPlaceId.get(stop.place.id) ?? 1;
-    const rawPos = projectInBox(stop.place.lat, stop.place.lng, pBounds, mainBox);
-    const evCount = stopCountsByPlace.get(stop.place.id) ?? 1;
-    const r = Math.min(7.0, 5.0 + Math.min(2.0, evCount * 0.14));
-    return { stop, num, pos: { x: rawPos.x, y: rawPos.y }, r };
-  });
-  for (let iter = 0; iter < 8; iter += 1) {
-    for (let i = 0; i < primaryProjected.length; i += 1) {
-      for (let j = i + 1; j < primaryProjected.length; j += 1) {
-        const a = primaryProjected[i];
-        const b = primaryProjected[j];
-        if (!a || !b) continue;
-        const minDist = a.r + b.r + 3.0;
-        let dx = b.pos.x - a.pos.x;
-        let dy = b.pos.y - a.pos.y;
-        let dist = Math.hypot(dx, dy);
-        if (dist < minDist) {
-          if (dist < 0.01) {
-            dx = 1;
-            dy = 0.4;
-            dist = Math.hypot(dx, dy);
-          }
-          const push = (minDist - dist) * 0.52;
-          const ux = dx / dist;
-          const uy = dy / dist;
-          a.pos.x = Math.max(mainBox.x + 12, Math.min(mainBox.x + mainBox.w - 12, a.pos.x - ux * push));
-          a.pos.y = Math.max(mainBox.y + 12, Math.min(mainBox.y + mainBox.h - 12, a.pos.y - uy * push));
-          b.pos.x = Math.max(mainBox.x + 12, Math.min(mainBox.x + mainBox.w - 12, b.pos.x + ux * push));
-          b.pos.y = Math.max(mainBox.y + 12, Math.min(mainBox.y + mainBox.h - 12, b.pos.y + uy * push));
-        }
-      }
-    }
-  }
-  for (const item of primaryProjected) {
+  const occupied: LabelBox[] = [];
+  for (const avoid of avoidInsets) {
     occupied.push({
-      x0: item.pos.x - item.r - 2,
-      y0: item.pos.y - item.r - 2,
-      x1: item.pos.x + item.r + 2,
-      y1: item.pos.y + item.r + 2,
+      x0: avoid.x - 5,
+      y0: avoid.y - 5,
+      x1: avoid.x + avoid.w + 5,
+      y1: avoid.y + avoid.h + 5,
+    });
+  }
+  // Protect left graticule ticks & lower-left scale bar
+  occupied.push({ x0: mainBox.x, y0: mainBox.y, x1: mainBox.x + 28, y1: mainBox.y + mainBox.h });
+  occupied.push({
+    x0: mainBox.x + 6,
+    y0: mainBox.y + mainBox.h - 32,
+    x1: mainBox.x + 150,
+    y1: mainBox.y + mainBox.h - 4,
+  });
+  if (useMichiganInset) {
+    const nw = projectInBox(miBounds.maxLat, miBounds.minLng, pBounds, mainBox);
+    const se = projectInBox(miBounds.minLat, miBounds.maxLng, pBounds, mainBox);
+    occupied.push({ x0: nw.x - 3, y0: nw.y - 3, x1: se.x + 68, y1: se.y + 4 });
+  }
+  for (const item of continentalProjected) {
+    occupied.push({
+      x0: item.pos.x - item.r - 1.5,
+      y0: item.pos.y - item.r - 1.5,
+      x1: item.pos.x + item.r + 1.5,
+      y1: item.pos.y + item.r + 1.5,
     });
   }
 
@@ -835,26 +1793,40 @@ export function renderBookMigrationAtlasSvg(
     pos: { x: number; y: number },
     r: number,
     clipBox: { x: number; y: number; w: number; h: number },
-    boxOccupied: LabelBox[]
+    boxOccupied: LabelBox[],
+    labelFontSize = 6.7,
+    forceLeaderThreshold = 6
   ): string => {
-    const pinColor = eraColorForYear(stop.year);
-    const rawName = typographize(stop.place.name);
-    const labelText = rawName.length > 21 ? `${rawName.slice(0, 19)}…` : rawName;
-    const lw = labelText.length * 4.6 + 8;
+    const pinColor = stopColorByPlaceId.get(stop.place.id) ?? eraColorForYear(stop.year);
+    const rawName = typographize(restoreNordicPlaceDiacritics(stop.place.name));
+    const labelText = rawName.length > 20 ? `${rawName.slice(0, 18)}…` : rawName;
+    const lw = labelText.length * (labelFontSize * 0.56) + 7;
 
     const candidates: Array<{ lx: number; ly: number; anchor: 'start' | 'end' }> = [
-      { lx: pos.x + r + 5, ly: pos.y + 3, anchor: 'start' },
-      { lx: pos.x - r - 5, ly: pos.y + 3, anchor: 'end' },
-      { lx: pos.x + r + 4, ly: pos.y - r - 4, anchor: 'start' },
-      { lx: pos.x - r - 4, ly: pos.y - r - 4, anchor: 'end' },
-      { lx: pos.x + r + 4, ly: pos.y + r + 11, anchor: 'start' },
-      { lx: pos.x - r - 4, ly: pos.y + r + 11, anchor: 'end' },
-      { lx: pos.x + r + 16, ly: pos.y - 16, anchor: 'start' },
-      { lx: pos.x - r - 16, ly: pos.y + 20, anchor: 'end' },
-      { lx: pos.x + r + 26, ly: pos.y + 24, anchor: 'start' },
-      { lx: pos.x - r - 26, ly: pos.y - 20, anchor: 'end' },
-      { lx: pos.x - r - 28, ly: pos.y + 34, anchor: 'end' },
-      { lx: pos.x + r + 28, ly: pos.y - 30, anchor: 'start' },
+      { lx: pos.x + r + 3.5, ly: pos.y + 2.3, anchor: 'start' },
+      { lx: pos.x - r - 3.5, ly: pos.y + 2.3, anchor: 'end' },
+      { lx: pos.x + r + 3, ly: pos.y - r - 2.5, anchor: 'start' },
+      { lx: pos.x - r - 3, ly: pos.y - r - 2.5, anchor: 'end' },
+      { lx: pos.x + r + 3, ly: pos.y + r + 8.5, anchor: 'start' },
+      { lx: pos.x - r - 3, ly: pos.y + r + 8.5, anchor: 'end' },
+      { lx: pos.x + r + 13, ly: pos.y - 11, anchor: 'start' },
+      { lx: pos.x - r - 13, ly: pos.y + 14, anchor: 'end' },
+      { lx: pos.x + r + 16, ly: pos.y + 14, anchor: 'start' },
+      { lx: pos.x - r - 16, ly: pos.y - 12, anchor: 'end' },
+      { lx: pos.x + r + 24, ly: pos.y - 18, anchor: 'start' },
+      { lx: pos.x - r - 24, ly: pos.y + 20, anchor: 'end' },
+      { lx: pos.x + r + 24, ly: pos.y + 22, anchor: 'start' },
+      { lx: pos.x - r - 24, ly: pos.y - 20, anchor: 'end' },
+      { lx: pos.x + r + 32, ly: pos.y + 3, anchor: 'start' },
+      { lx: pos.x - r - 32, ly: pos.y + 3, anchor: 'end' },
+      { lx: pos.x + r + 34, ly: pos.y - 24, anchor: 'start' },
+      { lx: pos.x - r - 34, ly: pos.y - 24, anchor: 'end' },
+      { lx: pos.x + r + 34, ly: pos.y + 26, anchor: 'start' },
+      { lx: pos.x - r - 34, ly: pos.y + 26, anchor: 'end' },
+      { lx: pos.x + r + 42, ly: pos.y - 12, anchor: 'start' },
+      { lx: pos.x - r - 42, ly: pos.y + 12, anchor: 'end' },
+      { lx: pos.x + r + 14, ly: pos.y + 32, anchor: 'start' },
+      { lx: pos.x - r - 14, ly: pos.y - 30, anchor: 'end' },
     ];
 
     let chosen: { lx: number; ly: number; anchor: 'start' | 'end'; leader: boolean } | null = null;
@@ -863,68 +1835,156 @@ export function renderBookMigrationAtlasSvg(
       if (!c) continue;
       const box: LabelBox =
         c.anchor === 'start'
-          ? { x0: c.lx - 2, y0: c.ly - 9, x1: c.lx + lw, y1: c.ly + 3 }
-          : { x0: c.lx - lw, y0: c.ly - 9, x1: c.lx + 2, y1: c.ly + 3 };
+          ? { x0: c.lx - 2, y0: c.ly - 7.4, x1: c.lx + lw, y1: c.ly + 2.4 }
+          : { x0: c.lx - lw, y0: c.ly - 7.4, x1: c.lx + 2, y1: c.ly + 2.4 };
       const inside =
-        box.x0 >= clipBox.x + 5 &&
-        box.x1 <= clipBox.x + clipBox.w - 5 &&
-        box.y0 >= clipBox.y + 5 &&
-        box.y1 <= clipBox.y + clipBox.h - 5;
+        box.x0 >= clipBox.x + 4 &&
+        box.x1 <= clipBox.x + clipBox.w - 4 &&
+        box.y0 >= clipBox.y + 4 &&
+        box.y1 <= clipBox.y + clipBox.h - 4;
       if (inside && !boxOccupied.some((o) => overlaps(o, box))) {
         boxOccupied.push(box);
-        chosen = { ...c, leader: i >= 6 };
+        chosen = { ...c, leader: i >= forceLeaderThreshold };
         break;
       }
     }
 
+    // Guaranteed radial spiral fallback so NO plotted hub ever goes unlabeled inside a crowded cluster!
+    if (!chosen) {
+      for (const rad of [30, 42, 56, 72]) {
+        for (let a = 0; a < 24; a += 1) {
+          const theta = (a * Math.PI * 2) / 24;
+          const lx = pos.x + Math.cos(theta) * rad;
+          const ly = pos.y + Math.sin(theta) * rad;
+          const anchor: 'start' | 'end' = Math.cos(theta) >= 0 ? 'start' : 'end';
+          const box: LabelBox =
+            anchor === 'start'
+              ? { x0: lx - 2, y0: ly - 7.4, x1: lx + lw, y1: ly + 2.4 }
+              : { x0: lx - lw, y0: ly - 7.4, x1: lx + 2, y1: ly + 2.4 };
+          const inside =
+            box.x0 >= clipBox.x + 4 &&
+            box.x1 <= clipBox.x + clipBox.w - 4 &&
+            box.y0 >= clipBox.y + 4 &&
+            box.y1 <= clipBox.y + clipBox.h - 4;
+          if (inside && !boxOccupied.some((o) => overlaps(o, box))) {
+            boxOccupied.push(box);
+            chosen = { lx, ly, anchor, leader: true };
+            break;
+          }
+        }
+        if (chosen) break;
+      }
+    }
+
     const pinMarkup = `<circle cx="${pos.x.toFixed(1)}" cy="${pos.y.toFixed(1)}" r="${r.toFixed(1)}" fill="${pinColor}" stroke="${PAPER}" stroke-width="1.05" />
-      <text x="${pos.x.toFixed(1)}" y="${(pos.y + 2.4).toFixed(1)}" text-anchor="middle" font-family="${MONO_FONT}" font-size="6.2" font-weight="700" fill="${PAPER}">${stopNum}</text>`;
+      <text x="${pos.x.toFixed(1)}" y="${(pos.y + 2.2).toFixed(1)}" text-anchor="middle" font-family="${MONO_FONT}" font-size="6.2" font-weight="700" fill="${PAPER}">${stopNum}</text>`;
 
     if (!chosen) {
       return `<g>${pinMarkup}</g>`;
     }
 
     const leaderLine = chosen.leader
-      ? `<line x1="${pos.x.toFixed(1)}" y1="${pos.y.toFixed(1)}" x2="${chosen.lx.toFixed(1)}" y2="${(chosen.ly - 3).toFixed(1)}" stroke="#64748B" stroke-width="0.55" />`
+      ? `<line x1="${pos.x.toFixed(1)}" y1="${pos.y.toFixed(1)}" x2="${chosen.lx.toFixed(1)}" y2="${(chosen.ly - 2.2).toFixed(1)}" stroke="#64748B" stroke-width="0.55" />`
       : '';
+    // Bridge halo cleanly to pin edge on direct horizontal labels so no arc peeks between circle and label!
+    const pillW = Math.max(20, lw - 2);
+    const bridgePad = !chosen.leader && Math.abs(chosen.ly - (pos.y + 2.3)) < 2 ? 4.0 : 0;
+    const pillX = chosen.anchor === 'start' ? chosen.lx - 2.5 - bridgePad : chosen.lx - pillW + 2.5;
+    const pillY = chosen.ly - 6.8;
     return `<g>
       ${leaderLine}
+      <rect x="${pillX.toFixed(1)}" y="${pillY.toFixed(1)}" width="${(pillW + bridgePad).toFixed(1)}" height="9.0" rx="1.6" fill="${PAPER}" fill-opacity="0.94" />
+      <text x="${chosen.lx.toFixed(1)}" y="${chosen.ly.toFixed(1)}" text-anchor="${chosen.anchor}" font-family="${SERIF_FONT}" font-size="${labelFontSize.toFixed(1)}" font-weight="600" fill="${INK_DARK}">${escapeXml(labelText)}</text>
       ${pinMarkup}
-      <text x="${chosen.lx.toFixed(1)}" y="${chosen.ly.toFixed(1)}" text-anchor="${chosen.anchor}" font-family="${SERIF_FONT}" font-size="7.6" font-weight="600" fill="${INK_DARK}" stroke="${PAPER}" stroke-width="2.6" paint-order="stroke">${escapeXml(labelText)}</text>
     </g>`;
   };
 
-  const primaryStopParts = primaryProjected.map(({ stop, num, pos, r }) =>
-    placeStopAndLabel(stop, num, pos, r, mainBox, occupied)
+  const primaryStopParts = continentalProjected.map(({ stop, num, pos, r }) =>
+    placeStopAndLabel(stop, num, pos, r, mainBox, occupied, 6.7)
   );
 
-  // Inset panel (Trans-Atlantic Origins) with dedicated collision solver so inset stops are labeled!
+  // Dedicated LOWER MICHIGAN DETAIL INSET (100% separated pins & crisp labels!)
+  let miInsetMarkup = '';
+  if (useMichiganInset) {
+    const miProjected = michiganHubs.map((stop) => {
+      const num = stopNumberByPlaceId.get(stop.place.id) ?? 1;
+      const rawPos = projectInBox(stop.place.lat, stop.place.lng, miBounds, miInsetBox);
+      return { stop, num, pos: { x: rawPos.x, y: rawPos.y }, r: 5.3 };
+    });
+    relaxPoints(miProjected, miInsetBox, 14, 22, 11, 3.6);
+
+    const miOccupied: LabelBox[] = [
+      { x0: miInsetBox.x + 3, y0: miInsetBox.y + 3, x1: miInsetBox.x + 124, y1: miInsetBox.y + 19 },
+    ];
+    for (const item of miProjected) {
+      miOccupied.push({
+        x0: item.pos.x - item.r - 1.2,
+        y0: item.pos.y - item.r - 1.2,
+        x1: item.pos.x + item.r + 1.2,
+        y1: item.pos.y + item.r + 1.2,
+      });
+    }
+    const miStopParts = miProjected.map(({ stop, num, pos, r }) =>
+      placeStopAndLabel(stop, num, pos, r, miInsetBox, miOccupied, 6.3, 2)
+    );
+    miInsetMarkup = `<g>
+      <rect x="${miInsetBox.x}" y="${miInsetBox.y}" width="${miInsetBox.w}" height="${miInsetBox.h}" fill="${SEA}" stroke="${INK_NAVY}" stroke-width="0.95" />
+      <rect x="${miInsetBox.x + 2.5}" y="${miInsetBox.y + 2.5}" width="${miInsetBox.w - 5}" height="${miInsetBox.h - 5}" fill="none" stroke="${GOLD}" stroke-width="0.55" />
+      <g clip-path="url(#book-atlas-mi-clip)">
+        ${renderLandmassesInBox(miBounds, miInsetBox, true)}
+        ${miStopParts.join('\n')}
+      </g>
+      <rect x="${miInsetBox.x + 4}" y="${miInsetBox.y + 4}" width="116" height="13" fill="${PAPER}" opacity="0.96" />
+      <text x="${miInsetBox.x + 8}" y="${miInsetBox.y + 12.6}" font-family="${MONO_FONT}" font-size="6.2" font-weight="600" fill="${INK_NAVY}">LOWER MICHIGAN DETAIL</text>
+    </g>`;
+  }
+
+  // Inset panel (TRANS-ATLANTIC ORIGINS) with wider Ostrobothnia separation & crisp leaders!
   let insetMarkup = '';
   if (useDualViewport) {
-    const insetOccupied: LabelBox[] = [
-      { x0: insetBox.x + 3, y0: insetBox.y + 3, x1: insetBox.x + 158, y1: insetBox.y + 21 },
-    ];
-    const insetStopParts = insetStops.map((stop) => {
+    const insetProjected = selectedInset.map((stop) => {
       const num = stopNumberByPlaceId.get(stop.place.id) ?? 1;
-      const pos = projectInBox(stop.place.lat, stop.place.lng, insetBounds, insetBox);
-      return placeStopAndLabel(stop, num, pos, 5.4, insetBox, insetOccupied);
+      const rawPos = projectInBox(stop.place.lat, stop.place.lng, insetBounds, insetBox);
+      return { stop, num, pos: { x: rawPos.x, y: rawPos.y }, r: 5.5 };
     });
+    relaxPoints(insetProjected, insetBox, 14, 25, 12, 5.2);
+
+    const insetOccupied: LabelBox[] = [
+      { x0: insetBox.x + 3, y0: insetBox.y + 3, x1: insetBox.x + 132, y1: insetBox.y + 20 },
+    ];
+    for (const item of insetProjected) {
+      insetOccupied.push({
+        x0: item.pos.x - item.r - 1.5,
+        y0: item.pos.y - item.r - 1.5,
+        x1: item.pos.x + item.r + 1.5,
+        y1: item.pos.y + item.r + 1.5,
+      });
+    }
+    const insetStopParts = insetProjected.map(({ stop, num, pos, r }) =>
+      placeStopAndLabel(stop, num, pos, r, insetBox, insetOccupied, 6.4, 2)
+    );
     insetMarkup = `<g>
-      <rect x="${insetBox.x}" y="${insetBox.y}" width="${insetBox.w}" height="${insetBox.h}" fill="${SEA}" stroke="${INK_NAVY}" stroke-width="1" />
+      <rect x="${insetBox.x}" y="${insetBox.y}" width="${insetBox.w}" height="${insetBox.h}" fill="${SEA}" stroke="${INK_NAVY}" stroke-width="0.95" />
       <rect x="${insetBox.x + 2.5}" y="${insetBox.y + 2.5}" width="${insetBox.w - 5}" height="${insetBox.h - 5}" fill="none" stroke="${GOLD}" stroke-width="0.55" />
       <g clip-path="url(#book-atlas-inset-clip)">
-        ${renderLandmassesInBox(insetBounds, insetBox)}
+        ${renderLandmassesInBox(insetBounds, insetBox, false)}
         ${insetStopParts.join('\n')}
       </g>
-      <rect x="${insetBox.x + 4}" y="${insetBox.y + 4}" width="146" height="14" fill="${PAPER}" opacity="0.94" />
-      <text x="${insetBox.x + 9}" y="${insetBox.y + 13.5}" font-family="${MONO_FONT}" font-size="6.5" font-weight="600" fill="${INK_NAVY}">TRANS-ATLANTIC ORIGINS</text>
+      <rect x="${insetBox.x + 4}" y="${insetBox.y + 4}" width="126" height="13" fill="${PAPER}" opacity="0.96" />
+      <text x="${insetBox.x + 8}" y="${insetBox.y + 12.6}" font-family="${MONO_FONT}" font-size="6.2" font-weight="600" fill="${INK_NAVY}">TRANS-ATLANTIC ORIGINS</text>
     </g>`;
   }
 
   const degPer100Mi = 100 / (69.17 * Math.max(0.4, cosLat));
   const pScale0 = projectInBox(midLat, pBounds.minLng, pBounds, mainBox);
   const pScale1 = projectInBox(midLat, pBounds.minLng + degPer100Mi * 3, pBounds, mainBox);
-  const scalePx = Math.max(36, Math.min(110, Math.abs(pScale1.x - pScale0.x)));
+  const scalePx = Math.max(36, Math.min(86, Math.abs(pScale1.x - pScale0.x)));
+
+  const totalPlotted = selectedPrimary.length + selectedInset.length;
+  const hubKeyLabel =
+    totalPlotted > 0
+      ? `HUBS 1–${totalPlotted} MATCH GAZETTEER · ${segments.length} JOURNEYS`
+      : `${stops.length} MAPPED LOCALITIES · ${segments.length} JOURNEYS`;
 
   const svg = `<svg class="book-map-svg" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Archival family migration atlas">
     <defs>
@@ -934,43 +1994,51 @@ export function renderBookMigrationAtlasSvg(
       <clipPath id="book-atlas-inset-clip">
         <rect x="${insetBox.x + 3}" y="${insetBox.y + 3}" width="${insetBox.w - 6}" height="${insetBox.h - 6}" />
       </clipPath>
+      <clipPath id="book-atlas-mi-clip">
+        <rect x="${miInsetBox.x + 3}" y="${miInsetBox.y + 3}" width="${miInsetBox.w - 6}" height="${miInsetBox.h - 6}" />
+      </clipPath>
     </defs>
     <rect x="0" y="0" width="${width}" height="${height}" fill="${PAPER}" />
-    <rect x="${mainBox.x}" y="${mainBox.y}" width="${mainBox.w}" height="${mainBox.h}" fill="${SEA}" stroke="${INK_NAVY}" stroke-width="1" />
-    ${graticuleParts.join('\n')}
+    <rect x="${mainBox.x}" y="${mainBox.y}" width="${mainBox.w}" height="${mainBox.h}" fill="${SEA}" />
     <g clip-path="url(#book-atlas-main-clip)">
-      ${renderLandmassesInBox(pBounds, mainBox)}
+      ${renderLandmassesInBox(pBounds, mainBox, true)}
+      ${graticuleLines.join('\n')}
       ${routeParts.join('\n')}
+      ${miZoomOverlay}
       ${primaryStopParts.join('\n')}
     </g>
+    ${graticuleLabels.join('\n')}
+    ${miInsetMarkup}
     ${insetMarkup}
-    <rect x="${mainBox.x}" y="${mainBox.y}" width="${mainBox.w}" height="${mainBox.h}" fill="none" stroke="${INK_NAVY}" stroke-width="1" />
-    <rect x="${mainBox.x - 3}" y="${mainBox.y - 3}" width="${mainBox.w + 6}" height="${mainBox.h + 6}" fill="none" stroke="${GOLD}" stroke-width="0.55" />
-    <g transform="translate(${mainBox.x + 14}, ${mainBox.y + mainBox.h - 18})">
-      <rect x="-4" y="-12" width="${(scalePx + 62).toFixed(0)}" height="20" fill="${PAPER}" opacity="0.94" stroke="${RULE}" stroke-width="0.55" />
-      <line x1="2" y1="0" x2="${(2 + scalePx).toFixed(1)}" y2="0" stroke="${INK_NAVY}" stroke-width="1.6" />
-      <line x1="2" y1="-3" x2="2" y2="3" stroke="${INK_NAVY}" stroke-width="1" />
-      <line x1="${(2 + scalePx).toFixed(1)}" y1="-3" x2="${(2 + scalePx).toFixed(1)}" y2="3" stroke="${INK_NAVY}" stroke-width="1" />
-      <text x="${(8 + scalePx).toFixed(1)}" y="2.5" font-family="${MONO_FONT}" font-size="6.6" fill="${INK_DARK}">300 mi</text>
+    <rect x="${mainBox.x}" y="${mainBox.y}" width="${mainBox.w}" height="${mainBox.h}" fill="none" stroke="${INK_NAVY}" stroke-width="0.95" />
+    <rect x="${mainBox.x + 2.5}" y="${mainBox.y + 2.5}" width="${mainBox.w - 5}" height="${mainBox.h - 5}" fill="none" stroke="${GOLD}" stroke-width="0.55" />
+    <g transform="translate(${mainBox.x + 12}, ${mainBox.y + mainBox.h - 16})">
+      <rect x="-4" y="-10" width="${(scalePx + 48).toFixed(0)}" height="18" fill="${PAPER}" opacity="0.95" stroke="${RULE}" stroke-width="0.55" />
+      <line x1="2" y1="0" x2="${(2 + scalePx).toFixed(1)}" y2="0" stroke="${INK_NAVY}" stroke-width="1.4" />
+      <line x1="2" y1="-3" x2="2" y2="3" stroke="${INK_NAVY}" stroke-width="0.95" />
+      <line x1="${(2 + scalePx).toFixed(1)}" y1="-3" x2="${(2 + scalePx).toFixed(1)}" y2="3" stroke="${INK_NAVY}" stroke-width="0.95" />
+      <text x="${(7 + scalePx).toFixed(1)}" y="2.2" font-family="${MONO_FONT}" font-size="6.2" fill="${INK_DARK}">300 mi</text>
     </g>
-    <!-- Era legend & caption -->
-    <g transform="translate(${mainBox.x}, ${height - 14})">
-      <circle cx="4" cy="-3" r="3" fill="${INK_NAVY}" />
-      <text x="11" y="0" font-family="${SERIF_FONT}" font-size="7.3" fill="${INK_MUTED}">Colonial (&lt;1760)</text>
-      <circle cx="88" cy="-3" r="3" fill="${INK_TERRACOTTA}" />
-      <text x="95" y="0" font-family="${SERIF_FONT}" font-size="7.3" fill="${INK_MUTED}">Appalachian (1760–1815)</text>
-      <circle cx="204" cy="-3" r="3" fill="${INK_SAGE}" />
-      <text x="211" y="0" font-family="${SERIF_FONT}" font-size="7.3" fill="${INK_MUTED}">Frontier (1815–1860)</text>
-      <circle cx="310" cy="-3" r="3" fill="${INK_OCHRE}" />
-      <text x="317" y="0" font-family="${SERIF_FONT}" font-size="7.3" fill="${INK_MUTED}">National (1860+)</text>
-      <text x="${mainBox.w}" y="0" text-anchor="end" font-family="${MONO_FONT}" font-size="6.8" fill="${INK_NAVY}">${stops.length} MAPPED LOCALITIES · ${segments.length} JOURNEYS</text>
+    <!-- Neutral chronological era legend & hub key (flush left & right to 668 pt grid, >= 6.2 pt) -->
+    <g transform="translate(0, ${height - 7})">
+      <circle cx="3.5" cy="-2.5" r="2.8" fill="${INK_NAVY}" />
+      <text x="9.5" y="0" font-family="${SERIF_FONT}" font-size="6.5" fill="${INK_MUTED}">Pre-1760</text>
+      <circle cx="56" cy="-2.5" r="2.8" fill="${INK_TERRACOTTA}" />
+      <text x="62" y="0" font-family="${SERIF_FONT}" font-size="6.5" fill="${INK_MUTED}">1760–1815</text>
+      <circle cx="116" cy="-2.5" r="2.8" fill="${INK_SAGE}" />
+      <text x="122" y="0" font-family="${SERIF_FONT}" font-size="6.5" fill="${INK_MUTED}">1815–1860</text>
+      <circle cx="176" cy="-2.5" r="2.8" fill="${INK_OCHRE}" />
+      <text x="182" y="0" font-family="${SERIF_FONT}" font-size="6.5" fill="${INK_MUTED}">1860 onward</text>
+      <text x="${width}" y="0" text-anchor="end" font-family="${MONO_FONT}" font-size="6.2" fill="${INK_NAVY}">${escapeXml(hubKeyLabel)}</text>
     </g>
   </svg>`;
 
   return {
     svg,
-    stopCount: stops.length,
+    stopCount: totalPlotted,
+    geolocatedPlaceCount: stops.length,
     segmentCount: segments.length,
     stopNumberByPlaceId,
+    stopColorByPlaceId,
   };
 }

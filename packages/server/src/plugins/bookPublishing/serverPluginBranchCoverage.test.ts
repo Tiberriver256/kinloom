@@ -505,4 +505,256 @@ describe('BookPublishing serverPlugin behavioral edge cases and HTTP error contr
       status: 'in_production',
     });
   });
+  it('serves status readiness, verifies/expires/revokes signed artifact tokens, and updates existing jobs via Lulu webhook', async () => {
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    const adminCookie = await seedAdminAndPerson(ports);
+
+    const plugin = createBookPublishingServerPlugin({
+      defaultProvider: 'mock',
+      defaultEnvironment: 'sandbox',
+      artifactSigningSecret: 'fixed-signing-secret-for-artifact-tests-32',
+    });
+    const server = createKinloomServer({
+      siteConfig,
+      ports: { ...ports, plugins: [plugin] },
+      sessionSecret: SESSION_SECRET,
+    });
+
+    const authHeaders = {
+      cookie: adminCookie,
+      origin: 'https://archive.example',
+      'content-type': 'application/json',
+    };
+
+    // Configure webhook secret
+    await server.fetch(
+      new Request(`https://archive.example/api/admin/plugin-settings/${BOOK_PUBLISHING_PLUGIN_ID}`, {
+        method: 'PUT',
+        headers: authHeaders,
+        body: JSON.stringify({
+          secrets: { lulu_webhook_secret: { action: 'set', value: 'wh-secret-existing' } },
+        }),
+      })
+    );
+
+    // 1. GET /status returns readiness metrics and defaults
+    const statusRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_STATUS_ROUTE}`, {
+        headers: { cookie: adminCookie },
+      })
+    );
+    expect(statusRes.status).toBe(200);
+    const statusJson = (await statusRes.json()) as {
+      plugin_id: string;
+      readiness: { included_people: number; estimated_pages: number } | null;
+      jobs: unknown[];
+    };
+    expect(statusJson.plugin_id).toBe(BOOK_PUBLISHING_PLUGIN_ID);
+    expect(statusJson.readiness?.included_people).toBeGreaterThanOrEqual(1);
+    expect(statusJson.readiness?.estimated_pages).toBeGreaterThanOrEqual(24);
+
+    // 2. Compile book to obtain signed capability artifact URLs
+    const compileRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({}),
+      })
+    );
+    expect(compileRes.status).toBe(200);
+    const compileJson = (await compileRes.json()) as {
+      artifacts: { interior_pdf_url: string; cover_pdf_url: string };
+    };
+    const interiorUrl = new URL(compileJson.artifacts.interior_pdf_url, 'https://archive.example').toString();
+    const coverUrl = new URL(compileJson.artifacts.cover_pdf_url, 'https://archive.example').toString();
+    expect(interiorUrl).toContain(BOOK_PUBLISHING_ARTIFACTS_ROUTE);
+
+    // Valid token downloads PDF with no-store & noindex headers
+    const pdfRes = await server.fetch(new Request(interiorUrl));
+    expect(pdfRes.status).toBe(200);
+    expect(pdfRes.headers.get('content-type')).toBe('application/pdf');
+    expect(pdfRes.headers.get('x-robots-tag')).toContain('noindex');
+    const pdfBytes = new Uint8Array(await pdfRes.arrayBuffer());
+    expect(new TextDecoder().decode(pdfBytes.slice(0, 5))).toBe('%PDF-');
+
+    // Tampered signature -> 401
+    const tamperedUrl = `${interiorUrl.slice(0, -4)}XXXX`;
+    expect((await server.fetch(new Request(tamperedUrl))).status).toBe(401);
+
+    // Create a print job, then test invalid webhook HMAC (401) and valid webhook updating existing job (200)
+    const jobRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_JOBS_ROUTE}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          quantity: 1,
+          shippingAddress: SAMPLE_ADDRESS,
+          contactEmail: 'steward@archive.example',
+        }),
+      })
+    );
+    expect(jobRes.status).toBe(201);
+    const { job } = (await jobRes.json()) as { job: { jobId: string } };
+
+    // Invalid webhook signature -> 401
+    const invalidSigRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_WEBHOOK_LULU_ROUTE}`, {
+        method: 'POST',
+        headers: { 'Lulu-HMAC-SHA256': '0000deadbeef' },
+        body: JSON.stringify({ topic: 'PRINT_JOB_STATUS_CHANGED', data: { id: job.jobId } }),
+      })
+    );
+    expect(invalidSigRes.status).toBe(401);
+
+    // Valid webhook updating existing job to SHIPPED with tracking URL + revoking artifacts
+    const shippedBytes = new TextEncoder().encode(
+      JSON.stringify({
+        topic: 'PRINT_JOB_STATUS_CHANGED',
+        data: {
+          id: job.jobId,
+          status: { name: 'SHIPPED', message: 'Dispatched via USPS Priority' },
+          line_items: [{ tracking_urls: ['https://tracking.example/usps-123'] }],
+        },
+      })
+    );
+    const shippedSig = await signLuluWebhookHmacHex('wh-secret-existing', shippedBytes);
+    const shippedRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_WEBHOOK_LULU_ROUTE}`, {
+        method: 'POST',
+        headers: { 'Lulu-HMAC-SHA256': shippedSig },
+        body: shippedBytes,
+      })
+    );
+    expect(shippedRes.status).toBe(200);
+    expect(await shippedRes.json()).toMatchObject({
+      accepted: true,
+      updated: true,
+      job_id: job.jobId,
+      status: 'shipped',
+    });
+
+    // Advance clock past artifact TTL (48h+) so cover token expires and triggers cleanup
+    (ports.clock as FixedClock).advanceMs(72 * 60 * 60 * 1000);
+    expect((await server.fetch(new Request(coverUrl))).status).toBe(401);
+  });
+  it('covers disabled plugin state, job privacy/contact errors, live job refresh merge, revoked media, and signed malformed artifact tokens', async () => {
+    // 1. Disabled plugin option
+    const disabled = createBookPublishingServerPlugin({ enabled: false });
+    expect(disabled.status).toBe('disabled');
+    expect(disabled.getStatus?.()).toMatchObject({ status: 'disabled' });
+
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    const adminCookie = await seedAdminAndPerson(ports);
+    const signingSecret = 'fixed-signing-secret-for-malformed-tokens-32';
+
+    let refreshTracking: string[] = [];
+    const baseMock = createMockBookPublisherAdapter();
+    const refreshProvider: BookPublisherProvider = {
+      ...baseMock,
+      getPrintJobStatus: async (jobId) => ({
+        providerId: 'mock',
+        jobId,
+        externalId: jobId,
+        title: `Refreshed ${jobId}`,
+        status: 'in_production',
+        statusDetail: refreshTracking.length > 0 ? 'Printing' : undefined,
+        trackingUrls: refreshTracking,
+        sandbox: true,
+        quantity: 1,
+        spec: {
+          trimPreset: 'us-letter-landscape',
+          binding: 'hardcover-casewrap-glossy',
+          paperStock: '80lb-coated-white-color',
+          interiorPageCount: 24,
+        },
+        updatedAt: '2026-11-28T12:00:00.000Z',
+      }),
+    };
+
+    const plugin = createBookPublishingServerPlugin({
+      defaultProvider: 'mock',
+      defaultEnvironment: 'sandbox',
+      artifactSigningSecret: signingSecret,
+      publisherFactory: () => refreshProvider,
+    });
+    const server = createKinloomServer({
+      siteConfig,
+      ports: { ...ports, plugins: [plugin] },
+      sessionSecret: SESSION_SECRET,
+    });
+
+    const authHeaders = {
+      cookie: adminCookie,
+      origin: 'https://archive.example',
+      'content-type': 'application/json',
+    };
+
+    // 2. POST /jobs with private edition + includeLiving=false -> 422 privacy error
+    const jobPrivErr = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_JOBS_ROUTE}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          quantity: 1,
+          shippingAddress: SAMPLE_ADDRESS,
+          contactEmail: 'steward@archive.example',
+          edition: 'private',
+          includeLiving: false,
+        }),
+      })
+    );
+    expect(jobPrivErr.status).toBe(422);
+
+    // 3. GET /jobs/:id when job is NOT yet cached locally (fresh provider lookup)
+    refreshTracking = [];
+    const uncachedRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_JOBS_ROUTE}/remote-job-42`, {
+        headers: { cookie: adminCookie },
+      })
+    );
+    expect(uncachedRes.status).toBe(200);
+    expect(((await uncachedRes.json()) as { job: { jobId: string } }).job.jobId).toBe('remote-job-42');
+
+    // 4. GET /jobs/:id again when job IS cached locally (merges refreshed status + trackingUrls)
+    refreshTracking = ['https://track.example/merged-42'];
+    const mergedRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_JOBS_ROUTE}/remote-job-42`, {
+        headers: { cookie: adminCookie },
+      })
+    );
+    expect(mergedRes.status).toBe(200);
+    const mergedJson = (await mergedRes.json()) as { job: { trackingUrls: string[] } };
+    expect(mergedJson.job.trackingUrls).toEqual(['https://track.example/merged-42']);
+
+    // 5. Signed artifact tokens with malformed JSON, missing fields, unsafe aid, and missing stored media
+    const key = await crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(signingSecret),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign']
+    );
+    const signPayload = async (rawPayload: string): Promise<string> => {
+      const b64 = Buffer.from(rawPayload, 'utf8').toString('base64url');
+      const sigBuf = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(b64));
+      const sig = Buffer.from(sigBuf).toString('base64url');
+      return `${b64}.${sig}`;
+    };
+
+    const futureExp = Date.parse(ports.clock.nowIso()) + 3_600_000;
+    const badTokens = await Promise.all([
+      signPayload('{not-json'),
+      signPayload(JSON.stringify({ wrong: true })),
+      signPayload(JSON.stringify({ aid: '../escape', exp: futureExp })),
+      signPayload(JSON.stringify({ aid: 'art_missing_media_1234', exp: futureExp })),
+    ]);
+    for (const tok of badTokens) {
+      const res = await server.fetch(
+        new Request(`https://archive.example${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${tok}`)
+      );
+      expect(res.status).toBe(401);
+    }
+  });
 });

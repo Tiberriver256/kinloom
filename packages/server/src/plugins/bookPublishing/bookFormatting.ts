@@ -85,9 +85,25 @@ export function formatArchivalDate(raw?: string | null): string {
     return '';
   }
   const trimmed = raw.trim();
+  const isBefore = trimmed.startsWith('../');
+  const isAfter = trimmed.endsWith('/..');
+  if (trimmed.includes('/') && !isBefore && !isAfter) {
+    const [rawStart, rawEnd] = trimmed.split('/', 2);
+    const startFmt = formatArchivalDate(rawStart);
+    const endFmt = formatArchivalDate(rawEnd);
+    if (startFmt && endFmt) {
+      return `${startFmt}–${endFmt}`;
+    }
+  }
   const isApprox = trimmed.includes('~');
   const isUncertain = trimmed.includes('?');
-  const cleaned = trimmed.replaceAll(/[~?]/g, '').split('T')[0] ?? '';
+  const cleaned =
+    trimmed
+      .replace(/^\.\.\//, '')
+      .replace(/\/\.\.$/, '')
+      .replaceAll(/[~?]/g, '')
+      .split('T')[0] ?? '';
+  const boundPrefix = isBefore ? 'Before ' : isAfter ? 'After ' : isApprox ? 'c. ' : '';
 
   const fullMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(cleaned);
   if (fullMatch) {
@@ -96,7 +112,7 @@ export function formatArchivalDate(raw?: string | null): string {
     const day = Number(fullMatch[3]);
     const monthName = MONTHS_FULL[monthIdx];
     if (monthName && day >= 1 && day <= 31) {
-      const prefix = isApprox ? 'c. ' : '';
+      const prefix = boundPrefix;
       const suffix = isUncertain ? ' (uncertain)' : '';
       return `${prefix}${day} ${monthName} ${year}${suffix}`;
     }
@@ -108,13 +124,13 @@ export function formatArchivalDate(raw?: string | null): string {
     const monthIdx = Number(ymMatch[2]) - 1;
     const monthName = MONTHS_FULL[monthIdx];
     if (monthName) {
-      return `${isApprox ? 'c. ' : ''}${monthName} ${year}${isUncertain ? ' (uncertain)' : ''}`;
+      return `${boundPrefix}${monthName} ${year}${isUncertain ? ' (uncertain)' : ''}`;
     }
   }
 
   const yMatch = /^(\d{4})$/.exec(cleaned);
   if (yMatch) {
-    return `${isApprox ? 'c. ' : ''}${yMatch[1]}${isUncertain ? '?' : ''}`;
+    return `${boundPrefix}${yMatch[1]}${isUncertain ? '?' : ''}`;
   }
 
   return typographize(trimmed);
@@ -174,9 +190,42 @@ export function cleanArchivalProvenance(raw?: string | null): string {
     raw
       .replace(/\s*\(Public Domain[^)]*\)/gi, '')
       .replace(/\s*via Wikimedia Commons/gi, '')
+      .replace(/;?\s*all subjects confirmed deceased/gi, '')
+      .replace(/\s*\([^)]*\.(?:jpe?g|png|webp|tif)\)/gi, '')
+      .replace(/,?\s*image\s+\S+\.(?:jpe?g|png|webp|tif)/gi, '')
+      .replace(/,?\s*\S+\.(?:jpe?g|png|webp|tif)\b/gi, '')
       .replace(/\s*·\s*$/g, '')
+      .replace(/\.+$/g, '')
       .trim()
   );
+}
+
+export function cleanArchivalCaptionText(caption: string): string {
+  return typographize(
+    caption
+      .replace(/;?\s*all subjects confirmed deceased/gi, '')
+      .replace(/,?\s*captioned\s+[‘'""][^’'""]+[’'""]/gi, '')
+      .replace(/\s*\(LCCN\s+[^)]+\)/gi, '')
+      .replace(/\([‘']([^’']+)[’']\)/g, '(“$1”)')
+      .replace(/\.+$/g, '')
+      .trim()
+  );
+}
+
+export function restoreNordicPlaceDiacritics(text: string): string {
+  return text
+    .replace(/\bAlvsborgs lan\b/g, 'Älvsborgs län')
+    .replace(/\bOrebro lan\b/gi, 'Örebro län')
+    .replace(/\bHosjo Parish\b/gi, 'Hösjö Parish')
+    .replace(/\bCarl Erik Sjogren\b/g, 'Carl Erik Sjögren')
+    .replace(/\bAnders Sjogren\b/g, 'Anders Sjögren')
+    .replace(/\bStina Nystrom\b/g, 'Stina Nyström')
+    .replace(/\bVastergotland\b/g, 'Västergötland')
+    .replace(/\bVastra Gotaland\b/g, 'Västra Götaland')
+    .replace(/\bHjulsjo\b/g, 'Hjulsjö')
+    .replace(/\bOstergotland\b/g, 'Östergötland')
+    .replace(/\bOsterbotten\b/g, 'Österbotten')
+    .replace(/\bTerjarv\b/g, 'Terjärv');
 }
 
 export function cleanPlateTitle(caption: string): string {
@@ -190,8 +239,11 @@ export function formatUniquePlateMeta(
 ): string {
   const capLow = caption.toLowerCase();
   const yearMatch = dateEdtf ? /(\d{4})/.exec(dateEdtf) : null;
-  const datePart =
-    dateEdtf && (!yearMatch?.[1] || !capLow.includes(yearMatch[1])) ? formatArchivalDate(dateEdtf) : '';
+  const decadeStr = yearMatch?.[1] ? `${yearMatch[1].slice(0, 3)}0s` : '';
+  const hasYearOrDecade = Boolean(
+    yearMatch?.[1] && (capLow.includes(yearMatch[1]) || (decadeStr && capLow.includes(decadeStr)))
+  );
+  const datePart = dateEdtf && !hasYearOrDecade ? formatArchivalDate(dateEdtf) : '';
   let cleanedProv = cleanArchivalProvenance(provenance);
   if (cleanedProv) {
     // Strip leading photographer credit if already named in the caption (e.g. Alexander Gardner, Mathew Brady)
@@ -206,6 +258,14 @@ export function formatUniquePlateMeta(
         cleanedProv = cleanedProv.slice(commaIdx + 1).trim();
       }
     }
+    // Trim trailing studio/city echo after Find a Grave Memorial ID if studio is already named in caption
+    cleanedProv = cleanedProv.replace(
+      /(Find a Grave Memorial\s+\d+),\s*([^,]+),.*$/i,
+      (full, fgPart, studioPart) => {
+        const firstWord = String(studioPart).trim().split(/\s+/)[0]?.toLowerCase() ?? '';
+        return firstWord.length >= 4 && capLow.includes(firstWord) ? String(fgPart) : full;
+      }
+    );
     const provLow = cleanedProv.toLowerCase();
     if (capLow.includes(provLow.slice(0, Math.min(24, provLow.length)))) {
       cleanedProv = '';
@@ -299,6 +359,7 @@ export function stripMarkdownLinksAndImages(input: string): string {
 export function stripMarkdownToPlain(md: string): string {
   return typographize(
     stripMarkdownLinksAndImages(md)
+      .replaceAll(/\[\^[^\]]+\]/g, '')
       .replaceAll(/^#{1,6}\s+/gm, '')
       .replaceAll(/[*_`~]/g, '')
       .replaceAll(/\r?\n{2,}/g, '\n\n')
@@ -310,10 +371,87 @@ export function stripMarkdownToPlain(md: string): string {
  * Renders Markdown narrative prose into continuous, un-broken archival HTML paragraphs
  * (preserving bold/italic emphasis and unwrapping hard single-line breaks).
  */
-export function renderMarkdownParagraphsHtml(
+export interface InlineProofToken {
+  readonly sourceId: string;
+  readonly mediaId?: string | undefined;
+  readonly footnoteNum?: number | undefined;
+}
+
+export interface RenderedNarrativeBlock {
+  readonly kind: 'heading' | 'paragraph';
+  readonly html: string;
+  readonly plainText: string;
+  readonly proofRefs: readonly InlineProofToken[];
+}
+
+/**
+ * Formats an archival proof exhibit caption for inline print placement:
+ * strips internal stitching/redaction production boilerplate and trims cleanly
+ * at a natural sentence or clause boundary so captions stay crisp (2–3 lines).
+ */
+export function formatInlineProofCaption(caption: string, maxChars = 340): string {
+  const cleaned = typographize(
+    caption
+      .replace(/\s*Stitched header[^.]*\.?/gi, '')
+      .replace(/\s*Unrelated neighbor rows[^.]*\.?/gi, '')
+      .replace(/\s*Names of potentially living[^.]*\.?/gi, '')
+      .replace(/\s*Living children[^.]*\.?/gi, '')
+      .replace(/;\s*line\s+\d+\s+redacted[^.]*\.?/gi, '.')
+      .replace(/;\s*younger children[^.]*\.?/gi, '.')
+      .replace(/;\s*all subjects confirmed deceased/gi, '')
+      .replace(/\s*\(Find a Grave Memorial[^)]+\)/gi, '')
+      // Convert numeric page/line/year ranges to en-dashes while preserving NARA ED codes (ED 59-33, ED 21-7)
+      .replace(/(?<!\bED\s)(\d+)-(\d+)/g, '$1–$2')
+      .replace(/\b(ED\s+\d+)–(\d+)/g, '$1-$2')
+      // Close spaced date ranges per CMOS 6.78 (FEB 25 1924 - AUG 24 2005 -> FEB 25 1924–AUG 24 2005)
+      .replace(/(\d{4})\s+[-–]\s+([A-Z]{3,9}\s+\d{1,2}\s+\d{4}|\d{4})/g, '$1–$2')
+      .replace(/\s{2,}/g, ' ')
+      .replace(/\.+$/g, '')
+      .trim()
+  );
+  if (!cleaned) return '';
+  if (cleaned.length <= maxChars) {
+    return `${cleaned}.`;
+  }
+  // Break ONLY at a complete sentence boundary (never mid-clause, never mid-parenthesis, never after abbreviations like pp.)
+  const sentenceEndRe =
+    /(?<!\b[A-Z])(?<!\b(?:St|Dr|Sr|Jr|Mr|Mrs|Ms|No|Nos|Ed|Vol|Rev|ca|pp|p|fol|fols|Co|Twp|Dist|Dept|Sec|Fig|approx|vs|etc))\.\s+/g;
+  let bestEnd = 0;
+  for (const m of cleaned.matchAll(sentenceEndRe)) {
+    const endIdx = (m.index ?? 0) + 1;
+    if (endIdx > maxChars) continue;
+    const prefix = cleaned.slice(0, endIdx);
+    const openParens = (prefix.match(/\(/g) ?? []).length;
+    const closeParens = (prefix.match(/\)/g) ?? []).length;
+    if (openParens > closeParens) continue;
+    bestEnd = endIdx;
+  }
+  if (bestEnd >= 55) {
+    return `${cleaned.slice(0, bestEnd).replace(/\.+$/g, '').trim()}.`;
+  }
+  // Fallback: close cleanly before a trailing open parenthesis or semicolon clause without raw ellipsis
+  const semiIdx = cleaned.lastIndexOf(';', maxChars);
+  if (semiIdx >= 65) {
+    return `${cleaned.slice(0, semiIdx).trim()}.`;
+  }
+  return `${cleaned}.`;
+}
+
+/**
+ * Renders Markdown narrative prose into structured archival HTML blocks while
+ * properly parsing both `[^source_id]` and `[^source_id|media_id]` inline proof
+ * citation tokens so print biographies carry CMOS superscripts AND link each
+ * paragraph to its cited primary-source proof scans.
+ */
+export function renderMarkdownBlocksWithProofs(
   md: string,
-  options?: { readonly dropCapFirst?: boolean | undefined; readonly citeSuperscript?: string | undefined }
-): string[] {
+  options?: {
+    readonly dropCapFirst?: boolean | undefined;
+    readonly citeSuperscript?: string | undefined;
+    readonly resolveFootnote?: ((sourceId: string) => number | null) | undefined;
+    readonly stripLeadingH1?: boolean | undefined;
+  }
+): RenderedNarrativeBlock[] {
   const cleaned = stripMarkdownLinksAndImages(md).replaceAll(/\r\n/g, '\n').trim();
   if (!cleaned) {
     return [];
@@ -324,18 +462,36 @@ export function renderMarkdownParagraphsHtml(
     .map((b) => b.trim())
     .filter(Boolean);
 
-  const htmlBlocks: string[] = [];
+  const blocks: RenderedNarrativeBlock[] = [];
   let appliedDropCap = false;
 
+  let isFirstBlock = true;
   for (const block of rawBlocks) {
+    const h1Match = /^#\s+(.+)$/.exec(block);
+    if (h1Match && isFirstBlock && options?.stripLeadingH1) {
+      isFirstBlock = false;
+      continue;
+    }
+    isFirstBlock = false;
     const headingMatch = /^#{1,6}\s+(.+)$/.exec(block);
     if (headingMatch?.[1]) {
-      htmlBlocks.push(`<h4 class="bio-subhead">${escapeHtml(typographize(headingMatch[1].trim()))}</h4>`);
+      const normalizedHead = typographize(headingMatch[1].trim()).replace(/\b(?:ca|CA|Ca)\.\s*/g, 'c. ');
+      // Protect lowercase scholarly "c." from CSS text-transform: uppercase on .bio-subhead
+      const headHtml = escapeHtml(normalizedHead).replace(/\bc\.\s*/g, '<span class="no-caps">c.</span> ');
+      blocks.push({
+        kind: 'heading',
+        html: `<h4 class="bio-subhead">${headHtml}</h4>`,
+        plainText: normalizedHead,
+        proofRefs: [],
+      });
       continue;
     }
     // Unwrap single newlines inside a paragraph so text flows cleanly with zero sawtooth orphans
     const joined = typographize(
       block
+        .replace(/\(`(?:per|src|evt|pla|med)_[a-z0-9_]+`\s*,\s*/gi, '(')
+        .replace(/\s*\(`(?:per|src|evt|pla|med)_[a-z0-9_]+`\)/gi, '')
+        .replace(/`(?:per|src|evt|pla|med)_[a-z0-9_]+`/gi, '')
         .replaceAll(/\n+/g, ' ')
         .replaceAll(/\s{2,}/g, ' ')
         .trim()
@@ -343,29 +499,81 @@ export function renderMarkdownParagraphsHtml(
     if (!joined) {
       continue;
     }
-    // Inline bold/italic conversion on escaped HTML
-    let formatted = escapeHtml(joined)
+
+    const proofRefs: InlineProofToken[] = [];
+    // Inline bold/italic and [^src_id] or [^src_id|med_id] footnote token conversion on escaped HTML
+    const formatted = escapeHtml(joined)
       .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-      .replace(/\*([^*]+)\*/g, '<em>$1</em>');
+      .replace(/\*([^*]+)\*/g, '<em>$1</em>')
+      .replace(/(?:\s*\[\^[^\]]+\])+/g, (cluster) => {
+        const nums: number[] = [];
+        for (const m of cluster.matchAll(/\[\^([^\]]+)\]/g)) {
+          const rawToken = (m[1] ?? '').trim();
+          const pipeIdx = rawToken.indexOf('|');
+          const sourceId = (pipeIdx >= 0 ? rawToken.slice(0, pipeIdx) : rawToken).trim();
+          const mediaId = pipeIdx >= 0 ? rawToken.slice(pipeIdx + 1).trim() || undefined : undefined;
+          const n = options?.resolveFootnote?.(sourceId) ?? null;
+          if (n && !nums.includes(n)) {
+            nums.push(n);
+          }
+          if (sourceId) {
+            proofRefs.push({
+              sourceId,
+              mediaId,
+              footnoteNum: n ?? undefined,
+            });
+          }
+        }
+        return nums.length > 0
+          ? `<sup class="cite-ref">${nums.toSorted((a, b) => a - b).join(',')}</sup>`
+          : '';
+      });
 
     const isFirstProse = !appliedDropCap && Boolean(options?.dropCapFirst);
     if (isFirstProse) {
       appliedDropCap = true;
     }
     const cls = isFirstProse ? 'bio-para bio-para-opening' : 'bio-para';
-    htmlBlocks.push(`<p class="${cls}">${formatted}</p>`);
+    const plainText = joined
+      .replaceAll(/\[\^[^\]]+\]/g, '')
+      .replaceAll(/[*_`~]/g, '')
+      .trim();
+    blocks.push({
+      kind: 'paragraph',
+      html: `<p class="${cls}">${formatted}</p>`,
+      plainText,
+      proofRefs,
+    });
   }
 
-  if (options?.citeSuperscript && htmlBlocks.length > 0) {
-    const lastIdx = htmlBlocks.length - 1;
-    const last = htmlBlocks[lastIdx];
-    if (last?.endsWith('</p>')) {
-      htmlBlocks[lastIdx] =
-        `${last.slice(0, -4)}<sup class="cite-ref">${escapeHtml(options.citeSuperscript)}</sup></p>`;
+  // Only append fallback narrative-level superscript if NO inline footnotes were already rendered
+  const hasAnyInlineSup = blocks.some((b) => b.html.includes('class="cite-ref"'));
+  if (!hasAnyInlineSup && options?.citeSuperscript && blocks.length > 0) {
+    for (let i = blocks.length - 1; i >= 0; i -= 1) {
+      const target = blocks[i];
+      if (target && target.kind === 'paragraph' && target.html.endsWith('</p>')) {
+        blocks[i] = {
+          ...target,
+          html: `${target.html.slice(0, -4)}<sup class="cite-ref">${escapeHtml(options.citeSuperscript)}</sup></p>`,
+        };
+        break;
+      }
     }
   }
 
-  return htmlBlocks;
+  return blocks;
+}
+
+export function renderMarkdownParagraphsHtml(
+  md: string,
+  options?: {
+    readonly dropCapFirst?: boolean | undefined;
+    readonly citeSuperscript?: string | undefined;
+    readonly resolveFootnote?: ((sourceId: string) => number | null) | undefined;
+    readonly stripLeadingH1?: boolean | undefined;
+  }
+): string[] {
+  return renderMarkdownBlocksWithProofs(md, options).map((b) => b.html);
 }
 
 /**
@@ -376,7 +584,15 @@ export function formatEvidenceExplainedSource(
   src: SourceRecord,
   asHtml = false
 ): { readonly text: string; readonly html: string } {
-  let rawCitation = typographize(src.citation.trim()).replace(/\.+$/, '');
+  let rawCitation = typographize(src.citation.trim()).replace(/\.+$/, '').replace(/”,/g, ',”');
+  // Convert remaining ASCII numeric page/line/year ranges to proper en-dashes (CMOS 6.78)
+  rawCitation = rawCitation.replace(/(\d+)-(\d+)/g, '$1–$2');
+  // Expand postal abbreviation in imprint (e.g., Shepherdsville, KY: -> Shepherdsville, Kentucky:)
+  rawCitation = rawCitation.replace(/,\s*KY:/g, ', Kentucky:');
+  // Correct NARA Record Group 64 -> Record Group 29 on U.S. Federal Census citations
+  if (/federal\s+census|united\s+states\s+census|\b1[789]\d0\s+u\.?s\.?\s+census/i.test(rawCitation)) {
+    rawCitation = rawCitation.replace(/Record Group\s+64\b/gi, 'Record Group 29');
+  }
   // Collapse accidental duplicate repository echoes inside raw citation strings (e.g. Library of Virginia)
   rawCitation = rawCitation.replace(/(Library of Virginia)([^.]*?)[,;]\s*Library of Virginia/gi, '$1$2');
   const parts: string[] = [rawCitation];
@@ -424,6 +640,7 @@ export function formatEvidenceExplainedSource(
   let html = escapeHtml(text);
   const titlePatterns = [
     /History of the Town of Hingham(?:, Massachusetts)?/g,
+    /The General Armory of England, Scotland, Ireland, and Wales/g,
     /The Paternity of Abraham Lincoln/g,
     /Nancy Hanks: The Story of Abraham Lincoln’s Mother/g,
     /Evening Star/g,
@@ -434,10 +651,22 @@ export function formatEvidenceExplainedSource(
     /Lincoln Lore/g,
     /Vital Records of Hingham/g,
     /Register of Deeds/g,
+    /The Rariden Story/g,
+    /Bullitt County Marriages\s+1797[–-]1872/g,
+    /Internet Archive/g,
+    /Find a Grave/g,
+    /FamilySearch/g,
+    /Newspapers\.com/g,
   ];
   for (const pat of titlePatterns) {
     html = html.replace(pat, (m) => `<em>${m}</em>`);
   }
+  // General CMOS book-title rule: italicize capitalized titles immediately preceding a parenthetical imprint "(City: Publisher, Year)"
+  html = html.replace(
+    /(,\s+)([A-Z][^,;()<>]{5,89}?)(\s+\((?!negative\s+search)[^()]*?:[^()]*?\d{4}[^()]*?\))/g,
+    (_m, pre: string, title: string, imprint: string) =>
+      title.includes('<em>') ? `${pre}${title}${imprint}` : `${pre}<em>${title.trim()}</em>${imprint}`
+  );
 
   return { text, html: asHtml ? html : text };
 }
@@ -494,4 +723,30 @@ export function isRenderableImageUri(file?: string | null): boolean {
     f.startsWith('/') ||
     /\.(?:jpe?g|png|webp|gif|svg)$/i.test(f)
   );
+}
+
+/**
+ * Collapses consecutive footnote numbers into compact CMOS en-dash ranges
+ * (e.g. [74, 93, 104, 105, 107, 108, 109] -> "74,93,104–105,107–109").
+ */
+export function formatCompactNoteRefs(nums: readonly number[]): string {
+  const unique = [...new Set(nums)].toSorted((a, b) => a - b);
+  const first = unique[0];
+  if (first === undefined) return '';
+  const parts: string[] = [];
+  let start = first;
+  let prev = start;
+  for (let i = 1; i < unique.length; i += 1) {
+    const cur = unique[i];
+    if (cur === undefined) continue;
+    if (cur === prev + 1) {
+      prev = cur;
+    } else {
+      parts.push(start === prev ? String(start) : `${start}–${prev}`);
+      start = cur;
+      prev = cur;
+    }
+  }
+  parts.push(start === prev ? String(start) : `${start}–${prev}`);
+  return parts.join(',');
 }

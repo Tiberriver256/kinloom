@@ -852,9 +852,15 @@ describe('bookPlates, bookStyles, compiler, and pdfEngine end-to-end archival co
       },
     });
 
-    expect(denseCompiled.interiorHtml).toContain('Historical Place Gazetteer (Continued)');
-    expect(denseCompiled.interiorHtml).toContain('Source Citations &amp; Endnotes (Continued)');
-    expect(denseCompiled.interiorHtml).toContain('Archival Plates (Continued)');
+    expect(denseCompiled.interiorHtml).toContain(
+      'Historical Place Gazetteer <span class="heading-continued">(continued)</span>'
+    );
+    expect(denseCompiled.interiorHtml).toContain(
+      'Source Citations &amp; Provenance Endnotes <span class="heading-continued">(continued)</span>'
+    );
+    expect(denseCompiled.interiorHtml).toContain(
+      'Archival Plates <span class="heading-continued">(continued)</span>'
+    );
 
     const renderer = createDeterministicPdfRenderer();
     const intPdf = await renderer.renderInterior(denseCompiled);
