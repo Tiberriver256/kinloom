@@ -702,7 +702,7 @@ export function renderPriestleyChartSvg(
       <text x="1032" y="2310" font-family="${PRINT_SERIF_FONT}" font-size="15" fill="${activeTheme.ink}">Portrait cameo</text>
 
       <text x="${W / 2}" y="2284" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="17.5" font-weight="600" fill="${activeTheme.ink}" ${TNUM_ATTR}>${esc(physicalSizeLabel)} · Scale ${yearMin}–${yearMax} (${yearMax - yearMin} Years)</text>
-      <text x="${W / 2}" y="2310" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="12.5" fill="${activeTheme.inkSecondary}" ${TNUM_ATTR}>${archive.stats.peopleCount} DOCUMENTED LIVES · ${archive.stats.portraitsCount} PORTRAITS · ${esc(yearSpan)}${archive.stats.redactedCount > 0 ? ` · ${archive.stats.redactedCount} LIVING REDACTED` : ''}</text>
+      <text x="${W / 2}" y="2310" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="12.5" fill="${activeTheme.inkSecondary}" ${TNUM_ATTR}>${archive.stats.peopleCount} ${archive.stats.peopleCount === 1 ? 'DOCUMENTED LIFE' : 'DOCUMENTED LIVES'} · ${archive.stats.portraitsCount} ${archive.stats.portraitsCount === 1 ? 'PORTRAIT' : 'PORTRAITS'} · ${esc(yearSpan)}${archive.stats.redactedCount > 0 ? ` · ${archive.stats.redactedCount} LIVING REDACTED` : ''}</text>
 
       ${renderBuiltWithKinloomBadge({ x: 3380, y: 2270, palette: activeTheme.id, scale: 1.45 })}
     </g>

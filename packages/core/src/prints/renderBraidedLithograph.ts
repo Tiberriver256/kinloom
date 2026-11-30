@@ -821,7 +821,7 @@ export function renderBraidedLithographSvg(
           <line x1="-0.8" y1="0" x2="${(rulerTotalW + 0.8).toFixed(1)}" y2="0" stroke="${activeTheme.ink}" stroke-width="1.6" shape-rendering="crispEdges" />
           ${rulerTicks.join('\n')}
         </g>
-        <text x="0" y="${denseColumns ? 94 : 108}" font-family="${PRINT_MONO_FONT}" font-size="12" fill="${activeTheme.inkSecondary}" letter-spacing="0.4" ${TNUM_ATTR}>${archive.stats.peopleCount} DOCUMENTED LIVES · ${archive.stats.portraitsCount} PORTRAITS${archive.stats.redactedCount > 0 ? ` · ${archive.stats.redactedCount} LIVING REDACTED` : ''}</text>
+        <text x="0" y="${denseColumns ? 94 : 108}" font-family="${PRINT_MONO_FONT}" font-size="12" fill="${activeTheme.inkSecondary}" letter-spacing="0.4" ${TNUM_ATTR}>${archive.stats.peopleCount} ${archive.stats.peopleCount === 1 ? 'DOCUMENTED LIFE' : 'DOCUMENTED LIVES'} · ${archive.stats.portraitsCount} ${archive.stats.portraitsCount === 1 ? 'PORTRAIT' : 'PORTRAITS'}${archive.stats.redactedCount > 0 ? ` · ${archive.stats.redactedCount} LIVING REDACTED` : ''}</text>
         <text x="0" y="${denseColumns ? 118 : 134}" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="14.5" fill="${activeTheme.inkMuted}">Kinloom Architectural Braided Lineage · ${esc(activeTheme.editionNote)}</text>
       </g>
 

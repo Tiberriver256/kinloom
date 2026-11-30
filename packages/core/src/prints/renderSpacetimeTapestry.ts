@@ -1663,12 +1663,12 @@ export function renderSpacetimeTapestrySvg(
 
       <polygon points="52,518 59,526 52,534 45,526" fill="${activeTheme.rubricFill}" stroke="${activeTheme.plotBg}" stroke-width="1.3" />
       <text x="98" y="524" font-family="${PRINT_SERIF_FONT}" font-size="14.5" font-weight="600" fill="${activeTheme.rubric}">Historical Milestone Pin</text>
-      <text x="98" y="542" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="12.8" fill="${activeTheme.inkMuted}" ${TNUM_ATTR}>${eventCalloutsSvg.length} turning points pinned</text>
+      <text x="98" y="542" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="12.8" fill="${activeTheme.inkMuted}" ${TNUM_ATTR}>${eventCalloutsSvg.length} ${eventCalloutsSvg.length === 1 ? 'turning point' : 'turning points'} pinned</text>
 
       <circle cx="52" cy="578" r="15" fill="${activeTheme.eraEven}" stroke="${activeTheme.ink}" stroke-width="1.8" />
       <circle cx="52" cy="578" r="19" fill="none" stroke="${activeTheme.gold}" stroke-width="1.2" />
       <text x="98" y="576" font-family="${PRINT_SERIF_FONT}" font-size="14.5" font-weight="600" fill="${activeTheme.ink}">Archival Portrait Cameo</text>
-      <text x="98" y="594" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="12.8" fill="${activeTheme.inkMuted}" ${TNUM_ATTR}>${archive.stats.portraitsCount} primary photographs embedded</text>
+      <text x="98" y="594" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="12.8" fill="${activeTheme.inkMuted}" ${TNUM_ATTR}>${archive.stats.portraitsCount} ${archive.stats.portraitsCount === 1 ? 'primary photograph' : 'primary photographs'} embedded</text>
     </g>
 
     <g transform="translate(96, 1594)">
@@ -1679,19 +1679,19 @@ export function renderSpacetimeTapestrySvg(
         [
           String(archive.stats.peopleCount),
           'DOCUMENTED LIVES',
-          `${archive.stats.generationsCount} generations${archive.stats.redactedCount > 0 ? ` · ${archive.stats.redactedCount} redacted` : ''}`,
+          `${archive.stats.generationsCount} ${archive.stats.generationsCount === 1 ? 'generation' : 'generations'}${archive.stats.redactedCount > 0 ? ` · ${archive.stats.redactedCount} redacted` : ''}`,
         ],
         [
           String(archive.stats.placesCount),
           'HISTORICAL PLACES',
-          `${archive.placeBands.length} geographic corridors`,
+          `${archive.placeBands.length} ${archive.placeBands.length === 1 ? 'geographic corridor' : 'geographic corridors'}`,
         ],
         [String(archive.stats.spansCount), 'RESIDENCE SPANS', 'Documented domiciles plotted'],
         [String(archive.migrationTransitions), 'MIGRATION ARCS', 'Cross-corridor Bézier curves'],
         [
           String(archive.stats.eventsCount),
           'ARCHIVAL EVENTS',
-          `${eventCalloutsSvg.length} milestones pinned`,
+          `${eventCalloutsSvg.length} ${eventCalloutsSvg.length === 1 ? 'milestone' : 'milestones'} pinned`,
         ],
         [photoStatValue, 'PRIMARY PHOTOGRAPHS', photoStatSub],
       ]
@@ -1859,8 +1859,8 @@ export function renderSpacetimeTapestrySvg(
 
     <rect x="4326" y="88" width="334" height="114" rx="3" fill="${activeTheme.panelBg}" stroke="${activeTheme.ruleMuted}" stroke-width="1.2" />
     <text x="4346" y="114" font-family="${PRINT_MONO_FONT}" font-size="13" font-weight="600" fill="${activeTheme.ink}" letter-spacing="1.8">VERIFIED ARCHIVAL CORPUS</text>
-    <text x="4346" y="141" font-family="${PRINT_SERIF_FONT}" font-size="18.5" font-weight="600" fill="${activeTheme.ink}" ${TNUM_ATTR}>${archive.stats.peopleCount} Lives · ${archive.stats.placesCount} Places · ${archive.stats.spansCount} Spans</text>
-    <text x="4346" y="166" font-family="${PRINT_MONO_FONT}" font-size="12" fill="${activeTheme.inkMuted}" ${TNUM_ATTR}>${archive.stats.eventsCount} EVENTS · ${archive.stats.portraitsCount} PORTRAITS · ${archive.placeFrieze.length} PLACES</text>
+    <text x="4346" y="141" font-family="${PRINT_SERIF_FONT}" font-size="18.5" font-weight="600" fill="${activeTheme.ink}" ${TNUM_ATTR}>${archive.stats.peopleCount} ${archive.stats.peopleCount === 1 ? 'Life' : 'Lives'} · ${archive.stats.placesCount} ${archive.stats.placesCount === 1 ? 'Place' : 'Places'} · ${archive.stats.spansCount} ${archive.stats.spansCount === 1 ? 'Span' : 'Spans'}</text>
+    <text x="4346" y="166" font-family="${PRINT_MONO_FONT}" font-size="12" fill="${activeTheme.inkMuted}" ${TNUM_ATTR}>${archive.stats.eventsCount} ${archive.stats.eventsCount === 1 ? 'EVENT' : 'EVENTS'} · ${archive.stats.portraitsCount} PORTRAITS · ${archive.placeFrieze.length} PLACES</text>
     <text x="4346" y="188" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="13" fill="${activeTheme.rubric}" ${TNUM_ATTR}>${archive.stats.redactedCount > 0 ? `${archive.stats.redactedCount} Living Record${archive.stats.redactedCount === 1 ? '' : 's'} Redacted for Privacy` : 'Public Privacy-Filtered Edition'}</text>
 
     <line x1="96" y1="226" x2="4660" y2="226" stroke="${activeTheme.ruleMuted}" stroke-width="1.4" />

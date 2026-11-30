@@ -1,21 +1,28 @@
 /* ==========================================================================
    Global Archive Search Modal / Archival Command Bar
    ========================================================================== */
-:global(.global-search-backdrop) {
+dialog:global(.global-search-backdrop) {
   position: fixed;
   inset: 0;
   z-index: 120;
   background: var(--backdrop-modal);
   backdrop-filter: blur(2px);
   display: flex;
+  flex-direction: row;
   justify-content: center;
   align-items: flex-start;
   padding: min(9vh, 72px) 16px calc(24px + env(safe-area-inset-bottom, 0px));
   overscroll-behavior: contain;
 }
 
+dialog:global(.global-search-backdrop)::before,
+dialog:global(.global-search-backdrop)::after {
+  content: none;
+  display: none;
+}
+
 @supports (height: 100svh) {
-  :global(.global-search-backdrop) {
+  dialog:global(.global-search-backdrop) {
     padding-top: min(9svh, 72px);
   }
 }

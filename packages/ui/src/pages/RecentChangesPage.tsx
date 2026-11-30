@@ -354,7 +354,10 @@ export const RecentChangesPage: React.FC<RecentChangesPageProps> = ({ initialRev
     <div className={cx(layoutStyles, 'page-shell')}>
       <ExplorerTopBar />
       <main id="main-content" className={cx(layoutStyles, 'place-page')}>
-        <section className={cx(layoutStyles, 'wire-banner')} style={{ marginBottom: 18 }}>
+        <section
+          className={joinClasses(cx(layoutStyles, 'wire-banner'), cx(changesStyles, 'changes-banner'))}
+          style={{ marginBottom: 18 }}
+        >
           <div>
             <h1>{KINLOOM_VOCABULARY.stewardship.fieldReportsHeading}</h1>
             <p>

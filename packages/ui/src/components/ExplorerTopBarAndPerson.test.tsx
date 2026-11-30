@@ -7,7 +7,7 @@ import { compileArchive, parseKinloomConfig } from '@kinloom/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
 import { COMMAND_BAR_QUICK_ACTIONS } from '../lib/searchPreview.js';
 import { formatEventCount, KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
@@ -701,20 +701,22 @@ describe('PersonPage biography narratives and plain-English copy', () => {
     const addParentBtn = [...(familyStrip?.querySelectorAll('button') ?? [])].find(
       (b) => b.textContent?.trim() === '+ Add parent'
     );
-    await act(async () => {
+    act(() => {
       addParentBtn?.click();
-      await new Promise((r) => setTimeout(r, 20));
     });
-
+    await vi.waitFor(() => {
+      expect(
+        editorRender.container.querySelector('dialog[aria-label="Add parent of Stephen Barton"]')
+      ).not.toBeNull();
+    });
     const dialog = editorRender.container.querySelector('dialog[aria-label="Add parent of Stephen Barton"]');
-    expect(dialog).not.toBeNull();
     expect(dialog?.textContent).toContain('Create new person');
     expect(dialog?.textContent).toContain('Link existing person');
 
     editorRender.unmount();
   });
 
-  it('shows + Add Person button on TreePage for editors and hides it for read-only viewers', () => {
+  it('shows + Add Person button on TreePage for editors and hides it for read-only viewers', async () => {
     const bundle = buildTestBundle([]);
 
     const viewerTree = renderIntoDom(
@@ -751,9 +753,11 @@ describe('PersonPage biography narratives and plain-English copy', () => {
     act(() => {
       addPersonBtn?.click();
     });
-    expect(
-      editorTree.container.querySelector('dialog[aria-label="Add to the Family Archive"]')
-    ).not.toBeNull();
+    await vi.waitFor(() => {
+      expect(
+        editorTree.container.querySelector('dialog[aria-label="Add to the Family Archive"]')
+      ).not.toBeNull();
+    });
 
     editorTree.unmount();
   });

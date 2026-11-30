@@ -133,6 +133,11 @@
     0 0 0 1px var(--border-control) inset;
 }
 
+.wiki-auth-flow :global(.wiki-input):focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: 2px;
+}
+
 .wiki-auth-flow :global(.wiki-input)[aria-invalid="true"]:focus-visible {
   outline: var(--border-width-emphasis) solid var(--status-conflict);
   outline-offset: 2px;

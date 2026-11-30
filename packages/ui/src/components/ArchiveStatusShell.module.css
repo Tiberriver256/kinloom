@@ -31,7 +31,7 @@
 .archive-loading-spinner {
   width: 15px;
   height: 15px;
-  border-radius: 50%;
+  border-radius: var(--radius-pill);
   border: 2px solid var(--border-decorative);
   border-top-color: var(--radar-copresence);
   animation: archive-spin 0.8s linear infinite;
@@ -51,14 +51,19 @@
   .archive-recovery-btn {
     transition: none;
   }
+
+  .archive-recovery-btn:active {
+    transform: none;
+  }
 }
 
 .archive-error-box {
   max-width: 520px;
   padding: 18px 20px;
   border: 1px solid var(--status-conflict);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: var(--surface-card);
+  background-clip: padding-box;
 }
 
 .archive-error-box h2 {
@@ -78,17 +83,19 @@
 .archive-recovery-card {
   width: min(520px, 100%);
   padding: 24px 26px;
-  border: 1px solid var(--border-control);
-  border-radius: var(--radius-sm);
+  border: var(--border-width-thin) solid var(--border-control);
+  border-radius: var(--radius-control);
   background: var(--surface-card);
+  background-clip: padding-box;
   box-shadow: var(--shadow-active);
 }
 
 .archive-recovery-kicker {
   margin: 0 0 8px;
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
   font-size: var(--text-2xs);
   font-weight: 600;
+  font-feature-settings: "case" 1;
   letter-spacing: 0.08em;
   color: var(--radar-copresence);
 }
@@ -120,30 +127,32 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 40px;
+  min-height: var(--control-height-touch);
   padding: 9px 16px;
-  border: 1px solid var(--border-control);
-  border-radius: var(--radius-sm);
+  border: var(--border-width-thin) solid var(--border-control);
+  border-radius: var(--radius-control);
   background: var(--surface-canvas);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
+  background-clip: padding-box;
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
   font-weight: 600;
   color: var(--text-primary);
   cursor: pointer;
+  touch-action: manipulation;
   transition:
-    background-color 0.14s ease,
-    border-color 0.14s ease,
-    color 0.14s ease;
+    background-color 0.14s ease-out,
+    border-color 0.14s ease-out,
+    color 0.14s ease-out,
+    transform 0.1s ease-out;
 }
 
-.archive-recovery-btn:hover {
-  background: var(--surface-radar);
-  border-color: var(--surface-header);
-  color: var(--surface-header);
+.archive-recovery-btn:active {
+  transform: scale(0.98);
 }
 
-.archive-recovery-btn:focus-visible {
-  outline: 2px solid var(--radar-copresence);
+.archive-recovery-btn:focus-visible,
+.archive-recovery-details summary:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
   outline-offset: 2px;
 }
 
@@ -153,22 +162,35 @@
   color: var(--text-on-action-primary);
 }
 
-.archive-recovery-btn:global(.primary):hover {
-  background: var(--surface-action-primary-hover);
-  border-color: var(--accent-primary);
-  color: var(--text-on-action-primary);
+@media (hover: hover) and (pointer: fine) {
+  .archive-recovery-btn:hover {
+    background: var(--surface-radar);
+    border-color: var(--surface-header);
+    color: var(--surface-header);
+  }
+
+  .archive-recovery-btn:global(.primary):hover {
+    background: var(--surface-action-primary-hover);
+    border-color: var(--accent-primary);
+    color: var(--text-on-action-primary);
+  }
 }
 
 .archive-recovery-details {
   margin: 0;
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
   font-size: var(--text-xs);
   color: var(--text-secondary);
 }
 
 .archive-recovery-details summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-height-touch);
+  border-radius: var(--radius-sm);
   cursor: pointer;
   color: var(--text-primary);
+  touch-action: manipulation;
 }
 
 .archive-recovery-tech {
@@ -177,8 +199,9 @@
   overflow-x: auto;
   white-space: pre-wrap;
   word-break: break-word;
+  font-family: var(--font-mono);
   background: var(--surface-canvas);
-  border: 1px solid var(--border-decorative);
+  border: var(--border-width-thin) solid var(--border-decorative);
   border-radius: var(--radius-sm);
   color: var(--text-secondary);
 }

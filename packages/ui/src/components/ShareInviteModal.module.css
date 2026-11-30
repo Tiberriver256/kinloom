@@ -283,6 +283,10 @@
   gap: 10px;
 }
 
+.share-btn-row > :last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
 .share-btn-secondary {
   display: inline-flex;
   align-items: center;

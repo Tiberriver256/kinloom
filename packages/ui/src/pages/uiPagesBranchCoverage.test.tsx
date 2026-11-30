@@ -2292,7 +2292,9 @@ describe('TreePage, ArchiveDataContext, and IndexPage branch coverage', () => {
     act(() => {
       addBtn?.click();
     });
-    expect(treeMount.container.querySelector('dialog')).toBeTruthy();
+    await vi.waitFor(() => {
+      expect(treeMount.container.querySelector('dialog')).toBeTruthy();
+    });
   });
 
   it('exercises ArchiveDataContext prop changes, refreshSession, loadMediaChecklist, load errors, and useArchiveData guard', async () => {

@@ -527,7 +527,7 @@ export const ObservabilityStatsPanel: React.FC = () => {
                   </text>
                 )}
                 <text
-                  x={14}
+                  x={4}
                   y={chart.chartBottom - 4}
                   textAnchor="start"
                   className={cx(styles, 'obs-chart-scale-label')}

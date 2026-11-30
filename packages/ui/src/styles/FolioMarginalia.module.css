@@ -154,9 +154,10 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  min-height: var(--control-height-sm);
   padding: 4px 10px;
   border: 1px solid var(--border-decorative);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   background-color: var(--surface-subtle);
   background-clip: padding-box;
   color: var(--text-secondary);

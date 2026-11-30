@@ -648,8 +648,9 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
     act(() => {
       wallPrintBtn?.click();
     });
-
-    expect(container.querySelector('dialog')).not.toBeNull();
+    await vi.waitFor(() => {
+      expect(container.querySelector('dialog')).not.toBeNull();
+    });
     expect(container.querySelector('[data-testid="wall-print-svg-preview"]')?.innerHTML).toContain('<svg');
 
     const closeBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(

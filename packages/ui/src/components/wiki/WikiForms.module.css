@@ -753,7 +753,7 @@
 .wiki-sync-reset-btn:focus-visible,
 .wiki-alt-name-chip-remove:focus-visible,
 .wiki-modal-body :global(.filter-bar) :global(.pill-btn):focus-visible {
-  outline: var(--border-width-emphasis) solid var(--accent-primary);
+  outline: var(--border-width-emphasis) solid var(--action-focus);
   outline-offset: 2px;
 }
 

@@ -87,6 +87,7 @@ export const ShareInviteModal: React.FC<ShareInviteModalProps> = ({
   const includeInvite = canMintInvite && !plainLinkOnly;
   const plainUrl = buildPlainUrl(mode === 'archive' ? '/' : targetPath);
   const effectiveUrl = includeInvite ? (inviteShareUrl ?? plainUrl) : plainUrl;
+  const urlPreviewMaxChars = typeof window !== 'undefined' && window.innerWidth < 480 ? 32 : 44;
 
   const clearCopiedTimer = useCallback(() => {
     if (copyResetTimerRef.current !== null && typeof window !== 'undefined') {
@@ -333,7 +334,7 @@ export const ShareInviteModal: React.FC<ShareInviteModalProps> = ({
               translate={isPreparing ? undefined : 'no'}
               title={isPreparing ? undefined : effectiveUrl}
             >
-              {isPreparing ? 'Preparing link…' : middleTruncateUrl(effectiveUrl, 44)}
+              {isPreparing ? 'Preparing link…' : middleTruncateUrl(effectiveUrl, urlPreviewMaxChars)}
             </span>
           </div>
         )}

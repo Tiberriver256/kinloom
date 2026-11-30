@@ -1146,7 +1146,7 @@ export function renderCanterburyRollSvg(
       <line x1="348" y1="300" x2="1174" y2="300" stroke="${activeTheme.ruleAccent}" stroke-width="1.1" />
       <polygon points="1200,293.5 1207.5,300 1200,306.5 1192.5,300" fill="${activeTheme.accent}" />
       <line x1="1226" y1="300" x2="2052" y2="300" stroke="${activeTheme.ruleAccent}" stroke-width="1.1" />
-      <text x="${W / 2}" dx="0.9" y="335" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="13" fill="${activeTheme.inkMuted}" letter-spacing="1.8" ${TNUM_ATTR}>${archive.stats.peopleCount} DOCUMENTED LIVES · ${archive.stats.portraitsCount} ARCHIVAL PORTRAITS${esc(privacyTag)}</text>
+      <text x="${W / 2}" dx="0.9" y="335" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="13" fill="${activeTheme.inkMuted}" letter-spacing="1.8" ${TNUM_ATTR}>${archive.stats.peopleCount} ${archive.stats.peopleCount === 1 ? 'DOCUMENTED LIFE' : 'DOCUMENTED LIVES'} · ${archive.stats.portraitsCount} ${archive.stats.portraitsCount === 1 ? 'ARCHIVAL PORTRAIT' : 'ARCHIVAL PORTRAITS'}${esc(privacyTag)}</text>
     </g>
 
     ${sparseScrollFinials}
@@ -1163,7 +1163,7 @@ export function renderCanterburyRollSvg(
       <text x="96" y="3420" font-family="${PRINT_MONO_FONT}" font-size="12" font-weight="600" fill="${activeTheme.accent}" letter-spacing="1.5">LINEAGE RIBBONS</text>
       ${legendItems.join('\n')}
       <text x="${W / 2}" y="3426" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="18" font-weight="600" fill="${activeTheme.ink}">Archival Wall Print · ${esc(physicalSizeLabel)}</text>
-      <text x="${W / 2}" y="3454" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="12.5" fill="${activeTheme.inkSecondary}" ${TNUM_ATTR}>${archive.stats.peopleCount} DOCUMENTED LIVES · ${archive.stats.generationsCount} GENERATIONS · ${esc(yearSpan)}</text>
+      <text x="${W / 2}" y="3454" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="12.5" fill="${activeTheme.inkSecondary}" ${TNUM_ATTR}>${archive.stats.peopleCount} ${archive.stats.peopleCount === 1 ? 'DOCUMENTED LIFE' : 'DOCUMENTED LIVES'} · ${archive.stats.generationsCount} ${archive.stats.generationsCount === 1 ? 'GENERATION' : 'GENERATIONS'} · ${esc(yearSpan)}</text>
       <text x="${W / 2}" y="3480" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="14.5" fill="${activeTheme.inkMuted}">Inspired by the 15th-century Canterbury Roll &amp; UPenn Ms. Roll 1066</text>
       ${renderBuiltWithKinloomBadge({ x: 2158, y: 3431, palette: activeTheme.id, scale: 1.5 })}
     </g>

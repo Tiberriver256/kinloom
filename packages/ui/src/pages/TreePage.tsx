@@ -1,9 +1,13 @@
 import type { Person } from '@kinloom/core';
 import { buildPersonThumbMap, resolveDefaultBranchId } from '@kinloom/core';
 import type React from 'react';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ArchivalWallPrintModal } from '../components/ArchivalWallPrintModal.js';
+
+const ArchivalWallPrintModal = lazy(() =>
+  import('../components/ArchivalWallPrintModal.js').then((m) => ({ default: m.ArchivalWallPrintModal }))
+);
+
 import { EmptyStateNotice } from '../components/Atoms.js';
 import canvasSurfaceStyles from '../components/CanvasSurfacePrimitives.module.css';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
@@ -12,7 +16,11 @@ import { TreeKinshipLoom } from '../components/tree/TreeKinshipLoom.js';
 import { TreeOrthogonalCanvas } from '../components/tree/TreeOrthogonalCanvas.js';
 import { TreePedigreeRoll } from '../components/tree/TreePedigreeRoll.js';
 import { TreeToolbar } from '../components/tree/TreeToolbar.js';
-import { CreateEntityModal } from '../components/wiki/CreateEntityModal.js';
+
+const CreateEntityModal = lazy(() =>
+  import('../components/wiki/CreateEntityModal.js').then((m) => ({ default: m.CreateEntityModal }))
+);
+
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useOptionalOnboarding } from '../context/OnboardingContext.js';
 import type { TreeLineageMode, TreeViewSurface } from '../lib/archivalTreeModel.js';
@@ -879,24 +887,32 @@ export const TreePage: React.FC = () => {
           {liveAnnouncement}
         </output>
       </main>
-      <CreateEntityModal
-        open={createPersonOpen}
-        defaultKind="person"
-        onClose={() => {
-          setCreatePersonOpen(false);
-        }}
-      />
-      <ArchivalWallPrintModal
-        open={wallPrintOpen}
-        bundle={bundle}
-        familyName={siteConfig.site.familyName}
-        baseUrl={baseUrl}
-        branches={siteConfig.branches}
-        initialFocalPersonId={selectedPerson?.id ?? activeAnchorPerson?.id ?? null}
-        onClose={() => {
-          setWallPrintOpen(false);
-        }}
-      />
+      {createPersonOpen && (
+        <Suspense fallback={null}>
+          <CreateEntityModal
+            open={createPersonOpen}
+            defaultKind="person"
+            onClose={() => {
+              setCreatePersonOpen(false);
+            }}
+          />
+        </Suspense>
+      )}
+      {wallPrintOpen && (
+        <Suspense fallback={null}>
+          <ArchivalWallPrintModal
+            open={wallPrintOpen}
+            bundle={bundle}
+            familyName={siteConfig.site.familyName}
+            baseUrl={baseUrl}
+            branches={siteConfig.branches}
+            initialFocalPersonId={selectedPerson?.id ?? activeAnchorPerson?.id ?? null}
+            onClose={() => {
+              setWallPrintOpen(false);
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

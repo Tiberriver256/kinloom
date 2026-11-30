@@ -410,28 +410,35 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
             </g>
 
             <g className={cx(loomStyles, 'kinship-loom-nodes')}>
-              {layout.nodes.map((node, idx) => {
-                const pid = node.person.id;
-                return (
-                  <KinshipLoomNodeItem
-                    key={pid}
-                    node={node}
-                    index={idx}
-                    isSelected={selectedPersonId === pid}
-                    isLit={Boolean(spotlight?.highlightedPersonIds.has(pid))}
-                    isFocus={activeTraceId === pid}
-                    hitRadius={hitRadius}
-                    placement={labelPlacements.get(pid)}
-                    onRegisterRef={registerNodeRef}
-                    onHoverStart={handleHoverStart}
-                    onHoverEnd={handleHoverEnd}
-                    onFocusStart={handleFocusStart}
-                    onFocusEnd={handleFocusEnd}
-                    onSelectPerson={onSelectPerson}
-                    onKeyDown={handleNodeKeyDown}
-                  />
-                );
-              })}
+              {layout.nodes
+                .map((node, idx) => ({ node, idx }))
+                .sort((a, b) => {
+                  const rank = (pid: string): number =>
+                    pid === focalPersonId ? 2 : visibleLabelIds.has(pid) ? 1 : 0;
+                  return rank(a.node.person.id) - rank(b.node.person.id) || a.idx - b.idx;
+                })
+                .map(({ node, idx }) => {
+                  const pid = node.person.id;
+                  return (
+                    <KinshipLoomNodeItem
+                      key={pid}
+                      node={node}
+                      index={idx}
+                      isSelected={selectedPersonId === pid}
+                      isLit={Boolean(spotlight?.highlightedPersonIds.has(pid))}
+                      isFocus={activeTraceId === pid}
+                      hitRadius={hitRadius}
+                      placement={labelPlacements.get(pid)}
+                      onRegisterRef={registerNodeRef}
+                      onHoverStart={handleHoverStart}
+                      onHoverEnd={handleHoverEnd}
+                      onFocusStart={handleFocusStart}
+                      onFocusEnd={handleFocusEnd}
+                      onSelectPerson={onSelectPerson}
+                      onKeyDown={handleNodeKeyDown}
+                    />
+                  );
+                })}
             </g>
           </svg>
         </div>

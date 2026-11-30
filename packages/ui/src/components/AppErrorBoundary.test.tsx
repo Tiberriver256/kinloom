@@ -1,6 +1,9 @@
 /** @vitest-environment jsdom */
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type React from 'react';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -47,6 +50,12 @@ test('AppErrorBoundary shows site-branded recovery card with translate=no tech s
   assert.match(alert?.textContent ?? '', /This page could not be displayed/);
   assert.ok(container.querySelector('.archive-recovery-btn.primary'));
   assert.equal(container.querySelector('pre')?.getAttribute('translate'), 'no');
+
+  const cssPath = resolve(dirname(fileURLToPath(import.meta.url)), './ArchiveStatusShell.module.css');
+  const css = readFileSync(cssPath, 'utf8');
+  assert.match(css, /\.archive-recovery-btn\s*\{[^}]*font-family:\s*var\(--font-ui\);/);
+  assert.match(css, /\.archive-recovery-btn\s*\{[^}]*min-height:\s*var\(--control-height-touch\);/);
+  assert.match(css, /\.archive-recovery-btn:focus-visible[^{]*\{[^}]*var\(--action-focus\)/);
 
   act(() => {
     root.render(

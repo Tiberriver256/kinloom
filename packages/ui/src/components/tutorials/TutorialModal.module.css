@@ -132,6 +132,11 @@
   text-align: left;
 }
 
+.tutorial-mobile-picker-btn > span:last-child {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .tutorial-mobile-picker-current {
   overflow: hidden;
   text-overflow: ellipsis;

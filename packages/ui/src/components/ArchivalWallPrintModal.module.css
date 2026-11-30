@@ -735,6 +735,8 @@
 
   .wall-print-preview-wrap {
     min-height: 360px;
+    /* biome-ignore lint/suspicious/noDuplicateProperties: 360px fallback before max(360px, 46dvh) */
+    min-height: max(360px, 46dvh);
     padding: 8px;
   }
 
@@ -744,9 +746,9 @@
 
   .wall-print-preview-svg :global(svg) {
     max-width: calc(100vw - 44px);
-    max-height: 44vh;
-    /* biome-ignore lint/suspicious/noDuplicateProperties: 44vh fallback before 44dvh */
-    max-height: 44dvh;
+    max-height: 46vh;
+    /* biome-ignore lint/suspicious/noDuplicateProperties: 46vh fallback before 46dvh */
+    max-height: 46dvh;
   }
 
   .wall-print-sidebar {

@@ -743,7 +743,7 @@ const MapJourneyPlayer: React.FC<{
           ) : null}
           {projected.map((pt) => {
             const active = pt.index === stopIndex;
-            const alignLeftOfPin = pt.x > 360;
+            const alignLeftOfPin = pt.x > 320;
             const labelX = alignLeftOfPin ? pt.x - 14 : pt.x + 14;
             const labelY = pt.y < 36 ? pt.y + 18 : pt.y + 4;
             return (

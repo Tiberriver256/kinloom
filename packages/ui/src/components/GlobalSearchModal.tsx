@@ -33,13 +33,12 @@ function normalizeEllipsis(text: string): string {
 
 function renderHighlightedText(rawText: string, rawQuery: string, markClassName: string): React.ReactNode {
   const text = normalizeEllipsis(rawText);
-  const terms = rawQuery
-    .trim()
-    .split(/\s+/)
-    .filter((t) => t.length >= 2);
-  if (terms.length === 0) {
+  const normalizedQuery = rawQuery.trim().replace(/\s+/g, ' ');
+  if (normalizedQuery.length < 2) {
     return text;
   }
+  const longTerms = normalizedQuery.split(' ').filter((t) => t.length >= 2);
+  const terms = longTerms.length > 0 ? longTerms : [normalizedQuery];
   const regex = new RegExp(`(${terms.map(escapeRegExp).join('|')})`, 'gi');
   const parts = text.split(regex);
   if (parts.length <= 1) {

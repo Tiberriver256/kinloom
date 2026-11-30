@@ -1,4 +1,7 @@
 /** @vitest-environment jsdom */
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { ArchiveBundle, KinloomSiteConfig } from '@kinloom/core';
 import { compileArchive, parseKinloomConfig } from '@kinloom/core';
 import { act } from 'react';
@@ -210,5 +213,12 @@ describe('GlobalSearchModal command-bar input, keyboard scroll, & zero-results r
       root.unmount();
     });
     container.remove();
+  });
+
+  it('keeps desktop global-search-backdrop horizontally centered rather than inheriting lightbox-backdrop column alignment', () => {
+    const cssPath = resolve(dirname(fileURLToPath(import.meta.url)), './GlobalSearchModal.module.css');
+    const css = readFileSync(cssPath, 'utf8');
+    expect(css).toMatch(/dialog:global\(\.global-search-backdrop\)\s*\{[^}]*flex-direction:\s*row;/);
+    expect(css).toMatch(/dialog:global\(\.global-search-backdrop\)::before/);
   });
 });
