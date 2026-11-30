@@ -558,7 +558,7 @@ describe('createCloudflareWorker optional Workers Observability plugin', () => {
         new Request(`${CONTRACT_TEST_ORIGIN}/api/health`),
         envWithAssets
       );
-      expect(apiHealthRes.status).toBe(404);
+      expect(apiHealthRes.status).toBe(200);
       expect(apiHealthRes.headers.get('content-security-policy')).toBe(DEFAULT_CONTENT_SECURITY_POLICY);
       expect(await apiHealthRes.text()).not.toContain('<script');
 

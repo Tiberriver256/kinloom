@@ -1,4 +1,8 @@
 import type { D1Database } from '../../types.js';
+import {
+  ensureSiteUpdateCheckpointsWorkerVersionColumn,
+  SITE_RUNTIME_CONFIG_DDL,
+} from './runtimeConfigStore.js';
 
 /**
  * Idempotent core D1 schema statements for zero-config first-boot provisioning
@@ -164,6 +168,7 @@ export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
     error_message TEXT,
     steps_json TEXT NOT NULL
   )`,
+  SITE_RUNTIME_CONFIG_DDL,
 ];
 
 export interface AutoBootstrapResult {
@@ -178,16 +183,18 @@ export interface AutoBootstrapResult {
 export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBootstrapResult> {
   const existing = await db
     .prepare(
-      "SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type = 'table' AND name IN ('entities', 'site_update_checkpoints')"
+      "SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type = 'table' AND name IN ('entities', 'site_update_checkpoints', 'site_runtime_config')"
     )
     .first<{ cnt: number }>();
 
-  if (Number(existing?.cnt ?? 0) >= 2) {
+  if (Number(existing?.cnt ?? 0) >= 3) {
+    await ensureSiteUpdateCheckpointsWorkerVersionColumn(db);
     return { bootstrapped: false, statementsExecuted: 0 };
   }
 
   for (const sql of CORE_BOOTSTRAP_STATEMENTS) {
     await db.prepare(sql).run();
   }
+  await ensureSiteUpdateCheckpointsWorkerVersionColumn(db);
   return { bootstrapped: true, statementsExecuted: CORE_BOOTSTRAP_STATEMENTS.length };
 }

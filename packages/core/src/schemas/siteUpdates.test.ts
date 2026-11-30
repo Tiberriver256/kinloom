@@ -6,7 +6,9 @@ import {
   DEFAULT_SITE_UPDATE_POLICY,
   isEligibleForAutoUpdate,
   isWithinMaintenanceWindowUtc,
+  parseAdminSiteUpdatesResponse,
   parseSemver,
+  parseSiteUpdateMutationResponse,
   type SiteUpdateReleaseInfo,
   verifyReleaseSafety,
 } from './siteUpdates.js';
@@ -52,9 +54,15 @@ describe('siteUpdates pure domain contracts & TUF-inspired security gates', () =
     expect(
       verifyReleaseSafety({
         currentVersion: '0.91.0',
-        release: validRelease,
+        release: {
+          ...validRelease,
+          spa_assets_url:
+            'https://github.com/Tiberriver256/kinloom/releases/download/v0.92.0/kinloom-spa-assets-v0.92.0.json',
+          spa_assets_sha256: 'b'.repeat(64),
+        },
         nowIso: '2026-11-29T12:00:00Z',
         expectedSha256: validRelease.sha256,
+        expectedSpaAssetsSha256: 'b'.repeat(64),
       })
     ).toEqual({ ok: true, reasons: [] });
 
@@ -94,7 +102,7 @@ describe('siteUpdates pure domain contracts & TUF-inspired security gates', () =
     expect(badTimestamp.ok).toBe(false);
     expect(badTimestamp.reasons).toContain('Release published_at timestamp is invalid.');
 
-    // SSRF / untrusted origin, HTTP, and malformed URL (including bundle_url and migrations_url)
+    // SSRF / untrusted origin, HTTP, and malformed URL (including bundle_url, spa_assets_url, and migrations_url)
     const ssrfCheck = verifyReleaseSafety({
       currentVersion: '0.91.0',
       release: {
@@ -102,12 +110,13 @@ describe('siteUpdates pure domain contracts & TUF-inspired security gates', () =
         release_url: 'http://evil.example.com/release',
         provenance_url: 'https://evil.example.com/fake.intoto.jsonl',
         bundle_url: 'https://evil.example.com/worker.mjs',
+        spa_assets_url: 'https://evil.example.com/spa.json',
         migrations_url: 'http://github.com/migrations.json',
       },
       nowIso: '2026-11-29T12:00:00Z',
     });
     expect(ssrfCheck.ok).toBe(false);
-    expect(ssrfCheck.reasons.length).toBeGreaterThanOrEqual(4);
+    expect(ssrfCheck.reasons.length).toBeGreaterThanOrEqual(5);
 
     const malformedUrlCheck = verifyReleaseSafety({
       currentVersion: '0.91.0',
@@ -117,23 +126,26 @@ describe('siteUpdates pure domain contracts & TUF-inspired security gates', () =
     expect(malformedUrlCheck.ok).toBe(false);
     expect(malformedUrlCheck.reasons).toContain('Malformed release URL.');
 
-    // Malformed SHA-256 & mismatch
+    // Malformed SHA-256 & mismatch (Worker bundle + SPA assets bundle)
     const badShaFormat = verifyReleaseSafety({
       currentVersion: '0.91.0',
-      release: { ...validRelease, sha256: 'short-hash' },
+      release: { ...validRelease, sha256: 'short-hash', spa_assets_sha256: 'bad-spa-hash' },
       nowIso: '2026-11-29T12:00:00Z',
     });
     expect(badShaFormat.ok).toBe(false);
     expect(badShaFormat.reasons).toContain('Release SHA-256 digest is malformed.');
+    expect(badShaFormat.reasons).toContain('Release SPA assets SHA-256 digest is malformed.');
 
     const hashCheck = verifyReleaseSafety({
       currentVersion: '0.91.0',
-      release: validRelease,
+      release: { ...validRelease, spa_assets_sha256: 'b'.repeat(64) },
       nowIso: '2026-11-29T12:00:00Z',
       expectedSha256: '0'.repeat(64),
+      expectedSpaAssetsSha256: 'c'.repeat(64),
     });
     expect(hashCheck.ok).toBe(false);
     expect(hashCheck.reasons).toContain('Release SHA-256 checksum mismatch.');
+    expect(hashCheck.reasons).toContain('Release SPA assets SHA-256 checksum mismatch.');
   });
 
   it('enforces auto-update policy eligibility and UTC maintenance windows', () => {
@@ -160,6 +172,64 @@ describe('siteUpdates pure domain contracts & TUF-inspired security gates', () =
     expect(isWithinMaintenanceWindowUtc('03:00-03:00', new Date('2026-11-29T12:00:00Z'))).toBe(true);
     expect(isWithinMaintenanceWindowUtc('bad-window', new Date('2026-11-29T12:00:00Z'))).toBe(false);
     expect(isWithinMaintenanceWindowUtc('25:00-26:00', new Date('2026-11-29T12:00:00Z'))).toBe(false);
+  });
+
+  it('parses AdminSiteUpdatesResponse and SiteUpdateMutationResponse payloads', () => {
+    const statusPayload = {
+      current_version: '0.99.0',
+      deployment_mode: 'live_server' as const,
+      supports_live_apply: true,
+      github_writeback_required: false as const,
+      release_feed_origin: 'https://api.github.com',
+      last_checked_at: '2026-11-29T12:00:00Z',
+      policy: DEFAULT_SITE_UPDATE_POLICY,
+      available_release: {
+        ...validRelease,
+        spa_assets_url:
+          'https://github.com/Tiberriver256/kinloom/releases/download/v0.92.0/kinloom-spa-assets-v0.92.0.json',
+        spa_assets_sha256: 'a'.repeat(64),
+      },
+      preflight_checks: [
+        {
+          id: 'schema_compat',
+          label: 'Schema compatibility',
+          status: 'pass' as const,
+          detail: 'Additive migration 0010_site_update_runtime.sql is ready.',
+        },
+      ],
+      checkpoints: [],
+      recent_runs: [],
+      pending_migrations: ['0010_site_update_runtime.sql'],
+    };
+
+    const parsedStatus = parseAdminSiteUpdatesResponse(statusPayload);
+    expect(parsedStatus.available_release?.spa_assets_sha256).toBe('a'.repeat(64));
+
+    const parsedMutation = parseSiteUpdateMutationResponse({
+      run: {
+        run_id: 'run_123',
+        kind: 'apply',
+        status: 'succeeded',
+        from_version: '0.99.0',
+        to_version: '0.99.1',
+        triggered_by: 'admin@archive.example',
+        trigger_source: 'admin_panel',
+        started_at: '2026-11-29T12:00:00Z',
+        completed_at: '2026-11-29T12:00:05Z',
+        checkpoint_id: 'chk_123',
+        error_message: null,
+        steps: [
+          {
+            step: 'apply',
+            status: 'pass',
+            detail: 'Promoted ver_123',
+            duration_ms: 42,
+          },
+        ],
+      },
+      status: statusPayload,
+    });
+    expect(parsedMutation.run.status).toBe('succeeded');
   });
 
   it('builds hobbyist-friendly static GitHub Pages auto-PR descriptions for patch, minor, and major releases', () => {

@@ -42,6 +42,12 @@ export const SiteUpdateReleaseInfoSchema = z.object({
   provenance_url: z.string().url().nullable(),
   release_url: z.string().url().nullable(),
   bundle_url: z.string().url().nullable().optional(),
+  spa_assets_url: z.string().url().nullable().optional(),
+  spa_assets_sha256: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .nullable()
+    .optional(),
   migrations_url: z.string().url().nullable().optional(),
   requires_migrations: z.array(z.string().min(1)).default([]),
   breaking_notes: z.string().nullable().default(null),
@@ -243,6 +249,7 @@ export interface ReleaseSafetyVerificationInput {
   readonly maxMetadataAgeDays?: number;
   readonly allowedOrigins?: readonly string[];
   readonly expectedSha256?: string | null;
+  readonly expectedSpaAssetsSha256?: string | null;
 }
 
 export interface ReleaseSafetyVerificationResult {
@@ -274,6 +281,7 @@ export function verifyReleaseSafety(input: ReleaseSafetyVerificationInput): Rele
     ['release URL', input.release.release_url],
     ['provenance URL', input.release.provenance_url],
     ['bundle URL', input.release.bundle_url ?? null],
+    ['SPA assets URL', input.release.spa_assets_url ?? null],
     ['migrations URL', input.release.migrations_url ?? null],
   ] as const) {
     if (!rawUrl) continue;
@@ -309,6 +317,18 @@ export function verifyReleaseSafety(input: ReleaseSafetyVerificationInput): Rele
     input.release.sha256.toLowerCase() !== input.expectedSha256.toLowerCase()
   ) {
     reasons.push('Release SHA-256 checksum mismatch.');
+  }
+
+  const spaSha256 = input.release.spa_assets_sha256 ?? null;
+  if (spaSha256 !== null && !/^[a-f0-9]{64}$/.test(spaSha256)) {
+    reasons.push('Release SPA assets SHA-256 digest is malformed.');
+  }
+  if (
+    input.expectedSpaAssetsSha256 &&
+    spaSha256 &&
+    spaSha256.toLowerCase() !== input.expectedSpaAssetsSha256.toLowerCase()
+  ) {
+    reasons.push('Release SPA assets SHA-256 checksum mismatch.');
   }
 
   return { ok: reasons.length === 0, reasons };

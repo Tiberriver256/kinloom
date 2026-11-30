@@ -1,12 +1,18 @@
 import {
   type Clock,
   DEFAULT_ALLOWED_RELEASE_ORIGINS,
+  type KinloomSiteConfig,
   type PluginSettingsStore,
   type SiteUpdateCheckpoint,
   type SiteUpdateReleaseInfo,
   verifyReleaseSafety,
 } from '@kinloom/core';
 import type { D1Database, KinloomWorkerEnv, R2Bucket } from '../types.js';
+import {
+  ensureSiteUpdateCheckpointsWorkerVersionColumn,
+  type PersistedWorkerRuntimeOptions,
+  persistSiteRuntimeConfig,
+} from './d1/runtimeConfigStore.js';
 
 export interface D1SiteUpdateApplyHook {
   getCurrentWorkerVersionId?(): Promise<string | null>;
@@ -31,15 +37,15 @@ export const CLOUDFLARE_WORKERS_SECRET_KEYS = {
   accountId: 'cloudflare_account_id',
   scriptName: 'cloudflare_worker_script_name',
   apiToken: 'cloudflare_workers_api_token',
+  deployHookUrl: 'site_update_deploy_hook_url',
 } as const;
 
 export const DEFAULT_CLOUDFLARE_API_BASE = 'https://api.cloudflare.com/client/v4';
-export const DEFAULT_WORKER_COMPATIBILITY_DATE = '2025-09-01';
+export const DEFAULT_WORKER_COMPATIBILITY_DATE = '2026-03-24';
 
-const KEEP_BINDING_TYPES = [
+const NON_ASSET_KEEP_BINDING_TYPES = [
   'd1',
   'r2_bucket',
-  'assets',
   'send_email',
   'secret_text',
   'plain_text',
@@ -51,6 +57,8 @@ const KEEP_BINDING_TYPES = [
   'browser',
   'ai',
 ] as const;
+
+const LEGACY_KEEP_BINDING_TYPES = ['assets', ...NON_ASSET_KEEP_BINDING_TYPES] as const;
 
 export interface CloudflareWorkersCredentials {
   readonly accountId: string;
@@ -70,6 +78,22 @@ export interface ReleaseMigrationsManifest {
   readonly migrations: readonly ReleaseMigrationEntry[];
 }
 
+export interface ReleaseSpaAssetEntry {
+  readonly path: string;
+  readonly hash: string;
+  readonly size: number;
+  readonly content_type: string;
+  readonly sha256: string;
+  readonly content_base64: string;
+}
+
+export interface ReleaseSpaAssetsManifest {
+  readonly schema_version?: number;
+  readonly version: string;
+  readonly tag: string;
+  readonly files: readonly ReleaseSpaAssetEntry[];
+}
+
 export interface CloudflareWorkersSelfUpdateOptions {
   readonly db: D1Database;
   readonly bucket: R2Bucket;
@@ -82,6 +106,20 @@ export interface CloudflareWorkersSelfUpdateOptions {
   readonly apiBaseUrl?: string;
   readonly allowedReleaseOrigins?: readonly string[];
   readonly fetchImpl?: typeof fetch;
+  readonly siteConfig?: KinloomSiteConfig;
+  readonly persistedWorkerOptions?: PersistedWorkerRuntimeOptions;
+  readonly customServerPluginIds?: readonly string[];
+  readonly allowCustomPluginOverwrite?: boolean;
+}
+
+export interface WebhookSiteUpdateDeployHookOptions {
+  readonly deployHookUrl: string;
+  readonly healthCheckOrigin: string;
+  readonly fetchImpl?: typeof fetch;
+  readonly fallbackRollbackHook?: Pick<
+    D1SiteUpdateApplyHook,
+    'getCurrentWorkerVersionId' | 'runMigrations' | 'rollbackToCheckpoint'
+  >;
 }
 
 interface CloudflareApiEnvelope<T> {
@@ -100,12 +138,53 @@ interface CloudflareDeploymentsResult {
   }>;
 }
 
+interface CloudflareAssetsUploadSessionResult {
+  readonly jwt?: string;
+  readonly buckets?: ReadonlyArray<ReadonlyArray<string>>;
+}
+
+interface CloudflareAssetsBucketUploadResult {
+  readonly jwt?: string;
+}
+
 function cleanOptionalString(value: string | null | undefined): string | null {
   if (typeof value !== 'string') {
     return null;
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
+}
+
+/**
+ * Ensures Worker `compatibility_date` is at least `2026-03-24` (required for `env.BROWSER.quickAction`),
+ * preserving any newer `YYYY-MM-DD` date configured by the deployment.
+ */
+export function resolveWorkerCompatibilityDate(candidate: string | null | undefined): string {
+  const cleaned = cleanOptionalString(candidate);
+  if (cleaned && /^\d{4}-\d{2}-\d{2}$/.test(cleaned) && cleaned > DEFAULT_WORKER_COMPATIBILITY_DATE) {
+    return cleaned;
+  }
+  return DEFAULT_WORKER_COMPATIBILITY_DATE;
+}
+
+function posixExtensionWithoutDot(assetPath: string): string {
+  const lastSlash = assetPath.lastIndexOf('/');
+  const base = lastSlash === -1 ? assetPath : assetPath.slice(lastSlash + 1);
+  const dotIdx = base.lastIndexOf('.');
+  if (dotIdx <= 0) {
+    return '';
+  }
+  return base.slice(dotIdx + 1);
+}
+
+/**
+ * Computes Cloudflare Workers Direct Upload's exact 32-hex asset hash:
+ * `SHA256(base64Content + extensionWithoutLeadingDot).slice(0, 32)`.
+ */
+export async function computeCloudflareAssetHash(contentBase64: string, assetPath: string): Promise<string> {
+  const ext = posixExtensionWithoutDot(assetPath);
+  const fullSha = await computeSha256Hex(`${contentBase64}${ext}`);
+  return fullSha.slice(0, 32);
 }
 
 /**
@@ -135,6 +214,30 @@ export async function resolveCloudflareWorkersCredentials(
     return null;
   }
   return { accountId, scriptName, apiToken };
+}
+
+/**
+ * Resolves an optional repository build/deploy webhook URL (Option A escape hatch for sites
+ * with custom third-party server plugins) from encrypted secrets or `KINLOOM_DEPLOY_HOOK_URL`.
+ */
+export async function resolveSiteUpdateDeployHookUrl(
+  env: Partial<KinloomWorkerEnv>,
+  pluginSettingsStore?: PluginSettingsStore
+): Promise<string | null> {
+  const getSecret = pluginSettingsStore?.getSecretValue?.bind(pluginSettingsStore);
+  const secretUrl = getSecret
+    ? await getSecret(SITE_UPDATE_SETTINGS_PLUGIN_ID, CLOUDFLARE_WORKERS_SECRET_KEYS.deployHookUrl)
+    : null;
+  const candidate = cleanOptionalString(secretUrl) ?? cleanOptionalString(env.KINLOOM_DEPLOY_HOOK_URL);
+  if (!candidate) {
+    return null;
+  }
+  try {
+    const parsed = new URL(candidate);
+    return parsed.protocol === 'https:' ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function computeSha256Hex(data: Uint8Array | string): Promise<string> {
@@ -212,14 +315,133 @@ function formatCloudflareError(
     : `Cloudflare API ${action} failed with HTTP ${status}.`;
 }
 
+async function probeHealthEndpoint(
+  fetchImpl: typeof fetch,
+  healthCheckOrigin: string,
+  targetVersion: string
+): Promise<{ readonly ok: boolean; readonly detail: string }> {
+  const healthUrl = `${healthCheckOrigin.replace(/\/+$/, '')}/api/health`;
+  try {
+    const res = await fetchImpl(healthUrl, {
+      method: 'GET',
+      headers: {
+        accept: 'application/json',
+        'cache-control': 'no-store',
+      },
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        detail: `Post-update health probe ${healthUrl} returned HTTP ${res.status} for v${targetVersion}.`,
+      };
+    }
+    const contentType = res.headers.get('content-type') ?? '';
+    if (contentType.includes('application/json')) {
+      const body = (await res.json()) as { status?: string; ok?: boolean };
+      if (body.ok === false || (typeof body.status === 'string' && body.status !== 'ok')) {
+        return {
+          ok: false,
+          detail: `Post-update health probe reported unhealthy status "${body.status ?? 'false'}" for v${targetVersion}.`,
+        };
+      }
+    }
+    return {
+      ok: true,
+      detail: `Post-update health probe ${healthUrl} passed for Kinloom v${targetVersion}.`,
+    };
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    return {
+      ok: false,
+      detail: `Post-update health probe ${healthUrl} failed for v${targetVersion}: ${msg}`,
+    };
+  }
+}
+
 /**
- * Built-in Cloudflare Workers Versions & Deployments API self-update adapter.
+ * Option A escape hatch for downstream repositories with custom third-party server plugins:
+ * triggers an HTTPS build-and-deploy webhook (Cloudflare Workers Builds / GitHub Actions dispatch)
+ * while retaining instant Workers Versions API rollback when credentials are available.
+ */
+export function createWebhookSiteUpdateDeployHook(
+  options: WebhookSiteUpdateDeployHookOptions
+): D1SiteUpdateApplyHook {
+  const fetchFn = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
+  const fallback = options.fallbackRollbackHook;
+  const fallbackGetVer = fallback?.getCurrentWorkerVersionId?.bind(fallback);
+  const fallbackRunMig = fallback?.runMigrations?.bind(fallback);
+  return {
+    ...(fallbackGetVer ? { getCurrentWorkerVersionId: () => fallbackGetVer() } : {}),
+    ...(fallbackRunMig ? { runMigrations: (params) => fallbackRunMig(params) } : {}),
+    async applyRelease({ release, checkpoint }) {
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(options.deployHookUrl);
+      } catch {
+        return { ok: false, detail: 'Configured siteUpdateDeployHook URL is malformed.' };
+      }
+      if (parsedUrl.protocol !== 'https:') {
+        return { ok: false, detail: 'Configured siteUpdateDeployHook URL must use HTTPS.' };
+      }
+      try {
+        const res = await fetchFn(parsedUrl.toString(), {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'user-agent': 'kinloom-site-updater',
+          },
+          body: JSON.stringify({
+            event: 'kinloom.site_update',
+            version: release.version,
+            tag: release.tag,
+            checkpoint_id: checkpoint?.checkpoint_id ?? null,
+          }),
+        });
+        if (!res.ok) {
+          return {
+            ok: false,
+            detail: `Custom deploy hook returned HTTP ${res.status} for v${release.version}.`,
+          };
+        }
+        return {
+          ok: true,
+          detail: `Triggered custom repository build/deploy hook for Kinloom v${release.version}.`,
+        };
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        return {
+          ok: false,
+          detail: `Custom deploy hook request failed for v${release.version}: ${msg}`,
+        };
+      }
+    },
+    verifyPostUpdateHealth(targetVersion) {
+      return probeHealthEndpoint(fetchFn, options.healthCheckOrigin, targetVersion);
+    },
+    async rollbackToCheckpoint(params) {
+      if (fallback) {
+        return fallback.rollbackToCheckpoint(params);
+      }
+      return {
+        ok: false,
+        detail:
+          'No Cloudflare Workers Versions API credentials configured to automatically redeploy previous checkpoint.',
+      };
+    },
+  };
+}
+
+/**
+ * Built-in Cloudflare Workers Direct Upload (Assets + Versions + Deployments API) self-update adapter.
  *
- * Implements the 5-step verified in-place upgrade pipeline:
- * 1) Verify: HTTPS + allowlisted origin + SHA-256 digest + SLSA provenance via `verifyReleaseSafety`.
- * 2) Checkpoint: Captures active Cloudflare Worker Version ID for D1/R2 checkpoint metadata.
+ * Implements the verified in-place upgrade pipeline:
+ * 1) Verify: HTTPS + allowlisted origin + SHA-256 digests + SLSA provenance via `verifyReleaseSafety`.
+ * 2) Checkpoint & Runtime Persistence: Captures active Worker Version ID, heals `0.95.x`–`0.97.x`
+ *    `worker_version_id` schema column, and persists `siteConfig` + enabled built-in plugins into D1 `site_runtime_config`.
  * 3) Migrate: Applies verified additive (`IF NOT EXISTS`) D1 SQL migrations directly against `env.DB`.
- * 4) Upload & Promote: Uploads Worker bundle via Versions API (`keep_bindings`) and promotes via Deployments API.
+ * 4) Upload SPA Assets & Worker Version: Uploads static SPA assets via `/assets-upload-session` +
+ *    `/workers/assets/upload?base64=true`, then uploads the bundled Worker via `/versions` preserving
+ *    `run_worker_first: true`, `ASSETS`, D1, R2, Email, Browser, and Secret bindings, and promotes via `/deployments`.
  * 5) Health Probe & Auto-Rollback: Probes `/api/health`; on failure, redeploys the checkpoint's previous Version ID.
  */
 export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook {
@@ -234,6 +456,10 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
   private readonly apiBaseUrl: string;
   private readonly allowedReleaseOrigins: readonly string[];
   private readonly fetchImpl: typeof fetch;
+  private readonly siteConfig: KinloomSiteConfig | undefined;
+  private readonly persistedWorkerOptions: PersistedWorkerRuntimeOptions | undefined;
+  private readonly customServerPluginIds: readonly string[];
+  private readonly allowCustomPluginOverwrite: boolean;
 
   constructor(options: CloudflareWorkersSelfUpdateOptions) {
     this.db = options.db;
@@ -243,16 +469,24 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
     this.credentials = options.credentials;
     this.healthCheckOrigin = options.healthCheckOrigin.replace(/\/+$/, '');
     this.releaseRepo = options.releaseRepo ?? 'Tiberriver256/kinloom';
-    this.compatibilityDate = options.compatibilityDate ?? DEFAULT_WORKER_COMPATIBILITY_DATE;
+    this.compatibilityDate = resolveWorkerCompatibilityDate(options.compatibilityDate);
     this.apiBaseUrl = (options.apiBaseUrl ?? DEFAULT_CLOUDFLARE_API_BASE).replace(/\/+$/, '');
     this.allowedReleaseOrigins = options.allowedReleaseOrigins ?? DEFAULT_ALLOWED_RELEASE_ORIGINS;
     this.fetchImpl = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
+    this.siteConfig = options.siteConfig;
+    this.persistedWorkerOptions = options.persistedWorkerOptions;
+    this.customServerPluginIds = options.customServerPluginIds ? [...options.customServerPluginIds] : [];
+    this.allowCustomPluginOverwrite = Boolean(options.allowCustomPluginOverwrite);
+  }
+
+  private accountApiUrl(suffix: string): string {
+    const account = encodeURIComponent(this.credentials.accountId);
+    return `${this.apiBaseUrl}/accounts/${account}${suffix}`;
   }
 
   private scriptApiUrl(suffix: string): string {
-    const account = encodeURIComponent(this.credentials.accountId);
     const script = encodeURIComponent(this.credentials.scriptName);
-    return `${this.apiBaseUrl}/accounts/${account}/workers/scripts/${script}${suffix}`;
+    return this.accountApiUrl(`/workers/scripts/${script}${suffix}`);
   }
 
   private authHeaders(extra?: Record<string, string>): Record<string, string> {
@@ -290,6 +524,8 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
     readonly migrations: readonly string[];
     readonly release: SiteUpdateReleaseInfo | null;
   }): Promise<{ readonly ok: boolean; readonly detail: string }> {
+    await ensureSiteUpdateCheckpointsWorkerVersionColumn(this.db);
+
     if (params.migrations.length === 0) {
       return { ok: true, detail: 'No database schema migrations required for this release.' };
     }
@@ -398,6 +634,171 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
     return { ok: true, detail: 'SLSA provenance bundle verified.' };
   }
 
+  private async uploadSpaAssetsBundle(params: {
+    readonly releaseWithUrls: SiteUpdateReleaseInfo;
+    readonly spaAssetsUrl: string;
+  }): Promise<
+    { readonly ok: true; readonly completionJwt: string } | { readonly ok: false; readonly detail: string }
+  > {
+    const { releaseWithUrls, spaAssetsUrl } = params;
+    if (!releaseWithUrls.spa_assets_sha256) {
+      return {
+        ok: false,
+        detail: `Release v${releaseWithUrls.version} is missing a required SPA assets SHA-256 checksum.`,
+      };
+    }
+
+    const fetchFn = this.fetchImpl;
+    const spaRes = await fetchFn(spaAssetsUrl, {
+      headers: { 'user-agent': 'kinloom-site-updater' },
+    });
+    if (!spaRes.ok) {
+      return {
+        ok: false,
+        detail: `Failed to download SPA assets bundle for v${releaseWithUrls.version} (HTTP ${spaRes.status}).`,
+      };
+    }
+
+    const spaRawBytes = new Uint8Array(await spaRes.arrayBuffer());
+    const actualSpaSha256 = await computeSha256Hex(spaRawBytes);
+    const spaSafety = verifyReleaseSafety({
+      currentVersion: this.currentVersion,
+      release: releaseWithUrls,
+      nowIso: this.clock.now().toISOString(),
+      allowedOrigins: this.allowedReleaseOrigins,
+      expectedSpaAssetsSha256: actualSpaSha256,
+    });
+    if (!spaSafety.ok) {
+      return { ok: false, detail: spaSafety.reasons.join(' ') };
+    }
+
+    let parsedManifest: Partial<ReleaseSpaAssetsManifest>;
+    try {
+      parsedManifest = JSON.parse(new TextDecoder().decode(spaRawBytes)) as Partial<ReleaseSpaAssetsManifest>;
+    } catch {
+      return { ok: false, detail: 'SPA assets bundle contains malformed JSON.' };
+    }
+
+    const files = Array.isArray(parsedManifest.files) ? parsedManifest.files : [];
+    if (files.length === 0) {
+      return { ok: false, detail: 'SPA assets bundle contains zero files.' };
+    }
+
+    const manifestRecord: Record<string, { readonly hash: string; readonly size: number }> = {};
+    const filesByHash = new Map<string, ReleaseSpaAssetEntry>();
+
+    for (const file of files) {
+      if (
+        typeof file?.path !== 'string' ||
+        !file.path.startsWith('/') ||
+        typeof file.hash !== 'string' ||
+        !/^[a-f0-9]{32}$/.test(file.hash) ||
+        typeof file.content_base64 !== 'string' ||
+        typeof file.size !== 'number' ||
+        file.size < 0
+      ) {
+        return {
+          ok: false,
+          detail: `SPA assets bundle contains an invalid file entry ("${String(file?.path ?? '')}").`,
+        };
+      }
+      const expectedHash = await computeCloudflareAssetHash(file.content_base64, file.path);
+      if (expectedHash !== file.hash) {
+        return {
+          ok: false,
+          detail: `Cloudflare 32-hex asset hash mismatch for SPA file "${file.path}".`,
+        };
+      }
+      manifestRecord[file.path] = { hash: file.hash, size: file.size };
+      filesByHash.set(file.hash, file);
+    }
+
+    const sessionRes = await fetchFn(this.scriptApiUrl('/assets-upload-session'), {
+      method: 'POST',
+      headers: this.authHeaders({ 'content-type': 'application/json' }),
+      body: JSON.stringify({ manifest: manifestRecord }),
+    });
+
+    let sessionEnvelope: CloudflareApiEnvelope<CloudflareAssetsUploadSessionResult> | null = null;
+    try {
+      sessionEnvelope =
+        (await sessionRes.json()) as CloudflareApiEnvelope<CloudflareAssetsUploadSessionResult>;
+    } catch {
+      sessionEnvelope = null;
+    }
+
+    const sessionJwt = cleanOptionalString(sessionEnvelope?.result?.jwt);
+    if (!sessionRes.ok || !sessionEnvelope?.success || !sessionJwt) {
+      return {
+        ok: false,
+        detail: formatCloudflareError('assets upload session', sessionRes.status, sessionEnvelope),
+      };
+    }
+
+    const buckets = Array.isArray(sessionEnvelope.result?.buckets) ? sessionEnvelope.result.buckets : [];
+    if (buckets.length === 0) {
+      return { ok: true, completionJwt: sessionJwt };
+    }
+
+    let completionJwt: string | null = null;
+    for (const bucket of buckets) {
+      if (!Array.isArray(bucket) || bucket.length === 0) {
+        continue;
+      }
+      const bucketForm = new FormData();
+      for (const hash of bucket) {
+        const asset = filesByHash.get(hash);
+        if (!asset) {
+          return {
+            ok: false,
+            detail: `Cloudflare assets upload session requested unknown file hash "${hash}".`,
+          };
+        }
+        const filePart = new File([asset.content_base64], hash, {
+          type: asset.content_type || 'application/octet-stream',
+        });
+        bucketForm.append(hash, filePart);
+      }
+
+      const bucketRes = await fetchFn(this.accountApiUrl('/workers/assets/upload?base64=true'), {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${sessionJwt}`,
+        },
+        body: bucketForm,
+      });
+
+      let bucketEnvelope: CloudflareApiEnvelope<CloudflareAssetsBucketUploadResult> | null = null;
+      try {
+        bucketEnvelope =
+          (await bucketRes.json()) as CloudflareApiEnvelope<CloudflareAssetsBucketUploadResult>;
+      } catch {
+        bucketEnvelope = null;
+      }
+
+      if (!bucketRes.ok || !bucketEnvelope?.success) {
+        return {
+          ok: false,
+          detail: formatCloudflareError('assets bucket upload', bucketRes.status, bucketEnvelope),
+        };
+      }
+
+      const returnedJwt = cleanOptionalString(bucketEnvelope.result?.jwt);
+      if (returnedJwt) {
+        completionJwt = returnedJwt;
+      }
+    }
+
+    if (!completionJwt) {
+      return {
+        ok: false,
+        detail: 'Cloudflare assets bucket upload completed without returning a completion JWT.',
+      };
+    }
+
+    return { ok: true, completionJwt };
+  }
+
   private async promoteVersion(
     versionId: string,
     message: string
@@ -441,6 +842,13 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
   }): Promise<{ readonly ok: boolean; readonly detail: string }> {
     const { release } = params;
 
+    if (this.customServerPluginIds.length > 0 && !this.allowCustomPluginOverwrite) {
+      return {
+        ok: false,
+        detail: `Refusing generic Worker bundle upload because custom non-builtin server plugin(s) (${this.customServerPluginIds.join(', ')}) are registered. Configure siteUpdateDeployHook (or KINLOOM_DEPLOY_HOOK_URL) to trigger a repository build instead.`,
+      };
+    }
+
     if (!release.sha256) {
       return {
         ok: false,
@@ -458,14 +866,21 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
       release.bundle_url ??
       `https://github.com/${this.releaseRepo}/releases/download/${release.tag}/kinloom-worker-${release.tag}.mjs`;
 
-    const releaseWithBundle: SiteUpdateReleaseInfo = {
+    const hasSpaAssets = Boolean(release.spa_assets_url || release.spa_assets_sha256);
+    const spaAssetsUrl = hasSpaAssets
+      ? (release.spa_assets_url ??
+        `https://github.com/${this.releaseRepo}/releases/download/${release.tag}/kinloom-spa-assets-${release.tag}.json`)
+      : null;
+
+    const releaseWithUrls: SiteUpdateReleaseInfo = {
       ...release,
       bundle_url: bundleUrl,
+      ...(spaAssetsUrl ? { spa_assets_url: spaAssetsUrl } : {}),
     };
 
     const preSafety = verifyReleaseSafety({
       currentVersion: this.currentVersion,
-      release: releaseWithBundle,
+      release: releaseWithUrls,
       nowIso: this.clock.now().toISOString(),
       allowedOrigins: this.allowedReleaseOrigins,
     });
@@ -493,7 +908,7 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
     const actualSha256 = await computeSha256Hex(bundleBytes);
     const digestSafety = verifyReleaseSafety({
       currentVersion: this.currentVersion,
-      release: releaseWithBundle,
+      release: releaseWithUrls,
       nowIso: this.clock.now().toISOString(),
       allowedOrigins: this.allowedReleaseOrigins,
       expectedSha256: actualSha256,
@@ -502,24 +917,61 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
       return { ok: false, detail: digestSafety.reasons.join(' ') };
     }
 
-    // Upload new Cloudflare Worker Version preserving existing bindings & secrets
+    // Heal 0.95.x-0.97.x checkpoint column & persist runtime siteConfig before uploading new Worker version
+    await ensureSiteUpdateCheckpointsWorkerVersionColumn(this.db);
+    if (this.siteConfig) {
+      await persistSiteRuntimeConfig(
+        this.db,
+        {
+          siteConfig: this.siteConfig,
+          ...(this.persistedWorkerOptions ? { workerOptions: this.persistedWorkerOptions } : {}),
+          updatedAt: this.clock.now().toISOString(),
+        },
+        { createTableIfMissing: true }
+      );
+    }
+
+    let completionJwt: string | null = null;
+    if (spaAssetsUrl) {
+      const uploadedSpa = await this.uploadSpaAssetsBundle({ releaseWithUrls, spaAssetsUrl });
+      if (!uploadedSpa.ok) {
+        return uploadedSpa;
+      }
+      completionJwt = uploadedSpa.completionJwt;
+    }
+
+    const versionMetadata = completionJwt
+      ? {
+          main_module: 'kinloom-worker.mjs',
+          compatibility_date: this.compatibilityDate,
+          keep_bindings: [...NON_ASSET_KEEP_BINDING_TYPES],
+          bindings: [{ type: 'assets', name: 'ASSETS' }],
+          assets: {
+            jwt: completionJwt,
+            config: {
+              run_worker_first: true,
+            },
+          },
+          annotations: {
+            'workers/message': `Kinloom self-update to v${release.version}`,
+            'workers/tag': release.tag,
+          },
+        }
+      : {
+          main_module: 'kinloom-worker.mjs',
+          compatibility_date: this.compatibilityDate,
+          keep_assets: true,
+          keep_bindings: [...LEGACY_KEEP_BINDING_TYPES],
+          annotations: {
+            'workers/message': `Kinloom self-update to v${release.version}`,
+            'workers/tag': release.tag,
+          },
+        };
+
     const form = new FormData();
     form.append(
       'metadata',
-      new Blob(
-        [
-          JSON.stringify({
-            main_module: 'kinloom-worker.mjs',
-            compatibility_date: this.compatibilityDate,
-            keep_bindings: [...KEEP_BINDING_TYPES],
-            annotations: {
-              'workers/message': `Kinloom self-update to v${release.version}`,
-              'workers/tag': release.tag,
-            },
-          }),
-        ],
-        { type: 'application/json' }
-      ),
+      new Blob([JSON.stringify(versionMetadata)], { type: 'application/json' }),
       'metadata.json'
     );
     form.append(
@@ -559,50 +1011,14 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
 
     return {
       ok: true,
-      detail: `Uploaded Worker version ${newVersionId} and promoted Kinloom v${release.version} (${promoted.deploymentId}).`,
+      detail: `Uploaded Worker version ${newVersionId}${completionJwt ? ' with SPA assets' : ''} and promoted Kinloom v${release.version} (${promoted.deploymentId}).`,
     };
   }
 
   async verifyPostUpdateHealth(
     targetVersion: string
   ): Promise<{ readonly ok: boolean; readonly detail: string }> {
-    const healthUrl = `${this.healthCheckOrigin}/api/health`;
-    try {
-      const fetchFn = this.fetchImpl;
-      const res = await fetchFn(healthUrl, {
-        method: 'GET',
-        headers: {
-          accept: 'application/json',
-          'cache-control': 'no-store',
-        },
-      });
-      if (!res.ok) {
-        return {
-          ok: false,
-          detail: `Post-update health probe ${healthUrl} returned HTTP ${res.status} for v${targetVersion}.`,
-        };
-      }
-      const contentType = res.headers.get('content-type') ?? '';
-      if (contentType.includes('application/json')) {
-        const body = (await res.json()) as { status?: string; ok?: boolean };
-        if (body.ok === false || (typeof body.status === 'string' && body.status !== 'ok')) {
-          return {
-            ok: false,
-            detail: `Post-update health probe reported unhealthy status "${body.status ?? 'false'}" for v${targetVersion}.`,
-          };
-        }
-      }
-      return {
-        ok: true,
-        detail: `Post-update health probe ${healthUrl} passed for Kinloom v${targetVersion}.`,
-      };
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      return {
-        ok: false,
-        detail: `Post-update health probe ${healthUrl} failed for v${targetVersion}: ${msg}`,
-      };
-    }
+    return probeHealthEndpoint(this.fetchImpl, this.healthCheckOrigin, targetVersion);
   }
 
   private async resolveCheckpointWorkerVersionId(checkpoint: SiteUpdateCheckpoint): Promise<string | null> {

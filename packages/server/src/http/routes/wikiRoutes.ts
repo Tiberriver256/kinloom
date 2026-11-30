@@ -7,12 +7,14 @@ import {
   EntityRestoreInputSchema,
   EntityUpdateInputSchema,
   EntityWriteInputSchema,
+  type KinloomSiteConfig,
   type RevisionQuery,
   StewardReviewInputSchema,
 } from '@kinloom/core';
 import { z } from 'zod';
 import type { BundleReadService } from '../../services/bundleReadService.js';
 import type { WikiWriteService } from '../../services/wikiWriteService.js';
+import { KINLOOM_SERVER_VERSION } from '../../version.js';
 import { enforceCsrfOrigin, principalToRevisionAuthor, requireMinRole } from '../authMiddleware.js';
 import {
   decodeSegment,
@@ -31,6 +33,9 @@ const OptionalSummaryBodySchema = z.object({
 export interface WikiRouteHandlerDeps {
   readonly bundleReadService: BundleReadService;
   readonly wikiWriteService: WikiWriteService;
+  readonly siteConfig: KinloomSiteConfig;
+  readonly enabledServerPluginIds?: readonly string[];
+  readonly serverVersion?: string;
   readonly mode?: 'private' | 'public';
 }
 
@@ -42,11 +47,83 @@ function buildExportHeaders(etag: string, headRevisionId: number): Record<string
   };
 }
 
+/**
+ * Produces a privacy-safe shell `KinloomSiteConfig` for unauthenticated visitors on a
+ * private archive's sign-in gate — preserving title, description, theme, and brand while
+ * stripping branches, surnames, featured kinship pairs, pronunciations, and extensions.
+ */
+export function buildUnauthenticatedPrivateShellConfig(siteConfig: KinloomSiteConfig): KinloomSiteConfig {
+  return {
+    schemaVersion: 1,
+    site: siteConfig.site,
+    ...(siteConfig.theme !== undefined ? { theme: siteConfig.theme } : {}),
+    ...(siteConfig.brand !== undefined ? { brand: siteConfig.brand } : {}),
+    branches: [],
+    lineageSections: [],
+    featuredKinshipPairs: [],
+    migrationEras: [],
+    mapDefaults: siteConfig.mapDefaults,
+    privacy: siteConfig.privacy,
+    ...(siteConfig.wiki !== undefined ? { wiki: siteConfig.wiki } : {}),
+    ...(siteConfig.plugins !== undefined ? { plugins: siteConfig.plugins } : {}),
+  };
+}
+
 export function createWikiRouteHandler(deps: WikiRouteHandlerDeps): HttpRouteHandler {
-  const { bundleReadService, wikiWriteService, mode = 'private' } = deps;
+  const {
+    bundleReadService,
+    wikiWriteService,
+    siteConfig,
+    enabledServerPluginIds = [],
+    serverVersion = KINLOOM_SERVER_VERSION,
+    mode = 'private',
+  } = deps;
 
   return async (ctx) => {
     const { request, url, pathname, method, segments, auth, telemetry } = ctx;
+
+    if ((method === 'GET' || method === 'HEAD') && pathname === '/api/health') {
+      if (method === 'HEAD') {
+        return new Response(null, {
+          status: 200,
+          headers: {
+            'content-type': 'application/json; charset=utf-8',
+            'cache-control': 'no-store',
+          },
+        });
+      }
+      return jsonResponse(
+        {
+          ok: true,
+          status: 'ok',
+          version: serverVersion,
+        },
+        200,
+        { 'cache-control': 'no-store' }
+      );
+    }
+
+    if (method === 'GET' && pathname === '/api/site-config') {
+      const isAuthenticated = auth.principal.kind !== 'anonymous';
+      const exposedConfig =
+        mode === 'public' || isAuthenticated
+          ? siteConfig
+          : buildUnauthenticatedPrivateShellConfig(siteConfig);
+      const cacheControl = mode === 'public' ? 'no-cache' : 'private, no-store';
+      return jsonResponse(
+        {
+          siteConfig: exposedConfig,
+          mode,
+          authenticated: isAuthenticated,
+          enabledServerPlugins: [...enabledServerPluginIds],
+        },
+        200,
+        {
+          'cache-control': cacheControl,
+          vary: 'Cookie, Authorization',
+        }
+      );
+    }
 
     if (method === 'GET' && pathname === '/api/bundle') {
       if (mode !== 'public') {

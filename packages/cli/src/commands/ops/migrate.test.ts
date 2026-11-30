@@ -200,6 +200,7 @@ function createFullyMigratedCoreState(): MockD1State {
       'site_update_policy',
       'site_update_checkpoints',
       'site_update_runs',
+      'site_runtime_config',
     ]),
     indexes: new Set([
       'idx_plugin_setting_secrets_plugin_id',
@@ -234,6 +235,7 @@ describe('kinloom migrate', () => {
       '0007_steward_reviews.sql',
       '0008_user_onboarding.sql',
       '0009_site_updates.sql',
+      '0010_site_update_runtime.sql',
     ]);
     expect(migrations[0]!.requirements.isInitialSchema).toBe(true);
     expect(migrations[0]!.requirements.createdTables).toContain('revisions');
@@ -326,6 +328,7 @@ database_name = "example-toml-db" # archive database
       '0007_steward_reviews.sql',
       '0008_user_onboarding.sql',
       '0009_site_updates.sql',
+      '0010_site_update_runtime.sql',
     ]);
     expect(calls.every((c) => !c.args.includes('--file'))).toBe(true);
     expect(calls.every((c) => c.args.includes('--remote'))).toBe(true);
@@ -376,6 +379,7 @@ database_name = "example-toml-db" # archive database
       '0007_steward_reviews.sql',
       '0008_user_onboarding.sql',
       '0009_site_updates.sql',
+      '0010_site_update_runtime.sql',
     ]);
     expect(first.applied.map((m) => [m.id, m.satisfiedBy])).toEqual([
       ['0001_initial.sql', 'schema'],
@@ -387,10 +391,11 @@ database_name = "example-toml-db" # archive database
       ['0007_steward_reviews.sql', 'applied_now'],
       ['0008_user_onboarding.sql', 'applied_now'],
       ['0009_site_updates.sql', 'applied_now'],
+      ['0010_site_update_runtime.sql', 'applied_now'],
     ]);
 
     const fileExecs = calls.filter((c) => c.args.includes('--file'));
-    expect(fileExecs).toHaveLength(8);
+    expect(fileExecs).toHaveLength(9);
     expect(path.basename(fileExecs[0]!.args[fileExecs[0]!.args.indexOf('--file') + 1]!)).toBe(
       '0002_pronunciations.sql'
     );
@@ -425,7 +430,7 @@ database_name = "example-toml-db" # archive database
     expect(second.verified).toBe(true);
     expect(second.executed).toEqual([]);
     expect(second.pending).toEqual([]);
-    expect(second.applied).toHaveLength(9);
+    expect(second.applied).toHaveLength(10);
     const secondCalls = calls.slice(callCountBeforeSecond);
     expect(secondCalls.every((c) => !c.args.includes('--file'))).toBe(true);
   });
@@ -452,6 +457,7 @@ database_name = "example-toml-db" # archive database
         'site_update_policy',
         'site_update_checkpoints',
         'site_update_runs',
+        'site_runtime_config',
       ]),
       indexes: new Set([
         'idx_plugin_setting_secrets_plugin_id',
@@ -602,6 +608,7 @@ database_name = "example-toml-db" # archive database
         'site_update_policy',
         'site_update_checkpoints',
         'site_update_runs',
+        'site_runtime_config',
       ]),
       indexes: new Set([
         'idx_plugin_setting_secrets_plugin_id',
@@ -1026,7 +1033,7 @@ export const plugins = [createRecipesServerPlugin(), createBookPublishingServerP
       });
       expect(first.ok).toBe(true);
       expect(first.verified).toBe(true);
-      expect(first.executed).toHaveLength(9);
+      expect(first.executed).toHaveLength(10);
       expect(first.pluginExecuted).toEqual([
         'book_publishing/0001_book_publishing_initial',
         'recipes/0001_recipes_initial',

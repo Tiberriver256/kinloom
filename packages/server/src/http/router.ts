@@ -21,6 +21,7 @@ import {
 } from '../services/systemDiagnosticsService.js';
 import { TalkService } from '../services/talkService.js';
 import { WikiWriteService } from '../services/wikiWriteService.js';
+import { KINLOOM_SERVER_VERSION } from '../version.js';
 import { enforceCsrfOrigin, requireMinRole, resolveCallerPrincipal } from './authMiddleware.js';
 import { compilePluginDocumentContributions, finalizeServerResponse } from './documentContributions.js';
 import { type HttpRequestContext, type HttpRouteHandler, jsonResponse } from './httpPrimitives.js';
@@ -115,6 +116,8 @@ function pluginMethodsOverlap(methodA: string, methodB: string): boolean {
 }
 
 export const RESERVED_SERVER_ROUTE_PREFIXES: readonly string[] = [
+  '/api/health',
+  '/api/site-config',
   '/api/bundle',
   '/api/entities',
   '/api/revisions',
@@ -128,6 +131,7 @@ export const RESERVED_SERVER_ROUTE_PREFIXES: readonly string[] = [
   '/api/admin/agent-tokens',
   '/api/admin/users',
   '/api/admin/system',
+  '/api/admin/updates',
   '/api/admin/changelogs',
   '/api/admin/docs',
   '/api/admin/plugin-settings',
@@ -248,6 +252,7 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
   const securityPlugins = hasSecurityPlugins
     ? plugins.filter((plugin) => typeof plugin.onSecurityEvent === 'function')
     : [];
+  const enabledServerPluginIds = plugins.map((plugin) => plugin.id);
 
   const authService = new AuthService({
     repository: config.ports.repository,
@@ -358,7 +363,14 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
       assetHandler: config.ports.assetHandler,
     }),
     createInviteRouteHandler({ adminService }),
-    createWikiRouteHandler({ bundleReadService, wikiWriteService, mode }),
+    createWikiRouteHandler({
+      bundleReadService,
+      wikiWriteService,
+      siteConfig: config.siteConfig,
+      enabledServerPluginIds,
+      serverVersion: config.diagnostics?.workerVersion ?? KINLOOM_SERVER_VERSION,
+      mode,
+    }),
     createPronunciationRouteHandler({ pronunciationService, mode }),
     createMediaAndTalkRouteHandler({ mediaService, talkService, mode }),
     createAdminRouteHandler(

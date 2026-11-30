@@ -20,6 +20,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./self-hosted": {
+      "types": "./dist/selfHostedEntry.d.ts",
+      "import": "./dist/selfHostedEntry.js"
+    },
     "./migrations/*": "./migrations/*"
   },
   "files": [

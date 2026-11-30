@@ -272,7 +272,7 @@ describe('Cloudflare Web Analytics (RUM) optional plugin module', () => {
     expect(await bundleRes.text()).not.toContain('<script');
 
     const healthRes = await server.fetch(new Request(`${ORIGIN}/api/health`));
-    expect(healthRes.status).toBe(404);
+    expect(healthRes.status).toBe(200);
     expect(healthRes.headers.get('content-security-policy')).toBe(DEFAULT_CONTENT_SECURITY_POLICY);
     expect(await healthRes.text()).not.toContain('<script');
 
