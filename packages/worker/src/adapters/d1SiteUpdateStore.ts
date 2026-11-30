@@ -15,7 +15,7 @@ import {
 } from '@kinloom/core';
 import type { SiteUpdatePort } from '@kinloom/server';
 import type { D1Database, R2Bucket } from '../types.js';
-import { isAllowedReleaseUrl } from './cloudflareWorkersSelfUpdate.js';
+import { type D1SiteUpdateApplyHook, isAllowedReleaseUrl } from './cloudflareWorkersSelfUpdate.js';
 import { probeD1SchemaMigrationLevel } from './d1/schemaProbe.js';
 
 interface CheckpointRow {
@@ -70,22 +70,7 @@ interface ReleaseManifestPayload {
   };
 }
 
-export interface D1SiteUpdateApplyHook {
-  getCurrentWorkerVersionId?(): Promise<string | null>;
-  runMigrations?(params: {
-    readonly migrations: readonly string[];
-    readonly release: SiteUpdateReleaseInfo | null;
-  }): Promise<{ readonly ok: boolean; readonly detail: string }>;
-  applyRelease(params: {
-    readonly release: SiteUpdateReleaseInfo;
-    readonly checkpoint: SiteUpdateCheckpoint | null;
-  }): Promise<{ readonly ok: boolean; readonly detail: string }>;
-  verifyPostUpdateHealth(targetVersion: string): Promise<{ readonly ok: boolean; readonly detail: string }>;
-  rollbackToCheckpoint(params: {
-    readonly checkpoint: SiteUpdateCheckpoint;
-    readonly restoreDataSnapshot: boolean;
-  }): Promise<{ readonly ok: boolean; readonly detail: string }>;
-}
+export type { D1SiteUpdateApplyHook };
 
 export interface D1SiteUpdateAdapterOptions {
   readonly db: D1Database;

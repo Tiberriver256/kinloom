@@ -7,7 +7,23 @@ import {
   verifyReleaseSafety,
 } from '@kinloom/core';
 import type { D1Database, KinloomWorkerEnv, R2Bucket } from '../types.js';
-import type { D1SiteUpdateApplyHook } from './d1SiteUpdateStore.js';
+
+export interface D1SiteUpdateApplyHook {
+  getCurrentWorkerVersionId?(): Promise<string | null>;
+  runMigrations?(params: {
+    readonly migrations: readonly string[];
+    readonly release: SiteUpdateReleaseInfo | null;
+  }): Promise<{ readonly ok: boolean; readonly detail: string }>;
+  applyRelease(params: {
+    readonly release: SiteUpdateReleaseInfo;
+    readonly checkpoint: SiteUpdateCheckpoint | null;
+  }): Promise<{ readonly ok: boolean; readonly detail: string }>;
+  verifyPostUpdateHealth(targetVersion: string): Promise<{ readonly ok: boolean; readonly detail: string }>;
+  rollbackToCheckpoint(params: {
+    readonly checkpoint: SiteUpdateCheckpoint;
+    readonly restoreDataSnapshot: boolean;
+  }): Promise<{ readonly ok: boolean; readonly detail: string }>;
+}
 
 export const SITE_UPDATE_SETTINGS_PLUGIN_ID = 'site-updates';
 
