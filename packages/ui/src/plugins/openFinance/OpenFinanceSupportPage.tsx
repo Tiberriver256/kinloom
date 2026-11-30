@@ -11,6 +11,7 @@ import {
   formatUiCurrencyCents,
   validateUiDonationPlatformUrl,
 } from '../../lib/openFinanceModel.js';
+import layoutStyles from '../../styles/Layout.module.css';
 import styles from './OpenFinance.module.css';
 import { useOpenFinanceContext } from './OpenFinanceContext.js';
 
@@ -88,14 +89,22 @@ export const OpenFinanceSupportPage: React.FC = () => {
               <>
                 <div className={cx(styles, 'of-kpi-card')}>
                   <span className={cx(styles, 'of-kpi-label')}>Monthly Operating Cost</span>
-                  <span className={cx(styles, 'of-kpi-value')} data-testid="open-finance-monthly-total">
+                  <span
+                    className={cx(styles, 'of-kpi-value')}
+                    data-testid="open-finance-monthly-total"
+                    translate="no"
+                  >
                     {formatUiCurrencyCents(totals.monthly_operating_cents, currency)}
                   </span>
                   <span className={cx(styles, 'of-kpi-meta')}>Average monthly recurring cost</span>
                 </div>
                 <div className={cx(styles, 'of-kpi-card')}>
                   <span className={cx(styles, 'of-kpi-label')}>Annual Operating Cost</span>
-                  <span className={cx(styles, 'of-kpi-value')} data-testid="open-finance-annual-total">
+                  <span
+                    className={cx(styles, 'of-kpi-value')}
+                    data-testid="open-finance-annual-total"
+                    translate="no"
+                  >
                     {formatUiCurrencyCents(totals.annual_operating_cents, currency)}
                   </span>
                   <span className={cx(styles, 'of-kpi-meta')}>
@@ -108,18 +117,25 @@ export const OpenFinanceSupportPage: React.FC = () => {
             {totals.one_time_cents > 0 && (
               <div className={cx(styles, 'of-kpi-card')}>
                 <span className={cx(styles, 'of-kpi-label')}>One-Time Expenses</span>
-                <span className={cx(styles, 'of-kpi-value')} data-testid="open-finance-onetime-total">
+                <span
+                  className={cx(styles, 'of-kpi-value')}
+                  data-testid="open-finance-onetime-total"
+                  translate="no"
+                >
                   {formatUiCurrencyCents(totals.one_time_cents, currency)}
                 </span>
                 <span className={cx(styles, 'of-kpi-meta')}>
-                  First-year total {formatUiCurrencyCents(totals.first_year_total_cents, currency)}
+                  First-year total{' '}
+                  <span translate="no">{formatUiCurrencyCents(totals.first_year_total_cents, currency)}</span>
                 </span>
               </div>
             )}
             {hasPlatforms && (
               <div className={cx(styles, 'of-kpi-card')}>
                 <span className={cx(styles, 'of-kpi-label')}>Ways to Give</span>
-                <span className={cx(styles, 'of-kpi-value')}>{safePlatforms.length}</span>
+                <span className={cx(styles, 'of-kpi-value')} translate="no">
+                  {safePlatforms.length}
+                </span>
                 <span className={cx(styles, 'of-kpi-meta')}>
                   {safePlatforms.length === 1 ? 'Verified external link' : 'Verified external links'}
                 </span>
@@ -139,7 +155,7 @@ export const OpenFinanceSupportPage: React.FC = () => {
                 {fundingGoal.label ||
                   (fundingGoal.period === 'monthly' ? 'Monthly Hosting Goal' : 'Annual Archive Hosting Goal')}
               </h2>
-              <span className={cx(styles, 'of-goal-figures')}>
+              <span className={cx(styles, 'of-goal-figures')} translate="no">
                 {formatUiCurrencyCents(fundingGoal.received_cents, currency)} of{' '}
                 {formatUiCurrencyCents(fundingGoal.target_cents, currency)} ({fundingGoal.raw_percent}%)
               </span>
@@ -151,10 +167,24 @@ export const OpenFinanceSupportPage: React.FC = () => {
               aria-labelledby={goalHeadingId}
             />
             <p className={cx(styles, 'of-goal-footnote')}>
-              {fundingGoal.remaining_cents > 0
-                ? `${formatUiCurrencyCents(fundingGoal.remaining_cents, currency)} remaining toward the ${fundingGoal.period} target.`
-                : `The ${fundingGoal.period} operating cost target is fully funded.`}
-              {fundingGoal.as_of_date ? ` Updated as of ${fundingGoal.as_of_date}.` : ''}
+              {fundingGoal.remaining_cents > 0 ? (
+                <>
+                  <span translate="no">{formatUiCurrencyCents(fundingGoal.remaining_cents, currency)}</span>{' '}
+                  remaining toward the {fundingGoal.period} target.
+                </>
+              ) : (
+                `The ${fundingGoal.period} operating cost target is fully funded.`
+              )}
+              {fundingGoal.as_of_date && (
+                <>
+                  {' '}
+                  Updated as of{' '}
+                  <span className={cx(styles, 'of-nowrap')} translate="no">
+                    {fundingGoal.as_of_date}
+                  </span>
+                  .
+                </>
+              )}
             </p>
           </section>
         )}
@@ -184,7 +214,7 @@ export const OpenFinanceSupportPage: React.FC = () => {
                       <span className={cx(styles, 'of-platform-name')}>{platform.name}</span>
                       {platform.is_primary && <span className={cx(styles, 'of-primary-badge')}>Primary</span>}
                     </div>
-                    <div className={cx(styles, 'of-platform-host')}>
+                    <div className={cx(styles, 'of-platform-host')} translate="no">
                       {platform.host}/{platform.handle}
                     </div>
                     {platform.description && (
@@ -236,7 +266,9 @@ export const OpenFinanceSupportPage: React.FC = () => {
                   <tr>
                     <th scope="col">Expense</th>
                     <th scope="col">Category</th>
-                    <th scope="col">Cadence</th>
+                    <th scope="col" className={cx(styles, 'of-nowrap')}>
+                      Cadence
+                    </th>
                     <th scope="col">Vendor</th>
                     <th scope="col" className={cx(styles, 'of-table-num')}>
                       Billed Amount
@@ -252,7 +284,7 @@ export const OpenFinanceSupportPage: React.FC = () => {
                 <tbody>
                   {summary.cost_items.map((item) => (
                     <tr key={item.id}>
-                      <th scope="row">
+                      <th scope="row" className={cx(styles, 'of-expense-cell')}>
                         {item.label}
                         {item.notes && <span className={cx(styles, 'of-item-notes')}>{item.notes}</span>}
                       </th>
@@ -261,17 +293,21 @@ export const OpenFinanceSupportPage: React.FC = () => {
                           {formatCostCategoryLabel(item.category)}
                         </span>
                       </td>
-                      <td data-label="Cadence">{formatCostCadenceLabel(item.cadence)}</td>
-                      <td data-label="Vendor">{item.vendor ?? '—'}</td>
-                      <td data-label="Billed Amount" className={cx(styles, 'of-table-num')}>
+                      <td data-label="Cadence" className={cx(styles, 'of-nowrap')}>
+                        {formatCostCadenceLabel(item.cadence)}
+                      </td>
+                      <td data-label="Vendor" className={cx(styles, 'of-nowrap')}>
+                        {item.vendor ?? '—'}
+                      </td>
+                      <td data-label="Billed Amount" className={cx(styles, 'of-table-num')} translate="no">
                         {formatUiCurrencyCents(item.amount_cents, currency)}
                       </td>
-                      <td data-label="Monthly Equiv." className={cx(styles, 'of-table-num')}>
+                      <td data-label="Monthly Equiv." className={cx(styles, 'of-table-num')} translate="no">
                         {item.cadence === 'one_time'
                           ? '—'
                           : formatUiCurrencyCents(item.monthly_equivalent_cents, currency)}
                       </td>
-                      <td data-label="Annual Equiv." className={cx(styles, 'of-table-num')}>
+                      <td data-label="Annual Equiv." className={cx(styles, 'of-table-num')} translate="no">
                         {item.cadence === 'one_time'
                           ? '—'
                           : formatUiCurrencyCents(item.annual_equivalent_cents, currency)}
@@ -284,10 +320,10 @@ export const OpenFinanceSupportPage: React.FC = () => {
                     <th scope="row" colSpan={5}>
                       Recurring Operating Totals
                     </th>
-                    <td data-label="Monthly Total" className={cx(styles, 'of-table-num')}>
+                    <td data-label="Monthly Total" className={cx(styles, 'of-table-num')} translate="no">
                       {formatUiCurrencyCents(totals.monthly_operating_cents, currency)}
                     </td>
-                    <td data-label="Annual Total" className={cx(styles, 'of-table-num')}>
+                    <td data-label="Annual Total" className={cx(styles, 'of-table-num')} translate="no">
                       {formatUiCurrencyCents(totals.annual_operating_cents, currency)}
                     </td>
                   </tr>
@@ -301,7 +337,7 @@ export const OpenFinanceSupportPage: React.FC = () => {
   };
 
   return (
-    <div>
+    <div className={cx(layoutStyles, 'page-shell')}>
       <ExplorerTopBar />
       <ArchivalPageShell variant="standard">{renderContent()}</ArchivalPageShell>
       <KinloomFooter />

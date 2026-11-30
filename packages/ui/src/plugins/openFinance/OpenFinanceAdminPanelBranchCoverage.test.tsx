@@ -12,12 +12,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { OpenFinanceClient } from '../../adapters/openFinanceClient.js';
 import { ArchiveProvider } from '../../context/ArchiveProvider.js';
 import {
+  buildUiOpenFinanceSummaryFromConfig,
   normalizeUiOpenFinanceConfig,
+  type UiAllowlistedDonationUrl,
   type UiOpenFinanceAdminConfigPayload,
 } from '../../lib/openFinanceModel.js';
 import { KinloomPluginProvider } from '../PluginContext.js';
 import { OpenFinanceAdminPanel } from './OpenFinanceAdminPanel.js';
 import { OpenFinanceProvider } from './OpenFinanceContext.js';
+import { OpenFinanceSupportPage } from './OpenFinanceSupportPage.js';
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
@@ -67,7 +70,7 @@ const INITIAL_ADMIN_RESPONSE: UiOpenFinanceAdminConfigPayload = {
     ],
     cost_items: [
       {
-        id: 'cost-1',
+        id: 'cost-2',
         label: 'Cloudflare Workers',
         category: 'hosting',
         cadence: 'monthly',
@@ -97,7 +100,7 @@ function setValue(el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
   el.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
-describe('OpenFinanceAdminPanel behavioral editing, validation, and error states', () => {
+describe('OpenFinanceAdminPanel & OpenFinanceSupportPage behavioral branch coverage', () => {
   let container: HTMLDivElement | null = null;
   let root: ReturnType<typeof createRoot> | null = null;
 
@@ -139,9 +142,15 @@ describe('OpenFinanceAdminPanel behavioral editing, validation, and error states
     return container;
   }
 
-  it('handles load error, disabled endpoint (null), and clientless static mode', async () => {
+  it('handles load error, string load error, disabled endpoint (null), and clientless static mode', async () => {
     const staticDom = await mountPanel(undefined);
     expect(staticDom.textContent).toContain('Open Finance & Donations Ledger');
+    // Submitting in clientless mode is a safe no-op
+    act(() => {
+      staticDom
+        .querySelector('form')
+        ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
 
     act(() => {
       root?.unmount();
@@ -151,12 +160,12 @@ describe('OpenFinanceAdminPanel behavioral editing, validation, and error states
     const errClient: OpenFinanceClient = {
       getPublicSummary: async () => null,
       getAdminConfig: async () => {
-        throw new Error('admin endpoint down');
+        throw 'string endpoint failure';
       },
       saveAdminConfig: async () => INITIAL_ADMIN_RESPONSE,
     };
     const errDom = await mountPanel(errClient);
-    expect(errDom.textContent).toContain('admin endpoint down');
+    expect(errDom.textContent).toContain('string endpoint failure');
 
     act(() => {
       root?.unmount();
@@ -172,19 +181,20 @@ describe('OpenFinanceAdminPanel behavioral editing, validation, and error states
     expect(disabledDom.querySelector('[role="status"]')).not.toBeNull();
   });
 
-  it('validates invalid fields, adds/moves/removes platforms and cost items, handles save error and save success', async () => {
-    let failSave = true;
+  it('validates invalid cost/goal fields, exercises all platform/cost/goal controls, and handles save error/success', async () => {
+    let failSave: 'error' | 'string' | 'none' = 'error';
     const client: OpenFinanceClient = {
       getPublicSummary: async () => null,
       getAdminConfig: vi.fn(async () => INITIAL_ADMIN_RESPONSE),
       saveAdminConfig: vi.fn(async (payload) => {
-        if (failSave) throw new Error('save rejected');
+        if (failSave === 'error') throw new Error('save rejected');
+        if (failSave === 'string') throw 'plain string save failure';
         return {
           config: normalizeUiOpenFinanceConfig(payload),
           summary: INITIAL_ADMIN_RESPONSE.summary,
           persistence_available: true,
           updated_at: '2026-11-28T12:00:00.000Z',
-          updated_by: 'admin@archive.example',
+          updated_by: null,
         };
       }),
     };
@@ -192,19 +202,83 @@ describe('OpenFinanceAdminPanel behavioral editing, validation, and error states
     const dom = await mountPanel(client);
     const form = dom.querySelector<HTMLFormElement>('form')!;
 
-    // Add a platform (with empty URL to trigger validation error) and add a cost item (with empty label)
+    const switches = [...dom.querySelectorAll<HTMLInputElement>('input[role="switch"]')];
+    act(() => {
+      switches[0]?.click();
+      switches[1]?.click();
+      switches[2]?.click();
+      switches[0]?.click();
+    });
+    const selects = [...dom.querySelectorAll<HTMLSelectElement>('select')];
+    const textarea = dom.querySelector<HTMLTextAreaElement>('textarea')!;
+    act(() => {
+      setValue(selects[0]!, 'CAD');
+      setValue(textarea, 'Updated archival stewardship note.');
+    });
+
+    const choosePlatSelect = dom.querySelector<HTMLSelectElement>(
+      'select[aria-label="Choose donation platform to add"]'
+    )!;
+    act(() => {
+      setValue(choosePlatSelect, 'open_collective');
+    });
     const addPlatformBtn = [...dom.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
       b.textContent?.includes('Add Platform')
     );
     const addCostBtn = [...dom.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
       b.textContent?.includes('Add Cost Item')
     );
+    // Initial cost item is cost-2; adding 1 item sets n=2 -> collides with cost-2 -> increments to cost-3!
     act(() => {
       addPlatformBtn?.click();
       addCostBtn?.click();
     });
+    expect(dom.querySelector('[data-testid="admin-of-cost-cost-3"]')).not.toBeNull();
 
-    // Clear page title & nav label & set bad funding goal date to exercise validation branches
+    // Edit cost-2 fields (category, cadence=annual & one_time, invalid amount, vendor, active switch)
+    const cost2 = dom.querySelector('[data-testid="admin-of-cost-cost-2"]')!;
+    const cost2Inputs = [...cost2.querySelectorAll<HTMLInputElement>('input[type="text"]')];
+    const cost2Selects = [...cost2.querySelectorAll<HTMLSelectElement>('select')];
+    const cost2Switch = cost2.querySelector<HTMLInputElement>('input[role="switch"]')!;
+    act(() => {
+      setValue(cost2Inputs[0]!, 'Cloudflare Archive Hosting');
+      setValue(cost2Selects[0]!, 'domain');
+      setValue(cost2Selects[1]!, 'annual');
+      setValue(cost2Selects[1]!, 'one_time');
+      setValue(cost2Inputs[1]!, 'invalid-money');
+      setValue(cost2Inputs[2]!, 'Cloudflare Registrar');
+      cost2Switch.click();
+    });
+    expect(dom.textContent).toContain('Inactive');
+
+    // Edit funding goal fields with invalid target, received, and date to cover all validation branches
+    const goalFieldset = [...dom.querySelectorAll('fieldset')][3]!;
+    const goalSelect = goalFieldset.querySelector<HTMLSelectElement>('select')!;
+    const goalInputs = [...goalFieldset.querySelectorAll<HTMLInputElement>('input[type="text"]')];
+    act(() => {
+      setValue(goalSelect, 'monthly');
+      setValue(goalSelect, 'annual');
+      setValue(goalInputs[0]!, 'bad-target');
+      setValue(goalInputs[1]!, 'bad-received');
+      setValue(goalInputs[2]!, '');
+      setValue(goalInputs[3]!, '11/28/2026');
+    });
+
+    const radios = [...dom.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+    act(() => {
+      radios[1]?.click();
+    });
+
+    // Toggle platform Enabled switch & Button Label on github_sponsors
+    const ghCard = dom.querySelector('[data-testid="admin-of-platform-github_sponsors"]')!;
+    const ghEnabledSwitch = ghCard.querySelector<HTMLInputElement>('input[role="switch"]')!;
+    const ghTextInputs = [...ghCard.querySelectorAll<HTMLInputElement>('input[type="text"]')];
+    act(() => {
+      setValue(ghTextInputs[1]!, '');
+      ghEnabledSwitch.click();
+      ghEnabledSwitch.click();
+    });
+
     const textInputs = [...dom.querySelectorAll<HTMLInputElement>('input[type="text"]')];
     const origTitle = textInputs[0]!.value;
     const origNav = textInputs[1]!.value;
@@ -217,12 +291,24 @@ describe('OpenFinanceAdminPanel behavioral editing, validation, and error states
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
     expect(dom.textContent).toContain('Support page title is required.');
+    expect(dom.textContent).toContain('Enter a valid non-negative amount');
+    expect(dom.textContent).toContain('Target amount must be a valid non-negative amount.');
+    expect(dom.textContent).toContain('Received amount must be a valid non-negative amount.');
+    expect(dom.textContent).toContain('As-of date must use YYYY-MM-DD format.');
 
-    // Restore title & nav label, remove newly added empty platform & cost item, move platform down/up
+    // Fix inputs & restore valid state
     act(() => {
       setValue(textInputs[0]!, origTitle);
       setValue(textInputs[1]!, origNav);
+      cost2Switch.click();
+      setValue(cost2Selects[1]!, 'monthly');
+      setValue(cost2Inputs[1]!, '12.50');
+      setValue(goalInputs[0]!, '150.00');
+      setValue(goalInputs[1]!, '50.00');
+      setValue(goalInputs[2]!, '2026 Fund');
+      setValue(goalInputs[3]!, '2026-11-28');
     });
+
     const removePlatformButtons = [...dom.querySelectorAll<HTMLButtonElement>('button')].filter(
       (b) => b.textContent?.trim() === 'Remove'
     );
@@ -231,8 +317,21 @@ describe('OpenFinanceAdminPanel behavioral editing, validation, and error states
     );
     act(() => {
       removePlatformButtons[2]?.click();
+      removePlatformButtons[1]?.click();
       removeCostButtons[removeCostButtons.length - 1]?.click();
     });
+
+    act(() => {
+      addPlatformBtn?.click();
+    });
+    for (const card of dom.querySelectorAll('[data-testid^="admin-of-platform-"]')) {
+      const urlField = card.querySelector<HTMLInputElement>('input[type="text"]');
+      if (urlField && !urlField.value.trim()) {
+        act(() => {
+          setValue(urlField, 'alderarchive');
+        });
+      }
+    }
 
     const moveDownBtn = [...dom.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
       b.textContent?.includes('Down')
@@ -245,19 +344,28 @@ describe('OpenFinanceAdminPanel behavioral editing, validation, and error states
       moveUpBtn?.click();
     });
 
-    // Submit -> save error, then save success
     await act(async () => {
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
     expect(dom.textContent).toContain('save rejected');
 
-    failSave = false;
+    failSave = 'string';
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(dom.textContent).toContain('plain string save failure');
+
+    // Toggle goalEnabled OFF, then save success
+    const goalSwitch = goalFieldset.querySelector<HTMLInputElement>('input[role="switch"]')!;
+    act(() => {
+      goalSwitch.click();
+    });
+    failSave = 'none';
     await act(async () => {
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
     expect(dom.textContent).toContain('Open Finance settings saved.');
 
-    // Reload ledger button
     const reloadBtn = [...dom.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
       b.textContent?.includes('Reload Ledger')
     );
@@ -265,5 +373,89 @@ describe('OpenFinanceAdminPanel behavioral editing, validation, and error states
       reloadBtn?.click();
     });
     expect(client.getAdminConfig).toHaveBeenCalledTimes(2);
+  });
+
+  it('covers OpenFinanceSupportPage loading, error, and untrusted platform URL filtering', async () => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    let rejectSummary: ((reason?: unknown) => void) | null = null;
+    const pendingClient: OpenFinanceClient = {
+      getPublicSummary: () =>
+        new Promise((_resolve, reject) => {
+          rejectSummary = reject;
+        }),
+      getAdminConfig: async () => null,
+      saveAdminConfig: async () => INITIAL_ADMIN_RESPONSE,
+    };
+
+    await act(async () => {
+      root?.render(
+        <MemoryRouter initialEntries={['/support']}>
+          <ArchiveProvider
+            siteConfig={SITE_CONFIG}
+            initialBundle={TEST_BUNDLE}
+            session={{ authenticated: false, principal_kind: 'anonymous' }}
+          >
+            <KinloomPluginProvider plugins={[]}>
+              <OpenFinanceProvider client={pendingClient} routePath="/support" initialConfig={null}>
+                <OpenFinanceSupportPage />
+              </OpenFinanceProvider>
+            </KinloomPluginProvider>
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+    });
+    expect(container.querySelector('[data-testid="open-finance-loading"]')).not.toBeNull();
+
+    await act(async () => {
+      rejectSummary?.(new Error('Summary unavailable'));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(container.querySelector('[data-testid="open-finance-error"]')?.textContent ?? '').toContain(
+      'Summary unavailable'
+    );
+
+    const validSummary = buildUiOpenFinanceSummaryFromConfig(INITIAL_ADMIN_RESPONSE.config);
+    const badUrl = 'http://evil.example.test/phish' as UiAllowlistedDonationUrl;
+    const mixedClient: OpenFinanceClient = {
+      getPublicSummary: async () => ({
+        ...validSummary,
+        platforms: [
+          ...validSummary.platforms,
+          {
+            ...validSummary.platforms[0]!,
+            url: badUrl,
+          },
+        ],
+      }),
+      getAdminConfig: async () => null,
+      saveAdminConfig: async () => INITIAL_ADMIN_RESPONSE,
+    };
+
+    await act(async () => {
+      root?.render(
+        <MemoryRouter initialEntries={['/support']}>
+          <ArchiveProvider
+            siteConfig={SITE_CONFIG}
+            initialBundle={TEST_BUNDLE}
+            session={{ authenticated: false, principal_kind: 'anonymous' }}
+          >
+            <KinloomPluginProvider plugins={[]}>
+              <OpenFinanceProvider client={mixedClient} routePath="/support" initialConfig={null}>
+                <OpenFinanceSupportPage />
+              </OpenFinanceProvider>
+            </KinloomPluginProvider>
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain('1 line item tracked');
+    expect(container.querySelector('a[href*="evil.example"]')).toBeNull();
   });
 });

@@ -26,8 +26,20 @@ const SAMPLE_SERVER_CHANGELOGS: AdminChangelogsResponse = {
       id: '@kinloom/core',
       name: 'Kinloom Core',
       kind: 'module',
-      current_version: '0.61.0',
+      current_version: '0.63.0',
       entries: [
+        {
+          version: '0.63.0',
+          date: '2026-11-29',
+          summary: 'Admin URL sync',
+          changes: [{ category: 'added', text: 'URL state synchronization.' }],
+        },
+        {
+          version: '0.62.0',
+          date: '2026-11-28',
+          summary: 'Diagnostics polish',
+          changes: [{ category: 'changed', text: 'Right-aligned latency table.' }],
+        },
         {
           version: '0.61.0',
           date: '2026-11-28',
@@ -211,7 +223,7 @@ describe('ChangelogsSection Admin UI panel (#56)', () => {
     expect(loadingEl.textContent).toContain('Loading module and plugin changelogs');
   });
 
-  it('renders merged changelogs and filters by kind, module/plugin, and category with Refresh action', () => {
+  it('caps default releases per component with expand/collapse and filters by kind, module/plugin, and category', () => {
     const onRefresh = vi.fn().mockResolvedValue(undefined);
     const container = mountEl(
       <KinloomPluginProvider plugins={[sampleUiPlugin]}>
@@ -230,15 +242,44 @@ describe('ChangelogsSection Admin UI panel (#56)', () => {
     expect(container.textContent).toContain('Open Finance');
     expect(container.textContent).toContain('Narrative Audio');
 
-    // Filter to Modules only
+    // Older release (0.60.0) is collapsed initially behind "Show 1 older release"
+    expect(container.textContent).not.toContain('Fixed date formatting.');
+    const moreBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('Show 1 older release')
+    );
+    expect(moreBtn).toBeDefined();
+    act(() => {
+      moreBtn?.click();
+    });
+    expect(container.textContent).toContain('Fixed date formatting.');
+
+    const collapseBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent === 'Show recent releases only'
+    );
+    expect(collapseBtn).toBeDefined();
+    act(() => {
+      collapseBtn?.click();
+    });
+    expect(container.textContent).not.toContain('Fixed date formatting.');
+
+    // Filter to Modules only, then Plugins only, then All
     const modulesBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
       (b) => b.textContent === 'Modules'
+    );
+    const pluginsBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent === 'Plugins'
     );
     act(() => {
       modulesBtn?.click();
     });
     expect(container.textContent).toContain('Kinloom Core');
     expect(container.textContent).not.toContain('Open Finance');
+
+    act(() => {
+      pluginsBtn?.click();
+    });
+    expect(container.textContent).toContain('Open Finance');
+    expect(container.textContent).not.toContain('Kinloom Core');
 
     // Switch back to All, filter by specific plugin via select
     const allBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(

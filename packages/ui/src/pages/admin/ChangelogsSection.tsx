@@ -21,9 +21,16 @@ export interface ChangelogsSectionProps {
   readonly error: string | null;
   readonly supported: boolean;
   readonly onRefresh: () => Promise<void>;
+  readonly kindFilter?: ChangelogKindFilter | undefined;
+  readonly selectedId?: string | undefined;
+  readonly categoryFilter?: ChangelogCategoryFilter | undefined;
+  readonly onKindFilterChange?: ((next: ChangelogKindFilter) => void) | undefined;
+  readonly onSelectedIdChange?: ((next: string) => void) | undefined;
+  readonly onCategoryFilterChange?: ((next: ChangelogCategoryFilter) => void) | undefined;
 }
 
 const CATEGORIES: readonly ChangelogCategory[] = ['added', 'changed', 'fixed', 'security', 'breaking'];
+const INITIAL_RELEASES_PER_COMPONENT = 3;
 
 export const ChangelogsSection: React.FC<ChangelogsSectionProps> = ({
   changelogs,
@@ -31,11 +38,50 @@ export const ChangelogsSection: React.FC<ChangelogsSectionProps> = ({
   error,
   supported,
   onRefresh,
+  kindFilter: controlledKind,
+  selectedId: controlledSelectedId,
+  categoryFilter: controlledCategory,
+  onKindFilterChange,
+  onSelectedIdChange,
+  onCategoryFilterChange,
 }) => {
   const { plugins: uiPlugins } = useKinloomPlugins();
-  const [kindFilter, setKindFilter] = useState<ChangelogKindFilter>('all');
-  const [selectedId, setSelectedId] = useState<string>('all');
-  const [categoryFilter, setCategoryFilter] = useState<ChangelogCategoryFilter>('all');
+  const [localKindFilter, setLocalKindFilter] = useState<ChangelogKindFilter>('all');
+  const [localSelectedId, setLocalSelectedId] = useState<string>('all');
+  const [localCategoryFilter, setLocalCategoryFilter] = useState<ChangelogCategoryFilter>('all');
+  const [expandedModules, setExpandedModules] = useState<ReadonlySet<string>>(() => new Set());
+
+  const kindFilter = controlledKind ?? localKindFilter;
+  const selectedId = controlledSelectedId ?? localSelectedId;
+  const categoryFilter = controlledCategory ?? localCategoryFilter;
+
+  const setKindFilter = (next: ChangelogKindFilter): void => {
+    setLocalKindFilter(next);
+    setLocalSelectedId('all');
+    onKindFilterChange?.(next);
+  };
+
+  const setSelectedId = (next: string): void => {
+    setLocalSelectedId(next);
+    onSelectedIdChange?.(next);
+  };
+
+  const setCategoryFilter = (next: ChangelogCategoryFilter): void => {
+    setLocalCategoryFilter(next);
+    onCategoryFilterChange?.(next);
+  };
+
+  const toggleModuleExpanded = (moduleId: string): void => {
+    setExpandedModules((prev) => {
+      const next = new Set(prev);
+      if (next.has(moduleId)) {
+        next.delete(moduleId);
+      } else {
+        next.add(moduleId);
+      }
+      return next;
+    });
+  };
 
   const merged = useMemo(
     () =>
@@ -115,7 +161,6 @@ export const ChangelogsSection: React.FC<ChangelogsSectionProps> = ({
                   aria-pressed={kindFilter === kind}
                   onClick={() => {
                     setKindFilter(kind);
-                    setSelectedId('all');
                   }}
                 >
                   {kind === 'all' ? 'All' : kind === 'module' ? 'Modules' : 'Plugins'}
@@ -170,62 +215,90 @@ export const ChangelogsSection: React.FC<ChangelogsSectionProps> = ({
             </p>
           ) : (
             <div className={cx(changelogStyles, 'changelog-list')}>
-              {visibleItems.map((item) => (
-                <article key={item.id} className={cx(changelogStyles, 'changelog-module-card')}>
-                  <header className={cx(changelogStyles, 'changelog-module-header')}>
-                    <div className={cx(changelogStyles, 'changelog-module-title-row')}>
-                      <h3 className={cx(changelogStyles, 'changelog-module-name')}>{item.name}</h3>
-                      <span className={cx(changelogStyles, 'changelog-module-id')}>{item.id}</span>
-                    </div>
-                    <div className={cx(changelogStyles, 'changelog-module-badges')}>
-                      <span className={cx(changelogStyles, 'changelog-kind-badge')}>
-                        {item.kind === 'module'
-                          ? 'Core Module'
-                          : item.kind === 'server_plugin'
-                            ? 'Server Plugin'
-                            : 'UI Plugin'}
-                      </span>
-                      <span className={cx(changelogStyles, 'changelog-version-badge')}>
-                        v{item.current_version}
-                      </span>
-                    </div>
-                  </header>
+              {visibleItems.map((item) => {
+                const isExpanded =
+                  selectedId !== 'all' || categoryFilter !== 'all' || expandedModules.has(item.id);
+                const hiddenCount = Math.max(0, item.entries.length - INITIAL_RELEASES_PER_COMPONENT);
+                const shownEntries = isExpanded
+                  ? item.entries
+                  : item.entries.slice(0, INITIAL_RELEASES_PER_COMPONENT);
 
-                  <div className={cx(changelogStyles, 'changelog-entries')}>
-                    {item.entries.map((entry) => (
-                      <div
-                        key={`${item.id}-${entry.version}`}
-                        className={cx(changelogStyles, 'changelog-entry')}
-                      >
-                        <div className={cx(changelogStyles, 'changelog-entry-meta')}>
-                          <span className={cx(changelogStyles, 'changelog-entry-version')}>
-                            v{entry.version}
-                          </span>
-                          <time className={cx(changelogStyles, 'changelog-entry-date')}>{entry.date}</time>
-                          <span className={cx(changelogStyles, 'changelog-entry-summary')}>
-                            {entry.summary}
-                          </span>
-                        </div>
-                        <ul className={cx(changelogStyles, 'changelog-changes-list')}>
-                          {entry.changes.map((change) => (
-                            <li
-                              key={`${entry.version}-${change.category}-${change.text}`}
-                              className={cx(changelogStyles, 'changelog-change-item')}
-                            >
-                              <span
-                                className={cx(changelogStyles, `changelog-cat-tag cat-${change.category}`)}
-                              >
-                                {CHANGELOG_CATEGORY_LABELS[change.category]}
-                              </span>
-                              <span>{change.text}</span>
-                            </li>
-                          ))}
-                        </ul>
+                return (
+                  <article key={item.id} className={cx(changelogStyles, 'changelog-module-card')}>
+                    <header className={cx(changelogStyles, 'changelog-module-header')}>
+                      <div className={cx(changelogStyles, 'changelog-module-title-row')}>
+                        <h3 className={cx(changelogStyles, 'changelog-module-name')}>{item.name}</h3>
+                        <span className={cx(changelogStyles, 'changelog-module-id')} translate="no">
+                          {item.id}
+                        </span>
                       </div>
-                    ))}
-                  </div>
-                </article>
-              ))}
+                      <div className={cx(changelogStyles, 'changelog-module-badges')}>
+                        <span className={cx(changelogStyles, 'changelog-kind-badge')}>
+                          {item.kind === 'module'
+                            ? 'Core Module'
+                            : item.kind === 'server_plugin'
+                              ? 'Server Plugin'
+                              : 'UI Plugin'}
+                        </span>
+                        <span className={cx(changelogStyles, 'changelog-version-badge')} translate="no">
+                          v{item.current_version}
+                        </span>
+                      </div>
+                    </header>
+
+                    <div className={cx(changelogStyles, 'changelog-entries')}>
+                      {shownEntries.map((entry) => (
+                        <div
+                          key={`${item.id}-${entry.version}`}
+                          className={cx(changelogStyles, 'changelog-entry')}
+                        >
+                          <div className={cx(changelogStyles, 'changelog-entry-meta')}>
+                            <span className={cx(changelogStyles, 'changelog-entry-version')} translate="no">
+                              v{entry.version}
+                            </span>
+                            <time className={cx(changelogStyles, 'changelog-entry-date')} translate="no">
+                              {entry.date}
+                            </time>
+                            <span className={cx(changelogStyles, 'changelog-entry-summary')}>
+                              {entry.summary}
+                            </span>
+                          </div>
+                          <ul className={cx(changelogStyles, 'changelog-changes-list')}>
+                            {entry.changes.map((change) => (
+                              <li
+                                key={`${entry.version}-${change.category}-${change.text}`}
+                                className={cx(changelogStyles, 'changelog-change-item')}
+                              >
+                                <span
+                                  className={cx(changelogStyles, `changelog-cat-tag cat-${change.category}`)}
+                                >
+                                  {CHANGELOG_CATEGORY_LABELS[change.category]}
+                                </span>
+                                <span>{change.text}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      ))}
+                    </div>
+
+                    {selectedId === 'all' && categoryFilter === 'all' && hiddenCount > 0 && (
+                      <button
+                        type="button"
+                        className={cx(changelogStyles, 'changelog-more-btn')}
+                        aria-expanded={isExpanded}
+                        onClick={() => {
+                          toggleModuleExpanded(item.id);
+                        }}
+                      >
+                        {isExpanded
+                          ? 'Show recent releases only'
+                          : `Show ${hiddenCount} older ${hiddenCount === 1 ? 'release' : 'releases'}`}
+                      </button>
+                    )}
+                  </article>
+                );
+              })}
             </div>
           )}
         </>

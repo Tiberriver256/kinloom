@@ -18,8 +18,8 @@ import type {
   UserRole,
 } from '@kinloom/core';
 import type React from 'react';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import atomStyles from '../components/Atoms.module.css';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../components/KinloomFooter.js';
@@ -29,6 +29,8 @@ import { SignInModal } from '../components/wiki/SignInModal.js';
 import wikiPanelStyles from '../components/wiki/WikiPanels.module.css';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useOptionalOnboarding } from '../context/OnboardingContext.js';
+import type { ChangelogCategoryFilter, ChangelogKindFilter } from '../lib/adminChangelogsModel.js';
+import type { AdminDocsKindFilter } from '../lib/adminDocsModel.js';
 import { cx } from '../lib/cx.js';
 import { useKinloomPlugins } from '../plugins/PluginContext.js';
 import controlStyles from '../styles/Controls.module.css';
@@ -55,7 +57,37 @@ const ADMIN_TABS: readonly { readonly id: AdminSectionTabId; readonly label: str
   { id: 'system', label: 'Diagnostics & Docs' },
 ];
 
+function resolveHashTab(hash: string): AdminSectionTabId | null {
+  const cleanHash = hash.replace(/^#/, '').toLowerCase();
+  if (!cleanHash) {
+    return null;
+  }
+  if (cleanHash === 'updates' || cleanHash === 'site-updates') {
+    return 'updates';
+  }
+  if (cleanHash === 'plugin-settings' || cleanHash === 'plugins') {
+    return 'plugins';
+  }
+  if (
+    cleanHash === 'diagnostics' ||
+    cleanHash === 'docs' ||
+    cleanHash === 'admin-docs' ||
+    cleanHash === 'changelogs' ||
+    cleanHash === 'admin-changelogs'
+  ) {
+    return 'system';
+  }
+  if (cleanHash === 'invites' || cleanHash === 'agent-tokens') {
+    return 'access';
+  }
+  return null;
+}
+
 function resolveAdminTabFromLocation(searchTab: string | null, hash: string): AdminSectionTabId {
+  const hashTab = resolveHashTab(hash);
+  if (hashTab) {
+    return hashTab;
+  }
   if (
     searchTab === 'access' ||
     searchTab === 'updates' ||
@@ -64,31 +96,72 @@ function resolveAdminTabFromLocation(searchTab: string | null, hash: string): Ad
   ) {
     return searchTab;
   }
-  const cleanHash = hash.replace(/^#/, '').toLowerCase();
-  if (cleanHash === 'updates' || cleanHash === 'site-updates') {
-    return 'updates';
-  }
-  if (cleanHash === 'plugin-settings' || cleanHash === 'plugins') {
-    return 'plugins';
-  }
-  if (cleanHash === 'diagnostics' || cleanHash === 'docs' || cleanHash === 'changelogs') {
-    return 'system';
-  }
   return 'access';
 }
 
+function parseDocsKindParam(raw: string | null): AdminDocsKindFilter {
+  return raw === 'core' || raw === 'plugin' ? raw : 'all';
+}
+
+function parseChangelogKindParam(raw: string | null): ChangelogKindFilter {
+  return raw === 'module' || raw === 'plugin' ? raw : 'all';
+}
+
+function parseChangelogCategoryParam(raw: string | null): ChangelogCategoryFilter {
+  if (raw === 'added' || raw === 'changed' || raw === 'fixed' || raw === 'security' || raw === 'breaking') {
+    return raw;
+  }
+  return 'all';
+}
+
 export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettingsPanels }) => {
-  const [searchParams, setSearchParams] = useSearchParams();
   const location = useLocation();
+  const navigate = useNavigate();
+  const searchParams = useMemo(() => new URLSearchParams(location.search), [location.search]);
+
   const activeTab = resolveAdminTabFromLocation(searchParams.get('tab'), location.hash);
+  const docsSelectedId = searchParams.get('doc');
+  const docsKindFilter = parseDocsKindParam(searchParams.get('docsKind'));
+  const docsQuery = searchParams.get('docsQ') ?? '';
+  const changelogKindFilter = parseChangelogKindParam(searchParams.get('clKind'));
+  const changelogModuleFilter = searchParams.get('clMod') ?? 'all';
+  const changelogCategoryFilter = parseChangelogCategoryParam(searchParams.get('clCat'));
+
+  const updateUrlParams = useCallback(
+    (
+      mutator: (params: URLSearchParams) => void,
+      options: { readonly replace?: boolean; readonly clearHash?: boolean } = {}
+    ) => {
+      const next = new URLSearchParams(location.search);
+      mutator(next);
+      const nextSearch = next.toString();
+      navigate(
+        {
+          pathname: location.pathname,
+          search: nextSearch ? `?${nextSearch}` : '',
+          hash: options.clearHash ? '' : location.hash,
+        },
+        { replace: options.replace ?? false }
+      );
+    },
+    [location.hash, location.pathname, location.search, navigate]
+  );
+
   const selectTab = useCallback(
     (nextTab: AdminSectionTabId) => {
-      const next = new URLSearchParams(searchParams);
-      next.set('tab', nextTab);
-      setSearchParams(next, { replace: true });
+      if (nextTab === activeTab && !location.hash && searchParams.get('tab') === nextTab) {
+        return;
+      }
+      updateUrlParams(
+        (params) => {
+          params.set('tab', nextTab);
+        },
+        { replace: false, clearHash: true }
+      );
     },
-    [searchParams, setSearchParams]
+    [activeTab, location.hash, searchParams, updateUrlParams]
   );
+
   const handleTabKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
       let nextTab: (typeof ADMIN_TABS)[number] | undefined;
@@ -111,6 +184,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
     },
     [selectTab]
   );
+
   const { session, dataSource, adminDataSource, capabilities } = useArchiveData();
   const onboarding = useOptionalOnboarding();
   const recordOnboardingSignal = onboarding?.recordSignal;
@@ -141,15 +215,22 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
   const [pendingConfirm, setPendingConfirm] = useState<AdminConfirmState | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+  const secretCopyTimerRef = useRef<number | null>(null);
   const mountedRef = useRef<boolean>(true);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      if (copyTimerRef.current !== null && typeof window !== 'undefined') {
-        window.clearTimeout(copyTimerRef.current);
-        copyTimerRef.current = null;
+      if (typeof window !== 'undefined') {
+        if (copyTimerRef.current !== null) {
+          window.clearTimeout(copyTimerRef.current);
+          copyTimerRef.current = null;
+        }
+        if (secretCopyTimerRef.current !== null) {
+          window.clearTimeout(secretCopyTimerRef.current);
+          secretCopyTimerRef.current = null;
+        }
       }
     };
   }, []);
@@ -188,7 +269,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
     try {
       const report = await client.getSystemDiagnostics();
       setDiagnostics(report);
-      if (report.health_checks.length > 0 && report.health_checks.every((check) => check.status === 'pass')) {
+      if (
+        report &&
+        report.health_checks.length > 0 &&
+        report.health_checks.every((check) => check.status === 'pass')
+      ) {
         recordOnboardingSignal?.('admin_diagnostics_healthy');
       }
     } catch (err) {
@@ -514,8 +599,113 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
     }
   };
 
+  const handleDocsSelectId = useCallback(
+    (nextId: string | null) => {
+      updateUrlParams(
+        (params) => {
+          params.set('tab', 'system');
+          if (nextId) {
+            params.set('doc', nextId);
+          } else {
+            params.delete('doc');
+          }
+        },
+        { replace: false, clearHash: true }
+      );
+    },
+    [updateUrlParams]
+  );
+
+  const handleDocsKindChange = useCallback(
+    (nextKind: AdminDocsKindFilter) => {
+      updateUrlParams(
+        (params) => {
+          params.set('tab', 'system');
+          if (nextKind === 'all') {
+            params.delete('docsKind');
+          } else {
+            params.set('docsKind', nextKind);
+          }
+        },
+        { replace: true }
+      );
+    },
+    [updateUrlParams]
+  );
+
+  const handleDocsQueryChange = useCallback(
+    (nextQuery: string) => {
+      updateUrlParams(
+        (params) => {
+          params.set('tab', 'system');
+          if (nextQuery.trim()) {
+            params.set('docsQ', nextQuery);
+          } else {
+            params.delete('docsQ');
+          }
+        },
+        { replace: true }
+      );
+    },
+    [updateUrlParams]
+  );
+
+  const handleChangelogKindChange = useCallback(
+    (nextKind: ChangelogKindFilter) => {
+      updateUrlParams(
+        (params) => {
+          params.set('tab', 'system');
+          if (nextKind === 'all') {
+            params.delete('clKind');
+          } else {
+            params.set('clKind', nextKind);
+          }
+          params.delete('clMod');
+        },
+        { replace: true }
+      );
+    },
+    [updateUrlParams]
+  );
+
+  const handleChangelogModuleChange = useCallback(
+    (nextMod: string) => {
+      updateUrlParams(
+        (params) => {
+          params.set('tab', 'system');
+          if (!nextMod || nextMod === 'all') {
+            params.delete('clMod');
+          } else {
+            params.set('clMod', nextMod);
+          }
+        },
+        { replace: true }
+      );
+    },
+    [updateUrlParams]
+  );
+
+  const handleChangelogCategoryChange = useCallback(
+    (nextCat: ChangelogCategoryFilter) => {
+      updateUrlParams(
+        (params) => {
+          params.set('tab', 'system');
+          if (nextCat === 'all') {
+            params.delete('clCat');
+          } else {
+            params.set('clCat', nextCat);
+          }
+        },
+        { replace: true }
+      );
+    },
+    [updateUrlParams]
+  );
+
   const adminCount = users.filter((u) => u.role === 'admin').length;
   const currentAdminEmail = session?.email?.toLowerCase() ?? null;
+  const activeInviteCount = invites.filter((i) => !i.revoked_at).length;
+  const activeTokenCount = tokens.filter((t) => !t.revoked_at).length;
 
   if (!capabilities.canManageSite) {
     const canSignIn = !session?.authenticated || session.principal_kind === 'invite_viewer';
@@ -565,19 +755,22 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
           <div>
             <h1>Site Administration</h1>
             <p>
-              Manage enrolled family editors, create read-only invite links, and manage access keys for
+              Manage enrolled family members, create read-only invite links, and manage access keys for
               research helpers or archive backups.
             </p>
           </div>
-          <div className={cx(atomStyles, 'folio-metrics')}>
+          <div className={`${cx(atomStyles, 'folio-metrics')} ${cx(navStyles, 'admin-folio-num')}`}>
             <div>
-              <strong>{users.length}</strong> enrolled members
+              <strong translate="no">{users.length}</strong>{' '}
+              {users.length === 1 ? 'enrolled member' : 'enrolled members'}
             </div>
             <div>
-              <strong>{invites.filter((i) => !i.revoked_at).length}</strong> active invites
+              <strong translate="no">{activeInviteCount}</strong>{' '}
+              {activeInviteCount === 1 ? 'active invite' : 'active invites'}
             </div>
             <div>
-              <strong>{tokens.filter((t) => !t.revoked_at).length}</strong> active agent tokens
+              <strong translate="no">{activeTokenCount}</strong>{' '}
+              {activeTokenCount === 1 ? 'active agent token' : 'active agent tokens'}
             </div>
           </div>
         </section>
@@ -625,6 +818,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
                 <span>{tab.label}</span>
                 {badge && (
                   <span
+                    translate="no"
                     className={cx(
                       navStyles,
                       tab.id === 'updates' ? 'admin-nav-badge is-highlight' : 'admin-nav-badge'
@@ -647,7 +841,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
         >
           <OnboardingChecklistCard surface="admin" />
 
-          <FirstRunChecklist hasInvites={invites.length > 0} hasAdditionalMembers={users.length > 1} />
+          <FirstRunChecklist
+            hasInvites={invites.length > 0}
+            hasAdditionalMembers={users.length > 1}
+            onSelectTab={selectTab}
+          />
 
           <MembersSection
             users={users}
@@ -696,10 +894,26 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
               void navigator.clipboard
                 ?.writeText(revealedSecret.plaintext_secret)
                 .then(() => {
+                  if (!mountedRef.current) {
+                    return;
+                  }
                   setCopiedSecret(true);
+                  if (typeof window !== 'undefined') {
+                    if (secretCopyTimerRef.current !== null) {
+                      window.clearTimeout(secretCopyTimerRef.current);
+                    }
+                    secretCopyTimerRef.current = window.setTimeout(() => {
+                      secretCopyTimerRef.current = null;
+                      if (mountedRef.current) {
+                        setCopiedSecret(false);
+                      }
+                    }, 2200);
+                  }
                 })
                 .catch(() => {
-                  setCopiedSecret(false);
+                  if (mountedRef.current) {
+                    setCopiedSecret(false);
+                  }
                 });
             }}
             onDismissSecret={() => {
@@ -722,11 +936,23 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
           changelogsError={changelogsError}
           changelogsSupported={changelogsSupported}
           onRefreshChangelogs={loadChangelogs}
+          changelogKindFilter={changelogKindFilter}
+          changelogModuleFilter={changelogModuleFilter}
+          changelogCategoryFilter={changelogCategoryFilter}
+          onChangelogKindChange={handleChangelogKindChange}
+          onChangelogModuleChange={handleChangelogModuleChange}
+          onChangelogCategoryChange={handleChangelogCategoryChange}
           docs={docs}
           docsLoading={docsLoading}
           docsError={docsError}
           docsSupported={docsSupported}
           onRefreshDocs={loadDocs}
+          docsSelectedId={docsSelectedId}
+          docsKindFilter={docsKindFilter}
+          docsQuery={docsQuery}
+          onDocsSelectId={handleDocsSelectId}
+          onDocsKindChange={handleDocsKindChange}
+          onDocsQueryChange={handleDocsQueryChange}
           pluginSettings={pluginSettings}
           pluginSettingsLoading={pluginSettingsLoading}
           pluginSettingsError={pluginSettingsError}

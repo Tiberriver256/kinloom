@@ -16,16 +16,18 @@
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
+  overscroll-behavior: contain;
 }
 
 .guide-dialog-card {
   width: 100%;
   max-width: 560px;
-  max-height: calc(100vh - 36px);
+  max-height: calc(100dvh - 36px);
   overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--surface-card);
   color: var(--text-primary);
-  border: 1px solid var(--border-control);
+  border: var(--border-width-thin) solid var(--border-control);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-active);
   padding: 18px 20px;
@@ -38,7 +40,7 @@
   justify-content: space-between;
   gap: 12px;
   padding-bottom: 12px;
-  border-bottom: 1px solid var(--border-decorative);
+  border-bottom: var(--border-width-thin) solid var(--border-decorative);
 }
 
 .guide-dialog-title {
@@ -57,21 +59,28 @@
 
 .guide-dialog-close {
   flex-shrink: 0;
-  min-height: 36px;
+  min-height: var(--control-height-md);
   padding: 5px 12px;
-  border: 1px solid var(--border-control);
-  border-radius: var(--radius-sm);
+  border: var(--border-width-thin) solid var(--border-control);
+  border-radius: var(--radius-control);
   background: var(--surface-card);
   color: var(--surface-header);
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
   font-size: var(--text-xs);
   font-weight: 600;
   cursor: pointer;
 }
 
-.guide-dialog-close:hover {
-  background: var(--surface-linen);
-  border-color: var(--surface-header);
+@media (hover: hover) and (pointer: fine) {
+  .guide-dialog-close:hover {
+    background: var(--surface-linen);
+    border-color: var(--surface-header);
+  }
+}
+
+.guide-dialog-close:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: 2px;
 }
 
 .guide-shortcut-list {
@@ -90,7 +99,7 @@
   justify-content: space-between;
   gap: 8px 14px;
   padding: 8px 10px;
-  border: 1px solid var(--border-decorative);
+  border: var(--border-width-thin) solid var(--border-decorative);
   border-radius: var(--radius-sm);
   background: var(--surface-linen);
   font-size: var(--text-sm);
@@ -107,7 +116,7 @@
 
 @media (max-width: 768px) {
   .guide-dialog-close {
-    min-height: 44px;
+    min-height: var(--control-height-touch);
     padding: 8px 14px;
   }
 }

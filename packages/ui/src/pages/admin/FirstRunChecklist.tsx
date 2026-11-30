@@ -2,12 +2,14 @@ import type React from 'react';
 import { useState } from 'react';
 import wikiPanelStyles from '../../components/wiki/WikiPanels.module.css';
 import { cx } from '../../lib/cx.js';
+import type { AdminSectionTabId } from './AdminSettingsShell.js';
 import styles from './FirstRunChecklist.module.css';
 
 export interface FirstRunChecklistProps {
   readonly hasInvites: boolean;
   readonly hasAdditionalMembers: boolean;
   readonly storageKey?: string;
+  readonly onSelectTab?: (tab: AdminSectionTabId) => void;
 }
 
 const DEFAULT_STORAGE_KEY = 'kinloom_admin_first_run_dismissed';
@@ -24,6 +26,7 @@ export const FirstRunChecklist: React.FC<FirstRunChecklistProps> = ({
   hasInvites,
   hasAdditionalMembers,
   storageKey = DEFAULT_STORAGE_KEY,
+  onSelectTab,
 }) => {
   const [dismissed, setDismissed] = useState<boolean>(() => readDismissed(storageKey));
 
@@ -79,7 +82,20 @@ export const FirstRunChecklist: React.FC<FirstRunChecklistProps> = ({
           <span className={cx(styles, 'checklist-badge')}>2</span>
           <span>
             <strong>Confirm automatic updates:</strong> Review your patch cadence and backup checkpoints in{' '}
-            <a href="#updates">Updates &amp; Rollback</a>.
+            {onSelectTab ? (
+              <button
+                type="button"
+                className={cx(styles, 'checklist-inline-btn')}
+                onClick={() => {
+                  onSelectTab('updates');
+                }}
+              >
+                Updates &amp; Rollback
+              </button>
+            ) : (
+              <a href="/admin?tab=updates">Updates &amp; Rollback</a>
+            )}
+            .
           </span>
         </li>
         <li className={cx(styles, 'checklist-item')}>
@@ -87,7 +103,7 @@ export const FirstRunChecklist: React.FC<FirstRunChecklistProps> = ({
           <span>
             <strong>Add your first ancestor or import GEDCOM:</strong> Visit the{' '}
             <a href="/">People Directory</a> to add a person inline or run{' '}
-            <code>npx kinloom slice-gedcom</code>.
+            <code translate="no">npx kinloom slice-gedcom</code>.
           </span>
         </li>
       </ol>

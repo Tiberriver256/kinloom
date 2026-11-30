@@ -11,6 +11,8 @@ import type {
   UpdateSiteUpdatePolicyRequest,
 } from '@kinloom/core';
 import type React from 'react';
+import type { ChangelogCategoryFilter, ChangelogKindFilter } from '../../lib/adminChangelogsModel.js';
+import type { AdminDocsKindFilter } from '../../lib/adminDocsModel.js';
 import { cx } from '../../lib/cx.js';
 import { PluginSlot } from '../../plugins/PluginContext.js';
 import { AdminDocsSection } from './AdminDocsSection.js';
@@ -34,11 +36,23 @@ export interface AdminSettingsShellProps {
   readonly changelogsError?: string | null;
   readonly changelogsSupported?: boolean;
   readonly onRefreshChangelogs?: () => Promise<void>;
+  readonly changelogKindFilter?: ChangelogKindFilter | undefined;
+  readonly changelogModuleFilter?: string | undefined;
+  readonly changelogCategoryFilter?: ChangelogCategoryFilter | undefined;
+  readonly onChangelogKindChange?: ((next: ChangelogKindFilter) => void) | undefined;
+  readonly onChangelogModuleChange?: ((next: string) => void) | undefined;
+  readonly onChangelogCategoryChange?: ((next: ChangelogCategoryFilter) => void) | undefined;
   readonly docs?: AdminDocsResponse | null;
   readonly docsLoading?: boolean;
   readonly docsError?: string | null;
   readonly docsSupported?: boolean;
   readonly onRefreshDocs?: () => Promise<void>;
+  readonly docsSelectedId?: string | null | undefined;
+  readonly docsKindFilter?: AdminDocsKindFilter | undefined;
+  readonly docsQuery?: string | undefined;
+  readonly onDocsSelectId?: ((nextId: string | null) => void) | undefined;
+  readonly onDocsKindChange?: ((nextKind: AdminDocsKindFilter) => void) | undefined;
+  readonly onDocsQueryChange?: ((nextQuery: string) => void) | undefined;
   readonly pluginSettings?: readonly PluginSettingsSnapshot[];
   readonly pluginSettingsLoading?: boolean;
   readonly pluginSettingsError?: string | null;
@@ -95,11 +109,23 @@ export const AdminSettingsShell: React.FC<AdminSettingsShellProps> = ({
   changelogsError = null,
   changelogsSupported = false,
   onRefreshChangelogs,
+  changelogKindFilter,
+  changelogModuleFilter,
+  changelogCategoryFilter,
+  onChangelogKindChange,
+  onChangelogModuleChange,
+  onChangelogCategoryChange,
   docs = null,
   docsLoading = false,
   docsError = null,
   docsSupported = false,
   onRefreshDocs,
+  docsSelectedId,
+  docsKindFilter,
+  docsQuery,
+  onDocsSelectId,
+  onDocsKindChange,
+  onDocsQueryChange,
   pluginSettings = [],
   pluginSettingsLoading = false,
   pluginSettingsError = null,
@@ -191,6 +217,12 @@ export const AdminSettingsShell: React.FC<AdminSettingsShellProps> = ({
           error={docsError}
           supported={docsSupported}
           onRefresh={onRefreshDocs ?? (async () => {})}
+          selectedDocId={docsSelectedId}
+          kindFilter={docsKindFilter}
+          query={docsQuery}
+          onSelectDocId={onDocsSelectId}
+          onKindFilterChange={onDocsKindChange}
+          onQueryChange={onDocsQueryChange}
         />
         <ChangelogsSection
           changelogs={changelogs}
@@ -198,6 +230,12 @@ export const AdminSettingsShell: React.FC<AdminSettingsShellProps> = ({
           error={changelogsError}
           supported={changelogsSupported}
           onRefresh={onRefreshChangelogs ?? (async () => {})}
+          kindFilter={changelogKindFilter}
+          selectedId={changelogModuleFilter}
+          categoryFilter={changelogCategoryFilter}
+          onKindFilterChange={onChangelogKindChange}
+          onSelectedIdChange={onChangelogModuleChange}
+          onCategoryFilterChange={onChangelogCategoryChange}
         />
       </PanelContainer>
     </div>

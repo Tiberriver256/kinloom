@@ -1,13 +1,21 @@
 /** @vitest-environment jsdom */
-import type { AdminDataSource, ArchiveBundle, ArchiveDataSource, KinloomSiteConfig } from '@kinloom/core';
-import { compileArchive, parseKinloomConfig } from '@kinloom/core';
+import type {
+  AdminChangelogsResponse,
+  AdminDataSource,
+  AdminDocsResponse,
+  ArchiveBundle,
+  ArchiveDataSource,
+  KinloomSiteConfig,
+} from '@kinloom/core';
+import { compileArchive, getBuiltinAdminDocs, parseKinloomConfig } from '@kinloom/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ArchiveProvider } from '../../context/ArchiveProvider.js';
 import { KinloomPluginProvider } from '../../plugins/PluginContext.js';
 import { AdminPage } from '../AdminPage.js';
+import { middleTruncateIdentifier } from './adminHelpers.js';
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
@@ -34,7 +42,26 @@ const { bundle: testBundle }: { bundle: ArchiveBundle } = compileArchive({
 
 const cleanups: Array<() => void> = [];
 
-function mountAdmin(initialEntry: string, adminClient: AdminDataSource): HTMLDivElement {
+const LocationProbe: React.FC = () => {
+  const location = useLocation();
+  const navigate = useNavigate();
+  return (
+    <>
+      <output data-testid="admin-location-probe">{`${location.pathname}${location.search}${location.hash}`}</output>
+      <button
+        type="button"
+        data-testid="admin-go-back"
+        onClick={() => {
+          navigate(-1);
+        }}
+      >
+        Back
+      </button>
+    </>
+  );
+};
+
+async function mountAdmin(initialEntry: string, adminClient: AdminDataSource): Promise<HTMLDivElement> {
   const plainDataSource: ArchiveDataSource = {
     loadArchive: async () => ({ bundle: testBundle, etag: '"r1"', notModified: false }),
     loadReadings: async () => null,
@@ -43,7 +70,7 @@ function mountAdmin(initialEntry: string, adminClient: AdminDataSource): HTMLDiv
   const c = document.createElement('div');
   document.body.append(c);
   const root = createRoot(c);
-  act(() => {
+  await act(async () => {
     root.render(
       <MemoryRouter initialEntries={[initialEntry]}>
         <ArchiveProvider
@@ -60,11 +87,14 @@ function mountAdmin(initialEntry: string, adminClient: AdminDataSource): HTMLDiv
           capabilities={{ canEdit: true, canManageSite: true, canUploadMedia: true }}
         >
           <KinloomPluginProvider plugins={[]}>
+            <LocationProbe />
             <AdminPage adminClient={adminClient} />
           </KinloomPluginProvider>
         </ArchiveProvider>
       </MemoryRouter>
     );
+    await Promise.resolve();
+    await Promise.resolve();
   });
   cleanups.push(() => {
     act(() => {
@@ -81,7 +111,33 @@ afterEach(() => {
   }
 });
 
-describe('AdminPage structured tab navigation (#128)', () => {
+describe('AdminPage structured tab navigation & URL state (#128)', () => {
+  const sampleDocs: AdminDocsResponse = {
+    generated_at: '2026-11-28T00:00:00.000Z',
+    core_docs: [...getBuiltinAdminDocs()],
+    plugin_docs: [],
+  };
+  const sampleChangelogs: AdminChangelogsResponse = {
+    generated_at: '2026-11-28T00:00:00.000Z',
+    modules: [
+      {
+        id: '@kinloom/core',
+        name: 'Kinloom Core',
+        kind: 'module',
+        current_version: '0.99.1',
+        entries: [
+          {
+            version: '0.99.1',
+            date: '2026-11-28',
+            summary: 'Release 0.99.1',
+            changes: [{ category: 'added', text: 'Admin URL sync.' }],
+          },
+        ],
+      },
+    ],
+    plugins: [],
+  };
+
   const adminClient: AdminDataSource = {
     listUsers: async () => [],
     updateUserRole: async () => {
@@ -97,38 +153,43 @@ describe('AdminPage structured tab navigation (#128)', () => {
       throw new Error('unused');
     },
     revokeAgentToken: async () => {},
+    getAdminDocs: async () => sampleDocs,
+    getChangelogs: async () => sampleChangelogs,
   };
 
-  it('defaults to People & Access, switches panels via click and keyboard arrows, and respects ?tab and #hash deep links', async () => {
-    const c = mountAdmin('/admin', adminClient);
-    await act(async () => {
-      await Promise.resolve();
-    });
+  it('defaults to People & Access without rewriting initial /admin URL, pushes ?tab= history on interaction, and supports Back navigation', async () => {
+    const c = await mountAdmin('/admin', adminClient);
+
+    const probe = () => c.querySelector('[data-testid="admin-location-probe"]')?.textContent ?? '';
+    expect(probe()).toBe('/admin');
 
     const accessTab = c.querySelector<HTMLButtonElement>('#admin-tab-access');
     const updatesTab = c.querySelector<HTMLButtonElement>('#admin-tab-updates');
     const pluginsTab = c.querySelector<HTMLButtonElement>('#admin-tab-plugins');
     const systemTab = c.querySelector<HTMLButtonElement>('#admin-tab-system');
-    expect(accessTab).not.toBeNull();
-    expect(updatesTab).not.toBeNull();
-    expect(pluginsTab).not.toBeNull();
-    expect(systemTab).not.toBeNull();
-
     expect(accessTab?.getAttribute('aria-selected')).toBe('true');
-    expect(c.querySelector<HTMLElement>('#admin-panel-access')?.hidden).toBe(false);
-    expect(c.querySelector<HTMLElement>('#admin-panel-updates')?.hidden).toBe(true);
-    expect(c.querySelector<HTMLElement>('#admin-panel-plugins')?.hidden).toBe(true);
-    expect(c.querySelector<HTMLElement>('#admin-panel-system')?.hidden).toBe(true);
 
-    // Click Updates & Backups tab
     act(() => {
       updatesTab?.click();
     });
     expect(updatesTab?.getAttribute('aria-selected')).toBe('true');
-    expect(c.querySelector<HTMLElement>('#admin-panel-updates')?.hidden).toBe(false);
-    expect(c.querySelector<HTMLElement>('#admin-panel-access')?.hidden).toBe(true);
+    expect(probe()).toBe('/admin?tab=updates');
 
-    // Keyboard navigation: ArrowRight -> plugins, End -> system, Home -> access, ArrowLeft -> system
+    act(() => {
+      updatesTab?.click();
+    });
+    expect(probe()).toBe('/admin?tab=updates');
+
+    act(() => {
+      c.querySelector<HTMLButtonElement>('[data-testid="admin-go-back"]')?.click();
+    });
+    expect(probe()).toBe('/admin');
+    expect(accessTab?.getAttribute('aria-selected')).toBe('true');
+
+    act(() => {
+      accessTab?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    });
+    expect(updatesTab?.getAttribute('aria-selected')).toBe('true');
     act(() => {
       updatesTab?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
     });
@@ -145,18 +206,143 @@ describe('AdminPage structured tab navigation (#128)', () => {
       accessTab?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
     });
     expect(systemTab?.getAttribute('aria-selected')).toBe('true');
+    act(() => {
+      systemTab?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(systemTab?.getAttribute('aria-selected')).toBe('true');
+  });
 
-    // Deep links: ?tab=plugins and #updates / #diagnostics / #plugin-settings
-    const byQuery = mountAdmin('/admin?tab=plugins', adminClient);
-    expect(byQuery.querySelector('#admin-tab-plugins')?.getAttribute('aria-selected')).toBe('true');
+  it('syncs Diagnostics & Docs and Changelogs sub-filters into URL query parameters and resolves all hash deep links', async () => {
+    const c = await mountAdmin('/admin?tab=system', adminClient);
+    const probe = () => c.querySelector('[data-testid="admin-location-probe"]')?.textContent ?? '';
 
-    const byHashUpdates = mountAdmin('/admin#updates', adminClient);
-    expect(byHashUpdates.querySelector('#admin-tab-updates')?.getAttribute('aria-selected')).toBe('true');
+    const docSelect = c.querySelector<HTMLSelectElement>('select[aria-label="Jump to documentation topic"]');
+    expect(docSelect).not.toBeNull();
+    const secondDocVal = docSelect?.options[1]?.value ?? '';
+    act(() => {
+      if (docSelect && secondDocVal) {
+        docSelect.value = secondDocVal;
+        docSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+    expect(probe()).toContain(`doc=${encodeURIComponent(secondDocVal)}`);
 
-    const byHashPlugins = mountAdmin('/admin#plugin-settings', adminClient);
-    expect(byHashPlugins.querySelector('#admin-tab-plugins')?.getAttribute('aria-selected')).toBe('true');
+    const coreDocsBtn = [...c.querySelectorAll<HTMLButtonElement>('#admin-docs button')].find(
+      (b) => b.textContent === 'Core Guides'
+    );
+    const allDocsBtn = [...c.querySelectorAll<HTMLButtonElement>('#admin-docs button')].find(
+      (b) => b.textContent === 'All'
+    );
+    act(() => {
+      coreDocsBtn?.click();
+    });
+    expect(probe()).toContain('docsKind=core');
+    act(() => {
+      allDocsBtn?.click();
+    });
+    expect(probe()).not.toContain('docsKind=');
 
-    const byHashDiag = mountAdmin('/admin#diagnostics', adminClient);
-    expect(byHashDiag.querySelector('#admin-tab-system')?.getAttribute('aria-selected')).toBe('true');
+    const docsSearch = c.querySelector<HTMLInputElement>(
+      'input[aria-label="Search administration documentation"]'
+    );
+    act(() => {
+      if (docsSearch) {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+        setter?.call(docsSearch, 'backup');
+        docsSearch.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    });
+    expect(probe()).toContain('docsQ=backup');
+    act(() => {
+      if (docsSearch) {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+        setter?.call(docsSearch, '');
+        docsSearch.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    });
+    expect(probe()).not.toContain('docsQ=');
+
+    const clModulesBtn = [...c.querySelectorAll<HTMLButtonElement>('#admin-changelogs button')].find(
+      (b) => b.textContent === 'Modules'
+    );
+    const clAllBtn = [...c.querySelectorAll<HTMLButtonElement>('#admin-changelogs button')].find(
+      (b) => b.textContent === 'All'
+    );
+    act(() => {
+      clModulesBtn?.click();
+    });
+    expect(probe()).toContain('clKind=module');
+
+    const clModSelect = c.querySelector<HTMLSelectElement>('select[aria-label="Filter by module or plugin"]');
+    act(() => {
+      if (clModSelect) {
+        clModSelect.value = '@kinloom/core';
+        clModSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+    expect(probe()).toContain('clMod=%40kinloom%2Fcore');
+    act(() => {
+      if (clModSelect) {
+        clModSelect.value = 'all';
+        clModSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+    expect(probe()).not.toContain('clMod=');
+
+    const clCatSelect = c.querySelector<HTMLSelectElement>('select[aria-label="Filter by change category"]');
+    act(() => {
+      if (clCatSelect) {
+        clCatSelect.value = 'added';
+        clCatSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+    expect(probe()).toContain('clCat=added');
+    act(() => {
+      if (clCatSelect) {
+        clCatSelect.value = 'all';
+        clCatSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+    expect(probe()).not.toContain('clCat=');
+    act(() => {
+      clAllBtn?.click();
+    });
+    expect(probe()).not.toContain('clKind=');
+
+    expect(
+      (await mountAdmin('/admin?tab=plugins', adminClient))
+        .querySelector('#admin-tab-plugins')
+        ?.getAttribute('aria-selected')
+    ).toBe('true');
+    expect(
+      (await mountAdmin('/admin#site-updates', adminClient))
+        .querySelector('#admin-tab-updates')
+        ?.getAttribute('aria-selected')
+    ).toBe('true');
+    expect(
+      (await mountAdmin('/admin#plugin-settings', adminClient))
+        .querySelector('#admin-tab-plugins')
+        ?.getAttribute('aria-selected')
+    ).toBe('true');
+    expect(
+      (await mountAdmin('/admin#admin-changelogs', adminClient))
+        .querySelector('#admin-tab-system')
+        ?.getAttribute('aria-selected')
+    ).toBe('true');
+    expect(
+      (await mountAdmin('/admin#invites', adminClient))
+        .querySelector('#admin-tab-access')
+        ?.getAttribute('aria-selected')
+    ).toBe('true');
+    expect(
+      (await mountAdmin('/admin#unknown-anchor', adminClient))
+        .querySelector('#admin-tab-access')
+        ?.getAttribute('aria-selected')
+    ).toBe('true');
+
+    expect(middleTruncateIdentifier('tok_short', 10, 6)).toBe('tok_short');
+    expect(middleTruncateIdentifier('a1ba67a130459e662b49538193e8c2e2cdf4f19e', 10, 6)).toBe(
+      'a1ba67a130\u2026f4f19e'
+    );
   });
 });

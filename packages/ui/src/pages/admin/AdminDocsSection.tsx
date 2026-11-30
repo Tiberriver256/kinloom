@@ -21,6 +21,12 @@ export interface AdminDocsSectionProps {
   readonly error: string | null;
   readonly supported: boolean;
   readonly onRefresh: () => Promise<void>;
+  readonly selectedDocId?: string | null | undefined;
+  readonly kindFilter?: AdminDocsKindFilter | undefined;
+  readonly query?: string | undefined;
+  readonly onSelectDocId?: ((nextId: string | null) => void) | undefined;
+  readonly onKindFilterChange?: ((nextKind: AdminDocsKindFilter) => void) | undefined;
+  readonly onQueryChange?: ((nextQuery: string) => void) | undefined;
 }
 
 export const AdminDocsSection: React.FC<AdminDocsSectionProps> = ({
@@ -29,11 +35,36 @@ export const AdminDocsSection: React.FC<AdminDocsSectionProps> = ({
   error,
   supported,
   onRefresh,
+  selectedDocId: controlledDocId,
+  kindFilter: controlledKindFilter,
+  query: controlledQuery,
+  onSelectDocId,
+  onKindFilterChange,
+  onQueryChange,
 }) => {
   const { plugins: uiPlugins } = useKinloomPlugins();
-  const [kindFilter, setKindFilter] = useState<AdminDocsKindFilter>('all');
-  const [query, setQuery] = useState('');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [localKindFilter, setLocalKindFilter] = useState<AdminDocsKindFilter>('all');
+  const [localQuery, setLocalQuery] = useState('');
+  const [localSelectedId, setLocalSelectedId] = useState<string | null>(null);
+
+  const kindFilter = controlledKindFilter ?? localKindFilter;
+  const query = controlledQuery ?? localQuery;
+  const selectedId = controlledDocId !== undefined ? controlledDocId : localSelectedId;
+
+  const setKindFilter = (next: AdminDocsKindFilter): void => {
+    setLocalKindFilter(next);
+    onKindFilterChange?.(next);
+  };
+
+  const setQuery = (next: string): void => {
+    setLocalQuery(next);
+    onQueryChange?.(next);
+  };
+
+  const setSelectedId = (next: string | null): void => {
+    setLocalSelectedId(next);
+    onSelectDocId?.(next);
+  };
 
   const mergedDocs = useMemo(
     () =>
@@ -131,6 +162,7 @@ export const AdminDocsSection: React.FC<AdminDocsSectionProps> = ({
 
             <input
               type="search"
+              spellCheck={false}
               aria-label="Search administration documentation"
               placeholder="Search guides, settings, or plugins…"
               className={cx(docsStyles, 'docs-search-input')}
@@ -147,6 +179,24 @@ export const AdminDocsSection: React.FC<AdminDocsSectionProps> = ({
             </p>
           ) : (
             <div className={cx(docsStyles, 'docs-layout')}>
+              <label className={cx(docsStyles, 'docs-mobile-jump')}>
+                <span className={cx(docsStyles, 'docs-mobile-jump-label')}>Topic</span>
+                <select
+                  aria-label="Jump to documentation topic"
+                  className={cx(docsStyles, 'docs-mobile-select')}
+                  value={activeDoc.id}
+                  onChange={(e) => {
+                    setSelectedId(e.target.value);
+                  }}
+                >
+                  {filteredDocs.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.title} ({getAdminDocKindLabel(item.kind)})
+                    </option>
+                  ))}
+                </select>
+              </label>
+
               <nav aria-label="Documentation topics" className={cx(docsStyles, 'docs-nav')}>
                 {filteredDocs.map((item) => {
                   const isActive = item.id === activeDoc.id;
@@ -176,7 +226,9 @@ export const AdminDocsSection: React.FC<AdminDocsSectionProps> = ({
                     <span className={cx(docsStyles, 'docs-kind-badge')}>
                       {getAdminDocKindLabel(activeDoc.kind)}
                     </span>
-                    <span className={cx(docsStyles, 'docs-source-id')}>{activeDoc.source_id}</span>
+                    <span className={cx(docsStyles, 'docs-source-id')} translate="no">
+                      {activeDoc.source_id}
+                    </span>
                   </div>
                 </header>
 

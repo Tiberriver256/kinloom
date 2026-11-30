@@ -1,5 +1,6 @@
 import type React from 'react';
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { useInRouterContext, useLocation, useNavigate } from 'react-router-dom';
 import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import wikiPanelStyles from '../../components/wiki/WikiPanels.module.css';
 import { cx } from '../../lib/cx.js';
@@ -39,19 +40,105 @@ const CATEGORY_OPTIONS: readonly { readonly value: TopPagesCategoryFilter; reado
   { value: 'narratives', label: 'Narratives' },
 ];
 
+function parseObsWindowParam(
+  raw: string | null,
+  fallback: UiObservabilityStatsWindow
+): UiObservabilityStatsWindow {
+  return raw === '7d' || raw === '30d' || raw === 'all' ? raw : fallback;
+}
+
+function parseObsCatParam(raw: string | null): TopPagesCategoryFilter {
+  return raw === 'people' || raw === 'places' || raw === 'narratives' ? raw : 'all';
+}
+
+const RouterSyncedObservabilityUrlBridge: React.FC<{
+  readonly defaultWindow: UiObservabilityStatsWindow;
+  readonly onSyncFromUrl: (win: UiObservabilityStatsWindow, cat: TopPagesCategoryFilter) => void;
+  readonly registerUrlWriter: (
+    writer: (nextWin: UiObservabilityStatsWindow, nextCat: TopPagesCategoryFilter) => void
+  ) => void;
+}> = ({ defaultWindow, onSyncFromUrl, registerUrlWriter }) => {
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    onSyncFromUrl(
+      parseObsWindowParam(params.get('obsWin'), defaultWindow),
+      parseObsCatParam(params.get('obsCat'))
+    );
+  }, [location.search, defaultWindow, onSyncFromUrl]);
+
+  useEffect(() => {
+    registerUrlWriter((nextWin, nextCat) => {
+      const next = new URLSearchParams(location.search);
+      if (nextWin === defaultWindow) {
+        next.delete('obsWin');
+      } else {
+        next.set('obsWin', nextWin);
+      }
+      if (nextCat === 'all') {
+        next.delete('obsCat');
+      } else {
+        next.set('obsCat', nextCat);
+      }
+      const nextSearch = next.toString();
+      navigate(
+        {
+          pathname: location.pathname,
+          search: nextSearch ? `?${nextSearch}` : '',
+          hash: location.hash,
+        },
+        { replace: true }
+      );
+    });
+  }, [defaultWindow, location.hash, location.pathname, location.search, navigate, registerUrlWriter]);
+
+  return null;
+};
+
 export const ObservabilityStatsPanel: React.FC = () => {
   const { client, defaultWindow, setShowPublicBadges } = useObservabilityStatsContext();
   const { subscribePluginSettings, notifyPluginSettingsUpdated } = useKinloomPlugins();
+  const inRouter = useInRouterContext();
   const idPrefix = useId();
 
   const [activeWindow, setActiveWindow] = useState<UiObservabilityStatsWindow>(defaultWindow);
   const [categoryFilter, setCategoryFilter] = useState<TopPagesCategoryFilter>('all');
+  const [urlWriter, setUrlWriter] = useState<
+    ((win: UiObservabilityStatsWindow, cat: TopPagesCategoryFilter) => void) | null
+  >(null);
   const [stats, setStats] = useState<UiAdminObservabilityStats | null>(null);
   const [endpointDisabled, setEndpointDisabled] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [toggling, setToggling] = useState<boolean>(false);
   const [toggleFeedback, setToggleFeedback] = useState<ToggleFeedback>({ kind: 'idle' });
+
+  const handleSyncFromUrl = useCallback(
+    (win: UiObservabilityStatsWindow, cat: TopPagesCategoryFilter): void => {
+      setActiveWindow(win);
+      setCategoryFilter(cat);
+    },
+    []
+  );
+
+  const registerUrlWriter = useCallback(
+    (writer: (win: UiObservabilityStatsWindow, cat: TopPagesCategoryFilter) => void): void => {
+      setUrlWriter(() => writer);
+    },
+    []
+  );
+
+  const handleSelectWindow = (nextWin: UiObservabilityStatsWindow): void => {
+    setActiveWindow(nextWin);
+    urlWriter?.(nextWin, categoryFilter);
+  };
+
+  const handleSelectCategory = (nextCat: TopPagesCategoryFilter): void => {
+    setCategoryFilter(nextCat);
+    urlWriter?.(activeWindow, nextCat);
+  };
 
   const loadStats = useCallback(
     async (win: UiObservabilityStatsWindow, signal?: AbortSignal): Promise<void> => {
@@ -151,6 +238,13 @@ export const ObservabilityStatsPanel: React.FC = () => {
       aria-labelledby={headingId}
       data-testid="admin-observability-stats"
     >
+      {inRouter && (
+        <RouterSyncedObservabilityUrlBridge
+          defaultWindow={defaultWindow}
+          onSyncFromUrl={handleSyncFromUrl}
+          registerUrlWriter={registerUrlWriter}
+        />
+      )}
       <div className={cx(styles, 'obs-header')}>
         <div className={cx(styles, 'obs-header-copy')}>
           <h2 id={headingId} className={cx(wikiPanelStyles, 'wiki-section-title')}>
@@ -170,7 +264,7 @@ export const ObservabilityStatsPanel: React.FC = () => {
                 aria-pressed={activeWindow === opt.value}
                 className={cx(controlStyles, `pill-btn ${activeWindow === opt.value ? 'active' : ''}`)}
                 onClick={() => {
-                  setActiveWindow(opt.value);
+                  handleSelectWindow(opt.value);
                 }}
               >
                 {opt.label}
@@ -199,7 +293,7 @@ export const ObservabilityStatsPanel: React.FC = () => {
       {endpointDisabled && !error && (
         <p className={cx(controlStyles, 'empty-ring-note')} data-testid="obs-stats-disabled-note">
           Page visit stats are currently disabled on this server instance. Register{' '}
-          <code>createPageVisitStatsPlugin()</code> on the server to enable aggregate tracking.
+          <code translate="no">createPageVisitStatsPlugin()</code> on the server to enable aggregate tracking.
         </p>
       )}
 
@@ -212,21 +306,21 @@ export const ObservabilityStatsPanel: React.FC = () => {
           <div className={cx(styles, 'obs-kpi-grid')}>
             <div className={cx(styles, 'obs-kpi-card')}>
               <span className={cx(styles, 'obs-kpi-label')}>Views (7d)</span>
-              <span className={cx(styles, 'obs-kpi-value')} data-testid="obs-views-7d">
+              <span className={cx(styles, 'obs-kpi-value')} data-testid="obs-views-7d" translate="no">
                 {formatVisitCount(stats.totals.views_7d)}
               </span>
               <span className={cx(styles, 'obs-kpi-meta')}>Rolling 7 UTC days</span>
             </div>
             <div className={cx(styles, 'obs-kpi-card')}>
               <span className={cx(styles, 'obs-kpi-label')}>Views (30d)</span>
-              <span className={cx(styles, 'obs-kpi-value')} data-testid="obs-views-30d">
+              <span className={cx(styles, 'obs-kpi-value')} data-testid="obs-views-30d" translate="no">
                 {formatVisitCount(stats.totals.views_30d)}
               </span>
               <span className={cx(styles, 'obs-kpi-meta')}>Rolling 30 UTC days</span>
             </div>
             <div className={cx(styles, 'obs-kpi-card')}>
               <span className={cx(styles, 'obs-kpi-label')}>All-Time Views</span>
-              <span className={cx(styles, 'obs-kpi-value')} data-testid="obs-views-all">
+              <span className={cx(styles, 'obs-kpi-value')} data-testid="obs-views-all" translate="no">
                 {formatVisitCount(stats.totals.views_all_time)}
               </span>
               <span className={cx(styles, 'obs-kpi-meta')}>
@@ -235,14 +329,16 @@ export const ObservabilityStatsPanel: React.FC = () => {
             </div>
             <div className={cx(styles, 'obs-kpi-card')}>
               <span className={cx(styles, 'obs-kpi-label')}>Bundle Revision</span>
-              <span className={cx(styles, 'obs-kpi-value')} data-testid="obs-bundle-rev">
+              <span className={cx(styles, 'obs-kpi-value')} data-testid="obs-bundle-rev" translate="no">
                 r{stats.bundle_revision}
               </span>
-              <span className={cx(styles, 'obs-kpi-meta')}>Mode: {stats.privacy_mode}</span>
+              <span className={cx(styles, 'obs-kpi-meta')}>
+                Mode: <span translate="no">{stats.privacy_mode}</span>
+              </span>
             </div>
             <div className={cx(styles, 'obs-kpi-card')}>
               <span className={cx(styles, 'obs-kpi-label')}>Cache Hit Ratio</span>
-              <span className={cx(styles, 'obs-kpi-value')} data-testid="obs-cache-ratio">
+              <span className={cx(styles, 'obs-kpi-value')} data-testid="obs-cache-ratio" translate="no">
                 {formatCacheHitRatio(stats.cache, stats.workers_observability_paired)}
               </span>
               <span className={cx(styles, 'obs-kpi-meta')}>
@@ -256,9 +352,8 @@ export const ObservabilityStatsPanel: React.FC = () => {
           <div className={cx(styles, 'obs-panel-block')}>
             <div className={cx(styles, 'obs-block-head')}>
               <h3 className={cx(styles, 'obs-block-title')}>Daily Visit Trend (UTC)</h3>
-              <span className={cx(styles, 'obs-block-meta')}>
-                Peak: {formatVisitCount(chart.peakViews)} / day · Total in chart:{' '}
-                {formatVisitCount(chart.totalViews)}
+              <span className={cx(styles, 'obs-block-meta')} translate="no">
+                {`Peak: ${formatVisitCount(chart.peakViews)}\u00A0/\u00A0day · Total in chart: ${formatVisitCount(chart.totalViews)}`}
               </span>
             </div>
             <div className={cx(styles, 'obs-chart-card')}>
@@ -297,18 +392,20 @@ export const ObservabilityStatsPanel: React.FC = () => {
                 />
                 {chart.bars.map((bar) => (
                   <g key={bar.dayUtc}>
-                    <rect
-                      x={bar.x}
-                      y={bar.y}
-                      width={bar.width}
-                      height={bar.height}
-                      rx={2}
-                      className={cx(styles, bar.views > 0 ? 'obs-chart-bar' : 'obs-chart-bar-zero')}
-                    >
-                      <title>
-                        {bar.dayUtc}: {formatVisitCount(bar.views)} views
-                      </title>
-                    </rect>
+                    {bar.height > 0 && (
+                      <rect
+                        x={bar.x}
+                        y={bar.y}
+                        width={bar.width}
+                        height={bar.height}
+                        rx={2}
+                        className={cx(styles, 'obs-chart-bar')}
+                      >
+                        <title>
+                          {bar.dayUtc}: {formatVisitCount(bar.views)} views
+                        </title>
+                      </rect>
+                    )}
                     {bar.showAxisLabel && (
                       <text
                         x={bar.x + bar.width / 2}
@@ -338,7 +435,7 @@ export const ObservabilityStatsPanel: React.FC = () => {
                     aria-pressed={categoryFilter === cat.value}
                     className={cx(controlStyles, `pill-btn ${categoryFilter === cat.value ? 'active' : ''}`)}
                     onClick={() => {
-                      setCategoryFilter(cat.value);
+                      handleSelectCategory(cat.value);
                     }}
                   >
                     {cat.label}
@@ -373,16 +470,18 @@ export const ObservabilityStatsPanel: React.FC = () => {
                   <tbody>
                     {visibleTopPages.map((row) => (
                       <tr key={row.route_key}>
-                        <th scope="row">{row.title}</th>
+                        <th scope="row" className={cx(styles, 'obs-nowrap-title')}>
+                          {row.title}
+                        </th>
                         <td data-label="Type">
                           <span className={cx(styles, 'obs-kind-pill')}>
                             {formatEntityKindLabel(row.entity_kind)}
                           </span>
                         </td>
-                        <td data-label="Route" className={cx(styles, 'obs-mono')}>
+                        <td data-label="Route" className={cx(styles, 'obs-mono')} translate="no">
                           {row.route_key}
                         </td>
-                        <td data-label="Views" className={cx(styles, 'obs-table-num')}>
+                        <td data-label="Views" className={cx(styles, 'obs-table-num')} translate="no">
                           {formatVisitCount(row.views)}
                         </td>
                       </tr>
@@ -394,22 +493,24 @@ export const ObservabilityStatsPanel: React.FC = () => {
           </div>
 
           <div className={cx(styles, 'obs-pref-box')}>
-            <div className={cx(styles, 'obs-switch-row')}>
-              <input
-                id={switchId}
-                type="checkbox"
-                role="switch"
-                aria-checked={stats.public_badges_enabled}
-                checked={stats.public_badges_enabled}
-                disabled={toggling}
-                className={cx(styles, 'obs-switch-input')}
-                data-testid="obs-public-badges-switch"
-                onChange={(e) => {
-                  void handleTogglePublicBadges(e.target.checked);
-                }}
-              />
-              <label htmlFor={switchId} className={cx(styles, 'obs-switch-label')}>
-                Show subtle visit counts on deceased person, place, and narrative pages
+            <div className={cx(styles, 'obs-switch-bar')}>
+              <label htmlFor={switchId} className={cx(styles, 'obs-switch-row')}>
+                <input
+                  id={switchId}
+                  type="checkbox"
+                  role="switch"
+                  aria-checked={stats.public_badges_enabled}
+                  checked={stats.public_badges_enabled}
+                  disabled={toggling}
+                  className={cx(styles, 'obs-switch-input')}
+                  data-testid="obs-public-badges-switch"
+                  onChange={(e) => {
+                    void handleTogglePublicBadges(e.target.checked);
+                  }}
+                />
+                <span className={cx(styles, 'obs-switch-label')}>
+                  Show subtle visit counts on deceased person, place, and narrative pages
+                </span>
               </label>
               <span
                 role="status"

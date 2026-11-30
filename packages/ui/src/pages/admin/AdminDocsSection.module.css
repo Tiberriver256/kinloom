@@ -1,6 +1,4 @@
-/* ==========================================================================
-   Admin Documentation Hub (#55)
-   ========================================================================== */
+/* Admin Documentation Hub */
 .docs-header {
   display: flex;
   flex-wrap: wrap;
@@ -26,8 +24,8 @@
 
 .docs-segmented {
   display: inline-flex;
-  border: 1px solid var(--border-control);
-  border-radius: var(--radius-sm);
+  border: var(--border-width-thin) solid var(--border-control);
+  border-radius: var(--radius-control);
   background: var(--surface-card);
   overflow: hidden;
   max-width: 100%;
@@ -37,15 +35,33 @@
   border: none;
   background: transparent;
   color: var(--text-secondary);
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
   font-size: var(--text-xs);
-  padding: 6px 11px;
-  min-height: 36px;
+  font-weight: 600;
+  padding: 6px 12px;
+  min-height: var(--control-height-md);
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .docs-seg-btn + .docs-seg-btn {
-  border-left: 1px solid var(--border-decorative);
+  border-left: var(--border-width-thin) solid var(--border-decorative);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .docs-seg-btn:hover {
+    background: var(--surface-subtle);
+    color: var(--text-primary);
+  }
+}
+
+.docs-seg-btn:focus-visible,
+.docs-search-input:focus-visible,
+.docs-nav-item:focus-visible,
+.docs-mobile-select:focus-visible,
+.docs-external-link:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: 2px;
 }
 
 .docs-seg-btn:global(.is-active) {
@@ -60,13 +76,13 @@
   max-width: 100%;
   box-sizing: border-box;
   background: var(--surface-card);
-  border: 1px solid var(--border-control);
-  border-radius: var(--radius-sm);
+  border: var(--border-width-thin) solid var(--border-control);
+  border-radius: var(--radius-control);
   color: var(--text-primary);
-  font-family: var(--font-sans);
-  font-size: var(--text-sm);
-  padding: 6px 10px;
-  min-height: 36px;
+  font-family: var(--font-ui);
+  font-size: var(--text-base);
+  padding: 6px 12px;
+  min-height: var(--control-height-touch);
 }
 
 .docs-layout {
@@ -74,6 +90,33 @@
   grid-template-columns: minmax(210px, 260px) minmax(0, 1fr);
   gap: 16px;
   align-items: start;
+}
+
+.docs-mobile-jump {
+  display: none;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.docs-mobile-jump-label {
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.docs-mobile-select {
+  width: 100%;
+  min-height: var(--control-height-touch);
+  padding: 8px 12px;
+  border: var(--border-width-thin) solid var(--border-control);
+  border-radius: var(--radius-control);
+  background: var(--surface-card);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--text-base);
+  box-sizing: border-box;
 }
 
 .docs-nav {
@@ -95,12 +138,19 @@
   box-sizing: border-box;
   text-align: left;
   padding: 10px 12px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-decorative);
+  border-radius: var(--radius-control);
+  border: var(--border-width-thin) solid var(--border-decorative);
   background: var(--surface-card);
   color: var(--text-primary);
   cursor: pointer;
   overflow-wrap: anywhere;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .docs-nav-item:hover {
+    background: var(--surface-subtle);
+    border-color: var(--border-control);
+  }
 }
 
 .docs-nav-item:global(.is-active) {
@@ -121,7 +171,7 @@
   font-size: var(--text-2xs);
   padding: 1px 6px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border-decorative);
+  border: var(--border-width-thin) solid var(--border-decorative);
   background: var(--surface-canvas);
   color: var(--text-secondary);
 }
@@ -132,8 +182,8 @@
   box-sizing: border-box;
   overflow-wrap: anywhere;
   background: var(--surface-card);
-  border: 1px solid var(--border-decorative);
-  border-radius: var(--radius-sm);
+  border: var(--border-width-thin) solid var(--border-decorative);
+  border-radius: var(--radius-control);
   padding: 16px 18px;
 }
 
@@ -144,7 +194,7 @@
   justify-content: space-between;
   gap: 8px 12px;
   padding-bottom: 12px;
-  border-bottom: 1px solid var(--border-decorative);
+  border-bottom: var(--border-width-thin) solid var(--border-decorative);
 }
 
 .docs-article-title {
@@ -172,13 +222,15 @@
   font-size: var(--text-sm);
   color: var(--text-secondary);
   line-height: 1.45;
+  max-width: 68ch;
 }
 
 .docs-external-link {
   display: inline-block;
   margin-top: 8px;
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
   font-size: var(--text-xs);
+  font-weight: 600;
   color: var(--accent-primary);
   text-decoration: underline;
 }
@@ -188,6 +240,7 @@
   flex-direction: column;
   gap: 16px;
   margin-top: 16px;
+  max-width: 72ch;
 }
 
 .docs-section-block {
@@ -206,6 +259,15 @@
 @media (max-width: 760px) {
   .docs-layout {
     grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .docs-mobile-jump {
+    display: flex;
+  }
+
+  .docs-nav {
+    display: none;
   }
 }
 
@@ -220,15 +282,15 @@
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
-  .docs-seg-btn,
-  .docs-search-input,
-  .docs-nav-item {
-    min-height: 44px;
-    font-size: var(--text-base);
+  .docs-seg-btn {
+    min-height: var(--control-height-touch);
+    font-size: var(--text-sm);
+    padding: 6px 8px;
   }
 
   .docs-search-input {
     flex: 1 1 auto;
     width: 100%;
+    font-size: var(--text-base);
   }
 }

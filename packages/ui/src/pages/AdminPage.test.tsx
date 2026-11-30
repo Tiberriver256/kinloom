@@ -1,20 +1,25 @@
 /** @vitest-environment jsdom */
 import type {
   AdminDataSource,
+  AdminSiteUpdatesResponse,
   ArchiveBundle,
   ArchiveDataSource,
   InviteRecord,
   KinloomSiteConfig,
   PublicAgentTokenRecord,
+  SiteUpdateMutationResponse,
   UserRecord,
 } from '@kinloom/core';
 import { compileArchive, parseKinloomConfig } from '@kinloom/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
+import { KinloomPluginProvider } from '../plugins/PluginContext.js';
 import { AdminPage } from './AdminPage.js';
+import { AdminSettingsShell } from './admin/AdminSettingsShell.js';
+import { buildInviteUrl, formatTokenScopeLabel, middleTruncateIdentifier } from './admin/adminHelpers.js';
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
@@ -40,8 +45,35 @@ const { bundle: testBundle }: { bundle: ArchiveBundle } = compileArchive({
   kinship: [],
 });
 
-describe('AdminPage AdminDataSource capability seam', () => {
-  it('operates via a plain ArchiveDataSource.admin without HttpWikiDataSource inheritance', async () => {
+const cleanups: Array<() => void> = [];
+
+function setNativeValue(el: HTMLInputElement | HTMLSelectElement, val: string): void {
+  const proto = el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+  Object.getOwnPropertyDescriptor(proto, 'value')?.set?.call(el, val);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  while (cleanups.length > 0) {
+    cleanups.pop()?.();
+  }
+});
+
+describe('AdminPage AdminDataSource capability seam & full Access/Updates lifecycle', () => {
+  it('operates via a plain ArchiveDataSource.admin without HttpWikiDataSource inheritance and covers pure adminHelpers', async () => {
+    expect(formatTokenScopeLabel('read_backup')).toBe('Read-only backup');
+    expect(formatTokenScopeLabel('write_batch')).toBe('Research updates');
+    expect(middleTruncateIdentifier('short_tok')).toBe('short_tok');
+    expect(middleTruncateIdentifier('very_long_opaque_identifier_123456')).toBe('very_long_op\u2026123456');
+    expect(buildInviteUrl('tok_1')).toContain('/invite/tok_1');
+    vi.stubGlobal('window', undefined);
+    expect(buildInviteUrl('tok_ssr')).toBe('/invite/tok_ssr');
+    vi.unstubAllGlobals();
+
     const users: UserRecord[] = [
       {
         email: 'admin@example.com',
@@ -52,6 +84,14 @@ describe('AdminPage AdminDataSource capability seam', () => {
         last_login_at: '2026-06-01T00:00:00Z',
       },
       {
+        email: 'co-admin@example.com',
+        display_name: 'Co Admin',
+        role: 'admin',
+        added_by: 'admin@example.com',
+        added_at: '2026-01-02T00:00:00Z',
+        last_login_at: null,
+      },
+      {
         email: 'editor@example.com',
         display_name: 'Archive Editor',
         role: 'editor',
@@ -60,13 +100,13 @@ describe('AdminPage AdminDataSource capability seam', () => {
         last_login_at: '2026-06-02T00:00:00Z',
       },
     ];
-    const invites: InviteRecord[] = [];
-    const tokens: PublicAgentTokenRecord[] = [];
+    let failRoleUpdate = false;
     const roleUpdates: Array<{ email: string; role: string }> = [];
 
     const customAdmin: AdminDataSource = {
       listUsers: async () => [...users],
       updateUserRole: async (email, input) => {
+        if (failRoleUpdate) throw 'Role update failed';
         roleUpdates.push({ email, role: input.role });
         const idx = users.findIndex((u) => u.email === email);
         const existing = users[idx];
@@ -75,39 +115,14 @@ describe('AdminPage AdminDataSource capability seam', () => {
         users[idx] = updated;
         return updated;
       },
-      listInvites: async () => [...invites],
-      createInvite: async (input) => {
-        const record: InviteRecord = {
-          token: 'inv_synthetic_123',
-          label: input.label,
-          created_by: 'admin@example.com',
-          expires_at: '2026-12-31T00:00:00Z',
-          revoked_at: null,
-          uses: 0,
-          last_used_at: null,
-          created_at: '2026-06-03T00:00:00Z',
-        };
-        invites.push(record);
-        return { invite: record, invite_url: '/?invite=inv_synthetic_123' };
+      listInvites: async () => [],
+      createInvite: async () => {
+        throw new Error('unused');
       },
       revokeInvite: async () => {},
-      listAgentTokens: async () => [...tokens],
-      createAgentToken: async (input) => {
-        const record: PublicAgentTokenRecord = {
-          token_id: 'tok_1',
-          label: input.label,
-          scope: input.scope,
-          created_by: 'admin@example.com',
-          revoked_at: null,
-          created_at: '2026-06-03T00:00:00Z',
-        };
-        tokens.push(record);
-        return {
-          token_id: record.token_id,
-          label: record.label,
-          scope: record.scope,
-          plaintext_secret: 'kl_synthetic_secret_once',
-        };
+      listAgentTokens: async () => [],
+      createAgentToken: async () => {
+        throw new Error('unused');
       },
       revokeAgentToken: async () => {},
     };
@@ -121,6 +136,10 @@ describe('AdminPage AdminDataSource capability seam', () => {
     const container = document.createElement('div');
     document.body.append(container);
     const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      container.remove();
+    });
 
     await act(async () => {
       root.render(
@@ -142,7 +161,7 @@ describe('AdminPage AdminDataSource capability seam', () => {
           </ArchiveProvider>
         </MemoryRouter>
       );
-      await new Promise((r) => setTimeout(r, 30));
+      await new Promise((r) => setTimeout(r, 25));
     });
 
     expect(container.textContent).toContain('Archive Editor');
@@ -151,18 +170,673 @@ describe('AdminPage AdminDataSource capability seam', () => {
     const promoteBtn = [...container.querySelectorAll('button')].find((b) =>
       b.textContent?.includes('Promote to Admin')
     );
-    expect(promoteBtn).toBeDefined();
-
     await act(async () => {
       promoteBtn?.click();
       await new Promise((r) => setTimeout(r, 20));
     });
-
     expect(roleUpdates).toEqual([{ email: 'editor@example.com', role: 'admin' }]);
 
+    // Demote enabled Co Admin -> Cancel -> Demote -> Confirm Demote (error path)
     act(() => {
-      root.unmount();
+      [...container.querySelectorAll<HTMLButtonElement>('button')]
+        .find((b) => !b.disabled && b.textContent?.includes('Demote to Editor'))
+        ?.click();
     });
-    container.remove();
+    act(() => {
+      [...container.querySelectorAll<HTMLButtonElement>('button')]
+        .find((b) => b.textContent === 'Cancel')
+        ?.click();
+    });
+    failRoleUpdate = true;
+    act(() => {
+      [...container.querySelectorAll<HTMLButtonElement>('button')]
+        .find((b) => !b.disabled && b.textContent?.includes('Demote to Editor'))
+        ?.click();
+    });
+    await act(async () => {
+      [...container.querySelectorAll<HTMLButtonElement>('button')]
+        .find((b) => b.textContent === 'Confirm Demote')
+        ?.click();
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain('Role update failed');
+  });
+
+  it('exercises Invite & Agent Token creation, copy/share/dismiss feedback, cancel/confirm revocations, and API errors', async () => {
+    vi.useFakeTimers();
+    let shouldFailClip = false;
+    const writeText = vi.fn(async () => {
+      if (shouldFailClip) throw new Error('clipboard denied');
+    });
+    const shareSpy = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    Object.defineProperty(navigator, 'share', { configurable: true, value: shareSpy });
+
+    const invites: InviteRecord[] = [
+      {
+        token: 'inv_no_expiry_long_token_123456',
+        label: 'Permanent Family Link',
+        created_by: 'admin@example.com',
+        expires_at: null,
+        revoked_at: null,
+        uses: 4,
+        last_used_at: null,
+        created_at: '2026-06-01T00:00:00Z',
+      },
+    ];
+    const tokens: PublicAgentTokenRecord[] = [
+      {
+        token_id: 'tok_write_existing_123456',
+        label: 'Existing Research CLI',
+        scope: 'write_batch',
+        created_by: 'admin@example.com',
+        revoked_at: null,
+        created_at: '2026-06-01T00:00:00Z',
+      },
+    ];
+    let failMutations = false;
+
+    const adminClient: AdminDataSource = {
+      listUsers: async () => [
+        {
+          email: 'admin@example.com',
+          display_name: 'Site Admin',
+          role: 'admin',
+          added_by: 'system',
+          added_at: '2026-01-01T00:00:00Z',
+          last_login_at: '2026-06-01T00:00:00Z',
+        },
+      ],
+      updateUserRole: async () => {
+        throw new Error('unused');
+      },
+      listInvites: async () => [...invites],
+      createInvite: async (input) => {
+        if (failMutations) throw new Error('Invite creation failed');
+        const rec: InviteRecord = {
+          token: 'inv_created_9876543210abcdef',
+          label: input.label,
+          created_by: 'admin@example.com',
+          expires_at: '2026-12-31T00:00:00Z',
+          revoked_at: null,
+          uses: 0,
+          last_used_at: null,
+          created_at: '2026-06-03T00:00:00Z',
+        };
+        invites.unshift(rec);
+        return {
+          invite: rec,
+          invite_url: 'https://archive.example.test/invite/inv_created_9876543210abcdef',
+        };
+      },
+      revokeInvite: async (tok) => {
+        if (failMutations) throw 'Invite revoke failed';
+        const item = invites.find((i) => i.token === tok);
+        if (item) {
+          (item as { revoked_at: string | null }).revoked_at = '2026-06-04T00:00:00Z';
+        }
+      },
+      listAgentTokens: async () => [...tokens],
+      createAgentToken: async (input) => {
+        if (failMutations) throw 'Token creation failed';
+        const rec: PublicAgentTokenRecord = {
+          token_id: 'tok_backup_9876543210abcdef',
+          label: input.label,
+          scope: input.scope,
+          created_by: 'admin@example.com',
+          revoked_at: null,
+          created_at: '2026-06-03T00:00:00Z',
+        };
+        tokens.push(rec);
+        return {
+          token_id: rec.token_id,
+          label: rec.label,
+          scope: rec.scope,
+          plaintext_secret: 'kl_secret_backup_once_value',
+        };
+      },
+      revokeAgentToken: async (id) => {
+        if (failMutations) throw new Error('Token revoke failed');
+        const item = tokens.find((t) => t.token_id === id);
+        if (item) {
+          (item as { revoked_at: string | null }).revoked_at = '2026-06-04T00:00:00Z';
+        }
+      },
+    };
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      container.remove();
+    });
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/admin']}>
+          <ArchiveProvider
+            siteConfig={siteConfig}
+            initialBundle={testBundle}
+            session={{
+              authenticated: true,
+              principal_kind: 'user',
+              email: 'admin@example.com',
+              displayName: 'Site Admin',
+              role: 'admin',
+            }}
+            capabilities={{ canEdit: true, canManageSite: true, canUploadMedia: true }}
+          >
+            <AdminPage adminClient={adminClient} />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(container.textContent).toContain('1 enrolled member');
+    expect(container.textContent).toContain('1 active invite');
+    expect(container.textContent).toContain('1 active agent token');
+    expect(container.textContent).toContain('Research updates');
+    expect(container.textContent).toContain('No expiry');
+
+    const shareBtn = [...container.querySelectorAll<HTMLButtonElement>('#invites button')].find(
+      (b) => b.textContent === 'Share'
+    );
+    await act(async () => {
+      shareBtn?.click();
+      await Promise.resolve();
+    });
+    expect(shareSpy).toHaveBeenCalledTimes(1);
+
+    const copyRowBtn = [...container.querySelectorAll<HTMLButtonElement>('#invites button')].find(
+      (b) => b.textContent?.trim() === 'Copy Link'
+    );
+    await act(async () => {
+      copyRowBtn?.click();
+      await Promise.resolve();
+    });
+    expect(copyRowBtn?.textContent?.trim()).toBe('Copied');
+    await act(async () => {
+      copyRowBtn?.click();
+      await Promise.resolve();
+    });
+    act(() => {
+      vi.advanceTimersByTime(2100);
+    });
+    expect(copyRowBtn?.textContent?.trim()).toBe('Copy Link');
+
+    const inviteInput = container.querySelector<HTMLInputElement>('#invites input[type="text"]')!;
+    const daysInput = container.querySelector<HTMLInputElement>('input[aria-label="Expires in days"]')!;
+    act(() => {
+      setNativeValue(inviteInput, 'Reunion Link');
+      setNativeValue(daysInput, '14');
+    });
+    await act(async () => {
+      container
+        .querySelector<HTMLFormElement>('#invites form')!
+        .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+    const copyCreatedBtn = [...container.querySelectorAll<HTMLButtonElement>('#invites button')].find(
+      (b) => b.textContent?.trim() === 'Copy Invite Link'
+    )!;
+    await act(async () => {
+      copyCreatedBtn.click();
+      await Promise.resolve();
+    });
+    expect(copyCreatedBtn.textContent?.trim()).toBe('Copied');
+
+    shouldFailClip = true;
+    await act(async () => {
+      copyCreatedBtn.click();
+      await Promise.resolve();
+    });
+    shouldFailClip = false;
+
+    const dismissInviteBtn = [
+      ...container.querySelectorAll<HTMLButtonElement>('#invites output button'),
+    ].find((b) => b.textContent === 'Dismiss')!;
+    act(() => {
+      dismissInviteBtn.click();
+    });
+    expect(container.querySelector('#invites output')).toBeNull();
+
+    const firstRevokeInvite = [...container.querySelectorAll<HTMLButtonElement>('#invites button')].find(
+      (b) => b.textContent === 'Revoke'
+    )!;
+    act(() => {
+      firstRevokeInvite.click();
+    });
+    expect(container.textContent).toContain('Immediately blocks archive access');
+    act(() => {
+      [...container.querySelectorAll<HTMLButtonElement>('#invites button')]
+        .find((b) => b.textContent === 'Cancel')!
+        .click();
+    });
+    act(() => {
+      [...container.querySelectorAll<HTMLButtonElement>('#invites button')]
+        .find((b) => b.textContent === 'Revoke')!
+        .click();
+    });
+    await act(async () => {
+      [...container.querySelectorAll<HTMLButtonElement>('#invites button')]
+        .find((b) => b.textContent === 'Confirm Revoke')!
+        .click();
+      await Promise.resolve();
+    });
+    expect(container.querySelector('#invites')?.textContent).toContain('Revoked');
+
+    const tokenInput = container.querySelector<HTMLInputElement>('#agent-tokens input[type="text"]')!;
+    const scopeSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Agent token scope"]')!;
+    act(() => {
+      setNativeValue(tokenInput, 'Nightly Backup Key');
+      setNativeValue(scopeSelect, 'read_backup');
+    });
+    await act(async () => {
+      container
+        .querySelector<HTMLFormElement>('#agent-tokens form')!
+        .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain('Read-only backup');
+
+    const copySecretBtn = [...container.querySelectorAll<HTMLButtonElement>('#agent-tokens button')].find(
+      (b) => b.textContent?.trim() === 'Copy Secret'
+    )!;
+    await act(async () => {
+      copySecretBtn.click();
+      await Promise.resolve();
+    });
+    expect(copySecretBtn.textContent?.trim()).toBe('Copied');
+    await act(async () => {
+      copySecretBtn.click();
+      await Promise.resolve();
+    });
+    act(() => {
+      vi.advanceTimersByTime(2300);
+    });
+    expect(copySecretBtn.textContent?.trim()).toBe('Copy Secret');
+
+    shouldFailClip = true;
+    await act(async () => {
+      copySecretBtn.click();
+      await Promise.resolve();
+    });
+    expect(copySecretBtn.textContent?.trim()).toBe('Copy Secret');
+
+    act(() => {
+      [...container.querySelectorAll<HTMLButtonElement>('#agent-tokens [role="alert"] button')]
+        .find((b) => b.textContent === 'Dismiss')!
+        .click();
+    });
+
+    act(() => {
+      [...container.querySelectorAll<HTMLButtonElement>('#agent-tokens button')]
+        .find((b) => b.textContent === 'Revoke')!
+        .click();
+    });
+    expect(container.textContent).toContain('Permanently invalidates this token');
+    act(() => {
+      [...container.querySelectorAll<HTMLButtonElement>('#agent-tokens button')]
+        .find((b) => b.textContent === 'Cancel')!
+        .click();
+    });
+    act(() => {
+      [...container.querySelectorAll<HTMLButtonElement>('#agent-tokens button')]
+        .find((b) => b.textContent === 'Revoke')!
+        .click();
+    });
+    await act(async () => {
+      [...container.querySelectorAll<HTMLButtonElement>('#agent-tokens button')]
+        .find((b) => b.textContent === 'Confirm Revoke')!
+        .click();
+      await Promise.resolve();
+    });
+    expect(container.querySelector('#agent-tokens')?.textContent).toContain('Revoked');
+
+    failMutations = true;
+    act(() => {
+      setNativeValue(inviteInput, 'Failing Invite');
+      setNativeValue(daysInput, '0');
+    });
+    await act(async () => {
+      container
+        .querySelector<HTMLFormElement>('#invites form')!
+        .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain('Invite creation failed');
+
+    act(() => {
+      [...container.querySelectorAll<HTMLButtonElement>('#invites button')]
+        .find((b) => b.textContent === 'Revoke')
+        ?.click();
+    });
+    await act(async () => {
+      [...container.querySelectorAll<HTMLButtonElement>('#invites button')]
+        .find((b) => b.textContent === 'Confirm Revoke')
+        ?.click();
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain('Invite revoke failed');
+
+    act(() => {
+      setNativeValue(tokenInput, 'Failing Token');
+    });
+    await act(async () => {
+      container
+        .querySelector<HTMLFormElement>('#agent-tokens form')!
+        .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain('Token creation failed');
+
+    act(() => {
+      [...container.querySelectorAll<HTMLButtonElement>('#agent-tokens button')]
+        .find((b) => b.textContent === 'Revoke')
+        ?.click();
+    });
+    await act(async () => {
+      [...container.querySelectorAll<HTMLButtonElement>('#agent-tokens button')]
+        .find((b) => b.textContent === 'Confirm Revoke')
+        ?.click();
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain('Token revoke failed');
+  });
+
+  it('covers non-admin editor/anon gates, URL filter param variants, SiteUpdates wiring & errors, and untabbed AdminSettingsShell', async () => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      container.remove();
+    });
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/admin']}>
+          <ArchiveProvider
+            siteConfig={siteConfig}
+            initialBundle={testBundle}
+            session={{ authenticated: false, principal_kind: 'anonymous' }}
+            capabilities={{ canEdit: false, canManageSite: false, canUploadMedia: false }}
+          >
+            <AdminPage />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+    });
+    const signInBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent === 'Sign in'
+    );
+    expect(signInBtn).toBeDefined();
+    act(() => {
+      signInBtn?.click();
+    });
+    const closeBtn = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => /close|cancel/i.test(b.textContent ?? '') || b.getAttribute('aria-label')?.includes('Close')
+    );
+    act(() => {
+      closeBtn?.click();
+    });
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/admin']}>
+          <ArchiveProvider
+            siteConfig={siteConfig}
+            initialBundle={testBundle}
+            session={{
+              authenticated: true,
+              principal_kind: 'user',
+              role: 'editor',
+              email: 'ed@example.com',
+              displayName: 'Editor',
+            }}
+            capabilities={{ canEdit: true, canManageSite: false, canUploadMedia: false }}
+          >
+            <AdminPage />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+    });
+    expect(
+      [...container.querySelectorAll('button')].find((b) => b.textContent === 'Sign in')
+    ).toBeUndefined();
+
+    const updatesPayload: AdminSiteUpdatesResponse = {
+      current_version: '0.99.1',
+      deployment_mode: 'live_server',
+      supports_live_apply: true,
+      github_writeback_required: false,
+      release_feed_origin: 'https://api.github.com',
+      last_checked_at: '2026-11-29T12:00:00Z',
+      available_release: {
+        version: '0.99.2',
+        tag: 'v0.99.2',
+        published_at: '2026-11-29T11:00:00Z',
+        bump_kind: 'patch',
+        summary: 'Patch update',
+        highlights: [],
+        sha256: 'a1ba67a130459e662b49538193e8c2e2cdf4f19ec11af902db8fd658a4b1eed0',
+        provenance_url: null,
+        release_url: 'https://github.com/Tiberriver256/kinloom/releases/tag/v0.99.2',
+        requires_migrations: [],
+        breaking_notes: null,
+      },
+      policy: {
+        mode: 'patch_only',
+        channel: 'stable',
+        auto_backup_before_update: true,
+        auto_rollback_on_health_failure: true,
+        maintenance_window_utc: null,
+        updated_at: null,
+        updated_by: null,
+      },
+      preflight_checks: [],
+      checkpoints: [
+        {
+          checkpoint_id: 'chk_1',
+          created_at: '2026-11-28T10:00:00Z',
+          created_by: 'admin@example.com',
+          from_version: '0.99.0',
+          target_version: '0.99.1',
+          head_revision_id: 1,
+          entity_count: 2,
+          schema_migration_level: '0010.sql',
+          backup_ref: 'r2://b',
+          d1_bookmark: null,
+          note: null,
+        },
+      ],
+      recent_runs: [],
+      pending_migrations: [],
+    };
+    const mutRes: SiteUpdateMutationResponse = {
+      run: {
+        run_id: 'r1',
+        kind: 'apply',
+        status: 'succeeded',
+        from_version: '0.99.1',
+        to_version: '0.99.2',
+        triggered_by: 'admin@example.com',
+        trigger_source: 'admin_panel',
+        started_at: '2026-11-29T12:00:00Z',
+        completed_at: '2026-11-29T12:00:01Z',
+        checkpoint_id: 'chk_1',
+        error_message: null,
+        steps: [],
+      },
+      status: updatesPayload,
+    };
+
+    let failLoads = true;
+    const fullClient: AdminDataSource = {
+      listUsers: async () => {
+        if (failLoads) throw 'users string err';
+        return [];
+      },
+      updateUserRole: async () => {
+        throw new Error('unused');
+      },
+      listInvites: async () => [],
+      createInvite: async () => {
+        throw new Error('unused');
+      },
+      revokeInvite: async () => {},
+      listAgentTokens: async () => [],
+      createAgentToken: async () => {
+        throw new Error('unused');
+      },
+      revokeAgentToken: async () => {},
+      getSystemDiagnostics: async () => {
+        throw 'diag string err';
+      },
+      getChangelogs: async () => {
+        throw 'changelogs string err';
+      },
+      getAdminDocs: async () => {
+        throw 'docs string err';
+      },
+      getPluginSettings: async () => {
+        throw 'plugins string err';
+      },
+      updatePluginSettings: async () => {
+        throw new Error('unused');
+      },
+      getSiteUpdates: async () => {
+        if (failLoads) throw 'updates string err';
+        return updatesPayload;
+      },
+      checkSiteUpdates: async () => updatesPayload,
+      updateSiteUpdatePolicy: async () => updatesPayload,
+      applySiteUpdate: async () => mutRes,
+      rollbackSiteUpdate: async () => mutRes,
+    };
+
+    for (const entry of [
+      '/admin?tab=system&docsKind=plugin&clKind=plugin&clCat=changed',
+      '/admin?tab=system&clCat=fixed',
+      '/admin?tab=system&clCat=security',
+      '/admin?tab=system&clCat=breaking',
+    ]) {
+      await act(async () => {
+        root.render(
+          <MemoryRouter key={entry} initialEntries={[entry]}>
+            <ArchiveProvider
+              siteConfig={siteConfig}
+              initialBundle={testBundle}
+              session={{
+                authenticated: true,
+                principal_kind: 'user',
+                email: 'admin@example.com',
+                displayName: 'Site Admin',
+                role: 'admin',
+              }}
+              capabilities={{ canEdit: true, canManageSite: true, canUploadMedia: true }}
+            >
+              <KinloomPluginProvider plugins={[]}>
+                <AdminPage adminClient={fullClient} />
+              </KinloomPluginProvider>
+            </ArchiveProvider>
+          </MemoryRouter>
+        );
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+    }
+    expect(container.textContent).toContain('users string err');
+
+    failLoads = false;
+    await act(async () => {
+      root.render(
+        <MemoryRouter key="updates-ok" initialEntries={['/admin?tab=updates']}>
+          <ArchiveProvider
+            siteConfig={siteConfig}
+            initialBundle={testBundle}
+            session={{
+              authenticated: true,
+              principal_kind: 'user',
+              email: 'admin@example.com',
+              displayName: 'Site Admin',
+              role: 'admin',
+            }}
+            capabilities={{ canEdit: true, canManageSite: true, canUploadMedia: true }}
+          >
+            <KinloomPluginProvider plugins={[]}>
+              <AdminPage adminClient={fullClient} />
+            </KinloomPluginProvider>
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(container.querySelector('#admin-tab-updates')?.textContent).toContain('v0.99.2');
+    await act(async () => {
+      [...container.querySelectorAll<HTMLButtonElement>('#admin-panel-updates button')]
+        .find((b) => b.textContent === 'Check for Updates')
+        ?.click();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      [...container.querySelectorAll<HTMLButtonElement>('#admin-panel-updates button')]
+        .find((b) => b.textContent === 'Save Update Policy')
+        ?.click();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      [...container.querySelectorAll<HTMLButtonElement>('#admin-panel-updates button')]
+        .find((b) => b.textContent === 'Update to v0.99.2')
+        ?.click();
+      await Promise.resolve();
+    });
+    act(() => {
+      [...container.querySelectorAll<HTMLButtonElement>('#admin-panel-updates button')]
+        .find((b) => b.textContent === 'Restore v0.99.0')
+        ?.click();
+    });
+    await act(async () => {
+      [...container.querySelectorAll<HTMLButtonElement>('#admin-panel-updates button')]
+        .find((b) => b.textContent === 'Confirm Restore v0.99.0')
+        ?.click();
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <ArchiveProvider siteConfig={siteConfig} initialBundle={testBundle}>
+            <KinloomPluginProvider plugins={[]}>
+              <AdminSettingsShell
+                diagnostics={null}
+                diagnosticsLoading={false}
+                diagnosticsError={null}
+                diagnosticsSupported={false}
+                onRefreshDiagnostics={async () => {}}
+                docsSupported={true}
+                changelogsSupported={true}
+              />
+            </KinloomPluginProvider>
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+    });
+    await act(async () => {
+      for (const btn of container.querySelectorAll<HTMLButtonElement>('button')) {
+        if (btn.textContent === 'Refresh') {
+          btn.click();
+        }
+      }
+      await Promise.resolve();
+    });
+    expect(container.querySelector('[role="tabpanel"]')).toBeNull();
   });
 });

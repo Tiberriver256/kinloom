@@ -339,7 +339,6 @@ describe('Schema-driven Admin Plugin Settings UI & HttpWikiDataSource client', (
     expect(section?.textContent).toContain('Pronunciation & TTS Settings');
     expect(section?.textContent).toContain('Configured');
 
-    // 1. Save an unrelated field (Default Voice) on Pronunciation without touching Gemini API Key
     const pronCard = container.querySelector('[data-testid="plugin-settings-card-kinloom-pronunciation"]');
     expect(pronCard).not.toBeNull();
     const voiceInput = pronCard?.querySelector<HTMLInputElement>('input[name="default_voice"]');
@@ -361,14 +360,12 @@ describe('Schema-driven Admin Plugin Settings UI & HttpWikiDataSource client', (
     });
     await flushUi();
 
-    // Verify secret was NOT sent (preserved untouched!)
     expect(submittedUpdates[0]).toEqual({
       pluginId: 'kinloom-pronunciation',
       input: { values: { default_voice: 'Kore' } },
     });
     expect(pronCard?.textContent).toContain('Settings saved.');
 
-    // 2. Replace masked secret with Show/Hide toggle, verify password input & zero plaintext after save
     const replaceBtn = [...(pronCard?.querySelectorAll('button') ?? [])].find((b) =>
       b.textContent?.includes('Replace Gemini API Key')
     );
@@ -404,11 +401,9 @@ describe('Schema-driven Admin Plugin Settings UI & HttpWikiDataSource client', (
       pluginId: 'kinloom-pronunciation',
       input: { secrets: { gemini_api_key: { action: 'set', value: newSecretValue } } },
     });
-    // Plaintext secret MUST be gone from the DOM immediately after saving
     expect(container.innerHTML).not.toContain(newSecretValue);
     expect(pronCard?.querySelector('input[name="gemini_api_key"]')).toBeNull();
 
-    // 3. Clear secret flow (and Keep Existing undo before clearing for real)
     const clearBtn = [...(pronCard?.querySelectorAll('button') ?? [])].find((b) =>
       b.textContent?.includes('Clear Gemini API Key')
     );
@@ -425,7 +420,6 @@ describe('Schema-driven Admin Plugin Settings UI & HttpWikiDataSource client', (
     });
     expect(pronCard?.textContent).not.toContain('Pending Clear');
 
-    // Clear and save
     const clearBtnAgain = [...(pronCard?.querySelectorAll('button') ?? [])].find((b) =>
       b.textContent?.includes('Clear Gemini API Key')
     );
@@ -443,7 +437,6 @@ describe('Schema-driven Admin Plugin Settings UI & HttpWikiDataSource client', (
     });
     expect(pronCard?.textContent).toContain('Not Configured');
 
-    // 4. Toggle switch + select + reset on Cloudflare Observability card
     const obsCard = container.querySelector(
       '[data-testid="plugin-settings-card-kinloom-workers-observability"]'
     );
@@ -465,18 +458,70 @@ describe('Schema-driven Admin Plugin Settings UI & HttpWikiDataSource client', (
     expect(toggle?.checked).toBe(true);
   });
 
-  it('surfaces inline validation errors, server 422 field errors, empty, unsupported, and load-error states cleanly', async () => {
+  it('surfaces inline validation errors, number/select/secret-cancel branches, server 422 field errors, loading, empty, and refresh states', async () => {
     const serverError = new ApiClientError(422, 'VALIDATION_ERROR', 'Endpoint rejected by policy.', {
       field_errors: { openai_base_url: 'Endpoint rejected by policy.' },
     });
+    const onRefresh = vi.fn().mockResolvedValue(undefined);
+
+    const readonlyAndDecimalSnapshot: PluginSettingsSnapshot = {
+      plugin_id: 'kinloom-readonly-check',
+      plugin_name: 'Readonly Check',
+      plugin_version: '0.99.1',
+      status: 'disabled',
+      schema: {
+        sections: [
+          {
+            id: 'ro',
+            title: 'Readonly',
+            description: 'Readonly section details.',
+            fields: [{ key: 'mode', label: 'Mode', type: 'readonly' }],
+          },
+        ],
+      },
+      values: {},
+      secrets: {},
+      readonly_values: { mode: 'static' },
+      updated_at: null,
+      updated_by: null,
+    };
+
+    const unconfiguredReqSecretSnapshot: PluginSettingsSnapshot = {
+      ...PRONUNCIATION_SNAPSHOT,
+      secrets: { gemini_api_key: { configured: false, updated_at: null } },
+      schema: {
+        ...PRONUNCIATION_SNAPSHOT.schema,
+        sections: PRONUNCIATION_SNAPSHOT.schema.sections.map((sec) =>
+          sec.id === 'tts_routing'
+            ? {
+                ...sec,
+                fields: sec.fields.map((f) =>
+                  f.key === 'max_retries'
+                    ? { ...f, integer: false, required: true, helpText: 'Retry count.' }
+                    : f.key === 'primary_backend'
+                      ? { ...f, helpText: 'Speech backend.' }
+                      : f.key === 'default_voice'
+                        ? { ...f, helpText: 'Voice ID.' }
+                        : f
+                ),
+              }
+            : sec.id === 'provider_credentials'
+              ? {
+                  ...sec,
+                  fields: sec.fields.map((f) => ({ ...f, required: true })),
+                }
+              : sec
+        ),
+      },
+    };
 
     const container = mountEl(
       <PluginSettingsSection
-        plugins={[PRONUNCIATION_SNAPSHOT]}
+        plugins={[unconfiguredReqSecretSnapshot, readonlyAndDecimalSnapshot]}
         loading={false}
         error={null}
         supported={true}
-        onRefresh={async () => {}}
+        onRefresh={onRefresh}
         onUpdatePlugin={async () => {
           throw serverError;
         }}
@@ -484,35 +529,123 @@ describe('Schema-driven Admin Plugin Settings UI & HttpWikiDataSource client', (
     );
     await flushUi();
 
-    // Client-side validation blocks invalid URL before hitting server
-    const urlInput = container.querySelector<HTMLInputElement>('input[name="openai_base_url"]');
+    const refreshBtn = [...container.querySelectorAll('button')].find(
+      (b) => b.textContent === 'Refresh Plugins'
+    );
     await act(async () => {
-      if (urlInput) {
-        urlInput.focus();
-        setNativeInputValue(urlInput, 'not-a-valid-url');
-        urlInput.blur();
-      }
+      refreshBtn?.click();
     });
-    expect(urlInput?.getAttribute('aria-invalid')).toBe('true');
-    expect(container.textContent).toContain('must be a valid absolute URL');
+    expect(onRefresh).toHaveBeenCalledTimes(1);
 
-    // Valid URL hits server and renders structured 422 field error
-    await act(async () => {
-      if (urlInput) {
-        setNativeInputValue(urlInput, 'https://rejected.example.test/v1');
-      }
+    const backendSelect = container.querySelector<HTMLSelectElement>('select[name="primary_backend"]')!;
+    act(() => {
+      backendSelect.focus();
+      setNativeInputValue(backendSelect, 'openai-speech');
+      backendSelect.blur();
+    });
+
+    const voiceField = container.querySelector<HTMLInputElement>('input[name="default_voice"]')!;
+    act(() => {
+      voiceField.focus();
+      setNativeInputValue(voiceField, '');
+      voiceField.blur();
+    });
+    expect(voiceField.getAttribute('aria-invalid')).toBe('true');
+    act(() => {
+      voiceField.focus();
+      setNativeInputValue(voiceField, 'Charon');
+      voiceField.blur();
+    });
+
+    const retriesInput = container.querySelector<HTMLInputElement>('input[name="max_retries"]')!;
+    expect(retriesInput.getAttribute('inputmode')).toBe('decimal');
+    act(() => {
+      retriesInput.focus();
+      setNativeInputValue(retriesInput, '');
+      retriesInput.blur();
     });
     const saveBtn = [...container.querySelectorAll('button')].find((b) =>
       b.textContent?.includes('Save Pronunciation & TTS Settings')
-    );
+    )!;
     await act(async () => {
-      saveBtn?.click();
+      saveBtn.click();
+      await Promise.resolve();
+    });
+    expect(retriesInput.getAttribute('aria-invalid')).toBe('true');
+
+    act(() => {
+      retriesInput.focus();
+      setNativeInputValue(retriesInput, 'not-a-num');
+      retriesInput.blur();
+    });
+    expect(retriesInput.getAttribute('aria-invalid')).toBe('true');
+
+    act(() => {
+      retriesInput.focus();
+      setNativeInputValue(retriesInput, '3');
+      retriesInput.blur();
+    });
+    expect(retriesInput.getAttribute('aria-invalid')).toBe('false');
+
+    act(() => {
+      [...container.querySelectorAll('button')]
+        .find((b) => b.textContent?.includes('Set Gemini API Key'))!
+        .click();
+    });
+    const secretField = container.querySelector<HTMLInputElement>('input[name="gemini_api_key"]')!;
+    act(() => {
+      secretField.focus();
+      secretField.blur();
+    });
+    expect(secretField.getAttribute('aria-invalid')).toBe('true');
+    act(() => {
+      [...container.querySelectorAll('button')].find((b) => b.textContent === 'Cancel')!.click();
+    });
+
+    act(() => {
+      [...container.querySelectorAll('button')]
+        .find((b) => b.textContent?.includes('Set Gemini API Key'))!
+        .click();
+    });
+    const secretFieldAgain = container.querySelector<HTMLInputElement>('input[name="gemini_api_key"]')!;
+    const urlInput = container.querySelector<HTMLInputElement>('input[name="openai_base_url"]')!;
+    await act(async () => {
+      setNativeInputValue(secretFieldAgain, 'AIzaSyValidSecretKey_999');
+      setNativeInputValue(urlInput, 'https://rejected.example.test/v1');
+    });
+    await act(async () => {
+      saveBtn.click();
       await Promise.resolve();
     });
     await flushUi();
     expect(container.textContent).toContain('Endpoint rejected by policy.');
 
-    // Render unsupported, error, and empty states
+    const loadingEl = mountEl(
+      <PluginSettingsSection
+        plugins={[]}
+        loading={true}
+        error={null}
+        supported={true}
+        onRefresh={async () => {}}
+        onUpdatePlugin={async () => PRONUNCIATION_SNAPSHOT}
+      />
+    );
+    expect(loadingEl.textContent).toContain('Loading plugin settings');
+
+    const supportedEmptyEl = mountEl(
+      <PluginSettingsSection
+        plugins={[]}
+        loading={false}
+        error={null}
+        supported={true}
+        onRefresh={async () => {}}
+        onUpdatePlugin={async () => PRONUNCIATION_SNAPSHOT}
+      />
+    );
+    expect(supportedEmptyEl.textContent).toContain(
+      'No registered server plugins declare configurable settings.'
+    );
+
     const emptyContainer = mountEl(
       <PluginSettingsSection
         plugins={[]}

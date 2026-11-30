@@ -37,11 +37,22 @@ afterEach(() => {
 });
 
 describe('FirstRunChecklist', () => {
-  it('renders onboarding steps for fresh archives, persists dismissal, and hides once invites and members exist', () => {
-    const c = mountEl(<FirstRunChecklist hasInvites={false} hasAdditionalMembers={false} />);
+  it('renders onboarding steps for fresh archives, switches to Updates tab via callback, persists dismissal, and hides once invites and members exist', () => {
+    const onSelectTab = vi.fn();
+    const c = mountEl(
+      <FirstRunChecklist hasInvites={false} hasAdditionalMembers={false} onSelectTab={onSelectTab} />
+    );
     expect(c.textContent).toContain('Your Archive Is Live');
 
-    const dismissBtn = c.querySelector('button')!;
+    const updatesBtn = [...c.querySelectorAll('button')].find((b) =>
+      b.textContent?.includes('Updates & Rollback')
+    )!;
+    act(() => {
+      updatesBtn.click();
+    });
+    expect(onSelectTab).toHaveBeenCalledWith('updates');
+
+    const dismissBtn = [...c.querySelectorAll('button')].find((b) => b.textContent === 'Dismiss')!;
     act(() => {
       dismissBtn.click();
     });
@@ -57,9 +68,13 @@ describe('FirstRunChecklist', () => {
     expect(mature.textContent).toBe('');
   });
 
-  it('marks step 1 complete when invites exist and handles restricted localStorage gracefully', () => {
+  it('marks step 1 complete when invites exist, renders fallback anchor without onSelectTab, and handles restricted localStorage gracefully', () => {
     const withInvite = mountEl(<FirstRunChecklist hasInvites hasAdditionalMembers={false} />);
     expect(withInvite.textContent).toContain('✓');
+    const updatesLink = [...withInvite.querySelectorAll('a')].find((a) =>
+      a.textContent?.includes('Updates & Rollback')
+    );
+    expect(updatesLink?.getAttribute('href')).toBe('/admin?tab=updates');
 
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
       throw new Error('storage disabled');
