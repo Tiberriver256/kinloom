@@ -129,8 +129,19 @@ export const TreePersonSearch: React.FC<TreePersonSearchProps> = ({
               role="option"
               aria-selected={isActive}
               className={cx(treeToolbarStyles, `tree-search-option${isActive ? ' is-active' : ''}`)}
+              onPointerEnter={(e) => {
+                if (e.pointerType === 'mouse') {
+                  setActiveIdx(idx);
+                }
+              }}
               onMouseEnter={() => {
-                setActiveIdx(idx);
+                if (
+                  typeof window === 'undefined' ||
+                  typeof window.matchMedia !== 'function' ||
+                  window.matchMedia('(hover: hover) and (pointer: fine)').matches
+                ) {
+                  setActiveIdx(idx);
+                }
               }}
               onClick={() => {
                 commitSelection(candidate.person);
@@ -167,6 +178,7 @@ export const TreePersonSearch: React.FC<TreePersonSearchProps> = ({
           className={cx(treeToolbarStyles, 'tree-search-input')}
           placeholder="Find person…"
           value={query}
+          spellCheck={false}
           autoComplete="off"
           aria-autocomplete="list"
           aria-expanded={showDesktopDropdown}
@@ -258,6 +270,7 @@ export const TreePersonSearch: React.FC<TreePersonSearchProps> = ({
               className={cx(treeToolbarStyles, 'tree-search-mobile-input')}
               placeholder="Find person by name or year…"
               value={query}
+              spellCheck={false}
               autoComplete="off"
               aria-autocomplete="list"
               aria-expanded={true}

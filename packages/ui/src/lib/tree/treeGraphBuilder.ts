@@ -10,6 +10,8 @@ import {
   isEarlyChildhoodLoss,
   isRedactedLivingPlaceholder,
   sortPeopleChronologically,
+  type TreeFamilyUnit,
+  type TreeGenerationGroup,
   type TreeLineageMode,
   type TreeUnion,
 } from './types.js';
@@ -523,6 +525,100 @@ function getPreparedModeData(
   return data;
 }
 
+function sliceGenerationsByDepth(params: {
+  readonly generations: readonly TreeGenerationGroup[];
+  readonly activeUnions: readonly TreeUnion[];
+  readonly unitsById: ReadonlyMap<string, TreeFamilyUnit>;
+  readonly branchPeople: readonly Person[];
+  readonly genByPersonId: ReadonlyMap<string, number>;
+  readonly pivotPersonId: string | null;
+  readonly resolvedAnchorId: string | null;
+  readonly maxGenerations: number;
+}): {
+  readonly generations: readonly TreeGenerationGroup[];
+  readonly activeUnions: readonly TreeUnion[];
+  readonly activeUnionsById: ReadonlyMap<string, TreeUnion>;
+  readonly unitsById: ReadonlyMap<string, TreeFamilyUnit>;
+  readonly visiblePeople: readonly Person[];
+} {
+  const {
+    generations,
+    activeUnions,
+    unitsById,
+    branchPeople,
+    genByPersonId,
+    pivotPersonId,
+    resolvedAnchorId,
+    maxGenerations,
+  } = params;
+
+  const focalId = resolvedAnchorId ?? pivotPersonId;
+  const focalGen = focalId ? genByPersonId.get(focalId) : undefined;
+  let focalIdx = focalGen !== undefined ? generations.findIndex((g) => g.gen === focalGen) : -1;
+  if (focalIdx < 0) {
+    focalIdx = Math.floor(generations.length / 2);
+  }
+
+  let startIdx: number;
+  if (resolvedAnchorId !== null) {
+    const endIdx = Math.max(maxGenerations - 1, focalIdx);
+    startIdx = Math.max(0, Math.min(generations.length - maxGenerations, endIdx - maxGenerations + 1));
+  } else {
+    startIdx = Math.max(
+      0,
+      Math.min(generations.length - maxGenerations, focalIdx - Math.floor((maxGenerations - 1) / 2))
+    );
+  }
+
+  const slicedGroups = generations.slice(startIdx, startIdx + maxGenerations);
+  const allowedGens = new Set<number>(slicedGroups.map((g) => g.gen));
+  const allowedRankIds = new Set<string>();
+  for (const g of slicedGroups) {
+    for (const pid of g.personIds) {
+      allowedRankIds.add(pid);
+    }
+  }
+
+  const prunedUnions: TreeUnion[] = [];
+  const prunedUnionsById = new Map<string, TreeUnion>();
+  for (const u of activeUnions) {
+    if (!allowedGens.has(u.gen)) {
+      continue;
+    }
+    const visibleChildIds = u.visibleChildIds.filter((cid) => allowedRankIds.has(cid));
+    const pruned: TreeUnion =
+      visibleChildIds.length === u.visibleChildIds.length ? u : { ...u, visibleChildIds };
+    prunedUnions.push(pruned);
+    prunedUnionsById.set(pruned.id, pruned);
+  }
+
+  const prunedUnitsById = new Map<string, TreeFamilyUnit>();
+  const finalGroups: TreeGenerationGroup[] = slicedGroups.map((g) => {
+    for (const unit of g.units) {
+      prunedUnitsById.set(unit.id, unit);
+    }
+    return {
+      ...g,
+      unions: g.unions.map((u) => prunedUnionsById.get(u.id) ?? u),
+    };
+  });
+  for (const [id, unit] of unitsById.entries()) {
+    if (allowedGens.has(unit.gen) && !prunedUnitsById.has(id)) {
+      prunedUnitsById.set(id, unit);
+    }
+  }
+
+  const visiblePeople = branchPeople.filter((p) => allowedGens.has(genByPersonId.get(p.id) ?? 0));
+
+  return {
+    generations: finalGroups,
+    activeUnions: prunedUnions,
+    activeUnionsById: prunedUnionsById,
+    unitsById: prunedUnitsById,
+    visiblePeople,
+  };
+}
+
 export function buildArchivalTreeModel({
   people,
   kinship,
@@ -532,6 +628,7 @@ export function buildArchivalTreeModel({
   mode,
   expandedUnionIds = new Set<string>(),
   anchorPersonId = null,
+  maxGenerations = null,
 }: BuildArchivalTreeInput): ArchivalTreeModel {
   const topo = getPrecomputedBranchTopology(people, kinship, branchFilter, defaultBranchId, anchorPersonId);
 
@@ -634,7 +731,7 @@ export function buildArchivalTreeModel({
     }
   }
 
-  const { generations, unitsById } = buildGenerationGroups({
+  const built = buildGenerationGroups({
     rankPeople,
     unions: activeUnions,
     genByPersonId: topo.genByPersonId,
@@ -643,17 +740,43 @@ export function buildArchivalTreeModel({
     preSortedRankByGen,
   });
 
+  const availableGenerationCount = built.generations.length;
+  const normalizedMaxGens =
+    typeof maxGenerations === 'number' && Number.isInteger(maxGenerations) && maxGenerations > 0
+      ? maxGenerations
+      : null;
+
+  const sliced =
+    normalizedMaxGens !== null && built.generations.length > normalizedMaxGens
+      ? sliceGenerationsByDepth({
+          generations: built.generations,
+          activeUnions,
+          unitsById: built.unitsById,
+          branchPeople: topo.branchPeople,
+          genByPersonId: topo.genByPersonId,
+          pivotPersonId: topo.pivotPersonId,
+          resolvedAnchorId: topo.resolvedAnchorId,
+          maxGenerations: normalizedMaxGens,
+        })
+      : {
+          generations: built.generations,
+          activeUnions,
+          activeUnionsById,
+          unitsById: built.unitsById,
+          visiblePeople: topo.branchPeople,
+        };
+
   return {
     mode,
     effectiveMode,
     peopleById: topo.peopleById,
-    visiblePeople: topo.branchPeople,
-    totalVisibleCount: topo.branchPeople.length,
+    visiblePeople: sliced.visiblePeople,
+    totalVisibleCount: sliced.visiblePeople.length,
     directSpineCount: topo.spinePartnerIds.size,
-    generations,
-    unions: activeUnions,
-    unionsById: activeUnionsById,
-    unitsById,
+    generations: sliced.generations,
+    unions: sliced.activeUnions,
+    unionsById: sliced.activeUnionsById,
+    unitsById: sliced.unitsById,
     genByPersonId: topo.genByPersonId,
     parentMap: topo.parentMap,
     childMap: topo.childMap,
@@ -662,5 +785,7 @@ export function buildArchivalTreeModel({
     directPersonIds: modeDirectIds,
     pivotPersonId: topo.pivotPersonId,
     anchorPersonId: topo.resolvedAnchorId,
+    maxGenerations: normalizedMaxGens,
+    availableGenerationCount,
   };
 }

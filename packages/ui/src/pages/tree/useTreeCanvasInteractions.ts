@@ -70,12 +70,25 @@ export function useTreeCanvasInteractions({
   const lastCanvasTapRef = useRef<{ x: number; y: number; t: number } | null>(null);
   const didDragMoveRef = useRef(false);
 
-  const setDraggingClass = useCallback(
-    (active: boolean): void => {
-      containerRef.current?.classList.toggle('is-dragging', active);
+  const setDraggingState = useCallback(
+    (dragging: boolean, panning: boolean): void => {
+      const el = containerRef.current;
+      if (!el) {
+        return;
+      }
+      el.classList.toggle('is-dragging', dragging);
+      el.classList.toggle('is-panning', panning);
     },
     [containerRef]
   );
+
+  const resetActiveGesture = useCallback((): void => {
+    activePointersRef.current.clear();
+    dragStartRef.current = null;
+    pinchStartRef.current = null;
+    velocitySamplesRef.current = [];
+    setDraggingState(false, false);
+  }, [setDraggingState]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -124,7 +137,7 @@ export function useTreeCanvasInteractions({
       if (
         e.target instanceof Element &&
         e.target.closest(
-          'button, a, select, input, .tree-toolbar, .tree-toolbar-shell, .tree-search-popover, .tree-popover, .tree-controls, .tree-minimap, .tree-diagram-sibling-btn'
+          'button, a, select, input, .tree-toolbar, .tree-toolbar-shell, .tree-search-popover, .tree-anchor-picker, .tree-anchor-popover, .tree-popover, .tree-controls, .tree-minimap, .tree-diagram-sibling-btn'
         )
       ) {
         return;
@@ -143,7 +156,7 @@ export function useTreeCanvasInteractions({
       if (activePointersRef.current.size === 1) {
         didDragMoveRef.current = wasFastCoasting;
         velocitySamplesRef.current = [{ x: localPt.x, y: localPt.y, t: performance.now() }];
-        setDraggingClass(true);
+        setDraggingState(true, wasFastCoasting);
         dragStartRef.current = {
           x: localPt.x,
           y: localPt.y,
@@ -158,7 +171,7 @@ export function useTreeCanvasInteractions({
         velocitySamplesRef.current = [];
         const [p1, p2] = [...activePointersRef.current.values()];
         if (!p1 || !p2) return;
-        setDraggingClass(false);
+        setDraggingState(false, true);
         dragStartRef.current = null;
         pinchStartRef.current = {
           startDist: distanceBetween(p1, p2),
@@ -169,7 +182,7 @@ export function useTreeCanvasInteractions({
         markZooming();
       }
     },
-    [surface, inertiaSpeedRef, transformRef, cancelMotion, markZooming, readContainerOffset, setDraggingClass]
+    [surface, inertiaSpeedRef, transformRef, cancelMotion, markZooming, readContainerOffset, setDraggingState]
   );
 
   const handlePointerMoveNative = useCallback(
@@ -188,6 +201,7 @@ export function useTreeCanvasInteractions({
         const [p1, p2] = [...activePointersRef.current.values()];
         if (!p1 || !p2) return;
         didDragMoveRef.current = true;
+        setDraggingState(false, true);
         const next = clampTransform(
           computePinchTransform({
             startDist: pinchStartRef.current.startDist,
@@ -219,6 +233,7 @@ export function useTreeCanvasInteractions({
         const threshold = dragStartRef.current.pointerType === 'touch' ? 8 : 6;
         if (!didDragMoveRef.current && isDragMovement(dx, dy, threshold)) {
           didDragMoveRef.current = true;
+          setDraggingState(true, true);
         }
 
         const samples = velocitySamplesRef.current;
@@ -240,7 +255,15 @@ export function useTreeCanvasInteractions({
         scheduleTransform(next);
       }
     },
-    [surface, containerRectRef, transformRef, clampTransform, markZooming, scheduleTransform]
+    [
+      surface,
+      containerRectRef,
+      transformRef,
+      clampTransform,
+      markZooming,
+      scheduleTransform,
+      setDraggingState,
+    ]
   );
 
   const handlePointerUpNative = useCallback(
@@ -271,14 +294,14 @@ export function useTreeCanvasInteractions({
           panY: current.pan.y,
           pointerType: e.pointerType,
         };
-        setDraggingClass(true);
+        setDraggingState(true, didDragMoveRef.current);
       } else {
         const moved = didDragMoveRef.current;
         const samples = velocitySamplesRef.current;
         const now = performance.now();
         dragStartRef.current = null;
         velocitySamplesRef.current = [];
-        setDraggingClass(false);
+        setDraggingState(false, false);
 
         if (!isCancel && moved && now - pinchReleaseAtRef.current > 140 && samples.length >= 2) {
           const newest = samples.at(-1);
@@ -330,31 +353,33 @@ export function useTreeCanvasInteractions({
         }, 0);
       }
     },
-    [transformRef, animateToTransform, computeFitTransform, setDraggingClass, startInertia]
+    [transformRef, animateToTransform, computeFitTransform, setDraggingState, startInertia]
   );
 
   useEffect(() => {
     if (surface !== 'diagram') {
+      resetActiveGesture();
       return undefined;
     }
-    const onWindowBlur = (): void => {
-      activePointersRef.current.clear();
-      dragStartRef.current = null;
-      pinchStartRef.current = null;
-      velocitySamplesRef.current = [];
-      setDraggingClass(false);
+    const onVisibilityChange = (): void => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        resetActiveGesture();
+      }
     };
     window.addEventListener('pointermove', handlePointerMoveNative);
     window.addEventListener('pointerup', handlePointerUpNative);
     window.addEventListener('pointercancel', handlePointerUpNative);
-    window.addEventListener('blur', onWindowBlur);
+    window.addEventListener('blur', resetActiveGesture);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return (): void => {
       window.removeEventListener('pointermove', handlePointerMoveNative);
       window.removeEventListener('pointerup', handlePointerUpNative);
       window.removeEventListener('pointercancel', handlePointerUpNative);
-      window.removeEventListener('blur', onWindowBlur);
+      window.removeEventListener('blur', resetActiveGesture);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      resetActiveGesture();
     };
-  }, [surface, handlePointerMoveNative, handlePointerUpNative, setDraggingClass]);
+  }, [surface, handlePointerMoveNative, handlePointerUpNative, resetActiveGesture]);
 
   useEffect(() => {
     if (surface !== 'diagram' || createPersonOpen) {

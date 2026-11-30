@@ -7,6 +7,8 @@ import { searchNavNext, searchNavPrev, searchNavReset } from '../../lib/searchNa
 import { formatTreeCardName } from '../../lib/treeNodeDisplay.js';
 import treeToolbarStyles from './TreeToolbar.module.css';
 
+const DEPTH_PRESETS = [3, 5, 8] as const;
+
 export interface TreeAnchorPickerProps {
   readonly activeAnchor: Person | null;
   readonly query: string;
@@ -14,6 +16,8 @@ export interface TreeAnchorPickerProps {
   readonly candidates: readonly TreeSearchCandidate[];
   readonly onSelectAnchor: (person: Person) => void;
   readonly onResetAnchor: () => void;
+  readonly maxGenerations?: number | null | undefined;
+  readonly onMaxGenerationsChange?: ((nextDepth: number | null) => void) | undefined;
 }
 
 export const TreeAnchorPicker: React.FC<TreeAnchorPickerProps> = ({
@@ -23,6 +27,8 @@ export const TreeAnchorPicker: React.FC<TreeAnchorPickerProps> = ({
   candidates,
   onSelectAnchor,
   onResetAnchor,
+  maxGenerations = null,
+  onMaxGenerationsChange,
 }) => {
   const triggerId = useId();
   const popoverId = useId();
@@ -117,19 +123,31 @@ export const TreeAnchorPicker: React.FC<TreeAnchorPickerProps> = ({
     }
   };
 
-  const displayAnchorLabel = activeAnchor ? formatTreeCardName(activeAnchor.full_name, 18) : 'Default';
+  const hasCustomState = activeAnchor !== null || maxGenerations !== null;
+  const baseAnchorLabel = activeAnchor ? formatTreeCardName(activeAnchor.full_name, 18) : 'Default';
+  const displayAnchorLabel =
+    maxGenerations !== null ? `${baseAnchorLabel} · ${maxGenerations}\u00A0gen` : baseAnchorLabel;
   const triggerAriaLabel = activeAnchor
-    ? `Trace from: ${activeAnchor.full_name}. Select focal person`
-    : 'Trace from: Default. Select focal person';
+    ? `Trace from: ${activeAnchor.full_name}${maxGenerations !== null ? ` (${maxGenerations} generations)` : ''}. Select focal person`
+    : `Trace from: Default${maxGenerations !== null ? ` (${maxGenerations} generations)` : ''}. Select focal person`;
+
+  const depthOptions = useMemo(() => {
+    const base: number[] = [...DEPTH_PRESETS];
+    if (maxGenerations !== null && !base.includes(maxGenerations)) {
+      base.push(maxGenerations);
+      base.sort((a, b) => a - b);
+    }
+    return base;
+  }, [maxGenerations]);
 
   return (
     <div ref={containerRef} className={cx(treeToolbarStyles, 'tree-anchor-picker')}>
-      <div className={cx(treeToolbarStyles, `tree-anchor-control${activeAnchor ? ' is-custom' : ''}`)}>
+      <div className={cx(treeToolbarStyles, `tree-anchor-control${hasCustomState ? ' is-custom' : ''}`)}>
         <button
           ref={triggerRef}
           id={triggerId}
           type="button"
-          className={cx(treeToolbarStyles, `tree-anchor-trigger${activeAnchor ? ' is-custom' : ''}`)}
+          className={cx(treeToolbarStyles, `tree-anchor-trigger${hasCustomState ? ' is-custom' : ''}`)}
           aria-expanded={isOpen}
           aria-haspopup="dialog"
           aria-controls={isOpen ? popoverId : undefined}
@@ -185,6 +203,7 @@ export const TreeAnchorPicker: React.FC<TreeAnchorPickerProps> = ({
               className={cx(treeToolbarStyles, 'tree-anchor-search-input')}
               placeholder="Trace ancestors from…"
               value={query}
+              spellCheck={false}
               autoComplete="off"
               aria-autocomplete="list"
               aria-expanded={true}
@@ -195,6 +214,48 @@ export const TreeAnchorPicker: React.FC<TreeAnchorPickerProps> = ({
               }}
               onKeyDown={handleInputKeyDown}
             />
+
+            {onMaxGenerationsChange && (
+              <div className={cx(treeToolbarStyles, 'tree-depth-row')}>
+                <span className={cx(treeToolbarStyles, 'tree-depth-label')}>Depth</span>
+                <div
+                  className={cx(treeToolbarStyles, 'tree-segmented tree-depth-segmented')}
+                  role="group"
+                  aria-label="Generation depth"
+                >
+                  <button
+                    type="button"
+                    className={cx(
+                      treeToolbarStyles,
+                      `tree-depth-btn${maxGenerations === null ? ' active' : ''}`
+                    )}
+                    aria-pressed={maxGenerations === null}
+                    onClick={() => {
+                      onMaxGenerationsChange(null);
+                    }}
+                  >
+                    All
+                  </button>
+                  {depthOptions.map((depth) => (
+                    <button
+                      key={depth}
+                      type="button"
+                      className={cx(
+                        treeToolbarStyles,
+                        `tree-depth-btn${maxGenerations === depth ? ' active' : ''}`
+                      )}
+                      aria-pressed={maxGenerations === depth}
+                      onClick={() => {
+                        onMaxGenerationsChange(depth);
+                      }}
+                    >
+                      {depth} gen
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {activeAnchor && (
               <button
                 type="button"
@@ -242,8 +303,19 @@ export const TreeAnchorPicker: React.FC<TreeAnchorPickerProps> = ({
                       treeToolbarStyles,
                       `tree-search-option${isActive ? ' is-active' : ''}${isCurrentAnchor ? ' is-current-anchor' : ''}`
                     )}
+                    onPointerEnter={(e) => {
+                      if (e.pointerType === 'mouse') {
+                        setActiveIdx(idx);
+                      }
+                    }}
                     onMouseEnter={() => {
-                      setActiveIdx(idx);
+                      if (
+                        typeof window === 'undefined' ||
+                        typeof window.matchMedia !== 'function' ||
+                        window.matchMedia('(hover: hover) and (pointer: fine)').matches
+                      ) {
+                        setActiveIdx(idx);
+                      }
                     }}
                     onClick={() => {
                       commitAnchor(candidate.person);

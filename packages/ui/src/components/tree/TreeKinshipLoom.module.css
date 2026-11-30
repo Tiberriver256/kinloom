@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Macro Kinship Loom Birth-Year River Constellation (#72, Issue 123)
+   Macro Kinship Loom Birth-Year River Constellation
    ========================================================================== */
 .kinship-loom-shell {
   display: flex;
@@ -48,6 +48,7 @@
 .kinship-loom-hint {
   font-family: var(--font-ui);
   font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
   line-height: 1.4;
   color: var(--text-secondary);
 }
@@ -104,8 +105,10 @@
 }
 
 .kinship-loom-zoom-controls :global(.pill-btn).kinship-loom-zoom-btn {
-  min-width: var(--control-height-md);
-  min-height: var(--control-height-md);
+  min-width: var(--control-height-touch);
+  min-height: var(--control-height-touch);
+  width: var(--control-height-touch);
+  height: var(--control-height-touch);
   padding: 0 8px;
   display: inline-flex;
   align-items: center;
@@ -121,6 +124,19 @@
   color: var(--text-primary);
   touch-action: manipulation;
   opacity: 1;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    transform 0.1s ease;
+}
+
+.kinship-loom-zoom-controls :global(.pill-btn).kinship-loom-zoom-btn:focus-visible {
+  outline: 2px solid var(--action-focus);
+  outline-offset: 2px;
+}
+
+.kinship-loom-zoom-controls :global(.pill-btn).kinship-loom-zoom-btn:active {
+  transform: scale(0.97);
 }
 
 .kinship-loom-zoom-controls :global(.pill-btn).kinship-loom-zoom-btn:global(.active) {
@@ -146,6 +162,10 @@
   font-size: var(--text-2xs);
   font-variant-numeric: tabular-nums;
   fill: var(--text-secondary);
+  paint-order: stroke fill;
+  stroke: var(--surface-canvas);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
 }
 
 .kinship-loom-thread {
@@ -212,6 +232,11 @@
   stroke-width: 2.5;
 }
 
+.kinship-loom-node:focus-visible {
+  outline: 2px solid var(--action-focus);
+  outline-offset: 2px;
+}
+
 .kinship-loom-label-leader {
   stroke: var(--border-control);
   stroke-width: 1;
@@ -222,18 +247,18 @@
 .kinship-loom-label-bg {
   fill: var(--surface-canvas);
   fill-opacity: 0.92;
-  pointer-events: none;
+  cursor: pointer;
 }
 
 .kinship-loom-node-label {
   font-family: var(--font-serif);
   font-size: var(--text-2xs);
   fill: var(--text-primary);
-  paint-order: stroke;
+  paint-order: stroke fill;
   stroke: var(--surface-canvas);
   stroke-width: 3;
   stroke-linejoin: round;
-  pointer-events: none;
+  cursor: pointer;
 }
 
 .kinship-loom-svg:global(.has-spotlight) .kinship-loom-node {
@@ -250,12 +275,12 @@
   }
 
   .kinship-loom-canvas-wrap {
-    align-items: center;
-    padding: 16px 56px 72px 12px;
+    align-items: flex-start;
+    padding: 12px 12px 76px;
   }
 
   .kinship-loom-svg:global(.is-fit) {
-    min-height: min(52dvh, 420px);
+    min-height: 0;
   }
 
   .kinship-loom-zoom-controls {
@@ -264,8 +289,6 @@
   }
 
   .kinship-loom-zoom-controls :global(.pill-btn).kinship-loom-zoom-btn {
-    min-width: var(--control-height-touch);
-    min-height: var(--control-height-touch);
     padding: 0;
   }
 }
@@ -273,7 +296,12 @@
 @media (prefers-reduced-motion: reduce) {
   .kinship-loom-thread,
   .kinship-loom-node,
-  .kinship-loom-dot {
+  .kinship-loom-dot,
+  .kinship-loom-zoom-controls :global(.pill-btn).kinship-loom-zoom-btn {
     transition: none;
+  }
+
+  .kinship-loom-zoom-controls :global(.pill-btn).kinship-loom-zoom-btn:active {
+    transform: none;
   }
 }

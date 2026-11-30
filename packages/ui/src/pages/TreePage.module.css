@@ -78,6 +78,15 @@ html:global(.tree-viewport-lock) body {
 
 :global(.tree-page.is-dragging) {
   cursor: grabbing;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+:global(.tree-page.is-panning) :global(.tree-toolbar-shell),
+:global(.tree-page.is-panning) :global(.tree-controls),
+:global(.tree-page.is-panning) .tree-minimap,
+:global(.tree-page.is-panning) :global(.tree-popover) {
+  pointer-events: none;
 }
 
 .tree-stage {
@@ -94,8 +103,27 @@ html:global(.tree-viewport-lock) body {
 }
 
 .tree-zoom-controls :global(.pill-btn).tree-zoom-btn {
+  min-width: var(--control-height-touch);
+  min-height: var(--control-height-touch);
+  width: var(--control-height-touch);
+  height: var(--control-height-touch);
   background: var(--surface-card);
+  font-variant-numeric: tabular-nums;
+  touch-action: manipulation;
   opacity: 1;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    transform 0.1s ease;
+}
+
+.tree-zoom-controls :global(.pill-btn).tree-zoom-btn:focus-visible {
+  outline: 2px solid var(--action-focus);
+  outline-offset: 2px;
+}
+
+.tree-zoom-controls :global(.pill-btn).tree-zoom-btn:active {
+  transform: scale(0.97);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -275,8 +303,8 @@ html:global(.tree-viewport-lock) body {
 }
 
 .tree-skeleton-control-btn {
-  width: var(--control-height-md);
-  height: var(--control-height-md);
+  width: var(--control-height-touch);
+  height: var(--control-height-touch);
   border-radius: var(--radius-control);
   background: var(--surface-card);
   border: var(--border-width-thin) solid var(--border-decorative);
@@ -290,17 +318,6 @@ html:global(.tree-viewport-lock) body {
   }
   50% {
     opacity: 1;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .tree-skeleton-pill,
-  .tree-skeleton-avatar,
-  .tree-skeleton-line,
-  .tree-skeleton-minimap-body,
-  .tree-skeleton-control-btn {
-    animation: none;
-    opacity: 0.78;
   }
 }
 
@@ -346,7 +363,7 @@ html:global(.tree-viewport-lock) body {
 
 .tree-minimap :global(.tree-minimap-toggle) {
   min-width: 44px;
-  min-height: 24px;
+  min-height: 28px;
   padding: 2px 8px;
   font-family: var(--font-ui);
   font-size: var(--text-2xs);
@@ -356,6 +373,25 @@ html:global(.tree-viewport-lock) body {
   background: var(--surface-card);
   color: var(--surface-header);
   cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color 0.14s ease,
+    transform 0.1s ease;
+}
+
+.tree-minimap :global(.tree-minimap-toggle):focus-visible {
+  outline: 2px solid var(--action-focus);
+  outline-offset: 2px;
+}
+
+.tree-minimap :global(.tree-minimap-toggle):active {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tree-minimap :global(.tree-minimap-toggle):hover {
+    background: var(--surface-linen);
+  }
 }
 
 .tree-minimap-surface {
@@ -384,10 +420,31 @@ html:global(.tree-viewport-lock) body {
   vector-effect: non-scaling-stroke;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .tree-skeleton-pill,
+  .tree-skeleton-avatar,
+  .tree-skeleton-line,
+  .tree-skeleton-minimap-body,
+  .tree-skeleton-control-btn {
+    animation: none;
+    opacity: 0.78;
+  }
+
+  .tree-zoom-controls :global(.pill-btn).tree-zoom-btn,
+  .tree-minimap :global(.tree-minimap-toggle) {
+    transition: none;
+  }
+
+  .tree-zoom-controls :global(.pill-btn).tree-zoom-btn:active,
+  .tree-minimap :global(.tree-minimap-toggle):active {
+    transform: none;
+  }
+}
+
 @media (max-width: 768px) {
   .tree-page-roll[data-has-selection="true"] {
-    padding-bottom: calc(220px + env(safe-area-inset-bottom, 0px));
-    scroll-padding-bottom: calc(260px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(260px + env(safe-area-inset-bottom, 0px));
+    scroll-padding-bottom: calc(300px + env(safe-area-inset-bottom, 0px));
   }
 
   .tree-page-diagram :global(.tree-controls) {
@@ -424,7 +481,7 @@ html:global(.tree-viewport-lock) body {
   }
 
   .tree-minimap :global(.tree-minimap-toggle) {
-    min-height: var(--control-height-md);
+    min-height: var(--control-height-touch);
     min-width: var(--control-height-touch);
     padding: 4px 10px;
   }

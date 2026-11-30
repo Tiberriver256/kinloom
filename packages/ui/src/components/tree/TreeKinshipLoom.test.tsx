@@ -521,3 +521,58 @@ describe('TreeKinshipLoom component & TreePage integration (#72, #123)', () => {
     }
   });
 });
+
+describe('TreeKinshipLoom pointer-type hover scoping & clickable person labels', () => {
+  it('activates hover spotlight only for mouse pointers, ignores synthetic touch hover, and selects via name label click', () => {
+    const { model } = buildMultiBranchModel();
+    const onSelectPerson = vi.fn();
+
+    const container = mountEl(
+      <TreeKinshipLoom
+        model={model}
+        selectedPersonId={null}
+        familyLabel="Alder"
+        onSelectPerson={onSelectPerson}
+      />
+    );
+
+    const thomasNode = container.querySelector<SVGGElement>('[data-person-id="per_alder_child"]');
+    expect(thomasNode).not.toBeNull();
+
+    // Touch pointerover/pointerout does NOT trigger sticky hover spotlight
+    const touchOver = new MouseEvent('pointerover', { bubbles: true, relatedTarget: document.body });
+    Object.defineProperty(touchOver, 'pointerType', { value: 'touch' });
+    const touchOut = new MouseEvent('pointerout', { bubbles: true, relatedTarget: document.body });
+    Object.defineProperty(touchOut, 'pointerType', { value: 'touch' });
+    act(() => {
+      thomasNode?.dispatchEvent(touchOver);
+      thomasNode?.dispatchEvent(touchOut);
+    });
+    expect(container.textContent).not.toContain('Trace My Thread:');
+
+    // Mouse pointerover activates spotlight and mouse pointerout clears it
+    const mouseOver = new MouseEvent('pointerover', { bubbles: true, relatedTarget: document.body });
+    Object.defineProperty(mouseOver, 'pointerType', { value: 'mouse' });
+    const mouseOut = new MouseEvent('pointerout', { bubbles: true, relatedTarget: document.body });
+    Object.defineProperty(mouseOut, 'pointerType', { value: 'mouse' });
+    act(() => {
+      thomasNode?.dispatchEvent(mouseOver);
+    });
+    expect(container.textContent).toContain('Trace My Thread:');
+    expect(container.textContent).toContain('Thomas Alder');
+
+    act(() => {
+      thomasNode?.dispatchEvent(mouseOut);
+    });
+    expect(container.textContent).not.toContain('Trace My Thread:');
+
+    // Clicking directly on the SVG text label selects the person
+    const labelText = thomasNode?.querySelector('text');
+    expect(labelText).not.toBeNull();
+    act(() => {
+      labelText?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(onSelectPerson).toHaveBeenCalledTimes(1);
+    expect(onSelectPerson.mock.calls[0]?.[0]?.id).toBe('per_alder_child');
+  });
+});

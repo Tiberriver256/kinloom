@@ -41,6 +41,18 @@
   transition: opacity 0.16s ease;
 }
 
+:global(.tree-page.is-panning) .tree-canvas :global(.tree-node-card),
+:global(.tree-page.is-panning) .tree-canvas :global(.tree-diagram-sibling-btn) {
+  pointer-events: none;
+  cursor: grabbing;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :global(.tree-page:not(.is-panning)) .tree-canvas :global(.tree-node-card):hover > rect:first-of-type {
+    stroke: var(--accent-primary);
+  }
+}
+
 .tree-canvas :global(.tree-node-card):focus-visible,
 .tree-canvas :global(.tree-diagram-sibling-btn):focus-visible {
   outline: 2px solid var(--action-focus);
@@ -74,6 +86,17 @@
 
 .tree-canvas:global(.has-selection) :global(.tree-diagram-sibling-toggle):global(.is-lit) {
   opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tree-canvas :global(.tree-edge),
+  .tree-canvas :global(.tree-couple),
+  .tree-canvas :global(.tree-node-card),
+  .tree-canvas :global(.tree-diagram-sibling-btn),
+  .tree-canvas :global(.tree-diagram-early-strip),
+  .tree-canvas :global(.tree-diagram-sibling-toggle) {
+    transition: none;
+  }
 }
 
 @media (forced-colors: active) {

@@ -35,7 +35,12 @@ import controlStyles from '../styles/Controls.module.css';
 import treePageStyles from './TreePage.module.css';
 import { TreeMinimap } from './tree/TreeMinimap.js';
 import { TreeZoomControls } from './tree/TreeZoomControls.js';
-import { computeTreeBranchCounts, readInitialTreePreferences } from './tree/treePageHelpers.js';
+import {
+  buildNextTreeSearchParams,
+  computeTreeBranchCounts,
+  readInitialTreePreferences,
+  type TreeSearchParamsPatch,
+} from './tree/treePageHelpers.js';
 import { useTreeCanvasInteractions } from './tree/useTreeCanvasInteractions.js';
 import { useTreeViewportTransform } from './tree/useTreeViewportTransform.js';
 
@@ -54,6 +59,7 @@ export const TreePage: React.FC = () => {
 
   const [surface, setSurface] = useState<TreeViewSurface>(initialPrefs.surface);
   const [mode, setMode] = useState<TreeLineageMode>(initialPrefs.mode);
+  const [maxGenerations, setMaxGenerations] = useState<number | null>(initialPrefs.maxGenerations);
   const [branchFilter, setBranchFilter] = useState<string>('all');
   const [selectedPersonId, setSelectedPersonId] = useState<string | null>(null);
   const [expandedUnionIds, setExpandedUnionIds] = useState<ReadonlySet<string>>(() => new Set<string>());
@@ -76,6 +82,32 @@ export const TreePage: React.FC = () => {
   const prevAnchorIdRef = useRef<string | null>(null);
   const lastFitKeyRef = useRef<string | null>(null);
   const lastFocusedNodeRef = useRef<Element | null>(null);
+  const lastSyncedSearchRef = useRef<string>(searchParams.toString());
+
+  const commitTreeSearchParams = useCallback(
+    (patch: TreeSearchParamsPatch): void => {
+      const nextParams = buildNextTreeSearchParams(searchParams, patch);
+      const nextSerialized = nextParams.toString();
+      lastSyncedSearchRef.current = nextSerialized;
+      if (nextSerialized !== searchParams.toString()) {
+        setSearchParams(nextParams);
+      }
+    },
+    [searchParams, setSearchParams]
+  );
+
+  // Restore exact view mode, lineage scope, and generation depth on browser Back/Forward or external link navigation.
+  useEffect(() => {
+    const serialized = searchParams.toString();
+    if (serialized === lastSyncedSearchRef.current) {
+      return;
+    }
+    lastSyncedSearchRef.current = serialized;
+    const synced = readInitialTreePreferences(searchParams);
+    setSurface(synced.surface);
+    setMode(synced.mode);
+    setMaxGenerations(synced.maxGenerations);
+  }, [searchParams]);
 
   const fullPeopleById = useMemo(
     () => (bundle ? new Map(bundle.people.map((p) => [p.id, p])) : new Map<string, Person>()),
@@ -135,6 +167,7 @@ export const TreePage: React.FC = () => {
         kinship: [],
         mode,
         expandedUnionIds,
+        maxGenerations,
       });
     }
     return buildArchivalTreeModel({
@@ -146,6 +179,7 @@ export const TreePage: React.FC = () => {
       mode,
       expandedUnionIds,
       anchorPersonId: activeAnchorPerson?.id ?? null,
+      maxGenerations,
     });
   }, [
     bundle,
@@ -155,6 +189,7 @@ export const TreePage: React.FC = () => {
     mode,
     expandedUnionIds,
     activeAnchorPerson,
+    maxGenerations,
   ]);
 
   const diagramLayout = useMemo(() => computeArchivalDiagramLayout(model), [model]);
@@ -314,6 +349,21 @@ export const TreePage: React.FC = () => {
       if (plan.nextMode !== mode) {
         setMode(plan.nextMode);
       }
+      if (maxGenerations !== null) {
+        const targetGen = model.genByPersonId.get(person.id);
+        const visibleGenSet = new Set(model.generations.map((g) => g.gen));
+        if (targetGen !== undefined && !visibleGenSet.has(targetGen)) {
+          setMaxGenerations(null);
+          commitTreeSearchParams({
+            mode: plan.nextMode !== mode ? plan.nextMode : undefined,
+            maxGenerations: null,
+          });
+        } else if (plan.nextMode !== mode) {
+          commitTreeSearchParams({ mode: plan.nextMode });
+        }
+      } else if (plan.nextMode !== mode) {
+        commitTreeSearchParams({ mode: plan.nextMode });
+      }
       if (plan.expandUnionIds.length > 0) {
         setExpandedUnionIds((prev) => new Set([...prev, ...plan.expandUnionIds]));
       }
@@ -322,7 +372,7 @@ export const TreePage: React.FC = () => {
       setFocusRequestSeq((seq) => seq + 1);
       setLiveAnnouncement(`Focused ${person.full_name} and centered them in the tree.`);
     },
-    [branchFilter, defaultBranchId, mode, model]
+    [branchFilter, commitTreeSearchParams, defaultBranchId, maxGenerations, mode, model]
   );
 
   const handleSelectAnchorPerson = useCallback(
@@ -343,10 +393,7 @@ export const TreePage: React.FC = () => {
       setMode('spine');
       setExpandedUnionIds(new Set());
       setMobileSearchOpen(false);
-      const nextParams = new URLSearchParams(searchParams);
-      nextParams.set('anchor', person.slug);
-      nextParams.delete('mode');
-      setSearchParams(nextParams);
+      commitTreeSearchParams({ anchorSlug: person.slug, mode: 'spine' });
       pendingFocusPersonIdRef.current = person.id;
       pendingAnimateRef.current = true;
       setFocusRequestSeq((seq) => seq + 1);
@@ -356,16 +403,26 @@ export const TreePage: React.FC = () => {
           : `Tracing direct ancestors from ${person.full_name}.`
       );
     },
-    [branchFilter, bundle, defaultBranchId, fullPeopleById, searchParams, setSearchParams]
+    [branchFilter, bundle, commitTreeSearchParams, defaultBranchId, fullPeopleById]
   );
 
   const handleResetAnchor = useCallback((): void => {
-    const nextParams = new URLSearchParams(searchParams);
-    nextParams.delete('anchor');
-    setSearchParams(nextParams);
+    commitTreeSearchParams({ anchorSlug: null });
     setExpandedUnionIds(new Set());
     setLiveAnnouncement('Reset direct line anchor to archive default.');
-  }, [searchParams, setSearchParams]);
+  }, [commitTreeSearchParams]);
+
+  const handleMaxGenerationsChange = useCallback(
+    (nextDepth: number | null): void => {
+      setMaxGenerations(nextDepth);
+      setExpandedUnionIds(new Set());
+      commitTreeSearchParams({ maxGenerations: nextDepth });
+      setLiveAnnouncement(
+        nextDepth === null ? 'Showing all generations.' : `Filtered tree depth to ${nextDepth} generations.`
+      );
+    },
+    [commitTreeSearchParams]
+  );
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: focusRequestSeq is an intentional re-centering trigger
   useLayoutEffect(() => {
@@ -396,7 +453,7 @@ export const TreePage: React.FC = () => {
       }
     }
 
-    const fitKey = `${branchFilter}|${model.effectiveMode}|${surface}|${model.anchorPersonId ?? 'default'}`;
+    const fitKey = `${branchFilter}|${model.effectiveMode}|${surface}|${model.anchorPersonId ?? 'default'}|${maxGenerations ?? 'all'}`;
     if (prevAnchorIdRef.current !== model.anchorPersonId) {
       prevAnchorIdRef.current = model.anchorPersonId;
       if (model.anchorPersonId !== null) {
@@ -450,6 +507,7 @@ export const TreePage: React.FC = () => {
     searchParams,
     branchFilter,
     mode,
+    maxGenerations,
     model,
     surface,
     expandedUnionIds,
@@ -574,6 +632,7 @@ export const TreePage: React.FC = () => {
         )}
         data-surface={surface}
         data-mode={model.effectiveMode}
+        data-depth={maxGenerations !== null ? String(maxGenerations) : undefined}
         data-has-selection={selectedPerson ? 'true' : undefined}
         onPointerDown={canvas.handlePointerDown}
         onClick={(e) => {
@@ -612,9 +671,7 @@ export const TreePage: React.FC = () => {
                 kinship: bundle.kinship,
               });
               if (clearedBranch) {
-                const nextParams = new URLSearchParams(searchParams);
-                nextParams.delete('anchor');
-                setSearchParams(nextParams);
+                commitTreeSearchParams({ anchorSlug: null });
                 setLiveAnnouncement(
                   `Cleared custom anchor ${activeAnchorPerson.full_name} because their lineage spans another branch.`
                 );
@@ -632,6 +689,7 @@ export const TreePage: React.FC = () => {
             setMode(nextMode);
             setExpandedUnionIds(new Set());
             setMobileSearchOpen(false);
+            commitTreeSearchParams({ mode: nextMode });
           }}
           surface={surface}
           onSurfaceChange={(nextSurface) => {
@@ -640,6 +698,7 @@ export const TreePage: React.FC = () => {
               canvas.handleDiagramResetZoom();
             }
             setMobileSearchOpen(false);
+            commitTreeSearchParams({ surface: nextSurface });
           }}
           searchQuery={searchQuery}
           onSearchQueryChange={setSearchQuery}
@@ -660,6 +719,8 @@ export const TreePage: React.FC = () => {
           anchorCandidates={anchorCandidates}
           onSelectAnchor={handleSelectAnchorPerson}
           onResetAnchor={handleResetAnchor}
+          maxGenerations={maxGenerations}
+          onMaxGenerationsChange={handleMaxGenerationsChange}
         />
 
         {model.totalVisibleCount === 0 ? (
@@ -701,13 +762,15 @@ export const TreePage: React.FC = () => {
                 title="No people appear in this branch or lineage view."
                 body="Switch to All Branches or Full Tree to view the documented family lines."
                 action={
-                  branchFilter !== 'all' || mode !== 'full' ? (
+                  branchFilter !== 'all' || mode !== 'full' || maxGenerations !== null ? (
                     <button
                       type="button"
                       className={cx(controlStyles, 'pill-btn')}
                       onClick={() => {
                         setBranchFilter('all');
                         setMode('full');
+                        setMaxGenerations(null);
+                        commitTreeSearchParams({ mode: 'full', maxGenerations: null });
                       }}
                     >
                       Show Full Tree
