@@ -360,7 +360,7 @@ describe('unionAssembly branch coverage', () => {
     });
 
     expect(generations).toHaveLength(1);
-    expect(generations[0]?.yearRange).toBe('Gen 1');
+    expect(generations[0]?.yearRange).toBe('Gen\u00A0I');
     expect(generations.every((g) => g.units.length > 0 && g.personIds.length > 0)).toBe(true);
     const anchorUnit = unitsById.get('per_sp1+per_anchor+per_sp2');
     expect(anchorUnit?.orderedMemberIds).toEqual(['per_sp1', 'per_anchor', 'per_sp2']);

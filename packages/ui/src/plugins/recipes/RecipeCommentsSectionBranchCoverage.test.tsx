@@ -252,8 +252,9 @@ describe('RecipeCommentsSection behavioral interactions and error paths', () => 
     const composerArea = composerForm?.querySelector<HTMLTextAreaElement>('textarea');
     act(() => {
       if (composerArea) {
+        composerArea.focus();
         setTextareaValue(composerArea, '   ');
-        composerArea.dispatchEvent(new FocusEvent('blur', { bubbles: true }));
+        composerArea.blur();
       }
     });
     expect(dom.querySelector('[role="alert"]')?.textContent).toContain('Enter a comment before posting.');
