@@ -30,6 +30,7 @@ const MEDIA_THUMB_PRIORITY: Readonly<Record<string, number>> = {
 };
 
 const censusArtifactPlaceCache = new WeakMap<Place, boolean>();
+const canonicalPlaceByMapCache = new WeakMap<ReadonlyMap<string, Place>, WeakMap<Place, Place>>();
 const normalizedPlaceKeyCache = new WeakMap<Place, string>();
 const PERSON_NAME_COLLATOR = new Intl.Collator(undefined);
 
@@ -46,6 +47,16 @@ export function resolveKnownCanonicalPlace(place: Place, placesById: ReadonlyMap
   if (!isCensusArtifactPlace(place)) {
     return place;
   }
+  let perMap = canonicalPlaceByMapCache.get(placesById);
+  if (perMap) {
+    const cached = perMap.get(place);
+    if (cached !== undefined) {
+      return cached;
+    }
+  } else {
+    perMap = new WeakMap();
+    canonicalPlaceByMapCache.set(placesById, perMap);
+  }
   let current: Place = place;
   const visited = new Set<string>([place.id]);
   while (isCensusArtifactPlace(current)) {
@@ -60,6 +71,7 @@ export function resolveKnownCanonicalPlace(place: Place, placesById: ReadonlyMap
     }
     current = parent;
   }
+  perMap.set(place, current);
   return current;
 }
 

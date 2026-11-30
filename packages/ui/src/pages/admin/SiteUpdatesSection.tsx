@@ -8,10 +8,11 @@ import type {
   UpdateSiteUpdatePolicyRequest,
 } from '@kinloom/core';
 import type React from 'react';
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
+import { copyToClipboard } from '../../components/shareHelpers.js';
 import wikiPanelStyles from '../../components/wiki/WikiPanels.module.css';
 import { cx } from '../../lib/cx.js';
-import { middleTruncateIdentifier } from './adminHelpers.js';
+import { formatTabularIsoDate, middleTruncateIdentifier } from './adminHelpers.js';
 import styles from './SiteUpdatesSection.module.css';
 
 export interface SiteUpdatesSectionProps {
@@ -49,6 +50,8 @@ export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
   const [actionError, setActionError] = useState<string | null>(null);
   const [policySavedNotice, setPolicySavedNotice] = useState<string | null>(null);
   const [lastRun, setLastRun] = useState<SiteUpdateRunRecord | null>(null);
+  const [copiedIdKey, setCopiedIdKey] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
 
   const [createBackup, setCreateBackup] = useState(true);
   const [confirmMajor, setConfirmMajor] = useState(false);
@@ -61,6 +64,15 @@ export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
 
   const [pendingRollbackId, setPendingRollbackId] = useState<string | null>(null);
   const [restoreDataSnapshot, setRestoreDataSnapshot] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null && typeof window !== 'undefined') {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!updates) return;
@@ -78,7 +90,26 @@ export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
     return null;
   }
 
+  const handleCopyIdentifier = (key: string, value: string): void => {
+    void copyToClipboard(value).then((ok) => {
+      if (!ok) {
+        return;
+      }
+      setCopiedIdKey(key);
+      if (typeof window !== 'undefined') {
+        if (copyTimerRef.current !== null) {
+          window.clearTimeout(copyTimerRef.current);
+        }
+        copyTimerRef.current = window.setTimeout(() => {
+          copyTimerRef.current = null;
+          setCopiedIdKey((curr) => (curr === key ? null : curr));
+        }, 2000);
+      }
+    });
+  };
+
   const release = updates?.available_release ?? null;
+  const releaseSha = release?.sha256 ?? null;
   const hasPreflightFailure = Boolean(updates?.preflight_checks.some((c) => c.status === 'fail'));
   const isMajorRelease = release?.bump_kind === 'major';
   const canClickApply =
@@ -87,6 +118,13 @@ export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
     !hasPreflightFailure &&
     (!isMajorRelease || confirmMajor) &&
     busyAction === null;
+
+  const policyDirty = Boolean(
+    updates &&
+      (policyMode !== updates.policy.mode ||
+        autoBackup !== updates.policy.auto_backup_before_update ||
+        autoRollback !== updates.policy.auto_rollback_on_health_failure)
+  );
 
   const handleCheck = async (): Promise<void> => {
     setBusyAction('check');
@@ -204,6 +242,11 @@ export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
           <span className={cx(styles, 'updates-pill')}>
             {updates.deployment_mode === 'live_server' ? 'Live Server Mode' : 'Static GitHub Pages (Auto-PR)'}
           </span>
+          {updates.last_checked_at && (
+            <span className={cx(styles, 'updates-pill')} translate="no">
+              Checked: {formatTabularIsoDate(updates.last_checked_at, true)}
+            </span>
+          )}
         </div>
       )}
 
@@ -299,9 +342,22 @@ export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
                       SLSA provenance
                     </a>
                   )}
-                  {release.sha256 && (
-                    <span className={cx(styles, 'updates-sha')} translate="no" title={release.sha256}>
-                      SHA-256: {middleTruncateIdentifier(release.sha256, 12, 8)}
+                  {releaseSha && (
+                    <span className={cx(styles, 'updates-id-group')}>
+                      <span className={cx(styles, 'updates-sha')} translate="no" title={releaseSha}>
+                        SHA-256: {middleTruncateIdentifier(releaseSha, 12, 8)}
+                      </span>
+                      <button
+                        type="button"
+                        className={cx(styles, 'updates-copy-chip')}
+                        aria-label="Copy release SHA-256 digest"
+                        title={releaseSha}
+                        onClick={() => {
+                          handleCopyIdentifier('release-sha', releaseSha);
+                        }}
+                      >
+                        {copiedIdKey === 'release-sha' ? 'Copied' : 'Copy SHA-256'}
+                      </button>
                     </span>
                   )}
                 </div>
@@ -310,7 +366,7 @@ export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
               <p className={cx(styles, 'updates-summary')}>
                 You are running the latest verified release (
                 <span translate="no">v{updates.current_version}</span>). Click{' '}
-                <strong>Check for Updates</strong> anytime to poll the signed release feed.
+                <strong>Check for Updates</strong> anytime to check for new verified releases.
               </p>
             )}
 
@@ -407,8 +463,11 @@ export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
               ))}
           </div>
 
-          <div className={cx(styles, 'updates-card')}>
-            <h3 className={cx(styles, 'updates-card-title')}>Automatic Update Policy</h3>
+          <div className={cx(styles, 'updates-card')} data-testid="site-updates-policy-card">
+            <h3 className={cx(styles, 'updates-card-title')}>
+              <span>Automatic Update Policy</span>
+              {policyDirty && <span className={cx(styles, 'updates-pill is-warn')}>Unsaved changes</span>}
+            </h3>
 
             <fieldset className={cx(styles, 'updates-radio-fieldset')}>
               <legend className={cx(styles, 'updates-radio-legend')}>Update cadence</legend>
@@ -421,6 +480,7 @@ export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
                     checked={policyMode === 'patch_only'}
                     onChange={() => {
                       setPolicyMode('patch_only');
+                      setPolicySavedNotice(null);
                     }}
                     disabled={busyAction !== null}
                   />
@@ -442,6 +502,7 @@ export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
                     checked={policyMode === 'minor_and_patch'}
                     onChange={() => {
                       setPolicyMode('minor_and_patch');
+                      setPolicySavedNotice(null);
                     }}
                     disabled={busyAction !== null}
                   />
@@ -461,6 +522,7 @@ export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
                     checked={policyMode === 'manual'}
                     onChange={() => {
                       setPolicyMode('manual');
+                      setPolicySavedNotice(null);
                     }}
                     disabled={busyAction !== null}
                   />
@@ -474,30 +536,26 @@ export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
               </div>
             </fieldset>
 
-            <label className={cx(styles, 'updates-switch-row')}>
+            <label className={cx(styles, 'updates-check-row')}>
               <input
                 type="checkbox"
-                role="switch"
-                aria-checked={autoBackup}
-                className={cx(styles, 'updates-switch-control')}
                 checked={autoBackup}
                 onChange={(e) => {
                   setAutoBackup(e.target.checked);
+                  setPolicySavedNotice(null);
                 }}
                 disabled={busyAction !== null}
               />
               <span>Always create a data backup checkpoint before updating</span>
             </label>
 
-            <label className={cx(styles, 'updates-switch-row')}>
+            <label className={cx(styles, 'updates-check-row')}>
               <input
                 type="checkbox"
-                role="switch"
-                aria-checked={autoRollback}
-                className={cx(styles, 'updates-switch-control')}
                 checked={autoRollback}
                 onChange={(e) => {
                   setAutoRollback(e.target.checked);
+                  setPolicySavedNotice(null);
                 }}
                 disabled={busyAction !== null}
               />
@@ -565,6 +623,7 @@ export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
                   {updates.checkpoints.map((cp) => {
                     const isConfirming = pendingRollbackId === cp.checkpoint_id;
                     const colCount = updates.supports_live_apply ? 5 : 4;
+                    const cpCopyKey = `cp:${cp.checkpoint_id}`;
                     return (
                       <Fragment key={cp.checkpoint_id}>
                         <tr>
@@ -572,12 +631,25 @@ export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
                             <strong translate="no">
                               v{cp.from_version} → v{cp.target_version}
                             </strong>
-                            <span
-                              className={cx(styles, 'updates-checkpoint-id')}
-                              translate="no"
-                              title={cp.checkpoint_id}
-                            >
-                              {middleTruncateIdentifier(cp.checkpoint_id, 12, 6)}
+                            <span className={cx(styles, 'updates-id-group')}>
+                              <span
+                                className={cx(styles, 'updates-checkpoint-id')}
+                                translate="no"
+                                title={cp.checkpoint_id}
+                              >
+                                {middleTruncateIdentifier(cp.checkpoint_id, 12, 6)}
+                              </span>
+                              <button
+                                type="button"
+                                className={cx(styles, 'updates-copy-chip')}
+                                aria-label={`Copy checkpoint ID ${cp.checkpoint_id}`}
+                                title={cp.checkpoint_id}
+                                onClick={() => {
+                                  handleCopyIdentifier(cpCopyKey, cp.checkpoint_id);
+                                }}
+                              >
+                                {copiedIdKey === cpCopyKey ? 'Copied' : 'Copy ID'}
+                              </button>
                             </span>
                           </td>
                           <td className={cx(styles, 'is-num')} translate="no">

@@ -8,7 +8,7 @@ export const INITIAL_TREE_TRANSFORM: CanvasTransform = {
   zoom: 0.85,
 };
 
-export const TREE_GENERATION_DEPTH_OPTIONS = [3, 5, 8] as const;
+export const TREE_GENERATION_DEPTH_OPTIONS = [2, 3, 5, 8] as const;
 
 export function parseTreeGenerationDepthParam(raw: string | null): number | null {
   if (!raw) {

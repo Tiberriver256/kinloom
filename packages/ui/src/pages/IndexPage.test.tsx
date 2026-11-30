@@ -11,6 +11,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
 import { IndexPage } from './IndexPage.js';
 
+(globalThis as Record<string, unknown>)['IS_REACT_ACT_ENVIRONMENT'] = true;
+
 const mountedRoots: Array<{ root: Root; container: HTMLElement }> = [];
 
 afterEach(() => {
@@ -304,7 +306,7 @@ describe('IndexPage People Directory (#65)', () => {
     expect(container.textContent).not.toContain('Clara Birch');
   });
 
-  it('restores ?q= & ?photos=1 from initial URL, exports filtered GEDCOM, and renders LivingRelativeRow metadata & filter-empty states', () => {
+  it('restores ?q= & ?photos=1 from initial URL, supports single-field search clear & blur trim, exports filtered GEDCOM, and renders curly-quoted filter-empty states', () => {
     const place: Place = {
       id: 'plc_hud',
       slug: 'hudsonville',
@@ -372,18 +374,41 @@ describe('IndexPage People Directory (#65)', () => {
     expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
     expect(container.querySelector('.index-export-status')?.textContent).toContain('Exported 1 relative');
 
-    // Empty filter state with both query + photos active, then query-only, then clear via Clear filters button
+    // Empty filter state with both query + photos active, blur whitespace trim, single-field clear button, and Clear filters button
     const searchInput = container.querySelector<HTMLInputElement>('input[type="search"]');
+    if (searchInput) {
+      act(() => {
+        searchInput.focus();
+      });
+      setInputValue(searchInput, '  Nobody  ');
+      act(() => {
+        searchInput.blur();
+      });
+    }
+    expect(searchInput?.value).toBe('Nobody');
+    expect(container.textContent).toContain('No relatives with photos matched \u201CNobody\u201D.');
+
+    // Single-field search clear button clears only the query while preserving active With photos filter
+    const clearQueryBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Clear search query"]'
+    );
+    expect(clearQueryBtn).not.toBeNull();
+    act(() => {
+      clearQueryBtn?.click();
+    });
+    expect(searchInput?.value).toBe('');
+    expect(document.activeElement).toBe(searchInput);
+    expect(container.querySelector('button[aria-label="Clear search query"]')).toBeNull();
+    expect(container.textContent).toContain('Clara Birch');
+
     if (searchInput) {
       setInputValue(searchInput, 'Nobody');
     }
-    expect(container.textContent).toContain('No relatives with photos matched "Nobody".');
-
     const photosBtn = container.querySelector<HTMLButtonElement>('.index-media-filter-btn');
     act(() => {
       photosBtn?.click();
     });
-    expect(container.textContent).toContain('No relatives matched "Nobody".');
+    expect(container.textContent).toContain('No relatives matched \u201CNobody\u201D.');
 
     const clearEmptyBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
       (b) => b.textContent?.trim() === 'Clear filters'

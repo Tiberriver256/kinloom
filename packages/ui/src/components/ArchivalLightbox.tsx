@@ -28,6 +28,7 @@ export interface ArchivalLightboxProps {
   readonly activeIndex: number | null;
   readonly onClose: () => void;
   readonly onChangeIndex: (nextIndex: number) => void;
+  readonly thumbnailsAriaLabel?: string;
 }
 
 interface DragState {
@@ -64,6 +65,7 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
   activeIndex,
   onClose,
   onChangeIndex,
+  thumbnailsAriaLabel = 'Archival photo thumbnails',
 }) => {
   const headingId = useId();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
@@ -376,6 +378,13 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
     return null;
   }
 
+  const headerTitle = (activeItem.caption || activeItem.alt).trim();
+  const distinctFooterCaption =
+    activeItem.caption.trim() && activeItem.alt.trim() && activeItem.alt.trim() !== headerTitle
+      ? activeItem.alt.trim()
+      : '';
+  const hasFooterContent = Boolean(distinctFooterCaption || activeItem.meta || items.length > 1);
+
   return (
     <dialog
       ref={dialogRef}
@@ -386,7 +395,7 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
       <header className={cx(styles, 'archival-lightbox-header')}>
         <div className={cx(styles, 'archival-lightbox-heading-group')}>
           <h1 id={headingId} className={cx(styles, 'archival-lightbox-title')}>
-            {activeItem.caption || activeItem.alt}
+            {headerTitle}
           </h1>
           {items.length > 1 && (
             <span className={cx(styles, 'archival-lightbox-counter')}>
@@ -475,7 +484,7 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
           loading="eager"
           allowOverflow
           draggable={false}
-          fallbackCaption={activeItem.caption || activeItem.alt}
+          fallbackCaption={headerTitle}
           className={cx(
             styles,
             isPanning ? 'archival-lightbox-image archival-lightbox-image-panning' : 'archival-lightbox-image'
@@ -497,37 +506,43 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
         )}
       </div>
 
-      <footer className={cx(styles, 'archival-lightbox-footer')}>
-        <div className={cx(styles, 'archival-lightbox-caption-row')}>
-          <p className={cx(styles, 'archival-lightbox-caption')}>{activeItem.caption || activeItem.alt}</p>
-          {activeItem.meta && <p className={cx(styles, 'archival-lightbox-meta')}>{activeItem.meta}</p>}
-        </div>
-        {items.length > 1 && (
-          <nav className={cx(styles, 'archival-lightbox-thumbs')} aria-label="Recipe card thumbnails">
-            {items.map((item, idx) => (
-              <button
-                key={item.id}
-                type="button"
-                aria-label={`View photo ${idx + 1}: ${item.caption || item.alt}`}
-                aria-current={idx === activeIndex ? 'true' : undefined}
-                className={cx(styles, 'archival-lightbox-thumb-btn')}
-                onClick={() => {
-                  onChangeIndex(idx);
-                }}
-              >
-                <ArchivalImage
-                  src={item.url}
-                  alt=""
-                  frameClassName={cx(styles, 'archival-lightbox-thumb-img')}
-                  className={cx(styles, 'archival-lightbox-thumb-img')}
-                  loading="lazy"
-                  fallbackCompact
-                />
-              </button>
-            ))}
-          </nav>
-        )}
-      </footer>
+      {hasFooterContent && (
+        <footer className={cx(styles, 'archival-lightbox-footer')}>
+          {(distinctFooterCaption || activeItem.meta) && (
+            <div className={cx(styles, 'archival-lightbox-caption-row')}>
+              {distinctFooterCaption && (
+                <p className={cx(styles, 'archival-lightbox-caption')}>{distinctFooterCaption}</p>
+              )}
+              {activeItem.meta && <p className={cx(styles, 'archival-lightbox-meta')}>{activeItem.meta}</p>}
+            </div>
+          )}
+          {items.length > 1 && (
+            <nav className={cx(styles, 'archival-lightbox-thumbs')} aria-label={thumbnailsAriaLabel}>
+              {items.map((item, idx) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-label={`View photo ${idx + 1}: ${item.caption || item.alt}`}
+                  aria-current={idx === activeIndex ? 'true' : undefined}
+                  className={cx(styles, 'archival-lightbox-thumb-btn')}
+                  onClick={() => {
+                    onChangeIndex(idx);
+                  }}
+                >
+                  <ArchivalImage
+                    src={item.url}
+                    alt=""
+                    frameClassName={cx(styles, 'archival-lightbox-thumb-img')}
+                    className={cx(styles, 'archival-lightbox-thumb-img')}
+                    loading="lazy"
+                    fallbackCompact
+                  />
+                </button>
+              ))}
+            </nav>
+          )}
+        </footer>
+      )}
     </dialog>
   );
 };

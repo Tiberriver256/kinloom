@@ -35,6 +35,29 @@ import recipeStyles from './Recipes.module.css';
 import { useRecipesPlugin } from './RecipesContext.js';
 
 const PAGE_SIZE = 24;
+const ERA_FETCH_LIMIT = 100;
+
+const HeirloomIndexCardEmblem: React.FC = () => (
+  <div className={cx(recipeStyles, 'recipe-card-emblem')} aria-hidden="true">
+    <svg
+      className={cx(recipeStyles, 'recipe-card-emblem-icon')}
+      width="34"
+      height="24"
+      viewBox="0 0 34 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.25"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <rect x="1" y="1" width="32" height="22" rx="2.5" />
+      <line x1="5" y1="6.5" x2="29" y2="6.5" />
+      <line x1="5" y1="11.5" x2="29" y2="11.5" strokeOpacity="0.55" />
+      <line x1="5" y1="16.5" x2="22" y2="16.5" strokeOpacity="0.55" />
+    </svg>
+    <span className={cx(recipeStyles, 'recipe-card-emblem-caption')}>Heirloom Card</span>
+  </div>
+);
 
 export interface RecipeCatalogPageProps {
   readonly initialTab?: 'all' | 'favorites';
@@ -52,6 +75,7 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
 
   const searchInputId = useId();
   const courseSelectId = useId();
+  const eraSelectId = useId();
   const tagSelectId = useId();
   const ancestorSelectId = useId();
   const sortSelectId = useId();
@@ -69,6 +93,7 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
     const parsed = raw ? UiRecipeCourseSchema.safeParse(raw) : null;
     return parsed?.success ? parsed.data : '';
   });
+  const [era, setEra] = useState<string>(() => searchParams.get('era')?.trim() ?? '');
   const [tag, setTag] = useState<string>(() => searchParams.get('tag')?.trim().toLowerCase() ?? '');
   const [ancestorId, setAncestorId] = useState<string>(() => searchParams.get('ancestor') ?? '');
   const [sort, setSort] = useState<UiCatalogSortOption>(() =>
@@ -77,6 +102,7 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState<boolean>(() =>
     Boolean(
       searchParams.get('course') ||
+        searchParams.get('era') ||
         searchParams.get('tag') ||
         searchParams.get('ancestor') ||
         (searchParams.get('sort') && searchParams.get('sort') !== 'most_starred')
@@ -86,6 +112,7 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
   const [reloadTick, setReloadTick] = useState<number>(0);
 
   const [data, setData] = useState<UiRecipeListResponse | null>(null);
+  const [knownEras, setKnownEras] = useState<readonly string[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [starError, setStarError] = useState<string | null>(null);
@@ -110,6 +137,7 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
     (updates: {
       readonly q?: string;
       readonly course?: string;
+      readonly era?: string;
       readonly tag?: string;
       readonly ancestor?: string;
       readonly sort?: UiCatalogSortOption;
@@ -128,6 +156,14 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
           nextParams.set('course', updates.course);
         } else {
           nextParams.delete('course');
+        }
+      }
+      if (updates.era !== undefined) {
+        const trimmedEra = updates.era.trim();
+        if (trimmedEra) {
+          nextParams.set('era', trimmedEra);
+        } else {
+          nextParams.delete('era');
         }
       }
       if (updates.tag !== undefined) {
@@ -156,6 +192,8 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
     [searchParams, setSearchParams]
   );
 
+  const hasEraFilter = era.trim().length > 0;
+
   // biome-ignore lint/correctness/useExhaustiveDependencies: reloadTick triggers explicit retry
   useEffect(() => {
     if (hasSessionLoader && session === null) {
@@ -181,8 +219,8 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
           attributed_person_id: ancestorId || undefined,
           favorites: activeTab === 'favorites',
           sort,
-          limit: PAGE_SIZE,
-          offset,
+          limit: hasEraFilter ? ERA_FETCH_LIMIT : PAGE_SIZE,
+          offset: hasEraFilter ? 0 : offset,
         },
         { signal: controller.signal }
       )
@@ -196,6 +234,16 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
         } else {
           setDisabledOnServer(false);
           setData(res);
+          setKnownEras((prev) => {
+            const merged = new Set(prev);
+            for (const item of res.recipes) {
+              const cleanEra = item.source_era.trim();
+              if (cleanEra) {
+                merged.add(cleanEra);
+              }
+            }
+            return [...merged].sort((a, b) => a.localeCompare(b));
+          });
         }
         setLoading(false);
       })
@@ -215,6 +263,7 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
     client,
     query,
     course,
+    hasEraFilter,
     tag,
     ancestorId,
     activeTab,
@@ -226,17 +275,22 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
     canReadArchive,
   ]);
 
-  const hasActiveFilters = Boolean(query.trim() || course || tag || ancestorId);
+  const hasActiveFilters = Boolean(query.trim() || course || era.trim() || tag || ancestorId);
   const secondaryFilterCount =
-    (course ? 1 : 0) + (tag ? 1 : 0) + (ancestorId ? 1 : 0) + (sort !== 'most_starred' ? 1 : 0);
+    (course ? 1 : 0) +
+    (era.trim() ? 1 : 0) +
+    (tag ? 1 : 0) +
+    (ancestorId ? 1 : 0) +
+    (sort !== 'most_starred' ? 1 : 0);
 
   const handleClearFilters = (): void => {
     setQuery('');
     setCourse('');
+    setEra('');
     setTag('');
     setAncestorId('');
     setOffset(0);
-    syncCatalogParams({ q: '', course: '', tag: '', ancestor: '' });
+    syncCatalogParams({ q: '', course: '', era: '', tag: '', ancestor: '' });
   };
 
   const handleSelectTab = (tabId: string): void => {
@@ -257,9 +311,31 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
     return UI_RECIPE_COURSES;
   }, [data]);
 
+  const eraOptions = useMemo<readonly string[]>(() => {
+    const set = new Set(knownEras);
+    if (era.trim()) {
+      set.add(era.trim());
+    }
+    return [...set].sort((a, b) => a.localeCompare(b));
+  }, [knownEras, era]);
+
   const tagOptions = data?.facets.tags ?? [];
-  const recipes = data?.recipes ?? [];
-  const total = data?.total ?? 0;
+  const rawRecipes = data?.recipes ?? [];
+  const normalizedEraFilter = era.trim().toLowerCase();
+
+  const { recipes, total } = useMemo(() => {
+    if (!normalizedEraFilter) {
+      return { recipes: rawRecipes, total: data?.total ?? 0 };
+    }
+    const eraMatched = rawRecipes.filter(
+      (item) => item.source_era.trim().toLowerCase() === normalizedEraFilter
+    );
+    return {
+      recipes: eraMatched.slice(offset, offset + PAGE_SIZE),
+      total: eraMatched.length,
+    };
+  }, [rawRecipes, normalizedEraFilter, data?.total, offset]);
+
   const canCreate = Boolean(data?.permissions?.can_create && client.createRecipe);
   const canStar = Boolean(data?.permissions?.can_star && client.starRecipe && client.unstarRecipe);
   const showFilterBar = !disabledOnServer && (hasActiveFilters || recipes.length > 0);
@@ -291,7 +367,7 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
     };
     const optimistic = computeOptimisticStarState(prevStarState, targetStarred);
     const removingFromFavorites = activeTab === 'favorites' && !targetStarred;
-    const originalIndex = recipes.findIndex((item) => item.id === recipe.id);
+    const originalIndex = rawRecipes.findIndex((item) => item.id === recipe.id);
 
     setStarError(null);
     setPendingStarIds((prev) => {
@@ -396,8 +472,8 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
   return (
     <div>
       <ExplorerTopBar />
-      <ArchivalPageShell variant="wide">
-        <ArchivalBanner>
+      <ArchivalPageShell variant="wide" className={cx(recipeStyles, 'recipe-catalog-shell')}>
+        <ArchivalBanner className={cx(recipeStyles, 'recipe-catalog-banner')}>
           <div>
             <h1>{pageTitle}</h1>
             <p>{pageDescription}</p>
@@ -406,7 +482,6 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
             {!loading && data && (
               <div className={cx(recipeStyles, 'recipe-banner-meta')}>
                 <span>{`${total}\u00A0${total === 1 ? 'recipe' : 'recipes'}`}</span>
-                {activeTab === 'favorites' && <span>Filtered: My Favorites</span>}
               </div>
             )}
             {canCreate && (
@@ -420,6 +495,7 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
         {showFavoritesTab && (
           <ArchivalTabs
             ariaLabel="Recipe catalog view"
+            className={cx(recipeStyles, 'recipe-catalog-tabs')}
             tabs={[
               { id: 'all', label: 'All Recipes' },
               { id: 'favorites', label: 'My Favorites' },
@@ -431,6 +507,7 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
 
         {showFilterBar && (
           <ArchivalFilterBar
+            className={cx(recipeStyles, 'recipe-catalog-filter-bar')}
             actions={
               hasActiveFilters ? (
                 <button
@@ -445,14 +522,17 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
           >
             <div className={cx(recipeStyles, 'recipe-filter-search-row')}>
               <div className={cx(recipeStyles, 'recipe-filter-field recipe-filter-field-search')}>
-                <label htmlFor={searchInputId} className={cx(recipeStyles, 'recipe-filter-label')}>
+                <label
+                  htmlFor={searchInputId}
+                  className={cx(recipeStyles, 'recipe-filter-label recipe-search-label-mobile-sr')}
+                >
                   Search
                 </label>
                 <input
                   id={searchInputId}
                   type="search"
                   className={cx(recipeStyles, 'recipe-filter-input')}
-                  placeholder="Title, provenance, or tag…"
+                  placeholder="Title, era, provenance, or tag…"
                   value={query}
                   onChange={(e) => {
                     const next = e.target.value;
@@ -508,6 +588,32 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
                   ))}
                 </select>
               </div>
+
+              {eraOptions.length > 0 && (
+                <div className={cx(recipeStyles, 'recipe-filter-field')}>
+                  <label htmlFor={eraSelectId} className={cx(recipeStyles, 'recipe-filter-label')}>
+                    Era
+                  </label>
+                  <select
+                    id={eraSelectId}
+                    className={cx(recipeStyles, 'recipe-filter-select')}
+                    value={era}
+                    onChange={(e) => {
+                      const nextEra = e.target.value;
+                      setEra(nextEra);
+                      setOffset(0);
+                      syncCatalogParams({ era: nextEra });
+                    }}
+                  >
+                    <option value="">All eras</option>
+                    {eraOptions.map((itemEra) => (
+                      <option key={itemEra} value={itemEra}>
+                        {itemEra}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               {tagOptions.length > 0 && (
                 <div className={cx(recipeStyles, 'recipe-filter-field')}>
@@ -585,16 +691,28 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
           </ArchivalFilterBar>
         )}
 
-        {tag && (
+        {(tag || era.trim()) && (
           <div className={cx(recipeStyles, 'recipe-active-filters')}>
-            <ArchivalTagPill
-              label={`#${tag}`}
-              onRemove={() => {
-                setTag('');
-                setOffset(0);
-                syncCatalogParams({ tag: '' });
-              }}
-            />
+            {era.trim() && (
+              <ArchivalTagPill
+                label={`Era: ${era.trim()}`}
+                onRemove={() => {
+                  setEra('');
+                  setOffset(0);
+                  syncCatalogParams({ era: '' });
+                }}
+              />
+            )}
+            {tag && (
+              <ArchivalTagPill
+                label={`#${tag}`}
+                onRemove={() => {
+                  setTag('');
+                  setOffset(0);
+                  syncCatalogParams({ tag: '' });
+                }}
+              />
+            )}
           </div>
         )}
 
@@ -711,13 +829,7 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
                         loading="lazy"
                         frameStyle={{ width: '100%', height: '100%' }}
                         className={cx(recipeStyles, 'recipe-card-img')}
-                        fallback={
-                          <div className={cx(recipeStyles, 'recipe-card-emblem')} aria-hidden="true">
-                            <span className={cx(recipeStyles, 'recipe-card-emblem-course')}>
-                              {formatRecipeCourseLabel(recipe.course)}
-                            </span>
-                          </div>
-                        }
+                        fallback={<HeirloomIndexCardEmblem />}
                       />
                     </Link>
 
@@ -803,8 +915,8 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
                 <div className={cx(recipeStyles, 'recipe-pagination-actions')}>
                   <button
                     type="button"
-                    className={cx(recipeStyles, 'recipe-clear-btn')}
                     disabled={!hasPrevious}
+                    className={cx(recipeStyles, 'recipe-clear-btn')}
                     onClick={() => {
                       setOffset((prev) => Math.max(0, prev - PAGE_SIZE));
                     }}
@@ -813,8 +925,8 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
                   </button>
                   <button
                     type="button"
-                    className={cx(recipeStyles, 'recipe-clear-btn')}
                     disabled={!hasNext}
+                    className={cx(recipeStyles, 'recipe-clear-btn')}
                     onClick={() => {
                       setOffset((prev) => prev + PAGE_SIZE);
                     }}
@@ -826,16 +938,17 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
             )}
           </>
         )}
+
+        {archiveData && (
+          <SignInModal
+            open={signInOpen}
+            onClose={() => {
+              setSignInOpen(false);
+            }}
+          />
+        )}
       </ArchivalPageShell>
       <KinloomFooter />
-      {archiveData && (
-        <SignInModal
-          open={signInOpen}
-          onClose={() => {
-            setSignInOpen(false);
-          }}
-        />
-      )}
     </div>
   );
 };

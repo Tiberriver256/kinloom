@@ -20,9 +20,10 @@ const EAGER_VENDOR_CHUNKS = new Set([
   'vendor-router',
   'vendor-zod',
   'vendor-xstate',
+  'kinloom-initial',
 ]);
 
-function hasModuleSideEffects(rawId: string): boolean {
+function hasModuleSideEffects(rawId: string): boolean | undefined {
   const id = rawId.replaceAll('\\', '/');
   if (/\.css(?:$|\?)/.test(id)) {
     return true;
@@ -30,7 +31,7 @@ function hasModuleSideEffects(rawId: string): boolean {
   if (id.includes('/packages/core/dist/')) {
     return false;
   }
-  return true;
+  return undefined;
 }
 
 /**
@@ -80,7 +81,7 @@ function kinloomPerfPlugin(): Plugin {
           const addCss = (chunk: unknown) => {
             const meta = (chunk as { viteMetadata?: { importedCss?: Set<string> } }).viteMetadata;
             if (meta?.importedCss) {
-              for (const css of meta.importedCss) {
+              for (const css of meta?.importedCss) {
                 cssUrls.add(`${normalizedBase}${css}`);
               }
             }
@@ -141,18 +142,37 @@ export default defineConfig({
       output: {
         codeSplitting: {
           groups: [
-            { name: 'vendor-maplibre', test: /node_modules[\\/]maplibre-gl/ },
-            { name: 'vendor-react', test: /node_modules[\\/](?:react|react-dom|scheduler)[\\/]/ },
+            { name: 'vendor-maplibre', test: /node_modules[\\/]maplibre-gl/, priority: 30 },
+            {
+              name: 'vendor-react',
+              test: /node_modules[\\/](?:react|react-dom|scheduler)[\\/]/,
+              priority: 30,
+            },
             {
               name: 'vendor-router',
               test: /node_modules[\\/](?:react-router|cookie|set-cookie-parser)/,
+              priority: 30,
             },
-            { name: 'vendor-zod', test: /node_modules[\\/]zod/ },
-            { name: 'vendor-xstate', test: /node_modules[\\/]xstate/ },
-            { name: 'kinloom-prints', test: /packages[\\/]core[\\/]dist[\\/]prints[\\/]render/ },
+            { name: 'vendor-zod', test: /node_modules[\\/]zod/, priority: 30 },
+            { name: 'vendor-xstate', test: /node_modules[\\/]xstate/, priority: 30 },
+            {
+              name: 'kinloom-initial',
+              test: /packages[\\/](?:core|ui)[\\/]dist[\\/]/,
+              tags: ['$initial'],
+              includeDependenciesRecursively: false,
+              priority: 20,
+            },
+            {
+              name: 'kinloom-prints',
+              test: /packages[\\/]core[\\/]dist[\\/]prints[\\/]render/,
+              includeDependenciesRecursively: false,
+              priority: 10,
+            },
             {
               name: 'kinloom-tree-layout',
               test: /packages[\\/]ui[\\/]dist[\\/]lib[\\/]tree[\\/](?:brandesKopf|layeredChannels|connectorGeometry)/,
+              includeDependenciesRecursively: false,
+              priority: 10,
             },
           ],
         },

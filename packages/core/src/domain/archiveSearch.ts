@@ -96,6 +96,33 @@ function buildBundleSearchIndex(
   bundle: ArchiveBundle,
   placesById: ReadonlyMap<string, Place>
 ): CompiledBundleSearchIndex {
+  const placeFullLowerById = new Map<string, string>();
+  const placeEntries: IndexedPlaceSearchEntry[] = [];
+  for (const pl of bundle.places) {
+    const nameLower = pl.name.toLowerCase();
+    const fullLower = pl.full_name.toLowerCase();
+    placeFullLowerById.set(pl.id, fullLower);
+    placeEntries.push({
+      place: pl,
+      nameLower,
+      hay: `${nameLower} ${fullLower} ${pl.place_type.toLowerCase()}`,
+    });
+  }
+  placeEntries.sort((a, b) => TITLE_COLLATOR.compare(a.place.full_name, b.place.full_name));
+
+  const getPlaceFullLower = (placeId: string, place: Place | undefined): string => {
+    const cached = placeFullLowerById.get(placeId);
+    if (cached !== undefined) {
+      return cached;
+    }
+    if (!place) {
+      return '';
+    }
+    const computed = place.full_name.toLowerCase();
+    placeFullLowerById.set(placeId, computed);
+    return computed;
+  };
+
   const peopleById = new Map<string, Person>();
   const peopleEntries: IndexedPersonSearchEntry[] = [];
 
@@ -105,11 +132,10 @@ function buildBundleSearchIndex(
       continue;
     }
     const primaryPlace = p.primary_place_id ? placesById.get(p.primary_place_id) : undefined;
+    const primaryPlaceLower = p.primary_place_id ? getPlaceFullLower(p.primary_place_id, primaryPlace) : '';
     const altJoined = p.alt_names.length > 0 ? p.alt_names.join(' ').toLowerCase() : '';
     const nameLower = p.full_name.toLowerCase();
-    const hay = `${nameLower} ${altJoined} ${p.birth_year ?? ''} ${p.death_year ?? ''} ${
-      primaryPlace ? primaryPlace.full_name.toLowerCase() : ''
-    }`;
+    const hay = `${nameLower} ${altJoined} ${p.birth_year ?? ''} ${p.death_year ?? ''} ${primaryPlaceLower}`;
     peopleEntries.push({
       person: p,
       primaryPlace,
@@ -119,23 +145,13 @@ function buildBundleSearchIndex(
   }
   peopleEntries.sort((a, b) => TITLE_COLLATOR.compare(a.person.full_name, b.person.full_name));
 
-  const placeEntries: IndexedPlaceSearchEntry[] = [];
-  for (const pl of bundle.places) {
-    const nameLower = pl.name.toLowerCase();
-    placeEntries.push({
-      place: pl,
-      nameLower,
-      hay: `${nameLower} ${pl.full_name.toLowerCase()} ${pl.place_type.toLowerCase()}`,
-    });
-  }
-  placeEntries.sort((a, b) => TITLE_COLLATOR.compare(a.place.full_name, b.place.full_name));
-
   const eventEntries: IndexedEventSearchEntry[] = [];
   for (const ev of bundle.events) {
     if (ev.scope !== 'personal' && ev.scope !== 'family' && ev.scope !== 'local' && ev.scope !== 'state') {
       continue;
     }
     const place = ev.place_id ? placesById.get(ev.place_id) : undefined;
+    const placeLower = ev.place_id ? getPlaceFullLower(ev.place_id, place) : '';
     let conflictText = '';
     if (ev.alternate_dates?.length || ev.alternate_places?.length || ev.fact_conflicts?.length) {
       const parts: string[] = [];
@@ -168,9 +184,7 @@ function buildBundleSearchIndex(
 
     const titleLower = ev.title.toLowerCase();
     const summaryLower = ev.summary.toLowerCase();
-    const hay = `${titleLower} ${summaryLower} ${ev.display_date.toLowerCase()} ${ev.edtf_date.toLowerCase()} ${
-      place ? place.full_name.toLowerCase() : ''
-    } ${conflictText}`;
+    const hay = `${titleLower} ${summaryLower} ${ev.display_date.toLowerCase()} ${ev.edtf_date.toLowerCase()} ${placeLower} ${conflictText}`;
 
     eventEntries.push({
       event: ev,
@@ -243,9 +257,13 @@ function getOrBuildReadingsIndex(readings: ReadingsBundle): readonly IndexedRead
   return entries;
 }
 
-function matchesAllTokens(haystack: string, tokens: readonly string[]): boolean {
+function matchesQuery(haystack: string, singleToken: string | undefined, tokens: readonly string[]): boolean {
+  if (singleToken !== undefined) {
+    return haystack.includes(singleToken);
+  }
   for (let i = 0; i < tokens.length; i += 1) {
-    if (!haystack.includes(tokens[i] as string)) {
+    const token = tokens[i];
+    if (token !== undefined && !haystack.includes(token)) {
       return false;
     }
   }
@@ -280,13 +298,15 @@ export function searchArchive(params: {
     return [];
   }
 
-  const tokens = q.split(/\s+/).filter((t) => t.length >= 2);
+  const filteredTokens = q.split(/\s+/).filter((t) => t.length >= 2);
+  const tokens = filteredTokens.length > 0 ? filteredTokens : [q];
+  const singleToken = tokens.length === 1 ? tokens[0] : undefined;
   const index = getOrBuildBundleSearchIndex(bundle, placesById);
 
   // 1. People
   const peopleCandidates: { entry: IndexedPersonSearchEntry; score: number }[] = [];
   for (const entry of index.peopleEntries) {
-    if (!matchesAllTokens(entry.hay, tokens)) {
+    if (!matchesQuery(entry.hay, singleToken, tokens)) {
       continue;
     }
     let score = 70;
@@ -316,7 +336,7 @@ export function searchArchive(params: {
   // 2. Places
   const placeCandidates: { entry: IndexedPlaceSearchEntry; score: number }[] = [];
   for (const entry of index.placeEntries) {
-    if (!matchesAllTokens(entry.hay, tokens)) {
+    if (!matchesQuery(entry.hay, singleToken, tokens)) {
       continue;
     }
     let score = 82;
@@ -344,7 +364,7 @@ export function searchArchive(params: {
   // 3. Events
   const eventCandidates: { entry: IndexedEventSearchEntry; score: number }[] = [];
   for (const entry of index.eventEntries) {
-    if (!matchesAllTokens(entry.hay, tokens)) {
+    if (!matchesQuery(entry.hay, singleToken, tokens)) {
       continue;
     }
     const titleHit = entry.titleLower.includes(q);
@@ -381,7 +401,7 @@ export function searchArchive(params: {
     const readingEntries = getOrBuildReadingsIndex(readings);
     const readingCandidates: { entry: IndexedReadingPageEntry; score: number }[] = [];
     for (const pg of readingEntries) {
-      if (!matchesAllTokens(pg.hay, tokens)) {
+      if (!matchesQuery(pg.hay, singleToken, tokens)) {
         continue;
       }
       const exactCount = countNonOverlappingOccurrences(pg.textLower, q);

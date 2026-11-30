@@ -4,7 +4,7 @@ import { compileArchive, parseKinloomConfig } from '@kinloom/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ArchiveDataProvider } from '../context/ArchiveDataContext.js';
 import { ArchiveUiProvider } from '../context/ArchiveUiContext.js';
 import { GlobalSearchModal } from './GlobalSearchModal.js';
@@ -25,14 +25,61 @@ const siteConfig: KinloomSiteConfig = parseKinloomConfig({
 const { bundle }: { bundle: ArchiveBundle } = compileArchive({
   siteConfig,
   mode: 'public',
-  people: [],
+  people: [
+    {
+      id: 'p_clara',
+      slug: 'clara-alder',
+      full_name: 'Clara Alder',
+      given_name: 'Clara',
+      surname: 'Alder',
+      alt_names: [],
+      sex: 'F',
+      is_living: false,
+      lineage_group: 'pivot_ancestor',
+      birth_edtf: '1821-12-25',
+      death_edtf: '1912-04-12',
+      portrait_url: null,
+    },
+    {
+      id: 'p_stephen',
+      slug: 'stephen-alder',
+      full_name: 'Stephen... Alder',
+      given_name: 'Stephen',
+      surname: 'Alder',
+      alt_names: [],
+      sex: 'M',
+      is_living: false,
+      lineage_group: 'pivot_ancestor',
+      birth_edtf: '1774-08-18',
+      death_edtf: '1862-03-21',
+      portrait_url: null,
+    },
+    {
+      id: 'p_david',
+      slug: 'david-alder',
+      full_name: 'David Alder',
+      given_name: 'David',
+      surname: 'Alder',
+      alt_names: [],
+      sex: 'M',
+      is_living: false,
+      lineage_group: 'pivot_ancestor',
+      birth_edtf: '1808-08-15',
+      death_edtf: '1888-03-19',
+      portrait_url: null,
+    },
+  ],
   places: [],
   events: [],
   sources: [],
   kinship: [],
 });
 
-describe('GlobalSearchModal command-bar input & keycap craft', () => {
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('GlobalSearchModal command-bar input, keyboard scroll, & zero-results recovery', () => {
   it('enforces spellCheck=false, autoComplete=off, translate=no keycaps, non-breaking Cmd+K chord, and instant clear button', () => {
     const container = document.createElement('div');
     document.body.append(container);
@@ -68,7 +115,7 @@ describe('GlobalSearchModal command-bar input & keycap craft', () => {
 
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
     act(() => {
-      setter?.call(input, 'Lincoln');
+      setter?.call(input, 'Alder');
       input?.dispatchEvent(new Event('input', { bubbles: true }));
     });
 
@@ -79,6 +126,85 @@ describe('GlobalSearchModal command-bar input & keycap craft', () => {
     });
     expect(input?.value).toBe('');
     expect(document.activeElement).toBe(input);
+
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  it('scrolls active listbox option into view on ArrowDown/ArrowUp, normalizes ASCII ellipsis, and offers zero-results recovery chips without dead shortcuts', () => {
+    const scrollIntoViewSpy = vi.fn();
+    Object.defineProperty(Element.prototype, 'scrollIntoView', {
+      configurable: true,
+      writable: true,
+      value: scrollIntoViewSpy,
+    });
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+
+    act(() => {
+      root.render(
+        <MemoryRouter initialEntries={['/']}>
+          <ArchiveDataProvider siteConfig={siteConfig} initialBundle={bundle} initialReadings={null}>
+            <ArchiveUiProvider>
+              <GlobalSearchModal />
+            </ArchiveUiProvider>
+          </ArchiveDataProvider>
+        </MemoryRouter>
+      );
+    });
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true }));
+    });
+
+    const input = container.querySelector<HTMLInputElement>('input[role="combobox"]');
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+
+    act(() => {
+      setter?.call(input, 'Alder');
+      input?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    const options = [...container.querySelectorAll<HTMLButtonElement>('[role="option"]')];
+    expect(options.length).toBe(3);
+    expect(container.textContent).toContain('Stephen… Alder');
+    expect(container.textContent).not.toContain('Stephen... Alder');
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    });
+    expect(options[1]?.getAttribute('aria-selected')).toBe('true');
+    expect(scrollIntoViewSpy).toHaveBeenCalledWith({ block: 'nearest', behavior: 'auto' });
+
+    scrollIntoViewSpy.mockClear();
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+    });
+    expect(options[0]?.getAttribute('aria-selected')).toBe('true');
+    expect(scrollIntoViewSpy).toHaveBeenCalledWith({ block: 'nearest', behavior: 'auto' });
+
+    // Zero-results state trims echoed query, hides irrelevant navigate/jump hints, and recovers via suggested chip
+    act(() => {
+      setter?.call(input, '   zzzzmissing1899   ');
+      input?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(container.textContent).toContain('“zzzzmissing1899”');
+    expect(container.textContent).toContain('Check the spelling');
+    expect(container.textContent).not.toContain('navigate ·');
+
+    const suggestedChip = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent === 'Clara Alder'
+    );
+    expect(suggestedChip).toBeDefined();
+    act(() => {
+      suggestedChip?.click();
+    });
+    expect(input?.value).toBe('Clara Alder');
+    expect(container.querySelectorAll('[role="option"]').length).toBeGreaterThanOrEqual(1);
 
     act(() => {
       root.unmount();

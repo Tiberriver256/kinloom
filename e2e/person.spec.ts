@@ -6,7 +6,7 @@ test('person profile displays vital facts, compositional pronunciation, residenc
 }) => {
   await page.goto('/person/abraham-lincoln-1809');
   await expect(page.getByRole('heading', { name: 'Abraham Lincoln', exact: true })).toBeVisible();
-  await expect(page.getByText('1809-02-12 — 1865-04-15')).toBeVisible();
+  await expect(page.getByText('1809-02-12 – 1865-04-15')).toBeVisible();
 
   // Compositional full-name pronunciation renders cleanly without single-word prefix clutter
   const fullPron = page.locator('.person-pronunciation-row .pronunciation-badge');

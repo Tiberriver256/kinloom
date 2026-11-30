@@ -2,11 +2,12 @@ import type React from 'react';
 import { useRef } from 'react';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
-import { cx } from '../../lib/cx.js';
+import { cx, joinClasses } from '../../lib/cx.js';
 import controlStyles from '../../styles/Controls.module.css';
 import overlayStyles from '../../styles/Overlays.module.css';
 import { AuthSignInFlow, type AuthSignInFlowProps } from './AuthSignInFlow.js';
 import type { AuthUrlError } from './authErrorCopy.js';
+import wikiAuthStyles from './WikiAuth.module.css';
 import wikiFormStyles from './WikiForms.module.css';
 
 export interface SignInModalProps {
@@ -60,7 +61,12 @@ export const SignInModal: React.FC<SignInModalProps> = ({
         aria-label="Close sign-in dialog"
         onClick={onClose}
       />
-      <div className={cx(wikiFormStyles, 'wiki-modal-card wiki-signin-card')}>
+      <div
+        className={joinClasses(
+          cx(wikiFormStyles, 'wiki-modal-card wiki-signin-card'),
+          cx(wikiAuthStyles, 'wiki-signin-shell')
+        )}
+      >
         <div className={cx(wikiFormStyles, 'wiki-modal-header')}>
           <h2>Sign in to {siteConfig.site.title}</h2>
           <button ref={closeBtnRef} type="button" className={cx(controlStyles, 'pill-btn')} onClick={onClose}>
@@ -68,15 +74,17 @@ export const SignInModal: React.FC<SignInModalProps> = ({
           </button>
         </div>
 
-        <AuthSignInFlow
-          initialUrlError={initialUrlError}
-          inviteLabel={inviteLabel}
-          showInviteHelper
-          onNavigateToInvite={onNavigateToInvite}
-          onVerifyOtpCode={onVerifyOtpCode}
-          emailInputRef={emailInputRef}
-          feedbackRef={feedbackRef}
-        />
+        <div className={cx(wikiAuthStyles, 'wiki-signin-body')}>
+          <AuthSignInFlow
+            initialUrlError={initialUrlError}
+            inviteLabel={inviteLabel}
+            showInviteHelper
+            onNavigateToInvite={onNavigateToInvite}
+            onVerifyOtpCode={onVerifyOtpCode}
+            emailInputRef={emailInputRef}
+            feedbackRef={feedbackRef}
+          />
+        </div>
       </div>
     </dialog>
   );

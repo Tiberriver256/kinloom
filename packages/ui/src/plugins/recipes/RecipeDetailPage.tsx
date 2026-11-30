@@ -19,14 +19,12 @@ import {
   computeOptimisticStarState,
   formatRecipeCourseLabel,
   formatRecipeDuration,
-  formatRecipeIngredientLine,
   formatTotalRecipeDuration,
   formatWithNonBreakingUnits,
   groupRecipeIngredients,
   RECIPE_SCALE_FACTORS,
   type RecipeScaleFactor,
   scaleRecipeIngredient,
-  scaleRecipeServingsLabel,
   UI_RECIPE_CARD_SIDE_LABELS,
   UI_RECIPE_CARD_SIDES,
   type UiRecipeCardSide,
@@ -34,6 +32,7 @@ import {
   type UiRecipePhoto,
 } from '../../lib/recipesModel.js';
 import { useKinloomPluginContext } from '../PluginContext.js';
+import { formatCulinaryIngredientParts, formatCulinaryServingsLabel } from './culinaryFormat.js';
 import { RecipeCommentsSection } from './RecipeCommentsSection.js';
 import { RecipeStarButton } from './RecipeStarButton.js';
 import recipeStyles from './Recipes.module.css';
@@ -502,6 +501,17 @@ export const RecipeDetailPage: React.FC = () => {
     }
   };
 
+  const totalTimeFormatted = detail
+    ? formatTotalRecipeDuration(detail.recipe.prep_minutes, detail.recipe.cook_minutes)
+    : null;
+  const hasCulinaryMeta = Boolean(
+    detail &&
+      (detail.recipe.prep_minutes !== null ||
+        detail.recipe.cook_minutes !== null ||
+        totalTimeFormatted ||
+        detail.recipe.servings.trim().length > 0)
+  );
+
   return (
     <div>
       <div className={cx(recipeStyles, 'recipe-print-hide')}>
@@ -622,54 +632,42 @@ export const RecipeDetailPage: React.FC = () => {
               )}
             </header>
 
-            <div className={cx(recipeStyles, 'recipe-meta-strip')}>
-              {detail.recipe.prep_minutes !== null && (
-                <div className={cx(recipeStyles, 'recipe-meta-cell')}>
-                  <span className={cx(recipeStyles, 'recipe-meta-label')}>Prep</span>
-                  <span className={cx(recipeStyles, 'recipe-meta-value')}>
-                    {formatWithNonBreakingUnits(formatRecipeDuration(detail.recipe.prep_minutes))}
-                  </span>
-                </div>
-              )}
-              {detail.recipe.cook_minutes !== null && (
-                <div className={cx(recipeStyles, 'recipe-meta-cell')}>
-                  <span className={cx(recipeStyles, 'recipe-meta-label')}>Cook</span>
-                  <span className={cx(recipeStyles, 'recipe-meta-value')}>
-                    {formatWithNonBreakingUnits(formatRecipeDuration(detail.recipe.cook_minutes))}
-                  </span>
-                </div>
-              )}
-              {formatTotalRecipeDuration(detail.recipe.prep_minutes, detail.recipe.cook_minutes) && (
-                <div className={cx(recipeStyles, 'recipe-meta-cell')}>
-                  <span className={cx(recipeStyles, 'recipe-meta-label')}>Total Time</span>
-                  <span className={cx(recipeStyles, 'recipe-meta-value')}>
-                    {formatWithNonBreakingUnits(
-                      formatTotalRecipeDuration(detail.recipe.prep_minutes, detail.recipe.cook_minutes)
-                    )}
-                  </span>
-                </div>
-              )}
-              {detail.recipe.servings && (
-                <div className={cx(recipeStyles, 'recipe-meta-cell')}>
-                  <span className={cx(recipeStyles, 'recipe-meta-label')}>Yield</span>
-                  <span className={cx(recipeStyles, 'recipe-meta-value')}>
-                    {scaleRecipeServingsLabel(detail.recipe.servings, scaleFactor)}
-                  </span>
-                </div>
-              )}
-              <div className={cx(recipeStyles, 'recipe-meta-cell')}>
-                <span className={cx(recipeStyles, 'recipe-meta-label')}>Favorites</span>
-                <span className={cx(recipeStyles, 'recipe-meta-value')}>
-                  {`${detail.recipe.star_count}\u00A0${detail.recipe.star_count === 1 ? 'star' : 'stars'}`}
-                </span>
+            {hasCulinaryMeta && (
+              <div className={cx(recipeStyles, 'recipe-meta-strip')}>
+                {detail.recipe.prep_minutes !== null && (
+                  <div className={cx(recipeStyles, 'recipe-meta-cell')}>
+                    <span className={cx(recipeStyles, 'recipe-meta-label')}>Prep</span>
+                    <span className={cx(recipeStyles, 'recipe-meta-value')}>
+                      {formatWithNonBreakingUnits(formatRecipeDuration(detail.recipe.prep_minutes))}
+                    </span>
+                  </div>
+                )}
+                {detail.recipe.cook_minutes !== null && (
+                  <div className={cx(recipeStyles, 'recipe-meta-cell')}>
+                    <span className={cx(recipeStyles, 'recipe-meta-label')}>Cook</span>
+                    <span className={cx(recipeStyles, 'recipe-meta-value')}>
+                      {formatWithNonBreakingUnits(formatRecipeDuration(detail.recipe.cook_minutes))}
+                    </span>
+                  </div>
+                )}
+                {totalTimeFormatted && (
+                  <div className={cx(recipeStyles, 'recipe-meta-cell')}>
+                    <span className={cx(recipeStyles, 'recipe-meta-label')}>Total Time</span>
+                    <span className={cx(recipeStyles, 'recipe-meta-value')}>
+                      {formatWithNonBreakingUnits(totalTimeFormatted)}
+                    </span>
+                  </div>
+                )}
+                {detail.recipe.servings && (
+                  <div className={cx(recipeStyles, 'recipe-meta-cell')}>
+                    <span className={cx(recipeStyles, 'recipe-meta-label')}>Yield</span>
+                    <span className={cx(recipeStyles, 'recipe-meta-value')}>
+                      {formatCulinaryServingsLabel(detail.recipe.servings, scaleFactor)}
+                    </span>
+                  </div>
+                )}
               </div>
-              <div className={cx(recipeStyles, 'recipe-meta-cell')}>
-                <span className={cx(recipeStyles, 'recipe-meta-label')}>Discussion</span>
-                <span className={cx(recipeStyles, 'recipe-meta-value')}>
-                  {`${detail.recipe.comment_count}\u00A0${detail.recipe.comment_count === 1 ? 'comment' : 'comments'}`}
-                </span>
-              </div>
-            </div>
+            )}
 
             {(detail.photos.length > 0 || canManagePhotos) && (
               <section
@@ -1024,6 +1022,7 @@ export const RecipeDetailPage: React.FC = () => {
                         {group.items.map((ing) => {
                           const checked = checkedIds.has(ing.id);
                           const scaled = scaleRecipeIngredient(ing, scaleFactor);
+                          const parts = formatCulinaryIngredientParts(scaled);
                           return (
                             <label key={ing.id} className={cx(recipeStyles, 'recipe-checklist-item')}>
                               <input
@@ -1039,7 +1038,16 @@ export const RecipeDetailPage: React.FC = () => {
                                   checked ? cx(recipeStyles, 'recipe-checklist-text-done') : undefined
                                 }
                               >
-                                {formatRecipeIngredientLine(scaled)}
+                                {parts.measure ? (
+                                  <>
+                                    <span className={cx(recipeStyles, 'recipe-measure')}>
+                                      {parts.measure}
+                                    </span>{' '}
+                                    {parts.rest}
+                                  </>
+                                ) : (
+                                  parts.rest
+                                )}
                               </span>
                             </label>
                           );
@@ -1082,7 +1090,9 @@ export const RecipeDetailPage: React.FC = () => {
                 <h2 id="recipe-story-heading" className={cx(recipeStyles, 'recipe-section-heading')}>
                   Family Story & Notes
                 </h2>
-                <ArchivalMarkdown markdown={detail.recipe.story_md} />
+                <div className={cx(recipeStyles, 'recipe-story-prose')}>
+                  <ArchivalMarkdown markdown={detail.recipe.story_md} />
+                </div>
               </section>
             )}
 

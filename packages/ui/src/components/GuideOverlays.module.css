@@ -21,7 +21,7 @@
 
 .guide-dialog-card {
   width: 100%;
-  max-width: 560px;
+  max-width: 580px;
   max-height: calc(100dvh - 36px);
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -29,9 +29,13 @@
   color: var(--text-primary);
   border: var(--border-width-thin) solid var(--border-control);
   border-radius: var(--radius-md);
-  box-shadow: var(--shadow-active);
+  box-shadow: var(--shadow-modal);
   padding: 18px 20px;
   box-sizing: border-box;
+}
+
+.guide-dialog-card:focus {
+  outline: none;
 }
 
 .guide-dialog-header {
@@ -54,6 +58,7 @@
 .guide-dialog-desc {
   margin: 6px 0 0;
   font-size: var(--text-sm);
+  line-height: 1.45;
   color: var(--text-secondary);
 }
 
@@ -63,7 +68,7 @@
   padding: 5px 12px;
   border: var(--border-width-thin) solid var(--border-control);
   border-radius: var(--radius-control);
-  background: var(--surface-card);
+  background: var(--surface-linen);
   color: var(--surface-header);
   font-family: var(--font-ui);
   font-size: var(--text-xs);
@@ -73,7 +78,7 @@
 
 @media (hover: hover) and (pointer: fine) {
   .guide-dialog-close:hover {
-    background: var(--surface-linen);
+    background: var(--surface-subtle);
     border-color: var(--surface-header);
   }
 }
@@ -98,7 +103,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px 14px;
-  padding: 8px 10px;
+  padding: 10px 12px;
   border: var(--border-width-thin) solid var(--border-decorative);
   border-radius: var(--radius-sm);
   background: var(--surface-linen);

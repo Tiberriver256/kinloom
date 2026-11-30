@@ -200,9 +200,13 @@ export class InMemoryRecipesRepository implements RecipesRepository {
       ? await this.getStarredRecipeIds(query.favorites_for_actor_key)
       : null;
 
+    const normalizedEra = query.era?.trim().toLowerCase();
     const normalizedTag = query.tag?.trim().toLowerCase();
     const filtered = activeAll.filter((recipe) => {
       if (query.course && recipe.course !== query.course) {
+        return false;
+      }
+      if (normalizedEra && recipe.source_era.trim().toLowerCase() !== normalizedEra) {
         return false;
       }
       if (normalizedTag && !recipe.tags.includes(normalizedTag)) {

@@ -4,7 +4,13 @@
 .time-page {
   max-width: 1180px;
   margin: 0 auto;
-  padding: 20px 26px 56px;
+  padding: 16px 26px 56px;
+}
+
+.time-folio-header {
+  border-bottom: none;
+  padding-bottom: 0;
+  margin-bottom: 6px;
 }
 
 .time-header-top {
@@ -12,8 +18,8 @@
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: flex-end;
-  gap: 8px 16px;
-  margin-bottom: 12px;
+  gap: 6px 16px;
+  margin-bottom: 4px;
 }
 
 .time-header-summary {
@@ -25,7 +31,11 @@
 }
 
 .time-legend-wrap {
-  margin-bottom: 12px;
+  margin-bottom: 8px;
+}
+
+.time-error-row {
+  margin-bottom: 18px;
 }
 
 .handwritten-year-hero {
@@ -42,11 +52,11 @@
 
 .time-macro-ribbon {
   border-bottom: 1px solid var(--border-decorative);
-  padding: 10px 0 12px;
+  padding: 6px 0 10px;
   margin-bottom: 12px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 .time-ribbon-label {
@@ -56,6 +66,7 @@
   font-family: var(--font-ui);
   font-variant-numeric: tabular-nums;
   font-size: var(--text-2xs);
+  font-feature-settings: "case" 1;
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--radar-macro);
@@ -72,6 +83,7 @@
   font-size: var(--text-sm);
   color: var(--text-primary);
   line-height: 1.48;
+  text-wrap: pretty;
 }
 
 .time-macro-year {
@@ -128,6 +140,7 @@
   font-size: var(--text-3xl);
   font-weight: 700;
   line-height: 1.05;
+  text-wrap: balance;
   color: var(--surface-header);
 }
 
@@ -140,7 +153,7 @@
 .time-lane-place a:focus-visible,
 .time-person-item:focus-visible,
 .time-unlocated-row:focus-visible {
-  outline: 2px solid var(--action-focus);
+  outline: var(--border-width-emphasis) solid var(--action-focus);
   outline-offset: 2px;
 }
 
@@ -193,7 +206,7 @@
   background: transparent;
   border-left: var(--border-width-emphasis) solid var(--badge-cited-fg);
   touch-action: manipulation;
-  transition: background-color 0.14s ease;
+  transition: background-color 0.14s ease-out;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -258,12 +271,14 @@
   margin: 3px 0 4px;
   font-size: var(--text-sm);
   line-height: 1.45;
+  text-wrap: pretty;
   color: var(--text-secondary);
 }
 
 .time-person-tier {
   font-family: var(--font-ui);
   font-size: var(--text-2xs);
+  font-feature-settings: "case" 1;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--text-secondary);
@@ -303,6 +318,7 @@
 .time-local-note p {
   margin: 0;
   line-height: 1.48;
+  text-wrap: pretty;
 }
 
 .time-unlocated-section {
@@ -326,11 +342,19 @@
   border-bottom: 1px solid var(--border-decorative);
   text-decoration: none;
   touch-action: manipulation;
+  transition: background-color 0.14s ease-out;
 }
 
 @media (hover: hover) and (pointer: fine) {
   .time-unlocated-row:hover {
     background: var(--surface-tint-hover);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .time-person-item,
+  .time-unlocated-row {
+    transition: none;
   }
 }
 
@@ -350,6 +374,7 @@
 
 .time-unlocated-note {
   font-size: var(--text-sm);
+  text-wrap: pretty;
   color: var(--text-secondary);
 }
 
@@ -374,11 +399,11 @@
 
 @media (max-width: 768px) {
   .time-page {
-    padding-bottom: 40px;
+    padding: 12px 16px 40px;
   }
 
   .time-folio-header {
-    padding-bottom: 6px;
+    padding-bottom: 4px;
     margin-bottom: 0;
   }
 
@@ -424,6 +449,17 @@
 
   .time-macro-ribbon:global(.is-expanded) .time-macro-items {
     display: grid;
+  }
+
+  .time-empty-state :global(.pill-btn),
+  .time-empty-state :global(.ink-inline-btn),
+  .time-error-row :global(.pill-btn) {
+    min-height: var(--control-height-touch);
+    min-width: var(--control-height-touch);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    touch-action: manipulation;
   }
 
   .time-lanes {

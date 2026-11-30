@@ -18,6 +18,11 @@ import {
   type UiRecipeDetail,
 } from '../../lib/recipesModel.js';
 import { createRecipesUiPlugin } from '../recipesPlugin.js';
+import {
+  formatCulinaryIngredientLine,
+  formatCulinaryServingsLabel,
+  inflectCulinaryUnit,
+} from './culinaryFormat.js';
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
@@ -68,13 +73,13 @@ const SAMPLE_RECIPE: UiRecipeDetail = {
   ingredients: [
     { id: 'i1', quantity: '1½', unit: 'cups', item: 'cornmeal', note: 'coarse', group: 'Dry' },
     { id: 'i2', quantity: '¾', unit: 'tsp', item: 'sea salt', note: '', group: 'Dry' },
-    { id: 'i3', quantity: '1 1/4', unit: 'cups', item: 'boiling water', note: '', group: 'Wet' },
+    { id: 'i3', quantity: '1', unit: 'cup', item: 'boiling water', note: '', group: 'Wet' },
     { id: 'i4', quantity: '4-5', unit: 'tbsp', item: 'butter', note: '', group: 'Wet' },
   ],
   steps: [{ id: 's1', instruction: 'Whisk cornmeal with boiling water.', note: 'Rest 5 min.' }],
   prep_minutes: 10,
   cook_minutes: 15,
-  servings: '8 cakes',
+  servings: '2 cakes',
   course: 'breakfast',
   tags: ['heirloom', 'griddle'],
   provenance_note: 'Springfield kitchen box.',
@@ -91,6 +96,16 @@ const SAMPLE_RECIPE: UiRecipeDetail = {
   updated_by_name: 'Martha Mercer',
   created_at: '2026-11-28T10:00:00.000Z',
   updated_at: '2026-11-28T10:00:00.000Z',
+};
+
+const SECOND_ERA_RECIPE: UiRecipeDetail = {
+  ...SAMPLE_RECIPE,
+  id: 'rec_rolls',
+  slug: 'farmhouse-rolls',
+  title: 'Farmhouse Cardamom Rolls',
+  course: 'bread',
+  source_era: '1940s',
+  viewer_has_starred: false,
 };
 
 function setFieldValue(el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, val: string): void {
@@ -113,7 +128,7 @@ async function flushUi(): Promise<void> {
   }
 }
 
-describe('Recipes craft polish: batch scaling, mobile filter disclosure, and dirty back-link guard', () => {
+describe('Recipes craft polish: batch scaling, culinary pluralization, era filter, and dirty back-link guard', () => {
   let container: HTMLDivElement | null = null;
   let root: ReturnType<typeof createRoot> | null = null;
 
@@ -129,7 +144,7 @@ describe('Recipes craft polish: batch scaling, mobile filter disclosure, and dir
     vi.restoreAllMocks();
   });
 
-  it('scales culinary fractions, mixed numbers, slash ratios, ranges, decimals, and servings labels cleanly', () => {
+  it('scales culinary fractions, mixed numbers, ranges, and inflects singular/plural units and yields', () => {
     expect(formatWithNonBreakingUnits(null)).toBeNull();
     expect(formatWithNonBreakingUnits('45 min')).toBe('45\u00A0min');
     expect(formatWithNonBreakingUnits('1 hr 35 min')).toBe('1\u00A0hr 35\u00A0min');
@@ -147,27 +162,44 @@ describe('Recipes craft polish: batch scaling, mobile filter disclosure, and dir
     expect(scaleRecipeQuantity('2–3', 0.5)).toBe('1–1½');
     expect(scaleRecipeQuantity('pinch', 3)).toBe('pinch');
 
+    expect(inflectCulinaryUnit('cups', '¾')).toBe('cup');
+    expect(inflectCulinaryUnit('cup', '2')).toBe('cups');
+    expect(inflectCulinaryUnit('Cups', '1')).toBe('Cup');
+    expect(inflectCulinaryUnit('loaves', '1')).toBe('loaf');
+    expect(inflectCulinaryUnit('loaf', '2')).toBe('loaves');
+    expect(inflectCulinaryUnit('tsp', '3')).toBe('tsp');
+    expect(inflectCulinaryUnit('cup', '1–1½')).toBe('cups');
+    expect(inflectCulinaryUnit('cups', '½–1')).toBe('cup');
+
     const ing = SAMPLE_RECIPE.ingredients[0]!;
     expect(scaleRecipeIngredient(ing, 1)).toBe(ing);
-    expect(scaleRecipeIngredient(ing, 2).quantity).toBe('3');
+    expect(formatCulinaryIngredientLine(scaleRecipeIngredient(ing, 0.5))).toBe('¾ cup cornmeal, coarse');
+    expect(formatCulinaryIngredientLine(scaleRecipeIngredient(SAMPLE_RECIPE.ingredients[2]!, 2))).toBe(
+      '2 cups boiling water'
+    );
 
     expect(scaleRecipeServingsLabel('', 2)).toBe('');
-    expect(scaleRecipeServingsLabel('8 cakes', 1)).toBe('8\u00A0cakes');
-    expect(scaleRecipeServingsLabel('8 cakes', 2)).toBe('16\u00A0cakes');
-    expect(scaleRecipeServingsLabel('8 cakes', 0.5)).toBe('4\u00A0cakes');
-    expect(scaleRecipeServingsLabel('Family pan', 2)).toBe('Family pan');
+    expect(formatCulinaryServingsLabel('', 2)).toBe('');
+    expect(formatCulinaryServingsLabel('2 cakes', 0.5)).toBe('1\u00A0cake');
+    expect(formatCulinaryServingsLabel('1 loaf', 2)).toBe('2\u00A0loaves');
+    expect(formatCulinaryServingsLabel('8 cakes', 2)).toBe('16\u00A0cakes');
+    expect(formatCulinaryServingsLabel('Family pan', 2)).toBe('Family pan');
   });
 
-  it('scales ingredients & yield on RecipeDetailPage, toggles mobile Filters on /recipes, and guards dirty Back link on RecipeEditorPage', async () => {
+  it('filters by Era & mobile disclosure on /recipes, pluralizes scaled ingredients/yields on RecipeDetailPage, and guards dirty Back link on RecipeEditorPage', async () => {
+    const allRecipes = [SAMPLE_RECIPE, SECOND_ERA_RECIPE];
     const client: RecipesClient = {
-      listRecipes: async () => ({
-        recipes: [SAMPLE_RECIPE],
-        total: 1,
-        limit: 24,
-        offset: 0,
-        facets: { courses: ['breakfast'], tags: ['heirloom', 'griddle'] },
-        permissions: { can_create: true, can_star: true },
-      }),
+      listRecipes: async (params) => {
+        const filtered = params?.favorites ? allRecipes.filter((r) => r.viewer_has_starred) : allRecipes;
+        return {
+          recipes: filtered,
+          total: filtered.length,
+          limit: 24,
+          offset: 0,
+          facets: { courses: ['breakfast', 'bread'], tags: ['heirloom', 'griddle'] },
+          permissions: { can_create: true, can_star: true },
+        };
+      },
       getRecipe: async (slug) =>
         slug === SAMPLE_RECIPE.slug
           ? {
@@ -193,7 +225,7 @@ describe('Recipes craft polish: batch scaling, mobile filter disclosure, and dir
     document.body.appendChild(container);
     root = createRoot(container);
 
-    // 1. /recipes mobile filter disclosure toggle + sort reset to most_starred
+    // 1. /recipes mobile filter disclosure toggle, Era filter, and non-redundant Favorites tab
     await act(async () => {
       root?.render(
         <KinloomApp
@@ -223,6 +255,31 @@ describe('Recipes craft polish: batch scaling, mobile filter disclosure, and dir
     });
     expect(filterToggleBtn?.getAttribute('aria-expanded')).toBe('true');
 
+    // Filter by Era (`c. 1852`) -> updates list, shows removable Era chip, increments secondary filter badge
+    const eraSelect = Array.from(container.querySelectorAll('select')).find((s) =>
+      Array.from(s.options).some((o) => o.textContent === 'All eras')
+    );
+    expect(eraSelect).toBeDefined();
+    if (eraSelect) {
+      await act(async () => {
+        setFieldValue(eraSelect, 'c. 1852');
+      });
+      await flushUi();
+      expect(container.textContent).toContain('Prairie Johnnycakes');
+      expect(container.textContent).not.toContain('Farmhouse Cardamom Rolls');
+      expect(filterToggleBtn?.textContent).toBe('Filters (1)');
+
+      const removeEraBtn = container.querySelector<HTMLButtonElement>(
+        'button[aria-label="Remove Era: c. 1852"]'
+      );
+      expect(removeEraBtn).not.toBeNull();
+      await act(async () => {
+        removeEraBtn?.click();
+      });
+      await flushUi();
+      expect(container.textContent).toContain('Farmhouse Cardamom Rolls');
+    }
+
     const sortSelect = Array.from(container.querySelectorAll('select')).find((s) =>
       Array.from(s.options).some((o) => o.value === 'most_starred')
     );
@@ -238,7 +295,17 @@ describe('Recipes craft polish: batch scaling, mobile filter disclosure, and dir
       expect(filterToggleBtn?.textContent).toBe('Filters');
     }
 
-    // 2. RecipeDetailPage batch scaling (½x, 1x, 2x, 3x)
+    // My Favorites tab does not repeat redundant "Filtered: My Favorites" text
+    const favTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find((t) =>
+      t.textContent?.includes('My Favorites')
+    );
+    await act(async () => {
+      favTab?.click();
+    });
+    await flushUi();
+    expect(container.textContent).not.toContain('Filtered: My Favorites');
+
+    // 2. RecipeDetailPage batch scaling (½×, 1×, 2×, 3×) with unit & yield singular/plural agreement
     await act(async () => {
       root?.render(
         <KinloomApp
@@ -259,7 +326,8 @@ describe('Recipes craft polish: batch scaling, mobile filter disclosure, and dir
     });
     await flushUi();
     expect(container.textContent).toContain('1½ cups cornmeal, coarse');
-    expect(container.textContent).toContain('8\u00A0cakes');
+    expect(container.textContent).toContain('1 cup boiling water');
+    expect(container.textContent).toContain('2\u00A0cakes');
 
     const scale2xBtn = container.querySelector<HTMLButtonElement>(
       'button[aria-label="Scale ingredients 2×"]'
@@ -268,9 +336,9 @@ describe('Recipes craft polish: batch scaling, mobile filter disclosure, and dir
       scale2xBtn?.click();
     });
     expect(container.textContent).toContain('3 cups cornmeal, coarse');
-    expect(container.textContent).toContain('2½ cups boiling water');
+    expect(container.textContent).toContain('2 cups boiling water');
     expect(container.textContent).toContain('8-10 tbsp butter');
-    expect(container.textContent).toContain('16\u00A0cakes');
+    expect(container.textContent).toContain('4\u00A0cakes');
 
     const scaleHalfBtn = container.querySelector<HTMLButtonElement>(
       'button[aria-label="Scale ingredients ½×"]'
@@ -278,8 +346,9 @@ describe('Recipes craft polish: batch scaling, mobile filter disclosure, and dir
     await act(async () => {
       scaleHalfBtn?.click();
     });
-    expect(container.textContent).toContain('¾ cups cornmeal, coarse');
-    expect(container.textContent).toContain('4\u00A0cakes');
+    expect(container.textContent).toContain('¾ cup cornmeal, coarse');
+    expect(container.textContent).toContain('½ cup boiling water');
+    expect(container.textContent).toContain('1\u00A0cake');
 
     // 3. RecipeEditorPage dirty back-link guard + blur auto-trimming & row blur validation
     await act(async () => {
@@ -320,7 +389,6 @@ describe('Recipes craft polish: batch scaling, mobile filter disclosure, and dir
     expect(titleInput?.value).toBe('Prairie Skillet Johnnycakes');
     expect(slugInput?.value).toBe('prairie-skillet-johnnycakes');
 
-    // Blur validation on ingredient item & step instruction when row has unit/note but empty item/instruction
     const firstIngItem = container.querySelector<HTMLInputElement>('input[id="i1-item"]');
     const firstStepInst = container.querySelector<HTMLTextAreaElement>('textarea[id="s1-inst"]');
     act(() => {
@@ -338,7 +406,6 @@ describe('Recipes craft polish: batch scaling, mobile filter disclosure, and dir
     expect(container.textContent).toContain('Enter an ingredient name for row 1.');
     expect(container.textContent).toContain('Enter directions for step 1.');
 
-    // Clicking Back link while dirty opens Discard modal; Keep Editing stays on /edit; Discard Changes leaves
     const backLink = Array.from(container.querySelectorAll('a')).find((a) =>
       a.textContent?.includes('Back to Recipe Card')
     );

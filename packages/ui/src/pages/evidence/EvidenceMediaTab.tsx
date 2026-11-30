@@ -6,7 +6,7 @@ import { EmptyStateNotice } from '../../components/Atoms.js';
 import mediaGalleryStyles from '../../components/MediaGallery.module.css';
 import { MediaPlayer } from '../../components/MediaPlayer.js';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
-import { cx } from '../../lib/cx.js';
+import { cx, joinClasses } from '../../lib/cx.js';
 import { KINLOOM_VOCABULARY, MEDIA_KIND_LABELS } from '../../lib/vocabulary.js';
 import controlStyles from '../../styles/Controls.module.css';
 import layoutStyles from '../../styles/Layout.module.css';
@@ -53,35 +53,23 @@ export const EvidenceMediaTab: React.FC<EvidenceMediaTabProps> = ({
   const displayedMedia = filteredMedia.slice(0, mediaLimit);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-      <section className={cx(layoutStyles, 'place-map-box')} style={{ marginBottom: 0 }}>
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'flex-start',
-            flexWrap: 'wrap',
-            gap: 10,
-            marginBottom: 10,
-          }}
-        >
+    <div className={cx(evidenceStyles, 'evidence-media-stack')}>
+      <section
+        className={joinClasses(cx(layoutStyles, 'place-map-box'), cx(evidenceStyles, 'evidence-media-box'))}
+      >
+        <div className={cx(evidenceStyles, 'evidence-media-header')}>
           <div>
-            <h2
-              style={{
-                fontFamily: 'var(--font-serif)',
-                margin: '0 0 4px',
-                color: 'var(--surface-header)',
-              }}
-            >
+            <h2 className={cx(evidenceStyles, 'evidence-media-heading')}>
               {KINLOOM_VOCABULARY.evidence.mediaGalleryHeading} ({filteredMedia.length})
             </h2>
-            <p style={{ margin: 0, fontSize: '0.92rem', color: 'var(--text-secondary)' }}>
+            <p className={cx(evidenceStyles, 'evidence-media-lead')}>
               Portraits, family photographs, headstones, record scans (strictly excluding living people), and
               document scans.
             </p>
           </div>
           <input
             type="search"
+            spellCheck={false}
             className={cx(controlStyles, 'search-input')}
             placeholder={KINLOOM_VOCABULARY.evidence.mediaSearchPlaceholder}
             value={mediaQuery}
@@ -93,10 +81,12 @@ export const EvidenceMediaTab: React.FC<EvidenceMediaTabProps> = ({
         </div>
 
         <div
-          className={cx(controlStyles, 'filter-bar')}
+          className={joinClasses(
+            cx(controlStyles, 'filter-bar'),
+            cx(evidenceStyles, 'evidence-media-kind-bar')
+          )}
           role="group"
           aria-label="Filter photos and documents by category"
-          style={{ marginBottom: 14 }}
         >
           <button
             type="button"
@@ -154,7 +144,12 @@ export const EvidenceMediaTab: React.FC<EvidenceMediaTabProps> = ({
           />
         ) : (
           <>
-            <div className={cx(mediaGalleryStyles, 'person-media-grid')}>
+            <div
+              className={joinClasses(
+                cx(mediaGalleryStyles, 'person-media-grid'),
+                cx(evidenceStyles, 'evidence-media-grid')
+              )}
+            >
               {displayedMedia.map((m) => (
                 <button
                   key={m.id}
@@ -175,7 +170,7 @@ export const EvidenceMediaTab: React.FC<EvidenceMediaTabProps> = ({
               ))}
             </div>
             {filteredMedia.length > displayedMedia.length && (
-              <div style={{ marginTop: 16, textAlign: 'center' }}>
+              <div className={cx(evidenceStyles, 'evidence-media-load-more')}>
                 <button type="button" className={cx(controlStyles, 'pill-btn')} onClick={onLoadMoreMedia}>
                   {KINLOOM_VOCABULARY.evidence.loadMoreMedia} ({filteredMedia.length - displayedMedia.length}{' '}
                   remaining)
@@ -187,53 +182,39 @@ export const EvidenceMediaTab: React.FC<EvidenceMediaTabProps> = ({
       </section>
 
       {mediaChecklist.length > 0 && (
-        <section className={cx(layoutStyles, 'place-map-box')} style={{ marginBottom: 0 }}>
-          <h2
-            style={{
-              fontFamily: 'var(--font-serif)',
-              margin: '0 0 6px',
-              color: 'var(--surface-header)',
-            }}
-          >
+        <section
+          className={joinClasses(cx(layoutStyles, 'place-map-box'), cx(evidenceStyles, 'evidence-media-box'))}
+        >
+          <h2 className={cx(evidenceStyles, 'evidence-media-heading')}>
             Un-digitized Photos &amp; Documents ({missingChecklistItems.length} missing of{' '}
             {mediaChecklist.length} cataloged)
           </h2>
-          <p style={{ margin: '0 0 12px', fontSize: '0.92rem', color: 'var(--text-secondary)' }}>
+          <p className={cx(evidenceStyles, 'evidence-audit-lead')}>
             Cataloged media attachments for deceased ancestors whose image files have not yet been digitized.
           </p>
           {missingChecklistItems.length === 0 ? (
-            <p
-              style={{
-                fontFamily: 'var(--font-mono)',
-                fontSize: '0.82rem',
-                color: 'var(--radar-local)',
-              }}
-            >
+            <p className={cx(evidenceStyles, 'evidence-checklist-done')}>
               All cataloged deceased-ancestor archival photos have been digitized.
             </p>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div className={cx(evidenceStyles, 'evidence-checklist-list')}>
               {missingChecklistItems.map((item) => (
                 <div
                   key={`${item.person_id}-${item.obje_xref}`}
                   className={cx(evidenceStyles, 'evidence-source-row')}
                 >
                   <div>
-                    <strong style={{ fontSize: '0.94rem' }}>{item.title}</strong>
-                    <div
-                      style={{
-                        fontFamily: 'var(--font-mono)',
-                        fontSize: '0.78rem',
-                        color: 'var(--text-secondary)',
-                      }}
-                    >
+                    <strong className={cx(evidenceStyles, 'evidence-checklist-title')}>{item.title}</strong>
+                    <div className={cx(evidenceStyles, 'evidence-checklist-meta')}>
                       {item.person_name} ({item.lifespan}) · {item.media_type} · {item.form.toUpperCase()}
                     </div>
                   </div>
                   <Link
                     to={`/person/${item.person_slug}`}
-                    className={cx(controlStyles, 'pill-btn')}
-                    style={{ textDecoration: 'none', fontSize: '0.8125rem' }}
+                    className={joinClasses(
+                      cx(controlStyles, 'pill-btn'),
+                      cx(evidenceStyles, 'evidence-checklist-link')
+                    )}
                   >
                     {KINLOOM_VOCABULARY.evidence.openProfileCta}
                   </Link>
@@ -313,25 +294,24 @@ export const EvidenceMediaLightbox: React.FC<EvidenceMediaLightboxProps> = ({
         }}
       />
       <div className={cx(overlayStyles, 'scan-lightbox-card')}>
-        <div className={cx(overlayStyles, 'scan-lightbox-header')}>
-          <div>
+        <div
+          className={joinClasses(
+            cx(overlayStyles, 'scan-lightbox-header'),
+            cx(evidenceStyles, 'evidence-lightbox-header')
+          )}
+        >
+          <div className={cx(evidenceStyles, 'evidence-lightbox-title-wrap')}>
             <span
-              className={cx(mediaGalleryStyles, `media-kind-badge kind-${lightboxItem.kind}`)}
-              style={{ position: 'static', marginRight: 8 }}
+              className={joinClasses(
+                cx(mediaGalleryStyles, `media-kind-badge kind-${lightboxItem.kind}`),
+                cx(evidenceStyles, 'evidence-lightbox-kind-badge')
+              )}
             >
               {MEDIA_KIND_LABELS[lightboxItem.kind] || lightboxItem.kind}
             </span>
-            <strong
-              style={{
-                fontFamily: 'var(--font-serif)',
-                fontSize: '1.05rem',
-                color: 'var(--text-inverse)',
-              }}
-            >
-              {lightboxItem.caption}
-            </strong>
+            <strong className={cx(evidenceStyles, 'evidence-lightbox-title')}>{lightboxItem.caption}</strong>
           </div>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <div className={cx(evidenceStyles, 'evidence-lightbox-actions')}>
             {navMedia.length > 1 && curIdx !== -1 && (
               <>
                 <button
@@ -357,8 +337,10 @@ export const EvidenceMediaLightbox: React.FC<EvidenceMediaLightboxProps> = ({
             {lightboxItem.person_slug && (
               <Link
                 to={`/person/${lightboxItem.person_slug}`}
-                className={cx(controlStyles, 'pill-btn')}
-                style={{ textDecoration: 'none' }}
+                className={joinClasses(
+                  cx(controlStyles, 'pill-btn'),
+                  cx(evidenceStyles, 'evidence-lightbox-profile-link')
+                )}
                 onClick={() => {
                   onSetLightboxItem(null);
                 }}
@@ -375,23 +357,22 @@ export const EvidenceMediaLightbox: React.FC<EvidenceMediaLightboxProps> = ({
               }}
               aria-label="Close archival image lightbox"
             >
-              Close [Esc]
+              Close <span className="sr-only">[</span>
+              <kbd className="kl-kbd">Esc</kbd>
+              <span className="sr-only">]</span>
             </button>
           </div>
         </div>
-        <div className={cx(overlayStyles, 'scan-lightbox-scroll')}>
+        <div
+          className={joinClasses(
+            cx(overlayStyles, 'scan-lightbox-scroll'),
+            cx(evidenceStyles, 'evidence-lightbox-scroll')
+          )}
+        >
           <MediaPlayer media={lightboxItem} baseUrl={baseUrl} variant="full" />
         </div>
         {lightboxItem.provenance && (
-          <div
-            style={{
-              padding: '8px 14px',
-              fontFamily: 'var(--font-mono)',
-              fontSize: '0.75rem',
-              color: 'var(--text-secondary)',
-              borderTop: '1px solid var(--border-decorative)',
-            }}
-          >
+          <div className={cx(evidenceStyles, 'evidence-lightbox-provenance')}>
             Source file: {lightboxItem.provenance}
           </div>
         )}

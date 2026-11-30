@@ -13,12 +13,14 @@ export interface ArchivalPageShellProps extends React.HTMLAttributes<HTMLElement
 export const ArchivalPageShell: React.FC<ArchivalPageShellProps> = ({
   variant = 'standard',
   id = 'main-content',
+  tabIndex = -1,
   className,
   children,
   ...rest
 }) => (
   <main
     id={id}
+    tabIndex={tabIndex}
     className={joinClasses(cx(layoutStyles, variant === 'wide' ? 'index-page' : 'place-page'), className)}
     {...rest}
   >

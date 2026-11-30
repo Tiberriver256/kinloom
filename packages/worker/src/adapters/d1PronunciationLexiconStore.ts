@@ -5,6 +5,7 @@ import {
 } from '@kinloom/core';
 import type { D1Database } from '../types.js';
 import { parseDbPronunciationLexiconRow, type RawDbPronunciationLexiconRow } from './d1/rowMappers.js';
+import { withTransientD1Retry } from './d1/sqlHelpers.js';
 
 function parseVariantsJson(raw: string | null | undefined): Pronunciation['variants'] {
   if (!raw?.trim()) {
@@ -78,11 +79,13 @@ export class D1PronunciationLexiconStore implements PronunciationLexiconStore {
 
   async list(): Promise<Record<string, Pronunciation>> {
     try {
-      const result = await this.db
-        .prepare(
-          'SELECT term, phonetic, ipa, language, audio_url, note, source_url, source_label, region, variants_json FROM pronunciation_lexicon ORDER BY term ASC'
-        )
-        .all<unknown>();
+      const result = await withTransientD1Retry(() =>
+        this.db
+          .prepare(
+            'SELECT term, phonetic, ipa, language, audio_url, note, source_url, source_label, region, variants_json FROM pronunciation_lexicon ORDER BY term ASC'
+          )
+          .all<unknown>()
+      );
 
       const entries: Record<string, Pronunciation> = {};
       for (const rawRow of result.results) {
@@ -92,11 +95,13 @@ export class D1PronunciationLexiconStore implements PronunciationLexiconStore {
       return entries;
     } catch (error) {
       if (isMissingColumnError(error)) {
-        const legacyResult = await this.db
-          .prepare(
-            'SELECT term, phonetic, ipa, language, audio_url, note FROM pronunciation_lexicon ORDER BY term ASC'
-          )
-          .all<unknown>();
+        const legacyResult = await withTransientD1Retry(() =>
+          this.db
+            .prepare(
+              'SELECT term, phonetic, ipa, language, audio_url, note FROM pronunciation_lexicon ORDER BY term ASC'
+            )
+            .all<unknown>()
+        );
         const entries: Record<string, Pronunciation> = {};
         for (const rawRow of legacyResult.results) {
           const row = parseDbPronunciationLexiconRow(rawRow);
@@ -133,67 +138,71 @@ export class D1PronunciationLexiconStore implements PronunciationLexiconStore {
     const variantsJson = normalized.variants ? JSON.stringify(normalized.variants) : null;
 
     try {
-      await this.db
-        .prepare(
-          `INSERT INTO pronunciation_lexicon (term, phonetic, ipa, language, audio_url, note, source_url, source_label, region, variants_json, updated_by, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(term) DO UPDATE SET
-             phonetic = excluded.phonetic,
-             ipa = excluded.ipa,
-             language = excluded.language,
-             audio_url = excluded.audio_url,
-             note = excluded.note,
-             source_url = excluded.source_url,
-             source_label = excluded.source_label,
-             region = excluded.region,
-             variants_json = excluded.variants_json,
-             updated_by = excluded.updated_by,
-             updated_at = excluded.updated_at`
-        )
-        .bind(
-          term,
-          normalized.phonetic ?? null,
-          normalized.ipa ?? null,
-          normalized.language ?? null,
-          normalized.audio_url ?? null,
-          normalized.note ?? null,
-          normalized.source_url ?? null,
-          normalized.source_label ?? null,
-          normalized.region ?? null,
-          variantsJson,
-          updatedBy,
-          updatedAt
-        )
-        .run();
+      await withTransientD1Retry(() =>
+        this.db
+          .prepare(
+            `INSERT INTO pronunciation_lexicon (term, phonetic, ipa, language, audio_url, note, source_url, source_label, region, variants_json, updated_by, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(term) DO UPDATE SET
+               phonetic = excluded.phonetic,
+               ipa = excluded.ipa,
+               language = excluded.language,
+               audio_url = excluded.audio_url,
+               note = excluded.note,
+               source_url = excluded.source_url,
+               source_label = excluded.source_label,
+               region = excluded.region,
+               variants_json = excluded.variants_json,
+               updated_by = excluded.updated_by,
+               updated_at = excluded.updated_at`
+          )
+          .bind(
+            term,
+            normalized.phonetic ?? null,
+            normalized.ipa ?? null,
+            normalized.language ?? null,
+            normalized.audio_url ?? null,
+            normalized.note ?? null,
+            normalized.source_url ?? null,
+            normalized.source_label ?? null,
+            normalized.region ?? null,
+            variantsJson,
+            updatedBy,
+            updatedAt
+          )
+          .run()
+      );
       return normalized;
     } catch (error) {
       if (!isMissingColumnError(error)) {
         throw error;
       }
-      await this.db
-        .prepare(
-          `INSERT INTO pronunciation_lexicon (term, phonetic, ipa, language, audio_url, note, updated_by, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(term) DO UPDATE SET
-             phonetic = excluded.phonetic,
-             ipa = excluded.ipa,
-             language = excluded.language,
-             audio_url = excluded.audio_url,
-             note = excluded.note,
-             updated_by = excluded.updated_by,
-             updated_at = excluded.updated_at`
-        )
-        .bind(
-          term,
-          normalized.phonetic ?? null,
-          normalized.ipa ?? null,
-          normalized.language ?? null,
-          normalized.audio_url ?? null,
-          normalized.note ?? null,
-          updatedBy,
-          updatedAt
-        )
-        .run();
+      await withTransientD1Retry(() =>
+        this.db
+          .prepare(
+            `INSERT INTO pronunciation_lexicon (term, phonetic, ipa, language, audio_url, note, updated_by, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(term) DO UPDATE SET
+               phonetic = excluded.phonetic,
+               ipa = excluded.ipa,
+               language = excluded.language,
+               audio_url = excluded.audio_url,
+               note = excluded.note,
+               updated_by = excluded.updated_by,
+               updated_at = excluded.updated_at`
+          )
+          .bind(
+            term,
+            normalized.phonetic ?? null,
+            normalized.ipa ?? null,
+            normalized.language ?? null,
+            normalized.audio_url ?? null,
+            normalized.note ?? null,
+            updatedBy,
+            updatedAt
+          )
+          .run()
+      );
       const legacyNormalized: Pronunciation = {};
       if (normalized.phonetic) legacyNormalized.phonetic = normalized.phonetic;
       if (normalized.ipa) legacyNormalized.ipa = normalized.ipa;
@@ -205,6 +214,8 @@ export class D1PronunciationLexiconStore implements PronunciationLexiconStore {
   }
 
   async delete(term: string): Promise<void> {
-    await this.db.prepare('DELETE FROM pronunciation_lexicon WHERE term = ?').bind(term).run();
+    await withTransientD1Retry(() =>
+      this.db.prepare('DELETE FROM pronunciation_lexicon WHERE term = ?').bind(term).run()
+    );
   }
 }

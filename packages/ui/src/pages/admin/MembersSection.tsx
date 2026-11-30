@@ -4,11 +4,10 @@ import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import wikiFormStyles from '../../components/wiki/WikiForms.module.css';
 import wikiPanelStyles from '../../components/wiki/WikiPanels.module.css';
 import { cx, joinClasses } from '../../lib/cx.js';
-import { formatArchivalTimestamp } from '../../lib/formatTimestamp.js';
 import controlStyles from '../../styles/Controls.module.css';
 import layoutStyles from '../../styles/Layout.module.css';
 import navStyles from './AdminNavShell.module.css';
-import type { AdminConfirmState } from './adminHelpers.js';
+import { type AdminConfirmState, formatTabularIsoDate } from './adminHelpers.js';
 
 export interface MembersSectionProps {
   readonly users: readonly UserRecord[];
@@ -29,7 +28,10 @@ export const MembersSection: React.FC<MembersSectionProps> = ({
   onSetPendingConfirm,
   onToggleRole,
 }) => (
-  <section className={cx(layoutStyles, 'place-map-box')} aria-labelledby="admin-members-heading">
+  <section
+    className={joinClasses(cx(layoutStyles, 'place-map-box'), cx(navStyles, 'admin-anchor-section'))}
+    aria-labelledby="admin-members-heading"
+  >
     <h2 id="admin-members-heading" className={cx(wikiPanelStyles, 'wiki-section-title')}>
       Enrolled Family Members
     </h2>
@@ -95,9 +97,9 @@ export const MembersSection: React.FC<MembersSectionProps> = ({
                       {user.role === 'admin' ? 'Admin' : 'Editor'}
                     </span>
                   </td>
-                  <td className={cx(navStyles, 'admin-date-cell')}>
+                  <td className={cx(navStyles, 'admin-date-cell')} translate="no">
                     <time dateTime={user.added_at} title={user.added_at}>
-                      {formatArchivalTimestamp(user.added_at, false)}
+                      {formatTabularIsoDate(user.added_at, false)}
                     </time>
                   </td>
                   <td className={cx(navStyles, 'is-actions')}>
@@ -122,7 +124,7 @@ export const MembersSection: React.FC<MembersSectionProps> = ({
                           </button>
                           <button
                             type="button"
-                            className={cx(controlStyles, 'pill-btn')}
+                            className={cx(wikiChromeStyles, 'wiki-btn-secondary wiki-btn-sm')}
                             disabled={busyKey !== null}
                             onClick={() => {
                               onSetPendingConfirm(null);

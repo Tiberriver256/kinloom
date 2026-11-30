@@ -26,6 +26,8 @@ import { formatReaderLoadError, KINLOOM_VOCABULARY } from '../lib/vocabulary.js'
 import controlStyles from '../styles/Controls.module.css';
 import placesIndexStyles from './PlacesIndexPage.module.css';
 
+const PLACES_SEARCH_PLACEHOLDER = KINLOOM_VOCABULARY.place.filterPlaceholder.replaceAll('...', '…');
+
 const PlaceLedgerEntry: React.FC<{
   readonly entry: PlaceDirectoryEntry;
 }> = memo(({ entry }) => {
@@ -49,7 +51,13 @@ const PlaceLedgerEntry: React.FC<{
               {formatCountWithUnit(entry.people.length, 'relative')} ·{' '}
               {formatCountWithUnit(entry.eventCount, 'event')}
             </span>
-            <Link to={`/place/${entry.place.slug}`} className={cx(atomStyles, 'ink-link-btn')}>
+            <Link
+              to={`/place/${entry.place.slug}`}
+              className={joinClasses(
+                cx(atomStyles, 'ink-link-btn'),
+                cx(placesIndexStyles, 'place-ledger-cta')
+              )}
+            >
               {KINLOOM_VOCABULARY.place.placeProfileCta}
             </Link>
           </div>
@@ -205,7 +213,13 @@ export const PlacesIndexPage: React.FC = () => {
         >
           <div className={cx(placesIndexStyles, 'places-header-top')}>
             <h1 className={cx(atomStyles, 'folio-title')}>Places</h1>
-            <Link to="/map" className={cx(atomStyles, 'ink-link-btn')}>
+            <Link
+              to="/map"
+              className={joinClasses(
+                cx(atomStyles, 'ink-link-btn'),
+                cx(placesIndexStyles, 'places-map-link')
+              )}
+            >
               Open Migration Map →
             </Link>
           </div>
@@ -217,7 +231,7 @@ export const PlacesIndexPage: React.FC = () => {
 
         {loading && <p className={cx(controlStyles, 'empty-ring-note')}>Loading places directory…</p>}
         {error && (
-          <div style={{ marginBottom: 18 }}>
+          <div className={cx(placesIndexStyles, 'places-error-row')}>
             <p className={cx(controlStyles, 'empty-ring-note')}>
               {formatReaderLoadError(error, 'Unable to load archive records right now.')}
             </p>
@@ -240,7 +254,7 @@ export const PlacesIndexPage: React.FC = () => {
                 <input
                   type="search"
                   className={cx(controlStyles, 'search-input')}
-                  placeholder={KINLOOM_VOCABULARY.place.filterPlaceholder}
+                  placeholder={PLACES_SEARCH_PLACEHOLDER}
                   value={query}
                   spellCheck={false}
                   autoComplete="off"
@@ -316,10 +330,13 @@ export const PlacesIndexPage: React.FC = () => {
                   </select>
                 )}
 
-                {hasActiveFilters && (
+                {hasActiveFilters && filtered.length > 0 && (
                   <button
                     type="button"
-                    className={cx(controlStyles, 'pill-btn places-clear-btn')}
+                    className={joinClasses(
+                      cx(controlStyles, 'pill-btn'),
+                      cx(placesIndexStyles, 'places-clear-btn')
+                    )}
                     onClick={handleClearFilters}
                   >
                     Clear

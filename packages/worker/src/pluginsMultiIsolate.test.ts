@@ -81,33 +81,45 @@ function makeFakePcmBase64(): string {
   return btoa(binary);
 }
 
-let sharedMf: Miniflare | null = null;
+let sharedMfPromise: Promise<Miniflare> | null = null;
+
+function getSharedMiniflare(): Promise<Miniflare> {
+  if (!sharedMfPromise) {
+    sharedMfPromise = Promise.resolve(
+      new Miniflare({
+        modules: true,
+        compatibilityDate: '2026-08-06',
+        script: 'export default { fetch() { return new Response("ok"); } };',
+        d1Databases: {
+          DB_MAIN: 'multi-isolate-main-db',
+          DB_UNMIGRATED: 'multi-isolate-unmigrated-db',
+          DB_BROWSER: 'env-browser-binding-db',
+        },
+        r2Buckets: {
+          MEDIA_BUCKET: 'multi-isolate-bucket',
+          MEDIA_BUCKET_BROWSER: 'env-browser-binding-bucket',
+        },
+      })
+    );
+  }
+  return sharedMfPromise;
+}
 
 afterAll(async () => {
-  if (sharedMf) {
-    await sharedMf.dispose();
-    sharedMf = null;
+  if (sharedMfPromise) {
+    const mf = await sharedMfPromise;
+    sharedMfPromise = null;
+    await mf.dispose();
   }
 });
 
 describe('Cloudflare Worker multi-isolate D1 + R2 persistence (Book Publishing, Observability, Pronunciation, Recipes)', () => {
   it('persists Book Publishing PDFs/jobs, Workers Observability settings, Pronunciation D1 keys/toggles, and Recipes auth/migration status across fresh isolates', async () => {
-    sharedMf = new Miniflare({
-      modules: true,
-      compatibilityDate: '2026-08-06',
-      script: 'export default { fetch() { return new Response("ok"); } };',
-      d1Databases: {
-        DB_MAIN: 'multi-isolate-main-db',
-        DB_UNMIGRATED: 'multi-isolate-unmigrated-db',
-      },
-      r2Buckets: {
-        MEDIA_BUCKET: 'multi-isolate-bucket',
-      },
-    });
+    const mf = await getSharedMiniflare();
 
-    const db = (await sharedMf.getD1Database('DB_MAIN')) as unknown as D1Database;
-    const unmigratedDb = (await sharedMf.getD1Database('DB_UNMIGRATED')) as unknown as D1Database;
-    const bucket = (await sharedMf.getR2Bucket('MEDIA_BUCKET')) as unknown as R2Bucket;
+    const db = (await mf.getD1Database('DB_MAIN')) as unknown as D1Database;
+    const unmigratedDb = (await mf.getD1Database('DB_UNMIGRATED')) as unknown as D1Database;
+    const bucket = (await mf.getR2Bucket('MEDIA_BUCKET')) as unknown as R2Bucket;
 
     for (const sql of CORE_MIGRATIONS) {
       await applySqlScript(db, sql);
@@ -643,176 +655,162 @@ describe('Cloudflare Worker multi-isolate D1 + R2 persistence (Book Publishing, 
   }, 30_000);
 
   it('wires env.BROWSER automatically into createBookPublishingServerPlugin() with zero REST API token', async () => {
-    const mf = new Miniflare({
-      modules: true,
-      compatibilityDate: '2026-08-06',
-      script: 'export default { fetch() { return new Response("ok"); } };',
-      d1Databases: {
-        DB_BROWSER: 'env-browser-binding-db',
+    const mf = await getSharedMiniflare();
+    const db = (await mf.getD1Database('DB_BROWSER')) as unknown as D1Database;
+    const bucket = (await mf.getR2Bucket('MEDIA_BUCKET_BROWSER')) as unknown as R2Bucket;
+    for (const sql of CORE_MIGRATIONS) {
+      await applySqlScript(db, sql);
+    }
+
+    const clock = new FixedClock('2026-11-27T12:00:00.000Z');
+    const siteConfig = createSyntheticSiteConfig();
+    const adminEmail = 'steward@archive.example';
+    await db
+      .prepare(
+        'INSERT INTO users (email, display_name, role, added_by, added_at, last_login_at) VALUES (?, ?, ?, ?, ?, NULL)'
+      )
+      .bind(adminEmail, 'Archive Steward', 'admin', 'bootstrap', clock.nowIso())
+      .run();
+
+    await runD1PluginMigrations(db, [createBookPublishingServerPlugin()], clock);
+
+    const browserCalls: Array<{ action: string; payload: Record<string, unknown> }> = [];
+    const envWithBrowser: KinloomWorkerEnv = {
+      DB: db,
+      MEDIA_BUCKET: bucket,
+      SESSION_SECRET: CONTRACT_SESSION_SECRET,
+      BOOTSTRAP_ADMIN_EMAIL: adminEmail,
+      ARCHIVE_MODE: 'private',
+      BROWSER: {
+        async quickAction(action, payload) {
+          browserCalls.push({ action, payload });
+          return new Response(new TextEncoder().encode('%PDF-1.4\n%worker-env-browser\n%%EOF'), {
+            status: 200,
+            headers: { 'content-type': 'application/pdf' },
+          });
+        },
       },
-      r2Buckets: {
-        MEDIA_BUCKET: 'env-browser-binding-bucket',
+    };
+
+    const worker = createCloudflareWorker({
+      siteConfig,
+      clock,
+      plugins: [createBookPublishingServerPlugin()],
+    });
+
+    const adminToken = await signSessionToken({
+      secret: CONTRACT_SESSION_SECRET,
+      clock,
+      ttlSeconds: 3600,
+      payload: {
+        kind: 'user',
+        email: adminEmail,
+        display_name: 'Archive Steward',
+        role: 'admin',
       },
     });
-    try {
-      const db = (await mf.getD1Database('DB_BROWSER')) as unknown as D1Database;
-      const bucket = (await mf.getR2Bucket('MEDIA_BUCKET')) as unknown as R2Bucket;
-      for (const sql of CORE_MIGRATIONS) {
-        await applySqlScript(db, sql);
-      }
+    const adminCookie = `${getSessionCookieName(true)}=${adminToken}`;
 
-      const clock = new FixedClock('2026-11-27T12:00:00.000Z');
-      const siteConfig = createSyntheticSiteConfig();
-      const adminEmail = 'steward@archive.example';
-      await db
-        .prepare(
-          'INSERT INTO users (email, display_name, role, added_by, added_at, last_login_at) VALUES (?, ?, ?, ?, ?, NULL)'
-        )
-        .bind(adminEmail, 'Archive Steward', 'admin', 'bootstrap', clock.nowIso())
-        .run();
-
-      await runD1PluginMigrations(db, [createBookPublishingServerPlugin()], clock);
-
-      const browserCalls: Array<{ action: string; payload: Record<string, unknown> }> = [];
-      const envWithBrowser: KinloomWorkerEnv = {
-        DB: db,
-        MEDIA_BUCKET: bucket,
-        SESSION_SECRET: CONTRACT_SESSION_SECRET,
-        BOOTSTRAP_ADMIN_EMAIL: adminEmail,
-        ARCHIVE_MODE: 'private',
-        BROWSER: {
-          async quickAction(action, payload) {
-            browserCalls.push({ action, payload });
-            return new Response(new TextEncoder().encode('%PDF-1.4\n%worker-env-browser\n%%EOF'), {
-              status: 200,
-              headers: { 'content-type': 'application/pdf' },
-            });
-          },
+    const ancestor = createSyntheticHistoricalPerson({
+      id: 'per_env_browser_ancestor',
+      slug: 'env-browser-ancestor',
+      full_name: 'Clara Alder',
+      given_name: 'Clara',
+      surname: 'Alder',
+    });
+    const seedRes = await worker.fetch(
+      new Request(`${CONTRACT_TEST_ORIGIN}/api/entities/person`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          origin: CONTRACT_TEST_ORIGIN,
+          cookie: adminCookie,
         },
-      };
+        body: JSON.stringify({
+          entity_id: ancestor.id,
+          data: ancestor,
+          summary: 'Seed ancestor for env.BROWSER test',
+          has_primary_source: true,
+        }),
+      }),
+      envWithBrowser
+    );
+    expect(seedRes.status).toBe(201);
 
-      const worker = createCloudflareWorker({
-        siteConfig,
-        clock,
-        plugins: [createBookPublishingServerPlugin()],
-      });
+    const statusRes = await worker.fetch(
+      new Request(`${CONTRACT_TEST_ORIGIN}${BOOK_PUBLISHING_STATUS_ROUTE}`, {
+        headers: { cookie: adminCookie },
+      }),
+      envWithBrowser
+    );
+    expect(statusRes.status).toBe(200);
+    expect(((await statusRes.json()) as { pdf_renderer: string }).pdf_renderer).toBe(
+      'cloudflare-browser-binding'
+    );
 
-      const adminToken = await signSessionToken({
-        secret: CONTRACT_SESSION_SECRET,
-        clock,
-        ttlSeconds: 3600,
-        payload: {
-          kind: 'user',
-          email: adminEmail,
-          display_name: 'Archive Steward',
-          role: 'admin',
+    const settingsRes = await worker.fetch(
+      new Request(`${CONTRACT_TEST_ORIGIN}/api/admin/plugin-settings`, {
+        headers: { cookie: adminCookie },
+      }),
+      envWithBrowser
+    );
+    const settingsJson = AdminPluginSettingsListResponseSchema.parse(await settingsRes.json());
+    const bookSnap = settingsJson.plugins.find((p) => p.plugin_id === BOOK_PUBLISHING_PLUGIN_ID);
+    expect(bookSnap?.readonly_values['pdf_renderer']).toBe('cloudflare-browser-binding');
+    expect(String(bookSnap?.readonly_values['configured_credentials'])).toContain(
+      'env.BROWSER (native Worker binding)'
+    );
+
+    const compileRes = await worker.fetch(
+      new Request(`${CONTRACT_TEST_ORIGIN}${BOOK_PUBLISHING_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          cookie: adminCookie,
+          origin: CONTRACT_TEST_ORIGIN,
+          'content-type': 'application/json',
         },
-      });
-      const adminCookie = `${getSessionCookieName(true)}=${adminToken}`;
+        body: JSON.stringify({ title: 'Worker Native Browser Volume', edition: 'public' }),
+      }),
+      envWithBrowser
+    );
+    expect(compileRes.status).toBe(200);
+    expect(((await compileRes.json()) as { renderer: string }).renderer).toBe('cloudflare-browser-binding');
+    expect(browserCalls).toHaveLength(2);
+    expect(browserCalls[0]?.action).toBe('pdf');
+    expect(browserCalls[0]?.payload['gotoOptions']).toEqual({ waitUntil: 'load' });
+    expect(browserCalls[0]?.payload['pdfOptions']).toMatchObject({
+      preferCSSPageSize: true,
+      printBackground: true,
+    });
 
-      const ancestor = createSyntheticHistoricalPerson({
-        id: 'per_env_browser_ancestor',
-        slug: 'env-browser-ancestor',
-        full_name: 'Clara Alder',
-        given_name: 'Clara',
-        surname: 'Alder',
-      });
-      const seedRes = await worker.fetch(
-        new Request(`${CONTRACT_TEST_ORIGIN}/api/entities/person`, {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            origin: CONTRACT_TEST_ORIGIN,
-            cookie: adminCookie,
+    // Even if REST API credentials exist in D1 Admin Settings, env.BROWSER.quickAction still wins!
+    const saveRestRes = await worker.fetch(
+      new Request(`${CONTRACT_TEST_ORIGIN}/api/admin/plugin-settings/${BOOK_PUBLISHING_PLUGIN_ID}`, {
+        method: 'PUT',
+        headers: {
+          cookie: adminCookie,
+          origin: CONTRACT_TEST_ORIGIN,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          values: { cloudflare_account_id: 'cf-acct-unused-when-bound' },
+          secrets: {
+            cloudflare_browser_api_token: { action: 'set', value: 'cf-token-unused-when-bound' },
           },
-          body: JSON.stringify({
-            entity_id: ancestor.id,
-            data: ancestor,
-            summary: 'Seed ancestor for env.BROWSER test',
-            has_primary_source: true,
-          }),
         }),
-        envWithBrowser
-      );
-      expect(seedRes.status).toBe(201);
+      }),
+      envWithBrowser
+    );
+    expect(saveRestRes.status).toBe(200);
 
-      const statusRes = await worker.fetch(
-        new Request(`${CONTRACT_TEST_ORIGIN}${BOOK_PUBLISHING_STATUS_ROUTE}`, {
-          headers: { cookie: adminCookie },
-        }),
-        envWithBrowser
-      );
-      expect(statusRes.status).toBe(200);
-      expect(((await statusRes.json()) as { pdf_renderer: string }).pdf_renderer).toBe(
-        'cloudflare-browser-binding'
-      );
-
-      const settingsRes = await worker.fetch(
-        new Request(`${CONTRACT_TEST_ORIGIN}/api/admin/plugin-settings`, {
-          headers: { cookie: adminCookie },
-        }),
-        envWithBrowser
-      );
-      const settingsJson = AdminPluginSettingsListResponseSchema.parse(await settingsRes.json());
-      const bookSnap = settingsJson.plugins.find((p) => p.plugin_id === BOOK_PUBLISHING_PLUGIN_ID);
-      expect(bookSnap?.readonly_values['pdf_renderer']).toBe('cloudflare-browser-binding');
-      expect(String(bookSnap?.readonly_values['configured_credentials'])).toContain(
-        'env.BROWSER (native Worker binding)'
-      );
-
-      const compileRes = await worker.fetch(
-        new Request(`${CONTRACT_TEST_ORIGIN}${BOOK_PUBLISHING_COMPILE_ROUTE}`, {
-          method: 'POST',
-          headers: {
-            cookie: adminCookie,
-            origin: CONTRACT_TEST_ORIGIN,
-            'content-type': 'application/json',
-          },
-          body: JSON.stringify({ title: 'Worker Native Browser Volume', edition: 'public' }),
-        }),
-        envWithBrowser
-      );
-      expect(compileRes.status).toBe(200);
-      expect(((await compileRes.json()) as { renderer: string }).renderer).toBe('cloudflare-browser-binding');
-      expect(browserCalls).toHaveLength(2);
-      expect(browserCalls[0]?.action).toBe('pdf');
-      expect(browserCalls[0]?.payload['gotoOptions']).toEqual({ waitUntil: 'load' });
-      expect(browserCalls[0]?.payload['pdfOptions']).toMatchObject({
-        preferCSSPageSize: true,
-        printBackground: true,
-      });
-
-      // Even if REST API credentials exist in D1 Admin Settings, env.BROWSER.quickAction still wins!
-      const saveRestRes = await worker.fetch(
-        new Request(`${CONTRACT_TEST_ORIGIN}/api/admin/plugin-settings/${BOOK_PUBLISHING_PLUGIN_ID}`, {
-          method: 'PUT',
-          headers: {
-            cookie: adminCookie,
-            origin: CONTRACT_TEST_ORIGIN,
-            'content-type': 'application/json',
-          },
-          body: JSON.stringify({
-            values: { cloudflare_account_id: 'cf-acct-unused-when-bound' },
-            secrets: {
-              cloudflare_browser_api_token: { action: 'set', value: 'cf-token-unused-when-bound' },
-            },
-          }),
-        }),
-        envWithBrowser
-      );
-      expect(saveRestRes.status).toBe(200);
-
-      const statusAfterSave = await worker.fetch(
-        new Request(`${CONTRACT_TEST_ORIGIN}${BOOK_PUBLISHING_STATUS_ROUTE}`, {
-          headers: { cookie: adminCookie },
-        }),
-        envWithBrowser
-      );
-      expect(((await statusAfterSave.json()) as { pdf_renderer: string }).pdf_renderer).toBe(
-        'cloudflare-browser-binding'
-      );
-    } finally {
-      await mf.dispose();
-    }
+    const statusAfterSave = await worker.fetch(
+      new Request(`${CONTRACT_TEST_ORIGIN}${BOOK_PUBLISHING_STATUS_ROUTE}`, {
+        headers: { cookie: adminCookie },
+      }),
+      envWithBrowser
+    );
+    expect(((await statusAfterSave.json()) as { pdf_renderer: string }).pdf_renderer).toBe(
+      'cloudflare-browser-binding'
+    );
   }, 30_000);
 });

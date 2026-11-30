@@ -29,6 +29,7 @@ import {
   resolveStoryTotalDurationMs,
 } from '../lib/storiesModel.js';
 import { useStoriesPlugin } from './stories/StoriesContext.js';
+import { resolveHalfOpenWordIndex, splitStoryProseParagraphs } from './stories/storyDraftHelpers.js';
 import { createStoriesUiPlugin, STORIES_UI_PLUGIN_ID, storiesUiPlugin } from './storiesPlugin.js';
 
 declare global {
@@ -240,7 +241,7 @@ const SCROLL_STORY: ScrollStory = {
       key: 'start',
       title: 'Chapter One',
       dateLabel: '1833',
-      body: 'Early correspondence with Charles Babbage.',
+      body: 'Early correspondence with Charles Babbage.\n\nA second archival paragraph on the engine.',
       caption: 'Stage Caption One',
       pullQuote: 'That brain of mine is something more than merely mortal.',
       media: { asset: 'https://archive.example/letter.png', alt: 'Handwritten letter' },
@@ -309,7 +310,7 @@ const ContextOutsideProbe: React.FC = () => {
 };
 
 describe('storiesModel and storiesClient helpers', () => {
-  it('formats labels, durations, MM:SS clocks, URL filters, beat clocks, words, and map projections', async () => {
+  it('formats labels, durations, MM:SS clocks, URL filters, beat clocks, strict half-open word cues, and map projections', async () => {
     expect(parseStoryFormatFilter(null)).toBe('all');
     expect(parseStoryFormatFilter('unknown')).toBe('all');
     expect(parseStoryFormatFilter(' DOCUMENTARY ')).toBe('documentary');
@@ -346,6 +347,16 @@ describe('storiesModel and storiesClient helpers', () => {
     expect(resolveActiveWordIndex(firstWords, 800)).toBe(1);
     expect(resolveActiveWordIndex(firstWords, 5000)).toBe(-1);
     expect(resolveActiveWordIndex(undefined, 0)).toBe(-1);
+
+    // Strict half-open [startMs, endMs) boundary checks
+    expect(resolveHalfOpenWordIndex(firstWords, 0)).toBe(0);
+    expect(resolveHalfOpenWordIndex(firstWords, 500)).toBe(1);
+    expect(resolveHalfOpenWordIndex(firstWords, 1200)).toBe(-1);
+    expect(resolveHalfOpenWordIndex([{ word: 'Point', startMs: 400, endMs: 400 }], 400)).toBe(0);
+    expect(splitStoryProseParagraphs('First paragraph.\n\nSecond paragraph.')).toEqual([
+      'First paragraph.',
+      'Second paragraph.',
+    ]);
 
     const projected = projectMapStops(MAP_STORY.beats);
     expect(projected).toHaveLength(2);
@@ -427,6 +438,7 @@ describe('storiesUiPlugin behavioral rendering', () => {
   let root: ReturnType<typeof createRoot> | null = null;
 
   afterEach(() => {
+    window.sessionStorage.clear();
     if (root) {
       act(() => {
         root?.unmount();
@@ -499,7 +511,7 @@ describe('storiesUiPlugin behavioral rendering', () => {
     });
     await waitForCondition(() => (adaDom.textContent ?? '').includes('Specialty Stories'));
     expect(adaDom.textContent).toContain('Single Beat Film');
-    expect(adaDom.textContent).toContain('1 beat');
+    expect(adaDom.textContent).toContain('1\u00A0beat');
     expect(adaDom.textContent).toContain('15s');
     expect(adaDom.textContent).toContain('Launch story');
 
@@ -539,7 +551,7 @@ describe('storiesUiPlugin behavioral rendering', () => {
     expect(errPersonDom.textContent).not.toContain('Specialty Stories');
   });
 
-  it('renders /stories index with URL-serialized format & search filters, Clear search, singular metadata, and error/empty states', async () => {
+  it('renders /stories index with URL-serialized format & search filters, Clear search, curly quotes, and error/empty states', async () => {
     const dom = await renderAt('/stories?format=map', {
       stories: [SINGLE_BEAT_MINIMAL_DOC, MAP_STORY],
       pageTitle: 'Custom Stories',
@@ -557,11 +569,11 @@ describe('storiesUiPlugin behavioral rendering', () => {
     await act(async () => {
       allBtn?.click();
     });
-    expect(dom.textContent).toContain('1 beat · 15s · 1 source');
+    expect(dom.textContent).toContain('1\u00A0beat · 15s · 1\u00A0source');
     expect(dom.textContent).toContain('Open story →');
     expect(dom.textContent).toContain('About Ada Lovelace · Open →');
 
-    // Search query filters live and offers Clear search on no match
+    // Search query filters live with curly quotes and offers Clear search on no match
     const searchInput = dom.querySelector<HTMLInputElement>('input[type="search"]');
     expect(searchInput).not.toBeNull();
     const inputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
@@ -572,7 +584,7 @@ describe('storiesUiPlugin behavioral rendering', () => {
         searchInput.dispatchEvent(new Event('change', { bubbles: true }));
       }
     });
-    expect(dom.textContent).toContain('No stories match "unmatched-story"');
+    expect(dom.textContent).toContain('No stories match \u201Cunmatched-story\u201D');
     const clearSearchBtn = Array.from(dom.querySelectorAll('button')).find(
       (b) => b.textContent === 'Clear search'
     );
@@ -606,9 +618,10 @@ describe('storiesUiPlugin behavioral rendering', () => {
     const errIndexDom = await renderAt('/stories', { client: errClient });
     await waitForCondition(() => (errIndexDom.textContent ?? '').includes('No specialty stories found'));
     expect(errIndexDom.textContent).toContain('kinloom stories publish');
+    expect(errIndexDom.textContent).not.toContain('`');
   });
 
-  it('plays, auto-advances, clicks word & transcript cues to seek, scrubs off-axis, toggles captions, and handles keyboard & audio in Documentary player', async () => {
+  it('plays, auto-advances, cycles playback rate (1x/1.25x/1.5x), clicks word & transcript cues, scrubs off-axis, and handles audio errors in Documentary player', async () => {
     let mqListener: ((e: MediaQueryListEvent) => void) | null = null;
     const origMatchMedia = window.matchMedia;
     Object.defineProperty(window, 'matchMedia', {
@@ -634,6 +647,22 @@ describe('storiesUiPlugin behavioral rendering', () => {
       // Optically centered Play polygon check (+16.67% shift -> 5,2.8 14,8 5,13.2)
       const mainPlayBtn = Array.from(dom.querySelectorAll('button')).find((b) => b.textContent === 'Play');
       expect(mainPlayBtn?.querySelector('polygon')?.getAttribute('points')).toBe('5,2.8 14,8 5,13.2');
+
+      // Cycle playback rate pill 1× -> 1.25× -> 1.5× -> 1×
+      const rateBtn = dom.querySelector<HTMLButtonElement>('button[aria-label^="Playback speed"]');
+      expect(rateBtn?.textContent).toBe('1×');
+      await act(async () => {
+        rateBtn?.click();
+      });
+      expect(rateBtn?.textContent).toBe('1.25×');
+      await act(async () => {
+        rateBtn?.click();
+      });
+      expect(rateBtn?.textContent).toBe('1.5×');
+      await act(async () => {
+        rateBtn?.click();
+      });
+      expect(rateBtn?.textContent).toBe('1×');
 
       // Clicking a synchronized word cue seeks directly to that word's timestamp
       const wordButtons = dom.querySelectorAll<HTMLButtonElement>('button[data-word-start-ms]');
@@ -824,7 +853,6 @@ describe('storiesUiPlugin behavioral rendering', () => {
         });
         expect(pauseSpy).toHaveBeenCalled();
 
-        // Word cue click updates audio.currentTime
         const portraitWords = portraitDom.querySelectorAll<HTMLButtonElement>('button[data-word-start-ms]');
         await act(async () => {
           portraitWords[1]?.click();
@@ -852,6 +880,11 @@ describe('storiesUiPlugin behavioral rendering', () => {
         expect(portraitDom.textContent).toContain('Opening Scene');
 
         await act(async () => {
+          audioEl.dispatchEvent(new Event('error'));
+        });
+        expect(portraitDom.textContent).toContain('Audio track could not be loaded');
+
+        await act(async () => {
           audioEl.dispatchEvent(new Event('ended'));
         });
       }
@@ -864,7 +897,7 @@ describe('storiesUiPlugin behavioral rendering', () => {
     }
   });
 
-  it('synchronizes Scroll player via IntersectionObserver and focus, and steps Map player via buttons, pins, and keyboard', async () => {
+  it('preserves Chapter 1 on initial Scroll mount, renders multi-paragraph prose, anchors right-side Map labels inward, and guards dirty Story Editor Back link', async () => {
     let ioCallback: IntersectionObserverCallback | null = null;
     const origIO = globalThis.IntersectionObserver;
     class MockIntersectionObserver implements IntersectionObserver {
@@ -888,7 +921,23 @@ describe('storiesUiPlugin behavioral rendering', () => {
       const scrollDom = await renderAt('/stories/ada-letters-scroll');
       await waitForCondition(() => (scrollDom.textContent ?? '').includes('Stage Caption One'));
 
-      const secondCard = scrollDom.querySelector('[data-beat-index="1"]');
+      // Multi-paragraph body renders distinct <p> elements inside Chapter 1
+      const firstCard = scrollDom.querySelector<HTMLElement>('[data-beat-index="0"]');
+      const secondCard = scrollDom.querySelector<HTMLElement>('[data-beat-index="1"]');
+      expect(firstCard?.querySelectorAll('p').length).toBe(2);
+
+      // Simultaneous intersection at scrollY === 0 keeps Chapter 1 active
+      await act(async () => {
+        ioCallback?.(
+          [
+            { isIntersecting: true, target: firstCard! } as unknown as IntersectionObserverEntry,
+            { isIntersecting: true, target: secondCard! } as unknown as IntersectionObserverEntry,
+          ],
+          {} as IntersectionObserver
+        );
+      });
+      expect(scrollDom.textContent).toContain('Stage Caption One');
+
       const fakeCard = document.createElement('div');
       await act(async () => {
         ioCallback?.(
@@ -902,11 +951,9 @@ describe('storiesUiPlugin behavioral rendering', () => {
       });
       expect(scrollDom.textContent).toContain('Stage Caption Two');
 
-      const focusFirstBtn = scrollDom.querySelector(
-        '[data-beat-index="0"] button'
-      ) as HTMLButtonElement | null;
+      // Clicking a scroll card activates that chapter
       await act(async () => {
-        focusFirstBtn?.focus();
+        firstCard?.click();
       });
       expect(scrollDom.textContent).toContain('Stage Caption One');
 
@@ -917,6 +964,69 @@ describe('storiesUiPlugin behavioral rendering', () => {
         focusSecondBtn?.click();
       });
       expect(scrollDom.textContent).toContain('Stage Caption Two');
+
+      // Inline Story Draft Editor + Dirty Back-link confirmation modal guard
+      const editBtn = Array.from(scrollDom.querySelectorAll('button')).find(
+        (b) => b.textContent === 'Edit Story'
+      );
+      await act(async () => {
+        editBtn?.click();
+      });
+      const titleInput = scrollDom.querySelector<HTMLInputElement>('input[name="story_title"]');
+      expect(titleInput).not.toBeNull();
+      const inputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      act(() => {
+        if (titleInput) {
+          titleInput.focus();
+          inputSetter?.call(titleInput, '  Letters in Iron-Gall Ink  ');
+          titleInput.dispatchEvent(new Event('input', { bubbles: true }));
+          titleInput.dispatchEvent(new Event('change', { bubbles: true }));
+          titleInput.blur();
+        }
+      });
+      expect(titleInput?.value).toBe('Letters in Iron-Gall Ink');
+
+      // Clicking Back link while dirty opens Discard modal; Keep Editing stays in editor
+      const backLink = Array.from(scrollDom.querySelectorAll('a')).find((a) =>
+        a.textContent?.includes('All Specialty Stories')
+      );
+      await act(async () => {
+        backLink?.click();
+      });
+      const discardModal = Array.from(scrollDom.querySelectorAll('dialog')).find((d) => d.open);
+      expect(discardModal?.textContent).toContain('Discard unsaved changes?');
+      const keepBtn = Array.from(discardModal?.querySelectorAll('button') ?? []).find(
+        (b) => b.textContent === 'Keep Editing'
+      );
+      await act(async () => {
+        keepBtn?.click();
+      });
+      expect(scrollDom.querySelector('input[name="story_title"]')).not.toBeNull();
+
+      // Save Draft Preview updates heading and displays Draft badge
+      const saveDraftBtn = Array.from(scrollDom.querySelectorAll('button')).find(
+        (b) => b.textContent === 'Save Draft Preview'
+      );
+      await act(async () => {
+        saveDraftBtn?.click();
+      });
+      expect(scrollDom.querySelector('h1')?.textContent).toBe('Letters in Iron-Gall Ink');
+      expect(scrollDom.textContent).toContain('Draft');
+
+      // Reopen editor and Reset to Published
+      const reopenEditBtn = Array.from(scrollDom.querySelectorAll('button')).find(
+        (b) => b.textContent === 'Edit Story'
+      );
+      await act(async () => {
+        reopenEditBtn?.click();
+      });
+      const resetBtn = Array.from(scrollDom.querySelectorAll('button')).find(
+        (b) => b.textContent === 'Reset to Published'
+      );
+      await act(async () => {
+        resetBtn?.click();
+      });
+      expect(scrollDom.querySelector('h1')?.textContent).toBe('Letters in Ink');
     } finally {
       globalThis.IntersectionObserver = origIO;
     }
@@ -928,6 +1038,19 @@ describe('storiesUiPlugin behavioral rendering', () => {
 
     const mapDom = await renderAt('/stories/ada-england-map');
     await waitForCondition(() => (mapDom.textContent ?? '').includes('Piccadilly, London'));
+
+    // Right-hand map pin (`x > 360`) anchors its SVG label inward (`text-anchor="end"`) so it never clips
+    const svgTexts = Array.from(mapDom.querySelectorAll('svg text'));
+    expect(svgTexts.some((t) => t.getAttribute('text-anchor') === 'end')).toBe(true);
+
+    // ArrowRight inside an <input> does not hijack map stop navigation
+    const tempInput = document.createElement('input');
+    mapDom.appendChild(tempInput);
+    await act(async () => {
+      tempInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    });
+    expect(mapDom.textContent).toContain('London Birthplace');
+    tempInput.remove();
 
     const nextStopBtn = Array.from(mapDom.querySelectorAll('button')).find(
       (b) => b.textContent === 'Next Stop'
@@ -964,11 +1087,6 @@ describe('storiesUiPlugin behavioral rendering', () => {
     const firstPin = pins[0];
     await act(async () => {
       firstPin?.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
-    });
-    expect(mapDom.textContent).toContain('London Birthplace');
-
-    await act(async () => {
-      secondPin?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
     expect(mapDom.textContent).toContain('London Birthplace');
 

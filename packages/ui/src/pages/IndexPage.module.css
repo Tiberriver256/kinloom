@@ -1,6 +1,21 @@
 /* ==========================================================================
    Page 1: Paper & Ink Family Folio Index (/)
    ========================================================================== */
+@keyframes index-filters-popover-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.index-error-banner {
+  margin-bottom: 18px;
+}
+
 .index-banner {
   border-bottom: none;
   padding: 0 0 12px;
@@ -100,7 +115,7 @@
   gap: 5px;
   flex-shrink: 0;
   min-height: var(--control-height-md);
-  padding: 6px 14px;
+  padding: 6px 13px 6px 11px;
   border: var(--border-width-thin) solid var(--border-action-primary);
   border-radius: var(--radius-control);
   background: var(--surface-action-primary);
@@ -113,9 +128,20 @@
   cursor: pointer;
   touch-action: manipulation;
   transition:
-    background-color 0.15s ease,
-    border-color 0.15s ease,
-    opacity 0.15s ease;
+    background-color 0.14s ease-out,
+    border-color 0.14s ease-out,
+    opacity 0.14s ease-out,
+    transform 0.1s ease-out;
+}
+
+.index-add-person-btn:active:not(:disabled),
+.index-view-btn:active:not(:disabled),
+.index-filter-bar .index-media-filter-btn:active:not(:disabled),
+.index-filter-bar .index-clear-btn:active:not(:disabled),
+.index-filters-sheet-close:active:not(:disabled),
+.index-section-expand-btn:active:not(:disabled),
+.living-toggle-btn:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 .index-add-person-btn:focus-visible {
@@ -144,7 +170,7 @@
   background: var(--surface-card);
   border: 1px solid var(--border-mat);
   box-shadow: var(--shadow-print);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
 }
 
 .index-frontispiece-img {
@@ -154,6 +180,7 @@
   max-height: 170px;
   object-fit: cover;
   filter: sepia(0.1) contrast(1.02);
+  border-radius: var(--radius-sm);
 }
 
 .index-frontispiece-caption {
@@ -197,11 +224,19 @@
   display: none;
 }
 
-.index-search-input {
+.index-search-field {
+  position: relative;
   order: 1;
   flex: 1 1 220px;
   min-width: 180px;
   max-width: 320px;
+  display: flex;
+  align-items: center;
+}
+
+.index-search-input {
+  width: 100%;
+  min-width: 0;
   min-height: var(--control-height-md);
   padding: 6px 12px;
   border: var(--border-width-thin) solid var(--border-control);
@@ -210,9 +245,20 @@
   font-family: var(--font-ui);
   font-size: var(--text-sm);
   color: var(--text-primary);
+  box-sizing: border-box;
   transition:
-    background-color 0.14s ease,
-    border-color 0.14s ease;
+    background-color 0.14s ease-out,
+    border-color 0.14s ease-out;
+}
+
+.index-search-input:global(.has-clear) {
+  padding-right: 36px;
+}
+
+.index-search-input::-webkit-search-cancel-button,
+.index-search-input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
 }
 
 .index-search-input:focus,
@@ -221,6 +267,40 @@
   border-color: var(--accent-primary);
   outline: var(--border-width-emphasis) solid var(--action-focus);
   outline-offset: 2px;
+}
+
+.index-search-clear-btn {
+  position: absolute;
+  right: 3px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--text-base);
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color 120ms ease-out,
+    color 120ms ease-out;
+}
+
+.index-search-clear-btn:active:not(:disabled) {
+  transform: translateY(-50%) scale(0.95);
+}
+
+.index-search-clear-btn:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: 1px;
 }
 
 .index-view-segmented {
@@ -240,18 +320,17 @@
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--text-primary);
+  color: var(--text-secondary);
   font-family: var(--font-ui);
   font-size: var(--text-xs);
-  font-weight: 500;
+  font-weight: 600;
   padding: 5px 12px;
   cursor: pointer;
   touch-action: manipulation;
   white-space: nowrap;
   transition:
-    background-color 0.14s ease,
-    color 0.14s ease,
-    box-shadow 0.14s ease;
+    color 80ms ease-out,
+    transform 100ms ease-out;
 }
 
 .index-view-btn:focus-visible {
@@ -299,9 +378,12 @@
   font-family: var(--font-ui);
   font-variant-numeric: tabular-nums;
   font-size: var(--text-xs);
-  font-weight: 500;
+  font-weight: 600;
   color: var(--text-primary);
   touch-action: manipulation;
+  transition:
+    border-color 120ms ease-out,
+    transform 100ms ease-out;
 }
 
 .index-filter-bar .index-media-filter-btn:focus-visible {
@@ -329,6 +411,10 @@
   font-weight: 600;
   color: var(--accent-primary);
   touch-action: manipulation;
+  transition:
+    background-color 0.14s ease-out,
+    color 0.14s ease-out,
+    transform 0.1s ease-out;
 }
 
 .index-filter-bar .index-clear-btn:focus-visible,
@@ -411,7 +497,7 @@
   flex-shrink: 0;
   border-radius: var(--radius-sm);
   touch-action: manipulation;
-  transition: color 0.14s ease;
+  transition: color 0.14s ease-out;
 }
 
 .index-era-snapshot-link:focus-visible {
@@ -460,8 +546,8 @@
   min-width: 0;
   touch-action: manipulation;
   transition:
-    background-color 0.15s ease,
-    border-color 0.15s ease;
+    background-color 0.15s ease-out,
+    border-color 0.15s ease-out;
 }
 
 .person-card:focus-visible {
@@ -566,7 +652,7 @@
 
 .index-section-expand-btn {
   border: 1px solid transparent;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   padding: 7px 14px;
   background: var(--surface-linen);
   color: var(--text-primary);
@@ -595,7 +681,7 @@
 
 .living-toggle-btn {
   border: 1px solid transparent;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   padding: 7px 14px;
   background: var(--surface-linen);
   color: var(--text-primary);
@@ -626,7 +712,7 @@
   text-decoration: none;
   color: var(--text-primary);
   touch-action: manipulation;
-  transition: background-color 0.14s ease;
+  transition: background-color 0.14s ease-out;
 }
 
 .living-row-main {
@@ -697,8 +783,10 @@
 }
 
 .index-export-link:disabled {
-  opacity: 0.45;
+  opacity: 0.5;
   cursor: not-allowed;
+  text-decoration: none;
+  border-bottom-color: transparent;
 }
 
 .index-export-status {
@@ -735,6 +823,11 @@
     color: var(--text-on-action-primary);
   }
 
+  .index-search-clear-btn:hover {
+    background: var(--surface-linen);
+    color: var(--surface-header);
+  }
+
   .index-view-btn:hover {
     color: var(--surface-header);
   }
@@ -748,6 +841,11 @@
     background: var(--surface-muted);
     border-color: transparent;
     color: var(--surface-header);
+  }
+
+  .index-filter-bar .index-media-filter-btn:global(.active):hover {
+    background: var(--surface-action-primary-hover);
+    color: var(--text-on-action-primary);
   }
 
   .index-filter-bar .index-clear-btn:hover {
@@ -785,11 +883,33 @@
 @media (prefers-reduced-motion: reduce) {
   .index-add-person-btn,
   .index-search-input,
+  .index-search-clear-btn,
   .index-view-btn,
+  .index-filter-bar .index-media-filter-btn,
+  .index-filter-bar .index-clear-btn,
+  .index-filter-bar .index-toolbar-primary button.index-filters-toggle-btn,
   .index-era-snapshot-link,
   .person-card,
   .living-row-link {
     transition: none;
+  }
+
+  .index-filters-panel:global(.is-open) {
+    animation: none;
+  }
+
+  .index-add-person-btn:active:not(:disabled),
+  .index-view-btn:active:not(:disabled),
+  .index-filter-bar .index-media-filter-btn:active:not(:disabled),
+  .index-filter-bar .index-clear-btn:active:not(:disabled),
+  .index-filters-sheet-close:active:not(:disabled),
+  .index-section-expand-btn:active:not(:disabled),
+  .living-toggle-btn:active:not(:disabled) {
+    transform: none;
+  }
+
+  .index-search-clear-btn:active:not(:disabled) {
+    transform: translateY(-50%);
   }
 }
 
@@ -859,7 +979,7 @@
 
   .index-add-person-btn {
     min-height: var(--control-height-touch);
-    padding: 0 13px;
+    padding: 0 13px 0 11px;
   }
 
   .index-filter-bar {
@@ -867,10 +987,25 @@
     margin-bottom: 8px;
   }
 
+  .index-search-field {
+    max-width: none;
+    min-height: var(--control-height-touch);
+  }
+
   .index-search-input {
     max-width: none;
     min-height: var(--control-height-touch);
     font-size: var(--text-base);
+  }
+
+  .index-search-input:global(.has-clear) {
+    padding-right: 44px;
+  }
+
+  .index-search-clear-btn {
+    right: 0;
+    width: var(--control-height-touch);
+    height: var(--control-height-touch);
   }
 
   .index-view-btn {
@@ -883,6 +1018,12 @@
   .index-filter-bar select.index-branch-select,
   .index-filter-bar .index-media-filter-btn,
   .index-filter-bar .index-clear-btn {
+    min-height: var(--control-height-touch);
+    display: inline-flex;
+    align-items: center;
+  }
+
+  :global(.empty-state-notice-action) :is(button, a).index-empty-action-btn {
     min-height: var(--control-height-touch);
     display: inline-flex;
     align-items: center;
@@ -923,8 +1064,8 @@
     font-size: var(--text-lg);
   }
 
-  .index-section-expand-btn,
-  .living-toggle-btn {
+  button.index-section-expand-btn,
+  button.living-toggle-btn {
     min-height: var(--control-height-touch);
   }
 
@@ -946,16 +1087,20 @@
 }
 
 @media (max-width: 640px) {
+  .index-page-main {
+    padding-top: 10px;
+  }
+
   .index-banner {
-    padding: 0 0 4px;
-    margin-bottom: 4px;
-    gap: 4px;
+    padding: 0 0 2px;
+    margin-bottom: 2px;
+    gap: 2px;
   }
 
   .index-frontispiece {
     border-bottom: none;
-    padding: 0 0 4px;
-    margin-bottom: 4px;
+    padding: 0 0 2px;
+    margin-bottom: 2px;
   }
 
   .index-banner-head {
@@ -970,12 +1115,12 @@
 
   .index-add-person-btn {
     min-height: var(--control-height-touch);
-    padding: 0 12px;
+    padding: 0 12px 0 10px;
     font-size: var(--text-xs);
   }
 
   .index-banner-meta-row {
-    margin-top: 2px;
+    margin-top: 0;
     gap: 2px 10px;
   }
 
@@ -987,7 +1132,7 @@
     display: inline-flex;
     align-items: center;
     min-height: var(--control-height-touch);
-    padding: 6px 4px;
+    padding: 4px 4px;
     font-size: var(--text-xs);
   }
 
@@ -1014,7 +1159,8 @@
 
   /* Single-row compact mobile browse bar */
   .index-filter-bar {
-    margin-bottom: 8px;
+    padding: 0;
+    margin-bottom: 4px;
   }
 
   .index-filter-actions {
@@ -1046,15 +1192,15 @@
     justify-content: center;
   }
 
-  .index-filter-bar .index-filters-toggle-btn {
+  .index-filter-bar .index-toolbar-primary button.index-filters-toggle-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 6px;
     min-height: var(--control-height-touch);
-    padding: 0 12px;
+    padding: 0 12px 0 10px;
     border-radius: var(--radius-control);
-    border: 1px solid transparent;
+    border: 1px solid var(--border-decorative);
     background: var(--surface-linen);
     color: var(--text-primary);
     font-family: var(--font-ui);
@@ -1064,15 +1210,22 @@
     flex-shrink: 0;
     box-sizing: border-box;
     touch-action: manipulation;
+    transition:
+      border-color 120ms ease-out,
+      transform 100ms ease-out;
   }
 
-  .index-filter-bar .index-filters-toggle-btn:global(.has-active) {
+  .index-filter-bar .index-toolbar-primary button.index-filters-toggle-btn:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  .index-filter-bar .index-toolbar-primary button.index-filters-toggle-btn:global(.has-active) {
     border-color: var(--accent-primary);
     background: var(--surface-linen);
     color: var(--surface-header);
   }
 
-  .index-filter-bar .index-filters-toggle-btn:global(.active) {
+  .index-filter-bar .index-toolbar-primary button.index-filters-toggle-btn:global(.active) {
     background: var(--surface-header);
     border-color: var(--surface-header);
     border-bottom: 1px solid var(--surface-header);
@@ -1096,12 +1249,15 @@
     line-height: 1;
   }
 
-  .index-filter-bar .index-filters-toggle-btn:global(.active) .index-filters-badge {
+  .index-filter-bar
+    .index-toolbar-primary
+    button.index-filters-toggle-btn:global(.active)
+    .index-filters-badge {
     background: var(--surface-card);
     color: var(--surface-header);
   }
 
-  /* Collapsible mobile Filters popover */
+  /* Collapsible mobile Filters popover — concentric R_outer (12px) = R_inner (4px) + padding (8px) */
   .index-filters-panel {
     display: none;
   }
@@ -1116,14 +1272,16 @@
     left: 0;
     right: 0;
     z-index: 42;
-    padding: 12px;
+    padding: 8px;
     background: var(--surface-card);
     border: var(--border-width-thin) solid var(--border-decorative);
-    border-radius: var(--radius-control);
+    border-radius: var(--radius-sheet);
     box-shadow: var(--shadow-active);
     max-height: calc(100dvh - 180px);
     overflow-y: auto;
     overscroll-behavior: contain;
+    transform-origin: top right;
+    animation: index-filters-popover-enter 140ms cubic-bezier(0.16, 1, 0.3, 1);
   }
 
   .index-filters-sheet-header {
@@ -1139,7 +1297,8 @@
     font-family: var(--font-ui);
     font-size: var(--text-xs);
     font-weight: 700;
-    letter-spacing: 0.04em;
+    font-feature-settings: "case" 1;
+    letter-spacing: 0.05em;
     text-transform: uppercase;
     color: var(--text-secondary);
   }
@@ -1157,6 +1316,14 @@
     font-weight: 600;
     cursor: pointer;
     touch-action: manipulation;
+  }
+
+  .index-filters-panel .index-search-field {
+    order: 0;
+    flex: 0 0 auto;
+    width: 100%;
+    min-width: 0;
+    max-width: none;
   }
 
   .index-filters-panel .index-search-input {
@@ -1218,11 +1385,15 @@
   }
 
   .index-section-header:global(.is-first) {
-    margin-top: 8px;
+    margin: 4px 0 0;
+  }
+
+  .index-section-heading {
+    padding-bottom: 4px;
   }
 
   .person-card {
-    padding: 16px 2px;
+    padding: 15px 2px;
     gap: 14px;
   }
 }

@@ -7,7 +7,17 @@ export type ArchivalWallPrintPreset =
   | 'celestial-astrolabe'
   | 'braided-lithograph';
 
-export type ArchivalWallPrintSize = '24x36' | '36x24' | '30x30' | '48x30';
+export type ArchivalWallPrintSize = '18x24' | '24x36' | '36x24' | '30x30' | '48x30' | 'a2';
+
+export type ArchivalWallPrintPalette = 'parchment' | 'nocturne' | 'blueprint';
+
+export interface ArchivalWallPrintPaletteMeta {
+  readonly id: ArchivalWallPrintPalette;
+  readonly label: string;
+  readonly shortLabel: string;
+  readonly description: string;
+  readonly darkTheme: boolean;
+}
 
 export interface ArchivalWallPrintPresetMeta {
   readonly id: ArchivalWallPrintPreset;
@@ -16,6 +26,7 @@ export interface ArchivalWallPrintPresetMeta {
   readonly subtitle: string;
   readonly historicalInspiration: string;
   readonly recommendedSize: ArchivalWallPrintSize;
+  readonly defaultPalette: ArchivalWallPrintPalette;
   readonly darkTheme: boolean;
 }
 
@@ -28,7 +39,39 @@ export interface ArchivalWallPrintSizeSpec {
   readonly label: string;
 }
 
+export const ARCHIVAL_WALL_PRINT_PALETTES: readonly ArchivalWallPrintPaletteMeta[] = [
+  {
+    id: 'parchment',
+    label: 'Warm Rag Vellum',
+    shortLabel: 'Parchment',
+    description: 'Warm archival rag paper with deep iron-gall & burnished ochre inks',
+    darkTheme: false,
+  },
+  {
+    id: 'nocturne',
+    label: 'Nocturnal Indigo & Brass',
+    shortLabel: 'Nocturne',
+    description: 'Midnight celestial observatory ground with ivory & gilded brass linework',
+    darkTheme: true,
+  },
+  {
+    id: 'blueprint',
+    label: 'Prussian Cyanotype',
+    shortLabel: 'Blueprint',
+    description: '1842 Herschel ferric-ferrocyanide architectural blue with cotton-white & chalk-gold ink',
+    darkTheme: true,
+  },
+];
+
 export const ARCHIVAL_WALL_PRINT_SIZES: Readonly<Record<ArchivalWallPrintSize, ArchivalWallPrintSizeSpec>> = {
+  '18x24': {
+    id: '18x24',
+    widthIn: 18,
+    heightIn: 24,
+    widthPx: 1800,
+    heightPx: 2400,
+    label: '18" × 24" Gallery Frame',
+  },
   '24x36': {
     id: '24x36',
     widthIn: 24,
@@ -61,6 +104,14 @@ export const ARCHIVAL_WALL_PRINT_SIZES: Readonly<Record<ArchivalWallPrintSize, A
     heightPx: 3000,
     label: '48" × 30" Panoramic Atlas',
   },
+  a2: {
+    id: 'a2',
+    widthIn: 16.54,
+    heightIn: 23.39,
+    widthPx: 1654,
+    heightPx: 2339,
+    label: 'A2 Archival Sheet (420 × 594 mm)',
+  },
 };
 
 export const ARCHIVAL_WALL_PRINT_PRESETS: readonly ArchivalWallPrintPresetMeta[] = [
@@ -71,6 +122,7 @@ export const ARCHIVAL_WALL_PRINT_PRESETS: readonly ArchivalWallPrintPresetMeta[]
     subtitle: 'Minard & Marey migration atlas with place bands, events, and photo frieze',
     historicalInspiration: 'After Minard (1869), Marey (1885) & Adams (1871)',
     recommendedSize: '48x30',
+    defaultPalette: 'parchment',
     darkTheme: false,
   },
   {
@@ -80,6 +132,7 @@ export const ARCHIVAL_WALL_PRINT_PRESETS: readonly ArchivalWallPrintPresetMeta[]
     subtitle: 'Illuminated vertical pedigree scroll with medallion cameos and marginalia',
     historicalInspiration: 'After the 15th-century Canterbury Roll & UPenn Ms. Roll 1066',
     recommendedSize: '24x36',
+    defaultPalette: 'parchment',
     darkTheme: false,
   },
   {
@@ -89,6 +142,7 @@ export const ARCHIVAL_WALL_PRINT_PRESETS: readonly ArchivalWallPrintPresetMeta[]
     subtitle: 'Copperplate chronological lifespans grouped by family branch',
     historicalInspiration: 'After Joseph Priestley (1765)',
     recommendedSize: '36x24',
+    defaultPalette: 'parchment',
     darkTheme: false,
   },
   {
@@ -98,6 +152,7 @@ export const ARCHIVAL_WALL_PRINT_PRESETS: readonly ArchivalWallPrintPresetMeta[]
     subtitle: 'Nocturnal indigo & brass orbital astrolabe centered on a focal union',
     historicalInspiration: 'After 18th-c. German Ahnentafeln & Cellarius Celestial Atlases',
     recommendedSize: '30x30',
+    defaultPalette: 'nocturne',
     darkTheme: true,
   },
   {
@@ -107,6 +162,7 @@ export const ARCHIVAL_WALL_PRINT_PRESETS: readonly ArchivalWallPrintPresetMeta[]
     subtitle: 'Left-to-right architectural warp-and-weft lineage with generational census',
     historicalInspiration: 'Kinloom Signature Architectural Loom Lithograph',
     recommendedSize: '36x24',
+    defaultPalette: 'parchment',
     darkTheme: false,
   },
 ];
@@ -114,6 +170,7 @@ export const ARCHIVAL_WALL_PRINT_PRESETS: readonly ArchivalWallPrintPresetMeta[]
 export interface ArchivalWallPrintOptions {
   readonly preset?: ArchivalWallPrintPreset | undefined;
   readonly size?: ArchivalWallPrintSize | undefined;
+  readonly palette?: ArchivalWallPrintPalette | undefined;
   readonly focalPersonId?: string | undefined;
   readonly archiveTitle?: string | undefined;
   readonly archiveSubtitle?: string | undefined;
@@ -138,6 +195,7 @@ export interface ArchivalWallPrintStats {
 
 export interface ArchivalWallPrintResult {
   readonly preset: ArchivalWallPrintPreset;
+  readonly palette: ArchivalWallPrintPalette;
   readonly svg: string;
   readonly widthPx: number;
   readonly heightPx: number;

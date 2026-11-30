@@ -1,7 +1,7 @@
 import type React from 'react';
 import { useRef } from 'react';
 import { useOptionalOnboarding } from '../context/OnboardingContext.js';
-import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
+import { getFocusableElements, useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
 import { cx } from '../lib/cx.js';
 import styles from './GuideOverlays.module.css';
 import { TutorialModal } from './tutorials/TutorialModal.js';
@@ -14,13 +14,20 @@ interface ShortcutEntry {
 const KEYBOARD_SHORTCUTS: readonly ShortcutEntry[] = [
   { keys: ['/', 'Ctrl/Cmd + K'], label: 'Open global archive search' },
   { keys: ['Esc'], label: 'Close the topmost dialog, drawer, or menu' },
-  { keys: ['Arrow Left', 'Arrow Right'], label: 'Move across Evidence tabs and media lightbox items' },
+  {
+    keys: ['Arrow Left', 'Arrow Right'],
+    label: 'Step through Archive Guide tutorials, Evidence tabs, and media lightbox items',
+  },
+  {
+    keys: ['Arrow Up', 'Arrow Down'],
+    label: 'Switch chapters in the Archive Guide sidebar',
+  },
   { keys: ['Tab', 'Shift + Tab'], label: 'Move keyboard focus through interactive controls' },
 ];
 
 export const KeyboardShortcutsDialog: React.FC = () => {
   const onboarding = useOptionalOnboarding();
-  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const cardRef = useRef<HTMLDivElement | null>(null);
   const open = Boolean(onboarding?.shortcutsDialogOpen);
 
   const dialogRef = useDialogFocusTrap<HTMLDialogElement>({
@@ -28,12 +35,26 @@ export const KeyboardShortcutsDialog: React.FC = () => {
     onClose: () => {
       onboarding?.closeShortcutsDialog();
     },
-    initialFocusRef: closeBtnRef,
+    initialFocusRef: cardRef,
   });
 
   if (!open || !onboarding) {
     return null;
   }
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLDialogElement>): void => {
+    if (event.key === 'Tab' && event.shiftKey && document.activeElement === cardRef.current) {
+      const container = dialogRef.current;
+      if (container) {
+        const focusables = getFocusableElements(container);
+        const last = focusables.at(-1);
+        if (last) {
+          event.preventDefault();
+          last.focus();
+        }
+      }
+    }
+  };
 
   return (
     <dialog
@@ -43,19 +64,19 @@ export const KeyboardShortcutsDialog: React.FC = () => {
       aria-labelledby="kinloom-shortcuts-title"
       aria-describedby="kinloom-shortcuts-desc"
       className={cx(styles, 'guide-dialog-backdrop')}
+      onKeyDown={handleKeyDown}
     >
-      <div className={cx(styles, 'guide-dialog-card')}>
+      <div ref={cardRef} tabIndex={-1} className={cx(styles, 'guide-dialog-card')}>
         <div className={cx(styles, 'guide-dialog-header')}>
           <div>
             <h2 id="kinloom-shortcuts-title" className={cx(styles, 'guide-dialog-title')}>
               Keyboard Shortcuts
             </h2>
             <p id="kinloom-shortcuts-desc" className={cx(styles, 'guide-dialog-desc')}>
-              Navigate the archive quickly without leaving your keyboard.
+              Navigate the Reading Room, Evidence views, and family records without leaving your keyboard.
             </p>
           </div>
           <button
-            ref={closeBtnRef}
             type="button"
             className={cx(styles, 'guide-dialog-close')}
             onClick={onboarding.closeShortcutsDialog}

@@ -49,8 +49,9 @@ export const EvidenceSourcesTab: React.FC<EvidenceSourcesTabProps> = ({
         </h2>
         <input
           type="search"
+          spellCheck={false}
           className={cx(controlStyles, 'search-input')}
-          placeholder="Filter sources or repositories (e.g. Census, NARA, Vital, County)…"
+          placeholder="Filter sources or repositories…"
           value={sourceQuery}
           onChange={(e) => {
             onSourceQueryChange(e.target.value);
@@ -68,7 +69,7 @@ export const EvidenceSourcesTab: React.FC<EvidenceSourcesTabProps> = ({
             body={
               totalSourceCount === 0
                 ? 'Catalog primary census, vital, and archival sources so every milestone links back to verifiable evidence.'
-                : `No cataloged sources matched "${sourceQuery.trim()}".`
+                : `No cataloged sources matched “${sourceQuery.trim()}”.`
             }
             action={
               sourceQuery.trim() ? (

@@ -1,10 +1,9 @@
 import type React from 'react';
-import { useId } from 'react';
+import { useId, useMemo } from 'react';
 import { ArchivalPageShell } from '../../components/ArchivalLayout.js';
 import { ExplorerTopBar } from '../../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../../components/KinloomFooter.js';
 import { cx } from '../../lib/cx.js';
-import { formatArchivalTimestamp } from '../../lib/formatTimestamp.js';
 import {
   formatCostCadenceLabel,
   formatCostCategoryLabel,
@@ -14,6 +13,11 @@ import {
 import layoutStyles from '../../styles/Layout.module.css';
 import styles from './OpenFinance.module.css';
 import { useOpenFinanceContext } from './OpenFinanceContext.js';
+import {
+  buildCategoryMonthlyBars,
+  formatTabularUtcDate,
+  parseCostItemMetadata,
+} from './receiptNotesHelper.js';
 
 export const OpenFinanceSupportPage: React.FC = () => {
   const { summary, loading, error } = useOpenFinanceContext();
@@ -21,7 +25,14 @@ export const OpenFinanceSupportPage: React.FC = () => {
 
   const goalHeadingId = `${idPrefix}-goal-heading`;
   const platformsHeadingId = `${idPrefix}-platforms-heading`;
+  const categoryHeadingId = `${idPrefix}-category-heading`;
   const ledgerHeadingId = `${idPrefix}-ledger-heading`;
+
+  const categoryBars = useMemo(
+    () =>
+      summary ? buildCategoryMonthlyBars(summary.cost_items, summary.totals.monthly_operating_cents) : [],
+    [summary]
+  );
 
   const renderContent = (): React.ReactNode => {
     if (loading && !summary) {
@@ -68,6 +79,8 @@ export const OpenFinanceSupportPage: React.FC = () => {
     const showKpiGrid = hasCostItems || hasPlatforms;
     const progressMax = fundingGoal && fundingGoal.target_cents > 0 ? fundingGoal.target_cents : 1;
     const progressVal = fundingGoal ? Math.min(progressMax, fundingGoal.received_cents) : 0;
+    const dailyEquivalentCents =
+      totals.annual_operating_cents > 0 ? Math.max(1, Math.round(totals.annual_operating_cents / 365)) : 0;
 
     return (
       <div data-testid="open-finance-support-page">
@@ -96,7 +109,16 @@ export const OpenFinanceSupportPage: React.FC = () => {
                   >
                     {formatUiCurrencyCents(totals.monthly_operating_cents, currency)}
                   </span>
-                  <span className={cx(styles, 'of-kpi-meta')}>Average monthly recurring cost</span>
+                  <span className={cx(styles, 'of-kpi-meta')}>
+                    {dailyEquivalentCents > 0 ? (
+                      <>
+                        ~<span translate="no">{formatUiCurrencyCents(dailyEquivalentCents, currency)}</span>
+                        /day recurring pace
+                      </>
+                    ) : (
+                      'Average monthly recurring cost'
+                    )}
+                  </span>
                 </div>
                 <div className={cx(styles, 'of-kpi-card')}>
                   <span className={cx(styles, 'of-kpi-label')}>Annual Operating Cost</span>
@@ -179,9 +201,9 @@ export const OpenFinanceSupportPage: React.FC = () => {
                 <>
                   {' '}
                   Updated as of{' '}
-                  <span className={cx(styles, 'of-nowrap')} translate="no">
+                  <time dateTime={fundingGoal.as_of_date} className={cx(styles, 'of-nowrap')} translate="no">
                     {fundingGoal.as_of_date}
-                  </span>
+                  </time>
                   .
                 </>
               )}
@@ -235,6 +257,47 @@ export const OpenFinanceSupportPage: React.FC = () => {
           </section>
         )}
 
+        {categoryBars.length > 0 && (
+          <section
+            className={cx(styles, 'of-section')}
+            aria-labelledby={categoryHeadingId}
+            data-testid="open-finance-category-bars"
+          >
+            <div className={cx(styles, 'of-section-head')}>
+              <h2 id={categoryHeadingId} className={cx(styles, 'of-section-title')}>
+                Monthly Cost by Category
+              </h2>
+              <span className={cx(styles, 'of-section-meta')} translate="no">
+                0-baseline share of {formatUiCurrencyCents(totals.monthly_operating_cents, currency)}/mo
+              </span>
+            </div>
+            <ul className={cx(styles, 'of-cat-list')}>
+              {categoryBars.map((row) => (
+                <li key={row.category} className={cx(styles, 'of-cat-row')}>
+                  <div className={cx(styles, 'of-cat-row-top')}>
+                    <span className={cx(styles, 'of-cat-name')}>
+                      {row.label}{' '}
+                      <span className={cx(styles, 'of-cat-count')}>
+                        ({row.itemCount} {row.itemCount === 1 ? 'item' : 'items'})
+                      </span>
+                    </span>
+                    <span className={cx(styles, 'of-cat-figures')} translate="no">
+                      {formatUiCurrencyCents(row.monthlyCents, currency)}/mo · {row.sharePercent.toFixed(1)}%
+                      ({formatUiCurrencyCents(row.annualCents, currency)}/yr)
+                    </span>
+                  </div>
+                  <div className={cx(styles, 'of-cat-bar-track')} aria-hidden="true">
+                    <div
+                      className={cx(styles, 'of-cat-bar-fill')}
+                      style={{ width: `${row.sharePercent}%` }}
+                    />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
         <section
           className={cx(styles, 'of-section')}
           aria-labelledby={ledgerHeadingId}
@@ -246,7 +309,10 @@ export const OpenFinanceSupportPage: React.FC = () => {
             </h2>
             {summary.updated_at && (
               <span className={cx(styles, 'of-section-meta')}>
-                Updated {formatArchivalTimestamp(summary.updated_at)}
+                Updated{' '}
+                <time dateTime={summary.updated_at} translate="no">
+                  {formatTabularUtcDate(summary.updated_at)}
+                </time>
               </span>
             )}
           </div>
@@ -282,38 +348,66 @@ export const OpenFinanceSupportPage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody>
-                  {summary.cost_items.map((item) => (
-                    <tr key={item.id}>
-                      <th scope="row" className={cx(styles, 'of-expense-cell')}>
-                        {item.label}
-                        {item.notes && <span className={cx(styles, 'of-item-notes')}>{item.notes}</span>}
-                      </th>
-                      <td data-label="Category">
-                        <span className={cx(styles, 'of-pill')}>
-                          {formatCostCategoryLabel(item.category)}
-                        </span>
-                      </td>
-                      <td data-label="Cadence" className={cx(styles, 'of-nowrap')}>
-                        {formatCostCadenceLabel(item.cadence)}
-                      </td>
-                      <td data-label="Vendor" className={cx(styles, 'of-nowrap')}>
-                        {item.vendor ?? '—'}
-                      </td>
-                      <td data-label="Billed Amount" className={cx(styles, 'of-table-num')} translate="no">
-                        {formatUiCurrencyCents(item.amount_cents, currency)}
-                      </td>
-                      <td data-label="Monthly Equiv." className={cx(styles, 'of-table-num')} translate="no">
-                        {item.cadence === 'one_time'
-                          ? '—'
-                          : formatUiCurrencyCents(item.monthly_equivalent_cents, currency)}
-                      </td>
-                      <td data-label="Annual Equiv." className={cx(styles, 'of-table-num')} translate="no">
-                        {item.cadence === 'one_time'
-                          ? '—'
-                          : formatUiCurrencyCents(item.annual_equivalent_cents, currency)}
-                      </td>
-                    </tr>
-                  ))}
+                  {summary.cost_items.map((item) => {
+                    const meta = parseCostItemMetadata(
+                      item as typeof item & { receipt_url?: unknown; incurred_date?: unknown }
+                    );
+                    return (
+                      <tr key={item.id}>
+                        <th scope="row" className={cx(styles, 'of-expense-cell')}>
+                          <span>{item.label}</span>
+                          {meta.incurredDate && (
+                            <time
+                              dateTime={meta.incurredDate}
+                              className={cx(styles, 'of-item-date')}
+                              translate="no"
+                            >
+                              {meta.incurredDate}
+                            </time>
+                          )}
+                          {meta.cleanNotes && (
+                            <span className={cx(styles, 'of-item-notes')}>{meta.cleanNotes}</span>
+                          )}
+                        </th>
+                        <td data-label="Category">
+                          <span className={cx(styles, 'of-pill')}>
+                            {formatCostCategoryLabel(item.category)}
+                          </span>
+                        </td>
+                        <td data-label="Cadence" className={cx(styles, 'of-nowrap')}>
+                          {formatCostCadenceLabel(item.cadence)}
+                        </td>
+                        <td data-label="Vendor" className={cx(styles, 'of-vendor-cell')}>
+                          <span>{item.vendor ?? '—'}</span>
+                          {meta.receiptUrl && (
+                            <a
+                              href={meta.receiptUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className={cx(styles, 'of-receipt-link')}
+                              data-testid={`open-finance-receipt-${item.id}`}
+                              aria-label={`View receipt for ${item.label} (opens external site)`}
+                            >
+                              Receipt ↗
+                            </a>
+                          )}
+                        </td>
+                        <td data-label="Billed Amount" className={cx(styles, 'of-table-num')} translate="no">
+                          {formatUiCurrencyCents(item.amount_cents, currency)}
+                        </td>
+                        <td data-label="Monthly Equiv." className={cx(styles, 'of-table-num')} translate="no">
+                          {item.cadence === 'one_time'
+                            ? '—'
+                            : formatUiCurrencyCents(item.monthly_equivalent_cents, currency)}
+                        </td>
+                        <td data-label="Annual Equiv." className={cx(styles, 'of-table-num')} translate="no">
+                          {item.cadence === 'one_time'
+                            ? '—'
+                            : formatUiCurrencyCents(item.annual_equivalent_cents, currency)}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
                 <tfoot>
                   <tr>

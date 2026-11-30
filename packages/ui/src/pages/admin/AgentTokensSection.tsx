@@ -5,11 +5,15 @@ import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import wikiFormStyles from '../../components/wiki/WikiForms.module.css';
 import wikiPanelStyles from '../../components/wiki/WikiPanels.module.css';
 import { cx, joinClasses } from '../../lib/cx.js';
-import { formatArchivalTimestamp } from '../../lib/formatTimestamp.js';
 import controlStyles from '../../styles/Controls.module.css';
 import layoutStyles from '../../styles/Layout.module.css';
 import navStyles from './AdminNavShell.module.css';
-import { type AdminConfirmState, formatTokenScopeLabel, middleTruncateIdentifier } from './adminHelpers.js';
+import {
+  type AdminConfirmState,
+  formatTabularIsoDate,
+  formatTokenScopeLabel,
+  middleTruncateIdentifier,
+} from './adminHelpers.js';
 
 export interface AgentTokensSectionProps {
   readonly tokens: readonly PublicAgentTokenRecord[];
@@ -17,12 +21,14 @@ export interface AgentTokensSectionProps {
   readonly tokenScope: AgentTokenScope;
   readonly revealedSecret: CreatedAgentTokenResponse | null;
   readonly copiedSecret: boolean;
+  readonly copiedKey?: string | null;
   readonly busyKey: string | null;
   readonly pendingConfirm: AdminConfirmState | null;
   readonly onTokenLabelChange: (value: string) => void;
   readonly onTokenScopeChange: (value: AgentTokenScope) => void;
   readonly onCreateToken: (event: React.FormEvent) => Promise<void>;
   readonly onCopySecret: () => void;
+  readonly onCopyText?: (key: string, text: string) => void;
   readonly onDismissSecret: () => void;
   readonly onSetPendingConfirm: (next: AdminConfirmState | null) => void;
   readonly onRevokeToken: (tokenId: string) => Promise<void>;
@@ -34,19 +40,21 @@ export const AgentTokensSection: React.FC<AgentTokensSectionProps> = ({
   tokenScope,
   revealedSecret,
   copiedSecret,
+  copiedKey,
   busyKey,
   pendingConfirm,
   onTokenLabelChange,
   onTokenScopeChange,
   onCreateToken,
   onCopySecret,
+  onCopyText,
   onDismissSecret,
   onSetPendingConfirm,
   onRevokeToken,
 }) => (
   <section
     id="agent-tokens"
-    className={cx(layoutStyles, 'place-map-box')}
+    className={joinClasses(cx(layoutStyles, 'place-map-box'), cx(navStyles, 'admin-anchor-section'))}
     aria-labelledby="admin-tokens-heading"
   >
     <h2 id="admin-tokens-heading" className={cx(wikiPanelStyles, 'wiki-section-title')}>
@@ -129,7 +137,11 @@ export const AgentTokensSection: React.FC<AgentTokensSectionProps> = ({
             </svg>
             <span>{copiedSecret ? 'Copied' : 'Copy Secret'}</span>
           </button>
-          <button type="button" className={cx(controlStyles, 'pill-btn')} onClick={onDismissSecret}>
+          <button
+            type="button"
+            className={cx(wikiChromeStyles, 'wiki-btn-secondary wiki-btn-sm')}
+            onClick={onDismissSecret}
+          >
             Dismiss
           </button>
         </div>
@@ -142,7 +154,7 @@ export const AgentTokensSection: React.FC<AgentTokensSectionProps> = ({
           role="note"
           eyebrow="Automation & Backups"
           title="No scoped agent or backup tokens yet"
-          body="Use a read_backup token for automated archival exports, or a write_batch token for auditable research assistant updates."
+          body="Use a read-only archive backup key for scheduled exports, or a research assistant key for auditable batch updates."
         />
       </div>
     ) : (
@@ -170,6 +182,8 @@ export const AgentTokensSection: React.FC<AgentTokensSectionProps> = ({
               const confirmingRevoke =
                 pendingConfirm?.kind === 'revoke_token' && pendingConfirm.tokenId === tok.token_id;
               const isRowBusy = busyKey === `revoke_token:${tok.token_id}`;
+              const copyTokenKey = `token_id:${tok.token_id}`;
+              const isIdCopied = copiedKey === copyTokenKey;
               return (
                 <tr
                   key={tok.token_id}
@@ -180,8 +194,27 @@ export const AgentTokensSection: React.FC<AgentTokensSectionProps> = ({
                 >
                   <td className={cx(navStyles, 'admin-primary-cell')}>
                     <span className={cx(navStyles, 'admin-primary-name')}>{tok.label}</span>
-                    <span className={cx(navStyles, 'admin-cell-sub')} translate="no" title={tok.token_id}>
-                      ID: {middleTruncateIdentifier(tok.token_id, 12, 6)}
+                    <span className={cx(navStyles, 'admin-cell-sub-row')}>
+                      <span
+                        className={cx(navStyles, 'admin-cell-sub-inline')}
+                        translate="no"
+                        title={tok.token_id}
+                      >
+                        ID: {middleTruncateIdentifier(tok.token_id, 12, 6)}
+                      </span>
+                      {onCopyText && (
+                        <button
+                          type="button"
+                          className={cx(navStyles, 'admin-id-copy-btn')}
+                          aria-label={`Copy token ID for ${tok.label}`}
+                          title={tok.token_id}
+                          onClick={() => {
+                            onCopyText(copyTokenKey, tok.token_id);
+                          }}
+                        >
+                          <span>{isIdCopied ? 'Copied' : 'Copy ID'}</span>
+                        </button>
+                      )}
                     </span>
                   </td>
                   <td>
@@ -215,9 +248,9 @@ export const AgentTokensSection: React.FC<AgentTokensSectionProps> = ({
                       </span>
                     )}
                   </td>
-                  <td className={cx(navStyles, 'admin-date-cell')}>
+                  <td className={cx(navStyles, 'admin-date-cell')} translate="no">
                     <time dateTime={tok.created_at} title={tok.created_at}>
-                      {formatArchivalTimestamp(tok.created_at, false)}
+                      {formatTabularIsoDate(tok.created_at, false)}
                     </time>
                   </td>
                   <td className={cx(navStyles, 'is-actions')}>
@@ -244,7 +277,7 @@ export const AgentTokensSection: React.FC<AgentTokensSectionProps> = ({
                             </button>
                             <button
                               type="button"
-                              className={cx(controlStyles, 'pill-btn')}
+                              className={cx(wikiChromeStyles, 'wiki-btn-secondary wiki-btn-sm')}
                               disabled={busyKey !== null}
                               onClick={() => {
                                 onSetPendingConfirm(null);

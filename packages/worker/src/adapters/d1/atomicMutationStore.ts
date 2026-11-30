@@ -32,6 +32,7 @@ import {
   prepareD1Statement,
   resolveSlugForOp,
   rowToEntityPayload,
+  withTransientD1Retry,
 } from './sqlHelpers.js';
 
 function isBulkEligibleEntityUpdateOp(op: AtomicMutationOp): boolean {
@@ -161,7 +162,7 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
     }
 
     try {
-      const results = await this.db.batch(statements);
+      const results = await withTransientD1Retry(() => this.db.batch(statements));
       const committedRevisions: RevisionRecord[] = [];
       for (const entry of revisionResultEntries) {
         const rawRows = results[entry.stmtIndex]?.results ?? [];
@@ -522,16 +523,18 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
       };
     }
 
-    const lastRevRaw = await prepareD1Statement(
-      this.db,
-      `SELECT author_name
-         FROM revisions
-         WHERE entity_type = ? AND entity_id = ?
-         ORDER BY revision_id DESC
-         LIMIT 1`
-    )
-      .bind(op.entity_type, op.entity_id)
-      .first<unknown>();
+    const lastRevRaw = await withTransientD1Retry(() =>
+      prepareD1Statement(
+        this.db,
+        `SELECT author_name
+           FROM revisions
+           WHERE entity_type = ? AND entity_id = ?
+           ORDER BY revision_id DESC
+           LIMIT 1`
+      )
+        .bind(op.entity_type, op.entity_id)
+        .first<unknown>()
+    );
     const lastRev = lastRevRaw !== null ? parseDbAuthorNameRow(lastRevRaw) : null;
 
     const serverEntity = existing.deleted_at === null ? rowToEntityPayload(existing) : null;

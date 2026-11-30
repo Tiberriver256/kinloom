@@ -9,7 +9,6 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import wikiPanelStyles from '../../components/wiki/WikiPanels.module.css';
 import { cx } from '../../lib/cx.js';
-import { formatArchivalTimestamp } from '../../lib/formatTimestamp.js';
 import {
   buildPluginSettingsSubmitPayload,
   createPluginSettingsDraft,
@@ -23,6 +22,7 @@ import {
 } from '../../lib/pluginSettingsForm.js';
 import controlStyles from '../../styles/Controls.module.css';
 import layoutStyles from '../../styles/Layout.module.css';
+import { formatTabularIsoDate } from './adminHelpers.js';
 import styles from './PluginSettingsSection.module.css';
 
 export interface PluginSettingsSectionProps {
@@ -196,8 +196,11 @@ const PluginSettingsCard: React.FC<PluginSettingsCardProps> = ({ snapshot, onUpd
                     : 'Not Configured'}
               </span>
               {serverSecret.configured && serverSecret.updated_at && secretDraft.kind === 'unchanged' && (
-                <span className={cx(styles, 'plugin-card-meta')}>
-                  Updated {formatArchivalTimestamp(serverSecret.updated_at, true)}
+                <span className={cx(styles, 'plugin-card-meta')} translate="no">
+                  Updated{' '}
+                  <time dateTime={serverSecret.updated_at} title={serverSecret.updated_at}>
+                    {formatTabularIsoDate(serverSecret.updated_at, true)}
+                  </time>
                 </span>
               )}
             </div>
@@ -536,8 +539,11 @@ const PluginSettingsCard: React.FC<PluginSettingsCardProps> = ({ snapshot, onUpd
           )}
         </div>
         {snapshot.updated_at && (
-          <span className={cx(styles, 'plugin-card-meta')}>
-            Last saved {formatArchivalTimestamp(snapshot.updated_at, true)}
+          <span className={cx(styles, 'plugin-card-meta')} translate="no">
+            Last saved{' '}
+            <time dateTime={snapshot.updated_at} title={snapshot.updated_at}>
+              {formatTabularIsoDate(snapshot.updated_at, true)}
+            </time>
           </span>
         )}
       </div>
@@ -627,7 +633,8 @@ export const PluginSettingsSection: React.FC<PluginSettingsSectionProps> = ({
   onUpdatePlugin,
 }) => (
   <section
-    className={cx(layoutStyles, 'place-map-box')}
+    id="plugin-settings"
+    className={`${cx(layoutStyles, 'place-map-box')} ${cx(styles, 'plugin-settings-section')}`}
     aria-labelledby="admin-plugin-settings-heading"
     data-testid="admin-plugin-settings"
   >
@@ -637,8 +644,8 @@ export const PluginSettingsSection: React.FC<PluginSettingsSectionProps> = ({
           Plugins &amp; Integrations
         </h2>
         <p className={cx(styles, 'plugin-settings-subtitle')}>
-          Configure registered Kinloom plugins from their declarative schemas. Secret fields are write-only,
-          masked in the browser, and preserved untouched when you update unrelated settings.
+          Configure active archive extensions and external integrations. API keys and secrets are write-only,
+          masked in the browser, and preserved untouched when you update other settings.
         </p>
       </div>
       {supported && (

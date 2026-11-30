@@ -1103,21 +1103,28 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
   const isMidLandscapeTrim = !isCompactLandscapeTrim && previewGeom.trimHeightIn < 8.2;
 
   const railMaxPt = isNarrowPortraitTrim
-    ? 310
+    ? 235
     : isCompactLandscapeTrim
       ? 175
       : isTallPortraitTrim
         ? 390
         : 255;
   const openerCharsPerLine = isNarrowPortraitTrim
-    ? 42
+    ? 37
     : isCompactLandscapeTrim
       ? 54
       : isTallPortraitTrim
         ? 58
         : 74;
+  const openerEventDescCharsPerLine = isNarrowPortraitTrim
+    ? 23
+    : isCompactLandscapeTrim
+      ? 34
+      : isTallPortraitTrim
+        ? 38
+        : 50;
   const openerMainBudgetPt = isNarrowPortraitTrim
-    ? 430
+    ? 342
     : isCompactLandscapeTrim
       ? 258
       : isTallPortraitTrim
@@ -1126,7 +1133,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
           ? 324
           : 364;
   const unillustratedOpenerBudgetPt = isNarrowPortraitTrim
-    ? 468
+    ? 388
     : isCompactLandscapeTrim
       ? 294
       : isTallPortraitTrim
@@ -1135,7 +1142,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
           ? 360
           : 402;
   const continuationMaxColPt = isNarrowPortraitTrim
-    ? 445
+    ? 428
     : isCompactLandscapeTrim
       ? 570
       : isTallPortraitTrim
@@ -1144,12 +1151,12 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
           ? 690
           : 778;
   const continuationCharsPerLine = isNarrowPortraitTrim
-    ? 66
+    ? 62
     : isCompactLandscapeTrim || isTallPortraitTrim
       ? 48
       : 58;
   const standaloneOverflowEventsPerPage = isNarrowPortraitTrim
-    ? 17
+    ? 15
     : isCompactLandscapeTrim
       ? 13
       : isTallPortraitTrim
@@ -1470,7 +1477,11 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
       const openingProsePt = Math.max(2, Math.ceil(openingProseLen / openerCharsPerLine)) * 14.8 + 34;
       const OPENER_MAIN_BUDGET_PT = openerMainBudgetPt;
       const UNILLUSTRATED_OPENER_BUDGET_PT = unillustratedOpenerBudgetPt;
-      const OPENER_PROOF_PT = candidateMainExhibit?.layout === 'portrait-card' ? 124 : 144;
+      const OPENER_PROOF_PT = isNarrowPortraitTrim
+        ? 148
+        : candidateMainExhibit?.layout === 'portrait-card'
+          ? 124
+          : 144;
       const canFitOpenerMainProof =
         Boolean(candidateMainExhibit) &&
         openingProsePt + OPENER_PROOF_PT + (dedupedEvents.length > 0 ? 74 : 0) <= OPENER_MAIN_BUDGET_PT;
@@ -1510,7 +1521,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
       const hardCap = activeOpenerMainExhibit ? 4 : isCompactLandscapeTrim ? 6 : 9;
       for (const ev of dedupedEvents) {
         if (maxVisibleEvents >= hardCap) break;
-        const evLines = Math.max(1, Math.ceil((ev.title.length + 14) / Math.max(38, openerCharsPerLine - 2)));
+        const evLines = Math.max(1, Math.ceil((ev.title.length + 14) / openerEventDescCharsPerLine));
         const rowPt = evLines * 13.5 + 10;
         const effectiveBudget = activeOpenerMainExhibit
           ? OPENER_MAIN_BUDGET_PT
@@ -1663,16 +1674,28 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
                       .join('')}</div>`
                   : ''
               }
-              ${
-                children.length > 0
-                  ? `<div class="kinship-group"><span class="kinship-role">Children (${children.length})</span>${children
-                      .slice(0, !cameoMedia && !renumberedRailExhibit ? 12 : 6)
-                      .map((c, ci) => renderKinshipEntry(c, `${toRomanLower(ci + 1)}.`))
-                      .join(
-                        ''
-                      )}${children.length > (!cameoMedia && !renumberedRailExhibit ? 12 : 6) ? `<p class="kinship-item"><em>+${children.length - (!cameoMedia && !renumberedRailExhibit ? 12 : 6)} additional children recorded</em></p>` : ''}</div>`
-                  : ''
-              }
+              ${(() => {
+                if (children.length === 0) return '';
+                const maxRailChildren = isNarrowPortraitTrim
+                  ? cameoMedia || renumberedRailExhibit
+                    ? spouses.length >= 2
+                      ? 3
+                      : 4
+                    : spouses.length >= 2
+                      ? 5
+                      : 6
+                  : !cameoMedia && !renumberedRailExhibit
+                    ? 12
+                    : 6;
+                return `<div class="kinship-group"><span class="kinship-role">Children (${children.length})</span>${children
+                  .slice(0, maxRailChildren)
+                  .map((c, ci) => renderKinshipEntry(c, `${toRomanLower(ci + 1)}.`))
+                  .join('')}${
+                  children.length > maxRailChildren
+                    ? `<p class="kinship-item"><em>+${children.length - maxRailChildren} additional children recorded</em></p>`
+                    : ''
+                }</div>`;
+              })()}
             </div>`
           : '';
 
@@ -2127,8 +2150,32 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
 
   // Historical Place Gazetteer (Recto, paginated cleanly by trim size — zero truncation!)
   ensureNextIsRecto();
-  const gazetteerPerPage = isNarrowPortraitTrim || isCompactLandscapeTrim ? 6 : isTallPortraitTrim ? 10 : 9;
-  const gazetteerChunks = chunkArray(gazetteerPlaces, gazetteerPerPage);
+  const gazetteerHardCap = isNarrowPortraitTrim || isCompactLandscapeTrim ? 6 : isTallPortraitTrim ? 8 : 9;
+  const gazetteerWeightBudget =
+    isNarrowPortraitTrim || isCompactLandscapeTrim ? 5.6 : isTallPortraitTrim ? 7.6 : 8.6;
+  const gazetteerChunks: Place[][] = [];
+  {
+    let curChunk: Place[] = [];
+    let curWeight = 0;
+    for (const pl of gazetteerPlaces) {
+      const hasThumb = placeMediaByPlaceId.has(pl.id);
+      const longDesc = (pl.summary ?? '').length > 95;
+      const w = (hasThumb ? 1.65 : 1.0) + (longDesc ? 0.25 : 0);
+      if (
+        curChunk.length > 0 &&
+        (curChunk.length >= gazetteerHardCap || curWeight + w > gazetteerWeightBudget)
+      ) {
+        gazetteerChunks.push(curChunk);
+        curChunk = [];
+        curWeight = 0;
+      }
+      curChunk.push(pl);
+      curWeight += w;
+    }
+    if (curChunk.length > 0) {
+      gazetteerChunks.push(curChunk);
+    }
+  }
   let gazetteerStartFolio = '';
   let gazetteerStartPhysical = pages.length + 1;
 
@@ -2147,8 +2194,12 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
     gazetteerStartFolio = ref.displayFolio;
     gazetteerStartPhysical = ref.physicalPage;
   } else {
+    let gazetteerOffset = 0;
     gazetteerChunks.forEach((chunk, chunkIdx) => {
       const isFirst = chunkIdx === 0;
+      const chunkStartNum = gazetteerOffset + 1;
+      const chunkEndNum = gazetteerOffset + chunk.length;
+      gazetteerOffset += chunk.length;
       const cardsHtml = chunk
         .map((pl) => {
           const stopNum = migrationPlate.stopNumberByPlaceId.get(pl.id);
@@ -2165,8 +2216,8 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
           const typeLabel = pl.place_type.replaceAll('_', ' ').toUpperCase();
           const displayPlaceName = restoreNordicPlaceDiacritics(typographize(pl.full_name));
           const formattedPlaceNameHtml = escapeHtml(displayPlaceName).replace(
-            /United States$/,
-            '<span class="nowrap">United States</span>'
+            /(?:United States|USA)$/,
+            (m) => `<span class="nowrap">${m}</span>`
           );
           const cleanSummary = pl.summary
             ? restoreNordicPlaceDiacritics(typographize(pl.summary)).replace(
@@ -2193,7 +2244,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
         heading: isFirst ? 'Historical Place Gazetteer' : 'Historical Place Gazetteer (Continued)',
         subtitle: isFirst
           ? `${pluralize(gazetteerPlaces.length, 'documented locality', 'documented localities')} · Numbered markers (1–${migrationPlate.stopCount}) correspond to the Migration Atlas (p. {{ATLAS_PG}})`
-          : `${restoreNordicPlaceDiacritics(chunk[0]?.name ?? '')}–${restoreNordicPlaceDiacritics(chunk[chunk.length - 1]?.name ?? '')} · Localities ${chunkIdx * gazetteerPerPage + 1}–${chunkIdx * gazetteerPerPage + chunk.length} of ${gazetteerPlaces.length}`,
+          : `${restoreNordicPlaceDiacritics(chunk[0]?.name ?? '')}–${restoreNordicPlaceDiacritics(chunk[chunk.length - 1]?.name ?? '')} · Localities ${chunkStartNum}–${chunkEndNum} of ${gazetteerPlaces.length}`,
         lines: chunk.map((pl) => {
           const stopNum = migrationPlate.stopNumberByPlaceId.get(pl.id);
           const coords = formatCoordinates(pl.lat, pl.lng);
@@ -2322,14 +2373,35 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
         .replace(/\bSjogren\b/g, 'Sjögren')
         .replace(/,\s*([A-Z][a-z]+)\s+([A-Z])(?=$|\s*\()/g, ', $1 $2.');
     } else {
-      out = out.replace(/,\s*United States$/i, '');
+      out = out.replace(/,\s*(?:United States(?: of America)?|U\.S\.A\.|USA)$/i, '');
     }
     return out;
   };
 
-  const indexEntries: BookIndexEntry[] = [...indexPageMap.values()]
+  const mergedNormalizedIndexMap = new Map<
+    string,
+    { term: string; category: 'person' | 'place'; pages: Set<number>; principalPages: Set<number> }
+  >();
+  for (const entry of indexPageMap.values()) {
+    const normTerm = normalizeIndexTerm(entry.term, entry.category);
+    if (!normTerm) continue;
+    const normKey = `${entry.category}::${normTerm.toLowerCase()}`;
+    const existing = mergedNormalizedIndexMap.get(normKey);
+    if (existing) {
+      for (const p of entry.pages) existing.pages.add(p);
+      for (const pp of entry.principalPages) existing.principalPages.add(pp);
+    } else {
+      mergedNormalizedIndexMap.set(normKey, {
+        term: normTerm,
+        category: entry.category,
+        pages: new Set(entry.pages),
+        principalPages: new Set(entry.principalPages),
+      });
+    }
+  }
+  const indexEntries: BookIndexEntry[] = [...mergedNormalizedIndexMap.values()]
     .map((entry) => ({
-      term: normalizeIndexTerm(entry.term, entry.category),
+      term: entry.term,
       category: entry.category,
       pages: [...entry.pages].toSorted((a, b) => a - b),
       principalPages: [...entry.principalPages].toSorted((a, b) => a - b),

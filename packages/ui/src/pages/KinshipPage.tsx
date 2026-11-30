@@ -1,7 +1,7 @@
 import type { Person } from '@kinloom/core';
 import { buildPersonThumbMap, findKinshipPath } from '@kinloom/core';
 import type React from 'react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { EmptyStateNotice, PersonPortrait } from '../components/Atoms.js';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
@@ -188,38 +188,20 @@ export const KinshipPage: React.FC = () => {
     [peopleById, peopleBySlug]
   );
 
-  const searchKey = searchParams.toString();
-  const [optimisticPair, setOptimisticPair] = useState<{
-    readonly searchKey: string;
-    readonly fromId: string;
-    readonly toId: string;
-  } | null>(null);
-
-  useEffect(() => {
-    if (searchKey) {
-      setOptimisticPair(null);
-    }
-  }, [searchKey]);
-
   const initialDefaultFrom = resolvedPresets[0]?.fromId || selectablePeople[0]?.id || '';
 
-  const urlFromId = resolveSelectableParam(searchParams.get('from')) || initialDefaultFrom;
-  const urlToId =
+  const effectiveFromId = resolveSelectableParam(searchParams.get('from')) || initialDefaultFrom;
+  const effectiveToId =
     resolveSelectableParam(searchParams.get('to')) ||
-    (resolvedPresets[0]?.toId && resolvedPresets[0].toId !== urlFromId
+    (resolvedPresets[0]?.toId && resolvedPresets[0].toId !== effectiveFromId
       ? resolvedPresets[0].toId
       : undefined) ||
-    selectablePeople.find((p) => p.id !== urlFromId)?.id ||
+    selectablePeople.find((p) => p.id !== effectiveFromId)?.id ||
     selectablePeople[0]?.id ||
     '';
 
-  const activeOptimistic = optimisticPair?.searchKey === searchKey ? optimisticPair : null;
-  const effectiveFromId = activeOptimistic ? activeOptimistic.fromId : urlFromId;
-  const effectiveToId = activeOptimistic ? activeOptimistic.toId : urlToId;
-
   const syncPairToUrl = useCallback(
     (nextFromId: string, nextToId: string) => {
-      setOptimisticPair({ searchKey, fromId: nextFromId, toId: nextToId });
       const fromSlug = peopleById.get(nextFromId)?.slug || nextFromId;
       const toSlug = peopleById.get(nextToId)?.slug || nextToId;
       setSearchParams(
@@ -232,7 +214,7 @@ export const KinshipPage: React.FC = () => {
         { replace: false }
       );
     },
-    [peopleById, searchKey, setSearchParams]
+    [peopleById, setSearchParams]
   );
 
   const normalizedFilter = personFilter.trim().toLowerCase();
@@ -347,7 +329,13 @@ export const KinshipPage: React.FC = () => {
             title="At least two people are needed to compare kinship."
             body="Add more family records to trace relationships, lifespan overlap, and shared places."
             action={
-              <Link to="/" className={cx(controlStyles, 'pill-btn')} style={{ textDecoration: 'none' }}>
+              <Link
+                to="/"
+                className={joinClasses(
+                  cx(controlStyles, 'pill-btn'),
+                  cx(kinshipStyles, 'kinship-empty-action-btn')
+                )}
+              >
                 Return to People
               </Link>
             }
@@ -371,6 +359,11 @@ export const KinshipPage: React.FC = () => {
                     value={personFilter}
                     onChange={(e) => {
                       setPersonFilter(e.target.value);
+                    }}
+                    onBlur={() => {
+                      if (personFilter !== personFilter.trim()) {
+                        setPersonFilter(personFilter.trim());
+                      }
                     }}
                     aria-label="Filter relatives by name or year"
                   />
@@ -495,19 +488,12 @@ export const KinshipPage: React.FC = () => {
                 >
                   <h2 className={cx(kinshipStyles, 'kinship-result-heading')}>
                     {presentation.headingPrefix}
-                    <span style={{ color: 'var(--radar-copresence)' }}>{presentation.highlight}</span>
+                    <span className={cx(kinshipStyles, 'kinship-result-highlight')}>
+                      {presentation.highlight}
+                    </span>
                     {presentation.headingSuffix}
                   </h2>
-                  <p
-                    style={{
-                      margin: '0 0 12px',
-                      fontFamily: 'var(--font-ui)',
-                      fontSize: '0.78rem',
-                      color: 'var(--text-secondary)',
-                    }}
-                  >
-                    {presentation.subtitle}
-                  </p>
+                  <p className={cx(kinshipStyles, 'kinship-result-subtitle')}>{presentation.subtitle}</p>
 
                   <div className={cx(kinshipStyles, 'kinship-stats-row')}>
                     <div className={cx(kinshipStyles, 'kinship-stat-box')}>
@@ -515,7 +501,7 @@ export const KinshipPage: React.FC = () => {
                       <div className={cx(kinshipStyles, 'kinship-stat-value')}>{presentation.hopsValue}</div>
                     </div>
                     <div className={cx(kinshipStyles, 'kinship-stat-box')}>
-                      <div className={cx(kinshipStyles, 'kinship-stat-label')}>OVERLAPPING YEARS ALIVE</div>
+                      <div className={cx(kinshipStyles, 'kinship-stat-label')}>Overlapping years alive</div>
                       {result.overlapYears ? (
                         <Link
                           to={`/time?year=${result.overlapYears.start}`}
@@ -548,7 +534,7 @@ export const KinshipPage: React.FC = () => {
                       )}
                     </div>
                     <div className={cx(kinshipStyles, 'kinship-stat-box')}>
-                      <div className={cx(kinshipStyles, 'kinship-stat-label')}>SHARED PLACES</div>
+                      <div className={cx(kinshipStyles, 'kinship-stat-label')}>Shared places</div>
                       <div className={cx(kinshipStyles, 'kinship-stat-value')}>
                         {result.sharedPlaces.length > 0
                           ? `${result.sharedPlaces.length} shared place${result.sharedPlaces.length === 1 ? '' : 's'}`
@@ -558,7 +544,7 @@ export const KinshipPage: React.FC = () => {
                   </div>
 
                   {result.connected && result.steps.length > 0 && topology && (
-                    <div style={{ marginTop: 18 }}>
+                    <div className={cx(kinshipStyles, 'kinship-path-block')}>
                       <div className={cx(kinshipStyles, 'kinship-path-header')}>
                         <div className={cx(kinshipStyles, 'kinship-path-hint')}>
                           {KINLOOM_VOCABULARY.kinship.shortestPathHint}
@@ -686,30 +672,19 @@ export const KinshipPage: React.FC = () => {
                   )}
 
                   {result.sharedPlaces.length > 0 && (
-                    <div
-                      style={{
-                        marginTop: 18,
-                        paddingTop: 14,
-                        borderTop: '1px solid var(--border-decorative)',
-                      }}
-                    >
-                      <div
-                        style={{
-                          fontFamily: 'var(--font-ui)',
-                          fontSize: '0.78rem',
-                          color: 'var(--text-secondary)',
-                          marginBottom: 8,
-                        }}
-                      >
+                    <div className={cx(kinshipStyles, 'kinship-shared-places')}>
+                      <div className={cx(kinshipStyles, 'kinship-shared-places-heading')}>
                         {KINLOOM_VOCABULARY.kinship.sharedPlacesHeading}
                       </div>
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                      <div className={cx(kinshipStyles, 'kinship-shared-places-list')}>
                         {result.sharedPlaces.map(({ place }) => (
                           <Link
                             key={place.id}
                             to={`/place/${place.slug}`}
-                            className={cx(controlStyles, 'pill-btn')}
-                            style={{ textDecoration: 'none', touchAction: 'manipulation' }}
+                            className={joinClasses(
+                              cx(controlStyles, 'pill-btn'),
+                              cx(kinshipStyles, 'kinship-shared-place-chip')
+                            )}
                           >
                             {place.full_name} →
                           </Link>

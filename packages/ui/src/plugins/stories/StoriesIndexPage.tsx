@@ -15,6 +15,7 @@ import {
 } from '../../lib/storiesModel.js';
 import styles from './Stories.module.css';
 import { useStoriesPlugin } from './StoriesContext.js';
+import { hasStoredStoryDraft, loadStoredStoryDraft } from './storyDraftHelpers.js';
 
 const FORMAT_FILTERS: readonly { readonly value: StoryFormatFilter; readonly label: string }[] = [
   { value: 'all', label: 'All Formats' },
@@ -92,9 +93,25 @@ export const StoriesIndexPage: React.FC = () => {
     };
   }, [client]);
 
+  const storiesWithLocalDrafts = useMemo(
+    () =>
+      stories.map((story) => {
+        const stored = loadStoredStoryDraft(story.slug);
+        if (!stored) {
+          return story;
+        }
+        return {
+          ...story,
+          title: stored.title.trim() || story.title,
+          summary: stored.summary.trim() || story.summary,
+        };
+      }),
+    [stories]
+  );
+
   const filtered = useMemo(
-    () => filterStorySummaries(stories, { format: activeFormat, query }),
-    [stories, activeFormat, query]
+    () => filterStorySummaries(storiesWithLocalDrafts, { format: activeFormat, query }),
+    [storiesWithLocalDrafts, activeFormat, query]
   );
 
   const hasQuery = query.trim().length > 0;
@@ -157,9 +174,9 @@ export const StoriesIndexPage: React.FC = () => {
             title="No specialty stories found"
             description={
               hasQuery
-                ? `No stories match "${query.trim()}". Try clearing your search or choosing All Formats.`
+                ? `No stories match \u201C${query.trim()}\u201D. Try clearing your search or choosing All Formats.`
                 : activeFormat === 'all'
-                  ? 'Publish a documentary, scroll chapter, or journey map with `kinloom stories publish` to display it here.'
+                  ? 'Publish a documentary, scroll chapter, or journey map with the kinloom stories publish command to display it here.'
                   : `No ${formatStoryFormatLabel(activeFormat)} stories have been published yet.`
             }
             action={
@@ -178,10 +195,11 @@ export const StoriesIndexPage: React.FC = () => {
           <div className={cx(styles, 'story-slot-grid')}>
             {filtered.map((story) => {
               const duration = formatStoryDurationLabel(story.durationMs);
+              const hasDraft = hasStoredStoryDraft(story.slug);
               const metaParts = [
-                `${story.beatCount} ${story.beatCount === 1 ? 'beat' : 'beats'}`,
+                `${story.beatCount}\u00A0${story.beatCount === 1 ? 'beat' : 'beats'}`,
                 duration || undefined,
-                `${story.citationCount} ${story.citationCount === 1 ? 'source' : 'sources'}`,
+                `${story.citationCount}\u00A0${story.citationCount === 1 ? 'source' : 'sources'}`,
               ].filter(Boolean);
               return (
                 <Link
@@ -190,8 +208,11 @@ export const StoriesIndexPage: React.FC = () => {
                   className={cx(styles, 'story-card')}
                 >
                   <span className={cx(styles, 'story-card-top')}>
-                    <span className={cx(styles, 'story-format-badge')}>
-                      {formatStoryFormatLabel(story.format)}
+                    <span className={cx(styles, 'story-card-badges')}>
+                      <span className={cx(styles, 'story-format-badge')}>
+                        {formatStoryFormatLabel(story.format)}
+                      </span>
+                      {hasDraft && <span className={cx(styles, 'story-draft-badge')}>Draft</span>}
                     </span>
                     <span className={cx(styles, 'story-meta')}>{metaParts.join(' · ')}</span>
                   </span>

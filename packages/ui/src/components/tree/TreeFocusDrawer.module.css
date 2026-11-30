@@ -10,6 +10,10 @@ aside.tree-focus-drawer {
   max-height: calc(100dvh - var(--shell-chrome-offset, var(--topbar-height)) - 36px);
   overflow-y: auto;
   overscroll-behavior: contain;
+  transform-origin: bottom right;
+  transition:
+    opacity 0.16s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.16s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 aside.tree-focus-drawer.tree-focus-drawer-diagram,
@@ -18,6 +22,16 @@ aside.tree-focus-drawer.tree-focus-drawer-loom {
   right: calc(76px + env(safe-area-inset-right, 0px));
   bottom: auto;
   max-height: calc(100dvh - var(--shell-chrome-offset, var(--topbar-height)) - 86px);
+  transform-origin: top right;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @starting-style {
+    aside.tree-focus-drawer {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+  }
 }
 
 .tree-focus-header {
@@ -76,6 +90,7 @@ aside.tree-focus-drawer.tree-focus-drawer-loom {
 }
 
 .tree-focus-close-btn {
+  flex-shrink: 0;
   min-width: var(--control-height-touch);
   min-height: var(--control-height-touch);
   padding: 2px 8px;
@@ -111,9 +126,9 @@ aside.tree-focus-drawer.tree-focus-drawer-loom {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 3px 5px;
+  gap: 2px 4px;
   margin-bottom: 8px;
-  padding: 4px 7px;
+  padding: 3px 7px;
   border-radius: var(--radius-sm);
   background: var(--surface-subtle);
   font-family: var(--font-ui);
@@ -126,9 +141,14 @@ aside.tree-focus-drawer.tree-focus-drawer-loom {
 }
 
 .tree-focus-crumb-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
   background: transparent;
   border: none;
-  padding: 2px 3px;
+  padding: 2px 4px;
   color: var(--accent-primary);
   font-family: var(--font-ui);
   font-size: var(--text-2xs);
@@ -171,32 +191,6 @@ aside.tree-focus-drawer.tree-focus-drawer-loom {
   pointer-events: none;
 }
 
-.tree-focus-portrait {
-  width: 46px;
-  height: 54px;
-  object-fit: cover;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-control);
-  flex-shrink: 0;
-  aspect-ratio: 46 / 54;
-}
-
-.tree-focus-monogram {
-  width: 44px;
-  height: 44px;
-  border-radius: var(--radius-pill);
-  background: var(--surface-linen);
-  border: var(--border-width-emphasis) solid var(--accent-primary);
-  color: var(--accent-primary);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  font-weight: 700;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
 .tree-focus-identity-copy {
   min-width: 0;
 }
@@ -207,6 +201,7 @@ aside.tree-focus-drawer.tree-focus-drawer-loom {
   color: var(--surface-header);
   font-size: var(--text-lg);
   line-height: 1.24;
+  text-wrap: balance;
 }
 
 .tree-focus-dates {
@@ -233,15 +228,27 @@ aside.tree-focus-drawer.tree-focus-drawer-loom {
   gap: 4px;
 }
 
+.tree-focus-place-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 4px;
+}
+
 .tree-focus-meta-key {
   font-weight: 600;
   color: var(--text-primary);
 }
 
 .tree-focus-place-link {
+  display: inline-flex;
+  align-items: center;
+  min-width: 24px;
+  min-height: 24px;
   color: var(--accent-primary);
   text-decoration: underline;
   text-underline-offset: 2px;
+  touch-action: manipulation;
 }
 
 .tree-focus-kin-summary {
@@ -348,6 +355,7 @@ aside.tree-focus-drawer.tree-focus-drawer-loom {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  aside.tree-focus-drawer,
   .tree-focus-close-btn,
   .tree-focus-timeline-link,
   .tree-focus-anchor-btn,
@@ -380,6 +388,7 @@ aside.tree-focus-drawer.tree-focus-drawer-loom {
     overscroll-behavior: contain;
     padding: 12px 14px calc(14px + env(safe-area-inset-bottom, 0px));
     z-index: 35;
+    transform-origin: bottom center;
   }
 
   .tree-focus-close-btn {
@@ -403,7 +412,21 @@ aside.tree-focus-drawer.tree-focus-drawer-loom {
     overflow-x: auto;
     scrollbar-width: none;
     white-space: nowrap;
-    padding: 2px 8px;
+    padding: 0 10px;
+    mask-image: linear-gradient(
+      to right,
+      transparent 0,
+      black 10px,
+      black calc(100% - 10px),
+      transparent 100%
+    );
+    -webkit-mask-image: linear-gradient(
+      to right,
+      transparent 0,
+      black 10px,
+      black calc(100% - 10px),
+      transparent 100%
+    );
   }
 
   .tree-focus-breadcrumb::-webkit-scrollbar {
@@ -411,14 +434,21 @@ aside.tree-focus-drawer.tree-focus-drawer-loom {
   }
 
   .tree-focus-crumb-btn {
+    min-width: var(--control-height-touch);
     min-height: var(--control-height-touch);
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     padding: 0 4px;
     flex-shrink: 0;
   }
 
   .tree-focus-crumb-current {
     flex-shrink: 0;
+  }
+
+  .tree-focus-place-link {
+    min-width: var(--control-height-touch);
+    min-height: var(--control-height-touch);
   }
 }

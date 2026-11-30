@@ -2,7 +2,7 @@ import type React from 'react';
 import { useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { formatDurationSeconds } from '../../components/MediaPlayer.js';
-import { cx } from '../../lib/cx.js';
+import { cx, joinClasses } from '../../lib/cx.js';
 import { buildNarrativeAudioDownload } from '../../lib/narrativeAudioDownload.js';
 import audioPluginStyles from '../narrativeAudioPlugin.module.css';
 import {
@@ -10,6 +10,7 @@ import {
   resolveNarrativeAudioLabels,
   useNarrativeAudio,
 } from './audioContext.js';
+import localStyles from './NarrativeAudio.module.css';
 
 /**
  * Optically centered Play / Pause SVG icon:
@@ -114,7 +115,10 @@ export const NarrativeAudioMarginBar: React.FC<{ readonly track: ActiveNarrative
     >
       <button
         type="button"
-        className={cx(audioPluginStyles, `narrative-audio-play-btn ${inNotes ? 'is-notes' : 'is-story'}`)}
+        className={joinClasses(
+          cx(audioPluginStyles, `narrative-audio-play-btn ${inNotes ? 'is-notes' : 'is-story'}`),
+          cx(localStyles, 'tactile-btn')
+        )}
         onClick={() => {
           audio.toggleTrack(track);
         }}
@@ -124,7 +128,12 @@ export const NarrativeAudioMarginBar: React.FC<{ readonly track: ActiveNarrative
         <TransportPlayPauseIcon playing={isPlayingThis} />
       </button>
 
-      <div className={cx(audioPluginStyles, 'narrative-audio-bar-main')}>
+      <div
+        className={joinClasses(
+          cx(audioPluginStyles, 'narrative-audio-bar-main'),
+          cx(localStyles, 'margin-bar-main')
+        )}
+      >
         <div className={cx(audioPluginStyles, 'narrative-audio-bar-top')}>
           <span
             className={cx(
@@ -188,7 +197,10 @@ export const NarrativeAudioMarginBar: React.FC<{ readonly track: ActiveNarrative
             />
             {notesStart !== null && splitPct < 100 && (
               <div
-                className={cx(audioPluginStyles, 'narrative-audio-scrub-bg-notes')}
+                className={joinClasses(
+                  cx(audioPluginStyles, 'narrative-audio-scrub-bg-notes'),
+                  cx(localStyles, 'scrub-notes-segment')
+                )}
                 style={{ left: `${splitPct}%`, width: `${100 - splitPct}%` }}
               />
             )}
@@ -228,7 +240,10 @@ export const NarrativeAudioMarginBar: React.FC<{ readonly track: ActiveNarrative
       <div className={cx(audioPluginStyles, 'narrative-audio-bar-controls')}>
         <button
           type="button"
-          className={cx(audioPluginStyles, 'narrative-audio-pill')}
+          className={joinClasses(
+            cx(audioPluginStyles, 'narrative-audio-pill'),
+            cx(localStyles, 'pill-control tactile-btn')
+          )}
           onClick={() => {
             audio.cycleSpeed();
           }}
@@ -240,9 +255,12 @@ export const NarrativeAudioMarginBar: React.FC<{ readonly track: ActiveNarrative
         {notesStart !== null && notesStartLabel && (
           <button
             type="button"
-            className={cx(
-              audioPluginStyles,
-              `narrative-audio-pill narrative-audio-jump-btn ${inNotes ? 'is-return' : 'is-notes'}`
+            className={joinClasses(
+              cx(
+                audioPluginStyles,
+                `narrative-audio-pill narrative-audio-jump-btn ${inNotes ? 'is-return' : 'is-notes'}`
+              ),
+              cx(localStyles, 'pill-control tactile-btn')
             )}
             onClick={() => {
               audio.seekTrack(track, inNotes ? 0 : notesStart, true);
@@ -256,7 +274,10 @@ export const NarrativeAudioMarginBar: React.FC<{ readonly track: ActiveNarrative
           <a
             href={download.href}
             download={download.filename}
-            className={cx(audioPluginStyles, 'narrative-audio-pill narrative-audio-download-btn')}
+            className={joinClasses(
+              cx(audioPluginStyles, 'narrative-audio-pill narrative-audio-download-btn'),
+              cx(localStyles, 'pill-control tactile-btn')
+            )}
             data-testid="narrative-audio-download-link"
             aria-label={`Download ${download.formatLabel} for ${track.narrativeTitle}`}
           >
@@ -296,195 +317,230 @@ export const NarrativeAudioDock: React.FC = () => {
   const download = buildNarrativeAudioDownload(activeTrack);
 
   return (
-    <aside
-      className={cx(audioPluginStyles, 'narrative-audio-dock print-hide')}
-      data-testid="narrative-audio-dock"
-      aria-label="Persistent narrative audio player"
-    >
-      <div
-        className={cx(audioPluginStyles, 'narrative-audio-dock-progress-wrap')}
-        onPointerDown={(event) => {
-          if (duration <= 0 || (event.pointerType === 'mouse' && event.button !== 0)) {
-            return;
-          }
-          dockPointerIdRef.current = event.pointerId;
-          event.currentTarget.setPointerCapture?.(event.pointerId);
-          const targetSec = computeScrubSecondsFromPointer(event.currentTarget, event.clientX, duration);
-          if (targetSec !== null) {
-            audio.seek(targetSec);
-          }
-        }}
-        onPointerMove={(event) => {
-          if (dockPointerIdRef.current !== event.pointerId) {
-            return;
-          }
-          const targetSec = computeScrubSecondsFromPointer(event.currentTarget, event.clientX, duration);
-          if (targetSec !== null) {
-            audio.seek(targetSec);
-          }
-        }}
-        onPointerUp={(event) => {
-          if (dockPointerIdRef.current === event.pointerId) {
-            dockPointerIdRef.current = null;
-            if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
-              event.currentTarget.releasePointerCapture(event.pointerId);
-            }
-          }
-        }}
-        onPointerCancel={(event) => {
-          if (dockPointerIdRef.current === event.pointerId) {
-            dockPointerIdRef.current = null;
-            if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
-              event.currentTarget.releasePointerCapture(event.pointerId);
-            }
-          }
-        }}
+    <>
+      <div className={cx(localStyles, 'dock-page-clearance')} aria-hidden="true" />
+      <aside
+        className={joinClasses(
+          cx(audioPluginStyles, 'narrative-audio-dock print-hide'),
+          cx(localStyles, 'dock-layer')
+        )}
+        data-testid="narrative-audio-dock"
+        aria-label="Persistent narrative audio player"
       >
-        <div className={cx(audioPluginStyles, 'narrative-audio-dock-progress')} aria-hidden="true">
-          <div
-            className={cx(
-              audioPluginStyles,
-              `narrative-audio-dock-progress-fill ${inNotes ? 'is-notes' : 'is-story'}`
-            )}
-            style={{ width: `${pct}%` }}
+        <div
+          className={joinClasses(
+            cx(audioPluginStyles, 'narrative-audio-dock-progress-wrap'),
+            cx(localStyles, 'dock-progress-compact')
+          )}
+          onPointerDown={(event) => {
+            if (duration <= 0 || (event.pointerType === 'mouse' && event.button !== 0)) {
+              return;
+            }
+            dockPointerIdRef.current = event.pointerId;
+            event.currentTarget.setPointerCapture?.(event.pointerId);
+            const targetSec = computeScrubSecondsFromPointer(event.currentTarget, event.clientX, duration);
+            if (targetSec !== null) {
+              audio.seek(targetSec);
+            }
+          }}
+          onPointerMove={(event) => {
+            if (dockPointerIdRef.current !== event.pointerId) {
+              return;
+            }
+            const targetSec = computeScrubSecondsFromPointer(event.currentTarget, event.clientX, duration);
+            if (targetSec !== null) {
+              audio.seek(targetSec);
+            }
+          }}
+          onPointerUp={(event) => {
+            if (dockPointerIdRef.current === event.pointerId) {
+              dockPointerIdRef.current = null;
+              if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+                event.currentTarget.releasePointerCapture(event.pointerId);
+              }
+            }
+          }}
+          onPointerCancel={(event) => {
+            if (dockPointerIdRef.current === event.pointerId) {
+              dockPointerIdRef.current = null;
+              if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+                event.currentTarget.releasePointerCapture(event.pointerId);
+              }
+            }
+          }}
+        >
+          <div className={cx(audioPluginStyles, 'narrative-audio-dock-progress')} aria-hidden="true">
+            <div
+              className={cx(
+                audioPluginStyles,
+                `narrative-audio-dock-progress-fill ${inNotes ? 'is-notes' : 'is-story'}`
+              )}
+              style={{ width: `${pct}%` }}
+            />
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={duration > 0 ? duration : 100}
+            step={1}
+            value={Math.min(currentTime, duration > 0 ? duration : 100)}
+            disabled={duration <= 0}
+            className={cx(audioPluginStyles, 'narrative-audio-scrub-input')}
+            aria-label={`Seek active narration for ${activeTrack.narrativeTitle}`}
+            onChange={(event) => {
+              audio.seek(Number(event.target.value));
+            }}
           />
         </div>
-        <input
-          type="range"
-          min={0}
-          max={duration > 0 ? duration : 100}
-          step={1}
-          value={Math.min(currentTime, duration > 0 ? duration : 100)}
-          disabled={duration <= 0}
-          className={cx(audioPluginStyles, 'narrative-audio-scrub-input')}
-          aria-label={`Seek active narration for ${activeTrack.narrativeTitle}`}
-          onChange={(event) => {
-            audio.seek(Number(event.target.value));
-          }}
-        />
-      </div>
 
-      <div className={cx(audioPluginStyles, 'narrative-audio-dock-inner')}>
-        <div className={cx(audioPluginStyles, 'narrative-audio-dock-meta')}>
-          <span
-            className={cx(
-              audioPluginStyles,
-              `narrative-audio-dock-badge ${inNotes ? 'is-notes' : 'is-story'}`
-            )}
-            aria-hidden="true"
-          >
-            {activeTrack.personInitials}
-          </span>
-          <div className={cx(audioPluginStyles, 'narrative-audio-dock-titles')}>
-            <div className={cx(audioPluginStyles, 'narrative-audio-dock-title')}>
-              {activeTrack.personSlug && activeTrack.personName ? (
-                <Link
-                  to={`/person/${activeTrack.personSlug}`}
-                  className={cx(audioPluginStyles, 'narrative-audio-dock-link')}
-                >
-                  {activeTrack.personName}
-                </Link>
-              ) : null}
-              {activeTrack.personName ? (
-                <span className={cx(audioPluginStyles, 'narrative-audio-dock-sep')}> · </span>
-              ) : null}
-              <span>{activeTrack.narrativeTitle}</span>
-            </div>
-            <div className={cx(audioPluginStyles, 'narrative-audio-dock-sub')}>
-              {inNotes ? "Editor's Notes" : labels.dockLabel}
-              {' · '}
-              <span>{totalLabel ? `${currentLabel}\u00A0/\u00A0${totalLabel}` : currentLabel}</span>
-            </div>
-            {playbackError && (
-              <div
-                className={cx(audioPluginStyles, 'narrative-audio-dock-error')}
-                role="alert"
-                data-testid="narrative-audio-dock-error"
-              >
-                {playbackError}
+        <div
+          className={joinClasses(
+            cx(audioPluginStyles, 'narrative-audio-dock-inner'),
+            cx(localStyles, 'dock-inner-safe')
+          )}
+        >
+          <div className={cx(audioPluginStyles, 'narrative-audio-dock-meta')}>
+            <span
+              className={cx(
+                audioPluginStyles,
+                `narrative-audio-dock-badge ${inNotes ? 'is-notes' : 'is-story'}`
+              )}
+              aria-hidden="true"
+            >
+              {activeTrack.personInitials}
+            </span>
+            <div className={cx(audioPluginStyles, 'narrative-audio-dock-titles')}>
+              <div className={cx(audioPluginStyles, 'narrative-audio-dock-title')}>
+                {activeTrack.personSlug && activeTrack.personName ? (
+                  <Link
+                    to={`/person/${activeTrack.personSlug}`}
+                    className={cx(audioPluginStyles, 'narrative-audio-dock-link')}
+                  >
+                    {activeTrack.personName}
+                  </Link>
+                ) : null}
+                {activeTrack.personName ? (
+                  <span className={cx(audioPluginStyles, 'narrative-audio-dock-sep')}> · </span>
+                ) : null}
+                <span>{activeTrack.narrativeTitle}</span>
               </div>
-            )}
+              <div className={cx(audioPluginStyles, 'narrative-audio-dock-sub')}>
+                {inNotes ? "Editor's Notes" : labels.dockLabel}
+                {' · '}
+                <span>{totalLabel ? `${currentLabel}\u00A0/\u00A0${totalLabel}` : currentLabel}</span>
+              </div>
+              {playbackError && (
+                <div
+                  className={cx(audioPluginStyles, 'narrative-audio-dock-error')}
+                  role="alert"
+                  data-testid="narrative-audio-dock-error"
+                >
+                  {playbackError}
+                </div>
+              )}
+            </div>
           </div>
-        </div>
 
-        <div className={cx(audioPluginStyles, 'narrative-audio-dock-controls')}>
-          <button
-            type="button"
-            className={cx(audioPluginStyles, 'narrative-audio-dock-btn narrative-audio-skip-btn')}
-            onClick={() => {
-              audio.skip(-15);
-            }}
-            aria-label="Rewind 15 seconds"
-          >
-            -15s
-          </button>
-          <button
-            type="button"
-            className={cx(audioPluginStyles, 'narrative-audio-dock-play')}
-            onClick={() => {
-              audio.togglePlayPause();
-            }}
-            aria-label={isPlaying ? 'Pause narration' : 'Resume narration'}
-            aria-pressed={isPlaying}
-          >
-            <TransportPlayPauseIcon playing={isPlaying} />
-          </button>
-          <button
-            type="button"
-            className={cx(audioPluginStyles, 'narrative-audio-dock-btn narrative-audio-skip-btn')}
-            onClick={() => {
-              audio.skip(15);
-            }}
-            aria-label="Forward 15 seconds"
-          >
-            +15s
-          </button>
-          <button
-            type="button"
-            className={cx(audioPluginStyles, 'narrative-audio-dock-btn')}
-            onClick={() => {
-              audio.cycleSpeed();
-            }}
-            aria-label={`Playback speed ${playbackRate}x`}
-          >
-            {playbackRate}×
-          </button>
-          {notesStart !== null && (
+          <div className={cx(audioPluginStyles, 'narrative-audio-dock-controls')}>
             <button
               type="button"
-              className={cx(audioPluginStyles, 'narrative-audio-dock-btn')}
+              className={joinClasses(
+                cx(audioPluginStyles, 'narrative-audio-dock-btn narrative-audio-skip-btn'),
+                cx(localStyles, 'dock-btn-control tactile-btn')
+              )}
               onClick={() => {
-                audio.seek(inNotes ? 0 : notesStart);
+                audio.skip(-15);
               }}
+              aria-label="Rewind 15 seconds"
             >
-              {inNotes ? labels.returnLabel : 'Notes'}
+              -15s
             </button>
-          )}
-          {download.href && (
-            <a
-              href={download.href}
-              download={download.filename}
-              className={cx(audioPluginStyles, 'narrative-audio-dock-btn narrative-audio-dock-download')}
-              data-testid="narrative-audio-dock-download-link"
-              aria-label={`Download ${download.formatLabel} for ${activeTrack.narrativeTitle}`}
-              title={`Download ${download.formatLabel}`}
+            <button
+              type="button"
+              className={joinClasses(
+                cx(audioPluginStyles, 'narrative-audio-dock-play'),
+                cx(localStyles, 'tactile-btn')
+              )}
+              onClick={() => {
+                audio.togglePlayPause();
+              }}
+              aria-label={isPlaying ? 'Pause narration' : 'Resume narration'}
+              aria-pressed={isPlaying}
             >
-              <DownloadIcon />
-            </a>
-          )}
-          <button
-            type="button"
-            className={cx(audioPluginStyles, 'narrative-audio-dock-dismiss')}
-            onClick={() => {
-              audio.dismiss();
-            }}
-            aria-label="Close audio player"
-            title="Close audio player"
-          >
-            ×
-          </button>
+              <TransportPlayPauseIcon playing={isPlaying} />
+            </button>
+            <button
+              type="button"
+              className={joinClasses(
+                cx(audioPluginStyles, 'narrative-audio-dock-btn narrative-audio-skip-btn'),
+                cx(localStyles, 'dock-btn-control tactile-btn')
+              )}
+              onClick={() => {
+                audio.skip(15);
+              }}
+              aria-label="Forward 15 seconds"
+            >
+              +15s
+            </button>
+            <button
+              type="button"
+              className={joinClasses(
+                cx(audioPluginStyles, 'narrative-audio-dock-btn'),
+                cx(localStyles, 'dock-btn-control tactile-btn')
+              )}
+              onClick={() => {
+                audio.cycleSpeed();
+              }}
+              aria-label={`Playback speed ${playbackRate}x`}
+            >
+              {playbackRate}×
+            </button>
+            {notesStart !== null && (
+              <button
+                type="button"
+                className={joinClasses(
+                  cx(audioPluginStyles, 'narrative-audio-dock-btn'),
+                  cx(localStyles, 'dock-btn-control tactile-btn')
+                )}
+                onClick={() => {
+                  audio.seek(inNotes ? 0 : notesStart);
+                }}
+              >
+                {inNotes ? labels.returnLabel : 'Notes'}
+              </button>
+            )}
+            {download.href && (
+              <a
+                href={download.href}
+                download={download.filename}
+                className={joinClasses(
+                  cx(audioPluginStyles, 'narrative-audio-dock-btn narrative-audio-dock-download'),
+                  cx(localStyles, 'dock-btn-control tactile-btn')
+                )}
+                data-testid="narrative-audio-dock-download-link"
+                aria-label={`Download ${download.formatLabel} for ${activeTrack.narrativeTitle}`}
+                title={`Download ${download.formatLabel}`}
+              >
+                <DownloadIcon />
+              </a>
+            )}
+            <button
+              type="button"
+              className={joinClasses(
+                cx(audioPluginStyles, 'narrative-audio-dock-dismiss'),
+                cx(localStyles, 'dock-btn-control tactile-btn')
+              )}
+              onClick={() => {
+                audio.dismiss();
+              }}
+              aria-label="Close audio player"
+              title="Close audio player"
+            >
+              ×
+            </button>
+          </div>
         </div>
-      </div>
-    </aside>
+      </aside>
+    </>
   );
 };

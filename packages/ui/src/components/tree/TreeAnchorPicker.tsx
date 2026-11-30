@@ -5,9 +5,8 @@ import type { TreeSearchCandidate } from '../../lib/archivalTreeModel.js';
 import { cx } from '../../lib/cx.js';
 import { searchNavNext, searchNavPrev, searchNavReset } from '../../lib/searchNavigation.js';
 import { formatTreeCardName } from '../../lib/treeNodeDisplay.js';
+import { TREE_GENERATION_DEPTH_OPTIONS } from '../../pages/tree/treePageHelpers.js';
 import treeToolbarStyles from './TreeToolbar.module.css';
-
-const DEPTH_PRESETS = [3, 5, 8] as const;
 
 export interface TreeAnchorPickerProps {
   readonly activeAnchor: Person | null;
@@ -18,6 +17,7 @@ export interface TreeAnchorPickerProps {
   readonly onResetAnchor: () => void;
   readonly maxGenerations?: number | null | undefined;
   readonly onMaxGenerationsChange?: ((nextDepth: number | null) => void) | undefined;
+  readonly onOpenChange?: ((open: boolean) => void) | undefined;
 }
 
 export const TreeAnchorPicker: React.FC<TreeAnchorPickerProps> = ({
@@ -29,6 +29,7 @@ export const TreeAnchorPicker: React.FC<TreeAnchorPickerProps> = ({
   onResetAnchor,
   maxGenerations = null,
   onMaxGenerationsChange,
+  onOpenChange,
 }) => {
   const triggerId = useId();
   const popoverId = useId();
@@ -46,6 +47,10 @@ export const TreeAnchorPicker: React.FC<TreeAnchorPickerProps> = ({
     setPrevQuery(query);
     setActiveIdx(searchNavReset());
   }
+
+  useEffect(() => {
+    onOpenChange?.(isOpen);
+  }, [isOpen, onOpenChange]);
 
   const clampedActiveIdx = useMemo(() => {
     if (candidates.length === 0) {
@@ -132,7 +137,7 @@ export const TreeAnchorPicker: React.FC<TreeAnchorPickerProps> = ({
     : `Trace from: Default${maxGenerations !== null ? ` (${maxGenerations} generations)` : ''}. Select focal person`;
 
   const depthOptions = useMemo(() => {
-    const base: number[] = [...DEPTH_PRESETS];
+    const base: number[] = [...TREE_GENERATION_DEPTH_OPTIONS];
     if (maxGenerations !== null && !base.includes(maxGenerations)) {
       base.push(maxGenerations);
       base.sort((a, b) => a - b);
@@ -141,7 +146,10 @@ export const TreeAnchorPicker: React.FC<TreeAnchorPickerProps> = ({
   }, [maxGenerations]);
 
   return (
-    <div ref={containerRef} className={cx(treeToolbarStyles, 'tree-anchor-picker')}>
+    <div
+      ref={containerRef}
+      className={cx(treeToolbarStyles, `tree-anchor-picker${isOpen ? ' is-open' : ''}`)}
+    >
       <div className={cx(treeToolbarStyles, `tree-anchor-control${hasCustomState ? ' is-custom' : ''}`)}>
         <button
           ref={triggerRef}

@@ -8,6 +8,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
 import { KinshipPage } from './KinshipPage.js';
 
+(globalThis as Record<string, unknown>)['IS_REACT_ACT_ENVIRONMENT'] = true;
+
 const mountedRoots: Array<{ root: Root; container: HTMLElement }> = [];
 
 afterEach(() => {
@@ -252,13 +254,25 @@ describe('KinshipPage URL persistence, relative filter, and edge states', () => 
     expect(searchInput).not.toBeNull();
     expect(searchInput?.getAttribute('spellcheck')).toBe('false');
 
+    // Consistent sentence-case DOM stat labels (styled uppercase via CSS) for screen readers
+    expect(container.textContent).toContain('Kinship distance');
+    expect(container.textContent).toContain('Overlapping years alive');
+    expect(container.textContent).toContain('Shared places');
+
     // Non-breaking space between overlap duration count and 'yrs'
     expect(container.textContent).toContain('42\u00A0yrs');
 
-    // Filter by 'Outsider' — keeps both currently selected personA (Thomas) and personB (Abraham) in options
+    // Filter by '  Outsider  ' trims on blur and keeps both currently selected personA (Thomas) and personB (Abraham) in options
     if (searchInput) {
-      setInputValue(searchInput, 'Outsider');
+      act(() => {
+        searchInput.focus();
+      });
+      setInputValue(searchInput, '  Outsider  ');
+      act(() => {
+        searchInput.blur();
+      });
     }
+    expect(searchInput?.value).toBe('Outsider');
     const selects = container.querySelectorAll<HTMLSelectElement>('select');
     expect(selects[0]?.value).toBe('per_thomas');
     expect(selects[1]?.value).toBe('per_abraham');

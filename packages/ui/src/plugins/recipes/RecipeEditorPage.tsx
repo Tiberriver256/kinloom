@@ -90,7 +90,7 @@ export const RecipeEditorPage: React.FC<RecipeEditorPageProps> = ({ mode }) => {
   return (
     <div>
       <ExplorerTopBar />
-      <ArchivalPageShell variant="wide">
+      <ArchivalPageShell variant="wide" className={cx(recipeStyles, 'recipe-editor-shell')}>
         <div className={cx(recipeStyles, 'recipe-detail-topbar')}>
           <Link
             to={returnPath}
@@ -106,7 +106,7 @@ export const RecipeEditorPage: React.FC<RecipeEditorPageProps> = ({ mode }) => {
           </Link>
         </div>
 
-        <ArchivalBanner>
+        <ArchivalBanner className={cx(recipeStyles, 'recipe-editor-banner')}>
           <div>
             <h1 id={headingId}>
               {mode === 'create'

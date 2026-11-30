@@ -122,6 +122,7 @@
 .person-biography-toggle {
   font-size: var(--text-sm);
   touch-action: manipulation;
+  transition: transform 100ms ease-out;
 }
 
 .person-biography-sources-toggle {
@@ -142,8 +143,15 @@
   touch-action: manipulation;
   white-space: nowrap;
   transition:
-    color 0.14s ease,
-    border-color 0.14s ease;
+    color 0.14s ease-out,
+    border-color 0.14s ease-out,
+    transform 100ms ease-out;
+}
+
+.person-biography-toggle:active,
+.person-biography-sources-toggle:active,
+.person-biography-source-btn:active {
+  transform: scale(0.98);
 }
 
 .person-biography-toggle:focus-visible,
@@ -166,6 +174,10 @@
   font-size: var(--text-2xs);
   color: var(--text-secondary);
   line-height: 1.45;
+}
+
+.person-biography-sources:global(.is-collapsed-screen) {
+  display: none;
 }
 
 .person-biography-source-list {
@@ -196,9 +208,10 @@
   cursor: pointer;
   touch-action: manipulation;
   transition:
-    color 0.14s ease,
-    border-color 0.14s ease,
-    background-color 0.14s ease;
+    color 0.14s ease-out,
+    border-color 0.14s ease-out,
+    background-color 0.14s ease-out,
+    transform 100ms ease-out;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -210,6 +223,20 @@
   .person-biography-source-btn:hover {
     background: var(--surface-tint-hover);
     border-bottom-color: var(--radar-copresence);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .person-biography-toggle,
+  .person-biography-sources-toggle,
+  .person-biography-source-btn {
+    transition: none;
+  }
+
+  .person-biography-toggle:active,
+  .person-biography-sources-toggle:active,
+  .person-biography-source-btn:active {
+    transform: none;
   }
 }
 
@@ -243,7 +270,8 @@
 @media (max-width: 768px) {
   .person-biography-toggle,
   .person-biography-sources-toggle,
-  .person-biography-source-btn {
+  .person-biography-source-btn,
+  .person-biography-more-wrap :global(.pill-btn) {
     min-height: var(--control-height-touch);
     align-items: center;
   }
@@ -262,5 +290,46 @@
   .person-biography-entry:global(.has-marginalia) .person-biography-sources-toggle,
   .person-biography-entry:global(.has-marginalia) .person-biography-sources {
     display: none;
+  }
+}
+
+@media print {
+  .person-biography-body:global(.is-collapsed) {
+    max-height: none;
+    overflow: visible;
+  }
+
+  .person-biography-body:global(.is-collapsed)::after,
+  .person-biography-sources-toggle,
+  .person-biography-header-meta :global([class*="marginalia-toggle-btn"]),
+  .person-biography-body :global([class*="folio-marginalia-actions"]) {
+    display: none;
+  }
+
+  .person-biography-entry:global(.has-marginalia) {
+    max-width: none;
+  }
+
+  .person-biography-sources,
+  .person-biography-sources:global(.is-collapsed-screen) {
+    display: block;
+    border-left-color: var(--border-control);
+  }
+
+  .person-biography-entry:global(.has-marginalia) .person-biography-sources {
+    display: none;
+  }
+
+  .person-biography-source-text {
+    display: block;
+    overflow: visible;
+    -webkit-line-clamp: unset;
+  }
+
+  .person-biography-source-btn {
+    border: none;
+    background: transparent;
+    padding: 0;
+    color: var(--text-primary);
   }
 }

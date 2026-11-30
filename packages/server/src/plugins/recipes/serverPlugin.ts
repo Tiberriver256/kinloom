@@ -1009,6 +1009,7 @@ export function createRecipesServerPlugin(options: RecipesServerPluginOptions = 
       const pagination = clampRecipeListPagination(rawLimit, rawOffset);
 
       const q = sp.get('q')?.trim() || undefined;
+      const era = sp.get('era')?.trim() || undefined;
       const tag = sp.get('tag')?.trim().toLowerCase() || undefined;
       const attributedPersonId = sp.get('attributed_person_id')?.trim() || undefined;
       const favoritesRequested = sp.get('favorites') === '1' || sp.get('favorites') === 'true';
@@ -1044,6 +1045,7 @@ export function createRecipesServerPlugin(options: RecipesServerPluginOptions = 
       const result = await repo.listRecipes({
         q,
         course,
+        era,
         tag,
         attributed_person_id: attributedPersonId,
         favorites_for_actor_key: favoritesRequested ? (viewerActorKey ?? undefined) : undefined,

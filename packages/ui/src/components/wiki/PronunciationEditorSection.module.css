@@ -96,7 +96,8 @@
   font-family: var(--font-mono);
   font-size: var(--text-2xs);
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.06em;
+  font-feature-settings: "case" 1;
   color: var(--text-secondary);
 }
 
@@ -289,6 +290,13 @@
 }
 
 @media (pointer: coarse) {
+  .token-source-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--control-height-touch);
+    padding: 4px 6px;
+  }
+
   .shared-editor-actions button {
     min-height: var(--control-height-touch);
     min-width: var(--control-height-touch);
@@ -303,6 +311,13 @@
   .token-chip-btn {
     width: 100%;
     justify-content: flex-start;
+  }
+
+  .token-source-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--control-height-touch);
+    padding: 4px 6px;
   }
 
   .override-toggle-btn,

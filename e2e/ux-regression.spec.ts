@@ -242,7 +242,7 @@ test.describe('Wave 50B UX regression suite', () => {
 
     await archiveMenuBtn.click();
     const menuItems = page.locator('.topbar-account-menu ul li > a, .topbar-account-menu ul li > button');
-    await expect(menuItems).toHaveCount(3);
+    await expect(menuItems).toHaveCount(4);
     await expect(
       page.locator('.topbar-account-menu').getByRole('button', { name: 'Reading Room', exact: true })
     ).toBeVisible();
@@ -969,9 +969,8 @@ test.describe('Wave 50B UX regression suite', () => {
     await expect(selectA).toBeVisible();
     const firstVal = await selectA.inputValue();
     await selectB.selectOption(firstVal);
-    const headingText = (await page.locator('.kinship-result-heading').textContent()) ?? '';
-    expect(headingText).toContain('Same person selected:');
-    expect(headingText).not.toContain('is the Same person');
+    await expect(page.locator('.kinship-result-heading')).toContainText('Same person selected:');
+    await expect(page.locator('.kinship-result-heading')).not.toContainText('is the Same person');
 
     // PlacePage: selecting a decade keeps all other decade pills visible
     await page.goto('/place/springfield-illinois');

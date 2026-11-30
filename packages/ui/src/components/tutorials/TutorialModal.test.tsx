@@ -910,3 +910,36 @@ describe('Issue #126 regressions: mobile flex-shrink, HTML5 source/image fallbac
     }
   });
 });
+
+describe('Reading Room calm orientation copy and ArrowLeft / ArrowRight step navigation', () => {
+  it('steps forward and backward with ArrowRight and ArrowLeft without interfering with text inputs and displays calm Reading Room copy', async () => {
+    const mounted = await mountComponent(
+      <KinloomApp
+        siteConfig={SITE_CONFIG}
+        initialBundle={createDemoBundle(false)}
+        session={{ authenticated: false, principal_kind: 'anonymous' }}
+        initialEntries={['/?tutorial=core-navigation-search']}
+      />
+    );
+
+    await waitFor(() => mounted.container.querySelector('[data-testid="tutorial-modal"]') !== null);
+    const modal = mounted.container.querySelector<HTMLDialogElement>('[data-testid="tutorial-modal"]');
+    expect(modal).not.toBeNull();
+    expect(modal?.textContent).toContain('Reading Room');
+    expect(modal?.textContent).toContain('Calm, step-by-step orientation');
+    expect(modal?.textContent).not.toContain('permissions');
+    expect(modal?.textContent).toContain('Step 1 of 2');
+
+    await act(async () => {
+      modal?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    });
+    expect(modal?.textContent).toContain('Step 2 of 2');
+
+    await act(async () => {
+      modal?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    });
+    expect(modal?.textContent).toContain('Step 1 of 2');
+
+    await mounted.unmount();
+  });
+});

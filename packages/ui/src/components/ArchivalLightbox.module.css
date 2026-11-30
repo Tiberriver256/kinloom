@@ -6,7 +6,7 @@
   margin: auto;
   padding: 0;
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   background: var(--surface-card);
   color: var(--text-primary);
   box-shadow: var(--shadow-active);
@@ -92,7 +92,7 @@
   min-block-size: var(--control-height-md);
   padding: 4px 10px;
   border: 1px solid var(--border-control);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: var(--surface-card);
   color: var(--surface-header);
   font-family: var(--font-ui);
@@ -100,6 +100,15 @@
   font-weight: 600;
   cursor: pointer;
   touch-action: manipulation;
+  transition:
+    background-color 120ms ease-out,
+    border-color 120ms ease-out,
+    transform 100ms ease-out;
+}
+
+.archival-lightbox-btn:active:not(:disabled),
+.archival-lightbox-thumb-btn:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 .archival-lightbox-btn:disabled {
@@ -126,7 +135,7 @@
   position: relative;
   flex: 1 1 auto;
   min-block-size: min(56dvh, 460px);
-  max-block-size: 66dvh;
+  max-block-size: 68dvh;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -148,7 +157,7 @@
 .archival-lightbox-image {
   display: block;
   max-inline-size: 100%;
-  max-block-size: 64dvh;
+  max-block-size: 66dvh;
   object-fit: contain;
   transform-origin: center center;
   transition: transform 0.08s ease-out;
@@ -157,12 +166,6 @@
 
 .archival-lightbox-image-panning {
   transition: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .archival-lightbox-image {
-    transition: none;
-  }
 }
 
 .archival-lightbox-nav {
@@ -177,7 +180,7 @@
   min-block-size: var(--control-height-touch);
   padding: 6px 10px;
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: var(--surface-card);
   color: var(--surface-header);
   font-family: var(--font-ui);
@@ -186,6 +189,13 @@
   cursor: pointer;
   touch-action: manipulation;
   box-shadow: var(--shadow-card);
+  transition:
+    background-color 120ms ease-out,
+    transform 100ms ease-out;
+}
+
+.archival-lightbox-nav:active {
+  transform: translateY(-50%) scale(0.97);
 }
 
 .archival-lightbox-nav:focus-visible {
@@ -205,7 +215,7 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 12px calc(16px + env(safe-area-inset-right, 0px)) calc(12px + env(safe-area-inset-bottom, 0px))
+  padding: 10px calc(16px + env(safe-area-inset-right, 0px)) calc(10px + env(safe-area-inset-bottom, 0px))
     calc(16px + env(safe-area-inset-left, 0px));
   background: var(--surface-linen);
   border-top: 1px solid var(--border-decorative);
@@ -243,6 +253,7 @@
   padding-top: 2px;
 }
 
+/* Concentric nested radius: outer --radius-control (4px) = inner --radius-sm (2px) + 2px padding */
 .archival-lightbox-thumb-btn {
   flex: none;
   display: inline-flex;
@@ -252,10 +263,13 @@
   min-block-size: var(--control-height-touch);
   padding: 2px;
   border: 2px solid var(--border-decorative);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: var(--surface-card);
   cursor: pointer;
   touch-action: manipulation;
+  transition:
+    border-color 120ms ease-out,
+    transform 100ms ease-out;
 }
 
 .archival-lightbox-thumb-btn[aria-current="true"] {
@@ -287,6 +301,24 @@
 
   .archival-lightbox-thumb-btn:hover {
     border-color: var(--border-strong);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .archival-lightbox-image,
+  .archival-lightbox-btn,
+  .archival-lightbox-nav,
+  .archival-lightbox-thumb-btn {
+    transition: none;
+  }
+
+  .archival-lightbox-btn:active:not(:disabled),
+  .archival-lightbox-thumb-btn:active:not(:disabled) {
+    transform: none;
+  }
+
+  .archival-lightbox-nav:active {
+    transform: translateY(-50%);
   }
 }
 

@@ -64,7 +64,7 @@ export const StoriesPersonSlot: React.FC<StoriesPersonSlotProps> = ({ person }) 
         {stories.map((story) => {
           const duration = formatStoryDurationLabel(story.durationMs);
           const metaParts = [
-            `${story.beatCount} ${story.beatCount === 1 ? 'beat' : 'beats'}`,
+            `${story.beatCount}\u00A0${story.beatCount === 1 ? 'beat' : 'beats'}`,
             duration || undefined,
           ].filter(Boolean);
           return (

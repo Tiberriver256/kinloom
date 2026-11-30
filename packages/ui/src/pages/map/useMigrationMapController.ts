@@ -129,6 +129,29 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
 
   const eraYear = selectedStop?.year ?? (stepIndex >= 0 ? stops[stepIndex]?.year : null);
 
+  const syncOverlayOffsets = useCallback((): void => {
+    const pageEl = mapHostRef.current?.parentElement;
+    if (!pageEl) {
+      return;
+    }
+    const pageRect = pageEl.getBoundingClientRect();
+    const tbEl = toolbarRef.current;
+    if (tbEl) {
+      const tbRect = tbEl.getBoundingClientRect();
+      if (tbRect.height > 0) {
+        const bottomOffset = Math.max(52, Math.ceil(tbRect.bottom - pageRect.top));
+        pageEl.style.setProperty('--map-toolbar-bottom', `${bottomOffset}px`);
+      }
+    }
+    const dockEl = dockRef.current;
+    if (dockEl) {
+      const dockRect = dockEl.getBoundingClientRect();
+      if (dockRect.height > 0) {
+        pageEl.style.setProperty('--map-dock-height', `${Math.ceil(dockRect.height)}px`);
+      }
+    }
+  }, []);
+
   const measureFitOptions = useCallback((hasSelectedStop: boolean, drawerBottomPx?: number) => {
     const hostRect = mapHostRef.current?.getBoundingClientRect();
     const viewportWidth =
@@ -186,6 +209,14 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
     [measureFitOptions]
   );
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure dock/toolbar offsets synchronously whenever stop selection or drawer state changes
+  useLayoutEffect(() => {
+    if (loading || !bundle) {
+      return;
+    }
+    syncOverlayOffsets();
+  }, [loading, bundle, selectedStop, drawerExpanded, stops.length, syncOverlayOffsets]);
+
   useEffect(() => {
     if (loading || !bundle) {
       return undefined;
@@ -195,29 +226,6 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
     if (!host && !toolbar) {
       return undefined;
     }
-
-    const syncOverlayOffsets = (): void => {
-      const pageEl = host?.parentElement;
-      if (!pageEl) {
-        return;
-      }
-      const pageRect = pageEl.getBoundingClientRect();
-      const tbEl = toolbarRef.current;
-      if (tbEl) {
-        const tbRect = tbEl.getBoundingClientRect();
-        if (tbRect.height > 0) {
-          const bottomOffset = Math.max(52, Math.ceil(tbRect.bottom - pageRect.top));
-          pageEl.style.setProperty('--map-toolbar-bottom', `${bottomOffset}px`);
-        }
-      }
-      const dockEl = dockRef.current;
-      if (dockEl) {
-        const dockRect = dockEl.getBoundingClientRect();
-        if (dockRect.height > 0) {
-          pageEl.style.setProperty('--map-dock-height', `${Math.ceil(dockRect.height)}px`);
-        }
-      }
-    };
 
     syncOverlayOffsets();
     if (typeof ResizeObserver === 'undefined') {
@@ -243,7 +251,7 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
     return (): void => {
       observer.disconnect();
     };
-  }, [loading, bundle]);
+  }, [loading, bundle, syncOverlayOffsets]);
 
   useEffect(() => {
     if (loading || !bundle) {

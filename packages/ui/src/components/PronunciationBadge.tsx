@@ -270,6 +270,7 @@ export const PronunciationBadge: React.FC<PronunciationBadgeProps> = ({
         {!iconOnly && primaryGuide && (
           <span
             className={cx(pronunciationBadgeStyles, 'pronunciation-guide')}
+            translate="no"
             title={secondaryIpa ? `IPA: ${secondaryIpa}` : undefined}
           >
             {primaryGuide}
@@ -278,6 +279,7 @@ export const PronunciationBadge: React.FC<PronunciationBadgeProps> = ({
         {!iconOnly && language && (
           <span
             className={cx(pronunciationBadgeStyles, 'pronunciation-lang')}
+            translate="no"
             title={`Language: ${language}`}
           >
             {language}
@@ -318,7 +320,11 @@ export const PronunciationBadge: React.FC<PronunciationBadgeProps> = ({
           )}
         >
           {secondaryIpa && (
-            <span className={cx(pronunciationBadgeStyles, 'pronunciation-ipa')} title={`IPA ${secondaryIpa}`}>
+            <span
+              className={cx(pronunciationBadgeStyles, 'pronunciation-ipa')}
+              translate="no"
+              title={`IPA ${secondaryIpa}`}
+            >
               {secondaryIpa}
             </span>
           )}

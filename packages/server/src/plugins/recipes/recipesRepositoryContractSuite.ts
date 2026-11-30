@@ -171,6 +171,7 @@ export function runRecipesRepositoryContractSuite(
             summary: 'Moist loaf with walnuts.',
             course: 'bread',
             tags: ['autumn', 'baking'],
+            source_era: 'c. 1852',
             attributed_person_id: 'per_deceased_1',
           }),
           actor,
@@ -184,6 +185,7 @@ export function runRecipesRepositoryContractSuite(
             course: 'dessert',
             tags: ['autumn', 'pie'],
             provenance_note: 'From the cedar cookbook.',
+            source_era: '1930s',
             attributed_person_id: 'per_reclassified_living',
           }),
           actor,
@@ -196,6 +198,7 @@ export function runRecipesRepositoryContractSuite(
             summary: 'Simmered in cast iron.',
             course: 'soup_salad',
             tags: ['winter'],
+            source_era: 'c. 1885',
             attributed_person_id: 'per_deceased_1',
           }),
           actor,
@@ -246,6 +249,7 @@ export function runRecipesRepositoryContractSuite(
             course: 'dessert',
             tags: ['autumn', 'pie'],
             provenance_note: 'From the cedar cookbook.',
+            source_era: '1930s',
             attributed_person_id: 'per_reclassified_living',
             expected_version: 1,
           }),
@@ -262,9 +266,12 @@ export function runRecipesRepositoryContractSuite(
         expect(byAlpha.total).toBe(3);
         expect(byAlpha.items.map((i) => i.recipe.id)).toEqual(['rec_c', 'rec_a']);
 
-        // Filter by course, tag, ancestor, favorites, and search query
+        // Filter by course, era, tag, ancestor, favorites, and search query
         const byCourse = await repo.listRecipes({ course: 'bread' });
         expect(byCourse.items.map((i) => i.recipe.id)).toEqual(['rec_a']);
+
+        const byEra = await repo.listRecipes({ era: 'C. 1852' });
+        expect(byEra.items.map((i) => i.recipe.id)).toEqual(['rec_a']);
 
         const byTag = await repo.listRecipes({ tag: 'autumn' });
         expect(byTag.items.map((i) => i.recipe.id)).toEqual(['rec_b', 'rec_a']);
@@ -277,6 +284,9 @@ export function runRecipesRepositoryContractSuite(
 
         const bySearch = await repo.listRecipes({ q: 'cedar' });
         expect(bySearch.items.map((i) => i.recipe.id)).toEqual(['rec_b']);
+
+        const byEraSearch = await repo.listRecipes({ q: '1885' });
+        expect(byEraSearch.items.map((i) => i.recipe.id)).toEqual(['rec_c']);
 
         // JSON syntax characters must not match tags_json spuriously
         const byQuote = await repo.listRecipes({ q: '"' });

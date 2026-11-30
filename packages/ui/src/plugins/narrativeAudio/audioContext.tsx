@@ -93,7 +93,7 @@ export interface NarrativeAudioPluginOptions {
   readonly defaultNotesVoice?: string;
 }
 
-const PLAYBACK_SPEEDS = [1, 1.25, 1.5, 0.85] as const;
+export const NARRATIVE_PLAYBACK_SPEEDS = [1, 1.25, 1.5] as const;
 
 export interface NarrativeAudioContextValue {
   readonly activeTrack: ActiveNarrativeAudioTrack | null;
@@ -254,8 +254,8 @@ export const NarrativeAudioProvider: React.FC<{ children: React.ReactNode }> = (
 
   const cycleSpeed = useCallback(() => {
     setPlaybackRate((prev) => {
-      const idx = PLAYBACK_SPEEDS.indexOf(prev as (typeof PLAYBACK_SPEEDS)[number]);
-      return PLAYBACK_SPEEDS[(idx + 1) % PLAYBACK_SPEEDS.length] ?? 1;
+      const idx = NARRATIVE_PLAYBACK_SPEEDS.indexOf(prev as (typeof NARRATIVE_PLAYBACK_SPEEDS)[number]);
+      return NARRATIVE_PLAYBACK_SPEEDS[(idx + 1) % NARRATIVE_PLAYBACK_SPEEDS.length] ?? 1;
     });
   }, []);
 

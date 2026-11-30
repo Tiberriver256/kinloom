@@ -1,5 +1,9 @@
 /* Declarative Plugin Settings & Integrations Section */
 
+.plugin-settings-section {
+  scroll-margin-top: calc(var(--topbar-height, 58px) + 76px);
+}
+
 .plugin-settings-header {
   display: flex;
   justify-content: space-between;
@@ -29,7 +33,7 @@
 }
 
 .plugin-card {
-  background: var(--surface-canvas);
+  background: var(--surface-linen);
   border: var(--border-width-thin) solid var(--border-decorative);
   border-radius: var(--radius-control);
   padding: 16px;
@@ -145,7 +149,7 @@
 }
 
 .plugin-readonly-item {
-  background: var(--surface-canvas);
+  background: var(--surface-linen);
   border: var(--border-width-thin) solid var(--border-decorative);
   border-radius: var(--radius-sm);
   padding: 8px 10px;
@@ -243,7 +247,7 @@
   margin: 0;
   border-radius: var(--radius-pill);
   border: var(--border-width-thin) solid var(--border-control);
-  background: var(--surface-subtle);
+  background: var(--surface-linen);
   cursor: pointer;
   flex-shrink: 0;
   transition:
@@ -295,7 +299,7 @@
   padding: 10px 12px;
   border: var(--border-width-thin) solid var(--border-decorative);
   border-radius: var(--radius-control);
-  background: var(--surface-canvas);
+  background: var(--surface-linen);
   max-width: 620px;
 }
 

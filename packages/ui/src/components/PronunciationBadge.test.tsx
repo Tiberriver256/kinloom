@@ -24,8 +24,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('PronunciationBadge optical play icon & playback toggle', () => {
-  it('shifts the play triangle +16.67% rightward so its centroid aligns at (12, 12) and swaps to stop icon while playing', () => {
+describe('PronunciationBadge optical play icon, translate="no" guards & playback toggle', () => {
+  it('shifts the play triangle +16.67% rightward so its centroid aligns at (12, 12), marks phonetic/IPA/language tokens translate="no", and swaps to stop icon while playing', () => {
     const coords = OPTICAL_PLAY_TRIANGLE_POINTS.trim()
       .split(/\s+/)
       .map((n) => Number.parseFloat(n));
@@ -58,11 +58,22 @@ describe('PronunciationBadge optical play icon & playback toggle', () => {
     act(() => {
       root.render(
         <PronunciationBadge
-          pronunciation={{ phonetic: 'LIN-kun', audio_url: '/audio/lincoln.mp3' }}
+          pronunciation={{
+            phonetic: 'LIN-kun',
+            ipa: '/ˈlɪŋ.kən/',
+            language: 'en-US',
+            audio_url: '/audio/lincoln.mp3',
+          }}
           label="Abraham Lincoln"
         />
       );
     });
+
+    // Phonetic respelling, IPA transcription, and BCP-47 language tag are protected from browser auto-translation
+    const nonTranslatableTexts = [...container.querySelectorAll('[translate="no"]')].map((el) =>
+      el.textContent?.trim()
+    );
+    expect(nonTranslatableTexts).toEqual(['LIN-kun', 'en-US', '/ˈlɪŋ.kən/']);
 
     const playBtn = container.querySelector<HTMLButtonElement>(
       'button[aria-label="Listen to pronunciation of Abraham Lincoln"]'

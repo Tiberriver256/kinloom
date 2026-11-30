@@ -1,5 +1,5 @@
 import type { Person, Place } from '@kinloom/core';
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import type { ArchivalTreeModel, LineageSpotlight, TreeViewSurface } from '../../lib/archivalTreeModel.js';
 import { formatEdtfLifespan, formatGenerationLabel } from '../../lib/archivalTreeModel.js';
@@ -45,6 +45,19 @@ export const TreeFocusDrawer: React.FC<TreeFocusDrawerProps> = ({
   onSetAnchorPerson,
   onResetAnchor,
 }) => {
+  const breadcrumbRef = useRef<HTMLElement | null>(null);
+  const breadcrumbKey = spotlight?.breadcrumb.map((ancestor) => ancestor.id).join('>') ?? '';
+
+  useEffect(() => {
+    const nav = breadcrumbRef.current;
+    if (!nav || !breadcrumbKey.includes('>')) {
+      return;
+    }
+    if (nav.scrollWidth > nav.clientWidth) {
+      nav.scrollLeft = nav.scrollWidth;
+    }
+  }, [breadcrumbKey]);
+
   const isCurrentAnchor = activeAnchorPersonId === person.id;
   const gen = model.genByPersonId.get(person.id);
   const isEarlyLoss = model.earlyLossIds.has(person.id);
@@ -115,7 +128,11 @@ export const TreeFocusDrawer: React.FC<TreeFocusDrawerProps> = ({
       </div>
 
       {spotlight && spotlight.breadcrumb.length > 1 && (
-        <nav className={cx(treeFocusStyles, 'tree-focus-breadcrumb')} aria-label="Direct ancestor trail">
+        <nav
+          ref={breadcrumbRef}
+          className={cx(treeFocusStyles, 'tree-focus-breadcrumb')}
+          aria-label="Direct ancestor trail"
+        >
           {spotlight.breadcrumb.map((ancestor, idx) => {
             const isCurrent = ancestor.id === person.id;
             return (
@@ -126,7 +143,7 @@ export const TreeFocusDrawer: React.FC<TreeFocusDrawerProps> = ({
                   </span>
                 )}
                 {isCurrent ? (
-                  <span className={cx(treeFocusStyles, 'tree-focus-crumb-current')}>
+                  <span className={cx(treeFocusStyles, 'tree-focus-crumb-current')} aria-current="location">
                     {ancestor.given_name || ancestor.full_name}
                   </span>
                 ) : (
@@ -169,7 +186,7 @@ export const TreeFocusDrawer: React.FC<TreeFocusDrawerProps> = ({
       </div>
 
       <div className={cx(treeFocusStyles, 'tree-focus-meta')}>
-        <div>
+        <div className={cx(treeFocusStyles, 'tree-focus-place-row')}>
           <span className={cx(treeFocusStyles, 'tree-focus-meta-key')}>
             {KINLOOM_VOCABULARY.tree.primaryPlaceLabel}
           </span>{' '}

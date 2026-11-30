@@ -82,7 +82,7 @@
   padding: 4px 2px;
   border: none;
   border-bottom: 2px solid transparent;
-  border-radius: 0;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
   text-decoration: none;
   font-family: var(--font-ui);
   font-size: var(--text-sm);
@@ -93,8 +93,24 @@
   white-space: nowrap;
   touch-action: manipulation;
   transition:
-    color 0.15s ease,
-    border-color 0.15s ease;
+    color 0.15s ease-out,
+    border-color 0.15s ease-out;
+}
+
+.nav-pill[data-label] {
+  flex-direction: column;
+  justify-content: center;
+  row-gap: 0;
+}
+
+.nav-pill[data-label]::after {
+  content: attr(data-label);
+  height: 0;
+  visibility: hidden;
+  overflow: hidden;
+  user-select: none;
+  pointer-events: none;
+  font-weight: 600;
 }
 
 .nav-pill-icon {
@@ -125,6 +141,7 @@
   left: 0;
   right: auto;
   min-width: 196px;
+  transform-origin: top left;
 }
 
 .topbar-mobile-scrim {
@@ -164,7 +181,6 @@
   color: var(--radar-copresence);
   border-bottom-color: var(--radar-copresence);
   font-weight: 600;
-  letter-spacing: -0.006em;
 }
 
 .topbar-utility-btn {
@@ -188,13 +204,20 @@
   cursor: pointer;
   touch-action: manipulation;
   transition:
-    background-color 0.14s ease,
-    color 0.14s ease;
+    background-color 0.14s ease-out,
+    color 0.14s ease-out,
+    transform 0.1s ease-out;
 }
 
 .topbar-utility-btn:global(.active) {
   background: var(--surface-subtle);
   color: var(--surface-header);
+}
+
+.topbar-utility-btn:active,
+.topbar-theme-btn:active,
+.topbar-mobile-icon-btn:active {
+  transform: scale(0.97);
 }
 
 .nav-search-btn {
@@ -246,9 +269,12 @@
   margin-left: auto;
   padding: 1px 6px;
   border-radius: var(--radius-control);
+  border: var(--border-width-thin) solid color-mix(in srgb, var(--badge-cited-fg) 36%, transparent);
   background: var(--badge-cited-bg);
+  background-clip: padding-box;
   color: var(--badge-cited-fg);
   font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
   font-weight: 700;
 }
 
@@ -269,6 +295,7 @@
 .topbar-disclosure-panel {
   box-shadow: var(--shadow-active);
   border: 1px solid var(--border-control);
+  background-clip: padding-box;
   max-height: calc(100vh - 80px);
   padding-bottom: calc(6px + env(safe-area-inset-bottom, 0px));
   overflow-y: auto;
@@ -334,7 +361,7 @@
   letter-spacing: 0.02em;
   white-space: nowrap;
   touch-action: manipulation;
-  transition: background-color 0.14s ease;
+  transition: background-color 0.14s ease-out;
 }
 
 .breadcrumb-strip {
@@ -532,7 +559,6 @@
 
   .nav-pill:global(.active) {
     font-weight: 600;
-    letter-spacing: -0.006em;
     color: var(--radar-copresence);
   }
 
@@ -574,8 +600,9 @@
   touch-action: manipulation;
   flex-shrink: 0;
   transition:
-    background-color 0.14s ease,
-    color 0.14s ease;
+    background-color 0.14s ease-out,
+    color 0.14s ease-out,
+    transform 0.1s ease-out;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -621,8 +648,9 @@
     touch-action: manipulation;
     flex-shrink: 0;
     transition:
-      background-color 0.14s ease,
-      color 0.14s ease;
+      background-color 0.14s ease-out,
+      color 0.14s ease-out,
+      transform 0.1s ease-out;
   }
 
   .topbar-mobile-icon-btn:global(.is-open) {
@@ -683,12 +711,30 @@
 }
 
 @media (pointer: coarse) {
-  .topbar-shortcuts-item {
+  .topbar .topbar-shortcuts-item {
     display: none;
   }
 }
 
 @media (max-width: 420px) {
+  .topbar {
+    padding: 6px 10px 0;
+    gap: 0 6px;
+  }
+
+  .brand-link {
+    font-size: clamp(0.8125rem, 3.65vw, var(--text-sm));
+  }
+
+  .topbar-center {
+    gap: 2px;
+  }
+
+  .topbar :global(.topbar-account-btn) {
+    padding: 4px;
+    gap: 3px;
+  }
+
   .topbar-theme-btn {
     display: none;
   }
@@ -738,6 +784,22 @@
     padding-top: calc(6px + env(safe-area-inset-top, 0px));
     padding-left: calc(12px + env(safe-area-inset-left, 0px));
     padding-right: calc(12px + env(safe-area-inset-right, 0px));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-pill,
+  .topbar-utility-btn,
+  .topbar-theme-btn,
+  .topbar-mobile-icon-btn,
+  .year-readout {
+    transition: none;
+  }
+
+  .topbar-utility-btn:active,
+  .topbar-theme-btn:active,
+  .topbar-mobile-icon-btn:active {
+    transform: none;
   }
 }
 

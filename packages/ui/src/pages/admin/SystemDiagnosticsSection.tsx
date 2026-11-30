@@ -1,6 +1,7 @@
 import type { AdminDiagnosticsReport } from '@kinloom/core';
 import type React from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { copyToClipboard } from '../../components/shareHelpers.js';
 import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import wikiPanelStyles from '../../components/wiki/WikiPanels.module.css';
 import {
@@ -13,13 +14,12 @@ import {
   type UiPluginDiagnosticInput,
 } from '../../lib/adminDiagnostics.js';
 import { cx, joinClasses } from '../../lib/cx.js';
-import { formatArchivalTimestamp } from '../../lib/formatTimestamp.js';
 import { useKinloomPlugins } from '../../plugins/PluginContext.js';
 import type { KinloomUiPlugin } from '../../plugins/types.js';
 import controlStyles from '../../styles/Controls.module.css';
 import layoutStyles from '../../styles/Layout.module.css';
 import { KINLOOM_UI_VERSION } from '../../version.js';
-import { middleTruncateIdentifier } from './adminHelpers.js';
+import { formatTabularIsoDate, middleTruncateIdentifier } from './adminHelpers.js';
 import diagStyles from './SystemDiagnosticsSection.module.css';
 
 export interface SystemDiagnosticsSectionProps {
@@ -96,17 +96,25 @@ export const SystemDiagnosticsSection: React.FC<SystemDiagnosticsSectionProps> =
 }) => {
   const { plugins: uiPlugins } = useKinloomPlugins();
   const [copyFeedback, setCopyFeedback] = useState<CopyFeedbackState>({ kind: 'idle' });
+  const [copiedSha, setCopiedSha] = useState<boolean>(false);
   const lastAnnouncementRef = useRef<string>('');
   const resetTimerRef = useRef<number | null>(null);
+  const shaTimerRef = useRef<number | null>(null);
   const mountedRef = useRef<boolean>(true);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      if (resetTimerRef.current !== null && typeof window !== 'undefined') {
-        window.clearTimeout(resetTimerRef.current);
-        resetTimerRef.current = null;
+      if (typeof window !== 'undefined') {
+        if (resetTimerRef.current !== null) {
+          window.clearTimeout(resetTimerRef.current);
+          resetTimerRef.current = null;
+        }
+        if (shaTimerRef.current !== null) {
+          window.clearTimeout(shaTimerRef.current);
+          shaTimerRef.current = null;
+        }
       }
     };
   }, []);
@@ -205,11 +213,32 @@ export const SystemDiagnosticsSection: React.FC<SystemDiagnosticsSectionProps> =
     }
   };
 
+  const handleCopyCommitSha = (sha: string): void => {
+    void copyToClipboard(sha).then((ok) => {
+      if (!mountedRef.current || !ok) {
+        return;
+      }
+      setCopiedSha(true);
+      if (typeof window !== 'undefined') {
+        if (shaTimerRef.current !== null) {
+          window.clearTimeout(shaTimerRef.current);
+        }
+        shaTimerRef.current = window.setTimeout(() => {
+          shaTimerRef.current = null;
+          if (mountedRef.current) {
+            setCopiedSha(false);
+          }
+        }, 2000);
+      }
+    });
+  };
+
   const isCopied = copyFeedback.kind === 'success';
 
   return (
     <section
-      className={cx(layoutStyles, 'place-map-box')}
+      id="diagnostics"
+      className={joinClasses(cx(layoutStyles, 'place-map-box'), cx(diagStyles, 'diag-section'))}
       aria-labelledby="admin-system-diagnostics-heading"
       data-testid="admin-system-diagnostics"
     >
@@ -327,9 +356,12 @@ export const SystemDiagnosticsSection: React.FC<SystemDiagnosticsSectionProps> =
         <>
           <div className={cx(diagStyles, 'diag-grid')}>
             <div className={cx(diagStyles, 'diag-card')}>
-              <h3 className={cx(diagStyles, 'diag-card-title')}>
-                Versions &amp; Build Provenance · <a href="#admin-changelogs">View changelogs →</a>
-              </h3>
+              <div className={cx(diagStyles, 'diag-card-head')}>
+                <h3 className={cx(diagStyles, 'diag-card-title')}>Versions &amp; Build Provenance</h3>
+                <a href="#admin-changelogs" className={cx(diagStyles, 'diag-changelog-link')}>
+                  View changelogs →
+                </a>
+              </div>
               <dl className={cx(diagStyles, 'diag-dl')}>
                 <dt>UI version</dt>
                 <dd translate="no">{clientEnv.ui_version}</dd>
@@ -341,12 +373,32 @@ export const SystemDiagnosticsSection: React.FC<SystemDiagnosticsSectionProps> =
                 <dd translate="no">{report.versions.worker_version ?? 'n/a'}</dd>
                 <dt>Build commit</dt>
                 <dd translate="no" title={report.versions.build_commit_sha ?? undefined}>
-                  {report.versions.build_commit_sha
-                    ? middleTruncateIdentifier(report.versions.build_commit_sha, 10, 6)
-                    : 'n/a'}
+                  {report.versions.build_commit_sha ? (
+                    <span className={cx(diagStyles, 'diag-dd-copy-row')}>
+                      <span>{middleTruncateIdentifier(report.versions.build_commit_sha, 10, 6)}</span>
+                      <button
+                        type="button"
+                        className={cx(diagStyles, 'diag-inline-copy')}
+                        aria-label="Copy full build commit SHA"
+                        onClick={() => {
+                          if (report.versions.build_commit_sha) {
+                            handleCopyCommitSha(report.versions.build_commit_sha);
+                          }
+                        }}
+                      >
+                        {copiedSha ? 'Copied' : 'Copy'}
+                      </button>
+                    </span>
+                  ) : (
+                    'n/a'
+                  )}
                 </dd>
                 <dt>Build timestamp</dt>
-                <dd translate="no">{report.versions.build_timestamp ?? 'n/a'}</dd>
+                <dd translate="no">
+                  {report.versions.build_timestamp
+                    ? formatTabularIsoDate(report.versions.build_timestamp, false)
+                    : 'n/a'}
+                </dd>
                 <dt>Schema migration</dt>
                 <dd translate="no" title={report.versions.schema_migration_level ?? undefined}>
                   {report.versions.schema_migration_level
@@ -552,7 +604,13 @@ export const SystemDiagnosticsSection: React.FC<SystemDiagnosticsSectionProps> =
                         <td data-label="Routes" className={cx(diagStyles, 'diag-table-num')} translate="no">
                           {plugin.route_count}
                         </td>
-                        <td data-label="Hooks & Detail" className={cx(diagStyles, 'diag-mono')}>
+                        <td
+                          data-label="Hooks & Detail"
+                          className={joinClasses(
+                            cx(diagStyles, 'diag-mono'),
+                            cx(diagStyles, 'diag-detail-col')
+                          )}
+                        >
                           {plugin.hooks.length > 0 ? plugin.hooks.join(', ') : 'none'}
                           {plugin.detail ? ` · ${plugin.detail}` : ''}
                         </td>
@@ -594,9 +652,9 @@ export const SystemDiagnosticsSection: React.FC<SystemDiagnosticsSectionProps> =
                   <tbody>
                     {keyedRecentErrors.map(({ key, item }) => (
                       <tr key={key}>
-                        <th scope="row" className={cx(diagStyles, 'diag-mono diag-nowrap')}>
+                        <th scope="row" className={cx(diagStyles, 'diag-mono diag-nowrap')} translate="no">
                           <time dateTime={item.timestamp} title={item.timestamp}>
-                            {formatArchivalTimestamp(item.timestamp, true)}
+                            {formatTabularIsoDate(item.timestamp, true)}
                           </time>
                         </th>
                         <td

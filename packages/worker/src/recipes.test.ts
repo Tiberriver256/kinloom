@@ -73,43 +73,59 @@ async function listUserTables(db: D1Database): Promise<string[]> {
     .filter((name) => name.length > 0);
 }
 
-let sharedMf: Miniflare | null = null;
-let dbCounter = 0;
+const POOL_SIZE = 12;
+const POOLED_D1_BINDINGS: Record<string, string> = {};
+const POOLED_R2_BINDINGS: Record<string, string> = {};
+for (let i = 1; i <= POOL_SIZE; i += 1) {
+  POOLED_D1_BINDINGS[`DB_${i}`] = `recipes-contract-db-${i}`;
+  POOLED_R2_BINDINGS[`MEDIA_BUCKET_${i}`] = `recipes-contract-bucket-${i}`;
+}
+
+let sharedMfPromise: Promise<Miniflare> | null = null;
+let slotIndex = 0;
+
+function getSharedMiniflare(): Promise<Miniflare> {
+  if (!sharedMfPromise) {
+    sharedMfPromise = Promise.resolve(
+      new Miniflare({
+        modules: true,
+        compatibilityDate: '2026-08-06',
+        script: 'export default { fetch() { return new Response("ok"); } };',
+        d1Databases: POOLED_D1_BINDINGS,
+        r2Buckets: POOLED_R2_BINDINGS,
+      })
+    );
+  }
+  return sharedMfPromise;
+}
 
 async function createMiniflareD1(): Promise<{
-  readonly mf: Miniflare;
   readonly db: D1Database;
   readonly bucket: R2Bucket;
 }> {
-  dbCounter += 1;
-  const mf = new Miniflare({
-    modules: true,
-    compatibilityDate: '2026-08-06',
-    script: 'export default { fetch() { return new Response("ok"); } };',
-    d1Databases: {
-      DB: `recipes-contract-db-${dbCounter}`,
-    },
-    r2Buckets: {
-      MEDIA_BUCKET: `recipes-contract-bucket-${dbCounter}`,
-    },
-  });
-  const db = (await mf.getD1Database('DB')) as unknown as D1Database;
-  const bucket = (await mf.getR2Bucket('MEDIA_BUCKET')) as unknown as R2Bucket;
+  slotIndex += 1;
+  if (slotIndex > POOL_SIZE) {
+    throw new Error(`Exceeded pre-allocated Miniflare D1/R2 pool size (${POOL_SIZE}).`);
+  }
+  const mf = await getSharedMiniflare();
+  const db = (await mf.getD1Database(`DB_${slotIndex}`)) as unknown as D1Database;
+  const bucket = (await mf.getR2Bucket(`MEDIA_BUCKET_${slotIndex}`)) as unknown as R2Bucket;
   for (const sql of CORE_MIGRATIONS) {
     await applySqlScript(db, sql);
   }
-  return { mf, db, bucket };
+  return { db, bucket };
 }
 
 afterAll(async () => {
-  if (sharedMf) {
-    await sharedMf.dispose();
-    sharedMf = null;
+  if (sharedMfPromise) {
+    const mf = await sharedMfPromise;
+    sharedMfPromise = null;
+    await mf.dispose();
   }
 });
 
 runRecipesRepositoryContractSuite('Cloudflare D1 SqlRecipesRepository (Miniflare)', async () => {
-  const { mf, db } = await createMiniflareD1();
+  const { db } = await createMiniflareD1();
   const clock = new FixedClock('2026-11-27T12:00:00.000Z');
   const recipesPlugin: KinloomServerPlugin = {
     id: RECIPES_PLUGIN_ID,
@@ -122,15 +138,14 @@ runRecipesRepositoryContractSuite('Cloudflare D1 SqlRecipesRepository (Miniflare
   return {
     repo,
     async dispose() {
-      await mf.dispose();
+      // Pooled onto single shared Miniflare instance disposed in afterAll.
     },
   };
 });
 
 describe('Cloudflare Worker 0006_plugin_migrations, D1PluginDatabaseFactory, and plugin isolation', () => {
   it('keeps default archives free of plugin tables, probes 0006, runs idempotent plugin migrations, enforces runtime scope guard, and injects pluginDb into worker routes', async () => {
-    const { mf, db, bucket } = await createMiniflareD1();
-    sharedMf = mf;
+    const { db, bucket } = await createMiniflareD1();
 
     // Applying 0006 twice is idempotent and probeD1SchemaMigrationLevel reports 0006.
     await applySqlScript(db, CORE_MIGRATIONS[CORE_MIGRATIONS.length - 1]!);

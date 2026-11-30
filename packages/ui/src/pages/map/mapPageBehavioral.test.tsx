@@ -853,3 +853,34 @@ describe('MapPage behavioral migration journey flows, URL sync, optical Play ico
     }
   });
 });
+
+describe('MapPage affordance honesty and zoom control accessibility', () => {
+  it('omits non-draggable drawer handle when a stop is selected, marks coordinates translate=no, and exposes 3 zoom/fit controls', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ version: 8, sources: {}, layers: [] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    );
+
+    const container = mountEl(
+      <MemoryRouter initialEntries={['/map?era=seaboard']}>
+        <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={SAMPLE_BUNDLE}>
+          <MapPage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    await flushUi();
+    await flushUi();
+
+    expect(container.querySelector('[aria-label="Selected stop details"]')).not.toBeNull();
+    expect(container.querySelectorAll('[class*="map-drawer-handle"]')).toHaveLength(0);
+
+    const coordsEl = container.querySelector('[class*="map-stop-coords"]');
+    expect(coordsEl?.getAttribute('translate')).toBe('no');
+
+    const zoomGroup = container.querySelector('[role="group"][aria-label="Map zoom controls"]');
+    expect(zoomGroup).not.toBeNull();
+    expect(zoomGroup?.querySelectorAll('button')).toHaveLength(3);
+  });
+});

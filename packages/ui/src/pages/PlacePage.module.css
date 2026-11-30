@@ -40,8 +40,9 @@
 }
 
 .place-breadcrumb a:focus-visible,
-.occupancy-row:focus-visible {
-  outline: 2px solid var(--action-focus);
+.occupancy-row:focus-visible,
+.place-external-link:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
   outline-offset: 2px;
 }
 
@@ -50,6 +51,7 @@
   font-size: var(--text-3xl);
   font-weight: 700;
   line-height: 1.08;
+  text-wrap: balance;
   color: var(--surface-header);
   margin: 0 0 4px;
 }
@@ -67,6 +69,92 @@
   font-size: var(--text-2xs);
   font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
+}
+
+.place-not-found-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.place-not-found-actions :global(.pill-btn) {
+  border: var(--border-width-thin) solid var(--border-decorative);
+  border-radius: var(--radius-control);
+  min-height: var(--control-height-md);
+  padding: 5px 12px;
+  background: var(--surface-subtle);
+  background-clip: padding-box;
+  color: var(--text-primary);
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+.place-section-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+
+.place-section-heading {
+  font-family: var(--font-serif);
+  margin: 0 0 12px;
+  text-wrap: balance;
+  color: var(--surface-header);
+}
+
+.place-section-header .place-section-heading {
+  margin: 0;
+}
+
+.occupancy-span-readout {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.place-scope-bar,
+.place-decade-bar {
+  margin: 0;
+}
+
+.place-local-records-grid {
+  display: grid;
+  gap: 12px;
+}
+
+.place-local-card {
+  padding: 14px;
+}
+
+.place-local-card-title {
+  font-family: var(--font-serif);
+  margin: 0 0 6px;
+  font-size: var(--text-base);
+  text-wrap: balance;
+  color: var(--surface-header);
+}
+
+.place-local-card-summary {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+
+.place-external-link-row {
+  margin-top: 8px;
+}
+
+.place-external-link {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
 }
 
 .visually-hidden {
@@ -124,20 +212,13 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .place-skeleton-line,
-  .place-skeleton-map {
-    animation: none;
-  }
-}
-
 .place-kbd {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   min-width: 1.4em;
   padding: 0 4px;
-  margin-left: 4px;
+  margin-left: 2px;
   font-family: var(--font-mono);
   font-size: var(--text-2xs);
   font-weight: 600;
@@ -173,6 +254,7 @@
   margin: 0 0 12px;
   line-height: 1.62;
   font-size: var(--text-sm);
+  text-wrap: pretty;
 }
 
 .place-historical-names {
@@ -186,8 +268,9 @@
   font-family: var(--font-ui);
   font-size: var(--text-2xs);
   font-weight: 600;
+  font-feature-settings: "case" 1;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.06em;
   color: var(--text-secondary);
 }
 
@@ -220,6 +303,8 @@
   height: auto;
   max-height: 320px;
   object-fit: cover;
+  outline: var(--border-width-thin) solid color-mix(in srgb, var(--text-primary) 10%, transparent);
+  outline-offset: -1px;
 }
 
 .place-history-figure figcaption {
@@ -227,6 +312,7 @@
   max-width: 56ch;
   font-size: var(--text-xs);
   line-height: 1.45;
+  text-wrap: pretty;
   color: var(--text-secondary);
 }
 
@@ -277,7 +363,7 @@
   text-decoration: none;
   color: inherit;
   touch-action: manipulation;
-  transition: background-color 0.14s ease;
+  transition: background-color 0.14s ease-out;
 }
 
 .occupancy-row-header {
@@ -343,7 +429,7 @@
   min-width: 10px;
   background: var(--radar-copresence);
   border-radius: var(--radius-sm);
-  transition: background-color 0.14s ease;
+  transition: background-color 0.14s ease-out;
 }
 
 .occupancy-bar:global(.inferred) {
@@ -376,6 +462,18 @@
 
   .occupancy-row:hover .occupancy-bar {
     background: var(--surface-header);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .place-skeleton-line,
+  .place-skeleton-map {
+    animation: none;
+  }
+
+  .occupancy-row,
+  .occupancy-bar {
+    transition: none;
   }
 }
 
@@ -415,6 +513,10 @@
 }
 
 @media (max-width: 768px) {
+  .place-folio-shell {
+    padding-top: 6px;
+  }
+
   .place-utility-bar {
     margin-bottom: 2px;
     gap: 4px 10px;
@@ -424,7 +526,7 @@
     display: flex;
     flex-direction: column;
     align-items: stretch;
-    gap: 6px;
+    gap: 2px;
   }
 
   .place-header-top .place-breadcrumb {
@@ -434,7 +536,7 @@
   .place-header-top .place-utility-actions {
     align-self: flex-start;
     justify-self: start;
-    gap: 4px 12px;
+    gap: 2px 12px;
   }
 
   .place-header-top .place-utility-actions a {
@@ -453,11 +555,11 @@
     display: inline-flex;
     align-items: center;
     min-height: var(--control-height-touch);
-    padding: 6px 4px;
+    padding: 4px 4px 4px 0;
   }
 
   .place-dossier-title {
-    font-size: var(--text-2xl);
+    font-size: var(--text-xl);
     line-height: 1.12;
     margin: 0 0 2px;
   }
@@ -467,14 +569,35 @@
     font-size: var(--text-2xs);
   }
 
+  :global(.place-pronunciation-row) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 6px;
+  }
+
+  :global(.place-pronunciation-row) :global(.pronunciation-badge) {
+    gap: 4px 6px;
+  }
+
+  :global(.place-pronunciation-row) :global(.pronunciation-details-toggle),
+  :global(.place-pronunciation-row) :global(.pronunciation-edit-link) {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--control-height-touch);
+    padding: 0 8px;
+    font-size: var(--text-2xs);
+    touch-action: manipulation;
+  }
+
   .place-scope-bar {
     align-self: stretch;
     justify-self: start;
     flex-wrap: nowrap;
-    gap: 8px;
+    gap: 6px;
     max-width: 100%;
     width: 100%;
-    padding-bottom: 2px;
+    padding-bottom: 0;
   }
 
   .place-scope-bar :global(.kl-cluster) {
@@ -497,7 +620,9 @@
     touch-action: manipulation;
   }
 
-  :global(.place-decade-bar) :global(.pill-btn) {
+  .place-decade-bar :global(.pill-btn),
+  .place-not-found-actions :global(.pill-btn),
+  .place-external-link {
     min-height: var(--control-height-touch);
     min-width: var(--control-height-touch);
     font-variant-numeric: tabular-nums;
@@ -505,7 +630,7 @@
   }
 
   .place-survey-stage {
-    margin-top: 8px;
+    margin-top: 6px;
   }
 
   .place-history-grid {

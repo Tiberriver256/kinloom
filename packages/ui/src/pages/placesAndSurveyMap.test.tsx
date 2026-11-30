@@ -738,3 +738,148 @@ describe('LocalSurveyMap 360px label collision avoidance and >=24x24px SVG marke
     expect(Number(edgeRect?.getAttribute('height'))).toBeGreaterThanOrEqual(24);
   });
 });
+
+describe('Track 04 10/10 craft invariants: mobile >=12px SVG typography, ellipsis microcopy, and coordinate deduplication', () => {
+  it('scales LocalSurveyMap SVG text >=12px and hit circles >=44px on narrow 360px mobile viewports', () => {
+    const prevInnerWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 360 });
+    try {
+      const center = makePlace({
+        id: 'pl_center',
+        slug: 'springfield',
+        name: 'Springfield',
+        lat: 39.78,
+        lng: -89.65,
+      });
+      const near = makePlace({
+        id: 'pl_salem',
+        slug: 'new-salem',
+        name: 'New Salem',
+        lat: 39.97,
+        lng: -89.85,
+      });
+      const distant = makePlace({
+        id: 'pl_lex',
+        slug: 'lexington',
+        name: 'Lexington',
+        lat: 38.04,
+        lng: -84.5,
+      });
+
+      const container = mountEl(
+        <MemoryRouter initialEntries={['/place/springfield']}>
+          <LocalSurveyMap center={center} allPlaces={[center, near, distant]} scopeMode="radius15" />
+        </MemoryRouter>
+      );
+
+      const svg = container.querySelector<SVGSVGElement>('.local-survey-svg');
+      expect(svg).not.toBeNull();
+      expect(svg?.getAttribute('viewBox')).toBe('0 0 360 190');
+
+      const cssWidthAt360 = 328;
+      const effectiveScale = cssWidthAt360 / 360;
+      const texts = [...(svg?.querySelectorAll<SVGTextElement>('text') ?? [])];
+      expect(texts.length).toBeGreaterThanOrEqual(3);
+      for (const t of texts) {
+        const rawSize = Number(t.getAttribute('font-size'));
+        expect(rawSize * effectiveScale).toBeGreaterThanOrEqual(12);
+      }
+
+      const hitCircles = [...(svg?.querySelectorAll<SVGCircleElement>('.survey-pin-hit-area') ?? [])];
+      expect(hitCircles.length).toBeGreaterThanOrEqual(1);
+      for (const c of hitCircles) {
+        const r = Number(c.getAttribute('r'));
+        expect(r * 2 * effectiveScale).toBeGreaterThanOrEqual(44);
+      }
+    } finally {
+      Object.defineProperty(window, 'innerWidth', {
+        configurable: true,
+        writable: true,
+        value: prevInnerWidth,
+      });
+    }
+  });
+
+  it('uses Unicode ellipsis on Places search, hides duplicate toolbar Clear on empty results, and avoids duplicate DMS header coordinates on PlacePage', () => {
+    const siteConfig = parseKinloomConfig({
+      site: { title: 'Alder Synthetic Archive', familyName: 'Alder', gedcomSourceName: 'ALDER_TEST' },
+    });
+    const { bundle } = compileArchive({
+      siteConfig,
+      mode: 'public',
+      places: [
+        makePlace({
+          id: 'pl_springfield',
+          slug: 'springfield',
+          name: 'Springfield',
+          lat: 39.78,
+          lng: -89.65,
+        }),
+      ],
+      sources: [{ id: 'src_1', citation: '1860 Census', source_type: 'census', has_primary_source: true }],
+      people: [
+        {
+          id: 'per_a',
+          slug: 'clara-alder',
+          full_name: 'Clara Alder',
+          given_name: 'Clara',
+          surname: 'Alder',
+          alt_names: [],
+          sex: 'F',
+          is_living: false,
+          lineage_group: 'ancestor',
+          birth_edtf: '1835',
+          death_edtf: '1905',
+          portrait_url: null,
+        },
+      ],
+      events: [
+        {
+          id: 'evt_1860',
+          title: 'Residence in Springfield',
+          summary: 'Lived in Springfield.',
+          event_kind: 'residence_anchor',
+          scope: 'family',
+          edtf_date: '1860',
+          place_id: 'pl_springfield',
+          participants: [{ person_id: 'per_a', role: 'head' }],
+          sources: [{ source_id: 'src_1', confidence: 'high' }],
+        },
+      ],
+      kinship: [],
+    });
+
+    const placesEl = mountEl(
+      <MemoryRouter initialEntries={['/places?q=zzznomatch']}>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+          <PlacesIndexPage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+
+    const searchInput = placesEl.querySelector<HTMLInputElement>('input[type="search"]');
+    expect(searchInput?.placeholder).toContain('…');
+    expect(searchInput?.placeholder).not.toContain('...');
+
+    const clearButtons = [...placesEl.querySelectorAll<HTMLButtonElement>('button')].filter((b) =>
+      /clear/i.test(b.textContent ?? '')
+    );
+    expect(clearButtons.map((b) => b.textContent?.trim())).toEqual(['Clear filters']);
+
+    const placeDetailEl = mountEl(
+      <MemoryRouter initialEntries={['/place/springfield']}>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+          <Routes>
+            <Route path="/place/:slug" element={<PlacePage />} />
+          </Routes>
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+
+    const summaryLine = placeDetailEl.querySelector('[class*="place-front-door-summary"]');
+    expect(summaryLine?.textContent).toBe('1\u00A0relative · 1860–1870');
+    expect(placeDetailEl.querySelector('[class*="local-survey-coords"]')?.textContent).toBe(
+      `39°46'48"N, 89°39'00"W`
+    );
+  });
+});

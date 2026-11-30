@@ -1,4 +1,42 @@
-/* Private Archive Sign-In Gate, Auth Feedback & Invite Status Strip */
+/* Private Archive Sign-In Gate, SignInModal Shell, Auth Feedback & Invite Status Strip */
+
+/* SignInModal compact centered shell (overrides full-bleed drawer defaults cleanly) */
+.wiki-signin-shell.wiki-signin-shell {
+  width: min(440px, 100%);
+  height: auto;
+  max-height: calc(100vh - 32px);
+  padding: 0;
+  background: var(--surface-card);
+  background-clip: padding-box;
+  border: var(--border-width-thin) solid var(--border-control);
+  border-radius: var(--radius-control);
+  box-shadow: var(--shadow-modal);
+  overflow: hidden;
+}
+
+@supports (max-height: 100svh) {
+  .wiki-signin-shell.wiki-signin-shell {
+    max-height: calc(100svh - 32px);
+  }
+}
+
+.wiki-signin-shell :global(.wiki-modal-header) {
+  padding: 16px 20px 13px;
+  align-items: center;
+}
+
+.wiki-signin-shell :global(.wiki-modal-header) h2 {
+  color: var(--surface-header);
+  font-size: var(--text-lg);
+}
+
+.wiki-signin-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px 20px calc(20px + env(safe-area-inset-bottom, 0px));
+}
 
 /* Private Archive Sign-In Gate */
 .private-archive-gate {
@@ -25,6 +63,7 @@
 
 .private-archive-gate-card {
   background: var(--surface-card);
+  background-clip: padding-box;
   border: var(--border-width-thin) solid var(--border-decorative);
   border-radius: var(--radius-control);
   box-shadow: var(--shadow-active);
@@ -42,6 +81,7 @@
   font-family: var(--font-ui);
   font-size: var(--text-xs);
   font-weight: 600;
+  font-feature-settings: "case" 1;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--accent-primary);
@@ -89,8 +129,20 @@
   -webkit-text-fill-color: var(--text-primary);
   caret-color: var(--text-primary);
   box-shadow:
-    0 0 0 1000px var(--surface-elevated, var(--bg-surface, var(--surface-canvas))) inset,
+    0 0 0 1000px var(--surface-canvas) inset,
     0 0 0 1px var(--border-control) inset;
+}
+
+.wiki-auth-flow :global(.wiki-input)[aria-invalid="true"]:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--status-conflict);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+.wiki-auth-flow :global(.wiki-signin-section) :global(.wiki-btn-secondary),
+.wiki-auth-sent-actions :global(.wiki-btn-secondary) {
+  background: var(--surface-linen);
+  border-color: var(--border-control);
 }
 
 .wiki-auth-feedback {
@@ -118,6 +170,11 @@
   padding: 14px;
 }
 
+.wiki-auth-sent p,
+.wiki-auth-sent strong {
+  overflow-wrap: anywhere;
+}
+
 .wiki-otp-form {
   display: flex;
   flex-direction: column;
@@ -127,11 +184,11 @@
   border-top: var(--border-width-thin) solid var(--border-decorative);
 }
 
-.wiki-otp-input {
+.wiki-auth-flow .wiki-otp-input {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: max(16px, var(--text-lg));
-  letter-spacing: 0.2em;
+  font-size: max(18px, var(--text-lg));
+  letter-spacing: 0.22em;
   min-height: var(--control-height-touch);
 }
 
@@ -139,7 +196,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px 14px;
+  gap: 8px 14px;
   margin-top: 6px;
 }
 
@@ -177,9 +234,9 @@
   width: 100%;
   min-height: var(--control-height-touch);
   padding: 8px 12px;
-  border: none;
+  border: var(--border-width-thin) solid var(--border-decorative);
   border-radius: var(--radius-control);
-  background: var(--surface-subtle);
+  background: var(--surface-linen);
   color: var(--surface-header);
   font-family: var(--font-ui);
   font-size: var(--text-sm);
@@ -187,8 +244,16 @@
   cursor: pointer;
   touch-action: manipulation;
   transition:
-    background-color 0.14s ease,
-    color 0.14s ease;
+    background-color 0.14s ease-out,
+    border-color 0.14s ease-out,
+    color 0.14s ease-out,
+    transform 0.1s ease-out;
+}
+
+.wiki-invite-toggle:active,
+.wiki-auth-banner-link:active,
+.wiki-auth-banner-dismiss:active {
+  transform: scale(0.97);
 }
 
 .wiki-invite-toggle:focus-visible,
@@ -246,9 +311,9 @@
   justify-content: space-between;
   align-items: center;
   flex-wrap: nowrap;
-  gap: 8px 12px;
-  min-height: 32px;
-  padding: 4px 26px;
+  gap: 8px;
+  min-height: 34px;
+  padding: 2px 26px;
   font-family: var(--font-ui);
   font-size: var(--text-xs);
   line-height: 1.3;
@@ -263,6 +328,7 @@
 .wiki-auth-banner-copy {
   display: flex;
   align-items: center;
+  flex-wrap: nowrap;
   gap: 6px;
   min-width: 0;
   overflow: hidden;
@@ -270,6 +336,7 @@
 }
 
 .wiki-auth-banner-label {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -277,7 +344,7 @@
 
 .wiki-auth-banner-sep {
   flex-shrink: 0;
-  color: var(--surface-header);
+  color: var(--text-secondary);
 }
 
 .wiki-auth-banner-link {
@@ -295,6 +362,9 @@
   text-underline-offset: 2px;
   cursor: pointer;
   touch-action: manipulation;
+  transition:
+    color 0.14s ease-out,
+    transform 0.1s ease-out;
 }
 
 .wiki-auth-banner-dismiss {
@@ -307,7 +377,7 @@
   height: 24px;
   padding: 0;
   border: none;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-secondary);
   font-size: var(--text-base);
@@ -315,8 +385,9 @@
   cursor: pointer;
   touch-action: manipulation;
   transition:
-    background-color 0.14s ease,
-    color 0.14s ease;
+    background-color 0.14s ease-out,
+    color 0.14s ease-out,
+    transform 0.1s ease-out;
 }
 
 .wiki-auth-banner-dismiss::after {
@@ -338,7 +409,7 @@
   font-family: var(--font-ui);
   font-size: var(--text-xs);
   color: var(--text-secondary);
-  margin: 12px 0;
+  margin: 10px 0;
 }
 
 .wiki-google-btn {
@@ -349,6 +420,29 @@
 }
 
 @media (max-width: 768px) {
+  .wiki-signin-shell :global(.wiki-modal-header) {
+    padding: 11px 16px 10px;
+  }
+
+  .wiki-signin-body {
+    padding: 12px 16px calc(14px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .wiki-auth-sent {
+    gap: 5px;
+    padding: 10px 12px;
+  }
+
+  .wiki-otp-form {
+    gap: 7px;
+    margin-top: 6px;
+    padding-top: 8px;
+  }
+
+  .wiki-divider-label {
+    margin: 6px 0;
+  }
+
   .private-archive-gate-main {
     margin: 1rem auto;
     padding: 0 0.9rem;
@@ -369,29 +463,24 @@
 
   .wiki-auth-banner {
     min-height: var(--control-height-touch);
-    padding: 4px 12px;
+    padding: 0 6px 0 12px;
+    gap: 4px;
     font-size: var(--text-xs);
   }
 
   .wiki-auth-banner-copy {
-    flex-wrap: wrap;
-    white-space: normal;
-    overflow: visible;
-    gap: 2px 6px;
-  }
-
-  .wiki-auth-banner-label {
-    white-space: normal;
-    overflow: visible;
-    text-overflow: clip;
-    overflow-wrap: break-word;
+    flex-wrap: nowrap;
+    white-space: nowrap;
+    overflow: hidden;
+    gap: 5px;
   }
 
   .wiki-auth-banner-link {
     min-height: var(--control-height-touch);
+    min-width: var(--control-height-touch);
     display: inline-flex;
     align-items: center;
-    padding: 0 4px;
+    padding: 0 2px;
   }
 
   .wiki-auth-banner-dismiss {
@@ -401,6 +490,10 @@
     min-height: var(--control-height-touch);
   }
 
+  .wiki-auth-banner-dismiss::after {
+    inset: 0;
+  }
+
   .wiki-auth-notice-bar {
     padding: 10px 14px;
   }
@@ -408,6 +501,8 @@
   .wiki-auth-sent-actions {
     flex-direction: column;
     align-items: stretch;
+    gap: 4px;
+    margin-top: 4px;
   }
 
   .wiki-auth-sent-actions :global(.wiki-btn-secondary),
@@ -460,7 +555,7 @@
   text-underline-offset: 3px;
   cursor: pointer;
   touch-action: manipulation;
-  transition: color 0.14s ease;
+  transition: color 0.14s ease-out;
 }
 
 .private-archive-gate-guest-btn:focus-visible {
@@ -470,7 +565,7 @@
 
 @media (hover: hover) and (pointer: fine) {
   .wiki-invite-toggle:hover {
-    background: var(--surface-linen);
+    border-color: var(--surface-header);
   }
 
   .wiki-auth-banner-link:hover {
@@ -493,4 +588,19 @@
   font-size: var(--text-xs);
   line-height: 1.4;
   color: var(--text-secondary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wiki-invite-toggle,
+  .wiki-auth-banner-link,
+  .wiki-auth-banner-dismiss,
+  .private-archive-gate-guest-btn {
+    transition: none;
+  }
+
+  .wiki-invite-toggle:active,
+  .wiki-auth-banner-link:active,
+  .wiki-auth-banner-dismiss:active {
+    transform: none;
+  }
 }

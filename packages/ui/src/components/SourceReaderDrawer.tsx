@@ -12,7 +12,7 @@ import { Link, useInRouterContext } from 'react-router-dom';
 import { triggerTextDownload } from '../browser/download.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useArchiveUi } from '../context/ArchiveUiContext.js';
-import { handleTablistKeyDown } from '../hooks/keyboardNav.js';
+import { handleTablistKeyDown, scrollBehaviorForMotion } from '../hooks/keyboardNav.js';
 import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
 import { cx, joinClasses } from '../lib/cx.js';
 import { readerNextPage, readerPrevPage, resolveReaderPageIndex } from '../lib/sourceReaderNav.js';
@@ -46,6 +46,7 @@ export const SourceReaderDrawer: React.FC = () => {
 
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const scanZoomCloseBtnRef = useRef<HTMLButtonElement | null>(null);
+  const collectionTabsRef = useRef<HTMLDivElement | null>(null);
   const copyTimerRef = useRef<number | null>(null);
   const mountedRef = useRef<boolean>(true);
   const [activeDocId, setActiveDocId] = useState<string>('');
@@ -122,6 +123,20 @@ export const SourceReaderDrawer: React.FC = () => {
 
     setPageIdx(resolveReaderPageIndex(doc.pages, mappedPage));
   }, [sourceReader, readings, featuredDocumentId, orderedDocs]);
+
+  useEffect(() => {
+    if (!sourceReader || !activeDocId) {
+      return;
+    }
+    const activeTab = collectionTabsRef.current?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (activeTab && typeof activeTab.scrollIntoView === 'function') {
+      activeTab.scrollIntoView({
+        behavior: scrollBehaviorForMotion(),
+        block: 'nearest',
+        inline: 'nearest',
+      });
+    }
+  }, [activeDocId, sourceReader]);
 
   useEffect(() => {
     if (!sourceReader || scanZoomOpen) {
@@ -285,7 +300,7 @@ export const SourceReaderDrawer: React.FC = () => {
       >
         <div className={cx(overlayStyles, 'drawer-top')}>
           <div>
-            <h2 className={'drawer-title'} style={{ marginTop: 0 }}>
+            <h2 className={joinClasses('drawer-title', cx(readerStyles, 'source-reader-heading'))}>
               {currentDoc?.title || KINLOOM_VOCABULARY.sources.readerFallbackTitle}
             </h2>
             {currentDoc && (
@@ -309,11 +324,11 @@ export const SourceReaderDrawer: React.FC = () => {
 
         {orderedDocs.length > 0 && (
           <div
+            ref={collectionTabsRef}
             className={joinClasses(
               cx(controlStyles, 'filter-bar'),
               cx(readerStyles, 'source-collection-tabs')
             )}
-            style={{ marginBottom: 0 }}
             role="tablist"
             aria-label="Source collections"
             onKeyDown={(event) => {
@@ -333,6 +348,7 @@ export const SourceReaderDrawer: React.FC = () => {
                   key={doc.source_id}
                   type="button"
                   role="tab"
+                  title={doc.title}
                   tabIndex={isSelected ? 0 : -1}
                   aria-selected={isSelected}
                   className={cx(controlStyles, `pill-btn ${isSelected ? 'active' : ''}`)}
@@ -439,6 +455,7 @@ export const SourceReaderDrawer: React.FC = () => {
 
               <input
                 type="search"
+                spellCheck={false}
                 className={joinClasses(
                   cx(controlStyles, 'search-input source-search-input'),
                   cx(readerStyles, 'source-reader-search-field')
@@ -554,9 +571,9 @@ export const SourceReaderDrawer: React.FC = () => {
                   download
                   className={joinClasses(
                     cx(controlStyles, 'pill-btn'),
-                    cx(canvasSurfaceStyles, 'map-bordered-btn')
+                    cx(canvasSurfaceStyles, 'map-bordered-btn'),
+                    cx(readerStyles, 'source-download-link')
                   )}
-                  style={{ textDecoration: 'none' }}
                 >
                   Download PDF{pdfSizeLabel ? ` (${pdfSizeLabel})` : ''}
                 </a>

@@ -3,7 +3,6 @@ import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import wikiPanelStyles from '../../components/wiki/WikiPanels.module.css';
 import { cx } from '../../lib/cx.js';
-import { formatArchivalTimestamp } from '../../lib/formatTimestamp.js';
 import {
   buildUiDonationPlatformUrl,
   computeUiOpenFinanceTotals,
@@ -31,6 +30,12 @@ import layoutStyles from '../../styles/Layout.module.css';
 import { useKinloomPlugins } from '../PluginContext.js';
 import styles from './OpenFinance.module.css';
 import { useOpenFinanceContext } from './OpenFinanceContext.js';
+import {
+  composeCostItemNotes,
+  formatTabularUtcDate,
+  parseCostItemMetadata,
+  validateSafeHttpsReceiptUrl,
+} from './receiptNotesHelper.js';
 
 interface PlatformDraftRow {
   readonly platform: UiDonationPlatformId;
@@ -47,6 +52,8 @@ interface CostItemDraftRow {
   readonly cadence: UiOpenFinanceCostCadence;
   readonly amountText: string;
   readonly vendor: string;
+  readonly receiptUrl: string;
+  readonly incurredDate: string;
   readonly notes: string;
   readonly active: boolean;
 }
@@ -92,16 +99,23 @@ function configToDraft(config: UiOpenFinanceConfig): OpenFinanceDraftState {
       description: p.description ?? '',
       enabled: p.enabled,
     })),
-    costItems: config.cost_items.map((item) => ({
-      id: item.id,
-      label: item.label,
-      category: item.category,
-      cadence: item.cadence,
-      amountText: formatCentsToDecimalInput(item.amount_cents),
-      vendor: item.vendor ?? '',
-      notes: item.notes ?? '',
-      active: item.active !== false,
-    })),
+    costItems: config.cost_items.map((item) => {
+      const meta = parseCostItemMetadata(
+        item as typeof item & { receipt_url?: unknown; incurred_date?: unknown }
+      );
+      return {
+        id: item.id,
+        label: item.label,
+        category: item.category,
+        cadence: item.cadence,
+        amountText: formatCentsToDecimalInput(item.amount_cents),
+        vendor: item.vendor ?? '',
+        receiptUrl: meta.receiptUrl ?? '',
+        incurredDate: meta.incurredDate ?? '',
+        notes: meta.cleanNotes,
+        active: item.active !== false,
+      };
+    }),
     goalEnabled: config.funding_goal?.enabled ?? false,
     goalPeriod: config.funding_goal?.period ?? 'annual',
     goalTargetText: config.funding_goal
@@ -174,6 +188,29 @@ function buildConfigInputFromDraft(
       errors[`cost.${row.id}.amount`] = 'Enter a valid non-negative amount (for example, 12.50).';
       continue;
     }
+
+    let validatedReceiptUrl = '';
+    if (row.receiptUrl.trim()) {
+      const receiptCheck = validateSafeHttpsReceiptUrl(row.receiptUrl);
+      if (!receiptCheck.ok) {
+        errors[`cost.${row.id}.receiptUrl`] = receiptCheck.error;
+        continue;
+      }
+      validatedReceiptUrl = receiptCheck.url;
+    }
+
+    const trimmedIncurredDate = row.incurredDate.trim();
+    if (trimmedIncurredDate && !/^\d{4}-\d{2}-\d{2}$/.test(trimmedIncurredDate)) {
+      errors[`cost.${row.id}.incurredDate`] = 'Invoice date must use YYYY-MM-DD format.';
+      continue;
+    }
+
+    const composedNotes = composeCostItemNotes({
+      cleanNotes: row.notes,
+      receiptUrl: validatedReceiptUrl,
+      incurredDate: trimmedIncurredDate,
+    });
+
     costItemsPayload.push({
       id: row.id,
       label: label || row.id,
@@ -181,7 +218,7 @@ function buildConfigInputFromDraft(
       cadence: row.cadence,
       amount_cents: cents,
       ...(row.vendor.trim() ? { vendor: row.vendor.trim() } : {}),
-      ...(row.notes.trim() ? { notes: row.notes.trim() } : {}),
+      ...(composedNotes ? { notes: composedNotes } : {}),
       active: row.active,
     });
   }
@@ -404,6 +441,8 @@ export const OpenFinanceAdminPanel: React.FC = () => {
           cadence: 'monthly',
           amountText: '0.00',
           vendor: '',
+          receiptUrl: '',
+          incurredDate: '',
           notes: '',
           active: true,
         },
@@ -471,8 +510,8 @@ export const OpenFinanceAdminPanel: React.FC = () => {
             Open Finance &amp; Donations Ledger
           </h2>
           <p className={cx(styles, 'of-admin-subtitle')}>
-            Configure transparent operating cost line items and strictly allowlisted HTTPS donation platforms.
-            Zero payment custody and zero third-party payment scripts.
+            Publish transparent operating cost line items, optional HTTPS receipt links, and allowlisted
+            community support platforms. Zero payment custody on this site.
           </p>
         </div>
         {client && (
@@ -511,18 +550,24 @@ export const OpenFinanceAdminPanel: React.FC = () => {
           <span className={cx(styles, 'of-kpi-value')} data-testid="admin-of-monthly-preview" translate="no">
             {formatUiCurrencyCents(previewTotals.monthly_operating_cents, draft.currency)}
           </span>
+          <span className={cx(styles, 'of-kpi-meta')}>
+            {previewTotals.active_item_count} active{' '}
+            {previewTotals.active_item_count === 1 ? 'item' : 'items'}
+          </span>
         </div>
         <div className={cx(styles, 'of-kpi-card')}>
           <span className={cx(styles, 'of-kpi-label')}>Draft Annual Cost</span>
           <span className={cx(styles, 'of-kpi-value')} data-testid="admin-of-annual-preview" translate="no">
             {formatUiCurrencyCents(previewTotals.annual_operating_cents, draft.currency)}
           </span>
+          <span className={cx(styles, 'of-kpi-meta')}>12-month recurring total</span>
         </div>
         <div className={cx(styles, 'of-kpi-card')}>
           <span className={cx(styles, 'of-kpi-label')}>Configured Platforms</span>
           <span className={cx(styles, 'of-kpi-value')} translate="no">
             {draft.platforms.filter((p) => p.enabled).length}
           </span>
+          <span className={cx(styles, 'of-kpi-meta')}>Allowlisted HTTPS channels</span>
         </div>
       </div>
 
@@ -963,6 +1008,85 @@ export const OpenFinanceAdminPanel: React.FC = () => {
                     }
                   />
                 </div>
+
+                <div className={cx(styles, 'of-admin-field')}>
+                  <label
+                    htmlFor={`${idPrefix}-cost-receipt-${item.id}`}
+                    className={cx(styles, 'of-admin-label')}
+                  >
+                    Receipt URL (optional HTTPS)
+                  </label>
+                  <input
+                    id={`${idPrefix}-cost-receipt-${item.id}`}
+                    type="url"
+                    spellCheck={false}
+                    autoComplete="off"
+                    placeholder="https://example.org/receipts/2026-hosting.pdf"
+                    className={cx(styles, 'of-admin-input of-admin-mono-input')}
+                    value={item.receiptUrl}
+                    onChange={(e) =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        costItems: prev.costItems.map((c) =>
+                          c.id === item.id ? { ...c, receiptUrl: e.target.value } : c
+                        ),
+                      }))
+                    }
+                  />
+                  {fieldErrors[`cost.${item.id}.receiptUrl`] && (
+                    <span className={cx(styles, 'of-field-error')} role="alert">
+                      {fieldErrors[`cost.${item.id}.receiptUrl`]}
+                    </span>
+                  )}
+                </div>
+
+                <div className={cx(styles, 'of-admin-field')}>
+                  <label
+                    htmlFor={`${idPrefix}-cost-date-${item.id}`}
+                    className={cx(styles, 'of-admin-label')}
+                  >
+                    Invoice Date (optional YYYY-MM-DD)
+                  </label>
+                  <input
+                    id={`${idPrefix}-cost-date-${item.id}`}
+                    type="date"
+                    className={cx(styles, 'of-admin-input of-admin-mono-input')}
+                    value={item.incurredDate}
+                    onChange={(e) =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        costItems: prev.costItems.map((c) =>
+                          c.id === item.id ? { ...c, incurredDate: e.target.value } : c
+                        ),
+                      }))
+                    }
+                  />
+                  {fieldErrors[`cost.${item.id}.incurredDate`] && (
+                    <span className={cx(styles, 'of-field-error')} role="alert">
+                      {fieldErrors[`cost.${item.id}.incurredDate`]}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className={cx(styles, 'of-admin-field')} style={{ marginTop: 10 }}>
+                <label htmlFor={`${idPrefix}-cost-notes-${item.id}`} className={cx(styles, 'of-admin-label')}>
+                  Line Item Notes (optional)
+                </label>
+                <textarea
+                  id={`${idPrefix}-cost-notes-${item.id}`}
+                  rows={2}
+                  className={cx(styles, 'of-admin-textarea of-admin-notes-textarea')}
+                  value={item.notes}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      costItems: prev.costItems.map((c) =>
+                        c.id === item.id ? { ...c, notes: e.target.value } : c
+                      ),
+                    }))
+                  }
+                />
               </div>
             </div>
           ))}
@@ -1166,7 +1290,7 @@ export const OpenFinanceAdminPanel: React.FC = () => {
             )}
             {updatedAt && (
               <span className={cx(styles, 'of-field-help')} style={{ display: 'block' }}>
-                Last updated {formatArchivalTimestamp(updatedAt)}
+                Last updated <time dateTime={updatedAt}>{formatTabularUtcDate(updatedAt)}</time>
                 {updatedBy ? ` by ${updatedBy}` : ''}
               </span>
             )}

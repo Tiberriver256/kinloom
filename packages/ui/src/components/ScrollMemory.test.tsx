@@ -45,12 +45,30 @@ const RouteHarness: React.FC = () => {
       <button type="button" data-testid="go-detail" onClick={() => navigate('/detail')}>
         Detail
       </button>
+      <button
+        type="button"
+        data-testid="replace-query"
+        onClick={() => navigate('/?filter=1850', { replace: true })}
+      >
+        Replace Query
+      </button>
+      <button type="button" data-testid="go-hash" onClick={() => navigate('/detail#bio-anchor')}>
+        Hash Anchor
+      </button>
       <button type="button" data-testid="go-back" onClick={() => navigate(-1)}>
         Back
       </button>
       <Routes>
         <Route path="/" element={<div>Index Route</div>} />
-        <Route path="/detail" element={<div>Detail Route</div>} />
+        <Route
+          path="/detail"
+          element={
+            <div>
+              Detail Route
+              <section id="bio-anchor">Biography Anchor</section>
+            </div>
+          }
+        />
         <Route path="/kinship" element={<KinloomFooter />} />
         <Route path="/evidence" element={<KinloomFooter />} />
       </Routes>
@@ -81,12 +99,18 @@ describe('ScrollMemory, KinloomFooter aria-current, ExplorerTopBar menu actions,
     vi.restoreAllMocks();
   });
 
-  it('restores exact POP scrollY even when outgoing route transition clamps window.scrollY and cleans up pending rAF', () => {
+  it('restores exact POP scrollY, preserves scrollY on same-pathname REPLACE, and scrolls #hash targets on PUSH', () => {
     const rafCallbacks: FrameRequestCallback[] = [];
     const cancelRafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
       rafCallbacks.push(cb);
       return rafCallbacks.length;
+    });
+    const scrollIntoViewSpy = vi.fn();
+    Object.defineProperty(Element.prototype, 'scrollIntoView', {
+      configurable: true,
+      writable: true,
+      value: scrollIntoViewSpy,
     });
 
     const container = document.createElement('div');
@@ -101,6 +125,26 @@ describe('ScrollMemory, KinloomFooter aria-current, ExplorerTopBar menu actions,
           </ArchiveProvider>
         </MemoryRouter>
       );
+    });
+
+    // Same-pathname REPLACE (e.g. search/filter query update) preserves current scrollY instead of jumping to 0
+    act(() => {
+      scrollYValue = 340;
+      window.dispatchEvent(new Event('scroll'));
+    });
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="replace-query"]')?.click();
+    });
+    expect(scrollYValue).toBe(340);
+
+    // PUSH with #hash scrolls the matching anchor element into view
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="go-hash"]')?.click();
+    });
+    expect(scrollIntoViewSpy).toHaveBeenCalledWith({ behavior: 'auto', block: 'start' });
+
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="go-back"]')?.click();
     });
 
     act(() => {
@@ -208,7 +252,7 @@ describe('ScrollMemory, KinloomFooter aria-current, ExplorerTopBar menu actions,
     container.remove();
   });
 
-  it('exercises ExplorerTopBar account/mobile disclosure actions (plugin nav, guide/checklist/shortcuts/reset, changes, admin, share)', () => {
+  it('exercises ExplorerTopBar account/more/public mobile disclosure actions and ArrowDown/ArrowUp keyboard cycling', () => {
     const testPlugin: KinloomUiPlugin = {
       id: 'recipes-test',
       name: 'Recipes Test',
@@ -255,6 +299,31 @@ describe('ScrollMemory, KinloomFooter aria-current, ExplorerTopBar menu actions,
       );
     });
 
+    // Keyboard ArrowDown / ArrowUp / Escape in More menu
+    const moreBtn = container.querySelector<HTMLButtonElement>('button[aria-label="More archive sections"]');
+    act(() => {
+      moreBtn?.click();
+    });
+    const moreKinship = container.querySelector<HTMLAnchorElement>(
+      '[aria-label="More archive sections"] a[href="/kinship"]'
+    );
+    const moreRecipes = container.querySelector<HTMLAnchorElement>(
+      '[aria-label="More archive sections"] a[href="/recipes"]'
+    );
+    expect(document.activeElement).toBe(moreKinship);
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    });
+    expect(document.activeElement).toBe(moreRecipes);
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+    });
+    expect(document.activeElement).toBe(moreKinship);
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(document.activeElement).toBe(moreBtn);
+
     const openAccount = () => {
       const accountBtn = container.querySelector<HTMLButtonElement>('button[aria-label^="Account menu"]');
       act(() => {
@@ -262,8 +331,17 @@ describe('ScrollMemory, KinloomFooter aria-current, ExplorerTopBar menu actions,
       });
     };
 
-    // 1. Mobile plugin route item
+    // 1. Mobile plugin route item + ArrowDown focus cycling in Account menu
     openAccount();
+    const inviteFamilyItem = container.querySelector<HTMLButtonElement>(
+      '[data-testid="account-menu-invite-family"]'
+    );
+    expect(document.activeElement).toBe(inviteFamilyItem);
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    });
+    expect(document.activeElement).not.toBe(inviteFamilyItem);
+
     const mobilePluginLink = container.querySelector<HTMLAnchorElement>('nav a[href="/recipes"]');
     expect(mobilePluginLink?.getAttribute('aria-current')).toBe('page');
     act(() => {
@@ -324,27 +402,53 @@ describe('ScrollMemory, KinloomFooter aria-current, ExplorerTopBar menu actions,
     act(() => {
       root.unmount();
     });
+
+    // 4. Public Archive menu exposes Share This Page trigger on subpages
+    const pubRoot = createRoot(container);
+    act(() => {
+      pubRoot.render(
+        <MemoryRouter initialEntries={['/person/clara-alder']}>
+          <ArchiveProvider siteConfig={siteConfig} initialBundle={sampleBundle}>
+            <ExplorerTopBar />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+    });
+    act(() => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Archive menu"]')?.click();
+    });
+    const pubShareBtn = container.querySelector<HTMLButtonElement>('[data-testid="archive-menu-share"]');
+    expect(pubShareBtn?.textContent).toBe('Share This Page');
+    act(() => {
+      pubShareBtn?.click();
+    });
+    expect(document.body.querySelector('[data-testid="share-invite-modal"]')).not.toBeNull();
+
+    act(() => {
+      pubRoot.unmount();
+    });
     container.remove();
   });
 
-  it('sets dynamic document.title on NotFoundPage, restores root title on /, and opens instant search from 404 recovery button', () => {
+  it('sets dynamic document.title on NotFoundPage, middle-truncates long missing paths with full title tooltip, and opens instant search', () => {
     const container = document.createElement('div');
     document.body.append(container);
     const root = createRoot(container);
 
+    const longMissingUrl =
+      '/missing-folio-slug/abraham-lincoln-springfield-sangamon-county-1809?view=sources';
+
     act(() => {
       root.render(
-        <KinloomApp
-          siteConfig={siteConfig}
-          initialBundle={sampleBundle}
-          initialEntries={['/missing-folio-slug']}
-        />
+        <KinloomApp siteConfig={siteConfig} initialBundle={sampleBundle} initialEntries={[longMissingUrl]} />
       );
     });
 
     expect(document.title).toBe('Page Not Found — Alder Shell Archive');
     const codeEl = container.querySelector('code');
     expect(codeEl?.getAttribute('translate')).toBe('no');
+    expect(codeEl?.getAttribute('title')).toBe(longMissingUrl);
+    expect(codeEl?.textContent).toContain('…');
     expect(container.textContent).toContain('We couldn’t find an archive page at');
 
     const searchBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>

@@ -10,7 +10,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { useArchiveUi } from '../../context/ArchiveUiContext.js';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
-import { cx } from '../../lib/cx.js';
+import { cx, joinClasses } from '../../lib/cx.js';
+import { formatArchivalEdtfDate } from '../../lib/edtfArchivalFormat.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import citationStyles from '../../styles/Citations.module.css';
 import controlStyles from '../../styles/Controls.module.css';
@@ -115,7 +116,7 @@ export const SourceCitationTag: React.FC<{
 
   return (
     <div className={cx(atomStyles, 'source-tag')}>
-      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+      <div className={cx(citationStyles, 'citation-tag-row')}>
         <button
           type="button"
           className={cx(atomStyles, `source-toggle ${summary.onlyUnverified ? 'is-uncited' : ''}`)}
@@ -293,9 +294,13 @@ export const SourceCitationTag: React.FC<{
               <ul>
                 {alternateDates.map((alt) => {
                   const rec = sourcesById.get(alt.source_id);
+                  const readableDate = alt.edtf_date
+                    ? formatArchivalEdtfDate(alt.edtf_date)
+                    : 'Alternate date';
                   return (
                     <li key={`${alt.edtf_date}|${alt.source_id}|${alt.note}`}>
-                      <code>{alt.edtf_date || 'alt'}</code> — {alt.note}{' '}
+                      <span className={cx(citationStyles, 'citation-claim-date')}>{readableDate}</span> —{' '}
+                      {alt.note}{' '}
                       {rec && (
                         <button
                           type="button"
@@ -327,7 +332,8 @@ export const SourceCitationTag: React.FC<{
                   const rec = sourcesById.get(alt.source_id);
                   return (
                     <li key={`${alt.place_name}|${alt.source_id}|${alt.note}`}>
-                      <code>{alt.place_name}</code> — {alt.note}{' '}
+                      <strong className={cx(citationStyles, 'citation-claim-prose')}>{alt.place_name}</strong>{' '}
+                      — {alt.note}{' '}
                       {rec && (
                         <button
                           type="button"
@@ -358,7 +364,8 @@ export const SourceCitationTag: React.FC<{
                   const rec = sourcesById.get(alt.source_id);
                   return (
                     <li key={`${alt.claim}|${alt.source_id}|${alt.note}`}>
-                      <code>{alt.claim}</code> — {alt.note}{' '}
+                      <strong className={cx(citationStyles, 'citation-claim-prose')}>{alt.claim}</strong> —{' '}
+                      {alt.note}{' '}
                       {rec && (
                         <button
                           type="button"
@@ -403,18 +410,23 @@ export const SourceCitationTag: React.FC<{
           />
           <div className={cx(overlayStyles, 'scan-lightbox-card')}>
             <div className={cx(overlayStyles, 'scan-lightbox-header')}>
-              <strong style={{ fontFamily: 'var(--font-mono)', fontSize: '0.8rem' }}>
+              <strong className={cx(citationStyles, 'citation-scan-lightbox-title')}>
                 RECORD SCAN · {activeScan.title}
               </strong>
               <button
                 ref={scanCloseRef}
                 type="button"
-                className={cx(controlStyles, 'pill-btn')}
+                className={joinClasses(
+                  cx(controlStyles, 'pill-btn'),
+                  cx(citationStyles, 'citation-scan-close-btn')
+                )}
                 onClick={() => {
                   setActiveScan(null);
                 }}
               >
-                Close [Esc]
+                Close <span className="sr-only">[</span>
+                <kbd className="kl-kbd">Esc</kbd>
+                <span className="sr-only">]</span>
               </button>
             </div>
             <div className={cx(overlayStyles, 'scan-lightbox-scroll')}>
@@ -423,20 +435,14 @@ export const SourceCitationTag: React.FC<{
                 alt={activeScan.title}
                 loading="eager"
                 frameStyle={{ width: '100%' }}
-                className={cx(overlayStyles, 'scan-page-img-full')}
+                className={joinClasses(
+                  cx(overlayStyles, 'scan-page-img-full'),
+                  cx(citationStyles, 'citation-scan-img')
+                )}
                 fallbackCaption={activeScan.title}
               />
               {activeScan.citation && (
-                <p
-                  style={{
-                    marginTop: 10,
-                    fontSize: '0.82rem',
-                    color: 'var(--text-secondary)',
-                    fontFamily: 'var(--font-mono)',
-                  }}
-                >
-                  {activeScan.citation}
-                </p>
+                <p className={cx(citationStyles, 'citation-scan-lightbox-caption')}>{activeScan.citation}</p>
               )}
             </div>
           </div>

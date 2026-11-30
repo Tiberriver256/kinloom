@@ -238,6 +238,12 @@ export class SqlRecipesRepository implements RecipesRepository {
       params.push(query.course);
     }
 
+    const normalizedEra = query.era?.trim().toLowerCase();
+    if (normalizedEra && normalizedEra.length > 0) {
+      where.push('LOWER(TRIM(r.source_era)) = ?');
+      params.push(normalizedEra);
+    }
+
     if (query.tag !== undefined && query.tag.trim().length > 0) {
       where.push('instr(r.tags_json, ?) > 0');
       params.push(JSON.stringify(query.tag.trim().toLowerCase()));
@@ -252,9 +258,9 @@ export class SqlRecipesRepository implements RecipesRepository {
     if (searchNeedle && searchNeedle.length > 0) {
       const likeArg = `%${escapeSqlLikePattern(searchNeedle.toLowerCase())}%`;
       where.push(
-        "(LOWER(r.title) LIKE ? ESCAPE '\\' OR LOWER(r.summary) LIKE ? ESCAPE '\\' OR LOWER(r.provenance_note) LIKE ? ESCAPE '\\' OR LOWER(r.tags_json) LIKE ? ESCAPE '\\')"
+        "(LOWER(r.title) LIKE ? ESCAPE '\\' OR LOWER(r.summary) LIKE ? ESCAPE '\\' OR LOWER(r.provenance_note) LIKE ? ESCAPE '\\' OR LOWER(r.source_era) LIKE ? ESCAPE '\\' OR LOWER(r.tags_json) LIKE ? ESCAPE '\\')"
       );
-      params.push(likeArg, likeArg, likeArg, likeArg);
+      params.push(likeArg, likeArg, likeArg, likeArg, likeArg);
     }
 
     const sort = query.sort ?? 'newest';

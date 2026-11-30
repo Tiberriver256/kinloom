@@ -4,7 +4,9 @@ import {
   buildCommittedRevisionRecord,
   chunkJsonArrayWithRanges,
   isSqliteConstraintError,
+  isTransientSqliteBusyError,
   resolveSlugForOp,
+  withTransientD1Retry,
 } from './sqlHelpers.js';
 
 describe('d1 sqlHelpers seam', () => {
@@ -44,6 +46,41 @@ describe('d1 sqlHelpers seam', () => {
         after_json: { id: 'per_1', slug: 'clara-alder' },
       })
     ).toEqual({ updateSlug: true, value: 'clara-alder' });
+  });
+
+  it('retries transient SQLITE_BUSY / database locked errors and rethrows non-transient or exhausted errors', async () => {
+    expect(isTransientSqliteBusyError(new Error('D1_ERROR: SQLITE_BUSY: database is locked'))).toBe(true);
+    expect(
+      isTransientSqliteBusyError(new Error('D1 wrapper', { cause: new Error('database table is locked') }))
+    ).toBe(true);
+    expect(isTransientSqliteBusyError('SQLITE_LOCKED')).toBe(true);
+    expect(isTransientSqliteBusyError(new Error('SQLITE_CONSTRAINT'))).toBe(false);
+
+    let attempts = 0;
+    const recovered = await withTransientD1Retry(
+      async () => {
+        attempts += 1;
+        if (attempts < 3) {
+          throw new Error('D1_ERROR: SQLITE_BUSY: database is locked');
+        }
+        return 'ok';
+      },
+      { maxAttempts: 4, baseDelayMs: 1 }
+    );
+    expect(recovered).toBe('ok');
+    expect(attempts).toBe(3);
+
+    let nonTransientAttempts = 0;
+    await expect(
+      withTransientD1Retry(
+        async () => {
+          nonTransientAttempts += 1;
+          throw new Error('SQLITE_CONSTRAINT: UNIQUE constraint failed');
+        },
+        { maxAttempts: 4, baseDelayMs: 1 }
+      )
+    ).rejects.toThrow(/SQLITE_CONSTRAINT/);
+    expect(nonTransientAttempts).toBe(1);
   });
 
   it('builds a RevisionRecord from a committed atomic mutation op', () => {

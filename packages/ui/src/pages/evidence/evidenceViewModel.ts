@@ -28,6 +28,8 @@ export const MEDIA_KIND_FILTER_ORDER: readonly ArchivalMediaKind[] = [
   'audio_oral_history',
 ];
 
+const MEDIA_KIND_SET: ReadonlySet<string> = new Set(MEDIA_KIND_FILTER_ORDER);
+
 export type DiscrepancyClaimKind = 'date' | 'place' | 'fact';
 
 export interface DiscrepancyClaim {
@@ -60,6 +62,13 @@ export function parseInitialEvidenceTab(
     return param;
   }
   return 'conflicts';
+}
+
+export function parseMediaKindFilterParam(param: string | null): MediaKindFilter {
+  if (param && MEDIA_KIND_SET.has(param)) {
+    return param as ArchivalMediaKind;
+  }
+  return 'all';
 }
 
 export function filterUnverifiedEvents(

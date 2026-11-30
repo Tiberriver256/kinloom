@@ -31,6 +31,11 @@
   color: var(--text-secondary);
 }
 
+.wiki-panel-header .wiki-panel-meta {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .wiki-status-banner {
   display: flex;
   flex-direction: column;
@@ -126,10 +131,14 @@
   max-width: 100%;
 }
 
-.wiki-revision-topline code,
-.wiki-panel-meta {
+.wiki-revision-topline code {
   overflow-wrap: anywhere;
   word-break: break-word;
+}
+
+.wiki-revision-topline .wiki-panel-meta,
+.wiki-touched-strip .wiki-panel-meta {
+  overflow-wrap: break-word;
 }
 
 .wiki-rev-id,
@@ -147,6 +156,8 @@
   font-family: var(--font-mono);
   font-size: var(--text-2xs);
   text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-feature-settings: "case" 1;
   padding: 1px 6px;
   border-radius: var(--radius-sm);
   background: var(--surface-linen);
@@ -426,7 +437,7 @@
   gap: 6px;
 }
 
-.wiki-revision-actions :global(.pill-btn) {
+.wiki-revision-actions :global(.pill-btn):not([class*="wiki-danger-btn"]) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -440,6 +451,23 @@
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   font-weight: 500;
+  touch-action: manipulation;
+}
+
+.wiki-revision-actions [class*="wiki-danger-btn"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--control-height-sm);
+  padding: 5px 12px;
+  border: var(--border-width-thin) solid var(--diff-del-fg);
+  border-radius: var(--radius-control);
+  background: var(--diff-del-bg);
+  color: var(--diff-del-fg);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
   touch-action: manipulation;
 }
 
@@ -488,10 +516,14 @@
     background: var(--surface-linen);
   }
 
-  .wiki-revision-actions :global(.pill-btn):hover:not(:disabled) {
+  .wiki-revision-actions :global(.pill-btn):not([class*="wiki-danger-btn"]):hover:not(:disabled) {
     background: var(--surface-linen);
     border-color: var(--surface-header);
     color: var(--surface-header);
+  }
+
+  .wiki-revision-actions [class*="wiki-danger-btn"]:hover:not(:disabled) {
+    opacity: 0.9;
   }
 }
 
@@ -647,7 +679,8 @@
     font-size: var(--text-2xs);
     font-weight: 700;
     text-transform: uppercase;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.06em;
+    font-feature-settings: "case" 1;
     margin-bottom: 4px;
     opacity: 0.85;
   }
@@ -704,7 +737,8 @@
     font-size: var(--text-2xs);
     font-weight: 700;
     text-transform: uppercase;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.06em;
+    font-feature-settings: "case" 1;
     margin-bottom: 4px;
     opacity: 0.85;
   }

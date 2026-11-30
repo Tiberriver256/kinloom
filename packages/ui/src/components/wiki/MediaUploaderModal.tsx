@@ -200,7 +200,7 @@ export const MediaUploaderModal: React.FC<MediaUploaderModalProps> = ({
                   <strong>Upload blocked:</strong>{' '}
                   {snapshot.context.rejectionMessage ?? 'File failed archival upload validation.'}
                 </p>
-                <div className={cx(wikiPanelStyles, 'wiki-inline-actions')} style={{ marginTop: 6 }}>
+                <div className={cx(wikiPanelStyles, 'wiki-inline-actions')}>
                   <button
                     type="button"
                     className={cx(controlStyles, 'pill-btn')}
@@ -219,7 +219,7 @@ export const MediaUploaderModal: React.FC<MediaUploaderModalProps> = ({
                 <div>
                   <strong>Upload interrupted:</strong> {snapshot.context.retryableError}
                 </div>
-                <div className={cx(wikiPanelStyles, 'wiki-inline-actions')} style={{ marginTop: 6 }}>
+                <div className={cx(wikiPanelStyles, 'wiki-inline-actions')}>
                   <button
                     type="button"
                     className={cx(controlStyles, 'pill-btn active')}
@@ -342,7 +342,7 @@ export const MediaUploaderModal: React.FC<MediaUploaderModalProps> = ({
                   <input
                     type="text"
                     className={cx(wikiFormStyles, 'wiki-input')}
-                    placeholder="Describe who or what appears in this photo"
+                    placeholder="Describe who or what is shown…"
                     enterKeyHint="next"
                     value={caption}
                     disabled={isBusy}

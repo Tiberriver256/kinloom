@@ -6,6 +6,7 @@ import { EvidenceLegend } from '../../components/EvidenceLegend.js';
 import { MilestoneStoryCard } from '../../components/MilestoneStoryCard.js';
 import { scrollBehaviorForMotion } from '../../hooks/keyboardNav.js';
 import { cx, joinClasses } from '../../lib/cx.js';
+import { isRedactedLivingPlaceholder } from '../../lib/tree/types.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import controlStyles from '../../styles/Controls.module.css';
 import personStyles from '../PersonPage.module.css';
@@ -41,19 +42,24 @@ export const PersonLifeTimelineSection: React.FC<PersonLifeTimelineSectionProps>
   onOpenEdit,
 }) => {
   if (personEvents.length === 0) {
+    const isRedacted = isRedactedLivingPlaceholder(person);
+    const emptyTitle = isRedacted
+      ? 'Timeline details are kept private for living relatives.'
+      : `${KINLOOM_VOCABULARY.person.emptyEventsPrefix} ${person.full_name}.`;
+
     return (
       <EmptyStateNotice
-        title={`${KINLOOM_VOCABULARY.person.emptyEventsPrefix} ${person.full_name}.`}
+        title={emptyTitle}
         action={
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+          <div className={cx(personStyles, 'person-timeline-empty-actions')}>
             <Link
-              to={`/tree?focus=${person.slug}`}
+              to={isRedacted ? '/tree' : `/tree?focus=${person.slug}`}
               className={cx(controlStyles, 'pill-btn')}
               style={{ textDecoration: 'none' }}
             >
               Open Family Tree →
             </Link>
-            {canEdit && (
+            {canEdit && !isRedacted && (
               <button type="button" className={cx(controlStyles, 'pill-btn')} onClick={onOpenEdit}>
                 Edit Profile
               </button>

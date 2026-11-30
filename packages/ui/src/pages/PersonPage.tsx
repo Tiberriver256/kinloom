@@ -286,7 +286,7 @@ export const PersonPage: React.FC = () => {
         <main id="main-content" className={cx(layoutStyles, 'index-page')}>
           <h1>{KINLOOM_VOCABULARY.person.notFoundHeading}</h1>
           <p>{formatReaderLoadError(error, 'We could not find that person in the archive.')}</p>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+          <div className={cx(personStyles, 'person-not-found-actions')}>
             {error && (
               <button
                 type="button"

@@ -208,7 +208,7 @@ export const PersonCreateFields: React.FC<EntityCreateFieldProps> = ({
           <span id={birthHintId} className={cx(uiStyles, 'wiki-field-helper')}>
             {draft.isLiving
               ? 'Year or month (hidden from public views).'
-              : 'Year, full date, or "about 1842".'}
+              : 'Year, full date, or “about 1842”.'}
           </span>
           <input
             type="text"
@@ -665,6 +665,8 @@ export const LinkExistingRelativeFields: React.FC<{
           type="search"
           className={cx(uiStyles, 'wiki-input')}
           placeholder="Type a name…"
+          autoCorrect="off"
+          spellCheck={false}
           enterKeyHint="search"
           data-autofocus-primary="true"
           value={existingQuery}

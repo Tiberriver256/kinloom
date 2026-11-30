@@ -156,7 +156,7 @@ export function compileStoryHtml(story: SpecialtyStory): string {
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>${escapeHtml(story.title)} — Kinloom Specialty Story</title>
   <style>
     :root {
@@ -168,8 +168,12 @@ export function compileStoryHtml(story: SpecialtyStory): string {
       --accent: #562e07;
       --border: #eae1ce;
     }
+    :root[data-theme="light"] {
+      color-scheme: light;
+    }
     @media (prefers-color-scheme: dark) {
-      :root {
+      :root:not([data-theme="light"]) {
+        color-scheme: dark;
         --bg: #171614;
         --card: #1f1d1a;
         --ink: #e4ddd0;
@@ -177,13 +181,42 @@ export function compileStoryHtml(story: SpecialtyStory): string {
         --accent: #f6d191;
         --border: #2a2723;
       }
+      :root:not([data-theme="light"]) p,
+      :root:not([data-theme="light"]) li {
+        line-height: 1.65;
+        letter-spacing: 0.004em;
+      }
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #171614;
+      --card: #1f1d1a;
+      --ink: #e4ddd0;
+      --muted: #d7cec0;
+      --accent: #f6d191;
+      --border: #2a2723;
+    }
+    :root[data-theme="dark"] p,
+    :root[data-theme="dark"] li {
+      line-height: 1.65;
+      letter-spacing: 0.004em;
     }
     body {
       margin: 0;
+      min-height: 100dvh;
       font-family: 'Newsreader', Georgia, serif;
       background: var(--bg);
       color: var(--ink);
       line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+    h1, h2 {
+      text-wrap: balance;
+    }
+    p, li {
+      max-width: 68ch;
+      text-wrap: pretty;
     }
     main {
       max-width: 780px;
@@ -213,6 +246,7 @@ export function compileStoryHtml(story: SpecialtyStory): string {
     .beat-num, .beat-meta {
       font-family: ui-monospace, monospace;
       font-size: 0.8125rem;
+      font-variant-numeric: tabular-nums;
       color: var(--muted);
       margin-right: 0.75rem;
     }

@@ -259,7 +259,7 @@ const PersonEditFields: React.FC<EntityEditFieldProps> = ({
         <label className={cx(uiStyles, `wiki-field${isLiving ? ' wiki-field-full' : ''}`)}>
           <span className={cx(uiStyles, 'wiki-field-label')}>Birth date (optional)</span>
           <span id={birthHintId} className={cx(uiStyles, 'wiki-field-helper')}>
-            {isLiving ? 'Year or month (hidden from public views).' : 'Year, full date, or "about 1850".'}
+            {isLiving ? 'Year or month (hidden from public views).' : 'Year, full date, or “about 1850”.'}
           </span>
           <input
             type="text"

@@ -1,18 +1,36 @@
 /* ==========================================================================
    Primary Source Reader & Scanned Document Viewer
    ========================================================================== */
+@property --reader-fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --reader-fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+.source-reader-heading {
+  margin-top: 0;
+}
+
 .source-collection-tabs {
+  --reader-fade-size: 1.75rem;
   display: flex;
   flex-shrink: 0;
   flex-wrap: nowrap;
   align-items: center;
   gap: 6px;
+  margin-bottom: 0;
   overflow-x: auto;
-  scrollbar-width: thin;
+  scrollbar-width: none;
   min-width: 0;
   max-width: 100%;
   padding: 2px 12px 6px 2px;
-  scroll-padding-inline: 12px;
+  scroll-padding-inline: var(--reader-fade-size);
   -webkit-overflow-scrolling: touch;
 }
 
@@ -24,17 +42,8 @@
 }
 
 .source-reader-close-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
   flex-shrink: 0;
   touch-action: manipulation;
-}
-
-@media (pointer: coarse) {
-  .source-reader-close-btn :global(.kl-kbd) {
-    display: none;
-  }
 }
 
 .source-reader-search-field {
@@ -80,7 +89,8 @@
   font-family: var(--font-mono);
   font-size: var(--text-2xs);
   font-weight: 600;
-  letter-spacing: 0.05em;
+  font-feature-settings: "case" 1;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--text-secondary);
 }
@@ -119,7 +129,7 @@
 
 .source-collection-tabs :global(.pill-btn) {
   flex-shrink: 0;
-  max-width: min(320px, calc(100vw - 64px));
+  max-width: min(300px, 74vw);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -138,6 +148,44 @@
   background: var(--surface-linen);
 }
 
+@supports (animation-timeline: scroll()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .source-collection-tabs {
+      mask:
+        linear-gradient(black, black) no-clip subtract,
+        linear-gradient(to right, black, transparent) 0 0 / var(--reader-fade-start) 100% no-repeat no-clip,
+        linear-gradient(to right, transparent, black) 100% 0 / var(--reader-fade-end) 100% no-repeat no-clip;
+      animation-name: reader-fade-start, reader-fade-end;
+      animation-duration: auto, auto;
+      animation-timing-function: linear, linear;
+      animation-fill-mode: both, both;
+      animation-timeline: scroll(self inline);
+      animation-range:
+        0 var(--reader-fade-size),
+        calc(100% - var(--reader-fade-size)) 100%;
+    }
+  }
+}
+
+@keyframes reader-fade-start {
+  to {
+    --reader-fade-start: var(--reader-fade-size);
+  }
+}
+
+@keyframes reader-fade-end {
+  from {
+    --reader-fade-end: var(--reader-fade-size);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .source-collection-tabs {
+    animation: none;
+    mask: none;
+  }
+}
+
 .source-download-bar {
   display: flex;
   flex-wrap: wrap;
@@ -148,6 +196,10 @@
 .source-download-footer {
   padding-top: 8px;
   border-top: var(--border-width-thin) solid var(--border-decorative);
+}
+
+.source-download-link {
+  text-decoration: none;
 }
 
 .source-download-bar :global(.pill-btn) {
@@ -290,6 +342,7 @@
 }
 
 .scan-viewer-sheet {
+  margin: 0;
   background: var(--surface-radar);
   border: var(--border-width-thin) solid var(--border-decorative);
   border-radius: var(--radius-sm);
@@ -314,8 +367,43 @@
   padding: 5px;
   background: var(--surface-card);
   border: var(--border-width-thin) solid var(--border-decorative);
+  outline: var(--border-width-thin) solid rgb(0 0 0 / 0.1);
+  outline-offset: -1px;
   box-shadow: var(--shadow-print);
   cursor: zoom-in;
+}
+
+.scan-zoom-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.scan-zoom-title {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--surface-header);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.scan-zoom-img {
+  outline: var(--border-width-thin) solid rgb(0 0 0 / 0.1);
+  outline-offset: -1px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :global(:root:not([data-theme="light"])) .scan-page-img,
+  :global(:root:not([data-theme="light"])) .scan-zoom-img {
+    outline-color: rgb(255 255 255 / 0.12);
+  }
+}
+
+:global([data-theme="dark"]) .scan-page-img,
+:global([data-theme="dark"]) .scan-zoom-img {
+  outline-color: rgb(255 255 255 / 0.12);
 }
 
 @media (pointer: coarse) {
@@ -339,6 +427,10 @@
 
   .source-reader-panel :global(.drawer-top) {
     padding-bottom: 8px;
+  }
+
+  .source-reader-close-btn :global(.kl-kbd) {
+    display: none;
   }
 
   .source-reader-close-btn,
@@ -384,6 +476,7 @@
 
   .source-collection-tabs :global(.pill-btn) {
     flex-shrink: 0;
+    max-width: min(256px, 74vw);
     white-space: nowrap;
     min-height: var(--control-height-touch);
     padding: 6px 10px;

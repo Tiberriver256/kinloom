@@ -7,6 +7,7 @@ import {
   type StoredPluginSettingsRecord,
 } from '@kinloom/core';
 import type { D1Database, D1PreparedStatement } from '../types.js';
+import { withTransientD1Retry } from './d1/sqlHelpers.js';
 
 function collectErrorMessages(error: unknown): string[] {
   const parts: string[] = [];
@@ -59,17 +60,19 @@ export class D1PluginSettingsStore implements PluginSettingsStore {
 
   async getSettings(pluginId: string): Promise<StoredPluginSettingsRecord | null> {
     try {
-      const row = await this.db
-        .prepare(
-          'SELECT plugin_id, values_json, updated_by, updated_at FROM plugin_settings WHERE plugin_id = ?'
-        )
-        .bind(pluginId)
-        .first<{
-          plugin_id?: unknown;
-          values_json?: unknown;
-          updated_by?: unknown;
-          updated_at?: unknown;
-        }>();
+      const row = await withTransientD1Retry(() =>
+        this.db
+          .prepare(
+            'SELECT plugin_id, values_json, updated_by, updated_at FROM plugin_settings WHERE plugin_id = ?'
+          )
+          .bind(pluginId)
+          .first<{
+            plugin_id?: unknown;
+            values_json?: unknown;
+            updated_by?: unknown;
+            updated_at?: unknown;
+          }>()
+      );
 
       if (
         !row ||
@@ -97,12 +100,14 @@ export class D1PluginSettingsStore implements PluginSettingsStore {
 
   async getSecretMetadata(pluginId: string): Promise<Readonly<Record<string, StoredPluginSecretMetadata>>> {
     try {
-      const result = await this.db
-        .prepare(
-          'SELECT field_key, updated_at FROM plugin_setting_secrets WHERE plugin_id = ? ORDER BY field_key ASC'
-        )
-        .bind(pluginId)
-        .all<{ field_key?: unknown; updated_at?: unknown }>();
+      const result = await withTransientD1Retry(() =>
+        this.db
+          .prepare(
+            'SELECT field_key, updated_at FROM plugin_setting_secrets WHERE plugin_id = ? ORDER BY field_key ASC'
+          )
+          .bind(pluginId)
+          .all<{ field_key?: unknown; updated_at?: unknown }>()
+      );
 
       const out: Record<string, StoredPluginSecretMetadata> = {};
       for (const row of result.results) {
@@ -124,10 +129,12 @@ export class D1PluginSettingsStore implements PluginSettingsStore {
 
   async getSecretValue(pluginId: string, fieldKey: string): Promise<string | null> {
     try {
-      const row = await this.db
-        .prepare('SELECT secret_value FROM plugin_setting_secrets WHERE plugin_id = ? AND field_key = ?')
-        .bind(pluginId, fieldKey)
-        .first<{ secret_value?: unknown }>();
+      const row = await withTransientD1Retry(() =>
+        this.db
+          .prepare('SELECT secret_value FROM plugin_setting_secrets WHERE plugin_id = ? AND field_key = ?')
+          .bind(pluginId, fieldKey)
+          .first<{ secret_value?: unknown }>()
+      );
       return typeof row?.secret_value === 'string' ? row.secret_value : null;
     } catch (error) {
       if (isMissingTableError(error)) {
@@ -148,43 +155,46 @@ export class D1PluginSettingsStore implements PluginSettingsStore {
     readonly secretMetadata: Readonly<Record<string, StoredPluginSecretMetadata>>;
   }> {
     const serializedValues = JSON.stringify(params.values);
-    const statements: D1PreparedStatement[] = [
-      this.db
-        .prepare(
-          `INSERT INTO plugin_settings (plugin_id, values_json, updated_by, updated_at)
-           VALUES (?, ?, ?, ?)
-           ON CONFLICT(plugin_id) DO UPDATE SET
-             values_json = excluded.values_json,
-             updated_by = excluded.updated_by,
-             updated_at = excluded.updated_at`
-        )
-        .bind(params.pluginId, serializedValues, params.updatedBy, params.updatedAt),
-    ];
 
-    for (const mutation of params.secretMutations) {
-      if (mutation.action === 'clear') {
-        statements.push(
-          this.db
-            .prepare('DELETE FROM plugin_setting_secrets WHERE plugin_id = ? AND field_key = ?')
-            .bind(params.pluginId, mutation.key)
-        );
-      } else if (mutation.action === 'set' && mutation.value !== undefined) {
-        statements.push(
-          this.db
-            .prepare(
-              `INSERT INTO plugin_setting_secrets (plugin_id, field_key, secret_value, updated_by, updated_at)
-               VALUES (?, ?, ?, ?, ?)
-               ON CONFLICT(plugin_id, field_key) DO UPDATE SET
-                 secret_value = excluded.secret_value,
-                 updated_by = excluded.updated_by,
-                 updated_at = excluded.updated_at`
-            )
-            .bind(params.pluginId, mutation.key, mutation.value, params.updatedBy, params.updatedAt)
-        );
+    await withTransientD1Retry(() => {
+      const statements: D1PreparedStatement[] = [
+        this.db
+          .prepare(
+            `INSERT INTO plugin_settings (plugin_id, values_json, updated_by, updated_at)
+             VALUES (?, ?, ?, ?)
+             ON CONFLICT(plugin_id) DO UPDATE SET
+               values_json = excluded.values_json,
+               updated_by = excluded.updated_by,
+               updated_at = excluded.updated_at`
+          )
+          .bind(params.pluginId, serializedValues, params.updatedBy, params.updatedAt),
+      ];
+
+      for (const mutation of params.secretMutations) {
+        if (mutation.action === 'clear') {
+          statements.push(
+            this.db
+              .prepare('DELETE FROM plugin_setting_secrets WHERE plugin_id = ? AND field_key = ?')
+              .bind(params.pluginId, mutation.key)
+          );
+        } else if (mutation.action === 'set' && mutation.value !== undefined) {
+          statements.push(
+            this.db
+              .prepare(
+                `INSERT INTO plugin_setting_secrets (plugin_id, field_key, secret_value, updated_by, updated_at)
+                 VALUES (?, ?, ?, ?, ?)
+                 ON CONFLICT(plugin_id, field_key) DO UPDATE SET
+                   secret_value = excluded.secret_value,
+                   updated_by = excluded.updated_by,
+                   updated_at = excluded.updated_at`
+              )
+              .bind(params.pluginId, mutation.key, mutation.value, params.updatedBy, params.updatedAt)
+          );
+        }
       }
-    }
 
-    await this.db.batch(statements);
+      return this.db.batch(statements);
+    });
 
     return {
       settings: {

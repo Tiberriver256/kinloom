@@ -70,6 +70,30 @@ export function resolveOverflowNavSection(
   return null;
 }
 
+function getVisibleMenuControls(container: HTMLElement | null): HTMLElement[] {
+  if (!container) {
+    return [];
+  }
+  return [...container.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), summary')].filter(
+    (el) => {
+      if (el.closest('details:not([open])') && el.tagName !== 'SUMMARY') {
+        return false;
+      }
+      if (typeof window !== 'undefined') {
+        const cs = window.getComputedStyle(el);
+        if (cs.display === 'none' || cs.visibility === 'hidden') {
+          return false;
+        }
+        const parentLi = el.closest('li');
+        if (parentLi && window.getComputedStyle(parentLi).display === 'none') {
+          return false;
+        }
+      }
+      return true;
+    }
+  );
+}
+
 export const ExplorerTopBar: React.FC = () => {
   const { siteConfig, bundle, featuredDocumentId, capabilities, session, dataSource } = useArchiveData();
   const authActorRef = AuthSessionActorContext.useActorRef();
@@ -189,8 +213,8 @@ export const ExplorerTopBar: React.FC = () => {
     if (!moreOpen) {
       return undefined;
     }
-    const firstItem = moreDropdownRef.current?.querySelector<HTMLElement>('a[href], button:not([disabled])');
-    firstItem?.focus();
+    const initialItems = getVisibleMenuControls(moreDropdownRef.current);
+    initialItems[0]?.focus();
     const onPointerDown = (event: PointerEvent): void => {
       if (moreMenuRef.current && !moreMenuRef.current.contains(event.target as Node)) {
         setMoreOpen(false);
@@ -201,6 +225,17 @@ export const ExplorerTopBar: React.FC = () => {
         event.preventDefault();
         setMoreOpen(false);
         moreTriggerRef.current?.focus();
+        return;
+      }
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        const items = getVisibleMenuControls(moreDropdownRef.current);
+        if (items.length > 0) {
+          event.preventDefault();
+          const activeIdx = items.indexOf(document.activeElement as HTMLElement);
+          const delta = event.key === 'ArrowDown' ? 1 : -1;
+          const nextIdx = activeIdx === -1 ? 0 : (activeIdx + delta + items.length) % items.length;
+          items[nextIdx]?.focus();
+        }
       }
     };
     document.addEventListener('pointerdown', onPointerDown);
@@ -251,10 +286,8 @@ export const ExplorerTopBar: React.FC = () => {
     if (!accountOpen) {
       return undefined;
     }
-    const firstMenuItem = accountDropdownRef.current?.querySelector<HTMLElement>(
-      'a[href], button:not([disabled])'
-    );
-    firstMenuItem?.focus();
+    const initialItems = getVisibleMenuControls(accountDropdownRef.current);
+    initialItems[0]?.focus();
     const onPointerDown = (event: PointerEvent): void => {
       if (accountMenuRef.current && !accountMenuRef.current.contains(event.target as Node)) {
         setAccountOpen(false);
@@ -265,6 +298,17 @@ export const ExplorerTopBar: React.FC = () => {
         event.preventDefault();
         setAccountOpen(false);
         accountTriggerRef.current?.focus();
+        return;
+      }
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        const items = getVisibleMenuControls(accountDropdownRef.current);
+        if (items.length > 0) {
+          event.preventDefault();
+          const activeIdx = items.indexOf(document.activeElement as HTMLElement);
+          const delta = event.key === 'ArrowDown' ? 1 : -1;
+          const nextIdx = activeIdx === -1 ? 0 : (activeIdx + delta + items.length) % items.length;
+          items[nextIdx]?.focus();
+        }
       }
     };
     document.addEventListener('pointerdown', onPointerDown);
@@ -346,13 +390,14 @@ export const ExplorerTopBar: React.FC = () => {
       </a>
       <header ref={headerRef} className={cx(topBarStyles, 'topbar')}>
         <div className={cx(topBarStyles, 'topbar-left')}>
-          <Link to="/" className={cx(topBarStyles, 'brand-link')}>
+          <Link to="/" className={cx(topBarStyles, 'brand-link')} title={siteConfig.site.title}>
             {siteConfig.site.title}
           </Link>
 
           <nav ref={navLinksRef} className={cx(topBarStyles, 'nav-links')} aria-label="Primary">
             <Link
               to="/"
+              data-label={KINLOOM_VOCABULARY.nav.people}
               className={cx(topBarStyles, `nav-pill ${isPeopleActive ? 'active' : ''}`)}
               aria-current={isPeopleActive ? 'page' : undefined}
             >
@@ -360,6 +405,7 @@ export const ExplorerTopBar: React.FC = () => {
             </Link>
             <Link
               to="/places"
+              data-label={KINLOOM_VOCABULARY.nav.places}
               className={cx(topBarStyles, `nav-pill ${isPlacesActive ? 'active' : ''}`)}
               aria-current={isPlacesActive ? 'page' : undefined}
             >
@@ -367,6 +413,7 @@ export const ExplorerTopBar: React.FC = () => {
             </Link>
             <Link
               to="/evidence"
+              data-label={KINLOOM_VOCABULARY.nav.evidence}
               className={cx(
                 topBarStyles,
                 `nav-pill nav-pill-desktop-only ${location.pathname === '/evidence' ? 'active' : ''}`
@@ -380,6 +427,7 @@ export const ExplorerTopBar: React.FC = () => {
 
             <Link
               to="/time"
+              data-label={KINLOOM_VOCABULARY.nav.time}
               className={cx(topBarStyles, `nav-pill ${isTimeActive ? 'active' : ''}`)}
               aria-current={isTimeActive ? 'page' : undefined}
             >
@@ -387,6 +435,7 @@ export const ExplorerTopBar: React.FC = () => {
             </Link>
             <Link
               to="/tree"
+              data-label={KINLOOM_VOCABULARY.nav.tree}
               className={cx(topBarStyles, `nav-pill ${location.pathname === '/tree' ? 'active' : ''}`)}
               aria-current={location.pathname === '/tree' ? 'page' : undefined}
             >
@@ -394,6 +443,7 @@ export const ExplorerTopBar: React.FC = () => {
             </Link>
             <Link
               to="/map"
+              data-label={KINLOOM_VOCABULARY.nav.map}
               className={cx(topBarStyles, `nav-pill ${location.pathname === '/map' ? 'active' : ''}`)}
               aria-current={location.pathname === '/map' ? 'page' : undefined}
             >
@@ -492,6 +542,7 @@ export const ExplorerTopBar: React.FC = () => {
             ) : (
               <Link
                 to="/kinship"
+                data-label={KINLOOM_VOCABULARY.nav.kinship}
                 className={cx(
                   topBarStyles,
                   `nav-pill nav-pill-desktop-only ${location.pathname === '/kinship' ? 'active' : ''}`
@@ -847,6 +898,18 @@ export const ExplorerTopBar: React.FC = () => {
                           <path d="M3 9.5v3.25A1.25 1.25 0 0 0 4.25 14h7.5A1.25 1.25 0 0 0 13 12.75V9.5" />
                         </svg>
                         <span>Share This Page</span>
+                      </button>
+                    </li>
+                  )}
+                  {!isSignedInMember && canShowTopBarShare && (
+                    <li className={cx(topBarStyles, 'topbar-account-item-mobile-only')}>
+                      <button
+                        type="button"
+                        className={cx(wikiChromeStyles, 'topbar-account-item')}
+                        data-testid="archive-menu-share"
+                        onClick={handleTopBarShare}
+                      >
+                        {isShareableSubpage ? 'Share This Page' : 'Share Archive'}
                       </button>
                     </li>
                   )}

@@ -181,7 +181,7 @@ export const PlacePage: React.FC = () => {
         <main id="main-content" className={cx(layoutStyles, 'place-page')}>
           <h1>{KINLOOM_VOCABULARY.place.notFoundHeading}</h1>
           <p>{formatReaderLoadError(error, 'We could not find that place in the archive.')}</p>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+          <div className={cx(placeStyles, 'place-not-found-actions')}>
             {error && (
               <button
                 type="button"
@@ -204,7 +204,8 @@ export const PlacePage: React.FC = () => {
                 openSearch();
               }}
             >
-              Search archive <kbd className={cx(placeStyles, 'place-kbd')}>/</kbd>
+              Search archive{'\u00A0'}
+              <kbd className={cx(placeStyles, 'place-kbd')}>/</kbd>
             </button>
           </div>
         </main>
@@ -248,11 +249,20 @@ export const PlacePage: React.FC = () => {
                 {occupancyRows.rows.length > 0 ? (
                   <>
                     {formatCountWithUnit(occupancyRows.rows.length, 'relative')} ·{' '}
-                    {formatYearSpan(occupancyRows.minYear, occupancyRows.maxYear)} ·{' '}
-                    <span className={cx(placeStyles, 'place-coords-inline')}>{dmsCoords}</span>
+                    {formatYearSpan(occupancyRows.minYear, occupancyRows.maxYear)}
+                    {!isReadingProfile && (
+                      <>
+                        {' · '}
+                        <span className={cx(placeStyles, 'place-coords-inline')} translate="no">
+                          {dmsCoords}
+                        </span>
+                      </>
+                    )}
                   </>
                 ) : (
-                  <span className={cx(placeStyles, 'place-coords-inline')}>{dmsCoords}</span>
+                  <span className={cx(placeStyles, 'place-coords-inline')} translate="no">
+                    {dmsCoords}
+                  </span>
                 )}
               </p>
               {(effectivePronunciation || capabilities.canEdit) && (
@@ -311,7 +321,6 @@ export const PlacePage: React.FC = () => {
                 cx(controlStyles, 'filter-bar print-hide'),
                 cx(placeStyles, 'place-scope-bar')
               )}
-              style={{ margin: 0 }}
             >
               <div className="kl-cluster" role="group" aria-label="Map area filter">
                 {(

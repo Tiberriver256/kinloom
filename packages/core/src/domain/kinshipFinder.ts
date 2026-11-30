@@ -315,8 +315,9 @@ export function findKinshipPath(params: {
   const placesB = toIdx !== undefined ? graph.placesByIdx[toIdx] : undefined;
   const sharedPlaces: { place: Place; distanceMiles: number }[] = [];
   if (placesA && placesB) {
-    for (const pid of placesA) {
-      if (placesB.has(pid)) {
+    const [smaller, larger] = placesA.size <= placesB.size ? [placesA, placesB] : [placesB, placesA];
+    for (const pid of smaller) {
+      if (larger.has(pid)) {
         const pl = placesById.get(pid);
         if (pl && pl.place_type !== 'country' && pl.place_type !== 'state') {
           sharedPlaces.push({ place: pl, distanceMiles: 0 });
@@ -392,19 +393,29 @@ export function findKinshipPath(params: {
     };
   }
 
-  const reversedSteps: KinshipStep[] = [];
+  let depth = 0;
   let cursor = toIdx;
   while (cursor !== fromIdx) {
+    depth += 1;
+    cursor = prevFromIdx[cursor] as number;
+  }
+
+  const steps = new Array<KinshipStep>(depth);
+  const personIds = new Array<string>(depth + 1);
+  personIds[0] = fromId;
+
+  cursor = toIdx;
+  for (let i = depth - 1; i >= 0; i -= 1) {
     const pIdx = prevFromIdx[cursor] as number;
-    reversedSteps.push({
+    const toPersonId = idByIdx[cursor] as string;
+    steps[i] = {
       fromId: idByIdx[pIdx] as string,
-      toId: idByIdx[cursor] as string,
+      toId: toPersonId,
       relation: prevRelByIdx[cursor] as KinshipStep['relation'],
-    });
+    };
+    personIds[i + 1] = toPersonId;
     cursor = pIdx;
   }
-  const steps = reversedSteps.reverse();
-  const personIds = [fromId, ...steps.map((s) => s.toId)];
 
   return {
     connected: true,

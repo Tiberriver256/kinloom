@@ -54,8 +54,9 @@ export const EvidenceNeedsCitationTab: React.FC<EvidenceNeedsCitationTabProps> =
           {unverifiedEvents.length > 0 && (
             <input
               type="search"
+              spellCheck={false}
               className={cx(controlStyles, 'search-input')}
-              placeholder="Filter uncited entries by person or event…"
+              placeholder="Filter uncited entries…"
               value={uncitedQuery}
               onChange={(e) => {
                 onUncitedQueryChange(e.target.value);

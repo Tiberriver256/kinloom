@@ -449,6 +449,7 @@ describe('Core Hot-Path Caching, Shallow-Clone Invalidation & Behavioral Invaria
     };
 
     expect(searchArchive({ query: 'a', bundle, placesById })).toEqual([]);
+    expect(searchArchive({ query: 'z q', bundle, placesById })).toEqual([]);
     expect(buildExcerpt('Short line without match', '', 10)).toBe('Short line without m');
     expect(buildExcerpt('Short line without match', 'missing', 10)).toBe('Short line without m');
 

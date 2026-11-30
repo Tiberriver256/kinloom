@@ -1103,3 +1103,49 @@ describe('createOpenFinancePlugin server integration', () => {
     });
   });
 });
+
+describe('OpenFinance cost item receipt_url and incurred_date validation', () => {
+  it('accepts valid https:// receipt_url and YYYY-MM-DD incurred_date and rejects non-HTTPS, credentialed, or traversal receipt URLs', () => {
+    const valid = validateOpenFinanceConfig({
+      cost_items: [
+        {
+          id: 'hosting-1',
+          label: 'Cloudflare Workers',
+          category: 'hosting',
+          cadence: 'monthly',
+          amount_cents: 500,
+          receipt_url: 'https://billing.cloudflare.com/invoices/2026-11.pdf',
+          incurred_date: '2026-11-01',
+        },
+      ],
+    });
+    expect(valid.ok).toBe(true);
+    if (valid.ok) {
+      const summary = buildOpenFinancePublicSummary(valid.config, '2026-11-28T00:00:00.000Z');
+      expect(summary.cost_items[0]?.receipt_url).toBe('https://billing.cloudflare.com/invoices/2026-11.pdf');
+      expect(summary.cost_items[0]?.incurred_date).toBe('2026-11-01');
+    }
+
+    for (const unsafeUrl of [
+      'http://billing.cloudflare.com/invoice.pdf',
+      'javascript:alert(1)',
+      'https://user:pass@billing.cloudflare.com/invoice.pdf',
+      'https://billing.cloudflare.com:8443/invoice.pdf',
+      'https://billing.cloudflare.com/%2f../secret',
+    ]) {
+      const rejected = validateOpenFinanceConfig({
+        cost_items: [
+          {
+            id: 'bad-receipt',
+            label: 'Bad Receipt',
+            category: 'other',
+            cadence: 'one_time',
+            amount_cents: 100,
+            receipt_url: unsafeUrl,
+          },
+        ],
+      });
+      expect(rejected.ok).toBe(false);
+    }
+  });
+});

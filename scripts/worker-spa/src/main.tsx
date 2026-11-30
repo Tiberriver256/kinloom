@@ -1,17 +1,13 @@
 import '@kinloom/ui/styles/archival.css';
 import { type ArchiveDataSource, type KinloomSiteConfig, parseKinloomConfig } from '@kinloom/core';
 import {
-  createBookPublishingPlugin,
-  createHttpWikiDataSource,
   createNarrativeAudioPlugin,
-  createObservabilityStatsPlugin,
-  createOpenFinancePlugin,
-  createRecipesUiPlugin,
   createStoriesUiPlugin,
   installGlobalErrorHandlers,
   KinloomApp,
   type KinloomUiPlugin,
 } from '@kinloom/ui';
+import { createHttpWikiDataSource } from '@kinloom/ui/adapters/httpWikiDataSource';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom/client';
 
@@ -85,28 +81,47 @@ async function fetchRuntimeSiteConfig(): Promise<SiteConfigEnvelope> {
   }
 }
 
-function buildUiPlugins(enabledServerPlugins: readonly string[] | null): readonly KinloomUiPlugin[] {
+async function loadUiPlugins(
+  enabledServerPlugins: readonly string[] | null
+): Promise<readonly KinloomUiPlugin[]> {
   const plugins: KinloomUiPlugin[] = [createNarrativeAudioPlugin(), createStoriesUiPlugin()];
   const hasServerPlugin = (id: string): boolean =>
     enabledServerPlugins === null || enabledServerPlugins.includes(id);
 
+  const pendingLoads: Array<Promise<KinloomUiPlugin>> = [];
   if (hasServerPlugin('kinloom-observability-stats') || hasServerPlugin('kinloom-page-visit-stats')) {
-    plugins.push(createObservabilityStatsPlugin());
+    pendingLoads.push(
+      import('@kinloom/ui/plugins/observabilityStatsPlugin').then((mod) =>
+        mod.createObservabilityStatsPlugin()
+      )
+    );
   }
   if (hasServerPlugin('kinloom-open-finance')) {
-    plugins.push(createOpenFinancePlugin());
+    pendingLoads.push(
+      import('@kinloom/ui/plugins/openFinancePlugin').then((mod) => mod.createOpenFinancePlugin())
+    );
   }
   if (hasServerPlugin('kinloom-recipes')) {
-    plugins.push(createRecipesUiPlugin());
+    pendingLoads.push(import('@kinloom/ui/plugins/recipesPlugin').then((mod) => mod.createRecipesUiPlugin()));
   }
   if (hasServerPlugin('kinloom-book-publishing')) {
-    plugins.push(createBookPublishingPlugin());
+    pendingLoads.push(
+      import('@kinloom/ui/plugins/bookPublishingPlugin').then((mod) => mod.createBookPublishingPlugin())
+    );
+  }
+
+  if (pendingLoads.length > 0) {
+    plugins.push(...(await Promise.all(pendingLoads)));
   }
   return plugins;
 }
 
-const WorkerSpaRoot: React.FC<{ readonly initialEnvelope: SiteConfigEnvelope }> = ({ initialEnvelope }) => {
+const WorkerSpaRoot: React.FC<{
+  readonly initialEnvelope: SiteConfigEnvelope;
+  readonly initialPlugins: readonly KinloomUiPlugin[];
+}> = ({ initialEnvelope, initialPlugins }) => {
   const [envelope, setEnvelope] = useState<SiteConfigEnvelope>(initialEnvelope);
+  const [uiPlugins, setUiPlugins] = useState<readonly KinloomUiPlugin[]>(initialPlugins);
   const authenticatedRef = useRef<boolean>(initialEnvelope.authenticated);
   authenticatedRef.current = envelope.authenticated;
 
@@ -129,18 +144,15 @@ const WorkerSpaRoot: React.FC<{ readonly initialEnvelope: SiteConfigEnvelope }> 
         const sessionInfo = await originalGetSession(options);
         if (!authenticatedRef.current && sessionInfo.session.principal_kind !== 'anonymous') {
           const refreshed = await fetchRuntimeSiteConfig();
+          const refreshedPlugins = await loadUiPlugins(refreshed.enabledServerPlugins);
           authenticatedRef.current = refreshed.authenticated;
+          setUiPlugins(refreshedPlugins);
           setEnvelope(refreshed);
         }
         return sessionInfo;
       },
     }) as ArchiveDataSource;
   }, []);
-
-  const uiPlugins = useMemo(
-    () => buildUiPlugins(envelope.enabledServerPlugins),
-    [envelope.enabledServerPlugins]
-  );
 
   return (
     <KinloomApp siteConfig={envelope.siteConfig} dataSource={dataSource} plugins={uiPlugins} baseUrl="/" />
@@ -154,12 +166,13 @@ async function bootstrap(): Promise<void> {
     throw new Error('Root element #root not found');
   }
   const initialEnvelope = await fetchRuntimeSiteConfig();
+  const initialPlugins = await loadUiPlugins(initialEnvelope.enabledServerPlugins);
   if (initialEnvelope.siteConfig.site.title) {
     document.title = initialEnvelope.siteConfig.site.title;
   }
   ReactDOM.createRoot(rootElement).render(
     <React.StrictMode>
-      <WorkerSpaRoot initialEnvelope={initialEnvelope} />
+      <WorkerSpaRoot initialEnvelope={initialEnvelope} initialPlugins={initialPlugins} />
     </React.StrictMode>
   );
 }

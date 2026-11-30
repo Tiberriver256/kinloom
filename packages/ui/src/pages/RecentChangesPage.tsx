@@ -2,7 +2,7 @@ import type { RevisionId, RevisionRecord } from '@kinloom/core';
 import { asBatchId, asRevisionId } from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { EmptyStateNotice } from '../components/Atoms.js';
 import atomStyles from '../components/Atoms.module.css';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
@@ -34,6 +34,8 @@ import {
   groupRevisionsByBatch,
   isFeedGroupReviewed,
   type PendingRevertConfirm,
+  parseAuthorFilterParam,
+  parseUnreviewedParam,
 } from './recentChanges/recentChangesViewModel.js';
 
 export interface RecentChangesPageProps {
@@ -43,8 +45,13 @@ export interface RecentChangesPageProps {
 export const RecentChangesPage: React.FC<RecentChangesPageProps> = ({ initialRevisions }) => {
   const { bundle, peopleById, sourcesById, dataSource, capabilities, reloadArchive } = useArchiveData();
   const tabBaseId = useId();
-  const [authorFilter, setAuthorFilter] = useState<AuthorFilter>('all');
-  const [onlyUnreviewed, setOnlyUnreviewed] = useState<boolean>(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [authorFilter, setAuthorFilter] = useState<AuthorFilter>(() =>
+    parseAuthorFilterParam(searchParams.get('author'))
+  );
+  const [onlyUnreviewed, setOnlyUnreviewed] = useState<boolean>(() =>
+    parseUnreviewedParam(searchParams.get('unreviewed'))
+  );
   const [revisions, setRevisions] = useState<readonly RevisionRecord[]>(initialRevisions ?? []);
   const [nextCursor, setNextCursor] = useState<RevisionId | null>(null);
   const [totalCount, setTotalCount] = useState<number | null>(null);
@@ -59,6 +66,38 @@ export const RecentChangesPage: React.FC<RecentChangesPageProps> = ({ initialRev
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<PendingRevertConfirm | null>(null);
   const authorTabRefs = useRef<Partial<Record<AuthorFilter, HTMLButtonElement | null>>>({});
+
+  useEffect(() => {
+    const urlAuthor = parseAuthorFilterParam(searchParams.get('author'));
+    const urlUnreviewed = parseUnreviewedParam(searchParams.get('unreviewed'));
+    setAuthorFilter((prev) => (prev === urlAuthor ? prev : urlAuthor));
+    setOnlyUnreviewed((prev) => (prev === urlUnreviewed ? prev : urlUnreviewed));
+  }, [searchParams]);
+
+  const applyFilters = useCallback(
+    (nextAuthor: AuthorFilter, nextUnreviewed: boolean): void => {
+      setAuthorFilter(nextAuthor);
+      setOnlyUnreviewed(nextUnreviewed);
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (nextAuthor === 'all') {
+            next.delete('author');
+          } else {
+            next.set('author', nextAuthor);
+          }
+          if (nextUnreviewed) {
+            next.set('unreviewed', '1');
+          } else {
+            next.delete('unreviewed');
+          }
+          return next;
+        },
+        { replace: true }
+      );
+    },
+    [setSearchParams]
+  );
 
   const entityLinkByKey = useMemo(() => buildEntityLinkMap(bundle), [bundle]);
 
@@ -315,9 +354,7 @@ export const RecentChangesPage: React.FC<RecentChangesPageProps> = ({ initialRev
     <div className={cx(layoutStyles, 'page-shell')}>
       <ExplorerTopBar />
       <main id="main-content" className={cx(layoutStyles, 'place-page')}>
-        <section
-          className={joinClasses(cx(layoutStyles, 'wire-banner'), cx(changesStyles, 'changes-banner'))}
-        >
+        <section className={cx(layoutStyles, 'wire-banner')} style={{ marginBottom: 18 }}>
           <div>
             <h1>{KINLOOM_VOCABULARY.stewardship.fieldReportsHeading}</h1>
             <p>
@@ -373,7 +410,7 @@ export const RecentChangesPage: React.FC<RecentChangesPageProps> = ({ initialRev
                   ['all', 'human', 'agent', 'system_seed'] as const,
                   authorFilter,
                   (next) => {
-                    setAuthorFilter(next);
+                    applyFilters(next, onlyUnreviewed);
                   }
                 );
               }}
@@ -399,7 +436,7 @@ export const RecentChangesPage: React.FC<RecentChangesPageProps> = ({ initialRev
                   aria-controls={tabpanelId}
                   className={cx(controlStyles, `pill-btn ${authorFilter === id ? 'active' : ''}`)}
                   onClick={() => {
-                    setAuthorFilter(id);
+                    applyFilters(id, onlyUnreviewed);
                   }}
                 >
                   {label}
@@ -415,7 +452,7 @@ export const RecentChangesPage: React.FC<RecentChangesPageProps> = ({ initialRev
                 cx(changesStyles, 'changes-review-toggle')
               )}
               onClick={() => {
-                setOnlyUnreviewed((prev) => !prev);
+                applyFilters(authorFilter, !onlyUnreviewed);
               }}
             >
               {KINLOOM_VOCABULARY.stewardship.needsReviewLabel} ({unreviewedGroupCount})
@@ -456,7 +493,7 @@ export const RecentChangesPage: React.FC<RecentChangesPageProps> = ({ initialRev
                         type="button"
                         className={cx(controlStyles, 'pill-btn')}
                         onClick={() => {
-                          setOnlyUnreviewed(false);
+                          applyFilters(authorFilter, false);
                         }}
                       >
                         Show all changes
@@ -466,7 +503,7 @@ export const RecentChangesPage: React.FC<RecentChangesPageProps> = ({ initialRev
                         type="button"
                         className={cx(controlStyles, 'pill-btn')}
                         onClick={() => {
-                          setAuthorFilter('all');
+                          applyFilters('all', onlyUnreviewed);
                         }}
                       >
                         Show all authors

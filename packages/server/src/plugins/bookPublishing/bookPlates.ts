@@ -44,6 +44,26 @@ const RULE = '#D5CCB9';
  * Strips honorifics (`Col.`, `Capt.`, `Dr.`, `Rev.`) and generational suffixes (`Jr.`, `Sr.`, `II`, `III`)
  * before computing two-letter medallion initials (fixes `SJ`, `CT`, `MI`, `AI`).
  */
+/**
+ * Formats a lineage branch label for SVG plate legends by stripping parenthetical
+ * year spans cleanly (e.g. "Lincoln Line (1622–1985)" -> "Lincoln Line") and
+ * truncating only on whole-word boundaries if still exceeding `maxChars`.
+ */
+export function formatBranchLegendLabel(rawLabel: string, maxChars = 24): string {
+  const stripped = typographize(rawLabel)
+    .replace(/\s*\([^)]*\)\s*$/, '')
+    .replace(/\s*\([^)]*$/, '')
+    .trim();
+  const base = stripped || typographize(rawLabel).trim();
+  if (base.length <= maxChars) {
+    return base;
+  }
+  const cut = base.slice(0, Math.max(1, maxChars - 1));
+  const lastSpace = cut.lastIndexOf(' ');
+  const wordSafe = lastSpace >= Math.floor(maxChars * 0.5) ? cut.slice(0, lastSpace) : cut;
+  return `${wordSafe.replace(/[,;:\s]+$/, '')}…`;
+}
+
 function shortInitials(fullName: string): string {
   const clean = cleanPersonDisplayName(fullName)
     .replace(/^(?:Col\.|Capt\.|Dr\.|Rev\.|Pres\.|Gen\.|Hon\.|Mr\.|Mrs\.|Miss)\s+/i, '')
@@ -314,7 +334,7 @@ export function renderBookTimelineSvg(people: readonly Person[], siteConfig?: Ki
       ${legendItems
         .map(
           (item, idx) =>
-            `<rect x="${idx * legendSpacing}" y="-5.5" width="7" height="3.8" rx="1" fill="${item.color}" /><text x="${idx * legendSpacing + 10}" y="-1.8" font-family="${SERIF_FONT}" font-size="6.4" fill="${INK_MUTED}">${escapeXml(item.label.slice(0, 18))}</text>`
+            `<rect x="${idx * legendSpacing}" y="-5.5" width="7" height="3.8" rx="1" fill="${item.color}" /><text x="${idx * legendSpacing + 10}" y="-1.8" font-family="${SERIF_FONT}" font-size="6.4" fill="${INK_MUTED}">${escapeXml(formatBranchLegendLabel(item.label, 18))}</text>`
         )
         .join('')}
     </g>
@@ -511,7 +531,7 @@ export function renderBookPedigreeSpreadSvgs(
           .slice(0, 3)
           .map(
             (item, idx) =>
-              `<circle cx="${idx * 92 + 5}" cy="-3" r="4" fill="${PAPER}" stroke="${item.color}" stroke-width="1" />${idx === 0 ? `<circle cx="5" cy="-3" r="5.6" fill="none" stroke="${GOLD}" stroke-width="0.55" />` : ''}<text x="${idx * 92 + 14}" y="0" font-family="${SERIF_FONT}" font-size="7.1" fill="${INK_MUTED}">${escapeXml(item.label.slice(0, 20))}</text>`
+              `<circle cx="${idx * 92 + 5}" cy="-3" r="4" fill="${PAPER}" stroke="${item.color}" stroke-width="1" />${idx === 0 ? `<circle cx="5" cy="-3" r="5.6" fill="none" stroke="${GOLD}" stroke-width="0.55" />` : ''}<text x="${idx * 92 + 14}" y="0" font-family="${SERIF_FONT}" font-size="7.1" fill="${INK_MUTED}">${escapeXml(formatBranchLegendLabel(item.label, 20))}</text>`
           )
           .join('')}
         <line x1="${Math.min(3, branchLegend.length) * 92 + 8}" y1="-4.5" x2="${Math.min(3, branchLegend.length) * 92 + 22}" y2="-4.5" stroke="${GOLD}" stroke-width="0.9" />
@@ -934,7 +954,7 @@ export function renderAhnentafelPedigreePlateSvg(
   let lx = 0;
   const legendSwatches = shownBranches
     .map((item) => {
-      const label = item.label.slice(0, 22);
+      const label = formatBranchLegendLabel(item.label, 24);
       const markup = `<rect x="${lx.toFixed(1)}" y="${legendTopY + 7}" width="6.5" height="6.5" rx="1" fill="${item.color}" /><text x="${(lx + 10).toFixed(1)}" y="${legendTopY + 12.6}" font-family="${SERIF_FONT}" font-size="6.8" fill="${INK_MUTED}">${escapeXml(label)}</text>`;
       lx += label.length * 3.6 + 24;
       return markup;

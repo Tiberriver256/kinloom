@@ -101,7 +101,12 @@ export const MilestoneStoryCard: React.FC<{
 
       {isActive && alsoHere.length > 0 && onPivotPerson && (
         <details className={cx(milestoneStyles, 'also-here')}>
-          <summary>Also here</summary>
+          <summary>
+            <span className={cx(milestoneStyles, 'also-here-chevron')} aria-hidden="true">
+              ▸
+            </span>
+            <span>Also here</span>
+          </summary>
           <ul>
             {alsoHere.map((item) => (
               <li key={item.person.id}>

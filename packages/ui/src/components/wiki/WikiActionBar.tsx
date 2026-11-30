@@ -68,7 +68,7 @@ export const WikiActionBar: React.FC<WikiActionBarProps> = ({
             {capabilities.canEdit && (
               <button
                 type="button"
-                className={cx(wikiChromeStyles, 'wiki-btn-secondary wiki-btn-sm')}
+                className={cx(wikiChromeStyles, 'wiki-btn-secondary wiki-btn-sm wiki-btn-with-icon')}
                 onClick={() => {
                   onSelectTab('edit');
                 }}
@@ -91,7 +91,7 @@ export const WikiActionBar: React.FC<WikiActionBarProps> = ({
             {capabilities.canUploadMedia && onUploadMedia && (
               <button
                 type="button"
-                className={cx(wikiChromeStyles, 'wiki-btn-secondary wiki-btn-sm')}
+                className={cx(wikiChromeStyles, 'wiki-btn-secondary wiki-btn-sm wiki-btn-with-icon')}
                 onClick={onUploadMedia}
               >
                 <svg

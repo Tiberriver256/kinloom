@@ -6,11 +6,15 @@ import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import wikiFormStyles from '../../components/wiki/WikiForms.module.css';
 import wikiPanelStyles from '../../components/wiki/WikiPanels.module.css';
 import { cx, joinClasses } from '../../lib/cx.js';
-import { formatArchivalTimestamp } from '../../lib/formatTimestamp.js';
 import controlStyles from '../../styles/Controls.module.css';
 import layoutStyles from '../../styles/Layout.module.css';
 import navStyles from './AdminNavShell.module.css';
-import { type AdminConfirmState, buildInviteUrl, middleTruncateIdentifier } from './adminHelpers.js';
+import {
+  type AdminConfirmState,
+  buildInviteUrl,
+  formatTabularIsoDate,
+  middleTruncateIdentifier,
+} from './adminHelpers.js';
 
 export interface InvitesSectionProps {
   readonly invites: readonly InviteRecord[];
@@ -71,7 +75,11 @@ export const InvitesSection: React.FC<InvitesSectionProps> = ({
   onSetPendingConfirm,
   onRevokeInvite,
 }) => (
-  <section id="invites" className={cx(layoutStyles, 'place-map-box')} aria-labelledby="admin-invites-heading">
+  <section
+    id="invites"
+    className={joinClasses(cx(layoutStyles, 'place-map-box'), cx(navStyles, 'admin-anchor-section'))}
+    aria-labelledby="admin-invites-heading"
+  >
     <h2 id="admin-invites-heading" className={cx(wikiPanelStyles, 'wiki-section-title')}>
       Family Invite Links
     </h2>
@@ -137,7 +145,11 @@ export const InvitesSection: React.FC<InvitesSectionProps> = ({
             <CopyStateIcon copied={copiedKey === 'created_invite'} />
             <span>{copiedKey === 'created_invite' ? 'Copied' : 'Copy Invite Link'}</span>
           </button>
-          <button type="button" className={cx(controlStyles, 'pill-btn')} onClick={onDismissCreatedInvite}>
+          <button
+            type="button"
+            className={cx(wikiChromeStyles, 'wiki-btn-secondary wiki-btn-sm')}
+            onClick={onDismissCreatedInvite}
+          >
             Dismiss
           </button>
         </div>
@@ -220,10 +232,10 @@ export const InvitesSection: React.FC<InvitesSectionProps> = ({
                   <td className={cx(navStyles, 'is-num')} translate="no">
                     {inv.uses.toLocaleString('en-US')}
                   </td>
-                  <td className={cx(navStyles, 'admin-date-cell')}>
+                  <td className={cx(navStyles, 'admin-date-cell')} translate="no">
                     {inv.expires_at ? (
                       <time dateTime={inv.expires_at} title={inv.expires_at}>
-                        {formatArchivalTimestamp(inv.expires_at, false)}
+                        {formatTabularIsoDate(inv.expires_at, false)}
                       </time>
                     ) : (
                       'No expiry'
@@ -252,7 +264,7 @@ export const InvitesSection: React.FC<InvitesSectionProps> = ({
                             </button>
                             <button
                               type="button"
-                              className={cx(controlStyles, 'pill-btn')}
+                              className={cx(wikiChromeStyles, 'wiki-btn-secondary wiki-btn-sm')}
                               disabled={busyKey !== null}
                               onClick={() => {
                                 onSetPendingConfirm(null);

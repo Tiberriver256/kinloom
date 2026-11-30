@@ -1,8 +1,8 @@
 import type { DocumentaryStory, MapStory, ScrollStory, SpecialtyStory, StoryCitation } from '@kinloom/core';
 import type React from 'react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { ArchivalEmptyState } from '../../components/ArchivalPrimitives.js';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { ArchivalEmptyState, ArchivalModal, ArchivalToast } from '../../components/ArchivalPrimitives.js';
 import { ExplorerTopBar } from '../../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../../components/KinloomFooter.js';
 import { cx } from '../../lib/cx.js';
@@ -12,12 +12,25 @@ import {
   formatStoryDurationLabel,
   formatStoryFormatLabel,
   projectMapStops,
-  resolveActiveWordIndex,
   resolveDocumentaryBeatAtTime,
   resolveStoryTotalDurationMs,
 } from '../../lib/storiesModel.js';
 import styles from './Stories.module.css';
 import { useStoriesPlugin } from './StoriesContext.js';
+import {
+  applyStoryEditorDraft,
+  clearStoredStoryDraft,
+  isStoryDraftDirty,
+  loadStoredStoryDraft,
+  resolveHalfOpenWordIndex,
+  STORY_PLAYBACK_RATES,
+  type StoryEditorDraft,
+  type StoryPlaybackRate,
+  saveStoredStoryDraft,
+  splitStoryProseParagraphs,
+  storyToEditorDraft,
+  validateStoryEditorDraft,
+} from './storyDraftHelpers.js';
 
 function usePrefersReducedMotion(): boolean {
   const [reduced, setReduced] = useState(() =>
@@ -37,6 +50,14 @@ function usePrefersReducedMotion(): boolean {
     };
   }, []);
   return reduced;
+}
+
+function isEditableEventTarget(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement
+  );
 }
 
 /**
@@ -64,6 +85,30 @@ const StoryPlayPauseIcon: React.FC<{ readonly playing: boolean }> = ({ playing }
     )}
   </svg>
 );
+
+const StoryReadingProse: React.FC<{ readonly text: string }> = ({ text }) => {
+  const keyedParagraphs = useMemo(() => {
+    const counts = new Map<string, number>();
+    return splitStoryProseParagraphs(text).map((paragraph) => {
+      const seen = (counts.get(paragraph) ?? 0) + 1;
+      counts.set(paragraph, seen);
+      return { id: `${paragraph.slice(0, 32)}-${seen}`, paragraph };
+    });
+  }, [text]);
+
+  if (keyedParagraphs.length === 0) {
+    return null;
+  }
+  return (
+    <div className={cx(styles, 'story-reading-prose')}>
+      {keyedParagraphs.map((item) => (
+        <p key={item.id} className={cx(styles, 'story-reading-paragraph')}>
+          {item.paragraph}
+        </p>
+      ))}
+    </div>
+  );
+};
 
 const BeatCitationPills: React.FC<{
   readonly citationIds: readonly string[];
@@ -129,12 +174,27 @@ const DocumentaryPlayer: React.FC<{
   const [playing, setPlaying] = useState(false);
   const [captionsVisible, setCaptionsVisible] = useState(true);
   const [elapsedMs, setElapsedMs] = useState(0);
+  const [playbackRate, setPlaybackRate] = useState<StoryPlaybackRate>(1);
+  const [audioError, setAudioError] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const scrubPointerIdRef = useRef<number | null>(null);
 
   const activeBeat = story.beats[beatIndex] ?? story.beats[0];
   const isPortrait = story.aspectRatio === '9:16';
   const totalDurationMs = useMemo(() => resolveStoryTotalDurationMs(story), [story]);
+
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.playbackRate = playbackRate;
+    }
+  }, [playbackRate]);
+
+  const cyclePlaybackRate = useCallback(() => {
+    setPlaybackRate((prev) => {
+      const idx = STORY_PLAYBACK_RATES.indexOf(prev);
+      return STORY_PLAYBACK_RATES[(idx + 1) % STORY_PLAYBACK_RATES.length] ?? 1;
+    });
+  }, []);
 
   const seekToTimeMs = useCallback(
     (rawMs: number) => {
@@ -165,6 +225,7 @@ const DocumentaryPlayer: React.FC<{
   );
 
   const togglePlay = useCallback(() => {
+    setAudioError(null);
     setPlaying((prev) => {
       const next = !prev;
       if (audioRef.current) {
@@ -182,7 +243,8 @@ const DocumentaryPlayer: React.FC<{
     if (!playing || story.audio || !activeBeat) {
       return undefined;
     }
-    const delay = reducedMotion ? Math.max(activeBeat.durationMs, 3000) : activeBeat.durationMs;
+    const baseDelay = reducedMotion ? Math.max(activeBeat.durationMs, 3000) : activeBeat.durationMs;
+    const delay = Math.max(20, Math.round(baseDelay / playbackRate));
     const timer = window.setTimeout(() => {
       if (beatIndex < story.beats.length - 1) {
         selectBeat(beatIndex + 1);
@@ -193,15 +255,20 @@ const DocumentaryPlayer: React.FC<{
     return (): void => {
       window.clearTimeout(timer);
     };
-  }, [playing, beatIndex, activeBeat, story.beats.length, story.audio, reducedMotion, selectBeat]);
+  }, [
+    playing,
+    beatIndex,
+    activeBeat,
+    story.beats.length,
+    story.audio,
+    reducedMotion,
+    playbackRate,
+    selectBeat,
+  ]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (
-        event.target instanceof HTMLInputElement ||
-        event.target instanceof HTMLTextAreaElement ||
-        event.target instanceof HTMLSelectElement
-      ) {
+      if (isEditableEventTarget(event.target)) {
         return;
       }
       if (event.key === ' ' || event.code === 'Space') {
@@ -232,7 +299,7 @@ const DocumentaryPlayer: React.FC<{
   }
 
   const wordTimestamps = activeBeat.wordTimestamps ?? story.audio?.wordTimestamps;
-  const activeWordIdx = resolveActiveWordIndex(wordTimestamps, elapsedMs);
+  const activeWordIdx = resolveHalfOpenWordIndex(wordTimestamps, elapsedMs);
   const progressPct = totalDurationMs > 0 ? Math.min(100, (elapsedMs / totalDurationMs) * 100) : 0;
   const showInteractiveTranscript =
     Boolean(story.audio) ||
@@ -283,7 +350,7 @@ const DocumentaryPlayer: React.FC<{
                     <button
                       type="button"
                       data-word-start-ms={w.startMs}
-                      aria-label={`Seek to "${w.word}" at ${formatStoryClockMs(w.startMs)}`}
+                      aria-label={`Seek to \u201C${w.word}\u201D at ${formatStoryClockMs(w.startMs)}`}
                       onClick={() => seekToTimeMs(w.startMs)}
                       className={cx(
                         styles,
@@ -319,8 +386,19 @@ const DocumentaryPlayer: React.FC<{
               setBeatIndex(nextIdx);
             }
           }}
+          onCanPlay={() => setAudioError(null)}
           onEnded={() => setPlaying(false)}
+          onError={() => {
+            setPlaying(false);
+            setAudioError('Audio track could not be loaded for this documentary.');
+          }}
         />
+      ) : null}
+
+      {audioError ? (
+        <div role="alert" className={cx(styles, 'doc-audio-error')}>
+          {audioError}
+        </div>
       ) : null}
 
       <div className={cx(styles, 'doc-controls')} role="toolbar" aria-label="Documentary playback controls">
@@ -407,6 +485,14 @@ const DocumentaryPlayer: React.FC<{
           >
             Next
           </button>
+          <button
+            type="button"
+            onClick={cyclePlaybackRate}
+            aria-label={`Playback speed ${playbackRate}x`}
+            className={cx(styles, 'player-btn')}
+          >
+            {playbackRate}×
+          </button>
           <div className={cx(styles, 'doc-scrubber')} role="group" aria-label="Beat timeline">
             {story.beats.map((beat, idx) => (
               <button
@@ -481,7 +567,21 @@ const ScrollStoryPlayer: React.FC<{
 }> = ({ story, citationsById }) => {
   const [activeIndex, setActiveIndex] = useState(0);
   const beatRefs = useRef<Array<HTMLElement | null>>([]);
+  const hasScrolledRef = useRef(false);
   const activeBeat = story.beats[activeIndex] ?? story.beats[0];
+
+  useEffect(() => {
+    hasScrolledRef.current = false;
+    const onScroll = (): void => {
+      if (window.scrollY > 12) {
+        hasScrolledRef.current = true;
+      }
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return (): void => {
+      window.removeEventListener('scroll', onScroll);
+    };
+  }, []);
 
   useEffect(() => {
     if (typeof IntersectionObserver === 'undefined') {
@@ -489,15 +589,28 @@ const ScrollStoryPlayer: React.FC<{
     }
     const observer = new IntersectionObserver(
       (entries) => {
+        const intersectingIndices: number[] = [];
         for (const entry of entries) {
           if (entry.isIntersecting) {
             const idxAttr = entry.target.getAttribute('data-beat-index');
             const parsed = idxAttr ? Number.parseInt(idxAttr, 10) : Number.NaN;
             if (!Number.isNaN(parsed)) {
-              setActiveIndex(clampBeatIndex(parsed, story.beats.length));
+              intersectingIndices.push(clampBeatIndex(parsed, story.beats.length));
             }
           }
         }
+        if (intersectingIndices.length === 0) {
+          return;
+        }
+        // When multiple chapters are simultaneously visible on initial desktop load (scrollY === 0),
+        // keep the topmost intersecting chapter active instead of overwriting to the last card.
+        if (!hasScrolledRef.current && typeof window !== 'undefined' && window.scrollY <= 12) {
+          if (intersectingIndices.includes(0)) {
+            setActiveIndex(0);
+            return;
+          }
+        }
+        setActiveIndex(intersectingIndices[intersectingIndices.length - 1] ?? 0);
       },
       { threshold: 0.5 }
     );
@@ -521,6 +634,7 @@ const ScrollStoryPlayer: React.FC<{
         {story.beats.map((beat, idx) => {
           const isActive = idx === activeIndex;
           return (
+            // biome-ignore lint/a11y/useKeyWithClickEvents: keyboard users activate the Focus button inside the card header
             <article
               key={beat.id}
               ref={(el) => {
@@ -528,6 +642,7 @@ const ScrollStoryPlayer: React.FC<{
               }}
               data-beat-index={idx}
               aria-current={isActive ? 'step' : undefined}
+              onClick={() => setActiveIndex(idx)}
               className={cx(
                 styles,
                 isActive ? 'scroll-beat-card scroll-beat-card-active' : 'scroll-beat-card'
@@ -541,7 +656,10 @@ const ScrollStoryPlayer: React.FC<{
                 </span>
                 <button
                   type="button"
-                  onClick={() => setActiveIndex(idx)}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setActiveIndex(idx);
+                  }}
                   onFocus={() => setActiveIndex(idx)}
                   aria-pressed={isActive}
                   className={cx(styles, 'player-btn')}
@@ -550,7 +668,7 @@ const ScrollStoryPlayer: React.FC<{
                 </button>
               </div>
               <h2 className={cx(styles, 'doc-stage-beat-title')}>{beat.title}</h2>
-              <p className={cx(styles, 'story-card-summary')}>{beat.body}</p>
+              <StoryReadingProse text={beat.body} />
               {beat.pullQuote ? (
                 <blockquote className={cx(styles, 'scroll-pullquote')}>{beat.pullQuote}</blockquote>
               ) : null}
@@ -583,11 +701,14 @@ const MapJourneyPlayer: React.FC<{
   readonly citationsById: ReadonlyMap<string, StoryCitation>;
 }> = ({ story, citationsById }) => {
   const [stopIndex, setStopIndex] = useState(0);
-  const projected = useMemo(() => projectMapStops(story.beats, 640, 360, 52), [story.beats]);
+  const projected = useMemo(() => projectMapStops(story.beats, 640, 360, 56), [story.beats]);
   const activeStop = story.beats[stopIndex] ?? story.beats[0];
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
+      if (isEditableEventTarget(event.target)) {
+        return;
+      }
       if (event.key === 'ArrowRight') {
         event.preventDefault();
         setStopIndex((idx) => clampBeatIndex(idx + 1, story.beats.length));
@@ -622,6 +743,9 @@ const MapJourneyPlayer: React.FC<{
           ) : null}
           {projected.map((pt) => {
             const active = pt.index === stopIndex;
+            const alignLeftOfPin = pt.x > 360;
+            const labelX = alignLeftOfPin ? pt.x - 14 : pt.x + 14;
+            const labelY = pt.y < 36 ? pt.y + 18 : pt.y + 4;
             return (
               <g key={pt.stop.id}>
                 <circle
@@ -642,7 +766,12 @@ const MapJourneyPlayer: React.FC<{
                 >
                   <title>{`${pt.stop.year}: ${pt.stop.placeLabel}`}</title>
                 </circle>
-                <text x={pt.x + 12} y={pt.y + 4} className={cx(styles, 'map-stop-label')}>
+                <text
+                  x={labelX}
+                  y={labelY}
+                  textAnchor={alignLeftOfPin ? 'end' : 'start'}
+                  className={cx(styles, active ? 'map-stop-label map-stop-label-active' : 'map-stop-label')}
+                >
                   {pt.stop.year} · {pt.stop.placeLabel}
                 </text>
               </g>
@@ -697,7 +826,7 @@ const MapJourneyPlayer: React.FC<{
             className={cx(styles, 'doc-stage-media')}
           />
         ) : null}
-        <p className={cx(styles, 'story-card-summary')}>{activeStop.narrative}</p>
+        <StoryReadingProse text={activeStop.narrative} />
         <div className={cx(styles, 'doc-caption-bar')}>{activeStop.caption}</div>
         <BeatCitationPills citationIds={activeStop.citationIds} citationsById={citationsById} />
       </article>
@@ -705,15 +834,231 @@ const MapJourneyPlayer: React.FC<{
   );
 };
 
+const StoryDraftEditorPanel: React.FC<{
+  readonly storyFormat: SpecialtyStory['format'];
+  readonly draft: StoryEditorDraft;
+  readonly isDirty: boolean;
+  readonly hasSavedLocalDraft: boolean;
+  readonly validationError: string | null;
+  readonly onChangeDraft: (next: StoryEditorDraft) => void;
+  readonly onSaveDraft: () => void;
+  readonly onResetToPublished: () => void;
+  readonly onRequestCancel: () => void;
+}> = ({
+  storyFormat,
+  draft,
+  isDirty,
+  hasSavedLocalDraft,
+  validationError,
+  onChangeDraft,
+  onSaveDraft,
+  onResetToPublished,
+  onRequestCancel,
+}) => {
+  const titleId = useId();
+  const summaryId = useId();
+  const beatPrefix = useId();
+
+  return (
+    <form
+      noValidate
+      className={cx(styles, 'story-editor-form')}
+      aria-label="Story draft editor"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSaveDraft();
+      }}
+    >
+      <fieldset className={cx(styles, 'story-editor-fieldset')}>
+        <legend className={cx(styles, 'story-editor-legend')}>Editorial Story Metadata</legend>
+
+        <div className={cx(styles, 'story-editor-field')}>
+          <label htmlFor={titleId} className={cx(styles, 'story-editor-label')}>
+            Story Title
+          </label>
+          <input
+            id={titleId}
+            name="story_title"
+            type="text"
+            maxLength={160}
+            value={draft.title}
+            className={cx(styles, 'story-editor-input')}
+            onChange={(e) => {
+              onChangeDraft({ ...draft, title: e.target.value });
+            }}
+            onBlur={() => {
+              const trimmed = draft.title.trim();
+              if (trimmed !== draft.title) {
+                onChangeDraft({ ...draft, title: trimmed });
+              }
+            }}
+          />
+        </div>
+
+        <div className={cx(styles, 'story-editor-field')}>
+          <label htmlFor={summaryId} className={cx(styles, 'story-editor-label')}>
+            Editorial Summary
+          </label>
+          <textarea
+            id={summaryId}
+            name="story_summary"
+            rows={2}
+            maxLength={400}
+            value={draft.summary}
+            className={cx(styles, 'story-editor-textarea')}
+            onChange={(e) => {
+              onChangeDraft({ ...draft, summary: e.target.value });
+            }}
+          />
+        </div>
+      </fieldset>
+
+      <fieldset className={cx(styles, 'story-editor-fieldset')}>
+        <legend className={cx(styles, 'story-editor-legend')}>
+          {storyFormat === 'map' ? 'Journey Stops' : 'Chapters & Narration'}
+        </legend>
+
+        {draft.beats.map((beat, idx) => (
+          <div key={beat.id} className={cx(styles, 'story-editor-beat-card')}>
+            <h3 className={cx(styles, 'story-editor-beat-heading')}>
+              {storyFormat === 'map' ? `Stop ${idx + 1}` : `Chapter ${idx + 1}`}
+            </h3>
+
+            <div className={cx(styles, 'story-editor-field')}>
+              <label htmlFor={`${beatPrefix}-${idx}-title`} className={cx(styles, 'story-editor-label')}>
+                Heading
+              </label>
+              <input
+                id={`${beatPrefix}-${idx}-title`}
+                type="text"
+                maxLength={140}
+                value={beat.title}
+                className={cx(styles, 'story-editor-input')}
+                onChange={(e) => {
+                  const nextBeats = draft.beats.map((item, i) =>
+                    i === idx ? { ...item, title: e.target.value } : item
+                  );
+                  onChangeDraft({ ...draft, beats: nextBeats });
+                }}
+              />
+            </div>
+
+            <div className={cx(styles, 'story-editor-field')}>
+              <label htmlFor={`${beatPrefix}-${idx}-prose`} className={cx(styles, 'story-editor-label')}>
+                Narrative Prose (Blank Line Separates Paragraphs)
+              </label>
+              <textarea
+                id={`${beatPrefix}-${idx}-prose`}
+                rows={4}
+                value={beat.prose}
+                className={cx(styles, 'story-editor-textarea')}
+                onChange={(e) => {
+                  const nextBeats = draft.beats.map((item, i) =>
+                    i === idx ? { ...item, prose: e.target.value } : item
+                  );
+                  onChangeDraft({ ...draft, beats: nextBeats });
+                }}
+              />
+            </div>
+
+            {storyFormat === 'scroll' && (
+              <div className={cx(styles, 'story-editor-field')}>
+                <label htmlFor={`${beatPrefix}-${idx}-quote`} className={cx(styles, 'story-editor-label')}>
+                  Pull Quote (Optional)
+                </label>
+                <input
+                  id={`${beatPrefix}-${idx}-quote`}
+                  type="text"
+                  maxLength={240}
+                  value={beat.pullQuote}
+                  className={cx(styles, 'story-editor-input')}
+                  onChange={(e) => {
+                    const nextBeats = draft.beats.map((item, i) =>
+                      i === idx ? { ...item, pullQuote: e.target.value } : item
+                    );
+                    onChangeDraft({ ...draft, beats: nextBeats });
+                  }}
+                />
+              </div>
+            )}
+
+            <div className={cx(styles, 'story-editor-field')}>
+              <label htmlFor={`${beatPrefix}-${idx}-caption`} className={cx(styles, 'story-editor-label')}>
+                Stage Caption
+              </label>
+              <input
+                id={`${beatPrefix}-${idx}-caption`}
+                type="text"
+                maxLength={280}
+                value={beat.caption}
+                className={cx(styles, 'story-editor-input')}
+                onChange={(e) => {
+                  const nextBeats = draft.beats.map((item, i) =>
+                    i === idx ? { ...item, caption: e.target.value } : item
+                  );
+                  onChangeDraft({ ...draft, beats: nextBeats });
+                }}
+              />
+            </div>
+          </div>
+        ))}
+      </fieldset>
+
+      {validationError && (
+        <p role="alert" className={cx(styles, 'story-editor-error')}>
+          {validationError}
+        </p>
+      )}
+
+      <div className={cx(styles, 'story-editor-actions')}>
+        <button type="submit" className={cx(styles, 'player-btn player-btn-primary')}>
+          Save Draft Preview
+        </button>
+        <button type="button" onClick={onRequestCancel} className={cx(styles, 'player-btn')}>
+          Cancel
+        </button>
+        {hasSavedLocalDraft && (
+          <button
+            type="button"
+            onClick={onResetToPublished}
+            className={cx(styles, 'player-btn player-btn-danger')}
+          >
+            Reset to Published
+          </button>
+        )}
+        {isDirty && <span className={cx(styles, 'story-editor-dirty-note')}>Unsaved edits</span>}
+      </div>
+    </form>
+  );
+};
+
 export const StoryPlayerPage: React.FC = () => {
   const { slug } = useParams<{ slug: string }>();
+  const navigate = useNavigate();
   const { client, basePath } = useStoriesPlugin();
+  const [publishedStory, setPublishedStory] = useState<SpecialtyStory | null>(null);
   const [story, setStory] = useState<SpecialtyStory | null>(null);
   const [loading, setLoading] = useState(true);
 
+  const [editing, setEditing] = useState(false);
+  const [draftBaseline, setDraftBaseline] = useState<StoryEditorDraft | null>(null);
+  const [draft, setDraft] = useState<StoryEditorDraft | null>(null);
+  const [hasSavedLocalDraft, setHasSavedLocalDraft] = useState(false);
+  const [draftValidationError, setDraftValidationError] = useState<string | null>(null);
+  const [draftToast, setDraftToast] = useState<string | null>(null);
+  const [leaveTarget, setLeaveTarget] = useState<'index' | 'close_editor' | null>(null);
+
   useEffect(() => {
+    setEditing(false);
+    setDraftValidationError(null);
+    setDraftToast(null);
+    setLeaveTarget(null);
     if (!slug) {
+      setPublishedStory(null);
       setStory(null);
+      setDraftBaseline(null);
+      setDraft(null);
+      setHasSavedLocalDraft(false);
       setLoading(false);
       return undefined;
     }
@@ -723,14 +1068,40 @@ export const StoryPlayerPage: React.FC = () => {
     void client
       .getStory(slug, { signal: controller.signal })
       .then((res) => {
-        if (!cancelled) {
-          setStory(res);
-          setLoading(false);
+        if (cancelled) {
+          return;
         }
+        setPublishedStory(res);
+        if (res) {
+          const stored = loadStoredStoryDraft(slug);
+          if (stored) {
+            const hydrated = applyStoryEditorDraft(res, stored);
+            setStory(hydrated);
+            setDraftBaseline(stored);
+            setDraft(stored);
+            setHasSavedLocalDraft(true);
+          } else {
+            const initial = storyToEditorDraft(res);
+            setStory(res);
+            setDraftBaseline(initial);
+            setDraft(initial);
+            setHasSavedLocalDraft(false);
+          }
+        } else {
+          setStory(null);
+          setDraftBaseline(null);
+          setDraft(null);
+          setHasSavedLocalDraft(false);
+        }
+        setLoading(false);
       })
       .catch(() => {
         if (!cancelled) {
+          setPublishedStory(null);
           setStory(null);
+          setDraftBaseline(null);
+          setDraft(null);
+          setHasSavedLocalDraft(false);
           setLoading(false);
         }
       });
@@ -739,6 +1110,25 @@ export const StoryPlayerPage: React.FC = () => {
       controller.abort();
     };
   }, [client, slug]);
+
+  const editorDirty = useMemo(
+    () => Boolean(editing && draft && draftBaseline && isStoryDraftDirty(draft, draftBaseline)),
+    [editing, draft, draftBaseline]
+  );
+
+  useEffect(() => {
+    if (!editorDirty || typeof window === 'undefined') {
+      return undefined;
+    }
+    const onBeforeUnload = (event: BeforeUnloadEvent): void => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return (): void => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+    };
+  }, [editorDirty]);
 
   const citationsById = useMemo(() => {
     const map = new Map<string, StoryCitation>();
@@ -750,18 +1140,124 @@ export const StoryPlayerPage: React.FC = () => {
     return map;
   }, [story]);
 
+  const handleOpenEditor = (): void => {
+    if (!story) return;
+    const base = storyToEditorDraft(story);
+    setDraftBaseline(base);
+    setDraft(base);
+    setDraftValidationError(null);
+    setEditing(true);
+  };
+
+  const handleSaveDraft = (): void => {
+    if (!story || !publishedStory || !draft || !slug) {
+      return;
+    }
+    const err = validateStoryEditorDraft(draft);
+    if (err) {
+      setDraftValidationError(err);
+      return;
+    }
+    const updatedStory = applyStoryEditorDraft(publishedStory, draft);
+    const normalizedDraft = storyToEditorDraft(updatedStory);
+    saveStoredStoryDraft(slug, normalizedDraft);
+    setStory(updatedStory);
+    setDraftBaseline(normalizedDraft);
+    setDraft(normalizedDraft);
+    setHasSavedLocalDraft(true);
+    setDraftValidationError(null);
+    setEditing(false);
+    setDraftToast('Story draft saved locally for preview.');
+  };
+
+  const handleResetToPublished = (): void => {
+    if (!publishedStory || !slug) {
+      return;
+    }
+    clearStoredStoryDraft(slug);
+    const cleanDraft = storyToEditorDraft(publishedStory);
+    setStory(publishedStory);
+    setDraftBaseline(cleanDraft);
+    setDraft(cleanDraft);
+    setHasSavedLocalDraft(false);
+    setDraftValidationError(null);
+    setEditing(false);
+    setDraftToast('Restored published story.');
+  };
+
+  const handleRequestCloseEditor = (): void => {
+    if (editorDirty) {
+      setLeaveTarget('close_editor');
+      return;
+    }
+    if (draftBaseline) {
+      setDraft(draftBaseline);
+    }
+    setDraftValidationError(null);
+    setEditing(false);
+  };
+
+  const handleConfirmDiscard = (): void => {
+    const target = leaveTarget;
+    setLeaveTarget(null);
+    if (draftBaseline) {
+      setDraft(draftBaseline);
+    }
+    setDraftValidationError(null);
+    setEditing(false);
+    if (target === 'index') {
+      void navigate(basePath);
+    }
+  };
+
   return (
     <div>
       <ExplorerTopBar />
       <main className={cx(styles, 'player-shell')}>
         <div className={cx(styles, 'player-topbar')}>
-          <Link to={basePath} className={cx(styles, 'player-back-link')}>
+          <Link
+            to={basePath}
+            className={cx(styles, 'player-back-link')}
+            onClick={(event) => {
+              if (editorDirty) {
+                event.preventDefault();
+                setLeaveTarget('index');
+              }
+            }}
+          >
             ← All Specialty Stories
           </Link>
           {story ? (
-            <span className={cx(styles, 'story-format-badge')}>{formatStoryFormatLabel(story.format)}</span>
+            <div className={cx(styles, 'player-topbar-actions')}>
+              {hasSavedLocalDraft && <span className={cx(styles, 'story-draft-badge')}>Draft</span>}
+              <span className={cx(styles, 'story-format-badge')}>{formatStoryFormatLabel(story.format)}</span>
+              <button
+                type="button"
+                className={cx(styles, 'player-btn')}
+                aria-expanded={editing}
+                onClick={() => {
+                  if (editing) {
+                    handleRequestCloseEditor();
+                  } else {
+                    handleOpenEditor();
+                  }
+                }}
+              >
+                {editing ? 'Close Editor' : 'Edit Story'}
+              </button>
+            </div>
           ) : null}
         </div>
+
+        {draftToast && (
+          <ArchivalToast
+            tone="success"
+            message={draftToast}
+            onDismiss={() => {
+              setDraftToast(null);
+            }}
+          />
+        )}
 
         {loading ? (
           <p className={cx(styles, 'player-summary')}>Loading story…</p>
@@ -777,6 +1273,25 @@ export const StoryPlayerPage: React.FC = () => {
               <p className={cx(styles, 'player-summary')}>{story.summary}</p>
             </header>
 
+            {editing && draft ? (
+              <StoryDraftEditorPanel
+                storyFormat={story.format}
+                draft={draft}
+                isDirty={editorDirty}
+                hasSavedLocalDraft={hasSavedLocalDraft}
+                validationError={draftValidationError}
+                onChangeDraft={(next) => {
+                  setDraft(next);
+                  if (draftValidationError) {
+                    setDraftValidationError(null);
+                  }
+                }}
+                onSaveDraft={handleSaveDraft}
+                onResetToPublished={handleResetToPublished}
+                onRequestCancel={handleRequestCloseEditor}
+              />
+            ) : null}
+
             {story.format === 'documentary' ? (
               <DocumentaryPlayer story={story} citationsById={citationsById} />
             ) : story.format === 'scroll' ? (
@@ -788,6 +1303,36 @@ export const StoryPlayerPage: React.FC = () => {
             <StoryCitationsFooter citations={story.citations} />
           </>
         )}
+
+        <ArchivalModal
+          open={leaveTarget !== null}
+          title="Discard unsaved changes?"
+          onClose={() => {
+            setLeaveTarget(null);
+          }}
+        >
+          <p className={cx(styles, 'player-summary')}>
+            You have unsaved edits to this story draft. Leaving now will discard them.
+          </p>
+          <div className={cx(styles, 'story-editor-actions')}>
+            <button
+              type="button"
+              className={cx(styles, 'player-btn player-btn-danger')}
+              onClick={handleConfirmDiscard}
+            >
+              Discard Changes
+            </button>
+            <button
+              type="button"
+              className={cx(styles, 'player-btn')}
+              onClick={() => {
+                setLeaveTarget(null);
+              }}
+            >
+              Keep Editing
+            </button>
+          </div>
+        </ArchivalModal>
       </main>
       <KinloomFooter />
     </div>

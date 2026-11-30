@@ -15,7 +15,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ArchiveProvider } from '../../context/ArchiveProvider.js';
 import { KinloomPluginProvider } from '../../plugins/PluginContext.js';
 import { AdminPage } from '../AdminPage.js';
-import { middleTruncateIdentifier } from './adminHelpers.js';
+import { formatTabularIsoDate, middleTruncateIdentifier } from './adminHelpers.js';
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
@@ -62,9 +62,10 @@ const LocationProbe: React.FC = () => {
 };
 
 async function mountAdmin(
-  initialEntry: string | readonly string[],
+  initialEntries: string | readonly string[],
   adminClient: AdminDataSource
 ): Promise<HTMLDivElement> {
+  const entries = typeof initialEntries === 'string' ? [initialEntries] : [...initialEntries];
   const plainDataSource: ArchiveDataSource = {
     loadArchive: async () => ({ bundle: testBundle, etag: '"r1"', notModified: false }),
     loadReadings: async () => null,
@@ -75,7 +76,7 @@ async function mountAdmin(
   const root = createRoot(c);
   await act(async () => {
     root.render(
-      <MemoryRouter initialEntries={typeof initialEntry === 'string' ? [initialEntry] : [...initialEntry]}>
+      <MemoryRouter initialEntries={entries} initialIndex={entries.length - 1}>
         <ArchiveProvider
           siteConfig={siteConfig}
           initialBundle={testBundle}
@@ -160,8 +161,8 @@ describe('AdminPage structured tab navigation & URL state (#128)', () => {
     getChangelogs: async () => sampleChangelogs,
   };
 
-  it('defaults to People & Access without rewriting initial /admin URL, replaces ?tab= in-place, and exits /admin cleanly on Back', async () => {
-    const c = await mountAdmin(['/person/abraham-lincoln-1809', '/admin'], adminClient);
+  it('defaults to People & Access, syncs ?tab= via replace: true so Back exits cleanly, and supports keyboard roving tabs', async () => {
+    const c = await mountAdmin(['/places', '/admin'], adminClient);
 
     const probe = () => c.querySelector('[data-testid="admin-location-probe"]')?.textContent ?? '';
     expect(probe()).toBe('/admin');
@@ -179,15 +180,16 @@ describe('AdminPage structured tab navigation & URL state (#128)', () => {
     expect(probe()).toBe('/admin?tab=updates');
 
     act(() => {
-      updatesTab?.click();
+      pluginsTab?.click();
     });
-    expect(probe()).toBe('/admin?tab=updates');
+    expect(pluginsTab?.getAttribute('aria-selected')).toBe('true');
+    expect(probe()).toBe('/admin?tab=plugins');
 
     act(() => {
       accessTab?.click();
     });
-    expect(probe()).toBe('/admin?tab=access');
     expect(accessTab?.getAttribute('aria-selected')).toBe('true');
+    expect(probe()).toBe('/admin');
 
     act(() => {
       accessTab?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
@@ -213,6 +215,12 @@ describe('AdminPage structured tab navigation & URL state (#128)', () => {
       systemTab?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
     expect(systemTab?.getAttribute('aria-selected')).toBe('true');
+
+    // Because tab switches use { replace: true }, browser Back exits /admin in a single step!
+    act(() => {
+      c.querySelector<HTMLButtonElement>('[data-testid="admin-go-back"]')?.click();
+    });
+    expect(probe()).toBe('/places');
   });
 
   it('syncs Diagnostics & Docs and Changelogs sub-filters into URL query parameters and resolves all hash deep links', async () => {
@@ -347,5 +355,7 @@ describe('AdminPage structured tab navigation & URL state (#128)', () => {
     expect(middleTruncateIdentifier('a1ba67a130459e662b49538193e8c2e2cdf4f19e', 10, 6)).toBe(
       'a1ba67a130\u2026f4f19e'
     );
+    expect(formatTabularIsoDate('2026-11-05T09:04:00Z')).toBe('2026-11-05');
+    expect(formatTabularIsoDate('2026-11-05T09:04:00Z', true)).toBe('2026-11-05 · 09:04\u00A0UTC');
   });
 });

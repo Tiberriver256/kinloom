@@ -28,7 +28,7 @@ export const RevisionHistoryPanel: React.FC<RevisionHistoryPanelProps> = ({
   initialRevisions,
   onReverted,
 }) => {
-  const { dataSource, capabilities, reloadArchive } = useArchiveData();
+  const { dataSource, capabilities, peopleById, sourcesById, reloadArchive } = useArchiveData();
   const [revisions, setRevisions] = useState<readonly RevisionRecord[]>(initialRevisions ?? []);
   const [loading, setLoading] = useState<boolean>(initialRevisions === undefined);
   const [error, setError] = useState<string | null>(null);
@@ -224,6 +224,8 @@ export const RevisionHistoryPanel: React.FC<RevisionHistoryPanelProps> = ({
                     after={rev.after_json}
                     beforeLabel={rev.parent_revision_id ? `r${rev.parent_revision_id}` : 'Before'}
                     afterLabel={`r${rev.revision_id}`}
+                    peopleById={peopleById}
+                    sourcesById={sourcesById}
                   />
                 </div>
               )}

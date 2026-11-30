@@ -2,13 +2,21 @@
    Archival Wall Prints Studio Modal (DTCG Token-Pure)
    ========================================================================== */
 
+.wall-print-backdrop {
+  overscroll-behavior: contain;
+}
+
 .wall-print-card {
   position: relative;
-  width: min(1180px, 96vw);
+  flex-shrink: 0;
+  width: min(1240px, 96vw);
+  max-height: 92vh;
+  /* biome-ignore lint/suspicious/noDuplicateProperties: 92vh fallback before 92dvh */
   max-height: 92dvh;
   display: flex;
   flex-direction: column;
-  background: var(--surface-card);
+  background-color: var(--surface-card);
+  background-clip: padding-box;
   border: var(--border-width-thin) solid var(--border-control);
   border-radius: var(--radius-control);
   box-shadow: var(--shadow-modal);
@@ -16,12 +24,24 @@
   overscroll-behavior: contain;
 }
 
+:global(:root[data-theme="dark"]) .wall-print-card {
+  border-color: color-mix(in srgb, var(--border-control) 75%, var(--text-primary));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--text-primary) 8%, transparent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :global(:root:not([data-theme="light"])) .wall-print-card {
+    border-color: color-mix(in srgb, var(--border-control) 75%, var(--text-primary));
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--text-primary) 8%, transparent);
+  }
+}
+
 .wall-print-header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  padding: 14px 18px;
+  padding: 13px 18px;
   border-bottom: var(--border-width-thin) solid var(--border-decorative);
   background: var(--surface-canvas);
 }
@@ -29,7 +49,7 @@
 .wall-print-header-copy {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
   min-width: 0;
 }
 
@@ -39,6 +59,7 @@
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
+  font-feature-settings: "case" 1;
   color: var(--accent-primary);
 }
 
@@ -70,14 +91,19 @@
   flex-shrink: 0;
   touch-action: manipulation;
   transition:
-    background-color 0.14s ease,
-    color 0.14s ease,
-    border-color 0.14s ease;
+    background-color 0.16s cubic-bezier(0.16, 1, 0.3, 1),
+    color 0.16s cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 0.16s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.12s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .wall-print-close-btn:focus-visible {
   outline: var(--border-width-emphasis) solid var(--action-focus);
   outline-offset: 2px;
+}
+
+.wall-print-close-btn:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -89,7 +115,7 @@
 
 .wall-print-body {
   display: grid;
-  grid-template-columns: 310px minmax(0, 1fr);
+  grid-template-columns: 328px minmax(0, 1fr);
   min-height: 0;
   flex: 1 1 auto;
   overflow: hidden;
@@ -98,7 +124,7 @@
 .wall-print-sidebar {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 13px;
   padding: 14px 16px;
   border-right: var(--border-width-thin) solid var(--border-decorative);
   background: var(--surface-subtle);
@@ -112,6 +138,7 @@
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
+  font-feature-settings: "case" 1;
   color: var(--text-secondary);
   margin: 0 0 6px;
 }
@@ -129,7 +156,7 @@
   gap: 2px;
   width: 100%;
   min-height: var(--control-height-md);
-  padding: 9px 11px;
+  padding: 8px 11px;
   text-align: left;
   border-radius: var(--radius-control);
   border: var(--border-width-thin) solid var(--border-decorative);
@@ -138,14 +165,19 @@
   cursor: pointer;
   touch-action: manipulation;
   transition:
-    border-color 0.14s ease,
-    background-color 0.14s ease,
-    box-shadow 0.14s ease;
+    border-color 0.16s cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 0.16s cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 0.16s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.12s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .wall-print-preset-btn:focus-visible {
   outline: var(--border-width-emphasis) solid var(--action-focus);
   outline-offset: 2px;
+}
+
+.wall-print-preset-btn:active:not(:disabled) {
+  transform: scale(0.985);
 }
 
 .wall-print-preset-btn:global(.is-active) {
@@ -182,6 +214,7 @@
   font-weight: 600;
   color: var(--accent-primary);
   font-variant-numeric: tabular-nums;
+  font-feature-settings: "case" 1;
 }
 
 .wall-print-preset-sub {
@@ -189,6 +222,76 @@
   font-size: var(--text-xs);
   color: var(--text-secondary);
   line-height: 1.3;
+}
+
+.wall-print-palette-fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.wall-print-palette-fieldset legend {
+  padding: 0;
+  margin-bottom: 5px;
+}
+
+.wall-print-palette-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.wall-print-palette-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: var(--control-height-md);
+  padding: 5px 5px;
+  border-radius: var(--radius-control);
+  border: var(--border-width-thin) solid var(--border-decorative);
+  background: var(--surface-card);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    border-color 0.16s cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 0.16s cubic-bezier(0.16, 1, 0.3, 1),
+    color 0.16s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.12s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.wall-print-palette-btn:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: 2px;
+}
+
+.wall-print-palette-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.wall-print-palette-btn:global(.is-active) {
+  border-color: var(--accent-primary);
+  background: var(--surface-linen);
+  color: var(--surface-header);
+  box-shadow: var(--shadow-card);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .wall-print-palette-btn:hover {
+    border-color: var(--border-control);
+    background: var(--surface-linen);
+  }
+}
+
+.wall-print-palette-swatch {
+  flex-shrink: 0;
+  display: block;
 }
 
 .wall-print-field {
@@ -210,11 +313,16 @@
   padding: 5px 10px;
   border-radius: var(--radius-control);
   border: var(--border-width-thin) solid var(--border-control);
-  background: var(--surface-card);
+  background-color: var(--surface-card);
   color: var(--text-primary);
   font-family: var(--font-ui);
   font-size: var(--text-xs);
   touch-action: manipulation;
+}
+
+.wall-print-select option {
+  background-color: var(--surface-card);
+  color: var(--text-primary);
 }
 
 .wall-print-select:focus-visible {
@@ -269,8 +377,8 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 14px;
-  padding: 8px 16px;
+  gap: 6px 12px;
+  padding: 7px 16px;
   border-bottom: var(--border-width-thin) solid var(--border-decorative);
   background: var(--surface-card);
 }
@@ -279,17 +387,23 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 10px;
+  gap: 5px 8px;
   font-family: var(--font-mono);
   font-size: var(--text-2xs);
   font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
 }
 
+.wall-print-stats-secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .wall-print-privacy-badge {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
+  padding: 2px 7px;
   border-radius: var(--radius-pill);
   border: var(--border-width-thin) solid var(--border-control);
   background: var(--surface-linen);
@@ -298,6 +412,7 @@
   font-size: var(--text-2xs);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+  font-feature-settings: "case" 1;
 }
 
 .wall-print-stage-meta {
@@ -312,6 +427,7 @@
   font-size: var(--text-2xs);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+  font-feature-settings: "case" 1;
   color: var(--surface-header);
 }
 
@@ -341,8 +457,9 @@
   cursor: pointer;
   touch-action: manipulation;
   transition:
-    background-color 0.14s ease,
-    color 0.14s ease;
+    background-color 0.16s cubic-bezier(0.16, 1, 0.3, 1),
+    color 0.16s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.12s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .wall-print-zoom-readout {
@@ -353,6 +470,11 @@
 .wall-print-zoom-readout:focus-visible {
   outline: var(--border-width-emphasis) solid var(--action-focus);
   outline-offset: 2px;
+}
+
+.wall-print-zoom-btn:active:not(:disabled),
+.wall-print-zoom-readout:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -381,6 +503,11 @@
   background: var(--surface-canvas);
 }
 
+.wall-print-preview-wrap:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: -4px;
+}
+
 .wall-print-preview-wrap:global(.is-zoomed) {
   overflow: hidden;
   cursor: grab;
@@ -393,27 +520,43 @@
 }
 
 .wall-print-preview-frame {
-  width: 100%;
-  max-width: 780px;
-  padding: 10px;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 auto;
+  padding: 8px;
   border-radius: var(--radius-control);
   border: var(--border-width-thin) solid var(--border-control);
-  background: var(--surface-card);
+  background-color: var(--surface-card);
+  background-clip: padding-box;
   box-shadow: var(--shadow-active);
   transform-origin: center center;
 }
 
+:global(:root[data-theme="dark"]) .wall-print-preview-frame {
+  border-color: color-mix(in srgb, var(--border-control) 80%, var(--text-primary));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--text-primary) 10%, transparent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :global(:root:not([data-theme="light"])) .wall-print-preview-frame {
+    border-color: color-mix(in srgb, var(--border-control) 80%, var(--text-primary));
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--text-primary) 10%, transparent);
+  }
+}
+
 .wall-print-preview-svg {
   display: block;
-  width: 100%;
   line-height: 0;
 }
 
 .wall-print-preview-svg :global(svg) {
   display: block;
-  width: 100%;
+  width: auto;
   height: auto;
-  max-height: 58dvh;
+  max-width: min(810px, calc(96vw - 392px));
+  max-height: 60vh;
+  /* biome-ignore lint/suspicious/noDuplicateProperties: 60vh fallback before 60dvh */
+  max-height: 60dvh;
 }
 
 .wall-print-footer {
@@ -422,7 +565,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px 14px;
-  padding: 12px 18px calc(12px + env(safe-area-inset-bottom, 0px));
+  padding: 11px 18px calc(11px + env(safe-area-inset-bottom, 0px));
   border-top: var(--border-width-thin) solid var(--border-decorative);
   background: var(--surface-card);
 }
@@ -453,13 +596,20 @@
   font-weight: 600;
   cursor: pointer;
   touch-action: manipulation;
-  transition: background-color 0.14s ease;
+  transition:
+    background-color 0.16s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.12s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .wall-print-action-primary:focus-visible,
 .wall-print-action-secondary:focus-visible {
   outline: var(--border-width-emphasis) solid var(--action-focus);
   outline-offset: 2px;
+}
+
+.wall-print-action-primary:active:not(:disabled),
+.wall-print-action-secondary:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -481,8 +631,9 @@
   cursor: pointer;
   touch-action: manipulation;
   transition:
-    background-color 0.14s ease,
-    color 0.14s ease;
+    background-color 0.16s cubic-bezier(0.16, 1, 0.3, 1),
+    color 0.16s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.12s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -501,23 +652,40 @@
 @media (prefers-reduced-motion: reduce) {
   .wall-print-close-btn,
   .wall-print-preset-btn,
+  .wall-print-palette-btn,
   .wall-print-zoom-btn,
   .wall-print-zoom-readout,
   .wall-print-action-primary,
   .wall-print-action-secondary {
     transition: none;
   }
+
+  .wall-print-close-btn:active:not(:disabled),
+  .wall-print-preset-btn:active:not(:disabled),
+  .wall-print-palette-btn:active:not(:disabled),
+  .wall-print-zoom-btn:active:not(:disabled),
+  .wall-print-zoom-readout:active:not(:disabled),
+  .wall-print-action-primary:active:not(:disabled),
+  .wall-print-action-secondary:active:not(:disabled) {
+    transform: none;
+  }
 }
 
 @media (max-width: 860px) {
+  .wall-print-backdrop {
+    padding: 6px;
+  }
+
   .wall-print-card {
-    width: calc(100vw - 12px);
-    max-height: 95dvh;
+    width: 100%;
+    max-height: 98vh;
+    /* biome-ignore lint/suspicious/noDuplicateProperties: 98vh fallback before 98dvh */
+    max-height: 98dvh;
   }
 
   .wall-print-header {
     align-items: center;
-    padding: 10px 12px;
+    padding: 7px 10px;
   }
 
   .wall-print-eyebrow-inspiration {
@@ -542,13 +710,23 @@
   }
 
   .wall-print-stats-bar {
-    padding: 6px 12px;
-    gap: 4px 10px;
+    padding: 4px 10px;
+    gap: 4px 8px;
+    flex-wrap: nowrap;
+  }
+
+  .wall-print-stats-list {
+    flex: 1 1 0;
+    min-width: 0;
+    gap: 4px 6px;
+  }
+
+  .wall-print-stats-secondary {
+    display: none;
   }
 
   .wall-print-stage-meta {
-    width: 100%;
-    justify-content: space-between;
+    flex-shrink: 0;
   }
 
   .wall-print-scale-badge {
@@ -556,24 +734,27 @@
   }
 
   .wall-print-preview-wrap {
-    min-height: 204px;
-    padding: 10px;
+    min-height: 360px;
+    padding: 8px;
   }
 
   .wall-print-preview-frame {
-    padding: 6px;
+    padding: 5px;
   }
 
   .wall-print-preview-svg :global(svg) {
-    max-height: 35dvh;
+    max-width: calc(100vw - 44px);
+    max-height: 44vh;
+    /* biome-ignore lint/suspicious/noDuplicateProperties: 44vh fallback before 44dvh */
+    max-height: 44dvh;
   }
 
   .wall-print-sidebar {
     border-right: none;
     border-bottom: none;
     overflow-y: visible;
-    padding: 12px;
-    gap: 12px;
+    padding: 10px;
+    gap: 10px;
   }
 
   .wall-print-presets {
@@ -581,7 +762,9 @@
     overflow-x: auto;
     overscroll-behavior-x: contain;
     gap: 8px;
+    padding-right: 24px;
     padding-bottom: 4px;
+    mask-image: linear-gradient(to right, black calc(100% - 28px), transparent 100%);
   }
 
   .wall-print-preset-btn {
@@ -601,7 +784,12 @@
     display: none;
   }
 
+  .wall-print-select {
+    font-size: var(--text-base);
+  }
+
   .wall-print-close-btn,
+  .wall-print-palette-btn,
   .wall-print-action-primary,
   .wall-print-action-secondary,
   .wall-print-select,
@@ -613,8 +801,15 @@
   }
 
   .wall-print-footer {
-    padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
-    gap: 8px;
+    padding: 7px 10px calc(7px + env(safe-area-inset-bottom, 0px));
+    gap: 6px;
+  }
+
+  .wall-print-status {
+    width: 100%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .wall-print-actions {

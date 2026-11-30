@@ -1,0 +1,74 @@
+/* ==========================================================================
+   Narrative Audio Layering, Safe-Area Clearance & Mobile Ergonomic Refinements
+   Strictly consumes Kinloom DTCG 2025.10 semantic tokens
+   ========================================================================== */
+
+/* Keep persistent dock strictly below topbar mobile scrim (35), menus (40), drawers (60), and modals (120+) */
+.dock-layer.dock-layer {
+  z-index: 30;
+}
+
+/* Reserve scroll clearance at bottom of page while dock is open so footer content is never obscured */
+.dock-page-clearance.dock-page-clearance {
+  block-size: 68px;
+  flex-shrink: 0;
+  pointer-events: none;
+}
+
+/* Unconditional safe-area inset padding in both mobile browsers and standalone PWA */
+.dock-inner-safe.dock-inner-safe {
+  padding: 6px calc(18px + env(safe-area-inset-right, 0px)) calc(10px + env(safe-area-inset-bottom, 0px))
+    calc(18px + env(safe-area-inset-left, 0px));
+}
+
+/* Keep "Listen to Biography" inline beside Play circle on 360px mobile viewports */
+.margin-bar-main.margin-bar-main {
+  flex: 1 1 170px;
+  min-inline-size: 0;
+}
+
+/* Distinct Editor's Notes segment tint in both Light and Dark Mode */
+.scrub-notes-segment.scrub-notes-segment {
+  background: color-mix(in srgb, var(--accent-secondary) 28%, var(--surface-card));
+}
+
+/* Canonical 4px control radius & 0.97 tactile press feedback */
+.pill-control.pill-control {
+  border-radius: var(--radius-control);
+}
+
+.dock-btn-control.dock-btn-control {
+  border-radius: var(--radius-control);
+}
+
+.tactile-btn.tactile-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+@media (max-width: 768px) {
+  .dock-page-clearance.dock-page-clearance {
+    block-size: calc(104px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .dock-progress-compact.dock-progress-compact {
+    block-size: 18px;
+  }
+
+  .dock-inner-safe.dock-inner-safe {
+    padding: 2px calc(10px + env(safe-area-inset-right, 0px)) calc(6px + env(safe-area-inset-bottom, 0px))
+      calc(10px + env(safe-area-inset-left, 0px));
+    gap: 3px 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tactile-btn.tactile-btn:active:not(:disabled) {
+    transform: none;
+  }
+}
+
+@media print {
+  .dock-page-clearance.dock-page-clearance {
+    display: none;
+  }
+}

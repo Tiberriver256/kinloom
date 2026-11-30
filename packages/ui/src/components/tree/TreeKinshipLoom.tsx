@@ -1,5 +1,5 @@
 import type { Person } from '@kinloom/core';
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { formatCardLifespan } from '../../lib/archivalTreeModel.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import {
@@ -19,9 +19,16 @@ type LoomZoomMode = 'auto' | 'fit' | 'custom';
 const LOOM_MIN_ZOOM = 0.4;
 const LOOM_MAX_ZOOM = 2.4;
 const LOOM_ZOOM_STEP = 1.25;
+const LOOM_COMPACT_BREAKPOINT_PX = 639;
+const LOOM_COMPACT_WIDTH = 440;
+const LOOM_COMPACT_HEIGHT = 660;
 
 function getInitialLoomZoomMode(): LoomZoomMode {
   return typeof window !== 'undefined' && window.innerWidth <= 768 ? 'fit' : 'auto';
+}
+
+function getIsCompactLoomViewport(): boolean {
+  return typeof window !== 'undefined' && window.innerWidth <= LOOM_COMPACT_BREAKPOINT_PX;
 }
 
 const KinshipLoomThreadItem: React.FC<{
@@ -44,6 +51,7 @@ const KinshipLoomNodeItem: React.FC<{
   readonly isSelected: boolean;
   readonly isLit: boolean;
   readonly isFocus: boolean;
+  readonly hitRadius: number;
   readonly placement: KinshipLoomLabelPlacement | undefined;
   readonly onRegisterRef: (index: number, el: SVGGElement | null) => void;
   readonly onHoverStart: (personId: string) => void;
@@ -59,6 +67,7 @@ const KinshipLoomNodeItem: React.FC<{
     isSelected,
     isLit,
     isFocus,
+    hitRadius,
     placement,
     onRegisterRef,
     onHoverStart,
@@ -74,6 +83,10 @@ const KinshipLoomNodeItem: React.FC<{
     const relY = placement ? Math.round((placement.y - node.y) * 10) / 10 : 0;
     const relBoxX = placement ? Math.round((placement.boxX - node.x) * 10) / 10 : 7;
     const relBoxY = placement ? Math.round((placement.boxY - node.y) * 10) / 10 : -8;
+    const bridgeMinX = placement ? Math.min(-8, relBoxX) : 0;
+    const bridgeMinY = placement ? Math.min(-8, relBoxY) : 0;
+    const bridgeMaxX = placement ? Math.max(8, relBoxX + placement.width) : 0;
+    const bridgeMaxY = placement ? Math.max(8, relBoxY + placement.height) : 0;
 
     return (
       <g
@@ -114,7 +127,16 @@ const KinshipLoomNodeItem: React.FC<{
           onKeyDown(e, index, node.person);
         }}
       >
-        <circle r={14} className={cx(loomStyles, 'kinship-loom-hit-target')} />
+        <circle r={hitRadius} className={cx(loomStyles, 'kinship-loom-hit-target')} />
+        {placement && (
+          <rect
+            x={bridgeMinX}
+            y={bridgeMinY}
+            width={bridgeMaxX - bridgeMinX}
+            height={bridgeMaxY - bridgeMinY}
+            className={cx(loomStyles, 'kinship-loom-hit-target kinship-loom-hit-bridge')}
+          />
+        )}
         <circle r={isFocus ? 7 : node.isAnchor ? 6.5 : 5} className={cx(loomStyles, 'kinship-loom-dot')} />
         {placement && (
           <>
@@ -170,9 +192,29 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
   const [focusedPersonId, setFocusedPersonId] = useState<string | null>(null);
   const [zoomMode, setZoomMode] = useState<LoomZoomMode>(getInitialLoomZoomMode);
   const [zoomScale, setZoomScale] = useState<number>(1);
+  const [isCompactViewport, setIsCompactViewport] = useState<boolean>(getIsCompactLoomViewport);
   const nodeRefs = useRef<Array<SVGGElement | null>>([]);
 
-  const layout = useMemo(() => computeKinshipLoomLayout({ model }), [model]);
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return undefined;
+    }
+    const handleResize = (): void => {
+      setIsCompactViewport(window.innerWidth <= LOOM_COMPACT_BREAKPOINT_PX);
+    };
+    window.addEventListener('resize', handleResize);
+    return (): void => {
+      window.removeEventListener('resize', handleResize);
+    };
+  }, []);
+
+  const layout = useMemo(
+    () =>
+      isCompactViewport
+        ? computeKinshipLoomLayout({ model, width: LOOM_COMPACT_WIDTH, height: LOOM_COMPACT_HEIGHT })
+        : computeKinshipLoomLayout({ model }),
+    [model, isCompactViewport]
+  );
   const activeTraceId = focusedPersonId ?? hoveredPersonId ?? selectedPersonId;
 
   const spotlight = useMemo(() => computeKinshipLoomSpotlight(model, activeTraceId), [model, activeTraceId]);
@@ -287,6 +329,7 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
 
   const hasSpotlight = spotlight !== null;
   const isFitMode = zoomMode === 'fit';
+  const hitRadius = isCompactViewport ? 30 : isFitMode ? 29 : 22;
   const svgStyle: React.CSSProperties | undefined = isFitMode
     ? undefined
     : {
@@ -377,6 +420,7 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
                     isSelected={selectedPersonId === pid}
                     isLit={Boolean(spotlight?.highlightedPersonIds.has(pid))}
                     isFocus={activeTraceId === pid}
+                    hitRadius={hitRadius}
                     placement={labelPlacements.get(pid)}
                     onRegisterRef={registerNodeRef}
                     onHoverStart={handleHoverStart}

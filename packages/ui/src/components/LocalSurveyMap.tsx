@@ -23,9 +23,20 @@ export interface LocalSurveyMapProps {
 }
 
 const MIN_SVG_HIT_RADIUS = 12; // 24x24px WCAG 2.2 AA minimum target size on desktop
-const MOBILE_SVG_HIT_RADIUS = 24; // >= 44x44px touch target when 360 viewBox renders at ~328px CSS width
+const MOBILE_SVG_HIT_RADIUS = 26; // >= 44x44px target when 360 viewBox renders at 313-328px CSS width
 const MIN_INTERACTIVE_PIN_SEPARATION = MIN_SVG_HIT_RADIUS * 2 + 8; // >= 24px target + >= 8px spacing
 const NBSP = '\u00A0';
+
+function estimateInitialSurveyWidth(compact: boolean): number {
+  if (compact || typeof window === 'undefined') {
+    return 0;
+  }
+  const vw = window.innerWidth;
+  if (vw <= 0) {
+    return 0;
+  }
+  return vw <= 768 ? Math.max(280, vw - 32) : Math.min(1048, Math.max(480, vw - 52));
+}
 
 const LocalSurveyMapComponent: React.FC<LocalSurveyMapProps> = ({
   center,
@@ -39,6 +50,7 @@ const LocalSurveyMapComponent: React.FC<LocalSurveyMapProps> = ({
   const [isNarrow, setIsNarrow] = useState<boolean>(
     () => typeof window !== 'undefined' && window.innerWidth <= 480
   );
+  const [measuredWidth, setMeasuredWidth] = useState<number>(() => estimateInitialSurveyWidth(compact));
 
   useEffect(() => {
     if (compact || typeof window === 'undefined') {
@@ -46,9 +58,13 @@ const LocalSurveyMapComponent: React.FC<LocalSurveyMapProps> = ({
     }
     const el = wrapRef.current;
     const update = (): void => {
-      const measured = el ? el.getBoundingClientRect().width : window.innerWidth;
-      if (measured > 0) {
-        setIsNarrow(measured <= 480);
+      const rectWidth = el ? el.getBoundingClientRect().width : 0;
+      if (rectWidth > 0) {
+        setIsNarrow(rectWidth <= 480);
+        setMeasuredWidth(rectWidth);
+      } else if (window.innerWidth > 0) {
+        setIsNarrow(window.innerWidth <= 480);
+        setMeasuredWidth(estimateInitialSurveyWidth(false));
       }
     };
     update();
@@ -105,9 +121,19 @@ const LocalSurveyMapComponent: React.FC<LocalSurveyMapProps> = ({
 
   const compassBox = useMemo<SurveyBox>(() => ({ x1: width - 34, x2: width - 2, y1: 2, y2: 34 }), [width]);
 
-  const neighborFontSize = isNarrow ? 13.5 : 13;
-  const edgeBadgeFontSize = compact ? 9.5 : isNarrow ? 13.5 : 13;
-  const hitRadius = !compact && isNarrow ? MOBILE_SVG_HIT_RADIUS : MIN_SVG_HIT_RADIUS;
+  const svgScale = !compact && measuredWidth > 0 ? measuredWidth / width : 1;
+  const ensureMinCssPx = (nominalSvgPx: number, minCssPx: number): number =>
+    svgScale > 0 ? Number(Math.max(nominalSvgPx, minCssPx / svgScale).toFixed(2)) : nominalSvgPx;
+
+  const neighborFontSize = compact ? 10.5 : ensureMinCssPx(11.5, 12.4);
+  const edgeBadgeFontSize = compact ? 9.5 : ensureMinCssPx(11.5, 12.4);
+  const centerFontSize = compact ? 11.5 : ensureMinCssPx(isNarrow ? 12.5 : 13, 13.2);
+  const scaleBarFontSize = ensureMinCssPx(9.5, 12.3);
+  const compassFontSize = ensureMinCssPx(8.5, 12.2);
+  const hitRadius =
+    !compact && isNarrow
+      ? Math.ceil(Math.max(MOBILE_SVG_HIT_RADIUS, 23 / Math.max(0.5, svgScale)))
+      : MIN_SVG_HIT_RADIUS;
   const pinSeparation = !compact && isNarrow ? hitRadius * 2 + 4 : MIN_INTERACTIVE_PIN_SEPARATION;
 
   const edgeBadgeLayouts = useMemo(
@@ -489,7 +515,7 @@ const LocalSurveyMapComponent: React.FC<LocalSurveyMapProps> = ({
           x={centerPlacement.x}
           y={centerPlacement.titleY}
           textAnchor={centerPlacement.anchor}
-          fontSize={compact ? '11.5' : '14'}
+          fontSize={centerFontSize}
           fontWeight="700"
           fontFamily="var(--font-ui)"
           fill="var(--surface-header)"
@@ -502,13 +528,7 @@ const LocalSurveyMapComponent: React.FC<LocalSurveyMapProps> = ({
         </text>
 
         {!compact && (
-          // biome-ignore lint/a11y/noAriaHiddenOnFocusable: decorative SVG scale bar
-          <g
-            className={'survey-scale-bar'}
-            transform={`translate(10, ${height - 10})`}
-            aria-hidden="true"
-            pointerEvents="none"
-          >
+          <g className={'survey-scale-bar'} transform={`translate(10, ${height - 11})`} pointerEvents="none">
             <line x1={0} y1={0} x2={scaleBarPx} y2={0} stroke="var(--text-secondary)" strokeWidth="1.2" />
             <line x1={0} y1={-3} x2={0} y2={2} stroke="var(--text-secondary)" strokeWidth="1.2" />
             <line
@@ -523,7 +543,7 @@ const LocalSurveyMapComponent: React.FC<LocalSurveyMapProps> = ({
               className={cls(surveyMapStyles, 'survey-halo-text')}
               x={scaleBarPx + 5}
               y={3}
-              fontSize="9.5"
+              fontSize={scaleBarFontSize}
               fontFamily="var(--font-mono)"
               fill="var(--text-secondary)"
               paintOrder="stroke fill"
@@ -537,14 +557,14 @@ const LocalSurveyMapComponent: React.FC<LocalSurveyMapProps> = ({
         )}
 
         {/* biome-ignore lint/a11y/noAriaHiddenOnFocusable: decorative SVG compass rose */}
-        <g transform={`translate(${width - 18}, 16)`} aria-hidden="true" pointerEvents="none">
+        <g transform={`translate(${width - 18}, 14)`} aria-hidden="true" pointerEvents="none">
           <path d="M 0 -7 L 3 2 L 0 0 L -3 2 Z" fill="var(--surface-header)" />
           <text
             className={cls(surveyMapStyles, 'survey-halo-text')}
             x="0"
-            y="10"
+            y={Math.round(compassFontSize * 0.92) + 2}
             textAnchor="middle"
-            fontSize="7.5"
+            fontSize={compassFontSize}
             fontWeight="700"
             fontFamily="var(--font-mono)"
             fill="var(--surface-header)"
@@ -561,7 +581,11 @@ const LocalSurveyMapComponent: React.FC<LocalSurveyMapProps> = ({
       <div className={cls(surveyMapStyles, 'local-survey-caption')}>
         <span>{scopeLabel}</span>
         {!compact && (
-          <span className={cls(surveyMapStyles, 'local-survey-coords')} title="Geographic coordinates">
+          <span
+            className={cls(surveyMapStyles, 'local-survey-coords')}
+            title="Geographic coordinates"
+            translate="no"
+          >
             {coordsLabel}
           </span>
         )}

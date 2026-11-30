@@ -22,7 +22,9 @@ export interface AppErrorBoundaryProps {
 }
 
 function reloadCurrentPage(): void {
-  window.location.reload();
+  if (typeof window !== 'undefined') {
+    window.location.reload();
+  }
 }
 
 export class AppErrorBoundary extends React.Component<AppErrorBoundaryProps, BoundaryState> {
@@ -40,7 +42,8 @@ export class AppErrorBoundary extends React.Component<AppErrorBoundaryProps, Bou
   }
 
   public override componentDidCatch(error: Error, info: React.ErrorInfo): void {
-    const route = `${window.location.pathname}${window.location.search}`;
+    const route =
+      typeof window !== 'undefined' ? `${window.location.pathname}${window.location.search}` : '/';
     if (isChunkLoadError(error) && shouldAttemptChunkReload(safeSessionStorage())) {
       reportClientError({
         kind: 'chunk_preload',
@@ -66,7 +69,9 @@ export class AppErrorBoundary extends React.Component<AppErrorBoundaryProps, Bou
   private readonly returnToArchiveHome = (): void => {
     const envBase = typeof import.meta !== 'undefined' ? import.meta.env?.BASE_URL : undefined;
     const home = this.props.baseUrl || envBase || '/';
-    window.location.assign(home);
+    if (typeof window !== 'undefined') {
+      window.location.assign(home);
+    }
   };
 
   public override render(): React.ReactNode {
@@ -106,7 +111,7 @@ export class AppErrorBoundary extends React.Component<AppErrorBoundaryProps, Bou
           </div>
           <details className={cx(statusShellStyles, 'archive-recovery-details')}>
             <summary>Technical details</summary>
-            <pre className={cx(statusShellStyles, 'archive-recovery-tech')}>
+            <pre className={cx(statusShellStyles, 'archive-recovery-tech')} translate="no">
               {error.message}
               {'\n'}
               build: {getAppBuildId()}

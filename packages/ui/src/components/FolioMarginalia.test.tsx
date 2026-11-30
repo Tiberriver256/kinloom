@@ -348,7 +348,7 @@ describe('Folio Marginalia rail, bidirectional highlight, and Heirloom Print CSS
   it('enforces book-grade @page folio margins, running page counters, 38em/33em measure, hyphenation, and responsive marginalia CSS', () => {
     const printCss = readFileSync(resolve(UI_SRC, 'styles/print.css'), 'utf8');
     expect(printCss).toContain('@page {');
-    expect(printCss).toContain('margin: 0.85in 0.75in 0.95in 0.75in;');
+    expect(printCss).toContain('margin: 0.82in 0.76in 0.92in 0.76in;');
     expect(printCss).toContain('content: "Page " counter(page) " of " counter(pages);');
     expect(printCss).toContain('@page :first');
     expect(printCss).toContain('color-scheme: light;');

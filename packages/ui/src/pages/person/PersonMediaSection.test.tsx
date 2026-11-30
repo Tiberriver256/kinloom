@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import type { ArchiveBundle, MediaItem } from '@kinloom/core';
+import type { ArchiveBundle, MediaItem, Person, SourceRecord } from '@kinloom/core';
 import { parseKinloomConfig } from '@kinloom/core';
 import type React from 'react';
 import { act, useState } from 'react';
@@ -7,7 +7,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ArchivalPhotoFrame } from '../../components/atoms/ArchivalPhotoFrame.js';
+import { MilestoneStoryCard } from '../../components/MilestoneStoryCard.js';
 import { ArchiveProvider } from '../../context/ArchiveProvider.js';
+import { PersonLifeTimelineSection } from './PersonLifeTimelineSection.js';
 import { PersonMediaLightbox, PersonMediaSection } from './PersonMediaSection.js';
 import { formatPersonHeaderLifespan } from './PersonProfileHeader.js';
 import type { PersonLightboxState } from './personViewModel.js';
@@ -129,7 +131,7 @@ const LightboxHarness: React.FC<{
 describe('PersonProfileHeader lifespan typography, PersonMediaLightbox & ArchivalPhotoFrame', () => {
   it('formats person header lifespans with true typographic en-dashes across year-only, full ISO, and unknown dates', () => {
     expect(formatPersonHeaderLifespan('1622', '1690')).toBe('1622–1690');
-    expect(formatPersonHeaderLifespan('1809-02-12', '1865-04-15')).toBe('1809-02-12 — 1865-04-15');
+    expect(formatPersonHeaderLifespan('1809-02-12', '1865-04-15')).toBe('1809-02-12 – 1865-04-15');
     expect(formatPersonHeaderLifespan('', '')).toBe('?–?');
   });
 
@@ -326,5 +328,99 @@ describe('PersonProfileHeader lifespan typography, PersonMediaLightbox & Archiva
       backdropBtn?.click();
     });
     expect(container.querySelector('dialog')).toBeNull();
+  });
+
+  it('renders privacy-accurate empty state for redacted living placeholders and explicit disclosure chevron in MilestoneStoryCard', () => {
+    const redactedPerson: Person = {
+      id: 'p_living_redacted',
+      slug: 'living',
+      full_name: 'Living',
+      given_name: 'Living',
+      surname: '',
+      alt_names: [],
+      sex: 'U',
+      is_living: true,
+      lineage_group: 'descendant',
+      birth_edtf: '',
+      death_edtf: '',
+      portrait_url: null,
+      birth_year: null,
+      death_year: null,
+      event_count: 0,
+      media_count: 0,
+      primary_place_id: null,
+    };
+
+    const cardRefs = { current: new Map<string, HTMLElement>() };
+    const timelineContainer = mount(
+      <PersonLifeTimelineSection
+        person={redactedPerson}
+        personEvents={[]}
+        activeEvent={null}
+        scrubberItems={[]}
+        placesById={new Map()}
+        sourcesById={new Map<string, SourceRecord>()}
+        alsoHere={[]}
+        canEdit={true}
+        cardRefs={cardRefs}
+        onSelectEventId={vi.fn()}
+        onPivotPerson={vi.fn()}
+        onOpenEdit={vi.fn()}
+      />
+    );
+    expect(timelineContainer.textContent).toContain(
+      'Timeline details are kept private for living relatives.'
+    );
+    expect(timelineContainer.textContent).not.toContain('No dated events recorded yet for Living.');
+    expect(timelineContainer.querySelector('a')?.getAttribute('href')).toBe('/tree');
+
+    const onPivot = vi.fn();
+    const storyContainer = mount(
+      <MilestoneStoryCard
+        event={{
+          id: 'ev_1850',
+          title: 'Birth of Willie Lincoln',
+          summary: 'Born in Springfield.',
+          event_kind: 'point_event',
+          scope: 'personal',
+          category: 'birth',
+          edtf_date: '1850-12-21',
+          display_date: 'Dec 21, 1850',
+          year: 1850,
+          time_min: 1850,
+          time_max: 1850,
+          place_id: null,
+          participants: [],
+          sources: [],
+        }}
+        place={undefined}
+        isActive={true}
+        sourcesById={new Map()}
+        onSelect={vi.fn()}
+        alsoHere={[
+          {
+            person: {
+              ...redactedPerson,
+              id: 'p_abe',
+              slug: 'abraham-lincoln',
+              full_name: 'Abraham Lincoln',
+              is_living: false,
+            },
+            kinshipLabel: 'Father',
+            tier: 'Confirmed',
+            distanceMiles: 0,
+            sameHousehold: true,
+            kinshipRank: 1,
+            placeId: null,
+            matchedEventId: null,
+          },
+        ]}
+        onPivotPerson={onPivot}
+      />
+    );
+
+    const summary = storyContainer.querySelector('details summary');
+    expect(summary?.textContent).toContain('▸');
+    expect(summary?.textContent).toContain('Also here');
   });
 });

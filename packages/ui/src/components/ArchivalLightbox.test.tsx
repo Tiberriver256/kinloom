@@ -69,7 +69,7 @@ describe('ArchivalLightbox behavioral interactions', () => {
     ]);
   });
 
-  it('returns null when closed and supports zoom, keyboard pan, wheel zoom, pointer drag, swipe navigation, scroll lock, and light-dismiss', () => {
+  it('returns null when closed and supports zoom, keyboard pan, wheel zoom, pointer drag, swipe navigation, caption deduplication, scroll lock, and light-dismiss', () => {
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
@@ -85,7 +85,7 @@ describe('ArchivalLightbox behavioral interactions', () => {
     expect(container.querySelector('dialog')).toBeNull();
     expect(document.body.style.overflow).toBe('');
 
-    // Render open at index 0 — locks background scroll
+    // Render open at index 0 — locks background scroll, uses domain-neutral thumbnail nav label, and shows distinct alt in footer
     act(() => {
       root?.render(
         <ArchivalLightbox items={ITEMS} activeIndex={0} onClose={onClose} onChangeIndex={onChangeIndex} />
@@ -95,7 +95,9 @@ describe('ArchivalLightbox behavioral interactions', () => {
     const dialog = container.querySelector('dialog') as HTMLDialogElement;
     expect(dialog).not.toBeNull();
     expect(document.body.style.overflow).toBe('hidden');
-    expect(container.textContent).toContain('Homestead 1890');
+    expect(dialog.querySelector('h1')?.textContent).toBe('Homestead 1890');
+    expect(dialog.querySelector('footer')?.textContent).toContain('Photo One Alt');
+    expect(dialog.querySelector('nav')?.getAttribute('aria-label')).toBe('Archival photo thumbnails');
     expect(container.textContent).toContain('1 / 2');
     expect(container.textContent).toContain('100%');
 
@@ -296,25 +298,35 @@ describe('ArchivalLightbox behavioral interactions', () => {
     });
     expect(onClose).toHaveBeenCalledTimes(4);
 
-    // Switch to item 2 (empty caption falls back to alt) and single-item mode omits swipe/nav
-    act(() => {
-      root?.render(
-        <ArchivalLightbox items={ITEMS} activeIndex={1} onClose={onClose} onChangeIndex={onChangeIndex} />
-      );
-    });
-    expect(container.textContent).toContain('Photo Two Alt');
-    expect(container.textContent).toContain('2 / 2');
-
+    // Switch to item 2 (empty caption falls back to alt in h1 without repeating identical text in footer <p>)
     act(() => {
       root?.render(
         <ArchivalLightbox
-          items={ITEMS.slice(0, 1)}
+          items={ITEMS}
+          activeIndex={1}
+          onClose={onClose}
+          onChangeIndex={onChangeIndex}
+          thumbnailsAriaLabel="Custom album thumbnails"
+        />
+      );
+    });
+    expect(dialog.querySelector('h1')?.textContent).toBe('Photo Two Alt');
+    expect(dialog.querySelector('footer p')).toBeNull();
+    expect(dialog.querySelector('nav')?.getAttribute('aria-label')).toBe('Custom album thumbnails');
+    expect(container.textContent).toContain('2 / 2');
+
+    // Single-item mode with identical caption/alt and no meta omits redundant footer completely
+    act(() => {
+      root?.render(
+        <ArchivalLightbox
+          items={[{ id: 'solo', url: '/media/solo.jpg', alt: 'Solo Scan', caption: 'Solo Scan' }]}
           activeIndex={0}
           onClose={onClose}
           onChangeIndex={onChangeIndex}
         />
       );
     });
+    expect(container.querySelector('footer')).toBeNull();
     const singleStage = container.querySelector('[class*="stage"]') as HTMLDivElement | null;
     act(() => {
       singleStage?.dispatchEvent(

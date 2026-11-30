@@ -24,3 +24,27 @@ export function middleTruncateIdentifier(value: string, headChars = 12, tailChar
   }
   return `${value.slice(0, headChars)}\u2026${value.slice(-tailChars)}`;
 }
+
+/**
+ * Formats an ISO-8601 timestamp into a zero-padded, fixed-width UTC string (`YYYY-MM-DD`
+ * or `YYYY-MM-DD · HH:MM UTC`) so tabular numeric date columns align vertically across rows.
+ */
+export function formatTabularIsoDate(iso: string, includeTime = false): string {
+  const trimmed = iso.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed) && !includeTime) {
+    return trimmed;
+  }
+  const date = new Date(trimmed);
+  if (Number.isNaN(date.getTime())) {
+    return iso;
+  }
+  const yyyy = String(date.getUTCFullYear()).padStart(4, '0');
+  const mm = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(date.getUTCDate()).padStart(2, '0');
+  if (!includeTime) {
+    return `${yyyy}-${mm}-${dd}`;
+  }
+  const hh = String(date.getUTCHours()).padStart(2, '0');
+  const min = String(date.getUTCMinutes()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd} · ${hh}:${min}\u00A0UTC`;
+}

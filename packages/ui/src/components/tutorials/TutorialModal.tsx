@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { prefersReducedMotion } from '../../browser/motion.js';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { useOptionalOnboarding } from '../../context/OnboardingContext.js';
-import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
+import { getFocusableElements, useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
 import { cx } from '../../lib/cx.js';
 import {
   formatTutorialDuration,
@@ -18,6 +18,21 @@ import styles from './TutorialModal.module.css';
 
 export interface TutorialModalProps {
   readonly reducedMotionOverride?: boolean;
+}
+
+function isStepKeyInteractiveElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  const tag = target.tagName;
+  if (tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'VIDEO' || tag === 'AUDIO') {
+    return true;
+  }
+  if (tag === 'INPUT') {
+    const type = (target as HTMLInputElement).type;
+    return type !== 'checkbox' && type !== 'radio' && type !== 'button';
+  }
+  return target.isContentEditable;
 }
 
 export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverride }) => {
@@ -38,7 +53,7 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverr
   const [suppressAutoOpenChecked, setSuppressAutoOpenChecked] = useState(true);
   const [stageModeKind, setStageModeKind] = useState<TutorialMediaDisplayMode['kind'] | null>(null);
 
-  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const shellRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLElement | null>(null);
   const railButtonsRef = useRef<Array<HTMLButtonElement | null>>([]);
   const catalogRef = useRef(catalog);
@@ -84,7 +99,7 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverr
   const dialogRef = useDialogFocusTrap<HTMLDialogElement>({
     open,
     onClose: handleClose,
-    initialFocusRef: closeBtnRef,
+    initialFocusRef: shellRef,
   });
 
   if (!open || !onboarding || !catalog || catalog.chapters.length === 0) {
@@ -119,6 +134,38 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverr
     setSelectedChapterId(chapterId);
     setStepIndex(0);
     setMobileRailOpen(false);
+  };
+
+  const handleDialogKeyDown = (event: React.KeyboardEvent<HTMLDialogElement>): void => {
+    if (event.key === 'Tab' && event.shiftKey && document.activeElement === shellRef.current) {
+      const container = dialogRef.current;
+      if (container) {
+        const focusables = getFocusableElements(container);
+        const last = focusables.at(-1);
+        if (last) {
+          event.preventDefault();
+          last.focus();
+          return;
+        }
+      }
+    }
+
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+      return;
+    }
+    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') {
+      return;
+    }
+    if (isStepKeyInteractiveElement(event.target)) {
+      return;
+    }
+    if (event.key === 'ArrowRight' && clampedStepIndex < activeChapter.steps.length - 1) {
+      event.preventDefault();
+      setStepIndex((prev) => Math.min(activeChapter.steps.length - 1, prev + 1));
+    } else if (event.key === 'ArrowLeft' && clampedStepIndex > 0) {
+      event.preventDefault();
+      setStepIndex((prev) => Math.max(0, prev - 1));
+    }
   };
 
   const handleRailKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, flatIndex: number): void => {
@@ -227,30 +274,26 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverr
       aria-describedby={descId}
       className={cx(styles, 'tutorial-backdrop')}
       data-testid="tutorial-modal"
+      onKeyDown={handleDialogKeyDown}
     >
-      <div className={cx(styles, 'tutorial-shell')}>
+      <div ref={shellRef} tabIndex={-1} className={cx(styles, 'tutorial-shell')}>
         <header className={cx(styles, 'tutorial-header')}>
           <div className={cx(styles, 'tutorial-header-top')}>
             <div className={cx(styles, 'tutorial-header-meta')}>
               <span className={cx(styles, 'tutorial-eyebrow')}>
-                Interactive Tutorials · {catalog.completedCount} of {catalog.totalCount} complete
+                Reading Room · {catalog.completedCount} of {catalog.totalCount} complete
               </span>
               <h2 id={titleId} className={cx(styles, 'tutorial-title')}>
                 Kinloom Archive Guide
               </h2>
             </div>
-            <button
-              ref={closeBtnRef}
-              type="button"
-              className={cx(styles, 'tutorial-close-btn')}
-              onClick={handleClose}
-            >
+            <button type="button" className={cx(styles, 'tutorial-close-btn')} onClick={handleClose}>
               Close
             </button>
           </div>
           <p id={descId} className={cx(styles, 'tutorial-desc')}>
-            Step-by-step orientation tailored to your {onboarding.role} permissions. Reopen anytime from
-            Guide.
+            Calm, step-by-step orientation for reading family records, tracing places, and tending the
+            archive. Reopen anytime from Guide.
           </p>
         </header>
 

@@ -80,9 +80,11 @@ export {
   openFinanceConfigToSettingsValues,
   type ParseOpenFinanceConfigResult,
   parseOpenFinanceConfig,
+  type ReceiptHttpsUrlValidationResult,
   settingsValuesToOpenFinanceConfig,
   validateDonationPlatformUrl,
   validateOpenFinanceConfig,
+  validateReceiptHttpsUrl,
 } from './openFinanceTypes.js';
 
 export interface OpenFinancePluginOptions {

@@ -14,7 +14,6 @@ import {
   toRomanNumeral,
 } from '../../lib/archivalTreeModel.js';
 import { cx } from '../../lib/cx.js';
-import { formatTreeCardName } from '../../lib/treeNodeDisplay.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import { PersonPortrait, resolveAssetUrl } from '../Atoms.js';
 import pedigreeRollStyles from './TreePedigreeRoll.module.css';
@@ -267,7 +266,7 @@ const UnionAttachments: React.FC<UnionAttachmentsProps> = ({
                       .filter((name): name is string => Boolean(name));
                     const spouseLabel =
                       siblingSpouses.length > 0
-                        ? `m. ${formatTreeCardName(siblingSpouses[0] ?? '', 26)}${siblingSpouses.length > 1 ? ` (+${siblingSpouses.length - 1})` : ''}`
+                        ? `m. ${siblingSpouses[0]}${siblingSpouses.length > 1 ? ` (+${siblingSpouses.length - 1})` : ''}`
                         : undefined;
                     return (
                       <div

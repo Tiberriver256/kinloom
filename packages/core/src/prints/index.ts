@@ -1,7 +1,16 @@
+export {
+  buildThemeBranchMap,
+  getArchivalWallPrintPaletteTheme,
+  type PrintPaletteBranchSwatch,
+  type PrintPaletteTheme,
+  resolveBranchPaletteForTheme,
+} from './palettes.js';
 export { preparePrintArchive } from './preparePrintArchive.js';
 export { getArchivalWallPrintPresetMeta, renderArchivalWallPrint } from './renderWallPrintSvg.js';
 export type {
   ArchivalWallPrintOptions,
+  ArchivalWallPrintPalette,
+  ArchivalWallPrintPaletteMeta,
   ArchivalWallPrintPreset,
   ArchivalWallPrintPresetMeta,
   ArchivalWallPrintResult,
@@ -17,4 +26,8 @@ export type {
   PrintTrajectory,
   PrintTrajectorySegment,
 } from './types.js';
-export { ARCHIVAL_WALL_PRINT_PRESETS, ARCHIVAL_WALL_PRINT_SIZES } from './types.js';
+export {
+  ARCHIVAL_WALL_PRINT_PALETTES,
+  ARCHIVAL_WALL_PRINT_PRESETS,
+  ARCHIVAL_WALL_PRINT_SIZES,
+} from './types.js';

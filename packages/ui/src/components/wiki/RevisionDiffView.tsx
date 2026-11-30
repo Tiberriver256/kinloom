@@ -27,6 +27,37 @@ function symbolForKind(kind: FieldDiff['kind']): { glyph: string; label: string 
   return { glyph: '~', label: 'Changed' };
 }
 
+function formatEntityAwareDiffValue(
+  path: string,
+  value: unknown,
+  mode: 'readable' | 'raw',
+  peopleById?: ReadonlyMap<string, Person>,
+  sourcesById?: ReadonlyMap<string, SourceRecord>
+): string {
+  if (mode === 'readable' && typeof value === 'string' && value.length > 0) {
+    if (
+      path === 'from' ||
+      path === 'to' ||
+      path === 'person_id' ||
+      path.endsWith('.from') ||
+      path.endsWith('.to') ||
+      path.endsWith('.person_id')
+    ) {
+      const person = peopleById?.get(value);
+      if (person && person.full_name !== 'Living') {
+        return person.full_name;
+      }
+    }
+    if (path === 'source_id' || path.endsWith('.source_id')) {
+      const source = sourcesById?.get(value);
+      if (source) {
+        return source.citation;
+      }
+    }
+  }
+  return formatRevisionDiffValue(path, value, mode, { peopleById, sourcesById });
+}
+
 /**
  * Side-by-side visual field diff table using WCAG AAA/AA `--diff-add-*` and `--diff-del-*` tokens
  * with non-color prefix glyphs (`+`, `−`, `~`), human-readable field labels, and a Raw JSON toggle.
@@ -99,14 +130,20 @@ export const RevisionDiffView: React.FC<RevisionDiffViewProps> = ({
           <tbody>
             {summary.fields.map((field) => {
               const sym = symbolForKind(field.kind);
-              const beforeText = formatRevisionDiffValue(field.path, field.before, mode, {
+              const beforeText = formatEntityAwareDiffValue(
+                field.path,
+                field.before,
+                mode,
                 peopleById,
-                sourcesById,
-              });
-              const afterText = formatRevisionDiffValue(field.path, field.after, mode, {
+                sourcesById
+              );
+              const afterText = formatEntityAwareDiffValue(
+                field.path,
+                field.after,
+                mode,
                 peopleById,
-                sourcesById,
-              });
+                sourcesById
+              );
               return (
                 <tr key={field.path} className={`wiki-diff-row kind-${field.kind}`}>
                   <th scope="row" className={cx(wikiPanelStyles, 'wiki-diff-field-cell')}>

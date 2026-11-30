@@ -10,8 +10,8 @@
   min-width: 0;
   max-width: 100%;
   transition:
-    border-left-color 0.18s ease,
-    background-color 0.18s ease;
+    border-left-color 0.18s ease-out,
+    background-color 0.18s ease-out;
   scroll-margin-top: calc(var(--shell-chrome-offset, var(--topbar-height)) + 18px);
 }
 
@@ -64,10 +64,33 @@
 }
 
 .also-here summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  list-style: none;
   cursor: pointer;
   touch-action: manipulation;
-  font-size: var(--text-sm);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: 500;
   color: var(--text-secondary);
+  border-radius: var(--radius-sm);
+  transition: color 120ms ease-out;
+}
+
+.also-here summary::-webkit-details-marker {
+  display: none;
+}
+
+.also-here-chevron {
+  display: inline-block;
+  font-size: var(--text-2xs);
+  line-height: 1;
+  transition: transform 140ms ease-out;
+}
+
+.also-here[open] .also-here-chevron {
+  transform: rotate(90deg);
 }
 
 .also-here summary:focus-visible,
@@ -95,6 +118,14 @@
   font-family: var(--font-serif);
   font-size: var(--text-sm);
   color: var(--surface-header);
+  transition:
+    color 120ms ease-out,
+    border-color 120ms ease-out,
+    transform 100ms ease-out;
+}
+
+.also-here button:active {
+  transform: scale(0.97);
 }
 
 .also-here button span {
@@ -106,9 +137,26 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
+  .also-here summary:hover {
+    color: var(--surface-header);
+  }
+
   .also-here button:hover {
     color: var(--radar-copresence);
     border-bottom-color: var(--radar-copresence);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .story-card,
+  .also-here summary,
+  .also-here-chevron,
+  .also-here button {
+    transition: none;
+  }
+
+  .also-here button:active {
+    transform: none;
   }
 }
 
@@ -119,8 +167,6 @@
   }
 
   .also-here summary {
-    display: inline-flex;
-    align-items: center;
     min-height: var(--control-height-touch);
     padding: 4px 2px;
   }
@@ -130,5 +176,22 @@
     align-items: center;
     min-height: var(--control-height-touch);
     padding: 6px 4px;
+  }
+}
+
+@media print {
+  .story-card {
+    background: transparent;
+    box-shadow: none;
+    border-left-color: transparent;
+    border-bottom: 1px solid var(--border-control);
+    margin-bottom: 10pt;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .also-here,
+  .story-card :global([class*="folio-marginalia-actions"]) {
+    display: none;
   }
 }

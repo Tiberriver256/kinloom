@@ -1,5 +1,9 @@
 /* Core Application Settings & Diagnostics Section */
 
+.diag-section {
+  scroll-margin-top: calc(var(--topbar-height, 58px) + 76px);
+}
+
 .diag-header {
   display: flex;
   justify-content: space-between;
@@ -88,11 +92,20 @@
 }
 
 .diag-card {
-  background: var(--surface-canvas);
+  background: var(--surface-linen);
   border: var(--border-width-thin) solid var(--border-decorative);
   border-radius: var(--radius-control);
   padding: 12px 14px;
   min-width: 0;
+}
+
+.diag-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  margin-bottom: 8px;
 }
 
 .diag-card-title {
@@ -102,12 +115,22 @@
   color: var(--surface-header);
 }
 
-.diag-card-title a {
-  color: var(--accent-primary);
-  font-size: var(--text-sm);
+.diag-card-head .diag-card-title {
+  margin: 0;
 }
 
-.diag-card-title a:focus-visible {
+.diag-changelog-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-height-sm);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--accent-primary);
+  text-decoration: underline;
+}
+
+.diag-changelog-link:focus-visible {
   outline: var(--border-width-emphasis) solid var(--action-focus);
   outline-offset: 2px;
 }
@@ -138,6 +161,33 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.diag-dd-copy-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.diag-inline-copy {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 1px 6px;
+  font-family: var(--font-ui);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  color: var(--surface-header);
+  background: var(--surface-card);
+  border: var(--border-width-thin) solid var(--border-control);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.diag-inline-copy:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: 2px;
 }
 
 .diag-subsection {
@@ -175,7 +225,7 @@
 }
 
 .diag-table thead th {
-  background: var(--surface-subtle);
+  background: var(--surface-linen);
   color: var(--text-secondary);
   font-family: var(--font-ui);
   font-size: var(--text-xs);
@@ -188,13 +238,17 @@
 
 .diag-table tbody th,
 .diag-table tbody td {
-  padding: 11px 12px;
+  padding: 12px 14px;
   line-height: 1.5;
   border-bottom: var(--border-width-thin) solid var(--border-decorative);
   text-align: left;
   vertical-align: middle;
   overflow-wrap: anywhere;
   background: var(--surface-card);
+}
+
+.diag-detail-col {
+  min-width: 240px;
 }
 
 .diag-table tbody tr:last-child th,
@@ -205,7 +259,7 @@
 @media (hover: hover) and (pointer: fine) {
   .diag-table tbody tr:hover th,
   .diag-table tbody tr:hover td {
-    background: var(--surface-canvas);
+    background: var(--surface-linen);
   }
 }
 
@@ -266,18 +320,32 @@
 
 .diag-preview {
   margin-top: 14px;
-  background: var(--surface-canvas);
+  background: var(--surface-linen);
   border: var(--border-width-thin) solid var(--border-decorative);
   border-radius: var(--radius-control);
-  padding: 10px 12px;
+  padding: 4px 12px;
 }
 
 .diag-preview summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--control-height-touch);
   cursor: pointer;
   font-family: var(--font-ui);
   font-size: var(--text-xs);
   font-weight: 600;
   color: var(--surface-header);
+}
+
+.diag-preview summary::before {
+  content: "▸";
+  font-size: var(--text-xs);
+  transition: transform 0.14s ease;
+}
+
+.diag-preview[open] summary::before {
+  transform: rotate(90deg);
 }
 
 .diag-preview summary:focus-visible {
@@ -286,7 +354,7 @@
 }
 
 .diag-preview pre {
-  margin: 10px 0 0;
+  margin: 4px 0 10px;
   padding: 10px;
   overflow-x: auto;
   background: var(--surface-card);
@@ -298,4 +366,18 @@
   color: var(--text-primary);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+@media (max-width: 720px) {
+  .diag-changelog-link,
+  .diag-inline-copy {
+    min-height: var(--control-height-touch);
+    padding: 4px 10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .diag-preview summary::before {
+    transition: none;
+  }
 }

@@ -141,7 +141,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
           search: nextSearch ? `?${nextSearch}` : '',
           hash: options.clearHash ? '' : location.hash,
         },
-        { replace: options.replace ?? false }
+        { replace: options.replace ?? true }
       );
     },
     [location.hash, location.pathname, location.search, navigate]
@@ -149,18 +149,35 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
 
   const selectTab = useCallback(
     (nextTab: AdminSectionTabId) => {
-      if (nextTab === activeTab && !location.hash && searchParams.get('tab') === nextTab) {
-        return;
+      if (nextTab === activeTab && !location.hash) {
+        const currentParam = searchParams.get('tab');
+        if (currentParam === nextTab || (nextTab === 'access' && currentParam === null)) {
+          return;
+        }
       }
       updateUrlParams(
         (params) => {
-          params.set('tab', nextTab);
+          if (nextTab === 'access') {
+            params.delete('tab');
+          } else {
+            params.set('tab', nextTab);
+          }
         },
         { replace: true, clearHash: true }
       );
     },
     [activeTab, location.hash, searchParams, updateUrlParams]
   );
+
+  useEffect(() => {
+    if (typeof document === 'undefined') {
+      return;
+    }
+    const activeBtn = document.getElementById(`admin-tab-${activeTab}`);
+    if (activeBtn && typeof activeBtn.scrollIntoView === 'function') {
+      activeBtn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }, [activeTab]);
 
   const handleTabKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
@@ -180,6 +197,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
       }
       if (nextTab) {
         selectTab(nextTab.id);
+        if (typeof document !== 'undefined') {
+          document.getElementById(`admin-tab-${nextTab.id}`)?.focus();
+        }
       }
     },
     [selectTab]
@@ -610,7 +630,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
             params.delete('doc');
           }
         },
-        { replace: false, clearHash: true }
+        { replace: true, clearHash: true }
       );
     },
     [updateUrlParams]
@@ -706,6 +726,12 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
   const currentAdminEmail = session?.email?.toLowerCase() ?? null;
   const activeInviteCount = invites.filter((i) => !i.revoked_at).length;
   const activeTokenCount = tokens.filter((t) => !t.revoked_at).length;
+  const onboardingChecklistVisible = Boolean(
+    onboarding &&
+      onboarding.role === 'admin' &&
+      onboarding.state.checklist_visibility !== 'dismissed' &&
+      onboarding.checklist.totalCount > 0
+  );
 
   if (!capabilities.canManageSite) {
     const canSignIn = !session?.authenticated || session.principal_kind === 'invite_viewer';
@@ -841,11 +867,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
         >
           <OnboardingChecklistCard surface="admin" />
 
-          <FirstRunChecklist
-            hasInvites={invites.length > 0}
-            hasAdditionalMembers={users.length > 1}
-            onSelectTab={selectTab}
-          />
+          {!onboardingChecklistVisible && (
+            <FirstRunChecklist
+              hasInvites={invites.length > 0}
+              hasAdditionalMembers={users.length > 1}
+              onSelectTab={selectTab}
+            />
+          )}
 
           <MembersSection
             users={users}
@@ -882,11 +910,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
             tokenScope={tokenScope}
             revealedSecret={revealedSecret}
             copiedSecret={copiedSecret}
+            copiedKey={copiedKey}
             busyKey={busyKey}
             pendingConfirm={pendingConfirm}
             onTokenLabelChange={setTokenLabel}
             onTokenScopeChange={setTokenScope}
             onCreateToken={handleCreateToken}
+            onCopyText={copyText}
             onCopySecret={() => {
               if (!revealedSecret) {
                 return;

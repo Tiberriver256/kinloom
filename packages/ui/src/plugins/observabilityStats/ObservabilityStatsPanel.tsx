@@ -3,8 +3,7 @@ import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { useInRouterContext, useLocation, useNavigate } from 'react-router-dom';
 import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import wikiPanelStyles from '../../components/wiki/WikiPanels.module.css';
-import { cx } from '../../lib/cx.js';
-import { formatArchivalTimestamp } from '../../lib/formatTimestamp.js';
+import { cx, joinClasses } from '../../lib/cx.js';
 import {
   buildDailyTrendChartGeometry,
   formatCacheHitRatio,
@@ -49,6 +48,51 @@ function parseObsWindowParam(
 
 function parseObsCatParam(raw: string | null): TopPagesCategoryFilter {
   return raw === 'people' || raw === 'places' || raw === 'narratives' ? raw : 'all';
+}
+
+function formatTabularUtcDateTime(iso: string): string {
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) {
+    return iso;
+  }
+  const yyyy = String(parsed.getUTCFullYear()).padStart(4, '0');
+  const mm = String(parsed.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(parsed.getUTCDate()).padStart(2, '0');
+  const hh = String(parsed.getUTCHours()).padStart(2, '0');
+  const min = String(parsed.getUTCMinutes()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd} · ${hh}:${min} UTC`;
+}
+
+function formatPrivacyModeLabel(rawMode: string): string {
+  if (rawMode === 'aggregate-cookie-free') {
+    return 'Cookie-free aggregate';
+  }
+  return rawMode;
+}
+
+function format7dComparativeMeta(views7d: number, views30d: number): string {
+  const avg7d = views7d / 7;
+  const avg30d = views30d / 30;
+  const paceStr = `${avg7d.toFixed(1)} visits/day`;
+  if (views30d <= 0 || avg30d <= 0) {
+    return `${paceStr} · Rolling 7 UTC days`;
+  }
+  const deltaPct = Math.round(((avg7d - avg30d) / avg30d) * 100);
+  if (deltaPct === 0) {
+    return `${paceStr} · Steady vs 30d pace`;
+  }
+  const sign = deltaPct > 0 ? '+' : '';
+  return `${paceStr} · ${sign}${deltaPct}% vs 30d pace`;
+}
+
+function format30dComparativeMeta(views30d: number, viewsAllTime: number): string {
+  const avg30d = views30d / 30;
+  const paceStr = `${avg30d.toFixed(1)} visits/day`;
+  if (viewsAllTime <= 0) {
+    return `${paceStr} · Rolling 30 UTC days`;
+  }
+  const sharePct = Math.min(100, Math.max(0, (views30d * 100) / viewsAllTime));
+  return `${paceStr} · ${sharePct.toFixed(1)}% of all-time`;
 }
 
 const RouterSyncedObservabilityUrlBridge: React.FC<{
@@ -226,15 +270,38 @@ export const ObservabilityStatsPanel: React.FC = () => {
     [stats, categoryFilter]
   );
 
+  const windowVisitsDenominator = useMemo(() => {
+    if (!stats) {
+      return 0;
+    }
+    const windowTotal =
+      activeWindow === '7d'
+        ? stats.totals.views_7d
+        : activeWindow === '30d'
+          ? stats.totals.views_30d
+          : stats.totals.views_all_time;
+    const sumVisible = visibleTopPages.reduce((acc, row) => acc + row.views, 0);
+    return Math.max(windowTotal, sumVisible);
+  }, [stats, activeWindow, visibleTopPages]);
+
+  const peakBar = useMemo(() => {
+    if (chart.peakViews <= 0) {
+      return null;
+    }
+    return chart.bars.find((b) => b.views === chart.peakViews) ?? null;
+  }, [chart]);
+
   const headingId = `${idPrefix}-heading`;
   const chartTitleId = `${idPrefix}-chart-title`;
   const chartDescId = `${idPrefix}-chart-desc`;
   const tableHeadingId = `${idPrefix}-top-pages`;
   const switchId = `${idPrefix}-public-badges`;
+  const midY = Math.round((chart.chartTop + chart.chartBottom) / 2);
+  const dailyChartAvg = chart.bars.length > 0 ? chart.totalViews / chart.bars.length : 0;
 
   return (
     <section
-      className={cx(layoutStyles, 'place-map-box')}
+      className={joinClasses(cx(layoutStyles, 'place-map-box'), cx(styles, 'obs-section'))}
       aria-labelledby={headingId}
       data-testid="admin-observability-stats"
     >
@@ -305,26 +372,33 @@ export const ObservabilityStatsPanel: React.FC = () => {
         <>
           <div className={cx(styles, 'obs-kpi-grid')}>
             <div className={cx(styles, 'obs-kpi-card')}>
-              <span className={cx(styles, 'obs-kpi-label')}>Views (7d)</span>
+              <span className={cx(styles, 'obs-kpi-label')}>Visits (7d)</span>
               <span className={cx(styles, 'obs-kpi-value')} data-testid="obs-views-7d" translate="no">
                 {formatVisitCount(stats.totals.views_7d)}
               </span>
-              <span className={cx(styles, 'obs-kpi-meta')}>Rolling 7 UTC days</span>
+              <span className={cx(styles, 'obs-kpi-meta')} translate="no">
+                {format7dComparativeMeta(stats.totals.views_7d, stats.totals.views_30d)}
+              </span>
             </div>
             <div className={cx(styles, 'obs-kpi-card')}>
-              <span className={cx(styles, 'obs-kpi-label')}>Views (30d)</span>
+              <span className={cx(styles, 'obs-kpi-label')}>Visits (30d)</span>
               <span className={cx(styles, 'obs-kpi-value')} data-testid="obs-views-30d" translate="no">
                 {formatVisitCount(stats.totals.views_30d)}
               </span>
-              <span className={cx(styles, 'obs-kpi-meta')}>Rolling 30 UTC days</span>
+              <span className={cx(styles, 'obs-kpi-meta')} translate="no">
+                {format30dComparativeMeta(stats.totals.views_30d, stats.totals.views_all_time)}
+              </span>
             </div>
             <div className={cx(styles, 'obs-kpi-card')}>
-              <span className={cx(styles, 'obs-kpi-label')}>All-Time Views</span>
+              <span className={cx(styles, 'obs-kpi-label')}>All-Time Visits</span>
               <span className={cx(styles, 'obs-kpi-value')} data-testid="obs-views-all" translate="no">
                 {formatVisitCount(stats.totals.views_all_time)}
               </span>
               <span className={cx(styles, 'obs-kpi-meta')}>
-                Updated {formatArchivalTimestamp(stats.generated_at, true)}
+                Updated{' '}
+                <time dateTime={stats.generated_at} translate="no">
+                  {formatTabularUtcDateTime(stats.generated_at)}
+                </time>
               </span>
             </div>
             <div className={cx(styles, 'obs-kpi-card')}>
@@ -332,9 +406,7 @@ export const ObservabilityStatsPanel: React.FC = () => {
               <span className={cx(styles, 'obs-kpi-value')} data-testid="obs-bundle-rev" translate="no">
                 r{stats.bundle_revision}
               </span>
-              <span className={cx(styles, 'obs-kpi-meta')}>
-                Mode: <span translate="no">{stats.privacy_mode}</span>
-              </span>
+              <span className={cx(styles, 'obs-kpi-meta')}>{formatPrivacyModeLabel(stats.privacy_mode)}</span>
             </div>
             <div className={cx(styles, 'obs-kpi-card')}>
               <span className={cx(styles, 'obs-kpi-label')}>Cache Hit Ratio</span>
@@ -353,7 +425,7 @@ export const ObservabilityStatsPanel: React.FC = () => {
             <div className={cx(styles, 'obs-block-head')}>
               <h3 className={cx(styles, 'obs-block-title')}>Daily Visit Trend (UTC)</h3>
               <span className={cx(styles, 'obs-block-meta')} translate="no">
-                {`Peak: ${formatVisitCount(chart.peakViews)}\u00A0/\u00A0day · Total in chart: ${formatVisitCount(chart.totalViews)}`}
+                {`Peak: ${formatVisitCount(chart.peakViews)}\u00A0visits/day · Avg: ${dailyChartAvg.toFixed(1)}\u00A0visits/day · Total: ${formatVisitCount(chart.totalViews)}\u00A0visits`}
               </span>
             </div>
             <div className={cx(styles, 'obs-chart-card')}>
@@ -366,8 +438,8 @@ export const ObservabilityStatsPanel: React.FC = () => {
               >
                 <title id={chartTitleId}>Daily archive visit trend</title>
                 <desc id={chartDescId}>
-                  Bar chart of aggregate page visits across {chart.bars.length} UTC days, totaling{' '}
-                  {chart.totalViews} views with a daily peak of {chart.peakViews}.
+                  Zero-baseline bar chart of aggregate page visits across {chart.bars.length} UTC days,
+                  totaling {chart.totalViews} visits with a daily peak of {chart.peakViews} visits.
                 </desc>
                 <line
                   x1={12}
@@ -378,9 +450,9 @@ export const ObservabilityStatsPanel: React.FC = () => {
                 />
                 <line
                   x1={12}
-                  y1={Math.round((chart.chartTop + chart.chartBottom) / 2)}
+                  y1={midY}
                   x2={chart.viewBoxWidth - 12}
-                  y2={Math.round((chart.chartTop + chart.chartBottom) / 2)}
+                  y2={midY}
                   className={cx(styles, 'obs-chart-gridline')}
                 />
                 <line
@@ -390,34 +462,89 @@ export const ObservabilityStatsPanel: React.FC = () => {
                   y2={chart.chartBottom}
                   className={cx(styles, 'obs-chart-baseline')}
                 />
-                {chart.bars.map((bar) => (
-                  <g key={bar.dayUtc}>
-                    {bar.height > 0 && (
+
+                {chart.bars.map((bar) => {
+                  const sharePct =
+                    chart.totalViews > 0 ? ((bar.views * 100) / chart.totalViews).toFixed(1) : '0.0';
+                  const unitLabel = bar.views === 1 ? 'visit' : 'visits';
+                  const peakNote = chart.peakViews > 0 && bar.views === chart.peakViews ? ' · Peak day' : '';
+                  const tooltipText = `${bar.dayUtc} (UTC): ${formatVisitCount(bar.views)} ${unitLabel} (${sharePct}% of window${peakNote})`;
+                  return (
+                    <g key={bar.dayUtc}>
+                      {/* Full-height transparent hover target so even 0-visit days expose contextualized tooltips */}
                       <rect
                         x={bar.x}
-                        y={bar.y}
+                        y={chart.chartTop}
                         width={bar.width}
-                        height={bar.height}
-                        rx={2}
-                        className={cx(styles, 'obs-chart-bar')}
+                        height={chart.chartBottom - chart.chartTop}
+                        fill="transparent"
                       >
-                        <title>
-                          {bar.dayUtc}: {formatVisitCount(bar.views)} views
-                        </title>
+                        <title>{tooltipText}</title>
                       </rect>
-                    )}
-                    {bar.showAxisLabel && (
-                      <text
-                        x={bar.x + bar.width / 2}
-                        y={chart.chartBottom + 18}
-                        textAnchor="middle"
-                        className={cx(styles, 'obs-chart-axis-label')}
-                      >
-                        {bar.shortLabel}
-                      </text>
-                    )}
-                  </g>
-                ))}
+                      {bar.height > 0 && (
+                        <rect
+                          x={bar.x}
+                          y={bar.y}
+                          width={bar.width}
+                          height={bar.height}
+                          rx={2}
+                          className={cx(styles, 'obs-chart-bar')}
+                        >
+                          <title>{tooltipText}</title>
+                        </rect>
+                      )}
+                      {bar.showAxisLabel && (
+                        <text
+                          x={bar.x + bar.width / 2}
+                          y={chart.chartBottom + 18}
+                          textAnchor="middle"
+                          className={cx(styles, 'obs-chart-axis-label')}
+                        >
+                          {bar.shortLabel}
+                        </text>
+                      )}
+                    </g>
+                  );
+                })}
+
+                {/* Direct Y-axis reference scale labels with text halo so gridlines never obscure numerals */}
+                <text
+                  x={14}
+                  y={chart.chartTop + 9}
+                  textAnchor="start"
+                  className={cx(styles, 'obs-chart-scale-label')}
+                >
+                  {`${formatVisitCount(Math.max(chart.peakViews, 1))} visits`}
+                </text>
+                {chart.peakViews >= 2 && (
+                  <text
+                    x={14}
+                    y={midY - 4}
+                    textAnchor="start"
+                    className={cx(styles, 'obs-chart-scale-label')}
+                  >
+                    {formatVisitCount(Math.round(chart.peakViews / 2))}
+                  </text>
+                )}
+                <text
+                  x={14}
+                  y={chart.chartBottom - 4}
+                  textAnchor="start"
+                  className={cx(styles, 'obs-chart-scale-label')}
+                >
+                  0
+                </text>
+
+                {peakBar && peakBar.x > 96 && (
+                  <text
+                    x={Math.min(chart.viewBoxWidth - 14, Math.max(96, peakBar.x + peakBar.width / 2))}
+                    y={Math.max(11, peakBar.y - 4)}
+                    textAnchor="middle"
+                    className={cx(styles, 'obs-chart-direct-label')}
+                  >
+                    {formatVisitCount(peakBar.views)}
+                  </text>
+                )}
               </svg>
             </div>
           </div>
@@ -463,29 +590,55 @@ export const ObservabilityStatsPanel: React.FC = () => {
                       <th scope="col">Type</th>
                       <th scope="col">Route</th>
                       <th scope="col" className={cx(styles, 'obs-table-num')}>
-                        Views
+                        Visits
+                      </th>
+                      <th scope="col" className={cx(styles, 'obs-table-num')}>
+                        Window Share
                       </th>
                     </tr>
                   </thead>
                   <tbody>
-                    {visibleTopPages.map((row) => (
-                      <tr key={row.route_key}>
-                        <th scope="row" className={cx(styles, 'obs-nowrap-title')}>
-                          {row.title}
-                        </th>
-                        <td data-label="Type">
-                          <span className={cx(styles, 'obs-kind-pill')}>
-                            {formatEntityKindLabel(row.entity_kind)}
-                          </span>
-                        </td>
-                        <td data-label="Route" className={cx(styles, 'obs-mono')} translate="no">
-                          {row.route_key}
-                        </td>
-                        <td data-label="Views" className={cx(styles, 'obs-table-num')} translate="no">
-                          {formatVisitCount(row.views)}
-                        </td>
-                      </tr>
-                    ))}
+                    {visibleTopPages.map((row) => {
+                      const sharePct =
+                        windowVisitsDenominator > 0
+                          ? Math.min(100, Math.max(0, (row.views * 100) / windowVisitsDenominator))
+                          : 0;
+                      const unit = row.views === 1 ? 'visit' : 'visits';
+                      return (
+                        <tr key={row.route_key}>
+                          <th scope="row" className={cx(styles, 'obs-nowrap-title')}>
+                            {row.title}
+                          </th>
+                          <td data-label="Type">
+                            <span className={cx(styles, 'obs-kind-pill')}>
+                              {formatEntityKindLabel(row.entity_kind)}
+                            </span>
+                          </td>
+                          <td data-label="Route" className={cx(styles, 'obs-mono')} translate="no">
+                            {row.route_key}
+                          </td>
+                          <td data-label="Visits" className={cx(styles, 'obs-table-num')} translate="no">
+                            {formatVisitCount(row.views)}
+                          </td>
+                          <td
+                            data-label="Window Share"
+                            className={cx(styles, 'obs-table-num')}
+                            translate="no"
+                            title={`${formatVisitCount(row.views)} ${unit} · ${sharePct.toFixed(1)}% of ${activeWindow === 'all' ? 'all-time' : activeWindow} visits`}
+                          >
+                            <span className={cx(styles, 'obs-share-cell')}>
+                              <span className={cx(styles, 'obs-share-track')} aria-hidden="true">
+                                <span
+                                  className={cx(styles, 'obs-share-fill')}
+                                  style={{ width: `${sharePct}%` }}
+                                />
+                              </span>
+                              <span className={cx(styles, 'obs-share-pct')}>{sharePct.toFixed(1)}%</span>
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

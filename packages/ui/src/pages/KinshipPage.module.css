@@ -56,13 +56,6 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .kinship-skeleton-line,
-  .kinship-skeleton-card {
-    animation: none;
-  }
-}
-
 .kinship-banner {
   margin-bottom: 18px;
 }
@@ -79,6 +72,11 @@
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
+}
+
+.kinship-empty-action-btn {
+  text-decoration: none;
+  touch-action: manipulation;
 }
 
 .kinship-selector-card {
@@ -109,6 +107,15 @@
   font-family: var(--font-ui);
   font-size: var(--text-sm);
   color: var(--text-primary);
+  transition:
+    background-color 140ms ease-out,
+    border-color 140ms ease-out;
+}
+
+.kinship-search-input::-webkit-search-cancel-button,
+.kinship-search-input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
 }
 
 .kinship-search-input:focus,
@@ -119,13 +126,16 @@
   outline-offset: 2px;
 }
 
-.kinship-search-clear-btn {
+button.kinship-search-clear-btn {
   flex-shrink: 0;
   min-height: var(--control-height-md);
   min-width: var(--control-height-md);
   padding: 0 12px;
   border-radius: var(--radius-control);
   touch-action: manipulation;
+  transition:
+    background-color 120ms ease-out,
+    transform 100ms ease-out;
 }
 
 .kinship-selector-grid {
@@ -153,20 +163,45 @@
   touch-action: manipulation;
 }
 
-.kinship-swap-btn {
+button.kinship-swap-btn {
   min-height: var(--control-height-md);
   touch-action: manipulation;
+  transition:
+    background-color 120ms ease-out,
+    border-color 120ms ease-out,
+    transform 100ms ease-out;
+}
+
+button.kinship-swap-btn:active:not(:disabled),
+button.kinship-search-clear-btn:active:not(:disabled),
+.kinship-examples-bar :global(.pill-btn):active:not(:disabled),
+.kinship-node-pill:active,
+.kinship-shared-place-chip:active {
+  transform: scale(0.97);
 }
 
 .kinship-field select:focus-visible,
-.kinship-swap-btn:focus-visible,
-.kinship-search-clear-btn:focus-visible,
+button.kinship-swap-btn:focus-visible,
+button.kinship-search-clear-btn:focus-visible,
 .kinship-overlap-link:focus-visible,
 .kinship-node-pill:focus-visible,
 .kinship-tree-highlight-link:focus-visible,
+.kinship-shared-place-chip:focus-visible,
 .kinship-examples-bar :global(.pill-btn):focus-visible {
   outline: var(--border-width-emphasis) solid var(--action-focus);
   outline-offset: 2px;
+}
+
+.kinship-result-highlight {
+  color: var(--radar-copresence);
+}
+
+.kinship-result-subtitle {
+  margin: 0 0 12px;
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  text-wrap: pretty;
 }
 
 .kinship-stats-row {
@@ -184,6 +219,7 @@
 .kinship-stat-label {
   font-family: var(--font-ui);
   font-size: var(--text-2xs);
+  font-feature-settings: "case" 1;
   letter-spacing: 0.05em;
   text-transform: uppercase;
   color: var(--text-secondary);
@@ -208,7 +244,7 @@
 
 .kinship-overlap-timeline {
   margin-top: 6px;
-  max-width: 260px;
+  max-width: 280px;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -286,6 +322,10 @@
   font-weight: 600;
 }
 
+.kinship-path-block {
+  margin-top: 18px;
+}
+
 .kinship-path-header {
   display: flex;
   flex-wrap: wrap;
@@ -359,6 +399,10 @@
   font-size: var(--text-sm);
   min-width: 0;
   touch-action: manipulation;
+  transition:
+    background-color 140ms ease-out,
+    border-color 140ms ease-out,
+    transform 100ms ease-out;
 }
 
 .kinship-chain--v .kinship-node-pill {
@@ -388,6 +432,7 @@
   display: inline-block;
   font-family: var(--font-ui);
   font-size: var(--text-2xs);
+  font-feature-settings: "case" 1;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--accent-primary);
@@ -418,6 +463,34 @@
 
 .kinship-arrow-mobile {
   display: none;
+}
+
+.kinship-shared-places {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-decorative);
+}
+
+.kinship-shared-places-heading {
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  margin-bottom: 8px;
+}
+
+.kinship-shared-places-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.kinship-shared-place-chip {
+  text-decoration: none;
+  touch-action: manipulation;
+  transition:
+    background-color 120ms ease-out,
+    border-color 120ms ease-out,
+    transform 100ms ease-out;
 }
 
 .kinship-results-flow {
@@ -452,6 +525,10 @@
   font-family: var(--font-ui);
   color: var(--text-primary);
   touch-action: manipulation;
+  transition:
+    background-color 120ms ease-out,
+    color 120ms ease-out,
+    transform 100ms ease-out;
 }
 
 .kinship-result-heading {
@@ -477,8 +554,32 @@
     color: var(--surface-header);
   }
 
-  .kinship-search-clear-btn:hover {
+  button.kinship-search-clear-btn:hover {
     background: var(--surface-linen);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kinship-skeleton-line,
+  .kinship-skeleton-card {
+    animation: none;
+  }
+
+  .kinship-search-input,
+  button.kinship-search-clear-btn,
+  button.kinship-swap-btn,
+  .kinship-node-pill,
+  .kinship-shared-place-chip,
+  .kinship-examples-bar :global(.pill-btn) {
+    transition: none;
+  }
+
+  button.kinship-swap-btn:active:not(:disabled),
+  button.kinship-search-clear-btn:active:not(:disabled),
+  .kinship-examples-bar :global(.pill-btn):active:not(:disabled),
+  .kinship-node-pill:active,
+  .kinship-shared-place-chip:active {
+    transform: none;
   }
 }
 
@@ -496,6 +597,13 @@
     display: none;
   }
 
+  :global(.empty-state-notice-action) :is(button, a).kinship-empty-action-btn,
+  a.kinship-shared-place-chip {
+    min-height: var(--control-height-touch);
+    display: inline-flex;
+    align-items: center;
+  }
+
   .kinship-selector-card {
     padding: 0 0 10px;
     margin-bottom: 10px;
@@ -511,7 +619,7 @@
     font-size: var(--text-base);
   }
 
-  .kinship-search-clear-btn {
+  button.kinship-search-clear-btn {
     min-height: var(--control-height-touch);
     min-width: var(--control-height-touch);
   }
@@ -537,7 +645,7 @@
     font-size: var(--text-base);
   }
 
-  .kinship-swap-btn {
+  button.kinship-swap-btn {
     grid-column: 2;
     grid-row: 1 / span 2;
     align-self: center;
@@ -552,6 +660,10 @@
 
   .kinship-stats-row {
     grid-template-columns: 1fr;
+  }
+
+  .kinship-overlap-timeline {
+    max-width: 100%;
   }
 
   .kinship-chain--linear,
@@ -577,7 +689,7 @@
     box-sizing: border-box;
   }
 
-  .kinship-tree-highlight-link {
+  a.kinship-tree-highlight-link {
     min-height: var(--control-height-touch);
     display: inline-flex;
     align-items: center;
@@ -631,5 +743,12 @@
     font-family: var(--font-ui);
     font-size: var(--text-xs);
     color: var(--text-secondary);
+  }
+}
+
+@media print {
+  .kinship-selector-card,
+  .kinship-examples-bar {
+    display: none;
   }
 }

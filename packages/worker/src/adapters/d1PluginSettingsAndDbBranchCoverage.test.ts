@@ -137,7 +137,8 @@ describe('D1PluginSettingsStore behavioral branch coverage', () => {
 });
 
 describe('D1PluginDatabasePort and migrations behavioral branch coverage', () => {
-  it('executes query, first, run, batch (empty and non-empty), and migration executor', async () => {
+  it('executes query, first, run, batch (empty, non-empty, and transient SQLITE_BUSY recovery), and migration executor', async () => {
+    let transientBatchFails = 0;
     const db = makeMockD1({
       all: (sql) => {
         if (sql.includes('plugin_migrations')) {
@@ -147,7 +148,13 @@ describe('D1PluginDatabasePort and migrations behavioral branch coverage', () =>
       },
       first: (_sql, args) => (args.length > 0 ? { id: String(args[0]) } : null),
       run: () => ({ meta: { changes: 2, last_row_id: 7 } }),
-      batch: (stmts) => stmts.map(() => ({ meta: { changes: 1, last_row_id: 9 } })),
+      batch: (stmts) => {
+        if (transientBatchFails < 1) {
+          transientBatchFails += 1;
+          throw new Error('D1_ERROR: SQLITE_BUSY: database is locked');
+        }
+        return stmts.map(() => ({ meta: { changes: 1, last_row_id: 9 } }));
+      },
     });
 
     const factory = new D1PluginDatabaseFactory(db);
@@ -167,6 +174,7 @@ describe('D1PluginDatabasePort and migrations behavioral branch coverage', () =>
       { sql: 'DELETE FROM plugin_demo_items' },
     ]);
     expect(batchRes).toHaveLength(2);
+    expect(transientBatchFails).toBe(1);
 
     const exec = createD1PluginMigrationExecutor(db);
     expect(await exec.listAppliedMigrations()).toEqual([]);

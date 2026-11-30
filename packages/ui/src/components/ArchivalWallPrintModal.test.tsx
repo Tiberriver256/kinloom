@@ -205,6 +205,7 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
     expect(container.textContent).toContain('3 lives');
     expect(container.textContent).toContain('1 living redacted');
     expect(container.textContent).toContain('1:1 Print Scale');
+    expect(container.textContent).toContain('4800 × 3000\u00A0px');
 
     const preview = container.querySelector('[data-testid="wall-print-svg-preview"]');
     expect(preview?.innerHTML).toContain('<svg');
@@ -280,7 +281,7 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
     vi.unstubAllGlobals();
   });
 
-  it('switches across all 5 presets (mouse & keyboard radiogroup), zooms/pans preview, changes controls, and closes on Escape', () => {
+  it('switches across all 5 presets, 3 palettes, and 6 sheet sizes, pans/zooms via pointer and keyboard, and closes on Escape', () => {
     const bundle = createTestBundle(true);
     const onClose = vi.fn();
 
@@ -296,6 +297,7 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
       );
     });
 
+    const dialog = container.querySelector('dialog');
     const radios = [...container.querySelectorAll<HTMLButtonElement>('button[role="radio"]')];
     expect(radios.length).toBe(5);
 
@@ -316,6 +318,26 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
       expect(container.querySelector('h2')?.textContent).toBe(expectedPlates[i]);
       expect(container.querySelector('[data-testid="wall-print-svg-preview"]')?.innerHTML).toContain('<svg');
     }
+
+    // Palette buttons sync with preset defaults and switch live between Parchment, Nocturne, and Blueprint
+    const paletteBtns = [...container.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')];
+    expect(paletteBtns.length).toBe(3);
+    expect(paletteBtns[0]?.textContent).toBe('Parchment');
+    expect(paletteBtns[1]?.textContent).toBe('Nocturne');
+    expect(paletteBtns[2]?.textContent).toBe('Blueprint');
+    expect(paletteBtns[0]?.getAttribute('aria-pressed')).toBe('true');
+
+    act(() => {
+      paletteBtns[2]?.click();
+    });
+    expect(paletteBtns[2]?.getAttribute('aria-pressed')).toBe('true');
+    expect(container.querySelector('[data-testid="wall-print-svg-preview"]')?.innerHTML).toContain('#0D2B45');
+
+    // Selecting Celestial Ahnentafel auto-syncs palette to Nocturne
+    act(() => {
+      radios[3]?.click();
+    });
+    expect(paletteBtns[1]?.getAttribute('aria-pressed')).toBe('true');
 
     // WAI-ARIA keyboard arrow/Home/End navigation on role="radiogroup"
     const radioGroup = container.querySelector('[role="radiogroup"]');
@@ -341,7 +363,7 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
     });
     expect(container.querySelector('h2')?.textContent).toBe('Braided Lithograph');
 
-    // Interactive preview zoom & pointer drag-to-pan
+    // Interactive preview zoom & pointer/keyboard pan
     const zoomInBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Zoom in preview"]');
     const zoomOutBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Zoom out preview"]');
     const resetZoomBtn = container.querySelector<HTMLButtonElement>(
@@ -385,28 +407,39 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
       previewWrap?.dispatchEvent(upEvt);
     });
 
-    // Zoom out back to 1x resets pan cleanly; zoom in + reset button also resets cleanly
+    // Keyboard +/-/0 and Arrow-key panning on dialog
     act(() => {
-      zoomOutBtn?.click();
+      dialog?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+      dialog?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    });
+    expect(previewFrame?.style.transform).toContain('translate(-13px, 23px)');
+    act(() => {
+      dialog?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      dialog?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+    });
+    expect(previewFrame?.style.transform).toContain('translate(35px, -25px)');
+    act(() => {
+      dialog?.dispatchEvent(new KeyboardEvent('keydown', { key: '+', bubbles: true }));
+    });
+    expect(resetZoomBtn?.textContent).toBe('225%');
+    act(() => {
+      dialog?.dispatchEvent(new KeyboardEvent('keydown', { key: '-', bubbles: true }));
+    });
+    expect(resetZoomBtn?.textContent).toBe('150%');
+    act(() => {
+      dialog?.dispatchEvent(new KeyboardEvent('keydown', { key: '0', bubbles: true }));
     });
     expect(resetZoomBtn?.textContent).toBe('Fit');
     expect(previewFrame?.style.transform).toBe('');
 
-    act(() => {
-      zoomInBtn?.click();
-    });
-    expect(resetZoomBtn?.textContent).toBe('150%');
-    act(() => {
-      resetZoomBtn?.click();
-    });
-    expect(resetZoomBtn?.textContent).toBe('Fit');
-
     const selects = [...container.querySelectorAll<HTMLSelectElement>('select')];
     expect(selects.length).toBe(2);
+    expect(selects[0]?.options.length).toBe(6);
+
     act(() => {
       const sizeSelect = selects[0];
       if (sizeSelect) {
-        sizeSelect.value = '24x36';
+        sizeSelect.value = '18x24';
         sizeSelect.dispatchEvent(new Event('change', { bubbles: true }));
       }
       const focalSelect = selects[1];
@@ -415,7 +448,10 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
         focalSelect.dispatchEvent(new Event('change', { bubbles: true }));
       }
     });
-    expect(container.textContent).toContain('24" × 36" Vertical Roll');
+    expect(container.textContent).toContain('18" × 24" Gallery Frame');
+    expect(container.querySelector('[data-testid="wall-print-svg-preview"]')?.innerHTML).toContain(
+      'viewBox="0 0 1800 2400"'
+    );
 
     const checkboxes = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
     expect(checkboxes.length).toBe(2);
@@ -431,7 +467,7 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('triggers SVG download, PNG export (preserving button label while busy + error cases), and Print/Save PDF actions', () => {
+  it('triggers SVG download (with palette suffix when non-default), PNG export, and A2/inch Print PDF actions', () => {
     const bundle = createTestBundle(true);
     const createObjectURL = vi.fn(() => 'blob:mock-url');
     const revokeObjectURL = vi.fn();
@@ -456,6 +492,23 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
     expect(anchorClickSpy).toHaveBeenCalled();
     expect(container.textContent).toContain('Downloaded kinloom-spacetime-tapestry-48x30.svg');
 
+    // Switch to Blueprint palette + A2 sheet and verify palette-suffixed filename & metric @page rule
+    const blueprintBtn = [...container.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')].find(
+      (b) => b.textContent === 'Blueprint'
+    );
+    const sizeSelect = container.querySelector<HTMLSelectElement>('select');
+    act(() => {
+      blueprintBtn?.click();
+      if (sizeSelect) {
+        sizeSelect.value = 'a2';
+        sizeSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+    act(() => {
+      svgBtn?.click();
+    });
+    expect(container.textContent).toContain('Downloaded kinloom-spacetime-tapestry-blueprint-a2.svg');
+
     const openSpy = vi.spyOn(window, 'open').mockReturnValue(null);
     act(() => {
       pdfBtn?.click();
@@ -472,7 +525,20 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
       pdfBtn?.click();
     });
     expect(mockPrintWin.print).toHaveBeenCalledTimes(1);
+    expect(mockPrintWin.document.write).toHaveBeenCalledWith(expect.stringContaining('420mm 594mm'));
     expect(container.textContent).toContain('Opened print dialog');
+
+    // Reset back to default 48x30 Parchment for PNG export test cases
+    const parchmentBtn = [...container.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')].find(
+      (b) => b.textContent === 'Parchment'
+    );
+    act(() => {
+      parchmentBtn?.click();
+      if (sizeSelect) {
+        sizeSelect.value = '48x30';
+        sizeSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
 
     const origImage = globalThis.Image;
     const drawImage = vi.fn();
@@ -483,7 +549,6 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
       cb(new Blob(['png'], { type: 'image/png' }));
     });
 
-    // Deferred image load verifies button label remains intact ('Download Print PNG') during export
     let pendingImgLoad: (() => void) | null = null;
     class MockDeferredImage {
       onload: (() => void) | null = null;
@@ -519,7 +584,6 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
     }
     globalThis.Image = MockSuccessImage as unknown as typeof Image;
 
-    // Null blob branch
     toBlobSpy.mockImplementationOnce((cb) => {
       cb(null);
     });
@@ -528,14 +592,12 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
     });
     expect(container.textContent).toContain('Unable to encode PNG image.');
 
-    // Null canvas context branch
     ctxSpy.mockReturnValueOnce(null);
     act(() => {
       pngBtn?.click();
     });
     expect(container.textContent).toContain('Canvas rendering is unavailable');
 
-    // Exception thrown during drawImage
     drawImage.mockImplementationOnce(() => {
       throw new Error('tainted canvas');
     });
@@ -544,7 +606,6 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
     });
     expect(container.textContent).toContain('PNG export failed');
 
-    // Error branch for PNG image load
     class MockErrorImage {
       onload: (() => void) | null = null;
       onerror: (() => void) | null = null;

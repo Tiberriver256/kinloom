@@ -178,7 +178,7 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     document.execCommand = origExec;
   });
 
-  it('pre-mints personal invite on open, triggers navigator.share synchronously, handles living cue, and toggles plain link', async () => {
+  it('pre-mints personal invite on open, triggers navigator.share synchronously, handles living cue, and toggles recipient link radiogroup via click and keyboard', async () => {
     const shareMock = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'share', { configurable: true, value: shareMock });
     Object.defineProperty(navigator, 'canShare', { configurable: true, value: undefined });
@@ -264,10 +264,23 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     );
     expect(document.body.textContent).toContain('Shared.');
 
-    const checkbox = document.body.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    const radioGroup = document.body.querySelector<HTMLElement>(
+      '[role="radiogroup"][aria-label="Recipient link type"]'
+    );
+    const radios = [...document.body.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+    const guestPassRadio = radios.find((r) => r.textContent?.includes('Family Guest Pass'));
+    const memberLinkRadio = radios.find((r) => r.textContent?.includes('Has an Account'));
+    expect(guestPassRadio?.getAttribute('aria-checked')).toBe('true');
+    expect(memberLinkRadio?.getAttribute('aria-checked')).toBe('false');
+
     act(() => {
-      checkbox?.click();
+      memberLinkRadio?.click();
     });
+    expect(memberLinkRadio?.getAttribute('aria-checked')).toBe('true');
+    expect(document.body.textContent).toContain(
+      'Sends a regular page link — they’ll sign in with their existing account.'
+    );
+
     await act(async () => {
       shareBtn?.click();
       await Promise.resolve();
@@ -277,6 +290,12 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
         url: expect.stringMatching(/\/person\/arthur-stout$/),
       })
     );
+
+    act(() => {
+      radioGroup?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    });
+    expect(guestPassRadio?.getAttribute('aria-checked')).toBe('true');
+    expect(document.activeElement).toBe(guestPassRadio);
 
     act(() => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
@@ -360,8 +379,14 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       await Promise.resolve();
     });
 
-    // While preparing link, clicking Open Email App prevents default navigation
+    // While preparing link, clicking Open Email App prevents default navigation and primary CTA is disabled
     expect(document.body.textContent).toContain('Preparing link…');
+    const pendingCopyBtn = document.body.querySelector<HTMLButtonElement>(
+      '[data-testid="share-copy-link-btn"]'
+    );
+    expect(pendingCopyBtn?.disabled).toBe(true);
+    expect(pendingCopyBtn?.getAttribute('aria-busy')).toBe('true');
+
     const pendingMailLink = [...document.body.querySelectorAll<HTMLAnchorElement>('a')].find((a) =>
       a.textContent?.includes('Open Email App')
     );
@@ -401,6 +426,7 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     });
     expect(clipboardSpy).toHaveBeenCalledWith(fullShareUrl);
     expect(copyBtn?.textContent).toContain('Link Copied');
+    expect(copyBtn?.querySelector('svg')).not.toBeNull();
 
     act(() => {
       vi.advanceTimersByTime(2300);

@@ -278,7 +278,7 @@ describe('kinshipLoomModel pure layout, label collision avoidance & spotlight (#
 });
 
 describe('TreeKinshipLoom component & TreePage integration (#72, #123)', () => {
-  it('supports Trace My Thread spotlight, r=14 touch targets, zoom controls, and touch-friendly hint without redundant bar buttons', () => {
+  it('supports Trace My Thread spotlight, >= 44x44px touch targets, zoom controls, and touch-friendly hint without redundant bar buttons', () => {
     const { model } = buildMultiBranchModel();
     const onSelectPerson = vi.fn();
 
@@ -302,12 +302,13 @@ describe('TreeKinshipLoom component & TreePage integration (#72, #123)', () => {
     expect(barButtons).not.toContain('Detail Chart');
     expect(barButtons).not.toContain('Reading Roll');
 
-    // Every ancestor node includes a transparent r=14 (>= 28x28px) touch hit circle
+    // Every ancestor node includes a >= 44x44px (r >= 22) touch hit circle
     const nodeGroups = [...container.querySelectorAll<SVGGElement>('[data-person-id]')];
     expect(nodeGroups).toHaveLength(5);
     for (const group of nodeGroups) {
-      const hitCircle = group.querySelector<SVGCircleElement>('circle[r="14"]');
+      const hitCircle = group.querySelector<SVGCircleElement>('circle.kinship-loom-hit-target');
       expect(hitCircle).not.toBeNull();
+      expect(Number(hitCircle?.getAttribute('r'))).toBeGreaterThanOrEqual(22);
     }
 
     // Zoom controls (+, −, Fit)
@@ -478,9 +479,9 @@ describe('TreeKinshipLoom component & TreePage integration (#72, #123)', () => {
     expect(container.querySelector('section[aria-label*="Kinship Loom"]')).toBeNull();
   });
 
-  it('initializes fit zoom on mobile viewports and renders focal anchor label at rest on large trees', () => {
+  it('uses portrait-proportioned fit layout on narrow mobile viewports and updates on resize', () => {
     const origWidth = window.innerWidth;
-    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 360 });
     try {
       const manyPeople: Person[] = Array.from({ length: 30 }, (_, idx) =>
         makePerson({
@@ -514,8 +515,16 @@ describe('TreeKinshipLoom component & TreePage integration (#72, #123)', () => {
       const svg = container.querySelector<SVGSVGElement>('svg');
       expect(section?.getAttribute('data-zoom-mode')).toBe('fit');
       expect(svg?.classList.contains('is-fit')).toBe(true);
+      expect(svg?.getAttribute('viewBox')).toBe('0 0 440 660');
       const anchorNode = container.querySelector<SVGGElement>('[data-person-id="per_many_10"]');
       expect(anchorNode?.textContent).toContain('Ancestor 10');
+      expect(anchorNode?.querySelector('circle.kinship-loom-hit-target')?.getAttribute('r')).toBe('30');
+
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
+      act(() => {
+        window.dispatchEvent(new Event('resize'));
+      });
+      expect(svg?.getAttribute('viewBox')).toBe('0 0 960 640');
     } finally {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: origWidth });
     }
@@ -523,7 +532,7 @@ describe('TreeKinshipLoom component & TreePage integration (#72, #123)', () => {
 });
 
 describe('TreeKinshipLoom pointer-type hover scoping & clickable person labels', () => {
-  it('activates hover spotlight only for mouse pointers, ignores synthetic touch hover, and selects via name label click', () => {
+  it('activates hover spotlight only for mouse pointers, ignores synthetic touch hover, and selects via name label or leader bridge click', () => {
     const { model } = buildMultiBranchModel();
     const onSelectPerson = vi.fn();
 
@@ -566,13 +575,17 @@ describe('TreeKinshipLoom pointer-type hover scoping & clickable person labels',
     });
     expect(container.textContent).not.toContain('Trace My Thread:');
 
-    // Clicking directly on the SVG text label selects the person
+    // Clicking on either the SVG text label or the hit-bridge rect between dot and label selects the person
     const labelText = thomasNode?.querySelector('text');
+    const hitBridge = thomasNode?.querySelector('rect.kinship-loom-hit-bridge');
     expect(labelText).not.toBeNull();
+    expect(hitBridge).not.toBeNull();
     act(() => {
       labelText?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      hitBridge?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
-    expect(onSelectPerson).toHaveBeenCalledTimes(1);
+    expect(onSelectPerson).toHaveBeenCalledTimes(2);
     expect(onSelectPerson.mock.calls[0]?.[0]?.id).toBe('per_alder_child');
+    expect(onSelectPerson.mock.calls[1]?.[0]?.id).toBe('per_alder_child');
   });
 });

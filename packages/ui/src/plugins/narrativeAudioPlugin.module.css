@@ -280,7 +280,7 @@
   left: 0;
   right: 0;
   bottom: 0;
-  z-index: 45;
+  z-index: 30;
   color-scheme: dark;
   background: var(--surface-chrome-bar);
   color: var(--text-chrome-bar);
@@ -528,13 +528,19 @@
   }
 
   .narrative-audio-dock-inner {
-    padding: 4px 10px calc(6px + env(safe-area-inset-bottom, 0px));
-    gap: 4px 8px;
+    padding: 3px 10px calc(4px + env(safe-area-inset-bottom, 0px));
+    gap: 2px 8px;
   }
 
   .narrative-audio-dock-meta {
     flex: 1 1 100%;
     gap: 8px;
+  }
+
+  .narrative-audio-dock-title,
+  .narrative-audio-dock-sub,
+  .narrative-audio-dock-error {
+    line-height: 1.25;
   }
 
   .narrative-audio-dock-sub {

@@ -14,7 +14,9 @@ function rootLooksBlank(): { blank: boolean; detail: string } {
   const { height } = root.getBoundingClientRect();
   const rootText = (root.textContent ?? '').trim();
   const hasLoadingOrError = Boolean(
-    root.querySelector('.archive-loading-shell, .archive-recovery-card, .archive-error-box')
+    root.querySelector(
+      '[data-testid="archive-recovery-card"], [class*="archive-loading-shell"], [class*="archive-recovery-card"], [class*="archive-error-box"], dialog[open]'
+    )
   );
   const hasVisibleContent =
     childCount > 0 && height > MIN_ROOT_HEIGHT_PX && (rootText.length > 0 || hasLoadingOrError);

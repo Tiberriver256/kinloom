@@ -21,11 +21,18 @@ import overlayStyles from '../styles/Overlays.module.css';
 import { PersonPortrait } from './atoms/PersonPortrait.js';
 import searchModalStyles from './GlobalSearchModal.module.css';
 
+const RESULT_GROUP_ORDER: readonly SearchResultKind[] = ['person', 'place', 'event', 'reading'];
+
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function renderHighlightedText(text: string, rawQuery: string, markClassName: string): React.ReactNode {
+function normalizeEllipsis(text: string): string {
+  return text.replace(/\.{3}/g, '…');
+}
+
+function renderHighlightedText(rawText: string, rawQuery: string, markClassName: string): React.ReactNode {
+  const text = normalizeEllipsis(rawText);
   const terms = rawQuery
     .trim()
     .split(/\s+/)
@@ -60,6 +67,7 @@ export const GlobalSearchModal: React.FC = () => {
   const navigate = useNavigate();
   const listboxId = useId();
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const keyboardNavPendingRef = useRef(false);
   const [query, setQuery] = useState('');
   const [activeIdx, setActiveIdx] = useState(0);
 
@@ -130,7 +138,7 @@ export const GlobalSearchModal: React.FC = () => {
     return Object.values(readings.documents).reduce((a, d) => a + d.pages.length, 0);
   }, [readings]);
 
-  const results = useMemo(
+  const rawResults = useMemo(
     () =>
       searchArchive({
         query,
@@ -141,6 +149,17 @@ export const GlobalSearchModal: React.FC = () => {
       }),
     [query, bundle, placesById, readings]
   );
+
+  const grouped = useMemo(
+    () =>
+      RESULT_GROUP_ORDER.map((kind) => ({
+        kind,
+        items: rawResults.filter((r) => r.kind === kind),
+      })).filter((g) => g.items.length > 0),
+    [rawResults]
+  );
+
+  const results = useMemo(() => grouped.flatMap((g) => g.items), [grouped]);
 
   const searchable = isSearchableQuery(query);
 
@@ -201,17 +220,37 @@ export const GlobalSearchModal: React.FC = () => {
     [closeSearch, openSourceReader, navigate]
   );
 
+  // Keep keyboard-selected option scrolled into view inside the scrollable results pane
+  useEffect(() => {
+    if (!searchOpen || !searchable || results.length === 0 || !keyboardNavPendingRef.current) {
+      return;
+    }
+    keyboardNavPendingRef.current = false;
+    const activeEl = dialogRef.current?.querySelector<HTMLElement>(
+      `#${CSS.escape(`${listboxId}-option-${activeIdx}`)}`
+    );
+    if (activeEl && typeof activeEl.scrollIntoView === 'function') {
+      activeEl.scrollIntoView({ block: 'nearest', behavior: 'auto' });
+    }
+  }, [searchOpen, searchable, results.length, activeIdx, listboxId, dialogRef]);
+
   useEffect(() => {
     if (!searchOpen) {
       return undefined;
     }
     const onKeyDown = (e: KeyboardEvent): void => {
       if (e.key === 'ArrowDown') {
-        e.preventDefault();
-        setActiveIdx((i) => searchNavNext(i, results.length));
+        if (results.length > 0) {
+          e.preventDefault();
+          keyboardNavPendingRef.current = true;
+          setActiveIdx((i) => searchNavNext(i, results.length));
+        }
       } else if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        setActiveIdx((i) => searchNavPrev(i));
+        if (results.length > 0) {
+          e.preventDefault();
+          keyboardNavPendingRef.current = true;
+          setActiveIdx((i) => searchNavPrev(i));
+        }
       } else if (e.key === 'Enter' && document.activeElement === inputRef.current && results[activeIdx]) {
         e.preventDefault();
         activateResult(results[activeIdx]);
@@ -237,21 +276,16 @@ export const GlobalSearchModal: React.FC = () => {
     return null;
   }
 
-  const grouped = (['person', 'place', 'event', 'reading'] as SearchResultKind[])
-    .map((kind) => ({
-      kind,
-      items: results.filter((r) => r.kind === kind),
-    }))
-    .filter((g) => g.items.length > 0);
-
+  const trimmedQuery = query.trim();
   const activeOptionId = searchable && results[activeIdx] ? `${listboxId}-option-${activeIdx}` : undefined;
   const liveCountAnnouncement = searchable
     ? results.length === 0
-      ? `No results for ${query.trim()}`
-      : `${results.length} matching ${results.length === 1 ? 'result' : 'results'} for ${query.trim()}`
+      ? `No results for ${trimmedQuery}`
+      : `${results.length} matching ${results.length === 1 ? 'result' : 'results'} for ${trimmedQuery}`
     : '';
   const markClass = cx(searchModalStyles, 'global-search-mark');
   const hasPreview = Boolean(previewSlip);
+  const showResultShortcuts = !searchable || results.length > 0;
 
   return (
     <dialog
@@ -295,6 +329,7 @@ export const GlobalSearchModal: React.FC = () => {
               type="button"
               className={cx(searchModalStyles, 'global-search-clear-btn')}
               aria-label="Clear search"
+              title="Clear search"
               onClick={() => {
                 setQuery('');
                 inputRef.current?.focus();
@@ -331,7 +366,37 @@ export const GlobalSearchModal: React.FC = () => {
             <>
               {results.length === 0 && (
                 <div className={cx(searchModalStyles, 'global-search-empty')}>
-                  {KINLOOM_VOCABULARY.search.emptyPrefix} “{query}”.
+                  <p className={cx(searchModalStyles, 'global-search-empty-title')}>
+                    {KINLOOM_VOCABULARY.search.emptyPrefix} “{trimmedQuery}”.
+                  </p>
+                  <p className={cx(searchModalStyles, 'global-search-empty-hint')}>
+                    Check the spelling, try a surname, town, or year, or jump to a suggested search below.
+                  </p>
+                  <div className="kl-cluster">
+                    <button
+                      type="button"
+                      className={cx(searchModalStyles, 'global-search-suggestion-chip is-reset')}
+                      onClick={() => {
+                        setQuery('');
+                        inputRef.current?.focus();
+                      }}
+                    >
+                      Clear search
+                    </button>
+                    {quickQueries.slice(0, 4).map((q) => (
+                      <button
+                        key={`empty-${q}`}
+                        type="button"
+                        className={cx(searchModalStyles, 'global-search-suggestion-chip')}
+                        onClick={() => {
+                          setQuery(q);
+                          inputRef.current?.focus();
+                        }}
+                      >
+                        {q}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
               {results.length > 0 && (
@@ -343,12 +408,12 @@ export const GlobalSearchModal: React.FC = () => {
                     className={cx(searchModalStyles, 'global-search-groups')}
                   >
                     {grouped.map((group) => (
-                      <div key={group.kind} className={'global-search-group'}>
+                      <div key={group.kind} className={cx(searchModalStyles, 'global-search-group')}>
                         <div className={cx(searchModalStyles, 'global-search-group-title')}>
                           {SEARCH_KIND_LABELS[group.kind]} ({group.items.length})
                         </div>
                         {group.items.map((item) => {
-                          const flatIdx = results.findIndex((r) => r.id === item.id);
+                          const flatIdx = results.indexOf(item);
                           const isActive = flatIdx === activeIdx;
                           return (
                             <button
@@ -368,14 +433,14 @@ export const GlobalSearchModal: React.FC = () => {
                                 activateResult(item);
                               }}
                             >
-                              <div className={'global-search-item-title'}>
+                              <div className={cx(searchModalStyles, 'global-search-item-title')}>
                                 {renderHighlightedText(item.title, query, markClass)}
                               </div>
-                              <div className={'global-search-item-sub'}>
+                              <div className={cx(searchModalStyles, 'global-search-item-sub')}>
                                 {renderHighlightedText(item.subtitle, query, markClass)}
                               </div>
                               {item.snippet && (
-                                <div className={'global-search-item-snippet'}>
+                                <div className={cx(searchModalStyles, 'global-search-item-snippet')}>
                                   {renderHighlightedText(item.snippet, query, markClass)}
                                 </div>
                               )}
@@ -435,7 +500,7 @@ export const GlobalSearchModal: React.FC = () => {
 
                       {previewSlip.excerpt && (
                         <p className={cx(searchModalStyles, 'global-search-preview-excerpt')}>
-                          {previewSlip.excerpt}
+                          {normalizeEllipsis(previewSlip.excerpt)}
                         </p>
                       )}
 
@@ -531,8 +596,9 @@ export const GlobalSearchModal: React.FC = () => {
                 aria-label="Suggested searches"
               >
                 <div className={cx(searchModalStyles, 'global-search-section-label')}>
-                  TRY SEARCHING ACROSS PEOPLE, PLACES, EVENTS &amp;{' '}
-                  {totalSourcePages > 0 ? `${totalSourcePages} SOURCE PAGES:` : 'SOURCE PAGES:'}
+                  {totalSourcePages > 0
+                    ? `Try searching people, places, events & ${totalSourcePages} source pages`
+                    : 'Try searching people, places, events & source pages'}
                 </div>
                 {quickQueries.length > 0 && (
                   <div className="kl-cluster">
@@ -543,6 +609,7 @@ export const GlobalSearchModal: React.FC = () => {
                         className={cx(searchModalStyles, 'global-search-suggestion-chip')}
                         onClick={() => {
                           setQuery(q);
+                          inputRef.current?.focus();
                         }}
                       >
                         {q}
@@ -563,29 +630,33 @@ export const GlobalSearchModal: React.FC = () => {
 
         <div className={cx(searchModalStyles, 'global-search-footer')}>
           <span className={cx(searchModalStyles, 'global-search-kbd-hint')}>
-            <kbd translate="no" className="kl-kbd">
-              ↑
-            </kbd>
-            <kbd translate="no" className="kl-kbd">
-              ↓
-            </kbd>{' '}
-            navigate ·{' '}
-            <kbd translate="no" className="kl-kbd">
-              Enter
-            </kbd>{' '}
-            open ·{' '}
-            <kbd translate="no" className="kl-kbd">
-              T
-            </kbd>
-            /
-            <kbd translate="no" className="kl-kbd">
-              M
-            </kbd>
-            /
-            <kbd translate="no" className="kl-kbd">
-              K
-            </kbd>{' '}
-            jump ·{' '}
+            {showResultShortcuts && (
+              <>
+                <kbd translate="no" className="kl-kbd">
+                  ↑
+                </kbd>
+                <kbd translate="no" className="kl-kbd">
+                  ↓
+                </kbd>{' '}
+                navigate ·{' '}
+                <kbd translate="no" className="kl-kbd">
+                  Enter
+                </kbd>{' '}
+                open ·{' '}
+                <kbd translate="no" className="kl-kbd">
+                  T
+                </kbd>
+                /
+                <kbd translate="no" className="kl-kbd">
+                  M
+                </kbd>
+                /
+                <kbd translate="no" className="kl-kbd">
+                  K
+                </kbd>{' '}
+                jump ·{' '}
+              </>
+            )}
             <kbd translate="no" className="kl-kbd">
               {'⌘\u00A0K'}
             </kbd>{' '}
@@ -595,7 +666,7 @@ export const GlobalSearchModal: React.FC = () => {
             </kbd>{' '}
             close
           </span>
-          <span>
+          <span className={cx(searchModalStyles, 'global-search-count')}>
             {searchable
               ? results.length === 0
                 ? 'No matching results'

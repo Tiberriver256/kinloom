@@ -33,6 +33,7 @@ export interface UpdateRecipeRepoInput {
 export interface ListRecipesQuery {
   readonly q?: string | undefined;
   readonly course?: RecipeCourse | undefined;
+  readonly era?: string | undefined;
   readonly tag?: string | undefined;
   readonly attributed_person_id?: string | undefined;
   readonly favorites_for_actor_key?: string | undefined;
@@ -197,7 +198,7 @@ export interface RecipesRepository {
 
 /**
  * Shared search matcher used by both InMemory and SQL repositories to guarantee
- * identical substring matching semantics on title, summary, provenance_note, and tags.
+ * identical substring matching semantics on title, summary, provenance_note, source_era, and tags.
  */
 export function matchesRecipeSearchQuery(recipe: RecipeRecord, rawQuery: string): boolean {
   const needle = rawQuery.trim().toLowerCase();
@@ -207,7 +208,8 @@ export function matchesRecipeSearchQuery(recipe: RecipeRecord, rawQuery: string)
   if (
     recipe.title.toLowerCase().includes(needle) ||
     recipe.summary.toLowerCase().includes(needle) ||
-    recipe.provenance_note.toLowerCase().includes(needle)
+    recipe.provenance_note.toLowerCase().includes(needle) ||
+    recipe.source_era.toLowerCase().includes(needle)
   ) {
     return true;
   }

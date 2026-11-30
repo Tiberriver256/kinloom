@@ -43,6 +43,7 @@
   min-height: var(--control-height-md);
   text-align: center;
   background: var(--surface-overlay-card);
+  background-clip: padding-box;
   border: var(--border-width-thin) solid var(--border-decorative);
   border-radius: var(--radius-control);
   box-shadow: var(--shadow-card);
@@ -53,10 +54,6 @@
   font-weight: 600;
 }
 
-.tree-controls :global(.pill-btn):hover {
-  border-color: var(--border-control);
-}
-
 .tree-popover {
   position: absolute;
   top: 16px;
@@ -64,6 +61,7 @@
   z-index: 25;
   width: 312px;
   background: var(--surface-card);
+  background-clip: padding-box;
   border: var(--border-width-thin) solid var(--border-decorative);
   border-radius: var(--radius-control);
   padding: 14px 16px;
@@ -75,10 +73,17 @@
   border-radius: var(--radius-control);
   padding: 4px 9px;
   background: var(--surface-tint-subtle);
+  background-clip: padding-box;
 }
 
-.map-bordered-btn:hover {
-  border-color: var(--border-control);
+@media (hover: hover) and (pointer: fine) {
+  .tree-controls :global(.pill-btn):hover {
+    border-color: var(--border-control);
+  }
+
+  .map-bordered-btn:hover {
+    border-color: var(--border-control);
+  }
 }
 
 .map-bordered-btn:global(.active) {

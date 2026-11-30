@@ -72,6 +72,8 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
 }) => {
   const filtersPanelId = useId();
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  const [desktopSearchOpen, setDesktopSearchOpen] = useState(false);
+  const [anchorPopoverOpen, setAnchorPopoverOpen] = useState(false);
   const localShellRef = useRef<HTMLDivElement | null>(null);
   const filtersTriggerRef = useRef<HTMLButtonElement | null>(null);
 
@@ -94,6 +96,8 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
     (showAnchorPicker && activeAnchor !== null ? 1 : 0) +
     (maxGenerations !== null ? 1 : 0) +
     (searchQuery.trim().length > 0 ? 1 : 0);
+
+  const hasOpenPopover = mobileFiltersOpen || mobileSearchOpen || desktopSearchOpen || anchorPopoverOpen;
 
   useEffect(() => {
     if (!mobileFiltersOpen) {
@@ -122,7 +126,10 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
   return (
     <div
       ref={assignShellRef}
-      className={cx(treeToolbarStyles, `tree-toolbar-shell${mobileFiltersOpen ? ' is-filters-open' : ''}`)}
+      className={cx(
+        treeToolbarStyles,
+        `tree-toolbar-shell${mobileFiltersOpen ? ' is-filters-open' : ''}${hasOpenPopover ? ' is-popover-open' : ''}`
+      )}
     >
       <div
         className={cx(treeToolbarStyles, 'tree-toolbar')}
@@ -185,7 +192,9 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
                   onModeChange('spine');
                 }}
               >
-                Direct<span className={cx(treeToolbarStyles, 'tree-seg-detail')}> Line</span>
+                <span>
+                  Direct<span className={cx(treeToolbarStyles, 'tree-seg-detail')}> Line</span>
+                </span>
               </button>
               <button
                 type="button"
@@ -196,7 +205,9 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
                   onModeChange('full');
                 }}
               >
-                Full<span className={cx(treeToolbarStyles, 'tree-seg-detail')}> Tree ({activeCount})</span>
+                <span>
+                  Full<span className={cx(treeToolbarStyles, 'tree-seg-detail')}> Tree ({activeCount})</span>
+                </span>
               </button>
             </div>
           )}
@@ -277,6 +288,7 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
             }}
             mobileOpen={mobileSearchOpen}
             onMobileOpenChange={onMobileSearchOpenChange}
+            onDesktopOpenChange={setDesktopSearchOpen}
           />
 
           {populatedBranches.length > 1 && (
@@ -315,6 +327,7 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
               onResetAnchor={onResetAnchor}
               maxGenerations={maxGenerations}
               onMaxGenerationsChange={onMaxGenerationsChange}
+              onOpenChange={setAnchorPopoverOpen}
             />
           )}
 

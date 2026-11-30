@@ -121,6 +121,16 @@ export const RevisionFeedItem: React.FC<{
   const confirmingRev =
     pendingConfirm?.kind === 'revision' && pendingConfirm.rev.revision_id === rev.revision_id;
   const resolvedLink = entityLinkByKey.get(`${rev.entity_type}:${rev.entity_id}`);
+  const payload = rev.after_json ?? rev.before_json;
+  const fallbackKinshipHref =
+    !resolvedLink?.to && rev.entity_type === 'kinship_edge' && payload
+      ? ((typeof payload['from'] === 'string'
+          ? entityLinkByKey.get(`person:${payload['from']}`)?.to
+          : null) ??
+        (typeof payload['to'] === 'string' ? entityLinkByKey.get(`person:${payload['to']}`)?.to : null) ??
+        null)
+      : null;
+  const headlineHref = resolvedLink?.to ?? fallbackKinshipHref;
   const headline = formatRevisionHeadline(rev, entityLinkByKey);
   const hasDirectReview = rev.review?.target_kind === 'revision';
   const showReviewStamp = Boolean(rev.review && (standalone || hasDirectReview));
@@ -140,8 +150,8 @@ export const RevisionFeedItem: React.FC<{
         <div className={cx(wikiPanelStyles, 'wiki-revision-main')}>
           <div className={cx(wikiPanelStyles, 'wiki-report-headline-row')}>
             <h3 className={cx(wikiPanelStyles, 'wiki-report-headline')}>
-              {resolvedLink?.to ? (
-                <Link to={resolvedLink.to} className={cx(wikiPanelStyles, 'wiki-entity-link')}>
+              {headlineHref ? (
+                <Link to={headlineHref} className={cx(wikiPanelStyles, 'wiki-entity-link')}>
                   {headline}
                 </Link>
               ) : (

@@ -1492,3 +1492,123 @@ describe('TreePage URL state persistence, generation depth, drag cleanup & input
     }
   });
 });
+
+describe('Track 03 polish: 2..All depth presets, inline-flex label spacing, full spouse names, and breadcrumb end-scroll', () => {
+  it('offers 2..All default depth presets, elevates toolbar shell when popovers open, renders full spouse names on Roll, and scrolls deep breadcrumbs to end', () => {
+    const baseBundle = buildTestBundle();
+    const longSpouse = makePerson({
+      id: 'p_long_spouse',
+      slug: 'catherine-montgomery-vance',
+      full_name: 'Catherine Elizabeth Montgomery-Vance',
+      lineage_group: 'collateral',
+      birth_year: 1826,
+      death_year: 1899,
+      birth_edtf: '1826',
+      death_edtf: '1899',
+    });
+    const siblingWithLongSpouse = baseBundle.people.find((p) => p.lineage_group === 'collateral');
+    const extraKinship: KinshipEdge[] = siblingWithLongSpouse
+      ? [{ from: siblingWithLongSpouse.id, to: longSpouse.id, relation: 'spouse' }]
+      : [];
+    const bundle: ArchiveBundle = {
+      ...baseBundle,
+      people: [...baseBundle.people, longSpouse],
+      kinship: [...baseBundle.kinship, ...extraKinship],
+    };
+
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    try {
+      act(() => {
+        root.render(
+          <MemoryRouter initialEntries={['/tree?surface=roll&mode=spine']}>
+            <ArchiveProvider
+              siteConfig={TEST_SITE_CONFIG}
+              initialBundle={bundle}
+              initialReadings={{ version: 1, documents: {}, event_page_map: {} }}
+              session={null}
+            >
+              <TreePage />
+            </ArchiveProvider>
+          </MemoryRouter>
+        );
+      });
+
+      // 1. Direct Line / Full Tree buttons preserve ASCII space inside a wrapper span for inline-flex safety
+      const scopeButtons = [
+        ...container.querySelectorAll<HTMLButtonElement>('[aria-label="Lineage scope"] button'),
+      ];
+      expect(scopeButtons[0]?.textContent).toBe('Direct Line');
+      expect(scopeButtons[1]?.textContent).toMatch(/^Full Tree \(\d+\)$/);
+
+      // 2. Default depth presets include 2..All (All, 2 gen, 3 gen, 5 gen, 8 gen) and elevate .tree-toolbar-shell
+      const toolbarShell = container.querySelector<HTMLElement>('.tree-toolbar-shell');
+      expect(toolbarShell?.classList.contains('is-popover-open')).toBe(false);
+      const anchorTrigger = container.querySelector<HTMLButtonElement>('.tree-anchor-trigger');
+      act(() => {
+        anchorTrigger?.click();
+      });
+      expect(toolbarShell?.classList.contains('is-popover-open')).toBe(true);
+      const depthLabels = [
+        ...container.querySelectorAll<HTMLButtonElement>('[aria-label="Generation depth"] button'),
+      ].map((b) => b.textContent?.trim());
+      expect(depthLabels).toEqual(['All', '2 gen', '3 gen', '5 gen', '8 gen']);
+
+      // Close anchor popover
+      act(() => {
+        anchorTrigger?.click();
+      });
+      expect(toolbarShell?.classList.contains('is-popover-open')).toBe(false);
+
+      // 3. Expand collateral children on Pedigree Roll and verify full spouse name (>26 chars) is rendered untruncated
+      const siblingToggle = container.querySelector<HTMLButtonElement>('.tree-sibling-pill');
+      expect(siblingToggle).not.toBeNull();
+      act(() => {
+        siblingToggle?.click();
+      });
+      if (siblingWithLongSpouse) {
+        const spouseTexts = [
+          ...container.querySelectorAll<HTMLElement>('.tree-hanging-grid .tree-roll-card-spouse'),
+        ].map((el) => el.textContent?.trim());
+        expect(spouseTexts).toContain('m. Catherine Elizabeth Montgomery-Vance');
+      }
+
+      // 4. Selecting a deeper descendant auto-scrolls overflowing ancestor breadcrumb to the focused end
+      const originalScrollWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollWidth');
+      const originalClientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
+      Object.defineProperty(HTMLElement.prototype, 'scrollWidth', { configurable: true, get: () => 360 });
+      Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 180 });
+      try {
+        const cards = [...container.querySelectorAll<HTMLButtonElement>('.tree-roll-card')];
+        const deepestCard = cards.at(-1);
+        act(() => {
+          deepestCard?.click();
+        });
+        const breadcrumbNav = container.querySelector<HTMLElement>('.tree-focus-breadcrumb');
+        if (breadcrumbNav) {
+          expect(breadcrumbNav.scrollLeft).toBe(360);
+        }
+      } finally {
+        if (originalScrollWidth) {
+          Object.defineProperty(HTMLElement.prototype, 'scrollWidth', originalScrollWidth);
+        } else {
+          Reflect.deleteProperty(HTMLElement.prototype, 'scrollWidth');
+        }
+        if (originalClientWidth) {
+          Object.defineProperty(HTMLElement.prototype, 'clientWidth', originalClientWidth);
+        } else {
+          Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth');
+        }
+      }
+    } finally {
+      act(() => {
+        root.unmount();
+      });
+      container.remove();
+      document.documentElement.classList.remove('tree-viewport-lock');
+    }
+  });
+});

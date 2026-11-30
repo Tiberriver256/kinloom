@@ -114,6 +114,7 @@
   align-items: center;
   justify-content: center;
   background: var(--surface-card);
+  background-clip: padding-box;
   border: var(--border-width-thin) solid var(--border-control);
   border-radius: var(--radius-control);
   box-shadow: var(--shadow-card);
@@ -227,14 +228,20 @@
   fill: var(--accent-primary);
 }
 
+.kinship-loom-node:focus-visible {
+  outline: none;
+}
+
 .kinship-loom-node:focus-visible .kinship-loom-dot {
   stroke: var(--action-focus);
   stroke-width: 2.5;
 }
 
-.kinship-loom-node:focus-visible {
-  outline: 2px solid var(--action-focus);
-  outline-offset: 2px;
+.kinship-loom-node:focus-visible .kinship-loom-label-bg {
+  fill: var(--surface-card);
+  fill-opacity: 1;
+  stroke: var(--action-focus);
+  stroke-width: 2;
 }
 
 .kinship-loom-label-leader {
@@ -276,7 +283,7 @@
 
   .kinship-loom-canvas-wrap {
     align-items: flex-start;
-    padding: 12px 12px 76px;
+    padding: 8px 8px 72px;
   }
 
   .kinship-loom-svg:global(.is-fit) {

@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import mediaGalleryStyles from '../../components/MediaGallery.module.css';
 import { MediaPlayer } from '../../components/MediaPlayer.js';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
-import { cx } from '../../lib/cx.js';
+import { cx, joinClasses } from '../../lib/cx.js';
 import { resolveLightboxSwipeDirection, stepLightboxIndex } from '../../lib/lightboxModel.js';
 import { KINLOOM_VOCABULARY, MEDIA_KIND_LABELS } from '../../lib/vocabulary.js';
 import controlStyles from '../../styles/Controls.module.css';
@@ -50,12 +50,14 @@ export const PersonMediaSection: React.FC<PersonMediaSectionProps> = ({
       style={{ scrollMarginTop: 'calc(var(--shell-chrome-offset, var(--topbar-height)) + 16px)' }}
     >
       <div className={cx(mediaGalleryStyles, 'person-media-header')}>
-        <h2 style={{ textWrap: 'balance' }}>{KINLOOM_VOCABULARY.person.photosAndDocumentsHeading}</h2>
+        <h2>{KINLOOM_VOCABULARY.person.photosAndDocumentsHeading}</h2>
         {personMedia.length > 8 && (
           <button
             type="button"
-            className={cx(controlStyles, 'pill-btn print-hide')}
-            style={{ touchAction: 'manipulation', fontVariantNumeric: 'tabular-nums' }}
+            className={joinClasses(
+              cx(controlStyles, 'pill-btn print-hide'),
+              cx(mediaGalleryStyles, 'person-media-show-all-btn')
+            )}
             onClick={onToggleShowAll}
           >
             {showAllMedia ? 'Show Fewer' : `Show All ${personMedia.length}`}
@@ -68,7 +70,6 @@ export const PersonMediaSection: React.FC<PersonMediaSectionProps> = ({
             key={item.id}
             type="button"
             className={cx(mediaGalleryStyles, 'person-media-card')}
-            style={{ touchAction: 'manipulation' }}
             onClick={() => {
               onOpenGalleryIndex(idx);
             }}
@@ -186,24 +187,16 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
     return null;
   }
 
-  const controlBtnStyle: React.CSSProperties = {
-    minHeight: 'var(--control-height-touch)',
-    minWidth: 'var(--control-height-touch)',
-    touchAction: 'manipulation',
-  };
-
   return (
     <dialog
       ref={lightboxDialogRef}
       open
       aria-modal="true"
-      className={cx(overlayStyles, 'lightbox-backdrop photo-lightbox-overlay print-hide')}
+      className={joinClasses(
+        cx(overlayStyles, 'lightbox-backdrop photo-lightbox-overlay print-hide'),
+        cx(mediaGalleryStyles, 'media-lightbox-backdrop')
+      )}
       aria-label={KINLOOM_VOCABULARY.person.mediaLightboxAria}
-      style={{
-        overscrollBehavior: 'contain',
-        padding:
-          'max(12px, env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px)) max(12px, env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px))',
-      }}
     >
       <button
         type="button"
@@ -214,25 +207,24 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
           onSetLightbox({ kind: 'closed' });
         }}
       />
-      <div className={cx(overlayStyles, 'scan-lightbox-card')} style={{ overscrollBehavior: 'contain' }}>
+      <div
+        className={joinClasses(
+          cx(overlayStyles, 'scan-lightbox-card'),
+          cx(mediaGalleryStyles, 'media-lightbox-card')
+        )}
+      >
         <div className={cx(overlayStyles, 'scan-lightbox-header')}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <div className={cx(mediaGalleryStyles, 'media-lightbox-meta-head')}>
             <span
-              className={cx(mediaGalleryStyles, `media-kind-badge kind-${activeLightboxMedia.kind}`)}
-              style={{ position: 'static' }}
+              className={cx(
+                mediaGalleryStyles,
+                `media-kind-badge is-static kind-${activeLightboxMedia.kind}`
+              )}
             >
               {MEDIA_KIND_LABELS[activeLightboxMedia.kind] || activeLightboxMedia.kind}
             </span>
             {lightbox.kind === 'gallery' && (
-              <strong
-                style={{
-                  fontFamily: 'var(--font-mono)',
-                  fontVariantNumeric: 'tabular-nums',
-                  fontSize: '0.78rem',
-                  color: 'var(--text-inverse)',
-                  whiteSpace: 'nowrap',
-                }}
-              >
+              <strong className={cx(mediaGalleryStyles, 'media-lightbox-counter')}>
                 {lightbox.index + 1} / {personMedia.length}
               </strong>
             )}
@@ -241,8 +233,10 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
             {canZoom && (
               <button
                 type="button"
-                className={cx(controlStyles, 'pill-btn')}
-                style={controlBtnStyle}
+                className={joinClasses(
+                  cx(controlStyles, 'pill-btn'),
+                  cx(mediaGalleryStyles, 'media-lightbox-ctrl-btn')
+                )}
                 aria-pressed={isZoomed}
                 aria-label={isZoomed ? 'Reset zoom' : 'Zoom in'}
                 onClick={() => {
@@ -256,8 +250,10 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
               <>
                 <button
                   type="button"
-                  className={cx(controlStyles, 'pill-btn')}
-                  style={controlBtnStyle}
+                  className={joinClasses(
+                    cx(controlStyles, 'pill-btn'),
+                    cx(mediaGalleryStyles, 'media-lightbox-ctrl-btn')
+                  )}
                   aria-label="Previous media item"
                   onClick={() => {
                     stepGallery('prev');
@@ -267,8 +263,10 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
                 </button>
                 <button
                   type="button"
-                  className={cx(controlStyles, 'pill-btn')}
-                  style={controlBtnStyle}
+                  className={joinClasses(
+                    cx(controlStyles, 'pill-btn'),
+                    cx(mediaGalleryStyles, 'media-lightbox-ctrl-btn')
+                  )}
                   aria-label="Next media item"
                   onClick={() => {
                     stepGallery('next');
@@ -281,8 +279,10 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
             <button
               ref={lightboxCloseBtnRef}
               type="button"
-              className={cx(controlStyles, 'pill-btn')}
-              style={controlBtnStyle}
+              className={joinClasses(
+                cx(controlStyles, 'pill-btn'),
+                cx(mediaGalleryStyles, 'media-lightbox-ctrl-btn')
+              )}
               onClick={() => {
                 onSetLightbox({ kind: 'closed' });
               }}
@@ -292,8 +292,10 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
           </div>
         </div>
         <div
-          className={cx(overlayStyles, 'scan-lightbox-scroll')}
-          style={{ overscrollBehavior: 'contain', touchAction: isZoomed ? 'pan-x pan-y' : 'pan-y' }}
+          className={joinClasses(
+            cx(overlayStyles, 'scan-lightbox-scroll'),
+            cx(mediaGalleryStyles, isZoomed ? 'media-lightbox-scroll is-zoomed' : 'media-lightbox-scroll')
+          )}
           onPointerDown={(e) => {
             if (isZoomed || lightbox.kind !== 'gallery' || personMedia.length <= 1) {
               return;
@@ -329,39 +331,18 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
           }}
         >
           <div
-            style={
-              isZoomed
-                ? {
-                    width: '180%',
-                    maxWidth: 'none',
-                    margin: '0 auto',
-                  }
-                : undefined
-            }
+            className={cx(
+              mediaGalleryStyles,
+              isZoomed ? 'media-lightbox-stage is-zoomed' : 'media-lightbox-stage'
+            )}
           >
             <MediaPlayer media={activeLightboxMedia} baseUrl={baseUrl} variant="full" />
           </div>
-          <div style={{ marginTop: 12, padding: '8px 4px' }}>
-            <div
-              style={{
-                fontFamily: 'var(--font-serif)',
-                fontSize: '1.05rem',
-                color: 'var(--surface-header)',
-                fontWeight: 600,
-                textWrap: 'pretty',
-              }}
-            >
+          <div className={cx(mediaGalleryStyles, 'media-lightbox-caption-block')}>
+            <div className={cx(mediaGalleryStyles, 'media-lightbox-caption')}>
               {activeLightboxMedia.caption}
             </div>
-            <div
-              style={{
-                fontFamily: 'var(--font-mono)',
-                fontVariantNumeric: 'tabular-nums',
-                fontSize: '0.74rem',
-                color: 'var(--text-secondary)',
-                marginTop: 4,
-              }}
-            >
+            <div className={cx(mediaGalleryStyles, 'media-lightbox-provenance')}>
               {activeLightboxMedia.date_edtf
                 ? `Date: ${formatMediaDateEdtf(activeLightboxMedia.date_edtf)} · `
                 : ''}

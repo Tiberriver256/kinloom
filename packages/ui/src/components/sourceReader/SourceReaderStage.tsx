@@ -1,6 +1,6 @@
 import type { ReadingDocument, ReadingPage } from '@kinloom/core';
 import type React from 'react';
-import { cx } from '../../lib/cx.js';
+import { cx, joinClasses } from '../../lib/cx.js';
 import controlStyles from '../../styles/Controls.module.css';
 import overlayStyles from '../../styles/Overlays.module.css';
 import { ArchivalImage } from '../Atoms.js';
@@ -115,25 +115,14 @@ export const SourceReaderScanZoomDialog: React.FC<{
       onClick={onClose}
     />
     <div className={cx(overlayStyles, 'lightbox-card scan-lightbox-card')}>
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          marginBottom: 10,
-        }}
-      >
-        <strong
-          style={{
-            fontFamily: 'var(--font-mono)',
-            fontSize: '0.8rem',
-            color: 'var(--surface-header)',
-          }}
-        >
+      <div className={cx(readerStyles, 'scan-zoom-header')}>
+        <strong className={cx(readerStyles, 'scan-zoom-title')}>
           {docTitle} · {pageLabel}
         </strong>
         <button ref={closeBtnRef} type="button" className={buttonClassName} onClick={onClose}>
-          Close [Esc]
+          Close <span className="sr-only">[</span>
+          <kbd className="kl-kbd">Esc</kbd>
+          <span className="sr-only">]</span>
         </button>
       </div>
       <div className={cx(overlayStyles, 'scan-lightbox-scroll')}>
@@ -142,7 +131,7 @@ export const SourceReaderScanZoomDialog: React.FC<{
           alt={`High-resolution scan of ${pageLabel}`}
           loading="eager"
           frameStyle={{ width: '100%' }}
-          className={cx(overlayStyles, 'scan-page-img-full')}
+          className={joinClasses(cx(overlayStyles, 'scan-page-img-full'), cx(readerStyles, 'scan-zoom-img'))}
           fallbackCaption={`High-resolution scan unavailable (${pageLabel})`}
         />
       </div>

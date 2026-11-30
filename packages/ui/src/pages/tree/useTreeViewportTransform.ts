@@ -1,6 +1,10 @@
 import type React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ArchivalDiagramLayout, SemanticZoomLevel } from '../../lib/archivalTreeModel.js';
+import type {
+  ArchivalDiagramLayout,
+  DiagramGenBand,
+  SemanticZoomLevel,
+} from '../../lib/archivalTreeModel.js';
 import {
   ARCHIVAL_NODE_H,
   ARCHIVAL_NODE_W,
@@ -73,6 +77,76 @@ export interface TreeViewportTransformEngine {
   readonly handleDiagramResetZoom: () => void;
   readonly getViewportSnapshot: () => ViewportSnapshot;
   readonly subscribeTransform: (listener: (snapshot: ViewportSnapshot) => void) => () => void;
+}
+
+function resolveToolbarSafePanY(params: {
+  readonly initialPanY: number;
+  readonly zoom: number;
+  readonly focalTopGraphY: number;
+  readonly focalBottomGraphY: number;
+  readonly insets: SafeViewportInsets;
+  readonly genBands: readonly DiagramGenBand[];
+}): number {
+  const { initialPanY, zoom, focalTopGraphY, focalBottomGraphY, insets, genBands } = params;
+  const toolbarClearY = Math.max(56, insets.top);
+  let panY = initialPanY;
+
+  const minFocalPanY = Math.ceil(toolbarClearY - focalTopGraphY * zoom);
+  if (panY < minFocalPanY) {
+    panY = minFocalPanY;
+  }
+
+  if (genBands.length === 0) {
+    return panY;
+  }
+
+  const countTopViolations = (candidatePanY: number): number => {
+    let count = 0;
+    for (const band of genBands) {
+      const bTop = band.y * zoom + candidatePanY;
+      const bBottom = (band.y + ARCHIVAL_NODE_H) * zoom + candidatePanY;
+      if (bTop < toolbarClearY && bBottom > -2) {
+        count += 1;
+      }
+    }
+    return count;
+  };
+
+  if (countTopViolations(panY) === 0) {
+    return panY;
+  }
+
+  const candidates = new Set<number>();
+  for (const band of genBands) {
+    const bTop = band.y * zoom + panY;
+    const bBottom = (band.y + ARCHIVAL_NODE_H) * zoom + panY;
+    if (bTop < toolbarClearY && bBottom > -2) {
+      candidates.add(Math.ceil(toolbarClearY - band.y * zoom));
+      candidates.add(Math.floor(-4 - (band.y + ARCHIVAL_NODE_H) * zoom));
+    }
+  }
+
+  let bestPanY = panY;
+  let bestViolations = countTopViolations(panY);
+  let bestDelta = Number.POSITIVE_INFINITY;
+  const maxVisibleBottom = insets.viewportHeight - insets.bottom;
+
+  for (const cand of candidates) {
+    const focalTop = focalTopGraphY * zoom + cand;
+    const focalBottom = focalBottomGraphY * zoom + cand;
+    if (focalTop < toolbarClearY || focalBottom > maxVisibleBottom) {
+      continue;
+    }
+    const v = countTopViolations(cand);
+    const delta = Math.abs(cand - panY);
+    if (v < bestViolations || (v === bestViolations && delta < bestDelta)) {
+      bestViolations = v;
+      bestDelta = delta;
+      bestPanY = cand;
+    }
+  }
+
+  return bestPanY;
 }
 
 export function useTreeViewportTransform(params: {
@@ -329,7 +403,7 @@ export function useTreeViewportTransform(params: {
     return { top, right, bottom, left, viewportWidth: vw, viewportHeight: vh };
   }, [containerRef, controlsRef, getViewportSize, minimapRef, toolbarRef]);
 
-  // Keep G1 clear of the toolbar when responsive toolbar wrapping changes its measured height.
+  // Keep top generation cards clear of the toolbar when responsive toolbar wrapping changes its height.
   useEffect(() => {
     if (typeof ResizeObserver === 'undefined') {
       return undefined;
@@ -547,50 +621,14 @@ export function useTreeViewportTransform(params: {
           panY = minPanYForG1;
         }
       } else if (!isNarrow && diagramLayout.genBands.length > 0) {
-        // Keep the top floating-toolbar corridor [0, toolbarClearY) free of sliced ancestor cards.
-        const toolbarClearY = Math.max(52, insets.top - 6);
-        const countTopViolations = (candidatePanY: number): number => {
-          let count = 0;
-          for (const band of diagramLayout.genBands) {
-            const bTop = band.y * targetZoom + candidatePanY;
-            const bBottom = (band.y + ARCHIVAL_NODE_H) * targetZoom + candidatePanY;
-            if (bTop < toolbarClearY && bBottom > -2) {
-              count += 1;
-            }
-          }
-          return count;
-        };
-
-        if (countTopViolations(panY) > 0) {
-          const candidates = new Set<number>();
-          for (const band of diagramLayout.genBands) {
-            const bTop = band.y * targetZoom + panY;
-            const bBottom = (band.y + ARCHIVAL_NODE_H) * targetZoom + panY;
-            if (bTop < toolbarClearY && bBottom > -2) {
-              candidates.add(Math.ceil(toolbarClearY - band.y * targetZoom));
-              candidates.add(Math.floor(-3 - (band.y + ARCHIVAL_NODE_H) * targetZoom));
-            }
-          }
-
-          let bestPanY = panY;
-          let bestViolations = countTopViolations(panY);
-          let bestDelta = Number.POSITIVE_INFINITY;
-          for (const cand of candidates) {
-            const focalTop = focalNode.y * targetZoom + cand;
-            const focalBottom = (focalNode.y + focalNode.height) * targetZoom + cand;
-            if (focalTop < toolbarClearY || focalBottom > insets.viewportHeight - insets.bottom) {
-              continue;
-            }
-            const v = countTopViolations(cand);
-            const delta = Math.abs(cand - panY);
-            if (v < bestViolations || (v === bestViolations && delta < bestDelta)) {
-              bestViolations = v;
-              bestDelta = delta;
-              bestPanY = cand;
-            }
-          }
-          panY = bestPanY;
-        }
+        panY = resolveToolbarSafePanY({
+          initialPanY: panY,
+          zoom: targetZoom,
+          focalTopGraphY: focalNode.y,
+          focalBottomGraphY: focalNode.y + focalNode.height,
+          insets,
+          genBands: diagramLayout.genBands,
+        });
       }
 
       return clampTransform({
@@ -652,16 +690,22 @@ export function useTreeViewportTransform(params: {
     (personId: string, animate: boolean): boolean => {
       let cx: number | null = null;
       let cy: number | null = null;
+      let itemTopY = 0;
+      let itemBottomY = 0;
       const targetNode = diagramLayout.byId.get(personId);
       if (targetNode) {
         cx = targetNode.x + ARCHIVAL_NODE_W / 2;
         cy = targetNode.y + ARCHIVAL_NODE_H / 2;
+        itemTopY = targetNode.y;
+        itemBottomY = targetNode.y + ARCHIVAL_NODE_H;
       } else {
         for (const strip of diagramLayout.earlyLossStrips) {
           const chip = strip.chips.find((c) => c.person.id === personId);
           if (chip) {
             cx = chip.x + chip.width / 2;
             cy = chip.y + chip.height / 2;
+            itemTopY = chip.y;
+            itemBottomY = chip.y + chip.height;
             break;
           }
         }
@@ -679,11 +723,27 @@ export function useTreeViewportTransform(params: {
       const focalX = isCompact ? vw / 2 : Math.max(vw * 0.36, (vw - 320) / 2);
       const safeH = Math.max(120, vh - insets.top - insets.bottom);
       const focalY = insets.top + safeH * (isCompact ? 0.36 : 0.44);
+      let panY = Math.round(focalY - cy * targetZoom);
+      if (!isCompact) {
+        panY = resolveToolbarSafePanY({
+          initialPanY: panY,
+          zoom: targetZoom,
+          focalTopGraphY: itemTopY,
+          focalBottomGraphY: itemBottomY,
+          insets,
+          genBands: diagramLayout.genBands,
+        });
+      } else {
+        const minCompactPanY = Math.ceil(insets.top - itemTopY * targetZoom);
+        if (panY < minCompactPanY) {
+          panY = minCompactPanY;
+        }
+      }
       const targetTransform: CanvasTransform = {
         zoom: targetZoom,
         pan: {
           x: Math.round(focalX - cx * targetZoom),
-          y: Math.round(focalY - cy * targetZoom),
+          y: panY,
         },
       };
       if (animate) {
@@ -699,6 +759,7 @@ export function useTreeViewportTransform(params: {
       clampTransform,
       diagramLayout.byId,
       diagramLayout.earlyLossStrips,
+      diagramLayout.genBands,
       measureSafeInsets,
     ]
   );

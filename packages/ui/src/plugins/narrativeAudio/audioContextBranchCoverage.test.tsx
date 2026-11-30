@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   type ActiveNarrativeAudioTrack,
+  NARRATIVE_PLAYBACK_SPEEDS,
   NarrativeAudioProvider,
   resolveNarrativeAudioLabels,
   useNarrativeAudio,
@@ -80,7 +81,8 @@ const Harness: React.FC<{
 };
 
 describe('narrativeAudio audioContext behavioral branch coverage', () => {
-  it('resolves labels for custom labels and all narrative kinds', () => {
+  it('resolves labels for custom labels, narrative kinds, and canonical [1, 1.25, 1.5] speeds', () => {
+    expect(NARRATIVE_PLAYBACK_SPEEDS).toEqual([1, 1.25, 1.5]);
     expect(
       resolveNarrativeAudioLabels({ narrativeKind: 'biography', customLabel: '  Oral History  ' })
     ).toEqual({
@@ -100,7 +102,7 @@ describe('narrativeAudio audioContext behavioral branch coverage', () => {
     expect(resolveNarrativeAudioLabels({ narrativeKind: 'memoir' }).marginLabel).toBe('Listen to Memoir');
   });
 
-  it('handles playback toggles, seeking across tracks, speed cycling, audio element events, and playback errors', async () => {
+  it('handles playback toggles, seeking across tracks, speed cycling (1x -> 1.25x -> 1.5x -> 1x), audio element events, and playback errors', async () => {
     const trackA = makeTrack();
     const trackB = makeTrack({
       narrativeId: 'n2',
@@ -166,9 +168,14 @@ describe('narrativeAudio audioContext behavioral branch coverage', () => {
     clickAction('seek-b');
     expect(readTestId('time')).toBe('30');
 
-    // Cycle playback speed
+    // Cycle playback speed 1 -> 1.25 -> 1.5 -> 1
+    expect(readTestId('rate')).toBe('1');
     clickAction('speed');
     expect(readTestId('rate')).toBe('1.25');
+    clickAction('speed');
+    expect(readTestId('rate')).toBe('1.5');
+    clickAction('speed');
+    expect(readTestId('rate')).toBe('1');
 
     // Audio element events
     Object.defineProperty(audio, 'duration', { value: 240, configurable: true });

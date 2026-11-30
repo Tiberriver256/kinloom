@@ -123,6 +123,8 @@ export const AuthStatusBanner: React.FC = () => {
       setDismissedKey(inviteStorageKey);
     };
 
+    const fullInviteText = `Family invite${session.inviteLabel ? ` (${session.inviteLabel})` : ''}`;
+
     return (
       <>
         {!isInviteDismissed && (
@@ -133,8 +135,8 @@ export const AuthStatusBanner: React.FC = () => {
             aria-label="Invite access notice"
           >
             <div className={cx(wikiAuthStyles, 'wiki-auth-banner-copy')}>
-              <span className={cx(wikiAuthStyles, 'wiki-auth-banner-label')}>
-                Family invite{session.inviteLabel ? ` (${session.inviteLabel})` : ''}
+              <span className={cx(wikiAuthStyles, 'wiki-auth-banner-label')} title={fullInviteText}>
+                {fullInviteText}
               </span>
               <span className={cx(wikiAuthStyles, 'wiki-auth-banner-sep')} aria-hidden="true">
                 ·

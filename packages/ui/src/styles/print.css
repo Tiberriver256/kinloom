@@ -1,16 +1,18 @@
 /* ==========================================================================
    Heirloom Archival Folio Print Stylesheet (#70)
+   Bringhurst asymmetric verso/recto margins, indented prose rhythm, and
+   guaranteed high-contrast ink on white paper even when printing from Dark Mode.
    ========================================================================== */
 @page {
   size: auto;
-  margin: 0.85in 0.75in 0.95in 0.75in;
+  margin: 0.82in 0.76in 0.92in 0.76in;
 
   @top-right {
     /* biome-ignore lint/correctness/noUnknownFunction: CSS GCPM Level 3 running title progressive enhancement */
     content: string(folio-running-title);
     font-family: var(--font-mono);
     font-size: var(--text-2xs);
-    color: var(--text-secondary);
+    color: #4e4a42;
     letter-spacing: 0.04em;
   }
 
@@ -19,28 +21,105 @@
     font-family: var(--font-mono);
     font-size: var(--text-2xs);
     font-variant-numeric: tabular-nums;
-    color: var(--text-secondary);
+    color: #4e4a42;
   }
 }
 
+/* Asymmetric verso (:left) and recto (:right) inner binding gutter vs outer fore-edge */
+@page :left {
+  margin: 0.82in 0.88in 0.92in 0.66in;
+
+  @top-left {
+    /* biome-ignore lint/correctness/noUnknownFunction: CSS GCPM Level 3 running title progressive enhancement */
+    content: string(folio-running-title);
+    font-family: var(--font-mono);
+    font-size: var(--text-2xs);
+    color: #4e4a42;
+    letter-spacing: 0.04em;
+  }
+
+  @top-right {
+    content: none;
+  }
+}
+
+@page :right {
+  margin: 0.82in 0.66in 0.92in 0.88in;
+}
+
 @page :first {
+  @top-left {
+    content: none;
+  }
+
   @top-right {
     content: none;
   }
 }
 
 @media print {
-  :root {
+  /* Force crisp archival ink-on-paper tokens regardless of active screen theme (Light or Dark Mode) */
+  :root,
+  :root[data-theme="dark"],
+  :root[data-theme="light"],
+  :root:not([data-theme="light"]) {
     color-scheme: light;
+
+    --surface-canvas: #ffffff;
+    --surface-card: #ffffff;
+    --surface-subtle: #f7f5ef;
+    --surface-linen: #f2ede2;
+    --surface-radar: #f2ede2;
+    --surface-muted: #f2ede2;
+    --surface-header: #1b2a41;
+    --surface-chrome-bar: #1b2a41;
+    --surface-action-primary: #1b2a41;
+    --surface-action-primary-hover: #1b2a41;
+
+    --text-primary: #14171c;
+    --text-secondary: #3d3a34;
+    --text-inverse: #ffffff;
+    --text-chrome-bar: #ffffff;
+    --text-on-action-primary: #ffffff;
+    --text-on-action-primary-muted: #f2ede2;
+
+    --accent-primary: #562e07;
+    --accent-secondary: #1f4437;
+    --action-focus: #1d4e89;
+    --status-conflict: #7f231b;
+
+    --border-strong: #14171c;
+    --border-control: #6e6759;
+    --border-decorative: #d6cebe;
+    --border-action-primary: #1b2a41;
+
+    --diff-add-bg: #eaf3ee;
+    --diff-add-fg: #1f4437;
+    --diff-del-bg: #f9ebe9;
+    --diff-del-fg: #7f231b;
+    --badge-memory-bg: #f2ede2;
+    --badge-memory-fg: #562e07;
+    --badge-cited-bg: #eaf3ee;
+    --badge-cited-fg: #1f4437;
+    --jump-active-fg: #562e07;
+
+    --shadow-print: none;
+    --shadow-card: none;
+    --shadow-active: none;
+    --shadow-modal: none;
+    --shadow-dock: none;
+    --shadow-drawer: none;
   }
 
   html,
   body {
-    background: white;
-    color: black;
+    background: #ffffff;
+    color: #14171c;
     font-size: var(--text-sm);
     line-height: 1.52;
     font-variant-numeric: oldstyle-nums;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
 
   /* Nest under :root so global print overrides outrank lazy-loaded CSS Module chunks without !important. */
@@ -87,7 +166,9 @@
     .evidence-legend-toggle,
     .marginalia-toggle-btn,
     .person-completeness-invite,
-    .folio-marginalia-actions {
+    .folio-marginalia-actions,
+    .admin-tab-list,
+    .plugin-settings-refresh-btn {
       display: none;
     }
 
@@ -121,7 +202,7 @@
       background: transparent;
       padding: 0;
       text-align: left;
-      color: black;
+      color: var(--text-primary);
     }
 
     .kinloom-app:has(.tree-shell-diagram),
@@ -141,7 +222,7 @@
       break-inside: avoid;
       page-break-inside: avoid;
       box-shadow: none;
-      background: white;
+      background: #ffffff;
       border-color: var(--border-control);
     }
 
@@ -219,7 +300,8 @@
       break-after: avoid;
       page-break-after: avoid;
       hyphens: none;
-      color: black;
+      text-wrap: balance;
+      color: var(--text-primary);
     }
 
     p,
@@ -232,17 +314,50 @@
       widows: 3;
     }
 
-    /* Preserve tabular numerals on dates, metrics, marginalia numbers, and tables */
+    /* Bringhurst Book Prose Rhythm (Nitpick #15):
+       Opening paragraph after headings flush-left (text-indent: 0),
+       consecutive paragraphs indented 1.35em with ZERO vertical gap between them. */
+    .archival-md-p,
+    .person-biography-summary,
+    .place-history-summary {
+      margin: 0;
+      text-indent: 0;
+      color: var(--text-primary);
+    }
+
+    .archival-md-p + .archival-md-p,
+    .person-biography-summary + .person-biography-summary,
+    .place-history-summary + .place-history-summary,
+    .folio-marginalia-row + .folio-marginalia-row .archival-md-p:first-child {
+      margin-top: 0;
+      margin-bottom: 0;
+      text-indent: 1.35em;
+    }
+
+    h1 + p,
+    h2 + p,
+    h3 + p,
+    h4 + p,
+    blockquote + p,
+    figure + p,
+    ul + p,
+    ol + p {
+      text-indent: 0;
+    }
+
+    /* Preserve lining tabular numerals on dates, metrics, marginalia numbers, and tables */
     .date-stamp,
     .person-header-dates,
     .folio-metrics,
     .folio-marginalia-num,
-    table {
-      font-variant-numeric: tabular-nums;
+    table,
+    td,
+    th {
+      font-variant-numeric: lining-nums tabular-nums;
     }
 
     .person-header {
-      background: white;
+      background: #ffffff;
       border-bottom: 1px solid var(--border-control);
       box-shadow: none;
       margin-bottom: 10pt;
@@ -260,7 +375,8 @@
     .time-lane,
     .evidence-source-row,
     .folio-marginalia-item {
-      background: white;
+      background: #ffffff;
+      color: var(--text-primary);
       box-shadow: none;
       break-inside: avoid;
       page-break-inside: avoid;
@@ -272,7 +388,7 @@
     }
 
     a {
-      color: black;
+      color: var(--text-primary);
       text-decoration: none;
     }
   }

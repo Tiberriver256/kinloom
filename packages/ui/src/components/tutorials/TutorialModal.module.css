@@ -34,6 +34,10 @@
   overscroll-behavior: contain;
 }
 
+.tutorial-shell:focus {
+  outline: none;
+}
+
 .tutorial-header {
   flex-shrink: 0;
   display: flex;
@@ -41,7 +45,7 @@
   gap: 5px;
   padding: 14px 20px;
   border-bottom: var(--border-width-thin) solid var(--border-decorative);
-  background: var(--surface-canvas);
+  background: var(--surface-linen);
 }
 
 .tutorial-header-top {
@@ -304,7 +308,7 @@
   flex-shrink: 0;
   border: var(--border-width-thin) solid var(--border-decorative);
   border-radius: var(--radius-md);
-  background: var(--surface-canvas);
+  background: var(--surface-linen);
   overflow: hidden;
 }
 
@@ -343,7 +347,7 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  background: var(--surface-canvas);
+  background: var(--surface-linen);
 }
 
 .tutorial-card-top {
@@ -415,10 +419,14 @@
   border: var(--border-width-thin) solid var(--border-decorative);
   border-radius: var(--radius-control);
   background: var(--surface-linen);
-  padding: 10px 12px;
+  padding: 0 12px;
 }
 
 .tutorial-transcript-summary {
+  display: flex;
+  align-items: center;
+  min-height: var(--control-height-md);
+  padding: 8px 0;
   cursor: pointer;
   font-family: var(--font-ui);
   font-size: var(--text-xs);
@@ -432,7 +440,8 @@
 }
 
 .tutorial-transcript-body {
-  margin: 8px 0 0;
+  margin: 0;
+  padding: 2px 0 12px;
   font-size: var(--text-sm);
   line-height: 1.55;
   color: var(--text-primary);
@@ -442,7 +451,7 @@
 .tutorial-footer {
   flex-shrink: 0;
   border-top: var(--border-width-thin) solid var(--border-decorative);
-  background: var(--surface-canvas);
+  background: var(--surface-linen);
   padding: 12px 20px;
   display: flex;
   flex-direction: column;
@@ -489,29 +498,29 @@
 }
 
 .tutorial-btn-try {
-  background: var(--surface-linen);
+  background: var(--surface-card);
   border-color: var(--accent-secondary);
   color: var(--accent-secondary);
 }
 
 @media (hover: hover) and (pointer: fine) {
   .tutorial-close-btn:hover {
-    background: var(--surface-linen);
+    background: var(--surface-subtle);
     border-color: var(--surface-header);
   }
 
   .tutorial-mobile-picker-btn:hover {
-    background: var(--surface-canvas);
+    background: var(--surface-subtle);
     border-color: var(--surface-header);
   }
 
   .tutorial-rail-btn:hover {
     border-color: var(--border-control);
-    background: var(--surface-canvas);
+    background: var(--surface-subtle);
   }
 
   .tutorial-btn:hover:not(:disabled) {
-    background: var(--surface-linen);
+    background: var(--surface-subtle);
     border-color: var(--surface-header);
   }
 
@@ -551,7 +560,7 @@
   gap: 8px;
   cursor: pointer;
   color: var(--text-primary);
-  min-height: var(--control-height-sm);
+  min-height: var(--control-height-md);
 }
 
 .tutorial-suppress-label input[type="checkbox"] {
@@ -568,11 +577,14 @@
 }
 
 .tutorial-skip-link-btn {
-  padding: 4px 10px;
-  min-height: var(--control-height-sm);
-  border: var(--border-width-thin) solid var(--border-decorative);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 10px;
+  min-height: var(--control-height-md);
+  border: var(--border-width-thin) solid var(--border-control);
   border-radius: var(--radius-control);
-  background: transparent;
+  background: var(--surface-card);
   color: var(--text-secondary);
   font-family: var(--font-ui);
   font-size: var(--text-xs);
@@ -619,25 +631,38 @@
 
   .tutorial-close-btn {
     min-height: var(--control-height-touch);
-    padding: 4px 10px;
+    padding: 4px 12px;
+  }
+
+  .tutorial-btn,
+  .tutorial-transcript-summary,
+  .tutorial-suppress-label,
+  .tutorial-skip-link-btn,
+  .tutorial-rail-btn {
+    min-height: var(--control-height-touch);
   }
 
   .tutorial-btn {
-    min-height: var(--control-height-touch);
     padding: 6px 10px;
   }
 
   .tutorial-body {
+    position: relative;
     display: flex;
     flex-direction: column;
   }
 
   .tutorial-rail {
     display: none;
-    flex-shrink: 0;
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 4;
     border-right: none;
-    border-bottom: var(--border-width-thin) solid var(--border-decorative);
-    max-height: 210px;
+    border-bottom: var(--border-width-thin) solid var(--border-control);
+    box-shadow: var(--shadow-active);
+    max-height: min(72%, 320px);
   }
 
   .tutorial-rail.is-mobile-open {
@@ -646,13 +671,18 @@
 
   .tutorial-stage {
     flex: 1 1 auto;
-    padding: 12px;
-    gap: 10px;
+    padding: 10px 12px;
+    gap: 8px;
+  }
+
+  .tutorial-chapter-summary {
+    font-size: var(--text-xs);
+    line-height: 1.38;
   }
 
   .tutorial-card-stage {
-    padding: 12px 14px;
-    gap: 8px;
+    padding: 10px 12px;
+    gap: 6px;
   }
 
   .tutorial-footer {

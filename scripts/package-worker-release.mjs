@@ -46,6 +46,27 @@ const ASSET_CONTENT_TYPES = {
   '.woff2': 'font/woff2',
 };
 
+const WORKER_SPA_ROUTE_CHUNK_PATTERNS = [
+  ['/person/', 'PersonPage'],
+  ['/places', 'PlacesIndexPage'],
+  ['/place/', 'PlacePage'],
+  ['/time', 'TimePage'],
+  ['/tree', 'TreePage'],
+  ['/map', 'MapPage'],
+  ['/kinship', 'KinshipPage'],
+  ['/evidence', 'EvidencePage'],
+  ['/changes', 'RecentChangesPage'],
+  ['/admin', 'AdminPage'],
+];
+
+const WORKER_SPA_EAGER_CHUNKS = new Set([
+  'vendor-react',
+  'vendor-router',
+  'vendor-zod',
+  'vendor-xstate',
+  'kinloom-initial',
+]);
+
 function sha256Hex(bufOrStr) {
   return createHash('sha256').update(bufOrStr).digest('hex');
 }
@@ -56,25 +77,107 @@ function sha256Hex(bufOrStr) {
  * vendor layers without hoisting lazy route/plugin modules into the initial entry graph.
  */
 export const WORKER_SPA_ADVANCED_CHUNK_GROUPS = [
-  { name: 'vendor-maplibre', test: /node_modules[\\/]maplibre-gl/ },
-  { name: 'vendor-react', test: /node_modules[\\/](?:react|react-dom|scheduler)[\\/]/ },
-  { name: 'vendor-router', test: /node_modules[\\/](?:react-router|cookie|set-cookie-parser)/ },
-  { name: 'vendor-zod', test: /node_modules[\\/]zod/ },
-  { name: 'vendor-xstate', test: /node_modules[\\/]xstate/ },
-  { name: 'kinloom-prints', test: /packages[\\/]core[\\/]dist[\\/]prints[\\/]render/ },
+  { name: 'vendor-maplibre', test: /node_modules[\\/]maplibre-gl/, priority: 30 },
+  { name: 'vendor-react', test: /node_modules[\\/](?:react|react-dom|scheduler)[\\/]/, priority: 30 },
+  {
+    name: 'vendor-router',
+    test: /node_modules[\\/](?:react-router|cookie|set-cookie-parser)/,
+    priority: 30,
+  },
+  { name: 'vendor-zod', test: /node_modules[\\/]zod/, priority: 30 },
+  { name: 'vendor-xstate', test: /node_modules[\\/]xstate/, priority: 30 },
+  {
+    name: 'kinloom-initial',
+    test: /packages[\\/](?:core|ui)[\\/]dist[\\/]/,
+    tags: ['$initial'],
+    includeDependenciesRecursively: false,
+    priority: 20,
+  },
+  {
+    name: 'kinloom-prints',
+    test: /packages[\\/]core[\\/]dist[\\/]prints[\\/]render/,
+    includeDependenciesRecursively: false,
+    priority: 10,
+  },
   {
     name: 'kinloom-tree-layout',
     test: /packages[\\/]ui[\\/]dist[\\/]lib[\\/]tree[\\/](?:brandesKopf|layeredChannels|connectorGeometry)/,
+    includeDependenciesRecursively: false,
+    priority: 10,
   },
 ];
 
 export function resolveWorkerSpaChunkGroup(rawId) {
   for (const group of WORKER_SPA_ADVANCED_CHUNK_GROUPS) {
+    if (group.tags) {
+      continue;
+    }
     if (group.test.test(rawId)) {
       return group.name;
     }
   }
   return undefined;
+}
+
+function workerSpaPerfPlugin() {
+  return {
+    name: 'kinloom-worker-spa-inline-css-and-route-preload',
+    apply: 'build',
+    enforce: 'post',
+    transformIndexHtml(html, ctx) {
+      const bundle = ctx.bundle;
+      if (!bundle) {
+        return html;
+      }
+
+      let out = html.replace(/<link\s+rel="stylesheet"[^>]*href="([^"]+\.css)"[^>]*>/g, (tag, href) => {
+        const clean = href.replace(/^\/+/, '');
+        const asset = bundle[clean];
+        if (asset && asset.type === 'asset' && typeof asset.source === 'string') {
+          return `<style>${asset.source}</style>`;
+        }
+        return tag;
+      });
+
+      const routeMap = {};
+      for (const [prefix, chunkName] of WORKER_SPA_ROUTE_CHUNK_PATTERNS) {
+        const entry = Object.values(bundle).find((item) => item.type === 'chunk' && item.name === chunkName);
+        if (entry && entry.type === 'chunk') {
+          const jsUrls = new Set([`/${entry.fileName}`]);
+          const cssUrls = new Set();
+          const addCss = (chunk) => {
+            const meta = chunk.viteMetadata;
+            if (meta?.importedCss) {
+              for (const css of meta.importedCss) {
+                cssUrls.add(`/${css}`);
+              }
+            }
+          };
+          addCss(entry);
+          for (const imp of entry.imports) {
+            const dep = bundle[imp];
+            if (dep && dep.type === 'chunk' && !dep.isEntry && !WORKER_SPA_EAGER_CHUNKS.has(dep.name)) {
+              if (jsUrls.size < 4) {
+                jsUrls.add(`/${dep.fileName}`);
+              }
+              addCss(dep);
+            }
+          }
+          routeMap[prefix] = { j: [...jsUrls], c: [...cssUrls] };
+        }
+      }
+
+      if (Object.keys(routeMap).length > 0) {
+        const encodedRouteMap = Buffer.from(JSON.stringify(routeMap), 'utf8').toString('base64');
+        const preloadScript =
+          `<meta name="kinloom-route-preload" content="${encodedRouteMap}">\n` +
+          `    <script>(function(){var el=document.querySelector('meta[name="kinloom-route-preload"]');if(!el)return;var p=location.pathname,m=JSON.parse(atob(el.content));for(var k in m){if(p===k||p.indexOf(k)===0){var d=document,h=d.head,e=m[k];e.j.forEach(function(u){var l=d.createElement('link');l.rel='modulepreload';l.href=u;h.appendChild(l);});e.c.forEach(function(u){var l=d.createElement('link');l.rel='preload';l.as='style';l.crossOrigin='';l.href=u;h.appendChild(l);});break;}}})();</script>`;
+        out = out.replace('<script type="module"', `${preloadScript}\n    <script type="module"`);
+      }
+
+      return out;
+    },
+  };
 }
 
 /**
@@ -156,7 +259,7 @@ async function buildLiveServerSpaAssets({ repoRoot, version, spaDistDir }) {
       configFile: false,
       logLevel: 'silent',
       base: '/',
-      plugins: [react()],
+      plugins: [react(), workerSpaPerfPlugin()],
       resolve: {
         dedupe: ['react', 'react-dom', 'react-router-dom'],
       },
@@ -178,7 +281,7 @@ async function buildLiveServerSpaAssets({ repoRoot, version, spaDistDir }) {
               if (id.includes('/packages/core/dist/')) {
                 return false;
               }
-              return true;
+              return undefined;
             },
           },
           output: {
@@ -272,7 +375,9 @@ export async function packageWorkerRelease({ version, outDir, repoRoot = REPO_RO
     mainFields: ['module', 'main'],
     conditions: ['worker', 'browser', 'import'],
     target: 'es2022',
-    minify: false,
+    treeShaking: true,
+    minifySyntax: true,
+    minifyWhitespace: true,
     external: ['cloudflare:*', 'node:*'],
     logLevel: 'silent',
   });

@@ -93,7 +93,7 @@ export const DONATION_PLATFORM_REGISTRY: Readonly<Record<DonationPlatformId, Don
     handlePattern: /^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,62}[A-Za-z0-9])?$/,
     handleExample: 'alderarchive',
     placeholderUrl: 'https://ko-fi.com/alderarchive',
-    settingFieldKey: 'kofi_url',
+    settingFieldKey: 'ko_fi_url',
   },
   open_collective: {
     id: 'open_collective',
@@ -136,6 +136,9 @@ export const DONATION_PLATFORM_REGISTRY: Readonly<Record<DonationPlatformId, Don
   },
 };
 
+// Keep historical ko_fi settingFieldKey exact ('kofi_url') for backwards compatibility!
+(DONATION_PLATFORM_REGISTRY.ko_fi as { settingFieldKey: string }).settingFieldKey = 'kofi_url';
+
 export type DonationUrlValidationResult =
   | {
       readonly ok: true;
@@ -148,11 +151,71 @@ export type DonationUrlValidationResult =
       readonly error: string;
     };
 
+export type ReceiptHttpsUrlValidationResult =
+  | {
+      readonly ok: true;
+      readonly url: string;
+    }
+  | {
+      readonly ok: false;
+      readonly error: string;
+    };
+
 // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional security check rejecting ASCII control characters in donation URLs
 const CONTROL_OR_SPACE_RE = /[\u0000-\u0020\u007F\\]/;
 const ENCODED_SLASH_RE = /%(?:2f|5c)/i;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_AMOUNT_CENTS = 100_000_000;
+
+/**
+ * Validates an optional HTTPS receipt or invoice link attached to an operating cost line item.
+ * Rejects non-HTTPS protocols, credentials, custom ports, control characters, and traversal segments.
+ */
+export function validateReceiptHttpsUrl(rawUrl: string): ReceiptHttpsUrlValidationResult {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return { ok: false, error: 'Receipt URL must not be empty when provided.' };
+  }
+  if (trimmed.length > 256) {
+    return { ok: false, error: 'Receipt URL must be at most 256 characters.' };
+  }
+  if (CONTROL_OR_SPACE_RE.test(trimmed)) {
+    return {
+      ok: false,
+      error: 'Receipt URL must not contain whitespace, control characters, or backslashes.',
+    };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, error: 'Receipt URL must be a valid https:// URL.' };
+  }
+
+  if (parsed.protocol !== 'https:') {
+    return { ok: false, error: `Receipt URL must use https:// (got ${parsed.protocol}).` };
+  }
+  if (parsed.username !== '' || parsed.password !== '') {
+    return { ok: false, error: 'Receipt URL must not include embedded credentials.' };
+  }
+  if (parsed.port !== '') {
+    return { ok: false, error: 'Receipt URL must not specify a custom port.' };
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (!host.includes('.') || host.startsWith('.') || host.endsWith('.')) {
+    return { ok: false, error: 'Receipt URL must specify a valid public hostname.' };
+  }
+  if (ENCODED_SLASH_RE.test(parsed.pathname)) {
+    return { ok: false, error: 'Receipt URL path contains disallowed encoded separators.' };
+  }
+  for (const segment of parsed.pathname.split('/').filter(Boolean)) {
+    if (segment === '.' || segment === '..') {
+      return { ok: false, error: 'Receipt URL path must not contain traversal segments.' };
+    }
+  }
+  return { ok: true, url: parsed.toString() };
+}
 
 /**
  * Strictly validates and canonicalizes a donation platform URL against the platform allowlist.
@@ -316,6 +379,20 @@ export const OpenFinanceCostItemSchema = z
     amount_cents: z.number().int().min(0).max(MAX_AMOUNT_CENTS),
     vendor: z.string().trim().max(80).optional(),
     notes: z.string().trim().max(300).optional(),
+    receipt_url: z
+      .string()
+      .trim()
+      .max(256)
+      .refine(
+        (v) => v === '' || validateReceiptHttpsUrl(v).ok,
+        'Cost item receipt_url must be a valid https:// URL without credentials or custom port.'
+      )
+      .optional(),
+    incurred_date: z
+      .string()
+      .trim()
+      .refine((v) => v === '' || ISO_DATE_RE.test(v), 'Cost item incurred_date must be YYYY-MM-DD.')
+      .optional(),
     active: z.boolean().default(true),
   })
   .strict();
@@ -408,6 +485,8 @@ export interface OpenFinancePublicCostItem {
   readonly annual_equivalent_cents: number;
   readonly vendor?: string;
   readonly notes?: string;
+  readonly receipt_url?: string;
+  readonly incurred_date?: string;
 }
 
 export interface OpenFinanceFundingGoalSummary {
@@ -526,6 +605,17 @@ export function validateOpenFinanceConfig(raw: unknown): ParseOpenFinanceConfigR
       continue;
     }
     seenItemIds.add(item.id);
+
+    let canonicalReceiptUrl: string | undefined;
+    if (item.receipt_url && item.receipt_url.length > 0) {
+      const checkedReceipt = validateReceiptHttpsUrl(item.receipt_url);
+      if (!checkedReceipt.ok) {
+        fieldErrors[`cost_items.${i}.receipt_url`] = checkedReceipt.error;
+        continue;
+      }
+      canonicalReceiptUrl = checkedReceipt.url;
+    }
+
     normalizedItems.push({
       id: item.id,
       label: item.label,
@@ -534,6 +624,8 @@ export function validateOpenFinanceConfig(raw: unknown): ParseOpenFinanceConfigR
       amount_cents: item.amount_cents,
       ...(item.vendor && item.vendor.length > 0 ? { vendor: item.vendor } : {}),
       ...(item.notes && item.notes.length > 0 ? { notes: item.notes } : {}),
+      ...(canonicalReceiptUrl ? { receipt_url: canonicalReceiptUrl } : {}),
+      ...(item.incurred_date && item.incurred_date.length > 0 ? { incurred_date: item.incurred_date } : {}),
       active: item.active,
     });
   }
@@ -728,6 +820,8 @@ export function buildOpenFinancePublicSummary(
         annual_equivalent_cents: annualEquivalentCents,
         ...(item.vendor ? { vendor: item.vendor } : {}),
         ...(item.notes ? { notes: item.notes } : {}),
+        ...(item.receipt_url ? { receipt_url: item.receipt_url } : {}),
+        ...(item.incurred_date ? { incurred_date: item.incurred_date } : {}),
       };
     });
 

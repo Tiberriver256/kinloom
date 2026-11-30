@@ -183,8 +183,6 @@ export const MapStopDrawerAndDock: React.FC<MapStopDrawerAndDockProps> = memo(
 
     return (
       <div ref={dockRef} className={cx(mapStyles, `map-bottom-dock${selectedStop ? ' has-stop' : ''}`)}>
-        {selectedStop && <div className={cx(mapStyles, 'map-drawer-handle')} aria-hidden="true" />}
-
         {selectedStop && (
           <section
             ref={cardRef}
@@ -246,15 +244,18 @@ export const MapStopDrawerAndDock: React.FC<MapStopDrawerAndDockProps> = memo(
 
             <div className={'map-stop-details'}>
               <p className={cx(mapStyles, 'map-stop-summary')}>{formatArchivalProse(selectedStop.title)}</p>
-              <div className={cx(mapStyles, 'map-stop-coords')}>
+              <div className={cx(mapStyles, 'map-stop-coords')} translate="no">
                 {formatGeographicCoordinates(selectedStop.place.lat, selectedStop.place.lng, 'dms')} ·{' '}
                 {formatGeographicCoordinates(selectedStop.place.lat, selectedStop.place.lng, 'decimal')}
               </div>
               <div className={cx(mapStyles, 'map-stop-links')}>
                 <Link
                   to={`/place/${selectedStop.place.slug}`}
-                  className={cx(controlStyles, 'pill-btn active')}
-                  style={{ textDecoration: 'none' }}
+                  className={joinClasses(
+                    cx(controlStyles, 'pill-btn active'),
+                    cx(canvasSurfaceStyles, 'map-bordered-btn'),
+                    cx(mapStyles, 'map-stop-link')
+                  )}
                 >
                   {KINLOOM_VOCABULARY.map.placeProfileCta}
                 </Link>
@@ -264,9 +265,9 @@ export const MapStopDrawerAndDock: React.FC<MapStopDrawerAndDockProps> = memo(
                     to={`/person/${personSlug}?event=${selectedStop.eventId}`}
                     className={joinClasses(
                       cx(controlStyles, 'pill-btn'),
-                      cx(canvasSurfaceStyles, 'map-bordered-btn')
+                      cx(canvasSurfaceStyles, 'map-bordered-btn'),
+                      cx(mapStyles, 'map-stop-link')
                     )}
-                    style={{ textDecoration: 'none' }}
                   >
                     {selectedStop.personNames[index]} →
                   </Link>

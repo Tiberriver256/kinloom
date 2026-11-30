@@ -1,4 +1,5 @@
 import type { ArchiveBundle, AuthorType, RevisionRecord } from '@kinloom/core';
+import { deriveKinshipEdgeId } from '@kinloom/core';
 
 export type AuthorFilter = 'all' | AuthorType;
 
@@ -15,6 +16,17 @@ export interface FeedGroup {
 export interface ResolvedEntityLink {
   readonly label: string;
   readonly to: string | null;
+}
+
+export function parseAuthorFilterParam(raw: string | null): AuthorFilter {
+  if (raw === 'human' || raw === 'agent' || raw === 'system_seed') {
+    return raw;
+  }
+  return 'all';
+}
+
+export function parseUnreviewedParam(raw: string | null): boolean {
+  return raw === '1' || raw === 'true';
 }
 
 export function buildEntityLinkMap(bundle: ArchiveBundle | null): Map<string, ResolvedEntityLink> {
@@ -57,6 +69,18 @@ export function buildEntityLinkMap(bundle: ArchiveBundle | null): Map<string, Re
     map.set(`media:${item.id}`, {
       label: item.caption || item.id,
       to: '/evidence?tab=media',
+    });
+  }
+  for (const edge of bundle.kinship ?? []) {
+    const edgeId = deriveKinshipEdgeId(edge);
+    const fromPerson = peopleById.get(edge.from);
+    const toPerson = peopleById.get(edge.to);
+    const fromLabel = fromPerson && fromPerson.full_name !== 'Living' ? fromPerson.full_name : edge.from;
+    const toLabel = toPerson && toPerson.full_name !== 'Living' ? toPerson.full_name : edge.to;
+    const linkPerson = [fromPerson, toPerson].find((p) => p && p.full_name !== 'Living');
+    map.set(`kinship_edge:${edgeId}`, {
+      label: `${fromLabel} → ${toLabel} (${edge.relation})`,
+      to: linkPerson ? `/person/${linkPerson.slug}` : null,
     });
   }
   return map;

@@ -1,12 +1,15 @@
 import type {
+  ArchivalWallPrintPalette,
   ArchivalWallPrintPreset,
   ArchivalWallPrintSize,
   ArchiveBundle,
   BranchConfig,
 } from '@kinloom/core';
 import {
+  ARCHIVAL_WALL_PRINT_PALETTES,
   ARCHIVAL_WALL_PRINT_PRESETS,
   ARCHIVAL_WALL_PRINT_SIZES,
+  getArchivalWallPrintPaletteTheme,
   getArchivalWallPrintPresetMeta,
   preparePrintArchive,
   renderArchivalWallPrint,
@@ -28,7 +31,7 @@ export interface ArchivalWallPrintModalProps {
   readonly onClose: () => void;
 }
 
-const SIZE_OPTIONS: readonly ArchivalWallPrintSize[] = ['48x30', '24x36', '36x24', '30x30'];
+const SIZE_OPTIONS: readonly ArchivalWallPrintSize[] = ['48x30', '18x24', '24x36', '36x24', '30x30', 'a2'];
 const ZOOM_STEPS: readonly number[] = [1, 1.5, 2.25, 3.25];
 const REDACTED_NAME_RE = /^(?:living(?:\s+person)?|redacted|private(?:\s+person)?)$/i;
 
@@ -103,6 +106,7 @@ export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
   } | null>(null);
 
   const [preset, setPreset] = useState<ArchivalWallPrintPreset>('spacetime-tapestry');
+  const [palette, setPalette] = useState<ArchivalWallPrintPalette>('parchment');
   const [size, setSize] = useState<ArchivalWallPrintSize>('48x30');
   const [focalPersonId, setFocalPersonId] = useState<string>(initialFocalPersonId ?? '');
   const [includePortraits, setIncludePortraits] = useState<boolean>(true);
@@ -266,14 +270,17 @@ export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
     }
     return renderArchivalWallPrint(bundle, {
       preset,
+      palette,
       size,
       preparedArchive,
     });
-  }, [open, bundle, preset, size, preparedArchive]);
+  }, [open, bundle, preset, palette, size, preparedArchive]);
 
   const handleSelectPreset = useCallback((nextPreset: ArchivalWallPrintPreset): void => {
+    const meta = getArchivalWallPrintPresetMeta(nextPreset);
     setPreset(nextPreset);
-    setSize(getArchivalWallPrintPresetMeta(nextPreset).recommendedSize);
+    setSize(meta.recommendedSize);
+    setPalette(meta.defaultPalette);
     setZoomIndex(0);
     setPan({ x: 0, y: 0 });
     setExportStatus('');
@@ -297,6 +304,7 @@ export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
       }
       if (nextIdx >= 0) {
         e.preventDefault();
+        e.stopPropagation();
         const target = ARCHIVAL_WALL_PRINT_PRESETS[nextIdx];
         if (target) {
           handleSelectPreset(target.id);
@@ -325,6 +333,49 @@ export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
     setZoomIndex(0);
     setPan({ x: 0, y: 0 });
   }, []);
+
+  const handleDialogKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLDialogElement>): void => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('select, input, [role="radiogroup"]')) {
+        return;
+      }
+      if (e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        handleZoomIn();
+        return;
+      }
+      if (e.key === '-' || e.key === '_') {
+        e.preventDefault();
+        handleZoomOut();
+        return;
+      }
+      if (e.key === '0') {
+        e.preventDefault();
+        handleResetZoom();
+        return;
+      }
+      if (zoom <= 1) {
+        return;
+      }
+      const step = 48;
+      const maxOffset = 380 * (zoom - 1);
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        setPan((prev) => ({ x: Math.max(-maxOffset, prev.x - step), y: prev.y }));
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        setPan((prev) => ({ x: Math.min(maxOffset, prev.x + step), y: prev.y }));
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setPan((prev) => ({ x: prev.x, y: Math.max(-maxOffset, prev.y - step) }));
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setPan((prev) => ({ x: prev.x, y: Math.min(maxOffset, prev.y + step) }));
+      }
+    },
+    [zoom, handleZoomIn, handleZoomOut, handleResetZoom]
+  );
 
   const handlePreviewPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>): void => {
@@ -371,15 +422,27 @@ export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
     }
   }, []);
 
+  const buildExportFilename = useCallback(
+    (ext: 'svg' | 'png'): string => {
+      if (!printResult) {
+        return `kinloom-wall-print.${ext}`;
+      }
+      const paletteSuffix =
+        printResult.palette === activePresetMeta.defaultPalette ? '' : `-${printResult.palette}`;
+      return `kinloom-${printResult.preset}${paletteSuffix}-${printResult.physicalSize}.${ext}`;
+    },
+    [printResult, activePresetMeta.defaultPalette]
+  );
+
   const handleDownloadSvg = useCallback((): void => {
     if (!printResult) {
       return;
     }
     const blob = new Blob([printResult.svg], { type: 'image/svg+xml;charset=utf-8' });
-    const filename = `kinloom-${printResult.preset}-${printResult.physicalSize}.svg`;
+    const filename = buildExportFilename('svg');
     triggerBlobDownload(blob, filename);
     setExportStatus(`Downloaded ${filename} (${printResult.physicalSizeLabel}).`);
-  }, [printResult]);
+  }, [printResult, buildExportFilename]);
 
   const handleDownloadPng = useCallback((): void => {
     if (!printResult || exportingPng) {
@@ -405,13 +468,13 @@ export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
           return;
         }
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const filename = `kinloom-${printResult.preset}-${printResult.physicalSize}.png`;
+        const filename = buildExportFilename('png');
         canvas.toBlob((pngBlob) => {
           URL.revokeObjectURL(svgUrl);
           setExportingPng(false);
           if (pngBlob) {
             triggerBlobDownload(pngBlob, filename);
-            setExportStatus(`Downloaded ${filename} (${canvas.width} × ${canvas.height} px).`);
+            setExportStatus(`Downloaded ${filename} (${canvas.width} × ${canvas.height}\u00A0px).`);
           } else {
             setExportStatus('Unable to encode PNG image.');
           }
@@ -430,27 +493,30 @@ export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
     };
 
     img.src = svgUrl;
-  }, [printResult, exportingPng]);
+  }, [printResult, exportingPng, buildExportFilename]);
 
   const handlePrintPdf = useCallback((): void => {
     if (!printResult) {
       return;
     }
     const sizeSpec = ARCHIVAL_WALL_PRINT_SIZES[printResult.physicalSize];
+    const themeSpec = getArchivalWallPrintPaletteTheme(printResult.palette);
     const printWin = window.open('', '_blank', 'noopener,noreferrer');
     if (!printWin) {
       setExportStatus('Allow pop-ups to open the print-ready PDF window.');
       return;
     }
+    const pageSizeRule =
+      printResult.physicalSize === 'a2' ? '420mm 594mm' : `${sizeSpec.widthIn}in ${sizeSpec.heightIn}in`;
     const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<title>Kinloom Archival Wall Print — ${printResult.preset}</title>
+<title>Kinloom Archival Wall Print — ${printResult.preset} (${printResult.palette})</title>
 <style>
-@page { size: ${sizeSpec.widthIn}in ${sizeSpec.heightIn}in; margin: 0; }
-* { box-sizing: border-box; margin: 0; padding: 0; }
-html, body { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
+@page { size: ${pageSizeRule}; margin: 0; }
+* { box-sizing: border-box; margin: 0; padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+html, body { width: 100%; height: 100%; background: ${themeSpec.matBg}; display: flex; align-items: center; justify-content: center; }
 svg { width: 100%; height: auto; max-width: 100vw; max-height: 100vh; display: block; }
 </style>
 </head>
@@ -475,9 +541,10 @@ svg { width: 100%; height: auto; max-width: 100vw; max-height: 100vh; display: b
     <dialog
       ref={dialogRef}
       open
-      className={cx(overlayStyles, 'lightbox-backdrop')}
+      className={`${cx(overlayStyles, 'lightbox-backdrop')} ${cx(styles, 'wall-print-backdrop')}`}
       aria-modal="true"
       aria-labelledby={titleId}
+      onKeyDown={handleDialogKeyDown}
     >
       <button
         type="button"
@@ -550,6 +617,48 @@ svg { width: 100%; height: auto; max-width: 100vw; max-height: 100vh; display: b
               </div>
             </div>
 
+            <fieldset className={cx(styles, 'wall-print-palette-fieldset')}>
+              <legend className={cx(styles, 'wall-print-field-label')}>Edition Palette</legend>
+              <div className={cx(styles, 'wall-print-palette-grid')}>
+                {ARCHIVAL_WALL_PRINT_PALETTES.map((pal) => {
+                  const isActive = pal.id === palette;
+                  const palTheme = getArchivalWallPrintPaletteTheme(pal.id);
+                  return (
+                    <button
+                      key={pal.id}
+                      type="button"
+                      aria-pressed={isActive}
+                      title={pal.description}
+                      className={cx(styles, `wall-print-palette-btn${isActive ? ' is-active' : ''}`)}
+                      onClick={() => {
+                        setPalette(pal.id);
+                        setExportStatus('');
+                      }}
+                    >
+                      <svg
+                        width="12"
+                        height="12"
+                        viewBox="0 0 14 14"
+                        aria-hidden="true"
+                        className={cx(styles, 'wall-print-palette-swatch')}
+                      >
+                        <circle
+                          cx="7"
+                          cy="7"
+                          r="6"
+                          fill={palTheme.plotBg}
+                          stroke={palTheme.ruleStrong}
+                          strokeWidth="1.2"
+                        />
+                        <circle cx="7" cy="7" r="2.6" fill={palTheme.accent} />
+                      </svg>
+                      <span>{pal.shortLabel}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </fieldset>
+
             <div className={cx(styles, 'wall-print-field')}>
               <label htmlFor={sizeSelectId} className={cx(styles, 'wall-print-field-label')}>
                 Physical Poster Size
@@ -560,6 +669,7 @@ svg { width: 100%; height: auto; max-width: 100vw; max-height: 100vh; display: b
                 value={size}
                 onChange={(e) => {
                   setSize(e.target.value as ArchivalWallPrintSize);
+                  setExportStatus('');
                 }}
               >
                 {SIZE_OPTIONS.map((key) => {
@@ -583,6 +693,7 @@ svg { width: 100%; height: auto; max-width: 100vw; max-height: 100vh; display: b
                 value={focalPersonId}
                 onChange={(e) => {
                   setFocalPersonId(e.target.value);
+                  setExportStatus('');
                 }}
               >
                 <option value="">Auto (Central Lineage Figure)</option>
@@ -625,23 +736,25 @@ svg { width: 100%; height: auto; max-width: 100vw; max-height: 100vh; display: b
                 <span>
                   {printResult.stats.peopleCount} {printResult.stats.peopleCount === 1 ? 'life' : 'lives'}
                 </span>
-                <span aria-hidden="true">·</span>
-                <span>
-                  {printResult.stats.generationsCount}{' '}
-                  {printResult.stats.generationsCount === 1 ? 'generation' : 'generations'}
+                <span className={cx(styles, 'wall-print-stats-secondary')}>
+                  <span aria-hidden="true">·</span>{' '}
+                  <span>
+                    {printResult.stats.generationsCount}{' '}
+                    {printResult.stats.generationsCount === 1 ? 'generation' : 'generations'}
+                  </span>{' '}
+                  <span aria-hidden="true">·</span>{' '}
+                  <span>
+                    {printResult.stats.placesCount} {printResult.stats.placesCount === 1 ? 'place' : 'places'}
+                  </span>
                 </span>
-                <span aria-hidden="true">·</span>
-                <span>
-                  {printResult.stats.placesCount} {printResult.stats.placesCount === 1 ? 'place' : 'places'}
-                </span>
-              </div>
-
-              <div className={cx(styles, 'wall-print-stage-meta')}>
                 {printResult.stats.redactedCount > 0 && (
                   <span className={cx(styles, 'wall-print-privacy-badge')}>
                     {printResult.stats.redactedCount} living redacted
                   </span>
                 )}
+              </div>
+
+              <div className={cx(styles, 'wall-print-stage-meta')}>
                 <span className={cx(styles, 'wall-print-scale-badge')}>
                   1:1 Print Scale · {printResult.physicalSizeLabel}
                 </span>
@@ -707,7 +820,7 @@ svg { width: 100%; height: auto; max-width: 100vw; max-height: 100vh; display: b
             {exportStatus ||
               (inliningMedia
                 ? 'Embedding archival portraits & place photographs…'
-                : `Ready to export ${printResult.physicalSizeLabel} (${printResult.widthPx} × ${printResult.heightPx} px).`)}
+                : `Ready to export ${printResult.physicalSizeLabel} (${printResult.widthPx} × ${printResult.heightPx}\u00A0px).`)}
           </output>
           <div className={cx(styles, 'wall-print-actions')}>
             <button

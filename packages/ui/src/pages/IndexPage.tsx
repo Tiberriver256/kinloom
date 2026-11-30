@@ -381,6 +381,7 @@ export const IndexPage: React.FC = () => {
   const filtersPanelId = useId();
   const filterShellRef = useRef<HTMLDivElement | null>(null);
   const filtersTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!mobileFiltersOpen) {
@@ -561,7 +562,10 @@ export const IndexPage: React.FC = () => {
   return (
     <div>
       <ExplorerTopBar />
-      <main id="main-content" className={cx(layoutStyles, 'index-page')}>
+      <main
+        id="main-content"
+        className={joinClasses(cx(layoutStyles, 'index-page'), cx(indexStyles, 'index-page-main'))}
+      >
         <ArchiveFrontispiece
           frontispiece={frontispiece}
           baseUrl={baseUrl}
@@ -577,11 +581,14 @@ export const IndexPage: React.FC = () => {
 
         {loading && <p>Loading family archive…</p>}
         {error && (
-          <div style={{ marginBottom: 18 }}>
+          <div className={cx(indexStyles, 'index-error-banner')}>
             <p>{formatReaderLoadError(error, 'Unable to load archive records right now.')}</p>
             <button
               type="button"
-              className={cx(controlStyles, 'pill-btn')}
+              className={joinClasses(
+                cx(controlStyles, 'pill-btn'),
+                cx(indexStyles, 'index-empty-action-btn')
+              )}
               onClick={() => {
                 reloadArchive();
               }}
@@ -700,23 +707,47 @@ export const IndexPage: React.FC = () => {
                     </button>
                   </div>
 
-                  <input
-                    type="search"
-                    spellCheck={false}
-                    autoComplete="off"
-                    autoCorrect="off"
-                    enterKeyHint="search"
-                    className={joinClasses(
-                      cx(controlStyles, 'search-input'),
-                      cx(indexStyles, 'index-search-input')
+                  <div className={cx(indexStyles, 'index-search-field')}>
+                    <input
+                      ref={searchInputRef}
+                      type="search"
+                      spellCheck={false}
+                      autoComplete="off"
+                      autoCorrect="off"
+                      enterKeyHint="search"
+                      className={joinClasses(
+                        cx(controlStyles, 'search-input'),
+                        cx(
+                          indexStyles,
+                          query.length > 0 ? 'index-search-input has-clear' : 'index-search-input'
+                        )
+                      )}
+                      placeholder="Filter people by name or place…"
+                      value={query}
+                      onChange={(e) => {
+                        handleQueryChange(e.target.value);
+                      }}
+                      onBlur={() => {
+                        if (query !== query.trim()) {
+                          setQueryInput(query.trim());
+                        }
+                      }}
+                      aria-label={`Filter ${siteConfig.site.familyName} people by name or place`}
+                    />
+                    {query.length > 0 && (
+                      <button
+                        type="button"
+                        className={cx(indexStyles, 'index-search-clear-btn')}
+                        aria-label="Clear search query"
+                        onClick={() => {
+                          handleQueryChange('');
+                          searchInputRef.current?.focus();
+                        }}
+                      >
+                        ×
+                      </button>
                     )}
-                    placeholder="Filter people by name or place…"
-                    value={query}
-                    onChange={(e) => {
-                      handleQueryChange(e.target.value);
-                    }}
-                    aria-label={`Filter ${siteConfig.site.familyName} people by name or place`}
-                  />
+                  </div>
 
                   <div
                     className={cx(
@@ -736,6 +767,7 @@ export const IndexPage: React.FC = () => {
                           handleBranchChange(e.target.value);
                         }}
                       >
+                        {/* biome-ignore lint/complexity/useLiteralKeys: TS4111 noPropertyAccessFromIndexSignature */}
                         <option value="all">All Branches ({model.branchCounts['all']})</option>
                         {model.populatedBranches.map((branchOption) => (
                           <option key={branchOption.id} value={branchOption.id}>
@@ -805,7 +837,10 @@ export const IndexPage: React.FC = () => {
                     capabilities.canEdit ? (
                       <button
                         type="button"
-                        className={cx(wikiChromeStyles, 'wiki-btn-secondary wiki-btn-sm')}
+                        className={joinClasses(
+                          cx(wikiChromeStyles, 'wiki-btn-secondary wiki-btn-sm'),
+                          cx(indexStyles, 'index-empty-action-btn')
+                        )}
                         onClick={() => {
                           setCreateOpen(true);
                         }}
@@ -815,7 +850,10 @@ export const IndexPage: React.FC = () => {
                     ) : onboarding ? (
                       <button
                         type="button"
-                        className={cx(controlStyles, 'pill-btn')}
+                        className={joinClasses(
+                          cx(controlStyles, 'pill-btn'),
+                          cx(indexStyles, 'index-empty-action-btn')
+                        )}
                         onClick={() => {
                           onboarding.openGuide('core-navigation-search');
                         }}
@@ -826,13 +864,22 @@ export const IndexPage: React.FC = () => {
                   }
                   secondaryAction={
                     capabilities.canManageSite ? (
-                      <Link to="/admin" className={cx(controlStyles, 'pill-btn')}>
+                      <Link
+                        to="/admin"
+                        className={joinClasses(
+                          cx(controlStyles, 'pill-btn'),
+                          cx(indexStyles, 'index-empty-action-btn')
+                        )}
+                      >
                         Open Admin setup
                       </Link>
                     ) : capabilities.canEdit && onboarding ? (
                       <button
                         type="button"
-                        className={cx(controlStyles, 'pill-btn')}
+                        className={joinClasses(
+                          cx(controlStyles, 'pill-btn'),
+                          cx(indexStyles, 'index-empty-action-btn')
+                        )}
                         onClick={() => {
                           onboarding.openGuide('core-navigation-search');
                         }}
@@ -847,9 +894,9 @@ export const IndexPage: React.FC = () => {
                   title="No people match the active filters."
                   body={
                     hasActiveQuery && onlyWithPhotos
-                      ? `No relatives with photos matched "${query.trim()}".`
+                      ? `No relatives with photos matched \u201C${query.trim()}\u201D.`
                       : hasActiveQuery
-                        ? `No relatives matched "${query.trim()}".`
+                        ? `No relatives matched \u201C${query.trim()}\u201D.`
                         : onlyWithPhotos
                           ? 'No relatives in this selection have attached photos yet.'
                           : 'Try clearing the active branch filter to view all relatives.'
@@ -858,7 +905,10 @@ export const IndexPage: React.FC = () => {
                     hasActiveFilters ? (
                       <button
                         type="button"
-                        className={cx(controlStyles, 'pill-btn')}
+                        className={joinClasses(
+                          cx(controlStyles, 'pill-btn'),
+                          cx(indexStyles, 'index-empty-action-btn')
+                        )}
                         onClick={handleClearFilters}
                       >
                         Clear filters

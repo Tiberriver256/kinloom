@@ -420,3 +420,43 @@ describe('timeFormatting typography, coordinates, pointer range math, and snapsh
     }
   });
 });
+
+describe('TimePage mobile milestone sheet dialog and category filter pills', () => {
+  it('opens and closes the mobile milestone year sheet dialog with all five category filter pills', () => {
+    const container = mountEl(
+      <MemoryRouter initialEntries={['/time?year=1880']}>
+        <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={TIME_BUNDLE}>
+          <TimePage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+
+    const jumpBtn = container.querySelector<HTMLButtonElement>('[aria-controls="time-anchor-sheet"]');
+    expect(jumpBtn).not.toBeNull();
+    expect(jumpBtn?.getAttribute('aria-expanded')).toBe('false');
+
+    act(() => {
+      jumpBtn?.click();
+    });
+
+    const dialog = container.querySelector<HTMLElement>('#time-anchor-sheet[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.getAttribute('aria-modal')).toBe('true');
+
+    const filterButtons = [
+      ...(dialog?.querySelectorAll<HTMLButtonElement>(
+        '[role="group"][aria-label="Filter timeline entries"] button'
+      ) ?? []),
+    ].map((b) => b.textContent?.trim());
+    expect(filterButtons).toEqual(['All records', 'In 1880', 'Residences', 'Cited only', 'Local news']);
+
+    const closeBtn = [...(dialog?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(
+      (b) => b.textContent?.trim() === 'Close'
+    );
+    expect(closeBtn).toBeDefined();
+    act(() => {
+      closeBtn?.click();
+    });
+    expect(jumpBtn?.getAttribute('aria-expanded')).toBe('false');
+  });
+});

@@ -3,6 +3,10 @@
    ========================================================================== */
 :global(.person-pronunciation-row),
 :global(.place-pronunciation-row) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
   margin: 4px 0 6px;
 }
 
@@ -29,9 +33,9 @@
 .pronunciation-details-toggle {
   display: none;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   min-height: var(--control-height-sm);
-  padding: 0 8px;
+  padding: 0 9px;
   border: var(--border-width-thin) solid var(--border-control);
   border-radius: var(--radius-control);
   background: var(--surface-card);
@@ -44,9 +48,10 @@
   touch-action: manipulation;
   white-space: nowrap;
   transition:
-    background-color 120ms ease,
-    border-color 120ms ease,
-    color 120ms ease;
+    background-color 120ms ease-out,
+    border-color 120ms ease-out,
+    color 120ms ease-out,
+    transform 100ms ease-out;
 }
 
 .pronunciation-details-toggle:global(.is-open) {
@@ -102,6 +107,7 @@
 .pronunciation-lang {
   font-family: var(--font-ui);
   font-size: var(--text-2xs);
+  font-feature-settings: "case" 1;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--text-secondary);
@@ -123,9 +129,10 @@
   touch-action: manipulation;
   flex-shrink: 0;
   transition:
-    background-color 120ms ease,
-    border-color 120ms ease,
-    color 120ms ease;
+    background-color 120ms ease-out,
+    border-color 120ms ease-out,
+    color 120ms ease-out,
+    transform 100ms ease-out;
 }
 
 .pronunciation-play-btn:global(.is-playing) {
@@ -138,19 +145,30 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  margin-left: 4px;
-  padding: 2px 6px;
-  border: none;
+  padding: 2px 8px;
+  border: var(--border-width-thin) dashed var(--border-control);
   border-radius: var(--radius-control);
-  background: transparent;
-  color: var(--text-secondary);
+  background: var(--surface-card);
+  color: var(--surface-header);
   font-family: var(--font-ui);
   font-size: var(--text-2xs);
-  text-decoration: underline;
-  text-decoration-style: dotted;
-  text-underline-offset: 3px;
+  font-weight: 500;
+  text-decoration: none;
   cursor: pointer;
   touch-action: manipulation;
+  white-space: nowrap;
+  transition:
+    background-color 120ms ease-out,
+    border-color 120ms ease-out,
+    color 120ms ease-out,
+    transform 100ms ease-out;
+}
+
+.pronunciation-play-btn:active:not(:disabled),
+.pronunciation-details-toggle:active:not(:disabled),
+.pronunciation-variant-btn:active:not(:disabled),
+:global(.pronunciation-edit-link):active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 .wiki-pronunciation-breakdown {
@@ -209,9 +227,9 @@
   cursor: pointer;
   touch-action: manipulation;
   transition:
-    background-color 120ms ease,
-    border-color 120ms ease,
-    color 120ms ease;
+    background-color 120ms ease-out,
+    border-color 120ms ease-out,
+    color 120ms ease-out;
 }
 
 :global(.wiki-pronunciation-shared-toggle):disabled {
@@ -268,7 +286,7 @@
   font-weight: 600;
   cursor: pointer;
   touch-action: manipulation;
-  transition: opacity 120ms ease;
+  transition: opacity 120ms ease-out;
 }
 
 :global(.wiki-pronunciation-shared-save-btn):disabled {
@@ -301,8 +319,8 @@
   cursor: pointer;
   touch-action: manipulation;
   transition:
-    background-color 120ms ease,
-    color 120ms ease;
+    background-color 120ms ease-out,
+    color 120ms ease-out;
 }
 
 :global(.wiki-pronunciation-gen-btn):disabled {
@@ -331,8 +349,18 @@
   .pronunciation-play-btn,
   .pronunciation-details-toggle,
   .pronunciation-variant-btn,
+  :global(.pronunciation-edit-link),
+  :global(.wiki-pronunciation-shared-toggle),
+  :global(.wiki-pronunciation-shared-save-btn),
   :global(.wiki-pronunciation-gen-btn) {
     transition: none;
+  }
+
+  .pronunciation-play-btn:active:not(:disabled),
+  .pronunciation-details-toggle:active:not(:disabled),
+  .pronunciation-variant-btn:active:not(:disabled),
+  :global(.pronunciation-edit-link):active:not(:disabled) {
+    transform: none;
   }
 }
 
@@ -386,9 +414,10 @@
   cursor: pointer;
   touch-action: manipulation;
   transition:
-    background-color 120ms ease,
-    border-color 120ms ease,
-    color 120ms ease;
+    background-color 120ms ease-out,
+    border-color 120ms ease-out,
+    color 120ms ease-out,
+    transform 100ms ease-out;
 }
 
 .pronunciation-variant-btn:global(.is-active) {
@@ -415,8 +444,8 @@
   text-decoration-thickness: 1.5px;
   border-radius: var(--radius-sm);
   transition:
-    background-color 120ms ease,
-    color 120ms ease;
+    background-color 120ms ease-out,
+    color 120ms ease-out;
 }
 
 .inline-entity-link:focus-visible,
@@ -440,6 +469,7 @@
   font-family: var(--font-mono);
   font-size: var(--text-2xs);
   font-weight: 600;
+  font-feature-settings: "case" 1;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   padding: 4px 8px;
@@ -490,7 +520,9 @@
   }
 
   :global(.pronunciation-edit-link):hover {
-    color: var(--accent-primary);
+    color: var(--surface-header);
+    border-style: solid;
+    border-color: var(--surface-header);
     background: var(--surface-linen);
   }
 
@@ -567,25 +599,29 @@
 
 @media (max-width: 768px) {
   .pronunciation-badge {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
     gap: 6px;
+    max-width: 100%;
+  }
+
+  .pronunciation-badge:global(.is-details-open) {
     width: 100%;
   }
 
   .pronunciation-primary-row {
-    display: flex;
+    display: inline-flex;
     align-items: center;
     flex-wrap: wrap;
     gap: 6px;
-    width: 100%;
+    max-width: 100%;
   }
 
   .pronunciation-details-toggle {
     display: inline-flex;
     min-height: var(--control-height-touch);
-    padding: 0 12px;
+    padding: 0 11px;
   }
 
   .pronunciation-variant-btn {
@@ -595,7 +631,7 @@
 
   :global(.pronunciation-edit-link) {
     min-height: var(--control-height-touch);
-    padding: 0 8px;
+    padding: 0 10px;
   }
 
   .pronunciation-details-panel {
@@ -603,6 +639,7 @@
     flex-direction: column;
     align-items: flex-start;
     gap: 6px;
+    flex-basis: 100%;
     width: 100%;
     padding: 8px 10px;
     border: var(--border-width-thin) solid var(--border-decorative);

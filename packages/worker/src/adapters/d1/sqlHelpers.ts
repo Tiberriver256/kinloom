@@ -136,6 +136,51 @@ export function isSqliteConstraintError(error: unknown): boolean {
   );
 }
 
+export function isTransientSqliteBusyError(error: unknown): boolean {
+  const parts: string[] = [];
+  if (error instanceof Error) {
+    parts.push(error.message);
+    if ('cause' in error && error.cause !== undefined) {
+      parts.push(error.cause instanceof Error ? error.cause.message : String(error.cause));
+    }
+  } else {
+    parts.push(String(error));
+  }
+  return parts.some((msg) => {
+    const upper = msg.toUpperCase();
+    return (
+      upper.includes('SQLITE_BUSY') ||
+      upper.includes('SQLITE_LOCKED') ||
+      upper.includes('DATABASE IS LOCKED') ||
+      upper.includes('DATABASE TABLE IS LOCKED')
+    );
+  });
+}
+
+export async function withTransientD1Retry<T>(
+  operation: () => Promise<T>,
+  options?: { readonly maxAttempts?: number; readonly baseDelayMs?: number }
+): Promise<T> {
+  const maxAttempts = Math.max(1, options?.maxAttempts ?? 4);
+  const baseDelayMs = Math.max(1, options?.baseDelayMs ?? 8);
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      return await operation();
+    } catch (error) {
+      lastError = error;
+      if (attempt >= maxAttempts || !isTransientSqliteBusyError(error)) {
+        throw error;
+      }
+      const backoffMs = baseDelayMs * 2 ** (attempt - 1);
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, backoffMs);
+      });
+    }
+  }
+  throw lastError;
+}
+
 export function resolveSlugForOp(op: AtomicMutationOp): { updateSlug: boolean; value: string | null } {
   if (op.slug !== undefined) {
     return { updateSlug: true, value: op.slug };

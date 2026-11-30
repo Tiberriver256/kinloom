@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import wikiPanelStyles from '../../components/wiki/WikiPanels.module.css';
 import {
@@ -29,11 +29,299 @@ import layoutStyles from '../../styles/Layout.module.css';
 import { useKinloomPlugins } from '../PluginContext.js';
 import styles from './BookPublishing.module.css';
 import { useBookPublishingContext } from './BookPublishingContext.js';
+import {
+  computeLivePrepressMetrics,
+  type LivePrepressPreviewMetrics,
+  UI_PREPRESS_TRIM_SPECS,
+} from './prepressPreview.js';
 
 type ActionFeedback =
   | { readonly kind: 'idle' }
   | { readonly kind: 'success'; readonly message: string }
   | { readonly kind: 'error'; readonly message: string };
+
+type PrepressDiagramMode = 'spread' | 'cover';
+
+const PrepressSpreadDiagram: React.FC<{
+  readonly metrics: LivePrepressPreviewMetrics;
+  readonly mode: PrepressDiagramMode;
+}> = ({ metrics, mode }) => {
+  if (mode === 'cover') {
+    const svgH = 196;
+    const aspect = metrics.coverTotalWidthIn / metrics.coverTotalHeightIn;
+    const svgW = Math.round(Math.min(580, Math.max(250, svgH * aspect)));
+    const padX = 14;
+    const padY = 14;
+    const drawW = svgW - padX * 2;
+    const drawH = svgH - padY * 2;
+    const scaleX = drawW / metrics.coverTotalWidthIn;
+    const scaleY = drawH / metrics.coverTotalHeightIn;
+
+    const wrapW = metrics.wrapAllowanceIn * scaleX;
+    const wrapH = metrics.wrapAllowanceIn * scaleY;
+    const panelW = metrics.trimWidthIn * scaleX;
+    const spineW = Math.max(6, metrics.spineWidthIn * scaleX);
+    const hingeW = metrics.hingeWidthIn * scaleX;
+    const spineX = padX + wrapW + panelW;
+    const frontX = spineX + spineW;
+    const boardY = padY + wrapH;
+    const boardH = drawH - wrapH * 2;
+
+    return (
+      <svg
+        className={cx(styles, 'bp-preview-svg')}
+        viewBox={`0 0 ${svgW} ${svgH}`}
+        role="img"
+        aria-label={`Hardcover casewrap layout ${metrics.coverTotalWidthIn} by ${metrics.coverTotalHeightIn} inches with ${metrics.spineWidthIn} inch spine`}
+        data-testid="bp-preview-svg-cover"
+      >
+        <title>Hardcover casewrap layout diagram</title>
+        <rect x={padX} y={padY} width={drawW} height={drawH} className={cx(styles, 'bp-svg-bleed')} />
+        <rect
+          x={padX + wrapW}
+          y={boardY}
+          width={drawW - wrapW * 2}
+          height={boardH}
+          className={cx(styles, 'bp-svg-cover-board')}
+        />
+        <rect x={spineX} y={boardY} width={spineW} height={boardH} className={cx(styles, 'bp-svg-gutter')} />
+        <line
+          x1={spineX - hingeW}
+          y1={boardY}
+          x2={spineX - hingeW}
+          y2={boardY + boardH}
+          className={cx(styles, 'bp-svg-live-box')}
+        />
+        <line
+          x1={frontX + hingeW}
+          y1={boardY}
+          x2={frontX + hingeW}
+          y2={boardY + boardH}
+          className={cx(styles, 'bp-svg-live-box')}
+        />
+        <line x1={spineX} y1={padY} x2={spineX} y2={padY + drawH} className={cx(styles, 'bp-svg-fold')} />
+        <line x1={frontX} y1={padY} x2={frontX} y2={padY + drawH} className={cx(styles, 'bp-svg-fold')} />
+        <text
+          x={padX + wrapW + panelW * 0.5}
+          y={boardY + boardH * 0.46}
+          textAnchor="middle"
+          className={cx(styles, 'bp-svg-label-strong')}
+        >
+          BACK COVER
+        </text>
+        <text
+          x={padX + wrapW + panelW * 0.5}
+          y={boardY + boardH * 0.58}
+          textAnchor="middle"
+          className={cx(styles, 'bp-svg-label-mono')}
+        >
+          {metrics.trimWidthIn} × {metrics.trimHeightIn} in
+        </text>
+        <rect
+          x={spineX - Math.min(panelW * 0.34, 42) - 8}
+          y={boardY + boardH - 22}
+          width={Math.min(panelW * 0.34, 42)}
+          height={15}
+          className={cx(styles, 'bp-svg-trim')}
+        />
+        <text
+          x={frontX + panelW * 0.5}
+          y={boardY + boardH * 0.46}
+          textAnchor="middle"
+          className={cx(styles, 'bp-svg-label-strong')}
+        >
+          FRONT COVER
+        </text>
+        <text
+          x={frontX + panelW * 0.5}
+          y={boardY + boardH * 0.58}
+          textAnchor="middle"
+          className={cx(styles, 'bp-svg-label-mono')}
+        >
+          0.75 in wrap
+        </text>
+        <text
+          x={spineX + spineW * 0.5}
+          y={padY - 3}
+          textAnchor="middle"
+          className={cx(styles, 'bp-svg-label-mono')}
+        >
+          {metrics.spineWidthIn}&quot;
+        </text>
+      </svg>
+    );
+  }
+
+  const spreadWIn = metrics.bleedWidthIn * 2;
+  const spreadHIn = metrics.bleedHeightIn;
+  const svgH = 196;
+  const aspect = spreadWIn / spreadHIn;
+  const svgW = Math.round(Math.min(580, Math.max(240, svgH * aspect)));
+  const padX = 14;
+  const padY = 12;
+  const drawW = svgW - padX * 2;
+  const drawH = svgH - padY * 2;
+  const leafW = drawW / 2;
+  const scaleX = leafW / metrics.bleedWidthIn;
+  const scaleY = drawH / metrics.bleedHeightIn;
+
+  const bleedPxX = metrics.bleedIn * scaleX;
+  const bleedPxY = metrics.bleedIn * scaleY;
+  const gutterPx = metrics.insideGutterIn * scaleX;
+  const outerPx = metrics.outsideMarginIn * scaleX;
+  const topPx = metrics.topMarginIn * scaleY;
+  const bottomPx = metrics.bottomMarginIn * scaleY;
+  const foldX = padX + leafW;
+
+  const versoLiveX = padX + bleedPxX + outerPx;
+  const versoLiveW = Math.max(16, leafW - bleedPxX * 2 - outerPx - gutterPx);
+  const rectoLiveX = foldX + bleedPxX + gutterPx;
+  const rectoLiveW = versoLiveW;
+  const liveY = padY + bleedPxY + topPx;
+  const liveH = Math.max(24, drawH - bleedPxY * 2 - topPx - bottomPx);
+
+  return (
+    <svg
+      className={cx(styles, 'bp-preview-svg')}
+      viewBox={`0 0 ${svgW} ${svgH}`}
+      role="img"
+      aria-label={`Facing verso and recto interior spread for ${metrics.trimWidthIn} by ${metrics.trimHeightIn} inch trim with mirrored ${metrics.insideGutterIn} inch binding gutter`}
+      data-testid="bp-preview-svg-spread"
+    >
+      <title>Facing verso and recto interior spread diagram</title>
+      <rect x={padX} y={padY} width={drawW} height={drawH} className={cx(styles, 'bp-svg-bleed')} />
+      <rect
+        x={padX + bleedPxX}
+        y={padY + bleedPxY}
+        width={drawW - bleedPxX * 2}
+        height={drawH - bleedPxY * 2}
+        className={cx(styles, 'bp-svg-trim')}
+      />
+      <rect
+        x={foldX - bleedPxX - gutterPx}
+        y={padY + bleedPxY}
+        width={(bleedPxX + gutterPx) * 2}
+        height={drawH - bleedPxY * 2}
+        className={cx(styles, 'bp-svg-gutter')}
+      />
+      <rect
+        x={versoLiveX}
+        y={liveY}
+        width={versoLiveW}
+        height={liveH}
+        className={cx(styles, 'bp-svg-live-box')}
+      />
+      <rect
+        x={rectoLiveX}
+        y={liveY}
+        width={rectoLiveW}
+        height={liveH}
+        className={cx(styles, 'bp-svg-live-box')}
+      />
+      <line x1={foldX} y1={padY} x2={foldX} y2={padY + drawH} className={cx(styles, 'bp-svg-fold')} />
+
+      {/* Verso Opening + Consecutive 1.35em Indented Prose Rhythm */}
+      <rect
+        x={versoLiveX + 4}
+        y={liveY + 5}
+        width={Math.max(12, versoLiveW * 0.56)}
+        height={5}
+        className={cx(styles, 'bp-svg-heading-bar')}
+      />
+      <line
+        x1={versoLiveX + 4}
+        y1={liveY + 17}
+        x2={versoLiveX + versoLiveW - 5}
+        y2={liveY + 17}
+        className={cx(styles, 'bp-svg-prose-line')}
+      />
+      <line
+        x1={versoLiveX + 4}
+        y1={liveY + 24}
+        x2={versoLiveX + versoLiveW - 9}
+        y2={liveY + 24}
+        className={cx(styles, 'bp-svg-prose-line')}
+      />
+      <line
+        x1={versoLiveX + 13}
+        y1={liveY + 32}
+        x2={versoLiveX + versoLiveW - 5}
+        y2={liveY + 32}
+        className={cx(styles, 'bp-svg-prose-line')}
+      />
+      <line
+        x1={versoLiveX + 4}
+        y1={liveY + 39}
+        x2={versoLiveX + versoLiveW - 12}
+        y2={liveY + 39}
+        className={cx(styles, 'bp-svg-prose-line')}
+      />
+
+      {/* Recto Continuation Rhythm */}
+      <rect
+        x={rectoLiveX + 4}
+        y={liveY + 5}
+        width={Math.max(12, rectoLiveW * 0.48)}
+        height={5}
+        className={cx(styles, 'bp-svg-heading-bar')}
+      />
+      <line
+        x1={rectoLiveX + 4}
+        y1={liveY + 17}
+        x2={rectoLiveX + rectoLiveW - 5}
+        y2={liveY + 17}
+        className={cx(styles, 'bp-svg-prose-line')}
+      />
+      <line
+        x1={rectoLiveX + 4}
+        y1={liveY + 24}
+        x2={rectoLiveX + rectoLiveW - 8}
+        y2={liveY + 24}
+        className={cx(styles, 'bp-svg-prose-line')}
+      />
+      <line
+        x1={rectoLiveX + 13}
+        y1={liveY + 32}
+        x2={rectoLiveX + rectoLiveW - 5}
+        y2={liveY + 32}
+        className={cx(styles, 'bp-svg-prose-line')}
+      />
+      <line
+        x1={rectoLiveX + 4}
+        y1={liveY + 39}
+        x2={rectoLiveX + rectoLiveW - 11}
+        y2={liveY + 39}
+        className={cx(styles, 'bp-svg-prose-line')}
+      />
+
+      {/* Mirrored Outer-Edge Tabular Folios */}
+      <text
+        x={versoLiveX + 2}
+        y={padY + drawH - bleedPxY - 5}
+        textAnchor="start"
+        className={cx(styles, 'bp-svg-label-strong')}
+      >
+        2
+      </text>
+      <text
+        x={rectoLiveX + rectoLiveW - 2}
+        y={padY + drawH - bleedPxY - 5}
+        textAnchor="end"
+        className={cx(styles, 'bp-svg-label-strong')}
+      >
+        3
+      </text>
+      <text
+        x={foldX}
+        y={padY + drawH - bleedPxY - 5}
+        textAnchor="middle"
+        className={cx(styles, 'bp-svg-label-mono')}
+      >
+        GUTTER
+      </text>
+    </svg>
+  );
+};
 
 export const BookPublishingAdminPanel: React.FC = () => {
   const { client } = useBookPublishingContext();
@@ -55,6 +343,7 @@ export const BookPublishingAdminPanel: React.FC = () => {
   const [edition, setEdition] = useState<UiBookEdition>('public');
   const [confirmPrivateLiving, setConfirmPrivateLiving] = useState<boolean>(false);
   const [acknowledgeReviewFlags, setAcknowledgeReviewFlags] = useState<boolean>(false);
+  const [diagramMode, setDiagramMode] = useState<PrepressDiagramMode>('spread');
 
   const [compiled, setCompiled] = useState<UiBookCompileResponse | null>(null);
   const [compiling, setCompiling] = useState<boolean>(false);
@@ -150,7 +439,6 @@ export const BookPublishingAdminPanel: React.FC = () => {
     });
   }, [subscribePluginSettings, loadStatus]);
 
-  const effectivePages = compiled?.report.counts.finalPageCount ?? status?.readiness?.estimated_pages ?? 24;
   const isProductionMode = status?.publisher_provider === 'lulu' && status?.environment === 'production';
 
   const currentFormSpec = {
@@ -171,6 +459,34 @@ export const BookPublishingAdminPanel: React.FC = () => {
       ? compiled.report.edition === edition
       : false;
   const isCachedRenderUpToDate = Boolean(compiled && !archiveContentChanged && specMatchesCompiled);
+
+  const livePrepress = useMemo(
+    () =>
+      computeLivePrepressMetrics({
+        trimPreset,
+        binding,
+        paperStock,
+        edition,
+        includeLiving: edition === 'private' ? confirmPrivateLiving : false,
+        branchId,
+        status,
+        exactCompiledPages: specMatchesCompiled ? compiled?.report.counts.finalPageCount : null,
+        exactCompiledSpineIn: specMatchesCompiled ? compiled?.report.coverDimensions.spineWidthIn : null,
+      }),
+    [
+      trimPreset,
+      binding,
+      paperStock,
+      edition,
+      confirmPrivateLiving,
+      branchId,
+      status,
+      specMatchesCompiled,
+      compiled,
+    ]
+  );
+
+  const effectivePages = livePrepress.estimatedPages;
 
   const handleCompile = async (): Promise<void> => {
     if (compiling) {
@@ -350,6 +666,7 @@ export const BookPublishingAdminPanel: React.FC = () => {
 
   const headingId = `${idPrefix}-book-pub-heading`;
   const compiledTimeLabel = formatBookTimestampLabel(compiled?.compiled_at);
+  const trimShortLabel = UI_PREPRESS_TRIM_SPECS[trimPreset].shortLabel;
 
   return (
     <section
@@ -424,13 +741,14 @@ export const BookPublishingAdminPanel: React.FC = () => {
               </span>
             </div>
             <div className={cx(styles, 'bp-kpi-card')}>
-              <span className={cx(styles, 'bp-kpi-label')}>Est. Hardcover Length</span>
+              <span className={cx(styles, 'bp-kpi-label')}>
+                {livePrepress.isExactCompiledCount ? 'Compiled Hardcover Length' : 'Est. Hardcover Length'}
+              </span>
               <span className={cx(styles, 'bp-kpi-value')} data-testid="bp-estimated-pages">
                 {effectivePages} pp
               </span>
-              <span className={cx(styles, 'bp-kpi-meta')}>
-                Spine:{' '}
-                {compiled?.report.coverDimensions.spineWidthIn ?? status.readiness?.spine_width_in ?? 0.25} in
+              <span className={cx(styles, 'bp-kpi-meta')} data-testid="bp-live-spine-meta">
+                Spine: {livePrepress.spineWidthIn} in ({livePrepress.spineWidthMm} mm) · {trimShortLabel}
               </span>
             </div>
           </div>
@@ -600,6 +918,83 @@ export const BookPublishingAdminPanel: React.FC = () => {
               />
             </div>
 
+            {/* Live Prepress Spread & Hardcover Casewrap Previewer */}
+            <div className={cx(styles, 'bp-previewer')} data-testid="bp-spread-previewer">
+              <div className={cx(styles, 'bp-preview-head')}>
+                <div className={cx(styles, 'bp-preview-title-group')}>
+                  <h3 className={cx(styles, 'bp-preview-title')}>
+                    Live Prepress Spread &amp; Casewrap Geometry
+                  </h3>
+                  <p className={cx(styles, 'bp-preview-caption')} data-testid="bp-live-sku">
+                    Lulu SKU: {livePrepress.providerSku} ·{' '}
+                    {livePrepress.allowSpineText
+                      ? 'Spine title active (≥ 80 pp)'
+                      : 'Spine blank (< 80 pp POD rule)'}
+                  </p>
+                </div>
+                <div
+                  className={cx(styles, 'bp-preview-tabs')}
+                  role="tablist"
+                  aria-label="Prepress diagram view"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={diagramMode === 'spread'}
+                    className={cx(
+                      styles,
+                      diagramMode === 'spread' ? 'bp-preview-tab bp-preview-tab-active' : 'bp-preview-tab'
+                    )}
+                    onClick={() => setDiagramMode('spread')}
+                    data-testid="bp-preview-tab-spread"
+                  >
+                    Interior Spread
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={diagramMode === 'cover'}
+                    className={cx(
+                      styles,
+                      diagramMode === 'cover' ? 'bp-preview-tab bp-preview-tab-active' : 'bp-preview-tab'
+                    )}
+                    onClick={() => setDiagramMode('cover')}
+                    data-testid="bp-preview-tab-cover"
+                  >
+                    Casewrap Cover
+                  </button>
+                </div>
+              </div>
+
+              <div className={cx(styles, 'bp-preview-stage')}>
+                <PrepressSpreadDiagram metrics={livePrepress} mode={diagramMode} />
+              </div>
+
+              <div className={cx(styles, 'bp-spec-ledger')}>
+                <div className={cx(styles, 'bp-spec-item')}>
+                  <span className={cx(styles, 'bp-spec-key')}>300 DPI Bleed Leaf</span>
+                  <span className={cx(styles, 'bp-spec-val')}>
+                    {livePrepress.bleedWidthIn} × {livePrepress.bleedHeightIn} in (
+                    {livePrepress.bleedWidthPx300} × {livePrepress.bleedHeightPx300} px)
+                  </span>
+                </div>
+                <div className={cx(styles, 'bp-spec-item')}>
+                  <span className={cx(styles, 'bp-spec-key')}>Mirrored Verso / Recto Margins</span>
+                  <span className={cx(styles, 'bp-spec-val')}>
+                    In {livePrepress.insideGutterIn}&quot; · Out {livePrepress.outsideMarginIn}&quot; · Top{' '}
+                    {livePrepress.topMarginIn}&quot; · Foot {livePrepress.bottomMarginIn}&quot;
+                  </span>
+                </div>
+                <div className={cx(styles, 'bp-spec-item')}>
+                  <span className={cx(styles, 'bp-spec-key')}>Casewrap Total &amp; Spine</span>
+                  <span className={cx(styles, 'bp-spec-val')}>
+                    {livePrepress.coverTotalWidthIn} × {livePrepress.coverTotalHeightIn} in · Spine{' '}
+                    {livePrepress.spineWidthIn}&quot; ({livePrepress.spineWidthMm} mm)
+                  </span>
+                </div>
+              </div>
+            </div>
+
             {edition === 'private' && (
               <div className={cx(styles, 'bp-warning-box')} role="alert">
                 <strong>Private Family Edition Warning:</strong> This edition includes living relatives and
@@ -630,6 +1025,18 @@ export const BookPublishingAdminPanel: React.FC = () => {
                   (names are scrubbed in public edition).
                 </span>
               </label>
+            )}
+
+            {compiling && (
+              <div
+                className={cx(styles, 'bp-progress-box')}
+                role="status"
+                aria-live="polite"
+                data-testid="bp-compile-progress"
+              >
+                <strong>Typesetting {trimShortLabel} hardcover volume…</strong> Redacting living records,
+                paginating mirrored verso/recto leaves, and rendering 300 DPI interior &amp; casewrap PDFs.
+              </div>
             )}
 
             {!isCachedRenderUpToDate && (
@@ -702,7 +1109,7 @@ export const BookPublishingAdminPanel: React.FC = () => {
                     href={compiled.artifacts.cover_pdf_url}
                     target="_blank"
                     rel="noreferrer"
-                    className={cx(styles, 'bp-download-link')}
+                    className={cx(styles, 'bp-download-link bp-download-link-secondary')}
                     data-testid="bp-download-cover"
                   >
                     Download Cover PDF ({formatBookByteSize(compiled.artifacts.cover_bytes)})

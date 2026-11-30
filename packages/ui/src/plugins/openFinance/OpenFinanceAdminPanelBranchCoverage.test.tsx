@@ -459,3 +459,108 @@ describe('OpenFinanceAdminPanel & OpenFinanceSupportPage behavioral branch cover
     expect(container.querySelector('a[href*="evil.example"]')).toBeNull();
   });
 });
+
+describe('OpenFinance HTTPS receipt links, invoice dates, lossless notes metadata, and zero-baseline category bars', () => {
+  it('validates HTTPS receipt URLs in admin editor, round-trips notes metadata, and renders category bars + receipt links on Support page', async () => {
+    let savedPayload = INITIAL_ADMIN_RESPONSE.config;
+    const client: OpenFinanceClient = {
+      getPublicSummary: async () => buildUiOpenFinanceSummaryFromConfig(savedPayload),
+      getAdminConfig: async () => ({
+        ...INITIAL_ADMIN_RESPONSE,
+        config: savedPayload,
+        summary: buildUiOpenFinanceSummaryFromConfig(savedPayload),
+      }),
+      saveAdminConfig: async (input) => {
+        savedPayload = normalizeUiOpenFinanceConfig(input);
+        return {
+          ...INITIAL_ADMIN_RESPONSE,
+          config: savedPayload,
+          summary: buildUiOpenFinanceSummaryFromConfig(savedPayload),
+        };
+      },
+    };
+
+    const c = document.createElement('div');
+    document.body.appendChild(c);
+    const r = createRoot(c);
+
+    await act(async () => {
+      r.render(
+        <MemoryRouter initialEntries={['/admin?tab=plugins']}>
+          <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={TEST_BUNDLE}>
+            <KinloomPluginProvider plugins={[]}>
+              <OpenFinanceProvider client={client} routePath="/support" initialConfig={savedPayload}>
+                <OpenFinanceAdminPanel />
+              </OpenFinanceProvider>
+            </KinloomPluginProvider>
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+    });
+
+    const costCard = c.querySelector('[data-testid="admin-of-cost-cost-2"]')!;
+    const receiptInput = costCard.querySelector<HTMLInputElement>('input[type="url"]')!;
+    const dateInput = costCard.querySelector<HTMLInputElement>('input[type="date"]')!;
+    const notesTextarea = costCard.querySelector<HTMLTextAreaElement>('textarea')!;
+    const form = c.querySelector<HTMLFormElement>('form')!;
+
+    // Reject insecure http:// receipt URL
+    act(() => {
+      setValue(receiptInput, 'http://insecure.example.org/receipt.pdf');
+    });
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(c.textContent).toContain('Receipt URL must start with https://.');
+
+    // Accept valid https:// receipt URL + YYYY-MM-DD invoice date + human notes
+    act(() => {
+      setValue(receiptInput, 'https://billing.cloudflare.com/invoices/2026-11.pdf');
+      setValue(dateInput, '2026-11-01');
+      setValue(notesTextarea, 'Monthly Workers Paid plan');
+    });
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(c.textContent).toContain('Open Finance settings saved.');
+
+    // Render public Support page and verify zero-baseline category bars, tabular date, clean notes, and Receipt link
+    await act(async () => {
+      r.render(
+        <MemoryRouter initialEntries={['/support']}>
+          <ArchiveProvider
+            siteConfig={SITE_CONFIG}
+            initialBundle={TEST_BUNDLE}
+            session={{ authenticated: false, principal_kind: 'anonymous' }}
+          >
+            <KinloomPluginProvider plugins={[]}>
+              <OpenFinanceProvider client={client} routePath="/support" initialConfig={savedPayload}>
+                <OpenFinanceSupportPage />
+              </OpenFinanceProvider>
+            </KinloomPluginProvider>
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const catBars = c.querySelector('[data-testid="open-finance-category-bars"]');
+    expect(catBars).not.toBeNull();
+    expect(catBars?.textContent).toContain('Hosting');
+    expect(catBars?.textContent).toContain('$5.00/mo · 100.0%');
+
+    const receiptLink = c.querySelector<HTMLAnchorElement>('[data-testid="open-finance-receipt-cost-2"]');
+    expect(receiptLink?.href).toBe('https://billing.cloudflare.com/invoices/2026-11.pdf');
+    expect(receiptLink?.target).toBe('_blank');
+    expect(receiptLink?.rel).toBe('noopener noreferrer');
+    expect(c.textContent).toContain('Monthly Workers Paid plan');
+    expect(c.textContent).not.toContain('[Receipt]');
+
+    act(() => {
+      r.unmount();
+    });
+    c.remove();
+  });
+});

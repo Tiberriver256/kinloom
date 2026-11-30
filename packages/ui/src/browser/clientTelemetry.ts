@@ -329,5 +329,7 @@ export function installGlobalErrorHandlers(options?: ClientTelemetryOptions): ()
     window.removeEventListener('unhandledrejection', onUnhandledRejection);
     configuredTelemetryOptions = null;
     globalHandlersInstalled = false;
+    sessionReportCount = 0;
+    seenReportKeys.length = 0;
   };
 }

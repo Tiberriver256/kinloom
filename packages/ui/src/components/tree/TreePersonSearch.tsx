@@ -15,6 +15,7 @@ export interface TreePersonSearchProps {
   readonly onSelectCandidate: (person: Person) => void;
   readonly mobileOpen: boolean;
   readonly onMobileOpenChange: (open: boolean) => void;
+  readonly onDesktopOpenChange?: ((open: boolean) => void) | undefined;
 }
 
 export const TreePersonSearch: React.FC<TreePersonSearchProps> = ({
@@ -24,6 +25,7 @@ export const TreePersonSearch: React.FC<TreePersonSearchProps> = ({
   onSelectCandidate,
   mobileOpen,
   onMobileOpenChange,
+  onDesktopOpenChange,
 }) => {
   const inputId = useId();
   const listboxId = useId();
@@ -54,6 +56,11 @@ export const TreePersonSearch: React.FC<TreePersonSearchProps> = ({
   }, [mobileOpen]);
 
   const showDesktopDropdown = isOpen && !mobileOpen;
+
+  useEffect(() => {
+    onDesktopOpenChange?.(showDesktopDropdown);
+  }, [showDesktopDropdown, onDesktopOpenChange]);
+
   const activeCandidate = clampedActiveIdx >= 0 ? candidates[clampedActiveIdx] : undefined;
   const activeOptionId = activeCandidate ? `${listboxId}-opt-${activeCandidate.person.id}` : undefined;
 

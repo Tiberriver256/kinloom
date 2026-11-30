@@ -97,6 +97,21 @@ export function resolveRevisionEntityName(
     return fromMap.label;
   }
   const payload = rev.after_json ?? rev.before_json;
+  if (rev.entity_type === 'kinship_edge' && payload) {
+    const fromId = typeof payload['from'] === 'string' ? payload['from'].trim() : '';
+    const toId = typeof payload['to'] === 'string' ? payload['to'].trim() : '';
+    if (fromId && toId) {
+      const fromResolved = entityLinkByKey.get(`person:${fromId}`);
+      const toResolved = entityLinkByKey.get(`person:${toId}`);
+      const fromLabel = fromResolved?.label && fromResolved.label !== 'Living' ? fromResolved.label : fromId;
+      const toLabel = toResolved?.label && toResolved.label !== 'Living' ? toResolved.label : toId;
+      const relation =
+        typeof payload['relation'] === 'string' && payload['relation'].trim().length > 0
+          ? payload['relation'].trim()
+          : null;
+      return relation ? `${fromLabel} → ${toLabel} (${relation})` : `${fromLabel} → ${toLabel}`;
+    }
+  }
   const fromPayload = pickPayloadString(payload, ['full_name', 'title', 'name', 'citation', 'caption']);
   if (fromPayload) {
     return fromPayload;

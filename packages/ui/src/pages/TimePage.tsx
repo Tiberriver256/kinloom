@@ -657,7 +657,7 @@ export const TimePage: React.FC = () => {
 
         {loading && <p className={cx(controlStyles, 'empty-ring-note')}>Loading archival snapshot…</p>}
         {error && (
-          <div style={{ marginBottom: 18 }}>
+          <div className={cx(timeStyles, 'time-error-row')}>
             <p className={cx(controlStyles, 'empty-ring-note')}>
               {formatReaderLoadError(error, 'Unable to load archive records right now.')}
             </p>

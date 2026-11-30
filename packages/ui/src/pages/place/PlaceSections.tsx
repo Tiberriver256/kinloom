@@ -8,7 +8,7 @@ import { MediaPlayer } from '../../components/MediaPlayer.js';
 import milestoneStyles from '../../components/MilestoneStoryCard.module.css';
 import { useOptionalArchiveData } from '../../context/ArchiveDataContext.js';
 import { useArchiveUi } from '../../context/ArchiveUiContext.js';
-import { cx } from '../../lib/cx.js';
+import { cx, joinClasses } from '../../lib/cx.js';
 import { buildEventMarginaliaItems } from '../../lib/marginaliaModel.js';
 import { formatArchivalProse, formatYearSpan } from '../../lib/timeFormatting.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
@@ -126,7 +126,7 @@ export const PlaceHistoricalProfileSection: React.FC<{
 
   return (
     <section className={cx(layoutStyles, 'place-map-box place-history-section')}>
-      <h2 style={{ fontFamily: 'var(--font-serif)', margin: '0 0 12px' }}>Historical Profile</h2>
+      <h2 className={cx(placeStyles, 'place-section-heading')}>Historical Profile</h2>
       {hasPhoto && placePhotoMedia ? (
         <div className={cx(placeStyles, `place-history-grid${showMarginalia ? ' has-marginalia' : ''}`)}>
           {copyContent}
@@ -161,25 +161,9 @@ export const PlaceOccupancySection: React.FC<{
   const decadeTicks = computeOccupancyDecadeTicks(occupancyRows.minYear, occupancyRows.maxYear);
   return (
     <section className={cx(layoutStyles, 'place-map-box')}>
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'baseline',
-          flexWrap: 'wrap',
-          gap: 8,
-          marginBottom: 12,
-        }}
-      >
-        <h2 style={{ fontFamily: 'var(--font-serif)', margin: 0 }}>Who Passed Through</h2>
-        <span
-          style={{
-            fontFamily: 'var(--font-mono)',
-            fontVariantNumeric: 'tabular-nums',
-            fontSize: '0.78rem',
-            color: 'var(--text-secondary)',
-          }}
-        >
+      <div className={cx(placeStyles, 'place-section-header')}>
+        <h2 className={cx(placeStyles, 'place-section-heading')}>Who Passed Through</h2>
+        <span className={cx(placeStyles, 'occupancy-span-readout')}>
           {formatYearSpan(occupancyRows.minYear, occupancyRows.maxYear)}
         </span>
       </div>
@@ -290,19 +274,16 @@ export const PlaceLocalHistorySection: React.FC<{
     }
     return (
       <section className={cx(layoutStyles, 'place-map-box')}>
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: 10,
-            marginBottom: 12,
-          }}
-        >
-          <h2 style={{ fontFamily: 'var(--font-serif)', margin: 0 }}>
+        <div className={cx(placeStyles, 'place-section-header')}>
+          <h2 className={cx(placeStyles, 'place-section-heading')}>
             {KINLOOM_VOCABULARY.place.localHistoryHeading}
           </h2>
-          <div className={cx(controlStyles, 'filter-bar place-decade-bar print-hide')} style={{ margin: 0 }}>
+          <div
+            className={joinClasses(
+              cx(controlStyles, 'filter-bar place-decade-bar print-hide'),
+              cx(placeStyles, 'place-decade-bar')
+            )}
+          >
             <button
               type="button"
               className={cx(controlStyles, `pill-btn ${effectiveDecadeFilter === 'all' ? 'active' : ''}`)}
@@ -335,7 +316,7 @@ export const PlaceLocalHistorySection: React.FC<{
         {localRecords.length === 0 ? (
           <p className={cx(controlStyles, 'empty-ring-note')}>{KINLOOM_VOCABULARY.place.localHistoryEmpty}</p>
         ) : (
-          <div style={{ display: 'grid', gap: 12 }}>
+          <div className={cx(placeStyles, 'place-local-records-grid')}>
             {localRecords.map((ev) => {
               const marginaliaItems = buildEventMarginaliaItems({
                 sources: ev.sources,
@@ -351,18 +332,22 @@ export const PlaceLocalHistorySection: React.FC<{
                   <div className={cx(milestoneStyles, 'story-card-top')}>
                     <DateStamp displayDate={ev.display_date} edtf={ev.edtf_date} />
                   </div>
-                  <h3 style={{ fontFamily: 'var(--font-serif)', margin: '0 0 6px', fontSize: '1.02rem' }}>
+                  <h3 className={cx(placeStyles, 'place-local-card-title')}>
                     {formatArchivalProse(ev.title)}
                   </h3>
-                  <p style={{ margin: 0, fontSize: '0.9rem' }}>{formatArchivalProse(ev.summary)}</p>
+                  <p className={cx(placeStyles, 'place-local-card-summary')}>
+                    {formatArchivalProse(ev.summary)}
+                  </p>
                   {ev.source_url && (
-                    <div className={'print-hide'} style={{ marginTop: 8 }}>
+                    <div className={joinClasses('print-hide', cx(placeStyles, 'place-external-link-row'))}>
                       <a
                         href={ev.source_url}
                         target="_blank"
                         rel="noreferrer"
-                        className={cx(controlStyles, 'pill-btn')}
-                        style={{ textDecoration: 'none' }}
+                        className={joinClasses(
+                          cx(controlStyles, 'pill-btn'),
+                          cx(placeStyles, 'place-external-link')
+                        )}
                       >
                         View External Record ↗
                       </a>
@@ -386,7 +371,13 @@ export const PlaceLocalHistorySection: React.FC<{
               );
 
               return (
-                <article key={ev.id} className={cx(milestoneStyles, 'story-card')} style={{ padding: 14 }}>
+                <article
+                  key={ev.id}
+                  className={joinClasses(
+                    cx(milestoneStyles, 'story-card'),
+                    cx(placeStyles, 'place-local-card')
+                  )}
+                >
                   {showMarginalia ? (
                     <div className={cx(marginaliaStyles, 'folio-marginalia-row')}>
                       <div className={cx(marginaliaStyles, 'folio-marginalia-main')}>{mainContent}</div>

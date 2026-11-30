@@ -687,8 +687,9 @@ export const RecipeCommentsSection: React.FC<RecipeCommentsSectionProps> = ({
                 setComposerError(null);
               }
             }}
-            onBlur={() => {
-              if (composerBody.length > 0 && composerBody.trim().length === 0) {
+            onBlur={(e) => {
+              const currentValue = e.currentTarget.value;
+              if (currentValue.length > 0 && currentValue.trim().length === 0) {
                 setComposerError('Enter a comment before posting.');
               }
             }}
@@ -707,7 +708,8 @@ export const RecipeCommentsSection: React.FC<RecipeCommentsSectionProps> = ({
           <div className={cx(recipeStyles, 'recipe-comment-composer-footer')}>
             <p id={composerHintId} className={cx(recipeStyles, 'recipe-editor-hint')}>
               {composerBody.trim().length}/{RECIPE_COMMENT_MAX_LENGTH} characters · Supports **bold**,
-              *italic*, and lists · ⌘/Ctrl+Enter to post
+              *italic*, and lists ·{' '}
+              <span className={cx(recipeStyles, 'recipe-shortcut-nowrap')}>⌘/⌃+Enter</span> to post
             </p>
             <button type="submit" disabled={busyAction} className={cx(recipeStyles, 'recipe-primary-btn')}>
               {busyAction ? 'Posting…' : 'Post Comment'}

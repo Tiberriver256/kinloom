@@ -32,6 +32,7 @@ import {
   filterMediaItems,
   type MediaKindFilter,
   parseInitialEvidenceTab,
+  parseMediaKindFilterParam,
 } from './evidence/evidenceViewModel.js';
 
 export const EvidencePage: React.FC = () => {
@@ -52,13 +53,15 @@ export const EvidencePage: React.FC = () => {
   const [tab, setTab] = useState<EvidenceTab>(() =>
     parseInitialEvidenceTab(searchParams.get('tab'), searchParams.get('filter'))
   );
-  const [uncitedQuery, setUncitedQuery] = useState('');
+  const [uncitedQuery, setUncitedQuery] = useState(() => searchParams.get('uncited') || '');
   const [sourceQuery, setSourceQuery] = useState(() => searchParams.get('source') || '');
   const [discrepancyLimit, setDiscrepancyLimit] = useState(EVIDENCE_BATCH_SIZE);
   const [sourceLimit, setSourceLimit] = useState(EVIDENCE_BATCH_SIZE);
   const [showAllUnverified, setShowAllUnverified] = useState(false);
-  const [mediaKindFilter, setMediaKindFilter] = useState<MediaKindFilter>('all');
-  const [mediaQuery, setMediaQuery] = useState('');
+  const [mediaKindFilter, setMediaKindFilter] = useState<MediaKindFilter>(() =>
+    parseMediaKindFilterParam(searchParams.get('kind'))
+  );
+  const [mediaQuery, setMediaQuery] = useState(() => searchParams.get('media') || '');
   const [mediaLimit, setMediaLimit] = useState(36);
   const [lightboxItem, setLightboxItem] = useState<MediaItem | null>(null);
   const [mediaChecklist, setMediaChecklist] = useState<MediaChecklistItem[]>([]);
@@ -66,22 +69,73 @@ export const EvidencePage: React.FC = () => {
   const evidenceTabsRef = useRef<HTMLDivElement | null>(null);
   const tabRefs = useRef<Partial<Record<EvidenceTab, HTMLButtonElement | null>>>({});
 
-  const syncEvidenceUrl = (nextTab: EvidenceTab): void => {
+  useEffect(() => {
+    const urlTab = parseInitialEvidenceTab(searchParams.get('tab'), searchParams.get('filter'));
+    const urlSource = searchParams.get('source') || '';
+    const urlUncited = searchParams.get('uncited') || '';
+    const urlKind = parseMediaKindFilterParam(searchParams.get('kind'));
+    const urlMedia = searchParams.get('media') || '';
+    setTab((prev) => (prev === urlTab ? prev : urlTab));
+    setSourceQuery((prev) => (prev === urlSource ? prev : urlSource));
+    setUncitedQuery((prev) => (prev === urlUncited ? prev : urlUncited));
+    setMediaKindFilter((prev) => (prev === urlKind ? prev : urlKind));
+    setMediaQuery((prev) => (prev === urlMedia ? prev : urlMedia));
+  }, [searchParams]);
+
+  const updateEvidenceSearchParams = (updates: {
+    readonly tab?: EvidenceTab;
+    readonly source?: string;
+    readonly uncited?: string;
+    readonly kind?: MediaKindFilter;
+    readonly media?: string;
+  }): void => {
     const nextParams = new URLSearchParams(searchParams);
+    const nextTab = updates.tab ?? tab;
     nextParams.set('tab', nextTab);
     nextParams.delete('filter');
+
+    const nextSource = updates.source !== undefined ? updates.source : sourceQuery;
+    if (nextSource) {
+      nextParams.set('source', nextSource);
+    } else {
+      nextParams.delete('source');
+    }
+
+    const nextUncited = updates.uncited !== undefined ? updates.uncited : uncitedQuery;
+    if (nextUncited) {
+      nextParams.set('uncited', nextUncited);
+    } else {
+      nextParams.delete('uncited');
+    }
+
+    const nextKind = updates.kind !== undefined ? updates.kind : mediaKindFilter;
+    if (nextKind !== 'all') {
+      nextParams.set('kind', nextKind);
+    } else {
+      nextParams.delete('kind');
+    }
+
+    const nextMedia = updates.media !== undefined ? updates.media : mediaQuery;
+    if (nextMedia) {
+      nextParams.set('media', nextMedia);
+    } else {
+      nextParams.delete('media');
+    }
+
     setSearchParams(nextParams, { replace: true });
   };
 
   const selectTab = (nextTab: EvidenceTab): void => {
     setTab(nextTab);
-    syncEvidenceUrl(nextTab);
+    updateEvidenceSearchParams({ tab: nextTab });
   };
 
   useHorizontalScrollFade(evidenceTabsRef, bundle ? 'evidence-tabs' : '');
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: center active mobile tab whenever selected tab changes
   useEffect(() => {
+    if (!tab) {
+      return;
+    }
     const activeTab = evidenceTabsRef.current?.querySelector<HTMLElement>('[aria-selected="true"]');
     if (activeTab && typeof activeTab.scrollIntoView === 'function') {
       activeTab.scrollIntoView({
@@ -203,14 +257,18 @@ export const EvidencePage: React.FC = () => {
             )}
           >
             <div>
-              <strong>{bundle.sources.length}</strong> cataloged sources
+              <strong>{bundle.sources.length}</strong>{' '}
+              {bundle.sources.length === 1 ? 'cataloged source' : 'cataloged sources'}
             </div>
             <div>
-              <strong>{detailedCitationCount}</strong> page/roll citations ·{' '}
-              <strong>{linkedRecordScanCount}</strong> linked record scans
+              <strong>{detailedCitationCount}</strong>{' '}
+              {detailedCitationCount === 1 ? 'page/roll citation' : 'page/roll citations'} ·{' '}
+              <strong>{linkedRecordScanCount}</strong>{' '}
+              {linkedRecordScanCount === 1 ? 'linked record scan' : 'linked record scans'}
             </div>
-            <div style={{ color: 'var(--radar-copresence)' }}>
-              <strong>{allMedia.length}</strong> photos &amp; documents ·{' '}
+            <div className={cx(evidenceStyles, 'evidence-banner-accent-line')}>
+              <strong>{allMedia.length}</strong>{' '}
+              {allMedia.length === 1 ? 'photo or document' : 'photos & documents'} ·{' '}
               <span>
                 <strong>{unverifiedEvents.length}</strong>{' '}
                 {unverifiedEvents.length === 1 ? 'entry' : 'entries'} needing citation
@@ -289,6 +347,7 @@ export const EvidencePage: React.FC = () => {
               onSourceQueryChange={(value) => {
                 setSourceQuery(value);
                 setSourceLimit(EVIDENCE_BATCH_SIZE);
+                updateEvidenceSearchParams({ source: value });
               }}
               onLoadMoreSources={() => {
                 setSourceLimit((n) => n + EVIDENCE_BATCH_SIZE);
@@ -306,13 +365,17 @@ export const EvidencePage: React.FC = () => {
               uncitedQuery={uncitedQuery}
               uncitedHeadingRef={uncitedHeadingRef}
               peopleById={peopleById}
-              onUncitedQueryChange={setUncitedQuery}
+              onUncitedQueryChange={(value) => {
+                setUncitedQuery(value);
+                updateEvidenceSearchParams({ uncited: value });
+              }}
               onToggleShowAllUnverified={() => {
                 setShowAllUnverified((v) => !v);
               }}
               onOpenSourceRegistry={() => {
                 setUncitedQuery('');
-                selectTab('citations');
+                setTab('citations');
+                updateEvidenceSearchParams({ tab: 'citations', uncited: '' });
               }}
             />
           )}
@@ -332,14 +395,17 @@ export const EvidencePage: React.FC = () => {
               onMediaQueryChange={(value) => {
                 setMediaQuery(value);
                 setMediaLimit(36);
+                updateEvidenceSearchParams({ media: value });
               }}
               onMediaKindFilterChange={(kind) => {
                 setMediaKindFilter(kind);
                 setMediaLimit(36);
+                updateEvidenceSearchParams({ kind });
               }}
               onClearMediaFilters={() => {
                 setMediaKindFilter('all');
                 setMediaQuery('');
+                updateEvidenceSearchParams({ kind: 'all', media: '' });
               }}
               onLoadMoreMedia={() => {
                 setMediaLimit((n) => n + 36);

@@ -20,10 +20,12 @@ import {
   SqlRecipesRepository,
 } from '@kinloom/server';
 import type { D1Database } from '../types.js';
+import { withTransientD1Retry } from './d1/sqlHelpers.js';
 
 /**
  * Namespace-scoped Cloudflare D1 implementation of PluginDatabasePort.
  * Every statement passes through `assertScopedPluginSql(namespace, sql)` before preparing,
+ * transient `SQLITE_BUSY` / lock contention is retried with bounded backoff,
  * and every returned row passes through the caller's `parseRow` boundary validator.
  */
 export class D1PluginDatabasePort implements PluginDatabasePort {
@@ -42,9 +44,11 @@ export class D1PluginDatabasePort implements PluginDatabasePort {
     parseRow: (raw: Record<string, unknown>) => T
   ): Promise<readonly T[]> {
     const scopedSql = assertScopedPluginSql(this.namespace, sql);
-    const stmt = this.db.prepare(scopedSql);
-    const bound = params.length > 0 ? stmt.bind(...params) : stmt;
-    const result = await bound.all<Record<string, unknown>>();
+    const result = await withTransientD1Retry(() => {
+      const stmt = this.db.prepare(scopedSql);
+      const bound = params.length > 0 ? stmt.bind(...params) : stmt;
+      return bound.all<Record<string, unknown>>();
+    });
     return result.results.map((row) => parseRow(row));
   }
 
@@ -54,17 +58,21 @@ export class D1PluginDatabasePort implements PluginDatabasePort {
     parseRow: (raw: Record<string, unknown>) => T
   ): Promise<T | null> {
     const scopedSql = assertScopedPluginSql(this.namespace, sql);
-    const stmt = this.db.prepare(scopedSql);
-    const bound = params.length > 0 ? stmt.bind(...params) : stmt;
-    const row = await bound.first<Record<string, unknown>>();
+    const row = await withTransientD1Retry(() => {
+      const stmt = this.db.prepare(scopedSql);
+      const bound = params.length > 0 ? stmt.bind(...params) : stmt;
+      return bound.first<Record<string, unknown>>();
+    });
     return row === null ? null : parseRow(row);
   }
 
   async run(sql: string, params: readonly PluginSqlValue[] = []): Promise<PluginSqlRunResult> {
     const scopedSql = assertScopedPluginSql(this.namespace, sql);
-    const stmt = this.db.prepare(scopedSql);
-    const bound = params.length > 0 ? stmt.bind(...params) : stmt;
-    const result = await bound.run();
+    const result = await withTransientD1Retry(() => {
+      const stmt = this.db.prepare(scopedSql);
+      const bound = params.length > 0 ? stmt.bind(...params) : stmt;
+      return bound.run();
+    });
     return {
       changes: result.meta.changes ?? 0,
       ...(typeof result.meta.last_row_id === 'number' ? { lastRowId: result.meta.last_row_id } : {}),
@@ -76,13 +84,17 @@ export class D1PluginDatabasePort implements PluginDatabasePort {
       return [];
     }
     // Validate every statement before executing any statement in the batch.
-    const prepared = statements.map((item) => {
-      const scopedSql = assertScopedPluginSql(this.namespace, item.sql);
-      const stmt = this.db.prepare(scopedSql);
-      const params = item.params ?? [];
-      return params.length > 0 ? stmt.bind(...params) : stmt;
+    const validated = statements.map((item) => ({
+      scopedSql: assertScopedPluginSql(this.namespace, item.sql),
+      params: item.params ?? [],
+    }));
+    const results = await withTransientD1Retry(() => {
+      const prepared = validated.map((item) => {
+        const stmt = this.db.prepare(item.scopedSql);
+        return item.params.length > 0 ? stmt.bind(...item.params) : stmt;
+      });
+      return this.db.batch(prepared);
     });
-    const results = await this.db.batch(prepared);
     return results.map((result) => ({
       changes: result.meta.changes ?? 0,
       ...(typeof result.meta.last_row_id === 'number' ? { lastRowId: result.meta.last_row_id } : {}),
@@ -113,31 +125,35 @@ export class D1PluginDatabaseFactory implements PluginDatabaseFactory {
 export function createD1PluginMigrationExecutor(db: D1Database): PluginMigrationExecutor {
   return {
     async listAppliedMigrations(): Promise<readonly AppliedPluginMigrationRecord[]> {
-      const result = await db
-        .prepare(
-          'SELECT plugin_id, namespace, version, migration_id, checksum_sha256, applied_at FROM plugin_migrations ORDER BY plugin_id ASC, version ASC'
-        )
-        .all<Record<string, unknown>>();
+      const result = await withTransientD1Retry(() =>
+        db
+          .prepare(
+            'SELECT plugin_id, namespace, version, migration_id, checksum_sha256, applied_at FROM plugin_migrations ORDER BY plugin_id ASC, version ASC'
+          )
+          .all<Record<string, unknown>>()
+      );
       return result.results.map((row) => AppliedPluginMigrationRecordSchema.parse(row));
     },
     async applyMigration(params): Promise<void> {
-      const statements = [
-        ...params.statements.map((stmt) => db.prepare(stmt)),
-        db
-          .prepare(
-            `INSERT INTO plugin_migrations (plugin_id, namespace, version, migration_id, checksum_sha256, applied_at)
-             VALUES (?, ?, ?, ?, ?, ?)`
-          )
-          .bind(
-            params.pluginId,
-            params.namespace,
-            params.migration.version,
-            params.migration.id,
-            params.checksumSha256,
-            params.appliedAt
-          ),
-      ];
-      await db.batch(statements);
+      await withTransientD1Retry(() => {
+        const statements = [
+          ...params.statements.map((stmt) => db.prepare(stmt)),
+          db
+            .prepare(
+              `INSERT INTO plugin_migrations (plugin_id, namespace, version, migration_id, checksum_sha256, applied_at)
+               VALUES (?, ?, ?, ?, ?, ?)`
+            )
+            .bind(
+              params.pluginId,
+              params.namespace,
+              params.migration.version,
+              params.migration.id,
+              params.checksumSha256,
+              params.appliedAt
+            ),
+        ];
+        return db.batch(statements);
+      });
     },
   };
 }

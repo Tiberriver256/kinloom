@@ -8,6 +8,7 @@ import {
   type UserOnboardingStore,
 } from '@kinloom/core';
 import type { D1Database } from '../types.js';
+import { withTransientD1Retry } from './d1/sqlHelpers.js';
 
 interface UserOnboardingRow {
   email?: unknown;
@@ -107,16 +108,18 @@ export class D1UserOnboardingStore implements UserOnboardingStore {
   async get(email: string): Promise<StoredUserOnboardingRecord | null> {
     const normalized = normalizeEmail(email);
     try {
-      const row = await this.db
-        .prepare(
-          `SELECT email, schema_version, checklist_visibility, first_login_pending,
-                  completed_step_ids_json, skipped_step_ids_json, completed_chapter_ids_json,
-                  tutorial_modal_dismissed_at, checklist_dismissed_at, last_seen_version, updated_at
-           FROM user_onboarding_state
-           WHERE email = ?`
-        )
-        .bind(normalized)
-        .first<UserOnboardingRow>();
+      const row = await withTransientD1Retry(() =>
+        this.db
+          .prepare(
+            `SELECT email, schema_version, checklist_visibility, first_login_pending,
+                    completed_step_ids_json, skipped_step_ids_json, completed_chapter_ids_json,
+                    tutorial_modal_dismissed_at, checklist_dismissed_at, last_seen_version, updated_at
+             FROM user_onboarding_state
+             WHERE email = ?`
+          )
+          .bind(normalized)
+          .first<UserOnboardingRow>()
+      );
       return row ? rowToStoredRecord(row, normalized) : null;
     } catch (error) {
       if (isMissingTableError(error)) {
@@ -130,18 +133,20 @@ export class D1UserOnboardingStore implements UserOnboardingStore {
     const normalized = normalizeEmail(email);
     const defaultState = createDefaultUserOnboardingState(nowIso);
     try {
-      await this.db
-        .prepare(
-          `INSERT INTO user_onboarding_state (
-             email, schema_version, checklist_visibility, first_login_pending,
-             completed_step_ids_json, skipped_step_ids_json, completed_chapter_ids_json,
-             tutorial_modal_dismissed_at, checklist_dismissed_at, last_seen_version, updated_at
-           )
-           VALUES (?, 1, ?, 1, '[]', '[]', '[]', NULL, NULL, NULL, ?)
-           ON CONFLICT(email) DO NOTHING`
-        )
-        .bind(normalized, defaultState.checklist_visibility, nowIso)
-        .run();
+      await withTransientD1Retry(() =>
+        this.db
+          .prepare(
+            `INSERT INTO user_onboarding_state (
+               email, schema_version, checklist_visibility, first_login_pending,
+               completed_step_ids_json, skipped_step_ids_json, completed_chapter_ids_json,
+               tutorial_modal_dismissed_at, checklist_dismissed_at, last_seen_version, updated_at
+             )
+             VALUES (?, 1, ?, 1, '[]', '[]', '[]', NULL, NULL, NULL, ?)
+             ON CONFLICT(email) DO NOTHING`
+          )
+          .bind(normalized, defaultState.checklist_visibility, nowIso)
+          .run()
+      );
       const stored = await this.get(normalized);
       return (
         stored ?? {
@@ -182,40 +187,42 @@ export class D1UserOnboardingStore implements UserOnboardingStore {
     };
 
     try {
-      await this.db
-        .prepare(
-          `INSERT INTO user_onboarding_state (
-             email, schema_version, checklist_visibility, first_login_pending,
-             completed_step_ids_json, skipped_step_ids_json, completed_chapter_ids_json,
-             tutorial_modal_dismissed_at, checklist_dismissed_at, last_seen_version, updated_at
-           )
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(email) DO UPDATE SET
-             schema_version = excluded.schema_version,
-             checklist_visibility = excluded.checklist_visibility,
-             first_login_pending = excluded.first_login_pending,
-             completed_step_ids_json = excluded.completed_step_ids_json,
-             skipped_step_ids_json = excluded.skipped_step_ids_json,
-             completed_chapter_ids_json = excluded.completed_chapter_ids_json,
-             tutorial_modal_dismissed_at = excluded.tutorial_modal_dismissed_at,
-             checklist_dismissed_at = excluded.checklist_dismissed_at,
-             last_seen_version = excluded.last_seen_version,
-             updated_at = excluded.updated_at`
-        )
-        .bind(
-          normalized,
-          next.state.schema_version,
-          next.state.checklist_visibility,
-          next.first_login_pending ? 1 : 0,
-          JSON.stringify(next.state.completed_step_ids),
-          JSON.stringify(next.state.skipped_step_ids),
-          JSON.stringify(next.state.completed_chapter_ids),
-          next.state.tutorial_modal_dismissed_at,
-          next.state.checklist_dismissed_at,
-          next.state.last_seen_version,
-          next.state.updated_at ?? nowIso
-        )
-        .run();
+      await withTransientD1Retry(() =>
+        this.db
+          .prepare(
+            `INSERT INTO user_onboarding_state (
+               email, schema_version, checklist_visibility, first_login_pending,
+               completed_step_ids_json, skipped_step_ids_json, completed_chapter_ids_json,
+               tutorial_modal_dismissed_at, checklist_dismissed_at, last_seen_version, updated_at
+             )
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(email) DO UPDATE SET
+               schema_version = excluded.schema_version,
+               checklist_visibility = excluded.checklist_visibility,
+               first_login_pending = excluded.first_login_pending,
+               completed_step_ids_json = excluded.completed_step_ids_json,
+               skipped_step_ids_json = excluded.skipped_step_ids_json,
+               completed_chapter_ids_json = excluded.completed_chapter_ids_json,
+               tutorial_modal_dismissed_at = excluded.tutorial_modal_dismissed_at,
+               checklist_dismissed_at = excluded.checklist_dismissed_at,
+               last_seen_version = excluded.last_seen_version,
+               updated_at = excluded.updated_at`
+          )
+          .bind(
+            normalized,
+            next.state.schema_version,
+            next.state.checklist_visibility,
+            next.first_login_pending ? 1 : 0,
+            JSON.stringify(next.state.completed_step_ids),
+            JSON.stringify(next.state.skipped_step_ids),
+            JSON.stringify(next.state.completed_chapter_ids),
+            next.state.tutorial_modal_dismissed_at,
+            next.state.checklist_dismissed_at,
+            next.state.last_seen_version,
+            next.state.updated_at ?? nowIso
+          )
+          .run()
+      );
       return record;
     } catch (error) {
       if (isMissingTableError(error)) {

@@ -60,6 +60,7 @@ export const ShareInviteModal: React.FC<ShareInviteModalProps> = ({
 }) => {
   const { siteConfig, bundle, session, capabilities, dataSource } = useArchiveData();
   const titleId = useId();
+  const accessDescId = useId();
   const isPrivate = bundle?.meta.build_mode === 'private';
   const canCreate =
     capabilities.canCreateInvites ?? Boolean(session?.authenticated && session.principal_kind === 'user');
@@ -73,6 +74,8 @@ export const ShareInviteModal: React.FC<ShareInviteModalProps> = ({
   const [copiedTarget, setCopiedTarget] = useState<'link' | 'message' | null>(null);
   const [manualCopyUrl, setManualCopyUrl] = useState<string | null>(null);
   const [isSharing, setIsSharing] = useState(false);
+  const guestPassBtnRef = useRef<HTMLButtonElement | null>(null);
+  const memberLinkBtnRef = useRef<HTMLButtonElement | null>(null);
   const manualInputRef = useRef<HTMLInputElement | null>(null);
   const copyResetTimerRef = useRef<number | null>(null);
 
@@ -152,6 +155,26 @@ export const ShareInviteModal: React.FC<ShareInviteModalProps> = ({
   const nativeShareAvailable = canUseNativeShare();
   const showSmsFallback = isCoarsePointerMobile() && !nativeShareAvailable;
   const linkReady = !includeInvite || Boolean(inviteShareUrl);
+  const isPreparing = includeInvite && (loadingInvite || (!inviteShareUrl && !inviteError));
+
+  const selectLinkAccess = (nextPlainOnly: boolean): void => {
+    setPlainLinkOnly(nextPlainOnly);
+    setCopiedTarget(null);
+    setStatusMessage(null);
+  };
+
+  const handleSegmentKeyDown = (e: React.KeyboardEvent<HTMLDivElement>): void => {
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const nextPlain = !plainLinkOnly;
+      selectLinkAccess(nextPlain);
+      if (nextPlain) {
+        memberLinkBtnRef.current?.focus();
+      } else {
+        guestPassBtnRef.current?.focus();
+      }
+    }
+  };
 
   const markCopied = (target: 'link' | 'message'): void => {
     clearCopiedTimer();
@@ -213,8 +236,6 @@ export const ShareInviteModal: React.FC<ShareInviteModalProps> = ({
     }
   };
 
-  const isPreparing = loadingInvite && includeInvite;
-
   const modalContent = (
     <div className={cx(styles, 'share-backdrop')} data-testid="share-invite-backdrop">
       <button
@@ -256,25 +277,47 @@ export const ShareInviteModal: React.FC<ShareInviteModalProps> = ({
         )}
 
         {canMintInvite && mode === 'page' && (
-          <label className={cx(styles, 'share-toggle-row')}>
-            <span>
-              <strong>They already have an account</strong>
-              <span className={cx(styles, 'share-toggle-help')}>
-                {plainLinkOnly
-                  ? 'Sends a regular link — they’ll sign in as usual.'
-                  : 'Includes a private family pass so they can read without signing in.'}
-              </span>
-            </span>
-            <input
-              type="checkbox"
-              checked={plainLinkOnly}
-              onChange={(e) => {
-                setPlainLinkOnly(e.target.checked);
-                setCopiedTarget(null);
-                setStatusMessage(null);
-              }}
-            />
-          </label>
+          <div className={cx(styles, 'share-access-group')}>
+            <div
+              className={cx(styles, 'share-segment')}
+              role="radiogroup"
+              aria-label="Recipient link type"
+              aria-describedby={accessDescId}
+              onKeyDown={handleSegmentKeyDown}
+            >
+              <button
+                ref={guestPassBtnRef}
+                type="button"
+                role="radio"
+                aria-checked={!plainLinkOnly}
+                tabIndex={!plainLinkOnly ? 0 : -1}
+                className={cx(styles, `share-segment-btn ${!plainLinkOnly ? 'is-active' : ''}`)}
+                onClick={() => {
+                  selectLinkAccess(false);
+                }}
+              >
+                Family Guest Pass
+              </button>
+              <button
+                ref={memberLinkBtnRef}
+                type="button"
+                role="radio"
+                aria-checked={plainLinkOnly}
+                tabIndex={plainLinkOnly ? 0 : -1}
+                className={cx(styles, `share-segment-btn ${plainLinkOnly ? 'is-active' : ''}`)}
+                onClick={() => {
+                  selectLinkAccess(true);
+                }}
+              >
+                Has an Account
+              </button>
+            </div>
+            <p id={accessDescId} className={cx(styles, 'share-toggle-help')}>
+              {plainLinkOnly
+                ? 'Sends a regular page link — they’ll sign in with their existing account.'
+                : 'Includes a read-only family pass so they can open this page without signing in.'}
+            </p>
+          </div>
         )}
 
         {inviteError && includeInvite && (
@@ -326,7 +369,7 @@ export const ShareInviteModal: React.FC<ShareInviteModalProps> = ({
                 type="button"
                 className={cx(styles, 'share-btn-primary')}
                 disabled={!linkReady || isSharing}
-                aria-busy={loadingInvite}
+                aria-busy={isPreparing}
                 data-testid="share-native-cta"
                 onClick={() => {
                   void handleNativeShare();
@@ -336,7 +379,7 @@ export const ShareInviteModal: React.FC<ShareInviteModalProps> = ({
               </button>
               <button
                 type="button"
-                className={cx(styles, 'share-btn-secondary')}
+                className={cx(styles, `share-btn-secondary ${copiedTarget === 'link' ? 'is-copied' : ''}`)}
                 disabled={!linkReady}
                 data-testid="share-copy-link-btn"
                 onClick={() => {
@@ -357,9 +400,9 @@ export const ShareInviteModal: React.FC<ShareInviteModalProps> = ({
             <>
               <button
                 type="button"
-                className={cx(styles, 'share-btn-primary')}
+                className={cx(styles, `share-btn-primary ${copiedTarget === 'link' ? 'is-copied' : ''}`)}
                 disabled={!linkReady}
-                aria-busy={loadingInvite}
+                aria-busy={isPreparing}
                 data-testid="share-copy-link-btn"
                 onClick={() => {
                   void handleCopy(effectiveUrl, 'Link copied — ready to paste into a text or email.', 'link');
@@ -379,7 +422,10 @@ export const ShareInviteModal: React.FC<ShareInviteModalProps> = ({
               <div className={cx(styles, 'share-btn-row')}>
                 <button
                   type="button"
-                  className={cx(styles, 'share-btn-secondary')}
+                  className={cx(
+                    styles,
+                    `share-btn-secondary ${copiedTarget === 'message' ? 'is-copied' : ''}`
+                  )}
                   disabled={!linkReady}
                   onClick={() => {
                     void handleCopy(

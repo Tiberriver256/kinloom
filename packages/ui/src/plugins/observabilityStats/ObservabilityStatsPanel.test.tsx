@@ -232,3 +232,71 @@ describe('ObservabilityStatsPanel URL sync, standalone mode, and PageVisitBadge 
     });
   });
 });
+
+describe('ObservabilityStatsPanel comparative KPIs, direct chart labels, contextualized tooltips, and route share bars', () => {
+  it('renders unified Visits terminology, comparative 7d/30d daily pace, contextualized UTC bar tooltips, and right-aligned route share column', async () => {
+    const client: ObservabilityStatsClient = {
+      async getAdminStats() {
+        return makeStats({
+          totals: { views_7d: 21, views_30d: 60, views_all_time: 120 },
+          daily_trend: [
+            { day_utc: '2026-11-27', views: 7 },
+            { day_utc: '2026-11-28', views: 14 },
+          ],
+          top_pages: [
+            {
+              route_key: '/place/oakridge',
+              entity_kind: 'place',
+              entity_slug: 'oakridge',
+              title: 'Oakridge',
+              views: 15,
+            },
+          ],
+        });
+      },
+      async setPublicBadgesEnabled(enabled) {
+        return enabled;
+      },
+      async getPublicPageVisitCount() {
+        return null;
+      },
+    };
+
+    const c = document.createElement('div');
+    document.body.append(c);
+    const root = createRoot(c);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      c.remove();
+    });
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/admin?tab=plugins']}>
+          <KinloomPluginProvider plugins={[]}>
+            <ObservabilityStatsProvider client={client} defaultWindow="30d" initialShowPublicBadges={true}>
+              <ObservabilityStatsPanel />
+            </ObservabilityStatsProvider>
+          </KinloomPluginProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(c.textContent).toContain('Visits (7d)');
+    expect(c.textContent).toContain('Visits (30d)');
+    expect(c.textContent).toContain('All-Time Visits');
+    expect(c.textContent).toContain('3.0 visits/day · +50% vs 30d pace');
+    expect(c.textContent).toContain('2.0 visits/day · 50.0% of all-time');
+    expect(c.textContent).toContain('Cookie-free aggregate');
+
+    const svg = c.querySelector('[data-testid="obs-daily-trend-chart"]');
+    expect(svg?.textContent).toContain('14 visits');
+    expect(svg?.textContent).toContain('2026-11-28 (UTC): 14 visits');
+
+    const table = c.querySelector('[data-testid="obs-top-pages-table"]');
+    expect(table?.textContent).toContain('Window Share');
+    expect(table?.textContent).toContain('25.0%');
+  });
+});

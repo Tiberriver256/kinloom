@@ -1,5 +1,6 @@
 import { escapeXml, KINLOOM_BRAND_PALETTE, renderKinloomMarkPaths } from '../brandkitSvg.js';
-import type { ArchivalWallPrintSize } from './types.js';
+import { getArchivalWallPrintPaletteTheme, type PrintPaletteTheme } from './palettes.js';
+import type { ArchivalWallPrintPalette, ArchivalWallPrintSize } from './types.js';
 import { ARCHIVAL_WALL_PRINT_SIZES } from './types.js';
 
 export const PRINT_SERIF_FONT = `'Newsreader', Georgia, 'Times New Roman', serif`;
@@ -227,19 +228,28 @@ export function computeCenturySpans(yearMin: number, yearMax: number): readonly 
 export function renderBuiltWithKinloomBadge(options: {
   readonly x: number;
   readonly y: number;
-  readonly dark: boolean;
+  readonly dark?: boolean;
+  readonly palette?: ArchivalWallPrintPalette;
   readonly scale?: number;
 }): string {
   const scale = options.scale ?? 1.45;
   const unitScale = scale / 1.45;
-  const primary = options.dark ? KINLOOM_BRAND_PALETTE.ivory : KINLOOM_BRAND_PALETTE.navy;
-  const accent = options.dark ? '#D89C56' : KINLOOM_BRAND_PALETTE.ochre;
-  const wordFill = options.dark ? KINLOOM_BRAND_PALETTE.ivory : KINLOOM_BRAND_PALETTE.navy;
+  const theme: PrintPaletteTheme | null = options.palette
+    ? getArchivalWallPrintPaletteTheme(options.palette)
+    : null;
+  const isDark = theme ? theme.dark : Boolean(options.dark);
+  const primary = theme
+    ? theme.badgePrimary
+    : isDark
+      ? KINLOOM_BRAND_PALETTE.ivory
+      : KINLOOM_BRAND_PALETTE.navy;
+  const accent = theme ? theme.badgeAccent : isDark ? '#D89C56' : KINLOOM_BRAND_PALETTE.ochre;
+  const wordFill = primary;
   const mark = renderKinloomMarkPaths(primary, accent);
   return `<g transform="translate(${options.x.toFixed(1)}, ${options.y.toFixed(1)}) scale(${unitScale.toFixed(3)})">
     <g transform="translate(0, 1.5) scale(1.45)">${mark}</g>
-    <text x="48" y="14" font-family="${PRINT_MONO_FONT}" font-size="11" font-weight="600" fill="${accent}" letter-spacing="1.4">BUILT WITH</text>
-    <text x="48" y="35.5" font-family="${PRINT_SERIF_FONT}" font-size="23" font-weight="600" fill="${wordFill}">Kinloom</text>
+    <text x="48" y="10.5" font-family="${PRINT_MONO_FONT}" font-size="10.5" font-weight="600" fill="${accent}" letter-spacing="1.4">BUILT WITH</text>
+    <text x="48" y="37" font-family="${PRINT_SERIF_FONT}" font-size="22.5" font-weight="600" fill="${wordFill}">Kinloom</text>
   </g>`;
 }
 
@@ -249,6 +259,8 @@ export function resolveOutputDimensions(
 ): {
   readonly physicalSize: ArchivalWallPrintSize;
   readonly physicalSizeLabel: string;
+  readonly widthIn: number;
+  readonly heightIn: number;
   readonly widthPx: number;
   readonly heightPx: number;
 } {
@@ -256,6 +268,8 @@ export function resolveOutputDimensions(
   return {
     physicalSize: spec.id,
     physicalSizeLabel: spec.label,
+    widthIn: spec.widthIn,
+    heightIn: spec.heightIn,
     widthPx: spec.widthPx,
     heightPx: spec.heightPx,
   };
@@ -264,16 +278,15 @@ export function resolveOutputDimensions(
 export function renderEmptyArchivePlate(options: {
   readonly width: number;
   readonly height: number;
-  readonly dark: boolean;
+  readonly dark?: boolean;
+  readonly palette?: ArchivalWallPrintPalette;
   readonly plateNumber: string;
   readonly plateTitle: string;
   readonly archiveTitle: string;
   readonly redactedCount: number;
 }): string {
-  const bg = options.dark ? '#142033' : KINLOOM_BRAND_PALETTE.parchment;
-  const ink = options.dark ? KINLOOM_BRAND_PALETTE.ivory : KINLOOM_BRAND_PALETTE.navy;
-  const accent = options.dark ? '#D89C56' : KINLOOM_BRAND_PALETTE.ochre;
-  const muted = options.dark ? '#B8C7D9' : '#5D4F41';
+  const paletteId: ArchivalWallPrintPalette = options.palette ?? (options.dark ? 'nocturne' : 'parchment');
+  const theme = getArchivalWallPrintPaletteTheme(paletteId);
   const cleanArchiveTitle = typographicQuotes(options.archiveTitle);
   const maxTitleW = options.width - 240;
   const titleFontSize = Math.min(
@@ -286,12 +299,12 @@ export function renderEmptyArchivePlate(options: {
       : 'Add documented ancestors to generate this archival wall print.';
 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${options.width} ${options.height}" width="${options.width}" height="${options.height}">
-  <rect width="${options.width}" height="${options.height}" fill="${bg}" />
-  <rect x="44" y="44" width="${options.width - 88}" height="${options.height - 88}" fill="none" stroke="${ink}" stroke-width="2.4" />
-  <rect x="56" y="56" width="${options.width - 112}" height="${options.height - 112}" fill="none" stroke="${accent}" stroke-width="1" />
-  <text x="${options.width / 2}" dx="2" y="${options.height / 2 - 64}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="18" font-weight="600" fill="${accent}" letter-spacing="4">KINLOOM ARCHIVAL PLATE ${esc(options.plateNumber)} · ${esc(options.plateTitle.toUpperCase())}</text>
-  <text x="${options.width / 2}" y="${options.height / 2}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="${titleFontSize}" font-weight="600" fill="${ink}">${esc(cleanArchiveTitle)}</text>
-  <text x="${options.width / 2}" y="${options.height / 2 + 54}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="24" fill="${muted}" ${TNUM_ATTR}>${esc(note)}</text>
-  ${renderBuiltWithKinloomBadge({ x: options.width - 260, y: options.height - 120, dark: options.dark })}
+  <rect width="${options.width}" height="${options.height}" fill="${theme.sheetBg}" />
+  <rect x="44" y="44" width="${options.width - 88}" height="${options.height - 88}" fill="none" stroke="${theme.ruleStrong}" stroke-width="2.4" />
+  <rect x="56" y="56" width="${options.width - 112}" height="${options.height - 112}" fill="none" stroke="${theme.accent}" stroke-width="1" />
+  <text x="${options.width / 2}" dx="2" y="${options.height / 2 - 64}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="18" font-weight="600" fill="${theme.accent}" letter-spacing="4">KINLOOM ARCHIVAL PLATE ${esc(options.plateNumber)} · ${esc(options.plateTitle.toUpperCase())}</text>
+  <text x="${options.width / 2}" y="${options.height / 2}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="${titleFontSize}" font-weight="600" fill="${theme.ink}">${esc(cleanArchiveTitle)}</text>
+  <text x="${options.width / 2}" y="${options.height / 2 + 54}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="24" fill="${theme.inkMuted}" ${TNUM_ATTR}>${esc(note)}</text>
+  ${renderBuiltWithKinloomBadge({ x: options.width - 260, y: options.height - 120, palette: paletteId })}
 </svg>`;
 }

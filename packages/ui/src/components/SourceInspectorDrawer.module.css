@@ -29,6 +29,14 @@
   font-weight: 500;
   cursor: pointer;
   touch-action: manipulation;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    transform 0.08s ease;
+}
+
+.inspector-close-btn:active {
+  transform: scale(0.98);
 }
 
 .citation-popover-surface {
@@ -194,6 +202,7 @@
   text-underline-offset: 2px;
   overflow-wrap: anywhere;
   word-break: break-word;
+  touch-action: manipulation;
 }
 
 .inspector-formatted-citation {
@@ -242,6 +251,25 @@
   width: 100%;
   height: auto;
   border: var(--border-width-thin) solid var(--border-decorative);
+  outline: var(--border-width-thin) solid rgb(0 0 0 / 0.1);
+  outline-offset: -1px;
+}
+
+.citation-popover-surface img {
+  outline: var(--border-width-thin) solid rgb(0 0 0 / 0.1);
+  outline-offset: -1px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :global(:root:not([data-theme="light"])) .inspector-scan-img,
+  :global(:root:not([data-theme="light"])) .citation-popover-surface img {
+    outline-color: rgb(255 255 255 / 0.12);
+  }
+}
+
+:global([data-theme="dark"]) .inspector-scan-img,
+:global([data-theme="dark"]) .citation-popover-surface img {
+  outline-color: rgb(255 255 255 / 0.12);
 }
 
 .inspector-scan-caption {
@@ -319,55 +347,80 @@
   .inspector-close-btn:hover {
     background: var(--surface-linen);
     border-color: var(--surface-header);
-    color: var(--surface-header);
   }
 
-  .inspector-usage-link:hover,
-  .inspector-ext-link:hover {
-    color: var(--radar-copresence);
+  .inspector-ext-link:hover,
+  .inspector-usage-link:hover {
+    color: var(--accent-primary);
   }
 }
 
-@media (pointer: coarse), (max-width: 768px) {
-  .source-inspector-panel {
-    padding: 16px 16px calc(20px + env(safe-area-inset-bottom, 0px));
-  }
-
+@media (prefers-reduced-motion: reduce) {
   .inspector-close-btn {
-    min-height: var(--control-height-touch);
-    min-width: var(--control-height-touch);
+    transition: none;
   }
 
-  .citation-popover-close-btn {
-    width: var(--control-height-touch);
-    height: var(--control-height-touch);
-    min-width: var(--control-height-touch);
-    min-height: var(--control-height-touch);
-    margin: -6px -6px -6px 0;
+  .inspector-close-btn:active {
+    transform: none;
   }
+}
 
-  .citation-popover-inspect-action {
+@media (pointer: coarse) {
+  .inspector-close-btn,
+  .citation-popover-inspect-action,
+  .citation-popover-ext-anchor,
+  .inspector-ext-link,
+  .inspector-usage-link,
+  .inspector-actions-row :global(.pill-btn) {
     min-height: var(--control-height-touch);
     min-width: var(--control-height-touch);
-    padding: 8px 14px;
-    font-size: var(--text-xs);
-  }
-
-  .inspector-actions-row :global(.pill-btn),
-  .inspector-block-header :global(.source-action-btn) {
-    min-height: var(--control-height-touch);
     display: inline-flex;
     align-items: center;
   }
+
+  .citation-popover-close-btn {
+    min-width: var(--control-height-touch);
+    min-height: var(--control-height-touch);
+    width: var(--control-height-touch);
+    height: var(--control-height-touch);
+  }
 }
 
-@media (max-width: 600px) {
+@media (max-width: 768px) {
+  .source-inspector-panel {
+    padding: 14px 16px calc(20px + env(safe-area-inset-bottom, 0px));
+    gap: 12px;
+  }
+
   .inspector-bib-list {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 2px;
   }
 
-  .inspector-bib-list dd {
-    margin-bottom: 6px;
+  .inspector-bib-list dt {
+    margin-top: 4px;
+  }
+
+  .inspector-bib-list dt:first-child {
+    margin-top: 0;
+  }
+
+  .inspector-close-btn,
+  .citation-popover-inspect-action,
+  .citation-popover-ext-anchor,
+  .inspector-ext-link,
+  .inspector-usage-link,
+  .inspector-actions-row :global(.pill-btn) {
+    min-height: var(--control-height-touch);
+    min-width: var(--control-height-touch);
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .citation-popover-close-btn {
+    min-width: var(--control-height-touch);
+    min-height: var(--control-height-touch);
+    width: var(--control-height-touch);
+    height: var(--control-height-touch);
   }
 }

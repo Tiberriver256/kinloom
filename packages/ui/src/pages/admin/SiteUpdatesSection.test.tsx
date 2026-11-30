@@ -511,4 +511,45 @@ describe('SiteUpdatesSection behavioral UX flows', () => {
       Array.from(staticPagesEl.querySelectorAll('button')).find((b) => b.textContent === 'Update to v0.91.1')
     ).toBeUndefined();
   });
+
+  it('uses checkboxes (not immediate switches) inside Automatic Update Policy card, shows Unsaved changes badge, and copies SHA-256 & checkpoint IDs', () => {
+    const noop = async () => {};
+    const rejectFn = async (): Promise<SiteUpdateMutationResponse> => {
+      throw new Error('unused');
+    };
+    const el = mountEl(
+      <SiteUpdatesSection
+        updates={SAMPLE_UPDATES}
+        loading={false}
+        error={null}
+        supported
+        onCheckUpdates={noop}
+        onUpdatePolicy={noop}
+        onApplyUpdate={rejectFn}
+        onRollbackUpdate={rejectFn}
+      />
+    );
+
+    const policyCard = el.querySelector('[data-testid="site-updates-policy-card"]');
+    expect(policyCard).not.toBeNull();
+    // Inside a Save-gated card, boolean options use checkboxes rather than immediate-effect switches
+    expect(policyCard?.querySelectorAll('input[role="switch"]').length).toBe(0);
+    expect(policyCard?.querySelectorAll('input[type="checkbox"]').length).toBe(2);
+    expect(el.textContent).not.toContain('Unsaved changes');
+
+    const firstCheckbox = policyCard?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    act(() => {
+      firstCheckbox?.click();
+    });
+    expect(el.textContent).toContain('Unsaved changes');
+
+    const copyShaBtn = Array.from(el.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Copy SHA-256')
+    );
+    const copyIdBtn = Array.from(el.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Copy ID')
+    );
+    expect(copyShaBtn).toBeDefined();
+    expect(copyIdBtn).toBeDefined();
+  });
 });
