@@ -138,7 +138,7 @@ describe('PersonProfileHeader lifespan typography, PersonMediaLightbox & Archiva
       ...SAMPLE_MEDIA,
       ...Array.from({ length: 6 }, (_, idx) => ({
         id: `extra_${idx}`,
-        kind: 'photo' as const,
+        kind: 'family_photo' as const,
         file: `/media/extra-${idx}.jpg`,
         caption: `Extra Photo ${idx + 1}`,
         provenance: 'Family Album',
