@@ -8,6 +8,7 @@ import {
   ARCHIVAL_WALL_PRINT_PRESETS,
   ARCHIVAL_WALL_PRINT_SIZES,
   getArchivalWallPrintPresetMeta,
+  preparePrintArchive,
   renderArchivalWallPrint,
 } from '@kinloom/core';
 import type React from 'react';
@@ -28,6 +29,7 @@ export interface ArchivalWallPrintModalProps {
 }
 
 const SIZE_OPTIONS: readonly ArchivalWallPrintSize[] = ['48x30', '24x36', '36x24', '30x30'];
+const ZOOM_STEPS: readonly number[] = [1, 1.5, 2.25, 3.25];
 const REDACTED_NAME_RE = /^(?:living(?:\s+person)?|redacted|private(?:\s+person)?)$/i;
 
 function triggerBlobDownload(blob: Blob, filename: string): void {
@@ -90,7 +92,15 @@ export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
   const sizeSelectId = useId();
   const focalSelectId = useId();
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const presetBtnRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const mediaCacheRef = useRef<Map<string, string>>(new Map());
+  const dragOriginRef = useRef<{
+    readonly pointerId: number;
+    readonly startX: number;
+    readonly startY: number;
+    readonly originPanX: number;
+    readonly originPanY: number;
+  } | null>(null);
 
   const [preset, setPreset] = useState<ArchivalWallPrintPreset>('spacetime-tapestry');
   const [size, setSize] = useState<ArchivalWallPrintSize>('48x30');
@@ -102,6 +112,11 @@ export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
   const [portraitDataUris, setPortraitDataUris] = useState<Readonly<Record<string, string>>>({});
   const [placePhotoDataUris, setPlacePhotoDataUris] = useState<Readonly<Record<string, string>>>({});
   const [inliningMedia, setInliningMedia] = useState<boolean>(false);
+  const [zoomIndex, setZoomIndex] = useState<number>(0);
+  const [pan, setPan] = useState<{ readonly x: number; readonly y: number }>({ x: 0, y: 0 });
+  const [isDragging, setIsDragging] = useState<boolean>(false);
+
+  const zoom = ZOOM_STEPS[zoomIndex] ?? 1;
 
   const dialogRef = useDialogFocusTrap({
     open,
@@ -114,14 +129,13 @@ export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
       return;
     }
     setExportStatus('');
+    setZoomIndex(0);
+    setPan({ x: 0, y: 0 });
     if (initialFocalPersonId) {
       setFocalPersonId(initialFocalPersonId);
     }
   }, [open, initialFocalPersonId]);
 
-  // Inline all archival portrait & place photo URLs into base64 data URIs so
-  // live preview, standalone SVG downloads, canvas PNG rasterization, and PDF print
-  // render every photograph crisply without cross-origin or blob-SVG blocking.
   useEffect(() => {
     if (!open || !includePortraits) {
       return;
@@ -219,13 +233,11 @@ export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
 
   const activePresetMeta = useMemo(() => getArchivalWallPrintPresetMeta(preset), [preset]);
 
-  const printResult = useMemo(() => {
+  const preparedArchive = useMemo(() => {
     if (!open) {
       return null;
     }
-    return renderArchivalWallPrint(bundle, {
-      preset,
-      size,
+    return preparePrintArchive(bundle, {
       focalPersonId: focalPersonId || undefined,
       archiveTitle: familyName ? `The ${familyName} Archive` : undefined,
       includePortraits,
@@ -238,8 +250,6 @@ export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
   }, [
     open,
     bundle,
-    preset,
-    size,
     focalPersonId,
     familyName,
     includePortraits,
@@ -250,10 +260,115 @@ export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
     branchLabels,
   ]);
 
+  const printResult = useMemo(() => {
+    if (!open || !preparedArchive) {
+      return null;
+    }
+    return renderArchivalWallPrint(bundle, {
+      preset,
+      size,
+      preparedArchive,
+    });
+  }, [open, bundle, preset, size, preparedArchive]);
+
   const handleSelectPreset = useCallback((nextPreset: ArchivalWallPrintPreset): void => {
     setPreset(nextPreset);
     setSize(getArchivalWallPrintPresetMeta(nextPreset).recommendedSize);
+    setZoomIndex(0);
+    setPan({ x: 0, y: 0 });
     setExportStatus('');
+  }, []);
+
+  const handlePresetKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>): void => {
+      const currentIdx = ARCHIVAL_WALL_PRINT_PRESETS.findIndex((p) => p.id === preset);
+      if (currentIdx < 0) {
+        return;
+      }
+      let nextIdx = -1;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
+        nextIdx = (currentIdx + 1) % ARCHIVAL_WALL_PRINT_PRESETS.length;
+      } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
+        nextIdx = (currentIdx - 1 + ARCHIVAL_WALL_PRINT_PRESETS.length) % ARCHIVAL_WALL_PRINT_PRESETS.length;
+      } else if (e.key === 'Home') {
+        nextIdx = 0;
+      } else if (e.key === 'End') {
+        nextIdx = ARCHIVAL_WALL_PRINT_PRESETS.length - 1;
+      }
+      if (nextIdx >= 0) {
+        e.preventDefault();
+        const target = ARCHIVAL_WALL_PRINT_PRESETS[nextIdx];
+        if (target) {
+          handleSelectPreset(target.id);
+          presetBtnRefs.current[nextIdx]?.focus();
+        }
+      }
+    },
+    [preset, handleSelectPreset]
+  );
+
+  const handleZoomOut = useCallback((): void => {
+    setZoomIndex((prev) => {
+      const next = Math.max(0, prev - 1);
+      if (next === 0) {
+        setPan({ x: 0, y: 0 });
+      }
+      return next;
+    });
+  }, []);
+
+  const handleZoomIn = useCallback((): void => {
+    setZoomIndex((prev) => Math.min(ZOOM_STEPS.length - 1, prev + 1));
+  }, []);
+
+  const handleResetZoom = useCallback((): void => {
+    setZoomIndex(0);
+    setPan({ x: 0, y: 0 });
+  }, []);
+
+  const handlePreviewPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>): void => {
+      if (zoom <= 1) {
+        return;
+      }
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      dragOriginRef.current = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        originPanX: pan.x,
+        originPanY: pan.y,
+      };
+      setIsDragging(true);
+    },
+    [zoom, pan.x, pan.y]
+  );
+
+  const handlePreviewPointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>): void => {
+      const origin = dragOriginRef.current;
+      if (!origin || origin.pointerId !== e.pointerId) {
+        return;
+      }
+      const maxOffset = 380 * (zoom - 1);
+      const nextX = Math.max(
+        -maxOffset,
+        Math.min(maxOffset, origin.originPanX + (e.clientX - origin.startX))
+      );
+      const nextY = Math.max(
+        -maxOffset,
+        Math.min(maxOffset, origin.originPanY + (e.clientY - origin.startY))
+      );
+      setPan({ x: nextX, y: nextY });
+    },
+    [zoom]
+  );
+
+  const handlePreviewPointerEnd = useCallback((e: React.PointerEvent<HTMLDivElement>): void => {
+    if (dragOriginRef.current?.pointerId === e.pointerId) {
+      dragOriginRef.current = null;
+      setIsDragging(false);
+    }
   }, []);
 
   const handleDownloadSvg = useCallback((): void => {
@@ -353,6 +468,9 @@ svg { width: 100%; height: auto; max-width: 100vw; max-height: 100vh; display: b
     return null;
   }
 
+  const previewTransform =
+    zoom > 1 ? `translate(${pan.x.toFixed(1)}px, ${pan.y.toFixed(1)}px) scale(${zoom})` : undefined;
+
   return (
     <dialog
       ref={dialogRef}
@@ -372,7 +490,11 @@ svg { width: 100%; height: auto; max-width: 100vw; max-height: 100vh; display: b
         <div className={cx(styles, 'wall-print-header')}>
           <div className={cx(styles, 'wall-print-header-copy')}>
             <span className={cx(styles, 'wall-print-eyebrow')}>
-              Archival Wall Prints · {activePresetMeta.historicalInspiration}
+              Archival Wall Prints
+              <span className={cx(styles, 'wall-print-eyebrow-inspiration')}>
+                {' '}
+                · {activePresetMeta.historicalInspiration}
+              </span>
             </span>
             <h2 id={titleId} className={cx(styles, 'wall-print-title')}>
               {activePresetMeta.title}
@@ -396,15 +518,20 @@ svg { width: 100%; height: auto; max-width: 100vw; max-height: 100vh; display: b
                 className={cx(styles, 'wall-print-presets')}
                 role="radiogroup"
                 aria-label="Archival wall print presets"
+                onKeyDown={handlePresetKeyDown}
               >
-                {ARCHIVAL_WALL_PRINT_PRESETS.map((item) => {
+                {ARCHIVAL_WALL_PRINT_PRESETS.map((item, idx) => {
                   const isActive = item.id === preset;
                   return (
                     <button
                       key={item.id}
+                      ref={(el) => {
+                        presetBtnRefs.current[idx] = el;
+                      }}
                       type="button"
                       role="radio"
                       aria-checked={isActive}
+                      tabIndex={isActive ? 0 : -1}
                       className={cx(styles, `wall-print-preset-btn${isActive ? ' is-active' : ''}`)}
                       onClick={() => {
                         handleSelectPreset(item.id);
@@ -507,21 +634,65 @@ svg { width: 100%; height: auto; max-width: 100vw; max-height: 100vh; display: b
                 <span>
                   {printResult.stats.placesCount} {printResult.stats.placesCount === 1 ? 'place' : 'places'}
                 </span>
+              </div>
+
+              <div className={cx(styles, 'wall-print-stage-meta')}>
                 {printResult.stats.redactedCount > 0 && (
                   <span className={cx(styles, 'wall-print-privacy-badge')}>
                     {printResult.stats.redactedCount} living redacted
                   </span>
                 )}
+                <span className={cx(styles, 'wall-print-scale-badge')}>
+                  1:1 Print Scale · {printResult.physicalSizeLabel}
+                </span>
+                <fieldset className={cx(styles, 'wall-print-zoom-group')} aria-label="Preview zoom">
+                  <button
+                    type="button"
+                    className={cx(styles, 'wall-print-zoom-btn')}
+                    aria-label="Zoom out preview"
+                    disabled={zoomIndex === 0}
+                    onClick={handleZoomOut}
+                  >
+                    −
+                  </button>
+                  <button
+                    type="button"
+                    className={cx(styles, 'wall-print-zoom-readout')}
+                    aria-label="Reset preview zoom"
+                    disabled={zoomIndex === 0 && pan.x === 0 && pan.y === 0}
+                    onClick={handleResetZoom}
+                  >
+                    {zoom === 1 ? 'Fit' : `${Math.round(zoom * 100)}%`}
+                  </button>
+                  <button
+                    type="button"
+                    className={cx(styles, 'wall-print-zoom-btn')}
+                    aria-label="Zoom in preview"
+                    disabled={zoomIndex >= ZOOM_STEPS.length - 1}
+                    onClick={handleZoomIn}
+                  >
+                    +
+                  </button>
+                </fieldset>
               </div>
-              <span className={cx(styles, 'wall-print-scale-badge')}>
-                1:1 Print Scale · {printResult.physicalSizeLabel}
-              </span>
             </div>
 
-            <div className={cx(styles, 'wall-print-preview-wrap')}>
-              <div className={cx(styles, 'wall-print-preview-frame')}>
+            <div
+              className={cx(
+                styles,
+                `wall-print-preview-wrap${zoom > 1 ? ' is-zoomed' : ''}${isDragging ? ' is-dragging' : ''}`
+              )}
+              onPointerDown={handlePreviewPointerDown}
+              onPointerMove={handlePreviewPointerMove}
+              onPointerUp={handlePreviewPointerEnd}
+              onPointerCancel={handlePreviewPointerEnd}
+            >
+              <div
+                className={cx(styles, 'wall-print-preview-frame')}
+                style={previewTransform ? { transform: previewTransform } : undefined}
+              >
                 <div
-                  className={cx(styles, 'wall-print-preview-svg')}
+                  className={cx(styles, 'wall-print-svg-preview', 'wall-print-preview-svg')}
                   data-testid="wall-print-svg-preview"
                   // biome-ignore lint/security/noDangerouslySetInnerHtml: pure deterministic SVG generated by @kinloom/core with XML escaping
                   dangerouslySetInnerHTML={{ __html: printResult.svg }}
@@ -550,9 +721,10 @@ svg { width: 100%; height: auto; max-width: 100vw; max-height: 100vh; display: b
               type="button"
               className={cx(styles, 'wall-print-action-secondary')}
               disabled={exportingPng}
+              aria-busy={exportingPng || undefined}
               onClick={handleDownloadPng}
             >
-              {exportingPng ? 'Rendering PNG…' : 'Download Print PNG'}
+              Download Print PNG
             </button>
             <button
               type="button"

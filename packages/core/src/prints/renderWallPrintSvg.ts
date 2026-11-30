@@ -40,7 +40,7 @@ export function renderArchivalWallPrint(
     defaultSize
   );
 
-  const prepared = preparePrintArchive(bundle, options);
+  const prepared = options.preparedArchive ?? preparePrintArchive(bundle, options);
 
   let rawSvg: string;
   switch (preset) {

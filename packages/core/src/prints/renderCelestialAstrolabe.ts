@@ -8,6 +8,7 @@ import {
   renderEmptyArchivePlate,
   romanNumeral,
   shortName,
+  TNUM_ATTR,
 } from './svgHelpers.js';
 import type { PreparedPrintArchive, PrintPerson } from './types.js';
 
@@ -21,6 +22,8 @@ interface OrbitalNodePos {
   readonly r: number;
   readonly deg: number;
   readonly ring: number;
+  readonly ringIdx: number;
+  readonly hemisphere: 'focal' | 'north' | 'south';
   readonly isFocal: boolean;
   readonly labelMode: 'focal' | 'radial' | 'tangent-side' | 'tangent-bottom';
 }
@@ -89,8 +92,8 @@ function computeWeightedRadii(
   const weights: number[] = [];
   let totalWeight = 0;
   for (let i = 0; i < k - 1; i += 1) {
-    const isSparseOuter = i >= k - 3 && (rings[i] as RingBucket).members.length <= 3;
-    const w = isSparseOuter ? 0.56 : i === 0 ? 1.18 : 1.0;
+    const isSparseOuter = i >= k - 2 && (rings[i] as RingBucket).members.length <= 3;
+    const w = isSparseOuter ? 0.72 : i === 0 ? 1.12 : 1.0;
     weights.push(w);
     totalWeight += w;
   }
@@ -153,6 +156,7 @@ export function renderCelestialAstrolabeSvg(
   const CX = 1500;
   const CY = 1500;
   const MEDALLION_R = 210;
+  const INNER_ECLIPTIC_R = 1334;
 
   if (archive.people.length === 0) {
     return renderEmptyArchivePlate({
@@ -176,19 +180,23 @@ export function renderCelestialAstrolabeSvg(
   if (focalSpouse) {
     pos.set(focal.id, {
       x: CX - 74,
-      y: CY - 22,
-      r: 56,
+      y: CY - 24,
+      r: 54,
       deg: -180,
       ring: 0,
+      ringIdx: -1,
+      hemisphere: 'focal',
       isFocal: true,
       labelMode: 'focal',
     });
     pos.set(focalSpouse.id, {
       x: CX + 74,
-      y: CY - 22,
-      r: 56,
+      y: CY - 24,
+      r: 54,
       deg: 0,
       ring: 0,
+      ringIdx: -1,
+      hemisphere: 'focal',
       isFocal: true,
       labelMode: 'focal',
     });
@@ -197,10 +205,12 @@ export function renderCelestialAstrolabeSvg(
   } else {
     pos.set(focal.id, {
       x: CX,
-      y: CY - 22,
-      r: 64,
+      y: CY - 24,
+      r: 62,
       deg: -90,
       ring: 0,
+      ringIdx: -1,
+      hemisphere: 'focal',
       isFocal: true,
       labelMode: 'focal',
     });
@@ -208,8 +218,8 @@ export function renderCelestialAstrolabeSvg(
   }
 
   // Group remaining people by generational offset from pivotGen:
-  // <= 0 (focal-generation collaterals & ancestors) -> NORTH ARC (-200° to +20°)
-  // > 0 (descendants) -> SOUTH ARC (+150° to +30°)
+  // <= 0 (focal-generation collaterals & ancestors) -> NORTH ARC (-194° to +14°)
+  // > 0 (descendants) -> SOUTH ARC (+16° to +164°)
   const northByStep = new Map<number, PrintPerson[]>();
   const southByStep = new Map<number, PrintPerson[]>();
   const branchRank = new Map(archive.branches.map((b, i) => [b.key, i]));
@@ -247,13 +257,13 @@ export function renderCelestialAstrolabeSvg(
   const northRings: RingBucket[] = [];
   for (const step of northSteps) {
     const sorted = sortRing(northByStep.get(step) as PrintPerson[]);
-    northRings.push(...splitIntoRings(sorted, 220, 12.5));
+    northRings.push(...splitIntoRings(sorted, 208, 9.8));
   }
 
   const southRings: RingBucket[] = [];
   for (const step of southSteps) {
     const sorted = sortRing(southByStep.get(step) as PrintPerson[]);
-    southRings.push(...splitIntoRings(sorted, 124, 13.5));
+    southRings.push(...splitIntoRings(sorted, 146, 8.8));
   }
 
   const orbitalRadii = new Set<number>();
@@ -270,9 +280,9 @@ export function renderCelestialAstrolabeSvg(
       if (!npos || npos.isFocal) {
         continue;
       }
-      if (hemisphere === 'north' && npos.deg <= 25) {
+      if (hemisphere === 'north' && npos.deg <= 15) {
         placedAngles.push(npos.deg);
-      } else if (hemisphere === 'south' && npos.deg >= 25 && npos.deg <= 155) {
+      } else if (hemisphere === 'south' && npos.deg >= 15 && npos.deg <= 165) {
         placedAngles.push(npos.deg);
       }
     }
@@ -283,19 +293,36 @@ export function renderCelestialAstrolabeSvg(
     return fallbackDeg * 0.72 + avg * 0.28;
   };
 
-  // Place North Arc rings (inner to outer) with density-weighted radial clearance
-  const northRadii = computeWeightedRadii(northRings, 322, 1268, 580);
+  // Cap outer radius strictly inside INNER_ECLIPTIC_R (1334px) with >=155px radial clearance for outer labels
+  const northOuterSparse =
+    northRings.length > 0 && (northRings[northRings.length - 1] as RingBucket).members.length <= 3;
+  const maxNorthR = northOuterSparse ? 1195 : 1155;
+  const northRadii = computeWeightedRadii(northRings, 312, maxNorthR, 580);
+  const northMaxNodeRByIdx: number[] = [];
+
   northRings.forEach((ring, idx) => {
     const members = ring.members;
     const n = members.length;
     const radius = northRadii[idx] as number;
     orbitalRadii.add(radius);
 
-    const labelMode: OrbitalNodePos['labelMode'] = radius >= 1020 && n <= 3 ? 'tangent-side' : 'radial';
-    const minGap = labelMode === 'tangent-side' ? 16 : radius < 650 ? 12 : 8.5;
-    const targetGap = labelMode === 'tangent-side' ? 22 : radius < 650 ? 22 : 24;
-    const spread = n === 1 ? 0 : Math.min(220, Math.max(26, (n - 1) * targetGap));
-    const phase = n >= 4 ? (idx % 2 === 0 ? -5.5 : 5.5) : 0;
+    const denseRing = n >= 12 || northRings.length >= 5;
+    const portraitR = denseRing ? 20 : 25;
+    const plainR = denseRing ? 13.5 : 16;
+    let maxNodeR = plainR;
+    for (const m of members) {
+      if (m.portraitHref) {
+        maxNodeR = portraitR;
+        break;
+      }
+    }
+    northMaxNodeRByIdx.push(maxNodeR);
+
+    const candidateTangent = radius >= 1020 && n <= 3;
+    const minGap = candidateTangent ? 16 : radius < 600 ? 10.5 : 8.2;
+    const targetGap = candidateTangent ? 22 : n >= 14 ? 13 : 21;
+    const spread = n === 1 ? 0 : Math.min(206, Math.max(26, (n - 1) * targetGap));
+    const phase = n >= 4 ? (idx % 2 === 0 ? -4.0 : 4.0) : 0;
     const startDeg = -90 - spread / 2 + phase;
     const endDeg = -90 + spread / 2 + phase;
 
@@ -303,44 +330,65 @@ export function renderCelestialAstrolabeSvg(
       const uniform = n === 1 ? -90 : startDeg + (mIdx * (endDeg - startDeg)) / (n - 1);
       return computeConnectedAngle(p, 'north', uniform);
     });
-    const finalAngles = n === 1 ? [-90] : relaxMonotonicAngles(rawTargets, -200, 20, minGap);
+    const finalAngles = n === 1 ? [-90] : relaxMonotonicAngles(rawTargets, -193, 13, minGap);
 
     members.forEach((p, mIdx) => {
       const deg = finalAngles[mIdx] as number;
       const rad = deg2rad(deg);
+      const useTangentSide = candidateTangent && deg >= -135 && deg <= -45;
       pos.set(p.id, {
         x: CX + radius * Math.cos(rad),
         y: CY + radius * Math.sin(rad),
-        r: p.portraitHref ? 26 : 16,
+        r: p.portraitHref ? portraitR : plainR,
         deg,
         ring: radius,
+        ringIdx: idx,
+        hemisphere: 'north',
         isFocal: false,
-        labelMode,
+        labelMode: useTangentSide ? 'tangent-side' : 'radial',
       });
       placedIds.add(p.id);
     });
   });
 
-  // Place South Arc rings (inner to outer, laid out left-to-right from 152° down to 28°)
-  const southRadii = computeWeightedRadii(southRings, 430, 1110, 560);
+  // Place South Arc rings (inner to outer, laid out left-to-right from 163° down to 17°)
+  const southOuterSingle =
+    southRings.length > 0 && (southRings[southRings.length - 1] as RingBucket).members.length === 1;
+  const maxSouthR = southOuterSingle ? 1185 : 1155;
+  const southRadii = computeWeightedRadii(southRings, 316, maxSouthR, 560);
+  const southMaxNodeRByIdx: number[] = [];
+
   southRings.forEach((ring, idx) => {
     const members = ring.members;
     const n = members.length;
     const radius = southRadii[idx] as number;
     orbitalRadii.add(radius);
 
-    const minGap = radius < 650 ? 12 : 8.5;
-    const targetGap = radius < 650 ? 24 : 28;
-    const spread = n === 1 ? 0 : Math.min(124, Math.max(28, (n - 1) * targetGap));
-    const leftDeg = 90 + spread / 2;
-    const rightDeg = 90 - spread / 2;
+    const denseRing = n >= 12 || southRings.length >= 4;
+    const portraitR = denseRing ? 20 : 25;
+    const plainR = denseRing ? 13.5 : 16;
+    let maxNodeR = plainR;
+    for (const m of members) {
+      if (m.portraitHref) {
+        maxNodeR = portraitR;
+        break;
+      }
+    }
+    southMaxNodeRByIdx.push(maxNodeR);
+
+    const minGap = radius < 560 ? 9.6 : 7.8;
+    const targetGap = n >= 13 ? 10.5 : radius < 650 ? 22 : 25;
+    const spread = n === 1 ? 0 : Math.min(144, Math.max(28, (n - 1) * targetGap));
+    const phase = n >= 4 && southRings.length >= 3 ? (idx % 2 === 0 ? -3.4 : 3.4) : 0;
+    const leftDeg = 90 + spread / 2 + phase;
+    const rightDeg = 90 - spread / 2 + phase;
 
     const rawMirrored = members.map((p, mIdx) => {
       const uniformDeg = n === 1 ? 90 : leftDeg + (mIdx * (rightDeg - leftDeg)) / (n - 1);
       const nudgedDeg = computeConnectedAngle(p, 'south', uniformDeg);
       return 180 - nudgedDeg;
     });
-    const relaxedMirrored = n === 1 ? [90] : relaxMonotonicAngles(rawMirrored, 28, 152, minGap);
+    const relaxedMirrored = n === 1 ? [90] : relaxMonotonicAngles(rawMirrored, 17, 163, minGap);
 
     const labelMode: OrbitalNodePos['labelMode'] =
       idx === southRings.length - 1 && n === 1 ? 'tangent-bottom' : 'radial';
@@ -351,9 +399,11 @@ export function renderCelestialAstrolabeSvg(
       pos.set(p.id, {
         x: CX + radius * Math.cos(rad),
         y: CY + radius * Math.sin(rad),
-        r: p.portraitHref ? 26 : 16,
+        r: p.portraitHref ? portraitR : plainR,
         deg,
         ring: radius,
+        ringIdx: idx,
+        hemisphere: 'south',
         isFocal: false,
         labelMode,
       });
@@ -412,7 +462,7 @@ export function renderCelestialAstrolabeSvg(
       const labelDeg = (d + 90) % 360;
       const rot = d < 180 ? d - 90 : d + 90;
       eclipticTicks.push(
-        `<text transform="translate(${tx.toFixed(1)}, ${ty.toFixed(1)}) rotate(${rot})" x="0" y="4.5" dx="2" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="12.5" font-weight="500" fill="#F6D191" opacity="0.9">${labelDeg}°</text>`
+        `<text transform="translate(${tx.toFixed(1)}, ${ty.toFixed(1)}) rotate(${rot})" x="0" y="4.5" dx="1.5" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="12.5" font-weight="500" fill="#F6D191" opacity="0.9" ${TNUM_ATTR}>${labelDeg}°</text>`
       );
     }
   }
@@ -423,14 +473,28 @@ export function renderCelestialAstrolabeSvg(
       const rad = deg2rad(idx * 30);
       const x1 = CX + MEDALLION_R * Math.cos(rad);
       const y1 = CY + MEDALLION_R * Math.sin(rad);
-      const x2 = CX + 1334 * Math.cos(rad);
-      const y2 = CY + 1334 * Math.sin(rad);
+      const x2 = CX + INNER_ECLIPTIC_R * Math.cos(rad);
+      const y2 = CY + INNER_ECLIPTIC_R * Math.sin(rad);
       return `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="#9FB4D1" stroke-width="0.65" stroke-dasharray="4,10" opacity="0.14" />`;
     })
     .join('\n');
 
   const sortedOrbitalRadii = [...orbitalRadii].sort((a, b) => a - b);
   const outerOrbitalR = sortedOrbitalRadii[sortedOrbitalRadii.length - 1] ?? 0;
+
+  // On young sparse archives (<=2 orbital rings), render subtle Cellarius celestial reference circles
+  // so the nocturnal astrolabe feels richly proportioned rather than empty.
+  const sparseCelestialCircles =
+    sortedOrbitalRadii.length <= 2
+      ? [380, 820, 1120]
+          .filter((refR) => sortedOrbitalRadii.every((r) => Math.abs(r - refR) >= 90))
+          .map(
+            (refR) =>
+              `<circle cx="${CX}" cy="${CY}" r="${refR}" fill="none" stroke="#9FB4D1" stroke-width="0.65" stroke-dasharray="2,9" opacity="0.18" />`
+          )
+          .join('\n')
+      : '';
+
   const ringsSvg = sortedOrbitalRadii
     .map(
       (r) =>
@@ -438,14 +502,14 @@ export function renderCelestialAstrolabeSvg(
     )
     .join('\n');
 
-  const sectorRays = [24, 156, -90, 90]
+  const sectorRays = [15, 165, -90, 90]
     .map((deg) => {
       const rad = deg2rad(deg);
       const isAxis = deg === -90 || deg === 90;
       const x1 = CX + MEDALLION_R * Math.cos(rad);
       const y1 = CY + MEDALLION_R * Math.sin(rad);
-      const x2 = CX + 1334 * Math.cos(rad);
-      const y2 = CY + 1334 * Math.sin(rad);
+      const x2 = CX + INNER_ECLIPTIC_R * Math.cos(rad);
+      const y2 = CY + INNER_ECLIPTIC_R * Math.sin(rad);
       return `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="#D89C56" stroke-width="1.0" stroke-dasharray="6,8" opacity="${isAxis ? 0.22 : 0.32}" />`;
     })
     .join('\n');
@@ -483,7 +547,7 @@ export function renderCelestialAstrolabeSvg(
     } else {
       const stroke = isSpouseSide ? '#C98A55' : '#9FB4D1';
       arcsSvg.push(
-        `<path d="${dPath}" fill="none" stroke="${stroke}" stroke-width="${isSpouseSide ? 1.5 : 1.15}" opacity="${isSpouseSide ? 0.56 : 0.34}" />`
+        `<path d="${dPath}" fill="none" stroke="${stroke}" stroke-width="${isSpouseSide ? 1.5 : 1.15}" opacity="${isSpouseSide ? 0.56 : 0.32}" />`
       );
     }
   }
@@ -495,13 +559,31 @@ export function renderCelestialAstrolabeSvg(
       continue;
     }
     arcsSvg.push(
-      `<line x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${b.y.toFixed(1)}" stroke="#F6D191" stroke-width="1.25" stroke-dasharray="3,3" opacity="0.6" />`
+      `<line x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${b.y.toFixed(1)}" stroke="#F6D191" stroke-width="1.2" stroke-dasharray="3,3" opacity="0.58" />`
     );
   }
 
   const clipDefs: string[] = [];
   const nodesSvg: string[] = [];
-  const labelHalo = `paint-order="stroke" stroke="#142238" stroke-width="5.2" stroke-linejoin="round" stroke-opacity="0.96"`;
+  const labelHalo = `paint-order="stroke fill" stroke="#132035" stroke-width="5.2" stroke-linejoin="round"`;
+
+  // Compute exact outer radial clearance per node so no radial label can ever reach the next ring
+  // or cross the outer 1334px ecliptic ring.
+  const getRadialClearancePx = (pt: OrbitalNodePos, pad: number): number => {
+    if (pt.hemisphere === 'north') {
+      const nextR = northRadii[pt.ringIdx + 1];
+      const nextNodeR = northMaxNodeRByIdx[pt.ringIdx + 1] ?? 16;
+      const outerBound = nextR !== undefined ? nextR - nextNodeR - 10 : INNER_ECLIPTIC_R - 14;
+      return Math.max(58, outerBound - pt.ring - pt.r - pad);
+    }
+    if (pt.hemisphere === 'south') {
+      const nextR = southRadii[pt.ringIdx + 1];
+      const nextNodeR = southMaxNodeRByIdx[pt.ringIdx + 1] ?? 16;
+      const outerBound = nextR !== undefined ? nextR - nextNodeR - 10 : INNER_ECLIPTIC_R - 14;
+      return Math.max(58, outerBound - pt.ring - pt.r - pad);
+    }
+    return 140;
+  };
 
   for (const p of archive.people) {
     const pt = pos.get(p.id) as OrbitalNodePos;
@@ -518,7 +600,7 @@ export function renderCelestialAstrolabeSvg(
         );
         inner = `<image href="${esc(p.portraitHref)}" x="${(pt.x - rIn).toFixed(1)}" y="${(pt.y - rIn).toFixed(1)}" width="${rIn * 2}" height="${rIn * 2}" preserveAspectRatio="xMidYMid slice" clip-path="url(#p3_clip_${esc(p.id)})" />`;
       } else {
-        inner = `<text x="${pt.x.toFixed(1)}" y="${(pt.y + 9).toFixed(1)}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="26" font-weight="600" fill="#FCF9F2">${esc(initials(p.fullName))}</text>`;
+        inner = `<text x="${pt.x.toFixed(1)}" dx="0.4" y="${(pt.y + 8.6).toFixed(1)}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="25" font-weight="600" fill="#FCF9F2" letter-spacing="0.6">${esc(initials(p.fullName))}</text>`;
       }
       nodesSvg.push(`
         <g class="astrolabe-focal" data-id="${esc(p.id)}">
@@ -533,51 +615,66 @@ export function renderCelestialAstrolabeSvg(
 
     let nodeMark: string;
     if (p.portraitHref) {
-      const rIn = pt.r - 3.5;
+      const rIn = pt.r - 3.2;
       clipDefs.push(
-        `<clipPath id="p3_clip_${esc(p.id)}"><circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${rIn}" /></clipPath>`
+        `<clipPath id="p3_clip_${esc(p.id)}"><circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${rIn.toFixed(1)}" /></clipPath>`
       );
       nodeMark = `
-        <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${pt.r + 2.5}" fill="none" stroke="#F6D191" stroke-width="0.8" opacity="0.55" />
-        <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${pt.r}" fill="#101B2D" stroke="#D89C56" stroke-width="2.2" />
-        <image href="${esc(p.portraitHref)}" x="${(pt.x - rIn).toFixed(1)}" y="${(pt.y - rIn).toFixed(1)}" width="${rIn * 2}" height="${rIn * 2}" preserveAspectRatio="xMidYMid slice" clip-path="url(#p3_clip_${esc(p.id)})" />
-        <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${rIn}" fill="none" stroke="#FCF9F2" stroke-width="0.7" opacity="0.5" />
+        <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${(pt.r + 2.2).toFixed(1)}" fill="none" stroke="#F6D191" stroke-width="0.8" opacity="0.55" />
+        <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${pt.r.toFixed(1)}" fill="#101B2D" stroke="#D89C56" stroke-width="2.1" />
+        <image href="${esc(p.portraitHref)}" x="${(pt.x - rIn).toFixed(1)}" y="${(pt.y - rIn).toFixed(1)}" width="${(rIn * 2).toFixed(1)}" height="${(rIn * 2).toFixed(1)}" preserveAspectRatio="xMidYMid slice" clip-path="url(#p3_clip_${esc(p.id)})" />
+        <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${rIn.toFixed(1)}" fill="none" stroke="#FCF9F2" stroke-width="0.7" opacity="0.5" />
       `;
     } else {
+      const monoSz = pt.r <= 14 ? 9.0 : 10.0;
       nodeMark = `
-        <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${pt.r}" fill="#122036" stroke="${accent}" stroke-width="1.8" />
-        <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${(pt.r - 4.5).toFixed(1)}" fill="none" stroke="#D89C56" stroke-width="0.75" opacity="0.7" />
-        <text x="${pt.x.toFixed(1)}" y="${(pt.y + 3.5).toFixed(1)}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="10" font-weight="600" fill="#FCF9F2">${esc(initials(p.fullName))}</text>
+        <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${pt.r.toFixed(1)}" fill="#122036" stroke="${accent}" stroke-width="1.75" />
+        <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${(pt.r - 4.0).toFixed(1)}" fill="none" stroke="#D89C56" stroke-width="0.7" opacity="0.7" />
+        <text x="${pt.x.toFixed(1)}" y="${(pt.y + monoSz * 0.35).toFixed(1)}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="${monoSz.toFixed(1)}" font-weight="600" fill="#FCF9F2">${esc(initials(p.fullName))}</text>
       `;
     }
 
-    const displayName = shortName(p.fullName, pt.labelMode === 'radial' ? 18 : 22);
     let labelSvg: string;
     if (pt.labelMode === 'radial') {
       const a = ((((pt.deg + 180) % 360) + 360) % 360) - 180;
       const onLeft = a > 90 || a < -90;
       const rot = onLeft ? a + 180 : a;
       const anchor = onLeft ? 'end' : 'start';
-      const pad = p.portraitHref ? 11 : 8.5;
+      const pad = p.portraitHref ? 10 : 8;
+      const availPx = getRadialClearancePx(pt, pad);
+      const baseNameSize = p.isDirectLine ? 14.0 : 13.2;
+      const nameSize =
+        availPx < 88
+          ? 10.6
+          : availPx < 112
+            ? 11.6
+            : availPx < 135
+              ? Math.min(baseNameSize, 12.6)
+              : baseNameSize;
+      const dateSize = availPx < 88 ? 9.2 : availPx < 112 ? 10.0 : 11.0;
+      const maxNameChars = Math.min(20, Math.max(8, Math.floor(availPx / (nameSize * 0.56))));
+      const displayName = shortName(p.fullName, maxNameChars);
       const offset = onLeft ? -(pt.r + pad) : pt.r + pad;
       labelSvg = `
         <g transform="translate(${pt.x.toFixed(1)}, ${pt.y.toFixed(1)}) rotate(${rot.toFixed(2)})">
-          <text x="${offset.toFixed(1)}" y="-2" text-anchor="${anchor}" font-family="${PRINT_SERIF_FONT}" font-size="${p.isDirectLine ? 14.2 : 13.4}" font-weight="${p.isDirectLine ? 600 : 500}" fill="${p.isDirectLine ? '#FCF9F2' : '#E6EDF7'}" ${labelHalo}>${esc(displayName)}</text>
-          <text x="${offset.toFixed(1)}" y="13" text-anchor="${anchor}" font-family="${PRINT_MONO_FONT}" font-size="11.2" fill="#F6D191" opacity="0.94" ${labelHalo}>${esc(p.lifespanLabel)}</text>
+          <text x="${offset.toFixed(1)}" y="-2" text-anchor="${anchor}" font-family="${PRINT_SERIF_FONT}" font-size="${nameSize.toFixed(1)}" font-weight="${p.isDirectLine ? 600 : 500}" fill="${p.isDirectLine ? '#FCF9F2' : '#E6EDF7'}" ${labelHalo}>${esc(displayName)}</text>
+          <text x="${offset.toFixed(1)}" y="${(dateSize + 1.4).toFixed(1)}" text-anchor="${anchor}" font-family="${PRINT_MONO_FONT}" font-size="${dateSize.toFixed(1)}" fill="#F6D191" opacity="0.94" ${TNUM_ATTR} ${labelHalo}>${esc(p.lifespanLabel)}</text>
         </g>
       `;
     } else if (pt.labelMode === 'tangent-bottom') {
+      const displayName = shortName(p.fullName, 26);
       labelSvg = `
-        <text x="${pt.x.toFixed(1)}" y="${(pt.y + pt.r + 26).toFixed(1)}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="17" font-weight="600" fill="#FCF9F2" ${labelHalo}>${esc(p.fullName)}</text>
-        <text x="${pt.x.toFixed(1)}" y="${(pt.y + pt.r + 45).toFixed(1)}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="12.5" fill="#F6D191" ${labelHalo}>${esc(p.lifespanLabel)} · GEN ${romanNumeral(p.generation)}</text>
+        <text x="${pt.x.toFixed(1)}" y="${(pt.y + pt.r + 25).toFixed(1)}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="16.5" font-weight="600" fill="#FCF9F2" ${labelHalo}>${esc(displayName)}</text>
+        <text x="${pt.x.toFixed(1)}" y="${(pt.y + pt.r + 44).toFixed(1)}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="12.2" fill="#F6D191" ${TNUM_ATTR} ${labelHalo}>${esc(p.lifespanLabel)} · GEN ${romanNumeral(p.generation)}</text>
       `;
     } else {
+      const displayName = shortName(p.fullName, 22);
       const isLeft = pt.deg < -91;
-      const tx = isLeft ? pt.x - pt.r - 16 : pt.x + pt.r + 16;
+      const tx = isLeft ? pt.x - pt.r - 15 : pt.x + pt.r + 15;
       const anchor = isLeft ? 'end' : 'start';
       labelSvg = `
-        <text x="${tx.toFixed(1)}" y="${(pt.y - 2).toFixed(1)}" text-anchor="${anchor}" font-family="${PRINT_SERIF_FONT}" font-size="16" font-weight="600" fill="#FCF9F2" ${labelHalo}>${esc(displayName)}</text>
-        <text x="${tx.toFixed(1)}" y="${(pt.y + 15).toFixed(1)}" text-anchor="${anchor}" font-family="${PRINT_MONO_FONT}" font-size="12.5" fill="#F6D191" ${labelHalo}>${esc(p.lifespanLabel)}</text>
+        <text x="${tx.toFixed(1)}" y="${(pt.y - 2).toFixed(1)}" text-anchor="${anchor}" font-family="${PRINT_SERIF_FONT}" font-size="15.5" font-weight="600" fill="#FCF9F2" ${labelHalo}>${esc(displayName)}</text>
+        <text x="${tx.toFixed(1)}" y="${(pt.y + 14.5).toFixed(1)}" text-anchor="${anchor}" font-family="${PRINT_MONO_FONT}" font-size="12.0" fill="#F6D191" ${TNUM_ATTR} ${labelHalo}>${esc(p.lifespanLabel)}</text>
       `;
     }
 
@@ -595,12 +692,27 @@ export function renderCelestialAstrolabeSvg(
       ? `FOCAL UNION · ${focalMarriageYear}`
       : 'FOCAL UNION'
     : 'FOCAL PIVOT';
-  const focalLabel = focalSpouse
+
+  const singleLineFocalUnion = focalSpouse
     ? `${shortName(focal.fullName, 20)} & ${shortName(focalSpouse.fullName, 20)}`
-    : shortName(focal.fullName, 32);
+    : shortName(focal.fullName, 28);
+  const focalNeedsTwoLines = Boolean(focalSpouse && singleLineFocalUnion.length > 29);
   const focalDates = focalSpouse
     ? `${focal.lifespanLabel} · ${focalSpouse.lifespanLabel}`
     : focal.lifespanLabel;
+
+  const focalMedallionTextSvg = focalNeedsTwoLines
+    ? `
+      <text x="${CX}" y="${CY + 62}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="17.5" font-weight="600" fill="#FCF9F2">${esc(shortName(focal.fullName, 24))} &amp;</text>
+      <text x="${CX}" y="${CY + 83}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="17.5" font-weight="600" fill="#FCF9F2">${esc(shortName((focalSpouse as PrintPerson).fullName, 24))}</text>
+      <text x="${CX}" y="${CY + 106}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="12" fill="#F6D191" ${TNUM_ATTR}>${esc(focalDates)}</text>
+      <text x="${CX}" y="${CY + 129}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="14" fill="#B8C7D9">Generation ${romanNumeral(pivotGen)} Pivot</text>
+    `
+    : `
+      <text x="${CX}" y="${CY + 72}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="19" font-weight="600" fill="#FCF9F2">${esc(singleLineFocalUnion)}</text>
+      <text x="${CX}" y="${CY + 98}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="12.5" fill="#F6D191" ${TNUM_ATTR}>${esc(focalDates)}</text>
+      <text x="${CX}" y="${CY + 124}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="14.5" fill="#B8C7D9">Generation ${romanNumeral(pivotGen)} Pivot</text>
+    `;
 
   const titleLines = wrapArchiveTitle(archive.title, 24);
   const titleSvg = titleLines
@@ -654,7 +766,7 @@ export function renderCelestialAstrolabeSvg(
     <circle cx="${CX}" cy="${CY}" r="1418" fill="none" stroke="#D89C56" stroke-width="1.2" opacity="0.48" />
     <circle cx="${CX}" cy="${CY}" r="1384" fill="none" stroke="#D89C56" stroke-width="2.0" opacity="0.88" />
     <circle cx="${CX}" cy="${CY}" r="1344" fill="none" stroke="#D89C56" stroke-width="1.4" opacity="0.78" />
-    <circle cx="${CX}" cy="${CY}" r="1334" fill="none" stroke="#F6D191" stroke-width="0.6" opacity="0.35" />
+    <circle cx="${CX}" cy="${CY}" r="${INNER_ECLIPTIC_R}" fill="none" stroke="#F6D191" stroke-width="0.6" opacity="0.35" />
 
     <g id="cardinal-cartouches">
       <polygon points="${CX - 188},66 ${CX - 183},61 ${CX - 178},66 ${CX - 183},71" fill="#D89C56" opacity="0.88" />
@@ -670,7 +782,10 @@ export function renderCelestialAstrolabeSvg(
     </g>
 
     <g id="meridian-rays">${meridianRays}</g>
-    <g id="orbital-rings">${ringsSvg}</g>
+    <g id="orbital-rings">
+      ${sparseCelestialCircles}
+      ${ringsSvg}
+    </g>
     <g id="sector-rays">${sectorRays}</g>
     <g id="kinship-arcs">${arcsSvg.join('\n')}</g>
 
@@ -681,14 +796,12 @@ export function renderCelestialAstrolabeSvg(
       ${medallionTicks}
       ${
         focalSpouse
-          ? `<line x1="${CX - 18}" y1="${CY - 22}" x2="${CX + 18}" y2="${CY - 22}" stroke="#D89C56" stroke-width="2.2" />
-             <polygon points="${CX},${CY - 28.5} ${CX + 6.5},${CY - 22} ${CX},${CY - 15.5} ${CX - 6.5},${CY - 22}" fill="#0E182A" stroke="#F6D191" stroke-width="1.5" />`
+          ? `<line x1="${CX - 20}" y1="${CY - 24}" x2="${CX + 20}" y2="${CY - 24}" stroke="#D89C56" stroke-width="2.2" />
+             <polygon points="${CX},${CY - 30.5} ${CX + 6.5},${CY - 24} ${CX},${CY - 17.5} ${CX - 6.5},${CY - 24}" fill="#0E182A" stroke="#F6D191" stroke-width="1.5" />`
           : ''
       }
-      <text x="${CX}" y="${CY - 118}" dx="1.4" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="12.5" font-weight="600" fill="#F6D191" letter-spacing="2.8">${esc(focalHeading)}</text>
-      <text x="${CX}" y="${CY + 74}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="19.5" font-weight="600" fill="#FCF9F2">${esc(focalLabel)}</text>
-      <text x="${CX}" y="${CY + 100}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="13" fill="#F6D191">${esc(focalDates)}</text>
-      <text x="${CX}" y="${CY + 126}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="15" fill="#B8C7D9">Generation ${romanNumeral(pivotGen)} Pivot</text>
+      <text x="${CX}" y="${CY - 118}" dx="1.4" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="12.5" font-weight="600" fill="#F6D191" letter-spacing="2.8" ${TNUM_ATTR}>${esc(focalHeading)}</text>
+      ${focalMedallionTextSvg}
     </g>
 
     <g id="nodes">${nodesSvg.join('\n')}</g>
@@ -699,16 +812,16 @@ export function renderCelestialAstrolabeSvg(
       <text x="0" y="128" font-family="${PRINT_SERIF_FONT}" font-size="48" font-weight="600" fill="#FCF9F2">Ahnentafel</text>
       <line x1="0" y1="148" x2="268" y2="148" stroke="#D89C56" stroke-width="1.2" />
       ${titleSvg}
-      <text x="0" y="${yearSpanY}" font-family="${PRINT_MONO_FONT}" font-size="12.5" fill="#9FB4D1" letter-spacing="1.2">${esc(yearSpan.toUpperCase())}</text>
+      <text x="0" y="${yearSpanY}" font-family="${PRINT_MONO_FONT}" font-size="12.5" fill="#9FB4D1" letter-spacing="1.2" ${TNUM_ATTR}>${esc(yearSpan.toUpperCase())}</text>
     </g>
 
     <g id="cartouche-tr" transform="translate(2912, 92)">
       <text x="0" y="24" dx="3.2" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="13" font-weight="500" fill="#D89C56" letter-spacing="3.2">ARCHIVE CATALOG</text>
-      <text x="0" y="64" text-anchor="end" font-family="${PRINT_SERIF_FONT}" font-size="28" font-weight="600" fill="#FCF9F2">${archive.stats.peopleCount} Documented ${archive.stats.peopleCount === 1 ? 'Life' : 'Lives'}</text>
+      <text x="0" y="64" text-anchor="end" font-family="${PRINT_SERIF_FONT}" font-size="28" font-weight="600" fill="#FCF9F2" ${TNUM_ATTR}>${archive.stats.peopleCount} Documented ${archive.stats.peopleCount === 1 ? 'Life' : 'Lives'}</text>
       <line x1="-268" y1="84" x2="0" y2="84" stroke="#D89C56" stroke-width="1.2" />
-      <text x="0" y="114" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="13" fill="#D5DFEC">${archive.stats.generationsCount} GENERATIONS · ${archive.stats.placesCount} PLACES</text>
-      <text x="0" y="138" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="13" fill="#D5DFEC">${archive.stats.portraitsCount} PORTRAIT CAMEOS</text>
-      ${archive.stats.redactedCount > 0 ? `<text x="0" y="162" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="13" fill="#D5DFEC">${archive.stats.redactedCount} LIVING RECORD${archive.stats.redactedCount === 1 ? '' : 'S'} REDACTED</text>` : ''}
+      <text x="0" y="114" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="13" fill="#D5DFEC" ${TNUM_ATTR}>${archive.stats.generationsCount} GENERATIONS · ${archive.stats.placesCount} PLACES</text>
+      <text x="0" y="138" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="13" fill="#D5DFEC" ${TNUM_ATTR}>${archive.stats.portraitsCount} PORTRAIT CAMEOS</text>
+      ${archive.stats.redactedCount > 0 ? `<text x="0" y="162" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="13" fill="#D5DFEC" ${TNUM_ATTR}>${archive.stats.redactedCount} LIVING RECORD${archive.stats.redactedCount === 1 ? '' : 'S'} REDACTED</text>` : ''}
       <text x="0" y="196" text-anchor="end" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="15.5" fill="#9FB4D1">After 18th-c. German Ahnentafeln</text>
       <text x="0" y="218" text-anchor="end" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="15.5" fill="#9FB4D1">&amp; Cellarius Celestial Atlases</text>
     </g>
@@ -723,8 +836,8 @@ export function renderCelestialAstrolabeSvg(
     <g id="cartouche-br" transform="translate(2912, 2670)">
       <text x="0" y="24" dx="2.8" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="13" font-weight="600" fill="#D89C56" letter-spacing="2.8">PRINT SPECIFICATION</text>
       <line x1="-316" y1="40" x2="0" y2="40" stroke="#D89C56" stroke-width="1.1" />
-      <text x="0" y="72" text-anchor="end" font-family="${PRINT_SERIF_FONT}" font-size="20" font-weight="600" fill="#FCF9F2">${esc(physicalSizeLabel)}</text>
-      <text x="0" y="98" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="12.5" fill="#D5DFEC">VECTOR ARCHIVAL EDITION · 3000 × 3000 PX</text>
+      <text x="0" y="72" text-anchor="end" font-family="${PRINT_SERIF_FONT}" font-size="20" font-weight="600" fill="#FCF9F2" ${TNUM_ATTR}>${esc(physicalSizeLabel)}</text>
+      <text x="0" y="98" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="12.5" fill="#D5DFEC" ${TNUM_ATTR}>VECTOR ARCHIVAL EDITION · 3000 × 3000 PX</text>
       <g transform="translate(-300, 122)">
         <rect x="0" y="0" width="100" height="7" fill="#D89C56" />
         <rect x="100" y="0.6" width="100" height="5.8" fill="none" stroke="#D89C56" stroke-width="1.2" />
@@ -733,10 +846,10 @@ export function renderCelestialAstrolabeSvg(
         <line x1="100" y1="7" x2="100" y2="10.5" stroke="#D89C56" stroke-width="1" />
         <line x1="200" y1="7" x2="200" y2="10.5" stroke="#D89C56" stroke-width="1" />
         <line x1="300" y1="7" x2="300" y2="10.5" stroke="#D89C56" stroke-width="1" />
-        <text x="0" y="22.5" font-family="${PRINT_MONO_FONT}" font-size="11" fill="#F6D191">0"</text>
-        <text x="100" y="22.5" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="11" fill="#F6D191">1"</text>
-        <text x="200" y="22.5" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="11" fill="#F6D191">2"</text>
-        <text x="300" y="22.5" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="11" fill="#F6D191">3" AT 1:1</text>
+        <text x="0" y="22.5" font-family="${PRINT_MONO_FONT}" font-size="11" fill="#F6D191" ${TNUM_ATTR}>0"</text>
+        <text x="100" y="22.5" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="11" fill="#F6D191" ${TNUM_ATTR}>1"</text>
+        <text x="200" y="22.5" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="11" fill="#F6D191" ${TNUM_ATTR}>2"</text>
+        <text x="300" y="22.5" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="11" fill="#F6D191" ${TNUM_ATTR}>3" AT 1:1</text>
       </g>
       ${renderBuiltWithKinloomBadge({ x: -142, y: 182, dark: true, scale: 1.5 })}
     </g>

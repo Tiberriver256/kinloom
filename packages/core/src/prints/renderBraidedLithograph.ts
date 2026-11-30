@@ -6,6 +6,10 @@ import {
   renderBuiltWithKinloomBadge,
   renderEmptyArchivePlate,
   romanNumeral,
+  shortName,
+  shortTitle,
+  TNUM_ATTR,
+  typographicQuotes,
 } from './svgHelpers.js';
 import type { PreparedPrintArchive, PrintPerson } from './types.js';
 
@@ -24,7 +28,7 @@ interface SpouseUnit {
 }
 
 function wrapTextLines(text: string, maxChars: number): string[] {
-  const cleaned = text.trim();
+  const cleaned = typographicQuotes(text.trim());
   const words = cleaned.split(/\s+/);
   if (cleaned.length <= maxChars || words.length < 2) {
     return [cleaned];
@@ -171,6 +175,11 @@ function smoothUnitOrdering(unitsByGen: Map<number, SpouseUnit[]>, gens: number)
   }
 }
 
+/**
+ * Vertically lays out all SpouseUnits in a generation column strictly within
+ * [minTop, maxBottom], scaling card heights and intra/inter-unit gaps smoothly
+ * so zero cards ever touch GEN headers or exceed bottom bounds.
+ */
 function layoutColumnVertical(
   units: readonly SpouseUnit[],
   minTop: number,
@@ -179,17 +188,50 @@ function layoutColumnVertical(
 ): Map<string, { readonly cy: number; readonly h: number }> {
   const result = new Map<string, { readonly cy: number; readonly h: number }>();
   const flat = units.flatMap((u) => u.members);
-  const availH = maxBottom - minTop;
-  const rawHeights = flat.map((p) => (p.isFocal || p.isFocalSpouse ? 110 : 94));
-  const rawTotalH = rawHeights.reduce((a, b) => a + b, 0);
-  const scale = Math.min(1, (availH - Math.max(0, flat.length - 1) * 16) / Math.max(1, rawTotalH));
+  if (flat.length === 0) {
+    return result;
+  }
+
+  const availH = Math.max(120, maxBottom - minTop);
+  const unitCount = units.length;
+  const nSpouseGaps = units.reduce((sum, u) => sum + Math.max(0, u.members.length - 1), 0);
+  const nUnitGaps = Math.max(0, unitCount - 1);
+
+  const rawHeights = flat.map((p) => (p.isFocal || p.isFocalSpouse ? 108 : 92));
+  const rawCardsH = rawHeights.reduce((a, b) => a + b, 0);
+  const rawSpouseGap = 26;
+  const rawMinUnitGap = 18;
+  const rawTotalReq = rawCardsH + nSpouseGaps * rawSpouseGap + nUnitGaps * rawMinUnitGap;
+
+  const scale = Math.min(1, availH / Math.max(1, rawTotalReq));
+  let spouseGap = Math.max(6, Math.floor(rawSpouseGap * scale));
+  const minAllowedUnitGap = Math.min(10, Math.max(5, Math.floor(rawMinUnitGap * scale)));
 
   const heightOf = new Map<string, number>();
   flat.forEach((p, idx) => {
-    heightOf.set(p.id, Math.round((rawHeights[idx] as number) * scale));
+    heightOf.set(p.id, Math.max(38, Math.floor((rawHeights[idx] as number) * scale)));
   });
 
-  const spouseGap = Math.round(30 * scale);
+  // Safety compression if 38px card floor exceeded availH on an ultra-dense column
+  const checkReqH = (): number => {
+    let sum = 0;
+    for (const p of flat) {
+      sum += heightOf.get(p.id) as number;
+    }
+    return sum + nSpouseGaps * spouseGap + nUnitGaps * minAllowedUnitGap;
+  };
+
+  if (checkReqH() > availH) {
+    spouseGap = 5;
+    const fitCardH = Math.max(
+      28,
+      Math.floor((availH - nSpouseGaps * spouseGap - nUnitGaps * 5) / Math.max(1, flat.length))
+    );
+    for (const p of flat) {
+      heightOf.set(p.id, fitCardH);
+    }
+  }
+
   const unitInfos = units.map((u) => {
     const memberH = u.members.reduce((sum, p) => sum + (heightOf.get(p.id) as number), 0);
     const totalH = memberH + Math.max(0, u.members.length - 1) * spouseGap;
@@ -197,45 +239,57 @@ function layoutColumnVertical(
   });
 
   const sumUnitH = unitInfos.reduce((sum, u) => sum + u.totalH, 0);
-  const unitCount = unitInfos.length;
-  const maxUnitGap = unitCount > 1 ? Math.max(26, (availH - sumUnitH) / (unitCount - 1)) : 0;
-  const interUnitGap = unitCount > 1 ? Math.min(maxUnitGap, Math.max(46, availH * 0.14)) : 0;
+  const slack = Math.max(0, availH - sumUnitH);
+  const maxUnitGap = nUnitGaps > 0 ? slack / nUnitGaps : 0;
+  const preferredGap = Math.max(16 * scale, Math.min(52, availH * 0.13));
+  const interUnitGap = nUnitGaps > 0 ? Math.min(maxUnitGap, preferredGap) : 0;
 
   const centers: number[] = [];
-  const totalSpan = sumUnitH + Math.max(0, unitCount - 1) * interUnitGap;
-  let cursor = minTop + (availH - totalSpan) / 2;
+  const totalSpan = sumUnitH + nUnitGaps * interUnitGap;
+  let cursor = minTop + Math.max(0, availH - totalSpan) / 2;
 
   for (const info of unitInfos) {
     const balancedCenter = cursor + info.totalH / 2;
     cursor += info.totalH + interUnitGap;
     const target = targetCenterByUnit?.get(info.unit.key);
-    centers.push(target !== undefined ? target * 0.68 + balancedCenter * 0.32 : balancedCenter);
+    centers.push(target !== undefined ? target * 0.66 + balancedCenter * 0.34 : balancedCenter);
   }
 
-  if (targetCenterByUnit) {
-    const minSep = Math.min(maxUnitGap, 38);
-    for (let i = 0; i < unitCount; i += 1) {
-      const half = (unitInfos[i] as { readonly totalH: number }).totalH / 2;
-      const prev =
-        i === 0
-          ? minTop + half
-          : (centers[i - 1] as number) +
-            (unitInfos[i - 1] as { readonly totalH: number }).totalH / 2 +
-            minSep +
-            half;
-      centers[i] = Math.max(centers[i] as number, prev);
-    }
-    for (let i = unitCount - 1; i >= 0; i -= 1) {
-      const half = (unitInfos[i] as { readonly totalH: number }).totalH / 2;
-      const next =
-        i === unitCount - 1
-          ? maxBottom - half
-          : (centers[i + 1] as number) -
-            (unitInfos[i + 1] as { readonly totalH: number }).totalH / 2 -
-            minSep -
-            half;
-      centers[i] = Math.min(centers[i] as number, next);
-    }
+  // Strictly enforce non-overlap and [minTop, maxBottom] bounds on EVERY column
+  const minSep = Math.min(maxUnitGap, Math.max(5, 28 * scale));
+  for (let i = 0; i < unitCount; i += 1) {
+    const half = (unitInfos[i] as { readonly totalH: number }).totalH / 2;
+    const prev =
+      i === 0
+        ? minTop + half
+        : (centers[i - 1] as number) +
+          (unitInfos[i - 1] as { readonly totalH: number }).totalH / 2 +
+          minSep +
+          half;
+    centers[i] = Math.max(centers[i] as number, prev);
+  }
+  for (let i = unitCount - 1; i >= 0; i -= 1) {
+    const half = (unitInfos[i] as { readonly totalH: number }).totalH / 2;
+    const next =
+      i === unitCount - 1
+        ? maxBottom - half
+        : (centers[i + 1] as number) -
+          (unitInfos[i + 1] as { readonly totalH: number }).totalH / 2 -
+          minSep -
+          half;
+    centers[i] = Math.min(centers[i] as number, next);
+  }
+  // Final top-down pass in case backward clamp pushed unit 0 slightly above minTop
+  for (let i = 0; i < unitCount; i += 1) {
+    const half = (unitInfos[i] as { readonly totalH: number }).totalH / 2;
+    const prev =
+      i === 0
+        ? minTop + half
+        : (centers[i - 1] as number) +
+          (unitInfos[i - 1] as { readonly totalH: number }).totalH / 2 +
+          minSep +
+          half;
+    centers[i] = Math.max(centers[i] as number, prev);
   }
 
   unitInfos.forEach((info, idx) => {
@@ -268,18 +322,6 @@ export function renderBraidedLithographSvg(archive: PreparedPrintArchive, physic
   }
 
   const gens = Math.max(1, archive.generationsCount);
-  const colLeft = 222;
-  const colRight = 3378;
-  const colStep = gens === 1 ? 0 : (colRight - colLeft) / (gens - 1);
-  const baseCardW = Math.min(255, Math.max(185, gens === 1 ? 255 : colStep * 0.73));
-  const focalCardW = Math.min(270, baseCardW + 15);
-  const topY = 212;
-  const bottomY = 2285;
-  const titleBlockX = 2514;
-  const titleBlockY = 1600;
-  const titleBlockW = 994;
-  const titleBlockH = 702;
-
   const branchRank = new Map(archive.branches.map((b, i) => [b.key, i]));
   const unitsByGen = new Map<number, SpouseUnit[]>();
   const genCounts: number[] = [];
@@ -306,10 +348,27 @@ export function renderBraidedLithographSvg(archive: PreparedPrintArchive, physic
     }
   }
 
+  const titleBlockX = 2514;
+  const denseColumns = maxCount >= 18;
+  const titleBlockY = denseColumns ? 1664 : 1600;
+  const titleBlockW = 994;
+  const titleBlockH = denseColumns ? 638 : 702;
+
+  // On sparse 2–3 generation archives (<=12 people), place all columns cleanly to the left
+  // of the Title Block so every generation shares the full uninterrupted vertical field.
+  const sparseShortGens = gens >= 2 && gens <= 3 && archive.people.length <= 12;
+  const colLeft = sparseShortGens ? 380 : 222;
+  const colRight = sparseShortGens ? 2280 : 3378;
+  const colStep = gens === 1 ? 0 : (colRight - colLeft) / (gens - 1);
+  const baseCardW = Math.min(255, Math.max(185, gens === 1 ? 255 : colStep * 0.73));
+  const focalCardW = Math.min(270, baseCardW + 15);
+  const topY = 212;
+  const bottomY = 2285;
+
   const colBounds = (g: number): { readonly cx: number; readonly maxBottom: number } => {
-    const cx = gens === 1 ? W / 2 : colLeft + (g - 1) * colStep;
+    const cx = gens === 1 ? (titleBlockX - 92) / 2 + 92 : colLeft + (g - 1) * colStep;
     const inTitleCols = cx + baseCardW / 2 > titleBlockX - 28;
-    return { cx, maxBottom: inTitleCols ? titleBlockY - 48 : bottomY };
+    return { cx, maxBottom: inTitleCols ? titleBlockY - 40 : bottomY };
   };
 
   const pos = new Map<string, NodePos>();
@@ -368,6 +427,7 @@ export function renderBraidedLithographSvg(archive: PreparedPrintArchive, physic
   }
 
   const pivotGen = archive.focalPerson?.generation ?? Math.ceil(gens / 2);
+  const headerHalo = `paint-order="stroke fill" stroke="#F5EFE2" stroke-width="3.4" stroke-linejoin="round"`;
 
   // Architectural column guides & Roman generation headers (dx compensates trailing letter-spacing)
   const colGuides: string[] = [];
@@ -378,8 +438,8 @@ export function renderBraidedLithographSvg(archive: PreparedPrintArchive, physic
     const isPivotCol = g === pivotGen;
     colGuides.push(`
       <line x1="${cx.toFixed(1)}" y1="194" x2="${cx.toFixed(1)}" y2="${guideBottom.toFixed(1)}" stroke="${isPivotCol ? '#C9B18B' : '#D9CDB8'}" stroke-width="${isPivotCol ? 1.15 : 0.85}" stroke-dasharray="3,6" opacity="0.78" />
-      <text x="${cx.toFixed(1)}" y="146" dx="1.1" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="13.5" font-weight="600" fill="${isPivotCol ? '#8C5319' : '#7A4612'}" letter-spacing="2.2">GEN ${romanNumeral(g)}</text>
-      <text x="${cx.toFixed(1)}" y="168" dx="0.25" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="12" fill="#5D4E3D" letter-spacing="0.5">${esc(genYears[g - 1] as string)} · ${cnt} ${cnt === 1 ? 'LIFE' : 'LIVES'}</text>
+      <text x="${cx.toFixed(1)}" y="146" dx="1.1" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="13.5" font-weight="600" fill="${isPivotCol ? '#8C5319' : '#7A4612'}" letter-spacing="2.2" ${headerHalo}>GEN ${romanNumeral(g)}</text>
+      <text x="${cx.toFixed(1)}" y="168" dx="0.25" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="12" fill="#5D4E3D" letter-spacing="0.5" ${TNUM_ATTR} ${headerHalo}>${esc(genYears[g - 1] as string)} · ${cnt} ${cnt === 1 ? 'LIFE' : 'LIVES'}</text>
       <line x1="${(cx - 58).toFixed(1)}" y1="180" x2="${(cx + 58).toFixed(1)}" y2="180" stroke="${isPivotCol ? '#B57A2B' : '#1B2A41'}" stroke-width="${isPivotCol ? 1.8 : 1.25}" shape-rendering="crispEdges" />
     `);
   }
@@ -406,23 +466,24 @@ export function renderBraidedLithographSvg(archive: PreparedPrintArchive, physic
 
     if (parent.isDirectLine && child.isDirectLine) {
       threadsDirect.push(`
-        <path d="${d}" fill="none" stroke="#F5EFE2" stroke-width="12.0" stroke-linecap="butt" opacity="0.98" />
-        <path d="${d}" fill="none" stroke="#1B2A41" stroke-width="7.2" stroke-linecap="butt" opacity="0.95" />
+        <path d="${d}" fill="none" stroke="#F5EFE2" stroke-width="11.5" stroke-linecap="butt" opacity="0.98" />
+        <path d="${d}" fill="none" stroke="#1B2A41" stroke-width="6.8" stroke-linecap="butt" opacity="0.95" />
         <path d="${d}" fill="none" stroke="#D89C56" stroke-width="1.8" stroke-linecap="butt" opacity="0.92" />
       `);
     } else if (parent.isSpouseAncestor && (child.isSpouseAncestor || child.isDirectDescendant)) {
       threadsSpouse.push(`
-        <path d="${d}" fill="none" stroke="#F5EFE2" stroke-width="8.6" stroke-linecap="butt" opacity="0.96" />
-        <path d="${d}" fill="none" stroke="#7A4612" stroke-width="4.6" stroke-linecap="butt" opacity="0.86" />
-        <path d="${d}" fill="none" stroke="#DFAB64" stroke-width="1.25" stroke-linecap="butt" opacity="0.88" />
+        <path d="${d}" fill="none" stroke="#F5EFE2" stroke-width="8.2" stroke-linecap="butt" opacity="0.96" />
+        <path d="${d}" fill="none" stroke="#7A4612" stroke-width="4.4" stroke-linecap="butt" opacity="0.86" />
+        <path d="${d}" fill="none" stroke="#DFAB64" stroke-width="1.2" stroke-linecap="butt" opacity="0.88" />
       `);
     } else {
       const palette = archive.branchByKey.get(child.branchKey) as NonNullable<
         ReturnType<typeof archive.branchByKey.get>
       >;
+      const colW = denseColumns ? 1.8 : 2.2;
       threadsCollateral.push(`
-        <path d="${d}" fill="none" stroke="#F5EFE2" stroke-width="5.2" stroke-linecap="butt" opacity="0.92" />
-        <path d="${d}" fill="none" stroke="${palette.soft}" stroke-width="2.2" stroke-linecap="butt" opacity="0.62" />
+        <path d="${d}" fill="none" stroke="#F5EFE2" stroke-width="${(colW + 2.6).toFixed(1)}" stroke-linecap="butt" opacity="0.90" />
+        <path d="${d}" fill="none" stroke="${palette.soft}" stroke-width="${colW.toFixed(1)}" stroke-linecap="butt" opacity="${denseColumns ? 0.54 : 0.62}" />
       `);
     }
   }
@@ -437,14 +498,15 @@ export function renderBraidedLithographSvg(archive: PreparedPrintArchive, physic
     const botNode = a.cy < b.cy ? b : a;
     const y1 = topNode.cy + topNode.h / 2;
     const y2 = botNode.cy - botNode.h / 2;
-    if (Math.abs(a.cx - b.cx) < 10 && y2 > y1 + 4) {
+    if (Math.abs(a.cx - b.cx) < 10 && y2 > y1 + 3) {
       const x = a.cx;
       const my = (y1 + y2) / 2;
+      const gap = y2 - y1;
       const strokeCol = isFocalUnion ? '#B57A2B' : '#9B7544';
-      const railOffset = isFocalUnion ? 3.0 : 2.6;
-      const sw = isFocalUnion ? 1.85 : 1.35;
-      const dSize = isFocalUnion ? 6.2 : 5.2;
-      const dStroke = isFocalUnion ? 1.65 : 1.35;
+      const railOffset = isFocalUnion ? 3.0 : 2.4;
+      const sw = isFocalUnion ? 1.8 : 1.3;
+      const dSize = Math.min(gap * 0.42, isFocalUnion ? 6.2 : 5.0);
+      const dStroke = isFocalUnion ? 1.6 : 1.3;
       spouseClasps.push(`
         <line x1="${(x - railOffset).toFixed(1)}" y1="${y1.toFixed(1)}" x2="${(x - railOffset).toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${strokeCol}" stroke-width="${sw}" />
         <line x1="${(x + railOffset).toFixed(1)}" y1="${y1.toFixed(1)}" x2="${(x + railOffset).toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${strokeCol}" stroke-width="${sw}" />
@@ -453,7 +515,7 @@ export function renderBraidedLithographSvg(archive: PreparedPrintArchive, physic
     }
   }
 
-  // Museum-grade archival cards with rounded-corner branch bar, circular sepia portraits, full wrapped names
+  // Museum-grade archival cards with adaptive height-tiered typography so interior content NEVER overflows
   const clipDefs: string[] = [];
   const cardsSvg: string[] = [];
 
@@ -468,55 +530,121 @@ export function renderBraidedLithographSvg(archive: PreparedPrintArchive, physic
     const borderSw = pt.isFocal ? 2.2 : p.isDirectLine ? 1.5 : 1.0;
     const fillCol = pt.isFocal ? '#FFFDF8' : '#FCF9F2';
 
-    // Symmetric double-gilded frame on focal cards; flush rounded-left branch bar seated cleanly inside border
-    const barSvg = pt.isFocal
-      ? `<rect x="${(x + 5).toFixed(1)}" y="${(y + 5).toFixed(1)}" width="${(pt.w - 10).toFixed(1)}" height="${pt.h - 10}" rx="1.5" fill="none" stroke="#DFBF88" stroke-width="0.95" />`
-      : `<path d="M ${(x + 3.8).toFixed(1)} ${y.toFixed(1)} L ${(x + 3).toFixed(1)} ${y.toFixed(1)} Q ${x.toFixed(1)} ${y.toFixed(1)} ${x.toFixed(1)} ${(y + 3).toFixed(1)} L ${x.toFixed(1)} ${(y + pt.h - 3).toFixed(1)} Q ${x.toFixed(1)} ${(y + pt.h).toFixed(1)} ${(x + 3).toFixed(1)} ${(y + pt.h).toFixed(1)} L ${(x + 3.8).toFixed(1)} ${(y + pt.h).toFixed(1)} Z" fill="${palette.main}" />`;
+    const barSvg =
+      pt.isFocal && pt.h >= 54
+        ? `<rect x="${(x + 4.5).toFixed(1)}" y="${(y + 4.5).toFixed(1)}" width="${(pt.w - 9).toFixed(1)}" height="${(pt.h - 9).toFixed(1)}" rx="1.5" fill="none" stroke="#DFBF88" stroke-width="0.9" />`
+        : `<path d="M ${(x + 3.8).toFixed(1)} ${y.toFixed(1)} L ${(x + 3).toFixed(1)} ${y.toFixed(1)} Q ${x.toFixed(1)} ${y.toFixed(1)} ${x.toFixed(1)} ${(y + 3).toFixed(1)} L ${x.toFixed(1)} ${(y + pt.h - 3).toFixed(1)} Q ${x.toFixed(1)} ${(y + pt.h).toFixed(1)} ${(x + 3).toFixed(1)} ${(y + pt.h).toFixed(1)} L ${(x + 3.8).toFixed(1)} ${(y + pt.h).toFixed(1)} Z" fill="${pt.isFocal ? '#B57A2B' : palette.main}" />`;
 
     let portraitSvg = '';
-    let textLeftX = x + 16;
-    let maxNameChars = pt.isFocal ? 24 : 25;
+    let textLeftX = x + (pt.h < 58 ? 11 : 15);
 
     if (p.portraitHref) {
-      const pr = pt.isFocal ? 30 : 26;
-      const imgR = pr - (pt.isFocal ? 3.2 : 2.6);
-      const pcx = x + (pt.isFocal ? 16 : 14) + pr;
+      const maxPr = pt.isFocal ? 30 : 26;
+      const pr = Math.max(10, Math.min(maxPr, Math.floor((pt.h - 12) / 2)));
+      const imgR = Math.max(7.5, pr - (pt.isFocal && pr >= 20 ? 3.0 : 2.2));
+      const padLeft = pt.h < 58 ? 10 : pt.isFocal ? 15 : 13;
+      const pcx = x + padLeft + pr;
       const pcy = pt.cy;
       clipDefs.push(
         `<clipPath id="p4_clip_${esc(p.id)}"><circle cx="${pcx.toFixed(1)}" cy="${pcy.toFixed(1)}" r="${imgR.toFixed(1)}" /></clipPath>`
       );
       portraitSvg = `
-        <circle cx="${pcx.toFixed(1)}" cy="${pcy.toFixed(1)}" r="${pr}" fill="#EAE0CC" stroke="${pt.isFocal ? '#B57A2B' : '#C28B41'}" stroke-width="${pt.isFocal ? 2.4 : 1.75}" />
+        <circle cx="${pcx.toFixed(1)}" cy="${pcy.toFixed(1)}" r="${pr}" fill="#EAE0CC" stroke="${pt.isFocal ? '#B57A2B' : '#C28B41'}" stroke-width="${pt.isFocal ? 2.1 : 1.5}" />
         <image href="${esc(p.portraitHref)}" x="${(pcx - imgR).toFixed(1)}" y="${(pcy - imgR).toFixed(1)}" width="${(imgR * 2).toFixed(1)}" height="${(imgR * 2).toFixed(1)}" preserveAspectRatio="xMidYMin slice" clip-path="url(#p4_clip_${esc(p.id)})" filter="url(#sepiaCameo4)" />
-        <circle cx="${pcx.toFixed(1)}" cy="${pcy.toFixed(1)}" r="${imgR.toFixed(1)}" fill="none" stroke="#1B2A41" stroke-width="0.75" opacity="0.42" />
+        <circle cx="${pcx.toFixed(1)}" cy="${pcy.toFixed(1)}" r="${imgR.toFixed(1)}" fill="none" stroke="#1B2A41" stroke-width="0.65" opacity="0.42" />
       `;
-      textLeftX = pcx + pr + 11;
-      maxNameChars = pt.isFocal ? 18 : 17;
+      textLeftX = pcx + pr + (pt.h < 58 ? 8 : 10);
     }
 
-    const nameLines = wrapTextLines(p.fullName, maxNameChars);
-    const placeShort = (p.placeName.split(',')[0] ?? '').slice(0, p.portraitHref ? 20 : 26);
-    const multi = nameLines.length - 1;
-    const focalBoost = pt.isFocal ? 1 : 0;
-    const nameFontSize = 16.5 + focalBoost * 1.5 - multi;
-    const dateFontSize = 12 + focalBoost * 0.5;
-    const placeFontSize = 12.5 + focalBoost * 0.5;
-    const lineStep = 16.2 + focalBoost * 1.5;
-    const dateGap = 17.5 + focalBoost * 1.5;
-    const placeGap = 15.0 + focalBoost;
-    const capH = nameFontSize * 0.72;
-    const descH = placeShort ? placeFontSize * 0.22 : dateFontSize * 0.12;
-    const blockH = capH + multi * lineStep + dateGap + (placeShort ? placeGap : 0) + descH;
-    const l1Y = pt.cy - blockH / 2 + capH;
-    const dateY = l1Y + multi * lineStep + dateGap;
-    const placeY = dateY + placeGap;
+    const availTextW = Math.max(76, x + pt.w - textLeftX - 10);
+    const rawPlacePrimary = typographicQuotes((p.placeName.split(',')[0] ?? '').trim());
     const nameWeight = pt.isFocal || p.isDirectLine ? 600 : 500;
-    const nameMarkup = nameLines
-      .map(
-        (line, idx) =>
-          `<text x="${textLeftX.toFixed(1)}" y="${(l1Y + idx * lineStep).toFixed(1)}" font-family="${PRINT_SERIF_FONT}" font-size="${nameFontSize}" font-weight="${nameWeight}" fill="#1B2A41">${esc(line)}</text>`
-      )
-      .join('\n');
+    let interiorTextSvg: string;
+
+    if (pt.h >= 82) {
+      // Tier A: Full 3–4 line archival card
+      const focalBoost = pt.isFocal ? 1 : 0;
+      const baseNameSize = 16.2 + focalBoost * 1.3;
+      const maxChars = Math.max(12, Math.floor(availTextW / (baseNameSize * 0.54)));
+      const rawLines = wrapTextLines(p.fullName, maxChars);
+      const multi = rawLines.length - 1;
+      const nameFontSize = baseNameSize - multi * 1.0;
+      const clampedMaxChars = Math.max(12, Math.floor(availTextW / (nameFontSize * 0.54)));
+      const nameLines = rawLines.map((ln) => shortName(ln, clampedMaxChars));
+      const dateFontSize = 11.8 + focalBoost * 0.4;
+      const placeFontSize = 12.2 + focalBoost * 0.4;
+      const maxPlaceChars = Math.max(10, Math.floor(availTextW / (placeFontSize * 0.51)));
+      const placeShort = rawPlacePrimary ? shortTitle(rawPlacePrimary, maxPlaceChars) : '';
+      const lineStep = 15.8 + focalBoost * 1.2;
+      const dateGap = 16.5 + focalBoost * 1.2;
+      const placeGap = 14.5 + focalBoost * 0.8;
+      const capH = nameFontSize * 0.72;
+      const descH = placeShort ? placeFontSize * 0.22 : dateFontSize * 0.12;
+      const blockH = capH + multi * lineStep + dateGap + (placeShort ? placeGap : 0) + descH;
+      const l1Y = pt.cy - blockH / 2 + capH;
+      const dateY = l1Y + multi * lineStep + dateGap;
+      const placeY = dateY + placeGap;
+      const nameMarkup = nameLines
+        .map(
+          (line, idx) =>
+            `<text x="${textLeftX.toFixed(1)}" y="${(l1Y + idx * lineStep).toFixed(1)}" font-family="${PRINT_SERIF_FONT}" font-size="${nameFontSize.toFixed(1)}" font-weight="${nameWeight}" fill="#1B2A41">${esc(line)}</text>`
+        )
+        .join('\n');
+      interiorTextSvg = `
+        ${nameMarkup}
+        <text x="${textLeftX.toFixed(1)}" y="${dateY.toFixed(1)}" font-family="${PRINT_MONO_FONT}" font-size="${dateFontSize.toFixed(1)}" font-weight="500" fill="${palette.main}" ${TNUM_ATTR}>${esc(p.lifespanLabel)}</text>
+        ${placeShort ? `<text x="${textLeftX.toFixed(1)}" y="${placeY.toFixed(1)}" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="${placeFontSize.toFixed(1)}" fill="#6B5A45">${esc(placeShort)}</text>` : ''}
+      `;
+    } else if (pt.h >= 58) {
+      // Tier B: Compact 2–3 line card (name 1–2 lines + combined lifespan · place line)
+      const allowTwoNameLines = pt.h >= 68;
+      const nameFontSize = pt.h >= 68 ? 13.6 : 12.8;
+      const maxChars = Math.max(11, Math.floor(availTextW / (nameFontSize * 0.54)));
+      const nameLines = allowTwoNameLines
+        ? wrapTextLines(p.fullName, maxChars).map((ln) => shortName(ln, maxChars))
+        : [shortName(p.fullName, maxChars)];
+      const multi = nameLines.length - 1;
+      const lineStep = nameFontSize * 1.08;
+      const dateFontSize = 10.5;
+      const dateGap = 13.8;
+      const capH = nameFontSize * 0.72;
+      const blockH = capH + multi * lineStep + dateGap + 1.5;
+      const l1Y = pt.cy - blockH / 2 + capH;
+      const dateY = l1Y + multi * lineStep + dateGap;
+      const remPlacePx = availTextW - p.lifespanLabel.length * (dateFontSize * 0.62) - 14;
+      const maxPlaceChars = Math.floor(remPlacePx / 5.6);
+      const placeInline =
+        rawPlacePrimary && maxPlaceChars >= 7 ? shortTitle(rawPlacePrimary, maxPlaceChars) : '';
+      const nameMarkup = nameLines
+        .map(
+          (line, idx) =>
+            `<text x="${textLeftX.toFixed(1)}" y="${(l1Y + idx * lineStep).toFixed(1)}" font-family="${PRINT_SERIF_FONT}" font-size="${nameFontSize.toFixed(1)}" font-weight="${nameWeight}" fill="#1B2A41">${esc(line)}</text>`
+        )
+        .join('\n');
+      interiorTextSvg = `
+        ${nameMarkup}
+        <text x="${textLeftX.toFixed(1)}" y="${dateY.toFixed(1)}" font-family="${PRINT_MONO_FONT}" font-size="${dateFontSize.toFixed(1)}" font-weight="500" fill="${palette.main}" ${TNUM_ATTR}>${esc(p.lifespanLabel)}${placeInline ? `<tspan font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="10.8" font-weight="400" fill="#6B5A45"> · ${esc(placeInline)}</tspan>` : ''}</text>
+      `;
+    } else {
+      // Tier C: Ultra-dense lithograph strip (2 crisp lines: shortName + lifespan)
+      const nameFontSize = Math.max(10.6, Math.min(12.2, pt.h * 0.26));
+      const dateFontSize = Math.max(9.2, Math.min(10.2, pt.h * 0.21));
+      const maxChars = Math.max(10, Math.floor(availTextW / (nameFontSize * 0.54)));
+      const singleName = shortName(p.fullName, maxChars);
+      const dateGap = Math.max(10.8, dateFontSize * 1.15);
+      const capH = nameFontSize * 0.72;
+      const blockH = capH + dateGap + 1.2;
+      const l1Y = pt.cy - blockH / 2 + capH;
+      const dateY = l1Y + dateGap;
+      const remPlacePx = availTextW - p.lifespanLabel.length * (dateFontSize * 0.62) - 14;
+      const maxPlaceChars = Math.floor(remPlacePx / 5.3);
+      const placeInline =
+        rawPlacePrimary && maxPlaceChars >= 8 ? shortTitle(rawPlacePrimary, maxPlaceChars) : '';
+      interiorTextSvg = `
+        <text x="${textLeftX.toFixed(1)}" y="${l1Y.toFixed(1)}" font-family="${PRINT_SERIF_FONT}" font-size="${nameFontSize.toFixed(1)}" font-weight="${nameWeight}" fill="#1B2A41">${esc(singleName)}</text>
+        <text x="${textLeftX.toFixed(1)}" y="${dateY.toFixed(1)}" font-family="${PRINT_MONO_FONT}" font-size="${dateFontSize.toFixed(1)}" font-weight="500" fill="${palette.main}" ${TNUM_ATTR}>${esc(p.lifespanLabel)}${placeInline ? `<tspan font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="10.0" font-weight="400" fill="#6B5A45"> · ${esc(placeInline)}</tspan>` : ''}</text>
+      `;
+    }
 
     cardsSvg.push(`
       <g class="loom-card" data-id="${esc(p.id)}">
@@ -524,9 +652,7 @@ export function renderBraidedLithographSvg(archive: PreparedPrintArchive, physic
         ${barSvg}
         <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${pt.w.toFixed(1)}" height="${pt.h}" rx="3" fill="none" stroke="${borderCol}" stroke-width="${borderSw}" />
         ${portraitSvg}
-        ${nameMarkup}
-        <text x="${textLeftX.toFixed(1)}" y="${dateY.toFixed(1)}" font-family="${PRINT_MONO_FONT}" font-size="${dateFontSize}" font-weight="500" fill="${palette.main}">${esc(p.lifespanLabel)}</text>
-        ${placeShort ? `<text x="${textLeftX.toFixed(1)}" y="${placeY.toFixed(1)}" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="${placeFontSize}" fill="#6B5A45">${esc(placeShort)}</text>` : ''}
+        ${interiorTextSvg}
       </g>
     `);
   }
@@ -535,20 +661,22 @@ export function renderBraidedLithographSvg(archive: PreparedPrintArchive, physic
   const maxGenCount = Math.max(1, ...genCounts);
   const visibleCounts = genCounts.slice(0, 12);
   const chartAvailW = titleBlockW - 36 - 472;
+  const barMaxH = denseColumns ? 68 : 78;
+  const barBaseY = denseColumns ? 76 : 86;
   const barW = Math.max(14, Math.min(30, Math.floor(chartAvailW / Math.max(1, visibleCounts.length)) - 14));
   const barStep =
     visibleCounts.length > 1 ? Math.min(52, (chartAvailW - barW) / (visibleCounts.length - 1)) : barW;
   const barChartSvg = visibleCounts
     .map((cnt, idx) => {
       const bx = idx * barStep;
-      const bh = Math.max(4, Math.round((cnt / maxGenCount) * 78));
-      const by = 86 - bh;
+      const bh = Math.max(4, Math.round((cnt / maxGenCount) * barMaxH));
+      const by = barBaseY - bh;
       const isPivot = idx + 1 === pivotGen;
       const cxBar = bx + barW / 2;
       return `
         <rect x="${bx.toFixed(1)}" y="${by}" width="${barW}" height="${bh}" fill="${isPivot ? '#8C5319' : '#1B2A41'}" opacity="${isPivot ? 0.94 : 0.84}" />
-        <text x="${cxBar.toFixed(1)}" y="${by - 6}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="11.5" font-weight="600" fill="${isPivot ? '#8C5319' : '#1B2A41'}">${cnt}</text>
-        <text x="${cxBar.toFixed(1)}" y="104" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="10.5" font-weight="${isPivot ? 600 : 500}" fill="${isPivot ? '#8C5319' : '#6B5A45'}">${romanNumeral(idx + 1)}</text>
+        <text x="${cxBar.toFixed(1)}" y="${by - 6}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="11.5" font-weight="600" fill="${isPivot ? '#8C5319' : '#1B2A41'}" ${TNUM_ATTR}>${cnt}</text>
+        <text x="${cxBar.toFixed(1)}" y="${barBaseY + 18}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="10.5" font-weight="${isPivot ? 600 : 500}" fill="${isPivot ? '#8C5319' : '#6B5A45'}">${romanNumeral(idx + 1)}</text>
       `;
     })
     .join('\n');
@@ -566,14 +694,14 @@ export function renderBraidedLithographSvg(archive: PreparedPrintArchive, physic
     );
     if (isInch) {
       rulerTicks.push(
-        `<text x="${rx}" y="29" text-anchor="${i === 0 ? 'start' : i === 20 ? 'end' : 'middle'}" font-family="${PRINT_MONO_FONT}" font-size="11.5" font-weight="500" fill="#1B2A41">${i / 4}"</text>`
+        `<text x="${rx}" y="29" text-anchor="${i === 0 ? 'start' : i === 20 ? 'end' : 'middle'}" font-family="${PRINT_MONO_FONT}" font-size="11.5" font-weight="500" fill="#1B2A41" ${TNUM_ATTR}>${i / 4}"</text>`
       );
     }
   }
 
-  // Weighted thread legend reflecting actual double-ink weave + marriage clasp key (exact 0..54 edge alignment)
+  const rowStep = denseColumns ? 29 : 33;
   const branchLegendRows = archive.branches.slice(0, 4).map((b, idx) => {
-    const y = 40 + idx * 33;
+    const y = 38 + idx * rowStep;
     const lineMarkup =
       idx === 0
         ? `
@@ -588,27 +716,32 @@ export function renderBraidedLithographSvg(archive: PreparedPrintArchive, physic
           : `<line x1="1.2" y1="${y}" x2="52.8" y2="${y}" stroke="${b.soft}" stroke-width="2.4" stroke-linecap="round" />`;
     return `
       ${lineMarkup}
-      <text x="68" y="${y + 5}" font-family="${PRINT_SERIF_FONT}" font-size="15.5" font-weight="${idx === 0 ? 600 : 400}" fill="#1B2A41">${esc(b.label)}</text>
+      <text x="68" y="${y + 5}" font-family="${PRINT_SERIF_FONT}" font-size="${denseColumns ? 14.5 : 15.5}" font-weight="${idx === 0 ? 600 : 400}" fill="#1B2A41">${esc(shortTitle(b.label, 28))}</text>
     `;
   });
-  const claspLegendY = 40 + branchLegendRows.length * 33;
+  const claspLegendY = 38 + branchLegendRows.length * rowStep;
   const marriageLegendRow = `
     <line x1="0" y1="${claspLegendY - 2.6}" x2="54" y2="${claspLegendY - 2.6}" stroke="#B57A2B" stroke-width="1.35" />
     <line x1="0" y1="${claspLegendY + 2.6}" x2="54" y2="${claspLegendY + 2.6}" stroke="#B57A2B" stroke-width="1.35" />
     <polygon points="27,${claspLegendY - 5.2} 32.2,${claspLegendY} 27,${claspLegendY + 5.2} 21.8,${claspLegendY}" fill="#FCF9F2" stroke="#B57A2B" stroke-width="1.35" />
-    <text x="68" y="${claspLegendY + 5}" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="15" fill="#5D4E3D">Documented Marriage Union</text>
+    <text x="68" y="${claspLegendY + 5}" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="${denseColumns ? 14 : 15}" fill="#5D4E3D">Documented Marriage Union</text>
   `;
 
   const titleLines = wrapTextLines(archive.title, 34);
   const titleExtra = titleLines.length - 1;
-  const titleFontSize = 44 - titleExtra * 6;
-  const titleBaseY = 112 - titleExtra * 12;
-  const subtitleY = 160 + titleExtra * 22;
-  const titleRuleY = 190 + titleExtra * 16;
+  const titleFontSize = (denseColumns ? 40 : 44) - titleExtra * 6;
+  const titleBaseY = (denseColumns ? 102 : 112) - titleExtra * 10;
+  const subtitleY = (denseColumns ? 146 : 160) + titleExtra * 20;
+  const titleRuleY = (denseColumns ? 172 : 190) + titleExtra * 14;
+  const midSectionH = denseColumns ? 228 : 262;
+  const bottomRuleY = titleRuleY + midSectionH + 18;
+  const rulerGroupY = bottomRuleY + 28;
+  const badgeY = bottomRuleY + (denseColumns ? 68 : 86);
+
   const titleMarkup = titleLines
     .map(
       (line, idx) =>
-        `<text x="36" y="${titleBaseY + idx * 44}" font-family="${PRINT_SERIF_FONT}" font-size="${titleFontSize}" font-weight="600" fill="#1B2A41">${esc(line)}</text>`
+        `<text x="36" y="${titleBaseY + idx * (denseColumns ? 40 : 44)}" font-family="${PRINT_SERIF_FONT}" font-size="${titleFontSize}" font-weight="600" fill="#1B2A41">${esc(shortTitle(line, 38))}</text>`
     )
     .join('\n');
 
@@ -638,7 +771,7 @@ export function renderBraidedLithographSvg(archive: PreparedPrintArchive, physic
     <rect x="54" y="54" width="${W - 108}" height="${H - 108}" fill="none" stroke="#7A4612" stroke-width="0.95" shape-rendering="crispEdges" />
 
     <text x="92" y="96" font-family="${PRINT_MONO_FONT}" font-size="13.5" font-weight="600" fill="#7A4612" letter-spacing="3.5">KINLOOM SIGNATURE PLATE IV · BRAIDED ARCHITECTURAL LOOM LITHOGRAPH</text>
-    <text x="3508" y="96" dx="2" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="13.5" font-weight="500" fill="#1B2A41" letter-spacing="2">CHRONOLOGICAL FLOW ${esc(yearSpan)} · ${esc(physicalSizeLabel.toUpperCase())}</text>
+    <text x="3508" y="96" dx="2" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="13.5" font-weight="500" fill="#1B2A41" letter-spacing="2" ${TNUM_ATTR}>CHRONOLOGICAL FLOW ${esc(yearSpan)} · ${esc(physicalSizeLabel.toUpperCase())}</text>
     <line x1="92" y1="112" x2="3508" y2="112" stroke="#1B2A41" stroke-width="1.2" shape-rendering="crispEdges" />
 
     <g id="column-guides">${colGuides.join('\n')}</g>
@@ -653,40 +786,40 @@ export function renderBraidedLithographSvg(archive: PreparedPrintArchive, physic
       <rect x="8" y="8" width="${titleBlockW - 16}" height="${titleBlockH - 16}" fill="none" stroke="#B57A2B" stroke-width="0.9" shape-rendering="crispEdges" />
       <path d="M 16 26 L 16 16 L 26 16 M ${titleBlockW - 26} 16 L ${titleBlockW - 16} 16 L ${titleBlockW - 16} 26 M 16 ${titleBlockH - 26} L 16 ${titleBlockH - 16} L 26 ${titleBlockH - 16} M ${titleBlockW - 26} ${titleBlockH - 16} L ${titleBlockW - 16} ${titleBlockH - 16} L ${titleBlockW - 16} ${titleBlockH - 26}" fill="none" stroke="#1B2A41" stroke-width="1.2" shape-rendering="crispEdges" />
 
-      <text x="36" y="52" font-family="${PRINT_MONO_FONT}" font-size="13" font-weight="600" fill="#7A4612" letter-spacing="3">ARCHIVAL GENEALOGY LITHOGRAPH · NO. 04</text>
+      <text x="36" y="${denseColumns ? 46 : 52}" font-family="${PRINT_MONO_FONT}" font-size="13" font-weight="600" fill="#7A4612" letter-spacing="3" ${TNUM_ATTR}>ARCHIVAL GENEALOGY LITHOGRAPH · NO. 04</text>
       ${titleMarkup}
-      <text x="36" y="${subtitleY}" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="19" fill="#4A3D2E">${esc(archive.subtitle)}</text>
+      <text x="36" y="${subtitleY}" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="${denseColumns ? 17.5 : 19}" fill="#4A3D2E">${esc(shortTitle(archive.subtitle, 64))}</text>
       <line x1="36" y1="${titleRuleY}" x2="${titleBlockW - 36}" y2="${titleRuleY}" stroke="#1B2A41" stroke-width="1.2" shape-rendering="crispEdges" />
 
-      <g transform="translate(36, ${titleRuleY + 30})">
+      <g transform="translate(36, ${titleRuleY + (denseColumns ? 24 : 30)})">
         <text x="0" y="14" font-family="${PRINT_MONO_FONT}" font-size="12" font-weight="600" fill="#7A4612" letter-spacing="2">THREAD WEIGHTS</text>
         ${branchLegendRows.join('\n')}
         ${marriageLegendRow}
       </g>
 
-      <line x1="436" y1="${titleRuleY + 18}" x2="436" y2="452" stroke="#C9B99B" stroke-width="1" shape-rendering="crispEdges" />
+      <line x1="436" y1="${titleRuleY + 16}" x2="436" y2="${bottomRuleY - 16}" stroke="#C9B99B" stroke-width="1" shape-rendering="crispEdges" />
 
-      <g transform="translate(472, ${titleRuleY + 30})">
-        <text x="0" y="14" font-family="${PRINT_MONO_FONT}" font-size="12" font-weight="600" fill="#7A4612" letter-spacing="2">LIVES PER GENERATION (TOTAL ${archive.stats.peopleCount})</text>
-        <g transform="translate(0, 56)">
+      <g transform="translate(472, ${titleRuleY + (denseColumns ? 24 : 30)})">
+        <text x="0" y="14" font-family="${PRINT_MONO_FONT}" font-size="12" font-weight="600" fill="#7A4612" letter-spacing="2" ${TNUM_ATTR}>LIVES PER GENERATION (TOTAL ${archive.stats.peopleCount})</text>
+        <g transform="translate(0, ${denseColumns ? 48 : 56})">
           ${barChartSvg}
-          <line x1="-2" y1="86.5" x2="${(chartBaseW + 2).toFixed(1)}" y2="86.5" stroke="#B5A486" stroke-width="1.2" shape-rendering="crispEdges" />
+          <line x1="-2" y1="${barBaseY + 0.5}" x2="${(chartBaseW + 2).toFixed(1)}" y2="${barBaseY + 0.5}" stroke="#B5A486" stroke-width="1.2" shape-rendering="crispEdges" />
         </g>
       </g>
 
-      <line x1="36" y1="470" x2="${titleBlockW - 36}" y2="470" stroke="#1B2A41" stroke-width="1.2" shape-rendering="crispEdges" />
+      <line x1="36" y1="${bottomRuleY}" x2="${titleBlockW - 36}" y2="${bottomRuleY}" stroke="#1B2A41" stroke-width="1.2" shape-rendering="crispEdges" />
 
-      <g transform="translate(36, 504)">
-        <text x="0" y="12" font-family="${PRINT_MONO_FONT}" font-size="12" font-weight="600" fill="#7A4612" letter-spacing="2">PRINT SIZING RULER (1:1 AT ${esc(physicalSizeLabel.toUpperCase())})</text>
-        <g transform="translate(0, 28)">
+      <g transform="translate(36, ${rulerGroupY})">
+        <text x="0" y="12" font-family="${PRINT_MONO_FONT}" font-size="12" font-weight="600" fill="#7A4612" letter-spacing="2" ${TNUM_ATTR}>PRINT SIZING RULER (1:1 AT ${esc(physicalSizeLabel.toUpperCase())})</text>
+        <g transform="translate(0, ${denseColumns ? 24 : 28})">
           <line x1="-0.8" y1="0" x2="500.8" y2="0" stroke="#1B2A41" stroke-width="1.6" shape-rendering="crispEdges" />
           ${rulerTicks.join('\n')}
         </g>
-        <text x="0" y="108" font-family="${PRINT_MONO_FONT}" font-size="12" fill="#5A4B3A" letter-spacing="0.4">${archive.stats.peopleCount} DOCUMENTED LIVES · ${archive.stats.portraitsCount} PORTRAITS${archive.stats.redactedCount > 0 ? ` · ${archive.stats.redactedCount} LIVING REDACTED` : ''}</text>
-        <text x="0" y="134" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="14.5" fill="#6B5A45">Kinloom Architectural Braided Lineage · Printed on Warm Rag</text>
+        <text x="0" y="${denseColumns ? 94 : 108}" font-family="${PRINT_MONO_FONT}" font-size="12" fill="#5A4B3A" letter-spacing="0.4" ${TNUM_ATTR}>${archive.stats.peopleCount} DOCUMENTED LIVES · ${archive.stats.portraitsCount} PORTRAITS${archive.stats.redactedCount > 0 ? ` · ${archive.stats.redactedCount} LIVING REDACTED` : ''}</text>
+        <text x="0" y="${denseColumns ? 118 : 134}" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="14.5" fill="#6B5A45">Kinloom Architectural Braided Lineage · Printed on Warm Rag</text>
       </g>
 
-      ${renderBuiltWithKinloomBadge({ x: 810, y: 556, dark: false, scale: 1.65 })}
+      ${renderBuiltWithKinloomBadge({ x: 810, y: badgeY, dark: false, scale: 1.65 })}
     </g>
   </svg>`;
 }

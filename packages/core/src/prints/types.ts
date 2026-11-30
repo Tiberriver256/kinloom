@@ -123,6 +123,7 @@ export interface ArchivalWallPrintOptions {
   readonly portraitDataUris?: Readonly<Record<string, string>> | undefined;
   readonly placePhotoDataUris?: Readonly<Record<string, string>> | undefined;
   readonly branchLabels?: Readonly<Record<string, string>> | undefined;
+  readonly preparedArchive?: PreparedPrintArchive | undefined;
 }
 
 export interface ArchivalWallPrintStats {

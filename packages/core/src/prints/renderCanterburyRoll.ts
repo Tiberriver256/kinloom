@@ -8,6 +8,8 @@ import {
   renderEmptyArchivePlate,
   romanNumeral,
   shortName,
+  TNUM_ATTR,
+  typographicQuotes,
 } from './svgHelpers.js';
 import type { PreparedPrintArchive, PrintMilestoneEvent, PrintPerson } from './types.js';
 
@@ -19,6 +21,7 @@ interface NodePlacement {
   readonly r: number;
   readonly isFocal: boolean;
   readonly generation: number;
+  readonly subTier: number;
   pillBottom: number;
 }
 
@@ -32,6 +35,7 @@ const ROLL_LEFT = 442;
 const ROLL_RIGHT = 1958;
 const ROLL_WIDTH = ROLL_RIGHT - ROLL_LEFT;
 const ROLL_CENTER = (ROLL_LEFT + ROLL_RIGHT) / 2;
+const MAX_NODES_PER_SUBTIER = 11;
 
 const ABBREV_PERIOD_RE =
   /\b(?:St|Jr|Sr|Dr|Capt|Col|Gen|Gov|Rev|Hon|Mr|Mrs|Ms|Co|Mass|Ky|Ill|Va|Pa|Vt|Ind|Jan|Feb|Mar|Apr|Aug|Sept|Oct|Nov|Dec)\.$/i;
@@ -96,8 +100,10 @@ function buildSpouseClusters(
     const compIds: string[] = [];
     const queue: string[] = [seed.id];
     visited.add(seed.id);
-    while (queue.length > 0) {
-      const curId = queue.shift() as string;
+    let head = 0;
+    while (head < queue.length) {
+      const curId = queue[head] as string;
+      head += 1;
       compIds.push(curId);
       const cur = byId.get(curId) as PrintPerson;
       for (const spId of cur.spouses) {
@@ -171,7 +177,7 @@ function personBarycenter(
 function computeBarycenterGenerationOrder(
   archive: PreparedPrintArchive,
   gens: number
-): Map<number, PrintPerson[]> {
+): Map<number, SpouseCluster[]> {
   const branchRank = buildSymmetricBranchRank(archive);
   const clustersByGen = new Map<number, SpouseCluster[]>();
   const xOrder = new Map<string, number>();
@@ -242,32 +248,54 @@ function computeBarycenterGenerationOrder(
     }
   }
 
-  const orderedByGen = new Map<number, PrintPerson[]>();
-  for (let g = 1; g <= gens; g += 1) {
-    const clusters = clustersByGen.get(g) as SpouseCluster[];
-    orderedByGen.set(
-      g,
-      clusters.flatMap((c) => c.members)
-    );
-  }
-  return orderedByGen;
+  return clustersByGen;
 }
 
-function computeNodeRadius(person: PrintPerson, rowSize: number): number {
+/**
+ * Splits an overcrowded generation (>11 people) into 2–3 balanced horizontal
+ * sub-tiers while keeping every married SpouseCluster intact on the same line
+ * and anchoring any focal cluster onto sub-tier 0 (the primary GEN ruler line).
+ */
+function partitionClustersIntoSubTiers(clusters: readonly SpouseCluster[]): PrintPerson[][] {
+  const totalPeople = clusters.reduce((sum, c) => sum + c.members.length, 0);
+  if (totalPeople <= MAX_NODES_PER_SUBTIER || clusters.length <= 1) {
+    return [clusters.flatMap((c) => c.members)];
+  }
+  const tierCount = Math.min(clusters.length, Math.ceil(totalPeople / MAX_NODES_PER_SUBTIER));
+  const tiers: PrintPerson[][] = Array.from({ length: tierCount }, () => []);
+
+  // Round-robin distribution preserves left-to-right barycentric correspondence
+  // across the full width of the scroll on every sub-tier; rotate so the focal
+  // union cluster always lands on sub-tier 0.
+  const focalClusterIdx = clusters.findIndex((c) => c.members.some((m) => m.isFocal || m.isFocalSpouse));
+  const phase = focalClusterIdx >= 0 ? focalClusterIdx % tierCount : 0;
+
+  clusters.forEach((cluster, idx) => {
+    const t = (idx - phase + tierCount * 4) % tierCount;
+    (tiers[t] as PrintPerson[]).push(...cluster.members);
+  });
+
+  return tiers.filter((t) => t.length > 0);
+}
+
+function computeNodeRadius(person: PrintPerson, subRowSize: number, multiTierArchive: boolean): number {
   const isFocal = person.isFocal || person.isFocalSpouse;
   if (isFocal) {
-    return rowSize >= 13 ? 44 : 52;
+    if (multiTierArchive) {
+      return subRowSize >= 9 ? 38 : 44;
+    }
+    return subRowSize >= 10 ? 44 : 52;
   }
-  if (rowSize <= 3) {
-    return 40;
+  if (subRowSize <= 3) {
+    return multiTierArchive ? 34 : 40;
   }
-  if (rowSize <= 7) {
-    return person.portraitHref ? 38 : 35;
+  if (subRowSize <= 7) {
+    return multiTierArchive ? (person.portraitHref ? 33 : 30) : person.portraitHref ? 38 : 35;
   }
-  if (rowSize <= 12) {
-    return person.portraitHref ? 35 : 33;
+  if (subRowSize <= 11) {
+    return multiTierArchive ? (person.portraitHref ? 30 : 28) : person.portraitHref ? 35 : 33;
   }
-  return Math.max(24, Math.floor((ROLL_WIDTH / rowSize) * 0.28));
+  return Math.max(24, Math.floor((ROLL_WIDTH / subRowSize) * 0.28));
 }
 
 function areSameGenSpouses(a: PrintPerson, b: PrintPerson): boolean {
@@ -335,21 +363,49 @@ function projectNonOverlappingX(
 }
 
 /**
- * Compute parent-centered, symmetric horizontal X positions for all generations.
+ * Compute parent-centered, symmetric horizontal X positions for all generations
+ * and sub-tiers.
  */
 function layoutGenerations(
   archive: PreparedPrintArchive,
   gens: number,
-  topY: number,
-  bottomY: number
+  rawTopY: number,
+  rawBottomY: number
 ): {
   readonly pos: Map<string, NodePlacement>;
   readonly genBaseY: Map<number, number>;
   readonly genEarliestYear: Map<number, string>;
-  readonly orderedByGen: Map<number, PrintPerson[]>;
+  readonly subTiersByGen: Map<number, PrintPerson[][]>;
+  readonly effectiveTopY: number;
+  readonly effectiveBottomY: number;
 } {
-  const orderedByGen = computeBarycenterGenerationOrder(archive, gens);
-  const genStep = gens === 1 ? 0 : (bottomY - topY) / (gens - 1);
+  const clustersByGen = computeBarycenterGenerationOrder(archive, gens);
+  const subTiersByGen = new Map<number, PrintPerson[][]>();
+  let totalIntraSteps = 0;
+  for (let g = 1; g <= gens; g += 1) {
+    const tiers = partitionClustersIntoSubTiers(clustersByGen.get(g) as SpouseCluster[]);
+    subTiersByGen.set(g, tiers);
+    totalIntraSteps += Math.max(0, tiers.length - 1);
+  }
+
+  const multiTierArchive = totalIntraSteps > 0;
+  const interGenSteps = Math.max(0, gens - 1);
+  const fullSpan = rawBottomY - rawTopY;
+
+  // On sparse 1–4 generation archives without sub-tiers, cap inter-generation
+  // vertical distance so small family scrolls stay gracefully proportioned.
+  const maxSpan = !multiTierArchive && interGenSteps > 0 ? Math.min(fullSpan, interGenSteps * 680) : fullSpan;
+  const midScrollY = (rawTopY + rawBottomY) / 2;
+  const effectiveTopY = interGenSteps === 0 ? midScrollY : midScrollY - maxSpan / 2;
+  const effectiveBottomY = interGenSteps === 0 ? midScrollY : midScrollY + maxSpan / 2;
+
+  const intraWeight = 1.0;
+  const interWeight = multiTierArchive ? 1.46 : 1.0;
+  const totalWeight = totalIntraSteps * intraWeight + interGenSteps * interWeight;
+  const unitY = totalWeight > 0 ? (effectiveBottomY - effectiveTopY) / totalWeight : 0;
+  const subTierStep = unitY * intraWeight;
+  const interGenGap = unitY * interWeight;
+
   const genBaseY = new Map<number, number>();
   const genEarliestYear = new Map<number, string>();
   const pos = new Map<string, NodePlacement>();
@@ -364,15 +420,15 @@ function layoutGenerations(
       const rB = radii[i + 1] as number;
       const married = areSameGenSpouses(a, b);
       const pad = married
-        ? n >= 11
-          ? 38
+        ? n >= 10
+          ? 44
           : n >= 8
-            ? 52
+            ? 54
             : 70
-        : n >= 11
-          ? 52
+        : n >= 10
+          ? 56
           : n >= 8
-            ? 70
+            ? 72
             : n <= 3
               ? 160
               : 100;
@@ -381,132 +437,142 @@ function layoutGenerations(
     return gaps;
   };
 
+  let cursorY = effectiveTopY;
   for (let g = 1; g <= gens; g += 1) {
-    const row = orderedByGen.get(g) as PrintPerson[];
-    const baseY = gens === 1 ? (topY + bottomY) / 2 : topY + (g - 1) * genStep;
-    genBaseY.set(g, baseY);
+    const tiers = subTiersByGen.get(g) as PrintPerson[][];
+    const allGenPeople = tiers.flat();
+    genBaseY.set(g, cursorY);
 
-    const births = row.map((p) => p.birthYear).filter((y): y is number => y !== null);
+    const births = allGenPeople.map((p) => p.birthYear).filter((y): y is number => y !== null);
     genEarliestYear.set(g, births.length > 0 ? String(Math.min(...births)) : `GEN ${romanNumeral(g)}`);
 
-    const n = row.length;
-    if (n === 0) {
-      continue;
-    }
-
-    const radii = row.map((p) => computeNodeRadius(p, n));
-    const minGaps = computeRowGaps(row, radii);
-
-    const defaultSpan = Math.min(
-      ROLL_WIDTH - (radii[0] as number) - (radii[n - 1] as number) - 16,
-      minGaps.reduce((s, gap) => s + gap, 0) * (n <= 4 ? 1.15 : 1.05)
-    );
-    const defaultStart = ROLL_CENTER - defaultSpan / 2;
-    const defaultTargets = row.map((_, idx) =>
-      n === 1 ? ROLL_CENTER : defaultStart + (idx * defaultSpan) / (n - 1)
-    );
-
-    const rawTargets: (number | null)[] = row.map((p) => {
-      const parentXs = p.parents.map((pid) => pos.get(pid)?.x).filter((x): x is number => x !== undefined);
-      return parentXs.length > 0 ? parentXs.reduce((s, v) => s + v, 0) / parentXs.length : null;
-    });
-
-    for (let i = 0; i < n; i += 1) {
-      if (rawTargets[i] !== null) {
-        continue;
+    tiers.forEach((row, tIdx) => {
+      const tierY = cursorY + tIdx * subTierStep;
+      const n = row.length;
+      if (n === 0) {
+        return;
       }
-      const cur = row[i] as PrintPerson;
-      if (i > 0 && rawTargets[i - 1] !== null && areSameGenSpouses(cur, row[i - 1] as PrintPerson)) {
-        rawTargets[i] = (rawTargets[i - 1] as number) + (minGaps[i - 1] as number);
-      } else if (
-        i < n - 1 &&
-        rawTargets[i + 1] !== null &&
-        areSameGenSpouses(cur, row[i + 1] as PrintPerson)
-      ) {
-        rawTargets[i] = (rawTargets[i + 1] as number) - (minGaps[i] as number);
-      }
-    }
 
-    const targets = rawTargets.map((t, i) => t ?? (defaultTargets[i] as number));
-    let i = 0;
-    while (i < n) {
-      let j = i;
-      while (j + 1 < n && Math.abs((targets[j + 1] as number) - (targets[i] as number)) < 1) {
-        j += 1;
-      }
-      if (j > i) {
-        const center = targets[i] as number;
-        let groupSpan = 0;
-        for (let k = i; k < j; k += 1) {
-          groupSpan += minGaps[k] as number;
+      const radii = row.map((p) => computeNodeRadius(p, n, multiTierArchive));
+      const minGaps = computeRowGaps(row, radii);
+
+      const maxAvailSpan = ROLL_WIDTH - (radii[0] as number) - (radii[n - 1] as number) - 16;
+      const defaultSpan =
+        tiers.length > 1 && n >= 4
+          ? maxAvailSpan * 0.94
+          : Math.min(maxAvailSpan, minGaps.reduce((s, gap) => s + gap, 0) * (n <= 4 ? 1.15 : 1.05));
+      const defaultStart = ROLL_CENTER - defaultSpan / 2;
+      const defaultTargets = row.map((_, idx) =>
+        n === 1 ? ROLL_CENTER : defaultStart + (idx * defaultSpan) / (n - 1)
+      );
+
+      const rawTargets: (number | null)[] = row.map((p) => {
+        const parentXs = p.parents.map((pid) => pos.get(pid)?.x).filter((x): x is number => x !== undefined);
+        return parentXs.length > 0 ? parentXs.reduce((s, v) => s + v, 0) / parentXs.length : null;
+      });
+
+      for (let i = 0; i < n; i += 1) {
+        if (rawTargets[i] !== null) {
+          continue;
         }
-        let cursor = center - groupSpan / 2;
-        for (let k = i; k <= j; k += 1) {
-          targets[k] = cursor;
-          if (k < j) {
-            cursor += minGaps[k] as number;
+        const cur = row[i] as PrintPerson;
+        if (i > 0 && rawTargets[i - 1] !== null && areSameGenSpouses(cur, row[i - 1] as PrintPerson)) {
+          rawTargets[i] = (rawTargets[i - 1] as number) + (minGaps[i - 1] as number);
+        } else if (
+          i < n - 1 &&
+          rawTargets[i + 1] !== null &&
+          areSameGenSpouses(cur, row[i + 1] as PrintPerson)
+        ) {
+          rawTargets[i] = (rawTargets[i + 1] as number) - (minGaps[i] as number);
+        }
+      }
+
+      const targets = rawTargets.map((t, i) => t ?? (defaultTargets[i] as number));
+      let i = 0;
+      while (i < n) {
+        let j = i;
+        while (j + 1 < n && Math.abs((targets[j + 1] as number) - (targets[i] as number)) < 1) {
+          j += 1;
+        }
+        if (j > i) {
+          const center = targets[i] as number;
+          let groupSpan = 0;
+          for (let k = i; k < j; k += 1) {
+            groupSpan += minGaps[k] as number;
+          }
+          let cursor = center - groupSpan / 2;
+          for (let k = i; k <= j; k += 1) {
+            targets[k] = cursor;
+            if (k < j) {
+              cursor += minGaps[k] as number;
+            }
           }
         }
+        i = j + 1;
       }
-      i = j + 1;
-    }
 
-    const xs = projectNonOverlappingX(targets, radii, minGaps);
-    row.forEach((p, idx) => {
-      const r = radii[idx] as number;
-      pos.set(p.id, {
-        id: p.id,
-        person: p,
-        x: xs[idx] as number,
-        y: baseY,
-        r,
-        isFocal: p.isFocal || p.isFocalSpouse,
-        generation: g,
-        pillBottom: baseY + r + 48,
+      const xs = projectNonOverlappingX(targets, radii, minGaps);
+      row.forEach((p, idx) => {
+        const r = radii[idx] as number;
+        pos.set(p.id, {
+          id: p.id,
+          person: p,
+          x: xs[idx] as number,
+          y: tierY,
+          r,
+          isFocal: p.isFocal || p.isFocalSpouse,
+          generation: g,
+          subTier: tIdx,
+          pillBottom: tierY + r + 48,
+        });
       });
     });
+
+    cursorY += Math.max(0, tiers.length - 1) * subTierStep + interGenGap;
   }
 
   for (let g = gens - 1; g >= 1; g -= 1) {
-    const row = orderedByGen.get(g) as PrintPerson[];
-    const n = row.length;
-    if (n === 0 || n >= 9) {
-      continue;
-    }
-    const radii = row.map((p) => (pos.get(p.id) as NodePlacement).r);
-    const minGaps = computeRowGaps(row, radii);
-    const refinedTargets = row.map((p) => {
-      const curX = (pos.get(p.id) as NodePlacement).x;
-      const childXs = p.children.map((cid) => pos.get(cid)?.x).filter((x): x is number => x !== undefined);
-      const parentXs = p.parents.map((pid) => pos.get(pid)?.x).filter((x): x is number => x !== undefined);
-      if (childXs.length > 0 && parentXs.length > 0) {
-        const cAvg = childXs.reduce((s, v) => s + v, 0) / childXs.length;
-        const pAvg = parentXs.reduce((s, v) => s + v, 0) / parentXs.length;
-        return pAvg * 0.55 + cAvg * 0.45;
+    const tiers = subTiersByGen.get(g) as PrintPerson[][];
+    for (const row of tiers) {
+      const n = row.length;
+      if (n === 0 || n >= 9) {
+        continue;
       }
-      if (childXs.length > 0) {
-        return childXs.reduce((s, v) => s + v, 0) / childXs.length;
-      }
-      return curX;
-    });
+      const radii = row.map((p) => (pos.get(p.id) as NodePlacement).r);
+      const minGaps = computeRowGaps(row, radii);
+      const refinedTargets = row.map((p) => {
+        const curX = (pos.get(p.id) as NodePlacement).x;
+        const childXs = p.children.map((cid) => pos.get(cid)?.x).filter((x): x is number => x !== undefined);
+        const parentXs = p.parents.map((pid) => pos.get(pid)?.x).filter((x): x is number => x !== undefined);
+        if (childXs.length > 0 && parentXs.length > 0) {
+          const cAvg = childXs.reduce((s, v) => s + v, 0) / childXs.length;
+          const pAvg = parentXs.reduce((s, v) => s + v, 0) / parentXs.length;
+          return pAvg * 0.55 + cAvg * 0.45;
+        }
+        if (childXs.length > 0) {
+          return childXs.reduce((s, v) => s + v, 0) / childXs.length;
+        }
+        return curX;
+      });
 
-    for (let i = 0; i < n - 1; i += 1) {
-      if (areSameGenSpouses(row[i] as PrintPerson, row[i + 1] as PrintPerson)) {
-        const mid = ((refinedTargets[i] as number) + (refinedTargets[i + 1] as number)) / 2;
-        const halfGap = (minGaps[i] as number) / 2;
-        refinedTargets[i] = mid - halfGap;
-        refinedTargets[i + 1] = mid + halfGap;
+      for (let i = 0; i < n - 1; i += 1) {
+        if (areSameGenSpouses(row[i] as PrintPerson, row[i + 1] as PrintPerson)) {
+          const mid = ((refinedTargets[i] as number) + (refinedTargets[i + 1] as number)) / 2;
+          const halfGap = (minGaps[i] as number) / 2;
+          refinedTargets[i] = mid - halfGap;
+          refinedTargets[i + 1] = mid + halfGap;
+        }
       }
-    }
 
-    const xs = projectNonOverlappingX(refinedTargets, radii, minGaps);
-    row.forEach((p, idx) => {
-      const node = pos.get(p.id) as NodePlacement;
-      node.x = xs[idx] as number;
-    });
+      const xs = projectNonOverlappingX(refinedTargets, radii, minGaps);
+      row.forEach((p, idx) => {
+        const node = pos.get(p.id) as NodePlacement;
+        node.x = xs[idx] as number;
+      });
+    }
   }
 
-  return { pos, genBaseY, genEarliestYear, orderedByGen };
+  return { pos, genBaseY, genEarliestYear, subTiersByGen, effectiveTopY, effectiveBottomY };
 }
 
 /**
@@ -515,8 +581,8 @@ function layoutGenerations(
  */
 function formatPersonNameLines(fullName: string, maxPillWidth: number, fontSize: number): string[] {
   const charW = fontSize * 0.52;
-  const maxCharsPerLine = Math.max(11, Math.floor((maxPillWidth - 18) / charW));
-  const trimmed = fullName.trim();
+  const maxCharsPerLine = Math.max(9, Math.floor((maxPillWidth - 16) / charW));
+  const trimmed = typographicQuotes(fullName.trim());
 
   if (trimmed.length <= maxCharsPerLine) {
     return [trimmed];
@@ -537,7 +603,7 @@ function formatPersonNameLines(fullName: string, maxPillWidth: number, fontSize:
     }
     const line1 = words.slice(0, bestSplit).join(' ');
     const line2 = words.slice(bestSplit).join(' ');
-    return [shortName(line1, maxCharsPerLine + 2), shortName(line2, maxCharsPerLine + 2)];
+    return [shortName(line1, maxCharsPerLine + 1), shortName(line2, maxCharsPerLine + 1)];
   }
 
   return [shortName(trimmed, maxCharsPerLine)];
@@ -549,7 +615,8 @@ function formatPersonNameLines(fullName: string, maxPillWidth: number, fontSize:
  * for sentence endings; prefers clean clause/sentence endings on overflow.
  */
 function wrapChronicleLines(text: string, maxChars: number, maxLines: number): string[] {
-  const words = text.replace(/\s+/g, ' ').trim().split(' ');
+  const cleanText = typographicQuotes(text.replace(/\s+/g, ' ').trim());
+  const words = cleanText.split(' ');
   const lines: string[] = [];
   let current = words[0] as string;
 
@@ -584,7 +651,7 @@ function buildMarginaliaChronicle(
   archive: PreparedPrintArchive
 ): { readonly eyebrow: string; readonly lines: string[] } {
   const place = me.event.place_id ? archive.placesById.get(me.event.place_id) : undefined;
-  const rawPlace = place?.name.trim() ?? '';
+  const rawPlace = typographicQuotes(place?.name.trim() ?? '');
   const placeTag = rawPlace
     ? rawPlace.length > 20
       ? `${rawPlace.slice(0, 19).trimEnd()}…`
@@ -644,25 +711,30 @@ export function renderCanterburyRollSvg(archive: PreparedPrintArchive, physicalS
   }
 
   const gens = Math.max(1, archive.generationsCount);
-  const topY = 455;
-  const bottomY = 3205;
-  const { pos, genBaseY, genEarliestYear, orderedByGen } = layoutGenerations(archive, gens, topY, bottomY);
+  const topY = 445;
+  const bottomY = 3215;
+  const { pos, genBaseY, genEarliestYear, subTiersByGen, effectiveTopY, effectiveBottomY } =
+    layoutGenerations(archive, gens, topY, bottomY);
 
-  // Compute each node's horizontal neighbor clearance for crisp non-overlapping name pills
+  const multiTierArchive = [...subTiersByGen.values()].some((tiers) => tiers.length > 1);
+
+  // Compute each node's horizontal neighbor clearance within its own horizontal sub-tier
   const slotWidthById = new Map<string, number>();
   for (let g = 1; g <= gens; g += 1) {
-    const row = orderedByGen.get(g) as PrintPerson[];
-    for (let i = 0; i < row.length; i += 1) {
-      const cur = pos.get((row[i] as PrintPerson).id) as NodePlacement;
-      const leftDist =
-        i > 0
-          ? cur.x - (pos.get((row[i - 1] as PrintPerson).id) as NodePlacement).x
-          : (cur.x - ROLL_LEFT) * 2;
-      const rightDist =
-        i < row.length - 1
-          ? (pos.get((row[i + 1] as PrintPerson).id) as NodePlacement).x - cur.x
-          : (ROLL_RIGHT - cur.x) * 2;
-      slotWidthById.set(cur.id, Math.min(leftDist, rightDist));
+    const tiers = subTiersByGen.get(g) as PrintPerson[][];
+    for (const row of tiers) {
+      for (let i = 0; i < row.length; i += 1) {
+        const cur = pos.get((row[i] as PrintPerson).id) as NodePlacement;
+        const leftDist =
+          i > 0
+            ? cur.x - (pos.get((row[i - 1] as PrintPerson).id) as NodePlacement).x
+            : (cur.x - ROLL_LEFT) * 2;
+        const rightDist =
+          i < row.length - 1
+            ? (pos.get((row[i + 1] as PrintPerson).id) as NodePlacement).x - cur.x
+            : (ROLL_RIGHT - cur.x) * 2;
+        slotWidthById.set(cur.id, Math.min(leftDist, rightDist));
+      }
     }
   }
 
@@ -671,6 +743,7 @@ export function renderCanterburyRollSvg(archive: PreparedPrintArchive, physicalS
     string,
     {
       readonly fontSize: number;
+      readonly dateFontSize: number;
       readonly nameLines: string[];
       readonly pillW: number;
       readonly pillTop: number;
@@ -684,23 +757,27 @@ export function renderCanterburyRollSvg(archive: PreparedPrintArchive, physicalS
   for (const p of archive.people) {
     const pt = pos.get(p.id) as NodePlacement;
     const slotW = slotWidthById.get(p.id) as number;
-    const fontSize = pt.isFocal ? 16 : pt.r >= 36 ? 14.2 : 13.2;
-    const maxPillW = Math.min(200, Math.max(104, slotW - 14));
+    const maxPillW = Math.min(200, Math.max(76, slotW - 8));
+    const baseFontSize = pt.isFocal ? (multiTierArchive ? 14.6 : 16) : pt.r >= 36 ? 14.2 : 13.0;
+    const fontSize = maxPillW < 96 ? 11.4 : maxPillW < 114 ? Math.min(baseFontSize, 12.4) : baseFontSize;
+    const dateFontSize = maxPillW < 96 ? 9.8 : 11.2;
     const nameLines = formatPersonNameLines(p.fullName, maxPillW, fontSize);
     const longestNameChars = Math.max(...nameLines.map((l) => l.length));
-    const estNameW = longestNameChars * (fontSize * 0.53) + 20;
-    const estDateW = p.lifespanLabel.length * 7.0 + 20;
-    const pillW = Math.min(maxPillW, Math.max(92, estNameW, estDateW));
+    const estNameW = longestNameChars * (fontSize * 0.53) + 18;
+    const estDateW = p.lifespanLabel.length * (dateFontSize * 0.62) + 18;
+    const pillW = Math.min(maxPillW, Math.max(Math.min(88, maxPillW), estNameW, estDateW));
 
-    const lineStep = pt.isFocal ? 17.5 : 15;
-    const firstLabelY = pt.y + pt.r + (pt.isFocal ? 33.0 : 21.0);
-    const datesY = firstLabelY + (nameLines.length - 1) * lineStep + (pt.isFocal ? 16.5 : 15.5);
-    const pillTop = firstLabelY - fontSize * 0.72 - 7.0;
-    const pillH = datesY - pillTop + 7.0;
+    const lineStep = pt.isFocal && !multiTierArchive ? 17.5 : fontSize * 1.12;
+    const labelLead = pt.isFocal ? (multiTierArchive ? 24.0 : 32.0) : multiTierArchive ? 17.5 : 21.0;
+    const firstLabelY = pt.y + pt.r + labelLead;
+    const datesY = firstLabelY + (nameLines.length - 1) * lineStep + (pt.isFocal ? 15.5 : 14.8);
+    const pillTop = firstLabelY - fontSize * 0.74 - 6.0;
+    const pillH = datesY - pillTop + 6.5;
     pt.pillBottom = pillTop + pillH;
 
     nodeLabelMeta.set(p.id, {
       fontSize,
+      dateFontSize,
       nameLines,
       pillW,
       pillTop,
@@ -724,17 +801,30 @@ export function renderCanterburyRollSvg(archive: PreparedPrintArchive, physicalS
     );
   }
 
+  const vellumTextHalo = `paint-order="stroke fill" stroke="#F5EFE2" stroke-width="3.4" stroke-linejoin="round"`;
+
   // Roman numeral generation rulers on both margins + faint horizontal vellum guides
   const genGuides: string[] = [];
   for (let g = 1; g <= gens; g += 1) {
     const y = genBaseY.get(g) as number;
     const yrLabel = genEarliestYear.get(g) as string;
+    const tiers = subTiersByGen.get(g) as PrintPerson[][];
+    const subGuides = tiers
+      .slice(1)
+      .map((_, idx) => {
+        const firstOnSub = pos.get((tiers[idx + 1] as PrintPerson[])[0]?.id ?? '');
+        return firstOnSub
+          ? `<line x1="436" y1="${firstOnSub.y.toFixed(1)}" x2="1964" y2="${firstOnSub.y.toFixed(1)}" stroke="#D6C8AF" stroke-width="0.55" stroke-dasharray="2,8" opacity="0.4" />`
+          : '';
+      })
+      .join('');
     genGuides.push(`
       <line x1="422" y1="${y.toFixed(1)}" x2="1978" y2="${y.toFixed(1)}" stroke="#C9B99B" stroke-width="0.7" stroke-dasharray="3,6" opacity="0.52" />
-      <text x="414" y="${(y - 4.5).toFixed(1)}" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="11.5" font-weight="500" fill="#8C6D46" letter-spacing="1.1">GEN ${romanNumeral(g)}</text>
-      <text x="414" y="${(y + 12.0).toFixed(1)}" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="11" fill="#A08663">${esc(yrLabel)}</text>
-      <text x="1986" y="${(y - 4.5).toFixed(1)}" text-anchor="start" font-family="${PRINT_MONO_FONT}" font-size="11.5" font-weight="500" fill="#8C6D46" letter-spacing="1.1">GEN ${romanNumeral(g)}</text>
-      <text x="1986" y="${(y + 12.0).toFixed(1)}" text-anchor="start" font-family="${PRINT_MONO_FONT}" font-size="11" fill="#A08663">${esc(yrLabel)}</text>
+      ${subGuides}
+      <text x="414" y="${(y - 4.5).toFixed(1)}" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="11.5" font-weight="500" fill="#8C6D46" letter-spacing="1.1" ${vellumTextHalo}>GEN ${romanNumeral(g)}</text>
+      <text x="414" y="${(y + 12.0).toFixed(1)}" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="11" fill="#A08663" ${TNUM_ATTR} ${vellumTextHalo}>${esc(yrLabel)}</text>
+      <text x="1986" y="${(y - 4.5).toFixed(1)}" text-anchor="start" font-family="${PRINT_MONO_FONT}" font-size="11.5" font-weight="500" fill="#8C6D46" letter-spacing="1.1" ${vellumTextHalo}>GEN ${romanNumeral(g)}</text>
+      <text x="1986" y="${(y + 12.0).toFixed(1)}" text-anchor="start" font-family="${PRINT_MONO_FONT}" font-size="11" fill="#A08663" ${TNUM_ATTR} ${vellumTextHalo}>${esc(yrLabel)}</text>
     `);
   }
 
@@ -800,22 +890,30 @@ export function renderCanterburyRollSvg(archive: PreparedPrintArchive, physicalS
       const p2 = pos.get(child.parents[1] as string) as NodePlacement;
       const leftP = p1.x <= p2.x ? p1 : p2;
       const rightP = p1.x <= p2.x ? p2 : p1;
-      sx = spouseBarBounds(leftP, rightP).claspX;
-      const isFocalParentPair = p1.isFocal && p2.isFocal;
-      sy = (p1.y + p2.y) / 2 + (isFocalParentPair ? 9 : 6);
-      parentClearY = Math.max(p1.pillBottom, p2.pillBottom) + 10;
+      if (Math.abs(leftP.y - rightP.y) < 12) {
+        sx = spouseBarBounds(leftP, rightP).claspX;
+        const isFocalParentPair = p1.isFocal && p2.isFocal;
+        sy = (p1.y + p2.y) / 2 + (isFocalParentPair ? 9 : 6);
+        parentClearY = Math.max(p1.pillBottom, p2.pillBottom) + 8;
+      } else {
+        const lowerP = p1.y >= p2.y ? p1 : p2;
+        sx = lowerP.x;
+        sy = lowerP.pillBottom + 1.0;
+        parentClearY = sy + 8;
+        isSingleParent = true;
+      }
     } else {
       const p1 = pos.get(child.parents[0] as string) as NodePlacement;
       sx = p1.x;
       sy = p1.pillBottom + 1.0;
-      parentClearY = sy + 10;
+      parentClearY = sy + 8;
       isSingleParent = true;
     }
 
     const tx = cp.x;
     const ty = cp.y - cp.r - (cp.isFocal ? 9.0 : 2.3);
-    const stemY = Math.min(ty - 42, Math.max(sy + 16, parentClearY));
-    const dropSpan = ty - stemY;
+    const stemY = Math.min(ty - 26, Math.max(sy + 12, parentClearY));
+    const dropSpan = Math.max(12, ty - stemY);
     const c1y = stemY + dropSpan * 0.56;
     const c2y = ty - dropSpan * 0.56;
     const dPath = `M ${sx.toFixed(1)} ${sy.toFixed(1)} L ${sx.toFixed(1)} ${stemY.toFixed(1)} C ${sx.toFixed(1)} ${c1y.toFixed(1)}, ${tx.toFixed(1)} ${c2y.toFixed(1)}, ${tx.toFixed(1)} ${ty.toFixed(1)}`;
@@ -823,13 +921,13 @@ export function renderCanterburyRollSvg(archive: PreparedPrintArchive, physicalS
     const palette = archive.branchByKey.get(child.branchKey) as NonNullable<
       ReturnType<typeof archive.branchByKey.get>
     >;
-    const outerW = child.isDirectLine ? 6.6 : 4.4;
-    const innerW = child.isDirectLine ? 2.2 : 1.5;
-    const opacity = child.isDirectLine ? 0.94 : 0.68;
+    const outerW = child.isDirectLine ? 6.2 : multiTierArchive ? 3.8 : 4.4;
+    const innerW = child.isDirectLine ? 2.0 : multiTierArchive ? 1.3 : 1.5;
+    const opacity = child.isDirectLine ? 0.94 : multiTierArchive ? 0.58 : 0.68;
     const beadR = child.isDirectLine ? 3.2 : 2.3;
 
     ribbonSvg.push(`
-      <path d="${dPath}" fill="none" stroke="#F5EFE2" stroke-width="${(outerW + 2.8).toFixed(1)}" stroke-linecap="round" opacity="0.72" />
+      <path d="${dPath}" fill="none" stroke="#F5EFE2" stroke-width="${(outerW + 2.8).toFixed(1)}" stroke-linecap="round" opacity="0.76" />
       <path d="${dPath}" fill="none" stroke="${palette.main}" stroke-width="${outerW}" stroke-linecap="round" opacity="${opacity}" />
       <path d="${dPath}" fill="none" stroke="#FAF5E9" stroke-width="${innerW}" stroke-linecap="round" opacity="${child.isDirectLine ? 0.96 : 0.82}" />
       ${isSingleParent ? `<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="2.5" fill="#FCF9F2" stroke="${palette.main}" stroke-width="1.2" opacity="${opacity}" />` : ''}
@@ -849,7 +947,7 @@ export function renderCanterburyRollSvg(archive: PreparedPrintArchive, physicalS
     const rOuter = pt.r;
     const rFillet = Math.max(6, pt.r - (pt.isFocal ? 4.4 : 3.6));
     const rInner = Math.max(5, pt.r - (pt.isFocal ? 6.2 : 5.4));
-    const monoSize = pt.isFocal ? 20 : rOuter >= 36 ? 16 : 14;
+    const monoSize = pt.isFocal ? (rOuter >= 44 ? 20 : 17) : rOuter >= 34 ? 15.5 : 13.5;
 
     const interior = p.portraitHref
       ? `
@@ -861,13 +959,13 @@ export function renderCanterburyRollSvg(archive: PreparedPrintArchive, physicalS
       : `
         <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${rFillet.toFixed(1)}" fill="#FAF5EA" stroke="${pt.isFocal ? '#D4A455' : palette.soft}" stroke-width="0.95" opacity="0.96" />
         <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${Math.max(4, rFillet - 3.6).toFixed(1)}" fill="none" stroke="${pt.isFocal ? '#B57A2B' : palette.soft}" stroke-width="0.55" stroke-dasharray="2,2" opacity="0.58" />
-        <text x="${(pt.x + 0.3).toFixed(1)}" y="${(pt.y + monoSize * 0.35).toFixed(1)}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="${monoSize}" font-weight="600" fill="${pt.isFocal ? '#7A4612' : palette.main}" letter-spacing="0.6">${esc(initials(p.fullName))}</text>
+        <text x="${pt.x.toFixed(1)}" dx="0.3" y="${(pt.y + monoSize * 0.34).toFixed(1)}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="${monoSize}" font-weight="600" fill="${pt.isFocal ? '#7A4612' : palette.main}" letter-spacing="0.6">${esc(initials(p.fullName))}</text>
       `;
 
     const nameSvg = meta.nameLines
       .map(
         (ln, i) =>
-          `<text x="${pt.x.toFixed(1)}" y="${(meta.firstLabelY + i * meta.lineStep).toFixed(1)}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="${meta.fontSize}" font-weight="${pt.isFocal || p.isDirectLine ? 600 : 500}" fill="#1B2A41">${esc(ln)}</text>`
+          `<text x="${pt.x.toFixed(1)}" y="${(meta.firstLabelY + i * meta.lineStep).toFixed(1)}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="${meta.fontSize.toFixed(1)}" font-weight="${pt.isFocal || p.isDirectLine ? 600 : 500}" fill="#1B2A41" paint-order="stroke fill" stroke="#F6F0E3" stroke-width="2.4" stroke-linejoin="round">${esc(ln)}</text>`
       )
       .join('');
 
@@ -876,14 +974,31 @@ export function renderCanterburyRollSvg(archive: PreparedPrintArchive, physicalS
         ${pt.isFocal ? renderFocalFoliateHalo(pt.x, pt.y, rOuter) : ''}
         <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${rOuter.toFixed(1)}" fill="#FCF9F2" stroke="${ringColor}" stroke-width="${pt.isFocal ? 3.4 : 2.3}" />
         ${interior}
-        <rect x="${(pt.x - meta.pillW / 2).toFixed(1)}" y="${meta.pillTop.toFixed(1)}" width="${meta.pillW.toFixed(1)}" height="${meta.pillH.toFixed(1)}" rx="5" fill="#F6F0E3" fill-opacity="0.96" stroke="#DFD2BA" stroke-width="0.7" />
+        <rect x="${(pt.x - meta.pillW / 2).toFixed(1)}" y="${meta.pillTop.toFixed(1)}" width="${meta.pillW.toFixed(1)}" height="${meta.pillH.toFixed(1)}" rx="5" fill="#F6F0E3" fill-opacity="0.97" stroke="#DFD2BA" stroke-width="0.7" />
         ${nameSvg}
-        <text x="${pt.x.toFixed(1)}" y="${meta.datesY.toFixed(1)}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="11.2" font-weight="400" fill="#6B5A45">${esc(p.lifespanLabel)}</text>
+        <text x="${pt.x.toFixed(1)}" y="${meta.datesY.toFixed(1)}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="${meta.dateFontSize.toFixed(1)}" font-weight="400" fill="#6B5A45" ${TNUM_ATTR}>${esc(p.lifespanLabel)}</text>
       </g>
     `);
   }
 
-  // Scholarly wrapped marginalia chronicles evenly framing both margins
+  // Subtle manuscript finials anchoring top & bottom when a compact sparse scroll is centered
+  let sparseScrollFinials = '';
+  if (effectiveTopY > 620) {
+    const topOrnY = effectiveTopY - 110;
+    const botOrnY = effectiveBottomY + 150;
+    sparseScrollFinials = `
+      <g opacity="0.65">
+        <line x1="${ROLL_CENTER - 220}" y1="${topOrnY.toFixed(1)}" x2="${ROLL_CENTER - 18}" y2="${topOrnY.toFixed(1)}" stroke="#B89B72" stroke-width="0.9" />
+        <polygon points="${ROLL_CENTER},${(topOrnY - 5).toFixed(1)} ${ROLL_CENTER + 5},${topOrnY.toFixed(1)} ${ROLL_CENTER},${(topOrnY + 5).toFixed(1)} ${ROLL_CENTER - 5},${topOrnY.toFixed(1)}" fill="none" stroke="#7A4612" stroke-width="1.1" />
+        <line x1="${ROLL_CENTER + 18}" y1="${topOrnY.toFixed(1)}" x2="${ROLL_CENTER + 220}" y2="${topOrnY.toFixed(1)}" stroke="#B89B72" stroke-width="0.9" />
+        <line x1="${ROLL_CENTER - 220}" y1="${botOrnY.toFixed(1)}" x2="${ROLL_CENTER - 18}" y2="${botOrnY.toFixed(1)}" stroke="#B89B72" stroke-width="0.9" />
+        <polygon points="${ROLL_CENTER},${(botOrnY - 5).toFixed(1)} ${ROLL_CENTER + 5},${botOrnY.toFixed(1)} ${ROLL_CENTER},${(botOrnY + 5).toFixed(1)} ${ROLL_CENTER - 5},${botOrnY.toFixed(1)}" fill="none" stroke="#7A4612" stroke-width="1.1" />
+        <line x1="${ROLL_CENTER + 18}" y1="${botOrnY.toFixed(1)}" x2="${ROLL_CENTER + 220}" y2="${botOrnY.toFixed(1)}" stroke="#B89B72" stroke-width="0.9" />
+      </g>
+    `;
+  }
+
+  // Scholarly wrapped marginalia chronicles evenly framing both margins with bidirectional Y relaxation
   const leftNotes: string[] = [];
   const rightNotes: string[] = [];
   const marginaliaEvents = archive.milestoneEvents.slice(0, 10);
@@ -894,18 +1009,34 @@ export function renderCanterburyRollSvg(archive: PreparedPrintArchive, physicalS
   const renderMarginColumn = (items: readonly PrintMilestoneEvent[], isLeft: boolean): string[] => {
     const out: string[] = [];
     const count = items.length;
-    let lastY = 260;
-    const colTop = isLeft ? 455 : 640;
-    const colBottom = 3010;
+    if (count === 0) {
+      return out;
+    }
+    const colTop = Math.max(455, effectiveTopY + (isLeft ? 0 : 140));
+    const colBottom = Math.min(3020, effectiveBottomY + 40);
+    const minNoteGap = 196;
 
-    items.forEach((me, colIdx) => {
-      const { eyebrow, lines } = buildMarginaliaChronicle(me, archive);
+    const ys = items.map((me, colIdx) => {
       const yearFrac = Math.max(0, Math.min(1, (me.year - archive.yearMin) / yearRange));
       const rankFrac = count <= 1 ? 0 : colIdx / (count - 1);
       const blendedFrac = rankFrac * 0.58 + yearFrac * 0.42;
-      const idealY = colTop + blendedFrac * (colBottom - colTop);
-      const y = Math.min(3110, Math.max(idealY, lastY + 195));
-      lastY = y;
+      return colTop + blendedFrac * Math.max(0, colBottom - colTop);
+    });
+
+    for (let i = 1; i < count; i += 1) {
+      ys[i] = Math.max(ys[i] as number, (ys[i - 1] as number) + minNoteGap);
+    }
+    const maxNoteY = 3115;
+    if ((ys[count - 1] as number) > maxNoteY) {
+      ys[count - 1] = maxNoteY;
+      for (let i = count - 2; i >= 0; i -= 1) {
+        ys[i] = Math.max(430, Math.min(ys[i] as number, (ys[i + 1] as number) - minNoteGap));
+      }
+    }
+
+    items.forEach((me, colIdx) => {
+      const { eyebrow, lines } = buildMarginaliaChronicle(me, archive);
+      const y = ys[colIdx] as number;
 
       const x = isLeft ? 96 : 2304;
       const align = isLeft ? 'start' : 'end';
@@ -917,7 +1048,7 @@ export function renderCanterburyRollSvg(archive: PreparedPrintArchive, physicalS
       const textLines = lines
         .map(
           (ln, i) =>
-            `<text x="${x}" y="${(y + 22 + i * 19.5).toFixed(1)}" text-anchor="${align}" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="14" fill="#4A3D2E">${esc(ln)}</text>`
+            `<text x="${x}" y="${(y + 22 + i * 19.5).toFixed(1)}" text-anchor="${align}" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="14" fill="#4A3D2E" ${vellumTextHalo}>${esc(ln)}</text>`
         )
         .join('\n');
 
@@ -925,7 +1056,7 @@ export function renderCanterburyRollSvg(archive: PreparedPrintArchive, physicalS
         <g class="marginalia">
           <line x1="${ruleX1}" y1="${(y - 16).toFixed(1)}" x2="${ruleX2}" y2="${(y - 16).toFixed(1)}" stroke="#B89B72" stroke-width="0.9" />
           <polygon points="${dotX},${(y - 7.6).toFixed(1)} ${dotX + 3.5},${(y - 4.1).toFixed(1)} ${dotX},${(y - 0.6).toFixed(1)} ${dotX - 3.5},${(y - 4.1).toFixed(1)}" fill="#8B3A2B" />
-          <text x="${eyebrowX}" y="${y.toFixed(1)}" text-anchor="${align}" font-family="${PRINT_MONO_FONT}" font-size="11.5" font-weight="600" fill="#8B3A2B" letter-spacing="0.85">${esc(eyebrow)}</text>
+          <text x="${eyebrowX}" y="${y.toFixed(1)}" text-anchor="${align}" font-family="${PRINT_MONO_FONT}" font-size="11.5" font-weight="600" fill="#8B3A2B" letter-spacing="0.85" ${TNUM_ATTR} ${vellumTextHalo}>${esc(eyebrow)}</text>
           ${textLines}
         </g>
       `);
@@ -956,6 +1087,11 @@ export function renderCanterburyRollSvg(archive: PreparedPrintArchive, physicalS
       <text x="${x + 44}" y="${y}" font-family="${PRINT_SERIF_FONT}" font-size="14.5" fill="#1B2A41">${esc(shortName(b.label, 19))}</text>
     `;
   });
+
+  const headerTitleSize = Math.min(
+    64,
+    Math.max(36, Math.floor(1960 / Math.max(1, archive.title.length * 0.56)))
+  );
 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
     <defs>
@@ -991,15 +1127,16 @@ export function renderCanterburyRollSvg(archive: PreparedPrintArchive, physicalS
     <line x1="2052" y1="365" x2="2052" y2="3320" stroke="#C9B99B" stroke-width="0.9" opacity="0.72" />
 
     <g id="header">
-      <text x="${W / 2}" y="128" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="14" font-weight="500" fill="#7A4612" letter-spacing="4.2">KINLOOM ARCHIVAL PLATE I · ROTULUS GENEALOGICUS · ${esc(yearSpan)}</text>
-      <text x="${W / 2}" y="206" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="64" font-weight="600" fill="#1B2A41" letter-spacing="0.6">${esc(archive.title)}</text>
+      <text x="${W / 2}" dx="2.1" y="128" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="14" font-weight="500" fill="#7A4612" letter-spacing="4.2" ${TNUM_ATTR}>KINLOOM ARCHIVAL PLATE I · ROTULUS GENEALOGICUS · ${esc(yearSpan)}</text>
+      <text x="${W / 2}" y="206" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="${headerTitleSize}" font-weight="600" fill="#1B2A41" letter-spacing="0.6">${esc(archive.title)}</text>
       <text x="${W / 2}" y="254" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="24" fill="#4A3D2E">${esc(archive.subtitle)}</text>
       <line x1="348" y1="300" x2="1174" y2="300" stroke="#7A4612" stroke-width="1.1" />
       <polygon points="1200,293.5 1207.5,300 1200,306.5 1192.5,300" fill="#7A4612" />
       <line x1="1226" y1="300" x2="2052" y2="300" stroke="#7A4612" stroke-width="1.1" />
-      <text x="${W / 2}" y="335" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="13" fill="#6B5A45" letter-spacing="1.8">${archive.stats.peopleCount} DOCUMENTED LIVES · ${archive.stats.portraitsCount} ARCHIVAL PORTRAITS${esc(privacyTag)}</text>
+      <text x="${W / 2}" dx="0.9" y="335" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="13" fill="#6B5A45" letter-spacing="1.8" ${TNUM_ATTR}>${archive.stats.peopleCount} DOCUMENTED LIVES · ${archive.stats.portraitsCount} ARCHIVAL PORTRAITS${esc(privacyTag)}</text>
     </g>
 
+    ${sparseScrollFinials}
     <g id="gen-guides">${genGuides.join('\n')}</g>
     <g id="marginalia-left">${leftNotes.join('\n')}</g>
     <g id="marginalia-right">${rightNotes.join('\n')}</g>
@@ -1013,7 +1150,7 @@ export function renderCanterburyRollSvg(archive: PreparedPrintArchive, physicalS
       <text x="96" y="3420" font-family="${PRINT_MONO_FONT}" font-size="12" font-weight="600" fill="#7A4612" letter-spacing="1.5">LINEAGE RIBBONS</text>
       ${legendItems.join('\n')}
       <text x="${W / 2}" y="3426" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="18" font-weight="600" fill="#1B2A41">Archival Wall Print · ${esc(physicalSizeLabel)}</text>
-      <text x="${W / 2}" y="3454" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="12.5" fill="#5A4B3A">${archive.stats.peopleCount} DOCUMENTED LIVES · ${archive.stats.generationsCount} GENERATIONS · ${esc(yearSpan)}</text>
+      <text x="${W / 2}" y="3454" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="12.5" fill="#5A4B3A" ${TNUM_ATTR}>${archive.stats.peopleCount} DOCUMENTED LIVES · ${archive.stats.generationsCount} GENERATIONS · ${esc(yearSpan)}</text>
       <text x="${W / 2}" y="3480" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="14.5" fill="#6B5A45">Inspired by the 15th-century Canterbury Roll &amp; UPenn Ms. Roll 1066</text>
       ${renderBuiltWithKinloomBadge({ x: 2158, y: 3431, dark: false, scale: 1.5 })}
     </g>
