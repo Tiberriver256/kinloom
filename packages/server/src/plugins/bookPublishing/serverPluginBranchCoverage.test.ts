@@ -796,6 +796,12 @@ describe('BookPublishing serverPlugin behavioral edge cases and HTTP error contr
       contentType: 'text/plain',
       sha256: 'b'.repeat(64) as never,
     });
+    await ports.mediaStore.put({
+      key: 'sources/scan-1890.png',
+      body: pngHeader.buffer,
+      contentType: '',
+      sha256: 'c'.repeat(64) as never,
+    });
 
     const seedRes = await ports.repository.commitAtomicMutations({
       batch_id: null,
@@ -902,6 +908,102 @@ describe('BookPublishing serverPlugin behavioral edge cases and HTTP error contr
             has_primary_source: true,
           },
         },
+
+        {
+          action: 'create',
+          entity_type: 'media',
+          entity_id: 'med_data_uri',
+          expected_parent_revision_id: null,
+          summary: 'seed data uri media',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'med_data_uri',
+            kind: 'family_photo',
+            person_id: 'per_media_test',
+            file: 'data:image/png;base64,iVBORw0KGgo=',
+            caption: 'Inline data URI photo',
+            date_edtf: '1894',
+            mime_type: 'image/png',
+            has_primary_source: true,
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'media',
+          entity_id: 'med_non_image_file',
+          expected_parent_revision_id: null,
+          summary: 'seed non-image media',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'med_non_image_file',
+            kind: 'document_scan',
+            person_id: 'per_media_test',
+            file: '/media/not-image.txt',
+            caption: 'Plain text file',
+            date_edtf: '1895',
+            mime_type: 'text/plain',
+            has_primary_source: true,
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'media',
+          entity_id: 'med_traversal_file',
+          expected_parent_revision_id: null,
+          summary: 'seed traversal media',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'med_traversal_file',
+            kind: 'document_scan',
+            person_id: 'per_media_test',
+            file: '/media/../secret.png',
+            caption: 'Traversal path',
+            date_edtf: '1896',
+            mime_type: 'image/png',
+            has_primary_source: true,
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'media',
+          entity_id: 'med_missing_file',
+          expected_parent_revision_id: null,
+          summary: 'seed missing media',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'med_missing_file',
+            kind: 'family_photo',
+            person_id: 'per_media_test',
+            file: '/media/does-not-exist.png',
+            caption: 'Missing media file',
+            date_edtf: '1897',
+            mime_type: 'image/png',
+            has_primary_source: true,
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'media',
+          entity_id: 'med_source_scan',
+          expected_parent_revision_id: null,
+          summary: 'seed sources scan with inferred mime',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'med_source_scan',
+            kind: 'document_scan',
+            person_id: 'per_media_test',
+            file: '/sources/scan-1890.png',
+            caption: 'Source scan photo',
+            date_edtf: '1898',
+            mime_type: 'image/png',
+            has_primary_source: true,
+          },
+        },
       ],
     });
     expect(seedRes.kind).toBe('committed');
@@ -979,6 +1081,67 @@ describe('BookPublishing serverPlugin behavioral edge cases and HTTP error contr
       (
         await server.fetch(
           new Request(`https://archive.example${BOOK_PUBLISHING_MEDIA_ROUTE}/nodot/media/portrait-1890.png`)
+        )
+      ).status
+    ).toBe(401);
+
+    // Sources prefix with empty stored contentType infers image/png
+    const sourceRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_MEDIA_ROUTE}/${tokenPart}/sources/scan-1890.png`)
+    );
+    expect(sourceRes.status).toBe(200);
+    expect(sourceRes.headers.get('content-type')).toBe('image/png');
+
+    // Malformed percent-encoding -> 400; encoded path traversal -> 404
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${BOOK_PUBLISHING_MEDIA_ROUTE}/${tokenPart}/media/%E0%A4%A.png`)
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await server.fetch(
+          new Request(
+            `https://archive.example${BOOK_PUBLISHING_MEDIA_ROUTE}/${tokenPart}/media/..%2Fsecret.png`
+          )
+        )
+      ).status
+    ).toBe(404);
+
+    // Valid HMAC with non-JSON or wrong purpose payload -> 401
+    const mediaKey = await crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode('book-media-test-secret-0123456789:book-media'),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign']
+    );
+    const signMediaPayload = async (raw: string): Promise<string> => {
+      const b64 = Buffer.from(raw, 'utf8').toString('base64url');
+      const sigBuf = await crypto.subtle.sign('HMAC', mediaKey, new TextEncoder().encode(b64));
+      return `${b64}.${Buffer.from(sigBuf).toString('base64url')}`;
+    };
+    const badJsonMediaTok = await signMediaPayload('{bad-json');
+    const wrongPurposeTok = await signMediaPayload(
+      JSON.stringify({ p: 'wrong-purpose', exp: Date.parse(ports.clock.nowIso()) + 60_000 })
+    );
+    expect(
+      (
+        await server.fetch(
+          new Request(
+            `https://archive.example${BOOK_PUBLISHING_MEDIA_ROUTE}/${badJsonMediaTok}/media/portrait-1890.png`
+          )
+        )
+      ).status
+    ).toBe(401);
+    expect(
+      (
+        await server.fetch(
+          new Request(
+            `https://archive.example${BOOK_PUBLISHING_MEDIA_ROUTE}/${wrongPurposeTok}/media/portrait-1890.png`
+          )
         )
       ).status
     ).toBe(401);
