@@ -1,5 +1,18 @@
-import type { ArchiveBundle, ArchiveEvent } from '@kinloom/core';
-import { isPersonAliveInYear, TIME_MAX_YEAR, TIME_MIN_YEAR } from '@kinloom/core';
+import type {
+  ArchiveBundle,
+  ArchiveEvent,
+  MigrationEraConfig,
+  Place,
+  TimePlaceLane,
+  TimeSnapshot,
+} from '@kinloom/core';
+import {
+  classifyMigrationStage,
+  isPersonAliveInYear,
+  parseTimeYearParam,
+  TIME_MAX_YEAR,
+  TIME_MIN_YEAR,
+} from '@kinloom/core';
 
 export interface ArchiveYearDensityPoint {
   readonly year: number;
@@ -12,6 +25,141 @@ export interface RidgelineGeometry {
   readonly linePath: string;
   readonly activeX: number;
   readonly hasData: boolean;
+}
+
+export type TimeCategoryFilter = 'all' | 'cited' | 'milestones' | 'residence' | 'context';
+
+export interface TimeSearchQueryState {
+  readonly year: number | null;
+  readonly category: TimeCategoryFilter;
+  readonly era: string;
+}
+
+const VALID_TIME_CATEGORIES: ReadonlySet<TimeCategoryFilter> = new Set([
+  'all',
+  'cited',
+  'milestones',
+  'residence',
+  'context',
+]);
+
+const NBSP = '\u00A0';
+
+export function formatCountWithUnit(count: number, singular: string, plural = `${singular}s`): string {
+  const formattedCount = Number.isFinite(count) ? count.toLocaleString('en-US') : '0';
+  return `${formattedCount}${NBSP}${count === 1 ? singular : plural}`;
+}
+
+export function formatYearSpan(
+  startYear: number | string | null | undefined,
+  endYear: number | string | null | undefined,
+  fallback = 'Undated'
+): string {
+  const start = startYear === null || startYear === undefined ? '' : String(startYear).trim();
+  const end = endYear === null || endYear === undefined ? '' : String(endYear).trim();
+  if (!start && !end) {
+    return fallback;
+  }
+  if (!start) {
+    return end;
+  }
+  if (!end || start === end) {
+    return start;
+  }
+  return `${start}–${end}`;
+}
+
+export function formatGeographicCoordinates(
+  lat: number,
+  lng: number,
+  style: 'decimal' | 'dms' = 'decimal'
+): string {
+  const safeLat = Number.isFinite(lat) ? Math.max(-90, Math.min(90, lat)) : 0;
+  const safeLng = Number.isFinite(lng) ? Math.max(-180, Math.min(180, lng)) : 0;
+  const latHemi = safeLat >= 0 ? 'N' : 'S';
+  const lngHemi = safeLng >= 0 ? 'E' : 'W';
+
+  if (style === 'decimal') {
+    return `${Math.abs(safeLat).toFixed(2)}°${latHemi}, ${Math.abs(safeLng).toFixed(2)}°${lngHemi}`;
+  }
+
+  const toDms = (absVal: number): string => {
+    const totalSeconds = Math.round(absVal * 3600);
+    const deg = Math.floor(totalSeconds / 3600);
+    const rem = totalSeconds % 3600;
+    const min = Math.floor(rem / 60);
+    const sec = rem % 60;
+    const mm = String(min).padStart(2, '0');
+    const ss = String(sec).padStart(2, '0');
+    return `${deg}°${mm}'${ss}"`;
+  };
+
+  return `${toDms(Math.abs(safeLat))}${latHemi}, ${toDms(Math.abs(safeLng))}${lngHemi}`;
+}
+
+const COORDINATE_TOKEN_RE =
+  /\b\d{1,3}°(?:\s*\d{1,2}'(?:\s*\d{1,2}(?:\.\d+)?")?)?\s*[NSEW]\b|\b\d{1,3}(?:\.\d+)?°\s*[NSEW]\b/g;
+
+function smartenProseSegment(segment: string): string {
+  return segment
+    .replaceAll('...', '…')
+    .replaceAll(/\b(\d{4})-(\d{2,4})\b/g, '$1–$2')
+    .replaceAll(/(^|[\s([—–])"(?=\S)/g, '$1“')
+    .replaceAll('"', '”')
+    .replaceAll(/([\p{L}\p{N}])'([\p{L}\p{N}])/gu, '$1’$2')
+    .replaceAll(/(^|[\s([—–])'(?=\d{2}s?\b)/g, '$1’')
+    .replaceAll(/(^|[\s([—–])'(?=\p{L})/gu, '$1‘')
+    .replaceAll(/([\p{L}.!?])'(?=[\s,.;:!?)\]}—–]|$)/gu, '$1’');
+}
+
+/**
+ * Formats prose with curly quotes/apostrophes, typographic en-dashes on year ranges,
+ * and Unicode ellipses while strictly preserving straight primes (°, ', ") on coordinates.
+ */
+export function formatArchivalProse(text: string): string {
+  if (!text) {
+    return '';
+  }
+  let result = '';
+  let lastIndex = 0;
+  COORDINATE_TOKEN_RE.lastIndex = 0;
+  for (const match of text.matchAll(COORDINATE_TOKEN_RE)) {
+    const idx = match.index ?? 0;
+    if (idx > lastIndex) {
+      result += smartenProseSegment(text.slice(lastIndex, idx));
+    }
+    result += match[0];
+    lastIndex = idx + match[0].length;
+  }
+  if (lastIndex < text.length) {
+    result += smartenProseSegment(text.slice(lastIndex));
+  }
+  return result;
+}
+
+export function computeRangeValueFromPointer(params: {
+  readonly clientX: number;
+  readonly trackLeft: number;
+  readonly trackWidth: number;
+  readonly min: number;
+  readonly max: number;
+  readonly step?: number;
+  readonly thumbSizePx?: number;
+}): number | null {
+  const { clientX, trackLeft, trackWidth, min, max, step = 1, thumbSizePx = 16 } = params;
+  if (!Number.isFinite(clientX) || !Number.isFinite(trackWidth) || trackWidth <= 0) {
+    return null;
+  }
+  if (max <= min) {
+    return min;
+  }
+  const inset = Math.min(thumbSizePx / 2, trackWidth * 0.25);
+  const usableWidth = Math.max(1, trackWidth - inset * 2);
+  const ratio = Math.max(0, Math.min(1, (clientX - (trackLeft + inset)) / usableWidth));
+  const raw = min + ratio * (max - min);
+  const safeStep = step > 0 ? step : 1;
+  const snapped = min + Math.round((raw - min) / safeStep) * safeStep;
+  return Math.max(min, Math.min(max, snapped));
 }
 
 export function ensureTerminalPunctuation(text: string): string {
@@ -64,27 +212,26 @@ export function cleanTimeActivityNote(
   sourceEvent?: ArchiveEvent | null,
   maxLength = 185
 ): string {
-  const trimmed = note.trim();
+  const trimmed = note.replaceAll('...', '…').trim();
   if (!trimmed) {
     return '';
   }
 
-  // Re-derive cleanly when upstream clipped a long summary mid-word or split on a common abbreviation (e.g. "U.S.").
   if (sourceEvent?.summary) {
-    const rawSummary = sourceEvent.summary.trim();
+    const rawSummary = sourceEvent.summary.replaceAll('...', '…').trim();
     const firstSentence = extractFirstSentence(rawSummary);
     if (
       trimmed.endsWith('…') &&
       firstSentence.length > maxLength &&
       firstSentence.startsWith(trimmed.slice(0, 24))
     ) {
-      return truncateAtWordBoundary(firstSentence, maxLength);
+      return formatArchivalProse(truncateAtWordBoundary(firstSentence, maxLength));
     }
     if (COMMON_ABBREVIATION_END_RE.test(trimmed)) {
       if (firstSentence.length > trimmed.length && firstSentence.startsWith(trimmed)) {
-        return firstSentence.length > maxLength
-          ? truncateAtWordBoundary(firstSentence, maxLength)
-          : firstSentence;
+        const out =
+          firstSentence.length > maxLength ? truncateAtWordBoundary(firstSentence, maxLength) : firstSentence;
+        return formatArchivalProse(out);
       }
       const colonIdx = trimmed.indexOf(': ');
       if (colonIdx !== -1) {
@@ -92,19 +239,23 @@ export function cleanTimeActivityNote(
         const body = trimmed.slice(colonIdx + 2);
         if (body.length > 0 && firstSentence.length > body.length && firstSentence.startsWith(body)) {
           const restored = `${prefix}${firstSentence}`;
-          return restored.length > maxLength ? truncateAtWordBoundary(restored, maxLength) : restored;
+          const out = restored.length > maxLength ? truncateAtWordBoundary(restored, maxLength) : restored;
+          return formatArchivalProse(out);
         }
       }
     }
   }
 
-  // Normalize accidental double periods (e.g. "Washington, D.C..") and punctuation-before-ellipsis.
   const withoutDoublePeriods = trimmed
     .replaceAll(/([A-Za-z]\.)\.(?=\s|$)/g, '$1')
     .replace(/([^.])\.\.$/, '$1.');
   const cleanEllipsis = withoutDoublePeriods.replace(/[\s,;:\-—–(]+…$/u, '…').replace(/\.{2,}…$/, '…');
-  return cleanEllipsis.length > maxLength ? truncateAtWordBoundary(cleanEllipsis, maxLength) : cleanEllipsis;
+  const bounded =
+    cleanEllipsis.length > maxLength ? truncateAtWordBoundary(cleanEllipsis, maxLength) : cleanEllipsis;
+  return formatArchivalProse(bounded);
 }
+
+const densityMemo = new WeakMap<ArchiveBundle, Map<string, readonly ArchiveYearDensityPoint[]>>();
 
 export function computeArchiveYearDensity(
   bundle: ArchiveBundle,
@@ -113,6 +264,12 @@ export function computeArchiveYearDensity(
 ): readonly ArchiveYearDensityPoint[] {
   const start = Math.min(minYear, maxYear);
   const end = Math.max(minYear, maxYear);
+  const cacheKey = `${start}:${end}`;
+  const byRange = densityMemo.get(bundle);
+  const cached = byRange?.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
 
   const eventYearsByPerson = new Map<string, number[]>();
   const eventsByYear = new Map<number, number>();
@@ -151,6 +308,11 @@ export function computeArchiveYearDensity(
     });
   }
 
+  if (byRange) {
+    byRange.set(cacheKey, points);
+  } else {
+    densityMemo.set(bundle, new Map([[cacheKey, points]]));
+  }
   return points;
 }
 
@@ -183,7 +345,6 @@ export function buildRidgelineGeometry(
     return { areaPath: '', linePath: '', activeX, hasData: false };
   }
 
-  // Downsample to at most 80 evenly spaced buckets for a crisp, lightweight SVG path.
   const bucketCount = Math.min(80, density.length);
   const coords: { readonly x: number; readonly y: number }[] = [];
   const topPad = 3;
@@ -210,4 +371,96 @@ export function buildRidgelineGeometry(
   const areaPath = `${linePath} L${width},${baseline} L0,${baseline} Z`;
 
   return { areaPath, linePath, activeX, hasData: true };
+}
+
+export function parseTimeSearchParams(
+  searchParams: URLSearchParams,
+  validEraIds: ReadonlySet<string>
+): TimeSearchQueryState {
+  const year = parseTimeYearParam(searchParams.get('year'));
+  const rawCategory = (searchParams.get('category')?.trim() ?? '') as TimeCategoryFilter;
+  const category: TimeCategoryFilter = VALID_TIME_CATEGORIES.has(rawCategory) ? rawCategory : 'all';
+  const rawEra = searchParams.get('era')?.trim() ?? '';
+  const era = rawEra && validEraIds.has(rawEra) ? rawEra : 'all';
+  return { year, category, era };
+}
+
+export function buildTimeSearchParams(state: {
+  readonly year: number;
+  readonly category: TimeCategoryFilter;
+  readonly era: string;
+}): URLSearchParams {
+  const next = new URLSearchParams();
+  next.set('year', String(state.year));
+  if (state.category !== 'all') {
+    next.set('category', state.category);
+  }
+  if (state.era !== 'all') {
+    next.set('era', state.era);
+  }
+  return next;
+}
+
+export function filterTimeSnapshotByCategory(params: {
+  readonly snapshot: TimeSnapshot;
+  readonly category: TimeCategoryFilter;
+  readonly era: string;
+  readonly eventsById: ReadonlyMap<string, ArchiveEvent>;
+  readonly placesById: ReadonlyMap<string, Place>;
+  readonly migrationEras: readonly MigrationEraConfig[];
+}): TimeSnapshot {
+  const { snapshot, category, era, eventsById, migrationEras } = params;
+  if (category === 'all' && era === 'all') {
+    return snapshot;
+  }
+
+  const matchesCategory = (entry: TimeSnapshot['lanes'][number]['people'][number]): boolean => {
+    if (category === 'all' || category === 'context') {
+      return true;
+    }
+    if (category === 'cited') {
+      return entry.tier === 'Confirmed';
+    }
+    if (category === 'milestones') {
+      return entry.exactYearMatch;
+    }
+    const ev = entry.nearestEventId ? eventsById.get(entry.nearestEventId) : undefined;
+    return ev?.event_kind === 'residence_anchor' || !entry.exactYearMatch;
+  };
+
+  const lanes: TimePlaceLane[] = [];
+  for (const lane of snapshot.lanes) {
+    if (era !== 'all') {
+      const stage = classifyMigrationStage(lane.place, migrationEras, snapshot.year);
+      if (stage !== era) {
+        continue;
+      }
+    }
+    if (category === 'context') {
+      if (lane.localEvents.length > 0) {
+        lanes.push(lane);
+      }
+      continue;
+    }
+    const filteredPeople = lane.people.filter(matchesCategory);
+    if (filteredPeople.length > 0) {
+      lanes.push({
+        place: lane.place,
+        people: filteredPeople,
+        localEvents: lane.localEvents,
+      });
+    }
+  }
+
+  const unlocatedPeople =
+    era !== 'all' || category === 'context' ? [] : snapshot.unlocatedPeople.filter(matchesCategory);
+  const locatedCount = lanes.reduce((sum, lane) => sum + lane.people.length, 0);
+
+  return {
+    ...snapshot,
+    locatedCount,
+    unlocatedCount: unlocatedPeople.length,
+    lanes,
+    unlocatedPeople,
+  };
 }

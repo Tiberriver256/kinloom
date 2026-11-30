@@ -1,10 +1,11 @@
 /** @vitest-environment jsdom */
-import type { ArchiveBundle, ArchiveDataSource, KinloomSiteConfig } from '@kinloom/core';
+import type { ArchiveBundle, ArchiveDataSource, KinloomSiteConfig, MigrationStop } from '@kinloom/core';
 import { compileArchive, parseKinloomConfig } from '@kinloom/core';
+import type { Map as MapLibreMap } from 'maplibre-gl';
 import type React from 'react';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const { FakeMap, mapInstances } = vi.hoisted(() => {
@@ -63,6 +64,7 @@ const { FakeMap, mapInstances } = vi.hoisted(() => {
     }
 
     addControl(): void {}
+    removeControl(): void {}
     setStyle(): void {
       queueMicrotask(() => {
         this.emit('style.load');
@@ -90,6 +92,10 @@ const { FakeMap, mapInstances } = vi.hoisted(() => {
       this.layers.set(spec.id, spec);
     }
     setLayoutProperty(): void {}
+    setPaintProperty(): void {}
+    getStyle(): { layers: Array<{ id: string; type: string }> } {
+      return { layers: [] };
+    }
     fitBounds(): void {
       this.emit('moveend');
     }
@@ -139,8 +145,17 @@ vi.mock('@openhistoricalmap/maplibre-gl-dates', () => ({
 }));
 
 import { ArchiveProvider } from '../../context/ArchiveProvider.js';
+import { OFFLINE_BASEMAP_LAYER_IDS } from '../../lib/mapOfflineBasemap.js';
 import { MapPage } from '../MapPage.js';
+import { OPTICAL_PLAY_ICON_PATH } from './MapStopDrawerAndDock.js';
 import { MapToolbar } from './MapToolbar.js';
+import { applyMapThemeToLayers, syncFamilyOverlay } from './mapLibreLayers.js';
+import {
+  buildFamilyOverlay,
+  buildMapSearchParams,
+  parseMapSearchParams,
+  routeArc,
+} from './mapOverlayData.js';
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
@@ -154,6 +169,10 @@ const SITE_CONFIG: KinloomSiteConfig = parseKinloomConfig({
     familyName: 'Alder',
     gedcomSourceName: 'ALDER_MAP_TEST',
   },
+  migrationEras: [
+    { id: 'seaboard', label: 'Eastern Seaboard', minLng: -78, maxLng: -68 },
+    { id: 'midwest', label: 'Great Lakes & Midwest', minLng: -92, maxLng: -80 },
+  ],
 });
 
 const { bundle: SAMPLE_BUNDLE }: { bundle: ArchiveBundle } = compileArchive({
@@ -232,7 +251,7 @@ const { bundle: SAMPLE_BUNDLE }: { bundle: ArchiveBundle } = compileArchive({
   events: [
     {
       id: 'evt_birth',
-      title: 'Birth of Henry Alder',
+      title: "Henry's birth at St. Andrew's Parish",
       summary: 'Born in Albany, New York.',
       event_kind: 'point_event',
       scope: 'family',
@@ -306,6 +325,25 @@ function setSelectValue(select: HTMLSelectElement, value: string): void {
   });
 }
 
+const MapHistoryHarness: React.FC = () => {
+  const loc = useLocation();
+  const navigate = useNavigate();
+  return (
+    <>
+      <output data-testid="map-url">{`${loc.pathname}${loc.search}`}</output>
+      <button
+        type="button"
+        data-testid="map-history-back"
+        onClick={() => {
+          navigate(-1);
+        }}
+      >
+        Back
+      </button>
+    </>
+  );
+};
+
 afterEach(() => {
   while (cleanups.length > 0) {
     cleanups.pop()?.();
@@ -314,8 +352,134 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('MapPage behavioral migration journey flows', () => {
-  it('renders MapPage, filters by person and era, toggles route mode, steps through journey, and controls zoom', async () => {
+describe('MapPage behavioral migration journey flows, URL sync, optical Play icon, and off-axis scrubbing', () => {
+  it('verifies optical +16.67% Play triangle geometry, overlay memoization, Stop 1 eastern label anchor, and offline label halos', () => {
+    // Optical Play path: M8 5L20 12L8 19Z inside 24x24 viewBox -> centroid X = (8 + 8 + 20) / 3 = 12.0
+    const coords = [...OPTICAL_PLAY_ICON_PATH.matchAll(/(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)/g)].map((m) => [
+      Number(m[1]),
+      Number(m[2]),
+    ]);
+    expect(coords).toEqual([
+      [8, 5],
+      [20, 12],
+      [8, 19],
+    ]);
+    const centroidX = coords.reduce((sum, pt) => sum + (pt[0] ?? 0), 0) / coords.length;
+    expect(centroidX).toBe(12);
+
+    const placeEast = SAMPLE_BUNDLE.places[0]!;
+    const placeWest = SAMPLE_BUNDLE.places[1]!;
+    expect(routeArc(placeEast, placeWest)).toBe(routeArc(placeEast, placeWest));
+
+    const stops: MigrationStop[] = [
+      {
+        id: 'stop_1',
+        eventId: 'evt_birth',
+        year: 1845,
+        displayDate: '1845',
+        title: 'Birth',
+        place: placeEast,
+        lineageStage: 'seaboard',
+        personNames: ['Henry Alder'],
+        personSlugs: ['henry-alder'],
+      },
+      {
+        id: 'stop_2',
+        eventId: 'evt_move',
+        year: 1880,
+        displayDate: '1880',
+        title: 'Move',
+        place: placeWest,
+        lineageStage: 'midwest',
+        personNames: ['Henry Alder'],
+        personSlugs: ['henry-alder'],
+      },
+    ];
+    const stageColors = new Map([
+      ['seaboard', '#1B2A41'],
+      ['midwest', '#7A4612'],
+    ]);
+    const visibleOne = [stops[0]!];
+    const emptySegments: never[] = [];
+    const stepOneOverlay = buildFamilyOverlay({
+      stops,
+      visibleStops: visibleOne,
+      segments: emptySegments,
+      allSegments: emptySegments,
+      stepIndex: 0,
+      selectedStopId: 'stop_1',
+      personFilter: 'all',
+      stageColors,
+    });
+    // Memoized call with identical references returns same FeatureCollection object
+    expect(
+      buildFamilyOverlay({
+        stops,
+        visibleStops: visibleOne,
+        segments: emptySegments,
+        allSegments: emptySegments,
+        stepIndex: 0,
+        selectedStopId: 'stop_1',
+        personFilter: 'all',
+        stageColors,
+      })
+    ).toBe(stepOneOverlay);
+
+    const stopFeature = stepOneOverlay.features.find(
+      (f) => (f.properties as { id?: string } | null)?.id === 'stop_1'
+    );
+    expect((stopFeature?.properties as { labelAnchor?: string } | null)?.labelAnchor).toBe('right');
+
+    // Offline basemap label halo uses offline land color & 2.0/2.2 width
+    const addedLayers: Array<{ id?: string; paint?: Record<string, unknown> }> = [];
+    const painted: Array<[string, string, unknown]> = [];
+    const offlineMapStub = {
+      getSource: () => undefined,
+      addSource: () => {},
+      addLayer: (spec: { id?: string; paint?: Record<string, unknown> }) => {
+        addedLayers.push(spec);
+      },
+      getLayer: (id: string) =>
+        id === OFFLINE_BASEMAP_LAYER_IDS.landFill || id === 'migration-labels' ? { id } : undefined,
+      getStyle: () => ({ layers: [{ id: OFFLINE_BASEMAP_LAYER_IDS.background, type: 'background' }] }),
+      getCanvas: () => ({ style: { cursor: '' } }),
+      on: () => {},
+      setPaintProperty: (id: string, prop: string, val: unknown) => {
+        painted.push([id, prop, val]);
+      },
+    } as unknown as MapLibreMap;
+
+    syncFamilyOverlay(offlineMapStub, stepOneOverlay, () => {}, false);
+    const offlineLabels = addedLayers.find((l) => l.id === 'migration-labels');
+    expect(offlineLabels?.paint?.['text-halo-width']).toBe(2);
+    applyMapThemeToLayers(offlineMapStub, true);
+    expect(painted).toContainEqual(['migration-labels', 'text-halo-width', 2.2]);
+
+    // Map URL helpers
+    expect(
+      parseMapSearchParams(
+        new URLSearchParams('?person=henry-alder&era=seaboard&stop=stop_1&year=1845&mode=chronological')
+      )
+    ).toEqual({
+      person: 'henry-alder',
+      era: 'seaboard',
+      stop: 'stop_1',
+      year: 1845,
+      mode: 'chronological',
+      place: null,
+    });
+    expect(
+      buildMapSearchParams({
+        personSlugOrId: 'all',
+        eraId: 'all',
+        stopId: null,
+        year: null,
+        mode: 'per-person',
+      }).toString()
+    ).toBe('');
+  });
+
+  it('renders MapPage, syncs URL params & Back navigation, scrubs off-axis with pointer capture, and formats DMS + curly prose', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ version: 8, sources: {}, layers: [] }), {
         status: 200,
@@ -324,8 +488,9 @@ describe('MapPage behavioral migration journey flows', () => {
     );
 
     const container = mountEl(
-      <MemoryRouter initialEntries={['/map']}>
+      <MemoryRouter initialEntries={['/map?era=seaboard']}>
         <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={SAMPLE_BUNDLE}>
+          <MapHistoryHarness />
           <MapPage />
         </ArchiveProvider>
       </MemoryRouter>
@@ -333,9 +498,22 @@ describe('MapPage behavioral migration journey flows', () => {
     await flushUi();
     await flushUi();
 
-    expect(container.textContent).toContain('All Stages');
+    // Deep link ?era=seaboard selects seaboard stage and opens first stop with curly apostrophes + DMS coords
+    const stageSelect = container.querySelector<HTMLSelectElement>(
+      'select[aria-label="Filter migration map by stage"]'
+    );
+    expect(stageSelect?.value).toBe('seaboard');
+    expect(container.textContent).toContain('Henry’s birth at St. Andrew’s Parish');
+    expect(container.textContent).toContain(`42°39'00"N, 73°45'00"W`);
 
-    // Toggle route mode: Chronological -> By person -> mobile toggle
+    // Reset to all stages -> URL returns cleanly to /map
+    if (stageSelect) {
+      setSelectValue(stageSelect, 'all');
+      await flushUi();
+    }
+    expect(container.querySelector('[data-testid="map-url"]')?.textContent).toBe('/map');
+
+    // Toggle route mode -> updates ?mode=chronological and Back returns to /map
     const chronoBtn = Array.from(container.querySelectorAll('button')).find(
       (b) => b.textContent?.trim() === 'Chronological'
     );
@@ -344,31 +522,81 @@ describe('MapPage behavioral migration journey flows', () => {
       chronoBtn?.click();
     });
     await flushUi();
+    expect(container.querySelector('[data-testid="map-url"]')?.textContent).toBe('/map?mode=chronological');
 
-    const byPersonBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'By person'
-    );
     act(() => {
-      byPersonBtn?.click();
+      container.querySelector<HTMLButtonElement>('[data-testid="map-history-back"]')?.click();
     });
     await flushUi();
+    expect(container.querySelector('[data-testid="map-url"]')?.textContent).toBe('/map');
 
-    // Filter by person select
-    const personSelect = container.querySelector(
+    // Filter by person select -> serializes slug into ?person=henry-alder
+    const personSelect = container.querySelector<HTMLSelectElement>(
       'select[aria-label="Filter migration map by person"]'
-    ) as HTMLSelectElement | null;
+    );
     expect(personSelect).not.toBeNull();
     if (personSelect) {
       setSelectValue(personSelect, 'per_henry');
       await flushUi();
+      expect(container.querySelector('[data-testid="map-url"]')?.textContent).toContain('person=henry-alder');
       setSelectValue(personSelect, 'all');
       await flushUi();
     }
 
-    // Play route, step next/prev, and pause
+    // Off-axis pointer-capture scrubbing on range input (clientY drifts -250px vertically without dropping!)
+    const slider = container.querySelector<HTMLInputElement>(
+      'input[aria-label="Scrub migration timeline stop"]'
+    );
+    expect(slider).not.toBeNull();
+    if (slider) {
+      vi.spyOn(slider, 'getBoundingClientRect').mockReturnValue({
+        left: 100,
+        top: 500,
+        width: 200,
+        height: 36,
+        right: 300,
+        bottom: 536,
+        x: 100,
+        y: 500,
+        toJSON: () => ({}),
+      });
+      const captureSpy = vi.fn();
+      const releaseSpy = vi.fn();
+      slider.setPointerCapture = captureSpy;
+      slider.releasePointerCapture = releaseSpy;
+      slider.hasPointerCapture = () => true;
+
+      act(() => {
+        slider.dispatchEvent(
+          new PointerEvent('pointerdown', { bubbles: true, pointerId: 7, clientX: 110, clientY: 518 })
+        );
+      });
+      await flushUi();
+      expect(captureSpy).toHaveBeenCalledWith(7);
+      expect(container.querySelector('[data-testid="map-url"]')?.textContent).toContain('year=1845');
+
+      // Off-axis vertical finger drift to clientY = 120 while moving horizontally to right end (clientX = 295)
+      act(() => {
+        slider.dispatchEvent(
+          new PointerEvent('pointermove', { bubbles: true, pointerId: 7, clientX: 295, clientY: 120 })
+        );
+      });
+      await flushUi();
+      expect(container.querySelector('[data-testid="map-url"]')?.textContent).toContain('year=1910');
+
+      act(() => {
+        slider.dispatchEvent(
+          new PointerEvent('pointerup', { bubbles: true, pointerId: 7, clientX: 295, clientY: 120 })
+        );
+      });
+      expect(releaseSpy).toHaveBeenCalledWith(7);
+    }
+
+    // Play route, step next/prev, pause, zoom, and map click
     const playBtn = Array.from(container.querySelectorAll('button')).find((b) =>
       /play route/i.test(b.textContent || '')
     );
+    expect(playBtn?.querySelector('svg path')?.getAttribute('d')).toBe(OPTICAL_PLAY_ICON_PATH);
     if (playBtn) {
       act(() => {
         playBtn.click();
@@ -385,8 +613,7 @@ describe('MapPage behavioral migration journey flows', () => {
       await flushUi();
     }
 
-    // Step forward/back & zoom buttons
-    for (const pattern of [/next/i, /prev/i, /zoom in/i, /zoom out/i, /fit|reset/i]) {
+    for (const pattern of [/next/i, /prev/i, /all \(\d+\)/i, /zoom in/i, /zoom out/i, /fit|reset/i]) {
       const btn = Array.from(container.querySelectorAll('button')).find((b) =>
         pattern.test(b.getAttribute('aria-label') || b.textContent || '')
       );
@@ -398,7 +625,6 @@ describe('MapPage behavioral migration journey flows', () => {
       }
     }
 
-    // Trigger map click event to test stop selection handler
     const map = mapInstances.at(-1);
     if (map) {
       act(() => {
@@ -406,6 +632,17 @@ describe('MapPage behavioral migration journey flows', () => {
       });
       await flushUi();
     }
+
+    // Also verify deep-link ?year=1880 mount selects nearest stop & year
+    const yearDeepLink = mountEl(
+      <MemoryRouter initialEntries={['/map?year=1885']}>
+        <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={SAMPLE_BUNDLE}>
+          <MapPage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    await flushUi();
+    expect(yearDeepLink.textContent).toContain('Hudsonville');
   });
 
   it('shows offline basemap note when historical style fails and renders error state when archive fails', async () => {
@@ -492,7 +729,6 @@ describe('MapPage behavioral migration journey flows', () => {
     });
     await flushUi();
 
-    // Desktop stage chips and More overflow menu are collapsed into a single compact select
     expect(host.querySelector('fieldset[aria-label="Filter migration map by era"]')).toBeNull();
     expect(host.querySelector('button[aria-haspopup="menu"]')).toBeNull();
 
@@ -513,7 +749,6 @@ describe('MapPage behavioral migration journey flows', () => {
     }
     expect(onSelectEraId).toHaveBeenCalledWith('era_5');
 
-    // Segmented route mode exposes both states clearly
     const modeButtons = [
       ...host.querySelectorAll<HTMLButtonElement>('fieldset[aria-label="Full lineage route mode"] button'),
     ];
@@ -526,7 +761,6 @@ describe('MapPage behavioral migration journey flows', () => {
     });
     expect(onSetRouteMode).toHaveBeenCalledWith('chronological');
 
-    // Mobile Filters popover opens, closes via Escape, outside pointerdown, and Done button
     const filtersTrigger = host.querySelector<HTMLButtonElement>(
       'button[aria-label^="Map filters and eras"]'
     );
@@ -566,7 +800,6 @@ describe('MapPage behavioral migration journey flows', () => {
     await flushUi();
     expect(filtersTrigger?.getAttribute('aria-expanded')).toBe('false');
 
-    // Filtered state renders active badge, Clear filters, and mobile active-person clear control
     act(() => {
       root.render(
         <MapToolbar
@@ -602,7 +835,7 @@ describe('MapPage behavioral migration journey flows', () => {
   });
 
   it('mounts dark-mode offline archival basemap immediately without waiting on OHM fetch', async () => {
-    document.documentElement.dataset['theme'] = 'dark';
+    document.documentElement.setAttribute('data-theme', 'dark');
     vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise(() => {}));
     try {
       const container = mountEl(
@@ -616,7 +849,7 @@ describe('MapPage behavioral migration journey flows', () => {
       expect(mapInstances.length).toBeGreaterThanOrEqual(1);
       expect(container.querySelector('select[aria-label="Filter migration map by stage"]')).not.toBeNull();
     } finally {
-      delete document.documentElement.dataset['theme'];
+      document.documentElement.removeAttribute('data-theme');
     }
   });
 });

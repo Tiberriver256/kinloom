@@ -7,12 +7,13 @@ import { compileArchive, parseKinloomConfig } from '@kinloom/core';
 import type React from 'react';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 import { GlobalSearchModal } from '../components/GlobalSearchModal.js';
 import { LocalSurveyMap } from '../components/LocalSurveyMap.js';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
 import {
+  abbreviateSurveyLabel,
   bearingToCardinal,
   boxesOverlap,
   boxIntersectsCircleStroke,
@@ -26,7 +27,11 @@ import {
 } from '../lib/surveyMapLayout.js';
 import { PlacePage } from './PlacePage.js';
 import { PlacesIndexPage } from './PlacesIndexPage.js';
-import { computeOccupancyDecadeTicks } from './place/placeViewModel.js';
+import {
+  buildPlaceDetailSearchParams,
+  computeOccupancyDecadeTicks,
+  parsePlaceDetailSearchParams,
+} from './place/placeViewModel.js';
 
 function must<T>(val: T | undefined, label = 'value'): T {
   if (val === undefined) throw new Error(`Expected ${label}`);
@@ -77,10 +82,20 @@ afterEach(() => {
   }
 });
 
-describe('surveyMapLayout adaptive scale, edge badges, and collision-free labels (#61)', () => {
-  it('auto-scales when all neighbors exceed nominal 42 mi radius and emits zero off-canvas markers', () => {
+const UrlReadout: React.FC = () => {
+  const loc = useLocation();
+  return <output data-testid="place-url">{`${loc.pathname}${loc.search}`}</output>;
+};
+
+describe('surveyMapLayout adaptive scale, edge badges, abbreviations, and collision-free labels (#61)', () => {
+  it('abbreviates County/Township/Mount/Fort/Saint before truncation and memoizes adaptive projections', () => {
+    expect(abbreviateSurveyLabel('Chester County')).toBe('Chester Co.');
+    expect(abbreviateSurveyLabel('Pigeon Creek Township')).toBe('Pigeon Creek Twp.');
+    expect(abbreviateSurveyLabel('Mount Pulaski')).toBe('Mt. Pulaski');
+    expect(abbreviateSurveyLabel('Fort Wayne')).toBe('Ft. Wayne');
+    expect(abbreviateSurveyLabel('Saint Louis')).toBe('St. Louis');
+
     const center = makePlace({ id: 'pl_center', slug: 'center', name: 'Center', lat: 39.78, lng: -89.65 });
-    // ~75 miles north (1.09 deg lat) and ~320 miles northeast (outside auto-scale cap)
     const distantNorth = makePlace({
       id: 'pl_north75',
       slug: 'north-75',
@@ -95,15 +110,25 @@ describe('surveyMapLayout adaptive scale, edge badges, and collision-free labels
       lat: 41.49,
       lng: -81.69,
     });
+    const placesList = [center, distantNorth, farEast];
 
     const projection = projectAdaptiveSurveyPlaces({
       center,
-      allPlaces: [center, distantNorth, farEast],
+      allPlaces: placesList,
       width: 720,
       height: 200,
       maxRadiusMiles: 42,
       highlightRadiusMiles: 15,
     });
+    const projectionCached = projectAdaptiveSurveyPlaces({
+      center,
+      allPlaces: placesList,
+      width: 720,
+      height: 200,
+      maxRadiusMiles: 42,
+      highlightRadiusMiles: 15,
+    });
+    expect(projectionCached).toBe(projection);
 
     expect(projection.didAutoScale).toBe(true);
     expect(projection.effectiveMaxRadiusMiles).toBeGreaterThan(42);
@@ -127,7 +152,6 @@ describe('surveyMapLayout adaptive scale, edge badges, and collision-free labels
       lat: 39.84,
       lng: -89.54,
     });
-    // 90 miles due north: would overflow y < 0 at 42mi nominal height, must become an edge indicator
     const ninetyNorth = makePlace({
       id: 'pl_north90',
       slug: 'north-90',
@@ -160,7 +184,6 @@ describe('surveyMapLayout adaptive scale, edge badges, and collision-free labels
     expect(projection.edgeIndicators[0]?.edgeY).toBeGreaterThanOrEqual(18);
     expect(projection.edgeIndicators[0]?.edgeY).toBeLessThanOrEqual(200 - 18);
 
-    // When all neighbors exceed 250mi auto-scale cap, isolated center still shows edge indicators
     const isolatedProj = projectAdaptiveSurveyPlaces({
       center,
       allPlaces: [center, isolatedFar],
@@ -248,7 +271,6 @@ describe('surveyMapLayout adaptive scale, edge badges, and collision-free labels
     const placedList = [...labels.values()];
     expect(placedList.length).toBeGreaterThanOrEqual(4);
 
-    // Pairwise zero overlap between all placed labels
     for (let i = 0; i < placedList.length; i += 1) {
       const a = placedList[i];
       if (!a) continue;
@@ -283,7 +305,10 @@ describe('surveyMapLayout adaptive scale, edge badges, and collision-free labels
     expect(bearingToCardinal(southWestDeg)).toEqual({ cardinal: 'SW', arrow: '↙' });
   });
 
-  it('renders LocalSurveyMap auto-scale caption and interactive compass-edge badge', () => {
+  it('renders LocalSurveyMap SVG scale bar, background-matched halos, DMS caption, and interactive compass-edge badge', () => {
+    const surveyCss = readFileSync(resolve(UI_SRC, 'components/LocalSurveyMap.module.css'), 'utf8');
+    expect(surveyCss).toContain('touch-action: pan-y pinch-zoom;');
+
     const center = makePlace({ id: 'pl_center', slug: 'center', name: 'Center', lat: 39.78, lng: -89.65 });
     const distant = makePlace({
       id: 'pl_dist',
@@ -304,6 +329,9 @@ describe('surveyMapLayout adaptive scale, edge badges, and collision-free labels
       </MemoryRouter>
     );
 
+    expect(container.querySelector('.survey-scale-bar')).not.toBeNull();
+    expect(container.textContent).toContain(`39°46'48"N, 89°39'00"W`);
+
     const badge = container.querySelector<SVGGElement>('.survey-edge-badge');
     expect(badge).not.toBeNull();
     expect(badge?.textContent).toContain('Lexington');
@@ -316,7 +344,7 @@ describe('surveyMapLayout adaptive scale, edge badges, and collision-free labels
 });
 
 describe('PlacesIndexPage Grid alignment and mobile era filter (#61)', () => {
-  it('uses minmax(0, 1fr) auto Grid header, unspaced en-dash spans, and mobile era select for >6 eras', () => {
+  it('uses minmax(0, 1fr) auto Grid header, unspaced en-dash spans, and no competing migration-stage select', () => {
     const placesCss = readFileSync(resolve(UI_SRC, 'pages/PlacesIndexPage.module.css'), 'utf8');
     expect(placesCss).toContain('grid-template-columns: minmax(0, 1fr) auto;');
     expect(placesCss).toContain('flex-wrap: nowrap;');
@@ -403,27 +431,46 @@ describe('PlacesIndexPage Grid alignment and mobile era filter (#61)', () => {
       </MemoryRouter>
     );
 
-    // Unspaced en-dash in place-ledger-span
     expect(container.textContent).toContain('1855–1880');
     expect(container.textContent).not.toContain('1855 – 1880');
 
-    // Competing migration-stage select is removed and Jump Strip is gated for <= 25 places (#95)
     expect(container.querySelector('select[aria-label="Filter places by migration region"]')).toBeNull();
     expect(container.querySelector('nav[aria-label="Jump to places section"]')).toBeNull();
   });
 });
 
-describe('PlacePage Front Door header, Gantt decade hairlines, empty Local History hiding, and Not Found CTA (#61)', () => {
-  it('computes 10-year, 20-year, and 50-year occupancy decade ticks cleanly', () => {
+describe('PlacePage Front Door header, URL state sync, Gantt hairlines, DMS coords, and Not Found CTA (#61)', () => {
+  it('computes occupancy decade ticks and parses/serializes PlacePage scope & decade URL params', () => {
     expect(computeOccupancyDecadeTicks(1855, 1905)).toEqual([1860, 1870, 1880, 1890, 1900]);
     expect(computeOccupancyDecadeTicks(1780, 1960)).toEqual([
       1780, 1800, 1820, 1840, 1860, 1880, 1900, 1920, 1940, 1960,
     ]);
     expect(computeOccupancyDecadeTicks(1650, 1950)).toEqual([1650, 1700, 1750, 1800, 1850, 1900, 1950]);
     expect(computeOccupancyDecadeTicks(1900, 1900)).toEqual([]);
+
+    expect(parsePlaceDetailSearchParams(new URLSearchParams('?scope=radius15&decade=1860'))).toEqual({
+      scope: 'radius15',
+      decade: '1860',
+    });
+    expect(parsePlaceDetailSearchParams(new URLSearchParams('?scope=bogus&decade=abc'))).toEqual({
+      scope: 'exact',
+      decade: 'all',
+    });
+    expect(
+      buildPlaceDetailSearchParams(new URLSearchParams('?scope=radius15&decade=1860'), {
+        scope: 'exact',
+        decade: 'all',
+      }).toString()
+    ).toBe('');
+    expect(
+      buildPlaceDetailSearchParams(new URLSearchParams(), {
+        scope: 'county',
+        decade: '1870',
+      }).toString()
+    ).toBe('scope=county&decade=1870');
   });
 
-  it('renders breadcrumb, Front Door summary, Gantt hairlines, hides empty Local History, and opens Search on Place Not Found', () => {
+  it('renders breadcrumb, NBSP + DMS Front Door summary, URL-synced scope/decade toggles, Gantt hairlines, and Search CTA on Not Found', () => {
     const siteConfig = parseKinloomConfig({
       site: { title: 'Alder Synthetic Archive', familyName: 'Alder', gedcomSourceName: 'ALDER_TEST' },
     });
@@ -437,6 +484,7 @@ describe('PlacePage Front Door header, Gantt decade hairlines, empty Local Histo
           name: 'Springfield',
           lat: 39.78,
           lng: -89.65,
+          summary: `Lincoln's home from 1837-1861... near 39°46'48"N, 89°39'00"W`,
         }),
       ],
       sources: [{ id: 'src_1', citation: '1860 Census', source_type: 'census', has_primary_source: true }],
@@ -486,6 +534,7 @@ describe('PlacePage Front Door header, Gantt decade hairlines, empty Local Histo
     const pageEl = mountEl(
       <MemoryRouter initialEntries={['/place/springfield']}>
         <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+          <UrlReadout />
           <Routes>
             <Route path="/place/:slug" element={<PlacePage />} />
           </Routes>
@@ -498,18 +547,26 @@ describe('PlacePage Front Door header, Gantt decade hairlines, empty Local Histo
     expect(breadcrumb?.textContent).toContain('Places');
     expect(breadcrumb?.textContent).toContain('Springfield');
 
-    expect(pageEl.textContent).toContain('1 relative · 1850–1880');
-    // Unspaced en-dash on Who Passed Through header
+    expect(pageEl.textContent).toContain('1\u00A0relative · 1850–1880');
+    expect(pageEl.textContent).toContain(`39°46'48"N, 89°39'00"W`);
+    expect(pageEl.textContent).toContain(`Lincoln’s home from 1837–1861… near 39°46'48"N, 89°39'00"W`);
     expect(pageEl.textContent).not.toContain('1850 — 1880');
 
-    // Gantt decade ticks and hairlines rendered
-    const hairlines = pageEl.querySelectorAll('[class*="occupancy-decade-hairline"]');
-    expect(hairlines.length).toBe(4); // 1850, 1860, 1870, 1880
+    const radiusBtn = [...pageEl.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent === '15-Mile Radius'
+    );
+    act(() => {
+      radiusBtn?.click();
+    });
+    expect(pageEl.querySelector('[data-testid="place-url"]')?.textContent).toBe(
+      '/place/springfield?scope=radius15'
+    );
 
-    // Empty Local History section is hidden when count is 0
+    const hairlines = pageEl.querySelectorAll('[class*="occupancy-decade-hairline"]');
+    expect(hairlines.length).toBe(4);
+
     expect(pageEl.textContent).not.toContain('Local History');
 
-    // Place Not Found recovery CTA opens global search modal
     const notFoundEl = mountEl(
       <MemoryRouter initialEntries={['/place/missing-place']}>
         <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
@@ -623,7 +680,7 @@ describe('LocalSurveyMap 360px label collision avoidance and >=24x24px SVG marke
     }
   });
 
-  it('renders >=24x24px interactive SVG hit circles and >=24px edge badge rects with >=8px marker separation', () => {
+  it('renders >=24x24px interactive SVG hit circles, unlabeled Nearby links, and >=24px edge badge rects', () => {
     const center = makePlace({ id: 'pl_center', slug: 'center', name: 'Center', lat: 39.78, lng: -89.65 });
     const nearA = makePlace({ id: 'pl_a', slug: 'near-a', name: 'Riverton', lat: 39.84, lng: -89.54 });
     const nearAClose = makePlace({
@@ -650,6 +707,9 @@ describe('LocalSurveyMap 360px label collision avoidance and >=24x24px SVG marke
         />
       </MemoryRouter>
     );
+
+    const nearbyNav = container.querySelector('nav[aria-label^="Nearby places"]');
+    expect(nearbyNav?.textContent).toContain('Spaulding');
 
     const interactivePins = [...container.querySelectorAll<SVGGElement>('.survey-neighbor-pin')];
     expect(interactivePins.length).toBeGreaterThanOrEqual(1);

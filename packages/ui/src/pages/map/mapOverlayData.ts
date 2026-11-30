@@ -1,5 +1,11 @@
-import type { MapDefaultsConfig, MigrationSegment, MigrationStop, Place } from '@kinloom/core';
-import { computeStopsBounds } from '@kinloom/core';
+import type {
+  LineageRouteMode,
+  MapDefaultsConfig,
+  MigrationSegment,
+  MigrationStop,
+  Place,
+} from '@kinloom/core';
+import { computeStopsBounds, parseTimeYearParam } from '@kinloom/core';
 import type { Feature, FeatureCollection } from 'geojson';
 import { KINLOOM_COLOR_TOKENS } from '../../lib/tokens.js';
 
@@ -16,6 +22,52 @@ export const FALLBACK_ERA_COLORS = [
 ] as const;
 
 export type HistoricalMapStatus = { kind: 'pending' } | { kind: 'ready' } | { kind: 'failed' };
+
+export interface MapSearchQueryState {
+  readonly person: string | null;
+  readonly era: string | null;
+  readonly stop: string | null;
+  readonly year: number | null;
+  readonly mode: LineageRouteMode;
+  readonly place: string | null;
+}
+
+export function parseMapSearchParams(searchParams: URLSearchParams): MapSearchQueryState {
+  const person = searchParams.get('person')?.trim() || null;
+  const era = searchParams.get('era')?.trim() || null;
+  const stop = searchParams.get('stop')?.trim() || null;
+  const year = parseTimeYearParam(searchParams.get('year'));
+  const rawMode = searchParams.get('mode')?.trim();
+  const mode: LineageRouteMode = rawMode === 'chronological' ? 'chronological' : 'per-person';
+  const place = searchParams.get('place')?.trim() || null;
+  return { person, era, stop, year, mode, place };
+}
+
+export function buildMapSearchParams(state: {
+  readonly personSlugOrId: string;
+  readonly eraId: string;
+  readonly stopId: string | null;
+  readonly year: number | null;
+  readonly mode: LineageRouteMode;
+}): URLSearchParams {
+  const next = new URLSearchParams();
+  if (state.personSlugOrId !== 'all') {
+    next.set('person', state.personSlugOrId);
+  }
+  if (state.eraId !== 'all') {
+    next.set('era', state.eraId);
+  }
+  if (state.mode !== 'per-person') {
+    next.set('mode', state.mode);
+  }
+  if (state.stopId !== null) {
+    next.set('stop', state.stopId);
+  }
+  if (state.year !== null) {
+    next.set('year', String(state.year));
+  }
+  return next;
+}
 
 export function normalizeLongitude(lng: number): number {
   if (lng >= -180 && lng <= 180) {
@@ -41,7 +93,15 @@ function clampLatitude(lat: number): number {
   return Math.max(-85, Math.min(85, lat));
 }
 
+const routeArcMemo = new WeakMap<Place, WeakMap<Place, [number, number][]>>();
+
 export function routeArc(from: Place, to: Place): [number, number][] {
+  const byFrom = routeArcMemo.get(from);
+  const cached = byFrom?.get(to);
+  if (cached) {
+    return cached;
+  }
+
   const [startLng, endLng] = unwrapSegmentLongitudes(from.lng, to.lng);
   const startLat = clampLatitude(from.lat);
   const endLat = clampLatitude(to.lat);
@@ -58,6 +118,14 @@ export function routeArc(from: Place, to: Place): [number, number][] {
       u * u * startLng + 2 * u * t * controlLng + t * t * endLng,
       clampLatitude(u * u * startLat + 2 * u * t * controlLat + t * t * endLat),
     ]);
+  }
+
+  if (byFrom) {
+    byFrom.set(to, coordinates);
+  } else {
+    const inner = new WeakMap<Place, [number, number][]>();
+    inner.set(to, coordinates);
+    routeArcMemo.set(from, inner);
   }
   return coordinates;
 }
@@ -87,6 +155,20 @@ export function resolveStopLabelAnchor(lng: number, minLng: number, maxLng: numb
   return normalized >= 0.72 ? 'right' : 'left';
 }
 
+interface OverlayCacheEntry {
+  readonly stops: readonly MigrationStop[];
+  readonly visibleStops: readonly MigrationStop[];
+  readonly segments: readonly MigrationSegment[];
+  readonly allSegments: readonly MigrationSegment[];
+  readonly stepIndex: number;
+  readonly selectedStopId: string | null;
+  readonly personFilter: string;
+  readonly stageColors: ReadonlyMap<string, string>;
+  readonly collection: FeatureCollection;
+}
+
+let lastOverlayCache: OverlayCacheEntry | null = null;
+
 export function buildFamilyOverlay(input: {
   readonly stops: readonly MigrationStop[];
   readonly visibleStops: readonly MigrationStop[];
@@ -97,12 +179,29 @@ export function buildFamilyOverlay(input: {
   readonly personFilter: string;
   readonly stageColors: ReadonlyMap<string, string>;
 }): FeatureCollection {
+  if (
+    lastOverlayCache &&
+    lastOverlayCache.stops === input.stops &&
+    lastOverlayCache.visibleStops === input.visibleStops &&
+    lastOverlayCache.segments === input.segments &&
+    lastOverlayCache.allSegments === input.allSegments &&
+    lastOverlayCache.stepIndex === input.stepIndex &&
+    lastOverlayCache.selectedStopId === input.selectedStopId &&
+    lastOverlayCache.personFilter === input.personFilter &&
+    lastOverlayCache.stageColors === input.stageColors
+  ) {
+    return lastOverlayCache.collection;
+  }
+
   const features: Feature[] = [];
   const stepping = input.stepIndex >= 0;
 
+  // Compute longitudinal extent across the full route stops (fallback to visibleStops)
+  // so stepping to Stop 1 on the eastern edge still anchors inward ('right') instead of clipping.
+  const extentStops = input.stops.length > 0 ? input.stops : input.visibleStops;
   let minStopLng = Infinity;
   let maxStopLng = -Infinity;
-  for (const stop of input.visibleStops) {
+  for (const stop of extentStops) {
     const lng = normalizeLongitude(stop.place.lng);
     if (lng < minStopLng) {
       minStopLng = lng;
@@ -173,7 +272,19 @@ export function buildFamilyOverlay(input: {
     });
   }
 
-  return { type: 'FeatureCollection', features };
+  const collection: FeatureCollection = { type: 'FeatureCollection', features };
+  lastOverlayCache = {
+    stops: input.stops,
+    visibleStops: input.visibleStops,
+    segments: input.segments,
+    allSegments: input.allSegments,
+    stepIndex: input.stepIndex,
+    selectedStopId: input.selectedStopId,
+    personFilter: input.personFilter,
+    stageColors: input.stageColors,
+    collection,
+  };
+  return collection;
 }
 
 export function computeAntimeridianSafeBounds(

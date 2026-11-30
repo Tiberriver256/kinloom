@@ -1,7 +1,7 @@
 import { buildPersonThumbMap, resolvePlacePronunciation } from '@kinloom/core';
 import type React from 'react';
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { recordRecentlyViewed } from '../browser/recentlyViewed.js';
 import { resolveAssetUrl } from '../components/Atoms.js';
 import atomStyles from '../components/Atoms.module.css';
@@ -29,6 +29,7 @@ const LazyWikiActionBar = lazy(async () => ({
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useArchiveUi } from '../context/ArchiveUiContext.js';
 import { cx, joinClasses } from '../lib/cx.js';
+import { formatCountWithUnit, formatGeographicCoordinates, formatYearSpan } from '../lib/timeFormatting.js';
 import { formatReaderLoadError, KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
 import { PluginSlot } from '../plugins/PluginContext.js';
 import controlStyles from '../styles/Controls.module.css';
@@ -40,6 +41,7 @@ import {
   PlaceOccupancySection,
 } from './place/PlaceSections.js';
 import {
+  buildPlaceDetailSearchParams,
   buildPlaceEditInitialData,
   buildPlaceOccupancySummary,
   buildPlacePhotoMedia,
@@ -47,11 +49,13 @@ import {
   collectRecordDecades,
   filterLocalRecordsByDecade,
   type PlaceScopeMode,
+  parsePlaceDetailSearchParams,
   resolveMatchingPlaceIds,
 } from './place/placeViewModel.js';
 
 export const PlacePage: React.FC = () => {
   const { slug } = useParams<{ slug: string }>();
+  const [searchParams, setSearchParams] = useSearchParams();
   const {
     bundle,
     baseUrl,
@@ -67,11 +71,35 @@ export const PlacePage: React.FC = () => {
   } = useArchiveData();
   const { openSearch } = useArchiveUi();
 
-  const [scopeMode, setScopeMode] = useState<PlaceScopeMode>('exact');
-  const [decadeFilter, setDecadeFilter] = useState<string>('all');
+  const { scope: scopeMode, decade: decadeFilter } = useMemo(
+    () => parsePlaceDetailSearchParams(searchParams),
+    [searchParams]
+  );
+
   const [wikiTab, setWikiTab] = useState<WikiEntityTab>('read');
   const [editInitialSection, setEditInitialSection] = useState<EntityEditDrawerSection | undefined>(
     undefined
+  );
+
+  const handleSelectScope = useCallback(
+    (nextScope: PlaceScopeMode) => {
+      setSearchParams(
+        buildPlaceDetailSearchParams(searchParams, { scope: nextScope, decade: decadeFilter }),
+        {
+          replace: false,
+        }
+      );
+    },
+    [searchParams, decadeFilter, setSearchParams]
+  );
+
+  const handleSelectDecade = useCallback(
+    (nextDecade: string) => {
+      setSearchParams(buildPlaceDetailSearchParams(searchParams, { scope: scopeMode, decade: nextDecade }), {
+        replace: false,
+      });
+    },
+    [searchParams, scopeMode, setSearchParams]
   );
 
   const place = slug ? placesBySlug.get(slug) : undefined;
@@ -198,6 +226,7 @@ export const PlacePage: React.FC = () => {
         (ev.alternate_places?.length ?? 0) > 0 ||
         (ev.fact_conflicts?.length ?? 0) > 0
     );
+  const dmsCoords = formatGeographicCoordinates(place.lat, place.lng, 'dms');
 
   return (
     <div>
@@ -215,14 +244,17 @@ export const PlacePage: React.FC = () => {
             </nav>
             <div className={cx(placeStyles, 'place-header-lead')}>
               <h1 className={cx(placeStyles, 'place-dossier-title')}>{place.full_name}</h1>
-              {occupancyRows.rows.length > 0 && (
-                <p className={cx(placeStyles, 'place-front-door-summary')}>
-                  {occupancyRows.rows.length} {occupancyRows.rows.length === 1 ? 'relative' : 'relatives'} ·{' '}
-                  {occupancyRows.minYear === occupancyRows.maxYear
-                    ? occupancyRows.minYear
-                    : `${occupancyRows.minYear}–${occupancyRows.maxYear}`}
-                </p>
-              )}
+              <p className={cx(placeStyles, 'place-front-door-summary')}>
+                {occupancyRows.rows.length > 0 ? (
+                  <>
+                    {formatCountWithUnit(occupancyRows.rows.length, 'relative')} ·{' '}
+                    {formatYearSpan(occupancyRows.minYear, occupancyRows.maxYear)} ·{' '}
+                    <span className={cx(placeStyles, 'place-coords-inline')}>{dmsCoords}</span>
+                  </>
+                ) : (
+                  <span className={cx(placeStyles, 'place-coords-inline')}>{dmsCoords}</span>
+                )}
+              </p>
               {(effectivePronunciation || capabilities.canEdit) && (
                 <div className={'place-pronunciation-row'}>
                   {effectivePronunciation ? (
@@ -292,9 +324,10 @@ export const PlacePage: React.FC = () => {
                   <button
                     key={mode}
                     type="button"
+                    aria-pressed={scopeMode === mode}
                     className={cx(controlStyles, `pill-btn ${scopeMode === mode ? 'active' : ''}`)}
                     onClick={() => {
-                      setScopeMode(mode);
+                      handleSelectScope(mode);
                     }}
                   >
                     {label}
@@ -367,7 +400,7 @@ export const PlacePage: React.FC = () => {
               recordDecades={recordDecades}
               effectiveDecadeFilter={effectiveDecadeFilter}
               sourcesById={sourcesById}
-              onSelectDecade={setDecadeFilter}
+              onSelectDecade={handleSelectDecade}
             />
           </>
         )}

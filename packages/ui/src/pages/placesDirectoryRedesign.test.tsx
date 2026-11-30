@@ -11,6 +11,7 @@ import {
   buildPlacesDirectorySearchParams,
   buildPlacesDirectorySections,
   classifyPlaceEraBand,
+  computeRegionFilters,
   computeStageCounts,
   filterPlacesDirectory,
   getPlaceInitialLetter,
@@ -155,7 +156,7 @@ describe('placesDirectoryModel pure helpers (#78)', () => {
     expect(parsePlaceRegion({ name: '---', full_name: '---', place_type: 'town' }).key).toBe('region-other');
   });
 
-  it('classifies era bands, initial letters, stage counts, filtering, section grouping, growth guard, and URL sync', () => {
+  it('classifies era bands, initial letters, stage/region counts, filtering, section grouping, growth guard, and URL sync', () => {
     expect(classifyPlaceEraBand(null)).toBe('undated');
     expect(classifyPlaceEraBand(0)).toBe('undated');
     expect(classifyPlaceEraBand(1650)).toBe('before-1700');
@@ -218,11 +219,33 @@ describe('placesDirectoryModel pure helpers (#78)', () => {
     ];
 
     const counts = computeStageCounts(entries, eras);
-    expect(counts['all']).toBe(4);
-    expect(counts['europe']).toBe(1);
-    expect(counts['midwest']).toBe(2);
+    expect(counts).toMatchObject({ all: 4, europe: 1, midwest: 2 });
+
+    const regions = computeRegionFilters(entries);
+    expect(regions).toEqual([
+      {
+        id: 'region-united-states-michigan',
+        heading: 'Michigan, United States',
+        shortLabel: 'Michigan',
+        count: 2,
+      },
+      {
+        id: 'region-england-norfolk',
+        heading: 'Norfolk, England',
+        shortLabel: 'Norfolk',
+        count: 2,
+      },
+    ]);
 
     expect(filterPlacesDirectory({ directory: entries, stage: 'midwest', query: '' })).toHaveLength(2);
+    expect(
+      filterPlacesDirectory({
+        directory: entries,
+        stage: 'all',
+        region: 'region-england-norfolk',
+        query: '',
+      })
+    ).toHaveLength(2);
     expect(filterPlacesDirectory({ directory: entries, stage: 'all', query: 'Hingham' })).toHaveLength(1);
     expect(filterPlacesDirectory({ directory: entries, stage: 'all', query: 'no-such-place' })).toHaveLength(
       0
@@ -232,11 +255,9 @@ describe('placesDirectoryModel pure helpers (#78)', () => {
 
     const regionSections = buildPlacesDirectorySections({ entries, view: 'region' });
     expect(regionSections.map((s) => s.heading)).toEqual(['Michigan, United States', 'Norfolk, England']);
-    // Within Michigan, county precedes homestead
     expect(regionSections[0]?.entries.map((e) => e.place.place_type)).toEqual(['county', 'homestead']);
     expect(regionSections[0]?.scentLink?.to).toBe('/map?era=midwest');
 
-    // Undated-only region with empty stage falls back to /map
     const undatedOnlyRegion = buildPlacesDirectorySections({ entries: [entries[3]!], view: 'region' });
     expect(undatedOnlyRegion[0]?.scentLink?.to).toBe('/map');
 
@@ -249,7 +270,6 @@ describe('placesDirectoryModel pure helpers (#78)', () => {
     expect(azSections.map((s) => s.heading)).toEqual(['A', 'H', 'K', '#']);
     expect(azSections[0]?.scentLink).toBeNull();
 
-    // Section growth guard
     const smallSlice = slicePlacesSection(entries, false);
     expect(smallSlice.isCapped).toBe(false);
     expect(smallSlice.visible).toHaveLength(4);
@@ -266,16 +286,42 @@ describe('placesDirectoryModel pure helpers (#78)', () => {
     expect(expanded.isCapped).toBe(false);
     expect(expanded.visible).toHaveLength(28);
 
-    // URL query sync
+    // URL query sync (including region key and region short-slug resolution)
     const validStages = new Set(['all', 'europe', 'midwest']);
+    const validRegions = new Set(['all', 'region-united-states-michigan', 'region-england-norfolk']);
     expect(
       parsePlacesDirectorySearchParams(new URLSearchParams('?view=era&stage=midwest&q=Kent'), validStages)
-    ).toEqual({ view: 'era', stage: 'midwest', query: 'Kent' });
+    ).toEqual({ view: 'era', stage: 'midwest', region: 'all', query: 'Kent' });
     expect(
-      parsePlacesDirectorySearchParams(new URLSearchParams('?view=bogus&stage=nope'), validStages)
-    ).toEqual({ view: 'region', stage: 'all', query: '' });
+      parsePlacesDirectorySearchParams(new URLSearchParams('?region=norfolk'), validStages, validRegions)
+    ).toEqual({ view: 'region', stage: 'all', region: 'region-england-norfolk', query: '' });
+    expect(
+      parsePlacesDirectorySearchParams(
+        new URLSearchParams('?region=region-united-states-michigan'),
+        validStages,
+        validRegions
+      )
+    ).toEqual({ view: 'region', stage: 'all', region: 'region-united-states-michigan', query: '' });
+    expect(
+      parsePlacesDirectorySearchParams(new URLSearchParams('?region=raw-unvalidated'), validStages)
+    ).toEqual({ view: 'region', stage: 'all', region: 'raw-unvalidated', query: '' });
+    expect(
+      parsePlacesDirectorySearchParams(
+        new URLSearchParams('?view=bogus&stage=nope&region=unknown'),
+        validStages,
+        validRegions
+      )
+    ).toEqual({ view: 'region', stage: 'all', region: 'all', query: '' });
 
     expect(buildPlacesDirectorySearchParams({ view: 'region', stage: 'all', query: '' }).toString()).toBe('');
+    expect(
+      buildPlacesDirectorySearchParams({
+        view: 'region',
+        stage: 'all',
+        region: 'region-england-norfolk',
+        query: '',
+      }).toString()
+    ).toBe('region=region-england-norfolk');
     expect(
       buildPlacesDirectorySearchParams({ view: 'az', stage: 'europe', query: 'Hingham' }).toString()
     ).toBe('view=az&stage=europe&q=Hingham');
@@ -307,7 +353,6 @@ describe('PlacesIndexPage redesigned directory UI (#78)', () => {
       ],
     });
 
-    // 26 places in Michigan + 2 places in England => 28 total (>25 triggers Jump Strip; 26 in one section triggers >24 growth guard!)
     const places: Place[] = [
       ...Array.from({ length: 26 }, (_, i) =>
         makePlace({
@@ -337,27 +382,27 @@ describe('PlacesIndexPage redesigned directory UI (#78)', () => {
       }),
     ];
 
+    const people = Array.from({ length: 10 }, (_, idx) => ({
+      id: `per_${idx}`,
+      slug: `alder-${idx}`,
+      full_name: `Relative ${idx + 1} Alder`,
+      given_name: `Relative${idx + 1}`,
+      surname: 'Alder',
+      alt_names: [],
+      sex: 'M' as const,
+      is_living: false,
+      lineage_group: 'ancestor' as const,
+      birth_edtf: '1835',
+      death_edtf: '1902',
+      portrait_url: null,
+    }));
+
     const { bundle } = compileArchive({
       siteConfig,
       mode: 'public',
       places,
       sources: [{ id: 'src_1', citation: '1880 Census', source_type: 'census', has_primary_source: true }],
-      people: [
-        {
-          id: 'per_alder',
-          slug: 'thomas-alder',
-          full_name: 'Thomas Alder',
-          given_name: 'Thomas',
-          surname: 'Alder',
-          alt_names: [],
-          sex: 'M',
-          is_living: false,
-          lineage_group: 'ancestor',
-          birth_edtf: '1835',
-          death_edtf: '1902',
-          portrait_url: null,
-        },
-      ],
+      people,
       events: places.map((pl, idx) => ({
         id: `evt_${idx}`,
         title: `Recorded at ${pl.name}`,
@@ -366,7 +411,10 @@ describe('PlacesIndexPage redesigned directory UI (#78)', () => {
         scope: 'family' as const,
         edtf_date: pl.id.startsWith('pl_uk') ? '1680' : '1870',
         place_id: pl.id,
-        participants: [{ person_id: 'per_alder', role: 'primary' }],
+        participants:
+          idx === 0
+            ? people.map((p) => ({ person_id: p.id, role: 'primary' }))
+            : [{ person_id: 'per_0', role: 'primary' }],
         sources: [{ source_id: 'src_1', confidence: 'high' as const }],
       })),
       kinship: [],
@@ -375,7 +423,7 @@ describe('PlacesIndexPage redesigned directory UI (#78)', () => {
     return { siteConfig, bundle };
   }
 
-  it('renders grouped sections, sticky Jump Strip (>25), section growth guard (>24 -> 18 + Show all), view switcher, and URL query sync', () => {
+  it('renders grouped sections, NBSP counts, spellCheck=false, region filter URL sync, view switcher, and Clear', () => {
     const { siteConfig, bundle } = buildLargeArchive();
     const container = mountEl(
       <MemoryRouter initialEntries={['/places']}>
@@ -386,6 +434,12 @@ describe('PlacesIndexPage redesigned directory UI (#78)', () => {
       </MemoryRouter>
     );
 
+    // Search input has spellCheck=false and NBSP counts render cleanly
+    const searchInput = container.querySelector<HTMLInputElement>('input[type="search"]');
+    expect(searchInput?.getAttribute('spellcheck')).toBe('false');
+    expect(container.textContent).toContain('1\u00A0relative · 1\u00A0event');
+    expect(container.textContent).toContain('+2\u00A0more →');
+
     // Sticky Jump Strip rendered because 28 > 25
     const jumpNav = container.querySelector('nav[aria-label="Jump to places section"]');
     expect(jumpNav).not.toBeNull();
@@ -393,6 +447,32 @@ describe('PlacesIndexPage redesigned directory UI (#78)', () => {
     expect(jumpNav?.textContent).toContain('(2)');
     expect(jumpNav?.textContent).toContain('Michigan');
     expect(jumpNav?.textContent).toContain('(26)');
+
+    // Region filter select is shown in By Region view and serializes ?region= to URL
+    const regionSelect = container.querySelector<HTMLSelectElement>(
+      'select[aria-label="Filter places by region"]'
+    );
+    expect(regionSelect).not.toBeNull();
+    act(() => {
+      if (regionSelect) {
+        const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
+        setter?.call(regionSelect, 'region-england-norfolk');
+        regionSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+    expect(container.querySelector('[data-testid="places-url"]')?.textContent).toBe(
+      '/places?region=region-england-norfolk'
+    );
+    expect(container.querySelectorAll('article').length).toBe(2);
+
+    // Clear restores all 28 (2 + 18 capped) and resets URL cleanly to /places
+    const clearRegionBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent === 'Clear'
+    );
+    act(() => {
+      clearRegionBtn?.click();
+    });
+    expect(container.querySelector('[data-testid="places-url"]')?.textContent).toBe('/places');
 
     // Michigan section (26 places) capped at 18 with Show all 26 button
     const showAllBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
@@ -406,7 +486,7 @@ describe('PlacesIndexPage redesigned directory UI (#78)', () => {
     });
     expect(container.querySelectorAll('article').length).toBe(28);
 
-    // Switch to By Era -> updates URL ?view=era and shows Inspect in Time scent link
+    // Switch to By Era -> updates URL ?view=era and hides Region select so taxonomies never stack
     const byEraBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
       (b) => b.textContent === 'By Era'
     );
@@ -414,6 +494,7 @@ describe('PlacesIndexPage redesigned directory UI (#78)', () => {
       byEraBtn?.click();
     });
     expect(container.querySelector('[data-testid="places-url"]')?.textContent).toBe('/places?view=era');
+    expect(container.querySelector('select[aria-label="Filter places by region"]')).toBeNull();
     expect(container.textContent).toContain('Before 1700');
     expect(container.textContent).toContain('Inspect in Time →');
 
@@ -426,10 +507,8 @@ describe('PlacesIndexPage redesigned directory UI (#78)', () => {
     });
     expect(container.querySelector('[data-testid="places-url"]')?.textContent).toBe('/places?view=az');
 
-    // Competing migration-stage dropdown is removed (#95); search filters and Clear resets cleanly
+    // Competing migration-stage dropdown remains absent; search filters and Clear resets cleanly
     expect(container.querySelector('select[aria-label="Filter places by migration region"]')).toBeNull();
-    const searchInput = container.querySelector<HTMLInputElement>('input[type="search"]');
-    expect(searchInput).not.toBeNull();
     act(() => {
       if (searchInput) {
         const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
@@ -449,7 +528,7 @@ describe('PlacesIndexPage redesigned directory UI (#78)', () => {
     expect(container.querySelectorAll('article').length).toBe(28);
   });
 
-  it('restores view, stage, and search query from URL search params on initial mount', () => {
+  it('restores view, stage, region, and search query from URL search params on initial mount', () => {
     const { siteConfig, bundle } = buildLargeArchive();
     const container = mountEl(
       <MemoryRouter initialEntries={['/places?view=era&stage=europe&q=Hingham']}>
@@ -465,5 +544,14 @@ describe('PlacesIndexPage redesigned directory UI (#78)', () => {
     expect(byEraBtn?.getAttribute('aria-pressed')).toBe('true');
     expect(container.querySelectorAll('article').length).toBe(1);
     expect(container.textContent).toContain('Hingham');
+
+    const regionContainer = mountEl(
+      <MemoryRouter initialEntries={['/places?region=norfolk']}>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+          <PlacesIndexPage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    expect(regionContainer.querySelectorAll('article').length).toBe(2);
   });
 });

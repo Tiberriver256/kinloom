@@ -74,6 +74,16 @@ const CARDINAL_DIRS: readonly { readonly cardinal: SurveyCardinal; readonly arro
 ];
 
 const MAX_AUTO_SCALE_MILES = 250;
+const NBSP = '\u00A0';
+
+export function abbreviateSurveyLabel(text: string): string {
+  return text
+    .replace(/\bCounty\b/g, 'Co.')
+    .replace(/\bTownship\b/g, 'Twp.')
+    .replace(/^Mount\s+/u, 'Mt. ')
+    .replace(/^Fort\s+/u, 'Ft. ')
+    .replace(/^Saint\s+/u, 'St. ');
+}
 
 export function estimateMonoTextWidth(text: string, fontSize: number): number {
   return Math.ceil(text.length * fontSize * 0.62) + 12;
@@ -237,6 +247,8 @@ function buildSurveyBounds(center: Place, radiusMiles: number, width: number, he
   };
 }
 
+const projectionMemo = new WeakMap<readonly Place[], Map<string, SurveyProjectionResult>>();
+
 export function projectAdaptiveSurveyPlaces(params: {
   readonly center: Place;
   readonly allPlaces: readonly Place[];
@@ -259,6 +271,14 @@ export function projectAdaptiveSurveyPlaces(params: {
     maxEdgeIndicators = 4,
     excludeIds,
   } = params;
+
+  const excludeKey = excludeIds && excludeIds.size > 0 ? [...excludeIds].sort().join(',') : '';
+  const memoKey = `${center.id}:${center.lat}:${center.lng}:${width}x${height}:${maxRadiusMiles}:${highlightRadiusMiles}:${limit}:${maxEdgeIndicators}:${excludeKey}`;
+  const byPlaces = projectionMemo.get(allPlaces);
+  const cached = byPlaces?.get(memoKey);
+  if (cached) {
+    return cached;
+  }
 
   const seenNames = new Set<string>([center.name.toLowerCase()]);
   const candidates: { readonly place: Place; readonly distanceMiles: number }[] = [];
@@ -356,12 +376,18 @@ export function projectAdaptiveSurveyPlaces(params: {
       };
     });
 
-  return {
+  const result: SurveyProjectionResult = {
     effectiveMaxRadiusMiles,
     didAutoScale,
     inBoundsMarkers,
     edgeIndicators,
   };
+  if (byPlaces) {
+    byPlaces.set(memoKey, result);
+  } else {
+    projectionMemo.set(allPlaces, new Map([[memoKey, result]]));
+  }
+  return result;
 }
 
 export function computeEdgeBadgeLayouts(params: {
@@ -380,12 +406,11 @@ export function computeEdgeBadgeLayouts(params: {
   const boxGap = 4; // >= 8px spacing between adjacent 24px+ edge badges
 
   for (const ind of edgeIndicators) {
-    const maxNameLen = width <= 400 ? 12 : 16;
+    const abbreviated = abbreviateSurveyLabel(ind.place.name);
+    const maxNameLen = width <= 400 ? 13 : 16;
     const shortName =
-      ind.place.name.length > maxNameLen
-        ? `${ind.place.name.slice(0, maxNameLen - 1).trimEnd()}…`
-        : ind.place.name;
-    const text = `${ind.arrow} ${shortName} · ${Math.round(ind.distanceMiles)} mi`;
+      abbreviated.length > maxNameLen ? `${abbreviated.slice(0, maxNameLen - 1).trimEnd()}…` : abbreviated;
+    const text = `${ind.arrow} ${shortName} · ${Math.round(ind.distanceMiles)}${NBSP}mi`;
     const rectW = Math.max(24, Math.min(width - framePad * 2, estimateMonoTextWidth(text, fontSize)));
 
     const idealX = Math.max(framePad, Math.min(width - framePad - rectW, ind.edgeX - rectW / 2));
@@ -470,8 +495,9 @@ export function computeCenterLabelPlacement(params: {
     radiusPx,
   } = params;
 
-  const fontSize = compact ? 11.5 : isNarrow ? 11.5 : 12;
-  const textW = estimateMonoTextWidth(centerName, fontSize);
+  const displayCenterName = abbreviateSurveyLabel(centerName);
+  const fontSize = compact ? 11.5 : isNarrow ? 12 : 13;
+  const textW = estimateMonoTextWidth(displayCenterName, fontSize);
   const halfW = textW / 2;
   const framePad = isNarrow ? 12 : 6;
   const clampedMidX = Math.max(framePad + halfW, Math.min(width - framePad - halfW, cx));
@@ -671,9 +697,10 @@ export function computeSurveyLabelLayout(params: {
 
   for (const m of prioritized) {
     const extras = clusterCounts.get(m.place.id) ?? 0;
+    const abbreviated = abbreviateSurveyLabel(m.place.name);
     const displayName =
-      isNarrow && m.place.name.length > 13 ? `${m.place.name.slice(0, 12).trimEnd()}…` : m.place.name;
-    const text = `${displayName} (${m.distanceMiles} mi${extras > 0 ? ` +${extras}` : ''})`;
+      isNarrow && abbreviated.length > 14 ? `${abbreviated.slice(0, 13).trimEnd()}…` : abbreviated;
+    const text = `${displayName} (${m.distanceMiles}${NBSP}mi${extras > 0 ? ` +${extras}` : ''})`;
     const textW = estimateMonoTextWidth(text, fontSize);
     const preferRight = m.x >= cx;
 

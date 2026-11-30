@@ -250,13 +250,20 @@ function bindStopClicks(map: MapLibreMap, onSelect: (id: string | null) => void)
       return;
     }
     const hits = map.queryRenderedFeatures(event.point, { layers: [STOP_LAYER_ID] });
-    const raw: unknown = hits[0]?.properties?.['id'];
+    const props = hits[0]?.properties as { readonly id?: unknown } | null | undefined;
+    const raw: unknown = props?.id;
     onSelect(typeof raw === 'string' ? raw : null);
   });
 }
 
 function addFamilyLayers(map: MapLibreMap, isDark = false): void {
   const palette = getResolvedThemeColorTokens(isDark);
+  const offlinePalette = getOfflineBasemapPalette(isDark);
+  const hasOfflineBasemap = Boolean(map.getLayer(OFFLINE_BASEMAP_LAYER_IDS.landFill));
+  const labelHaloColor = hasOfflineBasemap ? offlinePalette.land : palette.labelHalo;
+  const labelHaloWidth = hasOfflineBasemap ? (isDark ? 2.2 : 2.0) : isDark ? 1.6 : 1.4;
+  const selectedHaloWidth = hasOfflineBasemap ? 2.2 : 1.8;
+
   map.addLayer({
     id: 'migration-guide',
     type: 'line',
@@ -414,8 +421,9 @@ function addFamilyLayers(map: MapLibreMap, isDark = false): void {
     },
     paint: {
       'text-color': palette.labelColor,
-      'text-halo-color': palette.labelHalo,
-      'text-halo-width': isDark ? 1.6 : 1.4,
+      'text-halo-color': labelHaloColor,
+      'text-halo-width': labelHaloWidth,
+      'text-halo-blur': 0.25,
     },
   });
 
@@ -442,8 +450,9 @@ function addFamilyLayers(map: MapLibreMap, isDark = false): void {
     },
     paint: {
       'text-color': palette.labelColor,
-      'text-halo-color': palette.labelHalo,
-      'text-halo-width': 1.6,
+      'text-halo-color': labelHaloColor,
+      'text-halo-width': selectedHaloWidth,
+      'text-halo-blur': 0.25,
     },
   });
 }
@@ -507,6 +516,10 @@ export function applyMapThemeToLayers(map: MapLibreMap, isDark: boolean): void {
     }
   }
 
+  const labelHaloColor = hasOfflineBasemap ? offlinePalette.land : palette.labelHalo;
+  const labelHaloWidth = hasOfflineBasemap ? (isDark ? 2.2 : 2.0) : isDark ? 1.6 : 1.4;
+  const selectedHaloWidth = hasOfflineBasemap ? 2.2 : 1.8;
+
   paintIfPresent('migration-guide', 'line-color', palette.route);
   paintIfPresent('migration-future', 'circle-color', palette.futureStop);
   paintIfPresent('migration-future', 'circle-stroke-color', palette.futureStopStroke);
@@ -519,11 +532,11 @@ export function applyMapThemeToLayers(map: MapLibreMap, isDark: boolean): void {
   paintIfPresent(STOP_LAYER_ID, 'circle-color', ['coalesce', ['get', 'color'], palette.stopDefault]);
   paintIfPresent(STOP_LAYER_ID, 'circle-stroke-color', palette.stopStroke);
   paintIfPresent('migration-labels', 'text-color', palette.labelColor);
-  paintIfPresent('migration-labels', 'text-halo-color', palette.labelHalo);
-  paintIfPresent('migration-labels', 'text-halo-width', isDark ? 1.6 : 1.4);
+  paintIfPresent('migration-labels', 'text-halo-color', labelHaloColor);
+  paintIfPresent('migration-labels', 'text-halo-width', labelHaloWidth);
   paintIfPresent('migration-label-selected', 'text-color', palette.labelColor);
-  paintIfPresent('migration-label-selected', 'text-halo-color', palette.labelHalo);
-  paintIfPresent('migration-label-selected', 'text-halo-width', 1.6);
+  paintIfPresent('migration-label-selected', 'text-halo-color', labelHaloColor);
+  paintIfPresent('migration-label-selected', 'text-halo-width', selectedHaloWidth);
 }
 
 function isGeoJsonSource(source: Source | undefined): source is GeoJSONSource {

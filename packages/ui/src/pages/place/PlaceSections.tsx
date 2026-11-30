@@ -1,6 +1,6 @@
 import type { ArchiveEvent, MediaItem, Place, SourceRecord } from '@kinloom/core';
 import type React from 'react';
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { DateStamp, PersonPortrait, SourceCitationTag } from '../../components/Atoms.js';
 import { FolioMarginaliaRail, useMarginaliaPreference } from '../../components/FolioMarginalia.js';
@@ -10,6 +10,7 @@ import { useOptionalArchiveData } from '../../context/ArchiveDataContext.js';
 import { useArchiveUi } from '../../context/ArchiveUiContext.js';
 import { cx } from '../../lib/cx.js';
 import { buildEventMarginaliaItems } from '../../lib/marginaliaModel.js';
+import { formatArchivalProse, formatYearSpan } from '../../lib/timeFormatting.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import controlStyles from '../../styles/Controls.module.css';
 import marginaliaStyles from '../../styles/FolioMarginalia.module.css';
@@ -26,7 +27,7 @@ export const PlaceHistoricalProfileSection: React.FC<{
   readonly placePhotoMedia: MediaItem | null;
   readonly sourcesById: Map<string, SourceRecord>;
   readonly baseUrl: string;
-}> = ({ place, placePhotoSrc, placePhotoMedia, sourcesById, baseUrl }) => {
+}> = memo(({ place, placePhotoSrc, placePhotoMedia, sourcesById, baseUrl }) => {
   const [marginaliaEnabled] = useMarginaliaPreference();
   const archiveData = useOptionalArchiveData();
   const { openSourceInspector, openSourceReader } = useArchiveUi();
@@ -85,8 +86,11 @@ export const PlaceHistoricalProfileSection: React.FC<{
         showMarginalia && !hasPhoto ? cx(marginaliaStyles, 'folio-marginalia-main') : 'place-history-copy'
       }
     >
-      {place.summary && <p className={cx(placeStyles, 'place-history-summary')}>{place.summary}</p>}
-      {place.historical_names && place.historical_names.length > 0 && (
+      {place.summary && (
+        <p className={cx(placeStyles, 'place-history-summary')}>{formatArchivalProse(place.summary)}</p>
+      )}
+      {place.historical_names && place.historical_names.length === 0 ? null : place.historical_names &&
+        place.historical_names.length > 0 ? (
         <div
           className={cx(placeStyles, 'place-historical-names')}
           role="region"
@@ -109,7 +113,7 @@ export const PlaceHistoricalProfileSection: React.FC<{
             })}
           </div>
         </div>
-      )}
+      ) : null}
       {place.sources && place.sources.length > 0 && (
         <div
           className={showMarginalia ? cx(marginaliaStyles, 'folio-marginalia-inline-fallback') : undefined}
@@ -129,7 +133,7 @@ export const PlaceHistoricalProfileSection: React.FC<{
           <div className={cx(placeStyles, 'place-history-aside')}>
             <figure className={cx(placeStyles, 'place-history-figure')}>
               <MediaPlayer media={placePhotoMedia} baseUrl={baseUrl} variant="full" />
-              {place.photo_caption && <figcaption>{place.photo_caption}</figcaption>}
+              {place.photo_caption && <figcaption>{formatArchivalProse(place.photo_caption)}</figcaption>}
             </figure>
             {marginaliaRail}
           </div>
@@ -144,13 +148,15 @@ export const PlaceHistoricalProfileSection: React.FC<{
       )}
     </section>
   );
-};
+});
+
+PlaceHistoricalProfileSection.displayName = 'PlaceHistoricalProfileSection';
 
 export const PlaceOccupancySection: React.FC<{
   readonly occupancyRows: PlaceOccupancySummary;
   readonly personThumbMap?: ReadonlyMap<string, string>;
   readonly baseUrl?: string;
-}> = ({ occupancyRows, personThumbMap, baseUrl }) => {
+}> = memo(({ occupancyRows, personThumbMap, baseUrl }) => {
   const spanYears = Math.max(1, occupancyRows.maxYear - occupancyRows.minYear);
   const decadeTicks = computeOccupancyDecadeTicks(occupancyRows.minYear, occupancyRows.maxYear);
   return (
@@ -169,11 +175,12 @@ export const PlaceOccupancySection: React.FC<{
         <span
           style={{
             fontFamily: 'var(--font-mono)',
+            fontVariantNumeric: 'tabular-nums',
             fontSize: '0.78rem',
             color: 'var(--text-secondary)',
           }}
         >
-          {occupancyRows.minYear}–{occupancyRows.maxYear}
+          {formatYearSpan(occupancyRows.minYear, occupancyRows.maxYear)}
         </span>
       </div>
 
@@ -208,8 +215,7 @@ export const PlaceOccupancySection: React.FC<{
             const rawLeftPct = ((row.startYear - occupancyRows.minYear) / spanYears) * 100;
             const widthPct = Math.max(4, (Math.max(1, row.endYear - row.startYear) / spanYears) * 100);
             const leftPct = Math.max(0, Math.min(100 - widthPct, rawLeftPct));
-            const yearLabel =
-              row.startYear === row.endYear ? String(row.startYear) : `${row.startYear}–${row.endYear}`;
+            const yearLabel = formatYearSpan(row.startYear, row.endYear);
             return (
               <Link
                 key={row.person.id}
@@ -254,7 +260,9 @@ export const PlaceOccupancySection: React.FC<{
       )}
     </section>
   );
-};
+});
+
+PlaceOccupancySection.displayName = 'PlaceOccupancySection';
 
 export const PlaceLocalHistorySection: React.FC<{
   readonly localRecords: readonly ArchiveEvent[];
@@ -263,167 +271,174 @@ export const PlaceLocalHistorySection: React.FC<{
   readonly effectiveDecadeFilter: string;
   readonly sourcesById: Map<string, SourceRecord>;
   readonly onSelectDecade: (decade: string) => void;
-}> = ({
-  localRecords,
-  totalScopeRecordCount,
-  recordDecades,
-  effectiveDecadeFilter,
-  sourcesById,
-  onSelectDecade,
-}) => {
-  const [marginaliaEnabled] = useMarginaliaPreference();
-  const archiveData = useOptionalArchiveData();
-  const { openSourceInspector, openSourceReader } = useArchiveUi();
-  const readableSourceIds = archiveData?.readableSourceIds ?? EMPTY_READABLE_IDS;
+}> = memo(
+  ({
+    localRecords,
+    totalScopeRecordCount,
+    recordDecades,
+    effectiveDecadeFilter,
+    sourcesById,
+    onSelectDecade,
+  }) => {
+    const [marginaliaEnabled] = useMarginaliaPreference();
+    const archiveData = useOptionalArchiveData();
+    const { openSourceInspector, openSourceReader } = useArchiveUi();
+    const readableSourceIds = archiveData?.readableSourceIds ?? EMPTY_READABLE_IDS;
 
-  if (totalScopeRecordCount === 0) {
-    return null;
-  }
-  return (
-    <section className={cx(layoutStyles, 'place-map-box')}>
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: 10,
-          marginBottom: 12,
-        }}
-      >
-        <h2 style={{ fontFamily: 'var(--font-serif)', margin: 0 }}>
-          {KINLOOM_VOCABULARY.place.localHistoryHeading}
-        </h2>
-        <div className={cx(controlStyles, 'filter-bar place-decade-bar print-hide')} style={{ margin: 0 }}>
-          <button
-            type="button"
-            className={cx(controlStyles, `pill-btn ${effectiveDecadeFilter === 'all' ? 'active' : ''}`)}
-            aria-pressed={effectiveDecadeFilter === 'all'}
-            onClick={() => {
-              onSelectDecade('all');
-            }}
-          >
-            All Decades
-          </button>
-          {recordDecades.map((d) => (
+    if (totalScopeRecordCount === 0) {
+      return null;
+    }
+    return (
+      <section className={cx(layoutStyles, 'place-map-box')}>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 10,
+            marginBottom: 12,
+          }}
+        >
+          <h2 style={{ fontFamily: 'var(--font-serif)', margin: 0 }}>
+            {KINLOOM_VOCABULARY.place.localHistoryHeading}
+          </h2>
+          <div className={cx(controlStyles, 'filter-bar place-decade-bar print-hide')} style={{ margin: 0 }}>
             <button
-              key={d}
               type="button"
-              className={cx(controlStyles, `pill-btn ${effectiveDecadeFilter === String(d) ? 'active' : ''}`)}
-              aria-pressed={effectiveDecadeFilter === String(d)}
+              className={cx(controlStyles, `pill-btn ${effectiveDecadeFilter === 'all' ? 'active' : ''}`)}
+              aria-pressed={effectiveDecadeFilter === 'all'}
               onClick={() => {
-                onSelectDecade(String(d));
+                onSelectDecade('all');
               }}
             >
-              {d}s
+              All Decades
             </button>
-          ))}
-        </div>
-      </div>
-
-      {localRecords.length === 0 ? (
-        <p className={cx(controlStyles, 'empty-ring-note')}>{KINLOOM_VOCABULARY.place.localHistoryEmpty}</p>
-      ) : (
-        <div style={{ display: 'grid', gap: 12 }}>
-          {localRecords.map((ev) => {
-            const marginaliaItems = buildEventMarginaliaItems({
-              sources: ev.sources,
-              alternateDates: ev.alternate_dates,
-              alternatePlaces: ev.alternate_places,
-              factConflicts: ev.fact_conflicts,
-              sourcesById,
-              readableSourceIds,
-            });
-            const showMarginalia = marginaliaEnabled && marginaliaItems.length > 0;
-            const mainContent = (
-              <>
-                <div className={cx(milestoneStyles, 'story-card-top')}>
-                  <DateStamp displayDate={ev.display_date} edtf={ev.edtf_date} />
-                </div>
-                <h3 style={{ fontFamily: 'var(--font-serif)', margin: '0 0 6px', fontSize: '1.02rem' }}>
-                  {ev.title}
-                </h3>
-                <p style={{ margin: 0, fontSize: '0.9rem' }}>{ev.summary}</p>
-                {ev.source_url && (
-                  <div className={'print-hide'} style={{ marginTop: 8 }}>
-                    <a
-                      href={ev.source_url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className={cx(controlStyles, 'pill-btn')}
-                      style={{ textDecoration: 'none' }}
-                    >
-                      View External Record ↗
-                    </a>
-                  </div>
+            {recordDecades.map((d) => (
+              <button
+                key={d}
+                type="button"
+                className={cx(
+                  controlStyles,
+                  `pill-btn ${effectiveDecadeFilter === String(d) ? 'active' : ''}`
                 )}
-                <div
-                  className={
-                    showMarginalia ? cx(marginaliaStyles, 'folio-marginalia-inline-fallback') : undefined
-                  }
-                >
-                  <SourceCitationTag
-                    sources={ev.sources}
-                    alternateDates={ev.alternate_dates}
-                    alternatePlaces={ev.alternate_places}
-                    factConflicts={ev.fact_conflicts}
-                    sourcesById={sourcesById}
-                    eventId={ev.id}
-                  />
-                </div>
-              </>
-            );
+                aria-pressed={effectiveDecadeFilter === String(d)}
+                onClick={() => {
+                  onSelectDecade(String(d));
+                }}
+              >
+                {d}s
+              </button>
+            ))}
+          </div>
+        </div>
 
-            return (
-              <article key={ev.id} className={cx(milestoneStyles, 'story-card')} style={{ padding: 14 }}>
-                {showMarginalia ? (
-                  <div className={cx(marginaliaStyles, 'folio-marginalia-row')}>
-                    <div className={cx(marginaliaStyles, 'folio-marginalia-main')}>{mainContent}</div>
-                    <FolioMarginaliaRail
-                      items={marginaliaItems}
-                      ariaLabel={`Citations and notes for ${ev.title}`}
-                      onInspectCitation={(item) => {
-                        openSourceInspector({
-                          sourceId: item.sourceId,
-                          eventId: ev.id,
-                          citationDetail: item.callNumberOrDetail ?? undefined,
-                          claimedDate: item.claimedDate ?? undefined,
-                          scanUrl: item.scanUrl ?? undefined,
-                          scanTitle: item.scanTitle ?? undefined,
-                          confidence: item.confidence,
-                        });
-                      }}
-                      onInspectDiscrepancy={(item) => {
-                        openSourceInspector({
-                          sourceId: item.sourceId,
-                          eventId: ev.id,
-                          citationDetail: item.note,
-                          claimedDate: item.category === 'date' ? item.claim : undefined,
-                        });
-                      }}
-                      onReadSource={(sourceId) => {
-                        openSourceReader({ sourceId, eventId: ev.id });
-                      }}
-                      onOpenScan={(item) => {
-                        openSourceInspector({
-                          sourceId: item.sourceId,
-                          eventId: ev.id,
-                          citationDetail: item.callNumberOrDetail ?? undefined,
-                          claimedDate: item.claimedDate ?? undefined,
-                          scanUrl: item.scanUrl ?? undefined,
-                          scanTitle: item.scanTitle ?? undefined,
-                          confidence: item.confidence,
-                        });
-                      }}
+        {localRecords.length === 0 ? (
+          <p className={cx(controlStyles, 'empty-ring-note')}>{KINLOOM_VOCABULARY.place.localHistoryEmpty}</p>
+        ) : (
+          <div style={{ display: 'grid', gap: 12 }}>
+            {localRecords.map((ev) => {
+              const marginaliaItems = buildEventMarginaliaItems({
+                sources: ev.sources,
+                alternateDates: ev.alternate_dates,
+                alternatePlaces: ev.alternate_places,
+                factConflicts: ev.fact_conflicts,
+                sourcesById,
+                readableSourceIds,
+              });
+              const showMarginalia = marginaliaEnabled && marginaliaItems.length > 0;
+              const mainContent = (
+                <>
+                  <div className={cx(milestoneStyles, 'story-card-top')}>
+                    <DateStamp displayDate={ev.display_date} edtf={ev.edtf_date} />
+                  </div>
+                  <h3 style={{ fontFamily: 'var(--font-serif)', margin: '0 0 6px', fontSize: '1.02rem' }}>
+                    {formatArchivalProse(ev.title)}
+                  </h3>
+                  <p style={{ margin: 0, fontSize: '0.9rem' }}>{formatArchivalProse(ev.summary)}</p>
+                  {ev.source_url && (
+                    <div className={'print-hide'} style={{ marginTop: 8 }}>
+                      <a
+                        href={ev.source_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className={cx(controlStyles, 'pill-btn')}
+                        style={{ textDecoration: 'none' }}
+                      >
+                        View External Record ↗
+                      </a>
+                    </div>
+                  )}
+                  <div
+                    className={
+                      showMarginalia ? cx(marginaliaStyles, 'folio-marginalia-inline-fallback') : undefined
+                    }
+                  >
+                    <SourceCitationTag
+                      sources={ev.sources}
+                      alternateDates={ev.alternate_dates}
+                      alternatePlaces={ev.alternate_places}
+                      factConflicts={ev.fact_conflicts}
+                      sourcesById={sourcesById}
+                      eventId={ev.id}
                     />
                   </div>
-                ) : (
-                  mainContent
-                )}
-              </article>
-            );
-          })}
-        </div>
-      )}
-    </section>
-  );
-};
+                </>
+              );
+
+              return (
+                <article key={ev.id} className={cx(milestoneStyles, 'story-card')} style={{ padding: 14 }}>
+                  {showMarginalia ? (
+                    <div className={cx(marginaliaStyles, 'folio-marginalia-row')}>
+                      <div className={cx(marginaliaStyles, 'folio-marginalia-main')}>{mainContent}</div>
+                      <FolioMarginaliaRail
+                        items={marginaliaItems}
+                        ariaLabel={`Citations and notes for ${ev.title}`}
+                        onInspectCitation={(item) => {
+                          openSourceInspector({
+                            sourceId: item.sourceId,
+                            eventId: ev.id,
+                            citationDetail: item.callNumberOrDetail ?? undefined,
+                            claimedDate: item.claimedDate ?? undefined,
+                            scanUrl: item.scanUrl ?? undefined,
+                            scanTitle: item.scanTitle ?? undefined,
+                            confidence: item.confidence,
+                          });
+                        }}
+                        onInspectDiscrepancy={(item) => {
+                          openSourceInspector({
+                            sourceId: item.sourceId,
+                            eventId: ev.id,
+                            citationDetail: item.note,
+                            claimedDate: item.category === 'date' ? item.claim : undefined,
+                          });
+                        }}
+                        onReadSource={(sourceId) => {
+                          openSourceReader({ sourceId, eventId: ev.id });
+                        }}
+                        onOpenScan={(item) => {
+                          openSourceInspector({
+                            sourceId: item.sourceId,
+                            eventId: ev.id,
+                            citationDetail: item.callNumberOrDetail ?? undefined,
+                            claimedDate: item.claimedDate ?? undefined,
+                            scanUrl: item.scanUrl ?? undefined,
+                            scanTitle: item.scanTitle ?? undefined,
+                            confidence: item.confidence,
+                          });
+                        }}
+                      />
+                    </div>
+                  ) : (
+                    mainContent
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+    );
+  }
+);
+
+PlaceLocalHistorySection.displayName = 'PlaceLocalHistorySection';

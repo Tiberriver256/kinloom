@@ -1,15 +1,16 @@
 import type { ArchiveEvent } from '@kinloom/core';
 import {
   buildPersonThumbMap,
+  classifyMigrationStage,
   computeTimeSnapshot,
+  DEFAULT_MIGRATION_ERAS,
   getSuggestedSnapshotYears,
-  parseTimeYearParam,
   pickDefaultSnapshotYear,
   TIME_MAX_YEAR,
   TIME_MIN_YEAR,
 } from '@kinloom/core';
 import type React from 'react';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { EmptyStateNotice } from '../components/Atoms.js';
 import atomStyles from '../components/Atoms.module.css';
@@ -22,8 +23,16 @@ import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
 import { cx, joinClasses } from '../lib/cx.js';
 import {
   buildRidgelineGeometry,
+  buildTimeSearchParams,
   cleanTimeActivityNote,
   computeArchiveYearDensity,
+  computeRangeValueFromPointer,
+  filterTimeSnapshotByCategory,
+  formatArchivalProse,
+  formatCountWithUnit,
+  formatYearSpan,
+  parseTimeSearchParams,
+  type TimeCategoryFilter,
 } from '../lib/timeFormatting.js';
 import { formatReaderLoadError, KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
 import controlStyles from '../styles/Controls.module.css';
@@ -36,8 +45,7 @@ export const TimePage: React.FC = () => {
   const { siteConfig, baseUrl, bundle, placesById, capabilities, loading, error, reloadArchive } =
     useArchiveData();
   const onboarding = useOptionalOnboarding();
-  const [searchParams] = useSearchParams();
-  const [year, setYear] = useState<number | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
   const [yearSheetOpen, setYearSheetOpen] = useState(false);
   const [moreYearsOpen, setMoreYearsOpen] = useState(false);
   const [worldExpanded, setWorldExpanded] = useState(false);
@@ -45,6 +53,7 @@ export const TimePage: React.FC = () => {
   const moreYearsWrapRef = useRef<HTMLDivElement | null>(null);
   const moreYearsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const sheetCloseBtnRef = useRef<HTMLButtonElement | null>(null);
+  const activePointerIdRef = useRef<number | null>(null);
   const yearSheetRef = useDialogFocusTrap<HTMLDivElement>({
     open: yearSheetOpen,
     onClose: () => {
@@ -53,12 +62,25 @@ export const TimePage: React.FC = () => {
     initialFocusRef: sheetCloseBtnRef,
   });
 
-  if (bundle && year === null) {
-    setYear(
-      parseTimeYearParam(searchParams.get('year')) ??
-        pickDefaultSnapshotYear(bundle, placesById, siteConfig.anchorYears)
-    );
-  }
+  const migrationEras = useMemo(
+    () => (siteConfig.migrationEras.length > 0 ? siteConfig.migrationEras : DEFAULT_MIGRATION_ERAS),
+    [siteConfig.migrationEras]
+  );
+
+  const validEraIds = useMemo(() => new Set(migrationEras.map((era) => era.id)), [migrationEras]);
+
+  const {
+    year: urlYear,
+    category,
+    era,
+  } = useMemo(() => parseTimeSearchParams(searchParams, validEraIds), [searchParams, validEraIds]);
+
+  const defaultYear = useMemo(() => {
+    if (!bundle) {
+      return null;
+    }
+    return pickDefaultSnapshotYear(bundle, placesById, siteConfig.anchorYears);
+  }, [bundle, placesById, siteConfig.anchorYears]);
 
   useEffect(() => {
     if (typeof document === 'undefined') {
@@ -78,7 +100,94 @@ export const TimePage: React.FC = () => {
     return getSuggestedSnapshotYears(bundle, placesById, siteConfig.anchorYears);
   }, [bundle, placesById, siteConfig.anchorYears]);
 
-  const activeYear = year ?? suggestedYears[0]?.year ?? 1860;
+  const activeYear = urlYear ?? defaultYear ?? suggestedYears[0]?.year ?? 1860;
+
+  useEffect(() => {
+    if (!bundle || urlYear !== null) {
+      return;
+    }
+    setSearchParams(buildTimeSearchParams({ year: activeYear, category, era }), { replace: true });
+  }, [bundle, urlYear, activeYear, category, era, setSearchParams]);
+
+  const commitTimeQuery = useCallback(
+    (patch: Partial<{ year: number; category: TimeCategoryFilter; era: string }>, replace = false) => {
+      const nextParams = buildTimeSearchParams({
+        year: patch.year ?? activeYear,
+        category: patch.category ?? category,
+        era: patch.era ?? era,
+      });
+      setSearchParams(nextParams, { replace });
+    },
+    [activeYear, category, era, setSearchParams]
+  );
+
+  const selectYear = useCallback(
+    (nextYear: number, replace = false) => {
+      commitTimeQuery({ year: nextYear }, replace);
+    },
+    [commitTimeQuery]
+  );
+
+  const scrubSliderAtClientX = useCallback(
+    (inputEl: HTMLInputElement, clientX: number) => {
+      const rect = inputEl.getBoundingClientRect();
+      const nextVal = computeRangeValueFromPointer({
+        clientX,
+        trackLeft: rect.left,
+        trackWidth: rect.width,
+        min: TIME_MIN_YEAR,
+        max: TIME_MAX_YEAR,
+        step: 1,
+        thumbSizePx: 18,
+      });
+      if (nextVal !== null && nextVal !== activeYear) {
+        selectYear(nextVal, true);
+        onboarding?.recordSignal('map_or_time_interact');
+      }
+    },
+    [activeYear, selectYear, onboarding]
+  );
+
+  const handleSliderPointerDown = useCallback(
+    (event: React.PointerEvent<HTMLInputElement>) => {
+      activePointerIdRef.current = event.pointerId;
+      if (typeof event.currentTarget.setPointerCapture === 'function') {
+        try {
+          event.currentTarget.setPointerCapture(event.pointerId);
+        } catch {
+          // Synthetic test events may omit an active pointer entry
+        }
+      }
+      scrubSliderAtClientX(event.currentTarget, event.clientX);
+    },
+    [scrubSliderAtClientX]
+  );
+
+  const handleSliderPointerMove = useCallback(
+    (event: React.PointerEvent<HTMLInputElement>) => {
+      if (activePointerIdRef.current !== event.pointerId) {
+        return;
+      }
+      scrubSliderAtClientX(event.currentTarget, event.clientX);
+    },
+    [scrubSliderAtClientX]
+  );
+
+  const releaseSliderPointer = useCallback((event: React.PointerEvent<HTMLInputElement>) => {
+    if (activePointerIdRef.current !== event.pointerId) {
+      return;
+    }
+    activePointerIdRef.current = null;
+    if (typeof event.currentTarget.releasePointerCapture === 'function') {
+      try {
+        if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+          event.currentTarget.releasePointerCapture(event.pointerId);
+        }
+      } catch {
+        // Ignore if already released
+      }
+    }
+  }, []);
 
   const { primaryAnchors, overflowAnchors } = useMemo(
     () => partitionDesktopAnchors(suggestedYears, activeYear),
@@ -119,16 +228,7 @@ export const TimePage: React.FC = () => {
     }
   }, [overflowAnchors.length, moreYearsOpen]);
 
-  useEffect(() => {
-    if (year === null || !window.location.pathname.endsWith('/time')) {
-      return;
-    }
-    const url = new URL(window.location.href);
-    url.searchParams.set('year', String(year));
-    window.history.replaceState(window.history.state, '', url.toString());
-  }, [year]);
-
-  const snapshot = useMemo(() => {
+  const rawSnapshot = useMemo(() => {
     if (!bundle) {
       return null;
     }
@@ -141,6 +241,34 @@ export const TimePage: React.FC = () => {
     }
     return new Map(bundle.events.map((ev) => [ev.id, ev]));
   }, [bundle]);
+
+  const snapshot = useMemo(() => {
+    if (!rawSnapshot) {
+      return null;
+    }
+    return filterTimeSnapshotByCategory({
+      snapshot: rawSnapshot,
+      category,
+      era,
+      eventsById,
+      placesById,
+      migrationEras,
+    });
+  }, [rawSnapshot, category, era, eventsById, placesById, migrationEras]);
+
+  const availableErasInYear = useMemo(() => {
+    if (!rawSnapshot) {
+      return [];
+    }
+    const stageCounts = new Map<string, number>();
+    for (const lane of rawSnapshot.lanes) {
+      const stageId = classifyMigrationStage(lane.place, migrationEras, rawSnapshot.year);
+      stageCounts.set(stageId, (stageCounts.get(stageId) ?? 0) + lane.people.length);
+    }
+    return migrationEras
+      .filter((item) => (stageCounts.get(item.id) ?? 0) > 0 || item.id === era)
+      .map((item) => ({ id: item.id, label: item.label, count: stageCounts.get(item.id) ?? 0 }));
+  }, [rawSnapshot, migrationEras, era]);
 
   const yearDensity = useMemo(() => {
     if (!bundle) {
@@ -192,6 +320,7 @@ export const TimePage: React.FC = () => {
   const extraMacroCount = snapshot ? Math.max(0, snapshot.macroEvents.length - 1) : 0;
   const fallbackAnchorA = suggestedYears[0]?.year;
   const fallbackAnchorB = suggestedYears[1]?.year;
+  const hasTimelineFilters = category !== 'all' || era !== 'all';
 
   return (
     <div>
@@ -215,7 +344,8 @@ export const TimePage: React.FC = () => {
             </div>
             {snapshot && (
               <div className={cx(timeStyles, 'time-header-summary')} aria-live="polite">
-                {locatedCount} located · {townCount} {townCount === 1 ? 'town' : 'towns'}
+                {locatedCount}
+                {'\u00A0'}located · {formatCountWithUnit(townCount, 'town')}
               </div>
             )}
           </div>
@@ -253,7 +383,7 @@ export const TimePage: React.FC = () => {
                 disabled={prevAnchorYear === null}
                 onClick={() => {
                   if (prevAnchorYear !== null) {
-                    setYear(prevAnchorYear);
+                    selectYear(prevAnchorYear, false);
                     setYearSheetOpen(false);
                   }
                 }}
@@ -274,7 +404,7 @@ export const TimePage: React.FC = () => {
                 disabled={nextAnchorYear === null}
                 onClick={() => {
                   if (nextAnchorYear !== null) {
-                    setYear(nextAnchorYear);
+                    selectYear(nextAnchorYear, false);
                     setYearSheetOpen(false);
                   }
                 }}
@@ -284,7 +414,10 @@ export const TimePage: React.FC = () => {
             </div>
             <button
               type="button"
-              className={cx(scrubberStyles, 'time-dock-jump-btn')}
+              className={cx(
+                scrubberStyles,
+                `time-dock-jump-btn${hasTimelineFilters ? ' has-active-filter' : ''}`
+              )}
               aria-expanded={yearSheetOpen}
               aria-controls="time-anchor-sheet"
               onClick={() => {
@@ -343,9 +476,18 @@ export const TimePage: React.FC = () => {
                       y1={0}
                       x2={ridgeline.activeX}
                       y2={28}
+                      stroke="var(--surface-canvas)"
+                      strokeWidth="3.2"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                    <line
+                      x1={ridgeline.activeX}
+                      y1={0}
+                      x2={ridgeline.activeX}
+                      y2={28}
                       stroke="var(--accent-primary)"
-                      strokeOpacity="0.6"
-                      strokeWidth="1.2"
+                      strokeOpacity="0.72"
+                      strokeWidth="1.4"
                       vectorEffect="non-scaling-stroke"
                     />
                   </svg>
@@ -356,8 +498,13 @@ export const TimePage: React.FC = () => {
                   max={TIME_MAX_YEAR}
                   step={1}
                   value={activeYear}
+                  onPointerDown={handleSliderPointerDown}
+                  onPointerMove={handleSliderPointerMove}
+                  onPointerUp={releaseSliderPointer}
+                  onPointerCancel={releaseSliderPointer}
+                  onLostPointerCapture={releaseSliderPointer}
                   onChange={(e) => {
-                    setYear(Number(e.target.value));
+                    selectYear(Number(e.target.value), true);
                     onboarding?.recordSignal('map_or_time_interact');
                   }}
                   className={cx(scrubberStyles, 'ink-range-slider')}
@@ -384,7 +531,7 @@ export const TimePage: React.FC = () => {
                         `time-anchor-btn ${activeYear === m.year ? 'active' : ''}`
                       )}
                       onClick={() => {
-                        setYear(m.year);
+                        selectYear(m.year, false);
                         setYearSheetOpen(false);
                         setMoreYearsOpen(false);
                       }}
@@ -432,7 +579,7 @@ export const TimePage: React.FC = () => {
                                 `time-more-year-item${activeYear === m.year ? ' active' : ''}`
                               )}
                               onClick={() => {
-                                setYear(m.year);
+                                selectYear(m.year, false);
                                 setMoreYearsOpen(false);
                                 onboarding?.recordSignal('map_or_time_interact');
                               }}
@@ -453,6 +600,56 @@ export const TimePage: React.FC = () => {
                     </div>
                   )}
                 </div>
+              </div>
+            )}
+
+            {rawSnapshot && (rawSnapshot.lanes.length > 0 || hasTimelineFilters) && (
+              <div className={cx(scrubberStyles, 'time-filter-row')}>
+                <div
+                  className={cx(scrubberStyles, 'time-filter-pills')}
+                  role="group"
+                  aria-label="Filter timeline entries"
+                >
+                  {(
+                    [
+                      ['all', 'All records'],
+                      ['milestones', `In ${activeYear}`],
+                      ['residence', 'Residences'],
+                      ['cited', 'Cited only'],
+                      ['context', 'Local news'],
+                    ] as const
+                  ).map(([catId, label]) => (
+                    <button
+                      key={catId}
+                      type="button"
+                      aria-pressed={category === catId}
+                      className={cx(scrubberStyles, `time-filter-pill${category === catId ? ' active' : ''}`)}
+                      onClick={() => {
+                        commitTimeQuery({ category: catId }, false);
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                {(availableErasInYear.length > 1 || era !== 'all') && (
+                  <select
+                    className={cx(scrubberStyles, 'time-era-select')}
+                    aria-label="Filter timeline by migration era"
+                    value={era}
+                    onChange={(e) => {
+                      commitTimeQuery({ era: e.target.value }, false);
+                    }}
+                  >
+                    <option value="all">All Eras</option>
+                    {availableErasInYear.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label} ({opt.count})
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
             )}
           </div>
@@ -497,7 +694,7 @@ export const TimePage: React.FC = () => {
                   <span className={cx(scrubberStyles, 'time-macro-toggle-main')}>
                     <span className={cx(scrubberStyles, 'time-macro-toggle-tag')}>World</span>
                     <strong className={cx(scrubberStyles, 'time-macro-toggle-title')}>
-                      {primaryMacroEvent.title}
+                      {formatArchivalProse(primaryMacroEvent.title)}
                     </strong>
                     {extraMacroCount > 0 && (
                       <span className={cx(scrubberStyles, 'time-macro-toggle-more')}>+{extraMacroCount}</span>
@@ -512,9 +709,12 @@ export const TimePage: React.FC = () => {
                   {snapshot.macroEvents.map((ev) => (
                     <div key={ev.id} className={cx(timeStyles, 'time-macro-item')}>
                       <span className={cx(timeStyles, 'time-macro-year')}>{ev.display_date}</span>
-                      <strong>{ev.title}</strong>
+                      <strong>{formatArchivalProse(ev.title)}</strong>
                       {ev.summary && (
-                        <span className={cx(timeStyles, 'time-macro-summary')}> — {ev.summary}</span>
+                        <span className={cx(timeStyles, 'time-macro-summary')}>
+                          {' '}
+                          — {formatArchivalProse(ev.summary)}
+                        </span>
                       )}
                     </div>
                   ))}
@@ -523,7 +723,25 @@ export const TimePage: React.FC = () => {
             )}
 
             {snapshot.lanes.length === 0 ? (
-              bundle && bundle.events.length === 0 && suggestedYears.length === 0 ? (
+              hasTimelineFilters && rawSnapshot && rawSnapshot.lanes.length > 0 ? (
+                <section className={cx(timeStyles, 'time-empty-state')}>
+                  <EmptyStateNotice
+                    title={`No ${activeYear} records match the active timeline filter.`}
+                    body="Clear the category or migration era filter to view all documented locations for this year."
+                    action={
+                      <button
+                        type="button"
+                        className={cx(controlStyles, 'pill-btn')}
+                        onClick={() => {
+                          commitTimeQuery({ category: 'all', era: 'all' }, false);
+                        }}
+                      >
+                        Reset timeline filters
+                      </button>
+                    }
+                  />
+                </section>
+              ) : bundle && bundle.events.length === 0 && suggestedYears.length === 0 ? (
                 <section className={cx(timeStyles, 'time-empty-state')}>
                   <EmptyStateNotice
                     eyebrow="Timeline"
@@ -570,7 +788,7 @@ export const TimePage: React.FC = () => {
                           type="button"
                           className={cx(atomStyles, 'ink-inline-btn')}
                           onClick={() => {
-                            setYear(fallbackAnchorA);
+                            selectYear(fallbackAnchorA, false);
                             onboarding?.recordSignal('map_or_time_interact');
                           }}
                         >
@@ -584,7 +802,7 @@ export const TimePage: React.FC = () => {
                           type="button"
                           className={cx(atomStyles, 'ink-inline-btn')}
                           onClick={() => {
-                            setYear(fallbackAnchorB);
+                            selectYear(fallbackAnchorB, false);
                             onboarding?.recordSignal('map_or_time_interact');
                           }}
                         >
@@ -610,9 +828,7 @@ export const TimePage: React.FC = () => {
                         <div className={cx(timeStyles, 'time-lane-sub')}>{lane.place.full_name}</div>
                       </div>
                       <div className={cx(timeStyles, 'time-lane-meta')}>
-                        <span>
-                          {lane.people.length} {lane.people.length === 1 ? 'relative' : 'relatives'}
-                        </span>
+                        <span>{formatCountWithUnit(lane.people.length, 'relative')}</span>
                       </div>
                     </div>
 
@@ -675,8 +891,8 @@ export const TimePage: React.FC = () => {
                           {entry.person.full_name}
                         </span>
                         <span className={cx(timeStyles, 'time-unlocated-years')}>
-                          {entry.age === null ? '' : `age ${entry.age} · `}
-                          {entry.person.birth_year || '?'}–{entry.person.death_year || '?'}
+                          {entry.age === null ? '' : `age\u00A0${entry.age} · `}
+                          {formatYearSpan(entry.person.birth_year || '?', entry.person.death_year || '?')}
                         </span>
                         <span className={cx(timeStyles, 'time-unlocated-note')}>
                           {cleanTimeActivityNote(entry.activityNote, sourceEvent)}

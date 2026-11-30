@@ -1,0 +1,422 @@
+/** @vitest-environment jsdom */
+import type { ArchiveBundle, KinloomSiteConfig } from '@kinloom/core';
+import { compileArchive, computeTimeSnapshot, parseKinloomConfig } from '@kinloom/core';
+import type React from 'react';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ArchiveProvider } from '../../context/ArchiveProvider.js';
+import {
+  buildTimeSearchParams,
+  computeArchiveYearDensity,
+  computeRangeValueFromPointer,
+  filterTimeSnapshotByCategory,
+  formatArchivalProse,
+  formatCountWithUnit,
+  formatGeographicCoordinates,
+  formatYearSpan,
+  parseTimeSearchParams,
+} from '../../lib/timeFormatting.js';
+import { TimePage } from '../TimePage.js';
+
+declare global {
+  var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
+}
+
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+const cleanups: Array<() => void> = [];
+
+function mountEl(element: React.ReactElement): HTMLDivElement {
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  act(() => {
+    root.render(element);
+  });
+  cleanups.push(() => {
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+  });
+  return container;
+}
+
+afterEach(() => {
+  while (cleanups.length > 0) {
+    cleanups.pop()?.();
+  }
+  vi.restoreAllMocks();
+});
+
+const TimeHistoryHarness: React.FC = () => {
+  const loc = useLocation();
+  const navigate = useNavigate();
+  return (
+    <>
+      <output data-testid="time-url">{`${loc.pathname}${loc.search}`}</output>
+      <button
+        type="button"
+        data-testid="time-back"
+        onClick={() => {
+          navigate(-1);
+        }}
+      >
+        Back
+      </button>
+    </>
+  );
+};
+
+const SITE_CONFIG: KinloomSiteConfig = parseKinloomConfig({
+  site: {
+    title: 'Alder Timeline',
+    familyName: 'Alder',
+    gedcomSourceName: 'ALDER_TIME_TEST',
+  },
+  anchorYears: [
+    { year: 1850, label: '1850' },
+    { year: 1880, label: '1880' },
+  ],
+  migrationEras: [
+    { id: 'east', label: 'Eastern Seaboard', minLng: -78, maxLng: -68 },
+    { id: 'midwest', label: 'Great Lakes & Midwest', minLng: -92, maxLng: -80 },
+  ],
+});
+
+const { bundle: TIME_BUNDLE }: { bundle: ArchiveBundle } = compileArchive({
+  siteConfig: SITE_CONFIG,
+  mode: 'public',
+  places: [
+    {
+      id: 'pl_albany',
+      slug: 'albany',
+      name: 'Albany',
+      full_name: 'Albany, New York, USA',
+      place_type: 'town',
+      parent_id: null,
+      lat: 42.65,
+      lng: -73.75,
+    },
+    {
+      id: 'pl_springfield',
+      slug: 'springfield',
+      name: 'Springfield',
+      full_name: 'Springfield, Sangamon County, Illinois, USA',
+      place_type: 'town',
+      parent_id: null,
+      lat: 39.78,
+      lng: -89.65,
+    },
+  ],
+  sources: [
+    { id: 'src_1', citation: '1880 Federal Census', source_type: 'census', has_primary_source: true },
+  ],
+  people: [
+    {
+      id: 'per_1',
+      slug: 'henry-alder',
+      full_name: 'Henry Alder',
+      given_name: 'Henry',
+      surname: 'Alder',
+      alt_names: [],
+      sex: 'M',
+      is_living: false,
+      lineage_group: 'ancestor',
+      birth_edtf: '1830',
+      death_edtf: '1905',
+      portrait_url: null,
+    },
+    {
+      id: 'per_2',
+      slug: 'clara-alder',
+      full_name: 'Clara Alder',
+      given_name: 'Clara',
+      surname: 'Alder',
+      alt_names: [],
+      sex: 'F',
+      is_living: false,
+      lineage_group: 'ancestor',
+      birth_edtf: '1835',
+      death_edtf: '1910',
+      portrait_url: null,
+    },
+  ],
+  events: [
+    {
+      id: 'evt_1850',
+      title: 'Marriage in Albany',
+      summary: `Married at St. Peter's Church in 1850-1851...`,
+      event_kind: 'point_event',
+      scope: 'family',
+      edtf_date: '1850',
+      place_id: 'pl_albany',
+      participants: [
+        { person_id: 'per_1', role: 'groom' },
+        { person_id: 'per_2', role: 'bride' },
+      ],
+      sources: [{ source_id: 'src_1', confidence: 'high' }],
+    },
+    {
+      id: 'evt_1880_east',
+      title: "Albany clerk's entry",
+      summary: `"Recorded" in '80 register near 42°39'00"N, 73°45'00"W.`,
+      event_kind: 'point_event',
+      scope: 'personal',
+      edtf_date: '1880',
+      place_id: 'pl_albany',
+      participants: [{ person_id: 'per_1', role: 'principal' }],
+      sources: [{ source_id: 'src_1', confidence: 'high' }],
+    },
+    {
+      id: 'evt_1880_midwest',
+      title: 'Residence in Springfield',
+      summary: 'Settled on homestead.',
+      event_kind: 'residence_anchor',
+      scope: 'family',
+      edtf_date: '1880',
+      place_id: 'pl_springfield',
+      participants: [{ person_id: 'per_2', role: 'head' }],
+      sources: [{ source_id: 'src_1', confidence: 'high' }],
+    },
+    {
+      id: 'evt_1880_local',
+      title: "Winter storm of '80",
+      summary: 'Heavy snow across Sangamon County...',
+      event_kind: 'point_event',
+      scope: 'local',
+      edtf_date: '1880',
+      place_id: 'pl_springfield',
+      participants: [],
+      sources: [],
+    },
+    {
+      id: 'evt_1880_world',
+      title: "Edison's lamp patent",
+      summary: 'Incandescent patent granted in 1879-1880...',
+      event_kind: 'point_event',
+      scope: 'national',
+      edtf_date: '1880',
+      place_id: null,
+      participants: [],
+      sources: [],
+    },
+  ],
+  kinship: [],
+});
+
+describe('timeFormatting typography, coordinates, pointer range math, and snapshot filtering', () => {
+  it('formats NBSP counts, year spans, straight-prime coordinates, curly prose, and pointer scrubbing', () => {
+    expect(formatCountWithUnit(1, 'event')).toBe('1\u00A0event');
+    expect(formatCountWithUnit(12, 'event')).toBe('12\u00A0events');
+    expect(formatCountWithUnit(Number.NaN, 'person', 'people')).toBe('0\u00A0people');
+
+    expect(formatYearSpan(null, undefined, 'Undated')).toBe('Undated');
+    expect(formatYearSpan(null, 1880)).toBe('1880');
+    expect(formatYearSpan(1880, null)).toBe('1880');
+    expect(formatYearSpan(1880, 1880)).toBe('1880');
+    expect(formatYearSpan(1850, 1880)).toBe('1850–1880');
+
+    expect(formatGeographicCoordinates(39.78, -89.65, 'decimal')).toBe('39.78°N, 89.65°W');
+    expect(formatGeographicCoordinates(-33.8688, 151.2093, 'decimal')).toBe('33.87°S, 151.21°E');
+    expect(formatGeographicCoordinates(39.78, -89.65, 'dms')).toBe(`39°46'48"N, 89°39'00"W`);
+    expect(formatGeographicCoordinates(Number.NaN, Number.POSITIVE_INFINITY, 'dms')).toBe(
+      `0°00'00"N, 0°00'00"E`
+    );
+
+    expect(formatArchivalProse('')).toBe('');
+    const formatted = formatArchivalProse(
+      `St. Andrew's "Old Parish" '49... 1861-1865 at 39°46'48"N, 89°39'00"W and 'quiet' lane.`
+    );
+    expect(formatted).toBe(
+      `St. Andrew’s “Old Parish” ’49… 1861–1865 at 39°46'48"N, 89°39'00"W and ‘quiet’ lane.`
+    );
+
+    expect(
+      computeRangeValueFromPointer({ clientX: 50, trackLeft: 0, trackWidth: 0, min: 0, max: 10 })
+    ).toBeNull();
+    expect(computeRangeValueFromPointer({ clientX: 50, trackLeft: 0, trackWidth: 100, min: 5, max: 5 })).toBe(
+      5
+    );
+    expect(
+      computeRangeValueFromPointer({
+        clientX: 108,
+        trackLeft: 100,
+        trackWidth: 216,
+        min: 1600,
+        max: 2000,
+        step: 10,
+        thumbSizePx: 16,
+      })
+    ).toBe(1600);
+    expect(
+      computeRangeValueFromPointer({
+        clientX: 308,
+        trackLeft: 100,
+        trackWidth: 216,
+        min: 1600,
+        max: 2000,
+        step: 10,
+        thumbSizePx: 16,
+      })
+    ).toBe(2000);
+
+    // Memoized density returns identical array reference on repeat calls
+    expect(computeArchiveYearDensity(TIME_BUNDLE, 1800, 1900)).toBe(
+      computeArchiveYearDensity(TIME_BUNDLE, 1800, 1900)
+    );
+
+    const validEras = new Set(['east', 'midwest']);
+    expect(
+      parseTimeSearchParams(new URLSearchParams('?year=1880&category=cited&era=midwest'), validEras)
+    ).toEqual({ year: 1880, category: 'cited', era: 'midwest' });
+    expect(
+      parseTimeSearchParams(new URLSearchParams('?year=bad&category=nope&era=unknown'), validEras)
+    ).toEqual({ year: null, category: 'all', era: 'all' });
+    expect(buildTimeSearchParams({ year: 1880, category: 'all', era: 'all' }).toString()).toBe('year=1880');
+    expect(buildTimeSearchParams({ year: 1880, category: 'context', era: 'midwest' }).toString()).toBe(
+      'year=1880&category=context&era=midwest'
+    );
+
+    const placesById = new Map(TIME_BUNDLE.places.map((p) => [p.id, p]));
+    const eventsById = new Map(TIME_BUNDLE.events.map((e) => [e.id, e]));
+    const snap1880 = computeTimeSnapshot(TIME_BUNDLE, 1880, placesById);
+    expect(
+      filterTimeSnapshotByCategory({
+        snapshot: snap1880,
+        category: 'context',
+        era: 'all',
+        eventsById,
+        placesById,
+        migrationEras: SITE_CONFIG.migrationEras,
+      }).lanes.map((l) => l.place.slug)
+    ).toEqual(['springfield']);
+    expect(
+      filterTimeSnapshotByCategory({
+        snapshot: snap1880,
+        category: 'residence',
+        era: 'midwest',
+        eventsById,
+        placesById,
+        migrationEras: SITE_CONFIG.migrationEras,
+      }).lanes.map((l) => l.place.slug)
+    ).toEqual(['springfield']);
+  });
+
+  it('syncs TimePage year/category/era with URL history (Back/Forward), scrubs off-axis, and resets empty filters', () => {
+    const container = mountEl(
+      <MemoryRouter initialEntries={['/time?year=1880']}>
+        <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={TIME_BUNDLE}>
+          <TimeHistoryHarness />
+          <TimePage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+
+    expect(container.textContent).toContain('2\u00A0located · 2\u00A0towns');
+    expect(container.textContent).toContain('age\u00A050');
+    // Curly typography applied to world & local dispatches while preserving coordinates
+    expect(container.textContent).toContain('Edison’s lamp patent');
+    expect(container.textContent).toContain('Winter storm of ’80');
+    expect(container.textContent).toContain(`42°39'00"N, 73°45'00"W`);
+
+    // Filter by Local news (?category=context) -> narrows to Springfield (which has local weather)
+    const contextBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent === 'Local news'
+    );
+    act(() => {
+      contextBtn?.click();
+    });
+    expect(container.querySelector('[data-testid="time-url"]')?.textContent).toBe(
+      '/time?year=1880&category=context'
+    );
+    expect(container.querySelectorAll('article').length).toBe(1);
+
+    // Filter by Eastern Seaboard era (?era=east) while Local news is active -> 0 lanes -> Reset timeline filters CTA
+    const eraSelect = container.querySelector<HTMLSelectElement>(
+      'select[aria-label="Filter timeline by migration era"]'
+    );
+    expect(eraSelect).not.toBeNull();
+    act(() => {
+      if (eraSelect) {
+        const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
+        setter?.call(eraSelect, 'east');
+        eraSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+    expect(container.querySelector('[data-testid="time-url"]')?.textContent).toBe(
+      '/time?year=1880&category=context&era=east'
+    );
+    const resetBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent === 'Reset timeline filters'
+    );
+    expect(resetBtn).toBeDefined();
+    act(() => {
+      resetBtn?.click();
+    });
+    expect(container.querySelector('[data-testid="time-url"]')?.textContent).toBe('/time?year=1880');
+    expect(container.querySelectorAll('article').length).toBe(2);
+
+    // Jump to 1850 milestone anchor -> pushes /time?year=1850; Back button returns reactively to 1880!
+    const anchor1850 = [
+      ...container.querySelectorAll<HTMLButtonElement>('button[class*="time-anchor-btn"]'),
+    ].find((b) => b.textContent?.includes('1850'));
+    act(() => {
+      anchor1850?.click();
+    });
+    expect(container.querySelector('[data-testid="time-url"]')?.textContent).toBe('/time?year=1850');
+    expect(container.querySelector('h1')?.textContent).toContain('1850');
+
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="time-back"]')?.click();
+    });
+    expect(container.querySelector('[data-testid="time-url"]')?.textContent).toBe('/time?year=1880');
+    expect(container.querySelector('h1')?.textContent).toContain('1880');
+
+    // Off-axis pointer-capture scrubbing on range slider
+    const slider = container.querySelector<HTMLInputElement>('input[type="range"]');
+    expect(slider).not.toBeNull();
+    if (slider) {
+      vi.spyOn(slider, 'getBoundingClientRect').mockReturnValue({
+        left: 100,
+        top: 200,
+        width: 400,
+        height: 44,
+        right: 500,
+        bottom: 244,
+        x: 100,
+        y: 200,
+        toJSON: () => ({}),
+      });
+      const captureSpy = vi.fn();
+      const releaseSpy = vi.fn();
+      slider.setPointerCapture = captureSpy;
+      slider.releasePointerCapture = releaseSpy;
+      slider.hasPointerCapture = () => true;
+
+      act(() => {
+        slider.dispatchEvent(
+          new PointerEvent('pointerdown', { bubbles: true, pointerId: 3, clientX: 300, clientY: 220 })
+        );
+      });
+      expect(captureSpy).toHaveBeenCalledWith(3);
+
+      // Drift off-axis vertically (clientY: -120) while scrubbing horizontally to left bound
+      act(() => {
+        slider.dispatchEvent(
+          new PointerEvent('pointermove', { bubbles: true, pointerId: 3, clientX: 105, clientY: -120 })
+        );
+      });
+      expect(container.querySelector('h1')?.textContent).toContain('1600');
+
+      act(() => {
+        slider.dispatchEvent(
+          new PointerEvent('pointerup', { bubbles: true, pointerId: 3, clientX: 105, clientY: -120 })
+        );
+      });
+      expect(releaseSpy).toHaveBeenCalledWith(3);
+    }
+  });
+});
