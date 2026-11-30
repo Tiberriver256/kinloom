@@ -1,11 +1,12 @@
 import type { MediaItem } from '@kinloom/core';
 import { formatPublicProvenance } from '@kinloom/core';
 import type React from 'react';
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import mediaGalleryStyles from '../../components/MediaGallery.module.css';
 import { MediaPlayer } from '../../components/MediaPlayer.js';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
 import { cx } from '../../lib/cx.js';
+import { resolveLightboxSwipeDirection, stepLightboxIndex } from '../../lib/lightboxModel.js';
 import { KINLOOM_VOCABULARY, MEDIA_KIND_LABELS } from '../../lib/vocabulary.js';
 import controlStyles from '../../styles/Controls.module.css';
 import overlayStyles from '../../styles/Overlays.module.css';
@@ -17,6 +18,17 @@ export interface PersonMediaSectionProps {
   readonly showAllMedia: boolean;
   readonly onToggleShowAll: () => void;
   readonly onOpenGalleryIndex: (index: number) => void;
+}
+
+function isZoomableImageMedia(media: MediaItem): boolean {
+  if (media.kind === 'video_story' || media.kind === 'audio_oral_history') {
+    return false;
+  }
+  return !media.file.trim().toLowerCase().endsWith('.pdf');
+}
+
+function formatMediaDateEdtf(raw: string): string {
+  return raw.trim().replace(/\//g, '–');
 }
 
 export const PersonMediaSection: React.FC<PersonMediaSectionProps> = ({
@@ -35,13 +47,15 @@ export const PersonMediaSection: React.FC<PersonMediaSectionProps> = ({
       id="person-media"
       className={cx(mediaGalleryStyles, 'person-media-section')}
       aria-label={KINLOOM_VOCABULARY.person.photosAndDocumentsAria}
+      style={{ scrollMarginTop: 'calc(var(--shell-chrome-offset, var(--topbar-height)) + 16px)' }}
     >
       <div className={cx(mediaGalleryStyles, 'person-media-header')}>
-        <h2>{KINLOOM_VOCABULARY.person.photosAndDocumentsHeading}</h2>
+        <h2 style={{ textWrap: 'balance' }}>{KINLOOM_VOCABULARY.person.photosAndDocumentsHeading}</h2>
         {personMedia.length > 8 && (
           <button
             type="button"
             className={cx(controlStyles, 'pill-btn print-hide')}
+            style={{ touchAction: 'manipulation', fontVariantNumeric: 'tabular-nums' }}
             onClick={onToggleShowAll}
           >
             {showAllMedia ? 'Show Fewer' : `Show All ${personMedia.length}`}
@@ -54,6 +68,7 @@ export const PersonMediaSection: React.FC<PersonMediaSectionProps> = ({
             key={item.id}
             type="button"
             className={cx(mediaGalleryStyles, 'person-media-card')}
+            style={{ touchAction: 'manipulation' }}
             onClick={() => {
               onOpenGalleryIndex(idx);
             }}
@@ -76,6 +91,12 @@ export interface PersonMediaLightboxProps {
   readonly onSetLightbox: React.Dispatch<React.SetStateAction<PersonLightboxState>>;
 }
 
+interface SwipeOrigin {
+  readonly pointerId: number | undefined;
+  readonly startX: number;
+  readonly startY: number;
+}
+
 export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
   lightbox,
   personMedia,
@@ -83,39 +104,18 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
   onSetLightbox,
 }) => {
   const lightboxCloseBtnRef = useRef<HTMLButtonElement | null>(null);
+  const swipeOriginRef = useRef<SwipeOrigin | null>(null);
+  const [zoomedMediaId, setZoomedMediaId] = useState<string | null>(null);
+
+  const isOpen = lightbox.kind !== 'closed';
+
   const lightboxDialogRef = useDialogFocusTrap({
-    open: lightbox.kind !== 'closed',
+    open: isOpen,
     onClose: () => {
       onSetLightbox({ kind: 'closed' });
     },
     initialFocusRef: lightboxCloseBtnRef,
   });
-
-  useEffect(() => {
-    if (lightbox.kind === 'closed') {
-      return undefined;
-    }
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'ArrowRight' && personMedia.length > 0) {
-        onSetLightbox((prev) =>
-          prev.kind === 'gallery' ? { kind: 'gallery', index: (prev.index + 1) % personMedia.length } : prev
-        );
-      } else if (e.key === 'ArrowLeft' && personMedia.length > 0) {
-        onSetLightbox((prev) =>
-          prev.kind === 'gallery'
-            ? {
-                kind: 'gallery',
-                index: (prev.index - 1 + personMedia.length) % personMedia.length,
-              }
-            : prev
-        );
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return (): void => {
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [lightbox.kind, personMedia.length, onSetLightbox]);
 
   const activeLightboxMedia =
     lightbox.kind === 'gallery'
@@ -124,9 +124,73 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
         ? lightbox.media
         : null;
 
+  const canZoom = activeLightboxMedia ? isZoomableImageMedia(activeLightboxMedia) : false;
+  const isZoomed = Boolean(activeLightboxMedia && canZoom && zoomedMediaId === activeLightboxMedia.id);
+
+  const stepGallery = useCallback(
+    (direction: 'prev' | 'next') => {
+      if (personMedia.length <= 1) {
+        return;
+      }
+      onSetLightbox((prev) =>
+        prev.kind === 'gallery'
+          ? {
+              kind: 'gallery',
+              index: stepLightboxIndex(prev.index, personMedia.length, direction),
+            }
+          : prev
+      );
+    },
+    [personMedia.length, onSetLightbox]
+  );
+
+  // Prevent background page scroll chaining while lightbox is open.
+  useEffect(() => {
+    if (!isOpen || typeof document === 'undefined') {
+      return undefined;
+    }
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevDocOverscroll = document.documentElement.style.overscrollBehavior;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overscrollBehavior = 'none';
+    return (): void => {
+      document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.overscrollBehavior = prevDocOverscroll;
+    };
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (lightbox.kind === 'closed') {
+      return undefined;
+    }
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'ArrowRight' && personMedia.length > 0) {
+        stepGallery('next');
+      } else if (e.key === 'ArrowLeft' && personMedia.length > 0) {
+        stepGallery('prev');
+      } else if ((e.key === '+' || e.key === '=') && activeLightboxMedia && canZoom) {
+        e.preventDefault();
+        setZoomedMediaId(activeLightboxMedia.id);
+      } else if ((e.key === '-' || e.key === '_' || e.key === '0') && activeLightboxMedia && canZoom) {
+        e.preventDefault();
+        setZoomedMediaId(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return (): void => {
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [lightbox.kind, personMedia.length, stepGallery, activeLightboxMedia, canZoom]);
+
   if (!activeLightboxMedia) {
     return null;
   }
+
+  const controlBtnStyle: React.CSSProperties = {
+    minHeight: 'var(--control-height-touch)',
+    minWidth: 'var(--control-height-touch)',
+    touchAction: 'manipulation',
+  };
 
   return (
     <dialog
@@ -135,6 +199,11 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
       aria-modal="true"
       className={cx(overlayStyles, 'lightbox-backdrop photo-lightbox-overlay print-hide')}
       aria-label={KINLOOM_VOCABULARY.person.mediaLightboxAria}
+      style={{
+        overscrollBehavior: 'contain',
+        padding:
+          'max(12px, env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px)) max(12px, env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px))',
+      }}
     >
       <button
         type="button"
@@ -145,7 +214,7 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
           onSetLightbox({ kind: 'closed' });
         }}
       />
-      <div className={cx(overlayStyles, 'scan-lightbox-card')}>
+      <div className={cx(overlayStyles, 'scan-lightbox-card')} style={{ overscrollBehavior: 'contain' }}>
         <div className={cx(overlayStyles, 'scan-lightbox-header')}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <span
@@ -158,8 +227,10 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
               <strong
                 style={{
                   fontFamily: 'var(--font-mono)',
+                  fontVariantNumeric: 'tabular-nums',
                   fontSize: '0.78rem',
                   color: 'var(--text-inverse)',
+                  whiteSpace: 'nowrap',
                 }}
               >
                 {lightbox.index + 1} / {personMedia.length}
@@ -167,16 +238,29 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
             )}
           </div>
           <div className={cx(mediaGalleryStyles, 'media-lightbox-nav')}>
+            {canZoom && (
+              <button
+                type="button"
+                className={cx(controlStyles, 'pill-btn')}
+                style={controlBtnStyle}
+                aria-pressed={isZoomed}
+                aria-label={isZoomed ? 'Reset zoom' : 'Zoom in'}
+                onClick={() => {
+                  setZoomedMediaId(isZoomed ? null : activeLightboxMedia.id);
+                }}
+              >
+                {isZoomed ? '100%' : 'Zoom +'}
+              </button>
+            )}
             {lightbox.kind === 'gallery' && personMedia.length > 1 && (
               <>
                 <button
                   type="button"
                   className={cx(controlStyles, 'pill-btn')}
+                  style={controlBtnStyle}
+                  aria-label="Previous media item"
                   onClick={() => {
-                    onSetLightbox({
-                      kind: 'gallery',
-                      index: (lightbox.index - 1 + personMedia.length) % personMedia.length,
-                    });
+                    stepGallery('prev');
                   }}
                 >
                   ← Prev
@@ -184,11 +268,10 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
                 <button
                   type="button"
                   className={cx(controlStyles, 'pill-btn')}
+                  style={controlBtnStyle}
+                  aria-label="Next media item"
                   onClick={() => {
-                    onSetLightbox({
-                      kind: 'gallery',
-                      index: (lightbox.index + 1) % personMedia.length,
-                    });
+                    stepGallery('next');
                   }}
                 >
                   Next →
@@ -199,6 +282,7 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
               ref={lightboxCloseBtnRef}
               type="button"
               className={cx(controlStyles, 'pill-btn')}
+              style={controlBtnStyle}
               onClick={() => {
                 onSetLightbox({ kind: 'closed' });
               }}
@@ -207,8 +291,56 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
             </button>
           </div>
         </div>
-        <div className={cx(overlayStyles, 'scan-lightbox-scroll')}>
-          <MediaPlayer media={activeLightboxMedia} baseUrl={baseUrl} variant="full" />
+        <div
+          className={cx(overlayStyles, 'scan-lightbox-scroll')}
+          style={{ overscrollBehavior: 'contain', touchAction: isZoomed ? 'pan-x pan-y' : 'pan-y' }}
+          onPointerDown={(e) => {
+            if (isZoomed || lightbox.kind !== 'gallery' || personMedia.length <= 1) {
+              return;
+            }
+            if ((e.target as HTMLElement | null)?.closest('button, a, video, audio')) {
+              return;
+            }
+            swipeOriginRef.current = {
+              pointerId: e.pointerId,
+              startX: e.clientX,
+              startY: e.clientY,
+            };
+          }}
+          onPointerUp={(e) => {
+            const origin = swipeOriginRef.current;
+            if (origin === null || origin.pointerId !== e.pointerId) {
+              return;
+            }
+            swipeOriginRef.current = null;
+            const direction = resolveLightboxSwipeDirection(
+              e.clientX - origin.startX,
+              e.clientY - origin.startY
+            );
+            if (direction) {
+              stepGallery(direction);
+            }
+          }}
+          onPointerCancel={(e) => {
+            const origin = swipeOriginRef.current;
+            if (origin !== null && origin.pointerId === e.pointerId) {
+              swipeOriginRef.current = null;
+            }
+          }}
+        >
+          <div
+            style={
+              isZoomed
+                ? {
+                    width: '180%',
+                    maxWidth: 'none',
+                    margin: '0 auto',
+                  }
+                : undefined
+            }
+          >
+            <MediaPlayer media={activeLightboxMedia} baseUrl={baseUrl} variant="full" />
+          </div>
           <div style={{ marginTop: 12, padding: '8px 4px' }}>
             <div
               style={{
@@ -216,6 +348,7 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
                 fontSize: '1.05rem',
                 color: 'var(--surface-header)',
                 fontWeight: 600,
+                textWrap: 'pretty',
               }}
             >
               {activeLightboxMedia.caption}
@@ -223,12 +356,15 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
             <div
               style={{
                 fontFamily: 'var(--font-mono)',
+                fontVariantNumeric: 'tabular-nums',
                 fontSize: '0.74rem',
                 color: 'var(--text-secondary)',
                 marginTop: 4,
               }}
             >
-              {activeLightboxMedia.date_edtf ? `Date: ${activeLightboxMedia.date_edtf} · ` : ''}
+              {activeLightboxMedia.date_edtf
+                ? `Date: ${formatMediaDateEdtf(activeLightboxMedia.date_edtf)} · `
+                : ''}
               {formatPublicProvenance(activeLightboxMedia.provenance)}
             </div>
           </div>

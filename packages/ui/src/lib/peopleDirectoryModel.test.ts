@@ -18,6 +18,7 @@ import {
   extractAlphabetBucket,
   extractSurnameSortKey,
   formatLivingLifespan,
+  formatNonBreakingCount,
   formatPersonDirectoryLifespan,
   hasPersonPhotoOrMedia,
   isPhotoFilterSaturated,
@@ -25,6 +26,7 @@ import {
   LIVING_AUTO_COLLAPSE_THRESHOLD,
   PEOPLE_DIRECTORY_ERA_BANDS,
   PHOTO_FILTER_SATURATION_RATIO,
+  parseDirectoryFilterUrlParams,
   parseDirectoryUrlParams,
   resolveArchiveFrontispiece,
   resolveEraBandId,
@@ -523,14 +525,42 @@ describe('peopleDirectoryModel', () => {
       branch: 'all',
     });
 
+    expect(
+      parseDirectoryFilterUrlParams(new URLSearchParams('view=az&branch=birch&q=Alder&photos=1'), branches)
+    ).toEqual({
+      view: 'az',
+      branch: 'birch',
+      query: 'Alder',
+      onlyWithPhotos: true,
+    });
+    expect(parseDirectoryFilterUrlParams(new URLSearchParams('photos=true'), branches).onlyWithPhotos).toBe(
+      true
+    );
+    expect(parseDirectoryFilterUrlParams(new URLSearchParams(''), branches)).toEqual({
+      view: 'era',
+      branch: 'all',
+      query: '',
+      onlyWithPhotos: false,
+    });
+
     const switched = buildDirectoryUrlParams(new URLSearchParams('utm=test'), {
       view: 'az',
       branch: 'birch',
+      query: '  Alder  ',
+      onlyWithPhotos: true,
     });
-    expect(switched.toString()).toBe('utm=test&view=az&branch=birch');
+    expect(switched.toString()).toBe('utm=test&view=az&branch=birch&q=Alder&photos=1');
 
-    const clearedBranch = buildDirectoryUrlParams(switched, { branch: 'all' });
+    const clearedBranch = buildDirectoryUrlParams(switched, {
+      branch: 'all',
+      query: '   ',
+      onlyWithPhotos: false,
+    });
     expect(clearedBranch.toString()).toBe('utm=test&view=az');
+
+    expect(formatNonBreakingCount(1, 'person', 'people')).toBe('1\u00A0person');
+    expect(formatNonBreakingCount(145, 'person', 'people')).toBe('145\u00A0people');
+    expect(formatNonBreakingCount(3, 'source')).toBe('3\u00A0sources');
   });
 
   it('resolves Archive Frontispiece from extensions, brand config, and computed bundle stats safely', () => {
@@ -591,6 +621,19 @@ describe('peopleDirectoryModel', () => {
       ],
       isEditorialFrontispiece: true,
     });
+
+    // Non-record frontispiece extension + non-record link item fallback
+    const nonRecordLinkConfig = makeSiteConfig({
+      extensions: {
+        frontispiece: {
+          intro: 'Valid intro with malformed link items.',
+          featuredLinks: ['not-an-object', { label: 'Tree', to: '/tree' }],
+        },
+      },
+    });
+    expect(resolveArchiveFrontispiece(nonRecordLinkConfig, bundle).featuredLinks).toEqual([
+      { label: 'Tree', to: '/tree' },
+    ]);
 
     // Malformed frontispiece extension gracefully falls back to brand / default banner
     const malformedConfig = makeSiteConfig({

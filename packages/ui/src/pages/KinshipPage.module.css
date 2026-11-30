@@ -67,6 +67,14 @@
   margin-bottom: 18px;
 }
 
+.kinship-banner h1 {
+  text-wrap: balance;
+}
+
+.kinship-banner p {
+  text-wrap: pretty;
+}
+
 .kinship-banner-links {
   display: flex;
   gap: 6px;
@@ -80,6 +88,44 @@
   border-radius: 0;
   padding: 0 0 20px;
   margin-bottom: 22px;
+}
+
+.kinship-search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.kinship-search-input {
+  flex: 1 1 220px;
+  min-width: 0;
+  max-width: 360px;
+  min-height: var(--control-height-md);
+  padding: 6px 12px;
+  border: var(--border-width-thin) solid var(--border-control);
+  border-radius: var(--radius-control);
+  background: var(--surface-card);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  color: var(--text-primary);
+}
+
+.kinship-search-input:focus,
+.kinship-search-input:focus-visible {
+  background: var(--surface-card);
+  border-color: var(--accent-primary);
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: 2px;
+}
+
+.kinship-search-clear-btn {
+  flex-shrink: 0;
+  min-height: var(--control-height-md);
+  min-width: var(--control-height-md);
+  padding: 0 12px;
+  border-radius: var(--radius-control);
+  touch-action: manipulation;
 }
 
 .kinship-selector-grid {
@@ -100,6 +146,27 @@
   font-family: var(--font-ui);
   font-size: var(--text-xs);
   color: var(--text-secondary);
+}
+
+.kinship-field select {
+  font-variant-numeric: tabular-nums;
+  touch-action: manipulation;
+}
+
+.kinship-swap-btn {
+  min-height: var(--control-height-md);
+  touch-action: manipulation;
+}
+
+.kinship-field select:focus-visible,
+.kinship-swap-btn:focus-visible,
+.kinship-search-clear-btn:focus-visible,
+.kinship-overlap-link:focus-visible,
+.kinship-node-pill:focus-visible,
+.kinship-tree-highlight-link:focus-visible,
+.kinship-examples-bar :global(.pill-btn):focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: 2px;
 }
 
 .kinship-stats-row {
@@ -124,6 +191,7 @@
 
 .kinship-stat-value {
   font-family: var(--font-serif);
+  font-variant-numeric: tabular-nums;
   font-size: var(--text-lg);
   font-weight: 600;
   color: var(--surface-header);
@@ -134,6 +202,8 @@
   display: block;
   text-decoration: none;
   color: inherit;
+  border-radius: var(--radius-sm);
+  touch-action: manipulation;
 }
 
 .kinship-overlap-timeline {
@@ -234,6 +304,7 @@
 .kinship-tree-highlight-link {
   text-decoration: none;
   white-space: nowrap;
+  touch-action: manipulation;
 }
 
 .kinship-chain {
@@ -287,6 +358,7 @@
   text-decoration: none;
   font-size: var(--text-sm);
   min-width: 0;
+  touch-action: manipulation;
 }
 
 .kinship-chain--v .kinship-node-pill {
@@ -325,6 +397,7 @@
 .kinship-node-years {
   display: block;
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: var(--text-2xs);
   color: var(--text-secondary);
 }
@@ -378,6 +451,7 @@
   background: var(--surface-linen);
   font-family: var(--font-ui);
   color: var(--text-primary);
+  touch-action: manipulation;
 }
 
 .kinship-result-heading {
@@ -385,6 +459,7 @@
   font-size: var(--text-2xl);
   margin: 0 0 4px;
   color: var(--surface-header);
+  text-wrap: balance;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -401,14 +476,18 @@
     background: var(--surface-muted);
     color: var(--surface-header);
   }
+
+  .kinship-search-clear-btn:hover {
+    background: var(--surface-linen);
+  }
 }
 
 /* Responsive overrides */
 
 @media (max-width: 768px) {
   .kinship-banner {
-    padding-bottom: 10px;
-    margin-bottom: 10px;
+    padding-bottom: 6px;
+    margin-bottom: 8px;
     gap: 6px;
   }
 
@@ -418,13 +497,28 @@
   }
 
   .kinship-selector-card {
-    padding: 0 0 12px;
-    margin-bottom: 12px;
+    padding: 0 0 10px;
+    margin-bottom: 10px;
+  }
+
+  .kinship-search-row {
+    margin-bottom: 8px;
+  }
+
+  .kinship-search-input {
+    max-width: none;
+    min-height: var(--control-height-touch);
+    font-size: var(--text-base);
+  }
+
+  .kinship-search-clear-btn {
+    min-height: var(--control-height-touch);
+    min-width: var(--control-height-touch);
   }
 
   .kinship-selector-grid {
     grid-template-columns: minmax(0, 1fr) auto;
-    gap: 8px 10px;
+    gap: 6px 10px;
     align-items: center;
   }
 
@@ -436,6 +530,11 @@
   .kinship-field-b {
     grid-column: 1;
     grid-row: 2;
+  }
+
+  .kinship-field select {
+    min-height: var(--control-height-touch);
+    font-size: var(--text-base);
   }
 
   .kinship-swap-btn {
@@ -474,7 +573,14 @@
 
   .kinship-node-pill {
     width: 100%;
+    min-height: var(--control-height-touch);
     box-sizing: border-box;
+  }
+
+  .kinship-tree-highlight-link {
+    min-height: var(--control-height-touch);
+    display: inline-flex;
+    align-items: center;
   }
 
   .kinship-arrow-desktop {

@@ -2,6 +2,8 @@ export const LIGHTBOX_MIN_ZOOM = 1;
 export const LIGHTBOX_MAX_ZOOM = 4;
 export const LIGHTBOX_ZOOM_STEP = 0.5;
 export const LIGHTBOX_PAN_KEY_STEP_PX = 48;
+export const LIGHTBOX_SWIPE_THRESHOLD_PX = 48;
+export const LIGHTBOX_SWIPE_DOMINANCE_RATIO = 1.25;
 
 export interface LightboxPanOffset {
   readonly x: number;
@@ -54,6 +56,22 @@ export function stepLightboxIndex(
     return (normalized + 1) % totalItems;
   }
   return (normalized - 1 + totalItems) % totalItems;
+}
+
+/**
+ * Resolves a 1x-zoom horizontal touch/pointer swipe into 'next' (swipe left) or 'prev' (swipe right),
+ * rejecting short taps and predominantly vertical gestures.
+ */
+export function resolveLightboxSwipeDirection(dx: number, dy: number): 'prev' | 'next' | null {
+  if (!Number.isFinite(dx) || !Number.isFinite(dy)) {
+    return null;
+  }
+  const absX = Math.abs(dx);
+  const absY = Math.abs(dy);
+  if (absX < LIGHTBOX_SWIPE_THRESHOLD_PX || absX <= absY * LIGHTBOX_SWIPE_DOMINANCE_RATIO) {
+    return null;
+  }
+  return dx < 0 ? 'next' : 'prev';
 }
 
 export function formatLightboxZoomPercent(zoom: number): string {

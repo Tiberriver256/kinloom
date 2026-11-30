@@ -12,6 +12,7 @@
 }
 
 .archival-image-frame {
+  --media-inner-outline: rgb(0 0 0 / 0.1);
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -20,6 +21,16 @@
   background: var(--surface-linen);
   overflow: hidden;
   box-sizing: border-box;
+}
+
+@media (prefers-color-scheme: dark) {
+  :global(:root:not([data-theme="light"])) .archival-image-frame {
+    --media-inner-outline: rgb(255 255 255 / 0.12);
+  }
+}
+
+:global([data-theme="dark"]) .archival-image-frame {
+  --media-inner-outline: rgb(255 255 255 / 0.12);
 }
 
 .archival-image-frame[data-image-status="loading"]::after {
@@ -62,6 +73,8 @@
 
 .archival-image-el {
   display: block;
+  outline: 1px solid var(--media-inner-outline);
+  outline-offset: -1px;
   opacity: 0;
 }
 

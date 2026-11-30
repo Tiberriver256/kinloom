@@ -1,7 +1,7 @@
 import type { Person, Place } from '@kinloom/core';
 import { buildFilteredGedcom7, buildGedcomExportFilename, buildPersonThumbMap } from '@kinloom/core';
 import type React from 'react';
-import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { lazy, memo, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ArchivalImage, EmptyStateNotice, PersonPortrait } from '../components/Atoms.js';
 import atomStyles from '../components/Atoms.module.css';
@@ -21,7 +21,7 @@ import {
   computeVisibleSectionPeople,
   formatLivingLifespan,
   formatPersonDirectoryLifespan,
-  parseDirectoryUrlParams,
+  parseDirectoryFilterUrlParams,
   resolveArchiveFrontispiece,
 } from '../lib/peopleDirectoryModel.js';
 import { formatEventCount, formatPhotoDocumentCount, formatReaderLoadError } from '../lib/vocabulary.js';
@@ -33,6 +33,123 @@ import indexStyles from './IndexPage.module.css';
 const LazyCreateEntityModal = lazy(async () => {
   const module = await import('../components/wiki/CreateEntityModal.js');
   return { default: module.CreateEntityModal };
+});
+
+interface DirectoryPersonCardProps {
+  readonly person: Person;
+  readonly primaryPlaceFullName: string | null;
+  readonly thumbUrl: string | null;
+  readonly baseUrl: string;
+  readonly eagerPortrait: boolean;
+  readonly storyHook: string | null;
+}
+
+const DirectoryPersonCard = memo<DirectoryPersonCardProps>(function DirectoryPersonCard({
+  person,
+  primaryPlaceFullName,
+  thumbUrl,
+  baseUrl,
+  eagerPortrait,
+  storyHook,
+}) {
+  const mediaCount = person.media_count || 0;
+  const showMilestones = person.event_count > 0;
+
+  return (
+    <Link to={`/person/${person.slug}`} className={cx(indexStyles, 'person-card')}>
+      <PersonPortrait
+        name={person.full_name}
+        src={thumbUrl}
+        baseUrl={baseUrl}
+        variant="print"
+        size="card"
+        loading={eagerPortrait ? 'eager' : 'lazy'}
+        className={cx(indexStyles, 'person-card-portrait')}
+      />
+      <div className={cx(indexStyles, 'person-card-body')}>
+        <h3>{person.full_name}</h3>
+        <div className={cx(indexStyles, 'person-card-meta')}>
+          <span className={cx(indexStyles, 'person-card-lifespan')}>
+            {formatPersonDirectoryLifespan(person)}
+          </span>
+          {primaryPlaceFullName && (
+            <>
+              {' '}
+              <span className={cx(indexStyles, 'person-card-meta-sep')} aria-hidden="true">
+                ·
+              </span>{' '}
+              <span className={cx(indexStyles, 'person-card-place')}>{primaryPlaceFullName}</span>
+            </>
+          )}
+        </div>
+        {storyHook && <p className={cx(indexStyles, 'person-card-hook')}>{storyHook}</p>}
+        {(showMilestones || mediaCount > 0) && (
+          <div className={cx(indexStyles, 'person-card-stats')}>
+            {showMilestones && (
+              <span className={cx(indexStyles, 'person-card-milestones')}>
+                {formatEventCount(person.event_count)}
+              </span>
+            )}
+            {mediaCount > 0 && (
+              <span className={cx(atomStyles, 'person-card-media-badge')}>
+                {formatPhotoDocumentCount(mediaCount)}
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+    </Link>
+  );
+});
+
+interface LivingRelativeRowProps {
+  readonly person: Person;
+  readonly primaryPlaceFullName: string | null;
+  readonly thumbUrl: string | null;
+  readonly baseUrl: string;
+}
+
+const LivingRelativeRow = memo<LivingRelativeRowProps>(function LivingRelativeRow({
+  person,
+  primaryPlaceFullName,
+  thumbUrl,
+  baseUrl,
+}) {
+  const mediaCount = person.media_count || 0;
+
+  return (
+    <li className={cx(indexStyles, 'living-row-item')}>
+      <Link to={`/person/${person.slug}`} className={cx(indexStyles, 'living-row-link')}>
+        <PersonPortrait
+          name={person.full_name}
+          src={thumbUrl}
+          baseUrl={baseUrl}
+          variant="circle"
+          size="sm"
+          loading="lazy"
+        />
+        <span className={cx(indexStyles, 'living-row-main')}>
+          <span className={cx(indexStyles, 'living-row-name')}>{person.full_name}</span>
+          <span className={cx(indexStyles, 'living-row-meta')}>
+            <span>{formatLivingLifespan(person)}</span>
+            {primaryPlaceFullName && (
+              <span className={cx(indexStyles, 'living-row-place')}>{primaryPlaceFullName}</span>
+            )}
+            {person.event_count > 0 && (
+              <span className={cx(indexStyles, 'living-row-milestones')}>
+                {formatEventCount(person.event_count)}
+              </span>
+            )}
+            {mediaCount > 0 && (
+              <span className={cx(atomStyles, 'person-card-media-badge')}>
+                {formatPhotoDocumentCount(mediaCount)}
+              </span>
+            )}
+          </span>
+        </span>
+      </Link>
+    </li>
+  );
 });
 
 interface ArchiveFrontispieceProps {
@@ -52,6 +169,10 @@ const ArchiveFrontispiece: React.FC<ArchiveFrontispieceProps> = ({
   const [aboutOpen, setAboutOpen] = useState(false);
   const hasCollapsibleAbout =
     frontispiece.intro.length > 0 || frontispiece.featuredLinks.length > 0 || Boolean(frontispiece.image);
+  const metadataParts = useMemo(
+    () => (frontispiece.metadataLine ? frontispiece.metadataLine.split(' · ') : []),
+    [frontispiece.metadataLine]
+  );
 
   return (
     <section
@@ -78,10 +199,17 @@ const ArchiveFrontispiece: React.FC<ArchiveFrontispieceProps> = ({
           )}
         </div>
 
-        {(frontispiece.metadataLine || hasCollapsibleAbout) && (
+        {(metadataParts.length > 0 || hasCollapsibleAbout) && (
           <div className={cx(indexStyles, 'index-banner-meta-row')}>
-            {frontispiece.metadataLine && (
-              <div className={cx(indexStyles, 'index-banner-meta')}>{frontispiece.metadataLine}</div>
+            {metadataParts.length > 0 && (
+              <div className={cx(indexStyles, 'index-banner-meta')}>
+                {metadataParts.map((part, idx) => (
+                  <span key={part}>
+                    {idx > 0 ? ' · ' : ''}
+                    <span className={cx(indexStyles, 'index-banner-meta-item')}>{part}</span>
+                  </span>
+                ))}
+              </div>
             )}
             {hasCollapsibleAbout && (
               <button
@@ -200,43 +328,18 @@ const LivingRelativesSection: React.FC<LivingRelativesSectionProps> = ({
       {!isCollapsed && (
         <ul id={listId} className={cx(indexStyles, 'living-row-list')}>
           {people.map((person) => {
-            const primaryPlace = person.primary_place_id
-              ? placesById.get(person.primary_place_id)
-              : undefined;
-            const mediaCount = person.media_count || 0;
+            const primaryPlaceFullName = person.primary_place_id
+              ? (placesById.get(person.primary_place_id)?.full_name ?? null)
+              : null;
             const thumbUrl = personThumbMap.get(person.id) || person.portrait_url;
             return (
-              <li key={person.id} className={cx(indexStyles, 'living-row-item')}>
-                <Link to={`/person/${person.slug}`} className={cx(indexStyles, 'living-row-link')}>
-                  <PersonPortrait
-                    name={person.full_name}
-                    src={thumbUrl}
-                    baseUrl={baseUrl}
-                    variant="circle"
-                    size="sm"
-                    loading="lazy"
-                  />
-                  <span className={cx(indexStyles, 'living-row-main')}>
-                    <span className={cx(indexStyles, 'living-row-name')}>{person.full_name}</span>
-                    <span className={cx(indexStyles, 'living-row-meta')}>
-                      <span>{formatLivingLifespan(person)}</span>
-                      {primaryPlace && (
-                        <span className={cx(indexStyles, 'living-row-place')}>{primaryPlace.full_name}</span>
-                      )}
-                      {person.event_count > 0 && (
-                        <span className={cx(indexStyles, 'living-row-milestones')}>
-                          {formatEventCount(person.event_count)}
-                        </span>
-                      )}
-                      {mediaCount > 0 && (
-                        <span className={cx(atomStyles, 'person-card-media-badge')}>
-                          {formatPhotoDocumentCount(mediaCount)}
-                        </span>
-                      )}
-                    </span>
-                  </span>
-                </Link>
-              </li>
+              <LivingRelativeRow
+                key={person.id}
+                person={person}
+                primaryPlaceFullName={primaryPlaceFullName}
+                thumbUrl={thumbUrl}
+                baseUrl={baseUrl}
+              />
             );
           })}
         </ul>
@@ -259,8 +362,16 @@ export const IndexPage: React.FC = () => {
   } = useArchiveData();
   const onboarding = useOptionalOnboarding();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [onlyWithPhotos, setOnlyWithPhotos] = useState<boolean>(false);
-  const [query, setQuery] = useState<string>('');
+  const urlQuery = searchParams.get('q') ?? '';
+  const [queryInput, setQueryInput] = useState<string>(urlQuery);
+  const [prevUrlQuery, setPrevUrlQuery] = useState<string>(urlQuery);
+  if (urlQuery !== prevUrlQuery) {
+    setPrevUrlQuery(urlQuery);
+    if (queryInput.trim() !== urlQuery.trim()) {
+      setQueryInput(urlQuery);
+    }
+  }
+
   const [exportStatus, setExportStatus] = useState<string>('');
   const [createOpen, setCreateOpen] = useState<boolean>(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState<boolean>(false);
@@ -306,6 +417,9 @@ export const IndexPage: React.FC = () => {
 
   const rawView: PeopleDirectoryView = searchParams.get('view') === 'az' ? 'az' : 'era';
   const rawBranch = searchParams.get('branch') ?? 'all';
+  const rawPhotos = searchParams.get('photos');
+  const onlyWithPhotos = rawPhotos === '1' || rawPhotos === 'true';
+  const query = queryInput;
 
   const model = useMemo(
     () =>
@@ -324,7 +438,7 @@ export const IndexPage: React.FC = () => {
   );
 
   const { view, branch } = useMemo(
-    () => parseDirectoryUrlParams(searchParams, model.populatedBranches),
+    () => parseDirectoryFilterUrlParams(searchParams, model.populatedBranches),
     [searchParams, model.populatedBranches]
   );
 
@@ -345,7 +459,7 @@ export const IndexPage: React.FC = () => {
     }
     setExpandedSectionIds(new Set());
     setLivingExpanded(false);
-    setSearchParams(buildDirectoryUrlParams(searchParams, { view: nextView }), { replace: false });
+    setSearchParams((prev) => buildDirectoryUrlParams(prev, { view: nextView }), { replace: false });
   };
 
   const handleBranchChange = (nextBranch: string): void => {
@@ -354,18 +468,32 @@ export const IndexPage: React.FC = () => {
     }
     setExpandedSectionIds(new Set());
     setLivingExpanded(false);
-    setSearchParams(buildDirectoryUrlParams(searchParams, { branch: nextBranch }), { replace: false });
+    setSearchParams((prev) => buildDirectoryUrlParams(prev, { branch: nextBranch }), { replace: false });
+  };
+
+  const handleQueryChange = (nextQuery: string): void => {
+    setQueryInput(nextQuery);
+    setSearchParams((prev) => buildDirectoryUrlParams(prev, { query: nextQuery }), { replace: true });
+  };
+
+  const handleTogglePhotos = (): void => {
+    const nextPhotos = !onlyWithPhotos;
+    setExpandedSectionIds(new Set());
+    setLivingExpanded(false);
+    setSearchParams((prev) => buildDirectoryUrlParams(prev, { onlyWithPhotos: nextPhotos }), {
+      replace: false,
+    });
   };
 
   const handleClearFilters = (): void => {
-    setQuery('');
-    setOnlyWithPhotos(false);
+    setQueryInput('');
     setExpandedSectionIds(new Set());
     setLivingExpanded(false);
     setMobileFiltersOpen(false);
-    if (branch !== 'all') {
-      setSearchParams(buildDirectoryUrlParams(searchParams, { branch: 'all' }), { replace: false });
-    }
+    setSearchParams(
+      (prev) => buildDirectoryUrlParams(prev, { branch: 'all', query: '', onlyWithPhotos: false }),
+      { replace: false }
+    );
   };
 
   const handleExpandSection = (sectionId: string): void => {
@@ -574,6 +702,10 @@ export const IndexPage: React.FC = () => {
 
                   <input
                     type="search"
+                    spellCheck={false}
+                    autoComplete="off"
+                    autoCorrect="off"
+                    enterKeyHint="search"
                     className={joinClasses(
                       cx(controlStyles, 'search-input'),
                       cx(indexStyles, 'index-search-input')
@@ -581,7 +713,7 @@ export const IndexPage: React.FC = () => {
                     placeholder="Filter people by name or place…"
                     value={query}
                     onChange={(e) => {
-                      setQuery(e.target.value);
+                      handleQueryChange(e.target.value);
                     }}
                     aria-label={`Filter ${siteConfig.site.familyName} people by name or place`}
                   />
@@ -624,9 +756,7 @@ export const IndexPage: React.FC = () => {
                           cx(indexStyles, 'index-media-filter-btn')
                         )}
                         aria-pressed={onlyWithPhotos}
-                        onClick={() => {
-                          setOnlyWithPhotos((v) => !v);
-                        }}
+                        onClick={handleTogglePhotos}
                       >
                         With photos ({model.withPhotosCount})
                       </button>
@@ -804,70 +934,23 @@ export const IndexPage: React.FC = () => {
 
                       <div className={cx(indexStyles, 'person-grid')}>
                         {visible.map((p, personIdx) => {
-                          const primaryPlace = p.primary_place_id
-                            ? placesById.get(p.primary_place_id)
-                            : undefined;
-                          const mediaCount = p.media_count || 0;
+                          const primaryPlaceFullName = p.primary_place_id
+                            ? (placesById.get(p.primary_place_id)?.full_name ?? null)
+                            : null;
                           const thumbUrl = personThumbMap.get(p.id) || p.portrait_url;
                           const eagerPortrait = idx === 0 && personIdx < 6;
                           const storyHook = model.storyHooks.get(p.id) ?? null;
-                          const showMilestones = p.event_count > 0;
 
                           return (
-                            <Link
+                            <DirectoryPersonCard
                               key={p.id}
-                              to={`/person/${p.slug}`}
-                              className={cx(indexStyles, 'person-card')}
-                            >
-                              <PersonPortrait
-                                name={p.full_name}
-                                src={thumbUrl}
-                                baseUrl={baseUrl}
-                                variant="print"
-                                size="card"
-                                loading={eagerPortrait ? 'eager' : 'lazy'}
-                                className={cx(indexStyles, 'person-card-portrait')}
-                              />
-                              <div className={cx(indexStyles, 'person-card-body')}>
-                                <h3>{p.full_name}</h3>
-                                <div className={cx(indexStyles, 'person-card-meta')}>
-                                  <span className={cx(indexStyles, 'person-card-lifespan')}>
-                                    {formatPersonDirectoryLifespan(p)}
-                                  </span>
-                                  {primaryPlace && (
-                                    <>
-                                      {' '}
-                                      <span
-                                        className={cx(indexStyles, 'person-card-meta-sep')}
-                                        aria-hidden="true"
-                                      >
-                                        ·
-                                      </span>{' '}
-                                      <span className={cx(indexStyles, 'person-card-place')}>
-                                        {primaryPlace.full_name}
-                                      </span>
-                                    </>
-                                  )}
-                                </div>
-                                {storyHook && (
-                                  <p className={cx(indexStyles, 'person-card-hook')}>{storyHook}</p>
-                                )}
-                                {(showMilestones || mediaCount > 0) && (
-                                  <div className={cx(indexStyles, 'person-card-stats')}>
-                                    {showMilestones && (
-                                      <span className={cx(indexStyles, 'person-card-milestones')}>
-                                        {formatEventCount(p.event_count)}
-                                      </span>
-                                    )}
-                                    {mediaCount > 0 && (
-                                      <span className={cx(atomStyles, 'person-card-media-badge')}>
-                                        {formatPhotoDocumentCount(mediaCount)}
-                                      </span>
-                                    )}
-                                  </div>
-                                )}
-                              </div>
-                            </Link>
+                              person={p}
+                              primaryPlaceFullName={primaryPlaceFullName}
+                              thumbUrl={thumbUrl}
+                              baseUrl={baseUrl}
+                              eagerPortrait={eagerPortrait}
+                              storyHook={storyHook}
+                            />
                           );
                         })}
                       </div>

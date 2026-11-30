@@ -1,0 +1,330 @@
+/** @vitest-environment jsdom */
+import type { ArchiveBundle, MediaItem } from '@kinloom/core';
+import { parseKinloomConfig } from '@kinloom/core';
+import type React from 'react';
+import { act, useState } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ArchivalPhotoFrame } from '../../components/atoms/ArchivalPhotoFrame.js';
+import { ArchiveProvider } from '../../context/ArchiveProvider.js';
+import { PersonMediaLightbox, PersonMediaSection } from './PersonMediaSection.js';
+import { formatPersonHeaderLifespan } from './PersonProfileHeader.js';
+import type { PersonLightboxState } from './personViewModel.js';
+
+declare global {
+  var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
+}
+
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+const roots: Array<{ root: Root; container: HTMLDivElement }> = [];
+
+afterEach(() => {
+  while (roots.length > 0) {
+    const entry = roots.pop();
+    if (!entry) break;
+    act(() => {
+      entry.root.unmount();
+    });
+    entry.container.remove();
+  }
+  vi.restoreAllMocks();
+});
+
+const SITE_CONFIG = parseKinloomConfig({
+  site: { title: 'Lincoln Archive', familyName: 'Lincoln', gedcomSourceName: 'LINCOLN' },
+});
+
+const SAMPLE_MEDIA: readonly MediaItem[] = [
+  {
+    id: 'm1',
+    kind: 'portrait',
+    file: '/media/abe.jpg',
+    caption: 'Mathew Brady Portrait',
+    date_edtf: '1860/1864',
+    provenance: 'Library of Congress',
+  },
+  {
+    id: 'm2',
+    kind: 'document_scan',
+    file: '/media/deed.pdf',
+    caption: 'Springfield Deed PDF',
+    provenance: 'County Recorder',
+  },
+  {
+    id: 'm3',
+    kind: 'audio_oral_history',
+    file: '/media/story.mp3',
+    caption: 'Recorded Reminiscence',
+    provenance: 'Family Tape',
+  },
+];
+
+const EMPTY_BUNDLE: ArchiveBundle = {
+  meta: {
+    build_mode: 'public',
+    generated_at: '2026-01-01T00:00:00Z',
+    counts: {
+      people: 0,
+      living_redacted: 0,
+      events: 0,
+      residence_spans: 0,
+      places: 0,
+      sources: 0,
+    },
+  },
+  people: [],
+  places: [],
+  events: [],
+  residence_spans: [],
+  place_ancestors: {},
+  sources: [],
+  kinship: [],
+  narratives: [],
+  media: [...SAMPLE_MEDIA],
+};
+
+function mount(el: React.ReactElement): HTMLDivElement {
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  roots.push({ root, container });
+  act(() => {
+    root.render(
+      <MemoryRouter>
+        <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={EMPTY_BUNDLE}>
+          {el}
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+  });
+  return container;
+}
+
+const LightboxHarness: React.FC<{
+  initialState: PersonLightboxState;
+  media?: readonly MediaItem[];
+}> = ({ initialState, media = SAMPLE_MEDIA }) => {
+  const [state, setState] = useState<PersonLightboxState>(initialState);
+  const [showAll, setShowAll] = useState(false);
+  return (
+    <div>
+      <PersonMediaSection
+        personMedia={media}
+        baseUrl=""
+        showAllMedia={showAll}
+        onToggleShowAll={() => {
+          setShowAll((v) => !v);
+        }}
+        onOpenGalleryIndex={(index) => {
+          setState({ kind: 'gallery', index });
+        }}
+      />
+      <PersonMediaLightbox lightbox={state} personMedia={media} baseUrl="" onSetLightbox={setState} />
+    </div>
+  );
+};
+
+describe('PersonProfileHeader lifespan typography, PersonMediaLightbox & ArchivalPhotoFrame', () => {
+  it('formats person header lifespans with true typographic en-dashes across year-only, full ISO, and unknown dates', () => {
+    expect(formatPersonHeaderLifespan('1622', '1690')).toBe('1622–1690');
+    expect(formatPersonHeaderLifespan('1809-02-12', '1865-04-15')).toBe('1809-02-12 – 1865-04-15');
+    expect(formatPersonHeaderLifespan('', '')).toBe('?–?');
+  });
+
+  it('supports scroll-margin-top, image zoom button/keys, horizontal swipe navigation, show-all toggle, single-item mode, and non-zoomable PDF/audio guards', () => {
+    const nineMedia: readonly MediaItem[] = [
+      ...SAMPLE_MEDIA,
+      ...Array.from({ length: 6 }, (_, idx) => ({
+        id: `extra_${idx}`,
+        kind: 'photo' as const,
+        file: `/media/extra-${idx}.jpg`,
+        caption: `Extra Photo ${idx + 1}`,
+        provenance: 'Family Album',
+      })),
+    ];
+    const container = mount(<LightboxHarness initialState={{ kind: 'closed' }} media={nineMedia} />);
+    const mediaSection = container.querySelector<HTMLElement>('#person-media');
+    expect(mediaSection?.style.scrollMarginTop).toContain('--topbar-height');
+    expect(document.body.style.overflow).toBe('');
+
+    // Initially caps at 8 cards with Show All 9 toggle
+    const showAllBtn = [...container.querySelectorAll<HTMLButtonElement>('#person-media button')].find((b) =>
+      b.textContent?.includes('Show All 9')
+    );
+    expect(showAllBtn).not.toBeUndefined();
+    act(() => {
+      showAllBtn?.click();
+    });
+    expect(
+      [...container.querySelectorAll<HTMLButtonElement>('#person-media button')].some((b) =>
+        b.textContent?.includes('Show Fewer')
+      )
+    ).toBe(true);
+
+    // Click first card in grid (after header Show Fewer button) to open gallery at index 0 (image)
+    const gridCards = container.querySelectorAll<HTMLButtonElement>(
+      '#person-media [class*="person-media-card"]'
+    );
+    act(() => {
+      gridCards[0]?.click();
+    });
+    expect(document.body.style.overflow).toBe('hidden');
+    expect(container.textContent).toContain('1 / 9');
+    expect(container.textContent).toContain('Date: 1860–1864');
+
+    // Zoom via button, keyboard '-', '+', '0'
+    const zoomBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Zoom in"]');
+    expect(zoomBtn?.textContent).toBe('Zoom +');
+    act(() => {
+      zoomBtn?.click();
+    });
+    const resetZoomBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Reset zoom"]');
+    expect(resetZoomBtn?.textContent).toBe('100%');
+
+    // While zoomed in, horizontal swipe is ignored so user can pan scrolled container
+    const scrollBox = container.querySelector<HTMLElement>('[class*="scan-lightbox-scroll"]');
+    act(() => {
+      scrollBox?.dispatchEvent(new MouseEvent('pointerdown', { clientX: 250, clientY: 180, bubbles: true }));
+      scrollBox?.dispatchEvent(new MouseEvent('pointerup', { clientX: 120, clientY: 180, bubbles: true }));
+    });
+    expect(container.textContent).toContain('1 / 9');
+
+    // Reset zoom via keyboard '0', zoom via '+', reset via '-'
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '0' }));
+    });
+    expect(container.querySelector('button[aria-label="Zoom in"]')).not.toBeNull();
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '+' }));
+    });
+    expect(container.querySelector('button[aria-label="Reset zoom"]')).not.toBeNull();
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '-' }));
+    });
+    expect(container.querySelector('button[aria-label="Zoom in"]')).not.toBeNull();
+
+    // At 1x zoom, horizontal swipe left advances to item 2 (PDF — non-zoomable), swipe right steps back
+    act(() => {
+      scrollBox?.dispatchEvent(new MouseEvent('pointerdown', { clientX: 260, clientY: 180, bubbles: true }));
+      scrollBox?.dispatchEvent(new MouseEvent('pointerup', { clientX: 140, clientY: 184, bubbles: true }));
+    });
+    expect(container.textContent).toContain('2 / 9');
+    expect(container.textContent).toContain('Springfield Deed PDF');
+    expect(container.querySelector('button[aria-label="Zoom in"]')).toBeNull();
+
+    // Swipe right goes back to item 1, ArrowRight advances to item 2, ArrowRight to item 3 (audio)
+    act(() => {
+      scrollBox?.dispatchEvent(new MouseEvent('pointerdown', { clientX: 120, clientY: 180, bubbles: true }));
+      scrollBox?.dispatchEvent(new MouseEvent('pointerup', { clientX: 250, clientY: 182, bubbles: true }));
+    });
+    expect(container.textContent).toContain('1 / 9');
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+    });
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+    });
+    expect(container.textContent).toContain('3 / 9');
+    expect(container.querySelector('button[aria-label="Zoom in"]')).toBeNull();
+
+    // ArrowLeft steps back cleanly
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
+    });
+    expect(container.textContent).toContain('2 / 9');
+
+    // Cancelled swipe is a no-op; Next / Prev buttons step cleanly
+    act(() => {
+      scrollBox?.dispatchEvent(new MouseEvent('pointerdown', { clientX: 260, clientY: 180, bubbles: true }));
+      scrollBox?.dispatchEvent(
+        new MouseEvent('pointercancel', { clientX: 100, clientY: 180, bubbles: true })
+      );
+    });
+    expect(container.textContent).toContain('2 / 9');
+
+    act(() => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Next media item"]')?.click();
+    });
+    expect(container.textContent).toContain('3 / 9');
+    act(() => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Previous media item"]')?.click();
+    });
+    expect(container.textContent).toContain('2 / 9');
+
+    // Backdrop close restores body scroll
+    const backdropClose = container.querySelector<HTMLButtonElement>('button[aria-label="Close lightbox"]');
+    expect(backdropClose).not.toBeNull();
+    act(() => {
+      backdropClose?.click();
+    });
+    expect(document.body.style.overflow).toBe('');
+
+    // Single-item lightbox mode omits counter and closes via Close [Esc]
+    const singleContainer = mount(
+      <LightboxHarness initialState={{ kind: 'single', media: SAMPLE_MEDIA[0] as MediaItem }} />
+    );
+    expect(singleContainer.textContent).toContain('Mathew Brady Portrait');
+    expect(singleContainer.textContent).not.toContain('1 / 3');
+    const closeBtn = [...singleContainer.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('Close [Esc]')
+    );
+    act(() => {
+      closeBtn?.click();
+    });
+    expect(singleContainer.querySelector('dialog')).toBeNull();
+  });
+
+  it('opens and closes ArchivalPhotoFrame both with a real archival photo and as a needed-photo placeholder', () => {
+    const container = mount(
+      <div>
+        <ArchivalPhotoFrame caption="Homestead Porch, 1885" photoUrl="/media/homestead.jpg" />
+        <ArchivalPhotoFrame caption="Wedding Portrait, 1912" photoUrl={null} />
+      </div>
+    );
+
+    const frameButtons = container.querySelectorAll<HTMLButtonElement>('button');
+    expect(frameButtons.length).toBe(2);
+
+    // Open real photo frame -> renders ARCHIVAL PHOTOGRAPH · ZOOM VIEW + figure caption, closes via Close [Esc]
+    act(() => {
+      frameButtons[0]?.click();
+    });
+    expect(container.textContent).toContain('ARCHIVAL PHOTOGRAPH · ZOOM VIEW');
+    expect(container.querySelector('figcaption')?.textContent).toBe('Homestead Porch, 1885');
+
+    const closeBtn = [...container.querySelectorAll<HTMLButtonElement>('dialog button')].find((b) =>
+      b.textContent?.includes('Close [Esc]')
+    );
+    act(() => {
+      closeBtn?.click();
+    });
+    expect(container.querySelector('dialog')).toBeNull();
+
+    // Open placeholder frame -> renders ARCHIVAL PHOTOGRAPH NEEDED, closes via Escape / backdrop button
+    act(() => {
+      frameButtons[1]?.click();
+    });
+    expect(container.textContent).toContain('ARCHIVAL PHOTOGRAPH NEEDED');
+    expect(container.textContent).toContain('No Photograph Archived Yet');
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    });
+    expect(container.querySelector('dialog')).toBeNull();
+
+    // Re-open placeholder frame and close via backdrop button
+    act(() => {
+      frameButtons[1]?.click();
+    });
+    const backdropBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Close archival photograph lightbox"]'
+    );
+    act(() => {
+      backdropBtn?.click();
+    });
+    expect(container.querySelector('dialog')).toBeNull();
+  });
+});

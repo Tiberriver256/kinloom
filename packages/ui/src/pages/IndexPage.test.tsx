@@ -6,7 +6,7 @@ import { parseKinloomConfig } from '@kinloom/core';
 import type React from 'react';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
 import { IndexPage } from './IndexPage.js';
@@ -105,7 +105,21 @@ function makeBundle(people: Person[], places: Place[] = []): ArchiveBundle {
 
 const LocationEcho: React.FC = () => {
   const loc = useLocation();
-  return <output data-testid="location-echo">{`${loc.pathname}${loc.search}`}</output>;
+  const navigate = useNavigate();
+  return (
+    <div>
+      <output data-testid="location-echo">{`${loc.pathname}${loc.search}`}</output>
+      <button
+        type="button"
+        data-testid="push-query-url"
+        onClick={() => {
+          void navigate('/?q=Gideon');
+        }}
+      >
+        Navigate Query
+      </button>
+    </div>
+  );
 };
 
 describe('IndexPage People Directory (#65)', () => {
@@ -189,6 +203,7 @@ describe('IndexPage People Directory (#65)', () => {
     expect(filterBar).toBeTruthy();
     const filterInput = filterBar?.querySelector<HTMLInputElement>('input[type="search"]');
     expect(filterInput?.placeholder).toBe('Filter people by name or place…');
+    expect(filterInput?.getAttribute('spellcheck')).toBe('false');
     expect(filterBar?.textContent).toContain('By Era');
     expect(filterBar?.textContent).toContain('A–Z');
     expect(filterBar?.textContent).toContain('With photos (2)');
@@ -257,13 +272,16 @@ describe('IndexPage People Directory (#65)', () => {
     expect(rSection?.textContent).not.toContain('0 events');
     expect(rSection?.textContent).not.toContain('milestone');
 
-    // With photos toggle filters down to Clara Birch
+    // With photos toggle filters down to Clara Birch and persists ?photos=1 in URL
     const photosBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
       b.textContent?.includes('With photos (1)')
     );
     act(() => {
       photosBtn?.click();
     });
+    expect(container.querySelector('[data-testid="location-echo"]')?.textContent).toBe(
+      '/?branch=birch&view=az&photos=1'
+    );
     expect(container.textContent).toContain('Clara Birch');
     expect(container.textContent).not.toContain('Sam Rowan');
 
@@ -276,6 +294,104 @@ describe('IndexPage People Directory (#65)', () => {
     });
     expect(container.querySelector('[data-testid="location-echo"]')?.textContent).toBe('/?view=az');
     expect(container.textContent).toContain('Henry Alder');
+
+    // External URL query navigation syncs input value cleanly
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="push-query-url"]')?.click();
+    });
+    expect(filterInput?.value).toBe('Gideon');
+    expect(container.textContent).toContain('Gideon Alder');
+    expect(container.textContent).not.toContain('Clara Birch');
+  });
+
+  it('restores ?q= & ?photos=1 from initial URL, exports filtered GEDCOM, and renders LivingRelativeRow metadata & filter-empty states', () => {
+    const place: Place = {
+      id: 'plc_hud',
+      slug: 'hudsonville',
+      name: 'Hudsonville',
+      full_name: 'Hudsonville, Michigan',
+      place_type: 'town',
+      parent_id: null,
+      lat: 42.87,
+      lng: -85.86,
+      historical_names: [],
+      summary: '',
+    };
+    const people: Person[] = [
+      makePerson({
+        id: 'p_clara',
+        full_name: 'Clara Birch',
+        birth_year: 1821,
+        death_year: 1898,
+        branch: 'birch',
+        portrait_url: 'media/clara.jpg',
+        media_count: 1,
+      }),
+      makePerson({
+        id: 'p_living_rich',
+        full_name: 'Sam Rowan',
+        birth_year: 1991,
+        is_living: true,
+        branch: 'birch',
+        event_count: 2,
+        media_count: 1,
+        primary_place_id: 'plc_hud',
+      }),
+    ];
+    const config = parseKinloomConfig({
+      site: { title: 'Birch Archive', familyName: 'Birch', gedcomSourceName: 'BIRCH' },
+      branches: [
+        { id: 'alder', label: 'Alder Line' },
+        { id: 'birch', label: 'Birch Line' },
+      ],
+      defaultBranchId: 'birch',
+    });
+
+    const createObjectUrlSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock-gedcom');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    const container = mountElement(
+      <MemoryRouter initialEntries={['/?q=Rowan&photos=1&branch=birch']}>
+        <ArchiveProvider siteConfig={config} initialBundle={makeBundle(people, [place])}>
+          <IndexPage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+
+    // LivingRelativeRow shows place, milestones, and media badge when present
+    const livingSection = container.querySelector('section[aria-label="Living relatives"]');
+    expect(livingSection?.textContent).toContain('Sam Rowan');
+    expect(livingSection?.textContent).toContain('Hudsonville, Michigan');
+
+    // Export GEDCOM creates blob download and status message
+    const exportBtn = container.querySelector<HTMLButtonElement>('.index-export-link');
+    act(() => {
+      exportBtn?.click();
+    });
+    expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('.index-export-status')?.textContent).toContain('Exported 1 relative');
+
+    // Empty filter state with both query + photos active, then query-only, then clear via Clear filters button
+    const searchInput = container.querySelector<HTMLInputElement>('input[type="search"]');
+    if (searchInput) {
+      setInputValue(searchInput, 'Nobody');
+    }
+    expect(container.textContent).toContain('No relatives with photos matched "Nobody".');
+
+    const photosBtn = container.querySelector<HTMLButtonElement>('.index-media-filter-btn');
+    act(() => {
+      photosBtn?.click();
+    });
+    expect(container.textContent).toContain('No relatives matched "Nobody".');
+
+    const clearEmptyBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Clear filters'
+    );
+    act(() => {
+      clearEmptyBtn?.click();
+    });
+    expect(container.textContent).toContain('Clara Birch');
   });
 
   it('hides All Branches selector for single-branch archives and restores ?view=az&branch= on initial load', () => {
@@ -309,7 +425,6 @@ describe('IndexPage People Directory (#65)', () => {
   });
 
   it('auto-collapses Living relatives (> 12), renders Sticky Jump Strip (> 25), and enforces 18-card section growth guard (> 24)', () => {
-    // 25 historical ancestors in 1850-1899 + 14 living relatives = 39 total (> 25 triggers Jump Strip)
     const historical25: Person[] = Array.from({ length: 25 }, (_, idx) =>
       makePerson({
         id: `hist_${idx}`,
@@ -340,14 +455,12 @@ describe('IndexPage People Directory (#65)', () => {
       </MemoryRouter>
     );
 
-    // Sticky Jump Strip rendered (> 25 people)
     const jumpNav = container.querySelector('nav[aria-label="Jump to era"]');
     expect(jumpNav).toBeTruthy();
     expect(jumpNav?.querySelector('a[href="#dir-sec-1850-1899"]')).toBeTruthy();
     const livingJumpLink = jumpNav?.querySelector<HTMLAnchorElement>('a[href="#dir-sec-living"]');
     expect(livingJumpLink).toBeTruthy();
 
-    // Growth guard caps 25-person era section at 18 visible cards with inline Show all 25 button
     const eraSection = container.querySelector('#dir-sec-1850-1899');
     expect(eraSection?.querySelectorAll('.person-card').length).toBe(18);
     const showAllBtn = [...(eraSection?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(
@@ -359,21 +472,18 @@ describe('IndexPage People Directory (#65)', () => {
     });
     expect(eraSection?.querySelectorAll('.person-card').length).toBe(25);
 
-    // Living relatives (> 12) auto-collapsed behind Show 14 living relatives
     const livingSection = container.querySelector('#dir-sec-living');
     expect(livingSection?.querySelector('ul')).toBeNull();
     const showLivingBtn = livingSection?.querySelector<HTMLButtonElement>('button');
     expect(showLivingBtn?.textContent?.trim()).toBe('Show 14 living relatives');
     expect(showLivingBtn?.getAttribute('aria-expanded')).toBe('false');
 
-    // Clicking the Jump Strip Living link expands the Living relatives list
     act(() => {
       livingJumpLink?.click();
     });
     expect(livingSection?.querySelectorAll('li').length).toBe(14);
     expect(livingSection?.querySelector('button')?.textContent?.trim()).toBe('Hide living relatives');
 
-    // Clicking Hide collapses again, and clicking Show re-expands
     act(() => {
       livingSection?.querySelector<HTMLButtonElement>('button')?.click();
     });
@@ -383,7 +493,6 @@ describe('IndexPage People Directory (#65)', () => {
     });
     expect(livingSection?.querySelectorAll('li').length).toBe(14);
 
-    // Switching to A–Z renders A–Z Jump Strip and switching back to By Era restores era jump strip
     const azBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
       (b) => b.textContent?.trim() === 'A–Z'
     );
@@ -399,7 +508,6 @@ describe('IndexPage People Directory (#65)', () => {
     });
     expect(container.querySelector('nav[aria-label="Jump to era"]')).toBeTruthy();
 
-    // Searching auto-expands matching living relatives immediately
     const searchInput = container.querySelector<HTMLInputElement>('input[type="search"]');
     if (searchInput) {
       setInputValue(searchInput, 'Cousin 03');
@@ -555,14 +663,12 @@ describe('IndexPage People Directory (#65)', () => {
       </MemoryRouter>
     );
 
-    // 1. + Add Person sits in the banner header, separate from read-only view filters
     const bannerAddBtn = container.querySelector<HTMLButtonElement>(
       '.index-banner-head .index-add-person-btn'
     );
     expect(bannerAddBtn?.textContent?.trim()).toBe('+ Add Person');
     expect(container.querySelector('.index-filter-actions .index-add-person-btn')).toBeNull();
 
-    // 2. Mobile About this archive disclosure toggles intro visibility state
     const aboutToggle = container.querySelector<HTMLButtonElement>('.index-about-toggle');
     expect(aboutToggle?.textContent?.trim()).toBe('About this archive');
     expect(aboutToggle?.getAttribute('aria-expanded')).toBe('false');
@@ -573,7 +679,6 @@ describe('IndexPage People Directory (#65)', () => {
     expect(aboutToggle?.textContent?.trim()).toBe('Hide info');
     expect(container.querySelector('.index-banner-about')?.classList.contains('is-open')).toBe(true);
 
-    // 3. Single-row mobile toolbar with Filters trigger, active count badge, Done, outside click, and Escape
     const filtersToggle = container.querySelector<HTMLButtonElement>('.index-filters-toggle-btn');
     const filtersPanel = container.querySelector<HTMLElement>('.index-filters-panel');
     expect(filtersToggle?.getAttribute('aria-expanded')).toBe('false');
@@ -586,7 +691,6 @@ describe('IndexPage People Directory (#65)', () => {
     expect(filtersToggle?.getAttribute('aria-expanded')).toBe('true');
     expect(filtersPanel?.getAttribute('data-filters-open')).toBe('true');
 
-    // Selecting a filter updates active filter badge count
     const photosBtn = container.querySelector<HTMLButtonElement>('.index-media-filter-btn');
     act(() => {
       photosBtn?.click();
@@ -594,14 +698,12 @@ describe('IndexPage People Directory (#65)', () => {
     expect(filtersToggle?.querySelector('.index-filters-badge')?.textContent).toBe('1');
     expect(filtersToggle?.getAttribute('aria-label')).toBe('Filters (1 active)');
 
-    // Done button closes panel
     const doneBtn = container.querySelector<HTMLButtonElement>('.index-filters-sheet-close');
     act(() => {
       doneBtn?.click();
     });
     expect(filtersToggle?.getAttribute('aria-expanded')).toBe('false');
 
-    // Reopen and dismiss with Escape
     act(() => {
       filtersToggle?.click();
     });
@@ -611,7 +713,6 @@ describe('IndexPage People Directory (#65)', () => {
     });
     expect(filtersToggle?.getAttribute('aria-expanded')).toBe('false');
 
-    // Reopen and dismiss via outside click
     act(() => {
       filtersToggle?.click();
     });
@@ -621,18 +722,15 @@ describe('IndexPage People Directory (#65)', () => {
     });
     expect(filtersToggle?.getAttribute('aria-expanded')).toBe('false');
 
-    // Clear active photo filter
     act(() => {
       container.querySelector<HTMLButtonElement>('.index-clear-btn')?.click();
     });
     expect(filtersToggle?.querySelector('.index-filters-badge')).toBeNull();
 
-    // 4. Jump Strip counts formatted with parentheses: "Before 1700 (8)", "1850–99 (20)"
     const jumpLinks = [...container.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Jump to era"] a')];
     expect(jumpLinks[0]?.textContent).toBe('Before 1700 (8)');
     expect(jumpLinks[1]?.textContent).toBe('1850–99 (20)');
 
-    // 5. Simplified era section headers: inline count on left, standalone snapshot link on right, zero middot
     const pre1700Heading = container.querySelector('#dir-sec-before-1700 .index-section-heading');
     expect(pre1700Heading?.querySelector('.index-section-heading-title')?.textContent).toBe('Before 1700(8)');
     expect(pre1700Heading?.querySelector('.index-era-snapshot-link')?.textContent).toBe('1665 snapshot →');
@@ -642,14 +740,12 @@ describe('IndexPage People Directory (#65)', () => {
       'Birth year not yet documented'
     );
 
-    // 6. Story hook renders for historical ancestor and never leaks for living relative
     const firstCard = container.querySelector('#dir-sec-before-1700 .person-card');
     expect(firstCard?.querySelector('.person-card-hook')?.textContent).toBe(
       'Sailed from Great Yarmouth to Hingham, Massachusetts'
     );
     expect(container.textContent).not.toContain('Private living career note that must not leak');
 
-    // Switch to A–Z: Jump Strip omits counts, living card still omits story hook
     const azBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
       (b) => b.textContent?.trim() === 'A–Z'
     );
@@ -659,7 +755,6 @@ describe('IndexPage People Directory (#65)', () => {
     expect(container.querySelector('.jump-count')).toBeNull();
     expect(container.textContent).not.toContain('Private living career note that must not leak');
 
-    // 7. Verify IndexPage.module.css enforces mobile <= 640px progressive disclosure and DirectoryJumpStrip enforces fade mask
     const here = dirname(fileURLToPath(import.meta.url));
     const css = readFileSync(resolve(here, 'IndexPage.module.css'), 'utf8');
     const jumpCss = readFileSync(resolve(here, '../components/atoms/DirectoryJumpStrip.module.css'), 'utf8');

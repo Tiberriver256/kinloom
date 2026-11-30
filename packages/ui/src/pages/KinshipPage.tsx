@@ -1,6 +1,7 @@
+import type { Person } from '@kinloom/core';
 import { buildPersonThumbMap, findKinshipPath } from '@kinloom/core';
 import type React from 'react';
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { EmptyStateNotice, PersonPortrait } from '../components/Atoms.js';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
@@ -29,6 +30,22 @@ function formatKinshipPersonOption(person: {
     return trimmed.replace(/\(\d{4}(?:[–-]\d{4})?\)$/, `(${years})`);
   }
   return `${trimmed} (${years})`;
+}
+
+function matchesKinshipFilter(person: Person, normalizedQuery: string): boolean {
+  if (!normalizedQuery) {
+    return true;
+  }
+  if (person.full_name.toLowerCase().includes(normalizedQuery)) {
+    return true;
+  }
+  if (person.alt_names.some((alt) => alt.toLowerCase().includes(normalizedQuery))) {
+    return true;
+  }
+  if (person.birth_year !== null && String(person.birth_year).includes(normalizedQuery)) {
+    return true;
+  }
+  return person.death_year !== null && String(person.death_year).includes(normalizedQuery);
 }
 
 const KinshipOverlapSparklineSvg: React.FC<{
@@ -121,7 +138,8 @@ const KinshipOverlapSparklineSvg: React.FC<{
 
 export const KinshipPage: React.FC = () => {
   const { siteConfig, baseUrl, bundle, peopleById, peopleBySlug, placesById, loading } = useArchiveData();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [personFilter, setPersonFilter] = useState<string>('');
 
   const personThumbMap = useMemo(
     () => (bundle ? buildPersonThumbMap(bundle) : new Map<string, string>()),
@@ -156,35 +174,74 @@ export const KinshipPage: React.FC = () => {
     return items;
   }, [siteConfig.featuredKinshipPairs, peopleById, peopleBySlug]);
 
-  const paramFrom = searchParams.get('from');
-  const paramTo = searchParams.get('to');
-  const fromParamPerson = paramFrom ? (peopleBySlug.get(paramFrom) ?? peopleById.get(paramFrom)) : undefined;
-  const toParamPerson = paramTo ? (peopleBySlug.get(paramTo) ?? peopleById.get(paramTo)) : undefined;
+  const resolveSelectableParam = useCallback(
+    (raw: string | null): string | undefined => {
+      if (!raw) {
+        return undefined;
+      }
+      const matched = peopleBySlug.get(raw) ?? peopleById.get(raw);
+      if (matched && (!matched.is_living || matched.full_name !== 'Living')) {
+        return matched.id;
+      }
+      return undefined;
+    },
+    [peopleById, peopleBySlug]
+  );
 
-  const defaultFrom =
-    (fromParamPerson && (!fromParamPerson.is_living || fromParamPerson.full_name !== 'Living')
-      ? fromParamPerson.id
-      : undefined) ||
-    resolvedPresets[0]?.fromId ||
-    selectablePeople[0]?.id ||
-    '';
+  const initialDefaultFrom = resolvedPresets[0]?.fromId || selectablePeople[0]?.id || '';
 
-  const defaultTo =
-    (toParamPerson && (!toParamPerson.is_living || toParamPerson.full_name !== 'Living')
-      ? toParamPerson.id
-      : undefined) ||
-    (resolvedPresets[0]?.toId && resolvedPresets[0].toId !== defaultFrom
+  const effectiveFromId = resolveSelectableParam(searchParams.get('from')) || initialDefaultFrom;
+  const effectiveToId =
+    resolveSelectableParam(searchParams.get('to')) ||
+    (resolvedPresets[0]?.toId && resolvedPresets[0].toId !== effectiveFromId
       ? resolvedPresets[0].toId
       : undefined) ||
-    selectablePeople.find((p) => p.id !== defaultFrom)?.id ||
+    selectablePeople.find((p) => p.id !== effectiveFromId)?.id ||
     selectablePeople[0]?.id ||
     '';
 
-  const [fromId, setFromId] = useState<string>('');
-  const [toId, setToId] = useState<string>('');
+  const syncPairToUrl = useCallback(
+    (nextFromId: string, nextToId: string) => {
+      const fromSlug = peopleById.get(nextFromId)?.slug || nextFromId;
+      const toSlug = peopleById.get(nextToId)?.slug || nextToId;
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.set('from', fromSlug);
+          next.set('to', toSlug);
+          return next;
+        },
+        { replace: false }
+      );
+    },
+    [peopleById, setSearchParams]
+  );
 
-  const effectiveFromId = fromId || defaultFrom;
-  const effectiveToId = toId || defaultTo;
+  const normalizedFilter = personFilter.trim().toLowerCase();
+  const filteredPeople = useMemo(
+    () =>
+      normalizedFilter
+        ? selectablePeople.filter((p) => matchesKinshipFilter(p, normalizedFilter))
+        : selectablePeople,
+    [selectablePeople, normalizedFilter]
+  );
+
+  const personA = peopleById.get(effectiveFromId);
+  const personB = peopleById.get(effectiveToId);
+
+  const fromOptions = useMemo(() => {
+    if (!personA || filteredPeople.some((p) => p.id === personA.id)) {
+      return filteredPeople;
+    }
+    return [personA, ...filteredPeople];
+  }, [filteredPeople, personA]);
+
+  const toOptions = useMemo(() => {
+    if (!personB || filteredPeople.some((p) => p.id === personB.id)) {
+      return filteredPeople;
+    }
+    return [personB, ...filteredPeople];
+  }, [filteredPeople, personB]);
 
   const result = useMemo(() => {
     if (!bundle || !effectiveFromId || !effectiveToId) {
@@ -197,9 +254,6 @@ export const KinshipPage: React.FC = () => {
       placesById,
     });
   }, [bundle, effectiveFromId, effectiveToId, placesById]);
-
-  const personA = peopleById.get(effectiveFromId);
-  const personB = peopleById.get(effectiveToId);
 
   if (loading || !bundle) {
     return (
@@ -283,6 +337,43 @@ export const KinshipPage: React.FC = () => {
         ) : (
           <>
             <section className={cx(kinshipStyles, 'kinship-selector-card print-hide')}>
+              {selectablePeople.length > 12 && (
+                <div className={cx(kinshipStyles, 'kinship-search-row')}>
+                  <input
+                    type="search"
+                    spellCheck={false}
+                    autoComplete="off"
+                    autoCorrect="off"
+                    enterKeyHint="search"
+                    className={joinClasses(
+                      cx(controlStyles, 'search-input'),
+                      cx(kinshipStyles, 'kinship-search-input')
+                    )}
+                    placeholder="Filter relatives by name or year…"
+                    value={personFilter}
+                    onChange={(e) => {
+                      setPersonFilter(e.target.value);
+                    }}
+                    aria-label="Filter relatives by name or year"
+                  />
+                  {normalizedFilter && (
+                    <button
+                      type="button"
+                      className={joinClasses(
+                        cx(controlStyles, 'pill-btn'),
+                        cx(kinshipStyles, 'kinship-search-clear-btn')
+                      )}
+                      aria-label="Clear relative filter"
+                      onClick={() => {
+                        setPersonFilter('');
+                      }}
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              )}
+
               <div className={cx(kinshipStyles, 'kinship-selector-grid')}>
                 <label className={cx(kinshipStyles, 'kinship-field kinship-field-a')}>
                   <span>Person A</span>
@@ -290,11 +381,11 @@ export const KinshipPage: React.FC = () => {
                     className={cx(controlStyles, 'pill-btn')}
                     value={effectiveFromId}
                     onChange={(e) => {
-                      setFromId(e.target.value);
+                      syncPairToUrl(e.target.value, effectiveToId);
                     }}
                     aria-label="Select first relative"
                   >
-                    {selectablePeople.map((p) => (
+                    {fromOptions.map((p) => (
                       <option key={p.id} value={p.id}>
                         {formatKinshipPersonOption(p)}
                       </option>
@@ -309,8 +400,7 @@ export const KinshipPage: React.FC = () => {
                     cx(kinshipStyles, 'kinship-swap-btn')
                   )}
                   onClick={() => {
-                    setFromId(effectiveToId);
-                    setToId(effectiveFromId);
+                    syncPairToUrl(effectiveToId, effectiveFromId);
                   }}
                   aria-label="Swap relatives"
                   title="Swap Person A and Person B"
@@ -325,11 +415,11 @@ export const KinshipPage: React.FC = () => {
                     className={cx(controlStyles, 'pill-btn')}
                     value={effectiveToId}
                     onChange={(e) => {
-                      setToId(e.target.value);
+                      syncPairToUrl(effectiveFromId, e.target.value);
                     }}
                     aria-label="Select second relative"
                   >
-                    {selectablePeople.map((p) => (
+                    {toOptions.map((p) => (
                       <option key={p.id} value={p.id}>
                         {formatKinshipPersonOption(p)}
                       </option>
@@ -369,8 +459,7 @@ export const KinshipPage: React.FC = () => {
                         className={cx(controlStyles, 'pill-btn kinship-example-chip')}
                         title={preset.note}
                         onClick={() => {
-                          setFromId(preset.fromId);
-                          setToId(preset.toId);
+                          syncPairToUrl(preset.fromId, preset.toId);
                         }}
                       >
                         {preset.label}
@@ -417,7 +506,7 @@ export const KinshipPage: React.FC = () => {
                         >
                           <div className={cx(kinshipStyles, 'kinship-stat-value')}>
                             {result.overlapYears.start}–{result.overlapYears.end} (
-                            {result.overlapYears.durationYears} yrs) →
+                            {`${result.overlapYears.durationYears}\u00A0yrs`}) →
                           </div>
                           {sparkline && (
                             <KinshipOverlapSparklineSvg
@@ -602,7 +691,7 @@ export const KinshipPage: React.FC = () => {
                             key={place.id}
                             to={`/place/${place.slug}`}
                             className={cx(controlStyles, 'pill-btn')}
-                            style={{ textDecoration: 'none' }}
+                            style={{ textDecoration: 'none', touchAction: 'manipulation' }}
                           >
                             {place.full_name} →
                           </Link>
