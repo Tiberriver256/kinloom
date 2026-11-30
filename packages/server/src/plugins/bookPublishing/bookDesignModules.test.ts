@@ -1,6 +1,7 @@
 import type { KinloomSiteConfig, MediaItem, Person, Place, SourceRecord } from '@kinloom/core';
 import { describe, expect, it } from 'vitest';
 import {
+  bindNonBreakingJoins,
   buildPersonIndexName,
   cleanArchivalProvenance,
   cleanPersonDisplayName,
@@ -17,6 +18,7 @@ import {
   isDraftPlaceholderSource,
   isRenderableImageUri,
   pluralize,
+  renderMarkdownBlocksWithProofs,
   renderMarkdownParagraphsHtml,
   stripMarkdownLinksAndImages,
   stripMarkdownToPlain,
@@ -25,6 +27,7 @@ import {
   typographize,
 } from './bookFormatting.js';
 import {
+  renderAhnentafelPedigreeChartSvg,
   renderBookMigrationAtlasSvg,
   renderBookPedigreeSpreadSvgs,
   renderBookTimelineSvg,
@@ -1068,5 +1071,127 @@ describe('bookPlates, bookStyles, compiler, and pdfEngine end-to-end archival co
         accentColor: '#1B2A4A',
       })
     ).toContain('OneWordSuperLongTitleOverTwentyFourChars');
+  });
+
+  it('enforces Bringhurst micro-typography (straight primes vs curly quotes, non-breaking joins, blockquotes, URL protection) and compiles 6x9 Trade & 8.5x11 Quarto editions', () => {
+    // Straight primes preserved on DMS coordinates and physical measurements while prose quotes curl cleanly
+    const mixed = typographize(
+      `Homestead at 42° 52' 14" N, 85° 51.4' W (52' 14" W) -- "Tall Timber" stood 5' 10" inside an 8' × 10' cabin in '98...`
+    );
+    expect(mixed).toContain(`42° 52' 14" N`);
+    expect(mixed).toContain(`85° 51.4' W`);
+    expect(mixed).toContain(`52' 14" W`);
+    expect(mixed).toContain(`5' 10"`);
+    expect(mixed).toContain(`8' × 10'`);
+    expect(mixed).toContain('“Tall Timber”');
+    expect(mixed).toContain('’98…');
+    expect(mixed).toContain(' — ');
+
+    // Non-breaking joins on section/page/generation/unit markers
+    expect(bindNonBreakingJoins('')).toBe('');
+    const nb = typographize('See p. 14, pp. 22-25, Gen. III, § 2, No. 4, Ward 2, and 80 acres at 300 DPI.');
+    expect(nb).toContain('p.\u00A014');
+    expect(nb).toContain('pp.\u00A022–25');
+    expect(nb).toContain('Gen.\u00A0III');
+    expect(nb).toContain('§\u00A02');
+    expect(nb).toContain('No.\u00A04');
+    expect(nb).toContain('Ward\u00A02');
+    expect(nb).toContain('80\u00A0acres');
+    expect(nb).toContain('300\u00A0DPI');
+
+    // URL/ARK/DOI hyphens preserved in Evidence Explained citations
+    const urlSrc = formatEvidenceExplainedSource(
+      {
+        id: 'src-url',
+        citation:
+          'Michigan Death Certificates, 1921-1952, pp. 12-14, https://familysearch.org/ark:/61903/1:1:KF79-8912 (accessed 2026).',
+      } as unknown as SourceRecord,
+      true
+    );
+    expect(urlSrc.text).toContain('1921–1952');
+    expect(urlSrc.text).toContain('pp.\u00A012–14');
+    expect(urlSrc.text).toContain('https://familysearch.org/ark:/61903/1:1:KF79-8912');
+
+    // Markdown blockquotes with inline proof citations
+    const mdBlocks = renderMarkdownBlocksWithProofs(
+      'Opening prose paragraph.\n\n> "We cleared forty acres before winter."[^src-1|med-2]\n\nClosing paragraph.',
+      { dropCapFirst: true, resolveFootnote: () => 1 }
+    );
+    expect(mdBlocks).toHaveLength(3);
+    expect(mdBlocks[1]?.kind).toBe('blockquote');
+    expect(mdBlocks[1]?.html).toContain('<blockquote class="bio-blockquote">“We cleared forty acres');
+    expect(mdBlocks[1]?.html).toContain('<sup class="cite-ref">1</sup>');
+
+    // Adoptive pedigree badge rendered after card rects so card #2 never clips "Adoptive"
+    const adoptSvg = renderAhnentafelPedigreeChartSvg(
+      {
+        chartId: 'chart-1b',
+        chartCode: 'Chart 1B',
+        title: 'Chart 1B: Adoptive Line',
+        subtitle: 'Adoptive Lineage',
+        maxDepth: 2,
+        rootPersonId: 'p1',
+        slots: [
+          {
+            ahnentafelNum: 1,
+            col: 0,
+            rowInCol: 0,
+            personId: 'p1',
+            name: 'Albert Rairdon',
+            lifespan: '1924–2005',
+            branchColor: '#1B2A4A',
+            isRedactedLiving: false,
+          },
+          {
+            ahnentafelNum: 2,
+            col: 1,
+            rowInCol: 0,
+            personId: 'p2',
+            name: 'Thomas Fostrom',
+            lifespan: '1888–1962',
+            branchColor: '#8C4A32',
+            isRedactedLiving: false,
+            parentageKind: 'adoptive',
+          },
+        ],
+        connectors: [{ childAhnentafel: 1, parentAhnentafel: 2, kind: 'adoptive' }],
+      },
+      [{ id: 'main', label: 'Primary Line', color: '#1B2A4A' }]
+    );
+    expect(adoptSvg.lastIndexOf('>Adoptive</text>')).toBeGreaterThan(adoptSvg.lastIndexOf('Thomas Fostrom'));
+
+    // Compile full books in 6x9 Trade & 8.5x11 Heirloom Quarto trim presets
+    const rich = makeRichArchive();
+    const config = makeSiteConfig();
+    for (const preset of ['trade-6x9', 'quarto-8.5x11'] as const) {
+      const book = compileArchivalBook({
+        bundle: {
+          people: rich.people,
+          places: rich.places,
+          events: rich.events,
+          sources: rich.sources,
+          media: rich.media,
+          narratives: [
+            {
+              ...rich.narratives[0]!,
+              body_md:
+                '## Opening\n\nFirst paragraph.\n\nSecond indented paragraph.\n\n> "Recorded verbatim in the parish register."[^src-1|med-2]\n\nFourth paragraph.',
+            },
+          ],
+          kinship: rich.kinship,
+          residence_spans: [],
+          assertions: [],
+          timeline_tracks: [],
+        } as unknown as Parameters<typeof compileArchivalBook>[0]['bundle'],
+        siteConfig: config,
+        options: { edition: 'public', trimPreset: preset },
+      });
+      expect(book.pages.length % 2).toBe(0);
+      expect(book.interiorHtml).toContain('bio-blockquote');
+      expect(book.interiorHtml).toContain('<th scope="col">Count</th>');
+      expect(book.report.coverDimensions.providerSku).toContain(
+        preset === 'trade-6x9' ? '0600X0900' : '0850X1100'
+      );
+    }
   });
 });

@@ -638,7 +638,7 @@ describe('bookDataModel — decoupled genealogical data logic', () => {
       '1820 U.S. Federal Census, Bullitt County, Kentucky (Sheet 9, stamped pp. 168-169, NARA M33 Roll 18): household of Henry Rearaden. ' +
       'Additional historical provenance note that pushes the total caption length well past the 340 character boundary so sentence splitting runs cleanly and does not break inside the stamped pages parenthetical at all.';
     const formatted = formatInlineProofCaption(longCap, 160);
-    expect(formatted).toContain('stamped pp. 168–169, NARA M33 Roll 18)');
+    expect(formatted).toContain('stamped pp.\u00A0168–169, NARA M33 Roll 18)');
     expect(formatted.endsWith('pp.')).toBe(false);
   });
 

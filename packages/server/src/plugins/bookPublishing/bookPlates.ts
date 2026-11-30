@@ -247,8 +247,11 @@ export function renderBookTimelineSvg(people: readonly Person[], siteConfig?: Ki
     const crowdedRight = Boolean(nextM && xOf(nextM.year) - x < 48);
     const labelX = crowdedRight ? x - 3.5 : x + 3;
     const anchor = crowdedRight ? 'end' : 'start';
+    const mHaloW = m.label.length * 3.35 + 4;
+    const mHaloX = crowdedRight ? labelX - mHaloW + 1.5 : labelX - 1.5;
     return `<g>
       <line x1="${x.toFixed(1)}" y1="${axisTop + 1}" x2="${x.toFixed(1)}" y2="${lanesBottom}" stroke="${GOLD}" stroke-width="0.6" stroke-dasharray="2 2.5" opacity="0.72" />
+      <rect x="${mHaloX.toFixed(1)}" y="${(axisTop + 2.6).toFixed(1)}" width="${mHaloW.toFixed(1)}" height="8.4" rx="1.2" fill="${PAPER}" opacity="0.93" />
       <text x="${labelX.toFixed(1)}" y="${axisTop + 9.5}" text-anchor="${anchor}" font-family="${SERIF_FONT}" font-size="6.3" font-style="italic" fill="#7D6238">${escapeXml(m.label)}</text>
     </g>`;
   });
@@ -283,11 +286,13 @@ export function renderBookTimelineSvg(people: readonly Person[], siteConfig?: Ki
   const peakCount = Math.max(1, ...buckets.map((b) => b.count));
   const sparkCoords = buckets.map((b) => {
     const x = xOf(b.year);
-    const y = sparkBottom - (b.count / peakCount) * (sparkBottom - sparkTop - 5);
+    const y = sparkBottom - (b.count / peakCount) * (sparkBottom - sparkTop - 12);
     return `${x.toFixed(1)},${y.toFixed(1)}`;
   });
   const areaPath = `M ${xOf(minYear).toFixed(1)},${sparkBottom} L ${sparkCoords.join(' L ')} L ${xOf(maxYear).toFixed(1)},${sparkBottom} Z`;
   const linePath = `M ${sparkCoords.join(' L ')}`;
+  const concLabel = `CONCURRENT DOCUMENTED RELATIVES (ALL ${dated.length} DATED LIVES · PEAK: ${peakCount} · ${placed.length} REPRESENTATIVE BARS SHOWN)`;
+  const concHaloW = Math.min(plotW - 4, concLabel.length * 3.74 + 5);
 
   const legendItems = branchLegend.slice(0, 4);
   const legendSpacing = 84;
@@ -303,7 +308,8 @@ export function renderBookTimelineSvg(people: readonly Person[], siteConfig?: Ki
     <line x1="${plotLeft}" y1="${sparkBottom}" x2="${plotRight}" y2="${sparkBottom}" stroke="${RULE}" stroke-width="0.6" />
     <path d="${areaPath}" fill="${INK_NAVY}" opacity="0.14" />
     <path d="${linePath}" fill="none" stroke="${INK_NAVY}" stroke-width="1.05" />
-    <text x="${plotLeft}" y="${sparkTop + 6.5}" font-family="${MONO_FONT}" font-size="6.2" fill="${INK_MUTED}">CONCURRENT DOCUMENTED RELATIVES (ALL ${dated.length} DATED LIVES · PEAK: ${peakCount} · ${placed.length} REPRESENTATIVE BARS SHOWN)</text>
+    <rect x="${(plotLeft - 1.5).toFixed(1)}" y="${(sparkTop - 0.8).toFixed(1)}" width="${concHaloW.toFixed(1)}" height="8.8" rx="1.2" fill="${PAPER}" opacity="0.94" />
+    <text x="${plotLeft}" y="${sparkTop + 6.2}" font-family="${MONO_FONT}" font-size="6.2" fill="${INK_MUTED}">${concLabel}</text>
     <g transform="translate(${legendStartX.toFixed(1)}, 9)">
       ${legendItems
         .map(
@@ -312,6 +318,7 @@ export function renderBookTimelineSvg(people: readonly Person[], siteConfig?: Ki
         )
         .join('')}
     </g>
+    <rect x="0.5" y="0.5" width="${width - 1}" height="${height - 1}" fill="none" stroke="#1A1D23" stroke-width="0.75" stroke-opacity="0.10" />
   </svg>`;
 }
 
@@ -590,7 +597,20 @@ function renderChartIntoRegion(chart: AhnentafelPedigreeChart, region: ChartRegi
   const availH = Math.max(80, contentBottom - contentTop);
 
   // Adaptive horizontal geometry locked 100% flush to region.x .. region.x + region.w
-  const gutterW = depth === 4 ? 19 : depth === 3 ? 24 : 26;
+  // Reserve wider gutter when an adoptive badge sits between columns so no card ever clips "Adoptive"
+  const hasAdoptiveConnector = chart.connectors.some((c) => c.kind === 'adoptive');
+  const gutterW =
+    depth === 4
+      ? hasAdoptiveConnector
+        ? 33
+        : 19
+      : depth === 3
+        ? hasAdoptiveConnector
+          ? 35
+          : 24
+        : hasAdoptiveConnector
+          ? 38
+          : 26;
   const cardW = (region.w - gutterW * (depth - 1)) / depth;
 
   // Closed-form exact vertical bounding-box solver:
@@ -681,8 +701,9 @@ function renderChartIntoRegion(chart: AhnentafelPedigreeChart, region: ChartRegi
     return `<text x="${cx.toFixed(1)}" y="${headerY.toFixed(1)}" text-anchor="middle" font-family="${MONO_FONT}" font-size="6.4" font-weight="600" letter-spacing="0.45" fill="${INK_MUTED}">${escapeXml(label)}</text>`;
   }).join('\n');
 
-  // Orthogonal connectors (all strokes >= 0.80 pt; crisp cream knockout behind Adoptive label!)
+  // Orthogonal connectors (all strokes >= 0.80 pt; crisp cream knockout behind Adoptive label rendered ABOVE cards!)
   const adoptiveLabeledChildren = new Set<number>();
+  const adoptTagOverlays: string[] = [];
   const connectorMarkup = chart.connectors
     .map((conn) => {
       const child = slotMap.get(conn.childAhnentafel);
@@ -696,16 +717,17 @@ function renderChartIntoRegion(chart: AhnentafelPedigreeChart, region: ChartRegi
       const isAdoptive = conn.kind === 'adoptive';
       const stroke = isAdoptive ? INK_TERRACOTTA : '#7A7469';
       const dash = isAdoptive ? ' stroke-dasharray="3.2 2.2"' : '';
-      let adoptTag = '';
       if (isAdoptive && !adoptiveLabeledChildren.has(conn.childAhnentafel)) {
         adoptiveLabeledChildren.add(conn.childAhnentafel);
-        // Clean cream knockout pill centered cleanly above the horizontal stub exiting #1
-        const tagW = 30;
-        const tagX = x1 + 2;
+        // Clean cream knockout pill centered in the column gutter above the horizontal stub exiting #1
+        const tagW = 31;
+        const tagX = x1 + (gutterW - tagW) * 0.5;
         const tagY = y1 - 13.5;
-        adoptTag = `<rect x="${tagX.toFixed(1)}" y="${tagY.toFixed(1)}" width="${tagW}" height="10" rx="1.5" fill="${PAPER}" /><text x="${(tagX + tagW / 2).toFixed(1)}" y="${(tagY + 7.4).toFixed(1)}" text-anchor="middle" font-family="${SERIF_FONT}" font-size="6.3" font-style="italic" font-weight="600" fill="${INK_TERRACOTTA}">Adoptive</text>`;
+        adoptTagOverlays.push(
+          `<g><rect x="${tagX.toFixed(1)}" y="${tagY.toFixed(1)}" width="${tagW}" height="10.2" rx="1.5" fill="${PAPER}" stroke="${INK_TERRACOTTA}" stroke-width="0.45" stroke-opacity="0.35" /><text x="${(tagX + tagW / 2).toFixed(1)}" y="${(tagY + 7.4).toFixed(1)}" text-anchor="middle" font-family="${SERIF_FONT}" font-size="6.3" font-style="italic" font-weight="600" fill="${INK_TERRACOTTA}">Adoptive</text></g>`
+        );
       }
-      return `<path d="M ${x1.toFixed(1)} ${y1.toFixed(1)} H ${midX.toFixed(1)} V ${y2.toFixed(1)} H ${x2.toFixed(1)}" fill="none" stroke="${stroke}" stroke-width="${isAdoptive ? '0.95' : '0.80'}"${dash} />${adoptTag}`;
+      return `<path d="M ${x1.toFixed(1)} ${y1.toFixed(1)} H ${midX.toFixed(1)} V ${y2.toFixed(1)} H ${x2.toFixed(1)}" fill="none" stroke="${stroke}" stroke-width="${isAdoptive ? '0.95' : '0.80'}"${dash} />`;
     })
     .join('\n');
 
@@ -831,6 +853,7 @@ function renderChartIntoRegion(chart: AhnentafelPedigreeChart, region: ChartRegi
     <line x1="${region.x.toFixed(1)}" y1="${headerRuleY.toFixed(1)}" x2="${(region.x + region.w).toFixed(1)}" y2="${headerRuleY.toFixed(1)}" stroke="${RULE}" stroke-width="0.60" />
     ${connectorMarkup}
     ${cardMarkup}
+    ${adoptTagOverlays.join('\n')}
   </g>`;
 }
 
@@ -936,6 +959,7 @@ export function renderAhnentafelPedigreePlateSvg(
     ${legendSwatches}
     ${connectorKeySvg}
     ${rightLegendSvg}
+    <rect x="0.5" y="0.5" width="${width - 1}" height="${height - 1}" fill="none" stroke="#1A1D23" stroke-width="0.75" stroke-opacity="0.10" />
   </svg>`;
 }
 

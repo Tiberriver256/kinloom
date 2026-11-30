@@ -61,6 +61,7 @@ export function renderBookCoverHtml(params: BookCoverRenderParams): string {
   const spineIn = dims.spineWidthIn;
   const panelWidthIn = Number(((dims.totalWidthIn - 2 * wrapIn - spineIn) / 2).toFixed(3));
   const panelHeightIn = Number((dims.totalHeightIn - 2 * wrapIn).toFixed(3));
+  const isCompactPanel = panelWidthIn <= 6.8;
   const barcode = dims.barcodeClearanceIn;
   const goldPrimary = '#C9A45C';
   const goldMuted = '#9E7F47';
@@ -80,6 +81,10 @@ export function renderBookCoverHtml(params: BookCoverRenderParams): string {
 
   const spineTitle = cleanTitle.toUpperCase();
   const spineFontPt = Math.max(7.5, Math.min(10.5, Number((dims.maxSpineTextHeightIn * 36).toFixed(1))));
+  const coverTitlePt = isCompactPanel ? 24 : 34;
+  const coverSubPt = isCompactPanel ? 11 : 13.5;
+  const innerPadSpec = isCompactPanel ? '0.42in 0.42in 0.40in' : '0.55in 0.72in 0.50in';
+  const backPadSpec = isCompactPanel ? '0.45in 0.45in 0.42in' : '0.65in 0.78in 0.55in';
 
   const stats = params.stats;
   const statsMarkup = stats
@@ -140,7 +145,7 @@ export function renderBookCoverHtml(params: BookCoverRenderParams): string {
       left: ${wrapIn}in;
       width: ${panelWidthIn}in;
       /* Hinge-compensated live safe area: outer 0.625in, spine-hinge 0.45in */
-      padding: 0.625in 0.45in 0.375in 0.625in;
+      padding: ${isCompactPanel ? '0.48in 0.38in 0.35in 0.50in' : '0.625in 0.45in 0.375in 0.625in'};
     }
     .cover-spine {
       left: ${wrapIn + panelWidthIn}in;
@@ -156,7 +161,7 @@ export function renderBookCoverHtml(params: BookCoverRenderParams): string {
       left: ${wrapIn + panelWidthIn + spineIn}in;
       width: ${panelWidthIn}in;
       /* Hinge-compensated live safe area: spine-hinge 0.45in, outer 0.625in */
-      padding: 0.625in 0.625in 0.625in 0.45in;
+      padding: ${isCompactPanel ? '0.48in 0.50in 0.48in 0.38in' : '0.625in 0.625in 0.625in 0.45in'};
     }
 
     /* Front Cover Double-Rule Mitered Gold Foil Frame */
@@ -176,7 +181,7 @@ export function renderBookCoverHtml(params: BookCoverRenderParams): string {
       flex-direction: column;
       align-items: center;
       justify-content: space-between;
-      padding: 0.55in 0.72in 0.50in;
+      padding: ${innerPadSpec};
       text-align: center;
     }
     .corner-orn {
@@ -193,8 +198,8 @@ export function renderBookCoverHtml(params: BookCoverRenderParams): string {
 
     .cover-eyebrow {
       font-family: ${ARCHIVAL_SERIF_STACK};
-      font-size: 9pt;
-      letter-spacing: 0.28em;
+      font-size: ${isCompactPanel ? '7.8pt' : '9pt'};
+      letter-spacing: ${isCompactPanel ? '0.20em' : '0.28em'};
       text-transform: uppercase;
       color: ${goldPrimary};
     }
@@ -206,7 +211,7 @@ export function renderBookCoverHtml(params: BookCoverRenderParams): string {
       margin-top: 8pt;
     }
     .cover-crest-rule {
-      width: 42pt;
+      width: ${isCompactPanel ? '28pt' : '42pt'};
       height: 0.85pt;
       background: ${goldMuted};
     }
@@ -231,11 +236,12 @@ export function renderBookCoverHtml(params: BookCoverRenderParams): string {
     }
     .cover-title {
       margin: 0;
-      font-size: 34pt;
+      font-size: ${coverTitlePt}pt;
       line-height: 1.16;
       font-weight: 400;
       letter-spacing: 0.015em;
       color: ${ivory};
+      text-wrap: balance;
     }
     .cover-title-line {
       display: block;
@@ -260,11 +266,12 @@ export function renderBookCoverHtml(params: BookCoverRenderParams): string {
     }
     .cover-subtitle {
       margin: 0;
-      font-size: 13.5pt;
+      font-size: ${coverSubPt}pt;
       line-height: 1.4;
       font-style: italic;
       color: ${parchment};
       max-width: 7.2in;
+      text-wrap: balance;
     }
     .cover-imprint {
       display: flex;
@@ -323,7 +330,7 @@ export function renderBookCoverHtml(params: BookCoverRenderParams): string {
       width: 100%;
       height: 100%;
       border: 0.85pt solid ${goldMuted};
-      padding: 0.65in 0.78in 0.55in;
+      padding: ${backPadSpec};
       display: flex;
       flex-direction: column;
       justify-content: space-between;
@@ -340,7 +347,7 @@ export function renderBookCoverHtml(params: BookCoverRenderParams): string {
     }
     .back-title-echo {
       margin: 0 0 10pt;
-      font-size: 16pt;
+      font-size: ${isCompactPanel ? '14pt' : '16pt'};
       font-weight: 400;
       font-style: italic;
       color: ${ivory};
@@ -353,7 +360,7 @@ export function renderBookCoverHtml(params: BookCoverRenderParams): string {
     }
     .back-summary {
       margin: 0;
-      font-size: 10.5pt;
+      font-size: ${isCompactPanel ? '9.6pt' : '10.5pt'};
       line-height: 1.62;
       color: ${parchment};
     }
@@ -361,12 +368,10 @@ export function renderBookCoverHtml(params: BookCoverRenderParams): string {
       display: flex;
       justify-content: space-between;
       align-items: flex-start;
-      gap: 14pt;
+      flex-wrap: wrap;
+      gap: ${isCompactPanel ? '10pt' : '14pt'};
       padding: 14pt 0;
       border-top: 0.8pt solid ${goldMuted};
-      border-bottom: 0.8pt solid ${goldMuted};
-      margin: 18pt 0;
-    };
       border-bottom: 0.8pt solid ${goldMuted};
       margin: 18pt 0;
     }
@@ -377,13 +382,13 @@ export function renderBookCoverHtml(params: BookCoverRenderParams): string {
       gap: 3pt;
     }
     .cover-stat-num {
-      font-size: 19pt;
+      font-size: ${isCompactPanel ? '16pt' : '19pt'};
       line-height: 1.1;
       color: ${goldPrimary};
       font-variant-numeric: tabular-nums;
     }
     .cover-stat-label {
-      font-size: 7pt;
+      font-size: ${isCompactPanel ? '6.4pt' : '7pt'};
       letter-spacing: 0.14em;
       text-transform: uppercase;
       color: ${parchment};
@@ -395,7 +400,7 @@ export function renderBookCoverHtml(params: BookCoverRenderParams): string {
       gap: 0.4in;
     }
     .back-colophon {
-      max-width: calc(100% - 2.65in);
+      max-width: calc(100% - 2.35in);
       display: flex;
       flex-direction: column;
       gap: 5pt;
@@ -413,7 +418,7 @@ export function renderBookCoverHtml(params: BookCoverRenderParams): string {
     }
     .back-edition-note {
       margin: 0;
-      font-size: 8.5pt;
+      font-size: 8.2pt;
       line-height: 1.45;
       font-style: italic;
       color: ${parchment};
@@ -424,21 +429,23 @@ export function renderBookCoverHtml(params: BookCoverRenderParams): string {
       bottom: ${barcode.yIn}in;
       width: ${barcode.widthIn}in;
       height: ${barcode.heightIn}in;
-      border: ${params.proofMarks ? '1px dashed rgba(245,240,230,0.65)' : 'none'};
+      background: transparent;
+      ${params.proofMarks ? `border: 1px dashed ${goldPrimary};` : ''}
     }
   </style>
 </head>
-<body data-spine-text="${dims.allowSpineText ? 'enabled' : 'disabled'}" data-provider-sku="${escapeHtml(dims.providerSku)}">
-  <div class="cover-canvas">
+<body>
+  <div class="cover-canvas" data-total-width-in="${dims.totalWidthIn}" data-total-height-in="${dims.totalHeightIn}" data-spine-width-in="${spineIn}">
     <section class="cover-panel cover-back" aria-label="Back cover">
       <div class="back-frame">
+        ${cornerOrnaments}
         <div class="back-editorial">
           <div class="back-eyebrow">About This Archive</div>
           <h2 class="back-title-echo">${escapeHtml(cleanTitle)}</h2>
           <div class="back-rule"></div>
           <p class="back-summary">${escapeHtml(cleanSummary)}</p>
+          ${statsMarkup}
         </div>
-        ${statsMarkup}
         <div class="back-footer-row">
           <div class="back-colophon">
             <div class="back-press-row">
@@ -451,20 +458,12 @@ export function renderBookCoverHtml(params: BookCoverRenderParams): string {
       </div>
     </section>
 
-    <section class="cover-panel cover-spine" aria-label="Spine">
+    <section class="cover-panel cover-spine" aria-label="Spine" data-spine-text="${dims.allowSpineText ? 'enabled' : 'disabled'}">
       <div class="spine-band"><span class="spine-band-thick"></span><span class="spine-band-thin"></span></div>
-      ${
-        dims.allowSpineText
-          ? `<div class="cover-spine-text">${escapeHtml(spineTitle)}</div>`
-          : '<!-- Spine text intentionally omitted per hardcover minimum spine-width policy -->'
-      }
+      ${dims.allowSpineText ? `<div class="cover-spine-text">${escapeHtml(spineTitle)}</div>` : '<!-- Spine text intentionally omitted (< 80 pages) --><span></span>'}
       <div class="spine-mark">
-        ${
-          dims.allowSpineText
-            ? `<svg width="${spineIn >= 0.9 ? 20 : 14}" height="${spineIn >= 0.9 ? 20 : 14}" viewBox="0 0 24 24" fill="none" aria-hidden="true">${renderKinloomMarkPaths(goldPrimary, ivory)}</svg>`
-            : ''
-        }
-        <div class="spine-band" style="width: ${Math.max(0.18, spineIn * 0.68).toFixed(3)}in;"><span class="spine-band-thin"></span><span class="spine-band-thick"></span></div>
+        ${dims.allowSpineText ? `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">${renderKinloomMarkPaths(goldPrimary, ivory)}</svg>` : ''}
+        <div class="spine-band" style="width:100%;min-width:12pt;"><span class="spine-band-thin"></span><span class="spine-band-thick"></span></div>
       </div>
     </section>
 
@@ -473,7 +472,7 @@ export function renderBookCoverHtml(params: BookCoverRenderParams): string {
         ${cornerOrnaments}
         <div class="front-frame-inner">
           <div>
-            <div class="cover-eyebrow">${escapeHtml(typographize(params.familyName).toUpperCase())} · ARCHIVAL MONOGRAPH</div>
+            <div class="cover-eyebrow">${escapeHtml(typographize(params.familyName))} · Archival Monograph</div>
             <div class="cover-crest-row">
               <span class="cover-crest-rule"></span>
               <span class="cover-crest-box">
@@ -514,17 +513,38 @@ export function renderBookCoverHtml(params: BookCoverRenderParams): string {
  * - Exact locked `.book-page` bleed box (`width` + `height` + `overflow: hidden`)
  * - Van de Graaf-adapted asymmetric Recto/Verso margins (inner gutter > outer fore-edge, generous foot)
  * - Outer-edge mirrored folios (`>= 0.50in` from trim) & mirrored single-title serif running heads
- * - Blind folios & suppressed running heads on display pages
- * - Modular page-class grids for dossiers, exhibition photo plates, gazetteer, endnotes, and index
+ * - Classic Bringhurst paragraph rhythm (`1.35em` first-line indent OR vertical spacing, never both)
+ * - Tabular numerals, right-aligned numeric headers/columns, zero vertical table cages, and `1px` `10%`-alpha inner keylines
  */
 export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boolean): string {
   const bleedIn = geom.bleedIn;
-  const innerPadIn = Number((bleedIn + Math.max(geom.insideGutterIn, 0.875)).toFixed(4));
-  const outerPadIn = Number((bleedIn + 0.825).toFixed(4));
-  const topPadIn = Number((bleedIn + 0.78).toFixed(4));
-  const bottomPadIn = Number((bleedIn + 0.96).toFixed(4));
-  const headYIn = Number((bleedIn + 0.42).toFixed(4));
+  const isNarrowPortrait = geom.trimWidthIn <= 6.8;
+  const isMediumWidth = geom.trimWidthIn <= 8.8;
+  const isCompactHeight = geom.trimHeightIn <= 7.5;
+
+  const innerPadIn = Number(
+    (bleedIn + Math.max(geom.insideGutterIn, isNarrowPortrait ? 0.65 : 0.875)).toFixed(4)
+  );
+  const outerPadIn = Number((bleedIn + (isNarrowPortrait ? 0.55 : isMediumWidth ? 0.68 : 0.825)).toFixed(4));
+  const topPadIn = Number((bleedIn + (isCompactHeight ? 0.66 : isNarrowPortrait ? 0.68 : 0.78)).toFixed(4));
+  const bottomPadIn = Number(
+    (bleedIn + (isCompactHeight ? 0.82 : isNarrowPortrait ? 0.84 : 0.96)).toFixed(4)
+  );
+  const headYIn = Number((bleedIn + (isCompactHeight ? 0.36 : 0.42)).toFixed(4));
   const folioYIn = Number((bleedIn + 0.52).toFixed(4)); // Strictly >= 0.50in from trim!
+
+  const dossierRailWidth = isNarrowPortrait ? '1.72in' : isMediumWidth ? '2.36in' : '3.04in';
+  const dossierGap = isNarrowPortrait ? '0.22in' : isMediumWidth ? '0.28in' : '0.36in';
+  const tocGridCols = isNarrowPortrait ? '1fr' : '1fr 1fr';
+  const prefaceGridCols = isNarrowPortrait ? '1fr' : '1.45fr 1fr';
+  const gazetteerCols = isNarrowPortrait ? '1fr 1fr' : isMediumWidth ? 'repeat(2, 1fr)' : 'repeat(3, 1fr)';
+  const indexColCount = isMediumWidth ? 2 : 3;
+  const endnoteColCount = isNarrowPortrait ? 1 : 2;
+  const bioContColCount = isNarrowPortrait ? 1 : 2;
+  const rosterColCount = isNarrowPortrait ? 2 : 3;
+  const milestoneCols = isNarrowPortrait ? 'repeat(2, 1fr)' : 'repeat(3, 1fr)';
+  const plateHeroCols = isNarrowPortrait ? '1fr' : '1.75fr 1fr';
+  const plateMultiCols = isNarrowPortrait ? '1fr' : 'repeat(2, 1fr)';
 
   return `
     @page {
@@ -541,6 +561,8 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       font-family: ${ARCHIVAL_SERIF_STACK};
       font-kerning: normal;
       font-variant-ligatures: common-ligatures contextual;
+      orphans: 3;
+      widows: 3;
       -webkit-print-color-adjust: exact;
       print-color-adjust: exact;
     }
@@ -603,7 +625,7 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       bottom: ${folioYIn}in;
       font-family: ${ARCHIVAL_SERIF_STACK};
       font-size: 9pt;
-      font-variant-numeric: oldstyle-nums tabular-nums;
+      font-variant-numeric: tabular-nums;
       color: #4E4A42;
       letter-spacing: 0.04em;
     }
@@ -619,7 +641,22 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     .book-page.no-running-head .book-running-head { display: none; }
     .book-page.no-folio .book-folio { display: none; }
 
-    /* Shared Typographic Hierarchy */
+    /* Shared Typographic Hierarchy & Heading Keep-With-Next Discipline */
+    h1, h2, h3, h4,
+    .book-section-kicker,
+    .book-page-heading,
+    .book-page-subtitle,
+    .bio-subhead,
+    .rail-section-label,
+    .toc-group-label,
+    .chapter-roster-title,
+    .index-section-title,
+    .index-letter,
+    .colophon-heading {
+      break-after: avoid;
+      page-break-after: avoid;
+    }
+
     .book-section-kicker {
       font-size: 8pt;
       letter-spacing: 0.20em;
@@ -629,7 +666,7 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     }
     .book-page-heading {
       margin: 0 0 4pt;
-      font-size: 20pt;
+      font-size: ${isNarrowPortrait ? '17pt' : '20pt'};
       line-height: 1.16;
       font-weight: 400;
       color: #1B2A4A;
@@ -638,26 +675,30 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     .heading-continued {
       font-weight: 400;
       font-style: italic;
-      font-size: 13pt;
+      font-size: ${isNarrowPortrait ? '11.5pt' : '13pt'};
       color: #5C5549;
     }
     .book-page-subtitle {
-      margin: 0 0 11pt;
+      margin: 0 0 ${isCompactHeight ? '8pt' : '11pt'};
       font-style: italic;
       color: #5C5549;
-      font-size: 10.5pt;
+      font-size: ${isNarrowPortrait ? '9.6pt' : '10.5pt'};
       line-height: 1.35;
     }
     .book-heading-rule {
       width: 100%;
       height: 0.85pt;
       background: #D4C8B4;
-      margin: 0 0 12pt;
+      margin: 0 0 ${isCompactHeight ? '9pt' : '12pt'};
     }
     .book-page-content {
       flex: 1 1 auto;
       min-height: 0;
       overflow: hidden;
+    }
+    .book-plate-frame {
+      break-inside: avoid;
+      page-break-inside: avoid;
     }
 
     /* Half-Title (p. i, Recto) */
@@ -667,15 +708,16 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       flex-direction: column;
       align-items: center;
       justify-content: flex-start;
-      padding-top: 2.1in;
+      padding-top: ${isCompactHeight ? '1.6in' : '2.1in'};
       text-align: center;
     }
     .display-half-title h1 {
       margin: 0;
-      font-size: 24pt;
+      font-size: ${isNarrowPortrait ? '20pt' : '24pt'};
       font-weight: 400;
       letter-spacing: 0.04em;
       color: #1B2A4A;
+      text-wrap: balance;
     }
     .orn-rule {
       display: flex;
@@ -695,12 +737,13 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       align-items: center;
       justify-content: center;
       gap: 12pt;
+      break-inside: avoid;
     }
     .frontispiece-mat {
       background: #F3EFE6;
       border: 0.5pt solid #C8C1B4;
       padding: 12pt;
-      max-width: 72%;
+      max-width: ${isNarrowPortrait ? '86%' : '72%'};
       max-height: 76%;
       display: flex;
       align-items: center;
@@ -709,9 +752,11 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     .frontispiece-mat img {
       display: block;
       max-width: 100%;
-      max-height: 4.6in;
+      max-height: ${isCompactHeight ? '3.5in' : '4.6in'};
       object-fit: contain;
       border: 0.5pt solid #C8C1B4;
+      outline: 1px solid rgba(26, 29, 35, 0.10);
+      outline-offset: -1px;
     }
     .frontispiece-caption {
       font-size: 8.5pt;
@@ -735,29 +780,31 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       flex-direction: column;
       align-items: center;
       justify-content: space-between;
-      padding: 0.72in 0.85in 0.55in;
+      padding: ${isNarrowPortrait ? '0.48in 0.42in 0.42in' : '0.72in 0.85in 0.55in'};
       text-align: center;
     }
     .display-title-eyebrow {
-      font-size: 8.5pt;
-      letter-spacing: 0.24em;
+      font-size: ${isNarrowPortrait ? '7.6pt' : '8.5pt'};
+      letter-spacing: ${isNarrowPortrait ? '0.18em' : '0.24em'};
       text-transform: uppercase;
       color: #8A6B3E;
     }
     .display-title-main {
       margin: 0;
-      font-size: 31pt;
+      font-size: ${isNarrowPortrait ? '22pt' : '31pt'};
       line-height: 1.18;
       font-weight: 400;
       color: #1B2A4A;
+      text-wrap: balance;
     }
     .display-title-sub {
       margin: 0 auto;
-      font-size: 13pt;
+      font-size: ${isNarrowPortrait ? '11pt' : '13pt'};
       font-style: italic;
       color: #4E4A42;
       max-width: 6.4in;
       text-align: center;
+      text-wrap: balance;
     }
     .display-title-imprint {
       display: flex;
@@ -789,7 +836,10 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       line-height: 1.55;
       color: #3E3A34;
     }
-    .copyright-wrap p { margin: 0 0 8pt; }
+    .copyright-wrap p {
+      margin: 0 0 8pt;
+      text-indent: 0;
+    }
     .copyright-title {
       font-size: 10pt;
       font-variant-caps: small-caps;
@@ -811,23 +861,24 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       flex-direction: column;
       align-items: center;
       justify-content: flex-start;
-      padding-top: 2.15in;
+      padding-top: ${isCompactHeight ? '1.55in' : '2.15in'};
       text-align: center;
     }
     .dedication-text {
       margin: 0;
       max-width: 5.4in;
-      font-size: 13pt;
+      font-size: ${isNarrowPortrait ? '11.5pt' : '13pt'};
       line-height: 1.65;
       font-style: italic;
       color: #2B2F36;
+      text-wrap: balance;
     }
 
-    /* Table of Contents: Grouped with true CSS dotted leaders */
+    /* Table of Contents: Grouped with true CSS dotted leaders & right-aligned tabular numerals */
     .toc-grid {
       display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 0.48in;
+      grid-template-columns: ${tocGridCols};
+      gap: ${isNarrowPortrait ? '14pt' : '0.48in'};
       margin-top: 4pt;
     }
     .toc-group-label {
@@ -847,6 +898,7 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       margin-bottom: 5.5pt;
       font-size: 9.2pt;
       line-height: 1.35;
+      break-inside: avoid;
     }
     .toc-chapter-num {
       font-size: 8pt;
@@ -854,6 +906,7 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       color: #8A6B3E;
       min-width: 24pt;
       font-variant-caps: small-caps;
+      font-variant-numeric: tabular-nums;
     }
     .toc-label { color: #1A1D23; }
     .toc-meta { font-size: 8.5pt; font-style: italic; color: #6B6458; margin-left: 4pt; }
@@ -864,25 +917,32 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       transform: translateY(-2pt);
     }
     .toc-folio {
-      font-variant-numeric: oldstyle-nums tabular-nums;
+      font-variant-numeric: tabular-nums;
       color: #1B2A4A;
       font-weight: 500;
-      min-width: 18pt;
+      min-width: 20pt;
       text-align: right;
     }
 
-    /* Preface & Methodology */
+    /* Preface & Methodology: Classic Bringhurst Paragraph Rhythm (First-line indent, 0 vertical gap) */
     .preface-grid {
       display: grid;
-      grid-template-columns: 1.45fr 1fr;
-      gap: 0.45in;
+      grid-template-columns: ${prefaceGridCols};
+      gap: ${isNarrowPortrait ? '7pt' : '0.45in'};
     }
     .preface-prose p {
-      margin: 0 0 8pt;
-      font-size: 10pt;
-      line-height: 1.52;
+      margin: 0;
+      text-indent: 0;
+      font-size: ${isNarrowPortrait ? '8.9pt' : '10pt'};
+      line-height: ${isNarrowPortrait ? '1.38' : '1.52'};
       text-align: justify;
       hyphens: auto;
+      orphans: 3;
+      widows: 3;
+    }
+    .preface-prose p + p {
+      margin-top: 0;
+      text-indent: 1.35em;
     }
     .preface-prose p.bio-para-opening::first-letter,
     .bio-para-opening::first-letter {
@@ -891,36 +951,58 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       line-height: 0.78;
       font-weight: 400;
       color: #1B2A4A;
-      padding: 2.5pt 3pt 0 0;
+      padding: 2.5pt 2pt 0 0;
       margin-bottom: -2pt;
     }
     .preface-aside {
-      border-left: 0.6pt solid #D4C8B4;
-      padding-left: 0.28in;
+      border-left: ${isNarrowPortrait ? 'none' : '0.6pt solid #D4C8B4'};
+      border-top: ${isNarrowPortrait ? '0.6pt solid #D4C8B4' : 'none'};
+      padding-left: ${isNarrowPortrait ? '0' : '0.28in'};
+      padding-top: ${isNarrowPortrait ? '6pt' : '0'};
     }
     .metrics-ledger {
       width: 100%;
       border-collapse: collapse;
-      margin-bottom: 14pt;
-      font-size: 9pt;
+      margin-bottom: ${isNarrowPortrait ? '6pt' : '14pt'};
+      font-size: ${isNarrowPortrait ? '8.1pt' : '9pt'};
+    }
+    .metrics-ledger th {
+      font-family: ${ARCHIVAL_MONO_STACK};
+      font-size: 6.8pt;
+      font-weight: 600;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: #6B6458;
+      padding: 0 0 2.5pt;
+      border-bottom: 0.6pt solid #D4C8B4;
+      border-left: none;
+      border-right: none;
+      text-align: left;
+    }
+    .metrics-ledger th:last-child {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
     }
     .metrics-ledger td {
-      padding: 3.5pt 0;
+      padding: ${isNarrowPortrait ? '1.8pt 0' : '3.5pt 0'};
       border-bottom: 0.5pt solid #E3DCCD;
+      border-left: none;
+      border-right: none;
     }
     .metrics-ledger td:last-child {
       text-align: right;
       font-family: ${ARCHIVAL_MONO_STACK};
-      font-size: 8.5pt;
+      font-size: ${isNarrowPortrait ? '8pt' : '8.5pt'};
+      font-variant-numeric: tabular-nums;
       color: #1B2A4A;
       font-weight: 600;
     }
     .confidence-list {
-      margin: 6pt 0 0;
+      margin: ${isNarrowPortrait ? '3pt 0 0' : '6pt 0 0'};
       padding: 0;
       list-style: none;
-      font-size: 8.6pt;
-      line-height: 1.44;
+      font-size: ${isNarrowPortrait ? '7.9pt' : '8.6pt'};
+      line-height: ${isNarrowPortrait ? '1.30' : '1.44'};
       color: #3E3A34;
     }
     .confidence-list li {
@@ -928,12 +1010,14 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       grid-template-columns: 0.82in 1fr;
       gap: 8pt;
       align-items: start;
-      margin-bottom: 6pt;
+      margin-bottom: ${isNarrowPortrait ? '3pt' : '6pt'};
+      break-inside: avoid;
     }
 
     /* Overview & Synoptic Timeline */
     .overview-timeline-box {
       margin-bottom: 8pt;
+      break-inside: avoid;
     }
     .book-timeline-svg,
     .book-pedigree-svg,
@@ -944,7 +1028,7 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     }
     .milestone-ledger {
       display: grid;
-      grid-template-columns: repeat(3, 1fr);
+      grid-template-columns: ${milestoneCols};
       gap: 8pt 16pt;
       border-top: 0.6pt solid #D4C8B4;
       padding-top: 8pt;
@@ -957,11 +1041,13 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       font-size: 8.3pt;
       line-height: 1.42;
       color: #242933;
+      break-inside: avoid;
     }
     .milestone-year {
       font-family: ${ARCHIVAL_MONO_STACK};
       font-size: 7.5pt;
       font-weight: 600;
+      font-variant-numeric: tabular-nums;
       color: #1B2A4A;
       margin-right: 4pt;
     }
@@ -970,17 +1056,17 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       color: #6B6458;
     }
 
-    /* Chapter Opener (Recto, Optical Sink + 2-Column Subject Roster) */
+    /* Chapter Opener (Recto, Optical Sink + Multi-Column Subject Roster) */
     .chapter-opener-wrap {
       height: 100%;
       display: flex;
       flex-direction: column;
       justify-content: flex-start;
-      padding-top: 0.72in;
+      padding-top: ${isCompactHeight ? '0.45in' : '0.72in'};
     }
     .chapter-opener-hero {
       text-align: center;
-      margin-bottom: 0.34in;
+      margin-bottom: ${isCompactHeight ? '0.24in' : '0.34in'};
     }
     .chapter-kicker {
       font-size: 9pt;
@@ -991,21 +1077,24 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     }
     .chapter-title-main {
       margin: 0;
-      font-size: 28pt;
+      font-size: ${isNarrowPortrait ? '21pt' : '28pt'};
       line-height: 1.15;
       font-weight: 400;
       color: #1B2A4A;
+      text-wrap: balance;
     }
     .chapter-epigraph {
       margin: 8pt auto 0;
-      font-size: 11pt;
+      font-size: ${isNarrowPortrait ? '10pt' : '11pt'};
       font-style: italic;
       color: #5C5549;
       max-width: 6.2in;
+      text-wrap: balance;
     }
     .chapter-roster-box {
       border-top: 0.6pt solid #D4C8B4;
       padding-top: 12pt;
+      break-inside: avoid;
     }
     .chapter-roster-title {
       font-size: 7.6pt;
@@ -1015,7 +1104,7 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       margin: 0 0 8pt;
     }
     .chapter-roster-grid {
-      column-count: 3;
+      column-count: ${rosterColCount};
       column-gap: 0.28in;
     }
     .roster-row {
@@ -1032,46 +1121,51 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     .roster-dates {
       font-family: ${ARCHIVAL_MONO_STACK};
       font-size: 7.3pt;
+      font-variant-numeric: tabular-nums;
       color: #5C5549;
       white-space: nowrap;
+      text-align: right;
     }
 
-    /* Biographical Dossier: 3-Zone Museum Grid */
+    /* Biographical Dossier: Modular Museum Grid */
     .dossier-grid {
       display: grid;
-      grid-template-columns: 3.04in 1fr;
-      gap: 0.36in;
+      grid-template-columns: ${dossierRailWidth} 1fr;
+      gap: ${dossierGap};
       align-items: start;
     }
     .dossier-rail {
       border-right: 0.6pt solid #D4C8B4;
-      padding-right: 0.24in;
+      padding-right: ${isNarrowPortrait ? '0.16in' : '0.24in'};
       display: flex;
       flex-direction: column;
       gap: 9pt;
-      align-self: start;
+      align-self: stretch;
       overflow: hidden;
     }
     .portrait-bay {
       background: #F3EFE6;
       border: 0.5pt solid #C8C1B4;
       padding: 5pt;
+      break-inside: avoid;
     }
     .portrait-crop-frame {
       overflow: hidden;
       display: flex;
       align-items: center;
       justify-content: center;
-      max-height: 2.02in;
+      max-height: ${isCompactHeight ? '1.65in' : '2.05in'};
     }
     .portrait-bay img {
       display: block;
       width: auto;
       height: auto;
       max-width: 100%;
-      max-height: 2.15in;
+      max-height: ${isCompactHeight ? '1.65in' : '2.05in'};
       object-fit: contain;
       border: 0.5pt solid #B8AD99;
+      outline: 1px solid rgba(26, 29, 35, 0.10);
+      outline-offset: -1px;
       background: #FCF9F2;
     }
     .rail-summary-card {
@@ -1082,13 +1176,11 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       font-size: 7.9pt;
       line-height: 1.38;
       color: #3B362E;
+      break-inside: avoid;
     }
     .rail-summary-card strong {
       color: #1B2A4A;
       font-weight: 600;
-    }
-    .dossier-rail {
-      align-self: stretch;
     }
     .portrait-caption {
       margin: 4pt 0 0;
@@ -1096,6 +1188,7 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       line-height: 1.3;
       font-style: italic;
       color: #5C5549;
+      text-indent: 0;
     }
     .rail-section-label {
       font-size: 7.2pt;
@@ -1111,6 +1204,7 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       border-collapse: collapse;
       font-size: 8.3pt;
       line-height: 1.35;
+      break-inside: avoid;
     }
     .vital-table th {
       text-align: left;
@@ -1118,20 +1212,25 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       font-weight: 600;
       color: #5C5549;
       padding: 2pt 6pt 2pt 0;
-      width: 0.62in;
+      width: ${isNarrowPortrait ? '0.50in' : '0.62in'};
       font-size: 7.6pt;
       text-transform: uppercase;
       letter-spacing: 0.05em;
+      border: none;
     }
     .vital-table td {
       vertical-align: top;
       color: #1A1D23;
       padding: 2pt 0;
+      font-variant-numeric: tabular-nums;
+      overflow-wrap: break-word;
+      border: none;
     }
     .kinship-group {
       font-size: 8.2pt;
       line-height: 1.36;
       margin-bottom: 5pt;
+      break-inside: avoid;
     }
     .kinship-role {
       font-weight: 400;
@@ -1144,13 +1243,16 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     }
     .kinship-item {
       margin: 0 0 2pt;
+      text-indent: 0;
       color: #2B2F36;
     }
     .kinship-pg {
       font-family: ${ARCHIVAL_MONO_STACK};
       font-size: 7pt;
+      font-variant-numeric: tabular-nums;
       color: #8A6B3E;
       margin-left: 3pt;
+      white-space: nowrap;
     }
 
     .dossier-main {
@@ -1166,11 +1268,13 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       display: flex;
       justify-content: space-between;
       align-items: baseline;
-      gap: 10pt;
+      flex-wrap: wrap;
+      gap: 6pt 10pt;
+      break-after: avoid;
     }
     .dossier-name {
       margin: 0;
-      font-size: 19pt;
+      font-size: ${isNarrowPortrait ? '16pt' : '19pt'};
       line-height: 1.15;
       font-weight: 500;
       color: #1B2A4A;
@@ -1182,29 +1286,56 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       margin-left: 1pt;
     }
     .dossier-lifespan {
-      font-size: 10.5pt;
+      font-size: ${isNarrowPortrait ? '9.2pt' : '10.5pt'};
       font-style: italic;
+      font-variant-numeric: tabular-nums;
       color: #5C5549;
       white-space: nowrap;
     }
     .bio-subhead {
-      margin: 5pt 0 3pt;
+      margin: 8pt 0 3.5pt;
       font-size: 8.6pt;
       font-weight: 400;
       letter-spacing: 0.14em;
       text-transform: uppercase;
       color: #1B2A4A;
+      break-after: avoid;
     }
+    /* Classic Bringhurst Book Prose Rhythm: flush-left opening, 1.35em indent on subsequent, NEVER both indent & margin */
     .bio-para {
-      margin: 0 0 6.5pt;
+      margin: 0;
+      text-indent: 0;
       max-width: none;
-      font-size: 10pt;
+      font-size: ${isNarrowPortrait ? '9.4pt' : '10pt'};
       line-height: 1.48;
       text-align: left;
       text-wrap: pretty;
       hyphens: auto;
       orphans: 3;
       widows: 3;
+    }
+    .bio-para + .bio-para {
+      margin-top: 0;
+      text-indent: 1.35em;
+    }
+    .bio-blockquote {
+      margin: 5.5pt 0 5.5pt 1.35em;
+      padding: 0.5pt 0 0.5pt 8.5pt;
+      border-left: 1pt solid #C8C1B4;
+      font-size: ${isNarrowPortrait ? '8.8pt' : '9.3pt'};
+      line-height: 1.44;
+      font-style: italic;
+      color: #2B2F36;
+      text-indent: 0;
+      orphans: 3;
+      widows: 3;
+      break-inside: avoid;
+    }
+    .bio-para-opening,
+    .bio-subhead + .bio-para,
+    .bio-blockquote + .bio-para,
+    .proof-exhibit + .bio-para {
+      text-indent: 0;
     }
     .nowrap { white-space: nowrap; }
     .no-caps { text-transform: none; font-style: italic; letter-spacing: 0.02em; }
@@ -1213,7 +1344,7 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     .frontispiece-mat.crop-bottom-label { overflow: hidden; }
     .frontispiece-mat.crop-bottom-label img { object-fit: cover; object-position: center 14%; clip-path: inset(0 0 13% 0); margin-bottom: -11%; }
     .bio-continuation-cols {
-      column-count: 2;
+      column-count: ${bioContColCount};
       column-gap: 0.36in;
       column-fill: balance;
     }
@@ -1221,11 +1352,24 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       max-width: none;
       font-size: 9.2pt;
       line-height: 1.44;
-      margin: 0 0 6pt;
+      margin: 0;
+    }
+    .bio-continuation-cols .bio-para + .bio-para {
+      margin-top: 0;
+      text-indent: 1.35em;
+    }
+    .bio-continuation-cols .bio-para-opening,
+    .bio-continuation-cols .bio-subhead + .bio-para,
+    .bio-continuation-cols .bio-blockquote + .bio-para,
+    .bio-continuation-cols .proof-exhibit + .bio-para {
+      text-indent: 0;
     }
     .bio-continuation-cols .bio-subhead {
       break-after: avoid;
-      margin: 9pt 0 5.5pt;
+      margin: 9pt 0 4pt;
+    }
+    .bio-continuation-cols .bio-subhead:first-child {
+      margin-top: 0;
     }
 
     /* Inline Archival Citation Proof Exhibits (Single-Mat Museum-Grade Primary-Source Inserts) */
@@ -1233,11 +1377,12 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       max-width: none;
     }
     .proof-exhibit {
-      margin: 6pt 0 8pt;
+      margin: 6pt 0 7pt;
       background: #F4F0E7;
       border: 0.5pt solid #C8C1B4;
       padding: 6pt 7.5pt 5.5pt;
       break-inside: avoid;
+      page-break-inside: avoid;
     }
     .proof-exhibit-panoramic {
       column-span: all;
@@ -1249,8 +1394,8 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       padding: 6pt 6.5pt 5.5pt;
     }
     .proof-exhibit-opener {
-      margin: 9pt 0 0;
-      padding: 7pt 8pt 6.5pt;
+      margin: 8pt 0 0;
+      padding: 6.5pt 8pt 6pt;
     }
     .proof-exhibit-frame {
       display: flex;
@@ -1264,19 +1409,21 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     .proof-exhibit-frame img {
       display: block;
       border: 0.5pt solid #B8AD99;
+      outline: 1px solid rgba(26, 29, 35, 0.10);
+      outline-offset: -1px;
       background: #FCF9F2;
     }
     .proof-exhibit-panoramic .proof-exhibit-frame img {
       width: auto;
       max-width: 100%;
-      max-height: 2.15in;
+      max-height: ${isCompactHeight ? '1.65in' : '2.15in'};
       object-fit: contain;
     }
     .proof-exhibit-card .proof-exhibit-frame img {
       width: auto;
       max-width: 100%;
       height: auto;
-      max-height: 2.55in;
+      max-height: ${isCompactHeight ? '1.95in' : '2.55in'};
       object-fit: contain;
     }
     .proof-exhibit-portrait {
@@ -1292,20 +1439,20 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     .proof-exhibit-portrait .proof-exhibit-frame img {
       width: auto;
       height: auto;
-      max-width: 2.35in;
-      max-height: 2.85in;
+      max-width: ${isNarrowPortrait ? '1.75in' : '2.35in'};
+      max-height: ${isCompactHeight ? '2.15in' : '2.85in'};
       object-fit: contain;
     }
     .proof-exhibit-rail .proof-exhibit-frame img {
       width: auto;
       max-width: 100%;
-      max-height: 1.82in;
+      max-height: ${isCompactHeight ? '1.45in' : '1.82in'};
       object-fit: contain;
     }
     .proof-exhibit-opener .proof-exhibit-frame img {
       width: auto;
       max-width: 100%;
-      max-height: 1.28in;
+      max-height: ${isCompactHeight ? '1.05in' : '1.28in'};
       object-fit: contain;
     }
     .proof-exhibit-opener-side {
@@ -1346,6 +1493,7 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     .proof-exhibit-fig {
       font-size: 6.9pt;
       font-weight: 600;
+      font-variant-numeric: tabular-nums;
       letter-spacing: 0.14em;
       text-transform: uppercase;
       color: #1B2A4A;
@@ -1358,17 +1506,23 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     .proof-exhibit-prov {
       font-family: ${ARCHIVAL_MONO_STACK};
       font-size: 6.5pt;
+      font-variant-numeric: tabular-nums;
       color: #6B6458;
       text-align: left;
       white-space: normal;
+      overflow-wrap: anywhere;
+      word-break: break-word;
       line-height: 1.25;
     }
     .proof-exhibit-caption {
       margin: 3.5pt 0 0;
+      text-indent: 0;
       font-size: 7.6pt;
       line-height: 1.36;
       font-style: italic;
       color: #3E3A34;
+      overflow-wrap: anywhere;
+      word-break: break-word;
     }
 
     sup.cite-ref {
@@ -1377,6 +1531,7 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       vertical-align: baseline;
       position: relative;
       top: -0.40em;
+      font-variant-numeric: tabular-nums;
       color: #8A6B3E;
       margin-left: 0;
       padding-left: 0;
@@ -1389,11 +1544,12 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     }
     .timeline-ledger-cont .event-row { padding: 3.2pt 0; font-size: 8.1pt; line-height: 1.3; }
     .timeline-ledger-wrap {
-      margin-top: 6pt;
+      margin-top: 7pt;
+      break-inside: avoid-page;
     }
     .event-row {
       display: grid;
-      grid-template-columns: 1.12in 1fr auto;
+      grid-template-columns: ${isNarrowPortrait ? '0.96in' : '1.12in'} 1fr auto;
       gap: 8pt;
       align-items: baseline;
       padding: 3.5pt 0;
@@ -1405,6 +1561,7 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     .event-date {
       font-family: ${ARCHIVAL_MONO_STACK};
       font-size: 7.4pt;
+      font-variant-numeric: tabular-nums;
       color: #1B2A4A;
       font-weight: 600;
     }
@@ -1428,14 +1585,15 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     /* Exhibition Photo Plates (Component 7 — Derek Birdsall) */
     .plate-hero-grid {
       display: grid;
-      grid-template-columns: 1.75fr 1fr;
+      grid-template-columns: ${plateHeroCols};
       gap: 0.38in;
       height: 100%;
       align-items: center;
+      break-inside: avoid;
     }
     .plate-multi-grid {
       display: grid;
-      grid-template-columns: repeat(2, 1fr);
+      grid-template-columns: ${plateMultiCols};
       gap: 0.32in;
       height: 100%;
       align-items: start;
@@ -1444,11 +1602,12 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     .plate-card-inner {
       margin: 0 auto;
       width: fit-content;
-      min-width: 2.65in;
+      min-width: ${isNarrowPortrait ? '2.0in' : '2.65in'};
       max-width: 100%;
       display: flex;
       flex-direction: column;
       align-items: stretch;
+      break-inside: avoid;
     }
     .plate-mat-frame {
       background: #F4F1EA;
@@ -1459,6 +1618,7 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       display: flex;
       align-items: center;
       justify-content: center;
+      break-inside: avoid;
     }
     .plate-card-inner .plate-mat-frame {
       width: 100%;
@@ -1467,26 +1627,33 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       display: block;
       overflow: hidden;
       border: 0.5pt solid #C8C1B4;
+      outline: 1px solid rgba(26, 29, 35, 0.10);
+      outline-offset: -1px;
       line-height: 0;
     }
     .plate-crop-box img {
       border: none !important;
+      outline: none !important;
       transform: scale(1.18);
       transform-origin: 36% 48%;
     }
     .plate-hero-grid .plate-mat-frame img {
       display: block;
       max-width: 100%;
-      max-height: 4.9in;
+      max-height: ${isCompactHeight ? '3.7in' : '4.9in'};
       object-fit: contain;
       border: 0.5pt solid #C8C1B4;
+      outline: 1px solid rgba(26, 29, 35, 0.10);
+      outline-offset: -1px;
     }
     .plate-multi-grid .plate-mat-frame img {
       display: block;
       max-width: 100%;
-      max-height: 3.1in;
+      max-height: ${isCompactHeight ? '2.4in' : '3.1in'};
       object-fit: contain;
       border: 0.5pt solid #C8C1B4;
+      outline: 1px solid rgba(26, 29, 35, 0.10);
+      outline-offset: -1px;
     }
     .plate-label {
       display: flex;
@@ -1496,6 +1663,7 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     }
     .plate-num {
       font-size: 7.5pt;
+      font-variant-numeric: tabular-nums;
       letter-spacing: 0.16em;
       text-transform: uppercase;
       color: #8A6B3E;
@@ -1509,34 +1677,41 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     }
     .plate-context {
       margin: 0;
+      text-indent: 0;
       font-size: 8.8pt;
       line-height: 1.45;
       color: #2B2F36;
+      orphans: 3;
+      widows: 3;
     }
     .plate-provenance {
       margin: 0;
+      text-indent: 0;
       font-size: 7.8pt;
       line-height: 1.38;
       font-style: italic;
       color: #5C5549;
+      overflow-wrap: anywhere;
     }
     .plate-rights {
       margin: 0;
+      text-indent: 0;
       font-size: 6.8pt;
       color: #7A746A;
       letter-spacing: 0.04em;
     }
 
-    /* Historical Place Gazetteer (3-Column Atomic Cards) */
+    /* Historical Place Gazetteer (Atomic Cards) */
     .gazetteer-grid {
       display: grid;
-      grid-template-columns: repeat(3, 1fr);
+      grid-template-columns: ${gazetteerCols};
       gap: 10pt 18pt;
     }
     .gazetteer-card {
       border-top: 0.5pt solid #D4C8B4;
       padding-top: 5pt;
       break-inside: avoid;
+      page-break-inside: avoid;
       display: flex;
       flex-direction: column;
       gap: 3pt;
@@ -1560,6 +1735,7 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       font-family: ${ARCHIVAL_MONO_STACK};
       font-size: 6.6pt;
       font-weight: 700;
+      font-variant-numeric: tabular-nums;
       background: #1B2A4A;
       color: #FCF9F2;
       padding: 0.5pt 3.8pt;
@@ -1568,6 +1744,7 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     .gazetteer-meta {
       font-family: ${ARCHIVAL_MONO_STACK};
       font-size: 6.8pt;
+      font-variant-numeric: tabular-nums;
       color: #6B6458;
     }
     .gazetteer-thumb-mat {
@@ -1575,6 +1752,7 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       background: #F4F1EA;
       border: 0.5pt solid #C8C1B4;
       padding: 3pt;
+      break-inside: avoid;
     }
     .gazetteer-thumb {
       display: block;
@@ -1586,6 +1764,8 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       object-fit: contain;
       background: #FAF8F4;
       border: 0.55pt solid #C8C1B4;
+      outline: 1px solid rgba(26, 29, 35, 0.10);
+      outline-offset: -1px;
     }
     .gazetteer-thumb-cap {
       margin-top: 2pt;
@@ -1596,20 +1776,26 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     }
     .gazetteer-desc {
       margin: 0;
+      text-indent: 0;
       font-size: 8.1pt;
       line-height: 1.36;
       color: #2B2F36;
       text-wrap: pretty;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+      orphans: 3;
+      widows: 3;
     }
     .gazetteer-refs {
       font-size: 7.4pt;
       font-style: italic;
+      font-variant-numeric: tabular-nums;
       color: #8A6B3E;
     }
 
-    /* Source Citations & Endnotes (2-Column Hanging Indent) */
+    /* Source Citations & Endnotes (Multi-Column Hanging Indent + Clean URL/DOI Wrapping) */
     .endnotes-list {
-      column-count: 2;
+      column-count: ${endnoteColCount};
       column-gap: 0.36in;
       column-fill: balance;
       list-style: none;
@@ -1624,6 +1810,11 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       text-indent: -1.9em;
       margin-bottom: 6pt;
       break-inside: avoid;
+      page-break-inside: avoid;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+      orphans: 3;
+      widows: 3;
     }
     .endnote-num {
       display: inline-block;
@@ -1631,11 +1822,12 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       font-family: ${ARCHIVAL_MONO_STACK};
       font-size: 7.8pt;
       font-weight: 600;
+      font-variant-numeric: tabular-nums;
       color: #1B2A4A;
       text-indent: 0;
     }
 
-    /* Back-of-Book Index (3-Column, Surname Grouping, CSS Dot Leaders) */
+    /* Back-of-Book Index (Alphabetical Surname & Place Grouping, Tabular Locators) */
     .index-section-title {
       font-size: 8pt;
       letter-spacing: 0.16em;
@@ -1646,7 +1838,7 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       margin: 0 0 6pt;
     }
     .index-columns {
-      column-count: 3;
+      column-count: ${indexColCount};
       column-gap: 0.28in;
       font-size: 8.2pt;
       line-height: 1.34;
@@ -1667,14 +1859,14 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       text-indent: -1.05em;
       margin-bottom: 2.2pt;
       break-inside: avoid;
-      overflow-wrap: break-word;
+      overflow-wrap: anywhere;
       word-break: break-word;
     }
     .index-term {
       color: #1A1D23;
     }
     .index-pages {
-      font-variant-numeric: oldstyle-nums tabular-nums;
+      font-variant-numeric: tabular-nums;
       color: #3E3A34;
       white-space: normal;
       text-indent: 0;
@@ -1682,6 +1874,7 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     .idx-principal {
       color: #1B2A4A;
       font-weight: 700;
+      font-variant-numeric: tabular-nums;
     }
 
     /* Colophon (Human-Readable Archival Prose) */
@@ -1705,12 +1898,16 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     }
     .colophon-prose {
       margin: 0 0 10pt;
+      text-indent: 0;
       font-size: 9.5pt;
       line-height: 1.62;
       color: #2B2F36;
+      orphans: 3;
+      widows: 3;
     }
     .colophon-spec-note {
       margin: 0;
+      text-indent: 0;
       font-size: 8.3pt;
       line-height: 1.5;
       font-style: italic;

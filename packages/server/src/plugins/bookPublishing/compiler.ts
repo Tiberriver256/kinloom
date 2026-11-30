@@ -362,6 +362,41 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
       (n.person_ids.length === 0 || n.person_ids.some((id) => scopedPersonIds.has(id)))
   );
 
+  // Pre-index events, media, and narratives by person ID in O(E + M + N) to eliminate O(P * (E + M + N)) scans
+  const eventsByPersonId = new Map<string, (typeof scopedEvents)[number][]>();
+  for (const ev of scopedEvents) {
+    const seenInEvent = new Set<string>();
+    for (const pt of ev.participants) {
+      if (seenInEvent.has(pt.person_id)) continue;
+      seenInEvent.add(pt.person_id);
+      const list = eventsByPersonId.get(pt.person_id);
+      if (list) list.push(ev);
+      else eventsByPersonId.set(pt.person_id, [ev]);
+    }
+  }
+  const mediaByPersonId = new Map<string, MediaItem[]>();
+  for (const m of scopedMedia) {
+    if (!m.person_id) continue;
+    const list = mediaByPersonId.get(m.person_id);
+    if (list) list.push(m);
+    else mediaByPersonId.set(m.person_id, [m]);
+  }
+  const dedicatedNarrativesByPersonId = new Map<string, (typeof scopedNarratives)[number][]>();
+  const sharedNarrativesByPersonId = new Map<string, (typeof scopedNarratives)[number][]>();
+  for (const n of scopedNarratives) {
+    if (n.subject_person_id) {
+      const list = dedicatedNarrativesByPersonId.get(n.subject_person_id);
+      if (list) list.push(n);
+      else dedicatedNarrativesByPersonId.set(n.subject_person_id, [n]);
+    } else {
+      for (const pid of n.person_ids) {
+        const list = sharedNarrativesByPersonId.get(pid);
+        if (list) list.push(n);
+        else sharedNarrativesByPersonId.set(pid, [n]);
+      }
+    }
+  }
+
   // Build image DPI audits & warnings
   const imageAudits: BookImageDpiAudit[] = [];
   const warnings: BookBuildWarning[] = [];
@@ -400,12 +435,30 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
     }
   }
 
+  // Memoize Evidence Explained citation formatting per source ID (eliminating 4-6x redundant regex passes per source)
+  const formattedSourcePlainCache = new Map<string, { readonly text: string; readonly html: string }>();
+  const formattedSourceHtmlCache = new Map<string, { readonly text: string; readonly html: string }>();
+  const getFormattedSource = (
+    src: SourceRecord,
+    asHtml = false
+  ): { readonly text: string; readonly html: string } => {
+    const cache = asHtml ? formattedSourceHtmlCache : formattedSourcePlainCache;
+    const cached = cache.get(src.id);
+    if (cached) return cached;
+    const computed = formatEvidenceExplainedSource(src, asHtml);
+    cache.set(src.id, computed);
+    if (asHtml && !formattedSourcePlainCache.has(src.id)) {
+      formattedSourcePlainCache.set(src.id, { text: computed.text, html: computed.text });
+    }
+    return computed;
+  };
+
   // Citations registry (filters out draft demo placeholders & deduplicates identical canonical records)
   const citedSourceNumbers = new Map<string, number>();
   const citedSourceNumByCanonicalKey = new Map<string, number>();
   const citedSourcesOrdered: SourceRecord[] = [];
   const canonicalSourceKey = (src: SourceRecord): string => {
-    const formatted = formatEvidenceExplainedSource(src).text.toLowerCase().replace(/\s+/g, ' ').trim();
+    const formatted = getFormattedSource(src).text.toLowerCase().replace(/\s+/g, ' ').trim();
     const naidImg = /naid\s+(\d+)[^;.]*image\s+(\d+)/i.exec(formatted);
     if (naidImg?.[1] && naidImg[2]) {
       return `naid:${naidImg[1]}:img:${naidImg[2]}`;
@@ -431,10 +484,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
     if (dupNum !== undefined) {
       citedSourceNumbers.set(sourceId, dupNum);
       const prevSrc = citedSourcesOrdered[dupNum - 1];
-      if (
-        prevSrc &&
-        formatEvidenceExplainedSource(src).text.length > formatEvidenceExplainedSource(prevSrc).text.length
-      ) {
+      if (prevSrc && getFormattedSource(src).text.length > getFormattedSource(prevSrc).text.length) {
         citedSourcesOrdered[dupNum - 1] = src;
       }
       return dupNum;
@@ -837,13 +887,18 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
       <aside class="preface-aside">
         <div class="rail-section-label">Archive Inventory</div>
         <table class="metrics-ledger">
-          <tr><td>Documented Generations</td><td>${totalGenerations}</td></tr>
-          <tr><td>Included Ancestors</td><td>${scopedPeople.length}</td></tr>
-          <tr><td>Excluded Living Individuals</td><td>${redacted.excludedLivingPeopleCount}</td></tr>
-          <tr><td>Chronological Life Events</td><td>${scopedEvents.length}</td></tr>
-          <tr><td>Documented Historic Localities</td><td>${gazetteerPlaces.length}</td></tr>
-          <tr><td>Archival &amp; Documentary Sources</td><td>${validSourceCount}</td></tr>
-          <tr><td>Archival Plates &amp; Portraits</td><td>${scopedMedia.length}</td></tr>
+          <thead>
+            <tr><th scope="col">Category</th><th scope="col">Count</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Documented Generations</td><td>${totalGenerations}</td></tr>
+            <tr><td>Included Ancestors</td><td>${scopedPeople.length}</td></tr>
+            <tr><td>Excluded Living Individuals</td><td>${redacted.excludedLivingPeopleCount}</td></tr>
+            <tr><td>Chronological Life Events</td><td>${scopedEvents.length}</td></tr>
+            <tr><td>Documented Historic Localities</td><td>${gazetteerPlaces.length}</td></tr>
+            <tr><td>Archival &amp; Documentary Sources</td><td>${validSourceCount}</td></tr>
+            <tr><td>Archival Plates &amp; Portraits</td><td>${scopedMedia.length}</td></tr>
+          </tbody>
         </table>
         <div class="rail-section-label">Evidentiary Confidence Tiers</div>
         <ul class="confidence-list">
@@ -1035,6 +1090,104 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
   let globalDossierNum = 0;
   let globalPlateNum = 0;
 
+  // Compute trim-aware pagination budgets so 6x9 Trade, 8.5x11 Quarto, 9x7 Compact, and 11x8.5 Landscape never clip
+  const previewGeom = computeInteriorGeometry({
+    trimPreset,
+    binding,
+    paperStock,
+    interiorPageCount: Math.max(24, scopedPeople.length * 2 + 16),
+  });
+  const isNarrowPortraitTrim = previewGeom.trimWidthIn <= 6.8;
+  const isCompactLandscapeTrim = previewGeom.trimHeightIn <= 7.5;
+  const isTallPortraitTrim = previewGeom.trimHeightIn >= 10.5;
+  const isMidLandscapeTrim = !isCompactLandscapeTrim && previewGeom.trimHeightIn < 8.2;
+
+  const railMaxPt = isNarrowPortraitTrim
+    ? 310
+    : isCompactLandscapeTrim
+      ? 175
+      : isTallPortraitTrim
+        ? 390
+        : 255;
+  const openerCharsPerLine = isNarrowPortraitTrim
+    ? 42
+    : isCompactLandscapeTrim
+      ? 54
+      : isTallPortraitTrim
+        ? 58
+        : 74;
+  const openerMainBudgetPt = isNarrowPortraitTrim
+    ? 430
+    : isCompactLandscapeTrim
+      ? 258
+      : isTallPortraitTrim
+        ? 515
+        : isMidLandscapeTrim
+          ? 324
+          : 364;
+  const unillustratedOpenerBudgetPt = isNarrowPortraitTrim
+    ? 468
+    : isCompactLandscapeTrim
+      ? 294
+      : isTallPortraitTrim
+        ? 560
+        : isMidLandscapeTrim
+          ? 360
+          : 402;
+  const continuationMaxColPt = isNarrowPortraitTrim
+    ? 445
+    : isCompactLandscapeTrim
+      ? 570
+      : isTallPortraitTrim
+        ? 1040
+        : isMidLandscapeTrim
+          ? 690
+          : 778;
+  const continuationCharsPerLine = isNarrowPortraitTrim
+    ? 66
+    : isCompactLandscapeTrim || isTallPortraitTrim
+      ? 48
+      : 58;
+  const standaloneOverflowEventsPerPage = isNarrowPortraitTrim
+    ? 17
+    : isCompactLandscapeTrim
+      ? 13
+      : isTallPortraitTrim
+        ? 24
+        : 19;
+  const maxChapterRosterRows = isNarrowPortraitTrim
+    ? 36
+    : isCompactLandscapeTrim
+      ? 36
+      : isTallPortraitTrim
+        ? 66
+        : 48;
+
+  // Precompile O(1) given-name token lookup + single alternation regex for narrative place cross-references
+  const givenNameTokenSet = new Set<string>();
+  for (const sp of scopedPeople) {
+    for (const tok of sp.given_name.toLowerCase().split(/\s+/)) {
+      if (tok) givenNameTokenSet.add(tok);
+    }
+  }
+  const searchablePlaceIdsByLowerName = new Map<string, string[]>();
+  const escapedPlacePatterns: string[] = [];
+  for (const pl of gazetteerPlaces) {
+    if (pl.name.length < 5) continue;
+    const low = pl.name.toLowerCase();
+    if (givenNameTokenSet.has(low)) continue;
+    const existingIds = searchablePlaceIdsByLowerName.get(low);
+    if (existingIds) {
+      existingIds.push(pl.id);
+    } else {
+      searchablePlaceIdsByLowerName.set(low, [pl.id]);
+      escapedPlacePatterns.push(pl.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    }
+  }
+  escapedPlacePatterns.sort((a, b) => b.length - a.length);
+  const combinedPlaceMentionRe =
+    escapedPlacePatterns.length > 0 ? new RegExp(`\\b(?:${escapedPlacePatterns.join('|')})\\b`, 'gi') : null;
+
   // Map place photos for Gazetteer thumbnails via linked event places
   const eventById = new Map(scopedEvents.map((ev) => [ev.id, ev]));
   const placeMediaByPlaceId = new Map<string, MediaItem>();
@@ -1135,6 +1288,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
           <div class="chapter-roster-title">Biographical Dossiers in This Chapter (${pluralize(chapter.people.length, 'Individual')})</div>
           <div class="chapter-roster-grid">
             ${chapter.people
+              .slice(0, maxChapterRosterRows)
               .map((p) => {
                 const life = formatDeceasedLifespan(p).replace('Dates unknown', 'n.d.');
                 return `<div class="roster-row">
@@ -1144,6 +1298,11 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
               })
               .join('')}
           </div>
+          ${
+            chapter.people.length > maxChapterRosterRows
+              ? `<p style="margin:6pt 0 0;font-size:7.6pt;font-style:italic;color:#6B6458;text-indent:0;">…and ${pluralize(chapter.people.length - maxChapterRosterRows, 'additional biographical dossier')} in this chapter.</p>`
+              : ''
+          }
         </div>
       </div>`,
     });
@@ -1155,11 +1314,13 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
       const cleanName = cleanPersonDisplayName(person.full_name);
       const lifespan = formatDeceasedLifespan(person);
       const gen = generationalModel.displayGenerationByPersonId.get(person.id) ?? 1;
-      const personEvents = scopedEvents.filter((ev) =>
-        ev.participants.some((pt) => pt.person_id === person.id)
-      );
-      const personNarratives = selectPersonNarratives(person.id, scopedNarratives);
-      const personMedia = scopedMedia.filter((m) => m.person_id === person.id);
+      const personEvents = eventsByPersonId.get(person.id) ?? [];
+      const dedicatedNars = dedicatedNarrativesByPersonId.get(person.id);
+      const personNarratives =
+        dedicatedNars && dedicatedNars.length > 0
+          ? dedicatedNars
+          : (sharedNarrativesByPersonId.get(person.id) ?? selectPersonNarratives(person.id, []));
+      const personMedia = mediaByPersonId.get(person.id) ?? [];
       chapterMediaCount += personMedia.length;
 
       // Primary portrait cameo (portrait first, else renderable photo)
@@ -1298,7 +1459,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
         (railSpouseCnt > 0 ? 20 + railSpouseCnt * 24 : 0) +
         (railChildCnt > 0 ? 20 + Math.min(railChildCnt, 6) * 14 + (railChildCnt > 6 ? 14 : 0) : 0);
       const canFitOpenerRailProof =
-        !cameoMedia && Boolean(proofSelection.openerRailExhibit) && railVitalPt + railKinPt <= 255;
+        !cameoMedia && Boolean(proofSelection.openerRailExhibit) && railVitalPt + railKinPt <= railMaxPt;
       const activeOpenerRailExhibit = canFitOpenerRailProof ? proofSelection.openerRailExhibit : undefined;
       // If rail exhibit couldn't fit in a tall left rail, promote it gracefully to the right main column!
       const candidateMainExhibit =
@@ -1306,13 +1467,23 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
         (!canFitOpenerRailProof && !cameoMedia ? proofSelection.openerRailExhibit : undefined);
 
       const openingProseLen = plainNarrativeLines.join(' ').length;
-      const openingProsePt = Math.max(2, Math.ceil(openingProseLen / 74)) * 14.8 + 34;
-      const OPENER_MAIN_BUDGET_PT = 364;
-      const UNILLUSTRATED_OPENER_BUDGET_PT = 402;
+      const openingProsePt = Math.max(2, Math.ceil(openingProseLen / openerCharsPerLine)) * 14.8 + 34;
+      const OPENER_MAIN_BUDGET_PT = openerMainBudgetPt;
+      const UNILLUSTRATED_OPENER_BUDGET_PT = unillustratedOpenerBudgetPt;
       const OPENER_PROOF_PT = candidateMainExhibit?.layout === 'portrait-card' ? 124 : 144;
       const canFitOpenerMainProof =
         Boolean(candidateMainExhibit) &&
         openingProsePt + OPENER_PROOF_PT + (dedupedEvents.length > 0 ? 74 : 0) <= OPENER_MAIN_BUDGET_PT;
+      const promotedMainToCont: SelectedInlineProofExhibit[] =
+        !canFitOpenerMainProof && candidateMainExhibit && continuationBioBlocks.length > 0
+          ? [
+              {
+                ...candidateMainExhibit,
+                placement: 'continuation-inline',
+                afterBlockIndex: openingBlockCount,
+              },
+            ]
+          : [];
       let seqFig = 1;
       const renumberedRailExhibit = activeOpenerRailExhibit
         ? { ...activeOpenerRailExhibit, figNum: seqFig++ }
@@ -1321,16 +1492,25 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
         canFitOpenerMainProof && candidateMainExhibit
           ? { ...candidateMainExhibit, figNum: seqFig++ }
           : undefined;
-      const renumberedContinuationExhibits = proofSelection.continuationExhibits.map((ex) => ({
+      const renumberedContinuationExhibits = [
+        ...promotedMainToCont,
+        ...proofSelection.continuationExhibits,
+      ].map((ex) => ({
         ...ex,
         figNum: seqFig++,
       }));
+      const actuallyEmbeddedMediaIds = new Set<string>();
+      if (renumberedRailExhibit) actuallyEmbeddedMediaIds.add(renumberedRailExhibit.media.id);
+      if (activeOpenerMainExhibit) actuallyEmbeddedMediaIds.add(activeOpenerMainExhibit.media.id);
+      for (const ex of renumberedContinuationExhibits) {
+        actuallyEmbeddedMediaIds.add(ex.media.id);
+      }
       let usedOpenerPt = openingProsePt + (activeOpenerMainExhibit ? OPENER_PROOF_PT : 0) + 34;
       let maxVisibleEvents = 0;
-      const hardCap = activeOpenerMainExhibit ? 4 : 9;
+      const hardCap = activeOpenerMainExhibit ? 4 : isCompactLandscapeTrim ? 6 : 9;
       for (const ev of dedupedEvents) {
         if (maxVisibleEvents >= hardCap) break;
-        const evLines = Math.max(1, Math.ceil((ev.title.length + 14) / 72));
+        const evLines = Math.max(1, Math.ceil((ev.title.length + 14) / Math.max(38, openerCharsPerLine - 2)));
         const rowPt = evLines * 13.5 + 10;
         const effectiveBudget = activeOpenerMainExhibit
           ? OPENER_MAIN_BUDGET_PT
@@ -1374,7 +1554,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
             seenPageFn.add(num);
             const src = citedSourcesOrdered[num - 1];
             if (src) {
-              pageFootnotes.push(`${num}. ${formatEvidenceExplainedSource(src).text}`);
+              pageFootnotes.push(`${num}. ${getFormattedSource(src).text}`);
             }
           }
         }
@@ -1607,8 +1787,14 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
           if (ex.afterBlockIndex === undefined) continue;
           const ci = ex.afterBlockIndex - openingBlockCount;
           const blk = continuationBioBlocks[ci];
-          if (blk?.kind !== 'paragraph' || !blk.html.endsWith('</p>')) continue;
-          const tag = ` <span class="fig-callout">(see Fig. ${ex.figNum})</span>`;
+          const closeTag =
+            blk?.kind === 'paragraph' && blk.html.endsWith('</p>')
+              ? '</p>'
+              : blk?.kind === 'blockquote' && blk.html.endsWith('</blockquote>')
+                ? '</blockquote>'
+                : null;
+          if (!blk || !closeTag) continue;
+          const tag = ` <span class="fig-callout">(see Fig. ${ex.figNum})</span>`;
           let anchored = false;
           for (const fn of ex.footnoteNums) {
             const reSupG = new RegExp(`<sup class="cite-ref">[^<]*\\b${fn}\\b[^<]*</sup>`, 'g');
@@ -1625,9 +1811,13 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
             }
           }
           if (!anchored) {
+            const mergedHtml = `${blk.html.slice(0, -closeTag.length)}${tag}${closeTag}`.replace(
+              /<span class="fig-callout">\(see Figs?\.\s*([0-9,\s–]+)\)<\/span>\s*<span class="fig-callout">\(see Fig\.\s*(\d+)\)<\/span>/g,
+              '<span class="fig-callout">(see Figs. $1, $2)</span>'
+            );
             continuationBioBlocks[ci] = {
               ...blk,
-              html: `${blk.html.slice(0, -4)}${tag}</p>`,
+              html: mergedHtml,
             };
           }
         }
@@ -1636,22 +1826,24 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
           blockIndexOffset: openingBlockCount,
           continuationExhibits: renumberedContinuationExhibits,
           overflowEventCount: overflowEventRowsHtml.length,
-          maxPages: 6,
+          maxPages: 8,
+          maxColPt: continuationMaxColPt,
+          charsPerColLine: continuationCharsPerLine,
         });
-        // Split standalone overflow timelines into clean 16-row pages so 20+ event ledgers never clip!
+        // Split standalone overflow timelines into trim-sized pages so 20+ event ledgers never clip!
         const expandedPlans: Array<{
           readonly items: ContinuationPagePlan['items'];
           readonly eventRows: readonly string[];
         }> = [];
         for (const plan of contPlans) {
           if (plan.includeOverflowEvents && overflowEventRowsHtml.length > 0) {
-            if (plan.items.length > 0 || overflowEventRowsHtml.length <= 19) {
+            if (plan.items.length > 0 || overflowEventRowsHtml.length <= standaloneOverflowEventsPerPage) {
               expandedPlans.push({ items: plan.items, eventRows: overflowEventRowsHtml });
             } else {
-              for (let ei = 0; ei < overflowEventRowsHtml.length; ei += 19) {
+              for (let ei = 0; ei < overflowEventRowsHtml.length; ei += standaloneOverflowEventsPerPage) {
                 expandedPlans.push({
                   items: [],
-                  eventRows: overflowEventRowsHtml.slice(ei, ei + 19),
+                  eventRows: overflowEventRowsHtml.slice(ei, ei + standaloneOverflowEventsPerPage),
                 });
               }
             }
@@ -1747,17 +1939,18 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
       for (const ev of personEvents) {
         recordPlaceRef(ev.place_id);
       }
-      // Also capture localities mentioned in this person's biographical narrative (word-bounded, excluding human given-name collisions like "Bertha")
-      const personNarPlain = personNarratives.map((n) => n.body_md).join(' ');
-      if (personNarPlain.length > 0) {
-        for (const pl of gazetteerPlaces) {
-          if (pl.name.length < 5) continue;
-          const isGivenNameCollision = scopedPeople.some((sp) =>
-            sp.given_name.toLowerCase().split(/\s+/).includes(pl.name.toLowerCase())
-          );
-          if (isGivenNameCollision) continue;
-          if (new RegExp(`\\b${pl.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(personNarPlain)) {
-            recordPlaceRef(pl.id);
+      // Also capture localities mentioned in this person's biographical narrative in O(textLen) via precompiled alternation regex
+      if (combinedPlaceMentionRe && personNarratives.length > 0) {
+        const personNarPlain = personNarratives.map((n) => n.body_md).join(' ');
+        if (personNarPlain.length > 0) {
+          const seenMatchedLow = new Set<string>();
+          for (const m of personNarPlain.matchAll(combinedPlaceMentionRe)) {
+            const matchedLow = (m[0] ?? '').toLowerCase();
+            if (!matchedLow || seenMatchedLow.has(matchedLow)) continue;
+            seenMatchedLow.add(matchedLow);
+            for (const pid of searchablePlaceIdsByLowerName.get(matchedLow) ?? []) {
+              recordPlaceRef(pid);
+            }
           }
         }
       }
@@ -1766,7 +1959,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
       const exhibitionPlates = personMedia.filter(
         (m) =>
           isRenderableImageUri(m.file) &&
-          !proofSelection.embeddedMediaIds.has(m.id) &&
+          !actuallyEmbeddedMediaIds.has(m.id) &&
           (!cameoMedia || m.id !== cameoMedia.id) &&
           m.kind !== 'record_scan' &&
           m.kind !== 'document_scan' &&
@@ -1849,7 +2042,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
     if (p?.htmlContent?.includes('{{PG:')) {
       const resolvedHtml = p.htmlContent.replace(/\{\{PG:([^}]+)\}\}/g, (_match, targetId: string) => {
         const targetBodyPage = dossierBodyPageByPersonId.get(targetId);
-        return targetBodyPage ? `p. ${targetBodyPage}` : '';
+        return targetBodyPage ? `p.\u00A0${targetBodyPage}` : '';
       });
       pages[pageIdx] = { ...p, htmlContent: resolvedHtml };
     }
@@ -1932,9 +2125,10 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
     });
   }
 
-  // Historical Place Gazetteer (Recto, paginated cleanly at 9 places/page — zero truncation!)
+  // Historical Place Gazetteer (Recto, paginated cleanly by trim size — zero truncation!)
   ensureNextIsRecto();
-  const gazetteerChunks = chunkArray(gazetteerPlaces, 9);
+  const gazetteerPerPage = isNarrowPortraitTrim || isCompactLandscapeTrim ? 6 : isTallPortraitTrim ? 10 : 9;
+  const gazetteerChunks = chunkArray(gazetteerPlaces, gazetteerPerPage);
   let gazetteerStartFolio = '';
   let gazetteerStartPhysical = pages.length + 1;
 
@@ -1999,7 +2193,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
         heading: isFirst ? 'Historical Place Gazetteer' : 'Historical Place Gazetteer (Continued)',
         subtitle: isFirst
           ? `${pluralize(gazetteerPlaces.length, 'documented locality', 'documented localities')} · Numbered markers (1–${migrationPlate.stopCount}) correspond to the Migration Atlas (p. {{ATLAS_PG}})`
-          : `${restoreNordicPlaceDiacritics(chunk[0]?.name ?? '')}–${restoreNordicPlaceDiacritics(chunk[chunk.length - 1]?.name ?? '')} · Localities ${chunkIdx * 9 + 1}–${chunkIdx * 9 + chunk.length} of ${gazetteerPlaces.length}`,
+          : `${restoreNordicPlaceDiacritics(chunk[0]?.name ?? '')}–${restoreNordicPlaceDiacritics(chunk[chunk.length - 1]?.name ?? '')} · Localities ${chunkIdx * gazetteerPerPage + 1}–${chunkIdx * gazetteerPerPage + chunk.length} of ${gazetteerPlaces.length}`,
         lines: chunk.map((pl) => {
           const stopNum = migrationPlate.stopNumberByPlaceId.get(pl.id);
           const coords = formatCoordinates(pl.lat, pl.lng);
@@ -2051,12 +2245,19 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
     registerSource(src.id);
   }
 
-  // Source Citations & Provenance Endnotes (Recto, paginated cleanly at 12 citations/page!)
+  // Source Citations & Provenance Endnotes (Recto, paginated cleanly by trim line budget!)
   ensureNextIsRecto();
+  const endnotePaginationOpts = isNarrowPortraitTrim
+    ? { charsPerLine: 66, maxLinesPerPage: 44, maxItemsPerPage: 12 }
+    : isCompactLandscapeTrim
+      ? { charsPerLine: 44, maxLinesPerPage: 64, maxItemsPerPage: 12 }
+      : isTallPortraitTrim
+        ? { charsPerLine: 44, maxLinesPerPage: 112, maxItemsPerPage: 18 }
+        : { charsPerLine: 52, maxLinesPerPage: 94 };
   const endnotePages = paginateEndnotesByLineBudget(
     citedSourcesOrdered,
-    (src, idx) => `${idx + 1}. ${formatEvidenceExplainedSource(src).text}`,
-    { charsPerLine: 52, maxLinesPerPage: 94 }
+    (src, idx) => `${idx + 1}. ${getFormattedSource(src).text}`,
+    endnotePaginationOpts
   );
   let endnotesStartFolio = '';
   if (endnotePages.length === 0) {
@@ -2080,7 +2281,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
       const listItemsHtml = chunk
         .map((src, i) => {
           const num = startNum + i;
-          const formatted = formatEvidenceExplainedSource(src, true);
+          const formatted = getFormattedSource(src, true);
           return `<li><span class="endnote-num">${num}.</span>${formatted.html}</li>`;
         })
         .join('\n');
@@ -2094,7 +2295,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
         subtitle: isFirst
           ? `${pluralize(citedSourcesOrdered.length, 'archival source & documentary citation')} formatted to scholarly genealogical standards`
           : `Citations ${startNum}–${startNum + chunk.length - 1} of ${citedSourcesOrdered.length}`,
-        lines: chunk.map((src, i) => `${startNum + i}. ${formatEvidenceExplainedSource(src).text}`),
+        lines: chunk.map((src, i) => `${startNum + i}. ${getFormattedSource(src).text}`),
         footnotes: [],
         suppressRunningHead: isFirst,
         isDropFolio: isFirst,
@@ -2201,9 +2402,15 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
     readonly isSectionOpener: boolean;
     readonly prevLastLetter?: string | undefined;
   }> = [];
-  const pushSectionChunks = (label: string, allEntries: readonly BookIndexEntry[]): void => {
+  const personIndexChunkSize = isCompactLandscapeTrim ? 38 : isNarrowPortraitTrim ? 42 : 54;
+  const placeIndexChunkSize = isCompactLandscapeTrim ? 28 : isNarrowPortraitTrim ? 32 : 42;
+  const pushSectionChunks = (
+    label: string,
+    allEntries: readonly BookIndexEntry[],
+    chunkSize: number
+  ): void => {
     let prevLast = '';
-    chunkArray(allEntries, 54).forEach((chunk, cIdx) => {
+    chunkArray(allEntries, chunkSize).forEach((chunk, cIdx) => {
       combinedIndexPages.push({
         label,
         entries: chunk,
@@ -2217,10 +2424,10 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
         .toUpperCase();
     });
   };
-  pushSectionChunks('Index of Personal Names', personIndexEntries);
+  pushSectionChunks('Index of Personal Names', personIndexEntries, personIndexChunkSize);
   {
     let prevLast = '';
-    chunkArray(placeIndexEntries, 42).forEach((chunk, cIdx) => {
+    chunkArray(placeIndexEntries, placeIndexChunkSize).forEach((chunk, cIdx) => {
       combinedIndexPages.push({
         label: 'Index of Historic Places',
         entries: chunk,

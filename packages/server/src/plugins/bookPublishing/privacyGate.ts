@@ -192,7 +192,7 @@ export function runBookPrivacyGate(input: BookPrivacyGateInput): RedactedBookArc
   );
 
   const includedPlaces = bundle.places.map((place) => {
-    const copy = structuredClone(place);
+    const copy: Place = { ...place };
     if (edition === 'public' && livingPattern) {
       if (copy.summary) {
         copy.summary = scrubLivingNames(copy.summary, livingPattern);
@@ -205,7 +205,7 @@ export function runBookPrivacyGate(input: BookPrivacyGateInput): RedactedBookArc
   });
 
   const includedSources = bundle.sources.map((source) => {
-    const copy = structuredClone(source);
+    const copy: SourceRecord = { ...source };
     if (edition === 'public' && livingPattern) {
       copy.citation = scrubLivingNames(copy.citation, livingPattern);
     }

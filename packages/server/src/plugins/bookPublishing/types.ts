@@ -11,6 +11,8 @@ export const BOOK_PUBLISHING_WEBHOOK_LULU_ROUTE = `${BOOK_PUBLISHING_ROUTE_PREFI
 
 export const BOOK_TRIM_PRESET_IDS = [
   'us-letter-landscape',
+  'quarto-8.5x11',
+  'trade-6x9',
   'a4-landscape',
   'photo-10x8-landscape',
   'small-9x7-landscape',
