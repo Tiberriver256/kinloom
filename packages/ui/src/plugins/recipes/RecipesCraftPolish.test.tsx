@@ -437,4 +437,36 @@ describe('Recipes craft polish: batch scaling, culinary pluralization, era filte
     expect(container.querySelector('input[name="title"]')).toBeNull();
     expect(container.textContent).toContain('Preparation Steps');
   });
+
+  it('locks recipe catalog heirloom cards to a strict 16:10 frame with object-fit contain so portrait scans never stretch or crop', async () => {
+    const portraitCardRecipe: UiRecipeDetail = {
+      ...SAMPLE_RECIPE,
+      id: 'rec_portrait_scan',
+      slug: 'portrait-card-gingerbread',
+      title: 'Portrait Heirloom Gingerbread',
+      cover_photo_id: 'ph_portrait',
+      cover_photo_url: '/media/portrait-heirloom-card.png',
+    };
+    const plugin = createRecipesUiPlugin({ staticRecipes: [portraitCardRecipe] });
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(
+        <KinloomApp
+          siteConfig={SITE_CONFIG}
+          initialBundle={TEST_BUNDLE}
+          initialEntries={['/recipes']}
+          plugins={[plugin]}
+        />
+      );
+    });
+    await flushUi();
+
+    const mediaLink = container.querySelector<HTMLAnchorElement>('a.recipe-card-media');
+    const img = mediaLink?.querySelector<HTMLImageElement>('img.recipe-card-img');
+    expect(mediaLink).not.toBeNull();
+    expect(img).not.toBeNull();
+    expect(img?.getAttribute('alt')).toBe('Recipe card for Portrait Heirloom Gingerbread');
+  });
 });

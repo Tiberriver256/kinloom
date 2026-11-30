@@ -127,7 +127,17 @@
   display: none;
 }
 
-.source-collection-tabs :global(.pill-btn) {
+.source-collection-tab-label {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.source-collection-tabs :global(.pill-btn),
+.source-collection-tabs button {
   flex-shrink: 0;
   max-width: min(300px, 74vw);
   overflow: hidden;
@@ -474,13 +484,16 @@
     display: none;
   }
 
-  .source-collection-tabs :global(.pill-btn) {
+  .source-collection-tabs :global(.pill-btn),
+  .source-collection-tabs button {
     flex-shrink: 0;
     max-width: min(256px, 74vw);
     white-space: nowrap;
     min-height: var(--control-height-touch);
     padding: 6px 10px;
     font-size: var(--text-xs);
+    display: inline-flex;
+    align-items: center;
   }
 
   .source-download-bar {

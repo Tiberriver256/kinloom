@@ -68,28 +68,55 @@ const bundleSearchCache = new WeakMap<
 >();
 const readingsSearchCache = new WeakMap<ReadingsBundle, readonly IndexedReadingPageEntry[]>();
 
+function truncateAtWordBoundary(text: string, maxLength: number): string {
+  const normalized = text.replaceAll(/\s+/g, ' ').trim();
+  if (normalized.length <= maxLength) {
+    return normalized;
+  }
+  const budget = Math.max(1, maxLength - 1);
+  let cut = normalized.slice(0, budget);
+  if (normalized[budget] && !/\s/.test(normalized[budget])) {
+    const lastSpace = cut.lastIndexOf(' ');
+    if (lastSpace > Math.floor(budget * 0.4)) {
+      cut = cut.slice(0, lastSpace);
+    }
+  }
+  return `${cut.replace(/[\s,;:-]+$/, '')}…`;
+}
+
 function buildExcerptWithLower(text: string, lower: string, qLower: string, radius: number): string {
   if (!qLower) {
-    return text
-      .slice(0, radius * 2)
-      .replaceAll(/\s+/g, ' ')
-      .trim();
+    return truncateAtWordBoundary(text, radius * 2);
   }
   const idx = lower.indexOf(qLower);
   if (idx === -1) {
-    return text
-      .slice(0, radius * 2)
-      .replaceAll(/\s+/g, ' ')
-      .trim();
+    return truncateAtWordBoundary(text, radius * 2);
   }
-  const start = Math.max(0, idx - radius);
-  const end = Math.min(text.length, idx + qLower.length + radius);
+  let start = Math.max(0, idx - radius);
+  if (start > 0 && !/\s/.test(text[start - 1] ?? '') && !/\s/.test(text[start] ?? '')) {
+    const nextSpace = text.indexOf(' ', start);
+    if (nextSpace !== -1 && nextSpace < idx) {
+      start = nextSpace + 1;
+    }
+  }
+  let end = Math.min(text.length, idx + qLower.length + radius);
+  if (end < text.length && !/\s/.test(text[end - 1] ?? '') && !/\s/.test(text[end] ?? '')) {
+    const prevSpace = text.lastIndexOf(' ', end);
+    if (prevSpace >= idx + qLower.length) {
+      end = prevSpace;
+    }
+  }
   const raw = text.slice(start, end).replaceAll(/\s+/g, ' ').trim();
   return `${start > 0 ? '…' : ''}${raw}${end < text.length ? '…' : ''}`;
 }
 
 export function buildExcerpt(text: string, query: string, radius = 64): string {
-  return buildExcerptWithLower(text, text.toLowerCase(), query.trim().toLowerCase(), radius);
+  return buildExcerptWithLower(
+    text,
+    text.toLowerCase(),
+    query.trim().replace(/\s+/g, ' ').toLowerCase(),
+    radius
+  );
 }
 
 function buildBundleSearchIndex(
@@ -292,13 +319,13 @@ export function searchArchive(params: {
   limitPerKind?: number;
 }): ArchiveSearchResult[] {
   const { query, bundle, placesById, readings, limitPerKind = 6 } = params;
-  const trimmedQuery = query.trim();
+  const trimmedQuery = query.trim().replace(/\s+/g, ' ');
   const q = trimmedQuery.toLowerCase();
   if (!bundle || q.length < 2) {
     return [];
   }
 
-  const filteredTokens = q.split(/\s+/).filter((t) => t.length >= 2);
+  const filteredTokens = q.split(' ').filter((t) => t.length >= 2);
   const tokens = filteredTokens.length > 0 ? filteredTokens : [q];
   const singleToken = tokens.length === 1 ? tokens[0] : undefined;
   const index = getOrBuildBundleSearchIndex(bundle, placesById);

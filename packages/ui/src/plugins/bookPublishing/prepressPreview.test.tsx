@@ -218,7 +218,16 @@ describe('Live Lulu prepress geometry, spine width, SKU, and spread previewer', 
       coverTab?.click();
     });
     expect(coverTab?.getAttribute('aria-selected')).toBe('true');
-    expect(container.querySelector('[data-testid="bp-preview-svg-cover"]')).not.toBeNull();
+    const coverSvg = container.querySelector('[data-testid="bp-preview-svg-cover"]');
+    expect(coverSvg).not.toBeNull();
+    // Verify spine width label clears the top dashed bleed line (zero collision)
+    const bleedRect = coverSvg?.querySelector('rect');
+    const spineLabel = [...(coverSvg?.querySelectorAll('text') ?? [])].find((el) =>
+      (el.textContent ?? '').includes('"')
+    );
+    expect(bleedRect).not.toBeNull();
+    expect(spineLabel).not.toBeNull();
+    expect(Number(spineLabel?.getAttribute('y'))).toBeLessThan(Number(bleedRect?.getAttribute('y')));
 
     // Switch back to Interior Spread
     const spreadTab = container.querySelector<HTMLButtonElement>('[data-testid="bp-preview-tab-spread"]');

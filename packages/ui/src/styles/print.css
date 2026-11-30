@@ -181,12 +181,12 @@
       display: none;
     }
 
-    .is-collapsed-screen,
-    .person-biography-entry.has-marginalia .person-biography-sources {
+    .is-collapsed-screen {
       display: block;
     }
 
     .person-biography-sources-toggle,
+    .person-biography-entry.has-marginalia .person-biography-sources,
     .folio-marginalia-row .folio-marginalia-inline-fallback {
       display: none;
     }

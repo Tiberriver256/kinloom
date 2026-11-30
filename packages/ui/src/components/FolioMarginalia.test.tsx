@@ -359,6 +359,14 @@ describe('Folio Marginalia rail, bidirectional highlight, and Heirloom Print CSS
     expect(printCss).toContain('hyphens: auto;');
     expect(printCss).toContain('break-after: avoid;');
     expect(printCss).toContain('break-inside: avoid;');
+    // Regression guard: when FolioMarginalia is active on a biography, print.css must hide the
+    // inline .person-biography-sources list so sources print once in the margin rail, never twice.
+    expect(printCss).toMatch(
+      /\.person-biography-sources-toggle,\s*\.person-biography-entry\.has-marginalia\s+\.person-biography-sources,[\s\S]*?display:\s*none;/
+    );
+    expect(printCss).not.toMatch(
+      /\.person-biography-entry\.has-marginalia\s+\.person-biography-sources\s*\{\s*display:\s*block;/
+    );
 
     const marginaliaCss = readFileSync(resolve(UI_SRC, 'styles/FolioMarginalia.module.css'), 'utf8');
     expect(marginaliaCss).toContain('grid-template-columns: minmax(0, 56ch) 252px;');

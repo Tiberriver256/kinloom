@@ -785,6 +785,13 @@ describe('Track 04 10/10 craft invariants: mobile >=12px SVG typography, ellipsi
         expect(rawSize * effectiveScale).toBeGreaterThanOrEqual(12);
       }
 
+      const compassN = texts.find((t) => t.textContent?.trim() === 'N');
+      expect(compassN).toBeTruthy();
+      const compassSize = Number(compassN?.getAttribute('font-size'));
+      const compassY = Number(compassN?.getAttribute('y'));
+      // Cap-height top (y - fontSize * 0.72) must clear arrowhead barbs at y = 2 by >= 3 SVG units
+      expect(compassY - compassSize * 0.72).toBeGreaterThanOrEqual(5);
+
       const hitCircles = [...(svg?.querySelectorAll<SVGCircleElement>('.survey-pin-hit-area') ?? [])];
       expect(hitCircles.length).toBeGreaterThanOrEqual(1);
       for (const c of hitCircles) {

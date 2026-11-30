@@ -418,6 +418,9 @@ describe('Track 05 polish behaviors: URL sync, kinship readability, diff resolut
     const closeLightboxBtn = [...el.querySelectorAll<HTMLButtonElement>('dialog button')].find((b) =>
       b.textContent?.includes('Close')
     );
+    expect(closeLightboxBtn?.textContent).not.toContain('[');
+    expect(closeLightboxBtn?.textContent).not.toContain(']');
+    expect(closeLightboxBtn?.textContent).toContain('Close');
     act(() => {
       closeLightboxBtn?.click();
     });

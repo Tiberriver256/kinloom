@@ -833,9 +833,14 @@
 
 @media (pointer: coarse) {
   .wiki-revision-actions :global(.pill-btn),
+  .wiki-revision-actions :global(.pill-btn):not([class*="wiki-danger-btn"]),
+  .wiki-revision-actions button,
   .wiki-inline-actions :global(.pill-btn),
+  .wiki-inline-actions button,
   .wiki-conflict-actions :global(.pill-btn),
+  .wiki-conflict-actions button,
   .wiki-talk-meta :global(.pill-btn),
+  .wiki-talk-meta button,
   .wiki-review-btn,
   .wiki-review-undo-btn,
   .wiki-diff-mode-btn,
@@ -863,9 +868,14 @@
   }
 
   .wiki-revision-actions :global(.pill-btn),
+  .wiki-revision-actions :global(.pill-btn):not([class*="wiki-danger-btn"]),
+  .wiki-revision-actions button,
   .wiki-inline-actions :global(.pill-btn),
+  .wiki-inline-actions button,
   .wiki-conflict-actions :global(.pill-btn),
+  .wiki-conflict-actions button,
   .wiki-talk-meta :global(.pill-btn),
+  .wiki-talk-meta button,
   .wiki-review-btn,
   .wiki-review-undo-btn,
   .wiki-diff-mode-btn,

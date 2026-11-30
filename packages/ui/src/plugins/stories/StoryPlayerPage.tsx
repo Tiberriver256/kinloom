@@ -1314,7 +1314,7 @@ export const StoryPlayerPage: React.FC = () => {
           <p className={cx(styles, 'player-summary')}>
             You have unsaved edits to this story draft. Leaving now will discard them.
           </p>
-          <div className={cx(styles, 'story-editor-actions')}>
+          <div className={cx(styles, 'story-editor-actions story-modal-actions')}>
             <button
               type="button"
               className={cx(styles, 'player-btn player-btn-danger')}

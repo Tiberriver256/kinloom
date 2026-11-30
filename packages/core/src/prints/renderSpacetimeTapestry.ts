@@ -1620,14 +1620,14 @@ export function renderSpacetimeTapestrySvg(
       : String(archive.stats.portraitsCount);
   const photoStatSub =
     archive.placeFrieze.length > 0
-      ? `${archive.stats.portraitsCount} portraits · ${archive.placeFrieze.length} place views`
+      ? `${archive.stats.portraitsCount} ${archive.stats.portraitsCount === 1 ? 'portrait' : 'portraits'} · ${archive.placeFrieze.length} ${archive.placeFrieze.length === 1 ? 'place view' : 'place views'}`
       : `${archive.stats.portraitsCount} archival ${archive.stats.portraitsCount === 1 ? 'portrait' : 'portraits'} embedded`;
 
   const leftLegendSvg = `
     <text x="96" y="378" font-family="${PRINT_MONO_FONT}" font-size="13" font-weight="600" fill="${activeTheme.inkSecondary}" letter-spacing="2">CARTOGRAPHIC CORRIDOR MAP</text>
     ${mapSvg}
-    <text x="96" y="894" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="13.5" fill="${activeTheme.inkMuted}" ${TNUM_ATTR}>${archive.stats.placesCount} archival places projected from real coordinates</text>
-    <text x="96" y="912" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="13.5" fill="${activeTheme.inkMuted}" ${TNUM_ATTR}>with ${archive.migrationTransitions} cross-corridor migration arcs.</text>
+    <text x="96" y="894" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="13.5" fill="${activeTheme.inkMuted}" ${TNUM_ATTR}>${archive.stats.placesCount} archival ${archive.stats.placesCount === 1 ? 'place' : 'places'} projected from real coordinates</text>
+    <text x="96" y="912" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="13.5" fill="${activeTheme.inkMuted}" ${TNUM_ATTR}>with ${archive.migrationTransitions} cross-corridor migration ${archive.migrationTransitions === 1 ? 'arc' : 'arcs'}.</text>
 
     <g transform="translate(96, 944)">
       <rect x="0" y="0" width="334" height="620" rx="4" fill="${activeTheme.panelBg}" stroke="${activeTheme.ruleMuted}" stroke-width="1.2" />
@@ -1678,22 +1678,36 @@ export function renderSpacetimeTapestrySvg(
       ${[
         [
           String(archive.stats.peopleCount),
-          'DOCUMENTED LIVES',
+          archive.stats.peopleCount === 1 ? 'DOCUMENTED LIFE' : 'DOCUMENTED LIVES',
           `${archive.stats.generationsCount} ${archive.stats.generationsCount === 1 ? 'generation' : 'generations'}${archive.stats.redactedCount > 0 ? ` · ${archive.stats.redactedCount} redacted` : ''}`,
         ],
         [
           String(archive.stats.placesCount),
-          'HISTORICAL PLACES',
+          archive.stats.placesCount === 1 ? 'HISTORICAL PLACE' : 'HISTORICAL PLACES',
           `${archive.placeBands.length} ${archive.placeBands.length === 1 ? 'geographic corridor' : 'geographic corridors'}`,
         ],
-        [String(archive.stats.spansCount), 'RESIDENCE SPANS', 'Documented domiciles plotted'],
-        [String(archive.migrationTransitions), 'MIGRATION ARCS', 'Cross-corridor Bézier curves'],
+        [
+          String(archive.stats.spansCount),
+          archive.stats.spansCount === 1 ? 'RESIDENCE SPAN' : 'RESIDENCE SPANS',
+          'Documented domiciles plotted',
+        ],
+        [
+          String(archive.migrationTransitions),
+          archive.migrationTransitions === 1 ? 'MIGRATION ARC' : 'MIGRATION ARCS',
+          'Cross-corridor Bézier curves',
+        ],
         [
           String(archive.stats.eventsCount),
-          'ARCHIVAL EVENTS',
+          archive.stats.eventsCount === 1 ? 'ARCHIVAL EVENT' : 'ARCHIVAL EVENTS',
           `${eventCalloutsSvg.length} ${eventCalloutsSvg.length === 1 ? 'milestone' : 'milestones'} pinned`,
         ],
-        [photoStatValue, 'PRIMARY PHOTOGRAPHS', photoStatSub],
+        [
+          photoStatValue,
+          archive.stats.portraitsCount + archive.placeFrieze.length === 1
+            ? 'PRIMARY PHOTOGRAPH'
+            : 'PRIMARY PHOTOGRAPHS',
+          photoStatSub,
+        ],
       ]
         .map(
           ([num, lbl, sub], idx) => `
@@ -1860,7 +1874,7 @@ export function renderSpacetimeTapestrySvg(
     <rect x="4326" y="88" width="334" height="114" rx="3" fill="${activeTheme.panelBg}" stroke="${activeTheme.ruleMuted}" stroke-width="1.2" />
     <text x="4346" y="114" font-family="${PRINT_MONO_FONT}" font-size="13" font-weight="600" fill="${activeTheme.ink}" letter-spacing="1.8">VERIFIED ARCHIVAL CORPUS</text>
     <text x="4346" y="141" font-family="${PRINT_SERIF_FONT}" font-size="18.5" font-weight="600" fill="${activeTheme.ink}" ${TNUM_ATTR}>${archive.stats.peopleCount} ${archive.stats.peopleCount === 1 ? 'Life' : 'Lives'} · ${archive.stats.placesCount} ${archive.stats.placesCount === 1 ? 'Place' : 'Places'} · ${archive.stats.spansCount} ${archive.stats.spansCount === 1 ? 'Span' : 'Spans'}</text>
-    <text x="4346" y="166" font-family="${PRINT_MONO_FONT}" font-size="12" fill="${activeTheme.inkMuted}" ${TNUM_ATTR}>${archive.stats.eventsCount} ${archive.stats.eventsCount === 1 ? 'EVENT' : 'EVENTS'} · ${archive.stats.portraitsCount} PORTRAITS · ${archive.placeFrieze.length} PLACES</text>
+    <text x="4346" y="166" font-family="${PRINT_MONO_FONT}" font-size="12" fill="${activeTheme.inkMuted}" ${TNUM_ATTR}>${archive.stats.eventsCount} ${archive.stats.eventsCount === 1 ? 'EVENT' : 'EVENTS'} · ${archive.stats.portraitsCount} ${archive.stats.portraitsCount === 1 ? 'PORTRAIT' : 'PORTRAITS'} · ${archive.placeFrieze.length} ${archive.placeFrieze.length === 1 ? 'PLACE' : 'PLACES'}</text>
     <text x="4346" y="188" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="13" fill="${activeTheme.rubric}" ${TNUM_ATTR}>${archive.stats.redactedCount > 0 ? `${archive.stats.redactedCount} Living Record${archive.stats.redactedCount === 1 ? '' : 's'} Redacted for Privacy` : 'Public Privacy-Filtered Edition'}</text>
 
     <line x1="96" y1="226" x2="4660" y2="226" stroke="${activeTheme.ruleMuted}" stroke-width="1.4" />
@@ -1894,7 +1908,7 @@ export function renderSpacetimeTapestrySvg(
   <g>
     <line x1="96" y1="2814" x2="4660" y2="2814" stroke="${activeTheme.ruleMuted}" stroke-width="1.3" />
     <text x="96" y="2850" font-family="${PRINT_MONO_FONT}" font-size="13" font-weight="600" fill="${activeTheme.ink}" letter-spacing="1.4">COLOPHON · ${esc(archive.title.toUpperCase())}</text>
-    <text x="96" y="2876" font-family="${PRINT_SERIF_FONT}" font-size="15.5" fill="${activeTheme.inkMuted}" ${TNUM_ATTR}>Generated from ${archive.stats.peopleCount} documented lives, ${archive.stats.placesCount} places, ${archive.stats.spansCount} residence spans, ${archive.migrationTransitions} migrations, and ${eventCalloutsSvg.length} pinned milestones (${esc(yearSpan)}).${archive.stats.redactedCount > 0 ? ` ${archive.stats.redactedCount} living record${archive.stats.redactedCount === 1 ? '' : 's'} redacted.` : ''}</text>
+    <text x="96" y="2876" font-family="${PRINT_SERIF_FONT}" font-size="15.5" fill="${activeTheme.inkMuted}" ${TNUM_ATTR}>Generated from ${archive.stats.peopleCount} documented ${archive.stats.peopleCount === 1 ? 'life' : 'lives'}, ${archive.stats.placesCount} ${archive.stats.placesCount === 1 ? 'place' : 'places'}, ${archive.stats.spansCount} residence ${archive.stats.spansCount === 1 ? 'span' : 'spans'}, ${archive.migrationTransitions} ${archive.migrationTransitions === 1 ? 'migration' : 'migrations'}, and ${eventCalloutsSvg.length} pinned ${eventCalloutsSvg.length === 1 ? 'milestone' : 'milestones'} (${esc(yearSpan)}).${archive.stats.redactedCount > 0 ? ` ${archive.stats.redactedCount} living record${archive.stats.redactedCount === 1 ? '' : 's'} redacted.` : ''}</text>
 
     <g transform="translate(${scaleGroupX.toFixed(1)}, 2838)">
       <line x1="0" y1="18" x2="${scaleTotalW.toFixed(1)}" y2="18" stroke="${activeTheme.inkMuted}" stroke-width="1.5" />

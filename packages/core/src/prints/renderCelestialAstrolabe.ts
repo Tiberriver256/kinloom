@@ -787,10 +787,10 @@ export function renderCelestialAstrolabeSvg(
   const titleSvg = titleLines
     .map(
       (line, idx) =>
-        `<text x="0" y="${178 + idx * 27}" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="21" fill="${activeTheme.inkSecondary}">${esc(line)}</text>`
+        `<text x="0" y="${184 + idx * 27}" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="21" fill="${activeTheme.inkSecondary}">${esc(line)}</text>`
     )
     .join('\n      ');
-  const yearSpanY = 178 + titleLines.length * 27 + 6;
+  const yearSpanY = 184 + titleLines.length * 27 + 6;
   const yearSpan = formatYearSpan(archive.minBirth, archive.maxDeath);
 
   const keyRows = themedBranches.slice(0, 4).map((b, idx) => {
@@ -909,8 +909,8 @@ export function renderCelestialAstrolabeSvg(
     <g id="cartouche-tl" transform="translate(88, 92)">
       <text x="0" y="24" font-family="${PRINT_MONO_FONT}" font-size="13" font-weight="500" fill="${brassMid}" letter-spacing="3.2">KINLOOM PLATE III</text>
       <text x="0" y="76" font-family="${PRINT_SERIF_FONT}" font-size="48" font-weight="600" fill="${activeTheme.ink}">Celestial</text>
-      <text x="0" y="128" font-family="${PRINT_SERIF_FONT}" font-size="48" font-weight="600" fill="${activeTheme.ink}">Ahnentafel</text>
-      <line x1="0" y1="148" x2="268" y2="148" stroke="${brassMid}" stroke-width="1.2" />
+      <text x="0" y="134" font-family="${PRINT_SERIF_FONT}" font-size="48" font-weight="600" fill="${activeTheme.ink}">Ahnentafel</text>
+      <line x1="0" y1="154" x2="268" y2="154" stroke="${brassMid}" stroke-width="1.2" />
       ${titleSvg}
       <text x="0" y="${yearSpanY}" font-family="${PRINT_MONO_FONT}" font-size="12.5" fill="${activeTheme.inkMuted}" letter-spacing="1.2" ${TNUM_ATTR}>${esc(yearSpan.toUpperCase())}</text>
     </g>

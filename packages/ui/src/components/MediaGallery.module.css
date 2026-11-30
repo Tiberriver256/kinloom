@@ -62,6 +62,13 @@ button.person-media-show-all-btn:focus-visible {
   gap: 16px 14px;
 }
 
+@media (min-width: 1024px) {
+  .person-media-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 18px 16px;
+  }
+}
+
 .person-media-card {
   display: flex;
   flex-direction: column;

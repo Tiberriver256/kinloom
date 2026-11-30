@@ -357,9 +357,7 @@ export const EvidenceMediaLightbox: React.FC<EvidenceMediaLightboxProps> = ({
               }}
               aria-label="Close archival image lightbox"
             >
-              Close <span className="sr-only">[</span>
-              <kbd className="kl-kbd">Esc</kbd>
-              <span className="sr-only">]</span>
+              Close <kbd className="kl-kbd">Esc</kbd>
             </button>
           </div>
         </div>

@@ -2121,10 +2121,10 @@ describe('privacy policy, redaction, and livingNameMatcher branch coverage', () 
 
 describe('domain/archiveSearch, domain/kinshipFinder, domain/citations, and citations branch coverage', () => {
   it('covers archiveSearch scoring, excerpts, scopes, conflicts, routes, and readings', () => {
-    expect(buildExcerpt('Hello world from Harbor', '', 10)).toBe('Hello world from Har');
-    expect(buildExcerpt('Hello world from Harbor', 'missing', 10)).toBe('Hello world from Har');
+    expect(buildExcerpt('Hello world from Harbor', '', 10)).toBe('Hello world from…');
+    expect(buildExcerpt('Hello world from Harbor', 'missing', 10)).toBe('Hello world from…');
     expect(buildExcerpt('Alpha Beta Gamma Delta Harbor Epsilon Zeta Eta Theta', 'harbor', 6)).toBe(
-      '…Delta Harbor Epsil…'
+      '…Delta Harbor…'
     );
 
     const eastPlace = makePlace({

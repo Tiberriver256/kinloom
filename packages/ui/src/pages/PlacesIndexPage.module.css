@@ -178,14 +178,13 @@
 }
 
 .places-section-heading-row {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
+  display: block;
   min-width: 0;
 }
 
 .places-section-heading {
-  margin: 0;
+  display: inline;
+  margin: 0 8px 0 0;
   font-family: var(--font-serif);
   font-size: var(--text-lg);
   font-weight: 600;
@@ -521,7 +520,7 @@
     display: inline-flex;
     align-items: center;
     min-height: var(--control-height-touch);
-    margin-left: auto;
+    margin-left: 0;
     touch-action: manipulation;
   }
 

@@ -1668,4 +1668,88 @@ describe('145-person 7-generation stress topology, typographic craft, and prepar
     });
     expect(ultraCompact.svg).toContain('1 Life');
   });
+  it('singularizes every count label on a sparse 1-life, 1-place, 1-event, 1-span archive across all 5 plates', () => {
+    const soloPlace = makePlace({
+      id: 'pl_solo',
+      name: 'Norwich',
+      full_name: 'Norwich, United Kingdom',
+      lat: 52.63,
+      lng: 1.29,
+    });
+    const soloPerson = makePerson({
+      id: 'p_solo',
+      full_name: 'Arthur Mercer',
+      branch: 'mercer',
+      birth_year: 1810,
+      death_year: 1882,
+      primary_place_id: 'pl_solo',
+      event_count: 1,
+    });
+    const soloEvent = makeEvent({
+      id: 'ev_solo',
+      title: 'Settled in Norwich',
+      scope: 'family',
+      category: 'migration',
+      year: 1842,
+      place_id: 'pl_solo',
+      participants: [{ person_id: 'p_solo', role: 'principal' }],
+    });
+    const soloSpan: ResidenceSpan = {
+      id: 'sp_solo',
+      person_id: 'p_solo',
+      place_id: 'pl_solo',
+      time_min: 1810,
+      time_max: 1882,
+      start_year: 1810,
+      end_year: 1882,
+      confidence_tier: 'Confirmed',
+      from_event_id: 'ev_solo',
+      to_event_id: 'ev_solo',
+    };
+    const sparseBundle: ArchiveBundle = {
+      meta: {
+        build_mode: 'public',
+        generated_at: '2026-11-30T00:00:00Z',
+        counts: {
+          people: 1,
+          living_redacted: 0,
+          events: 1,
+          residence_spans: 1,
+          places: 1,
+          sources: 0,
+        },
+      },
+      people: [soloPerson],
+      events: [soloEvent],
+      residence_spans: [soloSpan],
+      places: [soloPlace],
+      place_ancestors: {},
+      kinship: [],
+      sources: [],
+    };
+
+    const pluralAfterOneRe =
+      /\b1\s+(?:[a-z]+\s+)?(generations|places|lives|events|branches|families|people|persons|sources|decades|centuries|years|rings|tracks|strands|migrations|landmarks|milestones|ancestors|descendants|lineages|records|photographs|portraits|spans|residences|arcs|cameos|views)\b/i;
+
+    for (const { id: preset } of ARCHIVAL_WALL_PRINT_PRESETS) {
+      const result = renderArchivalWallPrint(sparseBundle, {
+        preset,
+        archiveTitle: 'The Mercer Archive',
+        includePortraits: true,
+        includeEvents: true,
+      });
+      const textOnly = result.svg.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+      expect(textOnly, `Un-singularized plural found in ${preset}`).not.toMatch(pluralAfterOneRe);
+      if (preset === 'spacetime-tapestry') {
+        expect(textOnly).toContain('1 archival place projected from real coordinates');
+        expect(textOnly).toContain('DOCUMENTED LIFE');
+        expect(textOnly).toContain('HISTORICAL PLACE');
+        expect(textOnly).toContain('RESIDENCE SPAN');
+        expect(textOnly).toContain('ARCHIVAL EVENT');
+        expect(textOnly).toContain(
+          'Generated from 1 documented life, 1 place, 1 residence span, 0 migrations, and 1 pinned milestone'
+        );
+      }
+    }
+  });
 });

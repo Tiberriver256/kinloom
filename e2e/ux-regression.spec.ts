@@ -879,10 +879,16 @@ test.describe('Wave 50B UX regression suite', () => {
         }).length;
         return sum + visibleCount;
       }, 0);
+      const hasMarginalia = Boolean(document.querySelector('.person-biography-entry.has-marginalia'));
+      const visibleMarginaliaCount = [...document.querySelectorAll('.folio-marginalia-item')].filter(
+        (el) => window.getComputedStyle(el).display !== 'none'
+      ).length;
       return {
         bodyBg: window.getComputedStyle(document.body).backgroundColor,
         bioMaxHeight: bio ? window.getComputedStyle(bio).maxHeight : '',
         bioOverflow: bio ? window.getComputedStyle(bio).overflow : '',
+        hasMarginalia,
+        visibleMarginaliaCount,
         sourcesDisplay: bioSources ? window.getComputedStyle(bioSources).display : 'missing',
         visibleChrome,
       };
@@ -891,7 +897,12 @@ test.describe('Wave 50B UX regression suite', () => {
     expect(personPrint.bodyBg).toBe('rgb(255, 255, 255)');
     expect(personPrint.bioMaxHeight).toBe('none');
     expect(personPrint.bioOverflow).toBe('visible');
-    expect(personPrint.sourcesDisplay).not.toBe('none');
+    if (personPrint.hasMarginalia) {
+      expect(personPrint.visibleMarginaliaCount).toBeGreaterThan(0);
+      expect(personPrint.sourcesDisplay).toBe('none');
+    } else {
+      expect(personPrint.sourcesDisplay).not.toBe('none');
+    }
     expect(personPrint.visibleChrome).toBe(0);
     await maybeScreenshot(page, 'wave52b-person-print-1280x800.png');
 

@@ -450,8 +450,8 @@ describe('Core Hot-Path Caching, Shallow-Clone Invalidation & Behavioral Invaria
 
     expect(searchArchive({ query: 'a', bundle, placesById })).toEqual([]);
     expect(searchArchive({ query: 'z q', bundle, placesById })).toEqual([]);
-    expect(buildExcerpt('Short line without match', '', 10)).toBe('Short line without m');
-    expect(buildExcerpt('Short line without match', 'missing', 10)).toBe('Short line without m');
+    expect(buildExcerpt('Short line without match', '', 10)).toBe('Short line without…');
+    expect(buildExcerpt('Short line without match', 'missing', 10)).toBe('Short line without…');
 
     const hit1 = searchArchive({ query: 'Clara Stout', bundle, placesById, readings });
     const hit2 = searchArchive({ query: 'clara', bundle, placesById, readings });
@@ -470,6 +470,43 @@ describe('Core Hot-Path Caching, Shallow-Clone Invalidation & Behavioral Invaria
     };
     const afterDrop = searchArchive({ query: 'Clara Stout', bundle: shallowUpdated, placesById });
     expect(afterDrop.some((r) => r.id === 'person:p1')).toBe(false);
+  });
+
+  it('matches multi-space multi-initial queries (e.g. "A  B" -> "A B Smith") and normalizes whitespace in excerpts', () => {
+    const fix = createFixture();
+    const { bundle } = compileArchive({
+      ...fix,
+      people: [
+        ...fix.people,
+        {
+          id: 'p-initials',
+          slug: 'a-b-smith',
+          full_name: 'A B Smith',
+          given_name: 'A B',
+          surname: 'Smith',
+          alt_names: [],
+          sex: 'M',
+          is_living: false,
+          lineage_group: 'extended',
+          birth_edtf: '1850',
+          death_edtf: '1920',
+          portrait_url: null,
+        },
+      ],
+      siteConfig: SITE_CONFIG,
+      mode: 'public',
+      generatedAt: '2026-06-01T00:00:00Z',
+    });
+    const placesById = new Map(bundle.places.map((p) => [p.id, p]));
+
+    const multiSpaceHit = searchArchive({ query: 'A  B', bundle, placesById });
+    expect(multiSpaceHit.map((r) => r.id)).toContain('person:p-initials');
+    expect(multiSpaceHit.find((r) => r.id === 'person:p-initials')?.score).toBe(105);
+
+    const exactMultiSpace = searchArchive({ query: '  A   B   Smith  ', bundle, placesById });
+    expect(exactMultiSpace.find((r) => r.id === 'person:p-initials')?.score).toBe(120);
+
+    expect(buildExcerpt('Records show A B Smith lived in Hudsonville.', 'A  B', 12)).toContain('A B Smith');
   });
 
   it('computes kinship paths, cousin/in-law labels, life overlap, and invalidates WeakMap graph on shallow clone', () => {

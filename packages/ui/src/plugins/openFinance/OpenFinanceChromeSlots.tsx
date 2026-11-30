@@ -52,13 +52,20 @@ export const OpenFinanceMobileMenuLink: React.FC = () => {
 
 export const OpenFinanceFooterLink: React.FC = () => {
   const { summary, routePath } = useOpenFinanceContext();
+  const location = useLocation();
 
   if (!summary?.visibility.show_support_page || !summary.visibility.show_in_footer) {
     return null;
   }
 
+  const isActive = location.pathname === routePath;
   return (
-    <Link to={routePath} className={cx(styles, 'of-footer-link')} data-testid="open-finance-footer-link">
+    <Link
+      to={routePath}
+      className={cx(styles, 'of-footer-link')}
+      aria-current={isActive ? 'page' : undefined}
+      data-testid="open-finance-footer-link"
+    >
       {summary.nav_label}
     </Link>
   );

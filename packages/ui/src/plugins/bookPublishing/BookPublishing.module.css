@@ -625,6 +625,17 @@
     padding: 12px;
   }
 
+  .bp-preview-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+
+  .bp-preview-tab {
+    padding: 4px 8px;
+    white-space: nowrap;
+  }
+
   .bp-input,
   .bp-select,
   .bp-textarea {

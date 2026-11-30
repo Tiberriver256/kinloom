@@ -71,6 +71,20 @@ const { bundle }: { bundle: ArchiveBundle } = compileArchive({
       death_edtf: '1888-03-19',
       portrait_url: null,
     },
+    {
+      id: 'p_ab_smith',
+      slug: 'a-b-smith',
+      full_name: 'A B Smith',
+      given_name: 'A B',
+      surname: 'Smith',
+      alt_names: [],
+      sex: 'M',
+      is_living: false,
+      lineage_group: 'extended',
+      birth_edtf: '1850',
+      death_edtf: '1920',
+      portrait_url: null,
+    },
   ],
   places: [],
   events: [],
@@ -208,6 +222,48 @@ describe('GlobalSearchModal command-bar input, keyboard scroll, & zero-results r
     });
     expect(input?.value).toBe('Clara Alder');
     expect(container.querySelectorAll('[role="option"]').length).toBeGreaterThanOrEqual(1);
+
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  it('matches multi-space multi-initial queries ("A  B") and highlights <mark> on multi-initial matches', () => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+
+    act(() => {
+      root.render(
+        <MemoryRouter initialEntries={['/']}>
+          <ArchiveDataProvider siteConfig={siteConfig} initialBundle={bundle} initialReadings={null}>
+            <ArchiveUiProvider>
+              <GlobalSearchModal />
+            </ArchiveUiProvider>
+          </ArchiveDataProvider>
+        </MemoryRouter>
+      );
+    });
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true }));
+    });
+
+    const input = container.querySelector<HTMLInputElement>('input[role="combobox"]');
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+
+    act(() => {
+      setter?.call(input, 'A  B');
+      input?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    const options = [...container.querySelectorAll<HTMLButtonElement>('[role="option"]')];
+    expect(options.length).toBe(1);
+    expect(options[0]?.textContent).toContain('A B Smith');
+    const marks = [...(options[0]?.querySelectorAll('mark') ?? [])];
+    expect(marks.length).toBeGreaterThanOrEqual(1);
+    expect(marks[0]?.textContent).toBe('A B');
 
     act(() => {
       root.unmount();

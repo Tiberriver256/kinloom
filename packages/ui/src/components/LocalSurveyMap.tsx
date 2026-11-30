@@ -562,7 +562,7 @@ const LocalSurveyMapComponent: React.FC<LocalSurveyMapProps> = ({
           <text
             className={cls(surveyMapStyles, 'survey-halo-text')}
             x="0"
-            y={Math.round(compassFontSize * 0.92) + 2}
+            y={Math.round(compassFontSize * 0.92) + 5}
             textAnchor="middle"
             fontSize={compassFontSize}
             fontWeight="700"

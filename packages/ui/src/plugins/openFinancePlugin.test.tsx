@@ -1116,4 +1116,45 @@ describe('createOpenFinancePlugin default-off and public/admin UI', () => {
     });
     container.remove();
   });
+
+  it('sets aria-current="page" on OpenFinanceFooterLink when active on /support and omits it on other routes', async () => {
+    const plugin = createOpenFinancePlugin({
+      liveSync: false,
+      config: {
+        page_title: 'Alder Archive Open Finance',
+        nav_label: 'Support',
+        visibility: { show_support_page: true, show_in_nav: true, show_in_footer: true },
+      },
+    });
+
+    const mountRoute = async (route: string): Promise<string | null> => {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const root = createRoot(container);
+      await act(async () => {
+        root.render(
+          <KinloomApp
+            siteConfig={siteConfig}
+            initialBundle={emptyBundle}
+            plugins={[plugin]}
+            initialEntries={[route]}
+          />
+        );
+      });
+      await flushUi();
+      const footerLink = container.querySelector<HTMLAnchorElement>(
+        '[data-testid="open-finance-footer-link"]'
+      );
+      expect(footerLink).not.toBeNull();
+      const ariaCurrent = footerLink?.getAttribute('aria-current') ?? null;
+      await act(async () => {
+        root.unmount();
+      });
+      container.remove();
+      return ariaCurrent;
+    };
+
+    expect(await mountRoute('/')).toBeNull();
+    expect(await mountRoute('/support')).toBe('page');
+  });
 });

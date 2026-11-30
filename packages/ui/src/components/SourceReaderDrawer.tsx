@@ -358,7 +358,7 @@ export const SourceReaderDrawer: React.FC = () => {
                     setSearchTerm('');
                   }}
                 >
-                  {doc.title}
+                  <span className={cx(readerStyles, 'source-collection-tab-label')}>{doc.title}</span>
                 </button>
               );
             })}

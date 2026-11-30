@@ -1014,6 +1014,10 @@
   gap: 0.65rem;
 }
 
+.story-modal-actions {
+  margin-top: 1rem;
+}
+
 .story-editor-dirty-note {
   font-family: var(--font-mono);
   font-size: var(--text-xs);

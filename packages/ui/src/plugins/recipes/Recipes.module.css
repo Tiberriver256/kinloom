@@ -139,6 +139,7 @@
 .recipe-card-media {
   position: relative;
   aspect-ratio: 16 / 10;
+  inline-size: 100%;
   background: var(--surface-linen);
   border-bottom: 1px solid var(--border-decorative);
   outline: var(--border-width-thin) solid color-mix(in srgb, var(--text-primary) 10%, transparent);
@@ -149,6 +150,16 @@
   justify-content: center;
   text-decoration: none;
   color: inherit;
+}
+
+.recipe-card-media > * {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .recipe-card-media:focus-visible {
