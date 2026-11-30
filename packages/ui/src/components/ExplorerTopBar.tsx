@@ -71,7 +71,7 @@ export function resolveOverflowNavSection(
 }
 
 export const ExplorerTopBar: React.FC = () => {
-  const { siteConfig, featuredDocumentId, capabilities, session, dataSource } = useArchiveData();
+  const { siteConfig, bundle, featuredDocumentId, capabilities, session, dataSource } = useArchiveData();
   const authActorRef = AuthSessionActorContext.useActorRef();
   const signingOut = AuthSessionActorContext.useSelector((state) => state.matches('signingOut'));
   const {
@@ -150,6 +150,14 @@ export const ExplorerTopBar: React.FC = () => {
   const isSignedInMember = Boolean(session?.authenticated && session.principal_kind === 'user');
   const isInviteViewer = Boolean(session && session.principal_kind === 'invite_viewer');
   const showInviteSignIn = isInviteViewer && !inviteBannerVisible;
+  const canShowTopBarShare = isSignedInMember || bundle?.meta.build_mode !== 'private';
+  const isShareableSubpage = location.pathname !== '/' && !location.pathname.startsWith('/admin');
+  const topBarShareLabel = isShareableSubpage ? 'Share this page' : 'Invite family';
+  const handleTopBarShare = () => {
+    setAccountOpen(false);
+    setMoreOpen(false);
+    setShareModalMode(isShareableSubpage ? 'page' : 'archive');
+  };
   const memberLabel = session?.displayName || session?.email || 'Member';
   const hasDesktopOverflowNav = navPluginRoutes.length > 0;
   const isMoreNavActive =
@@ -435,38 +443,6 @@ export const ExplorerTopBar: React.FC = () => {
                     aria-label="More archive sections"
                   >
                     <ul className={cx(topBarStyles, 'topbar-disclosure-list')}>
-                      {isSignedInMember && (
-                        <li>
-                          <button
-                            type="button"
-                            className={cx(wikiChromeStyles, 'topbar-account-item')}
-                            data-testid="account-menu-invite-family"
-                            onClick={() => {
-                              setAccountOpen(false);
-                              setShareModalMode('archive');
-                            }}
-                          >
-                            Invite Family
-                          </button>
-                        </li>
-                      )}
-                      {isSignedInMember &&
-                        location.pathname !== '/' &&
-                        !location.pathname.startsWith('/admin') && (
-                          <li>
-                            <button
-                              type="button"
-                              className={cx(wikiChromeStyles, 'topbar-account-item')}
-                              data-testid="account-menu-share-page"
-                              onClick={() => {
-                                setAccountOpen(false);
-                                setShareModalMode('page');
-                              }}
-                            >
-                              Share This Page
-                            </button>
-                          </li>
-                        )}
                       <li>
                         <Link
                           to="/kinship"
@@ -557,6 +533,33 @@ export const ExplorerTopBar: React.FC = () => {
             <span>Search</span> <kbd className="kl-kbd">/</kbd>
           </button>
 
+          {canShowTopBarShare && (
+            <button
+              type="button"
+              className={cx(topBarStyles, 'topbar-theme-btn nav-pill-desktop-only')}
+              data-testid="topbar-share-desktop-btn"
+              onClick={handleTopBarShare}
+              aria-label={topBarShareLabel}
+              title={topBarShareLabel}
+            >
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.65"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M8 2v8.5" />
+                <path d="M4.75 5.25L8 2l3.25 3.25" />
+                <path d="M3 9.5v3.25A1.25 1.25 0 0 0 4.25 14h7.5A1.25 1.25 0 0 0 13 12.75V9.5" />
+              </svg>
+            </button>
+          )}
+
           <button
             type="button"
             className={cx(topBarStyles, 'topbar-theme-btn')}
@@ -605,6 +608,33 @@ export const ExplorerTopBar: React.FC = () => {
               }}
             >
               {KINLOOM_VOCABULARY.nav.signInToEdit}
+            </button>
+          )}
+
+          {canShowTopBarShare && (
+            <button
+              type="button"
+              className={cx(topBarStyles, 'topbar-mobile-icon-btn')}
+              data-testid="topbar-share-btn"
+              onClick={handleTopBarShare}
+              aria-label={topBarShareLabel}
+              title={topBarShareLabel}
+            >
+              <svg
+                width="17"
+                height="17"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.65"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M8 2v8.5" />
+                <path d="M4.75 5.25L8 2l3.25 3.25" />
+                <path d="M3 9.5v3.25A1.25 1.25 0 0 0 4.25 14h7.5A1.25 1.25 0 0 0 13 12.75V9.5" />
+              </svg>
             </button>
           )}
 
@@ -750,6 +780,66 @@ export const ExplorerTopBar: React.FC = () => {
                 )}
 
                 <ul className={cx(topBarStyles, 'topbar-disclosure-list')}>
+                  {isSignedInMember && (
+                    <li>
+                      <button
+                        type="button"
+                        className={cx(wikiChromeStyles, 'topbar-account-item')}
+                        data-testid="account-menu-invite-family"
+                        onClick={() => {
+                          setAccountOpen(false);
+                          setShareModalMode('archive');
+                        }}
+                      >
+                        <svg
+                          width="15"
+                          height="15"
+                          viewBox="0 0 16 16"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.6"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <path d="M8 2v8.5" />
+                          <path d="M4.75 5.25L8 2l3.25 3.25" />
+                          <path d="M3 9.5v3.25A1.25 1.25 0 0 0 4.25 14h7.5A1.25 1.25 0 0 0 13 12.75V9.5" />
+                        </svg>
+                        <span>Invite Family</span>
+                      </button>
+                    </li>
+                  )}
+                  {isSignedInMember && isShareableSubpage && (
+                    <li>
+                      <button
+                        type="button"
+                        className={cx(wikiChromeStyles, 'topbar-account-item')}
+                        data-testid="account-menu-share-page"
+                        onClick={() => {
+                          setAccountOpen(false);
+                          setShareModalMode('page');
+                        }}
+                      >
+                        <svg
+                          width="15"
+                          height="15"
+                          viewBox="0 0 16 16"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.6"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <path d="M8 2v8.5" />
+                          <path d="M4.75 5.25L8 2l3.25 3.25" />
+                          <path d="M3 9.5v3.25A1.25 1.25 0 0 0 4.25 14h7.5A1.25 1.25 0 0 0 13 12.75V9.5" />
+                        </svg>
+                        <span>Share This Page</span>
+                      </button>
+                    </li>
+                  )}
                   {showInviteSignIn && (
                     <li>
                       <button
