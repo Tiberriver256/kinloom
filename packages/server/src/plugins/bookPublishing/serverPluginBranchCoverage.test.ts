@@ -14,6 +14,7 @@ import {
   BOOK_PUBLISHING_COMPILE_ROUTE,
   BOOK_PUBLISHING_ESTIMATE_ROUTE,
   BOOK_PUBLISHING_JOBS_ROUTE,
+  BOOK_PUBLISHING_MEDIA_ROUTE,
   BOOK_PUBLISHING_PLUGIN_ID,
   BOOK_PUBLISHING_STATUS_ROUTE,
   BOOK_PUBLISHING_WEBHOOK_LULU_ROUTE,
@@ -761,5 +762,229 @@ describe('BookPublishing serverPlugin behavioral edge cases and HTTP error contr
       );
       expect(res.status).toBe(401);
     }
+  });
+
+  it('rewrites private archive media to signed book-media URLs with header dimension probing and enforces token/key validation', async () => {
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    const adminCookie = await seedAdminAndPerson(ports);
+    const plugin = createBookPublishingServerPlugin({
+      pdfRenderer: createDeterministicPdfRenderer(),
+      artifactSigningSecret: 'book-media-test-secret-0123456789',
+    });
+    const server = createKinloomServer({
+      siteConfig: siteConfig,
+      mode: 'private',
+      sessionSecret: SESSION_SECRET,
+      ports: { ...ports, plugins: [plugin] },
+    });
+
+    // Minimal valid 1200x900 PNG header (24 bytes) stored in private mediaStore
+    const pngHeader = new Uint8Array([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00,
+      0x00, 0x04, 0xb0, 0x00, 0x00, 0x03, 0x84,
+    ]);
+    await ports.mediaStore.put({
+      key: 'media/portrait-1890.png',
+      body: pngHeader.buffer,
+      contentType: 'image/png',
+      sha256: 'a'.repeat(64) as never,
+    });
+    await ports.mediaStore.put({
+      key: 'media/not-image.txt',
+      body: new TextEncoder().encode('hello').buffer,
+      contentType: 'text/plain',
+      sha256: 'b'.repeat(64) as never,
+    });
+
+    const seedRes = await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'steward@archive.example', author_name: 'Steward', author_type: 'human' },
+      nowIso: ports.clock.nowIso(),
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'per_media_test',
+          expected_parent_revision_id: null,
+          summary: 'seed person with portrait',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'per_media_test',
+            slug: 'media-test',
+            full_name: 'Cornelis Maat',
+            given_name: 'Cornelis',
+            surname: 'Maat',
+            alt_names: [],
+            sex: 'M',
+            living: false,
+            is_living: false,
+            birth_edtf: '1850',
+            death_edtf: '1920',
+            portrait_url: '/media/portrait-1890.png',
+            has_primary_source: true,
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'media',
+          entity_id: 'med_media_test',
+          expected_parent_revision_id: null,
+          summary: 'seed media',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'med_media_test',
+            kind: 'portrait',
+            person_id: 'per_media_test',
+            file: '/media/portrait-1890.png',
+            caption: 'Studio portrait of Cornelis Maat',
+            date_edtf: '1890',
+            mime_type: 'image/png',
+            has_primary_source: true,
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'media',
+          entity_id: 'med_same_origin_url',
+          expected_parent_revision_id: null,
+          summary: 'seed same-origin media url',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'med_same_origin_url',
+            kind: 'family_photo',
+            person_id: 'per_media_test',
+            file: 'https://archive.example/media/portrait-1890.png',
+            caption: 'Same-origin URL photo',
+            date_edtf: '1891',
+            mime_type: 'image/png',
+            has_primary_source: true,
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'media',
+          entity_id: 'med_external_url',
+          expected_parent_revision_id: null,
+          summary: 'seed external media url',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'med_external_url',
+            kind: 'family_photo',
+            person_id: 'per_media_test',
+            file: 'https://other.example/external.jpg',
+            caption: 'External URL photo',
+            date_edtf: '1892',
+            mime_type: 'image/jpeg',
+            has_primary_source: true,
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'media',
+          entity_id: 'med_bare_file',
+          expected_parent_revision_id: null,
+          summary: 'seed bare filename media',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'med_bare_file',
+            kind: 'family_photo',
+            person_id: 'per_media_test',
+            file: 'portrait-1890.png',
+            caption: 'Bare filename photo',
+            date_edtf: '1893',
+            mime_type: 'image/png',
+            has_primary_source: true,
+          },
+        },
+      ],
+    });
+    expect(seedRes.kind).toBe('committed');
+
+    const compileRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          cookie: adminCookie,
+          origin: 'https://archive.example',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          edition: 'public',
+          acknowledgeReviewFlags: true,
+        }),
+      })
+    );
+    expect(compileRes.status).toBe(200);
+    const compiled = (await compileRes.json()) as { preview: { interior_html: string } };
+    const signedMatch = /https:\/\/archive\.example\/api\/plugins\/book-publishing\/media\/[^"'\s]+/.exec(
+      compiled.preview.interior_html
+    );
+    expect(signedMatch?.[0]).toBeDefined();
+
+    // Unauthenticated headless browser fetches signed URL -> 200 image/png!
+    const imgRes = await server.fetch(new Request(signedMatch![0]));
+    expect(imgRes.status).toBe(200);
+    expect(imgRes.headers.get('content-type')).toBe('image/png');
+
+    // Invalid token -> 401; missing key / non-image / traversal -> 404
+    const tokenPart = new URL(signedMatch![0]).pathname
+      .slice(`${BOOK_PUBLISHING_MEDIA_ROUTE}/`.length)
+      .split('/')[0]!;
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${BOOK_PUBLISHING_MEDIA_ROUTE}/bad.sig/media/portrait-1890.png`)
+        )
+      ).status
+    ).toBe(401);
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${BOOK_PUBLISHING_MEDIA_ROUTE}/${tokenPart}/media/missing.png`)
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await server.fetch(
+          new Request(
+            `https://archive.example${BOOK_PUBLISHING_MEDIA_ROUTE}/${tokenPart}/media/not-image.txt`
+          )
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${BOOK_PUBLISHING_MEDIA_ROUTE}/${tokenPart}/secrets/key.png`)
+        )
+      ).status
+    ).toBe(404);
+
+    // Missing slash / bare route / malformed token without dot -> 401/404
+    expect(
+      (await server.fetch(new Request(`https://archive.example${BOOK_PUBLISHING_MEDIA_ROUTE}`))).status
+    ).toBe(404);
+    expect(
+      (await server.fetch(new Request(`https://archive.example${BOOK_PUBLISHING_MEDIA_ROUTE}/notoken`)))
+        .status
+    ).toBe(401);
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${BOOK_PUBLISHING_MEDIA_ROUTE}/nodot/media/portrait-1890.png`)
+        )
+      ).status
+    ).toBe(401);
+
+    // Expired token (>10m) -> 401
+    (ports.clock as FixedClock).advanceMs(15 * 60 * 1000);
+    expect((await server.fetch(new Request(signedMatch![0]))).status).toBe(401);
   });
 });

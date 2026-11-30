@@ -1335,6 +1335,7 @@ export function createCloudflareBrowserPdfRenderer(
       },
       body: JSON.stringify({
         html,
+        gotoOptions: { waitUntil: 'load' },
         pdfOptions: {
           preferCSSPageSize: true,
           printBackground: true,

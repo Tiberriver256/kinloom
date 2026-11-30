@@ -645,7 +645,16 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
       frontispieceMedia.date_edtf,
       frontispieceMedia.provenance
     );
-    const fpDims = parseImageDataUriDimensions(frontispieceMedia.file);
+    const fpExtDims =
+      opts.imageDimensionsByFile?.[frontispieceMedia.file] ??
+      opts.imageDimensionsByFile?.[frontispieceMedia.file.split('?')[0]?.split('/').pop() ?? ''];
+    const fpDims = fpExtDims
+      ? {
+          width: fpExtDims.widthPx,
+          height: fpExtDims.heightPx,
+          aspectRatio: Number((fpExtDims.widthPx / Math.max(1, fpExtDims.heightPx)).toFixed(2)),
+        }
+      : parseImageDataUriDimensions(frontispieceMedia.file);
     // Size frontispiece dynamically to maintain >= 255 PPI print resolution (Lulu/IngramSpark safe)
     const fpMaxWidthIn = fpDims
       ? Math.min(5.2, Math.max(2.35, Number((fpDims.width / 260).toFixed(2))))

@@ -67,6 +67,7 @@ export {
   verifyLuluWebhookHmac,
 } from './bookPublishing/publishers.js';
 export {
+  BOOK_PUBLISHING_MEDIA_ROUTE,
   type BookPublishingRuntimeConfig,
   type BookPublishingServerPluginOptions,
   createBookPublishingServerPlugin,

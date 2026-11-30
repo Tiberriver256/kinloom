@@ -21,6 +21,7 @@ import { KinloomHttpError } from '../../errors.js';
 import { jsonResponse } from '../../http/httpPrimitives.js';
 import type { KinloomServerPlugin, KinloomServerPorts } from '../../http/pluginLifecycle.js';
 import { KINLOOM_SERVER_VERSION } from '../../version.js';
+import { parseImageBytesDimensions } from './bookDataModel.js';
 import { compileArchivalBook } from './compiler.js';
 import { computeCoverDimensionsOffline, resolveLuluPodPackageId } from './geometry.js';
 import {
@@ -110,6 +111,7 @@ export interface BookPublishingServerPluginOptions {
   readonly artifactTokenTtlSeconds?: number;
 }
 
+export const BOOK_PUBLISHING_MEDIA_ROUTE = '/api/plugins/book-publishing/media';
 const DEFAULT_ARTIFACT_TTL_SECONDS = 2 * 60 * 60;
 const ARTIFACT_MEDIA_PREFIX = 'plugins/book-publishing/';
 const SAFE_ARTIFACT_ID_PATTERN = /^[a-zA-Z0-9_-]{8,80}$/;
@@ -727,6 +729,195 @@ export function createBookPublishingServerPlugin(
     );
   }
 
+  const BOOK_MEDIA_TOKEN_TTL_SECONDS = 600;
+  const HEADER_PROBE_BYTES = 65536;
+
+  async function signBookMediaToken(
+    ctx: Pick<KinloomServerPluginContext, 'derivePluginSigningKey'>,
+    nowMs: number
+  ): Promise<string> {
+    const exp = nowMs + BOOK_MEDIA_TOKEN_TTL_SECONDS * 1000;
+    const payloadB64 = base64UrlEncodeString(JSON.stringify({ p: 'book-media', exp }));
+    const secret = `${await resolveArtifactSigningSecret(ctx)}:book-media`;
+    const sig = await hmacSignBase64Url(secret, payloadB64);
+    return `${payloadB64}.${sig}`;
+  }
+
+  async function verifyBookMediaToken(
+    ctx: Pick<KinloomServerPluginContext, 'derivePluginSigningKey'>,
+    token: string,
+    nowMs: number
+  ): Promise<boolean> {
+    const dot = token.indexOf('.');
+    if (dot <= 0 || dot >= token.length - 1) {
+      return false;
+    }
+    const payloadB64 = token.slice(0, dot);
+    const providedSig = token.slice(dot + 1);
+    const secret = `${await resolveArtifactSigningSecret(ctx)}:book-media`;
+    const valid = await hmacVerifyBase64Url(secret, payloadB64, providedSig);
+    if (!valid) {
+      return false;
+    }
+    const decoded = base64UrlDecodeString(payloadB64);
+    if (!decoded) {
+      return false;
+    }
+    try {
+      const parsed = JSON.parse(decoded) as { p?: unknown; exp?: unknown };
+      return parsed.p === 'book-media' && typeof parsed.exp === 'number' && nowMs <= parsed.exp;
+    } catch {
+      return false;
+    }
+  }
+
+  const EXT_TO_IMAGE_MIME: Readonly<Record<string, string>> = {
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    png: 'image/png',
+    webp: 'image/webp',
+    gif: 'image/gif',
+    svg: 'image/svg+xml',
+  };
+
+  function inferImageMimeFromPath(rawPath: string): string {
+    const clean = rawPath.split(/[?#]/, 1)[0]?.toLowerCase() ?? '';
+    const ext = clean.slice(clean.lastIndexOf('.') + 1);
+    return EXT_TO_IMAGE_MIME[ext] ?? '';
+  }
+
+  function resolveMediaStoreCandidates(rawPath: string, origin: string): string[] {
+    const trimmed = rawPath.trim();
+    if (!trimmed || trimmed.startsWith('data:')) {
+      return [];
+    }
+    let pathPart = trimmed;
+    if (/^https?:\/\//i.test(trimmed)) {
+      const parsed = new URL(trimmed);
+      if (parsed.origin !== origin) {
+        return [];
+      }
+      pathPart = parsed.pathname;
+    }
+    const clean = (pathPart.split(/[?#]/, 1)[0] ?? '').replace(/^\/+/, '');
+    if (!clean || clean.includes('..')) {
+      return [];
+    }
+    const decoded = clean
+      .split('/')
+      .map((seg) => decodeURIComponent(seg))
+      .join('/');
+    return decoded.startsWith('media/') || decoded.startsWith('sources/')
+      ? [decoded]
+      : [`media/${decoded}`, decoded];
+  }
+
+  function encodeMediaKeyPath(storeKey: string): string {
+    return storeKey
+      .split('/')
+      .map((seg) => encodeURIComponent(seg))
+      .join('/');
+  }
+
+  async function prepareBookMediaForServerRender<
+    TBundle extends Awaited<ReturnType<typeof loadArchiveBundleForBook>>,
+  >(params: {
+    readonly bundle: TBundle;
+    readonly ctx: KinloomServerPluginContext;
+    readonly ports: KinloomServerPorts;
+    readonly nowMs: number;
+  }): Promise<{
+    readonly bundle: TBundle;
+    readonly imageDimensionsByFile: Readonly<
+      Record<string, { readonly widthPx: number; readonly heightPx: number }>
+    >;
+  }> {
+    const { bundle, ctx, ports, nowMs } = params;
+    const imageDimensionsByFile: Record<string, { readonly widthPx: number; readonly heightPx: number }> = {};
+    if (!ports.mediaStore || typeof ports.mediaStore.get !== 'function') {
+      return { bundle, imageDimensionsByFile };
+    }
+
+    const origin = ctx.url.origin;
+    const mediaToken = await signBookMediaToken(ctx, nowMs);
+    const resolvedUrlCache = new Map<string, string | null>();
+
+    async function resolveSignedMediaUrl(rawPath: string | null | undefined): Promise<string | null> {
+      if (!rawPath) {
+        return null;
+      }
+      if (rawPath.startsWith('data:image/')) {
+        return rawPath;
+      }
+      if (resolvedUrlCache.has(rawPath)) {
+        return resolvedUrlCache.get(rawPath) ?? null;
+      }
+      const candidates = resolveMediaStoreCandidates(rawPath, origin);
+      if (candidates.length === 0) {
+        resolvedUrlCache.set(rawPath, null);
+        return null;
+      }
+      for (const key of candidates) {
+        try {
+          const obj = await ports.mediaStore.get(key, {
+            range: { offset: 0, length: HEADER_PROBE_BYTES },
+          });
+          if (!obj) {
+            continue;
+          }
+          const mime =
+            (obj.contentType || inferImageMimeFromPath(key) || '').split(';')[0]?.trim().toLowerCase() ?? '';
+          if (!mime.startsWith('image/')) {
+            continue;
+          }
+          const headerBuf = await new Response(obj.body).arrayBuffer();
+          const dims = parseImageBytesDimensions(new Uint8Array(headerBuf));
+          const signedUrl = `${origin}${BOOK_PUBLISHING_MEDIA_ROUTE}/${mediaToken}/${encodeMediaKeyPath(key)}`;
+          if (dims) {
+            const entry = { widthPx: dims.width, heightPx: dims.height };
+            imageDimensionsByFile[signedUrl] = entry;
+            const baseName = key.split('/').pop();
+            if (baseName) {
+              imageDimensionsByFile[baseName] = entry;
+            }
+          }
+          resolvedUrlCache.set(rawPath, signedUrl);
+          return signedUrl;
+        } catch {
+          // Try next candidate key.
+        }
+      }
+      resolvedUrlCache.set(rawPath, null);
+      return null;
+    }
+
+    const rewrittenMedia = await Promise.all(
+      (bundle.media ?? []).map(async (item) => {
+        const signedUrl = await resolveSignedMediaUrl(item.file);
+        return signedUrl ? { ...item, file: signedUrl } : item;
+      })
+    );
+
+    const rewrittenPeople = await Promise.all(
+      bundle.people.map(async (person) => {
+        if (!person.portrait_url) {
+          return person;
+        }
+        const signedUrl = await resolveSignedMediaUrl(person.portrait_url);
+        return signedUrl ? { ...person, portrait_url: signedUrl } : person;
+      })
+    );
+
+    return {
+      bundle: {
+        ...bundle,
+        media: rewrittenMedia,
+        people: rewrittenPeople,
+      },
+      imageDimensionsByFile,
+    };
+  }
+
   async function loadArchiveBundleForBook(
     ports: KinloomServerPorts,
     siteConfig: Parameters<typeof compileArchive>[0]['siteConfig']
@@ -935,9 +1126,15 @@ export function createBookPublishingServerPlugin(
 
           const serverPorts = ctx.ports as KinloomServerPorts;
           const { config, secrets } = await loadEffectiveConfigAndSecrets(serverPorts);
-          const bundle = await loadArchiveBundleForBook(serverPorts, ctx.siteConfig);
+          const rawBundle = await loadArchiveBundleForBook(serverPorts, ctx.siteConfig);
           const nowIso = serverPorts.clock.nowIso();
           const nowMs = Date.parse(nowIso) || Date.now();
+          const { bundle, imageDimensionsByFile } = await prepareBookMediaForServerRender({
+            bundle: rawBundle,
+            ctx,
+            ports: serverPorts,
+            nowMs,
+          });
 
           let compiled: ReturnType<typeof compileArchivalBook>;
           try {
@@ -959,6 +1156,7 @@ export function createBookPublishingServerPlugin(
                 rootPersonId: parsed.data.rootPersonId,
                 proofMarks: parsed.data.proofMarks,
                 mediaBaseUrl: ctx.url.origin,
+                imageDimensionsByFile,
                 generatedAtIso: nowIso,
                 referenceYear: parseReferenceYear(nowIso),
               },
@@ -1115,9 +1313,15 @@ export function createBookPublishingServerPlugin(
             );
           }
 
-          const bundle = await loadArchiveBundleForBook(serverPorts, ctx.siteConfig);
+          const rawBundle = await loadArchiveBundleForBook(serverPorts, ctx.siteConfig);
           const nowIso = serverPorts.clock.nowIso();
           const nowMs = Date.parse(nowIso) || Date.now();
+          const { bundle, imageDimensionsByFile } = await prepareBookMediaForServerRender({
+            bundle: rawBundle,
+            ctx,
+            ports: serverPorts,
+            nowMs,
+          });
 
           let compiled: ReturnType<typeof compileArchivalBook>;
           try {
@@ -1139,6 +1343,7 @@ export function createBookPublishingServerPlugin(
                 rootPersonId: parsed.data.rootPersonId,
                 proofMarks: false,
                 mediaBaseUrl: ctx.url.origin,
+                imageDimensionsByFile,
                 generatedAtIso: nowIso,
                 referenceYear: parseReferenceYear(nowIso),
               },
@@ -1270,6 +1475,65 @@ export function createBookPublishingServerPlugin(
               err instanceof Error ? err.message : `Print job '${jobId}' was not found.`
             );
           }
+        },
+      },
+      {
+        method: 'GET',
+        pathPrefix: BOOK_PUBLISHING_MEDIA_ROUTE,
+        minRole: 'public',
+        async handle(ctx): Promise<Response> {
+          const cleanPath = ctx.url.pathname.replace(/\/+$/, '');
+          if (!cleanPath.startsWith(`${BOOK_PUBLISHING_MEDIA_ROUTE}/`)) {
+            throw new KinloomHttpError(404, 'NOT_FOUND', `Route GET ${ctx.url.pathname} was not found.`);
+          }
+          const rest = cleanPath.slice(BOOK_PUBLISHING_MEDIA_ROUTE.length + 1);
+          const firstSlash = rest.indexOf('/');
+          if (firstSlash <= 0 || firstSlash >= rest.length - 1) {
+            throw new KinloomHttpError(401, 'INVALID_MEDIA_TOKEN', 'Book media token is invalid or missing.');
+          }
+          const token = rest.slice(0, firstSlash);
+          const rawKey = rest.slice(firstSlash + 1);
+          const serverPorts = ctx.ports as KinloomServerPorts;
+          const nowMs = Date.parse(serverPorts.clock.nowIso()) || Date.now();
+          const valid = await verifyBookMediaToken(ctx, token, nowMs);
+          if (!valid) {
+            throw new KinloomHttpError(401, 'INVALID_MEDIA_TOKEN', 'Book media token is invalid or expired.');
+          }
+          let storeKey: string;
+          try {
+            storeKey = rawKey
+              .split('/')
+              .map((seg) => decodeURIComponent(seg))
+              .join('/');
+          } catch {
+            throw new KinloomHttpError(400, 'INVALID_MEDIA_KEY', 'Malformed media key.');
+          }
+          if (
+            storeKey.includes('..') ||
+            (!storeKey.startsWith('media/') && !storeKey.startsWith('sources/'))
+          ) {
+            throw new KinloomHttpError(404, 'NOT_FOUND', 'Media object was not found.');
+          }
+          const stored = await serverPorts.mediaStore.get(storeKey);
+          if (!stored) {
+            throw new KinloomHttpError(404, 'NOT_FOUND', 'Media object was not found.');
+          }
+          const mime =
+            (stored.contentType || inferImageMimeFromPath(storeKey) || '')
+              .split(';')[0]
+              ?.trim()
+              .toLowerCase() ?? '';
+          if (!mime.startsWith('image/')) {
+            throw new KinloomHttpError(404, 'NOT_FOUND', 'Media object was not found.');
+          }
+          return new Response(stored.body, {
+            status: 200,
+            headers: {
+              'content-type': mime,
+              'cache-control': 'private, no-store',
+              'x-content-type-options': 'nosniff',
+            },
+          });
         },
       },
       {
