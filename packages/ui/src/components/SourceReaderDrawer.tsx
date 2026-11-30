@@ -289,14 +289,7 @@ export const SourceReaderDrawer: React.FC = () => {
               {currentDoc?.title || KINLOOM_VOCABULARY.sources.readerFallbackTitle}
             </h2>
             {currentDoc && (
-              <div
-                style={{
-                  fontFamily: 'var(--font-mono)',
-                  fontSize: '0.78rem',
-                  color: 'var(--text-secondary)',
-                  marginTop: 2,
-                }}
-              >
+              <div className={cx(readerStyles, 'source-reader-subtitle')}>
                 Source Reader · {currentDoc.author}
               </div>
             )}
@@ -304,7 +297,10 @@ export const SourceReaderDrawer: React.FC = () => {
           <button
             ref={closeBtnRef}
             type="button"
-            className={cx(controlStyles, 'pill-btn')}
+            className={joinClasses(
+              cx(controlStyles, 'pill-btn'),
+              cx(readerStyles, 'source-reader-close-btn')
+            )}
             onClick={closeSourceReader}
           >
             <span>Close</span> <kbd className="kl-kbd">Esc</kbd>
@@ -443,8 +439,10 @@ export const SourceReaderDrawer: React.FC = () => {
 
               <input
                 type="search"
-                className={cx(controlStyles, 'search-input source-search-input')}
-                style={{ minWidth: 0, width: '100%' }}
+                className={joinClasses(
+                  cx(controlStyles, 'search-input source-search-input'),
+                  cx(readerStyles, 'source-reader-search-field')
+                )}
                 placeholder="Search within this document…"
                 value={searchTerm}
                 onChange={(e) => {
@@ -463,17 +461,7 @@ export const SourceReaderDrawer: React.FC = () => {
               />
 
               {searchTerm.trim() && (
-                <div
-                  style={{
-                    display: 'flex',
-                    flexWrap: 'wrap',
-                    alignItems: 'center',
-                    gap: 6,
-                    fontSize: '0.78rem',
-                    fontFamily: 'var(--font-mono)',
-                    color: 'var(--text-secondary)',
-                  }}
-                >
+                <div className={cx(readerStyles, 'source-search-matches')}>
                   <span>
                     {matchingPageIndices.length} matching page{matchingPageIndices.length === 1 ? '' : 's'}:
                   </span>
@@ -481,8 +469,10 @@ export const SourceReaderDrawer: React.FC = () => {
                     <button
                       key={idx}
                       type="button"
-                      className={cx(controlStyles, `pill-btn ${safeIdx === idx ? 'active' : ''}`)}
-                      style={{ padding: '2px 7px', fontSize: '0.75rem' }}
+                      className={joinClasses(
+                        cx(controlStyles, `pill-btn ${safeIdx === idx ? 'active' : ''}`),
+                        cx(readerStyles, 'source-match-page-btn')
+                      )}
                       onClick={() => {
                         setPageIdx(idx);
                       }}
@@ -585,15 +575,7 @@ export const SourceReaderDrawer: React.FC = () => {
               )}
             </div>
 
-            <div
-              style={{
-                fontFamily: 'var(--font-mono)',
-                fontSize: '0.75rem',
-                color: 'var(--text-secondary)',
-                overflowWrap: 'anywhere',
-                wordBreak: 'break-word',
-              }}
-            >
+            <div className={cx(readerStyles, 'source-provenance-footer')}>
               Provenance: {formatPublicCitation(currentDoc.provenance)}
             </div>
             <PluginSlot name="sourceReaderFooter" />
@@ -607,7 +589,10 @@ export const SourceReaderDrawer: React.FC = () => {
             docTitle={currentDoc?.title}
             pageLabel={currentPage.label}
             scanSrc={scanSrc}
-            buttonClassName={cx(controlStyles, 'pill-btn')}
+            buttonClassName={joinClasses(
+              cx(controlStyles, 'pill-btn'),
+              cx(readerStyles, 'source-reader-close-btn')
+            )}
             onClose={() => {
               setScanZoomOpen(false);
             }}

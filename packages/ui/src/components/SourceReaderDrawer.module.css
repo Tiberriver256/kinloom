@@ -16,12 +16,55 @@
   -webkit-overflow-scrolling: touch;
 }
 
+.source-reader-subtitle {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+
+.source-reader-close-btn {
+  flex-shrink: 0;
+  touch-action: manipulation;
+}
+
+.source-reader-search-field {
+  min-width: 0;
+  width: 100%;
+}
+
+.source-search-matches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-2xs);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.source-match-page-btn {
+  padding: 2px 7px;
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+  touch-action: manipulation;
+}
+
+.source-provenance-footer {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
 .source-cited-by-strip {
   display: flex;
   flex-direction: column;
   gap: 6px;
   padding: 8px 0 10px;
-  border-bottom: 1px solid var(--border-decorative);
+  border-bottom: var(--border-width-thin) solid var(--border-decorative);
 }
 
 .source-cited-by-label {
@@ -38,8 +81,20 @@
   font-size: var(--text-sm);
   color: var(--surface-header);
   text-decoration: none;
-  border-bottom: 1px dotted var(--border-control);
+  border-bottom: var(--border-width-thin) dotted var(--border-control);
   padding: 1px 0;
+  touch-action: manipulation;
+}
+
+.source-cited-by-link:focus-visible,
+.source-reader-close-btn:focus-visible,
+.source-collection-tabs :global(.pill-btn):focus-visible,
+.source-pager-group :global(.pill-btn):focus-visible,
+.source-view-mode-group :global(.pill-btn):focus-visible,
+.source-match-page-btn:focus-visible,
+.source-download-bar :global(.pill-btn):focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: 2px;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -57,16 +112,17 @@
   flex-shrink: 0;
   white-space: nowrap;
   text-align: left;
-  border: 1px solid var(--border-control);
+  border: var(--border-width-thin) solid var(--border-control);
   border-radius: var(--radius-sm);
   padding: 5px 10px;
   background: var(--surface-card);
   font-size: var(--text-xs);
+  touch-action: manipulation;
 }
 
 .source-collection-tabs :global(.pill-btn):global(.active) {
   border-color: var(--radar-copresence);
-  border-bottom: 2px solid var(--radar-copresence);
+  border-bottom: var(--border-width-emphasis) solid var(--radar-copresence);
   background: var(--surface-linen);
 }
 
@@ -79,14 +135,16 @@
 
 .source-download-footer {
   padding-top: 8px;
-  border-top: 1px solid var(--border-decorative);
+  border-top: var(--border-width-thin) solid var(--border-decorative);
 }
 
 .source-download-bar :global(.pill-btn) {
   font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  touch-action: manipulation;
 }
 
 .source-reader-backdrop {
@@ -95,6 +153,8 @@
 
 .source-reader-panel {
   width: min(640px, 98vw);
+  overscroll-behavior: contain;
+  padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
 }
 
 .source-reader-panel > * {
@@ -107,7 +167,7 @@
   gap: 8px;
   padding: 10px 0 12px;
   background: transparent;
-  border-bottom: 1px solid var(--border-decorative);
+  border-bottom: var(--border-width-thin) solid var(--border-decorative);
 }
 
 .source-reader-toolbar-row {
@@ -128,6 +188,10 @@
   flex: 1 1 260px;
 }
 
+.source-pager-group :global(.pill-btn) {
+  touch-action: manipulation;
+}
+
 .source-pager-group > :global(.pill-btn):not(.source-page-indicator) {
   flex-shrink: 0;
 }
@@ -139,6 +203,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .source-view-mode-group {
@@ -148,9 +213,13 @@
   flex-wrap: wrap;
 }
 
+.source-view-mode-group :global(.pill-btn) {
+  touch-action: manipulation;
+}
+
 .transcript-sheet {
   background: var(--surface-canvas);
-  border: 1px solid var(--border-decorative);
+  border: var(--border-width-thin) solid var(--border-decorative);
   border-radius: var(--radius-sm);
   padding: 14px 16px;
   min-width: 0;
@@ -164,10 +233,11 @@
   gap: 6px;
   font-family: var(--font-mono);
   font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
   padding-bottom: 8px;
   margin-bottom: 10px;
-  border-bottom: 1px dashed var(--border-decorative);
+  border-bottom: var(--border-width-thin) dashed var(--border-decorative);
   min-width: 0;
   max-width: 100%;
   overflow-wrap: anywhere;
@@ -209,7 +279,7 @@
 
 .scan-viewer-sheet {
   background: var(--surface-radar);
-  border: 1px solid var(--border-decorative);
+  border: var(--border-width-thin) solid var(--border-decorative);
   border-radius: var(--radius-sm);
   padding: 10px;
   display: flex;
@@ -231,9 +301,22 @@
   height: auto;
   padding: 5px;
   background: var(--surface-card);
-  border: 1px solid var(--border-decorative);
+  border: var(--border-width-thin) solid var(--border-decorative);
   box-shadow: var(--shadow-print);
   cursor: zoom-in;
+}
+
+@media (pointer: coarse) {
+  .source-reader-close-btn,
+  .source-pager-group :global(.pill-btn),
+  .source-view-mode-group :global(.pill-btn),
+  .source-match-page-btn,
+  .scan-viewer-sheet :global(.source-read-inline) {
+    min-height: var(--control-height-touch);
+    min-width: var(--control-height-touch);
+    display: inline-flex;
+    align-items: center;
+  }
 }
 
 @media (max-width: 768px) {
@@ -244,6 +327,30 @@
 
   .source-reader-panel :global(.drawer-top) {
     padding-bottom: 8px;
+  }
+
+  .source-reader-close-btn,
+  .source-pager-group :global(.pill-btn),
+  .source-view-mode-group :global(.pill-btn),
+  .source-match-page-btn,
+  .scan-viewer-sheet :global(.source-read-inline) {
+    min-height: var(--control-height-touch);
+    min-width: var(--control-height-touch);
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .source-page-indicator,
+  .source-reader-search-field {
+    font-size: var(--text-base);
+    min-height: var(--control-height-touch);
+  }
+
+  .source-cited-by-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--control-height-touch);
+    padding: 6px 0;
   }
 
   .source-collection-tabs {
@@ -266,7 +373,7 @@
   .source-collection-tabs :global(.pill-btn) {
     flex-shrink: 0;
     white-space: nowrap;
-    min-height: 44px;
+    min-height: var(--control-height-touch);
     padding: 6px 10px;
     font-size: var(--text-xs);
   }
@@ -288,7 +395,7 @@
   .source-download-bar :global(.pill-btn) {
     flex-shrink: 0;
     white-space: nowrap;
-    min-height: 44px;
+    min-height: var(--control-height-touch);
     padding: 6px 10px;
     font-size: var(--text-xs);
   }

@@ -115,7 +115,7 @@ describe('CitationPopover geometry and behavioral branch coverage', () => {
     expect(measureDesktopMarginaliaLane(anchorInProse)?.left).toBe(816);
   });
 
-  it('computes popover positions for marginalia lane, right lane, below, and above placements', () => {
+  it('computes popover positions for marginalia lane, right lane, below, above, and clamped 360px viewports', () => {
     const marginalia = computeCitationPopoverPosition({
       anchorRect: { top: 200, bottom: 220, left: 400, right: 420, width: 20 },
       popoverSize: { width: 300, height: 180 },
@@ -145,9 +145,27 @@ describe('CitationPopover geometry and behavioral branch coverage', () => {
       viewport: { width: 700, height: 740 },
     });
     expect(above.placement).toBe('above');
+
+    const clampedBelow360 = computeCitationPopoverPosition({
+      anchorRect: { top: 70, bottom: 90, left: 4, right: 24, width: 20 },
+      popoverSize: { width: 340, height: 240 },
+      viewport: { width: 360, height: 300 },
+    });
+    expect(clampedBelow360.placement).toBe('below');
+    expect(clampedBelow360.left).toBeGreaterThanOrEqual(12);
+    expect(clampedBelow360.left + clampedBelow360.maxWidth).toBeLessThanOrEqual(348);
+
+    const clampedAbove360 = computeCitationPopoverPosition({
+      anchorRect: { top: 210, bottom: 230, left: 336, right: 356, width: 20 },
+      popoverSize: { width: 340, height: 240 },
+      viewport: { width: 360, height: 300 },
+    });
+    expect(clampedAbove360.placement).toBe('above');
+    expect(clampedAbove360.left).toBeGreaterThanOrEqual(12);
+    expect(clampedAbove360.top).toBeGreaterThanOrEqual(12);
   });
 
-  it('renders media preview button, static media figure, error fallback, and inspect action', () => {
+  it('renders media preview button, static media figure, error fallback, zero-dimension window fallback, and inspect action', () => {
     const anchor = document.createElement('button');
     document.body.appendChild(anchor);
     host = document.createElement('div');
@@ -164,7 +182,7 @@ describe('CitationPopover geometry and behavioral branch coverage', () => {
         <CitationPopover
           id="pop-1"
           footnoteNumber={1}
-          source={makeSource()}
+          source={makeSource({ url: 'http:///' })}
           media={makeMedia()}
           mediaUrl="/media/census.jpg"
           anchorEl={anchor}
@@ -178,6 +196,7 @@ describe('CitationPopover geometry and behavioral branch coverage', () => {
         />
       );
     });
+    expect(document.body.textContent).toContain('External archive');
 
     const openMediaBtn = document.querySelector<HTMLButtonElement>(
       'button[aria-label*="Open full archival scan"]'
@@ -202,6 +221,9 @@ describe('CitationPopover geometry and behavioral branch coverage', () => {
     });
     expect(document.querySelector('img[alt="Census Schedule Page 4"]')).toBeNull();
 
+    Object.defineProperty(window, 'innerWidth', { value: 0, configurable: true });
+    Object.defineProperty(window, 'innerHeight', { value: 0, configurable: true });
+    const detachedRef = createRef<HTMLDivElement | null>();
     act(() => {
       root?.render(
         <CitationPopover
@@ -211,7 +233,7 @@ describe('CitationPopover geometry and behavioral branch coverage', () => {
           media={makeMedia()}
           mediaUrl="/media/census-2.jpg"
           anchorEl={anchor}
-          popoverRef={popoverRef}
+          popoverRef={detachedRef}
           onMouseEnter={vi.fn()}
           onMouseLeave={vi.fn()}
           onBlur={vi.fn()}
@@ -219,7 +241,12 @@ describe('CitationPopover geometry and behavioral branch coverage', () => {
         />
       );
     });
-    expect(document.querySelector('img[alt="Census Schedule Page 4"]')).not.toBeNull();
+    const figureImg = document.querySelector<HTMLImageElement>('figure img[alt="Census Schedule Page 4"]');
+    expect(figureImg).not.toBeNull();
+    act(() => {
+      figureImg?.dispatchEvent(new Event('load'));
+      figureImg?.dispatchEvent(new Event('error'));
+    });
     expect(document.querySelector('a')).toBeNull();
   });
 });

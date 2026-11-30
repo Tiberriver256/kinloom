@@ -9,9 +9,10 @@
   border-radius: var(--radius-sm);
   font-family: var(--font-mono);
   font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
   font-weight: 600;
   line-height: 1.4;
-  border: 1px solid currentColor;
+  border: var(--border-width-thin) solid currentColor;
 }
 
 .wiki-badge-cited {
@@ -43,7 +44,7 @@
   font-size: var(--text-2xs);
   background: var(--surface-linen);
   color: var(--text-primary);
-  border: 1px solid var(--border-decorative);
+  border: var(--border-width-thin) solid var(--border-decorative);
 }
 
 :global(.wiki-author-agent) {
@@ -64,14 +65,14 @@
   padding: 1px 6px;
   border-radius: var(--radius-sm);
   background: var(--surface-linen);
-  border: 1px solid var(--border-control);
+  border: var(--border-width-thin) solid var(--border-control);
   color: var(--surface-header);
 }
 
 .wiki-role-chip:global(.is-self) {
   background: var(--surface-linen);
   color: var(--surface-header);
-  border: 1px solid var(--border-control);
+  border: var(--border-width-thin) solid var(--border-control);
 }
 
 /* Quiet Account Menu inside ExplorerTopBar */
@@ -90,7 +91,7 @@
   height: 36px;
   padding: 3px 10px 3px 4px;
   background: var(--surface-subtle);
-  border: 1px solid var(--border-decorative);
+  border: var(--border-width-thin) solid var(--border-decorative);
   border-radius: var(--radius-md);
   color: var(--surface-header);
   font-family: var(--font-ui);
@@ -100,12 +101,12 @@
   cursor: pointer;
   white-space: nowrap;
   box-sizing: border-box;
+  touch-action: manipulation;
   transition:
     background-color 0.14s ease,
     border-color 0.14s ease;
 }
 
-.topbar-account-btn:hover,
 .topbar-account-btn:global(.is-open) {
   background: var(--surface-linen);
   border-color: var(--surface-header);
@@ -158,7 +159,7 @@
   padding: 8px;
   padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
   background: var(--surface-card);
-  border: 1px solid var(--border-control);
+  border: var(--border-width-thin) solid var(--border-control);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-active);
   display: flex;
@@ -183,7 +184,7 @@
   gap: 8px;
   padding: 6px 8px 10px;
   margin-bottom: 4px;
-  border-bottom: 1px solid var(--border-decorative);
+  border-bottom: var(--border-width-thin) solid var(--border-decorative);
   font-size: var(--text-sm);
   color: var(--surface-header);
 }
@@ -203,12 +204,12 @@
   text-align: left;
   text-decoration: none;
   cursor: pointer;
+  touch-action: manipulation;
   transition:
     background-color 0.14s ease,
     color 0.14s ease;
 }
 
-.topbar-account-item:hover,
 .topbar-account-item:global(.active) {
   background: var(--surface-linen);
   color: var(--surface-header);
@@ -216,10 +217,6 @@
 
 .topbar-account-item:global(.is-danger) {
   color: var(--diff-del-fg);
-}
-
-.topbar-account-item:global(.is-danger):hover {
-  background: var(--diff-del-bg);
 }
 
 .topbar-account-divider {
@@ -271,6 +268,7 @@
   text-decoration: none;
   cursor: pointer;
   box-sizing: border-box;
+  touch-action: manipulation;
   transition:
     background-color 0.15s ease,
     border-color 0.15s ease,
@@ -296,12 +294,6 @@
   border: var(--border-width-thin) solid var(--border-action-primary);
 }
 
-.wiki-btn-primary:hover:not(:disabled) {
-  background: var(--surface-action-primary-hover);
-  border-color: var(--border-action-primary);
-  opacity: 0.92;
-}
-
 .wiki-btn-primary:active:not(:disabled) {
   background: var(--surface-action-primary-hover);
   opacity: 0.86;
@@ -311,6 +303,13 @@
 @media (prefers-reduced-motion: reduce) {
   .wiki-btn-primary:active:not(:disabled) {
     transform: none;
+  }
+
+  .wiki-btn-primary,
+  .wiki-btn-secondary,
+  .topbar-account-btn,
+  .topbar-account-item {
+    transition: none;
   }
 }
 
@@ -324,12 +323,7 @@
 .wiki-btn-secondary {
   background: var(--surface-subtle);
   color: var(--surface-header);
-  border: 1px solid var(--border-decorative);
-}
-
-.wiki-btn-secondary:hover:not(:disabled) {
-  background: var(--surface-linen);
-  border-color: var(--surface-header);
+  border: var(--border-width-thin) solid var(--border-decorative);
 }
 
 .wiki-btn-secondary:active:not(:disabled) {
@@ -345,7 +339,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 44px;
+  min-height: var(--control-height-touch);
   padding: 8px 6px;
   border: none;
   background: transparent;
@@ -356,15 +350,53 @@
   text-decoration: underline;
   text-underline-offset: 3px;
   cursor: pointer;
-}
-
-.wiki-btn-link:hover:not(:disabled) {
-  opacity: 0.82;
+  touch-action: manipulation;
 }
 
 .wiki-btn-link:disabled {
   opacity: 0.55;
   cursor: not-allowed;
+}
+
+.topbar-account-btn:focus-visible,
+.topbar-account-item:focus-visible,
+.wiki-btn-primary:focus-visible,
+.wiki-btn-secondary:focus-visible,
+.wiki-btn-link:focus-visible,
+.wiki-action-bar :global(.pill-btn):focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .topbar-account-btn:hover {
+    background: var(--surface-linen);
+    border-color: var(--surface-header);
+  }
+
+  .topbar-account-item:hover {
+    background: var(--surface-linen);
+    color: var(--surface-header);
+  }
+
+  .topbar-account-item:global(.is-danger):hover {
+    background: var(--diff-del-bg);
+  }
+
+  .wiki-btn-primary:hover:not(:disabled) {
+    background: var(--surface-action-primary-hover);
+    border-color: var(--border-action-primary);
+    opacity: 0.92;
+  }
+
+  .wiki-btn-secondary:hover:not(:disabled) {
+    background: var(--surface-linen);
+    border-color: var(--surface-header);
+  }
+
+  .wiki-btn-link:hover:not(:disabled) {
+    opacity: 0.82;
+  }
 }
 
 /* Quiet Contributor Action Bar (Person & Place Pages) */
@@ -376,7 +408,12 @@
   gap: 10px 16px;
   margin: 0 0 20px;
   padding: 10px 0;
-  border-bottom: 1px solid var(--border-decorative);
+  border-bottom: var(--border-width-thin) solid var(--border-decorative);
+}
+
+.wiki-action-bar :global(.pill-btn) {
+  font-variant-numeric: tabular-nums;
+  touch-action: manipulation;
 }
 
 .wiki-action-primary,
@@ -395,12 +432,12 @@
   }
 
   .wiki-action-bar .wiki-btn-sm {
-    min-height: 44px;
+    min-height: var(--control-height-touch);
     padding: 6px 12px;
   }
 
   .wiki-action-bar :global(.pill-btn) {
-    min-height: 44px;
+    min-height: var(--control-height-touch);
     padding: 6px 10px;
     display: inline-flex;
     align-items: center;
@@ -412,7 +449,7 @@
 
   :global(.person-header-actions) :global(.pill-btn),
   :global(.person-header-actions) :global(.ink-link-btn) {
-    min-height: 44px;
+    min-height: var(--control-height-touch);
     padding: 6px 12px;
     display: inline-flex;
     align-items: center;
@@ -424,7 +461,7 @@
   :global(.source-toggle),
   :global(.person-biography-toggle),
   :global(.person-biography-sources-toggle) {
-    min-height: 44px;
+    min-height: var(--control-height-touch);
     display: inline-flex;
     align-items: center;
   }
@@ -436,15 +473,15 @@
 
   :global(.person-pronunciation-row) :global(.pronunciation-play-btn),
   :global(.place-pronunciation-row) :global(.pronunciation-play-btn) {
-    width: 44px;
-    height: 44px;
-    min-width: 44px;
-    min-height: 44px;
+    width: var(--control-height-touch);
+    height: var(--control-height-touch);
+    min-width: var(--control-height-touch);
+    min-height: var(--control-height-touch);
   }
 
   :global(.pronunciation-edit-link) {
-    min-height: 44px;
-    min-width: 44px;
+    min-height: var(--control-height-touch);
+    min-width: var(--control-height-touch);
     justify-content: center;
     padding: 4px 10px;
   }
@@ -469,7 +506,7 @@
   :global(.tree-toolbar) :global(.pill-btn),
   :global(.place-map-box) :global(.pill-btn),
   :global(.kinship-selector-card) :global(.pill-btn) {
-    min-height: 44px;
+    min-height: var(--control-height-touch);
     display: inline-flex;
     align-items: center;
   }
@@ -481,9 +518,9 @@
   }
 
   .topbar-account-btn {
-    height: 44px;
-    min-height: 44px;
-    min-width: 44px;
+    height: var(--control-height-touch);
+    min-height: var(--control-height-touch);
+    min-width: var(--control-height-touch);
     padding: 4px 8px 4px 6px;
     gap: 4px;
   }
@@ -495,6 +532,6 @@
   }
 
   .topbar-account-item {
-    min-height: 44px;
+    min-height: var(--control-height-touch);
   }
 }

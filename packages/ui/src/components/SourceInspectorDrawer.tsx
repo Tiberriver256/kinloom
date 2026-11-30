@@ -6,6 +6,7 @@ import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useArchiveUi } from '../context/ArchiveUiContext.js';
 import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
 import { cx, joinClasses } from '../lib/cx.js';
+import { middleTruncateId } from '../lib/formatTimestamp.js';
 import { KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
 import citationStyles from '../styles/Citations.module.css';
 import controlStyles from '../styles/Controls.module.css';
@@ -146,7 +147,12 @@ export const SourceInspectorDrawer: React.FC = () => {
               )}
             </div>
           </div>
-          <button ref={closeBtnRef} type="button" className={'drawer-close'} onClick={closeSourceInspector}>
+          <button
+            ref={closeBtnRef}
+            type="button"
+            className={joinClasses('drawer-close', cx(inspectorStyles, 'inspector-close-btn'))}
+            onClick={closeSourceInspector}
+          >
             Close
           </button>
         </div>
@@ -213,8 +219,10 @@ export const SourceInspectorDrawer: React.FC = () => {
                     target="_blank"
                     rel="noopener noreferrer"
                     className={cx(inspectorStyles, 'inspector-ext-link')}
+                    title={citation.url}
+                    translate="no"
                   >
-                    {citation.urlHost || citation.url} ↗
+                    {citation.urlHost || middleTruncateId(citation.url, 36)} ↗
                   </a>
                 </dd>
               </>

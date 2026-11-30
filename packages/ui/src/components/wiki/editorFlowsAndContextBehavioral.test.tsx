@@ -5,6 +5,7 @@ import type {
   KinloomSiteConfig,
   OptimisticConflictError,
   RevisionRecord,
+  TalkComment,
 } from '@kinloom/core';
 import { asRevisionId, compileArchive, parseKinloomConfig } from '@kinloom/core';
 import type React from 'react';
@@ -13,10 +14,19 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ArchiveProvider } from '../../context/ArchiveProvider.js';
+import {
+  formatArchivalTimestamp,
+  formatExactTimestampTitle,
+  middleTruncateId,
+} from '../../lib/formatTimestamp.js';
 import { IndexPage } from '../../pages/IndexPage.js';
 import { PlacePage } from '../../pages/PlacePage.js';
 import { CreateEntityModal } from './CreateEntityModal.js';
 import { EntityEditDrawer } from './EntityEditDrawer.js';
+import { checkPlaceDraftCoordinates } from './entityForms/editRegistry.js';
+import { isTextareaSubmitShortcut, parseDecimalCoordinate } from './entityForms/fieldTypes.js';
+import { MediaUploaderModal } from './MediaUploaderModal.js';
+import { TalkPanel } from './TalkPanel.js';
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
@@ -193,7 +203,9 @@ describe('CreateEntityModal all kinds, EntityEditDrawer conflict/retry/dirty-clo
 
       const textInputs = Array.from(container.querySelectorAll('input[type="text"]')) as HTMLInputElement[];
       for (const ti of textInputs) {
-        if (/date|edtf/i.test(ti.placeholder || '')) {
+        if (ti.inputMode === 'decimal') {
+          setInputValue(ti, '42.87');
+        } else if (/date|edtf/i.test(ti.placeholder || '')) {
           setInputValue(ti, '1885');
         } else {
           setInputValue(ti, `Synthetic ${kind} entry`);
@@ -202,10 +214,6 @@ describe('CreateEntityModal all kinds, EntityEditDrawer conflict/retry/dirty-clo
       const textareas = Array.from(container.querySelectorAll('textarea')) as HTMLTextAreaElement[];
       for (const ta of textareas) {
         setInputValue(ta, `Detailed notes for synthetic ${kind}.`);
-      }
-      const numInputs = Array.from(container.querySelectorAll('input[type="number"]')) as HTMLInputElement[];
-      for (const ni of numInputs) {
-        setInputValue(ni, '42.87');
       }
       await flushUi();
 
@@ -359,7 +367,7 @@ describe('CreateEntityModal all kinds, EntityEditDrawer conflict/retry/dirty-clo
     });
     await flushUi();
     const stayBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      /stay/i.test(b.textContent || '')
+      /stay|keep editing/i.test(b.textContent || '')
     );
     act(() => {
       stayBtn?.click();
@@ -453,5 +461,351 @@ describe('CreateEntityModal all kinds, EntityEditDrawer conflict/retry/dirty-clo
       await flushUi();
     }
     expect(idxEl.textContent).toContain('Henry Alder');
+  });
+
+  it('validates decimal coordinates, auto-trims inputs, formats timestamps/middle-truncated IDs, and submits on Cmd/Ctrl+Enter across forms', async () => {
+    // 1. Timestamp and middle-truncation formatting helpers
+    expect(formatArchivalTimestamp('2026-11-24T12:05:09.000Z', false)).toBe('Nov 24, 2026');
+    expect(formatExactTimestampTitle('2026-11-24T12:05:09.000Z')).toBe('Nov 24, 2026, 12:05:09 UTC');
+    expect(formatExactTimestampTitle('not-an-iso')).toBe('not-an-iso');
+    expect(middleTruncateId('short_id', 28)).toBe('short_id');
+    expect(middleTruncateId('long_identifier_value', 6)).toBe('long_identifier_value');
+    const truncated = middleTruncateId(
+      'batch_1860_census_sangamon_il_roll_m653_0226_sha_9f8e7d6c5b4a3210',
+      32
+    );
+    expect(truncated).toContain('…');
+    expect(truncated.length).toBe(32);
+
+    // 2. Decimal coordinate parser & shortcut predicate
+    expect(parseDecimalCoordinate('   ', 'lat')).toEqual({ ok: true, value: 0 });
+    expect(parseDecimalCoordinate('-0', 'lat')).toEqual({ ok: true, value: 0 });
+    expect(parseDecimalCoordinate('\u221285.86', 'lng')).toEqual({ ok: true, value: -85.86 });
+    expect(parseDecimalCoordinate('abc', 'lat').ok).toBe(false);
+    expect(parseDecimalCoordinate('95', 'lat').ok).toBe(false);
+    expect(parseDecimalCoordinate('-185', 'lng').ok).toBe(false);
+    expect(checkPlaceDraftCoordinates({ lat: 42.87, lng: -85.86 })).toBeNull();
+    expect(checkPlaceDraftCoordinates({ lat: '99', lng: -85.86 })).toContain('Latitude');
+    expect(checkPlaceDraftCoordinates({ lat: 42.87, lng: 'bad' })).toContain('longitude');
+
+    expect(isTextareaSubmitShortcut({ key: 'Enter', metaKey: true, ctrlKey: false })).toBe(true);
+    expect(isTextareaSubmitShortcut({ key: 'Enter', metaKey: false, ctrlKey: true })).toBe(true);
+    expect(isTextareaSubmitShortcut({ key: 'Enter', metaKey: false, ctrlKey: false })).toBe(false);
+    expect(isTextareaSubmitShortcut({ key: 'Enter', metaKey: true, ctrlKey: false, altKey: true })).toBe(
+      false
+    );
+    expect(isTextareaSubmitShortcut({ key: 'Enter', metaKey: true, ctrlKey: false, isComposing: true })).toBe(
+      false
+    );
+
+    // 3. CreateEntityModal Place coordinate validation + Event Cmd/Ctrl+Enter submit & auto-trim
+    const createdPayloads: Array<{ type: string; data: Record<string, unknown>; summary: string }> = [];
+    const updatedPayloads: Array<{ type: string; data: Record<string, unknown>; summary: string }> = [];
+    const postedComments: string[] = [];
+
+    const ds: ArchiveDataSource = {
+      loadArchive: async () => ({ bundle: SAMPLE_BUNDLE, etag: '"r1"', notModified: false }),
+      loadReadings: async () => ({ version: 1, event_page_map: {}, documents: {} }),
+      loadMediaChecklist: async () => [],
+      getSession: async () => ({
+        session: {
+          authenticated: true,
+          principal_kind: 'user',
+          email: 'editor@example.test',
+          displayName: 'Editor Alder',
+          role: 'admin',
+        },
+        capabilities: {
+          canEdit: true,
+          canUploadMedia: true,
+          hasRevisionHistory: true,
+          hasTalk: true,
+          canManageSite: true,
+        },
+      }),
+      createEntity: async (entityType, body) => {
+        createdPayloads.push({ type: entityType, data: body.data, summary: body.summary });
+        return {
+          entity: body.data,
+          revision: { revision_id: asRevisionId(5) } as unknown as RevisionRecord,
+          etag: '"r5"',
+        };
+      },
+      updateEntity: async (entityType, _id, body) => {
+        updatedPayloads.push({ type: entityType, data: body.data, summary: body.summary });
+        return {
+          ok: true as const,
+          entity: body.data,
+          revision: { revision_id: asRevisionId(6) } as unknown as RevisionRecord,
+          etag: '"r6"',
+        };
+      },
+      postTalkComment: async (entityType, entityId, bodyMd) => {
+        postedComments.push(bodyMd);
+        return {
+          comment_id: 99,
+          entity_type: entityType,
+          entity_id: entityId,
+          author_id: 'editor@example.test',
+          author_name: 'Editor Alder',
+          body_md: bodyMd,
+          created_at: '2026-11-25T10:30:00.000Z',
+          edited_at: null,
+          deleted_at: null,
+        } satisfies TalkComment;
+      },
+    };
+
+    const placeModal = mountEl(
+      <MemoryRouter>
+        <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={SAMPLE_BUNDLE} dataSource={ds}>
+          <CreateEntityModal open defaultKind="place" onClose={() => {}} />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    await flushUi();
+
+    const placeInputs = Array.from(placeModal.querySelectorAll<HTMLInputElement>('input[type="text"]'));
+    const [shortNameInput, fullNameInput, latInput, lngInput] = placeInputs;
+    const placeNoteInput = placeInputs.at(-1)!;
+    expect(latInput?.inputMode).toBe('decimal');
+    expect(lngInput?.inputMode).toBe('decimal');
+
+    // Blur empty short name + invalid coordinates -> shows accessible field errors
+    act(() => {
+      shortNameInput?.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    });
+    setInputValue(latInput!, '99');
+    act(() => {
+      latInput?.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    });
+    setInputValue(lngInput!, 'not-a-coord');
+    act(() => {
+      lngInput?.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    });
+    expect(placeModal.textContent).toContain('Enter a place name.');
+    expect(placeModal.textContent).toContain('Latitude must be between -90 and 90');
+    expect(placeModal.textContent).toContain('Enter a decimal longitude');
+
+    // Fix inputs with padded whitespace + Southern/Eastern decimal coords and submit
+    setInputValue(shortNameInput!, '  Sydney  ');
+    setInputValue(fullNameInput!, '  Sydney, New South Wales, Australia  ');
+    setInputValue(latInput!, ' -33.8688 ');
+    setInputValue(lngInput!, ' 151.2093 ');
+    setInputValue(placeNoteInput, '  Added port of arrival  ');
+    act(() => {
+      placeModal
+        .querySelector('form')
+        ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushUi();
+    expect(createdPayloads[0]).toMatchObject({
+      type: 'place',
+      summary: 'Added port of arrival',
+      data: expect.objectContaining({
+        name: 'Sydney',
+        full_name: 'Sydney, New South Wales, Australia',
+        lat: -33.8688,
+        lng: 151.2093,
+      }),
+    });
+
+    // Event tab: blur empty title -> error; fill and submit via Ctrl+Enter inside Summary textarea
+    const eventModal = mountEl(
+      <MemoryRouter>
+        <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={SAMPLE_BUNDLE} dataSource={ds}>
+          <CreateEntityModal open defaultKind="event" onClose={() => {}} />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    await flushUi();
+    const eventInputs = Array.from(eventModal.querySelectorAll<HTMLInputElement>('input[type="text"]'));
+    const [eventTitleInput, eventDateInput] = eventInputs;
+    const eventNoteInput = eventInputs.at(-1)!;
+    act(() => {
+      eventTitleInput?.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    });
+    expect(eventModal.textContent).toContain('Enter an event title.');
+
+    setInputValue(eventTitleInput!, '  1885 Township Fair  ');
+    setInputValue(eventDateInput!, '  1885-09  ');
+    setInputValue(eventNoteInput, '  Added county fair record  ');
+    const eventTextarea = eventModal.querySelector<HTMLTextAreaElement>('textarea')!;
+    setInputValue(eventTextarea, '  Exhibited prize orchard apples.  ');
+
+    // Plain Enter in textarea does not submit
+    act(() => {
+      eventTextarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    await flushUi();
+    expect(createdPayloads).toHaveLength(1);
+
+    // Ctrl+Enter in textarea submits cleanly
+    act(() => {
+      eventTextarea.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true })
+      );
+    });
+    await flushUi();
+    expect(createdPayloads[1]).toMatchObject({
+      type: 'event',
+      summary: 'Added county fair record',
+      data: expect.objectContaining({
+        title: '1885 Township Fair',
+        edtf_date: '1885-09',
+        summary: 'Exhibited prize orchard apples.',
+      }),
+    });
+
+    // 4. EntityEditDrawer Place decimal coordinate validation, blur normalization, and Cmd+Enter textarea submit
+    const placeEntity = SAMPLE_BUNDLE.places[0] as unknown as Record<string, unknown>;
+    const placeDrawer = mountEl(
+      <MemoryRouter>
+        <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={SAMPLE_BUNDLE} dataSource={ds}>
+          <EntityEditDrawer
+            open
+            entityType="place"
+            entityId="pl_hud"
+            revisionId={1}
+            initialData={placeEntity}
+            title="Hudsonville"
+            onClose={() => {}}
+          />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    await flushUi();
+
+    const drawerTextInputs = Array.from(placeDrawer.querySelectorAll<HTMLInputElement>('input[type="text"]'));
+    const [pShortInput, , pLatInput, pLngInput] = drawerTextInputs;
+    const pSummaryInput = drawerTextInputs.at(-1)!;
+    setInputValue(pLatInput!, '120');
+    act(() => {
+      pLatInput?.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    });
+    setInputValue(pSummaryInput, '  Updated survey coordinates  ');
+    act(() => {
+      placeDrawer
+        .querySelector('form')
+        ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushUi();
+    expect(updatedPayloads).toHaveLength(0);
+    expect(placeDrawer.textContent).toContain('Latitude must be between -90 and 90');
+
+    setInputValue(pShortInput!, '  Hudsonville  ');
+    setInputValue(pLatInput!, ' 42.8708 ');
+    act(() => {
+      pLatInput?.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    });
+    setInputValue(pLngInput!, ' -85.8639 ');
+    act(() => {
+      pLngInput?.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    });
+    const placeProfileTa = placeDrawer.querySelector<HTMLTextAreaElement>('textarea')!;
+    setInputValue(placeProfileTa, '  Founded along Rush Creek.  ');
+    act(() => {
+      placeProfileTa.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true })
+      );
+    });
+    await flushUi();
+    await flushUi();
+    expect(updatedPayloads[0]).toMatchObject({
+      type: 'place',
+      summary: 'Updated survey coordinates',
+      data: expect.objectContaining({
+        name: 'Hudsonville',
+        lat: 42.8708,
+        lng: -85.8639,
+        summary: 'Founded along Rush Creek.',
+      }),
+    });
+
+    // 5. TalkPanel semantic <time> & Cmd+Enter submit
+    const talkEl = mountEl(
+      <MemoryRouter>
+        <ArchiveProvider
+          siteConfig={SITE_CONFIG}
+          initialBundle={SAMPLE_BUNDLE}
+          dataSource={ds}
+          session={{
+            authenticated: true,
+            principal_kind: 'user',
+            email: 'editor@example.test',
+            displayName: 'Editor Alder',
+            role: 'admin',
+          }}
+          capabilities={{
+            canEdit: true,
+            canUploadMedia: true,
+            hasRevisionHistory: true,
+            hasTalk: true,
+            canManageSite: true,
+          }}
+        >
+          <TalkPanel
+            entityType="person"
+            entityId="per_henry"
+            initialComments={[
+              {
+                comment_id: 1,
+                entity_type: 'person',
+                entity_id: 'per_henry',
+                author_id: 'editor@example.test',
+                author_name: 'Clara Alder',
+                body_md: 'Check township plat map.',
+                created_at: '2026-11-24T12:00:00.000Z',
+                edited_at: null,
+                deleted_at: null,
+              },
+            ]}
+          />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    await flushUi();
+    const timeEl = talkEl.querySelector('time');
+    expect(timeEl?.getAttribute('datetime')).toBe('2026-11-24T12:00:00.000Z');
+    expect(timeEl?.getAttribute('title')).toContain('UTC');
+
+    const talkTa = talkEl.querySelector<HTMLTextAreaElement>('textarea')!;
+    setInputValue(talkTa, '  Verified against 1880 plat map.  ');
+    act(() => {
+      talkTa.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true })
+      );
+    });
+    await flushUi();
+    expect(postedComments).toEqual(['Verified against 1880 plat map.']);
+
+    // 6. MediaUploaderModal dateEdtf blur/submit validation
+    const uploadEl = mountEl(
+      <MemoryRouter>
+        <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={SAMPLE_BUNDLE} dataSource={ds}>
+          <MediaUploaderModal open defaultPersonId="per_henry" onClose={() => {}} />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    await flushUi();
+    const fileInput = uploadEl.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const mockFile = new File(['img-bytes'], 'homestead_1885.jpg', { type: 'image/jpeg' });
+    Object.defineProperty(fileInput, 'files', { value: [mockFile], configurable: true });
+    act(() => {
+      fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    const dateInput = Array.from(uploadEl.querySelectorAll<HTMLInputElement>('input[type="text"]')).find(
+      (el) => el.placeholder.includes('1918')
+    )!;
+    setInputValue(dateInput, 'invalid-date-xyz');
+    act(() => {
+      uploadEl.querySelector('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushUi();
+    expect(uploadEl.querySelector('[role="alert"]')).not.toBeNull();
+
+    setInputValue(dateInput, 'June 1885');
+    await flushUi();
+    expect(uploadEl.textContent).toContain('✓ Ready to upload');
   });
 });

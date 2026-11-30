@@ -4,7 +4,11 @@ import type React from 'react';
 import { useCallback, useEffect, useState } from 'react';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { cx, joinClasses } from '../../lib/cx.js';
-import { formatArchivalTimestamp } from '../../lib/formatTimestamp.js';
+import {
+  formatArchivalTimestamp,
+  formatExactTimestampTitle,
+  middleTruncateId,
+} from '../../lib/formatTimestamp.js';
 import controlStyles from '../../styles/Controls.module.css';
 import { RevisionDiffView } from './RevisionDiffView.js';
 import { AuthorPill, CitationBadge } from './WikiBadges.js';
@@ -122,19 +126,27 @@ export const RevisionHistoryPanel: React.FC<RevisionHistoryPanelProps> = ({
               <div className={cx(wikiPanelStyles, 'wiki-revision-row')}>
                 <div className={cx(wikiPanelStyles, 'wiki-revision-main')}>
                   <div className={cx(wikiPanelStyles, 'wiki-revision-topline')}>
-                    <code className={cx(wikiPanelStyles, 'wiki-rev-id')}>r{rev.revision_id}</code>
+                    <code translate="no" className={cx(wikiPanelStyles, 'wiki-rev-id')}>
+                      r{rev.revision_id}
+                    </code>
                     <span className={cx(wikiPanelStyles, `wiki-action-tag action-${rev.action}`)}>
                       {rev.action}
                     </span>
                     <AuthorPill authorType={rev.author_type} authorName={rev.author_name} />
                     <CitationBadge hasPrimarySource={rev.has_primary_source} />
                     {rev.batch_id && (
-                      <code className={cx(wikiPanelStyles, 'wiki-batch-chip')}>batch:{rev.batch_id}</code>
+                      <code
+                        translate="no"
+                        title={`batch:${rev.batch_id}`}
+                        className={cx(wikiPanelStyles, 'wiki-batch-chip')}
+                      >
+                        batch:{middleTruncateId(rev.batch_id, 24)}
+                      </code>
                     )}
                   </div>
                   <div className={cx(wikiPanelStyles, 'wiki-revision-summary')}>{rev.summary}</div>
                   <div className={cx(wikiPanelStyles, 'wiki-revision-time')}>
-                    <time dateTime={rev.created_at} title={rev.created_at}>
+                    <time dateTime={rev.created_at} title={formatExactTimestampTitle(rev.created_at)}>
                       {formatArchivalTimestamp(rev.created_at)}
                     </time>
                   </div>
@@ -174,8 +186,8 @@ export const RevisionHistoryPanel: React.FC<RevisionHistoryPanelProps> = ({
               {confirmingRevertId === rev.revision_id && (
                 <div className={cx(wikiPanelStyles, 'wiki-confirm-inline')} role="alert">
                   <p className={cx(wikiPanelStyles, 'wiki-confirm-inline-text')}>
-                    Revert revision <code>r{rev.revision_id}</code>? This appends a new revision restoring the
-                    prior version.
+                    Revert revision <code translate="no">r{rev.revision_id}</code>? This appends a new
+                    revision restoring the prior version.
                   </p>
                   <div className={cx(wikiPanelStyles, 'wiki-inline-actions')}>
                     <button

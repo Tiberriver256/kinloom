@@ -28,6 +28,8 @@ import type {
 import {
   buildUniquePersonIdentity,
   createInitialEntityDraft,
+  isTextareaSubmitShortcut,
+  parseDecimalCoordinate,
   RELATIVE_RELATION_SPECS,
 } from './entityForms/fieldTypes.js';
 import { PersonLivePreviewCard } from './entityForms/PersonLivePreviewCard.js';
@@ -94,6 +96,7 @@ export const CreateEntityModal: React.FC<CreateEntityModalProps> = ({
     createInitialEntityDraft(defaultPersonId, anchorRelation)
   );
   const pendingCreatedPersonRef = useRef<{ entityId: string; entity: EntityPayload } | null>(null);
+  const formRef = useRef<HTMLFormElement | null>(null);
 
   const defaultLineageGroup = anchorRelation
     ? RELATIVE_RELATION_SPECS[anchorRelation].defaultLineageGroup
@@ -113,6 +116,8 @@ export const CreateEntityModal: React.FC<CreateEntityModalProps> = ({
       draft.eventSummary.trim() ||
       draft.placeName.trim() ||
       draft.placeFullName.trim() ||
+      draft.placeLat !== '39.8283' ||
+      draft.placeLng !== '-98.5795' ||
       draft.toPersonId ||
       draft.existingPersonId ||
       summary.trim()
@@ -270,6 +275,17 @@ export const CreateEntityModal: React.FC<CreateEntityModalProps> = ({
   const personDateInvalid = isCreatingPerson
     ? hasInvalidVitalDate(draft.birthEdtf, draft.deathEdtf, draft.isLiving)
     : false;
+  const placeLatCheck =
+    !isPersonMode && resolvedKind === 'place' ? parseDecimalCoordinate(draft.placeLat, 'lat') : null;
+  const placeLngCheck =
+    !isPersonMode && resolvedKind === 'place' ? parseDecimalCoordinate(draft.placeLng, 'lng') : null;
+  const placeCoordinateError =
+    placeLatCheck && !placeLatCheck.ok
+      ? placeLatCheck.error
+      : placeLngCheck && !placeLngCheck.ok
+        ? placeLngCheck.error
+        : null;
+  const placeCoordInvalid = Boolean(placeCoordinateError);
   const missingNonPersonTarget = !isPersonMode
     ? resolvedKind === 'event'
       ? !draft.eventTitle.trim()
@@ -294,13 +310,15 @@ export const CreateEntityModal: React.FC<CreateEntityModalProps> = ({
               : resolvedKind === 'place'
                 ? 'Enter a place name to continue.'
                 : 'Choose two distinct people to link.'
-            : personChronologyError
-              ? 'Check the birth and death date order before saving.'
-              : personDateInvalid
-                ? 'Finish entering a valid date (e.g. 1845 or June 14, 1845).'
-                : !summaryValid
-                  ? 'Pick a quick note or write 3+ characters to save.'
-                  : '✓ Ready to save';
+            : placeCoordInvalid
+              ? 'Enter valid decimal coordinates (-90 to 90 lat, -180 to 180 lng).'
+              : personChronologyError
+                ? 'Check the birth and death date order before saving.'
+                : personDateInvalid
+                  ? 'Finish entering a valid date (e.g. 1845 or June 14, 1845).'
+                  : !summaryValid
+                    ? 'Pick a quick note or write 3+ characters to save.'
+                    : '✓ Ready to save';
 
   const handleSubmit = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault();
@@ -335,13 +353,29 @@ export const CreateEntityModal: React.FC<CreateEntityModalProps> = ({
       focusFirstInvalidField();
       return;
     }
+    if (placeCoordinateError && draft.placeName.trim()) {
+      setError(placeCoordinateError);
+      focusFirstInvalidField();
+      return;
+    }
+
+    const built =
+      relativeContext && relativeSpec
+        ? null
+        : activeCreateEntry.validateAndBuild(draft, { people, hasPrimarySource });
+    if (built && !built.ok) {
+      setError(built.error);
+      focusFirstInvalidField();
+      return;
+    }
+
     if (!summaryValid || !isEditSummaryValid(effectiveSummary)) {
       setError('Please add a short note about this addition (at least 3 characters).');
       focusFirstInvalidField();
       return;
     }
 
-    const trimmedSummary = effectiveSummary;
+    const trimmedSummary = effectiveSummary.trim();
 
     if (relativeContext && relativeSpec) {
       if (relativeTab === 'link_existing') {
@@ -417,10 +451,7 @@ export const CreateEntityModal: React.FC<CreateEntityModalProps> = ({
       return;
     }
 
-    const built = activeCreateEntry.validateAndBuild(draft, { people, hasPrimarySource });
-    if (!built.ok) {
-      setError(built.error);
-      focusFirstInvalidField();
+    if (!built?.ok) {
       return;
     }
 
@@ -493,10 +524,21 @@ export const CreateEntityModal: React.FC<CreateEntityModalProps> = ({
         </div>
 
         <form
+          ref={formRef}
           noValidate
           className={cx(wikiFormStyles, 'wiki-edit-drawer-form')}
           onSubmit={(e) => {
             void handleSubmit(e);
+          }}
+          onKeyDown={(e) => {
+            if (
+              e.target instanceof HTMLTextAreaElement &&
+              isTextareaSubmitShortcut(e.nativeEvent) &&
+              !submitting
+            ) {
+              e.preventDefault();
+              formRef.current?.requestSubmit();
+            }
           }}
         >
           <div className={cx(wikiFormStyles, 'wiki-modal-body')}>

@@ -3,10 +3,11 @@ import { buildLibrarianCitation } from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { cx } from '../lib/cx.js';
+import { cx, joinClasses } from '../lib/cx.js';
 import citationStyles from '../styles/Citations.module.css';
 import markdownStyles from './ArchivalMarkdown.module.css';
 import { ArchivalImage } from './Atoms.js';
+import inspectorStyles from './SourceInspectorDrawer.module.css';
 
 const SAFE_EXTERNAL_URL_RE = /^https?:\/\//i;
 const DESKTOP_MARGINALIA_BREAKPOINT = 1024;
@@ -113,21 +114,22 @@ export function computeCitationPopoverPosition(params: {
   const headerBottom = Math.max(0, params.headerBottom ?? 0);
   const minTop = Math.max(margin, Math.ceil(headerBottom) + margin);
 
-  const maxWidth = Math.min(340, Math.max(220, params.viewport.width - margin * 2));
+  const availableWidth = Math.max(180, params.viewport.width - margin * 2);
+  const maxWidth = Math.min(340, availableWidth);
   const effectiveWidth = Math.min(
-    params.popoverSize.width > 0 ? params.popoverSize.width : maxWidth,
+    params.popoverSize.width > 0 ? Math.ceil(params.popoverSize.width) : maxWidth,
     maxWidth
   );
-  const effectiveHeight = params.popoverSize.height > 0 ? params.popoverSize.height : 200;
-  const maxLeft = Math.max(margin, params.viewport.width - effectiveWidth - margin);
-  const maxTop = Math.max(minTop, params.viewport.height - effectiveHeight - margin);
+  const effectiveHeight = params.popoverSize.height > 0 ? Math.ceil(params.popoverSize.height) : 200;
+  const maxLeft = Math.max(margin, Math.floor(params.viewport.width - effectiveWidth - margin));
+  const maxTop = Math.max(minTop, Math.floor(params.viewport.height - effectiveHeight - margin));
 
   if (params.viewport.width >= DESKTOP_MARGINALIA_BREAKPOINT) {
     const lane = params.marginaliaLane;
     if (lane && params.viewport.width - lane.left - margin >= MIN_MARGINALIA_LANE_WIDTH) {
       const laneMaxWidth = Math.min(maxWidth, Math.max(220, params.viewport.width - lane.left - margin));
       const laneEffectiveWidth = Math.min(effectiveWidth, laneMaxWidth);
-      const laneMaxLeft = Math.max(margin, params.viewport.width - laneEffectiveWidth - margin);
+      const laneMaxLeft = Math.max(margin, Math.floor(params.viewport.width - laneEffectiveWidth - margin));
       const left = Math.round(Math.max(margin, Math.min(lane.left, laneMaxLeft)));
       const rawTop = params.anchorRect.top - 8;
       const top = Math.round(Math.max(minTop, Math.min(rawTop, maxTop)));
@@ -135,12 +137,12 @@ export function computeCitationPopoverPosition(params: {
         top,
         left,
         placement: 'marginalia',
-        maxWidth: Math.round(laneMaxWidth),
+        maxWidth: Math.floor(laneMaxWidth),
       };
     }
 
     if (params.preferRightLane) {
-      const rightLaneLeft = Math.max(margin, params.viewport.width - effectiveWidth - margin);
+      const rightLaneLeft = Math.max(margin, Math.floor(params.viewport.width - effectiveWidth - margin));
       if (rightLaneLeft >= params.anchorRect.right + 16) {
         const rawTop = params.anchorRect.top - 8;
         const top = Math.round(Math.max(minTop, Math.min(rawTop, maxTop)));
@@ -148,21 +150,29 @@ export function computeCitationPopoverPosition(params: {
           top,
           left: Math.round(rightLaneLeft),
           placement: 'marginalia',
-          maxWidth: Math.round(maxWidth),
+          maxWidth: Math.floor(maxWidth),
         };
       }
     }
   }
 
+  // Horizontal shift clamping inside [margin, maxLeft] so narrow 360px viewports never clip
   const idealLeft = params.anchorRect.left + params.anchorRect.width / 2 - effectiveWidth / 2;
-  const left = Math.round(Math.max(margin, Math.min(idealLeft, maxLeft)));
+  const left = Math.max(margin, Math.min(Math.round(idealLeft), maxLeft));
 
+  // Vertical flip-before-shift: prefer below when it fits; flip above if below clips and above fits; else pick roomier side and clamp
   const spaceBelow = params.viewport.height - params.anchorRect.bottom - gap - margin;
   const spaceAbove = params.anchorRect.top - gap - minTop;
 
   let placement: 'above' | 'below';
   let rawTop: number;
-  if (spaceBelow >= effectiveHeight || spaceBelow >= spaceAbove) {
+  if (spaceBelow >= effectiveHeight) {
+    placement = 'below';
+    rawTop = params.anchorRect.bottom + gap;
+  } else if (spaceAbove >= effectiveHeight) {
+    placement = 'above';
+    rawTop = params.anchorRect.top - gap - effectiveHeight;
+  } else if (spaceBelow >= spaceAbove) {
     placement = 'below';
     rawTop = params.anchorRect.bottom + gap;
   } else {
@@ -170,13 +180,13 @@ export function computeCitationPopoverPosition(params: {
     rawTop = params.anchorRect.top - gap - effectiveHeight;
   }
 
-  const top = Math.round(Math.max(minTop, Math.min(rawTop, maxTop)));
+  const top = Math.max(minTop, Math.min(Math.round(rawTop), maxTop));
 
   return {
     top,
     left,
     placement,
-    maxWidth: Math.round(maxWidth),
+    maxWidth: Math.floor(maxWidth),
   };
 }
 
@@ -216,7 +226,7 @@ export const CitationPopover: React.FC<CitationPopoverProps> = ({
   const [coords, setCoords] = useState<PopoverCoordinates>(() =>
     computeCitationPopoverPosition({
       anchorRect: anchorEl.getBoundingClientRect(),
-      popoverSize: { width: 320, height: 200 },
+      popoverSize: { width: 340, height: 200 },
       viewport: {
         width: typeof window !== 'undefined' ? window.innerWidth : 1024,
         height: typeof window !== 'undefined' ? window.innerHeight : 768,
@@ -243,7 +253,7 @@ export const CitationPopover: React.FC<CitationPopoverProps> = ({
       computeCitationPopoverPosition({
         anchorRect,
         popoverSize: {
-          width: popRect?.width ?? 320,
+          width: popRect?.width ?? 340,
           height: popRect?.height ?? 200,
         },
         viewport: {
@@ -281,7 +291,10 @@ export const CitationPopover: React.FC<CitationPopoverProps> = ({
       id={id}
       role="dialog"
       aria-label={`Source citation ${footnoteNumber}`}
-      className={cx(markdownStyles, `citation-popover is-${coords.placement} print-hide`)}
+      className={joinClasses(
+        cx(markdownStyles, `citation-popover is-${coords.placement} print-hide`),
+        cx(inspectorStyles, 'citation-popover-surface')
+      )}
       style={{
         top: coords.top,
         left: coords.left,
@@ -293,14 +306,19 @@ export const CitationPopover: React.FC<CitationPopoverProps> = ({
     >
       <div className={cx(markdownStyles, 'citation-popover-header')}>
         <div className={cx(markdownStyles, 'citation-popover-header-meta')}>
-          <span className={cx(markdownStyles, 'citation-popover-num')}>[{footnoteNumber}]</span>
+          <span className={cx(markdownStyles, 'citation-popover-num')} translate="no">
+            [{footnoteNumber}]
+          </span>
           <span className={cx(citationStyles, `evidence-tier-badge tier-${citation.tier}`)}>
             {citation.tierLabel}
           </span>
         </div>
         <button
           type="button"
-          className={cx(markdownStyles, 'citation-popover-close')}
+          className={joinClasses(
+            cx(markdownStyles, 'citation-popover-close'),
+            cx(inspectorStyles, 'citation-popover-close-btn')
+          )}
           aria-label="Close citation preview"
           onClick={onClose}
         >
@@ -318,7 +336,11 @@ export const CitationPopover: React.FC<CitationPopoverProps> = ({
               href={safeExternalUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className={cx(markdownStyles, 'citation-popover-ext-link')}
+              className={joinClasses(
+                cx(markdownStyles, 'citation-popover-ext-link'),
+                cx(inspectorStyles, 'citation-popover-ext-anchor')
+              )}
+              translate="no"
             >
               {citation.urlHost || 'External archive'} ↗
             </a>
@@ -331,7 +353,10 @@ export const CitationPopover: React.FC<CitationPopoverProps> = ({
           {onOpenMedia ? (
             <button
               type="button"
-              className={cx(markdownStyles, 'citation-popover-media-btn')}
+              className={joinClasses(
+                cx(markdownStyles, 'citation-popover-media-btn'),
+                cx(inspectorStyles, 'citation-popover-media-trigger')
+              )}
               aria-label={`Open full archival scan: ${media.caption}`}
               onClick={() => {
                 onClose();
@@ -384,7 +409,10 @@ export const CitationPopover: React.FC<CitationPopoverProps> = ({
         <div className={cx(markdownStyles, 'citation-popover-footer')}>
           <button
             type="button"
-            className={cx(markdownStyles, 'citation-popover-inspect-btn')}
+            className={joinClasses(
+              cx(markdownStyles, 'citation-popover-inspect-btn'),
+              cx(inspectorStyles, 'citation-popover-inspect-action')
+            )}
             onClick={() => {
               onClose();
               onInspectSource(source.id);

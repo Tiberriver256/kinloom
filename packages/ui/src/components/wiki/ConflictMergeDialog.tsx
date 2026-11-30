@@ -1,6 +1,7 @@
 import type { EntityPayload } from '@kinloom/core';
 import type React from 'react';
 import { cx } from '../../lib/cx.js';
+import { formatArchivalTimestamp, formatExactTimestampTitle } from '../../lib/formatTimestamp.js';
 import type { EntityEditorConflict } from '../../machines/entityEditorMachine.js';
 import controlStyles from '../../styles/Controls.module.css';
 import { RevisionDiffView } from './RevisionDiffView.js';
@@ -37,7 +38,14 @@ export const ConflictMergeDialog: React.FC<ConflictMergeDialogProps> = ({
       <ConflictBadge label={`Edit Conflict · Server at r${conflict.latestRevisionId}`} />
       <span className={cx(wikiPanelStyles, 'wiki-conflict-meta')}>
         {conflict.lastAuthorName ? `Updated by ${conflict.lastAuthorName}` : 'Updated by another editor'}
-        {conflict.lastUpdatedAt ? ` · ${conflict.lastUpdatedAt}` : ''}
+        {conflict.lastUpdatedAt && (
+          <>
+            {' · '}
+            <time dateTime={conflict.lastUpdatedAt} title={formatExactTimestampTitle(conflict.lastUpdatedAt)}>
+              {formatArchivalTimestamp(conflict.lastUpdatedAt)}
+            </time>
+          </>
+        )}
       </span>
     </div>
 
