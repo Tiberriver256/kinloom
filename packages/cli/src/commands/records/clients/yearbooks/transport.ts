@@ -77,6 +77,7 @@ function isIaFulltextPayload(value: unknown): value is IaFulltextPayload {
     isPlainRecord(value) &&
     typeof value['total'] === 'number' &&
     typeof value['query'] === 'string' &&
+    typeof value['collection'] === 'string' &&
     typeof value['metadata_filter'] === 'string' &&
     Array.isArray(value['hits'])
   );
@@ -170,7 +171,16 @@ export async function cachedAncestorHuntIndex(
   });
 }
 
-const IA_SEARCH_FIELDS = ['identifier', 'title', 'creator', 'date', 'year', 'subject', 'collection'] as const;
+const IA_SEARCH_FIELDS = [
+  'identifier',
+  'title',
+  'creator',
+  'date',
+  'year',
+  'subject',
+  'collection',
+  'description',
+] as const;
 
 export async function cachedIaYearbookSearch(
   ctx: RecordCommandContext,
@@ -283,17 +293,19 @@ export async function cachedIaYearbookFulltext(
   options: {
     readonly cacheDir: string;
     readonly userQuery: string;
-    readonly metadataFilter: string;
+    readonly collection: string;
     readonly rows: number;
     readonly page: number;
     readonly ttlHours: number;
     readonly refresh: boolean;
   }
 ): Promise<{ readonly value: IaFulltextPayload; readonly cacheHit: boolean }> {
+  const filterMap = JSON.stringify({ collection: { [options.collection]: 'inc' } });
+  const metadataFilter = `collection:${options.collection}`;
   const params = new URLSearchParams({
     user_query: options.userQuery,
-    q: options.metadataFilter,
     service_backend: 'fts',
+    filter_map: filterMap,
     hits_per_page: String(options.rows),
     page: String(options.page),
   });
@@ -304,7 +316,7 @@ export async function cachedIaYearbookFulltext(
     kind: 'ia_yearbooks_fulltext',
     payload: {
       user_query: options.userQuery,
-      q: options.metadataFilter,
+      collection: options.collection,
       rows: options.rows,
       page: options.page,
     },
@@ -323,7 +335,8 @@ export async function cachedIaYearbookFulltext(
       });
       return parseIaFulltextResponse(data, {
         query: options.userQuery,
-        metadataFilter: options.metadataFilter,
+        collection: options.collection,
+        metadataFilter,
         page: options.page,
         rows: options.rows,
       });

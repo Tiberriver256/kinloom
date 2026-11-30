@@ -29,7 +29,7 @@ Work through open-access yearbook sources in this order:
 5. **State and regional open portals:**
    - **DigitalNC** for North Carolina yearbooks (\`https://www.digitalnc.org/collections/yearbooks/\`; open in a browser because \`lib.digitalnc.org\` is WAF-protected and is not scraped by the CLI).
    - **The Portal to Texas History (UNT)** for Texas yearbooks (queried automatically by \`kinloom yearbooks search --state TX\`).
-   - **California Revealed / Calisphere** for California public-library yearbooks.
+   - **California Revealed / Calisphere** for California public-library yearbooks (plus the open Internet Archive mirror at \`https://archive.org/details/californiarevealed\` when the main web portal shows a bot verification check).
 6. **County and city public libraries:** Check local history rooms, library digital collections, and WorldCat holdings for unindexed annuals.
 7. **UC Berkeley / TTIC *"A Century of Portraits"*:** Use the MIT-licensed dataset only for historical or code research, never as a substitute for primary school citations.
 
@@ -66,7 +66,7 @@ kinloom yb search "Austin" --source texas --year-from 1954 --year-to 1959
 ### 3. Search student names in Internet Archive OCR (\`fulltext\`)
 
 \`\`\`bash
-# Search full-text OCR inside Internet Archive yearbook items
+# Search full-text OCR inside Internet Archive yearbook items (default collection: yearbooks; or --collection yearbook-archive)
 kinloom yearbooks fulltext '"John Smith"' --state IL --birth-year 1938 --rows 10
 
 # Inspect a hit with kinloom ia after identifying the yearbook item
@@ -76,7 +76,7 @@ kinloom ia page <identifier> --leaf 0 --scale 2 --out ./yearbook-page.jpg
 
 ### 4. GPS anti-conflation validator (\`check\`)
 
-Run \`kinloom yearbooks check\` locally before linking any candidate yearbook entry or portrait to a person. It evaluates age, expected graduation year (\`birthYear + 18\`), implied class standing (\`Freshman\`, \`Sophomore\`, \`Junior\`, \`Senior\`, \`College\`, or \`Faculty\`), and geographic alignment, emitting \`PASS\`, \`WARN\`, or \`CONFLICT\`:
+Run \`kinloom yearbooks check\` locally before linking any candidate yearbook entry or portrait to a person. It evaluates age, expected graduation year (\`birthYear + 18\`), implied class standing (\`Freshman\`, \`Sophomore\`, \`Junior\`, \`Senior\`, \`College\`, or \`Faculty\`), and geographic alignment, emitting \`PASS\`, \`WARN\`, or \`CONFLICT\` (pass \`--fail-on-conflict\` to exit with code \`1\` on \`CONFLICT\`):
 
 \`\`\`bash
 # Verify a high-school student candidate (returns PASS, WARN, or CONFLICT)

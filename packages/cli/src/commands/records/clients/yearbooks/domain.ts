@@ -4,6 +4,7 @@ import {
   ANCESTOR_HUNT_DIRECTORY_URL,
   type ArchiveHostCategory,
   BERKELEY_YEARBOOKS_DATASET_URL,
+  CALIFORNIA_REVEALED_IA_URL,
   CALIFORNIA_REVEALED_URL,
   CALISPHERE_URL,
   CLASSMATES_YEARBOOKS_URL,
@@ -248,7 +249,7 @@ function quoteLuceneTerm(raw: string): string {
 }
 
 export const IA_YEARBOOK_SCOPE =
-  'mediatype:texts AND (collection:yearbooks OR collection:pub_yearbooks OR subject:"yearbooks")';
+  'mediatype:texts AND (collection:yearbooks OR collection:pub_yearbooks OR collection:yearbook-archive OR subject:"yearbooks")';
 
 export function buildIaYearbookQuery(params: {
   readonly query?: string | undefined;
@@ -574,57 +575,74 @@ export function buildYearbookUrls(params: {
     note: 'Categorized directory of free school history, alumni, and yearbook collections.',
   });
 
-  const texasQuery = buildTexasYearbookQuery({ query: name, school, city });
-  const texasUrl =
-    queryParts.length > 0
-      ? `${TEXAS_PORTAL_BASE}/search/?${new URLSearchParams({ q: texasQuery, t: 'fulltext' }).toString()}`
-      : `${TEXAS_PORTAL_BASE}/`;
-
-  const calisphereUrl = combinedText
-    ? `${CALISPHERE_URL}search/?${new URLSearchParams({ q: `${combinedText} yearbook` }).toString()}`
-    : CALISPHERE_URL;
-
   const localLibraryQuery = [school, city, jurisdiction?.name, 'yearbook']
     .filter((part): part is string => Boolean(part))
     .join(' ');
   const localLibraryUrl = `https://search.worldcat.org/search?${new URLSearchParams({ q: localLibraryQuery }).toString()}`;
 
-  const stateRegional: YearbookUrlResource[] = [
-    {
+  const stateRegional: YearbookUrlResource[] = [];
+
+  if (!jurisdiction || jurisdiction.code === 'NC') {
+    stateRegional.push({
       name: 'DigitalNC — North Carolina Yearbooks',
       url: DIGITALNC_YEARBOOKS_URL,
       access: 'open-access',
       note: 'Open-access NC high school and college yearbooks (open in browser; lib.digitalnc.org is WAF-protected).',
       ...(jurisdiction?.code === 'NC' ? { highlighted: true } : {}),
-    },
-    {
+    });
+  }
+
+  if (!jurisdiction || jurisdiction.code === 'TX') {
+    const texasQuery = buildTexasYearbookQuery({ query: name, school, city });
+    const hasTexasTerms = Boolean(name || school || city);
+    const texasUrl = hasTexasTerms
+      ? `${TEXAS_PORTAL_BASE}/search/?${new URLSearchParams({ q: texasQuery, t: 'fulltext' }).toString()}`
+      : `${TEXAS_PORTAL_BASE}/`;
+    stateRegional.push({
       name: 'The Portal to Texas History (UNT)',
       url: texasUrl,
       access: 'open-access',
       note: 'Open-access Texas yearbooks via University of North Texas (also searchable via `kinloom yearbooks search --source texas`).',
       ...(jurisdiction?.code === 'TX' ? { highlighted: true } : {}),
-    },
-    {
-      name: 'California Revealed',
-      url: CALIFORNIA_REVEALED_URL,
-      access: 'open-access',
-      note: 'California public-library digitized yearbooks and local history annuals.',
-      ...(jurisdiction?.code === 'CA' ? { highlighted: true } : {}),
-    },
-    {
-      name: 'Calisphere (University of California)',
-      url: calisphereUrl,
-      access: 'open-access',
-      note: 'Aggregated California digitized yearbooks from libraries, archives, and museums.',
-      ...(jurisdiction?.code === 'CA' ? { highlighted: true } : {}),
-    },
-    {
-      name: 'County & City Public Library Catalogs (WorldCat Locator)',
-      url: localLibraryUrl,
-      access: 'open-access',
-      note: 'Locate local public library digital collections, vertical files, and physical yearbook holdings near the school.',
-    },
-  ];
+    });
+  }
+
+  if (!jurisdiction || jurisdiction.code === 'CA') {
+    const caTerms = [name, school, city].filter((part): part is string => Boolean(part)).join(' ');
+    const calisphereUrl = caTerms
+      ? `${CALISPHERE_URL}search/?${new URLSearchParams({ q: `${caTerms} yearbook` }).toString()}`
+      : CALISPHERE_URL;
+    stateRegional.push(
+      {
+        name: 'California Revealed',
+        url: CALIFORNIA_REVEALED_URL,
+        access: 'open-access',
+        note: 'California public-library digitized yearbooks and local history annuals (web portal may present a bot verification check; use the open Internet Archive mirror if blocked).',
+        ...(jurisdiction?.code === 'CA' ? { highlighted: true } : {}),
+      },
+      {
+        name: 'California Revealed (Internet Archive Mirror)',
+        url: CALIFORNIA_REVEALED_IA_URL,
+        access: 'open-access',
+        note: 'Open Internet Archive mirror of California Revealed digitized yearbooks and local history collections without web bot verification.',
+        ...(jurisdiction?.code === 'CA' ? { highlighted: true } : {}),
+      },
+      {
+        name: 'Calisphere (University of California)',
+        url: calisphereUrl,
+        access: 'open-access',
+        note: 'Aggregated California digitized yearbooks from libraries, archives, and museums.',
+        ...(jurisdiction?.code === 'CA' ? { highlighted: true } : {}),
+      }
+    );
+  }
+
+  stateRegional.push({
+    name: 'County & City Public Library Catalogs (WorldCat Locator)',
+    url: localLibraryUrl,
+    access: 'open-access',
+    note: 'Locate local public library digital collections, vertical files, and physical yearbook holdings near the school.',
+  });
 
   const openSourceDatasets: YearbookUrlResource[] = [
     {

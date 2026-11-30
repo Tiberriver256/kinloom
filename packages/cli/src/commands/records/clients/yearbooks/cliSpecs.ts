@@ -30,7 +30,7 @@ const DIRECTORY_OPTIONS: readonly OptionSpec[] = [
     kind: 'string',
     flags: ['--city'],
     metavar: 'CITY',
-    help: 'Filter directory entries by city name (case-insensitive substring).',
+    help: 'Filter directory entries by city name (case-insensitive word match).',
   },
   {
     key: 'school',
@@ -169,6 +169,14 @@ const FULLTEXT_OPTIONS: readonly OptionSpec[] = [
     help: 'Target person birth year; narrows omitted year bounds to [birth+14, birth+19].',
   },
   {
+    key: 'collection',
+    kind: 'string',
+    flags: ['--collection'],
+    default: 'yearbooks',
+    metavar: 'ID',
+    help: 'Internet Archive collection identifier to scope full-text search (default: yearbooks; e.g. yearbook-archive).',
+  },
+  {
     key: 'rows',
     kind: 'integer',
     flags: ['--rows', '--limit'],
@@ -263,6 +271,12 @@ const CHECK_OPTIONS: readonly OptionSpec[] = [
     choices: ['student', 'college', 'faculty'],
     default: 'student',
     help: 'Expected role in the yearbook: student, college, or faculty (default: student).',
+  },
+  {
+    key: 'failOnConflict',
+    kind: 'boolean',
+    flags: ['--fail-on-conflict'],
+    help: 'Exit with code 1 when the verdict is CONFLICT (default exits 0).',
   },
   { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Output structured JSON.' },
 ];

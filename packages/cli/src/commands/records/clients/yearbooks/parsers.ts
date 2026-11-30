@@ -11,6 +11,7 @@ import {
   type IaSearchPagePayload,
   type TexasYearbookPagePayload,
   type YearbookFulltextHit,
+  type YearbookJurisdiction,
   type YearbookSearchHit,
 } from './types.js';
 
@@ -47,6 +48,43 @@ const SKIP_HOSTS = new Set([
   'youtube.com',
   'www.youtube.com',
 ]);
+
+const INTRO_ARTICLE_DOMAINS = ['legacyfamilytree.com', 'recordclick.com', 'genealogybank.com'] as const;
+
+const INTRO_ARTICLE_TITLES = new Set([
+  'using yearbooks for genealogical research',
+  'a genealogy education is in school yearbooks',
+  'genealogy 101: school yearbooks',
+]);
+
+function escapeRegExp(raw: string): string {
+  return raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function matchesWordPhrase(text: string, needle: string): boolean {
+  const pattern = new RegExp(`(?:^|[^\\p{L}\\p{N}])${escapeRegExp(needle)}(?:$|[^\\p{L}\\p{N}])`, 'iu');
+  return pattern.test(text);
+}
+
+function hostMatchesDomain(hostname: string, domains: readonly string[]): boolean {
+  const lower = hostname.toLowerCase();
+  return domains.some((domain) => lower === domain || lower.endsWith(`.${domain}`));
+}
+
+function isIntroGenealogyArticle(
+  resolved: URL,
+  label: string,
+  section: string | undefined,
+  city: string | undefined
+): boolean {
+  if (hostMatchesDomain(resolved.hostname, INTRO_ARTICLE_DOMAINS)) {
+    return true;
+  }
+  if (INTRO_ARTICLE_TITLES.has(label.toLowerCase())) {
+    return true;
+  }
+  return !section && !city && /\bgenealog(y|ical)\b/i.test(label);
+}
 
 function resolveAbsoluteHttpUrl(rawHref: string, baseUrl: string): URL | undefined {
   const trimmed = rawHref.trim();
@@ -129,6 +167,10 @@ export function parseAncestorHuntStateHtml(html: string, baseUrl = ANCESTOR_HUNT
     const context = rawContext && rawContext.length <= 260 && rawContext !== label ? rawContext : undefined;
     const city = inferCityFromContext(label, context);
 
+    if (isIntroGenealogyArticle(resolved, label, currentSection, city)) {
+      return;
+    }
+
     entries.push({
       label,
       url: resolvedUrl,
@@ -194,25 +236,152 @@ export function filterDirectoryEntries(
     readonly school?: string | undefined;
   }
 ): DirectoryEntry[] {
-  const cityNeedle = filters.city?.trim().toLowerCase() ?? '';
+  const cityNeedle = filters.city?.trim() ?? '';
   const schoolNeedle = filters.school?.trim().toLowerCase() ?? '';
   if (!cityNeedle && !schoolNeedle) {
     return [...entries];
   }
 
   return entries.filter((entry) => {
-    const haystack = [entry.label, entry.city, entry.context, entry.section, entry.url]
-      .filter((part): part is string => Boolean(part))
-      .join(' ')
-      .toLowerCase();
-    if (cityNeedle && !haystack.includes(cityNeedle)) {
-      return false;
+    if (cityNeedle) {
+      const citySource = entry.city?.trim() ? entry.city : entry.context;
+      if (!citySource || !matchesWordPhrase(citySource, cityNeedle)) {
+        return false;
+      }
     }
-    if (schoolNeedle && !haystack.includes(schoolNeedle)) {
-      return false;
+    if (schoolNeedle) {
+      const schoolHaystack = [entry.label, entry.section]
+        .filter((part): part is string => Boolean(part))
+        .join(' ')
+        .toLowerCase();
+      if (!schoolHaystack.includes(schoolNeedle)) {
+        return false;
+      }
     }
     return true;
   });
+}
+
+export interface ParsedYearbookLocation {
+  readonly city: string;
+  readonly state: string;
+  readonly location: string;
+}
+
+const IN_CITY_CODE_RE = /\bin\s+([A-Z][A-Za-z.'-]*(?:\s+[A-Za-z.'-]+){0,4}),\s*([A-Z]{2})(?=[.,;)\s]|$)/g;
+const IN_CITY_STATE_NAME_RE =
+  /\bin\s+([A-Z][A-Za-z.'-]*(?:\s+[A-Za-z.'-]+){0,4}),\s*([A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+){0,2})(?=[.,;)\s]|$)/g;
+const PAREN_CITY_STATE_RE =
+  /\(([A-Z][A-Za-z.'-]*(?:\s+[A-Za-z.'-]+){0,4}),\s*([A-Z]{2}|[A-Za-z][A-Za-z .]{2,25})\)/g;
+
+export function parseYearbookLocation(input: {
+  readonly description?: string | undefined;
+  readonly creator?: string | undefined;
+}): ParsedYearbookLocation | undefined {
+  const description = input.description?.trim() ?? '';
+  if (description) {
+    for (const match of description.matchAll(IN_CITY_CODE_RE)) {
+      const city = collapseWhitespace(match[1] ?? '');
+      const jurisdiction = findJurisdiction(match[2] ?? '');
+      if (city && jurisdiction) {
+        return { city, state: jurisdiction.code, location: `${city}, ${jurisdiction.code}` };
+      }
+    }
+    for (const match of description.matchAll(IN_CITY_STATE_NAME_RE)) {
+      const city = collapseWhitespace(match[1] ?? '');
+      const jurisdiction = findJurisdiction(match[2] ?? '');
+      if (city && jurisdiction) {
+        return { city, state: jurisdiction.code, location: `${city}, ${jurisdiction.code}` };
+      }
+    }
+  }
+  const creator = input.creator?.trim() ?? '';
+  if (creator) {
+    for (const match of creator.matchAll(PAREN_CITY_STATE_RE)) {
+      const city = collapseWhitespace(match[1] ?? '');
+      const rawState = (match[2] ?? '').replaceAll('.', '').trim();
+      const jurisdiction = findJurisdiction(rawState);
+      if (city && jurisdiction) {
+        return { city, state: jurisdiction.code, location: `${city}, ${jurisdiction.code}` };
+      }
+    }
+  }
+  return undefined;
+}
+
+const VOLUME_YEAR_MIN = 1850;
+const VOLUME_YEAR_MAX = 2030;
+const VOLUME_YEAR_SPAN_RE =
+  /(?<!\d)(18[5-9]\d|19\d{2}|20[0-2]\d|2030)\s*[-–—]\s*(18[5-9]\d|19\d{2}|20[0-2]\d|2030)(?!\d)/g;
+const VOLUME_YEAR_TOKEN_RE = /(?<!\d)(18[5-9]\d|19\d{2}|20[0-2]\d|2030)(?!\d)/g;
+const CLASSMATES_PREFIX_RE = /^classmates-yearbook-\d+-/i;
+
+function isVolumeYear(year: number): boolean {
+  return year >= VOLUME_YEAR_MIN && year <= VOLUME_YEAR_MAX;
+}
+
+function extractVolumeYearFromTitle(title: string): number | undefined {
+  if (!title.trim()) {
+    return undefined;
+  }
+  const spanRanges: Array<{ start: number; end: number; academicEndYear?: number }> = [];
+  for (const match of title.matchAll(VOLUME_YEAR_SPAN_RE)) {
+    const startYear = Number.parseInt(match[1] ?? '', 10);
+    const endYear = Number.parseInt(match[2] ?? '', 10);
+    const idx = match.index ?? 0;
+    const endIdx = idx + match[0].length;
+    if (endYear - startYear === 1 && isVolumeYear(endYear)) {
+      spanRanges.push({ start: idx, end: endIdx, academicEndYear: endYear });
+    } else {
+      spanRanges.push({ start: idx, end: endIdx });
+    }
+  }
+  for (const span of spanRanges) {
+    if (span.academicEndYear !== undefined) {
+      return span.academicEndYear;
+    }
+  }
+  for (const match of title.matchAll(VOLUME_YEAR_TOKEN_RE)) {
+    const idx = match.index ?? 0;
+    if (spanRanges.some((span) => idx >= span.start && idx < span.end)) {
+      continue;
+    }
+    const year = Number.parseInt(match[1] ?? '', 10);
+    if (isVolumeYear(year)) {
+      return year;
+    }
+  }
+  return undefined;
+}
+
+function extractVolumeYearFromIdentifier(identifier: string): number | undefined {
+  const cleaned = identifier.trim().replace(CLASSMATES_PREFIX_RE, '');
+  if (!cleaned) {
+    return undefined;
+  }
+  const match = new RegExp(VOLUME_YEAR_TOKEN_RE.source).exec(cleaned);
+  if (!match?.[1]) {
+    return undefined;
+  }
+  const year = Number.parseInt(match[1], 10);
+  return isVolumeYear(year) ? year : undefined;
+}
+
+export function resolveYearbookVolumeYear(input: {
+  readonly title: string;
+  readonly identifier: string;
+  readonly rawYear: string;
+  readonly rawDate: string;
+}): string {
+  const explicitYear =
+    extractVolumeYearFromTitle(input.title) ??
+    extractVolumeYearFromIdentifier(input.identifier) ??
+    extractFourDigitYear(input.rawYear) ??
+    extractFourDigitYear(input.rawDate);
+  if (explicitYear !== undefined) {
+    return String(explicitYear);
+  }
+  return input.rawYear || input.rawDate;
 }
 
 function stringifyField(value: unknown): string {
@@ -262,10 +431,11 @@ export function parseIaSearchResponse(
     }
     const title = stringifyField(rawDoc['title']) || id;
     const creator = stringifyField(rawDoc['creator']);
+    const description = stringifyField(rawDoc['description']);
     const date = stringifyField(rawDoc['date']);
     const rawYear = stringifyField(rawDoc['year']);
-    const extractedYear = extractFourDigitYear(rawYear) ?? extractFourDigitYear(date);
-    const year = extractedYear !== undefined ? String(extractedYear) : rawYear || date;
+    const year = resolveYearbookVolumeYear({ title, identifier: id, rawYear, rawDate: date });
+    const parsedLoc = parseYearbookLocation({ description, creator });
 
     hits.push({
       source: 'internet-archive',
@@ -274,6 +444,7 @@ export function parseIaSearchResponse(
       creator,
       year,
       date,
+      ...(parsedLoc ? { location: parsedLoc.location, city: parsedLoc.city, state: parsedLoc.state } : {}),
       url: `${IA_BASE}/details/${encodeURIComponent(id)}`,
       followup_hint: `kinloom ia grep ${id} --pattern '<name>'`,
     });
@@ -300,6 +471,7 @@ export function parseIaFulltextResponse(
   raw: unknown,
   meta: {
     readonly query: string;
+    readonly collection: string;
     readonly metadataFilter: string;
     readonly page: number;
     readonly rows: number;
@@ -334,9 +506,12 @@ export function parseIaFulltextResponse(
       continue;
     }
     const title = stringifyField(fields['title']) || identifier;
-    const rawYear = stringifyField(fields['year']) || stringifyField(fields['date']);
-    const extracted = extractFourDigitYear(rawYear);
-    const year = extracted !== undefined ? String(extracted) : rawYear;
+    const creator = stringifyField(fields['creator']);
+    const description = stringifyField(fields['description']);
+    const rawYear = stringifyField(fields['year']);
+    const rawDate = stringifyField(fields['date']);
+    const year = resolveYearbookVolumeYear({ title, identifier, rawYear, rawDate });
+    const parsedLoc = parseYearbookLocation({ description, creator });
 
     const highlight = isPlainRecord(rawHit['highlight']) ? rawHit['highlight'] : {};
     const snippets = Array.isArray(highlight['text']) ? highlight['text'] : [];
@@ -346,7 +521,9 @@ export function parseIaFulltextResponse(
     hits.push({
       identifier,
       title,
+      ...(creator ? { creator } : {}),
       year,
+      ...(parsedLoc ? { location: parsedLoc.location, city: parsedLoc.city, state: parsedLoc.state } : {}),
       snippet: firstSnippet,
       url: `${IA_BASE}/details/${encodeURIComponent(identifier)}`,
       lookup_hint: `kinloom ia lookup ${identifier} --leaf 0`,
@@ -357,11 +534,91 @@ export function parseIaFulltextResponse(
   return {
     total,
     query: meta.query,
+    collection: meta.collection,
     metadata_filter: meta.metadataFilter,
     page: meta.page,
     rows: meta.rows,
     hits,
   };
+}
+
+export function filterFulltextHits(
+  hits: readonly YearbookFulltextHit[],
+  filters: {
+    readonly school?: string | undefined;
+    readonly city?: string | undefined;
+    readonly state?: YearbookJurisdiction | undefined;
+    readonly yearFrom?: number | undefined;
+    readonly yearTo?: number | undefined;
+  }
+): YearbookFulltextHit[] {
+  const schoolNeedle = filters.school?.trim().toLowerCase() ?? '';
+  const cityNeedle = filters.city?.trim() ?? '';
+  const state = filters.state;
+  const { yearFrom, yearTo } = filters;
+
+  if (!schoolNeedle && !cityNeedle && !state && yearFrom === undefined && yearTo === undefined) {
+    return [...hits];
+  }
+
+  return hits.filter((hit) => {
+    if (yearFrom !== undefined || yearTo !== undefined) {
+      const hitYear = extractFourDigitYear(hit.year);
+      if (hitYear === undefined) {
+        return false;
+      }
+      if (yearFrom !== undefined && hitYear < yearFrom) {
+        return false;
+      }
+      if (yearTo !== undefined && hitYear > yearTo) {
+        return false;
+      }
+    }
+
+    if (schoolNeedle) {
+      const schoolHaystack = [hit.title, hit.creator, hit.identifier]
+        .filter((part): part is string => Boolean(part))
+        .join(' ')
+        .toLowerCase();
+      if (!schoolHaystack.includes(schoolNeedle)) {
+        return false;
+      }
+    }
+
+    if (cityNeedle) {
+      if (hit.city) {
+        if (!matchesWordPhrase(hit.city, cityNeedle)) {
+          return false;
+        }
+      } else {
+        const fallbackText = [hit.title, hit.creator, hit.snippet]
+          .filter((part): part is string => Boolean(part))
+          .join(' ');
+        if (!matchesWordPhrase(fallbackText, cityNeedle)) {
+          return false;
+        }
+      }
+    }
+
+    if (state) {
+      if (hit.state) {
+        if (hit.state !== state.code) {
+          return false;
+        }
+      } else {
+        const stateText = [hit.title, hit.creator, hit.snippet]
+          .filter((part): part is string => Boolean(part))
+          .join(' ');
+        const matchesName = matchesWordPhrase(stateText, state.name);
+        const matchesCode = new RegExp(`,\\s*${escapeRegExp(state.code)}\\b`).test(stateText);
+        if (!matchesName && !matchesCode) {
+          return false;
+        }
+      }
+    }
+
+    return true;
+  });
 }
 
 export function isTexasYearbookRecord(entry: {

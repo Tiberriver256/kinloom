@@ -27,7 +27,7 @@ import {
   resolveJurisdiction,
   resolveYearBounds,
 } from './domain.js';
-import { filterDirectoryEntries } from './parsers.js';
+import { filterDirectoryEntries, filterFulltextHits } from './parsers.js';
 import {
   cachedAncestorHuntIndex,
   cachedAncestorHuntStateDirectory,
@@ -37,11 +37,12 @@ import {
   getYearbooksCacheDir,
   resolveYearbooksTtlHours,
 } from './transport.js';
-import type {
-  YearbookRole,
-  YearbookSearchHit,
-  YearbookSearchSourceOption,
-  YearbookUrlResource,
+import {
+  DEFAULT_IA_FULLTEXT_COLLECTION,
+  type YearbookRole,
+  type YearbookSearchHit,
+  type YearbookSearchSourceOption,
+  type YearbookUrlResource,
 } from './types.js';
 
 function parseSearchSourceOption(value: string | undefined): YearbookSearchSourceOption {
@@ -230,7 +231,18 @@ export async function runSearch(
     sourcesQueried.push('internet-archive');
     sourceQueries['internet_archive'] = iaQuery;
     totals['internet_archive'] = iaData.total;
-    hits.push(...iaData.hits);
+    if (jurisdiction) {
+      const kept = iaData.hits.filter((hit) => !hit.state || hit.state === jurisdiction.code);
+      const excludedCount = iaData.hits.length - kept.length;
+      if (excludedCount > 0) {
+        notes.push(
+          `Excluded ${excludedCount} Internet Archive hit(s) whose parsed location did not match ${jurisdiction.code}.`
+        );
+      }
+      hits.push(...kept);
+    } else {
+      hits.push(...iaData.hits);
+    }
   }
 
   if (queryTexas) {
@@ -295,8 +307,9 @@ export async function runSearch(
   }
   for (const hit of hits) {
     const yearStr = hit.year || 'n.d.';
+    const locationStr = hit.location ? ` [${hit.location}]` : '';
     const creatorStr = hit.creator ? ` | ${hit.creator}` : '';
-    lines.push(`- [${hit.source}] ${hit.title} (${yearStr})${creatorStr}`);
+    lines.push(`- [${hit.source}] ${hit.title} (${yearStr})${locationStr}${creatorStr}`);
     lines.push(`  ${hit.id} | ${hit.url}`);
     if (hit.followup_hint) {
       lines.push(`  Next: ${hit.followup_hint}`);
@@ -331,6 +344,12 @@ export async function runFulltext(
   const city = getStringOption(parsed, 'city')?.trim() || undefined;
   const rawState = getStringOption(parsed, 'state')?.trim() || undefined;
   const jurisdiction = rawState ? resolveJurisdiction(rawState) : undefined;
+  const collection = getStringOption(parsed, 'collection')?.trim() || DEFAULT_IA_FULLTEXT_COLLECTION;
+  if (!/^[A-Za-z0-9_.-]+$/.test(collection)) {
+    throw new CliValidationError(
+      `Invalid Internet Archive collection '${collection}'. Use letters, digits, hyphens, dots, or underscores.`
+    );
+  }
   const rows = getNumberOption(parsed, 'rows') ?? 15;
   const page = getNumberOption(parsed, 'page') ?? 1;
   const asJson = getBooleanOption(parsed, 'asJson');
@@ -344,38 +363,56 @@ export async function runFulltext(
     birthYear: getNumberOption(parsed, 'birthYear'),
   });
 
-  const metadataFilter = buildIaYearbookQuery({
+  const hasLocalFilters = Boolean(
+    school || city || jurisdiction || bounds.yearFrom !== undefined || bounds.yearTo !== undefined
+  );
+  const fetchRows = hasLocalFilters ? Math.min(100, Math.max(rows * 3, 50)) : rows;
+
+  const { value: data, cacheHit } = await cachedIaYearbookFulltext(ctx, {
+    cacheDir,
+    userQuery,
+    collection,
+    rows: fetchRows,
+    page,
+    ttlHours,
+    refresh,
+  });
+
+  const matchedHits = filterFulltextHits(data.hits, {
     school,
     city,
     state: jurisdiction,
     yearFrom: bounds.yearFrom,
     yearTo: bounds.yearTo,
   });
-
-  const { value: data, cacheHit } = await cachedIaYearbookFulltext(ctx, {
-    cacheDir,
-    userQuery,
-    metadataFilter,
-    rows,
-    page,
-    ttlHours,
-    refresh,
-  });
+  const shownHits = matchedHits.slice(0, rows);
 
   const payload = {
     query: data.query,
+    collection: data.collection,
     metadata_filter: data.metadata_filter,
     total: data.total,
-    returned: data.hits.length,
+    returned: shownHits.length,
     page: data.page,
-    rows: data.rows,
+    rows,
+    ...(hasLocalFilters
+      ? {
+          local_filters: {
+            ...(school ? { school } : {}),
+            ...(city ? { city } : {}),
+            ...(jurisdiction ? { state: jurisdiction.code } : {}),
+            ...(bounds.yearFrom !== undefined ? { year_from: bounds.yearFrom } : {}),
+            ...(bounds.yearTo !== undefined ? { year_to: bounds.yearTo } : {}),
+          },
+        }
+      : {}),
     ...(bounds.expectedGraduationYear !== undefined
       ? {
           expected_graduation_year: bounds.expectedGraduationYear,
           attendance_window: bounds.attendanceWindow,
         }
       : {}),
-    hits: data.hits,
+    hits: shownHits,
     cache_hit: cacheHit,
   };
 
@@ -385,22 +422,23 @@ export async function runFulltext(
 
   const marker = cacheHit ? ' [cache]' : '';
   const lines: string[] = [
-    `${data.total} yearbook full-text OCR match(es) for '${data.query}' (showing ${data.hits.length})${marker}`,
+    `${data.total} yearbook full-text OCR match(es) for '${data.query}' in collection '${data.collection}' (showing ${shownHits.length})${marker}`,
   ];
   if (bounds.expectedGraduationYear !== undefined && bounds.attendanceWindow) {
     lines.push(
       `Expected high-school window: ${bounds.attendanceWindow.from}-${bounds.attendanceWindow.to} (expected_graduation_year: ${bounds.expectedGraduationYear})`
     );
   }
-  for (const hit of data.hits) {
+  for (const hit of shownHits) {
     const yearStr = hit.year || 'n.d.';
-    lines.push(`- ${hit.identifier} | ${hit.title} (${yearStr}) | ${hit.url}`);
+    const locationStr = hit.location ? ` [${hit.location}]` : '';
+    lines.push(`- ${hit.identifier} | ${hit.title} (${yearStr})${locationStr} | ${hit.url}`);
     if (hit.snippet) {
       lines.push(`  OCR: ${hit.snippet}`);
     }
     lines.push(`  Inspect: ${hit.lookup_hint}  |  ${hit.page_hint}`);
   }
-  if (data.hits.length === 0) {
+  if (shownHits.length === 0) {
     lines.push('No OCR full-text matches found in Internet Archive yearbooks.');
   }
   return { exitCode: 0, bytesOut: emitStdout(ctx.io, lines.join('\n')), cacheHit };
@@ -415,6 +453,7 @@ export function runCheck(argv: readonly string[], ctx: RecordCommandContext): Re
   const birthYear = getNumberOption(parsed, 'birthYear') ?? 0;
   const year = getNumberOption(parsed, 'year') ?? 0;
   const role = parseRoleOption(getStringOption(parsed, 'role'));
+  const failOnConflict = getBooleanOption(parsed, 'failOnConflict');
   const asJson = getBooleanOption(parsed, 'asJson');
 
   const result = evaluateYearbookCandidate({
@@ -430,8 +469,10 @@ export function runCheck(argv: readonly string[], ctx: RecordCommandContext): Re
     role,
   });
 
+  const exitCode = failOnConflict && result.verdict === 'CONFLICT' ? 1 : 0;
+
   if (asJson) {
-    return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, result) };
+    return { exitCode, bytesOut: emitJsonStdout(ctx.io, result) };
   }
 
   const lines: string[] = [
@@ -451,7 +492,7 @@ export function runCheck(argv: readonly string[], ctx: RecordCommandContext): Re
       lines.push(`- [${finding.severity.toUpperCase()}] ${finding.code}: ${finding.message}`);
     }
   }
-  return { exitCode: 0, bytesOut: emitStdout(ctx.io, lines.join('\n')) };
+  return { exitCode, bytesOut: emitStdout(ctx.io, lines.join('\n')) };
 }
 
 function formatUrlGroup(heading: string, items: readonly YearbookUrlResource[]): string[] {

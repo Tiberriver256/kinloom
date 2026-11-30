@@ -1,8 +1,9 @@
 import type { UrlSecurityPolicy } from '../../runtime/http.js';
 
-export const YEARBOOKS_CACHE_SCHEMA = 1;
+export const YEARBOOKS_CACHE_SCHEMA = 2;
 export const DEFAULT_CACHE_TTL_HOURS = 168;
 export const DEFAULT_TIMEOUT_MS = 30_000;
+export const DEFAULT_IA_FULLTEXT_COLLECTION = 'yearbooks';
 export const YEARBOOKS_USER_AGENT = 'kinloom-yearbooks/1.0 (+https://github.com/Tiberriver256/kinloom)';
 
 export const ANCESTOR_HUNT_BASE = 'https://theancestorhunt.com';
@@ -11,6 +12,7 @@ export const IA_BASE = 'https://archive.org';
 export const IA_ADVANCED_SEARCH = `${IA_BASE}/advancedsearch.php`;
 export const IA_FULLTEXT_SEARCH = `${IA_BASE}/services/search/beta/page_production/`;
 export const IA_YEARBOOKS_COLLECTION_URL = `${IA_BASE}/details/yearbooks`;
+export const CALIFORNIA_REVEALED_IA_URL = `${IA_BASE}/details/californiarevealed`;
 export const TEXAS_PORTAL_BASE = 'https://texashistory.unt.edu';
 export const TEXAS_PORTAL_OPENSEARCH = `${TEXAS_PORTAL_BASE}/search/opensearch/`;
 export const FAMILYSEARCH_BOOKS_URL = 'https://www.familysearch.org/library/books/';
@@ -101,6 +103,9 @@ export interface YearbookSearchHit {
   readonly creator: string;
   readonly year: string;
   readonly date: string;
+  readonly location?: string | undefined;
+  readonly city?: string | undefined;
+  readonly state?: string | undefined;
   readonly url: string;
   readonly followup_hint?: string | undefined;
 }
@@ -123,7 +128,11 @@ export interface TexasYearbookPagePayload {
 export interface YearbookFulltextHit {
   readonly identifier: string;
   readonly title: string;
+  readonly creator?: string | undefined;
   readonly year: string;
+  readonly location?: string | undefined;
+  readonly city?: string | undefined;
+  readonly state?: string | undefined;
   readonly snippet: string;
   readonly url: string;
   readonly lookup_hint: string;
@@ -133,6 +142,7 @@ export interface YearbookFulltextHit {
 export interface IaFulltextPayload {
   readonly total: number;
   readonly query: string;
+  readonly collection: string;
   readonly metadata_filter: string;
   readonly page: number;
   readonly rows: number;

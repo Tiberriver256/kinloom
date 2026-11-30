@@ -22,18 +22,23 @@ export {
 } from './yearbooks/domain.js';
 export {
   filterDirectoryEntries,
+  filterFulltextHits,
   isTexasYearbookRecord,
+  type ParsedYearbookLocation,
   parseAncestorHuntIndexHtml,
   parseAncestorHuntStateHtml,
   parseIaFulltextResponse,
   parseIaSearchResponse,
   parseTexasOpenSearchResponse,
+  parseYearbookLocation,
+  resolveYearbookVolumeYear,
 } from './yearbooks/parsers.js';
 export {
   ANCESTOR_HUNT_BASE,
   ANCESTOR_HUNT_DIRECTORY_URL,
   type ArchiveHostCategory,
   BERKELEY_YEARBOOKS_DATASET_URL,
+  CALIFORNIA_REVEALED_IA_URL,
   CALIFORNIA_REVEALED_URL,
   CALISPHERE_URL,
   type CheckFindingCode,
@@ -42,6 +47,7 @@ export {
   CLASSMATES_YEARBOOKS_URL,
   CYNDIS_LIST_YEARBOOKS_URL,
   DEFAULT_CACHE_TTL_HOURS,
+  DEFAULT_IA_FULLTEXT_COLLECTION,
   DIGITALNC_YEARBOOKS_URL,
   type DirectoryEntry,
   type DirectoryStateIndexEntry,
