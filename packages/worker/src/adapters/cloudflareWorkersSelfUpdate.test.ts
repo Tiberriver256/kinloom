@@ -592,7 +592,9 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
 
   it('handles scheduled() cron handler: manual skip, outside-window skip, patch_only skips minor, minor_and_patch applies', async () => {
     const bundleSha = await computeSha256Hex(SAMPLE_WORKER_BUNDLE);
-    const minorTag = 'v0.98.0';
+    const [majorPart = '0', minorPart = '0'] = KINLOOM_WORKER_VERSION.split('.');
+    const nextMinorVersion = `${Number(majorPart)}.${Number(minorPart) + 1}.0`;
+    const minorTag = `v${nextMinorVersion}`;
     let releaseFetches = 0;
     const promotedVersions: string[] = [];
 
@@ -745,7 +747,7 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
     expect(runRow).toEqual({
       status: 'succeeded',
       trigger_source: 'auto_policy',
-      to_version: '0.98.0',
+      to_version: nextMinorVersion,
     });
 
     // 5) unconfigured Worker (no credentials, no deployHook) -> skips cleanly
