@@ -15,6 +15,7 @@ import { AppErrorBoundary } from './components/AppErrorBoundary.js';
 import statusShellStyles from './components/ArchiveStatusShell.module.css';
 import { BlankScreenWatchdog } from './components/BlankScreenWatchdog.js';
 import { ExplorerTopBar } from './components/ExplorerTopBar.js';
+import { GlobalSearchModal } from './components/GlobalSearchModal.js';
 import { ScrollMemory } from './components/ScrollMemory.js';
 import { AuthStatusBanner } from './components/wiki/AuthStatusBanner.js';
 import { parseInviteRoutePath } from './components/wiki/authErrorCopy.js';
@@ -24,6 +25,7 @@ import { useArchiveData } from './context/ArchiveDataContext.js';
 import { ArchiveProvider } from './context/ArchiveProvider.js';
 import { useArchiveUi } from './context/ArchiveUiContext.js';
 import { useOptionalOnboarding } from './context/OnboardingContext.js';
+import { useThemePreference } from './hooks/useThemePreference.js';
 import { cx } from './lib/cx.js';
 import { readTutorialQueryParam, stripTutorialQueryParam } from './lib/tutorialModel.js';
 import { IndexPage } from './pages/IndexPage.js';
@@ -72,10 +74,6 @@ const TreePage = lazy(async () => {
   const module = await import('./pages/TreePage.js');
   return { default: module.TreePage };
 });
-const LazyGlobalSearchModal = lazy(async () => {
-  const module = await import('./components/GlobalSearchModal.js');
-  return { default: module.GlobalSearchModal };
-});
 const LazySourceReaderDrawer = lazy(async () => {
   const module = await import('./components/SourceReaderDrawer.js');
   return { default: module.SourceReaderDrawer };
@@ -122,17 +120,19 @@ const RouteLoading: React.FC = () => (
   </div>
 );
 
-const LazyShellOverlays: React.FC = () => {
+const ShellOverlays: React.FC = () => {
   const { searchOpen, sourceReader, sourceInspector } = useArchiveUi();
   const onboarding = useOptionalOnboarding();
   return (
-    <Suspense fallback={null}>
-      {sourceReader !== null && <LazySourceReaderDrawer />}
-      {sourceInspector !== null && <LazySourceInspectorDrawer />}
-      {searchOpen && <LazyGlobalSearchModal />}
-      {onboarding?.shortcutsDialogOpen && <LazyKeyboardShortcutsDialog />}
-      {onboarding?.tutorialModalOpen && <LazyTutorialModal />}
-    </Suspense>
+    <>
+      {searchOpen && <GlobalSearchModal />}
+      <Suspense fallback={null}>
+        {sourceReader !== null && <LazySourceReaderDrawer />}
+        {sourceInspector !== null && <LazySourceInspectorDrawer />}
+        {onboarding?.shortcutsDialogOpen && <LazyKeyboardShortcutsDialog />}
+        {onboarding?.tutorialModalOpen && <LazyTutorialModal />}
+      </Suspense>
+    </>
   );
 };
 
@@ -146,6 +146,26 @@ const RoutedAppShell: React.FC<{ siteTitle: string; baseUrl: string }> = ({ site
   const recordSignal = onboarding?.recordSignal;
   const autoOpenedForSessionRef = useRef<string | null>(null);
   const tutorialQueryOpenRef = useRef<boolean>(false);
+
+  const supportsPrivateAuth = Boolean(
+    dataSource.requestMagicLink || authProviders.google || authProviders.magicLink
+  );
+  const inviteRoute = parseInviteRoutePath(location.pathname, location.search);
+  const isPrivateGateActive = Boolean(
+    (inviteRoute && session?.principal_kind !== 'user' && session !== null && supportsPrivateAuth) ||
+      (!loading && bundle === null && session?.principal_kind === 'anonymous' && supportsPrivateAuth)
+  );
+
+  useEffect(() => {
+    if (
+      (location.pathname === '/' || location.pathname === '/people') &&
+      !isPrivateGateActive &&
+      typeof document !== 'undefined' &&
+      siteTitle
+    ) {
+      document.title = siteTitle;
+    }
+  }, [location.pathname, isPrivateGateActive, siteTitle]);
 
   useEffect(() => {
     if (!recordSignal) {
@@ -214,10 +234,6 @@ const RoutedAppShell: React.FC<{ siteTitle: string; baseUrl: string }> = ({ site
     }
   }, [tutorialOpen, location.pathname, location.search, location.hash, navigate]);
 
-  const supportsPrivateAuth = Boolean(
-    dataSource.requestMagicLink || authProviders.google || authProviders.magicLink
-  );
-  const inviteRoute = parseInviteRoutePath(location.pathname, location.search);
   if (inviteRoute) {
     if (session?.principal_kind === 'user') {
       return <Navigate to={inviteRoute.nextPath} replace />;
@@ -274,7 +290,7 @@ const RoutedAppShell: React.FC<{ siteTitle: string; baseUrl: string }> = ({ site
           </Routes>
         </Suspense>
       </AppErrorBoundary>
-      <LazyShellOverlays />
+      <ShellOverlays />
       <PluginSlot name="appShell" className={'kinloom-app-shell-slot'} />
     </>
   );
@@ -292,11 +308,12 @@ export const KinloomApp: React.FC<KinloomAppProps> = ({
   capabilities,
   initialEntries,
 }) => {
+  useThemePreference();
   const resolvedBase = baseUrl ?? ((typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL) || '/');
   const routerBasename = resolvedBase.replace(/\/$/, '') || '/';
 
   useEffect(() => {
-    if (typeof document !== 'undefined' && siteConfig.site.title) {
+    if (typeof document !== 'undefined' && !document.title && siteConfig.site.title) {
       document.title = siteConfig.site.title;
     }
   }, [siteConfig.site.title]);

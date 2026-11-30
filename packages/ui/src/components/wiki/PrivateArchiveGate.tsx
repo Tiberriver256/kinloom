@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { cx } from '../../lib/cx.js';
 import { KinloomFooter, KinloomMark } from '../KinloomFooter.js';
-import { AuthSignInFlow } from './AuthSignInFlow.js';
+import { AuthSignInFlow, type AuthSignInFlowProps } from './AuthSignInFlow.js';
 import { getInviteStripDismissKey } from './AuthStatusBanner.js';
 import {
   type AuthUrlError,
@@ -20,6 +20,7 @@ export interface PrivateArchiveGateProps {
   inviteToken?: string | undefined;
   inviteNextPath?: string | undefined;
   onStartGuestPreview?: ((guestPreviewUrl: string) => void) | undefined;
+  onVerifyOtpCode?: AuthSignInFlowProps['onVerifyOtpCode'];
 }
 
 const EXPIRED_INVITE_MESSAGE =
@@ -47,6 +48,7 @@ export const PrivateArchiveGate: React.FC<PrivateArchiveGateProps> = ({
   inviteToken,
   inviteNextPath,
   onStartGuestPreview = defaultStartGuestPreview,
+  onVerifyOtpCode,
 }) => {
   const { siteConfig, authProviders, dataSource } = useArchiveData();
   const [urlError, setUrlError] = useState<AuthUrlError | null>(null);
@@ -108,13 +110,20 @@ export const PrivateArchiveGate: React.FC<PrivateArchiveGateProps> = ({
     resolvedInviteToken && !inviteLoading && invitePreview && invitePreview.status !== 'active'
   );
 
+  useEffect(() => {
+    const archiveTitle = siteConfig.site.title.trim();
+    if (archiveTitle) {
+      document.title = isActiveInvite ? `Invitation — ${archiveTitle}` : `Sign In — ${archiveTitle}`;
+    }
+  }, [isActiveInvite, siteConfig.site.title]);
+
   const canSignInWithGoogle = Boolean(authProviders.google && dataSource.getGoogleSignInUrl?.('/'));
   const standardLeadCopy =
     canSignInWithGoogle && authProviders.magicLink
       ? 'Sign in with an invited family email link or your Google account. No password is needed.'
       : canSignInWithGoogle
         ? 'Sign in with your invited Google account to open this family archive.'
-        : 'Enter your invited family email address. No password is needed, and we will email you a one-click sign-in link.';
+        : 'Enter your invited family email address. No password is needed, and we’ll email you a one-click sign-in link.';
 
   const activeInviteLeadCopy =
     canSignInWithGoogle && authProviders.magicLink
@@ -142,7 +151,7 @@ export const PrivateArchiveGate: React.FC<PrivateArchiveGateProps> = ({
 
   return (
     <div className={cx(wikiAuthStyles, 'private-archive-gate')}>
-      <main className={cx(wikiAuthStyles, 'private-archive-gate-main')}>
+      <main id="main-content" className={cx(wikiAuthStyles, 'private-archive-gate-main')}>
         <section
           className={cx(wikiAuthStyles, 'private-archive-gate-card')}
           aria-label={`Sign in to ${siteConfig.site.title}`}
@@ -154,8 +163,11 @@ export const PrivateArchiveGate: React.FC<PrivateArchiveGateProps> = ({
             </span>
           </div>
 
-          <h1 className={cx(wikiAuthStyles, 'private-archive-gate-title')}>
-            {isActiveInvite ? `You've been invited to ${siteConfig.site.title}` : siteConfig.site.title}
+          <h1
+            className={cx(wikiAuthStyles, 'private-archive-gate-title')}
+            aria-label={isActiveInvite ? `You've been invited to ${siteConfig.site.title}` : undefined}
+          >
+            {isActiveInvite ? `You’ve been invited to ${siteConfig.site.title}` : siteConfig.site.title}
           </h1>
 
           {siteConfig.site.description && (
@@ -186,6 +198,7 @@ export const PrivateArchiveGate: React.FC<PrivateArchiveGateProps> = ({
                 nextPath={resolvedNextPath}
                 showInviteHelper={!isActiveInvite}
                 onNavigateToInvite={onNavigateToInvite}
+                onVerifyOtpCode={onVerifyOtpCode}
               />
 
               {isActiveInvite && resolvedInviteToken && (

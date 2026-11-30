@@ -3,6 +3,11 @@ export type ResolvedTheme = 'light' | 'dark';
 
 export const THEME_STORAGE_KEY = 'kinloom-theme';
 
+export const THEME_CANVAS_COLORS = {
+  light: '#F5EFE2',
+  dark: '#171614',
+} as const satisfies Record<ResolvedTheme, string>;
+
 export function parseStoredThemePreference(raw: string | null | undefined): ThemePreference {
   if (raw === 'light' || raw === 'dark') {
     return raw;
@@ -33,4 +38,8 @@ export function computeQuickTogglePreference(
 
 export function toColorSchemeMetaContent(preference: ThemePreference): 'light dark' | 'light' | 'dark' {
   return preference === 'system' ? 'light dark' : preference;
+}
+
+export function toThemeColorHex(resolvedTheme: ResolvedTheme): (typeof THEME_CANVAS_COLORS)[ResolvedTheme] {
+  return THEME_CANVAS_COLORS[resolvedTheme];
 }

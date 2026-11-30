@@ -1,9 +1,15 @@
-/* Paper & Ink bottom-sheet (<640px) & centered modal (>=640px) for Native Share & Invite Family */
+/* Paper and Ink bottom-sheet (<640px) and centered modal (>=640px) for Native Share and Invite Family */
 
 .share-trigger-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  touch-action: manipulation;
+}
+
+.share-trigger-btn:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: 2px;
 }
 
 .share-trigger-icon {
@@ -36,17 +42,35 @@
   z-index: 1;
   width: 100%;
   max-width: 100%;
-  max-height: 88dvh;
+  max-height: 88vh;
   box-sizing: border-box;
   overflow-y: auto;
   overflow-x: clip;
+  overscroll-behavior: contain;
   background: var(--surface-card);
   color: var(--text-primary);
   font-family: var(--font-ui);
   border-top: var(--border-width-thin) solid var(--border-control);
-  border-radius: var(--radius-md) var(--radius-md) 0 0;
+  border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
   padding: 10px 20px calc(22px + env(safe-area-inset-bottom, 0px));
   box-shadow: var(--shadow-modal);
+}
+
+@supports (max-height: 100svh) {
+  .share-sheet {
+    max-height: 88svh;
+  }
+}
+
+.share-sheet input:autofill,
+.share-sheet input:-webkit-autofill,
+.share-sheet input:-webkit-autofill:hover,
+.share-sheet input:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--text-primary);
+  caret-color: var(--text-primary);
+  box-shadow:
+    0 0 0 1000px var(--surface-elevated, var(--bg-surface, var(--surface-canvas))) inset,
+    0 0 0 1px var(--border-control) inset;
 }
 
 .share-handle {
@@ -77,22 +101,27 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 44px;
-  min-height: 44px;
+  min-width: var(--control-height-touch);
+  min-height: var(--control-height-touch);
   margin: -8px -10px 0 0;
   padding: 0;
   border: none;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-secondary);
   font-size: 1.5rem;
   line-height: 1;
   cursor: pointer;
+  touch-action: manipulation;
 }
 
-.share-close-btn:hover {
-  color: var(--text-primary);
-  background: var(--surface-linen);
+.share-close-btn:focus-visible,
+.share-btn-primary:focus-visible,
+.share-btn-secondary:focus-visible,
+.share-toggle-row input[type="checkbox"]:focus-visible,
+.share-manual-input:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: 2px;
 }
 
 .share-subtitle {
@@ -105,7 +134,7 @@
 .share-privacy-cue {
   margin: 0 0 12px;
   padding: 10px 12px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: var(--surface-subtle);
   border: var(--border-width-thin) solid var(--border-decorative);
   font-size: 0.875rem;
@@ -117,14 +146,15 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 44px;
+  min-height: var(--control-height-touch);
   padding: 10px 12px;
   margin-bottom: 14px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: var(--surface-subtle);
   border: var(--border-width-thin) solid var(--border-decorative);
   color: var(--text-primary);
   cursor: pointer;
+  touch-action: manipulation;
   font-size: 0.9375rem;
 }
 
@@ -147,10 +177,10 @@
   display: flex;
   align-items: center;
   min-width: 0;
-  height: 44px;
+  height: var(--control-height-touch);
   padding: 0 12px;
   margin-bottom: 14px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: var(--surface-subtle);
   border: var(--border-width-thin) solid var(--border-decorative);
   font-family: var(--font-mono);
@@ -168,10 +198,10 @@
 .share-manual-input {
   width: 100%;
   box-sizing: border-box;
-  min-height: 44px;
+  min-height: var(--control-height-touch);
   padding: 8px 12px;
   margin-bottom: 12px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   border: var(--border-width-thin) solid var(--border-control);
   background: var(--surface-canvas);
   color: var(--text-primary);
@@ -194,7 +224,7 @@
   box-sizing: border-box;
   min-height: 50px;
   padding: 0 16px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   border: var(--border-width-thin) solid var(--border-action-primary);
   background: var(--surface-action-primary);
   color: var(--text-on-action-primary);
@@ -202,10 +232,10 @@
   font-size: 1rem;
   font-weight: 600;
   cursor: pointer;
-}
-
-.share-btn-primary:hover:not(:disabled) {
-  background: var(--surface-action-primary-hover);
+  touch-action: manipulation;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease;
 }
 
 .share-btn-primary:disabled {
@@ -228,9 +258,9 @@
   gap: 8px;
   width: 100%;
   box-sizing: border-box;
-  min-height: 44px;
+  min-height: var(--control-height-touch);
   padding: 0 14px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   border: var(--border-width-thin) solid var(--border-control);
   background: var(--surface-subtle);
   color: var(--text-primary);
@@ -239,16 +269,31 @@
   font-weight: 500;
   text-decoration: none;
   cursor: pointer;
-}
-
-.share-btn-secondary:hover:not(:disabled) {
-  background: var(--surface-linen);
-  border-color: var(--surface-header);
+  touch-action: manipulation;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease;
 }
 
 .share-btn-secondary:disabled {
   opacity: 0.55;
   cursor: not-allowed;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .share-close-btn:hover {
+    color: var(--text-primary);
+    background: var(--surface-linen);
+  }
+
+  .share-btn-primary:hover:not(:disabled) {
+    background: var(--surface-action-primary-hover);
+  }
+
+  .share-btn-secondary:hover:not(:disabled) {
+    background: var(--surface-linen);
+    border-color: var(--surface-header);
+  }
 }
 
 .share-status {
@@ -261,7 +306,7 @@
 .share-error {
   margin: 0 0 12px;
   padding: 10px 12px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: var(--diff-del-bg);
   border: var(--border-width-thin) solid var(--status-conflict);
   color: var(--diff-del-fg);
@@ -285,7 +330,7 @@
   .share-sheet {
     max-width: 440px;
     border: var(--border-width-thin) solid var(--border-control);
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-control);
     padding: 24px;
     box-shadow: var(--shadow-modal);
   }

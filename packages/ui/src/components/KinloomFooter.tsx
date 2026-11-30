@@ -1,5 +1,5 @@
 import type React from 'react';
-import { Link, useInRouterContext } from 'react-router-dom';
+import { NavLink, useInRouterContext } from 'react-router-dom';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { cx } from '../lib/cx.js';
 import { KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
@@ -47,12 +47,12 @@ export const KinloomFooter: React.FC<{ hideNav?: boolean }> = ({ hideNav = false
     <footer className={cx(footerStyles, 'kinloom-footer print-hide')}>
       {inRouter && !hideNav && (
         <nav className={cx(footerStyles, 'kinloom-footer-nav')} aria-label="Archive tools">
-          <Link to="/kinship" className={cx(footerStyles, 'kinloom-footer-link')}>
+          <NavLink to="/kinship" end className={cx(footerStyles, 'kinloom-footer-link')}>
             {KINLOOM_VOCABULARY.nav.kinshipFull}
-          </Link>
-          <Link to="/evidence" className={cx(footerStyles, 'kinloom-footer-link')}>
+          </NavLink>
+          <NavLink to="/evidence" end className={cx(footerStyles, 'kinloom-footer-link')}>
             {KINLOOM_VOCABULARY.nav.evidenceFull}
-          </Link>
+          </NavLink>
           <PluginSlot name="footer" className={cx(footerStyles, 'kinloom-footer-plugin-slot')} />
         </nav>
       )}

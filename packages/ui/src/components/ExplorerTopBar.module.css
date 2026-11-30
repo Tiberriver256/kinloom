@@ -41,6 +41,20 @@
   letter-spacing: -0.01em;
   color: var(--surface-header);
   white-space: nowrap;
+  border-radius: var(--radius-sm);
+  touch-action: manipulation;
+}
+
+.brand-link:focus-visible,
+.nav-pill:focus-visible,
+.topbar-utility-btn:focus-visible,
+.topbar-theme-btn:focus-visible,
+.topbar-mobile-icon-btn:focus-visible,
+.year-readout:focus-visible,
+.topbar-quiet-reset-summary:focus-visible,
+.person-switcher:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: 2px;
 }
 
 .nav-links {
@@ -77,6 +91,7 @@
   color: var(--text-secondary);
   cursor: pointer;
   white-space: nowrap;
+  touch-action: manipulation;
   transition:
     color 0.15s ease,
     border-color 0.15s ease;
@@ -133,15 +148,11 @@
   font-family: var(--font-ui);
   font-size: var(--text-xs);
   cursor: pointer;
+  touch-action: manipulation;
 }
 
 .topbar-quiet-reset-summary::-webkit-details-marker {
   display: none;
-}
-
-.topbar-quiet-reset-summary:hover {
-  background: var(--surface-subtle);
-  color: var(--text-primary);
 }
 
 .topbar-quiet-secondary-item {
@@ -149,15 +160,10 @@
   font-size: var(--text-xs);
 }
 
-.nav-pill:hover {
-  color: var(--surface-header);
-  border-bottom-color: var(--border-control);
-}
-
 .nav-pill:global(.active) {
   color: var(--radar-copresence);
   border-bottom-color: var(--radar-copresence);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .topbar-utility-btn {
@@ -179,12 +185,12 @@
   text-decoration: none;
   white-space: nowrap;
   cursor: pointer;
+  touch-action: manipulation;
   transition:
     background-color 0.14s ease,
     color 0.14s ease;
 }
 
-.topbar-utility-btn:hover,
 .topbar-utility-btn:global(.active) {
   background: var(--surface-subtle);
   color: var(--surface-header);
@@ -201,12 +207,38 @@
 .topbar :global(.topbar-account-btn) {
   background: transparent;
   border-color: transparent;
+  touch-action: manipulation;
 }
 
-.topbar :global(.topbar-account-btn):hover,
 .topbar :global(.topbar-account-btn):global(.is-open) {
   background: var(--surface-subtle);
   border-color: transparent;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .topbar-quiet-reset-summary:hover {
+    background: var(--surface-subtle);
+    color: var(--text-primary);
+  }
+
+  .nav-pill:hover {
+    color: var(--surface-header);
+    border-bottom-color: var(--border-control);
+  }
+
+  .topbar-utility-btn:hover {
+    background: var(--surface-subtle);
+    color: var(--surface-header);
+  }
+
+  .topbar :global(.topbar-account-btn):hover {
+    background: var(--surface-subtle);
+    border-color: transparent;
+  }
+
+  .year-readout:hover {
+    background: var(--surface-radar);
+  }
 }
 
 .topbar-guide-badge {
@@ -237,14 +269,15 @@
   box-shadow: var(--shadow-active);
   border: 1px solid var(--border-control);
   max-height: calc(100vh - 80px);
+  padding-bottom: calc(6px + env(safe-area-inset-bottom, 0px));
   overflow-y: auto;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
 }
 
-@supports (max-height: 100dvh) {
+@supports (max-height: 100svh) {
   .topbar-disclosure-panel {
-    max-height: calc(100dvh - var(--topbar-height, 64px) - 16px - env(safe-area-inset-bottom, 0px));
+    max-height: calc(100svh - var(--topbar-height, 64px) - 12px - env(safe-area-inset-bottom, 0px));
   }
 }
 
@@ -273,6 +306,7 @@
   font-size: var(--text-xs);
   max-width: 210px;
   cursor: pointer;
+  touch-action: manipulation;
 }
 
 .person-switcher option {
@@ -298,11 +332,8 @@
   text-decoration: none;
   letter-spacing: 0.02em;
   white-space: nowrap;
+  touch-action: manipulation;
   transition: background-color 0.14s ease;
-}
-
-.year-readout:hover {
-  background: var(--surface-radar);
 }
 
 .breadcrumb-strip {
@@ -499,7 +530,7 @@
   }
 
   .nav-pill:global(.active) {
-    font-weight: 600;
+    font-weight: 500;
     color: var(--radar-copresence);
   }
 
@@ -538,6 +569,7 @@
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
+  touch-action: manipulation;
   flex-shrink: 0;
   transition:
     background-color 0.14s ease,
@@ -584,16 +616,23 @@
     background: transparent;
     color: var(--surface-header);
     cursor: pointer;
+    touch-action: manipulation;
     flex-shrink: 0;
     transition:
       background-color 0.14s ease,
       color 0.14s ease;
   }
 
-  .topbar-mobile-icon-btn:hover,
   .topbar-mobile-icon-btn:global(.is-open) {
     background: var(--surface-subtle);
     color: var(--surface-header);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .topbar-mobile-icon-btn:hover {
+      background: var(--surface-subtle);
+      color: var(--surface-header);
+    }
   }
 
   .topbar-menu-active-mobile {
@@ -634,6 +673,10 @@
 
   .topbar-quiet-reset-summary {
     min-height: var(--control-height-touch);
+  }
+
+  .topbar-disclosure-panel :global(.topbar-account-divider) {
+    margin: 2px 0;
   }
 }
 

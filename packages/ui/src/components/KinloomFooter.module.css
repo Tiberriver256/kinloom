@@ -5,7 +5,7 @@
   width: 100%;
   max-width: 1180px;
   margin: 0 auto;
-  padding: 18px 26px 32px;
+  padding: 18px 26px calc(32px + env(safe-area-inset-bottom, 0px));
   border-top: 1px solid var(--border-decorative);
   display: flex;
   justify-content: space-between;
@@ -31,13 +31,26 @@
   font-size: var(--text-xs);
   color: var(--text-secondary);
   border-bottom: none;
+  border-radius: var(--radius-sm);
   text-decoration: underline dotted var(--border-control);
   text-underline-offset: 3px;
   text-decoration-thickness: 1px;
   padding: 2px 0;
+  touch-action: manipulation;
   transition:
     color 0.14s ease,
     text-decoration-color 0.14s ease;
+}
+
+.kinloom-footer-link[aria-current="page"] {
+  color: var(--radar-copresence);
+  text-decoration-style: solid;
+  text-decoration-color: var(--radar-copresence);
+}
+
+.kinloom-footer-link:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: 2px;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -58,11 +71,11 @@
 
 @media (max-width: 768px) {
   .kinloom-footer {
-    padding: 14px 14px 28px;
+    padding: 14px 14px calc(28px + env(safe-area-inset-bottom, 0px));
   }
 
   .kinloom-footer-link {
-    min-height: 44px;
+    min-height: var(--control-height-touch);
     display: inline-flex;
     align-items: center;
   }

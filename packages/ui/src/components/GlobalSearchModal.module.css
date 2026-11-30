@@ -10,7 +10,14 @@
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  padding: min(9vh, 72px) 16px 24px;
+  padding: min(9vh, 72px) 16px calc(24px + env(safe-area-inset-bottom, 0px));
+  overscroll-behavior: contain;
+}
+
+@supports (height: 100svh) {
+  :global(.global-search-backdrop) {
+    padding-top: min(9svh, 72px);
+  }
 }
 
 .global-search-card {
@@ -24,7 +31,12 @@
   border-radius: var(--radius-control);
   box-shadow: var(--shadow-modal);
   overflow: hidden;
-  transition: width 0.14s ease;
+}
+
+@supports (max-height: 100svh) {
+  .global-search-card {
+    max-height: min(78svh, 680px);
+  }
 }
 
 .global-search-header {
@@ -48,9 +60,13 @@
   border: none;
   background: transparent;
   font-family: var(--font-serif);
-  font-size: var(--text-base);
+  font-size: max(16px, var(--text-base));
   color: var(--text-primary);
   outline: none;
+}
+
+.global-search-close-btn {
+  touch-action: manipulation;
 }
 
 .global-search-close-mobile {
@@ -110,10 +126,19 @@
   color: var(--text-primary);
   text-align: left;
   cursor: pointer;
+  touch-action: manipulation;
   transition:
     border-color 0.14s ease,
     background-color 0.14s ease,
     color 0.14s ease;
+}
+
+.global-search-quick-action-btn:focus-visible,
+.global-search-preview-action-btn:focus-visible,
+.global-search-suggestion-chip:focus-visible,
+.global-search-clear-btn:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: 2px;
 }
 
 .global-search-quick-action-title {
@@ -161,6 +186,7 @@
 .global-search-item {
   display: block;
   width: 100%;
+  min-height: var(--control-height-touch);
   text-align: left;
   padding: 9px 10px;
   margin-bottom: 4px;
@@ -168,7 +194,13 @@
   border: none;
   border-left: 2px solid transparent;
   cursor: pointer;
+  touch-action: manipulation;
   color: var(--text-primary);
+}
+
+.global-search-item:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: -2px;
 }
 
 .global-search-item:global(.active) {
@@ -278,6 +310,7 @@
   font-family: var(--font-ui);
   font-size: var(--text-xs);
   cursor: pointer;
+  touch-action: manipulation;
   transition:
     border-color 0.14s ease,
     background-color 0.14s ease,
@@ -320,6 +353,7 @@
   font-family: var(--font-ui);
   font-size: var(--text-xs);
   cursor: pointer;
+  touch-action: manipulation;
   transition:
     border-color 0.14s ease,
     color 0.14s ease,
@@ -410,6 +444,15 @@
   .global-search-kbd-hint {
     display: none;
   }
+
+  .global-search-suggestion-chip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: var(--control-height-touch);
+    min-height: var(--control-height-touch);
+    padding: 8px 12px;
+  }
 }
 
 .global-search-input::-webkit-search-cancel-button {
@@ -432,10 +475,13 @@
   font-size: var(--text-lg);
   line-height: 1;
   cursor: pointer;
+  touch-action: manipulation;
   flex-shrink: 0;
 }
 
-.global-search-clear-btn:hover {
-  background: var(--surface-linen);
-  color: var(--surface-header);
+@media (hover: hover) and (pointer: fine) {
+  .global-search-clear-btn:hover {
+    background: var(--surface-linen);
+    color: var(--surface-header);
+  }
 }

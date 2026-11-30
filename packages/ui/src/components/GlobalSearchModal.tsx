@@ -274,6 +274,10 @@ export const GlobalSearchModal: React.FC = () => {
             ref={inputRef}
             type="search"
             role="combobox"
+            spellCheck={false}
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="none"
             aria-expanded={searchable && results.length > 0}
             aria-autocomplete="list"
             aria-controls={listboxId}
@@ -308,7 +312,10 @@ export const GlobalSearchModal: React.FC = () => {
             aria-label="Close search"
             onClick={closeSearch}
           >
-            <kbd className={joinClasses('kl-kbd', cx(searchModalStyles, 'global-search-close-desktop'))}>
+            <kbd
+              translate="no"
+              className={joinClasses('kl-kbd', cx(searchModalStyles, 'global-search-close-desktop'))}
+            >
               Esc
             </kbd>
             <span className={cx(searchModalStyles, 'global-search-close-mobile')}>Close</span>
@@ -452,7 +459,9 @@ export const GlobalSearchModal: React.FC = () => {
                                 activateShortcutAction(action);
                               }}
                             >
-                              <kbd className="kl-kbd">{action.key}</kbd>
+                              <kbd translate="no" className="kl-kbd">
+                                {action.key}
+                              </kbd>
                               <span>{action.label}</span>
                             </button>
                           ))}
@@ -554,10 +563,37 @@ export const GlobalSearchModal: React.FC = () => {
 
         <div className={cx(searchModalStyles, 'global-search-footer')}>
           <span className={cx(searchModalStyles, 'global-search-kbd-hint')}>
-            <kbd className="kl-kbd">↑</kbd>
-            <kbd className="kl-kbd">↓</kbd> navigate · <kbd className="kl-kbd">Enter</kbd> open ·{' '}
-            <kbd className="kl-kbd">T</kbd>/<kbd className="kl-kbd">M</kbd>/<kbd className="kl-kbd">K</kbd>{' '}
-            jump · <kbd className="kl-kbd">Esc</kbd> close
+            <kbd translate="no" className="kl-kbd">
+              ↑
+            </kbd>
+            <kbd translate="no" className="kl-kbd">
+              ↓
+            </kbd>{' '}
+            navigate ·{' '}
+            <kbd translate="no" className="kl-kbd">
+              Enter
+            </kbd>{' '}
+            open ·{' '}
+            <kbd translate="no" className="kl-kbd">
+              T
+            </kbd>
+            /
+            <kbd translate="no" className="kl-kbd">
+              M
+            </kbd>
+            /
+            <kbd translate="no" className="kl-kbd">
+              K
+            </kbd>{' '}
+            jump ·{' '}
+            <kbd translate="no" className="kl-kbd">
+              {'⌘\u00A0K'}
+            </kbd>{' '}
+            /{' '}
+            <kbd translate="no" className="kl-kbd">
+              Esc
+            </kbd>{' '}
+            close
           </span>
           <span>
             {searchable

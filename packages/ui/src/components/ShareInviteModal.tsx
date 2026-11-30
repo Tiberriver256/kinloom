@@ -2,6 +2,7 @@ import type React from 'react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
+import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
 import { cx } from '../lib/cx.js';
 import styles from './ShareInviteModal.module.css';
 import {
@@ -11,6 +12,7 @@ import {
   canUseNativeShare,
   copyToClipboard,
   isCoarsePointerMobile,
+  middleTruncateUrl,
   triggerNativeShare,
 } from './shareHelpers.js';
 
@@ -32,6 +34,22 @@ function buildPlainUrl(targetPath?: string): string {
   return `${origin}${cleanPath}`;
 }
 
+const CheckIcon: React.FC = () => (
+  <svg
+    width="16"
+    height="16"
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <path d="M3.2 8.5L6.5 11.8L13 4.8" />
+  </svg>
+);
+
 export const ShareInviteModal: React.FC<ShareInviteModalProps> = ({
   open,
   onClose,
@@ -52,13 +70,27 @@ export const ShareInviteModal: React.FC<ShareInviteModalProps> = ({
   const [loadingInvite, setLoadingInvite] = useState(false);
   const [inviteError, setInviteError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [copiedTarget, setCopiedTarget] = useState<'link' | 'message' | null>(null);
   const [manualCopyUrl, setManualCopyUrl] = useState<string | null>(null);
   const [isSharing, setIsSharing] = useState(false);
   const manualInputRef = useRef<HTMLInputElement | null>(null);
+  const copyResetTimerRef = useRef<number | null>(null);
+
+  const sheetRef = useDialogFocusTrap<HTMLDivElement>({
+    open,
+    onClose,
+  });
 
   const includeInvite = canMintInvite && !plainLinkOnly;
   const plainUrl = buildPlainUrl(mode === 'archive' ? '/' : targetPath);
   const effectiveUrl = includeInvite ? (inviteShareUrl ?? plainUrl) : plainUrl;
+
+  const clearCopiedTimer = useCallback(() => {
+    if (copyResetTimerRef.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(copyResetTimerRef.current);
+      copyResetTimerRef.current = null;
+    }
+  }, []);
 
   const loadPersonalInvite = useCallback(async () => {
     if (!canMintInvite || !dataSource.getOrCreatePersonalShareInvite) {
@@ -84,6 +116,8 @@ export const ShareInviteModal: React.FC<ShareInviteModalProps> = ({
 
   useEffect(() => {
     if (!open) {
+      clearCopiedTimer();
+      setCopiedTarget(null);
       setStatusMessage(null);
       setManualCopyUrl(null);
       setInviteError(null);
@@ -93,23 +127,13 @@ export const ShareInviteModal: React.FC<ShareInviteModalProps> = ({
     if (canMintInvite) {
       void loadPersonalInvite();
     }
-  }, [open, canMintInvite, loadPersonalInvite]);
+  }, [open, canMintInvite, loadPersonalInvite, clearCopiedTimer]);
 
   useEffect(() => {
-    if (!open) {
-      return;
-    }
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
     return () => {
-      window.removeEventListener('keydown', onKeyDown);
+      clearCopiedTimer();
     };
-  }, [open, onClose]);
+  }, [clearCopiedTimer]);
 
   if (!open) {
     return null;
@@ -129,6 +153,17 @@ export const ShareInviteModal: React.FC<ShareInviteModalProps> = ({
   const showSmsFallback = isCoarsePointerMobile() && !nativeShareAvailable;
   const linkReady = !includeInvite || Boolean(inviteShareUrl);
 
+  const markCopied = (target: 'link' | 'message'): void => {
+    clearCopiedTimer();
+    setCopiedTarget(target);
+    if (typeof window !== 'undefined') {
+      copyResetTimerRef.current = window.setTimeout(() => {
+        copyResetTimerRef.current = null;
+        setCopiedTarget(null);
+      }, 2200);
+    }
+  };
+
   const handleNativeShare = async () => {
     if (!linkReady || isSharing) {
       return;
@@ -146,6 +181,7 @@ export const ShareInviteModal: React.FC<ShareInviteModalProps> = ({
       } else if (outcome === 'unsupported') {
         const copied = await copyToClipboard(effectiveUrl);
         if (copied) {
+          markCopied('link');
           setStatusMessage('Link copied — ready to paste into a text or email.');
         } else {
           setManualCopyUrl(effectiveUrl);
@@ -157,15 +193,17 @@ export const ShareInviteModal: React.FC<ShareInviteModalProps> = ({
     }
   };
 
-  const handleCopy = async (value: string, label: string) => {
+  const handleCopy = async (value: string, label: string, target: 'link' | 'message') => {
     if (!linkReady) {
       return;
     }
     const ok = await copyToClipboard(value);
     if (ok) {
       setManualCopyUrl(null);
+      markCopied(target);
       setStatusMessage(label);
     } else {
+      setCopiedTarget(null);
       setManualCopyUrl(value);
       setStatusMessage('Could not copy automatically. Select and copy the link below.');
       setTimeout(() => {
@@ -174,6 +212,8 @@ export const ShareInviteModal: React.FC<ShareInviteModalProps> = ({
       }, 0);
     }
   };
+
+  const isPreparing = loadingInvite && includeInvite;
 
   const modalContent = (
     <div className={cx(styles, 'share-backdrop')} data-testid="share-invite-backdrop">
@@ -185,6 +225,7 @@ export const ShareInviteModal: React.FC<ShareInviteModalProps> = ({
         onClick={onClose}
       />
       <div
+        ref={sheetRef}
         className={cx(styles, 'share-sheet')}
         role="dialog"
         aria-modal="true"
@@ -220,7 +261,7 @@ export const ShareInviteModal: React.FC<ShareInviteModalProps> = ({
               <strong>They already have an account</strong>
               <span className={cx(styles, 'share-toggle-help')}>
                 {plainLinkOnly
-                  ? 'Sends a regular link — they will sign in as usual.'
+                  ? 'Sends a regular link — they’ll sign in as usual.'
                   : 'Includes a private family pass so they can read without signing in.'}
               </span>
             </span>
@@ -229,6 +270,7 @@ export const ShareInviteModal: React.FC<ShareInviteModalProps> = ({
               checked={plainLinkOnly}
               onChange={(e) => {
                 setPlainLinkOnly(e.target.checked);
+                setCopiedTarget(null);
                 setStatusMessage(null);
               }}
             />
@@ -243,8 +285,12 @@ export const ShareInviteModal: React.FC<ShareInviteModalProps> = ({
 
         {!nativeShareAvailable && (
           <div className={cx(styles, 'share-link-strip')} aria-live="polite">
-            <span className={cx(styles, 'share-link-text')}>
-              {loadingInvite && includeInvite ? 'Preparing link…' : effectiveUrl}
+            <span
+              className={cx(styles, 'share-link-text')}
+              translate={isPreparing ? undefined : 'no'}
+              title={isPreparing ? undefined : effectiveUrl}
+            >
+              {isPreparing ? 'Preparing link…' : middleTruncateUrl(effectiveUrl, 44)}
             </span>
           </div>
         )}
@@ -254,6 +300,8 @@ export const ShareInviteModal: React.FC<ShareInviteModalProps> = ({
             ref={manualInputRef}
             type="text"
             readOnly
+            translate="no"
+            spellCheck={false}
             value={manualCopyUrl}
             aria-label="Shareable link"
             className={cx(styles, 'share-manual-input')}
@@ -284,7 +332,7 @@ export const ShareInviteModal: React.FC<ShareInviteModalProps> = ({
                   void handleNativeShare();
                 }}
               >
-                {loadingInvite && includeInvite ? 'Preparing link…' : 'Send by Text or Email'}
+                {isPreparing ? 'Preparing link…' : 'Send by Text or Email'}
               </button>
               <button
                 type="button"
@@ -292,10 +340,17 @@ export const ShareInviteModal: React.FC<ShareInviteModalProps> = ({
                 disabled={!linkReady}
                 data-testid="share-copy-link-btn"
                 onClick={() => {
-                  void handleCopy(effectiveUrl, 'Link copied — ready to paste into a text or email.');
+                  void handleCopy(effectiveUrl, 'Link copied — ready to paste into a text or email.', 'link');
                 }}
               >
-                Copy Link
+                {copiedTarget === 'link' ? (
+                  <>
+                    <CheckIcon />
+                    <span>Link Copied</span>
+                  </>
+                ) : (
+                  'Copy Link'
+                )}
               </button>
             </>
           ) : (
@@ -307,10 +362,19 @@ export const ShareInviteModal: React.FC<ShareInviteModalProps> = ({
                 aria-busy={loadingInvite}
                 data-testid="share-copy-link-btn"
                 onClick={() => {
-                  void handleCopy(effectiveUrl, 'Link copied — ready to paste into a text or email.');
+                  void handleCopy(effectiveUrl, 'Link copied — ready to paste into a text or email.', 'link');
                 }}
               >
-                {loadingInvite && includeInvite ? 'Preparing link…' : 'Copy Link'}
+                {isPreparing ? (
+                  'Preparing link…'
+                ) : copiedTarget === 'link' ? (
+                  <>
+                    <CheckIcon />
+                    <span>Link Copied</span>
+                  </>
+                ) : (
+                  'Copy Link'
+                )}
               </button>
               <div className={cx(styles, 'share-btn-row')}>
                 <button
@@ -318,10 +382,21 @@ export const ShareInviteModal: React.FC<ShareInviteModalProps> = ({
                   className={cx(styles, 'share-btn-secondary')}
                   disabled={!linkReady}
                   onClick={() => {
-                    void handleCopy(copy.messageText, 'Invite message copied — paste into email or text.');
+                    void handleCopy(
+                      copy.messageText,
+                      'Invite message copied — paste into email or text.',
+                      'message'
+                    );
                   }}
                 >
-                  Copy Message
+                  {copiedTarget === 'message' ? (
+                    <>
+                      <CheckIcon />
+                      <span>Message Copied</span>
+                    </>
+                  ) : (
+                    'Copy Message'
+                  )}
                 </button>
                 <a
                   href={linkReady ? buildMailtoUrl(copy.emailSubject, copy.emailBody) : '#'}

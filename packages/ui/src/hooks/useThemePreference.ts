@@ -4,9 +4,11 @@ import {
   parseStoredThemePreference,
   type ResolvedTheme,
   resolveTheme,
+  THEME_CANVAS_COLORS,
   THEME_STORAGE_KEY,
   type ThemePreference,
   toColorSchemeMetaContent,
+  toThemeColorHex,
 } from '../lib/themeModel.js';
 
 const THEME_CHANGE_EVENT = 'kinloom-theme-change';
@@ -38,12 +40,12 @@ export function readStoredThemePreference(): ThemePreference {
   } catch {
     // Restricted storage falls back to any active DOM theme override.
   }
-  return parseStoredThemePreference(document.documentElement.dataset['theme']);
+  return parseStoredThemePreference(document.documentElement.getAttribute('data-theme'));
 }
 
 export function readResolvedDarkMode(): boolean {
   if (typeof document !== 'undefined') {
-    const domTheme = document.documentElement.dataset['theme'];
+    const domTheme = document.documentElement.getAttribute('data-theme');
     if (domTheme === 'dark' || domTheme === 'light') {
       return domTheme === 'dark';
     }
@@ -51,20 +53,55 @@ export function readResolvedDarkMode(): boolean {
   return readSystemPrefersDark();
 }
 
-export function applyThemeToDocument(preference: ThemePreference): void {
+function syncThemeColorMetas(preference: ThemePreference, resolvedTheme: ResolvedTheme): void {
+  const activeHex = toThemeColorHex(resolvedTheme);
+  const themeMetas = document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]');
+  if (themeMetas.length === 0) {
+    if (document.head) {
+      const created = document.createElement('meta');
+      created.setAttribute('name', 'theme-color');
+      created.setAttribute('content', activeHex);
+      document.head.append(created);
+    }
+    return;
+  }
+  for (const meta of themeMetas) {
+    if (preference !== 'system') {
+      meta.setAttribute('content', activeHex);
+      continue;
+    }
+    const media = (meta.getAttribute('media') ?? '').toLowerCase();
+    if (media.includes('prefers-color-scheme: dark')) {
+      meta.setAttribute('content', THEME_CANVAS_COLORS.dark);
+    } else if (media.includes('prefers-color-scheme: light')) {
+      meta.setAttribute('content', THEME_CANVAS_COLORS.light);
+    } else {
+      meta.setAttribute('content', activeHex);
+    }
+  }
+}
+
+export function applyThemeToDocument(
+  preference: ThemePreference,
+  systemIsDark: boolean = readSystemPrefersDark()
+): void {
   if (typeof document === 'undefined') {
     return;
   }
   const root = document.documentElement;
   if (preference === 'system') {
-    delete root.dataset['theme'];
+    root.removeAttribute('data-theme');
   } else {
-    root.dataset['theme'] = preference;
+    root.setAttribute('data-theme', preference);
   }
+  const resolvedTheme = resolveTheme(preference, systemIsDark);
+  root.style.colorScheme = resolvedTheme;
+
   const meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
   if (meta) {
     meta.content = toColorSchemeMetaContent(preference);
   }
+  syncThemeColorMetas(preference, resolvedTheme);
 }
 
 function persistThemePreference(preference: ThemePreference): void {
@@ -134,8 +171,8 @@ export function useThemePreference(): ThemePreferenceState {
   const [systemIsDark, setSystemIsDark] = useState<boolean>(() => readSystemPrefersDark());
 
   useEffect(() => {
-    applyThemeToDocument(preference);
-  }, [preference]);
+    applyThemeToDocument(preference, systemIsDark);
+  }, [preference, systemIsDark]);
 
   useEffect(() => {
     const onMediaChange = (event: MediaQueryListEvent): void => {

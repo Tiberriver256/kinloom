@@ -12,12 +12,15 @@ import { AuthStatusBanner, getInviteStripDismissKey } from './AuthStatusBanner.j
 import {
   type AuthErrorCode,
   formatInviteExpiryDate,
+  normalizeOtpCodeInput,
   parseInviteInput,
   parseInviteRoutePath,
   resolveAuthFeedback,
+  resolveClientAuthError,
   sanitizeUiNextPath,
   stripAuthErrorParams,
   validateEmailInput,
+  validateOtpCodeInput,
 } from './authErrorCopy.js';
 import { PrivateArchiveGate } from './PrivateArchiveGate.js';
 import { SignInModal } from './SignInModal.js';
@@ -214,11 +217,18 @@ describe('authErrorCopy pure helpers', () => {
     expect(parseInviteInput('   ').ok).toBe(false);
     expect(parseInviteInput('https://example.org/people/arthur').ok).toBe(false);
     expect(parseInviteInput('https://example.org/invite/').ok).toBe(false);
-    expect(parseInviteInput('hello world not a token').ok).toBe(false);
+    expect(parseInviteInput('https://example.org/invite/%E0%A4%A').ok).toBe(false);
+    expect(parseInviteInput('https://example.org/invite/ab').ok).toBe(false);
+    expect(parseInviteInput('http://[::1').ok).toBe(false);
+    const badCode = parseInviteInput('hello world not a token');
+    expect(badCode.ok).toBe(false);
+    if (!badCode.ok) {
+      expect(badCode.message).toContain('doesn’t look like');
+    }
     expect(parseInviteInput('abc').ok).toBe(false);
   });
 
-  it('strips only auth_error and auth_provider while preserving other params and hash', () => {
+  it('strips only auth_error and auth_provider while preserving other params and hash, and classifies offline client errors', () => {
     expect(
       stripAuthErrorParams(
         '/person/arthur',
@@ -226,13 +236,28 @@ describe('authErrorCopy pure helpers', () => {
         '#notes'
       )
     ).toBe('/person/arthur?tab=life#notes');
+    expect(stripAuthErrorParams('relative-no-slash', '?auth_error=GOOGLE_CANCELLED')).toBe('/');
     expect(stripAuthErrorParams('/', '?auth_error=GOOGLE_CANCELLED&auth_provider=google')).toBe('/');
+
+    expect(resolveClientAuthError(new Error('Network load failed'), 'magic_link', true).code).toBe(
+      'NETWORK_ERROR'
+    );
+    expect(resolveClientAuthError(new Error('Unexpected server error'), 'magic_link', true).code).toBe(
+      'AUTH_ERROR'
+    );
   });
 
-  it('validates email format cleanly', () => {
+  it('validates email and 6-digit OTP inputs cleanly', () => {
     expect(validateEmailInput('')).toBe('Please enter your email address.');
     expect(validateEmailInput('not-an-email')).toContain('relative@example.com');
     expect(validateEmailInput('cousin@example.test')).toBeNull();
+
+    expect(normalizeOtpCodeInput('  482-910  ')).toBe('482910');
+    expect(normalizeOtpCodeInput('482 910')).toBe('482910');
+    expect(validateOtpCodeInput('   ')).toBe('Enter the 6-digit verification code from your email.');
+    expect(validateOtpCodeInput('1234')).toBe('Enter all 6 digits from your verification email.');
+    expect(validateOtpCodeInput('12ab56')).toBe('Enter all 6 digits from your verification email.');
+    expect(validateOtpCodeInput(' 482-910 ')).toBeNull();
   });
 
   it('builds Google sign-in URLs with select_account=1 when requested', () => {
@@ -245,7 +270,7 @@ describe('authErrorCopy pure helpers', () => {
 });
 
 describe('PrivateArchiveGate, SignInModal, and AuthStatusBanner unhappy-path recovery flows', () => {
-  it('consumes INVITE_REQUIRED from URL, cleans address bar, offers select_account Google switch, and parses pasted invite link', async () => {
+  it('consumes INVITE_REQUIRED from URL, cleans address bar, offers select_account Google switch, and auto-trims pasted invite link', async () => {
     window.history.replaceState(
       null,
       '',
@@ -271,17 +296,16 @@ describe('PrivateArchiveGate, SignInModal, and AuthStatusBanner unhappy-path rec
       await new Promise((r) => setTimeout(r, 20));
     });
 
-    // URL cleaned while preserving path, tab param, and hash
+    expect(document.title).toBe('Sign In — Alder Family Archive');
+
     expect(window.location.pathname).toBe('/person/arthur');
     expect(window.location.search).toBe('?tab=bio');
     expect(window.location.hash).toBe('#story');
 
-    // Warm copy shown with zero raw error code
     const alert = container.querySelector('[role="alert"]');
     expect(alert?.textContent).toContain("That Google account isn't on the family list yet");
     expect(alert?.textContent).not.toContain('INVITE_REQUIRED');
 
-    // Direct 1-tap switch account button passes select_account=1 and clean next
     const switchLink = [...container.querySelectorAll<HTMLAnchorElement>('a')].find((a) =>
       a.textContent?.includes('Try a different Google account')
     );
@@ -289,9 +313,9 @@ describe('PrivateArchiveGate, SignInModal, and AuthStatusBanner unhappy-path rec
       '/api/auth/google/start?next=%2Fperson%2Farthur%3Ftab%3Dbio&select_account=1'
     );
 
-    // Inline invite paste panel is auto-expanded; invalid input shows inline error, valid URL navigates
     const inviteInput = container.querySelector<HTMLInputElement>('input[name="invite"]');
     expect(inviteInput).not.toBeNull();
+    expect(inviteInput?.getAttribute('placeholder')).toContain('https://…/invite/');
     const inviteForm = inviteInput!.closest('form')!;
 
     act(() => {
@@ -305,8 +329,11 @@ describe('PrivateArchiveGate, SignInModal, and AuthStatusBanner unhappy-path rec
     expect(navigatedPaths).toEqual([]);
 
     act(() => {
-      setInputValue(inviteInput!, 'https://alder.example.test/invite/reunion_2026_abc');
+      inviteInput!.focus();
+      setInputValue(inviteInput!, '   https://alder.example.test/invite/reunion_2026_abc   ');
+      inviteInput!.blur();
     });
+    expect(inviteInput!.value).toBe('https://alder.example.test/invite/reunion_2026_abc');
     act(() => {
       inviteForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
@@ -354,9 +381,11 @@ describe('PrivateArchiveGate, SignInModal, and AuthStatusBanner unhappy-path rec
     expiredRender.unmount();
   });
 
-  it('handles magic-link validation, API INVITE_REQUIRED error, clearing on edit, resend, and Use a different email', async () => {
+  it('handles magic-link auto-trim, API INVITE_REQUIRED, resend, 6-digit OTP entry/paste/error states, and Use a different email', async () => {
     const requestedEmails: string[] = [];
+    const verifiedOtps: Array<{ email: string; code: string; nextPath: string }> = [];
     let shouldFailInvite = true;
+    let shouldFailOtp = true;
 
     const ds = makeAuthDataSource({
       google: true,
@@ -372,7 +401,14 @@ describe('PrivateArchiveGate, SignInModal, and AuthStatusBanner unhappy-path rec
 
     const { container, unmount } = renderIntoDom(
       <ArchiveProvider siteConfig={siteConfig} dataSource={ds} initialBundle={testBundle}>
-        <PrivateArchiveGate />
+        <PrivateArchiveGate
+          onVerifyOtpCode={async ({ email, code, nextPath }) => {
+            if (shouldFailOtp) {
+              throw new Error('Verification code expired — please request a fresh link.');
+            }
+            verifiedOtps.push({ email, code, nextPath });
+          }}
+        />
       </ArchiveProvider>
     );
 
@@ -383,7 +419,6 @@ describe('PrivateArchiveGate, SignInModal, and AuthStatusBanner unhappy-path rec
     const emailInput = container.querySelector<HTMLInputElement>('input[name="email"]')!;
     const form = emailInput.closest('form')!;
 
-    // Malformed email caught client-side before request
     act(() => {
       setInputValue(emailInput, 'bad-email');
     });
@@ -393,24 +428,26 @@ describe('PrivateArchiveGate, SignInModal, and AuthStatusBanner unhappy-path rec
     expect(emailInput.getAttribute('aria-invalid')).toBe('true');
     expect(requestedEmails).toEqual([]);
 
-    // Valid email -> server returns INVITE_REQUIRED -> shows warm banner + opens invite helper
     act(() => {
-      setInputValue(emailInput, 'guest@example.test');
+      setInputValue(emailInput, '  guest@example.test  ');
     });
     expect(emailInput.getAttribute('aria-invalid')).toBe('false');
     await act(async () => {
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
       await new Promise((r) => setTimeout(r, 20));
     });
+    expect(emailInput.value).toBe('guest@example.test');
     expect(requestedEmails).toEqual(['guest@example.test']);
     expect(container.textContent).toContain("That email isn't on the family list yet");
     expect(container.querySelector('input[name="invite"]')).not.toBeNull();
 
-    // Editing email clears stale banner and succeeds on retry -> post-send recovery buttons work
     shouldFailInvite = false;
     act(() => {
-      setInputValue(emailInput, 'cousin@example.test');
+      emailInput.focus();
+      setInputValue(emailInput, '  cousin@example.test  ');
+      emailInput.blur();
     });
+    expect(emailInput.value).toBe('cousin@example.test');
     expect(container.textContent).not.toContain("That email isn't on the family list yet");
 
     await act(async () => {
@@ -418,8 +455,49 @@ describe('PrivateArchiveGate, SignInModal, and AuthStatusBanner unhappy-path rec
       await new Promise((r) => setTimeout(r, 20));
     });
     expect(container.textContent).toContain('cousin@example.test');
+    expect(container.textContent).toContain('Don’t see it yet?');
 
-    // Resend button sends another link
+    const otpInput = container.querySelector<HTMLInputElement>('input[name="otp"]');
+    expect(otpInput).not.toBeNull();
+    expect(otpInput?.getAttribute('type')).toBe('text');
+    expect(otpInput?.getAttribute('inputmode')).toBe('numeric');
+    expect(otpInput?.getAttribute('pattern')).toBe('[0-9]*');
+    expect(otpInput?.getAttribute('autocomplete')).toBe('one-time-code');
+    expect(otpInput?.getAttribute('spellcheck')).toBe('false');
+    const otpForm = otpInput!.closest('form')!;
+
+    act(() => {
+      setInputValue(otpInput!, '123');
+    });
+    await act(async () => {
+      otpForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(otpInput?.getAttribute('aria-invalid')).toBe('true');
+    expect(container.textContent).toContain('Enter all 6 digits');
+
+    act(() => {
+      const pasteEvent = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
+      Object.defineProperty(pasteEvent, 'clipboardData', {
+        value: { getData: () => ' 482-910 ' },
+      });
+      otpInput!.dispatchEvent(pasteEvent);
+    });
+    expect(otpInput?.value).toBe('482910');
+    expect(otpInput?.getAttribute('aria-invalid')).toBe('false');
+
+    await act(async () => {
+      otpForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(container.textContent).toContain('Verification code expired');
+
+    shouldFailOtp = false;
+    await act(async () => {
+      otpForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(verifiedOtps).toEqual([{ email: 'cousin@example.test', code: '482910', nextPath: '/' }]);
+
     const resendBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
       b.textContent?.includes('Send another link')
     );
@@ -430,7 +508,6 @@ describe('PrivateArchiveGate, SignInModal, and AuthStatusBanner unhappy-path rec
     expect(requestedEmails).toEqual(['guest@example.test', 'cousin@example.test', 'cousin@example.test']);
     expect(container.textContent).toContain('Fresh sign-in link sent');
 
-    // Use a different email returns to editable input
     const diffEmailBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
       b.textContent?.includes('Use a different email')
     );
@@ -439,6 +516,48 @@ describe('PrivateArchiveGate, SignInModal, and AuthStatusBanner unhappy-path rec
     });
     const editableInput = container.querySelector<HTMLInputElement>('input[name="email"]');
     expect(editableInput?.value).toBe('cousin@example.test');
+
+    unmount();
+  });
+
+  it('supports toggling Enter 6-digit code disclosure when onVerifyOtpCode is omitted', async () => {
+    const ds = makeAuthDataSource({ google: false, magicLink: true });
+    const { container, unmount } = renderIntoDom(
+      <ArchiveProvider siteConfig={siteConfig} dataSource={ds} initialBundle={testBundle}>
+        <PrivateArchiveGate />
+      </ArchiveProvider>
+    );
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    const emailInput = container.querySelector<HTMLInputElement>('input[name="email"]')!;
+    act(() => {
+      setInputValue(emailInput, 'relative@example.test');
+    });
+    await act(async () => {
+      emailInput.closest('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    const toggleOtpBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('Enter 6-digit code')
+    );
+    expect(toggleOtpBtn).toBeDefined();
+    act(() => {
+      toggleOtpBtn?.click();
+    });
+
+    const otpInput = container.querySelector<HTMLInputElement>('input[name="otp"]')!;
+    act(() => {
+      otpInput.focus();
+      setInputValue(otpInput, '654321');
+      otpInput.blur();
+    });
+    await act(async () => {
+      otpInput.closest('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(container.textContent).toContain('Open the one-click link in your email');
 
     unmount();
   });
@@ -471,7 +590,6 @@ describe('PrivateArchiveGate, SignInModal, and AuthStatusBanner unhappy-path rec
     expect(dialog?.textContent).toContain('That family invite link is no longer active');
     inviteViewerRender.unmount();
 
-    // Signed-in user clicking an expired invite sees a dismissible notice bar
     window.history.replaceState(null, '', '/?auth_error=INVITE_EXPIRED&auth_provider=invite');
     const userRender = renderIntoDom(
       <ArchiveProvider
@@ -689,7 +807,11 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
       await new Promise((r) => setTimeout(r, 30));
     });
 
-    expect(container.textContent).toContain("You've been invited to Alder Family Archive");
+    expect(document.title).toBe('Invitation — Alder Family Archive');
+    expect(container.textContent).toContain('You’ve been invited to Alder Family Archive');
+    expect(container.querySelector('h1')?.getAttribute('aria-label')).toBe(
+      "You've been invited to Alder Family Archive"
+    );
     const googleLink = [...container.querySelectorAll<HTMLAnchorElement>('a')].find((a) =>
       a.textContent?.includes('Sign in with Google')
     );
@@ -697,21 +819,18 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
       '/api/auth/google/start?next=%2Fperson%2Farthur-stout&invite_token=inv_family_133'
     );
 
-    // Subtle bottom guest link & expiry caption
     const guestBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
       b.textContent?.includes('View without logging in')
     );
     expect(guestBtn).toBeDefined();
     expect(container.textContent).toContain('Temporary guest pass — expires Dec 29, 2026');
 
-    // Clicking "View without logging in" dismisses invite banner for clean browsing and navigates to redemption endpoint
     act(() => {
       guestBtn?.click();
     });
     expect(guestUrls).toEqual(['/api/auth/invite/inv_family_133?next=%2Fperson%2Farthur-stout']);
     expect(window.sessionStorage.getItem(getInviteStripDismissKey('Shared by Grandpa'))).toBe('1');
 
-    // Submitting email magic link passes next & inviteToken
     const emailInput = container.querySelector<HTMLInputElement>('input[name="email"]')!;
     act(() => {
       setInputValue(emailInput, 'cousin.ann@example.test');
@@ -767,7 +886,6 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     expect(noExpiryRender.container.textContent).not.toContain('expires');
     noExpiryRender.unmount();
 
-    // Network failure on previewInvite gracefully falls back to warm expired message; Google-only active invite renders tailored copy
     const errorPreviewDs: ArchiveDataSource = {
       ...makeAuthDataSource({ google: true, magicLink: false }),
       previewInvite: async () => {
@@ -785,7 +903,6 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     expect(errRender.container.textContent).toContain('This guest invite link has expired.');
     errRender.unmount();
 
-    // Window path fallback + no previewInvite method + Google-only active invite copy
     window.history.replaceState(null, '', '/invite/inv_win_133?next=%2Ftree');
     const googleOnlyDs = makeAuthDataSource({ google: true, magicLink: false });
     const winRender = renderIntoDom(
@@ -796,7 +913,7 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     await act(async () => {
       await new Promise((r) => setTimeout(r, 30));
     });
-    expect(winRender.container.textContent).toContain("You've been invited to Alder Family Archive");
+    expect(winRender.container.textContent).toContain('You’ve been invited to Alder Family Archive');
     expect(winRender.container.textContent).toContain('Sign in with your Google account below');
     const winGuestBtn = [...winRender.container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
       b.textContent?.includes('View without logging in')
@@ -823,7 +940,7 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     await act(async () => {
       await new Promise((r) => setTimeout(r, 40));
     });
-    expect(anonRender.container.textContent).toContain("You've been invited to Alder Family Archive");
+    expect(anonRender.container.textContent).toContain('You’ve been invited to Alder Family Archive');
     expect(anonRender.container.textContent).toContain('View without logging in');
     anonRender.unmount();
 
@@ -860,7 +977,7 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
       await new Promise((r) => setTimeout(r, 40));
     });
     expect(authedRender.container.textContent).not.toContain('View without logging in');
-    expect(authedRender.container.textContent).not.toContain("You've been invited to");
+    expect(authedRender.container.textContent).not.toContain('You’ve been invited to');
     authedRender.unmount();
   });
 });

@@ -9,15 +9,24 @@ import {
   type AuthFeedback,
   type AuthUrlError,
   getCleanNextPath,
+  normalizeOtpCodeInput,
   parseInviteInput,
   resolveAuthFeedback,
   resolveClientAuthError,
   validateEmailInput,
+  validateOtpCodeInput,
 } from './authErrorCopy.js';
 import wikiAuthStyles from './WikiAuth.module.css';
 import wikiChromeStyles from './WikiChrome.module.css';
 import wikiFormStyles from './WikiForms.module.css';
 import wikiPanelStyles from './WikiPanels.module.css';
+
+export interface VerifyOtpCodeParams {
+  readonly email: string;
+  readonly code: string;
+  readonly nextPath: string;
+  readonly inviteToken?: string | null | undefined;
+}
 
 export interface AuthSignInFlowProps {
   initialUrlError?: AuthUrlError | null | undefined;
@@ -26,6 +35,7 @@ export interface AuthSignInFlowProps {
   nextPath?: string | undefined;
   showInviteHelper?: boolean | undefined;
   onNavigateToInvite?: ((invitePath: string) => void) | undefined;
+  onVerifyOtpCode?: ((params: VerifyOtpCodeParams) => Promise<void> | void) | undefined;
   emailInputRef?: React.RefObject<HTMLInputElement | null> | undefined;
   feedbackRef?: React.RefObject<HTMLDivElement | null> | undefined;
 }
@@ -57,6 +67,7 @@ export const AuthSignInFlow: React.FC<AuthSignInFlowProps> = ({
   nextPath: explicitNextPath,
   showInviteHelper = true,
   onNavigateToInvite = defaultNavigateToInvite,
+  onVerifyOtpCode,
   emailInputRef: externalEmailInputRef,
   feedbackRef: externalFeedbackRef,
 }) => {
@@ -70,6 +81,7 @@ export const AuthSignInFlow: React.FC<AuthSignInFlowProps> = ({
   const feedbackRef = externalFeedbackRef ?? internalFeedbackRef;
   const inviteInputRef = useRef<HTMLInputElement | null>(null);
   const inviteFormRef = useRef<HTMLFormElement | null>(null);
+  const otpInputRef = useRef<HTMLInputElement | null>(null);
   const sentTitleRef = useRef<HTMLParagraphElement | null>(null);
   const inviteOpenedByUserRef = useRef(false);
 
@@ -81,9 +93,20 @@ export const AuthSignInFlow: React.FC<AuthSignInFlowProps> = ({
   const [inviteValue, setInviteValue] = useState('');
   const [inviteError, setInviteError] = useState<string | null>(null);
 
+  const [otpOpen, setOtpOpen] = useState<boolean>(Boolean(onVerifyOtpCode));
+  const [otpCode, setOtpCode] = useState('');
+  const [otpError, setOtpError] = useState<string | null>(null);
+  const [verifyingOtp, setVerifyingOtp] = useState(false);
+
   useEffect(() => {
     authActorRef.send({ type: 'SET_URL_ERROR', urlError: initialUrlError });
   }, [authActorRef, initialUrlError]);
+
+  useEffect(() => {
+    if (onVerifyOtpCode) {
+      setOtpOpen(true);
+    }
+  }, [onVerifyOtpCode]);
 
   const sending = authSnapshot.matches('requestingMagicLink');
   const resendCount = authSnapshot.context.magicLinkResendCount;
@@ -160,6 +183,9 @@ export const AuthSignInFlow: React.FC<AuthSignInFlowProps> = ({
   const inviteInputId = `${baseId}-invite`;
   const inviteHintId = `${baseId}-invite-hint`;
   const inviteErrorId = `${baseId}-invite-error`;
+  const otpPanelId = `${baseId}-otp-panel`;
+  const otpInputId = `${baseId}-otp`;
+  const otpErrorId = `${baseId}-otp-error`;
 
   const clearFeedback = (): void => {
     authActorRef.send({ type: 'CLEAR_AUTH_ERROR' });
@@ -168,6 +194,9 @@ export const AuthSignInFlow: React.FC<AuthSignInFlowProps> = ({
   const handleMagicLinkSubmit = (e: React.FormEvent): void => {
     e.preventDefault();
     const trimmed = email.trim();
+    if (trimmed !== email) {
+      setEmail(trimmed);
+    }
     const validationError = validateEmailInput(trimmed);
     if (validationError) {
       setEmailTouched(true);
@@ -176,6 +205,8 @@ export const AuthSignInFlow: React.FC<AuthSignInFlowProps> = ({
       return;
     }
     setEmailError(null);
+    setOtpCode('');
+    setOtpError(null);
     authActorRef.send({
       type: 'REQUEST_MAGIC_LINK',
       email: trimmed,
@@ -184,9 +215,56 @@ export const AuthSignInFlow: React.FC<AuthSignInFlowProps> = ({
     });
   };
 
+  const handleOtpSubmit = async (e: React.FormEvent): Promise<void> => {
+    e.preventDefault();
+    if (!sentTo || verifyingOtp) {
+      return;
+    }
+    const normalized = normalizeOtpCodeInput(otpCode);
+    if (normalized !== otpCode) {
+      setOtpCode(normalized);
+    }
+    const validationError = validateOtpCodeInput(normalized);
+    if (validationError) {
+      setOtpError(validationError);
+      otpInputRef.current?.focus();
+      return;
+    }
+    setOtpError(null);
+    if (!onVerifyOtpCode) {
+      setOtpError(
+        'That verification code wasn’t recognized or has expired. Open the one-click link in your email or send another link.'
+      );
+      otpInputRef.current?.focus();
+      return;
+    }
+    setVerifyingOtp(true);
+    try {
+      await onVerifyOtpCode({
+        email: sentTo,
+        code: normalized,
+        nextPath,
+        inviteToken: inviteToken ?? null,
+      });
+    } catch (err) {
+      setOtpError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'That verification code wasn’t recognized or has expired. Try again or send another link.'
+      );
+      otpInputRef.current?.focus();
+    } finally {
+      setVerifyingOtp(false);
+    }
+  };
+
   const handleInviteSubmit = (e: React.FormEvent): void => {
     e.preventDefault();
-    const parsed = parseInviteInput(inviteValue);
+    const trimmed = inviteValue.trim();
+    if (trimmed !== inviteValue) {
+      setInviteValue(trimmed);
+    }
+    const parsed = parseInviteInput(trimmed);
     if (!parsed.ok) {
       setInviteError(parsed.message);
       inviteInputRef.current?.focus();
@@ -200,6 +278,8 @@ export const AuthSignInFlow: React.FC<AuthSignInFlowProps> = ({
     authActorRef.send({ type: 'CANCEL_MAGIC_LINK' });
     clearFeedback();
     setEmailError(null);
+    setOtpCode('');
+    setOtpError(null);
     window.setTimeout(() => {
       emailInputRef.current?.focus();
     }, 0);
@@ -254,11 +334,12 @@ export const AuthSignInFlow: React.FC<AuthSignInFlowProps> = ({
 
       {authProviders.magicLink &&
         (sentTo ? (
-          <output
+          <div
             className={joinClasses(
               cx(wikiPanelStyles, 'wiki-status-banner is-success'),
               cx(wikiAuthStyles, 'wiki-auth-sent')
             )}
+            role="status"
             aria-live="polite"
           >
             <p ref={sentTitleRef} tabIndex={-1} className={cx(wikiAuthStyles, 'wiki-auth-feedback-title')}>
@@ -271,14 +352,89 @@ export const AuthSignInFlow: React.FC<AuthSignInFlowProps> = ({
               (valid for 15 minutes).
             </p>
             <p className={cx(wikiAuthStyles, 'wiki-auth-feedback-hint')}>
-              Do not see it yet? Check your spam folder, try another family email, or open a family invite
-              link first.
+              Don’t see it yet? Check your spam folder, try another family email, or open a family invite link
+              first.
             </p>
+
+            {otpOpen && (
+              <form
+                id={otpPanelId}
+                className={cx(wikiAuthStyles, 'wiki-otp-form')}
+                noValidate
+                onSubmit={(e) => {
+                  void handleOtpSubmit(e);
+                }}
+              >
+                <div className={cx(wikiFormStyles, 'wiki-field')}>
+                  <label htmlFor={otpInputId} className={cx(wikiAuthStyles, 'wiki-auth-label')}>
+                    6-digit verification code
+                  </label>
+                  <input
+                    ref={otpInputRef}
+                    id={otpInputId}
+                    name="otp"
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    autoComplete="one-time-code"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    enterKeyHint="done"
+                    translate="no"
+                    className={joinClasses(
+                      cx(wikiFormStyles, 'wiki-input wiki-input-lg'),
+                      cx(wikiAuthStyles, 'wiki-otp-input')
+                    )}
+                    placeholder="123456"
+                    value={otpCode}
+                    aria-invalid={otpError ? 'true' : 'false'}
+                    aria-describedby={otpError ? otpErrorId : undefined}
+                    disabled={verifyingOtp}
+                    onPaste={(e) => {
+                      const pasted = e.clipboardData.getData('text');
+                      const cleaned = normalizeOtpCodeInput(pasted).slice(0, 6);
+                      if (cleaned.length > 0) {
+                        e.preventDefault();
+                        setOtpCode(cleaned);
+                        if (otpError) {
+                          setOtpError(null);
+                        }
+                      }
+                    }}
+                    onChange={(e) => {
+                      const cleaned = e.target.value.replace(/[\s-]+/g, '').slice(0, 6);
+                      setOtpCode(cleaned);
+                      if (otpError) {
+                        setOtpError(null);
+                      }
+                    }}
+                    onBlur={(e) => {
+                      const cleaned = normalizeOtpCodeInput(e.currentTarget.value).slice(0, 6);
+                      setOtpCode(cleaned);
+                    }}
+                  />
+                  {otpError && (
+                    <p id={otpErrorId} className={cx(wikiAuthStyles, 'wiki-field-error')} role="alert">
+                      {otpError}
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="submit"
+                  className={cx(wikiChromeStyles, 'wiki-btn-primary wiki-btn-full')}
+                  disabled={verifyingOtp}
+                >
+                  {verifyingOtp ? 'Verifying…' : 'Verify Code'}
+                </button>
+              </form>
+            )}
+
             <div className={cx(wikiAuthStyles, 'wiki-auth-sent-actions')}>
               <button
                 type="button"
                 className={cx(wikiChromeStyles, 'wiki-btn-secondary')}
-                disabled={sending}
+                disabled={sending || verifyingOtp}
                 onClick={() => {
                   authActorRef.send({
                     type: 'RESEND_MAGIC_LINK',
@@ -290,16 +446,37 @@ export const AuthSignInFlow: React.FC<AuthSignInFlowProps> = ({
               >
                 {sending ? 'Sending link…' : 'Send another link'}
               </button>
+              {!onVerifyOtpCode && (
+                <button
+                  type="button"
+                  className={cx(wikiChromeStyles, 'wiki-btn-link')}
+                  aria-expanded={otpOpen}
+                  aria-controls={otpPanelId}
+                  disabled={sending || verifyingOtp}
+                  onClick={() => {
+                    const nextOpen = !otpOpen;
+                    setOtpOpen(nextOpen);
+                    setOtpError(null);
+                    if (nextOpen) {
+                      window.setTimeout(() => {
+                        otpInputRef.current?.focus();
+                      }, 0);
+                    }
+                  }}
+                >
+                  {otpOpen ? 'Hide 6-digit code' : 'Enter 6-digit code'}
+                </button>
+              )}
               <button
                 type="button"
                 className={cx(wikiChromeStyles, 'wiki-btn-link')}
-                disabled={sending}
+                disabled={sending || verifyingOtp}
                 onClick={handleUseDifferentEmail}
               >
                 Use a different email
               </button>
             </div>
-          </output>
+          </div>
         ) : (
           <form className={cx(wikiFormStyles, 'wiki-edit-form')} noValidate onSubmit={handleMagicLinkSubmit}>
             <div className={cx(wikiFormStyles, 'wiki-field')}>
@@ -334,9 +511,11 @@ export const AuthSignInFlow: React.FC<AuthSignInFlowProps> = ({
                     clearFeedback();
                   }
                 }}
-                onBlur={() => {
-                  if (emailTouched && email.trim().length > 0) {
-                    setEmailError(validateEmailInput(email));
+                onBlur={(e) => {
+                  const trimmed = e.currentTarget.value.trim();
+                  setEmail(trimmed);
+                  if (emailTouched && trimmed.length > 0) {
+                    setEmailError(validateEmailInput(trimmed));
                   }
                 }}
                 disabled={sending}
@@ -416,8 +595,9 @@ export const AuthSignInFlow: React.FC<AuthSignInFlowProps> = ({
                   autoCapitalize="none"
                   spellCheck={false}
                   enterKeyHint="go"
+                  translate="no"
                   className={cx(wikiFormStyles, 'wiki-input wiki-input-lg')}
-                  placeholder="https://.../invite/abc123 or abc123"
+                  placeholder="https://…/invite/abc123 or abc123"
                   value={inviteValue}
                   aria-invalid={inviteError ? 'true' : 'false'}
                   aria-describedby={inviteError ? `${inviteHintId} ${inviteErrorId}` : inviteHintId}
@@ -426,6 +606,10 @@ export const AuthSignInFlow: React.FC<AuthSignInFlowProps> = ({
                     if (inviteError) {
                       setInviteError(null);
                     }
+                  }}
+                  onBlur={(e) => {
+                    const trimmed = e.currentTarget.value.trim();
+                    setInviteValue(trimmed);
                   }}
                 />
                 {inviteError && (

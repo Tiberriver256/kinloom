@@ -156,6 +156,7 @@ export const ExplorerTopBar: React.FC = () => {
   const handleTopBarShare = () => {
     setAccountOpen(false);
     setMoreOpen(false);
+    setGuideOpen(false);
     setShareModalMode(isShareableSubpage ? 'page' : 'archive');
   };
   const memberLabel = session?.displayName || session?.email || 'Member';
@@ -277,6 +278,7 @@ export const ExplorerTopBar: React.FC = () => {
   const handleOpenSources = (): void => {
     setAccountOpen(false);
     setGuideOpen(false);
+    setMoreOpen(false);
     openSourceReader({ sourceId: featuredDocumentId ?? '' });
   };
 
@@ -528,9 +530,13 @@ export const ExplorerTopBar: React.FC = () => {
             className={cx(topBarStyles, 'topbar-utility-btn nav-search-btn nav-pill-desktop-only')}
             onClick={openSearch}
             aria-label={KINLOOM_VOCABULARY.nav.searchDesktop}
+            aria-keyshortcuts="/ Meta+K Control+K"
             title={KINLOOM_VOCABULARY.nav.searchTooltip}
           >
-            <span>Search</span> <kbd className="kl-kbd">/</kbd>
+            <span>Search</span>{' '}
+            <kbd translate="no" className="kl-kbd">
+              /
+            </kbd>
           </button>
 
           {canShowTopBarShare && (
@@ -692,6 +698,8 @@ export const ExplorerTopBar: React.FC = () => {
                     : `Account menu for ${memberLabel}`
                 }
                 onClick={() => {
+                  setMoreOpen(false);
+                  setGuideOpen(false);
                   setAccountOpen((open) => !open);
                 }}
               >
@@ -733,6 +741,8 @@ export const ExplorerTopBar: React.FC = () => {
                   activeOverflowSection ? `Archive menu (${activeOverflowSection.label})` : 'Archive menu'
                 }
                 onClick={() => {
+                  setMoreOpen(false);
+                  setGuideOpen(false);
                   setAccountOpen((open) => !open);
                 }}
               >
@@ -1103,6 +1113,7 @@ export const ExplorerTopBar: React.FC = () => {
                 aria-controls={guideMenuId}
                 onClick={() => {
                   setAccountOpen(false);
+                  setMoreOpen(false);
                   setChapterPickerOpen(false);
                   setGuideOpen((open) => !open);
                 }}

@@ -1,5 +1,5 @@
 /**
- * Cross-browser sharing, honest 3-tier clipboard copy, and privacy-safe copy helpers (#129).
+ * Cross-browser sharing, honest 3-tier clipboard copy, URL middle-truncation, and privacy-safe copy helpers.
  */
 
 export interface SharePayload {
@@ -26,6 +26,20 @@ export function isIosUserAgent(): boolean {
     return false;
   }
   return /iPad|iPhone|iPod/i.test(navigator.userAgent);
+}
+
+/**
+ * Middle-truncates long invite or deep-link URLs with a single Unicode horizontal ellipsis (`…`, U+2026)
+ * so both the origin/host and the trailing invite token or `?next=` target remain legible at a glance.
+ */
+export function middleTruncateUrl(url: string, maxChars = 46): string {
+  const clean = url.trim();
+  if (clean.length <= maxChars || maxChars < 12) {
+    return clean;
+  }
+  const headLen = Math.ceil((maxChars - 1) * 0.56);
+  const tailLen = Math.max(8, maxChars - 1 - headLen);
+  return `${clean.slice(0, headLen)}…${clean.slice(clean.length - tailLen)}`;
 }
 
 /**
@@ -132,8 +146,8 @@ export function buildShareCopy(params: {
         : 'Send a link so family can explore our stories, photos, and family tree.';
     const intro =
       params.isPrivate && params.includeInvite
-        ? `Thought you'd enjoy seeing our ${archive} — lots of photos and family stories in here. Tap the link to look around, no sign-in needed:`
-        : `Thought you'd enjoy seeing our ${archive} — lots of photos and family stories in here:`;
+        ? `Thought you’d enjoy seeing our ${archive} — lots of photos and family stories in here. Tap the link to look around, no sign-in needed:`
+        : `Thought you’d enjoy seeing our ${archive} — lots of photos and family stories in here:`;
     return {
       modalTitle,
       modalSubtitle,
@@ -155,7 +169,7 @@ export function buildShareCopy(params: {
         : 'Send a direct link to this page so family can read it.';
 
   const intro = safePageTitle
-    ? `Thought you'd like seeing ${safePageTitle} in our ${archive}:`
+    ? `Thought you’d like seeing ${safePageTitle} in our ${archive}:`
     : `I wanted to share a page from our ${archive} with you:`;
   const inviteNote = params.isPrivate && params.includeInvite ? '\n\nNo sign-in needed to read it.' : '';
 

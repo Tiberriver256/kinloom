@@ -16,6 +16,7 @@ import {
   buildSmsUrl,
   copyToClipboard,
   isCoarsePointerMobile,
+  middleTruncateUrl,
   triggerNativeShare,
 } from './shareHelpers.js';
 
@@ -62,7 +63,7 @@ afterEach(() => {
 });
 
 describe('shareHelpers & ShareInviteModal (#129)', () => {
-  it('redacts living-person names in share copy, handles archive/public modes, and encodes mailto/sms safely', () => {
+  it('redacts living-person names in share copy, middle-truncates long URLs with Unicode ellipsis, and encodes mailto/sms safely', () => {
     const livingCopy = buildShareCopy({
       archiveTitle: 'Stout Family Archive',
       mode: 'page',
@@ -84,6 +85,7 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       url: 'https://stout.family/invite/inv_1',
     });
     expect(archivePrivate.modalTitle).toContain('Invite family');
+    expect(archivePrivate.messageText).toContain('Thought you’d enjoy');
 
     const archivePublic = buildShareCopy({
       archiveTitle: 'Stout Family Archive',
@@ -103,6 +105,20 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       url: 'https://stout.family/person/arthur-stout',
     });
     expect(pagePublic.modalTitle).toBe('Share Arthur Stout');
+    expect(pagePublic.messageText).toContain('Thought you’d like');
+
+    expect(middleTruncateUrl('https://stout.family/', 44)).toBe('https://stout.family/');
+    expect(middleTruncateUrl('https://stout.family/very/long/path', 8)).toBe(
+      'https://stout.family/very/long/path'
+    );
+    const truncated = middleTruncateUrl(
+      'https://stout.family/invite/inv_personal_998877665544?next=%2Fperson%2Farthur-stout',
+      44
+    );
+    expect(truncated).toContain('…');
+    expect(truncated).not.toContain('...');
+    expect(truncated.startsWith('https://stout.family/')).toBe(true);
+    expect(truncated.endsWith('arthur-stout')).toBe(true);
 
     const mailto = buildMailtoUrl('Our Stout Family Archive', 'Hi Dave,\nCheck this out');
     expect(mailto).toContain('subject=Our%20Stout%20Family%20Archive');
@@ -142,14 +158,12 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       await triggerNativeShare({ title: 'Stout Family Archive', url: 'https://stout.family/invite/inv_1' })
     ).toBe('unsupported');
 
-    // Tier 1: navigator.clipboard.writeText succeeds
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
       value: { writeText: vi.fn().mockResolvedValue(undefined) },
     });
     expect(await copyToClipboard('https://stout.family')).toBe(true);
 
-    // Tier 2: clipboard rejects -> execCommand fallback
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
       value: { writeText: vi.fn().mockRejectedValue(new Error('denied')) },
@@ -158,7 +172,6 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     document.execCommand = vi.fn().mockReturnValue(true);
     expect(await copyToClipboard('https://stout.family')).toBe(true);
 
-    // Tier 3: both unavailable -> returns false
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
     document.execCommand = undefined as unknown as typeof document.execCommand;
     expect(await copyToClipboard('https://stout.family')).toBe(false);
@@ -251,7 +264,6 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     );
     expect(document.body.textContent).toContain('Shared.');
 
-    // Toggle "They already have an account" -> shares plain URL without invite token
     const checkbox = document.body.querySelector<HTMLInputElement>('input[type="checkbox"]');
     act(() => {
       checkbox?.click();
@@ -266,23 +278,159 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       })
     );
 
-    // Escape closes modal
     act(() => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     });
     expect(onClose).toHaveBeenCalled();
   });
 
-  it('renders desktop fallback controls, handles invite error retry and manual copy fallback, and 1-tap public SharePageButton', async () => {
+  it('renders desktop fallback controls, middle-truncated translate=no link with full title, pending mailto guard, and Link/Message Copied button states', async () => {
+    vi.useFakeTimers();
+    Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
+    const clipboardSpy = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: clipboardSpy },
+    });
+
+    const fullShareUrl =
+      'https://stout.family/invite/inv_desktop_long_token_998877?next=%2Fperson%2Farthur-stout';
+    let resolveMint:
+      | ((v: {
+          invite: {
+            token: string;
+            label: string;
+            created_by: string;
+            created_at: string;
+            expires_at: string;
+            revoked_at: null;
+            uses: number;
+            last_used_at: null;
+          };
+          invite_url: string;
+          share_url: string;
+          reused: boolean;
+        }) => void)
+      | null = null;
+
+    const dataSource: ArchiveDataSource = {
+      loadArchive: async () => ({ bundle: privateBundle, etag: '"r1"', notModified: false }),
+      loadReadings: async () => null,
+      getOrCreatePersonalShareInvite: () =>
+        new Promise((resolve) => {
+          resolveMint = resolve;
+        }),
+    };
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      vi.useRealTimers();
+      act(() => root.unmount());
+      container.remove();
+    });
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/person/arthur-stout']}>
+          <ArchiveProvider
+            siteConfig={siteConfig}
+            initialBundle={privateBundle}
+            dataSource={dataSource}
+            session={{
+              authenticated: true,
+              principal_kind: 'user',
+              email: 'micah@example.com',
+              displayName: 'Micah',
+              role: 'admin',
+            }}
+            capabilities={{
+              canEdit: true,
+              canUploadMedia: true,
+              hasRevisionHistory: true,
+              hasTalk: true,
+              canManageSite: true,
+            }}
+          >
+            <ShareInviteModal open={true} onClose={() => {}} mode="page" targetPath="/person/arthur-stout" />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+    });
+
+    // While preparing link, clicking Open Email App prevents default navigation
+    expect(document.body.textContent).toContain('Preparing link…');
+    const pendingMailLink = [...document.body.querySelectorAll<HTMLAnchorElement>('a')].find((a) =>
+      a.textContent?.includes('Open Email App')
+    );
+    const mailClickEv = new MouseEvent('click', { bubbles: true, cancelable: true });
+    act(() => {
+      pendingMailLink?.dispatchEvent(mailClickEv);
+    });
+    expect(mailClickEv.defaultPrevented).toBe(true);
+
+    await act(async () => {
+      resolveMint?.({
+        invite: {
+          token: 'inv_desktop_long_token_998877',
+          label: 'Shared by Micah',
+          created_by: 'micah@example.com',
+          created_at: '2026-11-29T00:00:00Z',
+          expires_at: '2026-12-29T00:00:00Z',
+          revoked_at: null,
+          uses: 0,
+          last_used_at: null,
+        },
+        invite_url: 'https://stout.family/invite/inv_desktop_long_token_998877',
+        share_url: fullShareUrl,
+        reused: true,
+      });
+      await Promise.resolve();
+    });
+
+    const linkSpan = document.body.querySelector<HTMLSpanElement>('[translate="no"]');
+    expect(linkSpan?.getAttribute('title')).toBe(fullShareUrl);
+    expect(linkSpan?.textContent).toContain('…');
+
+    const copyBtn = document.body.querySelector<HTMLButtonElement>('[data-testid="share-copy-link-btn"]');
+    await act(async () => {
+      copyBtn?.click();
+      await Promise.resolve();
+    });
+    expect(clipboardSpy).toHaveBeenCalledWith(fullShareUrl);
+    expect(copyBtn?.textContent).toContain('Link Copied');
+
+    act(() => {
+      vi.advanceTimersByTime(2300);
+    });
+    expect(copyBtn?.textContent).toBe('Copy Link');
+
+    // Trigger copy again, then unmount while timer is active to exercise clearCopiedTimer cleanup
+    await act(async () => {
+      copyBtn?.click();
+      await Promise.resolve();
+    });
+    act(() => {
+      root.unmount();
+    });
+    vi.useRealTimers();
+  });
+
+  it('handles non-Error invite rejection retry and manual copy fallback, and 1-tap public SharePageButton', async () => {
     Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
     const origExec = document.execCommand;
     document.execCommand = undefined as unknown as typeof document.execCommand;
 
-    let failFirst = true;
+    let attempt = 0;
     const getOrCreatePersonalShareInvite = vi.fn(async () => {
-      if (failFirst) {
-        failFirst = false;
+      attempt += 1;
+      if (attempt === 1) {
+        throw 'non-error-rejection';
+      }
+      if (attempt === 2) {
         throw new Error('Network offline');
       }
       return {
@@ -346,12 +494,19 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       await Promise.resolve();
     });
 
-    expect(document.body.textContent).toContain('Network offline');
-    const retryBtn = [...document.body.querySelectorAll('button')].find((b) =>
-      b.textContent?.includes('Try Again')
-    );
+    expect(document.body.textContent).toContain('Could not prepare a private family link right now.');
     await act(async () => {
-      retryBtn?.click();
+      [...document.body.querySelectorAll('button')]
+        .find((b) => b.textContent?.includes('Try Again'))
+        ?.click();
+      await Promise.resolve();
+    });
+    expect(document.body.textContent).toContain('Network offline');
+
+    await act(async () => {
+      [...document.body.querySelectorAll('button')]
+        .find((b) => b.textContent?.includes('Try Again'))
+        ?.click();
       await Promise.resolve();
     });
 
@@ -360,7 +515,11 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       copyBtn?.click();
       await Promise.resolve();
     });
-    expect(document.body.querySelector('input[aria-label="Shareable link"]')).not.toBeNull();
+    const manualInput = document.body.querySelector<HTMLInputElement>('input[aria-label="Shareable link"]');
+    expect(manualInput).not.toBeNull();
+    act(() => {
+      manualInput?.dispatchEvent(new FocusEvent('focus', { bubbles: true }));
+    });
 
     // SharePageButton on public archive opens modal on desktop (no navigator.share)
     const pubContainer = document.createElement('div');
@@ -436,7 +595,6 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     });
     expect(shareMock).toHaveBeenCalled();
 
-    // Also cover Copy Message & backdrop dismiss in desktop mode
     Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
     const onClose = vi.fn();
     await act(async () => {
@@ -463,6 +621,7 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       copyMsgBtn?.click();
       await Promise.resolve();
     });
+    expect(copyMsgBtn?.textContent).toContain('Message Copied');
     expect(document.body.textContent).toContain('Invite message copied');
 
     const backdropDismiss = document.body.querySelector<HTMLButtonElement>('button[tabindex="-1"]');
@@ -472,7 +631,7 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it('handles native share NotAllowedError fallback to clipboard and iOS sms separator', async () => {
+  it('handles native share NotAllowedError fallback to clipboard (with Link Copied button state) and iOS sms separator', async () => {
     const origUa = navigator.userAgent;
     Object.defineProperty(navigator, 'userAgent', {
       configurable: true,
@@ -525,6 +684,9 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       await Promise.resolve();
     });
     expect(document.body.textContent).toContain('Link copied');
+    expect(document.body.querySelector('[data-testid="share-copy-link-btn"]')?.textContent).toContain(
+      'Link Copied'
+    );
   });
 
   it('covers HttpWikiDataSource.getOrCreatePersonalShareInvite valid/invalid responses and mobile SMS fallback link', async () => {
@@ -554,7 +716,6 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       'Invalid personal share invite response'
     );
 
-    // Coarse-pointer mobile without navigator.share renders Send by Text (sms:) fallback
     const origMatchMedia = window.matchMedia;
     window.matchMedia = vi.fn().mockReturnValue({ matches: true }) as unknown as typeof window.matchMedia;
     Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
@@ -603,7 +764,6 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       document.execCommand = origExec;
     });
 
-    // InvitesSection native Share button
     await act(async () => {
       root.render(
         <InvitesSection
@@ -651,7 +811,6 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       url: expect.stringMatching(/\/invite\/inv_admin_share_1$/),
     });
 
-    // SharePageButton on public mobile when navigator.share rejects -> opens ShareInviteModal
     window.matchMedia = vi.fn().mockReturnValue({ matches: true }) as unknown as typeof window.matchMedia;
     Object.defineProperty(navigator, 'share', {
       configurable: true,
@@ -681,7 +840,6 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       await Promise.resolve();
     });
     expect(document.body.querySelector('[data-testid="share-invite-modal"]')).not.toBeNull();
-    // Click native CTA when both share & clipboard fail -> reveals manual copy input
     await act(async () => {
       document.body.querySelector<HTMLButtonElement>('[data-testid="share-native-cta"]')?.click();
       await Promise.resolve();

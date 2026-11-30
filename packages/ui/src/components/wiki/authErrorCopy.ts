@@ -16,6 +16,7 @@ export { normalizeAuthErrorCode, normalizeAuthProvider, resolveAuthFeedback };
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const RAW_INVITE_TOKEN_PATTERN = /^[A-Za-z0-9_-]{6,256}$/;
+const OTP_SIX_DIGIT_PATTERN = /^[0-9]{6}$/;
 
 export function resolveClientAuthError(
   error: unknown,
@@ -72,6 +73,25 @@ export function validateEmailInput(raw: string): string | null {
   return null;
 }
 
+/**
+ * Strips leading/trailing whitespace as well as internal spaces or hyphens so pasted 6-digit codes
+ * like `" 482-910 "` or `"482 910"` normalize cleanly without losing trailing digits.
+ */
+export function normalizeOtpCodeInput(raw: string): string {
+  return raw.trim().replace(/[\s-]+/g, '');
+}
+
+export function validateOtpCodeInput(raw: string): string | null {
+  const normalized = normalizeOtpCodeInput(raw);
+  if (!normalized) {
+    return 'Enter the 6-digit verification code from your email.';
+  }
+  if (!OTP_SIX_DIGIT_PATTERN.test(normalized)) {
+    return 'Enter all 6 digits from your verification email.';
+  }
+  return null;
+}
+
 export function parseInviteInput(raw: string): ParsedInviteInput {
   const trimmed = raw.trim();
   if (!trimmed) {
@@ -96,7 +116,7 @@ export function parseInviteInput(raw: string): ParsedInviteInput {
       return {
         ok: false,
         message:
-          'That does not look like a valid invite link. Copy the full link from your family message or email.',
+          'That doesn’t look like a valid invite link. Copy the full link from your family message or email.',
       };
     }
 
@@ -149,7 +169,7 @@ export function parseInviteInput(raw: string): ParsedInviteInput {
     return {
       ok: false,
       message:
-        'That does not look like a family invite link or code. Paste the full invite link from your family message or email.',
+        'That doesn’t look like a family invite link or code. Paste the full invite link from your family message or email.',
     };
   }
 
