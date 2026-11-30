@@ -3,19 +3,41 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { SiteUpdateReleaseInfo } from '@kinloom/core';
-import { FixedClock, SiteUpdateService } from '@kinloom/server';
+import { type KinloomSiteConfig, parseKinloomConfig, type SiteUpdateReleaseInfo } from '@kinloom/core';
+import {
+  createRecipesServerPlugin,
+  FixedClock,
+  getSessionCookieName,
+  type KinloomServerPlugin,
+  RECIPES_PLUGIN_ID,
+  SiteUpdateService,
+  signSessionToken,
+} from '@kinloom/server';
 import { createSyntheticSiteConfig } from '@kinloom/server/testing';
 import { Miniflare } from 'miniflare';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createCloudflareWorker, KINLOOM_WORKER_VERSION } from '../index.js';
+import {
+  classifyWorkerServerPlugins,
+  createCloudflareWorker,
+  ensureSiteUpdateCheckpointsWorkerVersionColumn,
+  KINLOOM_WORKER_VERSION,
+  loadSiteRuntimeConfig,
+  persistSiteRuntimeConfig,
+} from '../index.js';
+import { buildFallbackSiteConfigFromEnv, createSelfHostedCloudflareWorker } from '../selfHostedEntry.js';
 import type { D1Database, KinloomWorkerEnv, R2Bucket, ScheduledController } from '../types.js';
 import {
   CLOUDFLARE_WORKERS_SECRET_KEYS,
   CloudflareWorkersSelfUpdateAdapter,
+  computeCloudflareAssetHash,
   computeSha256Hex,
+  createWebhookSiteUpdateDeployHook,
+  DEFAULT_WORKER_COMPATIBILITY_DATE,
   isAllowedReleaseUrl,
+  type ReleaseSpaAssetEntry,
   resolveCloudflareWorkersCredentials,
+  resolveSiteUpdateDeployHookUrl,
+  resolveWorkerCompatibilityDate,
   SITE_UPDATE_SETTINGS_PLUGIN_ID,
   validateAdditiveMigrationSql,
 } from './cloudflareWorkersSelfUpdate.js';
@@ -26,6 +48,10 @@ const THIS_DIR = dirname(fileURLToPath(import.meta.url));
 const MIGRATION_0001 = readFileSync(resolve(THIS_DIR, '../../migrations/0001_initial.sql'), 'utf8');
 const MIGRATION_0004 = readFileSync(resolve(THIS_DIR, '../../migrations/0004_plugin_settings.sql'), 'utf8');
 const MIGRATION_0009 = readFileSync(resolve(THIS_DIR, '../../migrations/0009_site_updates.sql'), 'utf8');
+const MIGRATION_0010 = readFileSync(
+  resolve(THIS_DIR, '../../migrations/0010_site_update_runtime.sql'),
+  'utf8'
+);
 
 const SYNTHETIC_SITE_CONFIG = createSyntheticSiteConfig();
 
@@ -68,11 +94,35 @@ function makeController(): ScheduledController {
   };
 }
 
+async function buildSampleSpaAssetEntry(
+  assetPath: string,
+  content: string,
+  contentType: string
+): Promise<ReleaseSpaAssetEntry> {
+  const bytes = new TextEncoder().encode(content);
+  const contentBase64 = Buffer.from(bytes).toString('base64');
+  const hash = await computeCloudflareAssetHash(contentBase64, assetPath);
+  const sha256 = await computeSha256Hex(bytes);
+  return {
+    path: assetPath,
+    hash,
+    size: bytes.byteLength,
+    content_type: contentType,
+    sha256,
+    content_base64: contentBase64,
+  };
+}
+
 describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => {
   const mf = new Miniflare({
     modules: true,
     script: 'export default { fetch() { return new Response("ok"); } };',
-    d1Databases: { DB: 'test-cf-self-update-db', LEGACY_DB: 'test-cf-legacy-db' },
+    d1Databases: {
+      DB: 'test-cf-self-update-db',
+      LEGACY_DB: 'test-cf-legacy-db',
+      LEGACY_UPGRADE_DB: 'test-cf-legacy-upgrade-db',
+      SELF_HOSTED_DB: 'test-cf-self-hosted-db',
+    },
     r2Buckets: ['MEDIA_BUCKET'],
   });
 
@@ -85,6 +135,7 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
     await applySqlScript(db, MIGRATION_0001);
     await applySqlScript(db, MIGRATION_0004);
     await applySqlScript(db, MIGRATION_0009);
+    await applySqlScript(db, MIGRATION_0010);
   });
 
   beforeEach(async () => {
@@ -92,6 +143,7 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
     await db.prepare('DELETE FROM site_update_checkpoints').run();
     await db.prepare('DELETE FROM site_update_runs').run();
     await db.prepare('DELETE FROM plugin_setting_secrets').run();
+    await db.prepare('DELETE FROM site_runtime_config').run();
     await db.prepare('DROP TABLE IF EXISTS site_update_smoke_table').run();
   });
 
@@ -99,13 +151,27 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
     await mf.dispose();
   });
 
-  it('resolves Cloudflare Workers credentials from encrypted plugin_setting_secrets with env fallback', async () => {
+  it('resolves Cloudflare Workers credentials and deploy hook URLs from encrypted plugin_setting_secrets with env fallback', async () => {
     const settingsStore = new D1PluginSettingsStore(db);
 
     expect(await resolveCloudflareWorkersCredentials({}, settingsStore)).toBeNull();
+    expect(await resolveSiteUpdateDeployHookUrl({}, settingsStore)).toBeNull();
+    expect(
+      await resolveSiteUpdateDeployHookUrl(
+        { KINLOOM_DEPLOY_HOOK_URL: 'http://insecure.example.com/hook' },
+        settingsStore
+      )
+    ).toBeNull();
+    expect(
+      await resolveSiteUpdateDeployHookUrl({ KINLOOM_DEPLOY_HOOK_URL: ':::invalid-url' }, settingsStore)
+    ).toBeNull();
     expect(isAllowedReleaseUrl('not-a-url')).toBe(false);
+    expect(DEFAULT_WORKER_COMPATIBILITY_DATE).toBe('2026-03-24');
+    expect(resolveWorkerCompatibilityDate(undefined)).toBe('2026-03-24');
+    expect(resolveWorkerCompatibilityDate('2025-09-01')).toBe('2026-03-24');
+    expect(resolveWorkerCompatibilityDate('2026-08-06')).toBe('2026-08-06');
 
-    // Env-only credentials
+    // Env-only credentials & deploy hook URL
     const fromEnv = await resolveCloudflareWorkersCredentials(
       {
         CLOUDFLARE_ACCOUNT_ID: 'acc_env',
@@ -119,6 +185,12 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
       scriptName: 'kinloom-env',
       apiToken: 'tok_env',
     });
+    expect(
+      await resolveSiteUpdateDeployHookUrl(
+        { KINLOOM_DEPLOY_HOOK_URL: 'https://api.cloudflare.com/client/v4/pages/webhooks/deploy_hooks/env1' },
+        settingsStore
+      )
+    ).toBe('https://api.cloudflare.com/client/v4/pages/webhooks/deploy_hooks/env1');
 
     // Encrypted plugin_setting_secrets override env
     await settingsStore.savePluginSettings({
@@ -128,6 +200,11 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
         { key: CLOUDFLARE_WORKERS_SECRET_KEYS.accountId, action: 'set', value: 'acc_secret' },
         { key: CLOUDFLARE_WORKERS_SECRET_KEYS.scriptName, action: 'set', value: 'kinloom-secret' },
         { key: CLOUDFLARE_WORKERS_SECRET_KEYS.apiToken, action: 'set', value: 'tok_secret' },
+        {
+          key: CLOUDFLARE_WORKERS_SECRET_KEYS.deployHookUrl,
+          action: 'set',
+          value: 'https://hooks.example.com/secret-deploy',
+        },
       ],
       updatedBy: 'admin@example.com',
       updatedAt: '2026-11-29T03:00:00Z',
@@ -146,6 +223,12 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
       scriptName: 'kinloom-secret',
       apiToken: 'tok_secret',
     });
+    expect(
+      await resolveSiteUpdateDeployHookUrl(
+        { KINLOOM_DEPLOY_HOOK_URL: 'https://hooks.example.com/env-deploy' },
+        settingsStore
+      )
+    ).toBe('https://hooks.example.com/secret-deploy');
   });
 
   it('executes full 1-click happy path: verify -> checkpoint (worker_version_id) -> additive migrate -> Versions upload & promote -> /api/health -> 1-click restore', async () => {
@@ -205,7 +288,7 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
             migrations_manifest: {
               filename: 'kinloom-migrations-v0.97.1.json',
               sha256: migSha,
-              names: ['0009_site_updates.sql', '0010_smoke_additive.sql'],
+              names: ['0009_site_updates.sql', '0010_site_update_runtime.sql', '0011_smoke_additive.sql'],
             },
           }),
           { status: 200, headers: { 'content-type': 'application/json' } }
@@ -217,7 +300,7 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
           JSON.stringify({
             version: '0.97.1',
             tag: 'v0.97.1',
-            migrations: [{ name: '0010_smoke_additive.sql', sha256: migSha, sql: ADDITIVE_MIGRATION_SQL }],
+            migrations: [{ name: '0011_smoke_additive.sql', sha256: migSha, sql: ADDITIVE_MIGRATION_SQL }],
           }),
           { status: 200, headers: { 'content-type': 'application/json' } }
         );
@@ -255,7 +338,14 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
         const form = init?.body as FormData;
         expect(form).toBeInstanceOf(FormData);
         const metadataBlob = form.get('metadata') as Blob;
-        const metadata = JSON.parse(await metadataBlob.text()) as { keep_bindings: string[] };
+        const metadata = JSON.parse(await metadataBlob.text()) as {
+          keep_bindings: string[];
+          keep_assets?: boolean;
+          compatibility_date: string;
+        };
+        expect(metadata.compatibility_date).toBe('2026-03-24');
+        expect(metadata.keep_assets).toBe(true);
+        expect(metadata.keep_bindings).toContain('assets');
         expect(metadata.keep_bindings).toContain('d1');
         expect(metadata.keep_bindings).toContain('r2_bucket');
         expect(metadata.keep_bindings).toContain('secret_text');
@@ -310,7 +400,7 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
     const checked = await service.checkForUpdates();
     expect(checked.available_release?.version).toBe('0.97.1');
     expect(checked.available_release?.sha256).toBe(bundleSha);
-    expect(checked.available_release?.requires_migrations).toEqual(['0010_smoke_additive.sql']);
+    expect(checked.available_release?.requires_migrations).toEqual(['0011_smoke_additive.sql']);
 
     const applied = await service.applyUpdate(
       { target_version: '0.97.1', create_backup: true, confirm_major_upgrade: false },
@@ -365,6 +455,654 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
       (deployPostsAfterRollback[1]!.body as { versions: Array<{ version_id: string }> }).versions[0]
         ?.version_id
     ).toBe('ver_prev_001');
+  });
+
+  it('uploads SPA assets via /assets-upload-session + /workers/assets/upload?base64=true with run_worker_first: true, preserves site_runtime_config, and heals 0.95.x-0.97.x worker_version_id', async () => {
+    const legacyUpgradeDb = (await mf.getD1Database('LEGACY_UPGRADE_DB')) as unknown as D1Database;
+    await applySqlScript(legacyUpgradeDb, MIGRATION_0001);
+    await applySqlScript(legacyUpgradeDb, MIGRATION_0004);
+    // Simulate a 0.95.x-0.97.x database where 0009_site_updates.sql lacked worker_version_id and 0010 was not yet applied
+    await legacyUpgradeDb
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS site_update_policy (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          mode TEXT NOT NULL DEFAULT 'patch_only',
+          channel TEXT NOT NULL DEFAULT 'stable',
+          auto_backup_before_update INTEGER NOT NULL DEFAULT 1,
+          auto_rollback_on_health_failure INTEGER NOT NULL DEFAULT 1,
+          maintenance_window_utc TEXT,
+          updated_at TEXT,
+          updated_by TEXT
+        )`
+      )
+      .run();
+    await legacyUpgradeDb
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS site_update_checkpoints (
+          checkpoint_id TEXT PRIMARY KEY,
+          created_at TEXT NOT NULL,
+          created_by TEXT NOT NULL,
+          from_version TEXT NOT NULL,
+          target_version TEXT NOT NULL,
+          head_revision_id INTEGER NOT NULL,
+          entity_count INTEGER NOT NULL,
+          schema_migration_level TEXT,
+          backup_ref TEXT NOT NULL,
+          d1_bookmark TEXT,
+          note TEXT
+        )`
+      )
+      .run();
+    await legacyUpgradeDb
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS site_update_runs (
+          run_id TEXT PRIMARY KEY,
+          kind TEXT NOT NULL,
+          status TEXT NOT NULL,
+          from_version TEXT NOT NULL,
+          to_version TEXT NOT NULL,
+          triggered_by TEXT NOT NULL,
+          trigger_source TEXT NOT NULL,
+          started_at TEXT NOT NULL,
+          completed_at TEXT NOT NULL,
+          checkpoint_id TEXT,
+          error_message TEXT,
+          steps_json TEXT NOT NULL
+        )`
+      )
+      .run();
+
+    const customSiteConfig: KinloomSiteConfig = parseKinloomConfig({
+      schemaVersion: 1,
+      site: {
+        title: 'Hawthorne Family Archive',
+        familyName: 'Hawthorne',
+        gedcomSourceName: 'HAWTHORNE_ARCHIVE',
+        description: 'Private Hawthorne family history archive.',
+      },
+      theme: { accent: '#3B5998' },
+      defaultBranchId: 'hawthorne',
+      branches: [
+        {
+          id: 'hawthorne',
+          label: 'Hawthorne Line',
+          surnames: ['Hawthorne'],
+          lineageGroups: ['pivot_ancestor', 'ancestor', 'descendant'],
+          supportsDirectMode: true,
+        },
+      ],
+    });
+
+    const indexEntry = await buildSampleSpaAssetEntry(
+      '/index.html',
+      '<!doctype html><html><body><div id="root"></div><script type="module" src="/assets/app.js"></script></body></html>',
+      'text/html; charset=utf-8'
+    );
+    const jsEntry = await buildSampleSpaAssetEntry(
+      '/assets/app.js',
+      'console.log("kinloom-spa-v0.99.1");',
+      'text/javascript; charset=utf-8'
+    );
+    const extensionlessEntry = await buildSampleSpaAssetEntry(
+      '/NOTICE',
+      'Kinloom MIT License',
+      'text/plain; charset=utf-8'
+    );
+    const spaManifestText = `${JSON.stringify({
+      schema_version: 1,
+      version: '0.99.1',
+      tag: 'v0.99.1',
+      files: [indexEntry, jsEntry, extensionlessEntry],
+    })}\n`;
+    const spaManifestSha = await computeSha256Hex(spaManifestText);
+    const bundleSha = await computeSha256Hex(SAMPLE_WORKER_BUNDLE);
+    const mig0010Sha = await computeSha256Hex(MIGRATION_0010);
+
+    let capturedSessionManifest: Record<string, { hash: string; size: number }> | null = null;
+    const capturedBucketAuthHeaders: string[] = [];
+    const capturedBucketParts: Array<{ key: string; type: string; text: string }> = [];
+    const capturedVersionMetadataList: Array<{ keep_bindings?: string[]; assets?: unknown }> = [];
+    let bucketsResponseMode: 'two_buckets' | 'zero_buckets' = 'two_buckets';
+    let bucketUploadCount = 0;
+
+    const clock = new FixedClock(new Date('2026-11-29T03:30:00Z'));
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+
+      if (url.includes('api.github.com/repos/Tiberriver256/kinloom/releases/latest')) {
+        return new Response(
+          JSON.stringify({
+            tag_name: 'v0.99.1',
+            name: 'Kinloom v0.99.1',
+            published_at: '2026-11-29T03:00:00Z',
+            html_url: 'https://github.com/Tiberriver256/kinloom/releases/tag/v0.99.1',
+            assets: [
+              {
+                name: 'kinloom-v0.99.1.intoto.jsonl',
+                browser_download_url:
+                  'https://github.com/Tiberriver256/kinloom/releases/download/v0.99.1/kinloom-v0.99.1.intoto.jsonl',
+              },
+              {
+                name: 'kinloom-worker-v0.99.1.mjs',
+                browser_download_url:
+                  'https://github.com/Tiberriver256/kinloom/releases/download/v0.99.1/kinloom-worker-v0.99.1.mjs',
+              },
+              {
+                name: 'kinloom-spa-assets-v0.99.1.json',
+                browser_download_url:
+                  'https://github.com/Tiberriver256/kinloom/releases/download/v0.99.1/kinloom-spa-assets-v0.99.1.json',
+              },
+              {
+                name: 'kinloom-migrations-v0.99.1.json',
+                browser_download_url:
+                  'https://github.com/Tiberriver256/kinloom/releases/download/v0.99.1/kinloom-migrations-v0.99.1.json',
+              },
+              {
+                name: 'kinloom-release-manifest-v0.99.1.json',
+                browser_download_url:
+                  'https://github.com/Tiberriver256/kinloom/releases/download/v0.99.1/kinloom-release-manifest-v0.99.1.json',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+
+      if (url.endsWith('kinloom-release-manifest-v0.99.1.json')) {
+        return new Response(
+          JSON.stringify({
+            schema_version: 1,
+            version: '0.99.1',
+            tag: 'v0.99.1',
+            worker_bundle: { filename: 'kinloom-worker-v0.99.1.mjs', sha256: bundleSha },
+            spa_assets_bundle: {
+              filename: 'kinloom-spa-assets-v0.99.1.json',
+              sha256: spaManifestSha,
+              file_count: 3,
+            },
+            migrations_manifest: {
+              filename: 'kinloom-migrations-v0.99.1.json',
+              sha256: mig0010Sha,
+              names: ['0009_site_updates.sql', '0010_site_update_runtime.sql'],
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+
+      if (url.endsWith('kinloom-migrations-v0.99.1.json')) {
+        return new Response(
+          JSON.stringify({
+            version: '0.99.1',
+            tag: 'v0.99.1',
+            migrations: [{ name: '0010_site_update_runtime.sql', sha256: mig0010Sha, sql: MIGRATION_0010 }],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+
+      if (url.endsWith('.intoto.jsonl')) {
+        return new Response(VALID_PROVENANCE_JSONL, { status: 200 });
+      }
+      if (url.endsWith('kinloom-worker-v0.99.1.mjs')) {
+        return new Response(SAMPLE_WORKER_BUNDLE, { status: 200 });
+      }
+      if (url.endsWith('kinloom-spa-assets-v0.99.1.json')) {
+        return new Response(spaManifestText, {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+
+      if (method === 'GET' && url.endsWith('/workers/scripts/hawthorne-archive/deployments')) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            result: {
+              deployments: [{ id: 'dep_097', versions: [{ version_id: 'ver_097_legacy', percentage: 100 }] }],
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+
+      if (
+        method === 'POST' &&
+        url.endsWith('/accounts/acc_hawthorne/workers/scripts/hawthorne-archive/assets-upload-session')
+      ) {
+        const body = JSON.parse(String(init?.body)) as {
+          manifest: Record<string, { hash: string; size: number }>;
+        };
+        capturedSessionManifest = body.manifest;
+        const buckets =
+          bucketsResponseMode === 'two_buckets'
+            ? [[indexEntry.hash], [], [jsEntry.hash, extensionlessEntry.hash]]
+            : [];
+        return new Response(
+          JSON.stringify({
+            success: true,
+            result: {
+              jwt: bucketsResponseMode === 'two_buckets' ? 'jwt_upload_session_1' : 'jwt_already_cached',
+              buckets,
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+
+      if (method === 'POST' && url.endsWith('/accounts/acc_hawthorne/workers/assets/upload?base64=true')) {
+        bucketUploadCount += 1;
+        const headers = new Headers(init?.headers);
+        capturedBucketAuthHeaders.push(headers.get('authorization') ?? '');
+        const form = init?.body as FormData;
+        for (const [key, val] of form.entries()) {
+          const blob = val as Blob;
+          capturedBucketParts.push({
+            key,
+            type: blob.type,
+            text: await blob.text(),
+          });
+        }
+        const isLastBucket = bucketUploadCount === 2;
+        return new Response(
+          JSON.stringify({
+            success: true,
+            result: isLastBucket ? { jwt: 'jwt_completion_final' } : {},
+          }),
+          { status: 201, headers: { 'content-type': 'application/json' } }
+        );
+      }
+
+      if (method === 'POST' && url.endsWith('/workers/scripts/hawthorne-archive/versions')) {
+        // Verify site_runtime_config was persisted BEFORE /versions upload!
+        const persistedBeforeUpload = await loadSiteRuntimeConfig(legacyUpgradeDb);
+        expect(persistedBeforeUpload?.siteConfig.site.title).toBe('Hawthorne Family Archive');
+        expect(persistedBeforeUpload?.workerOptions.enabledBuiltinPluginIds).toEqual([RECIPES_PLUGIN_ID]);
+
+        const form = init?.body as FormData;
+        const metadataBlob = form.get('metadata') as Blob;
+        capturedVersionMetadataList.push(
+          JSON.parse(await metadataBlob.text()) as {
+            keep_bindings?: string[];
+            assets?: unknown;
+          }
+        );
+        return new Response(JSON.stringify({ success: true, result: { id: 'ver_0991_spa' } }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+
+      if (method === 'POST' && url.endsWith('/workers/scripts/hawthorne-archive/deployments')) {
+        return new Response(JSON.stringify({ success: true, result: { id: 'dep_0991' } }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+
+      if (url === 'https://hawthorne.archive.example/api/health') {
+        return new Response(JSON.stringify({ ok: true, status: 'ok', version: '0.99.1' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+
+      throw new Error(`Unexpected fetch: ${method} ${url}`);
+    };
+
+    const selfUpdate = new CloudflareWorkersSelfUpdateAdapter({
+      db: legacyUpgradeDb,
+      bucket,
+      clock,
+      currentVersion: '0.99.0',
+      credentials: {
+        accountId: 'acc_hawthorne',
+        scriptName: 'hawthorne-archive',
+        apiToken: 'tok_cf_api',
+      },
+      healthCheckOrigin: 'https://hawthorne.archive.example',
+      compatibilityDate: '2026-08-06',
+      siteConfig: customSiteConfig,
+      persistedWorkerOptions: {
+        archiveMode: 'private',
+        enabledBuiltinPluginIds: [RECIPES_PLUGIN_ID],
+      },
+      fetchImpl: mockFetch,
+    });
+
+    const adapter = new D1SiteUpdateAdapter({
+      db: legacyUpgradeDb,
+      bucket,
+      clock,
+      currentVersion: '0.99.0',
+      fetchImpl: mockFetch,
+      deployHook: selfUpdate,
+    });
+
+    const service = new SiteUpdateService(adapter, clock);
+    const checked = await service.checkForUpdates();
+    expect(checked.available_release?.spa_assets_sha256).toBe(spaManifestSha);
+    expect(checked.available_release?.requires_migrations).toEqual(['0010_site_update_runtime.sql']);
+
+    const applied = await service.applyUpdate(
+      { target_version: '0.99.1', create_backup: true, confirm_major_upgrade: false },
+      'steward@archive.example'
+    );
+    expect(applied.run.status).toBe('succeeded');
+
+    // 1) Legacy 0.95.x-0.97.x site_update_checkpoints gained worker_version_id and stored ver_097_legacy
+    expect(applied.status.checkpoints[0]?.worker_version_id).toBe('ver_097_legacy');
+    const listedLegacyCps = await adapter.listCheckpoints();
+    expect(listedLegacyCps[0]?.worker_version_id).toBe('ver_097_legacy');
+
+    // 2) /assets-upload-session received exact 32-hex hashes and byte sizes
+    expect(capturedSessionManifest).toEqual({
+      '/index.html': { hash: indexEntry.hash, size: indexEntry.size },
+      '/assets/app.js': { hash: jsEntry.hash, size: jsEntry.size },
+      '/NOTICE': { hash: extensionlessEntry.hash, size: extensionlessEntry.size },
+    });
+
+    // 3) /workers/assets/upload?base64=true used Bearer <sessionJwt> and multipart keys == 32-hex hashes
+    expect(bucketUploadCount).toBe(2);
+    expect(capturedBucketAuthHeaders).toEqual(['Bearer jwt_upload_session_1', 'Bearer jwt_upload_session_1']);
+    expect(capturedBucketParts).toEqual([
+      { key: indexEntry.hash, type: 'text/html; charset=utf-8', text: indexEntry.content_base64 },
+      { key: jsEntry.hash, type: 'text/javascript; charset=utf-8', text: jsEntry.content_base64 },
+      {
+        key: extensionlessEntry.hash,
+        type: 'text/plain; charset=utf-8',
+        text: extensionlessEntry.content_base64,
+      },
+    ]);
+
+    // 4) /versions metadata preserves run_worker_first: true + ASSETS binding and omits 'assets' from keep_bindings
+    expect(capturedVersionMetadataList.at(-1)).toMatchObject({
+      main_module: 'kinloom-worker.mjs',
+      compatibility_date: '2026-08-06',
+      bindings: [{ type: 'assets', name: 'ASSETS' }],
+      assets: {
+        jwt: 'jwt_completion_final',
+        config: {
+          run_worker_first: true,
+        },
+      },
+    });
+    const keepBindings = capturedVersionMetadataList.at(-1)?.keep_bindings ?? [];
+    expect(keepBindings).not.toContain('assets');
+    expect(keepBindings).toContain('d1');
+    expect(keepBindings).toContain('r2_bucket');
+    expect(keepBindings).toContain('browser');
+
+    // 5) Fast-path when buckets: [] skips /workers/assets/upload and uses sessionJwt directly as completionJwt
+    bucketsResponseMode = 'zero_buckets';
+    bucketUploadCount = 0;
+    const directRes = await selfUpdate.applyRelease({
+      release: checked.available_release!,
+      checkpoint: null,
+    });
+    expect(directRes.ok).toBe(true);
+    expect(bucketUploadCount).toBe(0);
+    expect(capturedVersionMetadataList.at(-1)?.assets).toEqual({
+      jwt: 'jwt_already_cached',
+      config: { run_worker_first: true },
+    });
+
+    // 6) Self-hosted Worker runtime boots against legacyUpgradeDb and preserves Hawthorne siteConfig + recipes plugin!
+    const selfHosted = createSelfHostedCloudflareWorker({ clock });
+    const envAfterUpgrade: KinloomWorkerEnv = {
+      DB: legacyUpgradeDb,
+      MEDIA_BUCKET: bucket,
+      SESSION_SECRET: 'kinloom-self-hosted-session-secret-32chars',
+    };
+    const healthAfter = await selfHosted.fetch(
+      new Request('https://hawthorne.archive.example/api/health'),
+      envAfterUpgrade
+    );
+    expect(healthAfter.status).toBe(200);
+    expect(await healthAfter.json()).toMatchObject({ ok: true, status: 'ok' });
+
+    // Unauthenticated private GET /api/site-config exposes Hawthorne title & theme while redacting private branches
+    const anonConfigRes = await selfHosted.fetch(
+      new Request('https://hawthorne.archive.example/api/site-config'),
+      envAfterUpgrade
+    );
+    expect(anonConfigRes.status).toBe(200);
+    const anonConfigJson = (await anonConfigRes.json()) as {
+      siteConfig: KinloomSiteConfig;
+      mode: string;
+      authenticated: boolean;
+      enabledServerPlugins: string[];
+    };
+    expect(anonConfigJson.siteConfig.site.title).toBe('Hawthorne Family Archive');
+    expect(anonConfigJson.siteConfig.theme?.accent).toBe('#3B5998');
+    expect(anonConfigJson.siteConfig.branches).toEqual([]);
+    expect(anonConfigJson.authenticated).toBe(false);
+    expect(anonConfigJson.enabledServerPlugins).toEqual([RECIPES_PLUGIN_ID]);
+
+    // Authenticated user receives full siteConfig including branches
+    await legacyUpgradeDb
+      .prepare(
+        'INSERT INTO users (email, display_name, role, added_by, added_at, last_login_at) VALUES (?, ?, ?, ?, ?, NULL)'
+      )
+      .bind('steward@archive.example', 'Hawthorne Steward', 'admin', 'bootstrap', clock.nowIso())
+      .run();
+    const sessionTok = await signSessionToken({
+      secret: envAfterUpgrade.SESSION_SECRET,
+      clock,
+      ttlSeconds: 3600,
+      payload: {
+        kind: 'user',
+        email: 'steward@archive.example',
+        display_name: 'Hawthorne Steward',
+        role: 'admin',
+      },
+    });
+    const authConfigRes = await selfHosted.fetch(
+      new Request('https://hawthorne.archive.example/api/site-config', {
+        headers: { cookie: `${getSessionCookieName(true)}=${sessionTok}` },
+      }),
+      envAfterUpgrade
+    );
+    const authConfigJson = (await authConfigRes.json()) as {
+      siteConfig: KinloomSiteConfig;
+      authenticated: boolean;
+    };
+    expect(authConfigJson.authenticated).toBe(true);
+    expect(authConfigJson.siteConfig.branches).toHaveLength(1);
+    expect(authConfigJson.siteConfig.branches[0]?.id).toBe('hawthorne');
+  });
+
+  it('blocks generic overwrite when custom non-builtin server plugins are registered unless siteUpdateDeployHook or KINLOOM_DEPLOY_HOOK_URL is configured', async () => {
+    const clock = new FixedClock(new Date('2026-11-29T03:30:00Z'));
+    const customPlugin: KinloomServerPlugin = {
+      id: 'family-custom-gedcom-sync',
+      name: 'Custom GEDCOM Sync',
+      version: '1.0.0',
+      routes: [
+        {
+          method: 'GET',
+          pathPrefix: '/api/plugins/custom-gedcom',
+          minRole: 'admin',
+          async handle() {
+            return new Response('custom ok');
+          },
+        },
+      ],
+    };
+
+    const classified = classifyWorkerServerPlugins([createRecipesServerPlugin(), customPlugin]);
+    expect(classified).toEqual({
+      enabledBuiltinPluginIds: [RECIPES_PLUGIN_ID],
+      customServerPluginIds: ['family-custom-gedcom-sync'],
+    });
+
+    const nextPatchVersion = `${KINLOOM_WORKER_VERSION.split('.').slice(0, 2).join('.')}.${Number(KINLOOM_WORKER_VERSION.split('.')[2]) + 1}`;
+    const nextTag = `v${nextPatchVersion}`;
+    const bundleSha = await computeSha256Hex(SAMPLE_WORKER_BUNDLE);
+    let versionsUploaded = false;
+    let webhookPayloads: Array<Record<string, unknown>> = [];
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (url.includes('api.github.com/repos/Tiberriver256/kinloom/releases/latest')) {
+        return new Response(
+          JSON.stringify({
+            tag_name: nextTag,
+            name: `Kinloom ${nextTag}`,
+            published_at: '2026-11-29T03:00:00Z',
+            html_url: `https://github.com/Tiberriver256/kinloom/releases/tag/${nextTag}`,
+            assets: [
+              {
+                name: `kinloom-${nextTag}.intoto.jsonl`,
+                browser_download_url: `https://github.com/Tiberriver256/kinloom/releases/download/${nextTag}/kinloom-${nextTag}.intoto.jsonl`,
+              },
+              {
+                name: `kinloom-worker-${nextTag}.mjs`,
+                browser_download_url: `https://github.com/Tiberriver256/kinloom/releases/download/${nextTag}/kinloom-worker-${nextTag}.mjs`,
+              },
+              {
+                name: `kinloom-release-manifest-${nextTag}.json`,
+                browser_download_url: `https://github.com/Tiberriver256/kinloom/releases/download/${nextTag}/kinloom-release-manifest-${nextTag}.json`,
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (url.endsWith(`kinloom-release-manifest-${nextTag}.json`)) {
+        return new Response(
+          JSON.stringify({
+            worker_bundle: { filename: `kinloom-worker-${nextTag}.mjs`, sha256: bundleSha },
+            migrations_manifest: { names: [] },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (method === 'GET' && url.endsWith('/deployments')) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            result: { deployments: [{ versions: [{ version_id: 'ver_custom_prev', percentage: 100 }] }] },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (method === 'POST' && url.endsWith('/versions')) {
+        versionsUploaded = true;
+        return new Response(JSON.stringify({ success: true, result: { id: 'ver_bad' } }), { status: 200 });
+      }
+      if (url === 'https://hooks.example.com/rebuild-worker') {
+        webhookPayloads.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      if (url === 'https://archive.example.com/api/health') {
+        return new Response(JSON.stringify({ ok: true, status: 'ok' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      throw new Error(`Unexpected fetch: ${method} ${url}`);
+    };
+
+    await db
+      .prepare(
+        'INSERT OR REPLACE INTO users (email, display_name, role, added_by, added_at, last_login_at) VALUES (?, ?, ?, ?, ?, NULL)'
+      )
+      .bind('admin@archive.example', 'Admin', 'admin', 'bootstrap', clock.nowIso())
+      .run();
+    const sessionSecret = 'test-session-secret-32-chars-minimum';
+    const adminToken = await signSessionToken({
+      secret: sessionSecret,
+      clock,
+      ttlSeconds: 3600,
+      payload: { kind: 'user', email: 'admin@archive.example', display_name: 'Admin', role: 'admin' },
+    });
+    const adminCookie = `${getSessionCookieName(true)}=${adminToken}`;
+
+    const customWorker = createCloudflareWorker({
+      siteConfig: SYNTHETIC_SITE_CONFIG,
+      plugins: [createRecipesServerPlugin(), customPlugin],
+      clock,
+      siteUpdateFetch: mockFetch,
+    });
+
+    const baseEnv: KinloomWorkerEnv = {
+      DB: db,
+      MEDIA_BUCKET: bucket,
+      SESSION_SECRET: sessionSecret,
+      CLOUDFLARE_ACCOUNT_ID: 'acc_custom',
+      CLOUDFLARE_WORKER_SCRIPT_NAME: 'custom-site',
+      CLOUDFLARE_WORKERS_API_TOKEN: 'tok_custom',
+      SITE_ORIGIN: 'https://archive.example.com',
+    };
+
+    // 1) Without deploy hook: preflight reports failing custom_plugins_guard and blocks generic overwrite
+    const statusRes = await customWorker.fetch(
+      new Request('https://archive.example.com/api/admin/updates', {
+        headers: { cookie: adminCookie },
+      }),
+      baseEnv
+    );
+    expect(statusRes.status).toBe(200);
+    const statusBody = (await statusRes.json()) as {
+      preflight_checks: Array<{ id: string; status: string; detail: string }>;
+    };
+    const guardCheck = statusBody.preflight_checks.find((c) => c.id === 'custom_plugins_guard');
+    expect(guardCheck?.status).toBe('fail');
+    expect(guardCheck?.detail).toContain('family-custom-gedcom-sync');
+
+    // Direct adapter guard also blocks applyRelease
+    const directGuardAdapter = new CloudflareWorkersSelfUpdateAdapter({
+      db,
+      bucket,
+      clock,
+      currentVersion: '0.99.0',
+      credentials: { accountId: 'acc_1', scriptName: 's_1', apiToken: 'tok_1' },
+      healthCheckOrigin: 'https://archive.example.com',
+      customServerPluginIds: ['family-custom-gedcom-sync'],
+      fetchImpl: mockFetch,
+    });
+    const blockedDirect = await directGuardAdapter.applyRelease({
+      release: {
+        version: nextPatchVersion,
+        tag: nextTag,
+        published_at: '2026-11-29T03:00:00Z',
+        bump_kind: 'patch',
+        summary: 'Patch',
+        highlights: [],
+        sha256: bundleSha,
+        provenance_url: `https://github.com/Tiberriver256/kinloom/releases/download/${nextTag}/kinloom-${nextTag}.intoto.jsonl`,
+        release_url: `https://github.com/Tiberriver256/kinloom/releases/tag/${nextTag}`,
+        requires_migrations: [],
+        breaking_notes: null,
+      },
+      checkpoint: null,
+    });
+    expect(blockedDirect.ok).toBe(false);
+    expect(blockedDirect.detail).toContain('family-custom-gedcom-sync');
+    expect(versionsUploaded).toBe(false);
+
+    // 2) With KINLOOM_DEPLOY_HOOK_URL (Option A escape hatch): preflight passes and triggers repo build webhook!
+    await db
+      .prepare(
+        `INSERT INTO site_update_policy (id, mode, channel, auto_backup_before_update, auto_rollback_on_health_failure, maintenance_window_utc)
+         VALUES (1, 'patch_only', 'stable', 1, 1, '03:00-05:00')`
+      )
+      .run();
+    webhookPayloads = [];
+    await customWorker.scheduled!(makeController(), {
+      ...baseEnv,
+      KINLOOM_DEPLOY_HOOK_URL: 'https://hooks.example.com/rebuild-worker',
+    });
+    expect(versionsUploaded).toBe(false);
+    expect(webhookPayloads).toHaveLength(1);
+    expect(webhookPayloads[0]).toMatchObject({
+      event: 'kinloom.site_update',
+      version: nextPatchVersion,
+      tag: nextTag,
+    });
   });
 
   it('rejects tampered SHA-256 bundle, missing digest/provenance, and destructive migrations before uploading', async () => {
@@ -809,7 +1547,406 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
     expect(customHealth).toHaveBeenCalledTimes(1);
   });
 
-  it('covers adapter failure branches, legacy D1 schema fallback, and release artifact packaging', async () => {
+  it('covers SPA upload error branches, webhook deploy hook edge cases, selfHostedEntry env/D1 fallbacks, and runtimeConfigStore edge cases', async () => {
+    const clock = new FixedClock(new Date('2026-11-29T03:30:00Z'));
+    const bundleSha = await computeSha256Hex(SAMPLE_WORKER_BUNDLE);
+    const validIndex = await buildSampleSpaAssetEntry(
+      '/index.html',
+      '<html></html>',
+      'text/html; charset=utf-8'
+    );
+    const validSpaJson = JSON.stringify({
+      version: '0.99.1',
+      tag: 'v0.99.1',
+      files: [validIndex],
+    });
+    const validSpaSha = await computeSha256Hex(validSpaJson);
+
+    const makeAdapter = (fetchImpl: typeof fetch) =>
+      new CloudflareWorkersSelfUpdateAdapter({
+        db,
+        bucket,
+        clock,
+        currentVersion: '0.99.0',
+        credentials: { accountId: 'acc_1', scriptName: 'script_1', apiToken: 'tok_1' },
+        healthCheckOrigin: 'https://archive.example.com',
+        fetchImpl,
+      });
+
+    const spaBaseRelease: SiteUpdateReleaseInfo = {
+      version: '0.99.1',
+      tag: 'v0.99.1',
+      published_at: '2026-11-29T03:00:00Z',
+      bump_kind: 'patch',
+      summary: 'Patch',
+      highlights: [],
+      sha256: bundleSha,
+      provenance_url:
+        'https://github.com/Tiberriver256/kinloom/releases/download/v0.99.1/kinloom-v0.99.1.intoto.jsonl',
+      release_url: 'https://github.com/Tiberriver256/kinloom/releases/tag/v0.99.1',
+      bundle_url:
+        'https://github.com/Tiberriver256/kinloom/releases/download/v0.99.1/kinloom-worker-v0.99.1.mjs',
+      spa_assets_url:
+        'https://github.com/Tiberriver256/kinloom/releases/download/v0.99.1/kinloom-spa-assets-v0.99.1.json',
+      spa_assets_sha256: validSpaSha,
+      requires_migrations: [],
+      breaking_notes: null,
+    };
+
+    // 1) Missing spa_assets_sha256 when spa_assets_url is set
+    expect(
+      (
+        await makeAdapter(async (input) => {
+          const u = String(input);
+          if (u.endsWith('.intoto.jsonl')) return new Response(VALID_PROVENANCE_JSONL);
+          return new Response(SAMPLE_WORKER_BUNDLE);
+        }).applyRelease({
+          release: { ...spaBaseRelease, spa_assets_sha256: null },
+          checkpoint: null,
+        })
+      ).detail
+    ).toContain('missing a required SPA assets SHA-256');
+
+    // 2) SPA download HTTP 500
+    expect(
+      (
+        await makeAdapter(async (input) => {
+          const u = String(input);
+          if (u.endsWith('.intoto.jsonl')) return new Response(VALID_PROVENANCE_JSONL);
+          if (u.endsWith('.mjs')) return new Response(SAMPLE_WORKER_BUNDLE);
+          return new Response('err', { status: 500 });
+        }).applyRelease({ release: spaBaseRelease, checkpoint: null })
+      ).detail
+    ).toContain('Failed to download SPA assets bundle');
+
+    // 3) Tampered SPA SHA-256
+    expect(
+      (
+        await makeAdapter(async (input) => {
+          const u = String(input);
+          if (u.endsWith('.intoto.jsonl')) return new Response(VALID_PROVENANCE_JSONL);
+          if (u.endsWith('.mjs')) return new Response(SAMPLE_WORKER_BUNDLE);
+          return new Response('{"tampered":true}');
+        }).applyRelease({ release: spaBaseRelease, checkpoint: null })
+      ).detail
+    ).toContain('SPA assets SHA-256 checksum mismatch');
+
+    // 4) Malformed SPA JSON (matching sha256)
+    const badJsonBytes = '{malformed';
+    const badJsonSha = await computeSha256Hex(badJsonBytes);
+    expect(
+      (
+        await makeAdapter(async (input) => {
+          const u = String(input);
+          if (u.endsWith('.intoto.jsonl')) return new Response(VALID_PROVENANCE_JSONL);
+          if (u.endsWith('.mjs')) return new Response(SAMPLE_WORKER_BUNDLE);
+          return new Response(badJsonBytes);
+        }).applyRelease({
+          release: { ...spaBaseRelease, spa_assets_sha256: badJsonSha },
+          checkpoint: null,
+        })
+      ).detail
+    ).toContain('malformed JSON');
+
+    // 5) Empty SPA files array
+    const emptyFilesText = JSON.stringify({ files: [] });
+    const emptyFilesSha = await computeSha256Hex(emptyFilesText);
+    expect(
+      (
+        await makeAdapter(async (input) => {
+          const u = String(input);
+          if (u.endsWith('.intoto.jsonl')) return new Response(VALID_PROVENANCE_JSONL);
+          if (u.endsWith('.mjs')) return new Response(SAMPLE_WORKER_BUNDLE);
+          return new Response(emptyFilesText);
+        }).applyRelease({
+          release: { ...spaBaseRelease, spa_assets_sha256: emptyFilesSha },
+          checkpoint: null,
+        })
+      ).detail
+    ).toContain('zero files');
+
+    // 6) Invalid SPA file entry & mismatched 32-hex Cloudflare asset hash
+    const invalidEntryText = JSON.stringify({ files: [{ path: 'no-leading-slash', hash: 'abc', size: 1 }] });
+    const invalidEntrySha = await computeSha256Hex(invalidEntryText);
+    expect(
+      (
+        await makeAdapter(async (input) => {
+          const u = String(input);
+          if (u.endsWith('.intoto.jsonl')) return new Response(VALID_PROVENANCE_JSONL);
+          if (u.endsWith('.mjs')) return new Response(SAMPLE_WORKER_BUNDLE);
+          return new Response(invalidEntryText);
+        }).applyRelease({
+          release: { ...spaBaseRelease, spa_assets_sha256: invalidEntrySha },
+          checkpoint: null,
+        })
+      ).detail
+    ).toContain('invalid file entry');
+
+    const mismatchedHashText = JSON.stringify({
+      files: [{ ...validIndex, hash: '0'.repeat(32) }],
+    });
+    const mismatchedHashSha = await computeSha256Hex(mismatchedHashText);
+    expect(
+      (
+        await makeAdapter(async (input) => {
+          const u = String(input);
+          if (u.endsWith('.intoto.jsonl')) return new Response(VALID_PROVENANCE_JSONL);
+          if (u.endsWith('.mjs')) return new Response(SAMPLE_WORKER_BUNDLE);
+          return new Response(mismatchedHashText);
+        }).applyRelease({
+          release: { ...spaBaseRelease, spa_assets_sha256: mismatchedHashSha },
+          checkpoint: null,
+        })
+      ).detail
+    ).toContain('32-hex asset hash mismatch');
+
+    // 7) Failed /assets-upload-session, unknown bucket hash, failed bucket upload, and missing completion JWT
+    expect(
+      (
+        await makeAdapter(async (input) => {
+          const u = String(input);
+          if (u.endsWith('.intoto.jsonl')) return new Response(VALID_PROVENANCE_JSONL);
+          if (u.endsWith('.mjs')) return new Response(SAMPLE_WORKER_BUNDLE);
+          if (u.endsWith('.json')) return new Response(validSpaJson);
+          return new Response('bad gateway', { status: 502 });
+        }).applyRelease({ release: spaBaseRelease, checkpoint: null })
+      ).detail
+    ).toContain('assets upload session failed');
+
+    expect(
+      (
+        await makeAdapter(async (input) => {
+          const u = String(input);
+          if (u.endsWith('.intoto.jsonl')) return new Response(VALID_PROVENANCE_JSONL);
+          if (u.endsWith('.mjs')) return new Response(SAMPLE_WORKER_BUNDLE);
+          if (u.endsWith('.json')) return new Response(validSpaJson);
+          return new Response(
+            JSON.stringify({ success: true, result: { jwt: 'jwt_1', buckets: [['f'.repeat(32)]] } })
+          );
+        }).applyRelease({ release: spaBaseRelease, checkpoint: null })
+      ).detail
+    ).toContain('unknown file hash');
+
+    expect(
+      (
+        await makeAdapter(async (input) => {
+          const u = String(input);
+          if (u.endsWith('.intoto.jsonl')) return new Response(VALID_PROVENANCE_JSONL);
+          if (u.endsWith('.mjs')) return new Response(SAMPLE_WORKER_BUNDLE);
+          if (u.endsWith('.json')) return new Response(validSpaJson);
+          if (u.endsWith('/assets-upload-session')) {
+            return new Response(
+              JSON.stringify({ success: true, result: { jwt: 'jwt_1', buckets: [[validIndex.hash]] } })
+            );
+          }
+          return new Response('upload error', { status: 500 });
+        }).applyRelease({ release: spaBaseRelease, checkpoint: null })
+      ).detail
+    ).toContain('assets bucket upload failed');
+
+    expect(
+      (
+        await makeAdapter(async (input) => {
+          const u = String(input);
+          if (u.endsWith('.intoto.jsonl')) return new Response(VALID_PROVENANCE_JSONL);
+          if (u.endsWith('.mjs')) return new Response(SAMPLE_WORKER_BUNDLE);
+          if (u.endsWith('.json')) return new Response(validSpaJson);
+          if (u.endsWith('/assets-upload-session')) {
+            return new Response(
+              JSON.stringify({ success: true, result: { jwt: 'jwt_1', buckets: [[validIndex.hash]] } })
+            );
+          }
+          return new Response(JSON.stringify({ success: true, result: {} }));
+        }).applyRelease({ release: spaBaseRelease, checkpoint: null })
+      ).detail
+    ).toContain('without returning a completion JWT');
+
+    // 8) Webhook deploy hook edge cases (malformed URL, HTTP URL, 500 status, network throw, fallback vs no-fallback rollback)
+    expect(
+      (
+        await createWebhookSiteUpdateDeployHook({
+          deployHookUrl: ':::bad',
+          healthCheckOrigin: 'https://archive.example.com',
+        }).applyRelease({ release: spaBaseRelease, checkpoint: null })
+      ).ok
+    ).toBe(false);
+    expect(
+      (
+        await createWebhookSiteUpdateDeployHook({
+          deployHookUrl: 'http://insecure.example.com/hook',
+          healthCheckOrigin: 'https://archive.example.com',
+        }).applyRelease({ release: spaBaseRelease, checkpoint: null })
+      ).ok
+    ).toBe(false);
+    expect(
+      (
+        await createWebhookSiteUpdateDeployHook({
+          deployHookUrl: 'https://hooks.example.com/fail',
+          healthCheckOrigin: 'https://archive.example.com',
+          fetchImpl: async () => new Response('err', { status: 500 }),
+        }).applyRelease({ release: spaBaseRelease, checkpoint: null })
+      ).ok
+    ).toBe(false);
+    expect(
+      (
+        await createWebhookSiteUpdateDeployHook({
+          deployHookUrl: 'https://hooks.example.com/throw',
+          healthCheckOrigin: 'https://archive.example.com',
+          fetchImpl: async () => {
+            throw new Error('hook unreachable');
+          },
+        }).applyRelease({ release: spaBaseRelease, checkpoint: null })
+      ).ok
+    ).toBe(false);
+
+    const noFallbackHook = createWebhookSiteUpdateDeployHook({
+      deployHookUrl: 'https://hooks.example.com/ok',
+      healthCheckOrigin: 'https://archive.example.com',
+      fetchImpl: async () => new Response('ok', { status: 200 }),
+    });
+    expect((await noFallbackHook.verifyPostUpdateHealth('0.99.1')).ok).toBe(true);
+    expect(
+      (
+        await noFallbackHook.rollbackToCheckpoint({
+          checkpoint: {
+            checkpoint_id: 'chk_1',
+            created_at: '2026-11-29T03:00:00Z',
+            created_by: 'admin@example.com',
+            from_version: '0.99.0',
+            target_version: '0.99.1',
+            head_revision_id: 1,
+            entity_count: 1,
+            schema_migration_level: '0010_site_update_runtime.sql',
+            backup_ref: 'r2://backups/updates/chk_1.json',
+            d1_bookmark: 'd1-rev-1',
+            note: null,
+          },
+          restoreDataSnapshot: false,
+        })
+      ).ok
+    ).toBe(false);
+
+    const withFallbackHook = createWebhookSiteUpdateDeployHook({
+      deployHookUrl: 'https://hooks.example.com/ok',
+      healthCheckOrigin: 'https://archive.example.com',
+      fallbackRollbackHook: {
+        async getCurrentWorkerVersionId() {
+          return 'ver_fb_1';
+        },
+        async runMigrations() {
+          return { ok: true, detail: 'fb mig ok' };
+        },
+        async rollbackToCheckpoint() {
+          return { ok: true, detail: 'fb rollback ok' };
+        },
+      },
+    });
+    expect(await withFallbackHook.getCurrentWorkerVersionId!()).toBe('ver_fb_1');
+    expect((await withFallbackHook.runMigrations!({ migrations: [], release: null })).ok).toBe(true);
+    expect(
+      (
+        await withFallbackHook.rollbackToCheckpoint({
+          checkpoint: {
+            checkpoint_id: 'chk_1',
+            created_at: '2026-11-29T03:00:00Z',
+            created_by: 'admin@example.com',
+            from_version: '0.99.0',
+            target_version: '0.99.1',
+            head_revision_id: 1,
+            entity_count: 1,
+            schema_migration_level: '0010_site_update_runtime.sql',
+            backup_ref: 'r2://backups/updates/chk_1.json',
+            d1_bookmark: 'd1-rev-1',
+            note: null,
+          },
+          restoreDataSnapshot: false,
+        })
+      ).detail
+    ).toBe('fb rollback ok');
+
+    // 9) selfHostedEntry & runtimeConfigStore edge cases
+    expect(
+      buildFallbackSiteConfigFromEnv({ SITE_ORIGIN: 'https://stout-archive.workers.dev' }).site.title
+    ).toBe('Stout Family Archive');
+    expect(buildFallbackSiteConfigFromEnv({ SITE_ORIGIN: ':::invalid' }).site.title).toBe('Family Archive');
+
+    const shDb = (await mf.getD1Database('SELF_HOSTED_DB')) as unknown as D1Database;
+    expect(await loadSiteRuntimeConfig(shDb)).toBeNull();
+    expect(await ensureSiteUpdateCheckpointsWorkerVersionColumn(shDb)).toBe(false);
+    expect(
+      await persistSiteRuntimeConfig(shDb, {
+        siteConfig: SYNTHETIC_SITE_CONFIG,
+        updatedAt: clock.nowIso(),
+      })
+    ).toBe(false);
+
+    const selfHosted = createSelfHostedCloudflareWorker({ clock });
+    const shEnv: KinloomWorkerEnv = {
+      DB: shDb,
+      MEDIA_BUCKET: bucket,
+      SESSION_SECRET: 'kinloom-self-hosted-session-secret-32chars',
+      ARCHIVE_MODE: 'public',
+      SITE_ORIGIN: 'https://mercer-archive.workers.dev',
+      CF_WEB_ANALYTICS_TOKEN: '0123456789abcdef0123456789abcdef',
+    };
+    // Fallback boot (autoBootstraps D1 + derives Mercer Family Archive from SITE_ORIGIN + HEAD /api/health)
+    const headHealth = await selfHosted.fetch(
+      new Request('https://mercer-archive.workers.dev/api/health', { method: 'HEAD' }),
+      shEnv
+    );
+    expect(headHealth.status).toBe(200);
+
+    const fallbackCfgRes = await selfHosted.fetch(
+      new Request('https://mercer-archive.workers.dev/api/site-config'),
+      shEnv
+    );
+    const fallbackCfg = (await fallbackCfgRes.json()) as { siteConfig: KinloomSiteConfig };
+    expect(fallbackCfg.siteConfig.site.title).toBe('Mercer Family Archive');
+
+    // Override via KINLOOM_SITE_CONFIG_JSON with siteConfig.plugins aliases + scheduled()
+    const envJsonConfig = JSON.stringify({
+      schemaVersion: 1,
+      site: {
+        title: 'Env Configured Archive',
+        familyName: 'Alder',
+        gedcomSourceName: 'ALDER_ARCHIVE',
+      },
+      plugins: ['recipes', 'open-finance', 'book-publishing', 'page-visit-stats', 'pronunciation'],
+    });
+    const envCfgRes = await selfHosted.fetch(
+      new Request('https://mercer-archive.workers.dev/api/site-config'),
+      { ...shEnv, KINLOOM_SITE_CONFIG_JSON: envJsonConfig }
+    );
+    const envCfg = (await envCfgRes.json()) as {
+      siteConfig: KinloomSiteConfig;
+      enabledServerPlugins: string[];
+    };
+    expect(envCfg.siteConfig.site.title).toBe('Env Configured Archive');
+    expect(envCfg.enabledServerPlugins).toContain(RECIPES_PLUGIN_ID);
+
+    // Malformed KINLOOM_SITE_CONFIG_JSON falls back cleanly to D1 site_runtime_config
+    const malformedEnvRes = await selfHosted.fetch(
+      new Request('https://mercer-archive.workers.dev/api/site-config'),
+      { ...shEnv, KINLOOM_SITE_CONFIG_JSON: '{not-valid-json' }
+    );
+    expect(malformedEnvRes.status).toBe(200);
+
+    await selfHosted.scheduled!(makeController(), shEnv);
+
+    // Corrupted worker_options_json in site_runtime_config degrades to {}
+    await shDb
+      .prepare('UPDATE site_runtime_config SET worker_options_json = ? WHERE id = 1')
+      .bind('[]')
+      .run();
+    expect((await loadSiteRuntimeConfig(shDb))?.workerOptions).toEqual({});
+    await shDb
+      .prepare('UPDATE site_runtime_config SET worker_options_json = ? WHERE id = 1')
+      .bind('{bad-json')
+      .run();
+    expect((await loadSiteRuntimeConfig(shDb))?.workerOptions).toEqual({});
+  });
+
+  it('covers adapter failure branches, legacy D1 schema fallback, and release artifact packaging (bundled Worker + SPA assets)', async () => {
     const clock = new FixedClock(new Date('2026-11-29T03:30:00Z'));
     const bundleSha = await computeSha256Hex(SAMPLE_WORKER_BUNDLE);
 
@@ -1132,7 +2269,7 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
       ).ok
     ).toBe(false);
 
-    // D1SiteUpdateAdapter legacy schema fallback (table without worker_version_id column) + manifest error branches + runMigrations without custom hook
+    // D1SiteUpdateAdapter legacy schema fallback + manifest error branches + runMigrations without custom hook
     const legacyDb = (await mf.getD1Database('LEGACY_DB')) as unknown as D1Database;
     await applySqlScript(legacyDb, MIGRATION_0001);
     await legacyDb
@@ -1221,15 +2358,16 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
     expect(listedLegacy).toHaveLength(1);
     expect(listedLegacy[0]?.worker_version_id).toBeNull();
 
-    // Smoke-test release packaging CLI script (Pillar 1)
+    // End-to-end release packaging test: bundled Worker (0 bare/relative imports, booted inside real Miniflare workerd!) + pre-built live-server SPA assets!
     const tmpOut = mkdtempSync(join(tmpdir(), 'kinloom-rel-pkg-'));
+    let bundledMf: Miniflare | null = null;
     try {
       const stdout = execFileSync(
         process.execPath,
         [
           resolve(THIS_DIR, '../../../../scripts/package-worker-release.mjs'),
           '--version',
-          '0.97.1',
+          '0.99.1',
           '--out-dir',
           tmpOut,
         ],
@@ -1237,23 +2375,102 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
       );
       const packaged = JSON.parse(stdout) as {
         tag: string;
+        worker_bundle: string;
         worker_bundle_sha256: string;
+        spa_assets_bundle: string;
+        spa_assets_sha256: string;
+        spa_asset_count: number;
         release_manifest: string;
         checksums: string;
       };
-      expect(packaged.tag).toBe('v0.97.1');
+      expect(packaged.tag).toBe('v0.99.1');
       expect(packaged.worker_bundle_sha256).toMatch(/^[a-f0-9]{64}$/);
+      expect(packaged.spa_assets_sha256).toMatch(/^[a-f0-9]{64}$/);
+      expect(packaged.spa_asset_count).toBeGreaterThanOrEqual(2);
+
+      // Verify zero bare @kinloom/* or relative ./ imports in packaged Worker bundle
+      const workerBundleCode = readFileSync(packaged.worker_bundle, 'utf8');
+      expect(workerBundleCode).not.toMatch(/(?:from\s+|import\s*\(\s*)['"]@kinloom\//);
+      expect(workerBundleCode).not.toMatch(/(?:from\s+|import\s*\(\s*)['"]\.\.?\//);
+
+      // Verify SPA assets bundle has /index.html + /assets/*.js with exact 32-hex Cloudflare hashes and zero hardcoded Lincoln demo data
+      const spaBundle = JSON.parse(readFileSync(packaged.spa_assets_bundle, 'utf8')) as {
+        files: ReleaseSpaAssetEntry[];
+      };
+      const spaIndex = spaBundle.files.find((f) => f.path === '/index.html');
+      expect(spaIndex).toBeDefined();
+      const spaIndexHtml = Buffer.from(spaIndex!.content_base64, 'base64').toString('utf8');
+      expect(spaIndexHtml).not.toContain('Lincoln');
+      expect(spaBundle.files.some((f) => f.path.startsWith('/assets/') && f.path.endsWith('.js'))).toBe(true);
+      for (const file of spaBundle.files) {
+        expect(await computeCloudflareAssetHash(file.content_base64, file.path)).toBe(file.hash);
+      }
+
+      // Boot the actual packaged kinloom-worker-v0.99.1.mjs inside a real Miniflare workerd instance!
+      bundledMf = new Miniflare({
+        modules: true,
+        modulesRoot: tmpOut,
+        compatibilityDate: '2026-03-24',
+        scriptPath: packaged.worker_bundle,
+        d1Databases: { DB: 'bundled-worker-e2e-db' },
+        r2Buckets: ['MEDIA_BUCKET'],
+        bindings: {
+          SESSION_SECRET: 'bundled-worker-miniflare-session-secret-32chars',
+          ARCHIVE_MODE: 'public',
+        },
+      });
+      const bundledDb = (await bundledMf.getD1Database('DB')) as unknown as D1Database;
+      await persistSiteRuntimeConfig(
+        bundledDb,
+        {
+          siteConfig: parseKinloomConfig({
+            schemaVersion: 1,
+            site: {
+              title: 'Bundled Workerd Family Archive',
+              familyName: 'Workerd',
+              gedcomSourceName: 'WORKERD_ARCHIVE',
+            },
+          }),
+          workerOptions: {
+            archiveMode: 'public',
+            enabledBuiltinPluginIds: [RECIPES_PLUGIN_ID],
+          },
+          updatedAt: '2026-11-29T03:30:00Z',
+        },
+        { createTableIfMissing: true }
+      );
+
+      const mfHealth = await bundledMf.dispatchFetch('https://workerd.archive.example/api/health');
+      expect(mfHealth.status).toBe(200);
+      expect(await mfHealth.json()).toMatchObject({ ok: true, status: 'ok' });
+
+      const mfSiteCfg = await bundledMf.dispatchFetch('https://workerd.archive.example/api/site-config');
+      expect(mfSiteCfg.status).toBe(200);
+      const mfSiteCfgBody = (await mfSiteCfg.json()) as {
+        siteConfig: KinloomSiteConfig;
+        enabledServerPlugins: string[];
+      };
+      expect(mfSiteCfgBody.siteConfig.site.title).toBe('Bundled Workerd Family Archive');
+      expect(mfSiteCfgBody.enabledServerPlugins).toEqual([RECIPES_PLUGIN_ID]);
+
       const manifestJson = JSON.parse(readFileSync(packaged.release_manifest, 'utf8')) as {
         worker_bundle: { filename: string; sha256: string };
+        spa_assets_bundle: { filename: string; sha256: string; file_count: number };
         migrations_manifest: { names: string[] };
       };
-      expect(manifestJson.worker_bundle.filename).toBe('kinloom-worker-v0.97.1.mjs');
+      expect(manifestJson.worker_bundle.filename).toBe('kinloom-worker-v0.99.1.mjs');
+      expect(manifestJson.spa_assets_bundle.filename).toBe('kinloom-spa-assets-v0.99.1.json');
       expect(manifestJson.migrations_manifest.names).toContain('0009_site_updates.sql');
+      expect(manifestJson.migrations_manifest.names).toContain('0010_site_update_runtime.sql');
       const sums = readFileSync(packaged.checksums, 'utf8');
-      expect(sums).toContain('kinloom-worker-v0.97.1.mjs');
-      expect(sums).toContain('kinloom-migrations-v0.97.1.json');
+      expect(sums).toContain('kinloom-worker-v0.99.1.mjs');
+      expect(sums).toContain('kinloom-spa-assets-v0.99.1.json');
+      expect(sums).toContain('kinloom-migrations-v0.99.1.json');
     } finally {
+      if (bundledMf) {
+        await bundledMf.dispose();
+      }
       rmSync(tmpOut, { recursive: true, force: true });
     }
-  });
+  }, 45_000);
 });

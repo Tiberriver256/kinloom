@@ -1,0 +1,180 @@
+import { type KinloomSiteConfig, parseKinloomConfig } from '@kinloom/core';
+import type { D1Database } from '../../types.js';
+
+export const SITE_RUNTIME_CONFIG_DDL = `CREATE TABLE IF NOT EXISTS site_runtime_config (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  site_config_json TEXT NOT NULL,
+  worker_options_json TEXT NOT NULL DEFAULT '{}',
+  updated_at TEXT NOT NULL
+)`;
+
+export interface PersistedWorkerRuntimeOptions {
+  readonly archiveMode?: 'public' | 'private';
+  readonly enabledBuiltinPluginIds?: readonly string[];
+  readonly hasCustomServerPlugins?: boolean;
+  readonly customServerPluginIds?: readonly string[];
+  readonly compatibilityDate?: string | null;
+}
+
+export interface PersistedSiteRuntimeRecord {
+  readonly siteConfig: KinloomSiteConfig;
+  readonly workerOptions: PersistedWorkerRuntimeOptions;
+  readonly updatedAt: string;
+}
+
+interface SiteRuntimeConfigRow {
+  site_config_json?: unknown;
+  worker_options_json?: unknown;
+  updated_at?: unknown;
+}
+
+interface RawWorkerRuntimeOptions {
+  readonly archiveMode?: unknown;
+  readonly enabledBuiltinPluginIds?: unknown;
+  readonly hasCustomServerPlugins?: unknown;
+  readonly customServerPluginIds?: unknown;
+  readonly compatibilityDate?: unknown;
+}
+
+const verifiedCheckpointColumnDbs = new WeakSet<D1Database>();
+
+function isRawOptionsObject(value: unknown): value is RawWorkerRuntimeOptions {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function parseWorkerRuntimeOptions(rawJson: string): PersistedWorkerRuntimeOptions {
+  try {
+    const parsed: unknown = JSON.parse(rawJson);
+    if (!isRawOptionsObject(parsed)) {
+      return {};
+    }
+    const archiveMode =
+      parsed.archiveMode === 'public' || parsed.archiveMode === 'private' ? parsed.archiveMode : undefined;
+    const enabledBuiltinPluginIds = Array.isArray(parsed.enabledBuiltinPluginIds)
+      ? parsed.enabledBuiltinPluginIds.filter(
+          (item): item is string => typeof item === 'string' && item.trim().length > 0
+        )
+      : undefined;
+    const customServerPluginIds = Array.isArray(parsed.customServerPluginIds)
+      ? parsed.customServerPluginIds.filter(
+          (item): item is string => typeof item === 'string' && item.trim().length > 0
+        )
+      : undefined;
+    const hasCustomServerPlugins =
+      typeof parsed.hasCustomServerPlugins === 'boolean' ? parsed.hasCustomServerPlugins : undefined;
+    const compatibilityDate =
+      typeof parsed.compatibilityDate === 'string' && parsed.compatibilityDate.trim().length > 0
+        ? parsed.compatibilityDate.trim()
+        : parsed.compatibilityDate === null
+          ? null
+          : undefined;
+
+    return {
+      ...(archiveMode !== undefined ? { archiveMode } : {}),
+      ...(enabledBuiltinPluginIds !== undefined ? { enabledBuiltinPluginIds } : {}),
+      ...(hasCustomServerPlugins !== undefined ? { hasCustomServerPlugins } : {}),
+      ...(customServerPluginIds !== undefined ? { customServerPluginIds } : {}),
+      ...(compatibilityDate !== undefined ? { compatibilityDate } : {}),
+    };
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Idempotently ensures `worker_version_id TEXT` exists on `site_update_checkpoints`
+ * for sites upgrading from `0.95.x`–`0.97.x` that applied an earlier `0009_site_updates.sql`
+ * before `worker_version_id` was added.
+ */
+export async function ensureSiteUpdateCheckpointsWorkerVersionColumn(db: D1Database): Promise<boolean> {
+  if (verifiedCheckpointColumnDbs.has(db)) {
+    return true;
+  }
+  try {
+    const info = await db.prepare('PRAGMA table_info(site_update_checkpoints)').all<{ name?: unknown }>();
+    const rows = Array.isArray(info.results) ? info.results : [];
+    if (rows.length === 0) {
+      return false;
+    }
+    const hasWorkerVersionId = rows.some((col) => col.name === 'worker_version_id');
+    if (!hasWorkerVersionId) {
+      try {
+        await db.prepare('ALTER TABLE site_update_checkpoints ADD COLUMN worker_version_id TEXT').run();
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        if (!msg.toLowerCase().includes('duplicate column name')) {
+          return false;
+        }
+      }
+    }
+    verifiedCheckpointColumnDbs.add(db);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Persists `siteConfig` and serializable Worker runtime options into D1 `site_runtime_config`
+ * so self-contained pre-built Worker bundles retain exact site identity and enabled built-in plugins.
+ */
+export async function persistSiteRuntimeConfig(
+  db: D1Database,
+  params: {
+    readonly siteConfig: KinloomSiteConfig;
+    readonly workerOptions?: PersistedWorkerRuntimeOptions;
+    readonly updatedAt: string;
+  },
+  options?: { readonly createTableIfMissing?: boolean }
+): Promise<boolean> {
+  try {
+    if (options?.createTableIfMissing) {
+      await db.prepare(SITE_RUNTIME_CONFIG_DDL).run();
+    }
+    const siteConfigJson = JSON.stringify(params.siteConfig);
+    const workerOptionsJson = JSON.stringify(params.workerOptions ?? {});
+    await db
+      .prepare(
+        `INSERT INTO site_runtime_config (id, site_config_json, worker_options_json, updated_at)
+         VALUES (1, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           site_config_json = excluded.site_config_json,
+           worker_options_json = excluded.worker_options_json,
+           updated_at = excluded.updated_at`
+      )
+      .bind(siteConfigJson, workerOptionsJson, params.updatedAt)
+      .run();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Reads persisted `siteConfig` and Worker runtime options from D1 `site_runtime_config`.
+ * Returns `null` cleanly if the table has not been migrated yet or contains no valid row.
+ */
+export async function loadSiteRuntimeConfig(db: D1Database): Promise<PersistedSiteRuntimeRecord | null> {
+  try {
+    const row = await db
+      .prepare(
+        'SELECT site_config_json, worker_options_json, updated_at FROM site_runtime_config WHERE id = 1'
+      )
+      .first<SiteRuntimeConfigRow>();
+    if (!row || typeof row.site_config_json !== 'string' || row.site_config_json.trim().length === 0) {
+      return null;
+    }
+    const rawConfig: unknown = JSON.parse(row.site_config_json);
+    const siteConfig = parseKinloomConfig(rawConfig);
+    const workerOptions =
+      typeof row.worker_options_json === 'string' ? parseWorkerRuntimeOptions(row.worker_options_json) : {};
+    const updatedAt = typeof row.updated_at === 'string' ? row.updated_at : '';
+    return {
+      siteConfig,
+      workerOptions,
+      updatedAt,
+    };
+  } catch {
+    return null;
+  }
+}

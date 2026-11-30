@@ -1,26 +1,177 @@
 #!/usr/bin/env node
 /**
  * Packages signed pre-built Cloudflare Worker release artifacts alongside npm tarballs:
- * - kinloom-worker-vX.Y.Z.mjs           (pre-built ESM Worker bundle)
+ * - kinloom-worker-vX.Y.Z.mjs           (self-contained esbuild ESM Worker bundle exporting { fetch, scheduled })
+ * - kinloom-spa-assets-vX.Y.Z.json      (pre-built live-server SPA static assets with Cloudflare 32-hex hashes)
  * - kinloom-migrations-vX.Y.Z.json      (bundled additive D1 SQL migrations with per-file SHA-256)
  * - kinloom-release-manifest-vX.Y.Z.json (machine-readable release manifest with SHA-256 digests)
  * - SHA256SUMS.txt                       (standard sha256sum file covering all release artifacts)
  */
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, extname, join, posix, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import react from '@vitejs/plugin-react';
+import { build as esbuildBuild } from 'esbuild';
+import { build as viteBuild } from 'vite';
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(SCRIPT_DIR, '..');
+
+const ASSET_CONTENT_TYPES = {
+  '.css': 'text/css; charset=utf-8',
+  '.html': 'text/html; charset=utf-8',
+  '.ico': 'image/x-icon',
+  '.jpeg': 'image/jpeg',
+  '.jpg': 'image/jpeg',
+  '.js': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.txt': 'text/plain; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.webp': 'image/webp',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+};
 
 function sha256Hex(bufOrStr) {
   return createHash('sha256').update(bufOrStr).digest('hex');
 }
 
+/**
+ * Computes Cloudflare Workers Direct Upload's exact 32-hex asset hash:
+ * `SHA256(fileBuffer.toString('base64') + extname(relativePath).slice(1)).slice(0, 32)`.
+ */
+export function computeCloudflareSpaAssetHash(fileBuffer, relativeOrAssetPath) {
+  const normalized = relativeOrAssetPath.replaceAll('\\', '/');
+  const extension = extname(normalized).slice(1);
+  return createHash('sha256')
+    .update(fileBuffer.toString('base64') + extension)
+    .digest('hex')
+    .slice(0, 32);
+}
+
+function contentTypeForAsset(assetPath) {
+  const ext = extname(assetPath).toLowerCase();
+  return ASSET_CONTENT_TYPES[ext] ?? 'application/octet-stream';
+}
+
+function collectFilesRecursive(rootDir, currentDir = rootDir, out = []) {
+  for (const entry of readdirSync(currentDir, { withFileTypes: true })) {
+    if (entry.name.startsWith('.')) {
+      continue;
+    }
+    const abs = join(currentDir, entry.name);
+    if (entry.isDirectory()) {
+      collectFilesRecursive(rootDir, abs, out);
+    } else if (entry.isFile()) {
+      const relPosix = relative(rootDir, abs).split('\\').join('/');
+      out.push({ absPath: abs, assetPath: posix.join('/', relPosix) });
+    }
+  }
+  return out.sort((a, b) => a.assetPath.localeCompare(b.assetPath));
+}
+
+/**
+ * Verifies that the bundled Worker ESM output contains zero unbundled `@kinloom/*`
+ * or relative `./` / `../` module specifiers and exports a default Worker handler.
+ */
+export function assertSelfContainedWorkerBundle(bundleSource) {
+  const forbiddenImportRe =
+    /(?:^|[\n;])\s*(?:import|export)\s+(?:[\s\S]*?\s+from\s+)?['"](@kinloom\/[^'"]+|\.\.?\/[^'"]+)['"]/m;
+  const match = forbiddenImportRe.exec(bundleSource);
+  if (match) {
+    throw new Error(`Bundled Worker contains unbundled module specifier "${match[1]}".`);
+  }
+  const dynamicRelativeRe = /\bimport\s*\(\s*['"](@kinloom\/[^'"]+|\.\.?\/[^'"]+)['"]\s*\)/;
+  const dynMatch = dynamicRelativeRe.exec(bundleSource);
+  if (dynMatch) {
+    throw new Error(`Bundled Worker contains unbundled dynamic import "${dynMatch[1]}".`);
+  }
+  const hasDefaultExport =
+    /\bexport\s+default\b/.test(bundleSource) ||
+    /\bexport\s*\{[^}]*\bas\s+default\b[^}]*\}/.test(bundleSource);
+  if (!hasDefaultExport) {
+    throw new Error('Bundled Worker is missing an ES module default export.');
+  }
+}
+
+async function buildLiveServerSpaAssets({ repoRoot, version, spaDistDir }) {
+  if (spaDistDir) {
+    const resolvedDir = resolve(spaDistDir);
+    if (!existsSync(join(resolvedDir, 'index.html'))) {
+      throw new Error(`Provided spaDistDir is missing index.html at ${resolvedDir}`);
+    }
+    return collectSpaFiles(resolvedDir);
+  }
+
+  const spaSourceRoot = join(repoRoot, 'scripts', 'worker-spa');
+  if (!existsSync(join(spaSourceRoot, 'index.html'))) {
+    throw new Error(`Live-server SPA source not found at ${spaSourceRoot}.`);
+  }
+
+  const stagingDir = mkdtempSync(join(tmpdir(), 'kinloom-worker-spa-'));
+  try {
+    await viteBuild({
+      root: spaSourceRoot,
+      configFile: false,
+      logLevel: 'silent',
+      base: '/',
+      plugins: [react()],
+      resolve: {
+        dedupe: ['react', 'react-dom', 'react-router-dom'],
+      },
+      define: {
+        __APP_BUILD_ID__: JSON.stringify(`v${version}`),
+      },
+      build: {
+        outDir: stagingDir,
+        emptyOutDir: true,
+        sourcemap: false,
+        chunkSizeWarningLimit: 1500,
+      },
+    });
+    return collectSpaFiles(stagingDir);
+  } finally {
+    rmSync(stagingDir, { recursive: true, force: true });
+  }
+}
+
+function collectSpaFiles(distDir) {
+  const entries = collectFilesRecursive(distDir);
+  if (entries.length === 0 || !entries.some((e) => e.assetPath === '/index.html')) {
+    throw new Error(`Built SPA directory ${distDir} must contain /index.html.`);
+  }
+  return entries.map(({ absPath, assetPath }) => {
+    const buf = readFileSync(absPath);
+    const stat = statSync(absPath);
+    return {
+      path: assetPath,
+      hash: computeCloudflareSpaAssetHash(buf, assetPath),
+      size: stat.size,
+      content_type: contentTypeForAsset(assetPath),
+      sha256: sha256Hex(buf),
+      content_base64: buf.toString('base64'),
+    };
+  });
+}
+
 function parseArgs(argv) {
   let version = '';
   let outDir = '';
+  let spaDistDir = '';
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--version' && argv[i + 1]) {
@@ -28,6 +179,9 @@ function parseArgs(argv) {
       i += 1;
     } else if (arg === '--out-dir' && argv[i + 1]) {
       outDir = argv[i + 1];
+      i += 1;
+    } else if (arg === '--spa-dist-dir' && argv[i + 1]) {
+      spaDistDir = argv[i + 1];
       i += 1;
     }
   }
@@ -37,17 +191,21 @@ function parseArgs(argv) {
   if (!outDir) {
     throw new Error('Expected destination directory via --out-dir');
   }
-  return { version, outDir: resolve(outDir) };
+  return {
+    version,
+    outDir: resolve(outDir),
+    ...(spaDistDir ? { spaDistDir: resolve(spaDistDir) } : {}),
+  };
 }
 
-export function packageWorkerRelease({ version, outDir, repoRoot = REPO_ROOT }) {
+export async function packageWorkerRelease({ version, outDir, repoRoot = REPO_ROOT, spaDistDir }) {
   const tag = `v${version}`;
-  const workerDistEntry = join(repoRoot, 'packages', 'worker', 'dist', 'index.js');
+  const workerSelfHostedEntry = join(repoRoot, 'packages', 'worker', 'dist', 'selfHostedEntry.js');
   const migrationsDir = join(repoRoot, 'packages', 'worker', 'migrations');
 
-  if (!existsSync(workerDistEntry)) {
+  if (!existsSync(workerSelfHostedEntry)) {
     throw new Error(
-      `Built worker entrypoint not found at ${workerDistEntry}. Run "npm run build" before packaging.`
+      `Built self-hosted worker entrypoint not found at ${workerSelfHostedEntry}. Run "npm run build" before packaging.`
     );
   }
   if (!existsSync(migrationsDir)) {
@@ -58,8 +216,40 @@ export function packageWorkerRelease({ version, outDir, repoRoot = REPO_ROOT }) 
 
   const workerBundleFilename = `kinloom-worker-${tag}.mjs`;
   const workerBundlePath = join(outDir, workerBundleFilename);
-  copyFileSync(workerDistEntry, workerBundlePath);
-  const workerBundleSha256 = sha256Hex(readFileSync(workerBundlePath));
+
+  await esbuildBuild({
+    entryPoints: [workerSelfHostedEntry],
+    outfile: workerBundlePath,
+    bundle: true,
+    format: 'esm',
+    platform: 'neutral',
+    mainFields: ['module', 'main'],
+    conditions: ['worker', 'browser', 'import'],
+    target: 'es2022',
+    minify: false,
+    external: ['cloudflare:*', 'node:*'],
+    logLevel: 'silent',
+  });
+
+  const workerBundleSource = readFileSync(workerBundlePath, 'utf8');
+  assertSelfContainedWorkerBundle(workerBundleSource);
+  const workerBundleSha256 = sha256Hex(Buffer.from(workerBundleSource, 'utf8'));
+
+  const spaFiles = await buildLiveServerSpaAssets({ repoRoot, version, spaDistDir });
+  const spaAssetsFilename = `kinloom-spa-assets-${tag}.json`;
+  const spaAssetsPath = join(outDir, spaAssetsFilename);
+  const spaAssetsPayload = `${JSON.stringify(
+    {
+      schema_version: 1,
+      version,
+      tag,
+      files: spaFiles,
+    },
+    null,
+    2
+  )}\n`;
+  writeFileSync(spaAssetsPath, spaAssetsPayload, 'utf8');
+  const spaAssetsSha256 = sha256Hex(spaAssetsPayload);
 
   const migrationFiles = readdirSync(migrationsDir)
     .filter((name) => name.endsWith('.sql'))
@@ -91,6 +281,11 @@ export function packageWorkerRelease({ version, outDir, repoRoot = REPO_ROOT }) 
         filename: workerBundleFilename,
         sha256: workerBundleSha256,
       },
+      spa_assets_bundle: {
+        filename: spaAssetsFilename,
+        sha256: spaAssetsSha256,
+        file_count: spaFiles.length,
+      },
       migrations_manifest: {
         filename: migrationsFilename,
         sha256: migrationsSha256,
@@ -118,6 +313,9 @@ export function packageWorkerRelease({ version, outDir, repoRoot = REPO_ROOT }) 
     version,
     workerBundlePath,
     workerBundleSha256,
+    spaAssetsPath,
+    spaAssetsSha256,
+    spaAssetCount: spaFiles.length,
     migrationsPath,
     migrationsSha256,
     manifestPath,
@@ -127,13 +325,16 @@ export function packageWorkerRelease({ version, outDir, repoRoot = REPO_ROOT }) 
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = parseArgs(process.argv.slice(2));
-  const result = packageWorkerRelease(args);
+  const result = await packageWorkerRelease(args);
   console.log(
     JSON.stringify(
       {
         tag: result.tag,
         worker_bundle: result.workerBundlePath,
         worker_bundle_sha256: result.workerBundleSha256,
+        spa_assets_bundle: result.spaAssetsPath,
+        spa_assets_sha256: result.spaAssetsSha256,
+        spa_asset_count: result.spaAssetCount,
         migrations_manifest: result.migrationsPath,
         release_manifest: result.manifestPath,
         checksums: result.checksumsPath,

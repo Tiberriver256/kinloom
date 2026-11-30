@@ -16,6 +16,7 @@ import {
 import type { SiteUpdatePort } from '@kinloom/server';
 import type { D1Database, R2Bucket } from '../types.js';
 import { type D1SiteUpdateApplyHook, isAllowedReleaseUrl } from './cloudflareWorkersSelfUpdate.js';
+import { ensureSiteUpdateCheckpointsWorkerVersionColumn } from './d1/runtimeConfigStore.js';
 import { probeD1SchemaMigrationLevel } from './d1/schemaProbe.js';
 
 interface CheckpointRow {
@@ -63,6 +64,11 @@ interface ReleaseManifestPayload {
     readonly filename?: string;
     readonly sha256?: string;
   };
+  readonly spa_assets_bundle?: {
+    readonly filename?: string;
+    readonly sha256?: string;
+    readonly file_count?: number;
+  };
   readonly migrations_manifest?: {
     readonly filename?: string;
     readonly sha256?: string;
@@ -80,6 +86,8 @@ export interface D1SiteUpdateAdapterOptions {
   readonly releaseRepo?: string;
   readonly fetchImpl?: typeof fetch;
   readonly deployHook?: D1SiteUpdateApplyHook;
+  readonly customServerPluginIds?: readonly string[];
+  readonly hasCustomDeployHook?: boolean;
 }
 
 function isMissingTableError(error: unknown): boolean {
@@ -104,7 +112,7 @@ function parseReleaseHighlights(body: string): string[] {
 
 /**
  * Production Cloudflare Workers + D1 + R2 implementation of SiteUpdatePort.
- * - Persists policy, checkpoints, and run history in D1 (migration 0009_site_updates.sql).
+ * - Persists policy, checkpoints, and run history in D1 (migration 0009_site_updates.sql & 0010_site_update_runtime.sql).
  * - Writes pre-update backup metadata snapshots (including active `worker_version_id`) to R2 (`backups/updates/<checkpoint_id>.json`).
  * - Polls GitHub Releases read-only over HTTPS (never requires GitHub write tokens on the server).
  */
@@ -119,6 +127,8 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
   private readonly releaseRepo: string;
   private readonly fetchImpl: typeof fetch;
   private readonly deployHook: D1SiteUpdateApplyHook | undefined;
+  private readonly customServerPluginIds: readonly string[];
+  private readonly hasCustomDeployHook: boolean;
   private lastFetchedRelease: SiteUpdateReleaseInfo | null = null;
 
   constructor(options: D1SiteUpdateAdapterOptions) {
@@ -129,6 +139,8 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
     this.releaseRepo = options.releaseRepo ?? 'Tiberriver256/kinloom';
     this.fetchImpl = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
     this.deployHook = options.deployHook;
+    this.customServerPluginIds = options.customServerPluginIds ? [...options.customServerPluginIds] : [];
+    this.hasCustomDeployHook = Boolean(options.hasCustomDeployHook);
     this.supportsLiveApply = Boolean(options.deployHook);
   }
 
@@ -176,11 +188,13 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
     return this.buildReleaseFromTag(decodeURIComponent(match[1]));
   }
 
-  private async fetchManifestMetadata(
-    manifestUrl: string
-  ): Promise<{ readonly sha256: string | null; readonly requiresMigrations: readonly string[] }> {
+  private async fetchManifestMetadata(manifestUrl: string): Promise<{
+    readonly sha256: string | null;
+    readonly spaAssetsSha256: string | null;
+    readonly requiresMigrations: readonly string[];
+  }> {
     if (!isAllowedReleaseUrl(manifestUrl, DEFAULT_ALLOWED_RELEASE_ORIGINS)) {
-      return { sha256: null, requiresMigrations: [] };
+      return { sha256: null, spaAssetsSha256: null, requiresMigrations: [] };
     }
     try {
       const fetchFn = this.fetchImpl;
@@ -188,20 +202,23 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
         headers: { 'user-agent': 'kinloom-site-updater' },
       });
       if (!res.ok) {
-        return { sha256: null, requiresMigrations: [] };
+        return { sha256: null, spaAssetsSha256: null, requiresMigrations: [] };
       }
       const manifest = (await res.json()) as ReleaseManifestPayload;
       const rawSha = manifest.worker_bundle?.sha256;
       const sha256 =
         typeof rawSha === 'string' && /^[a-f0-9]{64}$/i.test(rawSha) ? rawSha.toLowerCase() : null;
+      const rawSpaSha = manifest.spa_assets_bundle?.sha256;
+      const spaAssetsSha256 =
+        typeof rawSpaSha === 'string' && /^[a-f0-9]{64}$/i.test(rawSpaSha) ? rawSpaSha.toLowerCase() : null;
       const allNames = Array.isArray(manifest.migrations_manifest?.names)
         ? manifest.migrations_manifest.names.filter((n): n is string => typeof n === 'string' && n.length > 0)
         : [];
       const currentLevel = await probeD1SchemaMigrationLevel(this.db);
       const pending = currentLevel ? allNames.filter((name) => name > currentLevel) : allNames;
-      return { sha256, requiresMigrations: pending };
+      return { sha256, spaAssetsSha256, requiresMigrations: pending };
     } catch {
-      return { sha256: null, requiresMigrations: [] };
+      return { sha256: null, spaAssetsSha256: null, requiresMigrations: [] };
     }
   }
 
@@ -237,12 +254,13 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
     const bundleAsset = assets.find(
       (a) => a.name === `kinloom-worker-${data.tag_name}.mjs` || a.name?.endsWith('.mjs')
     );
+    const spaAssetsAsset = assets.find((a) => a.name === `kinloom-spa-assets-${data.tag_name}.json`);
     const migrationsAsset = assets.find((a) => a.name === `kinloom-migrations-${data.tag_name}.json`);
     const manifestAsset = assets.find((a) => a.name === `kinloom-release-manifest-${data.tag_name}.json`);
 
     const manifestMeta = manifestAsset?.browser_download_url
       ? await this.fetchManifestMetadata(manifestAsset.browser_download_url)
-      : { sha256: null, requiresMigrations: [] as readonly string[] };
+      : { sha256: null, spaAssetsSha256: null, requiresMigrations: [] as readonly string[] };
 
     const release: SiteUpdateReleaseInfo = {
       version,
@@ -255,6 +273,10 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
       provenance_url: provenanceAsset?.browser_download_url ?? null,
       release_url: data.html_url ?? null,
       ...(bundleAsset?.browser_download_url ? { bundle_url: bundleAsset.browser_download_url } : {}),
+      ...(spaAssetsAsset?.browser_download_url
+        ? { spa_assets_url: spaAssetsAsset.browser_download_url }
+        : {}),
+      ...(manifestMeta.spaAssetsSha256 ? { spa_assets_sha256: manifestMeta.spaAssetsSha256 } : {}),
       ...(migrationsAsset?.browser_download_url
         ? { migrations_url: migrationsAsset.browser_download_url }
         : {}),
@@ -323,6 +345,7 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
   async runPreflightChecks(
     targetRelease: SiteUpdateReleaseInfo | null
   ): Promise<readonly SiteUpdatePreflightCheck[]> {
+    await ensureSiteUpdateCheckpointsWorkerVersionColumn(this.db);
     const schemaLevel = await probeD1SchemaMigrationLevel(this.db);
     const checks: SiteUpdatePreflightCheck[] = [
       {
@@ -346,6 +369,14 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
         detail: 'Live Worker reads signed release metadata over HTTPS only — no GitHub write tokens stored.',
       },
     ];
+    if (this.customServerPluginIds.length > 0 && !this.hasCustomDeployHook) {
+      checks.push({
+        id: 'custom_plugins_guard',
+        label: 'Custom server plugin build pipeline',
+        status: 'fail',
+        detail: `Custom non-builtin server plugin(s) (${this.customServerPluginIds.join(', ')}) require a repository build / siteUpdateDeployHook (or KINLOOM_DEPLOY_HOOK_URL) so custom code is not overwritten.`,
+      });
+    }
     if (targetRelease) {
       checks.push({
         id: 'release_signature',
@@ -368,6 +399,8 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
     const createdAt = this.clock.now().toISOString();
     const stamp = createdAt.replaceAll(/[^0-9]/g, '').slice(0, 14);
     const checkpointId = `chk_${stamp}`;
+
+    await ensureSiteUpdateCheckpointsWorkerVersionColumn(this.db);
 
     const revRow = await this.db
       .prepare('SELECT COALESCE(MAX(revision_id), 0) AS head_rev FROM revisions')
@@ -474,6 +507,7 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
 
   async listCheckpoints(): Promise<readonly SiteUpdateCheckpoint[]> {
     try {
+      await ensureSiteUpdateCheckpointsWorkerVersionColumn(this.db);
       let rows: CheckpointRow[];
       try {
         const res = await this.db
@@ -584,6 +618,7 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
     migrations: readonly string[]
   ): Promise<{ readonly ok: boolean; readonly detail: string }> {
     if (!this.deployHook?.runMigrations) {
+      await ensureSiteUpdateCheckpointsWorkerVersionColumn(this.db);
       return {
         ok: true,
         detail: `Verified ${migrations.length} additive schema migration(s) with no custom migration runner configured.`,

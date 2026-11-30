@@ -317,11 +317,12 @@ jobs:
           subject-path: |
             ${{ runner.temp }}/release-tarballs/*.tgz
             ${{ runner.temp }}/release-tarballs/kinloom-worker-*.mjs
+            ${{ runner.temp }}/release-tarballs/kinloom-spa-assets-*.json
             ${{ runner.temp }}/release-tarballs/kinloom-migrations-*.json
             ${{ runner.temp }}/release-tarballs/kinloom-release-manifest-*.json
             ${{ runner.temp }}/release-tarballs/SHA256SUMS.txt
 
-      - name: Upload release tarballs, Worker bundle, migrations manifest, checksums, and SLSA provenance to GitHub Release
+      - name: Upload release tarballs, Worker bundle, SPA assets, migrations manifest, checksums, and SLSA provenance to GitHub Release
         if: inputs.dry_run != true && (github.ref_type == 'tag' || needs.release.outputs.should_release == 'true')
         env:
           GH_TOKEN: ${{ github.token }}
@@ -341,6 +342,7 @@ jobs:
           gh release upload "${TAG}" \
             "${RUNNER_TEMP}/release-tarballs"/*.tgz \
             "${RUNNER_TEMP}/release-tarballs/kinloom-worker-${TAG}.mjs" \
+            "${RUNNER_TEMP}/release-tarballs/kinloom-spa-assets-${TAG}.json" \
             "${RUNNER_TEMP}/release-tarballs/kinloom-migrations-${TAG}.json" \
             "${RUNNER_TEMP}/release-tarballs/kinloom-release-manifest-${TAG}.json" \
             "${RUNNER_TEMP}/release-tarballs/SHA256SUMS.txt" \

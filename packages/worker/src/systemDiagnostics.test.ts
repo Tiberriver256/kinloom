@@ -32,8 +32,13 @@ const MIGRATION_0003 = readFileSync(
   resolve(THIS_DIR, '../migrations/0003_pronunciation_provenance.sql'),
   'utf8'
 );
+const MIGRATION_0004 = readFileSync(resolve(THIS_DIR, '../migrations/0004_plugin_settings.sql'), 'utf8');
+const MIGRATION_0005 = readFileSync(resolve(THIS_DIR, '../migrations/0005_page_visit_stats.sql'), 'utf8');
+const MIGRATION_0006 = readFileSync(resolve(THIS_DIR, '../migrations/0006_plugin_migrations.sql'), 'utf8');
 const MIGRATION_0007 = readFileSync(resolve(THIS_DIR, '../migrations/0007_steward_reviews.sql'), 'utf8');
 const MIGRATION_0008 = readFileSync(resolve(THIS_DIR, '../migrations/0008_user_onboarding.sql'), 'utf8');
+const MIGRATION_0009 = readFileSync(resolve(THIS_DIR, '../migrations/0009_site_updates.sql'), 'utf8');
+const MIGRATION_0010 = readFileSync(resolve(THIS_DIR, '../migrations/0010_site_update_runtime.sql'), 'utf8');
 
 async function applySqlScript(db: D1Database, sqlScript: string): Promise<void> {
   const withoutComments = sqlScript
@@ -59,7 +64,7 @@ afterAll(async () => {
 });
 
 describe('Cloudflare Worker GET /api/admin/system diagnostics (Miniflare D1/R2)', () => {
-  it('detects D1 migration levels across empty, 0001, 0002, 0003, and d1_migrations ledger states', async () => {
+  it('detects D1 migration levels across empty, 0001..0010, and d1_migrations ledger states', async () => {
     mf = new Miniflare({
       modules: true,
       compatibilityDate: '2026-08-06',
@@ -85,15 +90,33 @@ describe('Cloudflare Worker GET /api/admin/system diagnostics (Miniflare D1/R2)'
     await applySqlScript(emptyDb, MIGRATION_0003);
     expect(await probeD1SchemaMigrationLevel(emptyDb)).toBe('0003_pronunciation_provenance.sql');
 
+    await applySqlScript(emptyDb, MIGRATION_0004);
+    expect(await probeD1SchemaMigrationLevel(emptyDb)).toBe('0004_plugin_settings.sql');
+
+    await applySqlScript(emptyDb, MIGRATION_0005);
+    expect(await probeD1SchemaMigrationLevel(emptyDb)).toBe('0005_page_visit_stats.sql');
+
+    await applySqlScript(emptyDb, MIGRATION_0006);
+    expect(await probeD1SchemaMigrationLevel(emptyDb)).toBe('0006_plugin_migrations.sql');
+
     await applySqlScript(emptyDb, MIGRATION_0007);
     expect(await probeD1SchemaMigrationLevel(emptyDb)).toBe('0007_steward_reviews.sql');
 
     await applySqlScript(emptyDb, MIGRATION_0008);
     expect(await probeD1SchemaMigrationLevel(emptyDb)).toBe('0008_user_onboarding.sql');
 
+    await applySqlScript(emptyDb, MIGRATION_0009);
+    expect(await probeD1SchemaMigrationLevel(emptyDb)).toBe('0009_site_updates.sql');
+
+    await applySqlScript(emptyDb, MIGRATION_0010);
+    expect(await probeD1SchemaMigrationLevel(emptyDb)).toBe('0010_site_update_runtime.sql');
+
     await emptyDb
       .prepare('CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL)')
       .run();
+    // Empty d1_migrations ledger falls back cleanly to sqlite_master inspection
+    expect(await probeD1SchemaMigrationLevel(emptyDb)).toBe('0010_site_update_runtime.sql');
+
     await emptyDb
       .prepare("INSERT INTO d1_migrations (name) VALUES ('0003_pronunciation_provenance.sql')")
       .run();
