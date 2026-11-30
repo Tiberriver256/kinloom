@@ -611,7 +611,7 @@ export const ExplorerTopBar: React.FC = () => {
             </button>
           )}
 
-          {canShowTopBarShare && (
+          {isSignedInMember && (
             <button
               type="button"
               className={cx(topBarStyles, 'topbar-mobile-icon-btn')}
