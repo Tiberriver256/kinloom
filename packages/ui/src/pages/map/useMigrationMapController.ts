@@ -40,7 +40,8 @@ export interface UseMigrationMapControllerParams {
   readonly setPlaying: React.Dispatch<React.SetStateAction<boolean>>;
   readonly setStepIndex: React.Dispatch<React.SetStateAction<number>>;
   readonly setDrawerExpanded: React.Dispatch<React.SetStateAction<boolean>>;
-  readonly applyJourney: (next: MapJourneyState) => void;
+  readonly applyJourney: (next: MapJourneyState, options?: { readonly replaceUrl?: boolean }) => void;
+  readonly onCanvasSelectStop?: ((stopId: string | null) => void) | undefined;
 }
 
 export interface MigrationMapController {
@@ -80,6 +81,7 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
     setStepIndex,
     setDrawerExpanded,
     applyJourney,
+    onCanvasSelectStop,
   } = params;
 
   const mapHostRef = useRef<(HTMLDivElement & { kinloomMigrationMap?: MapLibreMap }) | null>(null);
@@ -91,7 +93,7 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
   const pendingBoundsRef = useRef<[[number, number], [number, number]] | null>(null);
   const programmaticMoveRef = useRef(false);
   const lastAppliedDateRef = useRef<string | null>(null);
-  const prevFilterKeyRef = useRef('all:all');
+  const prevFilterKeyRef = useRef(`${selectedPersonId}:${selectedEraId}`);
   const cardRef = useRef<HTMLDivElement | null>(null);
   const dockRef = useRef<HTMLDivElement | null>(null);
 
@@ -101,9 +103,23 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
   const journey: MapJourneyState = { stepIndex, playing, selectedStopId };
   const journeyRef = useRef(journey);
   const stopIdsRef = useRef(stopIds);
+  const selectStopCallbackRef = useRef<(id: string | null) => void>((id) => {
+    if (onCanvasSelectStop) {
+      onCanvasSelectStop(id);
+    } else {
+      setSelectedStopId(id);
+    }
+  });
   useEffect(() => {
     journeyRef.current = journey;
     stopIdsRef.current = stopIds;
+    selectStopCallbackRef.current = (id) => {
+      if (onCanvasSelectStop) {
+        onCanvasSelectStop(id);
+      } else {
+        setSelectedStopId(id);
+      }
+    };
   });
 
   const overlayRef = useRef(overlay);
@@ -323,7 +339,7 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
           overlayRef.current,
           (id) => {
             if (!cancelled) {
-              setSelectedStopId(id);
+              selectStopCallbackRef.current(id);
             }
           },
           darkNow
@@ -375,8 +391,6 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
       }
     });
 
-    // Mount the offline archival basemap immediately so dark and light modes paint
-    // landmasses, coastlines, routes, and markers on first frame without waiting on OHM.
     const mountedMap = mountMap(buildPaperStyle(initialIsDark));
     if (!mountedMap) {
       return (): void => {
@@ -427,7 +441,7 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
       }
       mapRef.current = null;
     };
-  }, [loading, bundle, defaultBounds, siteConfig.site.familyName, setSelectedStopId, measureFitOptions]);
+  }, [loading, bundle, defaultBounds, siteConfig.site.familyName, measureFitOptions]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -438,11 +452,11 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
       map,
       overlay,
       (id) => {
-        setSelectedStopId(id);
+        selectStopCallbackRef.current(id);
       },
       readResolvedDarkMode()
     );
-  }, [overlay, setSelectedStopId]);
+  }, [overlay]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -528,13 +542,15 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
     if (!bundle) {
       return;
     }
-    const personSlug = searchParams.get('person');
-    const targetPerson = personSlug
+    const personParam = searchParams.get('person');
+    const targetPerson = personParam
       ? bundle.people.find(
-          (person) => person.slug === personSlug && (!person.is_living || person.full_name !== 'Living')
+          (person) =>
+            (person.slug === personParam || person.id === personParam) &&
+            (!person.is_living || person.full_name !== 'Living')
         )
       : undefined;
-    if (targetPerson) {
+    if (targetPerson && selectedPersonId !== targetPerson.id) {
       setSelectedPersonId(targetPerson.id);
       return;
     }
@@ -553,17 +569,25 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
         ],
         match !== undefined
       );
-    } else {
-      fitCameraBounds(defaultBounds, false);
+      return;
     }
+    const hasScopedStops = selectedPersonId !== 'all' || selectedEraId !== 'all';
+    const bounds = hasScopedStops
+      ? (computeAntimeridianSafeBounds(stops, siteConfig.mapDefaults) ?? defaultBounds)
+      : defaultBounds;
+    fitCameraBounds(bounds, selectedStopId !== null);
   }, [
     bundle,
     fitCameraBounds,
     allStopsForPerson,
+    stops,
+    selectedPersonId,
+    selectedEraId,
+    selectedStopId,
     searchParams,
     placesBySlug,
     defaultBounds,
-    siteConfig.mapDefaults.minSpanDeg,
+    siteConfig.mapDefaults,
     setSelectedPersonId,
     setSelectedStopId,
   ]);
@@ -575,13 +599,19 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
       return;
     }
     prevFilterKeyRef.current = key;
-    const nextStopId = selectedPersonId === 'all' && selectedEraId === 'all' ? null : (stops[0]?.id ?? null);
-    setPlaying(false);
-    setStepIndex(-1);
-    setDrawerExpanded(false);
-    setSelectedStopId(nextStopId);
+    if (!onCanvasSelectStop) {
+      const nextStopId =
+        selectedPersonId === 'all' && selectedEraId === 'all' ? null : (stops[0]?.id ?? null);
+      setPlaying(false);
+      setStepIndex(-1);
+      setDrawerExpanded(false);
+      setSelectedStopId(nextStopId);
+      const bounds = computeAntimeridianSafeBounds(stops, siteConfig.mapDefaults) ?? defaultBounds;
+      fitCameraBounds(bounds, nextStopId !== null);
+      return;
+    }
     const bounds = computeAntimeridianSafeBounds(stops, siteConfig.mapDefaults) ?? defaultBounds;
-    fitCameraBounds(bounds, nextStopId !== null);
+    fitCameraBounds(bounds, selectedStopId !== null);
   }, [selectedPersonId, selectedEraId]);
 
   useEffect(() => {
@@ -606,7 +636,7 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
             return;
           }
           const next = journeyTick(journeyRef.current, [...stopIdsRef.current]);
-          applyJourney(next);
+          applyJourney(next, { replaceUrl: true });
           if (next.playing) {
             waitForNextTick();
           }
@@ -664,7 +694,7 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
       }
       if (event.key === 'Escape' && selectedStopId) {
         setPlaying(false);
-        setSelectedStopId(null);
+        selectStopCallbackRef.current(null);
         setDrawerExpanded(false);
       } else if (event.key === 'ArrowRight') {
         event.preventDefault();
@@ -678,7 +708,7 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
     return (): void => {
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [selectedStopId, applyJourney, setPlaying, setSelectedStopId, setDrawerExpanded]);
+  }, [selectedStopId, applyJourney, setPlaying, setDrawerExpanded]);
 
   const handleZoomIn = useCallback(() => {
     mapRef.current?.zoomIn({ duration: 180 });

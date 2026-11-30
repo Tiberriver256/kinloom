@@ -40,6 +40,7 @@
   margin-left: auto;
   font-family: var(--font-mono);
   font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
 }
 
@@ -87,9 +88,17 @@
   border: 0;
   background: transparent;
   cursor: pointer;
+  touch-action: none;
 }
 
-.ink-range-slider:focus-visible {
+.ink-range-slider:focus-visible,
+.time-anchor-btn:focus-visible,
+.time-filter-pill:focus-visible,
+.time-era-select:focus-visible,
+.time-dock-step-btn:focus-visible,
+.time-dock-jump-btn:focus-visible,
+.time-sheet-close:focus-visible,
+.time-macro-toggle:focus-visible {
   outline: 2px solid var(--action-focus);
   outline-offset: 2px;
 }
@@ -148,6 +157,7 @@
   padding: 2px 3px;
   cursor: pointer;
   color: var(--text-secondary);
+  touch-action: manipulation;
   transition:
     color 0.14s ease,
     border-color 0.14s ease;
@@ -162,6 +172,7 @@
   font-family: var(--font-hand);
   font-size: var(--text-xl);
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
   line-height: 1;
 }
 
@@ -187,6 +198,66 @@
   margin-bottom: 4px;
 }
 
+.time-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding-top: 6px;
+  border-top: 1px dotted var(--border-decorative);
+}
+
+.time-filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+
+.time-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--control-height-sm);
+  padding: 2px 9px;
+  border: var(--border-width-thin) solid var(--border-decorative);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
+}
+
+.time-filter-pill:global(.active) {
+  background: var(--surface-linen);
+  border-color: var(--radar-copresence);
+  color: var(--jump-active-fg);
+  font-weight: 600;
+}
+
+.time-era-select {
+  min-height: var(--control-height-sm);
+  padding: 2px 8px;
+  border: var(--border-width-thin) solid var(--border-decorative);
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+  touch-action: manipulation;
+}
+
 .time-more-years-wrap {
   position: relative;
   display: inline-flex;
@@ -210,6 +281,7 @@
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
+  touch-action: manipulation;
   transition:
     background-color 0.14s ease,
     border-color 0.14s ease,
@@ -257,6 +329,7 @@
   background: transparent;
   color: var(--text-primary);
   cursor: pointer;
+  touch-action: manipulation;
   transition:
     background-color 0.14s ease,
     border-color 0.14s ease,
@@ -273,6 +346,11 @@
   .time-anchor-btn:hover {
     color: var(--surface-header);
     border-bottom-color: var(--border-control);
+  }
+
+  .time-filter-pill:hover {
+    color: var(--surface-header);
+    border-color: var(--border-control);
   }
 
   .time-more-years-btn:hover {
@@ -370,6 +448,7 @@
     color: var(--surface-header);
     font-family: var(--font-mono);
     font-size: var(--text-2xs);
+    font-variant-numeric: tabular-nums;
     font-weight: 500;
     display: inline-flex;
     align-items: center;
@@ -377,6 +456,11 @@
     cursor: pointer;
     white-space: nowrap;
     touch-action: manipulation;
+  }
+
+  .time-dock-jump-btn:global(.has-active-filter) {
+    border-color: var(--radar-copresence);
+    background: var(--surface-linen);
   }
 
   .time-anchor-sheet {
@@ -412,6 +496,7 @@
 
   .time-sheet-close {
     min-height: 44px;
+    min-width: 44px;
     padding: 6px 12px;
     border: 1px solid var(--border-decorative);
     border-radius: var(--radius-sm);
@@ -420,6 +505,7 @@
     font-size: var(--text-2xs);
     color: var(--text-secondary);
     cursor: pointer;
+    touch-action: manipulation;
   }
 
   .time-anchor-strip {
@@ -430,6 +516,7 @@
 
   .time-anchor-btn {
     min-height: 44px;
+    min-width: 44px;
     padding: 6px 4px;
     justify-content: center;
     border: 1px solid var(--border-decorative);
@@ -443,6 +530,29 @@
   }
 
   .time-anchor-year {
+    font-size: var(--text-base);
+  }
+
+  .time-filter-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .time-filter-pills {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .time-filter-pill {
+    min-height: var(--control-height-touch);
+    min-width: var(--control-height-touch);
+    font-size: var(--text-xs);
+  }
+
+  .time-era-select {
+    width: 100%;
+    min-height: var(--control-height-touch);
     font-size: var(--text-base);
   }
 
@@ -501,6 +611,7 @@
   .time-macro-toggle-more {
     font-family: var(--font-mono);
     font-size: var(--text-2xs);
+    font-variant-numeric: tabular-nums;
     color: var(--text-secondary);
     flex-shrink: 0;
   }

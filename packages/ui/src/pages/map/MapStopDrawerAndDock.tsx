@@ -1,13 +1,27 @@
 import type { MapJourneyState, MigrationStop } from '@kinloom/core';
 import { journeyNext, journeyPlayToggle, journeyPrev, journeyReset, journeyScrub } from '@kinloom/core';
 import type React from 'react';
+import { memo, useCallback, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import canvasSurfaceStyles from '../../components/CanvasSurfacePrimitives.module.css';
 import { cx, joinClasses } from '../../lib/cx.js';
+import {
+  computeRangeValueFromPointer,
+  formatArchivalProse,
+  formatGeographicCoordinates,
+} from '../../lib/timeFormatting.js';
 import { KINLOOM_COLOR_TOKENS } from '../../lib/tokens.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import controlStyles from '../../styles/Controls.module.css';
 import mapStyles from '../MapPage.module.css';
+
+/**
+ * Optical Play triangle inside a 24×24 viewBox:
+ * Width 12 shifted +2 units (+16.67% of width) rightward from [6..18] to [8..20]
+ * so the triangle centroid (8 + 8 + 20) / 3 = 12 aligns with the circumcircle center.
+ */
+export const OPTICAL_PLAY_ICON_PATH = 'M8 5L20 12L8 19Z';
+const PAUSE_ICON_PATH = 'M7 5h3.5v14H7zM13.5 5H17v14h-3.5z';
 
 export interface MapZoomControlsProps {
   readonly onZoomIn: () => void;
@@ -15,7 +29,7 @@ export interface MapZoomControlsProps {
   readonly onFit: () => void;
 }
 
-export const MapZoomControls: React.FC<MapZoomControlsProps> = ({ onZoomIn, onZoomOut, onFit }) => (
+export const MapZoomControls: React.FC<MapZoomControlsProps> = memo(({ onZoomIn, onZoomOut, onFit }) => (
   <div
     role="group"
     aria-label="Map zoom controls"
@@ -41,7 +55,9 @@ export const MapZoomControls: React.FC<MapZoomControlsProps> = ({ onZoomIn, onZo
       Fit
     </button>
   </div>
-);
+));
+
+MapZoomControls.displayName = 'MapZoomControls';
 
 export interface MapStopDrawerAndDockProps {
   readonly dockRef: React.RefObject<HTMLDivElement | null>;
@@ -63,226 +79,318 @@ export interface MapStopDrawerAndDockProps {
   readonly onToggleDrawer: () => void;
   readonly onCloseStop: () => void;
   readonly onClearFilters: () => void;
-  readonly onApplyJourney: (next: MapJourneyState) => void;
+  readonly onApplyJourney: (next: MapJourneyState, options?: { readonly replaceUrl?: boolean }) => void;
   readonly onResetAllStops: () => void;
 }
 
-export const MapStopDrawerAndDock: React.FC<MapStopDrawerAndDockProps> = ({
-  dockRef,
-  cardRef,
-  selectedStop,
-  cardSide,
-  drawerExpanded,
-  stops,
-  stopIds,
-  stepIndex,
-  playing,
-  journey,
-  selectedPersonId,
-  selectedEraId,
-  yearSpanLabel,
-  metricLabel,
-  stageColorMap,
-  stageLabelMap,
-  onToggleDrawer,
-  onCloseStop,
-  onClearFilters,
-  onApplyJourney,
-  onResetAllStops,
-}) => {
-  const sliderIndex = stepIndex < 0 ? Math.max(0, stops.length - 1) : stepIndex;
-  const sliderStop = stops[sliderIndex];
-  const sliderValueText = sliderStop
-    ? `Stop ${sliderIndex + 1} of ${stops.length}: ${sliderStop.year}, ${sliderStop.place.name}`
-    : 'No stops';
-  const mutableStopIds = [...stopIds];
+export const MapStopDrawerAndDock: React.FC<MapStopDrawerAndDockProps> = memo(
+  ({
+    dockRef,
+    cardRef,
+    selectedStop,
+    cardSide,
+    drawerExpanded,
+    stops,
+    stopIds,
+    stepIndex,
+    playing,
+    journey,
+    selectedPersonId,
+    selectedEraId,
+    yearSpanLabel,
+    metricLabel,
+    stageColorMap,
+    stageLabelMap,
+    onToggleDrawer,
+    onCloseStop,
+    onClearFilters,
+    onApplyJourney,
+    onResetAllStops,
+  }) => {
+    const activePointerIdRef = useRef<number | null>(null);
+    const sliderIndex = stepIndex < 0 ? Math.max(0, stops.length - 1) : stepIndex;
+    const sliderStop = stops[sliderIndex];
+    const sliderValueText = sliderStop
+      ? `Stop ${sliderIndex + 1} of ${stops.length}: ${sliderStop.year}, ${sliderStop.place.name}`
+      : 'No stops';
+    const maxIndex = Math.max(0, stops.length - 1);
 
-  return (
-    <div ref={dockRef} className={cx(mapStyles, `map-bottom-dock${selectedStop ? ' has-stop' : ''}`)}>
-      {selectedStop && <div className={cx(mapStyles, 'map-drawer-handle')} aria-hidden="true" />}
+    const scrubAtClientX = useCallback(
+      (inputEl: HTMLInputElement, clientX: number) => {
+        if (stops.length === 0) {
+          return;
+        }
+        const rect = inputEl.getBoundingClientRect();
+        const nextIdx = computeRangeValueFromPointer({
+          clientX,
+          trackLeft: rect.left,
+          trackWidth: rect.width,
+          min: 0,
+          max: maxIndex,
+          step: 1,
+          thumbSizePx: 18,
+        });
+        if (nextIdx !== null && nextIdx !== stepIndex) {
+          onApplyJourney(journeyScrub(journey, nextIdx, [...stopIds]), { replaceUrl: true });
+        }
+      },
+      [stops.length, maxIndex, stepIndex, onApplyJourney, journey, stopIds]
+    );
 
-      {selectedStop && (
-        <section
-          ref={cardRef}
-          className={joinClasses(
-            cx(canvasSurfaceStyles, 'tree-popover'),
-            cx(mapStyles, 'map-stop-popover'),
-            'map-overlay',
-            cardSide === 'left' ? ' is-left' : '',
-            drawerExpanded ? ' is-expanded' : ''
-          )}
-          aria-label="Selected stop details"
-          aria-live="polite"
-        >
-          <div className={cx(mapStyles, 'map-stop-header')}>
-            <div className={cx(mapStyles, 'map-stop-meta')}>
-              <span
-                className={cx(mapStyles, 'map-stop-eyebrow')}
-                style={{
-                  color: stageColorMap.get(selectedStop.lineageStage) ?? KINLOOM_COLOR_TOKENS.archivalIndigo,
-                }}
-              >
-                <span>{selectedStop.displayDate}</span>
-                <span className={cx(mapStyles, 'map-stop-stage')}>
-                  {(stageLabelMap.get(selectedStop.lineageStage) ?? selectedStop.lineageStage).toUpperCase()}
+    const handleRangePointerDown = useCallback(
+      (event: React.PointerEvent<HTMLInputElement>) => {
+        if (stops.length <= 1) {
+          return;
+        }
+        activePointerIdRef.current = event.pointerId;
+        if (typeof event.currentTarget.setPointerCapture === 'function') {
+          try {
+            event.currentTarget.setPointerCapture(event.pointerId);
+          } catch {
+            // Synthetic test events may omit an active pointer entry
+          }
+        }
+        scrubAtClientX(event.currentTarget, event.clientX);
+      },
+      [stops.length, scrubAtClientX]
+    );
+
+    const handleRangePointerMove = useCallback(
+      (event: React.PointerEvent<HTMLInputElement>) => {
+        if (activePointerIdRef.current !== event.pointerId) {
+          return;
+        }
+        scrubAtClientX(event.currentTarget, event.clientX);
+      },
+      [scrubAtClientX]
+    );
+
+    const releasePointer = useCallback((event: React.PointerEvent<HTMLInputElement>) => {
+      if (activePointerIdRef.current !== event.pointerId) {
+        return;
+      }
+      activePointerIdRef.current = null;
+      if (typeof event.currentTarget.releasePointerCapture === 'function') {
+        try {
+          if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+            event.currentTarget.releasePointerCapture(event.pointerId);
+          }
+        } catch {
+          // Ignore if already released
+        }
+      }
+    }, []);
+
+    return (
+      <div ref={dockRef} className={cx(mapStyles, `map-bottom-dock${selectedStop ? ' has-stop' : ''}`)}>
+        {selectedStop && <div className={cx(mapStyles, 'map-drawer-handle')} aria-hidden="true" />}
+
+        {selectedStop && (
+          <section
+            ref={cardRef}
+            className={joinClasses(
+              cx(canvasSurfaceStyles, 'tree-popover'),
+              cx(mapStyles, 'map-stop-popover'),
+              'map-overlay',
+              cardSide === 'left' ? ' is-left' : '',
+              drawerExpanded ? ' is-expanded' : ''
+            )}
+            aria-label="Selected stop details"
+            aria-live="polite"
+          >
+            <div className={cx(mapStyles, 'map-stop-header')}>
+              <div className={cx(mapStyles, 'map-stop-meta')}>
+                <span
+                  className={cx(mapStyles, 'map-stop-eyebrow')}
+                  style={{
+                    color:
+                      stageColorMap.get(selectedStop.lineageStage) ?? KINLOOM_COLOR_TOKENS.archivalIndigo,
+                  }}
+                >
+                  <span>{selectedStop.displayDate}</span>
+                  <span className={cx(mapStyles, 'map-stop-stage')}>
+                    {(
+                      stageLabelMap.get(selectedStop.lineageStage) ?? selectedStop.lineageStage
+                    ).toUpperCase()}
+                  </span>
                 </span>
-              </span>
-              <h2 className={cx(mapStyles, 'map-stop-title')}>{selectedStop.place.full_name}</h2>
+                <h2 className={cx(mapStyles, 'map-stop-title')}>{selectedStop.place.full_name}</h2>
+              </div>
+              <div className={cx(mapStyles, 'map-stop-header-actions')}>
+                <button
+                  type="button"
+                  className={joinClasses(
+                    cx(controlStyles, 'pill-btn'),
+                    cx(canvasSurfaceStyles, 'map-bordered-btn'),
+                    cx(mapStyles, 'map-drawer-toggle')
+                  )}
+                  aria-expanded={drawerExpanded}
+                  onClick={onToggleDrawer}
+                >
+                  {drawerExpanded ? 'Hide ▾' : 'Details ▴'}
+                </button>
+                <button
+                  type="button"
+                  className={joinClasses(
+                    cx(controlStyles, 'pill-btn'),
+                    cx(canvasSurfaceStyles, 'map-bordered-btn'),
+                    cx(mapStyles, 'map-close-btn')
+                  )}
+                  onClick={onCloseStop}
+                  aria-label="Close stop details"
+                >
+                  ✕
+                </button>
+              </div>
             </div>
-            <div className={cx(mapStyles, 'map-stop-header-actions')}>
-              <button
-                type="button"
-                className={joinClasses(
-                  cx(controlStyles, 'pill-btn'),
-                  cx(canvasSurfaceStyles, 'map-bordered-btn'),
-                  cx(mapStyles, 'map-drawer-toggle')
-                )}
-                aria-expanded={drawerExpanded}
-                onClick={onToggleDrawer}
-              >
-                {drawerExpanded ? 'Hide ▾' : 'Details ▴'}
-              </button>
-              <button
-                type="button"
-                className={joinClasses(
-                  cx(controlStyles, 'pill-btn'),
-                  cx(canvasSurfaceStyles, 'map-bordered-btn'),
-                  cx(mapStyles, 'map-close-btn')
-                )}
-                onClick={onCloseStop}
-                aria-label="Close stop details"
-              >
-                ✕
-              </button>
-            </div>
-          </div>
 
-          <div className={'map-stop-details'}>
-            <p className={cx(mapStyles, 'map-stop-summary')}>{selectedStop.title}</p>
-            <div className={cx(mapStyles, 'map-stop-coords')}>
-              {selectedStop.place.lat.toFixed(2)}°{selectedStop.place.lat >= 0 ? 'N' : 'S'},{' '}
-              {Math.abs(selectedStop.place.lng).toFixed(2)}°{selectedStop.place.lng >= 0 ? 'E' : 'W'}
-            </div>
-            <div className={cx(mapStyles, 'map-stop-links')}>
-              <Link
-                to={`/place/${selectedStop.place.slug}`}
-                className={cx(controlStyles, 'pill-btn active')}
-                style={{ textDecoration: 'none' }}
-              >
-                {KINLOOM_VOCABULARY.map.placeProfileCta}
-              </Link>
-              {selectedStop.personSlugs.slice(0, 2).map((personSlug, index) => (
+            <div className={'map-stop-details'}>
+              <p className={cx(mapStyles, 'map-stop-summary')}>{formatArchivalProse(selectedStop.title)}</p>
+              <div className={cx(mapStyles, 'map-stop-coords')}>
+                {formatGeographicCoordinates(selectedStop.place.lat, selectedStop.place.lng, 'dms')} ·{' '}
+                {formatGeographicCoordinates(selectedStop.place.lat, selectedStop.place.lng, 'decimal')}
+              </div>
+              <div className={cx(mapStyles, 'map-stop-links')}>
                 <Link
-                  key={personSlug}
-                  to={`/person/${personSlug}?event=${selectedStop.eventId}`}
+                  to={`/place/${selectedStop.place.slug}`}
+                  className={cx(controlStyles, 'pill-btn active')}
+                  style={{ textDecoration: 'none' }}
+                >
+                  {KINLOOM_VOCABULARY.map.placeProfileCta}
+                </Link>
+                {selectedStop.personSlugs.slice(0, 2).map((personSlug, index) => (
+                  <Link
+                    key={personSlug}
+                    to={`/person/${personSlug}?event=${selectedStop.eventId}`}
+                    className={joinClasses(
+                      cx(controlStyles, 'pill-btn'),
+                      cx(canvasSurfaceStyles, 'map-bordered-btn')
+                    )}
+                    style={{ textDecoration: 'none' }}
+                  >
+                    {selectedStop.personNames[index]} →
+                  </Link>
+                ))}
+              </div>
+            </div>
+          </section>
+        )}
+
+        <div data-map-playback-bar="true" className={cx(mapStyles, 'map-overlay map-playback-bar')}>
+          {stops.length === 0 ? (
+            <div className={cx(mapStyles, 'map-empty-notice')} role="status">
+              No geocoded stops match the active filter.
+              {(selectedPersonId !== 'all' || selectedEraId !== 'all') && (
+                <button
+                  type="button"
                   className={joinClasses(
                     cx(controlStyles, 'pill-btn'),
                     cx(canvasSurfaceStyles, 'map-bordered-btn')
                   )}
-                  style={{ textDecoration: 'none' }}
+                  onClick={onClearFilters}
                 >
-                  {selectedStop.personNames[index]} →
-                </Link>
-              ))}
+                  Clear filters
+                </button>
+              )}
             </div>
-          </div>
-        </section>
-      )}
-
-      <div data-map-playback-bar="true" className={cx(mapStyles, 'map-overlay map-playback-bar')}>
-        {stops.length === 0 ? (
-          <div className={cx(mapStyles, 'map-empty-notice')} role="status">
-            No geocoded stops match the active filter.
-            {(selectedPersonId !== 'all' || selectedEraId !== 'all') && (
-              <button
-                type="button"
-                className={joinClasses(
-                  cx(controlStyles, 'pill-btn'),
-                  cx(canvasSurfaceStyles, 'map-bordered-btn')
-                )}
-                onClick={onClearFilters}
+          ) : null}
+          <div className={cx(mapStyles, 'map-playback-buttons')}>
+            <button
+              type="button"
+              className={joinClasses(
+                cx(controlStyles, 'pill-btn'),
+                cx(canvasSurfaceStyles, 'map-bordered-btn'),
+                cx(mapStyles, 'map-play-btn'),
+                playing ? 'active' : ''
+              )}
+              aria-pressed={playing}
+              disabled={stops.length === 0}
+              onClick={() => {
+                onApplyJourney(journeyPlayToggle(journey, [...stopIds]), { replaceUrl: true });
+              }}
+            >
+              <svg
+                viewBox="0 0 24 24"
+                width="13"
+                height="13"
+                aria-hidden="true"
+                focusable="false"
+                className={cx(mapStyles, 'map-play-icon')}
               >
-                Clear filters
-              </button>
-            )}
+                <path d={playing ? PAUSE_ICON_PATH : OPTICAL_PLAY_ICON_PATH} fill="currentColor" />
+              </svg>
+              <span>{playing ? 'Pause' : 'Play Route'}</span>
+            </button>
+            <button
+              type="button"
+              className={joinClasses(
+                cx(controlStyles, 'pill-btn'),
+                cx(canvasSurfaceStyles, 'map-bordered-btn')
+              )}
+              disabled={stops.length === 0 || stepIndex === 0}
+              onClick={() => {
+                onApplyJourney(journeyPrev(journey, [...stopIds]));
+              }}
+            >
+              ← Prev
+            </button>
+            <button
+              type="button"
+              className={joinClasses(
+                cx(controlStyles, 'pill-btn'),
+                cx(canvasSurfaceStyles, 'map-bordered-btn')
+              )}
+              disabled={stops.length === 0 || stepIndex >= stops.length - 1}
+              onClick={() => {
+                onApplyJourney(journeyNext(journey, [...stopIds]));
+              }}
+            >
+              Next →
+            </button>
+            <button
+              type="button"
+              className={joinClasses(
+                cx(controlStyles, 'pill-btn'),
+                cx(canvasSurfaceStyles, 'map-bordered-btn'),
+                stepIndex < 0 ? 'active' : ''
+              )}
+              onClick={() => {
+                onResetAllStops();
+                onApplyJourney(journeyReset(journey));
+              }}
+            >
+              All ({stops.length})
+            </button>
           </div>
-        ) : null}
-        <div className={cx(mapStyles, 'map-playback-buttons')}>
-          <button
-            type="button"
-            className={joinClasses(
-              cx(controlStyles, 'pill-btn'),
-              cx(canvasSurfaceStyles, 'map-bordered-btn'),
-              playing ? 'active' : ''
-            )}
-            aria-pressed={playing}
-            disabled={stops.length === 0}
-            onClick={() => {
-              onApplyJourney(journeyPlayToggle(journey, mutableStopIds));
-            }}
-          >
-            {playing ? '❚❚ Pause' : '▶ Play Route'}
-          </button>
-          <button
-            type="button"
-            className={joinClasses(
-              cx(controlStyles, 'pill-btn'),
-              cx(canvasSurfaceStyles, 'map-bordered-btn')
-            )}
-            disabled={stops.length === 0 || stepIndex === 0}
-            onClick={() => {
-              onApplyJourney(journeyPrev(journey, mutableStopIds));
-            }}
-          >
-            ← Prev
-          </button>
-          <button
-            type="button"
-            className={joinClasses(
-              cx(controlStyles, 'pill-btn'),
-              cx(canvasSurfaceStyles, 'map-bordered-btn')
-            )}
-            disabled={stops.length === 0 || stepIndex >= stops.length - 1}
-            onClick={() => {
-              onApplyJourney(journeyNext(journey, mutableStopIds));
-            }}
-          >
-            Next →
-          </button>
-          <button
-            type="button"
-            className={joinClasses(
-              cx(controlStyles, 'pill-btn'),
-              cx(canvasSurfaceStyles, 'map-bordered-btn'),
-              stepIndex < 0 ? 'active' : ''
-            )}
-            onClick={() => {
-              onResetAllStops();
-              onApplyJourney(journeyReset(journey));
-            }}
-          >
-            All ({stops.length})
-          </button>
-        </div>
 
-        <div className={cx(mapStyles, 'map-playback-slider')}>
-          <input
-            type="range"
-            min={0}
-            max={Math.max(0, stops.length - 1)}
-            value={sliderIndex}
-            onChange={(event) => {
-              onApplyJourney(journeyScrub(journey, Number(event.target.value), mutableStopIds));
-            }}
-            aria-label="Scrub migration timeline stop"
-            aria-valuetext={sliderValueText}
-            className={cx(mapStyles, 'map-range-input')}
-          />
-          <span className={cx(mapStyles, 'map-playback-stat')}>
-            {yearSpanLabel} · {metricLabel}
-          </span>
+          <div className={cx(mapStyles, 'map-playback-slider')}>
+            <input
+              type="range"
+              min={0}
+              max={maxIndex}
+              value={sliderIndex}
+              onPointerDown={handleRangePointerDown}
+              onPointerMove={handleRangePointerMove}
+              onPointerUp={releasePointer}
+              onPointerCancel={releasePointer}
+              onLostPointerCapture={releasePointer}
+              onChange={(event) => {
+                onApplyJourney(journeyScrub(journey, Number(event.target.value), [...stopIds]), {
+                  replaceUrl: true,
+                });
+              }}
+              aria-label="Scrub migration timeline stop"
+              aria-valuetext={sliderValueText}
+              className={cx(mapStyles, 'map-range-input')}
+            />
+            <span className={cx(mapStyles, 'map-playback-stat')}>
+              {yearSpanLabel} · {metricLabel}
+            </span>
+          </div>
         </div>
       </div>
-    </div>
-  );
-};
+    );
+  }
+);
+
+MapStopDrawerAndDock.displayName = 'MapStopDrawerAndDock';

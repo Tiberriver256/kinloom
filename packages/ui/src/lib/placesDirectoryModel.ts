@@ -95,6 +95,13 @@ export interface ParsedPlaceRegion {
   readonly shortLabel: string;
 }
 
+export interface PlaceRegionFilterOption {
+  readonly id: string;
+  readonly heading: string;
+  readonly shortLabel: string;
+  readonly count: number;
+}
+
 const KNOWN_COUNTRIES = new Set([
   'united states',
   'usa',
@@ -175,8 +182,6 @@ export function parsePlaceRegion(place: Pick<Place, 'name' | 'full_name' | 'plac
   const lastLower = last.toLowerCase();
 
   if (KNOWN_COUNTRIES.has(lastLower)) {
-    // If there are >= 3 parts (e.g. "Springfield, Sangamon County, Illinois, United States")
-    // or 2 parts (e.g. "Illinois, United States"), group by "Region, Country"
     const normalizedCountry =
       lastLower === 'usa' || lastLower === 'u.s.a.' || lastLower === 'us' ? 'United States' : last;
     if (parts.length >= 2 && secondLast.toLowerCase() !== lastLower) {
@@ -194,12 +199,32 @@ export function parsePlaceRegion(place: Pick<Place, 'name' | 'full_name' | 'plac
     };
   }
 
-  // No explicit country tail — last segment is typically State/Province/Region (e.g. "Springfield, Sangamon County, Illinois")
   return {
     key: `region-${slugifySectionKey(last)}`,
     heading: last,
     shortLabel: last,
   };
+}
+
+export function computeRegionFilters(directory: readonly PlaceDirectoryEntry[]): PlaceRegionFilterOption[] {
+  const groups = new Map<string, { region: ParsedPlaceRegion; count: number }>();
+  for (const entry of directory) {
+    const region = parsePlaceRegion(entry.place);
+    const existing = groups.get(region.key);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      groups.set(region.key, { region, count: 1 });
+    }
+  }
+  return [...groups.values()]
+    .toSorted((a, b) => fastLocaleCompare(a.region.heading, b.region.heading))
+    .map(({ region, count }) => ({
+      id: region.key,
+      heading: region.heading,
+      shortLabel: region.shortLabel,
+      count,
+    }));
 }
 
 export function classifyPlaceEraBand(minYear: number | null): PlaceEraBandId {
@@ -284,12 +309,16 @@ export function computeStageCounts(
 export function filterPlacesDirectory(params: {
   readonly directory: readonly PlaceDirectoryEntry[];
   readonly stage: string;
+  readonly region?: string;
   readonly query: string;
 }): PlaceDirectoryEntry[] {
-  const { directory, stage, query } = params;
+  const { directory, stage, region = 'all', query } = params;
   const q = query.trim().toLowerCase();
   return directory.filter((entry) => {
     if (stage !== 'all' && entry.stage !== stage) {
+      return false;
+    }
+    if (region !== 'all' && parsePlaceRegion(entry.place).key !== region) {
       return false;
     }
     if (q) {
@@ -430,12 +459,14 @@ export function slicePlacesSection(
 export interface PlacesDirectoryQueryState {
   readonly view: PlacesDirectoryView;
   readonly stage: string;
+  readonly region: string;
   readonly query: string;
 }
 
 export function parsePlacesDirectorySearchParams(
   searchParams: URLSearchParams,
-  validStageIds: ReadonlySet<string>
+  validStageIds: ReadonlySet<string>,
+  validRegionIds?: ReadonlySet<string>
 ): PlacesDirectoryQueryState {
   const rawView = searchParams.get('view');
   const view: PlacesDirectoryView =
@@ -444,17 +475,43 @@ export function parsePlacesDirectorySearchParams(
   const rawStage = searchParams.get('stage')?.trim() ?? '';
   const stage = rawStage && validStageIds.has(rawStage) ? rawStage : 'all';
 
+  const rawRegion = searchParams.get('region')?.trim() ?? '';
+  let region = 'all';
+  if (rawRegion && rawRegion !== 'all') {
+    if (!validRegionIds) {
+      region = rawRegion;
+    } else if (validRegionIds.has(rawRegion)) {
+      region = rawRegion;
+    } else {
+      const slug = slugifySectionKey(rawRegion);
+      for (const candidate of validRegionIds) {
+        if (candidate === `region-${slug}` || candidate.endsWith(`-${slug}`)) {
+          region = candidate;
+          break;
+        }
+      }
+    }
+  }
+
   const query = searchParams.get('q') ?? '';
-  return { view, stage, query };
+  return { view, stage, region, query };
 }
 
-export function buildPlacesDirectorySearchParams(state: PlacesDirectoryQueryState): URLSearchParams {
+export function buildPlacesDirectorySearchParams(state: {
+  readonly view: PlacesDirectoryView;
+  readonly stage: string;
+  readonly region?: string;
+  readonly query: string;
+}): URLSearchParams {
   const next = new URLSearchParams();
   if (state.view !== 'region') {
     next.set('view', state.view);
   }
   if (state.stage !== 'all') {
     next.set('stage', state.stage);
+  }
+  if (state.region && state.region !== 'all') {
+    next.set('region', state.region);
   }
   const trimmed = state.query.trim();
   if (trimmed) {

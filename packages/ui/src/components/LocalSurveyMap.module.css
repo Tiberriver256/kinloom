@@ -2,13 +2,55 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  touch-action: pan-y pinch-zoom;
+}
+
+.local-survey-svg {
+  display: block;
+  background: var(--surface-canvas);
+  border: var(--border-width-thin) solid var(--border-decorative);
+  border-radius: var(--radius-sm);
+  touch-action: pan-y pinch-zoom;
+}
+
+.survey-halo-text {
+  paint-order: stroke fill;
+  font-variant-numeric: tabular-nums;
+}
+
+.survey-badge-text {
+  font-variant-numeric: tabular-nums;
+}
+
+.survey-interactive-pin {
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.survey-interactive-pin:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: 2px;
 }
 
 .local-survey-caption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
   font-family: var(--font-ui);
   font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
   line-height: 1.4;
   color: var(--text-secondary);
+}
+
+.local-survey-coords {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  white-space: nowrap;
 }
 
 .local-survey-nearby-strip {
@@ -30,17 +72,24 @@
   display: inline-flex;
   align-items: center;
   padding: 3px 9px;
-  border: 1px solid var(--border-decorative);
+  border: var(--border-width-thin) solid var(--border-decorative);
   border-radius: var(--radius-md);
   background: var(--surface-subtle);
   color: var(--text-primary);
   font-family: var(--font-ui);
   font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
   text-decoration: none;
+  touch-action: manipulation;
   transition:
     border-color 0.14s ease,
     color 0.14s ease,
     background-color 0.14s ease;
+}
+
+.local-survey-nearby-link:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: 2px;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -53,7 +102,8 @@
 
 @media (max-width: 768px) {
   .local-survey-nearby-link {
-    min-height: 44px;
+    min-height: var(--control-height-touch);
+    min-width: var(--control-height-touch);
     padding: 6px 11px;
   }
 }

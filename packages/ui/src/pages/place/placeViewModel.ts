@@ -3,6 +3,38 @@ import { haversineMiles } from '@kinloom/core';
 
 export type PlaceScopeMode = 'exact' | 'radius15' | 'county';
 
+export interface PlaceDetailQueryState {
+  readonly scope: PlaceScopeMode;
+  readonly decade: string;
+}
+
+export function parsePlaceDetailSearchParams(searchParams: URLSearchParams): PlaceDetailQueryState {
+  const rawScope = searchParams.get('scope');
+  const scope: PlaceScopeMode =
+    rawScope === 'radius15' || rawScope === 'county' || rawScope === 'exact' ? rawScope : 'exact';
+  const rawDecade = searchParams.get('decade')?.trim() ?? '';
+  const decade = /^\d{3,4}$/.test(rawDecade) ? rawDecade : 'all';
+  return { scope, decade };
+}
+
+export function buildPlaceDetailSearchParams(
+  currentParams: URLSearchParams,
+  nextState: PlaceDetailQueryState
+): URLSearchParams {
+  const next = new URLSearchParams(currentParams);
+  if (nextState.scope === 'exact') {
+    next.delete('scope');
+  } else {
+    next.set('scope', nextState.scope);
+  }
+  if (nextState.decade === 'all') {
+    next.delete('decade');
+  } else {
+    next.set('decade', nextState.decade);
+  }
+  return next;
+}
+
 export interface PlaceOccupancyRow {
   readonly person: Person;
   readonly startYear: number;

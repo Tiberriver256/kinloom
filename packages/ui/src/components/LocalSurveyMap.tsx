@@ -1,15 +1,17 @@
 import type { Place } from '@kinloom/core';
 import type React from 'react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { cx as cls } from '../lib/cx.js';
+import { cx as cls, joinClasses } from '../lib/cx.js';
 import {
+  abbreviateSurveyLabel,
   computeCenterLabelPlacement,
   computeEdgeBadgeLayouts,
   computeSurveyLabelLayout,
   projectAdaptiveSurveyPlaces,
   type SurveyBox,
 } from '../lib/surveyMapLayout.js';
+import { formatCountWithUnit, formatGeographicCoordinates } from '../lib/timeFormatting.js';
 import surveyMapStyles from './LocalSurveyMap.module.css';
 
 export interface LocalSurveyMapProps {
@@ -20,14 +22,12 @@ export interface LocalSurveyMapProps {
   excludeIds?: Set<string>;
 }
 
-const MIN_SVG_HIT_RADIUS = 12; // 24x24px WCAG 2.2 AA minimum target size
+const MIN_SVG_HIT_RADIUS = 12; // 24x24px WCAG 2.2 AA minimum target size on desktop
+const MOBILE_SVG_HIT_RADIUS = 24; // >= 44x44px touch target when 360 viewBox renders at ~328px CSS width
 const MIN_INTERACTIVE_PIN_SEPARATION = MIN_SVG_HIT_RADIUS * 2 + 8; // >= 24px target + >= 8px spacing
+const NBSP = '\u00A0';
 
-function abbreviateSurveyLabel(text: string): string {
-  return text.replace(/\bCounty\b/g, 'Co.');
-}
-
-export const LocalSurveyMap: React.FC<LocalSurveyMapProps> = ({
+const LocalSurveyMapComponent: React.FC<LocalSurveyMapProps> = ({
   center,
   allPlaces,
   scopeMode = 'radius15',
@@ -105,7 +105,11 @@ export const LocalSurveyMap: React.FC<LocalSurveyMapProps> = ({
 
   const compassBox = useMemo<SurveyBox>(() => ({ x1: width - 34, x2: width - 2, y1: 2, y2: 34 }), [width]);
 
-  const edgeBadgeFontSize = compact ? 9.5 : 12.5;
+  const neighborFontSize = isNarrow ? 10.5 : 11.5;
+  const edgeBadgeFontSize = compact ? 9.5 : isNarrow ? 10.5 : 11.5;
+  const hitRadius = !compact && isNarrow ? MOBILE_SVG_HIT_RADIUS : MIN_SVG_HIT_RADIUS;
+  const pinSeparation = !compact && isNarrow ? hitRadius * 2 + 4 : MIN_INTERACTIVE_PIN_SEPARATION;
+
   const edgeBadgeLayouts = useMemo(
     () =>
       computeEdgeBadgeLayouts({
@@ -184,32 +188,29 @@ export const LocalSurveyMap: React.FC<LocalSurveyMapProps> = ({
     ]
   );
 
-  // Enforce >= 8px spacing between 24x24px interactive SVG marker hit areas; crowded secondary pins
-  // remain visible as decorative dots and fully navigable via the Nearby link strip below the map.
   const interactiveMarkerIds = useMemo(() => {
     const selected = new Set<string>();
     const acceptedPoints: { readonly x: number; readonly y: number }[] = [];
     for (const m of markers) {
-      const tooClose = acceptedPoints.some(
-        (pt) => Math.hypot(pt.x - m.x, pt.y - m.y) < MIN_INTERACTIVE_PIN_SEPARATION
-      );
+      const tooClose = acceptedPoints.some((pt) => Math.hypot(pt.x - m.x, pt.y - m.y) < pinSeparation);
       if (!tooClose) {
         selected.add(m.place.id);
         acceptedPoints.push({ x: m.x, y: m.y });
       }
     }
     return selected;
-  }, [markers]);
+  }, [markers, pinSeparation]);
 
   const insideCount = markers.filter((m) => m.inRadius).length;
   const totalNeighborCount = markers.length + edgeIndicators.length;
-  const scaleSuffix = projection.didAutoScale ? ` · scaled to ${effectiveMaxRadiusMiles} mi` : '';
+  const scaleSuffix = projection.didAutoScale ? ` · scaled to ${effectiveMaxRadiusMiles}${NBSP}mi` : '';
+  const coordsLabel = formatGeographicCoordinates(center.lat, center.lng, 'dms');
 
-  let scopeLabel = `15-mi radius · ${insideCount} inside${scaleSuffix}`;
+  let scopeLabel = `15-mi radius · ${insideCount}${NBSP}inside${scaleSuffix}`;
   if (scopeMode === 'exact') {
     scopeLabel = `Exact parcel/town${scaleSuffix}`;
   } else if (scopeMode === 'county') {
-    scopeLabel = `County corridor · ${totalNeighborCount} neighbors${scaleSuffix}`;
+    scopeLabel = `County corridor · ${formatCountWithUnit(totalNeighborCount, 'neighbor')}${scaleSuffix}`;
   }
 
   const placedEdgeIds = useMemo(
@@ -221,7 +222,7 @@ export const LocalSurveyMap: React.FC<LocalSurveyMapProps> = ({
     const items: { readonly place: Place; readonly distanceMiles: number }[] = [];
     const seen = new Set<string>();
     for (const m of markers) {
-      if (interactiveMarkerIds.has(m.place.id)) {
+      if (interactiveMarkerIds.has(m.place.id) && labelPlacement.has(m.place.id)) {
         continue;
       }
       if (!seen.has(m.place.id)) {
@@ -239,20 +240,20 @@ export const LocalSurveyMap: React.FC<LocalSurveyMapProps> = ({
       }
     }
     return items.slice(0, 6);
-  }, [markers, edgeIndicators, interactiveMarkerIds, placedEdgeIds]);
+  }, [markers, edgeIndicators, interactiveMarkerIds, labelPlacement, placedEdgeIds]);
+
+  const scaleMiles = scopeMode === 'county' ? 25 : 15;
+  const scaleBarPx = Math.max(
+    28,
+    Math.min(96, Math.round((scaleMiles / Math.max(1, effectiveMaxRadiusMiles)) * (usableH / 2)))
+  );
 
   return (
     <div ref={wrapRef} className={cls(surveyMapStyles, 'local-survey-wrap')}>
       <svg
-        className={'local-survey-svg'}
+        className={joinClasses('local-survey-svg', cls(surveyMapStyles, 'local-survey-svg'))}
         viewBox={`0 0 ${width} ${height}`}
         width="100%"
-        style={{
-          display: 'block',
-          background: 'var(--surface-canvas)',
-          border: '1px solid var(--border-decorative)',
-          borderRadius: 'var(--radius-sm)',
-        }}
         role="group"
         aria-label={`Geographic survey map centered on ${center.full_name} with ${totalNeighborCount} nearby archived places`}
       >
@@ -312,7 +313,6 @@ export const LocalSurveyMap: React.FC<LocalSurveyMapProps> = ({
           />
         )}
 
-        {/* Decorative radial spokes rendered outside interactive marker groups */}
         <g pointerEvents="none">
           {markers.map((m) => (
             <line
@@ -343,6 +343,23 @@ export const LocalSurveyMap: React.FC<LocalSurveyMapProps> = ({
                   stroke={m.inRadius ? 'var(--surface-card)' : 'var(--text-secondary)'}
                   strokeWidth="1.2"
                 />
+                {!compact && lbl && (
+                  <text
+                    className={joinClasses('survey-neighbor-label', cls(surveyMapStyles, 'survey-halo-text'))}
+                    x={lbl.lx}
+                    y={lbl.ly}
+                    textAnchor={lbl.anchor}
+                    fontSize={neighborFontSize}
+                    fontFamily="var(--font-ui)"
+                    fill={m.inRadius ? 'var(--surface-header)' : 'var(--text-secondary)'}
+                    paintOrder="stroke fill"
+                    stroke="var(--surface-canvas)"
+                    strokeWidth="4"
+                    strokeLinejoin="round"
+                  >
+                    {lbl.text}
+                  </text>
+                )}
               </g>
             );
           }
@@ -350,10 +367,9 @@ export const LocalSurveyMap: React.FC<LocalSurveyMapProps> = ({
             <g
               key={m.place.id}
               role="button"
-              className={'survey-neighbor-pin'}
+              className={joinClasses('survey-neighbor-pin', cls(surveyMapStyles, 'survey-interactive-pin'))}
               tabIndex={0}
               aria-label={`${m.place.full_name}, ${m.distanceMiles} miles away`}
-              style={{ cursor: 'pointer' }}
               onClick={() => {
                 void navigate(`/place/${m.place.slug}`);
               }}
@@ -364,14 +380,8 @@ export const LocalSurveyMap: React.FC<LocalSurveyMapProps> = ({
                 }
               }}
             >
-              <title>{`${m.place.full_name} (${m.distanceMiles} mi) — Open Place Profile`}</title>
-              <circle
-                className={'survey-pin-hit-area'}
-                cx={m.x}
-                cy={m.y}
-                r={MIN_SVG_HIT_RADIUS}
-                fill="transparent"
-              />
+              <title>{`${m.place.full_name} (${m.distanceMiles}${NBSP}mi) — Open Place Profile`}</title>
+              <circle className={'survey-pin-hit-area'} cx={m.x} cy={m.y} r={hitRadius} fill="transparent" />
               {!compact && lbl?.leader && (
                 <line
                   className={'survey-label-leader'}
@@ -394,65 +404,77 @@ export const LocalSurveyMap: React.FC<LocalSurveyMapProps> = ({
               />
               {!compact && lbl && (
                 <text
-                  className={'survey-neighbor-label'}
+                  className={joinClasses('survey-neighbor-label', cls(surveyMapStyles, 'survey-halo-text'))}
                   x={lbl.lx}
                   y={lbl.ly}
                   textAnchor={lbl.anchor}
-                  fontSize="12.5"
+                  fontSize={neighborFontSize}
                   fontFamily="var(--font-ui)"
                   fill={m.inRadius ? 'var(--surface-header)' : 'var(--text-secondary)'}
-                  paintOrder="stroke"
+                  paintOrder="stroke fill"
                   stroke="var(--surface-canvas)"
                   strokeWidth="4"
                   strokeLinejoin="round"
                 >
-                  {abbreviateSurveyLabel(lbl.text)}
+                  {lbl.text}
                 </text>
               )}
             </g>
           );
         })}
 
-        {edgeBadgeLayouts.map((badge) => (
-          <g
-            key={`edge-${badge.indicator.place.id}`}
-            role="button"
-            className={'survey-edge-badge'}
-            tabIndex={0}
-            aria-label={`${badge.indicator.place.full_name}, ${badge.indicator.distanceMiles} miles ${badge.indicator.cardinal}`}
-            style={{ cursor: 'pointer' }}
-            onClick={() => {
-              void navigate(`/place/${badge.indicator.place.slug}`);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
+        {edgeBadgeLayouts.map((badge) => {
+          const hitPadY = Math.max(0, (hitRadius * 2 - badge.rectH) / 2);
+          return (
+            <g
+              key={`edge-${badge.indicator.place.id}`}
+              role="button"
+              className={joinClasses('survey-edge-badge', cls(surveyMapStyles, 'survey-interactive-pin'))}
+              tabIndex={0}
+              aria-label={`${badge.indicator.place.full_name}, ${badge.indicator.distanceMiles} miles ${badge.indicator.cardinal}`}
+              onClick={() => {
                 void navigate(`/place/${badge.indicator.place.slug}`);
-              }
-            }}
-          >
-            <title>{`${badge.indicator.place.full_name} (${badge.indicator.distanceMiles} mi ${badge.indicator.cardinal}) — Open Place Profile`}</title>
-            <rect
-              x={badge.rectX}
-              y={badge.rectY}
-              width={badge.rectW}
-              height={badge.rectH}
-              rx={4}
-              fill="var(--surface-card)"
-              stroke="var(--border-control)"
-              strokeWidth="1"
-            />
-            <text
-              x={badge.textX}
-              y={badge.textY}
-              fontSize={edgeBadgeFontSize}
-              fontFamily="var(--font-ui)"
-              fill="var(--surface-header)"
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  void navigate(`/place/${badge.indicator.place.slug}`);
+                }
+              }}
             >
-              {abbreviateSurveyLabel(badge.text)}
-            </text>
-          </g>
-        ))}
+              <title>{`${badge.indicator.place.full_name} (${badge.indicator.distanceMiles}${NBSP}mi ${badge.indicator.cardinal}) — Open Place Profile`}</title>
+              {hitPadY > 0 && (
+                <rect
+                  x={badge.rectX}
+                  y={Math.max(0, badge.rectY - hitPadY)}
+                  width={Math.max(hitRadius * 2, badge.rectW)}
+                  height={badge.rectH + hitPadY * 2}
+                  fill="transparent"
+                />
+              )}
+              <rect
+                x={badge.rectX}
+                y={badge.rectY}
+                width={badge.rectW}
+                height={badge.rectH}
+                rx={4}
+                fill="var(--surface-card)"
+                stroke="var(--border-control)"
+                strokeWidth="1"
+              />
+              <text
+                className={cls(surveyMapStyles, 'survey-badge-text')}
+                x={badge.textX}
+                y={badge.textY}
+                fontSize={edgeBadgeFontSize}
+                fontFamily="var(--font-ui)"
+                fill="var(--surface-header)"
+              >
+                {badge.text}
+              </text>
+            </g>
+          );
+        })}
 
         <circle
           cx={cx}
@@ -463,15 +485,15 @@ export const LocalSurveyMap: React.FC<LocalSurveyMapProps> = ({
           strokeWidth="1.8"
         />
         <text
-          className={'local-survey-center-label'}
+          className={joinClasses('local-survey-center-label', cls(surveyMapStyles, 'survey-halo-text'))}
           x={centerPlacement.x}
           y={centerPlacement.titleY}
           textAnchor={centerPlacement.anchor}
-          fontSize={compact ? '11.5' : '13'}
+          fontSize={compact ? '11.5' : isNarrow ? '12' : '13'}
           fontWeight="700"
           fontFamily="var(--font-ui)"
           fill="var(--surface-header)"
-          paintOrder="stroke"
+          paintOrder="stroke fill"
           stroke="var(--surface-canvas)"
           strokeWidth="4"
           strokeLinejoin="round"
@@ -479,10 +501,40 @@ export const LocalSurveyMap: React.FC<LocalSurveyMapProps> = ({
           {abbreviateSurveyLabel(center.name)}
         </text>
 
+        {!compact && (
+          <g className={'survey-scale-bar'} transform={`translate(10, ${height - 10})`} pointerEvents="none">
+            <line x1={0} y1={0} x2={scaleBarPx} y2={0} stroke="var(--text-secondary)" strokeWidth="1.2" />
+            <line x1={0} y1={-3} x2={0} y2={2} stroke="var(--text-secondary)" strokeWidth="1.2" />
+            <line
+              x1={scaleBarPx}
+              y1={-3}
+              x2={scaleBarPx}
+              y2={2}
+              stroke="var(--text-secondary)"
+              strokeWidth="1.2"
+            />
+            <text
+              className={cls(surveyMapStyles, 'survey-halo-text')}
+              x={scaleBarPx + 5}
+              y={3}
+              fontSize="9.5"
+              fontFamily="var(--font-mono)"
+              fill="var(--text-secondary)"
+              paintOrder="stroke fill"
+              stroke="var(--surface-canvas)"
+              strokeWidth="3.5"
+              strokeLinejoin="round"
+            >
+              {`${scaleMiles}${NBSP}mi`}
+            </text>
+          </g>
+        )}
+
         {/* biome-ignore lint/a11y/noAriaHiddenOnFocusable: decorative SVG compass rose */}
-        <g transform={`translate(${width - 18}, 16)`} aria-hidden="true">
+        <g transform={`translate(${width - 18}, 16)`} aria-hidden="true" pointerEvents="none">
           <path d="M 0 -7 L 3 2 L 0 0 L -3 2 Z" fill="var(--surface-header)" />
           <text
+            className={cls(surveyMapStyles, 'survey-halo-text')}
             x="0"
             y="10"
             textAnchor="middle"
@@ -490,13 +542,24 @@ export const LocalSurveyMap: React.FC<LocalSurveyMapProps> = ({
             fontWeight="700"
             fontFamily="var(--font-mono)"
             fill="var(--surface-header)"
+            paintOrder="stroke fill"
+            stroke="var(--surface-canvas)"
+            strokeWidth="3"
+            strokeLinejoin="round"
           >
             N
           </text>
         </g>
       </svg>
 
-      <div className={cls(surveyMapStyles, 'local-survey-caption')}>{scopeLabel}</div>
+      <div className={cls(surveyMapStyles, 'local-survey-caption')}>
+        <span>{scopeLabel}</span>
+        {!compact && (
+          <span className={cls(surveyMapStyles, 'local-survey-coords')} title="Geographic coordinates">
+            {coordsLabel}
+          </span>
+        )}
+      </div>
 
       {!compact && nearbyLinks.length > 0 && (
         <nav
@@ -510,7 +573,8 @@ export const LocalSurveyMap: React.FC<LocalSurveyMapProps> = ({
               to={`/place/${m.place.slug}`}
               className={cls(surveyMapStyles, 'local-survey-nearby-link')}
             >
-              {m.place.name} ({m.distanceMiles} mi)
+              {m.place.name} ({m.distanceMiles}
+              {NBSP}mi)
             </Link>
           ))}
         </nav>
@@ -518,3 +582,6 @@ export const LocalSurveyMap: React.FC<LocalSurveyMapProps> = ({
     </div>
   );
 };
+
+export const LocalSurveyMap = memo(LocalSurveyMapComponent);
+LocalSurveyMap.displayName = 'LocalSurveyMap';

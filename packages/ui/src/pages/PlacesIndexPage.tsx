@@ -1,7 +1,7 @@
 import type { PlaceDirectoryEntry } from '@kinloom/core';
 import { buildPlacesDirectory, DEFAULT_MIGRATION_ERAS } from '@kinloom/core';
 import type React from 'react';
-import { useCallback, useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { EmptyStateNotice } from '../components/Atoms.js';
 import atomStyles from '../components/Atoms.module.css';
@@ -14,23 +14,23 @@ import { DIRECTORY_JUMP_STRIP_THRESHOLD } from '../lib/peopleDirectoryModel.js';
 import {
   buildPlacesDirectorySearchParams,
   buildPlacesDirectorySections,
+  computeRegionFilters,
   computeStageCounts,
   filterPlacesDirectory,
   type PlacesDirectoryView,
   parsePlacesDirectorySearchParams,
   slicePlacesSection,
 } from '../lib/placesDirectoryModel.js';
+import { formatCountWithUnit, formatYearSpan } from '../lib/timeFormatting.js';
 import { formatReaderLoadError, KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
 import controlStyles from '../styles/Controls.module.css';
 import placesIndexStyles from './PlacesIndexPage.module.css';
 
 const PlaceLedgerEntry: React.FC<{
-  entry: PlaceDirectoryEntry;
-}> = ({ entry }) => {
-  let yearSpan = 'Undated';
-  if (entry.minYear && entry.maxYear) {
-    yearSpan = entry.minYear === entry.maxYear ? String(entry.minYear) : `${entry.minYear}–${entry.maxYear}`;
-  }
+  readonly entry: PlaceDirectoryEntry;
+}> = memo(({ entry }) => {
+  const yearSpan =
+    entry.minYear && entry.maxYear ? formatYearSpan(entry.minYear, entry.maxYear, 'Undated') : 'Undated';
   const previewPeople = entry.people.slice(0, 8);
   const extraCount = Math.max(0, entry.people.length - previewPeople.length);
   return (
@@ -46,8 +46,8 @@ const PlaceLedgerEntry: React.FC<{
           <div className={cx(placesIndexStyles, 'place-ledger-stats')}>
             <span className={cx(placesIndexStyles, 'place-ledger-span')}>{yearSpan}</span>
             <span className={cx(placesIndexStyles, 'place-ledger-counts')}>
-              {entry.people.length} {entry.people.length === 1 ? 'relative' : 'relatives'} ·{' '}
-              {entry.eventCount} {entry.eventCount === 1 ? 'event' : 'events'}
+              {formatCountWithUnit(entry.people.length, 'relative')} ·{' '}
+              {formatCountWithUnit(entry.eventCount, 'event')}
             </span>
             <Link to={`/place/${entry.place.slug}`} className={cx(atomStyles, 'ink-link-btn')}>
               {KINLOOM_VOCABULARY.place.placeProfileCta}
@@ -70,9 +70,7 @@ const PlaceLedgerEntry: React.FC<{
                   className={cx(placesIndexStyles, 'place-resident-link')}
                 >
                   {p.person.full_name}
-                  {p.startYear > 0 && (
-                    <span> ({p.startYear === p.endYear ? p.startYear : `${p.startYear}–${p.endYear}`})</span>
-                  )}
+                  {p.startYear > 0 && <span> ({formatYearSpan(p.startYear, p.endYear)})</span>}
                 </Link>
               ))}
               {extraCount > 0 && (
@@ -80,7 +78,8 @@ const PlaceLedgerEntry: React.FC<{
                   to={`/place/${entry.place.slug}`}
                   className={cx(placesIndexStyles, 'place-resident-more')}
                 >
-                  +{extraCount} more →
+                  +{extraCount}
+                  {'\u00A0'}more →
                 </Link>
               )}
             </div>
@@ -89,7 +88,9 @@ const PlaceLedgerEntry: React.FC<{
       </div>
     </article>
   );
-};
+});
+
+PlaceLedgerEntry.displayName = 'PlaceLedgerEntry';
 
 export const PlacesIndexPage: React.FC = () => {
   const { siteConfig, bundle, placesById, peopleById, loading, error, reloadArchive } = useArchiveData();
@@ -120,54 +121,77 @@ export const PlacesIndexPage: React.FC = () => {
     [migrationEras, stageCounts]
   );
 
-  const validStageIds = useMemo(() => new Set(stageFilters.map((f) => f.id)), [stageFilters]);
+  const regionFilters = useMemo(() => computeRegionFilters(directory), [directory]);
 
-  const { view, stage, query } = useMemo(
-    () => parsePlacesDirectorySearchParams(searchParams, validStageIds),
-    [searchParams, validStageIds]
+  const validStageIds = useMemo(() => new Set(stageFilters.map((f) => f.id)), [stageFilters]);
+  const validRegionIds = useMemo(() => new Set(['all', ...regionFilters.map((r) => r.id)]), [regionFilters]);
+
+  const { view, stage, region, query } = useMemo(
+    () => parsePlacesDirectorySearchParams(searchParams, validStageIds, validRegionIds),
+    [searchParams, validStageIds, validRegionIds]
   );
 
   const updateQueryState = useCallback(
-    (patch: Partial<{ view: PlacesDirectoryView; stage: string; query: string }>) => {
+    (
+      patch: Partial<{ view: PlacesDirectoryView; stage: string; region: string; query: string }>,
+      replace = false
+    ) => {
       const next = buildPlacesDirectorySearchParams({
         view: patch.view ?? view,
         stage: patch.stage ?? stage,
+        region: patch.region ?? region,
         query: patch.query ?? query,
       });
-      setSearchParams(next, { replace: true });
+      setSearchParams(next, { replace });
     },
-    [view, stage, query, setSearchParams]
+    [view, stage, region, query, setSearchParams]
   );
 
   const handleViewChange = useCallback(
     (nextView: PlacesDirectoryView) => {
       setExpandedSections(new Set());
-      updateQueryState({ view: nextView });
+      updateQueryState(
+        {
+          view: nextView,
+          region: nextView === 'region' ? region : 'all',
+        },
+        false
+      );
+    },
+    [region, updateQueryState]
+  );
+
+  const handleRegionChange = useCallback(
+    (nextRegion: string) => {
+      setExpandedSections(new Set());
+      updateQueryState({ region: nextRegion }, false);
     },
     [updateQueryState]
   );
 
   const handleQueryChange = useCallback(
     (nextQuery: string) => {
-      updateQueryState({ query: nextQuery });
+      updateQueryState({ query: nextQuery }, true);
     },
     [updateQueryState]
   );
 
   const handleClearFilters = useCallback(() => {
     setExpandedSections(new Set());
-    updateQueryState({ stage: 'all', query: '' });
+    updateQueryState({ stage: 'all', region: 'all', query: '' }, false);
   }, [updateQueryState]);
 
+  const effectiveRegion = view === 'region' ? region : 'all';
+
   const filtered = useMemo(
-    () => filterPlacesDirectory({ directory, stage, query }),
-    [directory, stage, query]
+    () => filterPlacesDirectory({ directory, stage, region: effectiveRegion, query }),
+    [directory, stage, effectiveRegion, query]
   );
 
   const sections = useMemo(() => buildPlacesDirectorySections({ entries: filtered, view }), [filtered, view]);
 
   const showJumpStrip = filtered.length > DIRECTORY_JUMP_STRIP_THRESHOLD && sections.length > 1;
-  const hasActiveFilters = stage !== 'all' || query.trim().length > 0;
+  const hasActiveFilters = stage !== 'all' || effectiveRegion !== 'all' || query.trim().length > 0;
 
   return (
     <div>
@@ -218,6 +242,8 @@ export const PlacesIndexPage: React.FC = () => {
                   className={cx(controlStyles, 'search-input')}
                   placeholder={KINLOOM_VOCABULARY.place.filterPlaceholder}
                   value={query}
+                  spellCheck={false}
+                  autoComplete="off"
                   onChange={(e) => {
                     handleQueryChange(e.target.value);
                   }}
@@ -271,6 +297,24 @@ export const PlacesIndexPage: React.FC = () => {
                     A–Z
                   </button>
                 </div>
+
+                {view === 'region' && regionFilters.length > 1 && (
+                  <select
+                    className={cx(placesIndexStyles, 'places-stage-select')}
+                    aria-label="Filter places by region"
+                    value={effectiveRegion}
+                    onChange={(e) => {
+                      handleRegionChange(e.target.value);
+                    }}
+                  >
+                    <option value="all">All Regions ({directory.length})</option>
+                    {regionFilters.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.heading} ({opt.count})
+                      </option>
+                    ))}
+                  </select>
+                )}
 
                 {hasActiveFilters && (
                   <button
