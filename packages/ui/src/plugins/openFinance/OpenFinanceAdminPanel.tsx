@@ -499,7 +499,8 @@ export const OpenFinanceAdminPanel: React.FC = () => {
         <div className={cx(wikiPanelStyles, 'wiki-status-banner')} role="status">
           <p>
             Server open-finance endpoints are not registered on this instance. Register{' '}
-            <code>createOpenFinancePlugin()</code> in <code>@kinloom/server</code> to enable live editing.
+            <code translate="no">createOpenFinancePlugin()</code> in{' '}
+            <code translate="no">@kinloom/server</code> to enable live editing.
           </p>
         </div>
       )}
@@ -507,19 +508,19 @@ export const OpenFinanceAdminPanel: React.FC = () => {
       <div className={cx(styles, 'of-kpi-grid')}>
         <div className={cx(styles, 'of-kpi-card')}>
           <span className={cx(styles, 'of-kpi-label')}>Draft Monthly Cost</span>
-          <span className={cx(styles, 'of-kpi-value')} data-testid="admin-of-monthly-preview">
+          <span className={cx(styles, 'of-kpi-value')} data-testid="admin-of-monthly-preview" translate="no">
             {formatUiCurrencyCents(previewTotals.monthly_operating_cents, draft.currency)}
           </span>
         </div>
         <div className={cx(styles, 'of-kpi-card')}>
           <span className={cx(styles, 'of-kpi-label')}>Draft Annual Cost</span>
-          <span className={cx(styles, 'of-kpi-value')} data-testid="admin-of-annual-preview">
+          <span className={cx(styles, 'of-kpi-value')} data-testid="admin-of-annual-preview" translate="no">
             {formatUiCurrencyCents(previewTotals.annual_operating_cents, draft.currency)}
           </span>
         </div>
         <div className={cx(styles, 'of-kpi-card')}>
           <span className={cx(styles, 'of-kpi-label')}>Configured Platforms</span>
-          <span className={cx(styles, 'of-kpi-value')}>
+          <span className={cx(styles, 'of-kpi-value')} translate="no">
             {draft.platforms.filter((p) => p.enabled).length}
           </span>
         </div>
@@ -532,6 +533,8 @@ export const OpenFinanceAdminPanel: React.FC = () => {
             <label className={cx(styles, 'of-switch-row')}>
               <input
                 type="checkbox"
+                role="switch"
+                aria-checked={draft.showSupportPage}
                 className={cx(styles, 'of-switch-input')}
                 checked={draft.showSupportPage}
                 onChange={(e) => setDraft((prev) => ({ ...prev, showSupportPage: e.target.checked }))}
@@ -541,6 +544,8 @@ export const OpenFinanceAdminPanel: React.FC = () => {
             <label className={cx(styles, 'of-switch-row')}>
               <input
                 type="checkbox"
+                role="switch"
+                aria-checked={draft.showInNav}
                 className={cx(styles, 'of-switch-input')}
                 checked={draft.showInNav}
                 onChange={(e) => setDraft((prev) => ({ ...prev, showInNav: e.target.checked }))}
@@ -550,6 +555,8 @@ export const OpenFinanceAdminPanel: React.FC = () => {
             <label className={cx(styles, 'of-switch-row')}>
               <input
                 type="checkbox"
+                role="switch"
+                aria-checked={draft.showInFooter}
                 className={cx(styles, 'of-switch-input')}
                 checked={draft.showInFooter}
                 onChange={(e) => setDraft((prev) => ({ ...prev, showInFooter: e.target.checked }))}
@@ -645,6 +652,7 @@ export const OpenFinanceAdminPanel: React.FC = () => {
                     <label className={cx(styles, 'of-switch-row')}>
                       <input
                         type="radio"
+                        className={cx(styles, 'of-radio-input')}
                         name={`${idPrefix}-primary-platform`}
                         checked={draft.primaryPlatform === row.platform}
                         disabled={!row.enabled}
@@ -655,6 +663,8 @@ export const OpenFinanceAdminPanel: React.FC = () => {
                     <label className={cx(styles, 'of-switch-row')}>
                       <input
                         type="checkbox"
+                        role="switch"
+                        aria-checked={row.enabled}
                         className={cx(styles, 'of-switch-input')}
                         checked={row.enabled}
                         onChange={(e) =>
@@ -705,7 +715,10 @@ export const OpenFinanceAdminPanel: React.FC = () => {
                     <input
                       id={`${idPrefix}-plat-url-${row.platform}`}
                       type="text"
-                      className={cx(styles, 'of-admin-input')}
+                      spellCheck={false}
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      className={cx(styles, 'of-admin-input of-admin-mono-input')}
                       placeholder={spec.placeholderUrl}
                       value={row.urlOrHandle}
                       onChange={(e) =>
@@ -717,7 +730,7 @@ export const OpenFinanceAdminPanel: React.FC = () => {
                         }))
                       }
                     />
-                    <span className={cx(styles, 'of-field-help')}>
+                    <span className={cx(styles, 'of-field-help')} translate="no">
                       Format: {spec.canonicalPrefix}
                       {spec.handleExample}
                     </span>
@@ -759,8 +772,7 @@ export const OpenFinanceAdminPanel: React.FC = () => {
             <div className={cx(styles, 'of-admin-row-actions')}>
               <select
                 aria-label="Choose donation platform to add"
-                className={cx(styles, 'of-admin-select')}
-                style={{ width: 'auto' }}
+                className={cx(styles, 'of-admin-select of-admin-inline-select')}
                 value={platformToAdd}
                 onChange={(e) => setPlatformToAdd(e.target.value as UiDonationPlatformId)}
               >
@@ -795,6 +807,8 @@ export const OpenFinanceAdminPanel: React.FC = () => {
                   <label className={cx(styles, 'of-switch-row')}>
                     <input
                       type="checkbox"
+                      role="switch"
+                      aria-checked={item.active}
                       className={cx(styles, 'of-switch-input')}
                       checked={item.active}
                       onChange={(e) =>
@@ -907,7 +921,9 @@ export const OpenFinanceAdminPanel: React.FC = () => {
                     id={`${idPrefix}-cost-amt-${item.id}`}
                     type="text"
                     inputMode="decimal"
-                    className={cx(styles, 'of-admin-input')}
+                    spellCheck={false}
+                    autoComplete="off"
+                    className={cx(styles, 'of-admin-input of-admin-money-input')}
                     value={item.amountText}
                     onChange={(e) =>
                       setDraft((prev) => ({
@@ -958,6 +974,77 @@ export const OpenFinanceAdminPanel: React.FC = () => {
           >
             Add Cost Item
           </button>
+
+          {draft.costItems.length > 0 && (
+            <div className={cx(styles, 'of-admin-preview-wrap')}>
+              <table className={cx(styles, 'of-table')} aria-label="Draft operating ledger summary">
+                <thead>
+                  <tr>
+                    <th scope="col">Line Item</th>
+                    <th scope="col" className={cx(styles, 'of-nowrap')}>
+                      Cadence
+                    </th>
+                    <th scope="col" className={cx(styles, 'of-table-num')}>
+                      Billed
+                    </th>
+                    <th scope="col" className={cx(styles, 'of-table-num')}>
+                      Monthly Equiv.
+                    </th>
+                    <th scope="col" className={cx(styles, 'of-table-num')}>
+                      Annual Equiv.
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {draft.costItems.map((row) => {
+                    const cents = parseDecimalMoneyToCents(row.amountText) ?? 0;
+                    const monthlyEq =
+                      !row.active || row.cadence === 'one_time'
+                        ? null
+                        : row.cadence === 'monthly'
+                          ? cents
+                          : Math.round(cents / 12);
+                    const annualEq =
+                      !row.active || row.cadence === 'one_time'
+                        ? null
+                        : row.cadence === 'monthly'
+                          ? cents * 12
+                          : cents;
+                    return (
+                      <tr key={`preview-${row.id}`}>
+                        <th scope="row">{row.label.trim() || row.id}</th>
+                        <td className={cx(styles, 'of-nowrap')}>
+                          {row.active ? formatCostCadenceLabel(row.cadence) : 'Inactive'}
+                        </td>
+                        <td className={cx(styles, 'of-table-num')} translate="no">
+                          {formatUiCurrencyCents(cents, draft.currency)}
+                        </td>
+                        <td className={cx(styles, 'of-table-num')} translate="no">
+                          {monthlyEq === null ? '—' : formatUiCurrencyCents(monthlyEq, draft.currency)}
+                        </td>
+                        <td className={cx(styles, 'of-table-num')} translate="no">
+                          {annualEq === null ? '—' : formatUiCurrencyCents(annualEq, draft.currency)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <th scope="row" colSpan={3}>
+                      Draft Recurring Totals
+                    </th>
+                    <td className={cx(styles, 'of-table-num')} translate="no">
+                      {formatUiCurrencyCents(previewTotals.monthly_operating_cents, draft.currency)}
+                    </td>
+                    <td className={cx(styles, 'of-table-num')} translate="no">
+                      {formatUiCurrencyCents(previewTotals.annual_operating_cents, draft.currency)}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          )}
         </fieldset>
 
         <fieldset className={cx(styles, 'of-admin-fieldset')}>
@@ -965,6 +1052,8 @@ export const OpenFinanceAdminPanel: React.FC = () => {
           <label className={cx(styles, 'of-switch-row')}>
             <input
               type="checkbox"
+              role="switch"
+              aria-checked={draft.goalEnabled}
               className={cx(styles, 'of-switch-input')}
               checked={draft.goalEnabled}
               onChange={(e) => setDraft((prev) => ({ ...prev, goalEnabled: e.target.checked }))}
@@ -1000,7 +1089,9 @@ export const OpenFinanceAdminPanel: React.FC = () => {
                   id={`${idPrefix}-goal-target`}
                   type="text"
                   inputMode="decimal"
-                  className={cx(styles, 'of-admin-input')}
+                  spellCheck={false}
+                  autoComplete="off"
+                  className={cx(styles, 'of-admin-input of-admin-money-input')}
                   value={draft.goalTargetText}
                   onChange={(e) => setDraft((prev) => ({ ...prev, goalTargetText: e.target.value }))}
                 />
@@ -1016,7 +1107,9 @@ export const OpenFinanceAdminPanel: React.FC = () => {
                   id={`${idPrefix}-goal-received`}
                   type="text"
                   inputMode="decimal"
-                  className={cx(styles, 'of-admin-input')}
+                  spellCheck={false}
+                  autoComplete="off"
+                  className={cx(styles, 'of-admin-input of-admin-money-input')}
                   value={draft.goalReceivedText}
                   onChange={(e) => setDraft((prev) => ({ ...prev, goalReceivedText: e.target.value }))}
                 />
@@ -1043,7 +1136,9 @@ export const OpenFinanceAdminPanel: React.FC = () => {
                 <input
                   id={`${idPrefix}-goal-date`}
                   type="text"
-                  className={cx(styles, 'of-admin-input')}
+                  spellCheck={false}
+                  autoComplete="off"
+                  className={cx(styles, 'of-admin-input of-admin-mono-input')}
                   placeholder="2026-11-01"
                   value={draft.goalAsOfDate}
                   onChange={(e) => setDraft((prev) => ({ ...prev, goalAsOfDate: e.target.value }))}

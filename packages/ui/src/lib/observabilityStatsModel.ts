@@ -286,7 +286,7 @@ export function formatCacheHitRatio(
   workersObservabilityPaired: boolean
 ): string {
   if (cache.hit_ratio === null || cache.total_requests === 0) {
-    return workersObservabilityPaired ? 'No bundle traffic yet' : 'Pair with #30 plugin';
+    return workersObservabilityPaired ? 'No bundle traffic yet' : 'Enable Workers Observability';
   }
   const pct = Math.round(cache.hit_ratio * 1000) / 10;
   return `${pct}% (${cache.hits + cache.not_modified}/${cache.total_requests})`;
@@ -323,6 +323,7 @@ export function selectTopPagesByCategory(
 
 /**
  * Computes pure SVG coordinates for the daily visit trend bar chart.
+ * Zero-view days start cleanly at the 0 baseline (height = 0) for honest visual proportionality.
  */
 export function buildDailyTrendChartGeometry(
   dailyTrend: readonly UiDailyVisitPoint[]
@@ -365,7 +366,7 @@ export function buildDailyTrendChartGeometry(
   const scaleMax = peakViews > 0 ? peakViews : 1;
 
   const bars: DailyTrendBarGeometry[] = dailyTrend.map((point, index) => {
-    const rawHeight = point.views > 0 ? Math.max(4, Math.round((point.views / scaleMax) * plotHeight)) : 2;
+    const rawHeight = point.views > 0 ? Math.max(4, Math.round((point.views / scaleMax) * plotHeight)) : 0;
     const x = Math.round((chartLeft + index * slotWidth + (slotWidth - barWidth) / 2) * 100) / 100;
     const y = chartBottom - rawHeight;
     const showAxisLabel = index === 0 || index === count - 1 || index % labelStep === 0;

@@ -204,7 +204,7 @@ const PluginSettingsCard: React.FC<PluginSettingsCardProps> = ({ snapshot, onUpd
 
             {secretDraft.kind === 'unchanged' && (
               <>
-                <span className={cx(styles, 'plugin-secret-mask')}>
+                <span className={cx(styles, 'plugin-secret-mask')} translate="no">
                   {serverSecret.configured ? '•••••••••••• (write-only stored secret)' : 'No secret stored'}
                 </span>
                 <div className={cx(styles, 'plugin-secret-actions')}>
@@ -330,7 +330,7 @@ const PluginSettingsCard: React.FC<PluginSettingsCardProps> = ({ snapshot, onUpd
       const checked = draft.values[field.key] === true;
       return (
         <div key={field.key} className={cx(styles, 'plugin-field')}>
-          <div className={cx(styles, 'plugin-toggle-row')}>
+          <label htmlFor={inputId} className={cx(styles, 'plugin-toggle-row')}>
             <input
               id={inputId}
               name={field.key}
@@ -346,10 +346,8 @@ const PluginSettingsCard: React.FC<PluginSettingsCardProps> = ({ snapshot, onUpd
                 setDraft((prev) => updateDraftFieldValue(prev, field.key, e.target.checked));
               }}
             />
-            <label htmlFor={inputId} className={cx(styles, 'plugin-toggle-label')}>
-              {field.label}
-            </label>
-          </div>
+            <span className={cx(styles, 'plugin-toggle-label')}>{field.label}</span>
+          </label>
           {field.helpText && (
             <p id={helpId} className={cx(styles, 'plugin-help-text')}>
               {field.helpText}
@@ -412,7 +410,12 @@ const PluginSettingsCard: React.FC<PluginSettingsCardProps> = ({ snapshot, onUpd
 
     if (field.type === 'number') {
       const rawVal = draft.values[field.key];
-      const stringVal = typeof rawVal === 'number' && Number.isFinite(rawVal) ? String(rawVal) : '';
+      const stringVal =
+        typeof rawVal === 'number' && Number.isFinite(rawVal)
+          ? String(rawVal)
+          : typeof rawVal === 'string'
+            ? rawVal
+            : '';
       return (
         <div key={field.key} className={cx(styles, 'plugin-field')}>
           <label htmlFor={inputId} className={cx(styles, 'plugin-field-label')}>
@@ -427,14 +430,14 @@ const PluginSettingsCard: React.FC<PluginSettingsCardProps> = ({ snapshot, onUpd
             id={inputId}
             name={field.key}
             data-field-key={field.key}
-            type="number"
-            className={cx(styles, 'plugin-input')}
+            type="text"
+            inputMode={field.integer ? 'numeric' : 'decimal'}
+            spellCheck={false}
+            autoComplete="off"
+            className={cx(styles, 'plugin-input plugin-input-num')}
             value={stringVal}
             placeholder={field.placeholder}
             required={field.required}
-            min={field.min}
-            max={field.max}
-            step={field.step ?? (field.integer ? 1 : 'any')}
             aria-invalid={hasError ? 'true' : 'false'}
             aria-describedby={ariaDescribedBy}
             onChange={(e) => {
@@ -487,7 +490,7 @@ const PluginSettingsCard: React.FC<PluginSettingsCardProps> = ({ snapshot, onUpd
           required={field.required}
           autoCorrect={field.type === 'url' ? 'off' : undefined}
           autoCapitalize={field.type === 'url' ? 'none' : undefined}
-          spellCheck={field.type === 'url' ? false : undefined}
+          spellCheck={false}
           aria-invalid={hasError ? 'true' : 'false'}
           aria-describedby={ariaDescribedBy}
           onChange={(e) => {
@@ -521,9 +524,11 @@ const PluginSettingsCard: React.FC<PluginSettingsCardProps> = ({ snapshot, onUpd
             {snapshot.schema.title ?? snapshot.plugin_name}
           </h3>
           <div className={cx(styles, 'plugin-card-meta')}>
-            <span>{snapshot.plugin_id}</span>
-            <span>v{snapshot.plugin_version}</span>
-            <span className={cx(styles, `plugin-status-pill is-${snapshot.status}`)}>{snapshot.status}</span>
+            <span translate="no">{snapshot.plugin_id}</span>
+            <span translate="no">v{snapshot.plugin_version}</span>
+            <span className={cx(styles, `plugin-status-pill is-${snapshot.status}`)} translate="no">
+              {snapshot.status}
+            </span>
             {dirty && <span className={cx(styles, 'plugin-status-pill is-dirty')}>Unsaved Changes</span>}
           </div>
           {snapshot.schema.description && (
@@ -554,7 +559,9 @@ const PluginSettingsCard: React.FC<PluginSettingsCardProps> = ({ snapshot, onUpd
                   {readonlyFields.map((field) => (
                     <div key={field.key} className={cx(styles, 'plugin-readonly-item')}>
                       <dt>{field.label}</dt>
-                      <dd>{formatReadonlySettingValue(snapshot.readonly_values[field.key])}</dd>
+                      <dd translate="no">
+                        {formatReadonlySettingValue(snapshot.readonly_values[field.key])}
+                      </dd>
                     </div>
                   ))}
                 </dl>

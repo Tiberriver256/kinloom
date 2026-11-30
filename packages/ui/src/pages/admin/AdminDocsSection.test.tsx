@@ -153,7 +153,7 @@ describe('AdminDocsModel & built-in UI plugin documentation contract (#55)', () 
 });
 
 describe('AdminDocsSection interactive hub (#55)', () => {
-  it('renders core and plugin docs, supports search and topic navigation, and sanitizes Markdown without executing scripts', () => {
+  it('renders core and plugin docs, supports search, desktop & mobile topic navigation, and sanitizes Markdown without executing scripts', () => {
     const onRefresh = vi.fn().mockResolvedValue(undefined);
     const uiPlugin = createNarrativeAudioPlugin();
 
@@ -173,7 +173,23 @@ describe('AdminDocsSection interactive hub (#55)', () => {
     const navButtons = Array.from(container.querySelectorAll('nav button'));
     expect(navButtons.length).toBe(7);
 
-    // Navigate to Page Visit Stats plugin guide and verify XSS safety + external link
+    // Navigate via mobile topic <select> first
+    const mobileSelect = container.querySelector<HTMLSelectElement>(
+      'select[aria-label="Jump to documentation topic"]'
+    );
+    expect(mobileSelect).not.toBeNull();
+    act(() => {
+      if (mobileSelect) {
+        mobileSelect.value = 'docs-page-visit-stats';
+        mobileSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+    expect(container.querySelector('article h3')?.textContent).toBe('Page Visit Stats');
+
+    // Navigate back to first core guide via desktop nav button, then back to Page Visit Stats
+    act(() => {
+      navButtons[0]?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
     const statsBtn = navButtons.find((b) => b.textContent?.includes('Page Visit Stats'));
     expect(statsBtn).toBeDefined();
     act(() => {

@@ -22,24 +22,28 @@
 }
 
 .checklist-dismiss {
-  min-height: 44px;
+  min-height: var(--control-height-touch);
   padding: 6px 14px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: var(--surface-card);
   color: var(--text-primary);
-  border: 1px solid var(--border-control);
-  font-family: var(--font-sans);
+  border: var(--border-width-thin) solid var(--border-control);
+  font-family: var(--font-ui);
   font-size: var(--text-sm);
   font-weight: 600;
   cursor: pointer;
 }
 
-.checklist-dismiss:hover {
-  background: var(--surface-subtle);
+@media (hover: hover) and (pointer: fine) {
+  .checklist-dismiss:hover {
+    background: var(--surface-subtle);
+  }
 }
 
-.checklist-dismiss:focus-visible {
-  outline: 2px solid var(--action-focus);
+.checklist-dismiss:focus-visible,
+.checklist-item a:focus-visible,
+.checklist-inline-btn:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
   outline-offset: 2px;
 }
 
@@ -60,9 +64,21 @@
   line-height: 1.5;
 }
 
-.checklist-item a {
+.checklist-item a,
+.checklist-inline-btn {
   color: var(--accent-primary);
   font-weight: 600;
+}
+
+.checklist-inline-btn {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
 }
 
 .checklist-badge {
@@ -76,9 +92,10 @@
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
   background: var(--surface-canvas);
   color: var(--text-primary);
-  border: 1px solid var(--border-control);
+  border: var(--border-width-thin) solid var(--border-control);
 }
 
 .checklist-badge:global(.is-done) {

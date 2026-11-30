@@ -1,6 +1,4 @@
-/* ==========================================================================
-   Admin Changelogs & What's New Panel (#56)
-   ========================================================================== */
+/* Admin Changelogs & What's New Panel */
 .changelog-header {
   display: flex;
   flex-wrap: wrap;
@@ -26,8 +24,8 @@
 
 .changelog-segmented {
   display: inline-flex;
-  border: 1px solid var(--border-control);
-  border-radius: var(--radius-sm);
+  border: var(--border-width-thin) solid var(--border-control);
+  border-radius: var(--radius-control);
   background: var(--surface-card);
   overflow: hidden;
 }
@@ -36,15 +34,32 @@
   border: none;
   background: transparent;
   color: var(--text-secondary);
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
   font-size: var(--text-xs);
-  padding: 6px 11px;
-  min-height: 36px;
+  font-weight: 600;
+  padding: 6px 12px;
+  min-height: var(--control-height-md);
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .changelog-seg-btn + .changelog-seg-btn {
-  border-left: 1px solid var(--border-decorative);
+  border-left: var(--border-width-thin) solid var(--border-decorative);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .changelog-seg-btn:hover,
+  .changelog-more-btn:hover {
+    background: var(--surface-subtle);
+    color: var(--text-primary);
+  }
+}
+
+.changelog-seg-btn:focus-visible,
+.changelog-select:focus-visible,
+.changelog-more-btn:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: 2px;
 }
 
 .changelog-seg-btn:global(.is-active) {
@@ -58,13 +73,13 @@
   min-width: 0;
   box-sizing: border-box;
   background: var(--surface-card);
-  border: 1px solid var(--border-control);
-  border-radius: var(--radius-sm);
+  border: var(--border-width-thin) solid var(--border-control);
+  border-radius: var(--radius-control);
   color: var(--text-primary);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  padding: 6px 10px;
-  min-height: 36px;
+  font-family: var(--font-ui);
+  font-size: var(--text-base);
+  padding: 6px 12px;
+  min-height: var(--control-height-touch);
 }
 
 .changelog-list {
@@ -79,8 +94,8 @@
   box-sizing: border-box;
   overflow-wrap: anywhere;
   background: var(--surface-card);
-  border: 1px solid var(--border-decorative);
-  border-radius: var(--radius-sm);
+  border: var(--border-width-thin) solid var(--border-decorative);
+  border-radius: var(--radius-control);
   padding: 14px 16px;
 }
 
@@ -91,7 +106,7 @@
   justify-content: space-between;
   gap: 8px 14px;
   padding-bottom: 10px;
-  border-bottom: 1px solid var(--border-decorative);
+  border-bottom: var(--border-width-thin) solid var(--border-decorative);
 }
 
 .changelog-module-title-row {
@@ -127,9 +142,10 @@
   font-variant-numeric: tabular-nums;
   padding: 2px 7px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border-decorative);
+  border: var(--border-width-thin) solid var(--border-decorative);
   background: var(--surface-canvas);
   color: var(--text-secondary);
+  white-space: nowrap;
 }
 
 .changelog-version-badge {
@@ -171,6 +187,7 @@
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
+  white-space: nowrap;
 }
 
 .changelog-entry-summary {
@@ -194,8 +211,9 @@
   align-items: baseline;
   gap: 8px;
   font-size: var(--text-sm);
-  line-height: 1.4;
+  line-height: 1.45;
   color: var(--text-primary);
+  max-width: 74ch;
 }
 
 .changelog-cat-tag {
@@ -207,7 +225,7 @@
   letter-spacing: 0.04em;
   padding: 1px 6px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border-decorative);
+  border: var(--border-width-thin) solid var(--border-decorative);
 }
 
 .changelog-cat-tag:global(.cat-added) {
@@ -231,6 +249,20 @@
   color: var(--diff-del-fg);
 }
 
+.changelog-more-btn {
+  margin-top: 12px;
+  min-height: var(--control-height-md);
+  padding: 6px 12px;
+  border: var(--border-width-thin) solid var(--border-control);
+  border-radius: var(--radius-control);
+  background: var(--surface-canvas);
+  color: var(--surface-header);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+
 @media (max-width: 640px) {
   .changelog-filters {
     flex-direction: column;
@@ -243,11 +275,16 @@
   }
 
   .changelog-seg-btn,
-  .changelog-select {
-    min-height: 44px;
+  .changelog-select,
+  .changelog-more-btn {
+    min-height: var(--control-height-touch);
     font-size: var(--text-base);
     width: 100%;
     max-width: 100%;
     min-width: 0;
+  }
+
+  .changelog-seg-btn {
+    font-size: var(--text-sm);
   }
 }

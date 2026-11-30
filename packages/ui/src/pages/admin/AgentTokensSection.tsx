@@ -8,7 +8,8 @@ import { cx, joinClasses } from '../../lib/cx.js';
 import { formatArchivalTimestamp } from '../../lib/formatTimestamp.js';
 import controlStyles from '../../styles/Controls.module.css';
 import layoutStyles from '../../styles/Layout.module.css';
-import { type AdminConfirmState, formatTokenScopeLabel } from './adminHelpers.js';
+import navStyles from './AdminNavShell.module.css';
+import { type AdminConfirmState, formatTokenScopeLabel, middleTruncateIdentifier } from './adminHelpers.js';
 
 export interface AgentTokensSectionProps {
   readonly tokens: readonly PublicAgentTokenRecord[];
@@ -43,8 +44,14 @@ export const AgentTokensSection: React.FC<AgentTokensSectionProps> = ({
   onSetPendingConfirm,
   onRevokeToken,
 }) => (
-  <section id="agent-tokens" className={cx(layoutStyles, 'place-map-box')}>
-    <h2 className={cx(wikiPanelStyles, 'wiki-section-title')}>Scoped AI Agent &amp; Backup Tokens</h2>
+  <section
+    id="agent-tokens"
+    className={cx(layoutStyles, 'place-map-box')}
+    aria-labelledby="admin-tokens-heading"
+  >
+    <h2 id="admin-tokens-heading" className={cx(wikiPanelStyles, 'wiki-section-title')}>
+      Scoped AI Agent &amp; Backup Tokens
+    </h2>
     <form
       className={cx(wikiFormStyles, 'wiki-inline-form')}
       onSubmit={(e) => {
@@ -55,7 +62,8 @@ export const AgentTokensSection: React.FC<AgentTokensSectionProps> = ({
         <span className={cx(wikiFormStyles, 'wiki-field-label')}>Token label</span>
         <input
           type="text"
-          className={cx(wikiFormStyles, 'wiki-input')}
+          spellCheck={false}
+          className={joinClasses(cx(wikiFormStyles, 'wiki-input'), cx(navStyles, 'admin-mobile-input'))}
           placeholder="e.g. Research CLI or Nightly Backup"
           value={tokenLabel}
           onChange={(e) => {
@@ -66,7 +74,7 @@ export const AgentTokensSection: React.FC<AgentTokensSectionProps> = ({
       <label className={cx(wikiFormStyles, 'wiki-field wiki-inline-field-scope')}>
         <span className={cx(wikiFormStyles, 'wiki-field-label')}>Permission scope</span>
         <select
-          className={cx(wikiFormStyles, 'wiki-input')}
+          className={joinClasses(cx(wikiFormStyles, 'wiki-input'), cx(navStyles, 'admin-mobile-input'))}
           aria-label="Agent token scope"
           value={tokenScope}
           onChange={(e) => {
@@ -91,12 +99,35 @@ export const AgentTokensSection: React.FC<AgentTokensSectionProps> = ({
         <div>
           <strong>Copy this secret now — it will never be shown again:</strong>
           <div style={{ marginTop: 6 }}>
-            <code className={cx(wikiPanelStyles, 'wiki-secret-box')}>{revealedSecret.plaintext_secret}</code>
+            <code className={cx(wikiPanelStyles, 'wiki-secret-box')} translate="no">
+              {revealedSecret.plaintext_secret}
+            </code>
           </div>
         </div>
         <div className={cx(wikiPanelStyles, 'wiki-inline-actions')} style={{ marginTop: 8 }}>
-          <button type="button" className={cx(controlStyles, 'pill-btn active')} onClick={onCopySecret}>
-            {copiedSecret ? 'Copied' : 'Copy Secret'}
+          <button
+            type="button"
+            className={joinClasses(cx(controlStyles, 'pill-btn active'), cx(navStyles, 'admin-copy-btn'))}
+            onClick={onCopySecret}
+          >
+            <svg
+              className={cx(navStyles, 'admin-copy-icon')}
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={copiedSecret ? '1.8' : '1.5'}
+              aria-hidden="true"
+            >
+              {copiedSecret ? (
+                <path d="M3.5 8.5 6.5 11.5 12.5 4.5" strokeLinecap="round" strokeLinejoin="round" />
+              ) : (
+                <>
+                  <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
+                  <path d="M10.5 5.5V3.5A1 1 0 0 0 9.5 2.5h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2" />
+                </>
+              )}
+            </svg>
+            <span>{copiedSecret ? 'Copied' : 'Copy Secret'}</span>
           </button>
           <button type="button" className={cx(controlStyles, 'pill-btn')} onClick={onDismissSecret}>
             Dismiss
@@ -105,86 +136,146 @@ export const AgentTokensSection: React.FC<AgentTokensSectionProps> = ({
       </div>
     )}
 
-    <div className={cx(wikiPanelStyles, 'wiki-admin-list')} style={{ marginTop: 12 }}>
-      {tokens.length === 0 && (
+    {tokens.length === 0 ? (
+      <div style={{ marginTop: 12 }}>
         <EmptyStateNotice
           role="note"
           eyebrow="Automation & Backups"
           title="No scoped agent or backup tokens yet"
           body="Use a read_backup token for automated archival exports, or a write_batch token for auditable research assistant updates."
         />
-      )}
-      {tokens.map((tok) => {
-        const confirmingRevoke =
-          pendingConfirm?.kind === 'revoke_token' && pendingConfirm.tokenId === tok.token_id;
-        const isRowBusy = busyKey === `revoke_token:${tok.token_id}`;
-        return (
-          <div key={tok.token_id} className={cx(wikiPanelStyles, 'wiki-admin-row')}>
-            <div>
-              <strong>{tok.label}</strong>{' '}
-              <span className={cx(wikiPanelStyles, 'wiki-batch-chip')}>
-                {formatTokenScopeLabel(tok.scope)}
-              </span>{' '}
-              {tok.revoked_at ? (
-                <span className={cx(wikiChromeStyles, 'wiki-badge wiki-badge-conflict')}>Revoked</span>
-              ) : (
-                <span className={cx(wikiChromeStyles, 'wiki-badge wiki-badge-cited')}>Active</span>
-              )}
-              <div className={cx(wikiPanelStyles, 'wiki-panel-meta')}>
-                ID: {tok.token_id} · Created{' '}
-                <time dateTime={tok.created_at} title={tok.created_at}>
-                  {formatArchivalTimestamp(tok.created_at, false)}
-                </time>
-              </div>
-            </div>
-            {!tok.revoked_at && (
-              <div className={cx(wikiPanelStyles, 'wiki-inline-actions')}>
-                {confirmingRevoke ? (
-                  <>
-                    <button
-                      type="button"
+      </div>
+    ) : (
+      <div
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard-scrollable responsive table region per WCAG
+        tabIndex={0}
+        role="region"
+        aria-labelledby="admin-tokens-heading"
+        className={cx(navStyles, 'admin-table-wrap')}
+      >
+        <table className={cx(navStyles, 'admin-table')}>
+          <thead>
+            <tr>
+              <th scope="col">Token</th>
+              <th scope="col">Scope</th>
+              <th scope="col">Status</th>
+              <th scope="col">Created</th>
+              <th scope="col" className={cx(navStyles, 'is-actions')}>
+                Actions
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {tokens.map((tok) => {
+              const confirmingRevoke =
+                pendingConfirm?.kind === 'revoke_token' && pendingConfirm.tokenId === tok.token_id;
+              const isRowBusy = busyKey === `revoke_token:${tok.token_id}`;
+              return (
+                <tr
+                  key={tok.token_id}
+                  className={joinClasses(
+                    cx(wikiPanelStyles, 'wiki-admin-row'),
+                    cx(navStyles, 'admin-table-row')
+                  )}
+                >
+                  <td className={cx(navStyles, 'admin-primary-cell')}>
+                    <span className={cx(navStyles, 'admin-primary-name')}>{tok.label}</span>
+                    <span className={cx(navStyles, 'admin-cell-sub')} translate="no" title={tok.token_id}>
+                      ID: {middleTruncateIdentifier(tok.token_id, 12, 6)}
+                    </span>
+                  </td>
+                  <td>
+                    <span
                       className={joinClasses(
-                        cx(controlStyles, 'pill-btn'),
-                        cx(wikiFormStyles, 'wiki-danger-btn')
+                        cx(wikiPanelStyles, 'wiki-batch-chip'),
+                        cx(navStyles, 'admin-nowrap-chip')
                       )}
-                      disabled={busyKey !== null}
-                      onClick={() => {
-                        void onRevokeToken(tok.token_id);
-                      }}
                     >
-                      Confirm Revoke
-                    </button>
-                    <button
-                      type="button"
-                      className={cx(controlStyles, 'pill-btn')}
-                      disabled={busyKey !== null}
-                      onClick={() => {
-                        onSetPendingConfirm(null);
-                      }}
-                    >
-                      Cancel
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    className={joinClasses(
-                      cx(controlStyles, 'pill-btn'),
-                      cx(wikiFormStyles, 'wiki-danger-btn')
+                      {formatTokenScopeLabel(tok.scope)}
+                    </span>
+                  </td>
+                  <td>
+                    {tok.revoked_at ? (
+                      <span
+                        className={joinClasses(
+                          cx(wikiChromeStyles, 'wiki-badge wiki-badge-conflict'),
+                          cx(navStyles, 'admin-nowrap-chip')
+                        )}
+                      >
+                        Revoked
+                      </span>
+                    ) : (
+                      <span
+                        className={joinClasses(
+                          cx(wikiChromeStyles, 'wiki-badge wiki-badge-cited'),
+                          cx(navStyles, 'admin-nowrap-chip')
+                        )}
+                      >
+                        Active
+                      </span>
                     )}
-                    disabled={busyKey !== null}
-                    onClick={() => {
-                      onSetPendingConfirm({ kind: 'revoke_token', tokenId: tok.token_id });
-                    }}
-                  >
-                    {isRowBusy ? 'Revoking…' : 'Revoke'}
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-        );
-      })}
-    </div>
+                  </td>
+                  <td className={cx(navStyles, 'admin-date-cell')}>
+                    <time dateTime={tok.created_at} title={tok.created_at}>
+                      {formatArchivalTimestamp(tok.created_at, false)}
+                    </time>
+                  </td>
+                  <td className={cx(navStyles, 'is-actions')}>
+                    {!tok.revoked_at &&
+                      (confirmingRevoke ? (
+                        <div className={cx(navStyles, 'admin-confirm-stack')}>
+                          <span className={cx(navStyles, 'admin-confirm-consequence')}>
+                            Permanently invalidates this token; automated backups or scripts using it will
+                            stop.
+                          </span>
+                          <div className={cx(navStyles, 'admin-action-cluster')}>
+                            <button
+                              type="button"
+                              className={joinClasses(
+                                cx(controlStyles, 'pill-btn'),
+                                cx(wikiFormStyles, 'wiki-danger-btn')
+                              )}
+                              disabled={busyKey !== null}
+                              onClick={() => {
+                                void onRevokeToken(tok.token_id);
+                              }}
+                            >
+                              Confirm Revoke
+                            </button>
+                            <button
+                              type="button"
+                              className={cx(controlStyles, 'pill-btn')}
+                              disabled={busyKey !== null}
+                              onClick={() => {
+                                onSetPendingConfirm(null);
+                              }}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className={joinClasses(
+                            cx(controlStyles, 'pill-btn'),
+                            cx(wikiFormStyles, 'wiki-danger-btn')
+                          )}
+                          disabled={busyKey !== null}
+                          onClick={() => {
+                            onSetPendingConfirm({ kind: 'revoke_token', tokenId: tok.token_id });
+                          }}
+                        >
+                          {isRowBusy ? 'Revoking…' : 'Revoke'}
+                        </button>
+                      ))}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    )}
   </section>
 );

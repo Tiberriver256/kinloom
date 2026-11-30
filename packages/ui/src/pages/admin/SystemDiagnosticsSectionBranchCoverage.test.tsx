@@ -10,6 +10,7 @@ let host: HTMLDivElement | null = null;
 let root: Root | null = null;
 
 afterEach(() => {
+  vi.useRealTimers();
   if (root) {
     act(() => {
       root?.unmount();
@@ -124,6 +125,7 @@ function makeReport(): AdminDiagnosticsReport {
 
 describe('SystemDiagnosticsSection behavioral branch coverage', () => {
   it('renders unsupported, error, loading, and full report states with copy success/failure and UI plugin hooks', async () => {
+    vi.useFakeTimers();
     host = document.createElement('div');
     document.body.appendChild(host);
     root = createRoot(host);
@@ -210,11 +212,87 @@ describe('SystemDiagnosticsSection behavioral branch coverage', () => {
       await Promise.resolve();
     });
     expect(writeText).toHaveBeenCalledTimes(3);
+    act(() => {
+      vi.advanceTimersByTime(2600);
+    });
 
     const refreshBtn = [...host.querySelectorAll('button')].find((b) => /refresh/i.test(b.textContent ?? ''));
     await act(async () => {
       refreshBtn?.click();
     });
     expect(onRefresh).toHaveBeenCalled();
+  });
+
+  it('renders nullable provenance fallbacks, empty plugin/error lists, and missing clipboard API safely', async () => {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+
+    Object.defineProperty(navigator, 'clipboard', {
+      value: undefined,
+      configurable: true,
+    });
+
+    const base = makeReport();
+    const sparseReport: AdminDiagnosticsReport = {
+      ...base,
+      versions: {
+        ...base.versions,
+        worker_version: null,
+        build_commit_sha: null,
+        build_timestamp: null,
+        schema_migration_level: null,
+      },
+      runtime: {
+        ...base.runtime,
+        node_version: 'v22.11.0',
+        workers_compatibility_date: null,
+        adapters: {
+          ...base.runtime.adapters,
+          auth_provider_configured: false,
+          auth_provider_id: null,
+        },
+      },
+      config: {
+        ...base.config,
+        read_only_demo: true,
+        auth_methods: { ...base.config.auth_methods, google_oauth: false },
+        observability: {
+          enabled: false,
+          server_timing: false,
+          security_telemetry: true,
+          web_analytics: false,
+        },
+      },
+      health_checks: [{ name: 'repository', status: 'pass', latency_ms: -1, detail: null }],
+      plugins: [],
+      recent_errors: [],
+    };
+
+    act(() => {
+      root?.render(
+        <KinloomPluginProvider plugins={[]}>
+          <SystemDiagnosticsSection
+            report={sparseReport}
+            loading={false}
+            error={null}
+            supported={true}
+            onRefresh={async () => {}}
+          />
+        </KinloomPluginProvider>
+      );
+    });
+
+    expect(host.textContent).toContain('not configured');
+    expect(host.textContent).toContain('0.0\u00A0ms');
+    expect(host.textContent).toContain('No server or UI plugins are currently registered.');
+    expect(host.textContent).toContain('No server errors recorded in this runtime process.');
+
+    const copyBtn = [...host.querySelectorAll('button')].find((b) => /copy/i.test(b.textContent ?? ''));
+    await act(async () => {
+      copyBtn?.click();
+      await Promise.resolve();
+    });
+    expect(host.textContent).toContain('Copy failed');
   });
 });

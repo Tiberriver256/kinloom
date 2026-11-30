@@ -190,13 +190,14 @@ describe('observabilityStatsModel pure helpers and HTTP adapter', () => {
     ).toThrow(/entity_slug/);
   });
 
-  it('computes SVG chart geometry, labels, category slices, and living-person badge guards', () => {
+  it('computes 0-baseline SVG chart geometry, labels, category slices, and living-person badge guards', () => {
     const stats = makeValidStats();
     const geom = buildDailyTrendChartGeometry(stats.daily_trend);
     expect(geom.peakViews).toBe(12);
     expect(geom.totalViews).toBe(42);
     expect(geom.bars).toHaveLength(7);
-    expect(geom.bars[0]?.height).toBe(2);
+    expect(geom.bars[0]?.height).toBe(0);
+    expect(geom.bars[0]?.y).toBe(geom.chartBottom);
     expect(geom.bars[2]?.y).toBe(geom.chartTop);
 
     const emptyGeom = buildDailyTrendChartGeometry([]);
@@ -204,7 +205,7 @@ describe('observabilityStatsModel pure helpers and HTTP adapter', () => {
     expect(emptyGeom.peakViews).toBe(0);
 
     const zeroGeom = buildDailyTrendChartGeometry([{ day_utc: '2026-11-27', views: 0 }]);
-    expect(zeroGeom.bars[0]?.height).toBe(2);
+    expect(zeroGeom.bars[0]?.height).toBe(0);
 
     expect(formatShortUtcDay('2026-11-27')).toBe('11/27');
     expect(formatShortUtcDay('invalid')).toBe('invalid');
@@ -218,7 +219,7 @@ describe('observabilityStatsModel pure helpers and HTTP adapter', () => {
     ).toBe('No bundle traffic yet');
     expect(
       formatCacheHitRatio({ hits: 0, misses: 0, not_modified: 0, total_requests: 0, hit_ratio: null }, false)
-    ).toBe('Pair with #30 plugin');
+    ).toBe('Enable Workers Observability');
 
     expect(formatEntityKindLabel('person')).toBe('Ancestor');
     expect(formatEntityKindLabel('place')).toBe('Place');

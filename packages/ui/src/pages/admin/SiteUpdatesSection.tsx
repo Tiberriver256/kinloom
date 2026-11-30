@@ -8,9 +8,10 @@ import type {
   UpdateSiteUpdatePolicyRequest,
 } from '@kinloom/core';
 import type React from 'react';
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import wikiPanelStyles from '../../components/wiki/WikiPanels.module.css';
 import { cx } from '../../lib/cx.js';
+import { middleTruncateIdentifier } from './adminHelpers.js';
 import styles from './SiteUpdatesSection.module.css';
 
 export interface SiteUpdatesSectionProps {
@@ -196,7 +197,9 @@ export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
 
       {updates && (
         <div className={cx(styles, 'updates-pill-row')}>
-          <span className={cx(styles, 'updates-pill')}>Installed: v{updates.current_version}</span>
+          <span className={cx(styles, 'updates-pill')} translate="no">
+            Installed: v{updates.current_version}
+          </span>
           <span className={cx(styles, 'updates-pill is-pass')}>✓ No GitHub write-back required</span>
           <span className={cx(styles, 'updates-pill')}>
             {updates.deployment_mode === 'live_server' ? 'Live Server Mode' : 'Static GitHub Pages (Auto-PR)'}
@@ -238,10 +241,15 @@ export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
           <ul className={cx(styles, 'updates-steps')}>
             {displayRun.steps.map((s) => (
               <li key={`${displayRun.run_id}-${s.step}`} className={cx(styles, 'updates-step-item')}>
-                <span className={cx(styles, 'updates-step-name')}>
+                <span className={cx(styles, 'updates-step-name')} translate="no">
                   {s.status === 'pass' ? '✓' : s.status === 'fail' ? '✕' : '–'} {s.step}
                 </span>
-                <span>{s.detail}</span>
+                <span className={cx(styles, 'updates-step-detail')}>{s.detail}</span>
+                {typeof s.duration_ms === 'number' && (
+                  <span className={cx(styles, 'updates-step-duration')} translate="no">
+                    {`${s.duration_ms}\u00A0ms`}
+                  </span>
+                )}
               </li>
             ))}
           </ul>
@@ -254,7 +262,15 @@ export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
         <div className={cx(styles, 'updates-grid')}>
           <div className={cx(styles, 'updates-card')}>
             <h3 className={cx(styles, 'updates-card-title')}>
-              <span>{release ? `Update Available: v${release.version}` : 'Kinloom is Up to Date'}</span>
+              <span>
+                {release ? (
+                  <>
+                    Update Available: <span translate="no">v{release.version}</span>
+                  </>
+                ) : (
+                  'Kinloom is Up to Date'
+                )}
+              </span>
               {release && (
                 <span className={cx(styles, `updates-pill ${formatBumpBadge(release.bump_kind).tone}`)}>
                   {formatBumpBadge(release.bump_kind).label}
@@ -283,12 +299,17 @@ export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
                       SLSA provenance
                     </a>
                   )}
-                  {release.sha256 && <span>SHA-256: {release.sha256.slice(0, 12)}…</span>}
+                  {release.sha256 && (
+                    <span className={cx(styles, 'updates-sha')} translate="no" title={release.sha256}>
+                      SHA-256: {middleTruncateIdentifier(release.sha256, 12, 8)}
+                    </span>
+                  )}
                 </div>
               </>
             ) : (
               <p className={cx(styles, 'updates-summary')}>
-                You are running the latest verified release (v{updates.current_version}). Click{' '}
+                You are running the latest verified release (
+                <span translate="no">v{updates.current_version}</span>). Click{' '}
                 <strong>Check for Updates</strong> anytime to poll the signed release feed.
               </p>
             )}
@@ -303,6 +324,7 @@ export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
                         check.status === 'pass' ? 'is-pass' : check.status === 'warn' ? 'is-warn' : 'is-fail'
                       }`
                     )}
+                    translate="no"
                   >
                     {check.status === 'pass' ? 'PASS' : check.status === 'warn' ? 'WARN' : 'FAIL'}
                   </span>
@@ -342,8 +364,8 @@ export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
                     />
                     <span>
                       I have reviewed the major upgrade notes
-                      {release.breaking_notes ? ` (${release.breaking_notes})` : ''} and want to install v
-                      {release.version}.
+                      {release.breaking_notes ? ` (${release.breaking_notes})` : ''} and want to install{' '}
+                      <span translate="no">v{release.version}</span>.
                     </span>
                   </label>
                 )}
@@ -371,14 +393,16 @@ export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
                 <p className={cx(styles, 'updates-summary')}>
                   This live Cloudflare Worker detects verified releases and runs preflight checks, but
                   in-panel 1-click apply requires configuring a deploy hook or self-update adapter. To upgrade
-                  to v{release.version} via CLI, bump <code>@kinloom/*</code>, run{' '}
-                  <code>npx kinloom migrate --remote</code>, and run <code>npx wrangler deploy</code>.
+                  to <span translate="no">v{release.version}</span> via CLI, bump{' '}
+                  <code translate="no">@kinloom/*</code>, run{' '}
+                  <code translate="no">npx kinloom migrate --remote</code>, and run{' '}
+                  <code translate="no">npx wrangler deploy</code>.
                 </p>
               ) : (
                 <p className={cx(styles, 'updates-summary')}>
                   This static site is updated via automated GitHub Pull Requests so your build is verified
-                  before going live. Merge the open Kinloom update PR in GitHub to upgrade to v
-                  {release.version}.
+                  before going live. Merge the open Kinloom update PR in GitHub to upgrade to{' '}
+                  <span translate="no">v{release.version}</span>.
                 </p>
               ))}
           </div>
@@ -450,9 +474,12 @@ export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
               </div>
             </fieldset>
 
-            <label className={cx(styles, 'updates-check-row')}>
+            <label className={cx(styles, 'updates-switch-row')}>
               <input
                 type="checkbox"
+                role="switch"
+                aria-checked={autoBackup}
+                className={cx(styles, 'updates-switch-control')}
                 checked={autoBackup}
                 onChange={(e) => {
                   setAutoBackup(e.target.checked);
@@ -462,9 +489,12 @@ export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
               <span>Always create a data backup checkpoint before updating</span>
             </label>
 
-            <label className={cx(styles, 'updates-check-row')}>
+            <label className={cx(styles, 'updates-switch-row')}>
               <input
                 type="checkbox"
+                role="switch"
+                aria-checked={autoRollback}
+                className={cx(styles, 'updates-switch-control')}
                 checked={autoRollback}
                 onChange={(e) => {
                   setAutoRollback(e.target.checked);
@@ -497,91 +527,150 @@ export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
 
       {updates && (
         <div className={cx(styles, 'updates-card')}>
-          <h3 className={cx(styles, 'updates-card-title')}>Safety Checkpoints &amp; Rollback</h3>
+          <h3 id="admin-checkpoints-heading" className={cx(styles, 'updates-card-title')}>
+            Safety Checkpoints &amp; Rollback
+          </h3>
           {updates.checkpoints.length === 0 ? (
             <p className={cx(styles, 'updates-empty')}>
               No update checkpoints yet. A safety checkpoint is created automatically before your first
               update.
             </p>
           ) : (
-            <ul className={cx(styles, 'updates-checkpoint-list')}>
-              {updates.checkpoints.map((cp) => {
-                const isConfirming = pendingRollbackId === cp.checkpoint_id;
-                return (
-                  <li key={cp.checkpoint_id} className={cx(styles, 'updates-checkpoint-item')}>
-                    <div className={cx(styles, 'updates-checkpoint-top')}>
-                      <div>
-                        <strong>
-                          v{cp.from_version} → v{cp.target_version}
-                        </strong>
-                        <div className={cx(styles, 'updates-checkpoint-meta')}>
-                          {cp.checkpoint_id} · rev r{cp.head_revision_id} · {cp.entity_count} entities ·{' '}
-                          {cp.backup_ref}
-                        </div>
-                      </div>
-                      {updates.supports_live_apply && !isConfirming && (
-                        <button
-                          type="button"
-                          className={cx(styles, 'updates-btn-secondary')}
-                          disabled={busyAction !== null}
-                          onClick={() => {
-                            setPendingRollbackId(cp.checkpoint_id);
-                            setRestoreDataSnapshot(false);
-                          }}
-                        >
-                          Restore v{cp.from_version}
-                        </button>
-                      )}
-                    </div>
-
-                    {isConfirming && (
-                      <div className={cx(styles, 'updates-rollback-confirm')}>
-                        <div>
-                          <strong>Restore Kinloom to v{cp.from_version}?</strong> By default, only the Kinloom
-                          app version is rolled back so any recent family archive edits stay intact.
-                        </div>
-                        <label className={cx(styles, 'updates-check-row')}>
-                          <input
-                            type="checkbox"
-                            checked={restoreDataSnapshot}
-                            onChange={(e) => {
-                              setRestoreDataSnapshot(e.target.checked);
-                            }}
-                            disabled={busyAction !== null}
-                          />
-                          <span>
-                            Also restore family archive data to snapshot r{cp.head_revision_id} (use only if
-                            data was corrupted)
-                          </span>
-                        </label>
-                        <div className={cx(styles, 'updates-btn-row')}>
-                          <button
-                            type="button"
-                            className={cx(styles, 'updates-btn-primary')}
-                            disabled={busyAction !== null}
-                            onClick={() => {
-                              void handleConfirmRollback(cp.checkpoint_id);
-                            }}
-                          >
-                            {busyAction === 'rollback' ? 'Restoring…' : `Confirm Restore v${cp.from_version}`}
-                          </button>
-                          <button
-                            type="button"
-                            className={cx(styles, 'updates-btn-secondary')}
-                            disabled={busyAction !== null}
-                            onClick={() => {
-                              setPendingRollbackId(null);
-                            }}
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      </div>
+            <div
+              // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard-scrollable responsive table region per WCAG
+              tabIndex={0}
+              role="region"
+              aria-labelledby="admin-checkpoints-heading"
+              className={cx(styles, 'updates-table-wrap')}
+            >
+              <table className={cx(styles, 'updates-table')}>
+                <thead>
+                  <tr>
+                    <th scope="col">Version Transition</th>
+                    <th scope="col" className={cx(styles, 'is-num')}>
+                      Revision
+                    </th>
+                    <th scope="col" className={cx(styles, 'is-num')}>
+                      Entities
+                    </th>
+                    <th scope="col">Backup Snapshot</th>
+                    {updates.supports_live_apply && (
+                      <th scope="col" className={cx(styles, 'is-actions')}>
+                        Actions
+                      </th>
                     )}
-                  </li>
-                );
-              })}
-            </ul>
+                  </tr>
+                </thead>
+                <tbody>
+                  {updates.checkpoints.map((cp) => {
+                    const isConfirming = pendingRollbackId === cp.checkpoint_id;
+                    const colCount = updates.supports_live_apply ? 5 : 4;
+                    return (
+                      <Fragment key={cp.checkpoint_id}>
+                        <tr>
+                          <td>
+                            <strong translate="no">
+                              v{cp.from_version} → v{cp.target_version}
+                            </strong>
+                            <span
+                              className={cx(styles, 'updates-checkpoint-id')}
+                              translate="no"
+                              title={cp.checkpoint_id}
+                            >
+                              {middleTruncateIdentifier(cp.checkpoint_id, 12, 6)}
+                            </span>
+                          </td>
+                          <td className={cx(styles, 'is-num')} translate="no">
+                            r{cp.head_revision_id}
+                          </td>
+                          <td className={cx(styles, 'is-num')} translate="no">
+                            {cp.entity_count.toLocaleString('en-US')}
+                          </td>
+                          <td>
+                            <span
+                              className={cx(styles, 'updates-checkpoint-meta')}
+                              translate="no"
+                              title={cp.backup_ref}
+                            >
+                              {middleTruncateIdentifier(cp.backup_ref, 20, 12)}
+                            </span>
+                          </td>
+                          {updates.supports_live_apply && (
+                            <td className={cx(styles, 'is-actions')}>
+                              {!isConfirming && (
+                                <button
+                                  type="button"
+                                  className={cx(styles, 'updates-btn-secondary updates-btn-compact')}
+                                  disabled={busyAction !== null}
+                                  onClick={() => {
+                                    setPendingRollbackId(cp.checkpoint_id);
+                                    setRestoreDataSnapshot(false);
+                                  }}
+                                >
+                                  Restore v{cp.from_version}
+                                </button>
+                              )}
+                            </td>
+                          )}
+                        </tr>
+                        {isConfirming && (
+                          <tr className={cx(styles, 'updates-rollback-row')}>
+                            <td colSpan={colCount}>
+                              <div className={cx(styles, 'updates-rollback-confirm')}>
+                                <div>
+                                  <strong>Restore Kinloom to v{cp.from_version}?</strong> By default, only the
+                                  Kinloom app version is rolled back so any recent family archive edits stay
+                                  intact.
+                                </div>
+                                <label className={cx(styles, 'updates-check-row')}>
+                                  <input
+                                    type="checkbox"
+                                    checked={restoreDataSnapshot}
+                                    onChange={(e) => {
+                                      setRestoreDataSnapshot(e.target.checked);
+                                    }}
+                                    disabled={busyAction !== null}
+                                  />
+                                  <span>
+                                    Also restore family archive data to snapshot{' '}
+                                    <span translate="no">r{cp.head_revision_id}</span> (overwrites newer edits
+                                    — use only if data was corrupted)
+                                  </span>
+                                </label>
+                                <div className={cx(styles, 'updates-btn-row')}>
+                                  <button
+                                    type="button"
+                                    className={cx(styles, 'updates-btn-primary')}
+                                    disabled={busyAction !== null}
+                                    onClick={() => {
+                                      void handleConfirmRollback(cp.checkpoint_id);
+                                    }}
+                                  >
+                                    {busyAction === 'rollback'
+                                      ? 'Restoring…'
+                                      : `Confirm Restore v${cp.from_version}`}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className={cx(styles, 'updates-btn-secondary')}
+                                    disabled={busyAction !== null}
+                                    onClick={() => {
+                                      setPendingRollbackId(null);
+                                    }}
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           )}
         </div>
       )}

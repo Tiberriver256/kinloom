@@ -12,13 +12,14 @@ import {
   parseClientUserAgent,
   type UiPluginDiagnosticInput,
 } from '../../lib/adminDiagnostics.js';
-import { cx } from '../../lib/cx.js';
+import { cx, joinClasses } from '../../lib/cx.js';
 import { formatArchivalTimestamp } from '../../lib/formatTimestamp.js';
 import { useKinloomPlugins } from '../../plugins/PluginContext.js';
 import type { KinloomUiPlugin } from '../../plugins/types.js';
 import controlStyles from '../../styles/Controls.module.css';
 import layoutStyles from '../../styles/Layout.module.css';
 import { KINLOOM_UI_VERSION } from '../../version.js';
+import { middleTruncateIdentifier } from './adminHelpers.js';
 import diagStyles from './SystemDiagnosticsSection.module.css';
 
 export interface SystemDiagnosticsSectionProps {
@@ -78,6 +79,11 @@ function summarizeUiPluginHooks(plugin: KinloomUiPlugin): string[] {
     hooks.push('entityCreateForms');
   }
   return hooks;
+}
+
+function formatLatencyLabel(ms: number): string {
+  const safe = Number.isFinite(ms) && ms >= 0 ? ms : 0;
+  return `${safe.toFixed(1)}\u00A0ms`;
 }
 
 export const SystemDiagnosticsSection: React.FC<SystemDiagnosticsSectionProps> = ({
@@ -199,6 +205,8 @@ export const SystemDiagnosticsSection: React.FC<SystemDiagnosticsSectionProps> =
     }
   };
 
+  const isCopied = copyFeedback.kind === 'success';
+
   return (
     <section
       className={cx(layoutStyles, 'place-map-box')}
@@ -221,15 +229,35 @@ export const SystemDiagnosticsSection: React.FC<SystemDiagnosticsSectionProps> =
             <span className={cx(diagStyles, 'diag-copy-wrap')}>
               <button
                 type="button"
-                className={cx(wikiChromeStyles, 'wiki-btn-primary wiki-btn-sm')}
+                className={joinClasses(
+                  cx(wikiChromeStyles, 'wiki-btn-primary wiki-btn-sm'),
+                  cx(diagStyles, 'diag-copy-btn')
+                )}
                 disabled={!report}
-                data-copied={copyFeedback.kind === 'success' ? '' : undefined}
+                data-copied={isCopied ? '' : undefined}
                 data-failed={copyFeedback.kind === 'error' ? '' : undefined}
                 onClick={() => {
                   void handleCopyMarkdown();
                 }}
               >
-                Copy Diagnostics for GitHub Issue
+                <svg
+                  className={cx(diagStyles, 'diag-copy-icon')}
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth={isCopied ? '1.8' : '1.5'}
+                  aria-hidden="true"
+                >
+                  {isCopied ? (
+                    <path d="M3.5 8.5 6.5 11.5 12.5 4.5" strokeLinecap="round" strokeLinejoin="round" />
+                  ) : (
+                    <>
+                      <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
+                      <path d="M10.5 5.5V3.5A1 1 0 0 0 9.5 2.5h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2" />
+                    </>
+                  )}
+                </svg>
+                <span>Copy Diagnostics for GitHub Issue</span>
               </button>
               <span
                 role="status"
@@ -304,19 +332,27 @@ export const SystemDiagnosticsSection: React.FC<SystemDiagnosticsSectionProps> =
               </h3>
               <dl className={cx(diagStyles, 'diag-dl')}>
                 <dt>UI version</dt>
-                <dd>{clientEnv.ui_version}</dd>
+                <dd translate="no">{clientEnv.ui_version}</dd>
                 <dt>Server version</dt>
-                <dd>{report.versions.server_version}</dd>
+                <dd translate="no">{report.versions.server_version}</dd>
                 <dt>Core version</dt>
-                <dd>{report.versions.core_version}</dd>
+                <dd translate="no">{report.versions.core_version}</dd>
                 <dt>Worker version</dt>
-                <dd>{report.versions.worker_version ?? 'n/a'}</dd>
+                <dd translate="no">{report.versions.worker_version ?? 'n/a'}</dd>
                 <dt>Build commit</dt>
-                <dd>{report.versions.build_commit_sha ?? 'n/a'}</dd>
+                <dd translate="no" title={report.versions.build_commit_sha ?? undefined}>
+                  {report.versions.build_commit_sha
+                    ? middleTruncateIdentifier(report.versions.build_commit_sha, 10, 6)
+                    : 'n/a'}
+                </dd>
                 <dt>Build timestamp</dt>
-                <dd>{report.versions.build_timestamp ?? 'n/a'}</dd>
+                <dd translate="no">{report.versions.build_timestamp ?? 'n/a'}</dd>
                 <dt>Schema migration</dt>
-                <dd>{report.versions.schema_migration_level ?? 'n/a'}</dd>
+                <dd translate="no" title={report.versions.schema_migration_level ?? undefined}>
+                  {report.versions.schema_migration_level
+                    ? middleTruncateIdentifier(report.versions.schema_migration_level, 14, 10)
+                    : 'n/a'}
+                </dd>
               </dl>
             </div>
 
@@ -324,29 +360,29 @@ export const SystemDiagnosticsSection: React.FC<SystemDiagnosticsSectionProps> =
               <h3 className={cx(diagStyles, 'diag-card-title')}>Runtime &amp; Storage Backends</h3>
               <dl className={cx(diagStyles, 'diag-dl')}>
                 <dt>Platform</dt>
-                <dd>{report.runtime.platform}</dd>
+                <dd translate="no">{report.runtime.platform}</dd>
                 <dt>Node version</dt>
-                <dd>{report.runtime.node_version ?? 'n/a'}</dd>
+                <dd translate="no">{report.runtime.node_version ?? 'n/a'}</dd>
                 <dt>Compat date</dt>
-                <dd>{report.runtime.workers_compatibility_date ?? 'n/a'}</dd>
+                <dd translate="no">{report.runtime.workers_compatibility_date ?? 'n/a'}</dd>
                 <dt>Repository</dt>
-                <dd>{report.runtime.adapters.repository}</dd>
+                <dd translate="no">{report.runtime.adapters.repository}</dd>
                 <dt>Bundle cache</dt>
-                <dd>{report.runtime.adapters.bundle_cache}</dd>
+                <dd translate="no">{report.runtime.adapters.bundle_cache}</dd>
                 <dt>Media store</dt>
-                <dd>{report.runtime.adapters.media_store}</dd>
+                <dd translate="no">{report.runtime.adapters.media_store}</dd>
                 <dt>Email sender</dt>
-                <dd>{report.runtime.adapters.email_sender}</dd>
+                <dd translate="no">{report.runtime.adapters.email_sender}</dd>
                 <dt>OAuth provider</dt>
-                <dd>
+                <dd translate="no">
                   {report.runtime.adapters.auth_provider_configured
                     ? (report.runtime.adapters.auth_provider_id ?? 'configured')
                     : 'not configured'}
                 </dd>
                 <dt>Pronunciation TTS</dt>
-                <dd>{report.runtime.adapters.pronunciation_generator}</dd>
+                <dd translate="no">{report.runtime.adapters.pronunciation_generator}</dd>
                 <dt>Lexicon store</dt>
-                <dd>{report.runtime.adapters.pronunciation_lexicon_store}</dd>
+                <dd translate="no">{report.runtime.adapters.pronunciation_lexicon_store}</dd>
               </dl>
             </div>
 
@@ -368,9 +404,11 @@ export const SystemDiagnosticsSection: React.FC<SystemDiagnosticsSectionProps> =
                 <dt>Web Analytics</dt>
                 <dd>{report.config.observability.web_analytics ? 'enabled' : 'disabled'}</dd>
                 <dt>Living cutoff</dt>
-                <dd>{report.config.privacy.living_cutoff_years} years</dd>
+                <dd>{`${report.config.privacy.living_cutoff_years}\u00A0years`}</dd>
                 <dt>Max upload</dt>
-                <dd>{formatBytesCompact(report.config.wiki.max_upload_bytes)}</dd>
+                <dd translate="no">
+                  {formatBytesCompact(report.config.wiki.max_upload_bytes).replace(' ', '\u00A0')}
+                </dd>
               </dl>
             </div>
 
@@ -378,23 +416,23 @@ export const SystemDiagnosticsSection: React.FC<SystemDiagnosticsSectionProps> =
               <h3 className={cx(diagStyles, 'diag-card-title')}>Archive Counts (Aggregate Only)</h3>
               <dl className={cx(diagStyles, 'diag-dl')}>
                 <dt>Head revision</dt>
-                <dd>r{report.archive.head_revision_id}</dd>
+                <dd translate="no">r{report.archive.head_revision_id}</dd>
                 <dt>Bundle cache</dt>
-                <dd>{report.archive.bundle_cache_status}</dd>
+                <dd translate="no">{report.archive.bundle_cache_status}</dd>
                 <dt>People (deceased)</dt>
-                <dd>{report.archive.counts.people_deceased}</dd>
+                <dd translate="no">{report.archive.counts.people_deceased.toLocaleString('en-US')}</dd>
                 <dt>People (living)</dt>
-                <dd>{report.archive.counts.people_living}</dd>
+                <dd translate="no">{report.archive.counts.people_living.toLocaleString('en-US')}</dd>
                 <dt>Events</dt>
-                <dd>{report.archive.counts.events}</dd>
+                <dd translate="no">{report.archive.counts.events.toLocaleString('en-US')}</dd>
                 <dt>Places</dt>
-                <dd>{report.archive.counts.places}</dd>
+                <dd translate="no">{report.archive.counts.places.toLocaleString('en-US')}</dd>
                 <dt>Sources</dt>
-                <dd>{report.archive.counts.sources}</dd>
+                <dd translate="no">{report.archive.counts.sources.toLocaleString('en-US')}</dd>
                 <dt>Media</dt>
-                <dd>{report.archive.counts.media}</dd>
+                <dd translate="no">{report.archive.counts.media.toLocaleString('en-US')}</dd>
                 <dt>Narratives</dt>
-                <dd>{report.archive.counts.narratives}</dd>
+                <dd translate="no">{report.archive.counts.narratives.toLocaleString('en-US')}</dd>
               </dl>
             </div>
           </div>
@@ -404,6 +442,8 @@ export const SystemDiagnosticsSection: React.FC<SystemDiagnosticsSectionProps> =
               Live Health Checks
             </h3>
             <div
+              // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard-scrollable responsive table region per WCAG
+              tabIndex={0}
               role="region"
               aria-labelledby="diag-health-heading"
               className={cx(diagStyles, 'diag-table-wrapper')}
@@ -413,23 +453,28 @@ export const SystemDiagnosticsSection: React.FC<SystemDiagnosticsSectionProps> =
                   <tr>
                     <th scope="col">Check</th>
                     <th scope="col">Status</th>
-                    <th scope="col">Latency</th>
+                    <th scope="col" className={cx(diagStyles, 'diag-table-num')}>
+                      Latency
+                    </th>
                     <th scope="col">Detail</th>
                   </tr>
                 </thead>
                 <tbody>
                   {report.health_checks.map((check) => (
                     <tr key={check.name}>
-                      <th scope="row" className={cx(diagStyles, 'diag-mono')}>
+                      <th scope="row" className={cx(diagStyles, 'diag-mono diag-nowrap')} translate="no">
                         {check.name}
                       </th>
                       <td data-label="Status">
-                        <span className={cx(diagStyles, `diag-status-pill is-${check.status}`)}>
+                        <span
+                          className={cx(diagStyles, `diag-status-pill is-${check.status}`)}
+                          translate="no"
+                        >
                           {check.status}
                         </span>
                       </td>
-                      <td data-label="Latency" className={cx(diagStyles, 'diag-mono')}>
-                        {check.latency_ms} ms
+                      <td data-label="Latency" className={cx(diagStyles, 'diag-table-num')} translate="no">
+                        {formatLatencyLabel(check.latency_ms)}
                       </td>
                       <td data-label="Detail">{check.detail ?? '—'}</td>
                     </tr>
@@ -449,6 +494,8 @@ export const SystemDiagnosticsSection: React.FC<SystemDiagnosticsSectionProps> =
               </p>
             ) : (
               <div
+                // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard-scrollable responsive table region per WCAG
+                tabIndex={0}
                 role="region"
                 aria-labelledby="diag-plugins-heading"
                 className={cx(diagStyles, 'diag-table-wrapper')}
@@ -461,29 +508,48 @@ export const SystemDiagnosticsSection: React.FC<SystemDiagnosticsSectionProps> =
                       <th scope="col">Surface</th>
                       <th scope="col">Version</th>
                       <th scope="col">Status</th>
-                      <th scope="col">Routes</th>
+                      <th scope="col" className={cx(diagStyles, 'diag-table-num')}>
+                        Routes
+                      </th>
                       <th scope="col">Hooks &amp; Detail</th>
                     </tr>
                   </thead>
                   <tbody>
                     {mergedPlugins.map((plugin) => (
                       <tr key={`${plugin.surface}:${plugin.id}`}>
-                        <th scope="row">{plugin.name}</th>
-                        <td data-label="ID" className={cx(diagStyles, 'diag-mono')}>
+                        <th scope="row" className={cx(diagStyles, 'diag-nowrap')}>
+                          {plugin.name}
+                        </th>
+                        <td
+                          data-label="ID"
+                          className={cx(diagStyles, 'diag-mono diag-nowrap')}
+                          translate="no"
+                        >
                           {plugin.id}
                         </td>
-                        <td data-label="Surface" className={cx(diagStyles, 'diag-mono')}>
+                        <td
+                          data-label="Surface"
+                          className={cx(diagStyles, 'diag-mono diag-nowrap')}
+                          translate="no"
+                        >
                           {plugin.surface}
                         </td>
-                        <td data-label="Version" className={cx(diagStyles, 'diag-mono')}>
+                        <td
+                          data-label="Version"
+                          className={cx(diagStyles, 'diag-mono diag-nowrap')}
+                          translate="no"
+                        >
                           {plugin.version}
                         </td>
                         <td data-label="Status">
-                          <span className={cx(diagStyles, `diag-status-pill is-${plugin.status}`)}>
+                          <span
+                            className={cx(diagStyles, `diag-status-pill is-${plugin.status}`)}
+                            translate="no"
+                          >
                             {plugin.status}
                           </span>
                         </td>
-                        <td data-label="Routes" className={cx(diagStyles, 'diag-mono')}>
+                        <td data-label="Routes" className={cx(diagStyles, 'diag-table-num')} translate="no">
                           {plugin.route_count}
                         </td>
                         <td data-label="Hooks & Detail" className={cx(diagStyles, 'diag-mono')}>
@@ -508,6 +574,8 @@ export const SystemDiagnosticsSection: React.FC<SystemDiagnosticsSectionProps> =
               </p>
             ) : (
               <div
+                // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard-scrollable responsive table region per WCAG
+                tabIndex={0}
                 role="region"
                 aria-labelledby="diag-errors-heading"
                 className={cx(diagStyles, 'diag-table-wrapper')}
@@ -517,25 +585,39 @@ export const SystemDiagnosticsSection: React.FC<SystemDiagnosticsSectionProps> =
                     <tr>
                       <th scope="col">Timestamp</th>
                       <th scope="col">Route Template</th>
-                      <th scope="col">HTTP Status</th>
+                      <th scope="col" className={cx(diagStyles, 'diag-table-num')}>
+                        HTTP Status
+                      </th>
                       <th scope="col">Error Code</th>
                     </tr>
                   </thead>
                   <tbody>
                     {keyedRecentErrors.map(({ key, item }) => (
                       <tr key={key}>
-                        <th scope="row" className={cx(diagStyles, 'diag-mono')}>
+                        <th scope="row" className={cx(diagStyles, 'diag-mono diag-nowrap')}>
                           <time dateTime={item.timestamp} title={item.timestamp}>
                             {formatArchivalTimestamp(item.timestamp, true)}
                           </time>
                         </th>
-                        <td data-label="Route Template" className={cx(diagStyles, 'diag-mono')}>
+                        <td
+                          data-label="Route Template"
+                          className={cx(diagStyles, 'diag-mono diag-nowrap')}
+                          translate="no"
+                        >
                           {item.route}
                         </td>
-                        <td data-label="HTTP Status" className={cx(diagStyles, 'diag-mono')}>
+                        <td
+                          data-label="HTTP Status"
+                          className={cx(diagStyles, 'diag-table-num')}
+                          translate="no"
+                        >
                           {item.status}
                         </td>
-                        <td data-label="Error Code" className={cx(diagStyles, 'diag-mono')}>
+                        <td
+                          data-label="Error Code"
+                          className={cx(diagStyles, 'diag-mono diag-nowrap')}
+                          translate="no"
+                        >
                           {item.error_code}
                         </td>
                       </tr>
@@ -548,7 +630,7 @@ export const SystemDiagnosticsSection: React.FC<SystemDiagnosticsSectionProps> =
 
           <details className={cx(diagStyles, 'diag-preview')}>
             <summary>Preview Redacted GitHub Diagnostics Markdown</summary>
-            <pre>
+            <pre translate="no">
               <code>{markdownBundle}</code>
             </pre>
           </details>

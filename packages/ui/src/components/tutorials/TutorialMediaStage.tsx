@@ -113,7 +113,11 @@ export const TutorialMediaStage: React.FC<TutorialMediaStageProps> = ({
           <span className={cx(styles, 'tutorial-step-badge')}>
             Step {stepIndex + 1} of {totalSteps}
           </span>
-          {step.targetRoute && <code className={cx(styles, 'tutorial-route-badge')}>{step.targetRoute}</code>}
+          {step.targetRoute && (
+            <code className={cx(styles, 'tutorial-route-badge')} translate="no">
+              {step.targetRoute}
+            </code>
+          )}
         </div>
         <h4 className={cx(styles, 'tutorial-step-title')}>{step.title}</h4>
         <p className={cx(styles, 'tutorial-step-instructions')}>{step.instructions}</p>

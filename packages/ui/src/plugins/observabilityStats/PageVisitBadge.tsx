@@ -58,7 +58,7 @@ export const PageVisitBadge: React.FC<PageVisitBadgeProps> = ({ entityKind, enti
       title={`Archive record views: ${formatVisitBadgeLabel(totalViews)}`}
     >
       <span className={cx(styles, 'obs-visit-badge-dot')} aria-hidden="true" />
-      <span>{formatVisitBadgeLabel(totalViews)}</span>
+      <span translate="no">{formatVisitBadgeLabel(totalViews)}</span>
     </span>
   );
 };
