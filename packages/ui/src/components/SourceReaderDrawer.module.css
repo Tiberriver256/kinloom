@@ -24,8 +24,17 @@
 }
 
 .source-reader-close-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   flex-shrink: 0;
   touch-action: manipulation;
+}
+
+@media (pointer: coarse) {
+  .source-reader-close-btn :global(.kl-kbd) {
+    display: none;
+  }
 }
 
 .source-reader-search-field {
@@ -110,6 +119,9 @@
 
 .source-collection-tabs :global(.pill-btn) {
   flex-shrink: 0;
+  max-width: min(320px, calc(100vw - 64px));
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
   text-align: left;
   border: var(--border-width-thin) solid var(--border-control);
