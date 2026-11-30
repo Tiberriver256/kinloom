@@ -719,6 +719,42 @@
   }
 }
 
+@media (min-width: 769px) and (max-width: 1360px) {
+  .tree-toolbar {
+    gap: 6px;
+    padding: 5px 6px;
+  }
+
+  .tree-search-input {
+    width: 156px;
+  }
+
+  .tree-toolbar select:global(.pill-btn).tree-branch-select {
+    max-width: 164px;
+    padding: 4px 8px;
+  }
+
+  .tree-segmented :global(.tree-seg-btn) {
+    padding: 4px 8px;
+  }
+
+  .tree-anchor-trigger {
+    padding: 4px 8px;
+    gap: 4px;
+  }
+
+  .tree-wall-print-btn,
+  .tree-toolbar :global(.tree-add-person-btn) {
+    padding: 4px 9px;
+  }
+}
+
+@media (min-width: 769px) and (max-width: 1120px) {
+  .tree-toolbar {
+    flex-wrap: wrap;
+  }
+}
+
 @media (max-width: 768px) {
   .tree-toolbar-shell {
     top: 0;
