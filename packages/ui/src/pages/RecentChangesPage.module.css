@@ -1,3 +1,7 @@
+.changes-banner {
+  margin-bottom: 18px;
+}
+
 /* ==========================================================================
    Revision History / Research Field Reports (/changes)
    ========================================================================== */
@@ -208,12 +212,12 @@
 }
 
 @media (max-width: 768px) {
-  :global(.page-shell) > :global(.place-page) > :global(.wire-banner) {
+  .changes-banner {
     padding-bottom: 12px;
-    margin-bottom: 12px !important;
+    margin-bottom: 12px;
   }
 
-  :global(.page-shell) > :global(.place-page) > :global(.wire-banner) p {
+  .changes-banner p {
     display: none;
   }
 
