@@ -95,18 +95,29 @@ export function readNarrativeAudioMeta(narrative: Narrative | undefined): Narrat
   if (!narrative?.extensions) {
     return null;
   }
-  const raw = narrative.extensions['narrative_audio'] ?? narrative.extensions['audio'];
+  const extensions = narrative.extensions as {
+    readonly narrative_audio?: unknown;
+    readonly audio?: unknown;
+  };
+  const raw = extensions.narrative_audio ?? extensions.audio;
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return null;
   }
-  const record = raw as Record<string, unknown>;
-  const file = asNonEmptyString(record['file']);
+  const record = raw as {
+    readonly file?: unknown;
+    readonly duration_seconds?: unknown;
+    readonly editor_notes_start_seconds?: unknown;
+    readonly label?: unknown;
+    readonly story_voice?: unknown;
+    readonly notes_voice?: unknown;
+  };
+  const file = asNonEmptyString(record.file);
   if (!file) {
     return null;
   }
-  const durationSeconds = asPositiveFiniteNumber(record['duration_seconds']);
-  const notesStart = asPositiveFiniteNumber(record['editor_notes_start_seconds']);
-  const label = asNonEmptyString(record['label']);
+  const durationSeconds = asPositiveFiniteNumber(record.duration_seconds);
+  const notesStart = asPositiveFiniteNumber(record.editor_notes_start_seconds);
+  const label = asNonEmptyString(record.label);
   return {
     file,
     duration_seconds: durationSeconds,
@@ -114,8 +125,8 @@ export function readNarrativeAudioMeta(narrative: Narrative | undefined): Narrat
       notesStart !== undefined && (durationSeconds === undefined || notesStart < durationSeconds)
         ? notesStart
         : undefined,
-    story_voice: asNonEmptyString(record['story_voice']),
-    notes_voice: asNonEmptyString(record['notes_voice']),
+    story_voice: asNonEmptyString(record.story_voice),
+    notes_voice: asNonEmptyString(record.notes_voice),
     ...(label !== undefined ? { label } : {}),
   };
 }

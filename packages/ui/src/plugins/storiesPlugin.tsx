@@ -52,7 +52,7 @@ const StoriesIcon = (
     aria-hidden="true"
   >
     <rect x="2.5" y="3.5" width="13" height="11" rx="1.5" />
-    <path d="M7.5 6.75L11.5 9L7.5 11.25V6.75Z" />
+    <path d="M7.67 6.7L11.67 9L7.67 11.3V6.7Z" />
   </svg>
 );
 

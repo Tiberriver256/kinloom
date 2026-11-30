@@ -20,6 +20,7 @@ import {
   computeOptimisticStarState,
   formatRecipeCourseLabel,
   formatTotalRecipeDuration,
+  formatWithNonBreakingUnits,
   normalizeCatalogSortMode,
   UI_RECIPE_COURSES,
   type UiCatalogSortOption,
@@ -72,6 +73,14 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
   const [ancestorId, setAncestorId] = useState<string>(() => searchParams.get('ancestor') ?? '');
   const [sort, setSort] = useState<UiCatalogSortOption>(() =>
     normalizeCatalogSortMode(searchParams.get('sort'))
+  );
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState<boolean>(() =>
+    Boolean(
+      searchParams.get('course') ||
+        searchParams.get('tag') ||
+        searchParams.get('ancestor') ||
+        (searchParams.get('sort') && searchParams.get('sort') !== 'most_starred')
+    )
   );
   const [offset, setOffset] = useState<number>(0);
   const [reloadTick, setReloadTick] = useState<number>(0);
@@ -139,7 +148,7 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
         if (updates.sort !== 'most_starred') {
           nextParams.set('sort', updates.sort);
         } else {
-          nextParams.set('sort', 'most_starred');
+          nextParams.delete('sort');
         }
       }
       setSearchParams(nextParams, { replace: true });
@@ -218,6 +227,8 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
   ]);
 
   const hasActiveFilters = Boolean(query.trim() || course || tag || ancestorId);
+  const secondaryFilterCount =
+    (course ? 1 : 0) + (tag ? 1 : 0) + (ancestorId ? 1 : 0) + (sort !== 'most_starred' ? 1 : 0);
 
   const handleClearFilters = (): void => {
     setQuery('');
@@ -380,6 +391,8 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
     }
   };
 
+  const secondaryFiltersExpanded = mobileFiltersOpen || secondaryFilterCount > 0;
+
   return (
     <div>
       <ExplorerTopBar />
@@ -392,9 +405,7 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
           <div className={cx(recipeStyles, 'recipe-banner-actions')}>
             {!loading && data && (
               <div className={cx(recipeStyles, 'recipe-banner-meta')}>
-                <span>
-                  {total} {total === 1 ? 'recipe' : 'recipes'}
-                </span>
+                <span>{`${total}\u00A0${total === 1 ? 'recipe' : 'recipes'}`}</span>
                 {activeTab === 'favorites' && <span>Filtered: My Favorites</span>}
               </div>
             )}
@@ -432,122 +443,144 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
               ) : undefined
             }
           >
-            <div className={cx(recipeStyles, 'recipe-filter-field recipe-filter-field-search')}>
-              <label htmlFor={searchInputId} className={cx(recipeStyles, 'recipe-filter-label')}>
-                Search
-              </label>
-              <input
-                id={searchInputId}
-                type="search"
-                className={cx(recipeStyles, 'recipe-filter-input')}
-                placeholder="Title, provenance, or tag…"
-                value={query}
-                onChange={(e) => {
-                  const next = e.target.value;
-                  setQuery(next);
-                  setOffset(0);
-                  syncCatalogParams({ q: next });
-                }}
-              />
-            </div>
-
-            <div className={cx(recipeStyles, 'recipe-filter-field')}>
-              <label htmlFor={courseSelectId} className={cx(recipeStyles, 'recipe-filter-label')}>
-                Course
-              </label>
-              <select
-                id={courseSelectId}
-                className={cx(recipeStyles, 'recipe-filter-select')}
-                value={course}
-                onChange={(e) => {
-                  const raw = e.target.value;
-                  const parsed = raw ? UiRecipeCourseSchema.safeParse(raw) : null;
-                  const nextCourse = parsed?.success ? parsed.data : '';
-                  setCourse(nextCourse);
-                  setOffset(0);
-                  syncCatalogParams({ course: nextCourse });
-                }}
-              >
-                <option value="">All courses</option>
-                {courseOptions.map((c) => (
-                  <option key={c} value={c}>
-                    {formatRecipeCourseLabel(c)}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {tagOptions.length > 0 && (
-              <div className={cx(recipeStyles, 'recipe-filter-field')}>
-                <label htmlFor={tagSelectId} className={cx(recipeStyles, 'recipe-filter-label')}>
-                  Tag
+            <div className={cx(recipeStyles, 'recipe-filter-search-row')}>
+              <div className={cx(recipeStyles, 'recipe-filter-field recipe-filter-field-search')}>
+                <label htmlFor={searchInputId} className={cx(recipeStyles, 'recipe-filter-label')}>
+                  Search
                 </label>
-                <select
-                  id={tagSelectId}
-                  className={cx(recipeStyles, 'recipe-filter-select')}
-                  value={tag}
+                <input
+                  id={searchInputId}
+                  type="search"
+                  className={cx(recipeStyles, 'recipe-filter-input')}
+                  placeholder="Title, provenance, or tag…"
+                  value={query}
                   onChange={(e) => {
                     const next = e.target.value;
-                    setTag(next);
+                    setQuery(next);
                     setOffset(0);
-                    syncCatalogParams({ tag: next });
+                    syncCatalogParams({ q: next });
+                  }}
+                />
+              </div>
+
+              <button
+                type="button"
+                aria-expanded={secondaryFiltersExpanded}
+                className={cx(recipeStyles, 'recipe-clear-btn recipe-mobile-filter-toggle')}
+                onClick={() => {
+                  setMobileFiltersOpen((prev) => !prev);
+                }}
+              >
+                {secondaryFilterCount > 0 ? `Filters (${secondaryFilterCount})` : 'Filters'}
+              </button>
+            </div>
+
+            <div
+              className={cx(
+                recipeStyles,
+                secondaryFiltersExpanded
+                  ? 'recipe-secondary-filters recipe-secondary-filters-open'
+                  : 'recipe-secondary-filters'
+              )}
+            >
+              <div className={cx(recipeStyles, 'recipe-filter-field')}>
+                <label htmlFor={courseSelectId} className={cx(recipeStyles, 'recipe-filter-label')}>
+                  Course
+                </label>
+                <select
+                  id={courseSelectId}
+                  className={cx(recipeStyles, 'recipe-filter-select')}
+                  value={course}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    const parsed = raw ? UiRecipeCourseSchema.safeParse(raw) : null;
+                    const nextCourse = parsed?.success ? parsed.data : '';
+                    setCourse(nextCourse);
+                    setOffset(0);
+                    syncCatalogParams({ course: nextCourse });
                   }}
                 >
-                  <option value="">All tags</option>
-                  {tagOptions.map((t) => (
-                    <option key={t} value={t}>
-                      #{t}
+                  <option value="">All courses</option>
+                  {courseOptions.map((c) => (
+                    <option key={c} value={c}>
+                      {formatRecipeCourseLabel(c)}
                     </option>
                   ))}
                 </select>
               </div>
-            )}
 
-            {deceasedPeople.length > 0 && (
+              {tagOptions.length > 0 && (
+                <div className={cx(recipeStyles, 'recipe-filter-field')}>
+                  <label htmlFor={tagSelectId} className={cx(recipeStyles, 'recipe-filter-label')}>
+                    Tag
+                  </label>
+                  <select
+                    id={tagSelectId}
+                    className={cx(recipeStyles, 'recipe-filter-select')}
+                    value={tag}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setTag(next);
+                      setOffset(0);
+                      syncCatalogParams({ tag: next });
+                    }}
+                  >
+                    <option value="">All tags</option>
+                    {tagOptions.map((t) => (
+                      <option key={t} value={t}>
+                        #{t}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {deceasedPeople.length > 0 && (
+                <div className={cx(recipeStyles, 'recipe-filter-field')}>
+                  <label htmlFor={ancestorSelectId} className={cx(recipeStyles, 'recipe-filter-label')}>
+                    Ancestor
+                  </label>
+                  <select
+                    id={ancestorSelectId}
+                    className={cx(recipeStyles, 'recipe-filter-select')}
+                    value={ancestorId}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setAncestorId(next);
+                      setOffset(0);
+                      syncCatalogParams({ ancestor: next });
+                    }}
+                  >
+                    <option value="">All ancestors</option>
+                    {deceasedPeople.map((person) => (
+                      <option key={person.id} value={person.id}>
+                        {person.full_name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               <div className={cx(recipeStyles, 'recipe-filter-field')}>
-                <label htmlFor={ancestorSelectId} className={cx(recipeStyles, 'recipe-filter-label')}>
-                  Ancestor
+                <label htmlFor={sortSelectId} className={cx(recipeStyles, 'recipe-filter-label')}>
+                  Sort by
                 </label>
                 <select
-                  id={ancestorSelectId}
+                  id={sortSelectId}
                   className={cx(recipeStyles, 'recipe-filter-select')}
-                  value={ancestorId}
+                  value={sort}
                   onChange={(e) => {
-                    const next = e.target.value;
-                    setAncestorId(next);
+                    const nextSort = normalizeCatalogSortMode(e.target.value);
+                    setSort(nextSort);
                     setOffset(0);
-                    syncCatalogParams({ ancestor: next });
+                    syncCatalogParams({ sort: nextSort });
                   }}
                 >
-                  <option value="">All ancestors</option>
-                  {deceasedPeople.map((person) => (
-                    <option key={person.id} value={person.id}>
-                      {person.full_name}
-                    </option>
-                  ))}
+                  <option value="most_starred">Most Starred</option>
+                  <option value="newest">Newest</option>
+                  <option value="alpha">Alphabetical</option>
                 </select>
               </div>
-            )}
-
-            <div className={cx(recipeStyles, 'recipe-filter-field')}>
-              <label htmlFor={sortSelectId} className={cx(recipeStyles, 'recipe-filter-label')}>
-                Sort by
-              </label>
-              <select
-                id={sortSelectId}
-                className={cx(recipeStyles, 'recipe-filter-select')}
-                value={sort}
-                onChange={(e) => {
-                  const nextSort = normalizeCatalogSortMode(e.target.value);
-                  setSort(nextSort);
-                  setOffset(0);
-                  syncCatalogParams({ sort: nextSort });
-                }}
-              >
-                <option value="most_starred">Most Starred</option>
-                <option value="newest">Newest</option>
-                <option value="alpha">Alphabetical</option>
-              </select>
             </div>
           </ArchivalFilterBar>
         )}
@@ -664,7 +697,10 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
           <>
             <ArchivalCardGrid>
               {recipes.map((recipe) => {
-                const totalTime = formatTotalRecipeDuration(recipe.prep_minutes, recipe.cook_minutes);
+                const totalTime = formatWithNonBreakingUnits(
+                  formatTotalRecipeDuration(recipe.prep_minutes, recipe.cook_minutes)
+                );
+                const servingsDisplay = formatWithNonBreakingUnits(recipe.servings);
                 const recipeHref = `${basePath}/${encodeURIComponent(recipe.slug)}`;
                 return (
                   <article key={recipe.id} className={cx(recipeStyles, 'recipe-card')}>
@@ -734,7 +770,7 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
 
                       <div className={cx(recipeStyles, 'recipe-card-footer')}>
                         <span>
-                          {[totalTime, recipe.servings].filter(Boolean).join(' · ') || 'Heirloom card'}
+                          {[totalTime, servingsDisplay].filter(Boolean).join(' · ') || 'Heirloom card'}
                         </span>
                         <span className={cx(recipeStyles, 'recipe-card-stats')}>
                           <RecipeStarButton
@@ -749,7 +785,7 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
                             }}
                           />
                           <span>
-                            {recipe.comment_count} {recipe.comment_count === 1 ? 'note' : 'notes'}
+                            {`${recipe.comment_count}\u00A0${recipe.comment_count === 1 ? 'note' : 'notes'}`}
                           </span>
                         </span>
                       </div>

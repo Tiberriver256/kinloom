@@ -1497,7 +1497,7 @@ describe('ArchivalLightbox, ArchivalFileDropzone, and RecipeDetailPage photo man
             ...(found.id === 'rec_1'
               ? [
                   {
-                    ...must(SAMPLE_PHOTOS['rec_1']?.[0]),
+                    ...must(Reflect.get(SAMPLE_PHOTOS, 'rec_1')?.[0]),
                     id: 'pho_2',
                     url: '/media/biscuits-back.jpg',
                     caption: 'Handwritten card back',
@@ -1954,7 +1954,7 @@ describe('ArchivalLightbox, ArchivalFileDropzone, and RecipeDetailPage photo man
         }
         return {
           recipe: must(SAMPLE_RECIPES[0]),
-          photos: [...(SAMPLE_PHOTOS['rec_1'] ?? [])],
+          photos: [...(Reflect.get(SAMPLE_PHOTOS, 'rec_1') ?? [])],
           viewer_has_starred: true,
           permissions: {
             can_edit: true,
@@ -2464,7 +2464,7 @@ describe('Recipe Starring, Optimistic Rollback, and My Favorites UI (#50)', () =
     expect(
       container.querySelector('button[aria-label*="Star recipe"], button[aria-label*="Remove star"]')
     ).toBeNull();
-    expect(container.textContent).toContain('4 stars');
+    expect(container.textContent).toContain('4\u00A0stars');
 
     await act(async () => {
       root.render(
@@ -2480,7 +2480,7 @@ describe('Recipe Starring, Optimistic Rollback, and My Favorites UI (#50)', () =
     });
     await flushUi();
     expect(container.querySelector('button[aria-label*="Oatmeal Honey Biscuits"]')).toBeNull();
-    expect(container.textContent).toContain('4 stars');
+    expect(container.textContent).toContain('4\u00A0stars');
 
     act(() => {
       root.unmount();
@@ -2665,7 +2665,7 @@ describe('Recipe Starring, Optimistic Rollback, and My Favorites UI (#50)', () =
     expect(container.querySelector('img[src="x"]')).toBeNull();
     expect(container.querySelector('a[href^="javascript:"]')).toBeNull();
     expect(container.textContent).toContain('Clara Baker');
-    expect(container.textContent).toContain('1 comment');
+    expect(container.textContent).toContain('1\u00A0comment');
     expect(container.querySelector('time[title="2026-11-27T12:00:00.000Z"]')).not.toBeNull();
 
     // Reply to root comment -> creates indented depth-1 reply with NO nested Reply button on the reply
@@ -2699,7 +2699,7 @@ describe('Recipe Starring, Optimistic Rollback, and My Favorites UI (#50)', () =
     await flushUi();
     expect(container.textContent).toContain('Jonah Baker');
     expect(container.textContent).toContain('Baked these for Sunday breakfast.');
-    expect(container.textContent).toContain('2 comments');
+    expect(container.textContent).toContain('2\u00A0comments');
     expect(container.querySelector('button[aria-label="Reply to Jonah Baker"]')).toBeNull();
 
     // Inline edit on reply -> updates body and displays (edited) badge
@@ -2747,7 +2747,7 @@ describe('Recipe Starring, Optimistic Rollback, and My Favorites UI (#50)', () =
     await flushUi();
     expect(container.textContent).toContain('[Comment removed]');
     expect(container.textContent).toContain('Baked these for Sunday brunch with jam.');
-    expect(container.textContent).toContain('1 comment');
+    expect(container.textContent).toContain('1\u00A0comment');
 
     // Mutation error surfaces accessible toast cleanly
     failNextMutation = 'Delete failed temporarily';
@@ -2781,7 +2781,7 @@ describe('Recipe Starring, Optimistic Rollback, and My Favorites UI (#50)', () =
     });
     await flushUi();
     expect(container.textContent).toContain('Share a memory or cooking note about this recipe.');
-    expect(container.textContent).toContain('0 comments');
+    expect(container.textContent).toContain('0\u00A0comments');
 
     // Read-only / non-permitted viewer sees no composer and no comment mutation buttons
     canCommentFlag = false;

@@ -201,7 +201,7 @@ describe('RecipeCommentsSection behavioral interactions and error paths', () => 
     });
   });
 
-  it('handles top-level post, reply, edit, delete with tombstone pruning, and mutation errors', async () => {
+  it('handles top-level post, Cmd/Ctrl+Enter shortcuts, blur validation, reply, edit, delete with tombstone pruning, and mutation errors', async () => {
     let failCreate = true;
     let failEdit = true;
     let failDelete = true;
@@ -243,33 +243,40 @@ describe('RecipeCommentsSection behavioral interactions and error paths', () => 
     });
 
     const dom = await mountComments({ client, canComment: true, authenticated: true });
-    expect(dom.textContent).toContain('2 comments');
+    expect(dom.textContent).toContain('2\u00A0comments');
     expect(dom.textContent).toContain('(edited)');
     expect(dom.textContent).toContain('Archive member');
 
-    // 1. Top-level composer: empty validation -> error clears on type -> API error -> success
+    // 1. Top-level composer: whitespace blur validation -> live clear -> Ctrl+Enter submit
     const composerForm = dom.querySelector<HTMLFormElement>('form[class*="composer"]');
     const composerArea = composerForm?.querySelector<HTMLTextAreaElement>('textarea');
-    await act(async () => {
-      composerForm?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    act(() => {
+      if (composerArea) {
+        setTextareaValue(composerArea, '   ');
+        composerArea.dispatchEvent(new FocusEvent('blur', { bubbles: true }));
+      }
     });
-    expect(dom.querySelector('[role="alert"]')).not.toBeNull();
+    expect(dom.querySelector('[role="alert"]')?.textContent).toContain('Enter a comment before posting.');
 
     act(() => {
       if (composerArea) setTextareaValue(composerArea, 'Great family note');
     });
     await act(async () => {
-      composerForm?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      composerArea?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true })
+      );
     });
     expect(dom.textContent).toContain('post failed');
 
     failCreate = false;
     await act(async () => {
-      composerForm?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      composerArea?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true })
+      );
     });
     expect(dom.textContent).toContain('Comment posted.');
 
-    // 2. Reply flow: open -> empty validation -> API error -> success
+    // 2. Reply flow: open -> empty validation -> API error -> Ctrl+Enter success
     const replyBtn = dom.querySelector<HTMLButtonElement>('button[aria-label="Reply to Clara Baker"]');
     act(() => {
       replyBtn?.click();
@@ -290,11 +297,11 @@ describe('RecipeCommentsSection behavioral interactions and error paths', () => 
 
     failCreate = false;
     await act(async () => {
-      replyForm?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      replyArea?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }));
     });
     expect(dom.textContent).toContain('Reply posted.');
 
-    // 3. Edit flow: open -> clear to empty -> validation error -> API error -> success
+    // 3. Edit flow: open -> clear to empty -> validation error -> API error -> Meta+Enter success
     const editBtn = dom.querySelector<HTMLButtonElement>('button[aria-label="Edit comment by Clara Baker"]');
     act(() => {
       editBtn?.click();
@@ -317,7 +324,7 @@ describe('RecipeCommentsSection behavioral interactions and error paths', () => 
 
     failEdit = false;
     await act(async () => {
-      editForm?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      editArea?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }));
     });
     expect(dom.textContent).toContain('Comment updated.');
 
@@ -350,7 +357,6 @@ describe('RecipeCommentsSection behavioral interactions and error paths', () => 
       confirmDelBtn2?.click();
     });
     expect(dom.textContent).toContain('Comment removed.');
-    // Root turned into tombstone because it had active replies
     expect(dom.querySelector('[class*="tombstone"]')).not.toBeNull();
   });
 });
