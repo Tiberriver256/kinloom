@@ -531,7 +531,7 @@ export function useTreeViewportTransform(params: {
 
       const insets = measureSafeInsets();
       const isNarrow = insets.viewportWidth < MOBILE_TREE_BREAKPOINT_PX;
-      const targetZoom = isNarrow ? 0.82 : 0.88;
+      const targetZoom = isNarrow ? 0.82 : 0.9;
       const safeW = Math.max(120, insets.viewportWidth - insets.left - insets.right);
       const safeH = Math.max(120, insets.viewportHeight - insets.top - insets.bottom);
       const focalX = insets.left + safeW / 2;
@@ -547,18 +547,49 @@ export function useTreeViewportTransform(params: {
           panY = minPanYForG1;
         }
       } else if (!isNarrow && diagramLayout.genBands.length > 0) {
-        // Prevent any partially visible ancestor band from sitting behind the desktop floating toolbar.
-        const overlappingBand = diagramLayout.genBands.find((band) => {
-          const renderedTop = band.y * targetZoom + panY;
-          const renderedBottom = (band.y + ARCHIVAL_NODE_H) * targetZoom + panY;
-          return renderedTop < insets.top && renderedBottom > 0;
-        });
-        if (overlappingBand) {
-          const shift = Math.ceil(insets.top - (overlappingBand.y * targetZoom + panY));
-          const shiftedFocalBottom = (focalNode.y + focalNode.height) * targetZoom + (panY + shift);
-          if (shift > 0 && shiftedFocalBottom <= insets.viewportHeight - insets.bottom) {
-            panY += shift;
+        // Keep the top floating-toolbar corridor [0, toolbarClearY) free of sliced ancestor cards.
+        const toolbarClearY = Math.max(52, insets.top - 6);
+        const countTopViolations = (candidatePanY: number): number => {
+          let count = 0;
+          for (const band of diagramLayout.genBands) {
+            const bTop = band.y * targetZoom + candidatePanY;
+            const bBottom = (band.y + ARCHIVAL_NODE_H) * targetZoom + candidatePanY;
+            if (bTop < toolbarClearY && bBottom > -2) {
+              count += 1;
+            }
           }
+          return count;
+        };
+
+        if (countTopViolations(panY) > 0) {
+          const candidates = new Set<number>();
+          for (const band of diagramLayout.genBands) {
+            const bTop = band.y * targetZoom + panY;
+            const bBottom = (band.y + ARCHIVAL_NODE_H) * targetZoom + panY;
+            if (bTop < toolbarClearY && bBottom > -2) {
+              candidates.add(Math.ceil(toolbarClearY - band.y * targetZoom));
+              candidates.add(Math.floor(-3 - (band.y + ARCHIVAL_NODE_H) * targetZoom));
+            }
+          }
+
+          let bestPanY = panY;
+          let bestViolations = countTopViolations(panY);
+          let bestDelta = Number.POSITIVE_INFINITY;
+          for (const cand of candidates) {
+            const focalTop = focalNode.y * targetZoom + cand;
+            const focalBottom = (focalNode.y + focalNode.height) * targetZoom + cand;
+            if (focalTop < toolbarClearY || focalBottom > insets.viewportHeight - insets.bottom) {
+              continue;
+            }
+            const v = countTopViolations(cand);
+            const delta = Math.abs(cand - panY);
+            if (v < bestViolations || (v === bestViolations && delta < bestDelta)) {
+              bestViolations = v;
+              bestDelta = delta;
+              bestPanY = cand;
+            }
+          }
+          panY = bestPanY;
         }
       }
 

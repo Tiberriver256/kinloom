@@ -1,5 +1,6 @@
 import type { Person } from '@kinloom/core';
 import {
+  formatGenerationLabel,
   sortPeopleChronologically,
   type TreeFamilyUnit,
   type TreeGenerationGroup,
@@ -448,11 +449,12 @@ export function buildGenerationGroups(params: {
       continue;
     }
 
-    const yearRange = minYear <= maxYear ? `${minYear}–${maxYear}` : `Gen ${g + 1}`;
+    const genLabel = formatGenerationLabel(g);
+    const yearRange = minYear <= maxYear ? `${minYear}–${maxYear}` : genLabel;
 
     generations.push({
       gen: g,
-      label: `G${g + 1}`,
+      label: genLabel,
       yearRange,
       units: genUnits,
       unions: genUnions,

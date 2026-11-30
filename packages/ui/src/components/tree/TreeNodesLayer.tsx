@@ -10,6 +10,8 @@ import { formatEarlyLossAgeLabel, formatUnionOtherChildrenLabel } from '../../li
 import { fitTreeCardNameToWidth } from '../../lib/treeNodeDisplay.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 
+const TABULAR_NUMS_STYLE: React.CSSProperties = { fontVariantNumeric: 'tabular-nums' };
+
 export const DiagramNodeCard: React.FC<{
   readonly node: DiagramPlacedNode;
   readonly displayName: string;
@@ -138,6 +140,7 @@ export const DiagramNodeCard: React.FC<{
               textAnchor="middle"
               fontSize="10.5"
               fontFamily="var(--font-mono)"
+              style={TABULAR_NUMS_STYLE}
               fill={secondaryTextFill}
             >
               {lifespan}
@@ -155,7 +158,14 @@ export const DiagramNodeCard: React.FC<{
             >
               {compactName ?? displayName}
             </text>
-            <text x={12} y={39} fontSize="10.5" fontFamily="var(--font-mono)" fill={secondaryTextFill}>
+            <text
+              x={12}
+              y={39}
+              fontSize="10.5"
+              fontFamily="var(--font-mono)"
+              style={TABULAR_NUMS_STYLE}
+              fill={secondaryTextFill}
+            >
               {lifespan}
             </text>
           </g>
@@ -170,18 +180,30 @@ export const DiagramNodeCard: React.FC<{
               strokeWidth="1.2"
             />
             {showSvgPortrait && thumbUrl ? (
-              <image
-                href={thumbUrl}
-                x={11}
-                y={13}
-                width={26}
-                height={26}
-                preserveAspectRatio="xMidYMid slice"
-                clipPath={`url(#${clipId})`}
-                onError={() => {
-                  setThumbFailed(true);
-                }}
-              />
+              <>
+                <image
+                  href={thumbUrl}
+                  x={11}
+                  y={13}
+                  width={26}
+                  height={26}
+                  preserveAspectRatio="xMidYMid slice"
+                  clipPath={`url(#${clipId})`}
+                  onError={() => {
+                    setThumbFailed(true);
+                  }}
+                />
+                <circle
+                  className={'tree-node-portrait-ring'}
+                  cx={24}
+                  cy={26}
+                  r={12.5}
+                  fill="none"
+                  stroke="color-mix(in srgb, var(--text-primary) 10%, transparent)"
+                  strokeWidth="1"
+                  pointerEvents="none"
+                />
+              </>
             ) : (
               <text
                 x={24}
@@ -205,7 +227,14 @@ export const DiagramNodeCard: React.FC<{
             >
               {displayName}
             </text>
-            <text x={44} y={38} fontSize="10.5" fontFamily="var(--font-mono)" fill={secondaryTextFill}>
+            <text
+              x={44}
+              y={38}
+              fontSize="10.5"
+              fontFamily="var(--font-mono)"
+              style={TABULAR_NUMS_STYLE}
+              fill={secondaryTextFill}
+            >
               {lifespan}
             </text>
           </g>
@@ -214,6 +243,44 @@ export const DiagramNodeCard: React.FC<{
     );
   }
 );
+
+function areEarlyLossStripsEqual(
+  prev: {
+    readonly strip: DiagramEarlyLossStrip;
+    readonly selectedPersonId: string | null;
+    readonly highlightedIds: ReadonlySet<string> | null;
+    readonly onSelect: (person: Person, fromKeyboard: boolean) => void;
+  },
+  next: {
+    readonly strip: DiagramEarlyLossStrip;
+    readonly selectedPersonId: string | null;
+    readonly highlightedIds: ReadonlySet<string> | null;
+    readonly onSelect: (person: Person, fromKeyboard: boolean) => void;
+  }
+): boolean {
+  if (prev.strip !== next.strip || prev.onSelect !== next.onSelect) {
+    return false;
+  }
+  const prevParentLit = Boolean(
+    prev.highlightedIds && prev.strip.parentIds.some((pid) => prev.highlightedIds?.has(pid))
+  );
+  const nextParentLit = Boolean(
+    next.highlightedIds && next.strip.parentIds.some((pid) => next.highlightedIds?.has(pid))
+  );
+  if (prevParentLit !== nextParentLit) {
+    return false;
+  }
+  for (const chip of next.strip.chips) {
+    const id = chip.person.id;
+    if ((prev.selectedPersonId === id) !== (next.selectedPersonId === id)) {
+      return false;
+    }
+    if (Boolean(prev.highlightedIds?.has(id)) !== Boolean(next.highlightedIds?.has(id))) {
+      return false;
+    }
+  }
+  return true;
+}
 
 export const EarlyLossStripLayer: React.FC<{
   readonly strip: DiagramEarlyLossStrip;
@@ -260,6 +327,11 @@ export const EarlyLossStripLayer: React.FC<{
         fontSize="10"
         fontWeight="600"
         fontFamily="var(--font-mono)"
+        style={TABULAR_NUMS_STYLE}
+        paintOrder="stroke fill"
+        stroke="var(--surface-linen)"
+        strokeWidth="2.5"
+        strokeLinejoin="round"
         fill="var(--text-secondary)"
       >
         {KINLOOM_VOCABULARY.tree.diedYoung} ({strip.chips.length})
@@ -337,6 +409,7 @@ export const EarlyLossStripLayer: React.FC<{
                 y={25}
                 fontSize="9.5"
                 fontFamily="var(--font-mono)"
+                style={TABULAR_NUMS_STYLE}
                 fill={isSelected ? 'var(--text-on-action-primary-muted)' : 'var(--text-secondary)'}
               >
                 {formatEarlyLossAgeLabel(chip.person)}
@@ -347,7 +420,7 @@ export const EarlyLossStripLayer: React.FC<{
       })}
     </g>
   );
-});
+}, areEarlyLossStripsEqual);
 
 export const SiblingToggleItem: React.FC<{
   readonly toggle: DiagramSiblingToggle;
@@ -422,6 +495,11 @@ export const SiblingToggleItem: React.FC<{
           fontSize="10"
           fontWeight="600"
           fontFamily="var(--font-mono)"
+          style={TABULAR_NUMS_STYLE}
+          paintOrder="stroke fill"
+          stroke={toggle.isExpanded ? 'var(--accent-primary)' : 'var(--surface-card)'}
+          strokeWidth="2"
+          strokeLinejoin="round"
           fill={toggle.isExpanded ? 'var(--text-inverse)' : 'var(--accent-primary)'}
         >
           {toggleLabels.compactLabel}

@@ -1,12 +1,14 @@
 import type { Person } from '@kinloom/core';
-import type React from 'react';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { formatCardLifespan } from '../../lib/archivalTreeModel.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import {
   computeKinshipLoomLabelPlacements,
   computeKinshipLoomLayout,
   computeKinshipLoomSpotlight,
+  type KinshipLoomLabelPlacement,
+  type KinshipLoomNode,
+  type KinshipLoomThread,
 } from '../../lib/tree/kinshipLoomModel.js';
 import type { ArchivalTreeModel } from '../../lib/tree/types.js';
 import controlStyles from '../../styles/Controls.module.css';
@@ -21,6 +23,133 @@ const LOOM_ZOOM_STEP = 1.25;
 function getInitialLoomZoomMode(): LoomZoomMode {
   return typeof window !== 'undefined' && window.innerWidth <= 768 ? 'fit' : 'auto';
 }
+
+const KinshipLoomThreadItem: React.FC<{
+  readonly thread: KinshipLoomThread;
+  readonly isLit: boolean;
+}> = React.memo(({ thread, isLit }) => (
+  <path
+    d={thread.path}
+    data-lit={isLit ? 'true' : 'false'}
+    className={cx(
+      loomStyles,
+      `kinship-loom-thread kind-${thread.kind}${thread.isCrossBranch ? ' is-cross-branch' : ''}${isLit ? ' is-lit' : ''}`
+    )}
+  />
+));
+
+const KinshipLoomNodeItem: React.FC<{
+  readonly node: KinshipLoomNode;
+  readonly index: number;
+  readonly isSelected: boolean;
+  readonly isLit: boolean;
+  readonly isFocus: boolean;
+  readonly placement: KinshipLoomLabelPlacement | undefined;
+  readonly onRegisterRef: (index: number, el: SVGGElement | null) => void;
+  readonly onHoverStart: (personId: string) => void;
+  readonly onHoverEnd: (personId: string) => void;
+  readonly onFocusStart: (personId: string) => void;
+  readonly onFocusEnd: (personId: string) => void;
+  readonly onSelectPerson: (person: Person, fromKeyboard: boolean) => void;
+  readonly onKeyDown: (e: React.KeyboardEvent<SVGGElement>, index: number, person: Person) => void;
+}> = React.memo(
+  ({
+    node,
+    index,
+    isSelected,
+    isLit,
+    isFocus,
+    placement,
+    onRegisterRef,
+    onHoverStart,
+    onHoverEnd,
+    onFocusStart,
+    onFocusEnd,
+    onSelectPerson,
+    onKeyDown,
+  }) => {
+    const pid = node.person.id;
+    const lifespan = formatCardLifespan(node.person);
+    const relX = placement ? Math.round((placement.x - node.x) * 10) / 10 : 10;
+    const relY = placement ? Math.round((placement.y - node.y) * 10) / 10 : 0;
+    const relBoxX = placement ? Math.round((placement.boxX - node.x) * 10) / 10 : 7;
+    const relBoxY = placement ? Math.round((placement.boxY - node.y) * 10) / 10 : -8;
+
+    return (
+      <g
+        ref={(el) => {
+          onRegisterRef(index, el);
+        }}
+        transform={`translate(${node.x}, ${node.y})`}
+        role="button"
+        tabIndex={0}
+        aria-label={`${node.person.full_name} (${lifespan})`}
+        aria-pressed={isSelected}
+        data-person-id={pid}
+        data-lit={isLit ? 'true' : 'false'}
+        className={cx(
+          loomStyles,
+          `kinship-loom-node${isLit ? ' is-lit' : ''}${isFocus ? ' is-focus' : ''}${node.isAnchor ? ' is-anchor' : ''}`
+        )}
+        onPointerEnter={(e) => {
+          if (e.pointerType === 'mouse') {
+            onHoverStart(pid);
+          }
+        }}
+        onPointerLeave={(e) => {
+          if (e.pointerType === 'mouse') {
+            onHoverEnd(pid);
+          }
+        }}
+        onFocus={() => {
+          onFocusStart(pid);
+        }}
+        onBlur={() => {
+          onFocusEnd(pid);
+        }}
+        onClick={() => {
+          onSelectPerson(node.person, false);
+        }}
+        onKeyDown={(e) => {
+          onKeyDown(e, index, node.person);
+        }}
+      >
+        <circle r={14} className={cx(loomStyles, 'kinship-loom-hit-target')} />
+        <circle r={isFocus ? 7 : node.isAnchor ? 6.5 : 5} className={cx(loomStyles, 'kinship-loom-dot')} />
+        {placement && (
+          <>
+            {placement.hasLeader && (
+              <line
+                x1={0}
+                y1={0}
+                x2={relX}
+                y2={relY}
+                className={cx(loomStyles, 'kinship-loom-label-leader')}
+              />
+            )}
+            <rect
+              x={relBoxX}
+              y={relBoxY}
+              width={placement.width}
+              height={placement.height}
+              rx={3}
+              className={cx(loomStyles, 'kinship-loom-label-bg')}
+            />
+            <text
+              x={relX}
+              y={relY + 4}
+              textAnchor={placement.textAnchor}
+              data-label-y={placement.y}
+              className={cx(loomStyles, 'kinship-loom-node-label')}
+            >
+              {node.person.full_name}
+            </text>
+          </>
+        )}
+      </g>
+    );
+  }
+);
 
 export interface TreeKinshipLoomProps {
   readonly model: ArchivalTreeModel;
@@ -93,6 +222,26 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
       }),
     [layout.nodes, visibleLabelIds, layout.width, layout.height, focalPersonId]
   );
+
+  const registerNodeRef = useCallback((index: number, el: SVGGElement | null): void => {
+    nodeRefs.current[index] = el;
+  }, []);
+
+  const handleHoverStart = useCallback((personId: string): void => {
+    setHoveredPersonId(personId);
+  }, []);
+
+  const handleHoverEnd = useCallback((personId: string): void => {
+    setHoveredPersonId((cur) => (cur === personId ? null : cur));
+  }, []);
+
+  const handleFocusStart = useCallback((personId: string): void => {
+    setFocusedPersonId(personId);
+  }, []);
+
+  const handleFocusEnd = useCallback((personId: string): void => {
+    setFocusedPersonId((cur) => (cur === personId ? null : cur));
+  }, []);
 
   const handleNodeKeyDown = useCallback(
     (e: React.KeyboardEvent<SVGGElement>, index: number, person: Person) => {
@@ -205,109 +354,38 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
             </g>
 
             <g className={cx(loomStyles, 'kinship-loom-threads')}>
-              {layout.threads.map((thread) => {
-                const isLit = Boolean(
-                  spotlight?.highlightedPersonIds.has(thread.fromPersonId) &&
-                    spotlight.highlightedPersonIds.has(thread.toPersonId)
-                );
-                return (
-                  <path
-                    key={thread.id}
-                    d={thread.path}
-                    data-lit={isLit ? 'true' : 'false'}
-                    className={cx(
-                      loomStyles,
-                      `kinship-loom-thread kind-${thread.kind}${thread.isCrossBranch ? ' is-cross-branch' : ''}${isLit ? ' is-lit' : ''}`
-                    )}
-                  />
-                );
-              })}
+              {layout.threads.map((thread) => (
+                <KinshipLoomThreadItem
+                  key={thread.id}
+                  thread={thread}
+                  isLit={Boolean(
+                    spotlight?.highlightedPersonIds.has(thread.fromPersonId) &&
+                      spotlight.highlightedPersonIds.has(thread.toPersonId)
+                  )}
+                />
+              ))}
             </g>
 
             <g className={cx(loomStyles, 'kinship-loom-nodes')}>
               {layout.nodes.map((node, idx) => {
                 const pid = node.person.id;
-                const isLit = Boolean(spotlight?.highlightedPersonIds.has(pid));
-                const isFocus = activeTraceId === pid;
-                const lifespan = formatCardLifespan(node.person);
-                const placement = labelPlacements.get(pid);
-                const relX = placement ? Math.round((placement.x - node.x) * 10) / 10 : 10;
-                const relY = placement ? Math.round((placement.y - node.y) * 10) / 10 : 0;
-                const relBoxX = placement ? Math.round((placement.boxX - node.x) * 10) / 10 : 7;
-                const relBoxY = placement ? Math.round((placement.boxY - node.y) * 10) / 10 : -8;
-
                 return (
-                  <g
+                  <KinshipLoomNodeItem
                     key={pid}
-                    ref={(el) => {
-                      nodeRefs.current[idx] = el;
-                    }}
-                    transform={`translate(${node.x}, ${node.y})`}
-                    role="button"
-                    tabIndex={0}
-                    aria-label={`${node.person.full_name} (${lifespan})`}
-                    aria-pressed={selectedPersonId === pid}
-                    data-person-id={pid}
-                    data-lit={isLit ? 'true' : 'false'}
-                    className={cx(
-                      loomStyles,
-                      `kinship-loom-node${isLit ? ' is-lit' : ''}${isFocus ? ' is-focus' : ''}${node.isAnchor ? ' is-anchor' : ''}`
-                    )}
-                    onMouseEnter={() => {
-                      setHoveredPersonId(pid);
-                    }}
-                    onMouseLeave={() => {
-                      setHoveredPersonId((cur) => (cur === pid ? null : cur));
-                    }}
-                    onFocus={() => {
-                      setFocusedPersonId(pid);
-                    }}
-                    onBlur={() => {
-                      setFocusedPersonId((cur) => (cur === pid ? null : cur));
-                    }}
-                    onClick={() => {
-                      onSelectPerson(node.person, false);
-                    }}
-                    onKeyDown={(e) => {
-                      handleNodeKeyDown(e, idx, node.person);
-                    }}
-                  >
-                    <circle r={14} className={cx(loomStyles, 'kinship-loom-hit-target')} />
-                    <circle
-                      r={isFocus ? 7 : node.isAnchor ? 6.5 : 5}
-                      className={cx(loomStyles, 'kinship-loom-dot')}
-                    />
-                    {placement && (
-                      <>
-                        {placement.hasLeader && (
-                          <line
-                            x1={0}
-                            y1={0}
-                            x2={relX}
-                            y2={relY}
-                            className={cx(loomStyles, 'kinship-loom-label-leader')}
-                          />
-                        )}
-                        <rect
-                          x={relBoxX}
-                          y={relBoxY}
-                          width={placement.width}
-                          height={placement.height}
-                          rx={3}
-                          className={cx(loomStyles, 'kinship-loom-label-bg')}
-                        />
-                        <text
-                          x={relX}
-                          y={relY + 4}
-                          textAnchor={placement.textAnchor}
-                          data-label-y={placement.y}
-                          className={cx(loomStyles, 'kinship-loom-node-label')}
-                        >
-                          {node.person.full_name}
-                        </text>
-                      </>
-                    )}
-                  </g>
+                    node={node}
+                    index={idx}
+                    isSelected={selectedPersonId === pid}
+                    isLit={Boolean(spotlight?.highlightedPersonIds.has(pid))}
+                    isFocus={activeTraceId === pid}
+                    placement={labelPlacements.get(pid)}
+                    onRegisterRef={registerNodeRef}
+                    onHoverStart={handleHoverStart}
+                    onHoverEnd={handleHoverEnd}
+                    onFocusStart={handleFocusStart}
+                    onFocusEnd={handleFocusEnd}
+                    onSelectPerson={onSelectPerson}
+                    onKeyDown={handleNodeKeyDown}
+                  />
                 );
               })}
             </g>

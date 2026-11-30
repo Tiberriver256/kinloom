@@ -76,6 +76,8 @@ export interface ArchivalTreeModel {
   readonly directPersonIds: ReadonlySet<string>;
   readonly pivotPersonId: string | null;
   readonly anchorPersonId: string | null;
+  readonly maxGenerations?: number | null | undefined;
+  readonly availableGenerationCount?: number | undefined;
 }
 
 export interface DiagramPlacedNode {
@@ -254,9 +256,18 @@ export interface BuildArchivalTreeInput {
   readonly mode: TreeLineageMode;
   readonly expandedUnionIds?: ReadonlySet<string> | undefined;
   readonly anchorPersonId?: string | null | undefined;
+  readonly maxGenerations?: number | null | undefined;
 }
 
 const ROMAN_NUMERALS = ['I', 'II', 'III', 'IV', 'V', 'VI'] as const;
+
+const GENERATION_ROMAN_PAIRS = [
+  [10, 'X'],
+  [9, 'IX'],
+  [5, 'V'],
+  [4, 'IV'],
+  [1, 'I'],
+] as const;
 
 export function formatUnionOtherChildrenLabel(params: {
   readonly hiddenCount: number;
@@ -305,6 +316,25 @@ export function toRomanNumeral(order: number): string {
   return String(order);
 }
 
+export function formatGenerationNumeral(order: number): string {
+  if (!Number.isInteger(order) || order < 1 || order > 39) {
+    return String(order);
+  }
+  let remaining = order;
+  let result = '';
+  for (const [value, glyph] of GENERATION_ROMAN_PAIRS) {
+    while (remaining >= value) {
+      result += glyph;
+      remaining -= value;
+    }
+  }
+  return result;
+}
+
+export function formatGenerationLabel(genIndex: number): string {
+  return `Gen\u00A0${formatGenerationNumeral(genIndex + 1)}`;
+}
+
 export function isRedactedLivingPlaceholder(person: Pick<Person, 'is_living' | 'full_name'>): boolean {
   const trimmed = person.full_name.trim();
   return (person.is_living && trimmed === '') || trimmed === 'Living';
@@ -348,6 +378,20 @@ export function formatCardLifespan(person: Pick<Person, 'birth_year' | 'death_ye
   const birth = person.birth_year !== null ? String(person.birth_year) : '?';
   const death = person.death_year !== null ? String(person.death_year) : '?';
   return `${birth}–${death}`;
+}
+
+export function formatEdtfLifespan(
+  person: Pick<Person, 'birth_edtf' | 'death_edtf' | 'birth_year' | 'death_year' | 'is_living'>
+): string {
+  if (person.is_living) {
+    return formatCardLifespan(person);
+  }
+  const birth = person.birth_edtf.trim() || (person.birth_year !== null ? String(person.birth_year) : '');
+  const death = person.death_edtf.trim() || (person.death_year !== null ? String(person.death_year) : '');
+  if (!birth && !death) {
+    return 'Dates unrecorded';
+  }
+  return `${birth || '?'}–${death || '?'}`;
 }
 
 export function formatEarlyLossAgeLabel(person: Pick<Person, 'birth_year' | 'death_year'>): string {

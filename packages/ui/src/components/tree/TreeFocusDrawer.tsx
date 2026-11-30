@@ -2,7 +2,7 @@ import type { Person, Place } from '@kinloom/core';
 import React from 'react';
 import { Link } from 'react-router-dom';
 import type { ArchivalTreeModel, LineageSpotlight, TreeViewSurface } from '../../lib/archivalTreeModel.js';
-import { formatCardLifespan } from '../../lib/archivalTreeModel.js';
+import { formatEdtfLifespan, formatGenerationLabel } from '../../lib/archivalTreeModel.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { resolvePersonPortraitUrl } from '../../lib/personPortrait.js';
 import { formatLineageGroupLabel } from '../../lib/treeNodeDisplay.js';
@@ -65,9 +65,7 @@ export const TreeFocusDrawer: React.FC<TreeFocusDrawerProps> = ({
     kinSummaryParts.push(formatCountLabel(childCount, 'child', 'children'));
   }
 
-  const vitalDates = person.is_living
-    ? formatCardLifespan(person)
-    : `${person.birth_edtf || '?'} — ${person.death_edtf || '?'}`;
+  const vitalDates = formatEdtfLifespan(person);
 
   const primaryPlace = person.primary_place_id ? placesById.get(person.primary_place_id) : undefined;
   const primaryPlaceName = primaryPlace?.full_name ?? 'Unrecorded';
@@ -85,7 +83,9 @@ export const TreeFocusDrawer: React.FC<TreeFocusDrawerProps> = ({
     >
       <div className={cx(treeFocusStyles, 'tree-focus-header')}>
         <div className={cx(treeFocusStyles, 'tree-focus-eyebrow-row')}>
-          {gen !== undefined && <span className={cx(treeFocusStyles, 'tree-focus-gen-tag')}>G{gen + 1}</span>}
+          {gen !== undefined && (
+            <span className={cx(treeFocusStyles, 'tree-focus-gen-tag')}>{formatGenerationLabel(gen)}</span>
+          )}
           <span
             className={cx(treeFocusStyles, 'tree-focus-role-label')}
             title={isEarlyLoss ? KINLOOM_VOCABULARY.tree.diedYoungTooltip : undefined}
@@ -155,6 +155,7 @@ export const TreeFocusDrawer: React.FC<TreeFocusDrawerProps> = ({
           size="sm"
           loading="eager"
           decorative={false}
+          className={cx(treeFocusStyles, 'tree-focus-avatar-frame')}
         />
         <div className={cx(treeFocusStyles, 'tree-focus-identity-copy')}>
           <h2 className={cx(treeFocusStyles, 'tree-focus-name')}>{person.full_name}</h2>

@@ -1,6 +1,6 @@
 .tree-toolbar-shell {
   position: absolute;
-  top: 12px;
+  top: 10px;
   left: 16px;
   z-index: 26;
   max-width: calc(100% - 32px);
@@ -40,7 +40,7 @@
   scrollbar-width: none;
   background: var(--surface-card);
   border: var(--border-width-thin) solid var(--border-decorative);
-  border-radius: var(--radius-control);
+  border-radius: calc(var(--radius-control) + var(--radius-sm));
   padding: 5px 8px;
   box-shadow: var(--shadow-print);
 }
@@ -115,17 +115,27 @@
 .tree-search-clear {
   position: absolute;
   right: 4px;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   border-radius: var(--radius-sm);
   border: none;
   background: transparent;
   color: var(--text-secondary);
   font-size: var(--text-2xs);
   cursor: pointer;
+  touch-action: manipulation;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease,
+    transform 0.1s ease;
+}
+
+.tree-search-clear:focus-visible {
+  outline: 2px solid var(--action-focus);
+  outline-offset: -2px;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -145,7 +155,17 @@
   padding: 0;
   align-items: center;
   justify-content: center;
+  touch-action: manipulation;
   order: 1;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    transform 0.1s ease;
+}
+
+.tree-search-toggle-btn:focus-visible {
+  outline: 2px solid var(--action-focus);
+  outline-offset: 2px;
 }
 
 .tree-search-toggle-btn:global(.active) {
@@ -163,7 +183,7 @@
   max-width: calc(100vw - 32px);
   background: var(--surface-card);
   border: var(--border-width-thin) solid var(--border-control);
-  border-radius: var(--radius-control);
+  border-radius: calc(var(--radius-control) + var(--radius-sm));
   box-shadow: var(--shadow-active);
   overflow: hidden;
 }
@@ -180,13 +200,14 @@
 .tree-search-option {
   width: 100%;
   border: none;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-primary);
   text-align: left;
   padding: 8px 10px;
   min-height: 40px;
   cursor: pointer;
+  touch-action: manipulation;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -218,6 +239,7 @@
 .tree-search-option-meta {
   font-family: var(--font-mono);
   font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
   line-height: 1.2;
 }
@@ -251,6 +273,11 @@
   font-size: var(--text-base);
 }
 
+.tree-search-mobile-input:focus-visible {
+  outline: 2px solid var(--action-focus);
+  outline-offset: 2px;
+}
+
 .tree-search-mobile-close {
   flex-shrink: 0;
   min-height: var(--control-height-touch);
@@ -260,6 +287,13 @@
   background: var(--surface-card);
   color: var(--surface-header);
   font-weight: 600;
+  touch-action: manipulation;
+  transition: transform 0.1s ease;
+}
+
+.tree-search-mobile-close:focus-visible {
+  outline: 2px solid var(--action-focus);
+  outline-offset: 2px;
 }
 
 .tree-segmented {
@@ -268,7 +302,7 @@
   gap: 2px;
   padding: 2px;
   min-height: var(--control-height-sm);
-  border-radius: var(--radius-control);
+  border-radius: calc(var(--radius-control) + var(--radius-sm));
   background: var(--surface-subtle);
   border: none;
   flex-shrink: 0;
@@ -283,21 +317,34 @@
 }
 
 .tree-segmented :global(.tree-seg-btn) {
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   padding: 4px 11px;
   font-family: var(--font-ui);
   font-size: var(--text-xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
   line-height: 1.25;
   white-space: nowrap;
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
+  touch-action: manipulation;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease,
+    transform 0.1s ease;
 }
 
 @media (hover: hover) and (pointer: fine) {
   .tree-segmented :global(.tree-seg-btn):hover {
     color: var(--surface-header);
   }
+}
+
+.tree-segmented :global(.tree-seg-btn):focus-visible {
+  outline: 2px solid var(--action-focus);
+  outline-offset: -2px;
 }
 
 .tree-segmented :global(.tree-seg-btn):global(.active) {
@@ -319,11 +366,18 @@
   padding: 4px 10px;
   font-family: var(--font-ui);
   font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
   border: 1px solid var(--border-decorative);
   background: var(--surface-subtle);
   color: var(--text-primary);
   max-width: 196px;
   flex-shrink: 0;
+  touch-action: manipulation;
+}
+
+.tree-toolbar select:global(.pill-btn).tree-branch-select:focus-visible {
+  outline: 2px solid var(--action-focus);
+  outline-offset: 2px;
 }
 
 .tree-wall-print-btn {
@@ -338,6 +392,17 @@
   font-size: var(--text-xs);
   white-space: nowrap;
   flex-shrink: 0;
+  touch-action: manipulation;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease,
+    transform 0.1s ease;
+}
+
+.tree-wall-print-btn:focus-visible {
+  outline: 2px solid var(--action-focus);
+  outline-offset: 2px;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -360,6 +425,16 @@
   font-size: var(--text-xs);
   white-space: nowrap;
   flex-shrink: 0;
+  touch-action: manipulation;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease,
+    transform 0.1s ease;
+}
+
+.tree-toolbar :global(.tree-add-person-btn):focus-visible {
+  outline: 2px solid var(--action-focus);
+  outline-offset: 2px;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -390,8 +465,10 @@
     background-color 0.14s ease;
 }
 
-.tree-anchor-control:hover {
-  border-color: var(--accent-primary);
+@media (hover: hover) and (pointer: fine) {
+  .tree-anchor-control:hover {
+    border-color: var(--accent-primary);
+  }
 }
 
 .tree-anchor-control:global(.is-custom) {
@@ -411,13 +488,20 @@
   color: var(--text-primary);
   font-family: var(--font-ui);
   font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
   line-height: 1.25;
   white-space: nowrap;
   cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    color 0.14s ease,
+    transform 0.1s ease;
 }
 
-.tree-anchor-trigger:hover {
-  color: var(--surface-header);
+@media (hover: hover) and (pointer: fine) {
+  .tree-anchor-trigger:hover {
+    color: var(--surface-header);
+  }
 }
 
 .tree-anchor-trigger:global(.is-custom) {
@@ -428,7 +512,8 @@
 .tree-anchor-clear-btn:focus-visible,
 .tree-anchor-popover-reset:focus-visible,
 .tree-filters-toggle-btn:focus-visible,
-.tree-filters-sheet-close:focus-visible {
+.tree-filters-sheet-close:focus-visible,
+.tree-depth-btn:focus-visible {
   outline: 2px solid var(--action-focus);
   outline-offset: -2px;
 }
@@ -456,11 +541,18 @@
   font-weight: 700;
   line-height: 1;
   cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease,
+    transform 0.1s ease;
 }
 
-.tree-anchor-clear-btn:hover {
-  background: var(--surface-card);
-  color: var(--accent-primary);
+@media (hover: hover) and (pointer: fine) {
+  .tree-anchor-clear-btn:hover {
+    background: var(--surface-card);
+    color: var(--accent-primary);
+  }
 }
 
 .tree-anchor-popover {
@@ -498,6 +590,61 @@
   outline-offset: 2px;
 }
 
+.tree-depth-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tree-depth-label {
+  font-family: var(--font-ui);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.tree-depth-segmented {
+  flex: 1 1 auto;
+  justify-content: space-between;
+}
+
+.tree-depth-btn {
+  flex: 1 1 0;
+  min-height: 28px;
+  padding: 2px 6px;
+  border-radius: var(--radius-control);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease,
+    transform 0.1s ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tree-depth-btn:hover {
+    color: var(--surface-header);
+  }
+}
+
+.tree-depth-btn:global(.active) {
+  background: var(--surface-card);
+  color: var(--jump-active-fg);
+  border-color: var(--border-decorative);
+  box-shadow: var(--shadow-card);
+}
+
 .tree-anchor-popover-reset {
   align-self: flex-start;
   padding: 3px 10px;
@@ -510,15 +657,66 @@
   font-size: var(--text-2xs);
   font-weight: 600;
   cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    transform 0.1s ease;
 }
 
-.tree-anchor-popover-reset:hover {
-  background: var(--surface-linen);
-  border-color: var(--accent-primary);
+@media (hover: hover) and (pointer: fine) {
+  .tree-anchor-popover-reset:hover {
+    background: var(--surface-linen);
+    border-color: var(--accent-primary);
+  }
 }
 
 .tree-search-option:global(.is-current-anchor) {
   background: var(--surface-linen);
+}
+
+.tree-segmented :global(.tree-seg-btn):active,
+.tree-wall-print-btn:active,
+.tree-toolbar :global(.tree-add-person-btn):active,
+.tree-anchor-trigger:active,
+.tree-anchor-clear-btn:active,
+.tree-anchor-popover-reset:active,
+.tree-filters-toggle-btn:active,
+.tree-filters-sheet-close:active,
+.tree-search-toggle-btn:active,
+.tree-search-mobile-close:active,
+.tree-depth-btn:active {
+  transform: scale(0.97);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tree-segmented :global(.tree-seg-btn),
+  .tree-wall-print-btn,
+  .tree-toolbar :global(.tree-add-person-btn),
+  .tree-anchor-control,
+  .tree-anchor-trigger,
+  .tree-anchor-clear-btn,
+  .tree-anchor-popover-reset,
+  .tree-search-clear,
+  .tree-search-toggle-btn,
+  .tree-search-mobile-close,
+  .tree-depth-btn {
+    transition: none;
+  }
+
+  .tree-segmented :global(.tree-seg-btn):active,
+  .tree-wall-print-btn:active,
+  .tree-toolbar :global(.tree-add-person-btn):active,
+  .tree-anchor-trigger:active,
+  .tree-anchor-clear-btn:active,
+  .tree-anchor-popover-reset:active,
+  .tree-filters-toggle-btn:active,
+  .tree-filters-sheet-close:active,
+  .tree-search-toggle-btn:active,
+  .tree-search-mobile-close:active,
+  .tree-depth-btn:active {
+    transform: none;
+  }
 }
 
 @media (max-width: 768px) {
@@ -649,6 +847,10 @@
     font-size: var(--text-base);
   }
 
+  .tree-depth-btn {
+    min-height: 36px;
+  }
+
   .tree-anchor-popover-reset {
     min-height: var(--control-height-touch);
   }
@@ -656,7 +858,7 @@
 
 @media (max-width: 639px) {
   .tree-toolbar-shell {
-    padding: 2px 8px;
+    padding: 1px 8px;
   }
 
   .tree-toolbar {
@@ -680,17 +882,18 @@
   }
 
   .tree-segmented {
-    padding: 0;
-    gap: 0;
-    border-radius: var(--radius-control);
+    padding: 2px;
+    gap: 1px;
+    border-radius: calc(var(--radius-control) + var(--radius-sm));
   }
 
   .tree-segmented :global(.tree-seg-btn) {
     min-width: var(--control-height-touch);
     min-height: var(--control-height-touch);
     height: var(--control-height-touch);
-    padding: 0 6px;
+    padding: 0 5px;
     font-size: var(--text-2xs);
+    border-radius: var(--radius-control);
     border: none;
     box-sizing: border-box;
   }
@@ -717,6 +920,12 @@
     white-space: nowrap;
     flex-shrink: 0;
     box-sizing: border-box;
+    touch-action: manipulation;
+    transition:
+      background-color 0.14s ease,
+      border-color 0.14s ease,
+      color 0.14s ease,
+      transform 0.1s ease;
   }
 
   .tree-filters-toggle-btn:global(.has-active) {
@@ -744,6 +953,7 @@
     font-family: var(--font-mono);
     font-size: var(--text-2xs);
     font-weight: 700;
+    font-variant-numeric: tabular-nums;
     line-height: 1;
   }
 
@@ -769,7 +979,7 @@
     padding: 12px;
     background: var(--surface-card);
     border: var(--border-width-thin) solid var(--border-control);
-    border-radius: var(--radius-control);
+    border-radius: calc(var(--radius-control) + var(--radius-sm));
     box-shadow: var(--shadow-active);
     max-height: calc(100dvh - 168px);
     overflow-y: auto;
@@ -805,6 +1015,8 @@
     font-size: var(--text-xs);
     font-weight: 600;
     cursor: pointer;
+    touch-action: manipulation;
+    transition: transform 0.1s ease;
   }
 
   .tree-toolbar-filters-panel .tree-search-desktop {
@@ -820,7 +1032,7 @@
   }
 
   .tree-toolbar-filters-panel .tree-search-clear {
-    top: 11px;
+    top: 10px;
   }
 
   .tree-toolbar-filters-panel .tree-search-input {
@@ -865,6 +1077,10 @@
     width: 100%;
     margin-top: 6px;
     box-shadow: none;
+  }
+
+  .tree-toolbar-filters-panel .tree-depth-btn {
+    min-height: var(--control-height-touch);
   }
 
   .tree-toolbar-filters-panel .tree-wall-print-btn,

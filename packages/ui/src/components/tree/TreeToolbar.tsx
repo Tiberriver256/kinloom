@@ -36,6 +36,8 @@ export interface TreeToolbarProps {
   readonly anchorCandidates?: readonly TreeSearchCandidate[];
   readonly onSelectAnchor?: (person: Person) => void;
   readonly onResetAnchor?: () => void;
+  readonly maxGenerations?: number | null;
+  readonly onMaxGenerationsChange?: (nextDepth: number | null) => void;
 }
 
 export const TreeToolbar: React.FC<TreeToolbarProps> = ({
@@ -65,6 +67,8 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
   anchorCandidates = [],
   onSelectAnchor,
   onResetAnchor,
+  maxGenerations = null,
+  onMaxGenerationsChange,
 }) => {
   const filtersPanelId = useId();
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
@@ -88,6 +92,7 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
   const activeFilterCount =
     (branchFilter !== 'all' ? 1 : 0) +
     (showAnchorPicker && activeAnchor !== null ? 1 : 0) +
+    (maxGenerations !== null ? 1 : 0) +
     (searchQuery.trim().length > 0 ? 1 : 0);
 
   useEffect(() => {
@@ -287,7 +292,7 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
               }}
             >
               <option value="all">
-                {KINLOOM_VOCABULARY.tree.allBranches} ({branchCounts['all'] || 0})
+                {KINLOOM_VOCABULARY.tree.allBranches} ({Reflect.get(branchCounts, 'all') || 0})
               </option>
               {populatedBranches.map((branch) => (
                 <option key={branch.id} value={branch.id}>
@@ -308,6 +313,8 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
                 setMobileFiltersOpen(false);
               }}
               onResetAnchor={onResetAnchor}
+              maxGenerations={maxGenerations}
+              onMaxGenerationsChange={onMaxGenerationsChange}
             />
           )}
 

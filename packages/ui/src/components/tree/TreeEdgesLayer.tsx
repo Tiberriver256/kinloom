@@ -8,6 +8,8 @@ import type {
 } from '../../lib/archivalTreeModel.js';
 import { toRomanNumeral } from '../../lib/archivalTreeModel.js';
 
+const TABULAR_NUMS_STYLE: React.CSSProperties = { fontVariantNumeric: 'tabular-nums' };
+
 function pointsToOrthogonalPath(points: readonly DiagramPoint[]): string {
   if (points.length === 0) {
     return '';
@@ -50,27 +52,70 @@ export const GenBandsLayer: React.FC<{
         <rect
           x={14}
           y={band.y + 11}
-          width={118}
+          width={120}
           height={28}
           rx={3}
           fill="var(--surface-card)"
           stroke="var(--border-control)"
         />
         <text
-          x={73}
-          y={band.y + 29}
+          x={74}
+          y={band.y + 28.5}
           textAnchor="middle"
-          fontSize="10.5"
+          fontSize="9.75"
           fontWeight="600"
           fontFamily="var(--font-mono)"
+          style={TABULAR_NUMS_STYLE}
+          paintOrder="stroke fill"
+          stroke="var(--surface-card)"
+          strokeWidth="2.5"
+          strokeLinejoin="round"
           fill="var(--text-secondary)"
         >
-          {band.label} · {band.yearRange}
+          {band.label === band.yearRange ? band.label : `${band.label} · ${band.yearRange}`}
         </text>
       </g>
     ))}
   </g>
 ));
+
+function areBusesEqual(
+  prev: {
+    readonly bus: DiagramOrthogonalBus;
+    readonly highlightedIds: ReadonlySet<string> | null;
+    readonly isUnionLit: boolean;
+  },
+  next: {
+    readonly bus: DiagramOrthogonalBus;
+    readonly highlightedIds: ReadonlySet<string> | null;
+    readonly isUnionLit: boolean;
+  }
+): boolean {
+  if (prev.bus !== next.bus || prev.isUnionLit !== next.isUnionLit) {
+    return false;
+  }
+  const prevHas = prev.highlightedIds !== null;
+  const nextHas = next.highlightedIds !== null;
+  if (prevHas !== nextHas) {
+    return false;
+  }
+  if (!nextHas) {
+    return true;
+  }
+  const prevParentLit = prev.bus.parentIds.some((pid) => prev.highlightedIds?.has(pid));
+  const nextParentLit = next.bus.parentIds.some((pid) => next.highlightedIds?.has(pid));
+  if (prevParentLit !== nextParentLit) {
+    return false;
+  }
+  for (const drop of next.bus.childDrops) {
+    const prevDropLit = Boolean(prevParentLit && prev.highlightedIds?.has(drop.childId));
+    const nextDropLit = Boolean(nextParentLit && next.highlightedIds?.has(drop.childId));
+    if (prevDropLit !== nextDropLit) {
+      return false;
+    }
+  }
+  return true;
+}
 
 export const OrthogonalBusItem: React.FC<{
   readonly bus: DiagramOrthogonalBus;
@@ -148,7 +193,36 @@ export const OrthogonalBusItem: React.FC<{
       })}
     </g>
   );
-});
+}, areBusesEqual);
+
+function areHangingRailsEqual(
+  prev: {
+    readonly rail: DiagramHangingGridRail;
+    readonly highlightedIds: ReadonlySet<string> | null;
+  },
+  next: {
+    readonly rail: DiagramHangingGridRail;
+    readonly highlightedIds: ReadonlySet<string> | null;
+  }
+): boolean {
+  if (prev.rail !== next.rail) {
+    return false;
+  }
+  const prevHas = prev.highlightedIds !== null;
+  const nextHas = next.highlightedIds !== null;
+  if (prevHas !== nextHas) {
+    return false;
+  }
+  if (!nextHas) {
+    return true;
+  }
+  for (const cid of next.rail.childIds) {
+    if (Boolean(prev.highlightedIds?.has(cid)) !== Boolean(next.highlightedIds?.has(cid))) {
+      return false;
+    }
+  }
+  return true;
+}
 
 export const HangingRailItem: React.FC<{
   readonly rail: DiagramHangingGridRail;
@@ -180,7 +254,7 @@ export const HangingRailItem: React.FC<{
       })}
     </g>
   );
-});
+}, areHangingRailsEqual);
 
 export const UnionHubItem: React.FC<{
   readonly hub: DiagramUnionHub;
@@ -221,6 +295,11 @@ export const UnionHubItem: React.FC<{
           fontSize="8.5"
           fontWeight="700"
           fontFamily="var(--font-mono)"
+          style={TABULAR_NUMS_STYLE}
+          paintOrder="stroke fill"
+          stroke={isLit ? 'var(--accent-primary)' : 'var(--surface-card)'}
+          strokeWidth="2"
+          strokeLinejoin="round"
           fill={isLit ? 'var(--text-inverse)' : 'var(--accent-primary)'}
         >
           {toRomanNumeral(hub.union.marriageOrder)}

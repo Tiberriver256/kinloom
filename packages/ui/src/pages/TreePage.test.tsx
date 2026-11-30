@@ -3,7 +3,7 @@ import type { ArchiveBundle, KinloomSiteConfig, KinshipEdge, Person, Place } fro
 import { parseKinloomConfig } from '@kinloom/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import canvasSurfaceStyles from '../components/CanvasSurfacePrimitives.module.css';
 import { TreeAnchorPicker } from '../components/tree/TreeAnchorPicker.js';
@@ -19,6 +19,11 @@ import { buildSynthetic145PersonArchive } from '../lib/tree/largeMultiBranchTree
 import { TreePage } from './TreePage.js';
 import treePageStyles from './TreePage.module.css';
 import { TreeZoomControls } from './tree/TreeZoomControls.js';
+import {
+  buildNextTreeSearchParams,
+  parseTreeGenerationDepthParam,
+  readInitialTreePreferences,
+} from './tree/treePageHelpers.js';
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
@@ -306,6 +311,22 @@ function mountTreeAtWidth(
   return { container };
 }
 
+function TreeRouterProbe({
+  onLocationSearch,
+  onBindGoBack,
+}: {
+  onLocationSearch: (search: string) => void;
+  onBindGoBack: (fn: () => void) => void;
+}): null {
+  const loc = useLocation();
+  const nav = useNavigate();
+  onLocationSearch(loc.search);
+  onBindGoBack(() => {
+    nav(-1);
+  });
+  return null;
+}
+
 afterEach(() => {
   activeCleanup?.();
   activeCleanup = null;
@@ -509,7 +530,7 @@ describe('TreePage', () => {
     const scrollCalls: Array<{ id: string; block?: string }> = [];
     const origScrollIntoView = Element.prototype.scrollIntoView;
     Element.prototype.scrollIntoView = function mockScroll(arg?: boolean | ScrollIntoViewOptions) {
-      const id = (this as HTMLElement).dataset?.['personId'] ?? '';
+      const id = (this as HTMLElement).getAttribute('data-person-id') ?? '';
       const block = typeof arg === 'object' && arg ? arg.block : undefined;
       scrollCalls.push({ id, ...(block !== undefined ? { block } : {}) });
     };
@@ -576,7 +597,7 @@ describe('TreePage', () => {
     expect(main).not.toBeNull();
 
     // Initial zoom on 145-person / 12-gen archive stays legible (>= 0.75) instead of shrinking to 28%
-    const initialZoom = Number(main?.dataset['zoom'] ?? '0');
+    const initialZoom = Number(main?.getAttribute('data-zoom') ?? '0');
     expect(initialZoom).toBeGreaterThanOrEqual(0.75);
 
     // Interactive minimap renders expanded on desktop with viewport rectangle
@@ -602,7 +623,7 @@ describe('TreePage', () => {
           toJSON: () => ({}),
         }) as DOMRect;
     }
-    const beforePanX = Number(main?.dataset['panX'] ?? '0');
+    const beforePanX = Number(main?.getAttribute('data-pan-x') ?? '0');
     act(() => {
       minimapSurface?.dispatchEvent(
         new window.MouseEvent('pointerdown', { clientX: 165, clientY: 80, bubbles: true })
@@ -614,7 +635,7 @@ describe('TreePage', () => {
         new window.MouseEvent('pointerup', { clientX: 20, clientY: 15, bubbles: true })
       );
     });
-    const afterMinimapPanX = Number(main?.dataset['panX'] ?? '0');
+    const afterMinimapPanX = Number(main?.getAttribute('data-pan-x') ?? '0');
     expect(afterMinimapPanX).not.toBe(beforePanX);
 
     // Keyboard navigation and collapse toggle on minimap
@@ -710,14 +731,14 @@ describe('TreePage', () => {
     expect(filtersBtn?.querySelector('.tree-filters-badge')).toBeNull();
 
     const filtersPanel = container.querySelector<HTMLElement>('.tree-toolbar-filters-panel');
-    expect(filtersPanel?.dataset['filtersOpen']).toBe('false');
+    expect(filtersPanel?.getAttribute('data-filters-open')).toBe('false');
 
     // Open Filters popover
     act(() => {
       filtersBtn?.click();
     });
     expect(filtersBtn?.getAttribute('aria-expanded')).toBe('true');
-    expect(filtersPanel?.dataset['filtersOpen']).toBe('true');
+    expect(filtersPanel?.getAttribute('data-filters-open')).toBe('true');
     expect(filtersPanel?.querySelector('input.tree-search-input')).not.toBeNull();
     expect(filtersPanel?.querySelector('select.tree-branch-select')).not.toBeNull();
     expect(filtersPanel?.querySelector('.tree-anchor-picker')).not.toBeNull();
@@ -770,7 +791,7 @@ describe('TreePage', () => {
       document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
     expect(filtersBtn?.getAttribute('aria-expanded')).toBe('false');
-    expect(filtersPanel?.dataset['filtersOpen']).toBe('false');
+    expect(filtersPanel?.getAttribute('data-filters-open')).toBe('false');
 
     // Opaque zoom controls hook classes are present on diagram view (including Loom toggle)
     const zoomControls = container.querySelector('.tree-controls.tree-zoom-controls');
@@ -1294,5 +1315,180 @@ describe('TreePage', () => {
     const loomDrawer = container.querySelector<HTMLElement>('aside.tree-focus-drawer');
     expect(loomDrawer).not.toBeNull();
     expect(loomDrawer?.classList.contains(treeFocusStyles['tree-focus-drawer-loom'] ?? '')).toBe(true);
+  });
+});
+
+describe('TreePage URL state persistence, generation depth, drag cleanup & input ergonomics', () => {
+  it('persists surface, mode, anchor, and generation depth in URL searchParams and restores state across Back/Forward navigation', () => {
+    expect(parseTreeGenerationDepthParam(null)).toBeNull();
+    expect(parseTreeGenerationDepthParam('')).toBeNull();
+    expect(parseTreeGenerationDepthParam('abc')).toBeNull();
+    expect(parseTreeGenerationDepthParam('0')).toBeNull();
+    expect(parseTreeGenerationDepthParam('40')).toBeNull();
+    expect(parseTreeGenerationDepthParam('5')).toBe(5);
+
+    expect(readInitialTreePreferences(new URLSearchParams('view=list'), 1280).surface).toBe('roll');
+    expect(readInitialTreePreferences(new URLSearchParams('view=loom'), 1280).surface).toBe('loom');
+    expect(readInitialTreePreferences(new URLSearchParams('gens=4'), 1280).maxGenerations).toBe(4);
+    expect(
+      buildNextTreeSearchParams(
+        new URLSearchParams('surface=diagram&mode=spine&depth=5'),
+        { mode: 'full', maxGenerations: null },
+        1280
+      ).toString()
+    ).toBe('surface=diagram');
+
+    let latestSearch = '';
+    let goBack: (() => void) | null = null;
+
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    try {
+      act(() => {
+        root.render(
+          <MemoryRouter initialEntries={['/tree?depth=2']}>
+            <ArchiveProvider
+              siteConfig={TEST_SITE_CONFIG}
+              initialBundle={buildTestBundle()}
+              initialReadings={{ version: 1, documents: {}, event_page_map: {} }}
+              session={null}
+            >
+              <TreeRouterProbe
+                onLocationSearch={(s) => {
+                  latestSearch = s;
+                }}
+                onBindGoBack={(fn) => {
+                  goBack = fn;
+                }}
+              />
+              <TreePage />
+            </ArchiveProvider>
+          </MemoryRouter>
+        );
+      });
+
+      const main = container.querySelector<HTMLElement>('main.tree-page');
+      expect(main?.getAttribute('data-surface')).toBe('diagram');
+      expect(main?.getAttribute('data-depth')).toBe('2');
+
+      // Search inputs carry spellcheck="false" and autocomplete="off"
+      const searchInput = container.querySelector<HTMLInputElement>('input.tree-search-input');
+      expect(searchInput?.getAttribute('spellcheck')).toBe('false');
+      expect(searchInput?.getAttribute('autocomplete')).toBe('off');
+
+      // Open Trace from: popover, verify custom depth "2 gen" pill, switch to "3 gen", then "All"
+      const anchorTrigger = container.querySelector<HTMLButtonElement>('.tree-anchor-trigger');
+      expect(anchorTrigger?.textContent).toContain('2\u00A0gen');
+      act(() => {
+        anchorTrigger?.click();
+      });
+      const anchorSearch = container.querySelector<HTMLInputElement>('.tree-anchor-search-input');
+      expect(anchorSearch?.getAttribute('spellcheck')).toBe('false');
+      const depthGroup = container.querySelector('[role="group"][aria-label="Generation depth"]');
+      expect(depthGroup?.textContent).toContain('2 gen');
+      const threeGenBtn = [...(depthGroup?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(
+        (b) => b.textContent?.trim() === '3 gen'
+      );
+      act(() => {
+        threeGenBtn?.click();
+      });
+      expect(latestSearch).toBe('?depth=3');
+      expect(main?.getAttribute('data-depth')).toBe('3');
+
+      // Switch surface to Loom, then List, then Direct Line, and step Back through browser history
+      const loomBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+        (b) => b.textContent?.trim() === 'Loom'
+      );
+      act(() => {
+        loomBtn?.click();
+      });
+      expect(latestSearch).toBe('?depth=3&surface=loom');
+      expect(main?.getAttribute('data-surface')).toBe('loom');
+
+      const chartBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+        (b) => b.textContent?.trim() === 'Chart'
+      );
+      act(() => {
+        chartBtn?.click();
+      });
+      expect(latestSearch).toBe('?depth=3&surface=diagram');
+
+      const directBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+        b.textContent?.includes('Direct')
+      );
+      act(() => {
+        directBtn?.click();
+      });
+      expect(latestSearch).toBe('?depth=3&surface=diagram&mode=spine');
+      expect(main?.getAttribute('data-mode')).toBe('spine');
+
+      // Browser Back restores mode=full, and second Back restores surface=loom
+      act(() => {
+        goBack?.();
+      });
+      expect(main?.getAttribute('data-mode')).toBe('full');
+      expect(main?.getAttribute('data-surface')).toBe('diagram');
+
+      act(() => {
+        goBack?.();
+      });
+      expect(main?.getAttribute('data-surface')).toBe('loom');
+
+      // Switch back to Chart and reset depth to All
+      act(() => {
+        chartBtn?.click();
+      });
+      act(() => {
+        container.querySelector<HTMLButtonElement>('.tree-anchor-trigger')?.click();
+      });
+      const allDepthBtn = [
+        ...container.querySelectorAll<HTMLButtonElement>('[aria-label="Generation depth"] button'),
+      ].find((b) => b.textContent?.trim() === 'All');
+      act(() => {
+        allDepthBtn?.click();
+      });
+      expect(main?.getAttribute('data-depth')).toBeNull();
+
+      // Pointer drag activates .is-dragging on pointerdown, .is-panning after threshold, and clears on visibilitychange/blur
+      act(() => {
+        main?.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 200, clientY: 200 }));
+      });
+      expect(main?.classList.contains('is-dragging')).toBe(true);
+      expect(main?.classList.contains('is-panning')).toBe(false);
+
+      act(() => {
+        window.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 240, clientY: 230 }));
+      });
+      expect(main?.classList.contains('is-panning')).toBe(true);
+
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+      expect(main?.classList.contains('is-dragging')).toBe(false);
+      expect(main?.classList.contains('is-panning')).toBe(false);
+
+      // Focus drawer renders Gen\u00A0I tag and true en-dash vital dates (no spaced em-dash)
+      const thomasNode = container.querySelector<SVGGElement>(
+        '.tree-node-card[aria-label="Inspect Thomas Hale"]'
+      );
+      act(() => {
+        thomasNode?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      });
+      const drawer = container.querySelector('.tree-focus-drawer');
+      expect(drawer?.textContent).toContain('Gen\u00A0I');
+      expect(drawer?.textContent).toContain('1790–1862');
+      expect(drawer?.textContent).not.toContain('—');
+    } finally {
+      act(() => {
+        root.unmount();
+      });
+      container.remove();
+      document.documentElement.classList.remove('tree-viewport-lock');
+    }
   });
 });

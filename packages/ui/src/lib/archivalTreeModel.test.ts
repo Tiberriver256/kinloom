@@ -891,3 +891,120 @@ describe('Multi-component generation alignment and orthogonal obstacle detour ro
     expect(chip.width).toBeGreaterThanOrEqual(170);
   });
 });
+
+describe('Generation Roman numerals, EDTF en-dash lifespans, and maxGenerations depth windowing', () => {
+  it('formats Roman generation labels with non-breaking spaces, EDTF lifespans with true en-dashes, and slices generation depth windows cleanly', async () => {
+    const { formatEdtfLifespan, formatGenerationLabel, formatGenerationNumeral } = await import(
+      './archivalTreeModel.js'
+    );
+
+    expect(formatGenerationNumeral(1)).toBe('I');
+    expect(formatGenerationNumeral(4)).toBe('IV');
+    expect(formatGenerationNumeral(9)).toBe('IX');
+    expect(formatGenerationNumeral(12)).toBe('XII');
+    expect(formatGenerationNumeral(24)).toBe('XXIV');
+    expect(formatGenerationNumeral(0)).toBe('0');
+    expect(formatGenerationNumeral(45)).toBe('45');
+
+    expect(formatGenerationLabel(0)).toBe('Gen\u00A0I');
+    expect(formatGenerationLabel(4)).toBe('Gen\u00A0V');
+    expect(formatGenerationLabel(11)).toBe('Gen\u00A0XII');
+
+    expect(
+      formatEdtfLifespan({
+        birth_edtf: '1884-05-12',
+        death_edtf: '1962-11-03',
+        birth_year: 1884,
+        death_year: 1962,
+        is_living: false,
+      })
+    ).toBe('1884-05-12–1962-11-03');
+    expect(
+      formatEdtfLifespan({
+        birth_edtf: '',
+        death_edtf: '1910',
+        birth_year: null,
+        death_year: 1910,
+        is_living: false,
+      })
+    ).toBe('?–1910');
+    expect(
+      formatEdtfLifespan({
+        birth_edtf: '',
+        death_edtf: '',
+        birth_year: null,
+        death_year: null,
+        is_living: false,
+      })
+    ).toBe('Dates unrecorded');
+    expect(
+      formatEdtfLifespan({
+        birth_edtf: '1992',
+        death_edtf: '',
+        birth_year: 1992,
+        death_year: null,
+        is_living: true,
+      })
+    ).toBe('b. 1992 · Living');
+
+    const { people, kinship } = buildSyntheticFamilyFixture();
+    // Undated generation uses Gen\u00A0I fallback when birth_year is absent
+    const undatedModel = buildArchivalTreeModel({
+      people: [
+        makePerson({
+          id: 'p_undated',
+          slug: 'undated-founder',
+          full_name: 'Undated Founder',
+          birth_year: null,
+          death_year: null,
+          lineage_group: 'ancestor',
+        }),
+      ],
+      kinship: [],
+      mode: 'full',
+    });
+    expect(undatedModel.generations[0]?.label).toBe('Gen\u00A0I');
+    expect(undatedModel.generations[0]?.yearRange).toBe('Gen\u00A0I');
+
+    // Pivot-centered depth window (2 of 4 generations)
+    const slicedDefault = buildArchivalTreeModel({
+      people,
+      kinship,
+      branchFilter: 'hale_line',
+      defaultBranchId: 'hale_line',
+      mode: 'full',
+      maxGenerations: 2,
+    });
+    expect(slicedDefault.availableGenerationCount).toBe(4);
+    expect(slicedDefault.maxGenerations).toBe(2);
+    expect(slicedDefault.generations).toHaveLength(2);
+    const slicedLayout = computeArchivalDiagramLayout(slicedDefault);
+    expect(slicedLayout.genBands).toHaveLength(2);
+
+    // Anchor-upward depth window (2 generations ending at Henry Hale in Gen III)
+    const slicedAnchored = buildArchivalTreeModel({
+      people,
+      kinship,
+      branchFilter: 'hale_line',
+      defaultBranchId: 'hale_line',
+      mode: 'spine',
+      anchorPersonId: 'p_henry',
+      maxGenerations: 2,
+    });
+    expect(slicedAnchored.availableGenerationCount).toBe(3);
+    expect(slicedAnchored.generations.map((g) => g.label)).toEqual(['Gen\u00A0II', 'Gen\u00A0III']);
+    expect(slicedAnchored.generations.some((g) => g.personIds.includes('p_henry'))).toBe(true);
+    expect(slicedAnchored.generations.some((g) => g.personIds.includes('p_thomas'))).toBe(false);
+
+    // Non-positive or larger-than-tree maxGenerations leaves all generations intact
+    const unsliced = buildArchivalTreeModel({
+      people,
+      kinship,
+      branchFilter: 'hale_line',
+      defaultBranchId: 'hale_line',
+      mode: 'full',
+      maxGenerations: 12,
+    });
+    expect(unsliced.generations).toHaveLength(4);
+  });
+});
