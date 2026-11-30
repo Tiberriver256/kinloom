@@ -1,0 +1,379 @@
+import type { ArchiveBundle, KinloomSiteConfig, Person, Place } from '@kinloom/core';
+import { parseKinloomConfig } from '@kinloom/core';
+import type React from 'react';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ArchiveProvider } from '../context/ArchiveProvider.js';
+import { KinshipPage } from './KinshipPage.js';
+
+const mountedRoots: Array<{ root: Root; container: HTMLElement }> = [];
+
+afterEach(() => {
+  while (mountedRoots.length > 0) {
+    const entry = mountedRoots.pop();
+    if (!entry) break;
+    act(() => {
+      entry.root.unmount();
+    });
+    entry.container.remove();
+  }
+  vi.restoreAllMocks();
+});
+
+function mountElement(element: React.ReactElement): HTMLElement {
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  mountedRoots.push({ root, container });
+  act(() => {
+    root.render(element);
+  });
+  return container;
+}
+
+function setInputValue(el: HTMLInputElement, value: string): void {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  act(() => {
+    setter?.call(el, value);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+}
+
+function setSelectValue(el: HTMLSelectElement, value: string): void {
+  const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
+  act(() => {
+    setter?.call(el, value);
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+}
+
+function makePerson(overrides: Partial<Person> & { id: string; full_name: string }): Person {
+  const parts = overrides.full_name.trim().split(/\s+/);
+  return {
+    slug: overrides.slug ?? overrides.id,
+    given_name: overrides.given_name ?? parts[0] ?? '',
+    surname: overrides.surname ?? (parts.length > 1 ? (parts.at(-1) ?? '') : ''),
+    alt_names: [],
+    sex: 'U',
+    is_living: false,
+    lineage_group: 'ancestor',
+    birth_edtf: overrides.birth_year ? String(overrides.birth_year) : '',
+    death_edtf: overrides.death_year ? String(overrides.death_year) : '',
+    portrait_url: null,
+    birth_year: null,
+    death_year: null,
+    event_count: 1,
+    media_count: 0,
+    primary_place_id: null,
+    ...overrides,
+  };
+}
+
+const LocationHarness: React.FC = () => {
+  const loc = useLocation();
+  const navigate = useNavigate();
+  return (
+    <div>
+      <output data-testid="kinship-location">{`${loc.pathname}${loc.search}`}</output>
+      <button
+        type="button"
+        data-testid="nav-back"
+        onClick={() => {
+          void navigate(-1);
+        }}
+      >
+        Back
+      </button>
+    </div>
+  );
+};
+
+describe('KinshipPage URL persistence, relative filter, and edge states', () => {
+  it('persists ?from= & ?to= in URL across select, Swap, Example chips, Back navigation, V-topology MRCA, same-person, and unconnected pairs', () => {
+    const place: Place = {
+      id: 'pl_spg',
+      slug: 'springfield',
+      name: 'Springfield',
+      full_name: 'Springfield, Illinois',
+      place_type: 'town',
+      parent_id: null,
+      lat: 39.8,
+      lng: -89.65,
+      historical_names: [],
+      summary: '',
+    };
+
+    const corePeople: Person[] = [
+      makePerson({
+        id: 'per_thomas',
+        slug: 'thomas-lincoln',
+        full_name: 'Thomas Lincoln (1778-1851)',
+        birth_year: 1778,
+        death_year: 1851,
+      }),
+      makePerson({
+        id: 'per_abraham',
+        slug: 'abraham-lincoln',
+        full_name: 'Abraham Lincoln',
+        alt_names: ['Honest Abe'],
+        birth_year: 1809,
+        death_year: 1865,
+      }),
+      makePerson({
+        id: 'per_sarah',
+        slug: 'sarah-lincoln',
+        full_name: 'Sarah Lincoln',
+        birth_year: 1807,
+        death_year: 1828,
+      }),
+      makePerson({
+        id: 'per_robert',
+        slug: 'robert-lincoln',
+        full_name: 'Robert Todd Lincoln',
+        birth_year: 1843,
+        death_year: 1926,
+      }),
+      makePerson({
+        id: 'per_mary',
+        slug: 'mary-todd',
+        full_name: 'Mary Todd',
+        birth_year: 1818,
+        death_year: 1882,
+      }),
+      makePerson({
+        id: 'per_unconnected',
+        slug: 'john-outsider',
+        full_name: 'John Outsider',
+        birth_year: 1830,
+        death_year: 1901,
+      }),
+    ];
+
+    const extraPeople: Person[] = Array.from({ length: 10 }, (_, idx) =>
+      makePerson({
+        id: `per_extra_${idx}`,
+        slug: `cousin-${idx + 1}`,
+        full_name: `Cousin ${idx + 1} Hanks`,
+        birth_year: 1790 + idx,
+        death_year: 1860 + idx,
+      })
+    );
+
+    const siteConfig: KinloomSiteConfig = parseKinloomConfig({
+      site: {
+        title: 'Lincoln Archive',
+        familyName: 'Lincoln',
+        gedcomSourceName: 'LINCOLN',
+      },
+      featuredKinshipPairs: [
+        {
+          label: 'Thomas <-> Abraham',
+          fromId: 'thomas-lincoln',
+          toId: 'abraham-lincoln',
+          note: 'Father and son',
+        },
+        {
+          label: 'Abraham <-> Mary',
+          fromId: 'abraham-lincoln',
+          toId: 'mary-todd',
+        },
+      ],
+    });
+
+    const bundle: ArchiveBundle = {
+      meta: {
+        build_mode: 'public',
+        generated_at: '2026-01-01T00:00:00Z',
+        counts: {
+          people: corePeople.length + extraPeople.length,
+          living_redacted: 0,
+          events: 1,
+          residence_spans: 0,
+          places: 1,
+          sources: 0,
+        },
+      },
+      people: [...corePeople, ...extraPeople],
+      places: [place],
+      events: [
+        {
+          id: 'ev_1',
+          title: 'Law practice',
+          scope: 'personal',
+          event_kind: 'point_event',
+          category: 'career',
+          edtf_date: '1844',
+          display_date: '1844',
+          year: 1844,
+          time_min: 1844,
+          time_max: 1844,
+          place_id: 'pl_spg',
+          summary: '',
+          participants: [
+            { person_id: 'per_abraham', role: 'principal' },
+            { person_id: 'per_mary', role: 'spouse' },
+          ],
+          sources: [],
+        },
+      ],
+      residence_spans: [],
+      place_ancestors: {},
+      sources: [],
+      kinship: [
+        { from: 'per_thomas', to: 'per_abraham', relation: 'parent' },
+        { from: 'per_abraham', to: 'per_thomas', relation: 'child' },
+        { from: 'per_thomas', to: 'per_sarah', relation: 'parent' },
+        { from: 'per_sarah', to: 'per_thomas', relation: 'child' },
+        { from: 'per_abraham', to: 'per_robert', relation: 'parent' },
+        { from: 'per_robert', to: 'per_abraham', relation: 'child' },
+        { from: 'per_abraham', to: 'per_mary', relation: 'spouse' },
+        { from: 'per_mary', to: 'per_abraham', relation: 'spouse' },
+      ],
+      narratives: [],
+      media: [],
+    };
+
+    const container = mountElement(
+      <MemoryRouter initialEntries={['/kinship']}>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+          <KinshipPage />
+          <LocationHarness />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+
+    // Search input renders for > 12 people with spellCheck={false}
+    const searchInput = container.querySelector<HTMLInputElement>(
+      'input[aria-label="Filter relatives by name or year"]'
+    );
+    expect(searchInput).not.toBeNull();
+    expect(searchInput?.getAttribute('spellcheck')).toBe('false');
+
+    // Non-breaking space between overlap duration count and 'yrs'
+    expect(container.textContent).toContain('42\u00A0yrs');
+
+    // Filter by 'Outsider' — keeps both currently selected personA (Thomas) and personB (Abraham) in options
+    if (searchInput) {
+      setInputValue(searchInput, 'Outsider');
+    }
+    const selects = container.querySelectorAll<HTMLSelectElement>('select');
+    expect(selects[0]?.value).toBe('per_thomas');
+    expect(selects[1]?.value).toBe('per_abraham');
+
+    // Filter by alt_name ("Honest Abe"), birth year ("1830"), death year ("1901"), and clear button
+    if (searchInput) {
+      setInputValue(searchInput, 'Honest Abe');
+    }
+    if (searchInput) {
+      setInputValue(searchInput, '1830');
+    }
+    if (searchInput) {
+      setInputValue(searchInput, '1901');
+    }
+    expect([...(selects[1]?.options ?? [])].some((o) => o.value === 'per_unconnected')).toBe(true);
+
+    const clearFilterBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Clear relative filter"]'
+    );
+    expect(clearFilterBtn).not.toBeNull();
+    act(() => {
+      clearFilterBtn?.click();
+    });
+    expect(searchInput?.value).toBe('');
+
+    // Select Person A directly via dropdown (Sarah Lincoln) & Person B (Robert Todd Lincoln) -> V-topology MRCA & non-overlapping sparkline
+    if (selects[0]) {
+      setSelectValue(selects[0], 'per_sarah');
+    }
+    if (selects[1]) {
+      setSelectValue(selects[1], 'per_robert');
+    }
+    expect(container.querySelector('[data-testid="kinship-location"]')?.textContent).toBe(
+      '/kinship?from=sarah-lincoln&to=robert-lincoln'
+    );
+    expect(container.textContent).toContain('Most Recent Common Ancestor');
+    expect(container.querySelector('svg[aria-label*="with no overlap"]')).not.toBeNull();
+
+    // Click Example chip -> updates URL to ?from=abraham-lincoln&to=mary-todd
+    const presetBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('Abraham ↔ Mary')
+    );
+    act(() => {
+      presetBtn?.click();
+    });
+    expect(container.querySelector('[data-testid="kinship-location"]')?.textContent).toBe(
+      '/kinship?from=abraham-lincoln&to=mary-todd'
+    );
+    expect(container.textContent).toContain('Springfield, Illinois');
+
+    // Swap -> updates URL to ?from=mary-todd&to=abraham-lincoln
+    const swapBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Swap relatives"]');
+    act(() => {
+      swapBtn?.click();
+    });
+    expect(container.querySelector('[data-testid="kinship-location"]')?.textContent).toBe(
+      '/kinship?from=mary-todd&to=abraham-lincoln'
+    );
+
+    // Browser Back restores previous URL pair (?from=abraham-lincoln&to=mary-todd)
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="nav-back"]')?.click();
+    });
+    expect(container.querySelector('[data-testid="kinship-location"]')?.textContent).toBe(
+      '/kinship?from=abraham-lincoln&to=mary-todd'
+    );
+    expect(selects[0]?.value).toBe('per_abraham');
+    expect(selects[1]?.value).toBe('per_mary');
+
+    // Same-person edge state
+    if (selects[1]) {
+      setSelectValue(selects[1], 'per_abraham');
+    }
+    expect(container.querySelector('[data-testid="kinship-location"]')?.textContent).toBe(
+      '/kinship?from=abraham-lincoln&to=abraham-lincoln'
+    );
+    expect(container.textContent).toContain('Same person selected: Abraham Lincoln');
+
+    // Unconnected edge state
+    if (selects[1]) {
+      setSelectValue(selects[1], 'per_unconnected');
+    }
+    expect(container.querySelector('[data-testid="kinship-location"]')?.textContent).toBe(
+      '/kinship?from=abraham-lincoln&to=john-outsider'
+    );
+    expect(container.textContent).toContain('No documented kinship path between');
+  });
+
+  it('renders empty archive notice gracefully when fewer than two people exist', () => {
+    const siteConfig = parseKinloomConfig({
+      site: { title: 'Empty Archive', familyName: 'Empty', gedcomSourceName: 'EMPTY' },
+    });
+    const emptyBundle: ArchiveBundle = {
+      meta: {
+        build_mode: 'public',
+        generated_at: '2026-01-01T00:00:00Z',
+        counts: { people: 0, living_redacted: 0, events: 0, residence_spans: 0, places: 0, sources: 0 },
+      },
+      people: [],
+      places: [],
+      events: [],
+      residence_spans: [],
+      place_ancestors: {},
+      sources: [],
+      kinship: [],
+      narratives: [],
+      media: [],
+    };
+    const container = mountElement(
+      <MemoryRouter initialEntries={['/kinship?from=unknown']}>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={emptyBundle}>
+          <KinshipPage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    expect(container.textContent).toContain('At least two people are needed to compare kinship.');
+  });
+});

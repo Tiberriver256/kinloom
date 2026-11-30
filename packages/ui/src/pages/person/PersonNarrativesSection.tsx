@@ -79,7 +79,7 @@ export const PersonNarrativesSection: React.FC<PersonNarrativesSectionProps> = (
         <div className={cx(narrativeStyles, 'person-biography-header-meta')}>
           {narratives.length > 1 && (
             <span className={cx(narrativeStyles, 'person-biography-count')}>
-              {narratives.length} {isBiography ? 'biographies' : 'stories'}
+              {`${narratives.length}\u00A0${isBiography ? 'biographies' : 'stories'}`}
             </span>
           )}
           {isBiography && <FolioMarginaliaToggle />}

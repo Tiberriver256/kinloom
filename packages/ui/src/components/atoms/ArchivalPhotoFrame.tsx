@@ -32,6 +32,7 @@ export const ArchivalPhotoFrame: React.FC<{ caption: string; photoUrl?: string |
           atomStyles,
           `wireframe-photo photo-placeholder-frame ${resolvedUrl ? 'has-real-photo' : ''}`
         )}
+        style={{ touchAction: 'manipulation' }}
         onClick={(e) => {
           e.stopPropagation();
           setOpen(true);
@@ -64,6 +65,11 @@ export const ArchivalPhotoFrame: React.FC<{ caption: string; photoUrl?: string |
           aria-modal="true"
           className={cx(overlayStyles, 'lightbox-backdrop photo-lightbox-overlay')}
           aria-label="Archival photograph lightbox"
+          style={{
+            overscrollBehavior: 'contain',
+            padding:
+              'max(16px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px))',
+          }}
         >
           <button
             type="button"
@@ -80,6 +86,7 @@ export const ArchivalPhotoFrame: React.FC<{ caption: string; photoUrl?: string |
                 display: 'flex',
                 justifyContent: 'space-between',
                 alignItems: 'center',
+                gap: 10,
                 marginBottom: 12,
               }}
             >
@@ -96,6 +103,11 @@ export const ArchivalPhotoFrame: React.FC<{ caption: string; photoUrl?: string |
                 ref={closeBtnRef}
                 type="button"
                 className={cx(controlStyles, 'pill-btn')}
+                style={{
+                  minHeight: 'var(--control-height-touch)',
+                  minWidth: 'var(--control-height-touch)',
+                  touchAction: 'manipulation',
+                }}
                 onClick={() => {
                   setOpen(false);
                 }}
@@ -109,14 +121,17 @@ export const ArchivalPhotoFrame: React.FC<{ caption: string; photoUrl?: string |
                   src={resolvedUrl}
                   alt={caption}
                   loading="eager"
+                  allowOverflow
                   frameStyle={{ width: '100%' }}
                   fallbackCaption={caption}
                   style={{
-                    width: '100%',
+                    display: 'block',
+                    width: 'auto',
+                    maxWidth: '100%',
                     maxHeight: '72vh',
+                    margin: '0 auto',
                     objectFit: 'contain',
-                    borderRadius: 2,
-                    border: '1px solid var(--border-decorative)',
+                    borderRadius: 'var(--radius-sm)',
                   }}
                 />
                 <figcaption
@@ -125,6 +140,7 @@ export const ArchivalPhotoFrame: React.FC<{ caption: string; photoUrl?: string |
                     fontSize: '0.85rem',
                     color: 'var(--text-secondary)',
                     fontStyle: 'italic',
+                    textWrap: 'pretty',
                   }}
                 >
                   {caption}

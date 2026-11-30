@@ -44,6 +44,14 @@ function formatImmediateFamilyYears(rel: ImmediateFamilyEntry): string {
   return rel.years;
 }
 
+export function formatPersonHeaderLifespan(birthEdtf?: string | null, deathEdtf?: string | null): string {
+  const birth = birthEdtf?.trim() || '?';
+  const death = deathEdtf?.trim() || '?';
+  const hasCompoundToken =
+    birth.includes('-') || death.includes('-') || birth.includes(' ') || death.includes(' ');
+  return hasCompoundToken ? `${birth} – ${death}` : `${birth}–${death}`;
+}
+
 export const PersonProfileHeader: React.FC<PersonProfileHeaderProps> = ({
   person,
   portraitUrl,
@@ -152,10 +160,12 @@ export const PersonProfileHeader: React.FC<PersonProfileHeaderProps> = ({
           )}
           <div className={cx(personStyles, 'person-header-dates')}>
             {person.is_living ? (
-              <span>{livingBirthYear !== null ? `b. ${livingBirthYear}, living` : 'Living'}</span>
+              <span className={cx(personStyles, 'person-lifespan')}>
+                {livingBirthYear !== null ? `b. ${livingBirthYear}, living` : 'Living'}
+              </span>
             ) : (
-              <span>
-                {person.birth_edtf || '?'} — {person.death_edtf || '?'}
+              <span className={cx(personStyles, 'person-lifespan')}>
+                {formatPersonHeaderLifespan(person.birth_edtf, person.death_edtf)}
               </span>
             )}
             {branchLabel && <span className={cx(personStyles, 'person-branch-badge')}>{branchLabel}</span>}

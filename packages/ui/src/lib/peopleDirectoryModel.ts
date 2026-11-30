@@ -189,6 +189,10 @@ export interface ResolvedArchiveFrontispiece {
 const DEFAULT_ARCHIVE_DESCRIPTION =
   'Primary sources, historical places, and documented lineage woven into one archive.';
 
+export function formatNonBreakingCount(count: number, singular: string, plural = `${singular}s`): string {
+  return `${count}\u00A0${count === 1 ? singular : plural}`;
+}
+
 export function isRedactedLivingPerson(person: Person): boolean {
   return isRedactedLivingPlaceholder(person);
 }
@@ -782,11 +786,24 @@ export function parseDirectoryUrlParams(
   return { view, branch };
 }
 
+export function parseDirectoryFilterUrlParams(
+  searchParams: URLSearchParams,
+  populatedBranches: readonly BranchConfig[]
+): PeopleDirectoryFilterState {
+  const { view, branch } = parseDirectoryUrlParams(searchParams, populatedBranches);
+  const query = searchParams.get('q') ?? '';
+  const photosParam = searchParams.get('photos');
+  const onlyWithPhotos = photosParam === '1' || photosParam === 'true';
+  return { view, branch, query, onlyWithPhotos };
+}
+
 export function buildDirectoryUrlParams(
   current: URLSearchParams,
   patch: {
     readonly view?: PeopleDirectoryView;
     readonly branch?: string;
+    readonly query?: string;
+    readonly onlyWithPhotos?: boolean;
   }
 ): URLSearchParams {
   const next = new URLSearchParams(current);
@@ -798,6 +815,21 @@ export function buildDirectoryUrlParams(
       next.delete('branch');
     } else {
       next.set('branch', patch.branch);
+    }
+  }
+  if (patch.query !== undefined) {
+    const trimmed = patch.query.trim();
+    if (trimmed.length === 0) {
+      next.delete('q');
+    } else {
+      next.set('q', trimmed);
+    }
+  }
+  if (patch.onlyWithPhotos !== undefined) {
+    if (patch.onlyWithPhotos) {
+      next.set('photos', '1');
+    } else {
+      next.delete('photos');
     }
   }
   return next;

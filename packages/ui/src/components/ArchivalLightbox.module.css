@@ -10,10 +10,14 @@
   background: var(--surface-card);
   color: var(--text-primary);
   box-shadow: var(--shadow-active);
-  inline-size: min(1040px, calc(100dvw - 24px));
-  max-inline-size: calc(100dvw - 24px);
-  max-block-size: calc(100dvh - 24px);
+  inline-size: min(
+    1040px,
+    calc(100dvw - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px))
+  );
+  max-inline-size: calc(100dvw - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+  max-block-size: calc(100dvh - 24px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
   overflow: hidden;
+  overscroll-behavior: contain;
   box-sizing: border-box;
 }
 
@@ -22,7 +26,7 @@
   flex-direction: column;
 }
 
-/* MANDATORY: Prevent scroll chaining from the modal or backdrop to the underlying page. */
+/* Prevent scroll chaining from the modal or backdrop to the underlying page. */
 .archival-lightbox-dialog:modal {
   overscroll-behavior: contain;
 }
@@ -40,7 +44,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px 14px;
-  padding: 12px 16px;
+  padding: calc(12px + env(safe-area-inset-top, 0px)) calc(16px + env(safe-area-inset-right, 0px)) 12px
+    calc(16px + env(safe-area-inset-left, 0px));
   background: var(--surface-linen);
   border-bottom: 1px solid var(--border-decorative);
 }
@@ -60,13 +65,16 @@
   font-weight: 700;
   color: var(--surface-header);
   line-height: 1.25;
+  text-wrap: balance;
 }
 
 .archival-lightbox-counter {
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: var(--text-xs);
   font-weight: 600;
   color: var(--text-secondary);
+  white-space: nowrap;
 }
 
 .archival-lightbox-toolbar {
@@ -80,8 +88,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-inline-size: 36px;
-  min-block-size: 36px;
+  min-inline-size: var(--control-height-md);
+  min-block-size: var(--control-height-md);
   padding: 4px 10px;
   border: 1px solid var(--border-control);
   border-radius: var(--radius-sm);
@@ -91,11 +99,7 @@
   font-size: var(--text-xs);
   font-weight: 600;
   cursor: pointer;
-}
-
-.archival-lightbox-btn:hover:not(:disabled) {
-  background: var(--surface-canvas);
-  border-color: var(--surface-header);
+  touch-action: manipulation;
 }
 
 .archival-lightbox-btn:disabled {
@@ -104,7 +108,7 @@
 }
 
 .archival-lightbox-btn:focus-visible {
-  outline: 2px solid var(--action-focus);
+  outline: var(--border-width-emphasis) solid var(--action-focus);
   outline-offset: 2px;
 }
 
@@ -112,6 +116,7 @@
   min-inline-size: 46px;
   text-align: center;
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: var(--text-xs);
   font-weight: 600;
   color: var(--text-primary);
@@ -126,6 +131,7 @@
   align-items: center;
   justify-content: center;
   overflow: hidden;
+  overscroll-behavior: contain;
   background: var(--surface-canvas);
   user-select: none;
   touch-action: none;
@@ -153,13 +159,22 @@
   transition: none;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .archival-lightbox-image {
+    transition: none;
+  }
+}
+
 .archival-lightbox-nav {
   position: absolute;
   top: 50%;
   transform: translateY(-50%);
   z-index: 2;
-  min-inline-size: 42px;
-  min-block-size: 42px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: var(--control-height-touch);
+  min-block-size: var(--control-height-touch);
   padding: 6px 10px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
@@ -169,31 +184,29 @@
   font-size: var(--text-sm);
   font-weight: 700;
   cursor: pointer;
+  touch-action: manipulation;
   box-shadow: var(--shadow-card);
 }
 
-.archival-lightbox-nav:hover {
-  background: var(--surface-linen);
-}
-
 .archival-lightbox-nav:focus-visible {
-  outline: 2px solid var(--action-focus);
+  outline: var(--border-width-emphasis) solid var(--action-focus);
   outline-offset: 2px;
 }
 
 .archival-lightbox-nav-prev {
-  inset-inline-start: 12px;
+  inset-inline-start: max(12px, env(safe-area-inset-left, 0px));
 }
 
 .archival-lightbox-nav-next {
-  inset-inline-end: 12px;
+  inset-inline-end: max(12px, env(safe-area-inset-right, 0px));
 }
 
 .archival-lightbox-footer {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 12px 16px;
+  padding: 12px calc(16px + env(safe-area-inset-right, 0px)) calc(12px + env(safe-area-inset-bottom, 0px))
+    calc(16px + env(safe-area-inset-left, 0px));
   background: var(--surface-linen);
   border-top: 1px solid var(--border-decorative);
 }
@@ -210,11 +223,13 @@
   margin: 0;
   font-size: var(--text-sm);
   color: var(--text-primary);
+  text-wrap: pretty;
 }
 
 .archival-lightbox-meta {
   margin: 0;
   font-family: var(--font-ui);
+  font-variant-numeric: tabular-nums;
   font-size: var(--text-2xs);
   color: var(--text-secondary);
 }
@@ -224,16 +239,23 @@
   flex-wrap: nowrap;
   gap: 8px;
   overflow-x: auto;
+  overscroll-behavior: contain;
   padding-top: 2px;
 }
 
 .archival-lightbox-thumb-btn {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: var(--control-height-touch);
+  min-block-size: var(--control-height-touch);
   padding: 2px;
   border: 2px solid var(--border-decorative);
   border-radius: var(--radius-sm);
   background: var(--surface-card);
   cursor: pointer;
+  touch-action: manipulation;
 }
 
 .archival-lightbox-thumb-btn[aria-current="true"] {
@@ -241,7 +263,7 @@
 }
 
 .archival-lightbox-thumb-btn:focus-visible {
-  outline: 2px solid var(--action-focus);
+  outline: var(--border-width-emphasis) solid var(--action-focus);
   outline-offset: 2px;
 }
 
@@ -253,14 +275,30 @@
   border-radius: var(--radius-sm);
 }
 
+@media (hover: hover) and (pointer: fine) {
+  .archival-lightbox-btn:hover:not(:disabled) {
+    background: var(--surface-canvas);
+    border-color: var(--surface-header);
+  }
+
+  .archival-lightbox-nav:hover {
+    background: var(--surface-linen);
+  }
+
+  .archival-lightbox-thumb-btn:hover {
+    border-color: var(--border-strong);
+  }
+}
+
 @media (max-width: 768px) {
   .archival-lightbox-dialog {
-    inline-size: calc(100dvw - 12px);
-    max-inline-size: calc(100dvw - 12px);
-    max-block-size: calc(100dvh - 12px);
+    inline-size: calc(100dvw - 12px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+    max-inline-size: calc(100dvw - 12px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+    max-block-size: calc(100dvh - 12px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
   }
 
   .archival-lightbox-btn {
-    min-block-size: 40px;
+    min-inline-size: var(--control-height-touch);
+    min-block-size: var(--control-height-touch);
   }
 }

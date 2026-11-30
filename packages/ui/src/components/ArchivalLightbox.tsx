@@ -8,6 +8,7 @@ import {
   LIGHTBOX_MIN_ZOOM,
   LIGHTBOX_PAN_KEY_STEP_PX,
   type LightboxPanOffset,
+  resolveLightboxSwipeDirection,
   stepLightboxIndex,
   stepLightboxZoom,
 } from '../lib/lightboxModel.js';
@@ -30,10 +31,16 @@ export interface ArchivalLightboxProps {
 }
 
 interface DragState {
-  readonly pointerId: number;
+  readonly pointerId: number | undefined;
   readonly startX: number;
   readonly startY: number;
   readonly originPan: LightboxPanOffset;
+}
+
+interface SwipeState {
+  readonly pointerId: number | undefined;
+  readonly startX: number;
+  readonly startY: number;
 }
 
 function isPointerOutsideRect(clientX: number, clientY: number, rect: DOMRect): boolean {
@@ -50,7 +57,7 @@ interface LightboxTransformState {
 
 /**
  * Accessible top-layer archival image lightbox built on the native `<dialog>` element
- * with 1x-4x zoom, pointer/keyboard pan, multi-photo navigation, and light-dismiss support.
+ * with 1x-4x zoom, pointer/keyboard pan, multi-photo keyboard & swipe navigation, and light-dismiss support.
  */
 export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
   items,
@@ -63,6 +70,7 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<DragState | null>(null);
+  const swipeRef = useRef<SwipeState | null>(null);
   const pressedOutsideRef = useRef(false);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -119,6 +127,21 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
     },
     [activeItemId, measureStageSpan]
   );
+
+  // Lock background page scroll while modal lightbox is open.
+  useEffect(() => {
+    if (!isOpen || typeof document === 'undefined') {
+      return undefined;
+    }
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevDocOverscroll = document.documentElement.style.overscrollBehavior;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overscrollBehavior = 'none';
+    return (): void => {
+      document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.overscrollBehavior = prevDocOverscroll;
+    };
+  }, [isOpen]);
 
   // Open/close native <dialog> via showModal() with graceful jsdom fallback.
   useEffect(() => {
@@ -291,10 +314,17 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
   };
 
   const handleStagePointerDown = (event: React.PointerEvent<HTMLDivElement>): void => {
-    if (zoom <= LIGHTBOX_MIN_ZOOM) {
+    if ((event.target as HTMLElement | null)?.closest('button')) {
       return;
     }
-    if ((event.target as HTMLElement | null)?.closest('button')) {
+    if (zoom <= LIGHTBOX_MIN_ZOOM) {
+      if (items.length > 1) {
+        swipeRef.current = {
+          pointerId: event.pointerId,
+          startX: event.clientX,
+          startY: event.clientY,
+        };
+      }
       return;
     }
     dragRef.current = {
@@ -311,7 +341,7 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
 
   const handleStagePointerMove = (event: React.PointerEvent<HTMLDivElement>): void => {
     const drag = dragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) {
+    if (drag === null || drag.pointerId !== event.pointerId) {
       return;
     }
     const dx = event.clientX - drag.startX;
@@ -320,9 +350,25 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
   };
 
   const handleStagePointerEnd = (event: React.PointerEvent<HTMLDivElement>): void => {
-    if (dragRef.current?.pointerId === event.pointerId) {
+    const activeDrag = dragRef.current;
+    if (activeDrag !== null && activeDrag.pointerId === event.pointerId) {
       dragRef.current = null;
       setIsPanning(false);
+    }
+    const activeSwipe = swipeRef.current;
+    if (activeSwipe !== null && activeSwipe.pointerId === event.pointerId) {
+      swipeRef.current = null;
+      if (event.type !== 'pointercancel') {
+        const direction = resolveLightboxSwipeDirection(
+          event.clientX - activeSwipe.startX,
+          event.clientY - activeSwipe.startY
+        );
+        if (direction === 'next') {
+          handleNext();
+        } else if (direction === 'prev') {
+          handlePrev();
+        }
+      }
     }
   };
 

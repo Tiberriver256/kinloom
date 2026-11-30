@@ -35,12 +35,20 @@ export interface PronunciationBadgeProps {
   matchedPart?: string | undefined;
   baseUrl?: string | undefined;
   compact?: boolean | undefined;
-  /** Render only the speaker play button (hides inline phonetic/IPA/language text for quiet prose reading). */
+  /** Render only the play button (hides inline phonetic/IPA/language text for quiet prose reading). */
   iconOnly?: boolean | undefined;
   className?: string | undefined;
 }
 
 const SAFE_EXTERNAL_URL_RE = /^https?:\/\//i;
+
+/**
+ * Optical centering for a triangular play glyph inside a 24x24 circular button:
+ * A 12-unit wide triangle geometrically centered on [6, 18] has its centroid at x = 10.
+ * Shifting rightward by +16.67% of width (+2 units -> [8, 20]) places the centroid
+ * at ((8 + 20 + 8) / 3, (5 + 12 + 19) / 3) = (12, 12), matching the circle's visual center.
+ */
+export const OPTICAL_PLAY_TRIANGLE_POINTS = '8 5 20 12 8 19';
 
 export function isEnglishPronunciationLanguage(language?: string | null): boolean {
   const trimmed = language?.trim();
@@ -234,20 +242,24 @@ export const PronunciationBadge: React.FC<PronunciationBadgeProps> = ({
           onClick={handleTogglePlay}
         >
           <svg
-            width={compact ? 12 : 14}
-            height={compact ? 12 : 14}
-            viewBox={compact ? '-0.5 0 20 24' : '0 0 24 24'}
+            width={compact ? 11 : 12}
+            height={compact ? 11 : 12}
+            viewBox="0 0 24 24"
             fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
             style={{ display: 'block' }}
             aria-hidden="true"
           >
-            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-            <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-            {!compact && <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />}
+            {playing ? (
+              <rect x="7.5" y="7.5" width="9" height="9" rx="1.2" fill="currentColor" />
+            ) : (
+              <polygon
+                points={OPTICAL_PLAY_TRIANGLE_POINTS}
+                fill="currentColor"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinejoin="round"
+              />
+            )}
           </svg>
         </button>
         {!iconOnly && effectivePrefix && (
