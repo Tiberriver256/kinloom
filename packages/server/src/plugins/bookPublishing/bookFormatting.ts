@@ -32,6 +32,34 @@ const ROMAN_PAIRS: readonly (readonly [number, string])[] = [
   [1, 'I'],
 ];
 
+const PRIME_SINGLE_SENTINEL = '\uE001';
+const PRIME_DOUBLE_SENTINEL = '\uE002';
+
+// Hoisted CMOS / Evidence Explained italicized book, serial, and database title patterns
+const TITLE_ITALIC_PATTERNS: readonly RegExp[] = [
+  /History of the Town of Hingham(?:, Massachusetts)?/g,
+  /The General Armory of England, Scotland, Ireland, and Wales/g,
+  /The Paternity of Abraham Lincoln/g,
+  /Nancy Hanks: The Story of Abraham Lincoln’s Mother/g,
+  /Evening Star/g,
+  /New York Times/g,
+  /Illinois State Journal/g,
+  /Sangamo Journal/g,
+  /Chicago Tribune/g,
+  /Lincoln Lore/g,
+  /Vital Records of Hingham/g,
+  /Register of Deeds/g,
+  /The Rariden Story/g,
+  /Bullitt County Marriages\s+1797[–-]1872/g,
+  /Internet Archive/g,
+  /Find a Grave/g,
+  /FamilySearch/g,
+  /Newspapers\.com/g,
+];
+
+const BOOK_IMPRINT_TITLE_RE =
+  /(,\s+)([A-Z][^,;()<>]{5,89}?)(\s+\((?!negative\s+search)[^()]*?:[^()]*?\d{4}[^()]*?\))/g;
+
 export function escapeHtml(text: string): string {
   return escapeXml(text);
 }
@@ -57,23 +85,94 @@ export function pluralize(count: number, singular: string, plural?: string): str
 }
 
 /**
- * Converts straight ASCII quotes, hyphens between years, and triple periods into
- * museum-grade typographic punctuation (Bringhurst / CMOS conventions).
+ * Binds section/page/generation/number markers (`p.\u00A014`, `Gen.\u00A0III`, `§\u00A02`, `No.\u00A04`)
+ * and numeric counts + short units (`80\u00A0acres`, `300\u00A0DPI`) with non-breaking spaces (`U+00A0`)
+ * so line wraps never orphan numerals, Roman generations, or units (Bringhurst §2.4).
+ */
+export function bindNonBreakingJoins(text: string): string {
+  if (!text) {
+    return '';
+  }
+  return text
+    .replace(
+      /\b(pp?\.|fols?\.|Vol\.|Lib\.|No\.|Nos\.|Gen\.|Fig\.|Figs\.|Ch\.|Sec\.|Art\.|Ward)\s+(\d+|[IVXLCDM]+\b)/g,
+      '$1\u00A0$2'
+    )
+    .replace(/§\s*(\d+|[IVXLCDM]+\b)/g, '§\u00A0$1')
+    .replace(/\b(\d+(?:\.\d+)?)\s+(acres?|miles?|ft\.|in\.|DPI|dpi)\b/g, '$1\u00A0$2');
+}
+
+/**
+ * Converts straight ASCII quotes, hyphens between years/pages, and triple periods into
+ * museum-grade typographic punctuation (Bringhurst / CMOS conventions) while preserving
+ * straight ASCII primes (`'` and `"`) on geographic DMS coordinates (`42° 52' 14" N`)
+ * and physical measurements (`5' 10"`, `8' × 10'`), and binding non-breaking tokens.
  */
 export function typographize(raw: string): string {
   if (!raw) {
     return '';
   }
-  return raw
+
+  // 0. Protect machine-readable URLs, ARKs, and DOIs verbatim so numeric hyphens/quotes inside URIs never mutate
+  const protectedUris: string[] = [];
+  const uriProtectedRaw = raw.replace(
+    /\b(?:https?:\/\/[^\s<>)"']+|ark:\/[^\s<>)"']+|10\.\d{4,9}\/[-._;()/:A-Za-z0-9]+)(?<![.,;:])/gi,
+    (uri) => {
+      const idx = protectedUris.length;
+      protectedUris.push(uri);
+      return `\uE010${idx}\uE011`;
+    }
+  );
+
+  // 1. Protect straight primes on geographic DMS coordinates and feet/inches measurements
+  let text = uriProtectedRaw
+    // Degrees + minutes + optional seconds: e.g. 42° 52' 14" N, 42°52'N, 85° 51.4' W
+    .replace(
+      /(\d+(?:\.\d+)?\s*°\s*\d+(?:\.\d+)?)(\s*)'(?:(\s*\d+(?:\.\d+)?)(\s*)")?/g,
+      (_m, degMin: string, sp1: string, sec: string | undefined, sp2: string | undefined) =>
+        sec !== undefined
+          ? `${degMin}${sp1}${PRIME_SINGLE_SENTINEL}${sec}${sp2 ?? ''}${PRIME_DOUBLE_SENTINEL}`
+          : `${degMin}${sp1}${PRIME_SINGLE_SENTINEL}`
+    )
+    // Standalone minutes + seconds before cardinal direction: e.g. 52' 14" N
+    .replace(
+      /(\b\d{1,2}(?:\.\d+)?)(\s*)'(\s*\d{1,2}(?:\.\d+)?)(\s*)"(?=\s*[NSEW]\b)/g,
+      `$1$2${PRIME_SINGLE_SENTINEL}$3$4${PRIME_DOUBLE_SENTINEL}`
+    )
+    // Physical feet + inches measurements: e.g. 5' 10", 5'10", 6' 2.5", 5' 10 1/2"
+    .replace(
+      /(\b\d+(?:\s+\d+\/\d+|\.\d+)?)(\s*)'(\s*\d+(?:\s+\d+\/\d+|\.\d+)?)(\s*)"/g,
+      `$1$2${PRIME_SINGLE_SENTINEL}$3$4${PRIME_DOUBLE_SENTINEL}`
+    )
+    // Dimension pairs with × or by: e.g. 8' × 10', 4" × 5"
+    .replace(
+      /(\b\d+(?:\.\d+)?)\s*(['"])(\s*(?:×|x|by)\s*\d+(?:\.\d+)?)\s*(['"])/g,
+      (_m, d1: string, q1: string, mid: string, q2: string) =>
+        `${d1}${q1 === "'" ? PRIME_SINGLE_SENTINEL : PRIME_DOUBLE_SENTINEL}${mid}${q2 === "'" ? PRIME_SINGLE_SENTINEL : PRIME_DOUBLE_SENTINEL}`
+    );
+
+  // 2. Ellipses, em/en dashes, numeric/locator ranges, directional quotes, and elided years
+  text = text
     .replaceAll('...', '…')
     .replaceAll(' -- ', ' — ')
     .replaceAll('--', '—')
     .replace(/(\d{4})-(\d{4})/g, '$1–$2')
     .replace(/(\d{4})-(\d{2})\b/g, '$1–$2')
+    .replace(/\b(pp?\.|fols?\.|ll\.)\s*(\d+)-(\d+)\b/g, '$1\u00A0$2–$3')
+    // Leading decade/year elision ('98 -> ’98) uses true apostrophe U+2019 rather than opening single quote
+    .replace(/(^|[\s([{\u2014\u2013])'(?=\d{2}s?\b)/g, '$1’')
     .replace(/(^|[\s([{\u2014\u2013])"([^\s"])/g, '$1“$2')
     .replaceAll('"', '”')
     .replace(/(^|[\s([{\u2014\u2013])'([^\s'])/g, '$1‘$2')
     .replaceAll("'", '’');
+
+  // 3. Restore protected straight primes + URIs and bind non-breaking markers/units
+  const withPrimes = bindNonBreakingJoins(
+    text.replaceAll(PRIME_SINGLE_SENTINEL, "'").replaceAll(PRIME_DOUBLE_SENTINEL, '"')
+  );
+  return protectedUris.length === 0
+    ? withPrimes
+    : withPrimes.replace(/\uE010(\d+)\uE011/g, (_m, idxStr: string) => protectedUris[Number(idxStr)] ?? '');
 }
 
 /**
@@ -361,6 +460,7 @@ export function stripMarkdownToPlain(md: string): string {
     stripMarkdownLinksAndImages(md)
       .replaceAll(/\[\^[^\]]+\]/g, '')
       .replaceAll(/^#{1,6}\s+/gm, '')
+      .replaceAll(/^>\s?/gm, '')
       .replaceAll(/[*_`~]/g, '')
       .replaceAll(/\r?\n{2,}/g, '\n\n')
       .trim()
@@ -369,7 +469,7 @@ export function stripMarkdownToPlain(md: string): string {
 
 /**
  * Renders Markdown narrative prose into continuous, un-broken archival HTML paragraphs
- * (preserving bold/italic emphasis and unwrapping hard single-line breaks).
+ * (preserving bold/italic emphasis, set-off blockquotes, and unwrapping hard single-line breaks).
  */
 export interface InlineProofToken {
   readonly sourceId: string;
@@ -378,7 +478,7 @@ export interface InlineProofToken {
 }
 
 export interface RenderedNarrativeBlock {
-  readonly kind: 'heading' | 'paragraph';
+  readonly kind: 'heading' | 'paragraph' | 'blockquote';
   readonly html: string;
   readonly plainText: string;
   readonly proofRefs: readonly InlineProofToken[];
@@ -437,11 +537,42 @@ export function formatInlineProofCaption(caption: string, maxChars = 340): strin
   return `${cleaned}.`;
 }
 
+function formatInlineMarkdownAndFootnotes(
+  joined: string,
+  proofRefs: InlineProofToken[],
+  resolveFootnote?: ((sourceId: string) => number | null) | undefined
+): string {
+  return escapeHtml(joined)
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/\*([^*]+)\*/g, '<em>$1</em>')
+    .replace(/(?:\s*\[\^[^\]]+\])+/g, (cluster) => {
+      const nums: number[] = [];
+      for (const m of cluster.matchAll(/\[\^([^\]]+)\]/g)) {
+        const rawToken = (m[1] ?? '').trim();
+        const pipeIdx = rawToken.indexOf('|');
+        const sourceId = (pipeIdx >= 0 ? rawToken.slice(0, pipeIdx) : rawToken).trim();
+        const mediaId = pipeIdx >= 0 ? rawToken.slice(pipeIdx + 1).trim() || undefined : undefined;
+        const n = resolveFootnote?.(sourceId) ?? null;
+        if (n && !nums.includes(n)) {
+          nums.push(n);
+        }
+        if (sourceId) {
+          proofRefs.push({
+            sourceId,
+            mediaId,
+            footnoteNum: n ?? undefined,
+          });
+        }
+      }
+      return nums.length > 0 ? `<sup class="cite-ref">${nums.toSorted((a, b) => a - b).join(',')}</sup>` : '';
+    });
+}
+
 /**
  * Renders Markdown narrative prose into structured archival HTML blocks while
- * properly parsing both `[^source_id]` and `[^source_id|media_id]` inline proof
- * citation tokens so print biographies carry CMOS superscripts AND link each
- * paragraph to its cited primary-source proof scans.
+ * properly parsing set-off blockquotes (`> ...`) and both `[^source_id]` and
+ * `[^source_id|media_id]` inline proof citation tokens so print biographies carry
+ * CMOS superscripts AND link each paragraph to its cited primary-source proof scans.
  */
 export function renderMarkdownBlocksWithProofs(
   md: string,
@@ -486,6 +617,41 @@ export function renderMarkdownBlocksWithProofs(
       });
       continue;
     }
+
+    // Set-off Markdown blockquote (`> ...`) rendered as a classic indented italic block
+    const blockLines = block.split('\n');
+    if (blockLines.every((ln) => /^>\s?/.test(ln.trim()))) {
+      const unwrappedQuote = typographize(
+        blockLines
+          .map((ln) => ln.trim().replace(/^>\s?/, ''))
+          .join(' ')
+          .replace(/\(`(?:per|src|evt|pla|med)_[a-z0-9_]+`\s*,\s*/gi, '(')
+          .replace(/\s*\(`(?:per|src|evt|pla|med)_[a-z0-9_]+`\)/gi, '')
+          .replace(/`(?:per|src|evt|pla|med)_[a-z0-9_]+`/gi, '')
+          .replaceAll(/\s{2,}/g, ' ')
+          .trim()
+      );
+      if (unwrappedQuote) {
+        const quoteProofRefs: InlineProofToken[] = [];
+        const quoteFormatted = formatInlineMarkdownAndFootnotes(
+          unwrappedQuote,
+          quoteProofRefs,
+          options?.resolveFootnote
+        );
+        const quotePlain = unwrappedQuote
+          .replaceAll(/\[\^[^\]]+\]/g, '')
+          .replaceAll(/[*_`~]/g, '')
+          .trim();
+        blocks.push({
+          kind: 'blockquote',
+          html: `<blockquote class="bio-blockquote">${quoteFormatted}</blockquote>`,
+          plainText: quotePlain,
+          proofRefs: quoteProofRefs,
+        });
+      }
+      continue;
+    }
+
     // Unwrap single newlines inside a paragraph so text flows cleanly with zero sawtooth orphans
     const joined = typographize(
       block
@@ -501,33 +667,7 @@ export function renderMarkdownBlocksWithProofs(
     }
 
     const proofRefs: InlineProofToken[] = [];
-    // Inline bold/italic and [^src_id] or [^src_id|med_id] footnote token conversion on escaped HTML
-    const formatted = escapeHtml(joined)
-      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-      .replace(/\*([^*]+)\*/g, '<em>$1</em>')
-      .replace(/(?:\s*\[\^[^\]]+\])+/g, (cluster) => {
-        const nums: number[] = [];
-        for (const m of cluster.matchAll(/\[\^([^\]]+)\]/g)) {
-          const rawToken = (m[1] ?? '').trim();
-          const pipeIdx = rawToken.indexOf('|');
-          const sourceId = (pipeIdx >= 0 ? rawToken.slice(0, pipeIdx) : rawToken).trim();
-          const mediaId = pipeIdx >= 0 ? rawToken.slice(pipeIdx + 1).trim() || undefined : undefined;
-          const n = options?.resolveFootnote?.(sourceId) ?? null;
-          if (n && !nums.includes(n)) {
-            nums.push(n);
-          }
-          if (sourceId) {
-            proofRefs.push({
-              sourceId,
-              mediaId,
-              footnoteNum: n ?? undefined,
-            });
-          }
-        }
-        return nums.length > 0
-          ? `<sup class="cite-ref">${nums.toSorted((a, b) => a - b).join(',')}</sup>`
-          : '';
-      });
+    const formatted = formatInlineMarkdownAndFootnotes(joined, proofRefs, options?.resolveFootnote);
 
     const isFirstProse = !appliedDropCap && Boolean(options?.dropCapFirst);
     if (isFirstProse) {
@@ -585,8 +725,8 @@ export function formatEvidenceExplainedSource(
   asHtml = false
 ): { readonly text: string; readonly html: string } {
   let rawCitation = typographize(src.citation.trim()).replace(/\.+$/, '').replace(/”,/g, ',”');
-  // Convert remaining ASCII numeric page/line/year ranges to proper en-dashes (CMOS 6.78)
-  rawCitation = rawCitation.replace(/(\d+)-(\d+)/g, '$1–$2');
+  // Convert remaining ASCII numeric page/line/year ranges to proper en-dashes while preserving URLs/DOIs/ARKs
+  rawCitation = rawCitation.replace(/(?<![/:A-Za-z0-9._-])(\d+)-(\d+)(?![/:A-Za-z0-9._-])/g, '$1–$2');
   // Expand postal abbreviation in imprint (e.g., Shepherdsville, KY: -> Shepherdsville, Kentucky:)
   rawCitation = rawCitation.replace(/,\s*KY:/g, ', Kentucky:');
   // Correct NARA Record Group 64 -> Record Group 29 on U.S. Federal Census citations
@@ -636,39 +776,21 @@ export function formatEvidenceExplainedSource(
   }
   const text = `${dedupedParts.join('; ').replace(/\.+$/, '')}.`;
 
+  if (!asHtml) {
+    return { text, html: text };
+  }
+
   // Italicize known book/newspaper titles in HTML output for CMOS fidelity
   let html = escapeHtml(text);
-  const titlePatterns = [
-    /History of the Town of Hingham(?:, Massachusetts)?/g,
-    /The General Armory of England, Scotland, Ireland, and Wales/g,
-    /The Paternity of Abraham Lincoln/g,
-    /Nancy Hanks: The Story of Abraham Lincoln’s Mother/g,
-    /Evening Star/g,
-    /New York Times/g,
-    /Illinois State Journal/g,
-    /Sangamo Journal/g,
-    /Chicago Tribune/g,
-    /Lincoln Lore/g,
-    /Vital Records of Hingham/g,
-    /Register of Deeds/g,
-    /The Rariden Story/g,
-    /Bullitt County Marriages\s+1797[–-]1872/g,
-    /Internet Archive/g,
-    /Find a Grave/g,
-    /FamilySearch/g,
-    /Newspapers\.com/g,
-  ];
-  for (const pat of titlePatterns) {
+  for (const pat of TITLE_ITALIC_PATTERNS) {
     html = html.replace(pat, (m) => `<em>${m}</em>`);
   }
   // General CMOS book-title rule: italicize capitalized titles immediately preceding a parenthetical imprint "(City: Publisher, Year)"
-  html = html.replace(
-    /(,\s+)([A-Z][^,;()<>]{5,89}?)(\s+\((?!negative\s+search)[^()]*?:[^()]*?\d{4}[^()]*?\))/g,
-    (_m, pre: string, title: string, imprint: string) =>
-      title.includes('<em>') ? `${pre}${title}${imprint}` : `${pre}<em>${title.trim()}</em>${imprint}`
+  html = html.replace(BOOK_IMPRINT_TITLE_RE, (_m, pre: string, title: string, imprint: string) =>
+    title.includes('<em>') ? `${pre}${title}${imprint}` : `${pre}<em>${title.trim()}</em>${imprint}`
   );
 
-  return { text, html: asHtml ? html : text };
+  return { text, html };
 }
 
 /**

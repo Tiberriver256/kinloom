@@ -20,10 +20,12 @@ import {
   formatBookByteSize,
   formatBookCurrencyCents,
   formatBookJobStatusLabel,
+  formatBookTimestampLabel,
   parseUiBookCompileResponse,
   parseUiBookEstimateResponse,
   parseUiBookStatusResponse,
   parseUiBookSubmitJobResponse,
+  UI_BOOK_TRIM_PRESETS,
   type UiBookCompileResponse,
   type UiBookEstimateResponse,
   type UiBookPrintJob,
@@ -249,6 +251,12 @@ describe('bookPublishingModel pure helpers and HTTP adapter', () => {
     expect(formatBookJobStatusLabel('rejected')).toBe('Rejected');
     expect(formatBookJobStatusLabel('canceled')).toBe('Canceled');
     expect(formatBookJobStatusLabel('custom')).toBe('custom');
+    expect(formatBookTimestampLabel('')).toBe('');
+    expect(formatBookTimestampLabel('not-a-date')).toBe('');
+    expect(formatBookTimestampLabel('2026-11-29T18:42:00.000Z')).toContain('2026');
+    expect(UI_BOOK_TRIM_PRESETS.map((p) => p.id)).toEqual(
+      expect.arrayContaining(['quarto-8.5x11', 'trade-6x9', 'us-letter-landscape'])
+    );
 
     expect(
       validateUiShippingAddress({
@@ -465,6 +473,15 @@ describe('createBookPublishingPlugin Admin UI isolation and interactive flows', 
     });
     expect(refreshedCount).toBe(1);
     expect(container.querySelector('[data-testid="bp-job-mock-job-1"]')?.textContent).toContain('Shipped');
+    expect(container.querySelector('[data-testid="bp-job-time-mock-job-1"]')?.getAttribute('datetime')).toBe(
+      '2026-11-27T12:00:00.000Z'
+    );
+    const trackingLink = container.querySelector(
+      '[data-testid="bp-job-mock-job-1"] a[href="https://track.example/1"]'
+    );
+    expect(trackingLink?.textContent).toBe('Carrier Link');
+    expect(postalInput?.getAttribute('spellcheck')).toBe('false');
+    expect(phoneInput?.getAttribute('spellcheck')).toBe('false');
 
     // While render is up to date, regenerate button is not offered
     expect(container.querySelector('[data-testid="bp-compile-btn"]')).toBeNull();

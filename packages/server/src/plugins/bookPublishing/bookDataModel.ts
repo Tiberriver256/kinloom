@@ -815,6 +815,15 @@ export function buildAhnentafelPedigreeCharts(params: {
   const fullAdj = buildAdjacency(fullIds, params.fullKinship);
   const scopedAdj = buildAdjacency(new Set(scopedById.keys()), params.scopedKinship ?? params.fullKinship);
 
+  const ancestorStatsCache = new Map<string, { count: number; maxDepth: number }>();
+  const getAncestorStats = (personId: string): { count: number; maxDepth: number } => {
+    const hit = ancestorStatsCache.get(personId);
+    if (hit) return hit;
+    const computed = countAncestorsAndDepth(personId, fullAdj.parentsOf);
+    ancestorStatsCache.set(personId, computed);
+    return computed;
+  };
+
   // Step 1: Select primary focal roots
   const focalRoots: string[] = [];
   if (params.rootPersonId && scopedById.has(params.rootPersonId)) {
@@ -822,7 +831,7 @@ export function buildAhnentafelPedigreeCharts(params: {
   } else {
     const pivots = params.scopedPeople
       .filter((p) => (p.lineage_group ?? '').toLowerCase().includes('pivot'))
-      .map((p) => ({ person: p, stats: countAncestorsAndDepth(p.id, fullAdj.parentsOf) }))
+      .map((p) => ({ person: p, stats: getAncestorStats(p.id) }))
       .toSorted(
         (a, b) =>
           b.stats.count - a.stats.count ||
@@ -837,7 +846,7 @@ export function buildAhnentafelPedigreeCharts(params: {
     } else {
       const ranked = params.scopedPeople
         .map((p) => {
-          const stats = countAncestorsAndDepth(p.id, fullAdj.parentsOf);
+          const stats = getAncestorStats(p.id);
           const birthY = extractEdtfYear(p.birth_edtf) ?? 0;
           return { person: p, stats, birthY };
         })
@@ -1148,8 +1157,8 @@ export function buildAhnentafelPedigreeCharts(params: {
   while (pendingContinuations.length > 0 && builtCharts.length < maxCharts) {
     pendingContinuations.sort((a, b) => {
       if (a.affinityGroup !== b.affinityGroup) return a.affinityGroup - b.affinityGroup;
-      const sa = countAncestorsAndDepth(a.personId, fullAdj.parentsOf);
-      const sb = countAncestorsAndDepth(b.personId, fullAdj.parentsOf);
+      const sa = getAncestorStats(a.personId);
+      const sb = getAncestorStats(b.personId);
       const aSparse = sa.count <= 4;
       const bSparse = sb.count <= 4;
       if (aSparse && bSparse && a.parentChartIndex === b.parentChartIndex) {
@@ -1500,8 +1509,15 @@ export function parseImageBytesDimensions(bytes: Uint8Array): ImageDimensions | 
   return null;
 }
 
+const DATA_URI_DIMS_CACHE = new Map<string, ImageDimensions | null>();
+
 export function parseImageDataUriDimensions(dataUri: string): ImageDimensions | null {
   if (!dataUri.startsWith('data:image/')) return null;
+  const cacheKey =
+    dataUri.length <= 256 ? dataUri : `${dataUri.length}:${dataUri.slice(0, 128)}:${dataUri.slice(-64)}`;
+  if (DATA_URI_DIMS_CACHE.has(cacheKey)) {
+    return DATA_URI_DIMS_CACHE.get(cacheKey) ?? null;
+  }
   const commaIdx = dataUri.indexOf(',');
   if (commaIdx < 0) return null;
   const meta = dataUri.slice(0, commaIdx).toLowerCase();
@@ -1509,11 +1525,18 @@ export function parseImageDataUriDimensions(dataUri: string): ImageDimensions | 
 
   // Decode enough prefix bytes to reach PNG IHDR (24B), WebP VP8 (30B), or JPEG SOF0/2 (up to ~64KB)
   const b64Prefix = dataUri.slice(commaIdx + 1, commaIdx + 1 + 96000);
+  let parsed: ImageDimensions | null = null;
   try {
-    return parseImageBytesDimensions(Buffer.from(b64Prefix, 'base64'));
+    parsed = parseImageBytesDimensions(Buffer.from(b64Prefix, 'base64'));
   } catch {
-    return null;
+    parsed = null;
   }
+  if (DATA_URI_DIMS_CACHE.size >= 512) {
+    const oldestKey = DATA_URI_DIMS_CACHE.keys().next().value;
+    if (oldestKey !== undefined) DATA_URI_DIMS_CACHE.delete(oldestKey);
+  }
+  DATA_URI_DIMS_CACHE.set(cacheKey, parsed);
+  return parsed;
 }
 
 /**
@@ -1543,7 +1566,7 @@ export function classifyProofPrintLayout(
   if (
     kind === 'headstone' ||
     kind === 'portrait' ||
-    /death certificate|birth certificate|marriage|certificate|license|obituary|obit|gravestone|headstone|marker|biography|county history|history of|plat book|leaf |leaves |p\. |pp\. |morning report|special order|discharge|enlistment|baptism|confirmation|burial|rippikirja|husf[öo]rh[öo]r/.test(
+    /death certificate|birth certificate|marriage|certificate|license|obituary|obit|gravestone|headstone|marker|biography|county history|history of|plat book|leaf |leaves |p\.[\s\u00A0]|pp\.[\s\u00A0]|morning report|special order|discharge|enlistment|baptism|confirmation|burial|rippikirja|husf[öo]rh[öo]r/.test(
       lowCap
     )
   ) {
@@ -1817,10 +1840,12 @@ export function paginateBiographyContinuationPages(params: {
   readonly continuationExhibits: readonly SelectedInlineProofExhibit[];
   readonly overflowEventCount: number;
   readonly maxPages?: number | undefined;
+  readonly maxColPt?: number | undefined;
+  readonly charsPerColLine?: number | undefined;
 }): readonly ContinuationPagePlan[] {
   const maxPages = params.maxPages ?? 4;
-  // Usable height across 2 columns on 11x8.5 landscape (~5.55in * 72pt * 2 cols = ~799 col-pt; use 640 safe budget)
-  const MAX_COL_PT = 778;
+  const MAX_COL_PT = params.maxColPt ?? 778;
+  const charsPerColLine = params.charsPerColLine ?? 58;
 
   type PlanItem = ContinuationPagePlan['items'][number];
   const exhibitsByBlock = new Map<number, SelectedInlineProofExhibit[]>();
@@ -1862,8 +1887,12 @@ export function paginateBiographyContinuationPages(params: {
       return 235; // Full-column-width landscape card (up to 2.35in tall + caption)
     }
     if (item.block.kind === 'heading') return 44;
-    const lines = Math.max(2, Math.ceil(item.block.plainText.length / 58));
-    return lines * 14.4 + 10;
+    if (item.block.kind === 'blockquote') {
+      const qLines = Math.max(2, Math.ceil(item.block.plainText.length / Math.max(36, charsPerColLine - 6)));
+      return qLines * 14.0 + 14;
+    }
+    const lines = Math.max(2, Math.ceil(item.block.plainText.length / charsPerColLine));
+    return lines * 14.4 + 6;
   };
 
   const rawPages: { items: PlanItem[]; usedPt: number }[] = [];
@@ -1891,7 +1920,10 @@ export function paginateBiographyContinuationPages(params: {
           lookaheadPt += estimateItemPt(next2);
         }
       }
-    } else if (item.type === 'block' && item.block.kind === 'paragraph') {
+    } else if (
+      item.type === 'block' &&
+      (item.block.kind === 'paragraph' || item.block.kind === 'blockquote')
+    ) {
       const next1 = stream[i + 1];
       if (!pageHasProof && next1?.type === 'proof' && itemPt + estimateItemPt(next1) <= MAX_COL_PT) {
         lookaheadPt += estimateItemPt(next1);

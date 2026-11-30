@@ -5,6 +5,8 @@ export const UI_BOOK_TRIM_PRESETS = [
   { id: 'a4-landscape', label: 'A4 Landscape (11.69 × 8.27 in)' },
   { id: 'photo-10x8-landscape', label: 'Photo Landscape (10 × 8 in)' },
   { id: 'small-9x7-landscape', label: 'Small Landscape (9 × 7 in)' },
+  { id: 'quarto-8.5x11', label: 'Heirloom Quarto (8.5 × 11 in)' },
+  { id: 'trade-6x9', label: 'US Trade (6 × 9 in)' },
 ] as const;
 
 export type UiBookTrimPresetId = (typeof UI_BOOK_TRIM_PRESETS)[number]['id'];
@@ -225,6 +227,18 @@ export function formatBookByteSize(bytes: number): string {
     return `${(bytes / 1024).toFixed(1)} KB`;
   }
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function formatBookTimestampLabel(iso?: string | null): string {
+  if (!iso?.trim()) {
+    return '';
+  }
+  const trimmed = iso.trim();
+  const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/.exec(trimmed);
+  if (match?.[1] && match[2]) {
+    return `${match[1]} ${match[2]} UTC`;
+  }
+  return /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? trimmed : '';
 }
 
 export function doesBookSpecMatchForm(

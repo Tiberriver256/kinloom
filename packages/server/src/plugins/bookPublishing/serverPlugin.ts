@@ -399,12 +399,14 @@ function buildBookPublishingSettingsSchema(initial: BookPublishingRuntimeConfig)
           },
           {
             key: 'default_trim_preset',
-            label: 'Default Landscape Trim Size',
+            label: 'Default Trim Size',
             type: 'select',
             required: true,
             defaultValue: initial.defaultTrimPreset,
             options: [
               { value: 'us-letter-landscape', label: 'US Letter Landscape (11 × 8.5 in)' },
+              { value: 'quarto-8.5x11', label: 'Heirloom Quarto (8.5 × 11 in)' },
+              { value: 'trade-6x9', label: 'US Trade (6 × 9 in)' },
               { value: 'a4-landscape', label: 'A4 Landscape (11.69 × 8.27 in)' },
               { value: 'photo-10x8-landscape', label: 'Photo Landscape (10 × 8 in)' },
               { value: 'small-9x7-landscape', label: 'Small Landscape (9 × 7 in)' },

@@ -8,6 +8,7 @@ import {
   formatBookByteSize,
   formatBookCurrencyCents,
   formatBookJobStatusLabel,
+  formatBookTimestampLabel,
   UI_BOOK_BINDINGS,
   UI_BOOK_PAPER_STOCKS,
   UI_BOOK_SHIPPING_LEVELS,
@@ -348,6 +349,7 @@ export const BookPublishingAdminPanel: React.FC = () => {
   };
 
   const headingId = `${idPrefix}-book-pub-heading`;
+  const compiledTimeLabel = formatBookTimestampLabel(compiled?.compiled_at);
 
   return (
     <section
@@ -361,8 +363,8 @@ export const BookPublishingAdminPanel: React.FC = () => {
             Archival Hardcover Book Publishing
           </h2>
           <p className={cx(styles, 'bp-subtitle')}>
-            Compile print-ready landscape hardcover interior and wraparound cover PDFs with mandatory
-            living-person privacy redaction, estimate Lulu Print API shipping costs, and track print jobs.
+            Compile print-ready hardcover interior and wraparound cover PDFs with mandatory living-person
+            privacy redaction, estimate Lulu Print API shipping costs, and track print jobs.
           </p>
         </div>
         <button
@@ -499,7 +501,7 @@ export const BookPublishingAdminPanel: React.FC = () => {
               </div>
               <div className={cx(styles, 'bp-field')}>
                 <label htmlFor={`${idPrefix}-trim`} className={cx(styles, 'bp-label')}>
-                  Landscape Trim Size
+                  Trim Size
                 </label>
                 <select
                   id={`${idPrefix}-trim`}
@@ -585,7 +587,7 @@ export const BookPublishingAdminPanel: React.FC = () => {
               </div>
             </div>
 
-            <div className={cx(styles, 'bp-field')} style={{ marginTop: 10 }}>
+            <div className={cx(styles, 'bp-field bp-field-spaced')}>
               <label htmlFor={`${idPrefix}-dedication`} className={cx(styles, 'bp-label')}>
                 Dedication Page Note (Optional)
               </label>
@@ -676,6 +678,15 @@ export const BookPublishingAdminPanel: React.FC = () => {
                   SKU: {compiled.report.coverDimensions.providerSku} · Living excluded:{' '}
                   {compiled.report.counts.excludedLivingPeople} · Spine text:{' '}
                   {compiled.report.coverDimensions.allowSpineText ? 'Enabled' : 'Omitted (< 80 pp)'}
+                  {compiled.compiled_at && compiledTimeLabel ? (
+                    <>
+                      {' '}
+                      · Compiled{' '}
+                      <time dateTime={compiled.compiled_at} data-testid="bp-compiled-time">
+                        {compiledTimeLabel}
+                      </time>
+                    </>
+                  ) : null}
                 </p>
                 <div className={cx(styles, 'bp-artifact-links')}>
                   <a
@@ -697,10 +708,16 @@ export const BookPublishingAdminPanel: React.FC = () => {
                     Download Cover PDF ({formatBookByteSize(compiled.artifacts.cover_bytes)})
                   </a>
                 </div>
-                {isCachedRenderUpToDate && (
+                {isCachedRenderUpToDate ? (
                   <p className={cx(styles, 'bp-cache-note')} data-testid="bp-cache-up-to-date-note">
                     Saved PDFs match the current archive content. Regeneration unlocks automatically if
                     archive content or book settings change.
+                  </p>
+                ) : (
+                  <p className={cx(styles, 'bp-cache-note')} data-testid="bp-cache-stale-note">
+                    {archiveContentChanged
+                      ? 'Archive content changed since this render — regenerate PDFs to include the latest records.'
+                      : 'Book specification changed — regenerate PDFs to update pagination and cover spine.'}
                   </p>
                 )}
               </div>
@@ -719,6 +736,7 @@ export const BookPublishingAdminPanel: React.FC = () => {
                 <input
                   id={`${idPrefix}-ship-name`}
                   type="text"
+                  autoComplete="name"
                   className={cx(styles, 'bp-input')}
                   value={recipientName}
                   onChange={(e) => setRecipientName(e.target.value)}
@@ -731,6 +749,7 @@ export const BookPublishingAdminPanel: React.FC = () => {
                 <input
                   id={`${idPrefix}-ship-street`}
                   type="text"
+                  autoComplete="street-address"
                   className={cx(styles, 'bp-input')}
                   value={street1}
                   onChange={(e) => setStreet1(e.target.value)}
@@ -743,6 +762,7 @@ export const BookPublishingAdminPanel: React.FC = () => {
                 <input
                   id={`${idPrefix}-ship-city`}
                   type="text"
+                  autoComplete="address-level2"
                   className={cx(styles, 'bp-input')}
                   value={city}
                   onChange={(e) => setCity(e.target.value)}
@@ -755,6 +775,8 @@ export const BookPublishingAdminPanel: React.FC = () => {
                 <input
                   id={`${idPrefix}-ship-state`}
                   type="text"
+                  spellCheck={false}
+                  autoComplete="address-level1"
                   className={cx(styles, 'bp-input')}
                   value={stateCode}
                   onChange={(e) => setStateCode(e.target.value)}
@@ -767,6 +789,8 @@ export const BookPublishingAdminPanel: React.FC = () => {
                 <input
                   id={`${idPrefix}-ship-postal`}
                   type="text"
+                  spellCheck={false}
+                  autoComplete="postal-code"
                   className={cx(styles, 'bp-input')}
                   value={postalCode}
                   onChange={(e) => setPostalCode(e.target.value)}
@@ -780,6 +804,9 @@ export const BookPublishingAdminPanel: React.FC = () => {
                   id={`${idPrefix}-ship-country`}
                   type="text"
                   maxLength={2}
+                  spellCheck={false}
+                  autoCapitalize="characters"
+                  autoComplete="country"
                   className={cx(styles, 'bp-input')}
                   value={countryCode}
                   onChange={(e) => setCountryCode(e.target.value.toUpperCase())}
@@ -792,6 +819,8 @@ export const BookPublishingAdminPanel: React.FC = () => {
                 <input
                   id={`${idPrefix}-ship-phone`}
                   type="tel"
+                  spellCheck={false}
+                  autoComplete="tel"
                   className={cx(styles, 'bp-input')}
                   value={phoneNumber}
                   onChange={(e) => setPhoneNumber(e.target.value)}
@@ -806,6 +835,7 @@ export const BookPublishingAdminPanel: React.FC = () => {
                   type="number"
                   min={1}
                   max={250}
+                  inputMode="numeric"
                   className={cx(styles, 'bp-input')}
                   value={quantity}
                   onChange={(e) => setQuantity(Math.max(1, Number.parseInt(e.target.value, 10) || 1))}
@@ -931,34 +961,64 @@ export const BookPublishingAdminPanel: React.FC = () => {
             <fieldset className={cx(styles, 'bp-fieldset')}>
               <legend className={cx(styles, 'bp-legend')}>3. Print Job Status Tracker</legend>
               <div className={cx(styles, 'bp-job-list')} data-testid="bp-jobs-list">
-                {jobs.map((job) => (
-                  <div
-                    key={job.jobId}
-                    className={cx(styles, 'bp-job-row')}
-                    data-testid={`bp-job-${job.jobId}`}
-                  >
-                    <div>
-                      <strong>{job.title}</strong>{' '}
-                      <span className={cx(styles, 'bp-status-pill')}>
-                        {formatBookJobStatusLabel(job.status)}
-                      </span>
-                      <div className={cx(styles, 'bp-job-meta')}>
-                        ID: {job.jobId} · Qty: {job.quantity} · {job.sandbox ? 'Sandbox' : 'Production'}
-                        {job.trackingUrls.length > 0 ? ` · Tracking: ${job.trackingUrls.join(', ')}` : ''}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      className={cx(wikiChromeStyles, 'wiki-btn-secondary wiki-btn-sm')}
-                      disabled={refreshingJobId === job.jobId}
-                      onClick={() => {
-                        void handleRefreshJob(job.jobId);
-                      }}
+                {jobs.map((job) => {
+                  const jobUpdatedLabel = formatBookTimestampLabel(job.updatedAt);
+                  return (
+                    <div
+                      key={job.jobId}
+                      className={cx(styles, 'bp-job-row')}
+                      data-testid={`bp-job-${job.jobId}`}
                     >
-                      {refreshingJobId === job.jobId ? 'Checking…' : 'Refresh Status'}
-                    </button>
-                  </div>
-                ))}
+                      <div className={cx(styles, 'bp-job-info')}>
+                        <strong>{job.title}</strong>{' '}
+                        <span className={cx(styles, 'bp-status-pill')}>
+                          {formatBookJobStatusLabel(job.status)}
+                        </span>
+                        <div className={cx(styles, 'bp-job-meta')}>
+                          ID: {job.jobId} · Qty: {job.quantity} · {job.sandbox ? 'Sandbox' : 'Production'}
+                          {job.updatedAt && jobUpdatedLabel ? (
+                            <>
+                              {' '}
+                              · Updated{' '}
+                              <time dateTime={job.updatedAt} data-testid={`bp-job-time-${job.jobId}`}>
+                                {jobUpdatedLabel}
+                              </time>
+                            </>
+                          ) : null}
+                          {job.trackingUrls.length > 0 ? (
+                            <>
+                              {' '}
+                              · Tracking:{' '}
+                              {job.trackingUrls.map((url, idx) => (
+                                <span key={url}>
+                                  {idx > 0 ? ', ' : ''}
+                                  <a
+                                    href={url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className={cx(styles, 'bp-tracking-link')}
+                                  >
+                                    {job.trackingUrls.length > 1 ? `Shipment ${idx + 1}` : 'Carrier Link'}
+                                  </a>
+                                </span>
+                              ))}
+                            </>
+                          ) : null}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className={cx(wikiChromeStyles, 'wiki-btn-secondary wiki-btn-sm')}
+                        disabled={refreshingJobId === job.jobId}
+                        onClick={() => {
+                          void handleRefreshJob(job.jobId);
+                        }}
+                      >
+                        {refreshingJobId === job.jobId ? 'Checking…' : 'Refresh Status'}
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             </fieldset>
           )}
