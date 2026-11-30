@@ -1,4 +1,4 @@
-import type { Clock } from '@kinloom/core';
+import type { AssetHandler, Clock } from '@kinloom/core';
 import { z } from 'zod';
 import { KinloomHttpError } from '../../errors.js';
 import { type AuthService, sanitizeNextPath } from '../../services/authService.js';
@@ -29,6 +29,7 @@ import {
 const MagicLinkRequestSchema = z.object({
   email: z.string().trim().email(),
   next: z.string().optional(),
+  invite_token: z.string().trim().min(1).max(256).optional(),
 });
 
 function readErrorDetailField(error: KinloomHttpError, key: string): string | null {
@@ -114,10 +115,19 @@ export interface AuthRouteHandlerDeps {
   readonly sessionTtlSeconds: number;
   readonly oauthCookieTtlSeconds: number;
   readonly siteTitle?: string | undefined;
+  readonly assetHandler?: AssetHandler | undefined;
 }
 
 export function createAuthRouteHandler(deps: AuthRouteHandlerDeps): HttpRouteHandler {
-  const { authService, clock, sessionSecret, sessionTtlSeconds, oauthCookieTtlSeconds, siteTitle } = deps;
+  const {
+    authService,
+    clock,
+    sessionSecret,
+    sessionTtlSeconds,
+    oauthCookieTtlSeconds,
+    siteTitle,
+    assetHandler,
+  } = deps;
 
   return async (ctx) => {
     const { request, url, pathname, method, isSecure, segments, auth, telemetry } = ctx;
@@ -146,9 +156,10 @@ export function createAuthRouteHandler(deps: AuthRouteHandlerDeps): HttpRouteHan
         selectAccountParam === '1' || selectAccountParam === 'true' || promptParam === 'select_account';
       try {
         const redirectUri = `${url.origin}/api/auth/google/callback`;
+        const inviteToken = url.searchParams.get('invite_token')?.trim() || auth.inviteToken;
         const started = await authService.startGoogleAuth({
           redirectUri,
-          inviteToken: auth.inviteToken,
+          inviteToken,
           nextPath: requestedNext,
           selectAccount,
         });
@@ -267,7 +278,7 @@ export function createAuthRouteHandler(deps: AuthRouteHandlerDeps): HttpRouteHan
       try {
         const result = await authService.requestMagicLink({
           email: body.email,
-          inviteToken: auth.inviteToken,
+          inviteToken: body.invite_token ?? auth.inviteToken,
           verifyBaseUrl: `${url.origin}/api/auth/magic-link/verify`,
           nextPath: body.next,
         });
@@ -341,6 +352,37 @@ export function createAuthRouteHandler(deps: AuthRouteHandlerDeps): HttpRouteHan
     }
 
     if (
+      method === 'GET' &&
+      segments.length === 5 &&
+      segments[0] === 'api' &&
+      segments[1] === 'auth' &&
+      segments[2] === 'invite' &&
+      segments[4] === 'preview'
+    ) {
+      const inviteToken = decodeSegment(segments[3]);
+      const preview = await authService.previewInvite(inviteToken);
+      if (preview.status !== 'active' || !preview.invite) {
+        telemetry?.queueSecurityEvent({
+          type: 'auth.invite.invalid',
+          status: 200,
+          reason: preview.status === 'active' ? 'not_found' : preview.status,
+        });
+        return jsonResponse({ status: preview.status, label: null, expires_at: null }, 200, {
+          'referrer-policy': 'no-referrer',
+        });
+      }
+      return jsonResponse(
+        {
+          status: 'active',
+          label: preview.invite.label,
+          expires_at: preview.invite.expires_at,
+        },
+        200,
+        { 'referrer-policy': 'no-referrer' }
+      );
+    }
+
+    if (
       (method === 'GET' || method === 'HEAD') &&
       ((segments.length === 4 &&
         segments[0] === 'api' &&
@@ -349,6 +391,7 @@ export function createAuthRouteHandler(deps: AuthRouteHandlerDeps): HttpRouteHan
         (segments.length === 2 && segments[0] === 'invite'))
     ) {
       const nextPath = sanitizeNextPath(url.searchParams.get('next'));
+      const isLandingPageRoute = segments.length === 2 && segments[0] === 'invite';
 
       // Link-preview crawlers (iMessage, WhatsApp, Slack, etc.) and HEAD checks must never redeem or inflate uses.
       if (method === 'HEAD' || isLinkPreviewBot(request.headers.get('user-agent'))) {
@@ -364,11 +407,57 @@ export function createAuthRouteHandler(deps: AuthRouteHandlerDeps): HttpRouteHan
         );
       }
 
-      // Never downgrade an already signed-in editor/admin to read-only invite_viewer.
+      // Already-signed-in members bypass the invite gate straight to the destination route.
       if (auth.principal.kind === 'user') {
         const res = redirectResponse(nextPath);
         res.headers.set('referrer-policy', 'no-referrer');
         return res;
+      }
+
+      // Issue #133: /invite/:token lands unauthenticated visitors on the Sign-In gate without auto-starting a guest session.
+      if (isLandingPageRoute) {
+        if (isBrowserNavigation(request)) {
+          const baseRes = assetHandler
+            ? await assetHandler.fetch(request)
+            : new Response(
+                `<!doctype html><html lang="en"><head><meta charset="utf-8" /><title>${escapeHtmlAttr(siteTitle ?? 'Family Archive')}</title></head><body><div id="root"></div></body></html>`,
+                { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } }
+              );
+          const headers = new Headers(baseRes.headers);
+          headers.set('cache-control', 'private, no-store');
+          headers.set('referrer-policy', 'no-referrer');
+          headers.set('x-robots-tag', 'noindex, nofollow');
+          if (auth.principal.kind === 'anonymous' && readSessionCookieRaw(request, isSecure)) {
+            headers.append('set-cookie', serializeClearCookie(getSessionCookieName(isSecure), isSecure));
+          }
+          return new Response(baseRes.body, { status: baseRes.status, headers });
+        }
+
+        const inviteToken = decodeSegment(segments[1]);
+        const preview = await authService.previewInvite(inviteToken);
+        if (preview.status !== 'active' || !preview.invite) {
+          telemetry?.queueSecurityEvent({
+            type: 'auth.invite.invalid',
+            status: 404,
+            reason: preview.status === 'active' ? 'not_found' : preview.status,
+          });
+          throw new KinloomHttpError(
+            404,
+            'INVITE_INVALID_OR_REVOKED',
+            'This invite link is invalid, expired, or has been revoked.',
+            { invite_status: preview.status }
+          );
+        }
+        return jsonResponse(
+          {
+            status: 'active',
+            label: preview.invite.label,
+            expires_at: preview.invite.expires_at,
+            next: nextPath,
+          },
+          200,
+          { 'referrer-policy': 'no-referrer' }
+        );
       }
 
       try {

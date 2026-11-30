@@ -707,3 +707,58 @@ test('11. Declarative Plugin Settings UI enforces RBAC, masks write-only secrets
     await wiki.ports.pluginSettingsStore.getSecretValue('kinloom-pronunciation', 'gemini_api_key')
   ).toBeNull();
 });
+
+test('Issue #133: /invite/:token lands on Sign-In gate with subtle View without logging in, permanent enrollment, authenticated bypass, and warm expired state', async ({
+  page,
+  context,
+}) => {
+  const targetPath = '/person/abraham-lincoln-1809';
+  const inviteLandingUrl = `${wiki.baseUrl}/invite/${wiki.inviteToken}?next=${encodeURIComponent(targetPath)}`;
+
+  // 1. Valid /invite/:token?next=... lands on Sign-In gate WITHOUT auto-starting a guest session
+  await page.goto(inviteLandingUrl);
+  await expect(page.getByRole('heading', { name: /You've been invited to/ })).toBeVisible();
+  const guestBtn = page.getByRole('button', { name: 'View without logging in' });
+  await expect(guestBtn).toBeVisible();
+  const meBeforeClick = await (await page.request.get(`${wiki.baseUrl}/api/auth/me`)).json();
+  expect(meBeforeClick.session.principal_kind).toBe('anonymous');
+
+  // 2. Clicking "View without logging in" starts temporary guest session & navigates cleanly with zero nagging banners
+  await guestBtn.click();
+  await expect(page).toHaveURL(new RegExp(`${targetPath}$`));
+  await expect(page.getByRole('heading', { name: 'Abraham Lincoln', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Invite access notice' })).toHaveCount(0);
+
+  // 3. Fresh browser context: completing email magic link from /invite/:token?next=... enrolls permanent editor & redirects to next
+  const memberContext = await context.browser()!.newContext();
+  const memberPage = await memberContext.newPage();
+  await memberPage.goto(inviteLandingUrl);
+  await expect(memberPage.getByRole('heading', { name: /You've been invited to/ })).toBeVisible();
+  await memberPage.getByLabel('Email address').fill('invited.member.133@archive.example');
+  await memberPage.getByRole('button', { name: 'Email Magic Link' }).click();
+  await expect(memberPage.getByText(/Check your email for a sign-in link/i)).toBeVisible();
+
+  const sent = wiki.ports.emailSender.sentMessages.at(-1);
+  expect(sent?.toEmail).toBe('invited.member.133@archive.example');
+  await memberPage.goto(sent!.magicLinkUrl);
+  await expect(memberPage).toHaveURL(new RegExp(`${targetPath}$`));
+  await expect(memberPage.getByRole('button', { name: /Account menu for/ })).toBeVisible();
+
+  // 4. Already-authenticated member visiting /invite/:token?next=... bypasses gate straight to next
+  await memberPage.goto(inviteLandingUrl);
+  await expect(memberPage).toHaveURL(new RegExp(`${targetPath}$`));
+  await expect(memberPage.getByRole('button', { name: 'View without logging in' })).toHaveCount(0);
+  await memberContext.close();
+
+  // 5. Expired/invalid /invite/:token renders warm expired message on Sign-In page with NO View without logging in option
+  const expiredContext = await context.browser()!.newContext();
+  const expiredPage = await expiredContext.newPage();
+  await expiredPage.goto(`${wiki.baseUrl}/invite/inv_nonexistent_133?next=${encodeURIComponent(targetPath)}`);
+  await expect(
+    expiredPage.getByText(
+      'This guest invite link has expired. Sign in below if you already have an account, or ask the family member who invited you for a fresh link.'
+    )
+  ).toBeVisible();
+  await expect(expiredPage.getByRole('button', { name: 'View without logging in' })).toHaveCount(0);
+  await expiredContext.close();
+});

@@ -84,6 +84,8 @@ export {
   type EntityWriteInput,
   type GeneratedPronunciationAudioResult,
   type GeneratePronunciationAudioInput,
+  type InvitePreviewResponse,
+  type InvitePreviewStatus,
   isArchiveApiError,
   type PersonalShareInviteResponse,
   type PronunciationLexicon,

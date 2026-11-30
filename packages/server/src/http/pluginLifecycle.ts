@@ -248,8 +248,13 @@ export function normalizeServerRouteTemplate(
     if (domain === 'batches' && segments.length === 4 && segments[3] === 'revert') {
       return '/api/batches/:id/revert';
     }
-    if (domain === 'auth' && segments[2] === 'invite' && segments.length === 4) {
-      return '/api/auth/invite/:token';
+    if (domain === 'auth' && segments[2] === 'invite') {
+      if (segments.length === 4) {
+        return '/api/auth/invite/:token';
+      }
+      if (segments.length === 5 && segments[4] === 'preview') {
+        return '/api/auth/invite/:token/preview';
+      }
     }
     if (domain === 'media') {
       if (segments.length === 3) {

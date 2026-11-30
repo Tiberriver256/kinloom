@@ -11,6 +11,7 @@ import type {
   EntityWriteInput,
   GeneratedPronunciationAudioResult,
   GeneratePronunciationAudioInput,
+  InvitePreviewResponse,
   MediaChecklistItem,
   MediaItem,
   OnboardingSessionResponse,
@@ -520,12 +521,19 @@ export class HttpWikiDataSource implements ArchiveDataSource {
 
   async requestMagicLink(
     email: string,
-    options?: { next?: string; signal?: AbortSignal }
+    options?: { next?: string; inviteToken?: string; signal?: AbortSignal }
   ): Promise<{ sent: boolean }> {
+    const payload: { email: string; next?: string; invite_token?: string } = { email };
+    if (options?.next) {
+      payload.next = options.next;
+    }
+    if (options?.inviteToken) {
+      payload.invite_token = options.inviteToken;
+    }
     return this.requestJson('/api/auth/magic-link/request', parseMagicLinkResponse, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(options?.next ? { email, next: options.next } : { email }),
+      body: JSON.stringify(payload),
       ...(options?.signal ? { signal: options.signal } : {}),
     });
   }
@@ -606,7 +614,7 @@ export class HttpWikiDataSource implements ArchiveDataSource {
     );
   }
 
-  getGoogleSignInUrl(nextPath?: string, options?: { selectAccount?: boolean }): string {
+  getGoogleSignInUrl(nextPath?: string, options?: { selectAccount?: boolean; inviteToken?: string }): string {
     const params = new URLSearchParams();
     if (nextPath) {
       params.set('next', nextPath);
@@ -614,8 +622,39 @@ export class HttpWikiDataSource implements ArchiveDataSource {
     if (options?.selectAccount) {
       params.set('select_account', '1');
     }
+    if (options?.inviteToken) {
+      params.set('invite_token', options.inviteToken);
+    }
     const qs = params.toString();
     return this.apiUrl(`/api/auth/google/start${qs ? `?${qs}` : ''}`);
+  }
+
+  async previewInvite(token: string, options?: { signal?: AbortSignal }): Promise<InvitePreviewResponse> {
+    return this.requestJson(
+      `/api/auth/invite/${encodeURIComponent(token)}/preview`,
+      (raw): InvitePreviewResponse => {
+        if (typeof raw !== 'object' || raw === null || !('status' in raw)) {
+          throw new Error('Invalid invite preview response');
+        }
+        const record = raw as { status?: unknown; label?: unknown; expires_at?: unknown };
+        const status = record.status;
+        if (status !== 'active' && status !== 'expired' && status !== 'revoked' && status !== 'not_found') {
+          throw new Error('Invalid invite preview status');
+        }
+        return {
+          status,
+          label: typeof record.label === 'string' ? record.label : null,
+          expires_at: typeof record.expires_at === 'string' ? record.expires_at : null,
+        };
+      },
+      options?.signal ? { signal: options.signal } : undefined
+    );
+  }
+
+  getInviteGuestPreviewUrl(token: string, nextPath?: string): string {
+    const base = `/api/auth/invite/${encodeURIComponent(token)}`;
+    const qs = nextPath && nextPath !== '/' ? `?next=${encodeURIComponent(nextPath)}` : '';
+    return this.apiUrl(`${base}${qs}`);
   }
 }
 

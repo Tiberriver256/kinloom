@@ -18,6 +18,8 @@ export interface AuthSessionContext {
   displayName: string | null;
   role: AuthMemberRole | null;
   magicLinkResendCount: number;
+  magicLinkNextPath?: string | null | undefined;
+  magicLinkInviteToken?: string | null | undefined;
   authError: string | null;
   authErrorDetail: unknown;
   urlError: AuthUrlErrorState | null;
@@ -31,8 +33,18 @@ export interface AuthSessionContext {
 }
 
 export type AuthSessionEvent =
-  | { type: 'REQUEST_MAGIC_LINK'; email: string }
-  | { type: 'RESEND_MAGIC_LINK'; email: string }
+  | {
+      type: 'REQUEST_MAGIC_LINK';
+      email: string;
+      nextPath?: string | undefined;
+      inviteToken?: string | null | undefined;
+    }
+  | {
+      type: 'RESEND_MAGIC_LINK';
+      email: string;
+      nextPath?: string | undefined;
+      inviteToken?: string | null | undefined;
+    }
   | { type: 'CANCEL_MAGIC_LINK' }
   | { type: 'SET_URL_ERROR'; urlError: AuthUrlErrorState | null }
   | { type: 'CLEAR_AUTH_ERROR' }

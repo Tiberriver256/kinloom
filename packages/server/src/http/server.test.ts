@@ -990,9 +990,9 @@ describe('createKinloomServer end-to-end HTTP transport', () => {
     );
     const revocableInvite = (await revocableInvRes.json()) as { invite: { token: string } };
 
-    // Redeem revocable invite to get a viewer cookie, start Google OAuth, then revoke invite
+    // Redeem revocable invite via explicit guest preview endpoint to get a viewer cookie, start Google OAuth, then revoke invite
     const redeemRevocable = await server.fetch(
-      new Request(`${ORIGIN}/invite/${revocableInvite.invite.token}`)
+      new Request(`${ORIGIN}/api/auth/invite/${revocableInvite.invite.token}`)
     );
     const staleViewerCookie = extractCookiePair(redeemRevocable, '__Host-kinloom_session');
     const midFlightStart = await server.fetch(
@@ -1031,9 +1031,9 @@ describe('createKinloomServer end-to-end HTTP transport', () => {
       midFlightClearCookies.some((c) => c.includes('__Host-kinloom_session=;') && c.includes('Max-Age=0'))
     ).toBe(true);
 
-    // Revoked invite on /invite/:token -> browser 302 INVITE_REVOKED, clears stale session cookie
+    // Revoked invite on /api/auth/invite/:token -> browser 302 INVITE_REVOKED, clears stale session cookie
     const revokedInviteBrowserRes = await server.fetch(
-      new Request(`${ORIGIN}/invite/${revocableInvite.invite.token}`, {
+      new Request(`${ORIGIN}/api/auth/invite/${revocableInvite.invite.token}`, {
         headers: { ...browserHtmlHeaders, cookie: staleViewerCookie },
       })
     );
@@ -1047,6 +1047,24 @@ describe('createKinloomServer end-to-end HTTP transport', () => {
         (c) => c.includes('__Host-kinloom_session=;') && c.includes('Max-Age=0')
       )
     ).toBe(true);
+
+    // Revoked invite on /invite/:token -> browser 200 Sign-In gate (clears stale session cookie) & preview API reports revoked
+    const revokedLandingRes = await server.fetch(
+      new Request(`${ORIGIN}/invite/${revocableInvite.invite.token}`, {
+        headers: { ...browserHtmlHeaders, cookie: staleViewerCookie },
+      })
+    );
+    expect(revokedLandingRes.status).toBe(200);
+    expect(
+      getSetCookies(revokedLandingRes).some(
+        (c) => c.includes('__Host-kinloom_session=;') && c.includes('Max-Age=0')
+      )
+    ).toBe(true);
+    const revokedPreviewRes = await server.fetch(
+      new Request(`${ORIGIN}/api/auth/invite/${revocableInvite.invite.token}/preview`)
+    );
+    expect(revokedPreviewRes.status).toBe(200);
+    expect(await revokedPreviewRes.json()).toEqual({ status: 'revoked', label: null, expires_at: null });
 
     // Unknown invite on /api/auth/invite/:token -> browser 302 INVITE_INVALID, API 404 JSON
     const unknownInviteBrowserRes = await server.fetch(
@@ -1064,15 +1082,20 @@ describe('createKinloomServer end-to-end HTTP transport', () => {
       'INVITE_INVALID_OR_REVOKED'
     );
 
-    // Advance clock past 1 day -> expired invite on /invite/:token -> browser 302 INVITE_EXPIRED
+    // Advance clock past 1 day -> expired invite on /api/auth/invite/:token -> browser 302 INVITE_EXPIRED
     ports.clock.advanceMs(25 * 60 * 60 * 1000);
     const expiredInviteBrowserRes = await server.fetch(
-      new Request(`${ORIGIN}/invite/${expiredInvite.invite.token}`, { headers: browserHtmlHeaders })
+      new Request(`${ORIGIN}/api/auth/invite/${expiredInvite.invite.token}`, { headers: browserHtmlHeaders })
     );
     expect(expiredInviteBrowserRes.status).toBe(302);
     expect(expiredInviteBrowserRes.headers.get('location')).toBe(
       '/?auth_error=INVITE_EXPIRED&auth_provider=invite'
     );
+    const expiredPreviewRes = await server.fetch(
+      new Request(`${ORIGIN}/api/auth/invite/${expiredInvite.invite.token}/preview`)
+    );
+    expect(expiredPreviewRes.status).toBe(200);
+    expect(await expiredPreviewRes.json()).toEqual({ status: 'expired', label: null, expires_at: null });
 
     // 8. Magic-link verify unhappy paths: invalid, already-used, expired (browser 302 vs API 400 JSON)
     const freshMagicRes = await server.fetch(

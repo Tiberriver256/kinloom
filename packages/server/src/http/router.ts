@@ -355,6 +355,7 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
       sessionTtlSeconds,
       oauthCookieTtlSeconds,
       siteTitle: config.siteConfig.site.title,
+      assetHandler: config.ports.assetHandler,
     }),
     createInviteRouteHandler({ adminService }),
     createWikiRouteHandler({ bundleReadService, wikiWriteService, mode }),

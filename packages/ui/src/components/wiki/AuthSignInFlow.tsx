@@ -22,6 +22,8 @@ import wikiPanelStyles from './WikiPanels.module.css';
 export interface AuthSignInFlowProps {
   initialUrlError?: AuthUrlError | null | undefined;
   inviteLabel?: string | undefined;
+  inviteToken?: string | null | undefined;
+  nextPath?: string | undefined;
   showInviteHelper?: boolean | undefined;
   onNavigateToInvite?: ((invitePath: string) => void) | undefined;
   emailInputRef?: React.RefObject<HTMLInputElement | null> | undefined;
@@ -31,9 +33,15 @@ export interface AuthSignInFlowProps {
 function buildGoogleUrl(
   dataSource: ArchiveDataSource,
   nextPath: string,
-  selectAccount: boolean
+  selectAccount: boolean,
+  inviteToken?: string | null
 ): string | null {
-  return dataSource.getGoogleSignInUrl?.(nextPath, { selectAccount }) ?? null;
+  return (
+    dataSource.getGoogleSignInUrl?.(nextPath, {
+      selectAccount,
+      ...(inviteToken ? { inviteToken } : {}),
+    }) ?? null
+  );
 }
 
 function defaultNavigateToInvite(path: string): void {
@@ -45,6 +53,8 @@ function defaultNavigateToInvite(path: string): void {
 export const AuthSignInFlow: React.FC<AuthSignInFlowProps> = ({
   initialUrlError = null,
   inviteLabel,
+  inviteToken,
+  nextPath: explicitNextPath,
   showInviteHelper = true,
   onNavigateToInvite = defaultNavigateToInvite,
   emailInputRef: externalEmailInputRef,
@@ -139,9 +149,9 @@ export const AuthSignInFlow: React.FC<AuthSignInFlowProps> = ({
     }
   }, [activeFeedback?.focusEmailInput, activeFeedback?.code, sentTo, authProviders.magicLink, emailInputRef]);
 
-  const nextPath = getCleanNextPath();
-  const googleStartUrl = buildGoogleUrl(dataSource, nextPath, false);
-  const googleSwitchAccountUrl = buildGoogleUrl(dataSource, nextPath, true);
+  const nextPath = explicitNextPath ?? getCleanNextPath();
+  const googleStartUrl = buildGoogleUrl(dataSource, nextPath, false, inviteToken);
+  const googleSwitchAccountUrl = buildGoogleUrl(dataSource, nextPath, true, inviteToken);
   const canSignInWithGoogle = Boolean(authProviders.google && googleStartUrl);
 
   const emailInputId = `${baseId}-email`;
@@ -166,7 +176,12 @@ export const AuthSignInFlow: React.FC<AuthSignInFlowProps> = ({
       return;
     }
     setEmailError(null);
-    authActorRef.send({ type: 'REQUEST_MAGIC_LINK', email: trimmed });
+    authActorRef.send({
+      type: 'REQUEST_MAGIC_LINK',
+      email: trimmed,
+      nextPath,
+      inviteToken: inviteToken ?? null,
+    });
   };
 
   const handleInviteSubmit = (e: React.FormEvent): void => {
@@ -265,7 +280,12 @@ export const AuthSignInFlow: React.FC<AuthSignInFlowProps> = ({
                 className={cx(wikiChromeStyles, 'wiki-btn-secondary')}
                 disabled={sending}
                 onClick={() => {
-                  authActorRef.send({ type: 'RESEND_MAGIC_LINK', email: sentTo });
+                  authActorRef.send({
+                    type: 'RESEND_MAGIC_LINK',
+                    email: sentTo,
+                    nextPath,
+                    inviteToken: inviteToken ?? null,
+                  });
                 }}
               >
                 {sending ? 'Sending link…' : 'Send another link'}
@@ -349,7 +369,7 @@ export const AuthSignInFlow: React.FC<AuthSignInFlowProps> = ({
 
           <div className={'wiki-signin-section'}>
             <a href={googleStartUrl} className={cx(wikiChromeStyles, 'wiki-btn-secondary wiki-btn-full')}>
-              Continue with Google
+              {inviteToken ? 'Sign in with Google' : 'Continue with Google'}
             </a>
           </div>
         </>

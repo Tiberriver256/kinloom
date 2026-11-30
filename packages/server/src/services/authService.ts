@@ -196,6 +196,23 @@ export class AuthService {
     };
   }
 
+  async previewInvite(token: string): Promise<{
+    status: 'active' | 'expired' | 'revoked' | 'not_found';
+    invite: InviteRecord | null;
+  }> {
+    const trimmed = token.trim();
+    if (!trimmed) {
+      return { status: 'not_found', invite: null };
+    }
+    const invite = await this.repository.getInvite(trimmed);
+    const rawStatus = evaluateInviteStatus(invite, this.clock.nowIso());
+    const status = rawStatus === 'missing' ? 'not_found' : rawStatus;
+    return {
+      status,
+      invite: status === 'active' && invite ? invite : null,
+    };
+  }
+
   async redeemInvite(token: string): Promise<{ invite: InviteRecord }> {
     const trimmed = token.trim();
     if (!trimmed) {
@@ -506,6 +523,7 @@ export class AuthService {
           added_at: nowIso,
           last_login_at: nowIso,
         });
+        await this.repository.recordInviteUse(invite.token, nowIso);
         if (this.userOnboardingStore) {
           await this.userOnboardingStore.markFirstLoginIfUnset(enrolled.email, nowIso);
         }

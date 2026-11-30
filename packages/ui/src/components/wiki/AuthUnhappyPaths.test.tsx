@@ -7,11 +7,15 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ApiClientError, HttpWikiDataSource } from '../../adapters/httpWikiDataSource.js';
 import { ArchiveProvider } from '../../context/ArchiveProvider.js';
-import { AuthStatusBanner } from './AuthStatusBanner.js';
+import { KinloomApp } from '../../KinloomApp.js';
+import { AuthStatusBanner, getInviteStripDismissKey } from './AuthStatusBanner.js';
 import {
   type AuthErrorCode,
+  formatInviteExpiryDate,
   parseInviteInput,
+  parseInviteRoutePath,
   resolveAuthFeedback,
+  sanitizeUiNextPath,
   stripAuthErrorParams,
   validateEmailInput,
 } from './authErrorCopy.js';
@@ -550,5 +554,313 @@ describe('PrivateArchiveGate, SignInModal, and AuthStatusBanner unhappy-path rec
     expect(links.some((a) => a.getAttribute('href')?.includes('/api/auth/google/start'))).toBe(false);
     expect(container.textContent).not.toContain('Continue with Google');
     unmount();
+  });
+});
+
+describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview', () => {
+  it('sanitizes next paths, parses /invite/:token routes, formats expiry dates, and supports HttpWikiDataSource invite preview', async () => {
+    expect(sanitizeUiNextPath(undefined)).toBe('/');
+    expect(sanitizeUiNextPath('//evil.com')).toBe('/');
+    expect(sanitizeUiNextPath('https://evil.com/x')).toBe('/');
+    expect(sanitizeUiNextPath('/foo\\bar')).toBe('/');
+    expect(sanitizeUiNextPath('/api/auth/logout')).toBe('/');
+    expect(sanitizeUiNextPath('/invite/other')).toBe('/');
+    expect(sanitizeUiNextPath('/person/arthur?tab=bio&auth_error=INVITE_REQUIRED#top')).toBe(
+      '/person/arthur?tab=bio#top'
+    );
+
+    expect(parseInviteRoutePath('/person/arthur', '')).toBeNull();
+    expect(parseInviteRoutePath('/invite/%E0%A4%A', '')).toBeNull();
+    expect(parseInviteRoutePath('/invite/inv_abc', '?next=%2Fperson%2Farthur')).toEqual({
+      token: 'inv_abc',
+      nextPath: '/person/arthur',
+    });
+
+    expect(formatInviteExpiryDate('2026-12-29T12:00:00.000Z')).toBe('Dec 29, 2026');
+    expect(formatInviteExpiryDate(null)).toBeNull();
+    expect(formatInviteExpiryDate('not-a-date')).toBeNull();
+
+    const capturedRequests: Array<{ url: string; body?: string | undefined }> = [];
+    const ds = new HttpWikiDataSource({
+      apiBaseUrl: '',
+      fetchImpl: async (input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        capturedRequests.push({ url, body: typeof init?.body === 'string' ? init.body : undefined });
+        if (url === '/api/auth/invite/inv_good/preview') {
+          return new Response(
+            JSON.stringify({
+              status: 'active',
+              label: 'Shared by Micah',
+              expires_at: '2026-12-29T00:00:00Z',
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        if (url === '/api/auth/invite/inv_bad_shape/preview') {
+          return new Response(JSON.stringify({ status: 'bogus' }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (url === '/api/auth/magic-link/request') {
+          return new Response(JSON.stringify({ sent: true }), {
+            status: 202,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify({ status: 'expired', label: null, expires_at: null }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      },
+    });
+
+    expect(ds.getGoogleSignInUrl('/person/arthur', { inviteToken: 'inv_good' })).toBe(
+      '/api/auth/google/start?next=%2Fperson%2Farthur&invite_token=inv_good'
+    );
+    expect(ds.getInviteGuestPreviewUrl('inv_good', '/person/arthur')).toBe(
+      '/api/auth/invite/inv_good?next=%2Fperson%2Farthur'
+    );
+    expect(ds.getInviteGuestPreviewUrl('inv_good', '/')).toBe('/api/auth/invite/inv_good');
+
+    expect(await ds.previewInvite('inv_good')).toEqual({
+      status: 'active',
+      label: 'Shared by Micah',
+      expires_at: '2026-12-29T00:00:00Z',
+    });
+    expect(await ds.previewInvite('inv_old')).toEqual({
+      status: 'expired',
+      label: null,
+      expires_at: null,
+    });
+    await expect(ds.previewInvite('inv_bad_shape')).rejects.toThrow('Invalid invite preview status');
+
+    await ds.requestMagicLink('cousin@example.test', { next: '/person/arthur', inviteToken: 'inv_good' });
+    const mlCall = capturedRequests.find((r) => r.url === '/api/auth/magic-link/request');
+    expect(JSON.parse(mlCall?.body ?? '{}')).toEqual({
+      email: 'cousin@example.test',
+      next: '/person/arthur',
+      invite_token: 'inv_good',
+    });
+  });
+
+  it('lands valid /invite/:token?next=... on Sign-In gate with warm copy, Google/Magic-Link invite enrollment, and subtle View without logging in option', async () => {
+    const magicCalls: Array<{
+      email: string;
+      options?: { next?: string; inviteToken?: string; signal?: AbortSignal } | undefined;
+    }> = [];
+    const guestUrls: string[] = [];
+
+    const ds: ArchiveDataSource = {
+      ...makeAuthDataSource({ google: true, magicLink: true }),
+      requestMagicLink: async (email, options) => {
+        magicCalls.push({ email, options });
+        return { sent: true };
+      },
+      getGoogleSignInUrl: (nextPath, opts) => {
+        const params = new URLSearchParams();
+        if (nextPath) params.set('next', nextPath);
+        if (opts?.selectAccount) params.set('select_account', '1');
+        if (opts?.inviteToken) params.set('invite_token', opts.inviteToken);
+        return `/api/auth/google/start?${params.toString()}`;
+      },
+      previewInvite: async () => ({
+        status: 'active',
+        label: 'Shared by Grandpa',
+        expires_at: '2026-12-29T12:00:00.000Z',
+      }),
+      getInviteGuestPreviewUrl: (token, nextPath) =>
+        `/api/auth/invite/${encodeURIComponent(token)}${nextPath && nextPath !== '/' ? `?next=${encodeURIComponent(nextPath)}` : ''}`,
+    };
+
+    const { container, unmount } = renderIntoDom(
+      <ArchiveProvider siteConfig={siteConfig} dataSource={ds} initialBundle={testBundle}>
+        <PrivateArchiveGate
+          inviteToken="inv_family_133"
+          inviteNextPath="/person/arthur-stout"
+          onStartGuestPreview={(url) => {
+            guestUrls.push(url);
+          }}
+        />
+      </ArchiveProvider>
+    );
+
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    expect(container.textContent).toContain("You've been invited to Alder Family Archive");
+    const googleLink = [...container.querySelectorAll<HTMLAnchorElement>('a')].find((a) =>
+      a.textContent?.includes('Sign in with Google')
+    );
+    expect(googleLink?.getAttribute('href')).toBe(
+      '/api/auth/google/start?next=%2Fperson%2Farthur-stout&invite_token=inv_family_133'
+    );
+
+    // Subtle bottom guest link & expiry caption
+    const guestBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('View without logging in')
+    );
+    expect(guestBtn).toBeDefined();
+    expect(container.textContent).toContain('Temporary guest pass — expires Dec 29, 2026');
+
+    // Clicking "View without logging in" dismisses invite banner for clean browsing and navigates to redemption endpoint
+    act(() => {
+      guestBtn?.click();
+    });
+    expect(guestUrls).toEqual(['/api/auth/invite/inv_family_133?next=%2Fperson%2Farthur-stout']);
+    expect(window.sessionStorage.getItem(getInviteStripDismissKey('Shared by Grandpa'))).toBe('1');
+
+    // Submitting email magic link passes next & inviteToken
+    const emailInput = container.querySelector<HTMLInputElement>('input[name="email"]')!;
+    act(() => {
+      setInputValue(emailInput, 'cousin.ann@example.test');
+    });
+    await act(async () => {
+      emailInput.closest('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(magicCalls).toEqual([
+      {
+        email: 'cousin.ann@example.test',
+        options: { next: '/person/arthur-stout', inviteToken: 'inv_family_133' },
+      },
+    ]);
+
+    unmount();
+  });
+
+  it('renders warm expired-invite message without View without logging in option for expired/revoked invites and supports no-expiry caption', async () => {
+    const expiredDs: ArchiveDataSource = {
+      ...makeAuthDataSource({ google: true, magicLink: true }),
+      previewInvite: async () => ({ status: 'expired', label: null, expires_at: null }),
+    };
+
+    const expiredRender = renderIntoDom(
+      <ArchiveProvider siteConfig={siteConfig} dataSource={expiredDs} initialBundle={testBundle}>
+        <PrivateArchiveGate inviteToken="inv_expired_133" inviteNextPath="/person/arthur" />
+      </ArchiveProvider>
+    );
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(expiredRender.container.textContent).toContain(
+      'This guest invite link has expired. Sign in below if you already have an account, or ask the family member who invited you for a fresh link.'
+    );
+    expect(expiredRender.container.textContent).not.toContain('View without logging in');
+    expiredRender.unmount();
+
+    const noExpiryDs: ArchiveDataSource = {
+      ...makeAuthDataSource({ google: false, magicLink: true }),
+      previewInvite: async () => ({ status: 'active', label: 'No Expiry', expires_at: null }),
+    };
+    const noExpiryRender = renderIntoDom(
+      <ArchiveProvider siteConfig={siteConfig} dataSource={noExpiryDs} initialBundle={testBundle}>
+        <PrivateArchiveGate inviteToken="inv_noexp_133" />
+      </ArchiveProvider>
+    );
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(noExpiryRender.container.textContent).toContain('View without logging in');
+    expect(noExpiryRender.container.textContent).toContain('Temporary guest pass');
+    expect(noExpiryRender.container.textContent).not.toContain('expires');
+    noExpiryRender.unmount();
+
+    // Network failure on previewInvite gracefully falls back to warm expired message; Google-only active invite renders tailored copy
+    const errorPreviewDs: ArchiveDataSource = {
+      ...makeAuthDataSource({ google: true, magicLink: false }),
+      previewInvite: async () => {
+        throw new Error('offline');
+      },
+    };
+    const errRender = renderIntoDom(
+      <ArchiveProvider siteConfig={siteConfig} dataSource={errorPreviewDs} initialBundle={testBundle}>
+        <PrivateArchiveGate inviteToken="inv_err_133" />
+      </ArchiveProvider>
+    );
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(errRender.container.textContent).toContain('This guest invite link has expired.');
+    errRender.unmount();
+
+    // Window path fallback + no previewInvite method + Google-only active invite copy
+    window.history.replaceState(null, '', '/invite/inv_win_133?next=%2Ftree');
+    const googleOnlyDs = makeAuthDataSource({ google: true, magicLink: false });
+    const winRender = renderIntoDom(
+      <ArchiveProvider siteConfig={siteConfig} dataSource={googleOnlyDs} initialBundle={testBundle}>
+        <PrivateArchiveGate onStartGuestPreview={() => {}} />
+      </ArchiveProvider>
+    );
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(winRender.container.textContent).toContain("You've been invited to Alder Family Archive");
+    expect(winRender.container.textContent).toContain('Sign in with your Google account below');
+    const winGuestBtn = [...winRender.container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('View without logging in')
+    );
+    act(() => {
+      winGuestBtn?.click();
+    });
+    winRender.unmount();
+    expect(parseInviteRoutePath('/invite/%20', '')).toBeNull();
+  });
+
+  it('bypasses the invite gate in KinloomApp for already-authenticated members and shows Sign-In gate for anonymous visitors', async () => {
+    const anonDs: ArchiveDataSource = {
+      ...makeAuthDataSource({ google: true, magicLink: true }),
+      previewInvite: async () => ({ status: 'active', label: 'Family Link', expires_at: null }),
+    };
+    const anonRender = renderIntoDom(
+      <KinloomApp
+        siteConfig={siteConfig}
+        dataSource={anonDs}
+        initialEntries={['/invite/inv_app_133?next=%2Fplaces']}
+      />
+    );
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 40));
+    });
+    expect(anonRender.container.textContent).toContain("You've been invited to Alder Family Archive");
+    expect(anonRender.container.textContent).toContain('View without logging in');
+    anonRender.unmount();
+
+    const authedDs: ArchiveDataSource = {
+      ...makeAuthDataSource({ google: true, magicLink: true }),
+      getSession: async () => ({
+        session: {
+          authenticated: true,
+          principal_kind: 'user',
+          email: 'member@example.test',
+          displayName: 'Member',
+          role: 'editor',
+        },
+        capabilities: {
+          canEdit: true,
+          canUploadMedia: true,
+          hasRevisionHistory: true,
+          hasTalk: true,
+          canManageSite: false,
+          canReadArchive: true,
+        },
+        authProviders: { google: true, magicLink: true },
+      }),
+    };
+    const authedRender = renderIntoDom(
+      <KinloomApp
+        siteConfig={siteConfig}
+        dataSource={authedDs}
+        initialBundle={testBundle}
+        initialEntries={['/invite/inv_app_133?next=%2Fplaces']}
+      />
+    );
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 40));
+    });
+    expect(authedRender.container.textContent).not.toContain('View without logging in');
+    expect(authedRender.container.textContent).not.toContain("You've been invited to");
+    authedRender.unmount();
   });
 });

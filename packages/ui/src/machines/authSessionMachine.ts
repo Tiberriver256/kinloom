@@ -65,6 +65,8 @@ export const authSessionMachine = setup({
       displayName: null,
       role: null,
       magicLinkResendCount: 0,
+      magicLinkNextPath: null,
+      magicLinkInviteToken: null,
       authError: null,
       authErrorDetail: null,
       serverCapabilities: null,
@@ -85,6 +87,8 @@ export const authSessionMachine = setup({
     displayName: null,
     role: null,
     magicLinkResendCount: 0,
+    magicLinkNextPath: null,
+    magicLinkInviteToken: null,
     authError: null,
     authErrorDetail: null,
     urlError: null,
@@ -232,6 +236,8 @@ export const authSessionMachine = setup({
           actions: assign(({ event }) => ({
             email: event.email,
             magicLinkResendCount: 0,
+            magicLinkNextPath: event.nextPath ?? null,
+            magicLinkInviteToken: event.inviteToken ?? null,
             authError: null,
             authErrorDetail: null,
             urlError: null,
@@ -251,6 +257,8 @@ export const authSessionMachine = setup({
           actions: assign(({ event }) => ({
             email: event.email,
             magicLinkResendCount: 0,
+            magicLinkNextPath: event.nextPath ?? null,
+            magicLinkInviteToken: event.inviteToken ?? null,
             authError: null,
             authErrorDetail: null,
             urlError: null,
@@ -268,7 +276,8 @@ export const authSessionMachine = setup({
         src: 'requestMagicLink',
         input: ({ context }) => ({
           email: context.email ?? '',
-          inviteToken: context.pendingInviteToken,
+          inviteToken: context.magicLinkInviteToken ?? context.pendingInviteToken,
+          nextPath: context.magicLinkNextPath,
           dataSource: context.dataSource,
         }),
         onDone: { target: 'awaitingMagicLinkClick' },
@@ -301,6 +310,9 @@ export const authSessionMachine = setup({
           actions: assign(({ context, event }) => ({
             email: event.email,
             magicLinkResendCount: context.magicLinkResendCount + 1,
+            magicLinkNextPath: event.nextPath ?? context.magicLinkNextPath,
+            magicLinkInviteToken:
+              event.inviteToken !== undefined ? event.inviteToken : context.magicLinkInviteToken,
             authError: null,
             authErrorDetail: null,
             urlError: null,

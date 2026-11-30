@@ -130,8 +130,32 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
     expect(signedInClick.headers.get('location')).toBe('/person/arthur-stout');
     expect(signedInClick.headers.get('set-cookie')).toBeNull();
 
-    // 5. Anonymous recipient (Dave) clicking /invite/:token?next=/person/arthur-stout gets invite_viewer cookie and lands on /person/arthur-stout
-    const daveRes = await server.fetch(new Request(firstJson.share_url, { method: 'GET' }));
+    // 5. Anonymous recipient (Dave) opening /invite/:token?next=/person/arthur-stout in a browser lands on the Sign-In gate WITHOUT auto-starting a guest session (#133)
+    const daveLandingRes = await server.fetch(
+      new Request(firstJson.share_url, { method: 'GET', headers: { accept: 'text/html' } })
+    );
+    expect(daveLandingRes.status).toBe(200);
+    expect(daveLandingRes.headers.get('set-cookie')).toBeNull();
+    expect(daveLandingRes.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(daveLandingRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    expect((await ports.repository.getInvite(firstJson.invite.token))?.uses).toBe(0);
+
+    // Non-browser GET /invite/:token returns read-only preview JSON without setting a guest cookie
+    const daveJsonPreview = await server.fetch(new Request(firstJson.share_url, { method: 'GET' }));
+    expect(daveJsonPreview.status).toBe(200);
+    expect(daveJsonPreview.headers.get('set-cookie')).toBeNull();
+    expect(await daveJsonPreview.json()).toMatchObject({
+      status: 'active',
+      label: 'Shared by Father-in-Law',
+      next: '/person/arthur-stout',
+    });
+
+    // Clicking "View without logging in" hits GET /api/auth/invite/:token?next=/person/arthur-stout -> sets invite_viewer cookie & redirects
+    const daveRes = await server.fetch(
+      new Request(`${ORIGIN}/api/auth/invite/${firstJson.invite.token}?next=%2Fperson%2Farthur-stout`, {
+        method: 'GET',
+      })
+    );
     expect(daveRes.status).toBe(302);
     expect(daveRes.headers.get('location')).toBe('/person/arthur-stout');
     const daveCookie = daveRes.headers.get('set-cookie');
@@ -213,9 +237,18 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
     expect(headRes.status).toBe(200);
     expect((await ports.repository.getInvite(emptyJson.invite.token))?.uses).toBe(0);
 
-    // Browser navigation to unknown invite preserves safe ?next= in error redirect
-    const badInviteRes = await server.fetch(
+    // Browser navigation to unknown /invite/:token lands on 200 Sign-In gate; explicit /api/auth/invite/:token preserves safe ?next= in error redirect
+    const badLandingRes = await server.fetch(
       new Request(`${ORIGIN}/invite/inv_nonexistent?next=%2Fperson%2Farthur-stout`, {
+        method: 'GET',
+        headers: { accept: 'text/html' },
+      })
+    );
+    expect(badLandingRes.status).toBe(200);
+    expect(badLandingRes.headers.get('set-cookie')).toBeNull();
+
+    const badInviteRes = await server.fetch(
+      new Request(`${ORIGIN}/api/auth/invite/inv_nonexistent?next=%2Fperson%2Farthur-stout`, {
         method: 'GET',
         headers: { accept: 'text/html' },
       })
@@ -276,5 +309,122 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
       })
     );
     expect(capped.status).toBe(429);
+  });
+
+  it('enrolls permanent members via Email Magic Link and Google OAuth directly from /invite/:token without prior guest cookie (#133)', async () => {
+    const siteConfig = parseKinloomConfig({
+      site: { title: 'Stout Family Archive', familyName: 'Stout Family', gedcomSourceName: 'STOUT_133' },
+    });
+    const ports = createInMemoryServerPorts(siteConfig);
+    await ports.repository.createInvite({
+      token: 'inv_landing_133',
+      label: 'Shared by Micah',
+      created_by: 'admin@stout.family',
+      created_at: '2026-11-29T12:00:00.000Z',
+      expires_at: '2026-12-29T12:00:00.000Z',
+      revoked_at: null,
+      uses: 0,
+      last_used_at: null,
+    });
+
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'private',
+      ports: {
+        ...ports,
+        assetHandler: {
+          fetch: async () =>
+            new Response('<!doctype html><html><body><div id="root">SPA</div></body></html>', {
+              status: 200,
+              headers: { 'content-type': 'text/html; charset=utf-8' },
+            }),
+        },
+      },
+      sessionSecret: SESSION_SECRET,
+    });
+
+    // 1. Browser navigation to /invite/:token?next=/person/arthur-stout serves SPA HTML without setting a guest cookie
+    const landingRes = await server.fetch(
+      new Request(`${ORIGIN}/invite/inv_landing_133?next=%2Fperson%2Farthur-stout`, {
+        headers: { accept: 'text/html' },
+      })
+    );
+    expect(landingRes.status).toBe(200);
+    expect(landingRes.headers.get('set-cookie')).toBeNull();
+    expect(await landingRes.text()).toContain('SPA');
+
+    // 2. Preview endpoint returns active metadata without incrementing uses
+    const previewRes = await server.fetch(new Request(`${ORIGIN}/api/auth/invite/inv_landing_133/preview`));
+    expect(previewRes.status).toBe(200);
+    expect(await previewRes.json()).toEqual({
+      status: 'active',
+      label: 'Shared by Micah',
+      expires_at: '2026-12-29T12:00:00.000Z',
+    });
+    expect((await ports.repository.getInvite('inv_landing_133'))?.uses).toBe(0);
+
+    // 3. Email magic link request with invite_token & next enrolls permanent editor and redirects to next
+    const mlReq = await server.fetch(
+      new Request(`${ORIGIN}/api/auth/magic-link/request`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          email: 'aunt.sue@stout.family',
+          next: '/person/arthur-stout',
+          invite_token: 'inv_landing_133',
+        }),
+      })
+    );
+    expect(mlReq.status).toBe(202);
+    const sentMail = ports.emailSender.sentMessages.at(-1);
+    expect(sentMail?.toEmail).toBe('aunt.sue@stout.family');
+    expect(sentMail?.magicLinkUrl).toContain('next=%2Fperson%2Farthur-stout');
+
+    const mlVerify = await server.fetch(new Request(sentMail!.magicLinkUrl));
+    expect(mlVerify.status).toBe(302);
+    expect(mlVerify.headers.get('location')).toBe('/person/arthur-stout');
+    const sueCookie = mlVerify.headers.get('set-cookie')?.split(';')[0] ?? '';
+    expect(sueCookie).toContain(getSessionCookieName(true));
+
+    const sueUser = await ports.repository.getUser('aunt.sue@stout.family');
+    expect(sueUser?.role).toBe('editor');
+    expect(sueUser?.added_by).toBe('invite:inv_landing_133');
+
+    // 4. Google OAuth start with invite_token & next enrolls permanent editor and redirects to next
+    ports.authProvider.registerCode('code_cousin_133', {
+      email: 'cousin.sam@stout.family',
+      displayName: 'Sam Stout',
+      emailVerified: true,
+    });
+    const googleStart = await server.fetch(
+      new Request(
+        `${ORIGIN}/api/auth/google/start?next=%2Fperson%2Farthur-stout&invite_token=inv_landing_133`
+      )
+    );
+    expect(googleStart.status).toBe(302);
+    const oauthCookie = googleStart.headers.get('set-cookie')?.split(';')[0] ?? '';
+    const state = new URL(googleStart.headers.get('location') ?? '').searchParams.get('state') ?? '';
+
+    const googleCb = await server.fetch(
+      new Request(
+        `${ORIGIN}/api/auth/google/callback?code=code_cousin_133&state=${encodeURIComponent(state)}`,
+        { headers: { cookie: oauthCookie } }
+      )
+    );
+    expect(googleCb.status).toBe(302);
+    expect(googleCb.headers.get('location')).toBe('/person/arthur-stout');
+    const samUser = await ports.repository.getUser('cousin.sam@stout.family');
+    expect(samUser?.role).toBe('editor');
+    expect(samUser?.added_by).toBe('invite:inv_landing_133');
+
+    // 5. Already-authenticated member visiting /invite/:token?next=... bypasses gate directly
+    const bypassRes = await server.fetch(
+      new Request(`${ORIGIN}/invite/inv_landing_133?next=%2Fperson%2Farthur-stout`, {
+        headers: { accept: 'text/html', cookie: sueCookie },
+      })
+    );
+    expect(bypassRes.status).toBe(302);
+    expect(bypassRes.headers.get('location')).toBe('/person/arthur-stout');
+    expect(bypassRes.headers.get('set-cookie')).toBeNull();
   });
 });

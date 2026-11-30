@@ -70,7 +70,12 @@ export const authSessionActors = {
   }),
   requestMagicLink: fromPromise<
     void,
-    { email: string; inviteToken: string | null; dataSource?: ArchiveDataSource | undefined }
+    {
+      email: string;
+      inviteToken: string | null;
+      nextPath?: string | null | undefined;
+      dataSource?: ArchiveDataSource | undefined;
+    }
   >(async ({ input }) => {
     if (!input.dataSource?.requestMagicLink) {
       throw {
@@ -79,7 +84,16 @@ export const authSessionActors = {
         message: 'Email sign-in is not configured for this archive.',
       };
     }
-    await input.dataSource.requestMagicLink(input.email);
+    const hasNext = Boolean(input.nextPath && input.nextPath !== '/');
+    const hasInvite = Boolean(input.inviteToken && input.inviteToken !== 'cookie-invite');
+    if (hasNext || hasInvite) {
+      await input.dataSource.requestMagicLink(input.email, {
+        ...(hasNext && input.nextPath ? { next: input.nextPath } : {}),
+        ...(hasInvite && input.inviteToken ? { inviteToken: input.inviteToken } : {}),
+      });
+    } else {
+      await input.dataSource.requestMagicLink(input.email);
+    }
   }),
   signOutSession: fromPromise<void, { dataSource?: ArchiveDataSource | undefined }>(async ({ input }) => {
     if (input.dataSource?.logout) {

@@ -17,6 +17,7 @@ import { BlankScreenWatchdog } from './components/BlankScreenWatchdog.js';
 import { ExplorerTopBar } from './components/ExplorerTopBar.js';
 import { ScrollMemory } from './components/ScrollMemory.js';
 import { AuthStatusBanner } from './components/wiki/AuthStatusBanner.js';
+import { parseInviteRoutePath } from './components/wiki/authErrorCopy.js';
 import { PrivateArchiveGate } from './components/wiki/PrivateArchiveGate.js';
 import type { ArchiveCapabilities, ArchiveDataLoader, ArchiveSession } from './context/ArchiveDataContext.js';
 import { useArchiveData } from './context/ArchiveDataContext.js';
@@ -216,6 +217,20 @@ const RoutedAppShell: React.FC<{ siteTitle: string; baseUrl: string }> = ({ site
   const supportsPrivateAuth = Boolean(
     dataSource.requestMagicLink || authProviders.google || authProviders.magicLink
   );
+  const inviteRoute = parseInviteRoutePath(location.pathname, location.search);
+  if (inviteRoute) {
+    if (session?.principal_kind === 'user') {
+      return <Navigate to={inviteRoute.nextPath} replace />;
+    }
+    if (session !== null && supportsPrivateAuth) {
+      return (
+        <>
+          <BlankScreenWatchdog />
+          <PrivateArchiveGate inviteToken={inviteRoute.token} inviteNextPath={inviteRoute.nextPath} />
+        </>
+      );
+    }
+  }
   if (!loading && bundle === null && session?.principal_kind === 'anonymous' && supportsPrivateAuth) {
     return (
       <>

@@ -168,6 +168,14 @@ export interface AdminDataSource {
   rollbackSiteUpdate?(input: RollbackSiteUpdateRequest): Promise<SiteUpdateMutationResponse>;
 }
 
+export type InvitePreviewStatus = 'active' | 'expired' | 'revoked' | 'not_found';
+
+export interface InvitePreviewResponse {
+  readonly status: InvitePreviewStatus;
+  readonly label?: string | null;
+  readonly expires_at?: string | null;
+}
+
 export interface ArchiveDataSource {
   readonly admin?: AdminDataSource;
   loadArchive(options?: { ifNoneMatch?: string }): Promise<{
@@ -266,7 +274,10 @@ export interface ArchiveDataSource {
   postTalkComment?(entityType: EntityType, entityId: string, bodyMd: string): Promise<TalkComment>;
   deleteTalkComment?(entityType: EntityType, entityId: string, commentId: number): Promise<void>;
 
-  requestMagicLink?(email: string): Promise<{ sent: boolean }>;
+  requestMagicLink?(
+    email: string,
+    options?: { next?: string; inviteToken?: string; signal?: AbortSignal }
+  ): Promise<{ sent: boolean }>;
   logout?(): Promise<void>;
 
   loadPronunciations?(options?: { signal?: AbortSignal }): Promise<PronunciationLexicon | undefined>;
@@ -279,7 +290,9 @@ export interface ArchiveDataSource {
     input: GeneratePronunciationAudioInput,
     options?: { signal?: AbortSignal }
   ): Promise<GeneratedPronunciationAudioResult>;
-  getGoogleSignInUrl?(returnTo?: string, options?: { selectAccount?: boolean }): string;
+  getGoogleSignInUrl?(returnTo?: string, options?: { selectAccount?: boolean; inviteToken?: string }): string;
+  previewInvite?(token: string, options?: { signal?: AbortSignal }): Promise<InvitePreviewResponse>;
+  getInviteGuestPreviewUrl?(token: string, nextPath?: string): string;
   getOrCreatePersonalShareInvite?(input?: {
     next?: string;
     label?: string;

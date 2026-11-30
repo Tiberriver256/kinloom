@@ -206,6 +206,38 @@ describe('Cloudflare Worker behavioral lifecycle (talk, admin D1 store, and stat
       );
       expect(listInvites.status).toBe(200);
 
+      // Issue #133: Unauthenticated browser on /invite/:token gets SPA Sign-In gate (200, no Set-Cookie)
+      const inviteLanding = await worker.fetch(
+        new Request(`${CONTRACT_TEST_ORIGIN}/invite/${createdInv.invite.token}?next=%2Ftree`, {
+          headers: { accept: 'text/html' },
+        }),
+        env
+      );
+      expect(inviteLanding.status).toBe(200);
+      expect(inviteLanding.headers.get('set-cookie')).toBeNull();
+      expect(inviteLanding.headers.get('referrer-policy')).toBe('no-referrer');
+      expect(inviteLanding.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+
+      const invitePreviewActive = await worker.fetch(
+        new Request(`${CONTRACT_TEST_ORIGIN}/api/auth/invite/${createdInv.invite.token}/preview`),
+        env
+      );
+      expect(invitePreviewActive.status).toBe(200);
+      expect(await invitePreviewActive.json()).toMatchObject({
+        status: 'active',
+        label: 'Cousin Invite',
+      });
+
+      // Authenticated member bypasses invite gate straight to sanitized ?next=
+      const inviteBypass = await worker.fetch(
+        new Request(`${CONTRACT_TEST_ORIGIN}/invite/${createdInv.invite.token}?next=%2Ftree`, {
+          headers: { accept: 'text/html', cookie: adminCookie },
+        }),
+        env
+      );
+      expect(inviteBypass.status).toBe(302);
+      expect(inviteBypass.headers.get('location')).toBe('/tree');
+
       const revokeInvite = await worker.fetch(
         new Request(`${CONTRACT_TEST_ORIGIN}/api/admin/invites/${createdInv.invite.token}`, {
           method: 'DELETE',
@@ -214,6 +246,17 @@ describe('Cloudflare Worker behavioral lifecycle (talk, admin D1 store, and stat
         env
       );
       expect(revokeInvite.status).toBe(204);
+
+      const invitePreviewRevoked = await worker.fetch(
+        new Request(`${CONTRACT_TEST_ORIGIN}/api/auth/invite/${createdInv.invite.token}/preview`),
+        env
+      );
+      expect(invitePreviewRevoked.status).toBe(200);
+      expect(await invitePreviewRevoked.json()).toEqual({
+        status: 'revoked',
+        label: null,
+        expires_at: null,
+      });
 
       const createTok = await worker.fetch(
         new Request(`${CONTRACT_TEST_ORIGIN}/api/admin/agent-tokens`, {

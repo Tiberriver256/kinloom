@@ -211,3 +211,61 @@ export function getCleanNextPath(): string {
   }
   return stripAuthErrorParams(window.location.pathname, window.location.search);
 }
+
+export function sanitizeUiNextPath(rawNext: string | null | undefined): string {
+  const trimmed = rawNext?.trim() ?? '';
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\')) {
+    return '/';
+  }
+  const parsed = new URL(trimmed, 'https://kinloom.local');
+  if (
+    parsed.pathname === '/api' ||
+    parsed.pathname.startsWith('/api/') ||
+    parsed.pathname === '/invite' ||
+    parsed.pathname.startsWith('/invite/')
+  ) {
+    return '/';
+  }
+  return stripAuthErrorParams(parsed.pathname, parsed.search, parsed.hash);
+}
+
+export function parseInviteRoutePath(
+  pathname: string,
+  search = ''
+): { readonly token: string; readonly nextPath: string } | null {
+  const segments = pathname.split('/').filter(Boolean);
+  const rawToken = segments[1];
+  if (segments.length !== 2 || segments[0] !== 'invite' || !rawToken) {
+    return null;
+  }
+  let token: string;
+  try {
+    token = decodeURIComponent(rawToken).trim();
+  } catch {
+    return null;
+  }
+  if (!token) {
+    return null;
+  }
+  const params = new URLSearchParams(search);
+  return {
+    token,
+    nextPath: sanitizeUiNextPath(params.get('next')),
+  };
+}
+
+export function formatInviteExpiryDate(isoDate: string | null | undefined): string | null {
+  if (!isoDate) {
+    return null;
+  }
+  const ms = Date.parse(isoDate);
+  if (Number.isNaN(ms)) {
+    return null;
+  }
+  return new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(new Date(ms));
+}
