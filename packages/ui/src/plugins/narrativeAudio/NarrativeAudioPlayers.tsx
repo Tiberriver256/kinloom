@@ -1,4 +1,5 @@
 import type React from 'react';
+import { useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { formatDurationSeconds } from '../../components/MediaPlayer.js';
 import { cx } from '../../lib/cx.js';
@@ -9,6 +10,34 @@ import {
   resolveNarrativeAudioLabels,
   useNarrativeAudio,
 } from './audioContext.js';
+
+/**
+ * Optically centered Play / Pause SVG icon:
+ * - Play polygon (`points="5,2.8 14,8 5,13.2"` in `0 0 16 16`) shifts +1.5 units (+16.67% of width 9)
+ *   rightward from its rectangular bounding box (`3.5..12.5`) so its centroid `(8, 8)` sits dead-center.
+ * - Pause bars (`x=4.25` and `x=9.25`, width `2.5`) sit geometrically centered at `8.0`.
+ */
+const TransportPlayPauseIcon: React.FC<{ readonly playing: boolean }> = ({ playing }) => (
+  <svg
+    className={cx(audioPluginStyles, 'narrative-audio-transport-icon')}
+    width="15"
+    height="15"
+    viewBox="0 0 16 16"
+    fill="currentColor"
+    aria-hidden="true"
+    focusable="false"
+    data-icon={playing ? 'pause' : 'play'}
+  >
+    {playing ? (
+      <>
+        <rect x="4.25" y="3" width="2.5" height="10" rx="0.75" />
+        <rect x="9.25" y="3" width="2.5" height="10" rx="0.75" />
+      </>
+    ) : (
+      <polygon points="5,2.8 14,8 5,13.2" />
+    )}
+  </svg>
+);
 
 const DownloadIcon: React.FC = () => (
   <svg
@@ -30,10 +59,28 @@ const DownloadIcon: React.FC = () => (
   </svg>
 );
 
+function computeScrubSecondsFromPointer(
+  element: HTMLElement,
+  clientX: number,
+  totalSec: number
+): number | null {
+  if (totalSec <= 0) {
+    return null;
+  }
+  const rect = element.getBoundingClientRect();
+  if (rect.width <= 0) {
+    return null;
+  }
+  const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+  return Math.round(ratio * totalSec);
+}
+
 export const NarrativeAudioMarginBar: React.FC<{ readonly track: ActiveNarrativeAudioTrack }> = ({
   track,
 }) => {
   const audio = useNarrativeAudio();
+  const activePointerIdRef = useRef<number | null>(null);
+
   if (!audio) {
     return null;
   }
@@ -74,7 +121,7 @@ export const NarrativeAudioMarginBar: React.FC<{ readonly track: ActiveNarrative
         aria-label={isPlayingThis ? `Pause ${track.narrativeTitle}` : `Listen to ${track.narrativeTitle}`}
         aria-pressed={isPlayingThis}
       >
-        <span aria-hidden="true">{isPlayingThis ? '❚❚' : '▶'}</span>
+        <TransportPlayPauseIcon playing={isPlayingThis} />
       </button>
 
       <div className={cx(audioPluginStyles, 'narrative-audio-bar-main')}>
@@ -88,11 +135,52 @@ export const NarrativeAudioMarginBar: React.FC<{ readonly track: ActiveNarrative
             {inNotes ? "Editor's Notes" : labels.marginLabel}
           </span>
           <span className={cx(audioPluginStyles, 'narrative-audio-time')}>
-            {totalLabel ? `${currentLabel} / ${totalLabel}` : currentLabel}
+            {totalLabel ? `${currentLabel}\u00A0/\u00A0${totalLabel}` : currentLabel}
           </span>
         </div>
 
-        <div className={cx(audioPluginStyles, 'narrative-audio-scrub-wrap')}>
+        <div
+          className={cx(
+            audioPluginStyles,
+            totalSec <= 0 ? 'narrative-audio-scrub-wrap is-disabled' : 'narrative-audio-scrub-wrap'
+          )}
+          onPointerDown={(event) => {
+            if (totalSec <= 0 || (event.pointerType === 'mouse' && event.button !== 0)) {
+              return;
+            }
+            activePointerIdRef.current = event.pointerId;
+            event.currentTarget.setPointerCapture?.(event.pointerId);
+            const targetSec = computeScrubSecondsFromPointer(event.currentTarget, event.clientX, totalSec);
+            if (targetSec !== null) {
+              audio.seekTrack(track, targetSec);
+            }
+          }}
+          onPointerMove={(event) => {
+            if (activePointerIdRef.current !== event.pointerId) {
+              return;
+            }
+            const targetSec = computeScrubSecondsFromPointer(event.currentTarget, event.clientX, totalSec);
+            if (targetSec !== null) {
+              audio.seekTrack(track, targetSec);
+            }
+          }}
+          onPointerUp={(event) => {
+            if (activePointerIdRef.current === event.pointerId) {
+              activePointerIdRef.current = null;
+              if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+                event.currentTarget.releasePointerCapture(event.pointerId);
+              }
+            }
+          }}
+          onPointerCancel={(event) => {
+            if (activePointerIdRef.current === event.pointerId) {
+              activePointerIdRef.current = null;
+              if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+                event.currentTarget.releasePointerCapture(event.pointerId);
+              }
+            }
+          }}
+        >
           <div className={cx(audioPluginStyles, 'narrative-audio-scrub-track')} aria-hidden="true">
             <div
               className={cx(audioPluginStyles, 'narrative-audio-scrub-bg-story')}
@@ -192,6 +280,8 @@ export const NarrativeAudioMarginBar: React.FC<{ readonly track: ActiveNarrative
 
 export const NarrativeAudioDock: React.FC = () => {
   const audio = useNarrativeAudio();
+  const dockPointerIdRef = useRef<number | null>(null);
+
   if (!audio?.activeTrack) {
     return null;
   }
@@ -211,13 +301,66 @@ export const NarrativeAudioDock: React.FC = () => {
       data-testid="narrative-audio-dock"
       aria-label="Persistent narrative audio player"
     >
-      <div className={cx(audioPluginStyles, 'narrative-audio-dock-progress')} aria-hidden="true">
-        <div
-          className={cx(
-            audioPluginStyles,
-            `narrative-audio-dock-progress-fill ${inNotes ? 'is-notes' : 'is-story'}`
-          )}
-          style={{ width: `${pct}%` }}
+      <div
+        className={cx(audioPluginStyles, 'narrative-audio-dock-progress-wrap')}
+        onPointerDown={(event) => {
+          if (duration <= 0 || (event.pointerType === 'mouse' && event.button !== 0)) {
+            return;
+          }
+          dockPointerIdRef.current = event.pointerId;
+          event.currentTarget.setPointerCapture?.(event.pointerId);
+          const targetSec = computeScrubSecondsFromPointer(event.currentTarget, event.clientX, duration);
+          if (targetSec !== null) {
+            audio.seek(targetSec);
+          }
+        }}
+        onPointerMove={(event) => {
+          if (dockPointerIdRef.current !== event.pointerId) {
+            return;
+          }
+          const targetSec = computeScrubSecondsFromPointer(event.currentTarget, event.clientX, duration);
+          if (targetSec !== null) {
+            audio.seek(targetSec);
+          }
+        }}
+        onPointerUp={(event) => {
+          if (dockPointerIdRef.current === event.pointerId) {
+            dockPointerIdRef.current = null;
+            if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+              event.currentTarget.releasePointerCapture(event.pointerId);
+            }
+          }
+        }}
+        onPointerCancel={(event) => {
+          if (dockPointerIdRef.current === event.pointerId) {
+            dockPointerIdRef.current = null;
+            if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+              event.currentTarget.releasePointerCapture(event.pointerId);
+            }
+          }
+        }}
+      >
+        <div className={cx(audioPluginStyles, 'narrative-audio-dock-progress')} aria-hidden="true">
+          <div
+            className={cx(
+              audioPluginStyles,
+              `narrative-audio-dock-progress-fill ${inNotes ? 'is-notes' : 'is-story'}`
+            )}
+            style={{ width: `${pct}%` }}
+          />
+        </div>
+        <input
+          type="range"
+          min={0}
+          max={duration > 0 ? duration : 100}
+          step={1}
+          value={Math.min(currentTime, duration > 0 ? duration : 100)}
+          disabled={duration <= 0}
+          className={cx(audioPluginStyles, 'narrative-audio-scrub-input')}
+          aria-label={`Seek active narration for ${activeTrack.narrativeTitle}`}
+          onChange={(event) => {
+            audio.seek(Number(event.target.value));
+          }}
         />
       </div>
 
@@ -250,7 +393,7 @@ export const NarrativeAudioDock: React.FC = () => {
             <div className={cx(audioPluginStyles, 'narrative-audio-dock-sub')}>
               {inNotes ? "Editor's Notes" : labels.dockLabel}
               {' · '}
-              <span>{totalLabel ? `${currentLabel} / ${totalLabel}` : currentLabel}</span>
+              <span>{totalLabel ? `${currentLabel}\u00A0/\u00A0${totalLabel}` : currentLabel}</span>
             </div>
             {playbackError && (
               <div
@@ -267,7 +410,7 @@ export const NarrativeAudioDock: React.FC = () => {
         <div className={cx(audioPluginStyles, 'narrative-audio-dock-controls')}>
           <button
             type="button"
-            className={cx(audioPluginStyles, 'narrative-audio-dock-btn')}
+            className={cx(audioPluginStyles, 'narrative-audio-dock-btn narrative-audio-skip-btn')}
             onClick={() => {
               audio.skip(-15);
             }}
@@ -284,11 +427,11 @@ export const NarrativeAudioDock: React.FC = () => {
             aria-label={isPlaying ? 'Pause narration' : 'Resume narration'}
             aria-pressed={isPlaying}
           >
-            <span aria-hidden="true">{isPlaying ? '❚❚' : '▶'}</span>
+            <TransportPlayPauseIcon playing={isPlaying} />
           </button>
           <button
             type="button"
-            className={cx(audioPluginStyles, 'narrative-audio-dock-btn')}
+            className={cx(audioPluginStyles, 'narrative-audio-dock-btn narrative-audio-skip-btn')}
             onClick={() => {
               audio.skip(15);
             }}

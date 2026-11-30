@@ -8,6 +8,7 @@ import { cx } from '../../lib/cx.js';
 import {
   formatRecipeCourseLabel,
   formatTotalRecipeDuration,
+  formatWithNonBreakingUnits,
   type UiRecipeSummary,
 } from '../../lib/recipesModel.js';
 import { useKinloomPlugins } from '../PluginContext.js';
@@ -87,7 +88,9 @@ export const PersonRecipesSlot: React.FC<PersonRecipesSlotProps> = ({ person }) 
       </div>
       <div className={cx(recipeStyles, 'recipe-slot-grid')}>
         {recipes.map((recipe) => {
-          const totalTime = formatTotalRecipeDuration(recipe.prep_minutes, recipe.cook_minutes);
+          const totalTime = formatWithNonBreakingUnits(
+            formatTotalRecipeDuration(recipe.prep_minutes, recipe.cook_minutes)
+          );
           return (
             <Link
               key={recipe.id}
@@ -106,8 +109,8 @@ export const PersonRecipesSlot: React.FC<PersonRecipesSlotProps> = ({ person }) 
                       : 'recipe-slot-star'
                   )}
                 >
-                  <span aria-hidden="true">{recipe.viewer_has_starred ? '★' : '☆'}</span> {recipe.star_count}{' '}
-                  {recipe.star_count === 1 ? 'star' : 'stars'}
+                  <span aria-hidden="true">{recipe.viewer_has_starred ? '★' : '☆'}</span>{' '}
+                  {`${recipe.star_count}\u00A0${recipe.star_count === 1 ? 'star' : 'stars'}`}
                 </span>
               </span>
               <span className={cx(recipeStyles, 'recipe-slot-mini-title')}>{recipe.title}</span>
@@ -172,7 +175,7 @@ export const IndexRecipesWidget: React.FC = () => {
 
   useEffect(() => {
     return subscribePluginSettings(RECIPES_SERVER_PLUGIN_ID, (evt) => {
-      const nextShow = evt.snapshot?.values['show_home_widget'];
+      const nextShow = evt.snapshot ? Reflect.get(evt.snapshot.values, 'show_home_widget') : undefined;
       if (typeof nextShow === 'boolean') {
         setAllowedByServer(nextShow);
         if (!nextShow) {
@@ -241,8 +244,8 @@ export const IndexRecipesWidget: React.FC = () => {
                   recipe.viewer_has_starred ? 'recipe-slot-star recipe-slot-star-active' : 'recipe-slot-star'
                 )}
               >
-                <span aria-hidden="true">{recipe.viewer_has_starred ? '★' : '☆'}</span> {recipe.star_count}{' '}
-                {recipe.star_count === 1 ? 'star' : 'stars'}
+                <span aria-hidden="true">{recipe.viewer_has_starred ? '★' : '☆'}</span>{' '}
+                {`${recipe.star_count}\u00A0${recipe.star_count === 1 ? 'star' : 'stars'}`}
               </span>
             </span>
             <span className={cx(recipeStyles, 'recipe-slot-mini-title')}>{recipe.title}</span>

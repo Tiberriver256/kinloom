@@ -2,7 +2,7 @@ import type React from 'react';
 import { useEffect, useId, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArchivalBanner, ArchivalPageShell } from '../../components/ArchivalLayout.js';
-import { ArchivalEmptyState, ArchivalToast } from '../../components/ArchivalPrimitives.js';
+import { ArchivalEmptyState, ArchivalModal, ArchivalToast } from '../../components/ArchivalPrimitives.js';
 import { ExplorerTopBar } from '../../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../../components/KinloomFooter.js';
 import { cx } from '../../lib/cx.js';
@@ -27,8 +27,12 @@ export const RecipeEditorPage: React.FC<RecipeEditorPageProps> = ({ mode }) => {
   const [loading, setLoading] = useState<boolean>(mode === 'edit');
   const [notFound, setNotFound] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [editorDirty, setEditorDirty] = useState<boolean>(false);
+  const [confirmLeaveOpen, setConfirmLeaveOpen] = useState<boolean>(false);
 
   useEffect(() => {
+    setEditorDirty(false);
+    setConfirmLeaveOpen(false);
     if (mode === 'create') {
       setLoading(false);
       setNotFound(false);
@@ -88,7 +92,16 @@ export const RecipeEditorPage: React.FC<RecipeEditorPageProps> = ({ mode }) => {
       <ExplorerTopBar />
       <ArchivalPageShell variant="wide">
         <div className={cx(recipeStyles, 'recipe-detail-topbar')}>
-          <Link to={returnPath} className={cx(recipeStyles, 'recipe-back-link')}>
+          <Link
+            to={returnPath}
+            className={cx(recipeStyles, 'recipe-back-link')}
+            onClick={(event) => {
+              if (editorDirty) {
+                event.preventDefault();
+                setConfirmLeaveOpen(true);
+              }
+            }}
+          >
             {mode === 'edit' && detail ? '← Back to Recipe Card' : '← Back to Recipe Box'}
           </Link>
         </div>
@@ -166,6 +179,7 @@ export const RecipeEditorPage: React.FC<RecipeEditorPageProps> = ({ mode }) => {
           <RecipeEditorForm
             mode="create"
             headingId={headingId}
+            onDirtyChange={setEditorDirty}
             onSubmitCreate={async (payload) => {
               const res = await client.createRecipe?.(payload);
               if (!res) {
@@ -174,9 +188,11 @@ export const RecipeEditorPage: React.FC<RecipeEditorPageProps> = ({ mode }) => {
               return res.recipe;
             }}
             onSaved={(created) => {
+              setEditorDirty(false);
               void navigate(`${basePath}/${encodeURIComponent(created.slug)}`);
             }}
             onCancel={() => {
+              setEditorDirty(false);
               void navigate(basePath);
             }}
           />
@@ -188,6 +204,7 @@ export const RecipeEditorPage: React.FC<RecipeEditorPageProps> = ({ mode }) => {
             headingId={headingId}
             initialRecipe={detail.recipe}
             photos={detail.photos}
+            onDirtyChange={setEditorDirty}
             onSubmitUpdate={async (payload) => {
               const res = await client.updateRecipe?.(detail.recipe.slug, payload);
               if (!res) {
@@ -196,13 +213,49 @@ export const RecipeEditorPage: React.FC<RecipeEditorPageProps> = ({ mode }) => {
               return res.recipe;
             }}
             onSaved={(updated) => {
+              setEditorDirty(false);
               void navigate(`${basePath}/${encodeURIComponent(updated.slug)}`);
             }}
             onCancel={() => {
+              setEditorDirty(false);
               void navigate(returnPath);
             }}
           />
         )}
+
+        <ArchivalModal
+          open={confirmLeaveOpen}
+          title="Discard unsaved changes?"
+          onClose={() => {
+            setConfirmLeaveOpen(false);
+          }}
+        >
+          <p className={cx(recipeStyles, 'recipe-detail-summary')}>
+            You have unsaved edits to this recipe. Leaving now will discard them.
+          </p>
+          <div className={cx(recipeStyles, 'recipe-conflict-actions')}>
+            <button
+              type="button"
+              className={cx(recipeStyles, 'recipe-photo-mini-btn recipe-photo-mini-btn-danger')}
+              onClick={() => {
+                setConfirmLeaveOpen(false);
+                setEditorDirty(false);
+                void navigate(returnPath);
+              }}
+            >
+              Discard Changes
+            </button>
+            <button
+              type="button"
+              className={cx(recipeStyles, 'recipe-clear-btn')}
+              onClick={() => {
+                setConfirmLeaveOpen(false);
+              }}
+            >
+              Keep Editing
+            </button>
+          </div>
+        </ArchivalModal>
       </ArchivalPageShell>
       <KinloomFooter />
     </div>

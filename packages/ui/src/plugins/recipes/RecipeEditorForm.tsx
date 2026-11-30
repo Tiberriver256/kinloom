@@ -23,6 +23,7 @@ import {
   moveDraftListItem,
   parseUiRecipeVersionConflict,
   type RecipeEditorDraft,
+  type RecipeFieldErrors,
   recipeDetailToEditorDraft,
   removeDraftTag,
   UI_RECIPE_CARD_SIDE_LABELS,
@@ -44,6 +45,7 @@ export interface RecipeEditorFormProps {
   readonly headingId: string;
   readonly initialRecipe?: UiRecipeDetail | null;
   readonly photos?: readonly UiRecipePhoto[];
+  readonly onDirtyChange?: (dirty: boolean) => void;
   readonly onSubmitCreate?: (payload: UiCreateRecipePayload) => Promise<UiRecipeDetail>;
   readonly onSubmitUpdate?: (payload: UiUpdateRecipePayload) => Promise<UiRecipeDetail>;
   readonly onSaved: (recipe: UiRecipeDetail) => void;
@@ -55,6 +57,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
   headingId,
   initialRecipe = null,
   photos = [],
+  onDirtyChange,
   onSubmitCreate,
   onSubmitUpdate,
   onSaved,
@@ -83,7 +86,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
   const [baseline, setBaseline] = useState<RecipeEditorDraft>(initialDraft);
   const [draft, setDraft] = useState<RecipeEditorDraft>(initialDraft);
   const [expectedVersion, setExpectedVersion] = useState<number>(initialRecipe?.version ?? 1);
-  const [fieldErrors, setFieldErrors] = useState<Readonly<Record<string, string>>>({});
+  const [fieldErrors, setFieldErrors] = useState<Readonly<RecipeFieldErrors>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [conflict, setConflict] = useState<UiRecipeVersionConflictDetails | null>(null);
   const [submitting, setSubmitting] = useState<boolean>(false);
@@ -97,6 +100,8 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
 
   const nextRowSeqRef = useRef<number>(100);
   const pendingFocusRef = useRef<string | null>(null);
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  onDirtyChangeRef.current = onDirtyChange;
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const slugInputRef = useRef<HTMLInputElement | null>(null);
   const prepInputRef = useRef<HTMLInputElement | null>(null);
@@ -114,6 +119,13 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
   }, [initialDraft, initialRecipe]);
 
   const isDirty = useMemo(() => isRecipeDraftDirty(draft, baseline), [draft, baseline]);
+
+  useEffect(() => {
+    onDirtyChangeRef.current?.(isDirty);
+    return (): void => {
+      onDirtyChangeRef.current?.(false);
+    };
+  }, [isDirty]);
 
   useEffect(() => {
     if (!isDirty || typeof window === 'undefined') {
@@ -200,8 +212,8 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
     });
   };
 
-  const validateSingleFieldOnBlur = (key: string): void => {
-    const check = validateRecipeDraft(draft);
+  const validateSingleFieldOnBlur = (key: string, nextDraft?: RecipeEditorDraft): void => {
+    const check = validateRecipeDraft(nextDraft ?? draft);
     if (check.ok) {
       clearFieldError(key);
       return;
@@ -214,20 +226,20 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
     }
   };
 
-  const focusFirstInvalidField = (errors: Readonly<Record<string, string>>): void => {
-    if (errors['title']) {
+  const focusFirstInvalidField = (errors: Readonly<RecipeFieldErrors>): void => {
+    if (errors.title) {
       titleInputRef.current?.focus();
       return;
     }
-    if (errors['slug']) {
+    if (errors.slug) {
       slugInputRef.current?.focus();
       return;
     }
-    if (errors['prep_minutes']) {
+    if (errors.prep_minutes) {
       prepInputRef.current?.focus();
       return;
     }
-    if (errors['cook_minutes']) {
+    if (errors.cook_minutes) {
       cookInputRef.current?.focus();
       return;
     }
@@ -550,8 +562,8 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                 minLength={2}
                 maxLength={140}
                 value={draft.title}
-                aria-invalid={fieldErrors['title'] ? 'true' : 'false'}
-                aria-describedby={fieldErrors['title'] ? `${titleInputId}-error` : undefined}
+                aria-invalid={fieldErrors.title ? 'true' : 'false'}
+                aria-describedby={fieldErrors.title ? `${titleInputId}-error` : undefined}
                 placeholder="e.g. Oatmeal Honey Biscuits"
                 className={cx(recipeStyles, 'recipe-filter-input')}
                 onChange={(e) => {
@@ -559,12 +571,17 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                   clearFieldError('title');
                 }}
                 onBlur={() => {
-                  validateSingleFieldOnBlur('title');
+                  const trimmed = draft.title.trim();
+                  const next = trimmed !== draft.title ? { ...draft, title: trimmed } : draft;
+                  if (next !== draft) {
+                    setDraft(next);
+                  }
+                  validateSingleFieldOnBlur('title', next);
                 }}
               />
-              {fieldErrors['title'] && (
+              {fieldErrors.title && (
                 <p id={`${titleInputId}-error`} className={cx(recipeStyles, 'recipe-field-error')}>
-                  Error: {fieldErrors['title']}
+                  Error: {fieldErrors.title}
                 </p>
               )}
             </div>
@@ -611,9 +628,9 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                   autoCapitalize="none"
                   spellCheck={false}
                   value={draft.slug}
-                  aria-invalid={fieldErrors['slug'] ? 'true' : 'false'}
+                  aria-invalid={fieldErrors.slug ? 'true' : 'false'}
                   aria-describedby={
-                    fieldErrors['slug'] ? `${slugInputId}-hint ${slugInputId}-error` : `${slugInputId}-hint`
+                    fieldErrors.slug ? `${slugInputId}-hint ${slugInputId}-error` : `${slugInputId}-hint`
                   }
                   placeholder="oatmeal-honey-biscuits"
                   className={cx(recipeStyles, 'recipe-filter-input')}
@@ -622,12 +639,17 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                     clearFieldError('slug');
                   }}
                   onBlur={() => {
-                    validateSingleFieldOnBlur('slug');
+                    const trimmed = draft.slug.trim();
+                    const next = trimmed !== draft.slug ? { ...draft, slug: trimmed } : draft;
+                    if (next !== draft) {
+                      setDraft(next);
+                    }
+                    validateSingleFieldOnBlur('slug', next);
                   }}
                 />
-                {fieldErrors['slug'] && (
+                {fieldErrors.slug && (
                   <p id={`${slugInputId}-error`} className={cx(recipeStyles, 'recipe-field-error')}>
-                    Error: {fieldErrors['slug']}
+                    Error: {fieldErrors.slug}
                   </p>
                 )}
               </div>
@@ -643,18 +665,21 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                 rows={2}
                 maxLength={400}
                 value={draft.summary}
-                aria-invalid={fieldErrors['summary'] ? 'true' : 'false'}
-                aria-describedby={fieldErrors['summary'] ? `${summaryInputId}-error` : undefined}
+                aria-invalid={fieldErrors.summary ? 'true' : 'false'}
+                aria-describedby={fieldErrors.summary ? `${summaryInputId}-error` : undefined}
                 placeholder="One-line description displayed on catalog cards."
                 className={cx(recipeStyles, 'recipe-editor-textarea')}
                 onChange={(e) => {
                   setDraft((prev) => ({ ...prev, summary: e.target.value }));
                   clearFieldError('summary');
                 }}
+                onBlur={() => {
+                  validateSingleFieldOnBlur('summary');
+                }}
               />
-              {fieldErrors['summary'] && (
+              {fieldErrors.summary && (
                 <p id={`${summaryInputId}-error`} className={cx(recipeStyles, 'recipe-field-error')}>
-                  Error: {fieldErrors['summary']}
+                  Error: {fieldErrors.summary}
                 </p>
               )}
             </div>
@@ -675,8 +700,8 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                   type="text"
                   inputMode="numeric"
                   value={draft.prep_minutes}
-                  aria-invalid={fieldErrors['prep_minutes'] ? 'true' : 'false'}
-                  aria-describedby={fieldErrors['prep_minutes'] ? `${prepInputId}-error` : undefined}
+                  aria-invalid={fieldErrors.prep_minutes ? 'true' : 'false'}
+                  aria-describedby={fieldErrors.prep_minutes ? `${prepInputId}-error` : undefined}
                   placeholder="15"
                   className={cx(recipeStyles, 'recipe-filter-input')}
                   onChange={(e) => {
@@ -687,9 +712,9 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                     validateSingleFieldOnBlur('prep_minutes');
                   }}
                 />
-                {fieldErrors['prep_minutes'] && (
+                {fieldErrors.prep_minutes && (
                   <p id={`${prepInputId}-error`} className={cx(recipeStyles, 'recipe-field-error')}>
-                    Error: {fieldErrors['prep_minutes']}
+                    Error: {fieldErrors.prep_minutes}
                   </p>
                 )}
               </div>
@@ -705,8 +730,8 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                   type="text"
                   inputMode="numeric"
                   value={draft.cook_minutes}
-                  aria-invalid={fieldErrors['cook_minutes'] ? 'true' : 'false'}
-                  aria-describedby={fieldErrors['cook_minutes'] ? `${cookInputId}-error` : undefined}
+                  aria-invalid={fieldErrors.cook_minutes ? 'true' : 'false'}
+                  aria-describedby={fieldErrors.cook_minutes ? `${cookInputId}-error` : undefined}
                   placeholder="25"
                   className={cx(recipeStyles, 'recipe-filter-input')}
                   onChange={(e) => {
@@ -717,9 +742,9 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                     validateSingleFieldOnBlur('cook_minutes');
                   }}
                 />
-                {fieldErrors['cook_minutes'] && (
+                {fieldErrors.cook_minutes && (
                   <p id={`${cookInputId}-error`} className={cx(recipeStyles, 'recipe-field-error')}>
-                    Error: {fieldErrors['cook_minutes']}
+                    Error: {fieldErrors.cook_minutes}
                   </p>
                 )}
               </div>
@@ -738,6 +763,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                   className={cx(recipeStyles, 'recipe-filter-input')}
                   onChange={(e) => {
                     setDraft((prev) => ({ ...prev, servings: e.target.value }));
+                    clearFieldError('servings');
                   }}
                 />
               </div>
@@ -758,6 +784,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                   className={cx(recipeStyles, 'recipe-filter-input')}
                   onChange={(e) => {
                     setDraft((prev) => ({ ...prev, source_era: e.target.value }));
+                    clearFieldError('source_era');
                   }}
                 />
               </div>
@@ -776,6 +803,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                   className={cx(recipeStyles, 'recipe-filter-input')}
                   onChange={(e) => {
                     setDraft((prev) => ({ ...prev, provenance_note: e.target.value }));
+                    clearFieldError('provenance_note');
                   }}
                 />
               </div>
@@ -860,8 +888,8 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                   type="text"
                   maxLength={40}
                   value={tagInput}
-                  aria-invalid={tagError || fieldErrors['tags'] ? 'true' : 'false'}
-                  aria-describedby={tagError || fieldErrors['tags'] ? `${tagInputId}-error` : undefined}
+                  aria-invalid={tagError || fieldErrors.tags ? 'true' : 'false'}
+                  aria-describedby={tagError || fieldErrors.tags ? `${tagInputId}-error` : undefined}
                   placeholder="e.g. holiday, heirloom, winter"
                   className={cx(recipeStyles, 'recipe-filter-input')}
                   onChange={(e) => {
@@ -880,9 +908,9 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                 Add Tag
               </button>
             </div>
-            {(tagError || fieldErrors['tags']) && (
+            {(tagError || fieldErrors.tags) && (
               <p id={`${tagInputId}-error`} className={cx(recipeStyles, 'recipe-field-error')}>
-                Error: {tagError ?? fieldErrors['tags']}
+                Error: {tagError ?? fieldErrors.tags}
               </p>
             )}
             {draft.tags.length > 0 && (
@@ -1034,6 +1062,9 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                               ),
                             }));
                             clearFieldError(errKey);
+                          }}
+                          onBlur={() => {
+                            validateSingleFieldOnBlur(errKey);
                           }}
                         />
                       </div>
@@ -1195,6 +1226,9 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                           }));
                           clearFieldError(errKey);
                         }}
+                        onBlur={() => {
+                          validateSingleFieldOnBlur(errKey);
+                        }}
                       />
                       {rowError && (
                         <p id={`${step.id}-inst-error`} className={cx(recipeStyles, 'recipe-field-error')}>
@@ -1267,9 +1301,9 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                   rows={6}
                   maxLength={16000}
                   value={draft.story_md}
-                  aria-invalid={fieldErrors['story_md'] ? 'true' : 'false'}
+                  aria-invalid={fieldErrors.story_md ? 'true' : 'false'}
                   aria-describedby={
-                    fieldErrors['story_md']
+                    fieldErrors.story_md
                       ? `${storyTextareaId}-hint ${storyTextareaId}-error`
                       : `${storyTextareaId}-hint`
                   }
@@ -1280,9 +1314,9 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                     clearFieldError('story_md');
                   }}
                 />
-                {fieldErrors['story_md'] && (
+                {fieldErrors.story_md && (
                   <p id={`${storyTextareaId}-error`} className={cx(recipeStyles, 'recipe-field-error')}>
-                    Error: {fieldErrors['story_md']}
+                    Error: {fieldErrors.story_md}
                   </p>
                 )}
               </div>

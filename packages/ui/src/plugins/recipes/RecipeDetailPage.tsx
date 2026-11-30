@@ -21,7 +21,12 @@ import {
   formatRecipeDuration,
   formatRecipeIngredientLine,
   formatTotalRecipeDuration,
+  formatWithNonBreakingUnits,
   groupRecipeIngredients,
+  RECIPE_SCALE_FACTORS,
+  type RecipeScaleFactor,
+  scaleRecipeIngredient,
+  scaleRecipeServingsLabel,
   UI_RECIPE_CARD_SIDE_LABELS,
   UI_RECIPE_CARD_SIDES,
   type UiRecipeCardSide,
@@ -49,6 +54,13 @@ interface PhotoFeedbackBanner {
   readonly message: string;
 }
 
+const SCALE_LABELS: Readonly<Record<RecipeScaleFactor, string>> = {
+  0.5: '½×',
+  1: '1×',
+  2: '2×',
+  3: '3×',
+};
+
 export const RecipeDetailPage: React.FC = () => {
   const { slug } = useParams<{ slug: string }>();
   const navigate = useNavigate();
@@ -63,6 +75,7 @@ export const RecipeDetailPage: React.FC = () => {
   const [notFound, setNotFound] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [checkedIds, setCheckedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [scaleFactor, setScaleFactor] = useState<RecipeScaleFactor>(1);
   const [activePhotoIndex, setActivePhotoIndex] = useState<number | null>(null);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState<boolean>(false);
   const [deletingRecipe, setDeletingRecipe] = useState<boolean>(false);
@@ -90,6 +103,7 @@ export const RecipeDetailPage: React.FC = () => {
     setNotFound(false);
     setError(null);
     setCheckedIds(new Set());
+    setScaleFactor(1);
     setActivePhotoIndex(null);
     setPhotoAction({ kind: 'idle' });
     setPhotoFeedback(null);
@@ -613,7 +627,7 @@ export const RecipeDetailPage: React.FC = () => {
                 <div className={cx(recipeStyles, 'recipe-meta-cell')}>
                   <span className={cx(recipeStyles, 'recipe-meta-label')}>Prep</span>
                   <span className={cx(recipeStyles, 'recipe-meta-value')}>
-                    {formatRecipeDuration(detail.recipe.prep_minutes)}
+                    {formatWithNonBreakingUnits(formatRecipeDuration(detail.recipe.prep_minutes))}
                   </span>
                 </div>
               )}
@@ -621,7 +635,7 @@ export const RecipeDetailPage: React.FC = () => {
                 <div className={cx(recipeStyles, 'recipe-meta-cell')}>
                   <span className={cx(recipeStyles, 'recipe-meta-label')}>Cook</span>
                   <span className={cx(recipeStyles, 'recipe-meta-value')}>
-                    {formatRecipeDuration(detail.recipe.cook_minutes)}
+                    {formatWithNonBreakingUnits(formatRecipeDuration(detail.recipe.cook_minutes))}
                   </span>
                 </div>
               )}
@@ -629,26 +643,30 @@ export const RecipeDetailPage: React.FC = () => {
                 <div className={cx(recipeStyles, 'recipe-meta-cell')}>
                   <span className={cx(recipeStyles, 'recipe-meta-label')}>Total Time</span>
                   <span className={cx(recipeStyles, 'recipe-meta-value')}>
-                    {formatTotalRecipeDuration(detail.recipe.prep_minutes, detail.recipe.cook_minutes)}
+                    {formatWithNonBreakingUnits(
+                      formatTotalRecipeDuration(detail.recipe.prep_minutes, detail.recipe.cook_minutes)
+                    )}
                   </span>
                 </div>
               )}
               {detail.recipe.servings && (
                 <div className={cx(recipeStyles, 'recipe-meta-cell')}>
                   <span className={cx(recipeStyles, 'recipe-meta-label')}>Yield</span>
-                  <span className={cx(recipeStyles, 'recipe-meta-value')}>{detail.recipe.servings}</span>
+                  <span className={cx(recipeStyles, 'recipe-meta-value')}>
+                    {scaleRecipeServingsLabel(detail.recipe.servings, scaleFactor)}
+                  </span>
                 </div>
               )}
               <div className={cx(recipeStyles, 'recipe-meta-cell')}>
                 <span className={cx(recipeStyles, 'recipe-meta-label')}>Favorites</span>
                 <span className={cx(recipeStyles, 'recipe-meta-value')}>
-                  {detail.recipe.star_count} {detail.recipe.star_count === 1 ? 'star' : 'stars'}
+                  {`${detail.recipe.star_count}\u00A0${detail.recipe.star_count === 1 ? 'star' : 'stars'}`}
                 </span>
               </div>
               <div className={cx(recipeStyles, 'recipe-meta-cell')}>
                 <span className={cx(recipeStyles, 'recipe-meta-label')}>Discussion</span>
                 <span className={cx(recipeStyles, 'recipe-meta-value')}>
-                  {detail.recipe.comment_count} {detail.recipe.comment_count === 1 ? 'comment' : 'comments'}
+                  {`${detail.recipe.comment_count}\u00A0${detail.recipe.comment_count === 1 ? 'comment' : 'comments'}`}
                 </span>
               </div>
             </div>
@@ -958,9 +976,37 @@ export const RecipeDetailPage: React.FC = () => {
 
             <div className={cx(recipeStyles, 'recipe-detail-columns')}>
               <section aria-labelledby="recipe-ingredients-heading">
-                <h2 id="recipe-ingredients-heading" className={cx(recipeStyles, 'recipe-section-heading')}>
-                  Ingredients
-                </h2>
+                <div className={cx(recipeStyles, 'recipe-ingredients-heading-row')}>
+                  <h2 id="recipe-ingredients-heading" className={cx(recipeStyles, 'recipe-section-heading')}>
+                    Ingredients
+                  </h2>
+                  {ingredientGroups.length > 0 && (
+                    <div
+                      className={cx(recipeStyles, 'recipe-scale-bar recipe-print-hide')}
+                      role="group"
+                      aria-label="Scale recipe batch size"
+                    >
+                      {RECIPE_SCALE_FACTORS.map((factor) => {
+                        const active = scaleFactor === factor;
+                        return (
+                          <button
+                            key={factor}
+                            type="button"
+                            aria-pressed={active}
+                            aria-label={`Scale ingredients ${SCALE_LABELS[factor]}`}
+                            className={cx(
+                              recipeStyles,
+                              active ? 'recipe-scale-btn recipe-scale-btn-active' : 'recipe-scale-btn'
+                            )}
+                            onClick={() => setScaleFactor(factor)}
+                          >
+                            {SCALE_LABELS[factor]}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
                 {ingredientGroups.length === 0 ? (
                   <p className={cx(recipeStyles, 'recipe-era-label')}>
                     No structured ingredients recorded yet.
@@ -977,6 +1023,7 @@ export const RecipeDetailPage: React.FC = () => {
                       <div className={cx(recipeStyles, 'recipe-checklist')}>
                         {group.items.map((ing) => {
                           const checked = checkedIds.has(ing.id);
+                          const scaled = scaleRecipeIngredient(ing, scaleFactor);
                           return (
                             <label key={ing.id} className={cx(recipeStyles, 'recipe-checklist-item')}>
                               <input
@@ -992,7 +1039,7 @@ export const RecipeDetailPage: React.FC = () => {
                                   checked ? cx(recipeStyles, 'recipe-checklist-text-done') : undefined
                                 }
                               >
-                                {formatRecipeIngredientLine(ing)}
+                                {formatRecipeIngredientLine(scaled)}
                               </span>
                             </label>
                           );

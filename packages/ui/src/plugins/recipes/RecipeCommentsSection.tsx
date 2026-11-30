@@ -188,8 +188,7 @@ export const RecipeCommentsSection: React.FC<RecipeCommentsSectionProps> = ({
   const threads = useMemo(() => groupRecipeCommentThreads(comments), [comments]);
   const canPostComment = Boolean(serverCanComment && client.createRecipeComment);
 
-  const handleSubmitTopLevel = async (event: React.FormEvent): Promise<void> => {
-    event.preventDefault();
+  const submitTopLevelBody = async (): Promise<void> => {
     if (!canPostComment || !client.createRecipeComment || busyAction) {
       return;
     }
@@ -222,8 +221,12 @@ export const RecipeCommentsSection: React.FC<RecipeCommentsSectionProps> = ({
     }
   };
 
-  const handleSubmitReply = async (event: React.FormEvent): Promise<void> => {
+  const handleSubmitTopLevel = async (event: React.FormEvent): Promise<void> => {
     event.preventDefault();
+    await submitTopLevelBody();
+  };
+
+  const submitReplyBody = async (): Promise<void> => {
     if (!canPostComment || !client.createRecipeComment || busyAction || interaction.kind !== 'replying') {
       return;
     }
@@ -255,8 +258,12 @@ export const RecipeCommentsSection: React.FC<RecipeCommentsSectionProps> = ({
     }
   };
 
-  const handleSubmitEdit = async (event: React.FormEvent): Promise<void> => {
+  const handleSubmitReply = async (event: React.FormEvent): Promise<void> => {
     event.preventDefault();
+    await submitReplyBody();
+  };
+
+  const submitEditBody = async (): Promise<void> => {
     if (!client.updateRecipeComment || busyAction || interaction.kind !== 'editing') {
       return;
     }
@@ -284,6 +291,11 @@ export const RecipeCommentsSection: React.FC<RecipeCommentsSectionProps> = ({
     } finally {
       setBusyAction(false);
     }
+  };
+
+  const handleSubmitEdit = async (event: React.FormEvent): Promise<void> => {
+    event.preventDefault();
+    await submitEditBody();
   };
 
   const handleConfirmDelete = async (): Promise<void> => {
@@ -473,6 +485,12 @@ export const RecipeCommentsSection: React.FC<RecipeCommentsSectionProps> = ({
                   error: null,
                 });
               }}
+              onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  void submitEditBody();
+                }
+              }}
             />
             {interaction.error && (
               <p id={editErrorId} role="alert" className={cx(recipeStyles, 'recipe-field-error')}>
@@ -514,7 +532,7 @@ export const RecipeCommentsSection: React.FC<RecipeCommentsSectionProps> = ({
           Family Discussion
         </h2>
         <span className={cx(recipeStyles, 'recipe-comments-count')}>
-          {commentCount} {commentCount === 1 ? 'comment' : 'comments'}
+          {`${commentCount}\u00A0${commentCount === 1 ? 'comment' : 'comments'}`}
         </span>
       </div>
 
@@ -588,6 +606,12 @@ export const RecipeCommentsSection: React.FC<RecipeCommentsSectionProps> = ({
                           body: e.target.value,
                           error: null,
                         });
+                      }}
+                      onKeyDown={(e) => {
+                        if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                          e.preventDefault();
+                          void submitReplyBody();
+                        }
                       }}
                     />
                     {interaction.error && (
@@ -663,6 +687,17 @@ export const RecipeCommentsSection: React.FC<RecipeCommentsSectionProps> = ({
                 setComposerError(null);
               }
             }}
+            onBlur={() => {
+              if (composerBody.length > 0 && composerBody.trim().length === 0) {
+                setComposerError('Enter a comment before posting.');
+              }
+            }}
+            onKeyDown={(e) => {
+              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                void submitTopLevelBody();
+              }
+            }}
           />
           {composerError && (
             <p id={composerErrorId} role="alert" className={cx(recipeStyles, 'recipe-field-error')}>
@@ -672,7 +707,7 @@ export const RecipeCommentsSection: React.FC<RecipeCommentsSectionProps> = ({
           <div className={cx(recipeStyles, 'recipe-comment-composer-footer')}>
             <p id={composerHintId} className={cx(recipeStyles, 'recipe-editor-hint')}>
               {composerBody.trim().length}/{RECIPE_COMMENT_MAX_LENGTH} characters · Supports **bold**,
-              *italic*, and lists.
+              *italic*, and lists · ⌘/Ctrl+Enter to post
             </p>
             <button type="submit" disabled={busyAction} className={cx(recipeStyles, 'recipe-primary-btn')}>
               {busyAction ? 'Posting…' : 'Post Comment'}

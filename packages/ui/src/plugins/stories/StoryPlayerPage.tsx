@@ -8,11 +8,13 @@ import { KinloomFooter } from '../../components/KinloomFooter.js';
 import { cx } from '../../lib/cx.js';
 import {
   clampBeatIndex,
+  formatStoryClockMs,
   formatStoryDurationLabel,
   formatStoryFormatLabel,
   projectMapStops,
   resolveActiveWordIndex,
   resolveDocumentaryBeatAtTime,
+  resolveStoryTotalDurationMs,
 } from '../../lib/storiesModel.js';
 import styles from './Stories.module.css';
 import { useStoriesPlugin } from './StoriesContext.js';
@@ -36,6 +38,32 @@ function usePrefersReducedMotion(): boolean {
   }, []);
   return reduced;
 }
+
+/**
+ * Optically centered Play / Pause SVG icon:
+ * Play polygon `points="5,2.8 14,8 5,13.2"` shifts +16.67% rightward so its centroid sits at `(8, 8)`.
+ */
+const StoryPlayPauseIcon: React.FC<{ readonly playing: boolean }> = ({ playing }) => (
+  <svg
+    className={cx(styles, 'player-play-icon')}
+    width="14"
+    height="14"
+    viewBox="0 0 16 16"
+    fill="currentColor"
+    aria-hidden="true"
+    focusable="false"
+    data-icon={playing ? 'pause' : 'play'}
+  >
+    {playing ? (
+      <>
+        <rect x="4.25" y="3" width="2.5" height="10" rx="0.75" />
+        <rect x="9.25" y="3" width="2.5" height="10" rx="0.75" />
+      </>
+    ) : (
+      <polygon points="5,2.8 14,8 5,13.2" />
+    )}
+  </svg>
+);
 
 const BeatCitationPills: React.FC<{
   readonly citationIds: readonly string[];
@@ -102,9 +130,24 @@ const DocumentaryPlayer: React.FC<{
   const [captionsVisible, setCaptionsVisible] = useState(true);
   const [elapsedMs, setElapsedMs] = useState(0);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const scrubPointerIdRef = useRef<number | null>(null);
 
   const activeBeat = story.beats[beatIndex] ?? story.beats[0];
   const isPortrait = story.aspectRatio === '9:16';
+  const totalDurationMs = useMemo(() => resolveStoryTotalDurationMs(story), [story]);
+
+  const seekToTimeMs = useCallback(
+    (rawMs: number) => {
+      const clampedMs = Math.max(0, totalDurationMs > 0 ? Math.min(totalDurationMs, rawMs) : rawMs);
+      setElapsedMs(clampedMs);
+      const nextBeatIdx = resolveDocumentaryBeatAtTime(story, clampedMs);
+      setBeatIndex(nextBeatIdx);
+      if (audioRef.current) {
+        audioRef.current.currentTime = clampedMs / 1000;
+      }
+    },
+    [story, totalDurationMs]
+  );
 
   const selectBeat = useCallback(
     (nextIndex: number) => {
@@ -154,10 +197,17 @@ const DocumentaryPlayer: React.FC<{
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) {
+      if (
+        event.target instanceof HTMLInputElement ||
+        event.target instanceof HTMLTextAreaElement ||
+        event.target instanceof HTMLSelectElement
+      ) {
         return;
       }
       if (event.key === ' ' || event.code === 'Space') {
+        if (event.target instanceof HTMLButtonElement) {
+          return;
+        }
         event.preventDefault();
         togglePlay();
       } else if (event.key === 'ArrowRight') {
@@ -183,6 +233,22 @@ const DocumentaryPlayer: React.FC<{
 
   const wordTimestamps = activeBeat.wordTimestamps ?? story.audio?.wordTimestamps;
   const activeWordIdx = resolveActiveWordIndex(wordTimestamps, elapsedMs);
+  const progressPct = totalDurationMs > 0 ? Math.min(100, (elapsedMs / totalDurationMs) * 100) : 0;
+  const showInteractiveTranscript =
+    Boolean(story.audio) ||
+    story.beats.some((beat) => (beat.wordTimestamps?.length ?? 0) > 0 || beat.narration.length > 120);
+
+  const scrubTimelineFromPointer = (element: HTMLElement, clientX: number): void => {
+    if (totalDurationMs <= 0) {
+      return;
+    }
+    const rect = element.getBoundingClientRect();
+    if (rect.width <= 0) {
+      return;
+    }
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    seekToTimeMs(Math.round(ratio * totalDurationMs));
+  };
 
   return (
     <div className={cx(styles, 'doc-stage-wrap')}>
@@ -192,7 +258,7 @@ const DocumentaryPlayer: React.FC<{
       >
         <div className={cx(styles, 'doc-stage-header')}>
           <span className={cx(styles, 'story-format-badge')}>
-            Beat {beatIndex + 1} / {story.beats.length}
+            Beat {beatIndex + 1}&nbsp;/&nbsp;{story.beats.length}
           </span>
           <span className={cx(styles, 'story-meta')}>
             {[activeBeat.dateLabel, activeBeat.placeLabel, formatStoryDurationLabel(activeBeat.durationMs)]
@@ -213,11 +279,19 @@ const DocumentaryPlayer: React.FC<{
           <p className={cx(styles, 'doc-stage-narration')}>
             {wordTimestamps && wordTimestamps.length > 0
               ? wordTimestamps.map((w, idx) => (
-                  <span
-                    key={`${w.word}-${w.startMs}`}
-                    className={idx === activeWordIdx ? cx(styles, 'doc-word-active') : undefined}
-                  >
-                    {w.word}
+                  <span key={`${w.word}-${w.startMs}`}>
+                    <button
+                      type="button"
+                      data-word-start-ms={w.startMs}
+                      aria-label={`Seek to "${w.word}" at ${formatStoryClockMs(w.startMs)}`}
+                      onClick={() => seekToTimeMs(w.startMs)}
+                      className={cx(
+                        styles,
+                        idx === activeWordIdx ? 'doc-word-btn doc-word-active' : 'doc-word-btn'
+                      )}
+                    >
+                      {w.word}
+                    </button>
                     {idx < wordTimestamps.length - 1 ? ' ' : ''}
                   </span>
                 ))
@@ -250,56 +324,153 @@ const DocumentaryPlayer: React.FC<{
       ) : null}
 
       <div className={cx(styles, 'doc-controls')} role="toolbar" aria-label="Documentary playback controls">
-        <button
-          type="button"
-          onClick={togglePlay}
-          className={cx(styles, 'player-btn player-btn-primary')}
-          aria-pressed={playing}
-        >
-          {playing ? 'Pause' : 'Play'}
-        </button>
-        <button
-          type="button"
-          onClick={() => selectBeat(beatIndex - 1)}
-          disabled={beatIndex === 0}
-          className={cx(styles, 'player-btn')}
-        >
-          Previous
-        </button>
-        <button
-          type="button"
-          onClick={() => selectBeat(beatIndex + 1)}
-          disabled={beatIndex === story.beats.length - 1}
-          className={cx(styles, 'player-btn')}
-        >
-          Next
-        </button>
-        <div className={cx(styles, 'doc-scrubber')} role="group" aria-label="Beat timeline">
-          {story.beats.map((beat, idx) => (
-            <button
-              key={beat.id}
-              type="button"
-              onClick={() => selectBeat(idx)}
-              aria-label={`Jump to beat ${idx + 1}: ${beat.title}`}
-              aria-current={idx === beatIndex ? 'step' : undefined}
-              className={cx(
-                styles,
-                idx === beatIndex ? 'doc-scrub-segment doc-scrub-segment-active' : 'doc-scrub-segment'
-              )}
+        {totalDurationMs > 0 && (
+          <div className={cx(styles, 'doc-audio-bar-row')}>
+            <span className={cx(styles, 'doc-timecode')}>
+              {formatStoryClockMs(elapsedMs)}&nbsp;/&nbsp;{formatStoryClockMs(totalDurationMs)}
+            </span>
+            <div
+              className={cx(styles, 'doc-audio-scrub-wrap')}
+              onPointerDown={(event) => {
+                if (event.pointerType === 'mouse' && event.button !== 0) {
+                  return;
+                }
+                scrubPointerIdRef.current = event.pointerId;
+                event.currentTarget.setPointerCapture?.(event.pointerId);
+                scrubTimelineFromPointer(event.currentTarget, event.clientX);
+              }}
+              onPointerMove={(event) => {
+                if (scrubPointerIdRef.current !== event.pointerId) {
+                  return;
+                }
+                scrubTimelineFromPointer(event.currentTarget, event.clientX);
+              }}
+              onPointerUp={(event) => {
+                if (scrubPointerIdRef.current === event.pointerId) {
+                  scrubPointerIdRef.current = null;
+                  if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+                    event.currentTarget.releasePointerCapture(event.pointerId);
+                  }
+                }
+              }}
+              onPointerCancel={(event) => {
+                if (scrubPointerIdRef.current === event.pointerId) {
+                  scrubPointerIdRef.current = null;
+                  if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+                    event.currentTarget.releasePointerCapture(event.pointerId);
+                  }
+                }
+              }}
             >
-              {idx + 1}
-            </button>
-          ))}
+              <div className={cx(styles, 'doc-audio-scrub-track')} aria-hidden="true">
+                <div className={cx(styles, 'doc-audio-scrub-fill')} style={{ width: `${progressPct}%` }} />
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={totalDurationMs}
+                step={100}
+                value={Math.min(elapsedMs, totalDurationMs)}
+                aria-label={`Seek timeline for ${story.title}`}
+                className={cx(styles, 'doc-audio-scrub-input')}
+                onChange={(e) => {
+                  seekToTimeMs(Number(e.target.value));
+                }}
+              />
+            </div>
+          </div>
+        )}
+
+        <div className={cx(styles, 'doc-transport-row')}>
+          <button
+            type="button"
+            onClick={togglePlay}
+            className={cx(styles, 'player-btn player-btn-primary')}
+            aria-pressed={playing}
+          >
+            <StoryPlayPauseIcon playing={playing} />
+            <span>{playing ? 'Pause' : 'Play'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => selectBeat(beatIndex - 1)}
+            disabled={beatIndex === 0}
+            className={cx(styles, 'player-btn')}
+          >
+            Previous
+          </button>
+          <button
+            type="button"
+            onClick={() => selectBeat(beatIndex + 1)}
+            disabled={beatIndex === story.beats.length - 1}
+            className={cx(styles, 'player-btn')}
+          >
+            Next
+          </button>
+          <div className={cx(styles, 'doc-scrubber')} role="group" aria-label="Beat timeline">
+            {story.beats.map((beat, idx) => (
+              <button
+                key={beat.id}
+                type="button"
+                onClick={() => selectBeat(idx)}
+                aria-label={`Jump to beat ${idx + 1}: ${beat.title}`}
+                aria-current={idx === beatIndex ? 'step' : undefined}
+                className={cx(
+                  styles,
+                  idx === beatIndex ? 'doc-scrub-segment doc-scrub-segment-active' : 'doc-scrub-segment'
+                )}
+              >
+                {idx + 1}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => setCaptionsVisible((v) => !v)}
+            aria-pressed={captionsVisible}
+            className={cx(styles, 'player-btn')}
+          >
+            {captionsVisible ? 'Hide Captions' : 'Show Captions'}
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={() => setCaptionsVisible((v) => !v)}
-          aria-pressed={captionsVisible}
-          className={cx(styles, 'player-btn')}
-        >
-          {captionsVisible ? 'Hide Captions' : 'Show Captions'}
-        </button>
       </div>
+
+      {showInteractiveTranscript && (
+        <section className={cx(styles, 'doc-transcript-panel')} aria-labelledby="story-transcript-heading">
+          <div className={cx(styles, 'doc-transcript-header')}>
+            <h2 id="story-transcript-heading" className={cx(styles, 'doc-transcript-heading')}>
+              Interactive Oral History Transcript
+            </h2>
+            <span className={cx(styles, 'doc-transcript-hint')}>Select any cue to jump to that moment</span>
+          </div>
+          <ol className={cx(styles, 'doc-transcript-list')}>
+            {story.beats.map((beat, idx) => {
+              const isCurrent = idx === beatIndex;
+              return (
+                <li key={beat.id}>
+                  <button
+                    type="button"
+                    data-cue-start-ms={beat.startMs}
+                    aria-current={isCurrent ? 'step' : undefined}
+                    onClick={() => selectBeat(idx)}
+                    className={cx(
+                      styles,
+                      isCurrent
+                        ? 'doc-transcript-cue-btn doc-transcript-cue-active'
+                        : 'doc-transcript-cue-btn'
+                    )}
+                  >
+                    <span className={cx(styles, 'doc-transcript-cue-time')}>
+                      {formatStoryClockMs(beat.startMs)}
+                    </span>
+                    <span className={cx(styles, 'doc-transcript-cue-text')}>{beat.narration}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
+        </section>
+      )}
     </div>
   );
 };
@@ -364,7 +535,7 @@ const ScrollStoryPlayer: React.FC<{
             >
               <div className={cx(styles, 'story-card-top')}>
                 <span className={cx(styles, 'story-meta')}>
-                  {[`Step ${idx + 1} / ${story.beats.length}`, beat.dateLabel, beat.placeLabel]
+                  {[`Step ${idx + 1}\u00A0/\u00A0${story.beats.length}`, beat.dateLabel, beat.placeLabel]
                     .filter(Boolean)
                     .join(' · ')}
                 </span>
@@ -391,7 +562,7 @@ const ScrollStoryPlayer: React.FC<{
 
       <aside className={cx(styles, 'scroll-sticky-stage')} aria-label="Synchronized visual stage">
         <span className={cx(styles, 'story-format-badge')}>
-          Active Chapter · {activeIndex + 1} / {story.beats.length}
+          Active Chapter · {activeIndex + 1}&nbsp;/&nbsp;{story.beats.length}
         </span>
         {activeBeat.media ? (
           <img
@@ -512,7 +683,7 @@ const MapJourneyPlayer: React.FC<{
 
       <article className={cx(styles, 'map-detail-card')} aria-live="polite">
         <span className={cx(styles, 'story-format-badge')}>
-          Stop {stopIndex + 1} / {story.beats.length} · {activeStop.date}
+          Stop {stopIndex + 1}&nbsp;/&nbsp;{story.beats.length} · {activeStop.date}
         </span>
         <h2 className={cx(styles, 'doc-stage-beat-title')}>{activeStop.title}</h2>
         <span className={cx(styles, 'story-meta')}>
@@ -551,9 +722,9 @@ export const StoryPlayerPage: React.FC = () => {
     setLoading(true);
     void client
       .getStory(slug, { signal: controller.signal })
-      .then((loaded) => {
+      .then((res) => {
         if (!cancelled) {
-          setStory(loaded);
+          setStory(res);
           setLoading(false);
         }
       })
@@ -569,7 +740,15 @@ export const StoryPlayerPage: React.FC = () => {
     };
   }, [client, slug]);
 
-  const citationsById = useMemo(() => new Map((story?.citations ?? []).map((c) => [c.id, c])), [story]);
+  const citationsById = useMemo(() => {
+    const map = new Map<string, StoryCitation>();
+    if (story) {
+      for (const c of story.citations) {
+        map.set(c.id, c);
+      }
+    }
+    return map;
+  }, [story]);
 
   return (
     <div>
@@ -589,7 +768,7 @@ export const StoryPlayerPage: React.FC = () => {
         ) : !story ? (
           <ArchivalEmptyState
             title="Story not found"
-            description="The requested specialty story could not be located in this archive."
+            description="This specialty story could not be located in the archive manifest."
           />
         ) : (
           <>

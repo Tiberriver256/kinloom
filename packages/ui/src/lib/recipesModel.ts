@@ -329,6 +329,140 @@ export function formatTotalRecipeDuration(
   return formatRecipeDuration((prepMinutes ?? 0) + (cookMinutes ?? 0));
 }
 
+/**
+ * Joins numeric quantities and short culinary/count units with `\u00A0` so numbers and units
+ * never orphan across line breaks (`45\u00A0min`, `1\u00A0hr\u00A035\u00A0min`, `8\u00A0cakes`).
+ */
+export function formatWithNonBreakingUnits(raw: string | null | undefined): string | null {
+  if (!raw) {
+    return null;
+  }
+  return raw.replace(/(\d|[¼½¾⅓⅔⅛⅜⅝⅞])\s+([a-zA-Z]+)/g, '$1\u00A0$2');
+}
+
+export const RECIPE_SCALE_FACTORS = [0.5, 1, 2, 3] as const;
+export type RecipeScaleFactor = (typeof RECIPE_SCALE_FACTORS)[number];
+
+const UNICODE_FRACTIONS: Readonly<Record<string, number>> = {
+  '⅛': 0.125,
+  '¼': 0.25,
+  '⅓': 1 / 3,
+  '⅜': 0.375,
+  '½': 0.5,
+  '⅝': 0.625,
+  '⅔': 2 / 3,
+  '¾': 0.75,
+  '⅞': 0.875,
+};
+
+const DISPLAY_FRACTIONS: readonly { readonly value: number; readonly glyph: string }[] = [
+  { value: 0.125, glyph: '⅛' },
+  { value: 0.25, glyph: '¼' },
+  { value: 1 / 3, glyph: '⅓' },
+  { value: 0.375, glyph: '⅜' },
+  { value: 0.5, glyph: '½' },
+  { value: 0.625, glyph: '⅝' },
+  { value: 2 / 3, glyph: '⅔' },
+  { value: 0.75, glyph: '¾' },
+  { value: 0.875, glyph: '⅞' },
+];
+
+function parseSingleCulinaryQuantity(token: string): number | null {
+  const trimmed = token.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (trimmed in UNICODE_FRACTIONS) {
+    return UNICODE_FRACTIONS[trimmed] ?? null;
+  }
+  const mixedUnicode = /^(\d+)\s*([⅛¼⅓⅜½⅝⅔¾⅞])$/.exec(trimmed);
+  if (mixedUnicode) {
+    const whole = Number(mixedUnicode[1]);
+    const frac = UNICODE_FRACTIONS[mixedUnicode[2] ?? ''] ?? 0;
+    return whole + frac;
+  }
+  const mixedSlash = /^(\d+)\s+(\d+)\/(\d+)$/.exec(trimmed);
+  if (mixedSlash) {
+    const whole = Number(mixedSlash[1]);
+    const num = Number(mixedSlash[2]);
+    const den = Number(mixedSlash[3]);
+    return den > 0 ? whole + num / den : null;
+  }
+  const simpleSlash = /^(\d+)\/(\d+)$/.exec(trimmed);
+  if (simpleSlash) {
+    const num = Number(simpleSlash[1]);
+    const den = Number(simpleSlash[2]);
+    return den > 0 ? num / den : null;
+  }
+  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    return Number(trimmed);
+  }
+  return null;
+}
+
+function formatScaledNumber(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) {
+    return '0';
+  }
+  const roundedNearInt = Math.round(value);
+  if (Math.abs(value - roundedNearInt) < 0.02) {
+    return String(roundedNearInt);
+  }
+  const whole = Math.floor(value + 0.01);
+  const remainder = value - whole;
+  for (const candidate of DISPLAY_FRACTIONS) {
+    if (Math.abs(remainder - candidate.value) < 0.01) {
+      return whole > 0 ? `${whole}${candidate.glyph}` : candidate.glyph;
+    }
+  }
+  return Number(value.toFixed(2)).toString();
+}
+
+export function scaleRecipeQuantity(quantity: string, factor: number): string {
+  const trimmed = quantity.trim();
+  if (!trimmed || !Number.isFinite(factor) || factor <= 0 || factor === 1) {
+    return trimmed;
+  }
+  const rangeMatch = /^(.+?)\s*([-–])\s*(.+)$/.exec(trimmed);
+  if (rangeMatch) {
+    const left = parseSingleCulinaryQuantity(rangeMatch[1] ?? '');
+    const right = parseSingleCulinaryQuantity(rangeMatch[3] ?? '');
+    if (left !== null && right !== null) {
+      return `${formatScaledNumber(left * factor)}${rangeMatch[2]}${formatScaledNumber(right * factor)}`;
+    }
+  }
+  const single = parseSingleCulinaryQuantity(trimmed);
+  if (single !== null) {
+    return formatScaledNumber(single * factor);
+  }
+  return trimmed;
+}
+
+export function scaleRecipeIngredient(ingredient: UiRecipeIngredient, factor: number): UiRecipeIngredient {
+  if (factor === 1) {
+    return ingredient;
+  }
+  return {
+    ...ingredient,
+    quantity: scaleRecipeQuantity(ingredient.quantity, factor),
+  };
+}
+
+export function scaleRecipeServingsLabel(servings: string, factor: number): string {
+  const trimmed = servings.trim();
+  if (!trimmed || factor === 1 || !Number.isFinite(factor) || factor <= 0) {
+    return formatWithNonBreakingUnits(trimmed) ?? trimmed;
+  }
+  const leadMatch = /^(\d+(?:\.\d+)?|\d+\/\d+|[⅛¼⅓⅜½⅝⅔¾⅞])\s+(.*)$/.exec(trimmed);
+  if (leadMatch) {
+    const parsed = parseSingleCulinaryQuantity(leadMatch[1] ?? '');
+    if (parsed !== null) {
+      return `${formatScaledNumber(parsed * factor)}\u00A0${leadMatch[2]}`;
+    }
+  }
+  return formatWithNonBreakingUnits(trimmed) ?? trimmed;
+}
+
 export interface RecipeIngredientGroup {
   readonly group: string;
   readonly items: readonly UiRecipeIngredient[];
@@ -523,6 +657,22 @@ export interface RecipeEditorDraft {
   readonly attributed_person_id: string | null;
 }
 
+export interface RecipeFieldErrors {
+  title?: string;
+  slug?: string;
+  summary?: string;
+  story_md?: string;
+  prep_minutes?: string;
+  cook_minutes?: string;
+  servings?: string;
+  provenance_note?: string;
+  source_era?: string;
+  ingredients?: string;
+  steps?: string;
+  tags?: string;
+  [key: string]: string | undefined;
+}
+
 export type ValidateRecipeDraftResult =
   | {
       readonly ok: true;
@@ -530,7 +680,7 @@ export type ValidateRecipeDraftResult =
     }
   | {
       readonly ok: false;
-      readonly fieldErrors: Readonly<Record<string, string>>;
+      readonly fieldErrors: Readonly<RecipeFieldErrors>;
       readonly summary: string;
     };
 
@@ -676,56 +826,56 @@ function parseOptionalDurationField(
 }
 
 export function validateRecipeDraft(draft: RecipeEditorDraft): ValidateRecipeDraftResult {
-  const fieldErrors: Record<string, string> = {};
+  const fieldErrors: RecipeFieldErrors = {};
 
   const title = draft.title.trim();
   if (title.length < 2) {
-    fieldErrors['title'] = 'Enter a recipe title of at least 2 characters.';
+    fieldErrors.title = 'Enter a recipe title of at least 2 characters.';
   } else if (title.length > 140) {
-    fieldErrors['title'] = 'Recipe title must be 140 characters or fewer.';
+    fieldErrors.title = 'Recipe title must be 140 characters or fewer.';
   }
 
   const slug = draft.slug.trim();
   if (slug.length > 0) {
     if (slug.length < 2 || slug.length > 96 || !RECIPE_SLUG_RE.test(slug)) {
-      fieldErrors['slug'] =
+      fieldErrors.slug =
         'Use 2 to 96 lowercase letters, numbers, and single hyphens (for example honey-biscuits).';
     }
   }
 
   const summary = draft.summary.trim();
   if (summary.length > 400) {
-    fieldErrors['summary'] = 'Summary must be 400 characters or fewer.';
+    fieldErrors.summary = 'Summary must be 400 characters or fewer.';
   }
 
   const storyMd = draft.story_md.trim();
   if (storyMd.length > 16000) {
-    fieldErrors['story_md'] = 'Family story must be 16,000 characters or fewer.';
+    fieldErrors.story_md = 'Family story must be 16,000 characters or fewer.';
   }
 
   const prepParsed = parseOptionalDurationField(draft.prep_minutes, 'Prep time');
   if (!prepParsed.ok) {
-    fieldErrors['prep_minutes'] = prepParsed.error;
+    fieldErrors.prep_minutes = prepParsed.error;
   }
 
   const cookParsed = parseOptionalDurationField(draft.cook_minutes, 'Cook time');
   if (!cookParsed.ok) {
-    fieldErrors['cook_minutes'] = cookParsed.error;
+    fieldErrors.cook_minutes = cookParsed.error;
   }
 
   const servings = draft.servings.trim();
   if (servings.length > 60) {
-    fieldErrors['servings'] = 'Servings must be 60 characters or fewer.';
+    fieldErrors.servings = 'Servings must be 60 characters or fewer.';
   }
 
   const provenanceNote = draft.provenance_note.trim();
   if (provenanceNote.length > 400) {
-    fieldErrors['provenance_note'] = 'Provenance note must be 400 characters or fewer.';
+    fieldErrors.provenance_note = 'Provenance note must be 400 characters or fewer.';
   }
 
   const sourceEra = draft.source_era.trim();
   if (sourceEra.length > 60) {
-    fieldErrors['source_era'] = 'Source era must be 60 characters or fewer.';
+    fieldErrors.source_era = 'Source era must be 60 characters or fewer.';
   }
 
   const cleanedIngredients: UiRecipeIngredient[] = [];
@@ -757,7 +907,7 @@ export function validateRecipeDraft(draft: RecipeEditorDraft): ValidateRecipeDra
     });
   }
   if (cleanedIngredients.length > 100) {
-    fieldErrors['ingredients'] = 'Recipes may include at most 100 ingredients.';
+    fieldErrors.ingredients = 'Recipes may include at most 100 ingredients.';
   }
 
   const cleanedSteps: UiRecipeStep[] = [];
@@ -782,7 +932,7 @@ export function validateRecipeDraft(draft: RecipeEditorDraft): ValidateRecipeDra
     });
   }
   if (cleanedSteps.length > 60) {
-    fieldErrors['steps'] = 'Recipes may include at most 60 preparation steps.';
+    fieldErrors.steps = 'Recipes may include at most 60 preparation steps.';
   }
 
   const normalizedTags: string[] = [];
@@ -790,7 +940,7 @@ export function validateRecipeDraft(draft: RecipeEditorDraft): ValidateRecipeDra
   for (const rawTag of draft.tags) {
     const parsedTag = normalizeDraftTagInput(rawTag);
     if (!parsedTag.ok || !parsedTag.tag) {
-      fieldErrors['tags'] = parsedTag.error ?? 'Invalid tag format.';
+      fieldErrors.tags = parsedTag.error ?? 'Invalid tag format.';
       break;
     }
     if (!seenTags.has(parsedTag.tag)) {
@@ -799,7 +949,7 @@ export function validateRecipeDraft(draft: RecipeEditorDraft): ValidateRecipeDra
     }
   }
   if (normalizedTags.length > 20) {
-    fieldErrors['tags'] = 'Recipes can have at most 20 tags.';
+    fieldErrors.tags = 'Recipes can have at most 20 tags.';
   }
 
   const errorKeys = Object.keys(fieldErrors);

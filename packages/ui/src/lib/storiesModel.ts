@@ -10,6 +10,14 @@ export const DEFAULT_STORIES_ROUTE_BASE = '/stories';
 
 export type StoryFormatFilter = 'all' | StoryFormat;
 
+export function parseStoryFormatFilter(raw: string | null | undefined): StoryFormatFilter {
+  const normalized = raw?.trim().toLowerCase();
+  if (normalized === 'documentary' || normalized === 'scroll' || normalized === 'map') {
+    return normalized;
+  }
+  return 'all';
+}
+
 export function formatStoryFormatLabel(format: StoryFormat): string {
   switch (format) {
     case 'documentary':
@@ -37,18 +45,58 @@ export function formatStoryDurationLabel(durationMs: number | undefined): string
   return `${minutes}m ${seconds}s`;
 }
 
+export function formatStoryClockMs(ms: number | undefined): string {
+  if (ms === undefined || !Number.isFinite(ms) || ms < 0) {
+    return '00:00';
+  }
+  const totalSeconds = Math.floor(ms / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+}
+
+export function resolveStoryTotalDurationMs(story: DocumentaryStory): number {
+  const audioDurationMs = story.audio?.durationMs;
+  if (audioDurationMs !== undefined && Number.isFinite(audioDurationMs) && audioDurationMs > 0) {
+    return audioDurationMs;
+  }
+  let maxEndMs = 0;
+  for (const beat of story.beats) {
+    const endMs = beat.startMs + beat.durationMs;
+    if (endMs > maxEndMs) {
+      maxEndMs = endMs;
+    }
+  }
+  return maxEndMs;
+}
+
 export function filterStorySummaries(
   stories: readonly StoryManifestEntry[],
-  options: { readonly format?: StoryFormatFilter; readonly personId?: string | undefined } = {}
+  options: {
+    readonly format?: StoryFormatFilter;
+    readonly personId?: string | undefined;
+    readonly query?: string | undefined;
+  } = {}
 ): readonly StoryManifestEntry[] {
   const format = options.format ?? 'all';
   const personId = options.personId?.trim();
+  const needle = options.query?.trim().toLowerCase() ?? '';
   return stories.filter((story) => {
     if (format !== 'all' && story.format !== format) {
       return false;
     }
     if (personId && story.personId !== personId) {
       return false;
+    }
+    if (needle) {
+      const hit =
+        story.title.toLowerCase().includes(needle) ||
+        story.summary.toLowerCase().includes(needle) ||
+        (story.personName?.toLowerCase().includes(needle) ?? false) ||
+        formatStoryFormatLabel(story.format).toLowerCase().includes(needle);
+      if (!hit) {
+        return false;
+      }
     }
     return true;
   });
@@ -88,7 +136,8 @@ export function resolveActiveWordIndex(
     return -1;
   }
   for (const [i, w] of words.entries()) {
-    if (timeMs >= w.startMs && timeMs <= w.endMs) {
+    const isLastOrPoint = i === words.length - 1 || w.endMs <= w.startMs;
+    if (timeMs >= w.startMs && (isLastOrPoint ? timeMs <= w.endMs : timeMs < w.endMs)) {
       return i;
     }
   }

@@ -6,7 +6,7 @@ import type { ArchiveBundle, KinloomSiteConfig, Narrative } from '@kinloom/core'
 import { compileArchive, parseKinloomConfig } from '@kinloom/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { KinloomApp } from '../KinloomApp.js';
 import {
   buildNarrativeAudioDownload,
@@ -156,14 +156,12 @@ describe('createNarrativeAudioPlugin (Idea 1 + Idea 4)', () => {
       () => container.querySelector('[data-testid="narrative-audio-margin-bar"]') !== null
     );
 
-    // Inline Archival Margin Bar renders inside the biography entry
     const marginBar = container.querySelector('[data-testid="narrative-audio-margin-bar"]');
     expect(marginBar).not.toBeNull();
     expect(marginBar?.textContent).toContain('Listen to Biography');
     expect(marginBar?.textContent).not.toContain('Charon');
     expect(marginBar?.textContent).toContain("Editor's notes 4:34");
 
-    // Biography download link points to server /media/ attachment URL with deterministic filename
     const downloadLink = marginBar?.querySelector<HTMLAnchorElement>(
       '[data-testid="narrative-audio-download-link"]'
     );
@@ -177,17 +175,15 @@ describe('createNarrativeAudioPlugin (Idea 1 + Idea 4)', () => {
     expect(downloadLink?.textContent).toBe('Download MP3');
     expect(downloadLink?.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
 
-    // Dock stays hidden until playback begins
     expect(container.querySelector('[data-testid="narrative-audio-dock"]')).toBeNull();
 
-    // Start playback
     const playBtn = marginBar?.querySelector<HTMLButtonElement>('.narrative-audio-play-btn');
     expect(playBtn).not.toBeNull();
+    expect(playBtn?.querySelector('polygon')?.getAttribute('points')).toBe('5,2.8 14,8 5,13.2');
     await act(async () => {
       playBtn?.click();
     });
 
-    // Persistent dock appears in appShell slot
     const dock = container.querySelector('[data-testid="narrative-audio-dock"]');
     expect(dock).not.toBeNull();
     expect(dock?.textContent).toContain('Thomas Mercer');
@@ -206,7 +202,6 @@ describe('createNarrativeAudioPlugin (Idea 1 + Idea 4)', () => {
       'Download MP3 for Miller and Surveyor on Mercer Creek'
     );
 
-    // Jump to Editor's Notes switches voice indicator in both bar and dock
     const jumpBtn = marginBar?.querySelector<HTMLButtonElement>('.narrative-audio-jump-btn');
     await act(async () => {
       jumpBtn?.click();
@@ -216,7 +211,6 @@ describe('createNarrativeAudioPlugin (Idea 1 + Idea 4)', () => {
     expect(dock?.textContent).toContain("Editor's Notes");
     expect(dock?.textContent).not.toContain('Kore');
 
-    // Cycle playback speed updates across bar and dock
     const speedBtn = marginBar?.querySelector<HTMLButtonElement>('.narrative-audio-pill');
     await act(async () => {
       speedBtn?.click();
@@ -224,7 +218,6 @@ describe('createNarrativeAudioPlugin (Idea 1 + Idea 4)', () => {
     expect(speedBtn?.textContent).toBe('1.25×');
     expect(dock?.textContent).toContain('1.25×');
 
-    // Navigate away to /places — dock survives route change!
     const placesLink = [...container.querySelectorAll<HTMLAnchorElement>('.nav-links a')].find(
       (a) => a.getAttribute('href') === '/places'
     );
@@ -240,7 +233,6 @@ describe('createNarrativeAudioPlugin (Idea 1 + Idea 4)', () => {
     expect(container.querySelector('[data-testid="narrative-audio-margin-bar"]')).toBeNull();
     expect(container.querySelector('[data-testid="narrative-audio-dock"]')).not.toBeNull();
 
-    // Dismissing the dock removes it cleanly
     const dismissBtn = container.querySelector<HTMLButtonElement>('.narrative-audio-dock-dismiss');
     await act(async () => {
       dismissBtn?.click();
@@ -286,7 +278,7 @@ describe('createNarrativeAudioPlugin (Idea 1 + Idea 4)', () => {
     container.remove();
   });
 
-  it('renders kind-specific labels for biography, family_story, research_note, memoir, custom label override, and surfaces audio onError alerts', async () => {
+  it('renders kind-specific labels, optical play/pause SVGs, off-axis pointer scrubbers, and surfaces audio onError alerts', async () => {
     const familyStory: Narrative = {
       id: 'nar_story',
       slug: 'mercer-creek-flood',
@@ -345,7 +337,6 @@ describe('createNarrativeAudioPlugin (Idea 1 + Idea 4)', () => {
       },
     };
 
-    // Pure kind resolution & label table checks (including memoir default and omitted kind fallbacks)
     expect(resolveNarrativeAudioKind({ ...plainBio, kind: undefined }, testBundle.people[1])).toBe(
       'biography'
     );
@@ -452,7 +443,6 @@ describe('createNarrativeAudioPlugin (Idea 1 + Idea 4)', () => {
     expect(barTexts.some((t) => t.includes('Listen to Research Note') && !t.includes('Charon'))).toBe(true);
     expect(barTexts.some((t) => t.includes('Listen to Proof Summary') && !t.includes('Leda'))).toBe(true);
 
-    // Play the Family Story -> dock renders "Story Narration (Aoede)", not "Biography Narration"
     const storyBar = bars.find((b) => (b.textContent ?? '').includes('Listen to Story'));
     const storyPlayBtn = storyBar?.querySelector<HTMLButtonElement>('.narrative-audio-play-btn');
     await act(async () => {
@@ -462,6 +452,7 @@ describe('createNarrativeAudioPlugin (Idea 1 + Idea 4)', () => {
     expect(dock?.textContent).toContain('Story Narration');
     expect(dock?.textContent).not.toContain('Aoede');
     expect(storyPlayBtn?.getAttribute('aria-pressed')).toBe('true');
+    expect(storyPlayBtn?.querySelector('[data-icon="pause"]')).not.toBeNull();
 
     // Simulate audio load failure (<audio onError>) -> resets isPlaying=false and shows role="alert" in bar and dock
     const audioEl = container.querySelector<HTMLAudioElement>('audio');
@@ -470,7 +461,7 @@ describe('createNarrativeAudioPlugin (Idea 1 + Idea 4)', () => {
       audioEl?.dispatchEvent(new Event('error'));
     });
     expect(storyPlayBtn?.getAttribute('aria-pressed')).toBe('false');
-    expect(storyPlayBtn?.textContent).toContain('▶');
+    expect(storyPlayBtn?.querySelector('[data-icon="play"]')).not.toBeNull();
     const inlineAlert = storyBar?.querySelector('[data-testid="narrative-audio-error"]');
     expect(inlineAlert?.getAttribute('role')).toBe('alert');
     expect(inlineAlert?.textContent).toContain('Audio narration could not be loaded');
@@ -484,7 +475,6 @@ describe('createNarrativeAudioPlugin (Idea 1 + Idea 4)', () => {
     expect(storyBar?.querySelector('[data-testid="narrative-audio-error"]')).toBeNull();
     expect(dock?.querySelector('[data-testid="narrative-audio-dock-error"]')).toBeNull();
 
-    // Media events update duration/time, clear error on canplay/loadedmetadata, and stop playback on ended
     if (audioEl) {
       Object.defineProperty(audioEl, 'duration', { configurable: true, value: 185 });
       Object.defineProperty(audioEl, 'currentTime', { configurable: true, writable: true, value: 42 });
@@ -493,11 +483,139 @@ describe('createNarrativeAudioPlugin (Idea 1 + Idea 4)', () => {
         audioEl.dispatchEvent(new Event('canplay'));
         audioEl.dispatchEvent(new Event('timeupdate'));
       });
-      // Dock play/pause and skip controls exercise togglePlayPause and skip
+
+      // Off-axis pointer-capture scrubbing on Margin Bar & Dock progress bar
+      const marginScrubWrap = storyBar?.querySelector<HTMLElement>('.narrative-audio-scrub-wrap');
+      if (marginScrubWrap) {
+        vi.spyOn(marginScrubWrap, 'getBoundingClientRect').mockReturnValue({
+          left: 0,
+          top: 0,
+          width: 185,
+          height: 44,
+          right: 185,
+          bottom: 44,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        });
+        const captured = new Set<number>();
+        marginScrubWrap.setPointerCapture = (id: number) => captured.add(id);
+        marginScrubWrap.hasPointerCapture = (id: number) => captured.has(id);
+        marginScrubWrap.releasePointerCapture = (id: number) => captured.delete(id);
+
+        await act(async () => {
+          marginScrubWrap.dispatchEvent(
+            new PointerEvent('pointerdown', {
+              bubbles: true,
+              pointerId: 4,
+              pointerType: 'mouse',
+              button: 2,
+              clientX: 90,
+            })
+          );
+          marginScrubWrap.dispatchEvent(
+            new PointerEvent('pointerdown', {
+              bubbles: true,
+              pointerId: 5,
+              pointerType: 'touch',
+              button: 0,
+              clientX: 60,
+            })
+          );
+          marginScrubWrap.dispatchEvent(
+            new PointerEvent('pointermove', {
+              bubbles: true,
+              pointerId: 5,
+              pointerType: 'touch',
+              clientX: 130,
+              clientY: -120,
+            })
+          );
+          marginScrubWrap.dispatchEvent(
+            new PointerEvent('pointermove', {
+              bubbles: true,
+              pointerId: 99,
+              clientX: 10,
+            })
+          );
+          marginScrubWrap.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 5 }));
+          marginScrubWrap.dispatchEvent(
+            new PointerEvent('pointerdown', { bubbles: true, pointerId: 6, button: 0, clientX: 80 })
+          );
+          marginScrubWrap.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, pointerId: 6 }));
+        });
+        expect(audioEl.currentTime).toBe(80);
+      }
+
+      const dockScrubWrap = dock?.querySelector<HTMLElement>('.narrative-audio-dock-progress-wrap');
+      if (dockScrubWrap) {
+        vi.spyOn(dockScrubWrap, 'getBoundingClientRect').mockReturnValue({
+          left: 0,
+          top: 0,
+          width: 185,
+          height: 24,
+          right: 185,
+          bottom: 24,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        });
+        const dockCaptured = new Set<number>();
+        dockScrubWrap.setPointerCapture = (id: number) => dockCaptured.add(id);
+        dockScrubWrap.hasPointerCapture = (id: number) => dockCaptured.has(id);
+        dockScrubWrap.releasePointerCapture = (id: number) => dockCaptured.delete(id);
+
+        await act(async () => {
+          dockScrubWrap.dispatchEvent(
+            new PointerEvent('pointerdown', {
+              bubbles: true,
+              pointerId: 8,
+              pointerType: 'mouse',
+              button: 2,
+              clientX: 50,
+            })
+          );
+          dockScrubWrap.dispatchEvent(
+            new PointerEvent('pointerdown', {
+              bubbles: true,
+              pointerId: 9,
+              pointerType: 'touch',
+              button: 0,
+              clientX: 50,
+            })
+          );
+          dockScrubWrap.dispatchEvent(
+            new PointerEvent('pointermove', {
+              bubbles: true,
+              pointerId: 9,
+              clientX: 140,
+              clientY: -200,
+            })
+          );
+          dockScrubWrap.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 9 }));
+          dockScrubWrap.dispatchEvent(
+            new PointerEvent('pointerdown', { bubbles: true, pointerId: 10, button: 0, clientX: 95 })
+          );
+          dockScrubWrap.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, pointerId: 10 }));
+        });
+        expect(audioEl.currentTime).toBe(95);
+
+        const dockRange = dockScrubWrap.querySelector<HTMLInputElement>('input[type="range"]');
+        if (dockRange) {
+          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+          await act(async () => {
+            setter?.call(dockRange, '35');
+            dockRange.dispatchEvent(new Event('change', { bubbles: true }));
+          });
+          expect(audioEl.currentTime).toBe(35);
+        }
+      }
+
       const dockPlayBtn = dock?.querySelector<HTMLButtonElement>('.narrative-audio-dock-play');
       const dockSkipBtns = Array.from(
         dock?.querySelectorAll<HTMLButtonElement>('.narrative-audio-skip-btn') ?? []
       );
+      expect(dockSkipBtns).toHaveLength(2);
       await act(async () => {
         dockSkipBtns[0]?.click();
         dockSkipBtns[1]?.click();
@@ -510,7 +628,6 @@ describe('createNarrativeAudioPlugin (Idea 1 + Idea 4)', () => {
       expect(storyPlayBtn?.getAttribute('aria-pressed')).toBe('false');
     }
 
-    // Jumping directly to Editor's Notes on a DIFFERENT track switches active track and starts playback
     const bioBar = bars.find((b) => (b.textContent ?? '').includes('Listen to Biography'));
     const bioJumpBtn = bioBar?.querySelector<HTMLButtonElement>('.narrative-audio-jump-btn');
     await act(async () => {
@@ -519,6 +636,7 @@ describe('createNarrativeAudioPlugin (Idea 1 + Idea 4)', () => {
     expect(dock?.textContent).toContain("Editor's Notes");
     expect(dock?.textContent).not.toContain('Kore');
 
+    vi.restoreAllMocks();
     act(() => {
       root.unmount();
     });
@@ -571,7 +689,6 @@ describe('createNarrativeAudioPlugin (Idea 1 + Idea 4)', () => {
       formatLabel: 'OGG',
     });
 
-    // Non-/media/ static demo, relative, data, and external CDN URLs remain untouched
     expect(
       buildNarrativeAudioDownload({
         src: '/demo/audio/mercer-creek.m4a',

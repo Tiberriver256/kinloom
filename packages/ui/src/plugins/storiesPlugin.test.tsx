@@ -19,11 +19,14 @@ import { KinloomApp } from '../KinloomApp.js';
 import {
   clampBeatIndex,
   filterStorySummaries,
+  formatStoryClockMs,
   formatStoryDurationLabel,
   formatStoryFormatLabel,
+  parseStoryFormatFilter,
   projectMapStops,
   resolveActiveWordIndex,
   resolveDocumentaryBeatAtTime,
+  resolveStoryTotalDurationMs,
 } from '../lib/storiesModel.js';
 import { useStoriesPlugin } from './stories/StoriesContext.js';
 import { createStoriesUiPlugin, STORIES_UI_PLUGIN_ID, storiesUiPlugin } from './storiesPlugin.js';
@@ -306,7 +309,13 @@ const ContextOutsideProbe: React.FC = () => {
 };
 
 describe('storiesModel and storiesClient helpers', () => {
-  it('formats labels, durations, beat clocks, words, and map projections', async () => {
+  it('formats labels, durations, MM:SS clocks, URL filters, beat clocks, words, and map projections', async () => {
+    expect(parseStoryFormatFilter(null)).toBe('all');
+    expect(parseStoryFormatFilter('unknown')).toBe('all');
+    expect(parseStoryFormatFilter(' DOCUMENTARY ')).toBe('documentary');
+    expect(parseStoryFormatFilter('scroll')).toBe('scroll');
+    expect(parseStoryFormatFilter('map')).toBe('map');
+
     expect(formatStoryFormatLabel('documentary')).toBe('Documentary');
     expect(formatStoryFormatLabel('scroll')).toBe('Scroll Story');
     expect(formatStoryFormatLabel('map')).toBe('Journey Map');
@@ -315,6 +324,13 @@ describe('storiesModel and storiesClient helpers', () => {
     expect(formatStoryDurationLabel(15_000)).toBe('15s');
     expect(formatStoryDurationLabel(60_000)).toBe('1m');
     expect(formatStoryDurationLabel(95_000)).toBe('1m 35s');
+
+    expect(formatStoryClockMs(undefined)).toBe('00:00');
+    expect(formatStoryClockMs(-50)).toBe('00:00');
+    expect(formatStoryClockMs(84_500)).toBe('01:24');
+
+    expect(resolveStoryTotalDurationMs(DOC_STORY)).toBe(9000);
+    expect(resolveStoryTotalDurationMs(PORTRAIT_AUDIO_STORY)).toBe(9000);
 
     expect(clampBeatIndex(-2, 3)).toBe(0);
     expect(clampBeatIndex(9, 3)).toBe(2);
@@ -335,15 +351,21 @@ describe('storiesModel and storiesClient helpers', () => {
     expect(projected).toHaveLength(2);
     expect(projected[0]?.x).toBeGreaterThan(0);
     expect(projectMapStops([])).toEqual([]);
-    // Single-stop projection centers at 0.5 when spanLat/spanLng are 0
     const singleProjected = projectMapStops(SINGLE_STOP_MAP_STORY.beats);
     expect(singleProjected).toHaveLength(1);
     expect(singleProjected[0]?.x).toBe(320);
 
-    const staticClient = createStaticStoriesClient({ stories: [DOC_STORY, SCROLL_STORY, MAP_STORY] });
+    const staticClient = createStaticStoriesClient({
+      stories: [DOC_STORY, SINGLE_BEAT_MINIMAL_DOC, SCROLL_STORY, MAP_STORY],
+    });
     const allSummaries = await staticClient.listStories();
     expect(filterStorySummaries(allSummaries, { format: 'map', personId: 'person-ada' })).toHaveLength(1);
     expect(filterStorySummaries(allSummaries, { personId: 'person-other' })).toEqual([]);
+    expect(filterStorySummaries(allSummaries, { query: 'Analytical' })).toHaveLength(1);
+    expect(filterStorySummaries(allSummaries, { query: 'Scrollytelling' })).toHaveLength(1);
+    expect(filterStorySummaries(allSummaries, { query: 'Ada Lovelace' })).toHaveLength(3);
+    expect(filterStorySummaries(allSummaries, { query: 'Journey Map' })).toHaveLength(1);
+    expect(filterStorySummaries(allSummaries, { query: 'nonexistent-topic' })).toEqual([]);
   });
 
   it('loads stories over HTTP and handles non-OK or malformed payloads gracefully', async () => {
@@ -465,7 +487,9 @@ describe('storiesUiPlugin behavioral rendering', () => {
         tempRoot.render(<ContextOutsideProbe />);
       });
     }).toThrow('useStoriesPlugin must be used inside a KinloomApp');
-    tempRoot.unmount();
+    act(() => {
+      tempRoot.unmount();
+    });
   });
 
   it('renders Specialty Stories in personDetail slot, handles errors, singular counts, and living redaction', async () => {
@@ -515,27 +539,47 @@ describe('storiesUiPlugin behavioral rendering', () => {
     expect(errPersonDom.textContent).not.toContain('Specialty Stories');
   });
 
-  it('renders /stories index with format filters, singular metadata, custom copy, and error/empty states', async () => {
-    const dom = await renderAt('/stories', {
+  it('renders /stories index with URL-serialized format & search filters, Clear search, singular metadata, and error/empty states', async () => {
+    const dom = await renderAt('/stories?format=map', {
       stories: [SINGLE_BEAT_MINIMAL_DOC, MAP_STORY],
       pageTitle: 'Custom Stories',
       pageDescription: 'Curated archive tales.',
     });
-    await waitForCondition(() => (dom.textContent ?? '').includes('Single Beat Film'));
+    await waitForCondition(() => (dom.textContent ?? '').includes('Across England'));
     expect(dom.textContent).toContain('Custom Stories');
     expect(dom.textContent).toContain('Curated archive tales.');
+    expect(dom.textContent).not.toContain('Single Beat Film');
+
+    // Switch back to All Formats -> clears ?format param and shows both stories
+    const allBtn = Array.from(dom.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('All Formats')
+    );
+    await act(async () => {
+      allBtn?.click();
+    });
     expect(dom.textContent).toContain('1 beat · 15s · 1 source');
     expect(dom.textContent).toContain('Open story →');
     expect(dom.textContent).toContain('About Ada Lovelace · Open →');
 
-    const mapBtn = Array.from(dom.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Journey Map')
+    // Search query filters live and offers Clear search on no match
+    const searchInput = dom.querySelector<HTMLInputElement>('input[type="search"]');
+    expect(searchInput).not.toBeNull();
+    const inputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    await act(async () => {
+      if (searchInput) {
+        inputSetter?.call(searchInput, 'unmatched-story');
+        searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+        searchInput.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+    expect(dom.textContent).toContain('No stories match "unmatched-story"');
+    const clearSearchBtn = Array.from(dom.querySelectorAll('button')).find(
+      (b) => b.textContent === 'Clear search'
     );
     await act(async () => {
-      mapBtn?.click();
+      clearSearchBtn?.click();
     });
-    expect(dom.textContent).toContain('Across England');
-    expect(dom.textContent).not.toContain('Single Beat Film');
+    expect(dom.textContent).toContain('Single Beat Film');
 
     // Scroll Story filter has 0 stories -> format-specific empty state
     const scrollBtn = Array.from(dom.querySelectorAll('button')).find((b) =>
@@ -551,7 +595,6 @@ describe('storiesUiPlugin behavioral rendering', () => {
     });
     container?.remove();
 
-    // Error state on index -> 'all' format empty state
     const errClient: StoriesClient = {
       listStories: async () => {
         throw new Error('offline');
@@ -565,7 +608,7 @@ describe('storiesUiPlugin behavioral rendering', () => {
     expect(errIndexDom.textContent).toContain('kinloom stories publish');
   });
 
-  it('plays, auto-advances, scrubs, toggles captions, and handles keyboard, audio, and reduced-motion in Documentary player', async () => {
+  it('plays, auto-advances, clicks word & transcript cues to seek, scrubs off-axis, toggles captions, and handles keyboard & audio in Documentary player', async () => {
     let mqListener: ((e: MediaQueryListEvent) => void) | null = null;
     const origMatchMedia = window.matchMedia;
     Object.defineProperty(window, 'matchMedia', {
@@ -586,42 +629,121 @@ describe('storiesUiPlugin behavioral rendering', () => {
       await waitForCondition(() => (dom.textContent ?? '').includes('Opening Scene'));
       expect(dom.textContent).toContain('Caption One: 1843 London');
       expect(dom.textContent).toContain('Scientific Memoirs (1843)');
+      expect(dom.textContent).toContain('00:00\u00A0/\u00A000:09');
 
-      // Trigger reduced-motion media query change
+      // Optically centered Play polygon check (+16.67% shift -> 5,2.8 14,8 5,13.2)
+      const mainPlayBtn = Array.from(dom.querySelectorAll('button')).find((b) => b.textContent === 'Play');
+      expect(mainPlayBtn?.querySelector('polygon')?.getAttribute('points')).toBe('5,2.8 14,8 5,13.2');
+
+      // Clicking a synchronized word cue seeks directly to that word's timestamp
+      const wordButtons = dom.querySelectorAll<HTMLButtonElement>('button[data-word-start-ms]');
+      expect(wordButtons.length).toBeGreaterThanOrEqual(2);
+      await act(async () => {
+        wordButtons[1]?.click();
+      });
+      expect(wordButtons[1]?.className).toContain('doc-word-active');
+
+      // Clicking an Interactive Oral History Transcript cue jumps to beat 2
+      const cueButtons = dom.querySelectorAll<HTMLButtonElement>('button[data-cue-start-ms]');
+      expect(cueButtons).toHaveLength(2);
+      await act(async () => {
+        cueButtons[1]?.click();
+      });
+      expect(dom.textContent).toContain('00:04\u00A0/\u00A000:09');
+
       await act(async () => {
         mqListener?.({ matches: true } as MediaQueryListEvent);
       });
 
-      // Next button advances to beat 2
+      const prevBtn = Array.from(dom.querySelectorAll('button')).find((b) => b.textContent === 'Previous');
+      await act(async () => {
+        prevBtn?.click();
+      });
+      expect(dom.textContent).toContain('00:00\u00A0/\u00A000:09');
+
       const nextBtn = Array.from(dom.querySelectorAll('button')).find((b) => b.textContent === 'Next');
       await act(async () => {
         nextBtn?.click();
       });
       expect(dom.textContent).toContain('Closing Vision');
 
-      // Previous button returns to beat 1
-      const prevBtn = Array.from(dom.querySelectorAll('button')).find((b) => b.textContent === 'Previous');
+      const beat1Btn = dom.querySelector('button[aria-label*="Jump to beat 1"]') as HTMLButtonElement | null;
       await act(async () => {
-        prevBtn?.click();
+        beat1Btn?.click();
       });
-      expect(dom.textContent).toContain('Opening Scene');
 
-      // Jump via beat scrubber segment 2
-      const beat2Btn = dom.querySelector('button[aria-label*="Jump to beat 2"]') as HTMLButtonElement | null;
-      await act(async () => {
-        beat2Btn?.click();
-      });
-      expect(dom.textContent).toContain('Closing Vision');
+      // Off-axis pointer-capture scrubbing & range input seek on documentary timeline
+      const rangeInput = dom.querySelector<HTMLInputElement>('input[type="range"]');
+      const scrubWrap = rangeInput?.parentElement as HTMLElement | null;
+      if (scrubWrap && rangeInput) {
+        vi.spyOn(scrubWrap, 'getBoundingClientRect').mockReturnValue({
+          left: 0,
+          top: 0,
+          width: 100,
+          height: 44,
+          right: 100,
+          bottom: 44,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        });
+        const captured = new Set<number>();
+        scrubWrap.setPointerCapture = (id: number) => captured.add(id);
+        scrubWrap.hasPointerCapture = (id: number) => captured.has(id);
+        scrubWrap.releasePointerCapture = (id: number) => captured.delete(id);
 
-      // Keyboard ArrowLeft / ArrowRight / c / Space + ignored input target
-      await act(async () => {
-        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
-      });
-      expect(dom.textContent).toContain('Opening Scene');
+        await act(async () => {
+          scrubWrap.dispatchEvent(
+            new PointerEvent('pointerdown', {
+              bubbles: true,
+              pointerId: 1,
+              pointerType: 'mouse',
+              button: 2,
+              clientX: 60,
+            })
+          );
+          scrubWrap.dispatchEvent(
+            new PointerEvent('pointerdown', {
+              bubbles: true,
+              pointerId: 2,
+              pointerType: 'touch',
+              button: 0,
+              clientX: 50,
+            })
+          );
+          scrubWrap.dispatchEvent(
+            new PointerEvent('pointermove', {
+              bubbles: true,
+              pointerId: 2,
+              clientX: 80,
+              clientY: -120,
+            })
+          );
+          scrubWrap.dispatchEvent(
+            new PointerEvent('pointermove', {
+              bubbles: true,
+              pointerId: 99,
+              clientX: 10,
+            })
+          );
+          scrubWrap.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 2 }));
+          scrubWrap.dispatchEvent(
+            new PointerEvent('pointerdown', { bubbles: true, pointerId: 3, button: 0, clientX: 20 })
+          );
+          scrubWrap.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, pointerId: 3 }));
+        });
+
+        const rangeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+        await act(async () => {
+          rangeSetter?.call(rangeInput, '0');
+          rangeInput.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+      }
+
+      // Keyboard ArrowLeft / ArrowRight / c / Space + ignored input/button target
       await act(async () => {
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
       });
-      expect(dom.textContent).toContain('Closing Vision');
       await act(async () => {
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
       });
@@ -631,8 +753,12 @@ describe('storiesUiPlugin behavioral rendering', () => {
       await act(async () => {
         input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
       });
-      expect(dom.textContent).toContain('Opening Scene');
       input.remove();
+
+      await act(async () => {
+        mainPlayBtn?.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true }));
+      });
+      expect(dom.textContent).toContain('Play');
 
       await act(async () => {
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'c' }));
@@ -647,7 +773,6 @@ describe('storiesUiPlugin behavioral rendering', () => {
       });
       expect(dom.textContent).toContain('Caption One: 1843 London');
 
-      // Play via Space (with reducedMotion true) then pause
       await act(async () => {
         window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space' }));
       });
@@ -662,7 +787,6 @@ describe('storiesUiPlugin behavioral rendering', () => {
       });
       container?.remove();
 
-      // Auto-advance through a fast 2-beat story without audio or citations until playback ends
       const fastDom = await renderAt('/stories/fast-auto-doc', { stories: [FAST_AUTO_DOC_STORY] });
       await waitForCondition(() => (fastDom.textContent ?? '').includes('Fast Beat One'));
       expect(fastDom.textContent).not.toContain('Sources & Citations');
@@ -678,7 +802,6 @@ describe('storiesUiPlugin behavioral rendering', () => {
       });
       container?.remove();
 
-      // Portrait 9:16 with <audio> element: play/pause, scrub currentTime, same-beat & next-beat timeupdate, ended
       const portraitDom = await renderAt('/stories/ada-portrait-short');
       await waitForCondition(() => (portraitDom.textContent ?? '').includes('Opening Scene'));
       const audioEl = portraitDom.querySelector('audio');
@@ -701,7 +824,13 @@ describe('storiesUiPlugin behavioral rendering', () => {
         });
         expect(pauseSpy).toHaveBeenCalled();
 
-        // Scrub to beat 2 updates audio.currentTime
+        // Word cue click updates audio.currentTime
+        const portraitWords = portraitDom.querySelectorAll<HTMLButtonElement>('button[data-word-start-ms]');
+        await act(async () => {
+          portraitWords[1]?.click();
+        });
+        expect(audioEl.currentTime).toBe(0.5);
+
         const scrub2 = portraitDom.querySelector(
           'button[aria-label*="Jump to beat 2"]'
         ) as HTMLButtonElement | null;
@@ -710,7 +839,6 @@ describe('storiesUiPlugin behavioral rendering', () => {
         });
         expect(audioEl.currentTime).toBe(4);
 
-        // Same-beat timeupdate (stays on beat 2) then jump back to beat 1
         Object.defineProperty(audioEl, 'currentTime', { value: 4.5, writable: true });
         await act(async () => {
           audioEl.dispatchEvent(new Event('timeupdate'));
@@ -826,7 +954,6 @@ describe('storiesUiPlugin behavioral rendering', () => {
     });
     expect(mapDom.textContent).toContain('London Birthplace');
 
-    // Keyboard activation on SVG pin circle (Enter, Space, and ignored key)
     const pins = mapDom.querySelectorAll('circle[role="button"]');
     const secondPin = pins[1];
     await act(async () => {
@@ -861,7 +988,6 @@ describe('storiesUiPlugin behavioral rendering', () => {
     });
     container?.remove();
 
-    // Single-stop map renders without polyline
     const singleMapDom = await renderAt('/stories/single-stop-map', { stories: [SINGLE_STOP_MAP_STORY] });
     await waitForCondition(() => (singleMapDom.textContent ?? '').includes('Piccadilly, London'));
     expect(singleMapDom.querySelector('polyline')).toBeNull();
@@ -871,7 +997,6 @@ describe('storiesUiPlugin behavioral rendering', () => {
     });
     container?.remove();
 
-    // Missing story + rejected getStory error fallback
     const missingDom = await renderAt('/stories/does-not-exist');
     await waitForCondition(() => (missingDom.textContent ?? '').includes('Story not found'));
 

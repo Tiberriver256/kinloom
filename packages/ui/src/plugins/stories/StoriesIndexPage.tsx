@@ -1,7 +1,7 @@
 import type { StoryManifestEntry } from '@kinloom/core';
 import type React from 'react';
-import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { ArchivalEmptyState } from '../../components/ArchivalPrimitives.js';
 import { ExplorerTopBar } from '../../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../../components/KinloomFooter.js';
@@ -10,6 +10,7 @@ import {
   filterStorySummaries,
   formatStoryDurationLabel,
   formatStoryFormatLabel,
+  parseStoryFormatFilter,
   type StoryFormatFilter,
 } from '../../lib/storiesModel.js';
 import styles from './Stories.module.css';
@@ -22,11 +23,50 @@ const FORMAT_FILTERS: readonly { readonly value: StoryFormatFilter; readonly lab
   { value: 'map', label: 'Journey Map' },
 ];
 
+/**
+ * Optically centered Play icon (`points="5,2.8 14,8 5,13.2"` in `0 0 16 16`)
+ * shifted +16.67% rightward so its centroid sits dead-center at `(8, 8)`.
+ */
+const CardPlayIcon: React.FC = () => (
+  <span className={cx(styles, 'story-card-play-disc')} aria-hidden="true">
+    <svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
+      <polygon points="5,2.8 14,8 5,13.2" />
+    </svg>
+  </span>
+);
+
 export const StoriesIndexPage: React.FC = () => {
   const { client, basePath, pageTitle, pageDescription } = useStoriesPlugin();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const searchInputId = useId();
+
   const [stories, setStories] = useState<readonly StoryManifestEntry[]>([]);
   const [loading, setLoading] = useState(true);
-  const [activeFormat, setActiveFormat] = useState<StoryFormatFilter>('all');
+
+  const activeFormat = parseStoryFormatFilter(searchParams.get('format'));
+  const query = searchParams.get('q') ?? '';
+
+  const updateUrlFilters = useCallback(
+    (updates: { readonly format?: StoryFormatFilter; readonly q?: string }) => {
+      const next = new URLSearchParams(searchParams);
+      if (updates.format !== undefined) {
+        if (updates.format === 'all') {
+          next.delete('format');
+        } else {
+          next.set('format', updates.format);
+        }
+      }
+      if (updates.q !== undefined) {
+        if (updates.q.trim().length > 0) {
+          next.set('q', updates.q);
+        } else {
+          next.delete('q');
+        }
+      }
+      setSearchParams(next, { replace: true });
+    },
+    [searchParams, setSearchParams]
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -53,9 +93,11 @@ export const StoriesIndexPage: React.FC = () => {
   }, [client]);
 
   const filtered = useMemo(
-    () => filterStorySummaries(stories, { format: activeFormat }),
-    [stories, activeFormat]
+    () => filterStorySummaries(stories, { format: activeFormat, query }),
+    [stories, activeFormat, query]
   );
+
+  const hasQuery = query.trim().length > 0;
 
   return (
     <div>
@@ -66,24 +108,46 @@ export const StoriesIndexPage: React.FC = () => {
           <p className={cx(styles, 'stories-subtitle')}>{pageDescription}</p>
         </header>
 
-        <div className={cx(styles, 'stories-filter-row')} role="group" aria-label="Filter stories by format">
-          {FORMAT_FILTERS.map((item) => {
-            const active = activeFormat === item.value;
-            return (
-              <button
-                key={item.value}
-                type="button"
-                aria-pressed={active}
-                onClick={() => setActiveFormat(item.value)}
-                className={cx(
-                  styles,
-                  active ? 'stories-filter-btn stories-filter-btn-active' : 'stories-filter-btn'
-                )}
-              >
-                {item.label}
-              </button>
-            );
-          })}
+        <div className={cx(styles, 'stories-toolbar')}>
+          <div
+            className={cx(styles, 'stories-filter-row')}
+            role="group"
+            aria-label="Filter stories by format"
+          >
+            {FORMAT_FILTERS.map((item) => {
+              const active = activeFormat === item.value;
+              return (
+                <button
+                  key={item.value}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => updateUrlFilters({ format: item.value })}
+                  className={cx(
+                    styles,
+                    active ? 'stories-filter-btn stories-filter-btn-active' : 'stories-filter-btn'
+                  )}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {(stories.length > 0 || hasQuery) && (
+            <div className={cx(styles, 'stories-search-wrap')}>
+              <input
+                id={searchInputId}
+                type="search"
+                value={query}
+                aria-label="Search specialty stories"
+                placeholder="Search stories by title or person…"
+                className={cx(styles, 'stories-search-input')}
+                onChange={(e) => {
+                  updateUrlFilters({ q: e.target.value });
+                }}
+              />
+            </div>
+          )}
         </div>
 
         {loading ? (
@@ -92,9 +156,22 @@ export const StoriesIndexPage: React.FC = () => {
           <ArchivalEmptyState
             title="No specialty stories found"
             description={
-              activeFormat === 'all'
-                ? 'Publish a documentary, scroll chapter, or journey map with `kinloom stories publish` to display it here.'
-                : `No ${formatStoryFormatLabel(activeFormat)} stories have been published yet.`
+              hasQuery
+                ? `No stories match "${query.trim()}". Try clearing your search or choosing All Formats.`
+                : activeFormat === 'all'
+                  ? 'Publish a documentary, scroll chapter, or journey map with `kinloom stories publish` to display it here.'
+                  : `No ${formatStoryFormatLabel(activeFormat)} stories have been published yet.`
+            }
+            action={
+              hasQuery ? (
+                <button
+                  type="button"
+                  className={cx(styles, 'player-btn')}
+                  onClick={() => updateUrlFilters({ format: 'all', q: '' })}
+                >
+                  Clear search
+                </button>
+              ) : undefined
             }
           />
         ) : (
@@ -121,7 +198,8 @@ export const StoriesIndexPage: React.FC = () => {
                   <span className={cx(styles, 'story-card-title')}>{story.title}</span>
                   <p className={cx(styles, 'story-card-summary')}>{story.summary}</p>
                   <span className={cx(styles, 'story-card-cta')}>
-                    {story.personName ? `About ${story.personName} · Open →` : 'Open story →'}
+                    {story.format === 'documentary' ? <CardPlayIcon /> : null}
+                    <span>{story.personName ? `About ${story.personName} · Open →` : 'Open story →'}</span>
                   </span>
                 </Link>
               );

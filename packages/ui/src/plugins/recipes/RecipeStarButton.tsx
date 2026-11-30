@@ -38,7 +38,8 @@ export const RecipeStarButton: React.FC<RecipeStarButtonProps> = ({
   variant = 'card',
   onToggle,
 }) => {
-  const countText = `${starCount} ${starCount === 1 ? 'star' : 'stars'}`;
+  const ariaCountText = `${starCount} ${starCount === 1 ? 'star' : 'stars'}`;
+  const displayCountText = `${starCount}\u00A0${starCount === 1 ? 'star' : 'stars'}`;
 
   if (!canStar || !onToggle) {
     return (
@@ -49,14 +50,14 @@ export const RecipeStarButton: React.FC<RecipeStarButtonProps> = ({
         )}
       >
         <StarGlyph filled={starred} />
-        <span className={cx(recipeStyles, 'recipe-star-count')}>{countText}</span>
+        <span className={cx(recipeStyles, 'recipe-star-count')}>{displayCountText}</span>
       </span>
     );
   }
 
   const label = starred
-    ? `Remove star from recipe ${recipeTitle} (${countText})`
-    : `Star recipe ${recipeTitle} (${countText})`;
+    ? `Remove star from recipe ${recipeTitle} (${ariaCountText})`
+    : `Star recipe ${recipeTitle} (${ariaCountText})`;
 
   return (
     <button
@@ -83,7 +84,7 @@ export const RecipeStarButton: React.FC<RecipeStarButtonProps> = ({
       }}
     >
       <StarGlyph filled={starred} />
-      {variant === 'detail' && <span>{starred ? 'Remove star' : 'Star recipe'}</span>}
+      {variant === 'detail' && <span>{starred ? 'Starred' : 'Star'}</span>}
       <span className={cx(recipeStyles, 'recipe-star-count')}>{starCount}</span>
     </button>
   );
