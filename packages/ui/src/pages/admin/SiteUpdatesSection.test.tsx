@@ -443,4 +443,72 @@ describe('SiteUpdatesSection behavioral UX flows', () => {
     expect(staticEl.textContent).toContain('No update checkpoints yet');
     expect(staticEl.textContent).toContain('Rollback to v0.91.0 failed');
   });
+
+  it('distinguishes live_server vs static_github_pages guidance when supports_live_apply is false', () => {
+    const noop = async () => {};
+    const rejectFn = async () => {
+      throw new Error('Should not be called');
+    };
+
+    const liveNoHookEl = mountEl(
+      <SiteUpdatesSection
+        updates={{
+          ...SAMPLE_UPDATES,
+          deployment_mode: 'live_server',
+          supports_live_apply: false,
+        }}
+        loading={false}
+        error={null}
+        supported
+        onCheckUpdates={noop}
+        onUpdatePolicy={noop}
+        onApplyUpdate={rejectFn}
+        onRollbackUpdate={rejectFn}
+      />
+    );
+
+    expect(liveNoHookEl.textContent).toContain('Live Server Mode');
+    expect(liveNoHookEl.textContent).toContain('live Cloudflare Worker');
+    expect(liveNoHookEl.textContent).toContain('deploy hook or self-update adapter');
+    expect(liveNoHookEl.textContent).toContain('@kinloom/*');
+    expect(liveNoHookEl.textContent).toContain('npx kinloom migrate --remote');
+    expect(liveNoHookEl.textContent).toContain('npx wrangler deploy');
+    expect(liveNoHookEl.textContent).toContain('v0.91.1');
+    expect(liveNoHookEl.textContent).not.toContain('automated GitHub Pull Requests');
+    expect(liveNoHookEl.textContent).not.toContain('This static site');
+    expect(liveNoHookEl.textContent).not.toContain('Merge the open Kinloom update PR');
+    expect(
+      Array.from(liveNoHookEl.querySelectorAll('button')).find((b) => b.textContent === 'Update to v0.91.1')
+    ).toBeUndefined();
+
+    const staticPagesEl = mountEl(
+      <SiteUpdatesSection
+        updates={{
+          ...SAMPLE_UPDATES,
+          deployment_mode: 'static_github_pages',
+          supports_live_apply: false,
+        }}
+        loading={false}
+        error={null}
+        supported
+        onCheckUpdates={noop}
+        onUpdatePolicy={noop}
+        onApplyUpdate={rejectFn}
+        onRollbackUpdate={rejectFn}
+      />
+    );
+
+    expect(staticPagesEl.textContent).toContain('Static GitHub Pages (Auto-PR)');
+    expect(staticPagesEl.textContent).toContain(
+      'This static site is updated via automated GitHub Pull Requests'
+    );
+    expect(staticPagesEl.textContent).toContain(
+      'Merge the open Kinloom update PR in GitHub to upgrade to v0.91.1.'
+    );
+    expect(staticPagesEl.textContent).not.toContain('live Cloudflare Worker');
+    expect(staticPagesEl.textContent).not.toContain('npx wrangler deploy');
+    expect(
+      Array.from(staticPagesEl.querySelectorAll('button')).find((b) => b.textContent === 'Update to v0.91.1')
+    ).toBeUndefined();
+  });
 });

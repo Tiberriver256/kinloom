@@ -365,13 +365,22 @@ export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
               </>
             )}
 
-            {release && !updates.supports_live_apply && (
-              <p className={cx(styles, 'updates-summary')}>
-                This static site is updated via automated GitHub Pull Requests so your build is verified
-                before going live. Merge the open Kinloom update PR in GitHub to upgrade to v{release.version}
-                .
-              </p>
-            )}
+            {release &&
+              !updates.supports_live_apply &&
+              (updates.deployment_mode === 'live_server' ? (
+                <p className={cx(styles, 'updates-summary')}>
+                  This live Cloudflare Worker detects verified releases and runs preflight checks, but
+                  in-panel 1-click apply requires configuring a deploy hook or self-update adapter. To upgrade
+                  to v{release.version} via CLI, bump <code>@kinloom/*</code>, run{' '}
+                  <code>npx kinloom migrate --remote</code>, and run <code>npx wrangler deploy</code>.
+                </p>
+              ) : (
+                <p className={cx(styles, 'updates-summary')}>
+                  This static site is updated via automated GitHub Pull Requests so your build is verified
+                  before going live. Merge the open Kinloom update PR in GitHub to upgrade to v
+                  {release.version}.
+                </p>
+              ))}
           </div>
 
           <div className={cx(styles, 'updates-card')}>
