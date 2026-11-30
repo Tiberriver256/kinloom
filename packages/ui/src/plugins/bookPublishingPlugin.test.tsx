@@ -620,7 +620,33 @@ describe('createBookPublishingPlugin Admin UI isolation and interactive flows', 
       },
     });
     expect(browserMounted.container.querySelector('[data-testid="bp-fallback-renderer-notice"]')).toBeNull();
+    expect(
+      browserMounted.container.querySelector('[data-testid="bp-native-browser-binding-notice"]')
+    ).toBeNull();
     await browserMounted.unmount();
+
+    // Hide fallback renderer notice and show native Worker Browser binding status when env.BROWSER is active
+    const bindingMounted = await mountAdminShell({
+      canManageSite: true,
+      client: {
+        ...dynamicClient,
+        getStatus: async () => ({
+          ...SAMPLE_STATUS,
+          pdf_renderer: 'cloudflare-browser-binding',
+        }),
+      },
+    });
+    expect(bindingMounted.container.querySelector('[data-testid="bp-fallback-renderer-notice"]')).toBeNull();
+    const bindingNotice = bindingMounted.container.querySelector(
+      '[data-testid="bp-native-browser-binding-notice"]'
+    );
+    expect(bindingNotice).not.toBeNull();
+    expect(bindingNotice?.textContent).toContain('env.BROWSER');
+    expect(bindingNotice?.textContent).toContain('no API token configuration required');
+    expect(
+      bindingMounted.container.querySelector('[data-testid="bp-pdf-renderer-meta"]')?.textContent
+    ).toContain('env.BROWSER');
+    await bindingMounted.unmount();
 
     await act(async () => {
       root.unmount();

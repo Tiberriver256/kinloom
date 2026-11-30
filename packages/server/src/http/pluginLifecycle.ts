@@ -7,6 +7,7 @@ import type {
   KinloomServerPluginStatusContext,
   KinloomSiteConfig,
 } from '@kinloom/core';
+import type { CloudflareBrowserBinding } from '../plugins/bookPublishing/pdfEngine.js';
 import type { PageVisitStatsStore } from '../plugins/pageVisitStatsTypes.js';
 import type { SiteUpdatePort } from '../services/siteUpdateService.js';
 import type { ServerDocumentContributions } from './documentContributions.js';
@@ -117,6 +118,7 @@ export interface KinloomServerPorts extends Omit<CoreKinloomServerPorts, 'plugin
   plugins?: readonly KinloomServerPlugin[];
   pageVisitStatsStore?: PageVisitStatsStore;
   siteUpdatePort?: SiteUpdatePort;
+  browserBinding?: CloudflareBrowserBinding;
 }
 
 export interface CompiledRoutePrefixMatcher {

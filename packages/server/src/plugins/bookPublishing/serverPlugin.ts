@@ -31,7 +31,11 @@ import {
   InMemoryBookPublishingJobsStore,
   SqlBookPublishingJobsStore,
 } from './jobsStore.js';
-import { createCloudflareBrowserPdfRenderer } from './pdfEngine.js';
+import {
+  type CloudflareBrowserBinding,
+  createCloudflareBrowserBindingPdfRenderer,
+  createCloudflareBrowserPdfRenderer,
+} from './pdfEngine.js';
 import { BookPrivacyError } from './privacyGate.js';
 import {
   createLuluBookPublisherAdapter,
@@ -92,8 +96,10 @@ export interface BookPublishingServerPluginOptions {
   readonly defaultShippingLevel?: BookShippingLevel;
   readonly defaultContactEmail?: string;
   readonly defaultCloudflareAccountId?: string;
-  /** Optional custom PDF renderer (defaults to pure-TS deterministic PDF renderer). */
+  /** Optional custom PDF renderer override. */
   readonly pdfRenderer?: PdfRendererPort;
+  /** Optional native Cloudflare Workers Browser Rendering binding (`env.BROWSER`). */
+  readonly browserBinding?: CloudflareBrowserBinding;
   /** Optional custom publisher factory override for tests or custom POD providers. */
   readonly publisherFactory?: (params: {
     readonly config: BookPublishingRuntimeConfig;
@@ -610,6 +616,7 @@ export function createBookPublishingServerPlugin(
   function resolvePdfRenderer(params: {
     readonly config: BookPublishingRuntimeConfig;
     readonly secrets: { readonly cloudflareBrowserApiToken: string | null };
+    readonly browserBinding?: CloudflareBrowserBinding | undefined;
   }): PdfRendererPort | null {
     if (options.pdfRenderer) {
       return options.pdfRenderer;
@@ -623,19 +630,24 @@ export function createBookPublishingServerPlugin(
         ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
       });
     }
+    const binding = options.browserBinding ?? params.browserBinding;
+    if (binding) {
+      return createCloudflareBrowserBindingPdfRenderer({ binding });
+    }
     return null;
   }
 
   function requirePdfRenderer(params: {
     readonly config: BookPublishingRuntimeConfig;
     readonly secrets: { readonly cloudflareBrowserApiToken: string | null };
+    readonly browserBinding?: CloudflareBrowserBinding | undefined;
   }): PdfRendererPort {
     const renderer = resolvePdfRenderer(params);
     if (!renderer) {
       throw new KinloomHttpError(
         503,
         'PDF_RENDERER_NOT_CONFIGURED',
-        'Cloudflare Browser Rendering is required to compile print-ready PDFs. Add your Cloudflare Account ID and Cloudflare Browser Rendering API Token in Site Administration -> Plugins & Publishing -> Archival Book Publishing.'
+        'Cloudflare Browser Rendering is required to compile print-ready PDFs. Bind env.BROWSER in wrangler.jsonc or add your Cloudflare Account ID and Cloudflare Browser Rendering API Token in Site Administration -> Plugins & Publishing -> Archival Book Publishing.'
       );
     }
     return renderer;
@@ -1191,6 +1203,7 @@ export function createBookPublishingServerPlugin(
       const activeRenderer = resolvePdfRenderer({
         config: effective,
         secrets: { cloudflareBrowserApiToken: browserToken },
+        browserBinding: (ctx?.ports as KinloomServerPorts | undefined)?.browserBinding,
       });
       return {
         status: 'active',
@@ -1213,11 +1226,18 @@ export function createBookPublishingServerPlugin(
           configured.push(key);
         }
       }
+      const browserBinding =
+        options.browserBinding ?? (ctx.ports as KinloomServerPorts | undefined)?.browserBinding;
       const resolvedRendererKind =
         options.pdfRenderer?.adapterKind ??
         (effective.cloudflareAccountId.trim() && ctx.configuredSecrets['cloudflare_browser_api_token']
           ? 'cloudflare-browser-rendering'
-          : 'unconfigured');
+          : browserBinding
+            ? 'cloudflare-browser-binding'
+            : 'unconfigured');
+      if (resolvedRendererKind === 'cloudflare-browser-binding') {
+        configured.push('env.BROWSER (native Worker binding)');
+      }
       return {
         active_publisher: resolveActivePublisherLabel(effective),
         pdf_renderer: resolvedRendererKind,
@@ -1265,7 +1285,11 @@ export function createBookPublishingServerPlugin(
 
           const jobsStore = resolveJobsStore(ctx);
           const jobs = await jobsStore.listJobs();
-          const activePdfRenderer = resolvePdfRenderer({ config, secrets });
+          const activePdfRenderer = resolvePdfRenderer({
+            config,
+            secrets,
+            browserBinding: serverPorts.browserBinding,
+          });
           const rendererKind = activePdfRenderer?.adapterKind ?? 'unconfigured';
           const nowMs = Date.parse(nowIso) || Date.now();
 
@@ -1380,7 +1404,11 @@ export function createBookPublishingServerPlugin(
           const nowIso = serverPorts.clock.nowIso();
           const nowMs = Date.parse(nowIso) || Date.now();
           const normalizedSpec = normalizeBookRenderSpec(parsed.data, config);
-          const activePdfRenderer = requirePdfRenderer({ config, secrets });
+          const activePdfRenderer = requirePdfRenderer({
+            config,
+            secrets,
+            browserBinding: serverPorts.browserBinding,
+          });
           const contentHash = await computeBookContentHash({
             bundle: rawBundle,
             siteConfig: ctx.siteConfig,
@@ -1701,7 +1729,10 @@ export function createBookPublishingServerPlugin(
           }
 
           const authoritativeCover = await provider.getCoverDimensions(compiled.report.spec);
-          const activePdfRenderer = requirePdfRenderer(state);
+          const activePdfRenderer = requirePdfRenderer({
+            ...state,
+            browserBinding: serverPorts.browserBinding,
+          });
           const [interiorPdf, coverPdf] = await Promise.all([
             activePdfRenderer.renderInterior(compiled),
             activePdfRenderer.renderCover(compiled, authoritativeCover),

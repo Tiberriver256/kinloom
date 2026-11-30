@@ -144,6 +144,7 @@ export interface KinloomWorkerEnv {
   DB: D1Database;
   MEDIA_BUCKET: R2Bucket;
   ASSETS?: Fetcher;
+  BROWSER?: Fetcher;
   SEND_EMAIL?: SendEmailBinding;
   SESSION_SECRET: string;
   BOOTSTRAP_ADMIN_EMAIL?: string;

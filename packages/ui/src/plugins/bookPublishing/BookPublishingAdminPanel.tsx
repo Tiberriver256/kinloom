@@ -405,7 +405,12 @@ export const BookPublishingAdminPanel: React.FC = () => {
               <span className={cx(styles, 'bp-kpi-value')} data-testid="bp-active-publisher">
                 {status.active_publisher}
               </span>
-              <span className={cx(styles, 'bp-kpi-meta')}>Renderer: {status.pdf_renderer}</span>
+              <span className={cx(styles, 'bp-kpi-meta')} data-testid="bp-pdf-renderer-meta">
+                Renderer:{' '}
+                {status.pdf_renderer === 'cloudflare-browser-binding'
+                  ? 'Native Worker Browser binding (env.BROWSER)'
+                  : status.pdf_renderer}
+              </span>
             </div>
             <div className={cx(styles, 'bp-kpi-card')}>
               <span className={cx(styles, 'bp-kpi-label')}>Redacted Readiness</span>
@@ -441,8 +446,20 @@ export const BookPublishingAdminPanel: React.FC = () => {
               </strong>{' '}
               Add your <strong>Cloudflare Account ID</strong> and{' '}
               <strong>Cloudflare Browser Rendering API Token</strong> in{' '}
-              <strong>Plugins &amp; Publishing → Archival Book Publishing</strong> to compile print-ready
-              hardcover PDFs with web fonts, portraits, and archival plates.
+              <strong>Plugins &amp; Publishing → Archival Book Publishing</strong> (or bind{' '}
+              <code>env.BROWSER</code> in <code>wrangler.jsonc</code>) to compile print-ready hardcover PDFs
+              with web fonts, portraits, and archival plates.
+            </div>
+          )}
+
+          {status.pdf_renderer === 'cloudflare-browser-binding' && (
+            <div
+              className={cx(styles, 'bp-info-box')}
+              role="status"
+              data-testid="bp-native-browser-binding-notice"
+            >
+              <strong>Native Worker Browser binding active (env.BROWSER):</strong> Print-ready PDFs render
+              directly through Cloudflare Workers Browser Rendering — no API token configuration required.
             </div>
           )}
 
