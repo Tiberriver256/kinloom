@@ -6,14 +6,17 @@ import {
   redactSingleNarrative,
 } from '../privacy.js';
 import {
+  appendResidenceSpansForPerson,
   buildPlaceAncestors,
-  deriveResidenceSpansForPerson,
+  getProximityPairCache,
   type ResidenceAnchor,
   samePlaceOrWithin15Miles,
 } from '../residenceSpans.js';
 import type { ArchiveEvent, Place, ResidenceSpan } from '../schemas/entities.js';
 import { getMediaPersonIds } from '../schemas/pureHelpers.js';
 import { arraysEqualStrings, type PatchWorkingState, updateUncitedKey } from './patchState.js';
+
+const precomputedAnchorsByState = new WeakMap<PatchWorkingState, Map<string, ResidenceAnchor[]>>();
 
 export function reconcileNewlyLivingEntities(state: PatchWorkingState): void {
   if (state.newlyLivingPersonIds.size === 0) {
@@ -34,7 +37,7 @@ export function reconcileNewlyLivingEntities(state: PatchWorkingState): void {
 
   for (let i = state.events.length - 1; i >= 0; i -= 1) {
     const ev = state.events[i];
-    if (!ev || !ev.participants.some((pt) => state.newlyLivingPersonIds.has(pt.person_id))) {
+    if (!ev?.participants.some((pt) => state.newlyLivingPersonIds.has(pt.person_id))) {
       continue;
     }
     const redacted = redactSingleEvent(ev, living, livingPattern, state.mode, {
@@ -97,7 +100,7 @@ export function reconcileAffectedMedia(state: PatchWorkingState): void {
     if (!drop && state.stripLivingPortraits && item.event_id) {
       const eIdx = evIdxMap.get(item.event_id);
       const ev = eIdx !== undefined ? state.events[eIdx] : undefined;
-      if (ev && ev.participants.some((pt) => living.has(pt.person_id))) {
+      if (ev?.participants.some((pt) => living.has(pt.person_id))) {
         drop = true;
       }
     }
@@ -191,60 +194,85 @@ export function reconcilePlaceAncestorsAndSpans(state: PatchWorkingState): void 
 }
 
 function reconcileEventCounts(state: PatchWorkingState): void {
-  if (state.affectedEventCountPersonIds.size === 0) {
+  const affectedCounts = state.affectedEventCountPersonIds;
+  if (affectedCounts.size === 0) {
     return;
   }
+
   const { idxById } = state.ensurePeopleIndex();
   const eventCounts = new Map<string, number>();
   const placeCountsByPerson = new Map<string, Map<string, number>>();
-  for (const pid of state.affectedEventCountPersonIds) {
+  for (const pid of affectedCounts) {
     eventCounts.set(pid, 0);
     placeCountsByPerson.set(pid, new Map<string, number>());
   }
 
+  const anchorsByPerson = state.affectedSpanPersonIds.size > 0 ? new Map<string, ResidenceAnchor[]>() : null;
+  if (anchorsByPerson) {
+    precomputedAnchorsByState.set(state, anchorsByPerson);
+  }
+
   for (const ev of state.events) {
     const pts = ev.participants;
-    const [pt0] = pts;
-    if (pts.length === 1 && pt0) {
+    const [pt0, pt1] = pts;
+    if (!pt0) {
+      continue;
+    }
+
+    const isValidAnchor =
+      anchorsByPerson !== null &&
+      ev.event_kind === 'residence_anchor' &&
+      ev.time_min !== null &&
+      ev.time_max !== null &&
+      Boolean(ev.place_id);
+
+    if (!pt1) {
       const pid = pt0.person_id;
-      if (state.affectedEventCountPersonIds.has(pid)) {
+      if (affectedCounts.has(pid)) {
         eventCounts.set(pid, (eventCounts.get(pid) ?? 0) + 1);
         if (ev.place_id) {
-          const pCounts = placeCountsByPerson.get(pid);
-          if (pCounts) {
-            pCounts.set(ev.place_id, (pCounts.get(ev.place_id) ?? 0) + 1);
-          }
+          placeCountsByPerson
+            .get(pid)
+            ?.set(ev.place_id, (placeCountsByPerson.get(pid)?.get(ev.place_id) ?? 0) + 1);
+        }
+      }
+      if (isValidAnchor && anchorsByPerson && state.affectedSpanPersonIds.has(pid)) {
+        let aList = anchorsByPerson.get(pid);
+        if (!aList) {
+          aList = [ev as ResidenceAnchor];
+          anchorsByPerson.set(pid, aList);
+        } else {
+          aList.push(ev as ResidenceAnchor);
         }
       }
       continue;
     }
-    let matchedAny = false;
-    for (const pt of pts) {
-      if (state.affectedEventCountPersonIds.has(pt.person_id)) {
-        matchedAny = true;
-        break;
-      }
-    }
-    if (!matchedAny) {
-      continue;
-    }
+
     const seenInEvent = new Set<string>();
     for (const pt of pts) {
-      if (!state.affectedEventCountPersonIds.has(pt.person_id) || seenInEvent.has(pt.person_id)) {
-        continue;
+      const pid = pt.person_id;
+      if (affectedCounts.has(pid) && !seenInEvent.has(pid)) {
+        seenInEvent.add(pid);
+        eventCounts.set(pid, (eventCounts.get(pid) ?? 0) + 1);
+        if (ev.place_id) {
+          placeCountsByPerson
+            .get(pid)
+            ?.set(ev.place_id, (placeCountsByPerson.get(pid)?.get(ev.place_id) ?? 0) + 1);
+        }
       }
-      seenInEvent.add(pt.person_id);
-      eventCounts.set(pt.person_id, (eventCounts.get(pt.person_id) ?? 0) + 1);
-      if (ev.place_id) {
-        const pCounts = placeCountsByPerson.get(pt.person_id);
-        if (pCounts) {
-          pCounts.set(ev.place_id, (pCounts.get(ev.place_id) ?? 0) + 1);
+      if (isValidAnchor && anchorsByPerson && state.affectedSpanPersonIds.has(pid)) {
+        let aList = anchorsByPerson.get(pid);
+        if (!aList) {
+          aList = [ev as ResidenceAnchor];
+          anchorsByPerson.set(pid, aList);
+        } else if (!aList.includes(ev as ResidenceAnchor)) {
+          aList.push(ev as ResidenceAnchor);
         }
       }
     }
   }
 
-  for (const pid of state.affectedEventCountPersonIds) {
+  for (const pid of affectedCounts) {
     const pIdx = idxById.get(pid);
     const prev = pIdx !== undefined ? state.people[pIdx] : undefined;
     if (pIdx === undefined || !prev) {
@@ -407,50 +435,55 @@ export function reconcileResidenceSpans(state: PatchWorkingState): void {
   }
   const { idxById } = state.ensurePeopleIndex();
   const pMap = state.ensurePlacesById();
-  const anchorsByPerson = new Map<string, ResidenceAnchor[]>();
 
-  for (const ev of state.events) {
-    if (
-      ev.event_kind !== 'residence_anchor' ||
-      ev.time_min === null ||
-      ev.time_max === null ||
-      !ev.place_id
-    ) {
-      continue;
-    }
-    for (const pt of ev.participants) {
-      if (!state.affectedSpanPersonIds.has(pt.person_id)) {
+  let anchorsByPerson = precomputedAnchorsByState.get(state);
+  if (anchorsByPerson) {
+    precomputedAnchorsByState.delete(state);
+  } else {
+    anchorsByPerson = new Map<string, ResidenceAnchor[]>();
+    for (const ev of state.events) {
+      if (
+        ev.event_kind !== 'residence_anchor' ||
+        ev.time_min === null ||
+        ev.time_max === null ||
+        !ev.place_id
+      ) {
         continue;
       }
-      const list = anchorsByPerson.get(pt.person_id) ?? [];
-      list.push({
-        id: ev.id,
-        edtf_date: ev.edtf_date,
-        place_id: ev.place_id,
-        time_min: ev.time_min,
-        time_max: ev.time_max,
-      });
-      anchorsByPerson.set(pt.person_id, list);
+      for (const pt of ev.participants) {
+        if (!state.affectedSpanPersonIds.has(pt.person_id)) {
+          continue;
+        }
+        let list = anchorsByPerson.get(pt.person_id);
+        if (!list) {
+          list = [ev as ResidenceAnchor];
+          anchorsByPerson.set(pt.person_id, list);
+        } else {
+          list.push(ev as ResidenceAnchor);
+        }
+      }
     }
   }
 
-  const recomputedSpansByPerson = new Map<string, ResidenceSpan[]>();
+  const placesCacheKey: object = state.placesMutated ? pMap : state.previousBundle.places;
+  const pairCache = getProximityPairCache(pMap, placesCacheKey);
+  const emptySpans: readonly ResidenceSpan[] = [];
+  const recomputedSpansByPerson = new Map<string, readonly ResidenceSpan[]>();
   for (const pid of state.affectedSpanPersonIds) {
     const pIdx = idxById.get(pid);
     const person = pIdx !== undefined ? state.people[pIdx] : undefined;
-    if (!person) {
-      recomputedSpansByPerson.set(pid, []);
-      continue;
-    }
-    if (!state.includeLivingSpans && person.is_living) {
-      recomputedSpansByPerson.set(pid, []);
+    if (!person || (!state.includeLivingSpans && person.is_living)) {
+      recomputedSpansByPerson.set(pid, emptySpans);
       continue;
     }
     const anchors = anchorsByPerson.get(pid);
-    recomputedSpansByPerson.set(
-      pid,
-      anchors && anchors.length >= 2 ? deriveResidenceSpansForPerson(pid, anchors, pMap, 0) : []
-    );
+    if (anchors && anchors.length >= 2) {
+      const buf: ResidenceSpan[] = [];
+      appendResidenceSpansForPerson(pid, anchors, pMap, pairCache, buf, 0);
+      recomputedSpansByPerson.set(pid, buf);
+    } else {
+      recomputedSpansByPerson.set(pid, emptySpans);
+    }
   }
 
   const existingSpansByPerson = new Map<string, ResidenceSpan[]>();
@@ -458,17 +491,21 @@ export function reconcileResidenceSpans(state: PatchWorkingState): void {
     if (state.affectedSpanPersonIds.has(span.person_id) || state.deletedPersonIds.has(span.person_id)) {
       continue;
     }
-    const list = existingSpansByPerson.get(span.person_id) ?? [];
-    list.push(span);
-    existingSpansByPerson.set(span.person_id, list);
+    let list = existingSpansByPerson.get(span.person_id);
+    if (!list) {
+      list = [span];
+      existingSpansByPerson.set(span.person_id, list);
+    } else {
+      list.push(span);
+    }
   }
 
   const nextSpans: ResidenceSpan[] = [];
   let spanIdx = 0;
   for (const person of state.people) {
     const personSpans = state.affectedSpanPersonIds.has(person.id)
-      ? (recomputedSpansByPerson.get(person.id) ?? [])
-      : (existingSpansByPerson.get(person.id) ?? []);
+      ? (recomputedSpansByPerson.get(person.id) ?? emptySpans)
+      : (existingSpansByPerson.get(person.id) ?? emptySpans);
     for (const span of personSpans) {
       spanIdx += 1;
       const expectedId = `span_${String(spanIdx).padStart(4, '0')}`;

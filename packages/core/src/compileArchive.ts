@@ -71,53 +71,12 @@ const preparedBaseCache = new WeakMap<
 >();
 
 function clonePreparedArchiveEvent(e: ArchiveEvent): ArchiveEvent {
-  if (
-    e.alternate_dates === undefined &&
-    e.alternate_places === undefined &&
-    e.fact_conflicts === undefined &&
-    e.weather_metrics === undefined &&
-    e.source_url === undefined &&
-    e.photo_url === undefined &&
-    e.photo_placeholder_caption === undefined &&
-    e.extensions === undefined
-  ) {
-    const out = {
-      id: e.id,
-      title: e.title,
-      scope: e.scope,
-      event_kind: e.event_kind,
-    } as ArchiveEvent;
-    if (e.category !== undefined) {
-      out.category = e.category;
-    }
-    out.edtf_date = e.edtf_date;
-    out.place_id = e.place_id;
-    if (e.place_precision !== undefined) {
-      out.place_precision = e.place_precision;
-    }
-    out.summary = e.summary;
-    if (e.severity_rank !== undefined) {
-      out.severity_rank = e.severity_rank;
-    }
-    out.participants = e.participants;
-    out.sources = e.sources;
-    if (e.has_primary_source !== undefined) {
-      out.has_primary_source = e.has_primary_source;
-    }
-    out.time_min = e.time_min;
-    out.time_max = e.time_max;
-    out.display_date = e.display_date;
-    out.year = e.year;
-    out.place_ancestors = e.place_ancestors ?? [];
-    return out;
-  }
-
   const cloned = cloneEvent(e) as ArchiveEvent;
   cloned.time_min = e.time_min;
   cloned.time_max = e.time_max;
   cloned.display_date = e.display_date;
   cloned.year = e.year;
-  cloned.place_ancestors = e.place_ancestors ? e.place_ancestors.slice() : [];
+  cloned.place_ancestors = e.place_ancestors && e.place_ancestors.length > 0 ? e.place_ancestors.slice() : [];
   return cloned;
 }
 
@@ -139,9 +98,7 @@ function buildPreparedBaseArchiveFresh(
   }
   const cleanedSources = [...sourcesById.values()];
 
-  const timedEvents: ArchiveEvent[] = events.map((ev) =>
-    populateTimedEventInPlace(cloneEvent(ev), placeAncestors)
-  );
+  const timedEvents = events.map((ev) => populateTimedEventInPlace(cloneEvent(ev), placeAncestors));
   applyCitationCleanings(timedEvents, cleanedSources);
   timedEvents.sort(compareArchiveEvents);
 
@@ -163,14 +120,13 @@ function getOrBuildPreparedBaseArchive(
     if (existing) {
       return existing;
     }
+  } else {
+    byPlaces = new WeakMap();
+    preparedBaseCache.set(events, byPlaces);
   }
 
   const prepared = buildPreparedBaseArchiveFresh(events, places, sources);
 
-  if (!byPlaces) {
-    byPlaces = new WeakMap();
-    preparedBaseCache.set(events, byPlaces);
-  }
   let bySources = byPlaces.get(places);
   if (!bySources) {
     bySources = new WeakMap();
@@ -192,6 +148,22 @@ export function clonePronunciationLexiconFast(
     }
   }
   return out;
+}
+
+function hasPreparedBaseBlockers(input: {
+  enrichments?: readonly unknown[] | undefined;
+  ancestryPeople?: readonly unknown[] | undefined;
+  contextEvents?: readonly unknown[] | undefined;
+  contextSources?: readonly unknown[] | undefined;
+  legacyContainerSourceIds?: ReadonlySet<string> | undefined;
+}): boolean {
+  return Boolean(
+    input.enrichments?.length ||
+      input.ancestryPeople?.length ||
+      input.contextEvents?.length ||
+      input.contextSources?.length ||
+      input.legacyContainerSourceIds?.size
+  );
 }
 
 interface DualSharedPreparedContext {
@@ -233,18 +205,32 @@ function compileArchiveInternal(
   const stripLivingPortraits = mode === 'public' || privacy.stripLivingPortraits;
   const includeLivingSpans = mode === 'private' && !privacy.stripLivingResidenceSpans;
 
-  // Stage 1: Clone inputs once at entry and assign branches from siteConfig.
+  // Stage 1: Clone inputs once at entry, assign branches, and cache deceased EDTF years.
   const pronunciationLexicon = siteConfig.pronunciations;
-  const rawPeople: RawPerson[] = dualCtx
-    ? dualCtx.preResolvedPeople.map(clonePerson)
-    : input.people.map((person) => {
-        const clone = clonePerson(person);
-        clone.branch = resolvePersonBranch(clone, siteConfig);
-        if (resolveEffectiveLiving(clone, privacy, effectiveReferenceYear)) {
-          clone.is_living = true;
-        }
-        return clone;
-      });
+  let localBirthYears: (number | null)[] | null = null;
+  let localDeathYears: (number | null)[] | null = null;
+  let rawPeople: RawPerson[];
+
+  if (dualCtx) {
+    rawPeople = dualCtx.preResolvedPeople.map(clonePerson);
+  } else {
+    rawPeople = [];
+    localBirthYears = [];
+    localDeathYears = [];
+    for (const person of input.people) {
+      const clone = clonePerson(person);
+      clone.branch = resolvePersonBranch(clone, siteConfig);
+      if (resolveEffectiveLiving(clone, privacy, effectiveReferenceYear)) {
+        clone.is_living = true;
+        localBirthYears.push(null);
+        localDeathYears.push(null);
+      } else {
+        localBirthYears.push(edtfYear(clone.birth_edtf));
+        localDeathYears.push(edtfYear(clone.death_edtf));
+      }
+      rawPeople.push(clone);
+    }
+  }
 
   const places: Place[] = [];
   const placesById = new Map<string, Place>();
@@ -253,14 +239,9 @@ function compileArchiveInternal(
     places.push(pl);
     placesById.set(pl.id, pl);
   }
-  const kinship: KinshipEdge[] = input.kinship.map(cloneKinship);
 
-  const canUsePreparedBase =
-    (!input.enrichments || input.enrichments.length === 0) &&
-    (!input.ancestryPeople || input.ancestryPeople.length === 0) &&
-    (!input.contextEvents || input.contextEvents.length === 0) &&
-    (!input.contextSources || input.contextSources.length === 0) &&
-    (!legacyContainerSourceIds || legacyContainerSourceIds.size === 0);
+  const kinship: KinshipEdge[] = input.kinship.map(cloneKinship);
+  const canUsePreparedBase = !hasPreparedBaseBlockers(input);
 
   let timedEvents: ArchiveEvent[];
   let uniqueSources: SourceRecord[];
@@ -347,36 +328,31 @@ function compileArchiveInternal(
     prevSortedEv = curEv;
   }
 
-  // Stage 4: Single integer-indexed pass over people & sortedEvents.
+  // Stage 4: Single pass over people & sortedEvents.
   const numPeople = redactedRawPeople.length;
   const compiledPeople = redactedRawPeople as Person[];
   const peopleById = new Map<string, Person>();
   const personIdxById = new Map<string, number>();
   const livingIds = new Set<string>();
 
-  for (let i = 0; i < compiledPeople.length; i += 1) {
-    const p = compiledPeople[i];
-    if (!p) {
-      continue;
-    }
+  let pCounter = 0;
+  for (const p of compiledPeople) {
     peopleById.set(p.id, p);
-    personIdxById.set(p.id, i);
+    personIdxById.set(p.id, pCounter);
     if (p.is_living) {
       livingIds.add(p.id);
     }
+    pCounter += 1;
   }
 
   let referencedMediaEventIds: Set<string> | null = null;
-  if (input.compiledMediaOverlay) {
-    referencedMediaEventIds = null;
-  } else if (stripLivingPortraits && input.media && input.media.length > 0) {
+  if (!input.compiledMediaOverlay && stripLivingPortraits && input.media && input.media.length > 0) {
     for (const item of input.media) {
-      const eid = item.event_id;
-      if (eid) {
+      if (item.event_id) {
         if (!referencedMediaEventIds) {
           referencedMediaEventIds = new Set<string>();
         }
-        referencedMediaEventIds.add(eid);
+        referencedMediaEventIds.add(item.event_id);
       }
     }
   }
@@ -461,6 +437,7 @@ function compileArchiveInternal(
       }
       continue;
     }
+
     const seenInEvent = new Set<string>();
     for (const pt of pts) {
       const pid = pt.person_id;
@@ -482,10 +459,10 @@ function compileArchiveInternal(
     const pairCache = getProximityPairCache(placesById, input.places);
     residenceSpans = [];
     if (anchorsByPersonIdx) {
-      for (let i = 0; i < compiledPeople.length; i += 1) {
-        const person = compiledPeople[i];
-        const anchors = anchorsByPersonIdx[i];
-        if (person && anchors && anchors.length >= 2) {
+      let idx = 0;
+      for (const person of compiledPeople) {
+        const anchors = anchorsByPersonIdx[idx];
+        if (anchors && anchors.length >= 2) {
           appendResidenceSpansForPerson(
             person.id,
             anchors,
@@ -495,6 +472,7 @@ function compileArchiveInternal(
             residenceSpans.length
           );
         }
+        idx += 1;
       }
     }
     if (dualCtx?.onComputedPrivateSpans) {
@@ -502,13 +480,13 @@ function compileArchiveInternal(
     }
   }
 
+  const preBirthYears = dualCtx ? dualCtx.preResolvedBirthYears : localBirthYears;
+  const preDeathYears = dualCtx ? dualCtx.preResolvedDeathYears : localDeathYears;
   const placeCounts = new Map<string, number>();
-  for (let i = 0; i < compiledPeople.length; i += 1) {
-    const p = compiledPeople[i];
-    if (!p) {
-      continue;
-    }
-    const pEvts = eventsByPersonIdx[i];
+
+  let pSummaryIdx = 0;
+  for (const p of compiledPeople) {
+    const pEvts = eventsByPersonIdx[pSummaryIdx];
     let primaryPlaceId: string | null = null;
     let eventCount = 0;
     if (pEvts && pEvts.length > 0) {
@@ -536,12 +514,13 @@ function compileArchiveInternal(
     }
 
     p.birth_year =
-      dualCtx && !p.is_living ? (dualCtx.preResolvedBirthYears[i] ?? null) : edtfYear(p.birth_edtf);
+      preBirthYears && !p.is_living ? (preBirthYears[pSummaryIdx] ?? null) : edtfYear(p.birth_edtf);
     p.death_year =
-      dualCtx && !p.is_living ? (dualCtx.preResolvedDeathYears[i] ?? null) : edtfYear(p.death_edtf);
+      preDeathYears && !p.is_living ? (preDeathYears[pSummaryIdx] ?? null) : edtfYear(p.death_edtf);
     p.event_count = eventCount;
     p.media_count = 0;
     p.primary_place_id = primaryPlaceId;
+    pSummaryIdx += 1;
   }
 
   // Stage 5: Merge, privacy-filter, and attach media, portraits, and event hero photos.
@@ -639,14 +618,7 @@ export function compileArchiveDual(baseInput: Omit<CompileArchiveInput, 'mode'>)
   privateResult: CompileArchiveResult;
   publicResult: CompileArchiveResult;
 } {
-  const canUsePreparedBase =
-    (!baseInput.enrichments || baseInput.enrichments.length === 0) &&
-    (!baseInput.ancestryPeople || baseInput.ancestryPeople.length === 0) &&
-    (!baseInput.contextEvents || baseInput.contextEvents.length === 0) &&
-    (!baseInput.contextSources || baseInput.contextSources.length === 0) &&
-    (!baseInput.legacyContainerSourceIds || baseInput.legacyContainerSourceIds.size === 0);
-
-  if (!canUsePreparedBase) {
+  if (hasPreparedBaseBlockers(baseInput)) {
     return {
       privateResult: compileArchiveInternal({ ...baseInput, mode: 'private' }),
       publicResult: compileArchiveInternal({ ...baseInput, mode: 'public' }),

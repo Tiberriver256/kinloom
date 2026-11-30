@@ -11,3 +11,8 @@
   /* biome-ignore lint/suspicious/noDuplicateProperties: 100vh fallback before 100dvh */
   min-height: calc(100dvh - var(--shell-chrome-offset, var(--topbar-height, 56px)));
 }
+
+/* Align hyphens, parentheses, and colons to cap height on shared uppercase eyebrow/badge primitives */
+:where([class*="eyebrow"], [class*="badge"], [class*="kicker"]) {
+  font-feature-settings: "case" 1;
+}

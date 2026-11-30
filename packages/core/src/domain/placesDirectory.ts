@@ -20,6 +20,49 @@ export interface PlaceDirectoryEntry {
 const CENSUS_ARTIFACT_RE =
   /^(?:same\s+(?:place|house)|unknown|rural|(?:[a-z]\s+)?(?:twp|township)|justice\s+precinct|precinct|district|ward|ed|enumeration\s+district)\s*\d*$/i;
 
+const MEDIA_THUMB_PRIORITY: Readonly<Record<string, number>> = {
+  portrait: 0,
+  family_photo: 1,
+  milestone: 2,
+  headstone: 3,
+  record_scan: 4,
+  document_scan: 5,
+};
+
+const censusArtifactPlaceCache = new WeakMap<Place, boolean>();
+const normalizedPlaceKeyCache = new WeakMap<Place, string>();
+const PERSON_NAME_COLLATOR = new Intl.Collator(undefined);
+
+function isCensusArtifactPlace(place: Place): boolean {
+  let cached = censusArtifactPlaceCache.get(place);
+  if (cached === undefined) {
+    cached = CENSUS_ARTIFACT_RE.test(place.name.trim());
+    censusArtifactPlaceCache.set(place, cached);
+  }
+  return cached;
+}
+
+export function resolveKnownCanonicalPlace(place: Place, placesById: ReadonlyMap<string, Place>): Place {
+  if (!isCensusArtifactPlace(place)) {
+    return place;
+  }
+  let current: Place = place;
+  const visited = new Set<string>([place.id]);
+  while (isCensusArtifactPlace(current)) {
+    const parentId = current.parent_id;
+    if (!parentId || visited.has(parentId)) {
+      break;
+    }
+    visited.add(parentId);
+    const parent = placesById.get(parentId);
+    if (!parent || parent.place_type === 'country' || parent.place_type === 'state') {
+      break;
+    }
+    current = parent;
+  }
+  return current;
+}
+
 export function resolveCanonicalPlace(
   place: Place | undefined,
   placesById: ReadonlyMap<string, Place>
@@ -27,23 +70,7 @@ export function resolveCanonicalPlace(
   if (!place) {
     return null;
   }
-  let current: Place | undefined = place;
-  const visited = new Set<string>();
-  while (current && !visited.has(current.id)) {
-    visited.add(current.id);
-    if (!CENSUS_ARTIFACT_RE.test(current.name.trim())) {
-      return current;
-    }
-    if (!current.parent_id) {
-      break;
-    }
-    const parent = placesById.get(current.parent_id);
-    if (!parent || parent.place_type === 'country' || parent.place_type === 'state') {
-      break;
-    }
-    current = parent;
-  }
-  return current ?? place;
+  return resolveKnownCanonicalPlace(place, placesById);
 }
 
 /**
@@ -57,17 +84,13 @@ export function buildPersonThumbMap(bundle: ArchiveBundle): Map<string, string> 
       map.set(p.id, portrait);
     }
   }
-  const priority: Record<string, number> = {
-    portrait: 0,
-    family_photo: 1,
-    milestone: 2,
-    headstone: 3,
-    record_scan: 4,
-    document_scan: 5,
-  };
+  const media = bundle.media;
+  if (!media || media.length === 0) {
+    return map;
+  }
   const bestRank = new Map<string, number>();
-  for (const item of bundle.media ?? []) {
-    const rank = priority[item.kind];
+  for (const item of media) {
+    const rank = MEDIA_THUMB_PRIORITY[item.kind];
     if (rank === undefined) {
       continue;
     }
@@ -89,16 +112,44 @@ export function classifyPlaceStage(place: Place, migrationEras?: readonly Migrat
   return classifyMigrationStage(place, migrationEras);
 }
 
-const normalizePlaceKey = (p: Place): string =>
-  p.full_name
-    .toLowerCase()
-    .replace(/,\s*(?:usa|united states|u\.s\.a\.|united kingdom|u\.k\.|uk)$/i, '')
-    .replaceAll(/\b(?:district|parish|county|co\.|twp\.?|township)\b/gi, '')
-    .replaceAll(/\s*,\s*/g, ', ')
-    .replaceAll(/(?:,\s*){2,}/g, ', ')
-    .replaceAll(/\s+/g, ' ')
-    .replaceAll(/^,\s*|,\s*$/g, '')
-    .trim();
+function getNormalizedPlaceKey(p: Place): string {
+  let cached = normalizedPlaceKeyCache.get(p);
+  if (cached === undefined) {
+    cached = p.full_name
+      .toLowerCase()
+      .replace(/,\s*(?:usa|united states|u\.s\.a\.|united kingdom|u\.k\.|uk)$/i, '')
+      .replaceAll(/\b(?:district|parish|county|co\.|twp\.?|township)\b/gi, '')
+      .replaceAll(/\s*,\s*/g, ', ')
+      .replaceAll(/(?:,\s*){2,}/g, ', ')
+      .replaceAll(/\s+/g, ' ')
+      .replaceAll(/^,\s*|,\s*$/g, '')
+      .trim();
+    normalizedPlaceKeyCache.set(p, cached);
+  }
+  return cached;
+}
+
+interface CachedPlacesDirectoryMemo {
+  readonly eventsRef: ArchiveBundle['events'];
+  readonly spansRef: ArchiveBundle['residence_spans'];
+  readonly placesByIdRef: ReadonlyMap<string, Place>;
+  readonly peopleByIdRef: ReadonlyMap<string, Person>;
+  readonly migrationErasRef: readonly MigrationEraConfig[] | undefined;
+  readonly entries: readonly PlaceDirectoryEntry[];
+}
+
+const placesDirectoryCache = new WeakMap<ArchiveBundle, CachedPlacesDirectoryMemo>();
+
+function clonePlacesDirectoryEntries(entries: readonly PlaceDirectoryEntry[]): PlaceDirectoryEntry[] {
+  return entries.map((e) => ({
+    place: e.place,
+    stage: e.stage,
+    minYear: e.minYear,
+    maxYear: e.maxYear,
+    eventCount: e.eventCount,
+    people: e.people.slice(),
+  }));
+}
 
 export function buildPlacesDirectory(
   bundle: ArchiveBundle,
@@ -106,6 +157,18 @@ export function buildPlacesDirectory(
   peopleById: ReadonlyMap<string, Person>,
   migrationEras?: readonly MigrationEraConfig[]
 ): PlaceDirectoryEntry[] {
+  const cached = placesDirectoryCache.get(bundle);
+  if (
+    cached &&
+    cached.eventsRef === bundle.events &&
+    cached.spansRef === bundle.residence_spans &&
+    cached.placesByIdRef === placesById &&
+    cached.peopleByIdRef === peopleById &&
+    cached.migrationErasRef === migrationEras
+  ) {
+    return clonePlacesDirectoryEntries(cached.entries);
+  }
+
   interface PlaceDirBucket {
     place: Place;
     eventCount: number;
@@ -114,11 +177,16 @@ export function buildPlacesDirectory(
     byPerson: Map<string, { person: Person; startYear: number; endYear: number; firstEventId: string }>;
   }
 
-  const map = new Map<string, PlaceDirBucket>();
+  const mapByKey = new Map<string, PlaceDirBucket>();
+  const bucketByPlace = new Map<Place, PlaceDirBucket>();
 
   const ensure = (place: Place): PlaceDirBucket => {
-    const key = normalizePlaceKey(place);
-    let rec = map.get(key);
+    const direct = bucketByPlace.get(place);
+    if (direct !== undefined) {
+      return direct;
+    }
+    const key = getNormalizedPlaceKey(place);
+    let rec = mapByKey.get(key);
     if (!rec) {
       rec = {
         place,
@@ -127,10 +195,11 @@ export function buildPlacesDirectory(
         maxYear: null,
         byPerson: new Map(),
       };
-      map.set(key, rec);
+      mapByKey.set(key, rec);
     } else if (place.full_name.length > rec.place.full_name.length) {
       rec.place = place;
     }
+    bucketByPlace.set(place, rec);
     return rec;
   };
 
@@ -138,11 +207,11 @@ export function buildPlacesDirectory(
     if (ev.scope !== 'personal' && ev.scope !== 'family') {
       continue;
     }
-    if (!ev.place_id) {
+    const placeId = ev.place_id;
+    if (!placeId) {
       continue;
     }
-    const rawPlace = placesById.get(ev.place_id);
-    const place = resolveCanonicalPlace(rawPlace, placesById);
+    const place = resolveCanonicalPlace(placesById.get(placeId), placesById);
     if (!place || place.place_type === 'country' || place.place_type === 'state') {
       continue;
     }
@@ -150,12 +219,13 @@ export function buildPlacesDirectory(
     const rec = ensure(place);
     rec.eventCount += 1;
 
-    if (ev.year !== null) {
-      if (rec.minYear === null || ev.year < rec.minYear) {
-        rec.minYear = ev.year;
+    const evYear = ev.year;
+    if (evYear !== null) {
+      if (rec.minYear === null || evYear < rec.minYear) {
+        rec.minYear = evYear;
       }
-      if (rec.maxYear === null || ev.year > rec.maxYear) {
-        rec.maxYear = ev.year;
+      if (rec.maxYear === null || evYear > rec.maxYear) {
+        rec.maxYear = evYear;
       }
     }
 
@@ -164,7 +234,7 @@ export function buildPlacesDirectory(
       if (!person || (person.is_living && person.full_name === 'Living')) {
         continue;
       }
-      const y = ev.year ?? person.birth_year ?? 0;
+      const y = evYear ?? person.birth_year ?? 0;
       const cur = rec.byPerson.get(person.id);
       if (cur) {
         if (y > 0 && (cur.startYear === 0 || y < cur.startYear)) {
@@ -186,8 +256,7 @@ export function buildPlacesDirectory(
   }
 
   for (const span of bundle.residence_spans) {
-    const rawPlace = placesById.get(span.place_id);
-    const place = resolveCanonicalPlace(rawPlace, placesById);
+    const place = resolveCanonicalPlace(placesById.get(span.place_id), placesById);
     if (!place || place.place_type === 'country' || place.place_type === 'state') {
       continue;
     }
@@ -197,49 +266,63 @@ export function buildPlacesDirectory(
     }
 
     const rec = ensure(place);
-    if (span.start_year !== null && (rec.minYear === null || span.start_year < rec.minYear)) {
-      rec.minYear = span.start_year;
+    const sStart = span.start_year;
+    const sEnd = span.end_year;
+    if (sStart !== null && (rec.minYear === null || sStart < rec.minYear)) {
+      rec.minYear = sStart;
     }
-    if (span.end_year !== null && (rec.maxYear === null || span.end_year > rec.maxYear)) {
-      rec.maxYear = span.end_year;
+    if (sEnd !== null && (rec.maxYear === null || sEnd > rec.maxYear)) {
+      rec.maxYear = sEnd;
     }
     const cur = rec.byPerson.get(person.id);
     if (cur) {
-      if (span.start_year !== null && (cur.startYear === 0 || span.start_year < cur.startYear)) {
-        cur.startYear = span.start_year;
+      if (sStart !== null && (cur.startYear === 0 || sStart < cur.startYear)) {
+        cur.startYear = sStart;
       }
-      if (span.end_year !== null && span.end_year > cur.endYear) {
-        cur.endYear = span.end_year;
+      if (sEnd !== null && sEnd > cur.endYear) {
+        cur.endYear = sEnd;
       }
     } else {
       rec.byPerson.set(person.id, {
         person,
-        startYear: span.start_year ?? 0,
-        endYear: span.end_year ?? span.start_year ?? 0,
+        startYear: sStart ?? 0,
+        endYear: sEnd ?? sStart ?? 0,
         firstEventId: span.from_event_id,
       });
     }
   }
 
-  return [...map.values()]
-    .map((rec) => {
-      const people = [...rec.byPerson.values()].toSorted(
-        (a, b) => a.startYear - b.startYear || a.person.full_name.localeCompare(b.person.full_name)
-      );
-      return {
-        place: rec.place,
-        stage: classifyPlaceStage(rec.place, migrationEras),
-        minYear: rec.minYear,
-        maxYear: rec.maxYear,
-        eventCount: rec.eventCount,
-        people,
-      };
-    })
-    .filter((entry) => entry.people.length > 0 || entry.eventCount > 0)
-    .toSorted(
+  const entries: PlaceDirectoryEntry[] = [];
+  for (const rec of mapByKey.values()) {
+    const people = [...rec.byPerson.values()].sort(
       (a, b) =>
-        b.people.length - a.people.length ||
-        b.eventCount - a.eventCount ||
-        a.place.full_name.localeCompare(b.place.full_name)
+        a.startYear - b.startYear || PERSON_NAME_COLLATOR.compare(a.person.full_name, b.person.full_name)
     );
+    entries.push({
+      place: rec.place,
+      stage: classifyPlaceStage(rec.place, migrationEras),
+      minYear: rec.minYear,
+      maxYear: rec.maxYear,
+      eventCount: rec.eventCount,
+      people,
+    });
+  }
+
+  entries.sort(
+    (a, b) =>
+      b.people.length - a.people.length ||
+      b.eventCount - a.eventCount ||
+      PERSON_NAME_COLLATOR.compare(a.place.full_name, b.place.full_name)
+  );
+
+  placesDirectoryCache.set(bundle, {
+    eventsRef: bundle.events,
+    spansRef: bundle.residence_spans,
+    placesByIdRef: placesById,
+    peopleByIdRef: peopleById,
+    migrationErasRef: migrationEras,
+    entries,
+  });
+
+  return clonePlacesDirectoryEntries(entries);
 }

@@ -67,9 +67,9 @@
   "typography": {
     "family": {
       "$type": "fontFamily",
-      "serif": { "$value": "'Newsreader', Georgia, 'Times New Roman', serif" },
-      "ui": { "$value": "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" },
-      "mono": { "$value": "'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" }
+      "serif": { "$value": "'Newsreader', 'Newsreader Fallback', Georgia, 'Times New Roman', serif" },
+      "ui": { "$value": "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Kinloom UI Fallback', sans-serif" },
+      "mono": { "$value": "'IBM Plex Mono', 'IBM Plex Mono Fallback', ui-monospace, 'SFMono-Regular', Menlo, monospace" }
     },
     "size": {
       "$type": "dimension",

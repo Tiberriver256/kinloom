@@ -1,6 +1,13 @@
 import { getCurrentReferenceYear } from '../clock.js';
 import type { AnchorYearConfig } from '../schemas/config.js';
-import type { ArchiveBundle, ArchiveEvent, ConfidenceTier, Person, Place } from '../schemas/entities.js';
+import type {
+  ArchiveBundle,
+  ArchiveEvent,
+  ConfidenceTier,
+  Person,
+  Place,
+  ResidenceSpan,
+} from '../schemas/entities.js';
 import { DEFAULT_ANCHOR_YEARS } from '../schemas/pureHelpers.js';
 import {
   buildPersonThumbMap,
@@ -8,6 +15,7 @@ import {
   classifyPlaceStage,
   type PlaceDirectoryEntry,
   resolveCanonicalPlace,
+  resolveKnownCanonicalPlace,
 } from './placesDirectory.js';
 
 export {
@@ -58,8 +66,48 @@ const MS_PER_DAY = 86_400_000;
 const DEFAULT_MAX_LIFESPAN = 82;
 const DEFAULT_LOOKBACK_WHEN_NO_BIRTH = 72;
 
+const SPAN_TIER_RANK: Readonly<Record<ConfidenceTier, number>> = {
+  Confirmed: 0,
+  Inferred: 1,
+  Possible: 2,
+};
+
+const ENTRY_TIER_ORDER: Readonly<Record<TimePersonEntry['tier'], number>> = {
+  Confirmed: 0,
+  Inferred: 1,
+  Possible: 2,
+  Unlocated: 3,
+};
+
+const TIME_LANE_COLLATOR = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+const DEFAULT_COLLATOR = new Intl.Collator(undefined);
+
 function epochDaysToDate(epochDays: number): Date {
   return new Date(epochDays * MS_PER_DAY);
+}
+
+function isPersonAliveFromBounds(
+  person: Person,
+  year: number,
+  minEventYear: number | null,
+  maxEventYear: number | null,
+  referenceYear: number
+): boolean {
+  const b = person.birth_year;
+  const d = person.death_year;
+  if (b !== null && d !== null) {
+    return year >= b && year <= d;
+  }
+  if (b !== null) {
+    return year >= b && year <= Math.min(referenceYear, b + DEFAULT_MAX_LIFESPAN);
+  }
+  if (d !== null) {
+    return year >= d - DEFAULT_LOOKBACK_WHEN_NO_BIRTH && year <= d;
+  }
+  if (minEventYear !== null && maxEventYear !== null) {
+    return year >= minEventYear - 5 && year <= maxEventYear + 5;
+  }
+  return false;
 }
 
 export function isPersonAliveInYear(
@@ -71,36 +119,55 @@ export function isPersonAliveInYear(
   if (person.is_living && person.full_name === 'Living') {
     return false;
   }
+  let minY: number | null = null;
+  let maxY: number | null = null;
+  if (person.birth_year === null && person.death_year === null && personEventYears) {
+    for (const y of personEventYears) {
+      if (minY === null || y < minY) {
+        minY = y;
+      }
+      if (maxY === null || y > maxY) {
+        maxY = y;
+      }
+    }
+  }
+  return isPersonAliveFromBounds(person, year, minY, maxY, referenceYear);
+}
 
-  const b = person.birth_year;
-  const d = person.death_year;
+function extractFirstSentence(raw: string): string {
+  const len = raw.length;
+  for (let i = 0; i < len - 1; i += 1) {
+    const ch = raw.charCodeAt(i);
+    if (ch === 46 || ch === 33 || ch === 63) {
+      const next = raw.charCodeAt(i + 1);
+      if (next === 32 || next === 9 || next === 10 || next === 13) {
+        return raw.slice(0, i + 1);
+      }
+    }
+  }
+  return raw;
+}
 
-  if (b !== null && d !== null) {
-    return year >= b && year <= d;
-  }
-  if (b !== null) {
-    const inferredEnd = Math.min(referenceYear, b + DEFAULT_MAX_LIFESPAN);
-    return year >= b && year <= inferredEnd;
-  }
-  if (d !== null) {
-    const inferredStart = d - DEFAULT_LOOKBACK_WHEN_NO_BIRTH;
-    return year >= inferredStart && year <= d;
-  }
-  if (personEventYears && personEventYears.length > 0) {
-    const minY = Math.min(...personEventYears) - 5;
-    const maxY = Math.max(...personEventYears) + 5;
-    return year >= minY && year <= maxY;
-  }
-  return false;
+function startsWithArchivalResidencePrefix(s: string): boolean {
+  return (
+    s.length > 32 &&
+    s.slice(0, 32).toLowerCase() === 'archival residence record places' &&
+    /\s/.test(s.charAt(32))
+  );
 }
 
 function summarizeActivity(
   ev: ArchiveEvent,
   personName: string,
+  personNameLower: string,
   fallbackPlaceName?: string
 ): { title: string; note: string } {
   let title = (ev.title || 'Recorded milestone').trim();
-  if (title.toLowerCase().startsWith(`${personName.toLowerCase()} `)) {
+  if (
+    title.length > personName.length + 1 &&
+    title.charCodeAt(personName.length) === 32 &&
+    title.slice(0, personName.length).toLowerCase() === personNameLower
+  ) {
     const rest = title.slice(personName.length + 1).trim();
     if (rest.length > 3) {
       title = rest.charAt(0).toUpperCase() + rest.slice(1);
@@ -113,7 +180,7 @@ function summarizeActivity(
       note: fallbackPlaceName ? `Recorded in ${fallbackPlaceName}.` : '',
     };
   }
-  if (/^archival residence record places\s+/i.test(raw)) {
+  if (startsWithArchivalResidencePrefix(raw)) {
     return {
       title: fallbackPlaceName ? `Resided in ${fallbackPlaceName}` : title,
       note: ev.display_date
@@ -121,19 +188,243 @@ function summarizeActivity(
         : 'Documented residence record.',
     };
   }
-  const firstSentence = raw.split(/(?<=[.!?])\s+/)[0] || raw;
+  const firstSentence = extractFirstSentence(raw);
   const clipped = firstSentence.length > 130 ? `${firstSentence.slice(0, 127).trimEnd()}…` : firstSentence;
   return { title, note: clipped };
 }
 
 export function compareTimeLanes(a: TimePlaceLane, b: TimePlaceLane): number {
   return (
-    a.place.name.localeCompare(b.place.name, undefined, { sensitivity: 'base', numeric: true }) ||
-    a.place.full_name.localeCompare(b.place.full_name, undefined, {
-      sensitivity: 'base',
-      numeric: true,
-    })
+    TIME_LANE_COLLATOR.compare(a.place.name, b.place.name) ||
+    TIME_LANE_COLLATOR.compare(a.place.full_name, b.place.full_name)
   );
+}
+
+interface VerifiedTimedSpan {
+  readonly span: ResidenceSpan;
+  readonly startYear: number;
+  readonly endYear: number;
+}
+
+interface IndexedLocalEvent {
+  readonly event: ArchiveEvent;
+  readonly placeId: string;
+  readonly year: number;
+}
+
+interface IndexedTimePerson {
+  readonly person: Person;
+  readonly nameLower: string;
+  readonly events: readonly ArchiveEvent[];
+  readonly spans: readonly VerifiedTimedSpan[];
+  readonly minEventYear: number | null;
+  readonly maxEventYear: number | null;
+}
+
+interface IndexedMacroEvent {
+  readonly event: ArchiveEvent;
+  readonly year: number;
+  readonly isContextSpan: boolean;
+  readonly spanStartYear: number;
+  readonly spanEndYear: number;
+}
+
+interface CompiledTimeIndex {
+  readonly peopleRef: ArchiveBundle['people'];
+  readonly eventsRef: ArchiveBundle['events'];
+  readonly spansRef: ArchiveBundle['residence_spans'];
+  readonly ancestorsRef: ArchiveBundle['place_ancestors'];
+  readonly indexedPeople: readonly IndexedTimePerson[];
+  readonly localAndStateEvents: readonly IndexedLocalEvent[];
+  readonly macroEvents: readonly IndexedMacroEvent[];
+  readonly ancestorSetByPlaceId: Map<string, ReadonlySet<string>>;
+  readonly suggestedByPlaces: WeakMap<
+    ReadonlyMap<string, Place>,
+    Map<readonly AnchorYearConfig[], readonly SuggestedYearMarker[]>
+  >;
+}
+
+const timeIndexCache = new WeakMap<ArchiveBundle, CompiledTimeIndex>();
+
+function buildTimeIndex(bundle: ArchiveBundle): CompiledTimeIndex {
+  const eventsByPerson = new Map<string, ArchiveEvent[]>();
+  const localAndStateEvents: IndexedLocalEvent[] = [];
+  const macroEvents: IndexedMacroEvent[] = [];
+
+  for (const ev of bundle.events) {
+    const scope = ev.scope;
+    if (scope === 'personal' || scope === 'family') {
+      for (const pt of ev.participants) {
+        const pid = pt.person_id;
+        let list = eventsByPerson.get(pid);
+        if (!list) {
+          list = [ev];
+          eventsByPerson.set(pid, list);
+        } else {
+          list.push(ev);
+        }
+      }
+    } else if ((scope === 'local' || scope === 'state') && ev.place_id !== null && ev.year !== null) {
+      localAndStateEvents.push({ event: ev, placeId: ev.place_id, year: ev.year });
+    } else if ((scope === 'national' || scope === 'global') && ev.year !== null) {
+      if (ev.event_kind === 'context_span' && ev.time_min !== null && ev.time_max !== null) {
+        macroEvents.push({
+          event: ev,
+          year: ev.year,
+          isContextSpan: true,
+          spanStartYear: epochDaysToDate(ev.time_min).getUTCFullYear(),
+          spanEndYear: epochDaysToDate(ev.time_max).getUTCFullYear(),
+        });
+      } else {
+        macroEvents.push({
+          event: ev,
+          year: ev.year,
+          isContextSpan: false,
+          spanStartYear: ev.year,
+          spanEndYear: ev.year,
+        });
+      }
+    }
+  }
+
+  const spansByPerson = new Map<string, VerifiedTimedSpan[]>();
+  for (const span of bundle.residence_spans) {
+    if (span.start_year === null || span.end_year === null) {
+      continue;
+    }
+    const entry: VerifiedTimedSpan = {
+      span,
+      startYear: span.start_year,
+      endYear: span.end_year,
+    };
+    let list = spansByPerson.get(span.person_id);
+    if (!list) {
+      list = [entry];
+      spansByPerson.set(span.person_id, list);
+    } else {
+      list.push(entry);
+    }
+  }
+
+  for (const list of spansByPerson.values()) {
+    if (list.length > 1) {
+      list.sort((a, b) => {
+        const rd = SPAN_TIER_RANK[a.span.confidence_tier] - SPAN_TIER_RANK[b.span.confidence_tier];
+        if (rd !== 0) {
+          return rd;
+        }
+        return a.endYear - a.startYear - (b.endYear - b.startYear);
+      });
+    }
+  }
+
+  const emptyEvents: readonly ArchiveEvent[] = [];
+  const emptySpans: readonly VerifiedTimedSpan[] = [];
+  const indexedPeople: IndexedTimePerson[] = [];
+
+  for (const person of bundle.people) {
+    if (person.is_living && person.full_name === 'Living') {
+      continue;
+    }
+    const pEvents = eventsByPerson.get(person.id) ?? emptyEvents;
+    const pSpans = spansByPerson.get(person.id) ?? emptySpans;
+    let minEventYear: number | null = null;
+    let maxEventYear: number | null = null;
+    if (person.birth_year === null && person.death_year === null && pEvents.length > 0) {
+      for (const pev of pEvents) {
+        const y = pev.year;
+        if (y !== null) {
+          if (minEventYear === null || y < minEventYear) {
+            minEventYear = y;
+          }
+          if (maxEventYear === null || y > maxEventYear) {
+            maxEventYear = y;
+          }
+        }
+      }
+    }
+    indexedPeople.push({
+      person,
+      nameLower: person.full_name.toLowerCase(),
+      events: pEvents,
+      spans: pSpans,
+      minEventYear,
+      maxEventYear,
+    });
+  }
+
+  return {
+    peopleRef: bundle.people,
+    eventsRef: bundle.events,
+    spansRef: bundle.residence_spans,
+    ancestorsRef: bundle.place_ancestors,
+    indexedPeople,
+    localAndStateEvents,
+    macroEvents,
+    ancestorSetByPlaceId: new Map(),
+    suggestedByPlaces: new WeakMap(),
+  };
+}
+
+function getOrBuildTimeIndex(bundle: ArchiveBundle): CompiledTimeIndex {
+  const cached = timeIndexCache.get(bundle);
+  if (
+    cached &&
+    cached.peopleRef === bundle.people &&
+    cached.eventsRef === bundle.events &&
+    cached.spansRef === bundle.residence_spans &&
+    cached.ancestorsRef === bundle.place_ancestors
+  ) {
+    return cached;
+  }
+  const built = buildTimeIndex(bundle);
+  timeIndexCache.set(bundle, built);
+  return built;
+}
+
+function getPlaceAncestorSet(index: CompiledTimeIndex, placeId: string): ReadonlySet<string> {
+  let set = index.ancestorSetByPlaceId.get(placeId);
+  if (!set) {
+    const chain = index.ancestorsRef[placeId];
+    set = chain ? new Set<string>([placeId, ...chain]) : new Set<string>([placeId]);
+    index.ancestorSetByPlaceId.set(placeId, set);
+  }
+  return set;
+}
+
+function findBestNearbyPlacedEvent(
+  pEvents: readonly ArchiveEvent[],
+  year: number,
+  placesById: ReadonlyMap<string, Place>
+): ArchiveEvent | null {
+  let bestEv: ArchiveEvent | null = null;
+  let bestDiff = Infinity;
+  for (const ev of pEvents) {
+    if (ev.year === null || !ev.place_id || !placesById.has(ev.place_id)) {
+      continue;
+    }
+    const diff = Math.abs(ev.year - year);
+    const weighted = diff + (ev.year > year ? 0.25 : 0);
+    if (diff <= MAX_POSSIBLE_GAP_YEARS && weighted < bestDiff) {
+      bestDiff = weighted;
+      bestEv = ev;
+    }
+  }
+  return bestEv;
+}
+
+function pushLocatedEntry(
+  locatedByPlace: Map<string, TimePersonEntry[]>,
+  placeId: string,
+  entry: TimePersonEntry
+): void {
+  let arr = locatedByPlace.get(placeId);
+  if (!arr) {
+    arr = [entry];
+    locatedByPlace.set(placeId, arr);
+  } else {
+    arr.push(entry);
+  }
 }
 
 export function computeTimeSnapshot(
@@ -142,181 +433,143 @@ export function computeTimeSnapshot(
   placesById: ReadonlyMap<string, Place>,
   referenceYear = getCurrentReferenceYear()
 ): TimeSnapshot {
-  const eventsByPerson = new Map<string, ArchiveEvent[]>();
-  for (const ev of bundle.events) {
-    if (ev.scope !== 'personal' && ev.scope !== 'family') {
-      continue;
-    }
-    for (const pt of ev.participants) {
-      const list = eventsByPerson.get(pt.person_id) ?? [];
-      list.push(ev);
-      eventsByPerson.set(pt.person_id, list);
-    }
-  }
-
-  const spansByPerson = new Map<string, typeof bundle.residence_spans>();
-  for (const span of bundle.residence_spans) {
-    const list = spansByPerson.get(span.person_id) ?? [];
-    list.push(span);
-    spansByPerson.set(span.person_id, list);
-  }
-
+  const index = getOrBuildTimeIndex(bundle);
   const locatedByPlace = new Map<string, TimePersonEntry[]>();
   const unlocatedPeople: TimePersonEntry[] = [];
 
-  for (const person of bundle.people) {
-    if (person.is_living && person.full_name === 'Living') {
-      continue;
-    }
-
-    const pEvents = eventsByPerson.get(person.id) ?? [];
-    const datedYears = pEvents.map((e) => e.year).filter((y): y is number => y !== null);
-
-    if (!isPersonAliveInYear(person, year, datedYears, referenceYear)) {
+  for (const item of index.indexedPeople) {
+    const { person, nameLower, events: pEvents, spans: pSpans, minEventYear, maxEventYear } = item;
+    if (!isPersonAliveFromBounds(person, year, minEventYear, maxEventYear, referenceYear)) {
       continue;
     }
 
     const age = person.birth_year === null ? null : Math.max(0, year - person.birth_year);
 
-    const sameYearEvents = pEvents.filter((e) => e.year === year);
-    const sameYearWithPlace = sameYearEvents.find((e) => e.place_id && placesById.has(e.place_id));
-    if (sameYearWithPlace?.place_id) {
-      const place = resolveCanonicalPlace(placesById.get(sameYearWithPlace.place_id), placesById);
-      if (!place) {
-        continue;
+    let firstSameYearEvent: ArchiveEvent | undefined;
+    let sameYearPlace: Place | undefined;
+    let sameYearWithPlace: ArchiveEvent | undefined;
+    for (const ev of pEvents) {
+      if (ev.year === year) {
+        if (!firstSameYearEvent) {
+          firstSameYearEvent = ev;
+        }
+        const candPlace = ev.place_id ? placesById.get(ev.place_id) : undefined;
+        if (candPlace) {
+          sameYearWithPlace = ev;
+          sameYearPlace = resolveKnownCanonicalPlace(candPlace, placesById);
+          break;
+        }
       }
-      const act = summarizeActivity(sameYearWithPlace, person.full_name, place.name);
-      const entry: TimePersonEntry = {
+    }
+
+    if (sameYearWithPlace && sameYearPlace) {
+      const act = summarizeActivity(sameYearWithPlace, person.full_name, nameLower, sameYearPlace.name);
+      pushLocatedEntry(locatedByPlace, sameYearPlace.id, {
         person,
         age,
-        place,
+        place: sameYearPlace,
         tier: 'Confirmed',
         activityTitle: act.title,
         activityNote: act.note,
         nearestEventId: sameYearWithPlace.id,
         exactYearMatch: true,
-      };
-      const arr = locatedByPlace.get(place.id) ?? [];
-      arr.push(entry);
-      locatedByPlace.set(place.id, arr);
+      });
       continue;
     }
 
-    const pSpans = (spansByPerson.get(person.id) ?? []).filter(
-      (s) =>
-        s.start_year !== null &&
-        s.end_year !== null &&
-        s.start_year <= year &&
-        year <= s.end_year &&
-        placesById.has(s.place_id)
-    );
-    if (pSpans.length > 0) {
-      const rank: Record<ConfidenceTier, number> = { Confirmed: 0, Inferred: 1, Possible: 2 };
-      pSpans.sort((a, b) => {
-        const rd = rank[a.confidence_tier] - rank[b.confidence_tier];
-        if (rd !== 0) {
-          return rd;
+    let bestSpan: ResidenceSpan | undefined;
+    let bestSpanPlace: Place | undefined;
+    for (const s of pSpans) {
+      if (s.startYear <= year && year <= s.endYear) {
+        const candPlace = placesById.get(s.span.place_id);
+        if (candPlace) {
+          bestSpan = s.span;
+          bestSpanPlace = resolveKnownCanonicalPlace(candPlace, placesById);
+          break;
         }
-        return (a.end_year ?? 0) - (a.start_year ?? 0) - ((b.end_year ?? 0) - (b.start_year ?? 0));
-      });
-      const [bestSpan] = pSpans;
-      if (!bestSpan) {
-        continue;
       }
-      const place = resolveCanonicalPlace(placesById.get(bestSpan.place_id), placesById);
-      if (!place) {
-        continue;
-      }
+    }
 
+    if (bestSpan && bestSpanPlace) {
       let closestEv: ArchiveEvent | null = null;
       let closestGap = Infinity;
       for (const ev of pEvents) {
-        if (ev.year === null) {
-          continue;
-        }
-        const g = Math.abs(ev.year - year);
-        if (g < closestGap) {
-          closestGap = g;
-          closestEv = ev;
+        if (ev.year !== null) {
+          const g = Math.abs(ev.year - year);
+          if (g < closestGap) {
+            closestGap = g;
+            closestEv = ev;
+          }
         }
       }
 
-      const [sameYearNoPlace] = sameYearEvents;
       const spanYearsText = `${bestSpan.start_year}–${bestSpan.end_year}`;
-      const activityTitle = sameYearNoPlace
-        ? summarizeActivity(sameYearNoPlace, person.full_name, place.name).title
-        : `Residing in ${place.name}`;
-      let activityNote = `Documented in ${place.name} across ${spanYearsText}.`;
-      if (sameYearNoPlace) {
-        activityNote = summarizeActivity(sameYearNoPlace, person.full_name, place.name).note;
-      } else if (closestEv && closestGap <= 3) {
-        activityNote = `${summarizeActivity(closestEv, person.full_name, place.name).title} (${closestEv.display_date}); residing here ${spanYearsText}.`;
+      let activityTitle: string;
+      let activityNote: string;
+      if (firstSameYearEvent) {
+        const act = summarizeActivity(firstSameYearEvent, person.full_name, nameLower, bestSpanPlace.name);
+        activityTitle = act.title;
+        activityNote = act.note;
+      } else {
+        activityTitle = `Residing in ${bestSpanPlace.name}`;
+        activityNote =
+          closestEv && closestGap <= 3
+            ? `${summarizeActivity(closestEv, person.full_name, nameLower, bestSpanPlace.name).title} (${closestEv.display_date}); residing here ${spanYearsText}.`
+            : `Documented in ${bestSpanPlace.name} across ${spanYearsText}.`;
       }
 
-      const entry: TimePersonEntry = {
+      pushLocatedEntry(locatedByPlace, bestSpanPlace.id, {
         person,
         age,
-        place,
+        place: bestSpanPlace,
         tier: bestSpan.confidence_tier,
         activityTitle,
         activityNote,
-        nearestEventId: sameYearNoPlace?.id || closestEv?.id || bestSpan.from_event_id || null,
-        exactYearMatch: Boolean(sameYearNoPlace),
-      };
-      const arr = locatedByPlace.get(place.id) ?? [];
-      arr.push(entry);
-      locatedByPlace.set(place.id, arr);
+        nearestEventId: firstSameYearEvent?.id || closestEv?.id || bestSpan.from_event_id,
+        exactYearMatch: Boolean(firstSameYearEvent),
+      });
       continue;
     }
 
-    let bestEv: ArchiveEvent | null = null;
-    let bestDiff = Infinity;
-    for (const ev of pEvents) {
-      if (ev.year === null || !ev.place_id || !placesById.has(ev.place_id)) {
-        continue;
-      }
-      const diff = Math.abs(ev.year - year);
-      const weighted = diff + (ev.year > year ? 0.25 : 0);
-      if (diff <= MAX_POSSIBLE_GAP_YEARS && weighted < bestDiff) {
-        bestDiff = weighted;
-        bestEv = ev;
-      }
-    }
-
-    if (bestEv?.place_id) {
-      const place = resolveCanonicalPlace(placesById.get(bestEv.place_id), placesById);
-      if (!place) {
-        continue;
-      }
-      const rawDiff = Math.abs((bestEv.year ?? year) - year);
+    const bestEv = findBestNearbyPlacedEvent(pEvents, year, placesById);
+    const bestEvRawPlace = bestEv?.place_id ? placesById.get(bestEv.place_id) : undefined;
+    if (bestEv && bestEvRawPlace && bestEv.year !== null) {
+      const place = resolveKnownCanonicalPlace(bestEvRawPlace, placesById);
+      const rawDiff = Math.abs(bestEv.year - year);
       const tier: ConfidenceTier = rawDiff <= MAX_INFERRED_GAP_YEARS ? 'Inferred' : 'Possible';
-      const direction = (bestEv.year ?? year) <= year ? 'Last recorded' : 'Recorded';
-      const [sameYearNoPlace] = sameYearEvents;
-      const cleanedBest = summarizeActivity(bestEv, person.full_name, place.name);
-      const entry: TimePersonEntry = {
+      const direction = bestEv.year <= year ? 'Last recorded' : 'Recorded';
+      let activityTitle: string;
+      let activityNote: string;
+      if (firstSameYearEvent) {
+        const act = summarizeActivity(firstSameYearEvent, person.full_name, nameLower, place.name);
+        activityTitle = act.title;
+        activityNote = act.note;
+      } else {
+        const cleanedBest = summarizeActivity(bestEv, person.full_name, nameLower, place.name);
+        activityTitle = `Likely in ${place.name}`;
+        activityNote = `${direction} in ${bestEv.year}: ${cleanedBest.title}.`;
+      }
+
+      pushLocatedEntry(locatedByPlace, place.id, {
         person,
         age,
         place,
         tier,
-        activityTitle: sameYearNoPlace
-          ? summarizeActivity(sameYearNoPlace, person.full_name, place.name).title
-          : `Likely in ${place.name}`,
-        activityNote: sameYearNoPlace
-          ? summarizeActivity(sameYearNoPlace, person.full_name, place.name).note
-          : `${direction} in ${bestEv.year}: ${cleanedBest.title}.`,
-        nearestEventId: sameYearNoPlace?.id || bestEv.id,
-        exactYearMatch: Boolean(sameYearNoPlace),
-      };
-      const arr = locatedByPlace.get(place.id) ?? [];
-      arr.push(entry);
-      locatedByPlace.set(place.id, arr);
+        activityTitle,
+        activityNote,
+        nearestEventId: firstSameYearEvent?.id || bestEv.id,
+        exactYearMatch: Boolean(firstSameYearEvent),
+      });
       continue;
     }
 
-    const fallbackEvent = sameYearEvents[0] || pEvents[0] || null;
+    const fallbackEvent = firstSameYearEvent || pEvents[0] || null;
+    let activityTitle = 'Location unrecorded';
     let activityNote = `No specific town archived near ${year}.`;
-    if (sameYearEvents[0]) {
-      activityNote = summarizeActivity(sameYearEvents[0], person.full_name).note;
+    if (firstSameYearEvent) {
+      const act = summarizeActivity(firstSameYearEvent, person.full_name, nameLower);
+      activityTitle = act.title;
+      activityNote = act.note;
     } else if (person.birth_year && person.death_year) {
       activityNote = `Lived ${person.birth_year}–${person.death_year}; no address archived near ${year}.`;
     }
@@ -326,22 +579,19 @@ export function computeTimeSnapshot(
       age,
       place: null,
       tier: 'Unlocated',
-      activityTitle: sameYearEvents[0]
-        ? summarizeActivity(sameYearEvents[0], person.full_name).title
-        : 'Location unrecorded',
+      activityTitle,
       activityNote,
       nearestEventId: fallbackEvent?.id || null,
-      exactYearMatch: Boolean(sameYearEvents[0]),
+      exactYearMatch: Boolean(firstSameYearEvent),
     });
   }
 
-  const localEventsAll = bundle.events.filter(
-    (ev) =>
-      (ev.scope === 'local' || ev.scope === 'state') &&
-      ev.place_id !== null &&
-      ev.year !== null &&
-      Math.abs(ev.year - year) <= 1
-  );
+  const localEventsNearYear: IndexedLocalEvent[] = [];
+  for (const item of index.localAndStateEvents) {
+    if (Math.abs(item.year - year) <= 1) {
+      localEventsNearYear.push(item);
+    }
+  }
 
   const isCountryPlace = (placeId: string): boolean => placesById.get(placeId)?.place_type === 'country';
 
@@ -352,36 +602,46 @@ export function computeTimeSnapshot(
       continue;
     }
 
-    const tierOrder: Record<TimePersonEntry['tier'], number> = {
-      Confirmed: 0,
-      Inferred: 1,
-      Possible: 2,
-      Unlocated: 3,
-    };
     people.sort((a, b) => {
       if (a.exactYearMatch !== b.exactYearMatch) {
         return a.exactYearMatch ? -1 : 1;
       }
-      const td = tierOrder[a.tier] - tierOrder[b.tier];
+      const td = ENTRY_TIER_ORDER[a.tier] - ENTRY_TIER_ORDER[b.tier];
       if (td !== 0) {
         return td;
       }
-      return (b.age ?? -1) - (a.age ?? -1) || a.person.full_name.localeCompare(b.person.full_name);
+      return (
+        (b.age ?? -1) - (a.age ?? -1) || DEFAULT_COLLATOR.compare(a.person.full_name, b.person.full_name)
+      );
     });
 
-    const ancSet = new Set<string>([place.id, ...(bundle.place_ancestors[place.id] ?? [])]);
-    const matchingLocal = localEventsAll
-      .filter((ev) => {
-        if (!ev.place_id) {
-          return false;
+    let matchingLocal: ArchiveEvent[] = [];
+    if (localEventsNearYear.length > 0) {
+      const ancSet = getPlaceAncestorSet(index, place.id);
+      for (const loc of localEventsNearYear) {
+        const evPid = loc.placeId;
+        let matched = false;
+        if (evPid === place.id || ancSet.has(evPid)) {
+          matched = !isCountryPlace(evPid);
+        } else {
+          for (const ancId of loc.event.place_ancestors ?? []) {
+            if (ancSet.has(ancId) && !isCountryPlace(ancId)) {
+              matched = true;
+              break;
+            }
+          }
         }
-        if (ev.place_id === place.id || ancSet.has(ev.place_id)) {
-          return !isCountryPlace(ev.place_id);
+        if (matched) {
+          matchingLocal.push(loc.event);
         }
-        return (ev.place_ancestors ?? []).some((id) => ancSet.has(id) && !isCountryPlace(id));
-      })
-      .toSorted((a, b) => Math.abs((a.year ?? year) - year) - Math.abs((b.year ?? year) - year))
-      .slice(0, 3);
+      }
+      if (matchingLocal.length > 1) {
+        matchingLocal.sort((a, b) => Math.abs((a.year ?? year) - year) - Math.abs((b.year ?? year) - year));
+      }
+      if (matchingLocal.length > 3) {
+        matchingLocal = matchingLocal.slice(0, 3);
+      }
+    }
 
     lanes.push({ place, people, localEvents: matchingLocal });
   }
@@ -389,35 +649,37 @@ export function computeTimeSnapshot(
   lanes.sort(compareTimeLanes);
 
   unlocatedPeople.sort(
-    (a, b) => (b.age ?? -1) - (a.age ?? -1) || a.person.full_name.localeCompare(b.person.full_name)
+    (a, b) =>
+      (b.age ?? -1) - (a.age ?? -1) || DEFAULT_COLLATOR.compare(a.person.full_name, b.person.full_name)
   );
 
-  const macroEvents = bundle.events
-    .filter((ev) => {
-      if (ev.scope !== 'national' && ev.scope !== 'global') {
-        return false;
-      }
-      if (ev.year === null) {
-        return false;
-      }
-      if (ev.event_kind === 'context_span' && ev.time_min !== null && ev.time_max !== null) {
-        const yStart = epochDaysToDate(ev.time_min).getUTCFullYear();
-        const yEnd = epochDaysToDate(ev.time_max).getUTCFullYear();
-        return year >= yStart && year <= yEnd;
-      }
-      return Math.abs(ev.year - year) <= 1;
-    })
-    .toSorted((a, b) => {
+  let macroEvents: ArchiveEvent[] = [];
+  for (const m of index.macroEvents) {
+    const matches = m.isContextSpan
+      ? year >= m.spanStartYear && year <= m.spanEndYear
+      : Math.abs(m.year - year) <= 1;
+    if (matches) {
+      macroEvents.push(m.event);
+    }
+  }
+  if (macroEvents.length > 1) {
+    macroEvents.sort((a, b) => {
       const aExact = a.year === year ? 0 : 1;
       const bExact = b.year === year ? 0 : 1;
       if (aExact !== bExact) {
         return aExact - bExact;
       }
       return (a.severity_rank ?? 5) - (b.severity_rank ?? 5);
-    })
-    .slice(0, 4);
+    });
+  }
+  if (macroEvents.length > 4) {
+    macroEvents = macroEvents.slice(0, 4);
+  }
 
-  const locatedCount = lanes.reduce((sum, l) => sum + l.people.length, 0);
+  let locatedCount = 0;
+  for (const lane of lanes) {
+    locatedCount += lane.people.length;
+  }
 
   return {
     year,
@@ -430,23 +692,100 @@ export function computeTimeSnapshot(
   };
 }
 
+function countTimeSnapshotFast(
+  index: CompiledTimeIndex,
+  year: number,
+  placesById: ReadonlyMap<string, Place>,
+  referenceYear: number
+): { totalAlive: number; locatedCount: number } {
+  let locatedCount = 0;
+  let unlocatedCount = 0;
+
+  for (const item of index.indexedPeople) {
+    const { person, events: pEvents, spans: pSpans, minEventYear, maxEventYear } = item;
+    if (!isPersonAliveFromBounds(person, year, minEventYear, maxEventYear, referenceYear)) {
+      continue;
+    }
+
+    let resolvedPlace: Place | null = null;
+    for (const ev of pEvents) {
+      if (ev.year === year && ev.place_id) {
+        const cand = placesById.get(ev.place_id);
+        if (cand) {
+          resolvedPlace = resolveKnownCanonicalPlace(cand, placesById);
+          break;
+        }
+      }
+    }
+
+    if (!resolvedPlace) {
+      for (const s of pSpans) {
+        if (s.startYear <= year && year <= s.endYear) {
+          const cand = placesById.get(s.span.place_id);
+          if (cand) {
+            resolvedPlace = resolveKnownCanonicalPlace(cand, placesById);
+            break;
+          }
+        }
+      }
+    }
+
+    if (!resolvedPlace) {
+      const bestEv = findBestNearbyPlacedEvent(pEvents, year, placesById);
+      const cand = bestEv?.place_id ? placesById.get(bestEv.place_id) : undefined;
+      if (cand) {
+        resolvedPlace = resolveKnownCanonicalPlace(cand, placesById);
+      }
+    }
+
+    if (resolvedPlace && placesById.has(resolvedPlace.id)) {
+      locatedCount += 1;
+    } else {
+      unlocatedCount += 1;
+    }
+  }
+
+  return {
+    totalAlive: locatedCount + unlocatedCount,
+    locatedCount,
+  };
+}
+
 export function getSuggestedSnapshotYears(
   bundle: ArchiveBundle,
   placesById: ReadonlyMap<string, Place>,
   anchorYears?: readonly AnchorYearConfig[]
 ): SuggestedYearMarker[] {
   const anchors = anchorYears && anchorYears.length > 0 ? anchorYears : DEFAULT_ANCHOR_YEARS;
-  return anchors
-    .map((item) => {
-      const snap = computeTimeSnapshot(bundle, item.year, placesById);
-      return {
+  const index = getOrBuildTimeIndex(bundle);
+
+  let byAnchors = index.suggestedByPlaces.get(placesById);
+  if (byAnchors) {
+    const cached = byAnchors.get(anchors);
+    if (cached) {
+      return cached.map((m) => ({ ...m }));
+    }
+  } else {
+    byAnchors = new Map();
+    index.suggestedByPlaces.set(placesById, byAnchors);
+  }
+
+  const referenceYear = getCurrentReferenceYear();
+  const markers: SuggestedYearMarker[] = [];
+  for (const item of anchors) {
+    const counts = countTimeSnapshotFast(index, item.year, placesById, referenceYear);
+    if (counts.totalAlive > 0) {
+      markers.push({
         year: item.year,
         label: item.label,
-        aliveCount: snap.totalAlive,
-        locatedCount: snap.locatedCount,
-      };
-    })
-    .filter((m) => m.aliveCount > 0);
+        aliveCount: counts.totalAlive,
+        locatedCount: counts.locatedCount,
+      });
+    }
+  }
+
+  byAnchors.set(anchors, markers);
+  return markers.map((m) => ({ ...m }));
 }
 
 export function pickDefaultSnapshotYear(
@@ -457,7 +796,7 @@ export function pickDefaultSnapshotYear(
   const markers = getSuggestedSnapshotYears(bundle, placesById, anchorYears);
   const modern = markers.filter((m) => m.year >= 1880 && m.year <= 1945);
   const pool = modern.length > 0 ? modern : markers;
-  const [firstMarker] = pool;
+  const firstMarker = pool[0];
   if (!firstMarker) {
     return 1900;
   }

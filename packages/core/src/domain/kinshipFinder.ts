@@ -1,5 +1,5 @@
 import { getCurrentReferenceYear } from '../clock.js';
-import type { ArchiveBundle, KinshipEdge, Person, Place } from '../schemas/entities.js';
+import type { ArchiveBundle, Person, Place } from '../schemas/entities.js';
 
 export interface KinshipStep {
   fromId: string;
@@ -23,63 +23,108 @@ export interface KinshipPathResult {
   }[];
 }
 
-const peopleByIdCache = new WeakMap<readonly Person[], Map<string, Person>>();
-const eventPlacesCache = new WeakMap<readonly ArchiveBundle['events'][number][], Map<string, Set<string>>>();
-const kinshipAdjCache = new WeakMap<readonly KinshipEdge[], Map<string, KinshipEdge[]>>();
-
-function getCachedPeopleById(people: readonly Person[]): Map<string, Person> {
-  let cached = peopleByIdCache.get(people);
-  if (!cached) {
-    cached = new Map();
-    for (const p of people) {
-      cached.set(p.id, p);
-    }
-    peopleByIdCache.set(people, cached);
-  }
-  return cached;
+interface KinshipNeighborIdx {
+  readonly toIdx: number;
+  readonly relation: KinshipStep['relation'];
 }
 
-function getCachedEventPlacesByPerson(
-  events: readonly ArchiveBundle['events'][number][]
-): Map<string, Set<string>> {
-  let cached = eventPlacesCache.get(events);
-  if (!cached) {
-    cached = new Map();
-    for (const ev of events) {
-      if (!ev.place_id) {
+interface CompiledKinshipGraph {
+  readonly peopleRef: ArchiveBundle['people'];
+  readonly eventsRef: ArchiveBundle['events'];
+  readonly kinshipRef: ArchiveBundle['kinship'];
+  readonly idxById: ReadonlyMap<string, number>;
+  readonly idByIdx: readonly string[];
+  readonly personByIdx: readonly (Person | undefined)[];
+  readonly placesByIdx: readonly (ReadonlySet<string> | undefined)[];
+  readonly adjByIdx: readonly (readonly KinshipNeighborIdx[])[];
+  readonly visitedStamp: Int32Array;
+  readonly prevFromIdx: Int32Array;
+  readonly prevRelByIdx: KinshipStep['relation'][];
+  readonly queue: Int32Array;
+  stamp: number;
+}
+
+const kinshipGraphCache = new WeakMap<ArchiveBundle, CompiledKinshipGraph>();
+
+function buildKinshipGraph(bundle: ArchiveBundle): CompiledKinshipGraph {
+  const idxById = new Map<string, number>();
+  const idByIdx: string[] = [];
+  const personByIdx: (Person | undefined)[] = [];
+  const adjByIdx: KinshipNeighborIdx[][] = [];
+
+  const ensureNode = (id: string): number => {
+    let idx = idxById.get(id);
+    if (idx === undefined) {
+      idx = idByIdx.length;
+      idxById.set(id, idx);
+      idByIdx.push(id);
+      personByIdx.push(undefined);
+      adjByIdx.push([]);
+    }
+    return idx;
+  };
+
+  for (const p of bundle.people) {
+    const idx = ensureNode(p.id);
+    personByIdx[idx] = p;
+  }
+
+  for (const edge of bundle.kinship) {
+    const u = ensureNode(edge.from);
+    const v = ensureNode(edge.to);
+    (adjByIdx[u] as KinshipNeighborIdx[]).push({ toIdx: v, relation: edge.relation });
+  }
+
+  const nodeCount = idByIdx.length;
+  const placesByIdx = new Array<Set<string> | undefined>(nodeCount);
+  for (const ev of bundle.events) {
+    if (!ev.place_id) {
+      continue;
+    }
+    for (const pt of ev.participants) {
+      const pIdx = idxById.get(pt.person_id);
+      if (pIdx === undefined) {
         continue;
       }
-      for (const pt of ev.participants) {
-        const pid = pt.person_id;
-        let set = cached.get(pid);
-        if (!set) {
-          set = new Set();
-          cached.set(pid, set);
-        }
-        set.add(ev.place_id);
+      let set = placesByIdx[pIdx];
+      if (!set) {
+        set = new Set<string>();
+        placesByIdx[pIdx] = set;
       }
+      set.add(ev.place_id);
     }
-    eventPlacesCache.set(events, cached);
   }
-  return cached;
+
+  return {
+    peopleRef: bundle.people,
+    eventsRef: bundle.events,
+    kinshipRef: bundle.kinship,
+    idxById,
+    idByIdx,
+    personByIdx,
+    placesByIdx,
+    adjByIdx,
+    visitedStamp: new Int32Array(nodeCount),
+    prevFromIdx: new Int32Array(nodeCount),
+    prevRelByIdx: new Array<KinshipStep['relation']>(nodeCount),
+    queue: new Int32Array(Math.max(1, nodeCount)),
+    stamp: 0,
+  };
 }
 
-function getCachedKinshipAdj(kinship: readonly KinshipEdge[]): Map<string, KinshipEdge[]> {
-  let cached = kinshipAdjCache.get(kinship);
-  if (!cached) {
-    cached = new Map();
-    for (const k of kinship) {
-      let list = cached.get(k.from);
-      if (!list) {
-        list = [k];
-        cached.set(k.from, list);
-      } else {
-        list.push(k);
-      }
-    }
-    kinshipAdjCache.set(kinship, cached);
+function getOrBuildKinshipGraph(bundle: ArchiveBundle): CompiledKinshipGraph {
+  const cached = kinshipGraphCache.get(bundle);
+  if (
+    cached &&
+    cached.peopleRef === bundle.people &&
+    cached.eventsRef === bundle.events &&
+    cached.kinshipRef === bundle.kinship
+  ) {
+    return cached;
   }
-  return cached;
+  const built = buildKinshipGraph(bundle);
+  kinshipGraphCache.set(bundle, built);
+  return built;
 }
 
 function ordinal(n: number): string {
@@ -159,17 +204,30 @@ export function describeBloodRelation(up: number, down: number): string {
 }
 
 export function describeKinshipSteps(steps: readonly KinshipStep[]): string {
-  const [firstStep] = steps;
+  const stepCount = steps.length;
+  const firstStep = steps[0];
   if (!firstStep) {
     return 'Same person';
   }
-  if (steps.length === 1 && firstStep.relation === 'spouse') {
+  if (stepCount === 1 && firstStep.relation === 'spouse') {
     return 'Spouse of';
   }
 
-  const spouseIndices = steps.map((s, idx) => (s.relation === 'spouse' ? idx : -1)).filter((i) => i >= 0);
+  let spouseCount = 0;
+  let singleSpouseIdx = -1;
+  let stepIdx = 0;
+  for (const st of steps) {
+    if (st.relation === 'spouse') {
+      spouseCount += 1;
+      singleSpouseIdx = stepIdx;
+      if (spouseCount > 1) {
+        break;
+      }
+    }
+    stepIdx += 1;
+  }
 
-  if (spouseIndices.length === 0) {
+  if (spouseCount === 0) {
     let up = 0;
     let down = 0;
     let seenDown = false;
@@ -180,7 +238,7 @@ export function describeKinshipSteps(steps: readonly KinshipStep[]): string {
           monotonic = false;
         }
         up += 1;
-      } else if (s.relation === 'parent') {
+      } else {
         seenDown = true;
         down += 1;
       }
@@ -188,12 +246,11 @@ export function describeKinshipSteps(steps: readonly KinshipStep[]): string {
     if (monotonic) {
       return describeBloodRelation(up, down);
     }
-    return `Connected by ${steps.length} genealogical steps`;
+    return `Connected by ${stepCount} genealogical steps`;
   }
 
-  if (spouseIndices.length === 1) {
-    const [spIdx] = spouseIndices;
-    if (spIdx === 0) {
+  if (spouseCount === 1) {
+    if (singleSpouseIdx === 0) {
       const rest = describeKinshipSteps(steps.slice(1));
       if (rest === 'Child of') {
         return 'Child-in-Law of';
@@ -203,7 +260,7 @@ export function describeKinshipSteps(steps: readonly KinshipStep[]): string {
       }
       return `Spouse of ${rest}`;
     }
-    if (spIdx === steps.length - 1) {
+    if (singleSpouseIdx === stepCount - 1) {
       const prefix = describeKinshipSteps(steps.slice(0, -1));
       if (prefix === 'Parent of') {
         return 'Parent-in-Law of';
@@ -215,7 +272,7 @@ export function describeKinshipSteps(steps: readonly KinshipStep[]): string {
     }
   }
 
-  return `Related by marriage (${steps.length} steps)`;
+  return `Related by marriage (${stepCount} steps)`;
 }
 
 export function computeLifeOverlap(
@@ -246,15 +303,16 @@ export function findKinshipPath(params: {
   referenceYear?: number | undefined;
 }): KinshipPathResult {
   const { fromId, toId, bundle, placesById, referenceYear = getCurrentReferenceYear() } = params;
-  const peopleById = getCachedPeopleById(bundle.people);
-  const personA = peopleById.get(fromId);
-  const personB = peopleById.get(toId);
+  const graph = getOrBuildKinshipGraph(bundle);
+  const fromIdx = graph.idxById.get(fromId);
+  const toIdx = graph.idxById.get(toId);
 
+  const personA = fromIdx !== undefined ? graph.personByIdx[fromIdx] : undefined;
+  const personB = toIdx !== undefined ? graph.personByIdx[toIdx] : undefined;
   const overlapYears = personA && personB ? computeLifeOverlap(personA, personB, referenceYear) : null;
 
-  const placesByPerson = getCachedEventPlacesByPerson(bundle.events);
-  const placesA = placesByPerson.get(fromId);
-  const placesB = placesByPerson.get(toId);
+  const placesA = fromIdx !== undefined ? graph.placesByIdx[fromIdx] : undefined;
+  const placesB = toIdx !== undefined ? graph.placesByIdx[toIdx] : undefined;
   const sharedPlaces: { place: Place; distanceMiles: number }[] = [];
   if (placesA && placesB) {
     for (const pid of placesA) {
@@ -278,34 +336,7 @@ export function findKinshipPath(params: {
     };
   }
 
-  const adj = getCachedKinshipAdj(bundle.kinship);
-
-  const queue: string[] = [fromId];
-  const visited = new Set<string>([fromId]);
-  const prev = new Map<string, KinshipStep>();
-
-  let qHead = 0;
-  while (qHead < queue.length) {
-    const cur = queue[qHead];
-    qHead += 1;
-    if (cur === undefined || cur === toId) {
-      break;
-    }
-    const edges = adj.get(cur);
-    if (!edges) {
-      continue;
-    }
-    for (const edge of edges) {
-      if (visited.has(edge.to)) {
-        continue;
-      }
-      visited.add(edge.to);
-      prev.set(edge.to, { fromId: cur, toId: edge.to, relation: edge.relation });
-      queue.push(edge.to);
-    }
-  }
-
-  if (!visited.has(toId)) {
+  if (fromIdx === undefined || toIdx === undefined) {
     return {
       connected: false,
       steps: [],
@@ -316,20 +347,64 @@ export function findKinshipPath(params: {
     };
   }
 
-  const steps: KinshipStep[] = [];
-  const personIds: string[] = [toId];
-  let cursor = toId;
-  while (cursor !== fromId) {
-    const step = prev.get(cursor);
-    if (!step) {
-      break;
-    }
-    steps.push(step);
-    personIds.push(step.fromId);
-    cursor = step.fromId;
+  const stamp = (graph.stamp + 1) & 0x3fffffff || 1;
+  if (stamp === 1) {
+    graph.visitedStamp.fill(0);
   }
-  steps.reverse();
-  personIds.reverse();
+  graph.stamp = stamp;
+
+  const { visitedStamp, prevFromIdx, prevRelByIdx, queue, adjByIdx, idByIdx } = graph;
+  visitedStamp[fromIdx] = stamp;
+  queue[0] = fromIdx;
+  let qHead = 0;
+  let qTail = 1;
+  let found = false;
+
+  while (qHead < qTail && !found) {
+    const cur = queue[qHead] as number;
+    qHead += 1;
+    const neighbors = adjByIdx[cur] as readonly KinshipNeighborIdx[];
+    for (const edge of neighbors) {
+      const next = edge.toIdx;
+      if (visitedStamp[next] === stamp) {
+        continue;
+      }
+      visitedStamp[next] = stamp;
+      prevFromIdx[next] = cur;
+      prevRelByIdx[next] = edge.relation;
+      if (next === toIdx) {
+        found = true;
+        break;
+      }
+      queue[qTail] = next;
+      qTail += 1;
+    }
+  }
+
+  if (!found) {
+    return {
+      connected: false,
+      steps: [],
+      personIds: [],
+      relationshipLabel: 'No documented kinship path in this archive slice',
+      overlapYears,
+      sharedPlaces,
+    };
+  }
+
+  const reversedSteps: KinshipStep[] = [];
+  let cursor = toIdx;
+  while (cursor !== fromIdx) {
+    const pIdx = prevFromIdx[cursor] as number;
+    reversedSteps.push({
+      fromId: idByIdx[pIdx] as string,
+      toId: idByIdx[cursor] as string,
+      relation: prevRelByIdx[cursor] as KinshipStep['relation'],
+    });
+    cursor = pIdx;
+  }
+  const steps = reversedSteps.reverse();
+  const personIds = [fromId, ...steps.map((s) => s.toId)];
 
   return {
     connected: true,

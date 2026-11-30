@@ -220,7 +220,7 @@ const CWV_ROUTES: readonly CwvRouteTarget[] = [
       await expect(page.getByRole('group', { name: /family tree chart/ })).toBeVisible();
     },
     runInteraction: async (page) => {
-      await page.getByRole('group', { name: /family tree chart/ }).click({ position: { x: 40, y: 40 } });
+      await page.getByRole('button', { name: 'Inspect Abraham Lincoln', exact: true }).click();
     },
   },
   {

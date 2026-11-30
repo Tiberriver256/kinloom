@@ -1,6 +1,6 @@
+import react from '@vitejs/plugin-react';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vite';
-import react from '@vitejs/plugin-react';
 
 const ROUTE_CHUNK_PATTERNS: ReadonlyArray<readonly [string, string]> = [
   ['/person/', 'PersonPage'],
@@ -14,6 +14,24 @@ const ROUTE_CHUNK_PATTERNS: ReadonlyArray<readonly [string, string]> = [
   ['/changes', 'RecentChangesPage'],
   ['/admin', 'AdminPage'],
 ];
+
+const EAGER_VENDOR_CHUNKS = new Set([
+  'vendor-react',
+  'vendor-router',
+  'vendor-zod',
+  'vendor-xstate',
+]);
+
+function hasModuleSideEffects(rawId: string): boolean {
+  const id = rawId.replaceAll('\\', '/');
+  if (/\.css(?:$|\?)/.test(id)) {
+    return true;
+  }
+  if (id.includes('/packages/core/dist/')) {
+    return false;
+  }
+  return true;
+}
 
 /**
  * 1. Inlines entry-chunk CSS stylesheets into dist/index.html so first paint has zero
@@ -70,7 +88,12 @@ function kinloomPerfPlugin(): Plugin {
           addCss(entry);
           for (const imp of entry.imports) {
             const dep = bundle[imp];
-            if (dep && dep.type === 'chunk' && !dep.isEntry && dep.name !== 'vendor-react' && dep.name !== 'kinloom-shell') {
+            if (
+              dep &&
+              dep.type === 'chunk' &&
+              !dep.isEntry &&
+              !EAGER_VENDOR_CHUNKS.has(dep.name)
+            ) {
               if (jsUrls.size < 4) {
                 jsUrls.add(`${normalizedBase}${dep.fileName}`);
               }
@@ -89,7 +112,7 @@ function kinloomPerfPlugin(): Plugin {
         const preloadScript =
           `${archivePreloadScript}\n` +
           `    <meta name="kinloom-route-preload" content="${encodedRouteMap}">\n` +
-          `    <script>(function(){var el=document.querySelector('meta[name="kinloom-route-preload"]');if(!el)return;var p=location.pathname,b=${JSON.stringify(basePrefix)};if(b&&p.indexOf(b)===0)p=p.slice(b.length)||'/';var m=JSON.parse(atob(el.content));for(var k in m){if(p===k||p.indexOf(k)===0){var d=document,h=d.head,e=m[k];e.j.forEach(function(u){var l=d.createElement('link');l.rel='modulepreload';l.href=u;h.appendChild(l);});e.c.forEach(function(u){var l=d.createElement('link');l.rel='preload';l.as='style';l.href=u;h.appendChild(l);});break;}}})();</script>`;
+          `    <script>(function(){var el=document.querySelector('meta[name="kinloom-route-preload"]');if(!el)return;var p=location.pathname,b=${JSON.stringify(basePrefix)};if(b&&p.indexOf(b)===0)p=p.slice(b.length)||'/';var m=JSON.parse(atob(el.content));for(var k in m){if(p===k||p.indexOf(k)===0){var d=document,h=d.head,e=m[k];e.j.forEach(function(u){var l=d.createElement('link');l.rel='modulepreload';l.href=u;h.appendChild(l);});e.c.forEach(function(u){var l=d.createElement('link');l.rel='preload';l.as='style';l.crossOrigin='';l.href=u;h.appendChild(l);});break;}}})();</script>`;
         out = out.replace('<script type="module"', `${preloadScript}\n    <script type="module"`);
       } else {
         out = out.replace('<script type="module"', `${archivePreloadScript}\n    <script type="module"`);
@@ -112,38 +135,26 @@ export default defineConfig({
   build: {
     chunkSizeWarningLimit: 1150,
     rolldownOptions: {
+      treeshake: {
+        moduleSideEffects: hasModuleSideEffects,
+      },
       output: {
-        manualChunks(id) {
-          if (id.includes('node_modules/maplibre-gl')) {
-            return 'vendor-maplibre';
-          }
-          if (id.includes('node_modules/zod')) {
-            return 'vendor-zod';
-          }
-          if (
-            id.includes('node_modules/react/') ||
-            id.includes('node_modules/react-dom/') ||
-            id.includes('node_modules/react-router') ||
-            id.includes('node_modules/scheduler/')
-          ) {
-            return 'vendor-react';
-          }
-          // Consolidate tiny shared UI shell modules (never pulling in all of @kinloom/core or zod)
-          if (
-            id.includes('/packages/ui/dist/context/') ||
-            id.includes('/packages/ui/dist/lib/cx') ||
-            id.includes('/packages/ui/dist/lib/vocabulary') ||
-            id.includes('/packages/ui/dist/components/ExplorerTopBar') ||
-            id.includes('/packages/ui/dist/components/KinloomFooter') ||
-            id.includes('/packages/ui/dist/components/Atoms') ||
-            id.includes('/packages/ui/dist/components/atoms/') ||
-            id.includes('/packages/ui/dist/components/ArchivalImage') ||
-            id.includes('/packages/ui/dist/components/PersonPortrait') ||
-            id.includes('/packages/ui/dist/plugins/PluginContext')
-          ) {
-            return 'kinloom-shell';
-          }
-          return undefined;
+        codeSplitting: {
+          groups: [
+            { name: 'vendor-maplibre', test: /node_modules[\\/]maplibre-gl/ },
+            { name: 'vendor-react', test: /node_modules[\\/](?:react|react-dom|scheduler)[\\/]/ },
+            {
+              name: 'vendor-router',
+              test: /node_modules[\\/](?:react-router|cookie|set-cookie-parser)/,
+            },
+            { name: 'vendor-zod', test: /node_modules[\\/]zod/ },
+            { name: 'vendor-xstate', test: /node_modules[\\/]xstate/ },
+            { name: 'kinloom-prints', test: /packages[\\/]core[\\/]dist[\\/]prints[\\/]render/ },
+            {
+              name: 'kinloom-tree-layout',
+              test: /packages[\\/]ui[\\/]dist[\\/]lib[\\/]tree[\\/](?:brandesKopf|layeredChannels|connectorGeometry)/,
+            },
+          ],
         },
       },
     },
