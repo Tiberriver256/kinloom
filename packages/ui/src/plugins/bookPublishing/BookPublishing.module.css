@@ -260,3 +260,42 @@
 .bp-feedback:global(.is-error) {
   color: var(--diff-del-fg);
 }
+
+.bp-artifact-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.bp-cache-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-decorative);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+}
+
+.bp-cache-pill-fresh {
+  border-color: var(--diff-add-fg);
+  color: var(--diff-add-fg);
+  background: var(--surface-canvas);
+}
+
+.bp-cache-pill-stale {
+  border-color: var(--accent-primary);
+  color: var(--accent-primary);
+  background: var(--surface-canvas);
+}
+
+.bp-cache-note {
+  margin: 6px 0 0;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}

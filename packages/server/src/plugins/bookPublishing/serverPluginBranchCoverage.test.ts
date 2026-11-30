@@ -1150,4 +1150,292 @@ describe('BookPublishing serverPlugin behavioral edge cases and HTTP error contr
     (ports.clock as FixedClock).advanceMs(15 * 60 * 1000);
     expect((await server.fetch(new Request(signedMatch![0]))).status).toBe(401);
   });
+
+  it('caches compiled book PDFs by content hash, serves fresh download URLs across expiry, and invalidates when archive content changes', async () => {
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    const adminCookie = await seedAdminAndPerson(ports);
+
+    let interiorRenderCalls = 0;
+    let coverRenderCalls = 0;
+    const baseRenderer = createDeterministicPdfRenderer();
+    const countingRenderer = {
+      adapterKind: baseRenderer.adapterKind,
+      renderInterior: async (...args: Parameters<typeof baseRenderer.renderInterior>) => {
+        interiorRenderCalls += 1;
+        return baseRenderer.renderInterior(...args);
+      },
+      renderCover: async (...args: Parameters<typeof baseRenderer.renderCover>) => {
+        coverRenderCalls += 1;
+        return baseRenderer.renderCover(...args);
+      },
+    };
+
+    const plugin = createBookPublishingServerPlugin({
+      pdfRenderer: countingRenderer,
+      artifactSigningSecret: 'book-cache-test-secret-0123456789ab',
+      artifactTokenTtlSeconds: 60,
+    });
+    const server = createKinloomServer({
+      siteConfig,
+      sessionSecret: SESSION_SECRET,
+      ports: { ...ports, plugins: [plugin] },
+    });
+
+    const authHeaders = {
+      cookie: adminCookie,
+      origin: 'https://archive.example',
+      'content-type': 'application/json',
+    };
+
+    // 1. Initial GET /status has no cached_render and content_changed: true
+    const st0 = (await (
+      await server.fetch(
+        new Request(`https://archive.example${BOOK_PUBLISHING_STATUS_ROUTE}`, {
+          headers: { cookie: adminCookie },
+        })
+      )
+    ).json()) as {
+      current_content_hash: string;
+      content_changed: boolean;
+      cached_render: null | Record<string, unknown>;
+    };
+    expect(st0.current_content_hash).toMatch(/^[a-f0-9]{64}$/);
+    expect(st0.content_changed).toBe(true);
+    expect(st0.cached_render).toBeNull();
+
+    // 2. First compile renders once and persists cache manifest + PDFs
+    const c1 = (await (
+      await server.fetch(
+        new Request(`https://archive.example${BOOK_PUBLISHING_COMPILE_ROUTE}`, {
+          method: 'POST',
+          headers: authHeaders,
+          body: JSON.stringify({}),
+        })
+      )
+    ).json()) as {
+      cached: boolean;
+      content_hash: string;
+      artifacts: { interior_pdf_url: string; cover_pdf_url: string };
+    };
+    expect(c1.cached).toBe(false);
+    expect(c1.content_hash).toBe(st0.current_content_hash);
+    expect(interiorRenderCalls).toBe(1);
+    expect(coverRenderCalls).toBe(1);
+
+    // 3. Second GET /status reports content_changed: false + up_to_date cached_render with working download URL
+    const st1 = (await (
+      await server.fetch(
+        new Request(`https://archive.example${BOOK_PUBLISHING_STATUS_ROUTE}`, {
+          headers: { cookie: adminCookie },
+        })
+      )
+    ).json()) as {
+      content_changed: boolean;
+      cached_render: {
+        content_hash: string;
+        up_to_date: boolean;
+        artifacts: { interior_pdf_url: string; cover_pdf_url: string };
+      } | null;
+    };
+    expect(st1.content_changed).toBe(false);
+    expect(st1.cached_render?.up_to_date).toBe(true);
+    expect(st1.cached_render?.content_hash).toBe(c1.content_hash);
+    const cachedPdfRes = await server.fetch(
+      new Request(
+        new URL(st1.cached_render!.artifacts.interior_pdf_url, 'https://archive.example').toString()
+      )
+    );
+    expect(cachedPdfRes.status).toBe(200);
+    expect(cachedPdfRes.headers.get('content-type')).toBe('application/pdf');
+
+    // 4. Second compile with same archive + spec is an instant cache hit (0 extra renders) and supports includeInlineBase64
+    const c2 = (await (
+      await server.fetch(
+        new Request(`https://archive.example${BOOK_PUBLISHING_COMPILE_ROUTE}`, {
+          method: 'POST',
+          headers: authHeaders,
+          body: JSON.stringify({ includeInlineBase64: true }),
+        })
+      )
+    ).json()) as {
+      cached: boolean;
+      content_hash: string;
+      artifacts: { interior_pdf_base64?: string; cover_pdf_base64?: string };
+    };
+    expect(c2.cached).toBe(true);
+    expect(c2.content_hash).toBe(c1.content_hash);
+    expect(interiorRenderCalls).toBe(1);
+    expect(coverRenderCalls).toBe(1);
+    expect(c2.artifacts.interior_pdf_base64).toBeTruthy();
+    expect(c2.artifacts.cover_pdf_base64).toBeTruthy();
+
+    // 5. Advancing clock past download token TTL (60s) expires old URL (401) without deleting cached R2 PDFs
+    const oldUrl = new URL(c1.artifacts.interior_pdf_url, 'https://archive.example').toString();
+    (ports.clock as FixedClock).advanceMs(120 * 1000);
+    expect((await server.fetch(new Request(oldUrl))).status).toBe(401);
+    const stAfterExpiry = (await (
+      await server.fetch(
+        new Request(`https://archive.example${BOOK_PUBLISHING_STATUS_ROUTE}`, {
+          headers: { cookie: adminCookie },
+        })
+      )
+    ).json()) as {
+      content_changed: boolean;
+      cached_render: { artifacts: { interior_pdf_url: string } } | null;
+    };
+    expect(stAfterExpiry.content_changed).toBe(false);
+    const freshPdfRes = await server.fetch(
+      new Request(
+        new URL(stAfterExpiry.cached_render!.artifacts.interior_pdf_url, 'https://archive.example').toString()
+      )
+    );
+    expect(freshPdfRes.status).toBe(200);
+
+    // 6. Mutating archive content changes the content hash, flips content_changed: true, and triggers a fresh render
+    const commitRes = await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'steward@archive.example', author_name: 'Steward', author_type: 'human' },
+      nowIso: ports.clock.nowIso(),
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'per_cache_new_ancestor',
+          expected_parent_revision_id: null,
+          summary: 'add ancestor to invalidate book cache',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'per_cache_new_ancestor',
+            slug: 'new-ancestor',
+            full_name: 'Pieter Maat',
+            given_name: 'Pieter',
+            surname: 'Maat',
+            alt_names: [],
+            sex: 'M',
+            living: false,
+            is_living: false,
+            birth_edtf: '1820',
+            death_edtf: '1895',
+            has_primary_source: true,
+          },
+        },
+      ],
+    });
+    expect(commitRes.kind).toBe('committed');
+
+    const st2 = (await (
+      await server.fetch(
+        new Request(`https://archive.example${BOOK_PUBLISHING_STATUS_ROUTE}`, {
+          headers: { cookie: adminCookie },
+        })
+      )
+    ).json()) as {
+      current_content_hash: string;
+      content_changed: boolean;
+      cached_render: { content_hash: string; up_to_date: boolean } | null;
+    };
+    expect(st2.content_changed).toBe(true);
+    expect(st2.cached_render?.up_to_date).toBe(false);
+    expect(st2.current_content_hash).not.toBe(c1.content_hash);
+
+    const c3 = (await (
+      await server.fetch(
+        new Request(`https://archive.example${BOOK_PUBLISHING_COMPILE_ROUTE}`, {
+          method: 'POST',
+          headers: authHeaders,
+          body: JSON.stringify({}),
+        })
+      )
+    ).json()) as { cached: boolean; content_hash: string };
+    expect(c3.cached).toBe(false);
+    expect(c3.content_hash).toBe(st2.current_content_hash);
+    expect(interiorRenderCalls).toBe(2);
+    expect(coverRenderCalls).toBe(2);
+
+    // 7. Corrupted manifest JSON, invalid manifest version, or missing cached PDF gracefully falls back to cache miss
+    await ports.mediaStore.put({
+      key: 'plugins/book-publishing/cache/latest.json',
+      body: new TextEncoder().encode('{broken-json').buffer,
+      contentType: 'application/json',
+      sha256: '1'.repeat(64) as never,
+    });
+    const stCorrupt = (await (
+      await server.fetch(
+        new Request(`https://archive.example${BOOK_PUBLISHING_STATUS_ROUTE}`, {
+          headers: { cookie: adminCookie },
+        })
+      )
+    ).json()) as { cached_render: unknown; content_changed: boolean };
+    expect(stCorrupt.cached_render).toBeNull();
+    expect(stCorrupt.content_changed).toBe(true);
+
+    await ports.mediaStore.put({
+      key: 'plugins/book-publishing/cache/latest.json',
+      body: new TextEncoder().encode(JSON.stringify({ version: 2 })).buffer,
+      contentType: 'application/json',
+      sha256: '2'.repeat(64) as never,
+    });
+    const stBadVer = (await (
+      await server.fetch(
+        new Request(`https://archive.example${BOOK_PUBLISHING_STATUS_ROUTE}`, {
+          headers: { cookie: adminCookie },
+        })
+      )
+    ).json()) as { cached_render: unknown };
+    expect(stBadVer.cached_render).toBeNull();
+
+    // Missing underlying PDF object invalidates cache cleanly
+    await ports.mediaStore.delete?.(
+      `plugins/book-publishing/cache_${c3.content_hash.slice(0, 24)}_interior.pdf`
+    );
+    const c4 = (await (
+      await server.fetch(
+        new Request(`https://archive.example${BOOK_PUBLISHING_COMPILE_ROUTE}`, {
+          method: 'POST',
+          headers: authHeaders,
+          body: JSON.stringify({}),
+        })
+      )
+    ).json()) as { cached: boolean };
+    expect(c4.cached).toBe(false);
+    expect(interiorRenderCalls).toBe(3);
+
+    // Private edition with includeLiving: true also caches cleanly
+    const cPriv1 = (await (
+      await server.fetch(
+        new Request(`https://archive.example${BOOK_PUBLISHING_COMPILE_ROUTE}`, {
+          method: 'POST',
+          headers: authHeaders,
+          body: JSON.stringify({
+            edition: 'private',
+            includeLiving: true,
+            title: 'Family Book',
+            subtitle: 'Private Vol',
+            dedication: 'To all',
+            branchId: 'alder',
+          }),
+        })
+      )
+    ).json()) as { cached: boolean };
+    expect(cPriv1.cached).toBe(false);
+    const cPriv2 = (await (
+      await server.fetch(
+        new Request(`https://archive.example${BOOK_PUBLISHING_COMPILE_ROUTE}`, {
+          method: 'POST',
+          headers: authHeaders,
+          body: JSON.stringify({
+            edition: 'private',
+            includeLiving: true,
+            title: 'Family Book',
+            subtitle: 'Private Vol',
+            dedication: 'To all',
+            branchId: 'alder',
+          }),
+        })
+      )
+    ).json()) as { cached: boolean };
+    expect(cPriv2.cached).toBe(true);
+  });
 });

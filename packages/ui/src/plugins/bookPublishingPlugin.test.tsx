@@ -16,6 +16,7 @@ import {
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
 import {
   BOOK_PUBLISHING_SERVER_PLUGIN_ID,
+  doesBookSpecMatchForm,
   formatBookByteSize,
   formatBookCurrencyCents,
   formatBookJobStatusLabel,
@@ -465,14 +466,23 @@ describe('createBookPublishingPlugin Admin UI isolation and interactive flows', 
     expect(refreshedCount).toBe(1);
     expect(container.querySelector('[data-testid="bp-job-mock-job-1"]')?.textContent).toContain('Shipped');
 
-    // Switch to private edition without confirming checkbox -> shows error feedback
+    // While render is up to date, regenerate button is not offered
+    expect(container.querySelector('[data-testid="bp-compile-btn"]')).toBeNull();
+    expect(container.querySelector('[data-testid="bp-cache-status-pill"]')?.textContent).toContain(
+      'Up to Date'
+    );
+
+    // Switch to private edition without confirming checkbox -> Regenerate button unlocks & shows privacy error
     const selects = Array.from(container.querySelectorAll('select')) as HTMLSelectElement[];
     const editionSelect = selects[4]; // trim, binding, paper, branch, edition
     await act(async () => {
       setNativeInputValue(editionSelect, 'private');
     });
+    const regenerateBtn = container.querySelector('[data-testid="bp-compile-btn"]') as HTMLButtonElement;
+    expect(regenerateBtn).not.toBeNull();
+    expect(regenerateBtn.textContent).toBe('Regenerate Book PDFs');
     await act(async () => {
-      compileBtn.click();
+      regenerateBtn.click();
     });
     expect(container.querySelector('[data-testid="bp-feedback"]')?.textContent).toContain(
       'Private Family Edition'
@@ -616,5 +626,150 @@ describe('createBookPublishingPlugin Admin UI isolation and interactive flows', 
       root.unmount();
     });
     container.remove();
+  });
+
+  it('hydrates cached renders from status, hides regenerate while up to date, and offers regenerate when content changes', async () => {
+    const cachedSpec = {
+      title: 'Alder Family Hardcover',
+      subtitle: 'Archival Volume',
+      dedication: '',
+      trimPreset: 'us-letter-landscape' as const,
+      binding: 'hardcover-casewrap-glossy' as const,
+      paperStock: '80lb-coated-white-color' as const,
+      edition: 'public' as const,
+      includeLiving: false,
+      allowLivingPortraits: false,
+      branchId: '',
+      rootPersonId: '',
+      proofMarks: false,
+    };
+
+    // 1. Fresh cached render -> Download links visible, Up to Date pill, no Regenerate button
+    const freshStatus: UiBookStatusResponse = {
+      ...SAMPLE_STATUS,
+      current_content_hash: 'abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890',
+      content_changed: false,
+      cached_render: {
+        content_hash: 'abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890',
+        compiled_at: '2026-11-29T12:00:00.000Z',
+        renderer: 'cloudflare-browser-rendering',
+        up_to_date: true,
+        spec: cachedSpec,
+        report: SAMPLE_COMPILED.report,
+        artifacts: SAMPLE_COMPILED.artifacts,
+      },
+    };
+    const freshClient: BookPublishingClient = {
+      getStatus: async () => freshStatus,
+      compileBook: async () => ({ ...SAMPLE_COMPILED, cached: true, spec: cachedSpec }),
+      estimateCost: async () => SAMPLE_ESTIMATE,
+      submitPrintJob: async () => ({ job: SAMPLE_JOB }),
+      getJobStatus: async () => SAMPLE_JOB,
+    };
+    const freshMounted = await mountAdminShell({ canManageSite: true, client: freshClient });
+    expect(freshMounted.container.querySelector('[data-testid="bp-download-interior"]')).not.toBeNull();
+    expect(freshMounted.container.querySelector('[data-testid="bp-cache-status-pill"]')?.textContent).toBe(
+      'Up to Date · abcdef12'
+    );
+    expect(freshMounted.container.querySelector('[data-testid="bp-compile-btn"]')).toBeNull();
+    expect(freshMounted.container.querySelector('[data-testid="bp-cache-up-to-date-note"]')).not.toBeNull();
+    await freshMounted.unmount();
+
+    // 2. Stale cached render (content_changed: true) -> Archive Changed pill + Regenerate Book PDFs button
+    const staleStatus: UiBookStatusResponse = {
+      ...freshStatus,
+      content_changed: true,
+      cached_render: {
+        ...freshStatus.cached_render!,
+        up_to_date: false,
+      },
+    };
+    const staleClient: BookPublishingClient = {
+      ...freshClient,
+      getStatus: async () => staleStatus,
+      compileBook: async () => ({
+        ...SAMPLE_COMPILED,
+        cached: true,
+        content_hash: '1111222233334444555566667777888811112222333344445555666677778888',
+        compiled_at: '2026-11-29T13:00:00.000Z',
+        spec: cachedSpec,
+      }),
+    };
+    const staleMounted = await mountAdminShell({ canManageSite: true, client: staleClient });
+    expect(staleMounted.container.querySelector('[data-testid="bp-cache-status-pill"]')?.textContent).toBe(
+      'Archive Changed · abcdef12'
+    );
+    const regenBtn = staleMounted.container.querySelector(
+      '[data-testid="bp-compile-btn"]'
+    ) as HTMLButtonElement;
+    expect(regenBtn).not.toBeNull();
+    expect(regenBtn.textContent).toBe('Regenerate Book PDFs');
+    await act(async () => {
+      regenBtn.click();
+    });
+    expect(staleMounted.container.querySelector('[data-testid="bp-feedback"]')?.textContent).toContain(
+      'Loaded cached 24-page public hardcover book PDFs'
+    );
+    expect(staleMounted.container.querySelector('[data-testid="bp-compile-btn"]')).toBeNull();
+    await staleMounted.unmount();
+
+    // 3. HTTP client resolves relative cached_render artifact URLs against apiBaseUrl
+    const httpClient = createHttpBookPublishingClient({
+      apiBaseUrl: 'https://archive.example',
+      fetchImpl: async () => new Response(JSON.stringify(freshStatus), { status: 200 }),
+    });
+    const statusRes = await httpClient.getStatus();
+    expect(statusRes?.cached_render?.artifacts.interior_pdf_url).toBe(
+      'https://archive.example/api/plugins/book-publishing/artifacts/tok-int'
+    );
+
+    // 4. doesBookSpecMatchForm detects every spec/form mismatch and handles private/public includeLiving
+    const baseForm = {
+      title: 'Alder Family Hardcover',
+      subtitle: 'Archival Volume',
+      dedication: '',
+      trimPreset: 'us-letter-landscape' as const,
+      binding: 'hardcover-casewrap-glossy' as const,
+      paperStock: '80lb-coated-white-color' as const,
+      edition: 'public' as const,
+      includeLiving: true,
+      branchId: '',
+    };
+    expect(doesBookSpecMatchForm(cachedSpec, baseForm)).toBe(true);
+    expect(doesBookSpecMatchForm(cachedSpec, { ...baseForm, title: 'Different' })).toBe(false);
+    expect(doesBookSpecMatchForm(cachedSpec, { ...baseForm, subtitle: 'Different' })).toBe(false);
+    expect(doesBookSpecMatchForm(cachedSpec, { ...baseForm, dedication: 'Note' })).toBe(false);
+    expect(doesBookSpecMatchForm(cachedSpec, { ...baseForm, trimPreset: 'a4-landscape' })).toBe(false);
+    expect(doesBookSpecMatchForm(cachedSpec, { ...baseForm, binding: 'hardcover-casewrap-matte' })).toBe(
+      false
+    );
+    expect(doesBookSpecMatchForm(cachedSpec, { ...baseForm, paperStock: '60lb-uncoated-white-color' })).toBe(
+      false
+    );
+    expect(doesBookSpecMatchForm(cachedSpec, { ...baseForm, edition: 'private' })).toBe(false);
+    expect(doesBookSpecMatchForm(cachedSpec, { ...baseForm, branchId: 'alder' })).toBe(false);
+    expect(
+      doesBookSpecMatchForm(
+        { ...cachedSpec, edition: 'private', includeLiving: true },
+        { ...baseForm, edition: 'private', includeLiving: true }
+      )
+    ).toBe(true);
+    expect(
+      doesBookSpecMatchForm(
+        { ...cachedSpec, edition: 'private', includeLiving: true },
+        { ...baseForm, edition: 'private', includeLiving: false }
+      )
+    ).toBe(false);
+
+    // 5. parseUiBookStatusResponse ignores malformed cached_render (missing content_hash)
+    const parsedNoHash = parseUiBookStatusResponse({
+      ...SAMPLE_STATUS,
+      cached_render: {
+        content_hash: '',
+        report: SAMPLE_COMPILED.report,
+        artifacts: SAMPLE_COMPILED.artifacts,
+      },
+    });
+    expect(parsedNoHash.cached_render).toBeNull();
   });
 });

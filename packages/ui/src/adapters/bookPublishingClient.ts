@@ -64,7 +64,21 @@ export function createHttpBookPublishingClient(
       }
       const raw: unknown = await res.json();
       try {
-        return parseUiBookStatusResponse(raw);
+        const parsed = parseUiBookStatusResponse(raw);
+        if (!parsed.cached_render) {
+          return parsed;
+        }
+        return {
+          ...parsed,
+          cached_render: {
+            ...parsed.cached_render,
+            artifacts: {
+              ...parsed.cached_render.artifacts,
+              interior_pdf_url: resolveArtifactUrl(parsed.cached_render.artifacts.interior_pdf_url),
+              cover_pdf_url: resolveArtifactUrl(parsed.cached_render.artifacts.cover_pdf_url),
+            },
+          },
+        };
       } catch (err) {
         throw new ApiClientError(
           res.status,

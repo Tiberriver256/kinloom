@@ -4,6 +4,7 @@ import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import wikiPanelStyles from '../../components/wiki/WikiPanels.module.css';
 import {
   BOOK_PUBLISHING_SERVER_PLUGIN_ID,
+  doesBookSpecMatchForm,
   formatBookByteSize,
   formatBookCurrencyCents,
   formatBookJobStatusLabel,
@@ -90,9 +91,31 @@ export const BookPublishingAdminPanel: React.FC = () => {
         } else {
           setEndpointDisabled(false);
           setStatus(result);
-          setTrimPreset(result.defaults.trim_preset);
-          setBinding(result.defaults.binding);
-          setPaperStock(result.defaults.paper_stock);
+          if (result.cached_render) {
+            const cachedSpec = result.cached_render.spec;
+            setTitle(cachedSpec.title);
+            setSubtitle(cachedSpec.subtitle);
+            setDedication(cachedSpec.dedication);
+            setTrimPreset(cachedSpec.trimPreset);
+            setBinding(cachedSpec.binding);
+            setPaperStock(cachedSpec.paperStock);
+            setBranchId(cachedSpec.branchId);
+            setEdition(cachedSpec.edition);
+            setConfirmPrivateLiving(cachedSpec.edition === 'private' && cachedSpec.includeLiving);
+            setCompiled({
+              cached: true,
+              content_hash: result.cached_render.content_hash,
+              compiled_at: result.cached_render.compiled_at,
+              spec: result.cached_render.spec,
+              renderer: result.cached_render.renderer,
+              report: result.cached_render.report,
+              artifacts: result.cached_render.artifacts,
+            });
+          } else {
+            setTrimPreset(result.defaults.trim_preset);
+            setBinding(result.defaults.binding);
+            setPaperStock(result.defaults.paper_stock);
+          }
           setShippingLevel(result.defaults.shipping_level);
           setJobs(result.jobs);
         }
@@ -129,6 +152,25 @@ export const BookPublishingAdminPanel: React.FC = () => {
   const effectivePages = compiled?.report.counts.finalPageCount ?? status?.readiness?.estimated_pages ?? 24;
   const isProductionMode = status?.publisher_provider === 'lulu' && status?.environment === 'production';
 
+  const currentFormSpec = {
+    title,
+    subtitle,
+    dedication,
+    trimPreset,
+    binding,
+    paperStock,
+    edition,
+    includeLiving: edition === 'private' ? confirmPrivateLiving : false,
+    branchId,
+  };
+  const archiveContentChanged = status?.content_changed === true;
+  const specMatchesCompiled = compiled?.spec
+    ? doesBookSpecMatchForm(compiled.spec, currentFormSpec)
+    : compiled
+      ? compiled.report.edition === edition
+      : false;
+  const isCachedRenderUpToDate = Boolean(compiled && !archiveContentChanged && specMatchesCompiled);
+
   const handleCompile = async (): Promise<void> => {
     if (compiling) {
       return;
@@ -156,9 +198,36 @@ export const BookPublishingAdminPanel: React.FC = () => {
         ...(branchId ? { branchId } : {}),
       });
       setCompiled(result);
+      setStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              content_changed: false,
+              ...(result.content_hash ? { current_content_hash: result.content_hash } : {}),
+              cached_render: result.content_hash
+                ? {
+                    content_hash: result.content_hash,
+                    compiled_at: result.compiled_at ?? '',
+                    renderer: result.renderer,
+                    up_to_date: true,
+                    spec: result.spec ?? {
+                      ...currentFormSpec,
+                      allowLivingPortraits: false,
+                      rootPersonId: '',
+                      proofMarks: false,
+                    },
+                    report: result.report,
+                    artifacts: result.artifacts,
+                  }
+                : (prev.cached_render ?? null),
+            }
+          : prev
+      );
       setFeedback({
         kind: 'success',
-        message: `Compiled ${result.report.counts.finalPageCount}-page ${result.report.edition} hardcover book PDFs.`,
+        message: result.cached
+          ? `Loaded cached ${result.report.counts.finalPageCount}-page ${result.report.edition} hardcover book PDFs (content unchanged).`
+          : `Compiled ${result.report.counts.finalPageCount}-page ${result.report.edition} hardcover book PDFs.`,
       });
     } catch (err) {
       setFeedback({ kind: 'error', message: err instanceof Error ? err.message : String(err) });
@@ -541,28 +610,48 @@ export const BookPublishingAdminPanel: React.FC = () => {
               </label>
             )}
 
-            <div className={cx(styles, 'bp-actions-row')}>
-              <button
-                type="button"
-                className={cx(wikiChromeStyles, 'wiki-btn-primary')}
-                disabled={compiling}
-                onClick={() => {
-                  void handleCompile();
-                }}
-                data-testid="bp-compile-btn"
-              >
-                {compiling ? 'Compiling PDFs…' : 'Preview & Generate Local PDFs'}
-              </button>
-            </div>
+            {!isCachedRenderUpToDate && (
+              <div className={cx(styles, 'bp-actions-row')}>
+                <button
+                  type="button"
+                  className={cx(wikiChromeStyles, 'wiki-btn-primary')}
+                  disabled={compiling}
+                  onClick={() => {
+                    void handleCompile();
+                  }}
+                  data-testid="bp-compile-btn"
+                >
+                  {compiling ? 'Compiling PDFs…' : compiled ? 'Regenerate Book PDFs' : 'Generate Book PDFs'}
+                </button>
+              </div>
+            )}
 
             {compiled && (
               <div className={cx(styles, 'bp-artifact-box')} data-testid="bp-compiled-preview">
-                <strong>
-                  {compiled.report.title} — {compiled.report.counts.finalPageCount} pages (
-                  {compiled.report.coverDimensions.totalWidthIn} ×{' '}
-                  {compiled.report.coverDimensions.totalHeightIn} in cover, spine{' '}
-                  {compiled.report.coverDimensions.spineWidthIn} in)
-                </strong>
+                <div className={cx(styles, 'bp-artifact-header')}>
+                  <strong>
+                    {compiled.report.title} — {compiled.report.counts.finalPageCount} pages (
+                    {compiled.report.coverDimensions.totalWidthIn} ×{' '}
+                    {compiled.report.coverDimensions.totalHeightIn} in cover, spine{' '}
+                    {compiled.report.coverDimensions.spineWidthIn} in)
+                  </strong>
+                  <span
+                    className={cx(
+                      styles,
+                      isCachedRenderUpToDate
+                        ? 'bp-cache-pill bp-cache-pill-fresh'
+                        : 'bp-cache-pill bp-cache-pill-stale'
+                    )}
+                    data-testid="bp-cache-status-pill"
+                  >
+                    {isCachedRenderUpToDate
+                      ? 'Up to Date'
+                      : archiveContentChanged
+                        ? 'Archive Changed'
+                        : 'Settings Changed'}
+                    {compiled.content_hash ? ` · ${compiled.content_hash.slice(0, 8)}` : ''}
+                  </span>
+                </div>
                 <p className={cx(styles, 'bp-job-meta')}>
                   SKU: {compiled.report.coverDimensions.providerSku} · Living excluded:{' '}
                   {compiled.report.counts.excludedLivingPeople} · Spine text:{' '}
@@ -588,6 +677,12 @@ export const BookPublishingAdminPanel: React.FC = () => {
                     Download Cover PDF ({formatBookByteSize(compiled.artifacts.cover_bytes)})
                   </a>
                 </div>
+                {isCachedRenderUpToDate && (
+                  <p className={cx(styles, 'bp-cache-note')} data-testid="bp-cache-up-to-date-note">
+                    Saved PDFs match the current archive content. Regeneration unlocks automatically if
+                    archive content or book settings change.
+                  </p>
+                )}
               </div>
             )}
           </fieldset>

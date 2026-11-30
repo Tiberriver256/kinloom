@@ -83,7 +83,35 @@ export interface UiBookStatusResponse {
     readonly provider_sku: string;
     readonly review_flags_detected: number;
   } | null;
+  readonly current_content_hash?: string;
+  readonly content_changed?: boolean;
+  readonly cached_render?: UiBookCachedRender | null;
   readonly jobs: readonly UiBookPrintJob[];
+}
+
+export interface UiBookRenderSpec {
+  readonly title: string;
+  readonly subtitle: string;
+  readonly dedication: string;
+  readonly trimPreset: UiBookTrimPresetId;
+  readonly binding: UiBookBindingStyle;
+  readonly paperStock: UiBookPaperStock;
+  readonly edition: UiBookEdition;
+  readonly includeLiving: boolean;
+  readonly allowLivingPortraits: boolean;
+  readonly branchId: string;
+  readonly rootPersonId: string;
+  readonly proofMarks: boolean;
+}
+
+export interface UiBookCachedRender {
+  readonly content_hash: string;
+  readonly compiled_at: string;
+  readonly renderer: string;
+  readonly up_to_date: boolean;
+  readonly spec: UiBookRenderSpec;
+  readonly report: UiBookCompileResponse['report'];
+  readonly artifacts: UiBookCompileResponse['artifacts'];
 }
 
 export interface UiBookCompileInput {
@@ -100,6 +128,10 @@ export interface UiBookCompileInput {
 }
 
 export interface UiBookCompileResponse {
+  readonly cached?: boolean;
+  readonly content_hash?: string;
+  readonly compiled_at?: string;
+  readonly spec?: UiBookRenderSpec;
   readonly renderer: string;
   readonly report: {
     readonly title: string;
@@ -193,6 +225,34 @@ export function formatBookByteSize(bytes: number): string {
     return `${(bytes / 1024).toFixed(1)} KB`;
   }
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function doesBookSpecMatchForm(
+  spec: UiBookRenderSpec,
+  form: {
+    readonly title: string;
+    readonly subtitle: string;
+    readonly dedication: string;
+    readonly trimPreset: UiBookTrimPresetId;
+    readonly binding: UiBookBindingStyle;
+    readonly paperStock: UiBookPaperStock;
+    readonly edition: UiBookEdition;
+    readonly includeLiving: boolean;
+    readonly branchId: string;
+  }
+): boolean {
+  const effectiveIncludeLiving = form.edition === 'private' ? form.includeLiving : false;
+  return (
+    spec.title === form.title.trim() &&
+    spec.subtitle === form.subtitle.trim() &&
+    spec.dedication === form.dedication.trim() &&
+    spec.trimPreset === form.trimPreset &&
+    spec.binding === form.binding &&
+    spec.paperStock === form.paperStock &&
+    spec.edition === form.edition &&
+    spec.includeLiving === effectiveIncludeLiving &&
+    spec.branchId === form.branchId.trim()
+  );
 }
 
 export function formatBookJobStatusLabel(status: string): string {
@@ -309,6 +369,84 @@ function parsePrintJob(raw: unknown): UiBookPrintJob {
   };
 }
 
+function parseRenderSpec(raw: unknown): UiBookRenderSpec {
+  const rec = isRecord(raw) ? raw : {};
+  return {
+    title: asString(rec['title']),
+    subtitle: asString(rec['subtitle']),
+    dedication: asString(rec['dedication']),
+    trimPreset: parseTrimPreset(rec['trimPreset']),
+    binding: parseBinding(rec['binding']),
+    paperStock: parsePaperStock(rec['paperStock']),
+    edition: rec['edition'] === 'private' ? 'private' : 'public',
+    includeLiving: asBoolean(rec['includeLiving'], false),
+    allowLivingPortraits: asBoolean(rec['allowLivingPortraits'], false),
+    branchId: asString(rec['branchId']),
+    rootPersonId: asString(rec['rootPersonId']),
+    proofMarks: asBoolean(rec['proofMarks'], false),
+  };
+}
+
+function parseBookReport(report: Record<string, unknown>): UiBookCompileResponse['report'] {
+  const counts = isRecord(report['counts']) ? report['counts'] : {};
+  const cover = isRecord(report['coverDimensions']) ? report['coverDimensions'] : {};
+  const warningsRaw = Array.isArray(report['warnings']) ? report['warnings'] : [];
+  return {
+    title: asString(report['title']),
+    subtitle: asString(report['subtitle']),
+    edition: report['edition'] === 'private' ? 'private' : 'public',
+    colophonNotice: asString(report['colophonNotice']),
+    counts: {
+      includedPeople: asNumber(counts['includedPeople']),
+      excludedLivingPeople: asNumber(counts['excludedLivingPeople']),
+      includedMedia: asNumber(counts['includedMedia']),
+      excludedLivingMedia: asNumber(counts['excludedLivingMedia']),
+      rawContentPages: asNumber(counts['rawContentPages']),
+      paddingPages: asNumber(counts['paddingPages']),
+      finalPageCount: asNumber(counts['finalPageCount'], 24),
+    },
+    coverDimensions: {
+      totalWidthIn: asNumber(cover['totalWidthIn']),
+      totalHeightIn: asNumber(cover['totalHeightIn']),
+      spineWidthIn: asNumber(cover['spineWidthIn']),
+      allowSpineText: asBoolean(cover['allowSpineText']),
+      providerSku: asString(cover['providerSku']),
+    },
+    warnings: warningsRaw
+      .filter((w): w is Record<string, unknown> => isRecord(w))
+      .map((w) => ({ code: asString(w['code']), message: asString(w['message']) })),
+  };
+}
+
+function parseBookArtifacts(artifacts: Record<string, unknown>): UiBookCompileResponse['artifacts'] {
+  return {
+    interior_pdf_url: asString(artifacts['interior_pdf_url']),
+    cover_pdf_url: asString(artifacts['cover_pdf_url']),
+    interior_bytes: asNumber(artifacts['interior_bytes']),
+    cover_bytes: asNumber(artifacts['cover_bytes']),
+    expires_at: asString(artifacts['expires_at']),
+  };
+}
+
+function parseCachedRender(raw: unknown): UiBookCachedRender | null {
+  if (!isRecord(raw) || !isRecord(raw['report']) || !isRecord(raw['artifacts'])) {
+    return null;
+  }
+  const contentHash = asString(raw['content_hash']);
+  if (!contentHash) {
+    return null;
+  }
+  return {
+    content_hash: contentHash,
+    compiled_at: asString(raw['compiled_at']),
+    renderer: asString(raw['renderer'], 'deterministic-pdf'),
+    up_to_date: asBoolean(raw['up_to_date'], false),
+    spec: parseRenderSpec(raw['spec']),
+    report: parseBookReport(raw['report']),
+    artifacts: parseBookArtifacts(raw['artifacts']),
+  };
+}
+
 export function parseUiBookStatusResponse(raw: unknown): UiBookStatusResponse {
   if (!isRecord(raw) || typeof raw['plugin_id'] !== 'string' || typeof raw['active_publisher'] !== 'string') {
     throw new Error('Malformed book publishing status response.');
@@ -317,6 +455,7 @@ export function parseUiBookStatusResponse(raw: unknown): UiBookStatusResponse {
   const branchesRaw = Array.isArray(raw['branches']) ? raw['branches'] : [];
   const jobsRaw = Array.isArray(raw['jobs']) ? raw['jobs'] : [];
   const readinessRaw = isRecord(raw['readiness']) ? raw['readiness'] : null;
+  const cachedRender = parseCachedRender(raw['cached_render']);
 
   return {
     plugin_id: raw['plugin_id'],
@@ -348,6 +487,11 @@ export function parseUiBookStatusResponse(raw: unknown): UiBookStatusResponse {
           review_flags_detected: asNumber(readinessRaw['review_flags_detected']),
         }
       : null,
+    ...(typeof raw['current_content_hash'] === 'string'
+      ? { current_content_hash: raw['current_content_hash'] }
+      : {}),
+    ...(typeof raw['content_changed'] === 'boolean' ? { content_changed: raw['content_changed'] } : {}),
+    cached_render: cachedRender,
     jobs: jobsRaw.map((j) => parsePrintJob(j)),
   };
 }
@@ -356,46 +500,14 @@ export function parseUiBookCompileResponse(raw: unknown): UiBookCompileResponse 
   if (!isRecord(raw) || !isRecord(raw['report']) || !isRecord(raw['artifacts'])) {
     throw new Error('Malformed book compile response.');
   }
-  const report = raw['report'];
-  const counts = isRecord(report['counts']) ? report['counts'] : {};
-  const cover = isRecord(report['coverDimensions']) ? report['coverDimensions'] : {};
-  const warningsRaw = Array.isArray(report['warnings']) ? report['warnings'] : [];
-  const artifacts = raw['artifacts'];
-
   return {
+    ...(typeof raw['cached'] === 'boolean' ? { cached: raw['cached'] } : {}),
+    ...(typeof raw['content_hash'] === 'string' ? { content_hash: raw['content_hash'] } : {}),
+    ...(typeof raw['compiled_at'] === 'string' ? { compiled_at: raw['compiled_at'] } : {}),
+    ...(isRecord(raw['spec']) ? { spec: parseRenderSpec(raw['spec']) } : {}),
     renderer: asString(raw['renderer'], 'deterministic-pdf'),
-    report: {
-      title: asString(report['title']),
-      subtitle: asString(report['subtitle']),
-      edition: report['edition'] === 'private' ? 'private' : 'public',
-      colophonNotice: asString(report['colophonNotice']),
-      counts: {
-        includedPeople: asNumber(counts['includedPeople']),
-        excludedLivingPeople: asNumber(counts['excludedLivingPeople']),
-        includedMedia: asNumber(counts['includedMedia']),
-        excludedLivingMedia: asNumber(counts['excludedLivingMedia']),
-        rawContentPages: asNumber(counts['rawContentPages']),
-        paddingPages: asNumber(counts['paddingPages']),
-        finalPageCount: asNumber(counts['finalPageCount'], 24),
-      },
-      coverDimensions: {
-        totalWidthIn: asNumber(cover['totalWidthIn']),
-        totalHeightIn: asNumber(cover['totalHeightIn']),
-        spineWidthIn: asNumber(cover['spineWidthIn']),
-        allowSpineText: asBoolean(cover['allowSpineText']),
-        providerSku: asString(cover['providerSku']),
-      },
-      warnings: warningsRaw
-        .filter((w): w is Record<string, unknown> => isRecord(w))
-        .map((w) => ({ code: asString(w['code']), message: asString(w['message']) })),
-    },
-    artifacts: {
-      interior_pdf_url: asString(artifacts['interior_pdf_url']),
-      cover_pdf_url: asString(artifacts['cover_pdf_url']),
-      interior_bytes: asNumber(artifacts['interior_bytes']),
-      cover_bytes: asNumber(artifacts['cover_bytes']),
-      expires_at: asString(artifacts['expires_at']),
-    },
+    report: parseBookReport(raw['report']),
+    artifacts: parseBookArtifacts(raw['artifacts']),
   };
 }
 
