@@ -256,7 +256,12 @@ export const ChangelogsSection: React.FC<ChangelogsSectionProps> = ({
                             <span className={cx(changelogStyles, 'changelog-entry-version')} translate="no">
                               v{entry.version}
                             </span>
-                            <time className={cx(changelogStyles, 'changelog-entry-date')} translate="no">
+                            <time
+                              dateTime={entry.date}
+                              title={entry.date}
+                              className={cx(changelogStyles, 'changelog-entry-date')}
+                              translate="no"
+                            >
                               {entry.date}
                             </time>
                             <span className={cx(changelogStyles, 'changelog-entry-summary')}>

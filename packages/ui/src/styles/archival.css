@@ -14,5 +14,7 @@
 
 /* Align hyphens, parentheses, and colons to cap height on shared uppercase eyebrow/badge primitives */
 :where([class*="eyebrow"], [class*="badge"], [class*="kicker"]) {
-  font-feature-settings: "case" 1;
+  font-feature-settings:
+    "case" 1,
+    "cpsp" 1;
 }

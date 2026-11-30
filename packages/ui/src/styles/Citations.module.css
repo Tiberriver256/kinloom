@@ -266,7 +266,9 @@
 .citation-scan-lightbox-title {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
-  font-feature-settings: "case" 1;
+  font-feature-settings:
+    "case" 1,
+    "cpsp" 1;
   color: var(--text-chrome-bar);
   min-width: 0;
   overflow-wrap: anywhere;

@@ -52,6 +52,33 @@
   color-scheme: dark;
 }
 
+/* Wide-gamut Display P3 focus ring vibrancy with WCAG AA/AAA safe lightness */
+@supports (color: oklch(0.5 0.1 50)) {
+  @media (color-gamut: p3) {
+    :root {
+      --action-focus: oklch(0.42 0.145 255);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --action-focus: oklch(0.79 0.135 250);
+      }
+    }
+
+    [data-theme="dark"],
+    :root[data-theme="dark"] {
+      --action-focus: oklch(0.79 0.135 250);
+    }
+  }
+}
+
+/* Smooth intrinsic 0-to-auto disclosure transitions on supporting browsers */
+@supports (interpolate-size: allow-keywords) {
+  :root {
+    interpolate-size: allow-keywords;
+  }
+}
+
 *,
 *::before,
 *::after {
@@ -61,6 +88,13 @@
 html {
   scrollbar-gutter: stable;
   scroll-padding-top: calc(var(--topbar-height, 58px) + 12px);
+}
+
+/* Prevent desktop trackpad rubber-banding while preserving mobile pull-to-refresh */
+@media (pointer: fine) {
+  html {
+    overscroll-behavior: none;
+  }
 }
 
 html,
@@ -89,21 +123,31 @@ blockquote:where(:not([class*="card"] *)) {
   text-wrap: balance;
 }
 
+/* Optical left-margin quote hanging on supporting engines */
+h1,
+h2,
+h3,
+blockquote {
+  hanging-punctuation: first;
+}
+
 p,
 li,
 dd {
   text-wrap: pretty;
 }
 
-/* Subtle dark-mode optical typography refinement to counteract light-on-dark halation without shifting inline controls */
+/* Subtle dark-mode optical typography & variable weight stepping to counteract light-on-dark halation */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) :where(p, li, dd) {
+    font-weight: 380;
     line-height: 1.56;
     letter-spacing: 0.004em;
   }
 }
 
 [data-theme="dark"] :where(p, li, dd) {
+  font-weight: 380;
   line-height: 1.56;
   letter-spacing: 0.004em;
 }
@@ -140,6 +184,17 @@ select optgroup {
 
 :where(a, button, input, select, textarea, summary, [role="button"], [role="tab"]) {
   touch-action: manipulation;
+  -webkit-tap-highlight-color: color-mix(in srgb, var(--accent-primary) 16%, transparent);
+}
+
+/* Neutralize jarring native browser autofill fills while preserving non-color inset border cues */
+:where(input, textarea, select):autofill,
+:where(input, textarea, select):-webkit-autofill {
+  box-shadow:
+    0 0 0 1000px var(--surface-card) inset,
+    0 0 0 2px var(--border-control) inset;
+  -webkit-text-fill-color: var(--text-primary);
+  caret-color: var(--text-primary);
 }
 
 dialog {
@@ -211,6 +266,62 @@ dialog {
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
   select {
     font-size: var(--text-base);
+  }
+}
+
+/* Reusable pure-CSS horizontal scroll shadows (zero JS listeners) */
+.kl-scroll-shadow-x {
+  background-color: var(--surface-card);
+  background-image:
+    linear-gradient(to right, var(--surface-card) 30%, transparent),
+    linear-gradient(to left, var(--surface-card) 30%, transparent),
+    radial-gradient(
+      farthest-side at 0 50%,
+      color-mix(in srgb, var(--text-primary) 14%, transparent),
+      transparent
+    ),
+    radial-gradient(
+      farthest-side at 100% 50%,
+      color-mix(in srgb, var(--text-primary) 14%, transparent),
+      transparent
+    );
+  background-position:
+    left center,
+    right center,
+    left center,
+    right center;
+  background-repeat: no-repeat;
+  background-size:
+    28px 100%,
+    28px 100%,
+    14px 100%,
+    14px 100%;
+  background-attachment: local, local, scroll, scroll;
+}
+
+/* Progressive half-leading cap/alphabetic trim on compact badges, eyebrows, kickers & keycaps */
+@supports (text-box: trim-both cap alphabetic) {
+  :where(.kl-kbd, [class*="badge"], [class*="eyebrow"], [class*="kicker"]) {
+    text-box: trim-both cap alphabetic;
+  }
+}
+
+/* Progressive G2 superellipse squircle geometry on supporting browsers */
+@supports (corner-shape: squircle) {
+  :where(
+    dialog,
+    button,
+    input,
+    select,
+    textarea,
+    .kl-kbd,
+    [class*="card"],
+    [class*="modal"],
+    [class*="sheet"],
+    [class*="banner"],
+    [class*="pill"]
+  ) {
+    corner-shape: squircle;
   }
 }
 

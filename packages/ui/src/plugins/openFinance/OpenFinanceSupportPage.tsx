@@ -201,7 +201,12 @@ export const OpenFinanceSupportPage: React.FC = () => {
                 <>
                   {' '}
                   Updated as of{' '}
-                  <time dateTime={fundingGoal.as_of_date} className={cx(styles, 'of-nowrap')} translate="no">
+                  <time
+                    dateTime={fundingGoal.as_of_date}
+                    title={fundingGoal.as_of_date}
+                    className={cx(styles, 'of-nowrap')}
+                    translate="no"
+                  >
                     {fundingGoal.as_of_date}
                   </time>
                   .
@@ -310,7 +315,7 @@ export const OpenFinanceSupportPage: React.FC = () => {
             {summary.updated_at && (
               <span className={cx(styles, 'of-section-meta')}>
                 Updated{' '}
-                <time dateTime={summary.updated_at} translate="no">
+                <time dateTime={summary.updated_at} title={summary.updated_at} translate="no">
                   {formatTabularUtcDate(summary.updated_at)}
                 </time>
               </span>
@@ -359,6 +364,7 @@ export const OpenFinanceSupportPage: React.FC = () => {
                           {meta.incurredDate && (
                             <time
                               dateTime={meta.incurredDate}
+                              title={meta.incurredDate}
                               className={cx(styles, 'of-item-date')}
                               translate="no"
                             >

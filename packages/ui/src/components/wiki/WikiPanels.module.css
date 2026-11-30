@@ -252,6 +252,32 @@
   overflow-x: auto;
   max-width: 100%;
   container-type: inline-size;
+  background-color: var(--surface-card);
+  background-image:
+    linear-gradient(to right, var(--surface-card) 30%, transparent),
+    linear-gradient(to left, var(--surface-card) 30%, transparent),
+    radial-gradient(
+      farthest-side at 0 50%,
+      color-mix(in srgb, var(--text-primary) 14%, transparent),
+      transparent
+    ),
+    radial-gradient(
+      farthest-side at 100% 50%,
+      color-mix(in srgb, var(--text-primary) 14%, transparent),
+      transparent
+    );
+  background-position:
+    left center,
+    right center,
+    left center,
+    right center;
+  background-repeat: no-repeat;
+  background-size:
+    28px 100%,
+    28px 100%,
+    14px 100%,
+    14px 100%;
+  background-attachment: local, local, scroll, scroll;
 }
 
 .wiki-diff-summary-bar {

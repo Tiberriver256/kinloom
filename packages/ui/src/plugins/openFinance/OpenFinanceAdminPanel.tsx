@@ -1290,7 +1290,10 @@ export const OpenFinanceAdminPanel: React.FC = () => {
             )}
             {updatedAt && (
               <span className={cx(styles, 'of-field-help')} style={{ display: 'block' }}>
-                Last updated <time dateTime={updatedAt}>{formatTabularUtcDate(updatedAt)}</time>
+                Last updated{' '}
+                <time dateTime={updatedAt} title={updatedAt}>
+                  {formatTabularUtcDate(updatedAt)}
+                </time>
                 {updatedBy ? ` by ${updatedBy}` : ''}
               </span>
             )}

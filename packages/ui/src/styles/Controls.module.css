@@ -79,7 +79,9 @@ dialog[open] {
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  font-feature-settings: "case" 1;
+  font-feature-settings:
+    "case" 1,
+    "cpsp" 1;
   color: var(--accent-primary);
   margin-bottom: 4px;
 }

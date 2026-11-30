@@ -1089,7 +1089,11 @@ export const BookPublishingAdminPanel: React.FC = () => {
                     <>
                       {' '}
                       · Compiled{' '}
-                      <time dateTime={compiled.compiled_at} data-testid="bp-compiled-time">
+                      <time
+                        dateTime={compiled.compiled_at}
+                        title={compiled.compiled_at}
+                        data-testid="bp-compiled-time"
+                      >
                         {compiledTimeLabel}
                       </time>
                     </>
@@ -1387,7 +1391,11 @@ export const BookPublishingAdminPanel: React.FC = () => {
                             <>
                               {' '}
                               · Updated{' '}
-                              <time dateTime={job.updatedAt} data-testid={`bp-job-time-${job.jobId}`}>
+                              <time
+                                dateTime={job.updatedAt}
+                                title={job.updatedAt}
+                                data-testid={`bp-job-time-${job.jobId}`}
+                              >
                                 {jobUpdatedLabel}
                               </time>
                             </>

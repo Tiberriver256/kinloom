@@ -42,14 +42,15 @@ describe('global CSS, typography, color-scheme, motion & overlay high-craft foun
     expect(baseCss).toContain('touch-action: manipulation;');
   });
 
-  it('aligns uppercase eyebrow and badge punctuation with OpenType case feature in archival.css and Controls.module.css', () => {
+  it('aligns uppercase eyebrow and badge punctuation with OpenType case and cpsp features in archival.css, Controls.module.css, and Citations.module.css', () => {
     const archivalCss = readRepoFile('packages/ui/src/styles/archival.css');
     const controlsCss = readRepoFile('packages/ui/src/styles/Controls.module.css');
     const citationsCss = readRepoFile('packages/ui/src/styles/Citations.module.css');
 
-    expect(archivalCss).toContain('font-feature-settings: "case" 1;');
-    expect(controlsCss).toContain('font-feature-settings: "case" 1;');
-    expect(citationsCss).toContain('font-feature-settings: "case" 1;');
+    const caseCpspPattern = /font-feature-settings:\s*"case" 1,\s*"cpsp" 1;/;
+    expect(archivalCss).toMatch(caseCpspPattern);
+    expect(controlsCss).toMatch(caseCpspPattern);
+    expect(citationsCss).toMatch(caseCpspPattern);
   });
 
   it('enforces zero transition: all, zero bare :focus, fine-pointer :hover guards, tactile :active scale, and non-spatial prefers-reduced-motion fades', () => {
@@ -93,12 +94,48 @@ describe('global CSS, typography, color-scheme, motion & overlay high-craft foun
     expect(overlaysCss).toContain('background-clip: padding-box;');
   });
 
-  it('declares light, dark, and default fallback theme-color meta tags in both demo and worker SPA index.html', () => {
+  it('declares light, dark, and default fallback theme-color meta tags and variable Newsreader weight axis in demo and worker SPA index.html', () => {
     for (const htmlPath of ['examples/demo/index.html', 'scripts/worker-spa/index.html']) {
       const html = readRepoFile(htmlPath);
       expect(html).toContain('name="theme-color" content="#F5EFE2" media="(prefers-color-scheme: light)"');
       expect(html).toContain('name="theme-color" content="#171614" media="(prefers-color-scheme: dark)"');
       expect(html).toContain('<meta name="theme-color" content="#F5EFE2" />');
+      expect(html).toContain('Newsreader:ital,opsz,wght@0,6..72,300..700;1,6..72,400&display=optional');
+    }
+  });
+
+  it('implements progressive-enhancement craft rules (text-box trim, hanging-punctuation, dark-mode weight stepping, Display P3 focus, squircles, interpolate-size, fine-pointer overscroll, tap highlight, autofill, and pure-CSS table scroll shadows)', () => {
+    const baseCss = readRepoFile('packages/ui/src/styles/base.css');
+
+    expect(baseCss).toContain('@supports (text-box: trim-both cap alphabetic)');
+    expect(baseCss).toContain('text-box: trim-both cap alphabetic;');
+    expect(baseCss).toContain('hanging-punctuation: first;');
+    expect(baseCss).toContain('font-weight: 380;');
+    expect(baseCss).toContain('@supports (corner-shape: squircle)');
+    expect(baseCss).toContain('corner-shape: squircle;');
+    expect(baseCss).toContain('@media (color-gamut: p3)');
+    expect(baseCss).toContain('--action-focus: oklch(');
+    expect(baseCss).toContain('@supports (interpolate-size: allow-keywords)');
+    expect(baseCss).toContain('interpolate-size: allow-keywords;');
+    expect(baseCss).toContain('@media (pointer: fine)');
+    expect(baseCss).toContain('overscroll-behavior: none;');
+    expect(baseCss).toContain('-webkit-tap-highlight-color:');
+    expect(baseCss).toContain(':autofill');
+    expect(baseCss).toContain(':-webkit-autofill');
+    expect(baseCss).toContain('background-attachment: local, local, scroll, scroll;');
+
+    for (const tableCssPath of [
+      'packages/ui/src/plugins/openFinance/OpenFinance.module.css',
+      'packages/ui/src/plugins/observabilityStats/ObservabilityStats.module.css',
+      'packages/ui/src/pages/admin/AdminNavShell.module.css',
+      'packages/ui/src/pages/admin/SiteUpdatesSection.module.css',
+      'packages/ui/src/pages/admin/SystemDiagnosticsSection.module.css',
+      'packages/ui/src/components/wiki/WikiPanels.module.css',
+    ]) {
+      const tableCss = readRepoFile(tableCssPath);
+      expect(tableCss, `${tableCssPath} must declare pure-CSS scroll shadows`).toContain(
+        'background-attachment: local, local, scroll, scroll;'
+      );
     }
   });
 });

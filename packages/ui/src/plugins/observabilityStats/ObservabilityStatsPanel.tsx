@@ -396,7 +396,7 @@ export const ObservabilityStatsPanel: React.FC = () => {
               </span>
               <span className={cx(styles, 'obs-kpi-meta')}>
                 Updated{' '}
-                <time dateTime={stats.generated_at} translate="no">
+                <time dateTime={stats.generated_at} title={stats.generated_at} translate="no">
                   {formatTabularUtcDateTime(stats.generated_at)}
                 </time>
               </span>
