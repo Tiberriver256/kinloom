@@ -105,8 +105,8 @@ const LocalSurveyMapComponent: React.FC<LocalSurveyMapProps> = ({
 
   const compassBox = useMemo<SurveyBox>(() => ({ x1: width - 34, x2: width - 2, y1: 2, y2: 34 }), [width]);
 
-  const neighborFontSize = 12.5;
-  const edgeBadgeFontSize = compact ? 9.5 : 12.5;
+  const neighborFontSize = isNarrow ? 13.5 : 13;
+  const edgeBadgeFontSize = compact ? 9.5 : isNarrow ? 13.5 : 13;
   const hitRadius = !compact && isNarrow ? MOBILE_SVG_HIT_RADIUS : MIN_SVG_HIT_RADIUS;
   const pinSeparation = !compact && isNarrow ? hitRadius * 2 + 4 : MIN_INTERACTIVE_PIN_SEPARATION;
 
@@ -489,7 +489,7 @@ const LocalSurveyMapComponent: React.FC<LocalSurveyMapProps> = ({
           x={centerPlacement.x}
           y={centerPlacement.titleY}
           textAnchor={centerPlacement.anchor}
-          fontSize={compact ? '11.5' : '13'}
+          fontSize={compact ? '11.5' : '14'}
           fontWeight="700"
           fontFamily="var(--font-ui)"
           fill="var(--surface-header)"
