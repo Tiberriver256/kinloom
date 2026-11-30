@@ -10,6 +10,7 @@ import {
   asStringArray,
   PERSON_LINEAGE_OPTIONS,
   PERSON_SEX_OPTIONS,
+  parseDecimalCoordinate,
   parsePersonLineageGroup,
   parsePersonSex,
 } from './fieldTypes.js';
@@ -264,6 +265,8 @@ const PersonEditFields: React.FC<EntityEditFieldProps> = ({
             type="text"
             className={cx(uiStyles, 'wiki-input')}
             placeholder={isLiving ? '1984' : '1850'}
+            autoCorrect="off"
+            spellCheck={false}
             enterKeyHint="next"
             aria-invalid={showBirthInvalid || chronologyWarning ? 'true' : undefined}
             aria-describedby={
@@ -306,6 +309,8 @@ const PersonEditFields: React.FC<EntityEditFieldProps> = ({
               type="text"
               className={cx(uiStyles, 'wiki-input')}
               placeholder="1915"
+              autoCorrect="off"
+              spellCheck={false}
               enterKeyHint="next"
               aria-invalid={showDeathInvalid || chronologyWarning ? 'true' : undefined}
               aria-describedby={
@@ -450,74 +455,157 @@ const PersonEditFields: React.FC<EntityEditFieldProps> = ({
 const PlaceEditFields: React.FC<EntityEditFieldProps> = ({
   draft,
   isBusy,
+  showErrors = false,
   uiStyles = formStyles,
   updateField,
-}) => (
-  <div className={cx(uiStyles, 'wiki-field-grid')}>
-    <label className={cx(uiStyles, 'wiki-field')}>
-      <span className={cx(uiStyles, 'wiki-field-label')}>Short name</span>
-      <input
-        type="text"
-        className={cx(uiStyles, 'wiki-input')}
-        value={asString(draft['name'])}
-        onChange={(e) => {
-          updateField('name', e.target.value);
-        }}
-        disabled={isBusy}
-      />
-    </label>
-    <label className={cx(uiStyles, 'wiki-field')}>
-      <span className={cx(uiStyles, 'wiki-field-label')}>Full hierarchical name</span>
-      <input
-        type="text"
-        className={cx(uiStyles, 'wiki-input')}
-        value={asString(draft['full_name'])}
-        onChange={(e) => {
-          updateField('full_name', e.target.value);
-        }}
-        disabled={isBusy}
-      />
-    </label>
-    <label className={cx(uiStyles, 'wiki-field')}>
-      <span className={cx(uiStyles, 'wiki-field-label')}>Latitude</span>
-      <input
-        type="number"
-        step="any"
-        className={cx(uiStyles, 'wiki-input')}
-        value={typeof draft['lat'] === 'number' ? draft['lat'] : 0}
-        onChange={(e) => {
-          updateField('lat', Number(e.target.value));
-        }}
-        disabled={isBusy}
-      />
-    </label>
-    <label className={cx(uiStyles, 'wiki-field')}>
-      <span className={cx(uiStyles, 'wiki-field-label')}>Longitude</span>
-      <input
-        type="number"
-        step="any"
-        className={cx(uiStyles, 'wiki-input')}
-        value={typeof draft['lng'] === 'number' ? draft['lng'] : 0}
-        onChange={(e) => {
-          updateField('lng', Number(e.target.value));
-        }}
-        disabled={isBusy}
-      />
-    </label>
-    <label className={cx(uiStyles, 'wiki-field wiki-field-full')}>
-      <span className={cx(uiStyles, 'wiki-field-label')}>Historical profile</span>
-      <textarea
-        className={cx(uiStyles, 'wiki-textarea')}
-        rows={5}
-        value={asString(draft['summary'])}
-        onChange={(e) => {
-          updateField('summary', e.target.value);
-        }}
-        disabled={isBusy}
-      />
-    </label>
-  </div>
-);
+}) => {
+  const latErrorId = useId();
+  const lngErrorId = useId();
+  const [latTouched, setLatTouched] = useState(false);
+  const [lngTouched, setLngTouched] = useState(false);
+
+  const externalLatStr = asString(draft['lat'] ?? 0);
+  const externalLngStr = asString(draft['lng'] ?? 0);
+  const [latText, setLatText] = useState(externalLatStr);
+  const [lngText, setLngText] = useState(externalLngStr);
+  const lastCommittedLatRef = useRef<unknown>(draft['lat']);
+  const lastCommittedLngRef = useRef<unknown>(draft['lng']);
+
+  useEffect(() => {
+    if (draft['lat'] !== lastCommittedLatRef.current) {
+      lastCommittedLatRef.current = draft['lat'];
+      setLatText(asString(draft['lat'] ?? 0));
+    }
+  }, [draft]);
+
+  useEffect(() => {
+    if (draft['lng'] !== lastCommittedLngRef.current) {
+      lastCommittedLngRef.current = draft['lng'];
+      setLngText(asString(draft['lng'] ?? 0));
+    }
+  }, [draft]);
+
+  const latParsed = parseDecimalCoordinate(latText, 'lat');
+  const lngParsed = parseDecimalCoordinate(lngText, 'lng');
+  const showLatError = (latTouched || showErrors) && !latParsed.ok;
+  const showLngError = (lngTouched || showErrors) && !lngParsed.ok;
+
+  return (
+    <div className={cx(uiStyles, 'wiki-field-grid')}>
+      <label className={cx(uiStyles, 'wiki-field')}>
+        <span className={cx(uiStyles, 'wiki-field-label')}>Short name</span>
+        <input
+          type="text"
+          className={cx(uiStyles, 'wiki-input')}
+          data-autofocus-primary="true"
+          enterKeyHint="next"
+          value={asString(draft['name'])}
+          onChange={(e) => {
+            updateField('name', e.target.value);
+          }}
+          disabled={isBusy}
+        />
+      </label>
+      <label className={cx(uiStyles, 'wiki-field')}>
+        <span className={cx(uiStyles, 'wiki-field-label')}>Full hierarchical name</span>
+        <input
+          type="text"
+          className={cx(uiStyles, 'wiki-input')}
+          enterKeyHint="next"
+          value={asString(draft['full_name'])}
+          onChange={(e) => {
+            updateField('full_name', e.target.value);
+          }}
+          disabled={isBusy}
+        />
+      </label>
+      <label className={cx(uiStyles, 'wiki-field')}>
+        <span className={cx(uiStyles, 'wiki-field-label')}>Latitude</span>
+        <input
+          type="text"
+          inputMode="decimal"
+          autoComplete="off"
+          autoCorrect="off"
+          spellCheck={false}
+          enterKeyHint="next"
+          placeholder="e.g. 42.87"
+          className={cx(uiStyles, 'wiki-input')}
+          aria-invalid={showLatError ? 'true' : undefined}
+          aria-describedby={showLatError ? latErrorId : undefined}
+          value={latText}
+          onChange={(e) => {
+            const raw = e.target.value;
+            setLatText(raw);
+            const parsed = parseDecimalCoordinate(raw, 'lat');
+            const nextVal = parsed.ok ? parsed.value : raw;
+            lastCommittedLatRef.current = nextVal;
+            updateField('lat', nextVal);
+          }}
+          onBlur={() => {
+            setLatTouched(true);
+            if (latParsed.ok) {
+              setLatText(String(latParsed.value));
+            }
+          }}
+          disabled={isBusy}
+        />
+        {showLatError && !latParsed.ok && (
+          <span id={latErrorId} className={cx(uiStyles, 'wiki-field-error')} role="alert">
+            {latParsed.error}
+          </span>
+        )}
+      </label>
+      <label className={cx(uiStyles, 'wiki-field')}>
+        <span className={cx(uiStyles, 'wiki-field-label')}>Longitude</span>
+        <input
+          type="text"
+          inputMode="decimal"
+          autoComplete="off"
+          autoCorrect="off"
+          spellCheck={false}
+          enterKeyHint="next"
+          placeholder="e.g. -85.86"
+          className={cx(uiStyles, 'wiki-input')}
+          aria-invalid={showLngError ? 'true' : undefined}
+          aria-describedby={showLngError ? lngErrorId : undefined}
+          value={lngText}
+          onChange={(e) => {
+            const raw = e.target.value;
+            setLngText(raw);
+            const parsed = parseDecimalCoordinate(raw, 'lng');
+            const nextVal = parsed.ok ? parsed.value : raw;
+            lastCommittedLngRef.current = nextVal;
+            updateField('lng', nextVal);
+          }}
+          onBlur={() => {
+            setLngTouched(true);
+            if (lngParsed.ok) {
+              setLngText(String(lngParsed.value));
+            }
+          }}
+          disabled={isBusy}
+        />
+        {showLngError && !lngParsed.ok && (
+          <span id={lngErrorId} className={cx(uiStyles, 'wiki-field-error')} role="alert">
+            {lngParsed.error}
+          </span>
+        )}
+      </label>
+      <label className={cx(uiStyles, 'wiki-field wiki-field-full')}>
+        <span className={cx(uiStyles, 'wiki-field-label')}>Historical profile</span>
+        <textarea
+          className={cx(uiStyles, 'wiki-textarea')}
+          rows={5}
+          value={asString(draft['summary'])}
+          onChange={(e) => {
+            updateField('summary', e.target.value);
+          }}
+          disabled={isBusy}
+        />
+      </label>
+    </div>
+  );
+};
 
 const EventEditFields: React.FC<EntityEditFieldProps> = ({
   draft,
@@ -531,6 +619,8 @@ const EventEditFields: React.FC<EntityEditFieldProps> = ({
       <input
         type="text"
         className={cx(uiStyles, 'wiki-input')}
+        data-autofocus-primary="true"
+        enterKeyHint="next"
         value={asString(draft['title'])}
         onChange={(e) => {
           updateField('title', e.target.value);
@@ -543,6 +633,9 @@ const EventEditFields: React.FC<EntityEditFieldProps> = ({
       <input
         type="text"
         className={cx(uiStyles, 'wiki-input')}
+        autoCorrect="off"
+        spellCheck={false}
+        enterKeyHint="next"
         value={asString(draft['edtf_date'])}
         onChange={(e) => {
           updateField('edtf_date', e.target.value);
@@ -577,6 +670,8 @@ const NarrativeEditFields: React.FC<EntityEditFieldProps> = ({
       <input
         type="text"
         className={cx(uiStyles, 'wiki-input')}
+        data-autofocus-primary="true"
+        enterKeyHint="next"
         value={asString(draft['title'])}
         onChange={(e) => {
           updateField('title', e.target.value);
@@ -624,6 +719,9 @@ const JsonFallbackEditFields: React.FC<EntityEditFieldProps> = ({
       <textarea
         className={cx(uiStyles, 'wiki-textarea wiki-mono')}
         rows={8}
+        autoCorrect="off"
+        autoCapitalize="none"
+        spellCheck={false}
         value={rawText}
         aria-invalid={jsonError ? 'true' : 'false'}
         aria-describedby={jsonError ? errorId : undefined}
@@ -668,6 +766,22 @@ function preparePronunciationDraft(draft: EntityPayload, forceNull: boolean): En
   };
 }
 
+function trimStringFields(draft: EntityPayload, keys: readonly string[]): EntityPayload | null {
+  let changed = false;
+  const next: Record<string, unknown> = { ...draft };
+  for (const key of keys) {
+    const val = draft[key];
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      if (trimmed !== val) {
+        next[key] = trimmed;
+        changed = true;
+      }
+    }
+  }
+  return changed ? next : null;
+}
+
 function preparePersonSubmitDraft(draft: EntityPayload): EntityPayload | null {
   const isLiving = Boolean(draft['is_living']);
   const birthRaw = asString(draft['birth_edtf']);
@@ -685,8 +799,11 @@ function preparePersonSubmitDraft(draft: EntityPayload): EntityPayload | null {
       : deathRaw.trim();
 
   const pronPrepared = preparePronunciationDraft(draft, isLiving);
-  const base = pronPrepared ?? draft;
-  if (nextBirth === birthRaw && nextDeath === deathRaw && pronPrepared === null) {
+  const withPron = pronPrepared ?? draft;
+  const trimmedNames = trimStringFields(withPron, ['given_name', 'surname', 'full_name']);
+  const base = trimmedNames ?? withPron;
+
+  if (nextBirth === birthRaw && nextDeath === deathRaw && pronPrepared === null && trimmedNames === null) {
     return null;
   }
   return {
@@ -694,6 +811,42 @@ function preparePersonSubmitDraft(draft: EntityPayload): EntityPayload | null {
     ...(nextBirth !== birthRaw ? { birth_edtf: nextBirth } : {}),
     ...(nextDeath !== deathRaw ? { death_edtf: nextDeath } : {}),
   };
+}
+
+function preparePlaceSubmitDraft(draft: EntityPayload): EntityPayload | null {
+  const pronPrepared = preparePronunciationDraft(draft, false);
+  const withPron = pronPrepared ?? draft;
+  const trimmed = trimStringFields(withPron, ['name', 'full_name', 'summary']);
+  const base = trimmed ?? withPron;
+  let coordChanged = false;
+  const next: Record<string, unknown> = { ...base };
+  for (const axis of ['lat', 'lng'] as const) {
+    if (typeof base[axis] === 'string') {
+      const parsed = parseDecimalCoordinate(base[axis], axis);
+      if (parsed.ok) {
+        next[axis] = parsed.value;
+        coordChanged = true;
+      }
+    }
+  }
+  if (pronPrepared === null && trimmed === null && !coordChanged) {
+    return null;
+  }
+  return next;
+}
+
+export function checkPlaceDraftCoordinates(draft: EntityPayload): string | null {
+  const latRaw = asString(draft['lat'] ?? 0);
+  const latParsed = parseDecimalCoordinate(latRaw, 'lat');
+  if (!latParsed.ok) {
+    return latParsed.error;
+  }
+  const lngRaw = asString(draft['lng'] ?? 0);
+  const lngParsed = parseDecimalCoordinate(lngRaw, 'lng');
+  if (!lngParsed.ok) {
+    return lngParsed.error;
+  }
+  return null;
 }
 
 export const FALLBACK_EDIT_FORM_ENTRY: EntityEditFormEntry = {
@@ -715,13 +868,15 @@ export const ENTITY_EDIT_FORM_REGISTRY: Readonly<Partial<Record<EntityType, Enti
     supportsPronunciation: () => true,
     getPronunciationPreviewLabel: (draft, title, entityId) =>
       asString(draft['name']) || asString(draft['full_name']) || title || entityId,
-    prepareSubmitDraft: (draft) => preparePronunciationDraft(draft, false),
+    prepareSubmitDraft: preparePlaceSubmitDraft,
   },
   event: {
     Fields: EventEditFields,
+    prepareSubmitDraft: (draft) => trimStringFields(draft, ['title', 'edtf_date', 'summary']),
   },
   narrative: {
     Fields: NarrativeEditFields,
+    prepareSubmitDraft: (draft) => trimStringFields(draft, ['title', 'body_md']),
   },
 };
 

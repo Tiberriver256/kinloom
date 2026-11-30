@@ -10,8 +10,8 @@ import { entityEditorMachine } from '../../machines/entityEditorMachine.js';
 import { useKinloomPlugins } from '../../plugins/PluginContext.js';
 import overlayStyles from '../../styles/Overlays.module.css';
 import { EntityDangerZone, EntityDrawerStatusBanners } from './entityForms/EntityDrawerChrome.js';
-import { getEntityEditFormEntry } from './entityForms/editRegistry.js';
-import { asString, asStringArray } from './entityForms/fieldTypes.js';
+import { checkPlaceDraftCoordinates, getEntityEditFormEntry } from './entityForms/editRegistry.js';
+import { asString, asStringArray, isTextareaSubmitShortcut } from './entityForms/fieldTypes.js';
 import { PersonLivePreviewCard } from './entityForms/PersonLivePreviewCard.js';
 import {
   checkVitalDateChronology,
@@ -61,6 +61,7 @@ export const EntityEditDrawer: React.FC<EntityEditDrawerProps> = ({
   const pronunciationPrimaryFocusRef = useRef<HTMLElement | null>(null);
   const hasScrolledInitialSectionRef = useRef(false);
   const bodyRef = useRef<HTMLDivElement | null>(null);
+  const formRef = useRef<HTMLFormElement | null>(null);
   const [summaryTouched, setSummaryTouched] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [noOpNotice, setNoOpNotice] = useState<string | null>(null);
@@ -98,13 +99,15 @@ export const EntityEditDrawer: React.FC<EntityEditDrawerProps> = ({
     if (snapshot.matches('saved')) {
       setSummaryTouched(false);
       setSubmitted(false);
-      if (typeof bodyRef.current?.scrollTo === 'function') {
-        bodyRef.current.scrollTo({ top: 0, behavior: 'smooth' });
-      } else if (bodyRef.current) {
+      if (bodyRef.current) {
         bodyRef.current.scrollTop = 0;
       }
       reloadArchive();
       onSaved?.(snapshot.context.baseRevisionId, snapshot.context.baseSnapshot);
+    } else if (snapshot.matches('conflict409') || snapshot.matches('networkErrorRetryable')) {
+      if (bodyRef.current) {
+        bodyRef.current.scrollTop = 0;
+      }
     }
   }, [snapshot, reloadArchive, onSaved]);
 
@@ -220,6 +223,7 @@ export const EntityEditDrawer: React.FC<EntityEditDrawerProps> = ({
   const isConfirmingLeave = snapshot.matches('confirmingLeave');
   const isNetworkError = snapshot.matches('networkErrorRetryable');
   const isPerson = entityType === 'person';
+  const isPlace = entityType === 'place';
   const missingPersonName =
     isPerson &&
     !asString(draft['full_name']).trim() &&
@@ -246,6 +250,7 @@ export const EntityEditDrawer: React.FC<EntityEditDrawerProps> = ({
         Boolean(draft['is_living'])
       )
     : false;
+  const placeCoordinateError = isPlace ? checkPlaceDraftCoordinates(draft) : null;
   const clientValidationErrors: string[] = [];
   if (submitted) {
     if (missingPersonName) {
@@ -255,6 +260,9 @@ export const EntityEditDrawer: React.FC<EntityEditDrawerProps> = ({
       clientValidationErrors.push(personChronologyError);
     } else if (personDateInvalid) {
       clientValidationErrors.push('Check the date format (e.g. 1850, June 14, 1850, or about 1850).');
+    }
+    if (placeCoordinateError) {
+      clientValidationErrors.push(placeCoordinateError);
     }
     if (!summaryValid) {
       clientValidationErrors.push(
@@ -271,17 +279,19 @@ export const EntityEditDrawer: React.FC<EntityEditDrawerProps> = ({
       ? (noOpNotice ?? 'Change any field to save.')
       : !isSaving && missingPersonName
         ? 'Enter a name before saving.'
-        : !isSaving && personChronologyError
-          ? 'Check the birth and death date order before saving.'
-          : !isSaving && personDateInvalid
-            ? 'Finish entering a valid date (e.g. 1850 or June 14, 1850).'
-            : !isSaving && !summaryValid
-              ? 'Add a short edit note (3+ characters) to save.'
-              : !isSaving
-                ? personChanges && personChanges.changedCount > 0
-                  ? `✓ ${personChanges.changedCount} ${personChanges.changedCount === 1 ? 'change' : 'changes'} ready to save`
-                  : '✓ Ready to save'
-                : null;
+        : !isSaving && placeCoordinateError
+          ? placeCoordinateError
+          : !isSaving && personChronologyError
+            ? 'Check the birth and death date order before saving.'
+            : !isSaving && personDateInvalid
+              ? 'Finish entering a valid date (e.g. 1850 or June 14, 1850).'
+              : !isSaving && !summaryValid
+                ? 'Add a short edit note (3+ characters) to save.'
+                : !isSaving
+                  ? personChanges && personChanges.changedCount > 0
+                    ? `✓ ${personChanges.changedCount} ${personChanges.changedCount === 1 ? 'change' : 'changes'} ready to save`
+                    : '✓ Ready to save'
+                  : null;
 
   const updateField = (key: string, value: unknown): void => {
     setNoOpNotice(null);
@@ -375,14 +385,27 @@ export const EntityEditDrawer: React.FC<EntityEditDrawerProps> = ({
         </div>
 
         <form
+          ref={formRef}
           noValidate
           className={cx(wikiFormStyles, 'wiki-edit-drawer-form')}
+          onKeyDown={(e) => {
+            if (
+              e.target instanceof HTMLTextAreaElement &&
+              isTextareaSubmitShortcut(e.nativeEvent) &&
+              !isBusy &&
+              snapshot.context.dirty
+            ) {
+              e.preventDefault();
+              formRef.current?.requestSubmit();
+            }
+          }}
           onSubmit={(e) => {
             e.preventDefault();
             const preparedDraft = formEntry.prepareSubmitDraft?.(draft);
             if (
               preparedDraft &&
               !citationChanged &&
+              !placeCoordinateError &&
               JSON.stringify(preparedDraft) === JSON.stringify(baseSnapshot)
             ) {
               send({ type: 'EDIT_FIELD', draft: preparedDraft });
@@ -393,15 +416,24 @@ export const EntityEditDrawer: React.FC<EntityEditDrawerProps> = ({
             }
             setSubmitted(true);
             setSummaryTouched(true);
-            if (missingPersonName || personDateInvalid || personChronologyError || !summaryValid) {
+            if (
+              missingPersonName ||
+              personDateInvalid ||
+              personChronologyError ||
+              placeCoordinateError ||
+              !summaryValid
+            ) {
               focusFirstInvalidField();
               return;
             }
             if (preparedDraft) {
               send({ type: 'EDIT_FIELD', draft: preparedDraft });
             }
-            if (!summary.trim() && autoDefaultSummary) {
+            const trimmedSummary = summary.trim();
+            if (!trimmedSummary && autoDefaultSummary) {
               send({ type: 'SET_SUMMARY', summary: autoDefaultSummary });
+            } else if (trimmedSummary && trimmedSummary !== summary) {
+              send({ type: 'SET_SUMMARY', summary: trimmedSummary });
             }
             send({ type: 'SUBMIT' });
           }}

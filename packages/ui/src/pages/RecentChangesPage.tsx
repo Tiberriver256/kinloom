@@ -13,7 +13,11 @@ import wikiPanelStyles from '../components/wiki/WikiPanels.module.css';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { handleTablistKeyDown, scrollBehaviorForMotion } from '../hooks/keyboardNav.js';
 import { cx, joinClasses } from '../lib/cx.js';
-import { formatArchivalTimestamp } from '../lib/formatTimestamp.js';
+import {
+  formatArchivalTimestamp,
+  formatExactTimestampTitle,
+  middleTruncateId,
+} from '../lib/formatTimestamp.js';
 import { KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
 import controlStyles from '../styles/Controls.module.css';
 import layoutStyles from '../styles/Layout.module.css';
@@ -176,7 +180,7 @@ export const RecentChangesPage: React.FC<RecentChangesPageProps> = ({ initialRev
     try {
       const res = await dataSource.revertBatch(asBatchId(batchId), `Batch revert ${batchId}`);
       setStatusMessage(
-        `Reverted batch ${batchId} across ${res.revisions.length} revision${res.revisions.length === 1 ? '' : 's'}.`
+        `Reverted batch ${middleTruncateId(batchId, 28)} across ${res.revisions.length} revision${res.revisions.length === 1 ? '' : 's'}.`
       );
       reloadArchive();
       if (initialRevisions === undefined) {
@@ -320,7 +324,12 @@ export const RecentChangesPage: React.FC<RecentChangesPageProps> = ({ initialRev
               losing history.
             </p>
           </div>
-          <div className={cx(atomStyles, 'folio-metrics')}>
+          <div
+            className={joinClasses(
+              cx(atomStyles, 'folio-metrics'),
+              cx(changesStyles, 'changes-folio-metrics')
+            )}
+          >
             <div>
               {totalCount !== null && totalCount > filteredRevisions.length ? (
                 <>
@@ -506,7 +515,10 @@ export const RecentChangesPage: React.FC<RecentChangesPageProps> = ({ initialRev
                             <div className={cx(wikiPanelStyles, 'wiki-revision-topline')}>
                               <AuthorPill authorType={first.author_type} authorName={first.author_name} />
                               <span className={cx(wikiPanelStyles, 'wiki-panel-meta')}>
-                                <time dateTime={first.created_at} title={first.created_at}>
+                                <time
+                                  dateTime={first.created_at}
+                                  title={formatExactTimestampTitle(first.created_at)}
+                                >
                                   {formatArchivalTimestamp(first.created_at)}
                                 </time>
                               </span>
@@ -677,7 +689,10 @@ export const RecentChangesPage: React.FC<RecentChangesPageProps> = ({ initialRev
                               ))}
                             </div>
                             <div className={cx(wikiPanelStyles, 'wiki-ledger-ref')}>
-                              Batch ledger reference: <code>{groupBatchId}</code>
+                              Batch ledger reference:{' '}
+                              <code translate="no" title={groupBatchId}>
+                                {middleTruncateId(groupBatchId, 32)}
+                              </code>
                             </div>
                           </>
                         )}

@@ -61,6 +61,8 @@ export const PersonalPronunciationOverrideForm: React.FC<PersonalPronunciationOv
             type="text"
             className={cx(wikiFormStyles, 'wiki-input')}
             placeholder="e.g. MER-ser or LAY-den"
+            autoCorrect="off"
+            spellCheck={false}
             value={draftPronunciation?.phonetic ?? ''}
             aria-describedby={personalPhoneticIpaGlyphs.length > 0 ? personalPhoneticHintId : undefined}
             onChange={(e) => {

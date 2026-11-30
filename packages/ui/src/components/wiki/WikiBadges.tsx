@@ -2,7 +2,7 @@ import type { AuthorType, EpistemicTier, StewardReviewStamp } from '@kinloom/cor
 import { deriveCitationBadge, EPISTEMIC_TIER_CATALOG } from '@kinloom/core';
 import type React from 'react';
 import { cx } from '../../lib/cx.js';
-import { formatArchivalTimestamp } from '../../lib/formatTimestamp.js';
+import { formatArchivalTimestamp, formatExactTimestampTitle } from '../../lib/formatTimestamp.js';
 import wikiChromeStyles from './WikiChrome.module.css';
 
 export interface CitationBadgeProps {
@@ -185,13 +185,14 @@ export interface StewardReviewBadgeProps {
  */
 export const StewardReviewBadge: React.FC<StewardReviewBadgeProps> = ({ review, className }) => {
   const formattedTime = formatArchivalTimestamp(review.reviewed_at);
+  const exactTitle = formatExactTimestampTitle(review.reviewed_at);
   return (
     <span
       className={cx(wikiChromeStyles, `wiki-badge wiki-badge-cited${className ? ` ${className}` : ''}`)}
       title={
         review.note
-          ? `${review.reviewer_name}: ${review.note}`
-          : `Reviewed by ${review.reviewer_name} on ${review.reviewed_at}`
+          ? `${review.reviewer_name}: ${review.note} (${exactTitle})`
+          : `Reviewed by ${review.reviewer_name} on ${exactTitle}`
       }
     >
       <svg
@@ -212,7 +213,10 @@ export const StewardReviewBadge: React.FC<StewardReviewBadgeProps> = ({ review, 
         />
       </svg>
       <span>
-        Reviewed by {review.reviewer_name} · {formattedTime}
+        Reviewed by {review.reviewer_name} ·{' '}
+        <time dateTime={review.reviewed_at} title={exactTitle}>
+          {formattedTime}
+        </time>
       </span>
     </span>
   );

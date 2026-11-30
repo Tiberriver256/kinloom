@@ -91,6 +91,48 @@ export function asStringArray(value: unknown): string[] {
   return value.filter((item): item is string => typeof item === 'string');
 }
 
+const DECIMAL_COORD_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)$/;
+
+export type ParsedCoordinateResult =
+  | { readonly ok: true; readonly value: number }
+  | { readonly ok: false; readonly error: string };
+
+export function parseDecimalCoordinate(raw: string, axis: 'lat' | 'lng'): ParsedCoordinateResult {
+  const normalized = raw.trim().replaceAll('\u2212', '-');
+  if (normalized.length === 0) {
+    return { ok: true, value: 0 };
+  }
+  const min = axis === 'lat' ? -90 : -180;
+  const max = axis === 'lat' ? 90 : 180;
+  const label = axis === 'lat' ? 'Latitude' : 'Longitude';
+  const example = axis === 'lat' ? '42.87 or -33.87' : '-85.86 or 151.21';
+
+  if (!DECIMAL_COORD_RE.test(normalized)) {
+    return {
+      ok: false,
+      error: `Enter a decimal ${label.toLowerCase()} between ${min} and ${max} (e.g. ${example}).`,
+    };
+  }
+  const value = Number(normalized);
+  if (!Number.isFinite(value) || value < min || value > max) {
+    return {
+      ok: false,
+      error: `${label} must be between ${min} and ${max} (e.g. ${example}).`,
+    };
+  }
+  return { ok: true, value: Object.is(value, -0) ? 0 : value };
+}
+
+export function isTextareaSubmitShortcut(event: {
+  readonly key: string;
+  readonly metaKey: boolean;
+  readonly ctrlKey: boolean;
+  readonly altKey?: boolean;
+  readonly isComposing?: boolean;
+}): boolean {
+  return event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.altKey && !event.isComposing;
+}
+
 function trimEdgeDashes(value: string): string {
   let start = 0;
   let end = value.length;

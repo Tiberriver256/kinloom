@@ -15,6 +15,7 @@ import {
   buildUniquePersonIdentity,
   PERSON_LINEAGE_OPTIONS,
   PERSON_SEX_OPTIONS,
+  parseDecimalCoordinate,
   parseKinshipRelation,
   parsePersonLineageGroup,
   parsePersonSex,
@@ -213,6 +214,8 @@ export const PersonCreateFields: React.FC<EntityCreateFieldProps> = ({
             type="text"
             className={cx(uiStyles, 'wiki-input')}
             placeholder={draft.isLiving ? '1984' : '1845'}
+            autoCorrect="off"
+            spellCheck={false}
             enterKeyHint="next"
             aria-invalid={showBirthInvalid || chronologyWarning ? 'true' : undefined}
             aria-describedby={
@@ -254,6 +257,8 @@ export const PersonCreateFields: React.FC<EntityCreateFieldProps> = ({
               type="text"
               className={cx(uiStyles, 'wiki-input')}
               placeholder="1915"
+              autoCorrect="off"
+              spellCheck={false}
               enterKeyHint="next"
               aria-invalid={showDeathInvalid || chronologyWarning ? 'true' : undefined}
               aria-describedby={
@@ -352,135 +357,216 @@ const EventCreateFields: React.FC<EntityCreateFieldProps> = ({
   updateDraft,
   people,
   places,
+  showErrors = false,
   uiStyles = formStyles,
-}) => (
-  <div className={cx(uiStyles, 'wiki-field-grid')}>
-    <label className={cx(uiStyles, 'wiki-field wiki-field-full')}>
-      <span className={cx(uiStyles, 'wiki-field-label')}>Event title</span>
-      <input
-        type="text"
-        className={cx(uiStyles, 'wiki-input')}
-        value={draft.eventTitle}
-        onChange={(e) => {
-          updateDraft('eventTitle', e.target.value);
-        }}
-      />
-    </label>
-    <label className={cx(uiStyles, 'wiki-field')}>
-      <span className={cx(uiStyles, 'wiki-field-label')}>Date</span>
-      <input
-        type="text"
-        className={cx(uiStyles, 'wiki-input')}
-        placeholder="1880-06"
-        value={draft.eventDate}
-        onChange={(e) => {
-          updateDraft('eventDate', e.target.value);
-        }}
-      />
-    </label>
-    <label className={cx(uiStyles, 'wiki-field')}>
-      <span className={cx(uiStyles, 'wiki-field-label')}>Primary person</span>
-      <select
-        className={cx(uiStyles, 'wiki-input')}
-        value={draft.eventPersonId}
-        onChange={(e) => {
-          updateDraft('eventPersonId', e.target.value);
-        }}
-      >
-        <option value="">None selected</option>
-        {people.map((p) => (
-          <option key={p.id} value={p.id}>
-            {p.full_name}
-          </option>
-        ))}
-      </select>
-    </label>
-    <label className={cx(uiStyles, 'wiki-field wiki-field-full')}>
-      <span className={cx(uiStyles, 'wiki-field-label')}>Place</span>
-      <select
-        className={cx(uiStyles, 'wiki-input')}
-        value={draft.eventPlaceId}
-        onChange={(e) => {
-          updateDraft('eventPlaceId', e.target.value);
-        }}
-      >
-        <option value="">Unrecorded place</option>
-        {places.map((pl) => (
-          <option key={pl.id} value={pl.id}>
-            {pl.full_name}
-          </option>
-        ))}
-      </select>
-    </label>
-    <label className={cx(uiStyles, 'wiki-field wiki-field-full')}>
-      <span className={cx(uiStyles, 'wiki-field-label')}>Summary</span>
-      <textarea
-        className={cx(uiStyles, 'wiki-textarea')}
-        rows={3}
-        value={draft.eventSummary}
-        onChange={(e) => {
-          updateDraft('eventSummary', e.target.value);
-        }}
-      />
-    </label>
-  </div>
-);
+}) => {
+  const titleErrorId = useId();
+  const [titleTouched, setTitleTouched] = useState(false);
+  const showTitleError = (titleTouched || showErrors) && !draft.eventTitle.trim();
+
+  return (
+    <div className={cx(uiStyles, 'wiki-field-grid')}>
+      <label className={cx(uiStyles, 'wiki-field wiki-field-full')}>
+        <span className={cx(uiStyles, 'wiki-field-label')}>Event title</span>
+        <input
+          type="text"
+          className={cx(uiStyles, 'wiki-input')}
+          data-autofocus-primary="true"
+          enterKeyHint="next"
+          aria-invalid={showTitleError ? 'true' : undefined}
+          aria-describedby={showTitleError ? titleErrorId : undefined}
+          value={draft.eventTitle}
+          onChange={(e) => {
+            updateDraft('eventTitle', e.target.value);
+          }}
+          onBlur={() => {
+            setTitleTouched(true);
+          }}
+        />
+        {showTitleError && (
+          <span id={titleErrorId} className={cx(uiStyles, 'wiki-field-error')} role="alert">
+            Enter an event title.
+          </span>
+        )}
+      </label>
+      <label className={cx(uiStyles, 'wiki-field')}>
+        <span className={cx(uiStyles, 'wiki-field-label')}>Date</span>
+        <input
+          type="text"
+          className={cx(uiStyles, 'wiki-input')}
+          placeholder="1880-06"
+          autoCorrect="off"
+          spellCheck={false}
+          enterKeyHint="next"
+          value={draft.eventDate}
+          onChange={(e) => {
+            updateDraft('eventDate', e.target.value);
+          }}
+        />
+      </label>
+      <label className={cx(uiStyles, 'wiki-field')}>
+        <span className={cx(uiStyles, 'wiki-field-label')}>Primary person</span>
+        <select
+          className={cx(uiStyles, 'wiki-input')}
+          value={draft.eventPersonId}
+          onChange={(e) => {
+            updateDraft('eventPersonId', e.target.value);
+          }}
+        >
+          <option value="">None selected</option>
+          {people.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.full_name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className={cx(uiStyles, 'wiki-field wiki-field-full')}>
+        <span className={cx(uiStyles, 'wiki-field-label')}>Place</span>
+        <select
+          className={cx(uiStyles, 'wiki-input')}
+          value={draft.eventPlaceId}
+          onChange={(e) => {
+            updateDraft('eventPlaceId', e.target.value);
+          }}
+        >
+          <option value="">Unrecorded place</option>
+          {places.map((pl) => (
+            <option key={pl.id} value={pl.id}>
+              {pl.full_name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className={cx(uiStyles, 'wiki-field wiki-field-full')}>
+        <span className={cx(uiStyles, 'wiki-field-label')}>Summary</span>
+        <textarea
+          className={cx(uiStyles, 'wiki-textarea')}
+          rows={3}
+          value={draft.eventSummary}
+          onChange={(e) => {
+            updateDraft('eventSummary', e.target.value);
+          }}
+        />
+      </label>
+    </div>
+  );
+};
 
 const PlaceCreateFields: React.FC<EntityCreateFieldProps> = ({
   draft,
   updateDraft,
+  showErrors = false,
   uiStyles = formStyles,
-}) => (
-  <div className={cx(uiStyles, 'wiki-field-grid')}>
-    <label className={cx(uiStyles, 'wiki-field')}>
-      <span className={cx(uiStyles, 'wiki-field-label')}>Short name</span>
-      <input
-        type="text"
-        className={cx(uiStyles, 'wiki-input')}
-        value={draft.placeName}
-        onChange={(e) => {
-          updateDraft('placeName', e.target.value);
-        }}
-      />
-    </label>
-    <label className={cx(uiStyles, 'wiki-field')}>
-      <span className={cx(uiStyles, 'wiki-field-label')}>Full hierarchical name</span>
-      <input
-        type="text"
-        className={cx(uiStyles, 'wiki-input')}
-        placeholder="Town, County, State, Country"
-        value={draft.placeFullName}
-        onChange={(e) => {
-          updateDraft('placeFullName', e.target.value);
-        }}
-      />
-    </label>
-    <label className={cx(uiStyles, 'wiki-field')}>
-      <span className={cx(uiStyles, 'wiki-field-label')}>Latitude</span>
-      <input
-        type="number"
-        step="any"
-        className={cx(uiStyles, 'wiki-input')}
-        value={draft.placeLat}
-        onChange={(e) => {
-          updateDraft('placeLat', e.target.value);
-        }}
-      />
-    </label>
-    <label className={cx(uiStyles, 'wiki-field')}>
-      <span className={cx(uiStyles, 'wiki-field-label')}>Longitude</span>
-      <input
-        type="number"
-        step="any"
-        className={cx(uiStyles, 'wiki-input')}
-        value={draft.placeLng}
-        onChange={(e) => {
-          updateDraft('placeLng', e.target.value);
-        }}
-      />
-    </label>
-  </div>
-);
+}) => {
+  const nameErrorId = useId();
+  const latErrorId = useId();
+  const lngErrorId = useId();
+  const [nameTouched, setNameTouched] = useState(false);
+  const [latTouched, setLatTouched] = useState(false);
+  const [lngTouched, setLngTouched] = useState(false);
+
+  const latParsed = parseDecimalCoordinate(draft.placeLat, 'lat');
+  const lngParsed = parseDecimalCoordinate(draft.placeLng, 'lng');
+  const showNameError = (nameTouched || showErrors) && !draft.placeName.trim();
+  const showLatError = (latTouched || showErrors) && !latParsed.ok;
+  const showLngError = (lngTouched || showErrors) && !lngParsed.ok;
+
+  return (
+    <div className={cx(uiStyles, 'wiki-field-grid')}>
+      <label className={cx(uiStyles, 'wiki-field')}>
+        <span className={cx(uiStyles, 'wiki-field-label')}>Short name</span>
+        <input
+          type="text"
+          className={cx(uiStyles, 'wiki-input')}
+          data-autofocus-primary="true"
+          enterKeyHint="next"
+          aria-invalid={showNameError ? 'true' : undefined}
+          aria-describedby={showNameError ? nameErrorId : undefined}
+          value={draft.placeName}
+          onChange={(e) => {
+            updateDraft('placeName', e.target.value);
+          }}
+          onBlur={() => {
+            setNameTouched(true);
+          }}
+        />
+        {showNameError && (
+          <span id={nameErrorId} className={cx(uiStyles, 'wiki-field-error')} role="alert">
+            Enter a place name.
+          </span>
+        )}
+      </label>
+      <label className={cx(uiStyles, 'wiki-field')}>
+        <span className={cx(uiStyles, 'wiki-field-label')}>Full hierarchical name</span>
+        <input
+          type="text"
+          className={cx(uiStyles, 'wiki-input')}
+          placeholder="Town, County, State, Country"
+          enterKeyHint="next"
+          value={draft.placeFullName}
+          onChange={(e) => {
+            updateDraft('placeFullName', e.target.value);
+          }}
+        />
+      </label>
+      <label className={cx(uiStyles, 'wiki-field')}>
+        <span className={cx(uiStyles, 'wiki-field-label')}>Latitude</span>
+        <input
+          type="text"
+          inputMode="decimal"
+          autoComplete="off"
+          autoCorrect="off"
+          spellCheck={false}
+          enterKeyHint="next"
+          placeholder="e.g. 39.8283"
+          className={cx(uiStyles, 'wiki-input')}
+          aria-invalid={showLatError ? 'true' : undefined}
+          aria-describedby={showLatError ? latErrorId : undefined}
+          value={draft.placeLat}
+          onChange={(e) => {
+            updateDraft('placeLat', e.target.value);
+          }}
+          onBlur={() => {
+            setLatTouched(true);
+          }}
+        />
+        {showLatError && !latParsed.ok && (
+          <span id={latErrorId} className={cx(uiStyles, 'wiki-field-error')} role="alert">
+            {latParsed.error}
+          </span>
+        )}
+      </label>
+      <label className={cx(uiStyles, 'wiki-field')}>
+        <span className={cx(uiStyles, 'wiki-field-label')}>Longitude</span>
+        <input
+          type="text"
+          inputMode="decimal"
+          autoComplete="off"
+          autoCorrect="off"
+          spellCheck={false}
+          enterKeyHint="next"
+          placeholder="e.g. -98.5795"
+          className={cx(uiStyles, 'wiki-input')}
+          aria-invalid={showLngError ? 'true' : undefined}
+          aria-describedby={showLngError ? lngErrorId : undefined}
+          value={draft.placeLng}
+          onChange={(e) => {
+            updateDraft('placeLng', e.target.value);
+          }}
+          onBlur={() => {
+            setLngTouched(true);
+          }}
+        />
+        {showLngError && !lngParsed.ok && (
+          <span id={lngErrorId} className={cx(uiStyles, 'wiki-field-error')} role="alert">
+            {lngParsed.error}
+          </span>
+        )}
+      </label>
+    </div>
+  );
+};
 
 const KinshipCreateFields: React.FC<EntityCreateFieldProps> = ({
   draft,
@@ -667,6 +753,8 @@ export const ENTITY_CREATE_FORM_REGISTRY: Readonly<Record<CreatableKind, EntityC
       if (!draft.placeName.trim()) {
         return { ok: false, error: 'Enter a place name.' };
       }
+      const latParsed = parseDecimalCoordinate(draft.placeLat, 'lat');
+      const lngParsed = parseDecimalCoordinate(draft.placeLng, 'lng');
       const slug = slugify(draft.placeFullName.trim() || draft.placeName.trim());
       const entityId = buildEntityId('place', slug.replaceAll('-', '_'));
       const payload: EntityPayload = {
@@ -676,8 +764,8 @@ export const ENTITY_CREATE_FORM_REGISTRY: Readonly<Record<CreatableKind, EntityC
         full_name: draft.placeFullName.trim() || draft.placeName.trim(),
         place_type: 'town',
         parent_id: null,
-        lat: Number(draft.placeLat) || 0,
-        lng: Number(draft.placeLng) || 0,
+        lat: latParsed.ok ? latParsed.value : 0,
+        lng: lngParsed.ok ? lngParsed.value : 0,
         has_primary_source: ctx.hasPrimarySource,
       };
       return { ok: true, entityId, payload };

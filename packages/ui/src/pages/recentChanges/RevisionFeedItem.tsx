@@ -7,7 +7,11 @@ import { AuthorPill, CitationBadge, StewardReviewBadge } from '../../components/
 import wikiFormStyles from '../../components/wiki/WikiForms.module.css';
 import wikiPanelStyles from '../../components/wiki/WikiPanels.module.css';
 import { cx, joinClasses } from '../../lib/cx.js';
-import { formatArchivalTimestamp } from '../../lib/formatTimestamp.js';
+import {
+  formatArchivalTimestamp,
+  formatExactTimestampTitle,
+  middleTruncateId,
+} from '../../lib/formatTimestamp.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import controlStyles from '../../styles/Controls.module.css';
 import layoutStyles from '../../styles/Layout.module.css';
@@ -121,11 +125,12 @@ export const RevisionFeedItem: React.FC<{
   const hasDirectReview = rev.review?.target_kind === 'revision';
   const showReviewStamp = Boolean(rev.review && (standalone || hasDirectReview));
   const canClearDirectReview = Boolean(canReview && hasDirectReview && onClearReview);
+  const entityRefText = `${rev.entity_type}/${rev.entity_id}`;
 
   return (
     <article
       data-revision-action={rev.action}
-      data-entity-ref={`${rev.entity_type}/${rev.entity_id}`}
+      data-entity-ref={entityRefText}
       className={joinClasses(
         standalone && cx(layoutStyles, 'place-map-box'),
         cx(wikiPanelStyles, 'wiki-revision-item')
@@ -165,7 +170,7 @@ export const RevisionFeedItem: React.FC<{
           </div>
           {standalone && (
             <div className={cx(wikiPanelStyles, 'wiki-revision-time')}>
-              <time dateTime={rev.created_at} title={rev.created_at}>
+              <time dateTime={rev.created_at} title={formatExactTimestampTitle(rev.created_at)}>
                 {formatArchivalTimestamp(rev.created_at)}
               </time>
             </div>
@@ -254,9 +259,9 @@ export const RevisionFeedItem: React.FC<{
             sourcesById={sourcesById}
           />
           <div className={cx(wikiPanelStyles, 'wiki-ledger-ref')}>
-            Archive ledger reference: <code>r{rev.revision_id}</code> ·{' '}
-            <code>
-              {rev.entity_type}/{rev.entity_id}
+            Archive ledger reference: <code translate="no">r{rev.revision_id}</code> ·{' '}
+            <code translate="no" title={entityRefText}>
+              {middleTruncateId(entityRefText, 36)}
             </code>
           </div>
         </div>

@@ -3,8 +3,10 @@ import type React from 'react';
 import { useCallback, useEffect, useState } from 'react';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { cx, joinClasses } from '../../lib/cx.js';
+import { formatArchivalTimestamp, formatExactTimestampTitle } from '../../lib/formatTimestamp.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import controlStyles from '../../styles/Controls.module.css';
+import { isTextareaSubmitShortcut } from './entityForms/fieldTypes.js';
 import wikiAuthStyles from './WikiAuth.module.css';
 import wikiChromeStyles from './WikiChrome.module.css';
 import wikiFormStyles from './WikiForms.module.css';
@@ -55,10 +57,9 @@ export const TalkPanel: React.FC<TalkPanelProps> = ({
     void loadComments();
   }, [initialComments, loadComments]);
 
-  const handleSubmit = async (e: React.FormEvent): Promise<void> => {
-    e.preventDefault();
+  const submitComment = async (): Promise<void> => {
     const trimmed = bodyMd.trim();
-    if (!trimmed || !dataSource.postTalkComment) {
+    if (!trimmed || submitting || !dataSource.postTalkComment) {
       return;
     }
     setSubmitting(true);
@@ -72,6 +73,11 @@ export const TalkPanel: React.FC<TalkPanelProps> = ({
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent): Promise<void> => {
+    e.preventDefault();
+    await submitComment();
   };
 
   const handleDelete = async (commentId: number): Promise<void> => {
@@ -121,8 +127,11 @@ export const TalkPanel: React.FC<TalkPanelProps> = ({
           return (
             <article key={comment.comment_id} className={cx(wikiPanelStyles, 'wiki-talk-item')}>
               <div className={cx(wikiPanelStyles, 'wiki-talk-meta')}>
-                <div>
-                  <strong>{comment.author_name}</strong> <span>{comment.created_at}</span>
+                <div className={cx(wikiPanelStyles, 'wiki-talk-author-line')}>
+                  <strong>{comment.author_name}</strong>
+                  <time dateTime={comment.created_at} title={formatExactTimestampTitle(comment.created_at)}>
+                    {formatArchivalTimestamp(comment.created_at)}
+                  </time>
                 </div>
                 {canDeleteComment && (
                   <button
@@ -164,6 +173,15 @@ export const TalkPanel: React.FC<TalkPanelProps> = ({
             value={bodyMd}
             onChange={(e) => {
               setBodyMd(e.target.value);
+              if (error) {
+                setError(null);
+              }
+            }}
+            onKeyDown={(e) => {
+              if (isTextareaSubmitShortcut(e.nativeEvent)) {
+                e.preventDefault();
+                void submitComment();
+              }
             }}
             disabled={submitting}
           />
@@ -175,6 +193,10 @@ export const TalkPanel: React.FC<TalkPanelProps> = ({
             >
               {submitting ? 'Posting…' : 'Post Note'}
             </button>
+            <span className={cx(wikiPanelStyles, 'wiki-shortcut-hint')}>
+              Press <kbd className="kl-kbd">⌘</kbd>/<kbd className="kl-kbd">Ctrl</kbd>+
+              <kbd className="kl-kbd">Enter</kbd> to post
+            </span>
           </div>
         </form>
       ) : (

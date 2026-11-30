@@ -77,7 +77,7 @@ export const SharedTokenPronunciationEditor: React.FC<SharedTokenPronunciationEd
 
           const termKey = (token.lexiconKey ?? token.text).trim();
           const isSelected = Boolean(
-            activeTokenDraft && activeTokenDraft.term.toLowerCase() === termKey.toLowerCase()
+            activeTokenDraft && activeTokenDraft.term.toLowerCase() === targetTermLower(termKey)
           );
           const hasShared = hasPronunciationContent(token.entry);
           const sharedGuideText = token.entry?.phonetic || token.entry?.ipa || '';
@@ -126,6 +126,7 @@ export const SharedTokenPronunciationEditor: React.FC<SharedTokenPronunciationEd
                 {hasShared && sharedGuideText ? (
                   <span
                     className={`${cx(pronunciationBadgeStyles, 'wiki-pronunciation-part-shared')} ${localStyles['token-guide']}`}
+                    translate="no"
                   >
                     {sharedGuideText}
                     {sharedSecondaryIpa}
@@ -190,6 +191,8 @@ export const SharedTokenPronunciationEditor: React.FC<SharedTokenPronunciationEd
                 type="text"
                 className={cx(wikiFormStyles, 'wiki-input')}
                 placeholder="e.g. DAN-yuhl or MER-ser"
+                autoCorrect="off"
+                spellCheck={false}
                 value={activeTokenDraft.phonetic}
                 aria-describedby={sharedPhoneticIpaGlyphs.length > 0 ? sharedPhoneticHintId : undefined}
                 onChange={(e) => {
@@ -348,3 +351,7 @@ export const SharedTokenPronunciationEditor: React.FC<SharedTokenPronunciationEd
     </div>
   );
 };
+
+function targetTermLower(term: string): string {
+  return term.toLowerCase();
+}

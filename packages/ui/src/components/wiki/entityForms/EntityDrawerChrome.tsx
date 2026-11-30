@@ -81,7 +81,7 @@ export const EntityDrawerStatusBanners: React.FC<EntityDrawerStatusBannersProps>
     {isSaved && (
       <output className={cx(wikiPanelStyles, 'wiki-status-banner is-success')} aria-live="polite">
         <div>
-          Saved revision <code>r{baseRevisionId}</code>.
+          Saved revision <code translate="no">r{baseRevisionId}</code>.
         </div>
         <div className={cx(wikiPanelStyles, 'wiki-inline-actions')}>
           <button type="button" className={cx(controlStyles, 'pill-btn')} onClick={onEditAgain}>
@@ -179,9 +179,16 @@ export const EntityDangerZone: React.FC<EntityDangerZoneProps> = ({
           type="text"
           className={cx(wikiFormStyles, 'wiki-input')}
           placeholder="Why are you removing this? (at least 3 characters)"
+          aria-label="Reason for removing record"
+          enterKeyHint="done"
           value={summary}
           onChange={(e) => {
             onSummaryChange(e.target.value);
+          }}
+          onBlur={() => {
+            if (summary !== summary.trim()) {
+              onSummaryChange(summary.trim());
+            }
           }}
           disabled={busy}
         />
@@ -191,6 +198,9 @@ export const EntityDangerZone: React.FC<EntityDangerZoneProps> = ({
             className={joinClasses(cx(controlStyles, 'pill-btn'), cx(wikiFormStyles, 'wiki-danger-btn'))}
             disabled={busy || !isEditSummaryValid(summary)}
             onClick={() => {
+              if (summary !== summary.trim()) {
+                onSummaryChange(summary.trim());
+              }
               void onConfirmDelete();
             }}
           >
