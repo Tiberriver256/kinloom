@@ -39,7 +39,7 @@ export interface GuideOnlyCommandSpec extends BaseRecordCommandSpec {
 export type RecordCommandSpec = NativeRecordCommandSpec | GuideOnlyCommandSpec;
 
 export const RECORD_COMMAND_SPECS: readonly RecordCommandSpec[] = [
-  // Federal & general record archives (8)
+  // Federal & general record archives (9)
   {
     kind: 'native',
     command: 'nara',
@@ -103,6 +103,14 @@ export const RECORD_COMMAND_SPECS: readonly RecordCommandSpec[] = [
     category: 'federal-general',
     loadHandler: () => import('./clients/persi.js').then((mod) => mod.runPersiCommand),
     summary: 'Search ACPL Periodical Source Index (PERSI) genealogy articles',
+  },
+  {
+    kind: 'native',
+    command: 'yearbooks',
+    aliases: ['yb'],
+    category: 'federal-general',
+    loadHandler: () => import('./clients/yearbooks.js').then((mod) => mod.runYearbooksCommand),
+    summary: 'Search open-access U.S. & Canadian school yearbooks and run GPS conflation checks',
   },
 
   // State archives (8)

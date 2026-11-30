@@ -96,10 +96,11 @@ describe('record command registry and discovery', () => {
       'uk-archives',
       'va-archives',
       'wikitree',
+      'yearbooks',
     ]);
     expect(guideOnlyCommands).toEqual(['blm-glo', 'cyndis-list']);
-    expect(RECORD_COMMAND_SPECS).toHaveLength(26);
-    expect(EMBEDDED_GUIDES).toHaveLength(33);
+    expect(RECORD_COMMAND_SPECS).toHaveLength(27);
+    expect(EMBEDDED_GUIDES).toHaveLength(34);
 
     for (const spec of RECORD_COMMAND_SPECS) {
       const guide = resolveEmbeddedGuide(spec.command);
@@ -108,10 +109,12 @@ describe('record command registry and discovery', () => {
     }
   });
 
-  it('resolves aliases including ia -> archive-org and rejects unknown commands', () => {
-    expect(RECORD_COMMAND_ALIASES).toEqual({ ia: 'archive-org' });
+  it('resolves aliases including ia -> archive-org and yb -> yearbooks and rejects unknown commands', () => {
+    expect(RECORD_COMMAND_ALIASES).toEqual({ ia: 'archive-org', yb: 'yearbooks' });
     expect(isRecordCommand('ia')).toBe(true);
     expect(isRecordCommand('archive-org')).toBe(true);
+    expect(isRecordCommand('yb')).toBe(true);
+    expect(isRecordCommand('yearbooks')).toBe(true);
     expect(isRecordCommand('prep-scan')).toBe(true);
     expect(isRecordCommand('ocr')).toBe(true);
     expect(isRecordCommand('blm-glo')).toBe(true);
@@ -120,6 +123,8 @@ describe('record command registry and discovery', () => {
 
     const iaSpec = resolveRecordCommand('ia');
     expect(iaSpec?.command).toBe('archive-org');
+    const ybSpec = resolveRecordCommand('yb');
+    expect(ybSpec?.command).toBe('yearbooks');
     expect(resolveRecordCommand('not-a-command')).toBeUndefined();
   });
 });
@@ -245,6 +250,8 @@ describe('help vs subcommand routing, native dispatch, and telemetry', () => {
       { cmd: 'gnis', expectToken: 'search' },
       { cmd: 'wikitree', expectToken: 'ancestors' },
       { cmd: 'persi', expectToken: 'surname' },
+      { cmd: 'yearbooks', expectToken: 'directory' },
+      { cmd: 'yb', expectToken: 'directory' },
       { cmd: 'ca-archives', expectToken: 'search' },
       { cmd: 'ky-archives', expectToken: 'cdm' },
       { cmd: 'michiganology', expectToken: 'collections' },
@@ -852,8 +859,8 @@ describe('native TypeScript OCR, alias routing, and ubiquitous-language parity',
       { label: 'deprecated anchor years', regex: /\banchor years\b/i },
     ];
 
-    // Verify all 27 compiled embedded guides stay scrubbed and clean.
-    expect(EMBEDDED_GUIDES).toHaveLength(33);
+    // Verify all 34 compiled embedded guides stay scrubbed and clean.
+    expect(EMBEDDED_GUIDES).toHaveLength(34);
     for (const guide of EMBEDDED_GUIDES) {
       for (const { label, regex } of forbiddenPatterns) {
         if (

@@ -35,19 +35,19 @@ const SKILL_ORIGIN_GUIDE_IDS = new Set([
 ]);
 
 describe('embedded workflow guides', () => {
-  it('ships all 33 embedded guides across the 7 guide categories plus standards & narrative-audio subguides', () => {
-    expect(EMBEDDED_GUIDES).toHaveLength(33);
+  it('ships all 34 embedded guides across the 7 guide categories plus standards & narrative-audio subguides', () => {
+    expect(EMBEDDED_GUIDES).toHaveLength(34);
     expect(GUIDE_CATEGORIES).toHaveLength(7);
 
     const ids = EMBEDDED_GUIDES.map((g) => g.id);
-    expect(new Set(ids).size).toBe(33);
+    expect(new Set(ids).size).toBe(34);
 
     const byCategory = new Map<string, number>();
     for (const guide of EMBEDDED_GUIDES) {
       byCategory.set(guide.category, (byCategory.get(guide.category) ?? 0) + 1);
     }
 
-    expect(byCategory.get('federal-general')).toBe(8);
+    expect(byCategory.get('federal-general')).toBe(9);
     expect(byCategory.get('state-archives')).toBe(8);
     expect(byCategory.get('international')).toBe(4);
     expect(byCategory.get('directories-guides')).toBe(2);
@@ -66,6 +66,10 @@ describe('embedded workflow guides', () => {
     const iaResolved = resolveEmbeddedGuide('ia');
     expect(iaResolved?.guide.command).toBe('archive-org');
     expect(iaResolved?.content).toContain('# Archive.org');
+
+    const ybResolved = resolveEmbeddedGuide('yb');
+    expect(ybResolved?.guide.command).toBe('yearbooks');
+    expect(ybResolved?.content).toContain('# Yearbooks');
 
     const subguideResolved = resolveEmbeddedGuide('narrative-audio/script-rules');
     expect(subguideResolved?.guide.command).toBe('narrative-audio');
@@ -158,7 +162,7 @@ describe('embedded workflow guides', () => {
     expect(ocr?.content).toContain('OMP_THREAD_LIMIT=1');
   });
 
-  it('formats the guides catalog with all 33 topics grouped by category and renders footers cleanly', () => {
+  it('formats the guides catalog with all 34 topics grouped by category and renders footers cleanly', () => {
     const catalog = formatGuidesCatalog();
 
     for (const category of GUIDE_CATEGORIES) {

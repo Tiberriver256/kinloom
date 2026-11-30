@@ -92,11 +92,14 @@ describe('RECORD_COMMAND_SPECS lazy client loading', () => {
   it('resolves native record specs with lazy loadHandler thunks without eagerly loading clients', () => {
     expect(isRecordCommand('nara')).toBe(true);
     expect(isRecordCommand('ia')).toBe(true);
+    expect(isRecordCommand('yearbooks')).toBe(true);
+    expect(isRecordCommand('yb')).toBe(true);
     expect(isRecordCommand('pdf-grep')).toBe(true);
     expect(resolveRecordCommand('ia')?.command).toBe('archive-org');
+    expect(resolveRecordCommand('yb')?.command).toBe('yearbooks');
 
     const nativeSpecs = RECORD_COMMAND_SPECS.filter((spec) => spec.kind === 'native');
-    expect(nativeSpecs.length).toBe(24);
+    expect(nativeSpecs.length).toBe(25);
     for (const spec of nativeSpecs) {
       expect(spec.loadHandler).toBeTypeOf('function');
     }

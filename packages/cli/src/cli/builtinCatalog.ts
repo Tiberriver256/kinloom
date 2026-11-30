@@ -312,7 +312,7 @@ Read, export, edit, and diff embedded Kinloom standards, archival, OCR, and work
 Local Markdown overrides in .kinloom/guides/ take precedence over bundled defaults.
 
 Subcommands:
-  kinloom guide [list] [--category <cat>] [--json]        List all 33 embedded guides by category
+  kinloom guide [list] [--category <cat>] [--json]        List all 34 embedded guides by category
   kinloom guide <topic> [--builtin] [--dir <path>]        Read a guide (uses local override if present)
   kinloom guide export <topic|--standards|--all> [opts]   Export editable Markdown copies to .kinloom/guides/
   kinloom guide edit <topic> [--out <dir>] [--print-path] Create/open a local editable copy of a guide

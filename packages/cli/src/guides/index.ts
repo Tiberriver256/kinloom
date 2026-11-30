@@ -29,6 +29,7 @@ import { TEXAS_ARCHIVES_GUIDE } from './records/texas-archives.js';
 import { UK_ARCHIVES_GUIDE } from './records/uk-archives.js';
 import { VA_ARCHIVES_GUIDE } from './records/va-archives.js';
 import { WIKITREE_GUIDE } from './records/wikitree.js';
+import { YEARBOOKS_GUIDE } from './records/yearbooks.js';
 import { DESIGN_STANDARDS_GUIDE } from './standards/design-standards.js';
 import { EDITORIAL_STYLE_GUIDE } from './standards/editorial-style.js';
 import { TECH_WRITING_GUIDE } from './standards/tech-writing.js';
@@ -65,7 +66,7 @@ export const STANDARDS_GUIDES: readonly EmbeddedGuide[] = [
 ];
 
 export const EMBEDDED_GUIDES: readonly EmbeddedGuide[] = [
-  // Federal & general record archives (8)
+  // Federal & general record archives (9)
   NARA_GUIDE,
   ARCHIVE_ORG_GUIDE,
   CHRONAM_GUIDE,
@@ -74,6 +75,7 @@ export const EMBEDDED_GUIDES: readonly EmbeddedGuide[] = [
   GNIS_GUIDE,
   WIKITREE_GUIDE,
   PERSI_GUIDE,
+  YEARBOOKS_GUIDE,
 
   // State archives (8)
   CA_ARCHIVES_GUIDE,
