@@ -4,9 +4,39 @@ import { ARCHIVAL_WALL_PRINT_SIZES } from './types.js';
 
 export const PRINT_SERIF_FONT = `'Newsreader', Georgia, 'Times New Roman', serif`;
 export const PRINT_MONO_FONT = `'IBM Plex Mono', 'DejaVu Sans Mono', ui-monospace, monospace`;
+export const TNUM_ATTR = `font-variant-numeric="tabular-nums" style="font-variant-numeric: tabular-nums"`;
 
 export function esc(value: string | number | null | undefined): string {
   return escapeXml(String(value ?? ''));
+}
+
+/**
+ * Converts straight ASCII quotes, apostrophes, and numeric year hyphens into
+ * true bookplate typography (curly quotes ‘…’ / “…” / ’ and en-dash –), while
+ * preserving straight primes (°, ', ") after digits for coordinates and inches.
+ */
+export function typographicQuotes(input: string): string {
+  if (!/['"-]/.test(input)) {
+    return input;
+  }
+  return (
+    input
+      // Numeric 4-digit year ranges: 1884-1962 -> 1884–1962
+      .replace(/\b(\d{3,4})-(\d{3,4})\b/g, '$1–$2')
+      // Double hyphen -> em-dash
+      .replace(/--/g, '—')
+      // Opening double quote at start or after whitespace/open-bracket
+      .replace(/(^|[\s([—–])"(?=\S)/g, '$1“')
+      // Closing double quote (preserve straight inch prime directly after a digit like 24" or 3")
+      .replace(/([^\d])"/g, '$1”')
+      // Apostrophes inside or immediately after words (e.g. Family's, weaver's, Adams')
+      .replace(/([A-Za-z])'([A-Za-z])/g, '$1’$2')
+      .replace(/([A-Za-z])'(?=\s|$|[,.;:!?)\]])/g, '$1’')
+      // Opening single quote before a word or decade ('Virginia', '65)
+      .replace(/(^|[\s([—–])'(?=[A-Za-z0-9])/g, '$1‘')
+      // Any remaining non-numeric single quote (preserve coordinate primes like 42°30'N)
+      .replace(/([^\d°])'/g, '$1’')
+  );
 }
 
 const ROMAN_TABLE: readonly (readonly [number, string])[] = [
@@ -58,14 +88,14 @@ export function initials(name: string): string {
 }
 
 const TITLE_PHRASE_RE =
-  /(?:^the\s+|\b(?:archive|family|lineage|line|chronicle|tapestry|atlas|corridor|regions?|county|valley|frontier|prairie|woods)\b|&)/i;
+  /(?:^the\s+|\b(?:archive|family(?:['’]s)?|lineage|line|chronicle|tapestry|atlas|corridor|regions?|county|valley|frontier|prairie|woods)\b|&)/i;
 
 /**
  * Truncates an archive title, branch label, or place heading at a clean word
  * boundary without ever reducing words to single-letter initials.
  */
 export function shortTitle(text: string, maxLen = 36): string {
-  const trimmed = text.trim();
+  const trimmed = typographicQuotes(text.trim());
   if (trimmed.length <= maxLen) {
     return trimmed;
   }
@@ -74,14 +104,14 @@ export function shortTitle(text: string, maxLen = 36): string {
   if (lastSpace >= Math.floor(maxLen * 0.5)) {
     return `${slice
       .slice(0, lastSpace)
-      .replace(/[,;·&–-]+$/, '')
+      .replace(/[,;·&–—-]+$/, '')
       .trimEnd()}…`;
   }
-  return `${slice.replace(/[,;·&–-]+$/, '').trimEnd()}…`;
+  return `${slice.replace(/[,;·&–—-]+$/, '').trimEnd()}…`;
 }
 
 export function shortName(fullName: string, maxLen = 22): string {
-  const trimmed = fullName.trim();
+  const trimmed = typographicQuotes(fullName.trim());
   if (trimmed.length <= maxLen) {
     return trimmed;
   }
@@ -104,9 +134,15 @@ export function shortName(fullName: string, maxLen = 22): string {
     if (twoPart.length <= maxLen) {
       return twoPart;
     }
-    return `${twoPart.slice(0, Math.max(4, maxLen - 1)).trimEnd()}…`;
+    return `${twoPart
+      .slice(0, Math.max(4, maxLen - 1))
+      .replace(/[-–—.,]+$/, '')
+      .trimEnd()}…`;
   }
-  return `${trimmed.slice(0, Math.max(4, maxLen - 1)).trimEnd()}…`;
+  return `${trimmed
+    .slice(0, Math.max(4, maxLen - 1))
+    .replace(/[-–—.,]+$/, '')
+    .trimEnd()}…`;
 }
 
 export function formatLifespan(
@@ -195,15 +231,15 @@ export function renderBuiltWithKinloomBadge(options: {
   readonly scale?: number;
 }): string {
   const scale = options.scale ?? 1.45;
+  const unitScale = scale / 1.45;
   const primary = options.dark ? KINLOOM_BRAND_PALETTE.ivory : KINLOOM_BRAND_PALETTE.navy;
   const accent = options.dark ? '#D89C56' : KINLOOM_BRAND_PALETTE.ochre;
   const wordFill = options.dark ? KINLOOM_BRAND_PALETTE.ivory : KINLOOM_BRAND_PALETTE.navy;
   const mark = renderKinloomMarkPaths(primary, accent);
-  const textX = Math.round(24 * scale + 14);
-  return `<g transform="translate(${options.x.toFixed(1)}, ${options.y.toFixed(1)})">
-    <g transform="scale(${scale.toFixed(2)})">${mark}</g>
-    <text x="${textX}" y="15" font-family="${PRINT_MONO_FONT}" font-size="11.5" font-weight="500" fill="${accent}" letter-spacing="1.4">BUILT WITH</text>
-    <text x="${textX}" y="38" font-family="${PRINT_SERIF_FONT}" font-size="24" font-weight="600" fill="${wordFill}">Kinloom</text>
+  return `<g transform="translate(${options.x.toFixed(1)}, ${options.y.toFixed(1)}) scale(${unitScale.toFixed(3)})">
+    <g transform="translate(0, 1.5) scale(1.45)">${mark}</g>
+    <text x="48" y="14" font-family="${PRINT_MONO_FONT}" font-size="11" font-weight="600" fill="${accent}" letter-spacing="1.4">BUILT WITH</text>
+    <text x="48" y="35.5" font-family="${PRINT_SERIF_FONT}" font-size="23" font-weight="600" fill="${wordFill}">Kinloom</text>
   </g>`;
 }
 
@@ -238,6 +274,12 @@ export function renderEmptyArchivePlate(options: {
   const ink = options.dark ? KINLOOM_BRAND_PALETTE.ivory : KINLOOM_BRAND_PALETTE.navy;
   const accent = options.dark ? '#D89C56' : KINLOOM_BRAND_PALETTE.ochre;
   const muted = options.dark ? '#B8C7D9' : '#5D4F41';
+  const cleanArchiveTitle = typographicQuotes(options.archiveTitle);
+  const maxTitleW = options.width - 240;
+  const titleFontSize = Math.min(
+    56,
+    Math.max(32, Math.floor(maxTitleW / Math.max(1, cleanArchiveTitle.length * 0.56)))
+  );
   const note =
     options.redactedCount > 0
       ? `All ${options.redactedCount} living ${options.redactedCount === 1 ? 'record is' : 'records are'} excluded for archival privacy.`
@@ -247,9 +289,9 @@ export function renderEmptyArchivePlate(options: {
   <rect width="${options.width}" height="${options.height}" fill="${bg}" />
   <rect x="44" y="44" width="${options.width - 88}" height="${options.height - 88}" fill="none" stroke="${ink}" stroke-width="2.4" />
   <rect x="56" y="56" width="${options.width - 112}" height="${options.height - 112}" fill="none" stroke="${accent}" stroke-width="1" />
-  <text x="${options.width / 2}" y="${options.height / 2 - 64}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="18" font-weight="600" fill="${accent}" letter-spacing="4">KINLOOM ARCHIVAL PLATE ${esc(options.plateNumber)} · ${esc(options.plateTitle.toUpperCase())}</text>
-  <text x="${options.width / 2}" y="${options.height / 2}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="56" font-weight="600" fill="${ink}">${esc(options.archiveTitle)}</text>
-  <text x="${options.width / 2}" y="${options.height / 2 + 54}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="24" fill="${muted}">${esc(note)}</text>
+  <text x="${options.width / 2}" dx="2" y="${options.height / 2 - 64}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="18" font-weight="600" fill="${accent}" letter-spacing="4">KINLOOM ARCHIVAL PLATE ${esc(options.plateNumber)} · ${esc(options.plateTitle.toUpperCase())}</text>
+  <text x="${options.width / 2}" y="${options.height / 2}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="${titleFontSize}" font-weight="600" fill="${ink}">${esc(cleanArchiveTitle)}</text>
+  <text x="${options.width / 2}" y="${options.height / 2 + 54}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="24" fill="${muted}" ${TNUM_ATTR}>${esc(note)}</text>
   ${renderBuiltWithKinloomBadge({ x: options.width - 260, y: options.height - 120, dark: options.dark })}
 </svg>`;
 }

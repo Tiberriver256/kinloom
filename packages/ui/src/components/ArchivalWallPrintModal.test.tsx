@@ -280,7 +280,7 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
     vi.unstubAllGlobals();
   });
 
-  it('switches across all 5 presets, changes controls, and closes on Escape', () => {
+  it('switches across all 5 presets (mouse & keyboard radiogroup), zooms/pans preview, changes controls, and closes on Escape', () => {
     const bundle = createTestBundle(true);
     const onClose = vi.fn();
 
@@ -317,6 +317,90 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
       expect(container.querySelector('[data-testid="wall-print-svg-preview"]')?.innerHTML).toContain('<svg');
     }
 
+    // WAI-ARIA keyboard arrow/Home/End navigation on role="radiogroup"
+    const radioGroup = container.querySelector('[role="radiogroup"]');
+    expect(radioGroup).not.toBeNull();
+    act(() => {
+      radioGroup?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+    });
+    expect(container.querySelector('h2')?.textContent).toBe('Space–Time Tapestry');
+    act(() => {
+      radioGroup?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    });
+    expect(container.querySelector('h2')?.textContent).toBe('Roll of Descent');
+    act(() => {
+      radioGroup?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    });
+    expect(container.querySelector('h2')?.textContent).toBe('Space–Time Tapestry');
+    act(() => {
+      radioGroup?.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    });
+    expect(container.querySelector('h2')?.textContent).toBe('Braided Lithograph');
+    act(() => {
+      radioGroup?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+    });
+    expect(container.querySelector('h2')?.textContent).toBe('Braided Lithograph');
+
+    // Interactive preview zoom & pointer drag-to-pan
+    const zoomInBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Zoom in preview"]');
+    const zoomOutBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Zoom out preview"]');
+    const resetZoomBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Reset preview zoom"]'
+    );
+    const previewWrap = container.querySelector<HTMLDivElement>('[class*="wall-print-preview-wrap"]');
+    const previewFrame = container.querySelector<HTMLDivElement>('[class*="wall-print-preview-frame"]');
+
+    expect(resetZoomBtn?.textContent).toBe('Fit');
+    expect(zoomOutBtn?.disabled).toBe(true);
+
+    // Pointer down at 1x does not pan
+    act(() => {
+      previewWrap?.dispatchEvent(
+        new MouseEvent('pointerdown', { bubbles: true, clientX: 100, clientY: 100 })
+      );
+    });
+    expect(previewFrame?.style.transform).toBe('');
+
+    act(() => {
+      zoomInBtn?.click();
+    });
+    expect(resetZoomBtn?.textContent).toBe('150%');
+    expect(previewFrame?.style.transform).toContain('scale(1.5)');
+
+    // Pointer drag-to-pan when zoomed
+    act(() => {
+      const downEvt = new MouseEvent('pointerdown', { bubbles: true, clientX: 120, clientY: 140 });
+      Object.defineProperty(downEvt, 'pointerId', { value: 1 });
+      previewWrap?.dispatchEvent(downEvt);
+    });
+    act(() => {
+      const moveEvt = new MouseEvent('pointermove', { bubbles: true, clientX: 155, clientY: 115 });
+      Object.defineProperty(moveEvt, 'pointerId', { value: 1 });
+      previewWrap?.dispatchEvent(moveEvt);
+    });
+    expect(previewFrame?.style.transform).toContain('translate(35px, -25px)');
+    act(() => {
+      const upEvt = new MouseEvent('pointerup', { bubbles: true, clientX: 155, clientY: 115 });
+      Object.defineProperty(upEvt, 'pointerId', { value: 1 });
+      previewWrap?.dispatchEvent(upEvt);
+    });
+
+    // Zoom out back to 1x resets pan cleanly; zoom in + reset button also resets cleanly
+    act(() => {
+      zoomOutBtn?.click();
+    });
+    expect(resetZoomBtn?.textContent).toBe('Fit');
+    expect(previewFrame?.style.transform).toBe('');
+
+    act(() => {
+      zoomInBtn?.click();
+    });
+    expect(resetZoomBtn?.textContent).toBe('150%');
+    act(() => {
+      resetZoomBtn?.click();
+    });
+    expect(resetZoomBtn?.textContent).toBe('Fit');
+
     const selects = [...container.querySelectorAll<HTMLSelectElement>('select')];
     expect(selects.length).toBe(2);
     act(() => {
@@ -347,7 +431,7 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('triggers SVG download, PNG export (including error cases), and Print/Save PDF actions', () => {
+  it('triggers SVG download, PNG export (preserving button label while busy + error cases), and Print/Save PDF actions', () => {
     const bundle = createTestBundle(true);
     const createObjectURL = vi.fn(() => 'blob:mock-url');
     const revokeObjectURL = vi.fn();
@@ -399,6 +483,33 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
       cb(new Blob(['png'], { type: 'image/png' }));
     });
 
+    // Deferred image load verifies button label remains intact ('Download Print PNG') during export
+    let pendingImgLoad: (() => void) | null = null;
+    class MockDeferredImage {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_val: string) {
+        pendingImgLoad = () => this.onload?.();
+      }
+    }
+    globalThis.Image = MockDeferredImage as unknown as typeof Image;
+
+    act(() => {
+      pngBtn?.click();
+    });
+    expect(pngBtn?.textContent).toBe('Download Print PNG');
+    expect(pngBtn?.getAttribute('aria-busy')).toBe('true');
+    expect(pngBtn?.disabled).toBe(true);
+    expect(container.textContent).toContain('Rendering high-resolution PNG…');
+
+    act(() => {
+      pendingImgLoad?.();
+    });
+    expect(drawImage).toHaveBeenCalled();
+    expect(pngBtn?.textContent).toBe('Download Print PNG');
+    expect(pngBtn?.getAttribute('aria-busy')).toBeNull();
+    expect(container.textContent).toContain('Downloaded kinloom-spacetime-tapestry-48x30.png');
+
     class MockSuccessImage {
       onload: (() => void) | null = null;
       onerror: (() => void) | null = null;
@@ -407,12 +518,6 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
       }
     }
     globalThis.Image = MockSuccessImage as unknown as typeof Image;
-
-    act(() => {
-      pngBtn?.click();
-    });
-    expect(drawImage).toHaveBeenCalled();
-    expect(container.textContent).toContain('Downloaded kinloom-spacetime-tapestry-48x30.png');
 
     // Null blob branch
     toBlobSpy.mockImplementationOnce((cb) => {
@@ -494,6 +599,7 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
     });
     expect(container.querySelector('dialog')).toBeNull();
   });
+
   it('handles fetch network rejections and missing content-type headers gracefully', async () => {
     const bundle = createTestBundle(true, true);
     let callIdx = 0;

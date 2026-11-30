@@ -1399,3 +1399,273 @@ describe('Plate I Canterbury Roll barycenter, multi-spouse, and marginalia invar
     expect(res.svg).toContain('feTurbulence');
   });
 });
+
+describe('145-person 7-generation stress topology, typographic craft, and preparedArchive reuse', () => {
+  it('renders all 5 plates cleanly on a 145-person multi-marriage hyphenated-name stress archive and reuses preparedArchive identically', () => {
+    const places: Place[] = [
+      makePlace({
+        id: 'pl_nl',
+        name: 'Netherlands',
+        full_name: 'Netherlands',
+        place_type: 'country',
+        lat: 52.1,
+        lng: 4.5,
+      }),
+      makePlace({
+        id: 'pl_leiden',
+        name: 'Leiden',
+        full_name: 'Leiden, Netherlands',
+        place_type: 'town',
+        parent_id: 'pl_nl',
+        lat: 52.16,
+        lng: 4.49,
+      }),
+      makePlace({
+        id: 'pl_mi',
+        name: 'Michigan',
+        full_name: 'Michigan, USA',
+        place_type: 'state',
+        lat: 43.0,
+        lng: -85.6,
+      }),
+      makePlace({
+        id: 'pl_hudsonville',
+        name: 'Hudsonville',
+        full_name: 'Hudsonville, Michigan',
+        place_type: 'town',
+        parent_id: 'pl_mi',
+        lat: 42.87,
+        lng: -85.86,
+      }),
+      makePlace({
+        id: 'pl_holland',
+        name: 'Holland',
+        full_name: 'Holland, Michigan',
+        place_type: 'town',
+        parent_id: 'pl_mi',
+        lat: 42.79,
+        lng: -86.11,
+      }),
+    ];
+
+    const genSizes = [8, 14, 24, 34, 32, 20, 13];
+    const branches = ['stout', 'rairdon', 'vanderbilt', 'leeuwenhoek', 'aldridge', 'vermeer'];
+    const people: Person[] = [];
+    const kinship: KinshipEdge[] = [];
+    const events: ArchiveEvent[] = [];
+    const genBuckets: string[][] = [];
+
+    let counter = 0;
+    genSizes.forEach((count, gIdx) => {
+      const bucket: string[] = [];
+      const baseBirth = 1735 + gIdx * 32;
+      for (let i = 0; i < count; i += 1) {
+        counter += 1;
+        const id = `p_stress_${counter}`;
+        bucket.push(id);
+        const isFocal = gIdx === 3 && i === 0;
+        const isFocalSpouse = gIdx === 3 && i === 1;
+        people.push(
+          makePerson({
+            id,
+            full_name: isFocal
+              ? 'Catherine Elizabeth van der Berg-Stout'
+              : isFocalSpouse
+                ? 'Hendrikus Johannes VanderBilt-Rairdon'
+                : `Person${counter} Margaretha van der Berg-Stout`,
+            branch: branches[(counter + gIdx) % branches.length],
+            birth_year: baseBirth + (i % 11),
+            death_year: baseBirth + 64 + (i % 9),
+            birth_edtf: i % 5 === 0 ? `${baseBirth + (i % 11)}~` : String(baseBirth + (i % 11)),
+            death_edtf: i % 6 === 0 ? `${baseBirth + 64 + (i % 9)}?` : String(baseBirth + 64 + (i % 9)),
+            primary_place_id: gIdx < 2 ? 'pl_leiden' : i % 2 === 0 ? 'pl_holland' : 'pl_hudsonville',
+            portrait_url: i % 4 === 0 ? `/media/p_${counter}.jpg` : null,
+            event_count: isFocal ? 18 : 2,
+          })
+        );
+      }
+      for (let i = 0; i + 1 < bucket.length; i += 2) {
+        kinship.push({
+          from: bucket[i] as string,
+          to: bucket[i + 1] as string,
+          relation: 'spouse',
+        });
+      }
+      // Cross-tier and multi-marriage stress edges
+      if (bucket.length >= 5) {
+        kinship.push({
+          from: bucket[0] as string,
+          to: bucket[4] as string,
+          relation: 'spouse',
+        });
+      }
+      if (gIdx > 0) {
+        const prev = genBuckets[gIdx - 1] as string[];
+        bucket.forEach((childId, cIdx) => {
+          const pIdx = ((cIdx * 2) % Math.max(1, prev.length - 1)) & ~1;
+          const p1 = prev[pIdx];
+          const p2 = prev[pIdx + 1];
+          if (p1) kinship.push({ from: p1, to: childId, relation: 'parent' });
+          if (p2 && cIdx % 4 !== 3) kinship.push({ from: p2, to: childId, relation: 'parent' });
+        });
+      }
+      events.push(
+        makeEvent({
+          id: `ev_stress_${gIdx}`,
+          title: `Removal of the "Old Colony" Weaver's Guild (${baseBirth + 20}-${baseBirth + 24})`,
+          summary: `In '${String(baseBirth + 20).slice(-2)}, Catherine's household settled "New Groningen" -- establishing weaver's looms across Ottawa County.`,
+          scope: gIdx % 2 === 0 ? 'national' : 'family',
+          category: 'migration',
+          year: baseBirth + 20,
+          place_id: gIdx < 2 ? 'pl_leiden' : 'pl_hudsonville',
+          severity_rank: 5,
+          participants: [{ person_id: bucket[0] as string, role: 'principal' }],
+        })
+      );
+      genBuckets.push(bucket);
+    });
+
+    const stressBundle: ArchiveBundle = {
+      meta: {
+        build_mode: 'public',
+        generated_at: '2026-01-01T00:00:00Z',
+        counts: {
+          people: people.length,
+          living_redacted: 0,
+          events: events.length,
+          residence_spans: 0,
+          places: places.length,
+          sources: 0,
+        },
+      },
+      people,
+      events,
+      residence_spans: [],
+      places,
+      place_ancestors: {
+        pl_leiden: ['pl_nl'],
+        pl_hudsonville: ['pl_mi'],
+        pl_holland: ['pl_mi'],
+      },
+      kinship,
+      sources: [],
+    };
+
+    const options = {
+      focalPersonId: genBuckets[3]?.[0],
+      archiveTitle: "The van der Berg-Stout & VanderBilt-Rairdon Family's Archive",
+    };
+
+    const prepared = preparePrintArchive(stressBundle, options);
+    expect(prepared.stats.peopleCount).toBe(145);
+    expect(prepared.title).toContain('Family’s Archive');
+
+    for (const presetMeta of ARCHIVAL_WALL_PRINT_PRESETS) {
+      const standalone = renderArchivalWallPrint(stressBundle, {
+        ...options,
+        preset: presetMeta.id,
+      });
+      const fromPrepared = renderArchivalWallPrint(stressBundle, {
+        ...options,
+        preset: presetMeta.id,
+        preparedArchive: prepared,
+      });
+
+      expect(fromPrepared.svg).toBe(standalone.svg);
+      expect(standalone.svg).toContain('font-variant-numeric="tabular-nums"');
+      expect(standalone.svg).toContain('paint-order="stroke fill"');
+      // Lifespan and year spans use true en-dash (U+2013), never double hyphens
+      expect(standalone.svg).toContain('–');
+      expect(standalone.svg).not.toContain('--');
+    }
+
+    // Spacetime Tapestry preserves straight coordinate primes (°, ') on graticules and straight " on scale inches,
+    // while Canterbury Roll converts prose quotes/apostrophes into true bookplate curly quotes.
+    const tapestry = renderArchivalWallPrint(stressBundle, {
+      ...options,
+      preset: 'spacetime-tapestry',
+      preparedArchive: prepared,
+    });
+    expect(tapestry.svg).toMatch(/\d+°\d{2}(?:&#39;|')[NSWE]/);
+    expect(tapestry.svg).toContain('Minard’s');
+
+    const roll = renderArchivalWallPrint(stressBundle, {
+      ...options,
+      preset: 'canterbury-roll',
+      preparedArchive: prepared,
+    });
+    expect(roll.svg).toContain('“New');
+    expect(roll.svg).toContain('Groningen” —');
+    expect(roll.svg).toContain('‘55');
+    expect(roll.svg).toContain('weaver’s');
+  });
+
+  it('wraps multi-word Priestley branch titles and adapts ultra-compact band headers cleanly', () => {
+    const people: ArchiveBundle['people'] = [
+      makePerson({
+        id: 'p_amp_1',
+        full_name: 'Hendrik Van der Berg & Stout',
+        given_name: 'Hendrik',
+        surname: 'Van der Berg & Stout',
+        birth_edtf: '1810',
+        death_edtf: '1882',
+      }),
+      makePerson({
+        id: 'p_long_1',
+        full_name: 'Cornelia Featherstonehaugh Smythe',
+        given_name: 'Cornelia',
+        surname: 'Featherstonehaugh Smythe',
+        birth_edtf: '',
+        death_edtf: '',
+      }),
+    ];
+    for (let i = 0; i < 85; i += 1) {
+      people.push(
+        makePerson({
+          id: `p_dense_${i}`,
+          full_name: `Willem Bakker ${i + 1}`,
+          given_name: `Willem ${i + 1}`,
+          surname: 'Bakker',
+          birth_edtf: '1820',
+          death_edtf: '1890',
+        })
+      );
+    }
+
+    const bundle: ArchiveBundle = {
+      meta: {
+        build_mode: 'public',
+        generated_at: '2026-01-01T00:00:00Z',
+        counts: {
+          people: people.length,
+          living_redacted: 0,
+          events: 0,
+          residence_spans: 0,
+          places: 0,
+          sources: 0,
+        },
+      },
+      people,
+      events: [],
+      residence_spans: [],
+      places: [],
+      place_ancestors: {},
+      kinship: [],
+      sources: [],
+    };
+
+    const spacious = renderArchivalWallPrint(
+      { ...bundle, people: bundle.people.slice(0, 2) },
+      { preset: 'priestley-biography', size: '36x24' }
+    );
+    expect(spacious.svg).toContain('VAN DER BERG &amp;');
+    expect(spacious.svg).toContain('STOUT');
+    expect(spacious.svg).toContain('FEATHERSTONEHAUGH');
+
+    const ultraCompact = renderArchivalWallPrint(bundle, {
+      preset: 'priestley-biography',
+      size: '36x24',
+    });
+    expect(ultraCompact.svg).toContain('1 Life');
+  });
+});
