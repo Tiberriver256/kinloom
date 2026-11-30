@@ -153,6 +153,17 @@
   color: var(--text-primary);
 }
 
+.bp-info-box {
+  margin-top: 10px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--diff-add-fg);
+  border-radius: var(--radius-sm);
+  background: var(--surface-card);
+  font-size: var(--text-xs);
+  color: var(--text-primary);
+}
+
 .bp-actions-row {
   display: flex;
   flex-wrap: wrap;

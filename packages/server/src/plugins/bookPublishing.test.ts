@@ -29,12 +29,15 @@ import {
   type BookPhysicalSpec,
   BookPrivacyError,
   type BookShippingAddress,
+  CLOUDFLARE_BROWSER_BINDING_PDF_ENDPOINT,
+  type CloudflareBrowserBinding,
   compileArchivalBook,
   computeCoverDimensionsOffline,
   computeInsideGutterIn,
   computeInteriorGeometry,
   computeOfflineSpineWidthIn,
   createBookPublishingServerPlugin,
+  createCloudflareBrowserBindingPdfRenderer,
   createCloudflareBrowserPdfRenderer,
   createDeterministicPdfRenderer,
   createLuluBookPublisherAdapter,
@@ -1571,5 +1574,333 @@ describe('createBookPublishingServerPlugin off-by-default isolation, RBAC, secre
     expect(((await compileRes.json()) as { error: { code: string } }).error.code).toBe(
       'PDF_RENDERER_NOT_CONFIGURED'
     );
+  });
+
+  it('renders interior and cover PDFs via createCloudflareBrowserBindingPdfRenderer with zero token and surfaces binding HTTP errors', async () => {
+    const { bundle, siteConfig } = makeSyntheticBundle();
+    const compiled = compileArchivalBook({
+      bundle,
+      siteConfig,
+      options: { edition: 'public', acknowledgeReviewFlags: true },
+    });
+
+    const calls: Array<{
+      url: string;
+      method: string | undefined;
+      auth: string | null;
+      contentType: string | null;
+      body: {
+        html: string;
+        gotoOptions: { waitUntil: string };
+        pdfOptions: {
+          preferCSSPageSize: boolean;
+          printBackground: boolean;
+          width: string;
+          height: string;
+          margin: Record<string, string>;
+        };
+      };
+    }> = [];
+
+    const stubBinding: CloudflareBrowserBinding = {
+      async fetch(input, init) {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        const headers = new Headers(init?.headers);
+        calls.push({
+          url,
+          method: init?.method,
+          auth: headers.get('authorization'),
+          contentType: headers.get('content-type'),
+          body: JSON.parse(String(init?.body ?? '{}')),
+        });
+        return new Response(new TextEncoder().encode('%PDF-1.4\n%binding-ok\n%%EOF'), {
+          status: 200,
+          headers: { 'content-type': 'application/pdf' },
+        });
+      },
+    };
+
+    const renderer = createCloudflareBrowserBindingPdfRenderer({ binding: stubBinding });
+    expect(renderer.adapterKind).toBe('cloudflare-browser-binding');
+
+    const interiorBytes = await renderer.renderInterior(compiled);
+    const coverBytes = await renderer.renderCover(compiled);
+    expect(new TextDecoder().decode(interiorBytes)).toContain('%binding-ok');
+    expect(new TextDecoder().decode(coverBytes)).toContain('%binding-ok');
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.url).toBe(CLOUDFLARE_BROWSER_BINDING_PDF_ENDPOINT);
+    expect(calls[0]?.method).toBe('POST');
+    expect(calls[0]?.auth).toBeNull();
+    expect(calls[0]?.contentType).toBe('application/json');
+    expect(calls[0]?.body.gotoOptions).toEqual({ waitUntil: 'load' });
+    expect(calls[0]?.body.pdfOptions).toEqual({
+      preferCSSPageSize: true,
+      printBackground: true,
+      width: `${compiled.report.interiorGeometry.bleedWidthIn}in`,
+      height: `${compiled.report.interiorGeometry.bleedHeightIn}in`,
+      margin: { top: '0in', right: '0in', bottom: '0in', left: '0in' },
+    });
+    expect(calls[1]?.body.pdfOptions.width).toBe(`${compiled.report.coverDimensions.totalWidthIn}in`);
+    expect(calls[1]?.body.pdfOptions.height).toBe(`${compiled.report.coverDimensions.totalHeightIn}in`);
+
+    // Custom endpointUrl and overrideCoverDimensions
+    let customUrlSeen = '';
+    const customRenderer = createCloudflareBrowserBindingPdfRenderer({
+      binding: {
+        async fetch(input) {
+          customUrlSeen = typeof input === 'string' ? input : input.toString();
+          return new Response(new TextEncoder().encode('%PDF-1.4\n%%EOF'), { status: 200 });
+        },
+      },
+      endpointUrl: 'https://custom.browser.internal/pdf',
+    });
+    await customRenderer.renderCover(compiled, compiled.report.coverDimensions);
+    expect(customUrlSeen).toBe('https://custom.browser.internal/pdf');
+
+    // Non-OK response error handling (with body text and with rejecting .text())
+    const failingBinding: CloudflareBrowserBinding = {
+      async fetch() {
+        return new Response('browser isolate overloaded', { status: 502 });
+      },
+    };
+    const failingRenderer = createCloudflareBrowserBindingPdfRenderer({ binding: failingBinding });
+    await expect(failingRenderer.renderInterior(compiled)).rejects.toThrow(
+      'Cloudflare Browser Binding PDF request failed (502): browser isolate overloaded'
+    );
+
+    const unreadableErrorBinding: CloudflareBrowserBinding = {
+      async fetch() {
+        return {
+          ok: false,
+          status: 500,
+          text: async () => {
+            throw new Error('stream closed');
+          },
+        } as unknown as Response;
+      },
+    };
+    const unreadableRenderer = createCloudflareBrowserBindingPdfRenderer({
+      binding: unreadableErrorBinding,
+    });
+    await expect(unreadableRenderer.renderInterior(compiled)).rejects.toThrow(
+      'Cloudflare Browser Binding PDF request failed (500): '
+    );
+  });
+
+  it('resolves PDF renderer with precedence: explicit pdfRenderer > REST API token > native browserBinding > unconfigured', async () => {
+    const siteConfig = makeSyntheticSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    await seedInMemoryRepo(ports);
+    await ports.repository.upsertUser({
+      email: 'admin@archive.example',
+      display_name: 'Archive Admin',
+      role: 'admin',
+      added_by: 'system',
+      added_at: '2026-11-27T10:00:00.000Z',
+      last_login_at: '2026-11-27T10:00:00.000Z',
+    });
+    const adminCookie = await createSessionCookie({
+      clock: ports.clock,
+      email: 'admin@archive.example',
+      role: 'admin',
+      displayName: 'Archive Admin',
+    });
+
+    let bindingCalls = 0;
+    let restCalls = 0;
+    const stubBinding: CloudflareBrowserBinding = {
+      async fetch() {
+        bindingCalls += 1;
+        return new Response(new TextEncoder().encode('%PDF-1.4\n%from-binding\n%%EOF'), {
+          status: 200,
+          headers: { 'content-type': 'application/pdf' },
+        });
+      },
+    };
+    const stubRestFetch: typeof fetch = async () => {
+      restCalls += 1;
+      return new Response(new TextEncoder().encode('%PDF-1.4\n%from-rest\n%%EOF'), {
+        status: 200,
+        headers: { 'content-type': 'application/pdf' },
+      });
+    };
+
+    // 1. Native browserBinding present via options (no REST token) -> cloudflare-browser-binding
+    const bindingPlugin = createBookPublishingServerPlugin({
+      browserBinding: stubBinding,
+      fetchImpl: stubRestFetch,
+    });
+    const bindingServer = createKinloomServer({
+      siteConfig,
+      ports: { ...ports, plugins: [bindingPlugin] },
+      sessionSecret: SESSION_SECRET,
+    });
+
+    const stBinding = (await (
+      await bindingServer.fetch(
+        new Request(`https://archive.example${BOOK_PUBLISHING_STATUS_ROUTE}`, {
+          headers: { cookie: adminCookie },
+        })
+      )
+    ).json()) as { pdf_renderer: string };
+    expect(stBinding.pdf_renderer).toBe('cloudflare-browser-binding');
+
+    const roBinding = await bindingPlugin.getReadonlySettings?.({
+      siteConfig,
+      ports,
+      mode: 'private',
+      values: {},
+      configuredSecrets: {},
+    });
+    expect(roBinding?.['pdf_renderer']).toBe('cloudflare-browser-binding');
+    expect(String(roBinding?.['configured_credentials'])).toContain('env.BROWSER (native Worker binding)');
+
+    const liveBindingStatus = await bindingPlugin.getStatus?.({ siteConfig, ports, mode: 'private' });
+    expect(liveBindingStatus?.detail).toContain('renderer=cloudflare-browser-binding');
+
+    const compileBindingRes = await bindingServer.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          cookie: adminCookie,
+          origin: 'https://archive.example',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ title: 'Binding Edition', edition: 'public' }),
+      })
+    );
+    expect(compileBindingRes.status).toBe(200);
+    expect(((await compileBindingRes.json()) as { renderer: string }).renderer).toBe(
+      'cloudflare-browser-binding'
+    );
+    expect(bindingCalls).toBe(2);
+    expect(restCalls).toBe(0);
+
+    // 2. REST API token configured in Admin Settings takes precedence over native browserBinding
+    const saveRestRes = await bindingServer.fetch(
+      new Request(`https://archive.example/api/admin/plugin-settings/${BOOK_PUBLISHING_PLUGIN_ID}`, {
+        method: 'PUT',
+        headers: {
+          cookie: adminCookie,
+          origin: 'https://archive.example',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          values: { cloudflare_account_id: 'cf-acct-999' },
+          secrets: {
+            cloudflare_browser_api_token: { action: 'set', value: 'cf-token-override' },
+          },
+        }),
+      })
+    );
+    expect(saveRestRes.status).toBe(200);
+
+    const roRestWins = await bindingPlugin.getReadonlySettings?.({
+      siteConfig,
+      ports,
+      mode: 'private',
+      values: { cloudflare_account_id: 'cf-acct-999' },
+      configuredSecrets: { cloudflare_browser_api_token: true },
+    });
+    expect(roRestWins?.['pdf_renderer']).toBe('cloudflare-browser-rendering');
+    expect(String(roRestWins?.['configured_credentials'])).not.toContain('env.BROWSER');
+
+    const compileRestRes = await bindingServer.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          cookie: adminCookie,
+          origin: 'https://archive.example',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ title: 'REST Precedence Edition', edition: 'public' }),
+      })
+    );
+    expect(compileRestRes.status).toBe(200);
+    expect(((await compileRestRes.json()) as { renderer: string }).renderer).toBe(
+      'cloudflare-browser-rendering'
+    );
+    expect(bindingCalls).toBe(2);
+    expect(restCalls).toBe(2);
+
+    // 3. Explicit pdfRenderer override takes precedence over both REST API token and browserBinding
+    const overridePlugin = createBookPublishingServerPlugin({
+      pdfRenderer: createDeterministicPdfRenderer(),
+      browserBinding: stubBinding,
+      fetchImpl: stubRestFetch,
+    });
+    const overrideServer = createKinloomServer({
+      siteConfig,
+      ports: { ...ports, plugins: [overridePlugin] },
+      sessionSecret: SESSION_SECRET,
+    });
+    const compileOverrideRes = await overrideServer.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          cookie: adminCookie,
+          origin: 'https://archive.example',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ title: 'Override Edition', edition: 'public' }),
+      })
+    );
+    expect(compileOverrideRes.status).toBe(200);
+    expect(((await compileOverrideRes.json()) as { renderer: string }).renderer).toBe('deterministic-pdf');
+    expect(bindingCalls).toBe(2);
+    expect(restCalls).toBe(2);
+
+    // 4. Zero-arg plugin picks up ports.browserBinding automatically (Cloudflare Worker env.BROWSER wiring)
+    const portsOnlyPorts = createInMemoryServerPorts(siteConfig);
+    await seedInMemoryRepo(portsOnlyPorts);
+    await portsOnlyPorts.repository.upsertUser({
+      email: 'admin@archive.example',
+      display_name: 'Archive Admin',
+      role: 'admin',
+      added_by: 'system',
+      added_at: '2026-11-27T10:00:00.000Z',
+      last_login_at: '2026-11-27T10:00:00.000Z',
+    });
+    let portBindingCalls = 0;
+    const portBinding: CloudflareBrowserBinding = {
+      async fetch() {
+        portBindingCalls += 1;
+        return new Response(new TextEncoder().encode('%PDF-1.4\n%from-port-binding\n%%EOF'), {
+          status: 200,
+          headers: { 'content-type': 'application/pdf' },
+        });
+      },
+    };
+    const zeroArgPlugin = createBookPublishingServerPlugin();
+    const portWiredPorts = { ...portsOnlyPorts, browserBinding: portBinding, plugins: [zeroArgPlugin] };
+    const portWiredServer = createKinloomServer({
+      siteConfig,
+      ports: portWiredPorts,
+      sessionSecret: SESSION_SECRET,
+    });
+    const portStatusRes = await portWiredServer.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_STATUS_ROUTE}`, {
+        headers: { cookie: adminCookie },
+      })
+    );
+    expect(((await portStatusRes.json()) as { pdf_renderer: string }).pdf_renderer).toBe(
+      'cloudflare-browser-binding'
+    );
+    const portCompileRes = await portWiredServer.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          cookie: adminCookie,
+          origin: 'https://archive.example',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ title: 'Worker Port Binding Edition', edition: 'public' }),
+      })
+    );
+    expect(portCompileRes.status).toBe(200);
+    expect(((await portCompileRes.json()) as { renderer: string }).renderer).toBe(
+      'cloudflare-browser-binding'
+    );
+    expect(portBindingCalls).toBe(2);
   });
 });

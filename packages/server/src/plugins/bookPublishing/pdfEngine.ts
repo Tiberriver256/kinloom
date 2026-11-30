@@ -1300,6 +1300,17 @@ export function inspectPdfPrepress(bytes: Uint8Array): InspectedPdfPrepress {
   };
 }
 
+export const CLOUDFLARE_BROWSER_BINDING_PDF_ENDPOINT = 'https://browser.cloudflare.internal/pdf';
+
+export interface CloudflareBrowserBinding {
+  fetch(input: Request | string | URL, init?: RequestInit): Promise<Response>;
+}
+
+export interface CloudflareBrowserBindingPdfRendererOptions {
+  readonly binding: CloudflareBrowserBinding;
+  readonly endpointUrl?: string;
+}
+
 export interface CloudflareBrowserPdfRendererOptions {
   readonly accountId: string;
   readonly apiToken: string;
@@ -1313,6 +1324,20 @@ function trimTrailingSlashes(value: string): string {
     end -= 1;
   }
   return end === value.length ? value : value.slice(0, end);
+}
+
+function buildCloudflareBrowserPdfPayload(html: string, widthIn: number, heightIn: number) {
+  return {
+    html,
+    gotoOptions: { waitUntil: 'load' },
+    pdfOptions: {
+      preferCSSPageSize: true,
+      printBackground: true,
+      width: `${widthIn}in`,
+      height: `${heightIn}in`,
+      margin: { top: '0in', right: '0in', bottom: '0in', left: '0in' },
+    },
+  };
 }
 
 /**
@@ -1333,17 +1358,7 @@ export function createCloudflareBrowserPdfRenderer(
         authorization: `Bearer ${options.apiToken}`,
         'content-type': 'application/json',
       },
-      body: JSON.stringify({
-        html,
-        gotoOptions: { waitUntil: 'load' },
-        pdfOptions: {
-          preferCSSPageSize: true,
-          printBackground: true,
-          width: `${widthIn}in`,
-          height: `${heightIn}in`,
-          margin: { top: '0in', right: '0in', bottom: '0in', left: '0in' },
-        },
-      }),
+      body: JSON.stringify(buildCloudflareBrowserPdfPayload(html, widthIn, heightIn)),
     });
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
@@ -1356,6 +1371,48 @@ export function createCloudflareBrowserPdfRenderer(
 
   return {
     adapterKind: 'cloudflare-browser-rendering',
+    async renderInterior(doc: CompiledBookDocument): Promise<Uint8Array> {
+      const geom = doc.report.interiorGeometry;
+      return renderHtmlToPdf(doc.interiorHtml, geom.bleedWidthIn, geom.bleedHeightIn);
+    },
+    async renderCover(
+      doc: CompiledBookDocument,
+      overrideCoverDimensions?: CoverDimensionsResult
+    ): Promise<Uint8Array> {
+      const dims = overrideCoverDimensions ?? doc.report.coverDimensions;
+      return renderHtmlToPdf(doc.coverHtml, dims.totalWidthIn, dims.totalHeightIn);
+    },
+  };
+}
+
+/**
+ * Native Cloudflare Workers Browser Rendering binding (`env.BROWSER`) PDF adapter.
+ * Calls the bound Worker Browser Rendering service directly with zero API token configuration.
+ */
+export function createCloudflareBrowserBindingPdfRenderer(
+  options: CloudflareBrowserBindingPdfRendererOptions
+): PdfRendererPort {
+  const endpoint = options.endpointUrl ?? CLOUDFLARE_BROWSER_BINDING_PDF_ENDPOINT;
+
+  async function renderHtmlToPdf(html: string, widthIn: number, heightIn: number): Promise<Uint8Array> {
+    const res = await options.binding.fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(buildCloudflareBrowserPdfPayload(html, widthIn, heightIn)),
+    });
+    if (!res.ok) {
+      const detail = await res.text().catch(() => '');
+      throw new Error(
+        `Cloudflare Browser Binding PDF request failed (${res.status}): ${detail.slice(0, 240)}`
+      );
+    }
+    return new Uint8Array(await res.arrayBuffer());
+  }
+
+  return {
+    adapterKind: 'cloudflare-browser-binding',
     async renderInterior(doc: CompiledBookDocument): Promise<Uint8Array> {
       const geom = doc.report.interiorGeometry;
       return renderHtmlToPdf(doc.interiorHtml, geom.bleedWidthIn, geom.bleedHeightIn);

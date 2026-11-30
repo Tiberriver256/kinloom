@@ -40,7 +40,11 @@ export {
   type StoredBookJobRow,
 } from './bookPublishing/jobsStore.js';
 export {
+  CLOUDFLARE_BROWSER_BINDING_PDF_ENDPOINT,
+  type CloudflareBrowserBinding,
+  type CloudflareBrowserBindingPdfRendererOptions,
   type CloudflareBrowserPdfRendererOptions,
+  createCloudflareBrowserBindingPdfRenderer,
   createCloudflareBrowserPdfRenderer,
   createDeterministicPdfRenderer,
   encodePdfLiteralString,
