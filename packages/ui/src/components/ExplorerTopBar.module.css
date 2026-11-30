@@ -163,7 +163,8 @@
 .nav-pill:global(.active) {
   color: var(--radar-copresence);
   border-bottom-color: var(--radar-copresence);
-  font-weight: 500;
+  font-weight: 600;
+  letter-spacing: -0.006em;
 }
 
 .topbar-utility-btn {
@@ -530,7 +531,8 @@
   }
 
   .nav-pill:global(.active) {
-    font-weight: 500;
+    font-weight: 600;
+    letter-spacing: -0.006em;
     color: var(--radar-copresence);
   }
 

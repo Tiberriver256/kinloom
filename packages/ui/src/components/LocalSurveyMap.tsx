@@ -105,8 +105,8 @@ const LocalSurveyMapComponent: React.FC<LocalSurveyMapProps> = ({
 
   const compassBox = useMemo<SurveyBox>(() => ({ x1: width - 34, x2: width - 2, y1: 2, y2: 34 }), [width]);
 
-  const neighborFontSize = isNarrow ? 10.5 : 11.5;
-  const edgeBadgeFontSize = compact ? 9.5 : isNarrow ? 10.5 : 11.5;
+  const neighborFontSize = 12.5;
+  const edgeBadgeFontSize = compact ? 9.5 : 12.5;
   const hitRadius = !compact && isNarrow ? MOBILE_SVG_HIT_RADIUS : MIN_SVG_HIT_RADIUS;
   const pinSeparation = !compact && isNarrow ? hitRadius * 2 + 4 : MIN_INTERACTIVE_PIN_SEPARATION;
 
@@ -489,7 +489,7 @@ const LocalSurveyMapComponent: React.FC<LocalSurveyMapProps> = ({
           x={centerPlacement.x}
           y={centerPlacement.titleY}
           textAnchor={centerPlacement.anchor}
-          fontSize={compact ? '11.5' : isNarrow ? '12' : '13'}
+          fontSize={compact ? '11.5' : '13'}
           fontWeight="700"
           fontFamily="var(--font-ui)"
           fill="var(--surface-header)"
@@ -502,7 +502,13 @@ const LocalSurveyMapComponent: React.FC<LocalSurveyMapProps> = ({
         </text>
 
         {!compact && (
-          <g className={'survey-scale-bar'} transform={`translate(10, ${height - 10})`} pointerEvents="none">
+          // biome-ignore lint/a11y/noAriaHiddenOnFocusable: decorative SVG scale bar
+          <g
+            className={'survey-scale-bar'}
+            transform={`translate(10, ${height - 10})`}
+            aria-hidden="true"
+            pointerEvents="none"
+          >
             <line x1={0} y1={0} x2={scaleBarPx} y2={0} stroke="var(--text-secondary)" strokeWidth="1.2" />
             <line x1={0} y1={-3} x2={0} y2={2} stroke="var(--text-secondary)" strokeWidth="1.2" />
             <line

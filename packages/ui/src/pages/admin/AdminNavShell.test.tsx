@@ -61,7 +61,10 @@ const LocationProbe: React.FC = () => {
   );
 };
 
-async function mountAdmin(initialEntry: string, adminClient: AdminDataSource): Promise<HTMLDivElement> {
+async function mountAdmin(
+  initialEntry: string | readonly string[],
+  adminClient: AdminDataSource
+): Promise<HTMLDivElement> {
   const plainDataSource: ArchiveDataSource = {
     loadArchive: async () => ({ bundle: testBundle, etag: '"r1"', notModified: false }),
     loadReadings: async () => null,
@@ -72,7 +75,7 @@ async function mountAdmin(initialEntry: string, adminClient: AdminDataSource): P
   const root = createRoot(c);
   await act(async () => {
     root.render(
-      <MemoryRouter initialEntries={[initialEntry]}>
+      <MemoryRouter initialEntries={typeof initialEntry === 'string' ? [initialEntry] : [...initialEntry]}>
         <ArchiveProvider
           siteConfig={siteConfig}
           initialBundle={testBundle}
@@ -157,8 +160,8 @@ describe('AdminPage structured tab navigation & URL state (#128)', () => {
     getChangelogs: async () => sampleChangelogs,
   };
 
-  it('defaults to People & Access without rewriting initial /admin URL, pushes ?tab= history on interaction, and supports Back navigation', async () => {
-    const c = await mountAdmin('/admin', adminClient);
+  it('defaults to People & Access without rewriting initial /admin URL, replaces ?tab= in-place, and exits /admin cleanly on Back', async () => {
+    const c = await mountAdmin(['/person/abraham-lincoln-1809', '/admin'], adminClient);
 
     const probe = () => c.querySelector('[data-testid="admin-location-probe"]')?.textContent ?? '';
     expect(probe()).toBe('/admin');
@@ -181,9 +184,9 @@ describe('AdminPage structured tab navigation & URL state (#128)', () => {
     expect(probe()).toBe('/admin?tab=updates');
 
     act(() => {
-      c.querySelector<HTMLButtonElement>('[data-testid="admin-go-back"]')?.click();
+      accessTab?.click();
     });
-    expect(probe()).toBe('/admin');
+    expect(probe()).toBe('/admin?tab=access');
     expect(accessTab?.getAttribute('aria-selected')).toBe('true');
 
     act(() => {

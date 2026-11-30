@@ -156,7 +156,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
         (params) => {
           params.set('tab', nextTab);
         },
-        { replace: false, clearHash: true }
+        { replace: true, clearHash: true }
       );
     },
     [activeTab, location.hash, searchParams, updateUrlParams]

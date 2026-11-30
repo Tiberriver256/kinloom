@@ -129,7 +129,7 @@ const LightboxHarness: React.FC<{
 describe('PersonProfileHeader lifespan typography, PersonMediaLightbox & ArchivalPhotoFrame', () => {
   it('formats person header lifespans with true typographic en-dashes across year-only, full ISO, and unknown dates', () => {
     expect(formatPersonHeaderLifespan('1622', '1690')).toBe('1622–1690');
-    expect(formatPersonHeaderLifespan('1809-02-12', '1865-04-15')).toBe('1809-02-12 – 1865-04-15');
+    expect(formatPersonHeaderLifespan('1809-02-12', '1865-04-15')).toBe('1809-02-12 — 1865-04-15');
     expect(formatPersonHeaderLifespan('', '')).toBe('?–?');
   });
 

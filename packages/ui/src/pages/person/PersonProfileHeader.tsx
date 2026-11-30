@@ -49,7 +49,7 @@ export function formatPersonHeaderLifespan(birthEdtf?: string | null, deathEdtf?
   const death = deathEdtf?.trim() || '?';
   const hasCompoundToken =
     birth.includes('-') || death.includes('-') || birth.includes(' ') || death.includes(' ');
-  return hasCompoundToken ? `${birth} – ${death}` : `${birth}–${death}`;
+  return hasCompoundToken ? `${birth} — ${death}` : `${birth}–${death}`;
 }
 
 export const PersonProfileHeader: React.FC<PersonProfileHeaderProps> = ({
