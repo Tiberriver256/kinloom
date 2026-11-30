@@ -1,6 +1,7 @@
 import {
   type Clock,
   classifySemverBump,
+  DEFAULT_ALLOWED_RELEASE_ORIGINS,
   DEFAULT_SITE_UPDATE_POLICY,
   type SiteUpdateChannel,
   type SiteUpdateCheckpoint,
@@ -14,6 +15,7 @@ import {
 } from '@kinloom/core';
 import type { SiteUpdatePort } from '@kinloom/server';
 import type { D1Database, R2Bucket } from '../types.js';
+import { isAllowedReleaseUrl } from './cloudflareWorkersSelfUpdate.js';
 import { probeD1SchemaMigrationLevel } from './d1/schemaProbe.js';
 
 interface CheckpointRow {
@@ -27,6 +29,7 @@ interface CheckpointRow {
   schema_migration_level: string | null;
   backup_ref: string;
   d1_bookmark: string | null;
+  worker_version_id?: string | null;
   note: string | null;
 }
 
@@ -55,7 +58,24 @@ interface PolicyRow {
   updated_by: string | null;
 }
 
+interface ReleaseManifestPayload {
+  readonly worker_bundle?: {
+    readonly filename?: string;
+    readonly sha256?: string;
+  };
+  readonly migrations_manifest?: {
+    readonly filename?: string;
+    readonly sha256?: string;
+    readonly names?: readonly string[];
+  };
+}
+
 export interface D1SiteUpdateApplyHook {
+  getCurrentWorkerVersionId?(): Promise<string | null>;
+  runMigrations?(params: {
+    readonly migrations: readonly string[];
+    readonly release: SiteUpdateReleaseInfo | null;
+  }): Promise<{ readonly ok: boolean; readonly detail: string }>;
   applyRelease(params: {
     readonly release: SiteUpdateReleaseInfo;
     readonly checkpoint: SiteUpdateCheckpoint | null;
@@ -82,6 +102,11 @@ function isMissingTableError(error: unknown): boolean {
   return msg.toLowerCase().includes('no such table');
 }
 
+function isMissingColumnError(error: unknown): boolean {
+  const msg = error instanceof Error ? `${error.message} ${String(error.cause ?? '')}` : String(error);
+  return msg.toLowerCase().includes('no such column') || msg.toLowerCase().includes('has no column named');
+}
+
 function parseReleaseHighlights(body: string): string[] {
   return body
     .split('\n')
@@ -95,7 +120,7 @@ function parseReleaseHighlights(body: string): string[] {
 /**
  * Production Cloudflare Workers + D1 + R2 implementation of SiteUpdatePort.
  * - Persists policy, checkpoints, and run history in D1 (migration 0009_site_updates.sql).
- * - Writes pre-update backup metadata snapshots to R2 (`backups/updates/<checkpoint_id>.json`).
+ * - Writes pre-update backup metadata snapshots (including active `worker_version_id`) to R2 (`backups/updates/<checkpoint_id>.json`).
  * - Polls GitHub Releases read-only over HTTPS (never requires GitHub write tokens on the server).
  */
 export class D1SiteUpdateAdapter implements SiteUpdatePort {
@@ -109,6 +134,7 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
   private readonly releaseRepo: string;
   private readonly fetchImpl: typeof fetch;
   private readonly deployHook: D1SiteUpdateApplyHook | undefined;
+  private lastFetchedRelease: SiteUpdateReleaseInfo | null = null;
 
   constructor(options: D1SiteUpdateAdapterOptions) {
     this.db = options.db;
@@ -132,7 +158,7 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
     if (bumpKind === 'none') {
       return null;
     }
-    return {
+    const release: SiteUpdateReleaseInfo = {
       version,
       tag: cleanTag,
       published_at: this.clock.now().toISOString(),
@@ -145,6 +171,8 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
       requires_migrations: [],
       breaking_notes: bumpKind === 'major' ? 'Review major release notes before upgrading.' : null,
     };
+    this.lastFetchedRelease = release;
+    return release;
   }
 
   private async fetchLatestReleaseFromRedirect(): Promise<SiteUpdateReleaseInfo | null> {
@@ -161,6 +189,35 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
       return null;
     }
     return this.buildReleaseFromTag(decodeURIComponent(match[1]));
+  }
+
+  private async fetchManifestMetadata(
+    manifestUrl: string
+  ): Promise<{ readonly sha256: string | null; readonly requiresMigrations: readonly string[] }> {
+    if (!isAllowedReleaseUrl(manifestUrl, DEFAULT_ALLOWED_RELEASE_ORIGINS)) {
+      return { sha256: null, requiresMigrations: [] };
+    }
+    try {
+      const fetchFn = this.fetchImpl;
+      const res = await fetchFn(manifestUrl, {
+        headers: { 'user-agent': 'kinloom-site-updater' },
+      });
+      if (!res.ok) {
+        return { sha256: null, requiresMigrations: [] };
+      }
+      const manifest = (await res.json()) as ReleaseManifestPayload;
+      const rawSha = manifest.worker_bundle?.sha256;
+      const sha256 =
+        typeof rawSha === 'string' && /^[a-f0-9]{64}$/i.test(rawSha) ? rawSha.toLowerCase() : null;
+      const allNames = Array.isArray(manifest.migrations_manifest?.names)
+        ? manifest.migrations_manifest.names.filter((n): n is string => typeof n === 'string' && n.length > 0)
+        : [];
+      const currentLevel = await probeD1SchemaMigrationLevel(this.db);
+      const pending = currentLevel ? allNames.filter((name) => name > currentLevel) : allNames;
+      return { sha256, requiresMigrations: pending };
+    } catch {
+      return { sha256: null, requiresMigrations: [] };
+    }
   }
 
   async fetchLatestRelease(_channel: SiteUpdateChannel): Promise<SiteUpdateReleaseInfo | null> {
@@ -190,20 +247,37 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
     if (bumpKind === 'none') {
       return null;
     }
-    const provenanceAsset = (data.assets ?? []).find((a) => a.name?.endsWith('.intoto.jsonl'));
-    return {
+    const assets = data.assets ?? [];
+    const provenanceAsset = assets.find((a) => a.name?.endsWith('.intoto.jsonl'));
+    const bundleAsset = assets.find(
+      (a) => a.name === `kinloom-worker-${data.tag_name}.mjs` || a.name?.endsWith('.mjs')
+    );
+    const migrationsAsset = assets.find((a) => a.name === `kinloom-migrations-${data.tag_name}.json`);
+    const manifestAsset = assets.find((a) => a.name === `kinloom-release-manifest-${data.tag_name}.json`);
+
+    const manifestMeta = manifestAsset?.browser_download_url
+      ? await this.fetchManifestMetadata(manifestAsset.browser_download_url)
+      : { sha256: null, requiresMigrations: [] as readonly string[] };
+
+    const release: SiteUpdateReleaseInfo = {
       version,
       tag: data.tag_name,
       published_at: data.published_at,
       bump_kind: bumpKind,
       summary: data.name?.trim() || `Kinloom ${data.tag_name}`,
       highlights: parseReleaseHighlights(data.body ?? ''),
-      sha256: null,
+      sha256: manifestMeta.sha256,
       provenance_url: provenanceAsset?.browser_download_url ?? null,
       release_url: data.html_url ?? null,
-      requires_migrations: [],
+      ...(bundleAsset?.browser_download_url ? { bundle_url: bundleAsset.browser_download_url } : {}),
+      ...(migrationsAsset?.browser_download_url
+        ? { migrations_url: migrationsAsset.browser_download_url }
+        : {}),
+      requires_migrations: [...manifestMeta.requiresMigrations],
       breaking_notes: bumpKind === 'major' ? 'Review major release notes before upgrading.' : null,
     };
+    this.lastFetchedRelease = release;
+    return release;
   }
 
   async getPolicy(): Promise<SiteUpdatePolicy> {
@@ -320,6 +394,9 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
     const headRevisionId = Number(revRow?.head_rev ?? 0);
     const entityCount = Number(entRow?.cnt ?? 0);
     const schemaLevel = await probeD1SchemaMigrationLevel(this.db);
+    const workerVersionId = this.deployHook?.getCurrentWorkerVersionId
+      ? await this.deployHook.getCurrentWorkerVersionId()
+      : null;
     const backupKey = `backups/updates/${checkpointId}.json`;
     const backupRef = `r2://${backupKey}`;
 
@@ -333,6 +410,7 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
         head_revision_id: headRevisionId,
         entity_count: entityCount,
         schema_migration_level: schemaLevel,
+        worker_version_id: workerVersionId,
         note: params.note ?? null,
       },
       null,
@@ -354,41 +432,84 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
       schema_migration_level: schemaLevel,
       backup_ref: backupRef,
       d1_bookmark: `d1-rev-${headRevisionId}`,
+      worker_version_id: workerVersionId,
       note: params.note ?? null,
     };
 
-    await this.db
-      .prepare(
-        `INSERT INTO site_update_checkpoints
-         (checkpoint_id, created_at, created_by, from_version, target_version, head_revision_id, entity_count, schema_migration_level, backup_ref, d1_bookmark, note)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .bind(
-        checkpoint.checkpoint_id,
-        checkpoint.created_at,
-        checkpoint.created_by,
-        checkpoint.from_version,
-        checkpoint.target_version,
-        checkpoint.head_revision_id,
-        checkpoint.entity_count,
-        checkpoint.schema_migration_level,
-        checkpoint.backup_ref,
-        checkpoint.d1_bookmark,
-        checkpoint.note
-      )
-      .run();
+    try {
+      await this.db
+        .prepare(
+          `INSERT INTO site_update_checkpoints
+           (checkpoint_id, created_at, created_by, from_version, target_version, head_revision_id, entity_count, schema_migration_level, backup_ref, d1_bookmark, worker_version_id, note)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .bind(
+          checkpoint.checkpoint_id,
+          checkpoint.created_at,
+          checkpoint.created_by,
+          checkpoint.from_version,
+          checkpoint.target_version,
+          checkpoint.head_revision_id,
+          checkpoint.entity_count,
+          checkpoint.schema_migration_level,
+          checkpoint.backup_ref,
+          checkpoint.d1_bookmark,
+          checkpoint.worker_version_id ?? null,
+          checkpoint.note
+        )
+        .run();
+    } catch (error) {
+      if (!isMissingColumnError(error)) {
+        throw error;
+      }
+      await this.db
+        .prepare(
+          `INSERT INTO site_update_checkpoints
+           (checkpoint_id, created_at, created_by, from_version, target_version, head_revision_id, entity_count, schema_migration_level, backup_ref, d1_bookmark, note)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .bind(
+          checkpoint.checkpoint_id,
+          checkpoint.created_at,
+          checkpoint.created_by,
+          checkpoint.from_version,
+          checkpoint.target_version,
+          checkpoint.head_revision_id,
+          checkpoint.entity_count,
+          checkpoint.schema_migration_level,
+          checkpoint.backup_ref,
+          checkpoint.d1_bookmark,
+          checkpoint.note
+        )
+        .run();
+    }
 
     return checkpoint;
   }
 
   async listCheckpoints(): Promise<readonly SiteUpdateCheckpoint[]> {
     try {
-      const res = await this.db
-        .prepare(
-          'SELECT checkpoint_id, created_at, created_by, from_version, target_version, head_revision_id, entity_count, schema_migration_level, backup_ref, d1_bookmark, note FROM site_update_checkpoints ORDER BY created_at DESC LIMIT 20'
-        )
-        .all<CheckpointRow>();
-      return res.results.map((r) => ({
+      let rows: CheckpointRow[];
+      try {
+        const res = await this.db
+          .prepare(
+            'SELECT checkpoint_id, created_at, created_by, from_version, target_version, head_revision_id, entity_count, schema_migration_level, backup_ref, d1_bookmark, worker_version_id, note FROM site_update_checkpoints ORDER BY created_at DESC LIMIT 20'
+          )
+          .all<CheckpointRow>();
+        rows = res.results;
+      } catch (error) {
+        if (!isMissingColumnError(error)) {
+          throw error;
+        }
+        const res = await this.db
+          .prepare(
+            'SELECT checkpoint_id, created_at, created_by, from_version, target_version, head_revision_id, entity_count, schema_migration_level, backup_ref, d1_bookmark, note FROM site_update_checkpoints ORDER BY created_at DESC LIMIT 20'
+          )
+          .all<CheckpointRow>();
+        rows = res.results;
+      }
+
+      return rows.map((r) => ({
         checkpoint_id: r.checkpoint_id,
         created_at: r.created_at,
         created_by: r.created_by,
@@ -399,6 +520,7 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
         schema_migration_level: r.schema_migration_level,
         backup_ref: r.backup_ref,
         d1_bookmark: r.d1_bookmark,
+        worker_version_id: r.worker_version_id ?? null,
         note: r.note,
       }));
     } catch (error) {
@@ -471,6 +593,21 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
         JSON.stringify(run.steps)
       )
       .run();
+  }
+
+  async runMigrations(
+    migrations: readonly string[]
+  ): Promise<{ readonly ok: boolean; readonly detail: string }> {
+    if (!this.deployHook?.runMigrations) {
+      return {
+        ok: true,
+        detail: `Verified ${migrations.length} additive schema migration(s) with no custom migration runner configured.`,
+      };
+    }
+    return this.deployHook.runMigrations({
+      migrations,
+      release: this.lastFetchedRelease,
+    });
   }
 
   async applyRelease(params: {

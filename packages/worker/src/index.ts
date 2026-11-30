@@ -1,13 +1,14 @@
-import type {
-  AuthProvider,
-  Clock,
-  EmailSender,
-  KinloomSiteConfig,
-  PluginDatabaseFactory,
-  PluginSettingsStore,
-  PronunciationAudioGenerator,
-  PronunciationLexiconStore,
-  UserOnboardingStore,
+import {
+  type AuthProvider,
+  type Clock,
+  type EmailSender,
+  isWithinMaintenanceWindowUtc,
+  type KinloomSiteConfig,
+  type PluginDatabaseFactory,
+  type PluginSettingsStore,
+  type PronunciationAudioGenerator,
+  type PronunciationLexiconStore,
+  type UserOnboardingStore,
 } from '@kinloom/core';
 import {
   createKinloomServer,
@@ -16,11 +17,16 @@ import {
   type PageVisitStatsStore,
   RecentErrorRingBuffer,
   type SiteUpdatePort,
+  SiteUpdateService,
   SystemClock,
   validateAndCompilePluginRoutes,
 } from '@kinloom/server';
 import { createCloudflareAssetHandler } from './adapters/cloudflareAssets.js';
 import { CloudflareEmailSender } from './adapters/cloudflareEmailSender.js';
+import {
+  CloudflareWorkersSelfUpdateAdapter,
+  resolveCloudflareWorkersCredentials,
+} from './adapters/cloudflareWorkersSelfUpdate.js';
 import { ensureD1SchemaBootstrapped } from './adapters/d1/autoBootstrap.js';
 import { probeD1SchemaMigrationLevel } from './adapters/d1/schemaProbe.js';
 import { D1PageVisitStatsStore } from './adapters/d1PageVisitStatsStore.js';
@@ -32,7 +38,7 @@ import { D1SiteUpdateAdapter, type D1SiteUpdateApplyHook } from './adapters/d1Si
 import { D1UserOnboardingStore } from './adapters/d1UserOnboardingStore.js';
 import { R2IncrementalPatchBundleCache } from './adapters/r2BundleCache.js';
 import { R2MediaStore } from './adapters/r2MediaStore.js';
-import type { ExecutionContext, ExportedHandler, KinloomWorkerEnv } from './types.js';
+import type { ExecutionContext, ExportedHandler, KinloomWorkerEnv, ScheduledController } from './types.js';
 
 export const KINLOOM_WORKER_VERSION = '0.97.0';
 
@@ -224,6 +230,21 @@ export {
   DEFAULT_EMAIL_FROM,
 } from './adapters/cloudflareEmailSender.js';
 export {
+  CLOUDFLARE_WORKERS_SECRET_KEYS,
+  type CloudflareWorkersCredentials,
+  CloudflareWorkersSelfUpdateAdapter,
+  type CloudflareWorkersSelfUpdateOptions,
+  computeSha256Hex,
+  DEFAULT_CLOUDFLARE_API_BASE,
+  DEFAULT_WORKER_COMPATIBILITY_DATE,
+  isAllowedReleaseUrl,
+  type ReleaseMigrationEntry,
+  type ReleaseMigrationsManifest,
+  resolveCloudflareWorkersCredentials,
+  SITE_UPDATE_SETTINGS_PLUGIN_ID,
+  validateAdditiveMigrationSql,
+} from './adapters/cloudflareWorkersSelfUpdate.js';
+export {
   type AutoBootstrapResult,
   CORE_BOOTSTRAP_STATEMENTS,
   ensureD1SchemaBootstrapped,
@@ -291,6 +312,7 @@ export type {
   R2ObjectBody,
   R2PutOptions,
   R2Range,
+  ScheduledController,
   SendEmailAddress,
   SendEmailBinding,
   SendEmailMessage,
@@ -313,6 +335,9 @@ export interface CreateCloudflareWorkerOptions {
   userOnboardingStore?: UserOnboardingStore;
   siteUpdatePort?: SiteUpdatePort;
   siteUpdateDeployHook?: D1SiteUpdateApplyHook;
+  siteUpdateFetch?: typeof fetch;
+  siteUpdateReleaseRepo?: string;
+  siteUpdateHealthOrigin?: string;
   onPluginError?: (pluginId: string, error: unknown) => void;
   buildCommitSha?: string;
   buildTimestamp?: string;
@@ -321,9 +346,31 @@ export interface CreateCloudflareWorkerOptions {
   autoBootstrapD1?: boolean;
 }
 
+function resolveHealthCheckOrigin(
+  options: CreateCloudflareWorkerOptions,
+  env: KinloomWorkerEnv,
+  requestUrl?: string
+): string {
+  if (options.siteUpdateHealthOrigin) {
+    return options.siteUpdateHealthOrigin;
+  }
+  if (env.SITE_ORIGIN) {
+    return env.SITE_ORIGIN;
+  }
+  if (requestUrl) {
+    try {
+      return new URL(requestUrl).origin;
+    } catch {
+      // Fall through to siteConfig or default
+    }
+  }
+  return 'https://localhost';
+}
+
 /**
  * Thin Cloudflare Worker entrypoint factory.
- * Wires D1, R2, Cloudflare Email Service, and ASSETS adapters into portable createKinloomServer.
+ * Wires D1, R2, Cloudflare Email Service, and ASSETS adapters into portable createKinloomServer,
+ * and exports a `scheduled()` handler for automated maintenance-window self-updates.
  */
 export function createCloudflareWorker(
   options: CreateCloudflareWorkerOptions
@@ -332,6 +379,52 @@ export function createCloudflareWorker(
   const compiledPluginRoutes = validateAndCompilePluginRoutes(plugins);
   const isolateRecentErrors = new RecentErrorRingBuffer(options.recentErrorsCapacity);
   let d1Bootstrapped = false;
+
+  async function buildSiteUpdatePort(params: {
+    readonly env: KinloomWorkerEnv;
+    readonly clock: Clock;
+    readonly pluginSettingsStore: PluginSettingsStore;
+    readonly shouldReadSecretStore: boolean;
+    readonly requestUrl?: string;
+  }): Promise<SiteUpdatePort> {
+    if (options.siteUpdatePort) {
+      return options.siteUpdatePort;
+    }
+
+    let deployHook: D1SiteUpdateApplyHook | undefined = options.siteUpdateDeployHook;
+    if (!deployHook) {
+      const credentials = await resolveCloudflareWorkersCredentials(
+        params.env,
+        params.shouldReadSecretStore ? params.pluginSettingsStore : undefined
+      );
+      if (credentials) {
+        const compatDate = options.workersCompatibilityDate ?? params.env.KINLOOM_COMPATIBILITY_DATE;
+        deployHook = new CloudflareWorkersSelfUpdateAdapter({
+          db: params.env.DB,
+          bucket: params.env.MEDIA_BUCKET,
+          clock: params.clock,
+          currentVersion: KINLOOM_WORKER_VERSION,
+          credentials,
+          healthCheckOrigin: resolveHealthCheckOrigin(options, params.env, params.requestUrl),
+          ...(options.siteUpdateReleaseRepo !== undefined
+            ? { releaseRepo: options.siteUpdateReleaseRepo }
+            : {}),
+          ...(compatDate !== undefined ? { compatibilityDate: compatDate } : {}),
+          ...(options.siteUpdateFetch !== undefined ? { fetchImpl: options.siteUpdateFetch } : {}),
+        });
+      }
+    }
+
+    return new D1SiteUpdateAdapter({
+      db: params.env.DB,
+      bucket: params.env.MEDIA_BUCKET,
+      clock: params.clock,
+      currentVersion: KINLOOM_WORKER_VERSION,
+      ...(options.siteUpdateReleaseRepo !== undefined ? { releaseRepo: options.siteUpdateReleaseRepo } : {}),
+      ...(options.siteUpdateFetch !== undefined ? { fetchImpl: options.siteUpdateFetch } : {}),
+      ...(deployHook !== undefined ? { deployHook } : {}),
+    });
+  }
 
   return {
     async fetch(request: Request, env: KinloomWorkerEnv, ctx?: ExecutionContext): Promise<Response> {
@@ -396,15 +489,21 @@ export function createCloudflareWorker(
       const pluginDatabaseFactory = options.pluginDatabaseFactory ?? new D1PluginDatabaseFactory(env.DB);
       const pageVisitStatsStore = options.pageVisitStatsStore ?? new D1PageVisitStatsStore(env.DB);
       const userOnboardingStore = options.userOnboardingStore ?? new D1UserOnboardingStore(env.DB);
-      const siteUpdatePort =
-        options.siteUpdatePort ??
-        new D1SiteUpdateAdapter({
-          db: env.DB,
-          bucket: env.MEDIA_BUCKET,
-          clock,
-          currentVersion: KINLOOM_WORKER_VERSION,
-          ...(options.siteUpdateDeployHook !== undefined ? { deployHook: options.siteUpdateDeployHook } : {}),
-        });
+
+      let isSiteUpdateRoute = false;
+      try {
+        isSiteUpdateRoute = new URL(request.url).pathname.startsWith('/api/admin/updates');
+      } catch {
+        isSiteUpdateRoute = false;
+      }
+
+      const siteUpdatePort = await buildSiteUpdatePort({
+        env,
+        clock,
+        pluginSettingsStore,
+        shouldReadSecretStore: isSiteUpdateRoute,
+        requestUrl: request.url,
+      });
 
       const server = createKinloomServer({
         siteConfig: options.siteConfig,
@@ -447,6 +546,36 @@ export function createCloudflareWorker(
       });
 
       return server.fetch(request, ctx ? { waitUntil: (promise) => ctx.waitUntil(promise) } : undefined);
+    },
+
+    async scheduled(_controller: ScheduledController, env: KinloomWorkerEnv): Promise<void> {
+      if (options.autoBootstrapD1 && !d1Bootstrapped) {
+        await ensureD1SchemaBootstrapped(env.DB);
+        d1Bootstrapped = true;
+      }
+      const clock = options.clock ?? new SystemClock();
+      const pluginSettingsStore = options.pluginSettingsStore ?? new D1PluginSettingsStore(env.DB);
+      const siteUpdatePort = await buildSiteUpdatePort({
+        env,
+        clock,
+        pluginSettingsStore,
+        shouldReadSecretStore: true,
+      });
+
+      if (!siteUpdatePort.supportsLiveApply) {
+        return;
+      }
+
+      const policy = await siteUpdatePort.getPolicy();
+      if (policy.mode === 'manual') {
+        return;
+      }
+      if (!isWithinMaintenanceWindowUtc(policy.maintenance_window_utc, clock.now())) {
+        return;
+      }
+
+      const service = new SiteUpdateService(siteUpdatePort, clock);
+      await service.runAutoUpdateIfEligible();
     },
   };
 }

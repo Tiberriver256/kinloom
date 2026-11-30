@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS site_update_checkpoints (
   schema_migration_level TEXT,
   backup_ref TEXT NOT NULL,
   d1_bookmark TEXT,
+  worker_version_id TEXT,
   note TEXT
 );
 

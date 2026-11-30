@@ -136,8 +136,15 @@ export interface ExecutionContext {
   passThroughOnException(): void;
 }
 
+export interface ScheduledController {
+  readonly cron: string;
+  readonly scheduledTime: number;
+  noRetry(): void;
+}
+
 export interface ExportedHandler<Env = unknown> {
   fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response>;
+  scheduled?(controller: ScheduledController, env: Env, ctx?: ExecutionContext): Promise<void>;
 }
 
 export interface KinloomWorkerEnv {
@@ -161,4 +168,8 @@ export interface KinloomWorkerEnv {
   KINLOOM_BUILD_SHA?: string;
   KINLOOM_BUILD_TIMESTAMP?: string;
   KINLOOM_COMPATIBILITY_DATE?: string;
+  CLOUDFLARE_ACCOUNT_ID?: string;
+  CLOUDFLARE_WORKER_SCRIPT_NAME?: string;
+  CLOUDFLARE_WORKERS_API_TOKEN?: string;
+  SITE_ORIGIN?: string;
 }

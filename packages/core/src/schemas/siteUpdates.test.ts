@@ -5,6 +5,7 @@ import {
   compareSemver,
   DEFAULT_SITE_UPDATE_POLICY,
   isEligibleForAutoUpdate,
+  isWithinMaintenanceWindowUtc,
   parseSemver,
   type SiteUpdateReleaseInfo,
   verifyReleaseSafety,
@@ -93,18 +94,20 @@ describe('siteUpdates pure domain contracts & TUF-inspired security gates', () =
     expect(badTimestamp.ok).toBe(false);
     expect(badTimestamp.reasons).toContain('Release published_at timestamp is invalid.');
 
-    // SSRF / untrusted origin, HTTP, and malformed URL
+    // SSRF / untrusted origin, HTTP, and malformed URL (including bundle_url and migrations_url)
     const ssrfCheck = verifyReleaseSafety({
       currentVersion: '0.91.0',
       release: {
         ...validRelease,
         release_url: 'http://evil.example.com/release',
         provenance_url: 'https://evil.example.com/fake.intoto.jsonl',
+        bundle_url: 'https://evil.example.com/worker.mjs',
+        migrations_url: 'http://github.com/migrations.json',
       },
       nowIso: '2026-11-29T12:00:00Z',
     });
     expect(ssrfCheck.ok).toBe(false);
-    expect(ssrfCheck.reasons.length).toBeGreaterThanOrEqual(2);
+    expect(ssrfCheck.reasons.length).toBeGreaterThanOrEqual(4);
 
     const malformedUrlCheck = verifyReleaseSafety({
       currentVersion: '0.91.0',
@@ -133,7 +136,7 @@ describe('siteUpdates pure domain contracts & TUF-inspired security gates', () =
     expect(hashCheck.reasons).toContain('Release SHA-256 checksum mismatch.');
   });
 
-  it('enforces auto-update policy eligibility and never auto-applies major releases', () => {
+  it('enforces auto-update policy eligibility and UTC maintenance windows', () => {
     expect(isEligibleForAutoUpdate(DEFAULT_SITE_UPDATE_POLICY, '0.91.0', '0.91.1')).toBe(true);
     expect(isEligibleForAutoUpdate(DEFAULT_SITE_UPDATE_POLICY, '0.91.0', '0.92.0')).toBe(false);
     expect(
@@ -145,6 +148,18 @@ describe('siteUpdates pure domain contracts & TUF-inspired security gates', () =
     expect(
       isEligibleForAutoUpdate({ ...DEFAULT_SITE_UPDATE_POLICY, mode: 'manual' }, '0.91.0', '0.91.1')
     ).toBe(false);
+
+    // Maintenance window checks
+    expect(isWithinMaintenanceWindowUtc(null, new Date('2026-11-29T12:00:00Z'))).toBe(true);
+    expect(isWithinMaintenanceWindowUtc('03:00-05:00', new Date('2026-11-29T03:00:00Z'))).toBe(true);
+    expect(isWithinMaintenanceWindowUtc('03:00-05:00', new Date('2026-11-29T04:59:00Z'))).toBe(true);
+    expect(isWithinMaintenanceWindowUtc('03:00-05:00', new Date('2026-11-29T05:00:00Z'))).toBe(false);
+    expect(isWithinMaintenanceWindowUtc('23:00-02:00', new Date('2026-11-29T23:30:00Z'))).toBe(true);
+    expect(isWithinMaintenanceWindowUtc('23:00-02:00', new Date('2026-11-29T01:15:00Z'))).toBe(true);
+    expect(isWithinMaintenanceWindowUtc('23:00-02:00', new Date('2026-11-29T12:00:00Z'))).toBe(false);
+    expect(isWithinMaintenanceWindowUtc('03:00-03:00', new Date('2026-11-29T12:00:00Z'))).toBe(true);
+    expect(isWithinMaintenanceWindowUtc('bad-window', new Date('2026-11-29T12:00:00Z'))).toBe(false);
+    expect(isWithinMaintenanceWindowUtc('25:00-26:00', new Date('2026-11-29T12:00:00Z'))).toBe(false);
   });
 
   it('builds hobbyist-friendly static GitHub Pages auto-PR descriptions for patch, minor, and major releases', () => {

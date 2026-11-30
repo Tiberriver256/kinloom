@@ -95,11 +95,11 @@ export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
   )`,
   `CREATE TABLE IF NOT EXISTS plugin_setting_secrets (
     plugin_id TEXT NOT NULL,
-    secret_key TEXT NOT NULL,
+    field_key TEXT NOT NULL,
     secret_value TEXT NOT NULL,
     updated_by TEXT NOT NULL,
     updated_at TEXT NOT NULL,
-    PRIMARY KEY (plugin_id, secret_key)
+    PRIMARY KEY (plugin_id, field_key)
   )`,
   `CREATE TABLE IF NOT EXISTS plugin_migrations (
     namespace TEXT NOT NULL,
@@ -147,6 +147,7 @@ export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
     schema_migration_level TEXT,
     backup_ref TEXT NOT NULL,
     d1_bookmark TEXT,
+    worker_version_id TEXT,
     note TEXT
   )`,
   `CREATE TABLE IF NOT EXISTS site_update_runs (
