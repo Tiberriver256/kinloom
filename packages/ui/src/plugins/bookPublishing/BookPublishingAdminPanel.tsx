@@ -444,11 +444,12 @@ export const BookPublishingAdminPanel: React.FC = () => {
                   ? 'Browser PDF renderer not configured:'
                   : 'Text-only fallback PDF renderer active (deterministic-pdf):'}
               </strong>{' '}
-              Add your <strong>Cloudflare Account ID</strong> and{' '}
+              Bind <code>{'"browser": { "binding": "BROWSER" }'}</code> with{' '}
+              <code>{'compatibility_date >= "2026-03-24"'}</code> in <code>wrangler.jsonc</code> (for{' '}
+              <code>env.BROWSER</code> Quick Actions), or add your <strong>Cloudflare Account ID</strong> and{' '}
               <strong>Cloudflare Browser Rendering API Token</strong> in{' '}
-              <strong>Plugins &amp; Publishing → Archival Book Publishing</strong> (or bind{' '}
-              <code>env.BROWSER</code> in <code>wrangler.jsonc</code>) to compile print-ready hardcover PDFs
-              with web fonts, portraits, and archival plates.
+              <strong>Plugins &amp; Publishing → Archival Book Publishing</strong> to compile print-ready
+              hardcover PDFs with web fonts, portraits, and archival plates.
             </div>
           )}
 
@@ -459,7 +460,9 @@ export const BookPublishingAdminPanel: React.FC = () => {
               data-testid="bp-native-browser-binding-notice"
             >
               <strong>Native Worker Browser binding active (env.BROWSER):</strong> Print-ready PDFs render
-              directly through Cloudflare Workers Browser Rendering — no API token configuration required.
+              directly through Cloudflare Browser Run Quick Actions (
+              <code>{"env.BROWSER.quickAction('pdf', ...)"}</code>,{' '}
+              <code>{'compatibility_date >= "2026-03-24"'}</code>) — no API token configuration required.
             </div>
           )}
 

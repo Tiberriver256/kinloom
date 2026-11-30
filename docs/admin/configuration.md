@@ -79,7 +79,7 @@ Kinloom validates `kinloom.config.yaml` against `KinloomSiteConfigSchema` (`pack
 | `wiki.allowWatchlists` | `boolean` | Default `false` | Enables watchlist support when implemented by the archive UI. |
 | `wiki.maxUploadBytes` | `integer` (`> 0`) | Default `15728640` (15 MiB) | Maximum upload size in bytes for standard image uploads. |
 
-<!-- kinloom-section id=worker-bindings-and-env kind=configuration keywords=wrangler,bindings,env,secrets,d1,r2,assets,archive_mode -->
+<!-- kinloom-section id=worker-bindings-and-env kind=configuration keywords=wrangler,bindings,env,secrets,d1,r2,assets,browser,archive_mode -->
 ## Cloudflare Worker bindings and environment variables
 
 `createCloudflareWorker` reads bindings, plain text vars, and Wrangler secrets from `KinloomWorkerEnv` (`packages/worker/src/types.ts`).
@@ -91,6 +91,7 @@ Kinloom validates `kinloom.config.yaml` against `KinloomSiteConfigSchema` (`pack
 | `DB` | D1 Database | Yes | Stores entities, kinship edges, append-only revisions, users, invites, magic links, agent tokens, talk comments, plugin settings, and plugin tables. |
 | `MEDIA_BUCKET` | R2 Bucket | Yes | Stores content-addressed uploaded media (`media/<sha256>.<ext>`), source scans, and the compiled `compiled/archive.json` bundle cache. |
 | `ASSETS` | Static Assets (`Fetcher`) | Recommended | Serves the built Vite SPA (`dist/`) with `run_worker_first: true` so the Worker enforces authentication and security headers on `/api/*`, `/media/*`, `/sources/*`, and `/data/*`. |
+| `BROWSER` | Cloudflare Browser Run (`BrowserRunBinding`) | Optional | Renders print-ready book PDFs via `env.BROWSER.quickAction('pdf', ...)` with zero API token when `createBookPublishingServerPlugin()` is registered (declare `"browser": { "binding": "BROWSER" }` and set `compatibility_date >= "2026-03-24"` in `wrangler.jsonc`). |
 | `SEND_EMAIL` | Cloudflare Email Service (`SendEmailBinding`) | Optional | Sends one-time magic-link sign-in emails through the built-in `CloudflareEmailSender`. |
 
 ### Secrets and environment variables
@@ -229,7 +230,7 @@ Every optional Kinloom plugin is disabled by default so unconfigured archives ex
 - **Workers Observability, Security Telemetry, Web Analytics, and Page Visit Stats:** Enable `createWorkersObservabilityPlugin()` and `createPageVisitStatsPlugin()` (`0005_page_visit_stats.sql`) for privacy-safe JSON request logs, `Server-Timing`, WAF guidance, and aggregate visit counts. See [Cloudflare Workers observability](../observability.md).
 - **Declarative Plugin Settings (`settingsSchema`):** Non-secret plugin settings persist in `plugin_settings`, and write-only secrets persist in `plugin_setting_secrets` (`0004_plugin_settings.sql`) and are never echoed back in plain text. See [Declarative plugin settings schema](../plugin-settings.md).
 - **Open Finance and Donations:** Publish a transparent hosting cost ledger and strictly allowlisted external donation links with `createOpenFinancePlugin()`. See [Open Finance plugin](../open-finance.md).
-- **Hardcover Book Publishing:** Compile landscape hardcover interior and cover PDFs and request print-on-demand quotes with `createBookPublishingServerPlugin()`, `createBookPublishingPlugin()`, and `createBookPublishingCliPlugin()`. See [Book publishing plugin](../book-publishing.md).
+- **Hardcover Book Publishing:** Compile landscape hardcover interior and cover PDFs and request print-on-demand quotes with `createBookPublishingServerPlugin()`, `createBookPublishingPlugin()`, and `createBookPublishingCliPlugin()`. Bind `"browser": { "binding": "BROWSER" }` with `compatibility_date >= "2026-03-24"` in `wrangler.jsonc` for zero-token `env.BROWSER` PDF rendering. See [Book publishing plugin](../book-publishing.md).
 - **Family Recipes:** Enable `createRecipesServerPlugin()` and `createRecipesUiPlugin()` to add `/recipes` and ancestor-linked recipe cards. Apply `0006_plugin_migrations.sql` and run `kinloom migrate --remote --plugin-migrations` for the `recipes` namespace (`plugin_recipes_*` tables).
 - **Pronunciation Guide:** Register `createPronunciationPlugin()` to configure Gemini, OpenAI-compatible GPU speech, or Chirp 3 HD TTS backends in `/admin`. Run `kinloom pronounce audit` and `kinloom pronounce synth` from `@kinloom/cli`. For self-hosted GPU TTS, see [Colab GPU TTS](../colab-gpu-tts.md).
 - **Narrative Audio:** Register `createNarrativeAudioPlugin()` in `@kinloom/ui` to attach inline audio narration players to deceased-person biographies and family stories generated with `kinloom narrative-audio`.

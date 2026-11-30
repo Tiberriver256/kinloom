@@ -102,6 +102,15 @@ export interface Fetcher {
   fetch(input: Request | string | URL, init?: RequestInit): Promise<Response>;
 }
 
+/**
+ * Structural Cloudflare Browser Run binding (`"browser": { "binding": "BROWSER" }` in `wrangler.jsonc`).
+ * Quick Actions (`env.BROWSER.quickAction('pdf', ...)`) require Workers `compatibility_date >= "2026-03-24"`.
+ */
+export interface BrowserRunBinding {
+  quickAction(action: 'pdf', payload: Record<string, unknown>): Promise<Response>;
+  fetch?(input: Request | string | URL, init?: RequestInit): Promise<Response>;
+}
+
 export interface SendEmailAddress {
   email: string;
   name: string;
@@ -151,7 +160,7 @@ export interface KinloomWorkerEnv {
   DB: D1Database;
   MEDIA_BUCKET: R2Bucket;
   ASSETS?: Fetcher;
-  BROWSER?: Fetcher;
+  BROWSER?: BrowserRunBinding;
   SEND_EMAIL?: SendEmailBinding;
   SESSION_SECRET: string;
   BOOTSTRAP_ADMIN_EMAIL?: string;

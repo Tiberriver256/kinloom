@@ -673,7 +673,7 @@ describe('Cloudflare Worker multi-isolate D1 + R2 persistence (Book Publishing, 
 
       await runD1PluginMigrations(db, [createBookPublishingServerPlugin()], clock);
 
-      const browserCalls: Array<{ url: string; auth: string | null }> = [];
+      const browserCalls: Array<{ action: string; payload: Record<string, unknown> }> = [];
       const envWithBrowser: KinloomWorkerEnv = {
         DB: db,
         MEDIA_BUCKET: bucket,
@@ -681,11 +681,8 @@ describe('Cloudflare Worker multi-isolate D1 + R2 persistence (Book Publishing, 
         BOOTSTRAP_ADMIN_EMAIL: adminEmail,
         ARCHIVE_MODE: 'private',
         BROWSER: {
-          async fetch(input, init) {
-            const url =
-              typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-            const headers = new Headers(init?.headers);
-            browserCalls.push({ url, auth: headers.get('authorization') });
+          async quickAction(action, payload) {
+            browserCalls.push({ action, payload });
             return new Response(new TextEncoder().encode('%PDF-1.4\n%worker-env-browser\n%%EOF'), {
               status: 200,
               headers: { 'content-type': 'application/pdf' },
@@ -778,8 +775,42 @@ describe('Cloudflare Worker multi-isolate D1 + R2 persistence (Book Publishing, 
       expect(compileRes.status).toBe(200);
       expect(((await compileRes.json()) as { renderer: string }).renderer).toBe('cloudflare-browser-binding');
       expect(browserCalls).toHaveLength(2);
-      expect(browserCalls[0]?.url).toBe('https://browser.cloudflare.internal/pdf');
-      expect(browserCalls[0]?.auth).toBeNull();
+      expect(browserCalls[0]?.action).toBe('pdf');
+      expect(browserCalls[0]?.payload['gotoOptions']).toEqual({ waitUntil: 'load' });
+      expect(browserCalls[0]?.payload['pdfOptions']).toMatchObject({
+        preferCSSPageSize: true,
+        printBackground: true,
+      });
+
+      // Even if REST API credentials exist in D1 Admin Settings, env.BROWSER.quickAction still wins!
+      const saveRestRes = await worker.fetch(
+        new Request(`${CONTRACT_TEST_ORIGIN}/api/admin/plugin-settings/${BOOK_PUBLISHING_PLUGIN_ID}`, {
+          method: 'PUT',
+          headers: {
+            cookie: adminCookie,
+            origin: CONTRACT_TEST_ORIGIN,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({
+            values: { cloudflare_account_id: 'cf-acct-unused-when-bound' },
+            secrets: {
+              cloudflare_browser_api_token: { action: 'set', value: 'cf-token-unused-when-bound' },
+            },
+          }),
+        }),
+        envWithBrowser
+      );
+      expect(saveRestRes.status).toBe(200);
+
+      const statusAfterSave = await worker.fetch(
+        new Request(`${CONTRACT_TEST_ORIGIN}${BOOK_PUBLISHING_STATUS_ROUTE}`, {
+          headers: { cookie: adminCookie },
+        }),
+        envWithBrowser
+      );
+      expect(((await statusAfterSave.json()) as { pdf_renderer: string }).pdf_renderer).toBe(
+        'cloudflare-browser-binding'
+      );
     } finally {
       await mf.dispose();
     }

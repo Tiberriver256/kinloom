@@ -593,7 +593,10 @@ describe('createBookPublishingPlugin Admin UI isolation and interactive flows', 
     });
 
     expect(container.querySelector('[data-testid="bp-active-publisher"]')?.textContent).toBe('mock');
-    expect(container.querySelector('[data-testid="bp-fallback-renderer-notice"]')).not.toBeNull();
+    const fallbackNotice = container.querySelector('[data-testid="bp-fallback-renderer-notice"]');
+    expect(fallbackNotice).not.toBeNull();
+    expect(fallbackNotice?.textContent).toContain('"browser": { "binding": "BROWSER" }');
+    expect(fallbackNotice?.textContent).toContain('compatibility_date >= "2026-03-24"');
     expect(statusCalls).toBe(1);
 
     await act(async () => {
@@ -641,7 +644,8 @@ describe('createBookPublishingPlugin Admin UI isolation and interactive flows', 
       '[data-testid="bp-native-browser-binding-notice"]'
     );
     expect(bindingNotice).not.toBeNull();
-    expect(bindingNotice?.textContent).toContain('env.BROWSER');
+    expect(bindingNotice?.textContent).toContain("env.BROWSER.quickAction('pdf', ...)");
+    expect(bindingNotice?.textContent).toContain('compatibility_date >= "2026-03-24"');
     expect(bindingNotice?.textContent).toContain('no API token configuration required');
     expect(
       bindingMounted.container.querySelector('[data-testid="bp-pdf-renderer-meta"]')?.textContent
@@ -797,5 +801,126 @@ describe('createBookPublishingPlugin Admin UI isolation and interactive flows', 
       },
     });
     expect(parsedNoHash.cached_render).toBeNull();
+  });
+
+  it('renders unconfigured renderer guidance, handles null readiness fallbacks, and surfaces non-Error string failures', async () => {
+    const unconfiguredStatus: UiBookStatusResponse = {
+      ...SAMPLE_STATUS,
+      pdf_renderer: 'unconfigured',
+      readiness: null,
+      cached_render: {
+        content_hash: 'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210',
+        compiled_at: '2026-11-29T12:00:00.000Z',
+        renderer: 'cloudflare-browser-binding',
+        up_to_date: false,
+        spec: {
+          title: 'Private Draft',
+          subtitle: '',
+          dedication: '',
+          trimPreset: 'us-letter-landscape',
+          binding: 'hardcover-casewrap-glossy',
+          paperStock: '80lb-coated-white-color',
+          edition: 'private',
+          includeLiving: false,
+          allowLivingPortraits: false,
+          branchId: '',
+          rootPersonId: '',
+          proofMarks: false,
+        },
+        report: SAMPLE_COMPILED.report,
+        artifacts: SAMPLE_COMPILED.artifacts,
+      },
+      content_changed: true,
+      jobs: [SAMPLE_JOB],
+    };
+
+    const stringFailClient: BookPublishingClient = {
+      getStatus: async () => unconfiguredStatus,
+      compileBook: async () => {
+        throw 'string compile failure';
+      },
+      estimateCost: async () => {
+        throw 'string estimate failure';
+      },
+      submitPrintJob: async () => {
+        throw 'string submit failure';
+      },
+      getJobStatus: async () => {
+        throw 'string refresh failure';
+      },
+    };
+
+    const mounted = await mountAdminShell({ canManageSite: true, client: stringFailClient });
+    const { container } = mounted;
+    const notice = container.querySelector('[data-testid="bp-fallback-renderer-notice"]');
+    expect(notice?.textContent).toContain('Browser PDF renderer not configured:');
+    expect(notice?.textContent).toContain('compatibility_date >= "2026-03-24"');
+    expect(container.querySelector('[data-testid="bp-included-people"]')?.textContent).toBe('0 people');
+
+    // Confirm private checkbox so compile & submit reach client calls
+    const privCb = container.querySelector('[data-testid="bp-confirm-private-checkbox"]') as HTMLInputElement;
+    await act(async () => {
+      privCb.click();
+    });
+
+    const compileBtn = container.querySelector('[data-testid="bp-compile-btn"]') as HTMLButtonElement;
+    await act(async () => {
+      compileBtn.click();
+    });
+    expect(container.querySelector('[data-testid="bp-feedback"]')?.textContent).toBe(
+      'string compile failure'
+    );
+
+    const textInputs = Array.from(
+      container.querySelectorAll('input[type="text"], input[type="tel"]')
+    ) as HTMLInputElement[];
+    const qtyInput = container.querySelector('input[type="number"]') as HTMLInputElement;
+    await act(async () => {
+      setNativeInputValue(textInputs[2], 'Rowan Alder');
+      setNativeInputValue(textInputs[3], '100 Main St');
+      setNativeInputValue(textInputs[4], 'Springfield');
+      setNativeInputValue(textInputs[6], '62701');
+      setNativeInputValue(textInputs[8], '+15555550100');
+      setNativeInputValue(qtyInput, '0');
+    });
+
+    const estBtn = container.querySelector('[data-testid="bp-estimate-btn"]') as HTMLButtonElement;
+    await act(async () => {
+      estBtn.click();
+    });
+    expect(container.querySelector('[data-testid="bp-feedback"]')?.textContent).toBe(
+      'string estimate failure'
+    );
+
+    const subBtn = container.querySelector('[data-testid="bp-submit-job-btn"]') as HTMLButtonElement;
+    await act(async () => {
+      subBtn.click();
+    });
+    expect(container.querySelector('[data-testid="bp-feedback"]')?.textContent).toBe('string submit failure');
+
+    const refBtn = container.querySelector('[data-testid="bp-job-mock-job-1"] button') as HTMLButtonElement;
+    await act(async () => {
+      refBtn.click();
+    });
+    expect(container.querySelector('[data-testid="bp-feedback"]')?.textContent).toBe(
+      'string refresh failure'
+    );
+
+    await mounted.unmount();
+
+    // Non-Error string failure on initial getStatus load
+    const loadFailMounted = await mountAdminShell({
+      canManageSite: true,
+      client: {
+        ...stringFailClient,
+        getStatus: async () => {
+          throw 'raw status string error';
+        },
+      },
+    });
+    expect(loadFailMounted.container.textContent).toContain(
+      'Could not load book publishing status: raw status string error'
+    );
+    await loadFailMounted.unmount();
   });
 });

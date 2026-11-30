@@ -32,9 +32,11 @@ import {
   SqlBookPublishingJobsStore,
 } from './jobsStore.js';
 import {
+  CLOUDFLARE_BROWSER_QUICK_ACTION_MIN_COMPATIBILITY_DATE,
   type CloudflareBrowserBinding,
   createCloudflareBrowserBindingPdfRenderer,
   createCloudflareBrowserPdfRenderer,
+  isCloudflareBrowserQuickActionBinding,
 } from './pdfEngine.js';
 import { BookPrivacyError } from './privacyGate.js';
 import {
@@ -507,7 +509,7 @@ function buildBookPublishingSettingsSchema(initial: BookPublishingRuntimeConfig)
             placeholder: '32-character Cloudflare Account ID',
             maxLength: 64,
             helpText:
-              'Required with the Browser Rendering API token to render full museum-grade HTML/CSS hardcover PDFs on live Cloudflare Workers.',
+              'Fallback when env.BROWSER (compatibility_date >= "2026-03-24") is not bound in wrangler.jsonc. Used with the Browser Rendering API token to render full museum-grade HTML/CSS hardcover PDFs.',
           },
           {
             key: 'cloudflare_browser_api_token',
@@ -518,7 +520,7 @@ function buildBookPublishingSettingsSchema(initial: BookPublishingRuntimeConfig)
             minLength: 8,
             maxLength: 512,
             helpText:
-              'Write-only Cloudflare API token with Browser Rendering permission. Enables full web-font, portrait, and plate PDF rendering.',
+              'Write-only Cloudflare API token with Browser Rendering permission (used when env.BROWSER is not bound in wrangler.jsonc).',
           },
         ],
       },
@@ -621,6 +623,10 @@ export function createBookPublishingServerPlugin(
     if (options.pdfRenderer) {
       return options.pdfRenderer;
     }
+    const binding = options.browserBinding ?? params.browserBinding;
+    if (isCloudflareBrowserQuickActionBinding(binding)) {
+      return createCloudflareBrowserBindingPdfRenderer({ binding });
+    }
     const accountId = params.config.cloudflareAccountId.trim();
     const apiToken = params.secrets.cloudflareBrowserApiToken?.trim() ?? '';
     if (accountId && apiToken) {
@@ -629,10 +635,6 @@ export function createBookPublishingServerPlugin(
         apiToken,
         ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
       });
-    }
-    const binding = options.browserBinding ?? params.browserBinding;
-    if (binding) {
-      return createCloudflareBrowserBindingPdfRenderer({ binding });
     }
     return null;
   }
@@ -644,10 +646,18 @@ export function createBookPublishingServerPlugin(
   }): PdfRendererPort {
     const renderer = resolvePdfRenderer(params);
     if (!renderer) {
+      const binding = options.browserBinding ?? params.browserBinding;
+      if (binding !== undefined) {
+        throw new KinloomHttpError(
+          503,
+          'PDF_RENDERER_NOT_CONFIGURED',
+          `env.BROWSER is bound, but env.BROWSER.quickAction('pdf', ...) is unavailable. Set compatibility_date >= "${CLOUDFLARE_BROWSER_QUICK_ACTION_MIN_COMPATIBILITY_DATE}" in wrangler.jsonc or add your Cloudflare Account ID and Cloudflare Browser Rendering API Token in Site Administration -> Plugins & Publishing -> Archival Book Publishing.`
+        );
+      }
       throw new KinloomHttpError(
         503,
         'PDF_RENDERER_NOT_CONFIGURED',
-        'Cloudflare Browser Rendering is required to compile print-ready PDFs. Bind env.BROWSER in wrangler.jsonc or add your Cloudflare Account ID and Cloudflare Browser Rendering API Token in Site Administration -> Plugins & Publishing -> Archival Book Publishing.'
+        `Cloudflare Browser Rendering is required to compile print-ready PDFs. Bind "browser": { "binding": "BROWSER" } with compatibility_date >= "${CLOUDFLARE_BROWSER_QUICK_ACTION_MIN_COMPATIBILITY_DATE}" in wrangler.jsonc or add your Cloudflare Account ID and Cloudflare Browser Rendering API Token in Site Administration -> Plugins & Publishing -> Archival Book Publishing.`
       );
     }
     return renderer;
@@ -1230,10 +1240,10 @@ export function createBookPublishingServerPlugin(
         options.browserBinding ?? (ctx.ports as KinloomServerPorts | undefined)?.browserBinding;
       const resolvedRendererKind =
         options.pdfRenderer?.adapterKind ??
-        (effective.cloudflareAccountId.trim() && ctx.configuredSecrets['cloudflare_browser_api_token']
-          ? 'cloudflare-browser-rendering'
-          : browserBinding
-            ? 'cloudflare-browser-binding'
+        (isCloudflareBrowserQuickActionBinding(browserBinding)
+          ? 'cloudflare-browser-binding'
+          : effective.cloudflareAccountId.trim() && ctx.configuredSecrets['cloudflare_browser_api_token']
+            ? 'cloudflare-browser-rendering'
             : 'unconfigured');
       if (resolvedRendererKind === 'cloudflare-browser-binding') {
         configured.push('env.BROWSER (native Worker binding)');

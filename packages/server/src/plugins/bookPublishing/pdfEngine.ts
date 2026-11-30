@@ -1300,15 +1300,43 @@ export function inspectPdfPrepress(bytes: Uint8Array): InspectedPdfPrepress {
   };
 }
 
+export const CLOUDFLARE_BROWSER_QUICK_ACTION_MIN_COMPATIBILITY_DATE = '2026-03-24';
+
+/**
+ * @deprecated `https://browser.cloudflare.internal/pdf` is not a valid Cloudflare Browser Run
+ * endpoint. `createCloudflareBrowserBindingPdfRenderer` calls `binding.quickAction('pdf', payload)`
+ * directly (requires Workers `compatibility_date >= "2026-03-24"`).
+ */
 export const CLOUDFLARE_BROWSER_BINDING_PDF_ENDPOINT = 'https://browser.cloudflare.internal/pdf';
 
 export interface CloudflareBrowserBinding {
-  fetch(input: Request | string | URL, init?: RequestInit): Promise<Response>;
+  quickAction(action: 'pdf', payload: Record<string, unknown>): Promise<Response>;
+  fetch?(input: Request | string | URL, init?: RequestInit): Promise<Response>;
 }
 
 export interface CloudflareBrowserBindingPdfRendererOptions {
   readonly binding: CloudflareBrowserBinding;
+  /** @deprecated Ignored; `createCloudflareBrowserBindingPdfRenderer` uses `binding.quickAction('pdf', ...)`. */
   readonly endpointUrl?: string;
+}
+
+export function isCloudflareBrowserQuickActionBinding(value: unknown): value is CloudflareBrowserBinding {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as { quickAction?: unknown }).quickAction === 'function'
+  );
+}
+
+function hasPdfMagicBytes(bytes: Uint8Array): boolean {
+  return (
+    bytes.byteLength >= 5 &&
+    bytes[0] === 0x25 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x44 &&
+    bytes[3] === 0x46 &&
+    bytes[4] === 0x2d
+  );
 }
 
 export interface CloudflareBrowserPdfRendererOptions {
@@ -1386,29 +1414,47 @@ export function createCloudflareBrowserPdfRenderer(
 }
 
 /**
- * Native Cloudflare Workers Browser Rendering binding (`env.BROWSER`) PDF adapter.
- * Calls the bound Worker Browser Rendering service directly with zero API token configuration.
+ * Native Cloudflare Workers Browser Run Quick Actions (`env.BROWSER`) PDF adapter.
+ * Calls `env.BROWSER.quickAction('pdf', ...)` directly with zero API token configuration
+ * (requires Workers `compatibility_date >= "2026-03-24"`).
  */
 export function createCloudflareBrowserBindingPdfRenderer(
   options: CloudflareBrowserBindingPdfRendererOptions
 ): PdfRendererPort {
-  const endpoint = options.endpointUrl ?? CLOUDFLARE_BROWSER_BINDING_PDF_ENDPOINT;
-
   async function renderHtmlToPdf(html: string, widthIn: number, heightIn: number): Promise<Uint8Array> {
-    const res = await options.binding.fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify(buildCloudflareBrowserPdfPayload(html, widthIn, heightIn)),
-    });
+    if (!isCloudflareBrowserQuickActionBinding(options.binding)) {
+      throw new Error(
+        `Cloudflare Browser Binding env.BROWSER.quickAction('pdf', ...) is not available. Ensure wrangler.jsonc sets compatibility_date >= "${CLOUDFLARE_BROWSER_QUICK_ACTION_MIN_COMPATIBILITY_DATE}".`
+      );
+    }
+
+    let res: Response;
+    try {
+      res = await options.binding.quickAction(
+        'pdf',
+        buildCloudflareBrowserPdfPayload(html, widthIn, heightIn)
+      );
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      throw new Error(
+        `Cloudflare Browser Binding env.BROWSER.quickAction('pdf', ...) threw an error (requires compatibility_date >= "${CLOUDFLARE_BROWSER_QUICK_ACTION_MIN_COMPATIBILITY_DATE}"): ${detail.slice(0, 240)}`
+      );
+    }
+
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
       throw new Error(
-        `Cloudflare Browser Binding PDF request failed (${res.status}): ${detail.slice(0, 240)}`
+        `Cloudflare Browser Binding env.BROWSER.quickAction('pdf', ...) failed (${res.status}; requires compatibility_date >= "${CLOUDFLARE_BROWSER_QUICK_ACTION_MIN_COMPATIBILITY_DATE}"): ${detail.slice(0, 240)}`
       );
     }
-    return new Uint8Array(await res.arrayBuffer());
+
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (!hasPdfMagicBytes(bytes)) {
+      throw new Error(
+        `Cloudflare Browser Binding env.BROWSER.quickAction('pdf', ...) returned an empty or invalid PDF payload (${bytes.byteLength} bytes; expected %PDF- header with compatibility_date >= "${CLOUDFLARE_BROWSER_QUICK_ACTION_MIN_COMPATIBILITY_DATE}").`
+      );
+    }
+    return bytes;
   }
 
   return {

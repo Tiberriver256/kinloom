@@ -89,6 +89,7 @@ export {
   buildDonationPlatformUrl,
   buildOpenFinancePublicSummary,
   CLOUDFLARE_BROWSER_BINDING_PDF_ENDPOINT,
+  CLOUDFLARE_BROWSER_QUICK_ACTION_MIN_COMPATIBILITY_DATE,
   CLOUDFLARE_WEB_ANALYTICS_BEACON_URL,
   CLOUDFLARE_WEB_ANALYTICS_CONNECT_ORIGIN,
   CLOUDFLARE_WEB_ANALYTICS_PRIVACY_DISCLOSURE_ID,
@@ -124,6 +125,7 @@ export {
   formatCurrencyCents,
   handleDynamicOgRequest,
   InMemoryPageVisitStatsStore,
+  isCloudflareBrowserQuickActionBinding,
   isCloudflareWebAnalyticsToken,
   isWebAnalyticsEnabled,
   type KinloomServerPlugin,
@@ -295,6 +297,7 @@ export {
 } from './adapters/r2BundleCache.js';
 export { R2MediaStore } from './adapters/r2MediaStore.js';
 export type {
+  BrowserRunBinding,
   D1Database,
   D1ExecResult,
   D1Meta,

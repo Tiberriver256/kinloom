@@ -101,9 +101,12 @@ kinloom book status --job-id <jobId> --provider lulu --sandbox
 
 ### Swappable PDF renderers (`PdfRendererPort`)
 
-- **Deterministic Pure-TS PDF Engine (default):** Runs identically in Node CLI and Cloudflare Workers with zero headless browser or native binary dependencies, stamping exact PDF 1.4 `/MediaBox`, `/BleedBox`, and `/TrimBox` dictionaries.
-- **Playwright Chromium (`--renderer playwright` in CLI):** Renders print CSS `@page` HTML via local `playwright-core` when installed.
-- **Cloudflare Browser Rendering (`createCloudflareBrowserPdfRenderer`):** Renders the full museum-grade HTML/CSS hardcover book (web fonts, portraits, plates, and spreads) on live Cloudflare Workers via `/accounts/{accountId}/browser-rendering/pdf`. Configure **Cloudflare Account ID** (`cloudflare_account_id`) and write-only **Cloudflare Browser Rendering API Token** (`cloudflare_browser_api_token`) under **Admin → Plugin Settings → Archival Book Publishing**; without them, live Workers fall back to the text-only `deterministic-pdf` renderer and display a notice in the Admin Panel.
+When no explicit `options.pdfRenderer` override is passed, `createBookPublishingServerPlugin()` resolves the active PDF renderer in this order:
+
+1. **Native Cloudflare Workers Browser Run Binding (`createCloudflareBrowserBindingPdfRenderer`, preferred on Workers):** Add `"browser": { "binding": "BROWSER" }` and set `compatibility_date >= "2026-03-24"` in `wrangler.jsonc`. `createCloudflareWorker` wires `env.BROWSER` automatically and calls `env.BROWSER.quickAction('pdf', ...)` directly with zero API token configuration, taking precedence over any previously stored REST credentials.
+2. **Cloudflare Browser Rendering REST API (`createCloudflareBrowserPdfRenderer`):** Fallback when `env.BROWSER` is not bound. Renders the full museum-grade HTML/CSS hardcover book via `POST /accounts/{accountId}/browser-rendering/pdf` using **Cloudflare Account ID** (`cloudflare_account_id`) and write-only **Cloudflare Browser Rendering API Token** (`cloudflare_browser_api_token`) configured under **Admin → Plugin Settings → Archival Book Publishing**.
+3. **Playwright Chromium (`--renderer playwright` in CLI):** Renders print CSS `@page` HTML via local `playwright-core` when installed.
+4. **Deterministic Pure-TS PDF Engine (`createDeterministicPdfRenderer`, CLI default / explicit `pdfRenderer` override):** Runs in Node CLI and isolated tests with zero headless browser or native binary dependencies, stamping exact PDF 1.4 `/MediaBox`, `/BleedBox`, and `/TrimBox` dictionaries.
 
 ## Lulu Print API credentials (Sandbox & Production)
 
@@ -113,12 +116,12 @@ Lulu Print API provides a free sandbox at `https://api.sandbox.lulu.com` and pro
 
 `createBookPublishingServerPlugin()` declares a `#44` `settingsSchema` rendered automatically in **Admin Settings**:
 
-- Non-secret configuration: `publisher_provider` (`mock` | `lulu`), `environment` (`sandbox` | `production`), `default_trim_preset`, `default_binding`, `default_paper_stock`, `default_shipping_level`, `contact_email`.
+- Non-secret configuration: `publisher_provider` (`mock` | `lulu`), `environment` (`sandbox` | `production`), `default_trim_preset`, `default_binding`, `default_paper_stock`, `default_shipping_level`, `contact_email`, `cloudflare_account_id` (optional fallback when `env.BROWSER` is not bound).
 - Write-only masked secrets (`{ type: 'string', secret: true }`):
   - `lulu_client_id`
   - `lulu_client_secret`
   - `lulu_webhook_secret`
-  - `cloudflare_browser_api_token` (optional)
+  - `cloudflare_browser_api_token` (optional fallback when `env.BROWSER` is not bound)
 
 All secrets are stored isolated in `plugin_setting_secrets`, masked in Admin UI, preserved on partial saves, and never echoed in `GET /api/admin/plugin-settings`, diagnostics, or HTML responses.
 

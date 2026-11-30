@@ -15,6 +15,7 @@ import {
 import { describe, expect, it, vi } from 'vitest';
 import { createInMemoryServerPorts } from '../adapters/inMemory.js';
 import type { FixedClock } from '../adapters/systemClock.js';
+import { base64UrlEncodeString, hmacSignBase64Url, sha256Hex } from '../crypto.js';
 import { createKinloomServer } from '../http/router.js';
 import { getSessionCookieName, signSessionToken } from '../http/session.js';
 import {
@@ -22,6 +23,7 @@ import {
   BOOK_PUBLISHING_COMPILE_ROUTE,
   BOOK_PUBLISHING_ESTIMATE_ROUTE,
   BOOK_PUBLISHING_JOBS_ROUTE,
+  BOOK_PUBLISHING_MEDIA_ROUTE,
   BOOK_PUBLISHING_PLUGIN_ID,
   BOOK_PUBLISHING_STATUS_ROUTE,
   BOOK_PUBLISHING_WEBHOOK_LULU_ROUTE,
@@ -29,7 +31,7 @@ import {
   type BookPhysicalSpec,
   BookPrivacyError,
   type BookShippingAddress,
-  CLOUDFLARE_BROWSER_BINDING_PDF_ENDPOINT,
+  CLOUDFLARE_BROWSER_QUICK_ACTION_MIN_COMPATIBILITY_DATE,
   type CloudflareBrowserBinding,
   compileArchivalBook,
   computeCoverDimensionsOffline,
@@ -47,6 +49,7 @@ import {
   InMemoryBookPublishingJobsStore,
   inchesToMm,
   inspectPdfPrepress,
+  isCloudflareBrowserQuickActionBinding,
   isMissingBookPublishingTableError,
   LULU_PRODUCTION_BASE_URL,
   LULU_SANDBOX_BASE_URL,
@@ -57,6 +60,7 @@ import {
   runBookPrivacyGate,
   SqlBookPublishingJobsStore,
   signLuluWebhookHmacHex,
+  stampPdfPrepressBoxes,
   verifyLuluWebhookHmac,
 } from './bookPublishing.js';
 
@@ -1576,7 +1580,12 @@ describe('createBookPublishingServerPlugin off-by-default isolation, RBAC, secre
     );
   });
 
-  it('renders interior and cover PDFs via createCloudflareBrowserBindingPdfRenderer with zero token and surfaces binding HTTP errors', async () => {
+  it('renders interior and cover PDFs via createCloudflareBrowserBindingPdfRenderer quickAction("pdf", ...) and handles non-OK, invalid PDF, thrown, and missing-quickAction errors', async () => {
+    expect(CLOUDFLARE_BROWSER_QUICK_ACTION_MIN_COMPATIBILITY_DATE).toBe('2026-03-24');
+    expect(isCloudflareBrowserQuickActionBinding(null)).toBe(false);
+    expect(isCloudflareBrowserQuickActionBinding(undefined)).toBe(false);
+    expect(isCloudflareBrowserQuickActionBinding({ fetch: async () => new Response('legacy') })).toBe(false);
+
     const { bundle, siteConfig } = makeSyntheticBundle();
     const compiled = compileArchivalBook({
       bundle,
@@ -1585,11 +1594,8 @@ describe('createBookPublishingServerPlugin off-by-default isolation, RBAC, secre
     });
 
     const calls: Array<{
-      url: string;
-      method: string | undefined;
-      auth: string | null;
-      contentType: string | null;
-      body: {
+      action: string;
+      payload: {
         html: string;
         gotoOptions: { waitUntil: string };
         pdfOptions: {
@@ -1603,15 +1609,10 @@ describe('createBookPublishingServerPlugin off-by-default isolation, RBAC, secre
     }> = [];
 
     const stubBinding: CloudflareBrowserBinding = {
-      async fetch(input, init) {
-        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-        const headers = new Headers(init?.headers);
+      async quickAction(action, payload) {
         calls.push({
-          url,
-          method: init?.method,
-          auth: headers.get('authorization'),
-          contentType: headers.get('content-type'),
-          body: JSON.parse(String(init?.body ?? '{}')),
+          action,
+          payload: payload as (typeof calls)[number]['payload'],
         });
         return new Response(new TextEncoder().encode('%PDF-1.4\n%binding-ok\n%%EOF'), {
           status: 200,
@@ -1619,6 +1620,7 @@ describe('createBookPublishingServerPlugin off-by-default isolation, RBAC, secre
         });
       },
     };
+    expect(isCloudflareBrowserQuickActionBinding(stubBinding)).toBe(true);
 
     const renderer = createCloudflareBrowserBindingPdfRenderer({ binding: stubBinding });
     expect(renderer.adapterKind).toBe('cloudflare-browser-binding');
@@ -1628,48 +1630,43 @@ describe('createBookPublishingServerPlugin off-by-default isolation, RBAC, secre
     expect(new TextDecoder().decode(interiorBytes)).toContain('%binding-ok');
     expect(new TextDecoder().decode(coverBytes)).toContain('%binding-ok');
     expect(calls).toHaveLength(2);
-    expect(calls[0]?.url).toBe(CLOUDFLARE_BROWSER_BINDING_PDF_ENDPOINT);
-    expect(calls[0]?.method).toBe('POST');
-    expect(calls[0]?.auth).toBeNull();
-    expect(calls[0]?.contentType).toBe('application/json');
-    expect(calls[0]?.body.gotoOptions).toEqual({ waitUntil: 'load' });
-    expect(calls[0]?.body.pdfOptions).toEqual({
+    expect(calls[0]?.action).toBe('pdf');
+    expect(calls[0]?.payload.html).toContain('book-running-head');
+    expect(calls[0]?.payload.gotoOptions).toEqual({ waitUntil: 'load' });
+    expect(calls[0]?.payload.pdfOptions).toEqual({
       preferCSSPageSize: true,
       printBackground: true,
       width: `${compiled.report.interiorGeometry.bleedWidthIn}in`,
       height: `${compiled.report.interiorGeometry.bleedHeightIn}in`,
       margin: { top: '0in', right: '0in', bottom: '0in', left: '0in' },
     });
-    expect(calls[1]?.body.pdfOptions.width).toBe(`${compiled.report.coverDimensions.totalWidthIn}in`);
-    expect(calls[1]?.body.pdfOptions.height).toBe(`${compiled.report.coverDimensions.totalHeightIn}in`);
+    expect(calls[1]?.action).toBe('pdf');
+    expect(calls[1]?.payload.pdfOptions.width).toBe(`${compiled.report.coverDimensions.totalWidthIn}in`);
+    expect(calls[1]?.payload.pdfOptions.height).toBe(`${compiled.report.coverDimensions.totalHeightIn}in`);
 
-    // Custom endpointUrl and overrideCoverDimensions
-    let customUrlSeen = '';
-    const customRenderer = createCloudflareBrowserBindingPdfRenderer({
-      binding: {
-        async fetch(input) {
-          customUrlSeen = typeof input === 'string' ? input : input.toString();
-          return new Response(new TextEncoder().encode('%PDF-1.4\n%%EOF'), { status: 200 });
-        },
-      },
-      endpointUrl: 'https://custom.browser.internal/pdf',
-    });
-    await customRenderer.renderCover(compiled, compiled.report.coverDimensions);
-    expect(customUrlSeen).toBe('https://custom.browser.internal/pdf');
+    // Explicit overrideCoverDimensions passed to renderCover
+    const customCoverDims = {
+      ...compiled.report.coverDimensions,
+      totalWidthIn: 25.5,
+      totalHeightIn: 10.5,
+    };
+    await renderer.renderCover(compiled, customCoverDims);
+    expect(calls[2]?.payload.pdfOptions.width).toBe('25.5in');
+    expect(calls[2]?.payload.pdfOptions.height).toBe('10.5in');
 
-    // Non-OK response error handling (with body text and with rejecting .text())
+    // 1. Non-OK response error handling (with body text and with rejecting .text())
     const failingBinding: CloudflareBrowserBinding = {
-      async fetch() {
+      async quickAction() {
         return new Response('browser isolate overloaded', { status: 502 });
       },
     };
     const failingRenderer = createCloudflareBrowserBindingPdfRenderer({ binding: failingBinding });
     await expect(failingRenderer.renderInterior(compiled)).rejects.toThrow(
-      'Cloudflare Browser Binding PDF request failed (502): browser isolate overloaded'
+      /env\.BROWSER\.quickAction\('pdf', \.\.\.\) failed \(502; requires compatibility_date >= "2026-03-24"\): browser isolate overloaded/
     );
 
     const unreadableErrorBinding: CloudflareBrowserBinding = {
-      async fetch() {
+      async quickAction() {
         return {
           ok: false,
           status: 500,
@@ -1683,11 +1680,65 @@ describe('createBookPublishingServerPlugin off-by-default isolation, RBAC, secre
       binding: unreadableErrorBinding,
     });
     await expect(unreadableRenderer.renderInterior(compiled)).rejects.toThrow(
-      'Cloudflare Browser Binding PDF request failed (500): '
+      /env\.BROWSER\.quickAction\('pdf', \.\.\.\) failed \(500; requires compatibility_date >= "2026-03-24"\): $/
+    );
+
+    // 2. Empty or invalid %PDF- magic bytes
+    const emptyPdfRenderer = createCloudflareBrowserBindingPdfRenderer({
+      binding: {
+        async quickAction() {
+          return new Response(new Uint8Array(0), { status: 200 });
+        },
+      },
+    });
+    await expect(emptyPdfRenderer.renderInterior(compiled)).rejects.toThrow(
+      /env\.BROWSER\.quickAction\('pdf', \.\.\.\) returned an empty or invalid PDF payload \(0 bytes; expected %PDF- header with compatibility_date >= "2026-03-24"\)/
+    );
+
+    const nonPdfMagicRenderer = createCloudflareBrowserBindingPdfRenderer({
+      binding: {
+        async quickAction() {
+          return new Response('<html>not a pdf</html>', { status: 200 });
+        },
+      },
+    });
+    await expect(nonPdfMagicRenderer.renderCover(compiled)).rejects.toThrow(
+      /expected %PDF- header with compatibility_date >= "2026-03-24"/
+    );
+
+    // 3. Thrown Error and thrown non-Error value from quickAction
+    const throwingErrorRenderer = createCloudflareBrowserBindingPdfRenderer({
+      binding: {
+        async quickAction() {
+          throw new Error('Quick Action session limit reached');
+        },
+      },
+    });
+    await expect(throwingErrorRenderer.renderInterior(compiled)).rejects.toThrow(
+      /env\.BROWSER\.quickAction\('pdf', \.\.\.\) threw an error \(requires compatibility_date >= "2026-03-24"\): Quick Action session limit reached/
+    );
+
+    const throwingStringRenderer = createCloudflareBrowserBindingPdfRenderer({
+      binding: {
+        async quickAction() {
+          throw 'raw string failure';
+        },
+      },
+    });
+    await expect(throwingStringRenderer.renderCover(compiled)).rejects.toThrow(
+      /env\.BROWSER\.quickAction\('pdf', \.\.\.\) threw an error \(requires compatibility_date >= "2026-03-24"\): raw string failure/
+    );
+
+    // 4. Missing quickAction on legacy compatibility_date < "2026-03-24" binding
+    const legacyBindingRenderer = createCloudflareBrowserBindingPdfRenderer({
+      binding: { fetch: async () => new Response('legacy') } as unknown as CloudflareBrowserBinding,
+    });
+    await expect(legacyBindingRenderer.renderInterior(compiled)).rejects.toThrow(
+      /env\.BROWSER\.quickAction\('pdf', \.\.\.\) is not available\. Ensure wrangler\.jsonc sets compatibility_date >= "2026-03-24"/
     );
   });
 
-  it('resolves PDF renderer with precedence: explicit pdfRenderer > REST API token > native browserBinding > unconfigured', async () => {
+  it('resolves PDF renderer with precedence: explicit pdfRenderer > native browserBinding (quickAction) > stored REST API credentials > unconfigured', async () => {
     const siteConfig = makeSyntheticSiteConfig();
     const ports = createInMemoryServerPorts(siteConfig);
     await seedInMemoryRepo(ports);
@@ -1709,7 +1760,8 @@ describe('createBookPublishingServerPlugin off-by-default isolation, RBAC, secre
     let bindingCalls = 0;
     let restCalls = 0;
     const stubBinding: CloudflareBrowserBinding = {
-      async fetch() {
+      async quickAction(action) {
+        expect(action).toBe('pdf');
         bindingCalls += 1;
         return new Response(new TextEncoder().encode('%PDF-1.4\n%from-binding\n%%EOF'), {
           status: 200,
@@ -1725,7 +1777,7 @@ describe('createBookPublishingServerPlugin off-by-default isolation, RBAC, secre
       });
     };
 
-    // 1. Native browserBinding present via options (no REST token) -> cloudflare-browser-binding
+    // 1. Store REST API credentials first, then verify native browserBinding STILL takes precedence automatically!
     const bindingPlugin = createBookPublishingServerPlugin({
       browserBinding: stubBinding,
       fetchImpl: stubRestFetch,
@@ -1736,6 +1788,24 @@ describe('createBookPublishingServerPlugin off-by-default isolation, RBAC, secre
       sessionSecret: SESSION_SECRET,
     });
 
+    const saveRestRes = await bindingServer.fetch(
+      new Request(`https://archive.example/api/admin/plugin-settings/${BOOK_PUBLISHING_PLUGIN_ID}`, {
+        method: 'PUT',
+        headers: {
+          cookie: adminCookie,
+          origin: 'https://archive.example',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          values: { cloudflare_account_id: 'cf-acct-999' },
+          secrets: {
+            cloudflare_browser_api_token: { action: 'set', value: 'cf-token-stored' },
+          },
+        }),
+      })
+    );
+    expect(saveRestRes.status).toBe(200);
+
     const stBinding = (await (
       await bindingServer.fetch(
         new Request(`https://archive.example${BOOK_PUBLISHING_STATUS_ROUTE}`, {
@@ -1745,15 +1815,18 @@ describe('createBookPublishingServerPlugin off-by-default isolation, RBAC, secre
     ).json()) as { pdf_renderer: string };
     expect(stBinding.pdf_renderer).toBe('cloudflare-browser-binding');
 
-    const roBinding = await bindingPlugin.getReadonlySettings?.({
+    const roBindingWins = await bindingPlugin.getReadonlySettings?.({
       siteConfig,
       ports,
       mode: 'private',
-      values: {},
-      configuredSecrets: {},
+      values: { cloudflare_account_id: 'cf-acct-999' },
+      configuredSecrets: { cloudflare_browser_api_token: true },
     });
-    expect(roBinding?.['pdf_renderer']).toBe('cloudflare-browser-binding');
-    expect(String(roBinding?.['configured_credentials'])).toContain('env.BROWSER (native Worker binding)');
+    expect(roBindingWins?.['pdf_renderer']).toBe('cloudflare-browser-binding');
+    expect(String(roBindingWins?.['configured_credentials'])).toContain('cloudflare_browser_api_token');
+    expect(String(roBindingWins?.['configured_credentials'])).toContain(
+      'env.BROWSER (native Worker binding)'
+    );
 
     const liveBindingStatus = await bindingPlugin.getStatus?.({ siteConfig, ports, mode: 'private' });
     expect(liveBindingStatus?.detail).toContain('renderer=cloudflare-browser-binding');
@@ -1766,7 +1839,7 @@ describe('createBookPublishingServerPlugin off-by-default isolation, RBAC, secre
           origin: 'https://archive.example',
           'content-type': 'application/json',
         },
-        body: JSON.stringify({ title: 'Binding Edition', edition: 'public' }),
+        body: JSON.stringify({ title: 'Binding Precedence Edition', edition: 'public' }),
       })
     );
     expect(compileBindingRes.status).toBe(200);
@@ -1776,36 +1849,30 @@ describe('createBookPublishingServerPlugin off-by-default isolation, RBAC, secre
     expect(bindingCalls).toBe(2);
     expect(restCalls).toBe(0);
 
-    // 2. REST API token configured in Admin Settings takes precedence over native browserBinding
-    const saveRestRes = await bindingServer.fetch(
-      new Request(`https://archive.example/api/admin/plugin-settings/${BOOK_PUBLISHING_PLUGIN_ID}`, {
-        method: 'PUT',
-        headers: {
-          cookie: adminCookie,
-          origin: 'https://archive.example',
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify({
-          values: { cloudflare_account_id: 'cf-acct-999' },
-          secrets: {
-            cloudflare_browser_api_token: { action: 'set', value: 'cf-token-override' },
-          },
-        }),
-      })
-    );
-    expect(saveRestRes.status).toBe(200);
-
-    const roRestWins = await bindingPlugin.getReadonlySettings?.({
+    // 2. When env.BROWSER is NOT bound (or is a legacy pre-2026-03-24 Fetcher without quickAction), falls back to stored REST credentials
+    const legacyFetcherOnly = {
+      fetch: async () => new Response('legacy-only'),
+    } as unknown as CloudflareBrowserBinding;
+    const restFallbackPlugin = createBookPublishingServerPlugin({
+      browserBinding: legacyFetcherOnly,
+      fetchImpl: stubRestFetch,
+    });
+    const restFallbackServer = createKinloomServer({
+      siteConfig,
+      ports: { ...ports, plugins: [restFallbackPlugin] },
+      sessionSecret: SESSION_SECRET,
+    });
+    const roRestFallback = await restFallbackPlugin.getReadonlySettings?.({
       siteConfig,
       ports,
       mode: 'private',
       values: { cloudflare_account_id: 'cf-acct-999' },
       configuredSecrets: { cloudflare_browser_api_token: true },
     });
-    expect(roRestWins?.['pdf_renderer']).toBe('cloudflare-browser-rendering');
-    expect(String(roRestWins?.['configured_credentials'])).not.toContain('env.BROWSER');
+    expect(roRestFallback?.['pdf_renderer']).toBe('cloudflare-browser-rendering');
+    expect(String(roRestFallback?.['configured_credentials'])).not.toContain('env.BROWSER');
 
-    const compileRestRes = await bindingServer.fetch(
+    const compileRestRes = await restFallbackServer.fetch(
       new Request(`https://archive.example${BOOK_PUBLISHING_COMPILE_ROUTE}`, {
         method: 'POST',
         headers: {
@@ -1813,7 +1880,7 @@ describe('createBookPublishingServerPlugin off-by-default isolation, RBAC, secre
           origin: 'https://archive.example',
           'content-type': 'application/json',
         },
-        body: JSON.stringify({ title: 'REST Precedence Edition', edition: 'public' }),
+        body: JSON.stringify({ title: 'REST Fallback Edition', edition: 'public' }),
       })
     );
     expect(compileRestRes.status).toBe(200);
@@ -1823,7 +1890,7 @@ describe('createBookPublishingServerPlugin off-by-default isolation, RBAC, secre
     expect(bindingCalls).toBe(2);
     expect(restCalls).toBe(2);
 
-    // 3. Explicit pdfRenderer override takes precedence over both REST API token and browserBinding
+    // 3. Explicit pdfRenderer override takes precedence over both browserBinding and REST API token
     const overridePlugin = createBookPublishingServerPlugin({
       pdfRenderer: createDeterministicPdfRenderer(),
       browserBinding: stubBinding,
@@ -1850,7 +1917,7 @@ describe('createBookPublishingServerPlugin off-by-default isolation, RBAC, secre
     expect(bindingCalls).toBe(2);
     expect(restCalls).toBe(2);
 
-    // 4. Zero-arg plugin picks up ports.browserBinding automatically (Cloudflare Worker env.BROWSER wiring)
+    // 4. Zero-arg plugin picks up ports.browserBinding automatically (even when REST creds exist) AND reports compatibility_date guidance when legacy binding lacks quickAction
     const portsOnlyPorts = createInMemoryServerPorts(siteConfig);
     await seedInMemoryRepo(portsOnlyPorts);
     await portsOnlyPorts.repository.upsertUser({
@@ -1861,9 +1928,37 @@ describe('createBookPublishingServerPlugin off-by-default isolation, RBAC, secre
       added_at: '2026-11-27T10:00:00.000Z',
       last_login_at: '2026-11-27T10:00:00.000Z',
     });
+
+    // Legacy ports.browserBinding without quickAction + no REST creds -> 503 mentioning compatibility_date >= "2026-03-24"
+    const legacyPortServer = createKinloomServer({
+      siteConfig,
+      ports: {
+        ...portsOnlyPorts,
+        browserBinding: legacyFetcherOnly,
+        plugins: [createBookPublishingServerPlugin()],
+      },
+      sessionSecret: SESSION_SECRET,
+    });
+    const legacyCompileRes = await legacyPortServer.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          cookie: adminCookie,
+          origin: 'https://archive.example',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ title: 'Legacy Port Binding Edition', edition: 'public' }),
+      })
+    );
+    expect(legacyCompileRes.status).toBe(503);
+    const legacyErr = (await legacyCompileRes.json()) as { error: { code: string; message: string } };
+    expect(legacyErr.error.code).toBe('PDF_RENDERER_NOT_CONFIGURED');
+    expect(legacyErr.error.message).toContain('compatibility_date >= "2026-03-24"');
+
     let portBindingCalls = 0;
     const portBinding: CloudflareBrowserBinding = {
-      async fetch() {
+      async quickAction(action) {
+        expect(action).toBe('pdf');
         portBindingCalls += 1;
         return new Response(new TextEncoder().encode('%PDF-1.4\n%from-port-binding\n%%EOF'), {
           status: 200,
@@ -1902,5 +1997,615 @@ describe('createBookPublishingServerPlugin off-by-default isolation, RBAC, secre
       'cloudflare-browser-binding'
     );
     expect(portBindingCalls).toBe(2);
+  });
+
+  it('stamps PDF prepress boxes idempotently and renders index/toc/chapter edge layouts and global fetch fallback', async () => {
+    const bleed = { x0: 0, y0: 0, x1: 810, y1: 630 };
+    const trim = { x0: 9, y0: 9, x1: 801, y1: 621 };
+
+    // Non-PDF or missing xref/trailer fields return original bytes untouched
+    const nonPdf = new TextEncoder().encode('plain text');
+    expect(stampPdfPrepressBoxes(nonPdf, bleed, trim)).toBe(nonPdf);
+
+    const noXref = new TextEncoder().encode('%PDF-1.4\n1 0 obj\n<<>>\nendobj\n');
+    expect(stampPdfPrepressBoxes(noXref, bleed, trim)).toBe(noXref);
+
+    const missingStartxref = new TextEncoder().encode('%PDF-1.4\nxref\ntrailer\n<< /Size 2 /Root 1 0 R >>\n');
+    expect(stampPdfPrepressBoxes(missingStartxref, bleed, trim)).toBe(missingStartxref);
+
+    const missingSize = new TextEncoder().encode(
+      '%PDF-1.4\nxref\ntrailer\n<< /Root 1 0 R >>\nstartxref\n9\n%%EOF\n'
+    );
+    expect(stampPdfPrepressBoxes(missingSize, bleed, trim)).toBe(missingSize);
+
+    const missingRoot = new TextEncoder().encode(
+      '%PDF-1.4\nxref\ntrailer\n<< /Size 2 >>\nstartxref\n9\n%%EOF\n'
+    );
+    expect(stampPdfPrepressBoxes(missingRoot, bleed, trim)).toBe(missingRoot);
+
+    // Valid minimal Chromium-style PDF without /TrimBox gets /BleedBox and /TrimBox stamped once
+    const minimalPdf = new TextEncoder().encode(
+      [
+        '%PDF-1.4',
+        '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj',
+        '2 0 obj << /Type /Pages /Count 1 /Kids [3 0 R] >> endobj',
+        '3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 810 630] >> endobj',
+        'xref',
+        '0 4',
+        '0000000000 65535 f ',
+        'trailer',
+        '<< /Size 4 /Root 1 0 R >>',
+        'startxref',
+        '180',
+        '%%EOF',
+      ].join('\n')
+    );
+    const stamped = stampPdfPrepressBoxes(minimalPdf, bleed, trim);
+    const stampedText = new TextDecoder('latin1').decode(stamped);
+    expect(stampedText).toContain('/BleedBox [0 0 810 630] /TrimBox [9 9 801 621]');
+    // Deterministic PDF already has /TrimBox on every /Type /Page -> updates.length === 0 no-op
+    const alreadyTrimmed = new TextEncoder().encode(
+      [
+        '%PDF-1.4',
+        '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj',
+        '2 0 obj << /Type /Pages /Count 1 /Kids [3 0 R] >> endobj',
+        '3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 810 630] /TrimBox [9 9 801 621] >> endobj',
+        'xref',
+        '0 4',
+        '0000000000 65535 f ',
+        'trailer',
+        '<< /Size 4 /Root 1 0 R >>',
+        'startxref',
+        '180',
+        '%%EOF',
+      ].join('\n')
+    );
+    expect(stampPdfPrepressBoxes(alreadyTrimmed, bleed, trim)).toBe(alreadyTrimmed);
+
+    // Control characters, Latin-1 accents, and Astral/BMP fallback in encodePdfLiteralString
+    const encoded = encodePdfLiteralString('A\nB\tC\r\u00e9\u2603');
+    expect(encoded).toBe('A B C \\351 ');
+
+    // Exercise deterministic PDF page layout edge cases (empty headings/subtitles, long TOC/index, overflow columns)
+    const { bundle, siteConfig } = makeSyntheticBundle();
+    const baseDoc = compileArchivalBook({ bundle, siteConfig, options: { edition: 'public' } });
+    const manyRosterLines = Array.from({ length: 90 }, (_, idx) => `Ancestor Entry ${idx + 1}`);
+    const edgeDoc = {
+      ...baseDoc,
+      pages: [
+        {
+          pageNumber: 1,
+          kind: 'half-title' as const,
+          sectionTitle: '',
+          heading: '',
+          lines: [],
+          footnotes: [],
+        },
+        {
+          pageNumber: 2,
+          kind: 'toc' as const,
+          sectionTitle: 'Contents',
+          heading: 'Contents',
+          displayFolio: 'ii',
+          lines: [
+            'PrefaceWithoutFolio',
+            `${'Very Long Section Label Filling Width '.repeat(3)}  12`,
+            ...Array.from({ length: 40 }, (_, i) => `Chapter ${i + 1}  ${i + 3}`),
+          ],
+          footnotes: [],
+        },
+        {
+          pageNumber: 3,
+          kind: 'chapter-opener' as const,
+          sectionTitle: 'Plain Heading Without Dot',
+          heading: 'Founders',
+          lines: [],
+          footnotes: [],
+        },
+        {
+          pageNumber: 4,
+          kind: 'chapter-opener' as const,
+          sectionTitle: 'Part II · Overflow',
+          heading: 'Extended Roster',
+          subtitle: '90 entries',
+          lines: manyRosterLines,
+          footnotes: [],
+        },
+        {
+          pageNumber: 5,
+          kind: 'index' as const,
+          sectionTitle: 'Index',
+          heading: 'Name & Place Index',
+          lines: [
+            '   ',
+            'Alder, Thomas  4, 8',
+            `${'LongIndexEntryWithoutDotLeaderSpace'.repeat(3)}  99`,
+            ...Array.from({ length: 85 }, (_, i) => `Surname ${i}  ${i + 1}`),
+          ],
+          footnotes: [],
+        },
+      ],
+    };
+    const detPdf = await createDeterministicPdfRenderer().renderInterior(edgeDoc);
+    expect(inspectPdfPrepress(detPdf).validHeader).toBe(true);
+
+    // Default globalThis.fetch fallback in createCloudflareBrowserPdfRenderer + trailing slash trimming
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(new TextEncoder().encode('%PDF-1.4\n%%EOF'), { status: 200 }));
+    try {
+      const defaultFetchRenderer = createCloudflareBrowserPdfRenderer({
+        accountId: 'acct-global',
+        apiToken: 'tok-global',
+        apiBaseUrl: 'https://api.cloudflare.com/client/v4///',
+      });
+      const bytes = await defaultFetchRenderer.renderInterior(baseDoc);
+      expect(inspectPdfPrepress(bytes).validHeader).toBe(true);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('covers serverPlugin status/settings fallbacks, Lulu adapter/webhook branches, media cache, and RangeError prepress limits', async () => {
+    const siteConfig = makeSyntheticSiteConfig();
+    const basePorts = createInMemoryServerPorts(siteConfig);
+    await seedInMemoryRepo(basePorts);
+    await basePorts.repository.upsertUser({
+      email: 'admin@archive.example',
+      display_name: 'Archive Admin',
+      role: 'admin',
+      added_by: 'system',
+      added_at: '2026-11-27T10:00:00.000Z',
+      last_login_at: '2026-11-27T10:00:00.000Z',
+    });
+    const adminCookie = await createSessionCookie({
+      clock: basePorts.clock,
+      email: 'admin@archive.example',
+      role: 'admin',
+      displayName: 'Archive Admin',
+    });
+
+    // 1. getStatus(undefined), missing pluginSettingsStore, and getSecretValue omitted
+    const barePlugin = createBookPublishingServerPlugin();
+    expect((await barePlugin.getStatus?.())?.detail).toContain('renderer=unconfigured');
+    const { pluginSettingsStore: _omittedStore, ...portsNoSettings } = basePorts;
+    expect(
+      (await barePlugin.getStatus?.({ siteConfig, ports: portsNoSettings, mode: 'private' }))?.detail
+    ).toContain('renderer=unconfigured');
+    const portsReadonlySecrets = {
+      ...basePorts,
+      pluginSettingsStore: {
+        adapterKind: 'in-memory',
+        getSettings: async () => null,
+        savePluginSettings: (
+          params: Parameters<typeof basePorts.pluginSettingsStore.savePluginSettings>[0]
+        ) => basePorts.pluginSettingsStore.savePluginSettings(params),
+        getSecretMetadata: async () => ({}),
+      },
+    };
+    expect(
+      (await barePlugin.getStatus?.({ siteConfig, ports: portsReadonlySecrets, mode: 'private' }))?.detail
+    ).toContain('renderer=unconfigured');
+    const roEmpty = await barePlugin.getReadonlySettings?.({
+      siteConfig,
+      ports: basePorts,
+      mode: 'private',
+      values: { cloudflare_account_id: 42 as unknown as string },
+      configuredSecrets: {},
+    });
+    expect(roEmpty?.['configured_credentials']).toBe('none stored');
+
+    // 2. Lulu provider credentials check (clientId present, clientSecret missing -> 422; both present -> live Lulu adapter & webhook)
+    const luluCalls: string[] = [];
+    const luluFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      luluCalls.push(url);
+      if (url.endsWith('/openid-connect/token')) {
+        return new Response(JSON.stringify({ access_token: 'lulu-tok', expires_in: 3600 }), { status: 200 });
+      }
+      if (url.endsWith('/cover-dimensions/')) {
+        return new Response(JSON.stringify({ width: '24.0', height: '10.0', unit: 'inch' }), { status: 200 });
+      }
+      if (url.endsWith('/print-job-cost-calculations/')) {
+        return new Response(
+          JSON.stringify({
+            currency: 'USD',
+            line_item_costs: [{ total_cost_excl_tax: '20.00' }],
+            shipping_cost: { total_cost_excl_tax: '8.00' },
+            fulfillment_cost: { total_cost_excl_tax: '1.00' },
+            total_tax: '2.00',
+            total_cost_incl_tax: '31.00',
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response('not found', { status: 404 });
+    };
+
+    const luluPlugin = createBookPublishingServerPlugin({
+      pdfRenderer: createDeterministicPdfRenderer(),
+      defaultProvider: 'lulu',
+      defaultEnvironment: 'sandbox',
+      fetchImpl: luluFetch,
+    });
+    // Minimal pluginDatabaseFactory so ctx.pluginDb is exercised
+    const memRows = new Map<string, Record<string, unknown>>();
+    const portsWithDb = {
+      ...basePorts,
+      pluginDatabaseFactory: {
+        adapterKind: 'memory',
+        forPlugin: () => ({
+          adapterKind: 'memory',
+          namespace: 'book_publishing',
+          query: async <T>(_sql: string, _p: readonly unknown[], parse: (r: Record<string, unknown>) => T) =>
+            [...memRows.values()].map(parse),
+          first: async <T>(_sql: string, p: readonly unknown[], parse: (r: Record<string, unknown>) => T) => {
+            const row = memRows.get(String(p[0]));
+            return row ? parse(row) : null;
+          },
+          run: async () => ({ changes: 1 }),
+          batch: async () => [],
+        }),
+      },
+      plugins: [luluPlugin],
+    };
+    const luluServer = createKinloomServer({
+      siteConfig,
+      ports: portsWithDb,
+      sessionSecret: SESSION_SECRET,
+    });
+
+    // Save only lulu_client_id (missing lulu_client_secret)
+    await luluServer.fetch(
+      new Request(`https://archive.example/api/admin/plugin-settings/${BOOK_PUBLISHING_PLUGIN_ID}`, {
+        method: 'PUT',
+        headers: {
+          cookie: adminCookie,
+          origin: 'https://archive.example',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          values: { publisher_provider: 'lulu', environment: 'sandbox' },
+          secrets: { lulu_client_id: { action: 'set', value: 'only-client-id' } },
+        }),
+      })
+    );
+    const missingSecretEst = await luluServer.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_ESTIMATE_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          cookie: adminCookie,
+          origin: 'https://archive.example',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ interiorPageCount: 24, quantity: 1, shippingAddress: SAMPLE_ADDRESS }),
+      })
+    );
+    expect(missingSecretEst.status).toBe(422);
+
+    // Save lulu_client_secret + webhook secret -> estimate succeeds via Lulu adapter & webhook verifies via Lulu adapter
+    await luluServer.fetch(
+      new Request(`https://archive.example/api/admin/plugin-settings/${BOOK_PUBLISHING_PLUGIN_ID}`, {
+        method: 'PUT',
+        headers: {
+          cookie: adminCookie,
+          origin: 'https://archive.example',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          values: { publisher_provider: 'lulu', environment: 'sandbox' },
+          secrets: {
+            lulu_client_secret: { action: 'set', value: 'lulu-secret-12345' },
+            lulu_webhook_secret: { action: 'set', value: 'lulu-wh-secret-12345' },
+          },
+        }),
+      })
+    );
+    const okEst = await luluServer.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_ESTIMATE_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          cookie: adminCookie,
+          origin: 'https://archive.example',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ interiorPageCount: 24, quantity: 1, shippingAddress: SAMPLE_ADDRESS }),
+      })
+    );
+    expect(okEst.status).toBe(200);
+    expect(luluCalls.length).toBeGreaterThanOrEqual(2);
+
+    // Webhook with string status 'CREATED' (no artifact revocation) and 'CANCELED' (revokes artifacts) for unknown job ID
+    for (const statusStr of ['CREATED', 'CANCELED']) {
+      const whPayload = new TextEncoder().encode(
+        JSON.stringify({ data: { id: `ext-wh-${statusStr}`, status: statusStr } })
+      );
+      const whSig = await signLuluWebhookHmacHex('lulu-wh-secret-12345', whPayload);
+      const whRes = await luluServer.fetch(
+        new Request(`https://archive.example${BOOK_PUBLISHING_WEBHOOK_LULU_ROUTE}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'Lulu-HMAC-SHA256': whSig },
+          body: whPayload,
+        })
+      );
+      expect(whRes.status).toBe(200);
+    }
+
+    // 3. Direct route context without derivePluginSigningKey (fallbackRandomSigningSecret) + agent principal missing contactEmail
+    const noSignPlugin = createBookPublishingServerPlugin({
+      pdfRenderer: createDeterministicPdfRenderer(),
+    });
+    const jobsPostRoute = noSignPlugin.routes?.find(
+      (r) => r.method === 'POST' && r.pathPrefix === BOOK_PUBLISHING_JOBS_ROUTE
+    );
+    await expect(
+      jobsPostRoute?.handle({
+        request: new Request(`https://archive.example${BOOK_PUBLISHING_JOBS_ROUTE}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ quantity: 1, shippingAddress: SAMPLE_ADDRESS }),
+        }),
+        url: new URL(`https://archive.example${BOOK_PUBLISHING_JOBS_ROUTE}`),
+        principal: { kind: 'agent', token_id: 'tok-1', label: 'CI Bot', scope: 'write_batch' },
+        siteConfig,
+        ports: basePorts,
+        mode: 'private',
+      })
+    ).rejects.toMatchObject({ status: 422, code: 'CONTACT_EMAIL_REQUIRED' });
+
+    const compileRoute = noSignPlugin.routes?.find(
+      (r) => r.method === 'POST' && r.pathPrefix === BOOK_PUBLISHING_COMPILE_ROUTE
+    );
+    // Call twice without derivePluginSigningKey so fallbackRandomSigningSecret initializes once and reuses
+    for (let i = 0; i < 2; i += 1) {
+      const directCompileRes = await compileRoute?.handle({
+        request: new Request(`https://archive.example${BOOK_PUBLISHING_COMPILE_ROUTE}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ title: `Direct Run ${i}`, edition: 'public' }),
+        }),
+        url: new URL(`https://archive.example${BOOK_PUBLISHING_COMPILE_ROUTE}`),
+        principal: { kind: 'user', email: 'admin@archive.example', display_name: 'Admin', role: 'admin' },
+        siteConfig,
+        ports: basePorts,
+        mode: 'private',
+      });
+      expect(directCompileRes?.status).toBe(200);
+    }
+
+    // 4. Media edge cases: data: URI, duplicate media path cache hit, corrupt image bytes, and >800-page RangeError
+    const portraitBytes = new Uint8Array([1, 2, 3, 4]);
+    await basePorts.mediaStore.put({
+      key: 'media/thomas-portrait.jpg',
+      body: portraitBytes.buffer,
+      contentType: 'image/jpeg',
+      sha256: await sha256Hex(portraitBytes),
+    });
+    const dupMediaOp: AtomicMutationOp = {
+      entity_type: 'media',
+      entity_id: 'med-data-and-dup',
+      slug: null,
+      action: 'create',
+      expected_parent_revision_id: null,
+      summary: 'Add data URI media',
+      has_primary_source: true,
+      before_json: null,
+      after_json: toEntityPayload({
+        id: 'med-data-and-dup',
+        kind: 'portrait',
+        person_id: 'p-thomas',
+        file: 'data:image/png;base64,iVBORw0KGgo=',
+        caption: 'Inline data image',
+        date_edtf: '1880',
+        provenance: 'Archive',
+      }),
+    };
+    const dupMediaOp2: AtomicMutationOp = {
+      entity_type: 'media',
+      entity_id: 'med-dup-portrait',
+      slug: null,
+      action: 'create',
+      expected_parent_revision_id: null,
+      summary: 'Duplicate portrait ref',
+      has_primary_source: true,
+      before_json: null,
+      after_json: toEntityPayload({
+        id: 'med-dup-portrait',
+        kind: 'portrait',
+        person_id: 'p-thomas',
+        file: '/media/thomas-portrait.jpg',
+        caption: 'Duplicate ref to thomas-portrait.jpg',
+        date_edtf: '1880',
+        provenance: 'Archive',
+      }),
+    };
+    await basePorts.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: '2026-11-27T12:05:00.000Z',
+      operations: [dupMediaOp, dupMediaOp2],
+    });
+    const mediaCompileRes = await luluServer.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          cookie: adminCookie,
+          origin: 'https://archive.example',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ title: 'Media Edge Check', edition: 'public' }),
+      })
+    );
+    expect(mediaCompileRes.status).toBe(200);
+
+    // Media route 404/401 guards
+    expect(
+      (await luluServer.fetch(new Request(`https://archive.example${BOOK_PUBLISHING_MEDIA_ROUTE}`))).status
+    ).toBe(404);
+    expect(
+      (await luluServer.fetch(new Request(`https://archive.example${BOOK_PUBLISHING_MEDIA_ROUTE}/badtoken`)))
+        .status
+    ).toBe(401);
+
+    // 5. sanitizePdfFilename fallbacks (empty cleaned, missing .pdf suffix, non-string fn) + non-ISO clock + >800 page RangeError
+    const fixedSecret = 'fixed-artifact-secret-for-edge-coverage-32';
+    const edgePorts = createInMemoryServerPorts(siteConfig);
+    await seedInMemoryRepo(edgePorts);
+    await edgePorts.repository.upsertUser({
+      email: 'admin@archive.example',
+      display_name: 'Archive Admin',
+      role: 'admin',
+      added_by: 'system',
+      added_at: '2026-11-27T10:00:00.000Z',
+      last_login_at: '2026-11-27T10:00:00.000Z',
+    });
+    const edgeCookie = await createSessionCookie({
+      clock: edgePorts.clock,
+      email: 'admin@archive.example',
+      role: 'admin',
+      displayName: 'Archive Admin',
+    });
+
+    const customPdfBytes = new TextEncoder().encode('%PDF-1.4\n%%EOF');
+    await edgePorts.mediaStore.put({
+      key: 'plugins/book-publishing/art_custom1234.pdf',
+      body: customPdfBytes.buffer,
+      contentType: 'application/pdf',
+      sha256: await sha256Hex(customPdfBytes),
+    });
+
+    const nonIsoClock = {
+      now: () => edgePorts.clock.now(),
+      nowIso: () => 'invalid-iso',
+      currentYear: () => edgePorts.clock.currentYear(),
+    };
+    const edgePlugin = createBookPublishingServerPlugin({
+      pdfRenderer: createDeterministicPdfRenderer(),
+      artifactSigningSecret: fixedSecret,
+    });
+    const edgeServer = createKinloomServer({
+      siteConfig,
+      ports: { ...edgePorts, clock: nonIsoClock, plugins: [edgePlugin] },
+      sessionSecret: SESSION_SECRET,
+    });
+
+    // Hit status, compile, jobs, and artifacts with non-ISO clock
+    expect(
+      (
+        await edgeServer.fetch(
+          new Request(`https://archive.example${BOOK_PUBLISHING_STATUS_ROUTE}`, {
+            headers: { cookie: edgeCookie },
+          })
+        )
+      ).status
+    ).toBe(200);
+    expect(
+      (
+        await edgeServer.fetch(
+          new Request(`https://archive.example${BOOK_PUBLISHING_COMPILE_ROUTE}`, {
+            method: 'POST',
+            headers: {
+              cookie: edgeCookie,
+              origin: 'https://archive.example',
+              'content-type': 'application/json',
+            },
+            body: JSON.stringify({ title: 'Non-ISO Compile', edition: 'public' }),
+          })
+        )
+      ).status
+    ).toBe(200);
+    expect(
+      (
+        await edgeServer.fetch(
+          new Request(`https://archive.example${BOOK_PUBLISHING_JOBS_ROUTE}`, {
+            method: 'POST',
+            headers: {
+              cookie: edgeCookie,
+              origin: 'https://archive.example',
+              'content-type': 'application/json',
+            },
+            body: JSON.stringify({
+              title: 'Non-ISO Job',
+              contactEmail: 'steward@archive.example',
+              quantity: 1,
+              shippingAddress: SAMPLE_ADDRESS,
+            }),
+          })
+        )
+      ).status
+    ).toBe(201);
+
+    for (const fnVal of ['***', 'archive-proof', 999]) {
+      const pB64 = base64UrlEncodeString(
+        JSON.stringify({ aid: 'art_custom1234', exp: Date.now() + 600_000, fn: fnVal })
+      );
+      const sig = await hmacSignBase64Url(fixedSecret, pB64);
+      const artRes = await edgeServer.fetch(
+        new Request(`https://archive.example${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${pB64}.${sig}`)
+      );
+      expect(artRes.status).toBe(200);
+    }
+    expect(
+      (await edgeServer.fetch(new Request(`https://archive.example${BOOK_PUBLISHING_MEDIA_ROUTE}/tok/file`)))
+        .status
+    ).toBe(401);
+
+    // Seed 820 deceased people so book exceeds 800 pages -> status readiness: null & compile returns 422 BOOK_PREPRESS_ERROR
+    const manyPeopleOps: AtomicMutationOp[] = Array.from({ length: 820 }, (_, idx) => ({
+      entity_type: 'person',
+      entity_id: `p-overflow-${idx}`,
+      slug: `overflow-person-${idx}`,
+      action: 'create',
+      expected_parent_revision_id: null,
+      summary: `Seed overflow person ${idx}`,
+      has_primary_source: true,
+      before_json: null,
+      after_json: toEntityPayload({
+        id: `p-overflow-${idx}`,
+        slug: `overflow-person-${idx}`,
+        full_name: `Historical Ancestor ${idx} Alder`,
+        given_name: `Ancestor${idx}`,
+        surname: 'Alder',
+        alt_names: [],
+        sex: 'U',
+        is_living: false,
+        lineage_group: 'direct',
+        branch: 'alder',
+        birth_edtf: '1820',
+        death_edtf: '1890',
+        portrait_url: null,
+      }),
+    }));
+    await edgePorts.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: '2026-11-27T12:10:00.000Z',
+      operations: manyPeopleOps,
+    });
+
+    const overflowStatus = await edgeServer.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_STATUS_ROUTE}`, {
+        headers: { cookie: edgeCookie },
+      })
+    );
+    expect(overflowStatus.status).toBe(200);
+    expect(((await overflowStatus.json()) as { readiness: unknown }).readiness).toBeNull();
+
+    const overflowCompile = await edgeServer.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          cookie: edgeCookie,
+          origin: 'https://archive.example',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ title: 'Too Long', edition: 'public' }),
+      })
+    );
+    expect(overflowCompile.status).toBe(422);
+    expect(((await overflowCompile.json()) as { error: { code: string } }).error.code).toBe(
+      'BOOK_PREPRESS_ERROR'
+    );
   });
 });
