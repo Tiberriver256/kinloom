@@ -41,6 +41,8 @@ export const SiteUpdateReleaseInfoSchema = z.object({
     .nullable(),
   provenance_url: z.string().url().nullable(),
   release_url: z.string().url().nullable(),
+  bundle_url: z.string().url().nullable().optional(),
+  migrations_url: z.string().url().nullable().optional(),
   requires_migrations: z.array(z.string().min(1)).default([]),
   breaking_notes: z.string().nullable().default(null),
 });
@@ -82,6 +84,7 @@ export const SiteUpdateCheckpointSchema = z.object({
   schema_migration_level: z.string().nullable(),
   backup_ref: z.string().min(1),
   d1_bookmark: z.string().nullable().default(null),
+  worker_version_id: z.string().min(1).nullable().optional(),
   note: z.string().nullable().default(null),
 });
 export type SiteUpdateCheckpoint = z.infer<typeof SiteUpdateCheckpointSchema>;
@@ -270,6 +273,8 @@ export function verifyReleaseSafety(input: ReleaseSafetyVerificationInput): Rele
   for (const [label, rawUrl] of [
     ['release URL', input.release.release_url],
     ['provenance URL', input.release.provenance_url],
+    ['bundle URL', input.release.bundle_url ?? null],
+    ['migrations URL', input.release.migrations_url ?? null],
   ] as const) {
     if (!rawUrl) continue;
     try {
@@ -325,6 +330,39 @@ export function isEligibleForAutoUpdate(
     return bump === 'patch';
   }
   return bump === 'patch' || bump === 'minor';
+}
+
+const MAINTENANCE_WINDOW_RE = /^(\d{2}):(\d{2})-(\d{2}):(\d{2})$/;
+
+/**
+ * Evaluates whether a UTC timestamp falls inside an optional HH:MM-HH:MM maintenance window.
+ * Supports midnight-wrapping windows (e.g. "23:00-02:00"). Null window means unrestricted.
+ */
+export function isWithinMaintenanceWindowUtc(windowUtc: string | null | undefined, now: Date): boolean {
+  if (!windowUtc) {
+    return true;
+  }
+  const match = MAINTENANCE_WINDOW_RE.exec(windowUtc.trim());
+  if (!match) {
+    return false;
+  }
+  const startH = Number(match[1]);
+  const startM = Number(match[2]);
+  const endH = Number(match[3]);
+  const endM = Number(match[4]);
+  if (startH > 23 || endH > 23 || startM > 59 || endM > 59) {
+    return false;
+  }
+  const startMinutes = startH * 60 + startM;
+  const endMinutes = endH * 60 + endM;
+  if (startMinutes === endMinutes) {
+    return true;
+  }
+  const nowMinutes = now.getUTCHours() * 60 + now.getUTCMinutes();
+  if (startMinutes < endMinutes) {
+    return nowMinutes >= startMinutes && nowMinutes < endMinutes;
+  }
+  return nowMinutes >= startMinutes || nowMinutes < endMinutes;
 }
 
 export interface StaticAutoUpdatePrBodyInput {
