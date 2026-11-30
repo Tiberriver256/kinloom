@@ -4,9 +4,52 @@
  */
 @import "@kinloom/tokens/kinloom.css";
 
+/* Metric-matched @font-face fallbacks to eliminate font-swap CLS */
+@font-face {
+  font-family: "Newsreader Fallback";
+  src: local("Georgia"), local("Times New Roman"), local("Times");
+  size-adjust: 97.5%;
+  ascent-override: 97.65%;
+  descent-override: 25.74%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "Kinloom UI Fallback";
+  src:
+    local("BlinkMacSystemFont"), local("Segoe UI"), local("Roboto"), local("Helvetica Neue"), local("Arial");
+  size-adjust: 100%;
+  ascent-override: 96%;
+  descent-override: 24%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono Fallback";
+  src: local("Menlo"), local("Consolas"), local("Liberation Mono"), local("Courier New");
+  size-adjust: 99.7%;
+  ascent-override: 102.8%;
+  descent-override: 27.6%;
+  line-gap-override: 0%;
+}
+
 :root {
+  color-scheme: light;
   --font-hand: var(--font-serif);
   --font-sans: var(--font-ui);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --duration-fast: 160ms;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+  }
+}
+
+[data-theme="dark"],
+:root[data-theme="dark"] {
+  color-scheme: dark;
 }
 
 *,
@@ -16,6 +59,7 @@
 }
 
 html {
+  scrollbar-gutter: stable;
   scroll-padding-top: calc(var(--topbar-height, 58px) + 12px);
 }
 
@@ -28,7 +72,9 @@ body {
   font-family: var(--font-serif);
   font-size: var(--text-base);
   line-height: 1.5;
+  font-optical-sizing: auto;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 :where(main#main-content, [id]) {
@@ -37,12 +83,29 @@ body {
 
 h1,
 h2,
-h3 {
+h3,
+h4,
+blockquote:where(:not([class*="card"] *)) {
   text-wrap: balance;
 }
 
-p {
+p,
+li,
+dd {
   text-wrap: pretty;
+}
+
+/* Subtle dark-mode optical typography refinement to counteract light-on-dark halation without shifting inline controls */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) :where(p, li, dd) {
+    line-height: 1.56;
+    letter-spacing: 0.004em;
+  }
+}
+
+[data-theme="dark"] :where(p, li, dd) {
+  line-height: 1.56;
+  letter-spacing: 0.004em;
 }
 
 ::placeholder {
@@ -56,10 +119,31 @@ a {
 
 button,
 input,
-select {
+select,
+textarea {
   font-family: inherit;
   font-size: inherit;
   color: inherit;
+}
+
+/* Explicit select/option surfaces prevent white-on-white Windows Chromium dark-mode menus */
+:where(select) {
+  background-color: var(--surface-card);
+  color: var(--text-primary);
+}
+
+select option,
+select optgroup {
+  background-color: var(--surface-card);
+  color: var(--text-primary);
+}
+
+:where(a, button, input, select, textarea, summary, [role="button"], [role="tab"]) {
+  touch-action: manipulation;
+}
+
+dialog {
+  overscroll-behavior: contain;
 }
 
 :focus-visible {
@@ -114,7 +198,8 @@ select {
   border: 1px solid var(--border-control);
   border-bottom-width: 2px;
   border-radius: var(--radius-sm);
-  background: var(--surface-card);
+  background-color: var(--surface-card);
+  background-clip: padding-box;
   color: var(--text-secondary);
   font-family: var(--font-mono);
   font-size: var(--text-2xs);
@@ -129,13 +214,18 @@ select {
   }
 }
 
+/* Strip spatial transform/translate/scale animations while preserving 150-200ms non-spatial opacity & color fades */
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
   *,
   *::before,
   *::after {
     animation-duration: 0.01ms;
     animation-iteration-count: 1;
-    transition-duration: 0.01ms;
     scroll-behavior: auto;
+    transition-property: opacity, color, background-color, border-color, outline-color, fill, stroke;
   }
 }

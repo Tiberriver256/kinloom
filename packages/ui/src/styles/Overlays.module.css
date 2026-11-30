@@ -4,18 +4,20 @@
 .drawer-backdrop {
   position: fixed;
   inset: 0;
-  background: var(--backdrop-drawer);
+  background-color: var(--backdrop-drawer);
   z-index: 60;
   display: flex;
   justify-content: flex-end;
   padding: 0;
+  overscroll-behavior: contain;
 }
 
 .drawer-panel {
   position: relative;
   width: min(470px, 95vw);
   height: 100%;
-  background: var(--surface-card);
+  background-color: var(--surface-card);
+  background-clip: padding-box;
   border-left: 1px solid var(--border-control);
   padding: 24px;
   overflow-y: auto;
@@ -45,12 +47,32 @@
 .lightbox-backdrop {
   position: fixed;
   inset: 0;
-  background: var(--backdrop-lightbox);
+  background-color: var(--backdrop-lightbox);
   z-index: 80;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 20px;
+  overscroll-behavior: contain;
+}
+
+/* Position centered desktop modals at ~43% optical center on tall desktop viewports
+ * while collapsing spacers to 0px so tall modals retain 100% viewport clearance. */
+@media (min-width: 769px) and (min-height: 720px) {
+  .lightbox-backdrop {
+    flex-direction: column;
+    justify-content: flex-start;
+  }
+
+  .lightbox-backdrop::before {
+    content: "";
+    flex: 38 1 0px;
+  }
+
+  .lightbox-backdrop::after {
+    content: "";
+    flex: 62 1 0px;
+  }
 }
 
 /* Native dialog defaults would shrink backdrops; backdrop classes control geometry. */
@@ -63,6 +85,7 @@ dialog:global(.global-search-backdrop) {
   height: auto;
   max-width: none;
   max-height: none;
+  overscroll-behavior: contain;
 }
 
 /* Full-backdrop close button fills the backdrop behind the dialog card. */
@@ -71,18 +94,23 @@ dialog:global(.global-search-backdrop) {
   inset: 0;
   padding: 0;
   border: 0;
-  background: transparent;
+  background-color: transparent;
   cursor: default;
+  touch-action: manipulation;
 }
 
 .lightbox-card {
   position: relative;
-  background: var(--surface-card);
+  flex-shrink: 0;
+  background-color: var(--surface-card);
+  background-clip: padding-box;
   border: var(--border-width-thin) solid var(--border-control);
   border-radius: var(--radius-control);
   max-width: 660px;
   width: 100%;
   max-height: calc(100vh - 40px);
+  /* biome-ignore lint/suspicious/noDuplicateProperties: 100vh fallback before 100dvh */
+  max-height: calc(100dvh - 40px);
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 20px;
@@ -91,15 +119,45 @@ dialog:global(.global-search-backdrop) {
 
 .scan-lightbox-card {
   position: relative;
+  flex-shrink: 0;
   width: min(1080px, 96vw);
   max-height: 92vh;
+  /* biome-ignore lint/suspicious/noDuplicateProperties: 92vh fallback before 92dvh */
+  max-height: 92dvh;
   display: flex;
   flex-direction: column;
-  background: var(--surface-card);
+  background-color: var(--surface-card);
+  background-clip: padding-box;
   border: var(--border-width-thin) solid var(--border-control);
   border-radius: var(--radius-control);
   overflow: hidden;
+  overscroll-behavior: contain;
   box-shadow: var(--shadow-modal);
+}
+
+/* Dark-mode z-depth via tonal surface contrast + crisp perimeter stroke rather than muddy black drop shadows */
+:global(:root[data-theme="dark"]) .drawer-panel {
+  border-left-color: color-mix(in srgb, var(--border-control) 75%, var(--text-primary));
+  box-shadow: -1px 0 0 color-mix(in srgb, var(--text-primary) 10%, transparent);
+}
+
+:global(:root[data-theme="dark"]) .lightbox-card,
+:global(:root[data-theme="dark"]) .scan-lightbox-card {
+  border-color: color-mix(in srgb, var(--border-control) 75%, var(--text-primary));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--text-primary) 8%, transparent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :global(:root:not([data-theme="light"])) .drawer-panel {
+    border-left-color: color-mix(in srgb, var(--border-control) 75%, var(--text-primary));
+    box-shadow: -1px 0 0 color-mix(in srgb, var(--text-primary) 10%, transparent);
+  }
+
+  :global(:root:not([data-theme="light"])) .lightbox-card,
+  :global(:root:not([data-theme="light"])) .scan-lightbox-card {
+    border-color: color-mix(in srgb, var(--border-control) 75%, var(--text-primary));
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--text-primary) 8%, transparent);
+  }
 }
 
 .scan-lightbox-header {
@@ -109,7 +167,7 @@ dialog:global(.global-search-backdrop) {
   gap: 10px;
   padding: 10px 16px;
   color-scheme: dark;
-  background: var(--surface-chrome-bar);
+  background-color: var(--surface-chrome-bar);
   color: var(--text-chrome-bar);
 }
 
@@ -118,17 +176,19 @@ dialog:global(.global-search-backdrop) {
   border-bottom-color: var(--border-chrome-bar);
 }
 
-.scan-lightbox-header :global(.pill-btn):hover {
-  background: var(--surface-chrome-bar-hover);
-  color: var(--text-chrome-bar);
-  border-bottom-color: var(--text-chrome-bar);
+@media (hover: hover) and (pointer: fine) {
+  .scan-lightbox-header :global(.pill-btn):hover {
+    background-color: var(--surface-chrome-bar-hover);
+    color: var(--text-chrome-bar);
+    border-bottom-color: var(--text-chrome-bar);
+  }
 }
 
 .scan-lightbox-scroll {
   overflow: auto;
   overscroll-behavior: contain;
   padding: 16px;
-  background: var(--surface-radar);
+  background-color: var(--surface-radar);
   flex: 1 1 auto;
 }
 
@@ -138,7 +198,8 @@ dialog:global(.global-search-backdrop) {
   height: auto;
   margin: 0 auto;
   padding: 6px;
-  background: var(--surface-card);
+  background-color: var(--surface-card);
+  background-clip: padding-box;
   border: 1px solid var(--border-control);
   box-shadow: var(--shadow-active);
 }

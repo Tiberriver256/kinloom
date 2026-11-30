@@ -64,9 +64,9 @@
   --badge-photo-headstone: color-mix(in srgb, var(--text-secondary) 90%, transparent);
   --badge-photo-scan: color-mix(in srgb, var(--accent-primary) 92%, transparent);
 
-  --font-serif: 'Newsreader', Georgia, 'Times New Roman', serif;
-  --font-ui: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-  --font-mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
+  --font-serif: 'Newsreader', 'Newsreader Fallback', Georgia, 'Times New Roman', serif;
+  --font-ui: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Kinloom UI Fallback', sans-serif;
+  --font-mono: 'IBM Plex Mono', 'IBM Plex Mono Fallback', ui-monospace, 'SFMono-Regular', Menlo, monospace;
 
   --text-2xs: 0.75rem;
   --text-xs: 0.8125rem;

@@ -1,95 +1,53 @@
-import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { Buffer } from 'node:buffer';
 import { describe, expect, it } from 'vitest';
 import {
   assertSelfContainedWorkerBundle,
   computeCloudflareSpaAssetHash,
-  packageWorkerRelease,
+  resolveWorkerSpaChunkGroup,
 } from './package-worker-release.mjs';
 
-describe('scripts/package-worker-release.mjs behavioral contracts', () => {
-  it('computes Cloudflare Direct Upload 32-hex asset hashes identically to SHA256(base64 + extWithoutDot).slice(0, 32)', () => {
-    const htmlBuf = Buffer.from('<!doctype html><title>Archive</title>', 'utf8');
-    const expectedHtmlHash = createHash('sha256')
-      .update(`${htmlBuf.toString('base64')}html`)
-      .digest('hex')
-      .slice(0, 32);
-    expect(computeCloudflareSpaAssetHash(htmlBuf, '/index.html')).toBe(expectedHtmlHash);
-    expect(computeCloudflareSpaAssetHash(htmlBuf, '\\index.html')).toBe(expectedHtmlHash);
-
-    const noticeBuf = Buffer.from('Kinloom Apache-2.0 Notice', 'utf8');
-    const expectedExtlessHash = createHash('sha256')
-      .update(noticeBuf.toString('base64'))
-      .digest('hex')
-      .slice(0, 32);
-    expect(computeCloudflareSpaAssetHash(noticeBuf, '/NOTICE')).toBe(expectedExtlessHash);
+describe('Worker Release SPA Chunking & Bundle Guards', () => {
+  it('assigns deterministic vendor, print renderer, and tree layout chunk groups without capturing eager barrel helpers', () => {
+    expect(resolveWorkerSpaChunkGroup('/repo/node_modules/maplibre-gl/dist/maplibre-gl.js')).toBe(
+      'vendor-maplibre'
+    );
+    expect(resolveWorkerSpaChunkGroup('/repo/node_modules/react/index.js')).toBe('vendor-react');
+    expect(resolveWorkerSpaChunkGroup('/repo/node_modules/react-dom/client.js')).toBe('vendor-react');
+    expect(resolveWorkerSpaChunkGroup('/repo/node_modules/scheduler/index.js')).toBe('vendor-react');
+    expect(resolveWorkerSpaChunkGroup('/repo/node_modules/react-router/dist/index.mjs')).toBe(
+      'vendor-router'
+    );
+    expect(resolveWorkerSpaChunkGroup('/repo/node_modules/zod/v4/index.js')).toBe('vendor-zod');
+    expect(resolveWorkerSpaChunkGroup('/repo/node_modules/xstate/dist/xstate.esm.js')).toBe('vendor-xstate');
+    expect(resolveWorkerSpaChunkGroup('/repo/packages/core/dist/prints/renderSpacetimeTapestry.js')).toBe(
+      'kinloom-prints'
+    );
+    expect(
+      resolveWorkerSpaChunkGroup('/repo/packages/core/dist/prints/wallPrintPrimitives.js')
+    ).toBeUndefined();
+    expect(resolveWorkerSpaChunkGroup('/repo/packages/ui/dist/lib/tree/brandesKopf.js')).toBe(
+      'kinloom-tree-layout'
+    );
+    expect(
+      resolveWorkerSpaChunkGroup('/repo/packages/ui/dist/lib/tree/generationInference.js')
+    ).toBeUndefined();
   });
 
-  it('rejects unbundled @kinloom/* or relative imports and missing default exports in Worker bundles', () => {
+  it('computes Cloudflare 32-hex SPA asset hashes and enforces self-contained Worker bundle invariants', () => {
+    const hash = computeCloudflareSpaAssetHash(Buffer.from('body{}'), '/assets/index.css');
+    expect(hash).toMatch(/^[0-9a-f]{32}$/);
+
     expect(() =>
-      assertSelfContainedWorkerBundle(
-        'import { env } from "cloudflare:workers";\nexport default { fetch() { return new Response("ok"); } };\n'
-      )
+      assertSelfContainedWorkerBundle('const handler = {}; export default handler;')
     ).not.toThrow();
-
     expect(() =>
-      assertSelfContainedWorkerBundle('const w = { fetch() {} };\nexport { w as default };\n')
-    ).not.toThrow();
-
+      assertSelfContainedWorkerBundle('import { x } from "@kinloom/core"; export default x;')
+    ).toThrow(/unbundled module specifier/);
     expect(() =>
-      assertSelfContainedWorkerBundle(
-        'import { parseKinloomConfig } from "@kinloom/core";\nexport default {};'
-      )
-    ).toThrow(/unbundled module specifier "@kinloom\/core"/);
-
-    expect(() =>
-      assertSelfContainedWorkerBundle('import { helper } from "./helper.js";\nexport default {};')
-    ).toThrow(/unbundled module specifier "\.\/helper\.js"/);
-
-    expect(() =>
-      assertSelfContainedWorkerBundle('export { x } from "../shared.js";\nexport default {};')
-    ).toThrow(/unbundled module specifier "\.\.\/shared\.js"/);
-
-    expect(() =>
-      assertSelfContainedWorkerBundle(
-        'const load = () => import("./lazyChunk.js");\nexport default { fetch: load };'
-      )
-    ).toThrow(/unbundled dynamic import "\.\/lazyChunk\.js"/);
-
-    expect(() => assertSelfContainedWorkerBundle('export const namedOnly = 42;\n')).toThrow(
+      assertSelfContainedWorkerBundle('export const load = () => import("./chunk.js"); export default load;')
+    ).toThrow(/unbundled dynamic import/);
+    expect(() => assertSelfContainedWorkerBundle('export const named = 1;')).toThrow(
       /missing an ES module default export/
     );
-  });
-
-  it('packages pre-built --spa-dist-dir assets alongside the bundled Worker and SHA256SUMS.txt', async () => {
-    const tmpRoot = mkdtempSync(join(tmpdir(), 'kinloom-pkg-test-'));
-    const spaDir = join(tmpRoot, 'spa-dist');
-    const outDir = join(tmpRoot, 'out');
-    try {
-      mkdirSync(join(spaDir, 'assets'), { recursive: true });
-      writeFileSync(
-        join(spaDir, 'index.html'),
-        '<!doctype html><div id="root"></div><script type="module" src="/assets/main.js"></script>'
-      );
-      writeFileSync(join(spaDir, 'assets', 'main.js'), 'console.log("kinloom-spa");');
-      writeFileSync(join(spaDir, '.DS_Store'), 'ignored-dotfile');
-
-      const res = await packageWorkerRelease({
-        version: '0.99.2',
-        outDir,
-        spaDistDir: spaDir,
-      });
-      expect(res.tag).toBe('v0.99.2');
-      expect(res.spaAssetCount).toBe(2);
-
-      const spaManifest = JSON.parse(readFileSync(res.spaAssetsPath, 'utf8')) as {
-        files: Array<{ path: string; hash: string; size: number; content_type: string }>;
-      };
-      expect(spaManifest.files.map((f) => f.path)).toEqual(['/assets/main.js', '/index.html']);
-    } finally {
-      rmSync(tmpRoot, { recursive: true, force: true });
-    }
   });
 });

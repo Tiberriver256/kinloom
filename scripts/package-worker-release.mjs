@@ -51,6 +51,33 @@ function sha256Hex(bufOrStr) {
 }
 
 /**
+ * Deterministic, acyclic Rolldown chunk groups for the live-server Worker SPA.
+ * Isolates MapLibre GL, wall-print SVG renderers, tree layout algorithms, and stable
+ * vendor layers without hoisting lazy route/plugin modules into the initial entry graph.
+ */
+export const WORKER_SPA_ADVANCED_CHUNK_GROUPS = [
+  { name: 'vendor-maplibre', test: /node_modules[\\/]maplibre-gl/ },
+  { name: 'vendor-react', test: /node_modules[\\/](?:react|react-dom|scheduler)[\\/]/ },
+  { name: 'vendor-router', test: /node_modules[\\/](?:react-router|cookie|set-cookie-parser)/ },
+  { name: 'vendor-zod', test: /node_modules[\\/]zod/ },
+  { name: 'vendor-xstate', test: /node_modules[\\/]xstate/ },
+  { name: 'kinloom-prints', test: /packages[\\/]core[\\/]dist[\\/]prints[\\/]render/ },
+  {
+    name: 'kinloom-tree-layout',
+    test: /packages[\\/]ui[\\/]dist[\\/]lib[\\/]tree[\\/](?:brandesKopf|layeredChannels|connectorGeometry)/,
+  },
+];
+
+export function resolveWorkerSpaChunkGroup(rawId) {
+  for (const group of WORKER_SPA_ADVANCED_CHUNK_GROUPS) {
+    if (group.test.test(rawId)) {
+      return group.name;
+    }
+  }
+  return undefined;
+}
+
+/**
  * Computes Cloudflare Workers Direct Upload's exact 32-hex asset hash:
  * `SHA256(fileBuffer.toString('base64') + extname(relativePath).slice(1)).slice(0, 32)`.
  */
@@ -140,7 +167,26 @@ async function buildLiveServerSpaAssets({ repoRoot, version, spaDistDir }) {
         outDir: stagingDir,
         emptyOutDir: true,
         sourcemap: false,
-        chunkSizeWarningLimit: 1500,
+        chunkSizeWarningLimit: 1150,
+        rolldownOptions: {
+          treeshake: {
+            moduleSideEffects(rawId) {
+              const id = rawId.replaceAll('\\', '/');
+              if (/\.css(?:$|\?)/.test(id)) {
+                return true;
+              }
+              if (id.includes('/packages/core/dist/')) {
+                return false;
+              }
+              return true;
+            },
+          },
+          output: {
+            codeSplitting: {
+              groups: WORKER_SPA_ADVANCED_CHUNK_GROUPS,
+            },
+          },
+        },
       },
     });
     return collectSpaFiles(stagingDir);
