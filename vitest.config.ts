@@ -10,7 +10,14 @@ const MAPLIBRE_MOCK_UI_SUITES = [
 
 const JSDOM_TS_SUITES = ['packages/ui/src/machines/edgeStatesAndHelpersBehavioral.test.ts'];
 
-const DEFAULT_MAX_WORKERS = Math.min(4, Math.max(2, os.availableParallelism()));
+const ENV_MAX_WORKERS = Number.parseInt(
+  process.env['VITEST_MAX_WORKERS'] ?? process.env['VITEST_MAX_THREADS'] ?? '',
+  10
+);
+const DEFAULT_MAX_WORKERS =
+  Number.isFinite(ENV_MAX_WORKERS) && ENV_MAX_WORKERS > 0
+    ? ENV_MAX_WORKERS
+    : Math.min(4, Math.max(2, os.availableParallelism()));
 
 export default defineConfig({
   test: {

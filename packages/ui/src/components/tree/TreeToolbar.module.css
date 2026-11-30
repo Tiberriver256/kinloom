@@ -858,7 +858,7 @@
 
 @media (max-width: 639px) {
   .tree-toolbar-shell {
-    padding: 1px 8px;
+    padding: 1px 6px;
   }
 
   .tree-toolbar {
@@ -887,11 +887,17 @@
     border-radius: calc(var(--radius-control) + var(--radius-sm));
   }
 
+  .tree-toolbar-primary-bar .tree-segmented {
+    padding: 0;
+    gap: 0;
+    border-radius: var(--radius-control);
+  }
+
   .tree-segmented :global(.tree-seg-btn) {
     min-width: var(--control-height-touch);
     min-height: var(--control-height-touch);
     height: var(--control-height-touch);
-    padding: 0 5px;
+    padding: 0 4px;
     font-size: var(--text-2xs);
     border-radius: var(--radius-control);
     border: none;
@@ -906,10 +912,11 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 4px;
+    gap: 3px;
+    min-width: var(--control-height-touch);
     min-height: var(--control-height-touch);
     height: var(--control-height-touch);
-    padding: 0 8px;
+    padding: 0 7px;
     border-radius: var(--radius-control);
     border: 1px solid var(--border-decorative);
     background: var(--surface-subtle);
@@ -1089,5 +1096,19 @@
     width: 100%;
     min-height: var(--control-height-touch);
     justify-content: center;
+  }
+}
+
+@media (max-width: 389px) {
+  .tree-toolbar-shell {
+    padding: 1px 4px;
+  }
+
+  .tree-toolbar-primary-bar {
+    gap: 3px;
+  }
+
+  .tree-filters-toggle-btn {
+    padding: 0 6px;
   }
 }
