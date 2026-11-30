@@ -1,7 +1,7 @@
 import type { Person } from '@kinloom/core';
 import { buildPersonThumbMap, findKinshipPath } from '@kinloom/core';
 import type React from 'react';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { EmptyStateNotice, PersonPortrait } from '../components/Atoms.js';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
@@ -188,20 +188,38 @@ export const KinshipPage: React.FC = () => {
     [peopleById, peopleBySlug]
   );
 
+  const searchKey = searchParams.toString();
+  const [optimisticPair, setOptimisticPair] = useState<{
+    readonly searchKey: string;
+    readonly fromId: string;
+    readonly toId: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (searchKey) {
+      setOptimisticPair(null);
+    }
+  }, [searchKey]);
+
   const initialDefaultFrom = resolvedPresets[0]?.fromId || selectablePeople[0]?.id || '';
 
-  const effectiveFromId = resolveSelectableParam(searchParams.get('from')) || initialDefaultFrom;
-  const effectiveToId =
+  const urlFromId = resolveSelectableParam(searchParams.get('from')) || initialDefaultFrom;
+  const urlToId =
     resolveSelectableParam(searchParams.get('to')) ||
-    (resolvedPresets[0]?.toId && resolvedPresets[0].toId !== effectiveFromId
+    (resolvedPresets[0]?.toId && resolvedPresets[0].toId !== urlFromId
       ? resolvedPresets[0].toId
       : undefined) ||
-    selectablePeople.find((p) => p.id !== effectiveFromId)?.id ||
+    selectablePeople.find((p) => p.id !== urlFromId)?.id ||
     selectablePeople[0]?.id ||
     '';
 
+  const activeOptimistic = optimisticPair?.searchKey === searchKey ? optimisticPair : null;
+  const effectiveFromId = activeOptimistic ? activeOptimistic.fromId : urlFromId;
+  const effectiveToId = activeOptimistic ? activeOptimistic.toId : urlToId;
+
   const syncPairToUrl = useCallback(
     (nextFromId: string, nextToId: string) => {
+      setOptimisticPair({ searchKey, fromId: nextFromId, toId: nextToId });
       const fromSlug = peopleById.get(nextFromId)?.slug || nextFromId;
       const toSlug = peopleById.get(nextToId)?.slug || nextToId;
       setSearchParams(
@@ -214,7 +232,7 @@ export const KinshipPage: React.FC = () => {
         { replace: false }
       );
     },
-    [peopleById, setSearchParams]
+    [peopleById, searchKey, setSearchParams]
   );
 
   const normalizedFilter = personFilter.trim().toLowerCase();
