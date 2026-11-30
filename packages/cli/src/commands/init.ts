@@ -258,7 +258,7 @@ function renderWranglerJsonc(branchId: string): string {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "${branchId}-archive",
   "main": "src/worker.ts",
-  "compatibility_date": "2026-01-01",
+  "compatibility_date": "2026-03-24",
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
