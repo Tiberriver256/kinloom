@@ -419,9 +419,12 @@ Options:
   -h, --help              Show this help message`;
 
 export const QUERY_HELP = `Usage: kinloom query <target> [options]
+       kinloom query --grep <pattern> [options]
 
-Read-only schema-aware inspection of local archive YAML files and kinship traversal.
-Defaults strictly to confirmed-deceased records unless --include-living is passed on a local private repository.
+Read-only schema-aware inspection of local archive YAML files, kinship traversal,
+and fast YAML-only regex grep across data/*.yaml.
+Entity targets default strictly to confirmed-deceased records unless --include-living is passed on a local private repository.
+Fast --grep scans raw local data/*.yaml files directly (privacyFilter: "raw", no living-person redaction).
 
 Targets:
   people       Query data/people.yaml (supports living/deceased filters and bounded BFS kinship traversal)
@@ -434,6 +437,10 @@ Targets:
 
 Options:
   --repo <dir>             Archive repository root (default: current working directory)
+  --grep <pattern>         Fast YAML-only regex search over raw local data/*.yaml files (optional <target> scopes to data/<target>.yaml)
+  -i, --ignore-case        Case-insensitive matching for --grep
+  --files <csv>            Comma-separated data/*.yaml files to search with --grep (e.g. narratives,media.yaml,data/people.yaml)
+  --limit <N>              Max matches to return for --grep (non-negative integer; 0 = unlimited)
   --deceased               Restrict \`people\` to confirmed-deceased records (default)
   --living                 Restrict \`people\` to effective-living records (requires --include-living)
   --include-living         Include effective-living records on a local private repository

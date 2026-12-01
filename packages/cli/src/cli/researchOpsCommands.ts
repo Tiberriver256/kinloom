@@ -432,13 +432,13 @@ export async function runStatus(rest: readonly string[], ctx: CliDispatchContext
   return EXIT_OK;
 }
 
-function bindSignedQueryDepth(args: readonly string[]): string[] {
+function bindSignedQueryArgs(args: readonly string[]): string[] {
   const bound: string[] = [];
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index] ?? '';
     const next = args[index + 1];
-    if (arg === '--depth' && next !== undefined && /^-?\d+$/.test(next)) {
-      bound.push(`--depth=${next}`);
+    if ((arg === '--depth' || arg === '--limit') && next !== undefined && /^-?\d+$/.test(next)) {
+      bound.push(`${arg}=${next}`);
       index += 1;
       continue;
     }
@@ -447,29 +447,30 @@ function bindSignedQueryDepth(args: readonly string[]): string[] {
   return bound;
 }
 
-function parseQueryDepth(value: string | undefined): number | undefined {
+function parseQueryNonNegativeInt(
+  value: string | undefined,
+  flagName: '--depth' | '--limit'
+): number | undefined {
   if (value === undefined) {
     return undefined;
   }
   const trimmed = value.trim();
   if (!/^\d+$/.test(trimmed)) {
-    throw new CliValidationError('Option `--depth` must be a non-negative integer.');
+    throw new CliValidationError(`Option \`${flagName}\` must be a non-negative integer.`);
   }
   return Number.parseInt(trimmed, 10);
 }
 
 export async function runQuery(rest: readonly string[], ctx: CliDispatchContext): Promise<CliExitCode> {
-  const [rawTarget, ...subArgs] = rest;
-  const [{ parseQueryFieldsCsv, parseQueryTarget, runQueryCommand }, { measureCommand }] = await Promise.all([
-    import('../commands/ops/query.js'),
-    import('../commands/ops/telemetry.js'),
-  ]);
-  const target = parseQueryTarget(rawTarget);
-  const { values } = safeParseArgs({
-    args: bindSignedQueryDepth(subArgs),
-    allowPositionals: false,
+  const { values, positionals } = safeParseArgs({
+    args: bindSignedQueryArgs(rest),
+    allowPositionals: true,
     options: {
       repo: { type: 'string' },
+      grep: { type: 'string' },
+      'ignore-case': { type: 'boolean', short: 'i', default: false },
+      files: { type: 'string' },
+      limit: { type: 'string' },
       deceased: { type: 'boolean', default: false },
       living: { type: 'boolean', default: false },
       'include-living': { type: 'boolean', default: false },
@@ -484,7 +485,90 @@ export async function runQuery(rest: readonly string[], ctx: CliDispatchContext)
       json: { type: 'boolean', default: false },
     },
   });
-  const depth = parseQueryDepth(values.depth);
+
+  if (positionals.length > 1) {
+    throw new CliValidationError(
+      `Unexpected positional arguments: ${positionals.slice(1).join(', ')}. Expected at most one query target.`
+    );
+  }
+
+  const rawTarget = positionals[0];
+
+  if (values.grep !== undefined) {
+    if (
+      values.deceased ||
+      values.living ||
+      values['descendants-of'] !== undefined ||
+      values['ancestors-of'] !== undefined ||
+      values.depth !== undefined ||
+      values.match !== undefined ||
+      values.kind !== undefined ||
+      values.missing !== undefined ||
+      values.person !== undefined ||
+      values.fields !== undefined
+    ) {
+      throw new CliValidationError(
+        'Entity query options (`--deceased`, `--living`, `--descendants-of`, `--ancestors-of`, `--depth`, `--match`, `--kind`, `--missing`, `--person`, `--fields`) cannot be combined with `--grep`.'
+      );
+    }
+
+    const [{ parseQueryGrepFilesCsv, runQueryGrepCommand }, { measureCommand }] = await Promise.all([
+      import('../commands/ops/query/grep.js'),
+      import('../commands/ops/telemetry.js'),
+    ]);
+
+    const limit = parseQueryNonNegativeInt(values.limit, '--limit');
+    let files = parseQueryGrepFilesCsv(values.files);
+
+    if (rawTarget !== undefined) {
+      const { parseQueryTarget } = await import('../commands/ops/query.js');
+      const target = parseQueryTarget(rawTarget);
+      if (target === 'schema') {
+        throw new CliValidationError('Cannot combine `kinloom query schema` with `--grep`.');
+      }
+      if (files !== undefined) {
+        throw new CliValidationError(
+          `Cannot combine positional target \`${target}\` with \`--files\` when using \`--grep\`.`
+        );
+      }
+      files = [`data/${target}.yaml`];
+    }
+
+    const grepPattern = values.grep;
+    const result = await measureCommand(
+      {
+        subcmd: 'query --grep',
+        extractResultMeta: (res) => ({
+          exitCode: EXIT_OK,
+          bytesOut: Buffer.byteLength(res.rendered, 'utf8'),
+        }),
+      },
+      async () =>
+        runQueryGrepCommand({
+          repoDir: values.repo ?? ctx.cwd,
+          pattern: grepPattern,
+          ignoreCase: values['ignore-case'],
+          files,
+          limit,
+          json: values.json,
+        })
+    );
+    writeRenderedOutput(ctx.io, result.rendered);
+    return EXIT_OK;
+  }
+
+  if (values['ignore-case'] || values.files !== undefined || values.limit !== undefined) {
+    throw new CliValidationError(
+      'Options `-i`/`--ignore-case`, `--files`, and `--limit` are only supported with `--grep`.'
+    );
+  }
+
+  const [{ parseQueryFieldsCsv, parseQueryTarget, runQueryCommand }, { measureCommand }] = await Promise.all([
+    import('../commands/ops/query.js'),
+    import('../commands/ops/telemetry.js'),
+  ]);
+  const target = parseQueryTarget(rawTarget);
+  const depth = parseQueryNonNegativeInt(values.depth, '--depth');
   const fields = parseQueryFieldsCsv(values.fields);
   const result = await measureCommand(
     {

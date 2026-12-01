@@ -197,7 +197,7 @@ Options:
   {
     name: 'query',
     category: 'ops',
-    summary: 'Read-only schema-aware YAML inspection and bounded kinship traversal',
+    summary: 'Schema-aware YAML queries, kinship traversal, and fast --grep search across data/*.yaml',
     help: QUERY_HELP,
   },
   {

@@ -37,6 +37,14 @@ import {
 
 export { QUERY_HELP } from './help.js';
 export {
+  buildGrepExcerpt,
+  compileQueryGrepRegex,
+  formatQueryGrepTextReport,
+  grepYamlText,
+  parseQueryGrepFilesCsv,
+  runQueryGrepCommand,
+} from './query/grep.js';
+export {
   compileMatchRegex,
   formatCellValue,
   formatCompactTable,
@@ -69,6 +77,10 @@ export {
   type QueryCommandResult,
   type QueryEntitiesReport,
   type QueryEntityRecord,
+  type QueryGrepMatch,
+  type QueryGrepOptions,
+  type QueryGrepReport,
+  type QueryGrepResult,
   type QueryPrivacyMeta,
   type QueryReport,
   type QuerySchemaReport,

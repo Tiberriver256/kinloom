@@ -124,3 +124,38 @@ export type QueryReport = QueryEntitiesReport | QuerySchemaReport;
 export type QueryCommandResult = QueryReport & {
   rendered: string;
 };
+
+export interface QueryGrepOptions {
+  readonly repoDir?: string | undefined;
+  readonly pattern: string;
+  readonly ignoreCase?: boolean | undefined;
+  readonly files?: readonly string[] | undefined;
+  readonly limit?: number | undefined;
+  readonly json?: boolean | undefined;
+}
+
+export interface QueryGrepMatch {
+  readonly file: string;
+  readonly line: number;
+  readonly entityId: string | null;
+  readonly field: string | null;
+  readonly excerpt: string;
+}
+
+export interface QueryGrepReport {
+  readonly ok: true;
+  readonly target: 'grep';
+  readonly repo: string;
+  /** Living-person privacy-filter state: scans raw local data/*.yaml files without redaction. */
+  readonly privacyFilter: 'raw';
+  readonly pattern: string;
+  readonly ignoreCase: boolean;
+  readonly files: readonly string[];
+  readonly limit: number | null;
+  readonly totalMatches: number;
+  readonly truncated: boolean;
+  readonly count: number;
+  readonly matches: readonly QueryGrepMatch[];
+}
+
+export type QueryGrepResult = QueryGrepReport & { readonly rendered: string };
