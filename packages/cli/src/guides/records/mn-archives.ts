@@ -7,11 +7,11 @@ export const MN_ARCHIVES_GUIDE: EmbeddedGuide = {
   summary: 'Search Minnesota Historical Society People Records and Digital Newspaper Hub',
   body: `# Minnesota Archives
 
-Search Minnesota Historical Society (MNHS) public archives via \`kinloom mn-archives\`: Minnesota Death Certificates Index (1904-2001), Birth Certificates Index (1900-1934), State Censuses (1849-1905), Veterans Graves Registration (1857-1975), WWI rolls, and the Minnesota Digital Newspaper Hub. No API key or login is required.
+Search Minnesota Historical Society (MNHS) public archives via \`kinloom mn-archives\`: Minnesota Death Certificates Index (1904–2001), Birth Certificates Index (1900–1934), State Censuses (1849–1905), Veterans Graves Registration (1857–1975), WWI rolls, and the Minnesota Digital Newspaper Hub. No API key or login is required.
 
 ## CLI usage (\`kinloom mn-archives\`)
 
-### Search MNHS Death Certificates Index (1904-2001)
+### Search MNHS Death Certificates Index (1904–2001)
 
 \`\`\`bash
 # Search deaths by surname, county, and year range
@@ -20,26 +20,26 @@ kinloom mn-archives death --last Olson --county Hennepin --begin-year 1910 --end
 # Search by exact certificate ID as JSON
 kinloom mn-archives death --cert-id 1910-MN-016385 --json
 
-# Search by mother's maiden name (indexed for 1955-2001 deaths)
+# Search by mother's maiden name (indexed for 1955–2001 deaths)
 kinloom mn-archives death --last Johnson --mother-maiden Anderson --begin-year 1955 --end-year 1970
 \`\`\`
 
 Options: \`--last\`, \`--first\`, \`--middle\`, \`--mother-maiden\`, \`--county\`, \`--match equals|starts-with|ends-with|contains|soundex\` (default \`equals\`), \`--begin-year\`, \`--end-year\` (\`YYYY\` or \`YYYY-MM-DD\`), \`--cert-id\`, \`--page\` (default \`1\`), \`--limit\` (default \`25\`, max \`100\`), \`--json\`, \`--refresh\`, \`--cache-ttl-hours\`.
 
-### Search MNHS Birth Certificates Index (1900-1934)
+### Search MNHS Birth Certificates Index (1900–1934)
 
 \`\`\`bash
 kinloom mn-archives birth --last Olson --county Steele --begin-year 1915 --end-year 1925
 kinloom mn-archives birth --last Johnson --mother-maiden Nelson --json
 \`\`\`
 
-### Search MNHS State Censuses (1849-1905) and Veterans Graves (1857-1975)
+### Search MNHS State Censuses (1849–1905) and Veterans Graves (1857–1975)
 
 \`\`\`bash
 # Minnesota territorial and state censuses (1849, 1857, 1865, 1875, 1885, 1895, 1905)
 kinloom mn-archives census --last Olson --county "Big Stone" --begin-year 1895 --end-year 1895
 
-# Veterans Graves Registration (1857-1975)
+# Veterans Graves Registration (1857–1975)
 kinloom mn-archives vets --last Olson --county Hennepin
 
 # Search any MNHS People Records collection directly
@@ -98,8 +98,8 @@ All search and metadata subcommands cache verified responses on disk under \`~/.
 
 ## Research workflow
 
-1. Start with \`death\` (1904-2001) and \`birth\` (1900-1934) by surname, county, and year window to capture exact MNHS certificate IDs and record UUIDs.
-2. Run \`census\` for Minnesota territorial and state censuses (1849-1905) to fill the gap between federal decennial censuses (especially the lost 1890 federal census via the 1885 and 1895 Minnesota state censuses).
+1. Start with \`death\` (1904–2001) and \`birth\` (1900–1934) by surname, county, and year window to capture exact MNHS certificate IDs and record UUIDs.
+2. Run \`census\` for Minnesota territorial and state censuses (1849–1905) to fill the gap between federal decennial censuses (especially the lost 1890 federal census via the 1885 and 1895 Minnesota state censuses).
 3. Follow up with \`newspapers search\` and \`newspapers metadata\` for obituaries, probate notices, and local news, then open the viewer URL in a browser to read and clip the full page.
 4. For county histories, photographs, and plat books, search Minnesota Digital Library (\`https://collection.mndigital.org/\`) in a browser.
 

@@ -42,7 +42,7 @@ Manage invites, member accounts, and agent tokens from `/admin` (backed by `/api
 You can enroll editors in two ways:
 
 - **Direct enrollment in `/admin`:** Add the person's email address, display name, and role (`editor` or `admin`) under **Members**. They can then sign in via Google OAuth or magic link.
-- **Self-enrollment via an active family invite:** A relative who opened an active invite link and then signs in with Google OAuth or a magic link is enrolled automatically as an `editor` (`added_by: "invite:<token>"`). Invited sign-ins never auto-enroll as `admin`.
+- **Self-enrollment via an active family invite:** A relative who opens an active invite link and signs in with Google OAuth or a magic link enrolls automatically as an `editor` (`added_by: "invite:<token>"`). Invited sign-ins never auto-enroll as `admin`.
 
 ### Rotate and revoke agent tokens
 
@@ -85,7 +85,7 @@ Recording a `death_edtf` value (and setting `is_living: false`) marks a person a
 
 ### Why media uploads fail with `422 LIVING_MEDIA_FORBIDDEN`
 
-`MediaService.uploadMedia` runs `assertMediaAllowedForPrivacy` **before** writing bytes to R2 and runs the check a second time before committing the entity revision. If the uploaded media links to any effective-living person directly (`person_id` or `person_ids`) or indirectly through an event (`event_id` participants), the server rejects the request with HTTP `422 LIVING_MEDIA_FORBIDDEN` and writes zero objects to R2.
+`MediaService.uploadMedia` runs `assertMediaAllowedForPrivacy` **before** writing bytes to R2 and runs the check a second time before committing the entity revision. If uploaded media links to any effective-living person directly (`person_id` or `person_ids`) or through an event (`event_id` participants), the server rejects it with HTTP `422 LIVING_MEDIA_FORBIDDEN`. Zero objects reach R2.
 
 ### Audit privacy before publishing
 
@@ -96,7 +96,7 @@ npx kinloom verify
 npx kinloom pronounce audit --strict
 ```
 
-`kinloom verify` compiles your archive in both `private` and `public` modes, verifies zero review flags, scans `data/*.yaml` for Social Security Number patterns, and scans public-exported narratives, events, media captions, and source citations for living-person names. `kinloom pronounce audit` fails loudly if any living person has a pronunciation entry.
+`kinloom verify` compiles your archive in both `private` and `public` modes and confirms zero review flags. It also scans `data/*.yaml` for Social Security Number patterns and checks public-exported narratives, events, captions, and citations for living-person names. `kinloom pronounce audit` fails loudly if any living person has a pronunciation entry.
 
 <!-- kinloom-section id=security-hardening kind=permissions keywords=security,csp,csrf,session_secret,magic-bytes,waf -->
 ## Harden your deployment

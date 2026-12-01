@@ -105,8 +105,8 @@ Default \`getPerson\` fields are all fields except biography, children and spous
 
 ## Rules and limits
 
-- **WikiTree is a lead, not evidence.** Profiles are collaborative and user-contributed; a profile states what other researchers believe, not what a record proves. Always follow the profile's cited sources, and cross-check against primary records before staging conclusions in a **Research Package** (\`research/people/<person_id>/patch.json\`). Never copy a WikiTree parentage claim without its citation.
-- **Pre-1700 lines need primary citations.** Pre-1700 profiles in particular are expected to cite primary sources. If a profile's only sources are compiled genealogies, treat the claim as secondary and look for the underlying record.
+- **WikiTree is a lead, not evidence.** Profiles are collaborative and user-contributed; a profile states what other researchers believe, not what a record proves. Always follow the profile's cited sources, and cross-check against original records before staging conclusions in a **Research Package** (\`research/people/<person_id>/patch.json\`). Never copy a WikiTree parentage claim without its citation.
+- **Pre-1700 lines need original-source citations.** Pre-1700 profiles in particular are expected to cite original sources. If a profile relies only on compiled genealogies (authored or derivative sources), treat the information as secondary and locate the underlying original record.
 - **Document conflicting claims.** WikiTree profiles record disputes in Research Notes. When two researchers disagree on parentage or dates, keep both claims and their reasoning; do not pick a winner silently.
 - **Living people are excluded** from public search results. Do not try to retrieve them through the API.
 - **Rate limits:** WikiTree subjects calls without an \`appId\` to strict rate limits. The CLI always sends one. Keep calls to about one per second and do not batch hundreds of lookups in a loop without a pause.

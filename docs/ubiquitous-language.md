@@ -43,7 +43,9 @@ Keep reader copy direct, warm, and free of internal developer jargon or dark eup
 
 | Canonical Term | Meaning | Where Used | Avoid (Deprecated Synonyms) |
 | --- | --- | --- | --- |
-| **Source** | A cataloged historical record, census, vital register, book, or collection in `data/sources.yaml`. | UI, CLI, Docs, Code | Reference record, Proof item |
+| **Source** | A cataloged historical record, census, vital register, book, or collection in `data/sources.yaml`, classified under the Genealogical Proof Standard (GPS) as **Original**, **Derivative**, or **Authored**. | UI, CLI, Docs, Code | Primary Source, Secondary Source, Reference record, Proof item |
+| **Information** | Claim-by-claim informant proximity inside a Source: **Primary** (firsthand informant), **Secondary** (hearsay), or **Indeterminate**. | UI, Docs | Source-level "primary"/"secondary" labels |
+| **Evidence** | How Information answers a research question: **Direct**, **Indirect**, or **Negative**. | UI, Docs | Proof item |
 | **Citation** | A link attaching a Source to an Event, Person, Place, or Narrative, with optional page, roll, or folio detail. | UI, CLI, Docs, Code | Proof, Footnote entry (when referring to structured links) |
 | **Sources** | Top-level navigation action (desktop and mobile) that opens the **Source Reader**. | UI, Docs | Primary Sources (in mobile nav when desktop says Sources) |
 | **Source Inspector** | The drawer displaying bibliographic metadata, formatted citation, record scan preview, and every archive usage of a Source. | UI, Docs | Source bibliographic inspector |
@@ -52,7 +54,7 @@ Keep reader copy direct, warm, and free of internal developer jargon or dark eup
 | **Evidence & Sources** | The audit and catalog page (`/evidence`) with three tabs: **Source Discrepancies**, **Sources & Citations**, and **Photos & Documents**. | UI, Docs | Evidence, Citations & Archival Media Ledger; Proof Ledger |
 | **Source Discrepancy** | A preserved difference in date, place, or fact across two or more historical sources. Distinct from a wiki **Edit Conflict**. | UI, Docs | Date & Fact Conflict (prefer Discrepancy for historical records) |
 | **Photos & Documents** | The unified reader label for attached portraits, family photos, headstones, record scans, document scans, videos, and oral histories (`data/media.yaml`). | UI, Docs | Digitized Media, Archival Media, Media Gallery, Scans (when used inconsistently) |
-| **Record Scan** | A digitized image of an official primary record such as a census sheet or vital certificate (`kind: 'record_scan'`). | UI, Docs | Primary Record Scan |
+| **Record Scan** | A digitized image of an original official record such as a census sheet or vital certificate (`kind: 'record_scan'`). | UI, Docs | Primary Record Scan |
 | **Document Scan** | A digitized page from a book, letter, manuscript, or family document (`kind: 'document_scan'`). | UI, Docs | Manuscript scan |
 | **Oral History** | An audio recording of a family interview or spoken account (`kind: 'audio_oral_history'`). | UI, Docs | Audio Oral History |
 | **Biography** | An individual life account linked to one subject person (`kind: 'biography'`, `subject_person_id`). Plural: **Biographies**. | UI, CLI, Docs, Code | Bio story, Life narrative (in reader headings) |
@@ -60,8 +62,8 @@ Keep reader copy direct, warm, and free of internal developer jargon or dark eup
 | **Narrative** | The collective schema and CLI term for any entry in `data/narratives.yaml`. Use **Biography** or **Family Story** in reader UI. | CLI, Docs, Code | Essay (as a schema term) |
 | **Event** | A dated or undated life milestone, residence anchor, or historical context item in `data/events.yaml`. | UI, CLI, Docs, Code | Milestones & Dispatches (in search headings) |
 | **Local History** | Place-scoped historical weather records and newspaper notices on a Place Profile. | UI, Docs | Local weather anomalies |
-| **Cited** | Badge indicating a record or edit is backed by a primary archival source. | UI, Docs, Code | Verified, Proven |
-| **Family memory** | Badge indicating a record or edit comes from family knowledge without a primary source citation yet. | UI, Docs, Code | Unverified (for oral family edits) |
+| **Cited** | Badge indicating a record or edit is backed by an original or corroborated archival source. | UI, Docs, Code | Verified, Proven |
+| **Family memory** | Badge indicating a record or edit comes from family knowledge without a documentary source citation yet. | UI, Docs, Code | Unverified (for oral family edits) |
 
 ## Pronunciation & audio
 

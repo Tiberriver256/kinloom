@@ -7,11 +7,11 @@ export const MO_ARCHIVES_GUIDE: EmbeddedGuide = {
   summary: 'Search Missouri State Archives death certificates and vital abstracts',
   body: `# Missouri Archives
 
-Search Missouri State Archives vital records via \`kinloom mo-archives\`: Missouri Death Certificates 1910-1975 with certificate images, and the pre-1910 Birth and Death Records Database with full abstracts. No API key or login is required.
+Search Missouri State Archives vital records via \`kinloom mo-archives\`: Missouri Death Certificates 1910–1975 with certificate images, and the pre-1910 Birth and Death Records Database with full abstracts. No API key or login is required.
 
 ## CLI usage (\`kinloom mo-archives\`)
 
-### Search death certificates, 1910-1975
+### Search death certificates, 1910–1975
 
 \`\`\`bash
 # Search death certificates by name and year
@@ -20,14 +20,14 @@ kinloom mo-archives death --last Clemens --first Samuel --begin-year 1910 --end-
 # All deaths for a surname in a county and decade, as JSON
 kinloom mo-archives death --last Clemens --county Marion --begin-year 1910 --end-year 1939 --json
 
-# Search by a parent's name (1953-1975 certificates only, see below)
+# Search by a parent's name (1953–1975 certificates only, see below)
 kinloom mo-archives death --last Clemens --role father --begin-year 1953 --end-year 1975
 
 # Download the certificate PDFs for the hits
 kinloom mo-archives death --last Clemens --county Marion --begin-year 1910 --end-year 1920 --download ./downloads/mo-certs
 \`\`\`
 
-Options: \`--first\`, \`--middle\`, \`--role deceased|spouse|father|mother\` (default deceased), \`--match contains|starts-with|ends-with\` (default contains, applied to every name field given), \`--county\` (spelled as on the site, default all counties), \`--begin-year\` / \`--end-year\` (default 1910-1975), \`--begin-month\` / \`--end-month\` (1-12, 0 means all, default 0), \`--limit\` (default 50, one results page), \`--json\`, \`--download DIR\`.
+Options: \`--first\`, \`--middle\`, \`--role deceased|spouse|father|mother\` (default deceased), \`--match contains|starts-with|ends-with\` (default contains, applied to every name field given), \`--county\` (spelled as on the site, default all counties), \`--begin-year\` / \`--end-year\` (default 1910–1975), \`--begin-month\` / \`--end-month\` (1-12, 0 means all, default 0), \`--limit\` (default 50, one results page), \`--json\`, \`--download DIR\`.
 
 ### Search pre-1910 births and deaths
 
@@ -90,11 +90,11 @@ Prints the MDH home page, Advanced Search, and Archives URLs. MDH has no verifie
 
 ## What is searchable online
 
-- Missouri Death Certificates, 1910-1975: https://s1.sos.mo.gov/records/Archives/ArchivesMvc/DeathCertificates/. Search by first, middle, and last name, county, year, and month. Digitized images of the original certificates link directly from the results. Spouse, father, and mother name search is available for 1953-1975 (the page says 1953-1975 in one place and 1954-1975 in another; try both ranges when searching parents). Death certificates are closed for 50 years before transfer to the Archives, which is why the online run advances one year at a time. A certificate typically gives date and place of birth, parents' names, spouse, cause of death, occupation, funeral home, and burial place.
+- Missouri Death Certificates, 1910–1975: https://s1.sos.mo.gov/records/Archives/ArchivesMvc/DeathCertificates/. Search by first, middle, and last name, county, year, and month. Digitized images of the original certificates link directly from the results. Spouse, father, and mother name search is available for 1953–1975 (the page says 1953–1975 in one place and 1954–1975 in another; try both ranges when searching parents). Death certificates are closed for 50 years before transfer to the Archives, which is why the online run advances one year at a time. A certificate typically gives date and place of birth, parents' names, spouse, cause of death, occupation, funeral home, and burial place.
 - Missouri Birth and Death Records Database, Pre-1910: https://s1.sos.mo.gov/records/archives/ArchivesMVC/birthdeath/. An abstract of birth, stillbirth, and death records recorded before 1909, transcribed by volunteers from microfilm. Over 185,000 records from 87 counties. Coverage is incomplete because statewide reporting was not required before 1910. Search by all or part of a name; the site recommends entering just the last name. A birth search can match on a parent's name as well as the child's, so check the Father and Mother columns before counting a hit. All records for a county can be listed by selecting the county and leaving the name blank. For a death before 1910, this is the first check; for a birth, remember the abstract gives date, place, parents, and attendant, not a certificate image.
 - Soldiers' Records, War of 1812-World War I. Nearly 1.5 million pages of service cards, muster rolls, special orders, and reports. Also on MDH: World War I Biography and Service Records. Browser only.
-- Land Patent Records, 1820-1969 (the Archives' land patents run 1831-1969 in some listings; use the database's own date range when searching). Browser only.
-- Naturalization Records, 1816-1955. Browser only.
+- Land Patent Records, 1820–1969 (the Archives' land patents run 1831–1969 in some listings; use the database's own date range when searching). Browser only.
+- Naturalization Records, 1816–1955. Browser only.
 - Coroner's Inquest Database, Judicial Records, Supreme Court Historical Records, Missouri State Penitentiary records, and Census Records and Tax Lists. Browser only; the death-certificate and pre-1910 databases above are the two whose URLs and machine interfaces were verified live.
 - Missouri County History Project, Missouri County Plat Books, Missouri City Directories, and Missouri Newspapers, all through MDH. Plat books show landowner names on each parcel and place a family on the map between censuses. The Local Records Program's County and Municipal Records Database tells which county books are available on microfilm at the Archives. Browser only.
 

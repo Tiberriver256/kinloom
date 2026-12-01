@@ -106,7 +106,7 @@ function formatLookupText(result: Omit<PronounceLookupResult, 'rendered'>): stri
     }
     if (result.source_label || result.source_url) {
       lines.push(
-        `  Primary source: ${result.source_label ?? 'Wikimedia'}${result.source_url ? ` (${result.source_url})` : ''}`
+        `  Lead source: ${result.source_label ?? 'Wikimedia'}${result.source_url ? ` (${result.source_url})` : ''}`
       );
     }
     if (result.audio_files.length > 0) {

@@ -71,7 +71,7 @@ kinloom se-archives download "https://sok.riksarkivet.se/bildvisning/00124895_00
 
 \`download\` enforces a strict \`lbiiif.riksarkivet.se\` download host allowlist, rejects \`..\` output path traversal, refuses HTML error pages, and validates JPEG/PNG/GIF/WEBP magic bytes before writing atomically.
 
-### Swedish National Censuses (Folkräkningar 1860-1930, browser only)
+### Swedish National Censuses (Folkräkningar 1860–1930, browser only)
 
 \`\`\`bash
 # Build ready-to-open browser search URLs without making automated requests to CAPTCHA pages
@@ -107,7 +107,7 @@ All search, register detail, collection, and manifest subcommands cache verified
 
 ### Restricted, partial, or browser-only datasets
 
-- **Swedish National Censuses (\`Folkräkningar\` 1860-1930) and \`sok.riksarkivet.se\` web search:** \`sok.riksarkivet.se/folkrakningar\`, \`/kyrkoarkiv\`, and \`/nad\` enforce a web CAPTCHA on automated HTTP clients. Open the URL from \`census\` in a browser. Census years 1860-1910 and 1930 are searchable on Riksarkivet's web portal; newer population records within Sweden's 70-year privacy window remain restricted.
+- **Swedish National Censuses (\`Folkräkningar\` 1860–1930) and \`sok.riksarkivet.se\` web search:** \`sok.riksarkivet.se/folkrakningar\`, \`/kyrkoarkiv\`, and \`/nad\` enforce a web CAPTCHA on automated HTTP clients. Open the URL from \`census\` in a browser. Census years 1860–1910 and 1930 are searchable on Riksarkivet's web portal; newer population records within Sweden's 70-year privacy window remain restricted.
 - **Regional coverage of \`/api/records/birthrecords\` and \`/marriagerecords\`:** These endpoints index Riksarkivet's transcribed regional registers (such as Skåne, Blekinge, Halland, Malmö, Gotland, and selected counties) rather than every parish in Sweden. For parishes outside the indexed registers, locate the parish archive with \`search --type archive\` and browse its digitized volumes via \`collection\` and \`manifest\`.
 - **IIIF access on microfiche \`C\`-series volumes:** Open IIIF manifests (\`00...\`, \`80...\`, \`A00...\`, \`R00...\`, and volumes returned by \`collection\`) download directly with HTTP 200. Certain legacy \`C\`-prefixed microfiche volumes return HTTP 403 on \`lbiiif.riksarkivet.se\` and must be inspected in a browser at \`https://sok.riksarkivet.se/bildvisning/<bildid>\`.
 
@@ -117,7 +117,7 @@ All search, register detail, collection, and manifest subcommands cache verified
 2. When you have a parish name, run \`kinloom se-archives search --text "<parish> kyrkoarkiv" --type archive\` to get the archive ID.
 3. Walk the parish hierarchy with \`kinloom se-archives collection <archive_id>\` to find *Husförhörslängder* (\`A I\`, household examination rolls), *Födelse- och dopböcker* (\`C\`, births and baptisms), *Lysnings- och vigselböcker* (\`E\`, marriages), and *Död- och begravningsböcker* (\`F\`, deaths and burials).
 4. Inspect the volume with \`kinloom se-archives manifest <bildid>\` and download the exact page scan with \`kinloom se-archives download <page_id> --full --out <path>\`.
-5. Run \`kinloom se-archives census\` to generate browser links for *Folkräkningar* (1860-1930) to confirm household residence across census decades.
+5. Run \`kinloom se-archives census\` to generate browser links for *Folkräkningar* (1860–1930) to confirm household residence across census decades.
 
 ## Kinloom Research Package workflow
 

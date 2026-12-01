@@ -20,10 +20,10 @@ kinloom nj-archives databases
 # Early Land Records for a surname, Monmouth County only
 kinloom nj-archives search land --surname Lincoln --county Monmouth
 
-# Land records where the person is the grantee, 1670-1700
+# Land records where the person is the grantee, 1670–1700
 kinloom nj-archives search land --surname Lincoln --role Grantee --from-year 1670 --to-year 1700
 
-# Supreme Court Case Files, 1704-1844
+# Supreme Court Case Files, 1704–1844
 kinloom nj-archives search supreme-court --surname Smith --role Defendant
 
 # Read two pages of results (11 rows per page) as JSON
@@ -37,7 +37,7 @@ kinloom nj-archives monmouth --surname Smith --town Freehold --category Populati
 
 # Browser URL for a database search page or an order form
 kinloom nj-archives url land
-kinloom nj-archives url births-1848-1925
+kinloom nj-archives url births-1848–1925
 \`\`\`
 
 \`search\` options: \`--surname\` (alias \`--last\`; required except for \`natguard-photos\`, which uses \`--keyword\`, and for the two marriage databases, which also accept \`--spouse-surname\` alone), \`--given\` (alias \`--first\`), \`--spouse-surname\` (alias \`--spouse\`) / \`--spouse-given\` (marriage databases), \`--county\`, \`--location\`, \`--from-year\`, \`--to-year\`, \`--role\` (land: Grantor/Grantee/Named/Official; supreme-court: Plaintiff/Defendant/Official/Victim/Other), \`--case-type\` / \`--case-number\` (supreme-court), \`--keyword\` (natguard-photos), \`--limit\`, \`--pages\` (stops cleanly when no further pager link exists), \`--refresh\`, \`--cache-ttl-hours\`, \`--json\`. County and role values are matched case-insensitively (and with or without a trailing \`" County"\`) against the live dropdown options on the search page. \`search\` refuses order-form-only databases with the form URL; use \`url\` for those.
@@ -70,21 +70,21 @@ Counts are what the portal showed live on 2026-11-24; staff add entries daily, s
 
 | CLI key | Database | Count (2026-11-24) | Test status |
 |---|---|---|---|
-| \`land\` | Early Land Records, ca. 1650-1900s | 75,685 records, over 397,267 names | live search |
-| \`supreme-court\` | Supreme Court Case Files, 1704-1844 | 55,114 case files, over 234,709 names | live search |
-| \`colonial-marriages\` | Colonial Marriage Bonds, ca. 1666-1799 | 11,533 bonds | form mapped |
-| \`marriages-1848-1900\` | Marriage Records, May 1848-Dec 1900 | ~492,000 records | form mapped |
-| \`deaths-1848-1878\` | Death Records, May 1848-May 1878 | over 303,172 records | form mapped |
-| \`deaths-1878-1900\` | Death Records, Jun 1878-Dec 1900 | 628,584 records | form mapped |
-| \`name-changes\` | Legal Name Changes, 1847-1947 | 12,254 changes, 46,010 names | form mapped |
+| \`land\` | Early Land Records, ca. 1650–1900s | 75,685 records, over 397,267 names | live search |
+| \`supreme-court\` | Supreme Court Case Files, 1704–1844 | 55,114 case files, over 234,709 names | live search |
+| \`colonial-marriages\` | Colonial Marriage Bonds, ca. 1666–1799 | 11,533 bonds | form mapped |
+| \`marriages-1848-1900\` | Marriage Records, May 1848–Dec 1900 | ~492,000 records | form mapped |
+| \`deaths-1848-1878\` | Death Records, May 1848–May 1878 | over 303,172 records | form mapped |
+| \`deaths-1878-1900\` | Death Records, Jun 1878–Dec 1900 | 628,584 records | form mapped |
+| \`name-changes\` | Legal Name Changes, 1847–1947 | 12,254 changes, 46,010 names | form mapped |
 | \`census-1885\` | 1885 State Census, Passaic County and Atlantic City only | 69,302 names | form mapped |
-| \`revwar-damage\` | Revolutionary War Damage Claims, 1776-1783 | 2,662 claims, 7,435 names | live search |
-| \`civilwar-service\` | Civil War Service Records, 1861-1865 | 82,471 names | form mapped |
-| \`civilwar-vouchers\` | Civil War Payment Vouchers, 1861-1865 | 15,770 vouchers, 114,212 names | form mapped |
+| \`revwar-damage\` | Revolutionary War Damage Claims, 1776–1783 | 2,662 claims, 7,435 names | live search |
+| \`civilwar-service\` | Civil War Service Records, 1861–1865 | 82,471 names | form mapped |
+| \`civilwar-vouchers\` | Civil War Payment Vouchers, 1861–1865 | 15,770 vouchers, 114,212 names | form mapped |
 | \`wwi-deaths\` | World War I Deaths | 3,427 names, 9,310 scanned images | form mapped |
 | \`natguard-photos\` | New Jersey National Guard Photographs | 1,316 images | form mapped |
 
-Searchable fields per database (verified from the live search forms): land searches by surname, given name, role (Grantor/Grantee/Named/Official), location, county, year span, and deed book; supreme-court by surname, given name, role (Plaintiff/Defendant/Official/Victim/Other), case type, county, year span, and case number; colonial marriages by groom and bride surnames/given names and year span; 1848-1900 marriages the same plus county; deaths by surname, given name, year span, and county; name changes by surname and given name; 1885 census by surname, given name, and location; Rev War damage claims by surname, given name, county, location, and year span; Civil War service by surname and given name; WWI deaths by surname, given name, and NJ county of residence; National Guard photographs by keyword, location, and year span.
+Searchable fields per database (verified from the live search forms): land searches by surname, given name, role (Grantor/Grantee/Named/Official), location, county, year span, and deed book; supreme-court by surname, given name, role (Plaintiff/Defendant/Official/Victim/Other), case type, county, year span, and case number; colonial marriages by groom and bride surnames/given names and year span; 1848–1900 marriages the same plus county; deaths by surname, given name, year span, and county; name changes by surname and given name; 1885 census by surname, given name, and location; Rev War damage claims by surname, given name, county, location, and year span; Civil War service by surname and given name; WWI deaths by surname, given name, and NJ county of residence; National Guard photographs by keyword, location, and year span.
 
 Notes: the portal's own warning on land records is that most deeds executed after 1785 were recorded at the county level, not with the State, so county deed books are the follow-up. The 1875 state census survives for Essex, Hunterdon, Monmouth, and Sussex counties only, and the 1895 state census is available through subscription sites.
 
@@ -94,16 +94,16 @@ These portal rows lead to records-request (shopping-cart) forms, not searchable 
 
 | CLI key | Form | Coverage |
 |---|---|---|
-| \`births-1848-1925\` | BirthRecordsRequest.aspx | Births May 1848-Dec 1925 |
-| \`marriages-1848-1950\` | MarriageRecordsRequest.aspx | Marriages May 1848-Dec 1950 |
-| \`deaths-1848-1950\` | DeathRecordsRequest.aspx | Deaths May 1848-Dec 1950 |
+| \`births-1848-1925\` | BirthRecordsRequest.aspx | Births May 1848–Dec 1925 |
+| \`marriages-1848-1950\` | MarriageRecordsRequest.aspx | Marriages May 1848–Dec 1950 |
+| \`deaths-1848-1950\` | DeathRecordsRequest.aspx | Deaths May 1848–Dec 1950 |
 | \`county-clerks-marriages\` | CountyMarriageRecordRequest.aspx | Limited counties and date ranges |
-| \`probate\` | ProbateRecordRequest.aspx | Probate, ca. 1660-1952, wills and inventories |
+| \`probate\` | ProbateRecordRequest.aspx | Probate, ca. 1660–1952, wills and inventories |
 | \`naturalization\` | NaturalizationRecordRequest.aspx | County naturalization, limited counties/date ranges |
 | \`revwar-search\` | RevWarRecordRequest.aspx | Revolutionary War records |
 | \`wwi-search\` | WorldWarIRecordRequest.aspx | World War I records |
 
-Later vital records belong to the Department of Health and are on microfilm at the Archives for in-person use only. Chancery Court cases 1743-1948 are largely in-house, some off-site with several days' retrieval; indexes are on microfilm 1825-1948.
+Later vital records belong to the Department of Health and are on microfilm at the Archives for in-person use only. Chancery Court cases 1743–1948 are largely in-house, some off-site with several days' retrieval; indexes are on microfilm 1825–1948.
 
 ## Monmouth County OPRS 1875 census
 
@@ -111,7 +111,7 @@ Monmouth County has its own county-level online index: https://oprs.co.monmouth.
 
 Cross-check any colonial-era Monmouth County hit against the State Archives Early Land Records database (\`kinloom nj-archives search land\`), since landowners who held land before 1785 often appear in state land patents as well.
 
-Inferred, not verified: the Monmouth results page shows pager links whose postback targets (\`dgdArcSearch$ctl01$ctl0N\`) appear in the page HTML but were not exercised, so the CLI reads page 1 only. The other Monmouth collections (Common Pleas 1723-1899, Civil War Muster Lists, Civil War Bounty Pay, Slave Births 1804-1848, Slave Manumissions 1787-1844, Freeholder Lists, Incorporations and Partnerships) live on separate pages and are not covered by this CLI.
+Inferred, not verified: the Monmouth results page shows pager links whose postback targets (\`dgdArcSearch$ctl01$ctl0N\`) appear in the page HTML but were not exercised, so the CLI reads page 1 only. The other Monmouth collections (Common Pleas 1723–1899, Civil War Muster Lists, Civil War Bounty Pay, "Slave Births" [births of enslaved people, 1804–1848], "Slave Manumissions" [manumissions of enslaved people, 1787–1844], Freeholder Lists, Incorporations and Partnerships) live on separate pages and are not covered by this CLI.
 
 ## Verification log (verified live 2026-11-24)
 
@@ -125,14 +125,14 @@ Inferred, not verified: the Monmouth results page shows pager links whose postba
 
 ### Re-verification 2026-11-25
 
-- All 13 searchable databases returned exit 0 live with surname \`Smith\` (natguard-photos with a keyword) in 0.8-1.9 s each. Paged searches with \`--role\`, \`--from-year\`/\`--to-year\`, and \`--county\` (up to \`--pages 12\`, 132 rows) also returned exit 0.
+- All 13 searchable databases returned exit 0 live with surname \`Smith\` (natguard-photos with a keyword) in 0.8–1.9 s each. Paged searches with \`--role\`, \`--from-year\`/\`--to-year\`, and \`--county\` (up to \`--pages 12\`, 132 rows) also returned exit 0.
 - The earlier HTTP 500 failures came from posting \`Page$N\` past the last page (ASP.NET EventValidation rejects it). The CLI now pages only when the grid renders a link for the next page, and it retries a transient 5xx once with a fresh session.
 - The other failures were exit-2 usage errors: a spouse-only marriage search (\`--spouse-surname\` without \`--surname\`) and guessed database names (\`marriages-colonial\`). Both now work.
 
 ## What this guide does not cover
 
 - Department of Agriculture Photographs (7,111 photographs), Federal Writers' Project Photographs (3,911 images), and the Military Service Records request form appear on the portal but have no CLI support; open them in the browser from the portal index.
-- The other Monmouth OPRS collections listed above (Common Pleas, muster lists, slave births/manumissions, freeholders, incorporations) are separate pages, not covered.
+- The other Monmouth OPRS collections listed above (Common Pleas, muster lists, births and manumissions of enslaved people, freeholders, incorporations) are separate pages, not covered.
 - In-person-only holdings, microfilm-only records, and subscription indexes (FamilySearch, Ancestry).
 - Do not invent an API endpoint, a query-string search URL, or an auth requirement for any of these portals. There is none verified. If the portal redesigns or the postback targets change, \`databases\` will show it (rows without a \`[key]\`) and the CLI's registry needs re-verifying against the live index.
 

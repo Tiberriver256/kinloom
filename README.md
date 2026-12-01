@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <strong>Weave primary sources, places, and family memory into one living archive.</strong>
+  <strong>Weave original records, places, and family memory into one living archive.</strong>
 </p>
 
 <p align="center">
@@ -25,7 +25,7 @@
   </a>
 </p>
 
-Kinloom is an open-source, self-hosted family history wiki built for relatives and family archivists who want their stories anchored in primary records rather than locked inside commercial subscription sites. It keeps living relatives private by default while letting enrolled family members explore, cite, and collaboratively edit generations of people, places, maps, and historical documents.
+Kinloom is an open-source, self-hosted family history wiki for relatives and family archivists. It anchors family stories in original records instead of locking them inside commercial subscription sites. It keeps living relatives private by default while letting enrolled family members explore, cite, and collaboratively edit generations of people, places, maps, and historical documents.
 
 ## Live demo & visual tour
 
@@ -57,7 +57,7 @@ Explore the live public-domain demo archive at **[tiberriver256.github.io/kinloo
     </td>
     <td width="50%">
       <img src="docs/assets/demo-person.png" alt="Kinloom Person Profile for Abraham Lincoln with timeline and cited sources" />
-      <p><strong>Person Profile.</strong> Cited life timeline, Folio Marginalia, portrait mat, primary-source reader, and collaborative revision history.</p>
+      <p><strong>Person Profile.</strong> Cited life timeline, Folio Marginalia, portrait mat, Source Reader, and collaborative revision history.</p>
     </td>
   </tr>
 </table>
@@ -92,7 +92,7 @@ Extend any private archive without forking core packages. Every built-in plugin 
 Start from the dedicated thin starter template (`templates/starter/`, synced to `Tiberriver256/kinloom-starter`) — never clone the full monorepo for a private family archive:
 
 - **Lane 1 — 1-Click Cloud (zero terminal, ~75 sec):** Click [Deploy to Cloudflare](https://deploy.workers.cloudflare.com/?url=https://github.com/Tiberriver256/kinloom-starter) to clone into a private GitHub repo, auto-provision D1 + R2, and self-bootstrap the database on first boot.
-- **Lane 2 — Template Repo + AI Coding Agent (~90 sec):** Create a **Private** repo from `kinloom-starter`, open it in Claude Code, Cursor, Codex, or Gemini CLI, and say **"Set this up for me."** The bundled `AGENTS.md` playbook runs `npx kinloom doctor --json`, asks 3 plain-English questions, and runs one idempotent, secret-safe setup command:
+- **Lane 2 — Template Repo + AI Coding Agent (~90 sec):** Create a **Private** repo from `kinloom-starter` and open it in Claude Code, Cursor, Codex, or Gemini CLI. Ask it to **"Set this up for me."** The bundled `AGENTS.md` playbook runs `npx kinloom doctor --json`, asks 3 plain-English questions, and runs one idempotent, secret-safe setup command:
 
 ```bash
 npx kinloom doctor

@@ -27,7 +27,7 @@ export const CYNDIS_LIST_GUIDE: EmbeddedGuide = {
 ## County-first workflow
 
 1. Start at the county page, not the homepage: \`https://www.cyndislist.com/us/<st>/counties/<county>/\` (using the two-letter state code and lowercase county name with no spaces, e.g. \`/us/il/counties/sangamon/\` or \`/us/ny/counties/monroe/\`). Verify the county page exists before citing it, since county coverage varies by state.
-2. On the county page, open the topic subpage matching the record you need: \`bmd\` for births/marriages/deaths, \`cemeteries\` for cemetery surveys and tombstone transcriptions, \`census\` for census transcriptions and indexes, \`general\` for the county's USGenWeb page and society sites.
+2. On the county page, open the topic subpage matching the record you need: \`bmd\` for births/marriages/deaths, \`cemeteries\` for cemetery surveys and headstone transcriptions, \`census\` for census transcriptions and indexes, \`general\` for the county's USGenWeb page and society sites.
 3. If the county page is thin, step up to the state record-type page (e.g. \`/us/<st>/cemeteries/\`) and to the national record-type category (e.g. \`/cemeteries/\`, \`/marriages/\`), which list statewide and national transcription projects that cover the county.
 4. For surname-specific sites, check \`/surnames/\`; for church registers, check the religion categories (\`/catholic/\`, \`/baptist/\`, \`/methodist/\`, \`/quaker/\`, and others).
 
@@ -36,7 +36,7 @@ export const CYNDIS_LIST_GUIDE: EmbeddedGuide = {
 Cyndi's List does not vet the contents of linked sites, and links rot. Before citing anything found through it:
 
 - Open the link and confirm it still resolves and the transcription is actually there; dead or hijacked links are common on a directory this old.
-- Note who transcribed it, from what source, and when. A volunteer transcription is a finding aid, not a primary source; cite the transcription as a pointer and verify against the original record (county clerk, FamilySearch image, or archive) before staging it in a **Research Package** (\`research/people/<person_id>/patch.json\`).
+- Note who transcribed it, from what source, and when. A volunteer transcription is a derivative source and finding aid, not an original source; cite the transcription as a pointer and verify against the original record (county clerk, FamilySearch image, or archive) before staging it in a **Research Package** (\`research/people/<person_id>/patch.json\`).
 - Prefer links to USGenWeb county pages, county genealogical societies, and library digital collections over undated personal home pages with no source notes.
 - If a link is dead, try the Wayback Machine for the URL, then search the county name plus the record type; the project often moved to a new host.
 
