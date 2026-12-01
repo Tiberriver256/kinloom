@@ -520,7 +520,7 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       await Promise.resolve();
     });
 
-    expect(document.body.textContent).toContain('Could not prepare a private family link right now.');
+    expect(document.body.textContent).toContain('We couldn’t prepare a private family link right now.');
     await act(async () => {
       [...document.body.querySelectorAll('button')]
         .find((b) => b.textContent?.includes('Try Again'))

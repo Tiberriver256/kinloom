@@ -99,13 +99,13 @@ export function getEmptyRevisionFeedMessage(authorFilter: AuthorFilter, onlyUnre
   }
   switch (authorFilter) {
     case 'all':
-      return 'No archival changes have been recorded yet. Family edits and research batches will appear here once contributors update records.';
+      return 'No archival changes yet. Family edits and research batches appear here once contributors update records.';
     case 'human':
-      return 'No family editor revisions have been recorded yet.';
+      return 'Family editors haven’t recorded any revisions yet.';
     case 'agent':
-      return 'No research agent batches have been submitted yet.';
+      return 'Research agents haven’t submitted any batches yet.';
     case 'system_seed':
-      return 'No initial archive seed revisions are recorded.';
+      return 'This archive has no initial seed revisions.';
     default: {
       const _exhaustive: never = authorFilter;
       return _exhaustive;

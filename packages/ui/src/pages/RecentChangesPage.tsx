@@ -487,7 +487,7 @@ export const RecentChangesPage: React.FC<RecentChangesPageProps> = ({ initialRev
                   }
                   body={
                     authorFilter === 'all' && !onlyUnreviewed
-                      ? 'Family edits, steward reviews, and research batches will appear here once contributors update records.'
+                      ? 'Family edits, steward reviews, and research batches appear here once contributors update records.'
                       : undefined
                   }
                   action={

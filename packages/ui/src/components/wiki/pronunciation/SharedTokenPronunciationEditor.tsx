@@ -301,7 +301,7 @@ export const SharedTokenPronunciationEditor: React.FC<SharedTokenPronunciationEd
                 id={`${idPrefix}-shared-source-url`}
                 type="url"
                 className={cx(wikiFormStyles, 'wiki-input')}
-                placeholder="e.g. https://en.wiktionary.org/wiki/..."
+                placeholder="e.g. https://en.wiktionary.org/wiki/…"
                 autoCorrect="off"
                 autoCapitalize="none"
                 spellCheck={false}

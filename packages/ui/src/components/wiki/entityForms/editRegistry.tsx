@@ -363,7 +363,8 @@ const PersonEditFields: React.FC<EntityEditFieldProps> = ({
           <label className={cx(uiStyles, 'wiki-field')}>
             <span className={cx(uiStyles, 'wiki-field-label')}>Nicknames or maiden names (optional)</span>
             <span id={altNamesHintId} className={cx(uiStyles, 'wiki-field-helper')}>
-              Separate multiple names with commas.
+              Separate multiple names with commas. Enter a birth surname if known, or leave blank rather than
+              writing “Unknown” or “UNK”.
             </span>
             <input
               type="text"

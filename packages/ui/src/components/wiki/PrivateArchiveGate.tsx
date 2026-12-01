@@ -165,7 +165,7 @@ export const PrivateArchiveGate: React.FC<PrivateArchiveGateProps> = ({
 
           <h1
             className={cx(wikiAuthStyles, 'private-archive-gate-title')}
-            aria-label={isActiveInvite ? `You've been invited to ${siteConfig.site.title}` : undefined}
+            aria-label={isActiveInvite ? `You’ve been invited to ${siteConfig.site.title}` : undefined}
           >
             {isActiveInvite ? `You’ve been invited to ${siteConfig.site.title}` : siteConfig.site.title}
           </h1>

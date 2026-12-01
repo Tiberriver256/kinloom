@@ -114,7 +114,7 @@ export const TalkPanel: React.FC<TalkPanelProps> = ({
       {loading && <p className={cx(controlStyles, 'empty-ring-note')}>Loading discussion notes…</p>}
       {!loading && comments.length === 0 && (
         <p className={cx(controlStyles, 'empty-ring-note')}>
-          No research notes or family discussion posted on this record yet.
+          No research notes or family discussion on this record yet.
         </p>
       )}
 

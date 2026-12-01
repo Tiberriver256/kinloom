@@ -248,7 +248,7 @@ export function parseNaturalHistoricalDate(raw: string): ParsedHistoricalDate {
     status: 'invalid',
     normalized: trimmed,
     humanLabel: '',
-    hint: 'Try a year like 1845, "June 14, 1845", or "about 1842".',
+    hint: 'Try a year like 1845, “June 14, 1845”, or “about 1842”.',
   };
 }
 
@@ -317,7 +317,8 @@ export function formatPersonPreviewLifespan(birthRaw: string, deathRaw: string, 
   const deathLabel = death.status === 'valid' || death.status === 'suggestion' ? death.humanLabel : '';
 
   if (birthLabel && deathLabel) {
-    return `${birthLabel} — ${deathLabel}`;
+    const bothBareYears = /^\d{4}$/.test(birthLabel) && /^\d{4}$/.test(deathLabel);
+    return bothBareYears ? `${birthLabel}–${deathLabel}` : `${birthLabel} – ${deathLabel}`;
   }
   if (birthLabel) {
     return `b. ${birthLabel}`;

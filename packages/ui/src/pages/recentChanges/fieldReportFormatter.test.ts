@@ -548,15 +548,15 @@ describe('Research Field Report formatting, diff readability, empty states, and 
   });
 
   it('returns accurate empty-state copy for every author filter and unreviewed filter state', () => {
-    expect(getEmptyRevisionFeedMessage('all', false)).toContain('No archival changes have been recorded yet');
+    expect(getEmptyRevisionFeedMessage('all', false)).toContain('No archival changes yet.');
     expect(getEmptyRevisionFeedMessage('human', false)).toBe(
-      'No family editor revisions have been recorded yet.'
+      'Family editors haven’t recorded any revisions yet.'
     );
     expect(getEmptyRevisionFeedMessage('agent', false)).toBe(
-      'No research agent batches have been submitted yet.'
+      'Research agents haven’t submitted any batches yet.'
     );
     expect(getEmptyRevisionFeedMessage('system_seed', false)).toBe(
-      'No initial archive seed revisions are recorded.'
+      'This archive has no initial seed revisions.'
     );
     expect(getEmptyRevisionFeedMessage('all', true)).toBe(
       'Every recorded change has been marked reviewed by a steward.'

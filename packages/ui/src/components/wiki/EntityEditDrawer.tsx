@@ -371,7 +371,7 @@ export const EntityEditDrawer: React.FC<EntityEditDrawerProps> = ({
           <div>
             <h2 className={'drawer-title'}>Edit {title ?? `${entityType}/${entityId}`}</h2>
             <div className={cx(wikiFormStyles, 'wiki-drawer-subtitle')}>
-              Saved to family history — can always be undone.
+              Saved to family history — you can undo this anytime.
             </div>
           </div>
           <button
@@ -547,7 +547,7 @@ export const EntityEditDrawer: React.FC<EntityEditDrawerProps> = ({
                     />
                     <CitationBadge hasPrimarySource />
                     <span className={cx(wikiFormStyles, 'wiki-radio-desc')}>
-                      Backed by a primary record or archive source
+                      Backed by an original or derivative archival source
                     </span>
                   </label>
 
@@ -563,8 +563,8 @@ export const EntityEditDrawer: React.FC<EntityEditDrawerProps> = ({
                     />
                     <CitationBadge hasPrimarySource={false} />
                     <span className={cx(wikiFormStyles, 'wiki-radio-desc')}>
-                      Oral recollection or family note (labeled as Family memory until a primary source is
-                      cited)
+                      Oral recollection or family note (labeled as Family memory until you cite an archival
+                      source)
                     </span>
                   </label>
                 </div>
@@ -572,7 +572,7 @@ export const EntityEditDrawer: React.FC<EntityEditDrawerProps> = ({
                 {citationMode === 'cited' && availableSources.length > 0 && (
                   <label className={cx(wikiFormStyles, 'wiki-field wiki-citation-source-field')}>
                     <span className={cx(wikiFormStyles, 'wiki-field-label')}>
-                      Link primary source (optional)
+                      Link archival source (optional)
                     </span>
                     <select
                       className={cx(wikiFormStyles, 'wiki-input')}
