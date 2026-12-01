@@ -2,40 +2,29 @@
 
 **Diataxis mode:** Tutorial and reference.
 
-Kinloom plugins extend an archive across four surfaces without forking core packages: `@kinloom/server` (HTTP routes, settings, scoped SQL tables, and lifecycle hooks), `@kinloom/worker` (Cloudflare Workers wiring), `@kinloom/ui` (React routes, named slots, media renderers, and entity form overrides), and `@kinloom/cli` (custom subcommands and audit/verify checks).
+This guide is for TypeScript developers writing custom plugins for `Tiberriver256/kinloom`—an open-source, privacy-first, local-first collaborative family archive wiki and genealogy research toolkit built with TypeScript, React, a CLI, and Cloudflare Workers, D1, and R2. If you are an archive administrator who wants to install or configure an existing plugin, go to [Plugin settings](../plugin-settings.md) and [Configuration reference](../admin/configuration.md).
 
-All plugins stay **off by default**. An unconfigured Kinloom archive exposes zero plugin routes, renders zero plugin UI chrome, and creates zero plugin tables.
+All Kinloom plugins remain **off by default**. An unconfigured archive registers zero plugin HTTP routes, renders zero plugin UI panels, and executes zero plugin SQL statements.
 
-## How one plugin composes across four surfaces
+> **Warning:** Living-person privacy applies to every data hook. Check whether incoming `Person` records are raw (`ctx.ports.repository.loadActiveSnapshot()`, CLI `verifyChecks`) or pre-filtered (`bundle` in public mode, `personRelated` slot). Always call `ctx.ports.repository.getLivingPersonIds()` on server writes and `applyPrivacyFilter()` or `resolveEffectiveLiving()` from `@kinloom/core` before exposing personal data in exports, search indexes, or custom routes.
 
-Throughout this guide we build one synthetic plugin, **Archival Field Notes** (`archival-field-notes`), for the fictional **Alder Family Archive** (`archive.example.test`). Researchers can save short source-backed field notes on deceased ancestors, browse them at `/field-notes`, configure limits in **Admin Settings**, and check archive hygiene from the CLI.
+## Build your first Kinloom plugin in 30 minutes
 
-```text
-kinloom.config.yaml / extensions/field-notes/cli.mjs
-        │
-        ├── @kinloom/cli     KinloomCliPlugin       (kinloom field-notes, auditChecks, verifyChecks)
-        ├── @kinloom/ui      KinloomUiPlugin        (/field-notes route, indexWidgets & personRelated slots)
-        └── @kinloom/worker  createCloudflareWorker
-                │
-                └── @kinloom/server  KinloomServerPlugin
-                      ├── /api/plugins/field-notes  (CSRF + RBAC + archive_read)
-                      ├── settingsSchema            (Admin UI form + write-only secrets)
-                      └── databaseNamespace         (plugin_field_notes_* tables via PluginDatabasePort)
-```
+In this tutorial, we will create one working plugin—**Archival Field Notes** (`archival-field-notes`)—for the synthetic **Alder Family Archive** (`archive.example.test`). By the end of these five linear steps, researchers can record source-backed field notes on deceased ancestors, read them at `/field-notes`, configure length limits in **Admin Settings**, and audit note coverage from the CLI.
 
-Every TypeScript block tagged `ts kinloom-check` or `tsx kinloom-check` in this guide is compiled against the workspace `@kinloom/*` packages by `node scripts/check-docs.mjs --typecheck-snippets`.
+Every TypeScript block tagged `ts kinloom-check` or `tsx kinloom-check` in this guide compiles against workspace `@kinloom/*` packages via `node scripts/check-docs.mjs --typecheck-snippets`.
 
-## 1. Server plugins (`@kinloom/server` and `@kinloom/core`)
+### Step 1: Create the server plugin and scoped SQL migration
 
-A server plugin implements `KinloomServerPlugin` (base fields in `@kinloom/core`, extended with HTTP lifecycle and document hooks in `@kinloom/server`).
+We start by defining a `KinloomServerPlugin` factory with a namespaced SQL migration (`plugin_field_notes_entries`), a declarative `settingsSchema`, Zod request validation, and an explicit living-person guard on writes.
 
-### Complete server plugin example
+> **Warning:** Server route handlers receive raw repository access through `ctx.ports.repository`. Before saving or returning person-linked records, check `ctx.ports.repository.getLivingPersonIds()` so living people never receive public notes, portraits, or exact birth dates.
 
 ```ts kinloom-check
 import type {
-	KinloomServerPluginContext,
-	PluginSettingsSchema,
-	PluginSqlMigration,
+  KinloomServerPluginContext,
+  PluginSettingsSchema,
+  PluginSqlMigration,
 } from '@kinloom/core';
 import type { KinloomServerPlugin } from '@kinloom/server';
 import { z } from 'zod';
@@ -45,196 +34,617 @@ export const FIELD_NOTES_DATABASE_NAMESPACE = 'field_notes';
 export const FIELD_NOTES_API_PREFIX = '/api/plugins/field-notes';
 
 export const FIELD_NOTES_MIGRATIONS: readonly PluginSqlMigration[] = [
-	{
-		version: 1,
-		id: '0001_field_notes_initial',
-		description: 'Create namespaced archival field notes table and person index.',
-		sql: `
-			CREATE TABLE IF NOT EXISTS plugin_field_notes_entries (
-				id TEXT PRIMARY KEY,
-				person_id TEXT NOT NULL,
-				summary TEXT NOT NULL,
-				created_at TEXT NOT NULL
-			);
-			CREATE INDEX IF NOT EXISTS idx_plugin_field_notes_person
-				ON plugin_field_notes_entries (person_id, created_at DESC);
-		`,
-	},
+  {
+    version: 1,
+    id: '0001_field_notes_initial',
+    description:
+      'Create namespaced archival field notes table and person index.',
+    sql: `
+      CREATE TABLE IF NOT EXISTS plugin_field_notes_entries (
+        id TEXT PRIMARY KEY,
+        person_id TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_plugin_field_notes_person
+        ON plugin_field_notes_entries (person_id, created_at DESC);
+    `,
+  },
 ];
 
 export const FIELD_NOTES_SETTINGS_SCHEMA: PluginSettingsSchema = {
-	title: 'Archival Field Notes',
-	description: 'Configure researcher field notes and optional outbound webhook delivery.',
-	preserveKeys: ['last_exported_at'],
-	sections: [
-		{
-			id: 'runtime',
-			title: 'Runtime Status',
-			fields: [
-				{
-					key: 'storage_adapter',
-					label: 'Database Adapter',
-					type: 'readonly',
-					defaultValue: 'unconfigured',
-				},
-			],
-		},
-		{
-			id: 'general',
-			title: 'General',
-			fields: [
-				{
-					key: 'max_summary_chars',
-					label: 'Maximum Summary Length',
-					type: 'number',
-					defaultValue: 280,
-					integer: true,
-					min: 40,
-					max: 1000,
-				},
-				{
-					key: 'webhook_token',
-					label: 'Webhook Signing Token',
-					type: 'string',
-					secret: true,
-					minLength: 16,
-					helpText: 'Write-only token. Kinloom never echoes secret values back to the browser.',
-				},
-			],
-		},
-	],
+  title: 'Archival Field Notes',
+  description:
+    'Configure researcher field notes and optional outbound webhook delivery.',
+  preserveKeys: ['last_exported_at'],
+  sections: [
+    {
+      id: 'runtime',
+      title: 'Runtime status',
+      fields: [
+        {
+          key: 'storage_adapter',
+          label: 'Database adapter',
+          type: 'readonly',
+          defaultValue: 'unconfigured',
+        },
+      ],
+    },
+    {
+      id: 'limits',
+      title: 'Limits and delivery',
+      fields: [
+        {
+          key: 'max_summary_chars',
+          label: 'Maximum summary length',
+          type: 'number',
+          defaultValue: 280,
+          integer: true,
+          min: 40,
+          max: 1000,
+        },
+        {
+          key: 'webhook_token',
+          label: 'Webhook signing token',
+          type: 'string',
+          secret: true,
+          minLength: 16,
+          helpText:
+            'Write-only token. Kinloom never echoes secret values back.',
+        },
+      ],
+    },
+  ],
 };
 
 const FieldNoteRowSchema = z.object({
-	id: z.string(),
-	person_id: z.string(),
-	summary: z.string(),
-	created_at: z.string(),
+  id: z.string(),
+  person_id: z.string(),
+  summary: z.string(),
+  created_at: z.string(),
 });
 
 const CreateFieldNoteBodySchema = z.object({
-	person_id: z.string().min(1),
-	summary: z.string().trim().min(1).max(1000),
+  person_id: z.string().min(1),
+  summary: z.string().trim().min(1).max(1000),
 });
 
 export interface FieldNotesServerPluginOptions {
-	readonly enabled?: boolean;
+  readonly enabled?: boolean;
 }
 
 export function createFieldNotesServerPlugin(
-	options: FieldNotesServerPluginOptions = {}
+  options: FieldNotesServerPluginOptions = {}
 ): KinloomServerPlugin {
-	const enabled = options.enabled === true;
-	let maxSummaryChars = 280;
+  const enabled = options.enabled === true;
+  let maxSummaryChars = 280;
 
-	return {
-		id: FIELD_NOTES_PLUGIN_ID,
-		name: 'Archival Field Notes',
-		version: '1.0.0',
-		status: enabled ? 'active' : 'disabled',
-		databaseNamespace: FIELD_NOTES_DATABASE_NAMESPACE,
-		migrations: FIELD_NOTES_MIGRATIONS,
-		settingsSchema: FIELD_NOTES_SETTINGS_SCHEMA,
-		documentContributions: enabled
-			? {
-					privacyDisclosures: [
-						{
-							id: 'field-notes-storage',
-							summary:
-								'Archival Field Notes stores researcher notes for deceased ancestors inside this archive database.',
-						},
-					],
-				}
-			: undefined,
-		getStatus: () => ({
-			status: enabled ? 'active' : 'disabled',
-			detail: enabled ? `max_summary_chars=${maxSummaryChars}` : 'Plugin disabled by configuration.',
-		}),
-		getReadonlySettings: ({ ports }) => ({
-			storage_adapter: ports.pluginDatabaseFactory?.adapterKind ?? 'none',
-		}),
-		onSettingsUpdated: ({ values }) => {
-			if (typeof values.max_summary_chars === 'number') {
-				maxSummaryChars = values.max_summary_chars;
-			}
-		},
-		onRevisionCommitted: async ({ headRevisionId }) => {
-			void headRevisionId;
-		},
-		routes: enabled
-			? [
-					{
-						method: 'GET',
-						pathPrefix: FIELD_NOTES_API_PREFIX,
-						minRole: 'archive_read',
-						async handle(ctx: KinloomServerPluginContext): Promise<Response> {
-							if (!ctx.pluginDb) {
-								return Response.json(
-									{ error: { code: 'PLUGIN_DB_UNAVAILABLE', message: 'Plugin DB is not configured.' } },
-									{ status: 503 }
-								);
-							}
-							const personId = ctx.url.searchParams.get('personId');
-							const rows = personId
-								? await ctx.pluginDb.query(
-										'SELECT id, person_id, summary, created_at FROM plugin_field_notes_entries WHERE person_id = ? ORDER BY created_at DESC LIMIT 50',
-										[personId],
-										(raw) => FieldNoteRowSchema.parse(raw)
-									)
-								: await ctx.pluginDb.query(
-										'SELECT id, person_id, summary, created_at FROM plugin_field_notes_entries ORDER BY created_at DESC LIMIT 50',
-										[],
-										(raw) => FieldNoteRowSchema.parse(raw)
-									);
-							return Response.json({ mode: ctx.mode ?? 'private', items: rows });
-						},
-					},
-					{
-						method: 'POST',
-						pathPrefix: FIELD_NOTES_API_PREFIX,
-						minRole: 'editor',
-						async handle(ctx: KinloomServerPluginContext): Promise<Response> {
-							if (!ctx.pluginDb) {
-								return Response.json(
-									{ error: { code: 'PLUGIN_DB_UNAVAILABLE', message: 'Plugin DB is not configured.' } },
-									{ status: 503 }
-								);
-							}
-							const body = CreateFieldNoteBodySchema.parse(await ctx.request.json());
-							if (body.summary.length > maxSummaryChars) {
-								return Response.json(
-									{ error: { code: 'VALIDATION_ERROR', message: `Summary exceeds ${maxSummaryChars} characters.` } },
-									{ status: 422 }
-								);
-							}
-							const livingIds = await ctx.ports.repository.getLivingPersonIds();
-							if (livingIds.has(body.person_id)) {
-								return Response.json(
-									{ error: { code: 'LIVING_PERSON_FORBIDDEN', message: 'Field notes apply only to deceased people.' } },
-									{ status: 422 }
-								);
-							}
-							const id = crypto.randomUUID();
-							const createdAt = ctx.ports.clock.nowIso();
-							await ctx.pluginDb.run(
-								'INSERT INTO plugin_field_notes_entries (id, person_id, summary, created_at) VALUES (?, ?, ?, ?)',
-								[id, body.person_id, body.summary, createdAt]
-							);
-							return Response.json(
-								{ id, person_id: body.person_id, summary: body.summary, created_at: createdAt },
-								{ status: 201 }
-							);
-						},
-					},
-				]
-			: [],
-	};
+  return {
+    id: FIELD_NOTES_PLUGIN_ID,
+    name: 'Archival Field Notes',
+    version: '1.0.0',
+    status: enabled ? 'active' : 'disabled',
+    databaseNamespace: FIELD_NOTES_DATABASE_NAMESPACE,
+    migrations: FIELD_NOTES_MIGRATIONS,
+    settingsSchema: FIELD_NOTES_SETTINGS_SCHEMA,
+    documentContributions: enabled
+      ? {
+          privacyDisclosures: [
+            {
+              id: 'field-notes-storage',
+              summary:
+                'Archival Field Notes stores researcher notes for deceased ' +
+                'ancestors inside this archive database.',
+            },
+          ],
+        }
+      : undefined,
+    getStatus: () => ({
+      status: enabled ? 'active' : 'disabled',
+      detail: enabled
+        ? `max_summary_chars=${maxSummaryChars}`
+        : 'Plugin disabled by configuration.',
+    }),
+    getReadonlySettings: ({ ports }) => ({
+      storage_adapter: ports.pluginDatabaseFactory?.adapterKind ?? 'none',
+    }),
+    onSettingsUpdated: ({ values }) => {
+      if (typeof values.max_summary_chars === 'number') {
+        maxSummaryChars = values.max_summary_chars;
+      }
+    },
+    onRevisionCommitted: async ({ headRevisionId }) => {
+      void headRevisionId;
+    },
+    routes: enabled
+      ? [
+          {
+            method: 'GET',
+            pathPrefix: FIELD_NOTES_API_PREFIX,
+            minRole: 'archive_read',
+            async handle(ctx: KinloomServerPluginContext): Promise<Response> {
+              if (!ctx.pluginDb) {
+                return Response.json(
+                  {
+                    error: {
+                      code: 'PLUGIN_DB_UNAVAILABLE',
+                      message: 'Plugin DB is not configured.',
+                    },
+                  },
+                  { status: 503 }
+                );
+              }
+              const personId = ctx.url.searchParams.get('personId');
+              const rows = personId
+                ? await ctx.pluginDb.query(
+                    'SELECT id, person_id, summary, created_at ' +
+                      'FROM plugin_field_notes_entries ' +
+                      'WHERE person_id = ? ORDER BY created_at DESC LIMIT 50',
+                    [personId],
+                    (raw) => FieldNoteRowSchema.parse(raw)
+                  )
+                : await ctx.pluginDb.query(
+                    'SELECT id, person_id, summary, created_at ' +
+                      'FROM plugin_field_notes_entries ' +
+                      'ORDER BY created_at DESC LIMIT 50',
+                    [],
+                    (raw) => FieldNoteRowSchema.parse(raw)
+                  );
+              return Response.json({
+                mode: ctx.mode ?? 'private',
+                items: rows,
+              });
+            },
+          },
+          {
+            method: 'POST',
+            pathPrefix: FIELD_NOTES_API_PREFIX,
+            minRole: 'editor',
+            async handle(ctx: KinloomServerPluginContext): Promise<Response> {
+              if (!ctx.pluginDb) {
+                return Response.json(
+                  {
+                    error: {
+                      code: 'PLUGIN_DB_UNAVAILABLE',
+                      message: 'Plugin DB is not configured.',
+                    },
+                  },
+                  { status: 503 }
+                );
+              }
+              const body = CreateFieldNoteBodySchema.parse(
+                await ctx.request.json()
+              );
+              if (body.summary.length > maxSummaryChars) {
+                return Response.json(
+                  {
+                    error: {
+                      code: 'VALIDATION_ERROR',
+                      message: `Summary exceeds ${maxSummaryChars} characters.`,
+                    },
+                  },
+                  { status: 422 }
+                );
+              }
+              const livingIds = await ctx.ports.repository.getLivingPersonIds();
+              if (livingIds.has(body.person_id)) {
+                return Response.json(
+                  {
+                    error: {
+                      code: 'LIVING_PERSON_FORBIDDEN',
+                      message: 'Field notes apply only to deceased people.',
+                    },
+                  },
+                  { status: 422 }
+                );
+              }
+              const id = crypto.randomUUID();
+              const createdAt = ctx.ports.clock.nowIso();
+              await ctx.pluginDb.run(
+                'INSERT INTO plugin_field_notes_entries ' +
+                  '(id, person_id, summary, created_at) VALUES (?, ?, ?, ?)',
+                [id, body.person_id, body.summary, createdAt]
+              );
+              return Response.json(
+                {
+                  id,
+                  person_id: body.person_id,
+                  summary: body.summary,
+                  created_at: createdAt,
+                },
+                { status: 201 }
+              );
+            },
+          },
+        ]
+      : [],
+  };
 }
 ```
 
-### Route roles, CSRF, and reserved server prefixes
+### Step 2: Wire the server plugin into Cloudflare Workers
 
-`createKinloomServer` runs `validateAndCompilePluginRoutes(plugins)` at startup and throws a `RangeError` if any plugin ID is empty or duplicated, if two routes overlap on method and prefix, or if any route collides with `RESERVED_SERVER_ROUTE_PREFIXES` (`packages/server/src/http/router.ts`):
+Next, we pass our server plugin to `createCloudflareWorker` from `@kinloom/worker`. The worker binds `D1PluginSettingsStore`, `D1PluginDatabaseFactory`, and `D1PageVisitStatsStore` automatically, and isolates hook errors through `onPluginError`:
+
+```ts kinloom-check
+import type { KinloomSiteConfig } from '@kinloom/core';
+import type { KinloomServerPlugin } from '@kinloom/server';
+import {
+  createCloudflareWorker,
+  type ExportedHandler,
+  type KinloomWorkerEnv,
+} from '@kinloom/worker';
+
+export function buildArchiveWorker(
+  siteConfig: KinloomSiteConfig,
+  optionalPlugins: readonly KinloomServerPlugin[] = []
+): ExportedHandler<KinloomWorkerEnv> {
+  return createCloudflareWorker({
+    siteConfig,
+    plugins: optionalPlugins,
+    onPluginError: (pluginId, error) => {
+      console.error(`[kinloom:plugin:${pluginId}]`, error);
+    },
+  });
+}
+```
+
+### Step 3: Build the React UI plugin and slots
+
+Now we create a `KinloomUiPlugin` that mounts `/field-notes`, subscribes to live settings updates, and renders in the `indexWidgets` and `personRelated` slots. We use `@kinloom/tokens` semantic classes (`kl-stack`, `kl-cluster`) and layout primitives instead of hardcoded inline styles so light Cotton Rag and dark Warm Slate themes stay customizable.
+
+> **Warning:** UI slots receive `bundle` and `person` according to the active session. While `personRelated` mounts strictly on deceased Person Profiles, `indexWidgets` and `personDetail` can receive living people in authenticated private sessions. Always guard with `!person.is_living` and `getDeceasedPersonById()` when displaying deceased-only artifacts.
+
+```tsx kinloom-check
+import {
+  ArchivalBanner,
+  ArchivalCardGrid,
+  ArchivalEmptyState,
+  ArchivalPageShell,
+  ArchivalSection,
+  type KinloomUiPlugin,
+  PersonPortrait,
+  useKinloomPluginContext,
+  useKinloomPlugins,
+} from '@kinloom/ui';
+import type React from 'react';
+import { useEffect, useState } from 'react';
+import { z } from 'zod';
+
+const FieldNotesResponseSchema = z.object({
+  items: z.array(
+    z.object({
+      id: z.string(),
+      person_id: z.string(),
+      summary: z.string(),
+      created_at: z.string(),
+    })
+  ),
+});
+
+type FieldNoteItem = z.infer<typeof FieldNotesResponseSchema>['items'][number];
+
+const FieldNotesPage: React.FC = () => {
+  const { apiClient, baseUrl, getDeceasedPersonById } =
+    useKinloomPluginContext();
+  const { subscribePluginSettings } = useKinloomPlugins();
+  const [items, setItems] = useState<readonly FieldNoteItem[]>([]);
+  const [reloadNonce, setReloadNonce] = useState(0);
+
+  useEffect(() => {
+    return subscribePluginSettings('archival-field-notes', () => {
+      setReloadNonce((n) => n + 1);
+    });
+  }, [subscribePluginSettings]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void apiClient
+      .requestJson('/api/plugins/field-notes', (raw) =>
+        FieldNotesResponseSchema.parse(raw)
+      )
+      .then((data) => {
+        if (!cancelled) {
+          setItems(data.items);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setItems([]);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [apiClient, reloadNonce]);
+
+  return (
+    <ArchivalPageShell variant="wide">
+      <ArchivalBanner>
+        <div>
+          <h1>Archival Field Notes</h1>
+          <p>
+            Source-backed research notes attached to deceased ancestors in this
+            archive.
+          </p>
+        </div>
+      </ArchivalBanner>
+      <ArchivalSection>
+        {items.length === 0 ? (
+          <ArchivalEmptyState
+            title="No field notes yet"
+            description="Add a field note from any deceased Person Profile."
+          />
+        ) : (
+          <ArchivalCardGrid>
+            {items.map((note) => {
+              const person = getDeceasedPersonById(note.person_id);
+              return (
+                <article key={note.id} className="kl-stack">
+                  <div className="kl-cluster">
+                    <PersonPortrait
+                      name={person?.full_name ?? note.person_id}
+                      src={person?.portrait_url}
+                      baseUrl={baseUrl}
+                      size="sm"
+                    />
+                    <strong>{person?.full_name ?? 'Archived ancestor'}</strong>
+                  </div>
+                  <p>{note.summary}</p>
+                </article>
+              );
+            })}
+          </ArchivalCardGrid>
+        )}
+      </ArchivalSection>
+    </ArchivalPageShell>
+  );
+};
+
+export function createFieldNotesUiPlugin(): KinloomUiPlugin {
+  return {
+    id: 'archival-field-notes',
+    name: 'Archival Field Notes',
+    version: '1.0.0',
+    status: 'active',
+    routes: [
+      {
+        path: '/field-notes',
+        navLabel: 'Field Notes',
+        navMatchPrefix: '/field-notes',
+        navOrder: 50,
+        navMinRole: 'public',
+        component: FieldNotesPage,
+      },
+    ],
+    slots: {
+      indexWidgets: ({ bundle }) => {
+        const deceasedCount =
+          bundle?.people.filter((p) => !p.is_living).length ?? 0;
+        return (
+          <ArchivalSection aria-label="Field notes overview">
+            <p>
+              Field notes enabled for {deceasedCount} deceased people.
+            </p>
+          </ArchivalSection>
+        );
+      },
+      personRelated: ({ person }) => {
+        if (!person || person.is_living) {
+          return null;
+        }
+        return (
+          <ArchivalSection aria-label="Person field notes">
+            <h2>Field notes for {person.full_name}</h2>
+          </ArchivalSection>
+        );
+      },
+    },
+  };
+}
+```
+
+### Step 4: Add the CLI subcommand and verification checks
+
+Next, we implement `KinloomCliPlugin` to register `kinloom field-notes` plus custom `auditChecks` and `verifyChecks`.
+
+> **Warning:** CLI `verifyChecks` receive raw `people` arrays directly from local YAML files, including living relatives. Never print living people's full names, exact birth dates, or addresses to `stdout` or log files.
+
+```ts kinloom-check
+import { EXIT_OK, type KinloomCliPlugin } from '@kinloom/cli';
+
+export function createFieldNotesCliPlugin(): KinloomCliPlugin {
+  return {
+    id: 'archival-field-notes-cli',
+    name: 'Archival Field Notes CLI',
+    commands: [
+      {
+        name: 'field-notes',
+        summary: 'Inspect local field notes configuration for this archive.',
+        help:
+          'Usage: kinloom field-notes [--json]\n\n' +
+          'Prints field-notes plugin status for the current archive.',
+        run: (args, ctx) => {
+          const asJson = args.includes('--json');
+          const title = ctx.siteConfig?.site.title ?? 'Unconfigured Archive';
+          ctx.io.stdout(
+            asJson
+              ? `${JSON.stringify({ plugin: 'archival-field-notes', title })}\n`
+              : `${title}: ready\n`
+          );
+          return EXIT_OK;
+        },
+      },
+    ],
+    auditChecks: [
+      {
+        id: 'field-notes-summary',
+        name: 'Field Notes Summary Check',
+        run: ({ patch }) => ({
+          errors: [],
+          warnings:
+            typeof patch.notes === 'string' && patch.notes.trim().length > 0
+              ? []
+              : ['Staged patch has no researcher field note.'],
+        }),
+      },
+    ],
+    verifyChecks: [
+      {
+        id: 'field-notes-deceased-coverage',
+        name: 'Deceased Ancestor Note Check',
+        run: ({ people }) => {
+          const deceasedCount = people.filter(
+            (person) => !person.is_living
+          ).length;
+          return {
+            errors: [],
+            warnings:
+              deceasedCount === 0
+                ? ['Archive contains zero deceased people.']
+                : [],
+          };
+        },
+      },
+    ],
+  };
+}
+```
+
+### Step 5: Verify the plugin locally
+
+Apply your plugin SQL migrations against a local archive database and verify that the CLI discovers your extension cleanly:
+
+```bash
+npx kinloom migrate --local \
+    --plugin-migrations ./migrations/plugins
+```
+
+The output is similar to the following:
+
+```text
+Applied 1 plugin migration(s) (archival-field-notes v1).
+```
+
+Open your local archive in the browser, go to **Field Notes** in the top navigation bar, and confirm that the empty-state banner renders cleanly in both light and dark themes. Continue to [Testing and publishing Kinloom plugins](testing-and-publishing-plugins.md) to add Vitest and Miniflare D1/R2 tests.
+
+## Parsing historical dates with `@kinloom/core` EDTF helpers
+
+> **Warning:** Never pass genealogical date strings to JavaScript's `new Date()`. Coercing Extended Date/Time Format (EDTF) strings into `Date` objects destroys reduced precision (`1985-04`), shifts dates across local time zones, and throws or produces `Invalid Date` on Level 1/2 qualifiers (`1984?`, `1789~`, `1789%`, `198X`, `1964/..`).
+
+Always parse, sort, compare, and display historical dates through `@kinloom/core` EDTF helpers (`parseEdtfInterval`, `getCompiledEdtfMeta`, `formatEdtfDisplay`, `edtfSortKey`, `edtfToBounds`, `intervalsOverlap`, and `parseGedcomDateToEdtf`):
+
+```ts kinloom-check
+import {
+  edtfSortKey,
+  formatEdtfDisplay,
+  getCompiledEdtfMeta,
+  intervalsOverlap,
+  parseEdtfInterval,
+  parseGedcomDateToEdtf,
+} from '@kinloom/core';
+
+export interface NormalizedHistoricalDate {
+  readonly raw: string;
+  readonly displayDate: string;
+  readonly year: number | null;
+  readonly precision: string | null;
+  readonly approximate: boolean;
+  readonly sortKey: number;
+}
+
+export function normalizePluginDate(rawInput: string): NormalizedHistoricalDate {
+  const edtf = rawInput.includes('ABT') || rawInput.includes('BET')
+    ? parseGedcomDateToEdtf(rawInput)
+    : rawInput;
+  const interval = parseEdtfInterval(edtf);
+  const meta = getCompiledEdtfMeta(edtf);
+
+  return {
+    raw: edtf,
+    displayDate: formatEdtfDisplay(edtf),
+    year: meta.year,
+    precision: interval?.precision ?? null,
+    approximate: interval?.approximate ?? false,
+    sortKey: edtfSortKey(edtf),
+  };
+}
+
+export function didLivesOverlap(
+  birthA: string,
+  deathA: string,
+  birthB: string,
+  deathB: string
+): boolean {
+  const aStart = getCompiledEdtfMeta(birthA).timeMin;
+  const aEnd = getCompiledEdtfMeta(deathA).timeMax;
+  const bStart = getCompiledEdtfMeta(birthB).timeMin;
+  const bEnd = getCompiledEdtfMeta(deathB).timeMax;
+  return intervalsOverlap(aStart, aEnd, bStart, bEnd);
+}
+```
+
+Use the `@kinloom/core` EDTF functions below when handling fuzzy dates in plugins:
+
+| Function | Input examples | Description |
+| --- | --- | --- |
+| `parseEdtfInterval(raw)` | `'1985-04'`, `'1789~'`, `'198X'`, `'1906-08/1910-12'` | Parses an EDTF string into a `ParsedEdtfInterval` with `precision`, `approximate`, `startMs`, and `endMs`. |
+| `getCompiledEdtfMeta(edtf)` | `'1984?'`, `'1964/..'`, `null` | Returns cached `timeMin`, `timeMax`, `displayDate`, and `year` for sorting and filtering. |
+| `formatEdtfDisplay(edtf)` | `'1789~'`, `'198X'` | Produces human-readable display strings while preserving underlying precision. |
+| `edtfSortKey(edtf)` | `'1884~'`, `'1884-05-12'` | Computes a deterministic numeric sort key without constructing `Date` objects. |
+| `parseGedcomDateToEdtf(raw)` | `'ABT 1884'`, `'BET 1880 AND 1885'` | Converts GEDCOM date phrases (`ABT`, `BEF`, `AFT`, `BET...AND`, `FROM...TO`) into EDTF strings. |
+
+## Handling GEDCOM 7.0 extensions and legacy 5.5.1 encodings
+
+Plugins that import or export GEDCOM files must follow Kinloom's character-encoding, privacy, and extension-tag contracts. Use `@kinloom/core` GEDCOM helpers (`parseGedcomText`, `buildFilteredGedcom7`, `escapeGedcomValue`, `unescapeGedcomValue`, and `formatEdtfToGedcomDate`) instead of hand-rolled string splitting:
+
+```ts kinloom-check
+import {
+  type ArchiveBundle,
+  buildFilteredGedcom7,
+  escapeGedcomValue,
+  formatEdtfToGedcomDate,
+  parseGedcomText,
+  unescapeGedcomValue,
+} from '@kinloom/core';
+
+export function exportDeceasedBranchGedcom7(bundle: ArchiveBundle): string {
+  const placesById = new Map(bundle.places.map((p) => [p.id, p]));
+  const sourcesById = new Map(bundle.sources.map((s) => [s.id, s]));
+  const deceased = bundle.people.filter((p) => !p.is_living);
+
+  const gedcom = buildFilteredGedcom7({
+    people: deceased,
+    bundle,
+    placesById,
+    sourcesById,
+    includeRedactedLiving: false,
+  });
+
+  // Verify round-trip parsing and @-escaping helpers.
+  const parsed = parseGedcomText(gedcom);
+  const escaped = escapeGedcomValue('@archive-note');
+  void unescapeGedcomValue(escaped);
+  void formatEdtfToGedcomDate('1884~');
+  void parsed.indis.size;
+  return gedcom;
+}
+```
+
+> **Warning:** `buildFilteredGedcom7` emits `1 RESN CONFIDENTIAL` on living `INDI` records when `siteConfig.privacy.markGedcomLivingConfidential` is enabled and excludes redacted living stubs unless `includeRedactedLiving: true` is passed. Custom GEDCOM export plugins must apply the same living-person filter before serializing any `INDI` or `FAM` record.
+
+Follow these four rules in every GEDCOM import or export plugin:
+
+- **GEDCOM 7.0 `HEAD.SCHMA` extension declarations:** Prefix every custom extension tag with an underscore (`_`) and declare its URI mapping inside `HEAD.SCHMA` (`1 SCHMA` followed by `2 TAG _KINLOOM_NOTE https://archive.example.test/ns/note`) when generating GEDCOM 7.0 files.
+- **GEDCOM 5.5.1 `_TAG` round-trip preservation:** Preserve unrecognized `_`-prefixed extension tags during import/export round-trips instead of silently discarding researcher data.
+- **Strict UTF-8 for GEDCOM 7.0:** Emit UTF-8 streams (allowing an optional leading `U+FEFF` BOM while forbidding C0 control characters other than tab, CR, and LF) and double only a leading `@` character with `escapeGedcomValue`.
+- **Legacy ANSEL, CP1252, and UTF-16 transcoding for GEDCOM 5.5.1:** Inspect `HEAD.CHAR` on incoming GEDCOM 5.5.1 files and transcode legacy `ANSEL`, `ANSI`/`CP1252`, or `UTF-16` payloads to UTF-8 before calling `parseGedcomText` so diacritics and non-Latin scripts remain intact.
+
+## Server plugin routes, settings, SQL isolation, and lifecycle hooks
+
+### Route roles, CSRF checks, and reserved server prefixes
+
+`createKinloomServer` runs `validateAndCompilePluginRoutes(plugins)` at startup and throws a `RangeError` if any plugin ID is empty or duplicated, if two routes overlap on method and prefix, or if a route collides with `RESERVED_SERVER_ROUTE_PREFIXES` (`packages/server/src/http/router.ts`):
 
 - `/api/bundle`, `/api/entities`, `/api/revisions`, `/api/batches`, `/api/export`
 - `/api/auth`, `/api/media`, `/api/talk`
@@ -242,340 +652,93 @@ export function createFieldNotesServerPlugin(
 - `/api/pronunciations`, `/api/pronunciation`
 - `/privacy`, `/og`, `/invite`, `/media`, `/sources`, `/data`
 
-Use `/api/plugins/<plugin-slug>` for plugin HTTP endpoints. Before invoking `route.handle(ctx)`, the router enforces:
+Mount all plugin HTTP endpoints under `/api/plugins/PLUGIN_SLUG`. Before calling `route.handle(ctx)`, Kinloom enforces same-origin CSRF checks (`enforceCsrfOrigin`, rejecting mismatched cookie-authenticated writes with `403 CSRF_ORIGIN_MISMATCH`) and `PluginRouteMinRole`:
 
-1. **CSRF origin checks (`enforceCsrfOrigin`).** All `POST`, `PUT`, `PATCH`, and `DELETE` requests authenticated via cookies must carry a same-origin `Origin` header, or the server rejects them with HTTP `403 CSRF_ORIGIN_MISMATCH`.
-2. **Role enforcement (`PluginRouteMinRole`).** Every route declares one of five roles:
-   - `'public'`: Accessible to everyone, including anonymous visitors on private archives.
-   - `'archive_read'`: Resolves to `'public'` when `ctx.mode === 'public'` and `'viewer'` when `ctx.mode === 'private'`. Use `'archive_read'` for read-only plugin pages that should match the archive's overall visibility.
-   - `'viewer'`: Requires an active invite link, enrolled user, or `read_backup` / `write_batch` agent token.
-   - `'editor'`: Requires an enrolled user (`editor` or `admin`) or a `write_batch` agent token.
-   - `'admin'`: Requires an `admin` user (non-admins receive `403 ADMIN_REQUIRED`).
-3. **Context injection.** `ctx` supplies `request`, `url`, `principal`, `siteConfig`, `ports`, `mode` (`'private' | 'public'`), scoped `pluginDb` (when `databaseNamespace` and `ports.pluginDatabaseFactory` are both present), and `emitSecurityEvent` when security telemetry plugins are active.
+| Role value | Access level | Description |
+| --- | --- | --- |
+| `'public'` | Unauthenticated | Accessible to all visitors, including anonymous requests on private archives. |
+| `'archive_read'` | Mode-dependent | Resolves to `'public'` when `ctx.mode === 'public'` and `'viewer'` when `ctx.mode === 'private'`. |
+| `'viewer'` | Authenticated | Requires an active invite link, enrolled user, or `read_backup` / `write_batch` agent token. |
+| `'editor'` | Contributor | Requires an enrolled `editor` or `admin` user, or a `write_batch` agent token. |
+| `'admin'` | Administrator | Requires an `admin` user; non-admins receive `403 ADMIN_REQUIRED`. |
 
-### Declarative plugin settings and `preserveKeys`
+### Sequential execution order and lifecycle hooks
 
-When a server plugin sets `settingsSchema`, Kinloom automatically exposes it on `GET /api/admin/plugin-settings` and `PUT /api/admin/plugin-settings/:pluginId`, validates updates with Zod, persists non-secret values to `plugin_settings` and secrets to `plugin_setting_secrets` (`0004_plugin_settings.sql`), and renders the form in **Admin Settings**.
+Server plugins execute sequentially in the order declared in the host `plugins` array. Design plugins to be order-independent whenever possible, and document explicitly if a plugin must run before or after another hook.
 
-- **Write-only secrets.** Mark credentials with `{ type: 'string', secret: true }` or `{ type: 'secret' }`. Secret fields cannot declare `defaultValue` and are never echoed back on read.
-- **Lossless auxiliary keys (`preserveKeys`).** If your plugin also stores structured non-secret JSON keys in `plugin_settings.values_json` through a dedicated admin route, list those keys in `settingsSchema.preserveKeys` so declarative saves from **Admin Settings** carry them forward untouched. Validation fails fast if any `preserveKeys` entry collides with a secret field.
-- **Live UI sync (`PluginSettingsBus`).** When an admin saves settings inside `PluginSettingsSection` or a custom plugin panel, `KinloomPluginProvider` broadcasts a `PluginSettingsSyncEvent` via `notifyPluginSettingsUpdated`. UI components subscribe with `subscribePluginSettings(pluginId, listener)` to refresh immediately without reloading the page.
+| Hook or property | Data filter state | Description |
+| --- | --- | --- |
+| `getStatus()` | No person records | Returns `{ status: 'active' \| 'disabled' \| 'degraded', detail?: string }` for `/api/admin/system`. |
+| `onRevisionCommitted` | Raw committed revisions | Runs after `WikiWriteService` commits revisions; receives `{ revisions, headRevisionId }`. |
+| `onRequestStart`, `onResponse`, `onError` | Bounded route templates | Observes `normalizeServerRouteTemplate` paths, `Server-Timing` spans, cache status, and HTTP status codes. |
+| `onSecurityEvent` | Structured telemetry | Subscribes to `SERVER_SECURITY_EVENT_TYPES` security events. |
+| `documentContributions` | Public HTML shell | Adds scoped `csp` (`scriptSrc`, `connectSrc`), idempotent `bodyEndHtml` snippets on 2xx HTML pages outside `/api`, `/media`, `/sources`, `/og`, and `/data`, and `privacyDisclosures` rendered on `/privacy`. |
+| `documentation` / `changelog` | Admin metadata | Registers structured `PluginDocumentation` bundles and `ChangelogEntry` arrays surfaced in Admin Docs and Changelogs. |
+| `onPluginError` | Error isolation | Configured on `createKinloomServer` or `createCloudflareWorker` to log hook failures without breaking user requests. |
 
-See [docs/plugin-settings.md](../plugin-settings.md) for the complete field-type table and HTTP API contract.
+### Scoped SQL migrations and isolated storage
 
-### Plugin SQL migrations and isolated storage
+Plugins storing relational data declare `databaseNamespace` matching `/^[a-z][a-z0-9_]{1,24}$/` and ordered `migrations: readonly PluginSqlMigration[]`. Every table and view must start with `plugin_PLUGIN_NAMESPACE_`, and every index must start with `idx_plugin_PLUGIN_NAMESPACE_`.
 
-Plugins that need relational tables declare `databaseNamespace` and ordered `migrations: readonly PluginSqlMigration[]`.
+Both registration-time DDL validation (`validatePluginMigrationSql`) and runtime query guards (`assertScopedPluginSql`) reject `ATTACH`, `DETACH`, `PRAGMA`, `VACUUM`, `REINDEX`, `CREATE TRIGGER`, schema-qualified targets (`main.*`), `sqlite_*` catalogs, and all 16 core tables in `FORBIDDEN_PLUGIN_CORE_TABLES`. Runtime violations throw `KinloomHttpError(500, 'PLUGIN_SQL_SCOPE_VIOLATION', ...)`.
 
-1. **Namespace format.** `databaseNamespace` must match `/^[a-z][a-z0-9_]{1,24}$/`. Duplicate namespaces across plugins fail fast with `RangeError`.
-2. **Table and index prefixes.** Every table and view in migration DDL and runtime DML must start with `plugin_<namespace>_`. Every index must start with `idx_plugin_<namespace>_`.
-3. **Forbidden core tables and directives.** Both registration-time DDL validation (`validatePluginMigrationSql`) and runtime query guards (`assertScopedPluginSql`) reject `ATTACH`, `DETACH`, `PRAGMA`, `VACUUM`, `REINDEX`, `CREATE TRIGGER`, schema-qualified targets (`main.*`), any `sqlite_*` system catalog, and all 16 core tables in `FORBIDDEN_PLUGIN_CORE_TABLES` (`entities`, `kinship_edges`, `revisions`, `users`, `invites`, `magic_links`, `agent_tokens`, `talk_comments`, `watchlists`, `pronunciation_lexicon`, `plugin_settings`, `plugin_setting_secrets`, `page_visit_daily`, `observability_cache_daily`, `d1_migrations`, `plugin_migrations`). Runtime violations throw `KinloomHttpError(500, 'PLUGIN_SQL_SCOPE_VIOLATION', ...)`.
-4. **Ledger and CLI migrations.** Core migration `0006_plugin_migrations.sql` creates the `plugin_migrations` ledger keyed by `(plugin_id, version)` with SHA-256 SQL checksum verification. Apply plugin migrations programmatically with `runPluginMigrations` / `runD1PluginMigrations`, or via the CLI by placing `<NNNN>_<name>.sql` files under `migrations/plugins/<namespace>/` (optional `-- plugin_id: <id>` header comment) and running:
+## UI plugin slots, reserved routes, and styling rules
 
-```bash
-npx kinloom migrate --remote --plugin-migrations ./migrations/plugins
-```
+`validateAndCompileUiPlugins` (`packages/ui/src/plugins/validatePlugins.ts`) throws a `RangeError` on empty or duplicate plugin IDs, duplicate routes, non-finite `navOrder`, duplicate `entityEditForms` or `entityCreateForms` overrides, or collisions with `RESERVED_UI_ROUTE_PATHS` (`/`, `/people`, `/person/:slug`, `/places`, `/place/:slug`, `/time`, `/tree`, `/map`, `/kinship`, `/evidence`, `/changes`, `/admin`).
 
-### Lifecycle, telemetry, document, and diagnostics hooks
+All 13 slots in `KinloomUiPluginSlots` (`packages/ui/src/plugins/types.ts`) receive `KinloomUiPluginSlotContext`:
 
-| Hook or property | Purpose |
-| --- | --- |
-| `getStatus()` | Returns `{ status: 'active' \| 'disabled' \| 'degraded', detail?: string }` surfaced in `/api/admin/system` System Diagnostics (`AdminDiagnosticsReport`). |
-| `onRevisionCommitted` | Runs after `WikiWriteService` commits revisions, receiving `{ revisions, headRevisionId }`. |
-| `onRequestStart`, `onResponse`, `onError` | Observe bounded-cardinality route templates (`normalizeServerRouteTemplate`), `Server-Timing` spans, cache outcomes, and response status codes. |
-| `onSecurityEvent` | Subscribes to structured security events (`SERVER_SECURITY_EVENT_TYPES`). |
-| `documentContributions` | Contributes scoped `csp` (`scriptSrc`, `connectSrc`), idempotent `bodyEndHtml` snippets for 2xx HTML documents outside `/api`, `/media`, `/sources`, `/og`, and `/data`, and `privacyDisclosures` rendered on `/privacy`. |
-| `onPluginError` | Configured on `createKinloomServer` or `createCloudflareWorker` to isolate and log plugin hook failures without breaking user requests. |
-
-## 2. Cloudflare Worker wiring (`@kinloom/worker`)
-
-Pass your server plugins to `createCloudflareWorker`. The worker entrypoint binds `D1PluginSettingsStore`, `D1PluginDatabaseFactory`, and `D1PageVisitStatsStore` automatically and executes zero plugin SQL on archives with no database plugins registered.
-
-```ts kinloom-check
-import type { KinloomSiteConfig } from '@kinloom/core';
-import type { KinloomServerPlugin } from '@kinloom/server';
-import { createCloudflareWorker, type ExportedHandler, type KinloomWorkerEnv } from '@kinloom/worker';
-
-export function buildArchiveWorker(
-	siteConfig: KinloomSiteConfig,
-	optionalPlugins: readonly KinloomServerPlugin[] = []
-): ExportedHandler<KinloomWorkerEnv> {
-	return createCloudflareWorker({
-		siteConfig,
-		plugins: optionalPlugins,
-		onPluginError: (pluginId, error) => {
-			console.error(`[kinloom:plugin:${pluginId}]`, error);
-		},
-	});
-}
-```
-
-## 3. UI plugins (`@kinloom/ui`)
-
-A UI plugin implements `KinloomUiPlugin` from `@kinloom/ui`. Pass enabled UI plugins into `<KinloomApp plugins={[...]} />`.
-
-### Complete UI plugin example
-
-```tsx kinloom-check
-import {
-	ArchivalBanner,
-	ArchivalCardGrid,
-	ArchivalEmptyState,
-	ArchivalPageShell,
-	ArchivalSection,
-	type KinloomUiPlugin,
-	PersonPortrait,
-	useKinloomPluginContext,
-	useKinloomPlugins,
-} from '@kinloom/ui';
-import type React from 'react';
-import { useEffect, useState } from 'react';
-import { z } from 'zod';
-
-const FieldNotesResponseSchema = z.object({
-	items: z.array(
-		z.object({
-			id: z.string(),
-			person_id: z.string(),
-			summary: z.string(),
-			created_at: z.string(),
-		})
-	),
-});
-
-type FieldNoteItem = z.infer<typeof FieldNotesResponseSchema>['items'][number];
-
-const FieldNotesPage: React.FC = () => {
-	const { apiClient, baseUrl, getDeceasedPersonById } = useKinloomPluginContext();
-	const { subscribePluginSettings } = useKinloomPlugins();
-	const [items, setItems] = useState<readonly FieldNoteItem[]>([]);
-	const [reloadNonce, setReloadNonce] = useState(0);
-
-	useEffect(() => {
-		return subscribePluginSettings('archival-field-notes', () => {
-			setReloadNonce((n) => n + 1);
-		});
-	}, [subscribePluginSettings]);
-
-	useEffect(() => {
-		let cancelled = false;
-		void apiClient
-			.requestJson('/api/plugins/field-notes', (raw) => FieldNotesResponseSchema.parse(raw))
-			.then((data) => {
-				if (!cancelled) {
-					setItems(data.items);
-				}
-			})
-			.catch(() => {
-				if (!cancelled) {
-					setItems([]);
-				}
-			});
-		return () => {
-			cancelled = true;
-		};
-	}, [apiClient, reloadNonce]);
-
-	return (
-		<ArchivalPageShell variant="wide">
-			<ArchivalBanner>
-				<div>
-					<h1>Archival Field Notes</h1>
-					<p>Source-backed research notes attached to deceased ancestors in this archive.</p>
-				</div>
-			</ArchivalBanner>
-			<ArchivalSection>
-				{items.length === 0 ? (
-					<ArchivalEmptyState
-						title="No field notes yet"
-						description="Add a field note from any deceased Person Profile."
-					/>
-				) : (
-					<ArchivalCardGrid>
-						{items.map((note) => {
-							const person = getDeceasedPersonById(note.person_id);
-							return (
-								<article key={note.id} className="kl-stack">
-									<div className="kl-cluster">
-										<PersonPortrait
-											name={person?.full_name ?? note.person_id}
-											src={person?.portrait_url}
-											baseUrl={baseUrl}
-											size="sm"
-										/>
-										<strong>{person?.full_name ?? 'Archived ancestor'}</strong>
-									</div>
-									<p>{note.summary}</p>
-								</article>
-							);
-						})}
-					</ArchivalCardGrid>
-				)}
-			</ArchivalSection>
-		</ArchivalPageShell>
-	);
-};
-
-export function createFieldNotesUiPlugin(): KinloomUiPlugin {
-	return {
-		id: 'archival-field-notes',
-		name: 'Archival Field Notes',
-		version: '1.0.0',
-		status: 'active',
-		routes: [
-			{
-				path: '/field-notes',
-				navLabel: 'Field Notes',
-				navMatchPrefix: '/field-notes',
-				navOrder: 50,
-				navMinRole: 'public',
-				component: FieldNotesPage,
-			},
-		],
-		slots: {
-			indexWidgets: ({ bundle }) => (
-				<ArchivalSection aria-label="Field notes overview">
-					<p>
-						Field notes enabled for {bundle?.people.filter((p) => !p.is_living).length ?? 0} deceased
-						people.
-					</p>
-				</ArchivalSection>
-			),
-			personRelated: ({ person }) => {
-				if (!person || person.is_living) {
-					return null;
-				}
-				return (
-					<ArchivalSection aria-label="Person field notes">
-						<h2>Field notes for {person.full_name}</h2>
-					</ArchivalSection>
-				);
-			},
-		},
-	};
-}
-```
-
-### Reserved UI routes and validation
-
-`validateAndCompileUiPlugins` (`packages/ui/src/plugins/validatePlugins.ts`) runs inside `KinloomPluginProvider` and throws a `RangeError` on empty or duplicate plugin IDs, duplicate routes (normalizing dynamic `:param` segments), non-finite `navOrder`, duplicate `entityEditForms` or `entityCreateForms` overrides, or collisions with `RESERVED_UI_ROUTE_PATHS`:
-
-- `/`, `/people`, `/person/:slug`, `/places`, `/place/:slug`, `/time`, `/tree`, `/map`, `/kinship`, `/evidence`, `/changes`, `/admin`
-
-### Named UI slots reference
-
-All 13 slots below are shipped in `KinloomUiPluginSlots` (`packages/ui/src/plugins/types.ts`). Every slot receives `KinloomUiPluginSlotContext` (`bundle`, `siteConfig`, `baseUrl`, `session`, `capabilities`, plus optional `person`, `place`, and `narrative`).
-
-| Slot name | Host surface | Context entities provided | Notes |
+| Slot name | Host surface | Context entities | Description |
 | --- | --- | --- | --- |
-| `indexHero` | `IndexPage` header band | `bundle`, `siteConfig` | Banner or featured callout above the archive index. |
+| `indexHero` | `IndexPage` header band | `bundle`, `siteConfig` | Renders a featured banner above the archive index. |
 | `indexWidgets` | `IndexPage` widget shelf | `bundle`, `siteConfig` | Renders below `indexHero` and above the people filter bar. |
-| `personDetail` | `PersonPage` main column | `person` | Additional panels inside a Person Profile. |
-| `personRelated` | `PersonPage` below media gallery | `person` (deceased only) | Renders strictly on deceased person profiles for linked plugin artifacts. |
-| `narrativeHeader` | Narrative reader header | `narrative` | Metadata or audio controls above a family narrative. |
-| `placeDetail` | `PlacePage` main column | `place` | Local history widgets or external gazetteer panels. |
-| `sourceReaderFooter` | `SourceReaderDrawer` footer | `bundle`, `siteConfig` | Action bar or citation helpers at the bottom of the Source Reader. |
-| `evidenceExtra` | `EvidencePage` | `bundle`, `siteConfig` | Extra audit or inventory panels alongside Sources. |
-| `appShell` | Root shell sibling to routes | `bundle`, `session`, `capabilities` | Persistent across navigation (for example, audio bars or page-visit beacons). |
-| `topBarNav` | `ExplorerTopBar` desktop nav | `session`, `capabilities` | Inline nav items alongside core links. |
-| `topBarMobileMenu` | `ExplorerTopBar` mobile menu | `session`, `capabilities` | Matching mobile drawer menu items. |
-| `footer` | `KinloomFooter` | `siteConfig` | Quiet colophon or disclosure links (for example, Open Finance `/support`). |
-| `adminSettings` | `AdminSettingsShell` | `session`, `capabilities` | Admin-only custom panels alongside automatic `settingsSchema` forms. |
+| `personDetail` | `PersonPage` main column | `person` | Adds custom panels inside a Person Profile. |
+| `personRelated` | `PersonPage` below media gallery | `person` (deceased only) | Renders strictly on deceased Person Profiles for linked plugin artifacts. |
+| `narrativeHeader` | Narrative reader header | `narrative` | Adds metadata or audio controls above a Biography or Family Story. |
+| `placeDetail` | `PlacePage` main column | `place` | Adds local history widgets or gazetteer panels to a Place Profile. |
+| `sourceReaderFooter` | `SourceReaderDrawer` footer | `bundle`, `siteConfig` | Adds citation or action controls at the bottom of the Source Reader. |
+| `evidenceExtra` | `EvidencePage` | `bundle`, `siteConfig` | Adds audit or inventory panels alongside Sources. |
+| `appShell` | Root shell sibling to routes | `bundle`, `session`, `capabilities` | Persists across navigation for audio bars or visit beacons. |
+| `topBarNav` | `ExplorerTopBar` desktop nav | `session`, `capabilities` | Adds inline navigation items alongside core links. |
+| `topBarMobileMenu` | `ExplorerTopBar` mobile menu | `session`, `capabilities` | Adds matching items to the mobile navigation drawer. |
+| `footer` | `KinloomFooter` | `siteConfig` | Adds quiet colophon or disclosure links in the site footer. |
+| `adminSettings` | `AdminSettingsShell` | `session`, `capabilities` | Adds admin-only panels alongside automatic `settingsSchema` forms. |
 
-### Styling, light and dark contrast, media renderers, and entity forms
+UI plugins may also contribute `mediaRenderers`, `entityEditForms`, `entityCreateForms`, `provider`, `onboardingSteps` / `getOnboardingSteps`, `tutorialChapters` / `getTutorialChapters`, `documentation`, and `changelog` (`packages/ui/src/plugins/types.ts`).
 
-- **Design tokens and layout primitives.** Style plugin views with `@kinloom/tokens` CSS variables (`--surface-canvas`, `--surface-card`, `--surface-linen`, `--text-primary`, `--text-secondary`, `--accent-primary`, `--border-decorative`, `--action-focus`), `ArchivalLayout` components, `ArchivalPrimitives`, `<ArchivalImage>`, and `<PersonPortrait>`. Avoid hardcoded hex colors so your UI inherits both light Cotton Rag and dark Warm Slate AAA contrast modes automatically.
-- **Custom `mediaRenderers`.** Supply `{ match: (media) => boolean, render: ({ media, src }) => React.ReactNode }` to override rendering for custom media formats or interactive viewers.
-- **Custom `entityEditForms` and `entityCreateForms`.** Register an `EntityEditFormEntry` or `EntityCreateFormEntry` keyed by `EntityType` to replace or extend inline wiki edit drawers and creation modals. Only one plugin may own a given entity type per site.
-- **Persistent state (`provider`).** Set `provider: React.ComponentType<{ children: React.ReactNode }>` when multiple slots and routes need shared React context across navigation.
+## Plugin manifest hygiene, path normalization, and settings conventions
 
-## 4. CLI plugins (`@kinloom/cli`)
+Apply these hygiene rules before publishing or submitting a plugin:
 
-A CLI plugin implements `KinloomCliPlugin` (`packages/cli/src/pluginTypes.ts`) and can register custom subcommands, `kinloom audit` checks, and `kinloom verify` checks.
-
-### Discovery order
-
-`discoverSiteCliPlugins(cwd)` (`packages/cli/src/plugins.ts`) loads CLI plugins from two locations:
-
-1. Specifiers listed in `kinloom.config.yaml` under `plugins: []` (relative file paths, directory paths containing `cli.mjs` or `cli.js`, `file:` URLs, or installed npm packages).
-2. Subdirectories under `<archive>/extensions/<name>/` that export a valid plugin as `default`, `cliPlugin`, or `plugin` from `cli.mjs` (preferred) or `cli.js`.
-
-### Complete CLI plugin example
-
-```ts kinloom-check
-import { EXIT_OK, type KinloomCliPlugin } from '@kinloom/cli';
-
-export function createFieldNotesCliPlugin(): KinloomCliPlugin {
-	return {
-		id: 'archival-field-notes-cli',
-		name: 'Archival Field Notes CLI',
-		commands: [
-			{
-				name: 'field-notes',
-				summary: 'Inspect local field notes configuration for this archive.',
-				help: 'Usage: kinloom field-notes [--json]\n\nPrints field-notes plugin status for the current archive.',
-				run: (args, ctx) => {
-					const asJson = args.includes('--json');
-					const title = ctx.siteConfig?.site.title ?? 'Unconfigured Archive';
-					ctx.io.stdout(
-						asJson ? `${JSON.stringify({ plugin: 'archival-field-notes', title })}\n` : `${title}: ready\n`
-					);
-					return EXIT_OK;
-				},
-			},
-		],
-		auditChecks: [
-			{
-				id: 'field-notes-summary',
-				name: 'Field Notes Summary Check',
-				run: ({ patch }) => ({
-					errors: [],
-					warnings: typeof patch.notes === 'string' && patch.notes.trim().length > 0
-						? []
-						: ['Staged patch has no researcher field note.'],
-				}),
-			},
-		],
-		verifyChecks: [
-			{
-				id: 'field-notes-deceased-coverage',
-				name: 'Deceased Ancestor Note Check',
-				run: ({ people }) => {
-					const deceasedCount = people.filter((person) => !person.is_living).length;
-					return {
-						errors: [],
-						warnings: deceasedCount === 0 ? ['Archive contains zero deceased people.'] : [],
-					};
-				},
-			},
-		],
-	};
-}
-```
-
-### Reserved CLI commands and check IDs
-
-`resolvePluginCommands` throws `CliPluginValidationError` (exit code `EXIT_USAGE`) if a plugin registers a duplicate plugin ID, collides with any built-in or record command (`CORE_CLI_COMMANDS` or `isRecordCommand`), or uses a reserved check ID from `packages/cli/src/plugins.ts`:
-
-- **`RESERVED_AUDIT_CHECK_IDS`:** `chronology`, `privacy`, `citations`, `scans`, `dryRun`, `dry-run`, `hygiene`, `pronunciation`.
-- **`RESERVED_VERIFY_CHECK_IDS`:** `citations`, `places`, `ssn`, `compile`, `media`, `livingNames`, `living-names`, `hygiene`, `pronunciation`.
-
-## Planned companion plugin seams (not yet shipped in `v0.62.0`)
-
-The following additive plugin contracts are specified in companion roadmap issues and are **not** yet present in `packages/core`, `packages/server`, or `packages/ui` at `v0.62.0`. Do not code against them until their tracking issues land:
-
-- **Plugin tutorial chapters (Issue #53):** Planned `tutorialChapters` contributions on `KinloomUiPlugin` with namespaced `<pluginId>:<slug>` IDs, step transcripts, and optional video, poster, and VTT caption assets.
-- **Role-scoped onboarding steps (Issue #54):** Planned `onboardingSteps` contributions on `KinloomUiPlugin` and a `UserOnboardingStore` port for per-user setup checklists.
-- **In-app Admin Documentation bundles (Issue #55):** Planned `docs` bundles on `KinloomServerPlugin` covering `setup`, `configuration`, `permissions`, and `troubleshooting` in the XSS-safe `ArchivalMarkdown` subset.
-- **Versioned plugin changelogs (Issue #56):** Planned structured `changelog` entries on plugins surfaced in an in-app Changelogs & What's New view.
+- **Naming and IDs:** Use lowercase Basic Latin letters and hyphens only for plugin `id` values (omitting `-plugin` or `kinloom` prefixes where practical). Keep `name` concise, unique, and free of emoji or redundant `Kinloom` / `Plugin` words.
+- **Descriptions:** Start every plugin `description` with an imperative verb, keep it at 250 characters or fewer, capitalize proper nouns accurately (GEDCOM, EDTF, Markdown, PDF), and end with a period.
+- **Runtime boundaries:** Keep `./server` entrypoints free of Node.js-only APIs (`node:fs`, `node:os`, `node:child_process`) so they run inside Cloudflare Worker isolates; isolate Node.js code inside `./cli`.
+- **Path normalization:** Normalize any user-supplied archive or R2 path by converting `\` and duplicate `/` to single `/`, stripping leading and trailing slashes, replacing non-breaking spaces (`\u00A0`), and applying Unicode NFC normalization.
+- **Deterministic cleanup:** Return unsubscribe callbacks from `useEffect` (such as `subscribePluginSettings`) and abort in-flight requests on unmount so plugin reloads leak zero listeners.
+- **Settings tab sentence case:** Use sentence case for `settingsSchema` section titles and field labels (`Maximum summary length`, not `Maximum Summary Length`), omit redundant words like `Settings` from section headings, and list auxiliary non-secret keys in `preserveKeys`.
+- **Clean production output:** Rename starter boilerplate, remove sample code, avoid default cross-OS hotkeys, and route genuine errors through `onPluginError` instead of leaving debug `console.log` statements behind.
 
 ## Built-in reference plugins in this repository
 
 Inspect these shipped, off-by-default plugins as working examples of every contract above:
 
-- **Observability & Page Visit Stats:** `packages/server/src/plugins/workersObservability.ts`, `packages/server/src/plugins/pageVisitStats.ts`, `packages/ui/src/plugins/observabilityStatsPlugin.tsx`, `packages/cli/src/plugins/syntheticProbe.ts` ([docs/observability.md](../observability.md)).
-- **Open Finance & Donations:** `packages/server/src/plugins/openFinance.ts`, `packages/ui/src/plugins/openFinancePlugin.tsx` ([docs/open-finance.md](../open-finance.md)).
-- **Archival Book Publishing:** `packages/server/src/plugins/bookPublishing.ts`, `packages/ui/src/plugins/bookPublishingPlugin.tsx`, `packages/cli/src/plugins/bookPublishing.ts` ([docs/book-publishing.md](../book-publishing.md)).
-- **Family Recipes (database-backed):** `packages/server/src/plugins/recipes/`, `packages/ui/src/plugins/recipesPlugin.tsx`.
+- **Observability and Page Visit Stats:** `packages/server/src/plugins/workersObservability.ts`, `packages/server/src/plugins/pageVisitStats.ts`, `packages/ui/src/plugins/observabilityStatsPlugin.tsx`, and `packages/cli/src/plugins/syntheticProbe.ts` ([Observability guide](../observability.md)).
+- **Open Finance and Donations:** `packages/server/src/plugins/openFinance.ts` and `packages/ui/src/plugins/openFinancePlugin.tsx` ([Open Finance guide](../open-finance.md)).
+- **Archival Book Publishing:** `packages/server/src/plugins/bookPublishing.ts`, `packages/ui/src/plugins/bookPublishingPlugin.tsx`, and `packages/cli/src/plugins/bookPublishing.ts` ([Book Publishing guide](../book-publishing.md)).
+- **Family Recipes (database-backed):** `packages/server/src/plugins/recipes/` and `packages/ui/src/plugins/recipesPlugin.tsx`.
 
-Continue to [Testing and publishing Kinloom plugins](testing-and-publishing-plugins.md) to verify your plugin against InMemory and Miniflare D1/R2 parity suites and package it for npm.
+## Related topics
+
+- [Testing and publishing Kinloom plugins](testing-and-publishing-plugins.md)
+- [Specialty Stories authoring guide](specialty-stories.md)
+- [Plugin settings reference](../plugin-settings.md)
+- [Kinloom architecture overview](architecture.md)
+- [Kinloom ubiquitous language](../ubiquitous-language.md)
+
+## Troubleshooting
+
+- **"PLUGIN_SQL_SCOPE_VIOLATION" at runtime:** Your SQL statement referenced a core table, a `sqlite_*` catalog, or a table missing the `plugin_PLUGIN_NAMESPACE_` prefix. Rename all plugin tables to `plugin_PLUGIN_NAMESPACE_*` and indexes to `idx_plugin_PLUGIN_NAMESPACE_*`.
+- **"CSRF_ORIGIN_MISMATCH" (HTTP 403) on plugin `POST`/`PUT`/`PATCH`/`DELETE`:** Cookie-authenticated writes require a same-origin `Origin` header. Send requests through `apiClient.requestJson()` from `useKinloomPluginContext()` or include a matching `Origin` header in server tests.
+- **"PLUGIN_DB_UNAVAILABLE" (HTTP 503):** Your server plugin declared routes reading `ctx.pluginDb`, but either `databaseNamespace` is missing on the plugin or `ports.pluginDatabaseFactory` was not wired on the server host. Set `databaseNamespace` on the plugin and pass `D1PluginDatabaseFactory` (or an in-memory factory in tests).
+- **`RangeError` from `validateAndCompilePluginRoutes` or `validateAndCompileUiPlugins`:** Two plugins share an `id`, a route overlaps a reserved prefix, or two plugins register the same `entityEditForms` key. Move HTTP routes under `/api/plugins/PLUGIN_SLUG` and verify unique plugin IDs.
+- **`CliPluginValidationError` when running `kinloom`:** Your CLI plugin command or check ID collided with `CORE_CLI_COMMANDS`, `RESERVED_AUDIT_CHECK_IDS`, or `RESERVED_VERIFY_CHECK_IDS` (`packages/cli/src/plugins.ts`). Prefix check IDs with your plugin slug.
