@@ -64,7 +64,7 @@ export function bindStoriesProvider(
     pageTitle: options.pageTitle?.trim() || 'Specialty Stories',
     pageDescription:
       options.pageDescription?.trim() ||
-      'Interactive documentaries, scroll chapters, and chronological journey maps grounded in primary archival sources.',
+      'Interactive documentaries, scroll chapters, and chronological journey maps grounded in original archival sources.',
   };
 
   return (props: { children: React.ReactNode }) =>

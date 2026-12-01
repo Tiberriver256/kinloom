@@ -20,6 +20,7 @@ import { useStoriesPlugin } from './StoriesContext.js';
 import {
   applyStoryEditorDraft,
   clearStoredStoryDraft,
+  formatStoryMediaAlt,
   isStoryDraftDirty,
   loadStoredStoryDraft,
   resolveHalfOpenWordIndex,
@@ -338,7 +339,10 @@ const DocumentaryPlayer: React.FC<{
           {activeBeat.media ? (
             <img
               src={activeBeat.media.asset}
-              alt={activeBeat.media.alt}
+              alt={formatStoryMediaAlt(
+                activeBeat.media.alt,
+                captionsVisible ? activeBeat.caption : undefined
+              )}
               className={cx(styles, 'doc-stage-media')}
             />
           ) : null}
@@ -488,7 +492,7 @@ const DocumentaryPlayer: React.FC<{
           <button
             type="button"
             onClick={cyclePlaybackRate}
-            aria-label={`Playback speed ${playbackRate}x`}
+            aria-label={`Playback speed ${playbackRate}×`}
             className={cx(styles, 'player-btn')}
           >
             {playbackRate}×
@@ -685,7 +689,7 @@ const ScrollStoryPlayer: React.FC<{
         {activeBeat.media ? (
           <img
             src={activeBeat.media.asset}
-            alt={activeBeat.media.alt}
+            alt={formatStoryMediaAlt(activeBeat.media.alt, activeBeat.caption)}
             className={cx(styles, 'doc-stage-media')}
           />
         ) : null}
@@ -822,7 +826,7 @@ const MapJourneyPlayer: React.FC<{
         {activeStop.media ? (
           <img
             src={activeStop.media.asset}
-            alt={activeStop.media.alt}
+            alt={formatStoryMediaAlt(activeStop.media.alt, activeStop.caption)}
             className={cx(styles, 'doc-stage-media')}
           />
         ) : null}
@@ -1264,7 +1268,7 @@ export const StoryPlayerPage: React.FC = () => {
         ) : !story ? (
           <ArchivalEmptyState
             title="Story not found"
-            description="This specialty story could not be located in the archive manifest."
+            description="We could not find this story in the archive."
           />
         ) : (
           <>

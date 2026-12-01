@@ -142,7 +142,7 @@ export const RecipeEditorPage: React.FC<RecipeEditorPageProps> = ({ mode }) => {
         {!loading && mode === 'edit' && notFound && (
           <ArchivalEmptyState
             title="Recipe not found"
-            description="This recipe card does not exist or has been removed from the archive."
+            description="We could not find this recipe card in the archive."
             action={
               <Link to={basePath} className={cx(recipeStyles, 'recipe-back-link')}>
                 Return to Family Recipe Box

@@ -774,7 +774,7 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
                 ? 'No favorite recipes yet'
                 : hasActiveFilters
                   ? 'No recipes match the active filters'
-                  : 'No family recipes have been recorded yet'
+                  : 'No family recipes yet'
             }
             description={
               activeTab === 'favorites'

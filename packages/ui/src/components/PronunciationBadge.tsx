@@ -323,7 +323,7 @@ export const PronunciationBadge: React.FC<PronunciationBadgeProps> = ({
             <span
               className={cx(pronunciationBadgeStyles, 'pronunciation-ipa')}
               translate="no"
-              title={`IPA ${secondaryIpa}`}
+              title={`IPA: ${secondaryIpa}`}
             >
               {secondaryIpa}
             </span>
