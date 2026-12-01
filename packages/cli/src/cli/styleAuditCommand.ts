@@ -22,6 +22,7 @@ Options:
   --profile <mode>         Rule profile: all, docs, or biography (default: all)
   --check-links            Verify relative Markdown links and #heading-anchor targets
   --check-emails           Verify Markdown emails use synthetic domains (example.com, archive.example, etc.)
+  --include-quotes         Audit quote-exempt rules (archival dates, inclusive language, terminology) inside verbatim quotes and blockquotes
   --config <path>          Path to custom style-audit JSON config (default: .kinloom/style-audit.json)
   --repo <dir>             Repository root directory (default: current working directory)
   --json                   Emit structured JSON report
@@ -123,6 +124,7 @@ export async function runStyleAudit(rest: readonly string[], ctx: CliDispatchCon
       profile: { type: 'string' },
       'check-links': { type: 'boolean', default: false },
       'check-emails': { type: 'boolean', default: false },
+      'include-quotes': { type: 'boolean', default: false },
       config: { type: 'string' },
       repo: { type: 'string' },
       json: { type: 'boolean', default: false },
@@ -162,6 +164,7 @@ export async function runStyleAudit(rest: readonly string[], ctx: CliDispatchCon
           profile,
           checkLinks: values['check-links'],
           checkEmails: values['check-emails'],
+          includeQuotes: values['include-quotes'] || undefined,
           configPath: values.config,
         });
       } catch (err: unknown) {

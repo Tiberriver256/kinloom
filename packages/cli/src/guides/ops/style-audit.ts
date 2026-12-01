@@ -33,14 +33,27 @@ Combine flags to add link/email verification or emit machine-readable CI reports
 kinloom style-audit --profile docs --check-links --check-emails
 kinloom style-audit --profile all --json
 kinloom style-audit --profile all --sarif
+kinloom style-audit --profile biography --include-quotes
 kinloom style-audit --profile biography --report-only
 \`\`\`
 
 - \`--check-links\`: Verifies internal relative links and heading anchors across Markdown files.
 - \`--check-emails\`: Rejects real or disallowed email domains in documentation examples (enforcing synthetic \`@example.com\` addresses).
+- \`--include-quotes\`: Audits quote-exempt rules (\`kinloom/archival-dates\`, \`kinloom/inclusive-language\`, \`kinloom/genealogy-terminology\`, and \`kinloom/ubiquitous-language\`) inside verbatim quotations and Markdown blockquotes.
 - \`--json\`: Emits structured JSON findings for scripts and dashboards.
 - \`--sarif\`: Emits OASIS SARIF 2.1.0 output for GitHub Code Scanning and baseline diffing.
 - \`--report-only\`: Prints findings and exits \`0\` without failing the command—useful when onboarding an existing archive.
+
+## Verbatim Quotations & Archival Transcriptions
+
+By default, \`kinloom style-audit\` preserves verbatim historical quotations—such as gravestone inscriptions, letters, newspaper clippings, and Markdown blockquotes—so archival transcriptions stay faithful to original wording and punctuation:
+
+- **Skipped inside quotes by default**: \`kinloom/archival-dates\`, \`kinloom/inclusive-language\`, \`kinloom/genealogy-terminology\`, and \`kinloom/ubiquitous-language\`.
+- **Recognized quote spans**: Straight double quotes (\`"..."\`), curly double quotes (\`“...”\`), curly single quotes (\`‘...’\`), paired straight single quotes (\`'...'\`), and Markdown blockquotes (\`> ...\`). Quote spans reset at blank lines so an unclosed quote never suppresses later paragraphs.
+- **Apostrophes preserved as prose**: Contractions and possessives (\`don't\`, \`John's\`, \`father's\`, \`parents'\`) are not treated as quote delimiters, so surrounding prose continues to be audited normally.
+- **Always audited**: Structural rules (\`kinloom/generic-heading\`, \`kinloom/empty-table-cell\`), technical writing rules (\`kinloom/minimizing-words\`, \`kinloom/input-neutral-ui\`, \`kinloom/anthropomorphism\`), and custom \`forbidTerms\` continue to check all prose.
+
+Pass \`--include-quotes\` (or set \`"includeQuotes": true\` in \`.kinloom/style-audit.json\`) to enforce quote-exempt rules inside quoted transcriptions as well.
 
 ## Custom Rules (\`.kinloom/style-audit.json\`)
 

@@ -18,6 +18,8 @@ import {
   lintMarkdownProse,
   lintYamlBiographyProse,
   loadStyleAuditConfig,
+  maskVerbatimQuotes,
+  maskVerbatimQuotesInLines,
   runStyleAuditEngine,
   slugifyHeading,
 } from './style-audit.js';
@@ -614,5 +616,314 @@ describe('CLI runStyleAudit command', () => {
     const code = await runStyleAudit(['does-not-exist.md'], run.ctx);
     expect(code).toBe(EXIT_ERROR);
     expect(run.stdout.join('\n')).toContain('kinloom/missing-file');
+  });
+});
+
+describe('quote-aware style-audit', () => {
+  it('masks verbatim quotes while preserving exact line lengths and column offsets', () => {
+    const lines = [
+      "The gravestone reads 'Died Nov. 6 A.D. / 1831.' beside A.D. 1840.",
+      '> Died Nov. 6 A.D. 1831.',
+      "John's diary notes A.D. 1831.",
+      'See `quote"` and A.D. 1831 and `end"`.',
+    ];
+    const masked = maskVerbatimQuotesInLines(lines);
+    expect(masked).toHaveLength(lines.length);
+    for (let i = 0; i < lines.length; i += 1) {
+      expect(masked[i]?.length).toBe(lines[i]?.length);
+    }
+    expect(masked[0]).toBe('The gravestone reads                            beside A.D. 1840.');
+    expect(masked[1]).toBe(' '.repeat(lines[1]?.length ?? 0));
+    expect(masked[2]).toBe("John's diary notes A.D. 1831.");
+    expect(masked[3]).toBe('See `quote"` and A.D. 1831 and `end"`.');
+
+    expect(maskVerbatimQuotes('She wrote "A.D. 1831" clearly.')).toBe('She wrote             clearly.');
+  });
+
+  it('skips gravestone inscription in straight single quotes by default and flags it with includeQuotes', () => {
+    const root = createTempDir();
+    writeFile(
+      root,
+      'data/people.yaml',
+      [
+        'people:',
+        '  - id: p-sidney',
+        '    name: Sidney Jones',
+        '    bio: |',
+        "      The stone reads 'Died Nov. 6 A.D. / 1831.' in the churchyard.",
+      ].join('\n')
+    );
+
+    const defaultResult = runStyleAuditEngine({ rootDir: root, profile: 'biography' });
+    expect(defaultResult.ok).toBe(true);
+    expect(defaultResult.findings).toHaveLength(0);
+
+    const includeQuotesResult = runStyleAuditEngine({
+      rootDir: root,
+      profile: 'biography',
+      includeQuotes: true,
+    });
+    expect(includeQuotesResult.ok).toBe(false);
+    expect(includeQuotesResult.findings).toEqual([
+      expect.objectContaining({
+        rule: 'kinloom/archival-dates',
+        severity: 'warning',
+        file: 'data/people.yaml',
+        fieldPath: 'people[0].bio',
+        line: 5,
+        column: 30,
+        match: 'A.D.',
+      }),
+    ]);
+  });
+
+  it('does not confuse English contractions and possessives with single-quoted spans', () => {
+    const md = [
+      "John's diary mentions A.D. 1831 and father's ca. 1820 record.",
+      "We don't alter parents' entries from 44 B.C. or we're wrong at 5 o'clock.",
+    ].join('\n');
+
+    const findings = lintMarkdownProse(md, 'docs/notes.md', { profile: 'biography' });
+    expect(
+      findings.map((f) => ({
+        rule: f.rule,
+        line: f.line,
+        column: f.column,
+        match: f.match,
+      }))
+    ).toEqual([
+      { rule: 'kinloom/archival-dates', line: 1, column: 23, match: 'A.D.' },
+      { rule: 'kinloom/archival-dates', line: 1, column: 46, match: 'ca.' },
+      { rule: 'kinloom/archival-dates', line: 2, column: 41, match: 'B.C.' },
+    ]);
+  });
+
+  it('skips archival-dates, inclusive-language, genealogy-terminology, and ubiquitous-language across double, curly, and blockquote spans by default and flags them with includeQuotes', () => {
+    const md = [
+      '# Archival Transcriptions',
+      '',
+      'Letter quote: "The primary source lists the elderly resident in A.D. 1831 with a manuscript scan."',
+      'Curly double: “The secondary source names living individuals ca. 1820 on the blacklist.”',
+      'Curly single: ‘John’s primary source mentions circa. 1810, the elderly, and a collateral relative.’',
+      '',
+      '> Died Nov. 6 A.D. 1831. Primary source for the elderly and living individuals.',
+    ].join('\n');
+
+    const defaultFindings = lintMarkdownProse(md, 'docs/transcripts.md', { profile: 'all' });
+    expect(defaultFindings).toHaveLength(0);
+
+    const includedFindings = lintMarkdownProse(md, 'docs/transcripts.md', {
+      profile: 'all',
+      includeQuotes: true,
+    });
+    const rules = new Set(includedFindings.map((f) => f.rule));
+    expect(rules).toEqual(
+      new Set([
+        'kinloom/genealogy-terminology',
+        'kinloom/inclusive-language',
+        'kinloom/archival-dates',
+        'kinloom/ubiquitous-language',
+      ])
+    );
+
+    const line3 = includedFindings.filter((f) => f.line === 3).map((f) => ({ rule: f.rule, match: f.match }));
+    expect(line3).toEqual(
+      expect.arrayContaining([
+        { rule: 'kinloom/genealogy-terminology', match: 'primary source' },
+        { rule: 'kinloom/inclusive-language', match: 'the elderly' },
+        { rule: 'kinloom/archival-dates', match: 'A.D.' },
+        { rule: 'kinloom/ubiquitous-language', match: 'manuscript scan' },
+      ])
+    );
+
+    const line5 = includedFindings.filter((f) => f.line === 5).map((f) => ({ rule: f.rule, match: f.match }));
+    expect(line5).toEqual(
+      expect.arrayContaining([
+        { rule: 'kinloom/genealogy-terminology', match: 'primary source' },
+        { rule: 'kinloom/archival-dates', match: 'circa.' },
+        { rule: 'kinloom/inclusive-language', match: 'the elderly' },
+        { rule: 'kinloom/ubiquitous-language', match: 'collateral relative' },
+      ])
+    );
+
+    const line7 = includedFindings.filter((f) => f.line === 7).map((f) => ({ rule: f.rule, match: f.match }));
+    expect(line7).toEqual(
+      expect.arrayContaining([
+        { rule: 'kinloom/archival-dates', match: 'A.D.' },
+        { rule: 'kinloom/genealogy-terminology', match: 'Primary source' },
+        { rule: 'kinloom/inclusive-language', match: 'the elderly' },
+        { rule: 'kinloom/ubiquitous-language', match: 'living individuals' },
+      ])
+    );
+  });
+
+  it('continues enforcing non-quote-exempt rules inside quotes and blockquotes by default', () => {
+    const md = [
+      'A note says "simply click on the button because Kinloom thinks it is legacy-term."',
+      '> Easily tap on the legacy-term link.',
+    ].join('\n');
+
+    const findings = lintMarkdownProse(md, 'docs/ui.md', {
+      profile: 'all',
+      config: {
+        forbidTerms: [{ term: 'legacy-term', message: 'Avoid legacy-term.', severity: 'warning' }],
+      },
+    });
+    expect(findings.map((f) => ({ rule: f.rule, line: f.line, match: f.match }))).toEqual(
+      expect.arrayContaining([
+        { rule: 'kinloom/minimizing-words', line: 1, match: 'simply' },
+        { rule: 'kinloom/input-neutral-ui', line: 1, match: 'click on' },
+        { rule: 'kinloom/anthropomorphism', line: 1, match: 'Kinloom thinks' },
+        { rule: 'kinloom/custom-forbid-term', line: 1, match: 'legacy-term' },
+        { rule: 'kinloom/minimizing-words', line: 2, match: 'Easily' },
+        { rule: 'kinloom/input-neutral-ui', line: 2, match: 'tap on' },
+        { rule: 'kinloom/custom-forbid-term', line: 2, match: 'legacy-term' },
+      ])
+    );
+  });
+
+  it('handles multi-line quoted inscriptions in YAML body_md block scalars and Markdown paragraphs', () => {
+    const yaml = [
+      'narratives:',
+      '  - id: n-zhang',
+      '    title: Zhang Wei Marker',
+      '    body_md: |',
+      '      The marker reads:',
+      "      'Died Nov. 6 A.D.",
+      "      1831.'",
+      '      His cousin died A.D. 1842.',
+    ].join('\n');
+
+    const defaultYaml = lintYamlBiographyProse(yaml, 'data/narratives.yaml', { profile: 'biography' });
+    expect(defaultYaml).toEqual([
+      expect.objectContaining({
+        rule: 'kinloom/archival-dates',
+        fieldPath: 'narratives[0].body_md',
+        line: 8,
+        column: 17,
+        match: 'A.D.',
+      }),
+    ]);
+
+    const includedYaml = lintYamlBiographyProse(yaml, 'data/narratives.yaml', {
+      profile: 'biography',
+      includeQuotes: true,
+    });
+    expect(includedYaml.map((f) => ({ line: f.line, column: f.column, match: f.match }))).toEqual([
+      { line: 6, column: 14, match: 'A.D.' },
+      { line: 8, column: 17, match: 'A.D.' },
+    ]);
+
+    const md = [
+      "The plaque for Abraham Lincoln reads 'Died Nov. 6 A.D.",
+      "1831.' and notes ca. 1840 after the quote.",
+    ].join('\n');
+
+    const defaultMd = lintMarkdownProse(md, 'docs/plaque.md', { profile: 'biography' });
+    expect(defaultMd).toEqual([
+      expect.objectContaining({
+        rule: 'kinloom/archival-dates',
+        line: 2,
+        column: 18,
+        match: 'ca.',
+      }),
+    ]);
+
+    const includedMd = lintMarkdownProse(md, 'docs/plaque.md', {
+      profile: 'biography',
+      includeQuotes: true,
+    });
+    expect(includedMd.map((f) => ({ line: f.line, column: f.column, match: f.match }))).toEqual([
+      { line: 1, column: 51, match: 'A.D.' },
+      { line: 2, column: 18, match: 'ca.' },
+    ]);
+  });
+
+  it('does not silence subsequent prose on unclosed quotes, stray apostrophes, or quotes inside code/links', () => {
+    const md = [
+      "In the '90s, Zhang Wei recorded A.D. 1831 in a notebook.",
+      '',
+      'A stray "unclosed quote before ca. 1820.',
+      '',
+      'Later paragraph after blank line still flags A.D. 1845 and "another unclosed.',
+      '',
+      'Inline code `a"` and [link](https://archive.example/q="1") do not hide A.D. 1860 before `b"`.',
+    ].join('\n');
+
+    const findings = lintMarkdownProse(md, 'docs/unclosed.md', { profile: 'biography' });
+    expect(findings.map((f) => ({ line: f.line, column: f.column, match: f.match }))).toEqual([
+      { line: 1, column: 33, match: 'A.D.' },
+      { line: 3, column: 32, match: 'ca.' },
+      { line: 5, column: 46, match: 'A.D.' },
+      { line: 7, column: 72, match: 'A.D.' },
+    ]);
+  });
+
+  it('supports --include-quotes CLI flag end-to-end and includeQuotes in .kinloom/style-audit.json', async () => {
+    const cwd = createTempDir();
+    writeFile(
+      cwd,
+      'data/people.yaml',
+      [
+        'people:',
+        '  - id: p-alex',
+        '    name: Alex Garcia',
+        '    bio: |',
+        "      Gravestone inscription: 'Died Nov. 6 A.D. / 1831.'",
+      ].join('\n')
+    );
+
+    const defaultRun = createMockCtx(cwd);
+    const defaultCode = await runStyleAudit(
+      ['data/people.yaml', '--profile', 'biography', '--json'],
+      defaultRun.ctx
+    );
+    expect(defaultCode).toBe(EXIT_OK);
+    const defaultJson = JSON.parse(defaultRun.stdout.join('\n')) as {
+      ok: boolean;
+      findings: unknown[];
+    };
+    expect(defaultJson.ok).toBe(true);
+    expect(defaultJson.findings).toHaveLength(0);
+
+    const includeRun = createMockCtx(cwd);
+    const includeCode = await runStyleAudit(
+      ['data/people.yaml', '--profile', 'biography', '--include-quotes', '--json'],
+      includeRun.ctx
+    );
+    expect(includeCode).toBe(EXIT_ERROR);
+    const includeJson = JSON.parse(includeRun.stdout.join('\n')) as {
+      ok: boolean;
+      findings: Array<{ rule: string; line: number; column?: number; match: string; fieldPath?: string }>;
+    };
+    expect(includeJson.ok).toBe(false);
+    expect(includeJson.findings).toEqual([
+      expect.objectContaining({
+        rule: 'kinloom/archival-dates',
+        line: 5,
+        column: 38,
+        match: 'A.D.',
+        fieldPath: 'people[0].bio',
+      }),
+    ]);
+
+    writeFile(cwd, '.kinloom/style-audit.json', JSON.stringify({ includeQuotes: true }));
+    const configRun = createMockCtx(cwd);
+    const configCode = await runStyleAudit(
+      ['data/people.yaml', '--profile', 'biography', '--json'],
+      configRun.ctx
+    );
+    expect(configCode).toBe(EXIT_ERROR);
+    const configJson = JSON.parse(configRun.stdout.join('\n')) as {
+      ok: boolean;
+      findings: Array<{ rule: string; match: string }>;
+    };
+    expect(configJson.ok).toBe(false);
+    expect(configJson.findings).toHaveLength(1);
+    expect(configJson.findings[0]?.rule).toBe('kinloom/archival-dates');
+
+    const loaded = loadStyleAuditConfig(cwd);
+    expect(loaded.config.includeQuotes).toBe(true);
+    expect(STYLE_AUDIT_HELP).toContain('--include-quotes');
   });
 });

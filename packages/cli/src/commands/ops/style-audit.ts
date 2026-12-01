@@ -14,6 +14,7 @@ export interface StyleAuditForbidTerm {
 
 export interface StyleAuditConfig {
   readonly profile?: StyleAuditProfile | undefined;
+  readonly includeQuotes?: boolean | undefined;
   readonly disabledRules?: readonly string[] | undefined;
   readonly acceptTerms?: readonly string[] | undefined;
   readonly forbidTerms?: readonly StyleAuditForbidTerm[] | undefined;
@@ -51,6 +52,7 @@ export interface StyleAuditOptions {
   readonly profile?: StyleAuditProfile | undefined;
   readonly checkLinks?: boolean | undefined;
   readonly checkEmails?: boolean | undefined;
+  readonly includeQuotes?: boolean | undefined;
   readonly configPath?: string | undefined;
   readonly config?: StyleAuditConfig | undefined;
 }
@@ -114,6 +116,7 @@ export interface StyleAuditSarifReport {
 
 interface RawStyleAuditConfig {
   profile?: unknown;
+  includeQuotes?: unknown;
   disabledRules?: unknown;
   acceptTerms?: unknown;
   forbidTerms?: unknown;
@@ -158,6 +161,7 @@ interface ProseRuleDef {
   readonly rule: string;
   readonly severity: StyleAuditSeverity;
   readonly profiles: readonly StyleAuditProfile[];
+  readonly skipInQuotes?: boolean | undefined;
   readonly pattern: RegExp;
   readonly formatMessage: (match: RegExpExecArray) => string;
 }
@@ -188,6 +192,7 @@ const PROSE_RULES: readonly ProseRuleDef[] = [
     rule: 'kinloom/genealogy-terminology',
     severity: 'warning',
     profiles: ['all', 'docs', 'biography'],
+    skipInQuotes: true,
     pattern: /\b(primary\s+sources?)\b/gi,
     formatMessage: (match) =>
       `Use GPS 3-layer source terminology ('original source' or 'primary information') instead of '${match[0]}'.`,
@@ -196,6 +201,7 @@ const PROSE_RULES: readonly ProseRuleDef[] = [
     rule: 'kinloom/genealogy-terminology',
     severity: 'warning',
     profiles: ['all', 'docs', 'biography'],
+    skipInQuotes: true,
     pattern: /\b(secondary\s+sources?)\b/gi,
     formatMessage: (match) =>
       `Use GPS 3-layer source terminology ('derivative source' or 'authored work') instead of '${match[0]}'.`,
@@ -212,6 +218,7 @@ const PROSE_RULES: readonly ProseRuleDef[] = [
     rule: 'kinloom/inclusive-language',
     severity: 'error',
     profiles: ['all', 'docs', 'biography'],
+    skipInQuotes: true,
     pattern: /\b(whitelist(?:ed|ing)?)\b/gi,
     formatMessage: (match) => {
       const replacement = match[0].toLowerCase().replace('white', 'allow');
@@ -222,6 +229,7 @@ const PROSE_RULES: readonly ProseRuleDef[] = [
     rule: 'kinloom/inclusive-language',
     severity: 'error',
     profiles: ['all', 'docs', 'biography'],
+    skipInQuotes: true,
     pattern: /\b(blacklist(?:ed|ing)?)\b/gi,
     formatMessage: (match) => {
       const replacement = match[0].toLowerCase().replace('black', 'deny');
@@ -232,6 +240,7 @@ const PROSE_RULES: readonly ProseRuleDef[] = [
     rule: 'kinloom/inclusive-language',
     severity: 'error',
     profiles: ['all', 'docs', 'biography'],
+    skipInQuotes: true,
     pattern: /\b(sanity[- ]check)\b/gi,
     formatMessage: (match) => `Use 'verification check' instead of '${match[0]}' for inclusive language.`,
   },
@@ -239,6 +248,7 @@ const PROSE_RULES: readonly ProseRuleDef[] = [
     rule: 'kinloom/inclusive-language',
     severity: 'error',
     profiles: ['all', 'docs', 'biography'],
+    skipInQuotes: true,
     pattern: /\b((?:the\s+)?elderly|senior\s+citizens?)\b/gi,
     formatMessage: (match) => `Use 'older adults' instead of '${match[0]}' for inclusive language.`,
   },
@@ -246,6 +256,7 @@ const PROSE_RULES: readonly ProseRuleDef[] = [
     rule: 'kinloom/inclusive-language',
     severity: 'error',
     profiles: ['all', 'docs', 'biography'],
+    skipInQuotes: true,
     pattern: /\b(master\s*[/-]\s*slave)\b/gi,
     formatMessage: (match) => `Use 'primary/replica' instead of '${match[0]}' for inclusive language.`,
   },
@@ -253,6 +264,7 @@ const PROSE_RULES: readonly ProseRuleDef[] = [
     rule: 'kinloom/inclusive-language',
     severity: 'error',
     profiles: ['all', 'docs', 'biography'],
+    skipInQuotes: true,
     pattern: /\b(wheelchair[- ]bound)\b/gi,
     formatMessage: (match) => `Use 'uses a wheelchair' instead of '${match[0]}' for inclusive language.`,
   },
@@ -290,6 +302,7 @@ const PROSE_RULES: readonly ProseRuleDef[] = [
     rule: 'kinloom/archival-dates',
     severity: 'warning',
     profiles: ['all', 'biography'],
+    skipInQuotes: true,
     pattern: /\b(B\.C\.E\.|B\.C\.|A\.D\.)(?![A-Za-z])/gi,
     formatMessage: (match) => `Use period-free era notation ('BCE', 'CE', or 'AD') instead of '${match[0]}'.`,
   },
@@ -297,6 +310,7 @@ const PROSE_RULES: readonly ProseRuleDef[] = [
     rule: 'kinloom/archival-dates',
     severity: 'warning',
     profiles: ['all', 'biography'],
+    skipInQuotes: true,
     pattern: /\b(circa\.|ca\.)(?![A-Za-z])/gi,
     formatMessage: (match) => `Use 'c.' or 'about' instead of '${match[0]}' for approximate archival dates.`,
   },
@@ -304,6 +318,7 @@ const PROSE_RULES: readonly ProseRuleDef[] = [
     rule: 'kinloom/ubiquitous-language',
     severity: 'warning',
     profiles: ['all', 'biography'],
+    skipInQuotes: true,
     pattern: /\b(manuscript\s+scans?)\b/gi,
     formatMessage: (match) =>
       `Use Kinloom ubiquitous term 'source media' or 'archival scan' instead of '${match[0]}'.`,
@@ -312,6 +327,7 @@ const PROSE_RULES: readonly ProseRuleDef[] = [
     rule: 'kinloom/ubiquitous-language',
     severity: 'warning',
     profiles: ['all', 'biography'],
+    skipInQuotes: true,
     pattern: /\b(living\s+individuals)\b/gi,
     formatMessage: (match) => `Use Kinloom ubiquitous term 'living people' instead of '${match[0]}'.`,
   },
@@ -319,6 +335,7 @@ const PROSE_RULES: readonly ProseRuleDef[] = [
     rule: 'kinloom/ubiquitous-language',
     severity: 'warning',
     profiles: ['all', 'biography'],
+    skipInQuotes: true,
     pattern: /\b(phonetic\s+guides?)\b/gi,
     formatMessage: (match) => `Use Kinloom ubiquitous term 'pronunciation guide' instead of '${match[0]}'.`,
   },
@@ -326,6 +343,7 @@ const PROSE_RULES: readonly ProseRuleDef[] = [
     rule: 'kinloom/ubiquitous-language',
     severity: 'warning',
     profiles: ['all', 'biography'],
+    skipInQuotes: true,
     pattern: /\b(phonetic\s+respellings?)\b/gi,
     formatMessage: (match) =>
       `Use Kinloom ubiquitous term 'pronunciation respelling' instead of '${match[0]}'.`,
@@ -334,6 +352,7 @@ const PROSE_RULES: readonly ProseRuleDef[] = [
     rule: 'kinloom/ubiquitous-language',
     severity: 'warning',
     profiles: ['all', 'biography'],
+    skipInQuotes: true,
     pattern: /\b(collateral\s+relatives?)\b/gi,
     formatMessage: (match) =>
       `Use specific kinship terminology (e.g., 'aunt', 'uncle', 'cousin') or 'extended relative' instead of '${match[0]}'.`,
@@ -445,6 +464,278 @@ function maskLinkDestinations(line: string): string {
     i += 1;
   }
   return out.replace(/https?:\/\/\S+/gi, (url) => ' '.repeat(url.length));
+}
+
+const BLOCKQUOTE_LINE_RE = /^\s{0,3}>/;
+const WORD_CHAR_RE = /[\p{L}\p{N}]/u;
+const WHITESPACE_RE = /\s/;
+
+function charBefore(text: string, idx: number): string | undefined {
+  if (idx <= 0) {
+    return undefined;
+  }
+  const code = text.charCodeAt(idx - 1);
+  if (code >= 0xdc00 && code <= 0xdfff && idx >= 2) {
+    return text.slice(idx - 2, idx);
+  }
+  return text.charAt(idx - 1);
+}
+
+function charAfter(text: string, idx: number): string | undefined {
+  if (idx + 1 >= text.length) {
+    return undefined;
+  }
+  const code = text.charCodeAt(idx + 1);
+  if (code >= 0xd800 && code <= 0xdbff && idx + 2 < text.length) {
+    return text.slice(idx + 1, idx + 3);
+  }
+  return text.charAt(idx + 1);
+}
+
+function isWordChar(ch: string | undefined): boolean {
+  return ch !== undefined && WORD_CHAR_RE.test(ch);
+}
+
+function isWhitespaceChar(ch: string | undefined): boolean {
+  return ch !== undefined && WHITESPACE_RE.test(ch);
+}
+
+function isValidStraightDoubleOpen(text: string, idx: number): boolean {
+  const prev = charBefore(text, idx);
+  const next = charAfter(text, idx);
+  return !isWordChar(prev) && next !== undefined && !isWhitespaceChar(next);
+}
+
+function isValidStraightDoubleClose(text: string, idx: number): boolean {
+  const prev = charBefore(text, idx);
+  const next = charAfter(text, idx);
+  return prev !== undefined && !isWhitespaceChar(prev) && !isWordChar(next);
+}
+
+function isValidStraightSingleOpen(text: string, idx: number): boolean {
+  const prev = charBefore(text, idx);
+  const next = charAfter(text, idx);
+  return !isWordChar(prev) && next !== undefined && !isWhitespaceChar(next);
+}
+
+function isValidStraightSingleClose(text: string, idx: number): boolean {
+  const prev = charBefore(text, idx);
+  const next = charAfter(text, idx);
+  if (prev === undefined || isWhitespaceChar(prev)) {
+    return false;
+  }
+  if (isWordChar(prev) && isWordChar(next)) {
+    return false;
+  }
+  return !isWordChar(next);
+}
+
+function isValidCurlySingleClose(text: string, idx: number): boolean {
+  const prev = charBefore(text, idx);
+  const next = charAfter(text, idx);
+  if (prev === undefined || isWhitespaceChar(prev)) {
+    return false;
+  }
+  return !(isWordChar(prev) && isWordChar(next));
+}
+
+function findMatchingQuoteClose(text: string, openIdx: number): number {
+  const ch = text.charAt(openIdx);
+  if (ch === '"') {
+    if (!isValidStraightDoubleOpen(text, openIdx)) {
+      return -1;
+    }
+    for (let j = openIdx + 1; j < text.length; j += 1) {
+      if (text.charAt(j) === '"' && isValidStraightDoubleClose(text, j)) {
+        return j;
+      }
+    }
+    return -1;
+  }
+
+  if (ch === "'") {
+    if (!isValidStraightSingleOpen(text, openIdx)) {
+      return -1;
+    }
+    for (let j = openIdx + 1; j < text.length; j += 1) {
+      if (text.charAt(j) === "'" && isValidStraightSingleClose(text, j)) {
+        return j;
+      }
+    }
+    return -1;
+  }
+
+  if (ch === '\u201C') {
+    let depth = 1;
+    for (let j = openIdx + 1; j < text.length; j += 1) {
+      const cur = text.charAt(j);
+      if (cur === '\u201C') {
+        depth += 1;
+      } else if (cur === '\u201D') {
+        depth -= 1;
+        if (depth === 0) {
+          return j;
+        }
+      }
+    }
+    return -1;
+  }
+
+  if (ch === '\u2018') {
+    let depth = 1;
+    for (let j = openIdx + 1; j < text.length; j += 1) {
+      const cur = text.charAt(j);
+      if (cur === '\u2018') {
+        depth += 1;
+      } else if (cur === '\u2019' && isValidCurlySingleClose(text, j)) {
+        depth -= 1;
+        if (depth === 0) {
+          return j;
+        }
+      }
+    }
+    return -1;
+  }
+
+  return -1;
+}
+
+function maskParagraphQuotes(rawLines: readonly string[], scanLines: readonly string[]): string[] {
+  const paraScan = scanLines.join('\n');
+  const ranges: Array<{ readonly start: number; readonly end: number }> = [];
+
+  let i = 0;
+  while (i < paraScan.length) {
+    const ch = paraScan.charAt(i);
+    if (ch === '"' || ch === "'" || ch === '\u201C' || ch === '\u2018') {
+      const closeIdx = findMatchingQuoteClose(paraScan, i);
+      if (closeIdx !== -1) {
+        ranges.push({ start: i, end: closeIdx });
+        i = closeIdx + 1;
+        continue;
+      }
+    }
+    i += 1;
+  }
+
+  if (ranges.length === 0) {
+    return [...rawLines];
+  }
+
+  const out: string[] = [];
+  let lineStartOffset = 0;
+  let rangeIdx = 0;
+
+  for (const line of rawLines) {
+    const lineEndOffset = lineStartOffset + line.length;
+    while (rangeIdx < ranges.length && (ranges[rangeIdx]?.end ?? -1) < lineStartOffset) {
+      rangeIdx += 1;
+    }
+
+    const firstRange = ranges[rangeIdx];
+    if (!firstRange || firstRange.start >= lineEndOffset) {
+      out.push(line);
+    } else {
+      let masked = '';
+      let pos = 0;
+      let r = rangeIdx;
+      while (r < ranges.length) {
+        const range = ranges[r];
+        if (!range || range.start >= lineEndOffset) {
+          break;
+        }
+        const localStart = Math.max(0, range.start - lineStartOffset);
+        const localEnd = Math.min(line.length, range.end - lineStartOffset + 1);
+        if (localStart > pos) {
+          masked += line.slice(pos, localStart);
+        }
+        if (localEnd > localStart) {
+          masked += ' '.repeat(localEnd - localStart);
+          pos = Math.max(pos, localEnd);
+        }
+        if (range.end < lineEndOffset) {
+          r += 1;
+        } else {
+          break;
+        }
+      }
+      if (pos < line.length) {
+        masked += line.slice(pos);
+      }
+      out.push(masked);
+    }
+
+    lineStartOffset = lineEndOffset + 1;
+  }
+
+  return out;
+}
+
+export function maskVerbatimQuotesInLines(lines: readonly string[]): string[] {
+  const result: string[] = new Array<string>(lines.length);
+  let activeFence: FenceState | null = null;
+  let paraIndices: number[] = [];
+  let paraRawLines: string[] = [];
+  let paraScanLines: string[] = [];
+
+  const flushParagraph = (): void => {
+    if (paraIndices.length === 0) {
+      return;
+    }
+    const masked = maskParagraphQuotes(paraRawLines, paraScanLines);
+    for (let k = 0; k < paraIndices.length; k += 1) {
+      const idx = paraIndices[k];
+      const maskedLine = masked[k];
+      if (idx !== undefined && maskedLine !== undefined) {
+        result[idx] = maskedLine;
+      }
+    }
+    paraIndices = [];
+    paraRawLines = [];
+    paraScanLines = [];
+  };
+
+  for (const [idx, line] of lines.entries()) {
+    if (activeFence) {
+      flushParagraph();
+      result[idx] = line;
+      if (isFenceClose(line, activeFence)) {
+        activeFence = null;
+      }
+      continue;
+    }
+
+    const open = parseFenceOpen(line);
+    if (open) {
+      flushParagraph();
+      activeFence = open;
+      result[idx] = line;
+      continue;
+    }
+
+    if (line.trim().length === 0) {
+      flushParagraph();
+      result[idx] = line;
+      continue;
+    }
+
+    if (BLOCKQUOTE_LINE_RE.test(line)) {
+      flushParagraph();
+      result[idx] = ' '.repeat(line.length);
+      continue;
+    }
+
+    paraIndices.push(idx);
+    paraRawLines.push(line);
+    paraScanLines.push(maskLinkDestinations(maskInlineCode(line)));
+  }
+
+  flushParagraph();
+  return result;
+}
+
+export function maskVerbatimQuotes(text: string): string {
+  return maskVerbatimQuotesInLines(text.split(/\r?\n/)).join('\n');
 }
 
 function splitMarkdownTableRow(line: string): string[] | null {
@@ -703,6 +994,8 @@ export function loadStyleAuditConfig(
     profile = obj.profile;
   }
 
+  const includeQuotes = typeof obj.includeQuotes === 'boolean' ? obj.includeQuotes : undefined;
+
   const disabledRules = Array.isArray(obj.disabledRules)
     ? obj.disabledRules.filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
     : undefined;
@@ -732,6 +1025,7 @@ export function loadStyleAuditConfig(
   return {
     config: {
       profile,
+      includeQuotes,
       disabledRules,
       acceptTerms,
       forbidTerms,
@@ -885,6 +1179,7 @@ function compileRuleSet(profile: StyleAuditProfile, config: StyleAuditConfig): C
 
 function applyProseRulesToLine(
   proseLine: string,
+  unquotedProseLine: string,
   relFile: string,
   lineNo: number,
   ruleSet: CompiledRuleSet,
@@ -892,9 +1187,10 @@ function applyProseRulesToLine(
   findings: StyleAuditFinding[]
 ): void {
   for (const ruleDef of ruleSet.proseRules) {
+    const targetLine = ruleDef.skipInQuotes ? unquotedProseLine : proseLine;
     ruleDef.pattern.lastIndex = 0;
     let match: RegExpExecArray | null;
-    while ((match = ruleDef.pattern.exec(proseLine)) !== null) {
+    while ((match = ruleDef.pattern.exec(targetLine)) !== null) {
       const matched = match[0];
       if (ruleSet.acceptTerms.has(matched.trim().toLowerCase())) {
         continue;
@@ -940,20 +1236,23 @@ export function lintMarkdownProse(
   options: {
     readonly profile?: StyleAuditProfile | undefined;
     readonly config?: StyleAuditConfig | undefined;
+    readonly includeQuotes?: boolean | undefined;
   } = {}
 ): StyleAuditFinding[] {
   const profile = options.profile ?? options.config?.profile ?? 'all';
+  const includeQuotes = options.includeQuotes ?? options.config?.includeQuotes ?? false;
   const ruleSet = compileRuleSet(profile, options.config ?? {});
   const findings: StyleAuditFinding[] = [];
   const lines = markdownText.split(/\r?\n/);
   const enableDocsStructureRules = profile === 'all' || profile === 'docs';
 
+  const activeLineFlags: boolean[] = new Array<boolean>(lines.length).fill(false);
+  const proseLines: string[] = new Array<string>(lines.length).fill('');
+
   let activeFence: FenceState | null = null;
   let ignoreRegion = false;
 
   for (const [idx, line] of lines.entries()) {
-    const lineNo = idx + 1;
-
     if (activeFence) {
       if (isFenceClose(line, activeFence)) {
         activeFence = null;
@@ -978,6 +1277,18 @@ export function lintMarkdownProse(
     if (ignoreRegion) {
       continue;
     }
+
+    activeLineFlags[idx] = true;
+    proseLines[idx] = maskLinkDestinations(maskInlineCode(line));
+  }
+
+  const unquotedProseLines = includeQuotes ? proseLines : maskVerbatimQuotesInLines(proseLines);
+
+  for (const [idx, line] of lines.entries()) {
+    if (!activeLineFlags[idx]) {
+      continue;
+    }
+    const lineNo = idx + 1;
 
     if (enableDocsStructureRules && !ruleSet.disabledRules.has('kinloom/generic-heading')) {
       const headingMatch = GENERIC_HEADING_RE.exec(line);
@@ -1020,8 +1331,9 @@ export function lintMarkdownProse(
       }
     }
 
-    const proseLine = maskLinkDestinations(maskInlineCode(line));
-    applyProseRulesToLine(proseLine, relFile, lineNo, ruleSet, undefined, findings);
+    const proseLine = proseLines[idx] ?? '';
+    const unquotedProseLine = unquotedProseLines[idx] ?? proseLine;
+    applyProseRulesToLine(proseLine, unquotedProseLine, relFile, lineNo, ruleSet, undefined, findings);
   }
 
   return findings;
@@ -1099,9 +1411,11 @@ export function lintYamlBiographyProse(
   options: {
     readonly profile?: StyleAuditProfile | undefined;
     readonly config?: StyleAuditConfig | undefined;
+    readonly includeQuotes?: boolean | undefined;
   } = {}
 ): StyleAuditFinding[] {
   const profile = options.profile ?? options.config?.profile ?? 'all';
+  const includeQuotes = options.includeQuotes ?? options.config?.includeQuotes ?? false;
   const ruleSet = compileRuleSet(profile, options.config ?? {});
   const extracted = extractYamlProseFields(yamlText);
   const findings: StyleAuditFinding[] = [];
@@ -1120,9 +1434,11 @@ export function lintYamlBiographyProse(
 
   for (const field of extracted.fields) {
     const lines = field.text.split(/\r?\n/);
+    const activeLineFlags: boolean[] = new Array<boolean>(lines.length).fill(false);
+    const proseLines: string[] = new Array<string>(lines.length).fill('');
     let activeFence: FenceState | null = null;
+
     for (const [idx, line] of lines.entries()) {
-      const lineNo = field.startLine + idx;
       if (activeFence) {
         if (isFenceClose(line, activeFence)) {
           activeFence = null;
@@ -1134,8 +1450,28 @@ export function lintYamlBiographyProse(
         activeFence = open;
         continue;
       }
-      const proseLine = maskLinkDestinations(maskInlineCode(line));
-      applyProseRulesToLine(proseLine, relFile, lineNo, ruleSet, field.fieldPath, findings);
+      activeLineFlags[idx] = true;
+      proseLines[idx] = maskLinkDestinations(maskInlineCode(line));
+    }
+
+    const unquotedProseLines = includeQuotes ? proseLines : maskVerbatimQuotesInLines(proseLines);
+
+    for (let idx = 0; idx < lines.length; idx += 1) {
+      if (!activeLineFlags[idx]) {
+        continue;
+      }
+      const lineNo = field.startLine + idx;
+      const proseLine = proseLines[idx] ?? '';
+      const unquotedProseLine = unquotedProseLines[idx] ?? proseLine;
+      applyProseRulesToLine(
+        proseLine,
+        unquotedProseLine,
+        relFile,
+        lineNo,
+        ruleSet,
+        field.fieldPath,
+        findings
+      );
     }
   }
 
@@ -1278,6 +1614,7 @@ export function runStyleAuditEngine(options: StyleAuditOptions = {}): StyleAudit
     : loadStyleAuditConfig(rootDir, options.configPath);
 
   const profile: StyleAuditProfile = options.profile ?? loaded.config.profile ?? 'all';
+  const includeQuotes = options.includeQuotes ?? loaded.config.includeQuotes ?? false;
   const checkedFiles = discoverStyleAuditFiles(rootDir, { profile, paths: options.paths });
   const disabledRules = new Set<string>(loaded.config.disabledRules ?? []);
   const findings: StyleAuditFinding[] = [];
@@ -1300,9 +1637,13 @@ export function runStyleAuditEngine(options: StyleAuditOptions = {}): StyleAudit
     const content = fs.readFileSync(absFile, 'utf8');
     const lower = relFile.toLowerCase();
     if (lower.endsWith('.yaml') || lower.endsWith('.yml')) {
-      findings.push(...lintYamlBiographyProse(content, relFile, { profile, config: loaded.config }));
+      findings.push(
+        ...lintYamlBiographyProse(content, relFile, { profile, config: loaded.config, includeQuotes })
+      );
     } else {
-      findings.push(...lintMarkdownProse(content, relFile, { profile, config: loaded.config }));
+      findings.push(
+        ...lintMarkdownProse(content, relFile, { profile, config: loaded.config, includeQuotes })
+      );
     }
   }
 
