@@ -167,11 +167,10 @@ export const TreeFocusDrawer: React.FC<TreeFocusDrawerProps> = ({
         <PersonPortrait
           name={person.full_name}
           src={resolvedThumb}
-          alt={person.full_name}
           variant="print"
           size="sm"
           loading="eager"
-          decorative={false}
+          decorative={true}
           className={cx(treeFocusStyles, 'tree-focus-avatar-frame')}
         />
         <div className={cx(treeFocusStyles, 'tree-focus-identity-copy')}>

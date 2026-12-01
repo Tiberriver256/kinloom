@@ -660,6 +660,8 @@ describe('peopleDirectoryModel', () => {
     expect(resolvedPlain.isEditorialFrontispiece).toBe(false);
     expect(resolvedPlain.headline).toBe('Rowan');
     expect(resolvedPlain.metadataLine).toBeNull();
+    expect(resolvedPlain.intro).toContain('Original sources');
+    expect(resolvedPlain.intro).not.toMatch(/primary sources/i);
   });
 
   it('formats lifespans, jump IDs, comparators, and helper predicates accurately', () => {
@@ -676,7 +678,7 @@ describe('peopleDirectoryModel', () => {
     expect(formatLivingLifespan(livingDated)).toBe('b. 1990 · Living');
     expect(formatLivingLifespan(livingUndated)).toBe('Living');
     expect(formatPersonDirectoryLifespan(livingDated)).toBe('b. 1990 · Living');
-    expect(formatPersonDirectoryLifespan(historical)).toBe('1855 – 1928');
+    expect(formatPersonDirectoryLifespan(historical)).toBe('1855–1928');
     expect(isRedactedLivingPerson(redacted)).toBe(true);
     expect(isRedactedLivingPerson(makePerson({ id: 'r2', full_name: '   ', is_living: true }))).toBe(true);
     expect(isRedactedLivingPerson(livingDated)).toBe(false);

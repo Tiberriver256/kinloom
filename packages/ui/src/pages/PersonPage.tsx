@@ -95,7 +95,9 @@ export const PersonPage: React.FC = () => {
       ? person.birth_year
         ? `b. ${person.birth_year}`
         : 'Living'
-      : `${person.birth_year || '?'}–${person.death_year || '?'}`;
+      : !person.birth_year && !person.death_year
+        ? 'Dates unknown'
+        : `${person.birth_year || '?'}–${person.death_year || '?'}`;
     recordRecentlyViewed({ kind: 'person', slug: person.slug, label: person.full_name, meta });
   }, [person]);
 

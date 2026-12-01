@@ -737,7 +737,7 @@ export const TreePage: React.FC = () => {
               <EmptyStateNotice
                 eyebrow="Family Tree"
                 title="Your family tree is ready for its first branch"
-                body="No people have been added to this archive yet. Adding connected relatives builds the interactive pedigree diagram and printable roll."
+                body="This archive has no people yet. Add connected relatives to build the interactive pedigree diagram and printable roll."
                 action={
                   capabilities.canEdit ? (
                     <button
