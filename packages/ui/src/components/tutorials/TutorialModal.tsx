@@ -446,7 +446,7 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverr
                     setSuppressAutoOpenChecked(event.target.checked);
                   }}
                 />
-                <span>Don&apos;t show automatically on sign-in</span>
+                <span>Don’t show automatically on sign-in</span>
               </label>
               <button
                 type="button"

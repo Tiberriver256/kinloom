@@ -562,7 +562,7 @@ export const ExplorerTopBar: React.FC = () => {
               to={`/time?year=${activeYear}`}
               className={cx(topBarStyles, 'year-readout')}
               aria-live="polite"
-              title={`Active timeline year ${activeYear} — click to see where everyone was in ${activeYear}`}
+              title={`Active timeline year ${activeYear} — see where everyone was in ${activeYear}`}
             >
               {activeYear}
             </Link>

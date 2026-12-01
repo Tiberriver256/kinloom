@@ -596,8 +596,8 @@ export const GlobalSearchModal: React.FC = () => {
               >
                 <div className={cx(searchModalStyles, 'global-search-section-label')}>
                   {totalSourcePages > 0
-                    ? `Try searching people, places, events & ${totalSourcePages} source pages`
-                    : 'Try searching people, places, events & source pages'}
+                    ? `Try searching people, places, events, and ${totalSourcePages} source pages`
+                    : 'Try searching people, places, events, and source pages'}
                 </div>
                 {quickQueries.length > 0 && (
                   <div className="kl-cluster">
@@ -620,7 +620,7 @@ export const GlobalSearchModal: React.FC = () => {
 
               {readingsLoading && (
                 <div className={cx(searchModalStyles, 'global-search-loading-note')}>
-                  Loading primary source transcriptions…
+                  Loading archival source transcriptions…
                 </div>
               )}
             </div>

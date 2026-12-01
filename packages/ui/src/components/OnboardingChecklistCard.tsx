@@ -25,7 +25,7 @@ const ROLE_COPY = {
     shortLabel: 'Contributor guide',
     eyebrow: 'Getting Started · Contributor Guide',
     heading: 'Make your first archival contribution',
-    summary: 'Add records, verify primary citations, upload scans, and inspect revision history.',
+    summary: 'Add records, verify source citations, upload scans, and inspect revision history.',
   },
   admin: {
     shortLabel: 'Admin setup',
@@ -250,8 +250,8 @@ export const OnboardingChecklistCard: React.FC<OnboardingChecklistCardProps> = (
 
           {checklist.allResolved && (
             <div className={cx(styles, 'onboarding-complete-banner')} role="status">
-              All getting started steps are complete. You can dismiss this card or reopen it anytime from the
-              Guide menu.{' '}
+              You’ve completed every getting-started step. You can dismiss this card or reopen it anytime from
+              the Guide menu.{' '}
               <button
                 type="button"
                 className={cx(styles, 'onboarding-ctrl-btn')}

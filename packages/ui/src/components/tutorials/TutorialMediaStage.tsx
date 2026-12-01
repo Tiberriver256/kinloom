@@ -84,10 +84,10 @@ export const TutorialMediaStage: React.FC<TutorialMediaStageProps> = ({
   if (mode.kind === 'static-slide') {
     const reasonNote =
       mode.reason === 'reduced-motion'
-        ? 'Showing static visual guide (reduced motion active).'
+        ? 'Showing static visual guide (reduced motion active)'
         : mode.reason === 'video-error'
-          ? 'Video preview unavailable — showing static visual guide.'
-          : 'Visual reference slide.';
+          ? 'Video preview unavailable — showing static visual guide'
+          : 'Visual reference slide';
     return (
       <div className={cx(styles, 'tutorial-media-frame')} data-testid="tutorial-slide-stage">
         <figure className={cx(styles, 'tutorial-slide-figure')}>
