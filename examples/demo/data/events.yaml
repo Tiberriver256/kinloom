@@ -2,29 +2,29 @@
 # ERA 1: BRITISH ISLES ORIGINS (1622–1737)
 # ==============================================================================
 - id: evt_1622_bapt_samuel_lincoln
-  title: Baptism of Samuel Lincoln at St. Andrew's Parish, Hingham, Norfolk
+  title: Baptism of Samuel Lincoln at St. Andrew’s Parish, Hingham, Norfolk
   scope: personal
   event_kind: residence_anchor
   category: life_milestone
   edtf_date: "1622-08-24"
   place_id: pl_hingham_norfolk
-  summary: Samuel Lincoln, youngest son of Edward Lincoln of Hingham, Norfolk, was baptized at St. Andrew's Parish Church on August 24, 1622.
+  summary: Samuel Lincoln, youngest son of Edward Lincoln of Hingham, Norfolk, was baptized at St. Andrew’s Parish Church on August 24, 1622.
   participants:
     - person_id: p_samuel_lincoln_1622
       role: principal
   sources:
     - source_id: src_hingham_parish_1622
       confidence: high
-      citation_detail: St. Andrew's Parish Register (PD 575/1), 24 August 1622.
+      citation_detail: St. Andrew’s Parish Register (PD 575/1), 24 August 1622.
 
 - id: evt_1637_samuel_atlantic_crossing
-  title: Samuel Lincoln sails from Great Yarmouth to Hingham, Massachusetts
+  title: Samuel Lincoln sailed from Great Yarmouth to Hingham, Massachusetts
   scope: personal
   event_kind: residence_anchor
   category: migration
   edtf_date: "1637-06"
   place_id: pl_hingham_ma
-  summary: At age fifteen, weaver's apprentice Samuel Lincoln crossed the Atlantic aboard the John & Dorothy or Rose to join his brothers Thomas and Daniel in Hingham, Massachusetts Bay Colony.
+  summary: At age fifteen, weaver’s apprentice Samuel Lincoln crossed the Atlantic aboard the John & Dorothy or Rose to join his brothers Thomas and Daniel in Hingham, Massachusetts Bay Colony.
   participants:
     - person_id: p_samuel_lincoln_1622
       role: principal
@@ -61,7 +61,7 @@
   category: life_milestone
   edtf_date: "1650-08-25"
   place_id: pl_hingham_ma
-  summary: Eldest son Samuel Lincoln Jr., who later served in Capt. Isaac Johnson's company during King Philip's War (1675–1676), was baptized in Hingham.
+  summary: Eldest son Samuel Lincoln Jr., who later served in Capt. Isaac Johnson’s company during King Philip’s War (1675–1676), was baptized in Hingham.
   participants:
     - person_id: p_samuel_lincoln_jr
       role: principal
@@ -81,7 +81,7 @@
   category: life_milestone
   edtf_date: "1657-06-14"
   place_id: pl_hingham_ma
-  summary: Mordecai Lincoln Sr., fourth son of Samuel Lincoln and Martha Lyford, was born in Hingham, Massachusetts on June 14, 1657.
+  summary: Mordecai Lincoln Sr., fourth son of Samuel Lincoln and Martha Lyford, was born in Hingham, Massachusetts, on June 14, 1657.
   participants:
     - person_id: p_mordecai_lincoln_sr
       role: principal
@@ -95,7 +95,7 @@
       citation_detail: Vol. II, p. 460, birth of Mordecai Lincoln, 14 June 1657.
 
 - id: evt_1675_king_philips_war_macro
-  title: King Philip's War sweeps New England frontier towns
+  title: King Philip’s War swept New England frontier towns
   scope: local
   event_kind: context_span
   category: macro
@@ -120,7 +120,7 @@
   place_id: pl_hingham_ma
   summary: The Town of Hingham raised the timber-framed Old Ship Meetinghouse, where Samuel Lincoln, Martha Lyford, and their sons held assigned pews.
   photo_url: /media/place-old-ship-church-hingham.jpg
-  photo_placeholder_caption: Old Ship Church (1681), Hingham, Massachusetts — HABS MASS,12-HING,5-17 (Library of Congress).
+  photo_placeholder_caption: Old Ship Church (1681), Hingham, Massachusetts — HABS MASS,12-HING,5-17 (Library of Congress)
   participants:
     - person_id: p_samuel_lincoln_1622
       role: principal
@@ -158,7 +158,7 @@
   category: life_milestone
   edtf_date: "1686-04-24"
   place_id: pl_hingham_ma
-  summary: Mordecai Lincoln Jr. was born in Hingham, Massachusetts on April 24, 1686, eldest son of ironmaster Mordecai Lincoln Sr. and Sarah Jones.
+  summary: Mordecai Lincoln Jr. was born in Hingham, Massachusetts, on April 24, 1686, eldest son of ironmaster Mordecai Lincoln Sr. and Sarah Jones.
   participants:
     - person_id: p_mordecai_lincoln_jr
       role: principal
@@ -198,7 +198,7 @@
   category: life_milestone
   edtf_date: "1690-05-26"
   place_id: pl_hingham_ma
-  summary: Immigrant progenitor Samuel Lincoln died in Hingham, Massachusetts on May 26, 1690, aged 67, leaving his North Street homestead to Martha Lyford and his sons.
+  summary: Immigrant progenitor Samuel Lincoln died in Hingham, Massachusetts, on May 26, 1690, aged 67, leaving his North Street homestead to Martha Lyford and his sons.
   participants:
     - person_id: p_samuel_lincoln_1622
       role: principal
@@ -216,7 +216,7 @@
   category: life_milestone
   edtf_date: "1693-04-10"
   place_id: pl_hingham_ma
-  summary: Martha Lyford Lincoln died in Hingham, Massachusetts on April 10, 1693.
+  summary: Martha Lyford Lincoln died in Hingham, Massachusetts, on April 10, 1693.
   participants:
     - person_id: p_martha_lyford
       role: principal
@@ -226,7 +226,7 @@
       citation_detail: Vol. II, p. 459, burial register of Hingham, April 1693.
 
 - id: evt_1704_scituate_ironworks
-  title: Mordecai Lincoln Sr. operates bloomery forge and mills in Scituate
+  title: Mordecai Lincoln Sr. operated a bloomery forge and mills in Scituate
   scope: family
   event_kind: residence_anchor
   category: homestead
@@ -264,13 +264,13 @@
       citation_detail: Monmouth County deeds and 1736 Philadelphia County will recitals.
 
 - id: evt_1716_birt_virginia_john
-  title: Birth of "Virginia" John Lincoln in Monmouth County, New Jersey
+  title: Birth of “Virginia” John Lincoln in Monmouth County, New Jersey
   scope: personal
   event_kind: residence_anchor
   category: life_milestone
   edtf_date: "1716-05-03"
   place_id: pl_monmouth_nj
-  summary: John Lincoln — later known as "Virginia" John — was born in Freehold, Monmouth County, New Jersey on May 3, 1716, eldest son of Mordecai Lincoln Jr. and Hannah Salter.
+  summary: John Lincoln — later known as “Virginia” John — was born in Freehold, Monmouth County, New Jersey, on May 3, 1716, eldest son of Mordecai Lincoln Jr. and Hannah Salter.
   participants:
     - person_id: p_john_lincoln_1716
       role: principal
@@ -281,10 +281,10 @@
   sources:
     - source_id: src_berks_probate_1736
       confidence: high
-      citation_detail: Eldest son and New Jersey land legatee in Mordecai Lincoln's 1736 will.
+      citation_detail: Eldest son and New Jersey land devisee in Mordecai Lincoln’s 1736 will.
 
 - id: evt_1720_move_pennsylvania
-  title: Mordecai Lincoln Jr. relocates to the Schuylkill Valley in Pennsylvania
+  title: Mordecai Lincoln Jr. relocated to the Schuylkill Valley in Pennsylvania
   scope: family
   event_kind: residence_anchor
   category: migration
@@ -312,7 +312,7 @@
   category: life_milestone
   edtf_date: "1723-04-08"
   place_id: pl_longford_ie
-  summary: David Todd, great-grandfather of Mary Ann Todd Lincoln, was born in County Longford, Ireland on April 8, 1723.
+  summary: David Todd, great-grandfather of Mary Ann Todd Lincoln, was born in County Longford, Ireland, on April 8, 1723.
   participants:
     - person_id: p_david_todd_1723
       role: principal
@@ -328,7 +328,7 @@
   category: life_milestone
   edtf_date: "1727-11-28"
   place_id: pl_scituate_ma
-  summary: Ironmaster Mordecai Lincoln Sr. died in Scituate, Massachusetts on November 28, 1727, leaving an estate valued at over £3,000.
+  summary: Ironmaster Mordecai Lincoln Sr. died in Scituate, Massachusetts, on November 28, 1727, leaving an estate valued at over £3,000.
   participants:
     - person_id: p_mordecai_lincoln_sr
       role: principal
@@ -338,7 +338,7 @@
       citation_detail: Vol. II, Scituate deaths, 28 November 1727.
 
 - id: evt_1733_exeter_homestead
-  title: Mordecai Lincoln Jr. builds stone homestead in Berks County, Pennsylvania
+  title: Mordecai Lincoln Jr. built a stone homestead in Berks County, Pennsylvania
   scope: family
   event_kind: residence_anchor
   category: homestead
@@ -346,7 +346,7 @@
   place_id: pl_berks_pa
   summary: Mordecai Lincoln Jr. constructed the stone farmhouse in Exeter Township, Berks County, Pennsylvania where his descendants lived for three decades before heading south to Virginia.
   photo_url: /media/place-mordecai-lincoln-house-pa.jpg
-  photo_placeholder_caption: Mordecai Lincoln House (1733), Exeter Township, Berks County, Pennsylvania.
+  photo_placeholder_caption: Mordecai Lincoln House (1733), Exeter Township, Berks County, Pennsylvania
   participants:
     - person_id: p_mordecai_lincoln_jr
       role: principal
@@ -367,7 +367,7 @@
   category: life_milestone
   edtf_date: "1736-05-12"
   place_id: pl_berks_pa
-  summary: Mordecai Lincoln Jr. died on May 12, 1736; his will, proved in Philadelphia on June 7, 1736, bequeathed 300 acres in Monmouth County, New Jersey to his eldest son "Virginia" John Lincoln.
+  summary: Mordecai Lincoln Jr. died on May 12, 1736. His will, proved in Philadelphia on June 7, 1736, devised 300 acres in Monmouth County, New Jersey, to his eldest son, “Virginia” John Lincoln.
   participants:
     - person_id: p_mordecai_lincoln_jr
       role: principal
@@ -379,7 +379,7 @@
       citation_detail: Philadelphia County Will Book E, p. 370, proved 7 June 1736.
 
 - id: evt_1737_todd_emigration_pa
-  title: David Todd emigrates from Ireland to Pennsylvania
+  title: David Todd emigrated from Ireland to Pennsylvania
   scope: personal
   event_kind: residence_anchor
   category: migration
@@ -395,13 +395,13 @@
       citation_detail: Todd family emigration to Pennsylvania, 1737.
 
 - id: evt_1743_marr_john_rebecca
-  title: Marriage of "Virginia" John Lincoln and Rebecca Flowers Morris
+  title: Marriage of “Virginia” John Lincoln and Rebecca Flowers Morris
   scope: family
   event_kind: residence_anchor
   category: family_milestone
   edtf_date: "1743-07-05"
   place_id: pl_berks_pa
-  summary: "'Virginia' John Lincoln married widow Rebecca Flowers Morris in Berks County, Pennsylvania on July 5, 1743; together they raised nine children."
+  summary: “Virginia” John Lincoln married widow Rebecca Flowers Morris in Berks County, Pennsylvania, on July 5, 1743; together they raised nine children.
   participants:
     - person_id: p_john_lincoln_1716
       role: spouse
@@ -419,7 +419,7 @@
   category: life_milestone
   edtf_date: "1744-05-13"
   place_id: pl_berks_pa
-  summary: Capt. Abraham Lincoln, paternal grandfather of President Abraham Lincoln, was born in Berks County, Pennsylvania on May 13, 1744 to "Virginia" John Lincoln and Rebecca Flowers Morris.
+  summary: Capt. Abraham Lincoln, paternal grandfather of President Abraham Lincoln, was born in Berks County, Pennsylvania, on May 13, 1744, to “Virginia” John Lincoln and Rebecca Flowers Morris.
   alternate_places:
     - place_name: Rockingham County, Virginia
       place_id: pl_rockingham_va
@@ -465,7 +465,7 @@
   category: life_milestone
   edtf_date: "1756-10-04"
   place_id: pl_chester_pa
-  summary: Levi Todd, future defender of Fort Harrod, veteran of the Battle of Blue Licks, and clerk of Fayette County, Kentucky, was born to David Todd and Hannah Owen on October 4, 1756.
+  summary: Levi Todd was born to David Todd and Hannah Owen on October 4, 1756. He later defended Fort Harrod, fought at the Battle of Blue Licks, and served as Fayette County clerk.
   participants:
     - person_id: p_levi_todd
       role: principal
@@ -484,13 +484,13 @@
 # ERA 3: APPALACHIAN & KENTUCKY FRONTIER (1765–1825)
 # ==============================================================================
 - id: evt_1765_hanks_hampshire_va
-  title: Joseph Hanks and Ann Nanny Lee establish farm in Hampshire County, Virginia
+  title: Joseph Hanks and Ann “Nanny” Lee established a farm in Hampshire County, Virginia
   scope: family
   event_kind: residence_anchor
   category: homestead
   edtf_date: "1765~"
   place_id: pl_hampshire_va
-  summary: Carpenter Joseph Hanks and his wife Ann "Nanny" Lee farmed on Patterson Creek in Hampshire County, Virginia, raising daughters Lucy and Nancy and son William.
+  summary: Carpenter Joseph Hanks and his wife Ann “Nanny” Lee farmed on Patterson Creek in Hampshire County, Virginia, raising daughters Lucy and Nancy and son William.
   participants:
     - person_id: p_joseph_hanks
       role: principal
@@ -508,13 +508,13 @@
       citation_detail: Hampshire County, Virginia lease and tax rolls for Joseph Hanks.
 
 - id: evt_1768_linville_creek_va
-  title: "'Virginia' John Lincoln buys 600 acres on Linville Creek in the Shenandoah Valley"
+  title: “Virginia” John Lincoln bought 600 acres on Linville Creek in the Shenandoah Valley
   scope: family
   event_kind: residence_anchor
   category: migration
   edtf_date: "1768-06-21"
   place_id: pl_rockingham_va
-  summary: Traveling down the Great Wagon Road from Berks County, Pennsylvania, "Virginia" John Lincoln purchased 600 acres on Linville Creek in Augusta (later Rockingham) County, Virginia.
+  summary: Traveling down the Great Wagon Road from Berks County, Pennsylvania, “Virginia” John Lincoln purchased 600 acres on Linville Creek in Augusta (later Rockingham) County, Virginia.
   participants:
     - person_id: p_john_lincoln_1716
       role: principal
@@ -534,7 +534,7 @@
   category: family_milestone
   edtf_date: "1770-06-09"
   place_id: pl_rockingham_va
-  summary: Capt. Abraham Lincoln obtained a marriage license in Augusta County, Virginia on June 9, 1770 to marry Bathsheba Herring, settling on 210 acres deeded by his father on Linville Creek.
+  summary: Capt. Abraham Lincoln obtained a marriage license in Augusta County, Virginia, on June 9, 1770, to marry Bathsheba Herring, settling on 210 acres deeded by his father on Linville Creek.
   participants:
     - person_id: p_abraham_lincoln_1744
       role: spouse
@@ -566,7 +566,7 @@
       citation_detail: Heir-at-law under Virginia primogeniture in Jefferson County estate settlement.
 
 - id: evt_1776_militia_captain_abraham
-  title: Capt. Abraham Lincoln commands Virginia militia company during the Revolutionary War
+  title: Capt. Abraham Lincoln commanded a Virginia militia company during the Revolutionary War
   scope: personal
   event_kind: point_event
   category: military
@@ -592,11 +592,11 @@
   alternate_dates:
     - edtf_date: "1778-01-05"
       source_id: src_lincoln_autobiography_1859
-      note: Some family Bible transcriptions cite January 5, 1778, while Abraham Lincoln's own family Bible entry records January 6, 1778.
+      note: Some family Bible transcriptions cite January 5, 1778, while Abraham Lincoln’s own family Bible entry records January 6, 1778.
   fact_conflicts:
     - claim: Birth county recorded as Augusta County vs. Rockingham County (boundary formed in 1778)
       source_id: src_lincoln_scripps_1860
-      note: Rockingham County was partitioned from Augusta County in 1778, the exact year of Thomas Lincoln's birth on Linville Creek.
+      note: Rockingham County was partitioned from Augusta County in 1778, the exact year of Thomas Lincoln’s birth on Linville Creek.
   participants:
     - person_id: p_thomas_lincoln
       role: principal
@@ -610,16 +610,16 @@
       citation_detail: Page 1, family migration from Rockingham County, Virginia.
     - source_id: src_lincoln_scripps_1860
       confidence: high
-      citation_detail: Page 1, "His father, Thomas, & grandfather, Abraham, were born in Rockingham county Virginia."
+      citation_detail: Page 1, “His father, Thomas, & grandfather, Abraham, were born in Rockingham county Virginia.”
 
 - id: evt_1779_levi_todd_lexington
-  title: Levi Todd co-founds Lexington and marries Jane Briggs in Kentucky
+  title: Levi Todd co-founded Lexington and married Jane Briggs in Kentucky
   scope: family
   event_kind: residence_anchor
   category: homestead
   edtf_date: "1779-02-25"
   place_id: pl_lexington_ky
-  summary: Revolutionary frontier officer Levi Todd married Jane Briggs at St. Asaph's Fort in February 1779 and became first clerk of Fayette County as Lexington was laid out.
+  summary: Revolutionary frontier officer Levi Todd married Jane Briggs at St. Asaph’s Fort in February 1779 and became first clerk of Fayette County as Lexington was laid out.
   participants:
     - person_id: p_levi_todd
       role: spouse
@@ -633,13 +633,13 @@
       citation_detail: Founding of Lexington and marriage of Levi Todd and Jane Briggs, 1779.
 
 - id: evt_1780_land_warrant
-  title: Capt. Abraham Lincoln acquires Virginia Treasury Warrant No. 3334 for Kentucky land
+  title: Capt. Abraham Lincoln acquired Virginia Treasury Warrant No. 3334 for Kentucky land
   scope: family
   event_kind: residence_anchor
   category: homestead
   edtf_date: "1780-03-04"
   place_id: pl_rockingham_va
-  summary: Virginia Land Office Treasury Warrant No. 3334 grants 400 acres on Long Run in Jefferson County, Kentucky, preparing the family's westward move over the Wilderness Road.
+  summary: Virginia Land Office Treasury Warrant No. 3334 granted 400 acres on Long Run in Jefferson County, Kentucky, preparing the family’s westward move over the Wilderness Road.
   participants:
     - person_id: p_abraham_lincoln_1744
       role: principal
@@ -655,7 +655,7 @@
       citation_detail: Treasury Warrant No. 3334, 400 acres on Long Run, Jefferson County.
 
 - id: evt_1782_kentucky_settlement
-  title: Lincoln family crosses the Wilderness Road to Jefferson County, Kentucky
+  title: Lincoln family crossed the Wilderness Road to Jefferson County, Kentucky
   scope: family
   event_kind: residence_anchor
   category: migration
@@ -665,7 +665,7 @@
   alternate_dates:
     - edtf_date: "1781~"
       source_id: src_lincoln_autobiography_1859
-      note: Abraham Lincoln's 1859 sketch writes "about 1781 or 2" from family memory.
+      note: Abraham Lincoln’s 1859 sketch writes “about 1781 or 2” from family memory.
   participants:
     - person_id: p_abraham_lincoln_1744
       role: principal
@@ -684,7 +684,7 @@
       citation_detail: Long Run survey and Jefferson County settlement, 1782.
 
 - id: evt_1782_blue_licks_todd
-  title: Maj. Levi Todd survives the Battle of Blue Licks in Kentucky
+  title: Maj. Levi Todd survived the Battle of Blue Licks in Kentucky
   scope: local
   event_kind: point_event
   category: military
@@ -715,7 +715,7 @@
   fact_conflicts:
     - claim: Traditional claim of legitimate birth to James Hanks vs. documented maternal lineage through Lucy Hanks
       source_id: src_hanks_research_1899
-      note: Caroline Hanks Hitchcock (1899) claimed Nancy was daughter of Joseph Hanks's son James, whereas Mercer County court records (1789–1790) analyzed by William E. Barton (1920) proved Nancy was the daughter of Lucy Hanks prior to Lucy's 1791 marriage to Henry Sparrow.
+      note: Caroline Hanks Hitchcock (1899) claimed Nancy was the daughter of Joseph Hanks’s son James. Mercer County court records (1789–1790) analyzed by William E. Barton (1920) proved Nancy was Lucy Hanks’s daughter before Lucy’s 1791 marriage to Henry Sparrow.
   participants:
     - person_id: p_nancy_hanks
       role: principal
@@ -729,7 +729,7 @@
       citation_detail: Mercer County, Kentucky court records (1789–1791) and Hanks family depositions.
     - source_id: src_lincoln_autobiography_1859
       confidence: high
-      citation_detail: Page 1, "My parents were both born in Virginia... My mother... was of a family of the name of Hanks."
+      citation_detail: Page 1, “My parents were both born in Virginia... My mother... was of a family of the name of Hanks.”
 
 - id: evt_1785_death_david_todd
   title: Death of David Todd in Fayette County, Kentucky
@@ -758,11 +758,11 @@
   category: life_milestone
   edtf_date: "1786-05"
   place_id: pl_jefferson_ky
-  summary: While clearing his Long Run field in Jefferson County, Kentucky, Capt. Abraham Lincoln was killed in a frontier ambush; fifteen-year-old Mordecai Lincoln III drove off the attacker and saved eight-year-old Thomas.
+  summary: While clearing his Long Run field in Jefferson County, Kentucky, Capt. Abraham Lincoln died in a frontier ambush. Fifteen-year-old Mordecai Lincoln III drove off the attacker and saved eight-year-old Thomas.
   alternate_dates:
     - edtf_date: "1784~"
       source_id: src_lincoln_autobiography_1859
-      note: In 1859 Abraham Lincoln wrote from oral memory that his grandfather died "a year or two" after 1782 when Thomas was "six years of age," but Jefferson County probate records prove the death occurred in May 1786 when Thomas was eight.
+      note: In 1859, Abraham Lincoln wrote from oral memory that his grandfather died “a year or two” after 1782 when Thomas was “six years of age.” Original Jefferson County probate records prove the death occurred in May 1786 when Thomas was eight.
   fact_conflicts:
     - claim: Oral tradition places ambush in 1784 (Thomas age 6) vs. Jefferson County probate proof of May 1786 (Thomas age 8)
       source_id: src_jefferson_probate_1786
@@ -785,13 +785,13 @@
       citation_detail: Page 1, killing of grandfather while laboring to clear a farm.
 
 - id: evt_1787_bathsheba_washington_ky
-  title: Widow Bathsheba Lincoln settles with children in Washington County, Kentucky
+  title: Widow Bathsheba Lincoln settled with her children in Washington County, Kentucky
   scope: family
   event_kind: residence_anchor
   category: migration
   edtf_date: "1787"
   place_id: pl_washington_ky
-  summary: Following Capt. Abraham Lincoln's death, Bathsheba Herring Lincoln relocated her five children to Beech Fork in Washington County, Kentucky.
+  summary: Following Capt. Abraham Lincoln’s death, Bathsheba Herring Lincoln relocated her five children to Beech Fork in Washington County, Kentucky.
   participants:
     - person_id: p_bathsheba_herring
       role: principal
@@ -805,13 +805,13 @@
       citation_detail: Washington County tax lists for Bathsheba Lincoln, 1792–1800.
 
 - id: evt_1788_death_virginia_john
-  title: Death of "Virginia" John Lincoln in Rockingham County, Virginia
+  title: Death of “Virginia” John Lincoln in Rockingham County, Virginia
   scope: personal
   event_kind: point_event
   category: life_milestone
   edtf_date: "1788-11"
   place_id: pl_rockingham_va
-  summary: "'Virginia' John Lincoln died at his Linville Creek plantation in Rockingham County, Virginia in November 1788, aged 72."
+  summary: “Virginia” John Lincoln died at his Linville Creek homestead in Rockingham County, Virginia, in November 1788, aged 72.
   participants:
     - person_id: p_john_lincoln_1716
       role: principal
@@ -829,7 +829,7 @@
   category: life_milestone
   edtf_date: "1788-12-13"
   place_id: pl_hardin_ky
-  summary: Sarah Bush — later Abraham Lincoln's beloved stepmother — was born in Elizabethtown, Hardin County, Kentucky on December 13, 1788.
+  summary: Sarah Bush — later Abraham Lincoln’s beloved stepmother — was born in Elizabethtown, Hardin County, Kentucky, on December 13, 1788.
   participants:
     - person_id: p_sarah_bush_johnston
       role: principal
@@ -887,7 +887,7 @@
   category: life_milestone
   edtf_date: "1799-05-15"
   place_id: pl_hardin_ky
-  summary: Dennis Friend Hanks, son of Nancy Hanks (Sr.) and maternal cousin of Abraham Lincoln, was born in Hardin County, Kentucky on May 15, 1799.
+  summary: Dennis Friend Hanks, son of Nancy Hanks Sr. and maternal cousin of Abraham Lincoln, was born in Hardin County, Kentucky, on May 15, 1799.
   participants:
     - person_id: p_dennis_friend_hanks
       role: principal
@@ -923,7 +923,7 @@
   category: family_milestone
   edtf_date: "1806-06-12"
   place_id: pl_washington_ky
-  summary: Carpenter Thomas Lincoln married Nancy Hanks at Beechland in Washington County, Kentucky on June 12, 1806, officiated by Methodist minister Rev. Jesse Head.
+  summary: Carpenter Thomas Lincoln married Nancy Hanks at Beechland in Washington County, Kentucky, on June 12, 1806, in a service officiated by Methodist minister the Reverend Jesse Head.
   participants:
     - person_id: p_thomas_lincoln
       role: spouse
@@ -934,7 +934,7 @@
   sources:
     - source_id: src_washington_marriage_1806
       confidence: high
-      citation_detail: Washington County Marriage Bond (10 June 1806) and Minister's Return (12 June 1806).
+      citation_detail: Washington County Marriage Bond (10 June 1806) and Minister’s Return (12 June 1806).
     - source_id: src_lincoln_autobiography_1859
       confidence: high
       citation_detail: Page 1, parentage of Abraham Lincoln.
@@ -946,7 +946,7 @@
   category: life_milestone
   edtf_date: "1807-02-10"
   place_id: pl_hardin_ky
-  summary: Sarah Lincoln, elder sister of Abraham Lincoln, was born in Elizabethtown, Hardin County, Kentucky on February 10, 1807.
+  summary: Sarah Lincoln, elder sister of Abraham Lincoln, was born in Elizabethtown, Hardin County, Kentucky, on February 10, 1807.
   participants:
     - person_id: p_sarah_lincoln_grigsby
       role: principal
@@ -984,9 +984,9 @@
   category: life_milestone
   edtf_date: "1809-02-12"
   place_id: pl_hodgenville_ky
-  summary: Abraham Lincoln was born in a one-room log cabin at Sinking Spring Farm near Hodgenville, Hardin County, Kentucky on February 12, 1809.
+  summary: Abraham Lincoln was born in a one-room log cabin at Sinking Spring Farm near Hodgenville, Hardin County, Kentucky, on February 12, 1809.
   photo_url: /media/place-hodgenville-birthplace.jpg
-  photo_placeholder_caption: Abraham Lincoln Birthplace Memorial Building, Hodgenville, Kentucky (NARA NAID 7720069).
+  photo_placeholder_caption: Abraham Lincoln Birthplace Memorial Building, Hodgenville, Kentucky (NARA NAID 7720069)
   participants:
     - person_id: p_abraham_lincoln_1809
       role: principal
@@ -999,7 +999,7 @@
   sources:
     - source_id: src_lincoln_autobiography_1859
       confidence: high
-      citation_detail: Page 1, "I was born Feb. 12, 1809, in Hardin County, Kentucky."
+      citation_detail: Page 1, “I was born Feb. 12, 1809, in Hardin County, Kentucky.”
     - source_id: src_lincoln_scripps_1860
       confidence: high
       citation_detail: Page 1, Sinking Spring birthplace in Hardin (later LaRue) County.
@@ -1011,7 +1011,7 @@
   category: life_milestone
   edtf_date: "1812"
   place_id: pl_hardin_ky
-  summary: Younger brother Thomas Lincoln Jr. was born at the Knob Creek farm in Hardin County, Kentucky in 1812 and died in infancy.
+  summary: Younger brother Thomas Lincoln Jr. was born at the Knob Creek farm in Hardin County, Kentucky, in 1812 and died in infancy.
   participants:
     - person_id: p_thomas_lincoln_jr
       role: principal
@@ -1022,7 +1022,7 @@
   sources:
     - source_id: src_lincoln_scripps_1860
       confidence: high
-      citation_detail: Page 1, "a brother, younger than himself, died in infancy."
+      citation_detail: Page 1, “a brother, younger than himself, died in infancy.”
 
 - id: evt_1812_marr_robert_eliza_todd
   title: Marriage of Robert Smith Todd and Eliza Ann Parker in Lexington
@@ -1031,7 +1031,7 @@
   category: family_milestone
   edtf_date: "1812-11-26"
   place_id: pl_lexington_ky
-  summary: Returning from War of 1812 militia service, Robert Smith Todd married his cousin Eliza Ann Parker in Lexington, Kentucky on November 26, 1812.
+  summary: Returning from War of 1812 militia service, Robert Smith Todd married his cousin Eliza Ann Parker in Lexington, Kentucky, on November 26, 1812.
   participants:
     - person_id: p_robert_smith_todd
       role: spouse
@@ -1083,7 +1083,7 @@
       citation_detail: Robert Smith Todd family register.
 
 - id: evt_1816_year_without_summer
-  title: Year Without a Summer chills Ohio Valley harvests
+  title: Year Without a Summer chilled Ohio Valley harvests
   scope: local
   event_kind: context_span
   category: weather
@@ -1098,7 +1098,7 @@
       citation_detail: Regional weather annals, 1816.
 
 - id: evt_1816_move_indiana
-  title: Lincoln family crosses the Ohio River to Little Pigeon Creek, Indiana
+  title: Lincoln family crossed the Ohio River to Little Pigeon Creek, Indiana
   scope: family
   event_kind: residence_anchor
   category: migration
@@ -1106,7 +1106,7 @@
   place_id: pl_pigeon_creek_in
   summary: Seeking clear federal land titles and free-soil territory, Thomas Lincoln moved his family from Kentucky to Little Pigeon Creek in Spencer County, Indiana.
   photo_url: /media/place-pigeon-creek-farm.jpg
-  photo_placeholder_caption: Little Pigeon Creek pioneer homestead — Lincoln Boyhood National Memorial (National Park Service).
+  photo_placeholder_caption: Little Pigeon Creek pioneer homestead — Lincoln Boyhood National Memorial (National Park Service)
   participants:
     - person_id: p_thomas_lincoln
       role: principal
@@ -1128,7 +1128,7 @@
   category: life_milestone
   edtf_date: "1817-03-07"
   place_id: pl_lexington_ky
-  summary: Frances Todd, who later married Springfield physician Dr. William S. Wallace, was born in Lexington, Kentucky on March 7, 1817.
+  summary: Frances Todd, who later married Springfield physician Dr. William S. Wallace, was born in Lexington, Kentucky, on March 7, 1817.
   participants:
     - person_id: p_frances_todd_wallace
       role: principal
@@ -1148,7 +1148,7 @@
   category: life_milestone
   edtf_date: "1818-10-05"
   place_id: pl_pigeon_creek_in
-  summary: Nancy Hanks Lincoln died of milk sickness (white snakeroot poisoning) at Little Pigeon Creek in Spencer County, Indiana on October 5, 1818.
+  summary: Nancy Hanks Lincoln died of milk sickness (white snakeroot poisoning) at Little Pigeon Creek in Spencer County, Indiana, on October 5, 1818.
   participants:
     - person_id: p_nancy_hanks
       role: principal
@@ -1207,7 +1207,7 @@
 # ERA 4: ILLINOIS PRAIRIE & MIDWEST (1820–1860)
 # ==============================================================================
 - id: evt_1820_census_spencer
-  title: 1820 U.S. Census enumerates Thomas Lincoln household in Spencer County
+  title: 1820 U.S. Census enumerated the Thomas Lincoln household in Spencer County
   scope: family
   event_kind: residence_anchor
   category: homestead
@@ -1259,7 +1259,7 @@
   category: family_milestone
   edtf_date: "1821-06-09"
   place_id: pl_pigeon_creek_in
-  summary: Abraham Lincoln's cousin Dennis Friend Hanks married stepsister Elizabeth Johnston in Spencer County, Indiana, uniting the Hanks and Johnston households.
+  summary: Abraham Lincoln’s cousin Dennis Friend Hanks married stepsister Elizabeth Johnston in Spencer County, Indiana, uniting the Hanks and Johnston households.
   participants:
     - person_id: p_dennis_friend_hanks
       role: spouse
@@ -1273,13 +1273,13 @@
       citation_detail: Spencer County, Indiana marriage record, 9 June 1821.
 
 - id: evt_1826_marr_robert_betsy_todd
-  title: Robert Smith Todd marries Elizabeth Humphreys in Frankfort and Lexington
+  title: Robert Smith Todd married Elizabeth Humphreys in Frankfort and Lexington
   scope: family
   event_kind: residence_anchor
   category: family_milestone
   edtf_date: "1826-11-01"
   place_id: pl_lexington_ky
-  summary: Following the 1825 death of Eliza Ann Parker, Robert Smith Todd married Elizabeth "Betsy" Humphreys in November 1826; they later moved into the brick home on West Main Street in Lexington.
+  summary: Following Eliza Ann Parker’s 1825 death, Robert Smith Todd married Elizabeth “Betsy” Humphreys in November 1826. They later moved into the brick home on West Main Street in Lexington.
   participants:
     - person_id: p_robert_smith_todd
       role: spouse
@@ -1311,13 +1311,13 @@
       citation_detail: Page 2, family years in Spencer County.
 
 - id: evt_1830_move_macon_il
-  title: Lincoln, Hanks, and Johnston families migrate by ox-wagon to Macon County, Illinois
+  title: Lincoln, Hanks, and Johnston families migrated by ox-wagon to Macon County, Illinois
   scope: family
   event_kind: residence_anchor
   category: migration
   edtf_date: "1830-03"
   place_id: pl_macon_il
-  summary: Driving ox-wagons out of Indiana on March 1, 1830, Thomas Lincoln, Sarah Bush Johnston, 21-year-old Abraham, Dennis Hanks, and cousin John Hanks cleared bottomland along the Sangamon River in Macon County and split thousands of walnut fence rails.
+  summary: Driving ox-wagons out of Indiana on March 1, 1830, Thomas Lincoln, Sarah Bush Johnston, 21-year-old Abraham, Dennis Hanks, and cousin John Hanks settled along the Sangamon River in Macon County. Together they cleared bottomland and split thousands of walnut fence rails.
   participants:
     - person_id: p_thomas_lincoln
       role: principal
@@ -1337,7 +1337,7 @@
       citation_detail: Page 2, March 1, 1830 ox-wagon migration to Macon County, Illinois.
 
 - id: evt_1831_coles_county_homestead
-  title: Thomas Lincoln and Sarah Bush Johnston establish Goosenest Prairie farm in Coles County
+  title: Thomas Lincoln and Sarah Bush Johnston established Goosenest Prairie farm in Coles County
   scope: family
   event_kind: residence_anchor
   category: homestead
@@ -1354,10 +1354,10 @@
   sources:
     - source_id: src_lincoln_scripps_1860
       confidence: high
-      citation_detail: Page 2, Thomas Lincoln's removal to Coles County, Illinois.
+      citation_detail: Page 2, Thomas Lincoln’s removal to Coles County, Illinois.
 
 - id: evt_1831_new_salem_residence
-  title: Abraham Lincoln settles in New Salem on the Sangamon River
+  title: Abraham Lincoln settled in New Salem on the Sangamon River
   scope: personal
   event_kind: residence_anchor
   category: homestead
@@ -1381,7 +1381,7 @@
   category: military
   edtf_date: "1832-04-21"
   place_id: pl_new_salem_il
-  summary: Volunteering in the 4th Regiment of Mounted Volunteers during the Black Hawk War, Abraham Lincoln was elected captain by his neighbors in Sangamon County — a distinction he later called a greater pleasure than any subsequent honor.
+  summary: Volunteering in the 4th Regiment of Mounted Volunteers during the Black Hawk War, Abraham Lincoln won election as captain by his Sangamon County neighbors. He later recalled that honor with greater pleasure than any later success.
   participants:
     - person_id: p_abraham_lincoln_1809
       role: principal
@@ -1397,7 +1397,7 @@
   category: life_milestone
   edtf_date: "1836-11-11"
   place_id: pl_lexington_ky
-  summary: Emilie Todd — Mary Ann Todd's youngest half-sister, affectionately called "Little Sister Emilie" by Abraham Lincoln — was born in Lexington on November 11, 1836.
+  summary: Emilie Todd — Mary Ann Todd’s youngest half-sister, affectionately called “Little Sister Emilie” by Abraham Lincoln — was born in Lexington on November 11, 1836.
   participants:
     - person_id: p_emilie_todd_helm
       role: principal
@@ -1411,13 +1411,13 @@
       citation_detail: Second family of Robert Smith Todd, Lexington, Kentucky.
 
 - id: evt_1837_springfield_move
-  title: Abraham Lincoln moves to Springfield to practice law
+  title: Abraham Lincoln moved to Springfield to practice law
   scope: personal
   event_kind: residence_anchor
   category: homestead
   edtf_date: "1837-04-15"
   place_id: pl_springfield_il
-  summary: Admitted to the Illinois bar, Abraham Lincoln rode into Springfield on a borrowed horse to join John Todd Stuart's law office.
+  summary: Admitted to the Illinois bar, Abraham Lincoln rode into Springfield on a borrowed horse to join John Todd Stuart’s law office.
   participants:
     - person_id: p_abraham_lincoln_1809
       role: principal
@@ -1427,7 +1427,7 @@
       citation_detail: Page 3, removal to Springfield on April 15, 1837.
 
 - id: evt_1839_mary_todd_springfield
-  title: Mary Ann Todd moves to her sister's home in Springfield
+  title: Mary Ann Todd moved to her sister’s home in Springfield
   scope: personal
   event_kind: residence_anchor
   category: homestead
@@ -1453,7 +1453,7 @@
   category: family_milestone
   edtf_date: "1842-11-04"
   place_id: pl_springfield_il
-  summary: Abraham Lincoln and Mary Ann Todd were married at the Springfield home of Ninian and Elizabeth Todd Edwards by Rev. Charles Dresser.
+  summary: The Reverend Charles Dresser married Abraham Lincoln and Mary Ann Todd at the Springfield home of Ninian and Elizabeth Todd Edwards.
   participants:
     - person_id: p_abraham_lincoln_1809
       role: spouse
@@ -1466,10 +1466,10 @@
   sources:
     - source_id: src_sangamon_marriage_1842
       confidence: high
-      citation_detail: Vol. 2, 4 November 1842, solemnized by Rev. Charles Dresser.
+      citation_detail: Vol. 2, 4 November 1842, solemnized by the Reverend Charles Dresser.
     - source_id: src_lincoln_autobiography_1859
       confidence: high
-      citation_detail: Page 3, "Married Nov. 4, 1842, to Mary, daughter of Robert S. Todd, of Lexington, Ky."
+      citation_detail: Page 3, “Married Nov. 4, 1842, to Mary, daughter of Robert S. Todd, of Lexington, Ky.”
 
 - id: evt_1843_birt_robert_todd_lincoln
   title: Birth of Robert Todd Lincoln in Springfield
@@ -1536,7 +1536,7 @@
   category: life_milestone
   edtf_date: "1846-09-25"
   place_id: pl_mount_pleasant_ia
-  summary: Mary Eunice Harlan, eldest child of James Harlan and Ann Eliza Peck, was born in Iowa City on September 25, 1846 and grew up in Mount Pleasant, Iowa.
+  summary: Mary Eunice Harlan, eldest child of James Harlan and Ann Eliza Peck, was born in Iowa City on September 25, 1846, and grew up in Mount Pleasant, Iowa.
   participants:
     - person_id: p_mary_harlan_lincoln
       role: principal
@@ -1550,15 +1550,15 @@
       citation_detail: Harlan household birth records, Iowa.
 
 - id: evt_1849_patent_6469
-  title: U.S. Patent Office grants Abraham Lincoln Patent No. 6,469 (NARA NAID 2524934)
+  title: U.S. Patent Office granted Abraham Lincoln Patent No. 6,469 (NARA NAID 2524934)
   scope: personal
   event_kind: point_event
   category: life_milestone
   edtf_date: "1849-05-22"
   place_id: pl_washington_dc
-  summary: Following his term in the U.S. House of Representatives, Abraham Lincoln became the only U.S. President to hold a patent — No. 6,469, "Manner of Buoying Vessels" over river shoals.
+  summary: Following his term in the U.S. House of Representatives, Abraham Lincoln became the only U.S. President to hold a patent — No. 6,469, “Manner of Buoying Vessels” over river shoals.
   photo_url: /media/scan-nara-patent-6469-drawing.jpg
-  photo_placeholder_caption: Original patent drawing for Abraham Lincoln's Patent No. 6,469 (NARA NAID 2524934, RG 241).
+  photo_placeholder_caption: Original patent drawing for Abraham Lincoln’s Patent No. 6,469 (NARA NAID 2524934, RG 241)
   participants:
     - person_id: p_abraham_lincoln_1809
       role: principal
@@ -1596,7 +1596,7 @@
   category: life_milestone
   edtf_date: "1850-02-01"
   place_id: pl_springfield_il
-  summary: Three-year-old Edward Baker "Eddie" Lincoln died at the Eighth Street residence in Springfield after a 52-day illness.
+  summary: Three-year-old Edward Baker “Eddie” Lincoln died at the Eighth Street residence in Springfield after a 52-day illness.
   participants:
     - person_id: p_edward_baker_lincoln
       role: principal
@@ -1607,10 +1607,10 @@
   sources:
     - source_id: src_lincoln_autobiography_1859
       confidence: high
-      citation_detail: Page 3, "four sons born in Springfield, three of whom are now living."
+      citation_detail: Page 3, “four sons born in Springfield, three of whom are now living.”
 
 - id: evt_1850_census_springfield
-  title: 1850 U.S. Federal Census records the Lincoln household in Springfield
+  title: 1850 U.S. Federal Census enumerated the Lincoln household in Springfield
   scope: family
   event_kind: residence_anchor
   category: homestead
@@ -1618,14 +1618,14 @@
   place_id: pl_springfield_il
   summary: Enumerated on Eighth Street in Springfield, listing Abraham Lincoln (lawyer, real estate $3,000), Mary Lincoln, and 7-year-old Robert T. Lincoln.
   photo_url: /media/scan-census-1850-springfield.jpg
-  photo_placeholder_caption: 1850 U.S. Federal Census Schedule I, Springfield, Sangamon County, Illinois (NARA M432 Roll 127, p. 129A).
+  photo_placeholder_caption: 1850 U.S. Federal Census Schedule I, Springfield, Sangamon County, Illinois (NARA M432 Roll 127, p. 129A)
   fact_conflicts:
     - claim: Real estate valued at $3,000 in 1850 vs. $5,000 in 1860
       source_id: src_census_1860_springfield
       note: Reflects the 1856 second-story expansion of the Eighth Street residence.
-    - claim: Mary Ann Todd Lincoln's age recorded as 28 in 1850 vs. actual age 31 (born Dec 13, 1818)
+    - claim: Mary Ann Todd Lincoln’s age recorded as 28 in 1850 vs. actual age 31 (born December 13, 1818)
       source_id: src_fayette_history_1882
-      note: Common 19th-century census self-reporting discrepancy preserved alongside her 1818 Lexington birth record.
+      note: Common nineteenth-century census self-reporting discrepancy preserved alongside her 1818 Lexington birth record.
   participants:
     - person_id: p_abraham_lincoln_1809
       role: principal
@@ -1667,7 +1667,7 @@
   category: life_milestone
   edtf_date: "1851-01-17"
   place_id: pl_coles_il
-  summary: Thomas Lincoln died at his Goosenest Prairie farm in Coles County, Illinois on January 17, 1851, aged 73, cared for by Sarah Bush Johnston and Dennis Friend Hanks.
+  summary: Thomas Lincoln died at his Goosenest Prairie farm in Coles County, Illinois, on January 17, 1851, aged 73, cared for by Sarah Bush Johnston and Dennis Friend Hanks.
   participants:
     - person_id: p_thomas_lincoln
       role: principal
@@ -1681,13 +1681,13 @@
       citation_detail: Page 2, death of Thomas Lincoln in Coles County, January 1851.
 
 - id: evt_1853_birt_tad_lincoln
-  title: Birth of Thomas Tad Lincoln in Springfield
+  title: Birth of Thomas “Tad” Lincoln in Springfield
   scope: personal
   event_kind: residence_anchor
   category: life_milestone
   edtf_date: "1853-04-04"
   place_id: pl_springfield_il
-  summary: Thomas "Tad" Lincoln, youngest son of Abraham and Mary Lincoln, was born in Springfield, Illinois.
+  summary: Thomas “Tad” Lincoln, youngest son of Abraham and Mary Lincoln, was born in Springfield, Illinois.
   participants:
     - person_id: p_thomas_tad_lincoln
       role: principal
@@ -1701,13 +1701,13 @@
       citation_detail: Sheet 113, Thomas Lincoln, age 7, born in Illinois.
 
 - id: evt_1855_harlan_us_senate
-  title: James Harlan enters the U.S. Senate representing Iowa
+  title: James Harlan entered the U.S. Senate representing Iowa
   scope: family
   event_kind: residence_anchor
   category: life_milestone
   edtf_date: "1855-03-04"
   place_id: pl_mount_pleasant_ia
-  summary: Elected from Mount Pleasant, Iowa as an early Republican leader, James Harlan served in the U.S. Senate (1855–1865) and became one of Abraham Lincoln's closest congressional confidants.
+  summary: Elected from Mount Pleasant, Iowa as an early Republican leader, James Harlan served in the U.S. Senate (1855–1865) and became one of Abraham Lincoln’s closest congressional confidants.
   participants:
     - person_id: p_james_harlan
       role: principal
@@ -1721,7 +1721,7 @@
       citation_detail: NARA NAID 525596, Hon. James Harlan, U.S. Senator from Iowa.
 
 - id: evt_1859_autobiography_written
-  title: Abraham Lincoln drafts autobiographical sketch for Jesse W. Fell
+  title: Abraham Lincoln drafted an autobiographical sketch for Jesse W. Fell
   scope: personal
   event_kind: point_event
   category: life_milestone
@@ -1737,15 +1737,15 @@
       citation_detail: Full 3-page manuscript dated December 20, 1859.
 
 - id: evt_1860_census_springfield
-  title: 1860 U.S. Federal Census records the Lincoln household in Springfield
+  title: 1860 U.S. Federal Census enumerated the Lincoln household in Springfield
   scope: family
   event_kind: residence_anchor
   category: homestead
   edtf_date: "1860-07-14"
   place_id: pl_springfield_il
-  summary: Enumerated on July 14, 1860, two months after Abraham Lincoln's presidential nomination, listing Abraham, Mary, Robert, William, and Thomas in Springfield.
+  summary: Enumerated on July 14, 1860, two months after Abraham Lincoln’s presidential nomination, listing Abraham, Mary, Robert, William, and Thomas in Springfield.
   photo_url: /media/scan-census-1860-springfield.jpg
-  photo_placeholder_caption: 1860 U.S. Federal Census Schedule I, Springfield, Sangamon County, Illinois (NARA M653 Roll 226, p. 113).
+  photo_placeholder_caption: 1860 U.S. Federal Census Schedule I, Springfield, Sangamon County, Illinois (NARA M653 Roll 226, p. 113)
   participants:
     - person_id: p_abraham_lincoln_1809
       role: principal
@@ -1765,7 +1765,7 @@
       scan_title: 1860 U.S. Federal Census, Springfield, Illinois (NARA M653 Roll 226, p. 113)
 
 - id: evt_1860_springfield_rally
-  title: Republican presidential rally gathers outside the Eighth Street home
+  title: Republican presidential rally gathered outside the Eighth Street home
   scope: family
   event_kind: point_event
   category: life_milestone
@@ -1773,7 +1773,7 @@
   place_id: pl_springfield_il
   summary: Thousands of supporters paraded past Eighth and Jackson Streets in Springfield while Abraham Lincoln stood in a white coat by his front door alongside his family.
   photo_url: /media/place-springfield-rally-1860.jpg
-  photo_placeholder_caption: Abraham Lincoln at his Eighth Street home in Springfield during the August 8, 1860 rally (LCCN 2009630655).
+  photo_placeholder_caption: Abraham Lincoln at his Eighth Street home in Springfield during the August 8, 1860, rally (LCCN 2009630655)
   participants:
     - person_id: p_abraham_lincoln_1809
       role: principal
@@ -1785,7 +1785,7 @@
       citation_detail: Campaign season documentation, Springfield, August 1860.
 
 - id: evt_1860_robert_harvard
-  title: Robert Todd Lincoln enrolls at Harvard College in Cambridge
+  title: Robert Todd Lincoln enrolled at Harvard College in Cambridge
   scope: personal
   event_kind: residence_anchor
   category: life_milestone
@@ -1826,7 +1826,7 @@
   place_id: pl_washington_dc
   summary: Abraham and Mary Lincoln took residence at the Executive Mansion in Washington, D.C. following the March 4, 1861 inauguration before the unfinished Capitol dome.
   photo_url: /media/place-inauguration-capitol-1861.jpg
-  photo_placeholder_caption: First Inauguration of Abraham Lincoln at the U.S. Capitol, March 4, 1861 (LCCN 00652340).
+  photo_placeholder_caption: First Inauguration of Abraham Lincoln at the U.S. Capitol, March 4, 1861 (LCCN 00652340)
   participants:
     - person_id: p_abraham_lincoln_1809
       role: principal
@@ -1844,7 +1844,7 @@
       citation_detail: Departure from Springfield Eighth Street residence in February 1861.
 
 - id: evt_1862_death_willie_lincoln
-  title: Death of William Wallace "Willie" Lincoln at the White House
+  title: Death of William Wallace “Willie” Lincoln at the White House
   scope: personal
   event_kind: point_event
   category: life_milestone
@@ -1866,7 +1866,7 @@
       citation_detail: White House household record; interred later beside his father at Oak Ridge Cemetery.
 
 - id: evt_1863_emancipation_macro
-  title: Emancipation Proclamation takes effect (NARA NAID 299998)
+  title: Emancipation Proclamation took effect (NARA NAID 299998)
   scope: national
   event_kind: context_span
   category: macro
@@ -1875,7 +1875,7 @@
   summary: President Abraham Lincoln signed the final Emancipation Proclamation declaring enslaved persons in rebelling states forever free and authorizing Black enlistment in Union forces.
   severity_rank: 10
   photo_url: /media/scan-nara-emancipation-1863.jpg
-  photo_placeholder_caption: Emancipation Proclamation, page 1 (NARA NAID 299998, RG 11).
+  photo_placeholder_caption: Emancipation Proclamation, page 1 (NARA NAID 299998, RG 11)
   participants:
     - person_id: p_abraham_lincoln_1809
       role: principal
@@ -1887,13 +1887,13 @@
       scan_title: NARA NAID 299998 — Emancipation Proclamation (Page 1)
 
 - id: evt_1863_emilie_helm_white_house
-  title: Widowed Emilie Todd Helm visits Abraham and Mary Lincoln at the White House
+  title: Widowed Emilie Todd Helm visited Abraham and Mary Lincoln at the White House
   scope: family
   event_kind: point_event
   category: family_milestone
   edtf_date: "1863-12"
   place_id: pl_washington_dc
-  summary: After her husband Confederate Brig. Gen. Benjamin Hardin Helm was killed at Chickamauga, Emilie Todd Helm received a personal presidential pass to stay at the White House with her sister Mary.
+  summary: After her husband, Confederate Brig. Gen. Benjamin Hardin Helm, died at Chickamauga, Emilie Todd Helm received a personal presidential pass to stay at the White House with her sister Mary.
   participants:
     - person_id: p_emilie_todd_helm
       role: principal
@@ -1907,15 +1907,15 @@
       citation_detail: Todd family Civil War correspondence, December 1863.
 
 - id: evt_1865_gardner_portrait
-  title: Alexander Gardner photographs Abraham and Tad Lincoln together in Washington
+  title: Alexander Gardner photographed Abraham and Tad Lincoln together in Washington
   scope: family
   event_kind: point_event
   category: life_milestone
   edtf_date: "1865-02-05"
   place_id: pl_washington_dc
-  summary: In one of the last studio sittings of his life, Abraham Lincoln posed beside eleven-year-old son Tad examining a photograph album at Alexander Gardner's Washington gallery.
+  summary: In one of the last studio sittings of his life, Abraham Lincoln posed beside eleven-year-old son Tad examining a photograph album at Alexander Gardner’s Washington gallery.
   photo_url: /media/family-abraham-tad-1865.jpg
-  photo_placeholder_caption: Abraham Lincoln and son Tad Lincoln by Alexander Gardner, February 5, 1865 (LCCN 2009630691).
+  photo_placeholder_caption: Abraham Lincoln and son Tad Lincoln by Alexander Gardner, February 5, 1865 (LCCN 2009630691)
   participants:
     - person_id: p_abraham_lincoln_1809
       role: principal
@@ -1953,9 +1953,9 @@
   category: life_milestone
   edtf_date: "1865-04-15"
   place_id: pl_washington_dc
-  summary: President Abraham Lincoln died at the Petersen House in Washington, D.C. at 7:22 a.m. on April 15, 1865; the Evening Star published front-page dispatches as his funeral train prepared to return him to Oak Ridge Cemetery in Springfield.
+  summary: President Abraham Lincoln died at the Petersen House in Washington, D.C., at 7:22 a.m. on April 15, 1865. The Evening Star published front-page dispatches as his funeral train prepared to return him to Oak Ridge Cemetery in Springfield.
   photo_url: /media/scan-chronam-evening-star-1865.jpg
-  photo_placeholder_caption: Washington Evening Star, April 15, 1865, p. 1 (Chronicling America, LCCN sn83045462).
+  photo_placeholder_caption: Washington Evening Star, April 15, 1865, p. 1 (Chronicling America, LCCN sn83045462)
   participants:
     - person_id: p_abraham_lincoln_1809
       role: principal
@@ -1978,15 +1978,15 @@
       citation_detail: Interred at Oak Ridge Cemetery, Springfield, Illinois, May 4, 1865.
 
 - id: evt_1868_treasury_redemption
-  title: Robert Todd Lincoln redeems Abraham Lincoln's $10,000 U.S. Treasury security (NARA NAID 280924039)
+  title: Robert Todd Lincoln redeemed Abraham Lincoln’s $10,000 U.S. Treasury security (NARA NAID 280924039)
   scope: family
   event_kind: point_event
   category: homestead
   edtf_date: "1868-01-04"
   place_id: pl_washington_dc
-  summary: Settling his father's presidential estate, Robert Todd Lincoln endorsed and redeemed a 6% $10,000 U.S. Treasury Department security originally issued to Abraham Lincoln.
+  summary: Settling his father’s presidential estate, Robert Todd Lincoln endorsed and redeemed a 6% $10,000 U.S. Treasury Department security originally issued to Abraham Lincoln.
   photo_url: /media/scan-nara-treasury-1868.jpg
-  photo_placeholder_caption: $10,000 Treasury Security redeemed by Robert Todd Lincoln, Jan 4, 1868 (NARA NAID 280924039, RG 53).
+  photo_placeholder_caption: $10,000 Treasury Security redeemed by Robert Todd Lincoln, January 4, 1868 (NARA NAID 280924039, RG 53)
   participants:
     - person_id: p_robert_todd_lincoln
       role: principal
@@ -2006,7 +2006,7 @@
   category: family_milestone
   edtf_date: "1868-09-24"
   place_id: pl_washington_dc
-  summary: Robert Todd Lincoln married Mary Eunice Harlan, daughter of U.S. Senator James Harlan and Ann Eliza Peck, at the Harlan residence in Washington, D.C. on September 24, 1868.
+  summary: Robert Todd Lincoln married Mary Eunice Harlan, daughter of U.S. Senator James Harlan and Ann Eliza Peck, at the Harlan residence in Washington, D.C., on September 24, 1868.
   participants:
     - person_id: p_robert_todd_lincoln
       role: spouse
@@ -2028,7 +2028,7 @@
   category: life_milestone
   edtf_date: "1869-04-12"
   place_id: pl_coles_il
-  summary: Sarah Bush Johnston Lincoln died at Goosenest Prairie in Coles County, Illinois on April 12, 1869, aged 80, outliving her famous stepson by four years.
+  summary: Sarah Bush Johnston Lincoln died at Goosenest Prairie in Coles County, Illinois, on April 12, 1869, aged 80, outliving her famous stepson by four years.
   participants:
     - person_id: p_sarah_bush_johnston
       role: principal
@@ -2040,13 +2040,13 @@
       citation_detail: Shiloh Cemetery, Coles County, Illinois interment record, April 1869.
 
 - id: evt_1869_birt_mary_lincoln_isham
-  title: Birth of Mary "Mamie" Lincoln Isham in Chicago
+  title: Birth of Mary “Mamie” Lincoln Isham in Chicago
   scope: personal
   event_kind: residence_anchor
   category: life_milestone
   edtf_date: "1869-10-15"
   place_id: pl_chicago_il
-  summary: Mary "Mamie" Lincoln, eldest grandchild of Abraham and Mary Todd Lincoln, was born in Chicago, Illinois to Robert Todd Lincoln and Mary Eunice Harlan.
+  summary: Mary “Mamie” Lincoln, eldest grandchild of Abraham and Mary Todd Lincoln, was born in Chicago, Illinois to Robert Todd Lincoln and Mary Eunice Harlan.
   participants:
     - person_id: p_mary_lincoln_isham
       role: principal
@@ -2060,13 +2060,13 @@
       citation_detail: 1870 U.S. Federal Census, Chicago Ward 1, infant Mary Lincoln.
 
 - id: evt_1870_census_chicago_robert
-  title: 1870 U.S. Census records Robert Todd Lincoln's household in Chicago
+  title: 1870 U.S. Census enumerated Robert Todd Lincoln’s household in Chicago
   scope: family
   event_kind: residence_anchor
   category: homestead
   edtf_date: "1870-06"
   place_id: pl_chicago_il
-  summary: Practicing corporate law in Chicago, Robert Todd Lincoln resided with wife Mary Eunice Harlan and infant daughter Mary "Mamie" in Cook County, Illinois.
+  summary: Practicing corporate law in Chicago, Robert Todd Lincoln resided with wife Mary Eunice Harlan and infant daughter Mary “Mamie” in Cook County, Illinois.
   participants:
     - person_id: p_robert_todd_lincoln
       role: principal
@@ -2080,13 +2080,13 @@
       citation_detail: 1870 U.S. Federal Census, Chicago, Cook County, Illinois (NARA M593 Roll 198).
 
 - id: evt_1871_death_tad_lincoln
-  title: Death of Thomas "Tad" Lincoln in Chicago
+  title: Death of Thomas “Tad” Lincoln in Chicago
   scope: personal
   event_kind: point_event
   category: life_milestone
   edtf_date: "1871-07-15"
   place_id: pl_chicago_il
-  summary: Returning from schooling in Europe with his mother Mary Todd Lincoln, eighteen-year-old Tad Lincoln died in Chicago on July 15, 1871 and was buried in the Lincoln Tomb in Springfield.
+  summary: Returning from schooling in Europe with his mother Mary Todd Lincoln, eighteen-year-old Tad Lincoln died in Chicago on July 15, 1871, and was buried in the Lincoln Tomb in Springfield.
   participants:
     - person_id: p_thomas_tad_lincoln
       role: principal
@@ -2100,13 +2100,13 @@
       citation_detail: Chicago death record and Oak Ridge Cemetery interment, July 1871.
 
 - id: evt_1873_birt_abraham_lincoln_ii
-  title: Birth of Abraham Lincoln II "Jack" in Chicago
+  title: Birth of Abraham Lincoln II “Jack” in Chicago
   scope: personal
   event_kind: residence_anchor
   category: life_milestone
   edtf_date: "1873-08-14"
   place_id: pl_chicago_il
-  summary: Abraham Lincoln II — nicknamed "Jack", the only grandson of President Lincoln — was born in Chicago, Illinois on August 14, 1873.
+  summary: Abraham Lincoln II — nicknamed “Jack”, the only grandson of President Lincoln — was born in Chicago, Illinois, on August 14, 1873.
   participants:
     - person_id: p_abraham_lincoln_ii
       role: principal
@@ -2128,7 +2128,7 @@
   place_id: pl_chicago_il
   summary: Jessie Harlan Lincoln, youngest child of Robert Todd Lincoln and Mary Eunice Harlan, was born in Chicago on November 6, 1875.
   photo_url: /media/family-lincoln-grandchildren.jpg
-  photo_placeholder_caption: Mary "Mamie", Abraham Lincoln II "Jack", and Jessie Harlan Lincoln, c. 1882.
+  photo_placeholder_caption: Mary “Mamie”, Abraham Lincoln II “Jack”, and Jessie Harlan Lincoln, ca. 1882
   participants:
     - person_id: p_jessie_harlan_lincoln
       role: principal
@@ -2146,7 +2146,7 @@
       citation_detail: Lincoln-Harlan family register, 1875.
 
 - id: evt_1880_census_mount_pleasant_harlan
-  title: 1880 U.S. Census records Senator James Harlan and Ann Eliza Peck in Mount Pleasant, Iowa
+  title: 1880 U.S. Census enumerated Senator James Harlan and Ann Eliza Peck in Mount Pleasant, Iowa
   scope: family
   event_kind: residence_anchor
   category: homestead
@@ -2164,13 +2164,13 @@
       citation_detail: 1880 U.S. Federal Census, Mount Pleasant, Henry County, Iowa, ED 95 (NARA T9 Roll 344).
 
 - id: evt_1881_robert_secretary_of_war
-  title: Robert Todd Lincoln serves as U.S. Secretary of War in Washington, D.C.
+  title: Robert Todd Lincoln served as U.S. Secretary of War in Washington, D.C.
   scope: family
   event_kind: residence_anchor
   category: life_milestone
   edtf_date: "1881-03-05"
   place_id: pl_washington_dc
-  summary: Appointed by President James A. Garfield and retained by Chester A. Arthur, Robert Todd Lincoln served as 35th U.S. Secretary of War from 1881 to 1885 before serving as Minister to the United Kingdom (1889–1893).
+  summary: Appointed by President James A. Garfield and retained by Chester A. Arthur, Robert Todd Lincoln served as 35th U.S. Secretary of War from 1881 to 1885. He later served as U.S. Minister to the United Kingdom from 1889 to 1893.
   participants:
     - person_id: p_robert_todd_lincoln
       role: principal
@@ -2194,9 +2194,9 @@
   category: life_milestone
   edtf_date: "1882-07-16"
   place_id: pl_springfield_il
-  summary: Mary Ann Todd Lincoln died at the Springfield home of her sister Elizabeth Todd Edwards on July 16, 1882 and was interred beside Abraham Lincoln at Oak Ridge Cemetery.
+  summary: Mary Ann Todd Lincoln died at the Springfield home of her sister Elizabeth Todd Edwards on July 16, 1882, and was interred beside Abraham Lincoln at Oak Ridge Cemetery.
   photo_url: /media/headstone-oak-ridge-tomb.jpg
-  photo_placeholder_caption: Lincoln Tomb and Oak Ridge Cemetery monument, Springfield, Illinois.
+  photo_placeholder_caption: Lincoln Tomb and Oak Ridge Cemetery monument, Springfield, Illinois
   participants:
     - person_id: p_mary_todd_lincoln
       role: principal
@@ -2214,7 +2214,7 @@
   category: life_milestone
   edtf_date: "1889-07-01"
   place_id: pl_macon_il
-  summary: John Hanks, who brought Abraham Lincoln's 1830 fence rails onto the floor of the Illinois Republican Convention in 1860, died in Macon County on July 1, 1889.
+  summary: John Hanks, who brought Abraham Lincoln’s 1830 fence rails onto the floor of the Illinois Republican Convention in 1860, died in Macon County on July 1, 1889.
   participants:
     - person_id: p_john_hanks
       role: principal
@@ -2224,13 +2224,13 @@
       citation_detail: Macon County, Illinois obituary and burial record, July 1889.
 
 - id: evt_1890_death_jack_lincoln
-  title: Death of Abraham Lincoln II "Jack" in London during his father's ministry
+  title: Death of Abraham Lincoln II “Jack” in London during his father’s ministry
   scope: personal
   event_kind: point_event
   category: life_milestone
   edtf_date: "1890-03-05"
   place_id: pl_washington_dc
-  summary: Sixteen-year-old Abraham Lincoln II "Jack" died in London on March 5, 1890 from sepsis while Robert Todd Lincoln served as U.S. Minister to Britain; he was returned for burial at Oak Ridge Cemetery and later Arlington.
+  summary: Sixteen-year-old Abraham Lincoln II “Jack” died of sepsis in London on March 5, 1890, while Robert Todd Lincoln served as U.S. Minister to the United Kingdom. His family returned him for burial at Oak Ridge Cemetery and later Arlington National Cemetery.
   participants:
     - person_id: p_abraham_lincoln_ii
       role: principal
@@ -2250,7 +2250,7 @@
   category: life_milestone
   edtf_date: "1892-10-31"
   place_id: pl_coles_il
-  summary: Dennis Friend Hanks, last surviving childhood companion of Abraham Lincoln from Kentucky and Indiana, died at age 93 on October 31, 1892 in Coles County circles.
+  summary: Dennis Friend Hanks, the last surviving childhood companion of Abraham Lincoln from Kentucky and Indiana, died at age 93 on October 31, 1892, in Coles County, Illinois.
   participants:
     - person_id: p_dennis_friend_hanks
       role: principal
@@ -2266,7 +2266,7 @@
   category: life_milestone
   edtf_date: "1899-10-05"
   place_id: pl_mount_pleasant_ia
-  summary: Former U.S. Senator and Secretary of the Interior James Harlan died in Mount Pleasant, Iowa on October 5, 1899, bequeathing the Harlan-Lincoln House to Iowa Wesleyan.
+  summary: Former U.S. Senator and Secretary of the Interior James Harlan died in Mount Pleasant, Iowa, on October 5, 1899, devising the Harlan-Lincoln House to Iowa Wesleyan.
   participants:
     - person_id: p_james_harlan
       role: principal
@@ -2284,7 +2284,7 @@
   category: life_milestone
   edtf_date: "1904-07-19"
   place_id: pl_mount_pleasant_ia
-  summary: Robert Todd Lincoln Beckwith, son of Jessie Harlan Lincoln and Warren Wallace Beckwith, was born in Riverside/Mount Pleasant circles on July 19, 1904, becoming the final direct descendant of Abraham Lincoln.
+  summary: Robert Todd Lincoln Beckwith, son of Jessie Harlan Lincoln and Warren Wallace Beckwith, was born on July 19, 1904. He became the final direct descendant of Abraham Lincoln.
   participants:
     - person_id: p_robert_todd_lincoln_beckwith
       role: principal
@@ -2296,7 +2296,7 @@
       citation_detail: NARA NAID 674693185 biographical identification as great-grandson of Abraham Lincoln.
 
 - id: evt_1905_hildene_manchester
-  title: Robert Todd Lincoln completes Hildene in Manchester, Vermont
+  title: Robert Todd Lincoln completed Hildene in Manchester, Vermont
   scope: family
   event_kind: residence_anchor
   category: homestead
@@ -2304,7 +2304,7 @@
   place_id: pl_manchester_vt
   summary: Robert Todd Lincoln and Mary Eunice Harlan established their Georgian Revival estate Hildene overlooking the Battenkill Valley and Mount Equinox in Manchester, Vermont.
   photo_url: /media/place-manchester-vermont.jpg
-  photo_placeholder_caption: Mount Equinox and Manchester, Vermont, c. 1905 (NYPL historic postcard).
+  photo_placeholder_caption: Mount Equinox and Manchester, Vermont, ca. 1905 (NYPL historic postcard)
   participants:
     - person_id: p_robert_todd_lincoln
       role: principal
@@ -2320,13 +2320,13 @@
       citation_detail: Manchester, Bennington County, Vermont property annals, 1905.
 
 - id: evt_1922_lincoln_memorial_dedication
-  title: Robert Todd Lincoln attends dedication of the Lincoln Memorial in Washington, D.C.
+  title: Robert Todd Lincoln attended the dedication of the Lincoln Memorial in Washington, D.C.
   scope: family
   event_kind: point_event
   category: life_milestone
   edtf_date: "1922-05-30"
   place_id: pl_washington_dc
-  summary: At age 78, Robert Todd Lincoln made his final major public appearance at the dedication of the Lincoln Memorial on the National Mall alongside Chief Justice William Howard Taft and President Warren G. Harding.
+  summary: At age 78, Robert Todd Lincoln made his final major public appearance at the Lincoln Memorial dedication on the National Mall. Chief Justice William Howard Taft and President Warren G. Harding joined him at the ceremony.
   participants:
     - person_id: p_robert_todd_lincoln
       role: principal
@@ -2344,7 +2344,7 @@
   category: life_milestone
   edtf_date: "1926-07-26"
   place_id: pl_manchester_vt
-  summary: Robert Todd Lincoln, last surviving child of Abraham and Mary Lincoln, died at Hildene in Manchester, Vermont on July 26, 1926 at age 82, and was interred at Arlington National Cemetery.
+  summary: Robert Todd Lincoln, the last surviving child of Abraham and Mary Lincoln, died at Hildene in Manchester, Vermont, on July 26, 1926, at age 82. His family interred him at Arlington National Cemetery.
   participants:
     - person_id: p_robert_todd_lincoln
       role: principal
@@ -2378,7 +2378,7 @@
   category: life_milestone
   edtf_date: "1937-03-31"
   place_id: pl_washington_dc
-  summary: Mary Eunice Harlan Lincoln died in Washington, D.C. on March 31, 1937 at age 90, bequeathing Hildene to her daughter Jessie and Abraham Lincoln's papers to the Library of Congress.
+  summary: Mary Eunice Harlan Lincoln died in Washington, D.C., on March 31, 1937, at age 90. She devised Hildene to her daughter Jessie and bequeathed Abraham Lincoln’s papers to the Library of Congress.
   participants:
     - person_id: p_mary_harlan_lincoln
       role: principal
@@ -2398,7 +2398,7 @@
   category: life_milestone
   edtf_date: "1948-01-04"
   place_id: pl_manchester_vt
-  summary: Jessie Harlan Lincoln died in Vermont on January 4, 1948 at age 72, leaving Hildene in Manchester to her daughter Peggy Beckwith and son Robert Todd Lincoln Beckwith.
+  summary: Jessie Harlan Lincoln died in Vermont on January 4, 1948, at age 72, leaving Hildene in Manchester to her daughter Peggy Beckwith and son Robert Todd Lincoln Beckwith.
   participants:
     - person_id: p_jessie_harlan_lincoln
       role: principal
@@ -2410,7 +2410,7 @@
       citation_detail: Vermont death register, 4 January 1948.
 
 - id: evt_1954_beckwith_white_house_nara
-  title: Robert Todd Lincoln Beckwith visits the White House (NARA NAID 674693185)
+  title: Robert Todd Lincoln Beckwith visited the White House (NARA NAID 674693185)
   scope: personal
   event_kind: residence_anchor
   category: life_milestone
@@ -2432,7 +2432,7 @@
   category: life_milestone
   edtf_date: "1985-12-24"
   place_id: pl_washington_dc
-  summary: Robert Todd Lincoln Beckwith died in Virginia near Washington, D.C. on December 24, 1985 at age 81, closing the ten-generation direct line from Samuel Lincoln (1622) and Abraham Lincoln (1809).
+  summary: Robert Todd Lincoln Beckwith died in Virginia near Washington, D.C., on December 24, 1985, at age 81. His death closed the ten-generation direct line from Samuel Lincoln (1622) and Abraham Lincoln (1809).
   participants:
     - person_id: p_robert_todd_lincoln_beckwith
       role: principal

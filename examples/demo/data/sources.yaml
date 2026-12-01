@@ -1,6 +1,6 @@
 - id: src_hingham_parish_1622
-  citation: St. Andrew's Parish Register, Hingham, Norfolk, England, Baptism of Samuel Lincoln (24 August 1622)
-  author: Rector of St. Andrew's Parish, Hingham
+  citation: St. Andrew’s Parish Register, Hingham, Norfolk, England, Baptism of Samuel Lincoln (24 August 1622)
+  author: Rector of St. Andrew’s Parish, Hingham
   publisher: Norfolk Record Office (PD 575/1)
   source_type: church_record
   repository: Norfolk Record Office, Norwich, England
@@ -43,7 +43,7 @@
   repository: Jefferson County Courthouse, Louisville, Kentucky
 
 - id: src_washington_marriage_1806
-  citation: Washington County, Kentucky Marriage Bond and Minister's Return (Thomas Lincoln and Nancy Hanks, 12 June 1806, Rev. Jesse Head)
+  citation: Washington County, Kentucky Marriage Bond and Minister’s Return (Thomas Lincoln and Nancy Hanks, 12 June 1806, the Reverend Jesse Head)
   author: Washington County Clerk
   publisher: Kentucky Department for Libraries and Archives
   source_type: vital_record
@@ -80,7 +80,7 @@
   repository: Sangamon County Courthouse, Springfield, Illinois
 
 - id: src_nara_patent_6469
-  citation: U.S. Patent No. 6,469, "Manner of Buoying Vessels," Abraham Lincoln (22 May 1849), NARA NAID 2524934 (RG 241, Selected Patent Files)
+  citation: U.S. Patent No. 6,469, “Manner of Buoying Vessels,” Abraham Lincoln (22 May 1849), NARA NAID 2524934 (RG 241, Selected Patent Files)
   author: Abraham Lincoln & U.S. Patent Office
   publisher: National Archives and Records Administration (RG 241, Series NAID 1122319)
   source_type: federal_record
@@ -97,7 +97,7 @@
 - id: src_lincoln_autobiography_1859
   citation: Abraham Lincoln, Autobiographical Sketch Prepared for Jesse W. Fell (20 December 1859)
   author: Abraham Lincoln
-  publisher: Library of Congress, Abraham Lincoln Papers
+  publisher: Library of Congress, Abraham Lincoln papers
   source_type: family_memoir
   repository: Library of Congress Manuscript Division
   url: https://www.loc.gov/collections/abraham-lincoln-papers/
@@ -105,7 +105,7 @@
 - id: src_lincoln_scripps_1860
   citation: Abraham Lincoln, Third-Person Campaign Autobiography Prepared for John Locke Scripps (June 1860)
   author: Abraham Lincoln
-  publisher: Library of Congress, Abraham Lincoln Papers, Series 1
+  publisher: Library of Congress, Abraham Lincoln papers, Series 1
   source_type: family_memoir
   repository: Library of Congress Manuscript Division
   url: https://www.loc.gov/collections/abraham-lincoln-papers/
@@ -126,7 +126,7 @@
   url: https://catalog.archives.gov/id/299998
 
 - id: src_nara_harlan_brady
-  citation: Hon. James Harlan, Iowa (Mathew Brady Studio, c. 1860–1865), NARA NAID 525596 (RG 111-B, Brady Collection)
+  citation: Hon. James Harlan, Iowa (Mathew Brady Studio, ca. 1860–1865), NARA NAID 525596 (RG 111-B, Brady collection)
   author: Mathew Brady Studio
   publisher: National Archives and Records Administration (RG 111-B)
   source_type: federal_record
@@ -134,7 +134,7 @@
   url: https://catalog.archives.gov/id/525596
 
 - id: src_chronam_evening_star_1865
-  citation: Evening Star (Washington, D.C.), 15 April 1865, p. 1, "Death of the President" (LCCN sn83045462)
+  citation: Evening Star (Washington, D.C.), 15 April 1865, p. 1, “Death of the President” (LCCN sn83045462)
   author: Evening Star Newspaper Co.
   publisher: Chronicling America, Library of Congress
   source_type: newspaper
@@ -172,7 +172,7 @@
   url: https://catalog.archives.gov/id/674693185
 
 - id: src_unverified_tree_entry
-  citation: Unverified compiled family tree note pending primary verification
+  citation: Unverified compiled family tree note pending original-source verification
   author: Compiled Demo Tree
   publisher: Archive Draft
   source_type: unverified_tree_entry

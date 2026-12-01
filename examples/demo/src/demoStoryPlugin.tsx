@@ -45,8 +45,8 @@ const DemoReelStoryPage: React.FC = () => {
           <ArchivalSection>
             <h2>Featured Historical Vignette</h2>
             <p>
-              Ten generations from Hingham, Norfolk (1622) to Springfield, Illinois and Manchester, Vermont
-              (1985), grounded in primary census, patent, and vital records.
+              Ten generations from Hingham, Norfolk (1622), to Springfield, Illinois, and Manchester, Vermont
+              (1985), grounded in original census, patent, and vital records.
             </p>
           </ArchivalSection>
         ) : (

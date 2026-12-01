@@ -15,7 +15,7 @@
   person_slug: mary-ann-todd
   person_name: Mary Ann Todd
   file: /media/portrait-mary-todd.jpg
-  caption: First Lady Mary Ann Todd Lincoln photographed in Washington, D.C. by Mathew Brady's studio, c. 1861 (LCCN 2008680392)
+  caption: First Lady Mary Ann Todd Lincoln photographed in Washington, D.C., by Mathew Brady’s studio, ca. 1861 (LCCN 2008680392)
   date_edtf: "1861"
   provenance: Mathew Brady Studio, Library of Congress Prints and Photographs Division, LCCN 2008680392 (Public Domain — PD-US)
 
@@ -34,7 +34,7 @@
   file: /media/headstone-oak-ridge-tomb.jpg
   caption: Lincoln Tomb and Oak Ridge Cemetery monument in Springfield, Illinois, resting place of Abraham Lincoln (1809–1865), Mary Ann Todd Lincoln (1818–1882), and sons Eddie, Willie, and Tad
   date_edtf: "1882"
-  provenance: Historic photograph of Lincoln Tomb, Oak Ridge Cemetery, Springfield, Illinois via Wikimedia Commons (Public Domain — PD-US)
+  provenance: Historic photograph of Lincoln Tomb, Oak Ridge Cemetery, Springfield, Illinois, via Wikimedia Commons (Public Domain — PD-US)
 
 - id: med_portrait_thomas_lincoln
   kind: portrait
@@ -42,9 +42,9 @@
   person_slug: thomas-lincoln
   person_name: Thomas Lincoln
   file: /media/portrait-thomas-lincoln.jpg
-  caption: Daguerreotype portrait of Thomas Lincoln (1778–1851), father of Abraham Lincoln, taken in Illinois c. 1846
+  caption: Daguerreotype portrait of Thomas Lincoln (1778–1851), father of Abraham Lincoln, taken in Illinois, ca. 1846
   date_edtf: "1846~"
-  provenance: 19th-century American daguerreotype via Wikimedia Commons (Public Domain — PD-US)
+  provenance: Nineteenth-century U.S. daguerreotype via Wikimedia Commons (Public Domain — PD-US)
 
 - id: med_portrait_sarah_bush_lincoln
   kind: portrait
@@ -52,7 +52,7 @@
   person_slug: sarah-bush-johnston
   person_name: Sarah Bush Johnston
   file: /media/portrait-sarah-bush-lincoln.jpg
-  caption: Photograph of Sarah Bush Johnston Lincoln (1788–1869), Abraham Lincoln's stepmother, taken in Coles County, Illinois c. 1865
+  caption: Photograph of Sarah Bush Johnston Lincoln (1788–1869), Abraham Lincoln’s stepmother, taken in Coles County, Illinois, ca. 1865
   date_edtf: "1865~"
   provenance: 1865 Illinois ambrotype/photograph via Wikimedia Commons (Public Domain — PD-US)
 
@@ -72,9 +72,9 @@
   person_slug: robert-todd-lincoln
   person_name: Robert Todd Lincoln
   file: /media/portrait-robert-todd-lincoln.jpg
-  caption: Portrait of Robert Todd Lincoln (1843–1926), later U.S. Secretary of War and Minister to the United Kingdom, Brady-Handy Collection, c. 1875
+  caption: Portrait of Robert Todd Lincoln (1843–1926), later U.S. Secretary of War and Minister to the United Kingdom, Brady-Handy collection, ca. 1875
   date_edtf: "1875~"
-  provenance: Brady-Handy Photograph Collection, Library of Congress (Public Domain — PD-US)
+  provenance: Brady-Handy photograph collection, Library of Congress (Public Domain — PD-US)
 
 - id: med_portrait_mary_harlan_lincoln
   kind: portrait
@@ -84,14 +84,14 @@
   file: /media/portrait-mary-harlan-lincoln.jpg
   caption: Studio portrait of Mary Eunice Harlan Lincoln (1846–1937), daughter of Senator James Harlan and wife of Robert Todd Lincoln
   date_edtf: "1868~"
-  provenance: 19th-century studio portrait via Wikimedia Commons (Public Domain — PD-US)
+  provenance: Nineteenth-century studio portrait via Wikimedia Commons (Public Domain — PD-US)
 
 - id: med_portrait_james_harlan
   kind: portrait
   source_id: src_nara_harlan_brady
   person_id: p_james_harlan
   person_slug: james-harlan
-  person_name: Senator James Harlan
+  person_name: James Harlan
   file: /media/portrait-james-harlan.jpg
   caption: Portrait of Hon. James Harlan of Iowa (1820–1899), U.S. Senator and Secretary of the Interior, Mathew Brady studio (NARA NAID 525596)
   date_edtf: "1862~"
@@ -103,9 +103,9 @@
   person_slug: edward-baker-lincoln
   person_name: Edward Baker Lincoln
   file: /media/portrait-edward-baker-lincoln.jpg
-  caption: Daguerreotype portrait of young Edward Baker "Eddie" Lincoln (1846–1850) in Springfield, Illinois
+  caption: Daguerreotype portrait of young Edward Baker “Eddie” Lincoln (1846–1850) in Springfield, Illinois
   date_edtf: "1849~"
-  provenance: c. 1849 daguerreotype via Wikimedia Commons (Public Domain — PD-US)
+  provenance: ca. 1849 daguerreotype via Wikimedia Commons (Public Domain — PD-US)
 
 - id: med_portrait_willie_lincoln
   kind: portrait
@@ -113,7 +113,7 @@
   person_slug: william-wallace-lincoln
   person_name: William Wallace Lincoln
   file: /media/portrait-willie-lincoln.jpg
-  caption: Portrait of William Wallace "Willie" Lincoln (1850–1862), taken shortly before his death at the White House
+  caption: Portrait of William Wallace “Willie” Lincoln (1850–1862), taken shortly before his death at the White House
   date_edtf: "1861~"
   provenance: 1861 photograph via Library of Congress / Wikimedia Commons (Public Domain — PD-US)
 
@@ -121,9 +121,9 @@
   kind: portrait
   person_id: p_thomas_tad_lincoln
   person_slug: thomas-tad-lincoln
-  person_name: Thomas Tad Lincoln
+  person_name: Thomas “Tad” Lincoln
   file: /media/portrait-tad-lincoln.jpg
-  caption: Portrait of Thomas "Tad" Lincoln (1853–1871) photographed by Mathew Brady's Washington studio (LCCN 2008680395)
+  caption: Portrait of Thomas “Tad” Lincoln (1853–1871) photographed by Mathew Brady’s Washington studio (LCCN 2008680395)
   date_edtf: "1864~"
   provenance: Mathew Brady Studio, Library of Congress Prints and Photographs Division, LCCN 2008680395 (Public Domain — PD-US)
 
@@ -135,7 +135,7 @@
   file: /media/portrait-dennis-hanks.jpg
   caption: Photograph of Dennis Friend Hanks (1799–1892), maternal cousin and boyhood companion of Abraham Lincoln in Kentucky, Indiana, and Illinois
   date_edtf: "1865~"
-  provenance: 19th-century Illinois photograph via Wikimedia Commons (Public Domain — PD-US)
+  provenance: Nineteenth-century Illinois photograph via Wikimedia Commons (Public Domain — PD-US)
 
 - id: med_portrait_john_hanks
   kind: portrait
@@ -143,9 +143,9 @@
   person_slug: john-hanks
   person_name: John Hanks
   file: /media/portrait-john-hanks.jpg
-  caption: Photograph of John Hanks (1802–1889), who split walnut rails with Abraham Lincoln in Macon County, Illinois in 1830
+  caption: Photograph of John Hanks (1802–1889), who split walnut rails with Abraham Lincoln in Macon County, Illinois, in 1830
   date_edtf: "1865~"
-  provenance: 19th-century photograph via Library of Congress / Wikimedia Commons (Public Domain — PD-US)
+  provenance: Nineteenth-century photograph via Library of Congress / Wikimedia Commons (Public Domain — PD-US)
 
 - id: med_portrait_jessie_harlan_lincoln
   kind: portrait
@@ -155,7 +155,7 @@
   file: /media/portrait-jessie-harlan-lincoln.jpg
   caption: Studio portrait of Jessie Harlan Lincoln (1875–1948), granddaughter of Abraham Lincoln and mother of Robert Todd Lincoln Beckwith
   date_edtf: "1897~"
-  provenance: Late 19th-century portrait via Wikimedia Commons (Public Domain — PD-US)
+  provenance: Late nineteenth-century portrait via Wikimedia Commons (Public Domain — PD-US)
 
 # Multi-Person Family Photographs
 - id: med_family_abraham_tad_1865
@@ -164,10 +164,10 @@
     - p_abraham_lincoln_1809
     - p_thomas_tad_lincoln
   person_slug: abraham-lincoln-1809
-  person_name: Abraham Lincoln & Thomas Tad Lincoln
+  person_name: Abraham Lincoln & Thomas “Tad” Lincoln
   event_id: evt_1865_gardner_portrait
   file: /media/family-abraham-tad-1865.jpg
-  caption: President Abraham Lincoln seated holding a photograph album beside his youngest son Thomas "Tad" Lincoln, photographed by Alexander Gardner, February 5, 1865 (LCCN 2009630691)
+  caption: President Abraham Lincoln seated holding a photograph album beside his youngest son Thomas “Tad” Lincoln, photographed by Alexander Gardner, February 5, 1865 (LCCN 2009630691)
   date_edtf: "1865-02-05"
   provenance: Alexander Gardner, Library of Congress Prints and Photographs Division, LCCN 2009630691 (Public Domain — PD-US)
 
@@ -180,7 +180,7 @@
   person_name: Willie & Tad Lincoln
   event_id: evt_1861_washington_residence
   file: /media/family-willie-tad-lockwood.jpg
-  caption: William Wallace "Willie" Lincoln and Thomas "Tad" Lincoln with their cousin Lockwood Todd, photographed by Mathew Brady, c. 1861 (LCCN 2008680398)
+  caption: William Wallace “Willie” Lincoln and Thomas “Tad” Lincoln with their cousin Lockwood Todd, photographed by Mathew Brady, ca. 1861 (LCCN 2008680398)
   date_edtf: "1861~"
   provenance: Mathew Brady Studio, Library of Congress, LCCN 2008680398 (Public Domain — PD-US)
 
@@ -194,11 +194,11 @@
   person_name: Mary, Jack & Jessie Harlan Lincoln
   event_id: evt_1875_birt_jessie_harlan_lincoln
   file: /media/family-lincoln-grandchildren.jpg
-  caption: The three children of Robert Todd Lincoln and Mary Eunice Harlan — Mary "Mamie", Abraham Lincoln II "Jack", and Jessie Harlan Lincoln, c. 1882
+  caption: The three children of Robert Todd Lincoln and Mary Eunice Harlan — Mary “Mamie”, Abraham Lincoln II “Jack”, and Jessie Harlan Lincoln, ca. 1882
   date_edtf: "1882~"
-  provenance: c. 1882 Chicago/Washington cabinet card via Wikimedia Commons (Public Domain — PD-US)
+  provenance: ca. 1882 Chicago/Washington cabinet card via Wikimedia Commons (Public Domain — PD-US)
 
-# Real NARA & Library of Congress Primary Record Scans
+# Real NARA & Library of Congress Original Record Scans
 - id: med_scan_nara_patent_6469_drawing
   kind: document_scan
   source_id: src_nara_patent_6469
@@ -207,7 +207,7 @@
     - p_abraham_lincoln_1809
   event_id: evt_1849_patent_6469
   file: /media/scan-nara-patent-6469-drawing.jpg
-  caption: Original patent drawing for U.S. Patent No. 6,469, "Manner of Buoying Vessels," granted to Abraham Lincoln on May 22, 1849 (NARA NAID 2524934, RG 241)
+  caption: Original patent drawing for U.S. Patent No. 6,469, “Manner of Buoying Vessels,” granted to Abraham Lincoln on May 22, 1849 (NARA NAID 2524934, RG 241)
   date_edtf: "1849-05-22"
   provenance: National Archives and Records Administration, NAID 2524934 (RG 241, Selected Patent Files), https://catalog.archives.gov/id/2524934 (Public Domain — U.S. Federal)
 
@@ -275,7 +275,7 @@
     - p_robert_todd_lincoln
   event_id: evt_1865_death_abraham
   file: /media/scan-chronam-evening-star-1865.jpg
-  caption: Front page of the Washington, D.C. Evening Star, April 15, 1865, reporting the death of President Abraham Lincoln (Chronicling America, LCCN sn83045462)
+  caption: Front page of the Washington, D.C., Evening Star, April 15, 1865, reporting the death of President Abraham Lincoln (Chronicling America, LCCN sn83045462)
   date_edtf: "1865-04-15"
   provenance: Library of Congress, Chronicling America, https://www.loc.gov/resource/sn83045462/1865-04-15/ed-1/?sp=1 (Public Domain — PD-US)
 
@@ -336,7 +336,7 @@
     - p_abraham_lincoln_1744
   event_id: evt_1733_exeter_homestead
   file: /media/place-mordecai-lincoln-house-pa.jpg
-  caption: Stone homestead erected in 1733 by Mordecai Lincoln Jr. in Exeter Township, Berks County, Pennsylvania
+  caption: Stone homestead built in 1733 by Mordecai Lincoln Jr. in Exeter Township, Berks County, Pennsylvania
   date_edtf: "1733"
   provenance: Berks County historic photograph via Wikimedia Commons (CC0 Public Domain)
 
