@@ -311,7 +311,7 @@ export const CreateEntityModal: React.FC<CreateEntityModalProps> = ({
                 ? 'Enter a place name to continue.'
                 : 'Choose two distinct people to link.'
             : placeCoordInvalid
-              ? 'Enter valid decimal coordinates (-90 to 90 lat, -180 to 180 lng).'
+              ? 'Enter valid decimal coordinates (−90 to 90 lat, −180 to 180 lng).'
               : personChronologyError
                 ? 'Check the birth and death date order before saving.'
                 : personDateInvalid
@@ -701,7 +701,7 @@ export const CreateEntityModal: React.FC<CreateEntityModalProps> = ({
                     />
                     <CitationBadge hasPrimarySource />
                     <span className={cx(wikiFormStyles, 'wiki-radio-desc')}>
-                      Backed by a primary record or archive source
+                      Backed by an original or derivative archival source
                     </span>
                   </label>
                   <label className={cx(wikiFormStyles, 'wiki-radio-card')}>
@@ -717,8 +717,8 @@ export const CreateEntityModal: React.FC<CreateEntityModalProps> = ({
                     />
                     <CitationBadge hasPrimarySource={false} />
                     <span className={cx(wikiFormStyles, 'wiki-radio-desc')}>
-                      Oral recollection or family note (labeled as Family memory until a primary source is
-                      cited)
+                      Oral recollection or family note (labeled as Family memory until you cite an archival
+                      source)
                     </span>
                   </label>
                 </div>

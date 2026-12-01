@@ -50,8 +50,8 @@ export const ConflictMergeDialog: React.FC<ConflictMergeDialogProps> = ({
     </div>
 
     <p className={cx(wikiPanelStyles, 'wiki-conflict-copy')}>
-      Another editor saved a newer revision while your draft was open. Your unsaved edits are still preserved
-      below. Review the field differences and choose how to proceed.
+      Another editor saved a newer revision while your draft was open. We kept your unsaved edits below.
+      Review the field differences and choose how to proceed.
     </p>
 
     <RevisionDiffView

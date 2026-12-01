@@ -111,7 +111,7 @@ export const ShareInviteModal: React.FC<ShareInviteModalProps> = ({
       setInviteError(
         err instanceof Error && err.message
           ? err.message
-          : 'Could not prepare a private family link right now. Please try again.'
+          : 'We couldn’t prepare a private family link right now. Please try again.'
       );
     } finally {
       setLoadingInvite(false);
@@ -229,7 +229,7 @@ export const ShareInviteModal: React.FC<ShareInviteModalProps> = ({
     } else {
       setCopiedTarget(null);
       setManualCopyUrl(value);
-      setStatusMessage('Could not copy automatically. Select and copy the link below.');
+      setStatusMessage('We couldn’t copy automatically. Select and copy the link below.');
       setTimeout(() => {
         manualInputRef.current?.focus();
         manualInputRef.current?.select();

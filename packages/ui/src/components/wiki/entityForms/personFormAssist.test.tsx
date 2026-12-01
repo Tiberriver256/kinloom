@@ -208,7 +208,7 @@ describe('personFormAssist — forgiving historical dates, chronology poka-yoke,
   it('formats preview lifespan cleanly without leaking raw gibberish', () => {
     expect(formatPersonPreviewLifespan('1984', '', true)).toBe('Living · Privacy Protected');
     expect(formatPersonPreviewLifespan('about 1842', 'June 14, 1915', false)).toBe(
-      'About 1842 — June 14, 1915'
+      'About 1842 – June 14, 1915'
     );
     expect(formatPersonPreviewLifespan('1842', '', false)).toBe('b. 1842');
     expect(formatPersonPreviewLifespan('', '1915', false)).toBe('d. 1915');
@@ -317,7 +317,7 @@ describe('Person authoring & editing UX behavioral flows', () => {
     );
 
     expect(c.textContent).toContain('Martha Stout');
-    expect(c.textContent).toContain('About 1842 — June 14, 1915');
+    expect(c.textContent).toContain('About 1842 – June 14, 1915');
     expect(c.textContent).toContain('parent of');
     expect(c.textContent).toContain('child of');
     expect(c.textContent).toContain('Choose a relative below');
@@ -507,7 +507,7 @@ describe('Person authoring & editing UX behavioral flows', () => {
     expect(c.textContent).toContain('at least 3 characters');
 
     // Switch Source Verification radio to Cited and click a quick-note chip
-    const citedRadio = findRadioByLabel(c, 'Backed by a primary record');
+    const citedRadio = findRadioByLabel(c, 'Backed by an original or derivative archival source');
     act(() => {
       citedRadio?.click();
     });

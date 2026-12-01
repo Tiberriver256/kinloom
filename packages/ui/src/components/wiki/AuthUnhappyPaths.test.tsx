@@ -175,7 +175,7 @@ describe('authErrorCopy pure helpers', () => {
       provider: 'google',
       hasGoogleProvider: true,
     });
-    expect(googleInviteReq.title).toBe("That Google account isn't on the family list yet");
+    expect(googleInviteReq.title).toBe('That Google account isn’t on the family list yet');
     expect(googleInviteReq.showSwitchGoogleAccount).toBe(true);
     expect(googleInviteReq.showInvitePaste).toBe(true);
 
@@ -184,7 +184,7 @@ describe('authErrorCopy pure helpers', () => {
       provider: 'magic_link',
       hasGoogleProvider: true,
     });
-    expect(magicInviteReq.title).toBe("That email isn't on the family list yet");
+    expect(magicInviteReq.title).toBe('That email isn’t on the family list yet');
     expect(magicInviteReq.showSwitchGoogleAccount).toBe(false);
     expect(magicInviteReq.showInvitePaste).toBe(true);
     expect(magicInviteReq.focusEmailInput).toBe(true);
@@ -303,7 +303,7 @@ describe('PrivateArchiveGate, SignInModal, and AuthStatusBanner unhappy-path rec
     expect(window.location.hash).toBe('#story');
 
     const alert = container.querySelector('[role="alert"]');
-    expect(alert?.textContent).toContain("That Google account isn't on the family list yet");
+    expect(alert?.textContent).toContain('That Google account isn’t on the family list yet');
     expect(alert?.textContent).not.toContain('INVITE_REQUIRED');
 
     const switchLink = [...container.querySelectorAll<HTMLAnchorElement>('a')].find((a) =>
@@ -438,7 +438,7 @@ describe('PrivateArchiveGate, SignInModal, and AuthStatusBanner unhappy-path rec
     });
     expect(emailInput.value).toBe('guest@example.test');
     expect(requestedEmails).toEqual(['guest@example.test']);
-    expect(container.textContent).toContain("That email isn't on the family list yet");
+    expect(container.textContent).toContain('That email isn’t on the family list yet');
     expect(container.querySelector('input[name="invite"]')).not.toBeNull();
 
     shouldFailInvite = false;
@@ -448,7 +448,7 @@ describe('PrivateArchiveGate, SignInModal, and AuthStatusBanner unhappy-path rec
       emailInput.blur();
     });
     expect(emailInput.value).toBe('cousin@example.test');
-    expect(container.textContent).not.toContain("That email isn't on the family list yet");
+    expect(container.textContent).not.toContain('That email isn’t on the family list yet');
 
     await act(async () => {
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
@@ -650,7 +650,7 @@ describe('PrivateArchiveGate, SignInModal, and AuthStatusBanner unhappy-path rec
       emailInput.closest('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
       await new Promise((r) => setTimeout(r, 20));
     });
-    expect(container.textContent).toContain('Could not reach the family archive');
+    expect(container.textContent).toContain('We couldn’t reach the family archive');
     unmount();
   });
 
@@ -810,7 +810,7 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     expect(document.title).toBe('Invitation — Alder Family Archive');
     expect(container.textContent).toContain('You’ve been invited to Alder Family Archive');
     expect(container.querySelector('h1')?.getAttribute('aria-label')).toBe(
-      "You've been invited to Alder Family Archive"
+      'You’ve been invited to Alder Family Archive'
     );
     const googleLink = [...container.querySelectorAll<HTMLAnchorElement>('a')].find((a) =>
       a.textContent?.includes('Sign in with Google')

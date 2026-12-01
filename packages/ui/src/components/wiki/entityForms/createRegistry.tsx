@@ -159,7 +159,8 @@ export const PersonCreateFields: React.FC<EntityCreateFieldProps> = ({
           )}
           role={showNameError ? 'alert' : undefined}
         >
-          Enter at least a given name or surname.
+          Enter at least a given name or surname. Use a birth surname when known, or leave blank if
+          undiscovered.
         </span>
 
         <fieldset className={cx(uiStyles, 'wiki-citation-fieldset wiki-field-full')}>

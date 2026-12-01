@@ -167,7 +167,7 @@ export const EntityDangerZone: React.FC<EntityDangerZoneProps> = ({
     ) : (
       <div className={'wiki-danger-confirm'}>
         <p>
-          Removing hides this page from the archive while keeping its full history so it can be restored
+          Removing hides this page from the archive while keeping its full history so you can restore it
           anytime.
         </p>
         {error && (

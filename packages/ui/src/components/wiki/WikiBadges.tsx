@@ -29,8 +29,8 @@ export const CitationBadge: React.FC<CitationBadgeProps> = ({ hasPrimarySource, 
       )}
       title={
         isCited
-          ? 'Backed by a primary archival source'
-          : 'Recorded from family memory without a primary source citation yet'
+          ? 'Backed by an original or derivative archival source'
+          : 'Recorded from family memory without an archival source citation yet'
       }
     >
       <svg

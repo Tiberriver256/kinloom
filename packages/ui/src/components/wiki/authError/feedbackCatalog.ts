@@ -108,7 +108,7 @@ export function resolveAuthFeedback(params: {
           code,
           provider,
           tone: 'warning',
-          title: "That Google account isn't on the family list yet",
+          title: 'That Google account isn’t on the family list yet',
           detail:
             'You may have a different email address already invited, or you can open a family invite link first and then sign in with Google.',
           hint: 'Once you open a family invite link on this device, signing in with Google enrolls your account automatically.',
@@ -121,9 +121,9 @@ export function resolveAuthFeedback(params: {
         code,
         provider,
         tone: 'warning',
-        title: "That email isn't on the family list yet",
+        title: 'That email isn’t on the family list yet',
         detail: 'Try another family email address, or open a family invite link first before signing in.',
-        hint: 'If you do not have a family invite link yet, ask the family archivist to share one with you.',
+        hint: 'If you don’t have a family invite link yet, ask the family archivist to share one with you.',
         showSwitchGoogleAccount: false,
         showInvitePaste: true,
         focusEmailInput: true,
@@ -160,7 +160,7 @@ export function resolveAuthFeedback(params: {
         code,
         provider: provider ?? 'google',
         tone: 'error',
-        title: 'Google sign-in could not be completed',
+        title: 'We couldn’t complete Google sign-in',
         detail:
           'Google returned a sign-in problem. Try again in a moment, or request a one-time sign-in link by email below.',
         showSwitchGoogleAccount: hasGoogle,
@@ -173,7 +173,7 @@ export function resolveAuthFeedback(params: {
         code,
         provider: provider ?? 'google',
         tone: 'info',
-        title: 'Google sign-in is not turned on for this archive',
+        title: 'Google sign-in isn’t turned on for this archive',
         detail: 'Enter your invited email address below to get a one-time sign-in link instead.',
         showSwitchGoogleAccount: false,
         showInvitePaste: false,
@@ -240,7 +240,7 @@ export function resolveAuthFeedback(params: {
         tone: 'warning',
         title: 'That family invite link is no longer active',
         detail:
-          'This invite link was turned off by the archive administrator. Ask the family archivist for a fresh invite link, or sign in below if your email is already enrolled.',
+          'The archive administrator turned off this invite link. Ask the family archivist for a fresh invite link, or sign in below if your email is already enrolled.',
         showSwitchGoogleAccount: false,
         showInvitePaste: true,
         focusEmailInput: false,
@@ -252,7 +252,7 @@ export function resolveAuthFeedback(params: {
         code,
         provider: provider ?? 'invite',
         tone: 'warning',
-        title: 'That family invite link was not recognized',
+        title: 'We didn’t recognize that family invite link',
         detail:
           'The link may be incomplete or no longer active. Ask the family archivist for a fresh invite link, or sign in below if your email is already enrolled.',
         showSwitchGoogleAccount: false,
@@ -278,7 +278,7 @@ export function resolveAuthFeedback(params: {
         code,
         provider: provider ?? 'magic_link',
         tone: 'error',
-        title: 'Email sign-in is not available right now',
+        title: 'Email sign-in isn’t available right now',
         detail: hasGoogle
           ? 'This archive cannot send sign-in emails yet. Use Continue with Google below, or ask the family archivist for help.'
           : 'This archive cannot send sign-in emails yet. Ask the family archivist for help.',
@@ -292,7 +292,7 @@ export function resolveAuthFeedback(params: {
         code,
         provider: provider ?? 'magic_link',
         tone: 'error',
-        title: 'We could not send email to that address',
+        title: 'We couldn’t send email to that address',
         detail: hasGoogle
           ? 'This archive cannot deliver sign-in email to that address yet. Try Continue with Google below, or ask the family archivist for help.'
           : 'This archive cannot deliver sign-in email to that address yet. Ask the family archivist for help.',
@@ -306,7 +306,7 @@ export function resolveAuthFeedback(params: {
         code,
         provider: provider ?? 'magic_link',
         tone: 'error',
-        title: 'We could not send your sign-in email',
+        title: 'We couldn’t send your sign-in email',
         detail: hasGoogle
           ? 'The email service had a temporary problem. Wait a moment and try again, or use Continue with Google below.'
           : 'The email service had a temporary problem. Wait a moment and try again.',
@@ -344,7 +344,7 @@ export function resolveAuthFeedback(params: {
         code,
         provider,
         tone: 'error',
-        title: 'Could not reach the family archive',
+        title: 'We couldn’t reach the family archive',
         detail: 'Check your internet connection and try again.',
         showSwitchGoogleAccount: false,
         showInvitePaste: false,
@@ -356,7 +356,7 @@ export function resolveAuthFeedback(params: {
         code,
         provider,
         tone: 'error',
-        title: 'Sign-in could not be completed',
+        title: 'We couldn’t complete sign-in',
         detail: 'Please try again, or ask the family archivist for help.',
         showSwitchGoogleAccount: false,
         showInvitePaste: false,
