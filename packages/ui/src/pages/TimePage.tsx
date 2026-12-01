@@ -508,7 +508,11 @@ export const TimePage: React.FC = () => {
                     onboarding?.recordSignal('map_or_time_interact');
                   }}
                   className={cx(scrubberStyles, 'ink-range-slider')}
-                  aria-label={`Select year to inspect ${siteConfig.site.familyName} locations`}
+                  aria-label={
+                    siteConfig.site.familyName
+                      ? `Select year to inspect ${siteConfig.site.familyName} locations`
+                      : 'Select year to inspect archive locations'
+                  }
                 />
               </div>
               <span className={cx(scrubberStyles, 'time-slider-bound')}>{TIME_MAX_YEAR}</span>

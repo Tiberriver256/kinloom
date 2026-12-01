@@ -207,9 +207,7 @@ export const MapStopDrawerAndDock: React.FC<MapStopDrawerAndDockProps> = memo(
                 >
                   <span>{selectedStop.displayDate}</span>
                   <span className={cx(mapStyles, 'map-stop-stage')}>
-                    {(
-                      stageLabelMap.get(selectedStop.lineageStage) ?? selectedStop.lineageStage
-                    ).toUpperCase()}
+                    {stageLabelMap.get(selectedStop.lineageStage) ?? selectedStop.lineageStage}
                   </span>
                 </span>
                 <h2 className={cx(mapStyles, 'map-stop-title')}>{selectedStop.place.full_name}</h2>
@@ -280,7 +278,7 @@ export const MapStopDrawerAndDock: React.FC<MapStopDrawerAndDockProps> = memo(
         <div data-map-playback-bar="true" className={cx(mapStyles, 'map-overlay map-playback-bar')}>
           {stops.length === 0 ? (
             <div className={cx(mapStyles, 'map-empty-notice')} role="status">
-              No geocoded stops match the active filter.
+              No mapped stops match the active filter.
               {(selectedPersonId !== 'all' || selectedEraId !== 'all') && (
                 <button
                   type="button"

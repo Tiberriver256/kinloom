@@ -324,7 +324,12 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
       replaceAttribution(map, true);
       mapRef.current = map;
       host.kinloomMigrationMap = map;
-      map.getCanvas().setAttribute('aria-label', `${siteConfig.site.familyName} migration map`);
+      map
+        .getCanvas()
+        .setAttribute(
+          'aria-label',
+          siteConfig.site.familyName ? `${siteConfig.site.familyName} migration map` : 'Migration map'
+        );
 
       const onStyle = (): void => {
         if (cancelled) {
