@@ -61,6 +61,9 @@ export interface GedcomFam {
   sources: string[];
 }
 
+/**
+ * Parsed GEDCOM 5.5.1 or 7.0 records keyed by cross-reference identifier (such as `@I1@`).
+ */
 export interface GedcomParseResult {
   repos: Map<string, string>;
   sours: Map<string, GedcomSourMeta>;
@@ -71,10 +74,22 @@ export interface GedcomParseResult {
   indiObjes: Map<string, Set<string>>;
 }
 
+/**
+ * Unescapes doubled GEDCOM `@` sequences (`@@` -> `@`) in a tag value.
+ *
+ * @param value - Raw GEDCOM tag value.
+ * @returns Unescaped string value.
+ */
 export function unescapeGedcomValue(value: string): string {
   return value.replaceAll('@@', '@');
 }
 
+/**
+ * Splits a GEDCOM `NAME` payload (for example, `'Sidney /Jones/'`) into given and surname parts.
+ *
+ * @param rawVal - Raw GEDCOM `NAME` tag payload.
+ * @returns Parsed {@link GedcomNameEntry} with `fullName`, `givenName`, and `surname`.
+ */
 export function parseGedcomNameValue(rawVal: string): GedcomNameEntry {
   const unescaped = unescapeGedcomValue(rawVal);
   const cleanName = unescaped.replaceAll('/', '').replaceAll(/\s+/g, ' ').trim();
@@ -238,6 +253,17 @@ const INDI_EVENT_TAGS = new Set([
 
 const FAM_EVENT_TAGS = new Set(['MARR', 'DIV', 'EVEN']);
 
+/**
+ * Parses a UTF-8 GEDCOM 5.5.1 or 7.0 text stream into individuals, families, sources, and media.
+ *
+ * @remarks
+ * Strips an optional leading UTF-8 BOM (`U+FEFF`), unescapes `@@` sequences, preserves
+ * `RESN` restriction tags, and redacts SSN patterns found inside `PAGE` citation details.
+ * Callers reading legacy ANSEL or CP1252 GEDCOM 5.5.1 files must transcode to UTF-8 first.
+ *
+ * @param text - UTF-8 GEDCOM document text.
+ * @returns {@link GedcomParseResult} maps for `indis`, `fams`, `sours`, `repos`, and `objes`.
+ */
 export function parseGedcomText(text: string): GedcomParseResult {
   const cleanedText = text.startsWith('\uFEFF') ? text.slice(1) : text;
   const lines = cleanedText.split(/\r?\n/);

@@ -20,6 +20,9 @@ export {
   type GedcomFilenameParams,
 };
 
+/**
+ * Options passed to {@link buildFilteredGedcom7} to generate a UTF-8 GEDCOM 7.0 export.
+ */
 export interface GedcomExportOptions {
   people: readonly Person[];
   bundle: ArchiveBundle;
@@ -40,8 +43,15 @@ function mustGet<K, V>(map: Map<K, V>, key: K, label: string): V {
 }
 
 /**
- * Parameterized GEDCOM 7.0 exporter for a filtered subset of people.
- * Emits `1 RESN CONFIDENTIAL` for living records and uses `siteConfig.site.gedcomSourceName` in `HEAD.SOUR`.
+ * Generates a UTF-8 GEDCOM 7.0 document for a selected subset of compiled people.
+ *
+ * @remarks
+ * Omits redacted public-mode living placeholders (`full_name === 'Living'`) by default unless
+ * `includeRedactedLiving` is `true`, and emits `1 RESN CONFIDENTIAL` for living individuals
+ * when `siteConfig.privacy.markGedcomLivingConfidential` is enabled (default `true`).
+ *
+ * @param options - Filtered people, compiled {@link ArchiveBundle}, place/source maps, and config.
+ * @returns UTF-8 GEDCOM 7.0 string beginning with `0 HEAD` and ending with `0 TRLR`.
  */
 export function buildFilteredGedcom7(options: GedcomExportOptions): string {
   const {

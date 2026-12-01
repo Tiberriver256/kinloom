@@ -55,6 +55,21 @@ function cloneNarrativeFast(n: Narrative): Narrative {
   return out;
 }
 
+/**
+ * Redacts a single compiled event for living-person privacy in `'public'` or `'private'` mode.
+ *
+ * @remarks
+ * In `'public'` mode, events whose participants are all living are dropped (`null`);
+ * mixed living/deceased events have living names scrubbed from titles and conflict notes,
+ * summaries replaced, and `place_id` and `photo_url` cleared.
+ *
+ * @param event - Compiled {@link ArchiveEvent} to evaluate.
+ * @param livingIds - Set of effective living person IDs.
+ * @param livingPattern - Pattern from {@link compileLivingNamePattern} for `'public'` scrubbing.
+ * @param mode - Target archive visibility mode (`'public'` or `'private'`).
+ * @param options - Optional privacy config and cloning controls.
+ * @returns Redacted event, or `null` when dropped in `'public'` mode.
+ */
 export function redactSingleEvent(
   event: ArchiveEvent,
   livingIds: ReadonlySet<string>,
@@ -127,6 +142,9 @@ export function redactSingleEvent(
   return copy;
 }
 
+/**
+ * Output of {@link applyPrivacyFilter} containing redacted collections and prose review flags.
+ */
 export interface PrivacyFilterResult<TPerson extends RawPerson> {
   people: TPerson[];
   events: ArchiveEvent[];
@@ -243,6 +261,28 @@ function applyPrivacyFilterCore<TPerson extends RawPerson>(
   };
 }
 
+/**
+ * Applies the Kinloom living-person privacy filter across people, events, and residence spans.
+ *
+ * @remarks
+ * Always run this filter before deriving residence spans, exporting GEDCOM files, or exposing
+ * records to unauthenticated `'public'` callers. In `'public'` mode, `reviewFlags` reports any
+ * deceased-only event title or summary that mentions a living person's name.
+ *
+ * @param people - Raw or compiled person records.
+ * @param events - Compiled events to redact or drop.
+ * @param residenceSpans - Derived residence spans to filter.
+ * @param mode - Target archive visibility mode (`'public'` or `'private'`).
+ * @param options - Optional privacy config, `referenceYear`, and `cloneInputs` flag.
+ * @returns {@link PrivacyFilterResult} with redacted people, events, spans, and review flags.
+ *
+ * @example
+ * ```ts
+ * const filtered = applyPrivacyFilter(people, events, spans, 'public', {
+ *   referenceYear: 2026,
+ * });
+ * ```
+ */
 export function applyPrivacyFilter(
   people: readonly Person[],
   events: readonly ArchiveEvent[],
@@ -274,6 +314,15 @@ export function applyPrivacyFilter(
   );
 }
 
+/**
+ * Filters media items to exclude any portrait, photo, or scan linked to a living person.
+ *
+ * @param media - Candidate {@link MediaItem} records.
+ * @param peopleById - Lookup map of people keyed by `id`.
+ * @param eventsById - Optional lookup map of events used to check `item.event_id` participants.
+ * @param options - Optional cloning and `stripLivingPortraits` flags (both default to `true`).
+ * @returns Filtered array of privacy-safe media items.
+ */
 export function filterMediaForPrivacy(
   media: readonly MediaItem[],
   peopleById: ReadonlyMap<string, Pick<RawPerson, 'id' | 'is_living' | 'full_name' | 'slug'>>,
@@ -334,6 +383,21 @@ export interface RedactNarrativeOptions {
   clone?: boolean | undefined;
 }
 
+/**
+ * Redacts a single narrative in `'public'` mode by stripping living person links and names.
+ *
+ * @remarks
+ * Returns an unmodified clone in `'private'` mode. In `'public'` mode, removes living IDs
+ * from `subject_person_id` and `person_ids` and scrubs living names from title, summary,
+ * and `body_md`.
+ *
+ * @param narrative - Narrative record to redact.
+ * @param livingIds - Set of effective living person IDs.
+ * @param livingPattern - Pattern from {@link compileLivingNamePattern}, or `null`.
+ * @param mode - Target archive visibility mode (`'public'` or `'private'`).
+ * @param options - Optional cloning control.
+ * @returns Redacted narrative record.
+ */
 export function redactSingleNarrative(
   narrative: Narrative,
   livingIds: ReadonlySet<string>,
@@ -365,6 +429,16 @@ export function redactSingleNarrative(
   return copy;
 }
 
+/**
+ * Applies {@link redactSingleNarrative} across an array of narratives for the target build mode.
+ *
+ * @param narratives - Narrative records to filter.
+ * @param livingIds - Set of effective living person IDs.
+ * @param livingPattern - Pattern from {@link compileLivingNamePattern}, or `null`.
+ * @param mode - Target archive visibility mode (`'public'` or `'private'`).
+ * @param options - Optional `cloneInputs` flag (default `true`).
+ * @returns Array of privacy-filtered narratives.
+ */
 export function filterNarrativesForPrivacy(
   narratives: readonly Narrative[],
   livingIds: ReadonlySet<string>,

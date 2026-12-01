@@ -1,42 +1,102 @@
 <!-- kinloom-admin-doc
 id: core-configuration
 title: Configuration Reference
-summary: Complete reference for kinloom.config.yaml, Cloudflare Worker bindings, environment variables, Google OAuth, magic-link email delivery, and optional plugins.
+summary: Complete reference for .dev.vars vs. wrangler.jsonc separation, binding vs. database_name disambiguation, kinloom.config.yaml, KinloomWorkerEnv, Google OAuth, magic-link email, and plugins.
 external_url: https://github.com/Tiberriver256/kinloom/blob/main/docs/admin/configuration.md
 -->
 
 # Configure a Kinloom archive
 
-This reference documents every key in `kinloom.config.yaml`, every Cloudflare Worker binding and environment variable in `KinloomWorkerEnv`, authentication provider setup, magic-link email delivery adapters, and optional built-in plugins.
+Kinloom (`Tiberriver256/kinloom`) separates archive metadata (`kinloom.config.yaml`), Cloudflare infrastructure bindings (`wrangler.jsonc`), and private credentials (`.dev.vars` locally and Cloudflare Wrangler secrets in production). This reference documents every configuration boundary, schema key, Worker binding, environment variable, sign-in provider, and optional built-in plugin.
+
+<!-- kinloom-section id=env-vs-wrangler-separator kind=configuration keywords=env,dev-vars,secrets,wrangler,security,pwgen -->
+## Separate local secrets from committed configuration
+
+Never store passwords, API keys, or session secrets in `wrangler.jsonc` or `kinloom.config.yaml`. Keep each setting in its designated layer:
+
+| Configuration layer | Committed to Git | Storage command or file | Description |
+| --- | --- | --- | --- |
+| Local development secrets | No (git-ignored) | `.dev.vars` (or `.env`) | Local values read by `npx wrangler dev` without touching Cloudflare. |
+| Production Worker secrets | No (encrypted in Cloudflare) | `npx wrangler secret put NAME` | Encrypted runtime secrets such as `SESSION_SECRET`, `GOOGLE_CLIENT_SECRET`, and `GEMINI_API_KEY`. |
+| Worker bindings and plain vars | Yes (private repo) | `wrangler.jsonc` | D1/R2/Assets bindings, `compatibility_date`, routes, and non-secret `vars` such as `ARCHIVE_MODE`. |
+| Archive metadata and privacy | Yes (private repo) | `kinloom.config.yaml` | Family display title, theme colors, lineage branches, map defaults, and living-person cutoff rules. |
+
+### Local `.dev.vars` template and safe secret characters
+
+When generating secrets or passwords, restrict values to alphanumeric characters (`A-Za-z0-9`) using `openssl rand -hex 32` or `pwgen -s 32 1`. Unescaped spaces, quotes, or `#` symbols can break `.dev.vars` and `.env` parsing.
+
+Create `.dev.vars` in your archive root using the horizontal separator below to keep required user settings separate from internal defaults:
+
+```dotenv
+# Required: 32+ alphanumeric characters used to sign session and OAuth cookies
+SESSION_SECRET=SESSION_SECRET_VALUE
+
+# Required: Archive owner email granted the admin role automatically on sign-in
+BOOTSTRAP_ADMIN_EMAIL=ADMIN_EMAIL
+
+# The values below this line do not need to be changed
+# ---------------------------------------------------------------------------
+# Default archive visibility ('private' requires sign-in; 'public' redacts living people)
+ARCHIVE_MODE=private
+
+# Default sender address used when SEND_EMAIL is bound
+EMAIL_FROM=noreply@example.com
+```
+
+Replace the following:
+
+- `SESSION_SECRET_VALUE`: A 32-character or longer random alphanumeric string generated with `openssl rand -hex 32`.
+- `ADMIN_EMAIL`: The archive owner email address (for example, `alex@example.com`).
+
+<!-- kinloom-section id=binding-vs-database-name kind=configuration keywords=binding,database_name,database_id,d1,r2,migrations -->
+## Distinguish `binding` from `database_name` in `wrangler.jsonc`
+
+Cloudflare Workers requires two distinct identifiers for each D1 database and R2 bucket. Renaming a `binding` breaks Kinloom at runtime, whereas `database_name` and `bucket_name` are your own Cloudflare resource names.
+
+| Property | Must stay fixed | Example value | Description |
+| --- | --- | --- | --- |
+| `d1_databases[].binding` | Yes (`"DB"`) | `"DB"` | Runtime property Kinloom reads on `env.DB`. Do not rename this value. |
+| `d1_databases[].database_name` | No (your choice) | `"alder-archive-db"` | Human-readable Cloudflare D1 database name passed to `npx wrangler d1` commands. |
+| `d1_databases[].database_id` | No (assigned by Cloudflare) | `"00000000-0000-4000-8000-000000000000"` | Immutable UUID returned when you run `npx wrangler d1 create`. |
+| `r2_buckets[].binding` | Yes (`"MEDIA_BUCKET"`) | `"MEDIA_BUCKET"` | Runtime property Kinloom reads on `env.MEDIA_BUCKET`. Do not rename this value. |
+| `r2_buckets[].bucket_name` | No (your choice) | `"alder-archive-media"` | Cloudflare R2 bucket name created with `npx wrangler r2 bucket create`. |
+
+Always pass `database_name` (not `binding`) when invoking `npx wrangler d1 migrations` commands directly so migrations never target the wrong database:
+
+```bash
+npx wrangler d1 migrations list D1_DATABASE_NAME --remote
+npx wrangler d1 migrations apply D1_DATABASE_NAME --remote
+```
 
 <!-- kinloom-section id=kinloom-config-yaml kind=configuration keywords=config,yaml,schema,brand,privacy,wiki,map -->
 ## `kinloom.config.yaml` reference
 
-Kinloom validates `kinloom.config.yaml` against `KinloomSiteConfigSchema` (`packages/core/src/schemas/config.ts`). Every key and default value is listed below.
+Kinloom validates `kinloom.config.yaml` against `KinloomSiteConfigSchema` (`packages/core/src/schemas/config.ts`). Every supported key and default value appears in the tables below.
 
 ### Top-level and `site` keys
 
-| Key | Type | Required / Default | Description |
+| Key | Type | Required or default | Description |
 | --- | --- | --- | --- |
 | `schemaVersion` | `1` | Default `1` | Configuration schema version literal. |
-| `site.title` | `string` | Required | Public or private archive display title (for example `"Alder Family Archive"`). |
-| `site.familyName` | `string` | Required | Primary family surname or lineage label (for example `"Alder"`). |
-| `site.gedcomSourceName` | `string` (`^[A-Z0-9_]+$`) | Required | Uppercase GEDCOM `SOUR` identifier stamped on GEDCOM exports (for example `"ALDER_ARCHIVE"`). |
+| `site.title` | `string` | Required | Public or private archive display title (for example, `"Alder Family Archive"`). |
+| `site.familyName` | `string` | Required | Primary family surname or lineage label (for example, `"Alder"`). |
+| `site.gedcomSourceName` | `string` (`^[A-Z0-9_]+$`) | Required | Uppercase GEDCOM `SOUR` identifier stamped on GEDCOM exports (for example, `"ALDER_ARCHIVE"`). |
 | `site.description` | `string` | Optional | Short archive summary used in metadata and Open Graph descriptions. |
 | `site.footerCredit` | `string` | Default `"Built with Kinloom"` | Attribution text rendered in the page footer when `brand.showFooterCredit` is `true`. |
 | `defaultBranchId` | `string` | Optional | Branch ID selected by default in tree and directory views. |
 | `featuredDocumentId` | `string` | Optional | Source or media ID highlighted on the archive home page. |
+| `tutorials` | `SiteTutorialsConfig` | Optional | Optional interactive tutorial and onboarding guide configuration. |
 | `plugins` | `string[]` | Optional | Explicit list of CLI plugin module paths or package specifiers to load alongside `extensions/*/cli.mjs`. |
 | `extensions` | `Record<string, unknown>` | Optional | Archive-specific extension configuration passed through to custom plugins. |
 
 ### `theme` and `brand` keys
 
-| Key | Type | Required / Default | Description |
+| Key | Type | Required or default | Description |
 | --- | --- | --- | --- |
-| `theme.accent` | 6-digit hex | Optional | Primary light-theme accent color (for example `"#7A4612"`). |
+| `theme.accent` | 6-digit hex | Optional | Primary light-theme accent color (for example, `"#7A4612"`). |
 | `theme.accentDark` | 6-digit hex | Optional | Optional dark-theme accent color override. |
 | `brand.siteName` | `string` | Optional | Short site name for web manifest and Open Graph tags. |
-| `brand.title` | `string` | Optional | Title override for generated brandkit icons, web manifest, and Open Graph cards (`kinloom brandkit` auto-detects `./kinloom.config.yaml` unless `--no-config` is passed). |
+| `brand.title` | `string` | Optional | Title override for generated brandkit icons, web manifest, and Open Graph cards. |
 | `brand.subtitle` | `string` | Optional | Subtitle line on the generated Open Graph card. |
 | `brand.metadataLine` | `string` | Optional | Monospace metadata line on the generated Open Graph card. |
 | `brand.accent` | 6-digit hex | Optional | Accent override for brandkit card and icon rendering. |
@@ -52,12 +112,12 @@ Kinloom validates `kinloom.config.yaml` against `KinloomSiteConfigSchema` (`pack
 
 ### Lineage, map, and timeline keys
 
-| Key | Type | Required / Default | Description |
+| Key | Type | Required or default | Description |
 | --- | --- | --- | --- |
-| `branches[]` | `BranchConfig[]` | Default `[]` | Lineage branch definitions (`id`, `label`, optional `description`, `surnames[]`, `lineageGroups[]`, `supportsDirectMode` default `true`). |
-| `lineageSections[]` | `LineageSectionConfig[]` | Default `[]` | Grouped sections on the People Directory (`id`, `title`, optional `subtitle`, `lineageGroups[]`, optional `branchId`). |
-| `featuredKinshipPairs[]` | `FeaturedKinshipPair[]` | Default `[]` | Preset relationship lookups on the Kinship page (`fromId`, `toId`, `label`, optional `note`). |
-| `migrationEras[]` | `MigrationEraConfig[]` | Default `[]` | Named geographic and chronological eras on the Migration Map (`id`, `label`, optional `description`, `color`, `minLat`, `maxLat`, `minLng`, `maxLng`, `startYear`, `endYear`). |
+| `branches[]` | `BranchConfig[]` | Default `[]` | Lineage branch definitions (`id`, `label`, `description`, `surnames[]`, `lineageGroups[]`, `supportsDirectMode`). |
+| `lineageSections[]` | `LineageSectionConfig[]` | Default `[]` | Grouped sections on the People Directory (`id`, `title`, `subtitle`, `lineageGroups[]`, `branchId`). |
+| `featuredKinshipPairs[]` | `FeaturedKinshipPair[]` | Default `[]` | Preset relationship lookups on the Kinship page (`fromId`, `toId`, `label`, `note`). |
+| `migrationEras[]` | `MigrationEraConfig[]` | Default `[]` | Named geographic and chronological eras on the Migration Map (`id`, `label`, coordinates, and year bounds). |
 | `mapDefaults.centerLat` | `number` (`-90..90`) | Default `38.5` | Initial map center latitude. |
 | `mapDefaults.centerLng` | `number` (`-180..180`) | Default `-96.0` | Initial map center longitude. |
 | `mapDefaults.zoom` | `number` (`1..18`) | Default `4` | Initial map zoom level. |
@@ -67,10 +127,10 @@ Kinloom validates `kinloom.config.yaml` against `KinloomSiteConfigSchema` (`pack
 
 ### `privacy` and `wiki` keys
 
-| Key | Type | Required / Default | Description |
+| Key | Type | Required or default | Description |
 | --- | --- | --- | --- |
 | `privacy.livingCutoffYears` | `integer` (`1..150`) | Default `101` | Cutoff age in years used to treat undated-death records as deceased (`birthYear <= referenceYear - livingCutoffYears`). |
-| `privacy.referenceYear` | `integer` (`1900..2200`) | Optional | Optional fixed reference year for deterministic privacy compilation (defaults to current UTC year at runtime). |
+| `privacy.referenceYear` | `integer` (`1900..2200`) | Optional | Fixed reference year for deterministic privacy compilation (defaults to current UTC year at runtime). |
 | `privacy.privateModeShowsBirthYear` | `boolean` | Default `true` | Shows birth year only (never month or day) for living relatives on private archives. |
 | `privacy.stripLivingPortraits` | `boolean` | Default `true` | Strips portraits and media counts from living person records. |
 | `privacy.stripLivingResidenceSpans` | `boolean` | Default `true` | Omits residence spans linked to living people. |
@@ -84,153 +144,207 @@ Kinloom validates `kinloom.config.yaml` against `KinloomSiteConfigSchema` (`pack
 
 `createCloudflareWorker` reads bindings, plain text vars, and Wrangler secrets from `KinloomWorkerEnv` (`packages/worker/src/types.ts`).
 
-### Worker bindings (`wrangler.jsonc`)
+### Worker bindings in `wrangler.jsonc`
 
-| Binding | Type | Required | Purpose |
+| Binding | Type | Required | Description |
 | --- | --- | --- | --- |
-| `DB` | D1 Database | Yes | Stores entities, kinship edges, append-only revisions, users, invites, magic links, agent tokens, talk comments, plugin settings, and plugin tables. |
-| `MEDIA_BUCKET` | R2 Bucket | Yes | Stores content-addressed uploaded media (`media/<sha256>.<ext>`), source scans, and the compiled `compiled/archive.json` bundle cache. |
-| `ASSETS` | Static Assets (`Fetcher`) | Recommended | Serves the built Vite SPA (`dist/`) with `run_worker_first: true` so the Worker enforces authentication and security headers on `/api/*`, `/media/*`, `/sources/*`, and `/data/*`. |
-| `BROWSER` | Cloudflare Browser Run (`BrowserRunBinding`) | Optional | Renders print-ready book PDFs via `env.BROWSER.quickAction('pdf', ...)` with zero API token when `createBookPublishingServerPlugin()` is registered (declare `"browser": { "binding": "BROWSER" }` and set `compatibility_date >= "2026-03-24"` in `wrangler.jsonc`). |
-| `SEND_EMAIL` | Cloudflare Email Service (`SendEmailBinding`) | Optional | Sends one-time magic-link sign-in emails through the built-in `CloudflareEmailSender`. |
+| `DB` | D1 Database | Yes | Stores entities, kinship edges, revisions, users, invites, magic links, agent tokens, talk comments, and plugin tables. |
+| `MEDIA_BUCKET` | R2 Bucket | Yes | Stores content-addressed media (`media/<sha256>.<ext>`), source scans, and the `compiled/archive.json` bundle cache. |
+| `ASSETS` | Static Assets (`Fetcher`) | Recommended | Serves the built Vite SPA (`dist/`) with `run_worker_first: true` so the Worker enforces authentication and headers. |
+| `BROWSER` | Cloudflare Browser Run | Optional | Renders book PDFs via `env.BROWSER.quickAction('pdf', ...)` when `compatibility_date >= "2026-03-24"`. |
+| `SEND_EMAIL` | Cloudflare Email Service | Optional | Sends one-time magic-link sign-in emails through the built-in `CloudflareEmailSender`. |
 
-### Secrets and environment variables
+### Core authentication and archive variables
 
-Store secrets with `npx wrangler secret put <NAME>`. Store non-secret variables under `"vars"` in `wrangler.jsonc`.
-
-| Variable | Kind | Required / Default | Purpose |
+| Variable | Kind | Required or default | Description |
 | --- | --- | --- | --- |
-| `SESSION_SECRET` | Secret | Required (min 16 chars; use 32+ random bytes) | Signs HMAC session cookies and OAuth state cookies. |
-| `BOOTSTRAP_ADMIN_EMAIL` | Secret or Var | Optional (recommended) | Email address granted the `admin` role automatically on sign-in. |
-| `ARCHIVE_MODE` | Var | Default `'private'` (`'private'` or `'public'`) | Controls whether anonymous visitors can read the redacted archive (`public`) or must authenticate (`private`). |
-| `GOOGLE_CLIENT_ID` | Secret or Var | Optional | Google OAuth 2.0 Web Client ID. Enables Google sign-in when paired with `GOOGLE_CLIENT_SECRET`. |
+| `SESSION_SECRET` | Secret | Required (min 16 chars; use 32+ bytes) | Signs HMAC session cookies and OAuth state cookies. |
+| `BOOTSTRAP_ADMIN_EMAIL` | Secret or var | Optional (recommended) | Email address granted the `admin` role automatically on sign-in. |
+| `ARCHIVE_MODE` | Var | Default `'private'` (`'private'` or `'public'`) | Controls whether anonymous visitors read the redacted archive (`public`) or must authenticate (`private`). |
+| `GOOGLE_CLIENT_ID` | Secret or var | Optional | Google OAuth 2.0 Web Client ID paired with `GOOGLE_CLIENT_SECRET`. |
 | `GOOGLE_CLIENT_SECRET` | Secret | Optional | Google OAuth 2.0 Web Client Secret. |
-| `EMAIL_FROM` | Var | Optional (`DEFAULT_EMAIL_FROM` fallback) | Verified sender email address used by `CloudflareEmailSender` (for example `noreply@archive.example.test`). Set this to an address on your own verified sending domain. |
+| `EMAIL_FROM` | Var | Optional (`DEFAULT_EMAIL_FROM` fallback) | Verified sender email address used by `CloudflareEmailSender` (for example, `noreply@example.com`). |
+| `SITE_ORIGIN` | Var | Optional | Canonical HTTPS origin (for example, `https://archive.example.com`) used as fallback origin metadata. |
+
+### Optional pronunciation, diagnostics, and auto-update variables
+
+| Variable | Kind | Required or default | Description |
+| --- | --- | --- | --- |
 | `GEMINI_API_KEY` | Secret | Optional | Enables on-demand pronunciation audio synthesis via `GeminiPronunciationAudioGenerator`. |
 | `GEMINI_TTS_MODEL` | Var | Default `'gemini-3.8-flash-tts'` | Gemini TTS model ID for `GeminiPronunciationAudioGenerator`. |
+| `GOOGLE_CLOUD_TTS_API_KEY` | Secret | Optional | API key for Google Cloud Chirp 3 HD pronunciation synthesis. |
+| `GCP_PROJECT_ID` | Var | Optional | Google Cloud project ID paired with `GOOGLE_CLOUD_TTS_API_KEY`. |
+| `CHIRP3_HD_VOICE` | Var | Optional | Voice name override for Chirp 3 HD pronunciation synthesis. |
 | `CF_WEB_ANALYTICS_TOKEN` | Var | Optional | Token used when configuring Cloudflare Web Analytics via `createWorkersObservabilityPlugin`. |
 | `KINLOOM_BUILD_SHA` | Var | Optional | Git commit SHA surfaced in `/admin` System Diagnostics (`GET /api/admin/system`). |
 | `KINLOOM_BUILD_TIMESTAMP` | Var | Optional | ISO-8601 build timestamp surfaced in `/admin` System Diagnostics. |
 | `KINLOOM_COMPATIBILITY_DATE` | Var | Optional | Workers `compatibility_date` surfaced in `/admin` System Diagnostics. |
+| `KINLOOM_SITE_CONFIG_JSON` | Var | Optional | JSON runtime override for `siteConfig` in self-contained Worker update deployments. |
+| `KINLOOM_DEPLOY_HOOK_URL` | Secret or var | Optional | Webhook URL triggered by automatic updates when custom server plugins require a repository rebuild. |
+| `CLOUDFLARE_ACCOUNT_ID` | Secret or var | Optional | Cloudflare account ID used by automated Worker self-updates. |
+| `CLOUDFLARE_WORKER_SCRIPT_NAME` | Secret or var | Optional | Cloudflare Worker script name targeted by automated self-updates. |
+| `CLOUDFLARE_WORKERS_API_TOKEN` | Secret | Optional | Scoped Cloudflare API token used by automated Worker self-updates. |
 
 <!-- kinloom-section id=google-oauth-setup kind=configuration keywords=oauth,google,pkce,callback,auth -->
 ## Configure Google OAuth 2.0 (PKCE)
 
-Kinloom implements OAuth 2.0 Authorization Code flow with PKCE (`S256`) and a short-lived signed state cookie (`__Host-kinloom_oauth`, 10-minute TTL).
+Kinloom implements the OAuth 2.0 Authorization Code flow with PKCE (`S256`) and a short-lived signed state cookie (`__Host-kinloom_oauth`, 10-minute TTL).
 
-1. In Google Cloud Console, open **APIs & Services** and select **Credentials**.
-2. Create an **OAuth client ID** of type **Web application**.
-3. Under **Authorized JavaScript origins**, add your archive origin:
-
-```text
-https://archive.example.test
-```
-
-4. Under **Authorized redirect URIs**, add the exact callback path:
+1. In Google Cloud Console, go to **APIs & Services** > **Credentials**.
+2. Select **Create credentials** > **OAuth client ID**, then select **Web application**.
+3. Under **Authorized JavaScript origins**, enter your archive origin and under **Authorized redirect URIs**, enter the exact callback URL:
 
 ```text
-https://archive.example.test/api/auth/google/callback
+Origin:       https://ARCHIVE_DOMAIN
+Redirect URI: https://ARCHIVE_DOMAIN/api/auth/google/callback
 ```
 
-5. Store the client credentials as Wrangler secrets:
+Replace `ARCHIVE_DOMAIN` with your deployed archive hostname (for example, `archive.example.com`).
+
+4. Store the generated client credentials as Cloudflare Wrangler secrets:
 
 ```bash
 npx wrangler secret put GOOGLE_CLIENT_ID
 npx wrangler secret put GOOGLE_CLIENT_SECRET
 ```
 
-6. Redeploy with `npx wrangler deploy`, then verify `GET /api/auth/me` reports `authProviders.google: true` and test signing in with `BOOTSTRAP_ADMIN_EMAIL`.
+5. Redeploy with `npx wrangler deploy`, request `GET https://ARCHIVE_DOMAIN/api/auth/me`, and confirm `authProviders.google` is `true`.
 
 Only Google accounts with `email_verified: true` can sign in. Accounts that are neither `BOOTSTRAP_ADMIN_EMAIL`, already enrolled in `users`, nor holding an active family invite cookie receive HTTP `403 INVITE_REQUIRED`.
 
 <!-- kinloom-section id=magic-link-email kind=configuration keywords=email,magic-link,send_email,cloudflare-email,resend -->
 ## Configure magic-link email delivery
 
-Magic links expire after 15 minutes, are single-use, and are rate-limited to 10 requests per hour per email address. Kinloom returns a constant HTTP `202` response for unenrolled email addresses to prevent email enumeration.
-
-You can deliver magic links with the built-in Cloudflare Email Service binding or with a custom HTTP `EmailSender` adapter such as Resend.
+Magic links expire after 15 minutes, are single-use, and are rate-limited to 10 requests per hour per email address. Kinloom returns HTTP `202` for unenrolled email addresses to prevent email enumeration.
 
 ### Option 1: Built-in Cloudflare Email Service (`SEND_EMAIL`)
 
 `@kinloom/worker` wires `CloudflareEmailSender` automatically when you declare a `send_email` binding named `SEND_EMAIL` in `wrangler.jsonc`.
 
-1. Enable Email Routing / Email Sending on your domain in Cloudflare and verify your sending domain.
+> **Warning:** On the Cloudflare Workers Free plan, Cloudflare Email Service delivers mail only to verified destination addresses on your account and rejects other recipients with `E_RECIPIENT_PLAN_RESTRICTED` (surfaced as HTTP `502 EMAIL_RECIPIENT_NOT_ALLOWED`). Upgrade to Workers Paid to email arbitrary relatives, or use Option 2 below.
+
+1. In the Cloudflare dashboard, enable Email Routing or Email Sending on your domain and verify your sending domain.
 2. Add `send_email` and `EMAIL_FROM` to `wrangler.jsonc`:
 
 ```jsonc
 {
-	"send_email": [
-		{
-			"name": "SEND_EMAIL"
-		}
-	],
-	"vars": {
-		"ARCHIVE_MODE": "private",
-		"EMAIL_FROM": "noreply@archive.example.test"
-	}
+  "send_email": [
+    {
+      "name": "SEND_EMAIL"
+    }
+  ],
+  "vars": {
+    "ARCHIVE_MODE": "private",
+    "EMAIL_FROM": "FROM_EMAIL"
+  }
 }
 ```
 
-3. Redeploy with `npx wrangler deploy`.
+Replace `FROM_EMAIL` with a verified sender address on your domain (for example, `noreply@example.com`).
 
-**Workers Free plan restriction (`E_RECIPIENT_PLAN_RESTRICTED`):** On the Cloudflare Workers Free plan, Cloudflare Email Service delivers mail only to verified destination addresses on your account and rejects other recipients with `E_RECIPIENT_PLAN_RESTRICTED` (surfaced by Kinloom as HTTP `502 EMAIL_RECIPIENT_NOT_ALLOWED`). Upgrade to a Cloudflare Workers Paid plan to send to arbitrary family email addresses, or use a custom HTTP `EmailSender` adapter below.
+3. Redeploy with `npx wrangler deploy`.
 
 ### Option 2: Custom Resend (or HTTP) `EmailSender` adapter
 
-Implement `@kinloom/core`'s `EmailSender` interface and pass it into `createCloudflareWorker({ siteConfig, emailSender })`. Store `RESEND_API_KEY` with `npx wrangler secret put RESEND_API_KEY`.
+Implement the `EmailSender` interface from `@kinloom/core` and pass it into `createCloudflareWorker({ siteConfig, emailSender })`. Store your API key with `npx wrangler secret put RESEND_API_KEY`:
 
 ```ts
 import type { EmailSender } from '@kinloom/core';
-import { createCloudflareWorker, type KinloomWorkerEnv } from '@kinloom/worker';
+import {
+  createCloudflareWorker,
+  type KinloomWorkerEnv,
+} from '@kinloom/worker';
 import { siteConfig } from './siteConfig.js';
 
 interface ArchiveEnv extends KinloomWorkerEnv {
-	RESEND_API_KEY?: string;
+  RESEND_API_KEY?: string;
 }
 
-function createResendEmailSender(apiKey: string, fromEmail: string): EmailSender {
-	return {
-		adapterKind: 'resend',
-		async sendMagicLink({ toEmail, siteTitle, magicLinkUrl, expiresMinutes }) {
-			const response = await fetch('https://api.resend.com/emails', {
-				method: 'POST',
-				headers: {
-					authorization: `Bearer ${apiKey}`,
-					'content-type': 'application/json',
-				},
-				body: JSON.stringify({
-					from: `${siteTitle} <${fromEmail}>`,
-					to: [toEmail],
-					subject: `Sign in to ${siteTitle}`,
-					text: `Open this one-time link to sign in (expires in ${expiresMinutes} minutes):\n\n${magicLinkUrl}`,
-				}),
-			});
-			if (!response.ok) {
-				throw new Error(`Resend API error: HTTP ${response.status}`);
-			}
-		},
-	};
+function createResendEmailSender(
+  apiKey: string,
+  fromEmail: string
+): EmailSender {
+  return {
+    adapterKind: 'resend',
+    async sendMagicLink({
+      toEmail,
+      siteTitle,
+      magicLinkUrl,
+      expiresMinutes,
+    }) {
+      const response = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${apiKey}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: `${siteTitle} <${fromEmail}>`,
+          to: [toEmail],
+          subject: `Sign in to ${siteTitle}`,
+          text:
+            `Open this one-time link to sign in ` +
+            `(expires in ${expiresMinutes} minutes):\n\n${magicLinkUrl}`,
+        }),
+      });
+      if (!response.ok) {
+        throw new Error(`Resend API error: HTTP ${response.status}`);
+      }
+    },
+  };
 }
 
 export default {
-	fetch(request: Request, env: ArchiveEnv, ctx?: ExecutionContext): Promise<Response> {
-		const emailSender = env.RESEND_API_KEY
-			? createResendEmailSender(env.RESEND_API_KEY, env.EMAIL_FROM ?? 'noreply@archive.example.test')
-			: undefined;
-		return createCloudflareWorker({ siteConfig, emailSender }).fetch(request, env, ctx);
-	},
+  fetch(
+    request: Request,
+    env: ArchiveEnv,
+    ctx?: ExecutionContext
+  ): Promise<Response> {
+    const emailSender = env.RESEND_API_KEY
+      ? createResendEmailSender(
+          env.RESEND_API_KEY,
+          env.EMAIL_FROM ?? 'noreply@example.com'
+        )
+      : undefined;
+    return createCloudflareWorker({ siteConfig, emailSender }).fetch(
+      request,
+      env,
+      ctx
+    );
+  },
 };
 ```
 
 <!-- kinloom-section id=optional-plugins-and-settings kind=configuration keywords=plugins,observability,plugin-settings,open-finance,book-publishing,recipes,audio,pronunciation -->
 ## Enable optional built-in plugins and runtime settings
 
-Every optional Kinloom plugin is disabled by default so unconfigured archives expose zero extra routes, scripts, or UI controls. Register plugins in `createCloudflareWorker({ siteConfig, plugins: [...] })` and `<KinloomApp plugins={[...]} />`, then manage their runtime settings and write-only API keys inside `/admin` under **Plugins & Integrations**.
+Every optional Kinloom plugin is disabled by default so unconfigured archives expose zero extra routes, scripts, or UI controls. Register plugins in `createCloudflareWorker` and `<KinloomApp />`, then go to `/admin` > **Plugins & Integrations** to manage runtime settings and write-only API keys.
 
-- **Workers Observability, Security Telemetry, Web Analytics, and Page Visit Stats:** Enable `createWorkersObservabilityPlugin()` and `createPageVisitStatsPlugin()` (`0005_page_visit_stats.sql`) for privacy-safe JSON request logs, `Server-Timing`, WAF guidance, and aggregate visit counts. See [Cloudflare Workers observability](../observability.md).
-- **Declarative Plugin Settings (`settingsSchema`):** Non-secret plugin settings persist in `plugin_settings`, and write-only secrets persist in `plugin_setting_secrets` (`0004_plugin_settings.sql`) and are never echoed back in plain text. See [Declarative plugin settings schema](../plugin-settings.md).
-- **Open Finance and Donations:** Publish a transparent hosting cost ledger and strictly allowlisted external donation links with `createOpenFinancePlugin()`. See [Open Finance plugin](../open-finance.md).
-- **Hardcover Book Publishing:** Compile landscape hardcover interior and cover PDFs and request print-on-demand quotes with `createBookPublishingServerPlugin()`, `createBookPublishingPlugin()`, and `createBookPublishingCliPlugin()`. Bind `"browser": { "binding": "BROWSER" }` with `compatibility_date >= "2026-03-24"` in `wrangler.jsonc` for zero-token `env.BROWSER` PDF rendering. See [Book publishing plugin](../book-publishing.md).
-- **Family Recipes:** Enable `createRecipesServerPlugin()` and `createRecipesUiPlugin()` to add `/recipes` and ancestor-linked recipe cards. Apply `0006_plugin_migrations.sql` and run `kinloom migrate --remote --plugin-migrations` for the `recipes` namespace (`plugin_recipes_*` tables).
-- **Pronunciation Guide:** Register `createPronunciationPlugin()` to configure Gemini, OpenAI-compatible GPU speech, or Chirp 3 HD TTS backends in `/admin`. Run `kinloom pronounce audit` and `kinloom pronounce synth` from `@kinloom/cli`. For self-hosted GPU TTS, see [Colab GPU TTS](../colab-gpu-tts.md).
-- **Narrative Audio:** Register `createNarrativeAudioPlugin()` in `@kinloom/ui` to attach inline audio narration players to deceased-person biographies and family stories generated with `kinloom narrative-audio`.
+- **Workers Observability and Page Visit Stats:** Enable `createWorkersObservabilityPlugin()` and `createPageVisitStatsPlugin()` (`0005_page_visit_stats.sql`) for privacy-safe JSON request logs, `Server-Timing`, and aggregate visit counts. See [Cloudflare Workers observability](../observability.md).
+- **Declarative Plugin Settings (`settingsSchema`):** Non-secret plugin settings persist in `plugin_settings`, while write-only secrets persist in `plugin_setting_secrets` (`0004_plugin_settings.sql`). See [Declarative plugin settings schema](../plugin-settings.md).
+- **Open Finance and Donations:** Publish a hosting cost ledger and allowlisted donation links with `createOpenFinancePlugin()`. See [Open Finance plugin](../open-finance.md).
+- **Hardcover Book Publishing:** Compile landscape hardcover interior and cover PDFs with `createBookPublishingServerPlugin()`, `createBookPublishingPlugin()`, and `createBookPublishingCliPlugin()`. Bind `"browser": { "binding": "BROWSER" }` with `compatibility_date >= "2026-03-24"` in `wrangler.jsonc`. See [Book publishing plugin](../book-publishing.md).
+- **Family Recipes:** Enable `createRecipesServerPlugin()` and `createRecipesUiPlugin()` to add `/recipes` and ancestor-linked recipe cards, then run `npx kinloom migrate --remote --plugin-migrations ./migrations/plugins`.
+- **Pronunciation Guide:** Register `createPronunciationPlugin()` to configure Gemini, OpenAI-compatible GPU speech, or Chirp 3 HD TTS backends in `/admin`. For self-hosted GPU TTS, see [Colab GPU TTS](../colab-gpu-tts.md).
+- **Narrative Audio:** Register `createNarrativeAudioPlugin()` in `@kinloom/ui` to attach inline audio narration players generated with `npx kinloom narrative-audio`.
+
+## Related topics
+
+- [Install and deploy a Kinloom archive](./installation.md): Prerequisites, Cloudflare Free vs. Paid limits, 3-Step Quickstart, and post-installation verification.
+- [Access control and living-person privacy](./access-and-privacy.md): Roles, invites, private vs. public modes, and privacy audits.
+- [Operations, backups, and upgrades](./operations.md): Syncing YAML and media, automated backups, disaster recovery, and lockstep upgrades.
+- [Troubleshooting and diagnostics](./troubleshooting.md): Reading `/admin` System Diagnostics and resolving HTTP and CLI errors.
+
+## Troubleshooting
+
+Stream live Worker logs with `npx wrangler tail` to inspect authentication, binding, or email delivery errors in real time:
+
+```bash
+npx wrangler tail
+```
+
+- **"503 AUTH_PROVIDER_UNCONFIGURED"**: Either `GOOGLE_CLIENT_ID` or `GOOGLE_CLIENT_SECRET` is missing. Set both with `npx wrangler secret put` and redeploy with `npx wrangler deploy`.
+- **"400 INVALID_OAUTH_STATE"**: Sign-in started on one hostname (such as `*.workers.dev`) and returned on a custom domain, or more than 10 minutes elapsed. Confirm your Google Cloud Console redirect URI matches `https://archive.example.com/api/auth/google/callback` and retry sign-in.
+- **"502 EMAIL_RECIPIENT_NOT_ALLOWED"** (`"E_RECIPIENT_PLAN_RESTRICTED"`): Your account is on the Cloudflare Workers Free plan, which restricts `SEND_EMAIL` to verified account addresses. Upgrade to Workers Paid or configure a custom HTTP `EmailSender` adapter.
+- **"503 EMAIL_SENDER_UNCONFIGURED"**: Neither a `SEND_EMAIL` binding in `wrangler.jsonc` nor a custom `emailSender` in `src/worker.ts` is configured. Add one and redeploy.
+- **"Cannot read properties of undefined (reading 'prepare')"**: The D1 `binding` in `wrangler.jsonc` was renamed from `"DB"`. Restore `"binding": "DB"` while keeping your custom `database_name`, then redeploy.

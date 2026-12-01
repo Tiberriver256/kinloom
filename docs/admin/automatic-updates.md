@@ -1,49 +1,115 @@
+<!-- kinloom-admin-doc
+id: core-automatic-updates
+title: Automatic Updates and Rollback
+summary: Admin Panel updates with zero GitHub write-back, TUF-inspired release verification, pre-update backup checkpoints, additive migrations, rollback, and static GitHub Pages auto-PR updates.
+external_url: https://github.com/Tiberriver256/kinloom/blob/main/docs/admin/automatic-updates.md
+-->
+
 # Automatic updates, Admin Panel upgrades, and rollback
 
-Kinloom is built for family archive stewards who hobby in tech. Updates are designed to be **boring, reversible, and safe for your family data**, without ever requiring a live server to hold GitHub write tokens or push code back to GitHub.
+Kinloom (`Tiberriver256/kinloom`, the open-source, privacy-first, local-first collaborative family archive wiki and genealogy research toolkit) designs updates to be **boring, reversible, and safe for family archive data**. A live Kinloom server never holds GitHub write tokens and never pushes code back to GitHub.
 
-## Two deployment modes, one safety model
+## Compare live server and static site update modes
 
-| Deployment mode | How updates run | GitHub write token on live server? | Rollback path |
-| --- | --- | --- | --- |
-| **Live server** (Cloudflare Workers + D1/R2 or Node) | Directly from the **Admin Panel** (`/admin` → **Updates & Rollback**) or on a scheduled auto-update policy | **Never** — reads signed release metadata over HTTPS only | Automatic rollback if post-update health check fails, plus 1-click **Restore** from any saved checkpoint |
-| **Static site** ("no backend" on GitHub Pages) | Automated weekly GitHub Actions workflow (`.github/workflows/kinloom-auto-update.yml`) opens a verified Pull Request | Not applicable (no live backend) | Click **Revert** on the merged Pull Request in GitHub (`data/*.yaml` stays untouched) |
+| Deployment mode | How updates run | GitHub write token on live server | Rollback path | Description |
+| --- | --- | --- | --- | --- |
+| **Live server** (Cloudflare Workers + D1/R2 or Node) | From the Admin Panel (**Updates & Rollback**) or on a scheduled auto-update policy | Never (reads signed release metadata over HTTPS only) | Automatic rollback on health-probe failure, plus single-action **Restore** from any saved checkpoint | Full-stack deployment backed by `SiteUpdateService` and D1/R2 checkpoints. |
+| **Static site** (GitHub Pages without backend) | Weekly GitHub Actions workflow (`.github/workflows/kinloom-auto-update.yml`) opens a verified Pull Request | None (no live backend) | Select **Revert** on the merged Pull Request in GitHub (`data/*.yaml` stays untouched) | Static bundle rebuilt by GitHub Actions on branch `kinloom/auto-update`. |
 
-## Live server updates (Admin Panel)
+## How live server updates run in the Admin Panel
 
-Every update applied from the Admin Panel or automatic policy runs through a 6-stage pipeline implemented in `SiteUpdateService` (`packages/server/src/services/siteUpdateService.ts`), backed in production by `D1SiteUpdateAdapter` (`packages/worker/src/adapters/d1SiteUpdateStore.ts`) wired into `createCloudflareWorker`:
+Every update applied from the Admin Panel or scheduled policy runs through a six-stage pipeline in `SiteUpdateService` (`packages/server/src/services/siteUpdateService.ts`), backed in production by `D1SiteUpdateAdapter` (`packages/worker/src/adapters/d1SiteUpdateStore.ts`) wired into `createCloudflareWorker`.
 
 1. **Preflight checks:** Verifies database and storage health, backup readiness, zero GitHub write-back posture, and release metadata.
 2. **TUF-inspired release verification (`verifyReleaseSafety`):**
-   - Rejects non-HTTPS or non-allowlisted release/provenance origins (SSRF/MITM protection).
-   - Enforces strictly monotonic SemVer upgrades on apply (blocks rollback attacks).
+   - Rejects non-HTTPS or non-allowlisted release and provenance origins (SSRF and MITM protection).
+   - Enforces strictly monotonic SemVer upgrades on apply (blocks downgrade attacks).
    - Enforces release metadata freshness (blocks freeze attacks).
    - Validates SHA-256 digests and SLSA v1 provenance (`*.intoto.jsonl`).
-3. **Automatic pre-update safety checkpoint:** Saves a checkpoint record (`site_update_checkpoints` in D1 migration `0009_site_updates.sql`) and writes a JSON snapshot into R2 (`backups/updates/<checkpoint_id>.json`) capturing the installed version, target version, head revision ID, entity count, schema migration level, and D1 Time Travel bookmark before any change runs.
-4. **Additive expand-and-contract migrations:** Schema updates are strictly backward-compatible (`CREATE TABLE IF NOT EXISTS` / additive columns) so rolling back application code never breaks your database. If a migration fails, the update halts safely before swapping the runtime.
-5. **Apply release:** Switches the runtime to the verified target version via the host's `SiteUpdatePort` adapter (or `siteUpdateDeployHook` on Cloudflare Workers).
-6. **Post-update health check & automatic rollback:** Verifies API, bundle, and auth health immediately after apply. If the probe fails and **Automatically roll back on health failure** is enabled (on by default), Kinloom automatically restores the previous version from the pre-update checkpoint and records every step in `site_update_runs`.
+3. **Automatic pre-update safety checkpoint:** Saves a checkpoint record in `site_update_checkpoints` (created by D1 migrations `0009_site_updates.sql` and `0010_site_update_runtime.sql`) and writes a JSON snapshot into R2 at `backups/updates/CHECKPOINT_ID.json` capturing the installed version, target version, head revision ID, entity count, schema migration level, and D1 Time Travel bookmark before any change runs.
+4. **Additive expand-and-contract migrations:** Schema updates remain backward-compatible (`CREATE TABLE IF NOT EXISTS` and additive columns) so rolling back application code never breaks your database. If a migration fails, the update halts before swapping the runtime.
+5. **Apply release:** Switches the runtime to the verified target version through the host's `SiteUpdatePort` adapter (or `siteUpdateDeployHook` on Cloudflare Workers).
+6. **Post-update health check and automatic rollback:** Verifies API, bundle, and auth health immediately after apply. If the probe fails and **Automatically roll back on health failure** is turned on (enabled by default), Kinloom restores the previous version from the pre-update checkpoint and records every step in `site_update_runs`.
 
-### Automatic update policies
+### Admin update API endpoints
 
-In `/admin` → **Updates & Rollback**, admins choose one of three cadences:
+All update endpoints require an authenticated `admin` session (enforced by `requireMinRole` and `enforceCsrfOrigin` in `packages/server/src/http/routes/adminRoutes.ts`):
+
+| Endpoint | HTTP method | Description |
+| --- | --- | --- |
+| `/api/admin/updates` | `GET` | Returns current version, active policy, preflight checks, checkpoints, and recent runs. |
+| `/api/admin/updates/check` | `POST` | Polls the configured release feed for a newer compatible release. |
+| `/api/admin/updates/policy` | `PUT` | Saves the automatic update cadence, channel, and auto-rollback settings. |
+| `/api/admin/updates/apply` | `POST` | Runs the six-stage verification, checkpoint, migration, and apply pipeline. |
+| `/api/admin/updates/rollback` | `POST` | Restores a previous version (and optional data snapshot) from a saved checkpoint. |
+
+### Configure automatic update policies
+
+In the Admin Panel (`/admin`), go to **Updates & Rollback** and choose one of three update cadences:
 
 - **Patch updates only (recommended default):** Installs bug fixes and security patches automatically during your maintenance window.
-- **Minor & patch updates:** Installs new features and patches automatically; major upgrades always wait for explicit admin review and confirmation.
+- **Minor & patch updates:** Installs new features and patches automatically; major upgrades always wait for explicit administrator review and confirmation.
 - **Manual updates only:** Polls the release feed and notifies you in the Admin Panel without installing automatically.
 
-### One-click rollback
+### Roll back from a safety checkpoint
 
-Every checkpoint card in **Safety Checkpoints & Rollback** offers a **Restore vX.Y.Z** action with a two-step inline confirmation:
+In the Admin Panel (`/admin`), go to **Updates & Rollback** > **Safety Checkpoints & Rollback**. Each checkpoint card provides a **Restore vX.Y.Z** action with a two-step inline confirmation:
 
 - **Default (code only):** Rolls back the Kinloom application version while keeping all recent family archive edits intact.
 - **Optional (with data snapshot):** Also restores archive data to the checkpoint's revision snapshot if a migration or edit corrupted data.
 
-## Static GitHub Pages sites (auto-generated Pull Request)
+### Verify health after an update or rollback
 
-Sites with no backend hosted on GitHub Pages receive automatic updates via a pinned-SHA GitHub Actions workflow scaffolded by `kinloom init` (or added to an existing repo via `runStaticUpdateCommand({ targetDir, scaffoldWorkflow: true })`):
+After any update or rollback completes, confirm both schema and bundle parity from your archive directory:
 
-- Workflow file: `.github/workflows/kinloom-auto-update.yml`
-- Runs weekly (Mondays at 08:00 UTC) and on manual `workflow_dispatch`.
-- Checks the npm registry for newer `@kinloom/*` releases, bumps `package.json` and `package-lock.json`, runs `npm ci`, `npm run build`, and tests, and opens (or updates) a single Pull Request on branch `kinloom/auto-update`.
-- Each PR includes plain-English release highlights, archive data safety verification, release/provenance links, and 1-click GitHub **Revert** instructions.
+```bash
+npx wrangler d1 migrations list DATABASE_NAME --remote
+KINLOOM_TOKEN="$KINLOOM_BACKUP_TOKEN" npx kinloom reconcile \
+    --site https://archive.example.com \
+    --config kinloom.config.yaml
+```
+
+Replace the following:
+
+- `DATABASE_NAME`: Your Cloudflare D1 `database_name` from `wrangler.jsonc` (for example `kinloom-archive-db`).
+
+Confirm that `wrangler d1 migrations list` reports zero unapplied migrations and `kinloom reconcile` prints `Reconcile OK`.
+
+## Configure static GitHub Pages auto-update Pull Requests
+
+Static sites hosted on GitHub Pages without a backend receive updates through a pinned-SHA GitHub Actions workflow scaffolded by `kinloom init` (or added to an existing repository via `runStaticUpdateCommand` in `packages/cli/src/commands/update.ts`).
+
+- **Workflow file:** `.github/workflows/kinloom-auto-update.yml`
+- **Schedule:** Runs weekly on Mondays at `08:00 UTC` and on manual `workflow_dispatch`.
+- **Behavior:** Checks the npm registry for newer `@kinloom/*` releases, bumps `package.json` and `package-lock.json`, runs `npm ci`, `npm run build`, and `npm test` (when defined), and opens or updates a single Pull Request on branch `kinloom/auto-update`.
+- **Rollback:** If anything looks unexpected after merging, go to the merged Pull Request in GitHub and select **Revert**. Your `data/*.yaml` files remain untouched.
+
+## Related topics
+
+- [Install and deploy a Kinloom archive](./installation.md)
+- [Configure a Kinloom archive](./configuration.md)
+- [Operate, back up, and upgrade a Kinloom archive](./operations.md)
+- [Manage access control and living-person privacy](./access-and-privacy.md)
+- [Troubleshoot a Kinloom archive](./troubleshooting.md)
+
+## Troubleshooting
+
+For full error runbooks and live edge log streaming with `npx wrangler tail`, see [Troubleshoot a Kinloom archive](./troubleshooting.md).
+
+### "Live in-panel updates are not enabled" on `POST /api/admin/updates/apply`
+
+- **Symptom:** Selecting **Apply update** in **Updates & Rollback** fails with `"Live in-panel updates are not enabled"`.
+- **Cause:** Your Cloudflare Worker host does not have `siteUpdateDeployHook` configured, or the instance runs in a read-only static mode where `supportsLiveApply` is `false`.
+- **Resolution:** Configure `siteUpdateDeployHook` in your Worker entry file (see [Configure a Kinloom archive](./configuration.md)), or upgrade manually via CLI using the steps in [Operate, back up, and upgrade a Kinloom archive](./operations.md).
+
+### "403 ADMIN_REQUIRED" on `/api/admin/updates`
+
+- **Symptom:** Calling any `/api/admin/updates` endpoint fails with HTTP `403 ADMIN_REQUIRED`.
+- **Cause:** The active session belongs to an `editor`, `invite_viewer`, or `agent` bearer token rather than an `admin` user.
+- **Resolution:** Sign in with an enrolled `admin` account (or `BOOTSTRAP_ADMIN_EMAIL`) over your canonical HTTPS custom domain (`https://archive.example.com`).
+
+### Post-update health probe triggered automatic rollback
+
+- **Symptom:** **Safety Checkpoints & Rollback** shows a completed run that rolled back to the prior version after apply.
+- **Cause:** The post-update probe detected an API, bundle, or auth failure on the new release.
+- **Resolution:** Stream live Worker logs with `npx wrangler tail`, inspect `recent_errors` in `/admin` **Core Application Settings & Diagnostics**, and confirm migrations `0009_site_updates.sql` and `0010_site_update_runtime.sql` are applied with `npx kinloom migrate --remote --dry-run`.

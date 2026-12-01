@@ -1,99 +1,192 @@
-# Specialty Stories Authoring Guide
+# Specialty Stories authoring guide
 
-Kinloom Specialty Stories enable AI agents and family historians to author, validate, build, and publish interactive, citation-grounded stories for deceased individuals in a Kinloom archive.
+**Diataxis mode:** How-to and reference.
 
-## Supported Formats
+This guide is for AI agents and developers authoring, validating, building, and publishing interactive, citation-grounded Specialty Stories for deceased people in `Tiberriver256/kinloom`—an open-source, privacy-first, local-first collaborative family archive wiki and genealogy research toolkit. If you are building a custom server, UI, or CLI plugin instead, start with the [Kinloom plugin authoring guide](plugin-authoring.md).
 
-| Format | Best For | Player Interaction |
-|---|---|---|
-| `documentary` | Timed visual narratives (16:9 widescreen or 9:16 portrait short) with captions and optional narration audio + word timestamps | Play/pause, beat scrubber, keyboard shortcuts (`Space`, `←`/`→`, `C` for captions), optional audio sync |
-| `scroll` | Long-form archival essays paired with a sticky visual/artifact stage | Scroll-synced or click-focused narrative cards with pull quotes and synchronized visual panel |
-| `map` | Chronological place-to-place migrations and life journeys | Interactive SVG route map, clickable dated pins, and chronological stepper (`←`/`→`) |
+> **Warning:** Specialty Stories apply strictly to deceased people (`is_living: false`). Never author a Specialty Story for a living person, and never include living relatives' full names, exact birth dates, addresses, or photographs in narration, captions, or `assets/`. The `StoriesPersonSlot` component automatically hides the **Specialty Stories** shelf on living Person Profiles.
 
-## Agent Workflow
+## Supported Specialty Story formats
 
-### 1. Scaffold a Story Workspace
+Choose one of the three typed formats in `SpecialtyStorySchema` (`packages/core/src/schemas/stories.ts`) based on how the historical evidence is structured:
+
+| Format | Interaction controls | Description |
+| --- | --- | --- |
+| `documentary` | Play/pause, beat scrubber, keyboard shortcuts (`Space`, `Left`/`Right`, `C` for captions), optional audio sync | Timed visual narrative (`16:9` widescreen or `9:16` portrait) with live captions and optional narration audio plus word timestamps. |
+| `scroll` | Scroll-synced or focus-activated narrative cards with pull quotes and sticky visual stage | Long-form archival essay paired with a synchronized artifact, scan, or portrait panel. |
+| `map` | Interactive SVG route map, dated location pins, and chronological stepper (`Left`/`Right`) | Chronological place-to-place migration and life journey with WGS-84 coordinates. |
+
+## Ground every beat with Genealogical Proof Standard citations
+
+Every beat in a Specialty Story must cite at least one entry in top-level `citations[]`. Follow Kinloom's [ubiquitous language](../ubiquitous-language.md) and the Genealogical Proof Standard (GPS) three-layer evidence taxonomy when labeling sources in story prose and citations:
+
+- **Source classification:** Classify each cataloged record as an **Original**, **Derivative**, or **Authored** Source (never label a Source itself as a `primary source` or `secondary source`).
+- **Information proximity:** Distinguish **Primary** Information (firsthand informant), **Secondary** Information (hearsay or later recollection), and **Indeterminate** Information within each Source.
+- **Evidence relevance:** Explain whether the Information provides **Direct**, **Indirect**, or **Negative** Evidence for the beat's historical claim.
+
+## Author, validate, build, and publish a Specialty Story
+
+### Step 1: Scaffold a story workspace
+
+Run `kinloom stories init` to generate a typed story workspace (`story.json` with `schemaVersion: 1`, `style.json` mapped to `@kinloom/tokens`, and an `assets/` directory):
 
 ```bash
 kinloom stories init \
-  --person person-ada-lovelace \
-  --format documentary \
-  --title "Ada's Analytical Engine" \
-  --out ./stories/adas-analytical-engine
+    --person PERSON_ID \
+    --format documentary \
+    --title "STORY_TITLE" \
+    --out ./stories/STORY_SLUG
 ```
 
-Optional flags:
-- `--site <url>` (plus `--token` or `KINLOOM_TOKEN`): hydrates `personName` and `birthYear` directly from `GET /api/bundle`.
-- `--aspect-ratio <16:9|9:16>`: configures portrait or widescreen staging for `documentary` stories.
+Replace the following:
 
-This creates:
-- `story.json` — typed `SpecialtyStory` bundle (`schemaVersion: 1`)
-- `style.json` — visual theme preferences mapped to Kinloom DTCG tokens
-- `assets/` — local images, archival scans, illustrations, or narration audio
+- `PERSON_ID`: Deceased person identifier from `data/people.yaml` (for example, `p_sidney_jones`).
+- `STORY_TITLE`: Display title for the Specialty Story (for example, `Sidney Jones and the Harbor Mill`).
+- `STORY_SLUG`: Lowercase kebab-case folder name matching `/^[a-z0-9]+(?:-[a-z0-9]+)*$/`.
 
-### 2. Author Beats & Ground Every Claim
+Optional flags for `kinloom stories init` are listed below:
 
-Every beat must include:
-- Unique `id`
-- Non-empty prose (`narration` for `documentary`, `body` for `scroll`, `narrative` for `map`)
-- Non-empty `caption` (kept concise for accessible live captions and screen readers)
-- `citationIds` referencing entries in top-level `citations[]`
+| Flag | Values | Description |
+| --- | --- | --- |
+| `--site` | Archive base URL | Hydrates `personName`, `birthYear`, and `deathYear` from `GET /api/bundle`. |
+| `--token` | Agent token or `KINLOOM_TOKEN` | Authenticates `--site` hydration requests against a private archive. |
+| `--aspect-ratio` | `16:9` or `9:16` | Sets widescreen or portrait staging for `documentary` stories. |
+| `--force` | Boolean flag | Overwrites an existing `story.json` and `style.json` in the target directory. |
 
-Format-specific invariants:
-- **`documentary`**: `startMs` must be strictly monotonic and non-overlapping (`beats[i].startMs >= beats[i-1].startMs + beats[i-1].durationMs`). Optional `wordTimestamps` must also be monotonic (`startMs <= endMs`, non-overlapping).
-- **`scroll`**: Each beat must have a unique `key` for step anchoring.
-- **`map`**: Stops must be ordered chronologically (`beats[i].year >= beats[i-1].year`) with valid WGS-84 coordinates (`lat` in `[-90, 90]`, `lng` in `[-180, 180]`).
+### Step 2: Author beats and satisfy format invariants
 
-### 3. Validate Deterministically
+Every beat in `story.json` must provide a unique `id`, non-empty prose (`narration` for `documentary`, `body` for `scroll`, or `narrative` for `map`), a concise non-empty `caption` for screen readers and live captions, and `citationIds` matching entries in `citations[]`.
+
+Each format also enforces structural invariants checked by `validateStoryBundle`:
+
+- **`documentary`:** `startMs` must be strictly monotonic and non-overlapping (`beats[i].startMs >= beats[i - 1].startMs + beats[i - 1].durationMs`). Optional `wordTimestamps` must also satisfy `startMs <= endMs` without overlaps.
+- **`scroll`:** Each beat must declare a unique `key` for scroll-step anchoring.
+- **`map`:** Stops must appear in chronological order (`beats[i].year >= beats[i - 1].year`) with valid WGS-84 coordinates (`lat` in `[-90, 90]`, `lng` in `[-180, 180]`).
+
+### Step 3: Validate the story bundle deterministically
+
+Run `kinloom stories validate` before building or publishing. Pass `--json` in automated agent loops to receive structured `StoryValidationDiagnostic` records:
 
 ```bash
-kinloom stories validate ./stories/adas-analytical-engine
-# Machine-readable JSON diagnostics for agent loops:
-kinloom stories validate ./stories/adas-analytical-engine --json
+kinloom stories validate ./stories/STORY_SLUG --json
 ```
 
-`validateStoryBundle` checks schema validity, person linkage, unique beat/citation IDs, non-empty captions and prose, valid citation references, monotonic timestamps/dates, and existence of every local asset referenced in `assets/`.
+The output is similar to the following:
 
-### 4. Build Portable Artifacts
-
-```bash
-kinloom stories build ./stories/adas-analytical-engine --out ./dist/stories
-```
-
-Compiles `<slug>.story.json` (normalized bundle), `<slug>.html` (self-contained offline HTML preview with light/dark mode and embedded JSON), and copies `assets/`.
-
-### 5. Publish & List
-
-```bash
-# Dry-run verification:
-kinloom stories publish ./stories/adas-analytical-engine --dry-run
-
-# Local static archive manifest (default: public/stories/stories-manifest.json):
-kinloom stories publish ./stories/adas-analytical-engine --out ./public/stories
-
-# Remote Kinloom server endpoint:
-kinloom stories publish ./stories/adas-analytical-engine --site https://archive.example --token "$KINLOOM_TOKEN"
-
-# List published stories (optionally filtered by person):
-kinloom stories list --person person-ada-lovelace
-```
-
-## UI Plugin Integration
-
-Register `storiesUiPlugin` (or `createStoriesUiPlugin(...)`) in your `KinloomApp` `plugins` array:
-
-```tsx
-import { createStoriesUiPlugin, KinloomApp } from '@kinloom/ui';
-
-export function ArchiveApp() {
-  const storiesPlugin = createStoriesUiPlugin({
-    basePath: '/stories',
-  });
-  return <KinloomApp plugins={[storiesPlugin]} />;
+```json
+{
+  "valid": true,
+  "diagnostics": []
 }
 ```
 
-Registered UI seams:
-- **`personDetail` slot**: Renders a compact **Specialty Stories** shelf on deceased individuals' `PersonPage` (automatically hidden when no stories exist or for living individuals).
-- **`/stories` route**: Filterable index of all published stories (`All Formats`, `Documentary`, `Scroll Story`, `Journey Map`).
-- **`/stories/:slug` route**: Accessible, dark-mode and `prefers-reduced-motion` aware Story Player for all three formats.
+You can also validate and compile bundles programmatically from `@kinloom/core` using `validateStoryBundle`, `buildStorySummary`, and `compileStoryHtml`:
+
+```ts kinloom-check
+import {
+  buildStorySummary,
+  compileStoryHtml,
+  type SpecialtyStory,
+  validateStoryBundle,
+} from '@kinloom/core';
+
+export function validateAndCompileStory(
+  rawStory: SpecialtyStory,
+  existingAssets: ReadonlySet<string>
+): { readonly html: string; readonly beatCount: number } {
+  const result = validateStoryBundle(rawStory, { existingAssets });
+  if (!result.valid || !result.story) {
+    const first = result.diagnostics[0];
+    throw new Error(
+      first ? `${first.code}: ${first.message}` : 'Story validation failed.'
+    );
+  }
+  const summary = buildStorySummary(result.story);
+  return {
+    html: compileStoryHtml(result.story),
+    beatCount: summary.beatCount,
+  };
+}
+```
+
+### Step 4: Build portable offline artifacts
+
+Compile a validated story workspace into `<slug>.story.json` (normalized bundle), `<slug>.html` (self-contained offline HTML preview with light/dark mode and embedded JSON), and copied `assets/`:
+
+```bash
+kinloom stories build ./stories/STORY_SLUG \
+    --out ./dist/stories
+```
+
+### Step 5: Publish and list stories
+
+Verify publication first with `--dry-run`:
+
+```bash
+kinloom stories publish ./stories/STORY_SLUG --dry-run
+```
+
+Publish to a local static archive manifest (default `public/stories/stories-manifest.json`):
+
+```bash
+kinloom stories publish ./stories/STORY_SLUG \
+    --out ./public/stories
+```
+
+Publish to a remote Kinloom archive server using a synthetic or configured origin and `KINLOOM_TOKEN`:
+
+```bash
+kinloom stories publish ./stories/STORY_SLUG \
+    --site https://archive.example.test \
+    --token "$KINLOOM_TOKEN"
+```
+
+List published stories filtered by deceased person ID:
+
+```bash
+kinloom stories list --person PERSON_ID
+```
+
+## Integrate the Specialty Stories UI plugin
+
+Register `createStoriesUiPlugin()` in the `plugins` array passed to `<KinloomApp />`:
+
+```tsx kinloom-check
+import type { KinloomSiteConfig } from '@kinloom/core';
+import { createStoriesUiPlugin, KinloomApp } from '@kinloom/ui';
+import type React from 'react';
+
+export interface ArchiveStoriesAppProps {
+  readonly siteConfig: KinloomSiteConfig;
+}
+
+export const ArchiveStoriesApp: React.FC<ArchiveStoriesAppProps> = ({
+  siteConfig,
+}) => {
+  const storiesPlugin = createStoriesUiPlugin({
+    basePath: '/stories',
+  });
+  return <KinloomApp siteConfig={siteConfig} plugins={[storiesPlugin]} />;
+};
+```
+
+`createStoriesUiPlugin` registers three UI seams when enabled:
+
+- **`personDetail` slot:** Renders a compact **Specialty Stories** shelf on deceased Person Profiles (hidden automatically when no stories exist or when `person.is_living` is `true`).
+- **`/stories` route:** Filterable index of published stories (`All Formats`, `Documentary`, `Scroll Story`, `Journey Map`).
+- **`/stories/:slug` route:** Accessible Story Player supporting light and dark themes and `prefers-reduced-motion` across all three formats.
+
+## Related topics
+
+- [Kinloom plugin authoring guide](plugin-authoring.md)
+- [Testing and publishing Kinloom plugins](testing-and-publishing-plugins.md)
+- [Kinloom ubiquitous language](../ubiquitous-language.md)
+- [Kinloom architecture overview](architecture.md)
+
+## Troubleshooting
+
+- **"Referenced asset '...' was not found in the story workspace." (`MISSING_ASSET`):** A beat `media.asset` or `audio.asset` points to a file absent from `assets/`. Copy the file into `assets/` or update the relative path (for example, `assets/census-1880.jpg`).
+- **"NON_MONOTONIC_TIMESTAMP" or "NON_MONOTONIC_WORD_TIMESTAMP":** A `documentary` beat starts before the previous beat ends, or a word timestamp overlaps the prior word. Set each beat's `startMs` to at least `previous.startMs + previous.durationMs`.
+- **"UNCITED_BEAT" or "UNKNOWN_CITATION_REF":** A beat has an empty `citationIds` array or references an ID missing from top-level `citations[]`. Add an Original, Derivative, or Authored Source entry to `citations[]` and link its `id`.
+- **"Unknown option '...'. Run `kinloom stories --help` for usage.":** An unrecognized CLI flag was passed. Run `kinloom stories --help` and check the supported flags for `init`, `validate`, `build`, `publish`, and `list`.
+- **Story shelf does not appear on a Person Profile:** Either `person.is_living` is `true` (Specialty Stories are suppressed for living people) or `story.personId` does not match the person's `id` in `data/people.yaml`.

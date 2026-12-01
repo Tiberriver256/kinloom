@@ -1,32 +1,30 @@
-# Open Finance & Multi-Platform Donations Plugin
+# Open Finance and multi-platform donations plugin
 
-Kinloom includes an optional, off-by-default Open Finance plugin (`createOpenFinancePlugin`) in `@kinloom/server` (re-exported by `@kinloom/worker`) and `@kinloom/ui`.
+Kinloom includes an optional, strictly off-by-default Open Finance plugin (`createOpenFinancePlugin`) in `@kinloom/server` (re-exported by `@kinloom/worker`) and `@kinloom/ui`. Archive administrators can publish a transparent operating cost ledger—covering domain registration, Cloudflare Workers/R2/D1, backup storage, research tooling, archival subscriptions, and optional one-time expenses—alongside strictly allowlisted external donation links.
 
-Archive administrators can publish a transparent operating cost ledger (domain registration, Cloudflare Workers/R2/D1, backup storage, AI/research tooling, archival subscriptions, and optional one-time expenses) alongside strictly allowlisted external donation links.
+## Default-off and zero-custody guarantees
 
-## Default-Off & Zero-Custody Guarantees
+- **Strictly off by default:** Unconfigured Kinloom archives render zero funding banners, zero external donation links, zero `/support` routes, and zero finance HTTP endpoints.
+- **Zero coupling in `@kinloom/core`:** All open-finance schemas, URL allowlists, integer-cents cost math, HTTP routes, and UI components live strictly inside the optional plugin modules in `@kinloom/server` and `@kinloom/ui`.
+- **Zero payment custody and zero third-party scripts:** The plugin never collects payment cards, never proxies payments, and never injects external scripts. Every donation link renders as a CSP-safe external `https://` anchor with `target="_blank" rel="noopener noreferrer"`.
+- **Exact integer-cents math:** Every line item stores `amount_cents` as a non-negative integer so monthly, annual, and one-time rollups avoid floating-point drift.
 
-- **Strictly off by default.** Unconfigured Kinloom archives render zero funding banners, zero external donation links, zero `/support` routes, and expose zero finance HTTP endpoints.
-- **Zero coupling in `@kinloom/core`.** All open-finance schemas, URL allowlists, integer-cents cost math, HTTP routes, and UI components live strictly inside the optional plugin modules in `@kinloom/server` and `@kinloom/ui`.
-- **Zero payment custody and zero third-party scripts.** The plugin never collects payment cards, never proxies payments, and never injects external scripts. Every donation CTA renders as a CSP-safe external `https://` anchor with `target="_blank" rel="noopener noreferrer"`.
-- **Exact integer-cents math.** Every line item stores `amount_cents` as a non-negative integer so monthly, annual, and one-time rollups never suffer floating-point drift.
+## Supported donation platform allowlist
 
-## Supported Donation Platform Allowlist
+Every configured URL or handle is validated at startup, on admin writes, and again at the UI render boundary. Non-HTTPS schemes (`javascript:`, `data:`, `http:`), embedded credentials (`user:pass@`), custom ports, query parameters, hash fragments, path traversal, and non-allowlisted hosts are rejected with validation errors.
 
-Every configured URL or handle is validated at startup, on admin writes, and again at the UI render boundary. Non-HTTPS schemes (`javascript:`, `data:`, `http:`), embedded credentials (`user:pass@`), custom ports, query parameters, hash fragments, path traversal, and non-allowlisted hosts are rejected with clear validation errors.
+| Platform ID | Platform | Allowed hosts | Canonical URL pattern | Description |
+| --- | --- | --- | --- | --- |
+| `github_sponsors` | GitHub Sponsors | `github.com` | `https://github.com/sponsors/HANDLE` | Recurring or one-time sponsorship via GitHub. |
+| `buy_me_a_coffee` | Buy Me a Coffee | `buymeacoffee.com`, `www.buymeacoffee.com` | `https://buymeacoffee.com/HANDLE` | One-time or membership support page. |
+| `ko_fi` | Ko-fi | `ko-fi.com`, `www.ko-fi.com` | `https://ko-fi.com/HANDLE` | Tip jar and recurring archive supporter link. |
+| `open_collective` | Open Collective | `opencollective.com`, `www.opencollective.com` | `https://opencollective.com/SLUG` | Transparent fiscal-host collective ledger. |
+| `stripe` | Stripe Payment Link | `buy.stripe.com` | `https://buy.stripe.com/PAYMENT_LINK_ID` | Hosted Stripe checkout link with zero embedded script. |
+| `paypal_me` | PayPal.me | `paypal.me`, `www.paypal.me` | `https://paypal.me/HANDLE` | Direct PayPal.me family contribution link. |
 
-| Platform ID | Platform | Allowed Host(s) | Canonical URL Pattern |
-| --- | --- | --- | --- |
-| `github_sponsors` | GitHub Sponsors | `github.com` | `https://github.com/sponsors/<handle>` |
-| `buy_me_a_coffee` | Buy Me a Coffee | `buymeacoffee.com`, `www.buymeacoffee.com` | `https://buymeacoffee.com/<handle>` |
-| `ko_fi` | Ko-fi | `ko-fi.com`, `www.ko-fi.com` | `https://ko-fi.com/<handle>` |
-| `open_collective` | Open Collective | `opencollective.com`, `www.opencollective.com` | `https://opencollective.com/<slug>` |
-| `stripe` | Stripe Payment Link | `buy.stripe.com` | `https://buy.stripe.com/<id>` |
-| `paypal_me` | PayPal.me | `paypal.me`, `www.paypal.me` | `https://paypal.me/<handle>` |
+## Register the Open Finance plugin
 
-## Setup
-
-### 1. Register the Server Plugin (Live Wiki / Cloudflare Worker)
+### Server plugin (Live Wiki and Cloudflare Worker)
 
 Import `createOpenFinancePlugin` from `@kinloom/worker` (or `@kinloom/server`) and register it in `plugins`:
 
@@ -97,9 +95,9 @@ export default createCloudflareWorker({
 });
 ```
 
-Pass `{ enabled: false }` to keep the plugin registered in code while returning a completely inert instance with zero routes and zero settings schema.
+If you want to keep the plugin registered in code while turning it off, pass `{ enabled: false }` to return an inert instance with zero routes and zero `settingsSchema`.
 
-### 2. Register the UI Plugin (`@kinloom/ui`)
+### UI plugin (`@kinloom/ui`)
 
 Pass `createOpenFinancePlugin()` in the `plugins` prop of `<KinloomApp />`:
 
@@ -113,7 +111,7 @@ export function App() {
       dataSource={dataSource}
       plugins={[
         createOpenFinancePlugin({
-          routePath: '/support', // optional: defaults to '/support' (can also use '/finance')
+          routePath: '/support',
         }),
       ]}
     />
@@ -121,7 +119,9 @@ export function App() {
 }
 ```
 
-For static archives without a backend (such as GitHub Pages), pass `liveSync: false` together with a declarative `config`:
+The `routePath` option defaults to `'/support'` and can also be set to `'/finance'`.
+
+If you run a static archive without a backend (such as GitHub Pages), pass `liveSync: false` together with a declarative `config`:
 
 ```tsx
 createOpenFinancePlugin({
@@ -129,18 +129,47 @@ createOpenFinancePlugin({
   config: {
     platforms: [{ platform: 'github_sponsors', handle: 'alder-archive' }],
     cost_items: [
-      { id: 'domain', label: 'Domain (.org)', category: 'domain', cadence: 'annual', amount_cents: 1200 },
+      {
+        id: 'domain',
+        label: 'Domain (.org)',
+        category: 'domain',
+        cadence: 'annual',
+        amount_cents: 1200,
+      },
     ],
   },
 });
 ```
 
-## Admin Editing & HTTP Endpoints
+## Admin editing and HTTP endpoints
 
-When registered on `@kinloom/server`, the plugin exposes three routes and composes cleanly into `AdminSettingsShell` (both via its rich interactive `OpenFinanceAdminPanel` and `#44` declarative `settingsSchema`):
+When registered on `@kinloom/server`, the plugin exposes three HTTP routes and composes into `AdminSettingsShell` through both its interactive `OpenFinanceAdminPanel` and the [declarative plugin settings schema](plugin-settings.md):
 
-- `GET /api/open-finance/summary` (`minRole: 'public'` by default, configurable to `'viewer'`): Returns the sanitized public ledger, exact monthly/annual/one-time totals, optional funding goal progress, visibility toggles, and ordered allowlisted platform CTAs.
-- `GET /api/admin/open-finance/config` (`minRole: 'admin'`): Returns the editable open-finance configuration and metadata for the Admin Settings editor.
-- `PUT /api/admin/open-finance/config` (`minRole: 'admin'` + CSRF origin check): Strictly validates all platform URLs, integer-cent amounts, and funding goal bounds, then persists the configuration in the existing `PluginSettingsStore` (`plugin_settings` table in D1; no additional migration required).
+| Endpoint | Minimum role | Description |
+| --- | --- | --- |
+| `GET /api/open-finance/summary` | `archive_read` (default; configurable to `public` or `viewer` via `publicEndpointMinRole`) | Returns the sanitized public ledger, exact monthly/annual/one-time totals, optional funding goal progress, visibility toggles, and ordered allowlisted platform links. |
+| `GET /api/admin/open-finance/config` | `admin` | Returns the editable open-finance configuration and metadata for the Admin Settings editor. |
+| `PUT /api/admin/open-finance/config` | `admin` (plus same-origin CSRF check) | Validates all platform URLs, integer-cent amounts, and funding goal bounds, then persists the configuration in `PluginSettingsStore` (`plugin_settings` table in D1; no extra migration required). |
 
-Admins can also edit platform URLs, visibility toggles, currency, and messaging through `#44`'s declarative `PluginSettingsSection` (`PUT /api/admin/plugin-settings/kinloom-open-finance`), which shares the same persisted store and URL allowlist validator.
+Administrators can also edit platform URLs, visibility toggles, currency, and messaging through `PluginSettingsSection` (`PUT /api/admin/plugin-settings/kinloom-open-finance`), which shares the same persisted store and URL allowlist validator.
+
+## Related topics
+
+- [Declarative plugin settings schema](plugin-settings.md)
+- [Manage access control and living-person privacy](admin/access-and-privacy.md)
+- [Kinloom plugin authoring guide](developers/plugin-authoring.md)
+- [Cloudflare Workers observability](observability.md)
+
+## Troubleshooting
+
+### Startup or Admin save rejects a donation URL
+
+The allowlist validator rejects non-HTTPS schemes, query parameters, hash fragments, custom ports, and hosts outside the six supported platforms. Strip any tracking parameters (such as `?ref=...`) and enter the canonical `https://` URL matching the platform table above.
+
+### `GET /api/open-finance/summary` returns `401` on a private archive
+
+By default, `publicEndpointMinRole` is `'archive_read'`, which requires a viewer or member session on private archives. If you want unauthenticated visitors to view the support ledger, pass `publicEndpointMinRole: 'public'` in `createOpenFinancePlugin()` options.
+
+### `PUT /api/admin/open-finance/config` returns `403` or `404`
+
+A `404` response means `createOpenFinancePlugin()` is not registered or has `{ enabled: false }`. A `403` response indicates a non-admin session or a missing same-origin `Origin` header; inspect live Worker logs with `npx wrangler tail` to confirm the rejected route and status code.

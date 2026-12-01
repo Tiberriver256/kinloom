@@ -1,9 +1,64 @@
-# Rules for agents in Kinloom
+# Operational rules for coding agents in Kinloom
 
-This repository is a **public MIT open-source project**.
+This guide defines operational invariants, verification commands, and safety boundaries for AI coding agents working in `Tiberriver256/kinloom` (Micah Rairdon's open-source, privacy-first family archive wiki and genealogy research toolkit). Read [Kinloom architecture](docs/developers/architecture.md) and [Kinloom documentation hub](docs/README.md) for domain specifications.
 
-- NEVER commit private family names, living-relative records, private email addresses, GEDCOM exports, or scanned personal family documents here.
-- Keep all domain logic, tests, and fixtures strictly synthetic or verified public-domain historical examples.
-- Keep `@kinloom/cli` pure TypeScript under `packages/cli/src/` (all research commands and embedded guides live there; do not add `.py` files, `uv` scripts, or a `skills/` directory).
-- Avoid git worktrees. Commit directly to `main` unless instructed otherwise.
-- Run `npm run check:leaks` and `npm run check:contrast` (plus lint and tests as packages land) before committing.
+## Living-person privacy and public repository invariants
+
+Kinloom is a public MIT repository. Enforce these boundaries on every edit:
+
+- Never commit real relatives' names, living-person records, private email addresses, personal GEDCOM exports (`.ged`), or scanned personal family documents.
+- Use strictly synthetic fixtures (`Sidney Jones`, `Zhang Wei`, `Alex Garcia`, `archive.example.com`, `alex@example.com`, `steward@example.org`) or verified public-domain examples (`examples/demo/`).
+- Preserve the living-person privacy filter in `@kinloom/core`: living people (`is_living: true` or born within the living-cutoff window without a death date) must have portraits, exact birth dates, addresses, residence spans, and pronunciations stripped, and media uploads targeting living people must be rejected before object storage writes.
+- Document living-person privacy-filter state (raw versus pre-filtered) on any modified export, search, or plugin hook.
+
+## Build, lint, test, and documentation commands
+
+Kinloom uses **Biome**, **Vitest**, and **TypeScript** across seven workspaces (`packages/tokens`, `packages/core`, `packages/server`, `packages/worker`, `packages/ui`, `packages/cli`, `examples/demo`). Run the full gate from the repository root:
+
+```bash
+npm run check
+```
+
+Individual gate commands:
+
+- `npm run lint`: Runs `biome check` and `npm run check:counts`.
+- `npm run format`: Formats modified files with `biome format --write`.
+- `npm run build` and `npm run typecheck`: Builds and typechecks all workspaces and `e2e/`.
+- `npm test`: Runs Vitest (`vitest run`).
+- `npm run check:arch`: Enforces unidirectional layering, zero circular imports, and zero `any` escape hatches.
+- `npm run check:contrast`: Verifies WCAG 2.2 AA and AAA contrast in `@kinloom/tokens`.
+- `npm run check:leaks`: Blocks forbidden `.ged` files, personal export names, and `@gmail.com` leaks.
+- `npm run check:docs`: Runs `node scripts/check-docs.mjs` (relative links, `#heading-anchor` targets, synthetic email domains).
+- `node scripts/check-docs.mjs --typecheck-snippets`: Typechecks `ts kinloom-check` snippets after `npm run build`.
+
+## Cloudflare D1 local-only and destructive command boundaries
+
+- Test Cloudflare D1 migrations and Worker changes with `--local`; never run `--remote` mutations against live archives from automated agent sessions.
+- Keep `@kinloom/cli` pure TypeScript under `packages/cli/src/` (no `.py` files, `uv` scripts, or `skills/` directory).
+- Never kill host Node processes or delete `packages/*/dist` wholesale when `kinloom` is symlinked locally.
+- Comment out destructive reset commands in docs with `# CAUTION!` so hasty copy-paste cannot destroy an archive.
+- Never commit `node_modules` symlinks or untracked build artifacts.
+
+## Genealogical Proof Standard and ubiquitous language rules
+
+Follow [Kinloom ubiquitous language](docs/ubiquitous-language.md) across code comments, UI copy, CLI help text, and documentation:
+
+- **Sources:** Classify as **Original**, **Derivative**, or **Authored** (never `primary source` or `secondary source`).
+- **Information:** Classify as **Primary**, **Secondary**, or **Indeterminate**.
+- **Evidence:** Classify as **Direct**, **Indirect**, or **Negative**.
+- Keep domain nouns consistent (`Archive`, `Person`, `Place`, `Source`, `Citation`, `Event`, `Revision`).
+
+## Ground-truth verification for agent-authored documentation
+
+- Verify every CLI flag, npm script, YAML key, environment variable, package export, and UI label against actual repository files.
+- Keep `##` and `###` sections self-contained under 400 words with topic-anchored headings (no generic `## Overview`, `## Introduction`, or `## Known limitations`) and max heading depth `###`.
+- Ban minimizing words (`simply`, `easily`, `just`, `quick`, `quickly`) and use input-neutral UI verbs (`select`, `go to`, `enter`).
+
+## Related topics
+
+- [Kinloom repository overview](README.md)
+- [Contributing to Kinloom](CONTRIBUTING.md)
+- [Kinloom roadmap](ROADMAP.md)
+- [Kinloom architecture](docs/developers/architecture.md)
+- [Kinloom ubiquitous language](docs/ubiquitous-language.md)
+- [Kinloom documentation hub](docs/README.md)

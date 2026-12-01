@@ -1,0 +1,7 @@
+extends: substitution
+message: "Use GPS 3-layer source terminology ('%s') instead of '%s'."
+ignorecase: true
+level: warning
+swap:
+  primary sources?: original source (or primary information)
+  secondary sources?: derivative source or authored work (or secondary information)

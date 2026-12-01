@@ -2,6 +2,13 @@ import { UNVERIFIED_TREE_SOURCE_ID } from '../gedcom/citations.js';
 import type { ConfidenceTier, EventSourceRef, SourceRecord } from '../schemas/entities.js';
 import { classifySourceTier } from './citations.js';
 
+/**
+ * Three-tier reader evidence badge (`cited`, `inferred`, or `open_question`).
+ *
+ * @remarks
+ * Aligns with the Genealogical Proof Standard (GPS) distinction between Original,
+ * Derivative, and Authored sources while surfacing conflicting claims side by side.
+ */
 export type EpistemicTier = 'cited' | 'inferred' | 'open_question';
 
 export interface EpistemicTierDescriptor {
@@ -106,7 +113,10 @@ function makeResolved(tier: EpistemicTier, compactLabel: string, conflictCount =
 }
 
 /**
- * Map surface-specific confidence or citation evidence onto the unified 3-tier reader vocabulary.
+ * Maps event, time-entry, or record citation evidence onto the three-tier {@link EpistemicTier} model.
+ *
+ * @param input - Discriminated union describing a time entry, event, or generic record.
+ * @returns Resolved tier, reader descriptor, compact label, and conflict count.
  */
 export function resolveEpistemicTier(input: EpistemicTierInput): ResolvedEpistemicTier {
   switch (input.kind) {

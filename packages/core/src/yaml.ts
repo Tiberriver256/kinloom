@@ -23,6 +23,12 @@ import {
 } from './schemas/fastEntities.js';
 import { emitCanonicalYaml, parseYamlFast } from './yamlCodec.js';
 
+/**
+ * Parses a YAML string into a plain JavaScript value, returning `null` for blank input.
+ *
+ * @param text - Raw YAML document text.
+ * @returns Parsed value, or `null` when `text` is empty or whitespace-only.
+ */
 export function parseYaml(text: string): unknown {
   if (!text.trim()) {
     return null;
@@ -30,6 +36,13 @@ export function parseYaml(text: string): unknown {
   return parseYamlFast(text);
 }
 
+/**
+ * Parses a YAML string and validates the result against a Zod schema.
+ *
+ * @param text - Raw YAML document text.
+ * @param schema - Zod schema used to validate and coerce the parsed value.
+ * @returns Validated value matching `z.infer<TSchema>`.
+ */
 export function parseYamlWithSchema<TSchema extends z.ZodTypeAny>(
   text: string,
   schema: TSchema
@@ -38,6 +51,13 @@ export function parseYamlWithSchema<TSchema extends z.ZodTypeAny>(
   return schema.parse(raw);
 }
 
+/**
+ * Serializes a JavaScript value into deterministic canonical YAML for Git-friendly diffs.
+ *
+ * @param value - Value to serialize.
+ * @param options - Optional preferred key order and line width.
+ * @returns Canonical YAML string.
+ */
 export function stringifyYaml(
   value: unknown,
   options?: { preferredKeyOrder?: readonly string[] | undefined; lineWidth?: number | undefined }
@@ -212,10 +232,27 @@ function sortByEntityId<T extends { readonly id: string }>(items: readonly T[]):
   return [...items].toSorted((a, b) => fastLocaleCompare(a.id, b.id));
 }
 
+/**
+ * Parses `data/people.yaml` into validated {@link RawPerson} records.
+ *
+ * @remarks
+ * Returned records are raw and unredacted; run {@link applyPrivacyFilter} or
+ * {@link compileArchive} before exposing them to public views or exports.
+ *
+ * @param text - Raw YAML contents of `data/people.yaml`.
+ * @returns Array of validated {@link RawPerson} records.
+ */
 export function parsePeopleYaml(text: string): RawPerson[] {
   return parseListYamlFast(text, parsePeopleArrayFast);
 }
 
+/**
+ * Serializes {@link RawPerson} records into canonical `data/people.yaml` text.
+ *
+ * @param people - Person records to serialize.
+ * @param options - Set `sortById: true` to emit entries in deterministic ID order.
+ * @returns Canonical YAML string.
+ */
 export function serializePeopleYaml(people: readonly RawPerson[], options?: { sortById?: boolean }): string {
   const list = options?.sortById ? sortByEntityId(people) : people;
   return emitCanonicalYaml(list, { preferredKeyOrder: PERSON_KEY_ORDER });
@@ -313,6 +350,12 @@ export function parseNarrativeEnrichmentsYaml(text: string): NarrativeEnrichment
   return parseListYamlFast(text, (raw) => NarrativeEnrichmentArraySchema.parse(raw));
 }
 
+/**
+ * Parses and validates `kinloom.config.yaml` against {@link KinloomSiteConfigSchema}.
+ *
+ * @param text - Raw YAML contents of `kinloom.config.yaml`.
+ * @returns Validated {@link KinloomSiteConfig} with defaults applied.
+ */
 export function parseKinloomConfigYaml(text: string): KinloomSiteConfig {
   return parseYamlWithSchema(text, KinloomSiteConfigSchema);
 }

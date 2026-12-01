@@ -1,53 +1,85 @@
 <!-- kinloom-admin-doc
 id: core-access-privacy
 title: Access Control and Privacy
-summary: Roles and principals matrix, inviting family members, enrolling editors, living-person privacy fence operations, and security hardening.
+summary: Privacy-by-default architecture, Custom Domains vs. Worker Routes decision matrix, emergency archive lockdown, password-manager security boundary, roles matrix, living-person privacy fence, and hardening.
 external_url: https://github.com/Tiberriver256/kinloom/blob/main/docs/admin/access-and-privacy.md
 -->
 
 # Manage access control and living-person privacy
 
-Kinloom separates public historical family archives from living-person records and authenticated operator actions. This guide explains who can do what, how to manage family invites and editor accounts, how the living-person privacy fence behaves in private and public modes, and how to harden your deployment.
+Kinloom (`Tiberriver256/kinloom`, the open-source, privacy-first, local-first collaborative family archive wiki and genealogy research toolkit) is **private by default**. A freshly deployed instance sets `ARCHIVE_MODE=private` in `wrangler.jsonc`, so unauthenticated visitors receive no archive records until an administrator creates a family invite link or enrolls a member.
 
-<!-- kinloom-section id=roles-and-principals kind=permissions keywords=roles,rbac,anonymous,invite_viewer,editor,admin,agent,tokens -->
-## Roles and principals
+Use this guide to understand access scopes, choose between Cloudflare Custom Domains and Worker Routes, execute an emergency lockdown if a link is shared by mistake, enforce the living-person privacy fence, and keep sensitive credentials out of the wiki.
 
-Every HTTP request resolves to one `CallerPrincipal` (`packages/server/src/http/authMiddleware.ts`).
+<!-- kinloom-section id=privacy-by-default kind=permissions keywords=privacy-by-default,archive_mode,roles,rbac,anonymous,invite_viewer,editor,admin,agent,tokens -->
+## Privacy-by-default architecture and roles
 
-| Principal / Role | Auth mechanism | Read archive (`/api/bundle`, `/media/*`, `/sources/*`) | Edit entities, upload media, post Talk, revert revisions, steward reviews | Batch writes (`POST /api/batches`) | Raw exports (`/api/export/yaml`, `/api/export/snapshot`) | Admin routes (`/api/admin/*`) |
-| --- | --- | --- | --- | --- | --- | --- |
-| `anonymous` | None | Only when `ARCHIVE_MODE=public` | No (`401`) | No (`401`) | No (`401`) | No (`401`) |
-| `invite_viewer` | Signed cookie from active `/api/auth/invite/<token>` link | Yes (re-checked on every request) | No (`403`) | No (`403`) | No (`403`) | No (`403`) |
-| `user` (`editor`) | Signed cookie via Google OAuth or magic link | Yes | Yes | No (`403`) | No (`403`) | No (`403`) |
-| `user` (`admin`) | Signed cookie via Google OAuth or magic link | Yes | Yes | Yes | Yes | Yes |
-| `agent` (`read_backup`) | `Authorization: Bearer klm_...` (SHA-256 hashed in D1) | Yes | No (`403`) | No (`403`) | Yes | No (`403`) |
-| `agent` (`write_batch`) | `Authorization: Bearer klm_...` (SHA-256 hashed in D1) | Yes (plus `GET /api/entities/*`, `GET /api/revisions`) | Media upload only (`POST /api/media/upload`) | Yes | No (`403`) | No (`403`) |
+Every HTTP request resolves to one `CallerPrincipal` in `packages/server/src/http/authMiddleware.ts`. In default `ARCHIVE_MODE=private` deployments, anonymous requests are denied before archive data is returned. Read-only family visitors (`invite_viewer`) can browse the archive without editing records, while enrolled `editor` accounts can edit entities and upload compliant media. Regardless of mode, `@kinloom/core` enforces the living-person privacy filter (`resolveEffectiveLiving` in `packages/core/src/privacy/policy.ts`) across web views, API responses, Open Graph tags, and exports.
 
-Agent bearer tokens never grant access to `/api/admin/*` routes and cannot post Talk comments. Use `read_backup` tokens for automated backups and reconciliation jobs, and mint `write_batch` tokens only for trusted seeding or batch-import pipelines.
+| Principal / role | Auth mechanism | Read archive | Edit entities and upload media | Batch writes | Raw exports | Admin routes | Description |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `anonymous` | None | Only when `ARCHIVE_MODE=public` | No (`401`) | No (`401`) | No (`401`) | No (`401`) | Unauthenticated browser or crawler visitor. |
+| `invite_viewer` | Signed cookie from active invite link | Yes (re-checked per request) | No (`403`) | No (`403`) | No (`403`) | No (`403`) | Read-only family guest using `/api/auth/invite/TOKEN`. |
+| `user` (`editor`) | Signed cookie via Google OAuth or magic link | Yes | Yes | No (`403`) | No (`403`) | No (`403`) | Family contributor who edits records, uploads media, and posts Talk notes. |
+| `user` (`admin`) | Signed cookie via Google OAuth or magic link | Yes | Yes | Yes | Yes | Yes | Archive steward with full access to `/api/admin/*` and backups. |
+| `agent` (`read_backup`) | `Authorization: Bearer klm_...` (SHA-256 hash) | Yes | No (`403`) | No (`403`) | Yes | No (`403`) | Automation token for nightly YAML exports and `kinloom reconcile`. |
+| `agent` (`write_batch`) | `Authorization: Bearer klm_...` (SHA-256 hash) | Yes | Media upload only | Yes | No (`403`) | No (`403`) | Automation token for trusted `POST /api/batches` and `kinloom seed` runs. |
+
+Agent bearer tokens never grant access to `/api/admin/*` routes and cannot post Talk comments. Mint `read_backup` tokens for automated backups and reconciliation jobs, and mint `write_batch` tokens only for trusted seeding or batch-import pipelines.
+
+<!-- kinloom-section id=custom-domains-vs-routes kind=permissions keywords=cloudflare,custom-domain,worker-route,dns,cname,tls -->
+## Choose between Cloudflare Custom Domains and Worker Routes
+
+When publishing your archive at a custom hostname such as `archive.example.com`, choose either a Cloudflare Custom Domain or a Worker Route based on your existing DNS configuration. If your hostname already has a DNS `CNAME` record, use a Worker Route or remove the `CNAME` before configuring a Custom Domain.
+
+| Criterion | Custom Domain | Worker Route | Description |
+| --- | --- | --- | --- |
+| DNS prerequisite | No existing DNS record on `archive.example.com` | Existing proxied (`orange-cloud`) DNS record | Determines whether Cloudflare creates DNS automatically or binds to an existing record. |
+| TLS certificate provisioning | Automatic via Cloudflare | Uses existing zone SSL/TLS certificate | Controls how HTTPS certificates are issued and renewed. |
+| Existing `CNAME` compatibility | No (conflicts until `CNAME` is removed) | Yes (zero DNS change required) | Prevents downtime when migrating an active subdomain. |
+| Emergency rollback speed | Requires removing domain binding and updating DNS | Instant (delete route pattern `archive.example.com/*`) | Determines how rapidly you can cut off public traffic during an incident. |
+| Recommended use case | New dedicated subdomain (for example `archive.example.com`) | Existing proxied hostname or path-scoped mounting | Standard selection rule for self-hosted Kinloom deployments. |
+
+<!-- kinloom-section id=emergency-lockdown kind=permissions keywords=lockdown,emergency,revoke,shared-by-mistake,incident,session_secret -->
+## Shared by mistake: Emergency archive lockdown
+
+If a family invite link is forwarded outside your intended circle, or if you accidentally publish an archive in `public` mode before auditing living-person records, follow these four steps in order to cut off access immediately:
+
+1. **Revoke the exposed invite link:** In the Admin Panel (`/admin`), go to **Family Invite Links**, locate the shared link, and select **Revoke**. Kinloom re-checks D1 on every request, so every browser holding that `invite_viewer` cookie loses read access on its next request.
+2. **Invalidate all active browser sessions:** Rotate `SESSION_SECRET` to sign out every active browser cookie (`__Host-kinloom_session` and `__Host-kinloom_oauth`) immediately:
+
+```bash
+openssl rand -base64 32 | npx wrangler secret put SESSION_SECRET
+```
+
+3. **Switch back to private mode and tighten privacy checks:** If `ARCHIVE_MODE` was set to `public`, set `"ARCHIVE_MODE": "private"` in `wrangler.jsonc`, redeploy (`npm run build && npx wrangler deploy`), and run `npx kinloom verify` locally to audit living-person redaction before re-opening access.
+4. **Cut off edge traffic immediately (if needed):** If you use a Cloudflare Worker Route, go to the Cloudflare dashboard > **Workers & Pages** > your archive Worker > **Settings** > **Domains & Routes** and delete the `archive.example.com/*` route. If you use a Custom Domain, remove the Custom Domain binding until your audit finishes.
+
+Verify lockdown by opening `https://archive.example.com/api/bundle` in a private (unauthenticated) browser window and confirming it returns HTTP `401` rather than archive JSON.
 
 <!-- kinloom-section id=invites-and-members kind=permissions keywords=invites,editors,members,tokens,bootstrap_admin_email,lockout -->
 ## Invite family members and enroll editors
 
-Manage invites, member accounts, and agent tokens from `/admin` (backed by `/api/admin/invites`, `/api/admin/users`, and `/api/admin/agent-tokens`).
+Manage invites, member accounts, and agent tokens in `/admin` (backed by `/api/admin/invites`, `/api/admin/users`, and `/api/admin/agent-tokens`).
 
 ### Create and revoke family invite links
 
-1. Open `/admin` and go to the **Family Invite Links** section.
-2. Enter a clear label (for example `"Alder Reunion Spring 2026"`) and an expiration window in days (`1` to `3650`, default `30`).
-3. Share the generated `/api/auth/invite/inv_...` (or `/invite/inv_...`) link with relatives.
-4. Opening the link sets a read-only `invite_viewer` session cookie. Kinloom checks the invite record in D1 on every request, so revoking an invite removes read access immediately without waiting for cookie expiration.
+1. In the Admin Panel (`/admin`), go to **Family Invite Links**.
+2. Enter a clear label (for example `Alder Reunion Spring 2026`) and an expiration window in days (`1` to `3650`, default `30`).
+3. Select **Create invite** and share the generated `https://archive.example.com/invite/INVITE_TOKEN` link with relatives.
+4. Opening the link sets a read-only `invite_viewer` session cookie. Because Kinloom checks the invite record in D1 on every request, revoking an invite removes read access immediately without waiting for cookie expiration.
 
 ### Enroll editors and promote admins
 
 You can enroll editors in two ways:
 
-- **Direct enrollment in `/admin`:** Add the person's email address, display name, and role (`editor` or `admin`) under **Members**. They can then sign in via Google OAuth or magic link.
-- **Self-enrollment via an active family invite:** A relative who opens an active invite link and signs in with Google OAuth or a magic link enrolls automatically as an `editor` (`added_by: "invite:<token>"`). Invited sign-ins never auto-enroll as `admin`.
+- **Direct enrollment in `/admin`:** Go to **Members**, enter the person's email address (for example `alex@example.com`), display name (`Alex Garcia`), and role (`editor` or `admin`), and select **Add member**. They can then sign in via Google OAuth or magic link.
+- **Self-enrollment via an active family invite:** A relative who opens an active invite link and signs in with Google OAuth or a magic link enrolls automatically as an `editor`. Invited sign-ins never auto-enroll as `admin`.
 
 ### Rotate and revoke agent tokens
 
-1. Mint a new token in `/admin` under **Agent & Backup Tokens** with the narrowest scope needed (`read_backup` or `write_batch`).
-2. Copy the `klm_...` plaintext secret immediately, because Kinloom stores only its SHA-256 hash in `agent_tokens` and never displays the secret again.
+1. In the Admin Panel (`/admin`), go to **Agent & Backup Tokens** and mint a new token with the narrowest scope needed (`read_backup` or `write_batch`).
+2. Copy the `klm_` plaintext secret immediately, because Kinloom stores only its SHA-256 hash in `agent_tokens` and never displays the secret again.
 3. Update your CI secret (for example `KINLOOM_BACKUP_TOKEN`) and revoke the old token in `/admin`. Revocation takes effect on the next request.
 
 ### Last-admin lockout protection
@@ -64,52 +96,65 @@ Kinloom enforces living-person privacy at write time, compile time, API read tim
 
 ### How living status is classified
 
-A person is treated as living if any of these conditions hold:
+A person is treated as living if any of three conditions hold:
 
 1. `is_living` is explicitly `true`.
 2. `death_edtf` is blank and `birth_edtf` yields a year greater than `referenceYear - livingCutoffYears` (default `livingCutoffYears` is `101`).
-3. Neither death nor burial is recorded and the earliest event year is within the cutoff window.
+3. Neither death nor burial is recorded and the earliest event year falls within the cutoff window.
 
-Recording a `death_edtf` value (and setting `is_living: false`) marks a person as confirmed deceased.
+Recording a `death_edtf` value and setting `is_living: false` marks a person as confirmed deceased.
 
-### `ARCHIVE_MODE=private` compared with `ARCHIVE_MODE=public`
+### Compare `ARCHIVE_MODE=private` and `ARCHIVE_MODE=public`
 
-| Behavior | `ARCHIVE_MODE=private` (default) | `ARCHIVE_MODE=public` |
-| --- | --- | --- |
-| Reader access | Requires active invite link, member session, or agent token | Open to anonymous visitors |
-| Living person names on Person Profiles and People Directory | Displays named living relatives with `b. YYYY` (when `privateModeShowsBirthYear: true`) or `Living` | Redacted to `full_name: "Living"`, `surname: ""`, `alt_names: []`, and cleared dates |
-| Living person exact birthdates (month and day) | Stripped to year only (or cleared if `privateModeShowsBirthYear: false`) | Cleared completely |
-| Living-linked events | Location cleared, date reduced to year only, summary redacted | Living-only events dropped; mixed events redacted and scrubbed |
-| Living portraits and residence spans | Stripped when `stripLivingPortraits: true` and `stripLivingResidenceSpans: true` (defaults) | Always stripped |
-| Narratives mentioning living people | Preserved for signed-in family members | `subject_person_id` and living `person_ids` stripped; living names scrubbed to `Living` |
+| Behavior | `ARCHIVE_MODE=private` (default) | `ARCHIVE_MODE=public` | Description |
+| --- | --- | --- | --- |
+| Reader access | Active invite link, member session, or agent token required | Open to anonymous visitors | Controls who can load `/api/bundle` and archive pages. |
+| Living person names | Named living relatives with `b. YYYY` or `Living` | Redacted to `full_name: "Living"`, `surname: ""`, `alt_names: []` | Protects living identities on profiles and directory views. |
+| Living exact birthdates | Stripped to birth year only (or cleared) | Cleared completely | Prevents month-and-day birthdate exposure. |
+| Living-linked events | Location cleared, date reduced to year, summary redacted | Living-only events dropped; mixed events redacted and scrubbed | Prevents address and schedule leaks for living relatives. |
+| Living portraits and residence spans | Stripped by default (`stripLivingPortraits: true`) | Always stripped | Keeps photos and home locations of living people out of bundles. |
+| Narratives mentioning living people | Preserved for signed-in family members | `subject_person_id` and living `person_ids` stripped; names scrubbed | Prevents living-person name leaks in published stories. |
 
 ### Why media uploads fail with `422 LIVING_MEDIA_FORBIDDEN`
 
-`MediaService.uploadMedia` runs `assertMediaAllowedForPrivacy` **before** writing bytes to R2 and runs the check a second time before committing the entity revision. If uploaded media links to any effective-living person directly (`person_id` or `person_ids`) or through an event (`event_id` participants), the server rejects it with HTTP `422 LIVING_MEDIA_FORBIDDEN`. Zero objects reach R2.
+`MediaService.uploadMedia` runs `assertMediaAllowedForPrivacy` before writing bytes to R2 and runs the check a second time before committing the entity revision. If uploaded media links to any effective-living person directly (`person_id` or `person_ids`) or through an event (`event_id` participants), the server rejects it with HTTP `422 LIVING_MEDIA_FORBIDDEN` and zero objects reach R2.
 
 ### Audit privacy before publishing
 
-Run these checks locally before syncing or switching an archive to public mode:
+Run these two commands locally before syncing or switching an archive to `public` mode:
 
 ```bash
 npx kinloom verify
 npx kinloom pronounce audit --strict
 ```
 
-`kinloom verify` compiles your archive in both `private` and `public` modes and confirms zero review flags. It also scans `data/*.yaml` for Social Security Number patterns and checks public-exported narratives, events, captions, and citations for living-person names. `kinloom pronounce audit` fails loudly if any living person has a pronunciation entry.
+Confirm both commands exit with status `0` before deploying.
+
+<!-- kinloom-section id=password-manager-boundary kind=permissions keywords=password-manager,passkeys,credentials,secrets,security-boundary -->
+## Keep sensitive credentials in a password manager, not Kinloom
+
+Kinloom is built for historical records, family trees, photographs, and archival documentation—never for live personal or financial credentials. Tell family editors during onboarding to store all live authentication and identity secrets in a dedicated password manager (such as 1Password, Bitwarden, or Apple Passwords) rather than inside Kinloom wiki notes, narratives, or uploaded PDFs.
+
+| Data category | Store in Kinloom? | Recommended location | Description |
+| --- | --- | --- | --- |
+| Historical deeds, census scans, obituaries, family letters | Yes | Kinloom archive | Core genealogical and historical documentation. |
+| Live banking logins, investment accounts, credit card numbers | No | Password manager | High-risk financial credentials excluded from family wikis. |
+| Account passwords, 2FA recovery codes, passkey backups | No | Password manager | Live authentication secrets that grant account takeover access. |
+| Social Security numbers, passport numbers, government tax IDs | No | Password manager or encrypted vault | Government identity numbers blocked by `kinloom verify` SSN scans. |
+| Cloudflare API tokens, `SESSION_SECRET`, `klm_` agent tokens | No | Password manager and Wrangler / GitHub secrets | Operational secrets injected at runtime via environment bindings. |
 
 <!-- kinloom-section id=security-hardening kind=permissions keywords=security,csp,csrf,session_secret,magic-bytes,waf -->
 ## Harden your deployment
 
 ### Rotate `SESSION_SECRET`
 
-Generate a fresh 32-byte secret and update the Worker secret whenever you suspect cookie exposure or as part of scheduled key rotation:
+Generate a fresh 32-byte secret and update the Worker secret whenever you suspect cookie exposure or during scheduled key rotation:
 
 ```bash
 openssl rand -base64 32 | npx wrangler secret put SESSION_SECRET
 ```
 
-Rotating `SESSION_SECRET` immediately invalidates every active browser session cookie (`__Host-kinloom_session`) and in-flight OAuth cookie (`__Host-kinloom_oauth`). Signed-in users simply sign in again; agent bearer tokens in D1 are unaffected because they authenticate by SHA-256 hash.
+Rotating `SESSION_SECRET` immediately invalidates every active browser session cookie (`__Host-kinloom_session`) and in-flight OAuth cookie (`__Host-kinloom_oauth`). Signed-in members sign in again; agent bearer tokens in D1 are unaffected because they authenticate by SHA-256 hash.
 
 ### Default HTTP security headers and Content Security Policy
 
@@ -119,13 +164,41 @@ Rotating `SESSION_SECRET` immediately invalidates every active browser session c
 - **Sandboxed media CSP:** Every `/media/*` and `/sources/*` response sets `Content-Security-Policy: default-src 'none'; sandbox` so uploaded PDFs or images cannot run scripts in the archive origin.
 - **Transport and framing headers:** `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, and `Strict-Transport-Security: max-age=31536000; includeSubDomains` on HTTPS origins.
 
-### CSRF origin checks and upload validation
+### CSRF origin checks, upload validation, and WAF rules
 
-- **CSRF protection:** Every cookie-authenticated `POST`, `PUT`, `PATCH`, and `DELETE` request must include an `Origin` header matching the Worker's exact origin. Mismatches fail with HTTP `403 CSRF_ORIGIN_MISMATCH`.
-- **Magic-byte upload checks:** `MediaService` inspects actual file header bytes for JPEG, PNG, WebP, GIF, and PDF uploads and rejects spoofed `Content-Type` headers with HTTP `415 UNSUPPORTED_MEDIA_TYPE`.
-
-### Edge WAF rules and security telemetry
-
-Enable Cloudflare WAF rate limiting on `/api/auth/*` and `/api/media/upload`, and enable redacted security telemetry events (`csrf.rejected`, `auth.magic_link.rate_limited`, `auth.agent_token.rejected`, `media.upload.rejected`) using [Cloudflare Workers observability](../observability.md).
+- **CSRF protection:** Every cookie-authenticated `POST`, `PUT`, `PATCH`, and `DELETE` request must include an `Origin` header matching the Worker's exact origin (`https://archive.example.com`). Mismatches fail with HTTP `403 CSRF_ORIGIN_MISMATCH`.
+- **Magic-byte upload checks:** `MediaService` inspects file header bytes for JPEG, PNG, WebP, GIF, and PDF uploads and rejects spoofed `Content-Type` headers with HTTP `415 UNSUPPORTED_MEDIA_TYPE`.
+- **Edge WAF rules and security telemetry:** Enable Cloudflare WAF rate limiting on `/api/auth/*` and `/api/media/upload`, and enable redacted security telemetry events (`csrf.rejected`, `auth.magic_link.rate_limited`, `auth.agent_token.rejected`, `media.upload.rejected`) using [Cloudflare Workers observability](../observability.md).
 
 If you discover a security or privacy vulnerability in Kinloom itself, report it privately according to [SECURITY.md](../../SECURITY.md).
+
+## Related topics
+
+- [Install and deploy a Kinloom archive](./installation.md)
+- [Configure a Kinloom archive](./configuration.md)
+- [Operate, back up, and upgrade a Kinloom archive](./operations.md)
+- [Automatic updates, Admin Panel upgrades, and rollback](./automatic-updates.md)
+- [Troubleshoot a Kinloom archive](./troubleshooting.md)
+- [Cloudflare Workers observability](../observability.md)
+
+## Troubleshooting
+
+For full error runbooks and live edge log streaming with `npx wrangler tail`, see [Troubleshoot a Kinloom archive](./troubleshooting.md).
+
+### "403 CSRF_ORIGIN_MISMATCH" on authenticated edits
+
+- **Symptom:** Authenticated `POST`, `PUT`, `PATCH`, or `DELETE` requests fail with `"403 CSRF_ORIGIN_MISMATCH"`.
+- **Cause:** The request `Origin` header does not match the Worker's canonical HTTPS origin (`https://archive.example.com`), or a reverse proxy stripped `Origin`.
+- **Resolution:** Access the archive over its exact canonical custom domain without `Host` rewriting, or authenticate CLI/CI automation with `Authorization: Bearer klm_...` instead of browser cookies.
+
+### "422 LIVING_MEDIA_FORBIDDEN" on image or PDF upload
+
+- **Symptom:** Uploading media fails with `"422 LIVING_MEDIA_FORBIDDEN"` and returns `blocked_person_ids`.
+- **Cause:** The uploaded file links directly or via an event to a person classified as effective-living by `resolveEffectiveLiving`.
+- **Resolution:** If the subject is deceased, record a verified `death_edtf` date and `is_living: false` first, then retry the upload. If the subject is living, do not upload linked media.
+
+### "409 LAST_ADMIN_PROTECTED" when editing members
+
+- **Symptom:** Removing or demoting an administrator in `/admin` fails with `"409 LAST_ADMIN_PROTECTED"`.
+- **Cause:** `AdminService` blocks actions that would leave the archive with zero `admin` accounts.
+- **Resolution:** Promote another enrolled member (for example `alex@example.com`) to `admin` first, then demote or remove the previous administrator. Stream live Worker logs with `npx wrangler tail` if auth errors persist.
