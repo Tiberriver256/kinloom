@@ -1,18 +1,61 @@
 <!-- kinloom-admin-doc
 id: core-operations
 title: Operations, Backups, and Upgrades
-summary: Syncing local YAML and media, verifying and reconciling bundles, automated nightly backups, disaster recovery restore runbook, and upgrading Kinloom safely.
+summary: Syncing local YAML and media, verifying and reconciling bundles, D1 local-before-remote migrations, 3-2-1 backups, disaster recovery, Docker/NAS caveats, and upgrading Kinloom safely.
 external_url: https://github.com/Tiberriver256/kinloom/blob/main/docs/admin/operations.md
 -->
 
 # Operate, back up, and upgrade a Kinloom archive
 
-Use these procedures for day-to-day archive synchronization, validation, automated backups, full disaster recovery, and lockstep `@kinloom/*` upgrades.
+Use these runbooks for day-to-day archive synchronization, local-before-remote Cloudflare D1 migrations, 3-2-1 backups, disaster recovery, local Docker hosting caveats, and lockstep `@kinloom/*` upgrades for `Tiberriver256/kinloom` (the open-source, privacy-first, local-first collaborative family archive wiki and genealogy research toolkit).
+
+<!-- kinloom-section id=d1-migrations kind=guide keywords=migrate,d1,local,remote,wrangler,state,schema -->
+## Test D1 migrations locally before touching production
+
+Always validate schema changes against a local SQLite database before running `--remote` migrations against your live family archive. `npx wrangler dev` writes local SQLite and R2 emulation state under `.wrangler/state`, which must remain listed in `.gitignore` so local test data is never committed.
+
+Running `kinloom migrate --remote` or `wrangler d1 migrations apply DATABASE_NAME --remote` alters the live family archive permanently. Always pass your Cloudflare `database_name` (not the runtime `binding` such as `DB`) to `wrangler d1` commands, and apply `--remote` migrations immediately before `npx wrangler deploy` so new Worker code never deploys ahead of its schema.
+
+1. Apply and test pending migrations against your local Wrangler database first:
+
+```bash
+npx kinloom migrate --local
+```
+
+If you run Wrangler migration commands directly instead of `kinloom migrate`, pass `DATABASE_NAME` explicitly:
+
+```bash
+npx wrangler d1 migrations apply DATABASE_NAME --local
+```
+
+2. Preview pending production migrations without writing to remote D1:
+
+```bash
+npx kinloom migrate --remote --dry-run
+```
+
+3. Apply pending migrations to production D1 and confirm zero unapplied migrations remain:
+
+```bash
+npx kinloom migrate --remote
+npx wrangler d1 migrations list DATABASE_NAME --remote
+```
+
+Replace the following:
+
+- `DATABASE_NAME`: Your Cloudflare D1 `database_name` from `wrangler.jsonc` (for example `kinloom-archive-db`).
+
+4. Deploy your Worker build immediately after migrations succeed:
+
+```bash
+npm run build
+npx wrangler deploy
+```
 
 <!-- kinloom-section id=sync-yaml-and-media kind=guide keywords=sync,dry-run,media,r2,verify-live,allow-deletes -->
 ## Sync local YAML and media to production
 
-`kinloom sync` diffs your local `data/*.yaml` files and media directory against the live Cloudflare D1 and R2 archive. It mints short-lived temporary `read_backup` and `write_batch` tokens in D1 through Wrangler, submits chunked patches to `POST /api/batches`, uploads media to R2, refreshes the compiled bundle, and revokes the temporary tokens automatically in a `finally` block.
+`kinloom sync` diffs your local `data/*.yaml` files and media directory against the live Cloudflare D1 and R2 archive. It mints short-lived temporary `read_backup` and `write_batch` tokens in D1 through Wrangler, submits chunked patches to `POST /api/batches`, uploads media to R2, refreshes the compiled bundle, and revokes the temporary tokens in a `finally` block.
 
 1. Preview planned entity changes and media uploads without mutating remote D1 or R2:
 
@@ -20,44 +63,51 @@ Use these procedures for day-to-day archive synchronization, validation, automat
 npx kinloom sync --dry-run --sync-missing-media
 ```
 
-2. Apply the sync, upload missing R2 media files referenced in `data/media.yaml`, and verify live `/api/bundle` and uploaded `/media/*` responses before revoking temporary tokens:
+2. Apply the sync, upload missing R2 media files referenced in `data/media.yaml`, and verify live `/api/bundle` and uploaded `/media/*` responses:
 
 ```bash
-npx kinloom sync --sync-missing-media --verify-live --summary "Sync archival updates"
+npx kinloom sync \
+    --sync-missing-media \
+    --verify-live \
+    --summary "Sync archival updates"
 ```
 
-3. Use targeted flags when syncing large archives or specific media files:
+3. Use targeted sync flags when working with large archives or specific media files:
 
-- `--types person,event,source` restricts the sync to selected entity types (in dependency order).
-- `--upload-media media/scan-01.jpg media/scan-02.jpg` uploads specific local files to R2 in parallel.
-- `--chunk-size 25` sets maximum patches per `POST /api/batches` call (default `25`).
-- `--concurrency 6` sets parallel R2 upload workers (default `6`).
-- `--site-url https://archive.example.test` overrides the URL derived from `wrangler.jsonc` `routes[0].pattern`.
-- `--include-living` includes living person records in diffing and patching.
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--types person,event,source` | All types | Restricts the sync to selected entity types in dependency order. |
+| `--upload-media PATH` | None | Uploads specific local files (such as `media/scan-01.jpg`) to R2 in parallel. |
+| `--chunk-size 25` | `25` | Sets maximum patches per `POST /api/batches` request. |
+| `--concurrency 6` | `6` | Sets parallel R2 upload workers. |
+| `--site-url https://archive.example.com` | From `wrangler.jsonc` | Overrides the site URL derived from `routes[0].pattern`. |
+| `--include-living` | Off | Includes living person records in diffing and patching. |
 
 ### Why deletes require explicit opt-in
 
 By default, `kinloom sync` never soft-deletes remote entities that are absent locally. This protects live web-edited records from accidental deletion when your local checkout is behind production.
 
-- Pass `--delete narrative:nar_old` to soft-delete specific remote entities explicitly.
-- Pass `--allow-deletes` only after reviewing `--dry-run` output and confirming that remote-only records should be removed.
+- If you want to soft-delete one specific remote entity, pass `--delete narrative:nar_old`.
+- If you have reviewed `--dry-run` output and confirmed that all remote-only records should be removed, pass `--allow-deletes`.
 
 <!-- kinloom-section id=validation-and-reconciliation kind=guide keywords=verify,audit,reconcile,bundle,hygiene -->
 ## Validate local YAML and reconcile the live bundle
 
-Run local verification before every sync and run reconciliation periodically against production.
+Run local verification before every sync and run bundle reconciliation periodically against production.
 
 ### Full-archive verification (`kinloom verify`)
+
+Run `kinloom verify` to check all nine archive invariants locally:
 
 ```bash
 npx kinloom verify
 ```
 
-`kinloom verify` checks all 9 archive invariants:
+`kinloom verify` checks:
 
 1. Narrative inline citation integrity (zero dangling source or media IDs).
 2. Valid place coordinates (`-90..90`, `-180..180`, finite, no `(0, 0)` placeholders).
-3. Zero Social Security Number patterns across `data/*.yaml`.
+3. Zero Social Security number patterns across `data/*.yaml`.
 4. Dual-mode (`private` and `public`) compilation with zero review flags, zero living leaks, and zero duplicate residence spans.
 5. Every file in `data/media.yaml` exists under `archive-media/` or `media/` with no duplicate normalized paths.
 6. Public living-name scan across redacted narratives, events, media captions, and source citations.
@@ -65,164 +115,221 @@ npx kinloom verify
 8. Pronunciation audit (fails on living leaks; warns on coverage gaps).
 9. Any registered site CLI plugin `verifyChecks`.
 
-Add `--strict` (or `--strict-hygiene` / `--strict-pronunciation`) to fail with exit code `1` on hygiene or pronunciation warnings.
+If you want CI or pre-sync checks to fail with exit code `1` on hygiene or pronunciation warnings, pass `--strict` (or `--strict-hygiene` / `--strict-pronunciation`).
 
 ### Staged research package audit (`kinloom audit`)
 
-Before integrating staged research packages under `research/people/<id>/patch.json`, run:
+Before integrating staged research packages under `research/people/PERSON_ID/patch.json`, run:
 
 ```bash
 npx kinloom audit --all-staged --pending-only --strict
 ```
 
-`kinloom audit` runs chronology checks, living-person privacy/SSN scans, uncited prose checks, scan file magic-header checks, dry-run integration, pronunciation checks, cross-package overlap checks, and site plugin `auditChecks`.
+`kinloom audit` runs chronology checks, living-person privacy and SSN scans, uncited prose checks, scan file magic-header checks, dry-run integration, pronunciation checks, cross-package overlap checks, and site plugin `auditChecks`.
 
 ### Live bundle reconciliation (`kinloom reconcile`)
 
-Prove that the cached R2 `compiled/archive.json` bundle served by `GET /api/bundle` matches a fresh full `compileArchive` build from D1:
+Run `kinloom reconcile` to confirm that the cached R2 `compiled/archive.json` bundle served by `GET /api/bundle` matches a fresh full `compileArchive()` build from D1:
 
 ```bash
 KINLOOM_TOKEN="$KINLOOM_BACKUP_TOKEN" npx kinloom reconcile \
-	--site https://archive.example.test \
-	--config kinloom.config.yaml
+    --site https://archive.example.com \
+    --config kinloom.config.yaml
 ```
 
-Exit code `0` confirms the cached bundle and D1 snapshot match at the current head revision. Exit code `1` prints up to 20 exact field-level diffs so you can investigate or trigger a recompile.
+The output is similar to the following:
 
-<!-- kinloom-section id=automated-backups kind=guide keywords=backup,export-yaml,github-actions,d1-export,r2,rclone -->
-## Configure automated backups
+```text
+Reconcile OK: remote bundle matches D1 snapshot at revision r412 (0 diffs).
+```
 
-Protect your archive with three layers of backups: deterministic YAML in Git, D1 SQL snapshots, and R2 media copies.
+Exit code `0` confirms the cached bundle and D1 snapshot match at the current head revision. Exit code `1` prints up to 20 field-level diffs so you can investigate or trigger a recompile.
 
-### 1. Nightly YAML snapshots (GitHub Actions)
+<!-- kinloom-section id=automated-backups kind=guide keywords=backup,export-yaml,github-actions,d1-export,r2,rclone,time-travel -->
+## Configure a 3-2-1 backup strategy
+
+> **Danger:** A Cloudflare D1 SQL dump contains **only** relational metadata, revision history, Talk comments, member accounts, invites, and plugin tables. It does **not** include uploaded scans, photographs, or oral-history audio stored in your R2 `MEDIA_BUCKET`, and it does not replace deterministic Git-tracked YAML files. Back up all three layers independently—D1 SQL exports, R2 media buckets, and `data/*.yaml` archival exports—following a **3-2-1 backup strategy** (three total copies, across at least two distinct storage media, with at least one offsite cold copy).
+
+### Nightly YAML archival exports (GitHub Actions)
 
 `kinloom init` scaffolds `.github/workflows/backup.yml` (runs daily at `06:00 UTC`) and `.github/workflows/reconcile.yml` (runs weekly on Sundays at `07:00 UTC`).
 
-1. In `/admin`, mint an agent token with the `read_backup` scope.
-2. In your private GitHub repository under **Settings > Secrets and variables > Actions**:
-   - Add repository secret `KINLOOM_BACKUP_TOKEN` set to the `klm_...` token.
-   - Add repository variable `KINLOOM_SITE_URL` set to `https://archive.example.test`.
-3. Trigger **Nightly Archive Backup** manually from the Actions tab once to verify it writes `data/*.yaml` and `data/.last-backup-revision`.
+1. In the Admin Panel (`/admin`), go to **Agent & Backup Tokens** and mint a token with the `read_backup` scope.
+2. In your private GitHub repository, go to **Settings** > **Secrets and variables** > **Actions**:
+   - Add repository secret `KINLOOM_BACKUP_TOKEN` set to the `klm_` token value.
+   - Add repository variable `KINLOOM_SITE_URL` set to `https://archive.example.com`.
+3. In your repository, go to **Actions** > **Nightly Archive Backup** and select **Run workflow** once to confirm it writes `data/*.yaml` and `data/.last-backup-revision`.
 
-`kinloom export-yaml --state-file data/.last-backup-revision` sends `If-None-Match: "r<rev>"` so unchanged nights return HTTP `304 Not Modified` with zero noisy commits.
+`kinloom export-yaml --state-file data/.last-backup-revision` sends `If-None-Match` so unchanged nights return HTTP `304 Not Modified` with zero noisy commits.
 
-### 2. Periodic D1 SQL snapshots
+### Periodic D1 SQL snapshots and operational limits
 
-YAML backups capture all archive entities and kinship edges, while D1 SQL exports also capture revision history, Talk comments, member roles, invites, steward review stamps, and plugin tables (such as `plugin_settings` and `plugin_recipes_*`). Export a full SQL snapshot on a regular cadence into encrypted offline storage:
+Export a full D1 SQL snapshot on a regular cadence into encrypted offline storage:
 
 ```bash
-npx wrangler d1 export alder-archive-db \
-	--remote \
-	--output "alder-archive-$(date -u +%Y%m%d).sql"
+npx wrangler d1 export DATABASE_NAME \
+    --remote \
+    --output "kinloom-archive-$(date -u +%Y%m%d).sql"
 ```
 
-### 3. R2 media bucket backups
+Replace the following:
+
+- `DATABASE_NAME`: Your Cloudflare D1 `database_name` from `wrangler.jsonc` (for example `kinloom-archive-db`).
+
+Plan your backup schedule around all three operational limits of Cloudflare D1 Time Travel and `wrangler d1 export`:
+
+1. **Retention window limit:** Cloudflare D1 Time Travel (`npx wrangler d1 time-travel restore`) retains point-in-time recovery for only **7 days** on the Cloudflare Workers Free plan and **30 days** on the Workers Paid plan inside Cloudflare. Time Travel is not a substitute for off-platform backups.
+2. **Request-blocking export lock:** `npx wrangler d1 export DATABASE_NAME --remote --output=backup.sql` **blocks other database requests while running**. Schedule SQL exports during off-peak family hours so editors and readers do not hit timeouts.
+3. **Virtual table exclusion:** `npx wrangler d1 export` is **unsupported on databases using virtual tables** (such as SQLite FTS5 virtual tables). If a custom plugin introduces virtual tables, rely on YAML exports plus application-level exports for those tables.
+
+### R2 media bucket backups
 
 Keep an independent copy of `MEDIA_BUCKET` (excluding the rebuildable `compiled/archive.json` cache) using Cloudflare R2 cross-bucket replication or an S3-compatible sync tool such as `rclone`:
 
 ```bash
-rclone sync r2:alder-archive-media/media ./backups/alder-archive-media/media
-rclone sync r2:alder-archive-media/sources ./backups/alder-archive-media/sources
+rclone sync r2:BUCKET_NAME/media ./backups/kinloom-media/media
+rclone sync r2:BUCKET_NAME/sources ./backups/kinloom-media/sources
 ```
 
-<!-- kinloom-section id=disaster-recovery kind=guide keywords=restore,recovery,disaster,seed,d1,r2,probe -->
+Replace the following:
+
+- `BUCKET_NAME`: Your Cloudflare R2 `bucket_name` from `wrangler.jsonc` (for example `kinloom-archive-media`).
+
+<!-- kinloom-section id=disaster-recovery kind=guide keywords=restore,recovery,disaster,seed,d1,r2,probe,caution -->
 ## Execute disaster recovery and restore
 
-Follow this tested runbook to rebuild an archive from scratch into a fresh D1 database and R2 bucket.
+Follow this runbook to rebuild an archive from scratch into a fresh D1 database and R2 bucket.
 
-1. **Provision fresh Cloudflare resources:**
+1. Provision fresh Cloudflare resources and update `database_name`, `database_id`, and `bucket_name` in `wrangler.jsonc`:
 
 ```bash
-npx wrangler d1 create alder-archive-db-restored
-npx wrangler r2 bucket create alder-archive-media-restored
+npx wrangler d1 create kinloom-archive-db-restored
+npx wrangler r2 bucket create kinloom-archive-media-restored
 ```
 
-Update `database_name`, `database_id`, and `bucket_name` in `wrangler.jsonc`.
-
-2. **Re-apply Worker secrets:**
+2. Re-apply Worker secrets (use only `A-Za-z0-9` or base64 characters without unescaped spaces):
 
 ```bash
 openssl rand -base64 32 | npx wrangler secret put SESSION_SECRET
-printf '%s' 'steward@archive.example.test' | npx wrangler secret put BOOTSTRAP_ADMIN_EMAIL
+printf '%s' 'alex@example.com' | npx wrangler secret put BOOTSTRAP_ADMIN_EMAIL
 ```
 
-Also re-apply `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GEMINI_API_KEY`, or custom email API secrets if your archive uses them.
+If your archive uses Google OAuth, Gemini, or custom email adapters, re-apply `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GEMINI_API_KEY`, or your email API secrets as well.
 
-3. **Apply schema migrations:**
+3. Apply schema migrations to the new database (include `--plugin-migrations ./migrations/plugins` if you manage custom plugin SQL migrations):
 
 ```bash
 npx kinloom migrate --remote
 ```
 
-If you use database-backed plugins, include `--plugin-migrations ./migrations/plugins`.
-
-4. **Restore database records (choose one path):**
+4. Restore database records using one of these two paths:
    - **Full-fidelity restore from a D1 SQL export** (preserves revision history, Talk comments, users, steward reviews, and plugin tables):
 
 ```bash
-npx wrangler d1 execute alder-archive-db-restored \
-	--remote \
-	--file=./alder-archive-20261127.sql
+npx wrangler d1 execute kinloom-archive-db-restored \
+    --remote \
+    --file=./kinloom-archive-20261127.sql
 ```
 
    - **Clean entity restore from Git YAML backups** (rebuilds entities and kinship from `data/*.yaml`): deploy the Worker first (`npm run build && npx wrangler deploy`), sign in as `BOOTSTRAP_ADMIN_EMAIL`, mint a `write_batch` token, and run:
 
 ```bash
 npx kinloom seed \
-	--data ./data \
-	--config kinloom.config.yaml \
-	--site https://archive.example.test \
-	--token "$KINLOOM_TOKEN"
+    --data ./data \
+    --config kinloom.config.yaml \
+    --site https://archive.example.com \
+    --token "$KINLOOM_TOKEN"
 ```
 
-5. **Restore R2 media objects:**
+5. Restore R2 media objects. If restoring from local `archive-media/` or `media/`, run `npx kinloom sync --sync-missing-media --verify-live`. If restoring from an R2 backup mirror, copy `media/` and `sources/` back into `kinloom-archive-media-restored` with `rclone sync`.
 
-If restoring from local `archive-media/` or `media/`, run:
-
-```bash
-npx kinloom sync --sync-missing-media --verify-live
-```
-
-If restoring from an R2 backup mirror, copy `media/` and `sources/` back into `alder-archive-media-restored` with `rclone sync`.
-
-6. **Deploy and verify end-to-end health:**
+6. Deploy and verify end-to-end health:
 
 ```bash
 npm run build
 npx wrangler deploy
 KINLOOM_TOKEN="$KINLOOM_BACKUP_TOKEN" npx kinloom reconcile \
-	--site https://archive.example.test \
-	--config kinloom.config.yaml
+    --site https://archive.example.com \
+    --config kinloom.config.yaml
 ```
 
-If you enabled the `kinloom probe` observability CLI plugin (see [Cloudflare Workers observability](../observability.md)), run `kinloom probe --url https://archive.example.test` and inspect `/admin` **Core Application Settings & Diagnostics** to verify `repository`, `bundle_cache`, and `media_store` all report `pass`.
+In the Admin Panel (`/admin`), go to **Core Application Settings & Diagnostics** and confirm that `repository`, `bundle_cache`, and `media_store` each report `pass`.
+
+### Clean-slate local state resets
+
+All destructive reset commands below are commented out by default so an accidental copy-paste cannot wipe local or container archive data. Uncomment a single line only after confirming you have verified backups.
+
+```bash
+# rm -rf .wrangler/state # CAUTION! Deletes all local Wrangler D1 and R2 state
+# docker compose down -v # CAUTION! Deletes all local Docker volumes and database data
+```
+
+<!-- kinloom-section id=docker-nas-caveats kind=guide keywords=docker,nas,smb,nfs,uid,gid,self-hosting,node -->
+## Self-host outside Cloudflare with Docker or a NAS
+
+If you run `@kinloom/server` in a local container or homelab server alongside or instead of Cloudflare Workers, follow three strict host-environment rules to prevent SQLite corruption and permission lockouts:
+
+1. **Use official Docker Engine only:** Install official Docker Engine and run `docker compose` (with a space). Do not use Ubuntu's distro-packaged `docker.io` or legacy standalone `docker-compose` v1 binaries, which ship outdated Compose parsers and storage drivers.
+2. **Map host UID and GID explicitly:** Run `id -u` and `id -g` on your host machine and pass matching `PUID` / `PGID` (or `user: "UID:GID"`) values in your container configuration so uploaded media and SQLite write-ahead log (`-wal`) files remain owned by your host user.
+3. **Never place SQLite database directories on SMB or NFS shares:** Network file systems (SMB/CIFS and NFS mounts on Synology, TrueNAS, or Unraid) do not reliably enforce POSIX byte-range file locking. Keep SQLite database files on local SSD or NVMe storage, and reserve NAS shares for off-database media backups and encrypted SQL dumps.
 
 <!-- kinloom-section id=upgrade-kinloom kind=guide keywords=upgrade,changelog,versions,migrate,deploy,diagnostics -->
 ## Upgrade `@kinloom/*` packages safely
 
-All `@kinloom/*` workspace packages release in lockstep. Follow this sequence for every upgrade:
+All `@kinloom/*` workspace packages release in lockstep. For automated Admin Panel or GitHub Pages updates, see [Automatic updates, Admin Panel upgrades, and rollback](./automatic-updates.md). When upgrading manually from the CLI:
 
-1. **Review release notes first:** Open `/admin` and inspect **Changelogs & What's New** (`GET /api/admin/changelogs`), or check GitHub releases, for any `breaking` or `security` entries affecting your enabled plugins.
-2. **Bump all `@kinloom/*` packages together:** Update `@kinloom/core`, `@kinloom/server`, `@kinloom/worker`, `@kinloom/ui`, `@kinloom/tokens`, and `@kinloom/cli` to the exact same target version in `package.json`, then run `npm install`.
-3. **Preview D1 migrations before deploying:**
+1. In the Admin Panel (`/admin`), go to **Changelogs & What's New** (`GET /api/admin/changelogs`), or review GitHub releases, for any `breaking` or `security` entries affecting your enabled plugins.
+2. Update `@kinloom/core`, `@kinloom/server`, `@kinloom/worker`, `@kinloom/ui`, `@kinloom/tokens`, and `@kinloom/cli` to the exact same target version in `package.json`, then run `npm install`.
+3. Test migrations locally first, preview remote migrations, and apply them before deploying:
 
 ```bash
+npx kinloom migrate --local
 npx kinloom migrate --remote --dry-run
-```
-
-4. **Apply pending D1 migrations:**
-
-```bash
 npx kinloom migrate --remote
 ```
 
-Include `--plugin-migrations` if your archive manages plugin SQL migrations.
+If your archive manages custom plugin SQL migrations, include `--plugin-migrations ./migrations/plugins`.
 
-5. **Rebuild and deploy:**
+4. Rebuild and deploy:
 
 ```bash
 npm run build
 npx wrangler deploy
 ```
 
-6. **Verify live diagnostics:** Open `/admin` and confirm under **Core Application Settings & Diagnostics** that `core_version`, `server_version`, `worker_version`, and UI version match your target release, `schema_migration_level` shows the latest migration, all health checks report `pass`, and `recent_errors` shows zero new failures. Run `npx kinloom reconcile` to confirm bundle parity.
+5. In the Admin Panel (`/admin`), go to **Core Application Settings & Diagnostics** and confirm that `core_version`, `server_version`, `worker_version`, and `ui_version` match your target release, `schema_migration_level` shows the latest migration, all health checks report `pass`, and `recent_errors` shows zero new failures. Run `npx kinloom reconcile` to confirm bundle parity.
+
+### Format internal archive upgrade logs
+
+If your family archive tracks custom plugin or theme upgrades in an internal `UPGRADE.md` runbook, list version sections in reverse chronological order (`### Upgrade to X.Y` newest-first) with stable headings, explicit `Affects:` metadata, required intermediate upgrade stops, and unified bug-and-fix entries (update an existing bug note with its fixed patch version rather than splitting the bug and its fix into separate notes).
+
+## Related topics
+
+- [Install and deploy a Kinloom archive](./installation.md)
+- [Configure a Kinloom archive](./configuration.md)
+- [Manage access control and living-person privacy](./access-and-privacy.md)
+- [Automatic updates, Admin Panel upgrades, and rollback](./automatic-updates.md)
+- [Troubleshoot a Kinloom archive](./troubleshooting.md)
+- [Cloudflare Workers observability](../observability.md)
+
+## Troubleshooting
+
+For full error runbooks and live edge log streaming with `npx wrangler tail`, see [Troubleshoot a Kinloom archive](./troubleshooting.md).
+
+### "500 INTERNAL_ERROR" after deploying an upgrade
+
+- **Symptom:** Requests fail with `"500 INTERNAL_ERROR"` or missing table errors immediately after `npx wrangler deploy`.
+- **Cause:** Worker code deployed ahead of pending D1 schema migrations.
+- **Resolution:** Run `npx kinloom migrate --remote --dry-run`, apply pending migrations with `npx kinloom migrate --remote`, and confirm zero unapplied migrations remain using `npx wrangler d1 migrations list DATABASE_NAME --remote`.
+
+### "409 OPTIMISTIC_CONFLICT" during `kinloom sync` (exit code `3`)
+
+- **Symptom:** `npx kinloom sync` exits with code `3` and reports `"409 OPTIMISTIC_CONFLICT"`.
+- **Cause:** A web editor or another batch modified an entity after your local diff computed `expected_parent_revision_id`.
+- **Resolution:** Pull the latest remote state with `npx kinloom export-yaml` and re-run `npx kinloom sync --dry-run` before applying your patch.
+
+### "database is locked" or export timeouts during `wrangler d1 export`
+
+- **Symptom:** Readers or editors experience timeouts while a scheduled SQL backup runs, or a local Docker container logs `"SQLITE_BUSY: database is locked"`.
+- **Cause:** `wrangler d1 export --remote` blocks concurrent D1 requests while exporting, or a local SQLite directory is mounted on an SMB/NFS network share.
+- **Resolution:** Move scheduled `wrangler d1 export` jobs to off-peak hours on Cloudflare, and move local container SQLite directories onto local SSD/NVMe storage. Stream live Worker logs with `npx wrangler tail` to confirm normal request latency after the export finishes.
