@@ -1,0 +1,11 @@
+extends: substitution
+message: "Use input-neutral UI phrasing ('%s') instead of '%s'."
+ignorecase: true
+level: warning
+action:
+  name: replace
+swap:
+  click on: select
+  tap on: select
+  type into: enter in
+  click here: descriptive link text

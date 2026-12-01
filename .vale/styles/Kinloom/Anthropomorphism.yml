@@ -1,0 +1,6 @@
+extends: existence
+message: "Describe system mechanics objectively instead of anthropomorphizing ('%s')."
+ignorecase: true
+level: warning
+tokens:
+  - '(?:Kinloom|the (?:system|app|application|compiler|parser|filter|privacy filter|worker|CLI))\s+(?:thinks|knows|wants|decides|tries|believes|remembers|understands|feels)'
