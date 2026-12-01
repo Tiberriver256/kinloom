@@ -39,6 +39,14 @@ const GEDCOM_MONTH_MAP: Readonly<Record<string, number>> = {
   DECEMBER: 12,
 };
 
+/**
+ * Precomputed chronological bounds, display label, and sort year for an EDTF string.
+ *
+ * @remarks
+ * Archive compilation attaches these fields to {@link ArchiveEvent} records so UI views
+ * sort and filter historical dates without coercing EDTF strings into JavaScript `Date`
+ * instances, which would lose reduced precision and qualifiers.
+ */
 export interface CompiledEdtfMeta {
   readonly timeMin: number | null;
   readonly timeMax: number | null;
@@ -89,6 +97,24 @@ function parseTwoDigitsAt(str: string, idx: number): number {
 
 const EDTF_YEAR_FALLBACK_RE = /\b(1[4-9]\d{2}|20\d{2})\b/;
 
+/**
+ * Extracts a four-digit calendar year (`1400`–`2099`) from an EDTF string or numeric year.
+ *
+ * @remarks
+ * Avoid calling `new Date(edtf)` on archival dates: JavaScript `Date` parsing drops
+ * EDTF qualifiers (`~`, `?`, `%`) and fails on Level 1/2 syntax such as `198X` or
+ * open intervals (`1964/`).
+ *
+ * @param edtf - Raw EDTF string, four-digit year number, or nullish value.
+ * @returns Extracted four-digit year, or `null` when undated or out of range.
+ *
+ * @example
+ * ```ts
+ * edtfYear('1884~'); // 1884
+ * edtfYear('1985-04'); // 1985
+ * edtfYear(''); // null
+ * ```
+ */
 export function edtfYear(edtf: string | number | null | undefined): number | null {
   if (edtf === null || edtf === undefined || edtf === '') {
     return null;
@@ -132,8 +158,15 @@ export function edtfYear(edtf: string | number | null | undefined): number | nul
   return result;
 }
 
+/** Granularity of a parsed EDTF date token (`day`, `month`, `year`, or `decade`). */
 export type ParsedEdtfPrecision = 'day' | 'month' | 'year' | 'decade';
 
+/**
+ * Structured representation of an EDTF date or interval returned by {@link parseEdtfInterval}.
+ *
+ * @remarks
+ * Open interval endpoints map `startMs` to `-Infinity` or `endMs` to `+Infinity`.
+ */
 export interface ParsedEdtfInterval {
   raw: string;
   year: number;
@@ -254,8 +287,21 @@ function parseEdtfEndpoint(part: string): ParsedEdtfEndpoint | null {
 }
 
 /**
- * Parse an EDTF date or interval into structured UTC millisecond bounds, precision, and approximate metadata.
- * Supports day, month, year, decade (`192X`), open endpoints (`''` / `'..'`), and `[~?%]` qualifiers.
+ * Parses an EDTF date or interval into structured UTC millisecond bounds and precision metadata.
+ *
+ * @remarks
+ * Supports hyphenated day (`YYYY-MM-DD`), month (`YYYY-MM`), year (`YYYY`), decade (`198X`),
+ * open endpoints (`''` or `'..'`), and `~`, `?`, `%` uncertainty qualifiers. Unhyphenated
+ * dates such as `20050924` return `null`. Never coerce EDTF values with `new Date()`.
+ *
+ * @param raw - Candidate EDTF string value.
+ * @returns Parsed {@link ParsedEdtfInterval} metadata, or `null` when invalid or empty.
+ *
+ * @example
+ * ```ts
+ * const span = parseEdtfInterval('1906-08/1910-12');
+ * // { raw: '1906-08/1910-12', year: 1906, month: 8, day: null, precision: 'month', ... }
+ * ```
  */
 export function parseEdtfInterval(raw: unknown): ParsedEdtfInterval | null {
   if (typeof raw !== 'string') {
@@ -382,7 +428,14 @@ function computeEdtfBoundsInternal(rawKey: string): readonly [number, number] | 
 }
 
 /**
- * Convert an EDTF string (including intervals and qualifiers) into [time_min, time_max] epoch days.
+ * Converts an EDTF string or interval into `[timeMin, timeMax]` epoch-day bounds.
+ *
+ * @remarks
+ * Approximate (`~`, `%`) and uncertain (`?`) qualifiers widen bounds symmetrically;
+ * open-ended intervals pad five years from the known endpoint.
+ *
+ * @param edtf - EDTF date or interval string, numeric year, or nullish value.
+ * @returns Inclusive `[startEpochDay, endEpochDay]` tuple, or `null` when undated.
  */
 export function edtfToBounds(edtf: string | number | null | undefined): [number, number] | null {
   if (edtf === null || edtf === undefined || edtf === '') {
@@ -394,7 +447,10 @@ export function edtfToBounds(edtf: string | number | null | undefined): [number,
 }
 
 /**
- * Convert an EDTF string into [earliestYear, latestYear] using `edtfToBounds()`.
+ * Converts an EDTF string into an inclusive `[earliestYear, latestYear]` tuple.
+ *
+ * @param edtf - EDTF date or interval string, numeric year, or nullish value.
+ * @returns Earliest and latest calendar years covered by the date, or `null` when undated.
  */
 export function edtfYearBounds(edtf: string | number | null | undefined): [number, number] | null {
   if (edtf === null || edtf === undefined || edtf === '') {
@@ -410,7 +466,10 @@ export function edtfYearBounds(edtf: string | number | null | undefined): [numbe
 }
 
 /**
- * Deterministic numeric sort key for an EDTF string (epoch-day start, or MAX_SAFE_INTEGER when undated).
+ * Returns a deterministic numeric sort key for chronological ordering of EDTF dates.
+ *
+ * @param edtf - EDTF date or interval string, numeric year, or nullish value.
+ * @returns Earliest epoch day from {@link edtfToBounds}, or `Number.MAX_SAFE_INTEGER` when undated.
  */
 export function edtfSortKey(edtf: string | number | null | undefined): number {
   if (edtf === null || edtf === undefined || edtf === '') {
@@ -422,7 +481,20 @@ export function edtfSortKey(edtf: string | number | null | undefined): number {
 }
 
 /**
- * Format EDTF for compact human-readable display badges.
+ * Formats an EDTF string into a compact human-readable label for archive UI badges.
+ *
+ * @remarks
+ * Preserves uncertainty prefixes (`c. ` for `~`, `est. ` for `?`), open-interval labels
+ * (`Bef. ` and `Aft. `), and returns `'Undated'` for empty or nullish inputs.
+ *
+ * @param edtf - EDTF date or interval string, numeric year, or nullish value.
+ * @returns Formatted display string suitable for reader views.
+ *
+ * @example
+ * ```ts
+ * formatEdtfDisplay('1884~'); // 'c. 1884'
+ * formatEdtfDisplay('1985-04-12'); // 'Apr 12, 1985'
+ * ```
  */
 export function formatEdtfDisplay(edtf: string | number | null | undefined): string {
   if (edtf === null || edtf === undefined || edtf === '') {
@@ -489,7 +561,10 @@ export function formatEdtfDisplay(edtf: string | number | null | undefined): str
 }
 
 /**
- * Single-lookup compiled EDTF metadata (`timeMin`, `timeMax`, `displayDate`, `year`) for archive compilation.
+ * Computes and caches {@link CompiledEdtfMeta} in a single lookup during archive compilation.
+ *
+ * @param edtf - EDTF date or interval string, numeric year, or nullish value.
+ * @returns Cached {@link CompiledEdtfMeta} with `timeMin`, `timeMax`, `displayDate`, and `year`.
  */
 export function getCompiledEdtfMeta(edtf: string | number | null | undefined): CompiledEdtfMeta {
   if (edtf === null || edtf === undefined || edtf === '') {
@@ -597,7 +672,20 @@ const GEDCOM_BEF_PREFIXES = ['BEF. ', 'BEF ', 'BEFORE '] as const;
 const GEDCOM_AFT_PREFIXES = ['AFT. ', 'AFT ', 'AFTER '] as const;
 
 /**
- * Convert a GEDCOM date string (ABT, BEF, AFT, BET...AND, FROM...TO, Old Style) to EDTF.
+ * Converts a GEDCOM date expression into a normalized EDTF string.
+ *
+ * @remarks
+ * Handles `ABT`/`ABOUT`/`CA`/`CIRCA`/`EST`/`CAL` (`~`), `BEF` (`/...`), `AFT` (`.../`),
+ * `BET ... AND ...`, `FROM ... TO ...`, and Old Style split-year dates (`JAN 1620/1`).
+ *
+ * @param raw - Raw GEDCOM `DATE` payload.
+ * @returns Normalized EDTF string, or `''` when the input cannot be parsed.
+ *
+ * @example
+ * ```ts
+ * parseGedcomDateToEdtf('ABT 1884'); // '1884~'
+ * parseGedcomDateToEdtf('BET 1906 AND 1910'); // '1906/1910'
+ * ```
  */
 export function parseGedcomDateToEdtf(raw: string): string {
   if (!raw) {
@@ -664,7 +752,13 @@ export function parseGedcomDateToEdtf(raw: string): string {
 const DEG_TO_RAD = Math.PI / 180;
 
 /**
- * Great-circle distance in statute miles between two latitude/longitude coordinates.
+ * Calculates the great-circle distance in statute miles between two WGS84 coordinates.
+ *
+ * @param lat1 - Origin latitude in decimal degrees.
+ * @param lng1 - Origin longitude in decimal degrees.
+ * @param lat2 - Destination latitude in decimal degrees.
+ * @param lng2 - Destination longitude in decimal degrees.
+ * @returns Distance in statute miles.
  */
 export function haversineMiles(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const earthRadiusMiles = 3958.7613;
@@ -678,6 +772,16 @@ export function haversineMiles(lat1: number, lng1: number, lat2: number, lng2: n
   return 2 * earthRadiusMiles * Math.asin(Math.min(1, Math.sqrt(a)));
 }
 
+/**
+ * Tests whether two nullable epoch-day intervals overlap within an optional day padding.
+ *
+ * @param aMin - First interval start epoch day, or `null`.
+ * @param aMax - First interval end epoch day, or `null`.
+ * @param bMin - Second interval start epoch day, or `null`.
+ * @param bMax - Second interval end epoch day, or `null`.
+ * @param padDays - Optional symmetric tolerance in days (default `0`).
+ * @returns `true` when both intervals are bounded and intersect within `padDays`.
+ */
 export function intervalsOverlap(
   aMin: number | null,
   aMax: number | null,

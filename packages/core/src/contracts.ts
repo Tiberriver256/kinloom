@@ -288,6 +288,14 @@ export type CallerPrincipal =
 
 export type PluginRouteMinRole = 'public' | 'archive_read' | 'viewer' | 'editor' | 'admin';
 
+/**
+ * Per-request execution context passed to {@link KinloomServerPluginRoute.handle}.
+ *
+ * @remarks
+ * Inspect `ctx.mode` (`'public'` vs `'private'`) and query `ctx.ports.repository.getLivingPersonIds()`
+ * or `ctx.ports.bundleCache.getCached()` before returning person or event records so plugin
+ * endpoints enforce the archive's living-person privacy policy.
+ */
 export interface KinloomServerPluginContext {
   request: Request;
   url: URL;
@@ -311,6 +319,12 @@ export interface KinloomServerPluginStatusContext {
   readonly mode: 'private' | 'public';
 }
 
+/**
+ * HTTP route registration exposed by a {@link KinloomServerPlugin}.
+ *
+ * @remarks
+ * The host enforces CSRF protection and `minRole` authorization before invoking `handle`.
+ */
 export interface KinloomServerPluginRoute {
   method: string;
   pathPrefix: string;
@@ -331,6 +345,13 @@ export interface KinloomServerPluginSettingsUpdatedEvent {
   readonly configuredSecrets: Readonly<Record<string, boolean>>;
 }
 
+/**
+ * Core server plugin contract shared across `@kinloom/core`, `@kinloom/server`, and `@kinloom/worker`.
+ *
+ * @remarks
+ * Plugins execute in the order declared in the host configuration array. Any plugin that
+ * serves or exports archive data must respect `ctx.mode` and living-person privacy rules.
+ */
 export interface KinloomServerPlugin {
   readonly id: string;
   readonly name: string;
@@ -441,6 +462,9 @@ export interface UserOnboardingStore {
   ): Promise<StoredUserOnboardingRecord>;
 }
 
+/**
+ * Hexagonal port container injected into Kinloom server handlers and plugins.
+ */
 export interface KinloomServerPorts {
   repository: ArchiveRepository;
   bundleCache: BundleCache;

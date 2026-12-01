@@ -5,8 +5,18 @@ import type { ArchiveEvent, BuildMode, MediaItem, Person, RawEvent, RawPerson } 
 import { getMediaPersonIds } from '../schemas/pureHelpers.js';
 import { mayMatchPattern, registerPatternPrefilter } from './prefilter.js';
 
+/**
+ * Default age threshold in years for the living-person privacy heuristic.
+ *
+ * @remarks
+ * A person without a recorded death or burial whose birth year is greater than
+ * `referenceYear - DEFAULT_LIVING_CUTOFF_YEARS` is treated as living.
+ */
 export const DEFAULT_LIVING_CUTOFF_YEARS = 101;
 
+/**
+ * Inputs evaluated by {@link isPersonLivingPublic} to classify living-person privacy status.
+ */
 export interface LivingStatusInput {
   explicitLiving?: boolean | undefined;
   hasDeathOrBurial: boolean;
@@ -33,6 +43,9 @@ export interface FilterMediaPrivacyOptions {
   stripLivingPortraits?: boolean | undefined;
 }
 
+/**
+ * Error thrown by {@link assertMediaAllowedForPrivacy} when a media item links to a living person.
+ */
 export class PrivacyViolationError extends Error {
   readonly code: 'LIVING_MEDIA_FORBIDDEN' | 'PRIVACY_VIOLATION';
   readonly blockedPersonIds: readonly string[];
@@ -56,8 +69,14 @@ export type MediaPrivacyCheckResult =
   | { ok: false; code: 'LIVING_MEDIA_FORBIDDEN'; message: string; blockedPersonIds: string[] };
 
 /**
- * 100-year living-person privacy heuristic (default cutoff = 101 years so <= referenceYear - 101 is deceased).
- * Pure and deterministic: callers must supply `referenceYear` explicitly.
+ * Evaluates the deterministic living-person privacy heuristic for a person record.
+ *
+ * @remarks
+ * Conservatively returns `true` when both birth and death evidence are absent so undated
+ * records cannot leak living relatives in public builds or exports.
+ *
+ * @param params - Explicit living flag, death/burial flag, birth/event years, and `referenceYear`.
+ * @returns `true` if the person must be treated as living under the privacy policy.
  */
 export function isPersonLivingPublic(params: LivingStatusInput): boolean {
   const {
@@ -85,8 +104,17 @@ export function isPersonLivingPublic(params: LivingStatusInput): boolean {
 }
 
 /**
- * Resolve effective living status honoring both explicit `is_living` and configured birth-year cutoff.
- * Pure and deterministic: requires `referenceYear` or `privacy.referenceYear` whenever evaluating a birth-year cutoff.
+ * Resolves effective living status from `is_living`, `death_edtf`, and the birth-year cutoff.
+ *
+ * @remarks
+ * Pure and deterministic: throws a `RangeError` if a birth-year cutoff must be evaluated
+ * without an explicit `referenceYear` or `privacy.referenceYear`.
+ *
+ * @param person - Minimal person slice containing `is_living`, `birth_edtf`, and `death_edtf`.
+ * @param privacy - Optional partial {@link PrivacyConfig} overrides.
+ * @param referenceYear - Explicit calendar year used for age-cutoff comparison.
+ * @returns `true` when the person is effectively living and subject to privacy redaction.
+ * @throws {RangeError} When `birth_edtf` yields a year and no reference year is supplied.
  */
 export function resolveEffectiveLiving(
   person: Pick<RawPerson, 'is_living' | 'birth_edtf' | 'death_edtf'>,
@@ -119,6 +147,12 @@ export function resolveEffectiveLiving(
   return false;
 }
 
+/**
+ * Collects unique non-placeholder full and alternate names for living people, longest first.
+ *
+ * @param people - Person records to scan for living names.
+ * @returns Deduplicated array of living-person name strings ordered longest-first for regex scrubbing.
+ */
 export function collectLivingNames(
   people: readonly Pick<RawPerson, 'is_living' | 'full_name' | 'alt_names'>[]
 ): string[] {
@@ -145,6 +179,12 @@ export function escapeLivingNameRegExp(value: string): string {
   return value.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+/**
+ * Compiles a Unicode word-boundary regular expression matching any collected living-person name.
+ *
+ * @param livingNames - Deduplicated names from {@link collectLivingNames}.
+ * @returns Compiled global Unicode `RegExp`, or `null` when `livingNames` is empty.
+ */
 export function compileLivingNamePattern(livingNames: readonly string[]): RegExp | null {
   if (livingNames.length === 0) {
     return null;
@@ -155,6 +195,13 @@ export function compileLivingNamePattern(livingNames: readonly string[]): RegExp
   return pattern;
 }
 
+/**
+ * Replaces occurrences of living-person names in prose with `'Living'`.
+ *
+ * @param text - Input text (title, summary, or narrative body).
+ * @param pattern - Pattern returned by {@link compileLivingNamePattern}, or `null`.
+ * @returns Scrubbed string with living names replaced by `'Living'`.
+ */
 export function scrubLivingNames(text: string, pattern: RegExp | null): string {
   if (!text || !pattern || !mayMatchPattern(pattern, text)) {
     return text;
@@ -250,6 +297,19 @@ export function redactCompiledPerson(person: Person, mode: BuildMode, options?: 
   return copy;
 }
 
+/**
+ * Redacts a single raw or compiled person record according to the target {@link BuildMode}.
+ *
+ * @remarks
+ * In `'public'` mode, living people have their name replaced with `'Living'`, dates and
+ * alternate names cleared, and portrait/pronunciation fields stripped. In `'private'` mode,
+ * exact birth dates collapse to year-only (unless disabled) and portraits are stripped by default.
+ *
+ * @param person - Raw or compiled person record.
+ * @param mode - Target archive visibility mode (`'public'` or `'private'`).
+ * @param options - Optional privacy config, `referenceYear`, and `clone` control.
+ * @returns Redacted person record (cloned by default).
+ */
 export function redactSinglePerson(person: Person, mode: BuildMode, options?: RedactOptions): Person;
 export function redactSinglePerson(person: RawPerson, mode: BuildMode, options?: RedactOptions): RawPerson;
 export function redactSinglePerson(
@@ -263,6 +323,14 @@ export function redactSinglePerson(
   return redactSingleRawPerson(person, mode, options);
 }
 
+/**
+ * Sanitizes a person record before persistence by applying `'private'`-mode living-person rules.
+ *
+ * @param person - Raw or compiled person record to sanitize before writing to storage.
+ * @param privacyConfig - Optional partial {@link PrivacyConfig}.
+ * @param referenceYear - Explicit calendar year used when evaluating birth-year cutoffs.
+ * @returns Cloned and sanitized person record safe to persist.
+ */
 export function sanitizePersonForWrite(
   person: Person,
   privacyConfig?: Partial<PrivacyConfig>,
@@ -338,6 +406,18 @@ export function sanitizeCompiledEventForWrite(
   return copy;
 }
 
+/**
+ * Sanitizes an event record before persistence when any participant is in `livingPersonIds`.
+ *
+ * @remarks
+ * Strips `place_id`, `photo_url`, exact month/day precision, and free-text `summary` for
+ * events referencing living participants so raw storage never holds unredacted living PII.
+ *
+ * @param event - Raw or compiled event record.
+ * @param livingPersonIds - Set of effective living person IDs.
+ * @param privacyConfig - Optional partial {@link PrivacyConfig}.
+ * @returns Cloned and sanitized event record.
+ */
 export function sanitizeEventForWrite(
   event: ArchiveEvent,
   livingPersonIds: ReadonlySet<string>,
@@ -359,6 +439,14 @@ export function sanitizeEventForWrite(
   return sanitizeRawEventForWrite(event, livingPersonIds, privacyConfig);
 }
 
+/**
+ * Checks whether a media record violates living-person media restrictions.
+ *
+ * @param media - Media item slice with `id`, `person_id`, `person_ids`, and `event_id`.
+ * @param livingPersonIds - Set of effective living person IDs.
+ * @param eventsById - Optional event lookup map used to inspect `media.event_id` participants.
+ * @returns `{ ok: true }` when permitted, or a structured failure listing `blockedPersonIds`.
+ */
 export function validateMediaForPrivacy(
   media: Pick<MediaItem, 'id' | 'person_id' | 'person_ids' | 'event_id'>,
   livingPersonIds: ReadonlySet<string>,
@@ -392,6 +480,14 @@ export function validateMediaForPrivacy(
   return { ok: true };
 }
 
+/**
+ * Asserts that a media record does not reference any living person directly or via an event.
+ *
+ * @param media - Media item slice to validate.
+ * @param livingPersonIds - Set of effective living person IDs.
+ * @param eventsById - Optional event lookup map used to inspect `media.event_id` participants.
+ * @throws {PrivacyViolationError} When any linked person or event participant is living.
+ */
 export function assertMediaAllowedForPrivacy(
   media: Pick<MediaItem, 'id' | 'person_id' | 'person_ids' | 'event_id'>,
   livingPersonIds: ReadonlySet<string>,

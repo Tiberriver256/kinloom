@@ -1,0 +1,405 @@
+# `@kinloom/core` SDK reference
+
+This reference is for TypeScript developers and plugin authors calling `@kinloom/core` APIs directly in `Tiberriver256/kinloom`, an open-source, privacy-first, local-first collaborative family archive wiki and genealogy research toolkit. If you want to configure an archive instance, see [Configuration Reference](../admin/configuration.md), or if you want an end-to-end plugin tutorial, see [Kinloom plugin authoring guide](plugin-authoring.md).
+
+## Core invariants for `@kinloom/core` consumers
+
+Every caller of `@kinloom/core` must preserve three domain invariants across web views, CLI tools, and plugins:
+
+- **Living-person privacy boundary**: Raw YAML records and repository rows contain unredacted living-person fields. Always pass data through the `applyPrivacyFilter()` function or the `compileArchive()` function before serving `'public'` responses or generating exports.
+- **Archival EDTF precision**: Store and compare historical dates using `@kinloom/core` Extended Date/Time Format (EDTF) helpers rather than `new Date()`, which drops uncertainty qualifiers (`~`, `?`, `%`) and rejects reduced-precision strings such as `198X` or open intervals such as `1964/..`.
+- **Genealogical Proof Standard (GPS) three-layer taxonomy**: Classify every cataloged source record as an **Original**, **Derivative**, or **Authored** source—separate from claim-level information (Primary, Secondary, or Indeterminate) and evidence (Direct, Indirect, or Negative).
+
+## Package entrypoints and module map
+
+`@kinloom/core` exposes three ESM package entrypoints in `packages/core/package.json` with bundled TypeScript declarations. Each module in `packages/core/src/index.ts` maps directly to a domain boundary:
+
+| Entrypoint or module | Primary exports | Description |
+| --- | --- | --- |
+| `@kinloom/core` | `compileArchive`, `applyPrivacyFilter`, `parseEdtfInterval`, `buildFilteredGedcom7`, `parsePeopleYaml`, `searchArchive`, `findKinshipPath` | Root barrel re-exporting compiler, privacy, EDTF, GEDCOM, YAML, domain algorithms, contracts, and schemas. |
+| `@kinloom/core/schemas` | `RawPersonSchema`, `PersonSchema`, `RawEventSchema`, `ArchiveEventSchema`, `SourceRecordSchema`, `ArchiveBundleSchema`, `KinloomSiteConfigSchema` | Zod validation schemas, inferred TypeScript domain types, pronunciation helpers, and plugin settings schemas. |
+| `@kinloom/core/machines` | Auth guards, editor guards, upload guards, and entity lifecycle state tables | Zero-dependency state machine guards shared across server and UI surfaces. |
+
+## Domain schemas and archive bundle types
+
+Import Zod schemas and inferred TypeScript types from `@kinloom/core` or `@kinloom/core/schemas` to validate raw YAML inputs, compiled bundles, and `kinloom.config.yaml` files.
+
+> **Warning:** Records validated by `RawPersonSchema`, `RawEventSchema`, and `NarrativeSchema` are raw and unredacted. Never serialize raw schema outputs to unauthenticated `'public'` callers without running the living-person privacy filter first.
+
+| Schema | Inferred type | Description |
+| --- | --- | --- |
+| `RawPersonSchema` | `RawPerson` | Uncompiled person record from `data/people.yaml` containing `birth_edtf`, `death_edtf`, `is_living`, and optional `extensions`. |
+| `PersonSchema` | `Person` | Compiled person record inside an `ArchiveBundle` adding `birth_year`, `death_year`, `event_count`, and `primary_place_id`. |
+| `RawEventSchema` | `RawEvent` | Uncompiled event record with `scope`, `event_kind`, `edtf_date`, `participants`, `sources`, and conflict arrays. |
+| `ArchiveEventSchema` | `ArchiveEvent` | Compiled event record adding `display_date`, `year`, `time_min`, `time_max`, and `place_ancestors`. |
+| `SourceRecordSchema` | `SourceRecord` | Cataloged Original, Derivative, or Authored source record from `data/sources.yaml`. |
+| `ArchiveBundleSchema` | `ArchiveBundle` | Full compiled bundle containing `meta.build_mode`, `people`, `events`, `residence_spans`, `places`, `kinship`, `sources`, and `media`. |
+| `KinloomSiteConfigSchema` | `KinloomSiteConfig` | Archive configuration schema parsed by the `parseKinloomConfig()` function with privacy and map defaults. |
+
+### Validating site configuration with Zod schemas
+
+Use the `parseKinloomConfig()` function to validate configuration objects and apply default `privacy` and `mapDefaults` values:
+
+```ts kinloom-check
+import {
+  type KinloomSiteConfig,
+  parseKinloomConfig,
+} from '@kinloom/core';
+
+const siteConfig: KinloomSiteConfig = parseKinloomConfig({
+  site: {
+    title: 'Alder Family Archive',
+    familyName: 'Alder',
+    gedcomSourceName: 'ALDER_ARCHIVE',
+  },
+  privacy: {
+    livingCutoffYears: 101,
+    referenceYear: 2026,
+  },
+});
+
+console.log(siteConfig.privacy.stripLivingPortraits);
+```
+
+## Extended Date/Time Format (EDTF) parser and formatter
+
+The EDTF module (`packages/core/src/edtf.ts`) parses, bounds, sorts, and formats historical dates without `Date` coercion. Hyphenated ISO-style forms (`YYYY-MM-DD`, `YYYY-MM`, `YYYY`, `198X`) are required; unhyphenated strings such as `20050924` return `null` from the `parseEdtfInterval()` function.
+
+| Function | Signature summary | Description |
+| --- | --- | --- |
+| `parseEdtfInterval` | `(raw: unknown) => ParsedEdtfInterval \| null` | Parses day, month, year, decade (`198X`), open intervals (`1964/..`), and `~`, `?`, `%` qualifiers into UTC millisecond bounds. |
+| `edtfYear` | `(edtf: string \| number \| null \| undefined) => number \| null` | Extracts a four-digit calendar year (`1400`–`2099`) or returns `null` when undated. |
+| `edtfToBounds` | `(edtf: string \| number \| null \| undefined) => [number, number] \| null` | Converts an EDTF string or interval into inclusive `[timeMin, timeMax]` epoch-day bounds. |
+| `edtfYearBounds` | `(edtf: string \| number \| null \| undefined) => [number, number] \| null` | Returns inclusive `[earliestYear, latestYear]` calendar years for an EDTF string. |
+| `edtfSortKey` | `(edtf: string \| number \| null \| undefined) => number` | Returns the earliest epoch day, or `Number.MAX_SAFE_INTEGER` when undated. |
+| `formatEdtfDisplay` | `(edtf: string \| number \| null \| undefined) => string` | Formats EDTF strings into compact reader badges (`c. 1884`, `est. 1984`, `Bef. 1910`, `Undated`). |
+| `getCompiledEdtfMeta` | `(edtf: string \| number \| null \| undefined) => CompiledEdtfMeta` | Computes and caches `timeMin`, `timeMax`, `displayDate`, and `year` in one lookup. |
+| `parseGedcomDateToEdtf` | `(raw: string) => string` | Converts GEDCOM date strings (`ABT`, `BEF`, `AFT`, `BET...AND`, Old Style split years) to EDTF. |
+| `haversineMiles` | `(lat1, lng1, lat2, lng2) => number` | Computes great-circle distance in statute miles between two WGS84 coordinates. |
+| `intervalsOverlap` | `(aMin, aMax, bMin, bMax, padDays?) => boolean` | Checks whether two nullable epoch-day intervals intersect within `padDays`. |
+
+### Consuming EDTF intervals without `new Date()` coercion
+
+Parse reduced-precision dates, qualifiers, decades, and open intervals through `parseEdtfInterval()` and `formatEdtfDisplay()`:
+
+```ts kinloom-check
+import {
+  edtfSortKey,
+  formatEdtfDisplay,
+  parseEdtfInterval,
+  parseGedcomDateToEdtf,
+} from '@kinloom/core';
+
+const samples = [
+  '1985-04',
+  '1884~',
+  '1984?',
+  '1789%',
+  '198X',
+  '1964/..',
+] as const;
+
+const parsed = samples.map((raw) => ({
+  raw,
+  interval: parseEdtfInterval(raw),
+  badge: formatEdtfDisplay(raw),
+  sortKey: edtfSortKey(raw),
+}));
+
+const fromGedcom = parseGedcomDateToEdtf('BET 1906 AND 1910');
+console.log(parsed.length, fromGedcom);
+```
+
+## Living-person privacy filter and write sanitization
+
+The privacy module (`packages/core/src/privacy.ts`) enforces deterministic redaction rules for both `'public'` and `'private'` archive builds.
+
+> **Warning:** Every API in this section expects an explicit `referenceYear` (directly or via `privacy.referenceYear`) whenever a birth-year cutoff is evaluated. Undated records without death evidence are conservatively treated as living in `isPersonLivingPublic()`. Never expose raw records to `'public'` endpoints or attach media to living people.
+
+| Export | Kind | Description |
+| --- | --- | --- |
+| `DEFAULT_LIVING_CUTOFF_YEARS` | Constant (`101`) | Default cutoff threshold: birth years strictly greater than `referenceYear - 101` without death records are treated as living. |
+| `isPersonLivingPublic` | Function | Pure heuristic evaluating `explicitLiving`, `hasDeathOrBurial`, `birthYear`, `earliestEventYear`, and `referenceYear`. |
+| `resolveEffectiveLiving` | Function | Resolves living status from `is_living`, `death_edtf`, and `birth_edtf`; throws `RangeError` if `referenceYear` is omitted when needed. |
+| `applyPrivacyFilter` | Function | Redacts `people`, `events`, and `residenceSpans` for `'public'` or `'private'` mode and returns `reviewFlags`. |
+| `redactSinglePerson` | Function | Redacts one `RawPerson` or `Person` record (`'Living'` name and cleared dates in `'public'` mode; year-only birth in `'private'` mode). |
+| `redactSingleEvent` | Function | Drops all-living events in `'public'` mode and scrubs living names, locations, summaries, and photos on mixed events. |
+| `filterMediaForPrivacy` | Function | Excludes any `MediaItem` linked to a living person directly or through a referenced event. |
+| `filterNarrativesForPrivacy` | Function | Strips living `subject_person_id` and `person_ids` and scrubs living names from narratives in `'public'` mode. |
+| `sanitizePersonForWrite` | Function | Applies `'private'`-mode living-person rules before writing a person record to storage. |
+| `sanitizeEventForWrite` | Function | Clears location, photo, exact month/day, and summary on events with living participants before persistence. |
+| `validateMediaForPrivacy` | Function | Returns `{ ok: true }` or `{ ok: false, code: 'LIVING_MEDIA_FORBIDDEN', blockedPersonIds }`. |
+| `assertMediaAllowedForPrivacy` | Function | Throws `PrivacyViolationError` when a media record references any living person. |
+
+### Filtering person records and validating media uploads
+
+Run `applyPrivacyFilter()` with an explicit `referenceYear` and guard media writes with `validateMediaForPrivacy()`:
+
+```ts kinloom-check
+import {
+  applyPrivacyFilter,
+  RawPersonSchema,
+  validateMediaForPrivacy,
+} from '@kinloom/core';
+
+const people = [
+  RawPersonSchema.parse({
+    id: 'p_sidney',
+    slug: 'sidney-jones',
+    full_name: 'Sidney Jones',
+    given_name: 'Sidney',
+    surname: 'Jones',
+    is_living: false,
+    birth_edtf: '1884~',
+    death_edtf: '1952-03-15',
+  }),
+  RawPersonSchema.parse({
+    id: 'p_alex',
+    slug: 'alex-garcia',
+    full_name: 'Alex Garcia',
+    given_name: 'Alex',
+    surname: 'Garcia',
+    is_living: true,
+    birth_edtf: '1992-07-04',
+  }),
+];
+
+const filtered = applyPrivacyFilter(people, [], [], 'public', {
+  referenceYear: 2026,
+});
+
+const livingIds = new Set(
+  filtered.people.filter((p) => p.is_living).map((p) => p.id)
+);
+const mediaCheck = validateMediaForPrivacy(
+  { id: 'm_photo_1', person_id: 'p_alex' },
+  livingIds
+);
+
+console.log(filtered.people[1]?.full_name, mediaCheck.ok);
+```
+
+## Archive compiler, validator, and incremental patcher
+
+Use the compiler pipeline (`packages/core/src/compileArchive.ts`, `packages/core/src/validateArchive.ts`, and `packages/core/src/patchArchive.ts`) to turn raw YAML collections into immutable `ArchiveBundle` snapshots or apply incremental revision patches.
+
+> **Warning:** The `compileArchive()` function runs `applyPrivacyFilter()` before deriving residence spans so redacted living-person events never leak into compiled spans or media. When calling `patchCompiledBundle()`, pass the exact target `mode` (`'public'` or `'private'`) matching the cached bundle.
+
+| Function | Signature summary | Description |
+| --- | --- | --- |
+| `validateArchive` | `(input: ValidateArchiveInput) => ArchiveValidationResult` | Checks referential integrity across people, places, events, sources, kinship edges, media, narratives, and inline citations. |
+| `compileArchive` | `(input: CompileArchiveInput) => CompileArchiveResult` | Clones inputs once, cleans citations, runs privacy redaction, derives residence spans, attaches media, and returns `bundle` and `reviewFlags`. |
+| `compileArchiveDual` | `(baseInput: Omit<CompileArchiveInput, 'mode'>) => { privateResult; publicResult }` | Compiles both `'private'` and `'public'` bundles in one pass while sharing deceased-only precomputation. |
+| `patchCompiledBundle` | `(previousBundle, mutations, siteConfig, mode, options?) => ArchiveBundle` | Applies entity mutations in O(affected people) without mutating `previousBundle`. |
+
+### Validating and compiling a dual-mode archive bundle
+
+Validate raw collections first, then call `compileArchiveDual()` to produce synchronized `'private'` and `'public'` bundles:
+
+```ts kinloom-check
+import {
+  compileArchiveDual,
+  parseKinloomConfig,
+  RawPersonSchema,
+  validateArchive,
+} from '@kinloom/core';
+
+const siteConfig = parseKinloomConfig({
+  site: {
+    title: 'Alder Family Archive',
+    familyName: 'Alder',
+    gedcomSourceName: 'ALDER_ARCHIVE',
+  },
+  privacy: { referenceYear: 2026 },
+});
+
+const people = [
+  RawPersonSchema.parse({
+    id: 'p_zhang',
+    slug: 'zhang-wei',
+    full_name: 'Zhang Wei',
+    given_name: 'Zhang',
+    surname: 'Wei',
+    birth_edtf: '1890',
+    death_edtf: '1961',
+  }),
+];
+
+const validation = validateArchive({ people, events: [], places: [] });
+if (!validation.ok) {
+  throw new Error(validation.errors.join('\n'));
+}
+
+const { privateResult, publicResult } = compileArchiveDual({
+  siteConfig,
+  referenceYear: 2026,
+  people,
+  events: [],
+  places: [],
+  kinship: [],
+  sources: [],
+});
+
+console.log(
+  privateResult.bundle.meta.build_mode,
+  publicResult.bundle.meta.counts.people
+);
+```
+
+## GEDCOM 5.5.1 parser and GEDCOM 7.0 exporter
+
+The GEDCOM engine (`packages/core/src/gedcom/`) parses UTF-8 GEDCOM 5.5.1 and 7.0 text streams, extracts lineage slices, and exports standards-compliant UTF-8 GEDCOM 7.0 files.
+
+> **Warning:** `buildFilteredGedcom7()` omits redacted `'Living'` placeholders by default (`includeRedactedLiving: false`) and emits `1 RESN CONFIDENTIAL` for living individuals when `siteConfig.privacy.markGedcomLivingConfidential` is `true` (the default). Always pass a privacy-filtered `ArchiveBundle` for `'public'` exports.
+
+GEDCOM 7.0 streams require UTF-8 (an initial `U+FEFF` BOM is stripped automatically by `parseGedcomText()`). When importing legacy GEDCOM 5.5.1 files encoded in ANSEL or CP1252, transcode the byte stream to UTF-8 before calling `parseGedcomText()`.
+
+| Function | Signature summary | Description |
+| --- | --- | --- |
+| `parseGedcomText` | `(text: string) => GedcomParseResult` | Parses UTF-8 GEDCOM text into `indis`, `fams`, `sours`, `repos`, `objes`, and `eventPages` maps while redacting SSNs in `PAGE` values. |
+| `parseGedcomNameValue` | `(rawVal: string) => GedcomNameEntry` | Splits GEDCOM `NAME` values such as `Sidney /Jones/` into `fullName`, `givenName`, and `surname`. |
+| `unescapeGedcomValue` | `(value: string) => string` | Converts escaped `@@` sequences back to literal `@` characters. |
+| `sliceGedcom` | `(gedcomText: string, options: SliceGedcomOptions) => SliceGedcomResult` | Extracts a lineage slice around a root individual and emits raw Kinloom entity collections. |
+| `buildFilteredGedcom7` | `(options: GedcomExportOptions) => string` | Exports a UTF-8 GEDCOM 7.0 document (`0 HEAD` through `0 TRLR`) with `HEAD.SOUR` and `RESN CONFIDENTIAL`. |
+| `buildGedcomExportFilename` | `(params: GedcomFilenameParams) => string` | Generates a deterministic `.ged` export filename from archive slug and filter metadata. |
+| `redactSensitiveCitationDetail` | `(raw: string) => string` | Strips Social Security Number patterns from GEDCOM citation `PAGE` strings. |
+
+### Parsing GEDCOM input and exporting GEDCOM 7.0
+
+Parse a UTF-8 GEDCOM snippet and export compiled people with `buildFilteredGedcom7()`:
+
+```ts kinloom-check
+import {
+  buildFilteredGedcom7,
+  compileArchive,
+  parseGedcomText,
+  parseKinloomConfig,
+  RawPersonSchema,
+} from '@kinloom/core';
+
+const gedcomSample = [
+  '0 HEAD',
+  '1 GEDC',
+  '2 VERS 7.0',
+  '0 @I1@ INDI',
+  '1 NAME Sidney /Jones/',
+  '1 BIRT',
+  '2 DATE ABT 1884',
+  '0 TRLR',
+].join('\n');
+
+const parsed = parseGedcomText(gedcomSample);
+const indi = parsed.indis.get('@I1@');
+
+const siteConfig = parseKinloomConfig({
+  site: {
+    title: 'Alder Family Archive',
+    familyName: 'Alder',
+    gedcomSourceName: 'ALDER_ARCHIVE',
+  },
+  privacy: { referenceYear: 2026 },
+});
+
+const { bundle } = compileArchive({
+  siteConfig,
+  mode: 'public',
+  referenceYear: 2026,
+  people: [
+    RawPersonSchema.parse({
+      id: 'p_sidney',
+      slug: 'sidney-jones',
+      full_name: indi?.fullName ?? 'Sidney Jones',
+      given_name: indi?.givenName ?? 'Sidney',
+      surname: indi?.surname ?? 'Jones',
+      birth_edtf: '1884~',
+      death_edtf: '1952',
+    }),
+  ],
+  events: [],
+  places: [],
+  kinship: [],
+  sources: [],
+});
+
+const ged7 = buildFilteredGedcom7({
+  people: bundle.people,
+  bundle,
+  placesById: new Map(),
+  sourcesById: new Map(),
+  siteConfig,
+});
+
+console.log(ged7.startsWith('0 HEAD'));
+```
+
+## Deterministic YAML codecs and revision diffs
+
+The YAML module (`packages/core/src/yaml.ts`) reads and writes Kinloom's local-first `data/*.yaml` files with canonical key ordering so Git diffs stay stable. The revision engine (`packages/core/src/revisions.ts`) computes deterministic field-level diffs across entity snapshots.
+
+> **Warning:** `parsePeopleYaml()`, `parseEventsYaml()`, and `parseNarrativesYaml()` return raw, unredacted entities from disk. Pass their output through `compileArchive()` or `applyPrivacyFilter()` before serving public views.
+
+| Function | Signature summary | Description |
+| --- | --- | --- |
+| `parseYaml` | `(text: string) => unknown` | Parses YAML text into plain values, returning `null` for blank input. |
+| `parseYamlWithSchema` | `<T>(text: string, schema: T) => z.infer<T>` | Parses YAML text and validates it against a Zod schema. |
+| `stringifyYaml` | `(value: unknown, options?) => string` | Emits canonical YAML with optional `preferredKeyOrder` and `lineWidth`. |
+| `parsePeopleYaml` | `(text: string) => RawPerson[]` | Parses `data/people.yaml` into validated `RawPerson` records. |
+| `serializePeopleYaml` | `(people: readonly RawPerson[], options?) => string` | Serializes `RawPerson` records in canonical key order (`sortById: true` sorts by `id`). |
+| `parseKinloomConfigYaml` | `(text: string) => KinloomSiteConfig` | Parses and validates `kinloom.config.yaml` into a `KinloomSiteConfig`. |
+| `serializeKinloomConfigYaml` | `(config: KinloomSiteConfig) => string` | Serializes `KinloomSiteConfig` using canonical top-level key ordering. |
+| `computeEntityDiff` | `(before: EntityPayload \| null, after: EntityPayload \| null) => EntityDiffSummary` | Produces sorted field-level `added`, `removed`, and `changed` entries for revision history. |
+
+## Search, kinship, citations, and epistemic tiers
+
+Domain algorithms (`packages/core/src/domain/` and `packages/core/src/citations.ts`) are UI-agnostic and memoized per `ArchiveBundle` reference via `WeakMap` caches.
+
+> **Warning:** `searchArchive()` and `findKinshipPath()` read directly from the `ArchiveBundle` you pass in. Always pass a `'public'`-mode bundle when serving unauthenticated callers so living-person names, dates, and locations never appear in search results or kinship paths.
+
+| Function | Signature summary | Description |
+| --- | --- | --- |
+| `searchArchive` | `(params: { query; bundle; placesById; readings?; limitPerKind? }) => ArchiveSearchResult[]` | Ranks matching people, places, events, and transcribed source pages against a query string. |
+| `findKinshipPath` | `(params: { fromId; toId; bundle; placesById; referenceYear? }) => KinshipPathResult` | Computes the shortest kinship path, relationship label, life overlap years, and shared places between two people. |
+| `parseInlineCitationToken` | `(rawToken: string) => ParsedInlineCitationToken \| null` | Parses Markdown footnote tokens such as `[^src_1880]` or `[^src_1880\|med_1]`. |
+| `extractNarrativeCitations` | `(markdown: string, options?) => ExtractedNarrativeCitations` | Assigns stable 1-based footnote numbers in reading order while skipping fenced and inline code. |
+| `resolveEpistemicTier` | `(input: EpistemicTierInput) => ResolvedEpistemicTier` | Maps source citations and preserved discrepancies onto the three-tier reader vocabulary (`cited`, `inferred`, or `open_question`). |
+
+## Server plugin contracts and state machine guards
+
+Shared hexagonal port interfaces and server plugin types live in `packages/core/src/contracts.ts`, while zero-dependency UI and upload guards live in `@kinloom/core/machines`.
+
+> **Warning:** Inside `KinloomServerPluginRoute.handle(ctx)`, records fetched from `ctx.ports.repository` are raw storage rows. Inspect `ctx.mode` (`'public'` vs. `'private'`) and `await ctx.ports.repository.getLivingPersonIds()` before returning any person, event, or media payload to callers.
+
+| Interface or type | Purpose | Description |
+| --- | --- | --- |
+| `KinloomServerPlugin` | Plugin contract | Declares `id`, `name`, `routes`, `settingsSchema`, `databaseNamespace`, `migrations`, and lifecycle hooks (`getStatus`, `onSettingsUpdated`, `onRevisionCommitted`). |
+| `KinloomServerPluginContext` | Route handler context | Supplies `request`, `url`, `principal`, `siteConfig`, `ports`, `mode`, optional `pluginDb`, and `derivePluginSigningKey`. |
+| `KinloomServerPluginRoute` | HTTP route definition | Registers `method`, `pathPrefix`, `minRole` (`'public'`, `'archive_read'`, `'viewer'`, `'editor'`, or `'admin'`), and `handle(ctx)`. |
+| `KinloomServerPorts` | Host port container | Injects `repository`, `bundleCache`, `mediaStore`, `emailSender`, `clock`, and optional plugin settings/database factories. |
+| `ArchiveRepository` | Storage port | Combines `EntityReadStore`, `AtomicMutationStore`, `RevisionLogStore`, `TalkCommentStore`, and `AccessControlStore`. |
+| `PluginDatabasePort` | Scoped SQL port | Executes parameterized queries restricted to the plugin's `plugin_<namespace>_*` tables. |
+
+## Related topics
+
+- [Kinloom architecture](architecture.md) for workspace boundaries across `@kinloom/core`, `@kinloom/server`, `@kinloom/worker`, `@kinloom/ui`, and `@kinloom/cli`.
+- [Kinloom plugin authoring guide](plugin-authoring.md) for building a full-stack plugin across server, worker, UI, and CLI surfaces.
+- [Testing and publishing Kinloom plugins](testing-and-publishing-plugins.md) for Vitest fixture patterns and npm package publishing requirements.
+- [Access Control and Privacy](../admin/access-and-privacy.md) for instance-level authentication and living-person redaction policies.
+- [Kinloom ubiquitous language](../ubiquitous-language.md) for canonical genealogy, GPS source, and archive terminology.
+
+## Troubleshooting
+
+### `"resolveEffectiveLiving requires an explicit referenceYear or privacy.referenceYear when evaluating birth-year cutoffs."`
+
+`resolveEffectiveLiving()` threw a `RangeError` because a person record has a `birth_edtf` value, no `death_edtf`, and `is_living: false`, while neither `referenceYear` nor `privacy.referenceYear` was passed. Pass an explicit calendar year—for example, `resolveEffectiveLiving(person, siteConfig.privacy, 2026)`—or set `privacy.referenceYear` in `kinloom.config.yaml`.
+
+### `"Media <id> cannot be linked to living person(s): ..."`
+
+`assertMediaAllowedForPrivacy()` threw a `PrivacyViolationError` with `code: 'LIVING_MEDIA_FORBIDDEN'` because the media item's `person_id`, `person_ids`, or referenced `event_id` links to an effectively living person. Remove the living person link or verify that a deceased ancestor has a `death_edtf` value or an estimated birth decade (such as `188X`) before attaching portraits or scans.
+
+### `"GEDCOM SOUR identifier must be uppercase alphanumeric with underscores"`
+
+`KinloomSiteConfigSchema` rejected `site.gedcomSourceName` because it contains lowercase letters, spaces, or hyphens. Update `site.gedcomSourceName` to match `/^[A-Z0-9_]+$/` (for example, `ALDER_ARCHIVE`).
+
+### `"Expected a 6-digit hex color such as #7A4612"`
+
+`KinloomSiteConfigSchema` rejected a theme, brand, or migration-era color value. Supply a six-digit hexadecimal color string prefixed with `#` (such as `#7A4612`) rather than a three-digit shorthand or CSS color keyword.
