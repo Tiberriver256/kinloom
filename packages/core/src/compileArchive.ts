@@ -602,17 +602,43 @@ function compileArchiveInternal(
 }
 
 /**
- * Pure TypeScript archive compiler replacing legacy Python build.py.
- * Clones external inputs once at entry and forwards siteConfig.privacy through privacy redaction and media filtering.
+ * Compiles raw archive collections into a validated, privacy-filtered {@link ArchiveBundle}.
+ *
+ * @remarks
+ * Clones caller inputs once at entry and executes {@link applyPrivacyFilter} before deriving
+ * residence spans so redacted living-person events never leak into compiled spans or media.
+ *
+ * @param input - Raw people, events, places, kinship, sources, site configuration, and `mode`.
+ * @returns {@link CompileArchiveResult} containing the compiled `bundle`, `reviewFlags`, and stats.
+ *
+ * @example
+ * ```ts
+ * const { bundle, reviewFlags } = compileArchive({
+ *   siteConfig,
+ *   mode: 'public',
+ *   referenceYear: 2026,
+ *   people,
+ *   events,
+ *   places,
+ *   kinship,
+ *   sources,
+ * });
+ * ```
  */
 export function compileArchive(input: CompileArchiveInput): CompileArchiveResult {
   return compileArchiveInternal(input);
 }
 
 /**
- * Compile both `private` and `public` bundles from the same base archive input in a single pass,
- * sharing pre-sorted timed events, citation cleanings, person branch/living resolution, and
- * deceased-only residence spans without mutating caller inputs.
+ * Compiles both `'private'` and `'public'` bundles from one base input without mutating inputs.
+ *
+ * @remarks
+ * Shares pre-sorted timed events, citation cleanings, living-status resolution, and
+ * deceased-only residence spans between both outputs while enforcing strict `'public'`
+ * living-person redaction on `publicResult`.
+ *
+ * @param baseInput - Archive compilation input excluding `mode`.
+ * @returns Object containing both `privateResult` and `publicResult`.
  */
 export function compileArchiveDual(baseInput: Omit<CompileArchiveInput, 'mode'>): {
   privateResult: CompileArchiveResult;

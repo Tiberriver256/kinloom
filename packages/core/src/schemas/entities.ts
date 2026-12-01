@@ -115,6 +115,13 @@ export const HistoricalNameSchema = z.object({
   valid_to: OptionalCoercedStringSchema,
 });
 
+/**
+ * Zod schema for an uncompiled person record stored in `data/people.yaml`.
+ *
+ * @remarks
+ * Raw person records may contain living-person details. Always pass them through
+ * {@link applyPrivacyFilter} or {@link compileArchive} before rendering public views.
+ */
 export const RawPersonSchema = z.object({
   id: z.string().min(1),
   slug: z.string().min(1),
@@ -136,6 +143,9 @@ export const RawPersonSchema = z.object({
   extensions: z.record(z.string(), z.unknown()).optional(),
 });
 
+/**
+ * Zod schema for a compiled {@link Person} record inside an {@link ArchiveBundle}.
+ */
 export const PersonSchema = RawPersonSchema.extend({
   birth_year: z.number().int().nullable(),
   death_year: z.number().int().nullable(),
@@ -240,6 +250,14 @@ export const KinshipEdgeSchema = z.object({
   family_xref: z.string().nullable().optional(),
 });
 
+/**
+ * Zod schema for a cataloged historical source in `data/sources.yaml`.
+ *
+ * @remarks
+ * Under the Genealogical Proof Standard (GPS) 3-layer taxonomy, classify sources as
+ * Original, Derivative, or Authored, separate from information (Primary, Secondary,
+ * Indeterminate) and evidence (Direct, Indirect, Negative).
+ */
 export const SourceRecordSchema = z.object({
   id: z.string().min(1),
   gedcom_xref: z.string().nullable().optional(),
@@ -341,6 +359,13 @@ export const ArchiveBundleMetaSchema = z.object({
   counts: ArchiveBundleCountsSchema,
 });
 
+/**
+ * Zod schema for the compiled {@link ArchiveBundle} served to the Kinloom web app and plugins.
+ *
+ * @remarks
+ * Check `meta.build_mode` (`'public'` or `'private'`) to verify whether living-person
+ * records have been redacted for unauthenticated visitors.
+ */
 export const ArchiveBundleSchema = z.object({
   meta: ArchiveBundleMetaSchema,
   people: z.array(PersonSchema),

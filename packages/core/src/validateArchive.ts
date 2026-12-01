@@ -10,6 +10,9 @@ import type {
 } from './schemas/entities.js';
 import { getMediaPersonIds } from './schemas/pureHelpers.js';
 
+/**
+ * Raw archive collections passed to {@link validateArchive} for referential integrity checks.
+ */
 export interface ValidateArchiveInput {
   people: readonly Pick<RawPerson, 'id'>[];
   places?: readonly Pick<Place, 'id'>[];
@@ -23,14 +26,23 @@ export interface ValidateArchiveInput {
   > & { body_md?: string })[];
 }
 
+/**
+ * Result returned by {@link validateArchive}.
+ */
 export interface ArchiveValidationResult {
   ok: boolean;
   errors: string[];
 }
 
 /**
- * Validate cross-entity referential integrity across an archive's collections.
- * Verifies narrative `subject_person_id` and `person_ids` against `people` along with event, place, source, kinship, and media links.
+ * Validates cross-entity referential integrity across raw archive collections.
+ *
+ * @remarks
+ * Checks event participants, places, and source references, kinship endpoints, media links,
+ * narrative entity references, and inline Markdown citation tokens against known IDs.
+ *
+ * @param input - Raw archive collections to cross-check.
+ * @returns {@link ArchiveValidationResult} with `ok: true` when `errors` is empty.
  */
 export function validateArchive(input: ValidateArchiveInput): ArchiveValidationResult {
   const errors: string[] = [];

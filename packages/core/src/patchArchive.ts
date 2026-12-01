@@ -20,8 +20,19 @@ import type { ArchiveBundle, BuildMode } from './schemas/entities.js';
 export type { BundlePatchMutation, PatchCompiledBundleOptions } from './patch/patchState.js';
 
 /**
- * Incrementally patch a compiled ArchiveBundle in O(affected_people) instead of recompiling the entire archive.
- * Pure function: never mutates `previousBundle` or its nested records.
+ * Incrementally patches a compiled {@link ArchiveBundle} in O(affected people) time.
+ *
+ * @remarks
+ * Pure function that never mutates `previousBundle`. Re-evaluates living-person privacy,
+ * affected media, place ancestors, derived person stats, and residence spans for touched
+ * entities before returning the updated bundle.
+ *
+ * @param previousBundle - Existing compiled archive bundle.
+ * @param mutations - Ordered list of entity create, update, or delete mutations.
+ * @param siteConfig - Active {@link KinloomSiteConfig} supplying privacy and branch rules.
+ * @param mode - Target archive visibility mode (`'public'` or `'private'`).
+ * @param options - Optional `generatedAt` timestamp and `referenceYear` overrides.
+ * @returns New compiled {@link ArchiveBundle} reflecting all mutations.
  */
 export function patchCompiledBundle(
   previousBundle: ArchiveBundle,
