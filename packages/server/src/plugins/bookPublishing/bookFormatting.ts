@@ -98,8 +98,9 @@ export function bindNonBreakingJoins(text: string): string {
       /\b(pp?\.|fols?\.|Vol\.|Lib\.|No\.|Nos\.|Gen\.|Fig\.|Figs\.|Ch\.|Sec\.|Art\.|Ward)\s+(\d+|[IVXLCDM]+\b)/g,
       '$1\u00A0$2'
     )
+    .replace(/\bc\.\s+(\d{3,4}|[A-Z][a-z]+)/g, 'c.\u00A0$1')
     .replace(/§\s*(\d+|[IVXLCDM]+\b)/g, '§\u00A0$1')
-    .replace(/\b(\d+(?:\.\d+)?)\s+(acres?|miles?|ft\.|in\.|DPI|dpi)\b/g, '$1\u00A0$2');
+    .replace(/\b(\d+(?:\.\d+)?)\s+(acres?|miles?|ft\.|in\.|lb\.|mm|cm|DPI|dpi)\b/g, '$1\u00A0$2');
 }
 
 /**
@@ -202,7 +203,7 @@ export function formatArchivalDate(raw?: string | null): string {
       .replace(/\/\.\.$/, '')
       .replaceAll(/[~?]/g, '')
       .split('T')[0] ?? '';
-  const boundPrefix = isBefore ? 'Before ' : isAfter ? 'After ' : isApprox ? 'c. ' : '';
+  const boundPrefix = isBefore ? 'Before ' : isAfter ? 'After ' : isApprox ? 'c.\u00A0' : '';
 
   const fullMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(cleaned);
   if (fullMatch) {
@@ -263,8 +264,8 @@ export function formatBindingProse(binding: BookBindingStyle): string {
 
 export function formatPaperStockProse(paperStock: BookPaperStock): string {
   return paperStock === '80lb-coated-white-color'
-    ? '80 lb. archival coated white text stock'
-    : '60 lb. archival uncoated white text stock';
+    ? '80\u00A0lb. archival coated white text stock'
+    : '60\u00A0lb. archival uncoated white text stock';
 }
 
 /**
@@ -606,7 +607,7 @@ export function renderMarkdownBlocksWithProofs(
     isFirstBlock = false;
     const headingMatch = /^#{1,6}\s+(.+)$/.exec(block);
     if (headingMatch?.[1]) {
-      const normalizedHead = typographize(headingMatch[1].trim()).replace(/\b(?:ca|CA|Ca)\.\s*/g, 'c. ');
+      const normalizedHead = typographize(headingMatch[1].trim()).replace(/\b(?:ca|CA|Ca)\.\s*/g, 'c.\u00A0');
       // Protect lowercase scholarly "c." from CSS text-transform: uppercase on .bio-subhead
       const headHtml = escapeHtml(normalizedHead).replace(/\bc\.\s*/g, '<span class="no-caps">c.</span> ');
       blocks.push({

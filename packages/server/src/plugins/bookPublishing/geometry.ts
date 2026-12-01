@@ -25,7 +25,7 @@ export const BARCODE_INSET_IN = 0.5;
 export const BOOK_TRIM_PRESETS: Readonly<Record<BookTrimPresetId, BookTrimPresetSpec>> = {
   'us-letter-landscape': {
     id: 'us-letter-landscape',
-    label: 'US Letter Landscape (11 × 8.5 in)',
+    label: 'U.S. Letter Landscape (11 × 8.5\u00A0in.)',
     trimWidthIn: 11.0,
     trimHeightIn: 8.5,
     trimWidthMm: 279.4,
@@ -34,7 +34,7 @@ export const BOOK_TRIM_PRESETS: Readonly<Record<BookTrimPresetId, BookTrimPreset
   },
   'quarto-8.5x11': {
     id: 'quarto-8.5x11',
-    label: 'Heirloom Quarto (8.5 × 11 in)',
+    label: 'Heirloom Quarto (8.5 × 11\u00A0in.)',
     trimWidthIn: 8.5,
     trimHeightIn: 11.0,
     trimWidthMm: 215.9,
@@ -43,7 +43,7 @@ export const BOOK_TRIM_PRESETS: Readonly<Record<BookTrimPresetId, BookTrimPreset
   },
   'trade-6x9': {
     id: 'trade-6x9',
-    label: 'US Trade (6 × 9 in)',
+    label: 'U.S. Trade (6 × 9\u00A0in.)',
     trimWidthIn: 6.0,
     trimHeightIn: 9.0,
     trimWidthMm: 152.4,
@@ -52,7 +52,7 @@ export const BOOK_TRIM_PRESETS: Readonly<Record<BookTrimPresetId, BookTrimPreset
   },
   'a4-landscape': {
     id: 'a4-landscape',
-    label: 'A4 Landscape (11.69 × 8.27 in)',
+    label: 'A4 Landscape (11.69 × 8.27\u00A0in.)',
     trimWidthIn: 11.69,
     trimHeightIn: 8.27,
     trimWidthMm: 297.0,
@@ -61,7 +61,7 @@ export const BOOK_TRIM_PRESETS: Readonly<Record<BookTrimPresetId, BookTrimPreset
   },
   'photo-10x8-landscape': {
     id: 'photo-10x8-landscape',
-    label: 'Photo Landscape (10 × 8 in)',
+    label: 'Photo Landscape (10 × 8\u00A0in.)',
     trimWidthIn: 10.0,
     trimHeightIn: 8.0,
     trimWidthMm: 254.0,
@@ -70,7 +70,7 @@ export const BOOK_TRIM_PRESETS: Readonly<Record<BookTrimPresetId, BookTrimPreset
   },
   'small-9x7-landscape': {
     id: 'small-9x7-landscape',
-    label: 'Small Landscape (9 × 7 in)',
+    label: 'Small Landscape (9 × 7\u00A0in.)',
     trimWidthIn: 9.0,
     trimHeightIn: 7.0,
     trimWidthMm: 228.6,

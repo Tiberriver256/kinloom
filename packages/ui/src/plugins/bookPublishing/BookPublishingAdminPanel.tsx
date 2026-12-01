@@ -115,7 +115,7 @@ const PrepressSpreadDiagram: React.FC<{
           textAnchor="middle"
           className={cx(styles, 'bp-svg-label-mono')}
         >
-          {metrics.trimWidthIn} × {metrics.trimHeightIn} in
+          {metrics.trimWidthIn} × {metrics.trimHeightIn}&nbsp;in.
         </text>
         <rect
           x={spineX - Math.min(panelW * 0.34, 42) - 8}
@@ -138,7 +138,7 @@ const PrepressSpreadDiagram: React.FC<{
           textAnchor="middle"
           className={cx(styles, 'bp-svg-label-mono')}
         >
-          0.75 in wrap
+          0.75&nbsp;in. wrap
         </text>
         <text
           x={spineX + spineW * 0.5}
@@ -146,7 +146,7 @@ const PrepressSpreadDiagram: React.FC<{
           textAnchor="middle"
           className={cx(styles, 'bp-svg-label-mono')}
         >
-          {metrics.spineWidthIn}&quot;
+          {metrics.spineWidthIn}″
         </text>
       </svg>
     );
@@ -745,10 +745,11 @@ export const BookPublishingAdminPanel: React.FC = () => {
                 {livePrepress.isExactCompiledCount ? 'Compiled Hardcover Length' : 'Est. Hardcover Length'}
               </span>
               <span className={cx(styles, 'bp-kpi-value')} data-testid="bp-estimated-pages">
-                {effectivePages} pp
+                {effectivePages}&nbsp;pp.
               </span>
               <span className={cx(styles, 'bp-kpi-meta')} data-testid="bp-live-spine-meta">
-                Spine: {livePrepress.spineWidthIn} in ({livePrepress.spineWidthMm} mm) · {trimShortLabel}
+                Spine: {livePrepress.spineWidthIn}&nbsp;in. ({livePrepress.spineWidthMm}&nbsp;mm) ·{' '}
+                {trimShortLabel}
               </span>
             </div>
           </div>
@@ -928,8 +929,8 @@ export const BookPublishingAdminPanel: React.FC = () => {
                   <p className={cx(styles, 'bp-preview-caption')} data-testid="bp-live-sku">
                     Lulu SKU: {livePrepress.providerSku} ·{' '}
                     {livePrepress.allowSpineText
-                      ? 'Spine title active (≥ 80 pp)'
-                      : 'Spine blank (< 80 pp POD rule)'}
+                      ? 'Spine title active (≥\u00A080\u00A0pp.)'
+                      : 'Spine blank (<\u00A080\u00A0pp. POD rule)'}
                   </p>
                 </div>
                 <div
@@ -972,24 +973,24 @@ export const BookPublishingAdminPanel: React.FC = () => {
 
               <div className={cx(styles, 'bp-spec-ledger')}>
                 <div className={cx(styles, 'bp-spec-item')}>
-                  <span className={cx(styles, 'bp-spec-key')}>300 DPI Bleed Leaf</span>
+                  <span className={cx(styles, 'bp-spec-key')}>300&nbsp;DPI Bleed Leaf</span>
                   <span className={cx(styles, 'bp-spec-val')}>
-                    {livePrepress.bleedWidthIn} × {livePrepress.bleedHeightIn} in (
-                    {livePrepress.bleedWidthPx300} × {livePrepress.bleedHeightPx300} px)
+                    {livePrepress.bleedWidthIn} × {livePrepress.bleedHeightIn}&nbsp;in. (
+                    {livePrepress.bleedWidthPx300} × {livePrepress.bleedHeightPx300}&nbsp;px)
                   </span>
                 </div>
                 <div className={cx(styles, 'bp-spec-item')}>
                   <span className={cx(styles, 'bp-spec-key')}>Mirrored Verso / Recto Margins</span>
                   <span className={cx(styles, 'bp-spec-val')}>
-                    In {livePrepress.insideGutterIn}&quot; · Out {livePrepress.outsideMarginIn}&quot; · Top{' '}
-                    {livePrepress.topMarginIn}&quot; · Foot {livePrepress.bottomMarginIn}&quot;
+                    In {livePrepress.insideGutterIn}″ · Out {livePrepress.outsideMarginIn}″ · Top{' '}
+                    {livePrepress.topMarginIn}″ · Foot {livePrepress.bottomMarginIn}″
                   </span>
                 </div>
                 <div className={cx(styles, 'bp-spec-item')}>
                   <span className={cx(styles, 'bp-spec-key')}>Casewrap Total &amp; Spine</span>
                   <span className={cx(styles, 'bp-spec-val')}>
-                    {livePrepress.coverTotalWidthIn} × {livePrepress.coverTotalHeightIn} in · Spine{' '}
-                    {livePrepress.spineWidthIn}&quot; ({livePrepress.spineWidthMm} mm)
+                    {livePrepress.coverTotalWidthIn} × {livePrepress.coverTotalHeightIn}&nbsp;in. · Spine{' '}
+                    {livePrepress.spineWidthIn}″ ({livePrepress.spineWidthMm}&nbsp;mm)
                   </span>
                 </div>
               </div>
@@ -1084,7 +1085,9 @@ export const BookPublishingAdminPanel: React.FC = () => {
                 <p className={cx(styles, 'bp-job-meta')}>
                   SKU: {compiled.report.coverDimensions.providerSku} · Living excluded:{' '}
                   {compiled.report.counts.excludedLivingPeople} · Spine text:{' '}
-                  {compiled.report.coverDimensions.allowSpineText ? 'Enabled' : 'Omitted (< 80 pp)'}
+                  {compiled.report.coverDimensions.allowSpineText
+                    ? 'Enabled'
+                    : 'Omitted (<\u00A080\u00A0pp.)'}
                   {compiled.compiled_at && compiledTimeLabel ? (
                     <>
                       {' '}

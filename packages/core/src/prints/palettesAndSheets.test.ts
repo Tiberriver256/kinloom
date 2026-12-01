@@ -238,7 +238,7 @@ describe('Archival Wall Prints — Multi-Palette Contrast, Sheet Sizes, & Cartog
     };
 
     const tapLong = renderArchivalWallPrint(bundle, { preset: 'spacetime-tapestry' });
-    expect(tapLong.svg).toContain('(c.1825–c.1883)');
+    expect(tapLong.svg).toContain('(c.\u00A01825–c.\u00A01883)');
     expect(tapLong.svg).toContain('(1822–1890)');
 
     const rollJr = renderArchivalWallPrint(bundle, { preset: 'canterbury-roll' });

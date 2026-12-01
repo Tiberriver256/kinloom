@@ -1627,7 +1627,7 @@ export function renderSpacetimeTapestrySvg(
     <text x="96" y="378" font-family="${PRINT_MONO_FONT}" font-size="13" font-weight="600" fill="${activeTheme.inkSecondary}" letter-spacing="2">CARTOGRAPHIC CORRIDOR MAP</text>
     ${mapSvg}
     <text x="96" y="894" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="13.5" fill="${activeTheme.inkMuted}" ${TNUM_ATTR}>${archive.stats.placesCount} archival ${archive.stats.placesCount === 1 ? 'place' : 'places'} projected from real coordinates</text>
-    <text x="96" y="912" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="13.5" fill="${activeTheme.inkMuted}" ${TNUM_ATTR}>with ${archive.migrationTransitions} cross-corridor migration ${archive.migrationTransitions === 1 ? 'arc' : 'arcs'}.</text>
+    <text x="96" y="912" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="13.5" fill="${activeTheme.inkMuted}" ${TNUM_ATTR}>with ${archive.migrationTransitions} cross-corridor migration ${archive.migrationTransitions === 1 ? 'arc' : 'arcs'}</text>
 
     <g transform="translate(96, 944)">
       <rect x="0" y="0" width="334" height="620" rx="4" fill="${activeTheme.panelBg}" stroke="${activeTheme.ruleMuted}" stroke-width="1.2" />
@@ -1668,7 +1668,7 @@ export function renderSpacetimeTapestrySvg(
       <circle cx="52" cy="578" r="15" fill="${activeTheme.eraEven}" stroke="${activeTheme.ink}" stroke-width="1.8" />
       <circle cx="52" cy="578" r="19" fill="none" stroke="${activeTheme.gold}" stroke-width="1.2" />
       <text x="98" y="576" font-family="${PRINT_SERIF_FONT}" font-size="14.5" font-weight="600" fill="${activeTheme.ink}">Archival Portrait Cameo</text>
-      <text x="98" y="594" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="12.8" fill="${activeTheme.inkMuted}" ${TNUM_ATTR}>${archive.stats.portraitsCount} ${archive.stats.portraitsCount === 1 ? 'primary photograph' : 'primary photographs'} embedded</text>
+      <text x="98" y="594" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="12.8" fill="${activeTheme.inkMuted}" ${TNUM_ATTR}>${archive.stats.portraitsCount} ${archive.stats.portraitsCount === 1 ? 'archival photograph' : 'archival photographs'} embedded</text>
     </g>
 
     <g transform="translate(96, 1594)">
@@ -1704,8 +1704,8 @@ export function renderSpacetimeTapestrySvg(
         [
           photoStatValue,
           archive.stats.portraitsCount + archive.placeFrieze.length === 1
-            ? 'PRIMARY PHOTOGRAPH'
-            : 'PRIMARY PHOTOGRAPHS',
+            ? 'ARCHIVAL PHOTOGRAPH'
+            : 'ARCHIVAL PHOTOGRAPHS',
           photoStatSub,
         ],
       ]
@@ -1723,9 +1723,9 @@ export function renderSpacetimeTapestrySvg(
       <line x1="18" y1="564" x2="316" y2="564" stroke="${activeTheme.ruleSubtle}" stroke-width="1" />
       <text x="18" y="590" font-family="${PRINT_MONO_FONT}" font-size="11.5" font-weight="600" fill="${activeTheme.inkSecondary}" letter-spacing="1.6">VISUAL DESIGN LINEAGE</text>
       <text x="18" y="616" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="13.5" fill="${activeTheme.inkMuted}">Synthesizing Charles Joseph Minard’s</text>
-      <text x="18" y="635" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="13.5" fill="${activeTheme.inkMuted}">Carte Figurative (1869), E.J. Marey’s</text>
+      <text x="18" y="635" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="13.5" fill="${activeTheme.inkMuted}">Carte Figurative (1869), E.\u00A0J. Marey’s</text>
       <text x="18" y="654" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="13.5" fill="${activeTheme.inkMuted}">Graphical Train Schedule (1885), and</text>
-      <text x="18" y="673" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="13.5" fill="${activeTheme.inkMuted}">Sebastian Adams’ Synchronological</text>
+      <text x="18" y="673" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="13.5" fill="${activeTheme.inkMuted}">Sebastian Adams’s Synchronological</text>
       <text x="18" y="692" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="13.5" fill="${activeTheme.inkMuted}">Chart (1871) in Kinloom’s warp-and-</text>
       <text x="18" y="711" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="13.5" fill="${activeTheme.inkMuted}">weft archival cartographic language.</text>
     </g>

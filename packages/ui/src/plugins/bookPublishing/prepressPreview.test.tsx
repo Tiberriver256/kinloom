@@ -192,7 +192,7 @@ describe('Live Lulu prepress geometry, spine width, SKU, and spread previewer', 
       await Promise.resolve();
     });
 
-    expect(container.querySelector('[data-testid="bp-estimated-pages"]')?.textContent).toBe('104 pp');
+    expect(container.querySelector('[data-testid="bp-estimated-pages"]')?.textContent).toBe('104\u00A0pp.');
     expect(container.querySelector('[data-testid="bp-live-sku"]')?.textContent).toContain(
       '1100X0850.FC.PRE.CW.080CW444.GXX'
     );
@@ -207,7 +207,9 @@ describe('Live Lulu prepress geometry, spine width, SKU, and spread previewer', 
     expect(container.querySelector('[data-testid="bp-live-sku"]')?.textContent).toContain(
       '0600X0900.FC.PRE.CW.080CW444.GXX'
     );
-    expect(container.querySelector('[data-testid="bp-live-spine-meta"]')?.textContent).toContain('6 × 9 in');
+    expect(container.querySelector('[data-testid="bp-live-spine-meta"]')?.textContent).toContain(
+      '6 × 9\u00A0in.'
+    );
     expect(
       Number.parseInt(container.querySelector('[data-testid="bp-estimated-pages"]')?.textContent ?? '0', 10)
     ).toBeGreaterThan(104);
@@ -223,7 +225,7 @@ describe('Live Lulu prepress geometry, spine width, SKU, and spread previewer', 
     // Verify spine width label clears the top dashed bleed line (zero collision)
     const bleedRect = coverSvg?.querySelector('rect');
     const spineLabel = [...(coverSvg?.querySelectorAll('text') ?? [])].find((el) =>
-      (el.textContent ?? '').includes('"')
+      (el.textContent ?? '').includes('″')
     );
     expect(bleedRect).not.toBeNull();
     expect(spineLabel).not.toBeNull();

@@ -441,7 +441,7 @@ describe('bookDataModel — decoupled genealogical data logic', () => {
     expect(charts.map((c) => c.rootPersonId)).toEqual(['p-root', 'p-ggf-top', 'p-ggf-bot']);
     // Undated parent gets scholarly floruit ("fl. c. 1805") and farm parenthetical moves to vitalPlaces
     const chart2 = charts[1]!;
-    expect(chart2.slots.find((s) => s.personId === 'p-tdad')?.lifespan).toBe('fl. c. 1805');
+    expect(chart2.slots.find((s) => s.personId === 'p-tdad')?.lifespan).toBe('fl.\u00A0c.\u00A01805');
     const majaSlot = chart2.slots.find((s) => s.personId === 'p-tmom');
     expect(majaSlot?.name).toBe('Maja');
     expect(majaSlot?.vitalPlaces).toContain('Hosum Skattegård, Sweden');

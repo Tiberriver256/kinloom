@@ -984,7 +984,7 @@ export function buildAhnentafelPedigreeCharts(params: {
           .filter((y): y is number => y !== null);
         if (childYears.length > 0) {
           const minChild = Math.min(...childYears);
-          lifespan = `fl. c. ${minChild - 25}`;
+          lifespan = `fl.\u00A0c.\u00A0${minChild - 25}`;
         } else {
           lifespan = 'dates unrecorded';
         }
