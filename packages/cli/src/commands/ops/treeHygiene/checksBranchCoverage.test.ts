@@ -7,7 +7,7 @@ function makePerson(id: string, overrides: Partial<RawPerson> = {}): RawPerson {
     id,
     slug: id,
     full_name: `Person ${id}`,
-    surname: 'Stout',
+    surname: 'Alder',
     sex: 'U',
     birth_edtf: '',
     death_edtf: '',
@@ -128,6 +128,95 @@ describe('analyzeTreeHygiene behavioral branch coverage', () => {
     expect(summary.counts.parent_child_chronology).toBeGreaterThanOrEqual(3);
     expect(summary.counts.child_marriage).toBe(1);
     expect(summary.counts.duplicate_vital_event).toBe(3);
+    expect(summary.counts.placeholder_event).toBe(1);
+  });
+
+  it('handles unknown-sex parents, missing birth dates, birth-event fallback, adoptive extra xrefs, and empty vital event dates', () => {
+    const people: RawPerson[] = [
+      makePerson('child-from-event', { full_name: 'Event Born', birth_edtf: '' }),
+      makePerson('child-no-birth', { full_name: 'Undated Child', birth_edtf: '' }),
+      makePerson('parent-unknown-sex', {
+        full_name: 'Unknown Sex Parent',
+        sex: 'U',
+        birth_edtf: '',
+        death_edtf: '1870',
+      }),
+      makePerson('adopt-extra', { full_name: 'Adoptive Extra', sex: 'F', birth_edtf: '1860' }),
+      makePerson('spouse-no-birth', { full_name: 'Undated Spouse', sex: 'F', birth_edtf: '' }),
+      makePerson('spouse-dated', { full_name: 'Dated Spouse', sex: 'M', birth_edtf: '1870' }),
+    ];
+
+    const kinship: KinshipEdge[] = [
+      {
+        id: 'k1',
+        from: 'parent-unknown-sex',
+        to: 'child-from-event',
+        relation: 'parent',
+        family_xref: '',
+      } as KinshipEdge,
+      {
+        id: 'k2',
+        from: 'parent-unknown-sex',
+        to: 'child-no-birth',
+        relation: 'parent',
+        family_xref: '',
+      } as KinshipEdge,
+      {
+        id: 'k3',
+        from: 'adopt-extra',
+        to: 'child-from-event',
+        relation: 'parent',
+        family_xref: 'F10',
+      } as KinshipEdge,
+      {
+        id: 'k4',
+        from: 'adopt-extra',
+        to: 'child-from-event',
+        relation: 'parent',
+        family_xref: 'F10-ADOP',
+      } as KinshipEdge,
+    ];
+
+    const events: RawEvent[] = [
+      makeEvent('ev-b1', {
+        type: 'birth',
+        title: 'Birth 1',
+        edtf_date: '1880',
+        participants: [{ person_id: 'child-from-event', role: 'subject' }],
+      }),
+      makeEvent('ev-b2', {
+        type: 'birth',
+        title: 'Birth 2',
+        edtf_date: '',
+        participants: [{ person_id: 'child-from-event', role: 'subject' }],
+      }),
+      makeEvent('ev-m-undated-spouse', {
+        type: 'marriage',
+        title: 'Marriage',
+        edtf_date: '1895',
+        participants: [
+          { person_id: 'spouse-no-birth', role: 'spouse' },
+          { person_id: 'spouse-dated', role: 'spouse' },
+        ],
+      }),
+      makeEvent('ev-placeholder-undated', {
+        type: 'other',
+        title: 'Recorded event for Undated Child',
+        edtf_date: '',
+        participants: [{ person_id: 'child-no-birth', role: 'subject' }],
+      }),
+    ];
+
+    const summary = analyzeTreeHygiene({ people, events, kinship });
+    expect(
+      summary.warnings.some(
+        (w) =>
+          w.category === 'parent_child_chronology' &&
+          w.message.includes('parent') &&
+          w.message.includes('Unknown Sex Parent')
+      )
+    ).toBe(true);
+    expect(summary.counts.duplicate_vital_event).toBe(1);
     expect(summary.counts.placeholder_event).toBe(1);
   });
 });

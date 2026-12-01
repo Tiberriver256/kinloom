@@ -578,4 +578,214 @@ describe('kinloom query --grep CLI dispatch via runCli', () => {
     ).toBe(EXIT_USAGE);
     expect(orphanFlagCap.stderr.join('\n')).toContain('only supported with `--grep`');
   });
+
+  it('covers YAML key/scalar variants, document separators, block headers, dedents, and report fallbacks', async () => {
+    const repoDir = await createGrepFixtureRepo();
+
+    // Non-directory data path, empty files array, blank/NUL/data-only entries, and ./ prefix
+    const fileAsDataRepo = await makeTempDir('kinloom-query-grep-datafile-');
+    await writeFile(path.join(fileAsDataRepo, 'data'), 'not a directory', 'utf8');
+    expect(() => runQueryGrepCommand({ repoDir: fileAsDataRepo, pattern: 'Cedar' })).toThrow(
+      /Data path is not a directory/
+    );
+    expect(() => runQueryGrepCommand({ repoDir, pattern: 'Cedar', files: [] })).toThrow(
+      /at least one YAML file/
+    );
+    expect(() => runQueryGrepCommand({ repoDir, pattern: 'Cedar', files: ['   '] })).toThrow(
+      /Invalid YAML file specification/
+    );
+    expect(() => runQueryGrepCommand({ repoDir, pattern: 'Cedar', files: ['people\0.yaml'] })).toThrow(
+      /Invalid YAML file specification/
+    );
+    expect(() => runQueryGrepCommand({ repoDir, pattern: 'Cedar', files: ['data/'] })).toThrow(
+      /Invalid YAML file specification/
+    );
+    const dotSlashRes = runQueryGrepCommand({
+      repoDir,
+      pattern: 'Cedar Valley',
+      files: ['./people.yaml'],
+    });
+    expect(dotSlashRes.files).toEqual(['data/people.yaml']);
+
+    // buildGrepExcerpt: no-match fallback and match near end of line
+    const longEndLine = `${'x'.repeat(120)}TAIL_TOKEN`;
+    expect(buildGrepExcerpt(longEndLine, /MISSING_TOKEN/, 40)).toBe(`${'x'.repeat(37)}...`);
+    const tailExcerpt = buildGrepExcerpt(longEndLine, /TAIL_TOKEN/, 40);
+    expect(tailExcerpt.startsWith('...')).toBe(true);
+    expect(tailExcerpt.endsWith('TAIL_TOKEN')).toBe(true);
+
+    // YAML edge cases: document markers, quoted keys/ids, bare list items, block headers, wrapped dedent, scalar continuation
+    const edgeYaml = [
+      '---',
+      '# Top MATCH comment',
+      '- id: "p_double" # inline comment',
+      '  "quoted_key": Double MATCH value',
+      '  "unclosed_key value',
+      "  'single''key': Single MATCH value",
+      "  'unclosed_single value",
+      '  summary: Inline start line',
+      '    continued: MATCH inside scalar continuation',
+      "- id: 'p_single''s'",
+      '  tags:',
+      '    - plain MATCH item',
+      '    - |',
+      '      nested bare block MATCH',
+      '    - note: |',
+      '      nested keyed block MATCH',
+      '- id: null',
+      '  note: null id MATCH',
+      '- id: ""',
+      '  note: empty double id MATCH',
+      "- id: ''",
+      '  note: empty single id MATCH',
+      '- id: ~',
+      '  note: tilde id MATCH',
+      '- id: |',
+      '    block id value',
+      '  note: block id MATCH',
+      '-',
+      '  id: p_bare_dash',
+      '  note: bare dash MATCH',
+      '- |',
+      '  root bare block MATCH',
+      '- summary: |',
+      '    root keyed block MATCH',
+      '...',
+      'records:',
+      '  - id: p_wrap_1',
+      '    note: wrapped MATCH',
+      'footer_key: dedented footer MATCH',
+    ].join('\n');
+
+    const scanned = grepYamlText('data/edge.yaml', edgeYaml, /MATCH/);
+    expect(scanned.matches).toContainEqual({
+      file: 'data/edge.yaml',
+      line: 2,
+      entityId: null,
+      field: null,
+      excerpt: '# Top MATCH comment',
+    });
+    expect(scanned.matches).toContainEqual({
+      file: 'data/edge.yaml',
+      line: 4,
+      entityId: 'p_double',
+      field: 'quoted_key',
+      excerpt: '"quoted_key": Double MATCH value',
+    });
+    expect(scanned.matches).toContainEqual({
+      file: 'data/edge.yaml',
+      line: 6,
+      entityId: 'p_double',
+      field: "single'key",
+      excerpt: "'single''key': Single MATCH value",
+    });
+    expect(scanned.matches).toContainEqual({
+      file: 'data/edge.yaml',
+      line: 9,
+      entityId: 'p_double',
+      field: 'summary',
+      excerpt: 'continued: MATCH inside scalar continuation',
+    });
+    expect(scanned.matches).toContainEqual({
+      file: 'data/edge.yaml',
+      line: 12,
+      entityId: "p_single's",
+      field: 'tags',
+      excerpt: '- plain MATCH item',
+    });
+    expect(scanned.matches).toContainEqual({
+      file: 'data/edge.yaml',
+      line: 14,
+      entityId: "p_single's",
+      field: 'tags',
+      excerpt: 'nested bare block MATCH',
+    });
+    expect(scanned.matches).toContainEqual({
+      file: 'data/edge.yaml',
+      line: 16,
+      entityId: "p_single's",
+      field: 'tags.note',
+      excerpt: 'nested keyed block MATCH',
+    });
+    expect(scanned.matches).toContainEqual({
+      file: 'data/edge.yaml',
+      line: 30,
+      entityId: 'p_bare_dash',
+      field: 'note',
+      excerpt: 'note: bare dash MATCH',
+    });
+    expect(scanned.matches).toContainEqual({
+      file: 'data/edge.yaml',
+      line: 32,
+      entityId: null,
+      field: null,
+      excerpt: 'root bare block MATCH',
+    });
+    expect(scanned.matches).toContainEqual({
+      file: 'data/edge.yaml',
+      line: 34,
+      entityId: null,
+      field: 'summary',
+      excerpt: 'root keyed block MATCH',
+    });
+    expect(scanned.matches).toContainEqual({
+      file: 'data/edge.yaml',
+      line: 39,
+      entityId: null,
+      field: 'footer_key',
+      excerpt: 'footer_key: dedented footer MATCH',
+    });
+
+    // formatQueryGrepTextReport with null entityId, null field, and truncated with null limit
+    const formatted = formatQueryGrepTextReport({
+      ok: true,
+      target: 'grep',
+      repo: repoDir,
+      privacyFilter: 'raw',
+      pattern: 'MATCH',
+      ignoreCase: false,
+      files: ['data/edge.yaml'],
+      limit: null,
+      totalMatches: 5,
+      truncated: true,
+      count: 1,
+      matches: [{ file: 'data/edge.yaml', line: 2, entityId: null, field: null, excerpt: '# Top MATCH' }],
+    });
+    expect(formatted).toContain('data/edge.yaml:2  [-]  -: # Top MATCH');
+    expect(formatted).toContain('... truncated at --limit 1 (5 total matches)');
+
+    const extraEdge = grepYamlText(
+      'data/extra.yaml',
+      [
+        'bare_root_MATCH',
+        '- id:',
+        '  "empty_double":',
+        "  'empty_single':",
+        '  note: blank id MATCH',
+        '- id: "unclosed_double',
+        '  note: unclosed double MATCH',
+        "- id: 'unclosed_single",
+        '  note: unclosed single MATCH',
+      ].join('\n'),
+      /MATCH/
+    );
+    expect(extraEdge.matches).toEqual([
+      { file: 'data/extra.yaml', line: 1, entityId: null, field: null, excerpt: 'bare_root_MATCH' },
+      { file: 'data/extra.yaml', line: 5, entityId: null, field: 'note', excerpt: 'note: blank id MATCH' },
+      {
+        file: 'data/extra.yaml',
+        line: 7,
+        entityId: '"unclosed_double',
+        field: 'note',
+        excerpt: 'note: unclosed double MATCH',
+      },
+      {
+        file: 'data/extra.yaml',
+        line: 9,
+        entityId: "'unclosed_single",
+        field: 'note',
+        excerpt: 'note: unclosed single MATCH',
+      },
+    ]);
+  });
 });

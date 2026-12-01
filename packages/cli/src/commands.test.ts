@@ -28,8 +28,9 @@ import {
 import { afterEach, describe, expect, it } from 'vitest';
 import { type CliIo, runCli } from './cli.js';
 import { ARCHIVE_YAML_FILE_NAMES, serializeSnapshotToYamlFiles } from './commands/dataFiles.js';
+import { runInitCommand } from './commands/init.js';
 import { stripJsoncCommentsAndTrailingCommas } from './commands/ops/shared/wrangler.js';
-import { EXIT_CONFLICT, EXIT_ERROR, EXIT_OK, EXIT_USAGE } from './errors.js';
+import { CliValidationError, EXIT_CONFLICT, EXIT_ERROR, EXIT_OK, EXIT_USAGE } from './errors.js';
 
 const tempDirs: string[] = [];
 
@@ -305,7 +306,7 @@ describe('kinloom CLI commands', () => {
       { io: cap.io }
     );
     expect(exitCode).toBe(EXIT_OK);
-    expect(cap.stdout[0]).toContain('27 created, 0 skipped');
+    expect(cap.stdout[0]).toContain('28 created, 0 skipped');
 
     const configYaml = await readFile(path.join(targetDir, 'kinloom.config.yaml'), 'utf8');
     const parsedConfig = parseKinloomConfigYaml(configYaml);
@@ -353,6 +354,14 @@ describe('kinloom CLI commands', () => {
     expect(extReadme).toContain('KinloomUiPlugin');
     expect(extReadme).toContain('// createWorkersObservabilityPlugin(),');
 
+    const agentsMd = await readFile(path.join(targetDir, 'AGENTS.md'), 'utf8');
+    expect(agentsMd).toContain('# Agent Instructions for Alder Family Archive');
+    expect(agentsMd).toContain('## Fast Local CLI Cheatsheet');
+    expect(agentsMd).toContain('./node_modules/.bin/kinloom context <id> --audit');
+    expect(agentsMd).toContain('./node_modules/.bin/kinloom query --grep "<pattern>" -i');
+    expect(agentsMd).toContain('./node_modules/.bin/kinloom style-audit --profile biography');
+    expect(agentsMd).toContain('./node_modules/.bin/kinloom prep-scan info <scan>');
+
     const biomeConfig = JSON.parse(await readFile(path.join(targetDir, 'biome.json'), 'utf8')) as {
       $schema: string;
       css: { parser: { cssModules: boolean } };
@@ -386,7 +395,7 @@ describe('kinloom CLI commands', () => {
       { io: cap2.io }
     );
     expect(secondCode).toBe(EXIT_OK);
-    expect(cap2.stdout[0]).toContain('0 created, 27 skipped');
+    expect(cap2.stdout[0]).toContain('0 created, 28 skipped');
 
     // Invalid hex accent fails at CLI boundary with exit code 2.
     const cap3 = createCaptureIo();
@@ -395,6 +404,25 @@ describe('kinloom CLI commands', () => {
       { io: cap3.io }
     );
     expect(badCode).toBe(EXIT_USAGE);
+
+    // Non-alphanumeric family falls back to primary branch and KINLOOM_ARCHIVE source name; blank required args fail.
+    const fallbackDir = path.join(baseDir, 'symbols-archive');
+    await runInitCommand({ targetDir: fallbackDir, family: '---', title: 'Archive Title' });
+    const fallbackConfig = parseKinloomConfigYaml(
+      await readFile(path.join(fallbackDir, 'kinloom.config.yaml'), 'utf8')
+    );
+    expect(fallbackConfig.defaultBranchId).toBe('primary');
+    expect(fallbackConfig.site.gedcomSourceName).toBe('KINLOOM_ARCHIVE');
+
+    await expect(
+      runInitCommand({ targetDir: '   ', family: 'Alder', title: 'Archive Title' })
+    ).rejects.toThrow(CliValidationError);
+    await expect(
+      runInitCommand({ targetDir: fallbackDir, family: '   ', title: 'Archive Title' })
+    ).rejects.toThrow(CliValidationError);
+    await expect(runInitCommand({ targetDir: fallbackDir, family: 'Alder', title: '   ' })).rejects.toThrow(
+      CliValidationError
+    );
   });
 
   it('slice-gedcom extracts maiden-primary names, complete siblings, and deterministic YAML', async () => {

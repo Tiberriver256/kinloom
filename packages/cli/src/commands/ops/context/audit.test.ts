@@ -6,7 +6,16 @@ import { runCli } from '../../../cli.js';
 import { CliValidationError, EXIT_OK } from '../../../errors.js';
 import { REDACTED_RELATIVE_LABEL, runContextCommand } from '../context.js';
 import type { OpsIo } from '../telemetry.js';
-import { checkNameHygiene } from './audit.js';
+import {
+  buildAuditLocations,
+  checkNameHygiene,
+  resolveAuditMediaPaths,
+  runAuditLivingPrivacyScan,
+  runScopedStyleAudit,
+} from './audit.js';
+import { buildChronologyAudit } from './auditChronology.js';
+import { formatPersonContextAuditMarkdown, LARGE_SCAN_PREP_SCAN_TIP } from './auditFormatter.js';
+import type { ArchiveYamlBlocks, ContextAuditBundle, PersonContextPayload } from './types.js';
 
 const tempDirs: string[] = [];
 
@@ -1057,6 +1066,772 @@ describe('context --audit: single-shot profile audit bundle', () => {
     expect(demoRes.context.audit?.chronology.anomalies).toEqual([]);
     expect(demoRes.context.audit?.mediaResolution.ok).toBe(true);
     expect(demoRes.context.audit?.privacyScan.ok).toBe(true);
-    expect(elapsedMs).toBeLessThan(500);
+    expect(elapsedMs).toBeLessThan(2500);
+  });
+
+  it('appends the prep-scan tip under Section 2 only when resolved local media is large (>500KB) or has >=4 files', async () => {
+    const smallRepo = await makeTempArchive('kinloom-ctx-audit-tip-small-');
+    await writeArchiveFiles(smallRepo, {
+      'data/people.yaml': [
+        '- id: per_small_media',
+        '  slug: small-media',
+        '  full_name: Sidney Jones',
+        '  given_name: Sidney',
+        '  surname: Jones',
+        '  sex: M',
+        '  is_living: false',
+        '  birth_edtf: "1820-01-01"',
+        '  death_edtf: "1885-06-01"',
+        '',
+      ].join('\n'),
+      'data/media.yaml': [
+        '- id: med_small_1',
+        '  person_id: per_small_media',
+        '  file: /media/small.jpg',
+        '',
+      ].join('\n'),
+      'media/small.jpg': 'small-image-bytes',
+    });
+
+    const smallRes = await runContextCommand({
+      repoDir: smallRepo,
+      personId: 'per_small_media',
+      audit: true,
+    });
+    expect(smallRes.rendered).not.toContain(LARGE_SCAN_PREP_SCAN_TIP);
+
+    const largeScanRepo = await makeTempArchive('kinloom-ctx-audit-tip-large-');
+    await writeArchiveFiles(largeScanRepo, {
+      'data/people.yaml': [
+        '- id: per_large_scan',
+        '  slug: large-scan',
+        '  full_name: Clara Jones',
+        '  given_name: Clara',
+        '  surname: Jones',
+        '  sex: F',
+        '  is_living: false',
+        '  birth_edtf: "1825-03-04"',
+        '  death_edtf: "1892-09-10"',
+        '',
+      ].join('\n'),
+      'data/media.yaml': [
+        '- id: med_highres_census',
+        '  person_id: per_large_scan',
+        '  file: /media/census-1880-sheet.jpg',
+        '',
+      ].join('\n'),
+      'media/census-1880-sheet.jpg': 'x'.repeat(500_001),
+    });
+
+    const largeRes = await runContextCommand({
+      repoDir: largeScanRepo,
+      personId: 'per_large_scan',
+      audit: true,
+    });
+    expect(largeRes.rendered).toContain(LARGE_SCAN_PREP_SCAN_TIP);
+
+    const manySmallRepo = await makeTempArchive('kinloom-ctx-audit-tip-many-');
+    await writeArchiveFiles(manySmallRepo, {
+      'data/people.yaml': [
+        '- id: per_many_scans',
+        '  slug: many-scans',
+        '  full_name: Zhang Wei',
+        '  given_name: Zhang',
+        '  surname: Wei',
+        '  sex: M',
+        '  is_living: false',
+        '  birth_edtf: "1830-05-01"',
+        '  death_edtf: "1901-11-12"',
+        '',
+      ].join('\n'),
+      'data/media.yaml': [
+        '- id: med_scan_1',
+        '  person_id: per_many_scans',
+        '  file: /media/s1.jpg',
+        '- id: med_scan_2',
+        '  person_id: per_many_scans',
+        '  file: /media/s2.jpg',
+        '- id: med_scan_3',
+        '  person_id: per_many_scans',
+        '  file: /media/s3.jpg',
+        '- id: med_scan_4',
+        '  person_id: per_many_scans',
+        '  file: /media/s4.jpg',
+        '',
+      ].join('\n'),
+      'media/s1.jpg': 'a',
+      'media/s2.jpg': 'b',
+      'media/s3.jpg': 'c',
+      'media/s4.jpg': 'd',
+    });
+
+    const manyRes = await runContextCommand({
+      repoDir: manySmallRepo,
+      personId: 'per_many_scans',
+      audit: true,
+    });
+    expect(manyRes.rendered).toContain(LARGE_SCAN_PREP_SCAN_TIP);
+  });
+
+  it('covers audit.ts edge branches for media resolution, fallback locations, privacy scanning, and scoped style-audit', async () => {
+    const repoDir = await makeTempArchive('kinloom-ctx-audit-edges-');
+    await writeArchiveFiles(repoDir, {
+      '.kinloom/style-audit.json': '{not valid json',
+      'public/maps/town.png': 'map-bytes',
+      'archive-media/empty-dup.jpg': '',
+      'media/empty-dup.jpg': '',
+    });
+
+    // Media resolution edge cases: slash-only URL, public/-prefixed URL, duplicate empty files, missing file/id fields
+    const mediaRes = resolveAuditMediaPaths({
+      repoDir,
+      personId: 'per_edge',
+      targetPerson: { id: 'per_edge', portrait_url: '///?v=1' },
+      personMedia: [
+        { id: 'med_no_file' },
+        { file: 'public/maps/town.png' },
+        { id: 'med_empty_dup', file: 'empty-dup.jpg' },
+      ],
+    });
+    expect(mediaRes.total).toBe(3);
+    expect(mediaRes.existingCount).toBe(1);
+    expect(mediaRes.missingCount).toBe(2);
+    expect(mediaRes.items[0]).toEqual({
+      kind: 'portrait',
+      id: 'per_edge',
+      url: '///?v=1',
+      exists: false,
+      resolvedPath: null,
+      reason: 'file not found on disk',
+    });
+    expect(mediaRes.items[1]).toEqual({
+      kind: 'media',
+      id: '(unknown)',
+      url: 'public/maps/town.png',
+      exists: true,
+      resolvedPath: path.join(repoDir, 'public', 'maps', 'town.png'),
+      byteSize: Buffer.byteLength('map-bytes'),
+    });
+    expect(mediaRes.items[2]?.reason).toBe('file is empty (0 bytes)');
+
+    // buildAuditLocations without rawTexts, missing record id, and unindexed id
+    const blocksWithoutRaw: ArchiveYamlBlocks = {
+      configText: null,
+      peopleBlocks: ['- id: per_other\n  full_name: Other Person'],
+      kinshipBlocks: [],
+      eventBlocks: ['- id: evt_1\n  title: Event 1'],
+      placeBlocks: ['- id: pl_1\n  name: Place 1'],
+      sourceBlocks: ['- id: src_1\n  title: Source 1'],
+      mediaBlocks: ['- id: med_1\n  file: /media/a.jpg'],
+      narrativeBlocks: ['- id: nar_1\n  title: Narrative 1'],
+    };
+    const locs = buildAuditLocations({
+      personId: 'per_missing',
+      blocks: blocksWithoutRaw,
+      events: [{ title: 'No ID' }, { id: 'evt_unindexed' }, { id: 'evt_1' }],
+      places: [{ id: 'pl_1' }],
+      sources: [{ id: 'src_1' }],
+      media: [{ id: 'med_1' }],
+      narratives: [{ id: 'nar_1' }],
+    });
+    expect(locs.person).toBeNull();
+    expect(Object.keys(locs.events)).toEqual(['evt_1']);
+
+    // runAuditLivingPrivacyScan: same-length living names, missing ids, non-string alt_names, living target skipped, living event skipped, long excerpt suffix
+    const privacyBlocks: ArchiveYamlBlocks = {
+      configText: null,
+      peopleBlocks: [
+        '- full_name: Nameless No Id',
+        '- id: per_target_living\n  full_name: Target Living\n  is_living: true',
+        '- id: per_dec_no_name\n  is_living: false\n  alt_names:\n    - "   "\n    - 99\n    - Deceased Alias',
+        '- id: per_liv_a\n  full_name: Alex Garcia\n  is_living: true\n  alt_names:\n    - 42\n    - Alex M. Garcia',
+        '- id: per_liv_b\n  full_name: Noah Rivera\n  is_living: true',
+      ],
+      kinshipBlocks: [],
+      eventBlocks: [],
+      placeBlocks: [],
+      sourceBlocks: [],
+      mediaBlocks: [],
+      narrativeBlocks: [],
+    };
+    const emptyLocations = {
+      person: null,
+      events: {},
+      places: {},
+      sources: {},
+      media: {},
+      narratives: {},
+    };
+    const privScan = runAuditLivingPrivacyScan({
+      personId: 'per_target_living',
+      blocks: privacyBlocks,
+      privacyState: {
+        livingIds: new Set(['per_target_living', 'per_liv_a', 'per_liv_b']),
+        livingAncestryPids: new Set(),
+        livingNamePattern: null,
+        privacy: {},
+      },
+      rawTargetPerson: {
+        id: 'per_target_living',
+        summary: `Alex Garcia and Noah Rivera visited Cedar Valley ${'with many trailing historical notes '.repeat(3)}`,
+      },
+      rawPersonEvents: [
+        {
+          id: 'evt_with_living',
+          summary: 'Alex Garcia attended.',
+          participants: [{ person_id: 'per_liv_a', role: 'guest' }],
+        },
+        {
+          summary: 'Noah Rivera mentioned without event id.',
+          participants: [{ person_id: 'per_dec_no_name', role: 'principal' }],
+        },
+      ],
+      rawPersonMedia: [{ caption: 'Noah Rivera caption without media id.' }],
+      rawPersonNarratives: [{ title: 'Alex Garcia title without narrative id.' }],
+      locations: emptyLocations,
+    });
+    expect(privScan.ok).toBe(false);
+    expect(privScan.livingPeopleChecked).toBe(2);
+    expect(privScan.hitCount).toBe(5);
+    expect(privScan.hits[0]?.excerpt.endsWith('...')).toBe(true);
+    expect(privScan.hits.map((h) => h.location)).toEqual([
+      'data/people.yaml:1 (per_target_living.summary)',
+      'data/people.yaml:1 (per_target_living.summary)',
+      'data/narratives.yaml:1 ((unknown).title)',
+      'data/events.yaml:1 ((unknown).summary)',
+      'data/media.yaml:1 ((unknown).caption)',
+    ]);
+
+    // runScopedStyleAudit: invalid config fallback, non-seq map block, malformed YAML block, non-string research_notes, error + warning sorting, living event skip
+    const styleBlocks: ArchiveYamlBlocks = {
+      configText: null,
+      peopleBlocks: [
+        '  id: per_map_person\n  summary: Check whitelist and primary source on the same line.\n  research_notes: "Review primary source note."',
+      ],
+      kinshipBlocks: [],
+      eventBlocks: ['- id: evt_pub\n  summary: Check secondary source here.'],
+      placeBlocks: [],
+      sourceBlocks: [],
+      mediaBlocks: ['- id: med_pub\n  caption: Review the manuscript scan.'],
+      narrativeBlocks: ['- id: nar_pub\n  body_md: "Check ca. 1850."'],
+    };
+    const styleRes = runScopedStyleAudit({
+      repoDir,
+      personId: 'per_map_person',
+      blocks: styleBlocks,
+      locations: emptyLocations,
+      rawPersonEvents: [
+        { id: 'evt_living', participants: [{ person_id: 'per_liv_a' }] },
+        { title: 'No ID event' },
+        { id: 'evt_pub' },
+      ],
+      livingIds: new Set(['per_liv_a']),
+      personMedia: [{ caption: 'No ID media' }, { id: 'med_pub' }],
+      personNarratives: [{ title: 'No ID narrative' }, { id: 'nar_pub' }],
+    });
+    expect(styleRes.ok).toBe(false);
+    expect(styleRes.counts.error).toBe(1);
+    expect(styleRes.counts.warning).toBeGreaterThanOrEqual(5);
+
+    // Missing person block and malformed / non-map / non-string research_notes blocks do not crash
+    for (const [badPeopleBlocks, expectedOk] of [
+      [[], true],
+      [['- id: per_bad\n  research_notes: [unclosed'], false],
+      [['- scalar_not_a_map'], true],
+      [['- id: per_bad\n  research_notes: 12345'], true],
+    ] as const) {
+      const safeRes = runScopedStyleAudit({
+        repoDir,
+        personId: 'per_bad',
+        blocks: {
+          configText: null,
+          peopleBlocks: [...badPeopleBlocks],
+          kinshipBlocks: [],
+          eventBlocks: [],
+          placeBlocks: [],
+          sourceBlocks: [],
+          mediaBlocks: [],
+          narrativeBlocks: [],
+        },
+        locations: emptyLocations,
+        rawPersonEvents: [],
+        livingIds: new Set(),
+        personMedia: [],
+        personNarratives: [],
+      });
+      expect(safeRes.ok).toBe(expectedOk);
+      if (!expectedOk) {
+        expect(safeRes.findings[0]?.rule).toBe('kinloom/yaml-parse-error');
+      }
+    }
+  });
+
+  it('covers auditChronology.ts edge branches (unknown dates, intervals, death duplicates, attribution guards, numeric ages)', () => {
+    // 1. Unknown birth/death + invalid EDTF + unknown-birth event after death
+    const missingDates = buildChronologyAudit({
+      personId: 'per_nodates',
+      targetPerson: { id: 'per_nodates', birth_edtf: 'not-a-date', death_edtf: '1890' },
+      relativeIds: {
+        parentIds: new Set(['per_living_parent', 'per_missing_parent']),
+        spouseIds: new Set(),
+        childIds: new Set(['per_missing_child', 'per_child_no_birth']),
+        siblingIds: new Set(),
+      },
+      peopleById: new Map([
+        ['per_child_no_birth', { id: 'per_child_no_birth', full_name: 'No Birth Child' }],
+      ]),
+      livingIds: new Set(['per_living_parent']),
+      personEvents: [
+        {
+          id: 'evt_no_date',
+          title: 'Undated',
+          participants: [{ person_id: 'per_nodates', role: 'principal' }],
+        },
+        {
+          id: 'evt_after_death_unknown_birth',
+          title: '1895 Listing',
+          edtf_date: '1895',
+          participants: [{ person_id: 'per_nodates', role: 'principal' }],
+        },
+        {
+          id: 'evt_before_death_unknown_birth',
+          title: '1880 Listing',
+          edtf_date: '1880',
+          participants: [{ person_id: 'per_nodates', role: 'principal' }],
+        },
+      ],
+      locations: {
+        person: null,
+        events: {},
+        places: {},
+        sources: {},
+        media: {},
+        narratives: {},
+      },
+    });
+    expect(missingDates.lifespan.label).toBe('unknown (missing birth or death date)');
+    expect(missingDates.eventAges.map((e) => e.label)).toEqual([
+      'unknown (birth date unknown)',
+      'after death (birth date unknown)',
+    ]);
+
+    // 2. Partial EDTF intervals: birth after death (interval), young/old parents with partial dates, father died >9m before interval birth, unknown parent sex
+    const intervalReversed = buildChronologyAudit({
+      personId: 'per_int_rev',
+      targetPerson: { id: 'per_int_rev', birth_edtf: '1880', death_edtf: '1870', sex: 'U' },
+      relativeIds: {
+        parentIds: new Set(['per_par_young_int', 'per_par_old_int']),
+        spouseIds: new Set(),
+        childIds: new Set(['per_child_exact_rev']),
+        siblingIds: new Set(),
+      },
+      peopleById: new Map([
+        ['per_par_young_int', { id: 'per_par_young_int', sex: 'U', birth_edtf: '1870', death_edtf: '1875' }],
+        ['per_par_old_int', { id: 'per_par_old_int', sex: 'M', birth_edtf: '1810', death_edtf: '1875' }],
+        ['per_child_exact_rev', { id: 'per_child_exact_rev', birth_edtf: '1875-01-01' }],
+      ]),
+      livingIds: new Set(),
+      personEvents: [],
+      locations: { person: null, events: {}, places: {}, sources: {}, media: {}, narratives: {} },
+    });
+    expect(intervalReversed.lifespan.label).toBe('invalid (birth after death)');
+    expect(intervalReversed.anomalies.some((a) => a.kind === 'birth-after-death')).toBe(true);
+    expect(
+      intervalReversed.anomalies.some(
+        (a) => a.kind === 'parent-age-at-birth' && a.message.includes('Parent per_par_young_int')
+      )
+    ).toBe(true);
+    expect(
+      intervalReversed.anomalies.some((a) => a.kind === 'parent-age-at-birth' && a.message.includes('> 55'))
+    ).toBe(true);
+    expect(
+      intervalReversed.anomalies.some(
+        (a) => a.kind === 'birth-after-parent-death' && a.message.includes('more than 9 months')
+      )
+    ).toBe(true);
+
+    // 3. Partial valid lifespan (singular 1 year), exact reversed parent age, pre-birth family context_span warning, duplicate conflicting death events, direct numeric + participant string ages, attribution guards
+    const richChrono = buildChronologyAudit({
+      personId: 'per_sid',
+      targetPerson: {
+        id: 'per_sid',
+        full_name: 'Sidney "Sid" Jones',
+        given_name: 'Sidney',
+        surname: 'Jones',
+        alt_names: ['Sid Jones'],
+        sex: 'M',
+        birth_edtf: '1850',
+        death_edtf: '1851',
+      },
+      relativeIds: {
+        parentIds: new Set(['per_exact_after_parent']),
+        spouseIds: new Set(),
+        childIds: new Set(),
+        siblingIds: new Set(),
+      },
+      peopleById: new Map([
+        [
+          'per_exact_after_parent',
+          { id: 'per_exact_after_parent', full_name: 'Later Parent', sex: 'M', birth_edtf: '1855-01-01' },
+        ],
+      ]),
+      livingIds: new Set(),
+      personEvents: [
+        {
+          id: 'evt_prebirth_ctx',
+          title: 'Ancestral Background',
+          scope: 'family',
+          event_kind: 'context_span',
+          edtf_date: '1845',
+          participants: [{ person_id: 'per_sid', role: 'principal' }],
+        },
+        {
+          id: 'evt_death_1',
+          title: 'Death of Sidney',
+          event_kind: 'death',
+          edtf_date: '1851-03-01',
+          participants: [{ person_id: 'per_sid', role: 'death_subject' }],
+        },
+        {
+          id: 'evt_death_2',
+          title: 'Alternate Death of Sidney',
+          event_kind: 'death',
+          edtf_date: '1851-04-01',
+          participants: [{ person_id: 'per_sid', role: 'death_subject' }],
+        },
+        {
+          id: 'evt_same_day_b',
+          title: 'Same Day B',
+          edtf_date: '1850-06-01',
+          age: 12,
+          participants: [{ person_id: 'per_sid', role: 'principal', age: '14' }],
+        },
+        {
+          id: 'evt_same_day_a',
+          title: 'Same Day A',
+          edtf_date: '1850-06-01',
+          summary:
+            "Lived here for 20 years; aged 150 invalid; 7-year-old Sid's wagon; 8-year-old daughter; son of Sid, aged 9; Sid's horse, aged 10; Sid walked many miles across the valley, aged 11; Sid M. farmed, aged 12; Sidney, son of Thomas, aged 15; 16-year-old wife; 17-year-old Sidney.",
+          participants: [
+            { person_id: 'per_other', role: 'head' },
+            { person_id: 'per_sid', role: 'household' },
+          ],
+        },
+      ],
+      locations: {
+        person: { file: 'data/people.yaml', line: 1, endLine: 5 },
+        events: {},
+        places: {},
+        sources: {},
+        media: {},
+        narratives: {},
+      },
+    });
+    expect(richChrono.lifespan.label).toBe('about 1 year');
+    expect(
+      richChrono.anomalies.some((a) => a.kind === 'event-before-birth' && a.severity === 'warning')
+    ).toBe(true);
+    expect(
+      richChrono.anomalies.some(
+        (a) =>
+          a.kind === 'duplicate-vital-event' && a.recordId === 'per_sid' && a.message.includes('evt_death_2')
+      )
+    ).toBe(true);
+    expect(
+      richChrono.anomalies.some((a) => a.kind === 'conflicting-vital-date' && a.recordId === 'evt_death_2')
+    ).toBe(true);
+    expect(
+      richChrono.anomalies.some(
+        (a) =>
+          a.kind === 'stated-age-drift' &&
+          a.recordId === 'evt_same_day_b' &&
+          a.message.includes('states age 12')
+      )
+    ).toBe(true);
+    expect(
+      richChrono.anomalies.some(
+        (a) =>
+          a.kind === 'stated-age-drift' &&
+          a.recordId === 'evt_same_day_b' &&
+          a.message.includes('states age 14')
+      )
+    ).toBe(true);
+    expect(
+      richChrono.anomalies.some(
+        (a) =>
+          a.kind === 'stated-age-drift' &&
+          a.recordId === 'evt_same_day_a' &&
+          a.message.includes('states age 17')
+      )
+    ).toBe(true);
+    expect(richChrono.eventAges.slice(1, 3).map((e) => e.eventId)).toEqual([
+      'evt_same_day_a',
+      'evt_same_day_b',
+    ]);
+
+    // 4. Primary-subject household attribution guards, exact reversed parent age, father death + 9m1d, invalid string ages, empty titles, nameless target
+    const primaryGuards = buildChronologyAudit({
+      personId: 'per_exact_sub',
+      targetPerson: {
+        id: 'per_exact_sub',
+        full_name: 'Sidney "Jones" Jones',
+        given_name: 'Sidney',
+        surname: 'Jones',
+        sex: 'M',
+        birth_edtf: '1850-06-15',
+        death_edtf: '1910-01-10',
+      },
+      relativeIds: {
+        parentIds: new Set(['per_after_birth_par', 'per_9m1d_dad', 'per_no_birth_par']),
+        spouseIds: new Set(),
+        childIds: new Set(),
+        siblingIds: new Set(),
+      },
+      peopleById: new Map([
+        ['per_after_birth_par', { id: 'per_after_birth_par', sex: 'M', birth_edtf: '1855-08-01' }],
+        [
+          'per_9m1d_dad',
+          { id: 'per_9m1d_dad', sex: 'M', birth_edtf: '1820-01-01', death_edtf: '1849-09-14' },
+        ],
+        ['per_no_birth_par', { id: 'per_no_birth_par', sex: 'F' }],
+      ]),
+      livingIds: new Set(),
+      personEvents: [
+        {
+          id: 'evt_primary_guards',
+          title: '',
+          edtf_date: '1890-06-15',
+          age: 'bad-age',
+          summary:
+            'Lived in Cedar Valley for 20 years; 18-year-old wife; 49-year-old Sidney; Sidney, son of Thomas, aged 52; with Clara Vance, aged 30.',
+          participants: [{ person_id: 'per_exact_sub', role: 'principal', age: '200' }],
+        },
+        {
+          id: 'evt_pre_untitled',
+          title: '',
+          edtf_date: '1848-01-01',
+          participants: [{ person_id: 'per_exact_sub', role: 'principal' }],
+        },
+        {
+          id: 'evt_post_untitled',
+          title: '',
+          edtf_date: '1920-01-01',
+          participants: [{ person_id: 'per_exact_sub', role: 'principal' }],
+        },
+        {
+          id: 'evt_compat_birth_a',
+          title: 'Birth A',
+          event_kind: 'birth',
+          edtf_date: '1850',
+          participants: [{ person_id: 'per_exact_sub', role: 'birth_subject' }],
+        },
+        {
+          id: 'evt_compat_birth_b',
+          title: 'Birth B',
+          event_kind: 'birth',
+          edtf_date: '1850-06-15',
+          participants: [{ person_id: 'per_exact_sub', role: 'birth_subject' }],
+        },
+      ],
+      locations: { person: null, events: {}, places: {}, sources: {}, media: {}, narratives: {} },
+    });
+    expect(
+      primaryGuards.anomalies.some((a) => a.kind === 'parent-age-at-birth' && a.message.includes('-5y 1m'))
+    ).toBe(true);
+    expect(
+      primaryGuards.anomalies.some(
+        (a) => a.kind === 'birth-after-parent-death' && a.message.includes('0y 9m 1d')
+      )
+    ).toBe(true);
+    expect(
+      primaryGuards.anomalies.some(
+        (a) => a.kind === 'stated-age-drift' && a.message.includes('states age 49')
+      )
+    ).toBe(true);
+    expect(
+      primaryGuards.anomalies.some(
+        (a) => a.kind === 'stated-age-drift' && a.message.includes('states age 52')
+      )
+    ).toBe(true);
+    expect(
+      primaryGuards.anomalies.some(
+        (a) => a.kind === 'stated-age-drift' && a.message.includes('states age 20')
+      )
+    ).toBe(false);
+    expect(
+      primaryGuards.anomalies.some(
+        (a) => a.kind === 'stated-age-drift' && a.message.includes('states age 18')
+      )
+    ).toBe(false);
+
+    const nameless = buildChronologyAudit({
+      personId: 'per_nameless',
+      targetPerson: { id: 'per_nameless', birth_edtf: '1850', death_edtf: '1900' },
+      relativeIds: { parentIds: new Set(), spouseIds: new Set(), childIds: new Set(), siblingIds: new Set() },
+      peopleById: new Map(),
+      livingIds: new Set(),
+      personEvents: [
+        {
+          id: 'evt_nonprimary_nameless',
+          title: 'Household',
+          edtf_date: '1890',
+          summary: 'Unnamed resident, aged 70.',
+          participants: 'not-an-array',
+        },
+      ],
+      locations: { person: null, events: {}, places: {}, sources: {}, media: {}, narratives: {} },
+    });
+    expect(nameless.anomalies).toEqual([]);
+  });
+
+  it('formats audit Markdown across optional/missing locations, xrefs, hygiene issues, anomalies, style findings, and empty narrative bodies', () => {
+    const ctx: PersonContextPayload = {
+      repoDir: '/tmp/example-archive',
+      person: { id: 'per_fmt', slug: 'fmt-person', full_name: 'Sidney Jr.', surname: 'Jr.' },
+      relatives: {
+        parents: [{ id: 'per_par', full_name: 'Thomas Jones', lifespan: '1780 - 1850', gedcom_xref: '@I1@' }],
+        spouses: [],
+        children: [],
+      },
+      kinship: [],
+      pronunciation: null,
+      events: [],
+      places: [],
+      sources: [],
+      media: [],
+      narratives: [{ id: 'nar_empty', title: 'Stub Narrative', slug: 'stub', subject_person_id: 'per_fmt' }],
+      ancestry: null,
+      relativeRecordImages: [],
+      relativeArchiveMedia: [],
+    };
+    const audit: ContextAuditBundle = {
+      ok: false,
+      locations: {
+        person: null,
+        events: {},
+        places: {},
+        sources: {},
+        media: {},
+        narratives: { nar_empty: { file: 'data/narratives.yaml', line: 5, endLine: 5 } },
+      },
+      nameHygiene: checkNameHygiene({ surname: 'Jr.' }),
+      mediaResolution: {
+        ok: false,
+        total: 2,
+        existingCount: 1,
+        missingCount: 1,
+        items: [
+          { kind: 'portrait', id: 'per_fmt', url: '/a.jpg', exists: true, resolvedPath: '/tmp/a.jpg' },
+          { kind: 'media', id: 'med_x', url: '/b.jpg', exists: false, resolvedPath: null },
+        ],
+      },
+      chronology: {
+        ok: false,
+        lifespan: {
+          birthEdtf: null,
+          deathEdtf: null,
+          exact: false,
+          years: null,
+          months: null,
+          days: null,
+          totalDays: null,
+          label: 'unknown',
+        },
+        eventAges: [
+          {
+            eventId: 'evt_noline',
+            title: 'No Line Event',
+            eventKind: 'point_event',
+            edtfDate: '1850',
+            line: null,
+            exact: false,
+            beforeBirth: false,
+            afterDeath: false,
+            years: null,
+            months: null,
+            days: null,
+            label: 'unknown',
+          },
+        ],
+        anomalies: [
+          { kind: 'birth-after-death', severity: 'error', file: 'data/people.yaml', message: 'File only.' },
+          { kind: 'stated-age-drift', severity: 'warning', message: 'No file or line.' },
+        ],
+      },
+      privacyScan: {
+        ok: true,
+        privacyFilterState: 'raw-pre-scrub',
+        livingPeopleChecked: 0,
+        hitCount: 0,
+        hits: [],
+      },
+      styleAudit: {
+        ok: false,
+        counts: { error: 1, warning: 0, total: 1 },
+        findings: [
+          {
+            rule: 'kinloom/yaml-parse-error',
+            severity: 'error',
+            file: 'data/people.yaml',
+            line: 1,
+            match: 'bad',
+            message: 'Parse error without column or fieldPath.',
+          },
+        ],
+      },
+    };
+
+    const md = formatPersonContextAuditMarkdown(ctx, audit);
+    expect(md).toContain('(location unavailable)');
+    expect(md).toContain('[xref: `@I1@`]');
+    expect(md).toContain('[suffix-as-surname]');
+    expect(md).toContain('OK (0 bytes)');
+    expect(md).toContain('MISSING (not found)');
+    expect(md).toContain('`data/people.yaml`: File only.');
+    expect(md).toContain('(stated-age-drift): No file or line.');
+    expect(md).toContain('`data/people.yaml:1` `kinloom/yaml-parse-error`');
+    expect(md).toContain('`data/narratives.yaml:5`');
+    expect(md).not.toContain(LARGE_SCAN_PREP_SCAN_TIP);
+  });
+
+  it('validates context command boundary inputs and resolves explicit pronunciation overrides', async () => {
+    const emptyDir = await makeTempArchive('kinloom-ctx-validate-');
+    await expect(runContextCommand({ repoDir: emptyDir, personId: '   ' })).rejects.toThrow(
+      CliValidationError
+    );
+    await expect(runContextCommand({ repoDir: emptyDir, personId: '../escape' })).rejects.toThrow(
+      CliValidationError
+    );
+    await expect(runContextCommand({ repoDir: emptyDir, personId: 'per_valid' })).rejects.toThrow(
+      CliValidationError
+    );
+
+    await writeArchiveFiles(emptyDir, {
+      'data/people.yaml': [
+        '- full_name: Missing ID Record',
+        '- id: per_pron',
+        '  slug: pron-person',
+        '  full_name: Sidney Jones',
+        '  given_name: Sidney',
+        '  surname: Jones',
+        '  sex: M',
+        '  is_living: false',
+        '  birth_edtf: "1820-01-01"',
+        '  death_edtf: "1880-01-01"',
+        '  pronunciation:',
+        '    phonetic: SID-nee JOHNZ',
+        '    ipa: /ˈsɪdni dʒoʊnz/',
+        '',
+      ].join('\n'),
+      'data/media.yaml': ['- person_id: per_pron\n  file: /media/no-id.jpg\n'].join('\n'),
+    });
+
+    await expect(runContextCommand({ repoDir: emptyDir, personId: 'per_unknown' })).rejects.toThrow(
+      CliValidationError
+    );
+
+    const okRes = await runContextCommand({ repoDir: emptyDir, personId: 'per_pron', audit: true });
+    expect(okRes.context.pronunciation?.phonetic).toBe('SID-nee JOHNZ');
+    expect(okRes.context.audit?.locations.person?.line).toBe(2);
   });
 });

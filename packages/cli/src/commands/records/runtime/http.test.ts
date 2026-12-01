@@ -186,4 +186,71 @@ describe('records runtime http client', () => {
       })
     ).rejects.toThrow(SsrfBlockedError);
   });
+
+  it('covers IPv4/IPv6 CIDR guards, host allowlist functions/regexes, CookieJar fallbacks, and Retry-After edge cases', () => {
+    // Reserved IPv4 CIDRs
+    expect(isPrivateOrReservedIp('0.1.2.3')).toBe(true);
+    expect(isPrivateOrReservedIp('100.64.0.1')).toBe(true);
+    expect(isPrivateOrReservedIp('100.128.0.1')).toBe(false);
+    expect(isPrivateOrReservedIp('192.0.0.1')).toBe(true);
+    expect(isPrivateOrReservedIp('192.0.2.1')).toBe(true);
+    expect(isPrivateOrReservedIp('198.18.0.1')).toBe(true);
+    expect(isPrivateOrReservedIp('198.19.0.1')).toBe(true);
+    expect(isPrivateOrReservedIp('198.51.100.1')).toBe(true);
+    expect(isPrivateOrReservedIp('203.0.113.1')).toBe(true);
+    expect(isPrivateOrReservedIp('224.0.0.1')).toBe(true);
+
+    // IPv6 ranges: unspecified, ULA, multicast, doc prefix, bracketed, uncompressed 8-group, zone id, public
+    expect(isPrivateOrReservedIp('::')).toBe(true);
+    expect(isPrivateOrReservedIp('fc00::1')).toBe(true);
+    expect(isPrivateOrReservedIp('ff02::1')).toBe(true);
+    expect(isPrivateOrReservedIp('2001:db8::1')).toBe(true);
+    expect(isPrivateOrReservedIp('[fe80::1]')).toBe(true);
+    expect(isPrivateOrReservedIp('fe80::1%eth0')).toBe(true);
+    expect(isPrivateOrReservedIp('2001:0db8:0000:0000:0000:0000:0000:0001')).toBe(true);
+    expect(isPrivateOrReservedIp('2606:4700:4700::1111')).toBe(false);
+    expect(isPrivateOrReservedIp('::ffff:93.184.216.34')).toBe(false);
+    expect(isPrivateOrReservedIp('example.org')).toBe(false);
+
+    // assertSafeUrl host allowlist rules (function & RegExp) and blockPrivateIps: false
+    expect(
+      assertSafeUrl('https://records.example.org/item', {
+        allowedHosts: [(host) => host.endsWith('.example.org')],
+      }).hostname
+    ).toBe('records.example.org');
+    expect(
+      assertSafeUrl('https://sub.archives.example/item', {
+        allowedHosts: [/\.archives\.example$/],
+      }).hostname
+    ).toBe('sub.archives.example');
+    expect(assertSafeUrl('https://[::1]/local', { blockPrivateIps: false }).hostname).toBe('[::1]');
+    expect(() => assertSafeUrl('https://[::1]/local')).toThrow(SsrfBlockedError);
+
+    // HttpStatusError without bodySnippet
+    const bareErr = new HttpStatusError(500, 'https://example.org/x');
+    expect(bareErr.message).toBe('HTTP 500 fetching https://example.org/x');
+
+    // CookieJar fallback when getSetCookie is absent, plus malformed/empty cookies
+    const jar = new CookieJar();
+    const fakeHeaders = {
+      get: (name: string) => (name === 'set-cookie' ? 'tok=val123; Path=/' : null),
+    } as unknown as Headers;
+    jar.captureFromHeaders(fakeHeaders);
+    expect(jar.get('tok')).toBe('val123');
+
+    const emptyHeaders = { get: () => null } as unknown as Headers;
+    jar.captureFromHeaders(emptyHeaders);
+
+    const weirdHeaders = {
+      getSetCookie: () => ['', '; Path=/', 'noequals', '=missingname', 'good=ok; Secure'],
+    } as unknown as Headers;
+    jar.captureFromHeaders(weirdHeaders);
+    expect(jar.get('good')).toBe('ok');
+    expect(jar.toHeaderValue()).toBe('tok=val123; good=ok');
+
+    // parseRetryAfterMs blank & invalid values
+    expect(parseRetryAfterMs(null, 0)).toBeUndefined();
+    expect(parseRetryAfterMs('   ', 0)).toBeUndefined();
+    expect(parseRetryAfterMs('not-a-date', 0)).toBeUndefined();
+  });
 });

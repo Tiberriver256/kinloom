@@ -7,6 +7,24 @@ import {
 } from './types.js';
 import { asNonEmptyString, formatLifespan } from './yamlScanner.js';
 
+const LARGE_SCAN_TIP_BYTE_THRESHOLD = 500_000;
+const LARGE_SCAN_TIP_EXISTING_COUNT_THRESHOLD = 4;
+
+export const LARGE_SCAN_PREP_SCAN_TIP =
+  'Tip: For dense high-resolution scans, use ./node_modules/.bin/kinloom prep-scan to inspect dimensions or build zoomed row strips.';
+
+function shouldShowPrepScanTip(mediaResolution: ContextAuditBundle['mediaResolution']): boolean {
+  if (mediaResolution.existingCount === 0) {
+    return false;
+  }
+  if (mediaResolution.existingCount >= LARGE_SCAN_TIP_EXISTING_COUNT_THRESHOLD) {
+    return true;
+  }
+  return mediaResolution.items.some(
+    (item) => item.exists && (item.byteSize ?? 0) > LARGE_SCAN_TIP_BYTE_THRESHOLD
+  );
+}
+
 function formatLocation(loc: ContextYamlLocation | null | undefined): string {
   if (!loc) {
     return '(location unavailable)';
@@ -99,6 +117,9 @@ export function formatPersonContextAuditMarkdown(
         : `MISSING (${item.reason ?? 'not found'})`;
       const resolved = item.resolvedPath ? ` -> \`${item.resolvedPath}\`` : '';
       lines.push(`- [${item.kind}] \`${item.id}\` \`${item.url}\`: ${status}${resolved}`);
+    }
+    if (shouldShowPrepScanTip(audit.mediaResolution)) {
+      lines.push(`- ${LARGE_SCAN_PREP_SCAN_TIP}`);
     }
   }
   lines.push('');

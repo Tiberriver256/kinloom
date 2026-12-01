@@ -18,6 +18,15 @@ import {
   splitToByteLimit,
   stripWavHeader,
 } from './narrative-audio.js';
+import {
+  buildSynthChunks,
+  countWords,
+  defaultMp3Path,
+  defaultTranscriptPath,
+  formatDryRunPlan,
+  inferAudioMimeType,
+  parseNarrativesYaml,
+} from './narrativeAudio/script.js';
 
 const tempDirs: string[] = [];
 
@@ -522,5 +531,107 @@ describe('narrative-audio CLI subcommands', () => {
     expect(fs.existsSync(transcriptFile)).toBe(true);
     expect(fs.readFileSync(transcriptFile, 'utf8')).toBe('[00:00] Clarissa Vance taught school in Illinois.');
     expect(transcribeRes.stderr).toContain(`wrote ${transcriptFile}`);
+  });
+
+  it('covers script.ts edge helpers for ordinals, numbers, phoneme hints, WAV stripping, YAML shapes, and paths', () => {
+    expect(countWords('   ')).toBe(0);
+    expect(ordinal(31)).toBe('thirty-first');
+    expect(ordinal(45)).toBe('45');
+    expect(intToWords(-40)).toBe('minus forty');
+    expect(intToWords(20)).toBe('twenty');
+
+    // applyNames & buildChirpPronunciations with object hints and blank entries
+    const namesMap = {
+      'Sidney Jones': { ipa: '/ˈsɪdni/', phonetic: 'SID-nee', text: 'Sidney' },
+      'Zhang Wei': { phonetic: 'JAHNG WAY', text: 'Zhang Wei' },
+      'Alex Garcia': { text: 'Alex G' },
+      'Blank Entry': { text: '' },
+    };
+    expect(applyNames('Sidney Jones met Zhang Wei and Alex Garcia.', namesMap)).toBe(
+      '/ˈsɪdni/ met JAHNG WAY and Alex G.'
+    );
+    expect(buildChirpPronunciations('Sidney Jones met Zhang Wei.', namesMap)).toEqual([
+      { phrase: 'Sidney Jones', phoneticEncoding: 'PHONETIC_ENCODING_IPA', pronunciation: 'ˈsɪdni' },
+    ]);
+
+    // splitToByteLimit multi-paragraph flush
+    const paraA = 'A'.repeat(20);
+    const paraB = 'B'.repeat(20);
+    const paraC = 'C'.repeat(20);
+    expect(splitToByteLimit(`${paraA}\n\n${paraB}\n\n${paraC}`, 45)).toEqual([`${paraA}\n\n${paraB}`, paraC]);
+
+    // stripWavHeader non-RIFF and RIFF without data chunk (and zero sampleRate fmt)
+    const nonRiff = Buffer.from('NOT_A_WAV_FILE_HEADER');
+    expect(stripWavHeader(nonRiff, 22050)).toEqual({ pcm: nonRiff, sampleRate: 22050 });
+    const riffNoData = Buffer.alloc(36);
+    riffNoData.write('RIFF', 0, 'ascii');
+    riffNoData.writeUInt32LE(28, 4);
+    riffNoData.write('WAVE', 8, 'ascii');
+    riffNoData.write('fmt ', 12, 'ascii');
+    riffNoData.writeUInt32LE(16, 16);
+    riffNoData.writeUInt32LE(0, 24); // zero rate falls back to default
+    expect(stripWavHeader(riffNoData, 16000)).toEqual({ pcm: riffNoData, sampleRate: 16000 });
+
+    // parseNarrativesYaml: array, wrapped object, and non-list fallback with missing optional fields
+    expect(parseNarrativesYaml('- id: n1\n')).toEqual([
+      { id: 'n1', slug: undefined, title: undefined, kind: undefined, body_md: undefined },
+    ]);
+    expect(parseNarrativesYaml('narratives:\n  - id: n2\n    slug: s2\n')).toEqual([
+      { id: 'n2', slug: 's2', title: undefined, kind: undefined, body_md: undefined },
+    ]);
+    expect(parseNarrativesYaml('scalar_value')).toEqual([]);
+
+    // buildSynthChunks & formatDryRunPlan for openai-speech, gemini+phonemeMode, and long chirp3-hd sections/notes
+    const longSec = `${'Word '.repeat(600)}\n\n${'More '.repeat(600)}`;
+    const chirpChunks = buildSynthChunks({
+      rawText: `## Part One\n${longSec}\n\n# EDITOR'S NOTES\n- ${'Note '.repeat(600)}\n- ${'Extra '.repeat(600)}`,
+      backend: 'chirp3-hd',
+      namesMap: {},
+      voice: 'Charon',
+      notesVoice: 'Kore',
+      sectionPause: 1.0,
+      notesPause: 1.5,
+    });
+    expect(chirpChunks.some((c) => !c.isNotes && c.pauseBefore === 0.4)).toBe(true);
+    expect(chirpChunks.some((c) => c.isNotes && c.pauseBefore === 0.4)).toBe(true);
+
+    const openaiChunks = buildSynthChunks({
+      rawText: 'Sidney Jones arrived.',
+      backend: 'openai-speech',
+      namesMap: { 'Sidney Jones': { text: 'Sidney Jones', ipa: '/ˈsɪdni/' } },
+      voice: 'Charon',
+      notesVoice: 'Kore',
+      sectionPause: 0.8,
+      notesPause: 1.2,
+    });
+    expect(openaiChunks).toHaveLength(1);
+    const geminiPhonemeChunks = buildSynthChunks({
+      rawText: 'Sidney Jones arrived.',
+      backend: 'gemini',
+      namesMap: { 'Sidney Jones': { text: 'Sidney Jones', ipa: '/ˈsɪdni/' } },
+      phonemeMode: 'ipa',
+      voice: 'Charon',
+      notesVoice: 'Kore',
+      sectionPause: 0.8,
+      notesPause: 1.2,
+    });
+    expect(geminiPhonemeChunks).toHaveLength(1);
+    const plan = formatDryRunPlan({
+      chunks: openaiChunks,
+      backend: 'openai-speech',
+      languageCode: 'en-US',
+      model: 'fishaudio/drama-3',
+      namesMap: {},
+      phonemeMode: 'ipa',
+    });
+    expect(plan).toContain('· phonemes:ipa');
+
+    // Path & MIME helpers
+    expect(defaultMp3Path('/tmp/story.script.txt')).toBe('/tmp/story.mp3');
+    expect(defaultMp3Path('/tmp/story')).toBe('/tmp/story.mp3');
+    expect(defaultTranscriptPath('/tmp/audio')).toBe('/tmp/audio.transcript.md');
+    expect(inferAudioMimeType('/tmp/a.wav')).toBe('audio/wav');
+    expect(inferAudioMimeType('/tmp/a.ogg')).toBe('audio/ogg');
+    expect(inferAudioMimeType('/tmp/a.mp3')).toBe('audio/mpeg');
   });
 });

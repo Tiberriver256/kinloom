@@ -926,4 +926,111 @@ describe('quote-aware style-audit', () => {
     expect(loaded.config.includeQuotes).toBe(true);
     expect(STYLE_AUDIT_HELP).toContain('--include-quotes');
   });
+
+  it('covers quote masking, config edge cases, directory skipping, absolute paths, and SARIF deduplication', () => {
+    // Surrogate pairs, nested curly quotes, invalid opens/closes, and fenced code blocks in maskVerbatimQuotesInLines
+    const quoteLines = [
+      "'A.D. 1831' starts at index 0.",
+      '🌲"A.D. 1831"🌲 and foo"A.D. 1832"bar and \'bad \' A.D. 1833 and ‘bad ’ A.D. 1834.',
+      '“Outer “nested A.D. 1835” end” and ‘outer ‘nested A.D. 1836’ end’.',
+      '```md',
+      '``',
+      '"A.D. 1837" inside fence stays intact.',
+      '```',
+      'After fence: A.D. 1838.',
+    ];
+    const masked = maskVerbatimQuotesInLines(quoteLines);
+    expect(masked[0]).toBe('            starts at index 0.');
+    expect(masked[1]).not.toContain('A.D. 1831');
+    expect(masked[1]).toContain('A.D. 1832');
+    expect(masked[1]).toContain('A.D. 1833');
+    expect(masked[1]).toContain('A.D. 1834');
+    expect(masked[2]).not.toContain('A.D. 1835');
+    expect(masked[2]).not.toContain('A.D. 1836');
+    expect(masked[5]).toBe('"A.D. 1837" inside fence stays intact.');
+    expect(masked[7]).toBe('After fence: A.D. 1838.');
+
+    // Mismatched inline code ticks in Markdown table and unclosed angle-bracket ref links
+    const tableAndLinks = [
+      '| Col 1 | Col 2 |',
+      '| --- | --- |',
+      '| `open ``mid` | ok |',
+      '[unclosed]: <./target.md',
+      '[empty]: ',
+    ].join('\n');
+    expect(lintMarkdownProse(tableAndLinks, 'docs/table-edge.md', { profile: 'docs' })).toEqual([]);
+    expect(extractMarkdownLinks(tableAndLinks)).toEqual([{ line: 4, target: '<./target.md' }]);
+
+    // Malformed forbidTerms entries, skipped dirs inside explicit dir, .yml files, duplicate paths, and absolute link/email checks
+    const root = createTempDir();
+    writeFile(
+      root,
+      '.kinloom/style-audit.json',
+      JSON.stringify({
+        forbidTerms: [
+          null,
+          'not-an-object',
+          { term: '   ', message: 'blank term ignored' },
+          { term: 'old-word', message: 'Avoid old-word.' },
+        ],
+      })
+    );
+    const mdAbs = writeFile(
+      root,
+      'docs/abs.md',
+      '# Guide\n\nSee [Target](./dest.md?v=1#heading) and avoid old-word and ops@realdomain.net.\n'
+    );
+    writeFile(root, 'docs/dest.md', '# Heading\n');
+    writeFile(root, 'docs/node_modules/ignored.md', 'Simply ignore.\n');
+    writeFile(root, 'data/extra.yml', 'people:\n  - bio: "Use ca. 1850."\n');
+
+    const discovered = discoverStyleAuditFiles(root, {
+      profile: 'all',
+      paths: ['docs', 'docs/abs.md', 'data', '.'],
+    });
+    expect(discovered).toContain('docs/abs.md');
+    expect(discovered).toContain('data/extra.yml');
+    expect(discovered.some((p) => p.includes('node_modules'))).toBe(false);
+
+    expect(checkMarkdownLinks(root, [mdAbs])).toEqual([]);
+    expect(checkSyntheticEmailDomains(root, [mdAbs])).toHaveLength(1);
+
+    const engineRes = runStyleAuditEngine({
+      rootDir: root,
+      paths: [mdAbs],
+      checkLinks: true,
+      checkEmails: true,
+    });
+    expect(engineRes.findings.some((f) => f.rule === 'kinloom/custom-forbid-term')).toBe(true);
+
+    // SARIF with duplicate rules, unknown rule description fallback, and missing column
+    const sarif = buildStyleAuditSarif({
+      ok: false,
+      profile: 'all',
+      checkedFiles: ['docs/abs.md'],
+      counts: { error: 0, warning: 2, total: 2 },
+      findings: [
+        {
+          rule: 'custom/unknown-rule',
+          severity: 'warning',
+          file: 'docs/abs.md',
+          line: 3,
+          match: 'x',
+          message: 'First hit without column.',
+        },
+        {
+          rule: 'custom/unknown-rule',
+          severity: 'warning',
+          file: 'docs/abs.md',
+          line: 4,
+          column: 2,
+          match: 'y',
+          message: 'Second hit with same rule.',
+        },
+      ],
+    });
+    expect(sarif.runs[0].tool.driver.rules).toHaveLength(1);
+    expect(sarif.runs[0].tool.driver.rules[0]?.shortDescription.text).toBe('custom/unknown-rule');
+    expect(sarif.runs[0].results[0]?.locations[0].physicalLocation.region.startColumn).toBeUndefined();
+  });
 });

@@ -253,6 +253,21 @@ dist/
 raw-gedcom/
 `;
 
+function renderArchiveAgentsMd(title: string): string {
+  return `# Agent Instructions for ${title}
+
+Keep living-person records private and run archive verification before publishing changes to \`data/*.yaml\`.
+
+## Fast Local CLI Cheatsheet
+
+- \`./node_modules/.bin/kinloom context <id> --audit\`: Inspect one deceased profile with YAML locations, siblings, chronology math, media paths, privacy scan, and style audit.
+- \`./node_modules/.bin/kinloom query --grep "<pattern>" -i\`: Search raw local \`data/*.yaml\` files by regex (supports \`--files\`, \`--limit\`, and \`--json\`).
+- \`./node_modules/.bin/kinloom style-audit --profile biography\`: Audit archival dates, GPS terminology, and prose rules on biography YAML files (skips verbatim quotes by default).
+- \`./node_modules/.bin/kinloom prep-scan info <scan>\`: Inspect high-resolution scan dimensions and create zoomed strips (\`crop\`, \`sheet-strip\`, \`grid\`, \`pdf-pages\`).
+- \`./node_modules/.bin/kinloom verify\`: Validate citation integrity, coordinates, dual-mode compilation, and living-person privacy invariants.
+`;
+}
+
 function renderWranglerJsonc(branchId: string): string {
   return `{
   "$schema": "node_modules/wrangler/config-schema.json",
@@ -401,6 +416,7 @@ export async function runInitCommand(options: InitCommandOptions): Promise<InitC
     [path.join('.github', 'workflows', 'reconcile.yml'), RECONCILE_WORKFLOW_YAML],
     [path.join('.github', 'workflows', 'kinloom-auto-update.yml'), STATIC_AUTO_UPDATE_WORKFLOW_YAML],
     [path.join('extensions', 'README.md'), EXTENSIONS_README_MD],
+    ['AGENTS.md', renderArchiveAgentsMd(title)],
     ['biome.json', BIOME_JSON],
     ['.gitignore', GITIGNORE_CONTENT],
   ];

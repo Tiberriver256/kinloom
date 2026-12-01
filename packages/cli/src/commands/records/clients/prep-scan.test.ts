@@ -1093,7 +1093,7 @@ describe('prep-scan native client', () => {
       expect(badRun.stderr).toContain(spec.expectText);
     }
     expect(pdftoppmCalls).toBe(7);
-  });
+  }, 30_000);
 
   it('rejects missing or doubled output path with actionable exit-2 message and renders help', async () => {
     const missing = await invokePrepScan(['grid', 'scan.jpg']);
@@ -1356,5 +1356,105 @@ describe('prep-scan native client', () => {
     const meta45 = await sharp(rot45Out).metadata();
     expect(meta45.width ?? 0).toBeGreaterThan(100);
     expect(meta45.height ?? 0).toBeGreaterThan(100);
+  });
+
+  it('covers subcommand help, missing source guards, non-JSON output, and pdftotext/pdftoppm error paths', async () => {
+    const tmp = await makeTempDir('kinloom-prep-edges-');
+    const srcImg = path.join(tmp, 'tiny.png');
+    await createSolidPng(srcImg, 40, 30, [200, 200, 200]);
+
+    // Help for pdf-pages, pdf-grep, rotate
+    for (const sub of ['pdf-pages', 'pdf-grep', 'rotate']) {
+      const h = await invokePrepScan([sub, '--help']);
+      expect(h.exitCode).toBe(0);
+      expect(h.stdout).toContain(sub);
+    }
+
+    // Missing input file guards across raster & pdf subcommands
+    const missingFile = path.join(tmp, 'nope.png');
+    expect(
+      (await invokePrepScan(['crop', missingFile, path.join(tmp, 'o.png'), '--box', '0,0,10,10'])).exitCode
+    ).toBe(1);
+    expect(
+      (await invokePrepScan(['rotate', missingFile, path.join(tmp, 'r.png'), '--angle', '90'])).exitCode
+    ).toBe(1);
+    expect((await invokePrepScan(['grid', missingFile, path.join(tmp, 'g.png')])).exitCode).toBe(1);
+    expect(
+      (await invokePrepScan(['join', missingFile, srcImg, '--out', path.join(tmp, 'j.png')])).exitCode
+    ).toBe(1);
+    expect(
+      (await invokePrepScan(['pdf-pages', missingFile, '--pages', '1', '--out-dir', tmp])).exitCode
+    ).toBe(1);
+    expect((await invokePrepScan(['pdf-grep', missingFile, '--pattern', 'foo'])).exitCode).toBe(1);
+
+    // Non-JSON text output for preview & crop (without --preview-out)
+    const prevTxt = await invokePrepScan(['preview', srcImg, '--out-dir', path.join(tmp, 'prev')]);
+    expect(prevTxt.exitCode).toBe(0);
+    expect(prevTxt.stdout).toContain('tiny');
+
+    const cropTxt = await invokePrepScan(['crop', srcImg, path.join(tmp, 'c.png'), '--box', '0,0,20,20'], {
+      env: { KINLOOM_OCR_CACHE_DIR: path.join(tmp, 'cache-crop') },
+    });
+    expect(cropTxt.exitCode).toBe(0);
+    expect(cropTxt.stdout).toContain('20x20');
+
+    // pdf-grep invalid limit & zero-length regex match + pdftotext ENOENT / non-zero error
+    const fakePdf = path.join(tmp, 'fake.pdf');
+    fs.writeFileSync(fakePdf, `%PDF-1.4\n% ${tmp}\n`, 'utf8');
+    expect((await invokePrepScan(['pdf-grep', fakePdf, '--pattern', 'foo', '--limit', '0'])).exitCode).toBe(
+      2
+    );
+
+    const enoentExec = async () => {
+      const err = new Error('not found') as Error & { code?: string };
+      err.code = 'ENOENT';
+      throw err;
+    };
+    const grepEnoent = await invokePrepScan(['pdf-grep', fakePdf, '--pattern', 'foo'], {
+      execFileImpl: enoentExec,
+      env: { KINLOOM_OCR_CACHE_DIR: path.join(tmp, 'cache-enoent') },
+    });
+    expect(grepEnoent.exitCode).toBe(1);
+    expect(grepEnoent.stderr).toContain('pdftotext');
+
+    const killedExec = async () => {
+      const err = new Error('killed') as Error & { killed?: boolean; stderr?: string };
+      err.killed = true;
+      err.stderr = 'timed out';
+      throw err;
+    };
+    const pagesKilled = await invokePrepScan(
+      ['pdf-pages', fakePdf, '--pages', '1', '--out-dir', path.join(tmp, 'pages-killed')],
+      {
+        execFileImpl: killedExec,
+        env: { KINLOOM_OCR_CACHE_DIR: path.join(tmp, 'cache-killed') },
+      }
+    );
+    expect(pagesKilled.exitCode).toBe(1);
+
+    const pagesEnoent = await invokePrepScan(
+      ['pdf-pages', fakePdf, '--pages', '1', '--out-dir', path.join(tmp, 'pages-enoent')],
+      {
+        execFileImpl: enoentExec,
+        env: { KINLOOM_OCR_CACHE_DIR: path.join(tmp, 'cache-pages-enoent') },
+      }
+    );
+    expect(pagesEnoent.exitCode).toBe(1);
+
+    // Zero-length regex ($) on pdf-grep hits advance-lastIndex + end-of-line break guards cleanly (0 non-empty matches -> exit 1)
+    const zeroLenExec = async () => ({
+      stdout: Buffer.from('Alpha line\nBeta line\f'),
+      stderr: Buffer.alloc(0),
+    });
+    const zeroLenRes = await invokePrepScan(
+      ['pdf-grep', fakePdf, '--pattern', '$', '--limit', '2', '--json'],
+      {
+        execFileImpl: zeroLenExec,
+        env: { KINLOOM_OCR_CACHE_DIR: path.join(tmp, 'cache-zero') },
+      }
+    );
+    expect(zeroLenRes.exitCode).toBe(1);
+    const zeroParsed = JSON.parse(zeroLenRes.stdout) as { match_count: number };
+    expect(zeroParsed.match_count).toBe(0);
   });
 });

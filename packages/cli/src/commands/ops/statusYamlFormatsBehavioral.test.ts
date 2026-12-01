@@ -556,6 +556,194 @@ describe('status text formatting and tab/malformed YAML scanner fallbacks', () =
       expect(
         formatStatusTextReport(report, { endOfLine: false, missingBiography: false, filter: 'done_live' })
       ).toContain('Done live');
+
+      // Truncation labels across endOfLine/missingBiography/filter combinations
+      const manyReport = {
+        ...report,
+        deceased: [
+          {
+            id: 'p1',
+            full_name: 'One',
+            birth_edtf: '',
+            death_edtf: '',
+            events: 0,
+            sources: 0,
+            media: 0,
+            hasBiography: false,
+            has_biography: false,
+            biographyId: null,
+            has_staged_patch: false,
+            status: 'pending' as const,
+          },
+          {
+            id: 'p2',
+            full_name: 'Two',
+            birth_edtf: '1850',
+            death_edtf: '1910',
+            events: 0,
+            sources: 0,
+            media: 0,
+            hasBiography: false,
+            has_biography: false,
+            biographyId: null,
+            has_staged_patch: false,
+            status: 'pending' as const,
+          },
+        ],
+      };
+      expect(
+        formatStatusTextReport(manyReport, {
+          limit: 1,
+          endOfLine: true,
+          missingBiography: true,
+          filter: 'pending',
+        })
+      ).toContain('... and 1 more end-of-line missing-biography pending');
+      expect(
+        formatStatusTextReport(manyReport, { limit: 1, endOfLine: true, missingBiography: true })
+      ).toContain('... and 1 more end-of-line missing-biography');
+      expect(
+        formatStatusTextReport(manyReport, {
+          limit: 1,
+          endOfLine: false,
+          missingBiography: true,
+          filter: 'pending',
+        })
+      ).toContain('... and 1 more missing-biography pending');
+      expect(
+        formatStatusTextReport(manyReport, { limit: 1, endOfLine: false, missingBiography: true })
+      ).toContain('... and 1 more missing-biography');
+      expect(
+        formatStatusTextReport(manyReport, {
+          limit: 1,
+          endOfLine: true,
+          missingBiography: false,
+          filter: 'pending',
+        })
+      ).toContain('... and 1 more end-of-line pending');
+      expect(
+        formatStatusTextReport(manyReport, { limit: 1, endOfLine: true, missingBiography: false })
+      ).toContain('... and 1 more end-of-line');
+      expect(
+        formatStatusTextReport(manyReport, { limit: 1, endOfLine: false, missingBiography: false })
+      ).toContain('... and 1 more pending');
+
+      // Missing repo dir, missing data/ dir, and minimal repo with missing YAML files & non-dir entries
+      await expect(runStatusCommand({ repoDir: path.join(tmpRoot, 'no-such-dir') })).rejects.toThrow(
+        /does not exist/
+      );
+      const noDataDir = path.join(tmpRoot, 'no-data');
+      await mkdir(noDataDir, { recursive: true });
+      await expect(runStatusCommand({ repoDir: noDataDir })).rejects.toThrow(/Missing data\/ directory/);
+
+      const minimalRepo = path.join(tmpRoot, 'minimal');
+      await mkdir(path.join(minimalRepo, 'data', 'nested-dir'), { recursive: true });
+      await mkdir(path.join(minimalRepo, 'research', 'people', 'per_no_patch'), { recursive: true });
+      await writeFile(path.join(minimalRepo, 'research', 'people', 'README.txt'), 'ignore', 'utf8');
+      const minRes = await runStatusCommand({ repoDir: minimalRepo });
+      expect(minRes.people.total).toBe(0);
+      expect(minRes.events).toBe(0);
+      expect(minRes.sources).toBe(0);
+
+      // Direct buildDeceasedQueue with endOfLine and comparator tie-breakers (including null birth years)
+      const { buildDeceasedQueue } = await import('./status.js');
+      const tiedPeople: RawPerson[] = [
+        { ...SAMPLE_PEOPLE[0]!, id: 'per_b', birth_edtf: '', death_edtf: '' },
+        { ...SAMPLE_PEOPLE[0]!, id: 'per_a', birth_edtf: '', death_edtf: '' },
+        { ...SAMPLE_PEOPLE[0]!, id: 'per_c', birth_edtf: '1850', death_edtf: '1900' },
+      ];
+      const qEol = buildDeceasedQueue({
+        repoDir: minimalRepo,
+        people: tiedPeople,
+        events: [],
+        media: [],
+        narratives: [],
+        kinship: [{ from: 'per_c', to: 'per_a', relation: 'parent' }],
+        sort: 'chronological',
+        endOfLine: true,
+      });
+      expect(qEol.map((p) => p.id)).toEqual(['per_c']);
+      const qAll = buildDeceasedQueue({
+        repoDir: minimalRepo,
+        people: tiedPeople,
+        events: [],
+        media: [],
+        narratives: [],
+        sort: 'chronological',
+        endOfLine: false,
+      });
+      expect(qAll.map((p) => p.id)).toEqual(['per_c', 'per_a', 'per_b']);
+      const qSparse = buildDeceasedQueue({
+        repoDir: minimalRepo,
+        people: tiedPeople,
+        events: [],
+        media: [],
+        narratives: [],
+        sort: 'sparsest',
+      });
+      expect(qSparse.map((p) => p.id)).toEqual(['per_c', 'per_a', 'per_b']);
+      const qRich = buildDeceasedQueue({
+        repoDir: minimalRepo,
+        people: tiedPeople,
+        events: [],
+        media: [],
+        narratives: [],
+        sort: 'richest',
+      });
+      expect(qRich.map((p) => p.id)).toEqual(['per_c', 'per_a', 'per_b']);
+
+      // Tab-indented / inline-comment / null-id fallback paths in events.yaml and sources.yaml
+      await writeFile(
+        path.join(minimalRepo, 'data', 'people.yaml'),
+        serializePeopleYaml(SAMPLE_PEOPLE),
+        'utf8'
+      );
+      await writeFile(
+        path.join(minimalRepo, 'data', 'events.yaml'),
+        [
+          '- id: evt_null_pid',
+          '  title: Null Participant',
+          '  scope: personal',
+          '  event_kind: point_event',
+          '  participants:',
+          '    - person_id: null',
+          '      role: guest',
+          '  sources:',
+          '    - source_id: ~',
+          '      confidence: high',
+          '',
+        ].join('\n'),
+        'utf8'
+      );
+      await expect(runStatusCommand({ repoDir: minimalRepo })).rejects.toThrow();
+
+      await writeFile(
+        path.join(minimalRepo, 'data', 'events.yaml'),
+        [
+          '- id: evt_folded # inline comment',
+          '  title: Folded Fallback',
+          '  scope: personal',
+          '  event_kind: point_event',
+          '  summary: >',
+          '    Folded line',
+          '  participants:',
+          '    - person_id: per_arthur_alder # inline comment',
+          '      role: head',
+          '  sources:',
+          '    - source_id: src_1',
+          '      confidence: high',
+          '',
+        ].join('\n'),
+        'utf8'
+      );
+      await writeFile(
+        path.join(minimalRepo, 'data', 'sources.yaml'),
+        '- id: src_1 # inline\n  citation: OK\n  source_type: census\n',
+        'utf8'
+      );
+      const fallbackEventsRes = await runStatusCommand({ repoDir: minimalRepo });
+      expect(fallbackEventsRes.events).toBe(1);
+      expect(fallbackEventsRes.sources).toBe(1);
     } finally {
       await rm(tmpRoot, { recursive: true, force: true });
     }
