@@ -72,7 +72,7 @@ export const AgentTokensSection: React.FC<AgentTokensSectionProps> = ({
           type="text"
           spellCheck={false}
           className={joinClasses(cx(wikiFormStyles, 'wiki-input'), cx(navStyles, 'admin-mobile-input'))}
-          placeholder="e.g. Research CLI or Nightly Backup"
+          placeholder="e.g., Research CLI or Nightly Backup"
           value={tokenLabel}
           onChange={(e) => {
             onTokenLabelChange(e.target.value);
@@ -105,7 +105,7 @@ export const AgentTokensSection: React.FC<AgentTokensSectionProps> = ({
     {revealedSecret && (
       <div className={cx(wikiPanelStyles, 'wiki-status-banner is-warning')} role="alert">
         <div>
-          <strong>Copy this secret now — it will never be shown again:</strong>
+          <strong>Copy this secret now — we will not show it again:</strong>
           <div style={{ marginTop: 6 }}>
             <code className={cx(wikiPanelStyles, 'wiki-secret-box')} translate="no">
               {revealedSecret.plaintext_secret}

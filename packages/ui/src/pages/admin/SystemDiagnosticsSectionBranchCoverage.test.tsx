@@ -154,7 +154,7 @@ describe('SystemDiagnosticsSection behavioral branch coverage', () => {
         </KinloomPluginProvider>
       );
     });
-    expect(host.textContent).toMatch(/not provided/i);
+    expect(host.textContent).toMatch(/does not provide/i);
 
     act(() => {
       root?.render(

@@ -94,7 +94,7 @@ export const InvitesSection: React.FC<InvitesSectionProps> = ({
         <input
           type="text"
           className={joinClasses(cx(wikiFormStyles, 'wiki-input'), cx(navStyles, 'admin-mobile-input'))}
-          placeholder="e.g. Reunion cousins"
+          placeholder="e.g., Reunion cousins"
           value={inviteLabel}
           onChange={(e) => {
             onInviteLabelChange(e.target.value);

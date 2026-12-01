@@ -656,7 +656,7 @@ describe('Schema-driven Admin Plugin Settings UI & HttpWikiDataSource client', (
         onUpdatePlugin={async () => PRONUNCIATION_SNAPSHOT}
       />
     );
-    expect(emptyContainer.textContent).toContain('Plugin settings endpoint is not provided');
+    expect(emptyContainer.textContent).toContain('does not provide a plugin settings endpoint');
     expect(emptyContainer.textContent).toContain(
       'Could not load plugin settings: Timeout loading plugin settings'
     );

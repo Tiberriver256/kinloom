@@ -57,7 +57,7 @@ export const OpenFinanceSupportPage: React.FC = () => {
         <section className={cx(styles, 'of-section')} data-testid="open-finance-unpublished">
           <h1 className={cx(styles, 'of-title')}>Open Finance &amp; Support</h1>
           <p className={cx(styles, 'of-message')}>
-            This archive has not published a public open-finance or donation page.
+            This archive has not published a public Open Finance or donation page.
           </p>
         </section>
       );
@@ -112,7 +112,8 @@ export const OpenFinanceSupportPage: React.FC = () => {
                   <span className={cx(styles, 'of-kpi-meta')}>
                     {dailyEquivalentCents > 0 ? (
                       <>
-                        ~<span translate="no">{formatUiCurrencyCents(dailyEquivalentCents, currency)}</span>
+                        About{' '}
+                        <span translate="no">{formatUiCurrencyCents(dailyEquivalentCents, currency)}</span>
                         /day recurring pace
                       </>
                     ) : (
@@ -273,7 +274,7 @@ export const OpenFinanceSupportPage: React.FC = () => {
                 Monthly Cost by Category
               </h2>
               <span className={cx(styles, 'of-section-meta')} translate="no">
-                0-baseline share of {formatUiCurrencyCents(totals.monthly_operating_cents, currency)}/mo
+                Zero-baseline share of {formatUiCurrencyCents(totals.monthly_operating_cents, currency)}/mo
               </span>
             </div>
             <ul className={cx(styles, 'of-cat-list')}>
