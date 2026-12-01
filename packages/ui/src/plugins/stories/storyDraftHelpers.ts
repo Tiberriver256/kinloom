@@ -38,6 +38,43 @@ export function resolveHalfOpenWordIndex(
  * Splits long-form story prose on blank lines so multi-paragraph beats render
  * as clean `<p>` blocks with single paragraph spacing and zero first-line indent.
  */
+const BANNED_ALT_LEAD_IN_RE = /^(?:this\s+is\s+)?(?:an?\s+)?(?:image|photo|picture)\s+of\s+/i;
+
+/**
+ * Normalizes story media `alt` text to Cooper Hewitt and JSTOR standards:
+ * strips banned "Image of..." / "Photo of..." lead-ins, avoids ALL-CAPS strings,
+ * and returns an empty string when the alt text duplicates the adjacent visible caption.
+ */
+export function formatStoryMediaAlt(rawAlt: string, visibleCaption?: string): string {
+  const trimmed = rawAlt.trim();
+  if (!trimmed) {
+    return '';
+  }
+  const stripped = trimmed.replace(BANNED_ALT_LEAD_IN_RE, '').trim();
+  if (!stripped) {
+    return '';
+  }
+  let normalized = stripped;
+  const lettersOnly = normalized.replace(/[^A-Za-z]/g, '');
+  if (
+    lettersOnly.length > 3 &&
+    normalized === normalized.toUpperCase() &&
+    normalized !== normalized.toLowerCase()
+  ) {
+    normalized = normalized.charAt(0).toUpperCase() + normalized.slice(1).toLowerCase();
+  } else if (stripped !== trimmed) {
+    normalized = normalized.charAt(0).toUpperCase() + normalized.slice(1);
+  }
+  if (visibleCaption) {
+    const cleanAlt = normalized.replace(/\.$/, '').trim().toLowerCase();
+    const cleanCaption = visibleCaption.trim().replace(/\.$/, '').trim().toLowerCase();
+    if (cleanAlt === cleanCaption) {
+      return '';
+    }
+  }
+  return normalized;
+}
+
 export function splitStoryProseParagraphs(raw: string): readonly string[] {
   const parts = raw
     .split(/\n\s*\n+/)

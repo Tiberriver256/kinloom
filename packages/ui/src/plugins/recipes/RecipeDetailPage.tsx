@@ -32,7 +32,11 @@ import {
   type UiRecipePhoto,
 } from '../../lib/recipesModel.js';
 import { useKinloomPluginContext } from '../PluginContext.js';
-import { formatCulinaryIngredientParts, formatCulinaryServingsLabel } from './culinaryFormat.js';
+import {
+  formatCulinaryIngredientParts,
+  formatCulinaryServingsLabel,
+  formatRecipePhotoAlt,
+} from './culinaryFormat.js';
 import { RecipeCommentsSection } from './RecipeCommentsSection.js';
 import { RecipeStarButton } from './RecipeStarButton.js';
 import recipeStyles from './Recipes.module.css';
@@ -150,11 +154,12 @@ export const RecipeDetailPage: React.FC = () => {
       const sideLabel = UI_RECIPE_CARD_SIDE_LABELS[photo.card_side];
       const dimensions =
         photo.width !== null && photo.height !== null ? ` · ${photo.width}×${photo.height}` : '';
+      const visibleCaption = photo.caption || sideLabel;
       return {
         id: photo.id,
         url: photo.url,
-        alt: photo.caption || `${detail.recipe.title} (${sideLabel})`,
-        caption: photo.caption || sideLabel,
+        alt: formatRecipePhotoAlt(detail.recipe.title, photo.card_side, visibleCaption),
+        caption: visibleCaption,
         meta: `${sideLabel}${dimensions} · Uploaded by ${photo.uploaded_by_name}`,
       };
     });
@@ -353,7 +358,7 @@ export const RecipeDetailPage: React.FC = () => {
         tone: 'error',
         message:
           uploadedCount > 0
-            ? `Uploaded ${uploadedCount} photo(s), but failed on: ${failureMessages.join(' ')}`
+            ? `Uploaded ${uploadedCount} ${uploadedCount === 1 ? 'photo' : 'photos'}, but failed on: ${failureMessages.join(' ')}`
             : failureMessages.join(' '),
       });
     } else if (uploadedCount > 0) {
@@ -704,10 +709,11 @@ export const RecipeDetailPage: React.FC = () => {
                           >
                             <ArchivalImage
                               src={photo.url}
-                              alt={
-                                photo.caption ||
-                                `${detail.recipe.title} (${UI_RECIPE_CARD_SIDE_LABELS[photo.card_side]})`
-                              }
+                              alt={formatRecipePhotoAlt(
+                                detail.recipe.title,
+                                photo.card_side,
+                                photo.caption || UI_RECIPE_CARD_SIDE_LABELS[photo.card_side]
+                              )}
                               loading="lazy"
                               frameStyle={{ width: '100%' }}
                               className={cx(recipeStyles, 'recipe-gallery-thumb')}
@@ -740,7 +746,7 @@ export const RecipeDetailPage: React.FC = () => {
                                     aria-label="Photo caption"
                                     maxLength={240}
                                     value={photoAction.caption}
-                                    placeholder="Caption (e.g. Front of handwritten card)"
+                                    placeholder="Caption (e.g., Front of handwritten card)"
                                     className={cx(recipeStyles, 'recipe-filter-input')}
                                     onChange={(e) => {
                                       setPhotoAction({
@@ -906,7 +912,7 @@ export const RecipeDetailPage: React.FC = () => {
                           type="text"
                           maxLength={240}
                           value={uploadCaption}
-                          placeholder="e.g. Front of handwritten card"
+                          placeholder="e.g., Front of handwritten card"
                           className={cx(recipeStyles, 'recipe-filter-input')}
                           disabled={uploading || remainingPhotoSlots === 0}
                           onChange={(e) => {
@@ -954,7 +960,7 @@ export const RecipeDetailPage: React.FC = () => {
                       hint={
                         remainingPhotoSlots === 0
                           ? `Maximum of ${maxPhotosPerRecipe} photos reached for this recipe.`
-                          : `JPEG, PNG, or WebP up to ${maxPhotoMb} MB each (${detail.photos.length}/${maxPhotosPerRecipe} used). Camera EXIF/GPS metadata is stripped automatically.`
+                          : `JPEG, PNG, or WebP up to ${maxPhotoMb}\u00A0MB each (${detail.photos.length}/${maxPhotosPerRecipe} used). We strip camera EXIF and GPS metadata automatically.`
                       }
                       maxBytes={maxPhotoMb * 1024 * 1024}
                       disabled={remainingPhotoSlots === 0}

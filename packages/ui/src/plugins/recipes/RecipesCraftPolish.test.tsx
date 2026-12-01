@@ -18,9 +18,11 @@ import {
   type UiRecipeDetail,
 } from '../../lib/recipesModel.js';
 import { createRecipesUiPlugin } from '../recipesPlugin.js';
+import { formatStoryMediaAlt } from '../stories/storyDraftHelpers.js';
 import {
   formatCulinaryIngredientLine,
   formatCulinaryServingsLabel,
+  formatRecipePhotoAlt,
   inflectCulinaryUnit,
 } from './culinaryFormat.js';
 
@@ -468,5 +470,24 @@ describe('Recipes craft polish: batch scaling, culinary pluralization, era filte
     expect(mediaLink).not.toBeNull();
     expect(img).not.toBeNull();
     expect(img?.getAttribute('alt')).toBe('Recipe card for Portrait Heirloom Gingerbread');
+  });
+
+  it('generates non-duplicating, lead-in-free alt text for recipe photos and story media', () => {
+    expect(formatRecipePhotoAlt('Oatmeal Biscuits', 'front', 'Card Front')).toBe(
+      'Oatmeal Biscuits recipe card, front side'
+    );
+    expect(formatRecipePhotoAlt('Oatmeal Biscuits', 'dish', 'Served warm')).toBe('Prepared Oatmeal Biscuits');
+    expect(
+      formatRecipePhotoAlt('Oatmeal Biscuits', 'front', 'Oatmeal Biscuits recipe card, front side')
+    ).toBe('');
+
+    expect(formatStoryMediaAlt('Photo of a cedar homestead barn', 'Homestead barn, 1894')).toBe(
+      'A cedar homestead barn'
+    );
+    expect(formatStoryMediaAlt('This is an image of handwritten ledger notes', 'Ledger page')).toBe(
+      'Handwritten ledger notes'
+    );
+    expect(formatStoryMediaAlt('CEDAR HOMESTEAD BARN', 'Homestead barn, 1894')).toBe('Cedar homestead barn');
+    expect(formatStoryMediaAlt('Homestead barn, 1894.', 'Homestead barn, 1894')).toBe('');
   });
 });

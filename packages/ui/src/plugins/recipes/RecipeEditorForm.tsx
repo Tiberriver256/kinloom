@@ -38,6 +38,7 @@ import {
   validateRecipeDraft,
 } from '../../lib/recipesModel.js';
 import { useKinloomPluginContext } from '../PluginContext.js';
+import { formatRecipePhotoAlt } from './culinaryFormat.js';
 import recipeStyles from './Recipes.module.css';
 
 export interface RecipeEditorFormProps {
@@ -187,11 +188,12 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
         const sideLabel = UI_RECIPE_CARD_SIDE_LABELS[photo.card_side];
         const dimensions =
           photo.width !== null && photo.height !== null ? ` · ${photo.width}×${photo.height}` : '';
+        const visibleCaption = photo.caption || sideLabel;
         return {
           id: photo.id,
           url: photo.url,
-          alt: photo.caption || `${draft.title || 'Recipe card'} (${sideLabel})`,
-          caption: photo.caption || sideLabel,
+          alt: formatRecipePhotoAlt(draft.title || 'Family recipe', photo.card_side, visibleCaption),
+          caption: visibleCaption,
           meta: `${sideLabel}${dimensions} · Uploaded by ${photo.uploaded_by_name}`,
         };
       }),
@@ -414,7 +416,11 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
         >
           <ArchivalImage
             src={activeRefPhoto.url}
-            alt={activeRefPhoto.caption || `${draft.title || 'Recipe card'} (${sideLabel})`}
+            alt={formatRecipePhotoAlt(
+              draft.title || 'Family recipe',
+              activeRefPhoto.card_side,
+              activeRefPhoto.caption || sideLabel
+            )}
             loading="eager"
             frameStyle={{ width: '100%' }}
             className={cx(recipeStyles, 'recipe-ref-image')}
@@ -513,9 +519,9 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                 Newer version saved by {conflict.server_updated_by_name}
               </h2>
               <p className={cx(recipeStyles, 'recipe-conflict-body')}>
-                Version {conflict.server_version} was saved on{' '}
-                {formatArchivalTimestamp(conflict.server_updated_at)}. Your unsaved edits are still in the
-                form below so nothing was lost.
+                {conflict.server_updated_by_name} saved version {conflict.server_version} on{' '}
+                {formatArchivalTimestamp(conflict.server_updated_at)}. Your unsaved edits remain in the form
+                below.
               </p>
               <div className={cx(recipeStyles, 'recipe-conflict-actions')}>
                 <button
@@ -564,7 +570,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                 value={draft.title}
                 aria-invalid={fieldErrors.title ? 'true' : 'false'}
                 aria-describedby={fieldErrors.title ? `${titleInputId}-error` : undefined}
-                placeholder="e.g. Oatmeal Honey Biscuits"
+                placeholder="e.g., Oatmeal Honey Biscuits"
                 className={cx(recipeStyles, 'recipe-filter-input')}
                 onChange={(e) => {
                   setDraft((prev) => ({ ...prev, title: e.target.value }));
@@ -780,7 +786,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                   type="text"
                   maxLength={60}
                   value={draft.source_era}
-                  placeholder="e.g. c. 1940s"
+                  placeholder="e.g., about 1940s"
                   className={cx(recipeStyles, 'recipe-filter-input')}
                   onChange={(e) => {
                     setDraft((prev) => ({ ...prev, source_era: e.target.value }));
@@ -799,7 +805,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                   type="text"
                   maxLength={400}
                   value={draft.provenance_note}
-                  placeholder="e.g. Copied from the 1948 cedar recipe box"
+                  placeholder="e.g., Copied from the 1948 cedar recipe box"
                   className={cx(recipeStyles, 'recipe-filter-input')}
                   onChange={(e) => {
                     setDraft((prev) => ({ ...prev, provenance_note: e.target.value }));
@@ -814,7 +820,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                 Attributed Ancestor (Deceased Only)
               </label>
               <span id={`${ancestorInputId}-hint`} className={cx(recipeStyles, 'recipe-editor-hint')}>
-                Living relatives are never shown or linked for archive privacy.
+                We never show or link living relatives to protect archive privacy.
               </span>
               {selectedAncestor ? (
                 <div className={cx(recipeStyles, 'recipe-ancestor-selected')}>
@@ -863,7 +869,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                             <span>{person.full_name}</span>
                             {(person.birth_edtf || person.death_edtf) && (
                               <span className={cx(recipeStyles, 'recipe-era-label')}>
-                                {[person.birth_edtf, person.death_edtf].filter(Boolean).join(' – ')}
+                                {[person.birth_edtf, person.death_edtf].filter(Boolean).join('–')}
                               </span>
                             )}
                           </button>
@@ -890,7 +896,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                   value={tagInput}
                   aria-invalid={tagError || fieldErrors.tags ? 'true' : 'false'}
                   aria-describedby={tagError || fieldErrors.tags ? `${tagInputId}-error` : undefined}
-                  placeholder="e.g. holiday, heirloom, winter"
+                  placeholder="e.g., holiday, heirloom, winter"
                   className={cx(recipeStyles, 'recipe-filter-input')}
                   onChange={(e) => {
                     setTagInput(e.target.value);
@@ -1246,7 +1252,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                         type="text"
                         maxLength={300}
                         value={step.note}
-                        placeholder="e.g. Use the middle rack"
+                        placeholder="e.g., Use the middle rack"
                         className={cx(recipeStyles, 'recipe-filter-input')}
                         onChange={(e) => {
                           const val = e.target.value;
@@ -1292,8 +1298,8 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                   Story Markdown
                 </label>
                 <span id={`${storyTextareaId}-hint`} className={cx(recipeStyles, 'recipe-editor-hint')}>
-                  Supports headings, bold, italics, lists, blockquotes, and safe links. Raw HTML is never
-                  executed.
+                  Supports headings, bold, italics, lists, blockquotes, and safe links. We never execute raw
+                  HTML.
                 </span>
                 <textarea
                   id={storyTextareaId}
@@ -1307,7 +1313,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                       ? `${storyTextareaId}-hint ${storyTextareaId}-error`
                       : `${storyTextareaId}-hint`
                   }
-                  placeholder="Share memories about who cooked this dish, when it was served, or how the recipe card was found…"
+                  placeholder="Share who cooked this dish, when your family served it, or how you found the card…"
                   className={cx(recipeStyles, 'recipe-editor-textarea')}
                   onChange={(e) => {
                     setDraft((prev) => ({ ...prev, story_md: e.target.value }));

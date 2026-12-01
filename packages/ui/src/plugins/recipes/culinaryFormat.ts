@@ -1,6 +1,7 @@
 import {
   formatWithNonBreakingUnits,
   scaleRecipeQuantity,
+  type UiRecipeCardSide,
   type UiRecipeIngredient,
 } from '../../lib/recipesModel.js';
 
@@ -203,4 +204,33 @@ export function formatCulinaryServingsLabel(servings: string, factor: number): s
     return `${scaledQty}\u00A0${inflectedNoun}`;
   }
   return formatWithNonBreakingUnits(trimmed) ?? trimmed;
+}
+
+const RECIPE_PHOTO_ALT_PHRASE: Readonly<Record<UiRecipeCardSide, (title: string) => string>> = {
+  front: (title) => `${title} recipe card, front side`,
+  back: (title) => `${title} recipe card, back side`,
+  page: (title) => `${title} cookbook page`,
+  dish: (title) => `Prepared ${title}`,
+  other: (title) => `${title} recipe archive item`,
+};
+
+/**
+ * Builds concise, non-uppercase `alt` text for a recipe photograph without
+ * "Image of..."/"Photo of..." lead-ins and without duplicating the visible caption.
+ */
+export function formatRecipePhotoAlt(
+  recipeTitle: string,
+  cardSide: UiRecipeCardSide,
+  visibleCaption?: string
+): string {
+  const cleanTitle = recipeTitle.trim() || 'Family recipe';
+  const candidate = RECIPE_PHOTO_ALT_PHRASE[cardSide](cleanTitle);
+  if (visibleCaption) {
+    const normCandidate = candidate.replace(/\.$/, '').trim().toLowerCase();
+    const normCaption = visibleCaption.trim().replace(/\.$/, '').trim().toLowerCase();
+    if (normCandidate === normCaption) {
+      return '';
+    }
+  }
+  return candidate;
 }
