@@ -1,17 +1,22 @@
-# Archival Landscape Hardcover Book Publishing (Opt-In Plugin)
+# Archival landscape hardcover book publishing (opt-in plugin)
 
-Kinloom includes an optional, strictly **off-by-default** book publishing plugin across `@kinloom/server`, `@kinloom/ui`, and `@kinloom/cli`. It compiles a family archive into print-ready landscape hardcover interior and wraparound cover PDFs, enforcing living-person privacy redaction before rendering or uploading. Print-on-demand fulfillment runs through an adapter-agnostic `BookPublisherProvider` port with a built-in **Lulu Print API** adapter and a deterministic offline **Mock** adapter.
+Kinloom includes an optional, strictly **off-by-default** book publishing plugin across `@kinloom/server`, `@kinloom/ui`, and `@kinloom/cli`. It compiles a family archive into print-ready landscape hardcover interior and wraparound cover PDFs while enforcing living-person privacy redaction before rendering or uploading. Print-on-demand fulfillment runs through an adapter-agnostic `BookPublisherProvider` port with a built-in **Lulu Print API** adapter and a deterministic offline **Mock** adapter.
 
-Default unconfigured Kinloom sites expose **zero** book publishing routes, **zero** print UI buttons, and **zero** book or publisher coupling inside `@kinloom/core`.
+Default unconfigured Kinloom sites expose zero book publishing routes, zero print UI buttons, and zero book or publisher coupling inside `@kinloom/core`.
 
-## Opt-in registration
+## Register the book publishing plugin
 
-### 1. Server plugin (`@kinloom/server`)
+Enable the plugin independently across your server, Admin UI, and CLI entrypoints.
+
+### Server plugin (`@kinloom/server`)
 
 Register `createBookPublishingServerPlugin()` in your server `ports.plugins` array:
 
 ```ts
-import { createBookPublishingServerPlugin, createKinloomServer } from '@kinloom/server';
+import {
+  createBookPublishingServerPlugin,
+  createKinloomServer,
+} from '@kinloom/server';
 
 const server = createKinloomServer({
   siteConfig,
@@ -20,7 +25,7 @@ const server = createKinloomServer({
     ...ports,
     plugins: [
       createBookPublishingServerPlugin({
-        defaultProvider: 'mock', // Switch to 'lulu' in Admin Plugin Settings once credentials are saved
+        defaultProvider: 'mock',
         defaultEnvironment: 'sandbox',
         defaultTrimPreset: 'us-letter-landscape',
         defaultBinding: 'hardcover-casewrap-glossy',
@@ -30,11 +35,11 @@ const server = createKinloomServer({
 });
 ```
 
-Passing `{ enabled: false }` returns an inert disabled plugin with zero routes and zero `settingsSchema`.
+If you want to keep the plugin registered in code while turning it off, pass `{ enabled: false }` to return an inert disabled plugin with zero routes and zero `settingsSchema`. Once you save Lulu credentials in Admin Plugin Settings, switch `defaultProvider` to `'lulu'`.
 
-### 2. Admin UI plugin (`@kinloom/ui`)
+### Admin UI plugin (`@kinloom/ui`)
 
-Register `createBookPublishingPlugin()` in `<KinloomApp plugins={[...]} />`:
+Register `createBookPublishingPlugin()` in the `plugins` prop of `<KinloomApp />`:
 
 ```tsx
 import { createBookPublishingPlugin, KinloomApp } from '@kinloom/ui';
@@ -48,9 +53,9 @@ import { createBookPublishingPlugin, KinloomApp } from '@kinloom/ui';
 
 The UI plugin renders strictly inside `AdminSettingsShell` (`slots.adminSettings`) and only when `capabilities.canManageSite` is `true`. Public visitors, viewers, and editors see zero book publishing UI or routes.
 
-### 3. CLI plugin (`@kinloom/cli`)
+### CLI plugin (`@kinloom/cli`)
 
-Enable `createBookPublishingCliPlugin()` via a site extension (`extensions/book-publishing/cli.mjs`) or `kinloom.config.yaml` (`plugins`):
+Enable `createBookPublishingCliPlugin()` through a site extension (`extensions/book-publishing/cli.mjs`) or the `plugins` array in `kinloom.config.yaml`:
 
 ```js
 // extensions/book-publishing/cli.mjs
@@ -59,100 +64,146 @@ import { createBookPublishingCliPlugin } from '@kinloom/cli';
 export default createBookPublishingCliPlugin();
 ```
 
-## Local CLI PDF export & POD commands
+## Run local CLI PDF export and print-on-demand commands
 
-Once registered, the `kinloom book` command provides four subcommands:
+Once registered, the `kinloom book` command provides four subcommands: `build`, `quote`, `submit`, and `status`.
+
+Build print-ready landscape `interior.pdf`, `cover.pdf`, HTML previews, and `prepress-report.json`:
 
 ```bash
-# Build print-ready landscape interior.pdf, cover.pdf, HTML previews, and prepress-report.json
-kinloom book build \
-  --out ./dist-book \
-  --trim us-letter-landscape \
-  --binding hardcover-casewrap-glossy \
-  --edition public
+npx kinloom book build \
+    --out ./dist-book \
+    --trim us-letter-landscape \
+    --binding hardcover-casewrap-glossy \
+    --edition public
+```
 
-# Estimate hardcover manufacturing, shipping, and tax costs (offline mock or Lulu sandbox/production)
-kinloom book quote \
-  --pages 120 \
-  --qty 2 \
-  --country US \
-  --postal 62701 \
-  --shipping ground \
-  --provider mock
+Estimate hardcover manufacturing, shipping, and tax costs with the offline mock or Lulu sandbox/production adapter:
 
-# Validate generated PDFs and dry-run POD submission (zero external orders)
-kinloom book submit \
-  --dir ./dist-book \
-  --address-file ./shipping.json \
-  --dry-run
+```bash
+npx kinloom book quote \
+    --pages 120 \
+    --qty 2 \
+    --country US \
+    --postal 62701 \
+    --shipping ground \
+    --provider mock
+```
 
-# Submit to Lulu sandbox (or pass --production --confirm-production for a live paid order)
-kinloom book submit \
-  --dir ./dist-book \
-  --address-file ./shipping.json \
-  --provider lulu \
-  --sandbox \
-  --interior-url https://archive.example/api/plugins/book-publishing/artifacts/<token-a> \
-  --cover-url https://archive.example/api/plugins/book-publishing/artifacts/<token-b>
+Validate generated PDFs and dry-run print-on-demand submission without placing an external order:
 
-# Poll print job status and carrier tracking links
-kinloom book status --job-id <jobId> --provider lulu --sandbox
+```bash
+npx kinloom book submit \
+    --dir ./dist-book \
+    --address-file ./shipping.json \
+    --dry-run
+```
+
+Submit to the Lulu sandbox (or pass `--production --confirm-production` for a live paid order):
+
+```bash
+npx kinloom book submit \
+    --dir ./dist-book \
+    --address-file ./shipping.json \
+    --provider lulu \
+    --sandbox \
+    --interior-url https://archive.example.com/api/plugins/book-publishing/artifacts/ARTIFACT_TOKEN_INTERIOR \
+    --cover-url https://archive.example.com/api/plugins/book-publishing/artifacts/ARTIFACT_TOKEN_COVER
+```
+
+Replace the following:
+
+- `ARTIFACT_TOKEN_INTERIOR`: Signed capability token for the compiled interior PDF.
+- `ARTIFACT_TOKEN_COVER`: Signed capability token for the compiled wraparound cover PDF.
+
+Poll print job status and carrier tracking links (replace `PRINT_JOB_ID` with the ID returned by `kinloom book submit`):
+
+```bash
+npx kinloom book status \
+    --job-id PRINT_JOB_ID \
+    --provider lulu \
+    --sandbox
 ```
 
 ### Swappable PDF renderers (`PdfRendererPort`)
 
-When no explicit `options.pdfRenderer` override is passed, `createBookPublishingServerPlugin()` resolves the active PDF renderer in this order:
+If no explicit `options.pdfRenderer` override is passed, `createBookPublishingServerPlugin()` resolves the active PDF renderer in this order:
 
-1. **Native Cloudflare Workers Browser Run Binding (`createCloudflareBrowserBindingPdfRenderer`, preferred on Workers):** Add `"browser": { "binding": "BROWSER" }` and set `compatibility_date >= "2026-03-24"` in `wrangler.jsonc`. `createCloudflareWorker` wires `env.BROWSER` automatically and calls `env.BROWSER.quickAction('pdf', ...)` directly with zero API token configuration, taking precedence over any previously stored REST credentials.
-2. **Cloudflare Browser Rendering REST API (`createCloudflareBrowserPdfRenderer`):** Fallback when `env.BROWSER` is not bound. Renders the full museum-grade HTML/CSS hardcover book via `POST /accounts/{accountId}/browser-rendering/pdf` using **Cloudflare Account ID** (`cloudflare_account_id`) and write-only **Cloudflare Browser Rendering API Token** (`cloudflare_browser_api_token`) configured under **Admin → Plugin Settings → Archival Book Publishing**.
+1. **Native Cloudflare Workers Browser Run Binding (`createCloudflareBrowserBindingPdfRenderer`, preferred on Workers):** Add `"browser": { "binding": "BROWSER" }` and set `compatibility_date >= "2026-03-24"` in `wrangler.jsonc`. `createCloudflareWorker` wires `env.BROWSER` automatically and calls `env.BROWSER.quickAction('pdf', ...)` directly with zero API token configuration, taking precedence over any stored REST credentials.
+2. **Cloudflare Browser Rendering REST API (`createCloudflareBrowserPdfRenderer`):** Used as a fallback when `env.BROWSER` is not bound. Renders the HTML/CSS hardcover book via `POST /accounts/{accountId}/browser-rendering/pdf`. In **Site Administration**, go to **Plugin Settings** > **Archival Book Publishing** and enter **Cloudflare Account ID** (`cloudflare_account_id`) and write-only **Cloudflare Browser Rendering API Token** (`cloudflare_browser_api_token`).
 3. **Playwright Chromium (`--renderer playwright` in CLI):** Renders print CSS `@page` HTML via local `playwright-core` when installed.
-4. **Deterministic Pure-TS PDF Engine (`createDeterministicPdfRenderer`, CLI default / explicit `pdfRenderer` override):** Runs in Node CLI and isolated tests without a headless browser or native binary dependencies. It stamps exact PDF 1.4 `/MediaBox`, `/BleedBox`, and `/TrimBox` dictionaries.
+4. **Deterministic Pure-TS PDF Engine (`createDeterministicPdfRenderer`, CLI default or explicit `pdfRenderer` override):** Runs in Node CLI and isolated tests without a headless browser or native binary dependencies. It stamps exact PDF 1.4 `/MediaBox`, `/BleedBox`, and `/TrimBox` dictionaries.
 
-## Lulu Print API credentials (Sandbox & Production)
+## Configure Lulu Print API credentials
 
 Lulu Print API provides a free sandbox at `https://api.sandbox.lulu.com` and production fulfillment at `https://api.lulu.com` using OAuth2 `client_credentials` authentication and `Lulu-HMAC-SHA256` webhook signing.
 
 ### Admin Plugin Settings (recommended for hosted sites)
 
-`createBookPublishingServerPlugin()` declares a `#44` `settingsSchema` rendered automatically in **Admin Settings**:
+`createBookPublishingServerPlugin()` declares a [declarative plugin settings schema](plugin-settings.md) rendered automatically in **Site Administration**:
 
-- Non-secret configuration: `publisher_provider` (`mock` | `lulu`), `environment` (`sandbox` | `production`), `default_trim_preset`, `default_binding`, `default_paper_stock`, `default_shipping_level`, `contact_email`, `cloudflare_account_id` (optional fallback when `env.BROWSER` is not bound).
-- Write-only masked secrets (`{ type: 'string', secret: true }`):
-  - `lulu_client_id`
-  - `lulu_client_secret`
-  - `lulu_webhook_secret`
-  - `cloudflare_browser_api_token` (optional fallback when `env.BROWSER` is not bound)
+- **Non-secret configuration:** `publisher_provider` (`mock` or `lulu`), `environment` (`sandbox` or `production`), `default_trim_preset`, `default_binding`, `default_paper_stock`, `default_shipping_level`, `contact_email`, and `cloudflare_account_id` (optional fallback when `env.BROWSER` is not bound).
+- **Write-only masked secrets (`{ type: 'string', secret: true }`):** `lulu_client_id`, `lulu_client_secret`, `lulu_webhook_secret`, and `cloudflare_browser_api_token` (optional fallback when `env.BROWSER` is not bound).
 
-All secrets are stored isolated in `plugin_setting_secrets`, masked in Admin UI, preserved on partial saves, and never echoed in `GET /api/admin/plugin-settings`, diagnostics, or HTML responses.
+All secrets are stored isolated in `plugin_setting_secrets`, masked in the Admin UI, preserved on partial saves, and never echoed in `GET /api/admin/plugin-settings`, diagnostics, or HTML responses.
 
-### Environment variables (for CLI commands)
+### Environment variables for CLI commands
+
+If you run `kinloom book quote`, `kinloom book submit`, or `kinloom book status` locally against Lulu, export your credentials before invoking the CLI:
 
 ```bash
-export KINLOOM_LULU_CLIENT_ID="your-lulu-client-key"
-export KINLOOM_LULU_CLIENT_SECRET="your-lulu-client-secret"
-export KINLOOM_LULU_WEBHOOK_SECRET="your-lulu-webhook-secret"
+export KINLOOM_LULU_CLIENT_ID="LULU_CLIENT_ID"
+export KINLOOM_LULU_CLIENT_SECRET="LULU_CLIENT_SECRET"
+export KINLOOM_LULU_WEBHOOK_SECRET="LULU_WEBHOOK_SECRET"
 ```
 
-## Prepress & hardcover geometry specifications
+Replace the following:
 
-| Trim preset | Trim size (in) | Trim size (mm) | Full-bleed interior canvas (in) | Lulu Casewrap SKU (80# Glossy) |
-| --- | --- | --- | --- | --- |
-| `us-letter-landscape` | `11.00 × 8.50` | `279.40 × 215.90` | `11.25 × 8.75` (`810 × 630 pt`) | `1100X0850.FC.PRE.CW.080CW444.GXX` |
-| `a4-landscape` | `11.69 × 8.27` | `297.00 × 210.00` | `11.94 × 8.52` (`859.68 × 613.44 pt`) | `1169X0827.FC.PRE.CW.080CW444.GXX` |
-| `photo-10x8-landscape` | `10.00 × 8.00` | `254.00 × 203.20` | `10.25 × 8.25` (`738 × 594 pt`) | `1000X0800.FC.PRE.CW.080CW444.GXX` |
-| `small-9x7-landscape` | `9.00 × 7.00` | `228.60 × 177.80` | `9.25 × 7.25` (`666 × 522 pt`) | `0900X0700.FC.PRE.CW.080CW444.GXX` |
+- `LULU_CLIENT_ID`: Your Lulu API OAuth2 client key.
+- `LULU_CLIENT_SECRET`: Your Lulu API OAuth2 client secret.
+- `LULU_WEBHOOK_SECRET`: Your Lulu HMAC-SHA256 webhook signing secret.
 
-- **Bleed & TrimBox:** `0.125 in` (`9 pt`) bleed on all four sides. Printer crop marks are omitted by default for POD compliance (`--proof-marks` is strictly for local home-printer proofing).
-- **Safety margin & dynamic inside gutter:** `0.50 in` outer safety margin; inside binding gutter scales from `0.625 in` (24–150 pages) up to `1.000 in` (501–800 pages).
-- **Even-page & minimum length enforcement:** Hardcover casewrap requires an even page count between `24` and `800`. Shorter books pad to 24 pages with ruled **Family Notes & Provenance Ledger** leaves, and odd page counts append one blank verso leaf. Books exceeding 800 pages fail fast with volume-splitting guidance (`--branch` or `--root-person`).
-- **Wraparound cover & spine rules:** Reserves a `0.75 in` board wrap allowance on all four outer edges and verifies stepped Casewrap spine widths against `POST /cover-dimensions/`. Spine typography omits automatically below `80` pages (`0.375 in` minimum), and the lower-right back cover keeps an unobstructed `2.00 × 1.25 in` barcode safe zone.
+## Prepress and hardcover geometry specifications
+
+| Trim preset | Trim size (in) | Trim size (mm) | Full-bleed canvas (in) | Lulu Casewrap SKU (80# Glossy) | Description |
+| --- | --- | --- | --- | --- | --- |
+| `us-letter-landscape` | `11.00 × 8.50` | `279.40 × 215.90` | `11.25 × 8.75` (`810 × 630 pt`) | `1100X0850.FC.PRE.CW.080CW444.GXX` | Standard U.S. letter landscape hardcover. |
+| `a4-landscape` | `11.69 × 8.27` | `297.00 × 210.00` | `11.94 × 8.52` (`859.68 × 613.44 pt`) | `1169X0827.FC.PRE.CW.080CW444.GXX` | International ISO A4 landscape hardcover. |
+| `photo-10x8-landscape` | `10.00 × 8.00` | `254.00 × 203.20` | `10.25 × 8.25` (`738 × 594 pt`) | `1000X0800.FC.PRE.CW.080CW444.GXX` | Wide photo-book format for portrait-heavy archives. |
+| `small-9x7-landscape` | `9.00 × 7.00` | `228.60 × 177.80` | `9.25 × 7.25` (`666 × 522 pt`) | `0900X0700.FC.PRE.CW.080CW444.GXX` | Compact landscape hardcover for single-branch volumes. |
+
+- **Bleed and TrimBox:** `0.125 in` (`9 pt`) bleed on all four sides. Printer crop marks are omitted by default for print-on-demand compliance (`--proof-marks` is strictly for local home-printer proofing).
+- **Safety margin and dynamic inside gutter:** `0.50 in` outer safety margin; inside binding gutter scales from `0.625 in` (24–150 pages) up to `1.000 in` (501–800 pages).
+- **Even-page and minimum length enforcement:** Hardcover casewrap requires an even page count between `24` and `800`. Shorter books pad to 24 pages with ruled **Family Notes & Provenance Ledger** leaves, and odd page counts append one blank verso leaf. Books exceeding 800 pages fail fast with volume-splitting guidance (`--branch` or `--root-person`).
+- **Wraparound cover and spine rules:** Reserves a `0.75 in` board wrap allowance on all four outer edges and verifies stepped Casewrap spine widths against `POST /cover-dimensions/`. Spine typography omits automatically below `80` pages (`0.375 in` minimum), and the lower-right back cover keeps an unobstructed `2.00 × 1.25 in` barcode safe zone.
 - **300 DPI raster audit:** Embedded images below `300 DPI` emit warnings (`200–299 DPI` amber warning; `< 200 DPI` low-resolution warning with recommended shrunk frame dimensions, blocking under `--strict-prepress`).
 
-## Privacy guarantees
+## Living-person privacy and access guarantees
 
-Every compilation (HTML preview, local PDF, server download, and POD submission) passes through `runBookPrivacyGate()`, backed by `@kinloom/core`'s `applyPrivacyFilter`, `filterMediaForPrivacy`, and `filterNarrativesForPrivacy`:
+Every compilation (HTML preview, local PDF, server download, and print-on-demand submission) passes through `runBookPrivacyGate()`, backed by `applyPrivacyFilter`, `filterMediaForPrivacy`, and `filterNarrativesForPrivacy` from `@kinloom/core`:
 
 1. **Default Public Redacted Edition (`edition: 'public'`):** Excludes every living person's profile and kinship edges, strips living portraits and private media, and scrubs living names from narratives, events, captions, place summaries, and dedications. It fails closed (`BOOK_PRIVACY_REVIEW_REQUIRED`) on unresolved living-name review flags unless explicitly acknowledged.
-2. **Explicit Private Family Edition (`edition: 'private'`):** Blocked unless the operator explicitly passes `--edition private --include-living` in CLI or confirms the warning checkbox in Admin UI. Stamps `"Private Family Edition. Not for Public Distribution."` on the colophon and still strips living portraits unless explicitly overridden.
-3. **Expiring capability tokens for POD file delivery:** Generated interior and cover PDFs serve only through HMAC-SHA256 signed, single-artifact, time-limited tokens (`/api/plugins/book-publishing/artifacts/:token`, `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow`). Tokens revoke automatically once the publisher webhook reports `PRODUCTION_READY`, `IN_PRODUCTION`, `SHIPPED`, `REJECTED`, or `CANCELED`.
-4. **Admin RBAC & CSRF:** All compile, quote, status, and print-job endpoints require an authenticated `admin` session with matching same-origin CSRF headers. Anonymous callers receive `401`, and non-admin roles or CSRF mismatches receive `403`. Inbound Lulu webhooks verify `Lulu-HMAC-SHA256` against raw request bytes before JSON parsing (`401` on invalid signature).
+2. **Explicit Private Family Edition (`edition: 'private'`):** Blocked unless the operator explicitly passes `--edition private --include-living` in CLI or selects the warning checkbox in the Admin UI. Stamps `"Private Family Edition. Not for Public Distribution."` on the colophon and still strips living portraits unless explicitly overridden.
+3. **Expiring capability tokens for print-on-demand delivery:** Generated interior and cover PDFs serve only through HMAC-SHA256 signed, single-artifact, time-limited tokens (`/api/plugins/book-publishing/artifacts/:token`, `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow`). Tokens revoke automatically once the publisher webhook reports `PRODUCTION_READY`, `IN_PRODUCTION`, `SHIPPED`, `REJECTED`, or `CANCELED`.
+4. **Admin RBAC and CSRF:** All compile, quote, status, and print-job endpoints require an authenticated `admin` session with matching same-origin CSRF headers. Anonymous callers receive `401`, and non-admin roles or CSRF mismatches receive `403`. Inbound Lulu webhooks verify `Lulu-HMAC-SHA256` against raw request bytes before JSON parsing (`401` on invalid signature).
+
+## Related topics
+
+- [Declarative plugin settings schema](plugin-settings.md)
+- [Manage access control and living-person privacy](admin/access-and-privacy.md)
+- [Kinloom plugin authoring guide](developers/plugin-authoring.md)
+- [Cloudflare Workers observability](observability.md)
+
+## Troubleshooting
+
+### Build fails with `BOOK_PRIVACY_REVIEW_REQUIRED`
+
+The public edition detected unresolved living-name review flags in narratives, captions, or event summaries. Run `npx kinloom verify` to inspect each flagged passage, scrub or reword living relatives' names, and re-run `npx kinloom book build`.
+
+### Prepress blocks with `< 200 DPI` image warnings under `--strict-prepress`
+
+One or more embedded photos or scans fall below `200 DPI` at their layout frame size. Replace the affected asset with a higher-resolution scan, reduce the frame size using the dimensions listed in `prepress-report.json`, or omit `--strict-prepress` for a local draft proof.
+
+### Print-on-demand endpoints return `401` or `403`
+
+Confirm that you're signed in as an `admin` account and that requests include a matching same-origin `Origin` header. If inbound Lulu webhooks return `401`, verify that `lulu_webhook_secret` matches your Lulu dashboard signing secret and inspect live Worker logs with `npx wrangler tail`.
