@@ -1,0 +1,45 @@
+# ADR 0002: Living-person privacy boundary at build and runtime
+
+## Status
+
+Accepted
+
+## Date
+
+2026-11-30
+
+## Context
+
+Genealogical archives mix historical records of long-deceased ancestors with sensitive personal data about living relatives—including full names, exact birth dates, portraits, home addresses, and family stories. Relying on client-side CSS hiding or ad-hoc UI checks to protect living people fails whenever data leaves the browser through static archive bundles, API responses, GEDCOM exports, or third-party plugins.
+
+In addition, living-status heuristics that call ambient `new Date()` produce non-deterministic builds across years and time zones, making reproducible archive builds and regression tests unreliable.
+
+## Decision
+
+Kinloom enforces the living-person privacy boundary across three deterministic layers—build/compile time, server write/media time, and plugin/UI runtime—anchored in `packages/core/src/privacy.ts` (`policy.ts`, `redaction.ts`, and `livingNameMatcher.ts`):
+
+1. **Deterministic clock evaluation.** Every living-status check (`isPersonLivingPublic()` and `resolveEffectiveLiving()`) requires an explicit `referenceYear` (or `privacy.referenceYear`) and throws a `RangeError` if a birth-year cutoff is evaluated without one. A person is classified as living when `is_living` is `true`, or when no death or burial date exists and their birth year (or earliest event year) is strictly greater than `referenceYear - livingCutoffYears` (where `DEFAULT_LIVING_CUTOFF_YEARS` is `101`). When both birth and death dates are absent and no earliest event year is available, `isPersonLivingPublic()` conservatively classifies the person as living. The CI rule `no-ambient-date-in-privacy` in `scripts/check-architecture.mjs` rejects any `new Date()` call inside `packages/core/src/privacy.ts` or `packages/core/src/privacy/**`.
+2. **Write-time sanitization and media blocking.** `WikiWriteService` runs `sanitizePersonForWrite()` and `sanitizeEventForWrite()` before persisting mutations. `MediaService` validates uploads against `assertMediaAllowedForPrivacy()` before writing bytes to `MediaStore`, rejecting portraits or photos linked to living people with HTTP `422` (`PrivacyViolationError` with code `LIVING_MEDIA_FORBIDDEN`).
+3. **Mode-aware compile-time redaction.** During bundle compilation and incremental patching, `applyPrivacyFilter()` and `compileLivingNameMatcher()` enforce strict rules by build mode:
+   - In `public` mode, living people are replaced with `full_name: 'Living'`, `given_name: 'Living'`, empty `surname`, `alt_names`, `birth_edtf`, and `death_edtf`, `portrait_url: null`, `thumb_url: null`, and removed `pronunciation`. Living-only events and all residence spans for living people are omitted; shared events and narratives have living-name mentions (for example, `Sidney Jones` or `Zhang Wei`) scrubbed to `Living` and locations removed.
+   - In `private` mode, `privateModeShowsBirthYear` (default `true`) reduces exact birth dates to year-only strings, and `stripLivingPortraits` (default `true`) strips living portraits and pronunciations while preserving family-only context.
+4. **Deceased-only plugin boundaries.** `useKinloomPluginContext()` exposes `getDeceasedPersonById()` and `searchDeceasedPeople()`, filtering out every record where `person.is_living` is `true` or `person.full_name === 'Living'`. The `personRelated` UI extension slot renders strictly on deceased Person Profiles.
+
+## Consequences
+
+### Positive consequences
+
+- Public bundles, GEDCOM 7 exports, and unauthenticated API responses never contain living relatives' names, exact birth dates, portraits, or residence spans, even if a UI component has a rendering defect.
+- Requiring an explicit `referenceYear` makes archive builds, snapshot diffs, and `npm run check:leaks` (`scripts/check-public-leaks.mjs`) fully reproducible.
+- Rejecting living-person media before bytes reach `MediaStore` prevents orphaned private photographs from accumulating in Cloudflare R2.
+
+### Negative consequences and trade-offs
+
+- Undated historical ancestors with no birth date, death date, or dated events are conservatively treated as living in public builds until a researcher records an estimated EDTF birth decade (such as `188X`) or death record.
+- Every caller invoking `resolveEffectiveLiving()` or `applyPrivacyFilter()` must thread `referenceYear` explicitly through options or `Clock`.
+
+## Related topics
+
+- [Kinloom architecture](../developers/architecture.md)
+- [ADR 0003: EDTF date representation and GPS three-layer source taxonomy](0003-edtf-level-2-date-ast-and-gps-three-layer-taxonomy.md)
+- [Access control and privacy guide](../admin/access-and-privacy.md)
