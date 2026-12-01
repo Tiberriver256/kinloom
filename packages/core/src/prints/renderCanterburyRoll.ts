@@ -1164,7 +1164,7 @@ export function renderCanterburyRollSvg(
       ${legendItems.join('\n')}
       <text x="${W / 2}" y="3426" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="18" font-weight="600" fill="${activeTheme.ink}">Archival Wall Print · ${esc(physicalSizeLabel)}</text>
       <text x="${W / 2}" y="3454" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="12.5" fill="${activeTheme.inkSecondary}" ${TNUM_ATTR}>${archive.stats.peopleCount} ${archive.stats.peopleCount === 1 ? 'DOCUMENTED LIFE' : 'DOCUMENTED LIVES'} · ${archive.stats.generationsCount} ${archive.stats.generationsCount === 1 ? 'GENERATION' : 'GENERATIONS'} · ${esc(yearSpan)}</text>
-      <text x="${W / 2}" y="3480" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="14.5" fill="${activeTheme.inkMuted}">Inspired by the 15th-century Canterbury Roll &amp; UPenn Ms. Roll 1066</text>
+      <text x="${W / 2}" y="3480" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="14.5" fill="${activeTheme.inkMuted}">Inspired by the fifteenth-century Canterbury Roll &amp; UPenn Ms. Roll 1066</text>
       ${renderBuiltWithKinloomBadge({ x: 2158, y: 3431, palette: activeTheme.id, scale: 1.5 })}
     </g>
   </svg>`;

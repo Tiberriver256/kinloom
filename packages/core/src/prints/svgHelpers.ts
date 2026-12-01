@@ -33,8 +33,10 @@ export function typographicQuotes(input: string): string {
       // Apostrophes inside or immediately after words (e.g. Family's, weaver's, Adams')
       .replace(/([A-Za-z])'([A-Za-z])/g, '$1’$2')
       .replace(/([A-Za-z])'(?=\s|$|[,.;:!?)\]])/g, '$1’')
-      // Opening single quote before a word or decade ('Virginia', '65)
-      .replace(/(^|[\s([—–])'(?=[A-Za-z0-9])/g, '$1‘')
+      // Leading decade/year elision ('65, '70s -> ’65, ’70s) uses true downward apostrophe U+2019
+      .replace(/(^|[\s([—–])'(?=\d{2}s?\b)/g, '$1’')
+      // Opening single quote before a word ('Virginia')
+      .replace(/(^|[\s([—–])'(?=[A-Za-z])/g, '$1‘')
       // Any remaining non-numeric single quote (preserve coordinate primes like 42°30'N)
       .replace(/([^\d°])'/g, '$1’')
   );
@@ -155,8 +157,8 @@ export function formatLifespan(
   if (birthYear === null && deathYear === null) {
     return 'Dates unrecorded';
   }
-  const b = birthYear !== null ? (birthApprox ? `c.${birthYear}` : `${birthYear}`) : '?';
-  const d = deathYear !== null ? (deathApprox ? `c.${deathYear}` : `${deathYear}`) : '?';
+  const b = birthYear !== null ? (birthApprox ? `c.\u00A0${birthYear}` : `${birthYear}`) : '?';
+  const d = deathYear !== null ? (deathApprox ? `c.\u00A0${deathYear}` : `${deathYear}`) : '?';
   if (birthYear !== null && deathYear !== null && birthYear === deathYear) {
     return b;
   }

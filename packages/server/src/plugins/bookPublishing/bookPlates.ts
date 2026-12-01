@@ -970,7 +970,7 @@ export function renderAhnentafelPedigreePlateSvg(
 
   // Right-aligned folio key styled with bold navy serif `p. n` matching the exact card folio typography (zero `XX`!)
   const ahnNote = maxAhn > 3 ? `  ·  Chart-local Ahnentafel nos. 1–${maxAhn}` : '';
-  const rightLegendSvg = `<text x="${width}" y="${legendTopY + 12.6}" text-anchor="end" font-family="${SERIF_FONT}" font-size="6.8" fill="${INK_MUTED}"><tspan font-weight="700" fill="${INK_NAVY}">p. n</tspan> = Biographical dossier${ahnNote}</text>`;
+  const rightLegendSvg = `<text x="${width}" y="${legendTopY + 12.6}" text-anchor="end" font-family="${SERIF_FONT}" font-size="6.8" fill="${INK_MUTED}"><tspan font-weight="700" fill="${INK_NAVY}">p.\u00A0n</tspan> = Biographical dossier${ahnNote}</text>`;
 
   return `<svg class="book-pedigree-svg" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${escapeXml(plate.heading)}">
     <rect x="0" y="0" width="${width}" height="${height}" fill="${PAPER}" />

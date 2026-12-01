@@ -922,7 +922,7 @@ export function renderCelestialAstrolabeSvg(
       <text x="0" y="114" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="13" fill="${activeTheme.inkSecondary}" ${TNUM_ATTR}>${archive.stats.generationsCount} ${archive.stats.generationsCount === 1 ? 'GENERATION' : 'GENERATIONS'} · ${archive.stats.placesCount} ${archive.stats.placesCount === 1 ? 'PLACE' : 'PLACES'}</text>
       <text x="0" y="138" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="13" fill="${activeTheme.inkSecondary}" ${TNUM_ATTR}>${archive.stats.portraitsCount} ${archive.stats.portraitsCount === 1 ? 'PORTRAIT CAMEO' : 'PORTRAIT CAMEOS'}</text>
       ${archive.stats.redactedCount > 0 ? `<text x="0" y="162" text-anchor="end" font-family="${PRINT_MONO_FONT}" font-size="13" fill="${activeTheme.inkSecondary}" ${TNUM_ATTR}>${archive.stats.redactedCount} LIVING RECORD${archive.stats.redactedCount === 1 ? '' : 'S'} REDACTED</text>` : ''}
-      <text x="0" y="196" text-anchor="end" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="15.5" fill="${activeTheme.inkMuted}">After 18th-c. German Ahnentafeln</text>
+      <text x="0" y="196" text-anchor="end" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="15.5" fill="${activeTheme.inkMuted}">After eighteenth-century German Ahnentafeln</text>
       <text x="0" y="218" text-anchor="end" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="15.5" fill="${activeTheme.inkMuted}">&amp; Cellarius Celestial Atlases</text>
     </g>
 

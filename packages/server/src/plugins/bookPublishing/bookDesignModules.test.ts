@@ -503,7 +503,7 @@ describe('bookFormatting archival typography and citation utilities', () => {
 
     expect(formatArchivalDate('')).toBe('');
     expect(formatArchivalDate('1622-08-24')).toBe('24 August 1622');
-    expect(formatArchivalDate('1750-01~')).toBe('c. January 1750');
+    expect(formatArchivalDate('1750-01~')).toBe('c.\u00A0January 1750');
     expect(formatArchivalDate('1814?')).toBe('1814?');
     expect(formatArchivalDate('Spring 1840')).toBe('Spring 1840');
 
@@ -513,8 +513,8 @@ describe('bookFormatting archival typography and citation utilities', () => {
     expect(formatCoordinates(-33.86, 151.21)).toBe('33.86° S, 151.21° E');
     expect(formatBindingProse('hardcover-casewrap-matte')).toContain('Matte');
     expect(formatBindingProse('hardcover-casewrap-glossy')).toContain('Glossy');
-    expect(formatPaperStockProse('80lb-coated-white-color')).toContain('80 lb.');
-    expect(formatPaperStockProse('60lb-uncoated-white-color')).toContain('60 lb.');
+    expect(formatPaperStockProse('80lb-coated-white-color')).toContain('80\u00A0lb.');
+    expect(formatPaperStockProse('60lb-uncoated-white-color')).toContain('60\u00A0lb.');
   });
 
   it('cleans display names, plate titles, provenance echoes, index ranges, and markdown prose', () => {
@@ -888,9 +888,9 @@ describe('bookPlates, bookStyles, compiler, and pdfEngine end-to-end archival co
     expect(encoded).toContain('\\)');
 
     // Date edge modifiers
-    expect(formatArchivalDate('1850-05-01~?')).toBe('c. 1 May 1850 (uncertain)');
+    expect(formatArchivalDate('1850-05-01~?')).toBe('c.\u00A01 May 1850 (uncertain)');
     expect(formatArchivalDate('1850-05?')).toBe('May 1850 (uncertain)');
-    expect(formatArchivalDate('1850~')).toBe('c. 1850');
+    expect(formatArchivalDate('1850~')).toBe('c.\u00A01850');
     expect(formatArchivalDate('1850-99-01')).toBe('1850–99-01');
     expect(formatLongProseDate('2026-99-01')).toBe('2026-99-01');
 

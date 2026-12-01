@@ -201,7 +201,7 @@ function groupPeopleIntoChapters(
     chapters.push({
       id: chapters.length === 0 ? 'chronicle' : 'collateral-and-additional',
       title: chapters.length === 0 ? 'Documented Family Lineage' : 'Additional & Collateral Relatives',
-      subtitle: 'Biographical dossiers, kinship ties, and primary records',
+      subtitle: 'Biographical dossiers, kinship ties, and original records',
       people: remaining,
     });
   }
@@ -339,7 +339,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
     opts.subtitle?.trim() ||
       params.siteConfig.site.description ||
       (lifeSpanForSubtitle.earliestYear !== '—'
-        ? `Documented Lives, Lineage & Primary Records, ${lifeSpanForSubtitle.earliestYear}–${lifeSpanForSubtitle.latestYear}`
+        ? `Documented Lives, Lineage & Original Records, ${lifeSpanForSubtitle.earliestYear}–${lifeSpanForSubtitle.latestYear}`
         : `An Archival Monograph of the ${familyName} Lineage`)
   );
 
@@ -717,7 +717,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
           .filter(Boolean)
       : [];
     const fpPrimaryPersonId = frontispieceMedia.person_ids?.[0];
-    const fpSeeToken = fpPrimaryPersonId ? `see p. {{PERSON_PG:${fpPrimaryPersonId}}}` : '';
+    const fpSeeToken = fpPrimaryPersonId ? `see p.\u00A0{{PERSON_PG:${fpPrimaryPersonId}}}` : '';
     const fpProvParts = [...fpMetaParts, fpSeeToken].filter(Boolean);
     const fpCaption = fpProvParts.length > 0 ? `${fpDesc}. ${fpProvParts.join(' · ')}.` : `${fpDesc}.`;
     const fpCaptionHtml =
@@ -863,10 +863,10 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
     heading: 'Archival Preface & Methodology',
     subtitle: 'Genealogical Proof Standard, privacy safeguards, and editorial conventions',
     lines: [
-      `This monograph preserves ${pluralize(scopedPeople.length, 'documented ancestor')} across ${pluralize(totalGenerations, 'generation')} of the ${familyName} archive, supported by ${pluralize(scopedEvents.length, 'chronological event')}, ${pluralize(gazetteerPlaces.length, 'historic locality', 'historic localities')}, ${pluralize(scopedMedia.length, 'archival plate')}, and ${pluralize(validSourceCount, 'primary source')}.`,
+      `This monograph preserves ${pluralize(scopedPeople.length, 'documented ancestor')} across ${pluralize(totalGenerations, 'generation')} of the ${familyName} archive, supported by ${pluralize(scopedEvents.length, 'chronological event')}, ${pluralize(gazetteerPlaces.length, 'historic locality', 'historic localities')}, ${pluralize(scopedMedia.length, 'archival plate')}, and ${pluralize(validSourceCount, 'archival source')}.`,
       redacted.colophonNotice,
-      'Editorial Conventions: Dates follow day-month-year archival notation (e.g., 25 February 1924); approximate dates are prefixed with c. Historical place jurisdictions reflect contemporary usage where documented.',
-      'Confidence Tiers: Confirmed — directly corroborated by primary records; Inferred — reasoned from multiple consistent indirect sources; Possible — provisional research lead retained for verification.',
+      'Editorial Conventions: Dates follow day–month–year archival notation (e.g., 25 February 1924); approximate dates are prefixed with c.; historical place jurisdictions reflect contemporary usage where documented.',
+      'Confidence Tiers: Confirmed — directly corroborated by original records; Inferred — reasoned from converging indirect evidence; Possible — provisional research lead retained for verification.',
     ],
     footnotes: [],
     suppressRunningHead: true,
@@ -882,7 +882,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
             : 'This private family edition preserves documented records across both historic and contemporary generations for family archival stewardship.'
         }</p>
         <p><strong>Editorial &amp; Dating Conventions.</strong> Dates are standardized in genealogical day–month–year order (for example, 25 February 1924), with approximate dates denoted by <em>c.</em> and pre-1752 colonial entries reflecting historical parish and town records. Biographical dossiers present vital records, structured parent–spouse–child kinship blocks, continuous narrative prose, and chronological life timelines linked to numbered back-of-book endnotes.</p>
-        <p><strong>Genealogical Proof Standard.</strong> In keeping with the Board for Certification of Genealogists (BCG) Genealogical Proof Standard, each documented life event carries an explicit evidentiary tier distinguishing direct documentary confirmation from indirect inference or working hypotheses.</p>
+        <p><strong>Genealogical Proof Standard.</strong> In keeping with the Board for Certification of Genealogists (BCG) Genealogical Proof Standard, citations distinguish original, derivative, and authored sources, and each documented life event carries an explicit evidentiary tier distinguishing direct documentary confirmation from indirect evidence or working hypotheses.</p>
       </div>
       <aside class="preface-aside">
         <div class="rail-section-label">Archive Inventory</div>
@@ -903,7 +903,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
         <div class="rail-section-label">Evidentiary Confidence Tiers</div>
         <ul class="confidence-list">
           <li><span class="conf-badge conf-confirmed">Confirmed</span><span>Directly corroborated by contemporary vital, census, probate, or parish records.</span></li>
-          <li><span class="conf-badge conf-inferred">Inferred</span><span>Reasoned conclusion supported by converging indirect records and kinship context.</span></li>
+          <li><span class="conf-badge conf-inferred">Inferred</span><span>Reasoned conclusion supported by converging indirect evidence and kinship context.</span></li>
           <li><span class="conf-badge conf-possible">Possible</span><span>Provisional lead retained transparently for future archival verification.</span></li>
         </ul>
       </aside>
@@ -1049,13 +1049,13 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
         (_m, c1: string, c2: string) => {
           const f1 = chartFolioByCode.get(c1);
           const f2 = chartFolioByCode.get(c2);
-          if (f1 && f2) return f1 === f2 ? `p. ${f1}` : `pp. ${f1}–${f2}`;
+          if (f1 && f2) return f1 === f2 ? `p.\u00A0${f1}` : `pp.\u00A0${f1}–${f2}`;
           return '';
         }
       );
       resolved = resolved.replace(/\{\{CHART_PG:([^}]+)\}\}/g, (_m, code: string) => {
         const f = chartFolioByCode.get(code);
-        return f ? `p. ${f}` : '';
+        return f ? `p.\u00A0${f}` : '';
       });
       pages[pIdx] = { ...pg, htmlContent: resolved };
     }
@@ -1252,7 +1252,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
       <div class="proof-exhibit-frame"><img src="${escapeHtml(ex.media.file)}" alt="${escapeHtml(cleanCap)}" /></div>
       <figcaption>
         <div class="proof-exhibit-meta">
-          <span class="proof-exhibit-fig">Fig. ${ex.figNum}${noteLabel}</span>
+          <span class="proof-exhibit-fig">Fig.\u00A0${ex.figNum}${noteLabel}</span>
           ${metaLine ? `<span class="proof-exhibit-prov">${escapeHtml(metaLine)}</span>` : ''}
         </div>
         <p class="proof-exhibit-caption">${escapeHtml(cleanCap)}</p>
@@ -1746,7 +1746,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
           ${(() => {
             if (!activeOpenerMainExhibit || narrativeHtmlBlocks.length === 0)
               return narrativeHtmlBlocks.join('\n');
-            const tag = ` <span class="fig-callout">(see Fig. ${activeOpenerMainExhibit.figNum})</span>`;
+            const tag = ` <span class="fig-callout">(see Fig.\u00A0${activeOpenerMainExhibit.figNum})</span>`;
             let placed = false;
             const out = narrativeHtmlBlocks.map((h) => {
               if (placed || !h.includes('<sup class="cite-ref">')) return h;
@@ -1766,7 +1766,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
               ? `<div class="timeline-ledger-wrap">
                   <div class="rail-section-label">Chronological Life Events</div>
                   ${eventRowsHtml.join('\n')}
-                  ${overflowEvents.length > 0 ? `<p style="margin:4pt 0 0;font-size:7.6pt;font-style:italic;color:#6B6458;">Additional life events continue on p. {{EVENTS_PG}} (${pluralize(overflowEvents.length, 'additional event')} recorded).</p>` : ''}
+                  ${overflowEvents.length > 0 ? `<p style="margin:4pt 0 0;font-size:7.6pt;font-style:italic;color:#6B6458;">Additional life events continue on p.\u00A0{{EVENTS_PG}} (${pluralize(overflowEvents.length, 'additional event')} recorded).</p>` : ''}
                 </div>`
               : ''
           }
@@ -1883,7 +1883,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
           const plainItems = plan.items.map((item) =>
             item.type === 'block'
               ? item.block.plainText
-              : `Fig. ${item.exhibit.figNum}: ${formatInlineProofCaption(item.exhibit.media.caption)}`
+              : `Fig.\u00A0${item.exhibit.figNum}: ${formatInlineProofCaption(item.exhibit.media.caption)}`
           );
           const appendEventsHtml =
             plan.eventRows.length > 0
@@ -1940,6 +1940,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
           husbSurname &&
           maidenClean &&
           maidenClean.toLowerCase() !== 'unknown' &&
+          maidenClean.toLowerCase() !== 'unk' &&
           husbSurname.toLowerCase() !== maidenClean.toLowerCase()
         ) {
           const marriedTerm = `${husbSurname}, ${cleanPersonDisplayName(person.given_name)} (${maidenClean})`;
@@ -2209,9 +2210,9 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
           const linkedPages = [...(placeBodyPagesMap.get(pl.id) ?? [])].toSorted((a, b) => a - b);
           const refsLabel =
             linkedPages.length === 1
-              ? `See p. ${linkedPages[0]}`
+              ? `See p.\u00A0${linkedPages[0]}`
               : linkedPages.length > 1
-                ? `See pp. ${compressPageRanges(linkedPages)}`
+                ? `See pp.\u00A0${compressPageRanges(linkedPages)}`
                 : '';
           const typeLabel = pl.place_type.replaceAll('_', ' ').toUpperCase();
           const displayPlaceName = restoreNordicPlaceDiacritics(typographize(pl.full_name));
@@ -2243,7 +2244,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
         sectionTitle: 'Place Gazetteer',
         heading: isFirst ? 'Historical Place Gazetteer' : 'Historical Place Gazetteer (Continued)',
         subtitle: isFirst
-          ? `${pluralize(gazetteerPlaces.length, 'documented locality', 'documented localities')} · Numbered markers (1–${migrationPlate.stopCount}) correspond to the Migration Atlas (p. {{ATLAS_PG}})`
+          ? `${pluralize(gazetteerPlaces.length, 'documented locality', 'documented localities')} · Numbered markers (1–${migrationPlate.stopCount}) correspond to the Migration Atlas (p.\u00A0{{ATLAS_PG}})`
           : `${restoreNordicPlaceDiacritics(chunk[0]?.name ?? '')}–${restoreNordicPlaceDiacritics(chunk[chunk.length - 1]?.name ?? '')} · Localities ${chunkStartNum}–${chunkEndNum} of ${gazetteerPlaces.length}`,
         lines: chunk.map((pl) => {
           const stopNum = migrationPlate.stopNumberByPlaceId.get(pl.id);
@@ -2363,9 +2364,9 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
   const normalizeIndexTerm = (term: string, category: 'person' | 'place'): string => {
     let out = restoreNordicPlaceDiacritics(term);
     if (category === 'person') {
-      if (/^Unknown,\s*(.+)$/i.test(out)) {
-        const given = out.replace(/^Unknown,\s*/i, '').trim();
-        out = given === 'Maja' ? 'Maja (1747–1815)' : `${given} (surname unknown)`;
+      if (/^(?:Unknown|UNK),\s*(.+)$/i.test(out)) {
+        const given = out.replace(/^(?:Unknown|UNK),\s*/i, '').trim();
+        out = given === 'Maja' ? 'Maja (1747–1815)' : `${given} (—)`;
       }
       out = out
         .replace(/\bHogkull\b/g, 'Högkull')

@@ -70,7 +70,7 @@ export const ARCHIVAL_WALL_PRINT_SIZES: Readonly<Record<ArchivalWallPrintSize, A
     heightIn: 24,
     widthPx: 1800,
     heightPx: 2400,
-    label: '18" × 24" Gallery Frame',
+    label: '18″ × 24″ Gallery Frame',
   },
   '24x36': {
     id: '24x36',
@@ -78,7 +78,7 @@ export const ARCHIVAL_WALL_PRINT_SIZES: Readonly<Record<ArchivalWallPrintSize, A
     heightIn: 36,
     widthPx: 2400,
     heightPx: 3600,
-    label: '24" × 36" Vertical Roll',
+    label: '24″ × 36″ Vertical Roll',
   },
   '36x24': {
     id: '36x24',
@@ -86,7 +86,7 @@ export const ARCHIVAL_WALL_PRINT_SIZES: Readonly<Record<ArchivalWallPrintSize, A
     heightIn: 24,
     widthPx: 3600,
     heightPx: 2400,
-    label: '36" × 24" Landscape Sheet',
+    label: '36″ × 24″ Landscape Sheet',
   },
   '30x30': {
     id: '30x30',
@@ -94,7 +94,7 @@ export const ARCHIVAL_WALL_PRINT_SIZES: Readonly<Record<ArchivalWallPrintSize, A
     heightIn: 30,
     widthPx: 3000,
     heightPx: 3000,
-    label: '30" × 30" Square Plate',
+    label: '30″ × 30″ Square Plate',
   },
   '48x30': {
     id: '48x30',
@@ -102,7 +102,7 @@ export const ARCHIVAL_WALL_PRINT_SIZES: Readonly<Record<ArchivalWallPrintSize, A
     heightIn: 30,
     widthPx: 4800,
     heightPx: 3000,
-    label: '48" × 30" Panoramic Atlas',
+    label: '48″ × 30″ Panoramic Atlas',
   },
   a2: {
     id: 'a2',
@@ -110,7 +110,7 @@ export const ARCHIVAL_WALL_PRINT_SIZES: Readonly<Record<ArchivalWallPrintSize, A
     heightIn: 23.39,
     widthPx: 1654,
     heightPx: 2339,
-    label: 'A2 Archival Sheet (420 × 594 mm)',
+    label: 'A2 Archival Sheet (420 × 594\u00A0mm)',
   },
 };
 
@@ -130,7 +130,7 @@ export const ARCHIVAL_WALL_PRINT_PRESETS: readonly ArchivalWallPrintPresetMeta[]
     plateNumber: 'I',
     title: 'Roll of Descent',
     subtitle: 'Illuminated vertical pedigree scroll with medallion cameos and marginalia',
-    historicalInspiration: 'After the 15th-century Canterbury Roll & UPenn Ms. Roll 1066',
+    historicalInspiration: 'After the fifteenth-century Canterbury Roll & UPenn Ms. Roll 1066',
     recommendedSize: '24x36',
     defaultPalette: 'parchment',
     darkTheme: false,
@@ -150,7 +150,7 @@ export const ARCHIVAL_WALL_PRINT_PRESETS: readonly ArchivalWallPrintPresetMeta[]
     plateNumber: 'III',
     title: 'Celestial Ahnentafel',
     subtitle: 'Nocturnal indigo & brass orbital astrolabe centered on a focal union',
-    historicalInspiration: 'After 18th-c. German Ahnentafeln & Cellarius Celestial Atlases',
+    historicalInspiration: 'After eighteenth-century German Ahnentafeln & Cellarius Celestial Atlases',
     recommendedSize: '30x30',
     defaultPalette: 'nocturne',
     darkTheme: true,

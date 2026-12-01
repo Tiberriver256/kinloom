@@ -763,8 +763,8 @@ describe('Archival Wall Prints engine (@kinloom/core/prints)', () => {
     expect(shortName('The Lincoln & Todd Family Archive', 28)).toContain('Lincoln');
     expect(shortTitle('Superlongunbrokenwordtitle', 12)).toContain('…');
     expect(formatLifespan(1850, 1850, false, false)).toBe('1850');
-    expect(formatLifespan(1850, null, true, false)).toBe('c.1850–?');
-    expect(formatLifespan(null, 1900, false, true)).toBe('?–c.1900');
+    expect(formatLifespan(1850, null, true, false)).toBe('c.\u00A01850–?');
+    expect(formatLifespan(null, 1900, false, true)).toBe('?–c.\u00A01900');
     expect(formatLifespan(null, null, false, false)).toBe('Dates unrecorded');
     expect(formatYearSpan(1850, 1850)).toBe('1850');
     expect(formatYearSpan(1850, null)).toBe('From 1850');
@@ -1596,7 +1596,7 @@ describe('145-person 7-generation stress topology, typographic craft, and prepar
     });
     expect(roll.svg).toContain('“New');
     expect(roll.svg).toContain('Groningen” —');
-    expect(roll.svg).toContain('‘55');
+    expect(roll.svg).toContain('’55');
     expect(roll.svg).toContain('weaver’s');
   });
 

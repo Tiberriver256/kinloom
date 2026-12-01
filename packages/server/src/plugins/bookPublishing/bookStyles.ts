@@ -76,7 +76,7 @@ export function renderBookCoverHtml(params: BookCoverRenderParams): string {
   const cleanColophon = typographize(params.colophonNotice);
   const cleanSummary = typographize(
     params.editorialSummary ??
-      `An archival family monograph preserving documented biographies, primary records, historic places, and lineage plates of the ${params.familyName} archive.`
+      `An archival family monograph preserving documented biographies, original records, historic places, and lineage plates of the ${params.familyName} archive.`
   );
 
   const spineTitle = cleanTitle.toUpperCase();

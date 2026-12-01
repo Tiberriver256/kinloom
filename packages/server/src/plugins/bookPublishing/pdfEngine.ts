@@ -1096,7 +1096,7 @@ function buildCoverSpreadStream(doc: CompiledBookDocument, dims: CoverDimensions
   );
   by -= 22;
 
-  const summaryProse = `This hardcover archival monograph preserves ${doc.report.counts.includedPeople} documented lives, ${doc.report.counts.includedEvents} life events, ${doc.report.counts.includedPlaces} historic localities, and ${doc.report.counts.includedSources} primary archival sources of the ${doc.report.familyName} archive.`;
+  const summaryProse = `This hardcover archival monograph preserves ${doc.report.counts.includedPeople} documented lives, ${doc.report.counts.includedEvents} life events, ${doc.report.counts.includedPlaces} historic localities, and ${doc.report.counts.includedSources} archival sources of the ${doc.report.familyName} archive.`;
   for (const sl of wrapTextToWidth(summaryProse, 'F1', 10, bw)) {
     drawText(ops, { text: sl, font: 'F1', sizePt: 10, x: bx, y: by, rgb: PARCHMENT });
     by -= 15;
@@ -1237,7 +1237,7 @@ export function createDeterministicPdfRenderer(): PdfRendererPort {
       return buildPdfDocumentBytes({
         title: `${doc.report.title} — Hardcover Casewrap Cover`,
         author: doc.report.familyName,
-        subject: `SKU ${dims.providerSku} · Spine ${dims.spineWidthIn} in`,
+        subject: `SKU ${dims.providerSku} · Spine ${dims.spineWidthIn}\u00A0in.`,
         pages: [
           {
             mediaBox,

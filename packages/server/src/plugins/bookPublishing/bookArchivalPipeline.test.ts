@@ -1523,7 +1523,7 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
 
     expect(formatArchivalDate('../1850')).toBe('Before 1850');
     expect(formatArchivalDate('1850/..')).toBe('After 1850');
-    expect(formatArchivalDate('1850~')).toBe('c. 1850');
+    expect(formatArchivalDate('1850~')).toBe('c.\u00A01850');
     expect(formatArchivalDate('1850?')).toBe('1850?');
     expect(formatArchivalDate('1850-04?')).toBe('April 1850 (uncertain)');
     expect(formatArchivalDate('1850-04-12?')).toBe('12 April 1850 (uncertain)');

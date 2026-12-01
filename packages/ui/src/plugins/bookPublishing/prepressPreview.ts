@@ -18,7 +18,7 @@ export interface UiPrepressTrimSpec {
 export const UI_PREPRESS_TRIM_SPECS: Readonly<Record<UiBookTrimPresetId, UiPrepressTrimSpec>> = {
   'us-letter-landscape': {
     id: 'us-letter-landscape',
-    shortLabel: '11 × 8.5 in',
+    shortLabel: '11 × 8.5\u00A0in.',
     trimWidthIn: 11.0,
     trimHeightIn: 8.5,
     luluTrimToken: '1100X0850',
@@ -26,7 +26,7 @@ export const UI_PREPRESS_TRIM_SPECS: Readonly<Record<UiBookTrimPresetId, UiPrepr
   },
   'a4-landscape': {
     id: 'a4-landscape',
-    shortLabel: '11.69 × 8.27 in',
+    shortLabel: '11.69 × 8.27\u00A0in.',
     trimWidthIn: 11.69,
     trimHeightIn: 8.27,
     luluTrimToken: '1169X0827',
@@ -34,7 +34,7 @@ export const UI_PREPRESS_TRIM_SPECS: Readonly<Record<UiBookTrimPresetId, UiPrepr
   },
   'photo-10x8-landscape': {
     id: 'photo-10x8-landscape',
-    shortLabel: '10 × 8 in',
+    shortLabel: '10 × 8\u00A0in.',
     trimWidthIn: 10.0,
     trimHeightIn: 8.0,
     luluTrimToken: '1000X0800',
@@ -42,7 +42,7 @@ export const UI_PREPRESS_TRIM_SPECS: Readonly<Record<UiBookTrimPresetId, UiPrepr
   },
   'small-9x7-landscape': {
     id: 'small-9x7-landscape',
-    shortLabel: '9 × 7 in',
+    shortLabel: '9 × 7\u00A0in.',
     trimWidthIn: 9.0,
     trimHeightIn: 7.0,
     luluTrimToken: '0900X0700',
@@ -50,7 +50,7 @@ export const UI_PREPRESS_TRIM_SPECS: Readonly<Record<UiBookTrimPresetId, UiPrepr
   },
   'quarto-8.5x11': {
     id: 'quarto-8.5x11',
-    shortLabel: '8.5 × 11 in',
+    shortLabel: '8.5 × 11\u00A0in.',
     trimWidthIn: 8.5,
     trimHeightIn: 11.0,
     luluTrimToken: '0850X1100',
@@ -58,7 +58,7 @@ export const UI_PREPRESS_TRIM_SPECS: Readonly<Record<UiBookTrimPresetId, UiPrepr
   },
   'trade-6x9': {
     id: 'trade-6x9',
-    shortLabel: '6 × 9 in',
+    shortLabel: '6 × 9\u00A0in.',
     trimWidthIn: 6.0,
     trimHeightIn: 9.0,
     luluTrimToken: '0600X0900',
