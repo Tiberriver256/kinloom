@@ -69,10 +69,16 @@ export function formatYearSpan(
   return `${start}–${end}`;
 }
 
+const MINUS_SIGN = '−';
+const PRIME = '′';
+const DOUBLE_PRIME = '″';
+
+export type GeographicCoordinateStyle = 'decimal' | 'dms' | 'dms-prime' | 'signed-decimal' | 'signed-dms';
+
 export function formatGeographicCoordinates(
   lat: number,
   lng: number,
-  style: 'decimal' | 'dms' = 'decimal'
+  style: GeographicCoordinateStyle = 'decimal'
 ): string {
   const safeLat = Number.isFinite(lat) ? Math.max(-90, Math.min(90, lat)) : 0;
   const safeLng = Number.isFinite(lng) ? Math.max(-180, Math.min(180, lng)) : 0;
@@ -83,7 +89,12 @@ export function formatGeographicCoordinates(
     return `${Math.abs(safeLat).toFixed(2)}°${latHemi}, ${Math.abs(safeLng).toFixed(2)}°${lngHemi}`;
   }
 
-  const toDms = (absVal: number): string => {
+  if (style === 'signed-decimal') {
+    const fmtSigned = (val: number): string => `${val < 0 ? MINUS_SIGN : ''}${Math.abs(val).toFixed(2)}°`;
+    return `${fmtSigned(safeLat)}, ${fmtSigned(safeLng)}`;
+  }
+
+  const toDms = (absVal: number, minMark: string, secMark: string, spaced = false): string => {
     const totalSeconds = Math.round(absVal * 3600);
     const deg = Math.floor(totalSeconds / 3600);
     const rem = totalSeconds % 3600;
@@ -91,19 +102,45 @@ export function formatGeographicCoordinates(
     const sec = rem % 60;
     const mm = String(min).padStart(2, '0');
     const ss = String(sec).padStart(2, '0');
-    return `${deg}°${mm}'${ss}"`;
+    return spaced ? `${deg}° ${mm}${minMark} ${ss}${secMark}` : `${deg}°${mm}${minMark}${ss}${secMark}`;
   };
 
-  return `${toDms(Math.abs(safeLat))}${latHemi}, ${toDms(Math.abs(safeLng))}${lngHemi}`;
+  if (style === 'dms-prime') {
+    return `${toDms(Math.abs(safeLat), PRIME, DOUBLE_PRIME)}${latHemi}, ${toDms(Math.abs(safeLng), PRIME, DOUBLE_PRIME)}${lngHemi}`;
+  }
+
+  if (style === 'signed-dms') {
+    const fmtSignedDms = (val: number): string =>
+      `${val < 0 ? MINUS_SIGN : ''}${toDms(Math.abs(val), PRIME, DOUBLE_PRIME, true)}`;
+    return `${fmtSignedDms(safeLat)}, ${fmtSignedDms(safeLng)}`;
+  }
+
+  return `${toDms(Math.abs(safeLat), "'", '"')}${latHemi}, ${toDms(Math.abs(safeLng), "'", '"')}${lngHemi}`;
 }
 
-const COORDINATE_TOKEN_RE =
-  /\b\d{1,3}°(?:\s*\d{1,2}'(?:\s*\d{1,2}(?:\.\d+)?")?)?\s*[NSEW]\b|\b\d{1,3}(?:\.\d+)?°\s*[NSEW]\b/g;
+const COORDINATE_OR_MEASURE_RE =
+  /(?:[-−]?\d{1,3}°(?:\s*\d{1,2}['′](?:\s*\d{1,2}(?:\.\d+)?["″])?)?(?:\s*[NSEW]\b)?|[-−]?\d{1,3}(?:\.\d+)?°(?:\s*[NSEW]\b)?|\b\d{1,3}['′](?:\s*\d{1,2}(?:\.\d+)?["″])?)/g;
+
+function normalizeProtectedCoordinateToken(token: string): string {
+  if (token.startsWith('-') && token.includes('°')) {
+    return `${MINUS_SIGN}${token.slice(1)}`;
+  }
+  return token;
+}
 
 function smartenProseSegment(segment: string): string {
   return segment
     .replaceAll('...', '…')
+    .replaceAll(/(?<!-)--(?!-)/g, '—')
+    .replaceAll(/\b(between)\s+(\d{4})\s*[-–]\s*(\d{2,4})\b/gi, '$1 $2 and $3')
+    .replaceAll(/\b(from)\s+(\d{4})\s*[-–]\s*(\d{2,4})\b/gi, '$1 $2 to $3')
     .replaceAll(/\b(\d{4})-(\d{2,4})\b/g, '$1–$2')
+    .replaceAll(/\b(1\d{2}0|20\d0)'s\b/g, '$1s')
+    .replaceAll(/\bB\.C\.E\.(?=\s|$|[),.;:])/g, 'BCE')
+    .replaceAll(/\bC\.E\.(?=\s|$|[),.;:])/g, 'CE')
+    .replaceAll(/\bB\.C\.(?=\s|$|[),.;:])/g, 'BC')
+    .replaceAll(/\bA\.D\.(?=\s|$|[),.;:])/g, 'AD')
+    .replaceAll(/\b(\d{1,4})\s+AD\b/g, 'AD $1')
     .replaceAll(/(^|[\s([—–])"(?=\S)/g, '$1“')
     .replaceAll('"', '”')
     .replaceAll(/([\p{L}\p{N}])'([\p{L}\p{N}])/gu, '$1’$2')
@@ -114,7 +151,8 @@ function smartenProseSegment(segment: string): string {
 
 /**
  * Formats prose with curly quotes/apostrophes, typographic en-dashes on year ranges,
- * and Unicode ellipses while strictly preserving straight primes (°, ', ") on coordinates.
+ * period-free era designations, and Unicode ellipses while strictly preserving straight
+ * primes (°, ', ", ′, ″) and minus signs (−) on coordinates and measurements.
  */
 export function formatArchivalProse(text: string): string {
   if (!text) {
@@ -122,13 +160,13 @@ export function formatArchivalProse(text: string): string {
   }
   let result = '';
   let lastIndex = 0;
-  COORDINATE_TOKEN_RE.lastIndex = 0;
-  for (const match of text.matchAll(COORDINATE_TOKEN_RE)) {
+  COORDINATE_OR_MEASURE_RE.lastIndex = 0;
+  for (const match of text.matchAll(COORDINATE_OR_MEASURE_RE)) {
     const idx = match.index ?? 0;
     if (idx > lastIndex) {
       result += smartenProseSegment(text.slice(lastIndex, idx));
     }
-    result += match[0];
+    result += normalizeProtectedCoordinateToken(match[0]);
     lastIndex = idx + match[0].length;
   }
   if (lastIndex < text.length) {
@@ -185,7 +223,8 @@ export function truncateAtWordBoundary(text: string, maxLength = 185): string {
   return `${stripped}…`;
 }
 
-const COMMON_ABBREVIATION_END_RE = /(?:^|[\s(])(?:U\.S|D\.C|St|Jr|Sr|Capt|Col|Rev|Dr|c)\.$/i;
+const COMMON_ABBREVIATION_END_RE =
+  /(?:^|[\s(])(?:U\.S|U\.K|D\.C|St|Jr|Sr|Mr|Mrs|Ms|Hon|Gov|Gen|Col|Capt|Lt|Sgt|Rev|Dr|Prof|c|ca|est|calc|bef|aft)\.$/i;
 
 export function extractFirstSentence(text: string): string {
   const trimmed = text.trim();

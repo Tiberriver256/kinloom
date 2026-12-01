@@ -549,7 +549,7 @@ describe('PlacePage Front Door header, URL state sync, Gantt hairlines, DMS coor
 
     expect(pageEl.textContent).toContain('1\u00A0relative · 1850–1880');
     expect(pageEl.textContent).toContain(`39°46'48"N, 89°39'00"W`);
-    expect(pageEl.textContent).toContain(`Lincoln’s home from 1837–1861… near 39°46'48"N, 89°39'00"W`);
+    expect(pageEl.textContent).toContain(`Lincoln’s home from 1837 to 1861… near 39°46'48"N, 89°39'00"W`);
     expect(pageEl.textContent).not.toContain('1850 — 1880');
 
     const radiusBtn = [...pageEl.querySelectorAll<HTMLButtonElement>('button')].find(

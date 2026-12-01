@@ -509,6 +509,7 @@
   font-size: var(--text-2xs);
   font-feature-settings: "case" 1;
   letter-spacing: 0.05em;
+  text-transform: uppercase;
 }
 
 .map-stop-header-actions {

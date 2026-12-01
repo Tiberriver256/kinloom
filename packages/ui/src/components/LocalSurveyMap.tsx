@@ -281,7 +281,11 @@ const LocalSurveyMapComponent: React.FC<LocalSurveyMapProps> = ({
         viewBox={`0 0 ${width} ${height}`}
         width="100%"
         role="group"
-        aria-label={`Geographic survey map centered on ${center.full_name} with ${totalNeighborCount} nearby archived places`}
+        aria-label={
+          totalNeighborCount > 0
+            ? `Survey map centered on ${center.full_name} with ${totalNeighborCount} nearby archived ${totalNeighborCount === 1 ? 'place' : 'places'}`
+            : `Survey map centered on ${center.full_name}`
+        }
       >
         {Array.from({ length: compact || isNarrow ? 3 : 5 }).map((_, i) => {
           const x = ((i + 1) / (compact || isNarrow ? 4 : 6)) * width;
@@ -395,7 +399,7 @@ const LocalSurveyMapComponent: React.FC<LocalSurveyMapProps> = ({
               role="button"
               className={joinClasses('survey-neighbor-pin', cls(surveyMapStyles, 'survey-interactive-pin'))}
               tabIndex={0}
-              aria-label={`${m.place.full_name}, ${m.distanceMiles} miles away`}
+              aria-label={`${m.place.full_name}, ${m.distanceMiles === 1 ? '1 mile' : `${m.distanceMiles} miles`} away`}
               onClick={() => {
                 void navigate(`/place/${m.place.slug}`);
               }}
@@ -457,7 +461,7 @@ const LocalSurveyMapComponent: React.FC<LocalSurveyMapProps> = ({
               role="button"
               className={joinClasses('survey-edge-badge', cls(surveyMapStyles, 'survey-interactive-pin'))}
               tabIndex={0}
-              aria-label={`${badge.indicator.place.full_name}, ${badge.indicator.distanceMiles} miles ${badge.indicator.cardinal}`}
+              aria-label={`${badge.indicator.place.full_name}, ${badge.indicator.distanceMiles === 1 ? '1 mile' : `${badge.indicator.distanceMiles} miles`} ${badge.indicator.cardinal}`}
               onClick={() => {
                 void navigate(`/place/${badge.indicator.place.slug}`);
               }}

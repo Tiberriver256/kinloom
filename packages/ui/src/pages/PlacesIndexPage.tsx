@@ -367,7 +367,7 @@ export const PlacesIndexPage: React.FC = () => {
               <EmptyStateNotice
                 title={
                   directory.length === 0
-                    ? 'No documented places have been added to this archive yet.'
+                    ? 'This archive has no documented places yet.'
                     : KINLOOM_VOCABULARY.place.emptyPlacesFilter
                 }
                 action={
