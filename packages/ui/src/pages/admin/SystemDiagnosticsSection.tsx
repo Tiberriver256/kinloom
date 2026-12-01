@@ -249,8 +249,8 @@ export const SystemDiagnosticsSection: React.FC<SystemDiagnosticsSectionProps> =
           </h2>
           <p className={cx(diagStyles, 'diag-subtitle')}>
             Strictly redacted runtime versions, storage health, configuration flags, and installed plugins for
-            troubleshooting and GitHub bug reports. Zero secrets, tokens, emails, or living-person records are
-            included.
+            troubleshooting and GitHub bug reports. We exclude all secrets, tokens, emails, and living-person
+            records.
           </p>
         </div>
         {supported && (
@@ -328,7 +328,7 @@ export const SystemDiagnosticsSection: React.FC<SystemDiagnosticsSectionProps> =
 
       {!supported && (
         <p className={cx(controlStyles, 'empty-ring-note')}>
-          System diagnostics endpoint is not provided by the active admin data source.
+          The active admin data source does not provide a system diagnostics endpoint.
         </p>
       )}
 

@@ -62,7 +62,7 @@ export const MembersSection: React.FC<MembersSectionProps> = ({
               const demoteBlocked = user.role === 'admin' && (isSelf || adminCount <= 1);
               const demoteBlockedReason = isSelf
                 ? 'You cannot demote your own admin account.'
-                : 'At least one administrator is required.';
+                : 'This archive requires at least one administrator.';
               const confirmingDemote =
                 pendingConfirm?.kind === 'demote' && pendingConfirm.email === user.email;
               const isRowBusy = busyKey === `role:${user.email}`;

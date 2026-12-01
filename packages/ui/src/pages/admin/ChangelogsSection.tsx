@@ -115,7 +115,7 @@ export const ChangelogsSection: React.FC<ChangelogsSectionProps> = ({
     >
       <div className={cx(changelogStyles, 'changelog-header')}>
         <div>
-          <h2 id="admin-changelogs-heading">Changelogs &amp; What&apos;s New</h2>
+          <h2 id="admin-changelogs-heading">Changelogs &amp; What’s New</h2>
           <p className={cx(changelogStyles, 'changelog-lead')}>
             Versioned release notes for installed Kinloom modules, server plugins, and UI extensions.
           </p>

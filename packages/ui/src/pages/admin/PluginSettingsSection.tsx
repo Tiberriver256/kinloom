@@ -299,9 +299,7 @@ const PluginSettingsCard: React.FC<PluginSettingsCardProps> = ({ snapshot, onUpd
 
             {secretDraft.kind === 'cleared' && (
               <div className={cx(styles, 'plugin-secret-actions')}>
-                <span className={cx(styles, 'plugin-help-text')}>
-                  Existing secret will be removed when you save.
-                </span>
+                <span className={cx(styles, 'plugin-help-text')}>Saving removes the existing secret.</span>
                 <button
                   type="button"
                   data-field-key={field.key}
@@ -644,8 +642,9 @@ export const PluginSettingsSection: React.FC<PluginSettingsSectionProps> = ({
           Plugins &amp; Integrations
         </h2>
         <p className={cx(styles, 'plugin-settings-subtitle')}>
-          Configure active archive extensions and external integrations. API keys and secrets are write-only,
-          masked in the browser, and preserved untouched when you update other settings.
+          Configure active archive extensions and external integrations. We store API keys and secrets as
+          write-only values, mask them in the browser, and leave them untouched when you update other
+          settings.
         </p>
       </div>
       {supported && (
@@ -664,7 +663,7 @@ export const PluginSettingsSection: React.FC<PluginSettingsSectionProps> = ({
 
     {!supported && (
       <p className={cx(controlStyles, 'empty-ring-note')}>
-        Plugin settings endpoint is not provided by the active admin data source.
+        The active admin data source does not provide a plugin settings endpoint.
       </p>
     )}
 

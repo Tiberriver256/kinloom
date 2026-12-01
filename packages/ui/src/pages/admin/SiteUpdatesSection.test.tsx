@@ -306,7 +306,7 @@ describe('SiteUpdatesSection behavioral UX flows', () => {
         onRollbackUpdate={rejectStringFn}
       />
     );
-    expect(upToDateEl.textContent).toContain('Kinloom is Up to Date');
+    expect(upToDateEl.textContent).toContain('Kinloom Is Up to Date');
     expect(upToDateEl.textContent).toContain('Update to v0.91.1 stopped safely');
     await act(async () => {
       Array.from(upToDateEl.querySelectorAll('button'))
@@ -437,7 +437,7 @@ describe('SiteUpdatesSection behavioral UX flows', () => {
         onRollbackUpdate={rejectFn}
       />
     );
-    expect(staticEl.textContent).toContain('automated GitHub Pull Requests');
+    expect(staticEl.textContent).toContain('Automated GitHub Pull Requests');
     expect(staticEl.textContent).toContain('Minor — New features');
     expect(staticEl.textContent).toContain('FAIL');
     expect(staticEl.textContent).toContain('No update checkpoints yet');
@@ -474,8 +474,8 @@ describe('SiteUpdatesSection behavioral UX flows', () => {
     expect(liveNoHookEl.textContent).toContain('npx kinloom migrate --remote');
     expect(liveNoHookEl.textContent).toContain('npx wrangler deploy');
     expect(liveNoHookEl.textContent).toContain('v0.91.1');
-    expect(liveNoHookEl.textContent).not.toContain('automated GitHub Pull Requests');
-    expect(liveNoHookEl.textContent).not.toContain('This static site');
+    expect(liveNoHookEl.textContent).not.toContain('Automated GitHub Pull Requests');
+    expect(liveNoHookEl.textContent).not.toContain('this static site');
     expect(liveNoHookEl.textContent).not.toContain('Merge the open Kinloom update PR');
     expect(
       Array.from(liveNoHookEl.querySelectorAll('button')).find((b) => b.textContent === 'Update to v0.91.1')
@@ -499,9 +499,7 @@ describe('SiteUpdatesSection behavioral UX flows', () => {
     );
 
     expect(staticPagesEl.textContent).toContain('Static GitHub Pages (Auto-PR)');
-    expect(staticPagesEl.textContent).toContain(
-      'This static site is updated via automated GitHub Pull Requests'
-    );
+    expect(staticPagesEl.textContent).toContain('Automated GitHub Pull Requests update this static site');
     expect(staticPagesEl.textContent).toContain(
       'Merge the open Kinloom update PR in GitHub to upgrade to v0.91.1.'
     );

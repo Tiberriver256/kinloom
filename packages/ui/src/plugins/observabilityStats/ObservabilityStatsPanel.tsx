@@ -60,7 +60,7 @@ function formatTabularUtcDateTime(iso: string): string {
   const dd = String(parsed.getUTCDate()).padStart(2, '0');
   const hh = String(parsed.getUTCHours()).padStart(2, '0');
   const min = String(parsed.getUTCMinutes()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd} · ${hh}:${min} UTC`;
+  return `${yyyy}-${mm}-${dd} · ${hh}:${min}\u00A0UTC`;
 }
 
 function formatPrivacyModeLabel(rawMode: string): string {
@@ -681,8 +681,8 @@ export const ObservabilityStatsPanel: React.FC = () => {
               </span>
             </div>
             <p className={cx(styles, 'obs-pref-help')}>
-              Living relatives are strictly excluded from visit storage, top pages, and public badges
-              regardless of this toggle.
+              We strictly exclude living relatives from visit storage, top pages, and public badges regardless
+              of this toggle.
             </p>
           </div>
         </>

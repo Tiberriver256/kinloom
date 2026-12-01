@@ -215,8 +215,8 @@ export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
             Updates &amp; Rollback
           </h2>
           <p className={cx(styles, 'updates-subtitle')}>
-            Upgrade Kinloom directly from this panel — no GitHub write tokens needed on the server. Your
-            family archive data is automatically backed up before any change.
+            Upgrade Kinloom directly from this panel — no GitHub write tokens needed on the server. Kinloom
+            backs up your family archive data automatically before any change.
           </p>
         </div>
         <div className={cx(styles, 'updates-actions')}>
@@ -311,7 +311,7 @@ export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
                     Update Available: <span translate="no">v{release.version}</span>
                   </>
                 ) : (
-                  'Kinloom is Up to Date'
+                  'Kinloom Is Up to Date'
                 )}
               </span>
               {release && (
@@ -366,7 +366,7 @@ export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
               <p className={cx(styles, 'updates-summary')}>
                 You are running the latest verified release (
                 <span translate="no">v{updates.current_version}</span>). Click{' '}
-                <strong>Check for Updates</strong> anytime to check for new verified releases.
+                <strong>Check for Updates</strong> anytime to scan for new verified releases.
               </p>
             )}
 
@@ -448,16 +448,16 @@ export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
               (updates.deployment_mode === 'live_server' ? (
                 <p className={cx(styles, 'updates-summary')}>
                   This live Cloudflare Worker detects verified releases and runs preflight checks, but
-                  in-panel 1-click apply requires configuring a deploy hook or self-update adapter. To upgrade
-                  to <span translate="no">v{release.version}</span> via CLI, bump{' '}
+                  in-panel one-click apply requires configuring a deploy hook or self-update adapter. To
+                  upgrade to <span translate="no">v{release.version}</span> via CLI, bump{' '}
                   <code translate="no">@kinloom/*</code>, run{' '}
                   <code translate="no">npx kinloom migrate --remote</code>, and run{' '}
                   <code translate="no">npx wrangler deploy</code>.
                 </p>
               ) : (
                 <p className={cx(styles, 'updates-summary')}>
-                  This static site is updated via automated GitHub Pull Requests so your build is verified
-                  before going live. Merge the open Kinloom update PR in GitHub to upgrade to{' '}
+                  Automated GitHub Pull Requests update this static site and verify your build before it goes
+                  live. Merge the open Kinloom update PR in GitHub to upgrade to{' '}
                   <span translate="no">v{release.version}</span>.
                 </p>
               ))}
@@ -590,7 +590,7 @@ export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
           </h3>
           {updates.checkpoints.length === 0 ? (
             <p className={cx(styles, 'updates-empty')}>
-              No update checkpoints yet. A safety checkpoint is created automatically before your first
+              No update checkpoints yet. Kinloom creates a safety checkpoint automatically before your first
               update.
             </p>
           ) : (
@@ -690,9 +690,9 @@ export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
                             <td colSpan={colCount}>
                               <div className={cx(styles, 'updates-rollback-confirm')}>
                                 <div>
-                                  <strong>Restore Kinloom to v{cp.from_version}?</strong> By default, only the
-                                  Kinloom app version is rolled back so any recent family archive edits stay
-                                  intact.
+                                  <strong>Restore Kinloom to v{cp.from_version}?</strong> By default, this
+                                  rolls back only the Kinloom app version so your recent family archive edits
+                                  stay intact.
                                 </div>
                                 <label className={cx(styles, 'updates-check-row')}>
                                   <input

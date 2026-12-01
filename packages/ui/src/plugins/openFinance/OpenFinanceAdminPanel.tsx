@@ -530,7 +530,7 @@ export const OpenFinanceAdminPanel: React.FC = () => {
 
       {loadError && (
         <div className={cx(wikiPanelStyles, 'wiki-status-banner is-error')} role="alert">
-          <p>Could not load open-finance configuration: {loadError}</p>
+          <p>Could not load Open Finance configuration: {loadError}</p>
         </div>
       )}
 

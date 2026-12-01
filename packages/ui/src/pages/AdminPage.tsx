@@ -363,7 +363,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
   const handleUpdatePluginSettings = useCallback(
     async (pluginId: string, input: PluginSettingsUpdateRequest): Promise<PluginSettingsSnapshot> => {
       if (!client?.updatePluginSettings) {
-        throw new Error('Plugin settings updates are not supported by the active admin data source.');
+        throw new Error('The active admin data source does not support plugin settings updates.');
       }
       const updated = await client.updatePluginSettings(pluginId, input);
       setPluginSettings((prev) =>
@@ -428,7 +428,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
   const handleApplySiteUpdate = useCallback(
     async (input: ApplySiteUpdateRequest): Promise<SiteUpdateMutationResponse> => {
       if (!client?.applySiteUpdate) {
-        throw new Error('Site updates are not supported by the active admin data source.');
+        throw new Error('The active admin data source does not support site updates.');
       }
       const result = await client.applySiteUpdate(input);
       setSiteUpdates(result.status);
@@ -441,7 +441,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
   const handleRollbackSiteUpdate = useCallback(
     async (input: RollbackSiteUpdateRequest): Promise<SiteUpdateMutationResponse> => {
       if (!client?.rollbackSiteUpdate) {
-        throw new Error('Site rollback is not supported by the active admin data source.');
+        throw new Error('The active admin data source does not support site rollbacks.');
       }
       const result = await client.rollbackSiteUpdate(input);
       setSiteUpdates(result.status);
@@ -781,7 +781,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
           <div>
             <h1>Site Administration</h1>
             <p>
-              Manage enrolled family members, create read-only invite links, and manage access keys for
+              Manage enrolled family members, create read-only invite links, and issue access keys for
               research helpers or archive backups.
             </p>
           </div>
