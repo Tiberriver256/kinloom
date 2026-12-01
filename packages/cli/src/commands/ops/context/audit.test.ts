@@ -698,6 +698,130 @@ describe('context --audit: single-shot profile audit bundle', () => {
     expect(revRes.context.audit?.chronology.ok).toBe(false);
   });
 
+  it('avoids stated-age-drift false positives on household co-participant events while flagging subject and explicitly attributed drifts', async () => {
+    const repoDir = await makeTempArchive('kinloom-ctx-audit-coparticipant-');
+    await writeArchiveFiles(repoDir, {
+      'data/people.yaml': [
+        '- id: per_thomas_lincoln',
+        '  slug: thomas-lincoln',
+        '  full_name: Thomas Lincoln',
+        '  given_name: Thomas',
+        '  surname: Lincoln',
+        '  sex: M',
+        '  is_living: false',
+        '  birth_edtf: "1778-01-06"',
+        '  death_edtf: "1851-01-17"',
+        '- id: per_abraham_lincoln',
+        '  slug: abraham-lincoln',
+        '  full_name: Abraham Lincoln',
+        '  given_name: Abraham',
+        '  surname: Lincoln',
+        '  sex: M',
+        '  is_living: false',
+        '  birth_edtf: "1809-02-12"',
+        '  death_edtf: "1865-04-15"',
+        '- id: per_mary_todd',
+        '  slug: mary-todd',
+        '  full_name: Mary Todd Lincoln',
+        '  given_name: Mary',
+        '  surname: Todd',
+        '  sex: F',
+        '  is_living: false',
+        '  birth_edtf: "1818-12-13"',
+        '  death_edtf: "1882-07-16"',
+        '- id: per_robert_lincoln',
+        '  slug: robert-lincoln',
+        '  full_name: Robert Todd Lincoln',
+        '  given_name: Robert',
+        '  surname: Lincoln',
+        '  sex: M',
+        '  is_living: false',
+        '  birth_edtf: "1843-08-01"',
+        '  death_edtf: "1926-07-26"',
+        '',
+      ].join('\n'),
+      'data/events.yaml': [
+        '- id: evt_father_census_1850',
+        '  title: 1850 U.S. Census for Abraham Lincoln',
+        '  event_kind: residence_anchor',
+        '  edtf_date: "1850-06-01"',
+        '  summary: Abraham Lincoln, aged 37, lawyer, with Mary Todd Lincoln, 7-year-old Robert Lincoln.',
+        '  participants:',
+        '    - person_id: per_abraham_lincoln',
+        '      role: head',
+        '    - person_id: per_mary_todd',
+        '      role: spouse',
+        '    - person_id: per_robert_lincoln',
+        '      role: household',
+        '- id: evt_grandfather_census_1850',
+        '  title: 1850 U.S. Census for Thomas Lincoln',
+        '  event_kind: residence_anchor',
+        '  edtf_date: "1850-07-01"',
+        '  person_id: per_thomas_lincoln',
+        '  age: 77',
+        '  summary: "1850 Census (age 77): Enumerated in Cedar Valley with grandson Robert."',
+        '  participants:',
+        '    - person_id: per_thomas_lincoln',
+        '      role: principal',
+        '    - person_id: per_robert_lincoln',
+        '      role: subject',
+        '- id: evt_father_census_1855_explicit_child_drift',
+        '  title: 1855 State Census for Abraham Lincoln',
+        '  event_kind: residence_anchor',
+        '  edtf_date: "1855-06-01"',
+        '  summary: Abraham Lincoln, aged 46; Mary Todd, aged 36; son Robert, aged 18.',
+        '  participants:',
+        '    - person_id: per_abraham_lincoln',
+        '      role: principal',
+        '    - person_id: per_robert_lincoln',
+        '      role: household',
+        '- id: evt_robert_own_census_1880',
+        '  title: 1880 U.S. Census for Robert Todd Lincoln',
+        '  event_kind: residence_anchor',
+        '  edtf_date: "1880-06-01"',
+        '  summary: Robert Lincoln, aged 45, attorney in Chicago.',
+        '  participants:',
+        '    - person_id: per_robert_lincoln',
+        '      role: principal',
+        '',
+      ].join('\n'),
+    });
+
+    const childRes = await runContextCommand({ repoDir, personId: 'per_robert_lincoln', audit: true });
+    const childDrifts = (childRes.context.audit?.chronology.anomalies ?? []).filter(
+      (a) => a.kind === 'stated-age-drift'
+    );
+    expect(childDrifts.map((a) => ({ recordId: a.recordId, message: a.message }))).toEqual([
+      {
+        recordId: 'evt_father_census_1855_explicit_child_drift',
+        message:
+          "Event '1855 State Census for Abraham Lincoln' (1855-06-01) states age 18, drifting 7 years from expected age 11 (birth 1843-08-01) without explanation.",
+      },
+      {
+        recordId: 'evt_robert_own_census_1880',
+        message:
+          "Event '1880 U.S. Census for Robert Todd Lincoln' (1880-06-01) states age 45, drifting 9 years from expected age 36 (birth 1843-08-01) without explanation.",
+      },
+    ]);
+
+    const fatherRes = await runContextCommand({ repoDir, personId: 'per_abraham_lincoln', audit: true });
+    const fatherDrifts = (fatherRes.context.audit?.chronology.anomalies ?? []).filter(
+      (a) => a.kind === 'stated-age-drift'
+    );
+    expect(fatherDrifts.map((a) => ({ recordId: a.recordId, message: a.message }))).toEqual([
+      {
+        recordId: 'evt_father_census_1850',
+        message:
+          "Event '1850 U.S. Census for Abraham Lincoln' (1850-06-01) states age 37, drifting 4 years from expected age 41 (birth 1809-02-12) without explanation.",
+      },
+    ]);
+
+    const spouseRes = await runContextCommand({ repoDir, personId: 'per_mary_todd', audit: true });
+    expect(
+      (spouseRes.context.audit?.chronology.anomalies ?? []).filter((a) => a.kind === 'stated-age-drift')
+    ).toEqual([]);
+  });
+
   it('scans raw pre-scrub public text for living names while keeping context scrubbed and excluding deceased namesakes', async () => {
     const repoDir = await makeTempArchive('kinloom-ctx-audit-privacy-');
     await writeArchiveFiles(repoDir, {

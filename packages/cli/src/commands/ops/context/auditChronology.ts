@@ -37,6 +37,93 @@ const OTHER_HOUSEHOLD_MEMBER_RE =
 
 const DURATION_PREFIX_RE = /\b(?:for|after|within|over|nearly|about|past|last|next|every|during)\s*$/i;
 
+const PRIMARY_EVENT_SUBJECT_ROLES = new Set([
+  'subject',
+  'principal',
+  'head',
+  'head_of_household',
+  'primary',
+  'birth_subject',
+  'death_subject',
+  'deceased',
+  'decedent',
+]);
+
+const NAME_PART_SPLIT_RE = /[\s,."“”'’()]+/;
+const GENERATIONAL_OR_TITLE_TOKENS = new Set([
+  'jr',
+  'sr',
+  'ii',
+  'iii',
+  'iv',
+  'v',
+  'mr',
+  'mrs',
+  'ms',
+  'miss',
+  'dr',
+  'rev',
+  'capt',
+  'col',
+  'gen',
+  'hon',
+  'sen',
+  'st',
+]);
+const EXPLICIT_AGE_LINKING_WORDS = new Set([
+  'is',
+  'was',
+  'were',
+  'as',
+  'at',
+  'enumerated',
+  'listed',
+  'recorded',
+  'reported',
+  'shown',
+  'appears',
+  'son',
+  'daughter',
+  'child',
+  'infant',
+  'baby',
+  'wife',
+  'husband',
+  'spouse',
+  'head',
+  'brother',
+  'sister',
+  'mother',
+  'father',
+  'grandson',
+  'granddaughter',
+  'nephew',
+  'niece',
+  'stepson',
+  'stepdaughter',
+  'boarder',
+  'lodger',
+  'widow',
+  'widower',
+  'a',
+  'an',
+  'the',
+  'about',
+  'approx',
+  'approximately',
+  'ca',
+  'circa',
+]);
+const PRE_NOMINAL_AGE_RE = /(?:-year-old|\byears?\s+old|\byrs?\.?\s+old)\s*$/i;
+const POSSESSIVE_RE = /['’]s\b/i;
+const RELATION_OF_BEFORE_RE =
+  /\b(?:father|mother|parent|husband|wife|spouse|son|daughter|child|brother|sister|widow|widower|grandfather|grandmother|grandson|granddaughter|uncle|aunt|nephew|niece|cousin)\s+of\s*$/i;
+const PRE_NOMINAL_TARGET_RE =
+  /^\s+(?:(?:eldest|oldest|youngest|older|younger|infant|baby|step|adopted|foster)\s+)?(?:(?:son|daughter|child|boy|girl|brother|sister|grandson|granddaughter|nephew|niece|wife|husband|spouse)\s+)?([\p{Lu}][\p{L}'-]+)(['’]s\b)?/u;
+const WORD_TOKEN_RE = /[\p{L}]+/gu;
+const CO_PARTICIPANT_CLAUSE_RE = /(?:;|\b(?:with|and)\b)\s*([^;.]*)$/i;
+const PROPER_NAME_CLAUSE_RE = /^\s*(?:[\p{Lu}][\p{L}'-]+\.?\s+){1,3}[\p{Lu}][\p{L}'-]+\.?\s*[,(]?\s*$/u;
+
 const BIRTH_ID_RE = /(?:^|[_-])(?:birt|birth)(?:[_-]|$)/i;
 const BIRTH_TITLE_RE = /\b(birth|born)\b/i;
 const NON_PRIMARY_BIRTH_TITLE_RE =
@@ -456,45 +543,145 @@ function parseNumericAge(value: unknown): number | null {
   return null;
 }
 
-function extractTargetNameTokens(targetPerson: LooseYamlRecord): string[] {
-  const tokens = new Set<string>();
-  const addWords = (raw: unknown): void => {
+interface TargetNameProfile {
+  readonly allTokens: readonly string[];
+  readonly allTokenSet: ReadonlySet<string>;
+  readonly givenTokens: readonly string[];
+  readonly givenTokenSet: ReadonlySet<string>;
+  readonly primaryGivenLower: string;
+}
+
+function splitNameWords(raw: unknown): string[] {
+  const str = asNonEmptyString(raw).toLowerCase();
+  if (!str) {
+    return [];
+  }
+  return str
+    .split(NAME_PART_SPLIT_RE)
+    .flatMap((part) => part.split('-'))
+    .filter((part) => part.length >= 2 && !GENERATIONAL_OR_TITLE_TOKENS.has(part));
+}
+
+function buildTargetNameProfile(targetPerson: LooseYamlRecord): TargetNameProfile {
+  const allTokenSet = new Set<string>();
+  const addAllWords = (raw: unknown): void => {
     const str = asNonEmptyString(raw).toLowerCase();
     if (!str) {
       return;
     }
-    for (const part of str.split(/[\s,.-]+/)) {
+    for (const part of str.split(/[\s,."“”'’()-]+/)) {
       if (part.length >= 2) {
-        tokens.add(part);
+        allTokenSet.add(part);
       }
     }
   };
-  addWords(targetPerson['given_name']);
-  addWords(targetPerson['full_name']);
+  addAllWords(targetPerson['given_name']);
+  addAllWords(targetPerson['surname']);
+  addAllWords(targetPerson['full_name']);
   if (Array.isArray(targetPerson['alt_names'])) {
     for (const alt of targetPerson['alt_names']) {
-      addWords(alt);
+      addAllWords(alt);
     }
   }
-  return [...tokens];
+
+  const surnameTokens = new Set(splitNameWords(targetPerson['surname']));
+  const givenTokenSet = new Set<string>();
+
+  const givenWords = splitNameWords(targetPerson['given_name']);
+  if (givenWords[0] && !surnameTokens.has(givenWords[0])) {
+    givenTokenSet.add(givenWords[0]);
+  }
+
+  const fullName = asNonEmptyString(targetPerson['full_name']);
+  for (const match of fullName.matchAll(/["“'‘]([^"”'’]{2,30})["”'’]/g)) {
+    for (const word of splitNameWords(match[1])) {
+      if (!surnameTokens.has(word)) {
+        givenTokenSet.add(word);
+      }
+    }
+  }
+
+  if (givenTokenSet.size === 0) {
+    const fullWords = splitNameWords(fullName);
+    if (fullWords[0] && !surnameTokens.has(fullWords[0])) {
+      givenTokenSet.add(fullWords[0]);
+    }
+  }
+
+  if (Array.isArray(targetPerson['alt_names'])) {
+    for (const alt of targetPerson['alt_names']) {
+      const firstWord = splitNameWords(alt)[0];
+      if (firstWord && !surnameTokens.has(firstWord)) {
+        givenTokenSet.add(firstWord);
+      }
+    }
+  }
+
+  const allTokens = [...allTokenSet];
+  const givenTokens = [...givenTokenSet];
+  const rawGiven = asNonEmptyString(targetPerson['given_name']).toLowerCase();
+  const primaryGivenLower = rawGiven.split(/\s+/)[0] || givenTokens[0] || allTokens[0] || '';
+
+  return {
+    allTokens,
+    allTokenSet,
+    givenTokens,
+    givenTokenSet,
+    primaryGivenLower,
+  };
+}
+
+function escapeRegExp(value: string): string {
+  return value.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function isPrimaryEventSubject(
+  event: LooseYamlRecord,
+  personId: string,
+  targetRoles: readonly string[]
+): boolean {
+  const explicitPrimaryId = asNonEmptyString(event['person_id']);
+  if (explicitPrimaryId) {
+    return explicitPrimaryId === personId;
+  }
+
+  if (targetRoles.some((role) => PRIMARY_EVENT_SUBJECT_ROLES.has(role))) {
+    return true;
+  }
+
+  const participants = Array.isArray(event['participants']) ? event['participants'] : [];
+  const participantIds = new Set<string>();
+  for (const pt of participants) {
+    if (isPlainRecord(pt)) {
+      const pid = asNonEmptyString(pt['person_id']);
+      if (pid) {
+        participantIds.add(pid);
+      }
+    }
+  }
+
+  // Sole-participant records (such as GEDCOM CENS/RESI events with role 'resident') belong to that person.
+  return (
+    participantIds.size === 1 &&
+    participantIds.has(personId) &&
+    targetRoles.length > 0 &&
+    targetRoles.every((role) => role === '' || role === 'resident')
+  );
 }
 
 function isAttributedToOtherHouseholdMember(
   text: string,
   matchIndex: number,
   matchLength: number,
-  targetNameTokens: readonly string[],
-  targetGivenNameLower: string
+  targetNames: TargetNameProfile
 ): boolean {
   const before = text.slice(Math.max(0, matchIndex - 60), matchIndex);
-  // Isolate the local clause after sentence/clause delimiters (`;`, `.`, ` with `, ` and `)
   const clauseMatch = /(?:[;.]|\b(?:with|and)\b)\s*([^;.]*)$/i.exec(before);
   const localClause = clauseMatch ? (clauseMatch[1] ?? '') : before;
   if (OTHER_HOUSEHOLD_MEMBER_RE.test(localClause)) {
-    if (targetGivenNameLower && localClause.toLowerCase().includes(targetGivenNameLower)) {
-      // Target's own given name appears before the relation word (e.g., "Sidney Jones, son, aged 12")
+    if (targetNames.primaryGivenLower && localClause.toLowerCase().includes(targetNames.primaryGivenLower)) {
       const relIdx = localClause.search(OTHER_HOUSEHOLD_MEMBER_RE);
-      const nameIdx = localClause.toLowerCase().indexOf(targetGivenNameLower);
+      const nameIdx = localClause.toLowerCase().indexOf(targetNames.primaryGivenLower);
       if (nameIdx !== -1 && nameIdx < relIdx) {
         return false;
       }
@@ -502,7 +689,17 @@ function isAttributedToOtherHouseholdMember(
     return true;
   }
 
-  // Pre-nominal modifiers such as "7-year-old Robert T. Lincoln" or "7-year-old son"
+  const coParticipantMatch = CO_PARTICIPANT_CLAUSE_RE.exec(before);
+  if (coParticipantMatch) {
+    const coClause = coParticipantMatch[1] ?? '';
+    if (PROPER_NAME_CLAUSE_RE.test(coClause)) {
+      const clauseWords = [...coClause.matchAll(WORD_TOKEN_RE)].map((m) => m[0].toLowerCase());
+      if (clauseWords.length >= 2 && !clauseWords.some((w) => targetNames.givenTokenSet.has(w))) {
+        return true;
+      }
+    }
+  }
+
   const after = text.slice(matchIndex + matchLength, matchIndex + matchLength + 40);
   const afterRelation = /^\s+(?:[a-z]+\s+)?([a-z-]+)\b/i.exec(after);
   if (afterRelation?.[1] && OTHER_HOUSEHOLD_MEMBER_RE.test(afterRelation[1])) {
@@ -511,18 +708,95 @@ function isAttributedToOtherHouseholdMember(
   const afterProperName = /^\s+([\p{Lu}][\p{L}'-]+)/u.exec(after);
   if (afterProperName?.[1]) {
     const tokenLower = afterProperName[1].toLowerCase();
-    if (!targetNameTokens.includes(tokenLower)) {
+    if (!targetNames.allTokenSet.has(tokenLower)) {
       return true;
     }
   }
   return false;
 }
 
-function extractStatedAgesFromText(
+function isExplicitlyAttributedToTarget(
   text: string,
-  targetNameTokens: readonly string[],
-  targetGivenNameLower: string
-): number[] {
+  matchIndex: number,
+  matchLength: number,
+  targetNames: TargetNameProfile
+): boolean {
+  if (targetNames.givenTokens.length === 0) {
+    return false;
+  }
+
+  const matchedText = text.slice(matchIndex, matchIndex + matchLength);
+
+  if (PRE_NOMINAL_AGE_RE.test(matchedText)) {
+    const after = text.slice(matchIndex + matchLength, matchIndex + matchLength + 45);
+    const afterMatch = PRE_NOMINAL_TARGET_RE.exec(after);
+    if (afterMatch?.[1]) {
+      if (afterMatch[2]) {
+        return false;
+      }
+      const candidateLower = afterMatch[1].toLowerCase();
+      const candidateHead = candidateLower.split(/['’-]+/)[0] ?? '';
+      return (
+        targetNames.givenTokenSet.has(candidateLower) ||
+        (candidateHead.length >= 2 && targetNames.givenTokenSet.has(candidateHead))
+      );
+    }
+    const afterRelation = /^\s+(?:[a-z]+\s+)?([a-z-]+)\b/i.exec(after);
+    if (afterRelation?.[1] && OTHER_HOUSEHOLD_MEMBER_RE.test(afterRelation[1])) {
+      return false;
+    }
+  }
+
+  const before = text.slice(Math.max(0, matchIndex - 80), matchIndex);
+  const clauseMatch = /(?:[;.:\n]|\b(?:with|and|or)\b)\s*([^;.:\n]*)$/i.exec(before);
+  const localBefore = clauseMatch ? (clauseMatch[1] ?? '') : before;
+
+  const givenAlt = targetNames.givenTokens.map(escapeRegExp).join('|');
+  const givenRe = new RegExp(`\\b(?:${givenAlt})\\b`, 'gi');
+  let lastMatch: RegExpExecArray | null = null;
+  let m: RegExpExecArray | null;
+  while ((m = givenRe.exec(localBefore)) !== null) {
+    lastMatch = m;
+  }
+  if (!lastMatch) {
+    return false;
+  }
+
+  const beforeName = localBefore.slice(0, lastMatch.index);
+  if (RELATION_OF_BEFORE_RE.test(beforeName)) {
+    return false;
+  }
+
+  const afterName = localBefore.slice(lastMatch.index + lastMatch[0].length);
+  if (afterName.length > 40 || POSSESSIVE_RE.test(afterName) || afterName.includes(')')) {
+    return false;
+  }
+
+  let wordCount = 0;
+  for (const wordMatch of afterName.matchAll(WORD_TOKEN_RE)) {
+    wordCount += 1;
+    if (wordCount > 5) {
+      return false;
+    }
+    const word = wordMatch[0];
+    if (word.length === 1) {
+      continue;
+    }
+    const wordLower = word.toLowerCase();
+    if (!targetNames.allTokenSet.has(wordLower) && !EXPLICIT_AGE_LINKING_WORDS.has(wordLower)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function extractStatedAgesFromText(params: {
+  text: string;
+  targetNames: TargetNameProfile;
+  isPrimarySubject: boolean;
+}): number[] {
+  const { text, targetNames, isPrimarySubject } = params;
   const ages: number[] = [];
   const patterns: ReadonlyArray<{ readonly re: RegExp; readonly checkDuration: boolean }> = [
     { re: /\b(?:aged|age\s*:|age)\s+(\d{1,3})\b/gi, checkDuration: false },
@@ -553,15 +827,11 @@ function extractStatedAgesFromText(
           continue;
         }
       }
-      if (
-        isAttributedToOtherHouseholdMember(
-          text,
-          match.index,
-          match[0].length,
-          targetNameTokens,
-          targetGivenNameLower
-        )
-      ) {
+      if (isPrimarySubject) {
+        if (isAttributedToOtherHouseholdMember(text, match.index, match[0].length, targetNames)) {
+          continue;
+        }
+      } else if (!isExplicitlyAttributedToTarget(text, match.index, match[0].length, targetNames)) {
         continue;
       }
       seenIndices.add(match.index);
@@ -572,12 +842,15 @@ function extractStatedAgesFromText(
   return ages;
 }
 
-function collectEventStatedAges(
-  event: LooseYamlRecord,
-  personId: string,
-  targetNameTokens: readonly string[],
-  targetGivenNameLower: string
-): { ages: number[]; explained: boolean } {
+function collectEventStatedAges(params: {
+  event: LooseYamlRecord;
+  personId: string;
+  targetRoles: readonly string[];
+  targetNames: TargetNameProfile;
+}): { ages: number[]; explained: boolean } {
+  const { event, personId, targetRoles, targetNames } = params;
+  const isPrimarySubject = isPrimaryEventSubject(event, personId, targetRoles);
+
   const textParts = [
     asNonEmptyString(event['title']),
     asNonEmptyString(event['summary']),
@@ -588,9 +861,11 @@ function collectEventStatedAges(
   const explained = EXPLAINED_AGE_DRIFT_RE.test(combinedText);
 
   const ages = new Set<number>();
-  const directAge = parseNumericAge(event['age']) ?? parseNumericAge(event['stated_age']);
-  if (directAge !== null) {
-    ages.add(directAge);
+  if (isPrimarySubject) {
+    const directAge = parseNumericAge(event['age']) ?? parseNumericAge(event['stated_age']);
+    if (directAge !== null) {
+      ages.add(directAge);
+    }
   }
 
   const participants = Array.isArray(event['participants']) ? event['participants'] : [];
@@ -604,7 +879,7 @@ function collectEventStatedAges(
   }
 
   for (const part of textParts) {
-    for (const age of extractStatedAgesFromText(part, targetNameTokens, targetGivenNameLower)) {
+    for (const age of extractStatedAgesFromText({ text: part, targetNames, isPrimarySubject })) {
       ages.add(age);
     }
   }
@@ -670,9 +945,7 @@ export function buildChronologyAudit(params: BuildChronologyAuditParams): Contex
     });
   }
 
-  const targetNameTokens = extractTargetNameTokens(targetPerson);
-  const rawGiven = asNonEmptyString(targetPerson['given_name']).toLowerCase();
-  const targetGivenNameLower = rawGiven.split(/\s+/)[0] || targetNameTokens[0] || '';
+  const targetNames = buildTargetNameProfile(targetPerson);
 
   const eventAges: Array<{ sortMs: number; entry: ContextAuditEventAge }> = [];
   const subjectBirthEvents: Array<{
@@ -787,12 +1060,12 @@ export function buildChronologyAudit(params: BuildChronologyAuditParams): Contex
 
     // Stated census/event age drift (> 3 years without explanation)
     if (!beforeBirth && !afterDeath && years !== null) {
-      const { ages: statedAges, explained } = collectEventStatedAges(
-        ev,
+      const { ages: statedAges, explained } = collectEventStatedAges({
+        event: ev,
         personId,
-        targetNameTokens,
-        targetGivenNameLower
-      );
+        targetRoles,
+        targetNames,
+      });
       if (!explained) {
         for (const statedAge of statedAges) {
           const drift = Math.abs(statedAge - years);
