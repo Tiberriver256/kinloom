@@ -9,7 +9,7 @@ test('source inspector and multi-document source reader work end to end', async 
   // Open Source Inspector from the desktop marginalia rail on the 1850 Census event
   const censusCard = page
     .locator('article')
-    .filter({ hasText: '1850 U.S. Federal Census records the Lincoln household' })
+    .filter({ hasText: '1850 U.S. Federal Census enumerated the Lincoln household in Springfield' })
     .first();
   await expect(censusCard).toBeVisible();
   await censusCard
@@ -47,7 +47,7 @@ test('source inspector and multi-document source reader work end to end', async 
     page.waitForEvent('download'),
     reader.getByRole('button', { name: 'All Sources (.txt)' }).click(),
   ]);
-  expect(download.suggestedFilename()).toBe('lincoln-todd-family-all-primary-sources.txt');
+  expect(download.suggestedFilename()).toBe('lincoln-todd-family-all-archival-sources.txt');
 
   // Close with Escape
   await page.keyboard.press('Escape');

@@ -30,7 +30,7 @@ const RAW_CORE_TUTORIAL_CHAPTERS: readonly KinloomTutorialChapter[] = [
         id: 'nav-global-search',
         title: 'Find any record with Global Search',
         instructions:
-          'Press / or Cmd/Ctrl+K from anywhere in Kinloom to search people, places, dated events, and primary source pages.',
+          'Press / or Cmd/Ctrl+K from anywhere in Kinloom to search people, places, dated events, and archival source pages.',
         transcript:
           'Press the slash key or Command K anywhere in the archive to open Global Search. Type a surname, town, year, or source phrase to jump straight to the matching Person Profile or record page.',
         targetRoute: '/evidence',
@@ -189,7 +189,7 @@ const RAW_CORE_TUTORIAL_CHAPTERS: readonly KinloomTutorialChapter[] = [
         instructions:
           'Use Edit Page or + Add Person to update people, places, or events, attaching a primary citation or marking oral history as Family memory.',
         transcript:
-          'Editors can open Edit Page on any Person Profile, Place Profile, or event to refine dates, biographies, and Family Notes. Attach a primary source citation whenever available, or label unverified oral history as Family memory.',
+          'Editors can open Edit Page on any Person Profile, Place Profile, or event to refine dates, biographies, and Family Notes. Attach an archival source citation whenever available, or label unverified oral history as Family memory.',
         targetRoute: '/',
         targetRouteLabel: 'Open People Directory',
         highlights: [

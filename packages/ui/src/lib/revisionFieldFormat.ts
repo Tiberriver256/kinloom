@@ -33,7 +33,7 @@ const FIELD_LABEL_MAP: Readonly<Record<string, string>> = {
   date_edtf: 'Date',
   lat: 'Latitude',
   lng: 'Longitude',
-  has_primary_source: 'Primary source attached',
+  has_primary_source: 'Archival source attached',
 };
 
 function sentenceCaseKey(raw: string): string {

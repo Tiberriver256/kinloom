@@ -166,7 +166,7 @@ export const KINLOOM_VOCABULARY = {
     needsCitationTab: 'Needs Citation',
     mediaTab: 'Photos & Documents',
     sourceRegistryHeading: 'Source Registry',
-    unverifiedHeading: 'Entries Needing Primary Citation',
+    unverifiedHeading: 'Entries Needing Original Source Citation',
     mediaGalleryHeading: 'Photos & Documents',
     allMediaItems: 'All Items',
     loadMoreMedia: 'Load More Items',

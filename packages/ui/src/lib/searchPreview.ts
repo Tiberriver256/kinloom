@@ -229,7 +229,7 @@ export function buildSearchPreviewSlip(params: {
 
   return {
     kind: 'reading',
-    eyebrow: 'Primary Source',
+    eyebrow: 'Archival Source',
     title: item.title,
     lifespan: item.subtitle,
     summaryLines: ['Opens directly in the Reading Room'],

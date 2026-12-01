@@ -448,7 +448,7 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
         focalSelect.dispatchEvent(new Event('change', { bubbles: true }));
       }
     });
-    expect(container.textContent).toContain('18" × 24" Gallery Frame');
+    expect(container.textContent).toContain('18″ × 24″ Gallery Frame');
     expect(container.querySelector('[data-testid="wall-print-svg-preview"]')?.innerHTML).toContain(
       'viewBox="0 0 1800 2400"'
     );

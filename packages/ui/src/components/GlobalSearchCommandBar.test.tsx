@@ -281,7 +281,7 @@ describe('buildSearchPreviewSlip & findPreviewShortcutAction', () => {
       placesById,
       eventsById,
     });
-    expect(readingSlip?.eyebrow).toBe('Primary Source');
+    expect(readingSlip?.eyebrow).toBe('Archival Source');
     expect(readingSlip?.actions[0]?.sourceReaderTarget?.sourceId).toBe('src_deed_book');
 
     // Missing entity fallbacks

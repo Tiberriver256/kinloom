@@ -187,7 +187,7 @@ export function buildCoreOnboardingSteps(ctx: KinloomOnboardingContext): readonl
       id: 'core:viewer:read-dossier',
       title: 'Open a Person Profile',
       description:
-        'Open a Person Profile to read cited milestones, inspect a primary source scan, or play a Pronunciation Guide.',
+        'Open a Person Profile to read cited milestones, inspect an original source scan, or play a Pronunciation Guide.',
       roles: ['viewer'],
       order: 20,
       action: { kind: 'route', to: dossierRoute, label: dossierLabel },
@@ -233,7 +233,7 @@ export function buildCoreOnboardingSteps(ctx: KinloomOnboardingContext): readonl
     },
     {
       id: 'core:editor:cite-source',
-      title: 'Attach or review a primary source',
+      title: 'Attach or review an archival source',
       description: 'Inspect the Evidence audit to see uncited milestones and connect records to citations.',
       roles: ['editor'],
       order: 20,
@@ -277,7 +277,7 @@ export function buildCoreOnboardingSteps(ctx: KinloomOnboardingContext): readonl
       id: 'core:admin:seed-or-review-records',
       title: 'Confirm initial archive records',
       description:
-        'Verify that relatives and primary sources are loaded, or add your first ancestor to start the tree.',
+        'Verify that relatives and archival sources are loaded, or add your first ancestor to start the tree.',
       roles: ['admin'],
       order: 20,
       action: { kind: 'route', to: '/', label: 'Review People Directory' },

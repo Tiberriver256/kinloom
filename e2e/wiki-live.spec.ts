@@ -717,7 +717,7 @@ test('Issue #133: /invite/:token lands on Sign-In gate with subtle View without 
 
   // 1. Valid /invite/:token?next=... lands on Sign-In gate WITHOUT auto-starting a guest session
   await page.goto(inviteLandingUrl);
-  await expect(page.getByRole('heading', { name: /You've been invited to/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /You[’']ve been invited to/ })).toBeVisible();
   const guestBtn = page.getByRole('button', { name: 'View without logging in' });
   await expect(guestBtn).toBeVisible();
   const meBeforeClick = await (await page.request.get(`${wiki.baseUrl}/api/auth/me`)).json();
@@ -733,7 +733,7 @@ test('Issue #133: /invite/:token lands on Sign-In gate with subtle View without 
   const memberContext = await context.browser()!.newContext();
   const memberPage = await memberContext.newPage();
   await memberPage.goto(inviteLandingUrl);
-  await expect(memberPage.getByRole('heading', { name: /You've been invited to/ })).toBeVisible();
+  await expect(memberPage.getByRole('heading', { name: /You[’']ve been invited to/ })).toBeVisible();
   await memberPage.getByLabel('Email address').fill('invited.member.133@archive.example');
   await memberPage.getByRole('button', { name: 'Email Magic Link' }).click();
   await expect(memberPage.getByText(/Check your email for a sign-in link/i)).toBeVisible();

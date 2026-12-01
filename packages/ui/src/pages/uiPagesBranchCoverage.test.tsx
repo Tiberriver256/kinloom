@@ -2245,7 +2245,7 @@ describe('TreePage, ArchiveDataContext, and IndexPage branch coverage', () => {
         </ArchiveProvider>
       </MemoryRouter>
     );
-    expect(emptyMount.container.textContent).toContain('No people have been added');
+    expect(emptyMount.container.textContent).toContain('This archive has no people yet.');
 
     // 2. Full tree with ?focus=mabel-birch + editor mode
     const treeMount = mountEl(
@@ -2445,7 +2445,7 @@ describe('TreePage, ArchiveDataContext, and IndexPage branch coverage', () => {
         </ArchiveProvider>
       </MemoryRouter>
     );
-    expect(emptyMount.container.textContent).toContain('No people have been added');
+    expect(emptyMount.container.textContent).toContain('This archive has no people yet.');
     vi.useRealTimers();
   });
 });

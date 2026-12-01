@@ -238,11 +238,13 @@ test('evidence and sources leads discrepancy cards with h2 in 2-col desktop grid
   // Sources & Citations tab shows Source Registry cleanly separated from Needs Citation
   await page.getByRole('tab', { name: /Sources & Citations/ }).click();
   await expect(page.getByRole('heading', { name: /Source Registry/ })).toBeVisible();
-  await expect(page.getByRole('heading', { name: /Entries Needing Primary Citation/ })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: /Entries Needing Original Source Citation/ })).toHaveCount(
+    0
+  );
 
   // Needs Citation tab is its own first-class audit bucket
   await page.getByRole('tab', { name: /Needs Citation/ }).click();
-  await expect(page.getByRole('heading', { name: /Entries Needing Primary Citation/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Entries Needing Original Source Citation/ })).toBeVisible();
 
   // Photos & Documents tab
   await page.getByRole('tab', { name: /Photos & Documents/ }).click();
