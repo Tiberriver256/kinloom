@@ -8,8 +8,8 @@ Kinloom guides new visitors, editors, and administrators without blocking naviga
 
 | Audience | Persistence | Checklist Surface | Primary Focus |
 | :--- | :--- | :--- | :--- |
-| `viewer` (`anonymous` or `invite_viewer`) | Browser `localStorage` (`kinloom.onboarding.v1:<origin>`) | `IndexPage` (`/`) | Explore the tree, open a person dossier, trace the map or timeline, and open the quick guide. |
-| `editor` (signed-in member) | D1 `user_onboarding_state` via `/api/auth/me/onboarding` | `IndexPage` (`/`) | Add or edit a record, review primary sources, upload a scan, and inspect revision history. |
+| `viewer` (`anonymous` or `invite_viewer`) | Browser `localStorage` (`kinloom.onboarding.v1:<origin>`) | `IndexPage` (`/`) | Explore the tree, open a Person Profile, trace the map or timeline, and open the quick guide. |
+| `editor` (signed-in member) | D1 `user_onboarding_state` via `/api/auth/me/onboarding` | `IndexPage` (`/`) | Add or edit a record, review original sources, upload a scan, and inspect revision history. |
 | `admin` (signed-in administrator) | D1 `user_onboarding_state` via `/api/auth/me/onboarding` | `AdminPage` (`/admin`) | Verify system diagnostics, confirm initial records, create a family invite link, and review plugin settings or backup tokens. |
 
 ## Persistence and First-Login Detection

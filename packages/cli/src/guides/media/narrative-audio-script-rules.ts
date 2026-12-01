@@ -53,15 +53,15 @@ Remove archive, book and page references (Lib., DB, Vol., p./pp., Book N), autho
 | 9 May 1766 / May 9, 1766 | May ninth, 1766 |
 | 17 September | September seventeenth |
 | 1728/1732, 1724/5 | 1728 or 1732, 1724 or 1725 |
-| (1691-1784) after a name | , who lived from 1691 to 1784, |
+| (1691–1784) after a name | , who lived from 1691 to 1784, |
 | £682.5.2 | 682 pounds, 5 shillings, and 2 pence |
 | 1s. 5d. | one shilling and five pence |
 | £470 | 470 pounds (otherwise TTS says "lb") |
-| ca. / c. / b. / decd / Co. | circa or about / born / deceased / County |
+| ca. / c. / b. / decd / Co. | about / born / deceased / County |
 | Jr. / Sr. / Capt. | Junior / Senior / Captain |
 | U.S. Patent No. 6,469 | United States Patent number six thousand four hundred sixty-nine |
 | 21+ / & | twenty-one or older / and |
-| "Zero primary records…" | "No primary records…" |
+| "Zero original records…" | "No original records…" |
 
 - **Record spellings in quotes:** use the modern spelling of the name and state the fact directly. Don't put quotation marks around record wording.
 - **Legal terms:** briefly explain an unusual term the first time it comes up ("died intestate, meaning without a will"). That's the only kind of addition allowed.

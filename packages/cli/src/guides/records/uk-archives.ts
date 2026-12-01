@@ -16,7 +16,7 @@ Search The National Archives Discovery free JSON API (wills, Chancery, local dep
 ### The National Archives (TNA) Discovery API (\`tna\` / \`discovery\`)
 
 \`\`\`bash
-# Search PCC wills (PROB 11) in Norfolk for 1550-1620
+# Search PCC wills (PROB 11) in Norfolk for 1550–1620
 kinloom uk-archives tna search --query "Smith Norfolk" \\
   --collection "PROB 11" --start-date 1550 --end-date 1620 --limit 10 --json
 

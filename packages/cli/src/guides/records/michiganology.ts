@@ -67,20 +67,20 @@ Collections and their live URLs:
 
 | Collection | URL |
 |---|---|
-| Death Certificates, 1897-1952 | \`https://michigan.access.preservica.com/death-certificates-1897-1952/\` |
-| Michigan State Census, 1827-1894 | \`https://michigan.access.preservica.com/michigan-state-census/\` |
+| Death Certificates, 1897–1952 | \`https://michigan.access.preservica.com/death-certificates-1897-1952/\` |
+| Michigan State Census, 1827–1894 | \`https://michigan.access.preservica.com/michigan-state-census/\` |
 | Naturalization Records | \`https://michigan.access.preservica.com/naturalization-records/\` |
 | World War I, Service Cards | \`https://michigan.access.preservica.com/world-war-i-service-cards/\` |
-| Surveyor Field Notebooks, 1815-1918 | \`https://michigan.access.preservica.com/surveyor-field-notebooks/\` |
-| Surveyor Maps, 1816-1860 | \`https://michigan.access.preservica.com/surveyor-maps/\` |
-| General Photograph Collection, ca. 1860-1990 | \`https://michigan.access.preservica.com/general-photograph-collection/\` |
-| Archives of Michigan Map Collection, ca. 1810-1970 | \`https://michigan.access.preservica.com/archives-of-michigan-map-collection/\` |
-| Corporation Annual Reports, 1997-2006 | \`https://michigan.access.preservica.com/corporation-annual-reports/\` |
+| Surveyor Field Notebooks, 1815–1918 | \`https://michigan.access.preservica.com/surveyor-field-notebooks/\` |
+| Surveyor Maps, 1816–1860 | \`https://michigan.access.preservica.com/surveyor-maps/\` |
+| General Photograph Collection, ca. 1860–1990 | \`https://michigan.access.preservica.com/general-photograph-collection/\` |
+| Archives of Michigan Map Collection, ca. 1810–1970 | \`https://michigan.access.preservica.com/archives-of-michigan-map-collection/\` |
+| Corporation Annual Reports, 1997–2006 | \`https://michigan.access.preservica.com/corporation-annual-reports/\` |
 
 Collection notes:
 
-- Death certificates: the index covers 1897-1952. Per library guides (reported, not verified live), digitized certificate images are viewable for records older than 75 years; newer entries are index-only. Michigan death records 1867-1897 predate this collection; use FamilySearch for those.
-- Michigan state census schedules (1827-1894) fill gaps between federal censuses and are a strong online source for pre-1900 Michigan households.
+- Death certificates: the index covers 1897–1952. Per library guides (reported, not verified live), digitized certificate images are viewable for records older than 75 years; newer entries are index-only. Michigan death records 1867–1897 predate this collection; use FamilySearch for those.
+- Michigan state census schedules (1827–1894) fill gaps between federal censuses and are a strong online source for pre-1900 Michigan households.
 - Naturalization indexes cover 29 counties (per library guides); the actual records may need an in-person or copy request.
 - The website also has an Advanced Search page with fielded filters (Family Name, Given Name, County, Birth/Death Date, Place, and more), but it is JavaScript-driven with no stable GET pattern verified, so the CLI covers simple search only. Use the website for fielded searches.
 
@@ -101,7 +101,7 @@ Michigan residents can use the Library of Michigan's subscription databases remo
 ## Research workflow
 
 1. \`kinloom michiganology search <Surname>\` for the broad sweep; note the total count and the strongest first-page hits.
-2. Narrow on the website with Advanced Search: Family Name plus County (for example Wayne, Ingham, or Washtenaw), and filter to the Death Certificates collection for 1897-1952 deaths.
+2. Narrow on the website with Advanced Search: Family Name plus County (for example Wayne, Ingham, or Washtenaw), and filter to the Death Certificates collection for 1897–1952 deaths.
 3. Combine surname and locality (for example \`kinloom michiganology search "Lincoln Detroit"\`) when the surname alone is too noisy; simple search matches either word anywhere, so quote exact names to narrow.
 4. For pre-1897 Michigan deaths and marriages, cross-check FamilySearch Michigan collections; Michiganology's death run starts in 1897.
 5. For land and neighborhood context, pair surveyor maps and the map collection with county plat maps and atlases held in Lansing or digitized at the University of Michigan.

@@ -60,7 +60,7 @@ Other KHS online tools:
 - Civil War Governors of Kentucky Digital Documentary Edition, a KHS digital humanities project.
 - The Register, the KHS scholarly journal, is available through Project Muse and JSTOR, not free on the KHS site.
 
-What is in-person only at KHS: most manuscript collections are described in the catalog but only partly digitized. Ancestry.com Library Edition, HeritageQuest, American Periodicals 1740-1940, and the Louisville Courier-Journal 1830-1922 are free on site in the research library, not remotely. Copies can be ordered for a fee.
+What is in-person only at KHS: most manuscript collections are described in the catalog but only partly digitized. Ancestry.com Library Edition, HeritageQuest, American Periodicals 1740–1940, and the Louisville Courier-Journal 1830–1922 are free on site in the research library, not remotely. Copies can be ordered for a fee.
 
 ## Kentucky Department for Libraries and Archives (KDLA), Kentucky State Archives
 
@@ -74,7 +74,7 @@ KDLA is the state archives proper. Its e-archives hold state government records 
 kinloom ky-archives preservica Lincoln --limit 10
 \`\`\`
 
-Confederate Pension Application Packets are browsable in Preservica in numbered folders (for example packets 1526-1550, 2001-2025, 1101-1125), each packet a scanned application by a soldier or a widow, filed starting in 1912 when Kentucky began granting Confederate pensions. Search by surname to locate relevant packets, then view the scanned packet in a browser.
+Confederate Pension Application Packets are browsable in Preservica in numbered folders (for example packets 1526–1550, 2001–2025, 1101-1125), each packet a scanned application by a soldier or a widow, filed starting in 1912 when Kentucky began granting Confederate pensions. Search by surname to locate relevant packets, then view the scanned packet in a browser.
 
 ## Kentucky Secretary of State, Land Office
 
@@ -86,7 +86,7 @@ The Land Office is the repository for all Kentucky land patents, including those
 Searchable online, verified 2026-11-24:
 
 - Virginia Patent Series and Old Kentucky Patent Series: searchable by patent number or grantee. These cover patents finalized by Virginia grants before 1792 and the 7,771 Old Kentucky patents. Many patent files link to scanned color images. Related warrant databases are also searchable by name: Virginia Treasury Warrants (search by warrant number or by last name, first name), Revolutionary War Warrants, Lincoln Entries, Certificates of Settlement, and Preemption Warrants.
-- County Court Orders series: 70,241 patents, 1835-2000, the largest series. Quick search by patent number (5 digits) or book and page; advanced search by county, watercourse, grant name, survey name, survey year, and grant year. Some patent numbers 0001.0-8241.0 link to scanned images of patent files.
+- County Court Orders series: 70,241 patents, 1835–2000, the largest series. Quick search by patent number (5 digits) or book and page; advanced search by county, watercourse, grant name, survey name, survey year, and grant year. Some patent numbers 0001.0-8241.0 link to scanned images of patent files.
 - West of Tennessee River Military Patents: 242 patents, with scanned images of warrants, entries, surveys, and grants. West of Tennessee River Non-Military Patents: over 8,500 patent files with scanned images, plus a Jackson Purchase Locator.
 
 \`\`\`bash
@@ -104,7 +104,7 @@ Browser only, no machine interface: the Virginia / Old Kentucky Patent Series br
 
 ## Kentucky vital records
 
-Kentucky has no statewide vital-records database at KHS or KDLA. The University of Kentucky's Kentucky Vital Records Index covers deaths 1911-1992, marriages 1973-1993, and divorces 1973-1993. Earlier Kentucky vital events are in county records, church records, and subscription indexes. Do not expect the state archives to produce a Kentucky birth or marriage certificate. Note: the index's old URL \`http://ukcc.uky.edu/vitalrec/\` did not resolve live 2026-11-24, so no URL is given here; find the current index through the University of Kentucky Libraries site. Inferred, not verified: FamilySearch's Kentucky, Vital Record Indexes, 1911-1999 collection covers much of the same ground.
+Kentucky has no statewide vital-records database at KHS or KDLA. The University of Kentucky's Kentucky Vital Records Index covers deaths 1911–1992, marriages 1973–1993, and divorces 1973–1993. Earlier Kentucky vital events are in county records, church records, and subscription indexes. Do not expect the state archives to produce a Kentucky birth or marriage certificate. Note: the index's old URL \`http://ukcc.uky.edu/vitalrec/\` did not resolve live 2026-11-24, so no URL is given here; find the current index through the University of Kentucky Libraries site. Inferred, not verified: FamilySearch's Kentucky, Vital Record Indexes, 1911–1999 collection covers much of the same ground.
 
 ## Research workflow
 
@@ -123,7 +123,7 @@ For families migrating into Kentucky from Virginia, check repositories in this o
 - Land Office: advanced search POST and quick search by patent number returned parsed results tables through the CLI.
 - Preservica: WordPress search RSS feed returned up to 100 items per query; \`/wp-json/\` returned a Preservica "Page Not Found" page, confirming no public Preservica search API on this host.
 - Pass the Word \`https://passtheword.ky.gov/\` returned 200. The UK Vital Records Index old URL \`http://ukcc.uky.edu/vitalrec/\` did not resolve (connection failure). The Virginia / Old Kentucky Patent Series page \`vakypatentseries.aspx\` returned 200 and shows series + patent dropdowns only.
-- KDLA Preservica Confederate pension packets and Land Office patent series counts (County Court Orders 70,241 patents 1835-2000; 7,771 Old Kentucky patents) were confirmed on 2026-11-24.
+- KDLA Preservica Confederate pension packets and Land Office patent series counts (County Court Orders 70,241 patents 1835–2000; 7,771 Old Kentucky patents) were confirmed on 2026-11-24.
 
 ## Kinloom Research Package workflow
 

@@ -34,11 +34,11 @@ export const AAD_DATABASE_PRESETS: Readonly<
 > = {
   'wwii-enlistment': {
     code: 'WR26',
-    label: 'World War II Army Enlistment Records, 1938-1946',
+    label: 'World War II Army Enlistment Records, 1938–1946',
   },
   'wwii-pow': {
     code: 'WR25',
-    label: 'World War II Prisoners of War Data File, 12/7/1941 - 11/19/1946',
+    label: 'World War II Prisoners of War Data File, 7 December 1941–19 November 1946',
   },
   'korean-casualties': {
     code: 'WR28',

@@ -331,7 +331,7 @@ Add `fflate` and `sharp` to `packages/cli/package.json`. Port the remaining **12
    - Replace the `python3` synthetic PNG generator in `records.test.ts:2674` with pure Node `sharp` or `node:zlib`.
 3. **`narrative-audio` (`narrative-audio.ts` + `narrative-audio.test.ts`):**
    - Port all 5 subcommands (`list`, `extract`, `check`, `synth`, `transcribe`) using `@kinloom/cli`'s existing `yaml` package, native `fetch` (Google Cloud Text-to-Speech Chirp 3: HD + Gemini TTS/transcription), pure-TS RIFF/WAV header stripping (`DataView`), `execFile('gcloud', ...)` for ADC token/project lookup, and `execFile('ffmpeg', ...)` for PCM-to-MP3 encoding.
-   - Add full Vitest unit tests (previously missing in Python!) covering `speakDates`, `speakNumbers`, `applyNames`, `buildChirpPronunciations`, `splitToByteLimit`, `stripWavHeader`, `check` lint rules, `synth --dry-run`, mocked Chirp 3: HD + Gemini HTTP payloads, and `extensions.narrative_audio` YAML snippet output.
+   - Add full Vitest unit tests (previously missing in Python) covering `speakDates`, `speakNumbers`, `applyNames`, `buildChirpPronunciations`, `splitToByteLimit`, `stripWavHeader`, `check` lint rules, `synth --dry-run`, mocked Chirp 3: HD + Gemini HTTP payloads, and `extensions.narrative_audio` YAML snippet output.
 4. **Embedded guides (`packages/cli/src/guides/`):**
    - Author all 26 embedded guide modules plus `narrative-audio/script-rules` subguide.
    - Wire `kinloom guide [topic]`, `kinloom <cmd> --guide`, `kinloom <cmd> --help`, and `kinloom help <cmd>` in `help.ts` and `cli.ts`. Add `'guide'` to `CORE_CLI_COMMANDS` in `packages/cli/src/plugins.ts`.

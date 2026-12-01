@@ -27,7 +27,7 @@ kinloom chronam search Lincoln
 # Multi-word queries need no quotes; postal codes work for --state
 kinloom chronam search Abraham Lincoln --state IL --dates 1860/1865
 
-# Surname search narrowed to 1860-1865 (or --date-from 1860 --date-to 1865)
+# Surname search narrowed to 1860–1865 (or --date-from 1860 --date-to 1865)
 kinloom chronam search Lincoln --dates 1860/1865
 
 # Illinois papers only (server-side state facet), JSON output
