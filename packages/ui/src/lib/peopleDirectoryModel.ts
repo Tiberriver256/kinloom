@@ -187,7 +187,7 @@ export interface ResolvedArchiveFrontispiece {
 }
 
 const DEFAULT_ARCHIVE_DESCRIPTION =
-  'Primary sources, historical places, and documented lineage woven into one archive.';
+  'Original sources, historical places, and documented lineage woven into one archive.';
 
 export function formatNonBreakingCount(count: number, singular: string, plural = `${singular}s`): string {
   return `${count}\u00A0${count === 1 ? singular : plural}`;
@@ -770,7 +770,7 @@ export function formatPersonDirectoryLifespan(person: Person): string {
   if (person.birth_year === null && person.death_year === null) {
     return 'Dates unknown';
   }
-  return `${person.birth_year ?? '?'} – ${person.death_year ?? '?'}`;
+  return `${person.birth_year ?? '?'}–${person.death_year ?? '?'}`;
 }
 
 export function parseDirectoryUrlParams(

@@ -830,9 +830,9 @@ export const IndexPage: React.FC = () => {
                 <EmptyStateNotice
                   eyebrow={capabilities.canEdit ? 'Archive Setup' : 'Archive Preview'}
                   title={
-                    capabilities.canEdit ? 'Start your family archive' : 'This archive is being prepared'
+                    capabilities.canEdit ? 'Start your family archive' : 'This archive is in preparation'
                   }
-                  body="No people have been added to this archive yet. People cards link biographies, places, primary citations, and archival scans."
+                  body="This archive has no people yet. Each person card links biographies, places, original source citations, and archival scans."
                   action={
                     capabilities.canEdit ? (
                       <button

@@ -25,6 +25,9 @@ function formatKinshipPersonOption(person: {
   death_year: number | null;
 }): string {
   const trimmed = person.full_name.trim();
+  if (person.birth_year === null && person.death_year === null) {
+    return trimmed;
+  }
   const years = `${person.birth_year || '?'}–${person.death_year || '?'}`;
   if (/\(\d{4}(?:[–-]\d{4})?\)$/.test(trimmed)) {
     return trimmed.replace(/\(\d{4}(?:[–-]\d{4})?\)$/, `(${years})`);
@@ -660,7 +663,9 @@ export const KinshipPage: React.FC = () => {
                                   )}
                                   <strong>{p.full_name}</strong>
                                   <span className={cx(kinshipStyles, 'kinship-node-years')}>
-                                    {p.birth_year || '?'}–{p.death_year || '?'}
+                                    {p.birth_year === null && p.death_year === null
+                                      ? 'Dates unknown'
+                                      : `${p.birth_year || '?'}–${p.death_year || '?'}`}
                                   </span>
                                 </span>
                               </Link>
