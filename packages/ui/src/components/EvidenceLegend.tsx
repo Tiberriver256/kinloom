@@ -6,6 +6,15 @@ import { cx } from '../lib/cx.js';
 import { KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
 import styles from './EvidenceLegend.module.css';
 
+const GPS_LEGEND_DESCRIPTIONS: Readonly<Record<EpistemicTier, string>> = {
+  cited:
+    'Supported by an original, authored, or derivative source (such as a census, vital register, or county history) providing direct or indirect evidence.',
+  inferred:
+    'Recorded from family memoir or oral tradition (secondary or indeterminate information), or inferred from neighboring dated records without an original source citation.',
+  open_question:
+    'Sources disagree on a date, place, or fact, or placement rests on a broad estimate (more than 6 years). We preserve conflicting claims side by side.',
+};
+
 export interface EvidenceLegendProps {
   readonly defaultOpen?: boolean;
   readonly showRegistryLink?: boolean;
@@ -61,7 +70,8 @@ const EpistemicSwatchGlyph: React.FC<{ readonly tier: EpistemicTier }> = ({ tier
 );
 
 /**
- * Compact toggleable "How we weigh evidence" legend explaining Kinloom's 3-tier reader vocabulary.
+ * Compact toggleable "How we weigh evidence" legend explaining Kinloom's 3-tier reader vocabulary
+ * and the Genealogical Proof Standard (GPS) three-layer evidentiary taxonomy.
  */
 export const EvidenceLegend: React.FC<EvidenceLegendProps> = ({
   defaultOpen = false,
@@ -105,11 +115,29 @@ export const EvidenceLegend: React.FC<EvidenceLegendProps> = ({
                     <EpistemicSwatchGlyph tier={tier} />
                     <strong className={cx(styles, 'evidence-legend-label')}>{descriptor.label}</strong>
                   </div>
-                  <p className={cx(styles, 'evidence-legend-desc')}>{descriptor.readerDescription}</p>
+                  <p className={cx(styles, 'evidence-legend-desc')}>{GPS_LEGEND_DESCRIPTIONS[tier]}</p>
                 </li>
               );
             })}
           </ul>
+          <dl className={cx(styles, 'evidence-gps-taxonomy')}>
+            <div className={cx(styles, 'evidence-gps-row')}>
+              <dt>Sources</dt>
+              <dd>Original · Derivative · Authored</dd>
+            </div>
+            <div className={cx(styles, 'evidence-gps-row')}>
+              <dt>Information</dt>
+              <dd>Primary (firsthand) · Secondary (hearsay) · Indeterminate</dd>
+            </div>
+            <div className={cx(styles, 'evidence-gps-row')}>
+              <dt>Evidence</dt>
+              <dd>Direct · Indirect · Negative</dd>
+            </div>
+            <div className={cx(styles, 'evidence-gps-row')}>
+              <dt>Conclusions</dt>
+              <dd>Proved · Probable · Possible · Not Proved · Disproved</dd>
+            </div>
+          </dl>
           {showRegistryLink && (
             <div className={cx(styles, 'evidence-legend-footer')}>
               <Link to="/evidence" className={cx(styles, 'evidence-legend-link')}>

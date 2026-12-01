@@ -54,7 +54,7 @@ export const EvidenceDiscrepanciesTab: React.FC<EvidenceDiscrepanciesTabProps> =
         <EmptyStateNotice
           eyebrow="Conflict Preservation"
           title="No source discrepancies are recorded."
-          body="When primary sources disagree on a date, place, or spelling, Kinloom preserves both claims side by side here."
+          body="When original or derivative sources disagree on a date, place, or spelling, we preserve both claims side by side here."
         />
       ) : (
         <>
@@ -93,7 +93,7 @@ export const EvidenceDiscrepanciesTab: React.FC<EvidenceDiscrepanciesTabProps> =
 
                   <div className={cx(evidenceStyles, 'evidence-discrepancy-claims')}>
                     <span className={cx(evidenceStyles, 'evidence-discrepancy-claims-heading')}>
-                      Conflicting Claims Preserved Side-by-Side
+                      Conflicting Claims Preserved Side by Side
                     </span>
                     <ul className={cx(evidenceStyles, 'evidence-discrepancy-claims-list')}>
                       {claims.map((claim) => {

@@ -15,6 +15,26 @@ import evidenceStyles from '../EvidencePage.module.css';
 import type { MediaKindFilter } from './evidenceViewModel.js';
 import { MEDIA_KIND_FILTER_ORDER } from './evidenceViewModel.js';
 
+const PRESERVED_CAPTION_ABBREV =
+  /\b(?:ca|n\.d|in|cm|mm|ft|U\.S|D\.C|Jr|Sr|Dr|St|p|pp|fol|no|vol|ed|rev|obv)\.$/;
+
+/**
+ * Format museum tombstone captions per Getty/Met standards:
+ * - Omit terminal period on incomplete-sentence captions (preserving abbreviations and multi-sentence captions)
+ * - Use multiplication sign `×` for numeric dimensions and straight primes (`′`, `″`) for feet/inches
+ */
+function formatTombstoneCaption(raw: string): string {
+  let text = raw
+    .trim()
+    .replace(/(\d)\s*[xX]\s*(\d)/g, '$1 × $2')
+    .replace(/(\d)[“”]/g, '$1″')
+    .replace(/(\d)[‘’]/g, '$1′');
+  if (text.endsWith('.') && !PRESERVED_CAPTION_ABBREV.test(text) && !/\.\s+[A-Z]/.test(text.slice(0, -1))) {
+    text = text.slice(0, -1);
+  }
+  return text;
+}
+
 export interface EvidenceMediaTabProps {
   readonly allMedia: readonly MediaItem[];
   readonly canEdit?: boolean;
@@ -160,12 +180,14 @@ export const EvidenceMediaTab: React.FC<EvidenceMediaTabProps> = ({
                   }}
                 >
                   <div className={cx(mediaGalleryStyles, 'person-media-thumb-wrap')}>
-                    <MediaPlayer media={m} baseUrl={baseUrl} variant="preview" />
+                    <MediaPlayer media={m} baseUrl={baseUrl} variant="preview" hideRedundantAlt />
                     <span className={cx(mediaGalleryStyles, `media-kind-badge kind-${m.kind}`)}>
                       {MEDIA_KIND_LABELS[m.kind] || m.kind}
                     </span>
                   </div>
-                  <div className={cx(mediaGalleryStyles, 'person-media-caption')}>{m.caption}</div>
+                  <div className={cx(mediaGalleryStyles, 'person-media-caption')}>
+                    {formatTombstoneCaption(m.caption)}
+                  </div>
                 </button>
               ))}
             </div>
@@ -186,11 +208,11 @@ export const EvidenceMediaTab: React.FC<EvidenceMediaTabProps> = ({
           className={joinClasses(cx(layoutStyles, 'place-map-box'), cx(evidenceStyles, 'evidence-media-box'))}
         >
           <h2 className={cx(evidenceStyles, 'evidence-media-heading')}>
-            Un-digitized Photos &amp; Documents ({missingChecklistItems.length} missing of{' '}
+            Undigitized Photos &amp; Documents ({missingChecklistItems.length} missing of{' '}
             {mediaChecklist.length} cataloged)
           </h2>
           <p className={cx(evidenceStyles, 'evidence-audit-lead')}>
-            Cataloged media attachments for deceased ancestors whose image files have not yet been digitized.
+            Cataloged media attachments for deceased ancestors awaiting digitization.
           </p>
           {missingChecklistItems.length === 0 ? (
             <p className={cx(evidenceStyles, 'evidence-checklist-done')}>
@@ -275,6 +297,7 @@ export const EvidenceMediaLightbox: React.FC<EvidenceMediaLightboxProps> = ({
   }
 
   const curIdx = navMedia.findIndex((m) => m.id === lightboxItem.id);
+  const formattedCaption = formatTombstoneCaption(lightboxItem.caption);
 
   return (
     <dialog
@@ -282,7 +305,7 @@ export const EvidenceMediaLightbox: React.FC<EvidenceMediaLightboxProps> = ({
       open
       aria-modal="true"
       className={cx(overlayStyles, 'lightbox-backdrop')}
-      aria-label={lightboxItem.caption}
+      aria-label={formattedCaption}
     >
       <button
         type="button"
@@ -309,7 +332,7 @@ export const EvidenceMediaLightbox: React.FC<EvidenceMediaLightboxProps> = ({
             >
               {MEDIA_KIND_LABELS[lightboxItem.kind] || lightboxItem.kind}
             </span>
-            <strong className={cx(evidenceStyles, 'evidence-lightbox-title')}>{lightboxItem.caption}</strong>
+            <strong className={cx(evidenceStyles, 'evidence-lightbox-title')}>{formattedCaption}</strong>
           </div>
           <div className={cx(evidenceStyles, 'evidence-lightbox-actions')}>
             {navMedia.length > 1 && curIdx !== -1 && (
@@ -367,11 +390,11 @@ export const EvidenceMediaLightbox: React.FC<EvidenceMediaLightboxProps> = ({
             cx(evidenceStyles, 'evidence-lightbox-scroll')
           )}
         >
-          <MediaPlayer media={lightboxItem} baseUrl={baseUrl} variant="full" />
+          <MediaPlayer media={lightboxItem} baseUrl={baseUrl} variant="full" hideRedundantAlt />
         </div>
         {lightboxItem.provenance && (
           <div className={cx(evidenceStyles, 'evidence-lightbox-provenance')}>
-            Source file: {lightboxItem.provenance}
+            Provenance: {lightboxItem.provenance}
           </div>
         )}
       </div>

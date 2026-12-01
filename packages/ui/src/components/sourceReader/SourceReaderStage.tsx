@@ -66,7 +66,7 @@ export const SourceReaderStage: React.FC<{
         </div>
         <ArchivalImage
           src={scanSrc}
-          alt={`Scanned original page for ${currentDoc.title}, ${currentPage.label}`}
+          alt=""
           frameStyle={{ width: '100%' }}
           className={cx(readerStyles, 'scan-page-img')}
           loading="lazy"
@@ -83,6 +83,39 @@ export const SourceReaderStage: React.FC<{
             Page {safeIdx + 1} of {currentDoc.pages.length}
           </span>
         </div>
+        <details className={cx(readerStyles, 'transcript-apparatus')}>
+          <summary className={cx(readerStyles, 'transcript-apparatus-summary')}>
+            Transcription legend &amp; editorial apparatus
+          </summary>
+          <dl className={cx(readerStyles, 'transcript-apparatus-list')}>
+            <dt>Editorial layer</dt>
+            <dd>
+              Semi-diplomatic transcript (retains original spelling and capitalization, normalizes long s to
+              short s, and expands contractions in italics or brackets—distinct from a line-by-line diplomatic
+              audit or a modernized reading text).
+            </dd>
+            <dt>Document forms</dt>
+            <dd>
+              A <strong>transcript</strong> reproduces the full document verbatim; an <strong>extract</strong>{' '}
+              quotes a verbatim passage; an <strong>abstract</strong> condenses essential facts; a{' '}
+              <strong>calendar</strong> inventories holdings without full text.
+            </dd>
+            <dt>Bracket apparatus</dt>
+            <dd>
+              <code>[roman]</code> conjectural reading (<code>?</code> if doubtful) ·{' '}
+              <code>
+                [<em>italic</em>]
+              </code>{' '}
+              editorial comment · <code>‹deleted›</code> struck-through cancellation · <code>[. . .]</code>{' '}
+              unrecoverable loss · <code>[ ]</code> missing numerals.
+            </dd>
+            <dt>Manuscript codes</dt>
+            <dd>
+              Autograph Letter Signed (ALS), Letter Signed (LS), Autograph Letter (AL), Autograph Note (AN);
+              witnesses: Recipient’s Copy (RC), Draft (Dft), File Copy (FC), Letterbook (Lb).
+            </dd>
+          </dl>
+        </details>
         <pre className={cx(readerStyles, 'transcript-body')}>
           {renderHighlightedText(currentPage.text, searchTerm, cx(readerStyles, 'transcript-mark'))}
         </pre>
@@ -128,7 +161,7 @@ export const SourceReaderScanZoomDialog: React.FC<{
       <div className={cx(overlayStyles, 'scan-lightbox-scroll')}>
         <ArchivalImage
           src={scanSrc}
-          alt={`High-resolution scan of ${pageLabel}`}
+          alt=""
           loading="eager"
           frameStyle={{ width: '100%' }}
           className={joinClasses(cx(overlayStyles, 'scan-page-img-full'), cx(readerStyles, 'scan-zoom-img'))}

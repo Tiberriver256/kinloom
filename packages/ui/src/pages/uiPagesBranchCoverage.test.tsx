@@ -2552,7 +2552,7 @@ describe('SourceReaderDrawer, SourceCitationTag, and LocalSurveyMap branch cover
     act(() => {
       emptyReadingsMount.container.querySelector<HTMLButtonElement>('[data-testid="open-reader"]')?.click();
     });
-    expect(emptyReadingsMount.container.textContent).toContain('No primary source transcriptions');
+    expect(emptyReadingsMount.container.textContent).toContain('No archival transcripts');
   });
 
   it('exercises SourceCitationTag discrepancies, scan lightbox, copy states, and inspector/reader triggers', async () => {
@@ -3525,7 +3525,7 @@ describe('Wave 2 branch coverage: telemetry, evidence, audio plugin, popovers, m
       </MemoryRouter>
     );
     expect(emptyMount.container.textContent).toContain('No sources have been cataloged yet.');
-    expect(emptyMount.container.textContent).toContain('All events have primary citations.');
+    expect(emptyMount.container.textContent).toContain('All events cite an original or archival source.');
 
     // Zero unverified events when catalog has sources shows Browse Source Registry CTA
     emptyMount.rerender(

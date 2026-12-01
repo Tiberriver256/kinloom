@@ -1,4 +1,4 @@
-import type { SourceRecord } from '@kinloom/core';
+import type { EvidenceTier, SourceRecord } from '@kinloom/core';
 import { buildLibrarianCitation, formatSourceTypeLabel } from '@kinloom/core';
 import type React from 'react';
 import { Link } from 'react-router-dom';
@@ -9,6 +9,38 @@ import citationStyles from '../../styles/Citations.module.css';
 import controlStyles from '../../styles/Controls.module.css';
 import layoutStyles from '../../styles/Layout.module.css';
 import evidenceStyles from '../EvidencePage.module.css';
+
+const GPS_SOURCE_TIER_LABELS: Readonly<Record<EvidenceTier, string>> = {
+  primary: 'Original Source',
+  published: 'Authored / Published Source',
+  family: 'Authored / Family Account',
+  derivative: 'Derivative Source',
+  unverified: 'Citation Needed',
+};
+
+const MANUSCRIPT_CODE_EXPANSIONS: Readonly<Record<string, string>> = {
+  als: 'Autograph Letter Signed (ALS)',
+  autograph_letter_signed: 'Autograph Letter Signed (ALS)',
+  ls: 'Letter Signed (LS)',
+  letter_signed: 'Letter Signed (LS)',
+  al: 'Autograph Letter (AL)',
+  autograph_letter: 'Autograph Letter (AL)',
+  an: 'Autograph Note (AN)',
+  autograph_note: 'Autograph Note (AN)',
+};
+
+function formatDacsSourceTypeLabel(sourceType?: string): string {
+  const normalized = (sourceType || '').trim().toLowerCase();
+  if (!normalized) {
+    return 'Archival record';
+  }
+  const expanded = MANUSCRIPT_CODE_EXPANSIONS[normalized];
+  if (expanded) {
+    return expanded;
+  }
+  const raw = formatSourceTypeLabel(sourceType);
+  return raw.replace(/\b(Papers|Records|Collection)\b/g, (word) => word.toLowerCase());
+}
 
 export interface EvidenceSourcesTabProps {
   readonly totalSourceCount: number;
@@ -68,7 +100,7 @@ export const EvidenceSourcesTab: React.FC<EvidenceSourcesTabProps> = ({
             }
             body={
               totalSourceCount === 0
-                ? 'Catalog primary census, vital, and archival sources so every milestone links back to verifiable evidence.'
+                ? 'Catalog original census, vital, and archival sources so every milestone links back to verifiable evidence.'
                 : `No cataloged sources matched “${sourceQuery.trim()}”.`
             }
             action={
@@ -100,7 +132,7 @@ export const EvidenceSourcesTab: React.FC<EvidenceSourcesTabProps> = ({
                   <div>
                     <div className={cx(evidenceStyles, 'evidence-source-meta')}>
                       <span className={cx(citationStyles, `evidence-tier-badge tier-${cit.tier}`)}>
-                        {cit.tierLabel}
+                        {GPS_SOURCE_TIER_LABELS[cit.tier]}
                       </span>
                       {cit.author && (
                         <span className={cx(evidenceStyles, 'evidence-source-author')}>{cit.author}</span>
@@ -108,8 +140,8 @@ export const EvidenceSourcesTab: React.FC<EvidenceSourcesTabProps> = ({
                     </div>
                     <div className={cx(evidenceStyles, 'evidence-source-title')}>{cit.title}</div>
                     <div className={cx(evidenceStyles, 'evidence-source-repo')}>
-                      Repository: {cit.repository || 'Archival Collection'} ·{' '}
-                      {formatSourceTypeLabel(s.source_type)}
+                      Repository: {cit.repository || 'Archival collection'} ·{' '}
+                      {formatDacsSourceTypeLabel(s.source_type)}
                     </div>
                   </div>
                   <div className={cx(evidenceStyles, 'evidence-source-actions')}>

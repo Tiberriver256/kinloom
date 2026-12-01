@@ -38,6 +38,10 @@ export const EvidenceNeedsCitationTab: React.FC<EvidenceNeedsCitationTabProps> =
     [unverifiedEvents, uncitedQuery, peopleById]
   );
   const visibleUnverified = showAllUnverified ? matchedUnverified : matchedUnverified.slice(0, 25);
+  const unverifiedHeading = KINLOOM_VOCABULARY.evidence.unverifiedHeading.replace(
+    /\bPrimary\b/i,
+    'Original Source'
+  );
 
   return (
     <section className={cx(layoutStyles, 'place-map-box')} style={{ marginBottom: 0 }}>
@@ -48,7 +52,7 @@ export const EvidenceNeedsCitationTab: React.FC<EvidenceNeedsCitationTabProps> =
           tabIndex={-1}
           className={cx(evidenceStyles, 'evidence-section-title')}
         >
-          {KINLOOM_VOCABULARY.evidence.unverifiedHeading} ({matchedUnverified.length})
+          {unverifiedHeading} ({matchedUnverified.length})
         </h2>
         <div className={cx(evidenceStyles, 'evidence-section-controls')}>
           {unverifiedEvents.length > 0 && (
@@ -79,11 +83,11 @@ export const EvidenceNeedsCitationTab: React.FC<EvidenceNeedsCitationTabProps> =
       {unverifiedEvents.length === 0 ? (
         <EmptyStateNotice
           eyebrow="Citation Audit"
-          title="All events have primary citations."
+          title="All events cite an original or archival source."
           body={
             totalSourceCount === 0
-              ? 'Add dated milestones and catalog primary sources to track citation coverage here.'
-              : 'Every documented event currently links to at least one primary archival source.'
+              ? 'Add dated milestones and catalog original sources to track citation coverage here.'
+              : 'Every documented event links to at least one original or archival source.'
           }
           action={
             onOpenSourceRegistry && totalSourceCount > 0 ? (
@@ -96,8 +100,8 @@ export const EvidenceNeedsCitationTab: React.FC<EvidenceNeedsCitationTabProps> =
       ) : (
         <>
           <p className={cx(evidenceStyles, 'evidence-audit-lead')}>
-            Because a GEDCOM export is a container rather than a primary source, events imported without an
-            underlying census, vital, or archival citation are tracked here for primary verification.
+            Because a GEDCOM export is a derivative container rather than an original source, we track events
+            imported without an underlying census, vital, or archival citation here for source verification.
           </p>
           {matchedUnverified.length === 0 ? (
             <EmptyStateNotice
