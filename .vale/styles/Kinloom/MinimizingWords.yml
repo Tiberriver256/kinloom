@@ -1,0 +1,13 @@
+extends: existence
+message: "Avoid minimizing word '%s'; state the step directly without assuming difficulty."
+ignorecase: true
+level: warning
+tokens:
+  - simply
+  - easily
+  - just
+  - quick
+  - quickly
+  - obviously
+  - trivial
+  - trivially

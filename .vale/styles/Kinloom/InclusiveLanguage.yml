@@ -1,0 +1,17 @@
+extends: substitution
+message: "Use '%s' instead of '%s' for inclusive, bias-free language."
+ignorecase: true
+level: error
+action:
+  name: replace
+swap:
+  whitelist: allowlist
+  whitelisted: allowlisted
+  whitelisting: allowlisting
+  blacklist: denylist
+  blacklisted: denylisted
+  blacklisting: denylisting
+  sanity[- ]check: verification check
+  (?:the )?elderly: older adults
+  senior citizens?: older adults
+  wheelchair[- ]bound: uses a wheelchair

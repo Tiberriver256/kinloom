@@ -1,0 +1,8 @@
+whitelist
+blacklist
+sanity-check
+sanity check
+simply
+easily
+obviously
+trivial
