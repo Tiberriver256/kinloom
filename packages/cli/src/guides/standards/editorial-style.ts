@@ -41,11 +41,12 @@ Never use \`primary source\` or \`secondary source\` in Kinloom UI labels, badge
 
 ## Auditing Copy with \`kinloom style-audit\`
 
-Run the biography and editorial profile against narratives, person pages, and archival copy:
+Run the biography and editorial profile against narratives, person pages, and archival copy, or run \`kinloom context <personId> --audit\` for a single-shot profile audit scoped to one deceased person:
 
 \`\`\`bash
 kinloom style-audit --profile biography
 kinloom style-audit --profile biography --sarif
+kinloom context <personId> --audit
 \`\`\`
 
 ## Reference Subguides

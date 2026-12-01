@@ -191,7 +191,8 @@ Options:
   {
     name: 'context',
     category: 'ops',
-    summary: 'Dump privacy-fenced YAML context, relatives, and leads for a person',
+    summary:
+      'Dump privacy-fenced YAML context, relatives, leads, or a single-shot --audit bundle for a person',
     help: CONTEXT_HELP,
   },
   {

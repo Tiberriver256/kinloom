@@ -17,7 +17,10 @@ Select a profile matched to the content you are checking (\`all\` is the default
 kinloom style-audit
 kinloom style-audit --profile docs
 kinloom style-audit --profile biography
+kinloom context <personId> --audit
 \`\`\`
+
+Use \`kinloom context <personId> --audit\` for a single-shot profile audit combining scoped quote-aware \`style-audit\` findings with YAML line numbers, local media verification, lifespan and chronology anomaly checks, and a raw pre-scrub living-person privacy scan.
 
 | Profile | Target Content | Rules Enforced |
 | --- | --- | --- |

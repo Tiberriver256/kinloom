@@ -15,7 +15,7 @@ Options:
 
 export const CONTEXT_HELP = `Usage: kinloom context [person_id] [options]
 
-Produce a privacy-fenced single-shot research context brief for a deceased person.
+Produce a privacy-fenced single-shot research context brief (or full profile audit bundle with --audit) for a deceased person.
 
 Arguments:
   person_id              Target person ID in data/people.yaml (positional or --person)
@@ -25,6 +25,7 @@ Options:
   --repo <dir>           Archive repository root (default: current working directory)
   --ancestry-dir <dir>   Optional external facts JSON export directory (or set KINLOOM_ANCESTRY_FACTS_DIR)
   --include-family       Also include record images for confirmed-deceased children and siblings, plus live data/media.yaml items for confirmed-deceased parents, spouses, children, and siblings
+  --audit                Emit a single-shot profile audit bundle: exact YAML file:line locations, siblings, name/suffix hygiene, resolved local media paths, deterministic lifespan & chronology anomaly checks, raw pre-scrub living-person privacy scan, and scoped quote-aware style-audit findings
   --json                 Emit structured JSON instead of compact Markdown
   -h, --help             Show this help message`;
 

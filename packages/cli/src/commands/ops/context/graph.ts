@@ -163,6 +163,33 @@ export function scanTargetAndUnknownYearEvents(
   return { rawPersonEvents, unknownYearEventsByPerson };
 }
 
+function formatRelativeList(
+  idSet: ReadonlySet<string>,
+  peopleById: ReadonlyMap<string, LooseYamlRecord>,
+  privacyState: LivingPrivacyState
+): ContextRelativeListItem[] {
+  return [...idSet].toSorted().map((id) => {
+    if (privacyState.livingIds.has(id)) {
+      return REDACTED_RELATIVE_LABEL;
+    }
+    const rel = peopleById.get(id);
+    if (!rel) {
+      return {
+        id,
+        full_name: '(missing in people.yaml)',
+        lifespan: '? - ?',
+        gedcom_xref: null,
+      };
+    }
+    return {
+      id: String(rel['id']),
+      full_name: scrubText(asNonEmptyString(rel['full_name']), privacyState.livingNamePattern),
+      lifespan: formatLifespan(rel),
+      gedcom_xref: typeof rel['gedcom_xref'] === 'string' ? rel['gedcom_xref'] : null,
+    };
+  });
+}
+
 export function buildRelativesSummary(
   relativeIds: RelativeIdGroups,
   peopleById: ReadonlyMap<string, LooseYamlRecord>,
@@ -172,33 +199,19 @@ export function buildRelativesSummary(
   spouses: ContextRelativeListItem[];
   children: ContextRelativeListItem[];
 } {
-  const formatRelativeList = (idSet: ReadonlySet<string>): ContextRelativeListItem[] =>
-    [...idSet].toSorted().map((id) => {
-      if (privacyState.livingIds.has(id)) {
-        return REDACTED_RELATIVE_LABEL;
-      }
-      const rel = peopleById.get(id);
-      if (!rel) {
-        return {
-          id,
-          full_name: '(missing in people.yaml)',
-          lifespan: '? - ?',
-          gedcom_xref: null,
-        };
-      }
-      return {
-        id: String(rel['id']),
-        full_name: scrubText(asNonEmptyString(rel['full_name']), privacyState.livingNamePattern),
-        lifespan: formatLifespan(rel),
-        gedcom_xref: typeof rel['gedcom_xref'] === 'string' ? rel['gedcom_xref'] : null,
-      };
-    });
-
   return {
-    parents: formatRelativeList(relativeIds.parentIds),
-    spouses: formatRelativeList(relativeIds.spouseIds),
-    children: formatRelativeList(relativeIds.childIds),
+    parents: formatRelativeList(relativeIds.parentIds, peopleById, privacyState),
+    spouses: formatRelativeList(relativeIds.spouseIds, peopleById, privacyState),
+    children: formatRelativeList(relativeIds.childIds, peopleById, privacyState),
   };
+}
+
+export function buildSiblingsSummary(
+  siblingIds: ReadonlySet<string>,
+  peopleById: ReadonlyMap<string, LooseYamlRecord>,
+  privacyState: LivingPrivacyState
+): ContextRelativeListItem[] {
+  return formatRelativeList(siblingIds, peopleById, privacyState);
 }
 
 export function buildSanitizedKinshipEdges(
@@ -235,7 +248,7 @@ function linkedMediaPersonIds(item: LooseYamlRecord): string[] {
   return ids;
 }
 
-function eventHasLivingParticipant(event: LooseYamlRecord, livingIds: ReadonlySet<string>): boolean {
+export function eventHasLivingParticipant(event: LooseYamlRecord, livingIds: ReadonlySet<string>): boolean {
   const participants = Array.isArray(event['participants']) ? event['participants'] : [];
   return participants.some(
     (pt) => isPlainRecord(pt) && typeof pt['person_id'] === 'string' && livingIds.has(pt['person_id'])
@@ -310,13 +323,16 @@ export function collectPersonEventsAndReferences(
   return { events, personEventIds, referencedPlaceIds, referencedSourceIds };
 }
 
-export function collectPersonMedia(params: {
+/**
+ * Selects RAW pre-scrubbed media records linked to `personId` (excluding any media
+ * directly linked to a living person, which public export drops).
+ */
+export function selectRawPersonMedia(params: {
   mediaBlocks: readonly string[];
   personId: string;
   personEventIds: ReadonlySet<string>;
-  referencedSourceIds: Set<string>;
   privacyState: LivingPrivacyState;
-}): Record<string, unknown>[] {
+}): LooseYamlRecord[] {
   const candidateBlocks = params.mediaBlocks.filter((block) => {
     if (block.includes(params.personId)) {
       return true;
@@ -329,25 +345,83 @@ export function collectPersonMedia(params: {
     return false;
   });
 
-  return parseMatchingYamlBlocks(candidateBlocks)
-    .filter((item) => {
-      const linkedPeople = new Set(linkedMediaPersonIds(item));
-      for (const pid of linkedPeople) {
-        if (params.privacyState.livingIds.has(pid)) {
-          return false;
-        }
+  return parseMatchingYamlBlocks(candidateBlocks).filter((item) => {
+    const linkedPeople = new Set(linkedMediaPersonIds(item));
+    for (const pid of linkedPeople) {
+      if (params.privacyState.livingIds.has(pid)) {
+        return false;
       }
-      return (
-        linkedPeople.has(params.personId) ||
-        (typeof item['event_id'] === 'string' && params.personEventIds.has(item['event_id']))
+    }
+    return (
+      linkedPeople.has(params.personId) ||
+      (typeof item['event_id'] === 'string' && params.personEventIds.has(item['event_id']))
+    );
+  });
+}
+
+export function scrubPersonMedia(
+  rawMedia: readonly LooseYamlRecord[],
+  referencedSourceIds: Set<string>,
+  privacyState: LivingPrivacyState
+): Record<string, unknown>[] {
+  return rawMedia.map((item) => {
+    if (typeof item['source_id'] === 'string' && item['source_id']) {
+      referencedSourceIds.add(item['source_id']);
+    }
+    return scrubDeep(structuredClone(item), privacyState.livingNamePattern);
+  });
+}
+
+export function collectPersonMedia(params: {
+  mediaBlocks: readonly string[];
+  personId: string;
+  personEventIds: ReadonlySet<string>;
+  referencedSourceIds: Set<string>;
+  privacyState: LivingPrivacyState;
+}): Record<string, unknown>[] {
+  const rawMedia = selectRawPersonMedia(params);
+  return scrubPersonMedia(rawMedia, params.referencedSourceIds, params.privacyState);
+}
+
+/**
+ * Selects RAW pre-scrubbed narrative records linked to `personId`.
+ */
+export function selectRawPersonNarratives(params: {
+  narrativeBlocks: readonly string[];
+  personId: string;
+}): LooseYamlRecord[] {
+  return parseMatchingYamlBlocks(params.narrativeBlocks.filter((b) => b.includes(params.personId))).filter(
+    (nar) =>
+      nar['subject_person_id'] === params.personId ||
+      (Array.isArray(nar['person_ids']) && nar['person_ids'].includes(params.personId))
+  );
+}
+
+export function scrubPersonNarratives(
+  rawNarratives: readonly LooseYamlRecord[],
+  referencedPlaceIds: Set<string>,
+  referencedSourceIds: Set<string>,
+  privacyState: LivingPrivacyState
+): Record<string, unknown>[] {
+  return rawNarratives.map((nar) => {
+    for (const sid of Array.isArray(nar['source_ids']) ? nar['source_ids'] : []) {
+      if (typeof sid === 'string' && sid) {
+        referencedSourceIds.add(sid);
+      }
+    }
+    for (const plid of Array.isArray(nar['place_ids']) ? nar['place_ids'] : []) {
+      if (typeof plid === 'string' && plid) {
+        referencedPlaceIds.add(plid);
+      }
+    }
+    const clone = structuredClone(nar);
+    if (Array.isArray(clone['person_ids'])) {
+      clone['person_ids'] = clone['person_ids'].map((pid) =>
+        typeof pid === 'string' && privacyState.livingIds.has(pid) ? REDACTED_RELATIVE_LABEL : pid
       );
-    })
-    .map((item) => {
-      if (typeof item['source_id'] === 'string' && item['source_id']) {
-        params.referencedSourceIds.add(item['source_id']);
-      }
-      return scrubDeep(structuredClone(item), params.privacyState.livingNamePattern);
-    });
+    }
+    return scrubDeep(clone, privacyState.livingNamePattern);
+  });
 }
 
 export function collectPersonNarratives(params: {
@@ -357,31 +431,13 @@ export function collectPersonNarratives(params: {
   referencedSourceIds: Set<string>;
   privacyState: LivingPrivacyState;
 }): Record<string, unknown>[] {
-  return parseMatchingYamlBlocks(params.narrativeBlocks.filter((b) => b.includes(params.personId)))
-    .filter(
-      (nar) =>
-        nar['subject_person_id'] === params.personId ||
-        (Array.isArray(nar['person_ids']) && nar['person_ids'].includes(params.personId))
-    )
-    .map((nar) => {
-      for (const sid of Array.isArray(nar['source_ids']) ? nar['source_ids'] : []) {
-        if (typeof sid === 'string' && sid) {
-          params.referencedSourceIds.add(sid);
-        }
-      }
-      for (const plid of Array.isArray(nar['place_ids']) ? nar['place_ids'] : []) {
-        if (typeof plid === 'string' && plid) {
-          params.referencedPlaceIds.add(plid);
-        }
-      }
-      const clone = structuredClone(nar);
-      if (Array.isArray(clone['person_ids'])) {
-        clone['person_ids'] = clone['person_ids'].map((pid) =>
-          typeof pid === 'string' && params.privacyState.livingIds.has(pid) ? REDACTED_RELATIVE_LABEL : pid
-        );
-      }
-      return scrubDeep(clone, params.privacyState.livingNamePattern);
-    });
+  const rawNarratives = selectRawPersonNarratives(params);
+  return scrubPersonNarratives(
+    rawNarratives,
+    params.referencedPlaceIds,
+    params.referencedSourceIds,
+    params.privacyState
+  );
 }
 
 export function collectReferencedPlacesAndSources(params: {

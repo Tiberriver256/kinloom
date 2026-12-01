@@ -49,6 +49,7 @@ export async function runContext(rest: readonly string[], ctx: CliDispatchContex
       'ancestry-dir': { type: 'string' },
       'include-family': { type: 'boolean', default: false },
       full: { type: 'boolean', default: false },
+      audit: { type: 'boolean', default: false },
       json: { type: 'boolean', default: false },
     },
   });
@@ -59,7 +60,7 @@ export async function runContext(rest: readonly string[], ctx: CliDispatchContex
   ]);
   const result = await measureCommand(
     {
-      subcmd: 'context',
+      subcmd: values.audit ? 'context --audit' : 'context',
       personId,
       extractResultMeta: (res) => ({
         personId,
@@ -74,6 +75,7 @@ export async function runContext(rest: readonly string[], ctx: CliDispatchContex
         ancestryDir: values['ancestry-dir'],
         includeFamily: values['include-family'] || values.full,
         full: values.full,
+        audit: values.audit,
         json: values.json,
       })
   );

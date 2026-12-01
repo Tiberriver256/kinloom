@@ -7,9 +7,91 @@ import {
   parseMatchingYamlBlocks,
   splitTopLevelYamlList,
 } from '../shared/yamlScanner.js';
-import type { ArchiveYamlBlocks, LooseYamlRecord } from './types.js';
+import type { ArchiveYamlBlocks, ContextYamlLocation, LooseYamlRecord } from './types.js';
 
 export { extractYamlBlockId, parseBlocksById, parseMatchingYamlBlocks, splitTopLevelYamlList };
+
+function stripYamlQuotes(raw: string): string {
+  const trimmed = raw.trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function extractAnyYamlBlockId(block: string): string | null {
+  const fast = extractYamlBlockId(block);
+  if (fast) {
+    return fast;
+  }
+  const match = /^\s+id:\s*(.*)$/m.exec(block);
+  if (!match?.[1]) {
+    return null;
+  }
+  const cleaned = stripYamlQuotes(match[1]);
+  return cleaned.length > 0 ? cleaned : null;
+}
+
+export function extractRawYamlBlockById(blocks: readonly string[], id: string): string | null {
+  if (!id) {
+    return null;
+  }
+  for (const block of blocks) {
+    if (extractAnyYamlBlockId(block) === id) {
+      return block;
+    }
+  }
+  return null;
+}
+
+export function indexYamlBlockLocations(
+  text: string | null,
+  relFile: string
+): Map<string, ContextYamlLocation> {
+  const locations = new Map<string, ContextYamlLocation>();
+  if (!text) {
+    return locations;
+  }
+  const normalized = text.includes('\r') ? text.replaceAll('\r\n', '\n') : text;
+  const lines = normalized.split('\n');
+  const blockStarts: number[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    if (lines[i]?.startsWith('- ')) {
+      blockStarts.push(i);
+    }
+  }
+
+  for (let b = 0; b < blockStarts.length; b += 1) {
+    const startIdx = blockStarts[b];
+    if (startIdx === undefined) {
+      continue;
+    }
+    const nextStart = blockStarts[b + 1] ?? lines.length;
+    let endIdx = nextStart - 1;
+    while (endIdx > startIdx) {
+      const candidate = lines[endIdx] ?? '';
+      if (candidate.trim().length === 0 || candidate.startsWith('#')) {
+        endIdx -= 1;
+      } else {
+        break;
+      }
+    }
+    const blockSlice = lines.slice(startIdx, endIdx + 1).join('\n');
+    const id = extractAnyYamlBlockId(blockSlice);
+    if (id && !locations.has(id)) {
+      locations.set(id, {
+        file: relFile,
+        line: startIdx + 1,
+        endLine: endIdx + 1,
+      });
+    }
+  }
+
+  return locations;
+}
 
 export function isPlainRecord(value: unknown): value is LooseYamlRecord {
   return isPlainYamlRecord(value);
@@ -72,6 +154,15 @@ export async function loadArchiveYamlBlocks(repoDir: string, dataDir: string): P
 
   return {
     configText,
+    rawTexts: {
+      peopleText,
+      kinshipText,
+      eventsText,
+      placesText,
+      sourcesText,
+      mediaText,
+      narrativesText,
+    },
     peopleBlocks: splitTopLevelYamlList(peopleText),
     kinshipBlocks: splitTopLevelYamlList(kinshipText),
     eventBlocks: splitTopLevelYamlList(eventsText),

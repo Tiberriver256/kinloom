@@ -1,7 +1,11 @@
+import { formatPersonContextAuditMarkdown } from './auditFormatter.js';
 import { type PersonContextPayload, REDACTED_RELATIVE_LABEL } from './types.js';
 import { asNonEmptyString, formatLifespan } from './yamlScanner.js';
 
 export function formatPersonContextMarkdown(ctx: PersonContextPayload): string {
+  if (ctx.audit) {
+    return formatPersonContextAuditMarkdown(ctx, ctx.audit);
+  }
   const lines: string[] = [];
   const p = ctx.person;
 

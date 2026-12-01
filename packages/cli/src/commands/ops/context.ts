@@ -3,20 +3,25 @@ import path from 'node:path';
 import { type PrivacyConfig, parseKinloomConfigYaml, resolvePersonPronunciation } from '@kinloom/core';
 import { CliValidationError } from '../../errors.js';
 import { resolveAncestryContext } from './context/ancestry.js';
+import { buildContextAuditBundle } from './context/audit.js';
 import { formatPersonContextMarkdown, renderPersonContext } from './context/formatter.js';
 import {
   buildRelativesSummary,
   buildSanitizedKinshipEdges,
+  buildSiblingsSummary,
   collectPersonEventsAndReferences,
-  collectPersonMedia,
-  collectPersonNarratives,
   collectReferencedPlacesAndSources,
   collectRelativeArchiveMedia,
   resolveImmediateKinship,
   scanTargetAndUnknownYearEvents,
+  scrubPersonMedia,
+  scrubPersonNarratives,
+  selectRawPersonMedia,
+  selectRawPersonNarratives,
 } from './context/graph.js';
 import { buildLivingPrivacyState, scrubDeep, selectPeopleBlocksForContext } from './context/privacy.js';
 import type {
+  ContextAuditBundle,
   ContextCommandOptions,
   ContextCommandResult,
   LooseYamlRecord,
@@ -37,15 +42,30 @@ export {
   type ContextAncestryFact,
   type ContextAncestrySource,
   type ContextAncestrySummary,
+  type ContextAuditBundle,
+  type ContextAuditEventAge,
+  type ContextAuditLifespan,
+  type ContextAuditLocations,
+  type ContextChronologyAnomaly,
+  type ContextChronologyAnomalyKind,
+  type ContextChronologyAuditResult,
   type ContextCommandOptions,
   type ContextCommandResult,
   type ContextKinshipEdge,
+  type ContextMediaResolutionResult,
+  type ContextNameHygieneIssue,
+  type ContextNameHygieneResult,
+  type ContextPrivacyScanHit,
+  type ContextPrivacyScanResult,
   type ContextRecordImage,
   type ContextRelativeArchiveMedia,
   type ContextRelativeEntry,
   type ContextRelativeListItem,
   type ContextRelativeRecordImage,
   type ContextRelativeRelation,
+  type ContextResolvedMediaItem,
+  type ContextStyleAuditResult,
+  type ContextYamlLocation,
   type PersonContextPayload,
   REDACTED_RELATIVE_LABEL,
 } from './context/types.js';
@@ -74,6 +94,7 @@ export async function runContextCommand(options: ContextCommandOptions): Promise
     options.ancestryDir?.trim() || process.env['KINLOOM_ANCESTRY_FACTS_DIR']?.trim() || '';
   const ancestryDir = rawAncestryDir ? path.resolve(rawAncestryDir) : null;
   const includeFamily = options.includeFamily === true || options.full === true;
+  const auditMode = options.audit === true;
 
   const blocks = await loadArchiveYamlBlocks(repoDir, dataDir);
   const parsedConfig = blocks.configText ? parseKinloomConfigYaml(blocks.configText) : null;
@@ -83,7 +104,7 @@ export async function runContextCommand(options: ContextCommandOptions): Promise
   const { relevantKinship, relativeIds, allRelativeIds } = resolveImmediateKinship(
     blocks.kinshipBlocks,
     personId,
-    includeFamily
+    includeFamily || auditMode
   );
 
   const peopleBlocksToParse = selectPeopleBlocksForContext(blocks.peopleBlocks, personId, allRelativeIds);
@@ -120,7 +141,14 @@ export async function runContextCommand(options: ContextCommandOptions): Promise
     );
   }
 
-  const relatives = buildRelativesSummary(relativeIds, peopleById, privacyState);
+  const baseRelatives = buildRelativesSummary(relativeIds, peopleById, privacyState);
+  const relatives: PersonContextPayload['relatives'] = auditMode
+    ? {
+        ...baseRelatives,
+        siblings: buildSiblingsSummary(relativeIds.siblingIds, peopleById, privacyState),
+      }
+    : baseRelatives;
+
   const {
     events: personEvents,
     personEventIds,
@@ -128,21 +156,24 @@ export async function runContextCommand(options: ContextCommandOptions): Promise
     referencedSourceIds,
   } = collectPersonEventsAndReferences(rawPersonEvents, targetPerson, privacyState);
 
-  const personMedia = collectPersonMedia({
+  const rawPersonMedia = selectRawPersonMedia({
     mediaBlocks: blocks.mediaBlocks,
     personId,
     personEventIds,
-    referencedSourceIds,
     privacyState,
   });
+  const personMedia = scrubPersonMedia(rawPersonMedia, referencedSourceIds, privacyState);
 
-  const personNarratives = collectPersonNarratives({
+  const rawPersonNarratives = selectRawPersonNarratives({
     narrativeBlocks: blocks.narrativeBlocks,
     personId,
+  });
+  const personNarratives = scrubPersonNarratives(
+    rawPersonNarratives,
     referencedPlaceIds,
     referencedSourceIds,
-    privacyState,
-  });
+    privacyState
+  );
 
   const { places: referencedPlaces, sources: referencedSources } = collectReferencedPlacesAndSources({
     placeBlocks: blocks.placeBlocks,
@@ -152,7 +183,33 @@ export async function runContextCommand(options: ContextCommandOptions): Promise
     livingNamePattern: privacyState.livingNamePattern,
   });
 
+  // Living-person privacy-filter state:
+  // - `sanitizedTargetPerson` (and `personEvents`, `personMedia`, `personNarratives`, `referencedSources`)
+  //   are privacy-scrubbed before being returned in `context`.
+  // - When `auditMode` is true, `buildContextAuditBundle` runs its privacy scan against the RAW
+  //   pre-scrubbed records (`targetPerson`, `rawPersonEvents`, `rawPersonMedia`, `rawPersonNarratives`)
+  //   so genuine living-person name leaks in `data/*.yaml` are surfaced accurately.
   const sanitizedTargetPerson = scrubDeep(structuredClone(targetPerson), privacyState.livingNamePattern);
+
+  const auditBundle: ContextAuditBundle | undefined = auditMode
+    ? buildContextAuditBundle({
+        repoDir,
+        personId,
+        blocks,
+        relativeIds,
+        peopleById,
+        privacyState,
+        rawTargetPerson: targetPerson,
+        rawPersonEvents,
+        rawPersonMedia,
+        rawPersonNarratives,
+        personEvents,
+        referencedPlaces,
+        referencedSources,
+        personMedia,
+        personNarratives,
+      })
+    : undefined;
 
   const { ancestry, relativeRecordImages } = await resolveAncestryContext({
     ancestryDir,
@@ -207,6 +264,7 @@ export async function runContextCommand(options: ContextCommandOptions): Promise
     ancestry,
     relativeRecordImages,
     relativeArchiveMedia,
+    ...(auditBundle ? { audit: auditBundle } : {}),
   };
 
   const rendered = renderPersonContext(context, Boolean(options.json));
