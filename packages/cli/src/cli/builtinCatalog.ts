@@ -19,6 +19,7 @@ import {
 import { formatRecordsDiscoveryHelp } from '../commands/records/dispatch.js';
 import { formatRecordCommandsHelp } from '../commands/records/help.js';
 import { STORIES_HELP } from '../commands/stories.js';
+import { STYLE_AUDIT_HELP } from './styleAuditCommand.js';
 
 export type BuiltInCommandCategory = 'lifecycle' | 'ops' | 'meta';
 
@@ -278,6 +279,12 @@ Options:
     help: SCREENSHOTS_HELP,
   },
   {
+    name: 'style-audit',
+    category: 'ops',
+    summary: 'Audit docs and biographies against Kinloom editorial and technical writing standards',
+    help: STYLE_AUDIT_HELP,
+  },
+  {
     name: 'design-audit',
     category: 'ops',
     summary: 'Run deterministic UI/UX design audits (APCA, WCAG 2.2, DTCG tokens, SARIF 2.1.0)',
@@ -298,19 +305,29 @@ Options:
   {
     name: 'guide',
     category: 'ops',
-    summary: 'Browse embedded research, archive, OCR, and workflow guides',
-    help: `Usage: kinloom guide [topic]
+    summary: 'Read, export, edit, and diff bundled research, design, editorial, and writing guides',
+    help: `Usage: kinloom guide [list | export | edit | diff | <topic>] [options]
 
-Browse all embedded Kinloom archival, scan-prep, OCR, audio, and workflow guides.
+Read, export, edit, and diff embedded Kinloom standards, archival, OCR, and workflow guides.
+Local Markdown overrides in .kinloom/guides/ take precedence over bundled defaults.
 
-Examples:
-  kinloom guide                              List all 28 embedded guides by category
-  kinloom guide nara                         Show the National Archives (NARA) workflow guide
-  kinloom guide ocr                          Show the safe batch OCR workflow guide
-  kinloom guide narrative-audio/script-rules Show the narrative audio script rules subguide
+Subcommands:
+  kinloom guide [list] [--category <cat>] [--json]        List all 33 embedded guides by category
+  kinloom guide <topic> [--builtin] [--dir <path>]        Read a guide (uses local override if present)
+  kinloom guide export <topic|--standards|--all> [opts]   Export editable Markdown copies to .kinloom/guides/
+  kinloom guide edit <topic> [--out <dir>] [--print-path] Create/open a local editable copy of a guide
+  kinloom guide diff <topic> [--dir <path>] [--json]      Compare a local override against the bundled default
+
+Standards guides:
+  kinloom guide design-standards                          Paper & Ink design system & 12-metric UX rubric
+  kinloom guide editorial-style                           116 institutional editorial & archival copy standards
+  kinloom guide tech-writing                              112 Kinloom technical writing rules across 4 pillars
 
 Options:
-  -h, --help  Show this help message`,
+  --builtin     Bypass local .kinloom/guides/ override and show the bundled default
+  --standards   With export: write all 3 standards guides + starter .kinloom/style-audit.json
+  --force       With export: overwrite existing local guide files
+  -h, --help    Show this help message`,
   },
   {
     name: 'help',

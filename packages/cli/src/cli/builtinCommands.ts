@@ -1,13 +1,13 @@
 import { buildRecordsCatalogJson, formatRecordsDiscoveryHelp } from '../commands/records/dispatch.js';
-import { type CliExitCode, CliValidationError, EXIT_OK, EXIT_USAGE } from '../errors.js';
-import { formatGuidesCatalog, renderEmbeddedGuide, resolveEmbeddedGuide } from '../guides/index.js';
+import { type CliExitCode, CliValidationError, EXIT_OK } from '../errors.js';
 import {
   BUILTIN_CLI_COMMAND_SPECS,
   type BuiltInCliCommandMeta,
   type BuiltInCliCommandName,
   type BuiltInExecutableCommandName,
 } from './builtinCatalog.js';
-import { type CliDispatchContext, type CliIo, normalizeExitCode } from './types.js';
+import { runGuideCommand } from './guideCommand.js';
+import { type CliDispatchContext, normalizeExitCode } from './types.js';
 
 export type BuiltInCommandHandler = (
   rest: readonly string[],
@@ -16,23 +16,6 @@ export type BuiltInCommandHandler = (
 
 export interface BuiltInCliCommandDescriptor extends BuiltInCliCommandMeta {
   readonly run?: BuiltInCommandHandler;
-}
-
-export function runGuideCliCommand(rest: readonly string[], io: CliIo): CliExitCode {
-  if (rest.length === 0) {
-    io.stdout(formatGuidesCatalog());
-    return EXIT_OK;
-  }
-  const topic = rest[0];
-  if (rest.length > 1 || topic === undefined || topic.startsWith('-')) {
-    throw new CliValidationError('Usage: kinloom guide [topic]');
-  }
-  if (!resolveEmbeddedGuide(topic)) {
-    io.stderr(`Unknown guide topic '${topic}'. Run \`kinloom guide\` to list all available guides.`);
-    return EXIT_USAGE;
-  }
-  io.stdout(renderEmbeddedGuide(topic));
-  return EXIT_OK;
 }
 
 export async function runRecordsCliCommand(
@@ -88,10 +71,11 @@ const BUILTIN_COMMAND_HANDLERS: Readonly<Record<BuiltInExecutableCommandName, Bu
   pronounce: async (rest, ctx) => (await import('./liveAndUtilityCommands.js')).runPronounce(rest, ctx),
   telemetry: async (rest, ctx) => (await import('./liveAndUtilityCommands.js')).runTelemetry(rest, ctx),
   screenshots: async (rest, ctx) => (await import('./screenshotsCommand.js')).runScreenshots(rest, ctx),
+  'style-audit': async (rest, ctx) => (await import('./styleAuditCommand.js')).runStyleAudit(rest, ctx),
   'design-audit': async (rest, ctx) => (await import('./designAuditCommand.js')).runDesignAudit(rest, ctx),
   stories: async (rest, ctx) => (await import('../commands/stories.js')).runStoriesCommand(rest, ctx),
   records: (rest, ctx) => runRecordsCliCommand(rest, ctx),
-  guide: (rest, ctx) => runGuideCliCommand(rest, ctx.io),
+  guide: (rest, ctx) => runGuideCommand(rest, ctx),
 };
 
 function attachBuiltInHandler(spec: (typeof BUILTIN_CLI_COMMAND_SPECS)[number]): BuiltInCliCommandDescriptor {

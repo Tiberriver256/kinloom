@@ -7,6 +7,7 @@ import { PDF_GREP_GUIDE } from './media/pdf-grep.js';
 import { PREP_SCAN_GUIDE } from './media/prep-scan.js';
 import { DESIGN_AUDIT_GUIDE } from './ops/design-audit.js';
 import { PRONOUNCE_GUIDE } from './ops/pronounce.js';
+import { STYLE_AUDIT_GUIDE } from './ops/style-audit.js';
 import { VERIFY_LIVE_GUIDE } from './ops/verify-live.js';
 import { ARCHIVE_ORG_GUIDE } from './records/archive-org.js';
 import { CA_ARCHIVES_GUIDE } from './records/ca-archives.js';
@@ -28,7 +29,10 @@ import { TEXAS_ARCHIVES_GUIDE } from './records/texas-archives.js';
 import { UK_ARCHIVES_GUIDE } from './records/uk-archives.js';
 import { VA_ARCHIVES_GUIDE } from './records/va-archives.js';
 import { WIKITREE_GUIDE } from './records/wikitree.js';
-import type { EmbeddedGuide, GuideCategoryInfo } from './types.js';
+import { DESIGN_STANDARDS_GUIDE } from './standards/design-standards.js';
+import { EDITORIAL_STYLE_GUIDE } from './standards/editorial-style.js';
+import { TECH_WRITING_GUIDE } from './standards/tech-writing.js';
+import type { EmbeddedGuide, GuideCategory, GuideCategoryInfo } from './types.js';
 
 export type { EmbeddedGuide, GuideCategory, GuideCategoryInfo } from './types.js';
 
@@ -43,9 +47,21 @@ export interface RenderEmbeddedGuideOptions {
   readonly isGuideOnly?: boolean;
 }
 
+export interface FormatGuidesCatalogOptions {
+  readonly isEditedLocally?: (command: string) => boolean;
+  readonly category?: GuideCategory;
+}
+
 export const GUIDE_CATEGORIES: readonly GuideCategoryInfo[] = [
   ...RECORD_COMMAND_CATEGORIES,
   { id: 'ops', heading: 'Archive operations & pronunciation' },
+  { id: 'standards', heading: 'Design, editorial & technical writing standards' },
+];
+
+export const STANDARDS_GUIDES: readonly EmbeddedGuide[] = [
+  DESIGN_STANDARDS_GUIDE,
+  EDITORIAL_STYLE_GUIDE,
+  TECH_WRITING_GUIDE,
 ];
 
 export const EMBEDDED_GUIDES: readonly EmbeddedGuide[] = [
@@ -85,10 +101,16 @@ export const EMBEDDED_GUIDES: readonly EmbeddedGuide[] = [
   OCR_GUIDE,
   PDF_GREP_GUIDE,
 
-  // Archive operations, pronunciation, design audit & live verification (3)
+  // Archive operations, pronunciation, design audit, style audit & live verification (4)
   PRONOUNCE_GUIDE,
   DESIGN_AUDIT_GUIDE,
+  STYLE_AUDIT_GUIDE,
   VERIFY_LIVE_GUIDE,
+
+  // Design, editorial & technical writing standards (3)
+  DESIGN_STANDARDS_GUIDE,
+  EDITORIAL_STYLE_GUIDE,
+  TECH_WRITING_GUIDE,
 ];
 
 const GUIDE_BY_KEY = new Map<string, EmbeddedGuide>();
@@ -159,11 +181,14 @@ export function resolveEmbeddedGuide(topic: string): ResolvedEmbeddedGuide | und
   };
 }
 
-export function formatGuidesCatalog(): string {
+export function formatGuidesCatalog(options?: FormatGuidesCatalogOptions): string {
+  const filteredCategories = options?.category
+    ? GUIDE_CATEGORIES.filter((cat) => cat.id === options.category)
+    : GUIDE_CATEGORIES;
   const maxNameWidth = Math.max(...EMBEDDED_GUIDES.map((g) => g.command.length)) + 2;
   const sections: string[] = [];
 
-  for (const category of GUIDE_CATEGORIES) {
+  for (const category of filteredCategories) {
     const guides = EMBEDDED_GUIDES.filter((g) => g.category === category.id);
     if (guides.length === 0) {
       continue;
@@ -173,10 +198,13 @@ export function formatGuidesCatalog(): string {
     for (const guide of guides) {
       const padded = guide.command.padEnd(maxNameWidth);
       const tags: string[] = [];
+      if (options?.isEditedLocally?.(guide.command)) {
+        tags.push('edited locally');
+      }
       if (guide.aliases && guide.aliases.length > 0) {
         tags.push(`alias: ${guide.aliases.join(', ')}`);
       }
-      if (guide.category === 'directories-guides') {
+      if (guide.category === 'directories-guides' || guide.category === 'standards') {
         tags.push('guide');
       }
       if (guide.subguides) {
@@ -230,7 +258,8 @@ export function renderEmbeddedGuide(
       }
     }
 
-    const isGuideOnly = options?.isGuideOnly ?? guide.category === 'directories-guides';
+    const isGuideOnly =
+      options?.isGuideOnly ?? (guide.category === 'directories-guides' || guide.category === 'standards');
     if (!isGuideOnly) {
       const helpFlag = guide.category === 'ops' ? '--help' : '--script-help';
       footerLines.push(

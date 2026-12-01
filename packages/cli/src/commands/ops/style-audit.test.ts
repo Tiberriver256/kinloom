@@ -1,0 +1,618 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { runStyleAudit, STYLE_AUDIT_HELP } from '../../cli/styleAuditCommand.js';
+import type { CliDispatchContext } from '../../cli/types.js';
+import { CliValidationError, EXIT_ERROR, EXIT_OK } from '../../errors.js';
+import {
+  buildStyleAuditSarif,
+  checkMarkdownLinks,
+  checkSyntheticEmailDomains,
+  discoverStyleAuditFiles,
+  extractHeadingSlugs,
+  extractMarkdownLinks,
+  extractYamlProseFields,
+  formatStyleAuditHuman,
+  initValeConfig,
+  lintMarkdownProse,
+  lintYamlBiographyProse,
+  loadStyleAuditConfig,
+  runStyleAuditEngine,
+  slugifyHeading,
+} from './style-audit.js';
+
+const tempDirs: string[] = [];
+
+function createTempDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kinloom-style-audit-'));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function writeFile(rootDir: string, relPath: string, content: string): string {
+  const abs = path.join(rootDir, relPath);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  fs.writeFileSync(abs, content, 'utf8');
+  return abs;
+}
+
+function createMockCtx(cwd: string): {
+  ctx: CliDispatchContext;
+  stdout: string[];
+  stderr: string[];
+} {
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  const ctx: CliDispatchContext = {
+    cwd,
+    io: {
+      stdout: (msg: string) => stdout.push(msg),
+      stderr: (msg: string) => stderr.push(msg),
+    },
+  };
+  return { ctx, stdout, stderr };
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir && fs.existsSync(dir)) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+describe('style-audit prose rules', () => {
+  it('flags genealogy terminology, minimizing words, inclusive language, input-neutral UI, and anthropomorphism in Markdown', () => {
+    const md = [
+      '# Archive Guide',
+      '',
+      'Consult the primary source and secondary sources before editing.',
+      'You can simply click on the button, tap on the menu, or type into the search box.',
+      'For details, click here.',
+      'Avoid whitelist, whitelisted, blacklist, blacklisting, sanity check, the elderly, senior citizens, master/slave, and wheelchair-bound.',
+      'Kinloom thinks this record is valid, and the privacy filter decides what to hide.',
+      'It is obviously quick and trivial to easily just finish.',
+    ].join('\n');
+
+    const findings = lintMarkdownProse(md, 'docs/guide.md', { profile: 'docs' });
+    const rules = new Set(findings.map((f) => f.rule));
+
+    expect(rules.has('kinloom/genealogy-terminology')).toBe(true);
+    expect(rules.has('kinloom/minimizing-words')).toBe(true);
+    expect(rules.has('kinloom/inclusive-language')).toBe(true);
+    expect(rules.has('kinloom/input-neutral-ui')).toBe(true);
+    expect(rules.has('kinloom/anthropomorphism')).toBe(true);
+
+    const inclusiveMatches = findings
+      .filter((f) => f.rule === 'kinloom/inclusive-language')
+      .map((f) => f.match.toLowerCase());
+    expect(inclusiveMatches).toEqual(
+      expect.arrayContaining([
+        'whitelist',
+        'whitelisted',
+        'blacklist',
+        'blacklisting',
+        'sanity check',
+        'the elderly',
+        'senior citizens',
+        'master/slave',
+        'wheelchair-bound',
+      ])
+    );
+    expect(
+      findings.filter((f) => f.rule === 'kinloom/inclusive-language').every((f) => f.severity === 'error')
+    ).toBe(true);
+  });
+
+  it('flags archival dates and ubiquitous language in biography/all profiles but not docs profile', () => {
+    const md = [
+      'Born in 44 B.C. and died in 14 A.D., circa. 1840 or ca. 1850.',
+      'Review the manuscript scan for living individuals using the phonetic guide, phonetic respelling, and Collateral Relative notes.',
+    ].join('\n');
+
+    const bioFindings = lintMarkdownProse(md, 'bio.md', { profile: 'biography' });
+    expect(bioFindings.filter((f) => f.rule === 'kinloom/archival-dates').map((f) => f.match)).toEqual([
+      'B.C.',
+      'A.D.',
+      'circa.',
+      'ca.',
+    ]);
+    expect(bioFindings.filter((f) => f.rule === 'kinloom/ubiquitous-language').map((f) => f.match)).toEqual([
+      'manuscript scan',
+      'living individuals',
+      'phonetic guide',
+      'phonetic respelling',
+      'Collateral Relative',
+    ]);
+
+    const docsFindings = lintMarkdownProse(md, 'bio.md', { profile: 'docs' });
+    expect(docsFindings.filter((f) => f.rule === 'kinloom/archival-dates')).toHaveLength(0);
+    expect(docsFindings.filter((f) => f.rule === 'kinloom/ubiquitous-language')).toHaveLength(0);
+
+    const cleanBio = lintMarkdownProse(
+      'Born in 44 BCE, died in 14 CE, c. 1840 or about 1850. Source media for living people.',
+      'clean.md',
+      { profile: 'biography' }
+    );
+    expect(cleanBio).toHaveLength(0);
+  });
+
+  it('flags empty table cells and generic headings in docs/all profiles', () => {
+    const md = [
+      '## Overview',
+      '',
+      '### Introduction',
+      '',
+      '## Known limitations',
+      '',
+      '| Name | Notes | Code |',
+      '| :--- | :--- | :--- |',
+      '| Jane |  | `a|b` |',
+      '| John | Escaped \\| pipe | ``x|y`` |',
+    ].join('\n');
+
+    const findings = lintMarkdownProse(md, 'docs/table.md', { profile: 'docs' });
+    const genericHeadings = findings.filter((f) => f.rule === 'kinloom/generic-heading');
+    expect(genericHeadings).toHaveLength(3);
+    expect(genericHeadings.map((f) => f.match)).toEqual([
+      '## Overview',
+      '### Introduction',
+      '## Known limitations',
+    ]);
+
+    const emptyCells = findings.filter((f) => f.rule === 'kinloom/empty-table-cell');
+    expect(emptyCells).toHaveLength(1);
+    expect(emptyCells[0]?.line).toBe(9);
+    expect(emptyCells[0]?.message).toContain('column 2');
+  });
+
+  it('ignores fenced code blocks, inline code spans, link destinations, bare URLs, and vale off/on regions', () => {
+    const md = [
+      '# Clean Guide',
+      '',
+      'Use `simply`, ``whitelist``, and [Start Guide](quick-start.md#overview) or [Wiki](https://en.wikipedia.org/wiki/Foo_(bar)\\)x) or https://example.com/whitelist/simply.',
+      'Unclosed `backtick and unclosed [link](broken are handled safely.',
+      'Inline ```triple``` backticks on one line are not a fence open.',
+      '',
+      '```ts',
+      '// simply click on whitelist primary source',
+      'not-a-close',
+      '```',
+      '',
+      '~~~markdown',
+      '## Overview',
+      'Kinloom thinks this is trivial.',
+      '~~~',
+      '',
+      '<!-- vale off -->',
+      'Simply click on the whitelist here.',
+      '<!-- vale on -->',
+      '',
+      'Normal text after ignore region is clean.',
+    ].join('\n');
+
+    const findings = lintMarkdownProse(md, 'docs/clean.md', { profile: 'all' });
+    expect(findings).toHaveLength(0);
+  });
+});
+
+describe('YAML biography prose scanning', () => {
+  it('extracts prose fields with field-path attribution and accurate line numbers', () => {
+    const yaml = [
+      'people:',
+      '  - id: p1',
+      '    slug: jane-doe',
+      '    bio: |',
+      '      Jane lived c. 1840.',
+      '      According to a primary source, she was born circa. 1810.',
+      '    notes: "Review the manuscript scan for the elderly relative."',
+      '    url: https://example.com/whitelist',
+    ].join('\n');
+
+    const extracted = extractYamlProseFields(yaml);
+    expect(extracted.errors).toHaveLength(0);
+    expect(extracted.fields.map((f) => f.fieldPath)).toEqual(['people[0].bio', 'people[0].notes']);
+
+    const findings = lintYamlBiographyProse(yaml, 'data/people.yaml', { profile: 'biography' });
+    expect(findings.length).toBeGreaterThanOrEqual(4);
+
+    const primarySource = findings.find((f) => f.rule === 'kinloom/genealogy-terminology');
+    expect(primarySource?.fieldPath).toBe('people[0].bio');
+    expect(primarySource?.line).toBe(6);
+
+    const circa = findings.find((f) => f.rule === 'kinloom/archival-dates');
+    expect(circa?.fieldPath).toBe('people[0].bio');
+    expect(circa?.line).toBe(6);
+
+    const manuscriptScan = findings.find((f) => f.rule === 'kinloom/ubiquitous-language');
+    expect(manuscriptScan?.fieldPath).toBe('people[0].notes');
+    expect(manuscriptScan?.line).toBe(7);
+
+    const elderly = findings.find((f) => f.rule === 'kinloom/inclusive-language');
+    expect(elderly?.fieldPath).toBe('people[0].notes');
+    expect(elderly?.line).toBe(7);
+  });
+
+  it('ignores fenced code blocks inside YAML block scalars and reports parse errors gracefully', () => {
+    const yamlWithCode = [
+      'stories:',
+      '  - id: s1',
+      '    body: |',
+      '      ```',
+      '      whitelist circa. primary source',
+      '      ```',
+      '      Clean archival text.',
+    ].join('\n');
+
+    expect(lintYamlBiographyProse(yamlWithCode, 'data/stories.yaml', { profile: 'biography' })).toHaveLength(
+      0
+    );
+
+    const badYaml = 'people:\n  - bio: [unclosed\n';
+    const errFindings = lintYamlBiographyProse(badYaml, 'data/bad.yaml');
+    expect(errFindings).toHaveLength(1);
+    expect(errFindings[0]?.rule).toBe('kinloom/yaml-parse-error');
+    expect(errFindings[0]?.severity).toBe('error');
+  });
+});
+
+describe('file discovery, links, anchors, and email checks', () => {
+  it('auto-discovers active docs excluding ux-audit-wave-*.md and YAML biography files by profile', () => {
+    const root = createTempDir();
+    writeFile(root, 'README.md', '# Repo\n');
+    writeFile(root, 'AGENTS.md', '# Agents\n');
+    writeFile(root, 'docs/guide/getting-started.md', '# Getting Started\n');
+    writeFile(root, 'docs/ux-audit-wave-12.md', '# Wave 12\n');
+    writeFile(root, 'data/people.yaml', 'people: []\n');
+    writeFile(root, 'data/narratives.yaml', 'narratives: []\n');
+    writeFile(root, 'node_modules/pkg/README.md', '# Ignored\n');
+
+    const docsFiles = discoverStyleAuditFiles(root, { profile: 'docs' });
+    expect(docsFiles).toEqual(['README.md', 'AGENTS.md', 'docs/guide/getting-started.md']);
+
+    const bioFiles = discoverStyleAuditFiles(root, { profile: 'biography' });
+    expect(bioFiles).toEqual(['data/people.yaml', 'data/narratives.yaml']);
+
+    const allFiles = discoverStyleAuditFiles(root, { profile: 'all' });
+    expect(allFiles).toEqual([
+      'README.md',
+      'AGENTS.md',
+      'docs/guide/getting-started.md',
+      'data/people.yaml',
+      'data/narratives.yaml',
+    ]);
+
+    const dirExplicit = discoverStyleAuditFiles(root, { profile: 'all', paths: ['docs', 'data'] });
+    expect(dirExplicit).toEqual([
+      'docs/guide/getting-started.md',
+      'docs/ux-audit-wave-12.md',
+      'data/narratives.yaml',
+      'data/people.yaml',
+    ]);
+
+    const externalFile = writeFile(createTempDir(), 'outside.md', '# Outside\n');
+    const outsideExplicit = discoverStyleAuditFiles(root, { profile: 'all', paths: [externalFile] });
+    expect(outsideExplicit).toEqual([externalFile.replaceAll(path.sep, '/')]);
+  });
+
+  it('verifies relative Markdown links, GitHub-compatible heading anchors, and synthetic email domains', () => {
+    const root = createTempDir();
+    writeFile(root, 'README.md', '# Top Readme\n');
+    writeFile(
+      root,
+      'docs/target.md',
+      [
+        '# Archive <span>Setup</span> & `CLI`',
+        '',
+        '## Details',
+        '',
+        '## Details',
+        '',
+        '## !!!',
+        '',
+        '```md',
+        '## Ignored Heading',
+        '```',
+      ].join('\n')
+    );
+    writeFile(
+      root,
+      'docs/index.md',
+      [
+        '# Index',
+        '',
+        'Valid link: [Target](./target.md#archive-setup--cli "title")',
+        'Same-file anchor: [Self](#index)',
+        'Root-relative link: [Root](/README.md)',
+        'Duplicate heading link: [Second](./target.md#details-1)',
+        'External ignored: [Web](https://example.com) and [Proto](//cdn.example.com/a.js) and [Mail](mailto:user@example.com)',
+        'Balanced parens: [Parens](https://en.wikipedia.org/wiki/A_(b)\\)c)',
+        'Empty and malformed: [Empty]() and [Unclosed](./target.md and [Bare] text',
+        'Broken file: [Missing](./nope.md)',
+        'Broken anchor: [Bad Anchor](./target.md#missing-section)',
+        'Invalid percent encoding: [Pct](./%E0%A4%A.md)',
+        '',
+        '```md',
+        '[Ignored in code](./does-not-exist.md)',
+        '```',
+        '',
+        '[ref-ok]: <./target.md#details>',
+        '[ref-bad]: ./also-missing.md',
+        '',
+        'Allowed email: maintainer@example.com and bot@users.noreply.github.com and ops@archive.example',
+        'Disallowed email: real.person@realdomain.net',
+      ].join('\n')
+    );
+
+    expect(slugifyHeading('Archive <span>Setup</span> & `CLI`')).toBe('archive-setup--cli');
+    expect(slugifyHeading('Unclosed <tag heading')).toBe('unclosed-tag-heading');
+    expect(extractHeadingSlugs(fs.readFileSync(path.join(root, 'docs/target.md'), 'utf8'))).toEqual(
+      new Set(['archive-setup--cli', 'details', 'details-1'])
+    );
+    expect(
+      extractMarkdownLinks(fs.readFileSync(path.join(root, 'docs/index.md'), 'utf8')).length
+    ).toBeGreaterThan(5);
+
+    const linkFindings = checkMarkdownLinks(root, [
+      'docs/index.md',
+      'docs/target.md',
+      'data/people.yaml',
+      'docs/nonexistent.md',
+    ]);
+    expect(linkFindings.map((f) => f.rule)).toEqual([
+      'kinloom/broken-relative-link',
+      'kinloom/broken-heading-anchor',
+      'kinloom/broken-relative-link',
+      'kinloom/broken-relative-link',
+    ]);
+
+    const disabledLinks = checkMarkdownLinks(
+      root,
+      ['docs/index.md'],
+      new Set(['kinloom/broken-relative-link', 'kinloom/broken-heading-anchor'])
+    );
+    expect(disabledLinks).toHaveLength(0);
+
+    const emailFindings = checkSyntheticEmailDomains(root, [
+      'docs/index.md',
+      'data/people.yaml',
+      'docs/nonexistent.md',
+    ]);
+    expect(emailFindings).toHaveLength(1);
+    expect(emailFindings[0]?.rule).toBe('kinloom/non-synthetic-email-domain');
+    expect(emailFindings[0]?.match).toBe('real.person@realdomain.net');
+
+    expect(
+      checkSyntheticEmailDomains(root, ['docs/index.md'], new Set(['kinloom/non-synthetic-email-domain']))
+    ).toHaveLength(0);
+  });
+});
+
+describe('custom config, SARIF 2.1.0, human formatting, and init-vale', () => {
+  it('loads .kinloom/style-audit.json for disabledRules, acceptTerms, forbidTerms, and profile', () => {
+    const root = createTempDir();
+    writeFile(
+      root,
+      '.kinloom/style-audit.json',
+      JSON.stringify({
+        profile: 'docs',
+        disabledRules: ['kinloom/minimizing-words'],
+        acceptTerms: ['primary source', 'allowed-custom', '## overview'],
+        forbidTerms: [
+          {
+            term: 'legacy-term',
+            message: "Replace 'legacy-term' with 'modern-term'.",
+            severity: 'error',
+          },
+          {
+            term: 'allowed-custom',
+            message: 'Suppressed by acceptTerms.',
+          },
+          {
+            term: 'C++',
+            message: 'Prefer Rust or TypeScript.',
+          },
+        ],
+      })
+    );
+    writeFile(
+      root,
+      'README.md',
+      '## Overview\n\nYou can simply cite a primary source, use allowed-custom, avoid legacy-term, and skip C++.\n'
+    );
+
+    const result = runStyleAuditEngine({ rootDir: root });
+    expect(result.profile).toBe('docs');
+    expect(result.configPath).toBe(path.join(root, '.kinloom', 'style-audit.json'));
+    expect(result.findings).toHaveLength(2);
+    expect(result.findings.map((f) => ({ rule: f.rule, severity: f.severity, match: f.match }))).toEqual([
+      { rule: 'kinloom/custom-forbid-term', severity: 'error', match: 'legacy-term' },
+      { rule: 'kinloom/custom-forbid-term', severity: 'warning', match: 'C++' },
+    ]);
+
+    const inlineCfgResult = runStyleAuditEngine({
+      rootDir: root,
+      config: {
+        disabledRules: [
+          'kinloom/generic-heading',
+          'kinloom/minimizing-words',
+          'kinloom/genealogy-terminology',
+        ],
+      },
+    });
+    expect(inlineCfgResult.ok).toBe(true);
+  });
+
+  it('rejects missing explicit config, invalid JSON, non-object JSON, and invalid profile in config', () => {
+    const root = createTempDir();
+    expect(() => loadStyleAuditConfig(root, 'missing.json')).toThrow(/not found/);
+
+    writeFile(root, 'bad.json', '{not json');
+    expect(() => loadStyleAuditConfig(root, 'bad.json')).toThrow(/Invalid JSON/);
+
+    writeFile(root, 'array.json', '[]');
+    expect(() => loadStyleAuditConfig(root, 'array.json')).toThrow(/must be a JSON object/);
+
+    writeFile(root, 'bad-profile.json', JSON.stringify({ profile: 'unknown' }));
+    expect(() => loadStyleAuditConfig(root, 'bad-profile.json')).toThrow(/Invalid profile/);
+  });
+
+  it('emits valid OASIS SARIF 2.1.0 and grouped human output', () => {
+    const root = createTempDir();
+    writeFile(root, 'data/people.yaml', 'people:\n  - bio: "Use whitelist and circa. 1850."\n');
+
+    const result = runStyleAuditEngine({ rootDir: root, profile: 'biography' });
+    expect(result.ok).toBe(false);
+    expect(result.counts).toEqual({ error: 1, warning: 1, total: 2 });
+
+    const sarif = buildStyleAuditSarif(result);
+    expect(sarif.$schema).toBe('https://json.schemastore.org/sarif-2.1.0.json');
+    expect(sarif.version).toBe('2.1.0');
+    expect(sarif.runs).toHaveLength(1);
+    expect(sarif.runs[0].tool.driver.name).toBe('kinloom/style-audit');
+    expect(sarif.runs[0].tool.driver.rules).toHaveLength(2);
+    expect(sarif.runs[0].results).toHaveLength(2);
+    expect(sarif.runs[0].results[0]?.locations[0].logicalLocations?.[0].fullyQualifiedName).toBe(
+      'people[0].bio'
+    );
+    expect(sarif.runs[0].results[0]?.partialFingerprints.primaryLocationLineHash).toHaveLength(32);
+
+    const humanFail = formatStyleAuditHuman(result, false);
+    expect(humanFail).toContain('Style audit FAILED');
+    expect(humanFail).toContain('data/people.yaml (2):');
+    expect(humanFail).toContain('(people[0].bio)');
+
+    const humanReport = formatStyleAuditHuman(result, true);
+    expect(humanReport).toContain('Style audit REPORT');
+
+    const cleanResult = runStyleAuditEngine({ rootDir: createTempDir() });
+    expect(formatStyleAuditHuman(cleanResult)).toContain('Style audit PASSED');
+  });
+
+  it('scaffolds Vale config files with initValeConfig and respects force flag', () => {
+    const outDir = createTempDir();
+    const first = initValeConfig(outDir);
+    expect(first.ok).toBe(true);
+    expect(first.written).toHaveLength(8);
+    expect(first.skipped).toHaveLength(0);
+    expect(fs.existsSync(path.join(outDir, '.vale.ini'))).toBe(true);
+    expect(fs.existsSync(path.join(outDir, '.vale/styles/Kinloom/GenealogyTerminology.yml'))).toBe(true);
+    expect(fs.existsSync(path.join(outDir, '.vale/styles/config/vocabularies/Kinloom/accept.txt'))).toBe(
+      true
+    );
+    expect(fs.existsSync(path.join(outDir, '.vale/styles/config/vocabularies/Kinloom/reject.txt'))).toBe(
+      true
+    );
+
+    const second = initValeConfig(outDir, { force: false });
+    expect(second.written).toHaveLength(0);
+    expect(second.skipped).toHaveLength(8);
+
+    const third = initValeConfig(outDir, { force: true });
+    expect(third.written).toHaveLength(8);
+    expect(third.skipped).toHaveLength(0);
+  });
+});
+
+describe('CLI runStyleAudit command', () => {
+  it('renders help text for --help, trailing --help, and init-vale --help', async () => {
+    const cwd = createTempDir();
+    const first = createMockCtx(cwd);
+    expect(await runStyleAudit(['--help'], first.ctx)).toBe(EXIT_OK);
+    expect(first.stdout.join('\n')).toBe(STYLE_AUDIT_HELP);
+
+    const trailing = createMockCtx(cwd);
+    expect(await runStyleAudit(['--profile', 'docs', '-h'], trailing.ctx)).toBe(EXIT_OK);
+    expect(trailing.stdout.join('\n')).toBe(STYLE_AUDIT_HELP);
+
+    const second = createMockCtx(cwd);
+    expect(await runStyleAudit(['init-vale', '-h'], second.ctx)).toBe(EXIT_OK);
+    expect(second.stdout.join('\n')).toBe(STYLE_AUDIT_HELP);
+  });
+
+  it('supports default scan, --repo, --config, --json, --sarif, --report-only, --check-links, --check-emails, and --paths', async () => {
+    const cwd = createTempDir();
+    writeFile(
+      cwd,
+      'docs/sample.md',
+      ['# Sample Guide', '', 'Simply check [Missing](./missing.md) or contact ops@realdomain.net.'].join('\n')
+    );
+
+    const failRun = createMockCtx(cwd);
+    const failCode = await runStyleAudit(
+      ['docs/sample.md', '--profile', 'docs', '--check-links', '--check-emails', '--json'],
+      failRun.ctx
+    );
+    expect(failCode).toBe(EXIT_ERROR);
+    const parsedJson = JSON.parse(failRun.stdout.join('\n')) as {
+      ok: boolean;
+      counts: { total: number };
+      findings: Array<{ rule: string }>;
+    };
+    expect(parsedJson.ok).toBe(false);
+    expect(parsedJson.findings.map((f) => f.rule)).toEqual(
+      expect.arrayContaining([
+        'kinloom/minimizing-words',
+        'kinloom/broken-relative-link',
+        'kinloom/non-synthetic-email-domain',
+      ])
+    );
+
+    const reportOnlyRun = createMockCtx(cwd);
+    const reportCode = await runStyleAudit(
+      ['--paths', 'docs/sample.md', '--repo', cwd, '--sarif', '--report-only'],
+      reportOnlyRun.ctx
+    );
+    expect(reportCode).toBe(EXIT_OK);
+    const parsedSarif = JSON.parse(reportOnlyRun.stdout.join('\n')) as { version: string; runs: unknown[] };
+    expect(parsedSarif.version).toBe('2.1.0');
+    expect(parsedSarif.runs).toHaveLength(1);
+  });
+
+  it('runs init-vale subcommand in human, skip, force, and JSON modes', async () => {
+    const cwd = createTempDir();
+    const outSub = path.join(cwd, 'vale-out');
+
+    const first = createMockCtx(cwd);
+    expect(await runStyleAudit(['init-vale', '--out', outSub], first.ctx)).toBe(EXIT_OK);
+    expect(first.stdout.join('\n')).toContain('Vale configuration initialized');
+
+    const skippedHuman = createMockCtx(cwd);
+    expect(await runStyleAudit(['init-vale', '--out', outSub], skippedHuman.ctx)).toBe(EXIT_OK);
+    expect(skippedHuman.stdout.join('\n')).toContain('Skipped (8');
+
+    const second = createMockCtx(cwd);
+    expect(await runStyleAudit(['init-vale', '--out', outSub, '--json'], second.ctx)).toBe(EXIT_OK);
+    const parsed = JSON.parse(second.stdout.join('\n')) as { skipped: string[]; written: string[] };
+    expect(parsed.written).toHaveLength(0);
+    expect(parsed.skipped).toHaveLength(8);
+
+    const defaultOut = createMockCtx(cwd);
+    expect(await runStyleAudit(['init-vale', '--force'], defaultOut.ctx)).toBe(EXIT_OK);
+    expect(fs.existsSync(path.join(cwd, '.vale.ini'))).toBe(true);
+  });
+
+  it('throws CliValidationError on invalid profile, conflicting --json/--sarif, or missing config', async () => {
+    const cwd = createTempDir();
+
+    await expect(runStyleAudit(['--profile', 'invalid'], createMockCtx(cwd).ctx)).rejects.toThrow(
+      CliValidationError
+    );
+    await expect(runStyleAudit(['--json', '--sarif'], createMockCtx(cwd).ctx)).rejects.toThrow(
+      CliValidationError
+    );
+    await expect(runStyleAudit(['--config', 'nonexistent.json'], createMockCtx(cwd).ctx)).rejects.toThrow(
+      CliValidationError
+    );
+  });
+
+  it('reports missing explicit file path with non-zero exit code', async () => {
+    const cwd = createTempDir();
+    const run = createMockCtx(cwd);
+    const code = await runStyleAudit(['does-not-exist.md'], run.ctx);
+    expect(code).toBe(EXIT_ERROR);
+    expect(run.stdout.join('\n')).toContain('kinloom/missing-file');
+  });
+});

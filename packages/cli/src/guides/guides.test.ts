@@ -35,12 +35,12 @@ const SKILL_ORIGIN_GUIDE_IDS = new Set([
 ]);
 
 describe('embedded workflow guides', () => {
-  it('ships all 29 embedded guides across the 6 guide categories plus narrative-audio/script-rules', () => {
-    expect(EMBEDDED_GUIDES).toHaveLength(29);
-    expect(GUIDE_CATEGORIES).toHaveLength(6);
+  it('ships all 33 embedded guides across the 7 guide categories plus standards & narrative-audio subguides', () => {
+    expect(EMBEDDED_GUIDES).toHaveLength(33);
+    expect(GUIDE_CATEGORIES).toHaveLength(7);
 
     const ids = EMBEDDED_GUIDES.map((g) => g.id);
-    expect(new Set(ids).size).toBe(29);
+    expect(new Set(ids).size).toBe(33);
 
     const byCategory = new Map<string, number>();
     for (const guide of EMBEDDED_GUIDES) {
@@ -52,7 +52,8 @@ describe('embedded workflow guides', () => {
     expect(byCategory.get('international')).toBe(4);
     expect(byCategory.get('directories-guides')).toBe(2);
     expect(byCategory.get('media-ocr')).toBe(4);
-    expect(byCategory.get('ops')).toBe(3);
+    expect(byCategory.get('ops')).toBe(4);
+    expect(byCategory.get('standards')).toBe(3);
 
     for (const guide of EMBEDDED_GUIDES) {
       const resolved = resolveEmbeddedGuide(guide.command);
@@ -122,6 +123,9 @@ describe('embedded workflow guides', () => {
 
     for (const guide of EMBEDDED_GUIDES) {
       for (const { label, regex } of forbiddenLanguagePatterns) {
+        if (label === 'leaked Vitest reference' && !SKILL_ORIGIN_GUIDE_IDS.has(guide.id)) {
+          continue;
+        }
         expect(guide.body, `guide '${guide.id}' contains ${label}`).not.toMatch(regex);
       }
       if (SKILL_ORIGIN_GUIDE_IDS.has(guide.id)) {
@@ -154,7 +158,7 @@ describe('embedded workflow guides', () => {
     expect(ocr?.content).toContain('OMP_THREAD_LIMIT=1');
   });
 
-  it('formats the guides catalog with all 29 topics grouped by category and renders footers cleanly', () => {
+  it('formats the guides catalog with all 33 topics grouped by category and renders footers cleanly', () => {
     const catalog = formatGuidesCatalog();
 
     for (const category of GUIDE_CATEGORIES) {

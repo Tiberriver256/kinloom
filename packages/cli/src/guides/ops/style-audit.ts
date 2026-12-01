@@ -1,0 +1,91 @@
+import type { EmbeddedGuide } from '../types.js';
+
+export const STYLE_AUDIT_GUIDE: EmbeddedGuide = {
+  id: 'style-audit',
+  command: 'style-audit',
+  category: 'ops',
+  summary: 'Audit docs, biographies, and UI copy against Kinloom technical writing and editorial style rules',
+  body: `# Style Audit (\`kinloom style-audit\`)
+
+Run deterministic prose, editorial, and technical writing checks across documentation, family biographies, and archival UI copy. Use \`style-audit\` locally before committing or in CI to catch terminology drift, broken links, and style regressions.
+
+## Running an Audit
+
+Select a profile matched to the content you are checking (\`all\` is the default):
+
+\`\`\`bash
+kinloom style-audit
+kinloom style-audit --profile docs
+kinloom style-audit --profile biography
+\`\`\`
+
+| Profile | Target Content | Rules Enforced |
+| --- | --- | --- |
+| \`all\` | Full repository or archive | Combines \`docs\` and \`biography\` rulesets |
+| \`docs\` | Technical docs, guides, READMEs | Minimizing words (\`simply\`, \`easily\`, \`just\`, \`quick\`, \`quickly\`), heading depth \`<= ###\`, section length, input-neutral UI verbs, synthetic PII, code-block hygiene |
+| \`biography\` | Biographies, narratives, archival copy | GPS three-layer terms (flags \`primary source\` / \`secondary source\`), all-numeric slash dates, reparative historical vocabulary, anti-IAE prose hygiene, micro-typography |
+
+## Common Flags & Output Formats
+
+Combine flags to add link/email verification or emit machine-readable CI reports:
+
+\`\`\`bash
+kinloom style-audit --profile docs --check-links --check-emails
+kinloom style-audit --profile all --json
+kinloom style-audit --profile all --sarif
+kinloom style-audit --profile biography --report-only
+\`\`\`
+
+- \`--check-links\`: Verifies internal relative links and heading anchors across Markdown files.
+- \`--check-emails\`: Rejects real or disallowed email domains in documentation examples (enforcing synthetic \`@example.com\` addresses).
+- \`--json\`: Emits structured JSON findings for scripts and dashboards.
+- \`--sarif\`: Emits OASIS SARIF 2.1.0 output for GitHub Code Scanning and baseline diffing.
+- \`--report-only\`: Prints findings and exits \`0\` without failing the command—useful when onboarding an existing archive.
+
+## Custom Rules (\`.kinloom/style-audit.json\`)
+
+Extend or tune rules per repository or family archive by placing a \`.kinloom/style-audit.json\` file at the project root:
+
+\`\`\`json
+{
+  "profile": "all",
+  "ignore": ["docs/archive/**", "vendor/**"],
+  "rules": {
+    "no-minimizing-words": "error",
+    "gps-terminology": "error",
+    "max-section-words": { "level": "warn", "maxWords": 400 }
+  }
+}
+\`\`\`
+
+- Keep archive-specific exceptions scoped to exact paths in \`ignore\` rather than disabling core GPS or privacy rules globally.
+
+## Vale Integration (\`init-vale\`)
+
+Scaffold a Kinloom-aligned Vale configuration (\`.vale.ini\` and local rule styles) for real-time editor diagnostics and CI prose linting:
+
+\`\`\`bash
+kinloom style-audit init-vale
+\`\`\`
+
+Run \`vale docs/\` after scaffolding to check prose in your editor or terminal alongside \`kinloom style-audit\`.
+
+## Exporting & Editing Local Standards Guides
+
+Export bundled standards guides into your local workspace to review, customize for a family archive, or share with collaborators:
+
+\`\`\`bash
+kinloom guide export --standards
+kinloom guide edit editorial-style
+\`\`\`
+
+- \`kinloom guide export --standards\` writes editable Markdown copies of \`design-standards\`, \`editorial-style\`, and \`tech-writing\` into your workspace.
+- \`kinloom guide edit <topic>\` opens the local override copy for a guide so archive maintainers can tailor house conventions without modifying \`@kinloom/cli\`.
+
+## Related Guides
+
+- \`kinloom guide editorial-style\` — Institutional editorial & archival copy standards (116 rules)
+- \`kinloom guide tech-writing\` — Technical writing standards across four audience pillars (112 rules)
+- \`kinloom guide design-standards\` — Paper & Ink design tokens, contrast rules, and 12-metric rubric
+- \`kinloom guide design-audit\` — Deterministic UI/UX design audit runner`,
+};

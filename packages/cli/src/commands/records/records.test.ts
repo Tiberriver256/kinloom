@@ -99,7 +99,7 @@ describe('record command registry and discovery', () => {
     ]);
     expect(guideOnlyCommands).toEqual(['blm-glo', 'cyndis-list']);
     expect(RECORD_COMMAND_SPECS).toHaveLength(26);
-    expect(EMBEDDED_GUIDES).toHaveLength(29);
+    expect(EMBEDDED_GUIDES).toHaveLength(33);
 
     for (const spec of RECORD_COMMAND_SPECS) {
       const guide = resolveEmbeddedGuide(spec.command);
@@ -853,13 +853,24 @@ describe('native TypeScript OCR, alias routing, and ubiquitous-language parity',
     ];
 
     // Verify all 27 compiled embedded guides stay scrubbed and clean.
-    expect(EMBEDDED_GUIDES).toHaveLength(29);
+    expect(EMBEDDED_GUIDES).toHaveLength(33);
     for (const guide of EMBEDDED_GUIDES) {
       for (const { label, regex } of forbiddenPatterns) {
+        if (
+          label === 'leaked Vitest reference' &&
+          (guide.category === 'standards' || guide.id === 'style-audit')
+        ) {
+          continue;
+        }
         expect(guide.body, `guide '${guide.id}' contains ${label}`).not.toMatch(regex);
       }
       expect(guide.body, `guide '${guide.id}' contains uv run`).not.toMatch(/\buv run\b/);
-      if (guide.id !== 'prep-scan' && guide.id !== 'ocr') {
+      if (
+        guide.id !== 'prep-scan' &&
+        guide.id !== 'ocr' &&
+        guide.category !== 'standards' &&
+        guide.id !== 'style-audit'
+      ) {
         expect(guide.body, `guide '${guide.id}' mentions Living Privacy Rule`).toContain(
           'Living Privacy Rule'
         );

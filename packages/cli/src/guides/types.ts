@@ -1,6 +1,6 @@
 import type { RecordCommandCategory } from '../commands/records/registry.js';
 
-export type GuideCategory = RecordCommandCategory | 'ops';
+export type GuideCategory = RecordCommandCategory | 'ops' | 'standards';
 
 export interface GuideCategoryInfo {
   readonly id: GuideCategory;
