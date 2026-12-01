@@ -329,7 +329,7 @@ describe('Issue #69 stewardship flows: EvidenceLegend, uncited CTA, completeness
 
     expect(container.querySelector('[data-testid="loc"]')?.textContent).toBe('/evidence?tab=uncited');
     expect(needsCitationTab?.getAttribute('aria-selected')).toBe('true');
-    expect(container.textContent).toContain('Entries Needing Primary Citation (1)');
+    expect(container.textContent).toContain('Entries Needing Original Source Citation (1)');
     expect(container.textContent).toContain('Uncited Oxford Farm Note');
     expect(container.textContent).not.toContain('Source Registry (');
 
@@ -362,7 +362,7 @@ describe('Issue #69 stewardship flows: EvidenceLegend, uncited CTA, completeness
     await flushUi();
     expect(container.querySelector('[data-testid="loc"]')?.textContent).toBe('/evidence?tab=citations');
     expect(container.textContent).toContain('Source Registry (');
-    expect(container.textContent).not.toContain('Entries Needing Primary Citation (');
+    expect(container.textContent).not.toContain('Entries Needing Original Source Citation (');
 
     // Legacy deep link ?filter=uncited resolves cleanly to the dedicated Needs Citation tab
     const deepLinkEl = mountEl(
@@ -384,7 +384,7 @@ describe('Issue #69 stewardship flows: EvidenceLegend, uncited CTA, completeness
     );
     await flushUi();
     await flushUi();
-    expect(deepLinkEl.textContent).toContain('Entries Needing Primary Citation (1)');
+    expect(deepLinkEl.textContent).toContain('Entries Needing Original Source Citation (1)');
     const conflictsTab = Array.from(deepLinkEl.querySelectorAll('[role="tab"]')).find((t) =>
       /discrepancies/i.test(t.textContent || '')
     ) as HTMLElement | undefined;

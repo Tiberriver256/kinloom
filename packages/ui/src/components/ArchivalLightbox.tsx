@@ -15,6 +15,44 @@ import {
 import styles from './ArchivalLightbox.module.css';
 import { ArchivalImage } from './Atoms.js';
 
+const PRESERVED_CAPTION_ABBREV =
+  /\b(?:ca|n\.d|in|cm|mm|ft|U\.S|D\.C|Jr|Sr|Dr|St|p|pp|fol|no|vol|ed|rev|obv)\.$/;
+const BANNED_ALT_LEAD_IN = /^(?:this\s+is\s+(?:an?\s+)?)?(?:image|photo|picture)\s+of\s+/i;
+
+function formatTombstoneCaption(raw: string): string {
+  let text = raw
+    .trim()
+    .replace(/(\d)\s*[xX]\s*(\d)/g, '$1 × $2')
+    .replace(/(\d)[“”]/g, '$1″')
+    .replace(/(\d)[‘’]/g, '$1′');
+  if (text.endsWith('.') && !PRESERVED_CAPTION_ABBREV.test(text) && !/\.\s+[A-Z]/.test(text.slice(0, -1))) {
+    text = text.slice(0, -1);
+  }
+  return text;
+}
+
+function sanitizeArchivalAltText(rawAlt: string, visibleCaption: string): string {
+  const trimmed = rawAlt.trim();
+  if (!trimmed) {
+    return '';
+  }
+  const normalizedCaption = visibleCaption.trim().replace(/\.$/, '').toLowerCase();
+  const normalizedAlt = trimmed.replace(/\.$/, '').toLowerCase();
+  if (normalizedCaption && normalizedAlt === normalizedCaption) {
+    return '';
+  }
+  let cleaned = trimmed.replace(BANNED_ALT_LEAD_IN, '').trim();
+  if (!cleaned) {
+    return '';
+  }
+  if (cleaned.length > 6 && cleaned === cleaned.toUpperCase() && /[A-Z]/.test(cleaned)) {
+    cleaned = cleaned.charAt(0) + cleaned.slice(1).toLowerCase();
+  } else {
+    cleaned = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+  }
+  return cleaned;
+}
+
 export interface ArchivalLightboxItem {
   readonly id: string;
   readonly url: string;
@@ -58,7 +96,7 @@ interface LightboxTransformState {
 
 /**
  * Accessible top-layer archival image lightbox built on the native `<dialog>` element
- * with 1x-4x zoom, pointer/keyboard pan, multi-photo keyboard & swipe navigation, and light-dismiss support.
+ * with 1×–4× zoom, pointer/keyboard pan, multi-photo keyboard & swipe navigation, and light-dismiss support.
  */
 export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
   items,
@@ -378,11 +416,12 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
     return null;
   }
 
-  const headerTitle = (activeItem.caption || activeItem.alt).trim();
+  const headerTitle = formatTombstoneCaption(activeItem.caption || activeItem.alt);
   const distinctFooterCaption =
     activeItem.caption.trim() && activeItem.alt.trim() && activeItem.alt.trim() !== headerTitle
       ? activeItem.alt.trim()
       : '';
+  const imageAlt = sanitizeArchivalAltText(activeItem.alt, headerTitle);
   const hasFooterContent = Boolean(distinctFooterCaption || activeItem.meta || items.length > 1);
 
   return (
@@ -480,7 +519,7 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
 
         <ArchivalImage
           src={activeItem.url}
-          alt={activeItem.alt}
+          alt={imageAlt}
           loading="eager"
           allowOverflow
           draggable={false}
@@ -513,7 +552,11 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
               {distinctFooterCaption && (
                 <p className={cx(styles, 'archival-lightbox-caption')}>{distinctFooterCaption}</p>
               )}
-              {activeItem.meta && <p className={cx(styles, 'archival-lightbox-meta')}>{activeItem.meta}</p>}
+              {activeItem.meta && (
+                <p className={cx(styles, 'archival-lightbox-meta')}>
+                  {formatTombstoneCaption(activeItem.meta)}
+                </p>
+              )}
             </div>
           )}
           {items.length > 1 && (
@@ -522,7 +565,7 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
                 <button
                   key={item.id}
                   type="button"
-                  aria-label={`View photo ${idx + 1}: ${item.caption || item.alt}`}
+                  aria-label={`View photo ${idx + 1}: ${formatTombstoneCaption(item.caption || item.alt)}`}
                   aria-current={idx === activeIndex ? 'true' : undefined}
                   className={cx(styles, 'archival-lightbox-thumb-btn')}
                   onClick={() => {

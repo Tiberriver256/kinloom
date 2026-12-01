@@ -270,7 +270,7 @@ export const SourceReaderDrawer: React.FC = () => {
       return;
     }
     const prefix = slugifyFamilyName(siteConfig.site.familyName);
-    triggerTextDownload(`${prefix}-all-primary-sources.txt`, buildAllSourcesText(orderedDocs));
+    triggerTextDownload(`${prefix}-all-archival-sources.txt`, buildAllSourcesText(orderedDocs));
   };
 
   return (
@@ -366,7 +366,7 @@ export const SourceReaderDrawer: React.FC = () => {
         )}
 
         {readingsLoading && (
-          <p className={cx(controlStyles, 'empty-ring-note')}>Loading primary transcriptions…</p>
+          <p className={cx(controlStyles, 'empty-ring-note')}>Loading archival transcripts…</p>
         )}
         {readingsError && (
           <p className={cx(controlStyles, 'empty-ring-note')}>
@@ -375,7 +375,7 @@ export const SourceReaderDrawer: React.FC = () => {
         )}
         {!readingsLoading && !readingsError && orderedDocs.length === 0 && (
           <p className={cx(controlStyles, 'empty-ring-note')}>
-            No primary source transcriptions have been added to this archive yet.
+            No archival transcripts are available in this archive yet.
           </p>
         )}
 
@@ -433,7 +433,7 @@ export const SourceReaderDrawer: React.FC = () => {
                   >
                     {(
                       [
-                        ['text', 'Text'],
+                        ['text', 'Transcript'],
                         ['split', 'Side-by-Side'],
                         ['scan', 'Original Scan'],
                       ] as const
@@ -474,7 +474,7 @@ export const SourceReaderDrawer: React.FC = () => {
                     }
                   }
                 }}
-                aria-label="Search within primary source transcription"
+                aria-label="Search within archival transcript"
               />
 
               {searchTerm.trim() && (
@@ -494,7 +494,8 @@ export const SourceReaderDrawer: React.FC = () => {
                         setPageIdx(idx);
                       }}
                     >
-                      p. {currentDoc.pages[idx]?.page}
+                      p.{'\u00A0'}
+                      {currentDoc.pages[idx]?.page}
                     </button>
                   ))}
                 </div>
@@ -551,7 +552,9 @@ export const SourceReaderDrawer: React.FC = () => {
                 )}
                 onClick={handleDownloadFullText}
               >
-                Download Text ({currentDoc.pages.length} {currentDoc.pages.length === 1 ? 'p.' : 'pp.'})
+                Download Text ({currentDoc.pages.length}
+                {'\u00A0'}
+                {currentDoc.pages.length === 1 ? 'p.' : 'pp.'})
               </button>
               <button
                 type="button"

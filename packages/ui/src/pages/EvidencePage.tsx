@@ -247,7 +247,7 @@ export const EvidencePage: React.FC = () => {
           <div>
             <h1>{KINLOOM_VOCABULARY.evidence.heading}</h1>
             <p className={cx(evidenceStyles, 'evidence-banner-lead')}>
-              Primary records, preserved discrepancies, and archival scans
+              Original sources, preserved discrepancies, and archival scans
             </p>
           </div>
           <div

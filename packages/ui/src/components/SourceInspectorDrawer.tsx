@@ -1,3 +1,4 @@
+import type { EvidenceTier } from '@kinloom/core';
 import { buildLibrarianCitation, findSourceUsages, formatSourceTypeLabel } from '@kinloom/core';
 import type React from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -13,6 +14,82 @@ import controlStyles from '../styles/Controls.module.css';
 import overlayStyles from '../styles/Overlays.module.css';
 import { ArchivalImage, DateStamp, resolveAssetUrl } from './Atoms.js';
 import inspectorStyles from './SourceInspectorDrawer.module.css';
+
+const GPS_SOURCE_TIER_LABELS: Readonly<Record<EvidenceTier, string>> = {
+  primary: 'Original Source',
+  published: 'Authored / Published Source',
+  family: 'Authored / Family Account',
+  derivative: 'Derivative Source',
+  unverified: 'Citation Needed',
+};
+
+const GPS_SOURCE_TIER_DESCRIPTIONS: Readonly<Record<EvidenceTier, string>> = {
+  primary:
+    'Original contemporary government, military, census, or vital source. Evaluate each claim individually for primary or secondary information.',
+  published:
+    'Authored or published county history, scholarly journal, probate abstract, newspaper, or institutional archive.',
+  family:
+    'Authored family memoir, lineage chart, or private family papers. Corroborate exact dates against original sources.',
+  derivative:
+    'Derivative database index, memorial transcription, or online extract compiled from an underlying source.',
+  unverified: 'Imported family-tree claim without an attached original or archival source (Not Proved).',
+};
+
+const MANUSCRIPT_CODE_EXPANSIONS: Readonly<Record<string, string>> = {
+  als: 'Autograph Letter Signed (ALS)',
+  autograph_letter_signed: 'Autograph Letter Signed (ALS)',
+  ls: 'Letter Signed (LS)',
+  letter_signed: 'Letter Signed (LS)',
+  al: 'Autograph Letter (AL)',
+  autograph_letter: 'Autograph Letter (AL)',
+  an: 'Autograph Note (AN)',
+  autograph_note: 'Autograph Note (AN)',
+};
+
+const PRESERVED_CAPTION_ABBREV =
+  /\b(?:ca|n\.d|in|cm|mm|ft|U\.S|D\.C|Jr|Sr|Dr|St|p|pp|fol|no|vol|ed|rev|obv)\.$/;
+
+function formatGpsEvidenceBasis(confidence?: 'high' | 'medium' | 'low', tier?: EvidenceTier): string {
+  if (tier === 'unverified') {
+    return 'Not Proved';
+  }
+  if (confidence === 'high') {
+    return 'Direct evidence';
+  }
+  if (confidence === 'medium') {
+    return 'Indirect evidence · Probable';
+  }
+  if (confidence === 'low') {
+    return 'Indirect evidence · Possible';
+  }
+  return 'Recorded evidence';
+}
+
+function formatDacsSourceTypeLabel(sourceType?: string): string {
+  const normalized = (sourceType || '').trim().toLowerCase();
+  if (!normalized) {
+    return 'Archival record';
+  }
+  const expanded = MANUSCRIPT_CODE_EXPANSIONS[normalized];
+  if (expanded) {
+    return expanded;
+  }
+  return formatSourceTypeLabel(sourceType).replace(/\b(Papers|Records|Collection)\b/g, (word) =>
+    word.toLowerCase()
+  );
+}
+
+function formatTombstoneCaption(raw: string): string {
+  let text = raw
+    .trim()
+    .replace(/(\d)\s*[xX]\s*(\d)/g, '$1 × $2')
+    .replace(/(\d)[“”]/g, '$1″')
+    .replace(/(\d)[‘’]/g, '$1′');
+  if (text.endsWith('.') && !PRESERVED_CAPTION_ABBREV.test(text) && !/\.\s+[A-Z]/.test(text.slice(0, -1))) {
+    text = text.slice(0, -1);
+  }
+  return text;
+}
 
 export const SourceInspectorDrawer: React.FC = () => {
   const { bundle, sourcesById, eventsById, readableSourceIds, baseUrl } = useArchiveData();
@@ -78,7 +155,12 @@ export const SourceInspectorDrawer: React.FC = () => {
 
   const isReadable = readableSourceIds.has(activeSourceId);
   const previewScanUrl = sourceInspector.scanUrl || linkedMedia[0]?.file || null;
-  const previewScanCaption = sourceInspector.scanTitle || linkedMedia[0]?.caption || citation.title;
+  const previewScanCaption = formatTombstoneCaption(
+    sourceInspector.scanTitle || linkedMedia[0]?.caption || citation.title
+  );
+  const gpsTierLabel = GPS_SOURCE_TIER_LABELS[citation.tier];
+  const gpsTierDescription = GPS_SOURCE_TIER_DESCRIPTIONS[citation.tier];
+  const gpsEvidenceBasis = formatGpsEvidenceBasis(sourceInspector.confidence, citation.tier);
 
   const handleCopy = (): void => {
     if (!navigator.clipboard) {
@@ -140,10 +222,10 @@ export const SourceInspectorDrawer: React.FC = () => {
             <h2 className={cx(inspectorStyles, 'source-inspector-title')}>{citation.title}</h2>
             <div className={cx(inspectorStyles, 'source-inspector-badges')}>
               <span className={cx(citationStyles, `evidence-tier-badge tier-${citation.tier}`)}>
-                {citation.tierLabel}
+                {gpsTierLabel}
               </span>
               {sourceInspector.confidence && citation.tier !== 'unverified' && (
-                <span className={cx(citationStyles, 'evidence-basis-tag')}>{citation.evidenceBasis}</span>
+                <span className={cx(citationStyles, 'evidence-basis-tag')}>{gpsEvidenceBasis}</span>
               )}
             </div>
           </div>
@@ -157,7 +239,7 @@ export const SourceInspectorDrawer: React.FC = () => {
           </button>
         </div>
 
-        <p className={cx(inspectorStyles, 'source-inspector-tier-note')}>{citation.tierDescription}</p>
+        <p className={cx(inspectorStyles, 'source-inspector-tier-note')}>{gpsTierDescription}</p>
 
         {activeEvent && (
           <section className={cx(inspectorStyles, 'inspector-block')}>
@@ -208,7 +290,7 @@ export const SourceInspectorDrawer: React.FC = () => {
             )}
             <dt>Classification</dt>
             <dd>
-              {citation.tierLabel} ({formatSourceTypeLabel(sourceRecord?.source_type)})
+              {gpsTierLabel} ({formatDacsSourceTypeLabel(sourceRecord?.source_type)})
             </dd>
             {citation.url && (
               <>
@@ -295,7 +377,7 @@ export const SourceInspectorDrawer: React.FC = () => {
           <figure className={cx(inspectorStyles, 'inspector-scan-figure')}>
             <ArchivalImage
               src={resolveAssetUrl(previewScanUrl, baseUrl)}
-              alt={previewScanCaption}
+              alt=""
               loading="eager"
               frameStyle={{ width: '100%' }}
               className={cx(inspectorStyles, 'inspector-scan-img')}

@@ -121,6 +121,39 @@
   color: var(--text-secondary);
 }
 
+.evidence-gps-taxonomy {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 18px;
+  margin: 10px 0 0;
+  padding: 10px 0 0;
+  border-top: var(--border-width-thin) dashed var(--border-decorative);
+}
+
+.evidence-gps-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  align-items: baseline;
+  font-size: var(--text-xs);
+  line-height: 1.4;
+}
+
+.evidence-gps-row dt {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+.evidence-gps-row dd {
+  margin: 0;
+  font-family: var(--font-ui);
+  color: var(--text-primary);
+}
+
 .evidence-legend-footer {
   margin-top: 10px;
   padding-top: 8px;
@@ -178,7 +211,8 @@
     align-items: center;
   }
 
-  .evidence-legend-grid {
+  .evidence-legend-grid,
+  .evidence-gps-taxonomy {
     grid-template-columns: 1fr;
     gap: 10px;
   }

@@ -2,6 +2,7 @@ import type {
   AlternateDate,
   AlternatePlace,
   EventSourceRef,
+  EvidenceTier,
   FactConflict,
   SourceRecord,
 } from '@kinloom/core';
@@ -23,6 +24,53 @@ import { resolveAssetUrl } from './formatters.js';
 const EMPTY_ALTERNATE_DATES: AlternateDate[] = [];
 const EMPTY_ALTERNATE_PLACES: AlternatePlace[] = [];
 const EMPTY_FACT_CONFLICTS: FactConflict[] = [];
+
+const GPS_SOURCE_TIER_LABELS: Readonly<Record<EvidenceTier, string>> = {
+  primary: 'Original Source',
+  published: 'Authored / Published Source',
+  family: 'Authored / Family Account',
+  derivative: 'Derivative Source',
+  unverified: 'Citation Needed',
+};
+
+const PRESERVED_CAPTION_ABBREV =
+  /\b(?:ca|n\.d|in|cm|mm|ft|U\.S|D\.C|Jr|Sr|Dr|St|p|pp|fol|no|vol|ed|rev|obv)\.$/;
+
+function formatGpsEvidenceBasis(confidence?: 'high' | 'medium' | 'low', tier?: EvidenceTier): string {
+  if (tier === 'unverified') {
+    return 'Not Proved';
+  }
+  if (confidence === 'high') {
+    return 'Direct evidence';
+  }
+  if (confidence === 'medium') {
+    return 'Indirect evidence · Probable';
+  }
+  if (confidence === 'low') {
+    return 'Indirect evidence · Possible';
+  }
+  return 'Recorded evidence';
+}
+
+function formatGpsSummaryLabel(rawLabel: string): string {
+  return rawLabel
+    .replace(/\bPrimary\b/g, 'Original')
+    .replace(/\bPublished\b/g, 'Authored')
+    .replace(/\bIndexes\b/g, 'Derivatives')
+    .replace(/\bIndex\b/g, 'Derivative');
+}
+
+function formatTombstoneCaption(raw: string): string {
+  let text = raw
+    .trim()
+    .replace(/(\d)\s*[xX]\s*(\d)/g, '$1 × $2')
+    .replace(/(\d)[“”]/g, '$1″')
+    .replace(/(\d)[‘’]/g, '$1′');
+  if (text.endsWith('.') && !PRESERVED_CAPTION_ABBREV.test(text) && !/\.\s+[A-Z]/.test(text.slice(0, -1))) {
+    text = text.slice(0, -1);
+  }
+  return text;
+}
 
 export const SourceCitationTag: React.FC<{
   sources: EventSourceRef[];
@@ -82,6 +130,7 @@ export const SourceCitationTag: React.FC<{
   const firstReadable = sources.find((ref) => readableSourceIds.has(ref.source_id));
   const firstScan = sources.find((ref) => Boolean(ref.scan_url));
   const summary = summarizeEventCitations(sources, sourcesById);
+  const gpsSummaryLabel = formatGpsSummaryLabel(summary.label);
 
   const handleCopyCitation = (key: string, formatted: string): void => {
     if (!navigator.clipboard) {
@@ -127,21 +176,21 @@ export const SourceCitationTag: React.FC<{
           }}
         >
           <span>
-            {expanded ? '▾' : '▸'} {summary.label}
+            {expanded ? '▾' : '▸'} {gpsSummaryLabel}
           </span>
           {alternateDates.length > 0 && (
             <span className={cx(atomStyles, 'conflict-pill')}>
-              ! {alternateDates.length} Date Discrepanc{alternateDates.length > 1 ? 'ies' : 'y'}
+              {alternateDates.length} Date Discrepanc{alternateDates.length > 1 ? 'ies' : 'y'}
             </span>
           )}
           {alternatePlaces.length > 0 && (
             <span className={cx(atomStyles, 'conflict-pill')}>
-              ! {alternatePlaces.length} Place Discrepanc{alternatePlaces.length > 1 ? 'ies' : 'y'}
+              {alternatePlaces.length} Place Discrepanc{alternatePlaces.length > 1 ? 'ies' : 'y'}
             </span>
           )}
           {factConflicts.length > 0 && (
             <span className={cx(atomStyles, 'conflict-pill')}>
-              ! {factConflicts.length} Fact Discrepanc{factConflicts.length > 1 ? 'ies' : 'y'}
+              {factConflicts.length} Fact Discrepanc{factConflicts.length > 1 ? 'ies' : 'y'}
             </span>
           )}
         </button>
@@ -168,7 +217,9 @@ export const SourceCitationTag: React.FC<{
               const rec = sourcesById.get(firstScan.source_id);
               setActiveScan({
                 url: resolveAssetUrl(firstScan.scan_url, baseUrl),
-                title: firstScan.scan_title || (rec ? formatPublicCitation(rec.citation) : 'Record Scan'),
+                title: formatTombstoneCaption(
+                  firstScan.scan_title || (rec ? formatPublicCitation(rec.citation) : 'Record Scan')
+                ),
                 citation: firstScan.citation_detail || (rec ? formatPublicCitation(rec.citation) : undefined),
               });
             }}
@@ -191,10 +242,12 @@ export const SourceCitationTag: React.FC<{
                   <div key={itemKey} className={cx(citationStyles, 'citation-item-card')}>
                     <div className={cx(citationStyles, 'citation-item-top')}>
                       <span className={cx(citationStyles, `evidence-tier-badge tier-${cit.tier}`)}>
-                        {cit.tierLabel}
+                        {GPS_SOURCE_TIER_LABELS[cit.tier]}
                       </span>
                       {cit.tier !== 'unverified' && (
-                        <span className={cx(citationStyles, 'evidence-basis-tag')}>{cit.evidenceBasis}</span>
+                        <span className={cx(citationStyles, 'evidence-basis-tag')}>
+                          {formatGpsEvidenceBasis(ref.confidence, cit.tier)}
+                        </span>
                       )}
                     </div>
                     <div className={cx(citationStyles, 'citation-item-title')}>{cit.title}</div>
@@ -261,7 +314,7 @@ export const SourceCitationTag: React.FC<{
                             e.stopPropagation();
                             setActiveScan({
                               url: resolveAssetUrl(ref.scan_url, baseUrl),
-                              title: ref.scan_title || cit.title || 'Record Scan',
+                              title: formatTombstoneCaption(ref.scan_title || cit.title || 'Record Scan'),
                               citation: ref.citation_detail || cit.bibliographicString,
                             });
                           }}
@@ -432,7 +485,7 @@ export const SourceCitationTag: React.FC<{
             <div className={cx(overlayStyles, 'scan-lightbox-scroll')}>
               <ArchivalImage
                 src={activeScan.url}
-                alt={activeScan.title}
+                alt=""
                 loading="eager"
                 frameStyle={{ width: '100%' }}
                 className={joinClasses(

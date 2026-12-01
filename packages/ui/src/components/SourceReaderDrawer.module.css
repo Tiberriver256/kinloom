@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Primary Source Reader & Scanned Document Viewer
+   Archival Source Reader & Scanned Document Viewer
    ========================================================================== */
 @property --reader-fade-start {
   syntax: "<length>";
@@ -318,6 +318,49 @@
   word-break: break-word;
 }
 
+.transcript-apparatus {
+  margin: 0 0 12px;
+  padding: 6px 10px;
+  background: var(--surface-card);
+  border: var(--border-width-thin) solid var(--border-decorative);
+  border-radius: var(--radius-sm);
+}
+
+.transcript-apparatus-summary {
+  cursor: pointer;
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--text-secondary);
+  list-style-position: inside;
+}
+
+.transcript-apparatus-list {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 12px;
+  margin: 8px 0 2px;
+  padding-top: 8px;
+  border-top: var(--border-width-thin) dashed var(--border-decorative);
+  font-size: var(--text-xs);
+  line-height: 1.45;
+}
+
+.transcript-apparatus-list dt {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+.transcript-apparatus-list dd {
+  margin: 0;
+  font-family: var(--font-serif);
+  color: var(--text-primary);
+}
+
 .transcript-body {
   margin: 0;
   white-space: pre-wrap;
@@ -508,6 +551,11 @@
 
   .source-reader-stage:global(.mode-split) {
     grid-template-columns: 1fr;
+  }
+
+  .transcript-apparatus-list {
+    grid-template-columns: 1fr;
+    gap: 4px;
   }
 
   .source-download-bar :global(.pill-btn) {

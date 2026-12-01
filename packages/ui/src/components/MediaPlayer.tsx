@@ -12,12 +12,33 @@ import { ArchivalImage, resolveAssetUrl } from './Atoms.js';
 import atomStyles from './Atoms.module.css';
 import mediaGalleryStyles from './MediaGallery.module.css';
 
+const BANNED_ALT_LEAD_IN = /^(?:this\s+is\s+(?:an?\s+)?)?(?:image|photo|picture)\s+of\s+/i;
+
+function sanitizeMediaAltText(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return '';
+  }
+  let cleaned = trimmed.replace(BANNED_ALT_LEAD_IN, '').trim();
+  if (!cleaned) {
+    return '';
+  }
+  if (cleaned.length > 6 && cleaned === cleaned.toUpperCase() && /[A-Z]/.test(cleaned)) {
+    cleaned = cleaned.charAt(0) + cleaned.slice(1).toLowerCase();
+  } else {
+    cleaned = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+  }
+  return cleaned;
+}
+
 export interface MediaPlayerProps {
   media: MediaItem;
   baseUrl?: string | undefined;
   /** Render compact card preview (poster/thumbnail) vs full interactive player. */
   variant?: 'preview' | 'full' | undefined;
   className?: string | undefined;
+  /** Set true when the visible caption is rendered adjacent to the image so `alt` is not duplicated. */
+  hideRedundantAlt?: boolean | undefined;
 }
 
 const VIDEO_EXTENSIONS: ReadonlySet<string> = new Set(['mp4', 'webm', 'mov', 'm4v']);
@@ -358,7 +379,7 @@ const ArchivalAudioPlayer: React.FC<ArchivalAudioPlayerProps> = ({
               type="button"
               className={cx(audioPluginStyles, 'narrative-audio-pill')}
               onClick={cycleSpeed}
-              aria-label={`Playback speed ${playbackRate}x`}
+              aria-label={`Playback speed ${playbackRate}×`}
             >
               {playbackRate}×
             </button>
@@ -399,7 +420,13 @@ const ArchivalAudioPlayer: React.FC<ArchivalAudioPlayerProps> = ({
   );
 };
 
-export const MediaPlayer: React.FC<MediaPlayerProps> = ({ media, baseUrl, variant = 'full', className }) => {
+export const MediaPlayer: React.FC<MediaPlayerProps> = ({
+  media,
+  baseUrl,
+  variant = 'full',
+  className,
+  hideRedundantAlt = false,
+}) => {
   const { mediaRenderers } = useKinloomPlugins();
   const { baseUrl: contextBaseUrl } = useArchiveData();
   const effectiveBase = baseUrl ?? contextBaseUrl;
@@ -409,6 +436,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({ media, baseUrl, varian
     ? resolveAssetUrl(media.transcript_url, effectiveBase)
     : undefined;
   const durationLabel = formatDurationSeconds(media.duration_seconds);
+  const imageAlt = hideRedundantAlt ? '' : sanitizeMediaAltText(media.caption);
 
   // 1. Check plugin mediaRenderers first so private family sites can mount custom players.
   for (const renderer of mediaRenderers) {
@@ -426,7 +454,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({ media, baseUrl, varian
         >
           <ArchivalImage
             src={posterSrc}
-            alt={media.caption}
+            alt={imageAlt}
             frameStyle={{ width: '100%' }}
             className={cx(mediaGalleryStyles, 'person-media-thumb')}
             loading="lazy"
@@ -522,7 +550,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({ media, baseUrl, varian
   return (
     <ArchivalImage
       src={imgSrc}
-      alt={media.caption}
+      alt={imageAlt}
       loading={variant === 'full' ? 'eager' : 'lazy'}
       frameStyle={{ width: '100%' }}
       fallbackCaption={media.caption}
