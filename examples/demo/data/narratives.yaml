@@ -1,7 +1,7 @@
 - id: nar_atlantic_to_shenandoah
   slug: hingham-norfolk-to-shenandoah-valley
-  title: From Hingham, Norfolk to Linville Creek (1622–1788)
-  summary: Five colonial generations tracing weaver Samuel Lincoln's 1637 Atlantic crossing through Massachusetts ironworks, New Jersey, Pennsylvania, and Virginia's Shenandoah Valley.
+  title: From Hingham, Norfolk, to Linville Creek (1622–1788)
+  summary: Five colonial generations tracing weaver Samuel Lincoln’s 1637 Atlantic crossing through Massachusetts ironworks, New Jersey, Pennsylvania, and Virginia’s Shenandoah Valley.
   date_edtf: "1622/1788"
   person_ids:
     - p_samuel_lincoln_1622
@@ -23,16 +23,17 @@
     - src_berks_probate_1736
     - src_lincoln_scripps_1860
   body_md: |
-    Baptized at St. Andrew's Parish in Hingham, Norfolk on August 24, 1622, fifteen-year-old weaver's apprentice
-    Samuel Lincoln sailed from Great Yarmouth in 1637 to join his older brothers in Hingham, Massachusetts.
-    Over the next four generations his descendants stepped steadily south and west: ironmaster Mordecai Lincoln Sr.
-    at Scituate, Mordecai Lincoln Jr. across Monmouth County, New Jersey to his 1733 stone house in Berks County,
-    Pennsylvania, and "Virginia" John Lincoln down the Great Wagon Road to Linville Creek in 1768.
+    St. Andrew’s Parish in Hingham, Norfolk, baptized Samuel Lincoln on August 24, 1622.
+    At age fifteen, the weaver’s apprentice sailed from Great Yarmouth in 1637 to join his older brothers in Hingham, Massachusetts.
+
+    Over the next four generations, his descendants moved steadily south and west.
+    Ironmaster Mordecai Lincoln Sr. built mills in Scituate, and Mordecai Lincoln Jr. crossed Monmouth County, New Jersey, to build his 1733 stone house in Berks County, Pennsylvania.
+    In 1768, “Virginia” John Lincoln traveled down the Great Wagon Road to settle on Linville Creek.
 
 - id: nar_virginia_to_illinois
   slug: virginia-to-illinois-migration
   title: Three Generations Westward (1780–1837)
-  summary: From Linville Creek in Rockingham County, Virginia through Kentucky and Indiana to the Sangamon River valley in Illinois.
+  summary: From Linville Creek in Rockingham County, Virginia, through Kentucky and Indiana to the Sangamon River valley in Illinois.
   date_edtf: "1780/1837"
   person_ids:
     - p_abraham_lincoln_1744
@@ -55,17 +56,17 @@
     - src_washington_marriage_1806
     - src_census_1820_spencer
   body_md: |
-    Armed with Virginia Treasury Warrant No. 3334 in March 1780, Capt. Abraham Lincoln led his household
-    across the Wilderness Road into Kentucky, where an ambush on Long Run in May 1786 left young Thomas Lincoln
-    fatherless at age eight. Thomas Lincoln's later moves from Hardin County, Kentucky to Little Pigeon Creek,
-    Indiana (1816) and finally across the Wabash into Illinois (1830) shaped Abraham Lincoln's frontier youth
-    alongside his Hanks cousins and stepmother Sarah Bush Johnston.
+    Armed with Virginia Treasury Warrant No. 3334 in March 1780, Capt. Abraham Lincoln led his household across the Wilderness Road into Kentucky.
+    An ambush on Long Run in May 1786 killed him and left his son Thomas fatherless at age eight.
+
+    Thomas Lincoln later moved from Hardin County, Kentucky, to Little Pigeon Creek, Indiana, in 1816, then crossed the Wabash into Illinois in 1830.
+    Those frontier migrations shaped Abraham Lincoln’s youth alongside his Hanks cousins and his stepmother, Sarah Bush Johnston.
 
 - id: nar_abraham_lincoln_bio
   slug: abraham-lincoln-archival-biography
   kind: biography
   subject_person_id: p_abraham_lincoln_1809
-  title: Abraham Lincoln in Primary Records (1809–1865)
+  title: Abraham Lincoln in Original Records (1809–1865)
   summary: Public-domain federal records, county registers, and contemporary press documenting Abraham Lincoln from Springfield to Washington.
   date_edtf: "1809/1865"
   person_ids:
@@ -92,11 +93,13 @@
       story_voice: Charon
       notes_voice: Kore
   body_md: |
-    In December 1859 Abraham Lincoln sketched his frontier upbringing from Hardin County, Kentucky through Indiana to Illinois for Jesse W. Fell.[^src_lincoln_autobiography_1859]
-    After settling in Springfield he married Mary Ann Todd on November 4, 1842,[^src_sangamon_marriage_1842] and in May 1849 received U.S. Patent No. 6,469 for buoying river vessels over shoals.[^src_nara_patent_6469|med_scan_nara_patent_6469_petition]
+    In December 1859, Abraham Lincoln sketched his frontier upbringing from Hardin County, Kentucky, through Indiana to Illinois for Jesse W. Fell.[^src_lincoln_autobiography_1859]
+    After settling in Springfield, he married Mary Ann Todd on November 4, 1842.[^src_sangamon_marriage_1842]
+    In May 1849, he received U.S. Patent No. 6,469 for buoying river vessels over shoals.[^src_nara_patent_6469|med_scan_nara_patent_6469_petition]
 
-    The 1850 and 1860 federal censuses record the growing Eighth Street household in Springfield,[^src_census_1850_springfield][^src_census_1860_springfield] while his presidential papers preserve the signed January 1, 1863 Emancipation Proclamation.[^src_nara_emancipation_1863]
-    Contemporary Washington newspapers documented his death on April 15, 1865,[^src_chronam_evening_star_1865] closing a career anchored across both family and federal archives.[^src_nara_patent_6469]
+    The 1850 and 1860 federal censuses record the growing Eighth Street household in Springfield.[^src_census_1850_springfield][^src_census_1860_springfield]
+    His presidential papers preserve the signed Emancipation Proclamation of January 1, 1863.[^src_nara_emancipation_1863]
+    Contemporary Washington newspapers documented his death on April 15, 1865, closing a career anchored across both family and federal archives.[^src_chronam_evening_star_1865][^src_nara_patent_6469]
 
 - id: nar_springfield_household
   slug: eighth-street-springfield-household
@@ -120,15 +123,15 @@
     - src_census_1850_springfield
     - src_census_1860_springfield
   body_md: |
-    Following their November 4, 1842 marriage at Ninian and Elizabeth Todd Edwards's home in Springfield,[^src_sangamon_marriage_1842]
-    Abraham Lincoln and Mary Ann Todd bought the Eighth Street house in 1844. Between congressional service,
-    filing U.S. Patent No. 6,469 in May 1849,[^src_nara_patent_6469] and riding the Eighth Judicial Circuit, the 1850 and 1860
-    federal censuses preserve the full sweep of their Springfield household.[^src_census_1850_springfield][^src_census_1860_springfield]
+    Following their November 4, 1842, marriage at Ninian and Elizabeth Todd Edwards’s home in Springfield,[^src_sangamon_marriage_1842]
+    Abraham Lincoln and Mary Ann Todd bought the Eighth Street house in 1844.
+    During his Springfield years, Lincoln served in Congress, rode the Eighth Judicial Circuit, and received U.S. Patent No. 6,469 in May 1849.[^src_nara_patent_6469]
+    The 1850 and 1860 federal censuses preserve a clear record of their household.[^src_census_1850_springfield][^src_census_1860_springfield]
 
 - id: nar_white_house_to_hildene
   slug: white-house-harlan-alliance-and-hildene
   title: Washington, the Harlan Alliance & Hildene (1861–1985)
-  summary: From the Civil War White House and NARA federal records through Robert Todd Lincoln's marriage to Mary Eunice Harlan and the final generation of Lincoln descendants.
+  summary: From the Civil War White House and NARA federal records through Robert Todd Lincoln’s marriage to Mary Eunice Harlan and the final generation of Lincoln descendants.
   date_edtf: "1861/1985"
   person_ids:
     - p_abraham_lincoln_1809
@@ -151,7 +154,6 @@
     - src_nara_beckwith_1954
   body_md: |
     During the Civil War years in Washington, D.C., Abraham Lincoln forged a close political and personal bond
-    with Iowa Senator James Harlan, whom he appointed Secretary of the Interior in 1865. Three years after
-    Lincoln's assassination, Robert Todd Lincoln married Harlan's daughter Mary Eunice Harlan in Washington,
-    establishing a lineage that flourished in Chicago and at Hildene in Manchester, Vermont until the death
-    of great-grandson Robert Todd Lincoln Beckwith in 1985.
+    with Iowa Senator James Harlan, whom he appointed Secretary of the Interior in 1865.
+    Three years after Lincoln’s assassination, Robert Todd Lincoln married Harlan’s daughter, Mary Eunice Harlan, in Washington.
+    Their descendants lived in Chicago and at Hildene in Manchester, Vermont, until great-grandson Robert Todd Lincoln Beckwith died in 1985.

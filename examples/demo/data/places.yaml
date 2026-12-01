@@ -25,7 +25,7 @@
   parent_id: pl_norfolk_uk
   lat: 52.5805
   lng: 0.9854
-  summary: East Anglian market town where Samuel Lincoln was baptized at St. Andrew's Parish Church on August 24, 1622 before sailing for Massachusetts Bay in 1637.
+  summary: East Anglian market town where Samuel Lincoln was baptized at St. Andrew’s Parish Church on August 24, 1622, before sailing for Massachusetts Bay in 1637.
 
 - id: pl_ireland
   slug: ireland
@@ -44,7 +44,7 @@
   parent_id: pl_ireland
   lat: 53.7276
   lng: -7.7931
-  summary: Irish midlands county where Todd family patriarch David Todd was born in April 1723 prior to emigrating to Pennsylvania in 1737.
+  summary: Irish midlands county where Todd family patriarch David Todd was born in April 1723 before emigrating to Pennsylvania in 1737.
 
 # United States — Colonial Seaboard
 - id: pl_usa
@@ -75,7 +75,7 @@
   lng: -70.8898
   summary: South Shore town settled by East Anglian emigrants in 1635; home of weaver Samuel Lincoln, Martha Lyford, and the 1681 Old Ship Meetinghouse.
   photo_url: /media/place-old-ship-church-hingham.jpg
-  photo_caption: Old Ship Church (1681), Hingham, Massachusetts — Historic American Buildings Survey (HABS MASS,12-HING,5-17, Library of Congress, Public Domain).
+  photo_caption: Old Ship Church (1681), Hingham, Massachusetts — Historic American Buildings Survey (HABS MASS,12-HING,5-17, Library of Congress, Public Domain)
   historical_names:
     - name: Bare Cove, Massachusetts Bay Colony
       valid_from: "1633"
@@ -105,7 +105,7 @@
   parent_id: pl_massachusetts
   lat: 42.3736
   lng: -71.1097
-  summary: Seat of Harvard College, attended by Robert Todd Lincoln (Class of 1864) during his father's presidency.
+  summary: Seat of Harvard College, attended by Robert Todd Lincoln (Class of 1864) during his father’s presidency.
 
 - id: pl_new_jersey
   slug: new-jersey-usa
@@ -124,7 +124,7 @@
   parent_id: pl_new_jersey
   lat: 40.26
   lng: -74.16
-  summary: Freehold and Machaponix settlement where Mordecai Lincoln Jr. married Hannah Salter and fathered "Virginia" John Lincoln in 1716.
+  summary: Freehold and Machaponix settlement where Mordecai Lincoln Jr. married Hannah Salter and fathered “Virginia” John Lincoln in 1716.
 
 - id: pl_pennsylvania
   slug: pennsylvania-usa
@@ -145,7 +145,7 @@
   lng: -75.833
   summary: Schuylkill River valley township of Exeter where Mordecai Lincoln Jr. built his 1733 stone homestead and where Capt. Abraham Lincoln was born in 1744.
   photo_url: /media/place-mordecai-lincoln-house-pa.jpg
-  photo_caption: Mordecai Lincoln House (1733), Exeter Township, Berks County, Pennsylvania (CC0 Public Domain).
+  photo_caption: Mordecai Lincoln House (1733), Exeter Township, Berks County, Pennsylvania (CC0 Public Domain)
   historical_names:
     - name: Philadelphia County, Province of Pennsylvania
       valid_from: "1682"
@@ -182,7 +182,7 @@
   parent_id: pl_virginia
   lat: 38.51
   lng: -78.88
-  summary: Shenandoah Valley county formed in 1778 where "Virginia" John Lincoln and Capt. Abraham Lincoln farmed along Linville Creek before migrating to Kentucky.
+  summary: Shenandoah Valley county formed in 1778 where “Virginia” John Lincoln and Capt. Abraham Lincoln farmed along Linville Creek before migrating to Kentucky.
   historical_names:
     - name: Augusta County, Colony of Virginia
       valid_from: "1745"
@@ -238,7 +238,7 @@
   parent_id: pl_kentucky
   lat: 37.69
   lng: -85.86
-  summary: Central Kentucky county encompassing Elizabethtown, Sinking Spring, and Knob Creek farms during Thomas Lincoln's Kentucky decades.
+  summary: Central Kentucky county encompassing Elizabethtown, Sinking Spring, and Knob Creek farms during Thomas Lincoln’s Kentucky decades.
 
 - id: pl_hodgenville_ky
   slug: hodgenville-kentucky
@@ -250,7 +250,7 @@
   lng: -85.74
   summary: Sinking Spring farmstead three miles south of Hodgenville, birthplace of Abraham Lincoln on February 12, 1809.
   photo_url: /media/place-hodgenville-birthplace.jpg
-  photo_caption: Abraham Lincoln Birthplace Memorial Building, Hodgenville, Kentucky — National Archives (NAID 7720069, Public Domain).
+  photo_caption: Abraham Lincoln Birthplace Memorial Building, Hodgenville, Kentucky — National Archives (NAID 7720069, Public Domain)
   historical_names:
     - name: Hardin County, Kentucky
       valid_from: "1793"
@@ -269,7 +269,7 @@
   lng: -84.50
   summary: Bluegrass commercial center co-founded by Maj. Gen. Levi Todd and home of Robert Smith Todd, Eliza Ann Parker, and Mary Ann Todd on West Main Street.
   photo_url: /media/place-lexington-todd-house.jpg
-  photo_caption: Historical marker at the Mary Todd Lincoln House, West Main Street, Lexington, Kentucky (Public Domain).
+  photo_caption: Historical marker at the Mary Todd Lincoln House, West Main Street, Lexington, Kentucky (Public Domain)
 
 # Ohio Valley & Indiana
 - id: pl_indiana
@@ -300,7 +300,7 @@
   lng: -87.00
   summary: Southern Indiana timberland homestead cleared by Thomas Lincoln in December 1816 and occupied by the Lincoln, Hanks, and Johnston families for fourteen years.
   photo_url: /media/place-pigeon-creek-farm.jpg
-  photo_caption: Reconstructed pioneer living-history farm at Little Pigeon Creek — Lincoln Boyhood National Memorial (National Park Service, Public Domain).
+  photo_caption: Reconstructed pioneer living-history farm at Little Pigeon Creek — Lincoln Boyhood National Memorial (National Park Service, Public Domain)
 
 # Illinois Prairie & Midwest
 - id: pl_illinois
@@ -361,7 +361,7 @@
   lng: -89.64
   summary: Capital of Illinois from 1839 and home of the Lincoln, Edwards, and Wallace households on Eighth Street and Aristocracy Hill.
   photo_url: /media/place-springfield-home-1865.jpg
-  photo_caption: Abraham Lincoln's Eighth Street residence in Springfield, Illinois, draped in mourning, May 1865 (Public Domain).
+  photo_caption: Abraham Lincoln’s Eighth Street residence in Springfield, Illinois, draped in mourning, May 1865 (Public Domain)
 
 - id: pl_chicago_il
   slug: chicago-illinois
@@ -403,7 +403,7 @@
   lng: -77.04
   summary: Federal capital where Abraham and Mary Lincoln lived during the Civil War (1861–1865), James Harlan served as Senator and Secretary of the Interior, and Robert Todd Lincoln served as Secretary of War.
   photo_url: /media/place-white-house-1861.jpg
-  photo_caption: The White House, Washington, D.C., 1861–1865 — Mathew Brady studio, National Archives (NAID 528200, Public Domain).
+  photo_caption: The White House, Washington, D.C., 1861–1865 — Mathew Brady studio, National Archives (NAID 528200, Public Domain)
 
 - id: pl_vermont
   slug: vermont-usa
@@ -424,4 +424,4 @@
   lng: -73.07
   summary: Green Mountain town beneath Mount Equinox where Robert Todd Lincoln and Mary Eunice Harlan built their Georgian Revival estate Hildene in 1905.
   photo_url: /media/place-manchester-vermont.jpg
-  photo_caption: Mount Equinox and Manchester, Vermont, c. 1905 — New York Public Library historic postcard (Public Domain).
+  photo_caption: Mount Equinox and Manchester, Vermont, ca. 1905 — New York Public Library historic postcard (Public Domain)

@@ -6,7 +6,7 @@ export const demoSiteConfig: KinloomSiteConfig = {
     "title": "Lincoln & Todd Historical Archive",
     "familyName": "Lincoln & Todd Family",
     "gedcomSourceName": "LINCOLN_TODD_DEMO",
-    "description": "Public-domain ten-generation historical archive (1622–1985) tracing the Lincoln, Hanks, Todd, and Harlan branches from Hingham, Norfolk and County Longford across Massachusetts, New Jersey, Pennsylvania, Virginia, Kentucky, Indiana, Illinois, Iowa, Washington, D.C., and Vermont with primary NARA and Library of Congress records.",
+    "description": "Public-domain ten-generation archive (1622–1985) tracing the Lincoln, Hanks, Todd, and Harlan lines from Hingham, Norfolk, and County Longford to Springfield, Washington, D.C., and Manchester, Vermont. Grounded in original National Archives (NARA) and Library of Congress records.",
     "footerCredit": "Built with Kinloom"
   },
   "theme": {
@@ -17,7 +17,7 @@ export const demoSiteConfig: KinloomSiteConfig = {
     {
       "id": "lincoln",
       "label": "Lincoln Line (1622–1985)",
-      "description": "Ten generations from Samuel Lincoln of Hingham, Norfolk (1622) through Massachusetts, New Jersey, Pennsylvania, Virginia, Kentucky, Indiana, Illinois, Washington, D.C., and Vermont.",
+      "description": "Ten generations from Samuel Lincoln of Hingham, Norfolk (1622), through Massachusetts, New Jersey, Pennsylvania, Virginia, Kentucky, Indiana, Illinois, Washington, D.C., and Vermont.",
       "surnames": [
         "Lincoln",
         "Lyford",
@@ -129,19 +129,19 @@ export const demoSiteConfig: KinloomSiteConfig = {
       "fromId": "p_abraham_lincoln_1744",
       "toId": "p_abraham_lincoln_1809",
       "label": "Abraham Lincoln (1744) ↔ Abraham Lincoln (1809)",
-      "note": "Grandfather and grandson sharing Rockingham County, Virginia and Kentucky frontier roots."
+      "note": "Grandfather and grandson sharing Rockingham County, Virginia, and Kentucky frontier roots."
     },
     {
       "fromId": "p_abraham_lincoln_1809",
       "toId": "p_mary_todd_lincoln",
       "label": "Abraham Lincoln ↔ Mary Ann Todd",
-      "note": "Married in Springfield, Illinois on November 4, 1842."
+      "note": "Married in Springfield, Illinois, on November 4, 1842."
     },
     {
       "fromId": "p_samuel_lincoln_1622",
       "toId": "p_abraham_lincoln_1809",
       "label": "Samuel Lincoln (1622) ↔ Abraham Lincoln (1809)",
-      "note": "Six generations from Hingham, Norfolk, England to Springfield, Illinois."
+      "note": "Six generations from Hingham, Norfolk, England, to Springfield, Illinois."
     },
     {
       "fromId": "p_abraham_lincoln_1809",
@@ -152,7 +152,7 @@ export const demoSiteConfig: KinloomSiteConfig = {
     {
       "fromId": "p_abraham_lincoln_1809",
       "toId": "p_james_harlan",
-      "label": "Abraham Lincoln ↔ Senator James Harlan",
+      "label": "Abraham Lincoln ↔ James Harlan",
       "note": "Cabinet colleagues whose children Robert Todd Lincoln and Mary Eunice Harlan married in 1868."
     },
     {
@@ -166,7 +166,7 @@ export const demoSiteConfig: KinloomSiteConfig = {
     {
       "id": "british_isles",
       "label": "British Isles Origins",
-      "description": "Hingham, Norfolk, England and County Longford, Ireland (1622–1737).",
+      "description": "Hingham, Norfolk, England, and County Longford, Ireland (1622–1737).",
       "color": "#3B4D61",
       "minLng": -15
     },

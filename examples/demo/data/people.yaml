@@ -123,11 +123,10 @@
 # Generation 4 (1716–1806) — Pennsylvania, Virginia, Ireland & Kentucky
 - id: p_john_lincoln_1716
   slug: virginia-john-lincoln
-  full_name: Virginia John Lincoln
+  full_name: “Virginia” John Lincoln
   given_name: John
   surname: Lincoln
   alt_names:
-    - "\"Virginia\" John Lincoln"
     - John Lincoln of Linville Creek
   sex: M
   is_living: false
@@ -198,7 +197,7 @@
 
 - id: p_ann_nanny_lee
   slug: ann-lee-hanks
-  full_name: Ann Nanny Lee
+  full_name: Ann “Nanny” Lee
   given_name: Ann
   surname: Lee
   alt_names:
@@ -244,10 +243,11 @@
 
 - id: p_robert_todd_1754
   slug: robert-todd-1754
-  full_name: Col. Robert Todd
+  full_name: Robert Todd
   given_name: Robert
   surname: Todd
-  alt_names: []
+  alt_names:
+    - Col. Robert Todd
   sex: M
   is_living: false
   lineage_group: colonial_sibling
@@ -317,7 +317,7 @@
 
 - id: p_nancy_hanks_sr
   slug: nancy-hanks-sr
-  full_name: Nancy Hanks (Sr.)
+  full_name: Nancy Hanks Sr.
   given_name: Nancy
   surname: Hanks
   alt_names:
@@ -627,11 +627,11 @@
 
 - id: p_james_harlan
   slug: james-harlan
-  full_name: Senator James Harlan
+  full_name: James Harlan
   given_name: James
   surname: Harlan
   alt_names:
-    - James Harlan
+    - Senator James Harlan
   sex: M
   is_living: false
   lineage_group: ancestor
@@ -717,7 +717,7 @@
 
 - id: p_thomas_tad_lincoln
   slug: thomas-tad-lincoln
-  full_name: Thomas Tad Lincoln
+  full_name: Thomas “Tad” Lincoln
   given_name: Thomas
   surname: Lincoln
   alt_names:
