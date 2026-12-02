@@ -1,6 +1,12 @@
 /* ==========================================================================
    Shared Sticky DirectoryJumpStrip (Issue 85)
    ========================================================================== */
+.jump-strip-sentinel {
+  height: 0;
+  width: 100%;
+  pointer-events: none;
+}
+
 .jump-strip-wrap {
   position: sticky;
   top: var(--topbar-height);
@@ -10,6 +16,12 @@
   margin: 0 -4px 8px;
   padding: 0 4px;
   background: var(--surface-canvas);
+  border-bottom: 1px solid transparent;
+  transition:
+    margin-inline 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    padding-inline 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 180ms ease,
+    border-color 180ms ease;
 }
 
 @property --jump-fade-start {
@@ -108,6 +120,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .jump-strip-wrap,
   .jump-strip,
   .jump-strip:not([data-overflowing="false"]) {
     animation: none;
@@ -118,6 +131,11 @@
   .jump-link {
     transition: none;
   }
+}
+
+.jump-strip-wrap[data-stuck="true"] .jump-strip {
+  box-shadow: var(--shadow-card);
+  border-bottom-color: var(--border-control);
 }
 
 @container directory-jump-strip scroll-state(stuck: top) {
@@ -192,6 +210,24 @@
 }
 
 @media (max-width: 768px) {
+  .jump-strip-wrap {
+    margin: 0 0 8px;
+    padding: 0;
+  }
+
+  .jump-strip-wrap[data-stuck="true"] {
+    margin-inline: -16px;
+    padding-inline: 16px;
+    border-bottom-color: var(--border-control);
+    box-shadow: var(--shadow-card);
+  }
+
+  .jump-strip-wrap[data-stuck="true"] .jump-strip {
+    border-top-color: transparent;
+    border-bottom-color: transparent;
+    box-shadow: none;
+  }
+
   .jump-link {
     min-height: var(--control-height-touch);
     min-width: var(--control-height-touch);

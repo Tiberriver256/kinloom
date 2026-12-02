@@ -526,4 +526,105 @@ describe('DirectoryJumpStrip shared primitive (#85)', () => {
       Object.defineProperty(globalThis, 'CSS', { configurable: true, value: originalCss });
     }
   });
+  it('clamps bottom-item jumps to maxScrollY without oscillating when the last section cannot reach viewport top, and toggles data-stuck on sticky scroll', () => {
+    const windowScrollToSpy = vi.fn();
+    const originalWindowScrollTo = window.scrollTo;
+    window.scrollTo = windowScrollToSpy;
+
+    const rafSpy = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((cb: FrameRequestCallback) => {
+        cb(0);
+        return 1;
+      });
+
+    let nowMs = 1000;
+    const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => nowMs);
+
+    setWindowScroll(0, 800, 2600);
+
+    const items: DirectoryJumpStripItem[] = [
+      { id: 'sec-1700s', label: '1700s', count: 10 },
+      { id: 'sec-1800s', label: '1800s', count: 12 },
+      { id: 'sec-1900s', label: '1900s', count: 8 },
+      { id: 'sec-living', label: 'Living', count: 2 },
+    ];
+
+    try {
+      const container = mountEl(
+        <div>
+          <DirectoryJumpStrip items={items} ariaLabel="Jump to era" showCounts={true} />
+          <section id="sec-1700s" />
+          <section id="sec-1800s" />
+          <section id="sec-1900s" />
+          <section id="sec-living" />
+        </div>
+      );
+
+      const sentinel = container.querySelector('.jump-strip-sentinel') as HTMLElement;
+      const wrap = container.querySelector('.jump-strip-wrap') as HTMLElement;
+      const nav = container.querySelector('nav') as HTMLElement;
+      const links = [...container.querySelectorAll<HTMLAnchorElement>('nav a')];
+      const sec1700s = container.querySelector('#sec-1700s') as HTMLElement;
+      const sec1800s = container.querySelector('#sec-1800s') as HTMLElement;
+      const sec1900s = container.querySelector('#sec-1900s') as HTMLElement;
+      const secLiving = container.querySelector('#sec-living') as HTMLElement;
+
+      expect(wrap.getAttribute('data-stuck')).toBe('false');
+
+      vi.spyOn(nav, 'getBoundingClientRect').mockReturnValue(makeRect(56, 0, 360, 48));
+      vi.spyOn(sec1700s, 'getBoundingClientRect').mockReturnValue(makeRect(-1400, 0, 360, 600));
+      vi.spyOn(sec1800s, 'getBoundingClientRect').mockReturnValue(makeRect(-800, 0, 360, 600));
+      vi.spyOn(sec1900s, 'getBoundingClientRect').mockReturnValue(makeRect(100, 0, 360, 420));
+      // At scrollY = 0, last section is at document y = 2320 (so at maxScrollY = 1800, rect.top = 520, below viewport top).
+      let livingTop = 2320;
+      vi.spyOn(secLiving, 'getBoundingClientRect').mockImplementation(() => makeRect(livingTop, 0, 360, 200));
+
+      let sentinelTop = 180;
+      vi.spyOn(sentinel, 'getBoundingClientRect').mockImplementation(() => makeRect(sentinelTop, 0, 360, 0));
+
+      // Clicking the last item clamps scrollTo to maxScrollY (2600 - 800 = 1800) and activates Living.
+      act(() => {
+        links[3]?.click();
+      });
+      expect(links[3]?.getAttribute('aria-current')).toBe('location');
+      expect(windowScrollToSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          top: 1800,
+        })
+      );
+
+      // Even after the click lock expires and scroll settles 16px short of scrollHeight (e.g., mobile DPR/bounce),
+      // Living remains active without oscillating back to 1900s, and data-stuck becomes true when sentinel passes top.
+      nowMs = 3000;
+      sentinelTop = -120;
+      livingTop = 536;
+      setWindowScroll(1784, 800, 2600);
+      act(() => {
+        window.dispatchEvent(new Event('scroll'));
+      });
+      expect(links[3]?.getAttribute('aria-current')).toBe('location');
+      expect(wrap.getAttribute('data-stuck')).toBe('true');
+
+      // Manual scroll upward releases the bottom pin and restores sticky=false near the top.
+      sentinelTop = 180;
+      setWindowScroll(0, 800, 2600);
+      act(() => {
+        window.dispatchEvent(new Event('wheel'));
+        window.dispatchEvent(new Event('scroll'));
+      });
+      expect(links[0]?.getAttribute('aria-current')).toBe('location');
+      expect(wrap.getAttribute('data-stuck')).toBe('false');
+
+      const here = dirname(fileURLToPath(import.meta.url));
+      const css = readFileSync(resolve(here, 'DirectoryJumpStrip.module.css'), 'utf8');
+      expect(css).toContain('.jump-strip-wrap[data-stuck="true"]');
+      expect(css).toContain('margin-inline: -16px;');
+      expect(css).toContain('padding-inline: 16px;');
+    } finally {
+      nowSpy.mockRestore();
+      rafSpy.mockRestore();
+      window.scrollTo = originalWindowScrollTo;
+    }
+  });
 });

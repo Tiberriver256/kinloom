@@ -1,5 +1,6 @@
 import type React from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { scrollBehaviorForMotion } from '../../hooks/keyboardNav.js';
 import { useHorizontalScrollFade } from '../../hooks/useHorizontalScrollFade.js';
 import { cx } from '../../lib/cx.js';
 import styles from './DirectoryJumpStrip.module.css';
@@ -20,11 +21,21 @@ export interface DirectoryJumpStripProps {
   readonly showCounts?: boolean;
 }
 
-const CLICK_SCROLL_LOCK_MS = 650;
+const CLICK_SCROLL_LOCK_MS = 900;
 const TOP_OF_PAGE_GUARD_PX = 32;
-const BOTTOM_OF_PAGE_GUARD_PX = 4;
+const BOTTOM_OF_PAGE_GUARD_PX = 28;
 const DEFAULT_STICKY_THRESHOLD_PX = 140;
 const STICKY_THRESHOLD_BUFFER_PX = 24;
+const STICKY_TOP_TOLERANCE_PX = 2;
+
+function isNearBottomOfPage(): boolean {
+  const scrollHeight = document.documentElement.scrollHeight;
+  const innerHeight = window.innerHeight;
+  return (
+    scrollHeight > innerHeight + TOP_OF_PAGE_GUARD_PX &&
+    window.scrollY + innerHeight >= scrollHeight - BOTTOM_OF_PAGE_GUARD_PX
+  );
+}
 
 function resolveActiveSectionId(orderedIds: readonly string[], navEl: HTMLElement | null): string | null {
   const firstId = orderedIds[0] ?? null;
@@ -49,12 +60,7 @@ function resolveActiveSectionId(orderedIds: readonly string[], navEl: HTMLElemen
     return firstId;
   }
 
-  const scrollHeight = document.documentElement.scrollHeight;
-  const innerHeight = window.innerHeight;
-  if (
-    scrollHeight > innerHeight + TOP_OF_PAGE_GUARD_PX &&
-    scrollY + innerHeight >= scrollHeight - BOTTOM_OF_PAGE_GUARD_PX
-  ) {
+  if (isNearBottomOfPage()) {
     return lastTarget.id;
   }
 
@@ -100,15 +106,51 @@ function syncHorizontalStripPosition(nav: HTMLElement, activeLink: HTMLElement):
   }
 }
 
+function scrollToSectionTarget(targetId: string, navEl: HTMLElement | null): void {
+  const targetEl = document.getElementById(targetId);
+  if (!targetEl || typeof window.scrollTo !== 'function') {
+    return;
+  }
+
+  const computedMarginTop =
+    typeof window.getComputedStyle === 'function'
+      ? Number.parseFloat(window.getComputedStyle(targetEl).scrollMarginTop)
+      : Number.NaN;
+  const navBottom = navEl ? navEl.getBoundingClientRect().bottom : 0;
+  const fallbackOffset = navBottom > 0 ? navBottom + 8 : DEFAULT_STICKY_THRESHOLD_PX;
+  const offsetPx =
+    Number.isFinite(computedMarginTop) && computedMarginTop > 0 ? computedMarginTop : fallbackOffset;
+
+  const targetDocumentTop = targetEl.getBoundingClientRect().top + window.scrollY;
+  const maxScrollY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+  const clampedTop = Math.max(0, Math.min(maxScrollY, Math.round(targetDocumentTop - offsetPx)));
+
+  window.scrollTo({
+    top: clampedTop,
+    behavior: scrollBehaviorForMotion(),
+  });
+}
+
+function resolveStickyTopPx(wrapEl: HTMLElement | null): number {
+  if (!wrapEl || typeof window.getComputedStyle !== 'function') {
+    return 0;
+  }
+  const topVal = Number.parseFloat(window.getComputedStyle(wrapEl).top);
+  return Number.isFinite(topVal) ? topVal : 0;
+}
+
 export const DirectoryJumpStrip: React.FC<DirectoryJumpStripProps> = ({
   items,
   ariaLabel,
   compact = false,
   showCounts = true,
 }) => {
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
   const navRef = useRef<HTMLElement | null>(null);
   const linkRefs = useRef<Map<string, HTMLAnchorElement>>(new Map());
   const clickLockUntilRef = useRef<number>(0);
+  const pinnedTargetIdRef = useRef<string | null>(null);
 
   const itemIdsKey = useMemo(() => items.map((item) => item.id).join('|'), [items]);
   const navKey = `${compact ? 'az' : 'default'}:${itemIdsKey}`;
@@ -116,6 +158,7 @@ export const DirectoryJumpStrip: React.FC<DirectoryJumpStripProps> = ({
   const lastItemId = items.at(-1)?.id ?? null;
 
   const [activeId, setActiveId] = useState<string | null>(firstItemId);
+  const [isStuck, setIsStuck] = useState(false);
 
   useEffect(() => {
     setActiveId((current) => {
@@ -128,7 +171,7 @@ export const DirectoryJumpStrip: React.FC<DirectoryJumpStripProps> = ({
 
   useHorizontalScrollFade(navRef, navKey && firstItemId && lastItemId ? navKey : '');
 
-  // Deterministic, passive, rAF-throttled scroll-spy with top-of-page and bottom-of-page guards.
+  // Deterministic, passive, rAF-throttled scroll-spy with top-of-page, bottom-of-page, and sticky-state guards.
   useEffect(() => {
     if (typeof window === 'undefined' || !itemIdsKey) {
       return;
@@ -138,12 +181,34 @@ export const DirectoryJumpStrip: React.FC<DirectoryJumpStripProps> = ({
     let pendingFrame = false;
     let rafId: number | null = null;
 
+    const updateStuckState = (): void => {
+      const sentinel = sentinelRef.current;
+      if (!sentinel) {
+        return;
+      }
+      const stickyTop = resolveStickyTopPx(wrapRef.current);
+      const nextStuck =
+        window.scrollY > 0 && sentinel.getBoundingClientRect().top <= stickyTop + STICKY_TOP_TOLERANCE_PX;
+      setIsStuck((current) => (current === nextStuck ? current : nextStuck));
+    };
+
     const updateActiveFromScroll = (): void => {
       pendingFrame = false;
       rafId = null;
+      updateStuckState();
+
       if (Date.now() < clickLockUntilRef.current) {
         return;
       }
+
+      // If the user explicitly clicked a bottom/near-bottom section that cannot scroll to the top
+      // of the viewport, keep that section pinned while at the bottom until the user scrolls manually.
+      const pinnedId = pinnedTargetIdRef.current;
+      if (pinnedId && isNearBottomOfPage()) {
+        setActiveId((current) => (current === pinnedId ? current : pinnedId));
+        return;
+      }
+
       const nextId = resolveActiveSectionId(orderedIds, navRef.current);
       if (nextId) {
         setActiveId((current) => (current === nextId ? current : nextId));
@@ -163,6 +228,7 @@ export const DirectoryJumpStrip: React.FC<DirectoryJumpStripProps> = ({
 
     const cancelClickLock = (): void => {
       clickLockUntilRef.current = 0;
+      pinnedTargetIdRef.current = null;
     };
 
     updateActiveFromScroll();
@@ -221,55 +287,78 @@ export const DirectoryJumpStrip: React.FC<DirectoryJumpStripProps> = ({
     }
   };
 
+  const handleLinkClick = (
+    event: React.MouseEvent<HTMLAnchorElement>,
+    item: DirectoryJumpStripItem
+  ): void => {
+    event.preventDefault();
+    clickLockUntilRef.current = Date.now() + CLICK_SCROLL_LOCK_MS;
+    pinnedTargetIdRef.current = item.id;
+    setActiveId(item.id);
+    item.onSelect?.();
+
+    try {
+      window.history.replaceState(window.history.state, '', `#${item.id}`);
+    } catch {
+      // Ignore history API restrictions in sandboxed/opaque origins
+    }
+
+    // Run on next frame so any onSelect expansion (e.g., Living section) lays out before clamping scroll.
+    window.requestAnimationFrame(() => {
+      scrollToSectionTarget(item.id, navRef.current);
+    });
+  };
+
   if (items.length === 0) {
     return null;
   }
 
   return (
-    <div className={cx(styles, 'jump-strip-wrap')}>
-      <nav
-        key={navKey}
-        ref={navRef}
-        aria-label={ariaLabel}
-        className={cx(styles, compact ? 'jump-strip is-az' : 'jump-strip')}
-      >
-        {items.map((item, index) => {
-          const isActive = item.id === activeId;
-          return (
-            <a
-              key={item.id}
-              ref={(node) => {
-                if (node) {
-                  linkRefs.current.set(item.id, node);
-                } else {
-                  linkRefs.current.delete(item.id);
-                }
-              }}
-              href={`#${item.id}`}
-              className={cx(styles, isActive ? 'jump-link is-active' : 'jump-link')}
-              aria-current={isActive ? 'location' : undefined}
-              aria-label={item.ariaLabel}
-              title={item.title}
-              onKeyDown={(e) => {
-                handleKeyDown(e, index);
-              }}
-              onClick={() => {
-                clickLockUntilRef.current = Date.now() + CLICK_SCROLL_LOCK_MS;
-                setActiveId(item.id);
-                item.onSelect?.();
-              }}
-            >
-              <span>{item.label}</span>
-              {showCounts && item.count !== undefined && (
-                <>
-                  {' '}
-                  <span className={cx(styles, 'jump-count')}>({item.count})</span>
-                </>
-              )}
-            </a>
-          );
-        })}
-      </nav>
-    </div>
+    <>
+      <div ref={sentinelRef} className={cx(styles, 'jump-strip-sentinel')} aria-hidden="true" />
+      <div ref={wrapRef} className={cx(styles, 'jump-strip-wrap')} data-stuck={isStuck ? 'true' : 'false'}>
+        <nav
+          key={navKey}
+          ref={navRef}
+          aria-label={ariaLabel}
+          className={cx(styles, compact ? 'jump-strip is-az' : 'jump-strip')}
+        >
+          {items.map((item, index) => {
+            const isActive = item.id === activeId;
+            return (
+              <a
+                key={item.id}
+                ref={(node) => {
+                  if (node) {
+                    linkRefs.current.set(item.id, node);
+                  } else {
+                    linkRefs.current.delete(item.id);
+                  }
+                }}
+                href={`#${item.id}`}
+                className={cx(styles, isActive ? 'jump-link is-active' : 'jump-link')}
+                aria-current={isActive ? 'location' : undefined}
+                aria-label={item.ariaLabel}
+                title={item.title}
+                onKeyDown={(e) => {
+                  handleKeyDown(e, index);
+                }}
+                onClick={(e) => {
+                  handleLinkClick(e, item);
+                }}
+              >
+                <span>{item.label}</span>
+                {showCounts && item.count !== undefined && (
+                  <>
+                    {' '}
+                    <span className={cx(styles, 'jump-count')}>({item.count})</span>
+                  </>
+                )}
+              </a>
+            );
+          })}
+        </nav>
+      </div>
+    </>
   );
 };
