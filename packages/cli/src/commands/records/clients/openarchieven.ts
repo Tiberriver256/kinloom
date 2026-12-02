@@ -16,8 +16,19 @@ import {
   SUBCOMMAND_ALIASES,
 } from './openarchieven/cliSpecs.js';
 import { runDownload, runSearch, runShow, runUrl } from './openarchieven/commands.js';
+import {
+  renderDelpherHelp,
+  renderGemeenteHelp,
+  runDelpher,
+  runGemeente,
+} from './openarchieven/dutchExtras.js';
 
 export { validateApiUrl, validateScanUrl } from './openarchieven/domain.js';
+export {
+  buildDelpherCql,
+  parseDelpherSruXml,
+  parseGemeenteJson,
+} from './openarchieven/dutchExtras.js';
 export { searchWindow } from './openarchieven/transport.js';
 
 function renderSubcommandHelpByName(rawSubcmd: string | undefined): string {
@@ -34,6 +45,10 @@ function renderSubcommandHelpByName(rawSubcmd: string | undefined): string {
       return renderDownloadHelp();
     case 'url':
       return renderUrlHelp();
+    case 'delpher':
+      return renderDelpherHelp();
+    case 'gemeente':
+      return renderGemeenteHelp();
     default:
       throw new CliValidationError(`No such command '${rawSubcmd}'. Run 'kinloom openarchieven --help'.`);
   }
@@ -57,6 +72,10 @@ export const runOpenarchievenCommand: RecordHandler = async (args, ctx): Promise
         return await runDownload(rest, ctx);
       case 'url':
         return runUrl(rest, ctx);
+      case 'delpher':
+        return await runDelpher(rest, ctx);
+      case 'gemeente':
+        return await runGemeente(rest, ctx);
       default:
         throw new CliValidationError(`No such command '${rawSubcmd}'. Run 'kinloom openarchieven --help'.`);
     }

@@ -77,6 +77,20 @@ export function looksLikeHtmlBuffer(buf: Uint8Array, sampleBytes = 256): boolean
   );
 }
 
+export function detectBotChallengeHtml(html: string): boolean {
+  const sample = html.slice(0, 8192).toLowerCase();
+  return (
+    sample.includes('challenges.cloudflare.com') ||
+    sample.includes('<title>just a moment...</title>') ||
+    sample.includes('cf-browser-verification') ||
+    sample.includes('g-recaptcha') ||
+    sample.includes('grecaptcha') ||
+    sample.includes('not a robot') ||
+    sample.includes('h-captcha') ||
+    sample.includes('cf-turnstile')
+  );
+}
+
 export function atomicWriteCompactJson(dest: string, payload: unknown): void {
   atomicWriteFileSync(dest, JSON.stringify(payload));
 }

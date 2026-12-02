@@ -59,6 +59,15 @@ kinloom michiganology url Lincoln
 # https://michigan.access.preservica.com/?s=Lincoln
 \`\`\`
 
+### Search Digital Michigan Newspapers (\`digmichnews\`)
+
+Queries Digital Michigan Newspapers (\`https://digmichnews.cmich.edu\`) with optional \`--from\` and \`--to\` year bounds. If the portal presents an anti-bot verification challenge, Kinloom does not bypass it and prints the direct search URL to open in a browser.
+
+\`\`\`bash
+kinloom michiganology digmichnews --query "Lansing" --from 1890 --to 1915 --limit 10
+kinloom michiganology digmichnews "Arthur Alder" --json
+\`\`\`
+
 ## Michiganology: what is searchable online (verified live 2026-11-24)
 
 Michiganology (\`https://michiganology.org/\`) is the Michigan History Center portal; its searchable collections live on Preservica Universal Access at \`https://michigan.access.preservica.com/\`. Simple search is a stable GET, \`/?s=<query>\`, and results are server-rendered, so plain HTTP works with no browser, no key, and no sign-in. The CLI shows the first page only; use the website (with its sort and filter sidebar) to page through large result sets.

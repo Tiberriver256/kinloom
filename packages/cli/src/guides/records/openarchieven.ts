@@ -89,6 +89,22 @@ kinloom openarchieven url --name "Vincent van Gogh" --place Zundert --year 1853
 kinloom openarchieven url --record "bhi:78a37833-d731-ffe5-184c-f9f424826871"
 \`\`\`
 
+### Search Dutch historical newspapers via KB Delpher SRU (\`delpher\`)
+
+\`\`\`bash
+kinloom openarchieven delpher --query "Rotterdam" --from 1900 --to 1910 --limit 10
+kinloom openarchieven delpher "Jan Bakker" --from 1890 --to 1920 --json
+\`\`\`
+
+### Look up Dutch municipal boundary history (\`gemeente\`)
+
+Queries \`https://www.gemeentegeschiedenis.nl/gemeentenaam/<name>\` for province, CBS/Amsterdam codes, amalgamation dates, and absorbing/absorbed municipalities.
+
+\`\`\`bash
+kinloom openarchieven gemeente Zundert
+kinloom openarchieven gemeente Rijsbergen --json
+\`\`\`
+
 ## API rules and quirks (verified live 2026-11-25)
 
 - **Search endpoint:** \`GET https://api.openarch.nl/1.0/records/search.json\`

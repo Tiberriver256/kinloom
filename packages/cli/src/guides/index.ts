@@ -10,6 +10,7 @@ import { PRONOUNCE_GUIDE } from './ops/pronounce.js';
 import { STYLE_AUDIT_GUIDE } from './ops/style-audit.js';
 import { VERIFY_LIVE_GUIDE } from './ops/verify-live.js';
 import { ARCHIVE_ORG_GUIDE } from './records/archive-org.js';
+import { BOOKS_GUIDE } from './records/books.js';
 import { CA_ARCHIVES_GUIDE } from './records/ca-archives.js';
 import { CHRONAM_GUIDE } from './records/chronam.js';
 import { FI_ARCHIVES_GUIDE } from './records/fi-archives.js';
@@ -18,10 +19,13 @@ import { GNIS_GUIDE } from './records/gnis.js';
 import { HATHI_GUIDE } from './records/hathi.js';
 import { KY_ARCHIVES_GUIDE } from './records/ky-archives.js';
 import { MICHIGANOLOGY_GUIDE } from './records/michiganology.js';
+import { MILITARY_GUIDE } from './records/military.js';
 import { MN_ARCHIVES_GUIDE } from './records/mn-archives.js';
 import { MO_ARCHIVES_GUIDE } from './records/mo-archives.js';
 import { NARA_GUIDE } from './records/nara.js';
 import { NJ_ARCHIVES_GUIDE } from './records/nj-archives.js';
+import { NY_ARCHIVES_GUIDE } from './records/ny-archives.js';
+import { OBITUARIES_GUIDE } from './records/obituaries.js';
 import { OPENARCHIEVEN_GUIDE } from './records/openarchieven.js';
 import { PERSI_GUIDE } from './records/persi.js';
 import { SE_ARCHIVES_GUIDE } from './records/se-archives.js';
@@ -66,7 +70,7 @@ export const STANDARDS_GUIDES: readonly EmbeddedGuide[] = [
 ];
 
 export const EMBEDDED_GUIDES: readonly EmbeddedGuide[] = [
-  // Federal & general record archives (9)
+  // Federal & general record archives (12)
   NARA_GUIDE,
   ARCHIVE_ORG_GUIDE,
   CHRONAM_GUIDE,
@@ -76,14 +80,18 @@ export const EMBEDDED_GUIDES: readonly EmbeddedGuide[] = [
   WIKITREE_GUIDE,
   PERSI_GUIDE,
   YEARBOOKS_GUIDE,
+  BOOKS_GUIDE,
+  MILITARY_GUIDE,
+  OBITUARIES_GUIDE,
 
-  // State archives (8)
+  // State archives (9)
   CA_ARCHIVES_GUIDE,
   KY_ARCHIVES_GUIDE,
   MICHIGANOLOGY_GUIDE,
   MN_ARCHIVES_GUIDE,
   MO_ARCHIVES_GUIDE,
   NJ_ARCHIVES_GUIDE,
+  NY_ARCHIVES_GUIDE,
   TEXAS_ARCHIVES_GUIDE,
   VA_ARCHIVES_GUIDE,
 

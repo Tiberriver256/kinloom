@@ -73,6 +73,7 @@ describe('record command registry and discovery', () => {
 
     expect(nativeCommands).toEqual([
       'archive-org',
+      'books',
       'ca-archives',
       'chronam',
       'fi-archives',
@@ -81,11 +82,14 @@ describe('record command registry and discovery', () => {
       'hathi',
       'ky-archives',
       'michiganology',
+      'military',
       'mn-archives',
       'mo-archives',
       'nara',
       'narrative-audio',
       'nj-archives',
+      'ny-archives',
+      'obituaries',
       'ocr',
       'openarchieven',
       'pdf-grep',
@@ -99,8 +103,8 @@ describe('record command registry and discovery', () => {
       'yearbooks',
     ]);
     expect(guideOnlyCommands).toEqual(['blm-glo', 'cyndis-list']);
-    expect(RECORD_COMMAND_SPECS).toHaveLength(27);
-    expect(EMBEDDED_GUIDES).toHaveLength(34);
+    expect(RECORD_COMMAND_SPECS).toHaveLength(31);
+    expect(EMBEDDED_GUIDES).toHaveLength(38);
 
     for (const spec of RECORD_COMMAND_SPECS) {
       const guide = resolveEmbeddedGuide(spec.command);
@@ -859,8 +863,8 @@ describe('native TypeScript OCR, alias routing, and ubiquitous-language parity',
       { label: 'deprecated anchor years', regex: /\banchor years\b/i },
     ];
 
-    // Verify all 34 compiled embedded guides stay scrubbed and clean.
-    expect(EMBEDDED_GUIDES).toHaveLength(34);
+    // Verify all 38 compiled embedded guides stay scrubbed and clean.
+    expect(EMBEDDED_GUIDES).toHaveLength(38);
     for (const guide of EMBEDDED_GUIDES) {
       for (const { label, regex } of forbiddenPatterns) {
         if (

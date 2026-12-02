@@ -287,6 +287,8 @@ export function renderRootHelp(): string {
         summary: 'Download scan images for one OpenArchieven record or a direct scan URL.',
       },
       { name: 'url', summary: 'Print a shareable OpenArchieven website URL offline.' },
+      { name: 'delpher', summary: 'Search Dutch historical newspapers via KB Delpher SRU API.' },
+      { name: 'gemeente', summary: 'Look up Dutch municipal boundary history via gemeentegeschiedenis.nl.' },
     ],
   });
 }

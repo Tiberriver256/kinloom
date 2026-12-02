@@ -35,20 +35,20 @@ const SKILL_ORIGIN_GUIDE_IDS = new Set([
 ]);
 
 describe('embedded workflow guides', () => {
-  it('ships all 34 embedded guides across the 7 guide categories plus standards & narrative-audio subguides', () => {
-    expect(EMBEDDED_GUIDES).toHaveLength(34);
+  it('ships all 38 embedded guides across the 7 guide categories plus standards & narrative-audio subguides', () => {
+    expect(EMBEDDED_GUIDES).toHaveLength(38);
     expect(GUIDE_CATEGORIES).toHaveLength(7);
 
     const ids = EMBEDDED_GUIDES.map((g) => g.id);
-    expect(new Set(ids).size).toBe(34);
+    expect(new Set(ids).size).toBe(38);
 
     const byCategory = new Map<string, number>();
     for (const guide of EMBEDDED_GUIDES) {
       byCategory.set(guide.category, (byCategory.get(guide.category) ?? 0) + 1);
     }
 
-    expect(byCategory.get('federal-general')).toBe(9);
-    expect(byCategory.get('state-archives')).toBe(8);
+    expect(byCategory.get('federal-general')).toBe(12);
+    expect(byCategory.get('state-archives')).toBe(9);
     expect(byCategory.get('international')).toBe(4);
     expect(byCategory.get('directories-guides')).toBe(2);
     expect(byCategory.get('media-ocr')).toBe(4);

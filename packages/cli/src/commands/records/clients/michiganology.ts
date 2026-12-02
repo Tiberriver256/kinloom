@@ -4,7 +4,14 @@ import { handleRecordCommandError } from '../runtime/primitives.js';
 import { emitStdout, type RecordCommandOutcome, type RecordHandler } from '../runtime/types.js';
 import { renderRootHelp } from './michiganology/cliSpecs.js';
 import { runCollections, runDownload, runGet, runSearch, runUrl } from './michiganology/commands.js';
+import { runDigMichNews } from './michiganology/digmichnews.js';
 import { SUBCOMMAND_ALIASES } from './michiganology/domain.js';
+
+export {
+  buildDigMichNewsUrl,
+  type DigMichNewsHit,
+  parseDigMichNewsHtml,
+} from './michiganology/digmichnews.js';
 
 export {
   COLLECTIONS,
@@ -34,6 +41,8 @@ export const runMichiganologyCommand: RecordHandler = async (args, ctx): Promise
         return runCollections(rest, ctx);
       case 'url':
         return runUrl(rest, ctx);
+      case 'digmichnews':
+        return await runDigMichNews(rest, ctx);
       default:
         throw new CliValidationError(
           `No such command '${rawSubcmd}'. Run 'kinloom michiganology --script-help'.`

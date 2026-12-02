@@ -39,7 +39,7 @@ export interface GuideOnlyCommandSpec extends BaseRecordCommandSpec {
 export type RecordCommandSpec = NativeRecordCommandSpec | GuideOnlyCommandSpec;
 
 export const RECORD_COMMAND_SPECS: readonly RecordCommandSpec[] = [
-  // Federal & general record archives (9)
+  // Federal & general record archives (12)
   {
     kind: 'native',
     command: 'nara',
@@ -112,8 +112,33 @@ export const RECORD_COMMAND_SPECS: readonly RecordCommandSpec[] = [
     loadHandler: () => import('./clients/yearbooks.js').then((mod) => mod.runYearbooksCommand),
     summary: 'Search open-access U.S. & Canadian school yearbooks and run GPS conflation checks',
   },
+  {
+    kind: 'native',
+    command: 'books',
+    aliases: [],
+    category: 'federal-general',
+    loadHandler: () => import('./clients/books.js').then((mod) => mod.runBooksCommand),
+    summary: 'Search Internet Archive digitized books, run search-inside OCR queries, and read leaf OCR text',
+  },
+  {
+    kind: 'native',
+    command: 'military',
+    aliases: [],
+    category: 'federal-general',
+    loadHandler: () => import('./clients/military.js').then((mod) => mod.runMilitaryCommand),
+    summary:
+      'Search VA Nationwide Gravesite Locator, NARA AAD military files, and DANFS naval ship histories',
+  },
+  {
+    kind: 'native',
+    command: 'obituaries',
+    aliases: [],
+    category: 'federal-general',
+    loadHandler: () => import('./clients/obituaries.js').then((mod) => mod.runObituariesCommand),
+    summary: 'Inspect open public memorial URLs and search open historical obituary texts',
+  },
 
-  // State archives (8)
+  // State archives (9)
   {
     kind: 'native',
     command: 'ca-archives',
@@ -161,6 +186,14 @@ export const RECORD_COMMAND_SPECS: readonly RecordCommandSpec[] = [
     category: 'state-archives',
     loadHandler: () => import('./clients/nj-archives.js').then((mod) => mod.runNjArchivesCommand),
     summary: 'Search New Jersey State Archives databases and Monmouth OPRS census',
+  },
+  {
+    kind: 'native',
+    command: 'ny-archives',
+    aliases: [],
+    category: 'state-archives',
+    loadHandler: () => import('./clients/ny-archives.js').then((mod) => mod.runNyArchivesCommand),
+    summary: 'Search New York State Archives Digital Collections and NYS Historic Newspapers',
   },
   {
     kind: 'native',

@@ -126,6 +126,7 @@ export function renderRootHelp(): string {
       },
       { name: 'collections', summary: 'List the Michiganology digital collections.' },
       { name: 'url', summary: 'Print the shareable Michiganology search URL for a query.' },
+      { name: 'digmichnews', summary: 'Search Digital Michigan Newspapers (digmichnews.cmich.edu).' },
     ],
   });
 }
