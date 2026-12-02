@@ -761,4 +761,117 @@ describe('PersonPage biography narratives and plain-English copy', () => {
 
     editorTree.unmount();
   });
+
+  it('auto-hides the mobile top bar on downward scroll, glides back on upward scroll, guards bottom bounce and open menus, and stays fixed on desktop', () => {
+    const bundle = buildTestBundle([]);
+    const originalInnerWidth = window.innerWidth;
+    const originalInnerHeight = window.innerHeight;
+    const originalScrollY = window.scrollY;
+    const originalScrollHeight = document.documentElement.scrollHeight;
+    const rafSpy = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((cb: FrameRequestCallback) => {
+        cb(0);
+        return 1;
+      });
+
+    const setViewport = (width: number, scrollY: number, scrollHeight = 2800, innerHeight = 800): void => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: innerHeight });
+      Object.defineProperty(window, 'scrollY', { configurable: true, value: scrollY });
+      Object.defineProperty(document.documentElement, 'scrollHeight', {
+        configurable: true,
+        value: scrollHeight,
+      });
+    };
+
+    setViewport(390, 0);
+
+    const { container, unmount } = renderIntoDom(
+      <MemoryRouter initialEntries={['/']}>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+          <ExplorerTopBar />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+
+    try {
+      const header = container.querySelector('header') as HTMLElement;
+      expect(header).not.toBeNull();
+      expect(header.getAttribute('data-hidden')).toBe('false');
+      expect(document.documentElement.style.getPropertyValue('--topbar-visible-offset')).toBe(
+        'var(--topbar-height)'
+      );
+
+      // Scroll down past threshold -> hides mobile top bar and frees sticky offset to 0px
+      setViewport(390, 140);
+      act(() => {
+        window.dispatchEvent(new Event('scroll'));
+      });
+      expect(header.getAttribute('data-hidden')).toBe('true');
+      expect(document.documentElement.dataset['topbarHidden']).toBe('true');
+      expect(document.documentElement.style.getPropertyValue('--topbar-visible-offset')).toBe('0px');
+
+      // Bottom rubber-band bounce near maxScrollY (2000) does not accidentally reveal the top bar
+      setViewport(390, 1995);
+      act(() => {
+        window.dispatchEvent(new Event('scroll'));
+      });
+      setViewport(390, 1986);
+      act(() => {
+        window.dispatchEvent(new Event('scroll'));
+      });
+      expect(header.getAttribute('data-hidden')).toBe('true');
+
+      // Deliberate upward scroll reveals the top bar smoothly
+      setViewport(390, 1500);
+      act(() => {
+        window.dispatchEvent(new Event('scroll'));
+      });
+      setViewport(390, 1480);
+      act(() => {
+        window.dispatchEvent(new Event('scroll'));
+      });
+      expect(header.getAttribute('data-hidden')).toBe('false');
+      expect(document.documentElement.dataset['topbarHidden']).toBe('false');
+      expect(document.documentElement.style.getPropertyValue('--topbar-visible-offset')).toBe(
+        'var(--topbar-height)'
+      );
+
+      // Hide again, then open mobile menu -> top bar immediately stays visible
+      setViewport(390, 1560);
+      act(() => {
+        window.dispatchEvent(new Event('scroll'));
+      });
+      expect(header.getAttribute('data-hidden')).toBe('true');
+
+      const menuBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Archive menu"]');
+      expect(menuBtn).not.toBeNull();
+      act(() => {
+        menuBtn?.click();
+      });
+      expect(header.getAttribute('data-hidden')).toBe('false');
+      act(() => {
+        menuBtn?.click();
+      });
+
+      // Desktop viewport (> 1023px) never hides the top bar on scroll down
+      setViewport(1280, 1700);
+      act(() => {
+        window.dispatchEvent(new Event('resize'));
+        window.dispatchEvent(new Event('scroll'));
+      });
+      expect(header.getAttribute('data-hidden')).toBe('false');
+    } finally {
+      unmount();
+      rafSpy.mockRestore();
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalInnerWidth });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalInnerHeight });
+      Object.defineProperty(window, 'scrollY', { configurable: true, value: originalScrollY });
+      Object.defineProperty(document.documentElement, 'scrollHeight', {
+        configurable: true,
+        value: originalScrollHeight,
+      });
+    }
+  });
 });

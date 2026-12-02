@@ -442,6 +442,13 @@
     box-sizing: border-box;
     align-items: center;
     justify-content: space-between;
+    transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    will-change: transform;
+  }
+
+  .topbar[data-hidden="true"] {
+    transform: translateY(-100%);
+    pointer-events: none;
   }
 
   .topbar-left {
@@ -788,6 +795,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .topbar,
   .nav-pill,
   .topbar-utility-btn,
   .topbar-theme-btn,

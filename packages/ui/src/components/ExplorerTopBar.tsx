@@ -94,6 +94,13 @@ function getVisibleMenuControls(container: HTMLElement | null): HTMLElement[] {
   );
 }
 
+const MOBILE_TOPBAR_AUTOHIDE_MAX_WIDTH = 1023;
+const TOPBAR_HIDE_MIN_SCROLL_Y = 72;
+const TOPBAR_REVEAL_TOP_Y = 32;
+const TOPBAR_HIDE_DELTA_PX = 12;
+const TOPBAR_REVEAL_DELTA_PX = 8;
+const TOPBAR_BOTTOM_BOUNCE_GUARD_PX = 24;
+
 export const ExplorerTopBar: React.FC = () => {
   const { siteConfig, bundle, featuredDocumentId, capabilities, session, dataSource } = useArchiveData();
   const authActorRef = AuthSessionActorContext.useActorRef();
@@ -102,6 +109,7 @@ export const ExplorerTopBar: React.FC = () => {
     activeYear,
     pivotTrail,
     openSourceReader,
+    searchOpen,
     openSearch,
     inviteBannerVisible,
     inlineGuideBannerVisible,
@@ -122,6 +130,8 @@ export const ExplorerTopBar: React.FC = () => {
   const [chapterPickerOpen, setChapterPickerOpen] = useState(false);
   const [signInOpen, setSignInOpen] = useState(false);
   const [shareModalMode, setShareModalMode] = useState<'archive' | 'page' | null>(null);
+  const [topbarHidden, setTopbarHidden] = useState(false);
+  const [headerFocused, setHeaderFocused] = useState(false);
   const headerRef = useRef<HTMLElement | null>(null);
   const navLinksRef = useRef<HTMLElement | null>(null);
   const accountMenuRef = useRef<HTMLDivElement | null>(null);
@@ -166,6 +176,138 @@ export const ExplorerTopBar: React.FC = () => {
     };
   }, []);
 
+  const isOverlayOrMenuOpen =
+    accountOpen ||
+    guideOpen ||
+    moreOpen ||
+    chapterPickerOpen ||
+    signInOpen ||
+    shareModalMode !== null ||
+    searchOpen;
+  const effectiveHidden = topbarHidden && !isOverlayOrMenuOpen && !headerFocused;
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return undefined;
+    }
+    let lastScrollY = Math.max(0, window.scrollY);
+    let directionAnchorY = lastScrollY;
+    let lastDirection: 1 | -1 | 0 = 0;
+    let pendingFrame = false;
+    let rafId: number | null = null;
+
+    const evaluateScroll = (): void => {
+      pendingFrame = false;
+      rafId = null;
+
+      const scrollY = Math.max(0, window.scrollY);
+      if (window.innerWidth > MOBILE_TOPBAR_AUTOHIDE_MAX_WIDTH) {
+        setTopbarHidden(false);
+        lastScrollY = scrollY;
+        directionAnchorY = scrollY;
+        lastDirection = 0;
+        return;
+      }
+
+      if (scrollY <= TOPBAR_REVEAL_TOP_Y) {
+        setTopbarHidden(false);
+        lastScrollY = scrollY;
+        directionAnchorY = scrollY;
+        lastDirection = 0;
+        return;
+      }
+
+      const maxScrollY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+      if (maxScrollY > TOPBAR_HIDE_MIN_SCROLL_Y && scrollY >= maxScrollY - TOPBAR_BOTTOM_BOUNCE_GUARD_PX) {
+        lastScrollY = scrollY;
+        return;
+      }
+
+      const stepDelta = scrollY - lastScrollY;
+      if (stepDelta === 0) {
+        return;
+      }
+
+      const direction: 1 | -1 = stepDelta > 0 ? 1 : -1;
+      if (direction !== lastDirection) {
+        lastDirection = direction;
+        directionAnchorY = lastScrollY;
+      }
+
+      const cumulativeDelta = scrollY - directionAnchorY;
+      if (direction === 1 && scrollY > TOPBAR_HIDE_MIN_SCROLL_Y && cumulativeDelta >= TOPBAR_HIDE_DELTA_PX) {
+        setTopbarHidden(true);
+        directionAnchorY = scrollY;
+      } else if (direction === -1 && cumulativeDelta <= -TOPBAR_REVEAL_DELTA_PX) {
+        setTopbarHidden(false);
+        directionAnchorY = scrollY;
+      }
+
+      lastScrollY = scrollY;
+    };
+
+    const scheduleEvaluate = (): void => {
+      if (pendingFrame) {
+        return;
+      }
+      pendingFrame = true;
+      const id = window.requestAnimationFrame(evaluateScroll);
+      if (pendingFrame) {
+        rafId = id;
+      }
+    };
+
+    evaluateScroll();
+    window.addEventListener('scroll', scheduleEvaluate, { passive: true });
+    window.addEventListener('resize', scheduleEvaluate, { passive: true });
+    return (): void => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+      window.removeEventListener('scroll', scheduleEvaluate);
+      window.removeEventListener('resize', scheduleEvaluate);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') {
+      return undefined;
+    }
+    const root = document.documentElement;
+    if (effectiveHidden) {
+      root.dataset['topbarHidden'] = 'true';
+      root.style.setProperty('--topbar-visible-offset', '0px');
+    } else {
+      root.dataset['topbarHidden'] = 'false';
+      root.style.setProperty('--topbar-visible-offset', 'var(--topbar-height)');
+    }
+    return (): void => {
+      root.dataset['topbarHidden'] = 'false';
+      root.style.setProperty('--topbar-visible-offset', 'var(--topbar-height)');
+    };
+  }, [effectiveHidden]);
+
+  useEffect(() => {
+    const headerEl = headerRef.current;
+    if (!headerEl) {
+      return undefined;
+    }
+    const handleFocusIn = (): void => {
+      setHeaderFocused(true);
+    };
+    const handleFocusOut = (event: FocusEvent): void => {
+      if (!headerEl.contains(event.relatedTarget as Node | null)) {
+        setHeaderFocused(false);
+      }
+    };
+    headerEl.addEventListener('focusin', handleFocusIn);
+    headerEl.addEventListener('focusout', handleFocusOut);
+    return (): void => {
+      headerEl.removeEventListener('focusin', handleFocusIn);
+      headerEl.removeEventListener('focusout', handleFocusOut);
+    };
+  }, []);
+
   const isPeopleActive = location.pathname === '/' || location.pathname.startsWith('/person/');
   const isPlacesActive = location.pathname === '/places' || location.pathname.startsWith('/place/');
   const isTimeActive = location.pathname === '/time';
@@ -199,6 +341,7 @@ export const ExplorerTopBar: React.FC = () => {
     setGuideOpen(false);
     setMoreOpen(false);
     setChapterPickerOpen(false);
+    setTopbarHidden(false);
     const activeLink = navLinksRef.current?.querySelector<HTMLElement>('[aria-current="page"]');
     if (activeLink && typeof activeLink.scrollIntoView === 'function') {
       activeLink.scrollIntoView({
@@ -388,7 +531,11 @@ export const ExplorerTopBar: React.FC = () => {
       >
         Skip to content
       </a>
-      <header ref={headerRef} className={cx(topBarStyles, 'topbar')}>
+      <header
+        ref={headerRef}
+        data-hidden={effectiveHidden ? 'true' : 'false'}
+        className={cx(topBarStyles, 'topbar')}
+      >
         <div className={cx(topBarStyles, 'topbar-left')}>
           <Link to="/" className={cx(topBarStyles, 'brand-link')} title={siteConfig.site.title}>
             {siteConfig.site.title}

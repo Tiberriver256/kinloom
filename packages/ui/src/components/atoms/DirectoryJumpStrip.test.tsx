@@ -618,9 +618,11 @@ describe('DirectoryJumpStrip shared primitive (#85)', () => {
 
       const here = dirname(fileURLToPath(import.meta.url));
       const css = readFileSync(resolve(here, 'DirectoryJumpStrip.module.css'), 'utf8');
+      expect(css).toContain('top: var(--topbar-visible-offset, var(--topbar-height));');
       expect(css).toContain('.jump-strip-wrap[data-stuck="true"]');
       expect(css).toContain('margin-inline: -16px;');
-      expect(css).toContain('padding-inline: 16px;');
+      expect(css).toContain('padding-inline: 0;');
+      expect(css).toContain('padding-inline: 8px;');
     } finally {
       nowSpy.mockRestore();
       rafSpy.mockRestore();

@@ -663,7 +663,8 @@
     display: block;
     min-width: 0;
     position: sticky;
-    top: calc(var(--topbar-height) - 2px);
+    top: calc(var(--topbar-visible-offset, var(--topbar-height)) - 2px);
+    transition: top 220ms cubic-bezier(0.22, 1, 0.36, 1);
     z-index: 30;
     border-right: none;
     padding: 2px 0 0;
@@ -716,6 +717,12 @@
     grid-column: 1 / -1;
     grid-row: 3;
     width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .timeline-spine {
+    transition: none;
   }
 }
 
