@@ -209,7 +209,11 @@ export const ExplorerTopBar: React.FC = () => {
         return;
       }
 
-      if (scrollY <= TOPBAR_REVEAL_TOP_Y) {
+      const jumpSentinel = document.querySelector<HTMLElement>('[data-jump-strip-sentinel="true"]');
+      const jumpSentinelTop = jumpSentinel ? jumpSentinel.getBoundingClientRect().top : null;
+      const beforeJumpNaturalTop = jumpSentinelTop !== null && jumpSentinelTop > 0;
+
+      if (scrollY <= TOPBAR_REVEAL_TOP_Y || beforeJumpNaturalTop) {
         setTopbarHidden(false);
         lastScrollY = scrollY;
         directionAnchorY = scrollY;
@@ -235,7 +239,9 @@ export const ExplorerTopBar: React.FC = () => {
       }
 
       const cumulativeDelta = scrollY - directionAnchorY;
-      if (direction === 1 && scrollY > TOPBAR_HIDE_MIN_SCROLL_Y && cumulativeDelta >= TOPBAR_HIDE_DELTA_PX) {
+      const canHideAtPosition =
+        jumpSentinelTop !== null ? jumpSentinelTop <= 0 : scrollY > TOPBAR_HIDE_MIN_SCROLL_Y;
+      if (direction === 1 && canHideAtPosition && cumulativeDelta >= TOPBAR_HIDE_DELTA_PX) {
         setTopbarHidden(true);
         directionAnchorY = scrollY;
       } else if (direction === -1 && cumulativeDelta <= -TOPBAR_REVEAL_DELTA_PX) {
@@ -307,6 +313,12 @@ export const ExplorerTopBar: React.FC = () => {
       headerEl.removeEventListener('focusout', handleFocusOut);
     };
   }, []);
+
+  useEffect(() => {
+    if (!isOverlayOrMenuOpen && headerRef.current && !headerRef.current.contains(document.activeElement)) {
+      setHeaderFocused(false);
+    }
+  }, [isOverlayOrMenuOpen]);
 
   const isPeopleActive = location.pathname === '/' || location.pathname.startsWith('/person/');
   const isPlacesActive = location.pathname === '/places' || location.pathname.startsWith('/place/');

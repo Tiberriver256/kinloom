@@ -853,7 +853,47 @@ describe('PersonPage biography narratives and plain-English copy', () => {
       expect(header.getAttribute('data-hidden')).toBe('false');
       act(() => {
         menuBtn?.click();
+        menuBtn?.blur();
       });
+
+      // When a DirectoryJumpStrip sentinel is still below viewport top (> 0), keep topbar visible to prevent a blank gap
+      const sentinel = document.createElement('div');
+      sentinel.dataset['jumpStripSentinel'] = 'true';
+      let sentinelTop = 45;
+      vi.spyOn(sentinel, 'getBoundingClientRect').mockImplementation(() => ({
+        top: sentinelTop,
+        left: 0,
+        right: 390,
+        bottom: sentinelTop,
+        width: 390,
+        height: 0,
+        x: 0,
+        y: sentinelTop,
+        toJSON: () => ({}),
+      }));
+      document.body.append(sentinel);
+      try {
+        setViewport(390, 190);
+        act(() => {
+          window.dispatchEvent(new Event('scroll'));
+        });
+        expect(header.getAttribute('data-hidden')).toBe('false');
+
+        // Once sentinel clears viewport top (<= 0) and user scrolls down, top bar hides cleanly
+        sentinelTop = -10;
+        setViewport(390, 245);
+        act(() => {
+          window.dispatchEvent(new Event('scroll'));
+        });
+        sentinelTop = -35;
+        setViewport(390, 270);
+        act(() => {
+          window.dispatchEvent(new Event('scroll'));
+        });
+        expect(header.getAttribute('data-hidden')).toBe('true');
+      } finally {
+        sentinel.remove();
+      }
 
       // Desktop viewport (> 1023px) never hides the top bar on scroll down
       setViewport(1280, 1700);

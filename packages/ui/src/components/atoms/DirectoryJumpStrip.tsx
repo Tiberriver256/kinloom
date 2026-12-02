@@ -315,7 +315,12 @@ export const DirectoryJumpStrip: React.FC<DirectoryJumpStripProps> = ({
 
   return (
     <>
-      <div ref={sentinelRef} className={cx(styles, 'jump-strip-sentinel')} aria-hidden="true" />
+      <div
+        ref={sentinelRef}
+        className={cx(styles, 'jump-strip-sentinel')}
+        data-jump-strip-sentinel="true"
+        aria-hidden="true"
+      />
       <div ref={wrapRef} className={cx(styles, 'jump-strip-wrap')} data-stuck={isStuck ? 'true' : 'false'}>
         <nav
           key={navKey}
