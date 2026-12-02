@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useArchiveUi } from '../context/ArchiveUiContext.js';
@@ -94,6 +94,8 @@ function getVisibleMenuControls(container: HTMLElement | null): HTMLElement[] {
   );
 }
 
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+
 const MOBILE_TOPBAR_AUTOHIDE_MAX_WIDTH = 1023;
 const TOPBAR_HIDE_MIN_SCROLL_Y = 140;
 const TOPBAR_REVEAL_TOP_Y = 32;
@@ -144,7 +146,7 @@ export const ExplorerTopBar: React.FC = () => {
   const moreTriggerRef = useRef<HTMLButtonElement | null>(null);
   const moreDropdownRef = useRef<HTMLDivElement | null>(null);
 
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     const headerEl = headerRef.current;
     if (!headerEl || typeof window === 'undefined') {
       return undefined;
@@ -275,7 +277,7 @@ export const ExplorerTopBar: React.FC = () => {
     };
   }, []);
 
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (typeof document === 'undefined') {
       return undefined;
     }

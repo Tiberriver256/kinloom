@@ -4,7 +4,7 @@ import type React from 'react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { handleTablistKeyDown } from '../../hooks/keyboardNav.js';
-import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
+import { focusPrimaryDialogInput, useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
 import { cx } from '../../lib/cx.js';
 import { useKinloomPlugins } from '../../plugins/PluginContext.js';
 import controlStyles from '../../styles/Controls.module.css';
@@ -150,18 +150,7 @@ export const CreateEntityModal: React.FC<CreateEntityModalProps> = ({
     pendingCreatedPersonRef.current = null;
     setError(null);
     setDraft(createInitialEntityDraft(defaultPersonId, anchorRelation));
-    const isCoarsePointer =
-      typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
-    if (isCoarsePointer) {
-      return undefined;
-    }
-    const timer = window.setTimeout(() => {
-      const firstInput = dialogRef.current?.querySelector<HTMLElement>('[data-autofocus-primary="true"]');
-      firstInput?.focus();
-    }, 50);
-    return () => {
-      window.clearTimeout(timer);
-    };
+    focusPrimaryDialogInput(dialogRef.current, closeBtnRef.current);
   }, [open, defaultKind, defaultPersonId, anchorId, anchorRelation, resolveSupportedKind, dialogRef]);
 
   const updateDraft = useCallback(

@@ -78,7 +78,7 @@ test('mobile PersonPage wraps long archival handles in discrepancy boxes and kee
     });
   });
 
-  for (const width of [390, 360]) {
+  for (const width of [390, 360, 412]) {
     await page.setViewportSize({ width, height: 844 });
     await page.goto('/person/abraham-lincoln-1809');
     await expect(page.locator('main')).toBeVisible();
@@ -112,23 +112,60 @@ test('mobile PersonPage wraps long archival handles in discrepancy boxes and kee
       expect(box.btnHeight, `${box.heading} touch target height at ${width}px`).toBeGreaterThanOrEqual(44);
     }
 
-    await page.evaluate(() => {
-      const spine = document.querySelector('nav[aria-label="Jump to decade"]');
-      if (spine) {
-        window.scrollTo(0, spine.getBoundingClientRect().top + window.scrollY + 300);
-      }
-    });
-
-    const stickyGap = await page.evaluate(() => {
+    const stickyMetrics = await page.evaluate(async () => {
       const header = document.querySelector('header');
       const spine = document.querySelector('nav[aria-label="Jump to decade"]');
       if (!header || !spine) {
-        return 999;
+        return { maxHideGap: 999, maxRevealGap: 999, phaseMismatches: 1 };
       }
-      return spine.getBoundingClientRect().top - header.getBoundingClientRect().bottom;
+      const naturalTop = spine.getBoundingClientRect().top + window.scrollY;
+      let phaseMismatches = 0;
+
+      const sampleGapDuring = async (ms: number): Promise<number> => {
+        const start = performance.now();
+        let maxGap = Number.NEGATIVE_INFINITY;
+        const measure = (): void => {
+          if (header.getAttribute('data-hidden') !== document.documentElement.dataset['topbarHidden']) {
+            phaseMismatches += 1;
+          }
+          const gap = spine.getBoundingClientRect().top - header.getBoundingClientRect().bottom;
+          if (gap > maxGap) {
+            maxGap = gap;
+          }
+        };
+        measure();
+        await new Promise<void>((resolve) => {
+          const tick = (): void => {
+            measure();
+            if (performance.now() - start < ms) {
+              window.requestAnimationFrame(tick);
+            } else {
+              resolve();
+            }
+          };
+          window.requestAnimationFrame(tick);
+        });
+        return maxGap;
+      };
+
+      window.scrollTo(0, naturalTop + 300);
+      const maxHideGap = await sampleGapDuring(320);
+
+      window.scrollTo(0, naturalTop + 240);
+      const maxRevealGap = await sampleGapDuring(320);
+
+      return { maxHideGap, maxRevealGap, phaseMismatches };
     });
 
-    expect(stickyGap, `Sticky gap between top bar and decade bar at ${width}px`).toBeLessThanOrEqual(0);
+    expect(stickyMetrics.phaseMismatches, `Top bar and root hidden state out of phase at ${width}px`).toBe(0);
+    expect(
+      stickyMetrics.maxHideGap,
+      `Sticky gap between top bar and decade bar while hiding at ${width}px`
+    ).toBeLessThanOrEqual(0);
+    expect(
+      stickyMetrics.maxRevealGap,
+      `Sticky gap between top bar and decade bar while revealing at ${width}px`
+    ).toBeLessThanOrEqual(0);
   }
 });
 

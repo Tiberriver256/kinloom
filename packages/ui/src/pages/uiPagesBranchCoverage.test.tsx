@@ -204,7 +204,11 @@ import {
 } from '../context/ArchiveDataContext.js';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
 import { useArchiveUi } from '../context/ArchiveUiContext.js';
-import { getFocusableElements, useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
+import {
+  focusPrimaryDialogInput,
+  getFocusableElements,
+  useDialogFocusTrap,
+} from '../hooks/useDialogFocusTrap.js';
 import type { ArchivalDiagramLayout, ArchivalTreeModel, LineageSpotlight } from '../lib/archivalTreeModel.js';
 import {
   type ActiveNarrativeAudioTrack,
@@ -3086,6 +3090,54 @@ describe('CreateEntityModal, NarrativeAudioPlayers, useDialogFocusTrap, AppError
     });
     expect(innerClose).toHaveBeenCalledTimes(1);
     expect(outerClose).not.toHaveBeenCalled();
+  });
+
+  it('focusPrimaryDialogInput focuses the primary input immediately without stealing user focus', () => {
+    expect(focusPrimaryDialogInput(null)).toBe(false);
+
+    const dialog = document.createElement('div');
+    const closeBtn = document.createElement('button');
+    const primaryInput = document.createElement('input');
+    primaryInput.setAttribute('data-autofocus-primary', 'true');
+    const secondaryInput = document.createElement('input');
+    dialog.append(closeBtn, primaryInput, secondaryInput);
+    document.body.append(dialog);
+
+    const originalMatchMedia = Object.getOwnPropertyDescriptor(window, 'matchMedia');
+    const setMatchMedia = (matches: boolean): void => {
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: vi.fn().mockReturnValue({ matches }),
+      });
+    };
+    try {
+      // Coarse pointer skips autofocus so mobile virtual keyboards do not pop unexpectedly
+      setMatchMedia(true);
+      expect(focusPrimaryDialogInput(dialog, closeBtn)).toBe(false);
+
+      // Fine pointer focuses primary input when focus is on the close button
+      setMatchMedia(false);
+      closeBtn.focus();
+      expect(focusPrimaryDialogInput(dialog, closeBtn)).toBe(true);
+      expect(document.activeElement).toBe(primaryInput);
+
+      // Never steals focus when the user already focused another control inside the dialog
+      secondaryInput.focus();
+      expect(focusPrimaryDialogInput(dialog, closeBtn)).toBe(false);
+      expect(document.activeElement).toBe(secondaryInput);
+
+      // Skips disabled primary input
+      primaryInput.setAttribute('disabled', '');
+      closeBtn.focus();
+      expect(focusPrimaryDialogInput(dialog, closeBtn)).toBe(false);
+      expect(document.activeElement).toBe(closeBtn);
+    } finally {
+      if (originalMatchMedia) {
+        Object.defineProperty(window, 'matchMedia', originalMatchMedia);
+      }
+      dialog.remove();
+    }
   });
 
   it('exercises AppErrorBoundary normal render, runtime error recovery, and chunk load error recovery', () => {

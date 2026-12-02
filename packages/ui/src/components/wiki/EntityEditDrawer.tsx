@@ -4,7 +4,7 @@ import { useMachine } from '@xstate/react';
 import type React from 'react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
-import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
+import { focusPrimaryDialogInput, useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { entityEditorMachine } from '../../machines/entityEditorMachine.js';
 import { useKinloomPlugins } from '../../plugins/PluginContext.js';
@@ -163,25 +163,12 @@ export const EntityEditDrawer: React.FC<EntityEditDrawerProps> = ({
     };
   }, [open, initialSection, syncingRevision]);
 
-  // Focus the primary field on desktop once the drawer opens and finishes syncing
+  // Focus the primary field immediately on desktop once synced, without stealing user focus
   useEffect(() => {
     if (!open || initialSection === 'pronunciation' || syncingRevision) {
-      return undefined;
+      return;
     }
-    const isCoarsePointer =
-      typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
-    if (isCoarsePointer) {
-      return undefined;
-    }
-    const timer = window.setTimeout(() => {
-      const firstInput = dialogRef.current?.querySelector<HTMLElement>('[data-autofocus-primary="true"]');
-      if (firstInput && !firstInput.hasAttribute('disabled')) {
-        firstInput.focus();
-      }
-    }, 50);
-    return (): void => {
-      window.clearTimeout(timer);
-    };
+    focusPrimaryDialogInput(dialogRef.current, closeBtnRef.current);
   }, [open, entityId, initialSection, syncingRevision, dialogRef]);
 
   const focusFirstInvalidField = useCallback((): void => {

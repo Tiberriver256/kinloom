@@ -153,3 +153,39 @@ export function useDialogFocusTrap<T extends HTMLElement = HTMLDialogElement>({
 
   return containerRef;
 }
+
+/**
+ * Focuses the dialog's `[data-autofocus-primary="true"]` field on fine-pointer
+ * devices without stealing focus if the user has already focused another control
+ * inside the dialog.
+ */
+export function focusPrimaryDialogInput(
+  dialog: HTMLElement | null,
+  closeButton?: HTMLElement | null
+): boolean {
+  if (!dialog) {
+    return false;
+  }
+  const isCoarsePointer =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: coarse)').matches;
+  if (isCoarsePointer) {
+    return false;
+  }
+  const active = document.activeElement;
+  if (
+    active instanceof HTMLElement &&
+    dialog.contains(active) &&
+    active !== dialog &&
+    active !== closeButton
+  ) {
+    return false;
+  }
+  const firstInput = dialog.querySelector<HTMLElement>('[data-autofocus-primary="true"]');
+  if (!firstInput || firstInput.hasAttribute('disabled')) {
+    return false;
+  }
+  firstInput.focus();
+  return true;
+}
