@@ -804,7 +804,7 @@ describe('PersonPage biography narratives and plain-English copy', () => {
       );
 
       // Scroll down past threshold -> hides mobile top bar and frees sticky offset to 0px
-      setViewport(390, 140);
+      setViewport(390, 180);
       act(() => {
         window.dispatchEvent(new Event('scroll'));
       });

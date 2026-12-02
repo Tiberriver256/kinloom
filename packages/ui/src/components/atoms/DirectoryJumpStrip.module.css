@@ -9,7 +9,7 @@
 
 .jump-strip-wrap {
   position: sticky;
-  top: var(--topbar-visible-offset, var(--topbar-height));
+  top: var(--topbar-height);
   z-index: 20;
   container-type: scroll-state;
   container-name: directory-jump-strip;
@@ -17,10 +17,10 @@
   padding: 0 4px;
   background: var(--surface-canvas);
   border-bottom: 1px solid transparent;
+  will-change: transform;
   transition:
-    top 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
     margin-inline 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    padding-inline 220ms cubic-bezier(0.22, 1, 0.36, 1),
     box-shadow 180ms ease,
     border-color 180ms ease;
 }
@@ -211,9 +211,15 @@
   color: var(--jump-active-fg);
 }
 
+@media (max-width: 1023px) {
+  :global(html[data-topbar-hidden="true"]) .jump-strip-wrap[data-stuck="true"] {
+    transform: translateY(calc(-1 * var(--topbar-height)));
+  }
+}
+
 @media (max-width: 768px) {
   .jump-strip-wrap {
-    margin: 0 0 8px;
+    margin: 0 -8px 8px;
     padding: 0;
   }
 

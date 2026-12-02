@@ -95,10 +95,10 @@ function getVisibleMenuControls(container: HTMLElement | null): HTMLElement[] {
 }
 
 const MOBILE_TOPBAR_AUTOHIDE_MAX_WIDTH = 1023;
-const TOPBAR_HIDE_MIN_SCROLL_Y = 72;
+const TOPBAR_HIDE_MIN_SCROLL_Y = 140;
 const TOPBAR_REVEAL_TOP_Y = 32;
-const TOPBAR_HIDE_DELTA_PX = 12;
-const TOPBAR_REVEAL_DELTA_PX = 8;
+const TOPBAR_HIDE_DELTA_PX = 18;
+const TOPBAR_REVEAL_DELTA_PX = 12;
 const TOPBAR_BOTTOM_BOUNCE_GUARD_PX = 24;
 
 export const ExplorerTopBar: React.FC = () => {
