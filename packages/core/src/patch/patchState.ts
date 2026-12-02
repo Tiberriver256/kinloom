@@ -97,7 +97,10 @@ export interface PatchWorkingState {
   mediaMutated: boolean;
   readonly mutatedPlaceIds: Set<string>;
   readonly newlyLivingPersonIds: Set<string>;
-  readonly newlyLivingNamesById: Map<string, { full_name: string; alt_names: string[] }>;
+  readonly newlyLivingNamesById: Map<
+    string,
+    { full_name: string; given_name: string; surname: string; alt_names: string[] }
+  >;
   readonly deletedPersonIds: Set<string>;
   readonly renamedPersonIds: Set<string>;
 
@@ -201,7 +204,10 @@ export function createPatchWorkingState(
     mediaMutated: false,
     mutatedPlaceIds: new Set<string>(),
     newlyLivingPersonIds: new Set<string>(),
-    newlyLivingNamesById: new Map<string, { full_name: string; alt_names: string[] }>(),
+    newlyLivingNamesById: new Map<
+      string,
+      { full_name: string; given_name: string; surname: string; alt_names: string[] }
+    >(),
     deletedPersonIds: new Set<string>(),
     renamedPersonIds: new Set<string>(),
 

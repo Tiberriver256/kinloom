@@ -277,7 +277,7 @@ describe('timeSnapshot domain behavioral suite', () => {
     const thumbs = buildPersonThumbMap(bundle);
     expect(thumbs.get('per_henry')).toBe('/media/henry-portrait.jpg');
     expect(thumbs.get('per_clara')).toBe('/media/clara-family.jpg');
-    expect(thumbs.get('per_unknown_birth')).toBe('/media/samuel-record.jpg');
+    expect(thumbs.get('per_unknown_birth')).toBeUndefined();
   });
 
   it('computes multi-year snapshots with exact, inferred, possible, unlocated, and macro events', () => {

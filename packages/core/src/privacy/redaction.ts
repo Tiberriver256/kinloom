@@ -5,10 +5,13 @@ import type {
   MediaItem,
   Narrative,
   Person,
+  RawEvent,
   RawPerson,
   ResidenceSpan,
+  SourceRecord,
 } from '../schemas/entities.js';
 import { getMediaPersonIds } from '../schemas/pureHelpers.js';
+import { compileLivingNameRegex } from './livingNameMatcher.js';
 import {
   type ApplyPrivacyFilterOptions,
   collectLivingNames,
@@ -17,6 +20,7 @@ import {
   isCompiledPerson,
   type RedactOptions,
   redactCompiledPerson,
+  redactLivingEventSources,
   redactSingleRawPerson,
   resolveEffectiveLiving,
   scrubLivingNames,
@@ -55,13 +59,30 @@ function cloneNarrativeFast(n: Narrative): Narrative {
   return out;
 }
 
+function scrubEventSourcesLivingNames(sources: RawEvent['sources'], livingPattern: RegExp | null): void {
+  if (!livingPattern) {
+    return;
+  }
+  for (const src of sources) {
+    if (src.citation_detail) {
+      src.citation_detail = scrubLivingNames(src.citation_detail, livingPattern);
+    }
+    if (src.scan_title) {
+      src.scan_title = scrubLivingNames(src.scan_title, livingPattern);
+    }
+  }
+}
+
 /**
  * Redacts a single compiled event for living-person privacy in `'public'` or `'private'` mode.
  *
  * @remarks
  * In `'public'` mode, events whose participants are all living are dropped (`null`);
  * mixed living/deceased events have living names scrubbed from titles and conflict notes,
- * summaries replaced, and `place_id` and `photo_url` cleared.
+ * summaries replaced, `place_id`, `photo_url`, `photo_placeholder_caption`, and source
+ * citation details/claimed dates/scans cleared. In `'private'` mode, living-participant
+ * events collapse dates to year-only and clear `place_id`, `summary`, and source citation
+ * details/claimed dates/scan titles (plus `scan_url` when `stripLivingPortraits` is enabled).
  *
  * @param event - Compiled {@link ArchiveEvent} to evaluate.
  * @param livingIds - Set of effective living person IDs.
@@ -94,7 +115,11 @@ export function redactSingleEvent(
   }
 
   if (!hasLivingParticipant) {
-    return options?.clone === false ? event : structuredClone(event);
+    const copy = options?.clone === false ? event : structuredClone(event);
+    if (mode === 'public') {
+      scrubEventSourcesLivingNames(copy.sources, livingPattern);
+    }
+    return copy;
   }
 
   const copy = options?.clone === false ? event : structuredClone(event);
@@ -106,6 +131,8 @@ export function redactSingleEvent(
     copy.summary = 'Shared family milestone (details redacted for living participants).';
     copy.place_id = null;
     copy.photo_url = undefined;
+    delete copy.photo_placeholder_caption;
+    redactLivingEventSources(copy.sources, true);
     if (copy.alternate_dates) {
       for (const alt of copy.alternate_dates) {
         if (alt.note) {
@@ -138,7 +165,9 @@ export function redactSingleEvent(
   copy.summary = 'Living relative record (location and exact date omitted).';
   if (stripPortraits) {
     copy.photo_url = undefined;
+    delete copy.photo_placeholder_caption;
   }
+  redactLivingEventSources(copy.sources, stripPortraits);
   return copy;
 }
 
@@ -149,6 +178,7 @@ export interface PrivacyFilterResult<TPerson extends RawPerson> {
   people: TPerson[];
   events: ArchiveEvent[];
   residenceSpans: ResidenceSpan[];
+  sources?: SourceRecord[] | undefined;
   reviewFlags: string[];
 }
 
@@ -189,13 +219,26 @@ function applyPrivacyFilterCore<TPerson extends RawPerson>(
   const redactOpts: RedactOptions = { privacy, referenceYear, clone: cloneInputs };
 
   const livingIds = new Set<string>();
-  const effectiveLivingPeople: Pick<RawPerson, 'is_living' | 'full_name' | 'alt_names'>[] = [];
+  const effectiveLivingPeople: Pick<
+    RawPerson,
+    'is_living' | 'full_name' | 'given_name' | 'surname' | 'alt_names'
+  >[] = [];
+  const effectiveDeceasedPeople: Pick<RawPerson, 'full_name' | 'given_name' | 'surname' | 'alt_names'>[] = [];
   for (const p of people) {
     if (resolveEffectiveLiving(p, privacy, referenceYear)) {
       livingIds.add(p.id);
       effectiveLivingPeople.push({
         is_living: true,
         full_name: p.full_name,
+        given_name: p.given_name,
+        surname: p.surname,
+        alt_names: p.alt_names,
+      });
+    } else {
+      effectiveDeceasedPeople.push({
+        full_name: p.full_name,
+        given_name: p.given_name,
+        surname: p.surname,
         alt_names: p.alt_names,
       });
     }
@@ -204,6 +247,8 @@ function applyPrivacyFilterCore<TPerson extends RawPerson>(
   // Living-name regexes are only evaluated in public mode; skip compiling them in private mode.
   const livingNames = mode === 'public' ? collectLivingNames(effectiveLivingPeople) : [];
   const livingPattern = mode === 'public' ? compileLivingNamePattern(livingNames) : null;
+  const sourceLivingPattern =
+    mode === 'public' ? compileLivingNameRegex(effectiveLivingPeople, effectiveDeceasedPeople) : null;
   const reviewLivingNames = mode === 'public' ? livingNames.filter((name) => name.length >= 5) : [];
   const reviewPattern =
     mode !== 'public'
@@ -231,11 +276,14 @@ function applyPrivacyFilterCore<TPerson extends RawPerson>(
 
     if (!hasLivingParticipant) {
       const copy = cloneInputs ? structuredClone(ev) : ev;
-      if (mode === 'public' && reviewPattern) {
-        const title = copy.title || '';
-        const summary = copy.summary || '';
-        collectReviewFlagsForField(copy.id, title, title, 'event title', reviewPattern, reviewFlags);
-        collectReviewFlagsForField(copy.id, title, summary, 'summary prose', reviewPattern, reviewFlags);
+      if (mode === 'public') {
+        scrubEventSourcesLivingNames(copy.sources, sourceLivingPattern);
+        if (reviewPattern) {
+          const title = copy.title || '';
+          const summary = copy.summary || '';
+          collectReviewFlagsForField(copy.id, title, title, 'event title', reviewPattern, reviewFlags);
+          collectReviewFlagsForField(copy.id, title, summary, 'summary prose', reviewPattern, reviewFlags);
+        }
       }
       outEvents.push(copy);
       continue;
@@ -252,11 +300,16 @@ function applyPrivacyFilterCore<TPerson extends RawPerson>(
     ? residenceSpans.filter((s) => !livingIds.has(s.person_id))
     : [...residenceSpans];
   const outSpans = cloneInputs ? filteredSpans.map((s) => ({ ...s })) : filteredSpans;
+  const outSources =
+    options?.sources !== undefined
+      ? filterSourcesForPrivacy(options.sources, sourceLivingPattern, mode, { cloneInputs })
+      : undefined;
 
   return {
     people: outPeople,
     events: outEvents,
     residenceSpans: outSpans,
+    ...(outSources !== undefined ? { sources: outSources } : {}),
     reviewFlags,
   };
 }
@@ -448,4 +501,65 @@ export function filterNarrativesForPrivacy(
 ): Narrative[] {
   const clone = options?.cloneInputs ?? true;
   return narratives.map((n) => redactSingleNarrative(n, livingIds, livingPattern, mode, { clone }));
+}
+
+export interface RedactSourceOptions {
+  clone?: boolean | undefined;
+}
+
+/**
+ * Redacts a single cataloged source in `'public'` mode by scrubbing living person full names
+ * from `citation`, `author`, `publisher`, and `repository`.
+ *
+ * @remarks
+ * Returns an unmodified clone in `'private'` mode. In `'public'` mode, uses `livingPattern`
+ * to replace living full names with `'Living'` without altering normal historical citations
+ * or bare surnames.
+ *
+ * @param source - Cataloged {@link SourceRecord} to redact.
+ * @param livingPattern - Compiled living-name pattern, or `null`.
+ * @param mode - Target archive visibility mode (`'public'` or `'private'`).
+ * @param options - Optional cloning control.
+ * @returns Redacted source record.
+ */
+export function redactSingleSource(
+  source: SourceRecord,
+  livingPattern: RegExp | null,
+  mode: BuildMode,
+  options?: RedactSourceOptions
+): SourceRecord {
+  const copy: SourceRecord = options?.clone === false ? source : { ...source };
+  if (mode !== 'public' || !livingPattern) {
+    return copy;
+  }
+  copy.citation = scrubLivingNames(copy.citation, livingPattern);
+  if (copy.author) {
+    copy.author = scrubLivingNames(copy.author, livingPattern);
+  }
+  if (copy.publisher) {
+    copy.publisher = scrubLivingNames(copy.publisher, livingPattern);
+  }
+  if (copy.repository) {
+    copy.repository = scrubLivingNames(copy.repository, livingPattern);
+  }
+  return copy;
+}
+
+/**
+ * Applies {@link redactSingleSource} across an array of sources for the target build mode.
+ *
+ * @param sources - Cataloged {@link SourceRecord} records to filter.
+ * @param livingPattern - Compiled living-name pattern, or `null`.
+ * @param mode - Target archive visibility mode (`'public'` or `'private'`).
+ * @param options - Optional `cloneInputs` flag (default `true`).
+ * @returns Array of privacy-filtered source records.
+ */
+export function filterSourcesForPrivacy(
+  sources: readonly SourceRecord[],
+  livingPattern: RegExp | null,
+  mode: BuildMode,
+  options?: { cloneInputs?: boolean | undefined }
+): SourceRecord[] {
+  const clone = options?.cloneInputs ?? true;
+  return sources.map((source) => redactSingleSource(source, livingPattern, mode, { clone }));
 }

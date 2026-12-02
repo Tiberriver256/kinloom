@@ -20,6 +20,7 @@ import {
   redactSingleEvent,
   redactSingleNarrative,
   redactSinglePerson,
+  redactSingleSource,
   resolveEffectiveLiving,
 } from '../privacy.js';
 import type {
@@ -64,10 +65,15 @@ function applySourceMutation(state: PatchWorkingState, mutation: BundlePatchMuta
     return;
   }
   const parsed = cloneSource(parseEntityPayload('source', after_json));
-  const cleaned: SourceRecord = {
-    ...parsed,
-    citation: parsed.citation ? cleanSourceCitationTitle(parsed.citation) : parsed.citation,
-  };
+  const cleaned: SourceRecord = redactSingleSource(
+    {
+      ...parsed,
+      citation: parsed.citation ? cleanSourceCitationTitle(parsed.citation) : parsed.citation,
+    },
+    state.mode === 'public' ? state.getLivingPattern() : null,
+    state.mode,
+    { clone: false }
+  );
   if (existingIdx !== -1) {
     state.sources[existingIdx] = cleaned;
   } else {
@@ -195,6 +201,8 @@ function applyPersonMutation(state: PatchWorkingState, mutation: BundlePatchMuta
     raw.is_living = true;
   }
   const rawFullNameBeforeRedaction = raw.full_name;
+  const rawGivenNameBeforeRedaction = raw.given_name;
+  const rawSurnameBeforeRedaction = raw.surname;
   const rawAltNamesBeforeRedaction = [...raw.alt_names];
   const hasExplicitPortrait = Boolean(raw.portrait_url) && !(isNowLiving && state.stripLivingPortraits);
   if (hasExplicitPortrait) {
@@ -256,6 +264,8 @@ function applyPersonMutation(state: PatchWorkingState, mutation: BundlePatchMuta
     state.newlyLivingPersonIds.add(compiledPerson.id);
     state.newlyLivingNamesById.set(compiledPerson.id, {
       full_name: rawFullNameBeforeRedaction,
+      given_name: rawGivenNameBeforeRedaction,
+      surname: rawSurnameBeforeRedaction,
       alt_names: rawAltNamesBeforeRedaction,
     });
   }

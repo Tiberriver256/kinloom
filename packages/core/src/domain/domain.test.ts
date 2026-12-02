@@ -2,7 +2,14 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { compileArchive } from '../compileArchive.js';
 import { parseKinloomConfig } from '../schemas/config.js';
-import type { KinshipEdge, Place, RawEvent, RawPerson, SourceRecord } from '../schemas/entities.js';
+import type {
+  ArchiveBundle,
+  KinshipEdge,
+  Place,
+  RawEvent,
+  RawPerson,
+  SourceRecord,
+} from '../schemas/entities.js';
 import { searchArchive } from './archiveSearch.js';
 import { deriveArchiveStatus } from './archiveStatus.js';
 import { buildLibrarianCitation, classifySourceTier, summarizeEventCitations } from './citations.js';
@@ -336,10 +343,10 @@ describe('decoupled core domain algorithms', () => {
     // Census artifact Township 1 rolls up to Cedar County
     expect(resolveCanonicalPlace(placesById.get('plc_twp'), placesById)?.id).toBe('plc_cedar');
 
-    // Multi-person headstone populates thumbs for both Edward and Hannah
+    // Non-portrait headstones are excluded from profile avatar thumbnails
     const thumbs = buildPersonThumbMap(bundle);
-    expect(thumbs.get('per_gparent')).toBe('/media/photos/whitman-stone.jpg');
-    expect(thumbs.get('per_gmother')).toBe('/media/photos/whitman-stone.jpg');
+    expect(thumbs.get('per_gparent')).toBeUndefined();
+    expect(thumbs.get('per_gmother')).toBeUndefined();
 
     const snap = computeTimeSnapshot(bundle, 1880, placesById);
     expect(snap.locatedCount).toBe(2);
@@ -372,6 +379,110 @@ describe('decoupled core domain algorithms', () => {
     expect(deriveArchiveStatus({ loading: false, error: null, bundle })).toBe('ready');
     expect(resolveTimeYear('1880', 1900)).toBe(1880);
     expect(resolveTimeYear('9999', 1900)).toBe(1900);
+  });
+
+  it('restricts buildPersonThumbMap to portrait and family_photo likenesses and excludes non-portrait media', () => {
+    const thumbBundle: ArchiveBundle = {
+      ...bundle,
+      people: [
+        {
+          ...bundle.people[0]!,
+          id: 'per_explicit_thumb',
+          portrait_url: '/media/explicit-portrait.jpg',
+          thumb_url: '/media/explicit-thumb.jpg',
+        },
+        {
+          ...bundle.people[0]!,
+          id: 'per_explicit_portrait',
+          portrait_url: '/media/explicit-only.jpg',
+          thumb_url: null,
+        },
+        {
+          ...bundle.people[0]!,
+          id: 'per_portrait_wins',
+          portrait_url: null,
+          thumb_url: null,
+        },
+        {
+          ...bundle.people[0]!,
+          id: 'per_family_only',
+          portrait_url: null,
+          thumb_url: null,
+        },
+        {
+          ...bundle.people[0]!,
+          id: 'per_non_portrait_only',
+          portrait_url: null,
+          thumb_url: null,
+        },
+      ],
+      media: [
+        {
+          id: 'med_explicit_override',
+          kind: 'portrait',
+          person_id: 'per_explicit_thumb',
+          file: '/media/should-not-override.jpg',
+          caption: 'Portrait ignored because explicit thumb_url wins',
+        },
+        {
+          id: 'med_family_first',
+          kind: 'family_photo',
+          person_ids: ['per_portrait_wins', 'per_family_only'],
+          file: '/media/family-group.jpg',
+          thumb_file: '/media/family-group-thumb.jpg',
+          caption: 'Family photograph',
+        },
+        {
+          id: 'med_portrait_second',
+          kind: 'portrait',
+          person_id: 'per_portrait_wins',
+          file: '/media/solo-portrait.jpg',
+          caption: 'Solo studio portrait',
+        },
+        {
+          id: 'med_family_after_portrait',
+          kind: 'family_photo',
+          person_id: 'per_portrait_wins',
+          file: '/media/family-lower-rank.jpg',
+          caption: 'Lower priority family photo',
+        },
+        {
+          id: 'med_milestone',
+          kind: 'milestone',
+          person_id: 'per_non_portrait_only',
+          file: '/media/ship.jpg',
+          caption: 'Steamship arrival',
+        },
+        {
+          id: 'med_headstone',
+          kind: 'headstone',
+          person_id: 'per_non_portrait_only',
+          file: '/media/grave.jpg',
+          caption: 'Cemetery headstone',
+        },
+        {
+          id: 'med_record',
+          kind: 'record_scan',
+          person_id: 'per_non_portrait_only',
+          file: '/media/census.jpg',
+          caption: 'Census record scan',
+        },
+        {
+          id: 'med_doc',
+          kind: 'document_scan',
+          person_id: 'per_non_portrait_only',
+          file: '/media/deed.jpg',
+          caption: 'Land deed scan',
+        },
+      ],
+    };
+
+    const thumbs = buildPersonThumbMap(thumbBundle);
+    expect(thumbs.get('per_explicit_thumb')).toBe('/media/explicit-thumb.jpg');
+    expect(thumbs.get('per_explicit_portrait')).toBe('/media/explicit-only.jpg');
+    expect(thumbs.get('per_portrait_wins')).toBe('/media/solo-portrait.jpg');
+    expect(thumbs.get('per_family_only')).toBe('/media/family-group-thumb.jpg');
+    expect(thumbs.has('per_non_portrait_only')).toBe(false);
   });
 
   it('property: kinshipFinder connectivity is symmetric across undirected edges', () => {

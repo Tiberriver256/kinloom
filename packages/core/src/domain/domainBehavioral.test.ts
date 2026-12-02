@@ -665,7 +665,7 @@ describe('Kinship pathfinding, radar co-presence, and time snapshot behavior', (
 
     const thumbs = buildPersonThumbMap(bundle);
     expect(thumbs.get('per_henry')).toBe('/media/henry.jpg');
-    expect(thumbs.get('per_clara')).toBe('/media/doc.jpg');
+    expect(thumbs.get('per_clara')).toBeUndefined();
 
     const henry = peopleById.get('per_henry')!;
     const isolated = peopleById.get('per_isolated')!;

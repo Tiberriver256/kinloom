@@ -3,12 +3,16 @@ import { describe, expect, it, vi } from 'vitest';
 import { compileArchive, compileArchiveDual } from './compileArchive.js';
 import { computeLifeOverlap } from './domain/kinshipFinder.js';
 import { isPersonAliveInYear } from './domain/timeSnapshot.js';
+import { patchCompiledBundle } from './patchArchive.js';
 import {
   applyPrivacyFilter,
   assertMediaAllowedForPrivacy,
+  filterSourcesForPrivacy,
   isPersonLivingPublic,
   PrivacyViolationError,
+  redactSingleEvent,
   redactSinglePerson,
+  redactSingleSource,
   resolveEffectiveLiving,
   sanitizeEventForWrite,
   sanitizePersonForWrite,
@@ -719,5 +723,230 @@ describe('compileArchive media attachment, overlay merging, thumbnail resolution
     const overlayDeathEv = withOverlay.bundle.events.find((e) => e.id === 'evt_1890_resi');
     expect(overlayDeathEv?.photo_url).toBe('/media/clara-deed.jpg');
     expect(overlayDeathEv?.photo_placeholder_caption).toBe('Clara deed scan');
+  });
+
+  it('scrubs living event citation_detail/claimed_date/scan fields and scrubs living full names from public sources without altering historical citations', () => {
+    const people: RawPerson[] = [
+      ...SYNTHETIC_PEOPLE,
+      {
+        id: 'per_elena_middle',
+        slug: 'alice-marie-smith',
+        full_name: 'Alice Marie Smith',
+        given_name: 'Alice Marie',
+        surname: 'Smith',
+        alt_names: ['Alice Jones'],
+        sex: 'F',
+        is_living: true,
+        lineage_group: 'descendant',
+        birth_edtf: '1991-09-12',
+        death_edtf: '',
+        portrait_url: null,
+      },
+      {
+        id: 'per_living_homonym',
+        slug: 'arthur-james-alder',
+        full_name: 'Arthur James Alder',
+        given_name: 'Arthur James',
+        surname: 'Alder',
+        alt_names: [],
+        sex: 'M',
+        is_living: true,
+        lineage_group: 'descendant',
+        birth_edtf: '1988-03-04',
+        death_edtf: '',
+        portrait_url: null,
+      },
+    ];
+
+    const events: RawEvent[] = [
+      ...SYNTHETIC_EVENTS,
+      {
+        id: 'evt_1985_mixed_marriage',
+        title: 'Marriage of Arthur Alder and Elena Alder',
+        scope: 'family',
+        event_kind: 'point_event',
+        edtf_date: '1985-06-14',
+        place_id: 'plc_riverdale',
+        summary: 'Married on June 14, 1985 at 123 Oak St, Riverdale.',
+        photo_url: '/media/private-wedding.jpg',
+        photo_placeholder_caption: 'Wedding portrait in Riverdale',
+        participants: [
+          { person_id: 'per_arthur_alder', role: 'witness' },
+          { person_id: 'per_elena_alder', role: 'spouse' },
+        ],
+        sources: [
+          {
+            source_id: 'src_census_1880',
+            confidence: 'high',
+            claimed_date: '1985-06-14',
+            citation_detail: 'License #4421, 1985-06-14, 123 Oak St, Riverdale, OH',
+            scan_url: '/media/scans/license-4421.jpg',
+            scan_title: 'Marriage certificate for Elena Alder (1985-06-14)',
+          },
+        ],
+      },
+      {
+        id: 'evt_1875_deceased_citing_living',
+        title: 'Arthur Alder Family Bible',
+        scope: 'personal',
+        event_kind: 'point_event',
+        edtf_date: '1875-03-01',
+        place_id: 'plc_riverdale',
+        summary: 'Recorded in the Alder family bible.',
+        participants: [{ person_id: 'per_arthur_alder', role: 'subject' }],
+        sources: [
+          {
+            source_id: 'src_oral_history',
+            confidence: 'medium',
+            citation_detail: 'Photocopied from bible kept by Alice Smith and Elena Alder',
+            scan_title: 'Scan contributed by Alice Marie Smith',
+          },
+        ],
+      },
+    ];
+
+    const sources: SourceRecord[] = [
+      {
+        id: 'src_census_1880',
+        citation: '1880 United States Federal Census, Alder County, Ohio — Arthur Alder household',
+        source_type: 'census',
+        repository: 'National Archives',
+      },
+      {
+        id: 'src_oral_history',
+        citation: 'Oral history interview with Elena Alder and Alice Smith (recorded 2024)',
+        author: 'Alice Marie Smith',
+        publisher: 'Family Archive of Arthur James Alder',
+        source_type: 'oral_history',
+        repository: 'Private collection of Elena Alder',
+      },
+    ];
+
+    const dual = compileArchiveDual({
+      people,
+      events,
+      places: SYNTHETIC_PLACES,
+      sources,
+      kinship: SYNTHETIC_KINSHIP,
+      media: SYNTHETIC_MEDIA,
+      siteConfig: SYNTHETIC_CONFIG,
+      generatedAt: '2026-11-24T00:00:00.000Z',
+    });
+
+    // Public mode: mixed living event clears citation_detail, claimed_date, scan_title, scan_url, caption
+    const pubMixed = dual.publicResult.bundle.events.find((e) => e.id === 'evt_1985_mixed_marriage');
+    expect(pubMixed?.sources).toEqual([{ source_id: 'src_census_1880', confidence: 'high' }]);
+    expect(pubMixed?.photo_url).toBeUndefined();
+    expect(pubMixed?.photo_placeholder_caption).toBeUndefined();
+
+    // Private mode: living event ALSO clears citation_detail, claimed_date, scan_title, scan_url, caption
+    const privMixed = dual.privateResult.bundle.events.find((e) => e.id === 'evt_1985_mixed_marriage');
+    expect(privMixed?.edtf_date).toBe('1985');
+    expect(privMixed?.place_id).toBeNull();
+    expect(privMixed?.sources).toEqual([{ source_id: 'src_census_1880', confidence: 'high' }]);
+    expect(privMixed?.photo_placeholder_caption).toBeUndefined();
+
+    // Public mode: deceased-only event scrubs living full names in citation_detail & scan_title
+    const pubDeceased = dual.publicResult.bundle.events.find(
+      (e) => e.id === 'evt_1875_deceased_citing_living'
+    );
+    expect(pubDeceased?.sources[0]?.citation_detail).toBe('Photocopied from bible kept by Living and Living');
+    expect(pubDeceased?.sources[0]?.scan_title).toBe('Scan contributed by Living');
+
+    // Public mode: sources scrub living exact + derived names, preserve deceased homonym and historical surnames
+    const pubCensus = dual.publicResult.bundle.sources.find((s) => s.id === 'src_census_1880');
+    expect(pubCensus?.citation).toBe(
+      '1880 United States Federal Census, Alder County, Ohio — Arthur Alder household'
+    );
+    const pubOral = dual.publicResult.bundle.sources.find((s) => s.id === 'src_oral_history');
+    expect(pubOral?.citation).toBe('Oral history interview with Living and Living (recorded 2024)');
+    expect(pubOral?.author).toBe('Living');
+    expect(pubOral?.publisher).toBe('Family Archive of Living');
+    expect(pubOral?.repository).toBe('Private collection of Living');
+
+    // Private mode: sources preserve names and raw caller input was never mutated
+    const privOral = dual.privateResult.bundle.sources.find((s) => s.id === 'src_oral_history');
+    expect(privOral?.citation).toBe(
+      'Oral history interview with Elena Alder and Alice Smith (recorded 2024)'
+    );
+    expect(sources[1]?.citation).toBe(
+      'Oral history interview with Elena Alder and Alice Smith (recorded 2024)'
+    );
+
+    // Write-time sanitizer clears living event citation_detail/claimed_date/scan_title/scan_url
+    const livingIds = new Set(['per_elena_alder']);
+    const sanitizedLiving = sanitizeEventForWrite(events[events.length - 2]!, livingIds);
+    expect(sanitizedLiving.sources).toEqual([{ source_id: 'src_census_1880', confidence: 'high' }]);
+    expect(sanitizedLiving.photo_placeholder_caption).toBeUndefined();
+
+    const sanitizedKeepScans = sanitizeEventForWrite(events[events.length - 2]!, livingIds, {
+      stripLivingPortraits: false,
+    });
+    expect(sanitizedKeepScans.sources).toEqual([
+      {
+        source_id: 'src_census_1880',
+        confidence: 'high',
+        scan_url: '/media/scans/license-4421.jpg',
+      },
+    ]);
+
+    // Incremental patchCompiledBundle parity when a person transitions from deceased -> living
+    const basePublic = compileArchive({
+      people: [SYNTHETIC_PEOPLE[0]!, SYNTHETIC_PEOPLE[1]!],
+      events: [SYNTHETIC_EVENTS[0]!],
+      places: SYNTHETIC_PLACES,
+      sources: [
+        {
+          id: 'src_clara_interview',
+          citation: 'Interview with Clara Mercer in Riverdale',
+          source_type: 'oral_history',
+        },
+      ],
+      kinship: [],
+      siteConfig: SYNTHETIC_CONFIG,
+      mode: 'public',
+      generatedAt: '2026-11-24T00:00:00.000Z',
+    }).bundle;
+    expect(basePublic.sources[0]?.citation).toBe('Interview with Clara Mercer in Riverdale');
+
+    const patchedPublic = patchCompiledBundle(
+      basePublic,
+      [
+        {
+          entity_type: 'person',
+          entity_id: 'per_clara_mercer',
+          action: 'update',
+          after_json: { ...SYNTHETIC_PEOPLE[1]!, is_living: true, death_edtf: '' },
+        },
+      ],
+      SYNTHETIC_CONFIG,
+      'public',
+      { generatedAt: '2026-11-25T00:00:00.000Z' }
+    );
+    expect(patchedPublic.sources[0]?.citation).toBe('Interview with Living in Riverdale');
+
+    // Direct helper coverage for redactSingleEvent (deceased event), redactSingleSource, filterSourcesForPrivacy
+    const directRedacted = redactSingleEvent(
+      dual.privateResult.bundle.events.find((e) => e.id === 'evt_1875_deceased_citing_living')!,
+      new Set(),
+      /Alice Smith/g,
+      'public'
+    );
+    expect(directRedacted?.sources[0]?.citation_detail).toBe(
+      'Photocopied from bible kept by Living and Elena Alder'
+    );
+    const directSource = redactSingleSource(sources[1]!, /Elena Alder/g, 'private', { clone: false });
+    expect(directSource).toBe(sources[1]);
+    const filteredSources = filterSourcesForPrivacy(sources, /Elena Alder/g, 'public');
+    expect(filteredSources[1]?.citation).toBe(
+      'Oral history interview with Living and Alice Smith (recorded 2024)'
+    );
+    const directFilter = applyPrivacyFilter(people, [], [], 'public', {
+      privacy: SYNTHETIC_CONFIG.privacy,
+      sources,
+    });
+    expect(directFilter.sources?.[1]?.citation).toBe(
+      'Oral history interview with Living and Living (recorded 2024)'
+    );
   });
 });

@@ -107,8 +107,10 @@ import {
   applyPrivacyFilter,
   filterMediaForPrivacy,
   filterNarrativesForPrivacy,
+  filterSourcesForPrivacy,
   redactSingleEvent,
   redactSingleNarrative,
+  redactSingleSource,
 } from './privacy/redaction.js';
 import {
   applyEntityPatch,
@@ -1803,6 +1805,7 @@ describe('domain/geoMap and domain/placesDirectory branch coverage', () => {
       media: [
         { id: 'm_vid', kind: 'video_story', file: '/v.mp4', caption: 'Vid', person_id: 'p2' },
         { id: 'm_doc', kind: 'document_scan', file: '/doc.jpg', caption: 'Doc', person_id: 'p2' },
+        { id: 'm_fam', kind: 'family_photo', file: '/fam.jpg', caption: 'Fam', person_id: 'p2' },
         {
           id: 'm_por',
           kind: 'portrait',
@@ -2116,6 +2119,21 @@ describe('privacy policy, redaction, and livingNameMatcher branch coverage', () 
     expect(filteredNars[0]?.summary).toBe('About Living');
     expect(filteredNars[0]?.subject_person_id).toBeUndefined();
     expect(filteredNars[0]?.person_ids).toEqual(['p_dec']);
+
+    const srcRec: SourceRecord = {
+      id: 's_liv',
+      citation: 'Interview with Riley Alder',
+      author: 'Riley Alder',
+      publisher: 'Riley Alder Press',
+      repository: 'Riley Alder Collection',
+      source_type: 'oral_history',
+    };
+    expect(redactSingleSource(srcRec, livingPat, 'private', { clone: false })).toBe(srcRec);
+    const filteredSrcs = filterSourcesForPrivacy([srcRec], livingPat, 'public', { cloneInputs: false });
+    expect(filteredSrcs[0]?.citation).toBe('Interview with Living');
+    expect(filteredSrcs[0]?.author).toBe('Living');
+    expect(filteredSrcs[0]?.publisher).toBe('Living Press');
+    expect(filteredSrcs[0]?.repository).toBe('Living Collection');
   });
 });
 

@@ -316,6 +316,7 @@ function compileArchiveInternal(
     privacy,
     referenceYear: effectiveReferenceYear,
     cloneInputs: false,
+    sources: uniqueSources,
   });
 
   let sortedEvents = redactedEvents;

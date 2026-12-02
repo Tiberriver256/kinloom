@@ -2,8 +2,10 @@ import { EVENT_HERO_MEDIA_KINDS } from '../compileArchive.js';
 import {
   collectLivingNames,
   compileLivingNamePattern,
+  compileLivingNameRegex,
   redactSingleEvent,
   redactSingleNarrative,
+  redactSingleSource,
 } from '../privacy.js';
 import {
   appendResidenceSpansForPerson,
@@ -23,8 +25,9 @@ export function reconcileNewlyLivingEntities(state: PatchWorkingState): void {
     return;
   }
   const { living } = state.ensurePeopleIndex();
+  const newlyLivingEntries = [...state.newlyLivingNamesById.values()];
   const extraLivingNames = collectLivingNames(
-    [...state.newlyLivingNamesById.values()].map((entry) => ({
+    newlyLivingEntries.map((entry) => ({
       is_living: true,
       full_name: entry.full_name,
       alt_names: entry.alt_names,
@@ -33,6 +36,13 @@ export function reconcileNewlyLivingEntities(state: PatchWorkingState): void {
   const livingPattern =
     state.mode === 'public'
       ? compileLivingNamePattern([...new Set([...collectLivingNames(state.people), ...extraLivingNames])])
+      : null;
+  const sourceLivingPattern =
+    state.mode === 'public'
+      ? compileLivingNameRegex(
+          newlyLivingEntries,
+          state.people.filter((p) => !p.is_living)
+        )
       : null;
 
   for (let i = state.events.length - 1; i >= 0; i -= 1) {
@@ -69,6 +79,12 @@ export function reconcileNewlyLivingEntities(state: PatchWorkingState): void {
         return;
       }
       narratives[i] = redactSingleNarrative(nar, living, livingPattern, state.mode, { clone: true });
+    });
+  }
+
+  if (sourceLivingPattern) {
+    state.sources.forEach((source, i) => {
+      state.sources[i] = redactSingleSource(source, sourceLivingPattern, state.mode, { clone: true });
     });
   }
 }

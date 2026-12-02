@@ -45,8 +45,11 @@ export {
   applyPrivacyFilter,
   filterMediaForPrivacy,
   filterNarrativesForPrivacy,
+  filterSourcesForPrivacy,
   type PrivacyFilterResult,
   type RedactNarrativeOptions,
+  type RedactSourceOptions,
   redactSingleEvent,
   redactSingleNarrative,
+  redactSingleSource,
 } from './privacy/redaction.js';

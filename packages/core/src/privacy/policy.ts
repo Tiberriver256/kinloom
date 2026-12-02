@@ -1,7 +1,15 @@
 import { edtfYear } from '../edtf.js';
 import { fastLocaleCompare } from '../fastCompare.js';
 import type { PrivacyConfig } from '../schemas/config.js';
-import type { ArchiveEvent, BuildMode, MediaItem, Person, RawEvent, RawPerson } from '../schemas/entities.js';
+import type {
+  ArchiveEvent,
+  BuildMode,
+  MediaItem,
+  Person,
+  RawEvent,
+  RawPerson,
+  SourceRecord,
+} from '../schemas/entities.js';
 import { getMediaPersonIds } from '../schemas/pureHelpers.js';
 import { mayMatchPattern, registerPatternPrefilter } from './prefilter.js';
 
@@ -36,6 +44,7 @@ export interface ApplyPrivacyFilterOptions {
   privacy?: Partial<PrivacyConfig> | undefined;
   referenceYear?: number | undefined;
   cloneInputs?: boolean | undefined;
+  sources?: readonly SourceRecord[] | undefined;
 }
 
 export interface FilterMediaPrivacyOptions {
@@ -357,6 +366,17 @@ function isCompiledEvent(event: RawEvent | ArchiveEvent): event is ArchiveEvent 
   return 'place_ancestors' in event;
 }
 
+export function redactLivingEventSources(sources: RawEvent['sources'], stripScans: boolean): void {
+  for (const src of sources) {
+    delete src.citation_detail;
+    delete src.claimed_date;
+    delete src.scan_title;
+    if (stripScans) {
+      delete src.scan_url;
+    }
+  }
+}
+
 function applyLivingEventWriteRedaction(target: RawEvent, privacyConfig?: Partial<PrivacyConfig>): void {
   const showBirthYear = privacyConfig?.privateModeShowsBirthYear ?? true;
   const stripPortraits = privacyConfig?.stripLivingPortraits ?? true;
@@ -366,7 +386,9 @@ function applyLivingEventWriteRedaction(target: RawEvent, privacyConfig?: Partia
   target.summary = 'Living relative record (location and exact date omitted).';
   if (stripPortraits) {
     target.photo_url = undefined;
+    delete target.photo_placeholder_caption;
   }
+  redactLivingEventSources(target.sources, stripPortraits);
 }
 
 export function sanitizeRawEventForWrite(

@@ -23,10 +23,6 @@ const CENSUS_ARTIFACT_RE =
 const MEDIA_THUMB_PRIORITY: Readonly<Record<string, number>> = {
   portrait: 0,
   family_photo: 1,
-  milestone: 2,
-  headstone: 3,
-  record_scan: 4,
-  document_scan: 5,
 };
 
 const censusArtifactPlaceCache = new WeakMap<Place, boolean>();
@@ -86,7 +82,9 @@ export function resolveCanonicalPlace(
 }
 
 /**
- * Pick the best thumbnail per person across portrait_url and linked media (supports both person_id and person_ids[]).
+ * Pick the best photographic avatar thumbnail per person across explicit `thumb_url`/`portrait_url`
+ * and linked `portrait` / `family_photo` media (supports both `person_id` and `person_ids[]`).
+ * Non-portrait media (`milestone`, `headstone`, `record_scan`, `document_scan`, video, audio) are excluded.
  */
 export function buildPersonThumbMap(bundle: ArchiveBundle): Map<string, string> {
   const map = new Map<string, string>();
