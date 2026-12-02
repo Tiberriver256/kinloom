@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { type CliExitCode, CliValidationError, EXIT_ERROR, EXIT_OK } from '../errors.js';
 import { parsePackageTargetFlags, resolveSinglePackageTarget } from './packageTargetArgs.js';
 import { type CliDispatchContext, requireStringFlag, safeParseArgs, writeRenderedOutput } from './types.js';
@@ -301,48 +302,107 @@ export async function runAudit(rest: readonly string[], ctx: CliDispatchContext)
   return (values.strict ? result.strictOk : result.ok) ? EXIT_OK : EXIT_ERROR;
 }
 
+function parseOptionalStrictIntFlag(
+  value: string | undefined,
+  flagName: '--max-dim' | '--quality'
+): number | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  if (!/^-?\d+$/.test(trimmed)) {
+    throw new CliValidationError(`Option \`${flagName}\` must be an integer.`);
+  }
+  return Number.parseInt(trimmed, 10);
+}
+
 export async function runMedia(rest: readonly string[], ctx: CliDispatchContext): Promise<CliExitCode> {
   const sub = rest[0];
-  if (sub !== 'dedupe') {
-    throw new CliValidationError(
-      sub
-        ? `Unknown media subcommand '${sub}'. Expected \`dedupe\`.`
-        : 'Missing media subcommand. Expected `dedupe` (usage: `kinloom media dedupe [--repo <dir>] [--prefer <id>...] [--apply] [--json]`).'
+  if (sub === 'dedupe') {
+    const subArgs = rest.slice(1);
+    const { values } = safeParseArgs({
+      args: subArgs,
+      allowPositionals: false,
+      options: {
+        repo: { type: 'string' },
+        prefer: { type: 'string', multiple: true },
+        apply: { type: 'boolean', default: false },
+        json: { type: 'boolean', default: false },
+      },
+    });
+    const [{ runMediaDedupeCommand }, { measureCommand }] = await Promise.all([
+      import('../commands/ops/media-dedupe.js'),
+      import('../commands/ops/telemetry.js'),
+    ]);
+    const result = await measureCommand(
+      {
+        subcmd: values.apply ? 'media dedupe --apply' : 'media dedupe',
+        extractResultMeta: (res) => ({
+          exitCode: EXIT_OK,
+          bytesOut: Buffer.byteLength(res.rendered, 'utf8'),
+        }),
+      },
+      () =>
+        runMediaDedupeCommand({
+          repoDir: values.repo ?? ctx.cwd,
+          preferIds: values.prefer,
+          apply: values.apply,
+          json: values.json,
+        })
     );
+    writeRenderedOutput(ctx.io, result.rendered);
+    return EXIT_OK;
   }
-  const subArgs = rest.slice(1);
-  const { values } = safeParseArgs({
-    args: subArgs,
-    allowPositionals: false,
-    options: {
-      repo: { type: 'string' },
-      prefer: { type: 'string', multiple: true },
-      apply: { type: 'boolean', default: false },
-      json: { type: 'boolean', default: false },
-    },
-  });
-  const [{ runMediaDedupeCommand }, { measureCommand }] = await Promise.all([
-    import('../commands/ops/media-dedupe.js'),
-    import('../commands/ops/telemetry.js'),
-  ]);
-  const result = await measureCommand(
-    {
-      subcmd: values.apply ? 'media dedupe --apply' : 'media dedupe',
-      extractResultMeta: (res) => ({
-        exitCode: EXIT_OK,
-        bytesOut: Buffer.byteLength(res.rendered, 'utf8'),
-      }),
-    },
-    () =>
-      runMediaDedupeCommand({
-        repoDir: values.repo ?? ctx.cwd,
-        preferIds: values.prefer,
-        apply: values.apply,
-        json: values.json,
-      })
+
+  if (sub === 'optimize') {
+    const subArgs = rest.slice(1);
+    const { values, positionals } = safeParseArgs({
+      args: subArgs,
+      allowPositionals: true,
+      options: {
+        'out-dir': { type: 'string' },
+        'max-dim': { type: 'string' },
+        quality: { type: 'string' },
+        'dedup-dir': { type: 'string' },
+        json: { type: 'boolean', default: false },
+      },
+    });
+    const outDirRaw = requireStringFlag(values['out-dir'], '--out-dir');
+    const maxDim = parseOptionalStrictIntFlag(values['max-dim'], '--max-dim');
+    const quality = parseOptionalStrictIntFlag(values.quality, '--quality');
+    const resolveFromCwd = (raw: string): string => (path.isAbsolute(raw) ? raw : path.resolve(ctx.cwd, raw));
+
+    const [{ runMediaOptimizeCommand }, { measureCommand }] = await Promise.all([
+      import('../commands/ops/media-optimize.js'),
+      import('../commands/ops/telemetry.js'),
+    ]);
+    const result = await measureCommand(
+      {
+        subcmd: 'media optimize',
+        extractResultMeta: (res) => ({
+          exitCode: EXIT_OK,
+          bytesOut: Buffer.byteLength(res.rendered, 'utf8'),
+        }),
+      },
+      () =>
+        runMediaOptimizeCommand({
+          inputs: positionals.map(resolveFromCwd),
+          outDir: resolveFromCwd(outDirRaw),
+          maxDim,
+          quality,
+          dedupDir: values['dedup-dir'] ? resolveFromCwd(values['dedup-dir']) : undefined,
+          json: values.json,
+        })
+    );
+    writeRenderedOutput(ctx.io, result.rendered);
+    return EXIT_OK;
+  }
+
+  throw new CliValidationError(
+    sub
+      ? `Unknown media subcommand '${sub}'. Expected \`dedupe\` or \`optimize\`.`
+      : 'Missing media subcommand. Expected `dedupe` or `optimize` (usage: `kinloom media dedupe ...` or `kinloom media optimize <input...> --out-dir <dir>`).'
   );
-  writeRenderedOutput(ctx.io, result.rendered);
-  return EXIT_OK;
 }
 
 export async function runVerify(rest: readonly string[], ctx: CliDispatchContext): Promise<CliExitCode> {

@@ -38,6 +38,10 @@ export function collectVerifyDiagnostics(input: {
 }): { warnings: string[]; errors: string[] } {
   const warnings = [
     ...input.hygiene.warnings.map((warning) => `[${warning.category}] ${warning.message}`),
+    ...(input.media.duplicateHashes ?? []).map(
+      (dup) =>
+        `[duplicate-sha256] ${dup.files.join(', ')} (${dup.mediaIds.join(', ')}) share identical SHA-256 ${dup.sha256.slice(0, 12)} (${dup.byteSize} bytes).`
+    ),
     ...input.pronunciation.warnings.map((w) => `[pronunciation] ${w}`),
     ...input.externalMedia.hits.map(
       (hit) =>
@@ -134,7 +138,7 @@ export function formatVerifyTextReport(report: Omit<VerifyCommandResult, 'render
     `  2. Places: ${report.checks.places.ok ? 'PASS' : 'FAIL'} | checked=${report.checks.places.placesChecked} invalid=${report.checks.places.invalidPlaces.length}`,
     `  3. SSN scan: ${report.checks.ssn.ok ? 'PASS' : 'FAIL'} | files=${report.checks.ssn.filesScanned} hits=${report.checks.ssn.hits.length}`,
     `  4. Dual compile: ${report.checks.compile.ok ? 'PASS' : 'FAIL'} | private(people=${report.checks.compile.privateCounts.people}, events=${report.checks.compile.privateCounts.events}, spans=${report.checks.compile.privateCounts.residence_spans}, flags=${report.checks.compile.privateReviewFlags.length}, leaks=${report.checks.compile.privateLivingLeaks.length}) public(people=${report.checks.compile.publicCounts.people}, living_redacted=${report.checks.compile.publicCounts.living_redacted}, flags=${report.checks.compile.publicReviewFlags.length}, leaks=${report.checks.compile.publicLivingLeaks.length}) dupSpans=${report.checks.compile.duplicateResidenceSpans.length}`,
-    `  5. Media disk: ${report.checks.media.ok ? 'PASS' : 'FAIL'} | layout=${report.checks.media.mediaLayout} checked=${report.checks.media.checkedCount} missing=${report.checks.media.missingFiles.length} duplicates=${report.checks.media.duplicateFiles.length}`,
+    `  5. Media disk: ${report.checks.media.ok ? 'PASS' : 'FAIL'} | layout=${report.checks.media.mediaLayout} checked=${report.checks.media.checkedCount} missing=${report.checks.media.missingFiles.length} duplicates=${report.checks.media.duplicateFiles.length} dupHashes=${report.checks.media.duplicateHashes?.length ?? 0}`,
     `  6. Living names: ${report.checks.livingNames.ok ? 'PASS' : 'FAIL'} | hits=${report.checks.livingNames.hits.length}`,
     `  7. Tree hygiene: ${hygieneStatus} | warnings=${hygieneWarningCount}${hygieneSuffix}`,
     `  8. Pronunciation: ${

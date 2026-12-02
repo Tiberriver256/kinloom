@@ -45,6 +45,7 @@ export type {
   VerifyCommandResult,
   VerifyCompileResult,
   VerifyDuplicateMediaFile,
+  VerifyDuplicateMediaHash,
   VerifyExtensionColorHit,
   VerifyExtensionThemeTokensResult,
   VerifyExternalMediaHit,

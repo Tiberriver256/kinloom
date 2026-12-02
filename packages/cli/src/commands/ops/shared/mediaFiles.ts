@@ -1,6 +1,46 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fastLocaleCompare, type MediaItem, parseMediaYaml } from '@kinloom/core';
+
+export function hashFileSha256(filePath: string, cache?: Map<string, string>): string {
+  const resolved = path.resolve(filePath);
+  const cached = cache?.get(resolved);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const digest = createHash('sha256').update(fs.readFileSync(resolved)).digest('hex');
+  cache?.set(resolved, digest);
+  return digest;
+}
+
+export function indexDirectorySha256(dirPath: string, cache?: Map<string, string>): Map<string, string[]> {
+  const resolvedRoot = path.resolve(dirPath);
+  const byHash = new Map<string, string[]>();
+
+  const walk = (currentDir: string): void => {
+    const entries = fs
+      .readdirSync(currentDir, { withFileTypes: true })
+      .toSorted((a, b) => fastLocaleCompare(a.name, b.name));
+    for (const entry of entries) {
+      const fullPath = path.join(currentDir, entry.name);
+      if (entry.isDirectory()) {
+        walk(fullPath);
+      } else if (entry.isFile()) {
+        const sha256 = hashFileSha256(fullPath, cache);
+        let list = byHash.get(sha256);
+        if (!list) {
+          list = [];
+          byHash.set(sha256, list);
+        }
+        list.push(fullPath);
+      }
+    }
+  };
+
+  walk(resolvedRoot);
+  return byHash;
+}
 
 export interface LiveMediaFileCollision {
   file: string;

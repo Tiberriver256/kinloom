@@ -91,7 +91,7 @@ export function parsePatchDocumentText(
     }
   }
 
-  if (formatHint === 'auto' && trimmed.startsWith('{')) {
+  if (formatHint === 'auto' && (trimmed.startsWith('{') || trimmed.startsWith('['))) {
     try {
       return JSON.parse(trimmed) as unknown;
     } catch {

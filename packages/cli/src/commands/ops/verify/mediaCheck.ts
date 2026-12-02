@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { MediaItem } from '@kinloom/core';
-import { findDuplicateNormalizedMediaFiles } from '../shared/mediaFiles.js';
-import type { VerifyMediaResult, VerifyMissingMediaFile } from './types.js';
+import { fastLocaleCompare, type MediaItem } from '@kinloom/core';
+import { findDuplicateNormalizedMediaFiles, hashFileSha256 } from '../shared/mediaFiles.js';
+import type { VerifyDuplicateMediaHash, VerifyMediaResult, VerifyMissingMediaFile } from './types.js';
 
 export { findDuplicateNormalizedMediaFiles };
 
@@ -17,6 +17,8 @@ export function verifyMediaFilesOnDisk(repoDir: string, mediaItems: readonly Med
   const rootPrefix = `${path.resolve(mediaRoot)}${path.sep}`;
 
   const missingFiles: VerifyMissingMediaFile[] = [];
+  const sha256Cache = new Map<string, string>();
+  const bySha256 = new Map<string, { byteSize: number; files: Set<string>; mediaIds: Set<string> }>();
   let checkedCount = 0;
 
   for (let i = 0; i < mediaItems.length; i += 1) {
@@ -94,8 +96,31 @@ export function verifyMediaFilesOnDisk(repoDir: string, mediaItems: readonly Med
         expectedPath,
         reason: 'file is empty (0 bytes)',
       });
+      continue;
+    }
+
+    const sha256 = hashFileSha256(expectedPath, sha256Cache);
+    let hashGroup = bySha256.get(sha256);
+    if (!hashGroup) {
+      hashGroup = { byteSize: stat.size, files: new Set(), mediaIds: new Set() };
+      bySha256.set(sha256, hashGroup);
+    }
+    hashGroup.files.add(fileUrl);
+    hashGroup.mediaIds.add(item.id);
+  }
+
+  const duplicateHashes: VerifyDuplicateMediaHash[] = [];
+  for (const [sha256, group] of bySha256) {
+    if (group.files.size > 1) {
+      duplicateHashes.push({
+        sha256,
+        byteSize: group.byteSize,
+        files: [...group.files].toSorted(fastLocaleCompare),
+        mediaIds: [...group.mediaIds].toSorted(fastLocaleCompare),
+      });
     }
   }
+  duplicateHashes.sort((a, b) => fastLocaleCompare(a.sha256, b.sha256));
 
   const duplicateFiles = findDuplicateNormalizedMediaFiles(mediaItems);
   return {
@@ -104,5 +129,6 @@ export function verifyMediaFilesOnDisk(repoDir: string, mediaItems: readonly Med
     checkedCount,
     missingFiles,
     duplicateFiles,
+    duplicateHashes,
   };
 }

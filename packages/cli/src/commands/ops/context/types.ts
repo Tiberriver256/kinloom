@@ -139,12 +139,26 @@ export interface ContextResolvedMediaItem {
   reason?: string;
 }
 
+export interface ContextDuplicateMediaWarning {
+  kind: 'duplicate_sha256';
+  code: 'duplicate_media';
+  mediaId: string;
+  url: string;
+  resolvedPath: string;
+  sha256: string;
+  byteSize: number;
+  matchingMediaIds: string[];
+  matchingFiles: string[];
+  message: string;
+}
+
 export interface ContextMediaResolutionResult {
   ok: boolean;
   total: number;
   existingCount: number;
   missingCount: number;
   items: ContextResolvedMediaItem[];
+  duplicateMediaWarnings?: ContextDuplicateMediaWarning[];
 }
 
 export interface ContextAuditLifespan {

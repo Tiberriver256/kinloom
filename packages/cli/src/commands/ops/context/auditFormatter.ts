@@ -81,8 +81,10 @@ export function formatPersonContextAuditMarkdown(
   lines.push(
     `| Name & Suffix Hygiene | ${statusBadge(audit.nameHygiene.ok)} | ${audit.nameHygiene.issues.length} issue(s) |`
   );
+  const dupMediaCount = audit.mediaResolution.duplicateMediaWarnings?.length ?? 0;
+  const dupMediaSuffix = dupMediaCount > 0 ? `, ${dupMediaCount} duplicate SHA-256 warning(s)` : '';
   lines.push(
-    `| Local Media Resolution | ${statusBadge(audit.mediaResolution.ok)} | ${audit.mediaResolution.existingCount}/${audit.mediaResolution.total} resolved (${audit.mediaResolution.missingCount} missing) |`
+    `| Local Media Resolution | ${statusBadge(audit.mediaResolution.ok)} | ${audit.mediaResolution.existingCount}/${audit.mediaResolution.total} resolved (${audit.mediaResolution.missingCount} missing${dupMediaSuffix}) |`
   );
   lines.push(
     `| Chronology & Math | ${statusBadge(audit.chronology.ok)} | ${audit.chronology.anomalies.length} anomaly(ies), ${audit.chronology.eventAges.length} dated event(s) |`
@@ -117,6 +119,9 @@ export function formatPersonContextAuditMarkdown(
         : `MISSING (${item.reason ?? 'not found'})`;
       const resolved = item.resolvedPath ? ` -> \`${item.resolvedPath}\`` : '';
       lines.push(`- [${item.kind}] \`${item.id}\` \`${item.url}\`: ${status}${resolved}`);
+    }
+    for (const warning of audit.mediaResolution.duplicateMediaWarnings ?? []) {
+      lines.push(`- [WARN] (${warning.code}/${warning.kind}) ${warning.message}`);
     }
     if (shouldShowPrepScanTip(audit.mediaResolution)) {
       lines.push(`- ${LARGE_SCAN_PREP_SCAN_TIP}`);

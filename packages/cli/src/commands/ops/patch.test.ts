@@ -31,8 +31,10 @@ import { runCli } from '../../cli/runCli.js';
 import { CliValidationError, EXIT_OK, EXIT_USAGE } from '../../errors.js';
 import {
   applyPatchYamlWritesWithRollback,
+  isOperationsPatchDocument,
   PATCH_HELP,
   parsePatchDocumentText,
+  parsePatchOperations,
   runPatchCommand,
 } from './patch.js';
 
@@ -1401,5 +1403,700 @@ describe('kinloom patch command', () => {
         delete (process.stdin as { isTTY?: boolean }).isTTY;
       }
     }
+  });
+
+  it('supports operations replace and delete across all 7 YAML files with --dry-run, --json, and stdin arrays', async () => {
+    const { repoDir, dataDir } = makeTempRepo({
+      people: [
+        {
+          id: 'per_arthur_alder',
+          slug: 'arthur-alder',
+          full_name: 'Arthur Alder',
+          given_name: 'Arthur',
+          surname: 'Alder',
+          alt_names: [],
+          sex: 'M',
+          is_living: false,
+          lineage_group: 'direct',
+          birth_edtf: '1845',
+          death_edtf: '1912',
+          portrait_url: null,
+        },
+        {
+          id: 'per_clara_mercer',
+          slug: 'clara-mercer',
+          full_name: 'Clara Mercer',
+          given_name: 'Clara',
+          surname: 'Mercer',
+          alt_names: [],
+          sex: 'F',
+          is_living: false,
+          lineage_group: 'direct',
+          birth_edtf: '1848',
+          death_edtf: '1920',
+          portrait_url: null,
+        },
+        {
+          id: 'per_orphan',
+          slug: 'orphan-alder',
+          full_name: 'Orphan Alder',
+          given_name: 'Orphan',
+          surname: 'Alder',
+          alt_names: [],
+          sex: 'U',
+          is_living: false,
+          lineage_group: 'direct',
+          birth_edtf: '1850',
+          death_edtf: '1890',
+          portrait_url: null,
+        },
+      ],
+      places: [
+        {
+          id: 'pl_oak_harbor',
+          slug: 'oak-harbor-oh',
+          name: 'Oak Harbor',
+          full_name: 'Oak Harbor, Ottawa County, Ohio, USA',
+          place_type: 'town',
+          parent_id: null,
+          lat: 41.5067,
+          lng: -83.1466,
+        },
+        {
+          id: 'pl_unused',
+          slug: 'unused-hamlet',
+          name: 'Unused Hamlet',
+          full_name: 'Unused Hamlet, Ohio, USA',
+          place_type: 'town',
+          parent_id: null,
+          lat: 41.6,
+          lng: -83.2,
+        },
+      ],
+      sources: [
+        {
+          id: 'src_1880_census',
+          citation: '1880 U.S. Federal Census, Ottawa County, Ohio.',
+          source_type: 'census',
+        },
+        {
+          id: 'src_unused',
+          citation: 'Unused duplicate note.',
+          source_type: 'other',
+        },
+      ],
+      events: [
+        {
+          id: 'ev_arthur_1880',
+          title: '1880 Census Residence',
+          summary: '',
+          edtf_date: '1880-06-01',
+          event_kind: 'point_event',
+          scope: 'personal',
+          category: 'census',
+          place_id: 'pl_oak_harbor',
+          participants: [{ person_id: 'per_arthur_alder', role: 'head' }],
+          sources: [{ source_id: 'src_1880_census', confidence: 'high' }],
+        },
+        {
+          id: 'ev_unused',
+          title: 'Duplicate Placeholder',
+          summary: '',
+          edtf_date: '1881',
+          event_kind: 'point_event',
+          scope: 'personal',
+          category: 'other',
+          place_id: 'pl_oak_harbor',
+          participants: [{ person_id: 'per_arthur_alder', role: 'subject' }],
+          sources: [],
+        },
+      ],
+      kinship: [
+        { from: 'per_arthur_alder', to: 'per_clara_mercer', relation: 'spouse', family_xref: '@F1@' },
+        { from: 'per_clara_mercer', to: 'per_arthur_alder', relation: 'spouse', family_xref: '@F1@' },
+      ],
+      media: [
+        {
+          id: 'med_arthur_scan',
+          kind: 'document_scan',
+          person_id: 'per_arthur_alder',
+          source_id: 'src_1880_census',
+          event_id: 'ev_arthur_1880',
+          file: '/media/arthur-1880.jpg',
+          caption: 'Old caption',
+        },
+        {
+          id: 'med_unused',
+          kind: 'document_scan',
+          person_id: 'per_clara_mercer',
+          file: '/media/clara-unused.jpg',
+          caption: 'Unused scan',
+        },
+      ],
+      narratives: [
+        {
+          id: 'nar_arthur_bio',
+          slug: 'arthur-alder-bio',
+          kind: 'biography',
+          subject_person_id: 'per_arthur_alder',
+          title: 'Arthur Alder',
+          person_ids: ['per_arthur_alder'],
+          place_ids: ['pl_oak_harbor'],
+          event_ids: ['ev_arthur_1880'],
+          source_ids: ['src_1880_census'],
+          body_md: 'Arthur Alder lived in Oak Harbor.[^src_1880_census|med_arthur_scan]',
+        },
+        {
+          id: 'nar_unused',
+          slug: 'unused-note',
+          kind: 'research_note',
+          title: 'Unused Note',
+          person_ids: [],
+          place_ids: [],
+          event_ids: [],
+          source_ids: [],
+          body_md: 'Temporary note.',
+        },
+      ],
+    });
+
+    const opsSpec = {
+      operations: [
+        { op: 'replace', entity_type: 'person', id: 'per_arthur_alder', fields: { death_edtf: '1913' } },
+        { op: 'replace', entity_type: 'people', id: 'per_clara_mercer', fields: { death_edtf: '1920' } },
+        { op: 'delete', entity_type: 'person', id: 'per_orphan' },
+        { op: 'replace', entity_type: 'place', id: 'pl_oak_harbor', fields: { name: 'Oak Harbor Village' } },
+        { op: 'delete', entity_type: 'places', id: 'pl_unused' },
+        { op: 'replace', entity_type: 'source', id: 'src_1880_census', fields: { publisher: 'NARA' } },
+        { op: 'delete', entity_type: 'sources', id: 'src_unused' },
+        {
+          op: 'replace',
+          entity_type: 'event',
+          id: 'ev_arthur_1880',
+          fields: { title: '1880 Federal Census' },
+        },
+        { op: 'delete', entity_type: 'events', id: 'ev_unused' },
+        {
+          op: 'replace',
+          entity_type: 'media',
+          id: 'med_arthur_scan',
+          fields: { caption: 'Updated caption' },
+        },
+        { op: 'delete', entity_type: 'media', id: 'med_unused' },
+        {
+          op: 'replace',
+          entity_type: 'narrative',
+          id: 'nar_arthur_bio',
+          fields: { title: 'Arthur Alder Biography' },
+        },
+        { op: 'delete', entity_type: 'narratives', id: 'nar_unused' },
+        {
+          op: 'replace',
+          entity_type: 'kinship',
+          id: 'per_arthur_alder:spouse:per_clara_mercer',
+          fields: { family_xref: '@F9@' },
+        },
+        {
+          op: 'delete',
+          entity_type: 'kinship_edge',
+          id: 'per_clara_mercer:spouse:per_arthur_alder',
+        },
+      ],
+    };
+
+    const opsFile = path.join(repoDir, 'ops.json');
+    fs.writeFileSync(opsFile, JSON.stringify(opsSpec, null, 2), 'utf8');
+    const beforePeopleYaml = fs.readFileSync(path.join(dataDir, 'people.yaml'), 'utf8');
+
+    // Dry-run does not mutate disk
+    const dryRes = await runPatchCommand({ repoDir, patchFile: opsFile, dryRun: true, json: true });
+    expect(dryRes.ok).toBe(true);
+    expect(dryRes.dryRun).toBe(true);
+    expect(dryRes.writtenYamlFiles).toEqual([]);
+    expect(dryRes.wouldWriteYamlFiles).toHaveLength(7);
+    expect(dryRes.operations).toHaveLength(15);
+    expect(dryRes.operations?.[0]).toEqual({
+      op: 'replace',
+      entity_type: 'people',
+      id: 'per_arthur_alder',
+      status: 'updated',
+      changedFields: ['death_edtf'],
+    });
+    expect(dryRes.operations?.[1]).toEqual({
+      op: 'replace',
+      entity_type: 'people',
+      id: 'per_clara_mercer',
+      status: 'unchanged',
+      changedFields: [],
+    });
+    expect(fs.readFileSync(path.join(dataDir, 'people.yaml'), 'utf8')).toBe(beforePeopleYaml);
+
+    // Live apply via CLI --file and --json
+    const stdout: string[] = [];
+    const stderr: string[] = [];
+    const code = await runCli(['patch', '--repo', repoDir, '--file', opsFile, '--json'], {
+      io: { stdout: (l) => stdout.push(l), stderr: (l) => stderr.push(l) },
+    });
+    expect(code, stderr.join('\n')).toBe(EXIT_OK);
+    const parsedJson = JSON.parse(stdout.join('\n')) as {
+      writtenYamlFiles: string[];
+      counts: {
+        people: { updated: number; removed: number; unchanged: number };
+        kinship: { updated: number; removed: number };
+      };
+    };
+    expect(parsedJson.writtenYamlFiles).toHaveLength(7);
+    expect(parsedJson.counts.people).toEqual({ added: 0, updated: 1, unchanged: 1, removed: 1 });
+    expect(parsedJson.counts.kinship).toEqual({ added: 0, updated: 1, unchanged: 0, removed: 1 });
+
+    expect(
+      parsePeopleYaml(fs.readFileSync(path.join(dataDir, 'people.yaml'), 'utf8')).map((p) => p.id)
+    ).toEqual(['per_arthur_alder', 'per_clara_mercer']);
+    expect(
+      parsePeopleYaml(fs.readFileSync(path.join(dataDir, 'people.yaml'), 'utf8')).find(
+        (p) => p.id === 'per_arthur_alder'
+      )?.death_edtf
+    ).toBe('1913');
+    expect(parsePlacesYaml(fs.readFileSync(path.join(dataDir, 'places.yaml'), 'utf8'))).toHaveLength(1);
+    expect(parseSourcesYaml(fs.readFileSync(path.join(dataDir, 'sources.yaml'), 'utf8'))).toHaveLength(1);
+    expect(parseEventsYaml(fs.readFileSync(path.join(dataDir, 'events.yaml'), 'utf8'))).toHaveLength(1);
+    expect(parseMediaYaml(fs.readFileSync(path.join(dataDir, 'media.yaml'), 'utf8'))).toHaveLength(1);
+    expect(parseNarrativesYaml(fs.readFileSync(path.join(dataDir, 'narratives.yaml'), 'utf8'))).toHaveLength(
+      1
+    );
+    expect(parseKinshipYaml(fs.readFileSync(path.join(dataDir, 'kinship.yaml'), 'utf8'))).toEqual([
+      { from: 'per_arthur_alder', to: 'per_clara_mercer', relation: 'spouse', family_xref: '@F9@' },
+    ]);
+
+    // Bare JSON array over stdin '-'
+    const stdinStdout: string[] = [];
+    const stdinCode = await runCli(['patch', '-', '--repo', repoDir, '--json'], {
+      stdin: JSON.stringify([
+        { op: 'replace', entity_type: 'person', id: 'per_arthur_alder', fields: { death_edtf: '1914' } },
+      ]),
+      io: { stdout: (l) => stdinStdout.push(l), stderr: () => {} },
+    });
+    expect(stdinCode).toBe(EXIT_OK);
+    expect(
+      parsePeopleYaml(fs.readFileSync(path.join(dataDir, 'people.yaml'), 'utf8')).find(
+        (p) => p.id === 'per_arthur_alder'
+      )?.death_edtf
+    ).toBe('1914');
+  });
+
+  it('rejects invalid operations, unknown IDs, privacy violations, and broken references atomically without partial writes', async () => {
+    const { repoDir, dataDir } = makeTempRepo({
+      people: [
+        {
+          id: 'per_arthur_alder',
+          slug: 'arthur-alder',
+          full_name: 'Arthur Alder',
+          given_name: 'Arthur',
+          surname: 'Alder',
+          alt_names: [],
+          sex: 'M',
+          is_living: false,
+          lineage_group: 'direct',
+          birth_edtf: '1845',
+          death_edtf: '1912',
+          portrait_url: null,
+        },
+        {
+          id: 'per_clara_mercer',
+          slug: 'clara-mercer',
+          full_name: 'Clara Mercer',
+          given_name: 'Clara',
+          surname: 'Mercer',
+          alt_names: [],
+          sex: 'F',
+          is_living: false,
+          lineage_group: 'direct',
+          birth_edtf: '1848',
+          death_edtf: '1920',
+          portrait_url: null,
+        },
+        {
+          id: 'per_living_alex',
+          slug: 'alex-garcia',
+          full_name: 'Alex Garcia',
+          given_name: 'Alex',
+          surname: 'Garcia',
+          alt_names: [],
+          sex: 'U',
+          is_living: true,
+          lineage_group: 'direct',
+          birth_edtf: '1990',
+          death_edtf: '',
+          portrait_url: null,
+        },
+      ],
+      places: [
+        {
+          id: 'pl_parent',
+          slug: 'ottawa-county-oh',
+          name: 'Ottawa County',
+          full_name: 'Ottawa County, Ohio, USA',
+          place_type: 'county',
+          parent_id: null,
+          lat: 41.5,
+          lng: -83.1,
+        },
+        {
+          id: 'pl_child',
+          slug: 'oak-harbor-oh',
+          name: 'Oak Harbor',
+          full_name: 'Oak Harbor, Ottawa County, Ohio, USA',
+          place_type: 'town',
+          parent_id: 'pl_parent',
+          lat: 41.51,
+          lng: -83.15,
+        },
+      ],
+      sources: [{ id: 'src_1880', citation: '1880 U.S. Federal Census.', source_type: 'census' }],
+      events: [
+        {
+          id: 'ev_1880',
+          title: '1880 Census',
+          summary: '',
+          edtf_date: '1880',
+          event_kind: 'point_event',
+          scope: 'personal',
+          category: 'census',
+          place_id: 'pl_child',
+          participants: [{ person_id: 'per_arthur_alder', role: 'head' }],
+          sources: [{ source_id: 'src_1880', confidence: 'high' }],
+        },
+      ],
+      kinship: [
+        { from: 'per_arthur_alder', to: 'per_clara_mercer', relation: 'spouse', family_xref: '@F1@' },
+      ],
+      media: [
+        {
+          id: 'med_1',
+          kind: 'document_scan',
+          person_id: 'per_arthur_alder',
+          source_id: 'src_1880',
+          event_id: 'ev_1880',
+          file: '/media/scan-1.jpg',
+          caption: 'Scan 1',
+        },
+        {
+          id: 'med_2',
+          kind: 'document_scan',
+          person_id: 'per_clara_mercer',
+          file: '/media/scan-2.jpg',
+          caption: 'Scan 2',
+        },
+      ],
+      narratives: [
+        {
+          id: 'nar_1',
+          slug: 'arthur-bio',
+          kind: 'biography',
+          subject_person_id: 'per_arthur_alder',
+          title: 'Arthur Bio',
+          person_ids: ['per_arthur_alder'],
+          place_ids: ['pl_child'],
+          event_ids: ['ev_1880'],
+          source_ids: ['src_1880'],
+          body_md: 'Arthur farmed.[^src_1880|med_1]',
+        },
+      ],
+    });
+
+    const beforePeople = fs.readFileSync(path.join(dataDir, 'people.yaml'), 'utf8');
+
+    // Parsing boundary errors
+    expect(isOperationsPatchDocument({ operations: [] })).toBe(true);
+    expect(() => parsePatchOperations('not-an-object')).toThrow(/must be a JSON\/YAML object or array/);
+    expect(() => parsePatchOperations({ operations: [], people: [] })).toThrow(/Cannot mix 'operations'/);
+    expect(() => parsePatchOperations({ operations: [] })).toThrow(/non-empty array/);
+    expect(() => parsePatchOperations([42])).toThrow(/must be an object/);
+    expect(() => parsePatchOperations([{ op: 'add', entity_type: 'people', id: 'x' }])).toThrow(/Invalid op/);
+    expect(() => parsePatchOperations([{ op: 'delete', entity_type: 'bogus', id: 'x' }])).toThrow(
+      /Invalid entity_type/
+    );
+    expect(() => parsePatchOperations([{ op: 'delete', entity_type: 'people', id: '  ' }])).toThrow(
+      /non-empty string 'id'/
+    );
+    expect(() =>
+      parsePatchOperations([{ op: 'replace', entity_type: 'people', id: 'x', fields: {} }])
+    ).toThrow(/non-empty 'fields' object/);
+    expect(() =>
+      parsePatchOperations([{ op: 'replace', entity_type: 'people', id: 'x', fields: { id: 'y' } }])
+    ).toThrow(/cannot change entity id/);
+
+    // Unknown ID fails atomically even after a valid earlier operation
+    await expect(
+      runPatchCommand({
+        repoDir,
+        patchContent: JSON.stringify({
+          operations: [
+            { op: 'replace', entity_type: 'people', id: 'per_arthur_alder', fields: { death_edtf: '1915' } },
+            { op: 'delete', entity_type: 'events', id: 'ev_does_not_exist' },
+          ],
+        }),
+      })
+    ).rejects.toThrow(/Unknown events id 'ev_does_not_exist'/);
+    expect(fs.readFileSync(path.join(dataDir, 'people.yaml'), 'utf8')).toBe(beforePeople);
+
+    // Unknown kinship ID gives composite hint
+    await expect(
+      runPatchCommand({
+        repoDir,
+        patchContent: JSON.stringify({
+          operations: [
+            { op: 'delete', entity_type: 'kinship', id: 'per_arthur_alder:parent:per_clara_mercer' },
+          ],
+        }),
+      })
+    ).rejects.toThrow(/Use '<from>:<relation>:<to>'/);
+
+    // Living person privacy refusals (replace and delete) without --allow-living
+    await expect(
+      runPatchCommand({
+        repoDir,
+        patchContent: JSON.stringify([
+          { op: 'replace', entity_type: 'person', id: 'per_living_alex', fields: { birth_edtf: '1991' } },
+        ]),
+      })
+    ).rejects.toThrow(/PRIVACY REFUSAL/);
+    await expect(
+      runPatchCommand({
+        repoDir,
+        patchContent: JSON.stringify([{ op: 'delete', entity_type: 'person', id: 'per_living_alex' }]),
+      })
+    ).rejects.toThrow(/PRIVACY REFUSAL/);
+
+    // Allowed with --allow-living (privacy-compliant replace then delete)
+    const livingReplace = await runPatchCommand({
+      repoDir,
+      allowLiving: true,
+      dryRun: true,
+      patchContent: JSON.stringify([
+        { op: 'replace', entity_type: 'person', id: 'per_living_alex', fields: { birth_edtf: '1991' } },
+      ]),
+    });
+    expect(livingReplace.livingPeopleTouched).toBe(1);
+    const livingDelete = await runPatchCommand({
+      repoDir,
+      allowLiving: true,
+      dryRun: true,
+      patchContent: JSON.stringify([{ op: 'delete', entity_type: 'person', id: 'per_living_alex' }]),
+    });
+    expect(livingDelete.livingPeopleTouched).toBe(1);
+
+    // Person field validations (empty full_name, invalid slug, slug collision, invalid schema)
+    await expect(
+      runPatchCommand({
+        repoDir,
+        patchContent: JSON.stringify([
+          { op: 'replace', entity_type: 'person', id: 'per_arthur_alder', fields: { full_name: '   ' } },
+        ]),
+      })
+    ).rejects.toThrow(/non-empty full_name/);
+    await expect(
+      runPatchCommand({
+        repoDir,
+        patchContent: JSON.stringify([
+          { op: 'replace', entity_type: 'person', id: 'per_arthur_alder', fields: { slug: 'Bad Slug!' } },
+        ]),
+      })
+    ).rejects.toThrow(/invalid slug/);
+    await expect(
+      runPatchCommand({
+        repoDir,
+        patchContent: JSON.stringify([
+          { op: 'replace', entity_type: 'person', id: 'per_arthur_alder', fields: { slug: 'clara-mercer' } },
+        ]),
+      })
+    ).rejects.toThrow(/Slug collision/);
+    await expect(
+      runPatchCommand({
+        repoDir,
+        patchContent: JSON.stringify([
+          { op: 'replace', entity_type: 'person', id: 'per_arthur_alder', fields: { alt_names: 42 } },
+        ]),
+      })
+    ).rejects.toThrow(/Invalid operations\[0\]/);
+
+    // Place coordinate validations
+    await expect(
+      runPatchCommand({
+        repoDir,
+        patchContent: JSON.stringify([
+          { op: 'replace', entity_type: 'place', id: 'pl_child', fields: { lat: 0, lng: 0 } },
+        ]),
+      })
+    ).rejects.toThrow(/forbidden \(0, 0\)/);
+    await expect(
+      runPatchCommand({
+        repoDir,
+        patchContent: JSON.stringify([
+          { op: 'replace', entity_type: 'place', id: 'pl_child', fields: { lat: 95 } },
+        ]),
+      })
+    ).rejects.toThrow(/<=90/);
+
+    // Referential integrity guards on delete / replace
+    await expect(
+      runPatchCommand({
+        repoDir,
+        patchContent: JSON.stringify([{ op: 'delete', entity_type: 'place', id: 'pl_parent' }]),
+      })
+    ).rejects.toThrow(/missing parent_id 'pl_parent'/);
+    await expect(
+      runPatchCommand({
+        repoDir,
+        patchContent: JSON.stringify([
+          { op: 'replace', entity_type: 'event', id: 'ev_1880', fields: { place_id: 'pl_missing' } },
+        ]),
+      })
+    ).rejects.toThrow(/missing place_id 'pl_missing'/);
+    await expect(
+      runPatchCommand({
+        repoDir,
+        patchContent: JSON.stringify([
+          {
+            op: 'replace',
+            entity_type: 'event',
+            id: 'ev_1880',
+            fields: { participants: [{ person_id: 'per_missing', role: 'head' }] },
+          },
+        ]),
+      })
+    ).rejects.toThrow(/missing person_id 'per_missing'/);
+    await expect(
+      runPatchCommand({
+        repoDir,
+        patchContent: JSON.stringify([
+          {
+            op: 'replace',
+            entity_type: 'event',
+            id: 'ev_1880',
+            fields: { sources: [{ source_id: 'src_missing', confidence: 'high' }] },
+          },
+        ]),
+      })
+    ).rejects.toThrow(/missing source_id 'src_missing'/);
+    await expect(
+      runPatchCommand({
+        repoDir,
+        patchContent: JSON.stringify([
+          {
+            op: 'replace',
+            entity_type: 'kinship',
+            id: 'per_arthur_alder:spouse:per_clara_mercer',
+            fields: { from: 'per_missing' },
+          },
+        ]),
+      })
+    ).rejects.toThrow(/missing 'from' person 'per_missing'/);
+    await expect(
+      runPatchCommand({
+        repoDir,
+        patchContent: JSON.stringify([
+          {
+            op: 'replace',
+            entity_type: 'kinship',
+            id: 'per_arthur_alder:spouse:per_clara_mercer',
+            fields: { to: 'per_missing' },
+          },
+        ]),
+      })
+    ).rejects.toThrow(/missing 'to' person 'per_missing'/);
+    await expect(
+      runPatchCommand({
+        repoDir,
+        patchContent: JSON.stringify([
+          { op: 'replace', entity_type: 'media', id: 'med_1', fields: { person_id: 'per_missing' } },
+        ]),
+      })
+    ).rejects.toThrow(/missing person_id 'per_missing'/);
+    await expect(
+      runPatchCommand({
+        repoDir,
+        patchContent: JSON.stringify([
+          { op: 'replace', entity_type: 'media', id: 'med_1', fields: { event_id: 'ev_missing' } },
+        ]),
+      })
+    ).rejects.toThrow(/missing event_id 'ev_missing'/);
+    await expect(
+      runPatchCommand({
+        repoDir,
+        patchContent: JSON.stringify([
+          { op: 'replace', entity_type: 'media', id: 'med_1', fields: { source_id: 'src_missing' } },
+        ]),
+      })
+    ).rejects.toThrow(/missing source_id 'src_missing'/);
+    await expect(
+      runPatchCommand({
+        repoDir,
+        patchContent: JSON.stringify([
+          { op: 'replace', entity_type: 'media', id: 'med_2', fields: { file: '/media/scan-1.jpg' } },
+        ]),
+      })
+    ).rejects.toThrow(/Duplicate media file path/);
+    await expect(
+      runPatchCommand({
+        repoDir,
+        patchContent: JSON.stringify([
+          {
+            op: 'replace',
+            entity_type: 'narrative',
+            id: 'nar_1',
+            fields: { subject_person_id: 'per_missing' },
+          },
+        ]),
+      })
+    ).rejects.toThrow(/missing subject_person_id 'per_missing'/);
+    await expect(
+      runPatchCommand({
+        repoDir,
+        patchContent: JSON.stringify([
+          { op: 'replace', entity_type: 'narrative', id: 'nar_1', fields: { person_ids: ['per_missing'] } },
+        ]),
+      })
+    ).rejects.toThrow(/missing person_id 'per_missing'/);
+    await expect(
+      runPatchCommand({
+        repoDir,
+        patchContent: JSON.stringify([
+          { op: 'replace', entity_type: 'narrative', id: 'nar_1', fields: { place_ids: ['pl_missing'] } },
+        ]),
+      })
+    ).rejects.toThrow(/missing place_id 'pl_missing'/);
+    await expect(
+      runPatchCommand({
+        repoDir,
+        patchContent: JSON.stringify([
+          { op: 'replace', entity_type: 'narrative', id: 'nar_1', fields: { event_ids: ['ev_missing'] } },
+        ]),
+      })
+    ).rejects.toThrow(/missing event_id 'ev_missing'/);
+    await expect(
+      runPatchCommand({
+        repoDir,
+        patchContent: JSON.stringify([
+          { op: 'replace', entity_type: 'narrative', id: 'nar_1', fields: { source_ids: ['src_missing'] } },
+        ]),
+      })
+    ).rejects.toThrow(/missing source_id 'src_missing'/);
+    await expect(
+      runPatchCommand({
+        repoDir,
+        patchContent: JSON.stringify([
+          {
+            op: 'replace',
+            entity_type: 'narrative',
+            id: 'nar_1',
+            fields: { body_md: 'Broken cite.[^src_unknown]' },
+          },
+        ]),
+      })
+    ).rejects.toThrow(/src_unknown/);
+
+    // Verify original people.yaml was never modified by any failing operation
+    expect(fs.readFileSync(path.join(dataDir, 'people.yaml'), 'utf8')).toBe(beforePeople);
   });
 });

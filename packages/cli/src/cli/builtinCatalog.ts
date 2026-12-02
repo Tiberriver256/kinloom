@@ -234,7 +234,7 @@ Options:
   {
     name: 'media',
     category: 'ops',
-    summary: 'Inspect and deduplicate local archive media records (dry-run by default)',
+    summary: 'Deduplicate archive media records and optimize archival scan images',
     help: MEDIA_HELP,
   },
   {

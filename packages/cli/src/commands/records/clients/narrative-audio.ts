@@ -50,7 +50,14 @@ export {
   stripWavHeader,
   type WavStripResult,
 } from './narrativeAudio/script.js';
-export { lintNarrativeScript, type ScriptLintResult } from './narrativeAudio/scriptLint.js';
+export {
+  CHIRP_SENTENCE_ERROR_BYTES,
+  CHIRP_SENTENCE_WARN_BYTES,
+  findNonEnUsChirpIpaSymbols,
+  lintNarrativeScript,
+  NON_EN_US_CHIRP_IPA_SYMBOLS,
+  type ScriptLintResult,
+} from './narrativeAudio/scriptLint.js';
 export { loadNarratives } from './narrativeAudio/synthesis.js';
 export {
   type AudioQaFileResult,

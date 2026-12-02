@@ -322,6 +322,70 @@ describe('narrative-audio CLI subcommands', () => {
     expect(failRes.stdout).toContain('value is not /IPA/ in slashes');
   });
 
+  it('validates Chirp 3 HD sentence UTF-8 byte limits (warn >350, error >450) and non-en-US IPA phonemes', async () => {
+    const tmp = await makeTempDir();
+    const warnSentence =
+      'Arthur Alder worked along the cedar valley timber road during the autumn harvest season while hauling milled planks from the old creek sawmill toward the county landing and keeping detailed farm ledgers for every wagon load delivered before winter frost closed the narrow dirt pass across the limestone ridge near Springfield township in late November of that busy year.';
+    expect(Buffer.byteLength(warnSentence, 'utf8')).toBeGreaterThan(350);
+    expect(Buffer.byteLength(warnSentence, 'utf8')).toBeLessThanOrEqual(450);
+
+    const warnScript = path.join(tmp, 'warn.script.txt');
+    const validNames = path.join(tmp, 'valid.names.json');
+    await writeFile(
+      warnScript,
+      ['## Harvest Years', warnSentence, '', "# EDITOR'S NOTES", '- Sawmill ledger on file.'].join('\n')
+    );
+    await writeFile(validNames, JSON.stringify({ 'Arthur Alder': '/ˈɑːrθər ˈɔːldər/' }));
+
+    const warnRes = await invokeNarrativeAudio(['check', warnScript, '--names', validNames]);
+    expect(warnRes.exitCode, warnRes.stderr).toBe(0);
+    expect(warnRes.stdout).toContain(`WARN: ${warnScript}:2: Chirp 3 HD sentence near byte limit`);
+    expect(warnRes.stdout).toContain('consider splitting at a clause boundary');
+    expect(warnRes.stdout).toContain('\nok');
+
+    const tooLongPart1 =
+      'Clara Mercer documented each migration stage across the northern timberlands while recording parish baptisms, county land patents, probate inventories, and ferry crossings along the bend of the river';
+    const tooLongPart2 =
+      'and she kept separate correspondence notebooks listing every neighbor witness, township assessor, circuit minister, and surveying chainman who signed the early plat books in Oak County before the regional railroad spur reached the cedar river crossing.';
+    const combinedWrapped = `${tooLongPart1} ${tooLongPart2}`;
+    expect(Buffer.byteLength(combinedWrapped, 'utf8')).toBeGreaterThan(450);
+
+    const failScript = path.join(tmp, 'fail.script.txt');
+    const badIpaNames = path.join(tmp, 'bad-ipa.names.json');
+    await writeFile(
+      failScript,
+      [
+        '## Migration Record',
+        tooLongPart1,
+        tooLongPart2,
+        'She later visited Nordby and Skogholm.',
+        '',
+        "# EDITOR'S NOTES",
+        '- Compiled from county land patents.',
+      ].join('\n')
+    );
+    await writeFile(
+      badIpaNames,
+      JSON.stringify({
+        'Clara Mercer': '/ˈklærə ˈmɜːrsər/',
+        Nordby: '/ˈnuːrdbyː/',
+        Skogholm: '/ˈskøːɧœlm/',
+      })
+    );
+
+    const failRes = await invokeNarrativeAudio(['check', failScript, '--names', badIpaNames]);
+    expect(failRes.exitCode).toBe(1);
+    expect(failRes.stdout).toContain(`${failScript}:2: Chirp 3 HD sentence too long`);
+    expect(failRes.stdout).toContain('split at a clause boundary with a period');
+    expect(failRes.stdout).toContain(
+      "names: 'Nordby' has non-en-US Chirp 3 HD IPA symbol(s) (y) in /ˈnuːrdbyː/"
+    );
+    expect(failRes.stdout).toContain(
+      "names: 'Skogholm' has non-en-US Chirp 3 HD IPA symbol(s) (ø, ɧ, œ) in /ˈskøːɧœlm/"
+    );
+    expect(failRes.stdout).not.toContain("'Clara Mercer' has non-en-US");
+  });
+
   it('supports synth --dry-run for both chirp3-hd and gemini backends with env defaults', async () => {
     const tmp = await makeTempDir();
     const scriptPath = path.join(tmp, 'alden.script.txt');

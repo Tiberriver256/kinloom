@@ -57,6 +57,7 @@ export {
   type ContextChronologyAuditResult,
   type ContextCommandOptions,
   type ContextCommandResult,
+  type ContextDuplicateMediaWarning,
   type ContextMediaResolutionResult,
   type ContextNameHygieneIssue,
   type ContextNameHygieneResult,
@@ -182,6 +183,16 @@ export {
   runMediaDedupeCommand,
 } from './media-dedupe.js';
 export {
+  DEFAULT_MEDIA_OPTIMIZE_MAX_DIM,
+  DEFAULT_MEDIA_OPTIMIZE_QUALITY,
+  formatMediaOptimizeTextReport,
+  type MediaOptimizeCommandOptions,
+  type MediaOptimizeCommandResult,
+  type MediaOptimizeItemBase,
+  type MediaOptimizeItemResult,
+  runMediaOptimizeCommand,
+} from './media-optimize.js';
+export {
   type AppliedPluginLedgerEntry,
   BUILTIN_SERVER_PLUGIN_MIGRATIONS,
   type BuiltInServerPluginMigrationSpec,
@@ -217,6 +228,7 @@ export {
   assertPatchedRelationsLivingPrivacy,
   formatPatchTextReport,
   isEffectiveLivingPerson,
+  isOperationsPatchDocument,
   type NormalizedMultiEntityPatch,
   normalizeMultiEntityPatch,
   PATCH_HELP,
@@ -224,9 +236,13 @@ export {
   type PatchCommandOptions,
   type PatchCommandResult,
   type PatchEntityCounts,
+  type PatchEntityType,
+  type PatchOperation,
+  type PatchOperationSummary,
   type PatchValidationSummary,
   type PendingPatchYamlWrite,
   parsePatchDocumentText,
+  parsePatchOperations,
   runPatchCommand,
 } from './patch.js';
 export {
@@ -526,6 +542,8 @@ export {
   type VerifyCommandOptions,
   type VerifyCommandResult,
   type VerifyCompileResult,
+  type VerifyDuplicateMediaFile,
+  type VerifyDuplicateMediaHash,
   type VerifyExtensionColorHit,
   type VerifyExtensionThemeTokensResult,
   type VerifyExternalMediaHit,

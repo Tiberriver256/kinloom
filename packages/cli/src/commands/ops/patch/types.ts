@@ -3,6 +3,29 @@ import type { RemoveKinshipEntry } from '../shared/integrateEngine/types.js';
 
 export type PatchArchiveBundleCounts = ArchiveBundle['meta']['counts'];
 
+export type PatchEntityType = 'people' | 'events' | 'places' | 'sources' | 'media' | 'narratives' | 'kinship';
+
+export type PatchOperation =
+  | {
+      readonly op: 'replace';
+      readonly entity_type: PatchEntityType;
+      readonly id: string;
+      readonly fields: Readonly<Record<string, unknown>>;
+    }
+  | {
+      readonly op: 'delete';
+      readonly entity_type: PatchEntityType;
+      readonly id: string;
+    };
+
+export interface PatchOperationSummary {
+  readonly op: 'replace' | 'delete';
+  readonly entity_type: PatchEntityType;
+  readonly id: string;
+  readonly status: 'updated' | 'unchanged' | 'deleted';
+  readonly changedFields?: readonly string[];
+}
+
 export interface PatchEntityCounts {
   readonly added: number;
   readonly updated: number;
@@ -79,5 +102,6 @@ export interface PatchCommandResult {
   readonly wouldWriteYamlFiles: readonly string[];
   readonly writtenYamlFiles: readonly string[];
   readonly validation: PatchValidationSummary;
+  readonly operations?: readonly PatchOperationSummary[];
   readonly rendered: string;
 }

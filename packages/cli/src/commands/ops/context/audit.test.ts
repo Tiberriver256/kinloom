@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -5,7 +6,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { runCli } from '../../../cli.js';
 import { CliValidationError, EXIT_OK } from '../../../errors.js';
 import { REDACTED_RELATIVE_LABEL, runContextCommand } from '../context.js';
+import { hashFileSha256, indexDirectorySha256 } from '../shared/mediaFiles.js';
 import type { OpsIo } from '../telemetry.js';
+import { runVerifyCommand, verifyMediaFilesOnDisk } from '../verify.js';
 import {
   buildAuditLocations,
   checkNameHygiene,
@@ -1833,5 +1836,196 @@ describe('context --audit: single-shot profile audit bundle', () => {
     const okRes = await runContextCommand({ repoDir: emptyDir, personId: 'per_pron', audit: true });
     expect(okRes.context.pronunciation?.phonetic).toBe('SID-nee JOHNZ');
     expect(okRes.context.audit?.locations.person?.line).toBe(2);
+  });
+
+  it('detects exact SHA-256 duplicate media in context --audit and verify without false-flagging same-path portraits', async () => {
+    const repoDir = await makeTempArchive('kinloom-sha256-dup-');
+    const sharedBytes = Buffer.from('synthetic-archival-census-scan-bytes-1880');
+    const uniqueBytes = Buffer.from('synthetic-unique-portrait-bytes-arthur');
+    const portraitDupBytes = Buffer.from('synthetic-duplicate-portrait-copy-bytes');
+    const expectedSharedHash = createHash('sha256').update(sharedBytes).digest('hex');
+    const expectedPortraitDupHash = createHash('sha256').update(portraitDupBytes).digest('hex');
+
+    await writeArchiveFiles(repoDir, {
+      'kinloom.config.yaml': [
+        'schemaVersion: 1',
+        'site:',
+        '  title: Alder Archive',
+        '  familyName: Alder',
+        '  gedcomSourceName: ALDER',
+        '  footerCredit: Alder Archive',
+        'privacy:',
+        '  referenceYear: 2026',
+        '  livingCutoffYears: 100',
+        '',
+      ].join('\n'),
+      'data/people.yaml': [
+        '- id: per_arthur_alder',
+        '  slug: arthur-alder',
+        '  full_name: Arthur Alder',
+        '  given_name: Arthur',
+        '  surname: Alder',
+        '  sex: M',
+        '  is_living: false',
+        '  lineage_group: direct',
+        '  birth_edtf: "1840"',
+        '  death_edtf: "1910"',
+        '  portrait_url: /media/arthur-portrait.jpg',
+        '- id: per_clara_mercer',
+        '  slug: clara-mercer',
+        '  full_name: Clara Mercer',
+        '  given_name: Clara',
+        '  surname: Mercer',
+        '  sex: F',
+        '  is_living: false',
+        '  lineage_group: direct',
+        '  birth_edtf: "1845"',
+        '  death_edtf: "1918"',
+        '  portrait_url: /media/clara-portrait-copy.jpg',
+        '',
+      ].join('\n'),
+      'data/places.yaml': '[]\n',
+      'data/events.yaml': '[]\n',
+      'data/kinship.yaml': '[]\n',
+      'data/sources.yaml': '[]\n',
+      'data/narratives.yaml': '[]\n',
+      'data/media.yaml': [
+        '- id: med_arthur_portrait',
+        '  kind: portrait',
+        '  person_id: per_arthur_alder',
+        '  file: /media/arthur-portrait.jpg',
+        '  caption: Arthur Alder portrait',
+        '- id: med_arthur_scan',
+        '  kind: document_scan',
+        '  person_id: per_arthur_alder',
+        '  file: /media/arthur-1880-census.jpg',
+        '  caption: Arthur Alder 1880 census scan',
+        '- id: med_clara_scan_dup',
+        '  kind: document_scan',
+        '  person_id: per_clara_mercer',
+        '  file: /media/clara-1880-census-copy.jpg',
+        '  caption: Duplicate 1880 census scan',
+        '- id: med_clara_portrait_orig',
+        '  kind: portrait',
+        '  person_id: per_clara_mercer',
+        '  file: /media/clara-portrait-orig.jpg',
+        '  caption: Clara Mercer original portrait',
+        '- id: med_missing_file',
+        '  kind: document_scan',
+        '  person_id: per_clara_mercer',
+        '  file: /media/missing-scan.jpg',
+        '  caption: Missing file',
+        '',
+      ].join('\n'),
+    });
+
+    await mkdir(path.join(repoDir, 'media', 'sub'), { recursive: true });
+    await writeFile(path.join(repoDir, 'media', 'arthur-portrait.jpg'), uniqueBytes);
+    await writeFile(path.join(repoDir, 'media', 'arthur-1880-census.jpg'), sharedBytes);
+    await writeFile(path.join(repoDir, 'media', 'clara-1880-census-copy.jpg'), sharedBytes);
+    await writeFile(path.join(repoDir, 'media', 'clara-portrait-orig.jpg'), portraitDupBytes);
+    await writeFile(path.join(repoDir, 'media', 'clara-portrait-copy.jpg'), portraitDupBytes);
+
+    // Confirm shared hashing cache & recursive directory indexer
+    const cache = new Map<string, string>();
+    const indexed = indexDirectorySha256(path.join(repoDir, 'media'), cache);
+    expect(indexed.get(expectedSharedHash)?.length).toBe(2);
+    expect(hashFileSha256(path.join(repoDir, 'media', 'arthur-1880-census.jpg'), cache)).toBe(
+      expectedSharedHash
+    );
+
+    // Arthur: portrait shares same path with med_arthur_portrait (NOT a duplicate),
+    // while med_arthur_scan shares SHA-256 with med_clara_scan_dup (IS a duplicate).
+    const arthurAudit = await runContextCommand({
+      repoDir,
+      personId: 'per_arthur_alder',
+      audit: true,
+    });
+    const arthurMedia = arthurAudit.context.audit?.mediaResolution;
+    expect(arthurMedia?.ok).toBe(true);
+    expect(arthurMedia?.duplicateMediaWarnings).toHaveLength(1);
+    expect(arthurMedia?.duplicateMediaWarnings?.[0]).toMatchObject({
+      kind: 'duplicate_sha256',
+      code: 'duplicate_media',
+      mediaId: 'med_arthur_scan',
+      url: '/media/arthur-1880-census.jpg',
+      sha256: expectedSharedHash,
+      byteSize: sharedBytes.byteLength,
+      matchingMediaIds: ['med_clara_scan_dup'],
+      matchingFiles: ['/media/clara-1880-census-copy.jpg'],
+    });
+    expect(arthurAudit.rendered).toContain('1 duplicate SHA-256 warning(s)');
+    expect(arthurAudit.rendered).toContain('[WARN] (duplicate_media/duplicate_sha256)');
+
+    // Clara: portrait_url points to a DIFFERENT file on disk whose SHA-256 matches med_clara_portrait_orig
+    const claraAudit = await runContextCommand({
+      repoDir,
+      personId: 'per_clara_mercer',
+      audit: true,
+      json: true,
+    });
+    const claraWarnings = claraAudit.context.audit?.mediaResolution.duplicateMediaWarnings ?? [];
+    expect(
+      claraWarnings.some((w) => w.mediaId === 'per_clara_mercer' && w.sha256 === expectedPortraitDupHash)
+    ).toBe(true);
+    expect(
+      claraWarnings.some((w) => w.mediaId === 'med_clara_scan_dup' && w.sha256 === expectedSharedHash)
+    ).toBe(true);
+
+    // Verify command checks exact SHA-256 binary duplicates across distinct files on disk
+    const mediaCheck = verifyMediaFilesOnDisk(repoDir, [
+      {
+        id: 'med_arthur_portrait',
+        kind: 'portrait',
+        person_id: 'per_arthur_alder',
+        file: '/media/arthur-portrait.jpg',
+        caption: 'Arthur portrait',
+      },
+      {
+        id: 'med_arthur_scan',
+        kind: 'document_scan',
+        person_id: 'per_arthur_alder',
+        file: '/media/arthur-1880-census.jpg',
+        caption: 'Arthur scan',
+      },
+      {
+        id: 'med_clara_scan_dup',
+        kind: 'document_scan',
+        person_id: 'per_clara_mercer',
+        file: '/media/clara-1880-census-copy.jpg',
+        caption: 'Clara scan dup',
+      },
+    ]);
+    expect(mediaCheck.ok).toBe(true);
+    expect(mediaCheck.duplicateHashes).toEqual([
+      {
+        sha256: expectedSharedHash,
+        byteSize: sharedBytes.byteLength,
+        files: ['/media/arthur-1880-census.jpg', '/media/clara-1880-census-copy.jpg'],
+        mediaIds: ['med_arthur_scan', 'med_clara_scan_dup'],
+      },
+    ]);
+
+    // Remove the missing media item so runVerifyCommand passes while emitting the duplicate-sha256 warning
+    await writeArchiveFiles(repoDir, {
+      'data/media.yaml': [
+        '- id: med_arthur_scan',
+        '  kind: document_scan',
+        '  person_id: per_arthur_alder',
+        '  file: /media/arthur-1880-census.jpg',
+        '  caption: Arthur Alder 1880 census scan',
+        '- id: med_clara_scan_dup',
+        '  kind: document_scan',
+        '  person_id: per_clara_mercer',
+        '  file: /media/clara-1880-census-copy.jpg',
+        '  caption: Duplicate 1880 census scan',
+        '',
+      ].join('\n'),
+    });
+    const verifyRes = await runVerifyCommand({ repoDir, plugins: [] });
+    expect(verifyRes.ok).toBe(true);
+    expect(verifyRes.checks.media.duplicateHashes).toHaveLength(1);
+    expect(verifyRes.warnings.some((w) => w.startsWith('[duplicate-sha256]'))).toBe(true);
+    expect(verifyRes.rendered).toContain('dupHashes=1');
   });
 });

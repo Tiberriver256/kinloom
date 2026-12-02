@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { isMap, isPair, isScalar, isSeq, LineCounter, parseDocument } from 'yaml';
+import { hashFileSha256 } from '../shared/mediaFiles.js';
 import {
   lintMarkdownProse,
   lintYamlBiographyProse,
@@ -15,6 +16,7 @@ import type {
   ArchiveYamlBlocks,
   ContextAuditBundle,
   ContextAuditLocations,
+  ContextDuplicateMediaWarning,
   ContextMediaResolutionResult,
   ContextNameHygieneIssue,
   ContextNameHygieneResult,
@@ -192,12 +194,84 @@ function resolveSingleLocalMediaPath(
   };
 }
 
+function detectAuditDuplicateMediaWarnings(params: {
+  repoDir: string;
+  items: readonly ContextResolvedMediaItem[];
+  allMediaBlocks: readonly string[] | undefined;
+  sha256Cache: Map<string, string>;
+}): ContextDuplicateMediaWarning[] {
+  const existingItems = params.items.filter(
+    (item): item is ContextResolvedMediaItem & { resolvedPath: string; byteSize: number } =>
+      item.exists && item.resolvedPath !== null && typeof item.byteSize === 'number'
+  );
+  if (existingItems.length === 0 || !params.allMediaBlocks || params.allMediaBlocks.length === 0) {
+    return [];
+  }
+
+  const allMediaRecords = parseMatchingYamlBlocks(params.allMediaBlocks);
+  const byHash = new Map<string, Array<{ id: string; url: string; resolvedPath: string }>>();
+
+  for (const record of allMediaRecords) {
+    const fileVal = asNonEmptyString(record['file']);
+    if (!fileVal) {
+      continue;
+    }
+    const mediaId = asNonEmptyString(record['id']) || '(unknown)';
+    const resolved = resolveSingleLocalMediaPath(params.repoDir, 'media', mediaId, fileVal);
+    if (!resolved.exists || resolved.resolvedPath === null) {
+      continue;
+    }
+    const sha256 = hashFileSha256(resolved.resolvedPath, params.sha256Cache);
+    let list = byHash.get(sha256);
+    if (!list) {
+      list = [];
+      byHash.set(sha256, list);
+    }
+    list.push({ id: mediaId, url: resolved.url, resolvedPath: resolved.resolvedPath });
+  }
+
+  const warnings: ContextDuplicateMediaWarning[] = [];
+  for (const item of existingItems) {
+    const sha256 = hashFileSha256(item.resolvedPath, params.sha256Cache);
+    const group = byHash.get(sha256);
+    if (!group) {
+      continue;
+    }
+    const matches = group.filter((entry) =>
+      item.kind === 'portrait'
+        ? entry.resolvedPath !== item.resolvedPath
+        : entry.id !== item.id || entry.resolvedPath !== item.resolvedPath
+    );
+    if (matches.length === 0) {
+      continue;
+    }
+    const matchingMediaIds = [...new Set(matches.map((m) => m.id))].toSorted((a, b) => a.localeCompare(b));
+    const matchingFiles = [...new Set(matches.map((m) => m.url))].toSorted((a, b) => a.localeCompare(b));
+    warnings.push({
+      kind: 'duplicate_sha256',
+      code: 'duplicate_media',
+      mediaId: item.id,
+      url: item.url,
+      resolvedPath: item.resolvedPath,
+      sha256,
+      byteSize: item.byteSize,
+      matchingMediaIds,
+      matchingFiles,
+      message: `${item.kind} '${item.id}' (${item.url}) shares SHA-256 ${sha256.slice(0, 12)} with ${matchingMediaIds.join(', ')} (${matchingFiles.join(', ')}).`,
+    });
+  }
+
+  return warnings;
+}
+
 export function resolveAuditMediaPaths(params: {
   repoDir: string;
   personId: string;
   targetPerson: LooseYamlRecord;
   personMedia: readonly LooseYamlRecord[];
+  allMediaBlocks?: readonly string[];
 }): ContextMediaResolutionResult {
+  const sha256Cache = new Map<string, string>();
   const items: ContextResolvedMediaItem[] = [];
   const portraitUrl = asNonEmptyString(params.targetPerson['portrait_url']);
   if (portraitUrl) {
@@ -213,6 +287,13 @@ export function resolveAuditMediaPaths(params: {
     items.push(resolveSingleLocalMediaPath(params.repoDir, 'media', mediaId, fileVal));
   }
 
+  const duplicateMediaWarnings = detectAuditDuplicateMediaWarnings({
+    repoDir: params.repoDir,
+    items,
+    allMediaBlocks: params.allMediaBlocks,
+    sha256Cache,
+  });
+
   const existingCount = items.filter((item) => item.exists).length;
   const missingCount = items.length - existingCount;
   return {
@@ -221,6 +302,7 @@ export function resolveAuditMediaPaths(params: {
     existingCount,
     missingCount,
     items,
+    duplicateMediaWarnings,
   };
 }
 
@@ -670,6 +752,7 @@ export function buildContextAuditBundle(params: BuildContextAuditBundleParams): 
     personId: params.personId,
     targetPerson: params.rawTargetPerson,
     personMedia: params.personMedia,
+    allMediaBlocks: params.blocks.mediaBlocks,
   });
   const chronology = buildChronologyAudit({
     personId: params.personId,

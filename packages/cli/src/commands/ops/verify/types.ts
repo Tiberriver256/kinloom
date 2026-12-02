@@ -78,12 +78,20 @@ export interface VerifyDuplicateMediaFile {
   mediaIds: string[];
 }
 
+export interface VerifyDuplicateMediaHash {
+  sha256: string;
+  byteSize: number;
+  files: string[];
+  mediaIds: string[];
+}
+
 export interface VerifyMediaResult {
   ok: boolean;
   mediaLayout: 'archive-media' | 'media';
   checkedCount: number;
   missingFiles: VerifyMissingMediaFile[];
   duplicateFiles: VerifyDuplicateMediaFile[];
+  duplicateHashes?: VerifyDuplicateMediaHash[];
 }
 
 export interface VerifyLivingNamesResult {

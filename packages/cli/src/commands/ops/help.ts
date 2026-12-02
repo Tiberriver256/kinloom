@@ -1,16 +1,25 @@
 export const MEDIA_HELP = `Usage: kinloom media dedupe [options]
+       kinloom media optimize <input...> --out-dir <dir> [options]
 
-Inspect and safely merge duplicate normalized file paths in data/media.yaml.
-Runs in read-only dry-run mode by default; pass --apply to write changes atomically with rollback.
+Inspect, deduplicate, and optimize archival media files for a local Kinloom archive.
 
 Subcommands:
-  dedupe                 Detect duplicate file paths, select a deterministic canonical record per group, merge metadata, and rewire narrative citations and extension refs
+  dedupe                 Detect duplicate file paths in data/media.yaml, select a deterministic canonical record per group, merge metadata, and rewire narrative citations and extension refs (dry-run by default; pass --apply to write atomically)
+  optimize               Auto-orient from EXIF, strip EXIF metadata, cap longest edge, encode clean sRGB JPEG, compute SHA-256 before/after, and optionally skip duplicates already in --dedup-dir
 
-Options:
+Options (dedupe):
   --repo <dir>           Archive repository root (default: current working directory)
   --prefer <media_id>    Prefer a specific media_id as canonical survivor (repeatable; conflicting IDs in one group exit 2)
   --apply                Write merged YAML atomically after full in-memory validation (default: dry-run)
-  --json                 Emit structured JSON merge and rewrite report
+
+Options (optimize):
+  --out-dir <dir>        Output directory for optimized sRGB JPEG files (required)
+  --max-dim <px>         Maximum longest edge in pixels without enlargement (default: 2000)
+  --quality <1-100>      JPEG encoding quality (default: 88)
+  --dedup-dir <dir>      Optional archive media directory to check for existing SHA-256 duplicates before writing
+
+Shared options:
+  --json                 Emit structured JSON output
   -h, --help             Show this help message`;
 
 export const CONTEXT_HELP = `Usage: kinloom context [person_id] [options]
@@ -460,6 +469,8 @@ export const PATCH_HELP = `Usage: kinloom patch <file-or-stdin> [options]
 
 Transactionally validate and apply a multi-entity JSON or YAML patch document across
 people, places, events, kinship, sources, media, and narratives in local data/*.yaml files.
+Supports both multi-entity upsert maps ({ people, events, ... }) and explicit operation lists
+({ operations: [{ op: "replace"|"delete", entity_type, id, fields? }] } or top-level JSON array).
 Validates every entry against @kinloom/core Zod schemas, checks referential integrity and
 dual-mode archive compilation invariants, and writes deterministic sorted YAML atomically
 with byte-for-byte rollback on error.

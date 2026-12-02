@@ -51,6 +51,7 @@ export {
   type ContextChronologyAuditResult,
   type ContextCommandOptions,
   type ContextCommandResult,
+  type ContextDuplicateMediaWarning,
   type ContextKinshipEdge,
   type ContextMediaResolutionResult,
   type ContextNameHygieneIssue,

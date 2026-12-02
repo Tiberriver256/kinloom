@@ -2,15 +2,138 @@ import { countWords, NOTES_MARKER, splitScript } from './script.js';
 
 const MONTHS = 'January|February|March|April|May|June|July|August|September|October|November|December';
 
+export const CHIRP_SENTENCE_WARN_BYTES = 350;
+export const CHIRP_SENTENCE_ERROR_BYTES = 450;
+
+/**
+ * IPA symbols outside Google Cloud TTS `en-US-Chirp3-HD-*` General American phoneme support.
+ * Passing these in `customPronunciations` triggers HTTP 400 from Cloud TTS.
+ */
+export const NON_EN_US_CHIRP_IPA_SYMBOLS: ReadonlySet<string> = new Set([
+  'ø',
+  'œ',
+  'y',
+  'ʉ',
+  'ɵ',
+  'ɕ',
+  'ɧ',
+  'ʋ',
+  'χ',
+  'ɣ',
+  'ʁ',
+  'ɲ',
+  'ʎ',
+  'ç',
+  'x',
+  'ʏ',
+  'ɶ',
+  'ɤ',
+  'ɯ',
+  'ɨ',
+  'β',
+  'ɸ',
+  'ʀ',
+  'ɽ',
+  'ɭ',
+  'ɳ',
+  'ʈ',
+  'ɖ',
+  'ʂ',
+  'ʐ',
+  'ʑ',
+  'ʝ',
+  'ɟ',
+  'q',
+  'ɢ',
+  'ɴ',
+  'ħ',
+  'ʕ',
+]);
+
 export interface ScriptLintResult {
   readonly sections: readonly string[];
   readonly notes: readonly string[];
   readonly wordCount: number;
   readonly problems: readonly string[];
+  readonly warnings: readonly string[];
 }
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function findNonEnUsChirpIpaSymbols(ipa: string): string[] {
+  const found: string[] = [];
+  const seen = new Set<string>();
+  for (const ch of ipa) {
+    if (NON_EN_US_CHIRP_IPA_SYMBOLS.has(ch) && !seen.has(ch)) {
+      seen.add(ch);
+      found.push(ch);
+    }
+  }
+  return found;
+}
+
+function formatSentencePreview(sentence: string): string {
+  return `${sentence.slice(0, 77)}...`;
+}
+
+function lintChirpSentenceLengths(
+  scriptLabel: string,
+  text: string
+): { readonly errors: string[]; readonly warnings: string[] } {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const lines = text.split(/\r?\n/);
+
+  let sentenceParts: string[] = [];
+  let sentenceStartLine = 0;
+
+  const flushSentence = (): void => {
+    if (sentenceParts.length === 0) {
+      return;
+    }
+    const sentence = sentenceParts.join(' ').trim();
+    const startLine = sentenceStartLine;
+    sentenceParts = [];
+    sentenceStartLine = 0;
+    const byteLen = Buffer.byteLength(sentence, 'utf8');
+    if (byteLen > CHIRP_SENTENCE_ERROR_BYTES) {
+      errors.push(
+        `${scriptLabel}:${startLine}: Chirp 3 HD sentence too long (${byteLen} UTF-8 bytes > ${CHIRP_SENTENCE_ERROR_BYTES}; split at a clause boundary with a period): ${formatSentencePreview(sentence)}`
+      );
+    } else if (byteLen > CHIRP_SENTENCE_WARN_BYTES) {
+      warnings.push(
+        `${scriptLabel}:${startLine}: Chirp 3 HD sentence near byte limit (${byteLen} UTF-8 bytes > ${CHIRP_SENTENCE_WARN_BYTES}; consider splitting at a clause boundary): ${formatSentencePreview(sentence)}`
+      );
+    }
+  };
+
+  for (const [idx, rawLine] of lines.entries()) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith('#')) {
+      flushSentence();
+      continue;
+    }
+    const isBullet = /^[-*]\s+/.test(trimmed);
+    if (isBullet) {
+      flushSentence();
+    }
+    const cleaned = isBullet ? trimmed.replace(/^[-*]\s+/, '') : trimmed;
+    const segments = cleaned.split(/(?<=[.!?])\s+/);
+    for (const seg of segments) {
+      if (sentenceParts.length === 0) {
+        sentenceStartLine = idx + 1;
+      }
+      sentenceParts.push(seg);
+      if (/[.!?]$/.test(seg)) {
+        flushSentence();
+      }
+    }
+  }
+  flushSentence();
+
+  return { errors, warnings };
 }
 
 export function lintNarrativeScript(
@@ -19,6 +142,7 @@ export function lintNarrativeScript(
   names?: Readonly<Record<string, string>>
 ): ScriptLintResult {
   const problems: string[] = [];
+  const warnings: string[] = [];
   const patterns: readonly (readonly [string, RegExp])[] = [
     ["day-before-month date (write 'May ninth, 1766')", new RegExp(`\\b\\d{1,2} (${MONTHS})\\b`)],
     ["numeric month-day date (write 'May ninth')", new RegExp(`\\b(${MONTHS}) \\d{1,2}\\b(?!\\d)`)],
@@ -43,6 +167,10 @@ export function lintNarrativeScript(
     }
   }
 
+  const chirpLengthChecks = lintChirpSentenceLengths(scriptLabel, text);
+  problems.push(...chirpLengthChecks.errors);
+  warnings.push(...chirpLengthChecks.warnings);
+
   if (!text.includes(NOTES_MARKER)) {
     problems.push(`no '${NOTES_MARKER}' section (fine only if there are no notes)`);
   }
@@ -55,6 +183,13 @@ export function lintNarrativeScript(
       }
       if (!(v.startsWith('/') && v.endsWith('/'))) {
         problems.push(`names: '${k}' value is not /IPA/ in slashes: ${v}`);
+      } else {
+        const invalidSymbols = findNonEnUsChirpIpaSymbols(v.slice(1, -1));
+        if (invalidSymbols.length > 0) {
+          problems.push(
+            `names: '${k}' has non-en-US Chirp 3 HD IPA symbol(s) (${invalidSymbols.join(', ')}) in ${v}`
+          );
+        }
       }
     }
   }
@@ -65,5 +200,6 @@ export function lintNarrativeScript(
     notes,
     wordCount: countWords(text),
     problems,
+    warnings,
   };
 }

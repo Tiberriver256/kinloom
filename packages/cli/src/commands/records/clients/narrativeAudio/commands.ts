@@ -110,6 +110,7 @@ export function runCheck(argv: readonly string[], ctx: RecordCommandContext): Re
 
   const lines: string[] = [
     `${result.sections.length} story sections, ${result.notes.length} notes, ${result.wordCount} words`,
+    ...result.warnings.map((w) => `WARN: ${w}`),
     ...result.problems,
   ];
   if (result.problems.length > 0) {

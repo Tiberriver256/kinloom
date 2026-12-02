@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { CliValidationError } from '../../errors.js';
 import { loadLocalArchiveRepoSync } from '../dataFiles.js';
-import { applyAndValidateMultiEntityPatch } from './patch/apply.js';
+import { type AppliedMultiEntityPatch, applyAndValidateMultiEntityPatch } from './patch/apply.js';
 import {
   applyPatchYamlWritesWithRollback,
   buildPendingPatchYamlWrites,
@@ -10,6 +10,12 @@ import {
   renderPatchResult,
   writeFileAtomicUtf8,
 } from './patch/io.js';
+import {
+  type AppliedOperationsPatch,
+  applyAndValidatePatchOperations,
+  isOperationsPatchDocument,
+  parsePatchOperations,
+} from './patch/operations.js';
 import { loadRawPatchText, normalizeMultiEntityPatch, parsePatchDocumentText } from './patch/parse.js';
 import {
   assertLivingPersonPrivacyInvariants,
@@ -22,6 +28,9 @@ import type {
   PatchCommandOptions,
   PatchCommandResult,
   PatchEntityCounts,
+  PatchEntityType,
+  PatchOperation,
+  PatchOperationSummary,
   PatchValidationSummary,
   PendingPatchYamlWrite,
 } from './patch/types.js';
@@ -33,15 +42,20 @@ export {
   assertPatchedRelationsLivingPrivacy,
   formatPatchTextReport,
   isEffectiveLivingPerson,
+  isOperationsPatchDocument,
   type NormalizedMultiEntityPatch,
   normalizeMultiEntityPatch,
   type PatchAllEntityCounts,
   type PatchCommandOptions,
   type PatchCommandResult,
   type PatchEntityCounts,
+  type PatchEntityType,
+  type PatchOperation,
+  type PatchOperationSummary,
   type PatchValidationSummary,
   type PendingPatchYamlWrite,
   parsePatchDocumentText,
+  parsePatchOperations,
 };
 
 export async function runPatchCommand(options: PatchCommandOptions = {}): Promise<PatchCommandResult> {
@@ -70,21 +84,35 @@ export async function runPatchCommand(options: PatchCommandOptions = {}): Promis
 
   const { rawText, inputSource, formatHint } = await loadRawPatchText(options);
   const rawPatch = parsePatchDocumentText(rawText, formatHint);
-  const patch = normalizeMultiEntityPatch(rawPatch);
 
-  const loaded = loadLocalArchiveRepoSync(repoDir, {
-    requireConfig: true,
-    requirePeopleFile: true,
-    includeEnrichments: true,
-  });
+  let applied: AppliedMultiEntityPatch | AppliedOperationsPatch;
+  if (isOperationsPatchDocument(rawPatch)) {
+    const operations = parsePatchOperations(rawPatch);
+    const loaded = loadLocalArchiveRepoSync(repoDir, {
+      requireConfig: true,
+      requirePeopleFile: true,
+      includeEnrichments: true,
+    });
+    applied = applyAndValidatePatchOperations({
+      loaded,
+      operations,
+      allowLiving,
+    });
+  } else {
+    const patch = normalizeMultiEntityPatch(rawPatch);
+    const loaded = loadLocalArchiveRepoSync(repoDir, {
+      requireConfig: true,
+      requirePeopleFile: true,
+      includeEnrichments: true,
+    });
+    applied = applyAndValidateMultiEntityPatch({
+      loaded,
+      patch,
+      allowLiving,
+    });
+  }
 
-  const applied = applyAndValidateMultiEntityPatch({
-    loaded,
-    patch,
-    allowLiving,
-  });
-
-  const pendingWrites = buildPendingPatchYamlWrites(loaded.dataDir, applied);
+  const pendingWrites = buildPendingPatchYamlWrites(dataDir, applied);
   const wouldWriteYamlFiles = pendingWrites
     .map((item) => item.fullPath)
     .toSorted((a, b) => a.localeCompare(b));
@@ -102,6 +130,7 @@ export async function runPatchCommand(options: PatchCommandOptions = {}): Promis
       wouldWriteYamlFiles,
       writtenYamlFiles,
       validation: applied.validation,
+      ...('operations' in applied ? { operations: applied.operations } : {}),
     },
     Boolean(options.json)
   );
