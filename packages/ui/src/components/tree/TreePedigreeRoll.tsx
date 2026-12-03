@@ -18,6 +18,11 @@ import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import { PersonPortrait, resolveAssetUrl } from '../Atoms.js';
 import pedigreeRollStyles from './TreePedigreeRoll.module.css';
 
+const TOPBAR_AUTOHIDE_MAX_WIDTH_PX = 1023;
+const TOPBAR_HIDE_MIN_SCROLL_Y = 140;
+const GEN_JUMP_OFFSET_TOPBAR_HIDDEN_PX = 56;
+const GEN_JUMP_OFFSET_TOPBAR_VISIBLE_PX = 148;
+
 export interface TreePedigreeRollProps {
   readonly model: ArchivalTreeModel;
   readonly spotlight: LineageSpotlight | null;
@@ -453,7 +458,24 @@ export const TreePedigreeRoll: React.FC<TreePedigreeRollProps> = ({
               className={cx(pedigreeRollStyles, 'tree-gen-jump-chip')}
               onClick={() => {
                 const target = document.getElementById(`tree-roll-gen-${g.gen}`);
-                target?.scrollIntoView({ behavior: scrollBehaviorForMotion(), block: 'start' });
+                if (target) {
+                  const targetDocTop = target.getBoundingClientRect().top + window.scrollY;
+                  const isMobileAutohide =
+                    typeof window !== 'undefined' && window.innerWidth <= TOPBAR_AUTOHIDE_MAX_WIDTH_PX;
+                  const isScrollingDownPastThreshold =
+                    isMobileAutohide &&
+                    targetDocTop > window.scrollY &&
+                    targetDocTop - GEN_JUMP_OFFSET_TOPBAR_HIDDEN_PX > TOPBAR_HIDE_MIN_SCROLL_Y;
+                  const offset = isScrollingDownPastThreshold
+                    ? GEN_JUMP_OFFSET_TOPBAR_HIDDEN_PX
+                    : GEN_JUMP_OFFSET_TOPBAR_VISIBLE_PX;
+                  const nextScrollTop = Math.max(0, Math.round(targetDocTop - offset));
+                  if (typeof window.scrollTo === 'function') {
+                    window.scrollTo({ top: nextScrollTop, behavior: scrollBehaviorForMotion() });
+                  } else {
+                    target.scrollIntoView({ behavior: scrollBehaviorForMotion(), block: 'start' });
+                  }
+                }
                 const heading = document.getElementById(`tree-roll-gen-heading-${g.gen}`);
                 heading?.focus({ preventScroll: true });
               }}

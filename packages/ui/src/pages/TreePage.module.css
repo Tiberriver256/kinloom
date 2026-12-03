@@ -351,7 +351,10 @@ html:global(.tree-viewport-lock) body {
 
 .tree-minimap:global(.is-collapsed) {
   width: auto;
-  padding: 4px 6px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
 }
 
 .tree-minimap-header {
@@ -383,6 +386,7 @@ html:global(.tree-viewport-lock) body {
   border: var(--border-width-thin) solid var(--border-control);
   border-radius: var(--radius-control);
   background: var(--surface-card);
+  box-shadow: var(--shadow-card);
   color: var(--surface-header);
   cursor: pointer;
   touch-action: manipulation;

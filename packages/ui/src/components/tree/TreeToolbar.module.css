@@ -104,7 +104,7 @@
   min-height: var(--control-height-sm);
   padding: 4px 26px 4px 30px;
   border-radius: var(--radius-control);
-  border: var(--border-width-thin) solid transparent;
+  border: var(--border-width-thin) solid var(--border-decorative);
   background: var(--surface-subtle);
   color: var(--text-primary);
   font-family: var(--font-ui);
@@ -401,16 +401,26 @@
 .tree-toolbar select:global(.pill-btn).tree-branch-select {
   min-height: var(--control-height-sm);
   border-radius: var(--radius-control);
-  padding: 4px 10px;
+  padding: 4px 28px 4px 10px;
   font-family: var(--font-ui);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
-  border: 1px solid var(--border-decorative);
-  background: var(--surface-subtle);
+  border: var(--border-width-thin) solid var(--border-decorative);
+  background-color: var(--surface-subtle);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' fill='none' stroke='rgb(92,82,70)' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 12px 12px;
+  -webkit-appearance: none;
+  appearance: none;
   color: var(--text-primary);
   max-width: 196px;
   flex-shrink: 0;
   touch-action: manipulation;
+}
+
+:global(html[data-theme="dark"]) .tree-toolbar select:global(.pill-btn).tree-branch-select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' fill='none' stroke='rgb(184,174,160)' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
 .tree-toolbar select:global(.pill-btn).tree-branch-select:focus-visible {
@@ -776,7 +786,7 @@
 
   .tree-toolbar select:global(.pill-btn).tree-branch-select {
     max-width: 164px;
-    padding: 4px 8px;
+    padding: 4px 26px 4px 8px;
   }
 
   .tree-segmented :global(.tree-seg-btn) {
@@ -820,6 +830,10 @@
     pointer-events: auto;
     will-change: transform;
     transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  :global(.tree-page-roll) .tree-toolbar-shell:global(.is-filters-open) {
+    will-change: auto;
   }
 
   :global(html[data-topbar-hidden="true"]) :global(.tree-page-roll) .tree-toolbar-shell {
@@ -1070,7 +1084,7 @@
     display: block;
     position: fixed;
     inset: 0;
-    z-index: 40;
+    z-index: 37;
     background: var(--backdrop-drawer);
     backdrop-filter: blur(1px);
   }
