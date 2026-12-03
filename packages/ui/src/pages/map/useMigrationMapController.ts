@@ -503,8 +503,8 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
     const dockHeight = isMobile ? (dockRef.current?.getBoundingClientRect().height ?? 0) : 0;
     const marginTop =
       toolbarHeight > 0 ? Math.ceil(toolbarHeight) + (isMobile ? 24 : 32) : isMobile ? 124 : 76;
-    const marginBottom = isMobile ? Math.max(drawerExpanded ? 320 : 196, Math.ceil(dockHeight) + 28) : 108;
-    const marginLeft = 28;
+    const marginBottom = isMobile ? Math.max(drawerExpanded ? 320 : 196, Math.ceil(dockHeight) + 72) : 108;
+    const marginLeft = isMobile ? 64 : 28;
     const marginRight = isMobile ? 68 : 56;
     const outOfView =
       point.x < marginLeft ||

@@ -173,8 +173,8 @@ export function computeSafeFitPadding(input: FitPaddingMeasurements): FitPadding
 
   let top = measuredTop;
   let bottom = Math.max(defaultBottom, measuredBottom, input.drawerBottomPx ?? 0);
-  let left = isMobile ? 28 : 36;
-  let right = isMobile ? 32 : input.hasSelectedStop ? 344 : 118;
+  let left = isMobile ? 48 : 36;
+  let right = isMobile ? 56 : input.hasSelectedStop ? 344 : 118;
 
   if (input.viewportHeight !== undefined && input.viewportHeight > 0) {
     const maxVertical = Math.max(0, input.viewportHeight - 120);
@@ -407,7 +407,8 @@ function addFamilyLayers(map: MapLibreMap, isDark = false): void {
       'text-field': ['coalesce', ['get', 'label'], ''],
       'text-font': ['OpenHistorical'],
       'text-size': 12,
-      'text-variable-anchor': ['top', 'bottom', 'left', 'right'],
+      'text-anchor': ['get', 'labelAnchor'],
+      'text-justify': 'auto',
       'text-radial-offset': 0.9,
       'text-max-width': 14,
       'text-allow-overlap': false,
@@ -431,7 +432,8 @@ function addFamilyLayers(map: MapLibreMap, isDark = false): void {
       'text-field': ['coalesce', ['get', 'label'], ''],
       'text-font': ['OpenHistorical Bold'],
       'text-size': 12.5,
-      'text-variable-anchor': ['top', 'bottom', 'left', 'right'],
+      'text-anchor': ['get', 'labelAnchor'],
+      'text-justify': 'auto',
       'text-radial-offset': 0.9,
       'text-max-width': 14,
       'text-allow-overlap': false,

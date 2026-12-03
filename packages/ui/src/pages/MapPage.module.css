@@ -767,28 +767,10 @@
     background-clip: padding-box;
     border: var(--border-width-thin) solid var(--border-control);
     border-radius: var(--radius-control);
-    box-shadow: var(--shadow-active);
+    box-shadow: var(--shadow-elevated, var(--shadow-active));
     max-height: calc(100dvh - 200px);
     overflow-y: auto;
     overscroll-behavior: contain;
-  }
-
-  :global([data-theme="dark"]) .map-toolbar-filters-panel:global(.is-open) {
-    border-color: var(--border-control);
-    box-shadow:
-      0 16px 36px rgba(0, 0, 0, 0.65),
-      0 0 0 1px rgba(255, 255, 255, 0.14),
-      0 0 0 100vmax rgba(6, 11, 18, 0.45);
-  }
-
-  @media (prefers-color-scheme: dark) {
-    :global(:root:not([data-theme="light"])) .map-toolbar-filters-panel:global(.is-open) {
-      border-color: var(--border-control);
-      box-shadow:
-        0 16px 36px rgba(0, 0, 0, 0.65),
-        0 0 0 1px rgba(255, 255, 255, 0.14),
-        0 0 0 100vmax rgba(6, 11, 18, 0.45);
-    }
   }
 
   .map-filters-sheet-header {
@@ -914,6 +896,42 @@
     left: 10px;
   }
 
+  .map-page[data-drawer-expanded="true"] :global(.maplibregl-ctrl-bottom-left) {
+    display: none;
+  }
+
+  .map-page :global(.maplibregl-ctrl-attrib.maplibregl-compact) {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--control-height-touch);
+    padding: 0;
+    border-radius: var(--radius-pill);
+  }
+
+  .map-page :global(.maplibregl-ctrl-attrib.maplibregl-compact-show) {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 10px 0 0;
+    white-space: nowrap;
+  }
+
+  .map-page :global(.maplibregl-ctrl-attrib-button) {
+    position: static;
+    flex-shrink: 0;
+    min-width: var(--control-height-touch);
+    min-height: var(--control-height-touch);
+    width: var(--control-height-touch);
+    height: var(--control-height-touch);
+  }
+
+  .map-page :global(.maplibregl-ctrl-attrib.maplibregl-compact-show) :global(.maplibregl-ctrl-attrib-inner) {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+  }
+
   .map-page :global(.maplibregl-ctrl-attrib-inner a) {
     display: inline-flex;
     align-items: center;
@@ -1034,7 +1052,7 @@
   }
 
   .map-playback-stat {
-    min-width: 136px;
+    min-width: 156px;
     flex-shrink: 0;
     text-align: right;
   }
@@ -1049,7 +1067,8 @@
   }
 
   .map-page[data-drawer-expanded="true"] :global(.map-zoom-controls) {
-    display: none;
+    top: calc(var(--map-toolbar-bottom, 60px) + 8px);
+    bottom: auto;
   }
 
   .map-page :global(.map-zoom-controls) :global(.pill-btn) {

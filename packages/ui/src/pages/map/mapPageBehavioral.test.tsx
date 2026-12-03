@@ -132,6 +132,10 @@ const { FakeMap, mapInstances } = vi.hoisted(() => {
   return { FakeMap, mapInstances };
 });
 
+vi.mock('maplibre-gl/dist/maplibre-gl-worker.mjs?url', () => ({
+  default: 'mock-maplibre-worker.mjs',
+}));
+
 vi.mock('maplibre-gl', () => ({
   Map: FakeMap,
   AttributionControl: class {},
@@ -149,7 +153,7 @@ import { OFFLINE_BASEMAP_LAYER_IDS } from '../../lib/mapOfflineBasemap.js';
 import { MapPage } from '../MapPage.js';
 import { OPTICAL_PLAY_ICON_PATH } from './MapStopDrawerAndDock.js';
 import { MapToolbar } from './MapToolbar.js';
-import { applyMapThemeToLayers, syncFamilyOverlay } from './mapLibreLayers.js';
+import { applyMapThemeToLayers, computeSafeFitPadding, syncFamilyOverlay } from './mapLibreLayers.js';
 import {
   buildFamilyOverlay,
   buildMapSearchParams,
@@ -974,14 +978,20 @@ describe('MapPage affordance honesty and zoom control accessibility', () => {
     syncFamilyOverlay(darkMapStub, { type: 'FeatureCollection', features: [] }, () => {}, true);
     const labelLayer = addedLayers.find((l) => l.id === 'migration-labels');
     const selectedLabelLayer = addedLayers.find((l) => l.id === 'migration-label-selected');
-    expect(labelLayer?.layout?.['text-variable-anchor']).toEqual(['top', 'bottom', 'left', 'right']);
+    expect(labelLayer?.layout?.['text-anchor']).toEqual(['get', 'labelAnchor']);
+    expect(labelLayer?.layout?.['text-justify']).toBe('auto');
+    expect(labelLayer?.layout?.['text-variable-anchor']).toBeUndefined();
     expect(labelLayer?.layout?.['text-radial-offset']).toBe(0.9);
     expect(labelLayer?.layout?.['text-offset']).toBeUndefined();
-    expect(labelLayer?.layout?.['text-anchor']).toBeUndefined();
-    expect(selectedLabelLayer?.layout?.['text-variable-anchor']).toEqual(['top', 'bottom', 'left', 'right']);
+    expect(selectedLabelLayer?.layout?.['text-anchor']).toEqual(['get', 'labelAnchor']);
+    expect(selectedLabelLayer?.layout?.['text-justify']).toBe('auto');
+    expect(selectedLabelLayer?.layout?.['text-variable-anchor']).toBeUndefined();
     expect(selectedLabelLayer?.layout?.['text-radial-offset']).toBe(0.9);
     expect(selectedLabelLayer?.layout?.['text-offset']).toBeUndefined();
-    expect(selectedLabelLayer?.layout?.['text-anchor']).toBeUndefined();
+
+    const mobilePadding = computeSafeFitPadding({ viewportWidth: 390, viewportHeight: 844, hasSelectedStop: false });
+    expect(mobilePadding.left).toBe(48);
+    expect(mobilePadding.right).toBe(56);
 
     expect(addedLayers.find((l) => l.id === 'migration-route')?.paint?.['line-opacity']).toBe(0.9);
     expect(addedLayers.find((l) => l.id === 'migration-guide')?.paint?.['line-opacity']).toBe(0.48);
