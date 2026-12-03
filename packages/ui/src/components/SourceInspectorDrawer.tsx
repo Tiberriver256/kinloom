@@ -328,7 +328,7 @@ export const SourceInspectorDrawer: React.FC = () => {
           {isReadable && (
             <button
               type="button"
-              className={cx(controlStyles, 'pill-btn active')}
+              className={cx(controlStyles, 'cta-btn-primary')}
               onClick={() => {
                 openSourceReader({
                   sourceId: activeSourceId,

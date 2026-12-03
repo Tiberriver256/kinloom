@@ -925,7 +925,7 @@
 
   .evidence-lightbox-header {
     flex-direction: row;
-    align-items: center;
+    align-items: flex-start;
     justify-content: space-between;
     gap: 10px;
     padding: 10px 12px;

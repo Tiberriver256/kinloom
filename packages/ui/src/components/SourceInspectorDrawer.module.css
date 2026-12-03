@@ -81,6 +81,7 @@
 .inspector-ext-link:focus-visible,
 .inspector-usage-link:focus-visible,
 .inspector-actions-row :global(.pill-btn):focus-visible,
+.inspector-actions-row :global(.cta-btn-primary):focus-visible,
 .inspector-block-header :global(.source-action-btn):focus-visible {
   outline: var(--border-width-emphasis) solid var(--action-focus);
   outline-offset: 2px;
@@ -235,6 +236,18 @@
 }
 
 .inspector-actions-row :global(.pill-btn) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--control-height-md);
+  padding: 6px 12px;
+  border: var(--border-width-thin) solid var(--border-control);
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  text-decoration: none;
   touch-action: manipulation;
 }
 
@@ -344,9 +357,11 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .inspector-close-btn:hover {
+  .inspector-close-btn:hover,
+  .inspector-actions-row :global(.pill-btn):hover {
     background: var(--surface-linen);
     border-color: var(--surface-header);
+    color: var(--surface-header);
   }
 
   .inspector-ext-link:hover,
@@ -371,7 +386,8 @@
   .citation-popover-ext-anchor,
   .inspector-ext-link,
   .inspector-usage-link,
-  .inspector-actions-row :global(.pill-btn) {
+  .inspector-actions-row :global(.pill-btn),
+  .inspector-actions-row :global(.cta-btn-primary) {
     min-height: var(--control-height-touch);
     min-width: var(--control-height-touch);
     display: inline-flex;
@@ -412,7 +428,8 @@
   .citation-popover-ext-anchor,
   .inspector-ext-link,
   .inspector-usage-link,
-  .inspector-actions-row :global(.pill-btn) {
+  .inspector-actions-row :global(.pill-btn),
+  .inspector-actions-row :global(.cta-btn-primary) {
     min-height: var(--control-height-touch);
     min-width: var(--control-height-touch);
     display: inline-flex;
