@@ -67,7 +67,6 @@ export const EvidencePage: React.FC = () => {
   const [mediaChecklist, setMediaChecklist] = useState<MediaChecklistItem[]>([]);
   const uncitedHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const evidenceTabsRef = useRef<HTMLDivElement | null>(null);
-  const tabRefs = useRef<Partial<Record<EvidenceTab, HTMLButtonElement | null>>>({});
 
   useEffect(() => {
     const urlTab = parseInitialEvidenceTab(searchParams.get('tab'), searchParams.get('filter'));
@@ -142,17 +141,6 @@ export const EvidencePage: React.FC = () => {
         behavior: scrollBehaviorForMotion(),
         block: 'nearest',
         inline: 'center',
-      });
-    }
-  }, [tab]);
-
-  useEffect(() => {
-    const activeTabEl = tabRefs.current[tab];
-    if (activeTabEl && typeof activeTabEl.scrollIntoView === 'function') {
-      activeTabEl.scrollIntoView({
-        behavior: scrollBehaviorForMotion(),
-        block: 'nearest',
-        inline: 'nearest',
       });
     }
   }, [tab]);
@@ -301,9 +289,6 @@ export const EvidencePage: React.FC = () => {
                 <button
                   key={item.id}
                   id={`${tabBaseId}-tab-${item.id}`}
-                  ref={(node) => {
-                    tabRefs.current[item.id] = node;
-                  }}
                   type="button"
                   role="tab"
                   tabIndex={isSelected ? 0 : -1}

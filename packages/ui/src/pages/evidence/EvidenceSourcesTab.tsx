@@ -160,7 +160,7 @@ export const EvidenceSourcesTab: React.FC<EvidenceSourcesTabProps> = ({
                     {readable && (
                       <button
                         type="button"
-                        className={cx(controlStyles, 'source-read-btn')}
+                        className={cx(citationStyles, 'source-action-btn')}
                         onClick={() => {
                           onOpenSourceReader({ sourceId: s.id });
                         }}
@@ -173,8 +173,7 @@ export const EvidenceSourcesTab: React.FC<EvidenceSourcesTabProps> = ({
                         href={s.url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className={cx(controlStyles, 'source-read-btn')}
-                        style={{ textDecoration: 'none' }}
+                        className={cx(citationStyles, 'source-action-btn')}
                       >
                         Open Archive ↗
                       </a>

@@ -6,6 +6,7 @@ import { EmptyStateNotice } from '../../components/Atoms.js';
 import mediaGalleryStyles from '../../components/MediaGallery.module.css';
 import { MediaPlayer } from '../../components/MediaPlayer.js';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
+import { useHorizontalScrollFade } from '../../hooks/useHorizontalScrollFade.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { KINLOOM_VOCABULARY, MEDIA_KIND_LABELS } from '../../lib/vocabulary.js';
 import controlStyles from '../../styles/Controls.module.css';
@@ -70,7 +71,13 @@ export const EvidenceMediaTab: React.FC<EvidenceMediaTabProps> = ({
   onLoadMoreMedia,
   onOpenMediaItem,
 }) => {
+  const mediaKindBarRef = useRef<HTMLDivElement | null>(null);
   const displayedMedia = filteredMedia.slice(0, mediaLimit);
+
+  useHorizontalScrollFade(
+    mediaKindBarRef,
+    allMedia.length > 0 ? `evidence-media-kind-bar-${allMedia.length}` : ''
+  );
 
   return (
     <div className={cx(evidenceStyles, 'evidence-media-stack')}>
@@ -101,6 +108,7 @@ export const EvidenceMediaTab: React.FC<EvidenceMediaTabProps> = ({
         </div>
 
         <div
+          ref={mediaKindBarRef}
           className={joinClasses(
             cx(controlStyles, 'filter-bar'),
             cx(evidenceStyles, 'evidence-media-kind-bar')
@@ -297,6 +305,7 @@ export const EvidenceMediaLightbox: React.FC<EvidenceMediaLightboxProps> = ({
   }
 
   const curIdx = navMedia.findIndex((m) => m.id === lightboxItem.id);
+  const hasNav = navMedia.length > 1 && curIdx !== -1;
   const formattedCaption = formatTombstoneCaption(lightboxItem.caption);
 
   return (
@@ -334,55 +343,17 @@ export const EvidenceMediaLightbox: React.FC<EvidenceMediaLightboxProps> = ({
             </span>
             <strong className={cx(evidenceStyles, 'evidence-lightbox-title')}>{formattedCaption}</strong>
           </div>
-          <div className={cx(evidenceStyles, 'evidence-lightbox-actions')}>
-            {navMedia.length > 1 && curIdx !== -1 && (
-              <>
-                <button
-                  type="button"
-                  className={cx(controlStyles, 'pill-btn')}
-                  onClick={() => {
-                    onSetLightboxItem(navMedia[(curIdx - 1 + navMedia.length) % navMedia.length] ?? null);
-                  }}
-                >
-                  ← Prev
-                </button>
-                <button
-                  type="button"
-                  className={cx(controlStyles, 'pill-btn')}
-                  onClick={() => {
-                    onSetLightboxItem(navMedia[(curIdx + 1) % navMedia.length] ?? null);
-                  }}
-                >
-                  Next →
-                </button>
-              </>
-            )}
-            {lightboxItem.person_slug && (
-              <Link
-                to={`/person/${lightboxItem.person_slug}`}
-                className={joinClasses(
-                  cx(controlStyles, 'pill-btn'),
-                  cx(evidenceStyles, 'evidence-lightbox-profile-link')
-                )}
-                onClick={() => {
-                  onSetLightboxItem(null);
-                }}
-              >
-                Open {lightboxItem.person_name || 'Person'} →
-              </Link>
-            )}
-            <button
-              ref={lightboxCloseRef}
-              type="button"
-              className={cx(controlStyles, 'pill-btn')}
-              onClick={() => {
-                onSetLightboxItem(null);
-              }}
-              aria-label="Close archival image lightbox"
-            >
-              Close <kbd className="kl-kbd">Esc</kbd>
-            </button>
-          </div>
+          <button
+            ref={lightboxCloseRef}
+            type="button"
+            className={cx(evidenceStyles, 'evidence-lightbox-close-btn')}
+            onClick={() => {
+              onSetLightboxItem(null);
+            }}
+            aria-label="Close archival image lightbox"
+          >
+            <span>Close</span> <kbd className="kl-kbd">Esc</kbd>
+          </button>
         </div>
         <div
           className={joinClasses(
@@ -395,6 +366,46 @@ export const EvidenceMediaLightbox: React.FC<EvidenceMediaLightboxProps> = ({
         {lightboxItem.provenance && (
           <div className={cx(evidenceStyles, 'evidence-lightbox-provenance')}>
             Provenance: {lightboxItem.provenance}
+          </div>
+        )}
+        {(hasNav || lightboxItem.person_slug) && (
+          <div className={cx(evidenceStyles, 'evidence-lightbox-footer')}>
+            {hasNav && (
+              <div className={cx(evidenceStyles, 'evidence-lightbox-nav')}>
+                <button
+                  type="button"
+                  className={cx(evidenceStyles, 'evidence-lightbox-nav-btn')}
+                  onClick={() => {
+                    onSetLightboxItem(navMedia[(curIdx - 1 + navMedia.length) % navMedia.length] ?? null);
+                  }}
+                >
+                  ← Prev
+                </button>
+                <button
+                  type="button"
+                  className={cx(evidenceStyles, 'evidence-lightbox-nav-btn')}
+                  onClick={() => {
+                    onSetLightboxItem(navMedia[(curIdx + 1) % navMedia.length] ?? null);
+                  }}
+                >
+                  Next →
+                </button>
+              </div>
+            )}
+            {lightboxItem.person_slug && (
+              <Link
+                to={`/person/${lightboxItem.person_slug}`}
+                className={joinClasses(
+                  cx(evidenceStyles, 'evidence-lightbox-nav-btn'),
+                  cx(evidenceStyles, 'evidence-lightbox-profile-link')
+                )}
+                onClick={() => {
+                  onSetLightboxItem(null);
+                }}
+              >
+                Open {lightboxItem.person_name || 'Person'} →
+              </Link>
+            )}
           </div>
         )}
       </div>

@@ -55,7 +55,7 @@ export const EvidenceNeedsCitationTab: React.FC<EvidenceNeedsCitationTabProps> =
           {unverifiedHeading} ({matchedUnverified.length})
         </h2>
         <div className={cx(evidenceStyles, 'evidence-section-controls')}>
-          {unverifiedEvents.length > 0 && (
+          {unverifiedEvents.length > 5 && (
             <input
               type="search"
               spellCheck={false}

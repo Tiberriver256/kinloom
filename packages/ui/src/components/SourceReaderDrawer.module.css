@@ -43,7 +43,34 @@
 
 .source-reader-close-btn {
   flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--control-height-md);
+  min-width: var(--control-height-md);
+  padding: 6px 12px;
+  border: var(--border-width-thin) solid var(--border-control);
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  cursor: pointer;
   touch-action: manipulation;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    transform 0.08s ease;
+}
+
+.source-reader-close-btn:active {
+  transform: scale(0.98);
+}
+
+.source-search-toggle-btn {
+  display: none;
 }
 
 .source-reader-search-field {
@@ -107,6 +134,7 @@
 
 .source-cited-by-link:focus-visible,
 .source-reader-close-btn:focus-visible,
+.source-search-toggle-btn:focus-visible,
 .source-collection-tabs :global(.pill-btn):focus-visible,
 .source-pager-group :global(.pill-btn):focus-visible,
 .source-view-mode-group :global(.pill-btn):focus-visible,
@@ -117,6 +145,12 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
+  .source-reader-close-btn:hover {
+    background: var(--surface-linen);
+    border-color: var(--surface-header);
+    color: var(--surface-header);
+  }
+
   .source-cited-by-link:hover {
     color: var(--radar-copresence);
     border-bottom-color: var(--radar-copresence);
@@ -190,6 +224,14 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .source-reader-close-btn {
+    transition: none;
+  }
+
+  .source-reader-close-btn:active {
+    transform: none;
+  }
+
   .source-collection-tabs {
     animation: none;
     mask: none;
@@ -333,6 +375,7 @@
   font-weight: 500;
   color: var(--text-secondary);
   list-style-position: inside;
+  touch-action: manipulation;
 }
 
 .transcript-apparatus-list {
@@ -470,16 +513,32 @@
     display: inline-flex;
     align-items: center;
   }
+
+  .transcript-apparatus-summary {
+    min-height: var(--control-height-touch);
+    display: flex;
+    align-items: center;
+    touch-action: manipulation;
+  }
 }
 
 @media (max-width: 768px) {
-  .source-reader-panel {
+  .source-reader-panel,
+  .source-reader-panel:global(.source-reader-wide) {
+    width: 100vw;
+    border-left: none;
     padding: 14px 14px calc(18px + env(safe-area-inset-bottom, 0px));
     gap: 8px;
   }
 
   .source-reader-panel :global(.drawer-top) {
     padding-bottom: 8px;
+  }
+
+  .source-reader-panel :global(.drawer-top) h2,
+  .source-reader-heading {
+    line-height: 1.22;
+    font-size: var(--text-lg);
   }
 
   .source-reader-close-btn :global(.kl-kbd) {
@@ -495,6 +554,41 @@
     min-width: var(--control-height-touch);
     display: inline-flex;
     align-items: center;
+  }
+
+  .source-search-toggle-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: var(--control-height-touch);
+    height: var(--control-height-touch);
+    min-width: var(--control-height-touch);
+    min-height: var(--control-height-touch);
+    padding: 0;
+    border: var(--border-width-thin) solid var(--border-control);
+    border-radius: var(--radius-control);
+    background: var(--surface-subtle);
+    color: var(--text-primary);
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+
+  .source-search-toggle-btn[aria-expanded="true"] {
+    background: var(--surface-linen);
+    border-color: var(--radar-copresence);
+    color: var(--radar-copresence);
+  }
+
+  .source-reader-search-field[data-mobile-open="false"] {
+    display: none;
+  }
+
+  .transcript-apparatus-summary {
+    min-height: var(--control-height-touch);
+    display: flex;
+    align-items: center;
+    touch-action: manipulation;
   }
 
   .source-page-indicator,
@@ -522,8 +616,7 @@
     -webkit-overflow-scrolling: touch;
   }
 
-  .source-collection-tabs::-webkit-scrollbar,
-  .source-download-bar::-webkit-scrollbar {
+  .source-collection-tabs::-webkit-scrollbar {
     display: none;
   }
 
@@ -541,12 +634,9 @@
 
   .source-download-bar {
     flex-shrink: 0;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
+    flex-wrap: wrap;
     min-width: 0;
     max-width: 100%;
-    -webkit-overflow-scrolling: touch;
   }
 
   .source-reader-stage:global(.mode-split) {

@@ -388,6 +388,8 @@
 
 @media (max-width: 768px) {
   .source-inspector-panel {
+    width: 100vw;
+    border-left: none;
     padding: 14px 16px calc(20px + env(safe-area-inset-bottom, 0px));
     gap: 12px;
   }

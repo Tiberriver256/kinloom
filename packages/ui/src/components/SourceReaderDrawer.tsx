@@ -7,7 +7,7 @@ import {
   formatPublicCitation,
 } from '@kinloom/core';
 import type React from 'react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useInRouterContext } from 'react-router-dom';
 import { triggerTextDownload } from '../browser/download.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
@@ -43,15 +43,18 @@ export const SourceReaderDrawer: React.FC = () => {
   } = useArchiveData();
   const { sourceReader, closeSourceReader } = useArchiveUi();
   const inRouter = useInRouterContext();
+  const searchInputId = useId();
 
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const scanZoomCloseBtnRef = useRef<HTMLButtonElement | null>(null);
   const collectionTabsRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const copyTimerRef = useRef<number | null>(null);
   const mountedRef = useRef<boolean>(true);
   const [activeDocId, setActiveDocId] = useState<string>('');
   const [pageIdx, setPageIdx] = useState<number>(0);
   const [searchTerm, setSearchTerm] = useState<string>('');
+  const [mobileSearchOpen, setMobileSearchOpen] = useState<boolean>(false);
   const [viewMode, setViewMode] = useState<ReaderViewMode>('text');
   const [scanZoomOpen, setScanZoomOpen] = useState<boolean>(false);
   const [copyFeedback, setCopyFeedback] = useState<string>('');
@@ -105,7 +108,9 @@ export const SourceReaderDrawer: React.FC = () => {
     }
     const requestedDocId = sourceReader.sourceId || featuredDocumentId || orderedDocs[0]?.source_id || '';
     setActiveDocId(requestedDocId);
-    setSearchTerm(sourceReader.highlightQuery || '');
+    const initialQuery = sourceReader.highlightQuery || '';
+    setSearchTerm(initialQuery);
+    setMobileSearchOpen(initialQuery.trim().length > 0);
     setScanZoomOpen(false);
 
     if (!readings) {
@@ -227,6 +232,7 @@ export const SourceReaderDrawer: React.FC = () => {
   const scanSrc = currentPage?.image_url ? resolveAssetUrl(currentPage.image_url, baseUrl) : '';
   const pdfSrc = currentDoc?.pdf_url ? resolveAssetUrl(currentDoc.pdf_url, baseUrl) : '';
   const pdfSizeLabel = formatFileSize(currentDoc?.pdf_size_bytes);
+  const isMobileSearchVisible = mobileSearchOpen || searchTerm.trim().length > 0;
 
   const handleDownloadFullText = (): void => {
     if (!currentDoc) {
@@ -312,10 +318,7 @@ export const SourceReaderDrawer: React.FC = () => {
           <button
             ref={closeBtnRef}
             type="button"
-            className={joinClasses(
-              cx(controlStyles, 'pill-btn'),
-              cx(readerStyles, 'source-reader-close-btn')
-            )}
+            className={cx(readerStyles, 'source-reader-close-btn')}
             onClick={closeSourceReader}
           >
             <span>Close</span> <kbd className="kl-kbd">Esc</kbd>
@@ -423,6 +426,37 @@ export const SourceReaderDrawer: React.FC = () => {
                   >
                     Next →
                   </button>
+                  <button
+                    type="button"
+                    className={cx(readerStyles, 'source-search-toggle-btn')}
+                    aria-label="Toggle document search"
+                    aria-expanded={isMobileSearchVisible}
+                    aria-controls={searchInputId}
+                    onClick={() => {
+                      const nextOpen = !isMobileSearchVisible;
+                      setMobileSearchOpen(nextOpen);
+                      if (nextOpen) {
+                        window.requestAnimationFrame(() => {
+                          searchInputRef.current?.focus();
+                        });
+                      }
+                    }}
+                  >
+                    <svg
+                      width="18"
+                      height="18"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <circle cx="11" cy="11" r="7" />
+                      <line x1="20" y1="20" x2="16.2" y2="16.2" />
+                    </svg>
+                  </button>
                 </div>
 
                 {hasScan && (
@@ -454,8 +488,11 @@ export const SourceReaderDrawer: React.FC = () => {
               </div>
 
               <input
+                id={searchInputId}
+                ref={searchInputRef}
                 type="search"
                 spellCheck={false}
+                data-mobile-open={isMobileSearchVisible ? 'true' : 'false'}
                 className={joinClasses(
                   cx(controlStyles, 'search-input source-search-input'),
                   cx(readerStyles, 'source-reader-search-field')
@@ -609,10 +646,7 @@ export const SourceReaderDrawer: React.FC = () => {
             docTitle={currentDoc?.title}
             pageLabel={currentPage.label}
             scanSrc={scanSrc}
-            buttonClassName={joinClasses(
-              cx(controlStyles, 'pill-btn'),
-              cx(readerStyles, 'source-reader-close-btn')
-            )}
+            buttonClassName={cx(readerStyles, 'source-reader-close-btn')}
             onClose={() => {
               setScanZoomOpen(false);
             }}
