@@ -460,7 +460,7 @@ describe('mapOverlayData', () => {
       bottomDockHeight: 110,
       hasSelectedStop: false,
     });
-    expect(mobile).toEqual({ top: 74, right: 32, bottom: 128, left: 28 });
+    expect(mobile).toEqual({ top: 74, right: 56, bottom: 128, left: 48 });
 
     const tight = computeSafeFitPadding({
       viewportWidth: 320,

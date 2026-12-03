@@ -627,7 +627,7 @@ describe('MapLibre and token dark-mode parity', () => {
       viewportWidth: 0,
       hasSelectedStop: false,
     });
-    expect(noViewportHeight).toEqual({ top: 76, right: 32, bottom: 124, left: 28 });
+    expect(noViewportHeight).toEqual({ top: 76, right: 56, bottom: 124, left: 48 });
 
     // buildArchivalOhmStyle drops layers without a source string and supports non-default year loads
     const styleWithNoSource: StyleSpecification = {
