@@ -137,6 +137,9 @@ export const EvidenceSourcesTab: React.FC<EvidenceSourcesTabProps> = ({
                       {cit.author && (
                         <span className={cx(evidenceStyles, 'evidence-source-author')}>{cit.author}</span>
                       )}
+                      <span className={cx(evidenceStyles, 'evidence-source-count')}>
+                        {count} citation{count === 1 ? '' : 's'}
+                      </span>
                     </div>
                     <div className={cx(evidenceStyles, 'evidence-source-title')}>{cit.title}</div>
                     <div className={cx(evidenceStyles, 'evidence-source-repo')}>
@@ -145,9 +148,6 @@ export const EvidenceSourcesTab: React.FC<EvidenceSourcesTabProps> = ({
                     </div>
                   </div>
                   <div className={cx(evidenceStyles, 'evidence-source-actions')}>
-                    <span className={cx(evidenceStyles, 'evidence-source-count')}>
-                      {count} citation{count === 1 ? '' : 's'}
-                    </span>
                     <button
                       type="button"
                       className={cx(citationStyles, 'source-action-btn primary')}

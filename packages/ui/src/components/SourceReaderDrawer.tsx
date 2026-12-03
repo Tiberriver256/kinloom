@@ -21,7 +21,6 @@ import { PluginSlot } from '../plugins/PluginContext.js';
 import controlStyles from '../styles/Controls.module.css';
 import overlayStyles from '../styles/Overlays.module.css';
 import { resolveAssetUrl } from './Atoms.js';
-import canvasSurfaceStyles from './CanvasSurfacePrimitives.module.css';
 import readerStyles from './SourceReaderDrawer.module.css';
 import {
   type ReaderViewMode,
@@ -389,14 +388,18 @@ export const SourceReaderDrawer: React.FC = () => {
                 <div className={cx(readerStyles, 'source-pager-group')}>
                   <button
                     type="button"
-                    className={cx(controlStyles, 'pill-btn')}
+                    className={joinClasses(
+                      cx(controlStyles, 'pill-btn'),
+                      cx(readerStyles, 'source-pager-nav-btn')
+                    )}
                     disabled={safeIdx <= 0}
                     onClick={() => {
                       setPageIdx((i) => readerPrevPage(i));
                     }}
                     aria-label="Previous page"
                   >
-                    ← Prev
+                    <span aria-hidden="true">←</span>
+                    <span className={cx(readerStyles, 'source-pager-nav-label')}> Prev</span>
                   </button>
                   <select
                     className={joinClasses(
@@ -411,20 +414,24 @@ export const SourceReaderDrawer: React.FC = () => {
                   >
                     {currentDoc.pages.map((p, idx) => (
                       <option key={p.page} value={idx}>
-                        {p.label} ({idx + 1}/{currentDoc.pages.length})
+                        {idx + 1}/{currentDoc.pages.length} · {p.label}
                       </option>
                     ))}
                   </select>
                   <button
                     type="button"
-                    className={cx(controlStyles, 'pill-btn')}
+                    className={joinClasses(
+                      cx(controlStyles, 'pill-btn'),
+                      cx(readerStyles, 'source-pager-nav-btn')
+                    )}
                     disabled={safeIdx >= currentDoc.pages.length - 1}
                     onClick={() => {
                       setPageIdx((i) => readerNextPage(i, currentDoc.pages.length));
                     }}
                     aria-label="Next page"
                   >
-                    Next →
+                    <span className={cx(readerStyles, 'source-pager-nav-label')}>Next </span>
+                    <span aria-hidden="true">→</span>
                   </button>
                   <button
                     type="button"
@@ -583,10 +590,7 @@ export const SourceReaderDrawer: React.FC = () => {
             <div className={cx(readerStyles, 'source-download-bar source-download-footer')}>
               <button
                 type="button"
-                className={joinClasses(
-                  cx(controlStyles, 'pill-btn active'),
-                  cx(canvasSurfaceStyles, 'map-bordered-btn')
-                )}
+                className={cx(controlStyles, 'cta-btn-primary')}
                 onClick={handleDownloadFullText}
               >
                 Download Text ({currentDoc.pages.length}
@@ -595,10 +599,7 @@ export const SourceReaderDrawer: React.FC = () => {
               </button>
               <button
                 type="button"
-                className={joinClasses(
-                  cx(controlStyles, 'pill-btn'),
-                  cx(canvasSurfaceStyles, 'map-bordered-btn')
-                )}
+                className={cx(controlStyles, 'cta-btn-secondary')}
                 onClick={() => {
                   void handleCopyFullText();
                 }}
@@ -610,8 +611,7 @@ export const SourceReaderDrawer: React.FC = () => {
                   href={pdfSrc}
                   download
                   className={joinClasses(
-                    cx(controlStyles, 'pill-btn'),
-                    cx(canvasSurfaceStyles, 'map-bordered-btn'),
+                    cx(controlStyles, 'cta-btn-secondary'),
                     cx(readerStyles, 'source-download-link')
                   )}
                 >
@@ -621,10 +621,7 @@ export const SourceReaderDrawer: React.FC = () => {
               {orderedDocs.length > 1 && (
                 <button
                   type="button"
-                  className={joinClasses(
-                    cx(controlStyles, 'pill-btn'),
-                    cx(canvasSurfaceStyles, 'map-bordered-btn')
-                  )}
+                  className={cx(controlStyles, 'cta-btn-secondary')}
                   onClick={handleDownloadAllSources}
                 >
                   All Sources (.txt)
