@@ -127,15 +127,22 @@
 
 .time-lane-header {
   display: flex;
-  justify-content: space-between;
-  align-items: flex-end;
-  flex-wrap: wrap;
-  gap: 10px 18px;
+  flex-direction: column;
+  gap: 2px;
   margin-bottom: 14px;
+}
+
+.time-lane-title-row {
+  display: flex;
+  flex-wrap: nowrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
 }
 
 .time-lane-place {
   margin: 0;
+  min-width: 0;
   font-family: var(--font-hand);
   font-size: var(--text-3xl);
   font-weight: 700;
@@ -168,13 +175,14 @@
   font-family: var(--font-ui);
   font-size: var(--text-xs);
   color: var(--text-secondary);
-  margin-top: 2px;
 }
 
 .time-lane-meta {
   display: flex;
   align-items: center;
   gap: 14px;
+  flex-shrink: 0;
+  white-space: nowrap;
   font-family: var(--font-ui);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;

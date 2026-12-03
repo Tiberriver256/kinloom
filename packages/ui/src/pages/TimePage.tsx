@@ -65,6 +65,27 @@ export const TimePage: React.FC = () => {
     initialFocusRef: sheetCloseBtnRef,
   });
 
+  useEffect(() => {
+    if (!yearSheetOpen || typeof document === 'undefined' || typeof window === 'undefined') {
+      return undefined;
+    }
+    const isMobileViewport =
+      typeof window.matchMedia === 'function'
+        ? window.matchMedia('(max-width: 768px)').matches
+        : window.innerWidth <= 768;
+    if (!isMobileViewport) {
+      return undefined;
+    }
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    const prevBodyOverflow = document.body.style.overflow;
+    document.documentElement.style.overflow = 'hidden';
+    document.body.style.overflow = 'hidden';
+    return (): void => {
+      document.documentElement.style.overflow = prevHtmlOverflow;
+      document.body.style.overflow = prevBodyOverflow;
+    };
+  }, [yearSheetOpen]);
+
   const migrationEras = useMemo(
     () => (siteConfig.migrationEras.length > 0 ? siteConfig.migrationEras : DEFAULT_MIGRATION_ERAS),
     [siteConfig.migrationEras]
@@ -134,6 +155,12 @@ export const TimePage: React.FC = () => {
   const scrubSliderAtClientX = useCallback(
     (inputEl: HTMLInputElement, clientX: number) => {
       const rect = inputEl.getBoundingClientRect();
+      const computedThumb =
+        typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+          ? Number.parseFloat(window.getComputedStyle(inputEl).getPropertyValue('--slider-thumb-size'))
+          : Number.NaN;
+      const fallbackThumb = typeof window !== 'undefined' && window.innerWidth <= 768 ? 22 : 16;
+      const thumbSizePx = Number.isFinite(computedThumb) && computedThumb > 0 ? computedThumb : fallbackThumb;
       const nextVal = computeRangeValueFromPointer({
         clientX,
         trackLeft: rect.left,
@@ -141,7 +168,7 @@ export const TimePage: React.FC = () => {
         min: TIME_MIN_YEAR,
         max: TIME_MAX_YEAR,
         step: 1,
-        thumbSizePx: 18,
+        thumbSizePx,
       });
       if (nextVal !== null && nextVal !== activeYear) {
         selectYear(nextVal, true);
@@ -483,238 +510,244 @@ export const TimePage: React.FC = () => {
               }}
             >
               <span>{suggestedYears.length > 0 ? `Years (${suggestedYears.length})` : 'Slide'}</span>
+              {hasTimelineFilters && (
+                <span className={cx(scrubberStyles, 'time-dock-filter-badge')}>
+                  <span className={cx(scrubberStyles, 'time-dock-filter-dot')} aria-hidden="true" />
+                  Filtered
+                </span>
+              )}
               <ChevronIcon direction={yearSheetOpen ? 'up' : 'down'} />
             </button>
           </div>
+        </div>
 
-          {/* biome-ignore lint/a11y/useAriaPropsSupportedByRole: responsive mobile drawer becomes modal dialog when expanded on small viewports */}
-          <div
-            ref={yearSheetRef}
-            id="time-anchor-sheet"
-            role={yearSheetOpen ? 'dialog' : undefined}
-            aria-modal={yearSheetOpen ? 'true' : undefined}
-            aria-label={yearSheetOpen ? 'Year scrubber and milestone years' : undefined}
-            className={cx(scrubberStyles, `time-anchor-sheet ${yearSheetOpen ? 'open' : ''}`)}
-          >
-            <div className={cx(scrubberStyles, 'time-sheet-header')}>
-              <span className={cx(scrubberStyles, 'time-sheet-title')}>Year &amp; milestones</span>
-              <button
-                ref={sheetCloseBtnRef}
-                type="button"
-                className={cx(scrubberStyles, 'time-sheet-close')}
-                onClick={() => {
-                  setYearSheetOpen(false);
+        {/* biome-ignore lint/a11y/useAriaPropsSupportedByRole: responsive mobile drawer becomes modal dialog when expanded on small viewports */}
+        <div
+          ref={yearSheetRef}
+          id="time-anchor-sheet"
+          role={yearSheetOpen ? 'dialog' : undefined}
+          aria-modal={yearSheetOpen ? 'true' : undefined}
+          aria-label={yearSheetOpen ? 'Year scrubber and milestone years' : undefined}
+          className={cx(scrubberStyles, `time-anchor-sheet print-hide ${yearSheetOpen ? 'open' : ''}`)}
+        >
+          <div className={cx(scrubberStyles, 'time-sheet-header')}>
+            <span className={cx(scrubberStyles, 'time-sheet-title')}>Year &amp; milestones</span>
+            <button
+              ref={sheetCloseBtnRef}
+              type="button"
+              className={cx(scrubberStyles, 'time-sheet-close')}
+              onClick={() => {
+                setYearSheetOpen(false);
+              }}
+            >
+              Close
+            </button>
+          </div>
+
+          <div className={cx(scrubberStyles, 'time-slider-row')}>
+            <span className={cx(scrubberStyles, 'time-slider-bound')}>{TIME_MIN_YEAR}</span>
+            <div className={cx(scrubberStyles, 'time-slider-track-wrap')}>
+              {ridgeline.hasData && (
+                <svg
+                  className={cx(scrubberStyles, 'time-density-ridgeline')}
+                  viewBox="0 0 400 28"
+                  preserveAspectRatio="none"
+                  aria-hidden="true"
+                >
+                  <path d={ridgeline.areaPath} fill="var(--accent-primary)" fillOpacity="0.16" />
+                  <path
+                    d={ridgeline.linePath}
+                    fill="none"
+                    stroke="var(--accent-primary)"
+                    strokeOpacity="0.45"
+                    strokeWidth="1.2"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                  <line
+                    x1={ridgeline.activeX}
+                    y1={0}
+                    x2={ridgeline.activeX}
+                    y2={28}
+                    stroke="var(--surface-canvas)"
+                    strokeWidth="3.2"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                  <line
+                    x1={ridgeline.activeX}
+                    y1={0}
+                    x2={ridgeline.activeX}
+                    y2={28}
+                    stroke="var(--accent-primary)"
+                    strokeOpacity="0.72"
+                    strokeWidth="1.4"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                </svg>
+              )}
+              <input
+                type="range"
+                min={TIME_MIN_YEAR}
+                max={TIME_MAX_YEAR}
+                step={1}
+                value={activeYear}
+                onPointerDown={handleSliderPointerDown}
+                onPointerMove={handleSliderPointerMove}
+                onPointerUp={releaseSliderPointer}
+                onPointerCancel={releaseSliderPointer}
+                onLostPointerCapture={releaseSliderPointer}
+                onChange={(e) => {
+                  selectYear(Number(e.target.value), true);
+                  onboarding?.recordSignal('map_or_time_interact');
                 }}
+                className={cx(scrubberStyles, 'ink-range-slider')}
+                aria-label={
+                  siteConfig.site.familyName
+                    ? `Select year to inspect ${siteConfig.site.familyName} locations`
+                    : 'Select year to inspect archive locations'
+                }
+              />
+            </div>
+            <span className={cx(scrubberStyles, 'time-slider-bound')}>{TIME_MAX_YEAR}</span>
+          </div>
+
+          {suggestedYears.length > 0 && (
+            <div className={cx(scrubberStyles, 'time-anchor-block')}>
+              <div className={cx(scrubberStyles, 'time-anchor-caption')}>Year · people located</div>
+              <div
+                className={cx(scrubberStyles, 'time-anchor-strip')}
+                role="group"
+                aria-label="Jump to notable family years"
               >
-                Close
-              </button>
-            </div>
-
-            <div className={cx(scrubberStyles, 'time-slider-row')}>
-              <span className={cx(scrubberStyles, 'time-slider-bound')}>{TIME_MIN_YEAR}</span>
-              <div className={cx(scrubberStyles, 'time-slider-track-wrap')}>
-                {ridgeline.hasData && (
-                  <svg
-                    className={cx(scrubberStyles, 'time-density-ridgeline')}
-                    viewBox="0 0 400 28"
-                    preserveAspectRatio="none"
-                    aria-hidden="true"
+                {displayedAnchors.map((m) => (
+                  <button
+                    key={m.year}
+                    type="button"
+                    className={cx(
+                      scrubberStyles,
+                      `time-anchor-btn ${activeYear === m.year ? 'active' : ''}`
+                    )}
+                    onClick={() => {
+                      selectYear(m.year, false);
+                      setYearSheetOpen(false);
+                      setMoreYearsOpen(false);
+                    }}
+                    aria-label={`${m.label}: ${m.locatedCount} located of ${m.aliveCount} alive in ${m.year}`}
+                    title={`${m.year}: ${m.locatedCount} located of ${m.aliveCount} alive in ${m.year}`}
                   >
-                    <path d={ridgeline.areaPath} fill="var(--accent-primary)" fillOpacity="0.16" />
-                    <path
-                      d={ridgeline.linePath}
-                      fill="none"
-                      stroke="var(--accent-primary)"
-                      strokeOpacity="0.45"
-                      strokeWidth="1.2"
-                      vectorEffect="non-scaling-stroke"
-                    />
-                    <line
-                      x1={ridgeline.activeX}
-                      y1={0}
-                      x2={ridgeline.activeX}
-                      y2={28}
-                      stroke="var(--surface-canvas)"
-                      strokeWidth="3.2"
-                      vectorEffect="non-scaling-stroke"
-                    />
-                    <line
-                      x1={ridgeline.activeX}
-                      y1={0}
-                      x2={ridgeline.activeX}
-                      y2={28}
-                      stroke="var(--accent-primary)"
-                      strokeOpacity="0.72"
-                      strokeWidth="1.4"
-                      vectorEffect="non-scaling-stroke"
-                    />
-                  </svg>
-                )}
-                <input
-                  type="range"
-                  min={TIME_MIN_YEAR}
-                  max={TIME_MAX_YEAR}
-                  step={1}
-                  value={activeYear}
-                  onPointerDown={handleSliderPointerDown}
-                  onPointerMove={handleSliderPointerMove}
-                  onPointerUp={releaseSliderPointer}
-                  onPointerCancel={releaseSliderPointer}
-                  onLostPointerCapture={releaseSliderPointer}
-                  onChange={(e) => {
-                    selectYear(Number(e.target.value), true);
-                    onboarding?.recordSignal('map_or_time_interact');
-                  }}
-                  className={cx(scrubberStyles, 'ink-range-slider')}
-                  aria-label={
-                    siteConfig.site.familyName
-                      ? `Select year to inspect ${siteConfig.site.familyName} locations`
-                      : 'Select year to inspect archive locations'
-                  }
-                />
-              </div>
-              <span className={cx(scrubberStyles, 'time-slider-bound')}>{TIME_MAX_YEAR}</span>
-            </div>
+                    <span className={cx(scrubberStyles, 'time-anchor-year')}>{m.label}</span>
+                    <span className={cx(scrubberStyles, 'time-anchor-sep')} aria-hidden="true">
+                      ·
+                    </span>
+                    <span className={cx(scrubberStyles, 'time-anchor-count')} aria-hidden="true">
+                      {m.locatedCount}
+                    </span>
+                  </button>
+                ))}
 
-            {suggestedYears.length > 0 && (
-              <div className={cx(scrubberStyles, 'time-anchor-block')}>
-                <div className={cx(scrubberStyles, 'time-anchor-caption')}>Year · people located</div>
-                <div
-                  className={cx(scrubberStyles, 'time-anchor-strip')}
-                  role="group"
-                  aria-label="Jump to notable family years"
-                >
-                  {displayedAnchors.map((m) => (
+                {!yearSheetOpen && overflowAnchors.length > 0 && (
+                  <div ref={moreYearsWrapRef} className={cx(scrubberStyles, 'time-more-years-wrap')}>
                     <button
-                      key={m.year}
+                      ref={moreYearsTriggerRef}
                       type="button"
-                      className={cx(
-                        scrubberStyles,
-                        `time-anchor-btn ${activeYear === m.year ? 'active' : ''}`
-                      )}
+                      className={cx(scrubberStyles, `time-more-years-btn${moreYearsOpen ? ' active' : ''}`)}
+                      aria-expanded={moreYearsOpen}
+                      aria-controls={moreYearsPanelId}
                       onClick={() => {
-                        selectYear(m.year, false);
-                        setYearSheetOpen(false);
-                        setMoreYearsOpen(false);
+                        setMoreYearsOpen((open) => !open);
                       }}
-                      aria-label={`${m.label}: ${m.locatedCount} located of ${m.aliveCount} alive in ${m.year}`}
-                      title={`${m.year}: ${m.locatedCount} located of ${m.aliveCount} alive in ${m.year}`}
                     >
-                      <span className={cx(scrubberStyles, 'time-anchor-year')}>{m.label}</span>
-                      <span className={cx(scrubberStyles, 'time-anchor-sep')} aria-hidden="true">
-                        ·
-                      </span>
-                      <span className={cx(scrubberStyles, 'time-anchor-count')} aria-hidden="true">
-                        {m.locatedCount}
-                      </span>
+                      <span>More years ({overflowAnchors.length})</span>
+                      <ChevronIcon direction={moreYearsOpen ? 'up' : 'down'} />
                     </button>
-                  ))}
-
-                  {!yearSheetOpen && overflowAnchors.length > 0 && (
-                    <div ref={moreYearsWrapRef} className={cx(scrubberStyles, 'time-more-years-wrap')}>
-                      <button
-                        ref={moreYearsTriggerRef}
-                        type="button"
-                        className={cx(scrubberStyles, `time-more-years-btn${moreYearsOpen ? ' active' : ''}`)}
-                        aria-expanded={moreYearsOpen}
-                        aria-controls={moreYearsPanelId}
-                        onClick={() => {
-                          setMoreYearsOpen((open) => !open);
-                        }}
+                    {moreYearsOpen && (
+                      <div
+                        id={moreYearsPanelId}
+                        role="group"
+                        aria-label="Additional milestone years"
+                        className={cx(scrubberStyles, 'time-more-years-popover')}
                       >
-                        <span>More years ({overflowAnchors.length})</span>
-                        <ChevronIcon direction={moreYearsOpen ? 'up' : 'down'} />
-                      </button>
-                      {moreYearsOpen && (
-                        <div
-                          id={moreYearsPanelId}
-                          role="group"
-                          aria-label="Additional milestone years"
-                          className={cx(scrubberStyles, 'time-more-years-popover')}
-                        >
-                          {overflowAnchors.map((m) => (
-                            <button
-                              key={m.year}
-                              type="button"
-                              className={cx(
-                                scrubberStyles,
-                                `time-more-year-item${activeYear === m.year ? ' active' : ''}`
-                              )}
-                              onClick={() => {
-                                selectYear(m.year, false);
-                                setMoreYearsOpen(false);
-                                onboarding?.recordSignal('map_or_time_interact');
-                              }}
-                              aria-label={`${m.label}: ${m.locatedCount} located of ${m.aliveCount} alive in ${m.year}`}
-                              title={`${m.year}: ${m.locatedCount} located of ${m.aliveCount} alive in ${m.year}`}
-                            >
-                              <span className={cx(scrubberStyles, 'time-anchor-year')}>{m.label}</span>
-                              <span className={cx(scrubberStyles, 'time-anchor-sep')} aria-hidden="true">
-                                ·
-                              </span>
-                              <span className={cx(scrubberStyles, 'time-anchor-count')} aria-hidden="true">
-                                {m.locatedCount}
-                              </span>
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
+                        {overflowAnchors.map((m) => (
+                          <button
+                            key={m.year}
+                            type="button"
+                            className={cx(
+                              scrubberStyles,
+                              `time-more-year-item${activeYear === m.year ? ' active' : ''}`
+                            )}
+                            onClick={() => {
+                              selectYear(m.year, false);
+                              setMoreYearsOpen(false);
+                              onboarding?.recordSignal('map_or_time_interact');
+                            }}
+                            aria-label={`${m.label}: ${m.locatedCount} located of ${m.aliveCount} alive in ${m.year}`}
+                            title={`${m.year}: ${m.locatedCount} located of ${m.aliveCount} alive in ${m.year}`}
+                          >
+                            <span className={cx(scrubberStyles, 'time-anchor-year')}>{m.label}</span>
+                            <span className={cx(scrubberStyles, 'time-anchor-sep')} aria-hidden="true">
+                              ·
+                            </span>
+                            <span className={cx(scrubberStyles, 'time-anchor-count')} aria-hidden="true">
+                              {m.locatedCount}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
-            )}
+            </div>
+          )}
 
-            {rawSnapshot && (rawSnapshot.lanes.length > 0 || hasTimelineFilters) && (
-              <div className={cx(scrubberStyles, 'time-filter-row')}>
-                <div
-                  className={cx(scrubberStyles, 'time-filter-pills')}
-                  role="group"
-                  aria-label="Filter timeline entries"
-                >
-                  {(
-                    [
-                      ['all', 'All records'],
-                      ['milestones', `In ${activeYear}`],
-                      ['residence', 'Residences'],
-                      ['cited', 'Cited only'],
-                      ['context', 'Local news'],
-                    ] as const
-                  ).map(([catId, label]) => (
-                    <button
-                      key={catId}
-                      type="button"
-                      aria-pressed={category === catId}
-                      className={cx(scrubberStyles, `time-filter-pill${category === catId ? ' active' : ''}`)}
-                      onClick={() => {
-                        commitTimeQuery({ category: catId }, false);
-                      }}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-
-                {(availableErasInYear.length > 1 || era !== 'all') && (
-                  <select
-                    className={cx(scrubberStyles, 'time-era-select')}
-                    aria-label="Filter timeline by migration era"
-                    value={era}
-                    onChange={(e) => {
-                      commitTimeQuery({ era: e.target.value }, false);
+          {rawSnapshot && (rawSnapshot.lanes.length > 0 || hasTimelineFilters) && (
+            <div className={cx(scrubberStyles, 'time-filter-row')}>
+              <div
+                className={cx(scrubberStyles, 'time-filter-pills')}
+                role="group"
+                aria-label="Filter timeline entries"
+              >
+                {(
+                  [
+                    ['all', 'All records'],
+                    ['milestones', `In ${activeYear}`],
+                    ['residence', 'Residences'],
+                    ['cited', 'Cited only'],
+                    ['context', 'Local news'],
+                  ] as const
+                ).map(([catId, label]) => (
+                  <button
+                    key={catId}
+                    type="button"
+                    aria-pressed={category === catId}
+                    className={cx(scrubberStyles, `time-filter-pill${category === catId ? ' active' : ''}`)}
+                    onClick={() => {
+                      commitTimeQuery({ category: catId }, false);
                     }}
                   >
-                    <option value="all">All Eras</option>
-                    {availableErasInYear.map((opt) => (
-                      <option key={opt.id} value={opt.id}>
-                        {opt.label} ({opt.count})
-                      </option>
-                    ))}
-                  </select>
-                )}
+                    {label}
+                  </button>
+                ))}
               </div>
-            )}
-          </div>
+
+              {(availableErasInYear.length > 1 || era !== 'all') && (
+                <select
+                  className={cx(scrubberStyles, 'time-era-select')}
+                  aria-label="Filter timeline by migration era"
+                  value={era}
+                  onChange={(e) => {
+                    commitTimeQuery({ era: e.target.value }, false);
+                  }}
+                >
+                  <option value="all">All Eras</option>
+                  {availableErasInYear.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label} ({opt.count})
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          )}
         </div>
 
         {loading && <p className={cx(controlStyles, 'empty-ring-note')}>Loading archival snapshot…</p>}
@@ -883,15 +916,15 @@ export const TimePage: React.FC = () => {
                 {snapshot.lanes.map((lane) => (
                   <article key={lane.place.id} className={cx(timeStyles, 'time-lane')}>
                     <div className={cx(timeStyles, 'time-lane-header')}>
-                      <div>
+                      <div className={cx(timeStyles, 'time-lane-title-row')}>
                         <h2 className={cx(timeStyles, 'time-lane-place')}>
                           <Link to={`/place/${lane.place.slug}`}>{lane.place.name}</Link>
                         </h2>
-                        <div className={cx(timeStyles, 'time-lane-sub')}>{lane.place.full_name}</div>
+                        <div className={cx(timeStyles, 'time-lane-meta')}>
+                          <span>{formatCountWithUnit(lane.people.length, 'relative')}</span>
+                        </div>
                       </div>
-                      <div className={cx(timeStyles, 'time-lane-meta')}>
-                        <span>{formatCountWithUnit(lane.people.length, 'relative')}</span>
-                      </div>
+                      <div className={cx(timeStyles, 'time-lane-sub')}>{lane.place.full_name}</div>
                     </div>
 
                     <div className={cx(timeStyles, 'time-lane-body')}>

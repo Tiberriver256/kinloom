@@ -460,3 +460,71 @@ describe('TimePage mobile milestone sheet dialog and category filter pills', () 
     expect(jumpBtn?.getAttribute('aria-expanded')).toBe('false');
   });
 });
+
+describe('TimePage mobile bottom sheet scroll lock, filter indicator, and lane title row', () => {
+  it('locks and restores document scroll on mobile when opening/closing the year sheet and surfaces Filtered state on the dock trigger', () => {
+    const prevInnerWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true, writable: true });
+    document.documentElement.style.overflow = '';
+    document.body.style.overflow = '';
+
+    try {
+      const container = mountEl(
+        <MemoryRouter initialEntries={['/time?year=1880']}>
+          <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={TIME_BUNDLE}>
+            <TimePage />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+
+      const jumpBtn = container.querySelector<HTMLButtonElement>('[aria-controls="time-anchor-sheet"]');
+      expect(jumpBtn).not.toBeNull();
+      expect(jumpBtn?.textContent).not.toContain('Filtered');
+      expect(document.documentElement.style.overflow).toBe('');
+      expect(document.body.style.overflow).toBe('');
+
+      act(() => {
+        jumpBtn?.click();
+      });
+      expect(document.documentElement.style.overflow).toBe('hidden');
+      expect(document.body.style.overflow).toBe('hidden');
+
+      // Activate a category filter and verify the dock trigger reflects active filter state
+      const residencesBtn = [
+        ...container.querySelectorAll<HTMLButtonElement>(
+          '[role="group"][aria-label="Filter timeline entries"] button'
+        ),
+      ].find((b) => b.textContent?.trim() === 'Residences');
+      act(() => {
+        residencesBtn?.click();
+      });
+      expect(jumpBtn?.className).toContain('has-active-filter');
+      expect(jumpBtn?.textContent).toContain('Filtered');
+
+      // Closing the sheet restores document scroll overflow
+      const closeBtn = [
+        ...container.querySelectorAll<HTMLButtonElement>('#time-anchor-sheet button'),
+      ].find((b) => b.textContent?.trim() === 'Close');
+      act(() => {
+        closeBtn?.click();
+      });
+      expect(document.documentElement.style.overflow).toBe('');
+      expect(document.body.style.overflow).toBe('');
+
+      // Lane header pairs place heading and relative count in title row with full-width subtitle below
+      const firstHeader = container.querySelector('[class*="time-lane-header"]');
+      const titleRow = firstHeader?.querySelector('[class*="time-lane-title-row"]');
+      expect(titleRow?.querySelector('h2[class*="time-lane-place"]')).not.toBeNull();
+      expect(titleRow?.querySelector('[class*="time-lane-meta"]')).not.toBeNull();
+      expect(firstHeader?.querySelector(':scope > [class*="time-lane-sub"]')).not.toBeNull();
+    } finally {
+      Object.defineProperty(window, 'innerWidth', {
+        value: prevInnerWidth,
+        configurable: true,
+        writable: true,
+      });
+      document.documentElement.style.overflow = '';
+      document.body.style.overflow = '';
+    }
+  });
+});
