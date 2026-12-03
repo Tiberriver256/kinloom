@@ -47,7 +47,7 @@ export const PersonMediaSection: React.FC<PersonMediaSectionProps> = ({
       id="person-media"
       className={cx(mediaGalleryStyles, 'person-media-section')}
       aria-label={KINLOOM_VOCABULARY.person.photosAndDocumentsAria}
-      style={{ scrollMarginTop: 'calc(var(--shell-chrome-offset, var(--topbar-height)) + 16px)' }}
+      style={{ scrollMarginTop: 'calc(var(--topbar-visible-offset, var(--topbar-height)) + 16px)' }}
     >
       <div className={cx(mediaGalleryStyles, 'person-media-header')}>
         <h2>{KINLOOM_VOCABULARY.person.photosAndDocumentsHeading}</h2>
@@ -213,7 +213,12 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
           cx(mediaGalleryStyles, 'media-lightbox-card')
         )}
       >
-        <div className={cx(overlayStyles, 'scan-lightbox-header')}>
+        <div
+          className={joinClasses(
+            cx(overlayStyles, 'scan-lightbox-header'),
+            cx(mediaGalleryStyles, 'media-lightbox-header')
+          )}
+        >
           <div className={cx(mediaGalleryStyles, 'media-lightbox-meta-head')}>
             <span
               className={cx(
@@ -243,7 +248,13 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
                   setZoomedMediaId(isZoomed ? null : activeLightboxMedia.id);
                 }}
               >
-                {isZoomed ? '100%' : 'Zoom +'}
+                {isZoomed ? (
+                  '100%'
+                ) : (
+                  <>
+                    <span className={cx(mediaGalleryStyles, 'media-lightbox-btn-text')}>Zoom </span>+
+                  </>
+                )}
               </button>
             )}
             {lightbox.kind === 'gallery' && personMedia.length > 1 && (
@@ -259,7 +270,7 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
                     stepGallery('prev');
                   }}
                 >
-                  ← Prev
+                  ←<span className={cx(mediaGalleryStyles, 'media-lightbox-btn-text')}> Prev</span>
                 </button>
                 <button
                   type="button"
@@ -272,7 +283,7 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
                     stepGallery('next');
                   }}
                 >
-                  Next →
+                  <span className={cx(mediaGalleryStyles, 'media-lightbox-btn-text')}>Next </span>→
                 </button>
               </>
             )}
@@ -281,13 +292,13 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
               type="button"
               className={joinClasses(
                 cx(controlStyles, 'pill-btn'),
-                cx(mediaGalleryStyles, 'media-lightbox-ctrl-btn')
+                cx(mediaGalleryStyles, 'media-lightbox-ctrl-btn media-lightbox-close-btn')
               )}
               onClick={() => {
                 onSetLightbox({ kind: 'closed' });
               }}
             >
-              Close [Esc]
+              Close<span className={cx(mediaGalleryStyles, 'media-lightbox-kbd-hint')}> [Esc]</span>
             </button>
           </div>
         </div>

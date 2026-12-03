@@ -106,7 +106,7 @@
 }
 
 :global(.person-timeline-section) {
-  scroll-margin-top: calc(var(--shell-chrome-offset, var(--topbar-height)) + 16px);
+  scroll-margin-top: calc(var(--topbar-visible-offset, var(--topbar-height)) + 16px);
 }
 
 .person-timeline-header {
@@ -372,7 +372,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 8px;
+  gap: 6px 8px;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   font-size: var(--text-xs);
@@ -612,7 +612,7 @@
 
   .person-header {
     padding: 0 0 10px;
-    margin-bottom: 12px;
+    margin-bottom: 10px;
   }
 
   .person-header h1 {
@@ -620,7 +620,7 @@
   }
 
   .person-header-actions {
-    gap: 6px 10px;
+    gap: 4px 10px;
     width: 100%;
   }
 
@@ -628,7 +628,7 @@
     display: inline-flex;
     align-items: center;
     min-height: var(--control-height-touch);
-    padding: 6px 4px;
+    padding: 4px 2px;
     font-size: var(--text-xs);
     white-space: nowrap;
   }
@@ -636,7 +636,8 @@
   /* Keep button action affordance visually distinct from underlined navigation links */
   .person-export-gedcom-btn {
     min-height: var(--control-height-touch);
-    padding: 0 10px;
+    padding: 0 8px;
+    gap: 4px;
     border: var(--border-width-thin) solid var(--border-decorative);
     border-radius: var(--radius-control);
     background: var(--surface-subtle);
@@ -648,14 +649,62 @@
     white-space: nowrap;
   }
 
+  .person-export-gedcom-verb {
+    display: none;
+  }
+
+  .person-section-jump-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    gap: 12px;
+    padding: 4px 16px 4px 0;
+    margin-bottom: 10px;
+    mask-image: linear-gradient(to right, black 90%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, black 90%, transparent 100%);
+  }
+
+  .person-section-jump-bar::-webkit-scrollbar {
+    display: none;
+  }
+
   .person-section-jump-link {
+    flex-shrink: 0;
     display: inline-flex;
     align-items: center;
     min-height: var(--control-height-touch);
-    padding: 6px 6px;
+    padding: 4px 4px;
   }
 
-  .person-family-chip,
+  .person-family-strip {
+    margin-top: 10px;
+    padding-top: 8px;
+    gap: 5px;
+  }
+
+  .person-family-row {
+    gap: 2px 8px;
+  }
+
+  .person-family-chips {
+    gap: 4px 12px;
+  }
+
+  .person-family-chips .person-family-chip {
+    position: relative;
+    min-height: 28px;
+    padding: 2px 0;
+    line-height: 1.35;
+    align-items: baseline;
+  }
+
+  .person-family-chips .person-family-chip::after {
+    content: "";
+    position: absolute;
+    inset: -8px -4px;
+  }
+
   .person-family-add-btn {
     min-height: var(--control-height-touch);
     align-items: center;

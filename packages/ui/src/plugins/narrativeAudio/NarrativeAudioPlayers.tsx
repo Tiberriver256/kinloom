@@ -266,7 +266,15 @@ export const NarrativeAudioMarginBar: React.FC<{ readonly track: ActiveNarrative
               audio.seekTrack(track, inNotes ? 0 : notesStart, true);
             }}
           >
-            {inNotes ? labels.returnLabel : `↪ Editor's notes ${notesStartLabel}`}
+            {inNotes ? (
+              labels.returnLabel
+            ) : (
+              <>
+                ↪ <span className={cx(audioPluginStyles, 'narrative-audio-label-full')}>Editor's </span>
+                <span className={cx(audioPluginStyles, 'narrative-audio-notes-word')}>notes</span>{' '}
+                {notesStartLabel}
+              </>
+            )}
           </button>
         )}
 
@@ -282,7 +290,10 @@ export const NarrativeAudioMarginBar: React.FC<{ readonly track: ActiveNarrative
             aria-label={`Download ${download.formatLabel} for ${track.narrativeTitle}`}
           >
             <DownloadIcon />
-            <span>Download {download.formatLabel}</span>
+            <span>
+              <span className={cx(audioPluginStyles, 'narrative-audio-label-full')}>Download </span>
+              {download.formatLabel}
+            </span>
           </a>
         )}
       </div>

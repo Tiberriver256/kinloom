@@ -524,4 +524,27 @@
   .folio-metrics {
     text-align: left;
   }
+
+  .source-tag {
+    margin-top: 10px;
+    padding-top: 6px;
+  }
+
+  .source-toggle {
+    min-height: var(--control-height-touch);
+    padding: 4px 0;
+    border-bottom: none;
+  }
+
+  .source-tag :global(.source-read-btn) {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--control-height-touch);
+    padding: 0 10px;
+    border: var(--border-width-thin) solid var(--border-decorative);
+    border-radius: var(--radius-control);
+    background: var(--surface-subtle);
+    color: var(--radar-copresence);
+    white-space: nowrap;
+  }
 }

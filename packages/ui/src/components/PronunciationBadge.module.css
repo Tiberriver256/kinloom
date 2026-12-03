@@ -598,11 +598,17 @@
 /* Responsive overrides */
 
 @media (max-width: 768px) {
+  :global(.person-pronunciation-row),
+  :global(.place-pronunciation-row) {
+    gap: 4px 6px;
+    margin: 2px 0 4px;
+  }
+
   .pronunciation-badge {
     display: inline-flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
+    gap: 4px 6px;
     max-width: 100%;
   }
 
@@ -614,14 +620,33 @@
     display: inline-flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 4px 6px;
     max-width: 100%;
   }
 
   .pronunciation-details-toggle {
+    position: relative;
     display: inline-flex;
-    min-height: var(--control-height-touch);
-    padding: 0 11px;
+    align-items: center;
+    gap: 3px;
+    min-height: 28px;
+    padding: 2px 6px;
+    border: var(--border-width-thin) solid transparent;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-secondary);
+  }
+
+  .pronunciation-details-toggle::after {
+    content: "";
+    position: absolute;
+    inset: -8px -4px;
+  }
+
+  .pronunciation-details-toggle:global(.is-open) {
+    border-color: var(--border-decorative);
+    background: var(--surface-linen);
+    color: var(--accent-primary);
   }
 
   .pronunciation-variant-btn {

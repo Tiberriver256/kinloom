@@ -367,9 +367,55 @@ button.media-lightbox-ctrl-btn:active:not(:disabled) {
   }
 }
 
+@media (max-width: 768px), (pointer: coarse) {
+  .media-lightbox-kbd-hint {
+    display: none;
+  }
+}
+
 @media (max-width: 768px) {
   button.person-media-show-all-btn {
     min-height: var(--control-height-touch);
+  }
+
+  .media-kind-badge {
+    top: 7px;
+    left: 7px;
+    padding: 2px 6px;
+  }
+
+  .media-lightbox-header {
+    padding: 6px 10px;
+    gap: 6px;
+    flex-wrap: nowrap;
+  }
+
+  .media-lightbox-meta-head {
+    gap: 6px;
+    flex-wrap: nowrap;
+    min-width: 0;
+  }
+
+  .media-lightbox-nav {
+    gap: 4px;
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+  }
+
+  .media-lightbox-btn-text {
+    display: none;
+  }
+
+  button.media-lightbox-ctrl-btn {
+    padding: 0 6px;
+    min-width: var(--control-height-touch);
+    min-height: var(--control-height-touch);
+    justify-content: center;
+    white-space: nowrap;
+  }
+
+  button.media-lightbox-close-btn {
+    padding: 0 8px;
   }
 }
 

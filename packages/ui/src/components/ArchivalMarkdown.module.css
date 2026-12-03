@@ -58,11 +58,14 @@
 }
 
 .archival-footnote-ref {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 1px 3px;
-  margin: 0;
+  min-width: auto;
+  min-height: auto;
+  padding: 1px 4px;
+  margin: 0 1px;
   background: transparent;
   border: var(--border-width-thin) solid transparent;
   border-radius: var(--radius-control);
@@ -295,9 +298,15 @@
 
 @media (pointer: coarse), (max-width: 768px) {
   .archival-footnote-ref {
-    min-width: var(--control-height-touch);
-    min-height: var(--control-height-touch);
-    padding: 10px 8px;
-    margin: -12px 0;
+    min-width: auto;
+    min-height: auto;
+    padding: 1px 4px;
+    margin: 0 1px;
+  }
+
+  .archival-footnote-ref::after {
+    content: "";
+    position: absolute;
+    inset: -14px -12px;
   }
 }

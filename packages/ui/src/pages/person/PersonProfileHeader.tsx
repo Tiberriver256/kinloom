@@ -235,9 +235,11 @@ export const PersonProfileHeader: React.FC<PersonProfileHeaderProps> = ({
               cx(personStyles, 'person-export-gedcom-btn')
             )}
             onClick={onExportGedcom}
+            aria-label="Export GEDCOM"
             title={`Download family tree file for ${person.full_name}`}
           >
-            <span aria-hidden="true">↓</span> Export GEDCOM
+            <span aria-hidden="true">↓</span>{' '}
+            <span className={cx(personStyles, 'person-export-gedcom-verb')}>Export </span>GEDCOM
           </button>
         </div>
       </div>

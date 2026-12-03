@@ -580,6 +580,26 @@
   }
 }
 
+@media (max-width: 420px) {
+  .narrative-audio-bar-controls {
+    gap: 5px;
+    flex-wrap: nowrap;
+  }
+
+  .narrative-audio-pill {
+    padding: 4px 8px;
+    white-space: nowrap;
+  }
+
+  .narrative-audio-label-full {
+    display: none;
+  }
+
+  .narrative-audio-notes-word {
+    text-transform: capitalize;
+  }
+}
+
 @media (pointer: coarse), (max-width: 768px) {
   .narrative-audio-pill {
     min-width: 44px;
@@ -587,13 +607,6 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-  }
-
-  :global(.archival-footnote-ref) {
-    min-width: var(--control-height-touch);
-    min-height: var(--control-height-touch);
-    padding: 10px 8px;
-    margin: -12px 0;
   }
 }
 
