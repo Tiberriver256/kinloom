@@ -86,17 +86,17 @@ export function useDialogFocusTrap<T extends HTMLElement = HTMLDialogElement>({
     const focusInitial = (): void => {
       const explicitTarget = initialFocusRef?.current;
       if (explicitTarget && container.contains(explicitTarget) && isElementVisible(explicitTarget)) {
-        explicitTarget.focus();
+        explicitTarget.focus({ preventScroll: true });
         return;
       }
       const focusables = getFocusableElements(container);
       if (focusables.length > 0) {
-        focusables[0]?.focus();
+        focusables[0]?.focus({ preventScroll: true });
       } else {
         if (!container.hasAttribute('tabindex')) {
           container.setAttribute('tabindex', '-1');
         }
-        container.focus();
+        container.focus({ preventScroll: true });
       }
     };
 
@@ -118,7 +118,7 @@ export function useDialogFocusTrap<T extends HTMLElement = HTMLDialogElement>({
         const focusables = getFocusableElements(container);
         if (focusables.length === 0) {
           event.preventDefault();
-          container.focus();
+          container.focus({ preventScroll: true });
           return;
         }
         const [first] = focusables;
@@ -128,11 +128,11 @@ export function useDialogFocusTrap<T extends HTMLElement = HTMLDialogElement>({
         if (event.shiftKey) {
           if (!active || !container.contains(active) || active === first) {
             event.preventDefault();
-            last?.focus();
+            last?.focus({ preventScroll: true });
           }
         } else if (!active || !container.contains(active) || active === last) {
           event.preventDefault();
-          first?.focus();
+          first?.focus({ preventScroll: true });
         }
       }
     };
@@ -146,7 +146,7 @@ export function useDialogFocusTrap<T extends HTMLElement = HTMLDialogElement>({
         activeDialogStack.splice(stackIdx, 1);
       }
       if (previousFocus?.isConnected) {
-        previousFocus.focus();
+        previousFocus.focus({ preventScroll: true });
       }
     };
   }, [open, initialFocusRef]);
@@ -186,6 +186,6 @@ export function focusPrimaryDialogInput(
   if (!firstInput || firstInput.hasAttribute('disabled')) {
     return false;
   }
-  firstInput.focus();
+  firstInput.focus({ preventScroll: true });
   return true;
 }

@@ -94,6 +94,17 @@ function getVisibleMenuControls(container: HTMLElement | null): HTMLElement[] {
   );
 }
 
+function isFocusVisibleElement(el: EventTarget | null): boolean {
+  if (!(el instanceof HTMLElement)) {
+    return false;
+  }
+  try {
+    return el.matches(':focus-visible');
+  } catch {
+    return false;
+  }
+}
+
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 const MOBILE_TOPBAR_AUTOHIDE_MAX_WIDTH = 1023;
@@ -302,12 +313,15 @@ export const ExplorerTopBar: React.FC = () => {
     if (!headerEl) {
       return undefined;
     }
-    const handleFocusIn = (): void => {
-      setHeaderFocused(true);
+    const handleFocusIn = (event: FocusEvent): void => {
+      setHeaderFocused(isFocusVisibleElement(event.target));
     };
     const handleFocusOut = (event: FocusEvent): void => {
-      if (!headerEl.contains(event.relatedTarget as Node | null)) {
+      const next = event.relatedTarget as Node | null;
+      if (!headerEl.contains(next)) {
         setHeaderFocused(false);
+      } else {
+        setHeaderFocused(isFocusVisibleElement(next));
       }
     };
     headerEl.addEventListener('focusin', handleFocusIn);
@@ -319,8 +333,11 @@ export const ExplorerTopBar: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (!isOverlayOrMenuOpen && headerRef.current && !headerRef.current.contains(document.activeElement)) {
-      setHeaderFocused(false);
+    if (!isOverlayOrMenuOpen && headerRef.current) {
+      const active = document.activeElement;
+      if (!headerRef.current.contains(active) || !isFocusVisibleElement(active)) {
+        setHeaderFocused(false);
+      }
     }
   }, [isOverlayOrMenuOpen]);
 
@@ -446,17 +463,19 @@ export const ExplorerTopBar: React.FC = () => {
       return undefined;
     }
     const initialItems = getVisibleMenuControls(accountDropdownRef.current);
-    initialItems[0]?.focus();
+    initialItems[0]?.focus({ preventScroll: true });
     const onPointerDown = (event: PointerEvent): void => {
       if (accountMenuRef.current && !accountMenuRef.current.contains(event.target as Node)) {
         setAccountOpen(false);
+        accountTriggerRef.current?.blur();
+        setHeaderFocused(false);
       }
     };
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') {
         event.preventDefault();
         setAccountOpen(false);
-        accountTriggerRef.current?.focus();
+        accountTriggerRef.current?.focus({ preventScroll: true });
         return;
       }
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -911,10 +930,15 @@ export const ExplorerTopBar: React.FC = () => {
                     ? `Account menu (${activeOverflowSection.label})`
                     : `Account menu for ${memberLabel}`
                 }
-                onClick={() => {
+                onClick={(event) => {
                   setMoreOpen(false);
                   setGuideOpen(false);
-                  setAccountOpen((open) => !open);
+                  const closing = accountOpen;
+                  setAccountOpen(!closing);
+                  if (closing && event.detail > 0) {
+                    accountTriggerRef.current?.blur();
+                    setHeaderFocused(false);
+                  }
                 }}
               >
                 <span className={cx(wikiChromeStyles, 'topbar-account-avatar')} aria-hidden="true">
@@ -954,10 +978,15 @@ export const ExplorerTopBar: React.FC = () => {
                 title={
                   activeOverflowSection ? `Archive menu (${activeOverflowSection.label})` : 'Archive menu'
                 }
-                onClick={() => {
+                onClick={(event) => {
                   setMoreOpen(false);
                   setGuideOpen(false);
-                  setAccountOpen((open) => !open);
+                  const closing = accountOpen;
+                  setAccountOpen(!closing);
+                  if (closing && event.detail > 0) {
+                    accountTriggerRef.current?.blur();
+                    setHeaderFocused(false);
+                  }
                 }}
               >
                 <svg
@@ -1170,7 +1199,7 @@ export const ExplorerTopBar: React.FC = () => {
                     >
                       <div className={cx(wikiChromeStyles, 'topbar-account-divider')} role="separator" />
                       <div
-                        className={cx(wikiChromeStyles, 'topbar-theme-group')}
+                        className={cx(wikiChromeStyles, 'topbar-menu-group')}
                         role="group"
                         aria-label="Guide and help"
                       >
@@ -1270,11 +1299,12 @@ export const ExplorerTopBar: React.FC = () => {
                       </div>
                       {(
                         [
-                          { value: 'light', label: 'Light', ariaLabel: 'Light theme' },
-                          { value: 'dark', label: 'Dark', ariaLabel: 'Dark theme' },
+                          { value: 'light', label: 'Light', hint: null, ariaLabel: 'Light theme' },
+                          { value: 'dark', label: 'Dark', hint: null, ariaLabel: 'Dark theme' },
                           {
                             value: 'system',
-                            label: `System (${systemTheme})`,
+                            label: 'System',
+                            hint: ` (${systemTheme})`,
                             ariaLabel: `System theme (currently ${systemTheme})`,
                           },
                         ] as const
@@ -1296,7 +1326,14 @@ export const ExplorerTopBar: React.FC = () => {
                           <span className={cx(wikiChromeStyles, 'topbar-theme-check')} aria-hidden="true">
                             {preference === option.value ? '●' : '○'}
                           </span>
-                          <span>{option.label}</span>
+                          <span>
+                            {option.label}
+                            {option.hint && (
+                              <span className={cx(wikiChromeStyles, 'topbar-theme-system-hint')}>
+                                {option.hint}
+                              </span>
+                            )}
+                          </span>
                         </button>
                       ))}
                     </div>
@@ -1486,6 +1523,8 @@ export const ExplorerTopBar: React.FC = () => {
           data-testid="mobile-menu-scrim"
           onClick={() => {
             setAccountOpen(false);
+            accountTriggerRef.current?.blur();
+            setHeaderFocused(false);
           }}
         />
       )}

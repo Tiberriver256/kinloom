@@ -851,10 +851,16 @@ describe('PersonPage biography narratives and plain-English copy', () => {
         menuBtn?.click();
       });
       expect(header.getAttribute('data-hidden')).toBe('false');
+      // Closing the mobile menu via pointer/click must not keep headerFocused stuck true
       act(() => {
-        menuBtn?.click();
-        menuBtn?.blur();
+        menuBtn?.focus();
+        menuBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
       });
+      setViewport(390, 1620);
+      act(() => {
+        window.dispatchEvent(new Event('scroll'));
+      });
+      expect(header.getAttribute('data-hidden')).toBe('true');
 
       // When a DirectoryJumpStrip sentinel is still below viewport top (> 0), keep topbar visible to prevent a blank gap
       const sentinel = document.createElement('div');

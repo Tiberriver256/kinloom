@@ -214,7 +214,9 @@
 
 .topbar-account-item:global(.active) {
   background: var(--surface-linen);
-  color: var(--surface-header);
+  color: var(--radar-copresence);
+  font-weight: 600;
+  box-shadow: inset 3px 0 0 var(--radar-copresence);
 }
 
 .topbar-account-item:global(.is-danger) {
@@ -227,6 +229,7 @@
   background: var(--border-decorative);
 }
 
+.topbar-menu-group,
 .topbar-theme-group {
   display: flex;
   flex-direction: column;
@@ -537,12 +540,49 @@
   }
 
   .topbar-account-menu {
-    right: 0;
+    position: fixed;
+    top: calc(var(--topbar-height, 98px) + 4px);
+    right: 10px;
     left: auto;
-    max-width: calc(100vw - 24px);
+    width: min(272px, calc(100vw - 20px));
+    max-width: calc(100vw - 20px);
+    max-height: calc(100vh - var(--topbar-height, 98px) - 20px);
+    /* biome-ignore lint/suspicious/noDuplicateProperties: 100vh fallback before 100dvh */
+    max-height: calc(100dvh - var(--topbar-height, 98px) - 20px);
+    overflow-y: auto;
   }
 
   .topbar-account-item {
     min-height: var(--control-height-touch);
+  }
+
+  .topbar-theme-group {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px;
+  }
+
+  .topbar-theme-group .topbar-theme-group-label {
+    grid-column: 1 / -1;
+  }
+
+  .topbar-theme-option {
+    min-height: 44px;
+    justify-content: center;
+    padding: 6px 4px;
+    gap: 4px;
+    text-align: center;
+    border: var(--border-width-thin) solid var(--border-decorative);
+    border-radius: var(--radius-control);
+    font-size: var(--text-2xs);
+  }
+
+  .topbar-theme-option:global(.active) {
+    border-color: var(--radar-copresence);
+    box-shadow: none;
+  }
+
+  .topbar-theme-system-hint {
+    display: none;
   }
 }

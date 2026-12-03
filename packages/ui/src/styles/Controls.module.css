@@ -153,6 +153,16 @@ dialog[open] {
   cursor: not-allowed;
 }
 
+:global(html[data-theme="dark"]) .pill-btn:disabled {
+  opacity: 0.58;
+}
+
+@media (prefers-color-scheme: dark) {
+  :global(html:not([data-theme="light"])) .pill-btn:disabled {
+    opacity: 0.58;
+  }
+}
+
 select.pill-btn {
   border: var(--border-width-thin) solid var(--border-control);
   border-radius: var(--radius-control);
@@ -330,6 +340,11 @@ select.pill-btn optgroup {
     padding: 0;
     display: inline-flex;
     align-items: center;
+    justify-content: center;
+  }
+
+  .empty-state-notice-action > * {
+    width: 100%;
     justify-content: center;
   }
 }

@@ -505,6 +505,20 @@ dialog:global(.global-search-backdrop)::after {
 }
 
 @media (max-width: 760px) {
+  dialog:global(.global-search-backdrop) {
+    padding: 12px 10px calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .global-search-card {
+    max-height: calc(100vh - 24px);
+    /* biome-ignore lint/suspicious/noDuplicateProperties: 100vh fallback before 100dvh */
+    max-height: calc(100dvh - 24px);
+  }
+
+  .global-search-body {
+    padding-bottom: 16px;
+  }
+
   .global-search-close-btn {
     min-height: var(--control-height-touch);
     display: inline-flex;

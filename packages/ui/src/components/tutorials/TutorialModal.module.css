@@ -625,8 +625,7 @@
   }
 
   .tutorial-desc {
-    font-size: var(--text-xs);
-    line-height: 1.35;
+    display: none;
   }
 
   .tutorial-mobile-picker-bar {
@@ -660,18 +659,20 @@
   .tutorial-rail {
     display: none;
     position: absolute;
-    top: 0;
-    left: 0;
-    right: 0;
+    inset: 0;
     z-index: 4;
     border-right: none;
-    border-bottom: var(--border-width-thin) solid var(--border-control);
-    box-shadow: var(--shadow-active);
-    max-height: min(72%, 320px);
+    border-bottom: none;
+    max-height: 100%;
+    overflow-y: auto;
   }
 
   .tutorial-rail.is-mobile-open {
     display: flex;
+    inset: 0;
+    max-height: 100%;
+    border-bottom: none;
+    overflow-y: auto;
   }
 
   .tutorial-stage {
@@ -714,8 +715,26 @@
   }
 
   .tutorial-first-login-bar {
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: space-between;
     padding-top: 4px;
-    gap: 4px 8px;
+    gap: 8px;
+  }
+
+  .tutorial-suppress-label {
+    flex: 1 1 auto;
+    min-width: 0;
+    gap: 6px;
+    font-size: var(--text-2xs);
+    line-height: 1.25;
+  }
+
+  .tutorial-skip-link-btn {
+    flex-shrink: 0;
+    white-space: nowrap;
+    padding: 4px 8px;
+    font-size: var(--text-2xs);
   }
 }
 
