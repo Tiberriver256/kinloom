@@ -394,6 +394,14 @@
 }
 
 @media (max-width: 720px) {
+  .diag-dl {
+    align-items: center;
+  }
+
+  .diag-dl dt {
+    align-self: center;
+  }
+
   .diag-changelog-link,
   .diag-inline-copy {
     min-height: var(--control-height-touch);

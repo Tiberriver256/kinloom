@@ -221,9 +221,12 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
         { replace: true, clearHash: true }
       );
       if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
-        const sentinel = navSentinelRef.current;
-        const navBar = navBarRef.current;
-        if (sentinel && navBar) {
+        const scrollToTabTop = (): void => {
+          const sentinel = navSentinelRef.current;
+          const navBar = navBarRef.current;
+          if (!sentinel || !navBar) {
+            return;
+          }
           const computedTop =
             typeof window.getComputedStyle === 'function'
               ? Number.parseFloat(window.getComputedStyle(navBar).top)
@@ -246,9 +249,17 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
           const sentinelTop = sentinel.getBoundingClientRect().top;
           if (sentinelTop < fullTopbarHeight) {
             const sentinelAbsTop = sentinelTop + window.scrollY;
-            const targetScrollY = Math.max(0, Math.round(sentinelAbsTop - fullTopbarHeight - 8));
+            const targetScrollY =
+              sentinelAbsTop <= fullTopbarHeight + 220
+                ? 0
+                : Math.max(0, Math.round(sentinelAbsTop - fullTopbarHeight));
             window.scrollTo({ top: targetScrollY, behavior: scrollBehaviorForMotion() });
           }
+        };
+        if (typeof window.requestAnimationFrame === 'function') {
+          window.requestAnimationFrame(scrollToTabTop);
+        } else {
+          scrollToTabTop();
         }
       }
     },

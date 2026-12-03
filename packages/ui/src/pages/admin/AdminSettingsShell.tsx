@@ -202,15 +202,13 @@ export const AdminSettingsShell: React.FC<AdminSettingsShellProps> = ({
         className={panelClass}
         hidden={isTabbed && activeTab !== 'system'}
       >
-        <div id="diagnostics">
-          <SystemDiagnosticsSection
-            report={diagnostics}
-            loading={diagnosticsLoading}
-            error={diagnosticsError}
-            supported={diagnosticsSupported}
-            onRefresh={onRefreshDiagnostics}
-          />
-        </div>
+        <SystemDiagnosticsSection
+          report={diagnostics}
+          loading={diagnosticsLoading}
+          error={diagnosticsError}
+          supported={diagnosticsSupported}
+          onRefresh={onRefreshDiagnostics}
+        />
         <AdminDocsSection
           docs={docs}
           loading={docsLoading}

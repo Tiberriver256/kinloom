@@ -383,7 +383,7 @@ describe('AdminPage structured tab navigation & URL state (#128)', () => {
 
       // Simulate scrolling past the sticky tab bar sentinel
       Object.defineProperty(window, 'scrollY', { configurable: true, value: 420 });
-      vi.spyOn(sentinel as HTMLElement, 'getBoundingClientRect').mockReturnValue({
+      const sentinelRectSpy = vi.spyOn(sentinel as HTMLElement, 'getBoundingClientRect').mockReturnValue({
         top: -120,
         bottom: -120,
         left: 0,
@@ -404,20 +404,45 @@ describe('AdminPage structured tab navigation & URL state (#128)', () => {
       act(() => {
         updatesTab?.click();
       });
-      expect(windowScrollToSpy).toHaveBeenCalledWith(expect.objectContaining({ top: 292 }));
+      expect(windowScrollToSpy).toHaveBeenCalledWith(expect.objectContaining({ top: 300 }));
 
-      // When the full topbar height is present, targetScrollY offsets by fullTopbarHeight + 8px
+      // When the full topbar height is present, targetScrollY offsets by fullTopbarHeight
       document.documentElement.style.setProperty('--topbar-height', '58px');
       const pluginsTab = c.querySelector<HTMLButtonElement>('#admin-tab-plugins');
       act(() => {
         pluginsTab?.click();
       });
-      expect(windowScrollToSpy).toHaveBeenLastCalledWith(expect.objectContaining({ top: 234 }));
+      expect(windowScrollToSpy).toHaveBeenLastCalledWith(expect.objectContaining({ top: 242 }));
+
+      // When the sentinel is within 220px of the topbar, scroll all the way to 0 so the banner is never half-clipped
+      Object.defineProperty(window, 'scrollY', { configurable: true, value: 260 });
+      sentinelRectSpy.mockReturnValue({
+        top: -40,
+        bottom: -40,
+        left: 0,
+        right: 390,
+        width: 390,
+        height: 0,
+        x: 0,
+        y: -40,
+        toJSON: () => ({}),
+      });
+      const systemTab = c.querySelector<HTMLButtonElement>('#admin-tab-system');
+      act(() => {
+        systemTab?.click();
+      });
+      expect(windowScrollToSpy).toHaveBeenLastCalledWith(expect.objectContaining({ top: 0 }));
+
+      // Ensure there is no duplicate id="diagnostics" element in the DOM
+      expect(c.querySelectorAll('#diagnostics').length).toBe(1);
 
       const here = dirname(fileURLToPath(import.meta.url));
       const css = readFileSync(resolve(here, 'AdminNavShell.module.css'), 'utf8');
       expect(css).toContain('transform: translateY(calc(-1 * var(--topbar-height)));');
       expect(css).toContain('.admin-nav-bar[data-stuck="true"]');
+      expect(css).toContain('@supports (animation-timeline: scroll(self inline))');
+      expect(css).toContain('.admin-nav-bar[data-overflowing="true"]');
+      expect(css).not.toContain('margin-inline 220ms');
       expect(css).toContain('margin-inline: -16px;');
       expect(css).toContain('@media (max-width: 680px)');
     } finally {
