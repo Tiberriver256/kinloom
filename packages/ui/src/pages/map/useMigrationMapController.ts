@@ -380,8 +380,15 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
         }, 0);
       };
 
+      const onUserCanvasInteract = (ev: { originalEvent?: unknown }): void => {
+        if (ev.originalEvent && !programmaticMoveRef.current) {
+          window.dispatchEvent(new CustomEvent('kinloom:canvas-interact'));
+        }
+      };
       map.on('style.load', onStyle);
       map.on('error', onError);
+      map.on('dragstart', onUserCanvasInteract);
+      map.on('zoomstart', onUserCanvasInteract);
 
       if (pendingBoundsRef.current) {
         const bounds = pendingBoundsRef.current;

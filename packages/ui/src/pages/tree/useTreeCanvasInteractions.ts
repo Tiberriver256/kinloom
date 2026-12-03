@@ -200,6 +200,9 @@ export function useTreeCanvasInteractions({
       if (activePointersRef.current.size === 2 && pinchStartRef.current) {
         const [p1, p2] = [...activePointersRef.current.values()];
         if (!p1 || !p2) return;
+        if (!didDragMoveRef.current) {
+          window.dispatchEvent(new CustomEvent('kinloom:canvas-interact'));
+        }
         didDragMoveRef.current = true;
         setDraggingState(false, true);
         const next = clampTransform(
@@ -234,6 +237,7 @@ export function useTreeCanvasInteractions({
         if (!didDragMoveRef.current && isDragMovement(dx, dy, threshold)) {
           didDragMoveRef.current = true;
           setDraggingState(true, true);
+          window.dispatchEvent(new CustomEvent('kinloom:canvas-interact'));
         }
 
         const samples = velocitySamplesRef.current;

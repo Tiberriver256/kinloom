@@ -493,7 +493,7 @@ export const MapPage: React.FC = () => {
 
   return (
     <div className={cx(mapStyles, 'map-shell')}>
-      <ExplorerTopBar />
+      <ExplorerTopBar canvasChromeCollapsible />
       <main
         id="main-content"
         className={joinClasses(cx(canvasSurfaceStyles, 'tree-page'), cx(mapStyles, 'map-page'))}

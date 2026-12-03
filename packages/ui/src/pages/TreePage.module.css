@@ -30,6 +30,23 @@ html:global(.tree-viewport-lock) body {
   flex: 0 0 auto;
 }
 
+@media (max-width: 1023px) {
+  .tree-shell-diagram,
+  .tree-shell-loom {
+    position: relative;
+    height: calc(100dvh - var(--auth-banner-height, 0px));
+  }
+
+  .tree-shell-diagram :global(.topbar),
+  .tree-shell-loom :global(.topbar) {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 40;
+  }
+}
+
 .tree-page-diagram {
   height: calc(100vh - var(--shell-chrome-offset, var(--topbar-height)));
   /* biome-ignore lint/suspicious/noDuplicateProperties: 100vh fallback before 100dvh */

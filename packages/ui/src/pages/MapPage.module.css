@@ -15,6 +15,43 @@
   flex: 0 0 auto;
 }
 
+@media (max-width: 1023px) {
+  .map-shell {
+    position: relative;
+  }
+
+  .map-shell :global(.topbar) {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 40;
+  }
+
+  .map-toolbar {
+    transform: translateY(var(--topbar-height));
+    transition:
+      transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+      left 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    will-change: transform;
+  }
+
+  :global(html[data-topbar-hidden="true"]) .map-toolbar {
+    transform: translateY(0);
+    left: 60px;
+  }
+
+  .map-shell :global(.topbar-canvas-reveal-btn) {
+    top: calc(16px + env(safe-area-inset-top, 0px));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .map-toolbar {
+    transition: none;
+  }
+}
+
 .map-shell .map-page {
   flex: 1 1 0%;
   min-height: 0;

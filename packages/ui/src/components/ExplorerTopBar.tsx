@@ -114,7 +114,11 @@ const TOPBAR_HIDE_DELTA_PX = 18;
 const TOPBAR_REVEAL_DELTA_PX = 12;
 const TOPBAR_BOTTOM_BOUNCE_GUARD_PX = 24;
 
-export const ExplorerTopBar: React.FC = () => {
+export interface ExplorerTopBarProps {
+  readonly canvasChromeCollapsible?: boolean;
+}
+
+export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeCollapsible = false }) => {
   const { siteConfig, bundle, featuredDocumentId, capabilities, session, dataSource } = useArchiveData();
   const authActorRef = AuthSessionActorContext.useActorRef();
   const signingOut = AuthSessionActorContext.useSelector((state) => state.matches('signingOut'));
@@ -376,6 +380,41 @@ export const ExplorerTopBar: React.FC = () => {
       root.style.setProperty('--topbar-visible-offset', 'var(--topbar-height)');
     };
   }, [effectiveHidden]);
+
+  const prevCanvasRouteKeyRef = useRef(`${location.pathname}:${String(canvasChromeCollapsible)}`);
+  useEffect(() => {
+    const nextKey = `${location.pathname}:${String(canvasChromeCollapsible)}`;
+    if (prevCanvasRouteKeyRef.current !== nextKey) {
+      prevCanvasRouteKeyRef.current = nextKey;
+      setTopbarHidden(false);
+    }
+  }, [location.pathname, canvasChromeCollapsible]);
+
+  useEffect(() => {
+    if (!canvasChromeCollapsible || typeof window === 'undefined') {
+      return undefined;
+    }
+    const handleCanvasInteract = (): void => {
+      if (window.innerWidth > MOBILE_TOPBAR_AUTOHIDE_MAX_WIDTH || isOverlayOrMenuOpen) {
+        return;
+      }
+      if (!lastInteractionWasKeyboardRef.current) {
+        setHeaderFocused(false);
+      }
+      setTopbarHidden(true);
+    };
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape' && effectiveHidden && !isOverlayOrMenuOpen) {
+        setTopbarHidden(false);
+      }
+    };
+    window.addEventListener('kinloom:canvas-interact', handleCanvasInteract);
+    window.addEventListener('keydown', handleKeyDown);
+    return (): void => {
+      window.removeEventListener('kinloom:canvas-interact', handleCanvasInteract);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [canvasChromeCollapsible, effectiveHidden, isOverlayOrMenuOpen]);
 
   useEffect(() => {
     const headerEl = headerRef.current;
@@ -1621,6 +1660,34 @@ export const ExplorerTopBar: React.FC = () => {
           </div>
         )}
       </header>
+      {canvasChromeCollapsible && isMobileViewport && effectiveHidden && (
+        <button
+          type="button"
+          className={cx(topBarStyles, 'topbar-canvas-reveal-btn')}
+          data-testid="canvas-reveal-nav-btn"
+          aria-label="Show navigation"
+          title="Show navigation"
+          onClick={() => {
+            setTopbarHidden(false);
+          }}
+        >
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 18 18"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M3 5h12" />
+            <path d="M3 9h12" />
+            <path d="M5.5 12.5L9 15.5l3.5-3" />
+          </svg>
+        </button>
+      )}
       {accountOpen && (
         <div
           className={cx(topBarStyles, 'topbar-mobile-scrim')}

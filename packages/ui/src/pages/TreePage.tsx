@@ -629,7 +629,7 @@ export const TreePage: React.FC = () => {
 
   return (
     <div className={cx(treePageStyles, `tree-shell tree-shell-${surface}`)}>
-      <ExplorerTopBar />
+      <ExplorerTopBar canvasChromeCollapsible={surface !== 'roll'} />
       {/* biome-ignore lint/a11y/useKeyWithClickEvents: interactive pan/zoom container clears selection on background click */}
       <main
         id="main-content"

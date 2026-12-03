@@ -475,6 +475,43 @@
     pointer-events: none;
   }
 
+  .topbar-canvas-reveal-btn {
+    position: fixed;
+    top: calc(6px + env(safe-area-inset-top, 0px));
+    left: calc(8px + env(safe-area-inset-left, 0px));
+    z-index: 41;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--control-height-touch);
+    height: var(--control-height-touch);
+    min-width: var(--control-height-touch);
+    min-height: var(--control-height-touch);
+    padding: 0;
+    border-radius: var(--radius-control);
+    border: var(--border-width-thin) solid var(--border-control);
+    background: var(--surface-overlay-card);
+    background-clip: padding-box;
+    backdrop-filter: blur(6px);
+    color: var(--surface-header);
+    box-shadow: var(--shadow-print);
+    cursor: pointer;
+    touch-action: manipulation;
+    transition:
+      background-color 0.14s ease-out,
+      border-color 0.14s ease-out,
+      transform 0.1s ease-out;
+  }
+
+  .topbar-canvas-reveal-btn:active {
+    transform: scale(0.96);
+  }
+
+  .topbar-canvas-reveal-btn:focus-visible {
+    outline: var(--border-width-emphasis) solid var(--action-focus);
+    outline-offset: 2px;
+  }
+
   .topbar-left {
     display: contents;
   }
