@@ -84,8 +84,10 @@ dialog:global(.global-search-backdrop)::after {
 .global-search-body {
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 12px 16px;
+  padding: 12px 16px 20px;
   flex: 1 1 auto;
+  -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 20px), transparent 100%);
+  mask-image: linear-gradient(to bottom, black calc(100% - 20px), transparent 100%);
 }
 
 .global-search-empty {
@@ -516,13 +518,17 @@ dialog:global(.global-search-backdrop)::after {
   }
 
   .global-search-body {
-    padding-bottom: 16px;
+    padding-bottom: 20px;
   }
 
   .global-search-close-btn {
     min-height: var(--control-height-touch);
     display: inline-flex;
     align-items: center;
+    padding: 0 12px;
+    border: var(--border-width-thin) solid var(--border-control);
+    background: var(--surface-card);
+    color: var(--surface-header);
   }
 
   .global-search-close-desktop,
@@ -603,8 +609,8 @@ dialog:global(.global-search-backdrop)::after {
     height: var(--control-height-touch);
     min-width: var(--control-height-touch);
     min-height: var(--control-height-touch);
-    background: var(--surface-linen);
-    border-color: var(--border-decorative);
+    background: transparent;
+    border-color: transparent;
   }
 }
 

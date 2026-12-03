@@ -111,6 +111,10 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverr
   if (!activeChapter) {
     return null;
   }
+  const activeChapterIndex = Math.max(
+    0,
+    catalog.chapters.findIndex((chapter) => chapter.id === activeChapter.id)
+  );
   const clampedStepIndex = Math.min(stepIndex, activeChapter.steps.length - 1);
   const activeStep = activeChapter.steps[clampedStepIndex];
   if (!activeStep) {
@@ -302,16 +306,15 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverr
             type="button"
             className={cx(styles, 'tutorial-mobile-picker-btn')}
             aria-expanded={mobileRailOpen}
+            aria-label={`Chapter ${activeChapterIndex + 1} of ${catalog.totalCount}: ${activeChapter.title}`}
             onClick={() => {
               setMobileRailOpen((prev) => !prev);
             }}
           >
-            <span className={cx(styles, 'tutorial-mobile-picker-current')}>{activeChapter.title}</span>
-            <span>
-              {mobileRailOpen
-                ? 'Hide chapters ▴'
-                : `Chapters (${catalog.completedCount}/${catalog.totalCount}) ▾`}
+            <span className={cx(styles, 'tutorial-mobile-picker-current')}>
+              Chapter {activeChapterIndex + 1} of {catalog.totalCount}
             </span>
+            <span>{mobileRailOpen ? 'Hide chapters ▴' : 'All chapters ▾'}</span>
           </button>
         </div>
 

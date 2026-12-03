@@ -423,9 +423,18 @@ describe('ExplorerTopBar mobile & account menu behavior', () => {
       container.querySelector('.topbar-account-menu button.topbar-shortcuts-item')?.textContent?.trim()
     ).toBe('Keyboard Shortcuts');
 
+    // Pointerdown on scrim must NOT unmount scrim prematurely (prevents mobile touch click-through)
     act(() => {
-      scrim?.click();
+      scrim?.dispatchEvent(new Event('pointerdown', { bubbles: true }));
     });
+    expect(container.querySelector('[data-testid="mobile-menu-scrim"]')).not.toBeNull();
+    expect(container.querySelector('.topbar-account-menu')).not.toBeNull();
+
+    const scrimClick = new MouseEvent('click', { bubbles: true, cancelable: true });
+    act(() => {
+      scrim?.dispatchEvent(scrimClick);
+    });
+    expect(scrimClick.defaultPrevented).toBe(true);
     expect(container.querySelector('.topbar-account-menu')).toBeNull();
     expect(container.querySelector('[data-testid="mobile-menu-scrim"]')).toBeNull();
 
@@ -851,12 +860,34 @@ describe('PersonPage biography narratives and plain-English copy', () => {
         menuBtn?.click();
       });
       expect(header.getAttribute('data-hidden')).toBe('false');
+      // On mobile viewport, menu renders outside <header> so scrim dims Row 2 while menu sits above it
+      expect(header.querySelector('.topbar-account-menu')).toBeNull();
+      expect(container.querySelector('.topbar-account-menu')).not.toBeNull();
+
       // Closing the mobile menu via pointer/click must not keep headerFocused stuck true
       act(() => {
         menuBtn?.focus();
         menuBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
       });
       setViewport(390, 1620);
+      act(() => {
+        window.dispatchEvent(new Event('scroll'));
+      });
+      expect(header.getAttribute('data-hidden')).toBe('true');
+
+      // Opening and closing an external modal/lightbox cleanly re-arms downward auto-hide
+      const lightbox = document.createElement('dialog');
+      lightbox.setAttribute('open', '');
+      document.body.append(lightbox);
+      try {
+        setViewport(390, 1500);
+        act(() => {
+          window.dispatchEvent(new Event('scroll'));
+        });
+      } finally {
+        lightbox.remove();
+      }
+      setViewport(390, 1560);
       act(() => {
         window.dispatchEvent(new Event('scroll'));
       });

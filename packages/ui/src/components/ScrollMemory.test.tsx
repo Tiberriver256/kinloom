@@ -52,6 +52,9 @@ const RouteHarness: React.FC = () => {
       >
         Replace Query
       </button>
+      <button type="button" data-testid="push-query" onClick={() => navigate('/?tab=stories')}>
+        Push Query
+      </button>
       <button type="button" data-testid="go-hash" onClick={() => navigate('/detail#bio-anchor')}>
         Hash Anchor
       </button>
@@ -134,6 +137,12 @@ describe('ScrollMemory, KinloomFooter aria-current, ExplorerTopBar menu actions,
     });
     act(() => {
       container.querySelector<HTMLButtonElement>('[data-testid="replace-query"]')?.click();
+    });
+    expect(scrollYValue).toBe(340);
+
+    // Same-pathname PUSH without #hash (e.g. in-page tab/scope switch) also preserves current scrollY
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="push-query"]')?.click();
     });
     expect(scrollYValue).toBe(340);
 

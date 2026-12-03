@@ -35,12 +35,15 @@ export const ScrollMemory: React.FC = () => {
   }, []);
 
   useLayoutEffect(() => {
-    const samePathnameReplace =
-      navType === 'REPLACE' && prevPathnameRef.current !== null && prevPathnameRef.current === pathname;
+    const samePathnameInPage =
+      navType !== 'POP' &&
+      prevPathnameRef.current !== null &&
+      prevPathnameRef.current === pathname &&
+      !hash;
     prevPathnameRef.current = pathname;
 
     let rafId: number | null = null;
-    if (samePathnameReplace) {
+    if (samePathnameInPage) {
       rememberScrollPosition(key, window.scrollY);
     } else if (navType !== 'POP' && hash.length > 1) {
       let hashTarget: HTMLElement | null = null;

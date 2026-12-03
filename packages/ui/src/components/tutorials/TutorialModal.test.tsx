@@ -697,9 +697,10 @@ describe('TutorialModal first-login auto-open, persistence, Guide menu reopen, d
 
     await waitFor(() => fullMount.container.querySelector('[data-testid="tutorial-modal"]') !== null);
     const chaptersBtn = [...fullMount.container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
-      b.textContent?.includes('Chapters (')
+      b.textContent?.includes('All chapters')
     );
     expect(chaptersBtn).toBeTruthy();
+    expect(chaptersBtn?.textContent).toMatch(/Chapter \d+ of \d+/);
     await act(async () => {
       chaptersBtn?.click();
     });

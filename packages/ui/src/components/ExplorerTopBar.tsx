@@ -121,6 +121,8 @@ export const ExplorerTopBar: React.FC = () => {
   const {
     activeYear,
     pivotTrail,
+    sourceReader,
+    sourceInspector,
     openSourceReader,
     searchOpen,
     openSearch,
@@ -145,7 +147,17 @@ export const ExplorerTopBar: React.FC = () => {
   const [shareModalMode, setShareModalMode] = useState<'archive' | 'page' | null>(null);
   const [topbarHidden, setTopbarHidden] = useState(false);
   const [headerFocused, setHeaderFocused] = useState(false);
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth <= MOBILE_TOPBAR_AUTOHIDE_MAX_WIDTH : false
+  );
   const headerRef = useRef<HTMLElement | null>(null);
+  const lastInteractionWasKeyboardRef = useRef(false);
+  const scrollTrackerRef = useRef<{ lastScrollY: number; directionAnchorY: number; lastDirection: 1 | -1 | 0 }>({
+    lastScrollY: 0,
+    directionAnchorY: 0,
+    lastDirection: 0,
+  });
+  const wasOverlayOpenRef = useRef(false);
   const navLinksRef = useRef<HTMLElement | null>(null);
   const accountMenuRef = useRef<HTMLDivElement | null>(null);
   const accountTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -196,30 +208,74 @@ export const ExplorerTopBar: React.FC = () => {
     chapterPickerOpen ||
     signInOpen ||
     shareModalMode !== null ||
-    searchOpen;
+    searchOpen ||
+    sourceReader !== null ||
+    sourceInspector !== null ||
+    Boolean(onboarding?.tutorialModalOpen) ||
+    Boolean(onboarding?.shortcutsDialogOpen);
   const effectiveHidden = topbarHidden && !isOverlayOrMenuOpen && !headerFocused;
 
   useEffect(() => {
     if (typeof window === 'undefined') {
       return undefined;
     }
-    let lastScrollY = Math.max(0, window.scrollY);
-    let directionAnchorY = lastScrollY;
-    let lastDirection: 1 | -1 | 0 = 0;
+    const initialY = Math.max(0, window.scrollY);
+    scrollTrackerRef.current = {
+      lastScrollY: initialY,
+      directionAnchorY: initialY,
+      lastDirection: 0,
+    };
+    let hadOpenDialog = false;
     let pendingFrame = false;
     let rafId: number | null = null;
+
+    const markPointerInteraction = (): void => {
+      lastInteractionWasKeyboardRef.current = false;
+    };
+    const markKeyboardInteraction = (event: KeyboardEvent): void => {
+      if (
+        event.key === 'Tab' ||
+        event.key === 'ArrowDown' ||
+        event.key === 'ArrowUp' ||
+        event.key === 'ArrowLeft' ||
+        event.key === 'ArrowRight' ||
+        event.key === 'Enter' ||
+        event.key === ' '
+      ) {
+        lastInteractionWasKeyboardRef.current = true;
+      }
+    };
 
     const evaluateScroll = (): void => {
       pendingFrame = false;
       rafId = null;
 
       const scrollY = Math.max(0, window.scrollY);
-      if (window.innerWidth > MOBILE_TOPBAR_AUTOHIDE_MAX_WIDTH) {
+      const mobileNow = window.innerWidth <= MOBILE_TOPBAR_AUTOHIDE_MAX_WIDTH;
+      setIsMobileViewport(mobileNow);
+      const tracker = scrollTrackerRef.current;
+
+      if (!mobileNow) {
         setTopbarHidden(false);
-        lastScrollY = scrollY;
-        directionAnchorY = scrollY;
-        lastDirection = 0;
+        tracker.lastScrollY = scrollY;
+        tracker.directionAnchorY = scrollY;
+        tracker.lastDirection = 0;
         return;
+      }
+
+      const hasOpenDialog = Boolean(document.querySelector('dialog[open]'));
+      if (hasOpenDialog) {
+        hadOpenDialog = true;
+        tracker.lastScrollY = scrollY;
+        tracker.directionAnchorY = scrollY;
+        tracker.lastDirection = 0;
+        return;
+      }
+      if (hadOpenDialog) {
+        hadOpenDialog = false;
+        if (!lastInteractionWasKeyboardRef.current) {
+          setHeaderFocused(false);
+        }
       }
 
       const jumpSentinel = document.querySelector<HTMLElement>(
@@ -230,41 +286,44 @@ export const ExplorerTopBar: React.FC = () => {
 
       if (scrollY <= TOPBAR_REVEAL_TOP_Y || beforeJumpNaturalTop) {
         setTopbarHidden(false);
-        lastScrollY = scrollY;
-        directionAnchorY = scrollY;
-        lastDirection = 0;
+        tracker.lastScrollY = scrollY;
+        tracker.directionAnchorY = scrollY;
+        tracker.lastDirection = 0;
         return;
       }
 
       const maxScrollY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
       if (maxScrollY > TOPBAR_HIDE_MIN_SCROLL_Y && scrollY >= maxScrollY - TOPBAR_BOTTOM_BOUNCE_GUARD_PX) {
-        lastScrollY = scrollY;
+        tracker.lastScrollY = scrollY;
         return;
       }
 
-      const stepDelta = scrollY - lastScrollY;
+      const stepDelta = scrollY - tracker.lastScrollY;
       if (stepDelta === 0) {
         return;
       }
 
       const direction: 1 | -1 = stepDelta > 0 ? 1 : -1;
-      if (direction !== lastDirection) {
-        lastDirection = direction;
-        directionAnchorY = lastScrollY;
+      if (direction !== tracker.lastDirection) {
+        tracker.lastDirection = direction;
+        tracker.directionAnchorY = tracker.lastScrollY;
       }
 
-      const cumulativeDelta = scrollY - directionAnchorY;
+      const cumulativeDelta = scrollY - tracker.directionAnchorY;
       const canHideAtPosition =
         jumpSentinelTop !== null ? jumpSentinelTop <= 0 : scrollY > TOPBAR_HIDE_MIN_SCROLL_Y;
       if (direction === 1 && canHideAtPosition && cumulativeDelta >= TOPBAR_HIDE_DELTA_PX) {
+        if (!lastInteractionWasKeyboardRef.current) {
+          setHeaderFocused(false);
+        }
         setTopbarHidden(true);
-        directionAnchorY = scrollY;
+        tracker.directionAnchorY = scrollY;
       } else if (direction === -1 && cumulativeDelta <= -TOPBAR_REVEAL_DELTA_PX) {
         setTopbarHidden(false);
-        directionAnchorY = scrollY;
+        tracker.directionAnchorY = scrollY;
       }
 
-      lastScrollY = scrollY;
+      tracker.lastScrollY = scrollY;
     };
 
     const scheduleEvaluate = (): void => {
@@ -279,12 +338,18 @@ export const ExplorerTopBar: React.FC = () => {
     };
 
     evaluateScroll();
+    document.addEventListener('pointerdown', markPointerInteraction, { capture: true, passive: true });
+    document.addEventListener('touchstart', markPointerInteraction, { capture: true, passive: true });
+    document.addEventListener('keydown', markKeyboardInteraction, { capture: true });
     window.addEventListener('scroll', scheduleEvaluate, { passive: true });
     window.addEventListener('resize', scheduleEvaluate, { passive: true });
     return (): void => {
       if (rafId !== null) {
         window.cancelAnimationFrame(rafId);
       }
+      document.removeEventListener('pointerdown', markPointerInteraction, { capture: true });
+      document.removeEventListener('touchstart', markPointerInteraction, { capture: true });
+      document.removeEventListener('keydown', markKeyboardInteraction, { capture: true });
       window.removeEventListener('scroll', scheduleEvaluate);
       window.removeEventListener('resize', scheduleEvaluate);
     };
@@ -314,14 +379,14 @@ export const ExplorerTopBar: React.FC = () => {
       return undefined;
     }
     const handleFocusIn = (event: FocusEvent): void => {
-      setHeaderFocused(isFocusVisibleElement(event.target));
+      setHeaderFocused(lastInteractionWasKeyboardRef.current && isFocusVisibleElement(event.target));
     };
     const handleFocusOut = (event: FocusEvent): void => {
       const next = event.relatedTarget as Node | null;
       if (!headerEl.contains(next)) {
         setHeaderFocused(false);
       } else {
-        setHeaderFocused(isFocusVisibleElement(next));
+        setHeaderFocused(lastInteractionWasKeyboardRef.current && isFocusVisibleElement(next));
       }
     };
     headerEl.addEventListener('focusin', handleFocusIn);
@@ -333,10 +398,29 @@ export const ExplorerTopBar: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (!isOverlayOrMenuOpen && headerRef.current) {
-      const active = document.activeElement;
-      if (!headerRef.current.contains(active) || !isFocusVisibleElement(active)) {
-        setHeaderFocused(false);
+    const wasOpen = wasOverlayOpenRef.current;
+    wasOverlayOpenRef.current = isOverlayOrMenuOpen;
+    if (!isOverlayOrMenuOpen) {
+      if (wasOpen && typeof window !== 'undefined') {
+        const currentY = Math.max(0, window.scrollY);
+        scrollTrackerRef.current = {
+          lastScrollY: currentY,
+          directionAnchorY: currentY,
+          lastDirection: 0,
+        };
+      }
+      if (headerRef.current) {
+        const active = document.activeElement;
+        if (
+          !lastInteractionWasKeyboardRef.current ||
+          !headerRef.current.contains(active) ||
+          !isFocusVisibleElement(active)
+        ) {
+          if (wasOpen && !lastInteractionWasKeyboardRef.current && active instanceof HTMLElement && headerRef.current.contains(active)) {
+            active.blur();
+          }
+          setHeaderFocused(false);
+        }
       }
     }
   }, [isOverlayOrMenuOpen]);
@@ -465,7 +549,13 @@ export const ExplorerTopBar: React.FC = () => {
     const initialItems = getVisibleMenuControls(accountDropdownRef.current);
     initialItems[0]?.focus({ preventScroll: true });
     const onPointerDown = (event: PointerEvent): void => {
-      if (accountMenuRef.current && !accountMenuRef.current.contains(event.target as Node)) {
+      const target = event.target;
+      if (target instanceof Element && target.closest('[data-testid="mobile-menu-scrim"]')) {
+        return;
+      }
+      const inTriggerWrap = Boolean(accountMenuRef.current?.contains(target as Node));
+      const inDropdown = Boolean(accountDropdownRef.current?.contains(target as Node));
+      if (!inTriggerWrap && !inDropdown) {
         setAccountOpen(false);
         accountTriggerRef.current?.blur();
         setHeaderFocused(false);
@@ -547,6 +637,359 @@ export const ExplorerTopBar: React.FC = () => {
     setAccountOpen(false);
     authActorRef.send({ type: 'SIGN_OUT' });
   };
+
+  const accountMenuNode = accountOpen ? (
+    <nav
+                id={disclosureMenuId}
+                ref={accountDropdownRef}
+                className={joinClasses(
+                  cx(wikiChromeStyles, 'topbar-account-menu'),
+                  cx(topBarStyles, 'topbar-disclosure-panel')
+                )}
+                aria-label={isSignedInMember ? 'Account options' : 'Archive menu'}
+              >
+                {isSignedInMember && (
+                  <div className={cx(wikiChromeStyles, 'topbar-account-menu-header')}>
+                    <strong>{memberLabel}</strong>
+                    <span className={cx(wikiChromeStyles, 'wiki-role-chip')}>
+                      {session?.role === 'admin' ? 'Admin' : 'Editor'}
+                    </span>
+                  </div>
+                )}
+
+                {isInviteViewer && (
+                  <div className={cx(wikiChromeStyles, 'topbar-account-menu-header')}>
+                    <strong>
+                      {session?.inviteLabel ? `Invite: ${session.inviteLabel}` : 'Family Invite'}
+                    </strong>
+                    <span className={cx(wikiChromeStyles, 'wiki-role-chip')}>Viewer</span>
+                  </div>
+                )}
+
+                <ul className={cx(topBarStyles, 'topbar-disclosure-list')}>
+                  {isSignedInMember && (
+                    <li>
+                      <button
+                        type="button"
+                        className={cx(wikiChromeStyles, 'topbar-account-item')}
+                        data-testid="account-menu-invite-family"
+                        onClick={() => {
+                          setAccountOpen(false);
+                          setShareModalMode('archive');
+                        }}
+                      >
+                        <svg
+                          width="15"
+                          height="15"
+                          viewBox="0 0 16 16"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.6"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <path d="M8 2v8.5" />
+                          <path d="M4.75 5.25L8 2l3.25 3.25" />
+                          <path d="M3 9.5v3.25A1.25 1.25 0 0 0 4.25 14h7.5A1.25 1.25 0 0 0 13 12.75V9.5" />
+                        </svg>
+                        <span>Invite Family</span>
+                      </button>
+                    </li>
+                  )}
+                  {isSignedInMember && isShareableSubpage && (
+                    <li>
+                      <button
+                        type="button"
+                        className={cx(wikiChromeStyles, 'topbar-account-item')}
+                        data-testid="account-menu-share-page"
+                        onClick={() => {
+                          setAccountOpen(false);
+                          setShareModalMode('page');
+                        }}
+                      >
+                        <svg
+                          width="15"
+                          height="15"
+                          viewBox="0 0 16 16"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.6"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <path d="M8 2v8.5" />
+                          <path d="M4.75 5.25L8 2l3.25 3.25" />
+                          <path d="M3 9.5v3.25A1.25 1.25 0 0 0 4.25 14h7.5A1.25 1.25 0 0 0 13 12.75V9.5" />
+                        </svg>
+                        <span>Share This Page</span>
+                      </button>
+                    </li>
+                  )}
+                  {!isSignedInMember && canShowTopBarShare && (
+                    <li className={cx(topBarStyles, 'topbar-account-item-mobile-only')}>
+                      <button
+                        type="button"
+                        className={cx(wikiChromeStyles, 'topbar-account-item')}
+                        data-testid="archive-menu-share"
+                        onClick={handleTopBarShare}
+                      >
+                        {isShareableSubpage ? 'Share This Page' : 'Share Archive'}
+                      </button>
+                    </li>
+                  )}
+                  {showInviteSignIn && (
+                    <li>
+                      <button
+                        type="button"
+                        className={cx(wikiChromeStyles, 'topbar-account-item')}
+                        onClick={() => {
+                          setAccountOpen(false);
+                          setSignInOpen(true);
+                        }}
+                      >
+                        Sign in to edit
+                      </button>
+                    </li>
+                  )}
+
+                  <li className={cx(topBarStyles, 'topbar-account-item-mobile-only')}>
+                    <button
+                      type="button"
+                      className={cx(wikiChromeStyles, 'topbar-account-item')}
+                      onClick={handleOpenSources}
+                    >
+                      {KINLOOM_VOCABULARY.nav.sources}
+                    </button>
+                  </li>
+
+                  <li className={cx(topBarStyles, 'topbar-account-item-mobile-only')}>
+                    <Link
+                      to="/evidence"
+                      className={joinClasses(
+                        cx(wikiChromeStyles, 'topbar-account-item'),
+                        location.pathname === '/evidence' ? 'active' : ''
+                      )}
+                      aria-current={location.pathname === '/evidence' ? 'page' : undefined}
+                      onClick={() => {
+                        setAccountOpen(false);
+                      }}
+                    >
+                      {KINLOOM_VOCABULARY.nav.evidenceFull}
+                    </Link>
+                  </li>
+
+                  <li className={cx(topBarStyles, 'topbar-account-item-mobile-only')}>
+                    <Link
+                      to="/kinship"
+                      className={joinClasses(
+                        cx(wikiChromeStyles, 'topbar-account-item'),
+                        location.pathname === '/kinship' ? 'active' : ''
+                      )}
+                      aria-current={location.pathname === '/kinship' ? 'page' : undefined}
+                      onClick={() => {
+                        setAccountOpen(false);
+                      }}
+                    >
+                      {KINLOOM_VOCABULARY.nav.kinshipFull}
+                    </Link>
+                  </li>
+
+                  {navPluginRoutes.map((route) => {
+                    const isActive = isPluginNavRouteActive(route, location.pathname);
+                    return (
+                      <li
+                        key={`mobile:${route.pluginId}:${route.path}`}
+                        className={cx(topBarStyles, 'topbar-account-item-mobile-only')}
+                      >
+                        <Link
+                          to={route.path}
+                          className={joinClasses(
+                            cx(wikiChromeStyles, 'topbar-account-item'),
+                            isActive ? 'active' : ''
+                          )}
+                          aria-current={isActive ? 'page' : undefined}
+                          onClick={() => {
+                            setAccountOpen(false);
+                          }}
+                        >
+                          {route.navIcon && (
+                            <span className={cx(topBarStyles, 'nav-pill-icon')} aria-hidden="true">
+                              {route.navIcon}
+                            </span>
+                          )}
+                          <span>{route.navLabel}</span>
+                        </Link>
+                      </li>
+                    );
+                  })}
+
+                  <PluginSlot name="topBarMobileMenu" as="fragment" />
+
+                  {onboarding && (
+                    <li
+                      className={cx(topBarStyles, 'topbar-account-item-mobile-only topbar-mobile-guide-li')}
+                    >
+                      <div className={cx(wikiChromeStyles, 'topbar-account-divider')} role="separator" />
+                      <div
+                        className={cx(wikiChromeStyles, 'topbar-menu-group')}
+                        role="group"
+                        aria-label="Guide and help"
+                      >
+                        <div className={cx(wikiChromeStyles, 'topbar-theme-group-label')} aria-hidden="true">
+                          Guide &amp; Tutorials
+                        </div>
+                        <button
+                          type="button"
+                          className={cx(wikiChromeStyles, 'topbar-account-item')}
+                          onClick={() => {
+                            handleOpenGuideDialog();
+                          }}
+                        >
+                          Interactive Tutorials
+                        </button>
+                        <button
+                          type="button"
+                          className={cx(wikiChromeStyles, 'topbar-account-item')}
+                          onClick={handleOpenChecklist}
+                        >
+                          Getting Started Checklist
+                        </button>
+                        <button
+                          type="button"
+                          className={joinClasses(
+                            cx(wikiChromeStyles, 'topbar-account-item'),
+                            cx(topBarStyles, 'topbar-shortcuts-item')
+                          )}
+                          onClick={handleOpenShortcuts}
+                        >
+                          Keyboard Shortcuts
+                        </button>
+                        <details className={cx(topBarStyles, 'topbar-quiet-reset')}>
+                          <summary className={cx(topBarStyles, 'topbar-quiet-reset-summary')}>
+                            Reset progress
+                          </summary>
+                          <button
+                            type="button"
+                            className={joinClasses(
+                              cx(wikiChromeStyles, 'topbar-account-item'),
+                              cx(topBarStyles, 'topbar-quiet-secondary-item')
+                            )}
+                            onClick={handleResetOnboarding}
+                          >
+                            Reset Tutorial &amp; Onboarding Progress
+                          </button>
+                        </details>
+                      </div>
+                    </li>
+                  )}
+
+                  {isSignedInMember && capabilities.hasRevisionHistory && (
+                    <li>
+                      <Link
+                        to="/changes"
+                        className={cx(
+                          wikiChromeStyles,
+                          `topbar-account-item ${location.pathname === '/changes' ? 'active' : ''}`
+                        )}
+                        aria-current={location.pathname === '/changes' ? 'page' : undefined}
+                        onClick={() => {
+                          setAccountOpen(false);
+                        }}
+                      >
+                        {KINLOOM_VOCABULARY.nav.recentChanges}
+                      </Link>
+                    </li>
+                  )}
+
+                  {isSignedInMember && capabilities.canManageSite && (
+                    <li>
+                      <Link
+                        to="/admin"
+                        className={cx(
+                          wikiChromeStyles,
+                          `topbar-account-item ${location.pathname === '/admin' ? 'active' : ''}`
+                        )}
+                        aria-current={location.pathname === '/admin' ? 'page' : undefined}
+                        onClick={() => {
+                          setAccountOpen(false);
+                        }}
+                      >
+                        {KINLOOM_VOCABULARY.nav.siteSettings}
+                      </Link>
+                    </li>
+                  )}
+
+                  <li>
+                    <div className={cx(wikiChromeStyles, 'topbar-account-divider')} role="separator" />
+                    <div
+                      className={cx(wikiChromeStyles, 'topbar-theme-group')}
+                      role="radiogroup"
+                      aria-label="Appearance"
+                    >
+                      <div className={cx(wikiChromeStyles, 'topbar-theme-group-label')} aria-hidden="true">
+                        Appearance
+                      </div>
+                      {(
+                        [
+                          { value: 'light', label: 'Light', hint: null, ariaLabel: 'Light theme' },
+                          { value: 'dark', label: 'Dark', hint: null, ariaLabel: 'Dark theme' },
+                          {
+                            value: 'system',
+                            label: 'System',
+                            hint: ` (${systemTheme})`,
+                            ariaLabel: `System theme (currently ${systemTheme})`,
+                          },
+                        ] as const
+                      ).map((option) => (
+                        <button
+                          key={option.value}
+                          type="button"
+                          role="radio"
+                          aria-checked={preference === option.value}
+                          aria-label={option.ariaLabel}
+                          className={cx(
+                            wikiChromeStyles,
+                            `topbar-account-item topbar-theme-option ${preference === option.value ? 'active' : ''}`
+                          )}
+                          onClick={() => {
+                            setPreference(option.value);
+                          }}
+                        >
+                          <span className={cx(wikiChromeStyles, 'topbar-theme-check')} aria-hidden="true">
+                            {preference === option.value ? '●' : '○'}
+                          </span>
+                          <span>
+                            {option.label}
+                            {option.hint && (
+                              <span className={cx(wikiChromeStyles, 'topbar-theme-system-hint')}>
+                                {option.hint}
+                              </span>
+                            )}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </li>
+
+                  {isSignedInMember && dataSource.logout && (
+                    <li className={cx(topBarStyles, 'topbar-disclosure-danger-item')}>
+                      <button
+                        type="button"
+                        className={cx(wikiChromeStyles, 'topbar-account-item is-danger')}
+                        disabled={signingOut}
+                        onClick={() => {
+                          handleLogout();
+                        }}
+                      >
+                        {signingOut ? 'Signing out…' : 'Sign Out'}
+                      </button>
+                    </li>
+                  )}
+                </ul>
+              </nav>
+  ) : null;
 
   return (
     <>
@@ -1004,358 +1447,7 @@ export const ExplorerTopBar: React.FC = () => {
               </button>
             )}
 
-            {accountOpen && (
-              <nav
-                id={disclosureMenuId}
-                ref={accountDropdownRef}
-                className={joinClasses(
-                  cx(wikiChromeStyles, 'topbar-account-menu'),
-                  cx(topBarStyles, 'topbar-disclosure-panel')
-                )}
-                aria-label={isSignedInMember ? 'Account options' : 'Archive menu'}
-              >
-                {isSignedInMember && (
-                  <div className={cx(wikiChromeStyles, 'topbar-account-menu-header')}>
-                    <strong>{memberLabel}</strong>
-                    <span className={cx(wikiChromeStyles, 'wiki-role-chip')}>
-                      {session?.role === 'admin' ? 'Admin' : 'Editor'}
-                    </span>
-                  </div>
-                )}
-
-                {isInviteViewer && (
-                  <div className={cx(wikiChromeStyles, 'topbar-account-menu-header')}>
-                    <strong>
-                      {session?.inviteLabel ? `Invite: ${session.inviteLabel}` : 'Family Invite'}
-                    </strong>
-                    <span className={cx(wikiChromeStyles, 'wiki-role-chip')}>Viewer</span>
-                  </div>
-                )}
-
-                <ul className={cx(topBarStyles, 'topbar-disclosure-list')}>
-                  {isSignedInMember && (
-                    <li>
-                      <button
-                        type="button"
-                        className={cx(wikiChromeStyles, 'topbar-account-item')}
-                        data-testid="account-menu-invite-family"
-                        onClick={() => {
-                          setAccountOpen(false);
-                          setShareModalMode('archive');
-                        }}
-                      >
-                        <svg
-                          width="15"
-                          height="15"
-                          viewBox="0 0 16 16"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="1.6"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          aria-hidden="true"
-                        >
-                          <path d="M8 2v8.5" />
-                          <path d="M4.75 5.25L8 2l3.25 3.25" />
-                          <path d="M3 9.5v3.25A1.25 1.25 0 0 0 4.25 14h7.5A1.25 1.25 0 0 0 13 12.75V9.5" />
-                        </svg>
-                        <span>Invite Family</span>
-                      </button>
-                    </li>
-                  )}
-                  {isSignedInMember && isShareableSubpage && (
-                    <li>
-                      <button
-                        type="button"
-                        className={cx(wikiChromeStyles, 'topbar-account-item')}
-                        data-testid="account-menu-share-page"
-                        onClick={() => {
-                          setAccountOpen(false);
-                          setShareModalMode('page');
-                        }}
-                      >
-                        <svg
-                          width="15"
-                          height="15"
-                          viewBox="0 0 16 16"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="1.6"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          aria-hidden="true"
-                        >
-                          <path d="M8 2v8.5" />
-                          <path d="M4.75 5.25L8 2l3.25 3.25" />
-                          <path d="M3 9.5v3.25A1.25 1.25 0 0 0 4.25 14h7.5A1.25 1.25 0 0 0 13 12.75V9.5" />
-                        </svg>
-                        <span>Share This Page</span>
-                      </button>
-                    </li>
-                  )}
-                  {!isSignedInMember && canShowTopBarShare && (
-                    <li className={cx(topBarStyles, 'topbar-account-item-mobile-only')}>
-                      <button
-                        type="button"
-                        className={cx(wikiChromeStyles, 'topbar-account-item')}
-                        data-testid="archive-menu-share"
-                        onClick={handleTopBarShare}
-                      >
-                        {isShareableSubpage ? 'Share This Page' : 'Share Archive'}
-                      </button>
-                    </li>
-                  )}
-                  {showInviteSignIn && (
-                    <li>
-                      <button
-                        type="button"
-                        className={cx(wikiChromeStyles, 'topbar-account-item')}
-                        onClick={() => {
-                          setAccountOpen(false);
-                          setSignInOpen(true);
-                        }}
-                      >
-                        Sign in to edit
-                      </button>
-                    </li>
-                  )}
-
-                  <li className={cx(topBarStyles, 'topbar-account-item-mobile-only')}>
-                    <button
-                      type="button"
-                      className={cx(wikiChromeStyles, 'topbar-account-item')}
-                      onClick={handleOpenSources}
-                    >
-                      {KINLOOM_VOCABULARY.nav.sources}
-                    </button>
-                  </li>
-
-                  <li className={cx(topBarStyles, 'topbar-account-item-mobile-only')}>
-                    <Link
-                      to="/evidence"
-                      className={joinClasses(
-                        cx(wikiChromeStyles, 'topbar-account-item'),
-                        location.pathname === '/evidence' ? 'active' : ''
-                      )}
-                      aria-current={location.pathname === '/evidence' ? 'page' : undefined}
-                      onClick={() => {
-                        setAccountOpen(false);
-                      }}
-                    >
-                      {KINLOOM_VOCABULARY.nav.evidenceFull}
-                    </Link>
-                  </li>
-
-                  <li className={cx(topBarStyles, 'topbar-account-item-mobile-only')}>
-                    <Link
-                      to="/kinship"
-                      className={joinClasses(
-                        cx(wikiChromeStyles, 'topbar-account-item'),
-                        location.pathname === '/kinship' ? 'active' : ''
-                      )}
-                      aria-current={location.pathname === '/kinship' ? 'page' : undefined}
-                      onClick={() => {
-                        setAccountOpen(false);
-                      }}
-                    >
-                      {KINLOOM_VOCABULARY.nav.kinshipFull}
-                    </Link>
-                  </li>
-
-                  {navPluginRoutes.map((route) => {
-                    const isActive = isPluginNavRouteActive(route, location.pathname);
-                    return (
-                      <li
-                        key={`mobile:${route.pluginId}:${route.path}`}
-                        className={cx(topBarStyles, 'topbar-account-item-mobile-only')}
-                      >
-                        <Link
-                          to={route.path}
-                          className={joinClasses(
-                            cx(wikiChromeStyles, 'topbar-account-item'),
-                            isActive ? 'active' : ''
-                          )}
-                          aria-current={isActive ? 'page' : undefined}
-                          onClick={() => {
-                            setAccountOpen(false);
-                          }}
-                        >
-                          {route.navIcon && (
-                            <span className={cx(topBarStyles, 'nav-pill-icon')} aria-hidden="true">
-                              {route.navIcon}
-                            </span>
-                          )}
-                          <span>{route.navLabel}</span>
-                        </Link>
-                      </li>
-                    );
-                  })}
-
-                  <PluginSlot name="topBarMobileMenu" as="fragment" />
-
-                  {onboarding && (
-                    <li
-                      className={cx(topBarStyles, 'topbar-account-item-mobile-only topbar-mobile-guide-li')}
-                    >
-                      <div className={cx(wikiChromeStyles, 'topbar-account-divider')} role="separator" />
-                      <div
-                        className={cx(wikiChromeStyles, 'topbar-menu-group')}
-                        role="group"
-                        aria-label="Guide and help"
-                      >
-                        <div className={cx(wikiChromeStyles, 'topbar-theme-group-label')} aria-hidden="true">
-                          Guide &amp; Tutorials
-                        </div>
-                        <button
-                          type="button"
-                          className={cx(wikiChromeStyles, 'topbar-account-item')}
-                          onClick={() => {
-                            handleOpenGuideDialog();
-                          }}
-                        >
-                          Interactive Tutorials
-                        </button>
-                        <button
-                          type="button"
-                          className={cx(wikiChromeStyles, 'topbar-account-item')}
-                          onClick={handleOpenChecklist}
-                        >
-                          Getting Started Checklist
-                        </button>
-                        <button
-                          type="button"
-                          className={joinClasses(
-                            cx(wikiChromeStyles, 'topbar-account-item'),
-                            cx(topBarStyles, 'topbar-shortcuts-item')
-                          )}
-                          onClick={handleOpenShortcuts}
-                        >
-                          Keyboard Shortcuts
-                        </button>
-                        <details className={cx(topBarStyles, 'topbar-quiet-reset')}>
-                          <summary className={cx(topBarStyles, 'topbar-quiet-reset-summary')}>
-                            Reset progress
-                          </summary>
-                          <button
-                            type="button"
-                            className={joinClasses(
-                              cx(wikiChromeStyles, 'topbar-account-item'),
-                              cx(topBarStyles, 'topbar-quiet-secondary-item')
-                            )}
-                            onClick={handleResetOnboarding}
-                          >
-                            Reset Tutorial &amp; Onboarding Progress
-                          </button>
-                        </details>
-                      </div>
-                    </li>
-                  )}
-
-                  {isSignedInMember && capabilities.hasRevisionHistory && (
-                    <li>
-                      <Link
-                        to="/changes"
-                        className={cx(
-                          wikiChromeStyles,
-                          `topbar-account-item ${location.pathname === '/changes' ? 'active' : ''}`
-                        )}
-                        aria-current={location.pathname === '/changes' ? 'page' : undefined}
-                        onClick={() => {
-                          setAccountOpen(false);
-                        }}
-                      >
-                        {KINLOOM_VOCABULARY.nav.recentChanges}
-                      </Link>
-                    </li>
-                  )}
-
-                  {isSignedInMember && capabilities.canManageSite && (
-                    <li>
-                      <Link
-                        to="/admin"
-                        className={cx(
-                          wikiChromeStyles,
-                          `topbar-account-item ${location.pathname === '/admin' ? 'active' : ''}`
-                        )}
-                        aria-current={location.pathname === '/admin' ? 'page' : undefined}
-                        onClick={() => {
-                          setAccountOpen(false);
-                        }}
-                      >
-                        {KINLOOM_VOCABULARY.nav.siteSettings}
-                      </Link>
-                    </li>
-                  )}
-
-                  <li>
-                    <div className={cx(wikiChromeStyles, 'topbar-account-divider')} role="separator" />
-                    <div
-                      className={cx(wikiChromeStyles, 'topbar-theme-group')}
-                      role="radiogroup"
-                      aria-label="Appearance"
-                    >
-                      <div className={cx(wikiChromeStyles, 'topbar-theme-group-label')} aria-hidden="true">
-                        Appearance
-                      </div>
-                      {(
-                        [
-                          { value: 'light', label: 'Light', hint: null, ariaLabel: 'Light theme' },
-                          { value: 'dark', label: 'Dark', hint: null, ariaLabel: 'Dark theme' },
-                          {
-                            value: 'system',
-                            label: 'System',
-                            hint: ` (${systemTheme})`,
-                            ariaLabel: `System theme (currently ${systemTheme})`,
-                          },
-                        ] as const
-                      ).map((option) => (
-                        <button
-                          key={option.value}
-                          type="button"
-                          role="radio"
-                          aria-checked={preference === option.value}
-                          aria-label={option.ariaLabel}
-                          className={cx(
-                            wikiChromeStyles,
-                            `topbar-account-item topbar-theme-option ${preference === option.value ? 'active' : ''}`
-                          )}
-                          onClick={() => {
-                            setPreference(option.value);
-                          }}
-                        >
-                          <span className={cx(wikiChromeStyles, 'topbar-theme-check')} aria-hidden="true">
-                            {preference === option.value ? '●' : '○'}
-                          </span>
-                          <span>
-                            {option.label}
-                            {option.hint && (
-                              <span className={cx(wikiChromeStyles, 'topbar-theme-system-hint')}>
-                                {option.hint}
-                              </span>
-                            )}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  </li>
-
-                  {isSignedInMember && dataSource.logout && (
-                    <li className={cx(topBarStyles, 'topbar-disclosure-danger-item')}>
-                      <button
-                        type="button"
-                        className={cx(wikiChromeStyles, 'topbar-account-item is-danger')}
-                        disabled={signingOut}
-                        onClick={() => {
-                          handleLogout();
-                        }}
-                      >
-                        {signingOut ? 'Signing out…' : 'Sign Out'}
-                      </button>
-                    </li>
-                  )}
-                </ul>
-              </nav>
-            )}
+            {!isMobileViewport && accountMenuNode}
           </div>
 
           {onboarding && !inlineGuideBannerVisible && (
@@ -1521,13 +1613,16 @@ export const ExplorerTopBar: React.FC = () => {
           className={cx(topBarStyles, 'topbar-mobile-scrim')}
           aria-hidden="true"
           data-testid="mobile-menu-scrim"
-          onClick={() => {
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
             setAccountOpen(false);
             accountTriggerRef.current?.blur();
             setHeaderFocused(false);
           }}
         />
       )}
+      {isMobileViewport && accountMenuNode}
       {isInviteViewer && (
         <SignInModal
           open={signInOpen}

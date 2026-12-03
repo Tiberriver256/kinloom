@@ -11,6 +11,7 @@
 
 .page-shell > main {
   flex: 1 0 auto;
+  min-height: 0;
   width: 100%;
 }
 
@@ -79,11 +80,16 @@
 
 @media (max-width: 768px) {
   .page-shell {
-    min-height: auto;
+    min-height: 100vh;
+    /* biome-ignore lint/suspicious/noDuplicateProperties: 100vh fallback before 100dvh */
+    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
   }
 
   .page-shell > main {
-    flex: 0 0 auto;
+    flex: 1 0 auto;
+    min-height: 0;
   }
 
   .index-page,

@@ -541,14 +541,15 @@
 
   .topbar-account-menu {
     position: fixed;
-    top: calc(var(--topbar-height, 98px) + 4px);
+    top: 52px;
     right: 10px;
     left: auto;
+    z-index: 60;
     width: min(272px, calc(100vw - 20px));
     max-width: calc(100vw - 20px);
-    max-height: calc(100vh - var(--topbar-height, 98px) - 20px);
+    max-height: calc(100vh - 64px);
     /* biome-ignore lint/suspicious/noDuplicateProperties: 100vh fallback before 100dvh */
-    max-height: calc(100dvh - var(--topbar-height, 98px) - 20px);
+    max-height: calc(100dvh - 64px);
     overflow-y: auto;
   }
 
