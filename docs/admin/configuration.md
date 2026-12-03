@@ -183,7 +183,7 @@ Kinloom validates `kinloom.config.yaml` against `KinloomSiteConfigSchema` (`pack
 | `KINLOOM_DEPLOY_HOOK_URL` | Secret or var | Optional | Webhook URL triggered by automatic updates when custom server plugins require a repository rebuild. |
 | `CLOUDFLARE_ACCOUNT_ID` | Secret or var | Optional | Cloudflare account ID used by automated Worker self-updates. |
 | `CLOUDFLARE_WORKER_SCRIPT_NAME` | Secret or var | Optional | Cloudflare Worker script name targeted by automated self-updates. |
-| `CLOUDFLARE_WORKERS_API_TOKEN` | Secret | Optional | Scoped Cloudflare API token used by automated Worker self-updates. |
+| `CLOUDFLARE_WORKERS_API_TOKEN` | Secret | Optional | Scoped Cloudflare Account API token used by automated Worker self-updates. Grant **Developer Platform → Workers → `Editor`** (or **Individual Workers → `Editor`** scoped to your archive Worker; replaces legacy `Workers Scripts: Edit`) with no IP restriction because Workers run from Cloudflare's edge. See [Automatic updates](./automatic-updates.md#configure-a-cloudflare-workers-api-token-for-self-updates). |
 
 <!-- kinloom-section id=google-oauth-setup kind=configuration keywords=oauth,google,pkce,callback,auth -->
 ## Configure Google OAuth 2.0 (PKCE)

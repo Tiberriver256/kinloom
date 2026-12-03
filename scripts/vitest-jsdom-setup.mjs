@@ -24,11 +24,28 @@ afterEach(() => {
         writable: true,
         value: 800,
       });
+      Object.defineProperty(window, 'scrollX', {
+        configurable: true,
+        writable: true,
+        value: 0,
+      });
+      Object.defineProperty(window, 'scrollY', {
+        configurable: true,
+        writable: true,
+        value: 0,
+      });
     } catch {
       // Ignore storage/history errors on non-standard test origins.
     }
   }
   if (typeof document !== 'undefined') {
+    if (Object.hasOwn(document.documentElement, 'scrollHeight')) {
+      Reflect.deleteProperty(document.documentElement, 'scrollHeight');
+    }
+    document.documentElement.removeAttribute('style');
+    for (const key of Object.keys(document.documentElement.dataset)) {
+      delete document.documentElement.dataset[key];
+    }
     document.body.innerHTML = '';
     document.title = '';
   }

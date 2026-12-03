@@ -913,11 +913,18 @@ describe('PersonPage biography narratives and plain-English copy', () => {
       rafSpy.mockRestore();
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalInnerWidth });
       Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalInnerHeight });
-      Object.defineProperty(window, 'scrollY', { configurable: true, value: originalScrollY });
+      Object.defineProperty(window, 'scrollY', {
+        configurable: true,
+        writable: true,
+        value: originalScrollY,
+      });
       Object.defineProperty(document.documentElement, 'scrollHeight', {
         configurable: true,
         value: originalScrollHeight,
       });
+      document.documentElement.style.removeProperty('--topbar-height');
+      document.documentElement.style.removeProperty('--topbar-visible-offset');
+      delete document.documentElement.dataset['topbarHidden'];
     }
   });
 });
