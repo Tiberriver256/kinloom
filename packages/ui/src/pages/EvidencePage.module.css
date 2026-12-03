@@ -697,6 +697,42 @@
     display: none;
   }
 
+  .evidence-tabs-wrap :global(.evidence-tabs) {
+    --evidence-tab-fade: 1.75rem;
+    scroll-padding-inline: var(--evidence-tab-fade);
+  }
+
+  .evidence-tabs-wrap :global(.evidence-tabs.is-scrollable-end) {
+    mask-image: linear-gradient(to right, black calc(100% - var(--evidence-tab-fade)), transparent 100%);
+    -webkit-mask-image: linear-gradient(
+      to right,
+      black calc(100% - var(--evidence-tab-fade)),
+      transparent 100%
+    );
+  }
+
+  .evidence-tabs-wrap :global(.evidence-tabs.is-scrollable-start) {
+    mask-image: linear-gradient(to right, transparent 0, black var(--evidence-tab-fade));
+    -webkit-mask-image: linear-gradient(to right, transparent 0, black var(--evidence-tab-fade));
+  }
+
+  .evidence-tabs-wrap :global(.evidence-tabs.is-scrollable-start.is-scrollable-end) {
+    mask-image: linear-gradient(
+      to right,
+      transparent 0,
+      black var(--evidence-tab-fade),
+      black calc(100% - var(--evidence-tab-fade)),
+      transparent 100%
+    );
+    -webkit-mask-image: linear-gradient(
+      to right,
+      transparent 0,
+      black var(--evidence-tab-fade),
+      black calc(100% - var(--evidence-tab-fade)),
+      transparent 100%
+    );
+  }
+
   .evidence-media-kind-bar {
     flex-wrap: nowrap;
     overflow-x: auto;

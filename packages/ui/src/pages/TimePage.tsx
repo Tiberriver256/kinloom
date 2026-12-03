@@ -51,6 +51,9 @@ export const TimePage: React.FC = () => {
   const [worldExpanded, setWorldExpanded] = useState(false);
   const moreYearsPanelId = useId();
   const moreYearsWrapRef = useRef<HTMLDivElement | null>(null);
+  const scrubberSentinelRef = useRef<HTMLDivElement | null>(null);
+  const scrubberWrapRef = useRef<HTMLDivElement | null>(null);
+  const [isScrubberStuck, setIsScrubberStuck] = useState(false);
   const moreYearsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const sheetCloseBtnRef = useRef<HTMLButtonElement | null>(null);
   const activePointerIdRef = useRef<number | null>(null);
@@ -223,6 +226,53 @@ export const TimePage: React.FC = () => {
   }, [moreYearsOpen]);
 
   useEffect(() => {
+    if (typeof window === 'undefined') {
+      return undefined;
+    }
+    let pendingFrame = false;
+    let rafId: number | null = null;
+
+    const updateStuck = (): void => {
+      pendingFrame = false;
+      rafId = null;
+      const sentinel = scrubberSentinelRef.current;
+      const wrap = scrubberWrapRef.current;
+      if (!sentinel || !wrap) {
+        return;
+      }
+      const computedTop =
+        typeof window.getComputedStyle === 'function'
+          ? Number.parseFloat(window.getComputedStyle(wrap).top)
+          : 0;
+      const stickyTop = Number.isFinite(computedTop) ? computedTop : 0;
+      const nextStuck = window.scrollY > 0 && sentinel.getBoundingClientRect().top <= stickyTop + 2;
+      setIsScrubberStuck((current) => (current === nextStuck ? current : nextStuck));
+    };
+
+    const scheduleUpdate = (): void => {
+      if (pendingFrame) {
+        return;
+      }
+      pendingFrame = true;
+      const id = window.requestAnimationFrame(updateStuck);
+      if (pendingFrame) {
+        rafId = id;
+      }
+    };
+
+    updateStuck();
+    window.addEventListener('scroll', scheduleUpdate, { passive: true });
+    window.addEventListener('resize', scheduleUpdate, { passive: true });
+    return (): void => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+      window.removeEventListener('scroll', scheduleUpdate);
+      window.removeEventListener('resize', scheduleUpdate);
+    };
+  }, []);
+
+  useEffect(() => {
     if (overflowAnchors.length === 0 && moreYearsOpen) {
       setMoreYearsOpen(false);
     }
@@ -368,6 +418,14 @@ export const TimePage: React.FC = () => {
         )}
 
         <div
+          ref={scrubberSentinelRef}
+          className={cx(scrubberStyles, 'time-scrubber-sentinel')}
+          data-sticky-subbar-sentinel="true"
+          aria-hidden="true"
+        />
+        <div
+          ref={scrubberWrapRef}
+          data-stuck={isScrubberStuck ? 'true' : 'false'}
           className={cx(scrubberStyles, `time-scrubber-wrap print-hide ${yearSheetOpen ? 'sheet-open' : ''}`)}
         >
           <div className={cx(scrubberStyles, 'time-mobile-dock-bar')}>

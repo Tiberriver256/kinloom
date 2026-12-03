@@ -722,6 +722,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  :global(.tree-page-roll) .tree-toolbar-shell {
+    transition: none;
+  }
+
   .tree-search-popover,
   .tree-segmented :global(.tree-seg-btn),
   .tree-wall-print-btn,
@@ -808,6 +812,12 @@
     display: block;
     background: var(--surface-canvas);
     pointer-events: auto;
+    will-change: transform;
+    transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  :global(html[data-topbar-hidden="true"]) :global(.tree-page-roll) .tree-toolbar-shell {
+    transform: translateY(calc(-1 * var(--topbar-height)));
   }
 
   :global(.tree-page-loom) .tree-toolbar-shell {

@@ -389,6 +389,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .time-scrubber-wrap {
+    transition: none;
+  }
+
   .time-anchor-btn,
   .time-filter-pill,
   .time-more-years-btn,
@@ -423,10 +427,18 @@
     cursor: pointer;
   }
 
+  .time-scrubber-sentinel {
+    height: 0;
+    width: 100%;
+    pointer-events: none;
+  }
+
   .time-scrubber-wrap {
     position: sticky;
     top: var(--topbar-height);
     z-index: 32;
+    will-change: transform;
+    transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
     flex-direction: column;
     gap: 0;
     margin: 0 -16px 10px;
@@ -440,6 +452,10 @@
     border-right: none;
     border-radius: 0;
     box-shadow: var(--shadow-print);
+  }
+
+  :global(html[data-topbar-hidden="true"]) .time-scrubber-wrap[data-stuck="true"]:not(:global(.sheet-open)) {
+    transform: translateY(calc(-1 * var(--topbar-height)));
   }
 
   .time-mobile-dock-bar {
