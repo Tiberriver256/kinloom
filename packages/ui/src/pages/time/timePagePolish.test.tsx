@@ -422,7 +422,7 @@ describe('timeFormatting typography, coordinates, pointer range math, and snapsh
 });
 
 describe('TimePage mobile milestone sheet dialog and category filter pills', () => {
-  it('opens and closes the mobile milestone year sheet dialog with all five category filter pills', () => {
+  it('opens and closes the mobile milestone year sheet dialog with live year readout, filter caption, and all five category filter pills', () => {
     const container = mountEl(
       <MemoryRouter initialEntries={['/time?year=1880']}>
         <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={TIME_BUNDLE}>
@@ -443,6 +443,16 @@ describe('TimePage mobile milestone sheet dialog and category filter pills', () 
     expect(dialog).not.toBeNull();
     expect(dialog?.getAttribute('aria-modal')).toBe('true');
 
+    // Live year readout inside the mobile sheet header
+    const sheetReadout = dialog?.querySelector<HTMLElement>(
+      '[class*="time-sheet-header"] [aria-live="polite"]'
+    );
+    expect(sheetReadout?.textContent?.trim()).toBe('1880');
+
+    // Filter records micro-label above category pills
+    const filterCaption = dialog?.querySelector<HTMLElement>('[class*="time-filter-caption"]');
+    expect(filterCaption?.textContent?.trim()).toBe('Filter records');
+
     const filterButtons = [
       ...(dialog?.querySelectorAll<HTMLButtonElement>(
         '[role="group"][aria-label="Filter timeline entries"] button'
@@ -462,11 +472,19 @@ describe('TimePage mobile milestone sheet dialog and category filter pills', () 
 });
 
 describe('TimePage mobile bottom sheet scroll lock, filter indicator, and lane title row', () => {
-  it('locks and restores document scroll on mobile when opening/closing the year sheet and surfaces Filtered state on the dock trigger', () => {
+  it('locks and restores document and fixed-offset body scroll on mobile when opening/closing the year sheet and surfaces Filtered state on the dock trigger', () => {
     const prevInnerWidth = window.innerWidth;
+    const prevScrollY = window.scrollY;
     Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true, writable: true });
+    Object.defineProperty(window, 'scrollY', { value: 240, configurable: true, writable: true });
+    const scrollToSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
     document.documentElement.style.overflow = '';
     document.body.style.overflow = '';
+    document.body.style.position = '';
+    document.body.style.top = '';
+    document.body.style.left = '';
+    document.body.style.right = '';
+    document.body.style.width = '';
 
     try {
       const container = mountEl(
@@ -481,13 +499,18 @@ describe('TimePage mobile bottom sheet scroll lock, filter indicator, and lane t
       expect(jumpBtn).not.toBeNull();
       expect(jumpBtn?.textContent).not.toContain('Filtered');
       expect(document.documentElement.style.overflow).toBe('');
-      expect(document.body.style.overflow).toBe('');
+      expect(document.body.style.position).toBe('');
 
       act(() => {
         jumpBtn?.click();
       });
       expect(document.documentElement.style.overflow).toBe('hidden');
       expect(document.documentElement.style.overscrollBehavior).toBe('contain');
+      expect(document.body.style.position).toBe('fixed');
+      expect(document.body.style.top).toBe('-240px');
+      expect(document.body.style.left).toBe('0px');
+      expect(document.body.style.right).toBe('0px');
+      expect(document.body.style.width).toBe('100%');
 
       // Activate a category filter and verify the dock trigger reflects active filter state
       const residencesBtn = [
@@ -501,7 +524,7 @@ describe('TimePage mobile bottom sheet scroll lock, filter indicator, and lane t
       expect(jumpBtn?.className).toContain('has-active-filter');
       expect(jumpBtn?.textContent).toContain('Filtered');
 
-      // Closing the sheet restores document scroll overflow
+      // Closing the sheet restores document & body scroll lock and scroll offset
       const closeBtn = [
         ...container.querySelectorAll<HTMLButtonElement>('#time-anchor-sheet button'),
       ].find((b) => b.textContent?.trim() === 'Close');
@@ -509,7 +532,12 @@ describe('TimePage mobile bottom sheet scroll lock, filter indicator, and lane t
         closeBtn?.click();
       });
       expect(document.documentElement.style.overflow).toBe('');
-      expect(document.body.style.overflow).toBe('');
+      expect(document.body.style.position).toBe('');
+      expect(document.body.style.top).toBe('');
+      expect(document.body.style.left).toBe('');
+      expect(document.body.style.right).toBe('');
+      expect(document.body.style.width).toBe('');
+      expect(scrollToSpy).toHaveBeenCalledWith(0, 240);
 
       // Lane header pairs place heading and relative count in title row with full-width subtitle below
       const firstHeader = container.querySelector('[class*="time-lane-header"]');
@@ -523,8 +551,18 @@ describe('TimePage mobile bottom sheet scroll lock, filter indicator, and lane t
         configurable: true,
         writable: true,
       });
+      Object.defineProperty(window, 'scrollY', {
+        value: prevScrollY,
+        configurable: true,
+        writable: true,
+      });
       document.documentElement.style.overflow = '';
       document.body.style.overflow = '';
+      document.body.style.position = '';
+      document.body.style.top = '';
+      document.body.style.left = '';
+      document.body.style.right = '';
+      document.body.style.width = '';
     }
   });
 });

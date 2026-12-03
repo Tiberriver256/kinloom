@@ -4,6 +4,7 @@
 .time-dock-scrim,
 .time-mobile-dock-bar,
 .time-sheet-header,
+.time-filter-caption,
 .time-macro-toggle {
   display: none;
 }
@@ -441,6 +442,7 @@
     border: none;
     padding: 0;
     cursor: pointer;
+    touch-action: none;
   }
 
   .time-scrubber-sentinel {
@@ -492,7 +494,7 @@
   .time-dock-step-btn {
     width: 44px;
     height: 44px;
-    border: 1px solid var(--border-decorative);
+    border: 1px solid var(--border-control);
     border-radius: var(--radius-control);
     background: var(--surface-canvas);
     background-clip: padding-box;
@@ -593,6 +595,14 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 10px;
+  }
+
+  .time-sheet-heading {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 10px;
+    min-width: 0;
   }
 
   .time-sheet-title {
@@ -605,11 +615,20 @@
     font-weight: 600;
   }
 
+  .time-sheet-year-readout {
+    font-family: var(--font-hand);
+    font-size: var(--text-2xl);
+    font-weight: 700;
+    color: var(--radar-copresence);
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+  }
+
   .time-sheet-close {
     min-height: 44px;
     min-width: 44px;
     padding: 6px 12px;
-    border: 1px solid var(--border-decorative);
+    border: 1px solid var(--border-control);
     border-radius: var(--radius-control);
     background: var(--surface-canvas);
     background-clip: padding-box;
@@ -631,7 +650,7 @@
     min-width: 44px;
     padding: 6px 4px;
     justify-content: center;
-    border: 1px solid var(--border-decorative);
+    border: 1px solid var(--border-control);
     border-radius: var(--radius-control);
     background: var(--surface-canvas);
     background-clip: padding-box;
@@ -650,7 +669,13 @@
     flex-direction: column;
     align-items: stretch;
     gap: 6px;
-    padding-top: 0;
+    border-top: var(--border-width-thin) solid var(--border-decorative);
+    padding-top: 10px;
+  }
+
+  .time-filter-caption {
+    display: block;
+    margin-bottom: 0;
   }
 
   .time-filter-pills {
@@ -660,7 +685,7 @@
   }
 
   .time-filter-pill {
-    flex: 1 1 auto;
+    flex: 0 1 auto;
     min-height: var(--control-height-touch);
     min-width: var(--control-height-touch);
     padding: 2px 10px;

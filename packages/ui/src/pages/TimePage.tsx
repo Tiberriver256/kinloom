@@ -76,13 +76,36 @@ export const TimePage: React.FC = () => {
     if (!isMobileViewport) {
       return undefined;
     }
+    const lockedScrollY = window.scrollY;
     const prevHtmlOverflow = document.documentElement.style.overflow;
     const prevHtmlOverscroll = document.documentElement.style.overscrollBehavior;
+    const prevBodyPosition = document.body.style.position;
+    const prevBodyTop = document.body.style.top;
+    const prevBodyLeft = document.body.style.left;
+    const prevBodyRight = document.body.style.right;
+    const prevBodyWidth = document.body.style.width;
     document.documentElement.style.overflow = 'hidden';
     document.documentElement.style.overscrollBehavior = 'contain';
+    document.body.style.position = 'fixed';
+    document.body.style.top = `-${lockedScrollY}px`;
+    document.body.style.left = '0';
+    document.body.style.right = '0';
+    document.body.style.width = '100%';
     return (): void => {
       document.documentElement.style.overflow = prevHtmlOverflow;
       document.documentElement.style.overscrollBehavior = prevHtmlOverscroll;
+      document.body.style.position = prevBodyPosition;
+      document.body.style.top = prevBodyTop;
+      document.body.style.left = prevBodyLeft;
+      document.body.style.right = prevBodyRight;
+      document.body.style.width = prevBodyWidth;
+      if (typeof window.scrollTo === 'function') {
+        try {
+          window.scrollTo(0, lockedScrollY);
+        } catch {
+          // Non-browser test environments may omit window.scrollTo
+        }
+      }
     };
   }, [yearSheetOpen]);
 
@@ -531,7 +554,12 @@ export const TimePage: React.FC = () => {
           className={cx(scrubberStyles, `time-anchor-sheet print-hide ${yearSheetOpen ? 'open' : ''}`)}
         >
           <div className={cx(scrubberStyles, 'time-sheet-header')}>
-            <span className={cx(scrubberStyles, 'time-sheet-title')}>Year &amp; milestones</span>
+            <div className={cx(scrubberStyles, 'time-sheet-heading')}>
+              <span className={cx(scrubberStyles, 'time-sheet-title')}>Year &amp; milestones</span>
+              <span className={cx(scrubberStyles, 'time-sheet-year-readout')} aria-live="polite">
+                {activeYear}
+              </span>
+            </div>
             <button
               ref={sheetCloseBtnRef}
               type="button"
@@ -701,6 +729,9 @@ export const TimePage: React.FC = () => {
 
           {rawSnapshot && (rawSnapshot.lanes.length > 0 || hasTimelineFilters) && (
             <div className={cx(scrubberStyles, 'time-filter-row')}>
+              <div className={cx(scrubberStyles, 'time-anchor-caption time-filter-caption')}>
+                Filter records
+              </div>
               <div
                 className={cx(scrubberStyles, 'time-filter-pills')}
                 role="group"
