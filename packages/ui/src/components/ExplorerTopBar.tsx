@@ -211,7 +211,9 @@ export const ExplorerTopBar: React.FC = () => {
         return;
       }
 
-      const jumpSentinel = document.querySelector<HTMLElement>('[data-jump-strip-sentinel="true"]');
+      const jumpSentinel = document.querySelector<HTMLElement>(
+        '[data-jump-strip-sentinel="true"], [data-sticky-subbar-sentinel="true"]'
+      );
       const jumpSentinelTop = jumpSentinel ? jumpSentinel.getBoundingClientRect().top : null;
       const beforeJumpNaturalTop = jumpSentinelTop !== null && jumpSentinelTop > 0;
 

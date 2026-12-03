@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 /** @vitest-environment jsdom */
 import type {
   AdminChangelogsResponse,
@@ -11,7 +14,7 @@ import { compileArchive, getBuiltinAdminDocs, parseKinloomConfig } from '@kinloo
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ArchiveProvider } from '../../context/ArchiveProvider.js';
 import { KinloomPluginProvider } from '../../plugins/PluginContext.js';
 import { AdminPage } from '../AdminPage.js';
@@ -357,5 +360,62 @@ describe('AdminPage structured tab navigation & URL state (#128)', () => {
     );
     expect(formatTabularIsoDate('2026-11-05T09:04:00Z')).toBe('2026-11-05');
     expect(formatTabularIsoDate('2026-11-05T09:04:00Z', true)).toBe('2026-11-05 · 09:04\u00A0UTC');
+  });
+
+  it('syncs sticky admin tab bar with topbar auto-hide, scrolls back to tab top on switch, and preserves mobile card table CSS', async () => {
+    const windowScrollToSpy = vi.fn();
+    const originalScrollTo = window.scrollTo;
+    window.scrollTo = windowScrollToSpy;
+    const rafSpy = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((cb: FrameRequestCallback) => {
+        cb(0);
+        return 1;
+      });
+
+    try {
+      const c = await mountAdmin('/admin', adminClient);
+      const sentinel = c.querySelector<HTMLElement>('[data-sticky-subbar-sentinel="true"]');
+      const navBar = c.querySelector<HTMLElement>('[data-testid="admin-nav-tabs"]');
+      expect(sentinel).not.toBeNull();
+      expect(navBar).not.toBeNull();
+      expect(navBar?.getAttribute('data-stuck')).toBe('false');
+
+      // Simulate scrolling past the sticky tab bar sentinel
+      Object.defineProperty(window, 'scrollY', { configurable: true, value: 420 });
+      vi.spyOn(sentinel as HTMLElement, 'getBoundingClientRect').mockReturnValue({
+        top: -120,
+        bottom: -120,
+        left: 0,
+        right: 390,
+        width: 390,
+        height: 0,
+        x: 0,
+        y: -120,
+        toJSON: () => ({}),
+      });
+      act(() => {
+        window.dispatchEvent(new Event('scroll'));
+      });
+      expect(navBar?.getAttribute('data-stuck')).toBe('true');
+
+      // Switching tabs while scrolled down scrolls back up to the top of the tab bar
+      const updatesTab = c.querySelector<HTMLButtonElement>('#admin-tab-updates');
+      act(() => {
+        updatesTab?.click();
+      });
+      expect(windowScrollToSpy).toHaveBeenCalledWith(expect.objectContaining({ top: 300 }));
+
+      const here = dirname(fileURLToPath(import.meta.url));
+      const css = readFileSync(resolve(here, 'AdminNavShell.module.css'), 'utf8');
+      expect(css).toContain('transform: translateY(calc(-1 * var(--topbar-height)));');
+      expect(css).toContain('.admin-nav-bar[data-stuck="true"]');
+      expect(css).toContain('margin-inline: -16px;');
+      expect(css).toContain('@media (max-width: 680px)');
+    } finally {
+      rafSpy.mockRestore();
+      window.scrollTo = originalScrollTo;
+      Object.defineProperty(window, 'scrollY', { configurable: true, value: 0 });
+    }
   });
 });

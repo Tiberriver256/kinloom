@@ -29,6 +29,8 @@ import { SignInModal } from '../components/wiki/SignInModal.js';
 import wikiPanelStyles from '../components/wiki/WikiPanels.module.css';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useOptionalOnboarding } from '../context/OnboardingContext.js';
+import { scrollBehaviorForMotion } from '../hooks/keyboardNav.js';
+import { useHorizontalScrollFade } from '../hooks/useHorizontalScrollFade.js';
 import type { ChangelogCategoryFilter, ChangelogKindFilter } from '../lib/adminChangelogsModel.js';
 import type { AdminDocsKindFilter } from '../lib/adminDocsModel.js';
 import { cx } from '../lib/cx.js';
@@ -147,6 +149,59 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
     [location.hash, location.pathname, location.search, navigate]
   );
 
+  const navSentinelRef = useRef<HTMLDivElement | null>(null);
+  const navBarRef = useRef<HTMLDivElement | null>(null);
+  const [isNavStuck, setIsNavStuck] = useState(false);
+
+  useHorizontalScrollFade(navBarRef, `admin-tabs:${activeTab}`);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return undefined;
+    }
+    let pendingFrame = false;
+    let rafId: number | null = null;
+
+    const updateStuck = (): void => {
+      pendingFrame = false;
+      rafId = null;
+      const sentinel = navSentinelRef.current;
+      const navBar = navBarRef.current;
+      if (!sentinel || !navBar) {
+        return;
+      }
+      const computedTop =
+        typeof window.getComputedStyle === 'function'
+          ? Number.parseFloat(window.getComputedStyle(navBar).top)
+          : 0;
+      const stickyTop = Number.isFinite(computedTop) ? computedTop : 0;
+      const nextStuck = window.scrollY > 0 && sentinel.getBoundingClientRect().top <= stickyTop + 2;
+      setIsNavStuck((current) => (current === nextStuck ? current : nextStuck));
+    };
+
+    const scheduleUpdate = (): void => {
+      if (pendingFrame) {
+        return;
+      }
+      pendingFrame = true;
+      const id = window.requestAnimationFrame(updateStuck);
+      if (pendingFrame) {
+        rafId = id;
+      }
+    };
+
+    updateStuck();
+    window.addEventListener('scroll', scheduleUpdate, { passive: true });
+    window.addEventListener('resize', scheduleUpdate, { passive: true });
+    return (): void => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+      window.removeEventListener('scroll', scheduleUpdate);
+      window.removeEventListener('resize', scheduleUpdate);
+    };
+  }, []);
+
   const selectTab = useCallback(
     (nextTab: AdminSectionTabId) => {
       if (nextTab === activeTab && !location.hash) {
@@ -165,6 +220,22 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
         },
         { replace: true, clearHash: true }
       );
+      if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+        const sentinel = navSentinelRef.current;
+        const navBar = navBarRef.current;
+        if (sentinel && navBar) {
+          const computedTop =
+            typeof window.getComputedStyle === 'function'
+              ? Number.parseFloat(window.getComputedStyle(navBar).top)
+              : 0;
+          const stickyTop = Number.isFinite(computedTop) ? computedTop : 0;
+          const sentinelTop = sentinel.getBoundingClientRect().top;
+          if (sentinelTop < stickyTop) {
+            const targetScrollY = Math.max(0, Math.round(sentinelTop + window.scrollY - stickyTop));
+            window.scrollTo({ top: targetScrollY, behavior: scrollBehaviorForMotion() });
+          }
+        }
+      }
     },
     [activeTab, location.hash, searchParams, updateUrlParams]
   );
@@ -173,9 +244,30 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
     if (typeof document === 'undefined') {
       return;
     }
+    const navBar = navBarRef.current;
     const activeBtn = document.getElementById(`admin-tab-${activeTab}`);
-    if (activeBtn && typeof activeBtn.scrollIntoView === 'function') {
-      activeBtn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (!navBar || !activeBtn) {
+      return;
+    }
+    const maxScrollLeft = navBar.scrollWidth - navBar.clientWidth;
+    if (maxScrollLeft <= 0) {
+      return;
+    }
+    const navRect = navBar.getBoundingClientRect();
+    const btnRect = activeBtn.getBoundingClientRect();
+    const edgeBuffer = Math.min(32, navBar.clientWidth * 0.12);
+    if (btnRect.left >= navRect.left + edgeBuffer && btnRect.right <= navRect.right - edgeBuffer) {
+      return;
+    }
+    const btnCenterOffset = navBar.scrollLeft + (btnRect.left - navRect.left) + btnRect.width / 2;
+    const targetLeft = Math.max(
+      0,
+      Math.min(maxScrollLeft, Math.round(btnCenterOffset - navBar.clientWidth / 2))
+    );
+    if (typeof navBar.scrollTo === 'function') {
+      navBar.scrollTo({ left: targetLeft, behavior: 'auto' });
+    } else {
+      navBar.scrollLeft = targetLeft;
     }
   }, [activeTab]);
 
@@ -809,10 +901,18 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
         {loading && <p className={cx(controlStyles, 'empty-ring-note')}>Loading administration records…</p>}
 
         <div
+          ref={navSentinelRef}
+          className={cx(navStyles, 'admin-nav-sentinel')}
+          data-sticky-subbar-sentinel="true"
+          aria-hidden="true"
+        />
+        <div
+          ref={navBarRef}
           className={cx(navStyles, 'admin-nav-bar')}
           role="tablist"
           aria-label="Site administration sections"
           data-testid="admin-nav-tabs"
+          data-stuck={isNavStuck ? 'true' : 'false'}
         >
           {ADMIN_TABS.map((tab, idx) => {
             const selected = activeTab === tab.id;
