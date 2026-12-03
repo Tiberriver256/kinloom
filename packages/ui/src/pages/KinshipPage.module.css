@@ -143,6 +143,8 @@ button.kinship-search-clear-btn {
   min-height: var(--control-height-md);
   min-width: var(--control-height-md);
   padding: 0 12px;
+  background: var(--surface-subtle);
+  border: var(--border-width-thin) solid var(--border-control);
   border-radius: var(--radius-control);
   touch-action: manipulation;
   transition:
@@ -730,6 +732,7 @@ a.kinship-shared-place-chip {
     grid-column: 2;
     grid-row: 1 / span 2;
     align-self: center;
+    margin-top: 20px;
     min-width: var(--control-height-touch);
     min-height: var(--control-height-touch);
     padding: 0 10px;
@@ -741,6 +744,12 @@ a.kinship-shared-place-chip {
 
   .kinship-stats-row {
     grid-template-columns: 1fr;
+  }
+
+  .kinship-shared-places-anchor {
+    min-height: var(--control-height-touch);
+    display: flex;
+    align-items: center;
   }
 
   .kinship-overlap-timeline {
@@ -892,7 +901,6 @@ a.kinship-shared-place-chip {
 
   .kinship-examples-bar :global(.pill-btn) {
     flex-shrink: 0;
-    white-space: nowrap;
     scroll-snap-align: start;
     text-align: left;
     min-height: var(--control-height-touch);
@@ -901,6 +909,14 @@ a.kinship-shared-place-chip {
     padding: 6px 12px;
     background: var(--surface-linen);
     font-family: var(--font-ui);
+  }
+
+  .kinship-examples-bar .kinship-example-chip {
+    max-width: calc(100% - 28px);
+    white-space: normal;
+    line-height: 1.25;
+    font-size: var(--text-xs);
+    text-align: left;
   }
 }
 

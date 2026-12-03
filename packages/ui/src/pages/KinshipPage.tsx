@@ -490,7 +490,10 @@ export const KinshipPage: React.FC = () => {
                       <button
                         key={preset.label}
                         type="button"
-                        className={cx(controlStyles, 'pill-btn kinship-example-chip')}
+                        className={joinClasses(
+                          cx(controlStyles, 'pill-btn'),
+                          cx(kinshipStyles, 'kinship-example-chip')
+                        )}
                         title={preset.note}
                         onClick={() => {
                           syncPairToUrl(preset.fromId, preset.toId);
