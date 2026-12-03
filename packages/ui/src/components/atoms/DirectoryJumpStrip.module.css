@@ -224,7 +224,13 @@
   }
 
   .jump-strip {
+    padding-block: 0;
     padding-inline: 8px;
+  }
+
+  .jump-strip:global(.is-az) {
+    gap: 0;
+    padding-inline: 4px;
   }
 
   .jump-strip-wrap[data-stuck="true"] {
@@ -241,6 +247,7 @@
   .jump-link {
     min-height: var(--control-height-touch);
     min-width: var(--control-height-touch);
+    margin-bottom: -1px;
     justify-content: center;
   }
 

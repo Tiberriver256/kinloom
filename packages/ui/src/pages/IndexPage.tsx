@@ -419,6 +419,52 @@ export const IndexPage: React.FC = () => {
     };
   }, [mobileFiltersOpen]);
 
+  useEffect(() => {
+    if (!mobileFiltersOpen || typeof window === 'undefined') {
+      return undefined;
+    }
+    const html = document.documentElement;
+    const body = document.body;
+    let locked = false;
+    let prevHtmlOverflow = '';
+    let prevBodyOverflow = '';
+
+    const lockScroll = (): void => {
+      if (locked) {
+        return;
+      }
+      prevHtmlOverflow = html.style.overflow;
+      prevBodyOverflow = body.style.overflow;
+      html.style.overflow = 'hidden';
+      body.style.overflow = 'hidden';
+      locked = true;
+    };
+
+    const unlockScroll = (): void => {
+      if (!locked) {
+        return;
+      }
+      html.style.overflow = prevHtmlOverflow;
+      body.style.overflow = prevBodyOverflow;
+      locked = false;
+    };
+
+    const syncLock = (): void => {
+      if (window.innerWidth <= 768) {
+        lockScroll();
+      } else {
+        unlockScroll();
+      }
+    };
+
+    syncLock();
+    window.addEventListener('resize', syncLock, { passive: true });
+    return (): void => {
+      window.removeEventListener('resize', syncLock);
+      unlockScroll();
+    };
+  }, [mobileFiltersOpen]);
+
   const personThumbMap = useMemo(() => {
     if (!bundle) {
       return new Map<string, string>();

@@ -31,6 +31,12 @@ const BOTTOM_OF_PAGE_GUARD_PX = 28;
 const DEFAULT_STICKY_THRESHOLD_PX = 140;
 const STICKY_THRESHOLD_BUFFER_PX = 24;
 const STICKY_TOP_TOLERANCE_PX = 2;
+const MOBILE_TOPBAR_AUTOHIDE_MAX_WIDTH = 1023;
+const TOPBAR_HIDE_MIN_SCROLL_Y = 140;
+const TOPBAR_HIDE_DELTA_PX = 18;
+const MOBILE_JUMP_OFFSET_GAP_PX = 12;
+const DEFAULT_TOPBAR_HEIGHT_PX = 58;
+const DEFAULT_JUMP_STRIP_HEIGHT_PX = 48;
 
 function isNearBottomOfPage(): boolean {
   const scrollHeight = document.documentElement.scrollHeight;
@@ -110,12 +116,65 @@ function syncHorizontalStripPosition(nav: HTMLElement, activeLink: HTMLElement):
   }
 }
 
-function resolveTargetOffsetPx(targetEl: HTMLElement, navEl: HTMLElement | null): number {
+function resolveTopbarHeightPx(): number {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return DEFAULT_TOPBAR_HEIGHT_PX;
+  }
+  const inlineVal = Number.parseFloat(document.documentElement.style.getPropertyValue('--topbar-height'));
+  if (Number.isFinite(inlineVal) && inlineVal > 0) {
+    return inlineVal;
+  }
+  if (typeof window.getComputedStyle === 'function') {
+    const computedVal = Number.parseFloat(
+      window.getComputedStyle(document.documentElement).getPropertyValue('--topbar-height')
+    );
+    if (Number.isFinite(computedVal) && computedVal > 0) {
+      return computedVal;
+    }
+  }
+  return DEFAULT_TOPBAR_HEIGHT_PX;
+}
+
+function resolveTargetOffsetPx(
+  targetEl: HTMLElement,
+  navEl: HTMLElement | null,
+  directionHint?: 'down' | 'up'
+): number {
+  const navRect = navEl ? navEl.getBoundingClientRect() : null;
+  if (typeof window !== 'undefined' && window.innerWidth <= MOBILE_TOPBAR_AUTOHIDE_MAX_WIDTH) {
+    const jumpStripHeight =
+      navRect && navRect.height > 0 ? Math.round(navRect.height) : DEFAULT_JUMP_STRIP_HEIGHT_PX;
+    const topbarHeight = resolveTopbarHeightPx();
+    const downwardOffset = jumpStripHeight + MOBILE_JUMP_OFFSET_GAP_PX;
+    const upwardOffset = topbarHeight + jumpStripHeight + MOBILE_JUMP_OFFSET_GAP_PX;
+    const targetDocumentTop = targetEl.getBoundingClientRect().top + window.scrollY;
+    const isTopbarCurrentlyHidden = document.documentElement.dataset['topbarHidden'] === 'true';
+
+    if (directionHint === 'down') {
+      const targetScrollY = Math.max(0, targetDocumentTop - downwardOffset);
+      if (isTopbarCurrentlyHidden || targetScrollY > TOPBAR_HIDE_MIN_SCROLL_Y) {
+        return downwardOffset;
+      }
+      return upwardOffset;
+    }
+    if (directionHint === 'up') {
+      return upwardOffset;
+    }
+
+    const estimatedDownScrollY = Math.max(0, targetDocumentTop - downwardOffset);
+    const isJumpingDown = estimatedDownScrollY > window.scrollY;
+    const crossesHideThreshold =
+      estimatedDownScrollY > TOPBAR_HIDE_MIN_SCROLL_Y &&
+      (isTopbarCurrentlyHidden || estimatedDownScrollY - window.scrollY >= TOPBAR_HIDE_DELTA_PX);
+
+    return isJumpingDown && crossesHideThreshold ? downwardOffset : upwardOffset;
+  }
+
   const computedMarginTop =
     typeof window.getComputedStyle === 'function'
       ? Number.parseFloat(window.getComputedStyle(targetEl).scrollMarginTop)
       : Number.NaN;
-  const navBottom = navEl ? navEl.getBoundingClientRect().bottom : 0;
+  const navBottom = navRect ? navRect.bottom : 0;
   const fallbackOffset = navBottom > 0 ? navBottom + 8 : DEFAULT_STICKY_THRESHOLD_PX;
   return Number.isFinite(computedMarginTop) && computedMarginTop > 0 ? computedMarginTop : fallbackOffset;
 }
@@ -135,6 +194,7 @@ function scrollToSectionTarget(
   const targetDocumentTop = targetEl.getBoundingClientRect().top + window.scrollY;
   const maxScrollY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
   const clampedTop = Math.max(0, Math.min(maxScrollY, Math.round(targetDocumentTop - offsetPx)));
+  const jumpDirection: 'down' | 'up' = clampedTop >= window.scrollY ? 'down' : 'up';
 
   window.scrollTo({
     top: clampedTop,
@@ -162,7 +222,7 @@ function scrollToSectionTarget(
       return;
     }
 
-    const currentOffset = resolveTargetOffsetPx(currentTarget, navEl);
+    const currentOffset = resolveTargetOffsetPx(currentTarget, navEl, jumpDirection);
     const rectTop = currentTarget.getBoundingClientRect().top;
     const currentMaxScrollY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
     const nextClampedTop = Math.max(
