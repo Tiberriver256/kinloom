@@ -73,7 +73,8 @@
 }
 
 .tree-toolbar .tree-filters-toggle-btn,
-.tree-filters-sheet-header {
+.tree-filters-sheet-header,
+.tree-filters-backdrop {
   display: none;
 }
 
@@ -385,6 +386,11 @@
   border-color: var(--border-decorative);
   box-shadow: var(--shadow-card);
   font-weight: 600;
+}
+
+:global(html[data-theme="dark"]) .tree-segmented :global(.tree-seg-btn):global(.active) {
+  background: var(--surface-linen);
+  border-color: var(--border-control);
 }
 
 .tree-branch-select {
@@ -820,11 +826,13 @@
     transform: translateY(calc(-1 * var(--topbar-height)));
   }
 
-  :global(.tree-page-loom) .tree-toolbar-shell {
+  :global(.tree-page-loom) .tree-toolbar-shell,
+  :global(.tree-page-diagram) .tree-toolbar-shell {
     position: relative;
     top: auto;
     left: auto;
     right: auto;
+    flex: 0 0 auto;
     margin: 0;
     width: 100%;
     max-width: 100%;
@@ -977,11 +985,15 @@
     min-width: var(--control-height-touch);
     min-height: var(--control-height-touch);
     height: var(--control-height-touch);
-    padding: 0 4px;
-    font-size: var(--text-2xs);
+    padding: 0 8px;
+    font-size: var(--text-xs);
     border-radius: var(--radius-control);
-    border: none;
+    border: 1px solid transparent;
     box-sizing: border-box;
+  }
+
+  .tree-segmented :global(.tree-seg-btn):global(.active) {
+    border: 1px solid var(--border-control);
   }
 
   .tree-seg-detail {
@@ -1047,6 +1059,20 @@
   .tree-toolbar .tree-filters-toggle-btn:global(.active) .tree-filters-badge {
     background: var(--accent-primary);
     color: var(--text-inverse);
+  }
+
+  .tree-toolbar-primary-bar {
+    position: relative;
+    z-index: 42;
+  }
+
+  .tree-filters-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    background: color-mix(in srgb, var(--surface-ink, #000) 24%, transparent);
+    backdrop-filter: blur(1px);
   }
 
   .tree-toolbar-filters-panel {
@@ -1221,5 +1247,12 @@
 
   .tree-toolbar .tree-filters-toggle-btn {
     padding: 0 6px;
+  }
+}
+
+@media (max-width: 359px) {
+  .tree-segmented :global(.tree-seg-btn) {
+    padding: 0 4px;
+    font-size: var(--text-2xs);
   }
 }

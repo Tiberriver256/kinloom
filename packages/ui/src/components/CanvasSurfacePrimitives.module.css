@@ -44,9 +44,10 @@
   text-align: center;
   background: var(--surface-overlay-card);
   background-clip: padding-box;
-  border: var(--border-width-thin) solid var(--border-decorative);
+  border: var(--border-width-thin) solid var(--border-control);
   border-radius: var(--radius-control);
   box-shadow: var(--shadow-card);
+  color: var(--text-primary);
   touch-action: manipulation;
   font-family: var(--font-ui);
   font-variant-numeric: tabular-nums;

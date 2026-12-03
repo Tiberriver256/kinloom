@@ -18,6 +18,7 @@ import { INITIAL_TREE_TRANSFORM } from './treePageHelpers.js';
 export const LARGE_TREE_PEOPLE_THRESHOLD = 40;
 export const LARGE_TREE_GENERATION_THRESHOLD = 8;
 export const MIN_READABLE_INITIAL_ZOOM = 0.75;
+export const MIN_MOBILE_INITIAL_ZOOM = 0.86;
 const MIN_FIT_ZOOM = 0.05;
 
 export interface ContainerOffsetRect {
@@ -586,10 +587,13 @@ export function useTreeViewportTransform(params: {
   const computeInitialTransform = useCallback(
     (req: InitialViewportRequest): CanvasTransform => {
       const fit = computeFitTransform();
+      const insets = measureSafeInsets();
+      const isNarrow = insets.viewportWidth < MOBILE_TREE_BREAKPOINT_PX;
+      const minReadableZoom = isNarrow ? MIN_MOBILE_INITIAL_ZOOM : MIN_READABLE_INITIAL_ZOOM;
       const needsReadableFocus =
         req.totalVisibleCount > LARGE_TREE_PEOPLE_THRESHOLD ||
         req.generationCount > LARGE_TREE_GENERATION_THRESHOLD ||
-        fit.zoom < MIN_READABLE_INITIAL_ZOOM;
+        fit.zoom < minReadableZoom;
 
       if (!needsReadableFocus) {
         return fit;
@@ -603,9 +607,7 @@ export function useTreeViewportTransform(params: {
         return fit;
       }
 
-      const insets = measureSafeInsets();
-      const isNarrow = insets.viewportWidth < MOBILE_TREE_BREAKPOINT_PX;
-      const targetZoom = isNarrow ? 0.82 : 0.9;
+      const targetZoom = isNarrow ? MIN_MOBILE_INITIAL_ZOOM : 0.9;
       const safeW = Math.max(120, insets.viewportWidth - insets.left - insets.right);
       const safeH = Math.max(120, insets.viewportHeight - insets.top - insets.bottom);
       const focalX = insets.left + safeW / 2;
@@ -620,7 +622,7 @@ export function useTreeViewportTransform(params: {
         if (panY < minPanYForG1) {
           panY = minPanYForG1;
         }
-      } else if (!isNarrow && diagramLayout.genBands.length > 0) {
+      } else if (diagramLayout.genBands.length > 0) {
         panY = resolveToolbarSafePanY({
           initialPanY: panY,
           zoom: targetZoom,

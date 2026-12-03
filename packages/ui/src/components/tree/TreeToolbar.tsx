@@ -253,6 +253,17 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
           </button>
         </div>
 
+        {mobileFiltersOpen && (
+          <div
+            className={cx(treeToolbarStyles, 'tree-filters-backdrop')}
+            aria-hidden="true"
+            onClick={() => {
+              setMobileFiltersOpen(false);
+              filtersTriggerRef.current?.focus();
+            }}
+          />
+        )}
+
         <div
           id={filtersPanelId}
           className={cx(

@@ -3,6 +3,23 @@ import { LINEAGE_GROUP_LABELS } from './vocabulary.js';
 
 const GENERIC_SUBDIVISION_RE = /^(Township|J Twp|Justice Precinct|District|Precinct|Ward)\b/i;
 const SUFFIX_RE = /^(Jr\.?|Sr\.?|II|III|IV)$/i;
+const QUOTED_NICKNAME_SEGMENT_RE = /(?:"[^"]*"|'[^']*'|“[^”]*”|‘[^’]*’|\([^)]*\))/g;
+const EDGE_QUOTE_PUNCT_RE = /^["'“”‘’«»()[\]]+|["'“”‘’«»()[\]]+$/g;
+
+function abbreviateMiddleTokens(middleTokens: readonly string[]): string[] {
+  const withoutNicknames = middleTokens.join(' ').replace(QUOTED_NICKNAME_SEGMENT_RE, ' ').trim();
+  if (withoutNicknames.length === 0) {
+    return [];
+  }
+  const initials: string[] = [];
+  for (const token of withoutNicknames.split(/\s+/)) {
+    const cleaned = token.replace(EDGE_QUOTE_PUNCT_RE, '');
+    if (cleaned.length > 0) {
+      initials.push(`${cleaned[0]}.`);
+    }
+  }
+  return initials;
+}
 
 /** Format an internal lineage_group slug into a human-readable archival label. */
 export function formatLineageGroupLabel(group: string): string {
@@ -68,7 +85,7 @@ export function fitTreeCardNameToWidth(fullName: string, maxWidthPx: number, fon
     if (middleEnd > 1) {
       const abbreviated = [
         parts[0],
-        ...parts.slice(1, middleEnd).map((w) => `${w[0]}.`),
+        ...abbreviateMiddleTokens(parts.slice(1, middleEnd)),
         ...parts.slice(middleEnd),
       ].join(' ');
       if (estimateTreeLabelWidthPx(abbreviated, fontSizePx) <= maxWidthPx) {
@@ -102,7 +119,7 @@ export function formatTreeCardName(fullName: string, maxChars = 20): string {
     if (middleEnd > 1) {
       const abbreviated = [
         parts[0],
-        ...parts.slice(1, middleEnd).map((w) => `${w[0]}.`),
+        ...abbreviateMiddleTokens(parts.slice(1, middleEnd)),
         ...parts.slice(middleEnd),
       ].join(' ');
       if (abbreviated.length <= maxChars + (hasSuffix ? 2 : 0)) {

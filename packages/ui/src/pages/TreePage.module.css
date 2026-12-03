@@ -109,6 +109,8 @@ html:global(.tree-viewport-lock) body {
   height: var(--control-height-touch);
   background: var(--surface-card);
   background-clip: padding-box;
+  border-color: var(--border-control);
+  color: var(--text-primary);
   font-variant-numeric: tabular-nums;
   touch-action: manipulation;
   opacity: 1;
@@ -116,6 +118,11 @@ html:global(.tree-viewport-lock) body {
     background-color 0.14s ease,
     border-color 0.14s ease,
     transform 0.1s ease;
+}
+
+.tree-zoom-controls :global(.pill-btn).tree-zoom-btn[aria-label="Zoom in"],
+.tree-zoom-controls :global(.pill-btn).tree-zoom-btn[aria-label="Zoom out"] {
+  font-size: var(--text-base);
 }
 
 .tree-zoom-controls :global(.pill-btn).tree-zoom-btn:focus-visible {
@@ -447,6 +454,12 @@ html:global(.tree-viewport-lock) body {
 }
 
 @media (max-width: 768px) {
+  .tree-page-diagram {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
   .tree-page-roll[data-has-selection="true"] {
     padding-bottom: calc(260px + env(safe-area-inset-bottom, 0px));
     scroll-padding-bottom: calc(300px + env(safe-area-inset-bottom, 0px));

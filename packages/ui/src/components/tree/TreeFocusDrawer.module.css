@@ -412,18 +412,18 @@ aside.tree-focus-drawer.tree-focus-drawer-loom {
     overflow-x: auto;
     scrollbar-width: none;
     white-space: nowrap;
-    padding: 0 10px;
+    padding: 0 10px 0 20px;
     mask-image: linear-gradient(
       to right,
       transparent 0,
-      black 10px,
+      black 20px,
       black calc(100% - 10px),
       transparent 100%
     );
     -webkit-mask-image: linear-gradient(
       to right,
       transparent 0,
-      black 10px,
+      black 20px,
       black calc(100% - 10px),
       transparent 100%
     );

@@ -20,11 +20,14 @@ const LOOM_MIN_ZOOM = 0.4;
 const LOOM_MAX_ZOOM = 2.4;
 const LOOM_ZOOM_STEP = 1.25;
 const LOOM_COMPACT_BREAKPOINT_PX = 639;
+const LOOM_MOBILE_DRAWER_BREAKPOINT_PX = 768;
 const LOOM_COMPACT_WIDTH = 440;
 const LOOM_COMPACT_HEIGHT = 660;
 
 function getInitialLoomZoomMode(): LoomZoomMode {
-  return typeof window !== 'undefined' && window.innerWidth <= 768 ? 'fit' : 'auto';
+  return typeof window !== 'undefined' && window.innerWidth <= LOOM_MOBILE_DRAWER_BREAKPOINT_PX
+    ? 'fit'
+    : 'auto';
 }
 
 function getIsCompactLoomViewport(): boolean {
@@ -51,6 +54,7 @@ const KinshipLoomNodeItem: React.FC<{
   readonly isSelected: boolean;
   readonly isLit: boolean;
   readonly isFocus: boolean;
+  readonly isRestingFocal: boolean;
   readonly hitRadius: number;
   readonly placement: KinshipLoomLabelPlacement | undefined;
   readonly onRegisterRef: (index: number, el: SVGGElement | null) => void;
@@ -67,6 +71,7 @@ const KinshipLoomNodeItem: React.FC<{
     isSelected,
     isLit,
     isFocus,
+    isRestingFocal,
     hitRadius,
     placement,
     onRegisterRef,
@@ -102,7 +107,7 @@ const KinshipLoomNodeItem: React.FC<{
         data-lit={isLit ? 'true' : 'false'}
         className={cx(
           loomStyles,
-          `kinship-loom-node${isLit ? ' is-lit' : ''}${isFocus ? ' is-focus' : ''}${node.isAnchor ? ' is-anchor' : ''}`
+          `kinship-loom-node${isLit ? ' is-lit' : ''}${isFocus ? ' is-focus' : ''}${node.isAnchor ? ' is-anchor' : ''}${isRestingFocal ? ' is-resting-focal' : ''}`
         )}
         onPointerEnter={(e) => {
           if (e.pointerType === 'mouse') {
@@ -150,12 +155,15 @@ const KinshipLoomNodeItem: React.FC<{
               />
             )}
             <rect
-              x={relBoxX}
-              y={relBoxY}
-              width={placement.width}
-              height={placement.height}
-              rx={3}
-              className={cx(loomStyles, 'kinship-loom-label-bg')}
+              x={relBoxX - (isRestingFocal ? 3 : 0)}
+              y={relBoxY - (isRestingFocal ? 2 : 0)}
+              width={placement.width + (isRestingFocal ? 6 : 0)}
+              height={placement.height + (isRestingFocal ? 4 : 0)}
+              rx={isRestingFocal ? 8 : 5}
+              className={cx(
+                loomStyles,
+                `kinship-loom-label-bg${isRestingFocal ? ' is-focal-pill' : ''}`
+              )}
             />
             <text
               x={relX}
@@ -194,6 +202,8 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
   const [zoomScale, setZoomScale] = useState<number>(1);
   const [isCompactViewport, setIsCompactViewport] = useState<boolean>(getIsCompactLoomViewport);
   const nodeRefs = useRef<Array<SVGGElement | null>>([]);
+  const scrollWrapRef = useRef<HTMLDivElement | null>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -253,17 +263,84 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
     return ids;
   }, [layout.nodes, spotlight, activeTraceId, focalPersonId]);
 
-  const labelPlacements = useMemo(
-    () =>
-      computeKinshipLoomLabelPlacements({
-        nodes: layout.nodes,
-        visiblePersonIds: visibleLabelIds,
-        width: layout.width,
-        height: layout.height,
-        priorityPersonId: focalPersonId,
-      }),
-    [layout.nodes, visibleLabelIds, layout.width, layout.height, focalPersonId]
-  );
+  const labelPlacements = useMemo(() => {
+    const base = computeKinshipLoomLabelPlacements({
+      nodes: layout.nodes,
+      visiblePersonIds: visibleLabelIds,
+      width: layout.width,
+      height: layout.height,
+      priorityPersonId: focalPersonId,
+    });
+    // When only the resting focal label is shown, offset it cleanly into whitespace above/below the dot
+    if (spotlight !== null || !focalPersonId || visibleLabelIds.size !== 1) {
+      return base;
+    }
+    const focalPlacement = base.get(focalPersonId);
+    const focalNode = layout.nodes.find((n) => n.person.id === focalPersonId);
+    if (!focalPlacement || !focalNode || focalPlacement.hasLeader) {
+      return base;
+    }
+    const offsetY = focalNode.y > 54 ? -20 : 20;
+    const adjustedY = Math.round(Math.max(16, Math.min(layout.height - 16, focalNode.y + offsetY)) * 10) / 10;
+    const adjustedBoxY = adjustedY - focalPlacement.height / 2;
+    const next = new Map(base);
+    next.set(focalPersonId, {
+      ...focalPlacement,
+      y: adjustedY,
+      boxY: adjustedBoxY,
+      hasLeader: true,
+    });
+    return next;
+  }, [layout.nodes, visibleLabelIds, layout.width, layout.height, focalPersonId, spotlight]);
+
+  // On mobile (<= 768px), pan/scroll the selected node into the upper unobstructed band (y=145..490) above Focus Drawer
+  useEffect(() => {
+    if (
+      !selectedPersonId ||
+      typeof window === 'undefined' ||
+      window.innerWidth > LOOM_MOBILE_DRAWER_BREAKPOINT_PX
+    ) {
+      return;
+    }
+    const wrap = scrollWrapRef.current;
+    const svg = svgRef.current;
+    if (!wrap || !svg) {
+      return;
+    }
+    const selectedNode = layout.nodes.find((n) => n.person.id === selectedPersonId);
+    if (!selectedNode) {
+      return;
+    }
+    const svgRect = svg.getBoundingClientRect();
+    const wrapRect = wrap.getBoundingClientRect();
+    const scaleX = svgRect.width > 0 ? svgRect.width / layout.width : zoomScale;
+    const scaleY = svgRect.height > 0 ? svgRect.height / layout.height : zoomScale;
+
+    const targetViewportY = Math.min(340, Math.max(180, window.innerHeight * 0.34));
+    const desiredOffsetInWrap = Math.max(48, targetViewportY - wrapRect.top);
+    const svgOffsetTopInWrap = svgRect.top - wrapRect.top + wrap.scrollTop;
+    const svgOffsetLeftInWrap = svgRect.left - wrapRect.left + wrap.scrollLeft;
+
+    const nodeContentY = svgOffsetTopInWrap + selectedNode.y * scaleY;
+    const nodeContentX = svgOffsetLeftInWrap + selectedNode.x * scaleX;
+
+    const targetScrollTop = Math.max(0, Math.round(nodeContentY - desiredOffsetInWrap));
+    const targetScrollLeft = Math.max(0, Math.round(nodeContentX - wrap.clientWidth / 2));
+
+    const prefersReduced =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (typeof wrap.scrollTo === 'function') {
+      wrap.scrollTo({
+        top: targetScrollTop,
+        left: targetScrollLeft,
+        behavior: prefersReduced ? 'auto' : 'smooth',
+      });
+    } else {
+      wrap.scrollTop = targetScrollTop;
+      wrap.scrollLeft = targetScrollLeft;
+    }
+  }, [selectedPersonId, layout.nodes, layout.width, layout.height, zoomScale]);
 
   const registerNodeRef = useCallback((index: number, el: SVGGElement | null): void => {
     nodeRefs.current[index] = el;
@@ -344,6 +421,7 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
       aria-label={`${familyLabel} Kinship Loom birth-year constellation`}
       data-zoom-mode={zoomMode}
       data-zoom-scale={String(zoomScale)}
+      data-has-selection={selectedPersonId ? 'true' : undefined}
     >
       <div className={cx(loomStyles, 'kinship-loom-bar')}>
         <div className={cx(loomStyles, 'kinship-loom-meta')}>
@@ -368,8 +446,9 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
       </div>
 
       <div className={cx(loomStyles, 'kinship-loom-viewport')}>
-        <div className={cx(loomStyles, 'kinship-loom-canvas-wrap')}>
+        <div ref={scrollWrapRef} className={cx(loomStyles, 'kinship-loom-canvas-wrap')}>
           <svg
+            ref={svgRef}
             className={cx(
               loomStyles,
               `kinship-loom-svg${hasSpotlight ? ' has-spotlight' : ''}${isFitMode ? ' is-fit' : ''}`
@@ -427,6 +506,7 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
                       isSelected={selectedPersonId === pid}
                       isLit={Boolean(spotlight?.highlightedPersonIds.has(pid))}
                       isFocus={activeTraceId === pid}
+                      isRestingFocal={!hasSpotlight && focalPersonId === pid}
                       hitRadius={hitRadius}
                       placement={labelPlacements.get(pid)}
                       onRegisterRef={registerNodeRef}

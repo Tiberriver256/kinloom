@@ -11,6 +11,7 @@ import { fitTreeCardNameToWidth } from '../../lib/treeNodeDisplay.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 
 const TABULAR_NUMS_STYLE: React.CSSProperties = { fontVariantNumeric: 'tabular-nums' };
+const MIN_SVG_TOUCH_TARGET = 54;
 
 export const DiagramNodeCard: React.FC<{
   readonly node: DiagramPlacedNode;
@@ -341,6 +342,10 @@ export const EarlyLossStripLayer: React.FC<{
         const isLit = Boolean(highlightedIds?.has(chip.person.id));
         const safeChipId = chip.person.id.replace(/[^a-zA-Z0-9_-]/g, '_');
         const chipClipId = `tree-early-chip-clip-${safeChipId}`;
+        const hitWidth = Math.max(chip.width, MIN_SVG_TOUCH_TARGET);
+        const hitHeight = Math.max(chip.height, MIN_SVG_TOUCH_TARGET);
+        const hitX = (chip.width - hitWidth) / 2;
+        const hitY = (chip.height - hitHeight) / 2;
         return (
           <g
             key={chip.person.id}
@@ -381,6 +386,15 @@ export const EarlyLossStripLayer: React.FC<{
                 />
               </clipPath>
             </defs>
+            <rect
+              className="tree-hit-target"
+              x={hitX}
+              y={hitY}
+              width={hitWidth}
+              height={hitHeight}
+              fill="transparent"
+              pointerEvents="all"
+            />
             <rect
               width={chip.width}
               height={chip.height}
@@ -442,6 +456,10 @@ export const SiblingToggleItem: React.FC<{
     : toggle.stemFromX < toggle.x
       ? `M ${toggle.stemFromX} ${toggle.stemFromY} V ${toggleAttachY} H ${toggle.x}`
       : `M ${toggle.stemFromX} ${toggle.stemFromY} V ${toggleAttachY} H ${toggle.x + toggle.width}`;
+  const hitWidth = Math.max(toggle.width, MIN_SVG_TOUCH_TARGET);
+  const hitHeight = Math.max(toggle.height, MIN_SVG_TOUCH_TARGET);
+  const hitX = (toggle.width - hitWidth) / 2;
+  const hitY = (toggle.height - hitHeight) / 2;
 
   return (
     <g className={`tree-diagram-sibling-toggle${isLit ? ' is-lit' : ''}`}>
@@ -480,6 +498,15 @@ export const SiblingToggleItem: React.FC<{
         }}
       >
         <title>{toggleLabels.ariaLabel}</title>
+        <rect
+          className="tree-hit-target"
+          x={hitX}
+          y={hitY}
+          width={hitWidth}
+          height={hitHeight}
+          fill="transparent"
+          pointerEvents="all"
+        />
         <rect
           width={toggle.width}
           height={toggle.height}

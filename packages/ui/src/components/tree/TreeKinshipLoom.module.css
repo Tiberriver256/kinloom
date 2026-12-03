@@ -252,9 +252,18 @@
 }
 
 .kinship-loom-label-bg {
-  fill: var(--surface-canvas);
-  fill-opacity: 0.92;
+  fill: var(--surface-card);
+  fill-opacity: 0.94;
+  stroke: color-mix(in srgb, var(--border-control) 50%, transparent);
+  stroke-width: 0.75;
   cursor: pointer;
+}
+
+.kinship-loom-label-bg:global(.is-focal-pill) {
+  fill: var(--surface-card);
+  fill-opacity: 0.96;
+  stroke: var(--border-control);
+  stroke-width: 1;
 }
 
 .kinship-loom-node-label {
@@ -286,6 +295,10 @@
     padding: 8px 8px 72px;
   }
 
+  .kinship-loom-shell[data-has-selection="true"] .kinship-loom-canvas-wrap {
+    padding-bottom: min(56dvh, 420px);
+  }
+
   .kinship-loom-svg:global(.is-fit) {
     min-height: 0;
   }
@@ -297,6 +310,47 @@
 
   .kinship-loom-zoom-controls :global(.pill-btn).kinship-loom-zoom-btn {
     padding: 0;
+  }
+}
+
+@media (max-width: 639px) {
+  .kinship-loom-bar {
+    padding: 4px 10px;
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+
+  .kinship-loom-meta {
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    overflow: hidden;
+  }
+
+  .kinship-loom-title {
+    font-size: var(--text-sm);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .kinship-loom-span {
+    font-size: var(--text-2xs);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .kinship-loom-hint {
+    display: none;
+  }
+
+  .kinship-loom-trace {
+    font-size: var(--text-2xs);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+    flex: 1 1 auto;
   }
 }
 
