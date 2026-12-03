@@ -890,3 +890,219 @@ describe('Track 04 10/10 craft invariants: mobile >=12px SVG typography, ellipsi
     );
   });
 });
+
+describe('Mobile polish #04: survey map county/ring/pin clearance, occupancy boundary tick, and mobile CSS contracts', () => {
+  it('avoids 15-mi radius ring, county dashed rect edges, and 6px neighbor pin halos on 360px mobile for Springfield, New Salem, and Macon Co.', () => {
+    const springfield = makePlace({
+      id: 'pl_springfield',
+      slug: 'springfield',
+      name: 'Springfield',
+      lat: 39.7817,
+      lng: -89.6501,
+    });
+    const newSalem = makePlace({
+      id: 'pl_new_salem',
+      slug: 'new-salem',
+      name: 'New Salem',
+      lat: 39.9756,
+      lng: -89.8475,
+    });
+    const maconCounty = makePlace({
+      id: 'pl_macon',
+      slug: 'macon-county',
+      name: 'Macon County',
+      lat: 39.8576,
+      lng: -88.9614,
+    });
+    const places = [springfield, newSalem, maconCounty];
+
+    const width = 360;
+    const height = 190;
+    const cx = width / 2;
+    const cy = height / 2;
+    const compassBox: SurveyBox = { x1: width - 34, x2: width - 2, y1: 2, y2: 34 };
+
+    for (const scopeMode of ['radius15', 'county'] as const) {
+      const maxRadiusMiles = scopeMode === 'county' ? 65 : 42;
+      const highlightRadiusMiles = scopeMode === 'county' ? 35 : 15;
+      const proj = projectAdaptiveSurveyPlaces({
+        center: springfield,
+        allPlaces: places,
+        width,
+        height,
+        maxRadiusMiles,
+        highlightRadiusMiles,
+      });
+      const usableH = height - 20;
+      const radiusPx = Math.min(
+        usableH * 0.44,
+        (highlightRadiusMiles / Math.max(1, proj.effectiveMaxRadiusMiles)) * (usableH / 2)
+      );
+      const edgeLayouts = computeEdgeBadgeLayouts({
+        edgeIndicators: proj.edgeIndicators,
+        width,
+        height,
+        fontSize: 13.6,
+        compassBox,
+      });
+      const edgeBoxes = edgeLayouts.map((b) => b.box);
+      const centerPlacement = computeCenterLabelPlacement({
+        centerName: springfield.name,
+        markers: proj.inBoundsMarkers,
+        edgeBadgeBoxes: edgeBoxes,
+        compassBox,
+        cx,
+        cy,
+        width,
+        height,
+        compact: false,
+        isNarrow: true,
+        scopeMode,
+        radiusPx,
+        fontSize: 14.5,
+      });
+      const labels = computeSurveyLabelLayout({
+        markers: proj.inBoundsMarkers,
+        centerPlacement,
+        edgeBadgeBoxes: edgeBoxes,
+        compassBox,
+        cx,
+        cy,
+        width,
+        height,
+        compact: false,
+        isNarrow: true,
+        scopeMode,
+        radiusPx,
+        fontSize: 13.6,
+      });
+
+      if (scopeMode === 'radius15') {
+        expect(boxIntersectsCircleStroke(centerPlacement.box, cx, cy, radiusPx, 3.5)).toBe(false);
+        for (const placed of labels.values()) {
+          expect(boxIntersectsCircleStroke(placed.box, cx, cy, radiusPx, 3.5)).toBe(false);
+        }
+      } else {
+        const rx1 = cx - radiusPx * 1.45;
+        const rx2 = cx + radiusPx * 1.45;
+        const ry1 = cy - radiusPx;
+        const ry2 = cy + radiusPx;
+        const rectEdges: SurveyBox[] = [
+          { x1: rx1 - 3, x2: rx2 + 3, y1: ry1 - 3, y2: ry1 + 3 },
+          { x1: rx1 - 3, x2: rx2 + 3, y1: ry2 - 3, y2: ry2 + 3 },
+          { x1: rx1 - 3, x2: rx1 + 3, y1: ry1 - 3, y2: ry2 + 3 },
+          { x1: rx2 - 3, x2: rx2 + 3, y1: ry1 - 3, y2: ry2 + 3 },
+        ];
+        expect(rectEdges.some((edge) => boxesOverlap(centerPlacement.box, edge))).toBe(false);
+        for (const placed of labels.values()) {
+          expect(rectEdges.some((edge) => boxesOverlap(placed.box, edge))).toBe(false);
+        }
+      }
+
+      for (const m of proj.inBoundsMarkers) {
+        const pinHalo: SurveyBox = { x1: m.x - 10.5, x2: m.x + 10.5, y1: m.y - 10.5, y2: m.y + 10.5 };
+        expect(boxesOverlap(centerPlacement.box, pinHalo)).toBe(false);
+      }
+    }
+  });
+
+  it('renders a muted start-year boundary tick when minYear precedes the first decade tick by >5 years with spacing guard', () => {
+    const siteConfig = parseKinloomConfig({
+      site: { title: 'Alder Synthetic Archive', familyName: 'Alder', gedcomSourceName: 'ALDER_TEST' },
+    });
+    const buildPage = (startYear: string, endYear: string) => {
+      const { bundle } = compileArchive({
+        siteConfig,
+        mode: 'public',
+        places: [makePlace({ id: 'pl_salem', slug: 'new-salem', name: 'New Salem' })],
+        sources: [{ id: 'src_1', citation: '1840 Census', source_type: 'census', has_primary_source: true }],
+        people: [
+          {
+            id: 'per_a',
+            slug: 'abraham-alder',
+            full_name: 'Abraham Alder',
+            given_name: 'Abraham',
+            surname: 'Alder',
+            alt_names: [],
+            sex: 'M',
+            is_living: false,
+            lineage_group: 'ancestor',
+            birth_edtf: '1809',
+            death_edtf: '1865',
+            portrait_url: null,
+          },
+        ],
+        events: [
+          {
+            id: 'evt_start',
+            title: 'Arrived',
+            summary: 'Arrived in New Salem.',
+            event_kind: 'residence_anchor',
+            scope: 'family',
+            edtf_date: startYear,
+            place_id: 'pl_salem',
+            participants: [{ person_id: 'per_a', role: 'head' }],
+            sources: [{ source_id: 'src_1', confidence: 'high' }],
+          },
+          {
+            id: 'evt_end',
+            title: 'Departed',
+            summary: 'Departed New Salem.',
+            event_kind: 'residence_anchor',
+            scope: 'family',
+            edtf_date: endYear,
+            place_id: 'pl_salem',
+            participants: [{ person_id: 'per_a', role: 'head' }],
+            sources: [{ source_id: 'src_1', confidence: 'high' }],
+          },
+        ],
+        kinship: [],
+      });
+
+      return mountEl(
+        <MemoryRouter initialEntries={['/place/new-salem']}>
+          <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+            <Routes>
+              <Route path="/place/:slug" element={<PlacePage />} />
+            </Routes>
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+    };
+
+    // Narrow span (1831-1861): 1840 is at 30% (>= 18%) and 1840 - 1831 = 9 > 5 -> boundary tick shown
+    const narrowEl = buildPage('1831', '1861');
+    const narrowTicks = [...narrowEl.querySelectorAll('[class*="occupancy-axis-tick"]')].map((n) =>
+      n.textContent?.trim()
+    );
+    expect(narrowTicks).toEqual(['1831', '1840', '1850', '1860']);
+    expect(narrowEl.querySelector('[class*="tick-boundary"]')?.textContent?.trim()).toBe('1831');
+
+    // Wide span (1831-1931): 1840 is at 9% (< 18%) -> boundary tick suppressed to prevent collision
+    const wideEl = buildPage('1831', '1931');
+    const wideTicks = [...wideEl.querySelectorAll('[class*="occupancy-axis-tick"]')].map((n) =>
+      n.textContent?.trim()
+    );
+    expect(wideTicks).not.toContain('1831');
+    expect(wideTicks[0]).toBe('1840');
+  });
+
+  it('enforces mobile touch target, single-row horizontal strip, and dark mode contrast CSS contracts', () => {
+    const placesCss = readFileSync(resolve(UI_SRC, 'pages/PlacesIndexPage.module.css'), 'utf8');
+    const surveyCss = readFileSync(resolve(UI_SRC, 'components/LocalSurveyMap.module.css'), 'utf8');
+    const placePageCss = readFileSync(resolve(UI_SRC, 'pages/PlacePage.module.css'), 'utf8');
+
+    expect(placesCss).toContain(':global(html[data-theme="dark"]) .places-view-btn:global(.is-active)');
+    expect(placesCss).toContain('margin: -6px 0;');
+    expect(placesCss).toContain('gap: 0 14px;');
+
+    expect(surveyCss).toContain(':global(html[data-theme="dark"]) .local-survey-nearby-link');
+    expect(surveyCss).toContain('overflow-x: auto;');
+    expect(surveyCss).toContain('scrollbar-width: none;');
+    expect(surveyCss).toContain('flex-shrink: 0;');
+
+    expect(placePageCss).toContain('min-width: var(--control-height-touch);');
+    expect(placePageCss).toContain('.place-decade-bar {');
+    expect(placePageCss).toContain('.occupancy-axis-tick:global(.tick-boundary)');
+  });
+});

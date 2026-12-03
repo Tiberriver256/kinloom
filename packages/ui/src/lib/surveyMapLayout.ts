@@ -75,6 +75,9 @@ const CARDINAL_DIRS: readonly { readonly cardinal: SurveyCardinal; readonly arro
 
 const MAX_AUTO_SCALE_MILES = 250;
 const NBSP = '\u00A0';
+const PIN_MARKER_RADIUS = 4.5;
+const PIN_CLEARANCE_HALO = 6;
+const PIN_HALO_EXTENT = PIN_MARKER_RADIUS + PIN_CLEARANCE_HALO;
 
 export function abbreviateSurveyLabel(text: string): string {
   return text
@@ -112,6 +115,26 @@ export function boxIntersectsCircleStroke(
   const maxDist = Math.hypot(farX, farY);
 
   return minDist <= radius + band && maxDist >= Math.max(0, radius - band);
+}
+
+export function boxIntersectsRectStroke(
+  box: SurveyBox,
+  rx1: number,
+  ry1: number,
+  rx2: number,
+  ry2: number,
+  band: number
+): boolean {
+  if (rx2 <= rx1 || ry2 <= ry1) {
+    return false;
+  }
+  const edges: readonly SurveyBox[] = [
+    { x1: rx1 - band, x2: rx2 + band, y1: ry1 - band, y2: ry1 + band },
+    { x1: rx1 - band, x2: rx2 + band, y1: ry2 - band, y2: ry2 + band },
+    { x1: rx1 - band, x2: rx1 + band, y1: ry1 - band, y2: ry2 + band },
+    { x1: rx2 - band, x2: rx2 + band, y1: ry1 - band, y2: ry2 + band },
+  ];
+  return edges.some((edge) => boxesOverlap(box, edge));
 }
 
 export function boxIntersectsSegment(
@@ -479,6 +502,7 @@ export function computeCenterLabelPlacement(params: {
   readonly isNarrow: boolean;
   readonly scopeMode: 'exact' | 'radius15' | 'county';
   readonly radiusPx: number;
+  readonly fontSize?: number;
 }): SurveyCenterPlacement {
   const {
     centerName,
@@ -496,47 +520,67 @@ export function computeCenterLabelPlacement(params: {
   } = params;
 
   const displayCenterName = abbreviateSurveyLabel(centerName);
-  const fontSize = compact ? 11.5 : isNarrow ? 12 : 13;
+  const fontSize = params.fontSize ?? (compact ? 11.5 : isNarrow ? 12 : 13);
   const textW = estimateMonoTextWidth(displayCenterName, fontSize);
   const halfW = textW / 2;
   const framePad = isNarrow ? 12 : 6;
   const clampedMidX = Math.max(framePad + halfW, Math.min(width - framePad - halfW, cx));
   const pad = compact ? 8 : 11;
-  const topOffset = compact ? 14 : Math.max(18, Math.round(radiusPx) + 11);
-  const bottomOffset = compact ? 18 : Math.max(24, Math.round(radiusPx) + 17);
   const ascent = Math.ceil(fontSize * 0.95);
   const descent = Math.ceil(fontSize * 0.35);
+  const topOffset = compact ? 14 : Math.max(18, Math.round(radiusPx) + descent + 9);
+  const bottomOffset = compact ? 18 : Math.max(24, Math.round(radiusPx) + ascent + 9);
 
-  const makeMiddle = (titleY: number): SurveyCenterPlacement => ({
-    x: clampedMidX,
+  const makeMiddle = (titleY: number, x = clampedMidX): SurveyCenterPlacement => ({
+    x,
     titleY,
     anchor: 'middle',
     box: {
-      x1: clampedMidX - halfW,
-      x2: clampedMidX + halfW,
+      x1: x - halfW,
+      x2: x + halfW,
       y1: titleY - ascent,
       y2: titleY + descent,
     },
   });
 
+  const makeSide = (x: number, titleY: number, anchor: 'start' | 'end'): SurveyCenterPlacement => ({
+    x,
+    titleY,
+    anchor,
+    box: {
+      x1: anchor === 'start' ? x - 2 : x - textW - 2,
+      x2: anchor === 'start' ? x + textW + 2 : x + 2,
+      y1: titleY - ascent,
+      y2: titleY + descent,
+    },
+  });
+
+  const outerSideOffset = Math.round(radiusPx) + 10;
+  const countySideOffset = Math.round(radiusPx * 1.45) + 10;
+
   const candidates: readonly SurveyCenterPlacement[] = [
-    ...(isNarrow && scopeMode === 'radius15'
-      ? [makeMiddle(cy - topOffset), makeMiddle(cy + bottomOffset), makeMiddle(cy - 14), makeMiddle(cy + 20)]
-      : [
-          {
-            x: cx + pad,
-            titleY: cy + 4,
-            anchor: 'start' as const,
-            box: { x1: cx + pad - 2, x2: cx + pad + textW, y1: cy - 12, y2: cy + 10 },
-          },
-          {
-            x: cx - pad,
-            titleY: cy + 4,
-            anchor: 'end' as const,
-            box: { x1: cx - pad - textW, x2: cx - pad + 2, y1: cy - 12, y2: cy + 10 },
-          },
+    ...(isNarrow && (scopeMode === 'radius15' || scopeMode === 'county')
+      ? [
           makeMiddle(cy - topOffset),
           makeMiddle(cy + bottomOffset),
+          makeSide(cx + pad, cy - 12, 'start'),
+          makeSide(cx - pad, cy - 12, 'end'),
+          makeSide(cx + pad, cy + 16, 'start'),
+          makeSide(cx - pad, cy + 16, 'end'),
+          makeMiddle(cy - 14),
+          makeMiddle(cy + 20),
+          makeSide(cx + (scopeMode === 'county' ? countySideOffset : outerSideOffset), cy - 8, 'start'),
+          makeSide(cx - (scopeMode === 'county' ? countySideOffset : outerSideOffset), cy - 8, 'end'),
+        ]
+      : [
+          makeSide(cx + pad, cy + 4, 'start'),
+          makeSide(cx - pad, cy + 4, 'end'),
+          makeMiddle(cy - topOffset),
+          makeMiddle(cy + bottomOffset),
+          makeSide(cx + pad, cy - 12, 'start'),
+          makeSide(cx - pad, cy - 12, 'end'),
+          makeSide(cx + pad, cy + 16, 'start'),
+          makeSide(cx - pad, cy + 16, 'end'),
           makeMiddle(cy - 14),
           makeMiddle(cy + 20),
         ]),
@@ -545,26 +589,57 @@ export function computeCenterLabelPlacement(params: {
   const isInBounds = (box: SurveyBox): boolean =>
     box.x1 >= framePad && box.x2 <= width - framePad && box.y1 >= framePad && box.y2 <= height - framePad;
 
-  const isClearOfRing = (box: SurveyBox): boolean =>
-    compact || scopeMode !== 'radius15' || !boxIntersectsCircleStroke(box, cx, cy, radiusPx, 3.5);
+  const countyRx1 = cx - radiusPx * 1.45;
+  const countyRx2 = cx + radiusPx * 1.45;
+  const countyRy1 = cy - radiusPx;
+  const countyRy2 = cy + radiusPx;
+  const centerDotBox: SurveyBox = { x1: cx - 8, x2: cx + 8, y1: cy - 8, y2: cy + 8 };
 
-  for (const c of candidates) {
-    if (!isInBounds(c.box) || !isClearOfRing(c.box)) {
+  let best: { readonly score: number; readonly candidate: SurveyCenterPlacement } | null = null;
+
+  for (let i = 0; i < candidates.length; i += 1) {
+    const c = candidates[i];
+    if (!c || !isInBounds(c.box)) {
       continue;
     }
-    const blockedByMarker = markers.some(
-      (m) => m.x >= c.box.x1 - 7 && m.x <= c.box.x2 + 7 && m.y >= c.box.y1 - 7 && m.y <= c.box.y2 + 7
-    );
-    const blockedByUi = boxesOverlap(c.box, compassBox) || edgeBadgeBoxes.some((b) => boxesOverlap(c.box, b));
-    if (!blockedByMarker && !blockedByUi) {
-      return c;
+
+    let score = i * 2;
+    if (boxesOverlap(c.box, centerDotBox)) {
+      score += 240;
+    }
+    if (boxesOverlap(c.box, compassBox) || edgeBadgeBoxes.some((b) => boxesOverlap(c.box, b))) {
+      score += 220;
+    }
+    if (!compact && scopeMode === 'radius15' && boxIntersectsCircleStroke(c.box, cx, cy, radiusPx, 5)) {
+      score += 140;
+    }
+    if (
+      !compact &&
+      scopeMode === 'county' &&
+      boxIntersectsRectStroke(c.box, countyRx1, countyRy1, countyRx2, countyRy2, 5)
+    ) {
+      score += 140;
+    }
+    for (const m of markers) {
+      const pinHalo: SurveyBox = {
+        x1: m.x - PIN_HALO_EXTENT,
+        x2: m.x + PIN_HALO_EXTENT,
+        y1: m.y - PIN_HALO_EXTENT,
+        y2: m.y + PIN_HALO_EXTENT,
+      };
+      if (boxesOverlap(c.box, pinHalo)) {
+        score += 110;
+      } else if (boxIntersectsSegment(c.box, cx, cy, m.x, m.y)) {
+        score += 20;
+      }
+    }
+
+    if (best === null || score < best.score) {
+      best = { score, candidate: c };
     }
   }
 
-  const fallbackInBounds =
-    candidates.find((c) => isInBounds(c.box) && isClearOfRing(c.box)) ??
-    candidates.find((c) => isInBounds(c.box));
-  return fallbackInBounds ?? makeMiddle(Math.max(framePad + ascent, cy - 14));
+  return best?.candidate ?? makeMiddle(Math.max(framePad + ascent, cy - 14));
 }
 
 function makeLabelBox(
@@ -597,6 +672,7 @@ export function computeSurveyLabelLayout(params: {
   readonly isNarrow: boolean;
   readonly scopeMode: 'exact' | 'radius15' | 'county';
   readonly radiusPx: number;
+  readonly fontSize?: number;
 }): ReadonlyMap<string, SurveyPlacedLabel> {
   const {
     markers,
@@ -661,9 +737,15 @@ export function computeSurveyLabelLayout(params: {
       return a.distanceMiles - b.distanceMiles;
     });
 
-  const fontSize = isNarrow ? 10.5 : 11.5;
+  const fontSize = params.fontSize ?? (isNarrow ? 10.5 : 11.5);
+  const ascent = Math.ceil(fontSize * 0.95);
+  const descent = Math.ceil(fontSize * 0.3);
   const framePadX = isNarrow ? 12 : 8;
   const framePadY = isNarrow ? 10 : 8;
+  const countyRx1 = cx - radiusPx * 1.45;
+  const countyRx2 = cx + radiusPx * 1.45;
+  const countyRy1 = cy - radiusPx;
+  const countyRy2 = cy + radiusPx;
 
   const immediateDirs: readonly {
     readonly dx: number;
@@ -703,35 +785,29 @@ export function computeSurveyLabelLayout(params: {
     const text = `${displayName} (${m.distanceMiles}${NBSP}mi${extras > 0 ? ` +${extras}` : ''})`;
     const textW = estimateMonoTextWidth(text, fontSize);
     const preferRight = m.x >= cx;
+    const preferBottom = m.y >= cy;
 
-    const orderedImmediate = (
-      preferRight
-        ? immediateDirs
-        : [
-            immediateDirs[1],
-            immediateDirs[0],
-            immediateDirs[3],
-            immediateDirs[2],
-            immediateDirs[5],
-            immediateDirs[4],
-            immediateDirs[6],
-            immediateDirs[7],
-          ]
-    ).filter((d): d is (typeof immediateDirs)[number] => d !== undefined);
-    const orderedLeader = (
-      preferRight
-        ? leaderDirs
-        : [
-            leaderDirs[1],
-            leaderDirs[0],
-            leaderDirs[3],
-            leaderDirs[2],
-            leaderDirs[5],
-            leaderDirs[4],
-            leaderDirs[6],
-            leaderDirs[7],
-          ]
-    ).filter((d): d is (typeof leaderDirs)[number] => d !== undefined);
+    const orderedImmediate = [...immediateDirs].sort((a, b) => {
+      const aRightMatch = (a.anchor === 'start') === preferRight ? 0 : 1;
+      const bRightMatch = (b.anchor === 'start') === preferRight ? 0 : 1;
+      if (aRightMatch !== bRightMatch) {
+        return aRightMatch - bRightMatch;
+      }
+      const aVertMatch = (a.dy >= 0) === preferBottom ? 0 : 1;
+      const bVertMatch = (b.dy >= 0) === preferBottom ? 0 : 1;
+      return aVertMatch - bVertMatch;
+    });
+
+    const orderedLeader = [...leaderDirs].sort((a, b) => {
+      const aRightMatch = (a.anchor === 'start') === preferRight ? 0 : 1;
+      const bRightMatch = (b.anchor === 'start') === preferRight ? 0 : 1;
+      if (aRightMatch !== bRightMatch) {
+        return aRightMatch - bRightMatch;
+      }
+      const aVertMatch = (a.dy >= 0) === preferBottom ? 0 : 1;
+      const bVertMatch = (b.dy >= 0) === preferBottom ? 0 : 1;
+      return aVertMatch - bVertMatch;
+    });
 
     const radialOutwardCandidates: {
       readonly lx: number;
@@ -739,17 +815,47 @@ export function computeSurveyLabelLayout(params: {
       readonly anchor: 'start' | 'end';
       readonly usesLeader: boolean;
     }[] = [];
+
+    const angle = Math.atan2(m.y - cy, m.x - cx);
+    const radialAnchor: 'start' | 'end' = Math.cos(angle) >= 0 ? 'start' : 'end';
+    const topBandY = Math.round(cy - radiusPx - descent - 7);
+    const bottomBandY = Math.round(cy + radiusPx + ascent + 7);
+    const leftEdgeX = framePadX + 2;
+    const rightEdgeX = width - framePadX - 2;
+    const preferredBandYs = preferBottom ? [bottomBandY, topBandY] : [topBandY, bottomBandY];
+
     if (scopeMode === 'radius15' && radiusPx > 0) {
-      const angle = Math.atan2(m.y - cy, m.x - cx);
-      const outerR = radiusPx + 12;
-      const rx = cx + Math.cos(angle) * outerR;
-      const ry = cy + Math.sin(angle) * outerR;
-      const radialAnchor: 'start' | 'end' = Math.cos(angle) >= 0 ? 'start' : 'end';
+      for (const offset of [12, 20]) {
+        const outerR = radiusPx + offset;
+        const rx = cx + Math.cos(angle) * outerR;
+        const ry = cy + Math.sin(angle) * outerR;
+        radialOutwardCandidates.push(
+          { lx: rx, ly: ry + 4, anchor: radialAnchor, usesLeader: true },
+          { lx: rx, ly: ry - 10, anchor: radialAnchor, usesLeader: true },
+          { lx: rx, ly: ry + 16, anchor: radialAnchor, usesLeader: true }
+        );
+      }
+      for (const bandY of preferredBandYs) {
+        radialOutwardCandidates.push(
+          { lx: preferRight ? rightEdgeX : leftEdgeX, ly: bandY, anchor: preferRight ? 'end' : 'start', usesLeader: true },
+          { lx: preferRight ? leftEdgeX : rightEdgeX, ly: bandY, anchor: preferRight ? 'start' : 'end', usesLeader: true }
+        );
+      }
+    } else if (scopeMode === 'county' && radiusPx > 0) {
+      const outX = preferRight ? countyRx2 + 8 : countyRx1 - 8;
+      const outAnchor: 'start' | 'end' = preferRight ? 'start' : 'end';
       radialOutwardCandidates.push(
-        { lx: rx, ly: ry + 4, anchor: radialAnchor, usesLeader: true },
-        { lx: rx, ly: ry - 10, anchor: radialAnchor, usesLeader: true },
-        { lx: rx, ly: ry + 16, anchor: radialAnchor, usesLeader: true }
+        { lx: outX, ly: m.y + 4, anchor: outAnchor, usesLeader: true },
+        { lx: outX, ly: m.y - 10, anchor: outAnchor, usesLeader: true },
+        { lx: outX, ly: m.y + 16, anchor: outAnchor, usesLeader: true }
       );
+      for (const bandY of preferredBandYs) {
+        radialOutwardCandidates.push(
+          { lx: preferRight ? rightEdgeX : leftEdgeX, ly: bandY, anchor: preferRight ? 'end' : 'start', usesLeader: true },
+          { lx: m.x, ly: bandY, anchor: preferRight ? 'end' : 'start', usesLeader: true },
+          { lx: preferRight ? leftEdgeX : rightEdgeX, ly: bandY, anchor: preferRight ? 'start' : 'end', usesLeader: true }
+        );
+      }
     }
 
     const allCandidates: {
@@ -773,6 +879,7 @@ export function computeSurveyLabelLayout(params: {
       ...radialOutwardCandidates,
     ];
 
+    const markerDistFromCenter = Math.hypot(m.x - cx, m.y - cy);
     let bestCandidate: {
       readonly score: number;
       readonly placement: SurveyPlacedLabel;
@@ -795,13 +902,40 @@ export function computeSurveyLabelLayout(params: {
         continue;
       }
 
-      let score = c.usesLeader ? 15 : 0;
+      let score = c.usesLeader ? 12 : 0;
+
+      // Prefer open outer quadrants away from the center pin
+      const boxCenterX = (box.x1 + box.x2) / 2;
+      const boxCenterY = (box.y1 + box.y2) / 2;
+      if (Math.hypot(boxCenterX - cx, boxCenterY - cy) < markerDistFromCenter) {
+        score += 8;
+      }
+
+      if (scopeMode === 'radius15' && boxIntersectsCircleStroke(box, cx, cy, radiusPx, 6)) {
+        score += 80;
+      }
+      if (
+        scopeMode === 'county' &&
+        boxIntersectsRectStroke(box, countyRx1, countyRy1, countyRx2, countyRy2, 5)
+      ) {
+        score += 120;
+      }
+
       for (const other of markers) {
         if (other.place.id === m.place.id) {
           continue;
         }
+        const pinHalo: SurveyBox = {
+          x1: other.x - PIN_HALO_EXTENT,
+          x2: other.x + PIN_HALO_EXTENT,
+          y1: other.y - PIN_HALO_EXTENT,
+          y2: other.y + PIN_HALO_EXTENT,
+        };
+        if (boxesOverlap(box, pinHalo)) {
+          score += 90;
+        }
         if (boxIntersectsSegment(box, cx, cy, other.x, other.y)) {
-          score += 40;
+          score += 35;
         }
       }
 

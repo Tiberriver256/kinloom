@@ -352,6 +352,10 @@
   transform: translateX(-100%);
 }
 
+.occupancy-axis-tick:global(.tick-boundary) {
+  opacity: 0.72;
+}
+
 .occupancy-row {
   display: grid;
   grid-template-columns: minmax(220px, 290px) minmax(0, 1fr);
@@ -555,6 +559,7 @@
     display: inline-flex;
     align-items: center;
     min-height: var(--control-height-touch);
+    min-width: var(--control-height-touch);
     padding: 4px 4px 4px 0;
   }
 
@@ -618,6 +623,22 @@
     flex-shrink: 0;
     min-height: var(--control-height-touch);
     touch-action: manipulation;
+  }
+
+  .place-decade-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    max-width: 100%;
+  }
+
+  .place-decade-bar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .place-decade-bar :global(.pill-btn) {
+    flex-shrink: 0;
+    white-space: nowrap;
   }
 
   .place-decade-bar :global(.pill-btn),

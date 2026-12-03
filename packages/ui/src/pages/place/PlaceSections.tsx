@@ -159,6 +159,11 @@ export const PlaceOccupancySection: React.FC<{
 }> = memo(({ occupancyRows, personThumbMap, baseUrl }) => {
   const spanYears = Math.max(1, occupancyRows.maxYear - occupancyRows.minYear);
   const decadeTicks = computeOccupancyDecadeTicks(occupancyRows.minYear, occupancyRows.maxYear);
+  const firstDecade = decadeTicks[0];
+  const firstDecadePct =
+    firstDecade !== undefined ? ((firstDecade - occupancyRows.minYear) / spanYears) * 100 : 0;
+  const showStartBoundaryTick =
+    firstDecade !== undefined && firstDecade - occupancyRows.minYear > 5 && firstDecadePct >= 18;
   return (
     <section className={cx(layoutStyles, 'place-map-box')}>
       <div className={cx(placeStyles, 'place-section-header')}>
@@ -178,6 +183,15 @@ export const PlaceOccupancySection: React.FC<{
             <div className={cx(placeStyles, 'occupancy-axis-row')} aria-hidden="true">
               <span />
               <div className={cx(placeStyles, 'occupancy-axis-track')}>
+                {showStartBoundaryTick && (
+                  <span
+                    key={`start-${occupancyRows.minYear}`}
+                    className={cx(placeStyles, 'occupancy-axis-tick tick-start tick-boundary')}
+                    style={{ left: '0%' }}
+                  >
+                    {occupancyRows.minYear}
+                  </span>
+                )}
                 {decadeTicks.map((decade) => {
                   const pct = ((decade - occupancyRows.minYear) / spanYears) * 100;
                   let alignClass = 'occupancy-axis-tick';

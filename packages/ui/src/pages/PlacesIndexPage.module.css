@@ -63,7 +63,7 @@
 }
 
 .places-view-btn {
-  border: none;
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-primary);
@@ -90,6 +90,11 @@
   color: var(--jump-active-fg);
   font-weight: 600;
   box-shadow: var(--shadow-card);
+}
+
+:global(html[data-theme="dark"]) .places-view-btn:global(.is-active) {
+  background: var(--surface-linen);
+  border: 1px solid color-mix(in srgb, var(--border-control) 55%, transparent);
 }
 
 .places-stage-select {
@@ -395,12 +400,12 @@
 /* Responsive overrides */
 @media (max-width: 768px) {
   .places-index-page {
-    padding: 12px 16px 48px;
+    padding: 8px 16px 48px;
   }
 
   .places-header {
-    margin-bottom: 8px;
-    padding-bottom: 6px;
+    margin-bottom: 6px;
+    padding-bottom: 4px;
   }
 
   .places-header-top {
@@ -411,6 +416,7 @@
     display: inline-flex;
     align-items: center;
     min-height: var(--control-height-touch);
+    margin: -4px 0;
     touch-action: manipulation;
   }
 
@@ -419,15 +425,22 @@
   }
 
   .places-toolbar {
-    flex-direction: column;
-    align-items: stretch;
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+    align-items: center;
     gap: 6px;
-    margin-bottom: 8px;
+    margin-bottom: 6px;
   }
 
   .places-search-wrap {
-    flex: 1 1 auto;
+    grid-column: 1;
+    grid-row: 1;
     width: 100%;
+    min-width: 0;
+  }
+
+  .places-toolbar:not(:has(.places-stage-select)) .places-search-wrap {
+    grid-column: 1 / -1;
   }
 
   .places-search-wrap :global(.search-input) {
@@ -436,13 +449,12 @@
   }
 
   .places-toolbar-controls {
-    width: 100%;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 6px;
+    display: contents;
   }
 
   .places-view-segmented {
+    grid-column: 1 / -1;
+    grid-row: 2;
     width: 100%;
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -455,12 +467,19 @@
   }
 
   .places-stage-select {
+    grid-column: 2;
+    grid-row: 1;
     width: 100%;
+    min-width: 0;
     min-height: var(--control-height-touch);
+    padding: 6px 8px;
     font-size: var(--text-base);
+    text-overflow: ellipsis;
   }
 
   .places-clear-btn {
+    grid-column: 1 / -1;
+    grid-row: 3;
     width: 100%;
     min-height: var(--control-height-touch);
     justify-content: center;
@@ -479,12 +498,12 @@
 
   .places-section-header {
     align-items: center;
-    margin: 20px 0 4px;
+    margin: 16px 0 2px;
     padding-bottom: 4px;
   }
 
   .places-section-header:global(.is-first) {
-    margin-top: 4px;
+    margin-top: 2px;
   }
 
   .places-section-scent {
@@ -492,6 +511,7 @@
     align-items: center;
     min-height: var(--control-height-touch);
     padding: 4px 2px;
+    margin: -6px 0;
   }
 
   .places-jump-link {
@@ -509,23 +529,33 @@
   }
 
   .place-ledger-stats {
-    justify-content: flex-start;
-    align-items: center;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    justify-items: start;
+    align-items: baseline;
     white-space: normal;
-    gap: 4px 10px;
+    gap: 0 10px;
   }
 
   .place-ledger-cta {
+    grid-column: 1 / -1;
+    justify-self: start;
     display: inline-flex;
     align-items: center;
     min-height: var(--control-height-touch);
-    margin-left: 0;
+    margin: -4px 0;
     touch-action: manipulation;
   }
 
   .place-ledger-name {
     font-size: var(--text-xl);
+  }
+
+  .place-ledger-name a {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--control-height-touch);
+    margin: -6px 0;
   }
 
   .place-ledger-span {
@@ -536,8 +566,22 @@
     margin-top: 6px;
   }
 
+  .place-ledger-people-list {
+    gap: 0 14px;
+  }
+
   .place-resident-link {
+    display: inline-flex;
+    align-items: center;
+    column-gap: 4px;
+    min-height: var(--control-height-touch);
     border-bottom: none;
-    padding: 4px 0;
+    padding: 0;
+  }
+
+  .place-resident-more {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--control-height-touch);
   }
 }

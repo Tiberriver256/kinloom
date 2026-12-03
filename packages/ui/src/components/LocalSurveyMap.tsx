@@ -165,6 +165,7 @@ const LocalSurveyMapComponent: React.FC<LocalSurveyMapProps> = ({
         isNarrow,
         scopeMode,
         radiusPx,
+        fontSize: centerFontSize,
       }),
     [
       center.name,
@@ -179,6 +180,7 @@ const LocalSurveyMapComponent: React.FC<LocalSurveyMapProps> = ({
       isNarrow,
       scopeMode,
       radiusPx,
+      centerFontSize,
     ]
   );
 
@@ -197,6 +199,7 @@ const LocalSurveyMapComponent: React.FC<LocalSurveyMapProps> = ({
         isNarrow,
         scopeMode,
         radiusPx,
+        fontSize: neighborFontSize,
       }),
     [
       markers,
@@ -211,6 +214,7 @@ const LocalSurveyMapComponent: React.FC<LocalSurveyMapProps> = ({
       isNarrow,
       scopeMode,
       radiusPx,
+      neighborFontSize,
     ]
   );
 

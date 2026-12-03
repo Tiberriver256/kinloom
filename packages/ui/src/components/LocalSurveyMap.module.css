@@ -93,6 +93,10 @@
     transform 0.1s ease-out;
 }
 
+:global(html[data-theme="dark"]) .local-survey-nearby-link {
+  border-color: var(--border-control);
+}
+
 .local-survey-nearby-link:active {
   transform: scale(0.98);
 }
@@ -121,7 +125,25 @@
 }
 
 @media (max-width: 768px) {
+  .local-survey-nearby-strip {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    max-width: 100%;
+    gap: 6px;
+  }
+
+  .local-survey-nearby-strip::-webkit-scrollbar {
+    display: none;
+  }
+
+  .local-survey-nearby-label {
+    flex-shrink: 0;
+  }
+
   .local-survey-nearby-link {
+    flex-shrink: 0;
+    white-space: nowrap;
     min-height: var(--control-height-touch);
     min-width: var(--control-height-touch);
     padding: 6px 11px;
