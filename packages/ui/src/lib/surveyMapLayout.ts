@@ -92,6 +92,10 @@ export function estimateMonoTextWidth(text: string, fontSize: number): number {
   return Math.ceil(text.length * fontSize * 0.62) + 12;
 }
 
+export function estimateUiTextWidth(text: string, fontSize: number): number {
+  return Math.ceil(text.length * fontSize * 0.52) + 14;
+}
+
 export function boxesOverlap(a: SurveyBox, b: SurveyBox): boolean {
   return !(a.x2 < b.x1 || a.x1 > b.x2 || a.y2 < b.y1 || a.y1 > b.y2);
 }
@@ -424,7 +428,6 @@ export function computeEdgeBadgeLayouts(params: {
   const placed: SurveyBox[] = [compassBox];
   const layouts: SurveyEdgeBadgeLayout[] = [];
   const badgeH = Math.max(24, Math.ceil(fontSize + 10));
-  const padX = 6;
   const framePad = width <= 400 ? 10 : 6;
   const boxGap = 4; // >= 8px spacing between adjacent 24px+ edge badges
 
@@ -434,7 +437,7 @@ export function computeEdgeBadgeLayouts(params: {
     const shortName =
       abbreviated.length > maxNameLen ? `${abbreviated.slice(0, maxNameLen - 1).trimEnd()}…` : abbreviated;
     const text = `${ind.arrow} ${shortName} · ${Math.round(ind.distanceMiles)}${NBSP}mi`;
-    const rectW = Math.max(24, Math.min(width - framePad * 2, estimateMonoTextWidth(text, fontSize)));
+    const rectW = Math.max(24, Math.min(width - framePad * 2, estimateUiTextWidth(text, fontSize)));
 
     const idealX = Math.max(framePad, Math.min(width - framePad - rectW, ind.edgeX - rectW / 2));
     const idealY = Math.max(framePad, Math.min(height - framePad - badgeH, ind.edgeY - badgeH / 2));
@@ -474,7 +477,7 @@ export function computeEdgeBadgeLayouts(params: {
         rectY: chosen.y,
         rectW,
         rectH: badgeH,
-        textX: chosen.x + padX,
+        textX: Number((chosen.x + rectW / 2).toFixed(1)),
         textY: chosen.y + Math.round(badgeH / 2 + fontSize * 0.34),
         box: {
           x1: chosen.x - boxGap,
@@ -559,31 +562,46 @@ export function computeCenterLabelPlacement(params: {
   const countySideOffset = Math.round(radiusPx * 1.45) + 10;
 
   const candidates: readonly SurveyCenterPlacement[] = [
-    ...(isNarrow && (scopeMode === 'radius15' || scopeMode === 'county')
+    ...(isNarrow && scopeMode === 'county'
       ? [
-          makeMiddle(cy - topOffset),
-          makeMiddle(cy + bottomOffset),
-          makeSide(cx + pad, cy - 12, 'start'),
-          makeSide(cx - pad, cy - 12, 'end'),
-          makeSide(cx + pad, cy + 16, 'start'),
-          makeSide(cx - pad, cy + 16, 'end'),
-          makeMiddle(cy - 14),
-          makeMiddle(cy + 20),
-          makeSide(cx + (scopeMode === 'county' ? countySideOffset : outerSideOffset), cy - 8, 'start'),
-          makeSide(cx - (scopeMode === 'county' ? countySideOffset : outerSideOffset), cy - 8, 'end'),
-        ]
-      : [
-          makeSide(cx + pad, cy + 4, 'start'),
           makeSide(cx - pad, cy + 4, 'end'),
-          makeMiddle(cy - topOffset),
-          makeMiddle(cy + bottomOffset),
+          makeSide(cx + pad, cy + 4, 'start'),
+          makeMiddle(cy + Math.max(18, ascent + 9)),
+          makeMiddle(cy - Math.max(14, descent + 9)),
           makeSide(cx + pad, cy - 12, 'start'),
           makeSide(cx - pad, cy - 12, 'end'),
           makeSide(cx + pad, cy + 16, 'start'),
           makeSide(cx - pad, cy + 16, 'end'),
-          makeMiddle(cy - 14),
-          makeMiddle(cy + 20),
-        ]),
+          makeMiddle(cy - topOffset),
+          makeMiddle(cy + bottomOffset),
+          makeSide(cx + countySideOffset, cy - 8, 'start'),
+          makeSide(cx - countySideOffset, cy - 8, 'end'),
+        ]
+      : isNarrow && scopeMode === 'radius15'
+        ? [
+            makeMiddle(cy - topOffset),
+            makeMiddle(cy + bottomOffset),
+            makeSide(cx + pad, cy - 12, 'start'),
+            makeSide(cx - pad, cy - 12, 'end'),
+            makeSide(cx + pad, cy + 16, 'start'),
+            makeSide(cx - pad, cy + 16, 'end'),
+            makeMiddle(cy - 14),
+            makeMiddle(cy + 20),
+            makeSide(cx + outerSideOffset, cy - 8, 'start'),
+            makeSide(cx - outerSideOffset, cy - 8, 'end'),
+          ]
+        : [
+            makeSide(cx + pad, cy + 4, 'start'),
+            makeSide(cx - pad, cy + 4, 'end'),
+            makeMiddle(cy - topOffset),
+            makeMiddle(cy + bottomOffset),
+            makeSide(cx + pad, cy - 12, 'start'),
+            makeSide(cx - pad, cy - 12, 'end'),
+            makeSide(cx + pad, cy + 16, 'start'),
+            makeSide(cx - pad, cy + 16, 'end'),
+            makeMiddle(cy - 14),
+            makeMiddle(cy + 20),
+          ]),
   ];
 
   const isInBounds = (box: SurveyBox): boolean =>
@@ -657,6 +675,35 @@ function makeLabelBox(
     y1: ly - ascent,
     y2: ly + descent,
   };
+}
+
+export function computeLeaderEndpoint(
+  mx: number,
+  my: number,
+  box: SurveyBox,
+  offset = 3
+): { readonly x2: number; readonly y2: number } {
+  const clampedX = Math.max(box.x1, Math.min(box.x2, mx));
+  const clampedY = Math.max(box.y1, Math.min(box.y2, my));
+  const vx = mx - clampedX;
+  const vy = my - clampedY;
+  const dist = Math.hypot(vx, vy);
+  if (dist > 1e-6) {
+    const step = Math.min(offset, Math.max(0, dist - 1));
+    return {
+      x2: Number((clampedX + (vx / dist) * step).toFixed(1)),
+      y2: Number((clampedY + (vy / dist) * step).toFixed(1)),
+    };
+  }
+  const dLeft = Math.abs(mx - box.x1);
+  const dRight = Math.abs(box.x2 - mx);
+  const dTop = Math.abs(my - box.y1);
+  const dBottom = Math.abs(box.y2 - my);
+  const minD = Math.min(dLeft, dRight, dTop, dBottom);
+  if (minD === dLeft) return { x2: box.x1 - offset, y2: my };
+  if (minD === dRight) return { x2: box.x2 + offset, y2: my };
+  if (minD === dTop) return { x2: mx, y2: box.y1 - offset };
+  return { x2: mx, y2: box.y2 + offset };
 }
 
 export function computeSurveyLabelLayout(params: {
@@ -901,6 +948,12 @@ export function computeSurveyLabelLayout(params: {
       if (scopeMode === 'radius15' && boxIntersectsCircleStroke(box, cx, cy, radiusPx, 3.5)) {
         continue;
       }
+      if (
+        scopeMode === 'county' &&
+        boxIntersectsRectStroke(box, countyRx1, countyRy1, countyRx2, countyRy2, 4)
+      ) {
+        continue;
+      }
 
       let score = c.usesLeader ? 12 : 0;
 
@@ -916,9 +969,9 @@ export function computeSurveyLabelLayout(params: {
       }
       if (
         scopeMode === 'county' &&
-        boxIntersectsRectStroke(box, countyRx1, countyRy1, countyRx2, countyRy2, 5)
+        boxIntersectsRectStroke(box, countyRx1, countyRy1, countyRx2, countyRy2, 6)
       ) {
-        score += 120;
+        score += 80;
       }
 
       for (const other of markers) {
@@ -944,8 +997,7 @@ export function computeSurveyLabelLayout(params: {
           ? {
               x1: m.x,
               y1: m.y,
-              x2: c.anchor === 'start' ? box.x1 - 1 : box.x2 + 1,
-              y2: (box.y1 + box.y2) / 2,
+              ...computeLeaderEndpoint(m.x, m.y, box, 3),
             }
           : undefined;
         bestCandidate = {

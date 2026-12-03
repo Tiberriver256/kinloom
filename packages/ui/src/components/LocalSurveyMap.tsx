@@ -500,6 +500,7 @@ const LocalSurveyMapComponent: React.FC<LocalSurveyMapProps> = ({
                 className={cls(surveyMapStyles, 'survey-badge-text')}
                 x={badge.textX}
                 y={badge.textY}
+                textAnchor="middle"
                 fontSize={edgeBadgeFontSize}
                 fontFamily="var(--font-ui)"
                 fill="var(--surface-header)"

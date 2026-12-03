@@ -426,21 +426,17 @@
 
   .places-toolbar {
     display: grid;
-    grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+    grid-template-columns: minmax(0, 1fr);
     align-items: center;
     gap: 6px;
     margin-bottom: 6px;
   }
 
   .places-search-wrap {
-    grid-column: 1;
-    grid-row: 1;
+    grid-column: 1 / -1;
+    order: 1;
     width: 100%;
     min-width: 0;
-  }
-
-  .places-toolbar:not(:has(.places-stage-select)) .places-search-wrap {
-    grid-column: 1 / -1;
   }
 
   .places-search-wrap :global(.search-input) {
@@ -452,9 +448,20 @@
     display: contents;
   }
 
+  .places-stage-select {
+    grid-column: 1 / -1;
+    order: 2;
+    width: 100%;
+    min-width: 0;
+    min-height: var(--control-height-touch);
+    padding: 6px 8px;
+    font-size: var(--text-base);
+    text-overflow: ellipsis;
+  }
+
   .places-view-segmented {
     grid-column: 1 / -1;
-    grid-row: 2;
+    order: 3;
     width: 100%;
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -466,20 +473,9 @@
     text-align: center;
   }
 
-  .places-stage-select {
-    grid-column: 2;
-    grid-row: 1;
-    width: 100%;
-    min-width: 0;
-    min-height: var(--control-height-touch);
-    padding: 6px 8px;
-    font-size: var(--text-base);
-    text-overflow: ellipsis;
-  }
-
   .places-clear-btn {
     grid-column: 1 / -1;
-    grid-row: 3;
+    order: 4;
     width: 100%;
     min-height: var(--control-height-touch);
     justify-content: center;

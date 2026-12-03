@@ -17,11 +17,15 @@ import {
   bearingToCardinal,
   boxesOverlap,
   boxIntersectsCircleStroke,
+  boxIntersectsRectStroke,
   boxIntersectsSegment,
   computeBearingDegrees,
   computeCenterLabelPlacement,
   computeEdgeBadgeLayouts,
+  computeLeaderEndpoint,
   computeSurveyLabelLayout,
+  estimateMonoTextWidth,
+  estimateUiTextWidth,
   projectAdaptiveSurveyPlaces,
   type SurveyBox,
 } from '../lib/surveyMapLayout.js';
@@ -1104,5 +1108,169 @@ describe('Mobile polish #04: survey map county/ring/pin clearance, occupancy bou
     expect(placePageCss).toContain('min-width: var(--control-height-touch);');
     expect(placePageCss).toContain('.place-decade-bar {');
     expect(placePageCss).toContain('.occupancy-axis-tick:global(.tick-boundary)');
+  });
+});
+
+describe('Mobile polish R2-#04: county border hard rejection, anchored center label, leader perimeter clamping, proportional edge badge, and stacked Places toolbar', () => {
+  it('keeps Springfield anchored inside the county rect and rejects county-border-piercing neighbor labels (falling back to Nearby strip)', () => {
+    const springfield = makePlace({
+      id: 'pl_springfield',
+      slug: 'springfield',
+      name: 'Springfield',
+      lat: 39.7817,
+      lng: -89.6501,
+    });
+    const newSalem = makePlace({
+      id: 'pl_new_salem',
+      slug: 'new-salem',
+      name: 'New Salem',
+      lat: 39.9756,
+      lng: -89.8475,
+    });
+    const maconCounty = makePlace({
+      id: 'pl_macon',
+      slug: 'macon-county',
+      name: 'Macon County',
+      lat: 39.8576,
+      lng: -88.9614,
+    });
+    const mtPleasant = makePlace({
+      id: 'pl_mt_pleasant',
+      slug: 'mount-pleasant',
+      name: 'Mount Pleasant',
+      lat: 40.9636,
+      lng: -91.558,
+    });
+
+    const width = 360;
+    const height = 190;
+    const cx = width / 2;
+    const cy = height / 2;
+    const compassBox: SurveyBox = { x1: width - 34, x2: width - 2, y1: 2, y2: 34 };
+    const proj = projectAdaptiveSurveyPlaces({
+      center: springfield,
+      allPlaces: [springfield, newSalem, maconCounty, mtPleasant],
+      width,
+      height,
+      maxRadiusMiles: 65,
+      highlightRadiusMiles: 35,
+    });
+    const usableH = height - 20;
+    const radiusPx = Math.min(
+      usableH * 0.44,
+      (35 / Math.max(1, proj.effectiveMaxRadiusMiles)) * (usableH / 2)
+    );
+    const edgeLayouts = computeEdgeBadgeLayouts({
+      edgeIndicators: proj.edgeIndicators,
+      width,
+      height,
+      fontSize: 13.6,
+      compassBox,
+    });
+    const edgeBoxes = edgeLayouts.map((b) => b.box);
+
+    const centerPlacement = computeCenterLabelPlacement({
+      centerName: springfield.name,
+      markers: proj.inBoundsMarkers,
+      edgeBadgeBoxes: edgeBoxes,
+      compassBox,
+      cx,
+      cy,
+      width,
+      height,
+      compact: false,
+      isNarrow: true,
+      scopeMode: 'county',
+      radiusPx,
+      fontSize: 14.5,
+    });
+
+    const countyRx1 = cx - radiusPx * 1.45;
+    const countyRx2 = cx + radiusPx * 1.45;
+    const countyRy1 = cy - radiusPx;
+    const countyRy2 = cy + radiusPx;
+    // Center label stays anchored inside the county rectangle near the center dot
+    expect(centerPlacement.box.x1).toBeGreaterThan(countyRx1);
+    expect(centerPlacement.box.x2).toBeLessThan(countyRx2);
+    expect(centerPlacement.box.y1).toBeGreaterThan(countyRy1);
+    expect(centerPlacement.box.y2).toBeLessThan(countyRy2);
+    expect(Math.abs(centerPlacement.titleY - cy)).toBeLessThanOrEqual(26);
+
+    const labels = computeSurveyLabelLayout({
+      markers: proj.inBoundsMarkers,
+      centerPlacement,
+      edgeBadgeBoxes: edgeBoxes,
+      compassBox,
+      cx,
+      cy,
+      width,
+      height,
+      compact: false,
+      isNarrow: true,
+      scopeMode: 'county',
+      radiusPx,
+      fontSize: 13.6,
+    });
+
+    for (const placed of labels.values()) {
+      expect(boxIntersectsRectStroke(placed.box, countyRx1, countyRy1, countyRx2, countyRy2, 4)).toBe(false);
+    }
+
+    // Proportional UI width produces a noticeably tighter pill than monospace estimation and centers textX
+    const mtBadge = edgeLayouts.find((b) => b.indicator.place.id === 'pl_mt_pleasant');
+    expect(mtBadge).toBeDefined();
+    if (mtBadge) {
+      expect(mtBadge.rectW).toBe(estimateUiTextWidth(mtBadge.text, 13.6));
+      expect(mtBadge.rectW).toBeLessThan(estimateMonoTextWidth(mtBadge.text, 13.6));
+      expect(mtBadge.textX).toBeCloseTo(mtBadge.rectX + mtBadge.rectW / 2, 1);
+    }
+  });
+
+  it('clamps leader-line endpoints onto the nearest label box perimeter offset outward by 3px without piercing the box', () => {
+    const box: SurveyBox = { x1: 100, x2: 200, y1: 30, y2: 46 };
+    // Marker directly below label box -> terminates 3px below bottom edge
+    const fromBelow = computeLeaderEndpoint(150, 80, box, 3);
+    expect(fromBelow).toEqual({ x2: 150, y2: 49 });
+    expect(boxIntersectsSegment(box, 150, 80, fromBelow.x2, fromBelow.y2)).toBe(false);
+
+    // Marker directly left of label box -> terminates 3px left of left edge
+    const fromLeft = computeLeaderEndpoint(70, 38, box, 3);
+    expect(fromLeft).toEqual({ x2: 97, y2: 38 });
+    expect(boxIntersectsSegment(box, 70, 38, fromLeft.x2, fromLeft.y2)).toBe(false);
+
+    // Diagonal marker -> terminates 3px outward from nearest corner without intersecting box
+    const fromDiag = computeLeaderEndpoint(80, 66, box, 3);
+    expect(boxIntersectsSegment(box, 80, 66, fromDiag.x2, fromDiag.y2)).toBe(false);
+    expect(Math.hypot(fromDiag.x2 - 100, fromDiag.y2 - 46)).toBeCloseTo(3, 0);
+  });
+
+  it('centers edge badge text with text-anchor=middle and stacks Places mobile search & region select full-width', () => {
+    const placesCss = readFileSync(resolve(UI_SRC, 'pages/PlacesIndexPage.module.css'), 'utf8');
+    expect(placesCss).toContain('grid-template-columns: minmax(0, 1fr);');
+    expect(placesCss).not.toContain('grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);');
+
+    const center = makePlace({ id: 'pl_center', slug: 'center', name: 'Springfield', lat: 39.78, lng: -89.65 });
+    const near = makePlace({
+      id: 'pl_new_salem',
+      slug: 'new-salem',
+      name: 'New Salem',
+      lat: 39.9756,
+      lng: -89.8475,
+    });
+    const distant = makePlace({
+      id: 'pl_mt_pleasant',
+      slug: 'mount-pleasant',
+      name: 'Mount Pleasant',
+      lat: 40.9636,
+      lng: -91.558,
+    });
+    const container = mountEl(
+      <MemoryRouter initialEntries={['/place/center']}>
+        <LocalSurveyMap center={center} allPlaces={[center, near, distant]} scopeMode="county" />
+      </MemoryRouter>
+    );
+    const badgeText = container.querySelector<SVGTextElement>('.survey-edge-badge text');
+    expect(badgeText).not.toBeNull();
+    expect(badgeText?.getAttribute('text-anchor')).toBe('middle');
   });
 });
