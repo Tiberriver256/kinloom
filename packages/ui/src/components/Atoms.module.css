@@ -125,7 +125,8 @@
   font-size: var(--text-sm);
   font-weight: 600;
   text-decoration: underline solid var(--border-control);
-  text-underline-offset: 3px;
+  text-decoration-skip-ink: auto;
+  text-underline-offset: 4px;
   text-decoration-thickness: 1.5px;
   cursor: pointer;
   transition:

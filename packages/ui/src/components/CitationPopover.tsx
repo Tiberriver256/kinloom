@@ -156,8 +156,11 @@ export function computeCitationPopoverPosition(params: {
     }
   }
 
-  // Horizontal shift clamping inside [margin, maxLeft] so narrow 360px viewports never clip
-  const idealLeft = params.anchorRect.left + params.anchorRect.width / 2 - effectiveWidth / 2;
+  // Center horizontally on narrow mobile viewports (<= 480px); otherwise clamp near anchor
+  const idealLeft =
+    params.viewport.width <= 480
+      ? (params.viewport.width - effectiveWidth) / 2
+      : params.anchorRect.left + params.anchorRect.width / 2 - effectiveWidth / 2;
   const left = Math.max(margin, Math.min(Math.round(idealLeft), maxLeft));
 
   // Vertical flip-before-shift: prefer below when it fits; flip above if below clips and above fits; else pick roomier side and clamp

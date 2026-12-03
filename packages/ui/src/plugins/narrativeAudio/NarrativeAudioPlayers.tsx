@@ -269,11 +269,11 @@ export const NarrativeAudioMarginBar: React.FC<{ readonly track: ActiveNarrative
             {inNotes ? (
               labels.returnLabel
             ) : (
-              <>
+              <span>
                 ↪ <span className={cx(audioPluginStyles, 'narrative-audio-label-full')}>Editor's </span>
                 <span className={cx(audioPluginStyles, 'narrative-audio-notes-word')}>notes</span>{' '}
                 {notesStartLabel}
-              </>
+              </span>
             )}
           </button>
         )}

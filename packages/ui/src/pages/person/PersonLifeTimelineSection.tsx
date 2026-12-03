@@ -45,7 +45,44 @@ export const PersonLifeTimelineSection: React.FC<PersonLifeTimelineSectionProps>
   const hasSpine = personEvents.length > 25 && scrubberItems.length > 1;
   const spineSentinelRef = useRef<HTMLDivElement | null>(null);
   const spineRef = useRef<HTMLElement | null>(null);
+  const scrubberListRef = useRef<HTMLDivElement | null>(null);
+  const tickRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
   const [isSpineStuck, setIsSpineStuck] = useState(false);
+  const activeDecade =
+    activeEvent?.year !== null && activeEvent?.year !== undefined
+      ? Math.floor(activeEvent.year / 10) * 10
+      : null;
+
+  useEffect(() => {
+    if (!hasSpine || activeDecade === null) {
+      return;
+    }
+    const list = scrubberListRef.current;
+    const activeTick = tickRefs.current.get(activeDecade);
+    if (!list || !activeTick || list.scrollWidth <= list.clientWidth) {
+      return;
+    }
+    const listRect = list.getBoundingClientRect();
+    const tickRect = activeTick.getBoundingClientRect();
+    const hasLayoutRects = tickRect.width > 0 || listRect.width > 0;
+    const tickLeftInContent = hasLayoutRects
+      ? tickRect.left - listRect.left + list.scrollLeft
+      : activeTick.offsetLeft;
+    const tickWidth = hasLayoutRects ? tickRect.width : activeTick.offsetWidth;
+    const maxScrollLeft = Math.max(0, list.scrollWidth - list.clientWidth);
+    const targetLeft = Math.max(
+      0,
+      Math.min(Math.round(tickLeftInContent - (list.clientWidth - tickWidth) / 2), maxScrollLeft)
+    );
+    if (typeof list.scrollTo === 'function') {
+      list.scrollTo({
+        left: targetLeft,
+        behavior: scrollBehaviorForMotion(),
+      });
+    } else {
+      list.scrollLeft = targetLeft;
+    }
+  }, [hasSpine, activeDecade]);
 
   useEffect(() => {
     if (!hasSpine || typeof window === 'undefined') {
@@ -155,15 +192,19 @@ export const PersonLifeTimelineSection: React.FC<PersonLifeTimelineSectionProps>
             data-stuck={isSpineStuck ? 'true' : 'false'}
             aria-label="Jump to decade"
           >
-            <div className={cx(personStyles, 'scrubber-list')}>
+            <div ref={scrubberListRef} className={cx(personStyles, 'scrubber-list')}>
               {scrubberItems.map((t) => {
-                const isAct =
-                  activeEvent?.year !== null &&
-                  activeEvent?.year !== undefined &&
-                  Math.floor(activeEvent.year / 10) * 10 === t.decade;
+                const isAct = activeDecade === t.decade;
                 return (
                   <button
                     key={t.decade}
+                    ref={(el) => {
+                      if (el) {
+                        tickRefs.current.set(t.decade, el);
+                      } else {
+                        tickRefs.current.delete(t.decade);
+                      }
+                    }}
                     type="button"
                     className={cx(personStyles, `scrubber-tick ${isAct ? 'active' : ''}`)}
                     aria-current={isAct ? 'true' : undefined}
