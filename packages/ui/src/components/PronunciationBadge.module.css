@@ -608,7 +608,7 @@
     display: inline-flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 4px 6px;
+    gap: 8px 6px;
     max-width: 100%;
   }
 
@@ -675,6 +675,13 @@
 
   .pronunciation-details-panel:global(.is-open) {
     display: flex;
+  }
+
+  .pronunciation-source-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--control-height-touch);
+    margin: -6px 0;
   }
 
   .pronunciation-play-btn,

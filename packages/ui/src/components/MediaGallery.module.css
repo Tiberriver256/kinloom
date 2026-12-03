@@ -156,7 +156,9 @@ button.person-media-show-all-btn:focus-visible {
   text-wrap: pretty;
 }
 
+dialog.media-lightbox-backdrop,
 .media-lightbox-backdrop {
+  background-color: color-mix(in srgb, var(--surface-chrome-bar) 88%, transparent);
   overscroll-behavior: contain;
   padding: max(12px, env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px))
     max(12px, env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px));

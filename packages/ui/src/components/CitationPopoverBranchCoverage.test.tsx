@@ -163,6 +163,13 @@ describe('CitationPopover geometry and behavioral branch coverage', () => {
     expect(clampedAbove360.placement).toBe('above');
     expect(clampedAbove360.left).toBeGreaterThanOrEqual(12);
     expect(clampedAbove360.top).toBeGreaterThanOrEqual(12);
+
+    const centeredMobile390 = computeCitationPopoverPosition({
+      anchorRect: { top: 120, bottom: 140, left: 18, right: 34, width: 16 },
+      popoverSize: { width: 340, height: 180 },
+      viewport: { width: 390, height: 844 },
+    });
+    expect(centeredMobile390.left).toBe(25);
   });
 
   it('renders media preview button, static media figure, error fallback, zero-dimension window fallback, and inspect action', () => {
