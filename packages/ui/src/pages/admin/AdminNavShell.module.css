@@ -1,5 +1,29 @@
 /* Admin Navigation Bar & Shared Quantitative Tufte Table Primitives */
 
+@property --admin-nav-fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --admin-nav-fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes admin-nav-fade-start {
+  to {
+    --admin-nav-fade-start: var(--admin-nav-fade-size);
+  }
+}
+
+@keyframes admin-nav-fade-end {
+  from {
+    --admin-nav-fade-end: var(--admin-nav-fade-size);
+  }
+}
+
 .admin-nav-sentinel {
   height: 0;
   width: 100%;
@@ -25,9 +49,9 @@
   will-change: transform;
   transition:
     transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    margin-inline 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-radius 180ms ease,
-    box-shadow 180ms ease;
+    box-shadow 180ms ease,
+    border-color 180ms ease,
+    background-color 180ms ease;
 }
 
 .admin-anchor-section {
@@ -367,35 +391,56 @@
     display: none;
   }
 
-  .admin-nav-bar:global(.is-scrollable-end) {
-    mask-image: linear-gradient(to right, black calc(100% - var(--admin-nav-fade-size)), transparent 100%);
-    -webkit-mask-image: linear-gradient(
-      to right,
-      black calc(100% - var(--admin-nav-fade-size)),
-      transparent 100%
-    );
+  @supports (animation-timeline: scroll(self inline)) {
+    .admin-nav-bar[data-overflowing="true"] {
+      mask:
+        linear-gradient(black, black) no-clip subtract,
+        linear-gradient(to right, black, transparent) 0 0 / var(--admin-nav-fade-start) 100% no-repeat
+          no-clip,
+        linear-gradient(to right, transparent, black) 100% 0 / var(--admin-nav-fade-end) 100% no-repeat
+          no-clip;
+      animation-name: admin-nav-fade-start, admin-nav-fade-end;
+      animation-duration: auto, auto;
+      animation-timing-function: linear, linear;
+      animation-fill-mode: both, both;
+      animation-timeline: scroll(self inline);
+      animation-range:
+        0 var(--admin-nav-fade-size),
+        calc(100% - var(--admin-nav-fade-size)) 100%;
+    }
   }
 
-  .admin-nav-bar:global(.is-scrollable-start) {
-    mask-image: linear-gradient(to right, transparent 0, black var(--admin-nav-fade-size));
-    -webkit-mask-image: linear-gradient(to right, transparent 0, black var(--admin-nav-fade-size));
-  }
+  @supports not (animation-timeline: scroll(self inline)) {
+    .admin-nav-bar:global(.is-scrollable-end) {
+      mask-image: linear-gradient(to right, black calc(100% - var(--admin-nav-fade-size)), transparent 100%);
+      -webkit-mask-image: linear-gradient(
+        to right,
+        black calc(100% - var(--admin-nav-fade-size)),
+        transparent 100%
+      );
+    }
 
-  .admin-nav-bar:global(.is-scrollable-start):global(.is-scrollable-end) {
-    mask-image: linear-gradient(
-      to right,
-      transparent 0,
-      black var(--admin-nav-fade-size),
-      black calc(100% - var(--admin-nav-fade-size)),
-      transparent 100%
-    );
-    -webkit-mask-image: linear-gradient(
-      to right,
-      transparent 0,
-      black var(--admin-nav-fade-size),
-      black calc(100% - var(--admin-nav-fade-size)),
-      transparent 100%
-    );
+    .admin-nav-bar:global(.is-scrollable-start) {
+      mask-image: linear-gradient(to right, transparent 0, black var(--admin-nav-fade-size));
+      -webkit-mask-image: linear-gradient(to right, transparent 0, black var(--admin-nav-fade-size));
+    }
+
+    .admin-nav-bar:global(.is-scrollable-start):global(.is-scrollable-end) {
+      mask-image: linear-gradient(
+        to right,
+        transparent 0,
+        black var(--admin-nav-fade-size),
+        black calc(100% - var(--admin-nav-fade-size)),
+        transparent 100%
+      );
+      -webkit-mask-image: linear-gradient(
+        to right,
+        transparent 0,
+        black var(--admin-nav-fade-size),
+        black calc(100% - var(--admin-nav-fade-size)),
+        transparent 100%
+      );
+    }
   }
 
   .admin-nav-bar[data-stuck="true"] {
@@ -419,6 +464,10 @@
   .admin-id-copy-btn {
     min-height: var(--control-height-touch);
     padding: 6px 10px;
+  }
+
+  .admin-num-input {
+    text-align: left;
   }
 }
 
@@ -494,9 +543,9 @@
   }
 
   .admin-table tbody td.is-actions {
-    flex: 1 0 auto;
-    margin-left: auto;
-    text-align: right;
+    flex: 1 1 100%;
+    margin-left: 0;
+    text-align: left;
     min-width: 0;
     max-width: 100%;
     white-space: normal;
@@ -509,6 +558,7 @@
   }
 
   .admin-action-cluster {
+    justify-content: flex-start;
     flex-wrap: wrap;
   }
 

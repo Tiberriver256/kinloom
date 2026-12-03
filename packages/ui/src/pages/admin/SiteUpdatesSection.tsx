@@ -12,6 +12,7 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import { copyToClipboard } from '../../components/shareHelpers.js';
 import wikiPanelStyles from '../../components/wiki/WikiPanels.module.css';
 import { cx } from '../../lib/cx.js';
+import layoutStyles from '../../styles/Layout.module.css';
 import { formatTabularIsoDate, middleTruncateIdentifier } from './adminHelpers.js';
 import styles from './SiteUpdatesSection.module.css';
 
@@ -202,7 +203,7 @@ export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
   return (
     <section
       id="updates"
-      className={`${cx(wikiPanelStyles, 'wiki-panel')} ${cx(styles, 'updates-section')}`}
+      className={`${cx(layoutStyles, 'place-map-box')} ${cx(styles, 'updates-section')}`}
       aria-labelledby="admin-updates-heading"
       data-testid="site-updates-section"
     >

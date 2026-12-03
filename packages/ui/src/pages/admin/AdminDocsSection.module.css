@@ -227,7 +227,9 @@
 }
 
 .docs-external-link {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-height-sm);
   margin-top: 8px;
   font-family: var(--font-ui);
   font-size: var(--text-xs);
@@ -269,6 +271,10 @@
 
   .docs-nav {
     display: none;
+  }
+
+  .docs-external-link {
+    min-height: var(--control-height-touch);
   }
 }
 

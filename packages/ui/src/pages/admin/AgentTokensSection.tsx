@@ -115,7 +115,10 @@ export const AgentTokensSection: React.FC<AgentTokensSectionProps> = ({
         <div className={cx(wikiPanelStyles, 'wiki-inline-actions')} style={{ marginTop: 8 }}>
           <button
             type="button"
-            className={joinClasses(cx(controlStyles, 'pill-btn active'), cx(navStyles, 'admin-copy-btn'))}
+            className={joinClasses(
+              cx(wikiChromeStyles, 'wiki-btn-primary wiki-btn-sm'),
+              cx(navStyles, 'admin-copy-btn')
+            )}
             onClick={onCopySecret}
           >
             <svg
