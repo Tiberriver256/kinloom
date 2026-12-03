@@ -865,9 +865,9 @@
       mask:
         linear-gradient(black, black) no-clip subtract,
         linear-gradient(to right, black, transparent) 0 0 / var(--media-kind-fade-start) 100% no-repeat
-          no-clip,
+        no-clip,
         linear-gradient(to right, transparent, black) 100% 0 / var(--media-kind-fade-end) 100% no-repeat
-          no-clip;
+        no-clip;
     }
 
     .evidence-media-kind-bar:not([data-overflowing="false"]) {

@@ -951,16 +951,30 @@ describe('MapPage affordance honesty and zoom control accessibility', () => {
     expect(container.querySelector('[data-testid="map-url"]')?.textContent).toBe('/map');
 
     // Verify mapLibreLayers variable-anchor label layout and dark-mode route/guide contrast
-    const addedLayers: Array<{ id?: string; layout?: Record<string, unknown>; paint?: Record<string, unknown> }> = [];
+    const addedLayers: Array<{
+      id?: string;
+      layout?: Record<string, unknown>;
+      paint?: Record<string, unknown>;
+    }> = [];
     const painted: Array<[string, string, unknown]> = [];
     const darkMapStub = {
       getSource: () => undefined,
       addSource: () => {},
-      addLayer: (spec: { id?: string; layout?: Record<string, unknown>; paint?: Record<string, unknown> }) => {
+      addLayer: (spec: {
+        id?: string;
+        layout?: Record<string, unknown>;
+        paint?: Record<string, unknown>;
+      }) => {
         addedLayers.push(spec);
       },
       getLayer: (id: string) =>
-        ['migration-guide', 'migration-route', 'migration-route-dash', 'migration-labels', 'migration-label-selected'].includes(id)
+        [
+          'migration-guide',
+          'migration-route',
+          'migration-route-dash',
+          'migration-labels',
+          'migration-label-selected',
+        ].includes(id)
           ? { id }
           : undefined,
       getStyle: () => ({ layers: [] }),

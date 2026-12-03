@@ -502,9 +502,9 @@ describe('TimePage mobile bottom sheet scroll lock, filter indicator, and lane t
       expect(jumpBtn?.textContent).toContain('Filtered');
 
       // Closing the sheet restores document scroll overflow
-      const closeBtn = [
-        ...container.querySelectorAll<HTMLButtonElement>('#time-anchor-sheet button'),
-      ].find((b) => b.textContent?.trim() === 'Close');
+      const closeBtn = [...container.querySelectorAll<HTMLButtonElement>('#time-anchor-sheet button')].find(
+        (b) => b.textContent?.trim() === 'Close'
+      );
       act(() => {
         closeBtn?.click();
       });

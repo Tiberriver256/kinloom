@@ -793,8 +793,8 @@ export function computeSurveyLabelLayout(params: {
       if (aRightMatch !== bRightMatch) {
         return aRightMatch - bRightMatch;
       }
-      const aVertMatch = (a.dy >= 0) === preferBottom ? 0 : 1;
-      const bVertMatch = (b.dy >= 0) === preferBottom ? 0 : 1;
+      const aVertMatch = a.dy >= 0 === preferBottom ? 0 : 1;
+      const bVertMatch = b.dy >= 0 === preferBottom ? 0 : 1;
       return aVertMatch - bVertMatch;
     });
 
@@ -804,8 +804,8 @@ export function computeSurveyLabelLayout(params: {
       if (aRightMatch !== bRightMatch) {
         return aRightMatch - bRightMatch;
       }
-      const aVertMatch = (a.dy >= 0) === preferBottom ? 0 : 1;
-      const bVertMatch = (b.dy >= 0) === preferBottom ? 0 : 1;
+      const aVertMatch = a.dy >= 0 === preferBottom ? 0 : 1;
+      const bVertMatch = b.dy >= 0 === preferBottom ? 0 : 1;
       return aVertMatch - bVertMatch;
     });
 
@@ -837,8 +837,18 @@ export function computeSurveyLabelLayout(params: {
       }
       for (const bandY of preferredBandYs) {
         radialOutwardCandidates.push(
-          { lx: preferRight ? rightEdgeX : leftEdgeX, ly: bandY, anchor: preferRight ? 'end' : 'start', usesLeader: true },
-          { lx: preferRight ? leftEdgeX : rightEdgeX, ly: bandY, anchor: preferRight ? 'start' : 'end', usesLeader: true }
+          {
+            lx: preferRight ? rightEdgeX : leftEdgeX,
+            ly: bandY,
+            anchor: preferRight ? 'end' : 'start',
+            usesLeader: true,
+          },
+          {
+            lx: preferRight ? leftEdgeX : rightEdgeX,
+            ly: bandY,
+            anchor: preferRight ? 'start' : 'end',
+            usesLeader: true,
+          }
         );
       }
     } else if (scopeMode === 'county' && radiusPx > 0) {
@@ -851,9 +861,19 @@ export function computeSurveyLabelLayout(params: {
       );
       for (const bandY of preferredBandYs) {
         radialOutwardCandidates.push(
-          { lx: preferRight ? rightEdgeX : leftEdgeX, ly: bandY, anchor: preferRight ? 'end' : 'start', usesLeader: true },
+          {
+            lx: preferRight ? rightEdgeX : leftEdgeX,
+            ly: bandY,
+            anchor: preferRight ? 'end' : 'start',
+            usesLeader: true,
+          },
           { lx: m.x, ly: bandY, anchor: preferRight ? 'end' : 'start', usesLeader: true },
-          { lx: preferRight ? leftEdgeX : rightEdgeX, ly: bandY, anchor: preferRight ? 'start' : 'end', usesLeader: true }
+          {
+            lx: preferRight ? leftEdgeX : rightEdgeX,
+            ly: bandY,
+            anchor: preferRight ? 'start' : 'end',
+            usesLeader: true,
+          }
         );
       }
     }

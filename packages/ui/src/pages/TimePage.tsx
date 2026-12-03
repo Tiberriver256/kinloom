@@ -622,10 +622,7 @@ export const TimePage: React.FC = () => {
                   <button
                     key={m.year}
                     type="button"
-                    className={cx(
-                      scrubberStyles,
-                      `time-anchor-btn ${activeYear === m.year ? 'active' : ''}`
-                    )}
+                    className={cx(scrubberStyles, `time-anchor-btn ${activeYear === m.year ? 'active' : ''}`)}
                     onClick={() => {
                       selectYear(m.year, false);
                       setYearSheetOpen(false);

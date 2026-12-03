@@ -307,9 +307,7 @@ const LivingRelativesSection: React.FC<LivingRelativesSectionProps> = ({
           ? 'index-directory-section index-living-section is-virtualized'
           : 'index-directory-section index-living-section'
       )}
-      style={
-        virtualize ? { containIntrinsicSize: `auto ${Math.max(240, people.length * 64)}px` } : undefined
-      }
+      style={virtualize ? { containIntrinsicSize: `auto ${Math.max(240, people.length * 64)}px` } : undefined}
     >
       <div className={cx(indexStyles, 'index-section-header')}>
         <h2

@@ -160,10 +160,7 @@ const KinshipLoomNodeItem: React.FC<{
               width={placement.width + (isRestingFocal ? 6 : 0)}
               height={placement.height + (isRestingFocal ? 4 : 0)}
               rx={isRestingFocal ? 8 : 5}
-              className={cx(
-                loomStyles,
-                `kinship-loom-label-bg${isRestingFocal ? ' is-focal-pill' : ''}`
-              )}
+              className={cx(loomStyles, `kinship-loom-label-bg${isRestingFocal ? ' is-focal-pill' : ''}`)}
             />
             <text
               x={relX}

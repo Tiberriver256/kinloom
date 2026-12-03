@@ -560,6 +560,7 @@ export const KinshipPage: React.FC = () => {
                     <div className={cx(kinshipStyles, 'kinship-stat-box')}>
                       <div className={cx(kinshipStyles, 'kinship-stat-label')}>Shared places</div>
                       {result.sharedPlaces.length > 0 ? (
+                        // biome-ignore lint/a11y/useValidAnchor: in-page section anchor to #kinship-shared-places with smooth-scroll enhancement
                         <a
                           href="#kinship-shared-places"
                           className={cx(kinshipStyles, 'kinship-shared-places-anchor')}
@@ -576,10 +577,7 @@ export const KinshipPage: React.FC = () => {
                         >
                           <div className={cx(kinshipStyles, 'kinship-stat-value')}>
                             {`${result.sharedPlaces.length} shared place${result.sharedPlaces.length === 1 ? '' : 's'}\u00A0`}
-                            <span
-                              className={cx(kinshipStyles, 'kinship-stat-anchor-cue')}
-                              aria-hidden="true"
-                            >
+                            <span className={cx(kinshipStyles, 'kinship-stat-anchor-cue')} aria-hidden="true">
                               ↓
                             </span>
                           </div>

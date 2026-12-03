@@ -834,10 +834,10 @@ a.kinship-shared-place-chip {
       .kinship-examples-rail {
         mask:
           linear-gradient(black, black) no-clip subtract,
-          linear-gradient(to right, black, transparent) 0 0 / var(--kinship-examples-fade-start) 100% no-repeat
-            no-clip,
-          linear-gradient(to right, transparent, black) 100% 0 / var(--kinship-examples-fade-end) 100% no-repeat
-            no-clip;
+          linear-gradient(to right, black, transparent) 0 0 / var(--kinship-examples-fade-start) 100%
+          no-repeat no-clip,
+          linear-gradient(to right, transparent, black) 100% 0 / var(--kinship-examples-fade-end) 100%
+          no-repeat no-clip;
       }
 
       .kinship-examples-rail:not([data-overflowing="false"]) {
