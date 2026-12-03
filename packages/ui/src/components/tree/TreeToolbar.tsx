@@ -1,6 +1,7 @@
 import type { BranchConfig, Person } from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { TreeLineageMode, TreeSearchCandidate, TreeViewSurface } from '../../lib/archivalTreeModel.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
@@ -76,6 +77,7 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
   const [anchorPopoverOpen, setAnchorPopoverOpen] = useState(false);
   const localShellRef = useRef<HTMLDivElement | null>(null);
   const filtersTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const backdropRef = useRef<HTMLDivElement | null>(null);
 
   const assignShellRef = useCallback(
     (node: HTMLDivElement | null): void => {
@@ -104,6 +106,9 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
       return undefined;
     }
     const onPointerDown = (e: MouseEvent): void => {
+      if (e.target instanceof Node && backdropRef.current?.contains(e.target)) {
+        return;
+      }
       if (localShellRef.current && e.target instanceof Node && !localShellRef.current.contains(e.target)) {
         setMobileFiltersOpen(false);
       }
@@ -253,16 +258,20 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
           </button>
         </div>
 
-        {mobileFiltersOpen && (
-          <div
-            className={cx(treeToolbarStyles, 'tree-filters-backdrop')}
-            aria-hidden="true"
-            onClick={() => {
-              setMobileFiltersOpen(false);
-              filtersTriggerRef.current?.focus();
-            }}
-          />
-        )}
+        {mobileFiltersOpen &&
+          typeof document !== 'undefined' &&
+          createPortal(
+            <div
+              ref={backdropRef}
+              className={cx(treeToolbarStyles, 'tree-filters-backdrop')}
+              aria-hidden="true"
+              onClick={() => {
+                setMobileFiltersOpen(false);
+                filtersTriggerRef.current?.focus();
+              }}
+            />,
+            document.body
+          )}
 
         <div
           id={filtersPanelId}

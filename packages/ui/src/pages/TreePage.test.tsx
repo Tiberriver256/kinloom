@@ -1612,3 +1612,204 @@ describe('Track 03 polish: 2..All depth presets, inline-flex label spacing, full
     }
   });
 });
+
+describe('Round 2 mobile Family Tree polish (#6)', () => {
+  it('portals mobile filters backdrop to document.body, formats EDTF dates in Focus Drawer, and gates breadcrumb overflow', () => {
+    const baseBundle = buildTestBundle();
+    const people = baseBundle.people.map((p) =>
+      p.id === 'p_thomas' ? { ...p, birth_edtf: '1625~', death_edtf: '1693-04-10' } : p
+    );
+    const bundle: ArchiveBundle = { ...baseBundle, people };
+
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    try {
+      act(() => {
+        root.render(
+          <MemoryRouter initialEntries={['/tree?surface=roll&mode=full']}>
+            <ArchiveProvider
+              siteConfig={TEST_SITE_CONFIG}
+              initialBundle={bundle}
+              initialReadings={{ version: 1, documents: {}, event_page_map: {} }}
+              session={null}
+            >
+              <TreePage />
+            </ArchiveProvider>
+          </MemoryRouter>
+        );
+      });
+
+      // 1. Filters backdrop portals to document.body when opened on mobile
+      const filtersBtn = container.querySelector<HTMLButtonElement>('.tree-filters-toggle-btn');
+      expect(filtersBtn).not.toBeNull();
+      act(() => {
+        filtersBtn?.click();
+      });
+      const portaledBackdrop = document.body.querySelector<HTMLElement>(':scope > .tree-filters-backdrop');
+      expect(portaledBackdrop).not.toBeNull();
+      expect(container.querySelector('.tree-filters-backdrop')).toBeNull();
+      act(() => {
+        portaledBackdrop?.click();
+      });
+      expect(document.body.querySelector(':scope > .tree-filters-backdrop')).toBeNull();
+
+      // 2. Focus Drawer formats EDTF dates into archival strings without raw '~' or ISO hyphens
+      const thomasCard = container.querySelector<HTMLButtonElement>(
+        'button.tree-roll-card[data-person-id="p_thomas"]'
+      );
+      act(() => {
+        thomasCard?.click();
+      });
+      const datesEl = container.querySelector<HTMLElement>('.tree-focus-dates');
+      expect(datesEl?.textContent).toBe('c. 1625 – 10 Apr 1693');
+      expect(datesEl?.textContent).not.toContain('~');
+      expect(datesEl?.textContent).not.toContain('1693-04-10');
+
+      // 3. Breadcrumb sets data-overflow="false" when not overflowing
+      const henryCard = container.querySelector<HTMLButtonElement>(
+        'button.tree-roll-card[data-person-id="p_henry"]'
+      );
+      act(() => {
+        henryCard?.click();
+      });
+      const breadcrumbNav = container.querySelector<HTMLElement>('.tree-focus-breadcrumb');
+      expect(breadcrumbNav?.dataset['overflow']).toBe('false');
+    } finally {
+      act(() => {
+        root.unmount();
+      });
+      container.remove();
+      document.documentElement.classList.remove('tree-viewport-lock');
+    }
+  });
+
+  it('uses directional programmatic scroll offsets for List generation jumps and bumps Chart SVG early-loss & marriage badge font sizes', () => {
+    const { container } = mountTreeAtWidth(390, '/tree?surface=roll&mode=full');
+    const scrollToSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+
+    try {
+      const gen3El = container.querySelector<HTMLElement>('#tree-roll-gen-2');
+      expect(gen3El).not.toBeNull();
+      if (gen3El) {
+        vi.spyOn(gen3El, 'getBoundingClientRect').mockReturnValue({
+          top: 600,
+          bottom: 900,
+          left: 0,
+          right: 390,
+          width: 390,
+          height: 300,
+          x: 0,
+          y: 600,
+          toJSON: () => ({}),
+        });
+      }
+      Object.defineProperty(window, 'scrollY', { configurable: true, value: 0 });
+      const gen3Btn = [...container.querySelectorAll<HTMLButtonElement>('.tree-gen-jump-chip')][2];
+      act(() => {
+        gen3Btn?.click();
+      });
+      // Downward past topbar-hide threshold uses offset = 56 (600 - 56 = 544)
+      expect(scrollToSpy).toHaveBeenCalledWith(expect.objectContaining({ top: 544 }));
+
+      // Upward scroll uses offset = 148
+      scrollToSpy.mockClear();
+      const gen1El = container.querySelector<HTMLElement>('#tree-roll-gen-0');
+      if (gen1El) {
+        vi.spyOn(gen1El, 'getBoundingClientRect').mockReturnValue({
+          top: -300,
+          bottom: -50,
+          left: 0,
+          right: 390,
+          width: 390,
+          height: 250,
+          x: 0,
+          y: -300,
+          toJSON: () => ({}),
+        });
+      }
+      Object.defineProperty(window, 'scrollY', { configurable: true, value: 600 });
+      const gen1Btn = [...container.querySelectorAll<HTMLButtonElement>('.tree-gen-jump-chip')][0];
+      act(() => {
+        gen1Btn?.click();
+      });
+      // targetDocTop = -300 + 600 = 300; upward => 300 - 148 = 152
+      expect(scrollToSpy).toHaveBeenCalledWith(expect.objectContaining({ top: 152 }));
+
+      // Switch to Chart surface and verify early-loss text >= 12 and remarriage hub numeral = 10
+      const chartBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+        (b) => b.textContent?.trim() === 'Chart'
+      );
+      act(() => {
+        chartBtn?.click();
+      });
+      const earlyTexts = [
+        ...container.querySelectorAll<SVGTextElement>('.tree-diagram-early-strip text'),
+      ];
+      expect(earlyTexts.length).toBeGreaterThan(0);
+      for (const t of earlyTexts) {
+        expect(Number(t.getAttribute('font-size'))).toBeGreaterThanOrEqual(12);
+      }
+      const marriageTexts = [
+        ...container.querySelectorAll<SVGTextElement>('.tree-union-hub text'),
+      ];
+      expect(marriageTexts.length).toBeGreaterThan(0);
+      for (const t of marriageTexts) {
+        expect(Number(t.getAttribute('font-size'))).toBe(10);
+      }
+    } finally {
+      scrollToSpy.mockRestore();
+      Object.defineProperty(window, 'scrollY', { configurable: true, value: 0 });
+    }
+  });
+
+  it('drops "Trace My Thread:" prefix on compact Loom subheader and resolves SVG clicks to the nearest node', () => {
+    const { container } = mountTreeAtWidth(390, '/tree?surface=loom&mode=full');
+
+    const loomSvg = container.querySelector<SVGSVGElement>('svg.kinship-loom-svg');
+    expect(loomSvg).not.toBeNull();
+    const nodes = [...container.querySelectorAll<SVGGElement>('.kinship-loom-node[data-person-id]')];
+    expect(nodes.length).toBeGreaterThan(1);
+
+    const viewBoxParts = (loomSvg?.getAttribute('viewBox') ?? '0 0 440 660').split(' ').map(Number);
+    const vbWidth = viewBoxParts[2] || 440;
+    const vbHeight = viewBoxParts[3] || 660;
+    if (loomSvg) {
+      vi.spyOn(loomSvg, 'getBoundingClientRect').mockReturnValue({
+        left: 0,
+        top: 0,
+        right: vbWidth,
+        bottom: vbHeight,
+        width: vbWidth,
+        height: vbHeight,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      });
+    }
+
+    const targetNode = nodes[0];
+    const transformAttr = targetNode?.getAttribute('transform') ?? '';
+    const coords = /translate\(([^,]+),\s*([^)]+)\)/.exec(transformAttr);
+    expect(coords).not.toBeNull();
+    const nx = Number(coords?.[1] ?? 0);
+    const ny = Number(coords?.[2] ?? 0);
+    const expectedPersonId = targetNode?.getAttribute('data-person-id');
+
+    act(() => {
+      loomSvg?.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, clientX: nx + 1, clientY: ny + 1 })
+      );
+    });
+
+    const traceEl = container.querySelector<HTMLElement>('.kinship-loom-trace');
+    expect(traceEl).not.toBeNull();
+    expect(traceEl?.textContent).not.toContain('Trace My Thread:');
+    expect(
+      container.querySelector<SVGGElement>(`.kinship-loom-node[data-person-id="${expectedPersonId}"]`)
+        ?.getAttribute('aria-pressed')
+    ).toBe('true');
+  });
+});

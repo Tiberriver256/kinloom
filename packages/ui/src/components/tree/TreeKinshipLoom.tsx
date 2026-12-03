@@ -23,6 +23,191 @@ const LOOM_COMPACT_BREAKPOINT_PX = 639;
 const LOOM_MOBILE_DRAWER_BREAKPOINT_PX = 768;
 const LOOM_COMPACT_WIDTH = 440;
 const LOOM_COMPACT_HEIGHT = 660;
+const LOOM_TARGET_SCREEN_HIT_RADIUS_PX = 22;
+const LOOM_MAX_CLICK_SNAP_SCREEN_PX = 28;
+const LOOM_LABEL_MIN_LEFT_X = 68;
+const LOOM_LABEL_RIGHT_MARGIN = 12;
+const LOOM_LABEL_GAP_X = 10;
+const LOOM_LABEL_PAD_X = 6;
+const LOOM_DOT_OBSTACLE_RADIUS = 10;
+
+interface RectBox {
+  readonly x0: number;
+  readonly y0: number;
+  readonly x1: number;
+  readonly y1: number;
+}
+
+interface LabelCandidate {
+  readonly x: number;
+  readonly y: number;
+  readonly textAnchor: 'start' | 'end';
+  readonly box: RectBox;
+}
+
+function rectsOverlap(a: RectBox, b: RectBox): boolean {
+  return a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+}
+
+function boxCollidesWithOtherDot(
+  box: RectBox,
+  ownPersonId: string,
+  nodes: readonly KinshipLoomNode[]
+): boolean {
+  const rSq = LOOM_DOT_OBSTACLE_RADIUS * LOOM_DOT_OBSTACLE_RADIUS;
+  for (const other of nodes) {
+    if (other.person.id === ownPersonId) {
+      continue;
+    }
+    const closestX = Math.max(box.x0, Math.min(other.x, box.x1));
+    const closestY = Math.max(box.y0, Math.min(other.y, box.y1));
+    const dx = other.x - closestX;
+    const dy = other.y - closestY;
+    if (dx * dx + dy * dy < rSq) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function refineLoomLabelPlacements(params: {
+  readonly base: ReadonlyMap<string, KinshipLoomLabelPlacement>;
+  readonly nodes: readonly KinshipLoomNode[];
+  readonly width: number;
+  readonly height: number;
+  readonly focalPersonId: string | null;
+  readonly isSingleRestingFocal: boolean;
+}): ReadonlyMap<string, KinshipLoomLabelPlacement> {
+  const { base, nodes, width, height, focalPersonId, isSingleRestingFocal } = params;
+  if (base.size === 0) {
+    return base;
+  }
+
+  const nodeById = new Map(nodes.map((n) => [n.person.id, n]));
+  const maxRightX = Math.max(LOOM_LABEL_MIN_LEFT_X + 60, width - LOOM_LABEL_RIGHT_MARGIN);
+  const minY = 16;
+  const maxY = Math.max(minY, height - 16);
+
+  const orderedEntries = [...base.entries()].sort(([idA], [idB]) => {
+    if (idA === focalPersonId) return -1;
+    if (idB === focalPersonId) return 1;
+    return 0;
+  });
+
+  const next = new Map<string, KinshipLoomLabelPlacement>();
+  const placedBoxes: RectBox[] = [];
+
+  for (const [pid, placement] of orderedEntries) {
+    const node = nodeById.get(pid);
+    if (!node) {
+      next.set(pid, placement);
+      continue;
+    }
+
+    const curBox: RectBox = {
+      x0: placement.boxX,
+      y0: placement.boxY,
+      x1: placement.boxX + placement.width,
+      y1: placement.boxY + placement.height,
+    };
+    const clipsRight =
+      placement.textAnchor === 'start' &&
+      (placement.x + placement.width > maxRightX || curBox.x1 > maxRightX);
+    const clipsLeft = curBox.x0 < LOOM_LABEL_MIN_LEFT_X;
+    const hitsDot = boxCollidesWithOtherDot(curBox, pid, nodes);
+    const hitsPlaced = placedBoxes.some((existing) => rectsOverlap(existing, curBox));
+    const needsRestingOffset = isSingleRestingFocal && pid === focalPersonId && !placement.hasLeader;
+
+    if (!clipsRight && !clipsLeft && !hitsDot && !hitsPlaced && !needsRestingOffset) {
+      placedBoxes.push(curBox);
+      next.set(pid, placement);
+      continue;
+    }
+
+    const preferEnd = node.x + LOOM_LABEL_GAP_X + placement.width > maxRightX;
+    const sideOrder: readonly ('start' | 'end')[] = preferEnd
+      ? ['end', 'start']
+      : placement.textAnchor === 'end'
+        ? ['end', 'start']
+        : ['start', 'end'];
+
+    const dyCandidates = needsRestingOffset
+      ? node.y > 54
+        ? [-20, 20, -38, 38, -56, 56, 0]
+        : [20, -20, 38, -38, 56, -56, 0]
+      : [0, -18, 18, -36, 36, -54, 54, -72, 72];
+
+    let chosen: LabelCandidate | null = null;
+    let fallbackNoBoxOverlap: LabelCandidate | null = null;
+
+    outer: for (const dy of dyCandidates) {
+      const candY = Math.round(Math.max(minY, Math.min(maxY, node.y + dy)) * 10) / 10;
+      for (const side of sideOrder) {
+        const candX = side === 'start' ? node.x + LOOM_LABEL_GAP_X : node.x - LOOM_LABEL_GAP_X;
+        const candBoxX =
+          side === 'start' ? candX - LOOM_LABEL_PAD_X / 2 : candX - placement.width + LOOM_LABEL_PAD_X / 2;
+        if (candBoxX < LOOM_LABEL_MIN_LEFT_X || candBoxX + placement.width > maxRightX) {
+          continue;
+        }
+        const candBoxY = candY - placement.height / 2;
+        const candBox: RectBox = {
+          x0: candBoxX,
+          y0: candBoxY,
+          x1: candBoxX + placement.width,
+          y1: candBoxY + placement.height,
+        };
+        if (placedBoxes.some((existing) => rectsOverlap(existing, candBox))) {
+          continue;
+        }
+        if (!fallbackNoBoxOverlap) {
+          fallbackNoBoxOverlap = { x: candX, y: candY, textAnchor: side, box: candBox };
+        }
+        if (!boxCollidesWithOtherDot(candBox, pid, nodes)) {
+          chosen = { x: candX, y: candY, textAnchor: side, box: candBox };
+          break outer;
+        }
+      }
+    }
+
+    const picked = chosen ?? fallbackNoBoxOverlap;
+    if (picked) {
+      placedBoxes.push(picked.box);
+      next.set(pid, {
+        ...placement,
+        x: picked.x,
+        y: picked.y,
+        textAnchor: picked.textAnchor,
+        boxX: picked.box.x0,
+        boxY: picked.box.y0,
+        hasLeader: Math.abs(picked.y - node.y) > 4,
+      });
+    } else {
+      const fallbackSide: 'start' | 'end' = preferEnd ? 'end' : placement.textAnchor;
+      const fallbackX =
+        fallbackSide === 'start' ? node.x + LOOM_LABEL_GAP_X : node.x - LOOM_LABEL_GAP_X;
+      const fallbackBoxX =
+        fallbackSide === 'start'
+          ? fallbackX - LOOM_LABEL_PAD_X / 2
+          : fallbackX - placement.width + LOOM_LABEL_PAD_X / 2;
+      const fallbackBox: RectBox = {
+        x0: fallbackBoxX,
+        y0: placement.boxY,
+        x1: fallbackBoxX + placement.width,
+        y1: placement.boxY + placement.height,
+      };
+      placedBoxes.push(fallbackBox);
+      next.set(pid, {
+        ...placement,
+        x: fallbackX,
+        textAnchor: fallbackSide,
+        boxX: fallbackBox.x0,
+        boxY: fallbackBox.y0,
+      });
+    }
+  }
+
+  return next;
+}
 
 function getInitialLoomZoomMode(): LoomZoomMode {
   return typeof window !== 'undefined' && window.innerWidth <= LOOM_MOBILE_DRAWER_BREAKPOINT_PX
@@ -62,7 +247,7 @@ const KinshipLoomNodeItem: React.FC<{
   readonly onHoverEnd: (personId: string) => void;
   readonly onFocusStart: (personId: string) => void;
   readonly onFocusEnd: (personId: string) => void;
-  readonly onSelectPerson: (person: Person, fromKeyboard: boolean) => void;
+  readonly onNodeFallbackClick: (person: Person, e: React.MouseEvent<SVGGElement>) => void;
   readonly onKeyDown: (e: React.KeyboardEvent<SVGGElement>, index: number, person: Person) => void;
 }> = React.memo(
   ({
@@ -79,7 +264,7 @@ const KinshipLoomNodeItem: React.FC<{
     onHoverEnd,
     onFocusStart,
     onFocusEnd,
-    onSelectPerson,
+    onNodeFallbackClick,
     onKeyDown,
   }) => {
     const pid = node.person.id;
@@ -125,8 +310,8 @@ const KinshipLoomNodeItem: React.FC<{
         onBlur={() => {
           onFocusEnd(pid);
         }}
-        onClick={() => {
-          onSelectPerson(node.person, false);
+        onClick={(e) => {
+          onNodeFallbackClick(node.person, e);
         }}
         onKeyDown={(e) => {
           onKeyDown(e, index, node.person);
@@ -201,6 +386,7 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
   const [zoomMode, setZoomMode] = useState<LoomZoomMode>(getInitialLoomZoomMode);
   const [zoomScale, setZoomScale] = useState<number>(1);
   const [isCompactViewport, setIsCompactViewport] = useState<boolean>(getIsCompactLoomViewport);
+  const [measuredSvgScale, setMeasuredSvgScale] = useState<number | null>(null);
   const nodeRefs = useRef<Array<SVGGElement | null>>([]);
   const scrollWrapRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -225,6 +411,29 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
         : computeKinshipLoomLayout({ model }),
     [model, isCompactViewport]
   );
+
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg || layout.width <= 0) {
+      return undefined;
+    }
+    const syncScale = (): void => {
+      const rect = svg.getBoundingClientRect();
+      if (rect.width > 0) {
+        setMeasuredSvgScale(rect.width / layout.width);
+      }
+    };
+    syncScale();
+    if (typeof ResizeObserver !== 'function') {
+      return undefined;
+    }
+    const observer = new ResizeObserver(syncScale);
+    observer.observe(svg);
+    return (): void => {
+      observer.disconnect();
+    };
+  }, [layout.width, zoomMode, zoomScale]);
+
   const activeTraceId = focusedPersonId ?? hoveredPersonId ?? selectedPersonId;
 
   const spotlight = useMemo(() => computeKinshipLoomSpotlight(model, activeTraceId), [model, activeTraceId]);
@@ -271,26 +480,14 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
       height: layout.height,
       priorityPersonId: focalPersonId,
     });
-    // When only the resting focal label is shown, offset it cleanly into whitespace above/below the dot
-    if (spotlight !== null || !focalPersonId || visibleLabelIds.size !== 1) {
-      return base;
-    }
-    const focalPlacement = base.get(focalPersonId);
-    const focalNode = layout.nodes.find((n) => n.person.id === focalPersonId);
-    if (!focalPlacement || !focalNode || focalPlacement.hasLeader) {
-      return base;
-    }
-    const offsetY = focalNode.y > 54 ? -20 : 20;
-    const adjustedY = Math.round(Math.max(16, Math.min(layout.height - 16, focalNode.y + offsetY)) * 10) / 10;
-    const adjustedBoxY = adjustedY - focalPlacement.height / 2;
-    const next = new Map(base);
-    next.set(focalPersonId, {
-      ...focalPlacement,
-      y: adjustedY,
-      boxY: adjustedBoxY,
-      hasLeader: true,
+    return refineLoomLabelPlacements({
+      base,
+      nodes: layout.nodes,
+      width: layout.width,
+      height: layout.height,
+      focalPersonId,
+      isSingleRestingFocal: spotlight === null && focalPersonId !== null && visibleLabelIds.size === 1,
     });
-    return next;
   }, [layout.nodes, visibleLabelIds, layout.width, layout.height, focalPersonId, spotlight]);
 
   // On mobile (<= 768px), pan/scroll the selected node into the upper unobstructed band (y=145..490) above Focus Drawer
@@ -362,6 +559,70 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
     setFocusedPersonId((cur) => (cur === personId ? null : cur));
   }, []);
 
+  const handleNodeFallbackClick = useCallback(
+    (person: Person, e: React.MouseEvent<SVGGElement>): void => {
+      const svg = svgRef.current;
+      const rect = svg?.getBoundingClientRect();
+      // In real browsers with layout geometry, let the click bubble to the SVG nearest-node resolver.
+      if (rect && rect.width > 0 && rect.height > 0) {
+        return;
+      }
+      e.stopPropagation();
+      onSelectPerson(person, false);
+    },
+    [onSelectPerson]
+  );
+
+  const handleSvgClick = useCallback(
+    (e: React.MouseEvent<SVGSVGElement>): void => {
+      const svg = svgRef.current;
+      if (!svg || layout.nodes.length === 0) {
+        return;
+      }
+      const rect = svg.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) {
+        return;
+      }
+      const scaleX = rect.width / layout.width;
+      const scaleY = rect.height / layout.height;
+      const clickSvgX = (e.clientX - rect.left) / scaleX;
+      const clickSvgY = (e.clientY - rect.top) / scaleY;
+
+      let nearestNode: KinshipLoomNode | null = null;
+      let nearestDist = Number.POSITIVE_INFINITY;
+      for (const node of layout.nodes) {
+        const dx = (node.x - clickSvgX) * scaleX;
+        const dy = (node.y - clickSvgY) * scaleY;
+        const dist = Math.hypot(dx, dy);
+        if (dist <= LOOM_MAX_CLICK_SNAP_SCREEN_PX && dist < nearestDist) {
+          nearestDist = dist;
+          nearestNode = node;
+        }
+      }
+      if (nearestNode) {
+        onSelectPerson(nearestNode.person, false);
+        return;
+      }
+
+      // If the tap landed on an offset label pill away from its dot, select that node.
+      for (const [pid, placement] of labelPlacements.entries()) {
+        if (
+          clickSvgX >= placement.boxX - 4 &&
+          clickSvgX <= placement.boxX + placement.width + 4 &&
+          clickSvgY >= placement.boxY - 4 &&
+          clickSvgY <= placement.boxY + placement.height + 4
+        ) {
+          const matched = layout.nodes.find((n) => n.person.id === pid);
+          if (matched) {
+            onSelectPerson(matched.person, false);
+            return;
+          }
+        }
+      }
+    },
+    [layout.nodes, layout.width, layout.height, labelPlacements, onSelectPerson]
+  );
+
   const handleNodeKeyDown = useCallback(
     (e: React.KeyboardEvent<SVGGElement>, index: number, person: Person) => {
       if (e.key === 'Enter' || e.key === ' ') {
@@ -406,7 +667,20 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
 
   const hasSpotlight = spotlight !== null;
   const isFitMode = zoomMode === 'fit';
-  const hitRadius = isCompactViewport ? 30 : isFitMode ? 29 : 22;
+  const fallbackScale = isFitMode
+    ? isCompactViewport && typeof window !== 'undefined'
+      ? Math.max(0.4, Math.min(1, (window.innerWidth - 68) / layout.width))
+      : 1
+    : zoomScale;
+  const effectiveRenderedScale =
+    isFitMode && measuredSvgScale !== null && measuredSvgScale > 0 ? measuredSvgScale : fallbackScale;
+  const hitRadius = Math.max(
+    8,
+    Math.min(
+      28,
+      Math.round((LOOM_TARGET_SCREEN_HIT_RADIUS_PX / Math.max(0.35, effectiveRenderedScale)) * 10) / 10
+    )
+  );
   const svgStyle: React.CSSProperties | undefined = isFitMode
     ? undefined
     : {
@@ -423,7 +697,12 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
       data-zoom-scale={String(zoomScale)}
       data-has-selection={selectedPersonId ? 'true' : undefined}
     >
-      <div className={cx(loomStyles, 'kinship-loom-bar')}>
+      <div
+        className={cx(
+          loomStyles,
+          `kinship-loom-bar${activeTracePerson && spotlight ? ' has-active-trace' : ''}`
+        )}
+      >
         <div className={cx(loomStyles, 'kinship-loom-meta')}>
           <span className={cx(loomStyles, 'kinship-loom-title')}>Kinship Loom</span>
           <span className={cx(loomStyles, 'kinship-loom-span')}>
@@ -432,8 +711,11 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
           </span>
           {activeTracePerson && spotlight ? (
             <span className={cx(loomStyles, 'kinship-loom-trace')}>
-              Trace My Thread: <strong>{activeTracePerson.full_name}</strong> (
-              {formatCardLifespan(activeTracePerson)}){' · '}
+              {!isCompactViewport && (
+                <span className={cx(loomStyles, 'kinship-loom-trace-prefix')}>Trace My Thread: </span>
+              )}
+              <strong>{activeTracePerson.full_name}</strong> ({formatCardLifespan(activeTracePerson)})
+              {' · '}
               {spotlight.ancestorCount} {spotlight.ancestorCount === 1 ? 'ancestor' : 'ancestors'},{' '}
               {spotlight.descendantCount} {spotlight.descendantCount === 1 ? 'descendant' : 'descendants'}
             </span>
@@ -447,6 +729,7 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
 
       <div className={cx(loomStyles, 'kinship-loom-viewport')}>
         <div ref={scrollWrapRef} className={cx(loomStyles, 'kinship-loom-canvas-wrap')}>
+          {/* biome-ignore lint/a11y/useKeyWithClickEvents: nearest-node pointer click resolver delegates keyboard selection to focusable node buttons */}
           <svg
             ref={svgRef}
             className={cx(
@@ -457,6 +740,7 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
             style={svgStyle}
             role="group"
             aria-label={`${familyLabel} birth-year river constellation (${layout.minYear}–${layout.maxYear})`}
+            onClick={handleSvgClick}
           >
             <g className={cx(loomStyles, 'kinship-loom-axis')}>
               {layout.decadeTicks.map((tick) => (
@@ -514,7 +798,7 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
                       onHoverEnd={handleHoverEnd}
                       onFocusStart={handleFocusStart}
                       onFocusEnd={handleFocusEnd}
-                      onSelectPerson={onSelectPerson}
+                      onNodeFallbackClick={handleNodeFallbackClick}
                       onKeyDown={handleNodeKeyDown}
                     />
                   );

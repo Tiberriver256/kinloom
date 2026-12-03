@@ -292,7 +292,7 @@
 
   .kinship-loom-canvas-wrap {
     align-items: flex-start;
-    padding: 8px 8px 72px;
+    padding: 8px 60px 96px 8px;
   }
 
   .kinship-loom-shell[data-has-selection="true"] .kinship-loom-canvas-wrap {
@@ -328,6 +328,20 @@
     overflow: hidden;
   }
 
+  .kinship-loom-bar:global(.has-active-trace) .kinship-loom-meta {
+    flex-wrap: wrap;
+    row-gap: 2px;
+    overflow: visible;
+  }
+
+  .kinship-loom-bar:global(.has-active-trace) .kinship-loom-span {
+    display: none;
+  }
+
+  .kinship-loom-trace-prefix {
+    display: none;
+  }
+
   .kinship-loom-title {
     font-size: var(--text-sm);
     white-space: nowrap;
@@ -346,11 +360,12 @@
 
   .kinship-loom-trace {
     font-size: var(--text-2xs);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    line-height: 1.3;
     min-width: 0;
-    flex: 1 1 auto;
+    flex: 1 1 180px;
   }
 }
 

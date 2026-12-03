@@ -2,8 +2,9 @@ import type { Person, Place } from '@kinloom/core';
 import React, { useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import type { ArchivalTreeModel, LineageSpotlight, TreeViewSurface } from '../../lib/archivalTreeModel.js';
-import { formatEdtfLifespan, formatGenerationLabel } from '../../lib/archivalTreeModel.js';
+import { formatGenerationLabel } from '../../lib/archivalTreeModel.js';
 import { cx, joinClasses } from '../../lib/cx.js';
+import { formatArchivalEdtfDate } from '../../lib/edtfArchivalFormat.js';
 import { resolvePersonPortraitUrl } from '../../lib/personPortrait.js';
 import { formatLineageGroupLabel } from '../../lib/treeNodeDisplay.js';
 import { formatPhotoDocumentCount, KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
@@ -31,6 +32,27 @@ function formatCountLabel(count: number, singular: string, plural: string): stri
   return `${count} ${count === 1 ? singular : plural}`;
 }
 
+function formatFocusLifespan(
+  person: Pick<Person, 'birth_edtf' | 'death_edtf' | 'birth_year' | 'death_year' | 'is_living'>
+): string {
+  if (person.is_living) {
+    const birthRaw = person.birth_edtf.trim();
+    if (birthRaw) {
+      return `b. ${formatArchivalEdtfDate(birthRaw)} · Living`;
+    }
+    return person.birth_year !== null ? `b. ${person.birth_year} · Living` : 'Living';
+  }
+  const birthRaw = person.birth_edtf.trim() || (person.birth_year !== null ? String(person.birth_year) : '');
+  const deathRaw = person.death_edtf.trim() || (person.death_year !== null ? String(person.death_year) : '');
+  if (!birthRaw && !deathRaw) {
+    return 'Dates unrecorded';
+  }
+  const birthFmt = birthRaw ? formatArchivalEdtfDate(birthRaw) : '?';
+  const deathFmt = deathRaw ? formatArchivalEdtfDate(deathRaw) : '?';
+  const hasSpaces = birthFmt.includes(' ') || deathFmt.includes(' ');
+  return hasSpaces ? `${birthFmt} – ${deathFmt}` : `${birthFmt}–${deathFmt}`;
+}
+
 export const TreeFocusDrawer: React.FC<TreeFocusDrawerProps> = ({
   person,
   model,
@@ -51,11 +73,24 @@ export const TreeFocusDrawer: React.FC<TreeFocusDrawerProps> = ({
   useEffect(() => {
     const nav = breadcrumbRef.current;
     if (!nav || !breadcrumbKey.includes('>')) {
-      return;
+      return undefined;
     }
-    if (nav.scrollWidth > nav.clientWidth) {
-      nav.scrollLeft = nav.scrollWidth;
+    const syncOverflow = (): void => {
+      const isOverflowing = nav.scrollWidth > nav.clientWidth + 1;
+      nav.dataset['overflow'] = isOverflowing ? 'true' : 'false';
+      if (isOverflowing) {
+        nav.scrollLeft = nav.scrollWidth;
+      }
+    };
+    syncOverflow();
+    if (typeof ResizeObserver !== 'function') {
+      return undefined;
     }
+    const observer = new ResizeObserver(syncOverflow);
+    observer.observe(nav);
+    return (): void => {
+      observer.disconnect();
+    };
   }, [breadcrumbKey]);
 
   const isCurrentAnchor = activeAnchorPersonId === person.id;
@@ -78,7 +113,7 @@ export const TreeFocusDrawer: React.FC<TreeFocusDrawerProps> = ({
     kinSummaryParts.push(formatCountLabel(childCount, 'child', 'children'));
   }
 
-  const vitalDates = formatEdtfLifespan(person);
+  const vitalDates = formatFocusLifespan(person);
 
   const primaryPlace = person.primary_place_id ? placesById.get(person.primary_place_id) : undefined;
   const primaryPlaceName = primaryPlace?.full_name ?? 'Unrecorded';

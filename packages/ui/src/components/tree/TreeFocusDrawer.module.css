@@ -412,6 +412,10 @@ aside.tree-focus-drawer.tree-focus-drawer-loom {
     overflow-x: auto;
     scrollbar-width: none;
     white-space: nowrap;
+    padding: 0 10px;
+  }
+
+  .tree-focus-breadcrumb[data-overflow="true"] {
     padding: 0 10px 0 20px;
     mask-image: linear-gradient(
       to right,
@@ -450,5 +454,22 @@ aside.tree-focus-drawer.tree-focus-drawer-loom {
   .tree-focus-place-link {
     min-width: var(--control-height-touch);
     min-height: var(--control-height-touch);
+  }
+}
+
+@media (max-width: 639px) {
+  aside.tree-focus-drawer,
+  aside.tree-focus-drawer.tree-focus-drawer-diagram,
+  aside.tree-focus-drawer.tree-focus-drawer-loom {
+    left: 0;
+    right: 0;
+    bottom: 0;
+    border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
+    padding: 12px calc(14px + env(safe-area-inset-right, 0px))
+      calc(14px + env(safe-area-inset-bottom, 0px))
+      calc(14px + env(safe-area-inset-left, 0px));
   }
 }

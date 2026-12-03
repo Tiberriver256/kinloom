@@ -19,6 +19,7 @@ export const LARGE_TREE_PEOPLE_THRESHOLD = 40;
 export const LARGE_TREE_GENERATION_THRESHOLD = 8;
 export const MIN_READABLE_INITIAL_ZOOM = 0.75;
 export const MIN_MOBILE_INITIAL_ZOOM = 0.86;
+export const MOBILE_ZOOM_CONTROLS_COLUMN_PX = 58;
 const MIN_FIT_ZOOM = 0.05;
 
 export interface ContainerOffsetRect {
@@ -376,7 +377,7 @@ export function useTreeViewportTransform(params: {
       }
     }
 
-    let right = isNarrow ? 68 : 96;
+    let right = isNarrow ? Math.max(MOBILE_ZOOM_CONTROLS_COLUMN_PX, 68) : 96;
     const ctrlEl = controlsRef?.current ?? container?.querySelector<HTMLElement>('.tree-controls') ?? null;
     if (ctrlEl) {
       const ctrlRect = ctrlEl.getBoundingClientRect();
@@ -608,13 +609,28 @@ export function useTreeViewportTransform(params: {
       }
 
       const targetZoom = isNarrow ? MIN_MOBILE_INITIAL_ZOOM : 0.9;
-      const safeW = Math.max(120, insets.viewportWidth - insets.left - insets.right);
+      const effectiveRight = isNarrow
+        ? Math.max(MOBILE_ZOOM_CONTROLS_COLUMN_PX, insets.right)
+        : insets.right;
+      const safeW = Math.max(120, insets.viewportWidth - insets.left - effectiveRight);
       const safeH = Math.max(120, insets.viewportHeight - insets.top - insets.bottom);
       const focalX = insets.left + safeW / 2;
       const focalY = insets.top + safeH * 0.42;
 
       const cx = focalNode.x + focalNode.width / 2;
       const cy = focalNode.y + focalNode.height / 2;
+      let panX = Math.round(focalX - cx * targetZoom);
+      if (isNarrow) {
+        const rightClearX = insets.viewportWidth - effectiveRight;
+        const focalRightScreen = (focalNode.x + focalNode.width) * targetZoom + panX;
+        if (focalRightScreen > rightClearX) {
+          panX -= Math.ceil(focalRightScreen - rightClearX);
+        }
+        const focalLeftScreen = focalNode.x * targetZoom + panX;
+        if (focalLeftScreen < insets.left) {
+          panX += Math.ceil(insets.left - focalLeftScreen);
+        }
+      }
       let panY = Math.round(focalY - cy * targetZoom);
       const firstBandY = diagramLayout.genBands[0]?.y;
       if (firstBandY !== undefined && focalNode.gen === diagramLayout.genBands[0]?.gen) {
@@ -636,7 +652,7 @@ export function useTreeViewportTransform(params: {
       return clampTransform({
         zoom: targetZoom,
         pan: {
-          x: Math.round(focalX - cx * targetZoom),
+          x: panX,
           y: panY,
         },
       });
@@ -692,12 +708,16 @@ export function useTreeViewportTransform(params: {
     (personId: string, animate: boolean): boolean => {
       let cx: number | null = null;
       let cy: number | null = null;
+      let itemLeftX = 0;
+      let itemRightX = 0;
       let itemTopY = 0;
       let itemBottomY = 0;
       const targetNode = diagramLayout.byId.get(personId);
       if (targetNode) {
         cx = targetNode.x + ARCHIVAL_NODE_W / 2;
         cy = targetNode.y + ARCHIVAL_NODE_H / 2;
+        itemLeftX = targetNode.x;
+        itemRightX = targetNode.x + ARCHIVAL_NODE_W;
         itemTopY = targetNode.y;
         itemBottomY = targetNode.y + ARCHIVAL_NODE_H;
       } else {
@@ -706,6 +726,8 @@ export function useTreeViewportTransform(params: {
           if (chip) {
             cx = chip.x + chip.width / 2;
             cy = chip.y + chip.height / 2;
+            itemLeftX = chip.x;
+            itemRightX = chip.x + chip.width;
             itemTopY = chip.y;
             itemBottomY = chip.y + chip.height;
             break;
@@ -722,9 +744,25 @@ export function useTreeViewportTransform(params: {
       const targetZoom = isCompact
         ? 0.88
         : Number(Math.max(0.92, Math.min(1.05, transformRef.current.zoom)).toFixed(2));
-      const focalX = isCompact ? vw / 2 : Math.max(vw * 0.36, (vw - 320) / 2);
+      const effectiveRight = isCompact
+        ? Math.max(MOBILE_ZOOM_CONTROLS_COLUMN_PX, insets.right)
+        : insets.right;
+      const safeW = Math.max(120, vw - insets.left - effectiveRight);
+      const focalX = isCompact ? insets.left + safeW / 2 : Math.max(vw * 0.36, (vw - 320) / 2);
       const safeH = Math.max(120, vh - insets.top - insets.bottom);
       const focalY = insets.top + safeH * (isCompact ? 0.36 : 0.44);
+      let panX = Math.round(focalX - cx * targetZoom);
+      if (isCompact) {
+        const rightClearX = vw - effectiveRight;
+        const itemRightScreen = itemRightX * targetZoom + panX;
+        if (itemRightScreen > rightClearX) {
+          panX -= Math.ceil(itemRightScreen - rightClearX);
+        }
+        const itemLeftScreen = itemLeftX * targetZoom + panX;
+        if (itemLeftScreen < insets.left) {
+          panX += Math.ceil(insets.left - itemLeftScreen);
+        }
+      }
       let panY = Math.round(focalY - cy * targetZoom);
       if (!isCompact) {
         panY = resolveToolbarSafePanY({
@@ -744,7 +782,7 @@ export function useTreeViewportTransform(params: {
       const targetTransform: CanvasTransform = {
         zoom: targetZoom,
         pan: {
-          x: Math.round(focalX - cx * targetZoom),
+          x: panX,
           y: panY,
         },
       };
