@@ -306,7 +306,14 @@ const LocalSurveyMapComponent: React.FC<LocalSurveyMapProps> = ({
   }, [markers, edgeIndicators, interactiveMarkerIds, labelPlacement, placedEdgeIds]);
 
   const nearbyStripRef = useRef<HTMLElement | null>(null);
-  useHorizontalScrollFade(nearbyStripRef, `${center.id}:${nearbyLinks.length}`);
+  const nearbyStripKey = `${center.id}:${scopeMode}:${nearbyLinks.length}`;
+  useHorizontalScrollFade(nearbyStripRef, nearbyStripKey);
+
+  useEffect(() => {
+    if (nearbyStripRef.current && nearbyStripKey) {
+      nearbyStripRef.current.scrollLeft = 0;
+    }
+  }, [nearbyStripKey]);
 
   return (
     <div ref={wrapRef} className={cls(surveyMapStyles, 'local-survey-wrap')}>

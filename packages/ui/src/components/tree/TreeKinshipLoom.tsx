@@ -136,7 +136,7 @@ function refineLoomLabelPlacements(params: {
         ? [-22, 22, -44, 44, -66, 66, 0]
         : [22, -22, 44, -44, 66, -66, 0]
       : [0, -22, 22, -44, 44, -66, 66, -88, 88, -110, 110, -132, 132, -154, 154];
-    const gapXCandidates = [LOOM_LABEL_GAP_X, LOOM_LABEL_GAP_X + 16];
+    const gapXCandidates = [LOOM_LABEL_GAP_X, LOOM_LABEL_GAP_X + 16, LOOM_LABEL_GAP_X + 36];
 
     let chosen: LabelCandidate | null = null;
     let fallbackNoBoxOverlap: LabelCandidate | null = null;
@@ -185,26 +185,69 @@ function refineLoomLabelPlacements(params: {
         hasLeader: Math.abs(picked.y - node.y) > 4,
       });
     } else {
-      const fallbackSide: 'start' | 'end' = preferEnd ? 'end' : placement.textAnchor;
-      const fallbackX = fallbackSide === 'start' ? node.x + LOOM_LABEL_GAP_X : node.x - LOOM_LABEL_GAP_X;
-      const fallbackBoxX =
-        fallbackSide === 'start'
-          ? fallbackX - LOOM_LABEL_PAD_X / 2
-          : fallbackX - placement.width + LOOM_LABEL_PAD_X / 2;
-      const fallbackBox: RectBox = {
-        x0: fallbackBoxX,
-        y0: placement.boxY,
-        x1: fallbackBoxX + placement.width,
-        y1: placement.boxY + placement.height,
-      };
-      placedBoxes.push(fallbackBox);
-      next.set(pid, {
-        ...placement,
-        x: fallbackX,
-        textAnchor: fallbackSide,
-        boxX: fallbackBox.x0,
-        boxY: fallbackBox.y0,
-      });
+      let sweepPicked: LabelCandidate | null = null;
+      sweep: for (let y = maxY; y >= minY; y -= 22) {
+        const candY = Math.round(y * 10) / 10;
+        for (const side of sideOrder) {
+          for (const gapX of gapXCandidates) {
+            const rawX = side === 'start' ? node.x + gapX : node.x - gapX;
+            const rawBoxX =
+              side === 'start' ? rawX - LOOM_LABEL_PAD_X / 2 : rawX - placement.width + LOOM_LABEL_PAD_X / 2;
+            const clampedBoxX = Math.max(
+              LOOM_LABEL_MIN_LEFT_X,
+              Math.min(maxRightX - placement.width, rawBoxX)
+            );
+            const clampedX =
+              side === 'start'
+                ? clampedBoxX + LOOM_LABEL_PAD_X / 2
+                : clampedBoxX + placement.width - LOOM_LABEL_PAD_X / 2;
+            const candBoxY = candY - placement.height / 2;
+            const candBox: RectBox = {
+              x0: clampedBoxX,
+              y0: candBoxY,
+              x1: clampedBoxX + placement.width,
+              y1: candBoxY + placement.height,
+            };
+            if (!placedBoxes.some((existing) => rectsOverlap(existing, candBox))) {
+              sweepPicked = { x: clampedX, y: candY, textAnchor: side, box: candBox };
+              break sweep;
+            }
+          }
+        }
+      }
+      if (sweepPicked) {
+        placedBoxes.push(sweepPicked.box);
+        next.set(pid, {
+          ...placement,
+          x: sweepPicked.x,
+          y: sweepPicked.y,
+          textAnchor: sweepPicked.textAnchor,
+          boxX: sweepPicked.box.x0,
+          boxY: sweepPicked.box.y0,
+          hasLeader: Math.abs(sweepPicked.y - node.y) > 4 || Math.abs(sweepPicked.x - node.x) > 16,
+        });
+      } else {
+        const fallbackSide: 'start' | 'end' = preferEnd ? 'end' : placement.textAnchor;
+        const fallbackX = fallbackSide === 'start' ? node.x + LOOM_LABEL_GAP_X : node.x - LOOM_LABEL_GAP_X;
+        const fallbackBoxX =
+          fallbackSide === 'start'
+            ? fallbackX - LOOM_LABEL_PAD_X / 2
+            : fallbackX - placement.width + LOOM_LABEL_PAD_X / 2;
+        const fallbackBox: RectBox = {
+          x0: fallbackBoxX,
+          y0: placement.boxY,
+          x1: fallbackBoxX + placement.width,
+          y1: placement.boxY + placement.height,
+        };
+        placedBoxes.push(fallbackBox);
+        next.set(pid, {
+          ...placement,
+          x: fallbackX,
+          textAnchor: fallbackSide,
+          boxX: fallbackBox.x0,
+          boxY: fallbackBox.y0,
+        });
+      }
     }
   }
 
@@ -319,13 +362,14 @@ const KinshipLoomNodeItem: React.FC<{
           onKeyDown(e, index, node.person);
         }}
       >
-        <circle r={hitRadius} className={cx(loomStyles, 'kinship-loom-hit-target')} />
+        <circle r={hitRadius} pointerEvents="none" className={cx(loomStyles, 'kinship-loom-hit-target')} />
         {placement && (
           <rect
             x={bridgeMinX}
             y={bridgeMinY}
             width={bridgeMaxX - bridgeMinX}
             height={bridgeMaxY - bridgeMinY}
+            pointerEvents="none"
             className={cx(loomStyles, 'kinship-loom-hit-target kinship-loom-hit-bridge')}
           />
         )}

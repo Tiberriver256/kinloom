@@ -1176,3 +1176,23 @@
     padding-right: calc(10px + env(safe-area-inset-right, 0px));
   }
 }
+
+@media (max-width: 390px) {
+  :global(html[data-topbar-hidden="true"]) .map-toolbar {
+    padding: 5px;
+  }
+
+  :global(html[data-topbar-hidden="true"]) .map-toolbar-primary-row {
+    gap: 4px;
+  }
+
+  :global(html[data-topbar-hidden="true"]) .map-filters-toggle-btn {
+    padding: 0 8px;
+    gap: 4px;
+  }
+
+  :global(html[data-topbar-hidden="true"]) .map-route-seg-btn {
+    padding: 0 4px;
+    font-size: var(--text-2xs);
+  }
+}
