@@ -609,9 +609,7 @@ export function useTreeViewportTransform(params: {
       }
 
       const targetZoom = isNarrow ? MIN_MOBILE_INITIAL_ZOOM : 0.9;
-      const effectiveRight = isNarrow
-        ? Math.max(MOBILE_ZOOM_CONTROLS_COLUMN_PX, insets.right)
-        : insets.right;
+      const effectiveRight = isNarrow ? Math.max(MOBILE_ZOOM_CONTROLS_COLUMN_PX, insets.right) : insets.right;
       const safeW = Math.max(120, insets.viewportWidth - insets.left - effectiveRight);
       const safeH = Math.max(120, insets.viewportHeight - insets.top - insets.bottom);
       const focalX = insets.left + safeW / 2;

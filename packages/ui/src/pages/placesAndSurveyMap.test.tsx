@@ -1249,7 +1249,13 @@ describe('Mobile polish R2-#04: county border hard rejection, anchored center la
     expect(placesCss).toContain('grid-template-columns: minmax(0, 1fr);');
     expect(placesCss).not.toContain('grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);');
 
-    const center = makePlace({ id: 'pl_center', slug: 'center', name: 'Springfield', lat: 39.78, lng: -89.65 });
+    const center = makePlace({
+      id: 'pl_center',
+      slug: 'center',
+      name: 'Springfield',
+      lat: 39.78,
+      lng: -89.65,
+    });
     const near = makePlace({
       id: 'pl_new_salem',
       slug: 'new-salem',

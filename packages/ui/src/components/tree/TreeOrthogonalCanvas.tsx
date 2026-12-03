@@ -7,11 +7,7 @@ import type {
   LineageSpotlight,
   SemanticZoomLevel,
 } from '../../lib/archivalTreeModel.js';
-import {
-  formatCardLifespan,
-  formatEarlyLossAgeLabel,
-  toRomanNumeral,
-} from '../../lib/archivalTreeModel.js';
+import { formatCardLifespan, formatEarlyLossAgeLabel, toRomanNumeral } from '../../lib/archivalTreeModel.js';
 import { cx } from '../../lib/cx.js';
 import { resolvePersonPortraitUrl } from '../../lib/personPortrait.js';
 import { fitTreeCardNameToWidth } from '../../lib/treeNodeDisplay.js';
@@ -153,11 +149,7 @@ const CanvasEarlyLossStrip: React.FC<{
                 fontFamily="var(--font-serif)"
                 fill={isSelected ? 'var(--text-on-action-primary)' : 'var(--text-primary)'}
               >
-                {fitTreeCardNameToWidth(
-                  chip.person.given_name || chip.person.full_name,
-                  chip.width - 14,
-                  12
-                )}
+                {fitTreeCardNameToWidth(chip.person.given_name || chip.person.full_name, chip.width - 14, 12)}
               </text>
               <text
                 x={7}

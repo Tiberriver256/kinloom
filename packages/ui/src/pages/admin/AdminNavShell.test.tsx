@@ -116,6 +116,10 @@ afterEach(() => {
   while (cleanups.length > 0) {
     cleanups.pop()?.();
   }
+  Object.defineProperty(window, 'scrollY', { configurable: true, writable: true, value: 0 });
+  document.documentElement.style.removeProperty('--topbar-height');
+  document.documentElement.style.removeProperty('--topbar-visible-offset');
+  delete document.documentElement.dataset['topbarHidden'];
 });
 
 describe('AdminPage structured tab navigation & URL state (#128)', () => {
@@ -363,6 +367,11 @@ describe('AdminPage structured tab navigation & URL state (#128)', () => {
   });
 
   it('syncs sticky admin tab bar with topbar auto-hide, scrolls back to tab top on switch, and preserves mobile card table CSS', async () => {
+    Object.defineProperty(window, 'scrollY', { configurable: true, writable: true, value: 0 });
+    document.documentElement.style.removeProperty('--topbar-height');
+    document.documentElement.style.removeProperty('--topbar-visible-offset');
+    delete document.documentElement.dataset['topbarHidden'];
+
     const windowScrollToSpy = vi.fn();
     const originalScrollTo = window.scrollTo;
     window.scrollTo = windowScrollToSpy;
@@ -449,7 +458,10 @@ describe('AdminPage structured tab navigation & URL state (#128)', () => {
       document.documentElement.style.removeProperty('--topbar-height');
       rafSpy.mockRestore();
       window.scrollTo = originalScrollTo;
-      Object.defineProperty(window, 'scrollY', { configurable: true, value: 0 });
+      Object.defineProperty(window, 'scrollY', { configurable: true, writable: true, value: 0 });
+      document.documentElement.style.removeProperty('--topbar-height');
+      document.documentElement.style.removeProperty('--topbar-visible-offset');
+      delete document.documentElement.dataset['topbarHidden'];
     }
   });
 });

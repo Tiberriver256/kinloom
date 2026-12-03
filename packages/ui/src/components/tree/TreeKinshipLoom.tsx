@@ -183,8 +183,7 @@ function refineLoomLabelPlacements(params: {
       });
     } else {
       const fallbackSide: 'start' | 'end' = preferEnd ? 'end' : placement.textAnchor;
-      const fallbackX =
-        fallbackSide === 'start' ? node.x + LOOM_LABEL_GAP_X : node.x - LOOM_LABEL_GAP_X;
+      const fallbackX = fallbackSide === 'start' ? node.x + LOOM_LABEL_GAP_X : node.x - LOOM_LABEL_GAP_X;
       const fallbackBoxX =
         fallbackSide === 'start'
           ? fallbackX - LOOM_LABEL_PAD_X / 2
@@ -345,10 +344,7 @@ const KinshipLoomNodeItem: React.FC<{
               width={placement.width + (isRestingFocal ? 6 : 0)}
               height={placement.height + (isRestingFocal ? 4 : 0)}
               rx={isRestingFocal ? 8 : 5}
-              className={cx(
-                loomStyles,
-                `kinship-loom-label-bg${isRestingFocal ? ' is-focal-pill' : ''}`
-              )}
+              className={cx(loomStyles, `kinship-loom-label-bg${isRestingFocal ? ' is-focal-pill' : ''}`)}
             />
             <text
               x={relX}
@@ -714,8 +710,7 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
               {!isCompactViewport && (
                 <span className={cx(loomStyles, 'kinship-loom-trace-prefix')}>Trace My Thread: </span>
               )}
-              <strong>{activeTracePerson.full_name}</strong> ({formatCardLifespan(activeTracePerson)})
-              {' · '}
+              <strong>{activeTracePerson.full_name}</strong> ({formatCardLifespan(activeTracePerson)}){' · '}
               {spotlight.ancestorCount} {spotlight.ancestorCount === 1 ? 'ancestor' : 'ancestors'},{' '}
               {spotlight.descendantCount} {spotlight.descendantCount === 1 ? 'descendant' : 'descendants'}
             </span>

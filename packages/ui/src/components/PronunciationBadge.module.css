@@ -640,7 +640,7 @@
   .pronunciation-details-toggle::after {
     content: "";
     position: absolute;
-    inset: -8px -4px;
+    inset: -8px 0;
   }
 
   .pronunciation-details-toggle:global(.is-open) {

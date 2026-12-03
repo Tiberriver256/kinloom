@@ -89,7 +89,10 @@ afterEach(() => {
   while (cleanups.length > 0) {
     cleanups.pop()?.();
   }
+  Object.defineProperty(window, 'scrollY', { configurable: true, writable: true, value: 0 });
   document.documentElement.style.removeProperty('--topbar-height');
+  document.documentElement.style.removeProperty('--topbar-visible-offset');
+  delete document.documentElement.dataset['topbarHidden'];
   vi.restoreAllMocks();
 });
 
@@ -384,20 +387,25 @@ describe('Mobile discrepancy citation wrapping and sticky header seam', () => {
 
 describe('WCAG 2.2 AA mobile touch targets, WCAG 1.4.12 text-spacing, and horizontal edge fades (#110)', () => {
   it('scrolls active ExplorerTopBar nav link into view with inline: center and wires non-stuck edge-fade CSS', () => {
+    const originalScrollIntoView = Element.prototype.scrollIntoView;
     const scrollIntoViewMock = vi.fn();
     Element.prototype.scrollIntoView = scrollIntoViewMock;
 
-    mountEl(
-      <MemoryRouter initialEntries={['/time']}>
-        <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={SAMPLE_BUNDLE}>
-          <ExplorerTopBar />
-        </ArchiveProvider>
-      </MemoryRouter>
-    );
+    try {
+      mountEl(
+        <MemoryRouter initialEntries={['/time']}>
+          <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={SAMPLE_BUNDLE}>
+            <ExplorerTopBar />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
 
-    expect(scrollIntoViewMock).toHaveBeenCalledWith(
-      expect.objectContaining({ block: 'nearest', inline: 'center' })
-    );
+      expect(scrollIntoViewMock).toHaveBeenCalledWith(
+        expect.objectContaining({ block: 'nearest', inline: 'center' })
+      );
+    } finally {
+      Element.prototype.scrollIntoView = originalScrollIntoView;
+    }
 
     const topBarCss = readFileSync(resolve(UI_SRC, 'components/ExplorerTopBar.module.css'), 'utf8');
     expect(topBarCss).toContain('@property --nav-fade-start');

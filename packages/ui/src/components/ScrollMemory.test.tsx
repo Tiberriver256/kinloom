@@ -80,6 +80,8 @@ const RouteHarness: React.FC = () => {
 };
 
 describe('ScrollMemory, KinloomFooter aria-current, ExplorerTopBar menu actions, and NotFoundPage polish', () => {
+  const originalScrollTo = window.scrollTo;
+  const originalScrollIntoView = Element.prototype.scrollIntoView;
   let scrollYValue = 0;
   let clampMaxY = 2000;
 
@@ -99,6 +101,9 @@ describe('ScrollMemory, KinloomFooter aria-current, ExplorerTopBar menu actions,
   });
 
   afterEach(() => {
+    window.scrollTo = originalScrollTo;
+    Element.prototype.scrollIntoView = originalScrollIntoView;
+    Object.defineProperty(window, 'scrollY', { configurable: true, writable: true, value: 0 });
     vi.restoreAllMocks();
   });
 

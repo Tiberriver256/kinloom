@@ -518,7 +518,9 @@ describe('TreeKinshipLoom component & TreePage integration (#72, #123)', () => {
       expect(svg?.getAttribute('viewBox')).toBe('0 0 440 660');
       const anchorNode = container.querySelector<SVGGElement>('[data-person-id="per_many_10"]');
       expect(anchorNode?.textContent).toContain('Ancestor 10');
-      expect(Number(anchorNode?.querySelector('circle.kinship-loom-hit-target')?.getAttribute('r'))).toBeGreaterThanOrEqual(22);
+      expect(
+        Number(anchorNode?.querySelector('circle.kinship-loom-hit-target')?.getAttribute('r'))
+      ).toBeGreaterThanOrEqual(22);
 
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
       act(() => {

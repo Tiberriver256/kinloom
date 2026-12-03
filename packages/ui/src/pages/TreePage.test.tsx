@@ -1745,16 +1745,12 @@ describe('Round 2 mobile Family Tree polish (#6)', () => {
       act(() => {
         chartBtn?.click();
       });
-      const earlyTexts = [
-        ...container.querySelectorAll<SVGTextElement>('.tree-diagram-early-strip text'),
-      ];
+      const earlyTexts = [...container.querySelectorAll<SVGTextElement>('.tree-diagram-early-strip text')];
       expect(earlyTexts.length).toBeGreaterThan(0);
       for (const t of earlyTexts) {
         expect(Number(t.getAttribute('font-size'))).toBeGreaterThanOrEqual(12);
       }
-      const marriageTexts = [
-        ...container.querySelectorAll<SVGTextElement>('.tree-union-hub text'),
-      ];
+      const marriageTexts = [...container.querySelectorAll<SVGTextElement>('.tree-union-hub text')];
       expect(marriageTexts.length).toBeGreaterThan(0);
       for (const t of marriageTexts) {
         expect(Number(t.getAttribute('font-size'))).toBe(10);
@@ -1799,16 +1795,15 @@ describe('Round 2 mobile Family Tree polish (#6)', () => {
     const expectedPersonId = targetNode?.getAttribute('data-person-id');
 
     act(() => {
-      loomSvg?.dispatchEvent(
-        new MouseEvent('click', { bubbles: true, clientX: nx + 1, clientY: ny + 1 })
-      );
+      loomSvg?.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: nx + 1, clientY: ny + 1 }));
     });
 
     const traceEl = container.querySelector<HTMLElement>('.kinship-loom-trace');
     expect(traceEl).not.toBeNull();
     expect(traceEl?.textContent).not.toContain('Trace My Thread:');
     expect(
-      container.querySelector<SVGGElement>(`.kinship-loom-node[data-person-id="${expectedPersonId}"]`)
+      container
+        .querySelector<SVGGElement>(`.kinship-loom-node[data-person-id="${expectedPersonId}"]`)
         ?.getAttribute('aria-pressed')
     ).toBe('true');
   });

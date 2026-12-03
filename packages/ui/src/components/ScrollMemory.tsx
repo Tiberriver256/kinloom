@@ -36,10 +36,7 @@ export const ScrollMemory: React.FC = () => {
 
   useLayoutEffect(() => {
     const samePathnameInPage =
-      navType !== 'POP' &&
-      prevPathnameRef.current !== null &&
-      prevPathnameRef.current === pathname &&
-      !hash;
+      navType !== 'POP' && prevPathnameRef.current !== null && prevPathnameRef.current === pathname && !hash;
     prevPathnameRef.current = pathname;
 
     let rafId: number | null = null;

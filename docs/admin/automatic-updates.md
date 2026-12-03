@@ -53,6 +53,21 @@ In the Admin Panel (`/admin`), go to **Updates & Rollback** and choose one of th
 
 Ensure `wrangler.jsonc` includes an hourly cron trigger (`"triggers": { "crons": ["0 * * * *"] }`, scaffolded by `kinloom init`). The `scheduled()` handler exits immediately outside the configured `maintenance_window_utc` (default `03:00-05:00`), so any maintenance window chosen in `/admin` fires on schedule.
 
+### Configure a Cloudflare Workers API token for self-updates
+
+To let `CloudflareWorkersSelfUpdateAdapter` apply releases and rollbacks directly from the Admin Panel without a custom deploy hook, create an Account API Token in the Cloudflare dashboard and store it as a Wrangler secret:
+
+1. In the Cloudflare dashboard, go to **Manage Account** → **Account API Tokens** and select **Create Token** → **Create Custom Token**.
+2. Grant the **Developer Platform → Workers → `Editor`** role (or **Individual Workers → `Editor`** scoped to your archive Worker). This role replaces Cloudflare's legacy `Workers Scripts: Edit` permission.
+3. Leave **Client IP Address Filtering** empty with no IP restriction, because your Worker invokes the Cloudflare API from Cloudflare's edge network rather than a fixed static IP address.
+4. Set `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_WORKER_SCRIPT_NAME`, and `CLOUDFLARE_WORKERS_API_TOKEN` on your Worker (see [Configure a Kinloom archive](./configuration.md#cloudflare-worker-bindings-and-environment-variables)):
+
+```bash
+npx wrangler secret put CLOUDFLARE_ACCOUNT_ID
+npx wrangler secret put CLOUDFLARE_WORKER_SCRIPT_NAME
+npx wrangler secret put CLOUDFLARE_WORKERS_API_TOKEN
+```
+
 ### Roll back from a safety checkpoint
 
 In the Admin Panel (`/admin`), go to **Updates & Rollback** > **Safety Checkpoints & Rollback**. Each checkpoint card provides a **Restore vX.Y.Z** action with a two-step inline confirmation:
@@ -101,8 +116,8 @@ For full error runbooks and live edge log streaming with `npx wrangler tail`, se
 ### "Live in-panel updates are not enabled" on `POST /api/admin/updates/apply`
 
 - **Symptom:** Selecting **Apply update** in **Updates & Rollback** fails with `"Live in-panel updates are not enabled"`.
-- **Cause:** Your Cloudflare Worker host does not have `siteUpdateDeployHook` configured, or the instance runs in a read-only static mode where `supportsLiveApply` is `false`.
-- **Resolution:** Configure `siteUpdateDeployHook` in your Worker entry file (see [Configure a Kinloom archive](./configuration.md)), or upgrade manually via CLI using the steps in [Operate, back up, and upgrade a Kinloom archive](./operations.md).
+- **Cause:** Your Cloudflare Worker host does not have self-update credentials (`CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_WORKER_SCRIPT_NAME`, and `CLOUDFLARE_WORKERS_API_TOKEN`) or `siteUpdateDeployHook` configured, or the instance runs in a read-only static mode where `supportsLiveApply` is `false`.
+- **Resolution:** Configure the Cloudflare Workers API token credentials above or `siteUpdateDeployHook` in your Worker entry file (see [Configure a Kinloom archive](./configuration.md)), or upgrade manually via CLI using the steps in [Operate, back up, and upgrade a Kinloom archive](./operations.md).
 
 ### "403 ADMIN_REQUIRED" on `/api/admin/updates`
 

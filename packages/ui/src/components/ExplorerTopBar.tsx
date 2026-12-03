@@ -152,7 +152,11 @@ export const ExplorerTopBar: React.FC = () => {
   );
   const headerRef = useRef<HTMLElement | null>(null);
   const lastInteractionWasKeyboardRef = useRef(false);
-  const scrollTrackerRef = useRef<{ lastScrollY: number; directionAnchorY: number; lastDirection: 1 | -1 | 0 }>({
+  const scrollTrackerRef = useRef<{
+    lastScrollY: number;
+    directionAnchorY: number;
+    lastDirection: 1 | -1 | 0;
+  }>({
     lastScrollY: 0,
     directionAnchorY: 0,
     lastDirection: 0,
@@ -416,7 +420,12 @@ export const ExplorerTopBar: React.FC = () => {
           !headerRef.current.contains(active) ||
           !isFocusVisibleElement(active)
         ) {
-          if (wasOpen && !lastInteractionWasKeyboardRef.current && active instanceof HTMLElement && headerRef.current.contains(active)) {
+          if (
+            wasOpen &&
+            !lastInteractionWasKeyboardRef.current &&
+            active instanceof HTMLElement &&
+            headerRef.current.contains(active)
+          ) {
             active.blur();
           }
           setHeaderFocused(false);
@@ -640,355 +649,344 @@ export const ExplorerTopBar: React.FC = () => {
 
   const accountMenuNode = accountOpen ? (
     <nav
-                id={disclosureMenuId}
-                ref={accountDropdownRef}
-                className={joinClasses(
-                  cx(wikiChromeStyles, 'topbar-account-menu'),
-                  cx(topBarStyles, 'topbar-disclosure-panel')
-                )}
-                aria-label={isSignedInMember ? 'Account options' : 'Archive menu'}
+      id={disclosureMenuId}
+      ref={accountDropdownRef}
+      className={joinClasses(
+        cx(wikiChromeStyles, 'topbar-account-menu'),
+        cx(topBarStyles, 'topbar-disclosure-panel')
+      )}
+      aria-label={isSignedInMember ? 'Account options' : 'Archive menu'}
+    >
+      {isSignedInMember && (
+        <div className={cx(wikiChromeStyles, 'topbar-account-menu-header')}>
+          <strong>{memberLabel}</strong>
+          <span className={cx(wikiChromeStyles, 'wiki-role-chip')}>
+            {session?.role === 'admin' ? 'Admin' : 'Editor'}
+          </span>
+        </div>
+      )}
+
+      {isInviteViewer && (
+        <div className={cx(wikiChromeStyles, 'topbar-account-menu-header')}>
+          <strong>{session?.inviteLabel ? `Invite: ${session.inviteLabel}` : 'Family Invite'}</strong>
+          <span className={cx(wikiChromeStyles, 'wiki-role-chip')}>Viewer</span>
+        </div>
+      )}
+
+      <ul className={cx(topBarStyles, 'topbar-disclosure-list')}>
+        {isSignedInMember && (
+          <li>
+            <button
+              type="button"
+              className={cx(wikiChromeStyles, 'topbar-account-item')}
+              data-testid="account-menu-invite-family"
+              onClick={() => {
+                setAccountOpen(false);
+                setShareModalMode('archive');
+              }}
+            >
+              <svg
+                width="15"
+                height="15"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
               >
-                {isSignedInMember && (
-                  <div className={cx(wikiChromeStyles, 'topbar-account-menu-header')}>
-                    <strong>{memberLabel}</strong>
-                    <span className={cx(wikiChromeStyles, 'wiki-role-chip')}>
-                      {session?.role === 'admin' ? 'Admin' : 'Editor'}
-                    </span>
-                  </div>
+                <path d="M8 2v8.5" />
+                <path d="M4.75 5.25L8 2l3.25 3.25" />
+                <path d="M3 9.5v3.25A1.25 1.25 0 0 0 4.25 14h7.5A1.25 1.25 0 0 0 13 12.75V9.5" />
+              </svg>
+              <span>Invite Family</span>
+            </button>
+          </li>
+        )}
+        {isSignedInMember && isShareableSubpage && (
+          <li>
+            <button
+              type="button"
+              className={cx(wikiChromeStyles, 'topbar-account-item')}
+              data-testid="account-menu-share-page"
+              onClick={() => {
+                setAccountOpen(false);
+                setShareModalMode('page');
+              }}
+            >
+              <svg
+                width="15"
+                height="15"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M8 2v8.5" />
+                <path d="M4.75 5.25L8 2l3.25 3.25" />
+                <path d="M3 9.5v3.25A1.25 1.25 0 0 0 4.25 14h7.5A1.25 1.25 0 0 0 13 12.75V9.5" />
+              </svg>
+              <span>Share This Page</span>
+            </button>
+          </li>
+        )}
+        {!isSignedInMember && canShowTopBarShare && (
+          <li className={cx(topBarStyles, 'topbar-account-item-mobile-only')}>
+            <button
+              type="button"
+              className={cx(wikiChromeStyles, 'topbar-account-item')}
+              data-testid="archive-menu-share"
+              onClick={handleTopBarShare}
+            >
+              {isShareableSubpage ? 'Share This Page' : 'Share Archive'}
+            </button>
+          </li>
+        )}
+        {showInviteSignIn && (
+          <li>
+            <button
+              type="button"
+              className={cx(wikiChromeStyles, 'topbar-account-item')}
+              onClick={() => {
+                setAccountOpen(false);
+                setSignInOpen(true);
+              }}
+            >
+              Sign in to edit
+            </button>
+          </li>
+        )}
+
+        <li className={cx(topBarStyles, 'topbar-account-item-mobile-only')}>
+          <button
+            type="button"
+            className={cx(wikiChromeStyles, 'topbar-account-item')}
+            onClick={handleOpenSources}
+          >
+            {KINLOOM_VOCABULARY.nav.sources}
+          </button>
+        </li>
+
+        <li className={cx(topBarStyles, 'topbar-account-item-mobile-only')}>
+          <Link
+            to="/evidence"
+            className={joinClasses(
+              cx(wikiChromeStyles, 'topbar-account-item'),
+              location.pathname === '/evidence' ? 'active' : ''
+            )}
+            aria-current={location.pathname === '/evidence' ? 'page' : undefined}
+            onClick={() => {
+              setAccountOpen(false);
+            }}
+          >
+            {KINLOOM_VOCABULARY.nav.evidenceFull}
+          </Link>
+        </li>
+
+        <li className={cx(topBarStyles, 'topbar-account-item-mobile-only')}>
+          <Link
+            to="/kinship"
+            className={joinClasses(
+              cx(wikiChromeStyles, 'topbar-account-item'),
+              location.pathname === '/kinship' ? 'active' : ''
+            )}
+            aria-current={location.pathname === '/kinship' ? 'page' : undefined}
+            onClick={() => {
+              setAccountOpen(false);
+            }}
+          >
+            {KINLOOM_VOCABULARY.nav.kinshipFull}
+          </Link>
+        </li>
+
+        {navPluginRoutes.map((route) => {
+          const isActive = isPluginNavRouteActive(route, location.pathname);
+          return (
+            <li
+              key={`mobile:${route.pluginId}:${route.path}`}
+              className={cx(topBarStyles, 'topbar-account-item-mobile-only')}
+            >
+              <Link
+                to={route.path}
+                className={joinClasses(cx(wikiChromeStyles, 'topbar-account-item'), isActive ? 'active' : '')}
+                aria-current={isActive ? 'page' : undefined}
+                onClick={() => {
+                  setAccountOpen(false);
+                }}
+              >
+                {route.navIcon && (
+                  <span className={cx(topBarStyles, 'nav-pill-icon')} aria-hidden="true">
+                    {route.navIcon}
+                  </span>
                 )}
+                <span>{route.navLabel}</span>
+              </Link>
+            </li>
+          );
+        })}
 
-                {isInviteViewer && (
-                  <div className={cx(wikiChromeStyles, 'topbar-account-menu-header')}>
-                    <strong>
-                      {session?.inviteLabel ? `Invite: ${session.inviteLabel}` : 'Family Invite'}
-                    </strong>
-                    <span className={cx(wikiChromeStyles, 'wiki-role-chip')}>Viewer</span>
-                  </div>
+        <PluginSlot name="topBarMobileMenu" as="fragment" />
+
+        {onboarding && (
+          <li className={cx(topBarStyles, 'topbar-account-item-mobile-only topbar-mobile-guide-li')}>
+            <div className={cx(wikiChromeStyles, 'topbar-account-divider')} role="separator" />
+            <div
+              className={cx(wikiChromeStyles, 'topbar-menu-group')}
+              role="group"
+              aria-label="Guide and help"
+            >
+              <div className={cx(wikiChromeStyles, 'topbar-theme-group-label')} aria-hidden="true">
+                Guide &amp; Tutorials
+              </div>
+              <button
+                type="button"
+                className={cx(wikiChromeStyles, 'topbar-account-item')}
+                onClick={() => {
+                  handleOpenGuideDialog();
+                }}
+              >
+                Interactive Tutorials
+              </button>
+              <button
+                type="button"
+                className={cx(wikiChromeStyles, 'topbar-account-item')}
+                onClick={handleOpenChecklist}
+              >
+                Getting Started Checklist
+              </button>
+              <button
+                type="button"
+                className={joinClasses(
+                  cx(wikiChromeStyles, 'topbar-account-item'),
+                  cx(topBarStyles, 'topbar-shortcuts-item')
                 )}
-
-                <ul className={cx(topBarStyles, 'topbar-disclosure-list')}>
-                  {isSignedInMember && (
-                    <li>
-                      <button
-                        type="button"
-                        className={cx(wikiChromeStyles, 'topbar-account-item')}
-                        data-testid="account-menu-invite-family"
-                        onClick={() => {
-                          setAccountOpen(false);
-                          setShareModalMode('archive');
-                        }}
-                      >
-                        <svg
-                          width="15"
-                          height="15"
-                          viewBox="0 0 16 16"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="1.6"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          aria-hidden="true"
-                        >
-                          <path d="M8 2v8.5" />
-                          <path d="M4.75 5.25L8 2l3.25 3.25" />
-                          <path d="M3 9.5v3.25A1.25 1.25 0 0 0 4.25 14h7.5A1.25 1.25 0 0 0 13 12.75V9.5" />
-                        </svg>
-                        <span>Invite Family</span>
-                      </button>
-                    </li>
+                onClick={handleOpenShortcuts}
+              >
+                Keyboard Shortcuts
+              </button>
+              <details className={cx(topBarStyles, 'topbar-quiet-reset')}>
+                <summary className={cx(topBarStyles, 'topbar-quiet-reset-summary')}>Reset progress</summary>
+                <button
+                  type="button"
+                  className={joinClasses(
+                    cx(wikiChromeStyles, 'topbar-account-item'),
+                    cx(topBarStyles, 'topbar-quiet-secondary-item')
                   )}
-                  {isSignedInMember && isShareableSubpage && (
-                    <li>
-                      <button
-                        type="button"
-                        className={cx(wikiChromeStyles, 'topbar-account-item')}
-                        data-testid="account-menu-share-page"
-                        onClick={() => {
-                          setAccountOpen(false);
-                          setShareModalMode('page');
-                        }}
-                      >
-                        <svg
-                          width="15"
-                          height="15"
-                          viewBox="0 0 16 16"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="1.6"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          aria-hidden="true"
-                        >
-                          <path d="M8 2v8.5" />
-                          <path d="M4.75 5.25L8 2l3.25 3.25" />
-                          <path d="M3 9.5v3.25A1.25 1.25 0 0 0 4.25 14h7.5A1.25 1.25 0 0 0 13 12.75V9.5" />
-                        </svg>
-                        <span>Share This Page</span>
-                      </button>
-                    </li>
+                  onClick={handleResetOnboarding}
+                >
+                  Reset Tutorial &amp; Onboarding Progress
+                </button>
+              </details>
+            </div>
+          </li>
+        )}
+
+        {isSignedInMember && capabilities.hasRevisionHistory && (
+          <li>
+            <Link
+              to="/changes"
+              className={cx(
+                wikiChromeStyles,
+                `topbar-account-item ${location.pathname === '/changes' ? 'active' : ''}`
+              )}
+              aria-current={location.pathname === '/changes' ? 'page' : undefined}
+              onClick={() => {
+                setAccountOpen(false);
+              }}
+            >
+              {KINLOOM_VOCABULARY.nav.recentChanges}
+            </Link>
+          </li>
+        )}
+
+        {isSignedInMember && capabilities.canManageSite && (
+          <li>
+            <Link
+              to="/admin"
+              className={cx(
+                wikiChromeStyles,
+                `topbar-account-item ${location.pathname === '/admin' ? 'active' : ''}`
+              )}
+              aria-current={location.pathname === '/admin' ? 'page' : undefined}
+              onClick={() => {
+                setAccountOpen(false);
+              }}
+            >
+              {KINLOOM_VOCABULARY.nav.siteSettings}
+            </Link>
+          </li>
+        )}
+
+        <li>
+          <div className={cx(wikiChromeStyles, 'topbar-account-divider')} role="separator" />
+          <div
+            className={cx(wikiChromeStyles, 'topbar-theme-group')}
+            role="radiogroup"
+            aria-label="Appearance"
+          >
+            <div className={cx(wikiChromeStyles, 'topbar-theme-group-label')} aria-hidden="true">
+              Appearance
+            </div>
+            {(
+              [
+                { value: 'light', label: 'Light', hint: null, ariaLabel: 'Light theme' },
+                { value: 'dark', label: 'Dark', hint: null, ariaLabel: 'Dark theme' },
+                {
+                  value: 'system',
+                  label: 'System',
+                  hint: ` (${systemTheme})`,
+                  ariaLabel: `System theme (currently ${systemTheme})`,
+                },
+              ] as const
+            ).map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                role="radio"
+                aria-checked={preference === option.value}
+                aria-label={option.ariaLabel}
+                className={cx(
+                  wikiChromeStyles,
+                  `topbar-account-item topbar-theme-option ${preference === option.value ? 'active' : ''}`
+                )}
+                onClick={() => {
+                  setPreference(option.value);
+                }}
+              >
+                <span className={cx(wikiChromeStyles, 'topbar-theme-check')} aria-hidden="true">
+                  {preference === option.value ? '●' : '○'}
+                </span>
+                <span>
+                  {option.label}
+                  {option.hint && (
+                    <span className={cx(wikiChromeStyles, 'topbar-theme-system-hint')}>{option.hint}</span>
                   )}
-                  {!isSignedInMember && canShowTopBarShare && (
-                    <li className={cx(topBarStyles, 'topbar-account-item-mobile-only')}>
-                      <button
-                        type="button"
-                        className={cx(wikiChromeStyles, 'topbar-account-item')}
-                        data-testid="archive-menu-share"
-                        onClick={handleTopBarShare}
-                      >
-                        {isShareableSubpage ? 'Share This Page' : 'Share Archive'}
-                      </button>
-                    </li>
-                  )}
-                  {showInviteSignIn && (
-                    <li>
-                      <button
-                        type="button"
-                        className={cx(wikiChromeStyles, 'topbar-account-item')}
-                        onClick={() => {
-                          setAccountOpen(false);
-                          setSignInOpen(true);
-                        }}
-                      >
-                        Sign in to edit
-                      </button>
-                    </li>
-                  )}
+                </span>
+              </button>
+            ))}
+          </div>
+        </li>
 
-                  <li className={cx(topBarStyles, 'topbar-account-item-mobile-only')}>
-                    <button
-                      type="button"
-                      className={cx(wikiChromeStyles, 'topbar-account-item')}
-                      onClick={handleOpenSources}
-                    >
-                      {KINLOOM_VOCABULARY.nav.sources}
-                    </button>
-                  </li>
-
-                  <li className={cx(topBarStyles, 'topbar-account-item-mobile-only')}>
-                    <Link
-                      to="/evidence"
-                      className={joinClasses(
-                        cx(wikiChromeStyles, 'topbar-account-item'),
-                        location.pathname === '/evidence' ? 'active' : ''
-                      )}
-                      aria-current={location.pathname === '/evidence' ? 'page' : undefined}
-                      onClick={() => {
-                        setAccountOpen(false);
-                      }}
-                    >
-                      {KINLOOM_VOCABULARY.nav.evidenceFull}
-                    </Link>
-                  </li>
-
-                  <li className={cx(topBarStyles, 'topbar-account-item-mobile-only')}>
-                    <Link
-                      to="/kinship"
-                      className={joinClasses(
-                        cx(wikiChromeStyles, 'topbar-account-item'),
-                        location.pathname === '/kinship' ? 'active' : ''
-                      )}
-                      aria-current={location.pathname === '/kinship' ? 'page' : undefined}
-                      onClick={() => {
-                        setAccountOpen(false);
-                      }}
-                    >
-                      {KINLOOM_VOCABULARY.nav.kinshipFull}
-                    </Link>
-                  </li>
-
-                  {navPluginRoutes.map((route) => {
-                    const isActive = isPluginNavRouteActive(route, location.pathname);
-                    return (
-                      <li
-                        key={`mobile:${route.pluginId}:${route.path}`}
-                        className={cx(topBarStyles, 'topbar-account-item-mobile-only')}
-                      >
-                        <Link
-                          to={route.path}
-                          className={joinClasses(
-                            cx(wikiChromeStyles, 'topbar-account-item'),
-                            isActive ? 'active' : ''
-                          )}
-                          aria-current={isActive ? 'page' : undefined}
-                          onClick={() => {
-                            setAccountOpen(false);
-                          }}
-                        >
-                          {route.navIcon && (
-                            <span className={cx(topBarStyles, 'nav-pill-icon')} aria-hidden="true">
-                              {route.navIcon}
-                            </span>
-                          )}
-                          <span>{route.navLabel}</span>
-                        </Link>
-                      </li>
-                    );
-                  })}
-
-                  <PluginSlot name="topBarMobileMenu" as="fragment" />
-
-                  {onboarding && (
-                    <li
-                      className={cx(topBarStyles, 'topbar-account-item-mobile-only topbar-mobile-guide-li')}
-                    >
-                      <div className={cx(wikiChromeStyles, 'topbar-account-divider')} role="separator" />
-                      <div
-                        className={cx(wikiChromeStyles, 'topbar-menu-group')}
-                        role="group"
-                        aria-label="Guide and help"
-                      >
-                        <div className={cx(wikiChromeStyles, 'topbar-theme-group-label')} aria-hidden="true">
-                          Guide &amp; Tutorials
-                        </div>
-                        <button
-                          type="button"
-                          className={cx(wikiChromeStyles, 'topbar-account-item')}
-                          onClick={() => {
-                            handleOpenGuideDialog();
-                          }}
-                        >
-                          Interactive Tutorials
-                        </button>
-                        <button
-                          type="button"
-                          className={cx(wikiChromeStyles, 'topbar-account-item')}
-                          onClick={handleOpenChecklist}
-                        >
-                          Getting Started Checklist
-                        </button>
-                        <button
-                          type="button"
-                          className={joinClasses(
-                            cx(wikiChromeStyles, 'topbar-account-item'),
-                            cx(topBarStyles, 'topbar-shortcuts-item')
-                          )}
-                          onClick={handleOpenShortcuts}
-                        >
-                          Keyboard Shortcuts
-                        </button>
-                        <details className={cx(topBarStyles, 'topbar-quiet-reset')}>
-                          <summary className={cx(topBarStyles, 'topbar-quiet-reset-summary')}>
-                            Reset progress
-                          </summary>
-                          <button
-                            type="button"
-                            className={joinClasses(
-                              cx(wikiChromeStyles, 'topbar-account-item'),
-                              cx(topBarStyles, 'topbar-quiet-secondary-item')
-                            )}
-                            onClick={handleResetOnboarding}
-                          >
-                            Reset Tutorial &amp; Onboarding Progress
-                          </button>
-                        </details>
-                      </div>
-                    </li>
-                  )}
-
-                  {isSignedInMember && capabilities.hasRevisionHistory && (
-                    <li>
-                      <Link
-                        to="/changes"
-                        className={cx(
-                          wikiChromeStyles,
-                          `topbar-account-item ${location.pathname === '/changes' ? 'active' : ''}`
-                        )}
-                        aria-current={location.pathname === '/changes' ? 'page' : undefined}
-                        onClick={() => {
-                          setAccountOpen(false);
-                        }}
-                      >
-                        {KINLOOM_VOCABULARY.nav.recentChanges}
-                      </Link>
-                    </li>
-                  )}
-
-                  {isSignedInMember && capabilities.canManageSite && (
-                    <li>
-                      <Link
-                        to="/admin"
-                        className={cx(
-                          wikiChromeStyles,
-                          `topbar-account-item ${location.pathname === '/admin' ? 'active' : ''}`
-                        )}
-                        aria-current={location.pathname === '/admin' ? 'page' : undefined}
-                        onClick={() => {
-                          setAccountOpen(false);
-                        }}
-                      >
-                        {KINLOOM_VOCABULARY.nav.siteSettings}
-                      </Link>
-                    </li>
-                  )}
-
-                  <li>
-                    <div className={cx(wikiChromeStyles, 'topbar-account-divider')} role="separator" />
-                    <div
-                      className={cx(wikiChromeStyles, 'topbar-theme-group')}
-                      role="radiogroup"
-                      aria-label="Appearance"
-                    >
-                      <div className={cx(wikiChromeStyles, 'topbar-theme-group-label')} aria-hidden="true">
-                        Appearance
-                      </div>
-                      {(
-                        [
-                          { value: 'light', label: 'Light', hint: null, ariaLabel: 'Light theme' },
-                          { value: 'dark', label: 'Dark', hint: null, ariaLabel: 'Dark theme' },
-                          {
-                            value: 'system',
-                            label: 'System',
-                            hint: ` (${systemTheme})`,
-                            ariaLabel: `System theme (currently ${systemTheme})`,
-                          },
-                        ] as const
-                      ).map((option) => (
-                        <button
-                          key={option.value}
-                          type="button"
-                          role="radio"
-                          aria-checked={preference === option.value}
-                          aria-label={option.ariaLabel}
-                          className={cx(
-                            wikiChromeStyles,
-                            `topbar-account-item topbar-theme-option ${preference === option.value ? 'active' : ''}`
-                          )}
-                          onClick={() => {
-                            setPreference(option.value);
-                          }}
-                        >
-                          <span className={cx(wikiChromeStyles, 'topbar-theme-check')} aria-hidden="true">
-                            {preference === option.value ? '●' : '○'}
-                          </span>
-                          <span>
-                            {option.label}
-                            {option.hint && (
-                              <span className={cx(wikiChromeStyles, 'topbar-theme-system-hint')}>
-                                {option.hint}
-                              </span>
-                            )}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  </li>
-
-                  {isSignedInMember && dataSource.logout && (
-                    <li className={cx(topBarStyles, 'topbar-disclosure-danger-item')}>
-                      <button
-                        type="button"
-                        className={cx(wikiChromeStyles, 'topbar-account-item is-danger')}
-                        disabled={signingOut}
-                        onClick={() => {
-                          handleLogout();
-                        }}
-                      >
-                        {signingOut ? 'Signing out…' : 'Sign Out'}
-                      </button>
-                    </li>
-                  )}
-                </ul>
-              </nav>
+        {isSignedInMember && dataSource.logout && (
+          <li className={cx(topBarStyles, 'topbar-disclosure-danger-item')}>
+            <button
+              type="button"
+              className={cx(wikiChromeStyles, 'topbar-account-item is-danger')}
+              disabled={signingOut}
+              onClick={() => {
+                handleLogout();
+              }}
+            >
+              {signingOut ? 'Signing out…' : 'Sign Out'}
+            </button>
+          </li>
+        )}
+      </ul>
+    </nav>
   ) : null;
 
   return (

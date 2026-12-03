@@ -468,8 +468,7 @@ aside.tree-focus-drawer.tree-focus-drawer-loom {
     border-left: none;
     border-right: none;
     border-bottom: none;
-    padding: 12px calc(14px + env(safe-area-inset-right, 0px))
-      calc(14px + env(safe-area-inset-bottom, 0px))
+    padding: 12px calc(14px + env(safe-area-inset-right, 0px)) calc(14px + env(safe-area-inset-bottom, 0px))
       calc(14px + env(safe-area-inset-left, 0px));
   }
 }
