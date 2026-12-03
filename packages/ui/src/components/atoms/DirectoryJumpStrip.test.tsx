@@ -725,4 +725,94 @@ describe('DirectoryJumpStrip shared primitive (#85)', () => {
       window.scrollTo = originalWindowScrollTo;
     }
   });
+
+  it('uses direction-aware mobile target offsets (<= 1023px) so downward jumps account for auto-hidden topbar and upward jumps preserve revealed topbar, and aligns hairline/A–Z mobile spacing', () => {
+    const originalInnerWidth = window.innerWidth;
+    const originalWindowScrollTo = window.scrollTo;
+    const windowScrollToSpy = vi.fn();
+    window.scrollTo = windowScrollToSpy;
+
+    const rafSpy = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((cb: FrameRequestCallback) => {
+        cb(0);
+        return 1;
+      });
+
+    try {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+      document.documentElement.style.setProperty('--topbar-height', '58px');
+      document.documentElement.dataset['topbarHidden'] = 'false';
+      setWindowScroll(0, 844, 3200);
+
+      const items: DirectoryJumpStripItem[] = [
+        { id: 'sec-1700s', label: '1700s', count: 10 },
+        { id: 'sec-1800s', label: '1800s', count: 12 },
+        { id: 'sec-1900s', label: '1900s', count: 8 },
+      ];
+
+      const container = mountEl(
+        <div>
+          <DirectoryJumpStrip items={items} ariaLabel="Jump to era" showCounts={true} />
+          <section id="sec-1700s" />
+          <section id="sec-1800s" />
+          <section id="sec-1900s" />
+        </div>
+      );
+
+      const nav = container.querySelector('nav') as HTMLElement;
+      const links = [...container.querySelectorAll<HTMLAnchorElement>('nav a')];
+      const sec1700s = container.querySelector('#sec-1700s') as HTMLElement;
+      const sec1800s = container.querySelector('#sec-1800s') as HTMLElement;
+      const sec1900s = container.querySelector('#sec-1900s') as HTMLElement;
+
+      let navTop = 58;
+      vi.spyOn(nav, 'getBoundingClientRect').mockImplementation(() => makeRect(navTop, 0, 390, 44));
+
+      let top1700 = 400;
+      let top1800 = 1200;
+      let top1900 = 2000;
+      vi.spyOn(sec1700s, 'getBoundingClientRect').mockImplementation(() => makeRect(top1700, 0, 390, 700));
+      vi.spyOn(sec1800s, 'getBoundingClientRect').mockImplementation(() => makeRect(top1800, 0, 390, 700));
+      vi.spyOn(sec1900s, 'getBoundingClientRect').mockImplementation(() => makeRect(top1900, 0, 390, 700));
+
+      // Downward jump past topbar-hide threshold: offset = jumpStripHeight (44) + 12 = 56 -> top = 1200 - 56 = 1144.
+      act(() => {
+        links[1]?.click();
+      });
+      expect(windowScrollToSpy).toHaveBeenLastCalledWith(expect.objectContaining({ top: 1144 }));
+
+      // Simulate landing with topbar hidden (nav docked at top=0, bottom=44, threshold=68) and sec-1800s at rect.top=56.
+      document.documentElement.dataset['topbarHidden'] = 'true';
+      navTop = 0;
+      setWindowScroll(1144, 844, 3200);
+      top1700 = 400 - 1144;
+      top1800 = 56;
+      top1900 = 2000 - 1144;
+      act(() => {
+        window.dispatchEvent(new Event('scrollend'));
+        window.dispatchEvent(new Event('scroll'));
+      });
+      expect(links[1]?.getAttribute('aria-current')).toBe('location');
+
+      // Upward jump to 1700s (docTop = 400): offset = topbarHeight (58) + jumpStripHeight (44) + 12 = 114 -> top = 286.
+      act(() => {
+        links[0]?.click();
+      });
+      expect(windowScrollToSpy).toHaveBeenLastCalledWith(expect.objectContaining({ top: 286 }));
+
+      const here = dirname(fileURLToPath(import.meta.url));
+      const css = readFileSync(resolve(here, 'DirectoryJumpStrip.module.css'), 'utf8');
+      expect(css).toContain('padding-block: 0;');
+      expect(css).toContain('margin-bottom: -1px;');
+      expect(css).toContain('gap: 0;');
+      expect(css).toContain('padding-inline: 4px;');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalInnerWidth });
+      document.documentElement.style.removeProperty('--topbar-height');
+      delete document.documentElement.dataset['topbarHidden'];
+      rafSpy.mockRestore();
+      window.scrollTo = originalWindowScrollTo;
+    }
+  });
 });

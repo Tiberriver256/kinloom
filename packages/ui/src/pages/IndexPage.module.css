@@ -1,10 +1,10 @@
 /* ==========================================================================
    Page 1: Paper & Ink Family Folio Index (/)
    ========================================================================== */
-@keyframes index-filters-popover-enter {
+@keyframes index-filters-sheet-enter {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(16px);
   }
   to {
     opacity: 1;
@@ -199,9 +199,6 @@
   gap: 8px 12px;
 }
 
-.index-filter-bar:global(.is-filters-open) {
-  z-index: 40;
-}
 
 .index-filter-actions {
   display: flex;
@@ -455,6 +452,10 @@
 /* Directory Sections — virtualize offscreen groups for 60fps scroll on 500+ person archives */
 .index-directory-section {
   scroll-margin-top: calc(var(--shell-chrome-offset, var(--topbar-height)) + 56px);
+}
+
+:global(html[data-topbar-hidden="true"]) .index-directory-section {
+  scroll-margin-top: 64px;
 }
 
 .index-directory-section:global(.is-virtualized):not(:first-of-type) {
@@ -1232,10 +1233,9 @@
   }
 
   .index-filter-bar .index-toolbar-primary button.index-filters-toggle-btn:global(.active) {
-    background: var(--surface-header);
-    border-color: var(--surface-header);
-    border-bottom: 1px solid var(--surface-header);
-    color: var(--text-inverse);
+    border-color: var(--accent-primary);
+    background: var(--surface-linen);
+    color: var(--surface-header);
   }
 
   .index-filters-badge {
@@ -1259,11 +1259,11 @@
     .index-toolbar-primary
     button.index-filters-toggle-btn:global(.active)
     .index-filters-badge {
-    background: var(--surface-card);
-    color: var(--surface-header);
+    background: var(--accent-primary);
+    color: var(--text-inverse);
   }
 
-  /* Collapsible mobile Filters popover — concentric R_outer (12px) = R_inner (4px) + padding (8px) */
+  /* Mobile Filters fixed bottom sheet */
   .index-filters-panel {
     display: none;
   }
@@ -1272,12 +1272,9 @@
     display: block;
     position: fixed;
     inset: 0;
-    z-index: 35;
-    background: var(--backdrop-drawer, rgba(0, 0, 0, 0.28));
-  }
-
-  :global(html[data-theme="dark"]) .index-filters-backdrop {
-    background: var(--backdrop-drawer, rgba(0, 0, 0, 0.5));
+    z-index: 45;
+    background: var(--backdrop-drawer);
+    touch-action: none;
   }
 
   .index-filters-panel:global(.is-open) {
@@ -1285,21 +1282,24 @@
     flex-direction: column;
     align-items: stretch;
     gap: 10px;
-    position: absolute;
-    top: calc(100% + 6px);
-    left: -16px;
-    right: -16px;
-    z-index: 42;
-    padding: 10px 16px;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    top: auto;
+    z-index: 50;
+    padding: 14px 16px calc(16px + env(safe-area-inset-bottom, 0px));
     background: var(--surface-card);
     border: var(--border-width-thin) solid var(--border-decorative);
-    border-radius: var(--radius-sheet);
-    box-shadow: var(--shadow-active);
-    max-height: calc(100dvh - 180px);
+    border-inline: none;
+    border-bottom: none;
+    border-radius: var(--radius-panel, var(--radius-sheet)) var(--radius-panel, var(--radius-sheet)) 0 0;
+    box-shadow: var(--shadow-dock, var(--shadow-active));
+    max-height: min(82dvh, calc(100dvh - 64px));
     overflow-y: auto;
     overscroll-behavior: contain;
-    transform-origin: top right;
-    animation: index-filters-popover-enter 140ms cubic-bezier(0.16, 1, 0.3, 1);
+    transform-origin: bottom center;
+    animation: index-filters-sheet-enter 180ms cubic-bezier(0.16, 1, 0.3, 1);
   }
 
   .index-filters-sheet-header {
@@ -1324,11 +1324,11 @@
   .index-filters-sheet-close {
     min-height: var(--control-height-touch);
     min-width: var(--control-height-touch);
-    padding: 0 12px;
+    padding: 0 14px;
     border-radius: var(--radius-control);
-    border: none;
-    background: var(--surface-linen);
-    color: var(--surface-header);
+    border: var(--border-width-thin) solid var(--border-action-primary);
+    background: var(--surface-action-primary);
+    color: var(--text-on-action-primary);
     font-family: var(--font-ui);
     font-size: var(--text-xs);
     font-weight: 600;

@@ -853,8 +853,60 @@ describe('IndexPage People Directory (#65)', () => {
     const css = readFileSync(resolve(here, 'IndexPage.module.css'), 'utf8');
     expect(css).toContain(':global(html[data-theme="dark"]) .index-view-btn:global(.is-active)');
     expect(css).toContain('.index-directory-section:global(.is-virtualized):not(:first-of-type)');
+    expect(css).toContain(':global(html[data-topbar-hidden="true"]) .index-directory-section');
+    expect(css).toContain('scroll-margin-top: 64px;');
     expect(css).toContain('.index-filters-backdrop');
-    expect(css).toContain('left: -16px;');
-    expect(css).toContain('right: -16px;');
+    expect(css).toContain('z-index: 45;');
+    expect(css).toContain('touch-action: none;');
+    expect(css).toContain('position: fixed;');
+    expect(css).toContain('bottom: 0;');
+    expect(css).toContain('z-index: 50;');
+    expect(css).toContain('border-inline: none;');
+    expect(css).toContain('border-bottom: none;');
+  });
+
+  it('locks html and body scroll while the mobile Filters bottom sheet is open (<= 768px) and restores on close', () => {
+    const originalInnerWidth = window.innerWidth;
+    const config = parseKinloomConfig({
+      site: { title: 'Alder Archive', familyName: 'Alder', gedcomSourceName: 'ALDER' },
+    });
+    const people: Person[] = [
+      makePerson({ id: 'p1', full_name: 'Alice Alder', birth_year: 1750, death_year: 1810 }),
+    ];
+
+    try {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+      document.documentElement.style.overflow = '';
+      document.body.style.overflow = '';
+
+      const container = mountElement(
+        <MemoryRouter initialEntries={['/']}>
+          <ArchiveProvider siteConfig={config} initialBundle={makeBundle(people)}>
+            <IndexPage />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+
+      const filtersToggle = container.querySelector<HTMLButtonElement>('.index-filters-toggle-btn');
+      expect(document.documentElement.style.overflow).toBe('');
+      expect(document.body.style.overflow).toBe('');
+
+      act(() => {
+        filtersToggle?.click();
+      });
+      expect(document.documentElement.style.overflow).toBe('hidden');
+      expect(document.body.style.overflow).toBe('hidden');
+
+      const doneBtn = container.querySelector<HTMLButtonElement>('.index-filters-sheet-close');
+      act(() => {
+        doneBtn?.click();
+      });
+      expect(document.documentElement.style.overflow).toBe('');
+      expect(document.body.style.overflow).toBe('');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalInnerWidth });
+      document.documentElement.style.overflow = '';
+      document.body.style.overflow = '';
+    }
   });
 });
