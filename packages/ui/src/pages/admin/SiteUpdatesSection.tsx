@@ -627,7 +627,7 @@ export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
                     return (
                       <Fragment key={cp.checkpoint_id}>
                         <tr>
-                          <td>
+                          <td className={cx(styles, 'updates-primary-cell')}>
                             <strong translate="no">
                               v{cp.from_version} → v{cp.target_version}
                             </strong>
@@ -652,13 +652,13 @@ export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
                               </button>
                             </span>
                           </td>
-                          <td className={cx(styles, 'is-num')} translate="no">
+                          <td data-label="Revision" className={cx(styles, 'is-num')} translate="no">
                             r{cp.head_revision_id}
                           </td>
-                          <td className={cx(styles, 'is-num')} translate="no">
+                          <td data-label="Entities" className={cx(styles, 'is-num')} translate="no">
                             {cp.entity_count.toLocaleString('en-US')}
                           </td>
-                          <td>
+                          <td data-label="Backup Snapshot">
                             <span
                               className={cx(styles, 'updates-checkpoint-meta')}
                               translate="no"

@@ -97,7 +97,7 @@ export const MembersSection: React.FC<MembersSectionProps> = ({
                       {user.role === 'admin' ? 'Admin' : 'Editor'}
                     </span>
                   </td>
-                  <td className={cx(navStyles, 'admin-date-cell')} translate="no">
+                  <td data-label="Added" className={cx(navStyles, 'admin-date-cell')} translate="no">
                     <time dateTime={user.added_at} title={user.added_at}>
                       {formatTabularIsoDate(user.added_at, false)}
                     </time>

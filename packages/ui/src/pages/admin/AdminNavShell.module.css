@@ -360,6 +360,7 @@
     scrollbar-width: none;
     scroll-padding-inline: var(--admin-nav-fade-size);
     padding: 6px 8px;
+    gap: 4px;
   }
 
   .admin-nav-bar::-webkit-scrollbar {
@@ -411,7 +412,8 @@
 
   .admin-nav-tab {
     flex: 0 0 auto;
-    padding: 8px 12px;
+    padding: 8px 10px;
+    gap: 4px;
   }
 
   .admin-id-copy-btn {
@@ -448,6 +450,7 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
+    justify-content: flex-start;
     gap: 8px 12px;
     padding: 14px 12px;
     border-bottom: var(--border-width-thin) solid var(--border-decorative);
@@ -466,6 +469,21 @@
     background: transparent;
   }
 
+  .admin-table tbody td[data-label] {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    text-align: left;
+  }
+
+  .admin-table tbody td[data-label]::before {
+    content: attr(data-label) ":";
+    font-family: var(--font-ui);
+    font-size: var(--text-2xs);
+    font-weight: 600;
+    color: var(--text-secondary);
+  }
+
   .admin-primary-cell {
     flex: 1 1 100%;
     min-width: 0;
@@ -479,6 +497,19 @@
     flex: 1 0 auto;
     margin-left: auto;
     text-align: right;
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+  }
+
+  .admin-table tbody td.is-actions:has(.admin-confirm-stack) {
+    flex: 1 1 100%;
+    margin-left: 0;
+    text-align: left;
+  }
+
+  .admin-action-cluster {
+    flex-wrap: wrap;
   }
 
   .admin-confirm-stack {
@@ -489,6 +520,8 @@
   .admin-confirm-consequence {
     text-align: left;
     max-width: none;
+    width: 100%;
+    overflow-wrap: break-word;
   }
 }
 

@@ -399,12 +399,20 @@ describe('AdminPage structured tab navigation & URL state (#128)', () => {
       });
       expect(navBar?.getAttribute('data-stuck')).toBe('true');
 
-      // Switching tabs while scrolled down scrolls back up to the top of the tab bar
+      // Switching tabs while scrolled down scrolls back up to the top of the tab bar with topbar clearance
       const updatesTab = c.querySelector<HTMLButtonElement>('#admin-tab-updates');
       act(() => {
         updatesTab?.click();
       });
-      expect(windowScrollToSpy).toHaveBeenCalledWith(expect.objectContaining({ top: 300 }));
+      expect(windowScrollToSpy).toHaveBeenCalledWith(expect.objectContaining({ top: 292 }));
+
+      // When the full topbar height is present, targetScrollY offsets by fullTopbarHeight + 8px
+      document.documentElement.style.setProperty('--topbar-height', '58px');
+      const pluginsTab = c.querySelector<HTMLButtonElement>('#admin-tab-plugins');
+      act(() => {
+        pluginsTab?.click();
+      });
+      expect(windowScrollToSpy).toHaveBeenLastCalledWith(expect.objectContaining({ top: 234 }));
 
       const here = dirname(fileURLToPath(import.meta.url));
       const css = readFileSync(resolve(here, 'AdminNavShell.module.css'), 'utf8');
@@ -413,6 +421,7 @@ describe('AdminPage structured tab navigation & URL state (#128)', () => {
       expect(css).toContain('margin-inline: -16px;');
       expect(css).toContain('@media (max-width: 680px)');
     } finally {
+      document.documentElement.style.removeProperty('--topbar-height');
       rafSpy.mockRestore();
       window.scrollTo = originalScrollTo;
       Object.defineProperty(window, 'scrollY', { configurable: true, value: 0 });

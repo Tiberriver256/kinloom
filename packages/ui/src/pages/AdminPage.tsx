@@ -229,9 +229,24 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
               ? Number.parseFloat(window.getComputedStyle(navBar).top)
               : 0;
           const stickyTop = Number.isFinite(computedTop) ? computedTop : 0;
+          const rootTopbarVar =
+            typeof document !== 'undefined' && typeof window.getComputedStyle === 'function'
+              ? Number.parseFloat(
+                  window.getComputedStyle(document.documentElement).getPropertyValue('--topbar-height')
+                )
+              : Number.NaN;
+          const headerEl =
+            typeof document !== 'undefined' ? document.querySelector<HTMLElement>('header') : null;
+          const headerHeight = headerEl ? headerEl.getBoundingClientRect().height : 0;
+          const fullTopbarHeight = Math.max(
+            stickyTop,
+            Number.isFinite(rootTopbarVar) ? rootTopbarVar : 0,
+            Number.isFinite(headerHeight) ? headerHeight : 0
+          );
           const sentinelTop = sentinel.getBoundingClientRect().top;
-          if (sentinelTop < stickyTop) {
-            const targetScrollY = Math.max(0, Math.round(sentinelTop + window.scrollY - stickyTop));
+          if (sentinelTop < fullTopbarHeight) {
+            const sentinelAbsTop = sentinelTop + window.scrollY;
+            const targetScrollY = Math.max(0, Math.round(sentinelAbsTop - fullTopbarHeight - 8));
             window.scrollTo({ top: targetScrollY, behavior: scrollBehaviorForMotion() });
           }
         }

@@ -85,6 +85,9 @@ export const AdminDocsSection: React.FC<AdminDocsSectionProps> = ({
     [mergedDocs, kindFilter, query]
   );
 
+  const coreDocs = useMemo(() => filteredDocs.filter((item) => item.kind === 'core'), [filteredDocs]);
+  const pluginDocs = useMemo(() => filteredDocs.filter((item) => item.kind !== 'core'), [filteredDocs]);
+
   const activeDoc = useMemo(() => {
     if (filteredDocs.length === 0) {
       return null;
@@ -189,11 +192,24 @@ export const AdminDocsSection: React.FC<AdminDocsSectionProps> = ({
                     setSelectedId(e.target.value);
                   }}
                 >
-                  {filteredDocs.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.title} ({getAdminDocKindLabel(item.kind)})
-                    </option>
-                  ))}
+                  {coreDocs.length > 0 && (
+                    <optgroup label="Core Guides">
+                      {coreDocs.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.title}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {pluginDocs.length > 0 && (
+                    <optgroup label="Plugins">
+                      {pluginDocs.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.title}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
                 </select>
               </label>
 

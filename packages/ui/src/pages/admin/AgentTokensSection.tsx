@@ -217,7 +217,7 @@ export const AgentTokensSection: React.FC<AgentTokensSectionProps> = ({
                       )}
                     </span>
                   </td>
-                  <td>
+                  <td data-label="Scope">
                     <span
                       className={joinClasses(
                         cx(wikiPanelStyles, 'wiki-batch-chip'),
@@ -248,7 +248,7 @@ export const AgentTokensSection: React.FC<AgentTokensSectionProps> = ({
                       </span>
                     )}
                   </td>
-                  <td className={cx(navStyles, 'admin-date-cell')} translate="no">
+                  <td data-label="Created" className={cx(navStyles, 'admin-date-cell')} translate="no">
                     <time dateTime={tok.created_at} title={tok.created_at}>
                       {formatTabularIsoDate(tok.created_at, false)}
                     </time>

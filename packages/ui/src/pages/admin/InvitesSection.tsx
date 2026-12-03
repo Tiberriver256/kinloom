@@ -229,10 +229,10 @@ export const InvitesSection: React.FC<InvitesSectionProps> = ({
                       </span>
                     )}
                   </td>
-                  <td className={cx(navStyles, 'is-num')} translate="no">
+                  <td data-label="Uses" className={cx(navStyles, 'is-num')} translate="no">
                     {inv.uses.toLocaleString('en-US')}
                   </td>
-                  <td className={cx(navStyles, 'admin-date-cell')} translate="no">
+                  <td data-label="Expires" className={cx(navStyles, 'admin-date-cell')} translate="no">
                     {inv.expires_at ? (
                       <time dateTime={inv.expires_at} title={inv.expires_at}>
                         {formatTabularIsoDate(inv.expires_at, false)}
