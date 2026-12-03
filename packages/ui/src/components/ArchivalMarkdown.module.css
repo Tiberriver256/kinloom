@@ -151,10 +151,12 @@
   cursor: pointer;
 }
 
-.citation-popover-close:hover {
-  background: var(--surface-linen);
-  border-color: var(--border-decorative);
-  color: var(--text-primary);
+@media (hover: hover) and (pointer: fine) {
+  .citation-popover-close:hover {
+    background: var(--surface-linen);
+    border-color: var(--border-decorative);
+    color: var(--text-primary);
+  }
 }
 
 .citation-popover-body {
@@ -206,9 +208,11 @@
     background-color 0.14s ease;
 }
 
-.citation-popover-media-btn:hover {
-  border-color: var(--border-control);
-  background: var(--surface-muted);
+@media (hover: hover) and (pointer: fine) {
+  .citation-popover-media-btn:hover {
+    border-color: var(--border-control);
+    background: var(--surface-muted);
+  }
 }
 
 .citation-popover-media-frame {
@@ -291,9 +295,11 @@
     border-color 0.12s ease;
 }
 
-.citation-popover-inspect-btn:hover {
-  background: var(--surface-linen);
-  border-color: var(--surface-header);
+@media (hover: hover) and (pointer: fine) {
+  .citation-popover-inspect-btn:hover {
+    background: var(--surface-linen);
+    border-color: var(--surface-header);
+  }
 }
 
 @media (pointer: coarse), (max-width: 768px) {

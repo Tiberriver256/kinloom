@@ -92,6 +92,7 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
   const historicalFailedRef = useRef(false);
   const pendingBoundsRef = useRef<[[number, number], [number, number]] | null>(null);
   const programmaticMoveRef = useRef(false);
+  const lastHandledPersonParamRef = useRef<string | null>(null);
   const lastAppliedDateRef = useRef<string | null>(null);
   const prevFilterKeyRef = useRef(`${selectedPersonId}:${selectedEraId}`);
   const cardRef = useRef<HTMLDivElement | null>(null);
@@ -563,16 +564,19 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
       return;
     }
     const personParam = searchParams.get('person');
-    const targetPerson = personParam
-      ? bundle.people.find(
-          (person) =>
-            (person.slug === personParam || person.id === personParam) &&
-            (!person.is_living || person.full_name !== 'Living')
-        )
-      : undefined;
-    if (targetPerson && selectedPersonId !== targetPerson.id) {
-      setSelectedPersonId(targetPerson.id);
-      return;
+    if (personParam !== lastHandledPersonParamRef.current) {
+      lastHandledPersonParamRef.current = personParam;
+      const targetPerson = personParam
+        ? bundle.people.find(
+            (person) =>
+              (person.slug === personParam || person.id === personParam) &&
+              (!person.is_living || person.full_name !== 'Living')
+          )
+        : undefined;
+      if (targetPerson && selectedPersonId !== targetPerson.id) {
+        setSelectedPersonId(targetPerson.id);
+        return;
+      }
     }
     const placeSlug = searchParams.get('place');
     const targetPlace = placeSlug ? placesBySlug.get(placeSlug) : undefined;

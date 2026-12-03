@@ -80,3 +80,9 @@
     align-items: center;
   }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .kinloom-footer-link {
+    transition: none;
+  }
+}

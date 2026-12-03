@@ -764,6 +764,14 @@
     display: flex;
   }
 
+  :global(html:has([data-testid="mobile-menu-scrim"])) .topbar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 60;
+  }
+
   .topbar-mobile-scrim {
     display: block;
     position: fixed;
@@ -872,6 +880,7 @@
   .topbar-utility-btn,
   .topbar-theme-btn,
   .topbar-mobile-icon-btn,
+  .topbar-canvas-reveal-btn,
   .topbar-quiet-reset-summary::after,
   .year-readout {
     transition: none;
@@ -879,7 +888,8 @@
 
   .topbar-utility-btn:active,
   .topbar-theme-btn:active,
-  .topbar-mobile-icon-btn:active {
+  .topbar-mobile-icon-btn:active,
+  .topbar-canvas-reveal-btn:active {
     transform: none;
   }
 }

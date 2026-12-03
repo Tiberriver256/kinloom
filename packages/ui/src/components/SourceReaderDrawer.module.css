@@ -575,12 +575,18 @@
   .source-reader-panel:global(.source-reader-wide) {
     width: 100vw;
     border-left: none;
-    padding: 14px 14px calc(18px + env(safe-area-inset-bottom, 0px));
+    padding: 0 14px calc(18px + env(safe-area-inset-bottom, 0px));
     gap: 8px;
   }
 
   .source-reader-panel :global(.drawer-top) {
-    padding-bottom: 8px;
+    position: sticky;
+    top: 0;
+    z-index: 4;
+    background: var(--surface-card);
+    margin: 0 -14px;
+    padding: calc(14px + env(safe-area-inset-top, 0px)) 14px 8px;
+    border-bottom: var(--border-width-thin) solid var(--border-decorative);
   }
 
   .source-reader-panel :global(.drawer-top) h2,

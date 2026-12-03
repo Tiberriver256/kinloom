@@ -1331,3 +1331,11 @@
     padding: 0 6px;
   }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  :global(.tree-page-roll) .tree-toolbar-shell,
+  :global(.tree-page-diagram) .tree-toolbar-shell,
+  :global(.tree-page-loom) .tree-toolbar-shell {
+    transition: none;
+  }
+}

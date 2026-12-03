@@ -1,7 +1,7 @@
 import type { Person } from '@kinloom/core';
 import { buildPersonThumbMap, findKinshipPath } from '@kinloom/core';
 import type React from 'react';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { EmptyStateNotice, PersonPortrait } from '../components/Atoms.js';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
@@ -235,6 +235,12 @@ export const KinshipPage: React.FC = () => {
   );
 
   useHorizontalScrollFade(examplesRailRef, visiblePresetsKey);
+
+  useEffect(() => {
+    if (examplesRailRef.current && visiblePresetsKey) {
+      examplesRailRef.current.scrollLeft = 0;
+    }
+  }, [visiblePresetsKey]);
 
   const syncPairToUrl = useCallback(
     (nextFromId: string, nextToId: string) => {

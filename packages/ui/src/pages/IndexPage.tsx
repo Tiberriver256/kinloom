@@ -751,6 +751,13 @@ export const IndexPage: React.FC = () => {
 
                 <div
                   id={filtersPanelId}
+                  {...(mobileFiltersOpen
+                    ? {
+                        role: 'dialog' as const,
+                        'aria-modal': 'true' as const,
+                        'aria-labelledby': `${filtersPanelId}-title`,
+                      }
+                    : {})}
                   className={cx(
                     indexStyles,
                     `index-filters-panel${mobileFiltersOpen ? ' is-open' : ''}${showBranchSelector ? ' has-branch-select' : ''}`
@@ -759,7 +766,12 @@ export const IndexPage: React.FC = () => {
                   data-photo-saturated={model.isPhotoFilterSaturated ? 'true' : 'false'}
                 >
                   <div className={cx(indexStyles, 'index-filters-sheet-header')}>
-                    <span className={cx(indexStyles, 'index-filters-sheet-title')}>Filter archive</span>
+                    <span
+                      id={`${filtersPanelId}-title`}
+                      className={cx(indexStyles, 'index-filters-sheet-title')}
+                    >
+                      Filter archive
+                    </span>
                     <button
                       type="button"
                       className={cx(indexStyles, 'index-filters-sheet-close')}

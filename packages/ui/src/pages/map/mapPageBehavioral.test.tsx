@@ -545,6 +545,7 @@ describe('MapPage behavioral migration journey flows, URL sync, optical Play ico
       expect(container.querySelector('[data-testid="map-url"]')?.textContent).toContain('person=henry-alder');
       setSelectValue(personSelect, 'all');
       await flushUi();
+      expect(personSelect.value).toBe('all');
     }
 
     // Off-axis pointer-capture scrubbing on range input (clientY drifts -250px vertically without dropping!)
@@ -586,7 +587,7 @@ describe('MapPage behavioral migration journey flows, URL sync, optical Play ico
         );
       });
       await flushUi();
-      expect(container.querySelector('[data-testid="map-url"]')?.textContent).toContain('year=1910');
+      expect(container.querySelector('[data-testid="map-url"]')?.textContent).toContain('year=1880');
 
       act(() => {
         slider.dispatchEvent(

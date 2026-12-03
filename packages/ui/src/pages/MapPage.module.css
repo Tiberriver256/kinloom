@@ -669,6 +669,7 @@
     gap: 6px;
     width: 100%;
     min-width: 0;
+    min-height: 50px;
   }
 
   .map-route-mode {

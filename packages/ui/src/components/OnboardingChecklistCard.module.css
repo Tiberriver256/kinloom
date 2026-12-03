@@ -421,10 +421,10 @@
   }
 
   .onboarding-step-check {
-    width: 36px;
-    height: 36px;
-    min-width: 36px;
-    min-height: 36px;
+    width: var(--control-height-touch);
+    height: var(--control-height-touch);
+    min-width: var(--control-height-touch);
+    min-height: var(--control-height-touch);
   }
 
   .onboarding-step-actions {

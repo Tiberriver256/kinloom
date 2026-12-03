@@ -406,17 +406,17 @@
   .source-inspector-panel {
     width: 100vw;
     border-left: none;
-    padding: 14px 16px calc(20px + env(safe-area-inset-bottom, 0px));
+    padding: 0 16px calc(20px + env(safe-area-inset-bottom, 0px));
     gap: 12px;
   }
 
   .source-inspector-top {
     position: sticky;
     top: 0;
-    z-index: 2;
+    z-index: 4;
     background: var(--surface-card);
-    margin: -14px -16px 0;
-    padding: 14px 16px 10px;
+    margin: 0 -16px;
+    padding: calc(14px + env(safe-area-inset-top, 0px)) 16px 10px;
     border-bottom: var(--border-width-thin) solid var(--border-decorative);
   }
 

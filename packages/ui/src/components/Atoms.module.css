@@ -135,10 +135,12 @@
     background-color 0.14s ease;
 }
 
-.ink-link-btn:hover {
-  color: var(--radar-copresence);
-  text-decoration-color: var(--radar-copresence);
-  background: var(--surface-tint-hover);
+@media (hover: hover) and (pointer: fine) {
+  .ink-link-btn:hover {
+    color: var(--radar-copresence);
+    text-decoration-color: var(--radar-copresence);
+    background: var(--surface-tint-hover);
+  }
 }
 
 .ink-link-btn:global(.active) {
@@ -187,9 +189,11 @@
     border-color 0.15s ease;
 }
 
-.coordinate-pill:hover {
-  border-bottom-color: var(--radar-local);
-  color: var(--radar-local);
+@media (hover: hover) and (pointer: fine) {
+  .coordinate-pill:hover {
+    border-bottom-color: var(--radar-local);
+    color: var(--radar-local);
+  }
 }
 
 /* Photographic Print Styling — Crisp Print Mat + Soft Contact Shadow */
@@ -247,8 +251,10 @@
   transition: background-color 0.15s ease;
 }
 
-.wireframe-photo:hover {
-  background: var(--surface-tint-hover);
+@media (hover: hover) and (pointer: fine) {
+  .wireframe-photo:hover {
+    background: var(--surface-tint-hover);
+  }
 }
 
 .wireframe-photo-label {
@@ -283,9 +289,11 @@
     transform 0.12s ease;
 }
 
-.avatar-chip:hover {
-  background: var(--surface-card);
-  transform: translateY(-1px);
+@media (hover: hover) and (pointer: fine) {
+  .avatar-chip:hover {
+    background: var(--surface-card);
+    transform: translateY(-1px);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -352,9 +360,11 @@
   text-align: left;
 }
 
-.source-toggle:hover {
-  color: var(--text-primary);
-  border-bottom-color: var(--text-primary);
+@media (hover: hover) and (pointer: fine) {
+  .source-toggle:hover {
+    color: var(--text-primary);
+    border-bottom-color: var(--text-primary);
+  }
 }
 
 .conflict-pill {

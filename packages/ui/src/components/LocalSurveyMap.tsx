@@ -2,6 +2,7 @@ import type { Place } from '@kinloom/core';
 import type React from 'react';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { useHorizontalScrollFade } from '../hooks/useHorizontalScrollFade.js';
 import { cx as cls, joinClasses } from '../lib/cx.js';
 import {
   abbreviateSurveyLabel,
@@ -303,6 +304,9 @@ const LocalSurveyMapComponent: React.FC<LocalSurveyMapProps> = ({
     }
     return items.slice(0, 6);
   }, [markers, edgeIndicators, interactiveMarkerIds, labelPlacement, placedEdgeIds]);
+
+  const nearbyStripRef = useRef<HTMLElement | null>(null);
+  useHorizontalScrollFade(nearbyStripRef, `${center.id}:${nearbyLinks.length}`);
 
   return (
     <div ref={wrapRef} className={cls(surveyMapStyles, 'local-survey-wrap')}>
@@ -628,6 +632,7 @@ const LocalSurveyMapComponent: React.FC<LocalSurveyMapProps> = ({
 
       {!compact && nearbyLinks.length > 0 && (
         <nav
+          ref={nearbyStripRef}
           className={cls(surveyMapStyles, 'local-survey-nearby-strip')}
           aria-label={`Nearby places around ${center.name}`}
         >

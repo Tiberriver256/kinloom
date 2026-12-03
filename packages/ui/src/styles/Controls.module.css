@@ -586,3 +586,15 @@ select.pill-btn optgroup {
     transform: none;
   }
 }
+
+@media (max-width: 768px), (pointer: coarse) {
+  .empty-state-notice-action .pill-btn {
+    min-height: var(--control-height-touch);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pill-btn {
+    transition: none;
+  }
+}

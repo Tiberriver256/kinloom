@@ -23,7 +23,7 @@ const LOOM_COMPACT_BREAKPOINT_PX = 639;
 const LOOM_MOBILE_DRAWER_BREAKPOINT_PX = 768;
 const LOOM_COMPACT_WIDTH = 440;
 const LOOM_COMPACT_HEIGHT = 660;
-const LOOM_TARGET_SCREEN_HIT_RADIUS_PX = 22;
+const LOOM_TARGET_SCREEN_HIT_RADIUS_PX = 24;
 const LOOM_MAX_CLICK_SNAP_SCREEN_PX = 28;
 const LOOM_LABEL_MIN_LEFT_X = 68;
 const LOOM_LABEL_RIGHT_MARGIN = 12;
@@ -673,7 +673,7 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
   const hitRadius = Math.max(
     8,
     Math.min(
-      28,
+      34,
       Math.round((LOOM_TARGET_SCREEN_HIT_RADIUS_PX / Math.max(0.35, effectiveRenderedScale)) * 10) / 10
     )
   );

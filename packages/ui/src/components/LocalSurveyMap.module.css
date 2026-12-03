@@ -132,9 +132,34 @@
     -webkit-overflow-scrolling: touch;
     max-width: 100%;
     gap: 6px;
-    padding-right: 24px;
-    mask-image: linear-gradient(to right, black 86%, transparent 100%);
-    -webkit-mask-image: linear-gradient(to right, black 86%, transparent 100%);
+    padding-right: 12px;
+  }
+
+  .local-survey-nearby-strip:global(.is-scrollable-end) {
+    mask-image: linear-gradient(to right, black calc(100% - 24px), transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, black calc(100% - 24px), transparent 100%);
+  }
+
+  .local-survey-nearby-strip:global(.is-scrollable-start) {
+    mask-image: linear-gradient(to right, transparent 0, black 24px);
+    -webkit-mask-image: linear-gradient(to right, transparent 0, black 24px);
+  }
+
+  .local-survey-nearby-strip:global(.is-scrollable-start):global(.is-scrollable-end) {
+    mask-image: linear-gradient(
+      to right,
+      transparent 0,
+      black 24px,
+      black calc(100% - 24px),
+      transparent 100%
+    );
+    -webkit-mask-image: linear-gradient(
+      to right,
+      transparent 0,
+      black 24px,
+      black calc(100% - 24px),
+      transparent 100%
+    );
   }
 
   .local-survey-nearby-strip::-webkit-scrollbar {
