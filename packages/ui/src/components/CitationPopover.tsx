@@ -275,13 +275,25 @@ export const CitationPopover: React.FC<CitationPopoverProps> = ({
   }, [reposition, source.id, mediaUrl, imageFailed]);
 
   useEffect(() => {
-    window.addEventListener('scroll', reposition, { capture: true, passive: true });
+    const handleScroll = (): void => {
+      const anchorRect = anchorEl.getBoundingClientRect();
+      const viewportHeight = window.innerHeight || 768;
+      if (
+        (anchorRect.width > 0 || anchorRect.height > 0) &&
+        (anchorRect.bottom < 0 || anchorRect.top > viewportHeight)
+      ) {
+        onClose();
+        return;
+      }
+      reposition();
+    };
+    window.addEventListener('scroll', handleScroll, { capture: true, passive: true });
     window.addEventListener('resize', reposition, { passive: true });
     return (): void => {
-      window.removeEventListener('scroll', reposition, true);
+      window.removeEventListener('scroll', handleScroll, true);
       window.removeEventListener('resize', reposition);
     };
-  }, [reposition]);
+  }, [anchorEl, onClose, reposition]);
 
   const citation = buildLibrarianCitation(source);
   const safeExternalUrl = citation.url && SAFE_EXTERNAL_URL_RE.test(citation.url) ? citation.url : null;

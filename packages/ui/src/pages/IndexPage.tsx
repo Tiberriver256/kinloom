@@ -407,6 +407,9 @@ export const IndexPage: React.FC = () => {
       return undefined;
     }
     const onPointerDown = (e: MouseEvent): void => {
+      if (e.target instanceof Element && e.target.closest('[data-filters-backdrop="true"]')) {
+        return;
+      }
       if (filterShellRef.current && e.target instanceof Node && !filterShellRef.current.contains(e.target)) {
         setMobileFiltersOpen(false);
       }
@@ -669,7 +672,11 @@ export const IndexPage: React.FC = () => {
             {mobileFiltersOpen && (
               <div
                 className={cx(indexStyles, 'index-filters-backdrop')}
+                data-filters-backdrop="true"
                 aria-hidden="true"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                }}
                 onClick={() => {
                   setMobileFiltersOpen(false);
                 }}

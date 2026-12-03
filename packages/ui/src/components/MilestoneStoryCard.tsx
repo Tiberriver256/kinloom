@@ -99,7 +99,7 @@ export const MilestoneStoryCard: React.FC<{
         />
       </div>
 
-      {isActive && alsoHere.length > 0 && onPivotPerson && (
+      {alsoHere.length > 0 && onPivotPerson && (
         <details className={cx(milestoneStyles, 'also-here')}>
           <summary>
             <span className={cx(milestoneStyles, 'also-here-chevron')} aria-hidden="true">

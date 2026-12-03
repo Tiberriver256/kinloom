@@ -317,6 +317,15 @@
     margin: 0 -13px;
   }
 
+  .archival-footnote-ref:global(.is-active),
+  .archival-footnote-ref:global(.is-marginalia-highlighted) {
+    background: transparent;
+    border-color: transparent;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    color: var(--surface-header);
+  }
+
   .archival-footnote-ref::after {
     content: "";
     position: absolute;

@@ -103,6 +103,7 @@ dialog:global(.global-search-backdrop)::after {
   font-size: var(--text-base);
   font-weight: 500;
   color: var(--text-primary);
+  overflow-wrap: anywhere;
 }
 
 .global-search-empty-hint {
