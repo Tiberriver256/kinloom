@@ -1425,11 +1425,25 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .index-filter-bar .index-toolbar-primary button.index-filters-toggle-btn {
+  .index-filters-panel:global(.is-open) {
+    animation: none;
+  }
+
+  .index-filter-bar .index-toolbar-primary button.index-filters-toggle-btn,
+  .index-view-btn,
+  .index-media-filter-btn,
+  .index-clear-btn,
+  .index-filters-sheet-close,
+  .index-add-person-btn {
     transition: none;
   }
 
-  .index-filter-bar .index-toolbar-primary button.index-filters-toggle-btn:active:not(:disabled) {
+  .index-filter-bar .index-toolbar-primary button.index-filters-toggle-btn:active:not(:disabled),
+  .index-view-btn:active:not(:disabled),
+  .index-media-filter-btn:active:not(:disabled),
+  .index-clear-btn:active:not(:disabled),
+  .index-filters-sheet-close:active:not(:disabled),
+  .index-add-person-btn:active:not(:disabled) {
     transform: none;
   }
 }

@@ -29,7 +29,7 @@ const LOOM_LABEL_MIN_LEFT_X = 68;
 const LOOM_LABEL_RIGHT_MARGIN = 12;
 const LOOM_LABEL_GAP_X = 10;
 const LOOM_LABEL_PAD_X = 6;
-const LOOM_DOT_OBSTACLE_RADIUS = 10;
+const LOOM_DOT_OBSTACLE_RADIUS = 12;
 
 interface RectBox {
   readonly x0: number;
@@ -46,7 +46,7 @@ interface LabelCandidate {
 }
 
 function rectsOverlap(a: RectBox, b: RectBox): boolean {
-  return a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+  return a.x0 < b.x1 && a.x1 > b.x0 && a.y0 - 2 < b.y1 && a.y1 + 2 > b.y0;
 }
 
 function boxCollidesWithOtherDot(
@@ -133,38 +133,41 @@ function refineLoomLabelPlacements(params: {
 
     const dyCandidates = needsRestingOffset
       ? node.y > 54
-        ? [-20, 20, -38, 38, -56, 56, 0]
-        : [20, -20, 38, -38, 56, -56, 0]
-      : [0, -18, 18, -36, 36, -54, 54, -72, 72];
+        ? [-22, 22, -44, 44, -66, 66, 0]
+        : [22, -22, 44, -44, 66, -66, 0]
+      : [0, -22, 22, -44, 44, -66, 66, -88, 88, -110, 110, -132, 132, -154, 154];
+    const gapXCandidates = [LOOM_LABEL_GAP_X, LOOM_LABEL_GAP_X + 16];
 
     let chosen: LabelCandidate | null = null;
     let fallbackNoBoxOverlap: LabelCandidate | null = null;
 
-    outer: for (const dy of dyCandidates) {
-      const candY = Math.round(Math.max(minY, Math.min(maxY, node.y + dy)) * 10) / 10;
-      for (const side of sideOrder) {
-        const candX = side === 'start' ? node.x + LOOM_LABEL_GAP_X : node.x - LOOM_LABEL_GAP_X;
-        const candBoxX =
-          side === 'start' ? candX - LOOM_LABEL_PAD_X / 2 : candX - placement.width + LOOM_LABEL_PAD_X / 2;
-        if (candBoxX < LOOM_LABEL_MIN_LEFT_X || candBoxX + placement.width > maxRightX) {
-          continue;
-        }
-        const candBoxY = candY - placement.height / 2;
-        const candBox: RectBox = {
-          x0: candBoxX,
-          y0: candBoxY,
-          x1: candBoxX + placement.width,
-          y1: candBoxY + placement.height,
-        };
-        if (placedBoxes.some((existing) => rectsOverlap(existing, candBox))) {
-          continue;
-        }
-        if (!fallbackNoBoxOverlap) {
-          fallbackNoBoxOverlap = { x: candX, y: candY, textAnchor: side, box: candBox };
-        }
-        if (!boxCollidesWithOtherDot(candBox, pid, nodes)) {
-          chosen = { x: candX, y: candY, textAnchor: side, box: candBox };
-          break outer;
+    outer: for (const gapX of gapXCandidates) {
+      for (const dy of dyCandidates) {
+        const candY = Math.round(Math.max(minY, Math.min(maxY, node.y + dy)) * 10) / 10;
+        for (const side of sideOrder) {
+          const candX = side === 'start' ? node.x + gapX : node.x - gapX;
+          const candBoxX =
+            side === 'start' ? candX - LOOM_LABEL_PAD_X / 2 : candX - placement.width + LOOM_LABEL_PAD_X / 2;
+          if (candBoxX < LOOM_LABEL_MIN_LEFT_X || candBoxX + placement.width > maxRightX) {
+            continue;
+          }
+          const candBoxY = candY - placement.height / 2;
+          const candBox: RectBox = {
+            x0: candBoxX,
+            y0: candBoxY,
+            x1: candBoxX + placement.width,
+            y1: candBoxY + placement.height,
+          };
+          if (placedBoxes.some((existing) => rectsOverlap(existing, candBox))) {
+            continue;
+          }
+          if (!fallbackNoBoxOverlap) {
+            fallbackNoBoxOverlap = { x: candX, y: candY, textAnchor: side, box: candBox };
+          }
+          if (!boxCollidesWithOtherDot(candBox, pid, nodes)) {
+            chosen = { x: candX, y: candY, textAnchor: side, box: candBox };
+            break outer;
+          }
         }
       }
     }

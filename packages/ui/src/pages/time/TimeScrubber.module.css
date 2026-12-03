@@ -766,3 +766,28 @@
     transition: none;
   }
 }
+
+@media (max-width: 420px) {
+  .time-scrubber-wrap {
+    padding: 4px 10px;
+  }
+
+  .time-mobile-dock-bar {
+    gap: 6px;
+  }
+
+  .time-dock-stepper {
+    gap: 4px;
+  }
+
+  .time-dock-year-readout {
+    min-width: 44px;
+    font-size: var(--text-xl);
+  }
+
+  .time-dock-jump-btn {
+    padding: 6px 8px;
+    gap: 4px;
+    min-width: 0;
+  }
+}

@@ -284,9 +284,13 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
       }
       if (hadOpenDialog) {
         hadOpenDialog = false;
+        tracker.lastScrollY = scrollY;
+        tracker.directionAnchorY = scrollY;
+        tracker.lastDirection = 0;
         if (!lastInteractionWasKeyboardRef.current) {
           setHeaderFocused(false);
         }
+        return;
       }
 
       const jumpSentinel = document.querySelector<HTMLElement>(

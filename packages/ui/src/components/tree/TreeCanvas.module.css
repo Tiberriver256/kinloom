@@ -59,6 +59,15 @@
   outline-offset: 2px;
 }
 
+.tree-canvas :global(.tree-diagram-early-chip):focus-visible {
+  outline: none;
+}
+
+.tree-canvas :global(.tree-diagram-early-chip):focus-visible > rect:not(:global(.tree-hit-target)) {
+  stroke: var(--action-focus);
+  stroke-width: 2px;
+}
+
 .tree-canvas:global(.has-selection) :global(.tree-node-card) {
   opacity: 0.16;
 }

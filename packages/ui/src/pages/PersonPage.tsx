@@ -245,6 +245,21 @@ export const PersonPage: React.FC = () => {
     return computeRadarForEvent(bundle, activeEvent, person.id, peopleById, placesById);
   }, [bundle, activeEvent, person, peopleById, placesById]);
 
+  const alsoHereByEventId = useMemo(() => {
+    const map = new Map<string, readonly CoPresenceItem[]>();
+    if (!bundle || !person) {
+      return map;
+    }
+    for (const ev of personEvents) {
+      const evRadar = computeRadarForEvent(bundle, ev, person.id, peopleById, placesById);
+      const items = [...evRadar.coPresenceVisible, ...evRadar.coPresenceOverflow];
+      if (items.length > 0) {
+        map.set(ev.id, items);
+      }
+    }
+    return map;
+  }, [bundle, person, personEvents, peopleById, placesById]);
+
   const handlePivotPerson = useCallback(
     (item: CoPresenceItem) => {
       if (!bundle || !person) {
@@ -538,6 +553,7 @@ export const PersonPage: React.FC = () => {
                 scrubberItems={scrubberItems}
                 placesById={placesById}
                 sourcesById={sourcesById}
+                alsoHereByEventId={alsoHereByEventId}
                 alsoHere={alsoHere}
                 canEdit={capabilities.canEdit}
                 cardRefs={cardRefs}

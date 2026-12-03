@@ -21,6 +21,7 @@ export interface PersonLifeTimelineSectionProps {
   readonly placesById: ReadonlyMap<string, Place>;
   readonly sourcesById: Map<string, SourceRecord>;
   readonly alsoHere: readonly CoPresenceItem[];
+  readonly alsoHereByEventId?: ReadonlyMap<string, readonly CoPresenceItem[]>;
   readonly canEdit: boolean;
   readonly cardRefs: React.RefObject<Map<string, HTMLElement>>;
   readonly onSelectEventId: (eventId: string) => void;
@@ -36,6 +37,7 @@ export const PersonLifeTimelineSection: React.FC<PersonLifeTimelineSectionProps>
   placesById,
   sourcesById,
   alsoHere,
+  alsoHereByEventId,
   canEdit,
   cardRefs,
   onSelectEventId,
@@ -251,7 +253,13 @@ export const PersonLifeTimelineSection: React.FC<PersonLifeTimelineSectionProps>
               place={ev.place_id ? placesById.get(ev.place_id) : undefined}
               isActive={activeEvent?.id === ev.id}
               sourcesById={sourcesById}
-              alsoHere={activeEvent?.id === ev.id ? [...alsoHere] : []}
+              alsoHere={
+                alsoHereByEventId
+                  ? [...(alsoHereByEventId.get(ev.id) ?? [])]
+                  : activeEvent?.id === ev.id
+                    ? [...alsoHere]
+                    : []
+              }
               onPivotPerson={onPivotPerson}
               onSelect={() => {
                 onSelectEventId(ev.id);
