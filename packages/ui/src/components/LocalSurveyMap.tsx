@@ -136,6 +136,35 @@ const LocalSurveyMapComponent: React.FC<LocalSurveyMapProps> = ({
       : MIN_SVG_HIT_RADIUS;
   const pinSeparation = !compact && isNarrow ? hitRadius * 2 + 4 : MIN_INTERACTIVE_PIN_SEPARATION;
 
+  const scaleMiles = scopeMode === 'county' ? 25 : 15;
+  const scaleBarPx = Math.max(
+    28,
+    Math.min(96, Math.round((scaleMiles / Math.max(1, effectiveMaxRadiusMiles)) * (usableH / 2)))
+  );
+  const scaleBarBox = useMemo<SurveyBox | undefined>(
+    () =>
+      compact
+        ? undefined
+        : {
+            x1: 6,
+            x2: Math.min(width - 8, 10 + scaleBarPx + 54),
+            y1: height - 26,
+            y2: height - 2,
+          },
+    [compact, width, height, scaleBarPx]
+  );
+
+  const edgeBadgeExclusionBoxes = useMemo<SurveyBox[]>(() => {
+    const boxes: SurveyBox[] = [{ x1: cx - 14, x2: cx + 14, y1: cy - 14, y2: cy + 14 }];
+    if (scaleBarBox) {
+      boxes.push(scaleBarBox);
+    }
+    for (const m of markers) {
+      boxes.push({ x1: m.x - 10, x2: m.x + 10, y1: m.y - 10, y2: m.y + 10 });
+    }
+    return boxes;
+  }, [cx, cy, markers, scaleBarBox]);
+
   const edgeBadgeLayouts = useMemo(
     () =>
       computeEdgeBadgeLayouts({
@@ -144,8 +173,9 @@ const LocalSurveyMapComponent: React.FC<LocalSurveyMapProps> = ({
         height,
         fontSize: edgeBadgeFontSize,
         compassBox,
+        exclusionBoxes: edgeBadgeExclusionBoxes,
       }),
-    [edgeIndicators, width, height, edgeBadgeFontSize, compassBox]
+    [edgeIndicators, width, height, edgeBadgeFontSize, compassBox, edgeBadgeExclusionBoxes]
   );
 
   const edgeBadgeBoxes = useMemo(() => edgeBadgeLayouts.map((b) => b.box), [edgeBadgeLayouts]);
@@ -191,6 +221,7 @@ const LocalSurveyMapComponent: React.FC<LocalSurveyMapProps> = ({
         centerPlacement,
         edgeBadgeBoxes,
         compassBox,
+        scaleBarBox,
         cx,
         cy,
         width,
@@ -206,6 +237,7 @@ const LocalSurveyMapComponent: React.FC<LocalSurveyMapProps> = ({
       centerPlacement,
       edgeBadgeBoxes,
       compassBox,
+      scaleBarBox,
       cx,
       cy,
       width,
@@ -271,12 +303,6 @@ const LocalSurveyMapComponent: React.FC<LocalSurveyMapProps> = ({
     }
     return items.slice(0, 6);
   }, [markers, edgeIndicators, interactiveMarkerIds, labelPlacement, placedEdgeIds]);
-
-  const scaleMiles = scopeMode === 'county' ? 25 : 15;
-  const scaleBarPx = Math.max(
-    28,
-    Math.min(96, Math.round((scaleMiles / Math.max(1, effectiveMaxRadiusMiles)) * (usableH / 2)))
-  );
 
   return (
     <div ref={wrapRef} className={cls(surveyMapStyles, 'local-survey-wrap')}>

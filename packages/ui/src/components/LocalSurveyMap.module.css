@@ -129,8 +129,12 @@
     flex-wrap: nowrap;
     overflow-x: auto;
     scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
     max-width: 100%;
     gap: 6px;
+    padding-right: 24px;
+    mask-image: linear-gradient(to right, black 86%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, black 86%, transparent 100%);
   }
 
   .local-survey-nearby-strip::-webkit-scrollbar {

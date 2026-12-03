@@ -153,9 +153,7 @@ export const SourceReaderScanZoomDialog: React.FC<{
           {docTitle} · {pageLabel}
         </strong>
         <button ref={closeBtnRef} type="button" className={buttonClassName} onClick={onClose}>
-          Close <span className="sr-only">[</span>
-          <kbd className="kl-kbd">Esc</kbd>
-          <span className="sr-only">]</span>
+          Close <kbd className="kl-kbd">Esc</kbd>
         </button>
       </div>
       <div className={cx(overlayStyles, 'scan-lightbox-scroll')}>

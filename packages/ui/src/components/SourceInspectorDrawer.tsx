@@ -217,7 +217,12 @@ export const SourceInspectorDrawer: React.FC = () => {
           cx(inspectorStyles, 'source-inspector-panel')
         )}
       >
-        <div className={cx(overlayStyles, 'drawer-top')}>
+        <div
+          className={joinClasses(
+            cx(overlayStyles, 'drawer-top'),
+            cx(inspectorStyles, 'source-inspector-top')
+          )}
+        >
           <div>
             <h2 className={cx(inspectorStyles, 'source-inspector-title')}>{citation.title}</h2>
             <div className={cx(inspectorStyles, 'source-inspector-badges')}>

@@ -410,6 +410,16 @@
     gap: 12px;
   }
 
+  .source-inspector-top {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--surface-card);
+    margin: -14px -16px 0;
+    padding: 14px 16px 10px;
+    border-bottom: var(--border-width-thin) solid var(--border-decorative);
+  }
+
   .inspector-bib-list {
     grid-template-columns: minmax(0, 1fr);
     gap: 2px;

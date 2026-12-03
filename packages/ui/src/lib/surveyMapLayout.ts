@@ -423,9 +423,10 @@ export function computeEdgeBadgeLayouts(params: {
   readonly height: number;
   readonly fontSize: number;
   readonly compassBox: SurveyBox;
+  readonly exclusionBoxes?: readonly SurveyBox[];
 }): readonly SurveyEdgeBadgeLayout[] {
-  const { edgeIndicators, width, height, fontSize, compassBox } = params;
-  const placed: SurveyBox[] = [compassBox];
+  const { edgeIndicators, width, height, fontSize, compassBox, exclusionBoxes = [] } = params;
+  const placed: SurveyBox[] = [compassBox, ...exclusionBoxes];
   const layouts: SurveyEdgeBadgeLayout[] = [];
   const badgeH = Math.max(24, Math.ceil(fontSize + 10));
   const framePad = width <= 400 ? 10 : 6;
@@ -444,10 +445,14 @@ export function computeEdgeBadgeLayouts(params: {
 
     const offsets: readonly [number, number][] = [
       [0, 0],
-      [0, badgeH + 8],
-      [0, -(badgeH + 8)],
       [-(rectW + 8), 0],
       [rectW + 8, 0],
+      [-(rectW * 0.55), 0],
+      [rectW * 0.55, 0],
+      [0, badgeH + 8],
+      [0, -(badgeH + 8)],
+      [-(rectW + 8), -(badgeH + 8)],
+      [rectW + 8, -(badgeH + 8)],
       [0, (badgeH + 8) * 2],
       [0, -(badgeH + 8) * 2],
     ];
@@ -711,6 +716,7 @@ export function computeSurveyLabelLayout(params: {
   readonly centerPlacement: SurveyCenterPlacement;
   readonly edgeBadgeBoxes: readonly SurveyBox[];
   readonly compassBox: SurveyBox;
+  readonly scaleBarBox?: SurveyBox | undefined;
   readonly cx: number;
   readonly cy: number;
   readonly width: number;
@@ -726,6 +732,7 @@ export function computeSurveyLabelLayout(params: {
     centerPlacement,
     edgeBadgeBoxes,
     compassBox,
+    scaleBarBox,
     cx,
     cy,
     width,
@@ -749,6 +756,7 @@ export function computeSurveyLabelLayout(params: {
       y2: centerPlacement.box.y2 + 4,
     },
     compassBox,
+    ...(scaleBarBox ? [scaleBarBox] : []),
     { x1: cx - 10, x2: cx + 10, y1: cy - 10, y2: cy + 10 },
     ...edgeBadgeBoxes,
   ];

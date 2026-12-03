@@ -688,21 +688,15 @@
   }
 
   .person-family-chips {
-    gap: 8px 12px;
+    gap: 2px 12px;
   }
 
   .person-family-chips .person-family-chip {
     position: relative;
-    min-height: 36px;
-    padding: 2px 0;
+    min-height: var(--control-height-touch);
+    padding: 4px 0;
     line-height: 1.35;
     align-items: center;
-  }
-
-  .person-family-chips .person-family-chip::after {
-    content: "";
-    position: absolute;
-    inset: -4px 0;
   }
 
   .person-family-add-btn {

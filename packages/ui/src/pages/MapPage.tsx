@@ -556,6 +556,7 @@ export const MapPage: React.FC = () => {
           onSelectPersonId={handleSelectPersonId}
           onSelectEraId={handleSelectEraId}
           onSetRouteMode={handleSetRouteMode}
+          onClearFilters={handleClearFilters}
         />
 
         <MapStopDrawerAndDock

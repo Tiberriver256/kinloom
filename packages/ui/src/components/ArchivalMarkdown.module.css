@@ -298,10 +298,10 @@
 
 @media (pointer: coarse), (max-width: 768px) {
   .archival-footnote-ref {
-    min-width: calc(var(--control-height-touch) + 2 * var(--border-width-thin));
+    min-width: auto;
     min-height: auto;
     padding: 1px 4px;
-    margin: 0 -8px;
+    margin: 0 1px;
   }
 
   .archival-footnote-ref::after {

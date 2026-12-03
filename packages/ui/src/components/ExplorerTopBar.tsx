@@ -1430,18 +1430,33 @@ export const ExplorerTopBar: React.FC = () => {
                   }
                 }}
               >
-                <svg
-                  width="17"
-                  height="17"
-                  viewBox="0 0 18 18"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.75"
-                  strokeLinecap="round"
-                  aria-hidden="true"
-                >
-                  <path d="M3 5h12M3 9h12M3 13h12" />
-                </svg>
+                {accountOpen ? (
+                  <svg
+                    width="17"
+                    height="17"
+                    viewBox="0 0 18 18"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
+                    strokeLinecap="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M4.5 4.5l9 9M13.5 4.5l-9 9" />
+                  </svg>
+                ) : (
+                  <svg
+                    width="17"
+                    height="17"
+                    viewBox="0 0 18 18"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
+                    strokeLinecap="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M3 5h12M3 9h12M3 13h12" />
+                  </svg>
+                )}
               </button>
             )}
 

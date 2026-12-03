@@ -95,6 +95,7 @@ export interface MapToolbarProps {
   readonly onSelectPersonId: (personId: string) => void;
   readonly onSelectEraId: (eraId: string) => void;
   readonly onSetRouteMode: (mode: LineageRouteMode) => void;
+  readonly onClearFilters?: () => void;
 }
 
 export const MapToolbar: React.FC<MapToolbarProps> = memo(
@@ -110,6 +111,7 @@ export const MapToolbar: React.FC<MapToolbarProps> = memo(
     onSelectPersonId,
     onSelectEraId,
     onSetRouteMode,
+    onClearFilters,
   }) => {
     const filtersPanelId = useId();
     const populatedEras = useMemo(
@@ -334,8 +336,12 @@ export const MapToolbar: React.FC<MapToolbarProps> = memo(
               type="button"
               className={cx(mapStyles, 'map-filters-clear-btn')}
               onClick={() => {
-                onSelectPersonId('all');
-                onSelectEraId('all');
+                if (onClearFilters) {
+                  onClearFilters();
+                } else {
+                  onSelectPersonId('all');
+                  onSelectEraId('all');
+                }
                 setMobileFiltersOpen(false);
               }}
             >

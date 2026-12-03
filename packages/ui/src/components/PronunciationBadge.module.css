@@ -629,18 +629,12 @@
     display: inline-flex;
     align-items: center;
     gap: 3px;
-    min-height: 28px;
-    padding: 2px 6px;
+    min-height: var(--control-height-touch);
+    padding: 4px 8px;
     border: var(--border-width-thin) solid transparent;
     border-radius: var(--radius-sm);
     background: transparent;
     color: var(--text-secondary);
-  }
-
-  .pronunciation-details-toggle::after {
-    content: "";
-    position: absolute;
-    inset: -8px 0;
   }
 
   .pronunciation-details-toggle:global(.is-open) {

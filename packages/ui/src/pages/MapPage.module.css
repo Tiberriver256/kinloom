@@ -923,6 +923,9 @@
     min-height: var(--control-height-touch);
     width: var(--control-height-touch);
     height: var(--control-height-touch);
+    background-repeat: no-repeat;
+    background-position: center;
+    background-size: 24px 24px;
   }
 
   .map-page :global(.maplibregl-ctrl-attrib.maplibregl-compact-show) :global(.maplibregl-ctrl-attrib-inner) {
