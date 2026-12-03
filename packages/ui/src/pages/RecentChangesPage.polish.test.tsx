@@ -277,6 +277,28 @@ describe('Track 05 polish behaviors: URL sync, kinship readability, diff resolut
     expect(histEl.textContent).toContain('Samuel Alder');
   });
 
+  it('hides folio metrics when RecentChangesPage has zero revisions', async () => {
+    const ds: ArchiveDataSource = {
+      loadArchive: async () => ({ bundle: BUNDLE, etag: '"r1"', notModified: false }),
+      loadReadings: async () => null,
+    };
+
+    const el = mountEl(
+      <MemoryRouter initialEntries={['/changes']}>
+        <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={BUNDLE} dataSource={ds}>
+          <Routes>
+            <Route path="/changes" element={<RecentChangesPage initialRevisions={[]} />} />
+          </Routes>
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    await flushUi();
+
+    expect(el.querySelector('[class*="changes-folio-metrics"]')).toBeNull();
+    expect(el.textContent).not.toContain('0 changes shown');
+    expect(el.textContent).toContain('No archival changes have been recorded yet.');
+  });
+
   it('synchronizes RecentChangesPage author and unreviewed filters bidirectionally with URL search params', async () => {
     const humanRev: RevisionRecord = {
       revision_id: asRevisionId(10),

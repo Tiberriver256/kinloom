@@ -247,6 +247,27 @@ describe('KinshipPage URL persistence, relative filter, and edge states', () => 
       </MemoryRouter>
     );
 
+    // Root uses page-shell for layout parity
+    expect(container.firstElementChild?.className).toContain('page-shell');
+
+    // Sparkline aligns flush with axis years and uses legible dark-mode opacities
+    const sparklineSvg = container.querySelector('svg[class*="kinship-overlap-sparkline"]');
+    expect(sparklineSvg?.getAttribute('preserveAspectRatio')).toBe('none');
+    const sparklineLines = [...(sparklineSvg?.querySelectorAll('line') ?? [])];
+    expect(sparklineLines.length).toBeGreaterThan(0);
+    expect(sparklineLines.every((line) => line.getAttribute('vector-effect') === 'non-scaling-stroke')).toBe(
+      true
+    );
+    const sparklineRects = [...(sparklineSvg?.querySelectorAll('rect') ?? [])];
+    expect(sparklineRects.some((r) => r.getAttribute('fill-opacity') === '0.36')).toBe(true);
+    expect(sparklineRects.filter((r) => r.getAttribute('fill-opacity') === '0.88')).toHaveLength(2);
+
+    // Highlight Path in Tree binds arrow with non-breaking space
+    const treeHighlightLink = [...container.querySelectorAll<HTMLAnchorElement>('a')].find((a) =>
+      a.textContent?.includes('Highlight Path in Tree')
+    );
+    expect(treeHighlightLink?.textContent).toBe('Highlight Path in Tree\u00A0→');
+
     // Search input renders for > 12 people with spellCheck={false}
     const searchInput = container.querySelector<HTMLInputElement>(
       'input[aria-label="Filter relatives by name or year"]'
@@ -322,6 +343,15 @@ describe('KinshipPage URL persistence, relative filter, and edge states', () => 
       '/kinship?from=abraham-lincoln&to=mary-todd'
     );
     expect(container.textContent).toContain('Springfield, Illinois');
+
+    // Top Shared places stat links smoothly to #kinship-shared-places and shared place chips bind arrow with nbsp
+    const sharedPlacesAnchor = container.querySelector<HTMLAnchorElement>('a[href="#kinship-shared-places"]');
+    expect(sharedPlacesAnchor).not.toBeNull();
+    expect(sharedPlacesAnchor?.textContent).toContain('1 shared place');
+    expect(sharedPlacesAnchor?.textContent).toContain('↓');
+    expect(container.querySelector('#kinship-shared-places')).not.toBeNull();
+    const sharedPlaceChip = container.querySelector<HTMLAnchorElement>('a[href="/place/springfield"]');
+    expect(sharedPlaceChip?.textContent).toBe('Springfield, Illinois\u00A0→');
 
     // Swap -> updates URL to ?from=mary-todd&to=abraham-lincoln
     const swapBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Swap relatives"]');

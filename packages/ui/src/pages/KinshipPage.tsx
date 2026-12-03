@@ -1,12 +1,14 @@
 import type { Person } from '@kinloom/core';
 import { buildPersonThumbMap, findKinshipPath } from '@kinloom/core';
 import type React from 'react';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { EmptyStateNotice, PersonPortrait } from '../components/Atoms.js';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../components/KinloomFooter.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
+import { scrollBehaviorForMotion } from '../hooks/keyboardNav.js';
+import { useHorizontalScrollFade } from '../hooks/useHorizontalScrollFade.js';
 import { cx, joinClasses } from '../lib/cx.js';
 import {
   computeLifespanOverlapSparkline,
@@ -87,6 +89,7 @@ const KinshipOverlapSparklineSvg: React.FC<{
       <svg
         className={cx(kinshipStyles, 'kinship-overlap-sparkline')}
         viewBox={`0 0 ${viewW} ${viewH}`}
+        preserveAspectRatio="none"
         role="img"
         aria-label={
           sparkline.overlap
@@ -94,7 +97,15 @@ const KinshipOverlapSparklineSvg: React.FC<{
             : `Lifespan bars for ${personAName} (${sparkline.personA.startYear}–${sparkline.personA.endYear}) and ${personBName} (${sparkline.personB.startYear}–${sparkline.personB.endYear}) with no overlap`
         }
       >
-        <line x1={0} y1={17} x2={viewW} y2={17} stroke="var(--border-decorative)" strokeWidth="1" />
+        <line
+          x1={0}
+          y1={17}
+          x2={viewW}
+          y2={17}
+          stroke="var(--border-decorative)"
+          strokeWidth="1"
+          vectorEffect="non-scaling-stroke"
+        />
         {sparkline.overlap && (
           <g>
             <rect
@@ -103,7 +114,7 @@ const KinshipOverlapSparklineSvg: React.FC<{
               width={overlapW}
               height={viewH - 4}
               fill="var(--accent-primary)"
-              fillOpacity="0.28"
+              fillOpacity="0.36"
             />
             <line
               x1={overlapX}
@@ -112,6 +123,7 @@ const KinshipOverlapSparklineSvg: React.FC<{
               y2={viewH - 2}
               stroke="var(--accent-primary)"
               strokeWidth="1.2"
+              vectorEffect="non-scaling-stroke"
             />
             <line
               x1={overlapX + overlapW}
@@ -120,11 +132,12 @@ const KinshipOverlapSparklineSvg: React.FC<{
               y2={viewH - 2}
               stroke="var(--accent-primary)"
               strokeWidth="1.2"
+              vectorEffect="non-scaling-stroke"
             />
           </g>
         )}
-        <rect x={aX} y={6} width={aW} height={7} rx={2} fill="var(--surface-header)" fillOpacity="0.7" />
-        <rect x={bX} y={21} width={bW} height={7} rx={2} fill="var(--accent-secondary)" fillOpacity="0.7" />
+        <rect x={aX} y={6} width={aW} height={7} rx={2} fill="var(--surface-header)" fillOpacity="0.88" />
+        <rect x={bX} y={21} width={bW} height={7} rx={2} fill="var(--accent-secondary)" fillOpacity="0.88" />
       </svg>
       <div className={cx(kinshipStyles, 'kinship-overlap-axis')} aria-hidden="true">
         <span>{sparkline.minYear}</span>
@@ -143,6 +156,7 @@ export const KinshipPage: React.FC = () => {
   const { siteConfig, baseUrl, bundle, peopleById, peopleBySlug, placesById, loading } = useArchiveData();
   const [searchParams, setSearchParams] = useSearchParams();
   const [personFilter, setPersonFilter] = useState<string>('');
+  const examplesRailRef = useRef<HTMLDivElement | null>(null);
 
   const personThumbMap = useMemo(
     () => (bundle ? buildPersonThumbMap(bundle) : new Map<string, string>()),
@@ -203,6 +217,25 @@ export const KinshipPage: React.FC = () => {
     selectablePeople[0]?.id ||
     '';
 
+  const visiblePresets = useMemo(
+    () =>
+      resolvedPresets.filter(
+        (preset) =>
+          !(
+            (preset.fromId === effectiveFromId && preset.toId === effectiveToId) ||
+            (preset.fromId === effectiveToId && preset.toId === effectiveFromId)
+          )
+      ),
+    [resolvedPresets, effectiveFromId, effectiveToId]
+  );
+
+  const visiblePresetsKey = useMemo(
+    () => (loading || !bundle ? '' : visiblePresets.map((p) => `${p.fromId}:${p.toId}`).join('|')),
+    [loading, bundle, visiblePresets]
+  );
+
+  useHorizontalScrollFade(examplesRailRef, visiblePresetsKey);
+
   const syncPairToUrl = useCallback(
     (nextFromId: string, nextToId: string) => {
       const fromSlug = peopleById.get(nextFromId)?.slug || nextFromId;
@@ -260,7 +293,7 @@ export const KinshipPage: React.FC = () => {
 
   if (loading || !bundle) {
     return (
-      <div>
+      <div className={cx(layoutStyles, 'page-shell')}>
         <ExplorerTopBar />
         <main id="main-content" className={cx(layoutStyles, 'index-page')}>
           <div
@@ -307,7 +340,7 @@ export const KinshipPage: React.FC = () => {
       : null;
 
   return (
-    <div>
+    <div className={cx(layoutStyles, 'page-shell')}>
       <ExplorerTopBar />
       <main id="main-content" className={cx(layoutStyles, 'place-page')}>
         <section
@@ -444,13 +477,7 @@ export const KinshipPage: React.FC = () => {
             </section>
 
             <div className={cx(kinshipStyles, 'kinship-results-flow')}>
-              {resolvedPresets.some(
-                (preset) =>
-                  !(
-                    (preset.fromId === effectiveFromId && preset.toId === effectiveToId) ||
-                    (preset.fromId === effectiveToId && preset.toId === effectiveFromId)
-                  )
-              ) && (
+              {visiblePresets.length > 0 && (
                 <div
                   className={joinClasses(
                     cx(controlStyles, 'filter-bar print-hide'),
@@ -458,15 +485,8 @@ export const KinshipPage: React.FC = () => {
                   )}
                 >
                   <span className={cx(kinshipStyles, 'kinship-examples-label')}>Examples:</span>
-                  {resolvedPresets
-                    .filter(
-                      (preset) =>
-                        !(
-                          (preset.fromId === effectiveFromId && preset.toId === effectiveToId) ||
-                          (preset.fromId === effectiveToId && preset.toId === effectiveFromId)
-                        )
-                    )
-                    .map((preset) => (
+                  <div ref={examplesRailRef} className={cx(kinshipStyles, 'kinship-examples-rail')}>
+                    {visiblePresets.map((preset) => (
                       <button
                         key={preset.label}
                         type="button"
@@ -479,6 +499,7 @@ export const KinshipPage: React.FC = () => {
                         {preset.label}
                       </button>
                     ))}
+                  </div>
                 </div>
               )}
 
@@ -538,11 +559,36 @@ export const KinshipPage: React.FC = () => {
                     </div>
                     <div className={cx(kinshipStyles, 'kinship-stat-box')}>
                       <div className={cx(kinshipStyles, 'kinship-stat-label')}>Shared places</div>
-                      <div className={cx(kinshipStyles, 'kinship-stat-value')}>
-                        {result.sharedPlaces.length > 0
-                          ? `${result.sharedPlaces.length} shared place${result.sharedPlaces.length === 1 ? '' : 's'}`
-                          : presentation.sharedPlacesEmptyText}
-                      </div>
+                      {result.sharedPlaces.length > 0 ? (
+                        <a
+                          href="#kinship-shared-places"
+                          className={cx(kinshipStyles, 'kinship-shared-places-anchor')}
+                          onClick={(e) => {
+                            const target = document.getElementById('kinship-shared-places');
+                            if (target && typeof target.scrollIntoView === 'function') {
+                              e.preventDefault();
+                              target.scrollIntoView({
+                                behavior: scrollBehaviorForMotion(),
+                                block: 'start',
+                              });
+                            }
+                          }}
+                        >
+                          <div className={cx(kinshipStyles, 'kinship-stat-value')}>
+                            {`${result.sharedPlaces.length} shared place${result.sharedPlaces.length === 1 ? '' : 's'}\u00A0`}
+                            <span
+                              className={cx(kinshipStyles, 'kinship-stat-anchor-cue')}
+                              aria-hidden="true"
+                            >
+                              ↓
+                            </span>
+                          </div>
+                        </a>
+                      ) : (
+                        <div className={cx(kinshipStyles, 'kinship-stat-value')}>
+                          {presentation.sharedPlacesEmptyText}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -560,7 +606,7 @@ export const KinshipPage: React.FC = () => {
                               cx(kinshipStyles, 'kinship-tree-highlight-link')
                             )}
                           >
-                            Highlight Path in Tree →
+                            {'Highlight Path in Tree\u00A0→'}
                           </Link>
                         )}
                       </div>
@@ -677,7 +723,7 @@ export const KinshipPage: React.FC = () => {
                   )}
 
                   {result.sharedPlaces.length > 0 && (
-                    <div className={cx(kinshipStyles, 'kinship-shared-places')}>
+                    <div id="kinship-shared-places" className={cx(kinshipStyles, 'kinship-shared-places')}>
                       <div className={cx(kinshipStyles, 'kinship-shared-places-heading')}>
                         {KINLOOM_VOCABULARY.kinship.sharedPlacesHeading}
                       </div>
@@ -691,7 +737,7 @@ export const KinshipPage: React.FC = () => {
                               cx(kinshipStyles, 'kinship-shared-place-chip')
                             )}
                           >
-                            {place.full_name} →
+                            {`${place.full_name}\u00A0→`}
                           </Link>
                         ))}
                       </div>

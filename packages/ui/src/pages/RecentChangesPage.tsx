@@ -366,36 +366,38 @@ export const RecentChangesPage: React.FC<RecentChangesPageProps> = ({ initialRev
               losing history.
             </p>
           </div>
-          <div
-            className={joinClasses(
-              cx(atomStyles, 'folio-metrics'),
-              cx(changesStyles, 'changes-folio-metrics')
-            )}
-          >
-            <div>
-              {totalCount !== null && totalCount > filteredRevisions.length ? (
-                <>
-                  Showing <strong>{filteredRevisions.length.toLocaleString()}</strong> of{' '}
-                  <strong>{totalCount.toLocaleString()}</strong> changes
-                </>
-              ) : nextCursor !== null ? (
-                <>
-                  Showing <strong>{filteredRevisions.length.toLocaleString()}</strong> of{' '}
-                  <strong>{filteredRevisions.length.toLocaleString()}+</strong> changes
-                </>
-              ) : (
-                <>
-                  <strong>{filteredRevisions.length.toLocaleString()}</strong>{' '}
-                  {filteredRevisions.length === 1 ? 'change' : 'changes'} shown
-                </>
+          {revisions.length > 0 && (
+            <div
+              className={joinClasses(
+                cx(atomStyles, 'folio-metrics'),
+                cx(changesStyles, 'changes-folio-metrics')
               )}
+            >
+              <div>
+                {totalCount !== null && totalCount > filteredRevisions.length ? (
+                  <>
+                    Showing <strong>{filteredRevisions.length.toLocaleString()}</strong> of{' '}
+                    <strong>{totalCount.toLocaleString()}</strong> changes
+                  </>
+                ) : nextCursor !== null ? (
+                  <>
+                    Showing <strong>{filteredRevisions.length.toLocaleString()}</strong> of{' '}
+                    <strong>{filteredRevisions.length.toLocaleString()}+</strong> changes
+                  </>
+                ) : (
+                  <>
+                    <strong>{filteredRevisions.length.toLocaleString()}</strong>{' '}
+                    {filteredRevisions.length === 1 ? 'change' : 'changes'} shown
+                  </>
+                )}
+              </div>
+              <div>
+                <strong>{allGroupedFeed.filter((g) => g.batchId !== null).length}</strong> research{' '}
+                {allGroupedFeed.filter((g) => g.batchId !== null).length === 1 ? 'batch' : 'batches'} ·{' '}
+                <strong>{unreviewedGroupCount}</strong> awaiting review
+              </div>
             </div>
-            <div>
-              <strong>{allGroupedFeed.filter((g) => g.batchId !== null).length}</strong> research{' '}
-              {allGroupedFeed.filter((g) => g.batchId !== null).length === 1 ? 'batch' : 'batches'} ·{' '}
-              <strong>{unreviewedGroupCount}</strong> awaiting review
-            </div>
-          </div>
+          )}
         </section>
 
         {showFilterToolbar && (
