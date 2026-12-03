@@ -273,7 +273,7 @@ function addFamilyLayers(map: MapLibreMap, isDark = false): void {
     paint: {
       'line-color': palette.route,
       'line-width': 1.2,
-      'line-opacity': 0.32,
+      'line-opacity': isDark ? 0.48 : 0.32,
       'line-dasharray': [1.4, 1.2],
     },
   });
@@ -306,7 +306,7 @@ function addFamilyLayers(map: MapLibreMap, isDark = false): void {
     paint: {
       'line-color': palette.route,
       'line-width': 1.8,
-      'line-opacity': 0.78,
+      'line-opacity': isDark ? 0.9 : 0.78,
     },
   });
 
@@ -342,7 +342,7 @@ function addFamilyLayers(map: MapLibreMap, isDark = false): void {
     paint: {
       'line-color': palette.route,
       'line-width': 1.8,
-      'line-opacity': 0.78,
+      'line-opacity': isDark ? 0.9 : 0.78,
       'line-dasharray': [2, 1.4],
     },
   });
@@ -407,13 +407,8 @@ function addFamilyLayers(map: MapLibreMap, isDark = false): void {
       'text-field': ['coalesce', ['get', 'label'], ''],
       'text-font': ['OpenHistorical'],
       'text-size': 12,
-      'text-offset': [
-        'case',
-        ['==', ['get', 'labelAnchor'], 'right'],
-        ['literal', [-0.75, 0]],
-        ['literal', [0.75, 0]],
-      ],
-      'text-anchor': ['coalesce', ['get', 'labelAnchor'], 'left'],
+      'text-variable-anchor': ['top', 'bottom', 'left', 'right'],
+      'text-radial-offset': 0.9,
       'text-max-width': 14,
       'text-allow-overlap': false,
       'text-padding': 4,
@@ -436,13 +431,8 @@ function addFamilyLayers(map: MapLibreMap, isDark = false): void {
       'text-field': ['coalesce', ['get', 'label'], ''],
       'text-font': ['OpenHistorical Bold'],
       'text-size': 12.5,
-      'text-offset': [
-        'case',
-        ['==', ['get', 'labelAnchor'], 'right'],
-        ['literal', [-0.8, 0]],
-        ['literal', [0.8, 0]],
-      ],
-      'text-anchor': ['coalesce', ['get', 'labelAnchor'], 'left'],
+      'text-variable-anchor': ['top', 'bottom', 'left', 'right'],
+      'text-radial-offset': 0.9,
       'text-max-width': 14,
       'text-allow-overlap': false,
       'text-ignore-placement': false,
@@ -521,11 +511,14 @@ export function applyMapThemeToLayers(map: MapLibreMap, isDark: boolean): void {
   const selectedHaloWidth = hasOfflineBasemap ? 2.2 : 1.8;
 
   paintIfPresent('migration-guide', 'line-color', palette.route);
+  paintIfPresent('migration-guide', 'line-opacity', isDark ? 0.48 : 0.32);
   paintIfPresent('migration-future', 'circle-color', palette.futureStop);
   paintIfPresent('migration-future', 'circle-stroke-color', palette.futureStopStroke);
   paintIfPresent('migration-route', 'line-color', palette.route);
+  paintIfPresent('migration-route', 'line-opacity', isDark ? 0.9 : 0.78);
   paintIfPresent('migration-route-latest', 'line-color', palette.routeLatest);
   paintIfPresent('migration-route-dash', 'line-color', palette.route);
+  paintIfPresent('migration-route-dash', 'line-opacity', isDark ? 0.9 : 0.78);
   paintIfPresent('migration-route-dash-latest', 'line-color', palette.routeLatest);
   paintIfPresent('migration-stop-halo', 'circle-color', palette.haloFill);
   paintIfPresent('migration-stop-halo', 'circle-stroke-color', palette.haloStroke);

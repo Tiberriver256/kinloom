@@ -883,4 +883,114 @@ describe('MapPage affordance honesty and zoom control accessibility', () => {
     expect(zoomGroup).not.toBeNull();
     expect(zoomGroup?.querySelectorAll('button')).toHaveLength(3);
   });
+
+  it('resets journey to All (N) when dismissing a stepped stop via close button or Escape, sets data-drawer-expanded, and uses variable-anchor labels + dark-mode route contrast', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ version: 8, sources: {}, layers: [] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    );
+
+    const container = mountEl(
+      <MemoryRouter initialEntries={['/map']}>
+        <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={SAMPLE_BUNDLE}>
+          <MapHistoryHarness />
+          <MapPage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    await flushUi();
+    await flushUi();
+
+    const findButton = (pattern: RegExp): HTMLButtonElement | undefined =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+        pattern.test(b.getAttribute('aria-label') || b.textContent || '')
+      );
+
+    // Step to Stop 1 (stepIndex = 0) via Next ->
+    act(() => {
+      findButton(/next/i)?.click();
+    });
+    await flushUi();
+    expect(container.querySelector('[aria-label="Selected stop details"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="map-url"]')?.textContent).toContain('year=1845');
+    expect(findButton(/all \(\d+\)/i)?.className).not.toContain('active');
+
+    // Expand drawer -> data-drawer-expanded="true" on main
+    const mainEl = container.querySelector('main#main-content');
+    expect(mainEl?.getAttribute('data-drawer-expanded')).toBeNull();
+    act(() => {
+      findButton(/details/i)?.click();
+    });
+    await flushUi();
+    expect(mainEl?.getAttribute('data-drawer-expanded')).toBe('true');
+
+    // Dismiss via Close button -> resets stepIndex so All (3) becomes active and URL clears year/stop
+    act(() => {
+      findButton(/close stop details/i)?.click();
+    });
+    await flushUi();
+    expect(container.querySelector('[aria-label="Selected stop details"]')).toBeNull();
+    expect(mainEl?.getAttribute('data-drawer-expanded')).toBeNull();
+    expect(findButton(/all \(\d+\)/i)?.className).toContain('active');
+    expect(container.querySelector('[data-testid="map-url"]')?.textContent).toBe('/map');
+
+    // Step again and dismiss via Escape -> also resets stepIndex cleanly
+    act(() => {
+      findButton(/next/i)?.click();
+    });
+    await flushUi();
+    expect(container.querySelector('[data-testid="map-url"]')?.textContent).toContain('year=1845');
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    await flushUi();
+    expect(container.querySelector('[aria-label="Selected stop details"]')).toBeNull();
+    expect(findButton(/all \(\d+\)/i)?.className).toContain('active');
+    expect(container.querySelector('[data-testid="map-url"]')?.textContent).toBe('/map');
+
+    // Verify mapLibreLayers variable-anchor label layout and dark-mode route/guide contrast
+    const addedLayers: Array<{ id?: string; layout?: Record<string, unknown>; paint?: Record<string, unknown> }> = [];
+    const painted: Array<[string, string, unknown]> = [];
+    const darkMapStub = {
+      getSource: () => undefined,
+      addSource: () => {},
+      addLayer: (spec: { id?: string; layout?: Record<string, unknown>; paint?: Record<string, unknown> }) => {
+        addedLayers.push(spec);
+      },
+      getLayer: (id: string) =>
+        ['migration-guide', 'migration-route', 'migration-route-dash', 'migration-labels', 'migration-label-selected'].includes(id)
+          ? { id }
+          : undefined,
+      getStyle: () => ({ layers: [] }),
+      getCanvas: () => ({ style: { cursor: '' } }),
+      on: () => {},
+      setPaintProperty: (id: string, prop: string, val: unknown) => {
+        painted.push([id, prop, val]);
+      },
+    } as unknown as MapLibreMap;
+
+    syncFamilyOverlay(darkMapStub, { type: 'FeatureCollection', features: [] }, () => {}, true);
+    const labelLayer = addedLayers.find((l) => l.id === 'migration-labels');
+    const selectedLabelLayer = addedLayers.find((l) => l.id === 'migration-label-selected');
+    expect(labelLayer?.layout?.['text-variable-anchor']).toEqual(['top', 'bottom', 'left', 'right']);
+    expect(labelLayer?.layout?.['text-radial-offset']).toBe(0.9);
+    expect(labelLayer?.layout?.['text-offset']).toBeUndefined();
+    expect(labelLayer?.layout?.['text-anchor']).toBeUndefined();
+    expect(selectedLabelLayer?.layout?.['text-variable-anchor']).toEqual(['top', 'bottom', 'left', 'right']);
+    expect(selectedLabelLayer?.layout?.['text-radial-offset']).toBe(0.9);
+    expect(selectedLabelLayer?.layout?.['text-offset']).toBeUndefined();
+    expect(selectedLabelLayer?.layout?.['text-anchor']).toBeUndefined();
+
+    expect(addedLayers.find((l) => l.id === 'migration-route')?.paint?.['line-opacity']).toBe(0.9);
+    expect(addedLayers.find((l) => l.id === 'migration-guide')?.paint?.['line-opacity']).toBe(0.48);
+
+    applyMapThemeToLayers(darkMapStub, true);
+    expect(painted).toContainEqual(['migration-route', 'line-opacity', 0.9]);
+    expect(painted).toContainEqual(['migration-guide', 'line-opacity', 0.48]);
+    applyMapThemeToLayers(darkMapStub, false);
+    expect(painted).toContainEqual(['migration-route', 'line-opacity', 0.78]);
+    expect(painted).toContainEqual(['migration-guide', 'line-opacity', 0.32]);
+  });
 });

@@ -6,6 +6,7 @@ import {
   buildMigrationStops,
   buildPerPersonMigrationSegments,
   DEFAULT_MIGRATION_ERAS,
+  journeyReset,
 } from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -496,6 +497,7 @@ export const MapPage: React.FC = () => {
       <main
         id="main-content"
         className={joinClasses(cx(canvasSurfaceStyles, 'tree-page'), cx(mapStyles, 'map-page'))}
+        data-drawer-expanded={drawerExpanded && selectedStop ? 'true' : undefined}
       >
         <h1 className={cx(canvasSurfaceStyles, 'canvas-sr-heading')}>{pageHeading}</h1>
         <div
@@ -577,9 +579,13 @@ export const MapPage: React.FC = () => {
             setDrawerExpanded((open) => !open);
           }}
           onCloseStop={() => {
-            setPlaying(false);
             setDrawerExpanded(false);
-            handleCanvasSelectStop(null);
+            if (stepIndex >= 0) {
+              applyJourney(journeyReset(journey));
+            } else {
+              setPlaying(false);
+              handleCanvasSelectStop(null);
+            }
           }}
           onClearFilters={handleClearFilters}
           onApplyJourney={applyJourney}

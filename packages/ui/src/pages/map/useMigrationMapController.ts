@@ -1,5 +1,5 @@
 import type { ArchiveBundle, KinloomSiteConfig, MapJourneyState, MigrationStop, Place } from '@kinloom/core';
-import { journeyNext, journeyPrev, journeyTick } from '@kinloom/core';
+import { journeyNext, journeyPrev, journeyReset, journeyTick } from '@kinloom/core';
 import { filterByDate } from '@openhistoricalmap/maplibre-gl-dates';
 import type { FeatureCollection } from 'geojson';
 import type { ErrorEvent, StyleSpecification } from 'maplibre-gl';
@@ -706,9 +706,13 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
         return;
       }
       if (event.key === 'Escape' && selectedStopId) {
-        setPlaying(false);
-        selectStopCallbackRef.current(null);
         setDrawerExpanded(false);
+        if (journeyRef.current.stepIndex >= 0) {
+          applyJourney(journeyReset(journeyRef.current));
+        } else {
+          setPlaying(false);
+          selectStopCallbackRef.current(null);
+        }
       } else if (event.key === 'ArrowRight') {
         event.preventDefault();
         applyJourney(journeyNext(journeyRef.current, [...stopIdsRef.current]));
