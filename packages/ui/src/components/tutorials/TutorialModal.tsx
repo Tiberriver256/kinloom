@@ -306,7 +306,7 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverr
             type="button"
             className={cx(styles, 'tutorial-mobile-picker-btn')}
             aria-expanded={mobileRailOpen}
-            aria-label={`Chapter ${activeChapterIndex + 1} of ${catalog.totalCount}: ${activeChapter.title}`}
+            aria-label={`Chapters (${catalog.totalCount}) — Chapter ${activeChapterIndex + 1} of ${catalog.totalCount}: ${activeChapter.title}`}
             onClick={() => {
               setMobileRailOpen((prev) => !prev);
             }}

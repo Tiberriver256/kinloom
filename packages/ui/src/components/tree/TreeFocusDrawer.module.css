@@ -464,6 +464,8 @@ aside.tree-focus-drawer.tree-focus-drawer-loom {
     left: 0;
     right: 0;
     bottom: 0;
+    transform: none;
+    transition: opacity 0.16s cubic-bezier(0.16, 1, 0.3, 1);
     border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
     border-left: none;
     border-right: none;

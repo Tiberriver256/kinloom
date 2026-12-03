@@ -105,10 +105,28 @@ export const PersonLifeTimelineSection: React.FC<PersonLifeTimelineSectionProps>
           : 0;
       const stickyTop = Number.isFinite(computedTop) ? computedTop : 0;
       const nextStuck = window.scrollY > 0 && sentinel.getBoundingClientRect().top <= stickyTop + 2;
+      spine.setAttribute('data-stuck', nextStuck ? 'true' : 'false');
       setIsSpineStuck((current) => (current === nextStuck ? current : nextStuck));
     };
 
+    const syncStuckAttr = (): boolean => {
+      const sentinel = spineSentinelRef.current;
+      const spine = spineRef.current;
+      if (!sentinel || !spine) {
+        return false;
+      }
+      const computedTop =
+        typeof window.getComputedStyle === 'function'
+          ? Number.parseFloat(window.getComputedStyle(spine).top)
+          : 0;
+      const stickyTop = Number.isFinite(computedTop) ? computedTop : 0;
+      const nextStuck = window.scrollY > 0 && sentinel.getBoundingClientRect().top <= stickyTop + 2;
+      spine.setAttribute('data-stuck', nextStuck ? 'true' : 'false');
+      return nextStuck;
+    };
+
     const scheduleUpdate = (): void => {
+      syncStuckAttr();
       if (pendingFrame) {
         return;
       }
@@ -181,6 +199,7 @@ export const PersonLifeTimelineSection: React.FC<PersonLifeTimelineSectionProps>
         <div
           ref={spineSentinelRef}
           className={cx(personStyles, 'timeline-spine-sentinel')}
+          data-sticky-subbar-sentinel="true"
           aria-hidden="true"
         />
       )}

@@ -547,6 +547,7 @@
     display: inline-flex;
     align-items: center;
     min-height: var(--control-height-touch);
+    margin: -12px 0;
   }
 
   .narrative-audio-dock-sub {

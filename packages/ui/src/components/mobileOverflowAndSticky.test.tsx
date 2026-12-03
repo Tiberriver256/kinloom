@@ -251,7 +251,7 @@ describe('Mobile discrepancy citation wrapping and sticky header seam', () => {
     expect(mobileIdx).toBeGreaterThan(-1);
     const mobileCss = personCss.slice(mobileIdx);
     const mobileSpineRule = readCssBlock(mobileCss, '.timeline-spine {');
-    expect(mobileSpineRule).toContain('top: var(--topbar-height);');
+    expect(mobileSpineRule).toContain('top: calc(var(--topbar-height) - 1px);');
     expect(mobileSpineRule).toContain('will-change: transform;');
     expect(mobileSpineRule).toContain('transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);');
     expect(mobileSpineRule).toContain('z-index: 30;');
