@@ -22,7 +22,11 @@ export interface DirectoryJumpStripProps {
 }
 
 const CLICK_SCROLL_LOCK_MS = 900;
+const SCROLL_CONVERGENCE_FALLBACK_MS = 450;
+const SCROLL_CONVERGENCE_TOLERANCE_PX = 16;
+const MAX_CONVERGENCE_PASSES = 2;
 const TOP_OF_PAGE_GUARD_PX = 32;
+const TOP_PIN_RELEASE_SCROLL_Y = 60;
 const BOTTOM_OF_PAGE_GUARD_PX = 28;
 const DEFAULT_STICKY_THRESHOLD_PX = 140;
 const STICKY_THRESHOLD_BUFFER_PX = 24;
@@ -106,21 +110,28 @@ function syncHorizontalStripPosition(nav: HTMLElement, activeLink: HTMLElement):
   }
 }
 
-function scrollToSectionTarget(targetId: string, navEl: HTMLElement | null): void {
-  const targetEl = document.getElementById(targetId);
-  if (!targetEl || typeof window.scrollTo !== 'function') {
-    return;
-  }
-
+function resolveTargetOffsetPx(targetEl: HTMLElement, navEl: HTMLElement | null): number {
   const computedMarginTop =
     typeof window.getComputedStyle === 'function'
       ? Number.parseFloat(window.getComputedStyle(targetEl).scrollMarginTop)
       : Number.NaN;
   const navBottom = navEl ? navEl.getBoundingClientRect().bottom : 0;
   const fallbackOffset = navBottom > 0 ? navBottom + 8 : DEFAULT_STICKY_THRESHOLD_PX;
-  const offsetPx =
-    Number.isFinite(computedMarginTop) && computedMarginTop > 0 ? computedMarginTop : fallbackOffset;
+  return Number.isFinite(computedMarginTop) && computedMarginTop > 0 ? computedMarginTop : fallbackOffset;
+}
 
+function scrollToSectionTarget(
+  targetId: string,
+  navEl: HTMLElement | null,
+  onSettled?: () => void
+): () => void {
+  const targetEl = document.getElementById(targetId);
+  if (!targetEl || typeof window.scrollTo !== 'function') {
+    onSettled?.();
+    return () => {};
+  }
+
+  const offsetPx = resolveTargetOffsetPx(targetEl, navEl);
   const targetDocumentTop = targetEl.getBoundingClientRect().top + window.scrollY;
   const maxScrollY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
   const clampedTop = Math.max(0, Math.min(maxScrollY, Math.round(targetDocumentTop - offsetPx)));
@@ -129,6 +140,73 @@ function scrollToSectionTarget(targetId: string, navEl: HTMLElement | null): voi
     top: clampedTop,
     behavior: scrollBehaviorForMotion(),
   });
+
+  let cancelled = false;
+  let remainingPasses = MAX_CONVERGENCE_PASSES;
+  let fallbackTimer: number | null = null;
+
+  const handleScrollSettled = (): void => {
+    if (cancelled) {
+      return;
+    }
+    window.removeEventListener('scrollend', handleScrollSettled);
+    if (fallbackTimer !== null) {
+      window.clearTimeout(fallbackTimer);
+      fallbackTimer = null;
+    }
+
+    const currentTarget = document.getElementById(targetId);
+    if (!currentTarget) {
+      cancelled = true;
+      onSettled?.();
+      return;
+    }
+
+    const currentOffset = resolveTargetOffsetPx(currentTarget, navEl);
+    const rectTop = currentTarget.getBoundingClientRect().top;
+    const currentMaxScrollY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+    const nextClampedTop = Math.max(
+      0,
+      Math.min(currentMaxScrollY, Math.round(rectTop + window.scrollY - currentOffset))
+    );
+
+    if (
+      remainingPasses > 0 &&
+      Math.abs(rectTop - currentOffset) > SCROLL_CONVERGENCE_TOLERANCE_PX &&
+      Math.abs(nextClampedTop - window.scrollY) > SCROLL_CONVERGENCE_TOLERANCE_PX
+    ) {
+      remainingPasses -= 1;
+      window.scrollTo({
+        top: nextClampedTop,
+        behavior: 'auto',
+      });
+      armListeners();
+      return;
+    }
+
+    cancelled = true;
+    onSettled?.();
+  };
+
+  const armListeners = (): void => {
+    window.removeEventListener('scrollend', handleScrollSettled);
+    if (fallbackTimer !== null) {
+      window.clearTimeout(fallbackTimer);
+    }
+    window.addEventListener('scrollend', handleScrollSettled, { once: true });
+    fallbackTimer = window.setTimeout(handleScrollSettled, SCROLL_CONVERGENCE_FALLBACK_MS);
+  };
+
+  armListeners();
+
+  return () => {
+    cancelled = true;
+    window.removeEventListener('scrollend', handleScrollSettled);
+    if (fallbackTimer !== null) {
+      window.clearTimeout(fallbackTimer);
+      fallbackTimer = null;
+    }
+  };
 }
 
 function resolveStickyTopPx(wrapEl: HTMLElement | null): number {
@@ -151,6 +229,8 @@ export const DirectoryJumpStrip: React.FC<DirectoryJumpStripProps> = ({
   const linkRefs = useRef<Map<string, HTMLAnchorElement>>(new Map());
   const clickLockUntilRef = useRef<number>(0);
   const pinnedTargetIdRef = useRef<string | null>(null);
+  const hasLeftTopZoneRef = useRef<boolean>(false);
+  const cancelConvergenceRef = useRef<(() => void) | null>(null);
 
   const itemIdsKey = useMemo(() => items.map((item) => item.id).join('|'), [items]);
   const navKey = `${compact ? 'az' : 'default'}:${itemIdsKey}`;
@@ -197,16 +277,33 @@ export const DirectoryJumpStrip: React.FC<DirectoryJumpStripProps> = ({
       rafId = null;
       updateStuckState();
 
+      if (window.scrollY > TOP_PIN_RELEASE_SCROLL_Y) {
+        hasLeftTopZoneRef.current = true;
+      }
+
+      const pinnedId = pinnedTargetIdRef.current;
+      if (pinnedId && window.scrollY <= TOP_PIN_RELEASE_SCROLL_Y && pinnedId !== orderedIds[0]) {
+        if (hasLeftTopZoneRef.current || Date.now() >= clickLockUntilRef.current) {
+          clickLockUntilRef.current = 0;
+          pinnedTargetIdRef.current = null;
+          cancelConvergenceRef.current?.();
+          cancelConvergenceRef.current = null;
+        }
+      }
+
       if (Date.now() < clickLockUntilRef.current) {
         return;
       }
 
       // If the user explicitly clicked a bottom/near-bottom section that cannot scroll to the top
       // of the viewport, keep that section pinned while at the bottom until the user scrolls manually.
-      const pinnedId = pinnedTargetIdRef.current;
-      if (pinnedId && isNearBottomOfPage()) {
-        setActiveId((current) => (current === pinnedId ? current : pinnedId));
-        return;
+      if (pinnedTargetIdRef.current) {
+        if (isNearBottomOfPage()) {
+          const activePinned = pinnedTargetIdRef.current;
+          setActiveId((current) => (current === activePinned ? current : activePinned));
+          return;
+        }
+        pinnedTargetIdRef.current = null;
       }
 
       const nextId = resolveActiveSectionId(orderedIds, navRef.current);
@@ -229,6 +326,8 @@ export const DirectoryJumpStrip: React.FC<DirectoryJumpStripProps> = ({
     const cancelClickLock = (): void => {
       clickLockUntilRef.current = 0;
       pinnedTargetIdRef.current = null;
+      cancelConvergenceRef.current?.();
+      cancelConvergenceRef.current = null;
     };
 
     updateActiveFromScroll();
@@ -243,6 +342,8 @@ export const DirectoryJumpStrip: React.FC<DirectoryJumpStripProps> = ({
       if (rafId !== null) {
         window.cancelAnimationFrame(rafId);
       }
+      cancelConvergenceRef.current?.();
+      cancelConvergenceRef.current = null;
       window.removeEventListener('scroll', scheduleUpdate);
       window.removeEventListener('resize', scheduleUpdate);
       window.removeEventListener('wheel', cancelClickLock);
@@ -292,8 +393,11 @@ export const DirectoryJumpStrip: React.FC<DirectoryJumpStripProps> = ({
     item: DirectoryJumpStripItem
   ): void => {
     event.preventDefault();
+    cancelConvergenceRef.current?.();
+    cancelConvergenceRef.current = null;
     clickLockUntilRef.current = Date.now() + CLICK_SCROLL_LOCK_MS;
     pinnedTargetIdRef.current = item.id;
+    hasLeftTopZoneRef.current = window.scrollY > TOP_PIN_RELEASE_SCROLL_Y;
     setActiveId(item.id);
     item.onSelect?.();
 
@@ -305,7 +409,13 @@ export const DirectoryJumpStrip: React.FC<DirectoryJumpStripProps> = ({
 
     // Run on next frame so any onSelect expansion (e.g., Living section) lays out before clamping scroll.
     window.requestAnimationFrame(() => {
-      scrollToSectionTarget(item.id, navRef.current);
+      cancelConvergenceRef.current = scrollToSectionTarget(item.id, navRef.current, () => {
+        clickLockUntilRef.current = 0;
+        cancelConvergenceRef.current = null;
+        if (pinnedTargetIdRef.current && !isNearBottomOfPage()) {
+          pinnedTargetIdRef.current = null;
+        }
+      });
     });
   };
 

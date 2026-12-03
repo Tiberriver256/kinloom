@@ -20,7 +20,6 @@
   will-change: transform;
   transition:
     transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    margin-inline 220ms cubic-bezier(0.22, 1, 0.36, 1),
     box-shadow 180ms ease,
     border-color 180ms ease;
 }
@@ -51,7 +50,6 @@
   border-bottom: 1px solid var(--border-decorative);
   background: var(--surface-canvas);
   transition:
-    padding-inline 220ms cubic-bezier(0.22, 1, 0.36, 1),
     box-shadow 0.16s ease,
     border-color 0.16s ease;
 }
@@ -219,19 +217,22 @@
 
 @media (max-width: 768px) {
   .jump-strip-wrap {
-    margin: 0 -8px 8px;
+    margin: 0 -16px 8px;
+    margin-inline: -16px;
     padding: 0;
+    padding-inline: 0;
+  }
+
+  .jump-strip {
+    padding-inline: 8px;
   }
 
   .jump-strip-wrap[data-stuck="true"] {
-    margin-inline: -16px;
-    padding-inline: 0;
     border-bottom-color: var(--border-control);
     box-shadow: var(--shadow-card);
   }
 
   .jump-strip-wrap[data-stuck="true"] .jump-strip {
-    padding-inline: 8px;
     border-top-color: transparent;
     border-bottom-color: transparent;
     box-shadow: none;

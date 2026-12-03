@@ -30,6 +30,8 @@ import controlStyles from '../styles/Controls.module.css';
 import layoutStyles from '../styles/Layout.module.css';
 import indexStyles from './IndexPage.module.css';
 
+const VIRTUALIZE_PEOPLE_THRESHOLD = 150;
+
 const LazyCreateEntityModal = lazy(async () => {
   const module = await import('../components/wiki/CreateEntityModal.js');
   return { default: module.CreateEntityModal };
@@ -279,6 +281,7 @@ interface LivingRelativesSectionProps {
   readonly placesById: ReadonlyMap<string, Place>;
   readonly personThumbMap: ReadonlyMap<string, string>;
   readonly baseUrl: string;
+  readonly virtualize: boolean;
 }
 
 const LivingRelativesSection: React.FC<LivingRelativesSectionProps> = ({
@@ -289,6 +292,7 @@ const LivingRelativesSection: React.FC<LivingRelativesSectionProps> = ({
   placesById,
   personThumbMap,
   baseUrl,
+  virtualize,
 }) => {
   const listId = useId();
   const isCollapsed = autoCollapse && !expanded;
@@ -297,7 +301,15 @@ const LivingRelativesSection: React.FC<LivingRelativesSectionProps> = ({
     <section
       id={buildDirectoryJumpTargetId('living')}
       aria-label="Living relatives"
-      className={cx(indexStyles, 'index-directory-section index-living-section')}
+      className={cx(
+        indexStyles,
+        virtualize
+          ? 'index-directory-section index-living-section is-virtualized'
+          : 'index-directory-section index-living-section'
+      )}
+      style={
+        virtualize ? { containIntrinsicSize: `auto ${Math.max(240, people.length * 64)}px` } : undefined
+      }
     >
       <div className={cx(indexStyles, 'index-section-header')}>
         <h2
@@ -452,6 +464,7 @@ export const IndexPage: React.FC = () => {
   const hasActiveFilters = model.activeFilterCount > 0;
   const showBranchSelector = model.populatedBranches.length > 1;
   const hasVisibleResults = model.sections.length > 0 || model.livingPeople.length > 0;
+  const shouldVirtualizeSections = model.filteredPeople.length > VIRTUALIZE_PEOPLE_THRESHOLD;
 
   const handleViewChange = (nextView: PeopleDirectoryView): void => {
     setMobileFiltersOpen(false);
@@ -600,6 +613,15 @@ export const IndexPage: React.FC = () => {
 
         {bundle && (
           <>
+            {mobileFiltersOpen && (
+              <div
+                className={cx(indexStyles, 'index-filters-backdrop')}
+                aria-hidden="true"
+                onClick={() => {
+                  setMobileFiltersOpen(false);
+                }}
+              />
+            )}
             <div
               ref={filterShellRef}
               className={joinClasses(
@@ -952,7 +974,17 @@ export const IndexPage: React.FC = () => {
                       key={section.id}
                       id={buildDirectoryJumpTargetId(section.id)}
                       aria-label={section.heading}
-                      className={cx(indexStyles, 'index-directory-section')}
+                      className={cx(
+                        indexStyles,
+                        shouldVirtualizeSections
+                          ? 'index-directory-section is-virtualized'
+                          : 'index-directory-section'
+                      )}
+                      style={
+                        shouldVirtualizeSections && idx > 0
+                          ? { containIntrinsicSize: `auto ${Math.max(240, visible.length * 165)}px` }
+                          : undefined
+                      }
                     >
                       <div className={cx(indexStyles, `index-section-header${idx === 0 ? ' is-first' : ''}`)}>
                         <h2
@@ -1036,6 +1068,7 @@ export const IndexPage: React.FC = () => {
                     placesById={placesById}
                     personThumbMap={personThumbMap}
                     baseUrl={baseUrl}
+                    virtualize={shouldVirtualizeSections}
                   />
                 )}
               </div>

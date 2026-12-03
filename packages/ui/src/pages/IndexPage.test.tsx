@@ -792,4 +792,69 @@ describe('IndexPage People Directory (#65)', () => {
     expect(jumpCss).toContain('@property --jump-fade-end');
     expect(jumpCss).toContain('animation-timeline: scroll(self inline);');
   });
+
+  it('disables content-visibility virtualization for archives <= 150 people, enables it with sized intrinsic hints above 150, and closes mobile filters via backdrop scrim', () => {
+    const config = parseKinloomConfig({
+      site: { title: 'Alder Archive', familyName: 'Alder', gedcomSourceName: 'ALDER' },
+    });
+
+    const smallPeople: Person[] = [
+      makePerson({ id: 's1', full_name: 'Alice Alder', birth_year: 1750, death_year: 1810 }),
+      makePerson({ id: 's2', full_name: 'Bram Alder', birth_year: 1850, death_year: 1920 }),
+    ];
+    const smallContainer = mountElement(
+      <MemoryRouter initialEntries={['/']}>
+        <ArchiveProvider siteConfig={config} initialBundle={makeBundle(smallPeople)}>
+          <IndexPage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+
+    const smallSections = [...smallContainer.querySelectorAll<HTMLElement>('.index-directory-section')];
+    expect(smallSections.length).toBe(2);
+    expect(smallSections.every((sec) => !sec.classList.contains('is-virtualized'))).toBe(true);
+
+    // Mobile Filters backdrop opens with popover and closes on tap.
+    expect(smallContainer.querySelector('.index-filters-backdrop')).toBeNull();
+    const filtersToggle = smallContainer.querySelector<HTMLButtonElement>('.index-filters-toggle-btn');
+    act(() => {
+      filtersToggle?.click();
+    });
+    const backdrop = smallContainer.querySelector<HTMLElement>('.index-filters-backdrop');
+    expect(backdrop).not.toBeNull();
+    act(() => {
+      backdrop?.click();
+    });
+    expect(filtersToggle?.getAttribute('aria-expanded')).toBe('false');
+    expect(smallContainer.querySelector('.index-filters-backdrop')).toBeNull();
+
+    // Large archive (> 150 people) enables is-virtualized with per-section containIntrinsicSize.
+    const largePeople: Person[] = Array.from({ length: 155 }, (_, i) =>
+      makePerson({
+        id: `lg_${i}`,
+        full_name: `Relative ${i} Alder`,
+        birth_year: i < 80 ? 1750 + (i % 40) : 1850 + (i % 40),
+        death_year: i < 80 ? 1820 : 1920,
+      })
+    );
+    const largeContainer = mountElement(
+      <MemoryRouter initialEntries={['/']}>
+        <ArchiveProvider siteConfig={config} initialBundle={makeBundle(largePeople)}>
+          <IndexPage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    const largeSections = [...largeContainer.querySelectorAll<HTMLElement>('.index-directory-section')];
+    expect(largeSections.length).toBeGreaterThanOrEqual(2);
+    expect(largeSections[1]?.classList.contains('is-virtualized')).toBe(true);
+    expect(largeSections[1]?.style.containIntrinsicSize).toMatch(/^auto \d+px$/);
+
+    const here = dirname(fileURLToPath(import.meta.url));
+    const css = readFileSync(resolve(here, 'IndexPage.module.css'), 'utf8');
+    expect(css).toContain(':global(html[data-theme="dark"]) .index-view-btn:global(.is-active)');
+    expect(css).toContain('.index-directory-section:global(.is-virtualized):not(:first-of-type)');
+    expect(css).toContain('.index-filters-backdrop');
+    expect(css).toContain('left: -16px;');
+    expect(css).toContain('right: -16px;');
+  });
 });

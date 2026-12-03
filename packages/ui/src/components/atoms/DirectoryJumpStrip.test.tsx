@@ -629,4 +629,100 @@ describe('DirectoryJumpStrip shared primitive (#85)', () => {
       window.scrollTo = originalWindowScrollTo;
     }
   });
+
+  it('converges on scrollend when section layout shifts mid-scroll, releases click-lock on scrollend or return near top, and avoids layout-reflow transitions', () => {
+    const windowScrollToSpy = vi.fn();
+    const originalWindowScrollTo = window.scrollTo;
+    window.scrollTo = windowScrollToSpy;
+
+    const rafSpy = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((cb: FrameRequestCallback) => {
+        cb(0);
+        return 1;
+      });
+
+    let nowMs = 1000;
+    const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => nowMs);
+
+    setWindowScroll(0, 800, 3200);
+
+    const items: DirectoryJumpStripItem[] = [
+      { id: 'sec-1700s', label: '1700s', count: 10 },
+      { id: 'sec-1800s', label: '1800s', count: 12 },
+      { id: 'sec-1900s', label: '1900–49', count: 1 },
+    ];
+
+    try {
+      const container = mountEl(
+        <div>
+          <DirectoryJumpStrip items={items} ariaLabel="Jump to era" showCounts={true} />
+          <section id="sec-1700s" />
+          <section id="sec-1800s" />
+          <section id="sec-1900s" />
+        </div>
+      );
+
+      const nav = container.querySelector('nav') as HTMLElement;
+      const links = [...container.querySelectorAll<HTMLAnchorElement>('nav a')];
+      const sec1700s = container.querySelector('#sec-1700s') as HTMLElement;
+      const sec1800s = container.querySelector('#sec-1800s') as HTMLElement;
+      const sec1900s = container.querySelector('#sec-1900s') as HTMLElement;
+
+      vi.spyOn(nav, 'getBoundingClientRect').mockReturnValue(makeRect(56, 0, 360, 48));
+      let top1700 = 200;
+      let top1800 = 1200;
+      let top1900 = 2400;
+      vi.spyOn(sec1700s, 'getBoundingClientRect').mockImplementation(() => makeRect(top1700, 0, 360, 900));
+      vi.spyOn(sec1800s, 'getBoundingClientRect').mockImplementation(() => makeRect(top1800, 0, 360, 1000));
+      vi.spyOn(sec1900s, 'getBoundingClientRect').mockImplementation(() => makeRect(top1900, 0, 360, 300));
+
+      // Click last era -> initial scrollTo aims at 2400 - 112 = 2288.
+      act(() => {
+        links[2]?.click();
+      });
+      expect(windowScrollToSpy).toHaveBeenCalledTimes(1);
+      expect(windowScrollToSpy).toHaveBeenLastCalledWith(expect.objectContaining({ top: 2288 }));
+
+      // Simulate content-visibility expansion: scroll settles at 2288, but scrollHeight grew to 4600 and sec-1900s is still at rect.top = 712 (600px past offset 112).
+      setWindowScroll(2288, 800, 4600);
+      top1900 = 712;
+      act(() => {
+        window.dispatchEvent(new Event('scrollend'));
+      });
+      // Convergence check re-scrolls to 2288 + 712 - 112 = 2888 with behavior: 'auto'.
+      expect(windowScrollToSpy).toHaveBeenCalledTimes(2);
+      expect(windowScrollToSpy).toHaveBeenLastCalledWith({ top: 2888, behavior: 'auto' });
+
+      // Second scrollend lands accurately at rect.top = 112 and releases clickLock immediately (nowMs still 1050 < 1900!).
+      nowMs = 1050;
+      setWindowScroll(2888, 800, 4600);
+      top1900 = 112;
+      act(() => {
+        window.dispatchEvent(new Event('scrollend'));
+      });
+
+      // Scrolling back near top (y = 20) immediately updates active pill to first era even within 900ms!
+      nowMs = 1100;
+      setWindowScroll(20, 800, 4600);
+      top1700 = 180;
+      top1800 = 1180;
+      top1900 = 2980;
+      act(() => {
+        window.dispatchEvent(new Event('scroll'));
+      });
+      expect(links[0]?.getAttribute('aria-current')).toBe('location');
+      expect(links[2]?.getAttribute('aria-current')).toBeNull();
+
+      // Verify CSS no longer transitions margin-inline or padding-inline on stick/unstick.
+      const here = dirname(fileURLToPath(import.meta.url));
+      const css = readFileSync(resolve(here, 'DirectoryJumpStrip.module.css'), 'utf8');
+      expect(css).not.toContain('margin-inline 220ms');
+      expect(css).not.toContain('padding-inline 220ms');
+    } finally {
+      nowSpy.mockRestore();
+      rafSpy.mockRestore();
+      window.scrollTo = originalWindowScrollTo;
+    }
+  });
 });
