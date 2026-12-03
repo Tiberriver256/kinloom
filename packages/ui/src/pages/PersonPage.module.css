@@ -702,7 +702,7 @@
   .person-family-chips .person-family-chip::after {
     content: "";
     position: absolute;
-    inset: -8px -4px;
+    inset: -8px 0;
   }
 
   .person-family-add-btn {

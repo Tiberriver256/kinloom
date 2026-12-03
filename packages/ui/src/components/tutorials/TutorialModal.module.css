@@ -625,7 +625,8 @@
   }
 
   .tutorial-desc {
-    display: none;
+    font-size: var(--text-xs);
+    line-height: 1.35;
   }
 
   .tutorial-mobile-picker-bar {

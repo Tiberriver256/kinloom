@@ -985,7 +985,7 @@
     min-width: var(--control-height-touch);
     min-height: var(--control-height-touch);
     height: var(--control-height-touch);
-    padding: 0 8px;
+    padding: 0 6px;
     font-size: var(--text-xs);
     border-radius: var(--radius-control);
     border: 1px solid transparent;
@@ -1245,14 +1245,12 @@
     gap: 3px;
   }
 
-  .tree-toolbar .tree-filters-toggle-btn {
-    padding: 0 6px;
-  }
-}
-
-@media (max-width: 359px) {
   .tree-segmented :global(.tree-seg-btn) {
     padding: 0 4px;
     font-size: var(--text-2xs);
+  }
+
+  .tree-toolbar .tree-filters-toggle-btn {
+    padding: 0 6px;
   }
 }
