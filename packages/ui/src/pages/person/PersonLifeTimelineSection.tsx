@@ -1,5 +1,6 @@
 import type { ArchiveEvent, CoPresenceItem, Person, Place, SourceRecord } from '@kinloom/core';
 import type React from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { EmptyStateNotice } from '../../components/Atoms.js';
 import { EvidenceLegend } from '../../components/EvidenceLegend.js';
@@ -41,6 +42,58 @@ export const PersonLifeTimelineSection: React.FC<PersonLifeTimelineSectionProps>
   onPivotPerson,
   onOpenEdit,
 }) => {
+  const hasSpine = personEvents.length > 25 && scrubberItems.length > 1;
+  const spineSentinelRef = useRef<HTMLDivElement | null>(null);
+  const spineRef = useRef<HTMLElement | null>(null);
+  const [isSpineStuck, setIsSpineStuck] = useState(false);
+
+  useEffect(() => {
+    if (!hasSpine || typeof window === 'undefined') {
+      return undefined;
+    }
+    let pendingFrame = false;
+    let rafId: number | null = null;
+
+    const updateStuck = (): void => {
+      pendingFrame = false;
+      rafId = null;
+      const sentinel = spineSentinelRef.current;
+      const spine = spineRef.current;
+      if (!sentinel || !spine) {
+        return;
+      }
+      const computedTop =
+        typeof window.getComputedStyle === 'function'
+          ? Number.parseFloat(window.getComputedStyle(spine).top)
+          : 0;
+      const stickyTop = Number.isFinite(computedTop) ? computedTop : 0;
+      const nextStuck = window.scrollY > 0 && sentinel.getBoundingClientRect().top <= stickyTop + 2;
+      setIsSpineStuck((current) => (current === nextStuck ? current : nextStuck));
+    };
+
+    const scheduleUpdate = (): void => {
+      if (pendingFrame) {
+        return;
+      }
+      pendingFrame = true;
+      const id = window.requestAnimationFrame(updateStuck);
+      if (pendingFrame) {
+        rafId = id;
+      }
+    };
+
+    updateStuck();
+    window.addEventListener('scroll', scheduleUpdate, { passive: true });
+    window.addEventListener('resize', scheduleUpdate, { passive: true });
+    return (): void => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+      window.removeEventListener('scroll', scheduleUpdate);
+      window.removeEventListener('resize', scheduleUpdate);
+    };
+  }, [hasSpine]);
+
   if (personEvents.length === 0) {
     const isRedacted = isRedactedLivingPlaceholder(person);
     const emptyTitle = isRedacted
@@ -87,14 +140,21 @@ export const PersonLifeTimelineSection: React.FC<PersonLifeTimelineSectionProps>
         </h2>
         <EvidenceLegend showRegistryLink className={cx(personStyles, 'person-timeline-legend')} />
       </div>
-      <div
-        className={cx(
-          personStyles,
-          `timeline-layout${personEvents.length > 25 && scrubberItems.length > 1 ? '' : ' no-spine'}`
-        )}
-      >
-        {personEvents.length > 25 && scrubberItems.length > 1 && (
-          <nav className={cx(personStyles, 'timeline-spine')} aria-label="Jump to decade">
+      {hasSpine && (
+        <div
+          ref={spineSentinelRef}
+          className={cx(personStyles, 'timeline-spine-sentinel')}
+          aria-hidden="true"
+        />
+      )}
+      <div className={cx(personStyles, `timeline-layout${hasSpine ? '' : ' no-spine'}`)}>
+        {hasSpine && (
+          <nav
+            ref={spineRef}
+            className={cx(personStyles, 'timeline-spine')}
+            data-stuck={isSpineStuck ? 'true' : 'false'}
+            aria-label="Jump to decade"
+          >
             <div className={cx(personStyles, 'scrubber-list')}>
               {scrubberItems.map((t) => {
                 const isAct =

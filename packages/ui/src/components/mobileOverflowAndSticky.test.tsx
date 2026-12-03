@@ -10,6 +10,7 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
+import { PersonLifeTimelineSection } from '../pages/person/PersonLifeTimelineSection.js';
 import { SourceCitationTag } from './atoms/SourceCitationTag.js';
 import { ExplorerTopBar } from './ExplorerTopBar.js';
 import { SourceInspectorDrawer } from './SourceInspectorDrawer.js';
@@ -245,11 +246,139 @@ describe('Mobile discrepancy citation wrapping and sticky header seam', () => {
     const personCss = readFileSync(resolve(UI_SRC, 'pages/PersonPage.module.css'), 'utf8');
     const mobileIdx = personCss.indexOf('@media (max-width: 768px)');
     expect(mobileIdx).toBeGreaterThan(-1);
-    const mobileSpineRule = readCssBlock(personCss.slice(mobileIdx), '.timeline-spine {');
-    expect(mobileSpineRule).toContain('top: calc(var(--topbar-visible-offset, var(--topbar-height)) - 2px);');
+    const mobileCss = personCss.slice(mobileIdx);
+    const mobileSpineRule = readCssBlock(mobileCss, '.timeline-spine {');
+    expect(mobileSpineRule).toContain('top: calc(var(--topbar-height) - 2px);');
+    expect(mobileSpineRule).toContain('will-change: transform;');
+    expect(mobileSpineRule).toContain('transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);');
     expect(mobileSpineRule).toContain('z-index: 30;');
     expect(mobileSpineRule).toContain('background: var(--surface-canvas);');
     expect(mobileSpineRule).toContain('box-shadow: 0 -4px 0 var(--surface-canvas);');
+    expect(mobileCss).toContain(
+      ':global(html[data-topbar-hidden="true"]) .timeline-spine[data-stuck="true"]'
+    );
+    expect(mobileCss).toContain('transform: translateY(calc(-1 * var(--topbar-height)));');
+  });
+
+  it('tracks data-stuck on PersonLifeTimelineSection decade bar via sentinel scroll geometry', () => {
+    const rafCallbacks: FrameRequestCallback[] = [];
+    const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafCallbacks.push(cb);
+      return rafCallbacks.length;
+    });
+
+    const { bundle: spineBundle } = compileArchive({
+      siteConfig: SITE_CONFIG,
+      mode: 'public',
+      places: [],
+      sources: [],
+      people: [
+        {
+          id: 'per_clara',
+          slug: 'clara-alder',
+          full_name: 'Clara Alder',
+          given_name: 'Clara',
+          surname: 'Alder',
+          alt_names: [],
+          sex: 'F',
+          is_living: false,
+          lineage_group: 'ancestor',
+          birth_edtf: '1858-07-22',
+          death_edtf: '1938-04-09',
+          portrait_url: null,
+        },
+      ],
+      events: Array.from({ length: 26 }, (_, idx) => ({
+        id: `evt_alder_${idx}`,
+        title: `Milestone ${idx}`,
+        scope: 'personal' as const,
+        event_kind: 'point_event' as const,
+        edtf_date: `${1860 + idx}`,
+        place_id: null,
+        summary: `Archival entry ${idx}.`,
+        participants: [{ person_id: 'per_clara', role: 'subject' as const }],
+        sources: [],
+      })),
+      kinship: [],
+    });
+    const events = spineBundle.events;
+    const scrubberItems = [
+      { decade: 1860, eventId: 'evt_alder_0' },
+      { decade: 1870, eventId: 'evt_alder_10' },
+    ];
+    let sentinelTop = 240;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.className.includes('timeline-spine-sentinel')) {
+        return {
+          x: 0,
+          y: sentinelTop,
+          width: 390,
+          height: 0,
+          top: sentinelTop,
+          right: 390,
+          bottom: sentinelTop,
+          left: 0,
+          toJSON: () => ({}),
+        };
+      }
+      return {
+        x: 0,
+        y: 0,
+        width: 390,
+        height: 44,
+        top: 0,
+        right: 390,
+        bottom: 44,
+        left: 0,
+        toJSON: () => ({}),
+      };
+    });
+    vi.spyOn(window, 'getComputedStyle').mockReturnValue({ top: '96px' } as CSSStyleDeclaration);
+    Object.defineProperty(window, 'scrollY', { configurable: true, writable: true, value: 0 });
+
+    const container = mountEl(
+      <MemoryRouter initialEntries={['/person/clara-alder']}>
+        <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={SAMPLE_BUNDLE}>
+          <PersonLifeTimelineSection
+            person={SAMPLE_BUNDLE.people[0]!}
+            personEvents={events}
+            activeEvent={events[0]!}
+            scrubberItems={scrubberItems}
+            placesById={new Map()}
+            sourcesById={new Map()}
+            alsoHere={[]}
+            canEdit={false}
+            cardRefs={{ current: new Map() }}
+            onSelectEventId={() => {}}
+            onPivotPerson={() => {}}
+            onOpenEdit={() => {}}
+          />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+
+    const spine = container.querySelector<HTMLElement>('nav[aria-label="Jump to decade"]');
+    expect(spine?.getAttribute('data-stuck')).toBe('false');
+
+    // Scroll past sentinel -> coalesced rAF updates data-stuck to "true"
+    Object.defineProperty(window, 'scrollY', { configurable: true, writable: true, value: 500 });
+    sentinelTop = 40;
+    act(() => {
+      window.dispatchEvent(new Event('scroll'));
+      window.dispatchEvent(new Event('scroll'));
+      while (rafCallbacks.length > 0) {
+        rafCallbacks.shift()?.(16);
+      }
+    });
+    expect(spine?.getAttribute('data-stuck')).toBe('true');
+
+    // Pending rAF on unmount cancels cleanly
+    act(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+    cleanups.pop()?.();
+    expect(cancelSpy).toHaveBeenCalled();
   });
 });
 

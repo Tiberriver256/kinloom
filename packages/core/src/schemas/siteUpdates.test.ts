@@ -118,6 +118,20 @@ describe('siteUpdates pure domain contracts & TUF-inspired security gates', () =
     expect(ssrfCheck.ok).toBe(false);
     expect(ssrfCheck.reasons.length).toBeGreaterThanOrEqual(5);
 
+    // GitHub release asset CDN redirect hosts are explicitly allowlisted
+    const githubCdnCheck = verifyReleaseSafety({
+      currentVersion: '0.91.0',
+      release: {
+        ...validRelease,
+        bundle_url:
+          'https://release-assets.githubusercontent.com/github-production-release-asset/1/kinloom-worker-v0.92.0.mjs',
+        spa_assets_url:
+          'https://objects.githubusercontent.com/github-production-release-asset/1/kinloom-spa-assets-v0.92.0.json',
+      },
+      nowIso: '2026-11-29T12:00:00Z',
+    });
+    expect(githubCdnCheck).toEqual({ ok: true, reasons: [] });
+
     const malformedUrlCheck = verifyReleaseSafety({
       currentVersion: '0.91.0',
       release: { ...validRelease, release_url: ':::not-a-url:::', provenance_url: null },

@@ -14,6 +14,7 @@ export interface PersistedWorkerRuntimeOptions {
   readonly hasCustomServerPlugins?: boolean;
   readonly customServerPluginIds?: readonly string[];
   readonly compatibilityDate?: string | null;
+  readonly siteOrigin?: string | null;
 }
 
 export interface PersistedSiteRuntimeRecord {
@@ -34,6 +35,7 @@ interface RawWorkerRuntimeOptions {
   readonly hasCustomServerPlugins?: unknown;
   readonly customServerPluginIds?: unknown;
   readonly compatibilityDate?: unknown;
+  readonly siteOrigin?: unknown;
 }
 
 const verifiedCheckpointColumnDbs = new WeakSet<D1Database>();
@@ -68,6 +70,19 @@ function parseWorkerRuntimeOptions(rawJson: string): PersistedWorkerRuntimeOptio
         : parsed.compatibilityDate === null
           ? null
           : undefined;
+    let siteOrigin: string | null | undefined;
+    if (typeof parsed.siteOrigin === 'string' && parsed.siteOrigin.trim().length > 0) {
+      try {
+        const parsedOrigin = new URL(parsed.siteOrigin.trim());
+        if (parsedOrigin.protocol === 'https:') {
+          siteOrigin = parsedOrigin.origin;
+        }
+      } catch {
+        siteOrigin = undefined;
+      }
+    } else if (parsed.siteOrigin === null) {
+      siteOrigin = null;
+    }
 
     return {
       ...(archiveMode !== undefined ? { archiveMode } : {}),
@@ -75,6 +90,7 @@ function parseWorkerRuntimeOptions(rawJson: string): PersistedWorkerRuntimeOptio
       ...(hasCustomServerPlugins !== undefined ? { hasCustomServerPlugins } : {}),
       ...(customServerPluginIds !== undefined ? { customServerPluginIds } : {}),
       ...(compatibilityDate !== undefined ? { compatibilityDate } : {}),
+      ...(siteOrigin !== undefined ? { siteOrigin } : {}),
     };
   } catch {
     return {};

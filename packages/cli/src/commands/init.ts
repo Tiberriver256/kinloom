@@ -296,6 +296,11 @@ function renderWranglerJsonc(branchId: string): string {
   "vars": {
     "ARCHIVE_MODE": "private"
   },
+  // Hourly cron trigger for automatic maintenance-window self-updates.
+  // Exits immediately outside the UTC maintenance window configured in /admin.
+  "triggers": {
+    "crons": ["0 * * * *"]
+  },
   // Optional Cloudflare Workers Observability (off by default).
   // Uncomment to collect structured JSON logs from createWorkersObservabilityPlugin().
   // "observability": {

@@ -321,11 +321,13 @@ describe('kinloom CLI commands', () => {
     const parsedWrangler = JSON.parse(stripJsoncCommentsAndTrailingCommas(wranglerJsonc)) as {
       name: string;
       observability?: unknown;
+      triggers?: { crons?: string[] };
       d1_databases: Array<{ binding: string; database_name: string }>;
       r2_buckets: Array<{ binding: string; bucket_name: string }>;
     };
     expect(parsedWrangler.name).toBe('alder-archive');
     expect(parsedWrangler.observability).toBeUndefined();
+    expect(parsedWrangler.triggers?.crons).toEqual(['0 * * * *']);
     expect(parsedWrangler.d1_databases[0]).toMatchObject({
       binding: 'DB',
       database_name: 'alder-archive-db',

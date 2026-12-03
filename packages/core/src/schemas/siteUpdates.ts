@@ -239,6 +239,8 @@ export function classifySemverBump(currentVersion: string, targetVersion: string
 export const DEFAULT_ALLOWED_RELEASE_ORIGINS: readonly string[] = [
   'https://api.github.com',
   'https://github.com',
+  'https://objects.githubusercontent.com',
+  'https://release-assets.githubusercontent.com',
   'https://registry.npmjs.org',
 ];
 

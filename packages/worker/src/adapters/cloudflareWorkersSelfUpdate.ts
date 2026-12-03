@@ -48,7 +48,9 @@ const NON_ASSET_KEEP_BINDING_TYPES = [
   'r2_bucket',
   'send_email',
   'secret_text',
+  'secret_key',
   'plain_text',
+  'json',
   'kv_namespace',
   'service',
   'durable_object_namespace',
@@ -551,6 +553,12 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
         detail: `Failed to fetch bundled migrations manifest (HTTP ${res.status}).`,
       };
     }
+    if (res.url && !isAllowedReleaseUrl(res.url, this.allowedReleaseOrigins)) {
+      return {
+        ok: false,
+        detail: `Untrusted redirected migrations manifest URL: ${res.url}`,
+      };
+    }
 
     const manifest = (await res.json()) as Partial<ReleaseMigrationsManifest>;
     const entries = Array.isArray(manifest.migrations) ? manifest.migrations : [];
@@ -615,6 +623,12 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
         detail: `Failed to fetch SLSA provenance bundle (HTTP ${res.status}).`,
       };
     }
+    if (res.url && !isAllowedReleaseUrl(res.url, this.allowedReleaseOrigins)) {
+      return {
+        ok: false,
+        detail: `Untrusted redirected SLSA provenance URL: ${res.url}`,
+      };
+    }
     const body = (await res.text()).trim();
     const firstLine = body
       .split('\n')
@@ -656,6 +670,12 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
       return {
         ok: false,
         detail: `Failed to download SPA assets bundle for v${releaseWithUrls.version} (HTTP ${spaRes.status}).`,
+      };
+    }
+    if (spaRes.url && !isAllowedReleaseUrl(spaRes.url, this.allowedReleaseOrigins)) {
+      return {
+        ok: false,
+        detail: `Untrusted redirected SPA assets URL: ${spaRes.url}`,
       };
     }
 
@@ -903,6 +923,12 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
         detail: `Failed to download Worker release bundle for v${release.version} (HTTP ${bundleRes.status}).`,
       };
     }
+    if (bundleRes.url && !isAllowedReleaseUrl(bundleRes.url, this.allowedReleaseOrigins)) {
+      return {
+        ok: false,
+        detail: `Untrusted redirected Worker bundle URL: ${bundleRes.url}`,
+      };
+    }
 
     const bundleBytes = new Uint8Array(await bundleRes.arrayBuffer());
     const actualSha256 = await computeSha256Hex(bundleBytes);
@@ -950,6 +976,7 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
             jwt: completionJwt,
             config: {
               run_worker_first: true,
+              not_found_handling: 'single-page-application',
             },
           },
           annotations: {

@@ -214,10 +214,12 @@ async function resolveRuntimeConfiguration(env: KinloomWorkerEnv): Promise<{
     const effectiveArchiveMode = env.ARCHIVE_MODE ?? persisted.workerOptions.archiveMode ?? 'private';
     const effectiveCompat =
       env.KINLOOM_COMPATIBILITY_DATE ?? persisted.workerOptions.compatibilityDate ?? undefined;
+    const effectiveSiteOrigin = env.SITE_ORIGIN ?? persisted.workerOptions.siteOrigin ?? undefined;
     const effectiveEnv: KinloomWorkerEnv = {
       ...env,
       ARCHIVE_MODE: effectiveArchiveMode,
       ...(effectiveCompat !== undefined ? { KINLOOM_COMPATIBILITY_DATE: effectiveCompat } : {}),
+      ...(effectiveSiteOrigin !== undefined ? { SITE_ORIGIN: effectiveSiteOrigin } : {}),
     };
     const enabledPluginIds = resolveEnabledBuiltinPluginIds({
       siteConfig: persisted.siteConfig,

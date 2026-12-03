@@ -175,7 +175,9 @@ describe('D1SiteUpdateAdapter (Miniflare D1 + R2)', () => {
     expect(adapter.supportsLiveApply).toBe(false);
     expect(await adapter.fetchLatestRelease('stable')).toBeNull();
 
-    // When api.github.com is rate-limited (403 on shared Worker IPs), falls back to un-rate-limited github.com redirect
+    // When api.github.com is rate-limited (403 on shared Worker IPs), falls back to un-rate-limited github.com redirect + release manifest
+    const workerSha = 'a'.repeat(64);
+    const spaSha = 'b'.repeat(64);
     const fallbackAdapter = new D1SiteUpdateAdapter({
       db: emptyDb,
       bucket,
@@ -186,6 +188,21 @@ describe('D1SiteUpdateAdapter (Miniflare D1 + R2)', () => {
         if (url.includes('api.github.com')) {
           return new Response('API rate limit exceeded', { status: 403 });
         }
+        if (url.endsWith('kinloom-release-manifest-v0.95.1.json')) {
+          const manifestRes = new Response(
+            JSON.stringify({
+              worker_bundle: { filename: 'kinloom-worker-v0.95.1.mjs', sha256: workerSha },
+              spa_assets_bundle: { filename: 'kinloom-spa-assets-v0.95.1.json', sha256: spaSha },
+              migrations_manifest: { names: ['0010_site_update_runtime.sql'] },
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+          Object.defineProperty(manifestRes, 'url', {
+            value:
+              'https://release-assets.githubusercontent.com/github-production-release-asset/1/kinloom-release-manifest-v0.95.1.json',
+          });
+          return manifestRes;
+        }
         return new Response(null, {
           status: 302,
           headers: { location: 'https://github.com/Tiberriver256/kinloom/releases/tag/v0.95.1' },
@@ -195,9 +212,51 @@ describe('D1SiteUpdateAdapter (Miniflare D1 + R2)', () => {
     const fallbackRelease = await fallbackAdapter.fetchLatestRelease('stable');
     expect(fallbackRelease?.version).toBe('0.95.1');
     expect(fallbackRelease?.bump_kind).toBe('patch');
+    expect(fallbackRelease?.sha256).toBe(workerSha);
+    expect(fallbackRelease?.spa_assets_sha256).toBe(spaSha);
+    expect(fallbackRelease?.spa_assets_url).toBe(
+      'https://github.com/Tiberriver256/kinloom/releases/download/v0.95.1/kinloom-spa-assets-v0.95.1.json'
+    );
+    expect(fallbackRelease?.bundle_url).toBe(
+      'https://github.com/Tiberriver256/kinloom/releases/download/v0.95.1/kinloom-worker-v0.95.1.mjs'
+    );
+    expect(fallbackRelease?.migrations_url).toBe(
+      'https://github.com/Tiberriver256/kinloom/releases/download/v0.95.1/kinloom-migrations-v0.95.1.json'
+    );
+    expect(fallbackRelease?.requires_migrations).toEqual(['0010_site_update_runtime.sql']);
     expect(fallbackRelease?.provenance_url).toBe(
       'https://github.com/Tiberriver256/kinloom/releases/download/v0.95.1/kinloom-v0.95.1.intoto.jsonl'
     );
+
+    // Redirected manifest to an untrusted origin is rejected cleanly
+    const untrustedManifestAdapter = new D1SiteUpdateAdapter({
+      db: emptyDb,
+      bucket,
+      clock,
+      currentVersion: '0.95.0',
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url.includes('api.github.com')) {
+          return new Response('rate limited', { status: 403 });
+        }
+        if (url.endsWith('kinloom-release-manifest-v0.95.1.json')) {
+          const badRes = new Response(
+            JSON.stringify({
+              worker_bundle: { filename: 'kinloom-worker-v0.95.1.mjs', sha256: workerSha },
+            }),
+            { status: 200 }
+          );
+          Object.defineProperty(badRes, 'url', { value: 'https://evil.example.com/manifest.json' });
+          return badRes;
+        }
+        return new Response(null, {
+          status: 302,
+          headers: { location: 'https://github.com/Tiberriver256/kinloom/releases/tag/v0.95.1' },
+        });
+      },
+    });
+    const untrustedRel = await untrustedManifestAdapter.fetchLatestRelease('stable');
+    expect(untrustedRel?.sha256).toBeNull();
 
     // Redirect pointing to the already-installed version returns null
     const sameVersionFallback = new D1SiteUpdateAdapter({

@@ -51,6 +51,8 @@ In the Admin Panel (`/admin`), go to **Updates & Rollback** and choose one of th
 - **Minor & patch updates:** Installs new features and patches automatically; major upgrades always wait for explicit administrator review and confirmation.
 - **Manual updates only:** Polls the release feed and notifies you in the Admin Panel without installing automatically.
 
+Ensure `wrangler.jsonc` includes an hourly cron trigger (`"triggers": { "crons": ["0 * * * *"] }`, scaffolded by `kinloom init`). The `scheduled()` handler exits immediately outside the configured `maintenance_window_utc` (default `03:00-05:00`), so any maintenance window chosen in `/admin` fires on schedule.
+
 ### Roll back from a safety checkpoint
 
 In the Admin Panel (`/admin`), go to **Updates & Rollback** > **Safety Checkpoints & Rollback**. Each checkpoint card provides a **Restore vX.Y.Z** action with a two-step inline confirmation:

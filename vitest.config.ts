@@ -35,13 +35,24 @@ export default defineConfig({
           include: [
             'packages/core/src/**/*.test.ts',
             'packages/server/src/**/*.test.ts',
-            'packages/worker/src/**/*.test.ts',
             'packages/cli/src/**/*.test.ts',
             'packages/ui/src/**/*.test.ts',
             'scripts/**/*.test.ts',
             'tools/tutorials-video/src/**/*.test.ts',
           ],
           exclude: JSDOM_TS_SUITES,
+        },
+      },
+      {
+        test: {
+          name: 'worker-miniflare',
+          environment: 'node',
+          pool: 'forks',
+          isolate: true,
+          fileParallelism: false,
+          maxWorkers: 1,
+          setupFiles: ['scripts/vitest-node-setup.mjs'],
+          include: ['packages/worker/src/**/*.test.ts'],
         },
       },
       {

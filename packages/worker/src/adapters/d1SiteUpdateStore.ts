@@ -148,13 +148,16 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
     return this.currentVersion;
   }
 
-  private buildReleaseFromTag(tag: string): SiteUpdateReleaseInfo | null {
+  private async buildReleaseFromTag(tag: string): Promise<SiteUpdateReleaseInfo | null> {
     const cleanTag = tag.trim();
     const version = cleanTag.replace(/^v/, '');
     const bumpKind = classifySemverBump(this.currentVersion, version);
     if (bumpKind === 'none') {
       return null;
     }
+    const baseDownloadUrl = `https://github.com/${this.releaseRepo}/releases/download/${cleanTag}`;
+    const manifestUrl = `${baseDownloadUrl}/kinloom-release-manifest-${cleanTag}.json`;
+    const manifestMeta = await this.fetchManifestMetadata(manifestUrl);
     const release: SiteUpdateReleaseInfo = {
       version,
       tag: cleanTag,
@@ -162,10 +165,18 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
       bump_kind: bumpKind,
       summary: `Kinloom ${cleanTag}`,
       highlights: [],
-      sha256: null,
-      provenance_url: `https://github.com/${this.releaseRepo}/releases/download/${cleanTag}/kinloom-${cleanTag}.intoto.jsonl`,
+      sha256: manifestMeta.sha256,
+      provenance_url: `${baseDownloadUrl}/kinloom-${cleanTag}.intoto.jsonl`,
       release_url: `https://github.com/${this.releaseRepo}/releases/tag/${cleanTag}`,
-      requires_migrations: [],
+      bundle_url: `${baseDownloadUrl}/kinloom-worker-${cleanTag}.mjs`,
+      ...(manifestMeta.spaAssetsSha256
+        ? {
+            spa_assets_url: `${baseDownloadUrl}/kinloom-spa-assets-${cleanTag}.json`,
+            spa_assets_sha256: manifestMeta.spaAssetsSha256,
+          }
+        : {}),
+      migrations_url: `${baseDownloadUrl}/kinloom-migrations-${cleanTag}.json`,
+      requires_migrations: [...manifestMeta.requiresMigrations],
       breaking_notes: bumpKind === 'major' ? 'Review major release notes before upgrading.' : null,
     };
     this.lastFetchedRelease = release;
@@ -202,6 +213,9 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
         headers: { 'user-agent': 'kinloom-site-updater' },
       });
       if (!res.ok) {
+        return { sha256: null, spaAssetsSha256: null, requiresMigrations: [] };
+      }
+      if (res.url && !isAllowedReleaseUrl(res.url, DEFAULT_ALLOWED_RELEASE_ORIGINS)) {
         return { sha256: null, spaAssetsSha256: null, requiresMigrations: [] };
       }
       const manifest = (await res.json()) as ReleaseManifestPayload;

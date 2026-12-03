@@ -825,6 +825,7 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
         jwt: 'jwt_completion_final',
         config: {
           run_worker_first: true,
+          not_found_handling: 'single-page-application',
         },
       },
     });
@@ -845,7 +846,7 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
     expect(bucketUploadCount).toBe(0);
     expect(capturedVersionMetadataList.at(-1)?.assets).toEqual({
       jwt: 'jwt_already_cached',
-      config: { run_worker_first: true },
+      config: { run_worker_first: true, not_found_handling: 'single-page-application' },
     });
 
     // 6) Self-hosted Worker runtime boots against legacyUpgradeDb and preserves Hawthorne siteConfig + recipes plugin!
@@ -2473,4 +2474,340 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
       rmSync(tmpOut, { recursive: true, force: true });
     }
   }, 45_000);
+
+  it('validates GitHub CDN redirects, preserves SPA not_found_handling + json/secret_key bindings, persists siteOrigin for scheduled() health probes, and logs/records scheduled() failures', async () => {
+    const db = (await mf.getD1Database('DB')) as unknown as D1Database;
+    const bucket = (await mf.getR2Bucket('MEDIA_BUCKET')) as unknown as R2Bucket;
+    const clock = new FixedClock(new Date('2026-11-29T03:30:00Z'));
+
+    // 1) runtimeConfigStore siteOrigin parsing (valid HTTPS, null, invalid)
+    await persistSiteRuntimeConfig(
+      db,
+      {
+        siteConfig: SYNTHETIC_SITE_CONFIG,
+        workerOptions: { siteOrigin: 'https://archive.example.com/some/path' },
+        updatedAt: '2026-11-29T03:00:00Z',
+      },
+      { createTableIfMissing: true }
+    );
+    expect((await loadSiteRuntimeConfig(db))?.workerOptions.siteOrigin).toBe('https://archive.example.com');
+
+    await persistSiteRuntimeConfig(db, {
+      siteConfig: SYNTHETIC_SITE_CONFIG,
+      workerOptions: { siteOrigin: null },
+      updatedAt: '2026-11-29T03:01:00Z',
+    });
+    expect((await loadSiteRuntimeConfig(db))?.workerOptions.siteOrigin).toBeNull();
+
+    await db
+      .prepare('UPDATE site_runtime_config SET worker_options_json = ? WHERE id = 1')
+      .bind(JSON.stringify({ siteOrigin: 'not-a-valid-url' }))
+      .run();
+    expect((await loadSiteRuntimeConfig(db))?.workerOptions.siteOrigin).toBeUndefined();
+
+    // 2) Redirect validation on provenance, bundle, SPA assets, and migrations + version metadata fields
+    const bundleSha = await computeSha256Hex(SAMPLE_WORKER_BUNDLE);
+    const indexB64 = Buffer.from('<!doctype html><title>Archive</title>').toString('base64');
+    const indexHash = await computeCloudflareAssetHash(indexB64, '/index.html');
+    const spaPayload = JSON.stringify({
+      schema_version: 1,
+      version: '0.99.2',
+      tag: 'v0.99.2',
+      files: [
+        {
+          path: '/index.html',
+          hash: indexHash,
+          size: 37,
+          content_type: 'text/html; charset=utf-8',
+          sha256: await computeSha256Hex('<!doctype html><title>Archive</title>'),
+          content_base64: indexB64,
+        },
+      ],
+    });
+    const spaSha = await computeSha256Hex(spaPayload);
+    const migSql = 'CREATE TABLE IF NOT EXISTS site_audit_probe (id INTEGER PRIMARY KEY);';
+    const migSha = await computeSha256Hex(migSql);
+    const migPayload = JSON.stringify({
+      version: '0.99.2',
+      tag: 'v0.99.2',
+      migrations: [{ name: '0011_probe.sql', sha256: migSha, sql: migSql }],
+    });
+
+    const withRedirectUrl = (res: Response, finalUrl: string): Response => {
+      Object.defineProperty(res, 'url', { value: finalUrl });
+      return res;
+    };
+
+    let uploadedMetadata: Record<string, unknown> | null = null;
+    const makeRedirectFetch = (
+      overrides: Partial<Record<'mig' | 'prov' | 'bundle' | 'spa', string>>
+    ): typeof fetch => {
+      return async (input, init) => {
+        const url = String(input);
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url.endsWith('.intoto.jsonl')) {
+          return withRedirectUrl(
+            new Response(VALID_PROVENANCE_JSONL, { status: 200 }),
+            overrides.prov ?? 'https://release-assets.githubusercontent.com/r/kinloom-v0.99.2.intoto.jsonl'
+          );
+        }
+        if (url.endsWith('kinloom-migrations-v0.99.2.json')) {
+          return withRedirectUrl(
+            new Response(migPayload, { status: 200 }),
+            overrides.mig ?? 'https://objects.githubusercontent.com/r/kinloom-migrations-v0.99.2.json'
+          );
+        }
+        if (url.endsWith('kinloom-worker-v0.99.2.mjs')) {
+          return withRedirectUrl(
+            new Response(SAMPLE_WORKER_BUNDLE, { status: 200 }),
+            overrides.bundle ?? 'https://release-assets.githubusercontent.com/r/kinloom-worker-v0.99.2.mjs'
+          );
+        }
+        if (url.endsWith('kinloom-spa-assets-v0.99.2.json')) {
+          return withRedirectUrl(
+            new Response(spaPayload, { status: 200 }),
+            overrides.spa ?? 'https://objects.githubusercontent.com/r/kinloom-spa-assets-v0.99.2.json'
+          );
+        }
+        if (method === 'POST' && url.endsWith('/assets-upload-session')) {
+          return new Response(JSON.stringify({ success: true, result: { jwt: 'jwt_done', buckets: [] } }), {
+            status: 200,
+          });
+        }
+        if (method === 'POST' && url.endsWith('/versions')) {
+          const fd = init?.body as FormData;
+          const metaFile = fd.get('metadata') as Blob;
+          uploadedMetadata = JSON.parse(await metaFile.text()) as Record<string, unknown>;
+          return new Response(JSON.stringify({ success: true, result: { id: 'ver_cdn_ok' } }), {
+            status: 200,
+          });
+        }
+        if (method === 'POST' && url.endsWith('/deployments')) {
+          return new Response(JSON.stringify({ success: true, result: { id: 'dep_cdn_ok' } }), {
+            status: 200,
+          });
+        }
+        throw new Error(`Unexpected fetch: ${method} ${url}`);
+      };
+    };
+
+    const baseRelease: SiteUpdateReleaseInfo = {
+      version: '0.99.2',
+      tag: 'v0.99.2',
+      published_at: '2026-11-29T03:00:00Z',
+      bump_kind: 'patch',
+      summary: 'CDN redirect test',
+      highlights: [],
+      sha256: bundleSha,
+      provenance_url:
+        'https://github.com/Tiberriver256/kinloom/releases/download/v0.99.2/kinloom-v0.99.2.intoto.jsonl',
+      release_url: 'https://github.com/Tiberriver256/kinloom/releases/tag/v0.99.2',
+      bundle_url:
+        'https://github.com/Tiberriver256/kinloom/releases/download/v0.99.2/kinloom-worker-v0.99.2.mjs',
+      spa_assets_url:
+        'https://github.com/Tiberriver256/kinloom/releases/download/v0.99.2/kinloom-spa-assets-v0.99.2.json',
+      spa_assets_sha256: spaSha,
+      migrations_url:
+        'https://github.com/Tiberriver256/kinloom/releases/download/v0.99.2/kinloom-migrations-v0.99.2.json',
+      requires_migrations: ['0011_probe.sql'],
+      breaking_notes: null,
+    };
+
+    const makeAdapter = (fetchImpl: typeof fetch) =>
+      new CloudflareWorkersSelfUpdateAdapter({
+        db,
+        bucket,
+        clock,
+        currentVersion: '0.99.1',
+        credentials: { accountId: 'acc_cdn', scriptName: 'kinloom-cdn', apiToken: 'tok_cdn' },
+        healthCheckOrigin: 'https://archive.example.com',
+        fetchImpl,
+      });
+
+    // GitHub release-assets + objects CDN redirects succeed, and metadata preserves json/secret_key + SPA not_found_handling
+    const okMig = await makeAdapter(makeRedirectFetch({})).runMigrations({
+      migrations: ['0011_probe.sql'],
+      release: baseRelease,
+    });
+    expect(okMig.ok).toBe(true);
+
+    const okApply = await makeAdapter(makeRedirectFetch({})).applyRelease({
+      release: baseRelease,
+      checkpoint: null,
+    });
+    expect(okApply.ok).toBe(true);
+    expect(uploadedMetadata).toMatchObject({
+      keep_bindings: expect.arrayContaining(['json', 'secret_key', 'd1', 'r2_bucket']),
+      assets: {
+        jwt: 'jwt_done',
+        config: {
+          run_worker_first: true,
+          not_found_handling: 'single-page-application',
+        },
+      },
+    });
+
+    // Untrusted redirect on each of the 4 download endpoints is blocked
+    const badMig = await makeAdapter(
+      makeRedirectFetch({ mig: 'https://evil.example.com/m.json' })
+    ).runMigrations({
+      migrations: ['0011_probe.sql'],
+      release: baseRelease,
+    });
+    expect(badMig.ok).toBe(false);
+    expect(badMig.detail).toContain('Untrusted redirected migrations manifest URL');
+
+    const badProv = await makeAdapter(
+      makeRedirectFetch({ prov: 'https://evil.example.com/p.jsonl' })
+    ).applyRelease({
+      release: baseRelease,
+      checkpoint: null,
+    });
+    expect(badProv.ok).toBe(false);
+    expect(badProv.detail).toContain('Untrusted redirected SLSA provenance URL');
+
+    const badBundle = await makeAdapter(
+      makeRedirectFetch({ bundle: 'https://evil.example.com/w.mjs' })
+    ).applyRelease({
+      release: baseRelease,
+      checkpoint: null,
+    });
+    expect(badBundle.ok).toBe(false);
+    expect(badBundle.detail).toContain('Untrusted redirected Worker bundle URL');
+
+    const badSpa = await makeAdapter(
+      makeRedirectFetch({ spa: 'https://evil.example.com/spa.json' })
+    ).applyRelease({
+      release: baseRelease,
+      checkpoint: null,
+    });
+    expect(badSpa.ok).toBe(false);
+    expect(badSpa.detail).toContain('Untrusted redirected SPA assets URL');
+
+    // 3) Persisted siteOrigin from HTTPS fetch() is reused by scheduled() when SITE_ORIGIN env var is absent,
+    //    and scheduled() logs structured diagnostics + persists failed runs on thrown errors.
+    const [majorPart = '0', minorPart = '0', patchPart = '0'] = KINLOOM_WORKER_VERSION.split('.');
+    const nextPatch = `${majorPart}.${minorPart}.${Number(patchPart) + 1}`;
+    const patchTag = `v${nextPatch}`;
+    const probedUrls: string[] = [];
+    const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const originWorker = createCloudflareWorker({
+        siteConfig: SYNTHETIC_SITE_CONFIG,
+        clock,
+        siteUpdateFetch: async (input, init) => {
+          const url = String(input);
+          const method = (init?.method ?? 'GET').toUpperCase();
+          if (url.includes('api.github.com')) {
+            return new Response('rate limited', { status: 403 });
+          }
+          if (url.endsWith('/releases/latest')) {
+            return new Response(null, {
+              status: 302,
+              headers: { location: `https://github.com/Tiberriver256/kinloom/releases/tag/${patchTag}` },
+            });
+          }
+          if (url.endsWith(`kinloom-release-manifest-${patchTag}.json`)) {
+            return new Response(
+              JSON.stringify({
+                worker_bundle: { filename: `kinloom-worker-${patchTag}.mjs`, sha256: bundleSha },
+                migrations_manifest: { names: [] },
+              }),
+              { status: 200 }
+            );
+          }
+          if (url.endsWith('.intoto.jsonl')) {
+            return new Response(VALID_PROVENANCE_JSONL, { status: 200 });
+          }
+          if (url.endsWith(`kinloom-worker-${patchTag}.mjs`)) {
+            return new Response(SAMPLE_WORKER_BUNDLE, { status: 200 });
+          }
+          if (method === 'GET' && url.endsWith('/deployments')) {
+            return new Response(
+              JSON.stringify({
+                success: true,
+                result: { deployments: [{ versions: [{ version_id: 'ver_prev_origin', percentage: 100 }] }] },
+              }),
+              { status: 200 }
+            );
+          }
+          if (method === 'POST' && url.endsWith('/versions')) {
+            return new Response(JSON.stringify({ success: true, result: { id: 'ver_next_origin' } }), {
+              status: 200,
+            });
+          }
+          if (method === 'POST' && url.endsWith('/deployments')) {
+            return new Response(JSON.stringify({ success: true, result: { id: 'dep_next_origin' } }), {
+              status: 200,
+            });
+          }
+          if (url.endsWith('/api/health')) {
+            probedUrls.push(url);
+            return new Response(JSON.stringify({ status: 'ok' }), {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            });
+          }
+          throw new Error(`Unexpected originWorker fetch: ${method} ${url}`);
+        },
+      });
+
+      const envNoSiteOrigin: KinloomWorkerEnv = {
+        DB: db,
+        MEDIA_BUCKET: bucket,
+        SESSION_SECRET: 'test-session-secret-32-chars-minimum',
+        CLOUDFLARE_ACCOUNT_ID: 'acc_origin',
+        CLOUDFLARE_WORKER_SCRIPT_NAME: 'kinloom-origin',
+        CLOUDFLARE_WORKERS_API_TOKEN: 'tok_origin',
+      };
+
+      // Serve one HTTPS request so siteOrigin persists into site_runtime_config
+      const healthRes = await originWorker.fetch(
+        new Request('https://family-test.example.org/api/health'),
+        envNoSiteOrigin
+      );
+      expect(healthRes.status).toBe(200);
+      expect((await loadSiteRuntimeConfig(db))?.workerOptions.siteOrigin).toBe(
+        'https://family-test.example.org'
+      );
+
+      await db
+        .prepare(
+          `INSERT INTO site_update_policy (id, mode, channel, auto_backup_before_update, auto_rollback_on_health_failure, maintenance_window_utc)
+           VALUES (1, 'patch_only', 'stable', 1, 1, '03:00-05:00')
+           ON CONFLICT(id) DO UPDATE SET mode = excluded.mode, maintenance_window_utc = excluded.maintenance_window_utc`
+        )
+        .run();
+
+      // Run scheduled() WITHOUT SITE_ORIGIN -> probes persisted https://family-test.example.org/api/health (not localhost!)
+      await originWorker.scheduled!(makeController(), envNoSiteOrigin);
+      expect(probedUrls).toEqual(['https://family-test.example.org/api/health']);
+      expect(infoSpy).toHaveBeenCalledWith(expect.stringContaining('"outcome":"applied"'));
+
+      // Throwing scheduled() error is caught, logged via console.error, and persisted to site_update_runs
+      const failingWorker = createCloudflareWorker({
+        siteConfig: SYNTHETIC_SITE_CONFIG,
+        clock: new FixedClock(new Date('2026-11-29T03:45:00Z')),
+        siteUpdateFetch: async () => {
+          throw new Error('simulated network outage');
+        },
+      });
+      await failingWorker.scheduled!(makeController(), envNoSiteOrigin);
+      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('SCHEDULED_UPDATE_EXCEPTION'));
+      const failedRun = await db
+        .prepare(
+          'SELECT status, error_message FROM site_update_runs WHERE run_id LIKE ? ORDER BY started_at DESC LIMIT 1'
+        )
+        .bind('upd_%_err')
+        .first<{ status: string; error_message: string }>();
+      expect(failedRun?.status).toBe('failed');
+      expect(failedRun?.error_message).toContain('simulated network outage');
+    } finally {
+      infoSpy.mockRestore();
+      warnSpy.mockRestore();
+      errorSpy.mockRestore();
+    }
+  });
 });
