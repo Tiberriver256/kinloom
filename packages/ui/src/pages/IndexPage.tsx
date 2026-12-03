@@ -12,6 +12,7 @@ import { OnboardingChecklistCard } from '../components/OnboardingChecklistCard.j
 import wikiChromeStyles from '../components/wiki/WikiChrome.module.css';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useOptionalOnboarding } from '../context/OnboardingContext.js';
+import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
 import { cx, joinClasses } from '../lib/cx.js';
 import type { PeopleDirectoryView, ResolvedArchiveFrontispiece } from '../lib/peopleDirectoryModel.js';
 import {
@@ -391,7 +392,15 @@ export const IndexPage: React.FC = () => {
   const filtersPanelId = useId();
   const filterShellRef = useRef<HTMLDivElement | null>(null);
   const filtersTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const filtersCloseBtnRef = useRef<HTMLButtonElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const filtersDialogRef = useDialogFocusTrap<HTMLDivElement>({
+    open: mobileFiltersOpen,
+    onClose: () => {
+      setMobileFiltersOpen(false);
+    },
+    initialFocusRef: filtersCloseBtnRef,
+  });
 
   useEffect(() => {
     if (!mobileFiltersOpen) {
@@ -750,6 +759,7 @@ export const IndexPage: React.FC = () => {
                 </div>
 
                 <div
+                  ref={filtersDialogRef}
                   id={filtersPanelId}
                   {...(mobileFiltersOpen
                     ? {
@@ -773,6 +783,7 @@ export const IndexPage: React.FC = () => {
                       Filter archive
                     </span>
                     <button
+                      ref={filtersCloseBtnRef}
                       type="button"
                       className={cx(indexStyles, 'index-filters-sheet-close')}
                       aria-label="Close filters"

@@ -237,10 +237,10 @@ export const KinshipPage: React.FC = () => {
   useHorizontalScrollFade(examplesRailRef, visiblePresetsKey);
 
   useEffect(() => {
-    if (examplesRailRef.current && visiblePresetsKey) {
+    if (examplesRailRef.current && (visiblePresetsKey || effectiveFromId || effectiveToId)) {
       examplesRailRef.current.scrollLeft = 0;
     }
-  }, [visiblePresetsKey]);
+  }, [visiblePresetsKey, effectiveFromId, effectiveToId]);
 
   const syncPairToUrl = useCallback(
     (nextFromId: string, nextToId: string) => {

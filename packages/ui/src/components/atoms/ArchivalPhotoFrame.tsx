@@ -43,6 +43,7 @@ export const ArchivalPhotoFrame: React.FC<{ caption: string; photoUrl?: string |
             <ArchivalImage
               src={resolvedUrl}
               alt={caption}
+              frameClassName={cx(atomStyles, 'milestone-photo-frame')}
               className={cx(atomStyles, 'milestone-photo-img')}
               loading="lazy"
               fallbackCaption={caption}

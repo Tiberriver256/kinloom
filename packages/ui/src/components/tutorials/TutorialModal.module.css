@@ -608,11 +608,16 @@
 
 @media (max-width: 899px) {
   .tutorial-backdrop {
-    padding: 6px;
+    padding: max(6px, env(safe-area-inset-top, 0px)) max(6px, env(safe-area-inset-right, 0px))
+      max(6px, env(safe-area-inset-bottom, 0px)) max(6px, env(safe-area-inset-left, 0px));
   }
 
   .tutorial-shell {
-    max-height: calc(100dvh - 12px);
+    max-height: calc(
+      100dvh -
+      max(6px, env(safe-area-inset-top, 0px)) -
+      max(6px, env(safe-area-inset-bottom, 0px))
+    );
   }
 
   .tutorial-header {

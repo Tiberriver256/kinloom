@@ -764,12 +764,16 @@
     display: flex;
   }
 
+  :global(html:has([data-testid="mobile-menu-scrim"]):not(:has([data-canvas-collapsible="true"]))) body {
+    padding-top: var(--topbar-height);
+  }
+
   :global(html:has([data-testid="mobile-menu-scrim"])) .topbar {
     position: fixed;
     top: 0;
     left: 0;
     right: 0;
-    z-index: 60;
+    z-index: 40;
   }
 
   .topbar-mobile-scrim {

@@ -271,7 +271,10 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
         return;
       }
 
-      const hasOpenDialog = Boolean(document.querySelector('dialog[open]'));
+      const hasOpenDialog = Boolean(
+        document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]') ||
+          document.body.style.position === 'fixed'
+      );
       if (hasOpenDialog) {
         hadOpenDialog = true;
         tracker.lastScrollY = scrollY;

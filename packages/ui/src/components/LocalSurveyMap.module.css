@@ -126,6 +126,7 @@
 
 @media (max-width: 768px) {
   .local-survey-nearby-strip {
+    --nearby-fade-size: 24px;
     flex-wrap: nowrap;
     overflow-x: auto;
     scrollbar-width: none;
@@ -133,33 +134,56 @@
     max-width: 100%;
     gap: 6px;
     padding-right: 12px;
+    scroll-padding-inline: var(--nearby-fade-size);
   }
 
-  .local-survey-nearby-strip:global(.is-scrollable-end) {
-    mask-image: linear-gradient(to right, black calc(100% - 24px), transparent 100%);
-    -webkit-mask-image: linear-gradient(to right, black calc(100% - 24px), transparent 100%);
+  @supports (animation-timeline: scroll()) {
+    .local-survey-nearby-strip {
+      mask:
+        linear-gradient(black, black) no-clip subtract,
+        linear-gradient(to right, black, transparent) 0 0 / var(--nearby-fade-start) 100% no-repeat no-clip,
+        linear-gradient(to right, transparent, black) 100% 0 / var(--nearby-fade-end) 100% no-repeat no-clip;
+    }
+
+    .local-survey-nearby-strip:not([data-overflowing="false"]) {
+      animation-name: nearby-fade-start, nearby-fade-end;
+      animation-duration: auto, auto;
+      animation-timing-function: linear, linear;
+      animation-fill-mode: both, both;
+      animation-timeline: scroll(self inline);
+      animation-range:
+        0 var(--nearby-fade-size),
+        calc(100% - var(--nearby-fade-size)) 100%;
+    }
   }
 
-  .local-survey-nearby-strip:global(.is-scrollable-start) {
-    mask-image: linear-gradient(to right, transparent 0, black 24px);
-    -webkit-mask-image: linear-gradient(to right, transparent 0, black 24px);
-  }
+  @supports not (animation-timeline: scroll()) {
+    .local-survey-nearby-strip:global(.is-scrollable-end) {
+      mask-image: linear-gradient(to right, black calc(100% - 24px), transparent 100%);
+      -webkit-mask-image: linear-gradient(to right, black calc(100% - 24px), transparent 100%);
+    }
 
-  .local-survey-nearby-strip:global(.is-scrollable-start):global(.is-scrollable-end) {
-    mask-image: linear-gradient(
-      to right,
-      transparent 0,
-      black 24px,
-      black calc(100% - 24px),
-      transparent 100%
-    );
-    -webkit-mask-image: linear-gradient(
-      to right,
-      transparent 0,
-      black 24px,
-      black calc(100% - 24px),
-      transparent 100%
-    );
+    .local-survey-nearby-strip:global(.is-scrollable-start) {
+      mask-image: linear-gradient(to right, transparent 0, black 24px);
+      -webkit-mask-image: linear-gradient(to right, transparent 0, black 24px);
+    }
+
+    .local-survey-nearby-strip:global(.is-scrollable-start):global(.is-scrollable-end) {
+      mask-image: linear-gradient(
+        to right,
+        transparent 0,
+        black 24px,
+        black calc(100% - 24px),
+        transparent 100%
+      );
+      -webkit-mask-image: linear-gradient(
+        to right,
+        transparent 0,
+        black 24px,
+        black calc(100% - 24px),
+        transparent 100%
+      );
+    }
   }
 
   .local-survey-nearby-strip::-webkit-scrollbar {
@@ -176,5 +200,29 @@
     min-height: var(--control-height-touch);
     min-width: var(--control-height-touch);
     padding: 6px 11px;
+  }
+}
+
+@property --nearby-fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --nearby-fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes nearby-fade-start {
+  to {
+    --nearby-fade-start: var(--nearby-fade-size);
+  }
+}
+
+@keyframes nearby-fade-end {
+  from {
+    --nearby-fade-end: var(--nearby-fade-size);
   }
 }

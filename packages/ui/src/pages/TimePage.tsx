@@ -54,6 +54,8 @@ export const TimePage: React.FC = () => {
   const scrubberSentinelRef = useRef<HTMLDivElement | null>(null);
   const scrubberWrapRef = useRef<HTMLDivElement | null>(null);
   const [isScrubberStuck, setIsScrubberStuck] = useState(false);
+  const yearSheetOpenRef = useRef(yearSheetOpen);
+  yearSheetOpenRef.current = yearSheetOpen;
   const moreYearsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const sheetCloseBtnRef = useRef<HTMLButtonElement | null>(null);
   const activePointerIdRef = useRef<number | null>(null);
@@ -285,6 +287,9 @@ export const TimePage: React.FC = () => {
     const updateStuck = (): void => {
       pendingFrame = false;
       rafId = null;
+      if (yearSheetOpenRef.current || document.body.style.position === 'fixed') {
+        return;
+      }
       const sentinel = scrubberSentinelRef.current;
       const wrap = scrubberWrapRef.current;
       if (!sentinel || !wrap) {

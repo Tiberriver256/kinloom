@@ -1423,3 +1423,13 @@
     padding: 6px 4px;
   }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .index-filter-bar .index-toolbar-primary button.index-filters-toggle-btn {
+    transition: none;
+  }
+
+  .index-filter-bar .index-toolbar-primary button.index-filters-toggle-btn:active:not(:disabled) {
+    transform: none;
+  }
+}

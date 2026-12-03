@@ -81,12 +81,19 @@
     color 0.12s ease;
 }
 
-.archival-footnote-ref:hover,
 .archival-footnote-ref:global(.is-active),
 .archival-footnote-ref:global(.is-marginalia-highlighted) {
   background: var(--surface-linen);
   border-color: var(--border-control);
   color: var(--surface-header);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .archival-footnote-ref:hover {
+    background: var(--surface-linen);
+    border-color: var(--border-control);
+    color: var(--surface-header);
+  }
 }
 
 .archival-footnote-ref:global(.is-marginalia-highlighted) {
@@ -307,7 +314,7 @@
     min-width: calc(var(--control-height-touch) + 2 * var(--border-width-thin));
     min-height: auto;
     padding: 1px 4px;
-    margin: 0 -8px;
+    margin: 0 -13px;
   }
 
   .archival-footnote-ref::after {
