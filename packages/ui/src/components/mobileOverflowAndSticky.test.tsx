@@ -460,7 +460,7 @@ describe('WCAG 2.2 AA mobile touch targets, WCAG 1.4.12 text-spacing, and horizo
 
     const markdownCss = readFileSync(resolve(UI_SRC, 'components/ArchivalMarkdown.module.css'), 'utf8');
     const mdMobile = markdownCss.slice(markdownCss.lastIndexOf('@media (pointer: coarse)'));
-    const footnoteRule = readCssBlock(mdMobile, '.archival-footnote-ref {');
+    const footnoteRule = readCssBlock(mdMobile, '.archival-footnote-ref::after {');
     expect(footnoteRule).toContain('min-width: var(--control-height-touch);');
     expect(footnoteRule).toContain('min-height: var(--control-height-touch);');
 

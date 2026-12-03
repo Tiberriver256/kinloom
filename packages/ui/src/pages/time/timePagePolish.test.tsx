@@ -487,7 +487,7 @@ describe('TimePage mobile bottom sheet scroll lock, filter indicator, and lane t
         jumpBtn?.click();
       });
       expect(document.documentElement.style.overflow).toBe('hidden');
-      expect(document.body.style.overflow).toBe('hidden');
+      expect(document.documentElement.style.overscrollBehavior).toBe('contain');
 
       // Activate a category filter and verify the dock trigger reflects active filter state
       const residencesBtn = [

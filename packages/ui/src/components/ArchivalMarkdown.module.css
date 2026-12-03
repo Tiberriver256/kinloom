@@ -307,6 +307,10 @@
   .archival-footnote-ref::after {
     content: "";
     position: absolute;
-    inset: -14px -12px;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    min-width: var(--control-height-touch);
+    min-height: var(--control-height-touch);
   }
 }

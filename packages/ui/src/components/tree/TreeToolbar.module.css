@@ -1071,7 +1071,7 @@
     position: fixed;
     inset: 0;
     z-index: 40;
-    background: color-mix(in srgb, var(--surface-ink, #000) 24%, transparent);
+    background: var(--backdrop-drawer);
     backdrop-filter: blur(1px);
   }
 
