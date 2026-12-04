@@ -909,4 +909,114 @@ describe('IndexPage People Directory (#65)', () => {
       document.body.style.overflow = '';
     }
   });
+
+  it('clears the GEDCOM export status timeout on unmount before 4,000 ms', () => {
+    vi.useFakeTimers();
+    try {
+      const config = parseKinloomConfig({
+        site: { title: 'Birch Archive', familyName: 'Birch', gedcomSourceName: 'BIRCH' },
+      });
+      const people: Person[] = [
+        makePerson({ id: 'p_clara', full_name: 'Clara Birch', birth_year: 1821, death_year: 1898 }),
+      ];
+
+      vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock-gedcom');
+      const revokeObjectUrlSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+      vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+      const container = mountElement(
+        <MemoryRouter initialEntries={['/']}>
+          <ArchiveProvider siteConfig={config} initialBundle={makeBundle(people)}>
+            <IndexPage />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+
+      const exportBtn = container.querySelector<HTMLButtonElement>('.index-export-link');
+      act(() => {
+        exportBtn?.click();
+      });
+      expect(container.querySelector('.index-export-status')?.textContent).toContain('Exported 1 relative');
+
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:mock-gedcom');
+      expect(container.querySelector('.index-export-status')?.textContent).toContain('Exported 1 relative');
+      expect(vi.getTimerCount()).toBe(1);
+
+      const mounted = mountedRoots.pop();
+      expect(mounted).toBeDefined();
+      act(() => {
+        mounted?.root.unmount();
+      });
+      mounted?.container.remove();
+
+      expect(vi.getTimerCount()).toBe(0);
+
+      act(() => {
+        vi.advanceTimersByTime(5000);
+      });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('cancels the previous GEDCOM export status timeout when a second export runs before 4,000 ms', () => {
+    vi.useFakeTimers();
+    try {
+      const config = parseKinloomConfig({
+        site: { title: 'Birch Archive', familyName: 'Birch', gedcomSourceName: 'BIRCH' },
+      });
+      const people: Person[] = [
+        makePerson({ id: 'p_clara', full_name: 'Clara Birch', birth_year: 1821, death_year: 1898 }),
+      ];
+
+      vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock-gedcom');
+      vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+      vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+      const container = mountElement(
+        <MemoryRouter initialEntries={['/']}>
+          <ArchiveProvider siteConfig={config} initialBundle={makeBundle(people)}>
+            <IndexPage />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+
+      const exportBtn = container.querySelector<HTMLButtonElement>('.index-export-link');
+      act(() => {
+        exportBtn?.click();
+      });
+      expect(container.querySelector('.index-export-status')?.textContent).toContain('Exported 1 relative');
+
+      act(() => {
+        vi.advanceTimersByTime(2500);
+      });
+      expect(container.querySelector('.index-export-status')?.textContent).toContain('Exported 1 relative');
+
+      act(() => {
+        exportBtn?.click();
+      });
+
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(vi.getTimerCount()).toBe(1);
+
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(container.querySelector('.index-export-status')?.textContent).toContain('Exported 1 relative');
+
+      act(() => {
+        vi.advanceTimersByTime(2000);
+      });
+      expect(container.querySelector('.index-export-status')).toBeNull();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

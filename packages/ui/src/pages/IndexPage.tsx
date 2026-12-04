@@ -124,6 +124,7 @@ export const IndexPage: React.FC = () => {
     return () => {
       if (exportStatusTimerRef.current !== null) {
         window.clearTimeout(exportStatusTimerRef.current);
+        exportStatusTimerRef.current = null;
       }
     };
   }, []);
