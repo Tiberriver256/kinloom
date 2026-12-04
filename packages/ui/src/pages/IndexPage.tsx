@@ -1,6 +1,6 @@
 import { buildPersonThumbMap } from '@kinloom/core';
 import type React from 'react';
-import { lazy, Suspense, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import atomStyles from '../components/Atoms.module.css';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
@@ -119,6 +119,14 @@ export const IndexPage: React.FC = () => {
   }
 
   const [exportStatus, setExportStatus] = useState<string>('');
+  const exportStatusTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (exportStatusTimerRef.current !== null) {
+        window.clearTimeout(exportStatusTimerRef.current);
+      }
+    };
+  }, []);
   const [createOpen, setCreateOpen] = useState<boolean>(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState<boolean>(false);
   const [expandedSectionIds, setExpandedSectionIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -212,7 +220,11 @@ export const IndexPage: React.FC = () => {
       return;
     }
     setExportStatus(status);
-    window.setTimeout(() => {
+    if (exportStatusTimerRef.current !== null) {
+      window.clearTimeout(exportStatusTimerRef.current);
+    }
+    exportStatusTimerRef.current = window.setTimeout(() => {
+      exportStatusTimerRef.current = null;
       setExportStatus('');
     }, 4000);
   };
