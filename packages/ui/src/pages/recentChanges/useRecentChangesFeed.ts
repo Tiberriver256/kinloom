@@ -181,7 +181,7 @@ export function useRecentChangesFeed({
   };
 
   const handleRevertRevision = async (rev: RevisionRecord): Promise<void> => {
-    const revertRevision = dataSource.revertRevision;
+    const revertRevision = dataSource.revertRevision?.bind(dataSource);
     if (!revertRevision) return;
     await runMutation(`rev:${rev.revision_id}`, true, async () => {
       const res = await revertRevision(asRevisionId(rev.revision_id), `Revert r${rev.revision_id}`);
@@ -194,7 +194,7 @@ export function useRecentChangesFeed({
   };
 
   const handleRevertBatch = async (batchId: string): Promise<void> => {
-    const revertBatch = dataSource.revertBatch;
+    const revertBatch = dataSource.revertBatch?.bind(dataSource);
     if (!revertBatch) return;
     await runMutation(`batch:${batchId}`, true, async () => {
       const res = await revertBatch(asBatchId(batchId), `Batch revert ${batchId}`);
@@ -209,7 +209,7 @@ export function useRecentChangesFeed({
   };
 
   const handleMarkRevisionReviewed = async (rev: RevisionRecord): Promise<void> => {
-    const markRevisionReviewed = dataSource.markRevisionReviewed;
+    const markRevisionReviewed = dataSource.markRevisionReviewed?.bind(dataSource);
     if (!markRevisionReviewed) return;
     await runMutation(`review:rev:${rev.revision_id}`, false, async () => {
       const { review } = await markRevisionReviewed(asRevisionId(rev.revision_id));
@@ -221,7 +221,7 @@ export function useRecentChangesFeed({
   };
 
   const handleClearRevisionReview = async (rev: RevisionRecord): Promise<void> => {
-    const clearRevisionReview = dataSource.clearRevisionReview;
+    const clearRevisionReview = dataSource.clearRevisionReview?.bind(dataSource);
     if (!clearRevisionReview) return;
     await runMutation(`review:rev:${rev.revision_id}`, false, async () => {
       await clearRevisionReview(asRevisionId(rev.revision_id));
@@ -242,7 +242,7 @@ export function useRecentChangesFeed({
   };
 
   const handleMarkBatchReviewed = async (batchId: string): Promise<void> => {
-    const markBatchReviewed = dataSource.markBatchReviewed;
+    const markBatchReviewed = dataSource.markBatchReviewed?.bind(dataSource);
     if (!markBatchReviewed) return;
     await runMutation(`review:batch:${batchId}`, false, async () => {
       const { review } = await markBatchReviewed(asBatchId(batchId));
@@ -256,7 +256,7 @@ export function useRecentChangesFeed({
   };
 
   const handleClearBatchReview = async (batchId: string): Promise<void> => {
-    const clearBatchReview = dataSource.clearBatchReview;
+    const clearBatchReview = dataSource.clearBatchReview?.bind(dataSource);
     if (!clearBatchReview) return;
     await runMutation(`review:batch:${batchId}`, false, async () => {
       await clearBatchReview(asBatchId(batchId));
