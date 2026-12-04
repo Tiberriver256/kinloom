@@ -154,11 +154,131 @@ const MediaDownloadIcon: React.FC = () => (
   </svg>
 );
 
+const AudioScrubBar: React.FC<{
+  readonly caption: string;
+  readonly currentTime: number;
+  readonly totalSec: number;
+  readonly onSeek: (nextSeconds: number) => void;
+}> = ({ caption, currentTime, totalSec, onSeek }) => {
+  const activePointerIdRef = useRef<number | null>(null);
+  const pct = totalSec > 0 ? Math.min(100, (currentTime / totalSec) * 100) : 0;
+  const maxRange = totalSec > 0 ? totalSec : 100;
+
+  const scrubFromPointer = (element: HTMLElement, clientX: number): void => {
+    if (totalSec <= 0) {
+      return;
+    }
+    const rect = element.getBoundingClientRect();
+    if (rect.width <= 0) {
+      return;
+    }
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    onSeek(Math.round(ratio * totalSec));
+  };
+
+  const releasePointer = (e: React.PointerEvent<HTMLDivElement>): void => {
+    if (activePointerIdRef.current !== e.pointerId) {
+      return;
+    }
+    activePointerIdRef.current = null;
+    if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+  };
+
+  return (
+    <div
+      className={cx(
+        audioPluginStyles,
+        totalSec <= 0 ? 'narrative-audio-scrub-wrap is-disabled' : 'narrative-audio-scrub-wrap'
+      )}
+      onPointerDown={(e) => {
+        if (totalSec <= 0 || (e.pointerType === 'mouse' && e.button !== 0)) {
+          return;
+        }
+        activePointerIdRef.current = e.pointerId;
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+        scrubFromPointer(e.currentTarget, e.clientX);
+      }}
+      onPointerMove={(e) => {
+        if (activePointerIdRef.current === e.pointerId) {
+          scrubFromPointer(e.currentTarget, e.clientX);
+        }
+      }}
+      onPointerUp={releasePointer}
+      onPointerCancel={releasePointer}
+    >
+      <div className={cx(audioPluginStyles, 'narrative-audio-scrub-track')} aria-hidden="true">
+        <div className={cx(audioPluginStyles, 'narrative-audio-scrub-bg-story')} style={{ width: '100%' }} />
+        <div
+          className={cx(audioPluginStyles, 'narrative-audio-scrub-fill-story')}
+          style={{ width: `${pct}%` }}
+        />
+      </div>
+      <input
+        type="range"
+        min={0}
+        max={maxRange}
+        step={1}
+        value={Math.min(currentTime, maxRange)}
+        disabled={totalSec <= 0}
+        className={cx(audioPluginStyles, 'narrative-audio-scrub-input')}
+        aria-label={`Seek position for ${caption}`}
+        onChange={(e) => {
+          onSeek(Number(e.target.value));
+        }}
+      />
+    </div>
+  );
+};
+
+const AudioTransportControls: React.FC<{
+  readonly caption: string;
+  readonly playbackRate: number;
+  readonly onCycleSpeed: () => void;
+  readonly download: ReturnType<typeof buildNarrativeAudioDownload>;
+  readonly transcriptSrc: string | undefined;
+}> = ({ caption, playbackRate, onCycleSpeed, download, transcriptSrc }) => (
+  <div className={cx(audioPluginStyles, 'narrative-audio-bar-controls')}>
+    <button
+      type="button"
+      className={cx(audioPluginStyles, 'narrative-audio-pill')}
+      onClick={onCycleSpeed}
+      aria-label={`Playback speed ${playbackRate}×`}
+    >
+      {playbackRate}×
+    </button>
+
+    {download.href && (
+      <a
+        href={download.href}
+        download={download.filename}
+        className={cx(audioPluginStyles, 'narrative-audio-pill narrative-audio-download-btn')}
+        data-testid="media-player-download-link"
+        aria-label={`Download ${download.formatLabel} for ${caption}`}
+      >
+        <MediaDownloadIcon />
+        <span>Download {download.formatLabel}</span>
+      </a>
+    )}
+
+    {transcriptSrc && (
+      <a href={transcriptSrc} target="_blank" rel="noreferrer" className={cx(atomStyles, 'ink-link-btn')}>
+        Read transcript ↗
+      </a>
+    )}
+  </div>
+);
+
 interface ArchivalAudioPlayerProps {
   readonly media: MediaItem;
   readonly src: string;
   readonly transcriptSrc: string | undefined;
   readonly className: string | undefined;
+}
+
+function getPositiveDuration(seconds: number | null | undefined): number {
+  return seconds !== undefined && seconds !== null && seconds > 0 ? seconds : 0;
 }
 
 const ArchivalAudioPlayer: React.FC<ArchivalAudioPlayerProps> = ({
@@ -168,13 +288,9 @@ const ArchivalAudioPlayer: React.FC<ArchivalAudioPlayerProps> = ({
   className,
 }) => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const activePointerIdRef = useRef<number | null>(null);
+  const initialDuration = getPositiveDuration(media.duration_seconds);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
-  const initialDuration =
-    media.duration_seconds !== undefined && media.duration_seconds !== null && media.duration_seconds > 0
-      ? media.duration_seconds
-      : 0;
   const [duration, setDuration] = useState<number>(initialDuration);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
@@ -227,7 +343,6 @@ const ArchivalAudioPlayer: React.FC<ArchivalAudioPlayerProps> = ({
   }, [playbackRate]);
 
   const totalSec = duration > 0 ? duration : (media.duration_seconds ?? 0);
-  const pct = totalSec > 0 ? Math.min(100, (currentTime / totalSec) * 100) : 0;
   const currentClock = formatAudioTimecode(currentTime);
   const totalClock = totalSec > 0 ? formatAudioTimecode(totalSec) : null;
   const download = buildNarrativeAudioDownload({
@@ -236,18 +351,6 @@ const ArchivalAudioPlayer: React.FC<ArchivalAudioPlayerProps> = ({
     narrativeTitle: media.caption || media.id,
     narrativeKind: 'memoir',
   });
-
-  const scrubFromPointer = (element: HTMLElement, clientX: number): void => {
-    if (totalSec <= 0) {
-      return;
-    }
-    const rect = element.getBoundingClientRect();
-    if (rect.width <= 0) {
-      return;
-    }
-    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-    seekToSeconds(Math.round(ratio * totalSec));
-  };
 
   return (
     <div
@@ -308,102 +411,21 @@ const ArchivalAudioPlayer: React.FC<ArchivalAudioPlayerProps> = ({
               </span>
             </div>
 
-            <div
-              className={cx(
-                audioPluginStyles,
-                totalSec <= 0 ? 'narrative-audio-scrub-wrap is-disabled' : 'narrative-audio-scrub-wrap'
-              )}
-              onPointerDown={(e) => {
-                if (totalSec <= 0 || (e.pointerType === 'mouse' && e.button !== 0)) {
-                  return;
-                }
-                activePointerIdRef.current = e.pointerId;
-                e.currentTarget.setPointerCapture?.(e.pointerId);
-                scrubFromPointer(e.currentTarget, e.clientX);
-              }}
-              onPointerMove={(e) => {
-                if (activePointerIdRef.current !== e.pointerId) {
-                  return;
-                }
-                scrubFromPointer(e.currentTarget, e.clientX);
-              }}
-              onPointerUp={(e) => {
-                if (activePointerIdRef.current === e.pointerId) {
-                  activePointerIdRef.current = null;
-                  if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-                    e.currentTarget.releasePointerCapture(e.pointerId);
-                  }
-                }
-              }}
-              onPointerCancel={(e) => {
-                if (activePointerIdRef.current === e.pointerId) {
-                  activePointerIdRef.current = null;
-                  if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-                    e.currentTarget.releasePointerCapture(e.pointerId);
-                  }
-                }
-              }}
-            >
-              <div className={cx(audioPluginStyles, 'narrative-audio-scrub-track')} aria-hidden="true">
-                <div
-                  className={cx(audioPluginStyles, 'narrative-audio-scrub-bg-story')}
-                  style={{ width: '100%' }}
-                />
-                <div
-                  className={cx(audioPluginStyles, 'narrative-audio-scrub-fill-story')}
-                  style={{ width: `${pct}%` }}
-                />
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={totalSec > 0 ? totalSec : 100}
-                step={1}
-                value={Math.min(currentTime, totalSec > 0 ? totalSec : 100)}
-                disabled={totalSec <= 0}
-                className={cx(audioPluginStyles, 'narrative-audio-scrub-input')}
-                aria-label={`Seek position for ${media.caption}`}
-                onChange={(e) => {
-                  seekToSeconds(Number(e.target.value));
-                }}
-              />
-            </div>
+            <AudioScrubBar
+              caption={media.caption}
+              currentTime={currentTime}
+              totalSec={totalSec}
+              onSeek={seekToSeconds}
+            />
           </div>
 
-          <div className={cx(audioPluginStyles, 'narrative-audio-bar-controls')}>
-            <button
-              type="button"
-              className={cx(audioPluginStyles, 'narrative-audio-pill')}
-              onClick={cycleSpeed}
-              aria-label={`Playback speed ${playbackRate}×`}
-            >
-              {playbackRate}×
-            </button>
-
-            {download.href && (
-              <a
-                href={download.href}
-                download={download.filename}
-                className={cx(audioPluginStyles, 'narrative-audio-pill narrative-audio-download-btn')}
-                data-testid="media-player-download-link"
-                aria-label={`Download ${download.formatLabel} for ${media.caption}`}
-              >
-                <MediaDownloadIcon />
-                <span>Download {download.formatLabel}</span>
-              </a>
-            )}
-
-            {transcriptSrc && (
-              <a
-                href={transcriptSrc}
-                target="_blank"
-                rel="noreferrer"
-                className={cx(atomStyles, 'ink-link-btn')}
-              >
-                Read transcript ↗
-              </a>
-            )}
-          </div>
+          <AudioTransportControls
+            caption={media.caption}
+            playbackRate={playbackRate}
+            onCycleSpeed={cycleSpeed}
+            download={download}
+            transcriptSrc={transcriptSrc}
+          />
         </div>
 
         {playbackError && (
@@ -411,6 +433,118 @@ const ArchivalAudioPlayer: React.FC<ArchivalAudioPlayerProps> = ({
             {playbackError}
           </div>
         )}
+      </div>
+    </div>
+  );
+};
+
+const VideoMediaView: React.FC<{
+  readonly media: MediaItem;
+  readonly src: string;
+  readonly posterSrc: string | undefined;
+  readonly transcriptSrc: string | undefined;
+  readonly durationLabel: string | null;
+  readonly imageAlt: string;
+  readonly variant: 'preview' | 'full';
+  readonly className: string | undefined;
+}> = ({ media, src, posterSrc, transcriptSrc, durationLabel, imageAlt, variant, className }) => {
+  if (variant === 'preview' && posterSrc) {
+    return (
+      <div className={cx(mediaGalleryStyles, className ?? 'media-player-preview media-player-video-preview')}>
+        <ArchivalImage
+          src={posterSrc}
+          alt={imageAlt}
+          frameStyle={{ width: '100%' }}
+          className={cx(mediaGalleryStyles, 'person-media-thumb')}
+          loading="lazy"
+          fallbackCaption={media.caption}
+        />
+        <span className={cx(mediaGalleryStyles, 'media-play-badge')} aria-hidden="true">
+          <span className={cx(audioPluginStyles, 'media-archival-badge-icon')}>
+            <MediaPlayPauseIcon playing={false} size={11} />
+          </span>
+          {durationLabel ?? 'Video'}
+        </span>
+      </div>
+    );
+  }
+  return (
+    <div className={cx(mediaGalleryStyles, className ?? 'media-player-shell media-player-video')}>
+      <video
+        controls
+        playsInline
+        preload="metadata"
+        poster={posterSrc}
+        className={cx(mediaGalleryStyles, 'media-player-video-el')}
+        aria-label={media.caption}
+      >
+        <source src={src} type={media.mime_type ?? undefined} />
+        {transcriptSrc && <track kind="captions" src={transcriptSrc} label="Transcript captions" default />}
+      </video>
+      {durationLabel && (
+        <div className={cx(mediaGalleryStyles, 'media-player-meta')}>Duration: {durationLabel}</div>
+      )}
+    </div>
+  );
+};
+
+const AudioMediaView: React.FC<{
+  readonly media: MediaItem;
+  readonly src: string;
+  readonly transcriptSrc: string | undefined;
+  readonly durationLabel: string | null;
+  readonly variant: 'preview' | 'full';
+  readonly className: string | undefined;
+}> = ({ media, src, transcriptSrc, durationLabel, variant, className }) => {
+  if (variant === 'preview') {
+    return (
+      <div className={cx(mediaGalleryStyles, className ?? 'media-player-preview media-player-audio-preview')}>
+        <span className={cx(audioPluginStyles, 'media-archival-preview-play')} aria-hidden="true">
+          <MediaPlayPauseIcon playing={false} size={14} />
+        </span>
+        <span className={cx(mediaGalleryStyles, 'media-audio-label')}>
+          Oral History{durationLabel ? ` · ${durationLabel}` : ''}
+        </span>
+      </div>
+    );
+  }
+  return <ArchivalAudioPlayer media={media} src={src} transcriptSrc={transcriptSrc} className={className} />;
+};
+
+const PdfMediaView: React.FC<{
+  readonly media: MediaItem;
+  readonly src: string;
+  readonly variant: 'preview' | 'full';
+  readonly className: string | undefined;
+}> = ({ media, src, variant, className }) => {
+  if (variant === 'preview') {
+    return (
+      <div className={cx(mediaGalleryStyles, className ?? 'media-player-preview media-player-pdf-preview')}>
+        <span className={cx(mediaGalleryStyles, 'media-audio-glyph')} aria-hidden="true">
+          PDF
+        </span>
+        <span className={cx(mediaGalleryStyles, 'media-audio-label')}>Archival Document</span>
+      </div>
+    );
+  }
+  return (
+    <div className={cx(mediaGalleryStyles, className ?? 'media-player-shell media-player-pdf')}>
+      <iframe
+        title={media.caption}
+        src={src}
+        sandbox="allow-same-origin"
+        className={cx(mediaGalleryStyles, 'media-player-pdf-frame')}
+      />
+      <div className={cx(mediaGalleryStyles, 'media-player-meta')}>
+        <a
+          href={src}
+          target="_blank"
+          rel="noreferrer"
+          className={cx(controlStyles, 'pill-btn')}
+          style={{ textDecoration: 'none' }}
+        >
+          Open PDF in new tab ↗
+        </a>
       </div>
     </div>
   );
@@ -434,114 +568,45 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   const durationLabel = formatDurationSeconds(media.duration_seconds);
   const imageAlt = hideRedundantAlt ? '' : sanitizeMediaAltText(media.caption);
 
-  // 1. Check plugin mediaRenderers first so private family sites can mount custom players.
-  for (const renderer of mediaRenderers) {
-    if (renderer.match(media)) {
-      return <div className={className ?? 'media-player-plugin-wrap'}>{renderer.render({ media, src })}</div>;
-    }
+  const matchedRenderer = mediaRenderers.find((renderer) => renderer.match(media));
+  if (matchedRenderer) {
+    return (
+      <div className={className ?? 'media-player-plugin-wrap'}>{matchedRenderer.render({ media, src })}</div>
+    );
   }
 
-  // 2. Native HTML5 video for video_story / video/* MIME types.
   if (isVideoMedia(media)) {
-    if (variant === 'preview' && posterSrc) {
-      return (
-        <div
-          className={cx(mediaGalleryStyles, className ?? 'media-player-preview media-player-video-preview')}
-        >
-          <ArchivalImage
-            src={posterSrc}
-            alt={imageAlt}
-            frameStyle={{ width: '100%' }}
-            className={cx(mediaGalleryStyles, 'person-media-thumb')}
-            loading="lazy"
-            fallbackCaption={media.caption}
-          />
-          <span className={cx(mediaGalleryStyles, 'media-play-badge')} aria-hidden="true">
-            <span className={cx(audioPluginStyles, 'media-archival-badge-icon')}>
-              <MediaPlayPauseIcon playing={false} size={11} />
-            </span>
-            {durationLabel ?? 'Video'}
-          </span>
-        </div>
-      );
-    }
     return (
-      <div className={cx(mediaGalleryStyles, className ?? 'media-player-shell media-player-video')}>
-        <video
-          controls
-          playsInline
-          preload="metadata"
-          poster={posterSrc}
-          className={cx(mediaGalleryStyles, 'media-player-video-el')}
-          aria-label={media.caption}
-        >
-          <source src={src} type={media.mime_type ?? undefined} />
-          {transcriptSrc && <track kind="captions" src={transcriptSrc} label="Transcript captions" default />}
-        </video>
-        {durationLabel && (
-          <div className={cx(mediaGalleryStyles, 'media-player-meta')}>Duration: {durationLabel}</div>
-        )}
-      </div>
+      <VideoMediaView
+        media={media}
+        src={src}
+        posterSrc={posterSrc}
+        transcriptSrc={transcriptSrc}
+        durationLabel={durationLabel}
+        imageAlt={imageAlt}
+        variant={variant}
+        className={className}
+      />
     );
   }
 
-  // 3. Archival custom audio player for audio_oral_history / audio/* MIME types.
   if (isAudioMedia(media)) {
-    if (variant === 'preview') {
-      return (
-        <div
-          className={cx(mediaGalleryStyles, className ?? 'media-player-preview media-player-audio-preview')}
-        >
-          <span className={cx(audioPluginStyles, 'media-archival-preview-play')} aria-hidden="true">
-            <MediaPlayPauseIcon playing={false} size={14} />
-          </span>
-          <span className={cx(mediaGalleryStyles, 'media-audio-label')}>
-            Oral History{durationLabel ? ` · ${durationLabel}` : ''}
-          </span>
-        </div>
-      );
-    }
     return (
-      <ArchivalAudioPlayer media={media} src={src} transcriptSrc={transcriptSrc} className={className} />
+      <AudioMediaView
+        media={media}
+        src={src}
+        transcriptSrc={transcriptSrc}
+        durationLabel={durationLabel}
+        variant={variant}
+        className={className}
+      />
     );
   }
 
-  // 4. PDF archival document fallback.
   if (isPdfMedia(media)) {
-    if (variant === 'preview') {
-      return (
-        <div className={cx(mediaGalleryStyles, className ?? 'media-player-preview media-player-pdf-preview')}>
-          <span className={cx(mediaGalleryStyles, 'media-audio-glyph')} aria-hidden="true">
-            PDF
-          </span>
-          <span className={cx(mediaGalleryStyles, 'media-audio-label')}>Archival Document</span>
-        </div>
-      );
-    }
-    return (
-      <div className={cx(mediaGalleryStyles, className ?? 'media-player-shell media-player-pdf')}>
-        <iframe
-          title={media.caption}
-          src={src}
-          sandbox="allow-same-origin"
-          className={cx(mediaGalleryStyles, 'media-player-pdf-frame')}
-        />
-        <div className={cx(mediaGalleryStyles, 'media-player-meta')}>
-          <a
-            href={src}
-            target="_blank"
-            rel="noreferrer"
-            className={cx(controlStyles, 'pill-btn')}
-            style={{ textDecoration: 'none' }}
-          >
-            Open PDF in new tab ↗
-          </a>
-        </div>
-      </div>
-    );
+    return <PdfMediaView media={media} src={src} variant={variant} className={className} />;
   }
 
-  // 5. Standard archival image.
   const imgSrc =
     variant === 'preview' && media.thumb_file ? resolveAssetUrl(media.thumb_file, effectiveBase) : src;
   return (

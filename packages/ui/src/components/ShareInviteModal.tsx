@@ -1,19 +1,18 @@
 import type React from 'react';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useId } from 'react';
 import { createPortal } from 'react-dom';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
 import { cx } from '../lib/cx.js';
 import styles from './ShareInviteModal.module.css';
+import { ShareAccessToggle } from './share/ShareAccessToggle.js';
+import { ShareActionsSection } from './share/ShareActionsSection.js';
+import { buildPlainUrl, useShareInviteState } from './share/useShareInviteState.js';
 import {
-  buildMailtoUrl,
   buildShareCopy,
-  buildSmsUrl,
   canUseNativeShare,
-  copyToClipboard,
   isCoarsePointerMobile,
   middleTruncateUrl,
-  triggerNativeShare,
 } from './shareHelpers.js';
 
 export interface ShareInviteModalProps {
@@ -25,29 +24,98 @@ export interface ShareInviteModalProps {
   readonly isLiving?: boolean | undefined;
 }
 
-function buildPlainUrl(targetPath?: string): string {
-  if (typeof window === 'undefined') {
-    return targetPath ?? '/';
-  }
-  const origin = window.location.origin;
-  const cleanPath = targetPath?.startsWith('/') ? targetPath : window.location.pathname;
-  return `${origin}${cleanPath}`;
+function deriveShareModalFlags(params: {
+  readonly isPrivate: boolean;
+  readonly isLiving: boolean;
+  readonly mode: 'archive' | 'page';
+  readonly targetPath?: string | undefined;
+  readonly canMintInvite: boolean;
+  readonly plainLinkOnly: boolean;
+  readonly inviteShareUrl: string | null;
+  readonly loadingInvite: boolean;
+  readonly inviteError: string | null;
+}) {
+  const includeInvite = params.canMintInvite && !params.plainLinkOnly;
+  const plainUrl = buildPlainUrl(params.mode === 'archive' ? '/' : params.targetPath);
+  const effectiveUrl = includeInvite ? (params.inviteShareUrl ?? plainUrl) : plainUrl;
+  const urlPreviewMaxChars = typeof window !== 'undefined' && window.innerWidth < 480 ? 32 : 44;
+  const nativeShareAvailable = canUseNativeShare();
+  const showSmsFallback = isCoarsePointerMobile() && !nativeShareAvailable;
+  const linkReady = !includeInvite || Boolean(params.inviteShareUrl);
+  const isPreparing =
+    includeInvite && (params.loadingInvite || (!params.inviteShareUrl && !params.inviteError));
+  const hasInviteError = Boolean(params.inviteError && includeInvite);
+  const showPrivacyCue = params.isPrivate && params.isLiving && includeInvite;
+  const showAccessToggle = params.canMintInvite && params.mode === 'page';
+  const linkPreviewText = isPreparing
+    ? 'Preparing link…'
+    : middleTruncateUrl(effectiveUrl, urlPreviewMaxChars);
+  return {
+    includeInvite,
+    effectiveUrl,
+    nativeShareAvailable,
+    showSmsFallback,
+    linkReady,
+    isPreparing,
+    hasInviteError,
+    showPrivacyCue,
+    showAccessToggle,
+    linkPreviewText,
+  };
 }
 
-const CheckIcon: React.FC = () => (
-  <svg
-    width="16"
-    height="16"
-    viewBox="0 0 16 16"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="2"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    aria-hidden="true"
-  >
-    <path d="M3.2 8.5L6.5 11.8L13 4.8" />
-  </svg>
+const ShareInviteLinkDetails: React.FC<{
+  readonly hasInviteError: boolean;
+  readonly inviteError: string | null;
+  readonly nativeShareAvailable: boolean;
+  readonly isPreparing: boolean;
+  readonly effectiveUrl: string;
+  readonly linkPreviewText: string;
+  readonly manualCopyUrl: string | null;
+  readonly manualInputRef: React.RefObject<HTMLInputElement | null>;
+}> = ({
+  hasInviteError,
+  inviteError,
+  nativeShareAvailable,
+  isPreparing,
+  effectiveUrl,
+  linkPreviewText,
+  manualCopyUrl,
+  manualInputRef,
+}) => (
+  <>
+    {hasInviteError && (
+      <div className={cx(styles, 'share-error')} role="alert">
+        {inviteError}
+      </div>
+    )}
+
+    {!nativeShareAvailable && (
+      <div className={cx(styles, 'share-link-strip')} aria-live="polite">
+        <span
+          className={cx(styles, 'share-link-text')}
+          translate={isPreparing ? undefined : 'no'}
+          title={isPreparing ? undefined : effectiveUrl}
+        >
+          {linkPreviewText}
+        </span>
+      </div>
+    )}
+
+    {manualCopyUrl && (
+      <input
+        ref={manualInputRef}
+        type="text"
+        readOnly
+        translate="no"
+        spellCheck={false}
+        value={manualCopyUrl}
+        aria-label="Shareable link"
+        className={cx(styles, 'share-manual-input')}
+        onFocus={(e) => e.currentTarget.select()}
+      />
+    )}
+  </>
 );
 
 const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
@@ -60,93 +128,29 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
 }) => {
   const { siteConfig, bundle, session, capabilities, dataSource } = useArchiveData();
   const titleId = useId();
-  const accessDescId = useId();
   const isPrivate = bundle?.meta.build_mode === 'private';
   const canCreate =
     capabilities.canCreateInvites ?? Boolean(session?.authenticated && session.principal_kind === 'user');
   const canMintInvite = Boolean(isPrivate && canCreate && dataSource.getOrCreatePersonalShareInvite);
 
-  const [plainLinkOnly, setPlainLinkOnly] = useState(false);
-  const [inviteShareUrl, setInviteShareUrl] = useState<string | null>(null);
-  const [loadingInvite, setLoadingInvite] = useState(false);
-  const [inviteError, setInviteError] = useState<string | null>(null);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
-  const [copiedTarget, setCopiedTarget] = useState<'link' | 'message' | null>(null);
-  const [manualCopyUrl, setManualCopyUrl] = useState<string | null>(null);
-  const [isSharing, setIsSharing] = useState(false);
-  const guestPassBtnRef = useRef<HTMLButtonElement | null>(null);
-  const memberLinkBtnRef = useRef<HTMLButtonElement | null>(null);
-  const manualInputRef = useRef<HTMLInputElement | null>(null);
-  const copyResetTimerRef = useRef<number | null>(null);
-
-  const sheetRef = useDialogFocusTrap<HTMLDivElement>({
-    open,
-    onClose,
-  });
-
-  useEffect(() => {
-    if (!open || typeof document === 'undefined') {
-      return undefined;
-    }
-    const prevHtmlOverflow = document.documentElement.style.overflow;
-    const prevBodyOverflow = document.body.style.overflow;
-    document.documentElement.style.overflow = 'hidden';
-    document.body.style.overflow = 'hidden';
-    return (): void => {
-      document.documentElement.style.overflow = prevHtmlOverflow;
-      document.body.style.overflow = prevBodyOverflow;
-    };
-  }, [open]);
-
-  const includeInvite = canMintInvite && !plainLinkOnly;
-  const plainUrl = buildPlainUrl(mode === 'archive' ? '/' : targetPath);
-  const effectiveUrl = includeInvite ? (inviteShareUrl ?? plainUrl) : plainUrl;
-  const urlPreviewMaxChars = typeof window !== 'undefined' && window.innerWidth < 480 ? 32 : 44;
-
-  const clearCopiedTimer = useCallback(() => {
-    if (copyResetTimerRef.current !== null && typeof window !== 'undefined') {
-      window.clearTimeout(copyResetTimerRef.current);
-      copyResetTimerRef.current = null;
-    }
-  }, []);
-
-  const loadPersonalInvite = useCallback(async () => {
-    if (!canMintInvite || !dataSource.getOrCreatePersonalShareInvite) {
-      return;
-    }
-    setLoadingInvite(true);
-    setInviteError(null);
-    try {
-      const res = await dataSource.getOrCreatePersonalShareInvite({
-        next: mode === 'page' && targetPath ? targetPath : '/',
-      });
-      setInviteShareUrl(res.share_url);
-    } catch (err) {
-      setInviteError(
-        err instanceof Error && err.message
-          ? err.message
-          : 'We couldn’t prepare a private family link right now. Please try again.'
-      );
-    } finally {
-      setLoadingInvite(false);
-    }
-  }, [canMintInvite, dataSource, mode, targetPath]);
-
-  useEffect(() => {
-    if (canMintInvite) {
-      void loadPersonalInvite();
-    }
-  }, [canMintInvite, loadPersonalInvite]);
-
-  useEffect(() => {
-    return () => {
-      clearCopiedTimer();
-    };
-  }, [clearCopiedTimer]);
+  const sheetRef = useDialogFocusTrap<HTMLDivElement>({ open, onClose });
+  const state = useShareInviteState({ open, mode, targetPath, canMintInvite, dataSource });
 
   if (!open) {
     return null;
   }
+
+  const vm = deriveShareModalFlags({
+    isPrivate,
+    isLiving,
+    mode,
+    targetPath,
+    canMintInvite,
+    plainLinkOnly: state.plainLinkOnly,
+    inviteShareUrl: state.inviteShareUrl,
+    loadingInvite: state.loadingInvite,
+    inviteError: state.inviteError,
+  });
 
   const copy = buildShareCopy({
     archiveTitle: siteConfig.site.title,
@@ -154,93 +158,9 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
     pageTitle,
     isLiving,
     isPrivate,
-    includeInvite,
-    url: effectiveUrl,
+    includeInvite: vm.includeInvite,
+    url: vm.effectiveUrl,
   });
-
-  const nativeShareAvailable = canUseNativeShare();
-  const showSmsFallback = isCoarsePointerMobile() && !nativeShareAvailable;
-  const linkReady = !includeInvite || Boolean(inviteShareUrl);
-  const isPreparing = includeInvite && (loadingInvite || (!inviteShareUrl && !inviteError));
-
-  const selectLinkAccess = (nextPlainOnly: boolean): void => {
-    setPlainLinkOnly(nextPlainOnly);
-    setCopiedTarget(null);
-    setStatusMessage(null);
-  };
-
-  const handleSegmentKeyDown = (e: React.KeyboardEvent<HTMLDivElement>): void => {
-    if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      const nextPlain = !plainLinkOnly;
-      selectLinkAccess(nextPlain);
-      if (nextPlain) {
-        memberLinkBtnRef.current?.focus();
-      } else {
-        guestPassBtnRef.current?.focus();
-      }
-    }
-  };
-
-  const markCopied = (target: 'link' | 'message'): void => {
-    clearCopiedTimer();
-    setCopiedTarget(target);
-    if (typeof window !== 'undefined') {
-      copyResetTimerRef.current = window.setTimeout(() => {
-        copyResetTimerRef.current = null;
-        setCopiedTarget(null);
-      }, 2200);
-    }
-  };
-
-  const handleNativeShare = async () => {
-    if (!linkReady || isSharing) {
-      return;
-    }
-    setIsSharing(true);
-    setStatusMessage(null);
-    try {
-      const outcome = await triggerNativeShare({
-        title: copy.nativeTitle,
-        text: copy.messageText.replace(`\n${effectiveUrl}`, ''),
-        url: effectiveUrl,
-      });
-      if (outcome === 'shared') {
-        setStatusMessage('Shared.');
-      } else if (outcome === 'unsupported') {
-        const copied = await copyToClipboard(effectiveUrl);
-        if (copied) {
-          markCopied('link');
-          setStatusMessage('Link copied — ready to paste into a text or email.');
-        } else {
-          setManualCopyUrl(effectiveUrl);
-          setStatusMessage('Tap and hold the link below to copy it.');
-        }
-      }
-    } finally {
-      setIsSharing(false);
-    }
-  };
-
-  const handleCopy = async (value: string, label: string, target: 'link' | 'message') => {
-    if (!linkReady) {
-      return;
-    }
-    const ok = await copyToClipboard(value);
-    if (ok) {
-      setManualCopyUrl(null);
-      markCopied(target);
-      setStatusMessage(label);
-    } else {
-      setCopiedTarget(null);
-      setManualCopyUrl(value);
-      setStatusMessage('We couldn’t copy automatically. Select and copy the link below.');
-      setTimeout(() => {
-        manualInputRef.current?.focus();
-        manualInputRef.current?.select();
-      }, 0);
-    }
-  };
 
   const modalContent = (
     <div className={cx(styles, 'share-backdrop')} data-testid="share-invite-backdrop">
@@ -276,213 +196,74 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
 
         <p className={cx(styles, 'share-subtitle')}>{copy.modalSubtitle}</p>
 
-        {isPrivate && isLiving && includeInvite && (
+        {vm.showPrivacyCue && (
           <p className={cx(styles, 'share-privacy-cue')}>
             Includes private details for living family — share only with trusted relatives.
           </p>
         )}
 
-        {canMintInvite && mode === 'page' && (
-          <div className={cx(styles, 'share-access-group')}>
-            <div
-              className={cx(styles, 'share-segment')}
-              role="radiogroup"
-              aria-label="Recipient link type"
-              aria-describedby={accessDescId}
-              onKeyDown={handleSegmentKeyDown}
-            >
-              <button
-                ref={guestPassBtnRef}
-                type="button"
-                role="radio"
-                aria-checked={!plainLinkOnly}
-                tabIndex={!plainLinkOnly ? 0 : -1}
-                className={cx(styles, `share-segment-btn ${!plainLinkOnly ? 'is-active' : ''}`)}
-                onClick={() => {
-                  selectLinkAccess(false);
-                }}
-              >
-                Family Guest Pass
-              </button>
-              <button
-                ref={memberLinkBtnRef}
-                type="button"
-                role="radio"
-                aria-checked={plainLinkOnly}
-                tabIndex={plainLinkOnly ? 0 : -1}
-                className={cx(styles, `share-segment-btn ${plainLinkOnly ? 'is-active' : ''}`)}
-                onClick={() => {
-                  selectLinkAccess(true);
-                }}
-              >
-                Has an Account
-              </button>
-            </div>
-            <p id={accessDescId} className={cx(styles, 'share-toggle-help')}>
-              {plainLinkOnly
-                ? 'Sends a regular page link — they’ll sign in with their existing account.'
-                : 'Includes a read-only family pass so they can open this page without signing in.'}
-            </p>
-          </div>
+        {vm.showAccessToggle && (
+          <ShareAccessToggle plainLinkOnly={state.plainLinkOnly} onSelect={state.selectLinkAccess} />
         )}
 
-        {inviteError && includeInvite && (
-          <div className={cx(styles, 'share-error')} role="alert">
-            {inviteError}
-          </div>
-        )}
+        <ShareInviteLinkDetails
+          hasInviteError={vm.hasInviteError}
+          inviteError={state.inviteError}
+          nativeShareAvailable={vm.nativeShareAvailable}
+          isPreparing={vm.isPreparing}
+          effectiveUrl={vm.effectiveUrl}
+          linkPreviewText={vm.linkPreviewText}
+          manualCopyUrl={state.manualCopyUrl}
+          manualInputRef={state.manualInputRef}
+        />
 
-        {!nativeShareAvailable && (
-          <div className={cx(styles, 'share-link-strip')} aria-live="polite">
-            <span
-              className={cx(styles, 'share-link-text')}
-              translate={isPreparing ? undefined : 'no'}
-              title={isPreparing ? undefined : effectiveUrl}
-            >
-              {isPreparing ? 'Preparing link…' : middleTruncateUrl(effectiveUrl, urlPreviewMaxChars)}
-            </span>
-          </div>
-        )}
+        <ShareActionsSection
+          hasError={vm.hasInviteError}
+          nativeShareAvailable={vm.nativeShareAvailable}
+          showSmsFallback={vm.showSmsFallback}
+          linkReady={vm.linkReady}
+          isPreparing={vm.isPreparing}
+          isSharing={state.isSharing}
+          copiedTarget={state.copiedTarget}
+          emailSubject={copy.emailSubject}
+          emailBody={copy.emailBody}
+          messageText={copy.messageText}
+          onRetry={() => {
+            void state.loadPersonalInvite();
+          }}
+          onNativeShare={() => {
+            void state.handleNativeShare({
+              linkReady: vm.linkReady,
+              nativeTitle: copy.nativeTitle,
+              messageText: copy.messageText,
+              effectiveUrl: vm.effectiveUrl,
+            });
+          }}
+          onCopyLink={() => {
+            void state.handleCopy(
+              vm.linkReady,
+              vm.effectiveUrl,
+              'Link copied — ready to paste into a text or email.',
+              'link'
+            );
+          }}
+          onCopyMessage={() => {
+            void state.handleCopy(
+              vm.linkReady,
+              copy.messageText,
+              'Invite message copied — paste into email or text.',
+              'message'
+            );
+          }}
+        />
 
-        {manualCopyUrl && (
-          <input
-            ref={manualInputRef}
-            type="text"
-            readOnly
-            translate="no"
-            spellCheck={false}
-            value={manualCopyUrl}
-            aria-label="Shareable link"
-            className={cx(styles, 'share-manual-input')}
-            onFocus={(e) => e.currentTarget.select()}
-          />
-        )}
-
-        <div className={cx(styles, 'share-actions')}>
-          {inviteError && includeInvite ? (
-            <button
-              type="button"
-              className={cx(styles, 'share-btn-primary')}
-              onClick={() => {
-                void loadPersonalInvite();
-              }}
-            >
-              Try Again
-            </button>
-          ) : nativeShareAvailable ? (
-            <>
-              <button
-                type="button"
-                className={cx(styles, 'share-btn-primary')}
-                disabled={!linkReady || isSharing}
-                aria-busy={isPreparing}
-                data-testid="share-native-cta"
-                onClick={() => {
-                  void handleNativeShare();
-                }}
-              >
-                {isPreparing ? 'Preparing link…' : 'Send by Text or Email'}
-              </button>
-              <button
-                type="button"
-                className={cx(styles, `share-btn-secondary ${copiedTarget === 'link' ? 'is-copied' : ''}`)}
-                disabled={!linkReady}
-                data-testid="share-copy-link-btn"
-                onClick={() => {
-                  void handleCopy(effectiveUrl, 'Link copied — ready to paste into a text or email.', 'link');
-                }}
-              >
-                {copiedTarget === 'link' ? (
-                  <>
-                    <CheckIcon />
-                    <span>Link Copied</span>
-                  </>
-                ) : (
-                  'Copy Link'
-                )}
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                className={cx(styles, `share-btn-primary ${copiedTarget === 'link' ? 'is-copied' : ''}`)}
-                disabled={!linkReady}
-                aria-busy={isPreparing}
-                data-testid="share-copy-link-btn"
-                onClick={() => {
-                  void handleCopy(effectiveUrl, 'Link copied — ready to paste into a text or email.', 'link');
-                }}
-              >
-                {isPreparing ? (
-                  'Preparing link…'
-                ) : copiedTarget === 'link' ? (
-                  <>
-                    <CheckIcon />
-                    <span>Link Copied</span>
-                  </>
-                ) : (
-                  'Copy Link'
-                )}
-              </button>
-              <div className={cx(styles, 'share-btn-row')}>
-                <button
-                  type="button"
-                  className={cx(
-                    styles,
-                    `share-btn-secondary ${copiedTarget === 'message' ? 'is-copied' : ''}`
-                  )}
-                  disabled={!linkReady}
-                  onClick={() => {
-                    void handleCopy(
-                      copy.messageText,
-                      'Invite message copied — paste into email or text.',
-                      'message'
-                    );
-                  }}
-                >
-                  {copiedTarget === 'message' ? (
-                    <>
-                      <CheckIcon />
-                      <span>Message Copied</span>
-                    </>
-                  ) : (
-                    'Copy Message'
-                  )}
-                </button>
-                <a
-                  href={linkReady ? buildMailtoUrl(copy.emailSubject, copy.emailBody) : '#'}
-                  className={cx(styles, 'share-btn-secondary')}
-                  aria-disabled={!linkReady}
-                  onClick={(e) => {
-                    if (!linkReady) {
-                      e.preventDefault();
-                    }
-                  }}
-                >
-                  Open Email App
-                </a>
-                {showSmsFallback && (
-                  <a
-                    href={linkReady ? buildSmsUrl(copy.messageText) : '#'}
-                    className={cx(styles, 'share-btn-secondary')}
-                    aria-disabled={!linkReady}
-                  >
-                    Send by Text
-                  </a>
-                )}
-              </div>
-            </>
-          )}
-        </div>
-
-        {statusMessage && (
+        {state.statusMessage && (
           <p className={cx(styles, 'share-status')} role="status" aria-live="polite">
-            {statusMessage}
+            {state.statusMessage}
           </p>
         )}
 
-        {includeInvite && (
+        {vm.includeInvite && (
           <p className={cx(styles, 'share-meta-note')}>
             Link stays active for 30 days. Site administrators can revoke it anytime.
           </p>

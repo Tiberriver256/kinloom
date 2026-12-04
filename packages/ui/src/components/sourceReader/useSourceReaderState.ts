@@ -1,0 +1,271 @@
+import type { ReadingDocument, ReadingPage, ReadingsBundle, SourceReaderRequest } from '@kinloom/core';
+import { buildAllSourcesText, buildFullSourceText, buildSourceTextFilename } from '@kinloom/core';
+import type React from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { triggerTextDownload } from '../../browser/download.js';
+import { useArchiveData } from '../../context/ArchiveDataContext.js';
+import { useArchiveUi } from '../../context/ArchiveUiContext.js';
+import { readerNextPage, readerPrevPage, resolveReaderPageIndex } from '../../lib/sourceReaderNav.js';
+import { resolveAssetUrl } from '../Atoms.js';
+import { type ReaderViewMode, slugifyFamilyName } from './SourceReaderStage.js';
+import {
+  buildCitedByLinks,
+  type CitedByLinkItem,
+  findMatchingPageIndices,
+  orderReadingDocs,
+} from './sourceReaderHelpers.js';
+
+export interface UseSourceReaderStateResult {
+  readonly sourceReader: SourceReaderRequest | null;
+  readonly closeSourceReader: () => void;
+  readonly readingsLoading: boolean;
+  readonly readingsError: string | null;
+  readonly activeDocId: string;
+  readonly safeIdx: number;
+  readonly setPageIdx: React.Dispatch<React.SetStateAction<number>>;
+  readonly searchTerm: string;
+  readonly setSearchTerm: React.Dispatch<React.SetStateAction<string>>;
+  readonly mobileSearchOpen: boolean;
+  readonly setMobileSearchOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  readonly effectiveMode: ReaderViewMode;
+  readonly setViewMode: React.Dispatch<React.SetStateAction<ReaderViewMode>>;
+  readonly hasScan: boolean;
+  readonly scanSrc: string;
+  readonly pdfSrc: string;
+  readonly scanZoomOpen: boolean;
+  readonly setScanZoomOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  readonly copyFeedback: string;
+  readonly orderedDocs: ReadingDocument[];
+  readonly currentDoc: ReadingDocument | null;
+  readonly currentPage: ReadingPage | null;
+  readonly matchingPageIndices: number[];
+  readonly citedByLinks: CitedByLinkItem[];
+  readonly handleSelectDoc: (docId: string) => void;
+  readonly handleDownloadFullText: () => void;
+  readonly handleCopyFullText: () => Promise<void>;
+  readonly handleDownloadAllSources: () => void;
+}
+
+function useReaderKeyboardNav(params: {
+  readonly enabled: boolean;
+  readonly readings: ReadingsBundle | null;
+  readonly activeDocId: string;
+  readonly setPageIdx: React.Dispatch<React.SetStateAction<number>>;
+}): void {
+  const { enabled, readings, activeDocId, setPageIdx } = params;
+  useEffect(() => {
+    if (!enabled) {
+      return undefined;
+    }
+    const onKey = (e: KeyboardEvent): void => {
+      const targetEl = e.target instanceof HTMLElement ? e.target : null;
+      const tag = targetEl?.tagName;
+      if (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        targetEl?.closest('[role="tablist"]')
+      ) {
+        return;
+      }
+      if (e.key === 'ArrowRight') {
+        setPageIdx((i) => readerNextPage(i, readings?.documents[activeDocId]?.pages.length || 0));
+      } else if (e.key === 'ArrowLeft') {
+        setPageIdx((i) => readerPrevPage(i));
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return (): void => {
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [enabled, readings, activeDocId, setPageIdx]);
+}
+
+function useReaderCopyFeedback(): {
+  readonly copyFeedback: string;
+  readonly copyFullText: (doc: ReadingDocument | null) => Promise<void>;
+} {
+  const [copyFeedback, setCopyFeedback] = useState<string>('');
+  const copyTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef<boolean>(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copyTimerRef.current !== null && typeof window !== 'undefined') {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const copyFullText = async (doc: ReadingDocument | null): Promise<void> => {
+    if (!doc) {
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(buildFullSourceText(doc));
+      if (!mountedRef.current) {
+        return;
+      }
+      setCopyFeedback('Copied all pages');
+    } catch {
+      if (!mountedRef.current) {
+        return;
+      }
+      setCopyFeedback('Copy blocked; use Download Text');
+    }
+    if (typeof window === 'undefined') {
+      return;
+    }
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      copyTimerRef.current = null;
+      if (mountedRef.current) {
+        setCopyFeedback('');
+      }
+    }, 2500);
+  };
+
+  return { copyFeedback, copyFullText };
+}
+
+export function useSourceReaderState(): UseSourceReaderStateResult {
+  const {
+    bundle,
+    peopleById,
+    readings,
+    readingsLoading,
+    readingsError,
+    siteConfig,
+    featuredDocumentId,
+    baseUrl,
+  } = useArchiveData();
+  const { sourceReader, closeSourceReader } = useArchiveUi();
+
+  const [activeDocId, setActiveDocId] = useState<string>('');
+  const [pageIdx, setPageIdx] = useState<number>(0);
+  const [searchTerm, setSearchTerm] = useState<string>('');
+  const [mobileSearchOpen, setMobileSearchOpen] = useState<boolean>(false);
+  const [viewMode, setViewMode] = useState<ReaderViewMode>('text');
+  const [scanZoomOpen, setScanZoomOpen] = useState<boolean>(false);
+  const { copyFeedback, copyFullText } = useReaderCopyFeedback();
+
+  const orderedDocs = useMemo(
+    () => orderReadingDocs(readings, featuredDocumentId),
+    [readings, featuredDocumentId]
+  );
+
+  useEffect(() => {
+    if (!sourceReader) {
+      return;
+    }
+    const requestedDocId = sourceReader.sourceId || featuredDocumentId || orderedDocs[0]?.source_id || '';
+    setActiveDocId(requestedDocId);
+    const initialQuery = sourceReader.highlightQuery || '';
+    setSearchTerm(initialQuery);
+    setMobileSearchOpen(initialQuery.trim().length > 0);
+    setScanZoomOpen(false);
+
+    if (!readings) {
+      return;
+    }
+    const doc = readings.documents[requestedDocId] || orderedDocs[0];
+    if (!doc) {
+      return;
+    }
+    setActiveDocId(doc.source_id);
+
+    const mappedPage =
+      sourceReader.page ??
+      (sourceReader.eventId ? readings.event_page_map[sourceReader.eventId]?.[doc.source_id] : undefined);
+    setPageIdx(resolveReaderPageIndex(doc.pages, mappedPage));
+  }, [sourceReader, readings, featuredDocumentId, orderedDocs]);
+
+  useReaderKeyboardNav({
+    enabled: Boolean(sourceReader) && !scanZoomOpen,
+    readings,
+    activeDocId,
+    setPageIdx,
+  });
+
+  const currentDoc = useMemo(
+    () => (readings ? readings.documents[activeDocId] || orderedDocs[0] || null : null),
+    [readings, activeDocId, orderedDocs]
+  );
+
+  const matchingPageIndices = useMemo(
+    () => findMatchingPageIndices(currentDoc, searchTerm),
+    [currentDoc, searchTerm]
+  );
+
+  const safeIdx = currentDoc ? Math.max(0, Math.min(pageIdx, Math.max(0, currentDoc.pages.length - 1))) : 0;
+  const currentPage = currentDoc?.pages[safeIdx] || null;
+  const hasScan = Boolean(currentPage?.image_url);
+  const effectiveMode: ReaderViewMode = hasScan ? viewMode : 'text';
+  const scanSrc = currentPage?.image_url ? resolveAssetUrl(currentPage.image_url, baseUrl) : '';
+  const pdfSrc = currentDoc?.pdf_url ? resolveAssetUrl(currentDoc.pdf_url, baseUrl) : '';
+
+  const citedByLinks = useMemo(
+    () => buildCitedByLinks({ readings, bundle, peopleById, currentDoc, currentPage }),
+    [readings, bundle, peopleById, currentDoc, currentPage]
+  );
+
+  const handleSelectDoc = (docId: string): void => {
+    setActiveDocId(docId);
+    setPageIdx(0);
+    setSearchTerm('');
+  };
+
+  const handleDownloadFullText = (): void => {
+    if (currentDoc) {
+      triggerTextDownload(buildSourceTextFilename(currentDoc), buildFullSourceText(currentDoc));
+    }
+  };
+
+  const handleCopyFullText = async (): Promise<void> => {
+    await copyFullText(currentDoc);
+  };
+
+  const handleDownloadAllSources = (): void => {
+    if (orderedDocs.length === 0) {
+      return;
+    }
+    const prefix = slugifyFamilyName(siteConfig.site.familyName);
+    triggerTextDownload(`${prefix}-all-archival-sources.txt`, buildAllSourcesText(orderedDocs));
+  };
+
+  return {
+    sourceReader,
+    closeSourceReader,
+    readingsLoading,
+    readingsError,
+    activeDocId,
+    safeIdx,
+    setPageIdx,
+    searchTerm,
+    setSearchTerm,
+    mobileSearchOpen,
+    setMobileSearchOpen,
+    effectiveMode,
+    setViewMode,
+    hasScan,
+    scanSrc,
+    pdfSrc,
+    scanZoomOpen,
+    setScanZoomOpen,
+    copyFeedback,
+    orderedDocs,
+    currentDoc,
+    currentPage,
+    matchingPageIndices,
+    citedByLinks,
+    handleSelectDoc,
+    handleDownloadFullText,
+    handleCopyFullText,
+    handleDownloadAllSources,
+  };
+}

@@ -1,0 +1,95 @@
+import type { ArchiveBundle, Place } from '@kinloom/core';
+import { buildFilteredGedcom7, buildGedcomExportFilename } from '@kinloom/core';
+import type { ArchiveDataContextValue } from '../../context/ArchiveDataContext.js';
+import type { PeopleDirectoryModel, PeopleDirectoryView } from '../../lib/peopleDirectoryModel.js';
+
+export interface RawDirectoryParams {
+  readonly urlQuery: string;
+  readonly rawView: PeopleDirectoryView;
+  readonly rawBranch: string;
+  readonly onlyWithPhotos: boolean;
+}
+
+export function parseRawDirectoryParams(searchParams: URLSearchParams): RawDirectoryParams {
+  const rawPhotos = searchParams.get('photos');
+  return {
+    urlQuery: searchParams.get('q') ?? '',
+    rawView: searchParams.get('view') === 'az' ? 'az' : 'era',
+    rawBranch: searchParams.get('branch') ?? 'all',
+    onlyWithPhotos: rawPhotos === '1' || rawPhotos === 'true',
+  };
+}
+
+export interface ExportFilteredGedcomInput {
+  readonly bundle: ArchiveBundle;
+  readonly model: PeopleDirectoryModel;
+  readonly siteConfig: ArchiveDataContextValue['siteConfig'];
+  readonly placesById: ReadonlyMap<string, Place>;
+  readonly sourcesById: ArchiveDataContextValue['sourcesById'];
+  readonly branch: string;
+  readonly activeBranchLabel: string | null;
+  readonly onlyWithPhotos: boolean;
+  readonly query: string;
+  readonly view: PeopleDirectoryView;
+}
+
+export function exportFilteredGedcom(input: ExportFilteredGedcomInput): string | null {
+  const {
+    bundle,
+    model,
+    siteConfig,
+    placesById,
+    sourcesById,
+    branch,
+    activeBranchLabel,
+    onlyWithPhotos,
+    query,
+    view,
+  } = input;
+
+  if (model.filteredPeople.length === 0) {
+    return null;
+  }
+
+  const filterParts: string[] = [
+    activeBranchLabel ? `${activeBranchLabel} Branch` : `All ${siteConfig.site.familyName} Relatives`,
+  ];
+  if (onlyWithPhotos) {
+    filterParts.push('With Photos');
+  }
+  if (query.trim()) {
+    filterParts.push(`Search: "${query.trim()}"`);
+  }
+
+  const gedcomText = buildFilteredGedcom7({
+    people: [...model.filteredPeople],
+    bundle,
+    placesById,
+    sourcesById,
+    siteConfig,
+    filterDescription: filterParts.join(' · '),
+  });
+  const filename = buildGedcomExportFilename({
+    familySlug: siteConfig.site.familyName,
+    lineageFilter: branch,
+    selectedEra: 'all',
+    onlyWithMedia: onlyWithPhotos,
+    query,
+    sortBy: view === 'az' ? 'name_asc' : 'birth_asc',
+    count: model.filteredPeople.length,
+  });
+
+  const blob = new Blob([gedcomText], { type: 'text/vnd.familysearch.gedcom;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => {
+    URL.revokeObjectURL(url);
+  }, 1000);
+
+  return `Exported ${model.filteredPeople.length} relative${model.filteredPeople.length === 1 ? '' : 's'} to ${filename}`;
+}

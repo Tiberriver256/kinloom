@@ -1,0 +1,489 @@
+import type React from 'react';
+import { useState } from 'react';
+import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
+import {
+  formatBookByteSize,
+  formatBookTimestampLabel,
+  UI_BOOK_BINDINGS,
+  UI_BOOK_PAPER_STOCKS,
+  UI_BOOK_TRIM_PRESETS,
+  type UiBookBindingStyle,
+  type UiBookCompileResponse,
+  type UiBookEdition,
+  type UiBookPaperStock,
+  type UiBookStatusResponse,
+  type UiBookTrimPresetId,
+} from '../../lib/bookPublishingModel.js';
+import { cx } from '../../lib/cx.js';
+import styles from './BookPublishing.module.css';
+import type { BookSpecFormState } from './bookPublishingAdminState.js';
+import { type PrepressDiagramMode, PrepressSpreadDiagram } from './PrepressSpreadDiagram.js';
+import { type LivePrepressPreviewMetrics, UI_PREPRESS_TRIM_SPECS } from './prepressPreview.js';
+
+interface BookPublishingKpiGridProps {
+  readonly status: UiBookStatusResponse;
+  readonly livePrepress: LivePrepressPreviewMetrics;
+  readonly trimShortLabel: string;
+}
+
+export const BookPublishingKpiGrid: React.FC<BookPublishingKpiGridProps> = ({
+  status,
+  livePrepress,
+  trimShortLabel,
+}) => (
+  <>
+    <div className={cx(styles, 'bp-kpi-grid')}>
+      <div className={cx(styles, 'bp-kpi-card')}>
+        <span className={cx(styles, 'bp-kpi-label')}>Publisher Adapter</span>
+        <span className={cx(styles, 'bp-kpi-value')} data-testid="bp-active-publisher">
+          {status.active_publisher}
+        </span>
+        <span className={cx(styles, 'bp-kpi-meta')} data-testid="bp-pdf-renderer-meta">
+          Renderer:{' '}
+          {status.pdf_renderer === 'cloudflare-browser-binding'
+            ? 'Native Worker Browser binding (env.BROWSER)'
+            : status.pdf_renderer}
+        </span>
+      </div>
+      <div className={cx(styles, 'bp-kpi-card')}>
+        <span className={cx(styles, 'bp-kpi-label')}>Redacted Readiness</span>
+        <span className={cx(styles, 'bp-kpi-value')} data-testid="bp-included-people">
+          {status.readiness?.included_people ?? 0} people
+        </span>
+        <span className={cx(styles, 'bp-kpi-meta')}>
+          {status.readiness?.excluded_living_people ?? 0} living excluded by default
+        </span>
+      </div>
+      <div className={cx(styles, 'bp-kpi-card')}>
+        <span className={cx(styles, 'bp-kpi-label')}>
+          {livePrepress.isExactCompiledCount ? 'Compiled Hardcover Length' : 'Est. Hardcover Length'}
+        </span>
+        <span className={cx(styles, 'bp-kpi-value')} data-testid="bp-estimated-pages">
+          {livePrepress.estimatedPages}&nbsp;pp.
+        </span>
+        <span className={cx(styles, 'bp-kpi-meta')} data-testid="bp-live-spine-meta">
+          Spine: {livePrepress.spineWidthIn}&nbsp;in. ({livePrepress.spineWidthMm}&nbsp;mm) · {trimShortLabel}
+        </span>
+      </div>
+    </div>
+
+    {(status.pdf_renderer === 'unconfigured' || status.pdf_renderer === 'deterministic-pdf') && (
+      <div className={cx(styles, 'bp-warning-box')} role="status" data-testid="bp-fallback-renderer-notice">
+        <strong>
+          {status.pdf_renderer === 'unconfigured'
+            ? 'Browser PDF renderer not configured:'
+            : 'Text-only fallback PDF renderer active (deterministic-pdf):'}
+        </strong>{' '}
+        Bind <code>{'"browser": { "binding": "BROWSER" }'}</code> with{' '}
+        <code>{'compatibility_date >= "2026-03-24"'}</code> in <code>wrangler.jsonc</code> (for{' '}
+        <code>env.BROWSER</code> Quick Actions), or add your <strong>Cloudflare Account ID</strong> and{' '}
+        <strong>Cloudflare Browser Rendering API Token</strong> in{' '}
+        <strong>Plugins &amp; Publishing → Archival Book Publishing</strong> to compile print-ready hardcover
+        PDFs with web fonts, portraits, and archival plates.
+      </div>
+    )}
+
+    {status.pdf_renderer === 'cloudflare-browser-binding' && (
+      <div className={cx(styles, 'bp-info-box')} role="status" data-testid="bp-native-browser-binding-notice">
+        <strong>Native Worker Browser binding active (env.BROWSER):</strong> Print-ready PDFs render directly
+        through Cloudflare Browser Run Quick Actions (<code>{"env.BROWSER.quickAction('pdf', ...)"}</code>,{' '}
+        <code>{'compatibility_date >= "2026-03-24"'}</code>) — no API token configuration required.
+      </div>
+    )}
+  </>
+);
+
+const CompiledArtifactPreview: React.FC<{
+  readonly compiled: UiBookCompileResponse;
+  readonly isCachedRenderUpToDate: boolean;
+  readonly archiveContentChanged: boolean;
+}> = ({ compiled, isCachedRenderUpToDate, archiveContentChanged }) => {
+  const compiledTimeLabel = formatBookTimestampLabel(compiled.compiled_at);
+  const statusLabel = isCachedRenderUpToDate
+    ? 'Up to Date'
+    : archiveContentChanged
+      ? 'Archive Changed'
+      : 'Settings Changed';
+
+  return (
+    <div className={cx(styles, 'bp-artifact-box')} data-testid="bp-compiled-preview">
+      <div className={cx(styles, 'bp-artifact-header')}>
+        <strong>
+          {compiled.report.title} — {compiled.report.counts.finalPageCount} pages (
+          {compiled.report.coverDimensions.totalWidthIn} × {compiled.report.coverDimensions.totalHeightIn} in
+          cover, spine {compiled.report.coverDimensions.spineWidthIn} in)
+        </strong>
+        <span
+          className={cx(
+            styles,
+            isCachedRenderUpToDate ? 'bp-cache-pill bp-cache-pill-fresh' : 'bp-cache-pill bp-cache-pill-stale'
+          )}
+          data-testid="bp-cache-status-pill"
+        >
+          {statusLabel}
+          {compiled.content_hash ? ` · ${compiled.content_hash.slice(0, 8)}` : ''}
+        </span>
+      </div>
+      <p className={cx(styles, 'bp-job-meta')}>
+        SKU: {compiled.report.coverDimensions.providerSku} · Living excluded:{' '}
+        {compiled.report.counts.excludedLivingPeople} · Spine text:{' '}
+        {compiled.report.coverDimensions.allowSpineText ? 'Enabled' : 'Omitted (<\u00A080\u00A0pp.)'}
+        {compiled.compiled_at && compiledTimeLabel ? (
+          <>
+            {' '}
+            · Compiled{' '}
+            <time dateTime={compiled.compiled_at} title={compiled.compiled_at} data-testid="bp-compiled-time">
+              {compiledTimeLabel}
+            </time>
+          </>
+        ) : null}
+      </p>
+      <div className={cx(styles, 'bp-artifact-links')}>
+        <a
+          href={compiled.artifacts.interior_pdf_url}
+          target="_blank"
+          rel="noreferrer"
+          className={cx(styles, 'bp-download-link')}
+          data-testid="bp-download-interior"
+        >
+          Download Interior PDF ({formatBookByteSize(compiled.artifacts.interior_bytes)})
+        </a>
+        <a
+          href={compiled.artifacts.cover_pdf_url}
+          target="_blank"
+          rel="noreferrer"
+          className={cx(styles, 'bp-download-link bp-download-link-secondary')}
+          data-testid="bp-download-cover"
+        >
+          Download Cover PDF ({formatBookByteSize(compiled.artifacts.cover_bytes)})
+        </a>
+      </div>
+      {isCachedRenderUpToDate ? (
+        <p className={cx(styles, 'bp-cache-note')} data-testid="bp-cache-up-to-date-note">
+          Saved PDFs match the current archive content. Regeneration unlocks automatically if archive content
+          or book settings change.
+        </p>
+      ) : (
+        <p className={cx(styles, 'bp-cache-note')} data-testid="bp-cache-stale-note">
+          {archiveContentChanged
+            ? 'Archive content changed since this render — regenerate PDFs to include the latest records.'
+            : 'Book specification changed — regenerate PDFs to update pagination and cover spine.'}
+        </p>
+      )}
+    </div>
+  );
+};
+
+const LivePrepressPreviewCard: React.FC<{ readonly livePrepress: LivePrepressPreviewMetrics }> = ({
+  livePrepress,
+}) => {
+  const [diagramMode, setDiagramMode] = useState<PrepressDiagramMode>('spread');
+
+  return (
+    <div className={cx(styles, 'bp-previewer')} data-testid="bp-spread-previewer">
+      <div className={cx(styles, 'bp-preview-head')}>
+        <div className={cx(styles, 'bp-preview-title-group')}>
+          <h3 className={cx(styles, 'bp-preview-title')}>Live Prepress Spread &amp; Casewrap Geometry</h3>
+          <p className={cx(styles, 'bp-preview-caption')} data-testid="bp-live-sku">
+            Lulu SKU: {livePrepress.providerSku} ·{' '}
+            {livePrepress.allowSpineText
+              ? 'Spine title active (≥\u00A080\u00A0pp.)'
+              : 'Spine blank (<\u00A080\u00A0pp. POD rule)'}
+          </p>
+        </div>
+        <div className={cx(styles, 'bp-preview-tabs')} role="tablist" aria-label="Prepress diagram view">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={diagramMode === 'spread'}
+            className={cx(
+              styles,
+              diagramMode === 'spread' ? 'bp-preview-tab bp-preview-tab-active' : 'bp-preview-tab'
+            )}
+            onClick={() => setDiagramMode('spread')}
+            data-testid="bp-preview-tab-spread"
+          >
+            Interior Spread
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={diagramMode === 'cover'}
+            className={cx(
+              styles,
+              diagramMode === 'cover' ? 'bp-preview-tab bp-preview-tab-active' : 'bp-preview-tab'
+            )}
+            onClick={() => setDiagramMode('cover')}
+            data-testid="bp-preview-tab-cover"
+          >
+            Casewrap Cover
+          </button>
+        </div>
+      </div>
+
+      <div className={cx(styles, 'bp-preview-stage')}>
+        <PrepressSpreadDiagram metrics={livePrepress} mode={diagramMode} />
+      </div>
+
+      <div className={cx(styles, 'bp-spec-ledger')}>
+        <div className={cx(styles, 'bp-spec-item')}>
+          <span className={cx(styles, 'bp-spec-key')}>300&nbsp;DPI Bleed Leaf</span>
+          <span className={cx(styles, 'bp-spec-val')}>
+            {livePrepress.bleedWidthIn} × {livePrepress.bleedHeightIn}&nbsp;in. (
+            {livePrepress.bleedWidthPx300} × {livePrepress.bleedHeightPx300}&nbsp;px)
+          </span>
+        </div>
+        <div className={cx(styles, 'bp-spec-item')}>
+          <span className={cx(styles, 'bp-spec-key')}>Mirrored Verso / Recto Margins</span>
+          <span className={cx(styles, 'bp-spec-val')}>
+            In {livePrepress.insideGutterIn}″ · Out {livePrepress.outsideMarginIn}″ · Top{' '}
+            {livePrepress.topMarginIn}″ · Foot {livePrepress.bottomMarginIn}″
+          </span>
+        </div>
+        <div className={cx(styles, 'bp-spec-item')}>
+          <span className={cx(styles, 'bp-spec-key')}>Casewrap Total &amp; Spine</span>
+          <span className={cx(styles, 'bp-spec-val')}>
+            {livePrepress.coverTotalWidthIn} × {livePrepress.coverTotalHeightIn}&nbsp;in. · Spine{' '}
+            {livePrepress.spineWidthIn}″ ({livePrepress.spineWidthMm}&nbsp;mm)
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+interface BookPublishingSpecFieldsetProps {
+  readonly idPrefix: string;
+  readonly status: UiBookStatusResponse;
+  readonly specForm: BookSpecFormState;
+  readonly livePrepress: LivePrepressPreviewMetrics;
+  readonly compiled: UiBookCompileResponse | null;
+  readonly compiling: boolean;
+  readonly isCachedRenderUpToDate: boolean;
+  readonly archiveContentChanged: boolean;
+  readonly onUpdateSpec: (patch: Partial<BookSpecFormState>) => void;
+  readonly onCompile: () => void;
+}
+
+export const BookPublishingSpecFieldset: React.FC<BookPublishingSpecFieldsetProps> = ({
+  idPrefix,
+  status,
+  specForm,
+  livePrepress,
+  compiled,
+  compiling,
+  isCachedRenderUpToDate,
+  archiveContentChanged,
+  onUpdateSpec,
+  onCompile,
+}) => {
+  const trimShortLabel = UI_PREPRESS_TRIM_SPECS[specForm.trimPreset].shortLabel;
+  const compileButtonLabel = compiling
+    ? 'Compiling PDFs…'
+    : compiled
+      ? 'Regenerate Book PDFs'
+      : 'Generate Book PDFs';
+
+  return (
+    <fieldset className={cx(styles, 'bp-fieldset')}>
+      <legend className={cx(styles, 'bp-legend')}>1. Edition, Scope &amp; Prepress Specification</legend>
+      <div className={cx(styles, 'bp-grid')}>
+        <div className={cx(styles, 'bp-field')}>
+          <label htmlFor={`${idPrefix}-title`} className={cx(styles, 'bp-label')}>
+            Book Title (Optional Override)
+          </label>
+          <input
+            id={`${idPrefix}-title`}
+            type="text"
+            className={cx(styles, 'bp-input')}
+            placeholder="Defaults to archive title"
+            value={specForm.title}
+            onChange={(e) => onUpdateSpec({ title: e.target.value })}
+          />
+        </div>
+        <div className={cx(styles, 'bp-field')}>
+          <label htmlFor={`${idPrefix}-subtitle`} className={cx(styles, 'bp-label')}>
+            Subtitle
+          </label>
+          <input
+            id={`${idPrefix}-subtitle`}
+            type="text"
+            className={cx(styles, 'bp-input')}
+            placeholder="Optional archival subtitle"
+            value={specForm.subtitle}
+            onChange={(e) => onUpdateSpec({ subtitle: e.target.value })}
+          />
+        </div>
+        <div className={cx(styles, 'bp-field')}>
+          <label htmlFor={`${idPrefix}-trim`} className={cx(styles, 'bp-label')}>
+            Trim Size
+          </label>
+          <select
+            id={`${idPrefix}-trim`}
+            className={cx(styles, 'bp-select')}
+            value={specForm.trimPreset}
+            onChange={(e) => onUpdateSpec({ trimPreset: e.target.value as UiBookTrimPresetId })}
+          >
+            {UI_BOOK_TRIM_PRESETS.map((opt) => (
+              <option key={opt.id} value={opt.id}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className={cx(styles, 'bp-field')}>
+          <label htmlFor={`${idPrefix}-binding`} className={cx(styles, 'bp-label')}>
+            Hardcover Binding
+          </label>
+          <select
+            id={`${idPrefix}-binding`}
+            className={cx(styles, 'bp-select')}
+            value={specForm.binding}
+            onChange={(e) => onUpdateSpec({ binding: e.target.value as UiBookBindingStyle })}
+          >
+            {UI_BOOK_BINDINGS.map((opt) => (
+              <option key={opt.id} value={opt.id}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className={cx(styles, 'bp-field')}>
+          <label htmlFor={`${idPrefix}-paper`} className={cx(styles, 'bp-label')}>
+            Paper Stock
+          </label>
+          <select
+            id={`${idPrefix}-paper`}
+            className={cx(styles, 'bp-select')}
+            value={specForm.paperStock}
+            onChange={(e) => onUpdateSpec({ paperStock: e.target.value as UiBookPaperStock })}
+          >
+            {UI_BOOK_PAPER_STOCKS.map((opt) => (
+              <option key={opt.id} value={opt.id}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className={cx(styles, 'bp-field')}>
+          <label htmlFor={`${idPrefix}-branch`} className={cx(styles, 'bp-label')}>
+            Lineage Scope
+          </label>
+          <select
+            id={`${idPrefix}-branch`}
+            className={cx(styles, 'bp-select')}
+            value={specForm.branchId}
+            onChange={(e) => onUpdateSpec({ branchId: e.target.value })}
+          >
+            <option value="">Entire Archive</option>
+            {status.branches.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className={cx(styles, 'bp-field')}>
+          <label htmlFor={`${idPrefix}-edition`} className={cx(styles, 'bp-label')}>
+            Privacy Edition
+          </label>
+          <select
+            id={`${idPrefix}-edition`}
+            className={cx(styles, 'bp-select')}
+            value={specForm.edition}
+            onChange={(e) =>
+              onUpdateSpec({
+                edition: e.target.value as UiBookEdition,
+                confirmPrivateLiving: false,
+              })
+            }
+          >
+            <option value="public">Public Redacted Edition (Default Safe)</option>
+            <option value="private">Private Family Edition (Includes Living)</option>
+          </select>
+        </div>
+      </div>
+
+      <div className={cx(styles, 'bp-field bp-field-spaced')}>
+        <label htmlFor={`${idPrefix}-dedication`} className={cx(styles, 'bp-label')}>
+          Dedication Page Note (Optional)
+        </label>
+        <textarea
+          id={`${idPrefix}-dedication`}
+          className={cx(styles, 'bp-textarea')}
+          placeholder="For future generations of the family…"
+          value={specForm.dedication}
+          onChange={(e) => onUpdateSpec({ dedication: e.target.value })}
+        />
+      </div>
+
+      <LivePrepressPreviewCard livePrepress={livePrepress} />
+
+      {specForm.edition === 'private' && (
+        <div className={cx(styles, 'bp-warning-box')} role="alert">
+          <strong>Private Family Edition Warning:</strong> This edition includes living relatives and stamps
+          “Private Family Edition. Not for Public Distribution.” on the colophon.
+          <label className={cx(styles, 'bp-checkbox-row')}>
+            <input
+              type="checkbox"
+              className={cx(styles, 'bp-checkbox-input')}
+              checked={specForm.confirmPrivateLiving}
+              onChange={(e) => onUpdateSpec({ confirmPrivateLiving: e.target.checked })}
+              data-testid="bp-confirm-private-checkbox"
+            />
+            <span>I confirm this book is strictly for private family distribution.</span>
+          </label>
+        </div>
+      )}
+
+      {(status.readiness?.review_flags_detected ?? 0) > 0 && specForm.edition === 'public' && (
+        <label className={cx(styles, 'bp-checkbox-row')}>
+          <input
+            type="checkbox"
+            className={cx(styles, 'bp-checkbox-input')}
+            checked={specForm.acknowledgeReviewFlags}
+            onChange={(e) => onUpdateSpec({ acknowledgeReviewFlags: e.target.checked })}
+          />
+          <span>
+            Acknowledge {status.readiness?.review_flags_detected} living-person mention review flag(s) (names
+            are scrubbed in public edition).
+          </span>
+        </label>
+      )}
+
+      {compiling && (
+        <div
+          className={cx(styles, 'bp-progress-box')}
+          role="status"
+          aria-live="polite"
+          data-testid="bp-compile-progress"
+        >
+          <strong>Typesetting {trimShortLabel} hardcover volume…</strong> Redacting living records, paginating
+          mirrored verso/recto leaves, and rendering 300 DPI interior &amp; casewrap PDFs.
+        </div>
+      )}
+
+      {!isCachedRenderUpToDate && (
+        <div className={cx(styles, 'bp-actions-row')}>
+          <button
+            type="button"
+            className={cx(wikiChromeStyles, 'wiki-btn-primary')}
+            disabled={compiling}
+            onClick={onCompile}
+            data-testid="bp-compile-btn"
+          >
+            {compileButtonLabel}
+          </button>
+        </div>
+      )}
+
+      {compiled && (
+        <CompiledArtifactPreview
+          compiled={compiled}
+          isCachedRenderUpToDate={isCachedRenderUpToDate}
+          archiveContentChanged={archiveContentChanged}
+        />
+      )}
+    </fieldset>
+  );
+};

@@ -14,6 +14,20 @@ type LoadOutcome =
   | { readonly kind: 'loaded'; readonly src: string }
   | { readonly kind: 'error'; readonly src: string };
 
+function resolveImageStatus(resolvedSrc: string, outcome: LoadOutcome | null): ArchivalImageStatus {
+  if (!resolvedSrc) {
+    return { kind: 'empty' };
+  }
+  if (outcome && outcome.src === resolvedSrc) {
+    return outcome;
+  }
+  return { kind: 'loading', src: resolvedSrc };
+}
+
+function resolveArchivalImageSrc(src: string | null | undefined, baseUrl: string | undefined): string {
+  return baseUrl !== undefined ? resolveAssetUrl(src, baseUrl) : (src?.trim() ?? '');
+}
+
 export function useArchivalImageStatus(resolvedSrc: string): {
   readonly status: ArchivalImageStatus;
   readonly imgRef: React.RefObject<HTMLImageElement | null>;
@@ -29,14 +43,7 @@ export function useArchivalImageStatus(resolvedSrc: string): {
     setOutcome(null);
   }
 
-  let status: ArchivalImageStatus;
-  if (!resolvedSrc) {
-    status = { kind: 'empty' };
-  } else if (outcome && outcome.src === resolvedSrc) {
-    status = outcome;
-  } else {
-    status = { kind: 'loading', src: resolvedSrc };
-  }
+  const status = resolveImageStatus(resolvedSrc, outcome);
 
   useEffect(() => {
     if (!resolvedSrc) {
@@ -46,29 +53,22 @@ export function useArchivalImageStatus(resolvedSrc: string): {
     if (!el?.complete) {
       return;
     }
-    if (el.naturalWidth > 0) {
-      setOutcome((cur) =>
-        cur?.kind === 'loaded' && cur.src === resolvedSrc ? cur : { kind: 'loaded', src: resolvedSrc }
-      );
-    } else {
-      setOutcome((cur) =>
-        cur?.kind === 'error' && cur.src === resolvedSrc ? cur : { kind: 'error', src: resolvedSrc }
-      );
-    }
+    const nextKind = el.naturalWidth > 0 ? 'loaded' : 'error';
+    setOutcome((cur) =>
+      cur?.kind === nextKind && cur.src === resolvedSrc ? cur : { kind: nextKind, src: resolvedSrc }
+    );
   }, [resolvedSrc]);
 
   const markLoaded = (): void => {
-    if (!resolvedSrc) {
-      return;
+    if (resolvedSrc) {
+      setOutcome({ kind: 'loaded', src: resolvedSrc });
     }
-    setOutcome({ kind: 'loaded', src: resolvedSrc });
   };
 
   const markError = (): void => {
-    if (!resolvedSrc) {
-      return;
+    if (resolvedSrc) {
+      setOutcome({ kind: 'error', src: resolvedSrc });
     }
-    setOutcome({ kind: 'error', src: resolvedSrc });
   };
 
   return { status, imgRef, markLoaded, markError };
@@ -116,6 +116,62 @@ const ArchivalPlateGlyph: React.FC<{ readonly compact?: boolean }> = ({ compact 
   </svg>
 );
 
+interface ArchivalImageFallbackProps {
+  readonly statusKind: 'empty' | 'error';
+  readonly alt: string;
+  readonly frameClassName?: string | undefined;
+  readonly frameStyle?: React.CSSProperties | undefined;
+  readonly fallbackCaption?: string | undefined;
+  readonly fallbackCompact: boolean;
+  readonly fallback?: React.ReactNode;
+}
+
+const ArchivalImageFallback: React.FC<ArchivalImageFallbackProps> = ({
+  statusKind,
+  alt,
+  frameClassName,
+  frameStyle,
+  fallbackCaption,
+  fallbackCompact,
+  fallback,
+}) => {
+  if (fallback !== undefined) {
+    return <>{fallback}</>;
+  }
+  const labelText = fallbackCaption || 'Archival image unavailable';
+  const fallbackClass = joinClasses(
+    cx(imageStyles, fallbackCompact ? 'archival-image-fallback is-compact' : 'archival-image-fallback'),
+    frameClassName
+  );
+  const content = (
+    <>
+      <ArchivalPlateGlyph compact={fallbackCompact} />
+      {!fallbackCompact && (
+        <span className={cx(imageStyles, 'archival-image-fallback-label')}>{labelText}</span>
+      )}
+    </>
+  );
+
+  if (alt) {
+    return (
+      <span
+        className={fallbackClass}
+        style={frameStyle}
+        data-image-status={statusKind}
+        role="img"
+        aria-label={alt}
+      >
+        {content}
+      </span>
+    );
+  }
+  return (
+    <span className={fallbackClass} style={frameStyle} data-image-status={statusKind} aria-hidden="true">
+      {content}
+    </span>
+  );
+};
+
 export const ArchivalImage: React.FC<ArchivalImageProps> = ({
   src,
   alt,
@@ -138,58 +194,36 @@ export const ArchivalImage: React.FC<ArchivalImageProps> = ({
   onLoad,
   onError,
 }) => {
-  const resolvedSrc = baseUrl !== undefined ? resolveAssetUrl(src, baseUrl) : (src?.trim() ?? '');
+  const resolvedSrc = resolveArchivalImageSrc(src, baseUrl);
   const { status, imgRef, markLoaded, markError } = useArchivalImageStatus(resolvedSrc);
 
   if (status.kind === 'empty' || status.kind === 'error') {
-    if (fallback !== undefined) {
-      return <>{fallback}</>;
-    }
-    const labelText = fallbackCaption || 'Archival image unavailable';
-    const fallbackClass = joinClasses(
-      cx(imageStyles, fallbackCompact ? 'archival-image-fallback is-compact' : 'archival-image-fallback'),
-      frameClassName
-    );
-    const fallbackContent = (
-      <>
-        <ArchivalPlateGlyph compact={fallbackCompact} />
-        {!fallbackCompact && (
-          <span className={cx(imageStyles, 'archival-image-fallback-label')}>{labelText}</span>
-        )}
-      </>
-    );
-    if (alt) {
-      return (
-        <span
-          className={fallbackClass}
-          style={frameStyle}
-          data-image-status={status.kind}
-          role="img"
-          aria-label={alt}
-        >
-          {fallbackContent}
-        </span>
-      );
-    }
     return (
-      <span className={fallbackClass} style={frameStyle} data-image-status={status.kind} aria-hidden="true">
-        {fallbackContent}
-      </span>
+      <ArchivalImageFallback
+        statusKind={status.kind}
+        alt={alt}
+        frameClassName={frameClassName}
+        frameStyle={frameStyle}
+        fallbackCaption={fallbackCaption}
+        fallbackCompact={fallbackCompact}
+        fallback={fallback}
+      />
     );
   }
 
   // Never combine fetchPriority="high" with loading="lazy".
   const effectiveLoading: 'eager' | 'lazy' = fetchPriority === 'high' ? 'eager' : loading;
+  const frameClass = joinClasses(
+    cx(imageStyles, allowOverflow ? 'archival-image-frame is-overflow-visible' : 'archival-image-frame'),
+    frameClassName
+  );
+  const imgClass = joinClasses(
+    cx(imageStyles, status.kind === 'loaded' ? 'archival-image-el is-loaded' : 'archival-image-el'),
+    className
+  );
 
   return (
-    <span
-      className={joinClasses(
-        cx(imageStyles, allowOverflow ? 'archival-image-frame is-overflow-visible' : 'archival-image-frame'),
-        frameClassName
-      )}
-      style={frameStyle}
-      data-image-status={status.kind}
-    >
+    <span className={frameClass} style={frameStyle} data-image-status={status.kind}>
       {status.kind === 'loading' && (
         <span className={cx(imageStyles, 'archival-image-loading-underlay')} aria-hidden="true">
           <ArchivalPlateGlyph compact={fallbackCompact} />
@@ -207,10 +241,7 @@ export const ArchivalImage: React.FC<ArchivalImageProps> = ({
         height={height}
         sizes={sizes}
         style={style}
-        className={joinClasses(
-          cx(imageStyles, status.kind === 'loaded' ? 'archival-image-el is-loaded' : 'archival-image-el'),
-          className
-        )}
+        className={imgClass}
         onLoad={(event) => {
           markLoaded();
           onLoad?.(event);

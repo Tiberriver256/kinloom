@@ -82,6 +82,244 @@ export function computeEraOverflowLayout(params: {
   return { visibleEraIds, overflowEraIds };
 }
 
+function attachToolbarDismissListeners(
+  toolbarRef: React.RefObject<HTMLDivElement | null>,
+  triggerRef: React.RefObject<HTMLButtonElement | null>,
+  onClose: () => void
+): () => void {
+  const onPointerDown = (event: PointerEvent): void => {
+    const target = event.target;
+    if (target instanceof Node && toolbarRef.current?.contains(target)) {
+      return;
+    }
+    onClose();
+  };
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      onClose();
+      triggerRef.current?.focus();
+    }
+  };
+  document.addEventListener('pointerdown', onPointerDown);
+  document.addEventListener('keydown', onKeyDown);
+  return (): void => {
+    document.removeEventListener('pointerdown', onPointerDown);
+    document.removeEventListener('keydown', onKeyDown);
+  };
+}
+
+interface MapToolbarPrimaryRowProps {
+  readonly selectedPersonId: string;
+  readonly selectedPerson: Person | null;
+  readonly routeMode: LineageRouteMode;
+  readonly activeFilterCount: number;
+  readonly mobileFiltersOpen: boolean;
+  readonly filtersPanelId: string;
+  readonly filtersTriggerRef: React.RefObject<HTMLButtonElement | null>;
+  readonly onSetRouteMode: (mode: LineageRouteMode) => void;
+  readonly onClearPerson: () => void;
+  readonly onToggleFilters: () => void;
+}
+
+const MapToolbarPrimaryRow: React.FC<MapToolbarPrimaryRowProps> = ({
+  selectedPersonId,
+  selectedPerson,
+  routeMode,
+  activeFilterCount,
+  mobileFiltersOpen,
+  filtersPanelId,
+  filtersTriggerRef,
+  onSetRouteMode,
+  onClearPerson,
+  onToggleFilters,
+}) => (
+  <div className={cx(mapStyles, 'map-toolbar-primary-row')}>
+    {selectedPersonId === 'all' ? (
+      <fieldset
+        data-map-route-mode="true"
+        className={cx(mapStyles, 'map-route-mode')}
+        aria-label="Full lineage route mode"
+      >
+        <button
+          type="button"
+          className={joinClasses(
+            cx(mapStyles, 'map-route-seg-btn'),
+            routeMode === 'per-person' ? 'active' : ''
+          )}
+          aria-pressed={routeMode === 'per-person'}
+          onClick={() => {
+            onSetRouteMode('per-person');
+          }}
+        >
+          {KINLOOM_VOCABULARY.map.byPersonMode}
+        </button>
+        <button
+          type="button"
+          className={joinClasses(
+            cx(mapStyles, 'map-route-seg-btn'),
+            routeMode === 'chronological' ? 'active' : ''
+          )}
+          aria-pressed={routeMode === 'chronological'}
+          onClick={() => {
+            onSetRouteMode('chronological');
+          }}
+        >
+          {KINLOOM_VOCABULARY.map.chronologicalMode}
+        </button>
+      </fieldset>
+    ) : (
+      <div className={cx(mapStyles, 'map-mobile-active-person')}>
+        <span className={cx(mapStyles, 'map-mobile-active-person-name')}>
+          {selectedPerson ? selectedPerson.full_name : 'Filtered person'}
+        </span>
+        <button
+          type="button"
+          className={cx(mapStyles, 'map-mobile-active-person-clear')}
+          aria-label="Show all people"
+          onClick={onClearPerson}
+        >
+          ×
+        </button>
+      </div>
+    )}
+
+    <button
+      ref={filtersTriggerRef}
+      type="button"
+      className={joinClasses(
+        cx(controlStyles, 'pill-btn'),
+        cx(
+          mapStyles,
+          `map-filters-toggle-btn${mobileFiltersOpen ? ' active' : ''}${activeFilterCount > 0 ? ' has-active' : ''}`
+        )
+      )}
+      aria-expanded={mobileFiltersOpen}
+      aria-controls={filtersPanelId}
+      aria-label={
+        activeFilterCount > 0 ? `Map filters and eras (${activeFilterCount} active)` : 'Map filters and eras'
+      }
+      onClick={onToggleFilters}
+    >
+      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+        <path
+          d="M2.5 4h11M4.5 8h7M6.5 12h3"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+        />
+      </svg>
+      <span>Filters</span>
+      {activeFilterCount > 0 && (
+        <span
+          className={cx(mapStyles, 'map-filters-badge')}
+          data-active-count={activeFilterCount}
+          aria-hidden="true"
+        >
+          {activeFilterCount}
+        </span>
+      )}
+    </button>
+  </div>
+);
+
+interface MapToolbarFiltersPanelProps {
+  readonly filtersPanelId: string;
+  readonly mobileFiltersOpen: boolean;
+  readonly selectablePeople: readonly Person[];
+  readonly selectedPersonId: string;
+  readonly selectedEraId: string;
+  readonly allStopsCount: number;
+  readonly populatedEras: readonly MigrationEraConfig[];
+  readonly eraStopCounts: ReadonlyMap<string, number>;
+  readonly activeFilterCount: number;
+  readonly onClosePanel: () => void;
+  readonly onSelectPersonId: (personId: string) => void;
+  readonly onSelectEraId: (eraId: string) => void;
+  readonly onClearAll: () => void;
+}
+
+const MapToolbarFiltersPanel: React.FC<MapToolbarFiltersPanelProps> = ({
+  filtersPanelId,
+  mobileFiltersOpen,
+  selectablePeople,
+  selectedPersonId,
+  selectedEraId,
+  allStopsCount,
+  populatedEras,
+  eraStopCounts,
+  activeFilterCount,
+  onClosePanel,
+  onSelectPersonId,
+  onSelectEraId,
+  onClearAll,
+}) => (
+  <div
+    id={filtersPanelId}
+    className={cx(mapStyles, `map-toolbar-filters-panel${mobileFiltersOpen ? ' is-open' : ''}`)}
+    data-filters-open={mobileFiltersOpen ? 'true' : 'false'}
+  >
+    <div className={cx(mapStyles, 'map-filters-sheet-header')}>
+      <span className={cx(mapStyles, 'map-filters-sheet-title')}>Filters &amp; Stages</span>
+      <button
+        type="button"
+        className={cx(mapStyles, 'map-filters-sheet-close')}
+        aria-label="Close map filters"
+        onClick={onClosePanel}
+      >
+        Done
+      </button>
+    </div>
+
+    <label data-map-trace-label="true" className={cx(mapStyles, 'map-trace-label')}>
+      <span className={cx(mapStyles, 'map-trace-label-text')}>Trace:</span>
+      <select
+        className={joinClasses(cx(controlStyles, 'pill-btn'), cx(mapStyles, 'map-trace-select'))}
+        aria-label={KINLOOM_VOCABULARY.map.filterByPersonAria}
+        value={selectedPersonId}
+        onChange={(event) => {
+          onSelectPersonId(event.target.value);
+        }}
+      >
+        <option value="all">All People ({selectablePeople.length})</option>
+        {selectablePeople.map((person) => (
+          <option key={person.id} value={person.id}>
+            {person.full_name} ({formatYearSpan(person.birth_year || '?', person.death_year || '?')})
+          </option>
+        ))}
+      </select>
+    </label>
+
+    <label data-map-stage-label="true" className={cx(mapStyles, 'map-stage-label')}>
+      <span className={cx(mapStyles, 'map-trace-label-text')}>Stage:</span>
+      <select
+        className={joinClasses(cx(controlStyles, 'pill-btn'), cx(mapStyles, 'map-stage-select'))}
+        aria-label="Filter migration map by stage"
+        value={selectedEraId}
+        onChange={(event) => {
+          onSelectEraId(event.target.value);
+        }}
+      >
+        <option value="all">
+          {KINLOOM_VOCABULARY.map.allEras} ({allStopsCount})
+        </option>
+        {populatedEras.map((era) => (
+          <option key={era.id} value={era.id}>
+            {era.label} ({eraStopCounts.get(era.id) ?? 0})
+          </option>
+        ))}
+      </select>
+    </label>
+
+    {activeFilterCount > 0 && (
+      <button type="button" className={cx(mapStyles, 'map-filters-clear-btn')} onClick={onClearAll}>
+        Clear filters
+      </button>
+    )}
+  </div>
+);
+
 export interface MapToolbarProps {
   readonly toolbarRef?: React.RefObject<HTMLDivElement | null>;
   readonly selectablePeople: readonly Person[];
@@ -114,15 +352,14 @@ export const MapToolbar: React.FC<MapToolbarProps> = memo(
     onClearFilters,
   }) => {
     const filtersPanelId = useId();
-    const populatedEras = useMemo(
-      () => migrationEras.filter((era) => (eraStopCounts.get(era.id) ?? 0) > 0 || era.id === selectedEraId),
-      [migrationEras, eraStopCounts, selectedEraId]
-    );
-
     const internalToolbarRef = useRef<HTMLDivElement | null>(null);
     const filtersTriggerRef = useRef<HTMLButtonElement | null>(null);
     const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
+    const populatedEras = useMemo(
+      () => migrationEras.filter((era) => (eraStopCounts.get(era.id) ?? 0) > 0 || era.id === selectedEraId),
+      [migrationEras, eraStopCounts, selectedEraId]
+    );
     const selectedPerson = useMemo(
       () =>
         selectedPersonId === 'all'
@@ -130,7 +367,6 @@ export const MapToolbar: React.FC<MapToolbarProps> = memo(
           : (selectablePeople.find((person) => person.id === selectedPersonId) ?? null),
       [selectablePeople, selectedPersonId]
     );
-
     const activeFilterCount = (selectedPersonId !== 'all' ? 1 : 0) + (selectedEraId !== 'all' ? 1 : 0);
 
     const setCombinedToolbarRef = useCallback(
@@ -147,26 +383,9 @@ export const MapToolbar: React.FC<MapToolbarProps> = memo(
       if (!mobileFiltersOpen) {
         return undefined;
       }
-      const onPointerDown = (event: PointerEvent): void => {
-        const target = event.target;
-        if (target instanceof Node && internalToolbarRef.current?.contains(target)) {
-          return;
-        }
+      return attachToolbarDismissListeners(internalToolbarRef, filtersTriggerRef, () => {
         setMobileFiltersOpen(false);
-      };
-      const onKeyDown = (event: KeyboardEvent): void => {
-        if (event.key === 'Escape') {
-          event.preventDefault();
-          setMobileFiltersOpen(false);
-          filtersTriggerRef.current?.focus();
-        }
-      };
-      document.addEventListener('pointerdown', onPointerDown);
-      document.addEventListener('keydown', onKeyDown);
-      return (): void => {
-        document.removeEventListener('pointerdown', onPointerDown);
-        document.removeEventListener('keydown', onKeyDown);
-      };
+      });
     }, [mobileFiltersOpen]);
 
     return (
@@ -174,181 +393,52 @@ export const MapToolbar: React.FC<MapToolbarProps> = memo(
         ref={setCombinedToolbarRef}
         className={cx(mapStyles, `map-overlay map-toolbar${mobileFiltersOpen ? ' is-filters-open' : ''}`)}
       >
-        <div className={cx(mapStyles, 'map-toolbar-primary-row')}>
-          {selectedPersonId === 'all' ? (
-            <fieldset
-              data-map-route-mode="true"
-              className={cx(mapStyles, 'map-route-mode')}
-              aria-label="Full lineage route mode"
-            >
-              <button
-                type="button"
-                className={joinClasses(
-                  cx(mapStyles, 'map-route-seg-btn'),
-                  routeMode === 'per-person' ? 'active' : ''
-                )}
-                aria-pressed={routeMode === 'per-person'}
-                onClick={() => {
-                  setMobileFiltersOpen(false);
-                  onSetRouteMode('per-person');
-                }}
-              >
-                {KINLOOM_VOCABULARY.map.byPersonMode}
-              </button>
-              <button
-                type="button"
-                className={joinClasses(
-                  cx(mapStyles, 'map-route-seg-btn'),
-                  routeMode === 'chronological' ? 'active' : ''
-                )}
-                aria-pressed={routeMode === 'chronological'}
-                onClick={() => {
-                  setMobileFiltersOpen(false);
-                  onSetRouteMode('chronological');
-                }}
-              >
-                {KINLOOM_VOCABULARY.map.chronologicalMode}
-              </button>
-            </fieldset>
-          ) : (
-            <div className={cx(mapStyles, 'map-mobile-active-person')}>
-              <span className={cx(mapStyles, 'map-mobile-active-person-name')}>
-                {selectedPerson ? selectedPerson.full_name : 'Filtered person'}
-              </span>
-              <button
-                type="button"
-                className={cx(mapStyles, 'map-mobile-active-person-clear')}
-                aria-label="Show all people"
-                onClick={() => {
-                  onSelectPersonId('all');
-                }}
-              >
-                ×
-              </button>
-            </div>
-          )}
+        <MapToolbarPrimaryRow
+          selectedPersonId={selectedPersonId}
+          selectedPerson={selectedPerson}
+          routeMode={routeMode}
+          activeFilterCount={activeFilterCount}
+          mobileFiltersOpen={mobileFiltersOpen}
+          filtersPanelId={filtersPanelId}
+          filtersTriggerRef={filtersTriggerRef}
+          onSetRouteMode={(mode) => {
+            setMobileFiltersOpen(false);
+            onSetRouteMode(mode);
+          }}
+          onClearPerson={() => {
+            onSelectPersonId('all');
+          }}
+          onToggleFilters={() => {
+            setMobileFiltersOpen((open) => !open);
+          }}
+        />
 
-          <button
-            ref={filtersTriggerRef}
-            type="button"
-            className={joinClasses(
-              cx(controlStyles, 'pill-btn'),
-              cx(
-                mapStyles,
-                `map-filters-toggle-btn${mobileFiltersOpen ? ' active' : ''}${activeFilterCount > 0 ? ' has-active' : ''}`
-              )
-            )}
-            aria-expanded={mobileFiltersOpen}
-            aria-controls={filtersPanelId}
-            aria-label={
-              activeFilterCount > 0
-                ? `Map filters and eras (${activeFilterCount} active)`
-                : 'Map filters and eras'
+        <MapToolbarFiltersPanel
+          filtersPanelId={filtersPanelId}
+          mobileFiltersOpen={mobileFiltersOpen}
+          selectablePeople={selectablePeople}
+          selectedPersonId={selectedPersonId}
+          selectedEraId={selectedEraId}
+          allStopsCount={allStopsCount}
+          populatedEras={populatedEras}
+          eraStopCounts={eraStopCounts}
+          activeFilterCount={activeFilterCount}
+          onClosePanel={() => {
+            setMobileFiltersOpen(false);
+            filtersTriggerRef.current?.focus();
+          }}
+          onSelectPersonId={onSelectPersonId}
+          onSelectEraId={onSelectEraId}
+          onClearAll={() => {
+            if (onClearFilters) {
+              onClearFilters();
+            } else {
+              onSelectPersonId('all');
+              onSelectEraId('all');
             }
-            onClick={() => {
-              setMobileFiltersOpen((open) => !open);
-            }}
-          >
-            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
-              <path
-                d="M2.5 4h11M4.5 8h7M6.5 12h3"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.6"
-                strokeLinecap="round"
-              />
-            </svg>
-            <span>Filters</span>
-            {activeFilterCount > 0 && (
-              <span
-                className={cx(mapStyles, 'map-filters-badge')}
-                data-active-count={activeFilterCount}
-                aria-hidden="true"
-              >
-                {activeFilterCount}
-              </span>
-            )}
-          </button>
-        </div>
-
-        <div
-          id={filtersPanelId}
-          className={cx(mapStyles, `map-toolbar-filters-panel${mobileFiltersOpen ? ' is-open' : ''}`)}
-          data-filters-open={mobileFiltersOpen ? 'true' : 'false'}
-        >
-          <div className={cx(mapStyles, 'map-filters-sheet-header')}>
-            <span className={cx(mapStyles, 'map-filters-sheet-title')}>Filters &amp; Stages</span>
-            <button
-              type="button"
-              className={cx(mapStyles, 'map-filters-sheet-close')}
-              aria-label="Close map filters"
-              onClick={() => {
-                setMobileFiltersOpen(false);
-                filtersTriggerRef.current?.focus();
-              }}
-            >
-              Done
-            </button>
-          </div>
-
-          <label data-map-trace-label="true" className={cx(mapStyles, 'map-trace-label')}>
-            <span className={cx(mapStyles, 'map-trace-label-text')}>Trace:</span>
-            <select
-              className={joinClasses(cx(controlStyles, 'pill-btn'), cx(mapStyles, 'map-trace-select'))}
-              aria-label={KINLOOM_VOCABULARY.map.filterByPersonAria}
-              value={selectedPersonId}
-              onChange={(event) => {
-                onSelectPersonId(event.target.value);
-              }}
-            >
-              <option value="all">All People ({selectablePeople.length})</option>
-              {selectablePeople.map((person) => (
-                <option key={person.id} value={person.id}>
-                  {person.full_name} ({formatYearSpan(person.birth_year || '?', person.death_year || '?')})
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label data-map-stage-label="true" className={cx(mapStyles, 'map-stage-label')}>
-            <span className={cx(mapStyles, 'map-trace-label-text')}>Stage:</span>
-            <select
-              className={joinClasses(cx(controlStyles, 'pill-btn'), cx(mapStyles, 'map-stage-select'))}
-              aria-label="Filter migration map by stage"
-              value={selectedEraId}
-              onChange={(event) => {
-                onSelectEraId(event.target.value);
-              }}
-            >
-              <option value="all">
-                {KINLOOM_VOCABULARY.map.allEras} ({allStopsCount})
-              </option>
-              {populatedEras.map((era) => (
-                <option key={era.id} value={era.id}>
-                  {era.label} ({eraStopCounts.get(era.id) ?? 0})
-                </option>
-              ))}
-            </select>
-          </label>
-
-          {activeFilterCount > 0 && (
-            <button
-              type="button"
-              className={cx(mapStyles, 'map-filters-clear-btn')}
-              onClick={() => {
-                if (onClearFilters) {
-                  onClearFilters();
-                } else {
-                  onSelectPersonId('all');
-                  onSelectEraId('all');
-                }
-                setMobileFiltersOpen(false);
-              }}
-            >
-              Clear filters
-            </button>
-          )}
-        </div>
+            setMobileFiltersOpen(false);
+          }}
+        />
       </div>
     );
   }

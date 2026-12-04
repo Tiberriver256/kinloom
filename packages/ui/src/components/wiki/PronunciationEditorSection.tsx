@@ -1,9 +1,4 @@
-import type {
-  ArchiveDataSource,
-  EntityType,
-  InspectedPersonPronunciationToken,
-  Pronunciation,
-} from '@kinloom/core';
+import type { ArchiveDataSource, EntityType, Pronunciation } from '@kinloom/core';
 import { inspectPersonPronunciationTokens } from '@kinloom/core';
 import type React from 'react';
 import { useId, useState } from 'react';
@@ -13,15 +8,17 @@ import { hasPronunciationContent } from '../PronunciationBadge.js';
 import pronunciationBadgeStyles from '../PronunciationBadge.module.css';
 import localStyles from './PronunciationEditorSection.module.css';
 import { PersonalPronunciationOverrideForm } from './pronunciation/PersonalPronunciationOverrideForm.js';
-import type { PronunciationStringFieldKey, SharedTokenDraft } from './pronunciation/pronunciationDraft.js';
+import type { PronunciationStringFieldKey } from './pronunciation/pronunciationDraft.js';
 import {
   cleanPronunciation,
-  generatePronunciationAudio,
   PRONUNCIATION_STRING_KEYS,
   readDraftPronunciation,
-  saveSharedTokenPronunciation,
 } from './pronunciation/pronunciationDraft.js';
 import { SharedTokenPronunciationEditor } from './pronunciation/SharedTokenPronunciationEditor.js';
+import {
+  usePronunciationAudioGenerator,
+  useSharedTokenEditor,
+} from './pronunciation/usePronunciationEditorActions.js';
 import wikiFormStyles from './WikiForms.module.css';
 
 export type { PronunciationStringFieldKey };
@@ -45,6 +42,58 @@ export interface PronunciationEditorSectionProps {
   onUpdatePronunciation: (next: Pronunciation | null) => void;
   onSetPronunciations: (next: Record<string, Pronunciation>) => void;
 }
+
+interface PersonalOverrideHeaderRowProps {
+  hasPersonalOverride: boolean;
+  hasAnySharedToken: boolean;
+  allTokensResolved: boolean;
+  userExpandedOverride: boolean;
+  overridePanelId: string;
+  isBusy: boolean;
+  onClearPersonalOverride: () => void;
+  onToggleExpand: () => void;
+}
+
+const PersonalOverrideHeaderRow: React.FC<PersonalOverrideHeaderRowProps> = ({
+  hasPersonalOverride,
+  hasAnySharedToken,
+  allTokensResolved,
+  userExpandedOverride,
+  overridePanelId,
+  isBusy,
+  onClearPersonalOverride,
+  onToggleExpand,
+}) => (
+  <div className={localStyles['override-header-row']}>
+    <div className={cx(pronunciationBadgeStyles, 'wiki-pronunciation-override-heading')}>
+      Personal override (optional)
+    </div>
+
+    {hasPersonalOverride && hasAnySharedToken && (
+      <button
+        type="button"
+        className={localStyles['clear-override-btn']}
+        disabled={isBusy}
+        onClick={onClearPersonalOverride}
+      >
+        Use shared names (clear personal override)
+      </button>
+    )}
+
+    {!hasPersonalOverride && allTokensResolved && (
+      <button
+        type="button"
+        className={localStyles['override-toggle-btn']}
+        disabled={isBusy}
+        aria-expanded={userExpandedOverride}
+        aria-controls={overridePanelId}
+        onClick={onToggleExpand}
+      >
+        {userExpandedOverride ? 'Hide personal override' : 'Customize for this person only'}
+      </button>
+    )}
+  </div>
+);
 
 export const PronunciationEditorSection: React.FC<PronunciationEditorSectionProps> = (props) => (
   <PronunciationEditorSectionContent key={`${props.entityType}:${props.entityId}`} {...props} />
@@ -71,33 +120,10 @@ const PronunciationEditorSectionContent: React.FC<PronunciationEditorSectionProp
   const optionalArchive = useOptionalArchiveData();
   const resolvedDataSource = dataSourceProp ?? optionalArchive?.dataSource;
   const idPrefix = useId();
-  const [activeTokenDraft, setActiveTokenDraft] = useState<SharedTokenDraft | null>(null);
-  const [sharedSaveStatus, setSharedSaveStatus] = useState<'idle' | 'saving' | 'success' | 'error'>('idle');
-  const [sharedSaveMessage, setSharedSaveMessage] = useState<string | null>(null);
   const [overrideClearedNotice, setOverrideClearedNotice] = useState<string | null>(null);
-  const [audioGenStatus, setAudioGenStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
-  const [audioGenMessage, setAudioGenMessage] = useState<string | null>(null);
   const [userExpandedOverride, setUserExpandedOverride] = useState<boolean>(false);
 
-  const inspection =
-    entityType === 'person'
-      ? inspectPersonPronunciationTokens(
-          {
-            full_name: fullName,
-            given_name: givenName,
-            surname,
-            is_living: false,
-          },
-          pronunciations
-        )
-      : null;
-
-  const hasPersonalOverride = hasPronunciationContent(draftPronunciation);
-  const allTokensResolved = Boolean(inspection?.allTokensResolved);
-  const hasAnySharedToken = Boolean(inspection?.hasAnySharedToken);
-
-  const showPersonalOverrideFields =
-    entityType !== 'person' || hasPersonalOverride || !allTokensResolved || userExpandedOverride;
+  const sharedToken = useSharedTokenEditor(resolvedDataSource, onSetPronunciations);
 
   const updatePronunciationField = (key: PronunciationStringFieldKey, value: string): void => {
     setOverrideClearedNotice(null);
@@ -109,96 +135,31 @@ const PronunciationEditorSectionContent: React.FC<PronunciationEditorSectionProp
     onUpdatePronunciation(cleanPronunciation(next, false));
   };
 
-  const openOrToggleTokenEditor = (token: InspectedPersonPronunciationToken): void => {
-    const targetTerm = (token.lexiconKey ?? token.text).trim();
-    if (!targetTerm) {
-      return;
-    }
-    if (activeTokenDraft && activeTokenDraft.term.toLowerCase() === targetTerm.toLowerCase()) {
-      setActiveTokenDraft(null);
-      return;
-    }
-    const existing = token.entry;
-    setActiveTokenDraft({
-      term: targetTerm,
-      displayText: token.text,
-      existingShared: existing,
-      phonetic: existing?.phonetic ?? '',
-      ipa: existing?.ipa ?? '',
-      language: existing?.language ?? '',
-      note: existing?.note ?? '',
-      source_label: existing?.source_label ?? '',
-      source_url: existing?.source_url ?? '',
-      region: existing?.region ?? '',
-    });
-    setSharedSaveStatus('idle');
-    setSharedSaveMessage(null);
-  };
+  const audioGenerator = usePronunciationAudioGenerator({
+    entityType,
+    entityId,
+    fullName,
+    placeName,
+    draftPronunciation,
+    resolvedDataSource,
+    onAudioUrlGenerated: (audioUrl) => {
+      updatePronunciationField('audio_url', audioUrl);
+    },
+  });
 
-  const handleSaveSharedToken = async (): Promise<void> => {
-    if (!activeTokenDraft || sharedSaveStatus === 'saving' || !activeTokenDraft.term.trim()) {
-      return;
-    }
-    setSharedSaveStatus('saving');
-    setSharedSaveMessage(null);
-    try {
-      const result = await saveSharedTokenPronunciation(activeTokenDraft, resolvedDataSource);
-      if (!result.ok) {
-        setSharedSaveStatus('error');
-        setSharedSaveMessage(result.message);
-        return;
-      }
-      if (result.pronunciations) {
-        onSetPronunciations(result.pronunciations);
-      }
-      setSharedSaveStatus('success');
-      setSharedSaveMessage(result.message);
-      setActiveTokenDraft(null);
-    } catch (err) {
-      setSharedSaveStatus('error');
-      setSharedSaveMessage(err instanceof Error ? err.message : String(err));
-    }
-  };
+  const inspection =
+    entityType === 'person'
+      ? inspectPersonPronunciationTokens(
+          { full_name: fullName, given_name: givenName, surname, is_living: false },
+          pronunciations
+        )
+      : null;
 
-  const handleClearPersonalOverride = (): void => {
-    onUpdatePronunciation(null);
-    setUserExpandedOverride(false);
-    setOverrideClearedNotice('Personal override cleared. Save changes to inherit from shared names.');
-  };
-
-  const handleGeneratePronunciationAudio = async (): Promise<void> => {
-    if (audioGenStatus === 'loading') {
-      return;
-    }
-    const text = entityType === 'person' ? fullName.trim() : placeName.trim() || fullName.trim();
-    if (!text) {
-      setAudioGenStatus('error');
-      setAudioGenMessage('Enter a name before generating pronunciation audio.');
-      return;
-    }
-    setAudioGenStatus('loading');
-    setAudioGenMessage(null);
-    try {
-      const result = await generatePronunciationAudio({
-        entityType,
-        entityId,
-        text,
-        draftPronunciation,
-        dataSource: resolvedDataSource,
-      });
-      if (!result.ok) {
-        setAudioGenStatus('error');
-        setAudioGenMessage(result.message);
-        return;
-      }
-      updatePronunciationField('audio_url', result.audioUrl);
-      setAudioGenStatus('success');
-      setAudioGenMessage(result.message);
-    } catch (err) {
-      setAudioGenStatus('error');
-      setAudioGenMessage(err instanceof Error ? err.message : String(err));
-    }
-  };
+  const hasPersonalOverride = hasPronunciationContent(draftPronunciation);
+  const allTokensResolved = Boolean(inspection?.allTokensResolved);
+  const hasAnySharedToken = Boolean(inspection?.hasAnySharedToken);
+  const showPersonalOverrideFields =
+    entityType !== 'person' || hasPersonalOverride || !allTokensResolved || userExpandedOverride;
 
   const overridePanelId = `${idPrefix}-override-panel`;
   const hasEditablePersonTokens = Boolean(inspection?.tokens.some((tok) => tok.kind === 'token'));
@@ -223,54 +184,33 @@ const PronunciationEditorSectionContent: React.FC<PronunciationEditorSectionProp
           baseUrl={baseUrl}
           isBusy={isBusy}
           primaryFocusRef={primaryFocusRef}
-          activeTokenDraft={activeTokenDraft}
-          sharedSaveStatus={sharedSaveStatus}
-          sharedSaveMessage={sharedSaveMessage}
-          onToggleToken={openOrToggleTokenEditor}
-          onUpdateDraft={setActiveTokenDraft}
-          onSaveSharedToken={handleSaveSharedToken}
-          onCancelSharedToken={() => {
-            setActiveTokenDraft(null);
-            if (sharedSaveStatus === 'error') {
-              setSharedSaveStatus('idle');
-              setSharedSaveMessage(null);
-            }
-          }}
+          activeTokenDraft={sharedToken.activeTokenDraft}
+          sharedSaveStatus={sharedToken.sharedSaveStatus}
+          sharedSaveMessage={sharedToken.sharedSaveMessage}
+          onToggleToken={sharedToken.openOrToggleTokenEditor}
+          onUpdateDraft={sharedToken.setActiveTokenDraft}
+          onSaveSharedToken={sharedToken.handleSaveSharedToken}
+          onCancelSharedToken={sharedToken.handleCancelSharedToken}
         />
       )}
 
       {entityType === 'person' && (
-        <div className={localStyles['override-header-row']}>
-          <div className={cx(pronunciationBadgeStyles, 'wiki-pronunciation-override-heading')}>
-            Personal override (optional)
-          </div>
-
-          {hasPersonalOverride && hasAnySharedToken && (
-            <button
-              type="button"
-              className={localStyles['clear-override-btn']}
-              disabled={isBusy}
-              onClick={handleClearPersonalOverride}
-            >
-              Use shared names (clear personal override)
-            </button>
-          )}
-
-          {!hasPersonalOverride && allTokensResolved && (
-            <button
-              type="button"
-              className={localStyles['override-toggle-btn']}
-              disabled={isBusy}
-              aria-expanded={userExpandedOverride}
-              aria-controls={overridePanelId}
-              onClick={() => {
-                setUserExpandedOverride((prev) => !prev);
-              }}
-            >
-              {userExpandedOverride ? 'Hide personal override' : 'Customize for this person only'}
-            </button>
-          )}
-        </div>
+        <PersonalOverrideHeaderRow
+          hasPersonalOverride={hasPersonalOverride}
+          hasAnySharedToken={hasAnySharedToken}
+          allTokensResolved={allTokensResolved}
+          userExpandedOverride={userExpandedOverride}
+          overridePanelId={overridePanelId}
+          isBusy={isBusy}
+          onClearPersonalOverride={() => {
+            onUpdatePronunciation(null);
+            setUserExpandedOverride(false);
+            setOverrideClearedNotice('Personal override cleared. Save changes to inherit from shared names.');
+          }}
+          onToggleExpand={() => {
+            setUserExpandedOverride((prev) => !prev);
+          }}
+        />
       )}
 
       {overrideClearedNotice && (
@@ -289,10 +229,10 @@ const PronunciationEditorSectionContent: React.FC<PronunciationEditorSectionProp
           isBusy={isBusy}
           hasEditablePersonTokens={hasEditablePersonTokens}
           primaryFocusRef={primaryFocusRef}
-          audioGenStatus={audioGenStatus}
-          audioGenMessage={audioGenMessage}
+          audioGenStatus={audioGenerator.audioGenStatus}
+          audioGenMessage={audioGenerator.audioGenMessage}
           onUpdateField={updatePronunciationField}
-          onGenerateAudio={handleGeneratePronunciationAudio}
+          onGenerateAudio={audioGenerator.handleGeneratePronunciationAudio}
         />
       )}
     </fieldset>

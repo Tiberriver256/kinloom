@@ -1,4 +1,4 @@
-import type { Person, Place, Pronunciation } from '@kinloom/core';
+import type { Person, Place, Pronunciation, PronunciationCoverage } from '@kinloom/core';
 import { resolvePersonPronunciation, resolvePlacePronunciation } from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react';
@@ -50,14 +50,65 @@ function formatPersonDates(person: Person): string {
   return `${birth} — ${death}`;
 }
 
-export const InlineEntityMention: React.FC<InlineEntityMentionProps> = (props) => {
-  const { kind, displayText, baseUrl, pronunciations: pronunciationsProp } = props;
-  const archiveData = useOptionalArchiveData();
-  const lexicon = pronunciationsProp ?? archiveData?.pronunciations;
-  const inRouter = useInRouterContext();
-  const popoverId = useId();
-  const anchorRef = useRef<HTMLAnchorElement | null>(null);
-  const popoverRef = useRef<HTMLDialogElement | null>(null);
+interface ResolvedEntityMention {
+  isLivingPerson: boolean;
+  href: string;
+  entityTitle: string;
+  kindBadgeLabel: string;
+  metaText: string;
+  pronunciation: Pronunciation | null;
+  pronunciationLabel: string;
+  pronunciationCoverage: PronunciationCoverage | undefined;
+  pronunciationMatchedPart: string | undefined;
+  showPronunciation: boolean;
+}
+
+function resolveEntityMention(
+  props: InlineEntityMentionProps,
+  lexicon: Readonly<Record<string, Pronunciation>> | undefined
+): ResolvedEntityMention {
+  if (props.kind === 'person') {
+    const isLivingPerson = props.person.is_living || props.person.full_name === 'Living';
+    const personPronunciation = !isLivingPerson ? resolvePersonPronunciation(props.person, lexicon) : null;
+    const coverage = personPronunciation?.coverage;
+    const matchedPart = personPronunciation?.matchedPart;
+    const pronunciationLabel =
+      coverage && coverage !== 'full'
+        ? matchedPart || props.person.surname || props.person.full_name
+        : props.person.full_name;
+    return {
+      isLivingPerson,
+      href: `/person/${props.person.slug}`,
+      entityTitle: props.person.full_name,
+      kindBadgeLabel: 'Person',
+      metaText: formatPersonDates(props.person),
+      pronunciation: personPronunciation,
+      pronunciationLabel,
+      pronunciationCoverage: coverage,
+      pronunciationMatchedPart: matchedPart,
+      showPronunciation: hasPronunciationContent(personPronunciation),
+    };
+  }
+  const placePronunciation = resolvePlacePronunciation(props.place, lexicon);
+  const placeLabel = formatPlaceTypeLabel(props.place.place_type);
+  return {
+    isLivingPerson: false,
+    href: `/place/${props.place.slug}`,
+    entityTitle: props.place.full_name,
+    kindBadgeLabel: placeLabel,
+    metaText: placeLabel,
+    pronunciation: placePronunciation,
+    pronunciationLabel: props.place.name,
+    pronunciationCoverage: undefined,
+    pronunciationMatchedPart: undefined,
+    showPronunciation: hasPronunciationContent(placePronunciation),
+  };
+}
+
+function useEntityMentionPopover(
+  anchorRef: React.RefObject<HTMLAnchorElement | null>,
+  popoverRef: React.RefObject<HTMLDialogElement | null>
+) {
   const closeTimerRef = useRef<number | null>(null);
   const [openMode, setOpenMode] = useState<'closed' | 'hover' | 'focus'>('closed');
   const [coords, setCoords] = useState<PopoverCoordinates>({
@@ -68,23 +119,6 @@ export const InlineEntityMention: React.FC<InlineEntityMentionProps> = (props) =
   });
 
   const isOpen = openMode !== 'closed';
-  const isLivingPerson = kind === 'person' && (props.person.is_living || props.person.full_name === 'Living');
-
-  const href = kind === 'person' ? `/person/${props.person.slug}` : `/place/${props.place.slug}`;
-  const entityTitle = kind === 'person' ? props.person.full_name : props.place.full_name;
-  const personPronunciation =
-    !isLivingPerson && kind === 'person' ? resolvePersonPronunciation(props.person, lexicon) : null;
-  const placePronunciation = kind === 'place' ? resolvePlacePronunciation(props.place, lexicon) : null;
-  const pronunciation = kind === 'person' ? personPronunciation : placePronunciation;
-  const pronunciationCoverage = personPronunciation?.coverage;
-  const pronunciationMatchedPart = personPronunciation?.matchedPart;
-  const pronunciationLabel =
-    kind === 'person'
-      ? pronunciationCoverage && pronunciationCoverage !== 'full'
-        ? pronunciationMatchedPart || props.person.surname || props.person.full_name
-        : props.person.full_name
-      : props.place.name;
-  const showPronunciation = hasPronunciationContent(pronunciation);
 
   const clearCloseTimer = useCallback(() => {
     if (closeTimerRef.current !== null) {
@@ -126,7 +160,7 @@ export const InlineEntityMention: React.FC<InlineEntityMentionProps> = (props) =
         headerBottom: measureStickyHeaderBottom(),
       })
     );
-  }, []);
+  }, [anchorRef, popoverRef]);
 
   useEffect(() => clearCloseTimer, [clearCloseTimer]);
 
@@ -137,14 +171,15 @@ export const InlineEntityMention: React.FC<InlineEntityMentionProps> = (props) =
   }, [isOpen, reposition]);
 
   const handleEscapeKeyDown = useEffectEvent((event: KeyboardEvent): void => {
-    if (event.key === 'Escape') {
-      const focusWasInside = Boolean(
-        popoverRef.current && document.activeElement && popoverRef.current.contains(document.activeElement)
-      );
-      closePopover();
-      if (focusWasInside) {
-        anchorRef.current?.focus();
-      }
+    if (event.key !== 'Escape') {
+      return;
+    }
+    const focusWasInside = Boolean(
+      popoverRef.current && document.activeElement && popoverRef.current.contains(document.activeElement)
+    );
+    closePopover();
+    if (focusWasInside) {
+      anchorRef.current?.focus();
     }
   });
 
@@ -188,47 +223,112 @@ export const InlineEntityMention: React.FC<InlineEntityMentionProps> = (props) =
     };
   }, [isOpen]);
 
-  if (isLivingPerson) {
-    return <span>Living</span>;
-  }
-
-  const handleMouseEnter = (): void => {
+  const handleMouseEnter = useCallback(() => {
     clearCloseTimer();
     setOpenMode('hover');
-  };
+  }, [clearCloseTimer]);
 
-  const handleMouseLeave = (): void => {
-    scheduleClose();
-  };
-
-  const handleFocus = (): void => {
+  const handleFocus = useCallback(() => {
     clearCloseTimer();
     setOpenMode('focus');
-  };
+  }, [clearCloseTimer]);
 
-  const handleBlur = (event: React.FocusEvent<HTMLElement>): void => {
-    const related = event.relatedTarget;
-    if (
-      related instanceof Node &&
-      (popoverRef.current?.contains(related) || anchorRef.current?.contains(related))
-    ) {
-      return;
-    }
-    setOpenMode((prev) => (prev === 'focus' ? 'closed' : prev));
-  };
+  const handleBlur = useCallback(
+    (event: React.FocusEvent<HTMLElement>) => {
+      const related = event.relatedTarget;
+      const staysInside =
+        related instanceof Node &&
+        (popoverRef.current?.contains(related) || anchorRef.current?.contains(related));
+      if (!staysInside) {
+        setOpenMode((prev) => (prev === 'focus' ? 'closed' : prev));
+      }
+    },
+    [anchorRef, popoverRef]
+  );
 
-  const linkProps = {
+  return {
+    isOpen,
+    coords,
+    closePopover,
+    handleMouseEnter,
+    handleMouseLeave: scheduleClose,
+    handleFocus,
+    handleBlur,
+  };
+}
+
+const RouterAwareLink: React.FC<{
+  inRouter: boolean;
+  href: string;
+  anchorRef?: React.RefObject<HTMLAnchorElement | null>;
+  className: string;
+  ariaDescribedBy?: string | undefined;
+  onMouseEnter?: () => void;
+  onMouseLeave?: () => void;
+  onFocus?: () => void;
+  onBlur?: (event: React.FocusEvent<HTMLElement>) => void;
+  onClick: () => void;
+  children: React.ReactNode;
+}> = ({
+  inRouter,
+  href,
+  anchorRef,
+  className,
+  ariaDescribedBy,
+  onMouseEnter,
+  onMouseLeave,
+  onFocus,
+  onBlur,
+  onClick,
+  children,
+}) => {
+  const shared = {
     ref: anchorRef,
-    className: `inline-entity-link is-${kind}${isOpen ? ' is-active' : ''}`,
-    'aria-describedby': isOpen ? popoverId : undefined,
-    onMouseEnter: handleMouseEnter,
-    onMouseLeave: handleMouseLeave,
-    onFocus: handleFocus,
-    onBlur: handleBlur,
-    onClick: closePopover,
+    className,
+    'aria-describedby': ariaDescribedBy,
+    onMouseEnter,
+    onMouseLeave,
+    onFocus,
+    onBlur,
+    onClick,
   };
+  return inRouter ? (
+    <Link to={href} {...shared}>
+      {children}
+    </Link>
+  ) : (
+    <a href={href} {...shared}>
+      {children}
+    </a>
+  );
+};
 
-  const popoverCard = isOpen ? (
+const EntityMentionPopover: React.FC<{
+  kind: 'person' | 'place';
+  popoverId: string;
+  popoverRef: React.RefObject<HTMLDialogElement | null>;
+  coords: PopoverCoordinates;
+  resolved: ResolvedEntityMention;
+  baseUrl?: string | undefined;
+  inRouter: boolean;
+  onMouseEnter: () => void;
+  onMouseLeave: () => void;
+  onBlur: (event: React.FocusEvent<HTMLElement>) => void;
+  onClose: () => void;
+}> = ({
+  kind,
+  popoverId,
+  popoverRef,
+  coords,
+  resolved,
+  baseUrl,
+  inRouter,
+  onMouseEnter,
+  onMouseLeave,
+  onBlur,
+  onClose,
+}) => {
+  const dialog = (
     <dialog
       ref={(el) => {
         if (el) {
@@ -238,7 +338,7 @@ export const InlineEntityMention: React.FC<InlineEntityMentionProps> = (props) =
       }}
       open
       id={popoverId}
-      aria-label={`${entityTitle} preview`}
+      aria-label={`${resolved.entityTitle} preview`}
       className={cx(markdownStyles, `citation-popover entity-popover is-${coords.placement} print-hide`)}
       style={{
         top: coords.top,
@@ -246,43 +346,39 @@ export const InlineEntityMention: React.FC<InlineEntityMentionProps> = (props) =
         maxWidth: coords.maxWidth,
         margin: 0,
       }}
-      onMouseEnter={handleMouseEnter}
-      onMouseLeave={handleMouseLeave}
-      onBlur={handleBlur}
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
+      onBlur={onBlur}
     >
       <div className={cx(markdownStyles, 'citation-popover-header')}>
         <div className={cx(markdownStyles, 'citation-popover-header-meta')}>
           <span className={cx(pronunciationBadgeStyles, `entity-popover-kind is-${kind}`)}>
-            {kind === 'person' ? 'Person' : formatPlaceTypeLabel(props.place.place_type)}
+            {resolved.kindBadgeLabel}
           </span>
         </div>
         <button
           type="button"
           className={cx(markdownStyles, 'citation-popover-close')}
-          aria-label={`Close ${entityTitle} preview`}
-          onClick={closePopover}
+          aria-label={`Close ${resolved.entityTitle} preview`}
+          onClick={onClose}
         >
           ×
         </button>
       </div>
 
-      <div className={cx(pronunciationBadgeStyles, 'entity-popover-title')}>{entityTitle}</div>
+      <div className={cx(pronunciationBadgeStyles, 'entity-popover-title')}>{resolved.entityTitle}</div>
 
       <div className={cx(markdownStyles, 'citation-popover-meta')}>
-        {kind === 'person' ? (
-          <span>{formatPersonDates(props.person)}</span>
-        ) : (
-          <span>{formatPlaceTypeLabel(props.place.place_type)}</span>
-        )}
+        <span>{resolved.metaText}</span>
       </div>
 
-      {showPronunciation && (
+      {resolved.showPronunciation && (
         <div className={cx(pronunciationBadgeStyles, 'entity-popover-pronunciation')}>
           <PronunciationBadge
-            pronunciation={pronunciation}
-            label={pronunciationLabel}
-            coverage={pronunciationCoverage}
-            matchedPart={pronunciationMatchedPart}
+            pronunciation={resolved.pronunciation}
+            label={resolved.pronunciationLabel}
+            coverage={resolved.pronunciationCoverage}
+            matchedPart={resolved.pronunciationMatchedPart}
             baseUrl={baseUrl}
             compact
           />
@@ -290,42 +386,68 @@ export const InlineEntityMention: React.FC<InlineEntityMentionProps> = (props) =
       )}
 
       <div className={cx(markdownStyles, 'citation-popover-footer')}>
-        {inRouter ? (
-          <Link
-            to={href}
-            className={cx(pronunciationBadgeStyles, 'entity-popover-profile-link')}
-            onClick={closePopover}
-          >
-            View profile →
-          </Link>
-        ) : (
-          <a
-            href={href}
-            className={cx(pronunciationBadgeStyles, 'entity-popover-profile-link')}
-            onClick={closePopover}
-          >
-            View profile →
-          </a>
-        )}
+        <RouterAwareLink
+          inRouter={inRouter}
+          href={resolved.href}
+          className={cx(pronunciationBadgeStyles, 'entity-popover-profile-link')}
+          onClick={onClose}
+        >
+          View profile →
+        </RouterAwareLink>
       </div>
     </dialog>
-  ) : null;
+  );
+
+  return typeof document !== 'undefined' && document.body ? createPortal(dialog, document.body) : dialog;
+};
+
+export const InlineEntityMention: React.FC<InlineEntityMentionProps> = (props) => {
+  const { kind, displayText, baseUrl, pronunciations: pronunciationsProp } = props;
+  const archiveData = useOptionalArchiveData();
+  const lexicon = pronunciationsProp ?? archiveData?.pronunciations;
+  const inRouter = useInRouterContext();
+  const popoverId = useId();
+  const anchorRef = useRef<HTMLAnchorElement | null>(null);
+  const popoverRef = useRef<HTMLDialogElement | null>(null);
+
+  const resolved = resolveEntityMention(props, lexicon);
+  const popover = useEntityMentionPopover(anchorRef, popoverRef);
+
+  if (resolved.isLivingPerson) {
+    return <span>Living</span>;
+  }
 
   return (
     <span className={cx(pronunciationBadgeStyles, `inline-entity-mention is-${kind}`)}>
-      {inRouter ? (
-        <Link to={href} {...linkProps}>
-          {displayText}
-        </Link>
-      ) : (
-        <a href={href} {...linkProps}>
-          {displayText}
-        </a>
+      <RouterAwareLink
+        inRouter={inRouter}
+        href={resolved.href}
+        anchorRef={anchorRef}
+        className={`inline-entity-link is-${kind}${popover.isOpen ? ' is-active' : ''}`}
+        ariaDescribedBy={popover.isOpen ? popoverId : undefined}
+        onMouseEnter={popover.handleMouseEnter}
+        onMouseLeave={popover.handleMouseLeave}
+        onFocus={popover.handleFocus}
+        onBlur={popover.handleBlur}
+        onClick={popover.closePopover}
+      >
+        {displayText}
+      </RouterAwareLink>
+      {popover.isOpen && (
+        <EntityMentionPopover
+          kind={kind}
+          popoverId={popoverId}
+          popoverRef={popoverRef}
+          coords={popover.coords}
+          resolved={resolved}
+          baseUrl={baseUrl}
+          inRouter={inRouter}
+          onMouseEnter={popover.handleMouseEnter}
+          onMouseLeave={popover.handleMouseLeave}
+          onBlur={popover.handleBlur}
+          onClose={popover.closePopover}
+        />
       )}
-      {popoverCard &&
-        (typeof document !== 'undefined' && document.body
-          ? createPortal(popoverCard, document.body)
-          : popoverCard)}
     </span>
   );
 };

@@ -2,10 +2,12 @@ import type { Pronunciation } from '@kinloom/core';
 import { findIpaGlyphsInPhonetic } from '@kinloom/core';
 import type React from 'react';
 import { cx } from '../../../lib/cx.js';
-import { hasPronunciationContent, PronunciationBadge } from '../../PronunciationBadge.js';
-import pronunciationBadgeStyles from '../../PronunciationBadge.module.css';
 import localStyles from '../PronunciationEditorSection.module.css';
 import wikiFormStyles from '../WikiForms.module.css';
+import {
+  PersonalPronunciationAudioSection,
+  PersonalPronunciationTextField,
+} from './PersonalPronunciationFields.js';
 import type { PronunciationStringFieldKey } from './pronunciationDraft.js';
 
 export interface PersonalPronunciationOverrideFormProps {
@@ -23,6 +25,19 @@ export interface PersonalPronunciationOverrideFormProps {
   readonly onGenerateAudio: () => Promise<void>;
 }
 
+function readDraftValues(draft: Pronunciation | null): Record<PronunciationStringFieldKey, string> {
+  return {
+    phonetic: draft?.phonetic ?? '',
+    ipa: draft?.ipa ?? '',
+    language: draft?.language ?? '',
+    note: draft?.note ?? '',
+    source_label: draft?.source_label ?? '',
+    source_url: draft?.source_url ?? '',
+    audio_url: draft?.audio_url ?? '',
+    region: draft?.region ?? '',
+  };
+}
+
 export const PersonalPronunciationOverrideForm: React.FC<PersonalPronunciationOverrideFormProps> = ({
   idPrefix,
   overridePanelId,
@@ -37,8 +52,17 @@ export const PersonalPronunciationOverrideForm: React.FC<PersonalPronunciationOv
   onUpdateField,
   onGenerateAudio,
 }) => {
+  const values = readDraftValues(draftPronunciation);
   const personalPhoneticIpaGlyphs = findIpaGlyphsInPhonetic(draftPronunciation?.phonetic);
   const personalPhoneticHintId = `${idPrefix}-personal-phonetic-hint`;
+
+  const bindPhoneticRef = !hasEditablePersonTokens
+    ? (el: HTMLInputElement | null): void => {
+        if (primaryFocusRef) {
+          primaryFocusRef.current = el;
+        }
+      }
+    : undefined;
 
   return (
     <div id={overridePanelId}>
@@ -48,22 +72,14 @@ export const PersonalPronunciationOverrideForm: React.FC<PersonalPronunciationOv
             Respelling
           </label>
           <input
-            ref={
-              !hasEditablePersonTokens
-                ? (el) => {
-                    if (primaryFocusRef) {
-                      primaryFocusRef.current = el;
-                    }
-                  }
-                : undefined
-            }
+            ref={bindPhoneticRef}
             id={`${idPrefix}-personal-phonetic`}
             type="text"
             className={cx(wikiFormStyles, 'wiki-input')}
             placeholder="e.g. MER-ser or LAY-den"
             autoCorrect="off"
             spellCheck={false}
-            value={draftPronunciation?.phonetic ?? ''}
+            value={values.phonetic}
             aria-describedby={personalPhoneticIpaGlyphs.length > 0 ? personalPhoneticHintId : undefined}
             onChange={(e) => {
               onUpdateField('phonetic', e.target.value);
@@ -78,152 +94,73 @@ export const PersonalPronunciationOverrideForm: React.FC<PersonalPronunciationOv
           )}
         </div>
 
-        <div className={cx(wikiFormStyles, 'wiki-field')}>
-          <label htmlFor={`${idPrefix}-personal-ipa`} className={cx(wikiFormStyles, 'wiki-field-label')}>
-            IPA (optional)
-          </label>
-          <input
-            id={`${idPrefix}-personal-ipa`}
-            type="text"
-            className={cx(wikiFormStyles, 'wiki-input')}
-            placeholder="e.g. /ˈmɜːr.sər/"
-            autoCorrect="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            value={draftPronunciation?.ipa ?? ''}
-            onChange={(e) => {
-              onUpdateField('ipa', e.target.value);
-            }}
-            disabled={isBusy}
-          />
-        </div>
+        <PersonalPronunciationTextField
+          id={`${idPrefix}-personal-ipa`}
+          label="IPA (optional)"
+          placeholder="e.g. /ˈmɜːr.sər/"
+          value={values.ipa}
+          fieldKey="ipa"
+          disabled={isBusy}
+          disableAutocorrect
+          disableAutocapitalize
+          onUpdateField={onUpdateField}
+        />
 
-        <div className={cx(wikiFormStyles, 'wiki-field')}>
-          <label htmlFor={`${idPrefix}-personal-lang`} className={cx(wikiFormStyles, 'wiki-field-label')}>
-            Language / origin
-          </label>
-          <input
-            id={`${idPrefix}-personal-lang`}
-            type="text"
-            className={cx(wikiFormStyles, 'wiki-input')}
-            placeholder="e.g. nl, pl, en-US"
-            autoCorrect="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            value={draftPronunciation?.language ?? ''}
-            onChange={(e) => {
-              onUpdateField('language', e.target.value);
-            }}
-            disabled={isBusy}
-          />
-        </div>
+        <PersonalPronunciationTextField
+          id={`${idPrefix}-personal-lang`}
+          label="Language / origin"
+          placeholder="e.g. nl, pl, en-US"
+          value={values.language}
+          fieldKey="language"
+          disabled={isBusy}
+          disableAutocorrect
+          disableAutocapitalize
+          onUpdateField={onUpdateField}
+        />
 
-        <div className={cx(wikiFormStyles, 'wiki-field')}>
-          <label htmlFor={`${idPrefix}-personal-note`} className={cx(wikiFormStyles, 'wiki-field-label')}>
-            Pronunciation note (optional)
-          </label>
-          <input
-            id={`${idPrefix}-personal-note`}
-            type="text"
-            className={cx(wikiFormStyles, 'wiki-input')}
-            placeholder="e.g. Stress on first syllable"
-            value={draftPronunciation?.note ?? ''}
-            onChange={(e) => {
-              onUpdateField('note', e.target.value);
-            }}
-            disabled={isBusy}
-          />
-        </div>
+        <PersonalPronunciationTextField
+          id={`${idPrefix}-personal-note`}
+          label="Pronunciation note (optional)"
+          placeholder="e.g. Stress on first syllable"
+          value={values.note}
+          fieldKey="note"
+          disabled={isBusy}
+          onUpdateField={onUpdateField}
+        />
 
-        <div className={cx(wikiFormStyles, 'wiki-field')}>
-          <label
-            htmlFor={`${idPrefix}-personal-source-label`}
-            className={cx(wikiFormStyles, 'wiki-field-label')}
-          >
-            Source label (optional)
-          </label>
-          <input
-            id={`${idPrefix}-personal-source-label`}
-            type="text"
-            className={cx(wikiFormStyles, 'wiki-input')}
-            placeholder="e.g. Wiktionary (Dutch IPA)"
-            value={draftPronunciation?.source_label ?? ''}
-            onChange={(e) => {
-              onUpdateField('source_label', e.target.value);
-            }}
-            disabled={isBusy}
-          />
-        </div>
+        <PersonalPronunciationTextField
+          id={`${idPrefix}-personal-source-label`}
+          label="Source label (optional)"
+          placeholder="e.g. Wiktionary (Dutch IPA)"
+          value={values.source_label}
+          fieldKey="source_label"
+          disabled={isBusy}
+          onUpdateField={onUpdateField}
+        />
 
-        <div className={cx(wikiFormStyles, 'wiki-field')}>
-          <label
-            htmlFor={`${idPrefix}-personal-source-url`}
-            className={cx(wikiFormStyles, 'wiki-field-label')}
-          >
-            Source URL (optional)
-          </label>
-          <input
-            id={`${idPrefix}-personal-source-url`}
-            type="url"
-            className={cx(wikiFormStyles, 'wiki-input')}
-            placeholder="e.g. https://en.wiktionary.org/wiki/Leiden"
-            autoCorrect="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            value={draftPronunciation?.source_url ?? ''}
-            onChange={(e) => {
-              onUpdateField('source_url', e.target.value);
-            }}
-            disabled={isBusy}
-          />
-        </div>
+        <PersonalPronunciationTextField
+          id={`${idPrefix}-personal-source-url`}
+          label="Source URL (optional)"
+          placeholder="e.g. https://en.wiktionary.org/wiki/Leiden"
+          value={values.source_url}
+          fieldKey="source_url"
+          inputType="url"
+          disabled={isBusy}
+          disableAutocorrect
+          disableAutocapitalize
+          onUpdateField={onUpdateField}
+        />
       </div>
 
-      <div className={cx(pronunciationBadgeStyles, 'wiki-pronunciation-actions')}>
-        <button
-          type="button"
-          className={'wiki-pronunciation-gen-btn'}
-          disabled={isBusy || audioGenStatus === 'loading'}
-          onClick={() => {
-            void onGenerateAudio();
-          }}
-        >
-          <svg
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-            <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-            <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
-          </svg>
-          {audioGenStatus === 'loading'
-            ? 'Generating…'
-            : draftPronunciation?.audio_url
-              ? 'Regenerate Audio'
-              : 'Generate Audio'}
-        </button>
-        {hasPronunciationContent(draftPronunciation) && (
-          <div className={cx(pronunciationBadgeStyles, 'wiki-pronunciation-preview')}>
-            <PronunciationBadge pronunciation={draftPronunciation} label={previewLabel} baseUrl={baseUrl} />
-          </div>
-        )}
-      </div>
-
-      {audioGenMessage && (
-        <div
-          className={`${localStyles['status-note']} ${audioGenStatus === 'error' ? localStyles['is-error'] : localStyles['is-success']}`}
-          role={audioGenStatus === 'error' ? 'alert' : 'status'}
-        >
-          {audioGenMessage}
-        </div>
-      )}
+      <PersonalPronunciationAudioSection
+        draftPronunciation={draftPronunciation}
+        previewLabel={previewLabel}
+        baseUrl={baseUrl}
+        isBusy={isBusy}
+        audioGenStatus={audioGenStatus}
+        audioGenMessage={audioGenMessage}
+        onGenerateAudio={onGenerateAudio}
+      />
     </div>
   );
 };

@@ -12,6 +12,37 @@ export interface RecipeStarButtonProps {
   readonly onToggle?: () => void;
 }
 
+function buildStarPresentation(
+  recipeTitle: string,
+  starCount: number,
+  starred: boolean,
+  variant: 'card' | 'detail'
+) {
+  const unit = starCount === 1 ? 'star' : 'stars';
+  const ariaCountText = `${starCount} ${unit}`;
+  const displayCountText = `${starCount}\u00A0${unit}`;
+  const badgeClass =
+    variant === 'detail' ? 'recipe-star-badge recipe-star-badge-detail' : 'recipe-star-badge';
+  const buttonClasses = ['recipe-star-btn'];
+  if (variant === 'detail') {
+    buttonClasses.push('recipe-star-btn-detail');
+  }
+  if (starred) {
+    buttonClasses.push('recipe-star-btn-active');
+  }
+  const ariaLabel = starred
+    ? `Remove star from recipe ${recipeTitle} (${ariaCountText})`
+    : `Star recipe ${recipeTitle} (${ariaCountText})`;
+
+  return {
+    displayCountText,
+    badgeClass,
+    buttonClass: buttonClasses.join(' '),
+    ariaLabel,
+    detailLabel: starred ? 'Starred' : 'Star',
+  };
+}
+
 const StarGlyph: React.FC<{ readonly filled: boolean }> = ({ filled }) => (
   <svg
     width="15"
@@ -38,53 +69,33 @@ export const RecipeStarButton: React.FC<RecipeStarButtonProps> = ({
   variant = 'card',
   onToggle,
 }) => {
-  const ariaCountText = `${starCount} ${starCount === 1 ? 'star' : 'stars'}`;
-  const displayCountText = `${starCount}\u00A0${starCount === 1 ? 'star' : 'stars'}`;
+  const view = buildStarPresentation(recipeTitle, starCount, starred, variant);
 
   if (!canStar || !onToggle) {
     return (
-      <span
-        className={cx(
-          recipeStyles,
-          variant === 'detail' ? 'recipe-star-badge recipe-star-badge-detail' : 'recipe-star-badge'
-        )}
-      >
+      <span className={cx(recipeStyles, view.badgeClass)}>
         <StarGlyph filled={starred} />
-        <span className={cx(recipeStyles, 'recipe-star-count')}>{displayCountText}</span>
+        <span className={cx(recipeStyles, 'recipe-star-count')}>{view.displayCountText}</span>
       </span>
     );
   }
-
-  const label = starred
-    ? `Remove star from recipe ${recipeTitle} (${ariaCountText})`
-    : `Star recipe ${recipeTitle} (${ariaCountText})`;
 
   return (
     <button
       type="button"
       aria-pressed={starred}
-      aria-label={label}
+      aria-label={view.ariaLabel}
       aria-busy={pending || undefined}
       aria-disabled={pending || undefined}
-      className={cx(
-        recipeStyles,
-        variant === 'detail'
-          ? starred
-            ? 'recipe-star-btn recipe-star-btn-detail recipe-star-btn-active'
-            : 'recipe-star-btn recipe-star-btn-detail'
-          : starred
-            ? 'recipe-star-btn recipe-star-btn-active'
-            : 'recipe-star-btn'
-      )}
+      className={cx(recipeStyles, view.buttonClass)}
       onClick={() => {
-        if (pending) {
-          return;
+        if (!pending) {
+          onToggle();
         }
-        onToggle();
       }}
     >
       <StarGlyph filled={starred} />
-      {variant === 'detail' && <span>{starred ? 'Starred' : 'Star'}</span>}
+      {variant === 'detail' && <span>{view.detailLabel}</span>}
       <span className={cx(recipeStyles, 'recipe-star-count')}>{starCount}</span>
     </button>
   );

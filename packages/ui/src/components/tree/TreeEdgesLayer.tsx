@@ -3,34 +3,19 @@ import type {
   DiagramGenBand,
   DiagramHangingGridRail,
   DiagramOrthogonalBus,
-  DiagramPoint,
   DiagramUnionHub,
 } from '../../lib/archivalTreeModel.js';
 import { toRomanNumeral } from '../../lib/archivalTreeModel.js';
+import {
+  isBusDropLit,
+  resolveBusClassName,
+  resolveBusStroke,
+  resolveBusStrokeWidth,
+  resolveDropPath,
+  resolveStemPath,
+} from './treeEdgesHelpers.js';
 
 const TABULAR_NUMS_STYLE: React.CSSProperties = { fontVariantNumeric: 'tabular-nums' };
-
-function pointsToOrthogonalPath(points: readonly DiagramPoint[]): string {
-  if (points.length === 0) {
-    return '';
-  }
-  const first = points[0];
-  if (!first) return '';
-  let d = `M ${first.x} ${first.y}`;
-  for (let i = 1; i < points.length; i += 1) {
-    const prev = points[i - 1];
-    const cur = points[i];
-    if (!prev || !cur) continue;
-    if (cur.x === prev.x) {
-      d += ` V ${cur.y}`;
-    } else if (cur.y === prev.y) {
-      d += ` H ${cur.x}`;
-    } else {
-      d += ` L ${cur.x} ${cur.y}`;
-    }
-  }
-  return d;
-}
 
 export const GenBandsLayer: React.FC<{
   readonly genBands: readonly DiagramGenBand[];
@@ -122,71 +107,42 @@ export const OrthogonalBusItem: React.FC<{
   readonly highlightedIds: ReadonlySet<string> | null;
   readonly isUnionLit: boolean;
 }> = React.memo(({ bus, highlightedIds, isUnionLit }) => {
-  const hasSelection = highlightedIds !== null;
   const stemLit = isUnionLit;
-
   const railPath = `M ${bus.railMinX} ${bus.busY} H ${bus.railMaxX}`;
-  const stemPath =
-    bus.stemPoints.length >= 2
-      ? pointsToOrthogonalPath(bus.stemPoints)
-      : `M ${bus.hubX} ${bus.hubY} V ${bus.busY}`;
+  const stemPath = resolveStemPath(bus);
+  const stemStroke = resolveBusStroke(stemLit, bus.isDirect);
 
   return (
     // biome-ignore lint/a11y/noAriaHiddenOnFocusable: decorative SVG connector lines
-    <g
-      className={`tree-bus-group${bus.isDirect ? ' is-direct' : ''}${stemLit ? ' is-lit' : ''}`}
-      aria-hidden="true"
-    >
+    <g className={resolveBusClassName('tree-bus-group', bus.isDirect, stemLit)} aria-hidden="true">
       <path
-        className={`tree-edge tree-bus-stem${bus.isDirect ? ' is-direct' : ''}${stemLit ? ' is-lit' : ''}`}
+        className={resolveBusClassName('tree-edge tree-bus-stem', bus.isDirect, stemLit)}
         d={stemPath}
         fill="none"
-        stroke={
-          stemLit ? 'var(--accent-primary)' : bus.isDirect ? 'var(--surface-header)' : 'var(--border-control)'
-        }
-        strokeWidth={stemLit ? 2.6 : bus.isDirect ? 2.2 : 1.3}
+        stroke={stemStroke}
+        strokeWidth={resolveBusStrokeWidth(stemLit, bus.isDirect, 2.6, 2.2, 1.3)}
         strokeLinecap="square"
       />
       {bus.railMaxX > bus.railMinX && (
         <path
-          className={`tree-edge tree-bus-rail${bus.isDirect ? ' is-direct' : ''}${stemLit ? ' is-lit' : ''}`}
+          className={resolveBusClassName('tree-edge tree-bus-rail', bus.isDirect, stemLit)}
           d={railPath}
           fill="none"
-          stroke={
-            stemLit
-              ? 'var(--accent-primary)'
-              : bus.isDirect
-                ? 'var(--surface-header)'
-                : 'var(--border-control)'
-          }
-          strokeWidth={stemLit ? 2.4 : bus.isDirect ? 2 : 1.25}
+          stroke={stemStroke}
+          strokeWidth={resolveBusStrokeWidth(stemLit, bus.isDirect, 2.4, 2, 1.25)}
           strokeLinecap="square"
         />
       )}
       {bus.childDrops.map((drop) => {
-        const dropLit = Boolean(
-          hasSelection &&
-            highlightedIds.has(drop.childId) &&
-            bus.parentIds.some((pid) => highlightedIds.has(pid))
-        );
-        const dropPath =
-          drop.points.length >= 2
-            ? pointsToOrthogonalPath(drop.points)
-            : `M ${drop.x} ${bus.busY} V ${drop.toY}`;
+        const dropLit = isBusDropLit(drop.childId, bus.parentIds, highlightedIds);
         return (
           <path
             key={`${bus.unionId}-${drop.childId}`}
-            className={`tree-edge tree-bus-drop${drop.isDirect ? ' is-direct' : ''}${dropLit ? ' is-lit' : ''}`}
-            d={dropPath}
+            className={resolveBusClassName('tree-edge tree-bus-drop', drop.isDirect, dropLit)}
+            d={resolveDropPath(drop, bus.busY)}
             fill="none"
-            stroke={
-              dropLit
-                ? 'var(--accent-primary)'
-                : drop.isDirect
-                  ? 'var(--surface-header)'
-                  : 'var(--border-control)'
-            }
-            strokeWidth={dropLit ? 2.6 : drop.isDirect ? 2.2 : 1.25}
+            stroke={resolveBusStroke(dropLit, drop.isDirect)}
+            strokeWidth={resolveBusStrokeWidth(dropLit, drop.isDirect, 2.6, 2.2, 1.25)}
             strokeLinecap="square"
           />
         );

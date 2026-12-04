@@ -211,6 +211,147 @@ export interface CitationPopoverProps {
 
 const useIsoLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
+function measurePopoverCoords(anchorEl: HTMLElement, popoverEl: HTMLElement | null): PopoverCoordinates {
+  const popRect = popoverEl?.getBoundingClientRect();
+  return computeCitationPopoverPosition({
+    anchorRect: anchorEl.getBoundingClientRect(),
+    popoverSize: {
+      width: popRect?.width ?? 340,
+      height: popRect?.height ?? 200,
+    },
+    viewport: {
+      width: typeof window !== 'undefined' ? window.innerWidth || 1024 : 1024,
+      height: typeof window !== 'undefined' ? window.innerHeight || 768 : 768,
+    },
+    headerBottom: measureStickyHeaderBottom(),
+    marginaliaLane: measureDesktopMarginaliaLane(anchorEl),
+    preferRightLane: true,
+  });
+}
+
+function isAnchorScrolledOut(anchorEl: HTMLElement): boolean {
+  const rect = anchorEl.getBoundingClientRect();
+  const viewportHeight = window.innerHeight || 768;
+  return (rect.width > 0 || rect.height > 0) && (rect.bottom < 0 || rect.top > viewportHeight);
+}
+
+function useCitationPopoverPosition(params: {
+  anchorEl: HTMLElement;
+  popoverRef: React.RefObject<HTMLDivElement | null>;
+  onClose: () => void;
+  layoutKey: string;
+}): { coords: PopoverCoordinates; reposition: () => void } {
+  const { anchorEl, popoverRef, onClose, layoutKey } = params;
+  const [coords, setCoords] = useState<PopoverCoordinates>(() => measurePopoverCoords(anchorEl, null));
+
+  const reposition = useCallback(() => {
+    setCoords(measurePopoverCoords(anchorEl, popoverRef.current));
+  }, [anchorEl, popoverRef]);
+
+  useIsoLayoutEffect(() => {
+    reposition();
+  }, [reposition, layoutKey]);
+
+  useEffect(() => {
+    const handleScroll = (): void => {
+      if (isAnchorScrolledOut(anchorEl)) {
+        onClose();
+        return;
+      }
+      reposition();
+    };
+    window.addEventListener('scroll', handleScroll, { capture: true, passive: true });
+    window.addEventListener('resize', reposition, { passive: true });
+    return (): void => {
+      window.removeEventListener('scroll', handleScroll, true);
+      window.removeEventListener('resize', reposition);
+    };
+  }, [anchorEl, onClose, reposition]);
+
+  return { coords, reposition };
+}
+
+const CitationPopoverMeta: React.FC<{
+  repository: string | null | undefined;
+  safeExternalUrl: string | null;
+  urlHost: string | null | undefined;
+}> = ({ repository, safeExternalUrl, urlHost }) => {
+  if (!repository && !safeExternalUrl) {
+    return null;
+  }
+  return (
+    <div className={cx(markdownStyles, 'citation-popover-meta')}>
+      {repository && <span>{repository}</span>}
+      {safeExternalUrl && (
+        <a
+          href={safeExternalUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={joinClasses(
+            cx(markdownStyles, 'citation-popover-ext-link'),
+            cx(inspectorStyles, 'citation-popover-ext-anchor')
+          )}
+          translate="no"
+        >
+          {urlHost || 'External archive'} ↗
+        </a>
+      )}
+    </div>
+  );
+};
+
+const CitationPopoverMedia: React.FC<{
+  media: MediaItem;
+  trimmedMediaUrl: string;
+  onOpenMedia?: ((media: MediaItem) => void) | undefined;
+  onClose: () => void;
+  onLoad: () => void;
+  onError: () => void;
+}> = ({ media, trimmedMediaUrl, onOpenMedia, onClose, onLoad, onError }) => {
+  const image = (
+    <ArchivalImage
+      src={trimmedMediaUrl}
+      alt={media.caption}
+      frameClassName={cx(markdownStyles, 'citation-popover-media-image-frame')}
+      className={cx(markdownStyles, 'citation-popover-media-img')}
+      frameStyle={{ width: '100%' }}
+      loading="eager"
+      fallback={null}
+      onLoad={onLoad}
+      onError={onError}
+    />
+  );
+
+  return (
+    <div className={cx(markdownStyles, 'citation-popover-media-wrap')}>
+      {onOpenMedia ? (
+        <button
+          type="button"
+          className={joinClasses(
+            cx(markdownStyles, 'citation-popover-media-btn'),
+            cx(inspectorStyles, 'citation-popover-media-trigger')
+          )}
+          aria-label={`Open full archival scan: ${media.caption}`}
+          onClick={() => {
+            onClose();
+            onOpenMedia(media);
+          }}
+        >
+          <span className={cx(markdownStyles, 'citation-popover-media-frame')}>{image}</span>
+          <span className={cx(markdownStyles, 'citation-popover-media-caption')}>{media.caption}</span>
+        </button>
+      ) : (
+        <figure className={cx(markdownStyles, 'citation-popover-media-figure')}>
+          <div className={cx(markdownStyles, 'citation-popover-media-frame')}>{image}</div>
+          <figcaption className={cx(markdownStyles, 'citation-popover-media-caption')}>
+            {media.caption}
+          </figcaption>
+        </figure>
+      )}
+    </div>
+  );
+};
+
 export const CitationPopover: React.FC<CitationPopoverProps> = ({
   id,
   footnoteNumber,
@@ -226,67 +367,14 @@ export const CitationPopover: React.FC<CitationPopoverProps> = ({
   onInspectSource,
   onOpenMedia,
 }) => {
-  const [coords, setCoords] = useState<PopoverCoordinates>(() =>
-    computeCitationPopoverPosition({
-      anchorRect: anchorEl.getBoundingClientRect(),
-      popoverSize: { width: 340, height: 200 },
-      viewport: {
-        width: typeof window !== 'undefined' ? window.innerWidth : 1024,
-        height: typeof window !== 'undefined' ? window.innerHeight : 768,
-      },
-      headerBottom: measureStickyHeaderBottom(),
-      marginaliaLane: measureDesktopMarginaliaLane(anchorEl),
-      preferRightLane: true,
-    })
-  );
   const [failedMediaUrl, setFailedMediaUrl] = useState<string | null>(null);
   const imageFailed = failedMediaUrl !== null && failedMediaUrl === mediaUrl;
-
-  const reposition = useCallback(() => {
-    const anchorRect = anchorEl.getBoundingClientRect();
-    const popRect = popoverRef.current?.getBoundingClientRect();
-    setCoords(
-      computeCitationPopoverPosition({
-        anchorRect,
-        popoverSize: {
-          width: popRect?.width ?? 340,
-          height: popRect?.height ?? 200,
-        },
-        viewport: {
-          width: window.innerWidth || 1024,
-          height: window.innerHeight || 768,
-        },
-        headerBottom: measureStickyHeaderBottom(),
-        marginaliaLane: measureDesktopMarginaliaLane(anchorEl),
-        preferRightLane: true,
-      })
-    );
-  }, [anchorEl, popoverRef]);
-
-  useIsoLayoutEffect(() => {
-    reposition();
-  }, [reposition, source.id, mediaUrl, imageFailed]);
-
-  useEffect(() => {
-    const handleScroll = (): void => {
-      const anchorRect = anchorEl.getBoundingClientRect();
-      const viewportHeight = window.innerHeight || 768;
-      if (
-        (anchorRect.width > 0 || anchorRect.height > 0) &&
-        (anchorRect.bottom < 0 || anchorRect.top > viewportHeight)
-      ) {
-        onClose();
-        return;
-      }
-      reposition();
-    };
-    window.addEventListener('scroll', handleScroll, { capture: true, passive: true });
-    window.addEventListener('resize', reposition, { passive: true });
-    return (): void => {
-      window.removeEventListener('scroll', handleScroll, true);
-      window.removeEventListener('resize', reposition);
-    };
-  }, [anchorEl, onClose, reposition]);
+  const { coords, reposition } = useCitationPopoverPosition({
+    anchorEl,
+    popoverRef,
+    onClose,
+    layoutKey: `${source.id}:${mediaUrl ?? ''}:${String(imageFailed)}`,
+  });
 
   const citation = buildLibrarianCitation(source);
   const safeExternalUrl = citation.url && SAFE_EXTERNAL_URL_RE.test(citation.url) ? citation.url : null;
@@ -342,81 +430,23 @@ export const CitationPopover: React.FC<CitationPopoverProps> = ({
 
       <p className={cx(markdownStyles, 'citation-popover-body')}>{citation.title}</p>
 
-      {(citation.repository || safeExternalUrl) && (
-        <div className={cx(markdownStyles, 'citation-popover-meta')}>
-          {citation.repository && <span>{citation.repository}</span>}
-          {safeExternalUrl && (
-            <a
-              href={safeExternalUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className={joinClasses(
-                cx(markdownStyles, 'citation-popover-ext-link'),
-                cx(inspectorStyles, 'citation-popover-ext-anchor')
-              )}
-              translate="no"
-            >
-              {citation.urlHost || 'External archive'} ↗
-            </a>
-          )}
-        </div>
-      )}
+      <CitationPopoverMeta
+        repository={citation.repository}
+        safeExternalUrl={safeExternalUrl}
+        urlHost={citation.urlHost}
+      />
 
       {showMediaPreview && media && trimmedMediaUrl && (
-        <div className={cx(markdownStyles, 'citation-popover-media-wrap')}>
-          {onOpenMedia ? (
-            <button
-              type="button"
-              className={joinClasses(
-                cx(markdownStyles, 'citation-popover-media-btn'),
-                cx(inspectorStyles, 'citation-popover-media-trigger')
-              )}
-              aria-label={`Open full archival scan: ${media.caption}`}
-              onClick={() => {
-                onClose();
-                onOpenMedia(media);
-              }}
-            >
-              <span className={cx(markdownStyles, 'citation-popover-media-frame')}>
-                <ArchivalImage
-                  src={trimmedMediaUrl}
-                  alt={media.caption}
-                  frameClassName={cx(markdownStyles, 'citation-popover-media-image-frame')}
-                  className={cx(markdownStyles, 'citation-popover-media-img')}
-                  frameStyle={{ width: '100%' }}
-                  loading="eager"
-                  fallback={null}
-                  onLoad={reposition}
-                  onError={() => {
-                    setFailedMediaUrl(mediaUrl);
-                  }}
-                />
-              </span>
-              <span className={cx(markdownStyles, 'citation-popover-media-caption')}>{media.caption}</span>
-            </button>
-          ) : (
-            <figure className={cx(markdownStyles, 'citation-popover-media-figure')}>
-              <div className={cx(markdownStyles, 'citation-popover-media-frame')}>
-                <ArchivalImage
-                  src={trimmedMediaUrl}
-                  alt={media.caption}
-                  frameClassName={cx(markdownStyles, 'citation-popover-media-image-frame')}
-                  className={cx(markdownStyles, 'citation-popover-media-img')}
-                  frameStyle={{ width: '100%' }}
-                  loading="eager"
-                  fallback={null}
-                  onLoad={reposition}
-                  onError={() => {
-                    setFailedMediaUrl(mediaUrl);
-                  }}
-                />
-              </div>
-              <figcaption className={cx(markdownStyles, 'citation-popover-media-caption')}>
-                {media.caption}
-              </figcaption>
-            </figure>
-          )}
-        </div>
+        <CitationPopoverMedia
+          media={media}
+          trimmedMediaUrl={trimmedMediaUrl}
+          onOpenMedia={onOpenMedia}
+          onClose={onClose}
+          onLoad={reposition}
+          onError={() => {
+            setFailedMediaUrl(mediaUrl);
+          }}
+        />
       )}
 
       {onInspectSource && (

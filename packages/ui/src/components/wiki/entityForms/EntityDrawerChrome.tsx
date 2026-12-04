@@ -32,6 +32,40 @@ export interface EntityDrawerStatusBannersProps {
   readonly onReturnToEdit: () => void;
 }
 
+interface ActionAlertBannerProps {
+  readonly tone: 'is-warning' | 'is-error';
+  readonly heading: string;
+  readonly message: string;
+  readonly primaryLabel: string;
+  readonly onPrimary: () => void;
+  readonly secondaryLabel: string;
+  readonly onSecondary: () => void;
+}
+
+const ActionAlertBanner: React.FC<ActionAlertBannerProps> = ({
+  tone,
+  heading,
+  message,
+  primaryLabel,
+  onPrimary,
+  secondaryLabel,
+  onSecondary,
+}) => (
+  <div className={cx(wikiPanelStyles, `wiki-status-banner ${tone}`)} role="alert">
+    <div>
+      <strong>{heading}</strong> {message}
+    </div>
+    <div className={cx(wikiPanelStyles, 'wiki-inline-actions')}>
+      <button type="button" className={cx(controlStyles, 'pill-btn active')} onClick={onPrimary}>
+        {primaryLabel}
+      </button>
+      <button type="button" className={cx(controlStyles, 'pill-btn')} onClick={onSecondary}>
+        {secondaryLabel}
+      </button>
+    </div>
+  </div>
+);
+
 export const EntityDrawerStatusBanners: React.FC<EntityDrawerStatusBannersProps> = ({
   syncingRevision,
   isSaving,
@@ -63,19 +97,15 @@ export const EntityDrawerStatusBanners: React.FC<EntityDrawerStatusBannersProps>
     )}
 
     {isConfirmingLeave && (
-      <div className={cx(wikiPanelStyles, 'wiki-status-banner is-warning')} role="alert">
-        <div>
-          <strong>Unsaved changes.</strong> Leaving will discard your local edits.
-        </div>
-        <div className={cx(wikiPanelStyles, 'wiki-inline-actions')}>
-          <button type="button" className={cx(controlStyles, 'pill-btn active')} onClick={onStayEditing}>
-            Keep Editing
-          </button>
-          <button type="button" className={cx(controlStyles, 'pill-btn')} onClick={onConfirmLeave}>
-            Discard &amp; Close
-          </button>
-        </div>
-      </div>
+      <ActionAlertBanner
+        tone="is-warning"
+        heading="Unsaved changes."
+        message="Leaving will discard your local edits."
+        primaryLabel="Keep Editing"
+        onPrimary={onStayEditing}
+        secondaryLabel="Discard & Close"
+        onSecondary={onConfirmLeave}
+      />
     )}
 
     {isSaved && (
@@ -106,19 +136,15 @@ export const EntityDrawerStatusBanners: React.FC<EntityDrawerStatusBannersProps>
     )}
 
     {isNetworkError && networkError && (
-      <div className={cx(wikiPanelStyles, 'wiki-status-banner is-error')} role="alert">
-        <div>
-          <strong>Save failed:</strong> {networkError}
-        </div>
-        <div className={cx(wikiPanelStyles, 'wiki-inline-actions')}>
-          <button type="button" className={cx(controlStyles, 'pill-btn active')} onClick={onRetrySave}>
-            Retry Save
-          </button>
-          <button type="button" className={cx(controlStyles, 'pill-btn')} onClick={onReturnToEdit}>
-            Back to Editor
-          </button>
-        </div>
-      </div>
+      <ActionAlertBanner
+        tone="is-error"
+        heading="Save failed:"
+        message={networkError}
+        primaryLabel="Retry Save"
+        onPrimary={onRetrySave}
+        secondaryLabel="Back to Editor"
+        onSecondary={onReturnToEdit}
+      />
     )}
 
     {validationErrors.length > 0 && (

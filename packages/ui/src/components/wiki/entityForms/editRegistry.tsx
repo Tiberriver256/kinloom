@@ -1,455 +1,83 @@
 import { type EntityPayload, EntityPayloadSchema, type EntityType } from '@kinloom/core';
 import type React from 'react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useId, useState } from 'react';
 import { cx } from '../../../lib/cx.js';
 import { cleanPronunciation } from '../pronunciation/pronunciationDraft.js';
 import formStyles from '../WikiForms.module.css';
 import type { EntityEditFieldProps, EntityEditFormEntry } from './fieldTypes.js';
-import {
-  asString,
-  asStringArray,
-  PERSON_LINEAGE_OPTIONS,
-  PERSON_SEX_OPTIONS,
-  parseDecimalCoordinate,
-  parsePersonLineageGroup,
-  parsePersonSex,
-} from './fieldTypes.js';
-import {
-  checkVitalDateChronology,
-  computeSyncedFullName,
-  parseNaturalHistoricalDate,
-} from './personFormAssist.js';
+import { asString, parseDecimalCoordinate } from './fieldTypes.js';
+import { PersonEditFields } from './PersonEditFields.js';
+import { parseNaturalHistoricalDate } from './personFormAssist.js';
 
-const PersonEditFields: React.FC<EntityEditFieldProps> = ({
-  draft,
+interface PlaceCoordinateEditFieldProps {
+  readonly label: string;
+  readonly placeholder: string;
+  readonly axis: 'lat' | 'lng';
+  readonly externalValue: unknown;
+  readonly isBusy: boolean;
+  readonly showErrors: boolean;
+  readonly uiStyles: Readonly<Record<string, string>>;
+  readonly onCommitValue: (value: number | string) => void;
+}
+
+const PlaceCoordinateEditField: React.FC<PlaceCoordinateEditFieldProps> = ({
+  label,
+  placeholder,
+  axis,
+  externalValue,
   isBusy,
-  showErrors = false,
-  uiStyles = formStyles,
-  updateField,
-  replaceDraft,
+  showErrors,
+  uiStyles,
+  onCommitValue,
 }) => {
-  const fullNameId = useId();
-  const nameErrorId = useId();
-  const livingGroupName = useId();
-  const birthHintId = useId();
-  const birthFeedbackId = useId();
-  const deathHintId = useId();
-  const deathFeedbackId = useId();
-  const altNamesHintId = useId();
-  const chronologyId = useId();
-  const [birthTouched, setBirthTouched] = useState(false);
-  const [deathTouched, setDeathTouched] = useState(false);
-  const [stashedDeath, setStashedDeath] = useState('');
+  const errorId = useId();
+  const [touched, setTouched] = useState(false);
+  const [localEdit, setLocalEdit] = useState<{ baseValue: unknown; text: string } | null>(null);
 
-  const givenName = asString(draft['given_name']);
-  const surname = asString(draft['surname']);
-  const fullName = asString(draft['full_name']);
-  const birthEdtf = asString(draft['birth_edtf']);
-  const deathEdtf = asString(draft['death_edtf']);
-  const altNames = asStringArray(draft['alt_names']);
-  const isLiving = Boolean(draft['is_living']);
-  const sex = parsePersonSex(asString(draft['sex']));
-  const lineageGroup = parsePersonLineageGroup(asString(draft['lineage_group']));
+  const text =
+    localEdit !== null && localEdit.baseValue === externalValue
+      ? localEdit.text
+      : asString(externalValue ?? 0);
 
-  const altNamesSerialized = altNames.join(', ');
-  const [altNamesText, setAltNamesText] = useState(altNamesSerialized);
-  const lastCommittedAltRef = useRef(altNamesSerialized);
-
-  useEffect(() => {
-    if (altNamesSerialized !== lastCommittedAltRef.current) {
-      setAltNamesText(altNamesSerialized);
-      lastCommittedAltRef.current = altNamesSerialized;
-    }
-  }, [altNamesSerialized]);
-
-  const birthParsed = parseNaturalHistoricalDate(birthEdtf);
-  const deathParsed = parseNaturalHistoricalDate(deathEdtf);
-  const chronologyWarning = checkVitalDateChronology(birthEdtf, deathEdtf, isLiving);
-  const hasAnyName = Boolean(fullName.trim() || givenName.trim() || surname.trim());
-  const showNameError = showErrors && !hasAnyName;
-  const showBirthInvalid = (birthTouched || showErrors) && birthParsed.status === 'invalid';
-  const showDeathInvalid = (deathTouched || showErrors) && deathParsed.status === 'invalid';
-  const showBirthFeedback =
-    birthParsed.status === 'valid' || birthParsed.status === 'suggestion' || showBirthInvalid;
-  const showDeathFeedback =
-    deathParsed.status === 'valid' || deathParsed.status === 'suggestion' || showDeathInvalid;
-
-  const combinedName = `${givenName.trim()} ${surname.trim()}`.trim();
-  const isCustomFullName = Boolean(combinedName && fullName.trim() && fullName.trim() !== combinedName);
-
-  const handleGivenChange = (nextGiven: string): void => {
-    const syncedFull = computeSyncedFullName(givenName, surname, fullName, nextGiven, surname);
-    replaceDraft({
-      ...draft,
-      given_name: nextGiven,
-      ...(syncedFull !== null ? { full_name: syncedFull } : {}),
-    });
-  };
-
-  const handleSurnameChange = (nextSurname: string): void => {
-    const syncedFull = computeSyncedFullName(givenName, surname, fullName, givenName, nextSurname);
-    replaceDraft({
-      ...draft,
-      surname: nextSurname,
-      ...(syncedFull !== null ? { full_name: syncedFull } : {}),
-    });
-  };
-
-  const handleToggleLiving = (nextLiving: boolean): void => {
-    if (nextLiving) {
-      if (deathEdtf.trim()) {
-        setStashedDeath(deathEdtf);
-      }
-      replaceDraft({
-        ...draft,
-        is_living: true,
-        death_edtf: '',
-      });
-      return;
-    }
-    replaceDraft({
-      ...draft,
-      is_living: false,
-      death_edtf: deathEdtf.trim() ? deathEdtf : stashedDeath,
-    });
-  };
-
-  const handleAltNamesChange = (raw: string): void => {
-    setAltNamesText(raw);
-    const list = Array.from(
-      new Set(
-        raw
-          .split(',')
-          .map((s) => s.trim())
-          .filter(Boolean)
-      )
-    );
-    lastCommittedAltRef.current = list.join(', ');
-    updateField('alt_names', list);
-  };
-
-  const handleRemoveAltName = (index: number): void => {
-    const next = altNames.filter((_, i) => i !== index);
-    const serialized = next.join(', ');
-    lastCommittedAltRef.current = serialized;
-    setAltNamesText(serialized);
-    updateField('alt_names', next);
-  };
+  const parsed = parseDecimalCoordinate(text, axis);
+  const errorMessage = (touched || showErrors) && !parsed.ok ? parsed.error : null;
 
   return (
-    <div className={cx(uiStyles, 'wiki-person-sections')}>
-      <div className={cx(uiStyles, 'wiki-field-grid')}>
-        <label className={cx(uiStyles, 'wiki-field')}>
-          <span className={cx(uiStyles, 'wiki-field-label')}>Given name</span>
-          <input
-            type="text"
-            className={cx(uiStyles, 'wiki-input')}
-            autoComplete="given-name"
-            autoCapitalize="words"
-            enterKeyHint="next"
-            data-autofocus-primary="true"
-            aria-invalid={showNameError ? 'true' : undefined}
-            aria-describedby={showNameError ? nameErrorId : undefined}
-            value={givenName}
-            onChange={(e) => {
-              handleGivenChange(e.target.value);
-            }}
-            disabled={isBusy}
-          />
-        </label>
-        <label className={cx(uiStyles, 'wiki-field')}>
-          <span className={cx(uiStyles, 'wiki-field-label')}>Surname</span>
-          <input
-            type="text"
-            className={cx(uiStyles, 'wiki-input')}
-            autoComplete="family-name"
-            autoCapitalize="words"
-            enterKeyHint="next"
-            aria-invalid={showNameError ? 'true' : undefined}
-            aria-describedby={showNameError ? nameErrorId : undefined}
-            value={surname}
-            onChange={(e) => {
-              handleSurnameChange(e.target.value);
-            }}
-            disabled={isBusy}
-          />
-        </label>
-        <div className={cx(uiStyles, 'wiki-field wiki-field-full')}>
-          <div className={cx(uiStyles, 'wiki-field-label-row')}>
-            <label htmlFor={fullNameId} className={cx(uiStyles, 'wiki-field-label')}>
-              Full name (display)
-            </label>
-            {isCustomFullName ? (
-              <button
-                type="button"
-                className={cx(uiStyles, 'wiki-sync-reset-btn')}
-                disabled={isBusy}
-                onClick={() => {
-                  updateField('full_name', combinedName);
-                }}
-              >
-                Custom · Reset to {combinedName}
-              </button>
-            ) : (
-              <span className={cx(uiStyles, 'wiki-sync-pill')}>Auto-synced</span>
-            )}
-          </div>
-          <input
-            id={fullNameId}
-            type="text"
-            className={cx(uiStyles, 'wiki-input')}
-            autoCapitalize="words"
-            enterKeyHint="next"
-            aria-invalid={showNameError ? 'true' : undefined}
-            aria-describedby={showNameError ? nameErrorId : undefined}
-            value={fullName}
-            onChange={(e) => {
-              updateField('full_name', e.target.value);
-            }}
-            disabled={isBusy}
-          />
-          {showNameError && (
-            <span id={nameErrorId} className={cx(uiStyles, 'wiki-field-error')} role="alert">
-              Enter a name before saving.
-            </span>
-          )}
-        </div>
-
-        <fieldset className={cx(uiStyles, 'wiki-citation-fieldset wiki-field-full')}>
-          <legend className={cx(uiStyles, 'wiki-field-label')}>Living status</legend>
-          <div className={cx(uiStyles, 'wiki-status-segment')}>
-            <label className={cx(uiStyles, `wiki-status-seg-btn${!isLiving ? ' is-active' : ''}`)}>
-              <input
-                type="radio"
-                name={livingGroupName}
-                className="sr-only"
-                checked={!isLiving}
-                disabled={isBusy}
-                onChange={() => {
-                  handleToggleLiving(false);
-                }}
-              />
-              Deceased ancestor
-            </label>
-            <label className={cx(uiStyles, `wiki-status-seg-btn${isLiving ? ' is-active is-living' : ''}`)}>
-              <input
-                type="radio"
-                name={livingGroupName}
-                className="sr-only"
-                checked={isLiving}
-                disabled={isBusy}
-                onChange={() => {
-                  handleToggleLiving(true);
-                }}
-              />
-              Living person
-            </label>
-          </div>
-          <div role="status" aria-live="polite">
-            {isLiving && (
-              <div className={cx(uiStyles, 'wiki-privacy-shield')} data-testid="living-privacy-shield">
-                <strong>Privacy Shield active:</strong> Portraits, street addresses, and exact birth dates
-                stay hidden from public views — only invited family editors can see them.
-                {Boolean(stashedDeath) && <> Saving as living will clear the recorded death date.</>}
-              </div>
-            )}
-          </div>
-        </fieldset>
-
-        <label className={cx(uiStyles, `wiki-field${isLiving ? ' wiki-field-full' : ''}`)}>
-          <span className={cx(uiStyles, 'wiki-field-label')}>Birth date (optional)</span>
-          <span id={birthHintId} className={cx(uiStyles, 'wiki-field-helper')}>
-            {isLiving ? 'Year or month (hidden from public views).' : 'Year, full date, or “about 1850”.'}
-          </span>
-          <input
-            type="text"
-            className={cx(uiStyles, 'wiki-input')}
-            placeholder={isLiving ? '1984' : '1850'}
-            autoCorrect="off"
-            spellCheck={false}
-            enterKeyHint="next"
-            aria-invalid={showBirthInvalid || chronologyWarning ? 'true' : undefined}
-            aria-describedby={
-              [
-                birthHintId,
-                showBirthFeedback ? birthFeedbackId : null,
-                chronologyWarning ? chronologyId : null,
-              ]
-                .filter(Boolean)
-                .join(' ') || undefined
-            }
-            value={birthEdtf}
-            onChange={(e) => {
-              updateField('birth_edtf', e.target.value);
-            }}
-            onBlur={() => {
-              setBirthTouched(true);
-            }}
-            disabled={isBusy}
-          />
-          {!chronologyWarning && (birthParsed.status === 'valid' || birthParsed.status === 'suggestion') && (
-            <span id={birthFeedbackId} className={cx(uiStyles, 'wiki-date-feedback is-valid')}>
-              ✓ {birthParsed.humanLabel}
-            </span>
-          )}
-          {showBirthInvalid && (
-            <span id={birthFeedbackId} className={cx(uiStyles, 'wiki-date-feedback is-invalid')} role="alert">
-              {birthParsed.hint}
-            </span>
-          )}
-        </label>
-
-        {!isLiving && (
-          <label className={cx(uiStyles, 'wiki-field')}>
-            <span className={cx(uiStyles, 'wiki-field-label')}>Death date (optional)</span>
-            <span id={deathHintId} className={cx(uiStyles, 'wiki-field-helper')}>
-              Leave blank if unknown.
-            </span>
-            <input
-              type="text"
-              className={cx(uiStyles, 'wiki-input')}
-              placeholder="1915"
-              autoCorrect="off"
-              spellCheck={false}
-              enterKeyHint="next"
-              aria-invalid={showDeathInvalid || chronologyWarning ? 'true' : undefined}
-              aria-describedby={
-                [
-                  deathHintId,
-                  showDeathFeedback ? deathFeedbackId : null,
-                  chronologyWarning ? chronologyId : null,
-                ]
-                  .filter(Boolean)
-                  .join(' ') || undefined
-              }
-              value={deathEdtf}
-              onChange={(e) => {
-                updateField('death_edtf', e.target.value);
-              }}
-              onBlur={() => {
-                setDeathTouched(true);
-              }}
-              disabled={isBusy}
-            />
-            {!chronologyWarning &&
-              (deathParsed.status === 'valid' || deathParsed.status === 'suggestion') && (
-                <span id={deathFeedbackId} className={cx(uiStyles, 'wiki-date-feedback is-valid')}>
-                  ✓ {deathParsed.humanLabel}
-                </span>
-              )}
-            {showDeathInvalid && (
-              <span
-                id={deathFeedbackId}
-                className={cx(uiStyles, 'wiki-date-feedback is-invalid')}
-                role="alert"
-              >
-                {deathParsed.hint}
-              </span>
-            )}
-          </label>
-        )}
-
-        {chronologyWarning && (
-          <div
-            id={chronologyId}
-            className={cx(uiStyles, 'wiki-chronology-warning wiki-field-full')}
-            role="alert"
-          >
-            {chronologyWarning}
-          </div>
-        )}
-
-        <div className={cx(uiStyles, 'wiki-field wiki-field-full')}>
-          <label className={cx(uiStyles, 'wiki-field')}>
-            <span className={cx(uiStyles, 'wiki-field-label')}>Nicknames or maiden names (optional)</span>
-            <span id={altNamesHintId} className={cx(uiStyles, 'wiki-field-helper')}>
-              Separate multiple names with commas. Enter a birth surname if known, or leave blank rather than
-              writing “Unknown” or “UNK”.
-            </span>
-            <input
-              type="text"
-              className={cx(uiStyles, 'wiki-input')}
-              placeholder="Abe, Honest Abe"
-              autoCapitalize="words"
-              enterKeyHint="next"
-              aria-describedby={altNamesHintId}
-              value={altNamesText}
-              onChange={(e) => {
-                handleAltNamesChange(e.target.value);
-              }}
-              onBlur={() => {
-                setAltNamesText(altNames.join(', '));
-              }}
-              disabled={isBusy}
-            />
-          </label>
-          {altNames.length > 0 && (
-            <div className={cx(uiStyles, 'wiki-alt-name-chips')} role="group" aria-label="Alternate names">
-              {altNames.map((name, idx) => (
-                <span key={name} className={cx(uiStyles, 'wiki-alt-name-chip')}>
-                  <span>{name}</span>
-                  <button
-                    type="button"
-                    className={cx(uiStyles, 'wiki-alt-name-chip-remove')}
-                    aria-label={`Remove ${name}`}
-                    disabled={isBusy}
-                    onClick={() => {
-                      handleRemoveAltName(idx);
-                    }}
-                  >
-                    ×
-                  </button>
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-
-      <details className={cx(uiStyles, 'wiki-optional-details')}>
-        <summary className={cx(uiStyles, 'wiki-optional-summary')}>
-          More details (optional — sex, family branch)
-        </summary>
-        <div className={cx(uiStyles, 'wiki-field-grid wiki-optional-grid')}>
-          <label className={cx(uiStyles, 'wiki-field')}>
-            <span className={cx(uiStyles, 'wiki-field-label')}>Sex (optional)</span>
-            <select
-              className={cx(uiStyles, 'wiki-input')}
-              value={sex}
-              disabled={isBusy}
-              onChange={(e) => {
-                updateField('sex', parsePersonSex(e.target.value));
-              }}
-            >
-              {PERSON_SEX_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-            <span className={cx(uiStyles, 'wiki-field-helper')}>Helps match historical records.</span>
-          </label>
-          <label className={cx(uiStyles, 'wiki-field')}>
-            <span className={cx(uiStyles, 'wiki-field-label')}>Family branch (optional)</span>
-            <select
-              className={cx(uiStyles, 'wiki-input')}
-              value={lineageGroup}
-              disabled={isBusy}
-              onChange={(e) => {
-                updateField('lineage_group', parsePersonLineageGroup(e.target.value));
-              }}
-            >
-              {PERSON_LINEAGE_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-            <span className={cx(uiStyles, 'wiki-field-helper')}>Groups branches of the family tree.</span>
-          </label>
-        </div>
-      </details>
-    </div>
+    <label className={cx(uiStyles, 'wiki-field')}>
+      <span className={cx(uiStyles, 'wiki-field-label')}>{label}</span>
+      <input
+        type="text"
+        inputMode="decimal"
+        autoComplete="off"
+        autoCorrect="off"
+        spellCheck={false}
+        enterKeyHint="next"
+        placeholder={placeholder}
+        className={cx(uiStyles, 'wiki-input')}
+        aria-invalid={errorMessage ? 'true' : undefined}
+        aria-describedby={errorMessage ? errorId : undefined}
+        value={text}
+        onChange={(e) => {
+          const raw = e.target.value;
+          const nextParsed = parseDecimalCoordinate(raw, axis);
+          const nextVal = nextParsed.ok ? nextParsed.value : raw;
+          setLocalEdit({ baseValue: nextVal, text: raw });
+          onCommitValue(nextVal);
+        }}
+        onBlur={() => {
+          setTouched(true);
+          if (parsed.ok) {
+            setLocalEdit({ baseValue: parsed.value, text: String(parsed.value) });
+          }
+        }}
+        disabled={isBusy}
+      />
+      {errorMessage && (
+        <span id={errorId} className={cx(uiStyles, 'wiki-field-error')} role="alert">
+          {errorMessage}
+        </span>
+      )}
+    </label>
   );
 };
 
@@ -459,154 +87,69 @@ const PlaceEditFields: React.FC<EntityEditFieldProps> = ({
   showErrors = false,
   uiStyles = formStyles,
   updateField,
-}) => {
-  const latErrorId = useId();
-  const lngErrorId = useId();
-  const [latTouched, setLatTouched] = useState(false);
-  const [lngTouched, setLngTouched] = useState(false);
-
-  const externalLatStr = asString(draft['lat'] ?? 0);
-  const externalLngStr = asString(draft['lng'] ?? 0);
-  const [latText, setLatText] = useState(externalLatStr);
-  const [lngText, setLngText] = useState(externalLngStr);
-  const lastCommittedLatRef = useRef<unknown>(draft['lat']);
-  const lastCommittedLngRef = useRef<unknown>(draft['lng']);
-
-  useEffect(() => {
-    if (draft['lat'] !== lastCommittedLatRef.current) {
-      lastCommittedLatRef.current = draft['lat'];
-      setLatText(asString(draft['lat'] ?? 0));
-    }
-  }, [draft]);
-
-  useEffect(() => {
-    if (draft['lng'] !== lastCommittedLngRef.current) {
-      lastCommittedLngRef.current = draft['lng'];
-      setLngText(asString(draft['lng'] ?? 0));
-    }
-  }, [draft]);
-
-  const latParsed = parseDecimalCoordinate(latText, 'lat');
-  const lngParsed = parseDecimalCoordinate(lngText, 'lng');
-  const showLatError = (latTouched || showErrors) && !latParsed.ok;
-  const showLngError = (lngTouched || showErrors) && !lngParsed.ok;
-
-  return (
-    <div className={cx(uiStyles, 'wiki-field-grid')}>
-      <label className={cx(uiStyles, 'wiki-field')}>
-        <span className={cx(uiStyles, 'wiki-field-label')}>Short name</span>
-        <input
-          type="text"
-          className={cx(uiStyles, 'wiki-input')}
-          data-autofocus-primary="true"
-          enterKeyHint="next"
-          value={asString(draft['name'])}
-          onChange={(e) => {
-            updateField('name', e.target.value);
-          }}
-          disabled={isBusy}
-        />
-      </label>
-      <label className={cx(uiStyles, 'wiki-field')}>
-        <span className={cx(uiStyles, 'wiki-field-label')}>Full hierarchical name</span>
-        <input
-          type="text"
-          className={cx(uiStyles, 'wiki-input')}
-          enterKeyHint="next"
-          value={asString(draft['full_name'])}
-          onChange={(e) => {
-            updateField('full_name', e.target.value);
-          }}
-          disabled={isBusy}
-        />
-      </label>
-      <label className={cx(uiStyles, 'wiki-field')}>
-        <span className={cx(uiStyles, 'wiki-field-label')}>Latitude</span>
-        <input
-          type="text"
-          inputMode="decimal"
-          autoComplete="off"
-          autoCorrect="off"
-          spellCheck={false}
-          enterKeyHint="next"
-          placeholder="e.g. 42.87"
-          className={cx(uiStyles, 'wiki-input')}
-          aria-invalid={showLatError ? 'true' : undefined}
-          aria-describedby={showLatError ? latErrorId : undefined}
-          value={latText}
-          onChange={(e) => {
-            const raw = e.target.value;
-            setLatText(raw);
-            const parsed = parseDecimalCoordinate(raw, 'lat');
-            const nextVal = parsed.ok ? parsed.value : raw;
-            lastCommittedLatRef.current = nextVal;
-            updateField('lat', nextVal);
-          }}
-          onBlur={() => {
-            setLatTouched(true);
-            if (latParsed.ok) {
-              setLatText(String(latParsed.value));
-            }
-          }}
-          disabled={isBusy}
-        />
-        {showLatError && !latParsed.ok && (
-          <span id={latErrorId} className={cx(uiStyles, 'wiki-field-error')} role="alert">
-            {latParsed.error}
-          </span>
-        )}
-      </label>
-      <label className={cx(uiStyles, 'wiki-field')}>
-        <span className={cx(uiStyles, 'wiki-field-label')}>Longitude</span>
-        <input
-          type="text"
-          inputMode="decimal"
-          autoComplete="off"
-          autoCorrect="off"
-          spellCheck={false}
-          enterKeyHint="next"
-          placeholder="e.g. -85.86"
-          className={cx(uiStyles, 'wiki-input')}
-          aria-invalid={showLngError ? 'true' : undefined}
-          aria-describedby={showLngError ? lngErrorId : undefined}
-          value={lngText}
-          onChange={(e) => {
-            const raw = e.target.value;
-            setLngText(raw);
-            const parsed = parseDecimalCoordinate(raw, 'lng');
-            const nextVal = parsed.ok ? parsed.value : raw;
-            lastCommittedLngRef.current = nextVal;
-            updateField('lng', nextVal);
-          }}
-          onBlur={() => {
-            setLngTouched(true);
-            if (lngParsed.ok) {
-              setLngText(String(lngParsed.value));
-            }
-          }}
-          disabled={isBusy}
-        />
-        {showLngError && !lngParsed.ok && (
-          <span id={lngErrorId} className={cx(uiStyles, 'wiki-field-error')} role="alert">
-            {lngParsed.error}
-          </span>
-        )}
-      </label>
-      <label className={cx(uiStyles, 'wiki-field wiki-field-full')}>
-        <span className={cx(uiStyles, 'wiki-field-label')}>Historical profile</span>
-        <textarea
-          className={cx(uiStyles, 'wiki-textarea')}
-          rows={5}
-          value={asString(draft['summary'])}
-          onChange={(e) => {
-            updateField('summary', e.target.value);
-          }}
-          disabled={isBusy}
-        />
-      </label>
-    </div>
-  );
-};
+}) => (
+  <div className={cx(uiStyles, 'wiki-field-grid')}>
+    <label className={cx(uiStyles, 'wiki-field')}>
+      <span className={cx(uiStyles, 'wiki-field-label')}>Short name</span>
+      <input
+        type="text"
+        className={cx(uiStyles, 'wiki-input')}
+        data-autofocus-primary="true"
+        enterKeyHint="next"
+        value={asString(draft['name'])}
+        onChange={(e) => {
+          updateField('name', e.target.value);
+        }}
+        disabled={isBusy}
+      />
+    </label>
+    <label className={cx(uiStyles, 'wiki-field')}>
+      <span className={cx(uiStyles, 'wiki-field-label')}>Full hierarchical name</span>
+      <input
+        type="text"
+        className={cx(uiStyles, 'wiki-input')}
+        enterKeyHint="next"
+        value={asString(draft['full_name'])}
+        onChange={(e) => {
+          updateField('full_name', e.target.value);
+        }}
+        disabled={isBusy}
+      />
+    </label>
+    <PlaceCoordinateEditField
+      label="Latitude"
+      placeholder="e.g. 42.87"
+      axis="lat"
+      externalValue={draft['lat']}
+      isBusy={isBusy}
+      showErrors={showErrors}
+      uiStyles={uiStyles}
+      onCommitValue={(val) => updateField('lat', val)}
+    />
+    <PlaceCoordinateEditField
+      label="Longitude"
+      placeholder="e.g. -85.86"
+      axis="lng"
+      externalValue={draft['lng']}
+      isBusy={isBusy}
+      showErrors={showErrors}
+      uiStyles={uiStyles}
+      onCommitValue={(val) => updateField('lng', val)}
+    />
+    <label className={cx(uiStyles, 'wiki-field wiki-field-full')}>
+      <span className={cx(uiStyles, 'wiki-field-label')}>Historical profile</span>
+      <textarea
+        className={cx(uiStyles, 'wiki-textarea')}
+        rows={5}
+        value={asString(draft['summary'])}
+        onChange={(e) => {
+          updateField('summary', e.target.value);
+        }}
+        disabled={isBusy}
+      />
+    </label>
+  </div>
+);
 
 const EventEditFields: React.FC<EntityEditFieldProps> = ({
   draft,

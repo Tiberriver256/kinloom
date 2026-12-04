@@ -1,9 +1,4 @@
-import {
-  isSecretPluginSettingField,
-  type PluginSettingField,
-  type PluginSettingsSnapshot,
-  type PluginSettingsUpdateRequest,
-} from '@kinloom/core';
+import type { PluginSettingField, PluginSettingsSnapshot, PluginSettingsUpdateRequest } from '@kinloom/core';
 import type React from 'react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
@@ -16,13 +11,12 @@ import {
   formatReadonlySettingValue,
   isPluginSettingsDraftDirty,
   type PluginSettingsFormDraft,
-  updateDraftFieldValue,
-  updateDraftSecretState,
   validateSingleDraftField,
 } from '../../lib/pluginSettingsForm.js';
 import controlStyles from '../../styles/Controls.module.css';
 import layoutStyles from '../../styles/Layout.module.css';
 import { formatTabularIsoDate } from './adminHelpers.js';
+import { PluginSettingsField } from './PluginSettingsField.js';
 import styles from './PluginSettingsSection.module.css';
 
 export interface PluginSettingsSectionProps {
@@ -63,10 +57,6 @@ const PluginSettingsCard: React.FC<PluginSettingsCardProps> = ({ snapshot, onUpd
 
   const dirty = useMemo(() => isPluginSettingsDraftDirty(snapshot, draft), [snapshot, draft]);
   const headingId = `${idPrefix}-heading`;
-
-  const fieldElementId = (key: string): string => `${idPrefix}-field-${key}`;
-  const fieldHelpId = (key: string): string => `${idPrefix}-help-${key}`;
-  const fieldErrorId = (key: string): string => `${idPrefix}-err-${key}`;
 
   const handleFieldBlur = (field: PluginSettingField): void => {
     setDraft((prev) => {
@@ -133,386 +123,6 @@ const PluginSettingsCard: React.FC<PluginSettingsCardProps> = ({ snapshot, onUpd
     setFeedback({ kind: 'idle' });
   };
 
-  const renderInteractiveField = (field: PluginSettingField): React.ReactNode => {
-    if (field.type === 'readonly') {
-      return null;
-    }
-
-    const inputId = fieldElementId(field.key);
-    const helpId = fieldHelpId(field.key);
-    const errorId = fieldErrorId(field.key);
-    const errorMsg = draft.fieldErrors[field.key];
-    const hasError = Boolean(errorMsg);
-    const describedByParts: string[] = [];
-    if (field.helpText) {
-      describedByParts.push(helpId);
-    }
-    if (hasError) {
-      describedByParts.push(errorId);
-    }
-    const ariaDescribedBy = describedByParts.length > 0 ? describedByParts.join(' ') : undefined;
-
-    if (isSecretPluginSettingField(field)) {
-      const serverSecret = snapshot.secrets[field.key] ?? { configured: false, updated_at: null };
-      const secretDraft = draft.secrets[field.key] ?? { kind: 'unchanged' };
-
-      return (
-        <div key={field.key} className={cx(styles, 'plugin-field')}>
-          {secretDraft.kind === 'replacing' ? (
-            <label htmlFor={inputId} className={cx(styles, 'plugin-field-label')}>
-              {field.label}
-              {field.required && (
-                <span className={cx(styles, 'plugin-required-mark')} aria-hidden="true">
-                  *
-                </span>
-              )}
-            </label>
-          ) : (
-            <span className={cx(styles, 'plugin-field-label')}>
-              {field.label}
-              {field.required && (
-                <span className={cx(styles, 'plugin-required-mark')} aria-hidden="true">
-                  *
-                </span>
-              )}
-            </span>
-          )}
-          <div className={cx(styles, 'plugin-secret-box')} data-secret-field={field.key}>
-            <div className={cx(styles, 'plugin-secret-header')}>
-              <span
-                className={cx(
-                  styles,
-                  secretDraft.kind === 'cleared'
-                    ? 'plugin-status-pill is-clearing'
-                    : serverSecret.configured
-                      ? 'plugin-status-pill is-configured'
-                      : 'plugin-status-pill is-unconfigured'
-                )}
-              >
-                {secretDraft.kind === 'cleared'
-                  ? 'Pending Clear'
-                  : serverSecret.configured
-                    ? 'Configured'
-                    : 'Not Configured'}
-              </span>
-              {serverSecret.configured && serverSecret.updated_at && secretDraft.kind === 'unchanged' && (
-                <span className={cx(styles, 'plugin-card-meta')} translate="no">
-                  Updated{' '}
-                  <time dateTime={serverSecret.updated_at} title={serverSecret.updated_at}>
-                    {formatTabularIsoDate(serverSecret.updated_at, true)}
-                  </time>
-                </span>
-              )}
-            </div>
-
-            {secretDraft.kind === 'unchanged' && (
-              <>
-                <span className={cx(styles, 'plugin-secret-mask')} translate="no">
-                  {serverSecret.configured ? '•••••••••••• (write-only stored secret)' : 'No secret stored'}
-                </span>
-                <div className={cx(styles, 'plugin-secret-actions')}>
-                  <button
-                    type="button"
-                    data-field-key={field.key}
-                    className={cx(wikiChromeStyles, 'wiki-btn-secondary wiki-btn-sm')}
-                    onClick={() => {
-                      setDraft((prev) =>
-                        updateDraftSecretState(prev, field.key, {
-                          kind: 'replacing',
-                          value: '',
-                          revealed: false,
-                        })
-                      );
-                    }}
-                  >
-                    {serverSecret.configured ? `Replace ${field.label}` : `Set ${field.label}`}
-                  </button>
-                  {serverSecret.configured && !field.required && (
-                    <button
-                      type="button"
-                      className={cx(wikiChromeStyles, 'wiki-btn-secondary wiki-btn-sm')}
-                      onClick={() => {
-                        setDraft((prev) => updateDraftSecretState(prev, field.key, { kind: 'cleared' }));
-                      }}
-                    >
-                      Clear {field.label}
-                    </button>
-                  )}
-                </div>
-              </>
-            )}
-
-            {secretDraft.kind === 'replacing' && (
-              <div className={cx(styles, 'plugin-secret-input-row')}>
-                <input
-                  id={inputId}
-                  name={field.key}
-                  data-field-key={field.key}
-                  type={secretDraft.revealed ? 'text' : 'password'}
-                  className={cx(styles, 'plugin-input')}
-                  value={secretDraft.value}
-                  placeholder={field.placeholder ?? `Enter new ${field.label}`}
-                  autoComplete="new-password"
-                  autoCorrect="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  aria-invalid={hasError ? 'true' : 'false'}
-                  aria-describedby={ariaDescribedBy}
-                  onChange={(e) => {
-                    setDraft((prev) =>
-                      updateDraftSecretState(prev, field.key, {
-                        kind: 'replacing',
-                        value: e.target.value,
-                        revealed: secretDraft.revealed,
-                      })
-                    );
-                  }}
-                  onBlur={() => handleFieldBlur(field)}
-                />
-                <button
-                  type="button"
-                  aria-pressed={secretDraft.revealed}
-                  className={cx(wikiChromeStyles, 'wiki-btn-secondary wiki-btn-sm')}
-                  onClick={() => {
-                    setDraft((prev) =>
-                      updateDraftSecretState(prev, field.key, {
-                        kind: 'replacing',
-                        value: secretDraft.value,
-                        revealed: !secretDraft.revealed,
-                      })
-                    );
-                  }}
-                >
-                  {secretDraft.revealed ? 'Hide' : 'Show'}
-                </button>
-                <button
-                  type="button"
-                  className={cx(wikiChromeStyles, 'wiki-btn-secondary wiki-btn-sm')}
-                  onClick={() => {
-                    setDraft((prev) => updateDraftSecretState(prev, field.key, { kind: 'unchanged' }));
-                  }}
-                >
-                  Cancel
-                </button>
-              </div>
-            )}
-
-            {secretDraft.kind === 'cleared' && (
-              <div className={cx(styles, 'plugin-secret-actions')}>
-                <span className={cx(styles, 'plugin-help-text')}>Saving removes the existing secret.</span>
-                <button
-                  type="button"
-                  data-field-key={field.key}
-                  className={cx(wikiChromeStyles, 'wiki-btn-secondary wiki-btn-sm')}
-                  onClick={() => {
-                    setDraft((prev) => updateDraftSecretState(prev, field.key, { kind: 'unchanged' }));
-                  }}
-                >
-                  Keep Existing
-                </button>
-              </div>
-            )}
-          </div>
-          {field.helpText && (
-            <p id={helpId} className={cx(styles, 'plugin-help-text')}>
-              {field.helpText}
-            </p>
-          )}
-          {hasError && (
-            <p id={errorId} className={cx(styles, 'plugin-field-error')}>
-              {errorMsg}
-            </p>
-          )}
-        </div>
-      );
-    }
-
-    if (field.type === 'boolean') {
-      const checked = draft.values[field.key] === true;
-      return (
-        <div key={field.key} className={cx(styles, 'plugin-field')}>
-          <label htmlFor={inputId} className={cx(styles, 'plugin-toggle-row')}>
-            <input
-              id={inputId}
-              name={field.key}
-              data-field-key={field.key}
-              type="checkbox"
-              role="switch"
-              aria-checked={checked}
-              checked={checked}
-              className={cx(styles, 'plugin-toggle-checkbox')}
-              aria-invalid={hasError ? 'true' : 'false'}
-              aria-describedby={ariaDescribedBy}
-              onChange={(e) => {
-                setDraft((prev) => updateDraftFieldValue(prev, field.key, e.target.checked));
-              }}
-            />
-            <span className={cx(styles, 'plugin-toggle-label')}>{field.label}</span>
-          </label>
-          {field.helpText && (
-            <p id={helpId} className={cx(styles, 'plugin-help-text')}>
-              {field.helpText}
-            </p>
-          )}
-          {hasError && (
-            <p id={errorId} className={cx(styles, 'plugin-field-error')}>
-              {errorMsg}
-            </p>
-          )}
-        </div>
-      );
-    }
-
-    if (field.type === 'select') {
-      const currentVal = typeof draft.values[field.key] === 'string' ? String(draft.values[field.key]) : '';
-      return (
-        <div key={field.key} className={cx(styles, 'plugin-field')}>
-          <label htmlFor={inputId} className={cx(styles, 'plugin-field-label')}>
-            {field.label}
-            {field.required && (
-              <span className={cx(styles, 'plugin-required-mark')} aria-hidden="true">
-                *
-              </span>
-            )}
-          </label>
-          <select
-            id={inputId}
-            name={field.key}
-            data-field-key={field.key}
-            className={cx(styles, 'plugin-select')}
-            value={currentVal}
-            required={field.required}
-            aria-invalid={hasError ? 'true' : 'false'}
-            aria-describedby={ariaDescribedBy}
-            onChange={(e) => {
-              setDraft((prev) => updateDraftFieldValue(prev, field.key, e.target.value));
-            }}
-            onBlur={() => handleFieldBlur(field)}
-          >
-            {field.options.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-          {field.helpText && (
-            <p id={helpId} className={cx(styles, 'plugin-help-text')}>
-              {field.helpText}
-            </p>
-          )}
-          {hasError && (
-            <p id={errorId} className={cx(styles, 'plugin-field-error')}>
-              {errorMsg}
-            </p>
-          )}
-        </div>
-      );
-    }
-
-    if (field.type === 'number') {
-      const rawVal = draft.values[field.key];
-      const stringVal =
-        typeof rawVal === 'number' && Number.isFinite(rawVal)
-          ? String(rawVal)
-          : typeof rawVal === 'string'
-            ? rawVal
-            : '';
-      return (
-        <div key={field.key} className={cx(styles, 'plugin-field')}>
-          <label htmlFor={inputId} className={cx(styles, 'plugin-field-label')}>
-            {field.label}
-            {field.required && (
-              <span className={cx(styles, 'plugin-required-mark')} aria-hidden="true">
-                *
-              </span>
-            )}
-          </label>
-          <input
-            id={inputId}
-            name={field.key}
-            data-field-key={field.key}
-            type="text"
-            inputMode={field.integer ? 'numeric' : 'decimal'}
-            spellCheck={false}
-            autoComplete="off"
-            className={cx(styles, 'plugin-input plugin-input-num')}
-            value={stringVal}
-            placeholder={field.placeholder}
-            required={field.required}
-            aria-invalid={hasError ? 'true' : 'false'}
-            aria-describedby={ariaDescribedBy}
-            onChange={(e) => {
-              const raw = e.target.value.trim();
-              if (raw === '') {
-                setDraft((prev) => updateDraftFieldValue(prev, field.key, null));
-              } else {
-                const num = Number(raw);
-                setDraft((prev) => updateDraftFieldValue(prev, field.key, Number.isFinite(num) ? num : raw));
-              }
-            }}
-            onBlur={() => handleFieldBlur(field)}
-          />
-          {field.helpText && (
-            <p id={helpId} className={cx(styles, 'plugin-help-text')}>
-              {field.helpText}
-            </p>
-          )}
-          {hasError && (
-            <p id={errorId} className={cx(styles, 'plugin-field-error')}>
-              {errorMsg}
-            </p>
-          )}
-        </div>
-      );
-    }
-
-    // string | text | url
-    const inputType = field.type === 'url' ? 'url' : 'text';
-    const currentVal = typeof draft.values[field.key] === 'string' ? String(draft.values[field.key]) : '';
-
-    return (
-      <div key={field.key} className={cx(styles, 'plugin-field')}>
-        <label htmlFor={inputId} className={cx(styles, 'plugin-field-label')}>
-          {field.label}
-          {field.required && (
-            <span className={cx(styles, 'plugin-required-mark')} aria-hidden="true">
-              *
-            </span>
-          )}
-        </label>
-        <input
-          id={inputId}
-          name={field.key}
-          data-field-key={field.key}
-          type={inputType}
-          className={cx(styles, 'plugin-input')}
-          value={currentVal}
-          placeholder={field.placeholder}
-          required={field.required}
-          autoCorrect={field.type === 'url' ? 'off' : undefined}
-          autoCapitalize={field.type === 'url' ? 'none' : undefined}
-          spellCheck={false}
-          aria-invalid={hasError ? 'true' : 'false'}
-          aria-describedby={ariaDescribedBy}
-          onChange={(e) => {
-            setDraft((prev) => updateDraftFieldValue(prev, field.key, e.target.value));
-          }}
-          onBlur={() => handleFieldBlur(field)}
-        />
-        {field.helpText && (
-          <p id={helpId} className={cx(styles, 'plugin-help-text')}>
-            {field.helpText}
-          </p>
-        )}
-        {hasError && (
-          <p id={errorId} className={cx(styles, 'plugin-field-error')}>
-            {errorMsg}
-          </p>
-        )}
-      </div>
-    );
-  };
-
   const hasWritableFields = snapshot.schema.sections.some((section) =>
     section.fields.some((field) => field.type !== 'readonly')
   );
@@ -573,7 +183,17 @@ const PluginSettingsCard: React.FC<PluginSettingsCardProps> = ({ snapshot, onUpd
 
               {interactiveFields.length > 0 && (
                 <div className={cx(styles, 'plugin-fields-stack')}>
-                  {interactiveFields.map((field) => renderInteractiveField(field))}
+                  {interactiveFields.map((field) => (
+                    <PluginSettingsField
+                      key={field.key}
+                      idPrefix={idPrefix}
+                      field={field}
+                      snapshot={snapshot}
+                      draft={draft}
+                      onUpdateDraft={setDraft}
+                      onFieldBlur={handleFieldBlur}
+                    />
+                  ))}
                 </div>
               )}
             </fieldset>

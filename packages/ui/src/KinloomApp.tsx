@@ -136,92 +136,91 @@ const ShellOverlays: React.FC = () => {
   );
 };
 
-const RoutedAppShell: React.FC<{ siteTitle: string; baseUrl: string }> = ({ siteTitle, baseUrl }) => {
-  const location = useLocation();
-  const navigate = useNavigate();
-  const { routes: pluginRoutes } = useKinloomPlugins();
-  const { bundle, loading, session, authProviders, dataSource } = useArchiveData();
-  const { searchOpen } = useArchiveUi();
-  const onboarding = useOptionalOnboarding();
-  const recordSignal = onboarding?.recordSignal;
-  const autoOpenedForSessionRef = useRef<string | null>(null);
-  const tutorialQueryOpenRef = useRef<boolean>(false);
-
-  const supportsPrivateAuth = Boolean(
-    dataSource.requestMagicLink || authProviders.google || authProviders.magicLink
-  );
-  const inviteRoute = parseInviteRoutePath(location.pathname, location.search);
-  const isPrivateGateActive = Boolean(
-    (inviteRoute && session?.principal_kind !== 'user' && session !== null && supportsPrivateAuth) ||
-      (!loading && bundle === null && session?.principal_kind === 'anonymous' && supportsPrivateAuth)
-  );
-
+function useRouteDocumentTitle(pathname: string, isPrivateGateActive: boolean, siteTitle: string): void {
   useEffect(() => {
-    if (
-      (location.pathname === '/' || location.pathname === '/people') &&
-      !isPrivateGateActive &&
-      typeof document !== 'undefined' &&
-      siteTitle
-    ) {
+    const isRootRoute = pathname === '/' || pathname === '/people';
+    if (isRootRoute && !isPrivateGateActive && typeof document !== 'undefined' && siteTitle) {
       document.title = siteTitle;
     }
-  }, [location.pathname, isPrivateGateActive, siteTitle]);
+  }, [pathname, isPrivateGateActive, siteTitle]);
+}
 
+function useRouteOnboardingSignals(pathname: string): void {
+  const onboarding = useOptionalOnboarding();
+  const recordSignal = onboarding?.recordSignal;
   useEffect(() => {
     if (!recordSignal) {
       return;
     }
-    if (location.pathname.startsWith('/person/')) {
+    if (pathname.startsWith('/person/')) {
       recordSignal('person_visit');
-    } else if (location.pathname === '/changes') {
+    } else if (pathname === '/changes') {
       recordSignal('changes_visit');
     }
-  }, [location.pathname, recordSignal]);
+  }, [pathname, recordSignal]);
+}
 
-  // First-login interactive tutorial modal auto-open (fires once per account session, never stacked).
-  const sessionKey = session?.principal_kind === 'user' ? (session.email ?? 'user') : 'anon';
+function shouldTriggerAutoOpen(
+  onboarding: ReturnType<typeof useOptionalOnboarding>,
+  searchOpen: boolean
+): boolean {
+  return Boolean(
+    onboarding?.openTutorial &&
+      onboarding.hydrated &&
+      onboarding.shouldAutoOpenTutorialModal &&
+      !searchOpen &&
+      !onboarding.shortcutsDialogOpen &&
+      !onboarding.tutorialModalOpen
+  );
+}
+
+function useTutorialAutoOpen(sessionKey: string, searchOpen: boolean): void {
+  const onboarding = useOptionalOnboarding();
+  const autoOpenedForSessionRef = useRef<string | null>(null);
   const openTutorial = onboarding?.openTutorial;
-  const hydrated = Boolean(onboarding?.hydrated);
-  const shouldAutoOpen = Boolean(onboarding?.shouldAutoOpenTutorialModal);
-  const shortcutsOpen = Boolean(onboarding?.shortcutsDialogOpen);
-  const tutorialOpen = Boolean(onboarding?.tutorialModalOpen);
-  const visibleChapters = onboarding?.tutorialCatalog.chapters;
+  const canAutoOpen = shouldTriggerAutoOpen(onboarding, searchOpen);
 
   useEffect(() => {
-    if (!openTutorial || !hydrated || !shouldAutoOpen) {
-      return;
-    }
-    if (autoOpenedForSessionRef.current === sessionKey) {
-      return;
-    }
-    if (searchOpen || shortcutsOpen || tutorialOpen) {
+    if (!canAutoOpen || !openTutorial || autoOpenedForSessionRef.current === sessionKey) {
       return;
     }
     autoOpenedForSessionRef.current = sessionKey;
     openTutorial({ autoOpened: true });
-  }, [openTutorial, hydrated, shouldAutoOpen, sessionKey, searchOpen, shortcutsOpen, tutorialOpen]);
+  }, [canAutoOpen, openTutorial, sessionKey]);
+}
 
-  // URL deep-link ?tutorial=<chapterId>: open authorized chapter and strip param on close without pushing history.
-  const requestedTutorialFromUrl = readTutorialQueryParam(location.search);
-  useEffect(() => {
-    if (!openTutorial || !requestedTutorialFromUrl || !visibleChapters) {
-      return;
-    }
-    if (tutorialQueryOpenRef.current) {
-      return;
-    }
-    if (!visibleChapters.some((chapter) => chapter.id === requestedTutorialFromUrl)) {
-      return;
-    }
-    tutorialQueryOpenRef.current = true;
-    openTutorial({ chapterId: requestedTutorialFromUrl, autoOpened: false });
-  }, [openTutorial, requestedTutorialFromUrl, visibleChapters]);
+function findAuthorizedTutorialChapter(
+  search: string,
+  chapters: readonly { readonly id: string }[] | undefined
+): string | null {
+  const requestedId = readTutorialQueryParam(search);
+  if (!requestedId || !chapters) {
+    return null;
+  }
+  return chapters.some((chapter) => chapter.id === requestedId) ? requestedId : null;
+}
+
+function useTutorialQueryParamSync(): void {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const onboarding = useOptionalOnboarding();
+  const openedRef = useRef<boolean>(false);
+  const openTutorial = onboarding?.openTutorial;
+  const tutorialOpen = Boolean(onboarding?.tutorialModalOpen);
+  const chapterId = findAuthorizedTutorialChapter(location.search, onboarding?.tutorialCatalog.chapters);
 
   useEffect(() => {
-    if (!tutorialQueryOpenRef.current || tutorialOpen) {
+    if (openTutorial && chapterId && !openedRef.current) {
+      openedRef.current = true;
+      openTutorial({ chapterId, autoOpened: false });
+    }
+  }, [openTutorial, chapterId]);
+
+  useEffect(() => {
+    if (!openedRef.current || tutorialOpen) {
       return;
     }
-    tutorialQueryOpenRef.current = false;
+    openedRef.current = false;
     if (readTutorialQueryParam(location.search) !== null) {
       navigate(
         {
@@ -233,25 +232,96 @@ const RoutedAppShell: React.FC<{ siteTitle: string; baseUrl: string }> = ({ site
       );
     }
   }, [tutorialOpen, location.pathname, location.search, location.hash, navigate]);
+}
 
+type PrivateGateOutcome =
+  | { kind: 'redirect'; to: string }
+  | { kind: 'gate'; inviteToken?: string; inviteNextPath?: string }
+  | null;
+
+function resolvePrivateGateOutcome(params: {
+  inviteRoute: ReturnType<typeof parseInviteRoutePath>;
+  session: ArchiveSession | null;
+  loading: boolean;
+  bundle: ArchiveBundle | null;
+  supportsPrivateAuth: boolean;
+}): PrivateGateOutcome {
+  const { inviteRoute, session, loading, bundle, supportsPrivateAuth } = params;
   if (inviteRoute) {
     if (session?.principal_kind === 'user') {
-      return <Navigate to={inviteRoute.nextPath} replace />;
+      return { kind: 'redirect', to: inviteRoute.nextPath };
     }
     if (session !== null && supportsPrivateAuth) {
-      return (
-        <>
-          <BlankScreenWatchdog />
-          <PrivateArchiveGate inviteToken={inviteRoute.token} inviteNextPath={inviteRoute.nextPath} />
-        </>
-      );
+      return { kind: 'gate', inviteToken: inviteRoute.token, inviteNextPath: inviteRoute.nextPath };
     }
   }
   if (!loading && bundle === null && session?.principal_kind === 'anonymous' && supportsPrivateAuth) {
+    return { kind: 'gate' };
+  }
+  return null;
+}
+
+const ArchiveRoutes: React.FC = () => {
+  const { routes: pluginRoutes } = useKinloomPlugins();
+  return (
+    <Routes>
+      <Route path="/" element={<IndexPage />} />
+      <Route path="/people" element={<Navigate to="/" replace />} />
+      <Route path="/person/:slug" element={<PersonPage />} />
+      <Route path="/places" element={<PlacesIndexPage />} />
+      <Route path="/place/:slug" element={<PlacePage />} />
+      <Route path="/time" element={<TimePage />} />
+      <Route path="/tree" element={<TreePage />} />
+      <Route path="/map" element={<MapPage />} />
+      <Route path="/kinship" element={<KinshipPage />} />
+      <Route path="/evidence" element={<EvidencePage />} />
+      <Route path="/changes" element={<RecentChangesPage />} />
+      <Route path="/admin" element={<AdminPage />} />
+      {pluginRoutes.map((route) => {
+        const PluginComponent = route.component;
+        return (
+          <Route key={`${route.pluginId}:${route.path}`} path={route.path} element={<PluginComponent />} />
+        );
+      })}
+      <Route path="*" element={<NotFoundPage />} />
+    </Routes>
+  );
+};
+
+const RoutedAppShell: React.FC<{ siteTitle: string; baseUrl: string }> = ({ siteTitle, baseUrl }) => {
+  const location = useLocation();
+  const { bundle, loading, session, authProviders, dataSource } = useArchiveData();
+  const { searchOpen } = useArchiveUi();
+
+  const supportsPrivateAuth = Boolean(
+    dataSource.requestMagicLink || authProviders.google || authProviders.magicLink
+  );
+  const inviteRoute = parseInviteRoutePath(location.pathname, location.search);
+  const gateOutcome = resolvePrivateGateOutcome({
+    inviteRoute,
+    session,
+    loading,
+    bundle,
+    supportsPrivateAuth,
+  });
+  const sessionKey = session?.principal_kind === 'user' ? (session.email ?? 'user') : 'anon';
+
+  useRouteDocumentTitle(location.pathname, gateOutcome?.kind === 'gate', siteTitle);
+  useRouteOnboardingSignals(location.pathname);
+  useTutorialAutoOpen(sessionKey, searchOpen);
+  useTutorialQueryParamSync();
+
+  if (gateOutcome?.kind === 'redirect') {
+    return <Navigate to={gateOutcome.to} replace />;
+  }
+  if (gateOutcome?.kind === 'gate') {
     return (
       <>
         <BlankScreenWatchdog />
-        <PrivateArchiveGate />
+        <PrivateArchiveGate
+          inviteToken={gateOutcome.inviteToken}
+          inviteNextPath={gateOutcome.inviteNextPath}
+        />
       </>
     );
   }
@@ -263,31 +333,7 @@ const RoutedAppShell: React.FC<{ siteTitle: string; baseUrl: string }> = ({ site
       <AppErrorBoundary key={location.pathname} siteTitle={siteTitle} baseUrl={baseUrl}>
         <ScrollMemory />
         <Suspense fallback={<RouteLoading />}>
-          <Routes>
-            <Route path="/" element={<IndexPage />} />
-            <Route path="/people" element={<Navigate to="/" replace />} />
-            <Route path="/person/:slug" element={<PersonPage />} />
-            <Route path="/places" element={<PlacesIndexPage />} />
-            <Route path="/place/:slug" element={<PlacePage />} />
-            <Route path="/time" element={<TimePage />} />
-            <Route path="/tree" element={<TreePage />} />
-            <Route path="/map" element={<MapPage />} />
-            <Route path="/kinship" element={<KinshipPage />} />
-            <Route path="/evidence" element={<EvidencePage />} />
-            <Route path="/changes" element={<RecentChangesPage />} />
-            <Route path="/admin" element={<AdminPage />} />
-            {pluginRoutes.map((route) => {
-              const PluginComponent = route.component;
-              return (
-                <Route
-                  key={`${route.pluginId}:${route.path}`}
-                  path={route.path}
-                  element={<PluginComponent />}
-                />
-              );
-            })}
-            <Route path="*" element={<NotFoundPage />} />
-          </Routes>
+          <ArchiveRoutes />
         </Suspense>
       </AppErrorBoundary>
       <ShellOverlays />

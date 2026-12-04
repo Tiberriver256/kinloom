@@ -16,6 +16,11 @@ import controlStyles from '../../styles/Controls.module.css';
 import marginaliaStyles from '../../styles/FolioMarginalia.module.css';
 import layoutStyles from '../../styles/Layout.module.css';
 import placeStyles from '../PlacePage.module.css';
+import {
+  hasHistoricalProfileContent,
+  PlaceHistoricalCopy,
+  PlaceHistoricalMarginaliaRail,
+} from './PlaceHistoricalProfileParts.js';
 import type { PlaceOccupancySummary } from './placeViewModel.js';
 import { computeOccupancyDecadeTicks } from './placeViewModel.js';
 
@@ -43,7 +48,7 @@ export const PlaceHistoricalProfileSection: React.FC<{
     [place.sources, sourcesById, readableSourceIds]
   );
 
-  if (!place.summary && !placePhotoSrc && (!place.historical_names || place.historical_names.length === 0)) {
+  if (!hasHistoricalProfileContent(place, placePhotoSrc)) {
     return null;
   }
 
@@ -51,77 +56,23 @@ export const PlaceHistoricalProfileSection: React.FC<{
   const showMarginalia = marginaliaEnabled && marginaliaItems.length > 0;
 
   const marginaliaRail = showMarginalia ? (
-    <FolioMarginaliaRail
+    <PlaceHistoricalMarginaliaRail
+      placeName={place.name}
       items={marginaliaItems}
-      ariaLabel={`Sources for ${place.name}`}
-      onInspectCitation={(item) => {
-        openSourceInspector({
-          sourceId: item.sourceId,
-          citationDetail: item.callNumberOrDetail ?? undefined,
-          claimedDate: item.claimedDate ?? undefined,
-          scanUrl: item.scanUrl ?? undefined,
-          scanTitle: item.scanTitle ?? undefined,
-          confidence: item.confidence,
-        });
-      }}
+      onInspect={openSourceInspector}
       onReadSource={(sourceId) => {
         openSourceReader({ sourceId });
-      }}
-      onOpenScan={(item) => {
-        openSourceInspector({
-          sourceId: item.sourceId,
-          citationDetail: item.callNumberOrDetail ?? undefined,
-          claimedDate: item.claimedDate ?? undefined,
-          scanUrl: item.scanUrl ?? undefined,
-          scanTitle: item.scanTitle ?? undefined,
-          confidence: item.confidence,
-        });
       }}
     />
   ) : null;
 
   const copyContent = (
-    <div
-      className={
-        showMarginalia && !hasPhoto ? cx(marginaliaStyles, 'folio-marginalia-main') : 'place-history-copy'
-      }
-    >
-      {place.summary && (
-        <p className={cx(placeStyles, 'place-history-summary')}>{formatArchivalProse(place.summary)}</p>
-      )}
-      {place.historical_names && place.historical_names.length === 0 ? null : place.historical_names &&
-        place.historical_names.length > 0 ? (
-        <div
-          className={cx(placeStyles, 'place-historical-names')}
-          role="region"
-          aria-label="Historical jurisdictions"
-        >
-          <span className={cx(placeStyles, 'place-historical-names-label')}>Jurisdictions:</span>
-          <div className={cx(placeStyles, 'place-historical-names-list')}>
-            {place.historical_names.map((hn) => {
-              const span =
-                hn.valid_from || hn.valid_to ? ` (${hn.valid_from || '?'}–${hn.valid_to || 'present'})` : '';
-              return (
-                <span
-                  key={`${hn.name}-${hn.valid_from || ''}-${hn.valid_to || ''}`}
-                  className={cx(placeStyles, 'place-jurisdiction-chip')}
-                >
-                  {hn.name}
-                  {span}
-                </span>
-              );
-            })}
-          </div>
-        </div>
-      ) : null}
-      {place.sources && place.sources.length > 0 && (
-        <div
-          className={showMarginalia ? cx(marginaliaStyles, 'folio-marginalia-inline-fallback') : undefined}
-        >
-          <SourceCitationTag sources={place.sources} sourcesById={sourcesById} />
-        </div>
-      )}
-    </div>
+    <PlaceHistoricalCopy
+      place={place}
+      sourcesById={sourcesById}
+      showMarginalia={showMarginalia}
+      hasPhoto={hasPhoto}
+    />
   );
 
   return (

@@ -1,0 +1,128 @@
+import type { ArchiveEvent, Person } from '@kinloom/core';
+import type React from 'react';
+import { Link } from 'react-router-dom';
+import { EmptyStateNotice } from '../../components/Atoms.js';
+import { cx } from '../../lib/cx.js';
+import controlStyles from '../../styles/Controls.module.css';
+import evidenceStyles from '../EvidencePage.module.css';
+
+function findPrimaryDeceasedParticipant(
+  event: ArchiveEvent,
+  peopleById: ReadonlyMap<string, Person>
+): Person | undefined {
+  for (const pt of event.participants) {
+    const person = peopleById.get(pt.person_id);
+    if (person && person.full_name !== 'Living') {
+      return person;
+    }
+  }
+  return undefined;
+}
+
+export interface EvidenceUncitedAllClearProps {
+  readonly totalSourceCount: number;
+  readonly onOpenSourceRegistry?: (() => void) | undefined;
+}
+
+export const EvidenceUncitedAllClear: React.FC<EvidenceUncitedAllClearProps> = ({
+  totalSourceCount,
+  onOpenSourceRegistry,
+}) => (
+  <EmptyStateNotice
+    eyebrow="Citation Audit"
+    title="All events cite an original or archival source."
+    body={
+      totalSourceCount === 0
+        ? 'Add dated milestones and catalog original sources to track citation coverage here.'
+        : 'Every documented event links to at least one original or archival source.'
+    }
+    action={
+      onOpenSourceRegistry && totalSourceCount > 0 ? (
+        <button type="button" className={cx(controlStyles, 'pill-btn')} onClick={onOpenSourceRegistry}>
+          Browse Source Registry ({totalSourceCount})
+        </button>
+      ) : undefined
+    }
+  />
+);
+
+export interface EvidenceNeedsCitationListProps {
+  readonly matchedUnverified: readonly ArchiveEvent[];
+  readonly visibleUnverified: readonly ArchiveEvent[];
+  readonly showAllUnverified: boolean;
+  readonly uncitedQuery: string;
+  readonly peopleById: ReadonlyMap<string, Person>;
+  readonly onUncitedQueryChange: (value: string) => void;
+  readonly onToggleShowAllUnverified: () => void;
+}
+
+export const EvidenceNeedsCitationList: React.FC<EvidenceNeedsCitationListProps> = ({
+  matchedUnverified,
+  visibleUnverified,
+  showAllUnverified,
+  uncitedQuery,
+  peopleById,
+  onUncitedQueryChange,
+  onToggleShowAllUnverified,
+}) => {
+  if (matchedUnverified.length === 0) {
+    return (
+      <EmptyStateNotice
+        title="No uncited entries match that filter."
+        action={
+          uncitedQuery.trim() ? (
+            <button
+              type="button"
+              className={cx(controlStyles, 'pill-btn')}
+              onClick={() => {
+                onUncitedQueryChange('');
+              }}
+            >
+              Clear filter
+            </button>
+          ) : undefined
+        }
+      />
+    );
+  }
+
+  return (
+    <>
+      <div className={cx(evidenceStyles, 'evidence-uncited-list')}>
+        {visibleUnverified.map((ev) => {
+          const person = findPrimaryDeceasedParticipant(ev, peopleById);
+          return (
+            <div key={ev.id} className={cx(evidenceStyles, 'evidence-uncited-row')}>
+              <div className={cx(evidenceStyles, 'evidence-uncited-info')}>
+                <strong className={cx(evidenceStyles, 'evidence-uncited-title')}>{ev.title}</strong>
+                <span className={cx(evidenceStyles, 'evidence-uncited-date')}>
+                  ({ev.display_date || 'Date unrecorded'})
+                </span>
+              </div>
+              {person && (
+                <Link
+                  to={`/person/${person.slug}?event=${ev.id}`}
+                  className={cx(controlStyles, 'cta-btn-secondary')}
+                >
+                  Verify on {person.full_name} →
+                </Link>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      {matchedUnverified.length > 25 && (
+        <div className={cx(evidenceStyles, 'evidence-pagination-bar')}>
+          <span className={cx(evidenceStyles, 'evidence-pagination-count')}>
+            Showing {visibleUnverified.length} of {matchedUnverified.length}
+          </span>
+          <button type="button" className={cx(controlStyles, 'pill-btn')} onClick={onToggleShowAllUnverified}>
+            {showAllUnverified
+              ? 'Show Fewer Entries Needing Citation'
+              : `Show All ${matchedUnverified.length} Entries Needing Citation`}
+          </button>
+        </div>
+      )}
+    </>
+  );
+};

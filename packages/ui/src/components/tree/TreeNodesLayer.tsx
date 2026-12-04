@@ -9,8 +9,15 @@ import type {
 import { formatEarlyLossAgeLabel, formatUnionOtherChildrenLabel } from '../../lib/archivalTreeModel.js';
 import { fitTreeCardNameToWidth } from '../../lib/treeNodeDisplay.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
+import {
+  DiagramNodeCardContent,
+  handleSvgButtonKeyDown,
+  handleSvgButtonKeyUp,
+  resolveNodeCardVisuals,
+  resolveStemConnectorPath,
+  TABULAR_NUMS_STYLE,
+} from './TreeNodeCardContent.js';
 
-const TABULAR_NUMS_STYLE: React.CSSProperties = { fontVariantNumeric: 'tabular-nums' };
 const MIN_SVG_TOUCH_TARGET = 54;
 
 export const DiagramNodeCard: React.FC<{
@@ -49,25 +56,12 @@ export const DiagramNodeCard: React.FC<{
       setThumbFailed(false);
     }
     const showSvgPortrait = Boolean(thumbUrl && !thumbFailed);
-    let stroke = 'var(--border-control)';
-    let strokeWidth = 1.15;
-    if (isSelected) {
-      stroke = 'var(--accent-primary)';
-      strokeWidth = 2.6;
-    } else if (isAnchor) {
-      stroke = 'var(--accent-primary)';
-      strokeWidth = 2.4;
-    } else if (isLit) {
-      stroke = 'var(--accent-primary)';
-      strokeWidth = 2.1;
-    } else if (node.isDirect) {
-      stroke = 'var(--surface-header)';
-      strokeWidth = 2;
-    }
-
-    const fill = isSelected ? 'var(--surface-action-primary)' : 'var(--surface-card)';
-    const primaryTextFill = isSelected ? 'var(--text-on-action-primary)' : 'var(--surface-header)';
-    const secondaryTextFill = isSelected ? 'var(--text-on-action-primary-muted)' : 'var(--text-secondary)';
+    const visuals = resolveNodeCardVisuals({
+      isDirect: node.isDirect,
+      isSelected,
+      isLit,
+      isAnchor,
+    });
     const safeId = person.id.replace(/[^a-zA-Z0-9_-]/g, '_');
     const clipId = `tree-avatar-clip-${safeId}`;
     const cardClipId = `tree-card-clip-${safeId}`;
@@ -75,9 +69,9 @@ export const DiagramNodeCard: React.FC<{
     return (
       <g
         role="button"
-        className={`tree-node-card${node.isDirect ? ' is-direct' : ' is-collateral'}${isSelected ? ' is-selected' : ''}${isLit ? ' is-lit' : ''}${isAnchor ? ' is-anchor' : ''}`}
+        className={visuals.className}
         data-person-id={person.id}
-        data-anchor={isAnchor ? 'true' : undefined}
+        data-anchor={visuals.dataAnchor}
         tabIndex={0}
         aria-label={`Inspect ${person.full_name}`}
         aria-pressed={isSelected}
@@ -87,18 +81,14 @@ export const DiagramNodeCard: React.FC<{
           onSelect(person, false);
         }}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault();
+          handleSvgButtonKeyDown(e, () => {
             onSelect(person, true);
-          } else if (e.key === ' ') {
-            e.preventDefault();
-          }
+          });
         }}
         onKeyUp={(e) => {
-          if (e.key === ' ') {
-            e.preventDefault();
+          handleSvgButtonKeyUp(e, () => {
             onSelect(person, true);
-          }
+          });
         }}
       >
         <title>{person.full_name}</title>
@@ -116,130 +106,32 @@ export const DiagramNodeCard: React.FC<{
           width={node.width}
           height={node.height}
           rx={4}
-          fill={fill}
-          stroke={stroke}
-          strokeWidth={strokeWidth}
-          strokeDasharray={node.isDirect || isSelected || isLit || isAnchor ? undefined : '4 2'}
+          fill={visuals.fill}
+          stroke={visuals.stroke}
+          strokeWidth={visuals.strokeWidth}
+          strokeDasharray={visuals.strokeDasharray}
         />
 
-        {semanticZoom === 'overview' ? (
-          <g clipPath={`url(#${cardClipId})`}>
-            <text
-              x={node.width / 2}
-              y={22}
-              textAnchor="middle"
-              fontSize="12"
-              fontWeight="700"
-              fontFamily="var(--font-serif)"
-              fill={primaryTextFill}
-            >
-              {surnameOrGiven}
-            </text>
-            <text
-              x={node.width / 2}
-              y={39}
-              textAnchor="middle"
-              fontSize="10.5"
-              fontFamily="var(--font-mono)"
-              style={TABULAR_NUMS_STYLE}
-              fill={secondaryTextFill}
-            >
-              {lifespan}
-            </text>
-          </g>
-        ) : semanticZoom === 'compact' ? (
-          <g clipPath={`url(#${cardClipId})`}>
-            <text
-              x={12}
-              y={22}
-              fontSize="11.5"
-              fontWeight="700"
-              fontFamily="var(--font-serif)"
-              fill={primaryTextFill}
-            >
-              {compactName ?? displayName}
-            </text>
-            <text
-              x={12}
-              y={39}
-              fontSize="10.5"
-              fontFamily="var(--font-mono)"
-              style={TABULAR_NUMS_STYLE}
-              fill={secondaryTextFill}
-            >
-              {lifespan}
-            </text>
-          </g>
-        ) : (
-          <g clipPath={`url(#${cardClipId})`}>
-            <circle
-              cx={24}
-              cy={26}
-              r={13}
-              fill={isSelected ? 'var(--accent-primary)' : 'var(--surface-linen)'}
-              stroke={node.isDirect || isLit ? 'var(--accent-primary)' : 'var(--border-control)'}
-              strokeWidth="1.2"
-            />
-            {showSvgPortrait && thumbUrl ? (
-              <>
-                <image
-                  href={thumbUrl}
-                  x={11}
-                  y={13}
-                  width={26}
-                  height={26}
-                  preserveAspectRatio="xMidYMid slice"
-                  clipPath={`url(#${clipId})`}
-                  onError={() => {
-                    setThumbFailed(true);
-                  }}
-                />
-                <circle
-                  className={'tree-node-portrait-ring'}
-                  cx={24}
-                  cy={26}
-                  r={12.5}
-                  fill="none"
-                  stroke="color-mix(in srgb, var(--text-primary) 10%, transparent)"
-                  strokeWidth="1"
-                  pointerEvents="none"
-                />
-              </>
-            ) : (
-              <text
-                x={24}
-                y={29.5}
-                textAnchor="middle"
-                fontSize="10"
-                fontWeight="700"
-                fontFamily="var(--font-mono)"
-                fill={isSelected ? 'var(--text-inverse)' : 'var(--accent-primary)'}
-              >
-                {initials}
-              </text>
-            )}
-            <text
-              x={44}
-              y={22}
-              fontSize="11.5"
-              fontWeight="700"
-              fontFamily="var(--font-serif)"
-              fill={primaryTextFill}
-            >
-              {displayName}
-            </text>
-            <text
-              x={44}
-              y={38}
-              fontSize="10.5"
-              fontFamily="var(--font-mono)"
-              style={TABULAR_NUMS_STYLE}
-              fill={secondaryTextFill}
-            >
-              {lifespan}
-            </text>
-          </g>
-        )}
+        <DiagramNodeCardContent
+          node={node}
+          semanticZoom={semanticZoom}
+          cardClipId={cardClipId}
+          clipId={clipId}
+          displayName={displayName}
+          compactName={compactName}
+          surnameOrGiven={surnameOrGiven}
+          lifespan={lifespan}
+          thumbUrl={thumbUrl}
+          showSvgPortrait={showSvgPortrait}
+          initials={initials}
+          isSelected={isSelected}
+          isLit={isLit}
+          primaryTextFill={visuals.primaryTextFill}
+          secondaryTextFill={visuals.secondaryTextFill}
+          onThumbError={() => {
+            setThumbFailed(true);
+          }}
+        />
       </g>
     );
   }
@@ -283,6 +175,97 @@ function areEarlyLossStripsEqual(
   return true;
 }
 
+const EarlyLossChipItem: React.FC<{
+  readonly chip: DiagramEarlyLossStrip['chips'][number];
+  readonly isSelected: boolean;
+  readonly isLit: boolean;
+  readonly onSelect: (person: Person, fromKeyboard: boolean) => void;
+}> = ({ chip, isSelected, isLit, onSelect }) => {
+  const safeChipId = chip.person.id.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const chipClipId = `tree-early-chip-clip-${safeChipId}`;
+  const hitWidth = Math.max(chip.width, MIN_SVG_TOUCH_TARGET);
+  const hitHeight = Math.max(chip.height, MIN_SVG_TOUCH_TARGET);
+  const hitX = (chip.width - hitWidth) / 2;
+  const hitY = (chip.height - hitHeight) / 2;
+
+  return (
+    <g
+      role="button"
+      tabIndex={0}
+      className={`tree-node-card tree-diagram-early-chip${isSelected ? ' is-selected' : ''}${isLit ? ' is-lit' : ''}`}
+      aria-label={`Inspect ${chip.person.full_name}`}
+      aria-pressed={isSelected}
+      transform={`translate(${chip.x}, ${chip.y})`}
+      onClick={(e) => {
+        e.stopPropagation();
+        onSelect(chip.person, false);
+      }}
+      onKeyDown={(e) => {
+        handleSvgButtonKeyDown(e, () => {
+          onSelect(chip.person, true);
+        });
+      }}
+      onKeyUp={(e) => {
+        handleSvgButtonKeyUp(e, () => {
+          onSelect(chip.person, true);
+        });
+      }}
+    >
+      <title>{chip.person.full_name}</title>
+      <defs>
+        <clipPath id={chipClipId}>
+          <rect
+            x={2}
+            y={2}
+            width={Math.max(0, chip.width - 4)}
+            height={Math.max(0, chip.height - 4)}
+            rx={2}
+          />
+        </clipPath>
+      </defs>
+      <rect
+        className="tree-hit-target"
+        x={hitX}
+        y={hitY}
+        width={hitWidth}
+        height={hitHeight}
+        fill="transparent"
+        pointerEvents="all"
+      />
+      <rect
+        width={chip.width}
+        height={chip.height}
+        rx={3}
+        fill={isSelected ? 'var(--surface-action-primary)' : 'var(--surface-card)'}
+        stroke={isSelected || isLit ? 'var(--accent-primary)' : 'var(--border-control)'}
+        strokeWidth={isSelected ? 1.8 : 1}
+      />
+      <g clipPath={`url(#${chipClipId})`}>
+        <text
+          x={8}
+          y={13}
+          fontSize="10.5"
+          fontWeight="600"
+          fontFamily="var(--font-serif)"
+          fill={isSelected ? 'var(--text-on-action-primary)' : 'var(--text-primary)'}
+        >
+          {fitTreeCardNameToWidth(chip.person.given_name || chip.person.full_name, chip.width - 16, 10.5)}
+        </text>
+        <text
+          x={8}
+          y={25}
+          fontSize="9.5"
+          fontFamily="var(--font-mono)"
+          style={TABULAR_NUMS_STYLE}
+          fill={isSelected ? 'var(--text-on-action-primary-muted)' : 'var(--text-secondary)'}
+        >
+          {formatEarlyLossAgeLabel(chip.person)}
+        </text>
+      </g>
+    </g>
+  );
+};
+
 export const EarlyLossStripLayer: React.FC<{
   readonly strip: DiagramEarlyLossStrip;
   readonly selectedPersonId: string | null;
@@ -294,13 +277,14 @@ export const EarlyLossStripLayer: React.FC<{
       (strip.parentIds.some((pid) => highlightedIds.has(pid)) ||
         strip.chips.some((chip) => highlightedIds.has(chip.person.id)))
   );
-  const isStemInsideStrip = strip.stemFromX >= strip.x && strip.stemFromX <= strip.x + strip.width;
-  const attachY = Math.round(strip.y + 14);
-  const stripConnectorPath = isStemInsideStrip
-    ? `M ${strip.stemFromX} ${strip.stemFromY} V ${strip.y}`
-    : strip.stemFromX < strip.x
-      ? `M ${strip.stemFromX} ${strip.stemFromY} V ${attachY} H ${strip.x}`
-      : `M ${strip.stemFromX} ${strip.stemFromY} V ${attachY} H ${strip.x + strip.width}`;
+  const stripConnectorPath = resolveStemConnectorPath({
+    stemFromX: strip.stemFromX,
+    stemFromY: strip.stemFromY,
+    x: strip.x,
+    y: strip.y,
+    width: strip.width,
+    attachY: Math.round(strip.y + 14),
+  });
   return (
     <g className={`tree-diagram-early-strip${anyLit ? ' is-lit' : ''}`} data-union-id={strip.unionId}>
       <title>{KINLOOM_VOCABULARY.tree.diedYoungTooltip}</title>
@@ -337,101 +321,15 @@ export const EarlyLossStripLayer: React.FC<{
       >
         {KINLOOM_VOCABULARY.tree.diedYoung} ({strip.chips.length})
       </text>
-      {strip.chips.map((chip) => {
-        const isSelected = selectedPersonId === chip.person.id;
-        const isLit = Boolean(highlightedIds?.has(chip.person.id));
-        const safeChipId = chip.person.id.replace(/[^a-zA-Z0-9_-]/g, '_');
-        const chipClipId = `tree-early-chip-clip-${safeChipId}`;
-        const hitWidth = Math.max(chip.width, MIN_SVG_TOUCH_TARGET);
-        const hitHeight = Math.max(chip.height, MIN_SVG_TOUCH_TARGET);
-        const hitX = (chip.width - hitWidth) / 2;
-        const hitY = (chip.height - hitHeight) / 2;
-        return (
-          <g
-            key={chip.person.id}
-            role="button"
-            tabIndex={0}
-            className={`tree-node-card tree-diagram-early-chip${isSelected ? ' is-selected' : ''}${isLit ? ' is-lit' : ''}`}
-            aria-label={`Inspect ${chip.person.full_name}`}
-            aria-pressed={isSelected}
-            transform={`translate(${chip.x}, ${chip.y})`}
-            onClick={(e) => {
-              e.stopPropagation();
-              onSelect(chip.person, false);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                onSelect(chip.person, true);
-              } else if (e.key === ' ') {
-                e.preventDefault();
-              }
-            }}
-            onKeyUp={(e) => {
-              if (e.key === ' ') {
-                e.preventDefault();
-                onSelect(chip.person, true);
-              }
-            }}
-          >
-            <title>{chip.person.full_name}</title>
-            <defs>
-              <clipPath id={chipClipId}>
-                <rect
-                  x={2}
-                  y={2}
-                  width={Math.max(0, chip.width - 4)}
-                  height={Math.max(0, chip.height - 4)}
-                  rx={2}
-                />
-              </clipPath>
-            </defs>
-            <rect
-              className="tree-hit-target"
-              x={hitX}
-              y={hitY}
-              width={hitWidth}
-              height={hitHeight}
-              fill="transparent"
-              pointerEvents="all"
-            />
-            <rect
-              width={chip.width}
-              height={chip.height}
-              rx={3}
-              fill={isSelected ? 'var(--surface-action-primary)' : 'var(--surface-card)'}
-              stroke={isSelected || isLit ? 'var(--accent-primary)' : 'var(--border-control)'}
-              strokeWidth={isSelected ? 1.8 : 1}
-            />
-            <g clipPath={`url(#${chipClipId})`}>
-              <text
-                x={8}
-                y={13}
-                fontSize="10.5"
-                fontWeight="600"
-                fontFamily="var(--font-serif)"
-                fill={isSelected ? 'var(--text-on-action-primary)' : 'var(--text-primary)'}
-              >
-                {fitTreeCardNameToWidth(
-                  chip.person.given_name || chip.person.full_name,
-                  chip.width - 16,
-                  10.5
-                )}
-              </text>
-              <text
-                x={8}
-                y={25}
-                fontSize="9.5"
-                fontFamily="var(--font-mono)"
-                style={TABULAR_NUMS_STYLE}
-                fill={isSelected ? 'var(--text-on-action-primary-muted)' : 'var(--text-secondary)'}
-              >
-                {formatEarlyLossAgeLabel(chip.person)}
-              </text>
-            </g>
-          </g>
-        );
-      })}
+      {strip.chips.map((chip) => (
+        <EarlyLossChipItem
+          key={chip.person.id}
+          chip={chip}
+          isSelected={selectedPersonId === chip.person.id}
+          isLit={Boolean(highlightedIds?.has(chip.person.id))}
+          onSelect={onSelect}
+        />
+      ))}
     </g>
   );
 }, areEarlyLossStripsEqual);
@@ -449,13 +347,14 @@ export const SiblingToggleItem: React.FC<{
     mode: toggle.mode,
   });
 
-  const isStemInsideToggle = toggle.stemFromX >= toggle.x && toggle.stemFromX <= toggle.x + toggle.width;
-  const toggleAttachY = Math.round(toggle.y + toggle.height / 2);
-  const toggleConnectorPath = isStemInsideToggle
-    ? `M ${toggle.stemFromX} ${toggle.stemFromY} V ${toggle.y}`
-    : toggle.stemFromX < toggle.x
-      ? `M ${toggle.stemFromX} ${toggle.stemFromY} V ${toggleAttachY} H ${toggle.x}`
-      : `M ${toggle.stemFromX} ${toggle.stemFromY} V ${toggleAttachY} H ${toggle.x + toggle.width}`;
+  const toggleConnectorPath = resolveStemConnectorPath({
+    stemFromX: toggle.stemFromX,
+    stemFromY: toggle.stemFromY,
+    x: toggle.x,
+    y: toggle.y,
+    width: toggle.width,
+    attachY: Math.round(toggle.y + toggle.height / 2),
+  });
   const hitWidth = Math.max(toggle.width, MIN_SVG_TOUCH_TARGET);
   const hitHeight = Math.max(toggle.height, MIN_SVG_TOUCH_TARGET);
   const hitX = (toggle.width - hitWidth) / 2;
@@ -483,18 +382,14 @@ export const SiblingToggleItem: React.FC<{
           onToggle(toggle.unionId);
         }}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault();
+          handleSvgButtonKeyDown(e, () => {
             onToggle(toggle.unionId);
-          } else if (e.key === ' ') {
-            e.preventDefault();
-          }
+          });
         }}
         onKeyUp={(e) => {
-          if (e.key === ' ') {
-            e.preventDefault();
+          handleSvgButtonKeyUp(e, () => {
             onToggle(toggle.unionId);
-          }
+          });
         }}
       >
         <title>{toggleLabels.ariaLabel}</title>

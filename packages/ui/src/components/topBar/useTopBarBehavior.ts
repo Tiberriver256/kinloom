@@ -1,0 +1,509 @@
+import type React from 'react';
+import { useEffect, useLayoutEffect } from 'react';
+
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+
+export const MOBILE_TOPBAR_AUTOHIDE_MAX_WIDTH = 1023;
+const TOPBAR_HIDE_MIN_SCROLL_Y = 140;
+const TOPBAR_REVEAL_TOP_Y = 32;
+const TOPBAR_HIDE_DELTA_PX = 18;
+const TOPBAR_REVEAL_DELTA_PX = 12;
+const TOPBAR_BOTTOM_BOUNCE_GUARD_PX = 24;
+
+export interface TopBarScrollTracker {
+  lastScrollY: number;
+  directionAnchorY: number;
+  lastDirection: 1 | -1 | 0;
+}
+
+export function getVisibleMenuControls(container: HTMLElement | null): HTMLElement[] {
+  if (!container) {
+    return [];
+  }
+  return [...container.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), summary')].filter(
+    (el) => {
+      if (el.closest('details:not([open])') && el.tagName !== 'SUMMARY') {
+        return false;
+      }
+      if (typeof window !== 'undefined') {
+        const cs = window.getComputedStyle(el);
+        if (cs.display === 'none' || cs.visibility === 'hidden') {
+          return false;
+        }
+        const parentLi = el.closest('li');
+        if (parentLi && window.getComputedStyle(parentLi).display === 'none') {
+          return false;
+        }
+      }
+      return true;
+    }
+  );
+}
+
+export function isFocusVisibleElement(el: EventTarget | null): boolean {
+  if (!(el instanceof HTMLElement)) {
+    return false;
+  }
+  try {
+    return el.matches(':focus-visible');
+  } catch {
+    return false;
+  }
+}
+
+export function useTopBarHeightSync(headerRef: React.RefObject<HTMLElement | null>): void {
+  useIsomorphicLayoutEffect(() => {
+    const headerEl = headerRef.current;
+    if (!headerEl || typeof window === 'undefined') {
+      return undefined;
+    }
+    let cancelled = false;
+    const syncTopbarHeight = (): void => {
+      if (cancelled) {
+        return;
+      }
+      const measured = Math.floor(headerEl.getBoundingClientRect().height);
+      if (measured > 0) {
+        document.documentElement.style.setProperty('--topbar-height', `${measured}px`);
+      }
+    };
+    syncTopbarHeight();
+    void document.fonts?.ready?.then(syncTopbarHeight);
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', syncTopbarHeight);
+      return (): void => {
+        cancelled = true;
+        window.removeEventListener('resize', syncTopbarHeight);
+      };
+    }
+    const observer = new ResizeObserver(syncTopbarHeight);
+    observer.observe(headerEl);
+    return (): void => {
+      cancelled = true;
+      observer.disconnect();
+    };
+  }, [headerRef]);
+}
+
+function resetTracker(tracker: TopBarScrollTracker, scrollY: number): void {
+  tracker.lastScrollY = scrollY;
+  tracker.directionAnchorY = scrollY;
+  tracker.lastDirection = 0;
+}
+
+const KEYBOARD_NAV_KEYS = new Set(['Tab', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Enter', ' ']);
+
+function evaluateMobileTopBarScroll(params: {
+  tracker: TopBarScrollTracker;
+  hadOpenDialogRef: { current: boolean };
+  lastInteractionWasKeyboardRef: React.RefObject<boolean>;
+  setIsMobileViewport: (mobile: boolean) => void;
+  setTopbarHidden: (hidden: boolean) => void;
+  setHeaderFocused: (focused: boolean) => void;
+}): void {
+  const {
+    tracker,
+    hadOpenDialogRef,
+    lastInteractionWasKeyboardRef,
+    setIsMobileViewport,
+    setTopbarHidden,
+    setHeaderFocused,
+  } = params;
+
+  const scrollY = Math.max(0, window.scrollY);
+  const mobileNow = window.innerWidth <= MOBILE_TOPBAR_AUTOHIDE_MAX_WIDTH;
+  setIsMobileViewport(mobileNow);
+
+  if (!mobileNow) {
+    setTopbarHidden(false);
+    resetTracker(tracker, scrollY);
+    return;
+  }
+
+  const hasOpenDialog = Boolean(
+    document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]') ||
+      document.body.style.position === 'fixed'
+  );
+  if (hasOpenDialog) {
+    hadOpenDialogRef.current = true;
+    resetTracker(tracker, scrollY);
+    return;
+  }
+  if (hadOpenDialogRef.current) {
+    hadOpenDialogRef.current = false;
+    resetTracker(tracker, scrollY);
+    if (!lastInteractionWasKeyboardRef.current) {
+      setHeaderFocused(false);
+    }
+    return;
+  }
+
+  const jumpSentinel = document.querySelector<HTMLElement>(
+    '[data-jump-strip-sentinel="true"], [data-sticky-subbar-sentinel="true"]'
+  );
+  const jumpSentinelTop = jumpSentinel ? jumpSentinel.getBoundingClientRect().top : null;
+  if (scrollY <= TOPBAR_REVEAL_TOP_Y || (jumpSentinelTop !== null && jumpSentinelTop > 0)) {
+    setTopbarHidden(false);
+    resetTracker(tracker, scrollY);
+    return;
+  }
+
+  const maxScrollY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+  if (maxScrollY > TOPBAR_HIDE_MIN_SCROLL_Y && scrollY >= maxScrollY - TOPBAR_BOTTOM_BOUNCE_GUARD_PX) {
+    tracker.lastScrollY = scrollY;
+    return;
+  }
+
+  const stepDelta = scrollY - tracker.lastScrollY;
+  if (stepDelta === 0) {
+    return;
+  }
+
+  const direction: 1 | -1 = stepDelta > 0 ? 1 : -1;
+  if (direction !== tracker.lastDirection) {
+    tracker.lastDirection = direction;
+    tracker.directionAnchorY = tracker.lastScrollY;
+  }
+
+  const cumulativeDelta = scrollY - tracker.directionAnchorY;
+  const canHideAtPosition =
+    jumpSentinelTop !== null ? jumpSentinelTop <= 0 : scrollY > TOPBAR_HIDE_MIN_SCROLL_Y;
+  if (direction === 1 && canHideAtPosition && cumulativeDelta >= TOPBAR_HIDE_DELTA_PX) {
+    if (!lastInteractionWasKeyboardRef.current) {
+      setHeaderFocused(false);
+    }
+    setTopbarHidden(true);
+    tracker.directionAnchorY = scrollY;
+  } else if (direction === -1 && cumulativeDelta <= -TOPBAR_REVEAL_DELTA_PX) {
+    setTopbarHidden(false);
+    tracker.directionAnchorY = scrollY;
+  }
+
+  tracker.lastScrollY = scrollY;
+}
+
+export function useTopBarScrollAutoHide(params: {
+  scrollTrackerRef: React.RefObject<TopBarScrollTracker>;
+  lastInteractionWasKeyboardRef: React.RefObject<boolean>;
+  setIsMobileViewport: (mobile: boolean) => void;
+  setTopbarHidden: (hidden: boolean) => void;
+  setHeaderFocused: (focused: boolean) => void;
+}): void {
+  const {
+    scrollTrackerRef,
+    lastInteractionWasKeyboardRef,
+    setIsMobileViewport,
+    setTopbarHidden,
+    setHeaderFocused,
+  } = params;
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return undefined;
+    }
+    resetTracker(scrollTrackerRef.current, Math.max(0, window.scrollY));
+    const hadOpenDialogRef = { current: false };
+    let pendingFrame = false;
+    let rafId: number | null = null;
+
+    const markPointer = (): void => {
+      lastInteractionWasKeyboardRef.current = false;
+    };
+    const markKeyboard = (event: KeyboardEvent): void => {
+      if (KEYBOARD_NAV_KEYS.has(event.key)) {
+        lastInteractionWasKeyboardRef.current = true;
+      }
+    };
+    const evaluateScroll = (): void => {
+      pendingFrame = false;
+      rafId = null;
+      evaluateMobileTopBarScroll({
+        tracker: scrollTrackerRef.current,
+        hadOpenDialogRef,
+        lastInteractionWasKeyboardRef,
+        setIsMobileViewport,
+        setTopbarHidden,
+        setHeaderFocused,
+      });
+    };
+    const scheduleEvaluate = (): void => {
+      if (pendingFrame) {
+        return;
+      }
+      pendingFrame = true;
+      const id = window.requestAnimationFrame(evaluateScroll);
+      if (pendingFrame) {
+        rafId = id;
+      }
+    };
+
+    evaluateScroll();
+    document.addEventListener('pointerdown', markPointer, { capture: true, passive: true });
+    document.addEventListener('touchstart', markPointer, { capture: true, passive: true });
+    document.addEventListener('keydown', markKeyboard, { capture: true });
+    window.addEventListener('scroll', scheduleEvaluate, { passive: true });
+    window.addEventListener('resize', scheduleEvaluate, { passive: true });
+    return (): void => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+      document.removeEventListener('pointerdown', markPointer, { capture: true });
+      document.removeEventListener('touchstart', markPointer, { capture: true });
+      document.removeEventListener('keydown', markKeyboard, { capture: true });
+      window.removeEventListener('scroll', scheduleEvaluate);
+      window.removeEventListener('resize', scheduleEvaluate);
+    };
+  }, [
+    scrollTrackerRef,
+    lastInteractionWasKeyboardRef,
+    setIsMobileViewport,
+    setTopbarHidden,
+    setHeaderFocused,
+  ]);
+}
+
+export function useTopBarVisibleOffsetCss(effectiveHidden: boolean): void {
+  useIsomorphicLayoutEffect(() => {
+    if (typeof document === 'undefined') {
+      return undefined;
+    }
+    const root = document.documentElement;
+    root.dataset['topbarHidden'] = effectiveHidden ? 'true' : 'false';
+    root.style.setProperty('--topbar-visible-offset', effectiveHidden ? '0px' : 'var(--topbar-height)');
+    return (): void => {
+      root.dataset['topbarHidden'] = 'false';
+      root.style.setProperty('--topbar-visible-offset', 'var(--topbar-height)');
+    };
+  }, [effectiveHidden]);
+}
+
+export function useCanvasChromeCollapse(params: {
+  canvasChromeCollapsible: boolean;
+  effectiveHidden: boolean;
+  isOverlayOrMenuOpen: boolean;
+  lastInteractionWasKeyboardRef: React.RefObject<boolean>;
+  setHeaderFocused: (focused: boolean) => void;
+  setTopbarHidden: (hidden: boolean) => void;
+}): void {
+  const {
+    canvasChromeCollapsible,
+    effectiveHidden,
+    isOverlayOrMenuOpen,
+    lastInteractionWasKeyboardRef,
+    setHeaderFocused,
+    setTopbarHidden,
+  } = params;
+
+  useEffect(() => {
+    if (!canvasChromeCollapsible || typeof window === 'undefined') {
+      return undefined;
+    }
+    const handleCanvasInteract = (): void => {
+      if (window.innerWidth > MOBILE_TOPBAR_AUTOHIDE_MAX_WIDTH || isOverlayOrMenuOpen) {
+        return;
+      }
+      if (!lastInteractionWasKeyboardRef.current) {
+        setHeaderFocused(false);
+      }
+      setTopbarHidden(true);
+    };
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape' && effectiveHidden && !isOverlayOrMenuOpen) {
+        setTopbarHidden(false);
+      }
+    };
+    window.addEventListener('kinloom:canvas-interact', handleCanvasInteract);
+    window.addEventListener('keydown', handleKeyDown);
+    return (): void => {
+      window.removeEventListener('kinloom:canvas-interact', handleCanvasInteract);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [
+    canvasChromeCollapsible,
+    effectiveHidden,
+    isOverlayOrMenuOpen,
+    lastInteractionWasKeyboardRef,
+    setHeaderFocused,
+    setTopbarHidden,
+  ]);
+}
+
+export function useHeaderFocusTracking(
+  headerRef: React.RefObject<HTMLElement | null>,
+  lastInteractionWasKeyboardRef: React.RefObject<boolean>,
+  setHeaderFocused: (focused: boolean) => void
+): void {
+  useEffect(() => {
+    const headerEl = headerRef.current;
+    if (!headerEl) {
+      return undefined;
+    }
+    const handleFocusIn = (event: FocusEvent): void => {
+      setHeaderFocused(lastInteractionWasKeyboardRef.current && isFocusVisibleElement(event.target));
+    };
+    const handleFocusOut = (event: FocusEvent): void => {
+      const next = event.relatedTarget as Node | null;
+      if (!headerEl.contains(next)) {
+        setHeaderFocused(false);
+      } else {
+        setHeaderFocused(lastInteractionWasKeyboardRef.current && isFocusVisibleElement(next));
+      }
+    };
+    headerEl.addEventListener('focusin', handleFocusIn);
+    headerEl.addEventListener('focusout', handleFocusOut);
+    return (): void => {
+      headerEl.removeEventListener('focusin', handleFocusIn);
+      headerEl.removeEventListener('focusout', handleFocusOut);
+    };
+  }, [headerRef, lastInteractionWasKeyboardRef, setHeaderFocused]);
+}
+
+export function useOverlayCloseFocusReset(params: {
+  isOverlayOrMenuOpen: boolean;
+  wasOverlayOpenRef: React.RefObject<boolean>;
+  scrollTrackerRef: React.RefObject<TopBarScrollTracker>;
+  headerRef: React.RefObject<HTMLElement | null>;
+  lastInteractionWasKeyboardRef: React.RefObject<boolean>;
+  setHeaderFocused: (focused: boolean) => void;
+}): void {
+  const {
+    isOverlayOrMenuOpen,
+    wasOverlayOpenRef,
+    scrollTrackerRef,
+    headerRef,
+    lastInteractionWasKeyboardRef,
+    setHeaderFocused,
+  } = params;
+
+  useEffect(() => {
+    const wasOpen = wasOverlayOpenRef.current;
+    wasOverlayOpenRef.current = isOverlayOrMenuOpen;
+    if (isOverlayOrMenuOpen) {
+      return;
+    }
+    if (wasOpen && typeof window !== 'undefined') {
+      resetTracker(scrollTrackerRef.current, Math.max(0, window.scrollY));
+    }
+    const headerEl = headerRef.current;
+    if (!headerEl) {
+      return;
+    }
+    const active = document.activeElement;
+    const keepFocus =
+      lastInteractionWasKeyboardRef.current && headerEl.contains(active) && isFocusVisibleElement(active);
+    if (!keepFocus) {
+      if (
+        wasOpen &&
+        !lastInteractionWasKeyboardRef.current &&
+        active instanceof HTMLElement &&
+        headerEl.contains(active)
+      ) {
+        active.blur();
+      }
+      setHeaderFocused(false);
+    }
+  }, [
+    isOverlayOrMenuOpen,
+    wasOverlayOpenRef,
+    scrollTrackerRef,
+    headerRef,
+    lastInteractionWasKeyboardRef,
+    setHeaderFocused,
+  ]);
+}
+
+function focusNextMenuItem(items: readonly HTMLElement[], key: string): void {
+  if (items.length === 0) {
+    return;
+  }
+  const activeIdx = items.indexOf(document.activeElement as HTMLElement);
+  const delta = key === 'ArrowDown' ? 1 : -1;
+  const nextIdx = activeIdx === -1 ? 0 : (activeIdx + delta + items.length) % items.length;
+  items[nextIdx]?.focus();
+}
+
+export function useDropdownMenuDismiss(params: {
+  open: boolean;
+  onClose: () => void;
+  containerRef: React.RefObject<HTMLElement | null>;
+  dropdownRef: React.RefObject<HTMLElement | null>;
+  triggerRef: React.RefObject<HTMLButtonElement | null>;
+  itemSelector?: string;
+  preventScrollFocus?: boolean;
+  ignoreMobileScrim?: boolean;
+  onOutsideDismiss?: () => void;
+}): void {
+  const {
+    open,
+    onClose,
+    containerRef,
+    dropdownRef,
+    triggerRef,
+    itemSelector,
+    preventScrollFocus = false,
+    ignoreMobileScrim = false,
+    onOutsideDismiss,
+  } = params;
+
+  useEffect(() => {
+    if (!open) {
+      return undefined;
+    }
+    const queryItems = (): HTMLElement[] =>
+      itemSelector
+        ? [...(dropdownRef.current?.querySelectorAll<HTMLElement>(itemSelector) ?? [])]
+        : getVisibleMenuControls(dropdownRef.current);
+
+    queryItems()[0]?.focus(preventScrollFocus ? { preventScroll: true } : undefined);
+
+    const onPointerDown = (event: PointerEvent): void => {
+      const target = event.target;
+      if (
+        ignoreMobileScrim &&
+        target instanceof Element &&
+        target.closest('[data-testid="mobile-menu-scrim"]')
+      ) {
+        return;
+      }
+      const inContainer = Boolean(containerRef.current?.contains(target as Node));
+      const inDropdown = Boolean(dropdownRef.current?.contains(target as Node));
+      if (!inContainer && !inDropdown) {
+        onClose();
+        onOutsideDismiss?.();
+      }
+    };
+
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+        triggerRef.current?.focus(preventScrollFocus ? { preventScroll: true } : undefined);
+        return;
+      }
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        const items = queryItems();
+        if (items.length > 0) {
+          event.preventDefault();
+          focusNextMenuItem(items, event.key);
+        }
+      }
+    };
+
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return (): void => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [
+    open,
+    onClose,
+    containerRef,
+    dropdownRef,
+    triggerRef,
+    itemSelector,
+    preventScrollFocus,
+    ignoreMobileScrim,
+    onOutsideDismiss,
+  ]);
+}

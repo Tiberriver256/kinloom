@@ -1,14 +1,11 @@
 import type { ArchiveBundle, MediaItem, Narrative, Person, Place, SourceRecord } from '@kinloom/core';
-import { formatPublicCitation, orderNarrativeSources } from '@kinloom/core';
 import type React from 'react';
-import { ArchivalMarkdown, formatNarrativeDateSpan } from '../../components/ArchivalMarkdown.js';
-import atomStyles from '../../components/Atoms.module.css';
 import { FolioMarginaliaToggle, useMarginaliaPreference } from '../../components/FolioMarginalia.js';
 import { useOptionalArchiveData } from '../../context/ArchiveDataContext.js';
 import { useArchiveUi } from '../../context/ArchiveUiContext.js';
-import { cx, joinClasses } from '../../lib/cx.js';
-import { PluginSlot } from '../../plugins/PluginContext.js';
+import { cx } from '../../lib/cx.js';
 import controlStyles from '../../styles/Controls.module.css';
+import { getShowMoreNarrativesLabel, PersonNarrativeEntry } from './PersonNarrativeEntry.js';
 import narrativeStyles from './PersonNarratives.module.css';
 
 export interface PersonNarrativesSectionProps {
@@ -87,161 +84,31 @@ export const PersonNarrativesSection: React.FC<PersonNarrativesSectionProps> = (
       </div>
 
       <div className={cx(narrativeStyles, 'person-biography-list')}>
-        {visibleItems.map((narrative) => {
-          const isLong = isBiography ? narrative.body_md.trim().length > 560 : true;
-          const isExpanded = expandedNarrativeIds.has(narrative.id);
-          const sourcesOpen = expandedSourceNarrativeIds.has(narrative.id);
-          const dateLabel = formatNarrativeDateSpan(narrative.date_edtf);
-          const orderedSources = orderNarrativeSources(
-            narrative.body_md,
-            narrative.source_ids ?? [],
-            sourcesById
-          );
-          const hasMarginalia = marginaliaEnabled && orderedSources.length > 0 && (isBiography || isExpanded);
-
-          return (
-            <article
-              key={narrative.id}
-              className={cx(
-                narrativeStyles,
-                `${isBiography ? 'person-biography-entry' : 'person-biography-entry person-family-story-entry'}${hasMarginalia ? ' has-marginalia' : ''}`
-              )}
-            >
-              <div className={cx(narrativeStyles, 'person-biography-entry-head')}>
-                <h3>{narrative.title}</h3>
-                {dateLabel && !narrative.title.includes(dateLabel) && (
-                  <span className={cx(narrativeStyles, 'person-biography-date')}>{dateLabel}</span>
-                )}
-              </div>
-
-              {narrative.summary && (
-                <p className={cx(narrativeStyles, 'person-biography-summary')}>{narrative.summary}</p>
-              )}
-
-              <PluginSlot name="narrativeHeader" person={person} narrative={narrative} />
-
-              {(isBiography || isExpanded) && (
-                <div
-                  className={cx(
-                    narrativeStyles,
-                    isBiography
-                      ? `person-biography-body ${isLong && !isExpanded ? 'is-collapsed' : ''}`
-                      : 'person-biography-body'
-                  )}
-                  onFocusCapture={(e) => {
-                    if (!isBiography || !isLong || isExpanded) {
-                      return;
-                    }
-                    const target = e.target;
-                    if (target instanceof HTMLElement) {
-                      const containerRect = e.currentTarget.getBoundingClientRect();
-                      const targetRect = target.getBoundingClientRect();
-                      if (targetRect.bottom > containerRect.bottom - 4) {
-                        onToggleNarrativeBody(narrative.id);
-                      }
-                    }
-                  }}
-                >
-                  <ArchivalMarkdown
-                    markdown={narrative.body_md}
-                    sourcesById={sourcesById}
-                    mediaItems={bundle.media}
-                    events={bundle.events}
-                    subjectPersonId={person.id}
-                    peopleById={peopleById}
-                    placesById={placesById}
-                    linkedPersonIds={narrative.person_ids}
-                    linkedPlaceIds={narrative.place_ids}
-                    narrativeSourceIds={narrative.source_ids}
-                    readableSourceIds={archiveData?.readableSourceIds}
-                    marginaliaMode={hasMarginalia ? 'folio' : 'off'}
-                    baseUrl={baseUrl}
-                    onInspectSource={onInspectSource}
-                    onReadSource={(sourceId) => {
-                      openSourceReader({ sourceId });
-                    }}
-                    onOpenMedia={onOpenMedia}
-                    resolveMediaUrl={resolveMediaUrl}
-                  />
-                </div>
-              )}
-
-              {(!isBiography || isLong || orderedSources.length > 0) && (
-                <div className={cx(narrativeStyles, 'person-biography-actions print-hide')}>
-                  {(!isBiography || isLong) && (
-                    <button
-                      type="button"
-                      className={joinClasses(
-                        cx(atomStyles, 'ink-inline-btn'),
-                        cx(narrativeStyles, 'person-biography-toggle')
-                      )}
-                      aria-expanded={isExpanded}
-                      onClick={() => {
-                        onToggleNarrativeBody(narrative.id);
-                      }}
-                    >
-                      {isBiography
-                        ? isExpanded
-                          ? 'Show less'
-                          : 'Read full biography'
-                        : isExpanded
-                          ? 'Hide story'
-                          : 'Read story'}
-                    </button>
-                  )}
-
-                  {orderedSources.length > 0 && (
-                    <button
-                      type="button"
-                      className={cx(narrativeStyles, 'person-biography-sources-toggle')}
-                      aria-expanded={sourcesOpen}
-                      onClick={() => {
-                        onToggleNarrativeSources(narrative.id);
-                      }}
-                    >
-                      <span>Sources ({orderedSources.length})</span>
-                      <span className={cx(narrativeStyles, 'person-biography-chevron')} aria-hidden="true">
-                        {sourcesOpen ? '▾' : '▸'}
-                      </span>
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {orderedSources.length > 0 && (
-                <div
-                  className={cx(
-                    narrativeStyles,
-                    `person-biography-sources${sourcesOpen ? '' : ' is-collapsed-screen'}`
-                  )}
-                >
-                  <ul className={cx(narrativeStyles, 'person-biography-source-list')}>
-                    {orderedSources.map(({ source: src, footnoteNumber }) => (
-                      <li key={src.id}>
-                        <button
-                          type="button"
-                          className={cx(narrativeStyles, 'person-biography-source-btn')}
-                          onClick={() => {
-                            onInspectSource(src.id);
-                          }}
-                        >
-                          {footnoteNumber !== null && (
-                            <span className={cx(narrativeStyles, 'person-biography-source-num')}>
-                              [{footnoteNumber}]
-                            </span>
-                          )}
-                          <span className={cx(narrativeStyles, 'person-biography-source-text')}>
-                            {formatPublicCitation(src.citation)}
-                          </span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </article>
-          );
-        })}
+        {visibleItems.map((narrative) => (
+          <PersonNarrativeEntry
+            key={narrative.id}
+            narrative={narrative}
+            isBiography={isBiography}
+            isExpanded={expandedNarrativeIds.has(narrative.id)}
+            sourcesOpen={expandedSourceNarrativeIds.has(narrative.id)}
+            marginaliaEnabled={marginaliaEnabled}
+            readableSourceIds={archiveData?.readableSourceIds}
+            person={person}
+            bundle={bundle}
+            peopleById={peopleById}
+            placesById={placesById}
+            sourcesById={sourcesById}
+            baseUrl={baseUrl}
+            onToggleNarrativeBody={onToggleNarrativeBody}
+            onToggleNarrativeSources={onToggleNarrativeSources}
+            onInspectSource={onInspectSource}
+            onReadSource={(sourceId) => {
+              openSourceReader({ sourceId });
+            }}
+            onOpenMedia={onOpenMedia}
+            resolveMediaUrl={resolveMediaUrl}
+          />
+        ))}
       </div>
 
       {hiddenCount > 0 && (
@@ -252,13 +119,7 @@ export const PersonNarrativesSection: React.FC<PersonNarrativesSectionProps> = (
             aria-expanded={showAll}
             onClick={onToggleShowAll}
           >
-            {isBiography
-              ? showAll
-                ? 'Show fewer biographies'
-                : `Read ${hiddenCount} more ${hiddenCount === 1 ? 'biography' : 'biographies'}`
-              : showAll
-                ? 'Show fewer family stories'
-                : `Show ${hiddenCount} more family ${hiddenCount === 1 ? 'story' : 'stories'}`}
+            {getShowMoreNarrativesLabel(isBiography, showAll, hiddenCount)}
           </button>
         </div>
       )}

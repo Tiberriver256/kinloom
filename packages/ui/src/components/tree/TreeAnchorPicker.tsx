@@ -4,8 +4,11 @@ import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useStat
 import type { TreeSearchCandidate } from '../../lib/archivalTreeModel.js';
 import { cx } from '../../lib/cx.js';
 import { searchNavNext, searchNavPrev, searchNavReset } from '../../lib/searchNavigation.js';
-import { formatTreeCardName } from '../../lib/treeNodeDisplay.js';
-import { TREE_GENERATION_DEPTH_OPTIONS } from '../../pages/tree/treePageHelpers.js';
+import {
+  buildAnchorDisplayLabels,
+  buildDepthOptions,
+  TreeAnchorPickerPopover,
+} from './TreeAnchorPickerPopover.js';
 import treeToolbarStyles from './TreeToolbar.module.css';
 
 export interface TreeAnchorPickerProps {
@@ -18,6 +21,46 @@ export interface TreeAnchorPickerProps {
   readonly maxGenerations?: number | null | undefined;
   readonly onMaxGenerationsChange?: ((nextDepth: number | null) => void) | undefined;
   readonly onOpenChange?: ((open: boolean) => void) | undefined;
+}
+
+function handleAnchorPickerKeyDown(params: {
+  readonly e: React.KeyboardEvent<HTMLInputElement>;
+  readonly candidatesCount: number;
+  readonly activeCandidate: TreeSearchCandidate | undefined;
+  readonly query: string;
+  readonly setActiveIdx: React.Dispatch<React.SetStateAction<number>>;
+  readonly commitAnchor: (person: Person) => void;
+  readonly onQueryChange: (nextQuery: string) => void;
+  readonly onCloseToTrigger: () => void;
+}): void {
+  const {
+    e,
+    candidatesCount,
+    activeCandidate,
+    query,
+    setActiveIdx,
+    commitAnchor,
+    onQueryChange,
+    onCloseToTrigger,
+  } = params;
+  if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    setActiveIdx((i) => searchNavNext(i, candidatesCount));
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    setActiveIdx((i) => searchNavPrev(i));
+  } else if (e.key === 'Enter' && activeCandidate) {
+    e.preventDefault();
+    commitAnchor(activeCandidate.person);
+  } else if (e.key === 'Escape') {
+    e.preventDefault();
+    e.stopPropagation();
+    if (query.length > 0) {
+      onQueryChange('');
+    } else {
+      onCloseToTrigger();
+    }
+  }
 }
 
 export const TreeAnchorPicker: React.FC<TreeAnchorPickerProps> = ({
@@ -115,43 +158,26 @@ export const TreeAnchorPicker: React.FC<TreeAnchorPickerProps> = ({
   };
 
   const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>): void => {
-    if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      setActiveIdx((i) => searchNavNext(i, candidates.length));
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      setActiveIdx((i) => searchNavPrev(i));
-    } else if (e.key === 'Enter' && activeCandidate) {
-      e.preventDefault();
-      commitAnchor(activeCandidate.person);
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      if (query.length > 0) {
-        onQueryChange('');
-      } else {
+    handleAnchorPickerKeyDown({
+      e,
+      candidatesCount: candidates.length,
+      activeCandidate,
+      query,
+      setActiveIdx,
+      commitAnchor,
+      onQueryChange,
+      onCloseToTrigger: () => {
         setOpenState(false);
         triggerRef.current?.focus();
-      }
-    }
+      },
+    });
   };
 
-  const hasCustomState = activeAnchor !== null || maxGenerations !== null;
-  const baseAnchorLabel = activeAnchor ? formatTreeCardName(activeAnchor.full_name, 18) : 'Default';
-  const displayAnchorLabel =
-    maxGenerations !== null ? `${baseAnchorLabel} · ${maxGenerations}\u00A0gen` : baseAnchorLabel;
-  const triggerAriaLabel = activeAnchor
-    ? `Trace from: ${activeAnchor.full_name}${maxGenerations !== null ? ` (${maxGenerations} generations)` : ''}. Select focal person`
-    : `Trace from: Default${maxGenerations !== null ? ` (${maxGenerations} generations)` : ''}. Select focal person`;
-
-  const depthOptions = useMemo(() => {
-    const base: number[] = [...TREE_GENERATION_DEPTH_OPTIONS];
-    if (maxGenerations !== null && !base.includes(maxGenerations)) {
-      base.push(maxGenerations);
-      base.sort((a, b) => a - b);
-    }
-    return base;
-  }, [maxGenerations]);
+  const { hasCustomState, displayAnchorLabel, triggerAriaLabel } = buildAnchorDisplayLabels(
+    activeAnchor,
+    maxGenerations
+  );
+  const depthOptions = useMemo(() => buildDepthOptions(maxGenerations), [maxGenerations]);
 
   return (
     <div
@@ -201,155 +227,25 @@ export const TreeAnchorPicker: React.FC<TreeAnchorPickerProps> = ({
       </div>
 
       {isOpen && (
-        <dialog
-          id={popoverId}
-          open
-          aria-label="Select focal person to trace ancestors from"
-          className={cx(treeToolbarStyles, 'tree-search-popover tree-anchor-popover')}
-          style={{ padding: 0, margin: 0, color: 'inherit' }}
-        >
-          <div className={cx(treeToolbarStyles, 'tree-anchor-popover-header')}>
-            <label htmlFor={inputId} className={'visually-hidden'}>
-              Trace ancestors from person
-            </label>
-            <input
-              ref={inputRef}
-              id={inputId}
-              type="search"
-              role="combobox"
-              className={cx(treeToolbarStyles, 'tree-anchor-search-input')}
-              placeholder="Trace ancestors from…"
-              value={query}
-              spellCheck={false}
-              autoComplete="off"
-              aria-autocomplete="list"
-              aria-expanded={true}
-              aria-controls={listboxId}
-              aria-activedescendant={activeOptionId}
-              onChange={(e) => {
-                onQueryChange(e.target.value);
-              }}
-              onKeyDown={handleInputKeyDown}
-            />
-
-            {onMaxGenerationsChange && (
-              <div className={cx(treeToolbarStyles, 'tree-depth-row')}>
-                <span className={cx(treeToolbarStyles, 'tree-depth-label')}>Depth</span>
-                <div
-                  className={cx(treeToolbarStyles, 'tree-segmented tree-depth-segmented')}
-                  role="group"
-                  aria-label="Generation depth"
-                >
-                  <button
-                    type="button"
-                    className={cx(
-                      treeToolbarStyles,
-                      `tree-depth-btn${maxGenerations === null ? ' active' : ''}`
-                    )}
-                    aria-pressed={maxGenerations === null}
-                    onClick={() => {
-                      onMaxGenerationsChange(null);
-                    }}
-                  >
-                    All
-                  </button>
-                  {depthOptions.map((depth) => (
-                    <button
-                      key={depth}
-                      type="button"
-                      className={cx(
-                        treeToolbarStyles,
-                        `tree-depth-btn${maxGenerations === depth ? ' active' : ''}`
-                      )}
-                      aria-pressed={maxGenerations === depth}
-                      onClick={() => {
-                        onMaxGenerationsChange(depth);
-                      }}
-                    >
-                      {depth} gen
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {activeAnchor && (
-              <button
-                type="button"
-                className={cx(treeToolbarStyles, 'tree-anchor-popover-reset')}
-                onClick={commitReset}
-              >
-                Reset to default
-              </button>
-            )}
-          </div>
-
-          <div
-            id={listboxId}
-            role="listbox"
-            aria-label="Focal person candidates"
-            className={cx(treeToolbarStyles, 'tree-search-listbox')}
-          >
-            {candidates.length === 0 ? (
-              <div className={cx(treeToolbarStyles, 'tree-search-empty')}>
-                No matching people for “{query.trim()}”.
-              </div>
-            ) : (
-              candidates.map((candidate, idx) => {
-                const isActive = idx === clampedActiveIdx;
-                const isCurrentAnchor = activeAnchor?.id === candidate.person.id;
-                const metaBits: string[] = [candidate.lifespanLabel];
-                if (candidate.genLabel) {
-                  metaBits.push(candidate.genLabel);
-                }
-                if (candidate.isOutsideCurrentBranch && candidate.branchLabel) {
-                  metaBits.push(candidate.branchLabel);
-                }
-                if (isCurrentAnchor) {
-                  metaBits.push('Spine anchor');
-                }
-
-                return (
-                  <button
-                    key={candidate.person.id}
-                    id={`${listboxId}-opt-${candidate.person.id}`}
-                    type="button"
-                    role="option"
-                    aria-selected={isActive}
-                    className={cx(
-                      treeToolbarStyles,
-                      `tree-search-option${isActive ? ' is-active' : ''}${isCurrentAnchor ? ' is-current-anchor' : ''}`
-                    )}
-                    onPointerEnter={(e) => {
-                      if (e.pointerType === 'mouse') {
-                        setActiveIdx(idx);
-                      }
-                    }}
-                    onMouseEnter={() => {
-                      if (
-                        typeof window === 'undefined' ||
-                        typeof window.matchMedia !== 'function' ||
-                        window.matchMedia('(hover: hover) and (pointer: fine)').matches
-                      ) {
-                        setActiveIdx(idx);
-                      }
-                    }}
-                    onClick={() => {
-                      commitAnchor(candidate.person);
-                    }}
-                  >
-                    <span className={cx(treeToolbarStyles, 'tree-search-option-name')}>
-                      {candidate.person.full_name}
-                    </span>
-                    <span className={cx(treeToolbarStyles, 'tree-search-option-meta')}>
-                      {metaBits.join(' · ')}
-                    </span>
-                  </button>
-                );
-              })
-            )}
-          </div>
-        </dialog>
+        <TreeAnchorPickerPopover
+          popoverId={popoverId}
+          inputId={inputId}
+          listboxId={listboxId}
+          inputRef={inputRef}
+          activeAnchor={activeAnchor}
+          query={query}
+          onQueryChange={onQueryChange}
+          onInputKeyDown={handleInputKeyDown}
+          activeOptionId={activeOptionId}
+          maxGenerations={maxGenerations}
+          depthOptions={depthOptions}
+          onMaxGenerationsChange={onMaxGenerationsChange}
+          candidates={candidates}
+          clampedActiveIdx={clampedActiveIdx}
+          onSetActiveIdx={setActiveIdx}
+          onCommitAnchor={commitAnchor}
+          onCommitReset={commitReset}
+        />
       )}
     </div>
   );

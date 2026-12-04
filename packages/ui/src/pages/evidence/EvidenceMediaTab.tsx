@@ -2,7 +2,6 @@ import type { MediaChecklistItem, MediaItem } from '@kinloom/core';
 import type React from 'react';
 import { useEffect, useEffectEvent, useRef } from 'react';
 import { Link } from 'react-router-dom';
-import { EmptyStateNotice } from '../../components/Atoms.js';
 import mediaGalleryStyles from '../../components/MediaGallery.module.css';
 import { MediaPlayer } from '../../components/MediaPlayer.js';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
@@ -13,28 +12,14 @@ import controlStyles from '../../styles/Controls.module.css';
 import layoutStyles from '../../styles/Layout.module.css';
 import overlayStyles from '../../styles/Overlays.module.css';
 import evidenceStyles from '../EvidencePage.module.css';
+import {
+  EvidenceMediaChecklist,
+  EvidenceMediaEmptyState,
+  EvidenceMediaGrid,
+  formatTombstoneCaption,
+} from './EvidenceMediaChecklist.js';
 import type { MediaKindFilter } from './evidenceViewModel.js';
 import { MEDIA_KIND_FILTER_ORDER } from './evidenceViewModel.js';
-
-const PRESERVED_CAPTION_ABBREV =
-  /\b(?:ca|n\.d|in|cm|mm|ft|U\.S|D\.C|Jr|Sr|Dr|St|p|pp|fol|no|vol|ed|rev|obv)\.$/;
-
-/**
- * Format museum tombstone captions per Getty/Met standards:
- * - Omit terminal period on incomplete-sentence captions (preserving abbreviations and multi-sentence captions)
- * - Use multiplication sign `×` for numeric dimensions and straight primes (`′`, `″`) for feet/inches
- */
-function formatTombstoneCaption(raw: string): string {
-  let text = raw
-    .trim()
-    .replace(/(\d)\s*[xX]\s*(\d)/g, '$1 × $2')
-    .replace(/(\d)[“”]/g, '$1″')
-    .replace(/(\d)[‘’]/g, '$1′');
-  if (text.endsWith('.') && !PRESERVED_CAPTION_ABBREV.test(text) && !/\.\s+[A-Z]/.test(text.slice(0, -1))) {
-    text = text.slice(0, -1);
-  }
-  return text;
-}
 
 export interface EvidenceMediaTabProps {
   readonly allMedia: readonly MediaItem[];
@@ -73,6 +58,7 @@ export const EvidenceMediaTab: React.FC<EvidenceMediaTabProps> = ({
 }) => {
   const mediaKindBarRef = useRef<HTMLDivElement | null>(null);
   const displayedMedia = filteredMedia.slice(0, mediaLimit);
+  const availableKinds = MEDIA_KIND_FILTER_ORDER.filter((k) => (mediaCountsByKind[k] || 0) > 0);
 
   useHorizontalScrollFade(
     mediaKindBarRef,
@@ -125,135 +111,40 @@ export const EvidenceMediaTab: React.FC<EvidenceMediaTabProps> = ({
           >
             {KINLOOM_VOCABULARY.evidence.allMediaItems} ({allMedia.length})
           </button>
-          {MEDIA_KIND_FILTER_ORDER.map((k) => {
-            const cnt = mediaCountsByKind[k] || 0;
-            if (cnt === 0) {
-              return null;
-            }
-            return (
-              <button
-                key={k}
-                type="button"
-                className={cx(controlStyles, `pill-btn ${mediaKindFilter === k ? 'active' : ''}`)}
-                onClick={() => {
-                  onMediaKindFilterChange(k);
-                }}
-              >
-                {MEDIA_KIND_LABELS[k]} ({cnt})
-              </button>
-            );
-          })}
+          {availableKinds.map((k) => (
+            <button
+              key={k}
+              type="button"
+              className={cx(controlStyles, `pill-btn ${mediaKindFilter === k ? 'active' : ''}`)}
+              onClick={() => {
+                onMediaKindFilterChange(k);
+              }}
+            >
+              {MEDIA_KIND_LABELS[k]} ({mediaCountsByKind[k] || 0})
+            </button>
+          ))}
         </div>
 
         {displayedMedia.length === 0 ? (
-          <EmptyStateNotice
-            eyebrow={allMedia.length === 0 ? 'Archival Media' : undefined}
-            title={
-              allMedia.length === 0
-                ? 'No archival scans or photographs yet'
-                : KINLOOM_VOCABULARY.evidence.mediaEmpty
-            }
-            body={
-              allMedia.length === 0
-                ? 'No photos or documents have been added yet. Portraits, family photographs, headstones, and document scans attached to deceased ancestors appear here.'
-                : 'Clear the category or search filter to view all archival scans and photographs.'
-            }
-            action={
-              mediaKindFilter !== 'all' || mediaQuery.trim() ? (
-                <button type="button" className={cx(controlStyles, 'pill-btn')} onClick={onClearMediaFilters}>
-                  Clear filters
-                </button>
-              ) : allMedia.length === 0 && canEdit ? (
-                <Link to="/" className={cx(controlStyles, 'pill-btn active')}>
-                  Upload scan from a profile
-                </Link>
-              ) : undefined
-            }
+          <EvidenceMediaEmptyState
+            allMediaCount={allMedia.length}
+            canEdit={canEdit}
+            mediaKindFilter={mediaKindFilter}
+            mediaQuery={mediaQuery}
+            onClearMediaFilters={onClearMediaFilters}
           />
         ) : (
-          <>
-            <div
-              className={joinClasses(
-                cx(mediaGalleryStyles, 'person-media-grid'),
-                cx(evidenceStyles, 'evidence-media-grid')
-              )}
-            >
-              {displayedMedia.map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  className={cx(mediaGalleryStyles, 'person-media-card')}
-                  onClick={() => {
-                    onOpenMediaItem(m);
-                  }}
-                >
-                  <div className={cx(mediaGalleryStyles, 'person-media-thumb-wrap')}>
-                    <MediaPlayer media={m} baseUrl={baseUrl} variant="preview" hideRedundantAlt />
-                    <span className={cx(mediaGalleryStyles, `media-kind-badge kind-${m.kind}`)}>
-                      {MEDIA_KIND_LABELS[m.kind] || m.kind}
-                    </span>
-                  </div>
-                  <div className={cx(mediaGalleryStyles, 'person-media-caption')}>
-                    {formatTombstoneCaption(m.caption)}
-                  </div>
-                </button>
-              ))}
-            </div>
-            {filteredMedia.length > displayedMedia.length && (
-              <div className={cx(evidenceStyles, 'evidence-media-load-more')}>
-                <button type="button" className={cx(controlStyles, 'pill-btn')} onClick={onLoadMoreMedia}>
-                  {KINLOOM_VOCABULARY.evidence.loadMoreMedia} ({filteredMedia.length - displayedMedia.length}{' '}
-                  remaining)
-                </button>
-              </div>
-            )}
-          </>
+          <EvidenceMediaGrid
+            displayedMedia={displayedMedia}
+            totalFilteredCount={filteredMedia.length}
+            baseUrl={baseUrl}
+            onLoadMoreMedia={onLoadMoreMedia}
+            onOpenMediaItem={onOpenMediaItem}
+          />
         )}
       </section>
 
-      {mediaChecklist.length > 0 && (
-        <section
-          className={joinClasses(cx(layoutStyles, 'place-map-box'), cx(evidenceStyles, 'evidence-media-box'))}
-        >
-          <h2 className={cx(evidenceStyles, 'evidence-media-heading')}>
-            Undigitized Photos &amp; Documents ({missingChecklistItems.length} missing of{' '}
-            {mediaChecklist.length} cataloged)
-          </h2>
-          <p className={cx(evidenceStyles, 'evidence-audit-lead')}>
-            Cataloged media attachments for deceased ancestors awaiting digitization.
-          </p>
-          {missingChecklistItems.length === 0 ? (
-            <p className={cx(evidenceStyles, 'evidence-checklist-done')}>
-              All cataloged deceased-ancestor archival photos have been digitized.
-            </p>
-          ) : (
-            <div className={cx(evidenceStyles, 'evidence-checklist-list')}>
-              {missingChecklistItems.map((item) => (
-                <div
-                  key={`${item.person_id}-${item.obje_xref}`}
-                  className={cx(evidenceStyles, 'evidence-source-row')}
-                >
-                  <div>
-                    <strong className={cx(evidenceStyles, 'evidence-checklist-title')}>{item.title}</strong>
-                    <div className={cx(evidenceStyles, 'evidence-checklist-meta')}>
-                      {item.person_name} ({item.lifespan}) · {item.media_type} · {item.form.toUpperCase()}
-                    </div>
-                  </div>
-                  <Link
-                    to={`/person/${item.person_slug}`}
-                    className={joinClasses(
-                      cx(controlStyles, 'pill-btn'),
-                      cx(evidenceStyles, 'evidence-checklist-link')
-                    )}
-                  >
-                    {KINLOOM_VOCABULARY.evidence.openProfileCta}
-                  </Link>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-      )}
+      <EvidenceMediaChecklist mediaChecklist={mediaChecklist} missingChecklistItems={missingChecklistItems} />
     </div>
   );
 };
