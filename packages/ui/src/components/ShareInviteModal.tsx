@@ -84,6 +84,20 @@ export const ShareInviteModal: React.FC<ShareInviteModalProps> = ({
     onClose,
   });
 
+  useEffect(() => {
+    if (!open || typeof document === 'undefined') {
+      return undefined;
+    }
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    const prevBodyOverflow = document.body.style.overflow;
+    document.documentElement.style.overflow = 'hidden';
+    document.body.style.overflow = 'hidden';
+    return (): void => {
+      document.documentElement.style.overflow = prevHtmlOverflow;
+      document.body.style.overflow = prevBodyOverflow;
+    };
+  }, [open]);
+
   const includeInvite = canMintInvite && !plainLinkOnly;
   const plainUrl = buildPlainUrl(mode === 'archive' ? '/' : targetPath);
   const effectiveUrl = includeInvite ? (inviteShareUrl ?? plainUrl) : plainUrl;

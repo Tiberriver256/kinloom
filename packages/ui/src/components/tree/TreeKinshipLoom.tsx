@@ -402,6 +402,7 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
   const scrollWrapRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const pointerInteractionRef = useRef<boolean>(false);
+  const pinchStateRef = useRef<{ initialDist: number; initialScale: number } | null>(null);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset transient hover/focus preview whenever selection changes
   useEffect(() => {
@@ -478,6 +479,33 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
   const visibleLabelIds = useMemo(() => {
     const ids = new Set<string>();
     const showAll = layout.nodes.length <= 24;
+    if (isCompactViewport && !showAll) {
+      if (activeTraceId && spotlight) {
+        ids.add(activeTraceId);
+        for (const pId of model.parentMap.get(activeTraceId) ?? []) {
+          ids.add(pId);
+        }
+        for (const sId of model.spouseMap.get(activeTraceId) ?? []) {
+          ids.add(sId);
+        }
+        for (const cId of (model.childMap.get(activeTraceId) ?? []).slice(0, 3)) {
+          ids.add(cId);
+        }
+        return ids;
+      }
+      if (focalPersonId) {
+        ids.add(focalPersonId);
+      }
+      const firstNode = layout.nodes[0];
+      const lastNode = layout.nodes.at(-1);
+      if (firstNode) {
+        ids.add(firstNode.person.id);
+      }
+      if (lastNode) {
+        ids.add(lastNode.person.id);
+      }
+      return ids;
+    }
     for (const node of layout.nodes) {
       const pid = node.person.id;
       const isLit = Boolean(spotlight?.highlightedPersonIds.has(pid));
@@ -488,7 +516,16 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
       }
     }
     return ids;
-  }, [layout.nodes, spotlight, activeTraceId, focalPersonId]);
+  }, [
+    layout.nodes,
+    spotlight,
+    activeTraceId,
+    focalPersonId,
+    isCompactViewport,
+    model.parentMap,
+    model.spouseMap,
+    model.childMap,
+  ]);
 
   const labelPlacements = useMemo(() => {
     const base = computeKinshipLoomLabelPlacements({
@@ -749,8 +786,57 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
         </div>
       </div>
 
+      {isCompactViewport && !activeTracePerson && (
+        <div className={cx(loomStyles, 'kinship-loom-mobile-legend')}>
+          <span>Tap a dot to trace</span>
+          <span className={cx(loomStyles, 'kinship-loom-legend-key')} aria-hidden="true">
+            <span>— Parent</span>
+            <span>┄ Spouse</span>
+          </span>
+        </div>
+      )}
+
       <div className={cx(loomStyles, 'kinship-loom-viewport')}>
-        <div ref={scrollWrapRef} className={cx(loomStyles, 'kinship-loom-canvas-wrap')}>
+        <div
+          ref={scrollWrapRef}
+          className={cx(loomStyles, 'kinship-loom-canvas-wrap')}
+          onTouchStart={(e) => {
+            if (e.touches.length === 2) {
+              const t0 = e.touches[0];
+              const t1 = e.touches[1];
+              if (t0 && t1) {
+                pinchStateRef.current = {
+                  initialDist: Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY),
+                  initialScale: effectiveRenderedScale,
+                };
+              }
+            }
+          }}
+          onTouchMove={(e) => {
+            const pinch = pinchStateRef.current;
+            if (pinch && e.touches.length === 2 && pinch.initialDist > 10) {
+              const t0 = e.touches[0];
+              const t1 = e.touches[1];
+              if (t0 && t1) {
+                const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+                const nextScale = Math.max(
+                  LOOM_MIN_ZOOM,
+                  Math.min(
+                    LOOM_MAX_ZOOM,
+                    Math.round(pinch.initialScale * (dist / pinch.initialDist) * 100) / 100
+                  )
+                );
+                setZoomMode('custom');
+                setZoomScale(nextScale);
+              }
+            }
+          }}
+          onTouchEnd={(e) => {
+            if (e.touches.length < 2) {
+              pinchStateRef.current = null;
+            }
+          }}
+        >
           <svg
             ref={svgRef}
             className={cx(

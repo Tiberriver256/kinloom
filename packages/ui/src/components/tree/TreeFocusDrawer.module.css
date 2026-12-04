@@ -458,6 +458,10 @@ aside.tree-focus-drawer.tree-focus-drawer-loom {
   }
 }
 
+.tree-focus-loom-bar-controls {
+  display: none;
+}
+
 @media (max-width: 639px) {
   aside.tree-focus-drawer,
   aside.tree-focus-drawer.tree-focus-drawer-diagram,
@@ -473,5 +477,100 @@ aside.tree-focus-drawer.tree-focus-drawer-loom {
     border-bottom: none;
     padding: 12px calc(14px + env(safe-area-inset-right, 0px)) calc(14px + env(safe-area-inset-bottom, 0px))
       calc(14px + env(safe-area-inset-left, 0px));
+  }
+
+  aside.tree-focus-drawer.tree-focus-drawer-loom .tree-focus-loom-bar-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  aside.tree-focus-drawer.tree-focus-drawer-loom .tree-focus-header,
+  aside.tree-focus-drawer.tree-focus-drawer-loom .tree-focus-identity {
+    display: none;
+  }
+
+  aside.tree-focus-drawer.tree-focus-drawer-loom.is-loom-compact {
+    padding: 8px calc(10px + env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px))
+      calc(10px + env(safe-area-inset-left, 0px));
+  }
+
+  aside.tree-focus-drawer.tree-focus-drawer-loom.is-loom-compact .tree-focus-breadcrumb,
+  aside.tree-focus-drawer.tree-focus-drawer-loom.is-loom-compact .tree-focus-meta,
+  aside.tree-focus-drawer.tree-focus-drawer-loom.is-loom-compact .tree-focus-actions {
+    display: none;
+  }
+
+  .tree-focus-loom-bar-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .tree-focus-loom-bar-person {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  .tree-focus-loom-bar-person .tree-focus-name {
+    font-size: var(--text-sm);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .tree-focus-loom-bar-person .tree-focus-dates {
+    font-size: var(--text-2xs);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .tree-focus-loom-bar-btns {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .tree-focus-loom-open-btn,
+  .tree-focus-loom-details-btn {
+    min-height: var(--control-height-touch);
+    padding: 0 8px;
+    font-size: var(--text-xs);
+    white-space: nowrap;
+  }
+
+  .tree-focus-loom-details-btn {
+    border: 1px solid var(--border-decorative);
+    border-radius: var(--radius-control);
+    background: var(--surface-subtle);
+    color: var(--text-primary);
+  }
+
+  .tree-focus-loom-stepper {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .tree-focus-loom-step-btn {
+    flex: 1 1 0;
+    min-height: var(--control-height-touch);
+    padding: 0 8px;
+    font-size: var(--text-xs);
+    border: 1px solid var(--border-decorative);
+    border-radius: var(--radius-control);
+    background: var(--surface-subtle);
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    justify-content: center;
   }
 }

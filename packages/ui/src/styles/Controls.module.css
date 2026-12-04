@@ -110,6 +110,7 @@ p.empty-state-notice-title,
   font-size: var(--text-sm);
   color: var(--text-secondary);
   max-width: 56ch;
+  overflow-wrap: anywhere;
 }
 
 .empty-state-notice-action {

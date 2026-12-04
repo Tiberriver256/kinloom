@@ -58,7 +58,7 @@
 .tutorial-header-meta {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 6px;
   min-width: 0;
   flex: 1 1 auto;
 }
@@ -613,6 +613,10 @@
   }
 
   .tutorial-shell {
+    height: min(
+      720px,
+      calc(100dvh - max(6px, env(safe-area-inset-top, 0px)) - max(6px, env(safe-area-inset-bottom, 0px)))
+    );
     max-height: calc(
       100dvh -
       max(6px, env(safe-area-inset-top, 0px)) -

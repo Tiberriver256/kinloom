@@ -423,8 +423,11 @@ export const TimePage: React.FC = () => {
   const townCount = snapshot ? snapshot.lanes.length : 0;
   const primaryMacroEvent = snapshot?.macroEvents[0] ?? null;
   const extraMacroCount = snapshot ? Math.max(0, snapshot.macroEvents.length - 1) : 0;
-  const fallbackAnchorA = suggestedYears[0]?.year;
-  const fallbackAnchorB = suggestedYears[1]?.year;
+  const nearestSuggestedYears = [...suggestedYears].sort(
+    (a, b) => Math.abs(a.year - activeYear) - Math.abs(b.year - activeYear)
+  );
+  const fallbackAnchorA = nearestSuggestedYears[0]?.year;
+  const fallbackAnchorB = nearestSuggestedYears[1]?.year;
   const hasTimelineFilters = category !== 'all' || era !== 'all';
 
   return (

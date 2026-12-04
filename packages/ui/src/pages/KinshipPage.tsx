@@ -157,6 +157,7 @@ export const KinshipPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const [personFilter, setPersonFilter] = useState<string>('');
   const examplesRailRef = useRef<HTMLDivElement | null>(null);
+  const resultSectionRef = useRef<HTMLElement | null>(null);
 
   const personThumbMap = useMemo(
     () => (bundle ? buildPersonThumbMap(bundle) : new Map<string, string>()),
@@ -515,6 +516,15 @@ export const KinshipPage: React.FC = () => {
                         title={preset.note}
                         onClick={() => {
                           syncPairToUrl(preset.fromId, preset.toId);
+                          window.requestAnimationFrame(() => {
+                            const target = resultSectionRef.current;
+                            if (target && typeof target.scrollIntoView === 'function') {
+                              target.scrollIntoView({
+                                behavior: scrollBehaviorForMotion(),
+                                block: 'start',
+                              });
+                            }
+                          });
                         }}
                       >
                         {preset.label}
@@ -526,6 +536,7 @@ export const KinshipPage: React.FC = () => {
 
               {result && personA && personB && presentation && (
                 <section
+                  ref={resultSectionRef}
                   className={joinClasses(
                     cx(layoutStyles, 'place-map-box'),
                     cx(kinshipStyles, 'kinship-result-section')

@@ -340,8 +340,34 @@
     min-width: 0;
   }
 
+  .kinship-loom-bar:global(.has-active-trace) .kinship-loom-title,
   .kinship-loom-bar:global(.has-active-trace) .kinship-loom-span {
     display: none;
+  }
+
+  .kinship-loom-mobile-legend {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 10px;
+    font-family: var(--font-ui);
+    font-size: var(--text-2xs);
+    color: var(--text-secondary);
+    border-bottom: var(--border-width-thin) solid var(--border-decorative);
+    background: var(--surface-subtle);
+  }
+
+  .kinship-loom-legend-key {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-family: var(--font-mono);
+    white-space: nowrap;
+  }
+
+  .kinship-loom-shell[data-has-selection="true"] .kinship-loom-zoom-controls {
+    bottom: calc(138px + env(safe-area-inset-bottom, 0px));
   }
 
   .kinship-loom-trace-prefix {

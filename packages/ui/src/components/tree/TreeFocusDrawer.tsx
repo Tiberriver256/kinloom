@@ -1,5 +1,5 @@
 import type { Person, Place } from '@kinloom/core';
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { ArchivalTreeModel, LineageSpotlight, TreeViewSurface } from '../../lib/archivalTreeModel.js';
 import { formatGenerationLabel } from '../../lib/archivalTreeModel.js';
@@ -69,6 +69,18 @@ export const TreeFocusDrawer: React.FC<TreeFocusDrawerProps> = ({
 }) => {
   const breadcrumbRef = useRef<HTMLElement | null>(null);
   const breadcrumbKey = spotlight?.breadcrumb.map((ancestor) => ancestor.id).join('>') ?? '';
+  const [loomDetailsOpen, setLoomDetailsOpen] = useState(false);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: collapse mobile Loom focus bar when switching to a new person
+  useEffect(() => {
+    setLoomDetailsOpen(false);
+  }, [person.id, surface]);
+
+  const isLoomCompactBar = surface === 'loom' && !loomDetailsOpen;
+  const firstParentId = (model.parentMap.get(person.id) ?? [])[0];
+  const firstParent = firstParentId ? model.peopleById.get(firstParentId) : undefined;
+  const firstChildId = (model.childMap.get(person.id) ?? [])[0];
+  const firstChild = firstChildId ? model.peopleById.get(firstChildId) : undefined;
 
   useEffect(() => {
     const nav = breadcrumbRef.current;
@@ -125,10 +137,101 @@ export const TreeFocusDrawer: React.FC<TreeFocusDrawerProps> = ({
     <aside
       className={joinClasses(
         cx(canvasSurfaceStyles, 'tree-popover'),
-        cx(treeFocusStyles, `tree-focus-drawer tree-focus-drawer-${surface}`)
+        cx(
+          treeFocusStyles,
+          `tree-focus-drawer tree-focus-drawer-${surface}${isLoomCompactBar ? ' is-loom-compact' : ''}`
+        )
       )}
       aria-label={`Lineage focus for ${person.full_name}`}
     >
+      {surface === 'loom' && (
+        <div className={cx(treeFocusStyles, 'tree-focus-loom-bar-controls')}>
+          <div className={cx(treeFocusStyles, 'tree-focus-loom-bar-top')}>
+            <div className={cx(treeFocusStyles, 'tree-focus-loom-bar-person')}>
+              <PersonPortrait
+                name={person.full_name}
+                src={resolvedThumb}
+                variant="print"
+                size="sm"
+                loading="eager"
+                decorative={true}
+                className={cx(treeFocusStyles, 'tree-focus-avatar-frame')}
+              />
+              <div className={cx(treeFocusStyles, 'tree-focus-identity-copy')}>
+                <h2 className={cx(treeFocusStyles, 'tree-focus-name')}>{person.full_name}</h2>
+                <div className={cx(treeFocusStyles, 'tree-focus-dates')}>{vitalDates}</div>
+              </div>
+            </div>
+            <div className={cx(treeFocusStyles, 'tree-focus-loom-bar-btns')}>
+              <Link
+                to={`/person/${person.slug}`}
+                className={joinClasses(
+                  cx(controlStyles, 'pill-btn active'),
+                  cx(treeFocusStyles, 'tree-focus-timeline-link tree-focus-loom-open-btn')
+                )}
+              >
+                Open →
+              </Link>
+              <button
+                type="button"
+                className={joinClasses(
+                  cx(controlStyles, 'pill-btn'),
+                  cx(treeFocusStyles, 'tree-focus-loom-details-btn')
+                )}
+                aria-expanded={loomDetailsOpen}
+                onClick={() => {
+                  setLoomDetailsOpen((prev) => !prev);
+                }}
+              >
+                {loomDetailsOpen ? 'Hide ▾' : 'Details ▴'}
+              </button>
+              <button
+                type="button"
+                className={joinClasses(
+                  cx(controlStyles, 'pill-btn'),
+                  cx(treeFocusStyles, 'tree-focus-close-btn')
+                )}
+                aria-label="Clear focus"
+                onClick={onClearFocus}
+              >
+                <span aria-hidden="true">×</span>
+              </button>
+            </div>
+          </div>
+          {(firstParent || firstChild) && (
+            <div className={cx(treeFocusStyles, 'tree-focus-loom-stepper')}>
+              {firstParent && (
+                <button
+                  type="button"
+                  className={joinClasses(
+                    cx(controlStyles, 'pill-btn'),
+                    cx(treeFocusStyles, 'tree-focus-loom-step-btn')
+                  )}
+                  onClick={() => {
+                    onSelectPerson(firstParent);
+                  }}
+                >
+                  ↑ {firstParent.given_name || firstParent.full_name}
+                </button>
+              )}
+              {firstChild && (
+                <button
+                  type="button"
+                  className={joinClasses(
+                    cx(controlStyles, 'pill-btn'),
+                    cx(treeFocusStyles, 'tree-focus-loom-step-btn')
+                  )}
+                  onClick={() => {
+                    onSelectPerson(firstChild);
+                  }}
+                >
+                  ↓ {firstChild.given_name || firstChild.full_name}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
       <div className={cx(treeFocusStyles, 'tree-focus-header')}>
         <div className={cx(treeFocusStyles, 'tree-focus-eyebrow-row')}>
           {gen !== undefined && (
