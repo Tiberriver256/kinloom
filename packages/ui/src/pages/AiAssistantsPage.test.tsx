@@ -1,7 +1,9 @@
+import { type ArchiveBundle, compileArchive, parseKinloomConfig } from '@kinloom/core';
 import { act } from 'react';
-import { createRoot } from 'react-dom/client';
+import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { type ArchiveCapabilities, ArchiveDataProvider } from '../context/ArchiveDataContext.js';
 import {
   AI_CLIENT_GUIDES,
   getAiClientGuides,
@@ -9,26 +11,91 @@ import {
 } from '../lib/aiOnboardingModel.js';
 import { AiAssistantsPage } from './AiAssistantsPage.js';
 
-const mockUseArchiveData = vi.fn();
+declare global {
+  var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
+}
 
-vi.mock('../context/ArchiveDataContext.js', () => ({
-  useArchiveData: () => mockUseArchiveData(),
-}));
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+const BASE_SITE_CONFIG = parseKinloomConfig({
+  site: {
+    title: 'Example Family Archive',
+    familyName: 'Example',
+    gedcomSourceName: 'EXAMPLE_ARCHIVE',
+  },
+});
+
+const EMPTY_BUNDLE: ArchiveBundle = compileArchive({
+  siteConfig: BASE_SITE_CONFIG,
+  people: [],
+  places: [],
+  events: [],
+  sources: [],
+  narratives: [],
+  media: [],
+  kinship: [],
+  mode: 'public',
+}).bundle;
 
 let mountNode: HTMLDivElement | null = null;
+let mountedRoot: Root | null = null;
 
-function renderIntoDom(element: React.ReactElement): HTMLDivElement {
+async function renderAiAssistantsPage(options: {
+  readonly title: string;
+  readonly capabilities: Partial<ArchiveCapabilities>;
+}): Promise<HTMLDivElement> {
   const container = document.createElement('div');
   document.body.appendChild(container);
   mountNode = container;
   const root = createRoot(container);
-  act(() => {
-    root.render(element);
+  mountedRoot = root;
+
+  const siteConfig = {
+    ...BASE_SITE_CONFIG,
+    site: {
+      ...BASE_SITE_CONFIG.site,
+      title: options.title,
+    },
+  };
+
+  await act(async () => {
+    root.render(
+      <MemoryRouter>
+        <ArchiveDataProvider
+          siteConfig={siteConfig}
+          initialBundle={EMPTY_BUNDLE}
+          session={{
+            authenticated: true,
+            principal_kind: 'user',
+            role: options.capabilities.canManageSite ? 'admin' : 'viewer',
+          }}
+          capabilities={{
+            canEdit: false,
+            canUploadMedia: false,
+            hasRevisionHistory: false,
+            hasTalk: false,
+            canManageSite: false,
+            canReadArchive: true,
+            ...options.capabilities,
+          }}
+        >
+          <AiAssistantsPage />
+        </ArchiveDataProvider>
+      </MemoryRouter>
+    );
   });
+
   return container;
 }
 
-afterEach(() => {
+afterEach(async () => {
+  if (mountedRoot) {
+    const rootToUnmount = mountedRoot;
+    mountedRoot = null;
+    await act(async () => {
+      rootToUnmount.unmount();
+    });
+  }
   if (mountNode) {
     mountNode.remove();
     mountNode = null;
@@ -65,23 +132,18 @@ describe('AiAssistantsPage & aiOnboardingModel', () => {
     expect(musePublic?.steps.join(' ')).not.toContain('meta-muse');
   });
 
-  it('shows a calm disabled message when capabilities.hasMcp is false', () => {
-    mockUseArchiveData.mockReturnValue({
-      siteConfig: { site: { title: 'Stout Family Archive' } },
+  it('shows a calm disabled message when capabilities.hasMcp is false', async () => {
+    const container = await renderAiAssistantsPage({
+      title: 'Stout Family Archive',
       capabilities: { hasMcp: false },
     });
-    const container = renderIntoDom(
-      <MemoryRouter>
-        <AiAssistantsPage />
-      </MemoryRouter>
-    );
     expect(container.textContent).toMatch(/not currently enabled/i);
     expect(container.querySelector('[role="tablist"]')).toBeNull();
   });
 
-  it('renders Bearer token instructions accurately when mcpAuthMode is bearer', () => {
-    mockUseArchiveData.mockReturnValue({
-      siteConfig: { site: { title: 'Rairdon Family Archive' } },
+  it('renders Bearer token instructions accurately when mcpAuthMode is bearer', async () => {
+    const container = await renderAiAssistantsPage({
+      title: 'Rairdon Family Archive',
       capabilities: {
         hasMcp: true,
         mcpEndpointUrl: 'https://rairdon.familyloom.org/mcp',
@@ -89,11 +151,6 @@ describe('AiAssistantsPage & aiOnboardingModel', () => {
         canManageSite: true,
       },
     });
-    const container = renderIntoDom(
-      <MemoryRouter>
-        <AiAssistantsPage />
-      </MemoryRouter>
-    );
 
     expect(container.textContent).toContain('https://rairdon.familyloom.org/mcp');
     expect(container.textContent).toContain('read_backup');
@@ -116,9 +173,9 @@ describe('AiAssistantsPage & aiOnboardingModel', () => {
     expect(container.textContent).toContain('Bearer <PASTE_KLM_TOKEN>');
   });
 
-  it('renders the Meta Muse Client ID hint when mcpAuthMode is oauth', () => {
-    mockUseArchiveData.mockReturnValue({
-      siteConfig: { site: { title: 'Example Family Archive' } },
+  it('renders the Meta Muse Client ID hint when mcpAuthMode is oauth', async () => {
+    const container = await renderAiAssistantsPage({
+      title: 'Example Family Archive',
       capabilities: {
         hasMcp: true,
         mcpEndpointUrl: 'https://archive.example.com/mcp',
@@ -126,11 +183,6 @@ describe('AiAssistantsPage & aiOnboardingModel', () => {
         canManageSite: false,
       },
     });
-    const container = renderIntoDom(
-      <MemoryRouter>
-        <AiAssistantsPage />
-      </MemoryRouter>
-    );
 
     expect(container.textContent).toContain('https://archive.example.com/mcp');
     expect(container.textContent).not.toContain('Access token required');
