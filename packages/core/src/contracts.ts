@@ -82,6 +82,7 @@ export {
   type ArchiveApiErrorShape,
   type ArchiveAuthProviders,
   type ArchiveCapabilities,
+  type ArchiveMcpAuthMode,
   type ArchiveDataSource,
   type ArchiveSessionState,
   type CreatedAgentTokenResponse,
