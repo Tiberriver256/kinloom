@@ -163,15 +163,6 @@ export const TreeFocusDrawer: React.FC<TreeFocusDrawerProps> = ({
               </div>
             </div>
             <div className={cx(treeFocusStyles, 'tree-focus-loom-bar-btns')}>
-              <Link
-                to={`/person/${person.slug}`}
-                className={joinClasses(
-                  cx(controlStyles, 'pill-btn active'),
-                  cx(treeFocusStyles, 'tree-focus-timeline-link tree-focus-loom-open-btn')
-                )}
-              >
-                Open →
-              </Link>
               <button
                 type="button"
                 className={joinClasses(
@@ -198,38 +189,45 @@ export const TreeFocusDrawer: React.FC<TreeFocusDrawerProps> = ({
               </button>
             </div>
           </div>
-          {(firstParent || firstChild) && (
-            <div className={cx(treeFocusStyles, 'tree-focus-loom-stepper')}>
-              {firstParent && (
-                <button
-                  type="button"
-                  className={joinClasses(
-                    cx(controlStyles, 'pill-btn'),
-                    cx(treeFocusStyles, 'tree-focus-loom-step-btn')
-                  )}
-                  onClick={() => {
-                    onSelectPerson(firstParent);
-                  }}
-                >
-                  ↑ {firstParent.given_name || firstParent.full_name}
-                </button>
+          <div className={cx(treeFocusStyles, 'tree-focus-loom-stepper')}>
+            {firstParent && (
+              <button
+                type="button"
+                className={joinClasses(
+                  cx(controlStyles, 'pill-btn'),
+                  cx(treeFocusStyles, 'tree-focus-loom-step-btn')
+                )}
+                onClick={() => {
+                  onSelectPerson(firstParent);
+                }}
+              >
+                ↑ {firstParent.given_name || firstParent.full_name}
+              </button>
+            )}
+            <Link
+              to={`/person/${person.slug}`}
+              className={joinClasses(
+                cx(controlStyles, 'pill-btn active'),
+                cx(treeFocusStyles, 'tree-focus-timeline-link tree-focus-loom-open-btn')
               )}
-              {firstChild && (
-                <button
-                  type="button"
-                  className={joinClasses(
-                    cx(controlStyles, 'pill-btn'),
-                    cx(treeFocusStyles, 'tree-focus-loom-step-btn')
-                  )}
-                  onClick={() => {
-                    onSelectPerson(firstChild);
-                  }}
-                >
-                  ↓ {firstChild.given_name || firstChild.full_name}
-                </button>
-              )}
-            </div>
-          )}
+            >
+              Open →
+            </Link>
+            {firstChild && (
+              <button
+                type="button"
+                className={joinClasses(
+                  cx(controlStyles, 'pill-btn'),
+                  cx(treeFocusStyles, 'tree-focus-loom-step-btn')
+                )}
+                onClick={() => {
+                  onSelectPerson(firstChild);
+                }}
+              >
+                ↓ {firstChild.given_name || firstChild.full_name}
+              </button>
+            )}
+          </div>
         </div>
       )}
       <div className={cx(treeFocusStyles, 'tree-focus-header')}>

@@ -29,10 +29,14 @@ test('person profile displays vital facts, compositional pronunciation, residenc
   await page.keyboard.press('Escape');
   await expect(page.getByLabel('Photo and document lightbox')).toHaveCount(0);
 
-  // Export GEDCOM 7 from person profile
+  // Person profile omits technical GEDCOM export clutter (archive export lives in directory footer)
+  await expect(page.getByRole('button', { name: 'Export GEDCOM' })).toHaveCount(0);
+
+  // Verify GEDCOM 7 export from People Directory utility footer
+  await page.goto('/');
   const [download] = await Promise.all([
     page.waitForEvent('download'),
-    page.getByRole('button', { name: 'Export GEDCOM' }).click(),
+    page.getByRole('button', { name: /Export GEDCOM/i }).click(),
   ]);
   expect(download.suggestedFilename()).toMatch(/\.ged$/);
   const dlPath = await download.path();
