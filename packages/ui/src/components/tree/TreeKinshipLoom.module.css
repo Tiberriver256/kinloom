@@ -211,7 +211,7 @@
 .kinship-loom-hit-target {
   fill: transparent;
   stroke: none;
-  pointer-events: all;
+  pointer-events: none;
 }
 
 .kinship-loom-dot {

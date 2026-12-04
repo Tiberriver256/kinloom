@@ -643,6 +643,8 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
         }
       }
       if (nearestNode) {
+        setHoveredPersonId(null);
+        setFocusedPersonId(null);
         onSelectPerson(nearestNode.person, false);
         return;
       }
