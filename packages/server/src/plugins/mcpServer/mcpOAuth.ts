@@ -105,7 +105,13 @@ export function isAllowedOAuthRedirectUri(rawUri: string): boolean {
     if (u.protocol === 'https:') {
       return Boolean(u.hostname);
     }
-    if (u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1')) {
+    if (
+      u.protocol === 'http:' &&
+      (u.hostname === 'localhost' ||
+        u.hostname === '127.0.0.1' ||
+        u.hostname === '[::1]' ||
+        u.hostname === '::1')
+    ) {
       return true;
     }
     return false;

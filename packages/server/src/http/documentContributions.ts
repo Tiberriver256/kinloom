@@ -35,6 +35,8 @@ function isExcludedHtmlInjectionPath(pathname: string): boolean {
   return (
     pathname === '/api' ||
     pathname.startsWith('/api/') ||
+    pathname === '/oauth' ||
+    pathname.startsWith('/oauth/') ||
     pathname === '/media' ||
     pathname.startsWith('/media/') ||
     pathname === '/sources' ||

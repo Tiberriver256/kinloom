@@ -27,6 +27,7 @@ import {
 import {
   createBookPublishingServerPlugin,
   createDeterministicPdfRenderer,
+  createMcpServerPlugin,
   createOpenFinancePlugin,
   createPageVisitStatsPlugin,
   createPronunciationPlugin,
@@ -34,6 +35,7 @@ import {
   createWorkersObservabilityPlugin,
   FixedClock,
   getSessionCookieName,
+  type McpServerPluginOptions,
   type SecurityTelemetryLogRecord,
   sha256Hex,
   signSessionToken,
@@ -420,6 +422,7 @@ export interface RecordedTtsCall {
 export interface StartMiniflarePluginHarnessOptions {
   readonly mode: 'private' | 'public';
   readonly includeWebAnalytics?: boolean;
+  readonly mcpServer?: boolean | McpServerPluginOptions;
 }
 
 export interface MiniflarePluginHarness {
@@ -648,6 +651,9 @@ export async function startMiniflarePluginHarness(
           pdfRenderer: createDeterministicPdfRenderer(),
         }),
         createPronunciationPlugin(),
+        ...(options.mcpServer
+          ? [createMcpServerPlugin(typeof options.mcpServer === 'object' ? options.mcpServer : {})]
+          : []),
       ],
     });
 

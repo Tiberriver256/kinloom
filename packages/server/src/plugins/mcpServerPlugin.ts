@@ -273,6 +273,9 @@ function oauthJsonResponse(body: unknown, status = 200, extraHeaders?: Record<st
   });
 }
 
+const OAUTH_HTML_CONTENT_SECURITY_POLICY =
+  "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+
 function htmlResponse(html: string, status = 200): Response {
   return new Response(html, {
     status,
@@ -280,6 +283,8 @@ function htmlResponse(html: string, status = 200): Response {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store',
       'X-Frame-Options': 'DENY',
+      // Omit form-action so browser redirects after POST /oauth/authorize can reach external AI client callbacks.
+      'Content-Security-Policy': OAUTH_HTML_CONTENT_SECURITY_POLICY,
     },
   });
 }
