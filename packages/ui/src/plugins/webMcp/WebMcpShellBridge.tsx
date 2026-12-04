@@ -35,6 +35,11 @@ const STATIC_NAV_ROUTES = new Set(['/', '/places', '/tree', '/time', '/kinship',
  */
 export const WebMcpShellBridge: React.FC = () => {
   const webMcp = useWebMcpState();
+  const adapter = webMcp?.adapter;
+  const supported = Boolean(webMcp?.supported);
+  const paused = Boolean(webMcp?.paused);
+  const setActiveTools = webMcp?.setActiveTools;
+  const recordInvocation = webMcp?.recordInvocation;
   const { bundle, siteConfig, capabilities, readableSourceIds } = useArchiveData();
   const { setActiveYear, openSourceReader } = useArchiveUi();
   const { plugins } = useKinloomPlugins();
@@ -43,12 +48,12 @@ export const WebMcpShellBridge: React.FC = () => {
   const rateLimitRef = useRef<WebMcpRateLimitState>({ timestamps: [] });
 
   useEffect(() => {
-    if (!webMcp || !webMcp.supported || webMcp.paused) {
-      webMcp?.setActiveTools([]);
+    if (!adapter || !supported || paused) {
+      setActiveTools?.([]);
       return undefined;
     }
     if (!bundle || capabilities.canReadArchive === false) {
-      webMcp.setActiveTools([]);
+      setActiveTools?.([]);
       return undefined;
     }
 
@@ -78,7 +83,7 @@ export const WebMcpShellBridge: React.FC = () => {
             retryAfterMs: limitCheck.retryAfterMs,
           };
         }
-        webMcp.recordInvocation(toolName);
+        recordInvocation?.(toolName);
         try {
           return await fn(input, execCtx?.signal);
         } catch {
@@ -442,19 +447,25 @@ export const WebMcpShellBridge: React.FC = () => {
     const registrationBatch = Promise.resolve().then(() => {
       for (const def of tools) {
         if (signal.aborted) break;
-        if (webMcp.adapter.registerTool(def, signal)) {
+        if (adapter.registerTool(def, signal)) {
           registeredNames.push(def.name);
         }
       }
-      webMcp.setActiveTools(registeredNames);
+      if (!signal.aborted) {
+        setActiveTools?.(registeredNames);
+      }
     });
-    webMcp.adapter.waitForToolsUntil(registrationBatch);
+    adapter.waitForToolsUntil(registrationBatch);
 
     return () => {
       controller.abort();
     };
   }, [
-    webMcp,
+    adapter,
+    supported,
+    paused,
+    setActiveTools,
+    recordInvocation,
     bundle,
     siteConfig.site.title,
     capabilities.canReadArchive,

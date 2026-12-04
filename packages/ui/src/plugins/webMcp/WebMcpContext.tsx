@@ -25,10 +25,20 @@ interface WebMcpProviderInnerProps {
 }
 
 const WebMcpProviderInner: React.FC<WebMcpProviderInnerProps> = ({ adapter, children }) => {
-  const [paused, setPaused] = useState(false);
-  const [activeTools, setActiveTools] = useState<readonly string[]>([]);
+  const [paused, setPausedState] = useState(false);
+  const [activeTools, setActiveToolsState] = useState<readonly string[]>([]);
   const [lastInvokedTool, setLastInvokedTool] = useState<string | null>(null);
   const supported = adapter.isSupported();
+
+  const setPaused = useCallback((next: boolean) => {
+    setPausedState(next);
+  }, []);
+
+  const setActiveTools = useCallback((next: readonly string[]) => {
+    setActiveToolsState((prev) =>
+      prev.length === next.length && prev.every((item, index) => item === next[index]) ? prev : next
+    );
+  }, []);
 
   const recordInvocation = useCallback((toolName: string) => {
     setLastInvokedTool(toolName);
@@ -45,7 +55,7 @@ const WebMcpProviderInner: React.FC<WebMcpProviderInnerProps> = ({ adapter, chil
       setActiveTools,
       recordInvocation,
     }),
-    [adapter, supported, paused, activeTools, lastInvokedTool, recordInvocation]
+    [adapter, supported, paused, activeTools, lastInvokedTool, setPaused, setActiveTools, recordInvocation]
   );
 
   return <WebMcpContext.Provider value={value}>{children}</WebMcpContext.Provider>;

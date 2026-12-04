@@ -705,4 +705,122 @@ test.describe('Full-stack Miniflare D1+R2 all-plugins E2E (ARCHIVE_MODE=public)'
     await expect(page).toHaveURL(/\/recipes$/);
     await expect(page.getByRole('heading', { name: 'Family Recipe Box', level: 1 })).toBeVisible();
   });
+
+  test('WebMCP enabled: desktop navbar transitions cleanly on both unsupported and WebMCP-capable browsers', async ({
+    browser,
+  }) => {
+    const stubMapRequests = async (targetPage: import('@playwright/test').Page): Promise<void> => {
+      await targetPage.route('https://www.openhistoricalmap.org/map-styles/**', (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            version: 8,
+            sources: {},
+            layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#ece4d2' } }],
+          }),
+        })
+      );
+      await targetPage.route('https://vtiles.openhistoricalmap.org/**', (route) =>
+        route.fulfill({ status: 204, body: '' })
+      );
+    };
+
+    const verifyNavbarFlow = async (targetPage: import('@playwright/test').Page): Promise<void> => {
+      const nav = targetPage.getByRole('navigation', { name: 'Primary' });
+      await expect(targetPage.getByRole('heading', { name: 'Lincoln & Todd Family' })).toBeVisible();
+
+      await nav.getByRole('link', { name: 'Places' }).click();
+      await expect(targetPage).toHaveURL(/\/places$/);
+      await expect(targetPage.getByRole('heading', { name: 'Places', level: 1 })).toBeVisible();
+
+      await nav.getByRole('link', { name: 'Tree' }).click();
+      await expect(targetPage).toHaveURL(/\/tree$/);
+      await expect(targetPage.getByRole('group', { name: /family tree chart/ })).toBeVisible();
+
+      await nav.getByRole('link', { name: 'Time' }).click();
+      await expect(targetPage).toHaveURL(/\/time$/);
+      await expect(targetPage.getByRole('heading', { name: /Historical Snapshot \d{4}/ })).toBeVisible();
+
+      await nav.getByRole('link', { name: 'Map' }).click();
+      await expect(targetPage).toHaveURL(/\/map$/);
+      await expect(targetPage.getByLabel('Filter migration map by person')).toBeVisible();
+
+      await nav.getByRole('link', { name: 'People' }).click();
+      await expect(targetPage).toHaveURL(/\/$/);
+      await expect(targetPage.getByRole('heading', { name: 'Lincoln & Todd Family' })).toBeVisible();
+    };
+
+    // 1. Standard browser without document.modelContext (WebMCP enabled, unsupported)
+    const standardContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    try {
+      const standardPage = await standardContext.newPage();
+      const pageErrors: string[] = [];
+      standardPage.on('pageerror', (err) => pageErrors.push(err.message));
+      await stubMapRequests(standardPage);
+      await standardPage.goto(`${harness.baseUrl}/`);
+      await verifyNavbarFlow(standardPage);
+      expect(pageErrors).toEqual([]);
+    } finally {
+      await standardContext.close();
+    }
+
+    // 2. WebMCP-capable browser with document.modelContext mock
+    const webMcpContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    try {
+      const webMcpPage = await webMcpContext.newPage();
+      const pageErrors: string[] = [];
+      webMcpPage.on('pageerror', (err) => pageErrors.push(err.message));
+      await webMcpPage.addInitScript(() => {
+        const log = {
+          registrations: 0,
+          waitBatches: 0,
+          batchPaths: [] as string[],
+          activeTools: [] as string[],
+        };
+        const activeSet = new Set<string>();
+        Reflect.set(window, '__kinloomWebMcpLog', log);
+        Object.defineProperty(document, 'modelContext', {
+          configurable: true,
+          value: {
+            registerTool(tool: { name: string }, options?: { signal?: AbortSignal }) {
+              log.registrations += 1;
+              activeSet.add(tool.name);
+              log.activeTools = [...activeSet];
+              options?.signal?.addEventListener('abort', () => {
+                activeSet.delete(tool.name);
+                log.activeTools = [...activeSet];
+              });
+            },
+            waitForToolsUntil() {
+              log.waitBatches += 1;
+              log.batchPaths.push(window.location.pathname);
+            },
+          },
+        });
+      });
+      await stubMapRequests(webMcpPage);
+      await webMcpPage.goto(`${harness.baseUrl}/`);
+      await expect(webMcpPage.locator('footer.kinloom-footer')).toContainText('Agent Tools Ready (5)');
+      await verifyNavbarFlow(webMcpPage);
+
+      await webMcpPage.waitForTimeout(250);
+      const webMcpLog = await webMcpPage.evaluate(
+        () =>
+          Reflect.get(window, '__kinloomWebMcpLog') as {
+            registrations: number;
+            waitBatches: number;
+            batchPaths: string[];
+            activeTools: string[];
+          }
+      );
+      expect(webMcpLog.batchPaths).toEqual(['/', '/places', '/tree', '/time', '/map', '/']);
+      expect(webMcpLog.waitBatches).toBe(6);
+      expect(webMcpLog.registrations).toBeLessThanOrEqual(45);
+      expect(webMcpLog.activeTools).toContain('kinloom_get_archive_overview');
+      expect(pageErrors).toEqual([]);
+    } finally {
+      await webMcpContext.close();
+    }
+  });
 });
