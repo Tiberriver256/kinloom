@@ -110,7 +110,8 @@ export function getAiClientGuides(authMode: ArchiveMcpAuthMode): readonly AiClie
         : isOauth
           ? [
               'Click "Copy Setup Message" below and paste it into any Meta Muse conversation.',
-              'Tap the secure connect link that Meta Muse replies with and complete sign-in.',
+              'Tap the secure connect link that Meta Muse replies with.',
+              'If Meta Muse asks for a Client ID, enter meta-muse (no Client Secret is needed), then finish signing in.',
               'Ask Meta Muse about anyone in your family history.',
             ]
           : [

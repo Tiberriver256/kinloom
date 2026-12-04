@@ -59,6 +59,10 @@ describe('AiAssistantsPage & aiOnboardingModel', () => {
     expect(museOauth?.chatPastePrompt?.('Rairdon Archive', 'https://rairdon.example/mcp', 'oauth')).toContain(
       'Auth: OAuth'
     );
+    expect(museOauth?.steps.join(' ')).toContain('Client ID');
+    expect(museOauth?.steps.join(' ')).toContain('meta-muse');
+    expect(museBearer?.steps.join(' ')).not.toContain('meta-muse');
+    expect(musePublic?.steps.join(' ')).not.toContain('meta-muse');
   });
 
   it('shows a calm disabled message when capabilities.hasMcp is false', () => {
@@ -102,6 +106,7 @@ describe('AiAssistantsPage & aiOnboardingModel', () => {
     });
     expect(container.textContent).toContain('Auth: Bearer token');
     expect(container.textContent).not.toContain('Auth: OAuth');
+    expect(container.textContent).not.toContain('meta-muse');
 
     const geminiTab = tabs.find((b) => b.textContent?.trim() === 'Gemini (CLI)');
     act(() => {
@@ -109,5 +114,39 @@ describe('AiAssistantsPage & aiOnboardingModel', () => {
     });
     expect(container.textContent).toContain('"httpUrl": "https://rairdon.familyloom.org/mcp"');
     expect(container.textContent).toContain('Bearer <PASTE_KLM_TOKEN>');
+  });
+
+  it('renders the Meta Muse Client ID hint when mcpAuthMode is oauth', () => {
+    mockUseArchiveData.mockReturnValue({
+      siteConfig: { site: { title: 'Example Family Archive' } },
+      capabilities: {
+        hasMcp: true,
+        mcpEndpointUrl: 'https://archive.example.com/mcp',
+        mcpAuthMode: 'oauth',
+        canManageSite: false,
+      },
+    });
+    const container = renderIntoDom(
+      <MemoryRouter>
+        <AiAssistantsPage />
+      </MemoryRouter>
+    );
+
+    expect(container.textContent).toContain('https://archive.example.com/mcp');
+    expect(container.textContent).not.toContain('Access token required');
+
+    const tabs = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+    const museTab = tabs.find((b) => b.textContent?.trim() === 'Meta Muse');
+    act(() => {
+      museTab?.click();
+    });
+
+    const stepText = Array.from(container.querySelectorAll('ol li'))
+      .map((item) => item.textContent ?? '')
+      .join(' ');
+    expect(stepText).toContain('Client ID');
+    expect(stepText).toContain('meta-muse');
+    expect(stepText).toContain('no Client Secret is needed');
+    expect(container.textContent).toContain('Auth: OAuth');
   });
 });
