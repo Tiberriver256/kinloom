@@ -28,12 +28,16 @@ import {
   exhibitsUrl,
   isNavigationContextDestroyed,
   isTimeoutFailure,
+  type MjcCollection,
+  type MjcSearchResult,
   makeTimedOutEntry,
+  mjcUrl,
   OAC_BASE,
   oacUrl,
   PORTAL_BASE,
   parseExhibitsItemPayload,
   parseExhibitsSearchPayload,
+  parseMjcSearchHtml,
   parsePortalItemHtml,
   parsePortalSearchHtml,
   portalUrl,
@@ -60,7 +64,8 @@ export async function searchPortal(
     userAgent: USER_AGENT,
     timeoutMs: Math.max(1_000, Math.min(30_000, Math.floor(timeoutMs))),
     maxAttempts: 1,
-    urlPolicy: { allowedSchemes: ['https:'], allowedHosts: ['archives.sos.ca.gov'] },
+    urlPolicy: { allowedSchemes: ['https:'], allowedHosts: ['archives.sos.ca.gov'], blockPrivateIps: true },
+    rejectAntiBotChallenge: true,
   });
   return parsePortalSearchHtml(text, url, limit);
 }
@@ -80,13 +85,47 @@ export async function searchExhibits(
     headers: { Accept: 'application/ld+json' },
     timeoutMs: Math.max(1_000, Math.min(30_000, Math.floor(timeoutMs))),
     maxAttempts: 1,
-    urlPolicy: { allowedSchemes: ['https:'], allowedHosts: ['exhibits.sos.ca.gov'] },
+    urlPolicy: { allowedSchemes: ['https:'], allowedHosts: ['exhibits.sos.ca.gov'], blockPrivateIps: true },
+    rejectAntiBotChallenge: true,
   });
   return parseExhibitsSearchPayload(
     response.bytes.toString('utf8'),
     url,
     response.headers.get('Omeka-S-Total-Results')
   );
+}
+
+export async function searchMjc(
+  ctx: RecordCommandContext,
+  query: string,
+  options: {
+    readonly collection?: MjcCollection | undefined;
+    readonly page?: number | undefined;
+    readonly limit?: number | undefined;
+    readonly timeoutMs?: number | undefined;
+  } = {}
+): Promise<MjcSearchResult> {
+  const collection = options.collection ?? 'all';
+  const page = Math.max(1, Math.trunc(options.page ?? 1));
+  const limit = Math.max(0, options.limit ?? 10);
+  const timeoutMs = Math.max(1_000, Math.min(30_000, Math.floor(options.timeoutMs ?? 30_000)));
+  const url = mjcUrl(query, { collection, page });
+  const { text } = await httpGetText(url, {
+    fetchImpl: ctx.fetchImpl,
+    sleepFn: ctx.sleepFn,
+    nowMs: ctx.nowMs,
+    userAgent: USER_AGENT,
+    headers: { Accept: 'text/html,application/xhtml+xml' },
+    timeoutMs,
+    maxAttempts: 3,
+    urlPolicy: {
+      allowedSchemes: ['https:'],
+      allowedHosts: ['mjclibrarydigitalcollections.org'],
+      blockPrivateIps: true,
+    },
+    rejectAntiBotChallenge: true,
+  });
+  return parseMjcSearchHtml(text, { query, collection, page, url, limit });
 }
 
 export async function browserSearch(
@@ -285,7 +324,8 @@ export async function fetchPortalItem(ctx: RecordCommandContext, portalId: strin
     userAgent: USER_AGENT,
     timeoutMs: 30_000,
     maxAttempts: 1,
-    urlPolicy: { allowedSchemes: ['https:'], allowedHosts: ['archives.sos.ca.gov'] },
+    urlPolicy: { allowedSchemes: ['https:'], allowedHosts: ['archives.sos.ca.gov'], blockPrivateIps: true },
+    rejectAntiBotChallenge: true,
   });
   return parsePortalItemHtml(text, portalId, url);
 }
@@ -303,7 +343,8 @@ export async function fetchExhibitsItem(
     headers: { Accept: 'application/ld+json' },
     timeoutMs: 30_000,
     maxAttempts: 1,
-    urlPolicy: { allowedSchemes: ['https:'], allowedHosts: ['exhibits.sos.ca.gov'] },
+    urlPolicy: { allowedSchemes: ['https:'], allowedHosts: ['exhibits.sos.ca.gov'], blockPrivateIps: true },
+    rejectAntiBotChallenge: true,
   });
   return parseExhibitsItemPayload(response.bytes.toString('utf8'), exhibitsId, url);
 }

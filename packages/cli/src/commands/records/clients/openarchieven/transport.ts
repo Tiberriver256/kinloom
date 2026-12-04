@@ -147,6 +147,7 @@ export async function requestWithRetry(
       sleepFn: ctx.sleepFn,
       nowMs: ctx.nowMs,
       throwOnHttpError: false,
+      rejectAntiBotChallenge: true,
     });
     options.validator(response.url);
     return response;

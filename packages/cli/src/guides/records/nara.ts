@@ -4,10 +4,11 @@ export const NARA_GUIDE: EmbeddedGuide = {
   id: 'nara',
   command: 'nara',
   category: 'federal-general',
-  summary: 'Search, inspect, and download National Archives Catalog records (NARA)',
+  summary:
+    'Search, inspect, and download National Archives Catalog, 1950 Census, and AAD/NUMIDENT records (NARA)',
   body: `# NARA Catalog Search
 
-Search, inspect, and download records from the National Archives Catalog and the public 1950 Census population schedules via \`kinloom nara\`. No virtualenv setup or API key is required.
+Search, inspect, and download records from the National Archives Catalog, the public 1950 Census population schedules, and NARA Access to Archival Databases (including Social Security NUMIDENT presets \`--db numident\`, \`numident-apps\`, \`numident-claims\`, \`numident-deaths\`) via \`kinloom nara\`. No virtualenv setup or API key is required.
 
 - **Without \`NARA_API_KEY\` (default):** queries \`catalog.archives.gov\` (using headless Chromium auto-detected from system \`chromium\` or \`google-chrome\` when needed) and reads structured Catalog JSON responses.
 - **With \`NARA_API_KEY\`:** queries the official v2 API (\`https://catalog.archives.gov/api/v2/records/search\`) over HTTP directly. Pass \`--browser\` to force website mode.

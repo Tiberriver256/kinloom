@@ -3,7 +3,7 @@ import type { ChromiumLauncher } from '../runtime/browser.js';
 import { handleRecordCommandError } from '../runtime/primitives.js';
 import { emitStdout, type RecordCommandOutcome, type RecordHandler } from '../runtime/types.js';
 import { renderRootHelp } from './caArchives/cliSpecs.js';
-import { runGet, runSearch, runUrl } from './caArchives/commands.js';
+import { runGet, runMjc, runSearch, runUrl } from './caArchives/commands.js';
 import type { CaArchivesOverrides } from './caArchives/domain.js';
 
 export {
@@ -26,14 +26,22 @@ export {
   EXHIBITS_BASE,
   exhibitsUrl,
   MINERVA_URL,
+  MJC_BASE,
+  MJC_COLLECTION_IDS,
+  MJC_COLLECTIONS,
+  type MjcCollection,
+  type MjcSearchResult,
+  type MjcSearchResultItem,
+  mjcUrl,
   OAC_BASE,
   oacUrl,
   PORTAL_BASE,
+  parseMjcSearchHtml,
   parsePortalSearchHtml,
   portalUrl,
   SEARCHABLE_SOURCES,
 } from './caArchives/domain.js';
-export { browserSearch, searchExhibits, searchPortal } from './caArchives/transport.js';
+export { browserSearch, searchExhibits, searchMjc, searchPortal } from './caArchives/transport.js';
 export type { ChromiumLauncher };
 
 export function createCaArchivesCommand(overrides: CaArchivesOverrides = {}): RecordHandler {
@@ -46,6 +54,8 @@ export function createCaArchivesCommand(overrides: CaArchivesOverrides = {}): Re
       switch (subcmd) {
         case 'search':
           return await runSearch(rest, ctx, overrides);
+        case 'mjc':
+          return await runMjc(rest, ctx);
         case 'url':
           return runUrl(rest, ctx);
         case 'get':

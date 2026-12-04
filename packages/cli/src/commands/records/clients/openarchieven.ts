@@ -18,14 +18,25 @@ import {
 import { runDownload, runSearch, runShow, runUrl } from './openarchieven/commands.js';
 import {
   renderDelpherHelp,
+  renderDelpherOcrHelp,
   renderGemeenteHelp,
   runDelpher,
+  runDelpherOcr,
   runGemeente,
 } from './openarchieven/dutchExtras.js';
 
 export { validateApiUrl, validateScanUrl } from './openarchieven/domain.js';
 export {
   buildDelpherCql,
+  buildDelpherOcrUrl,
+  DELPHER_COLLECTION_SPECS,
+  DELPHER_COLLECTIONS,
+  DELPHER_RESOLVER_BASE,
+  type DelpherCollection,
+  type DelpherOcrDocument,
+  extractDelpherUrn,
+  fetchDelpherOcr,
+  parseDelpherOcrXml,
   parseDelpherSruXml,
   parseGemeenteJson,
 } from './openarchieven/dutchExtras.js';
@@ -47,6 +58,8 @@ function renderSubcommandHelpByName(rawSubcmd: string | undefined): string {
       return renderUrlHelp();
     case 'delpher':
       return renderDelpherHelp();
+    case 'delpher-ocr':
+      return renderDelpherOcrHelp();
     case 'gemeente':
       return renderGemeenteHelp();
     default:
@@ -74,6 +87,8 @@ export const runOpenarchievenCommand: RecordHandler = async (args, ctx): Promise
         return runUrl(rest, ctx);
       case 'delpher':
         return await runDelpher(rest, ctx);
+      case 'delpher-ocr':
+        return await runDelpherOcr(rest, ctx);
       case 'gemeente':
         return await runGemeente(rest, ctx);
       default:

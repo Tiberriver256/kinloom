@@ -4,10 +4,11 @@ export const CHRONAM_GUIDE: EmbeddedGuide = {
   id: 'chronam',
   command: 'chronam',
   category: 'federal-general',
-  summary: 'Search and download Library of Congress Chronicling America newspapers',
+  summary:
+    'Search Library of Congress Chronicling America newspapers, Sanborn maps, prints, and digital collections',
   body: `# Chronicling America
 
-Search, inspect, and download historic American newspaper pages from the Library of Congress Chronicling America collection via \`kinloom chronam\`. No API key or login is required.
+Search, inspect, and download historic American newspaper pages from the Library of Congress Chronicling America collection (plus Library of Congress \`maps\` including Sanborn Fire Insurance Maps, \`prints\`, and general \`collections\`) via \`kinloom chronam\`. No API key or login is required.
 
 - **Coverage:** millions of digitized U.S. newspaper pages, 1736 through 1963 (per the collection record; the site describes it as "through 1963").
 - **Access:** the public loc.gov JSON API. No key, no account, no sign-in.

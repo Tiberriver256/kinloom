@@ -9,8 +9,14 @@ import {
   type RecordCommandOutcome,
 } from '../../runtime/types.js';
 import {
+  FREEBMD_SEARCH_SPEC,
   FREEREG_SEARCH_SPEC,
+  LINCOLNSHIRE_SEARCH_SPEC,
+  NRO_SEARCH_SPEC,
+  renderFreebmdSearchHelp,
   renderFreeregSearchHelp,
+  renderLincolnshireSearchHelp,
+  renderNroSearchHelp,
   renderTnaGetHelp,
   renderTnaSearchHelp,
   renderUrlHelp,
@@ -41,7 +47,27 @@ import {
   resolveTtlHours,
   validateIaid,
 } from './domain.js';
-import { fetchFreeregSearch, getJson } from './transport.js';
+import {
+  FREEBMD_SEARCH,
+  type FreebmdCachePayload,
+  isFreebmdCachePayload,
+  isLincolnshireSearchPayload,
+  isNroSearchPayload,
+  LINCOLNSHIRE_HOME,
+  LINCOLNSHIRE_SCAN_ORDER_URL,
+  type LincolnshireSearchPayload,
+  NRO_BROWSE,
+  type NroSearchPayload,
+  normalizeFreebmdType,
+  parseFreebmdYear,
+} from './openArchivesDomain.js';
+import {
+  fetchFreebmdSearch,
+  fetchFreeregSearch,
+  fetchLincolnshireSearch,
+  fetchNroSearch,
+  getJson,
+} from './transport.js';
 
 export async function runTnaSearch(
   argv: readonly string[],
@@ -311,6 +337,254 @@ export async function runFreeregSearch(
   return { exitCode: 0, bytesOut: emitStdout(ctx.io, lines.join('\n')), cacheHit };
 }
 
+export async function runFreebmdSearch(
+  argv: readonly string[],
+  ctx: RecordCommandContext
+): Promise<RecordCommandOutcome> {
+  const parsed = parseCommandArgs(argv, FREEBMD_SEARCH_SPEC);
+  if (parsed.helpRequested) {
+    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderFreebmdSearchHelp()) };
+  }
+
+  const surname = (getStringOption(parsed, 'surname') ?? '').trim();
+  if (!surname) {
+    throw new CliValidationError('Provide a non-empty value for --surname.');
+  }
+  const type = normalizeFreebmdType(getStringOption(parsed, 'type'));
+  const given = getStringOption(parsed, 'given')?.trim() || undefined;
+  const district = getStringOption(parsed, 'district')?.trim() || undefined;
+  const startYear = parseFreebmdYear(getStringOption(parsed, 'startYear'), '--start-year');
+  const endYear = parseFreebmdYear(getStringOption(parsed, 'endYear'), '--end-year');
+  if (startYear !== null && endYear !== null && startYear > endYear) {
+    throw new CliValidationError('--start-year must not be later than --end-year.');
+  }
+
+  const limit = getNumberOption(parsed, 'limit');
+  const asJson = getBooleanOption(parsed, 'asJson');
+  const refresh = getBooleanOption(parsed, 'refresh');
+  const ttlHours = resolveTtlHours(getNumberOption(parsed, 'cacheTtlHours'), ctx);
+
+  const queryPayload = {
+    type,
+    surname: surname.toLowerCase(),
+    given: (given ?? '').toLowerCase(),
+    district: (district ?? '').toLowerCase(),
+    start_year: startYear ?? '',
+    end_year: endYear ?? '',
+  };
+
+  const { value: cachedData, cacheHit } = await cachedJsonCall<FreebmdCachePayload>({
+    cacheDir: getCacheDir(ctx),
+    kind: 'freebmd_search',
+    payload: queryPayload,
+    ttlHours,
+    refresh,
+    fetch: () => fetchFreebmdSearch(ctx, { type, surname, given, district, startYear, endYear }),
+    cacheable: (r) => r.records.length > 0,
+    validateCached: isFreebmdCachePayload,
+    nowMs: ctx.nowMs,
+    sleepFn: ctx.sleepFn,
+  });
+
+  let records = [...cachedData.records];
+  if (limit !== undefined) {
+    records = records.slice(0, limit);
+  }
+
+  if (asJson) {
+    return {
+      exitCode: 0,
+      bytesOut: emitJsonStdout(
+        ctx.io,
+        {
+          type,
+          surname,
+          given: given ?? null,
+          district: district ?? null,
+          start_year: startYear,
+          end_year: endYear,
+          returned: records.length,
+          records,
+          cache_hit: cacheHit,
+        },
+        1
+      ),
+      cacheHit,
+    };
+  }
+
+  const marker = cacheHit ? ' [cache]' : '';
+  const lines: string[] = [`${records.length} FreeBMD ${type} hit(s) for ${surname}:${marker}`];
+  for (const rec of records) {
+    const extraSuffix = rec.extra ? ` [${rec.extra}]` : '';
+    lines.push(
+      `${rec.quarter} ${rec.year}  ${rec.event_type}  ${rec.surname}, ${rec.given}${extraSuffix}  ${rec.district}  Vol ${rec.volume} p.${rec.page}`
+    );
+    if (rec.info_url) {
+      lines.push(`  ${rec.info_url}`);
+    }
+  }
+  return { exitCode: 0, bytesOut: emitStdout(ctx.io, lines.join('\n')), cacheHit };
+}
+
+export async function runNroSearch(
+  argv: readonly string[],
+  ctx: RecordCommandContext
+): Promise<RecordCommandOutcome> {
+  const parsed = parseCommandArgs(argv, NRO_SEARCH_SPEC);
+  if (parsed.helpRequested) {
+    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderNroSearchHelp()) };
+  }
+
+  const resolvedQuery = (parsed.positionals[0] ?? getStringOption(parsed, 'queryOpt') ?? '').trim();
+  if (!resolvedQuery) {
+    throw new CliValidationError('Provide QUERY as a positional argument or via --query.');
+  }
+
+  const page = getNumberOption(parsed, 'page');
+  const level = getStringOption(parsed, 'level')?.trim() || undefined;
+  const limit = getNumberOption(parsed, 'limit') ?? 15;
+  const asJson = getBooleanOption(parsed, 'asJson');
+  const refresh = getBooleanOption(parsed, 'refresh');
+  const ttlHours = resolveTtlHours(getNumberOption(parsed, 'cacheTtlHours'), ctx);
+
+  const queryPayload = {
+    query: resolvedQuery.toLowerCase(),
+    page: page ?? 1,
+  };
+
+  const { value: cachedData, cacheHit } = await cachedJsonCall<NroSearchPayload>({
+    cacheDir: getCacheDir(ctx),
+    kind: 'nro_search',
+    payload: queryPayload,
+    ttlHours,
+    refresh,
+    fetch: () => fetchNroSearch(ctx, { query: resolvedQuery, page }),
+    cacheable: (r) => r.records.length > 0,
+    validateCached: isNroSearchPayload,
+    nowMs: ctx.nowMs,
+    sleepFn: ctx.sleepFn,
+  });
+
+  let records = [...cachedData.records];
+  if (level) {
+    const needle = level.toLowerCase();
+    records = records.filter((rec) => rec.level_description.toLowerCase().includes(needle));
+  }
+  records = records.slice(0, limit);
+
+  if (asJson) {
+    return {
+      exitCode: 0,
+      bytesOut: emitJsonStdout(
+        ctx.io,
+        {
+          query: resolvedQuery,
+          page: page ?? 1,
+          level: level ?? null,
+          total: cachedData.total,
+          returned: records.length,
+          records,
+          cache_hit: cacheHit,
+        },
+        1
+      ),
+      cacheHit,
+    };
+  }
+
+  const marker = cacheHit ? ' [cache]' : '';
+  const lines: string[] = [
+    `${cachedData.total} Norfolk Record Office hit(s) for "${resolvedQuery}"; showing ${records.length}:${marker}`,
+  ];
+  for (const rec of records) {
+    const meta = [rec.reference_code, rec.level_description, rec.dates]
+      .filter((v) => v.length > 0)
+      .join('  ');
+    lines.push(meta ? `${meta}  ${rec.title}` : rec.title);
+    if (rec.scope_and_content) {
+      lines.push(`  ${rec.scope_and_content}`);
+    }
+    if (rec.creation_details) {
+      lines.push(`  Creator: ${rec.creation_details}`);
+    }
+    if (rec.record_url) {
+      lines.push(`  ${rec.record_url}`);
+    }
+  }
+  return { exitCode: 0, bytesOut: emitStdout(ctx.io, lines.join('\n')), cacheHit };
+}
+
+export async function runLincolnshireSearch(
+  argv: readonly string[],
+  ctx: RecordCommandContext
+): Promise<RecordCommandOutcome> {
+  const parsed = parseCommandArgs(argv, LINCOLNSHIRE_SEARCH_SPEC);
+  if (parsed.helpRequested) {
+    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderLincolnshireSearchHelp()) };
+  }
+
+  const resolvedQuery = (parsed.positionals[0] ?? getStringOption(parsed, 'queryOpt') ?? '').trim();
+  if (!resolvedQuery) {
+    throw new CliValidationError('Provide QUERY as a positional argument or via --query.');
+  }
+
+  const limit = getNumberOption(parsed, 'limit') ?? 20;
+  const asJson = getBooleanOption(parsed, 'asJson');
+  const refresh = getBooleanOption(parsed, 'refresh');
+  const ttlHours = resolveTtlHours(getNumberOption(parsed, 'cacheTtlHours'), ctx);
+
+  const { value: cachedData, cacheHit } = await cachedJsonCall<LincolnshireSearchPayload>({
+    cacheDir: getCacheDir(ctx),
+    kind: 'lincolnshire_search',
+    payload: { query: resolvedQuery.toLowerCase() },
+    ttlHours,
+    refresh,
+    fetch: () => fetchLincolnshireSearch(ctx, resolvedQuery),
+    cacheable: (r) => r.records.length > 0,
+    validateCached: isLincolnshireSearchPayload,
+    nowMs: ctx.nowMs,
+    sleepFn: ctx.sleepFn,
+  });
+
+  const records = cachedData.records.slice(0, limit);
+
+  if (asJson) {
+    return {
+      exitCode: 0,
+      bytesOut: emitJsonStdout(
+        ctx.io,
+        {
+          query: resolvedQuery,
+          total: cachedData.total,
+          returned: records.length,
+          offline_scan_note: cachedData.offline_scan_note,
+          scan_order_url: cachedData.scan_order_url,
+          records,
+          cache_hit: cacheHit,
+        },
+        1
+      ),
+      cacheHit,
+    };
+  }
+
+  const marker = cacheHit ? ' [cache]' : '';
+  const lines: string[] = [
+    `${cachedData.total} Lincolnshire Archives hit(s) for "${resolvedQuery}"; showing ${records.length}:${marker}`,
+    `  Note: ${cachedData.offline_scan_note}`,
+    `  Scan ordering: ${cachedData.scan_order_url}`,
+  ];
+  for (const rec of records) {
+    const header = [rec.reference, rec.alt_reference, rec.date].filter((v) => v.length > 0).join('  ');
+    lines.push(header ? `${header}  ${rec.title}` : rec.title);
+    if (rec.record_url) {
+      lines.push(`  ${rec.record_url}`);
+    }
+  }
+  return { exitCode: 0, bytesOut: emitStdout(ctx.io, lines.join('\n')), cacheHit };
+}
+
 export function runUrl(argv: readonly string[], ctx: RecordCommandContext): RecordCommandOutcome {
   const parsed = parseCommandArgs(argv, URL_SPEC);
   if (parsed.helpRequested) {
@@ -319,6 +593,9 @@ export function runUrl(argv: readonly string[], ctx: RecordCommandContext): Reco
 
   const discoveryQuery = getStringOption(parsed, 'discoveryQuery');
   const freereg = getBooleanOption(parsed, 'freereg');
+  const freebmd = getBooleanOption(parsed, 'freebmd');
+  const nroQuery = getStringOption(parsed, 'nroQuery');
+  const lincolnshire = getBooleanOption(parsed, 'lincolnshire');
   const nottsProvided = parsed.provided.has('nottsQuery');
   const nottsQuery = getStringOption(parsed, 'nottsQuery');
   const bhoQuery = getStringOption(parsed, 'bhoQuery');
@@ -332,6 +609,16 @@ export function runUrl(argv: readonly string[], ctx: RecordCommandContext): Reco
   }
   if (freereg) {
     lines.push(`${FREEREG_BASE}/`);
+  }
+  if (freebmd) {
+    lines.push(FREEBMD_SEARCH);
+  }
+  if (nroQuery) {
+    lines.push(`${NRO_BROWSE}?${new URLSearchParams({ query: nroQuery }).toString()}`);
+  }
+  if (lincolnshire) {
+    lines.push(LINCOLNSHIRE_HOME);
+    lines.push(`  (offline scan ordering: ${LINCOLNSHIRE_SCAN_ORDER_URL})`);
   }
   if (nottsProvided) {
     lines.push('https://nawcat.nottinghamshire.gov.uk/CalmView/');
@@ -351,6 +638,9 @@ export function runUrl(argv: readonly string[], ctx: RecordCommandContext): Reco
     lines.push(
       DISCOVERY_WEB.replace(/\/$/, ''),
       `${FREEREG_BASE}/`,
+      FREEBMD_SEARCH,
+      NRO_BROWSE,
+      LINCOLNSHIRE_HOME,
       'https://www.british-history.ac.uk/',
       GENUKI_PARISHES['nottinghamshire'] ?? ''
     );

@@ -2,6 +2,7 @@ import { CliValidationError } from '../../../errors.js';
 import { handleRecordCommandError } from '../runtime/primitives.js';
 import { emitStdout, type RecordCommandOutcome, type RecordHandler } from '../runtime/types.js';
 import { renderRootHelp } from './seArchives/cliSpecs.js';
+import { runKbNews } from './seArchives/kbNews.js';
 import {
   runCensus,
   runCollection,
@@ -14,8 +15,11 @@ import { runBirths, runDeeds, runMarriages, runSearch } from './seArchives/searc
 export {
   ALLOWED_API_HOSTS,
   ALLOWED_DOWNLOAD_HOSTS,
+  ALLOWED_KB_NEWS_HOSTS,
   buildIiifImageUrl,
   detectImageFormat,
+  KB_NEWS_ORIGIN,
+  KB_NEWS_SEARCH_URL,
   looksLikeHtmlPayload,
   normalizeBildid,
   parseArchiveId,
@@ -23,6 +27,14 @@ export {
   resolveSafeOutputPath,
   validateSeUrl,
 } from './seArchives/domain.js';
+export {
+  buildKbNewsSearchUrl,
+  type KbNewsNotice,
+  type KbNewsSearchResult,
+  parseKbNewsHtml,
+  parseKbNewsJson,
+  parseKbNewsResponse,
+} from './seArchives/kbNews.js';
 
 export const runSeArchivesCommand: RecordHandler = async (args, ctx): Promise<RecordCommandOutcome> => {
   try {
@@ -47,6 +59,8 @@ export const runSeArchivesCommand: RecordHandler = async (args, ctx): Promise<Re
         return await runManifest(rest, ctx);
       case 'download':
         return await runDownload(rest, ctx);
+      case 'kb-news':
+        return await runKbNews(rest, ctx);
       case 'census':
         return runCensus(rest, ctx);
       default:

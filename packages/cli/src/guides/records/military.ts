@@ -4,7 +4,8 @@ export const MILITARY_GUIDE: EmbeddedGuide = {
   id: 'military',
   command: 'military',
   category: 'federal-general',
-  summary: 'Search VA Nationwide Gravesite Locator, NARA AAD military files, and DANFS naval ship histories',
+  summary:
+    'Search VA Nationwide Gravesite Locator, BIRLS Death File, NARA AAD military files, and DANFS ship histories',
   body: `# U.S. Military Historical Records
 
 Search open U.S. military burial, enlistment, casualty, and naval ship history records via \`kinloom military\`. No API key or login is required.
@@ -18,6 +19,14 @@ Queries the Department of Veterans Affairs Nationwide Gravesite Locator (\`https
 \`\`\`bash
 kinloom military graves --last Lincoln --first Robert --limit 10
 kinloom military graves --last Alder --first Arthur --death-year 1995 --json
+\`\`\`
+
+### Search VA BIRLS Death File (\`birls\`)
+
+Queries the open VA BIRLS Death File (19.5M deceased veterans via Reclaim the Records at \`https://www.birls.org\`) by surname, given name, middle name, and service dates.
+
+\`\`\`bash
+kinloom military birls --last Mercer --first Alden --limit 10 --json
 \`\`\`
 
 ### Search NARA AAD military files (\`aad\`)

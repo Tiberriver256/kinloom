@@ -43,7 +43,11 @@ The patent is the end of the process. The underlying land-entry case file, held 
 
 - The old GLO reference documentation (\`glorecords.blm.gov/reference/default.aspx\`, including the "Web Services and Bulk Data" section) now returns the new portal's single-page-app shell; the documented SOAP web services and the bulk-data downloads (\`/BulkData/default.aspx\`, now 401) are gone with the July 2026 rebuild.
 - The portal's backend host \`glo-entry-prod.blm.gov\` returns 418 at its root and exposes no documented public API. No public API, WSDL, or stable search-URL pattern was found.
-- Old search URLs (\`/search/default.aspx\`) redirect to the portal home (\`/s/\`). There is no verified machine interface to build a CLI against, so this guide ships website-only rather than inventing endpoints.
+- Old search URLs (\`/search/default.aspx\`) redirect to the portal home (\`/s/\`). There is no verified machine interface to build a patent-search CLI against, so this guide stays website-only rather than inventing endpoints.
+
+### Optional PLSS cadastral geometry lookup (\`gis.blm.gov\`)
+
+While patentee name lookups stay website-only on \`glorecords.blm.gov\`, BLM publishes open ArcGIS REST services for **Public Land Survey System (PLSS)** township, range, and section geometry at \`https://gis.blm.gov/arcgis/rest/services/Cadastral/BLM_Natl_PLSS_CadNSDI/MapServer\`. After reading a patent's state, meridian, township, range, and section from the GLO portal, you can query those open PLSS REST layers (for example \`/1/query\` for townships or \`/2/query\` for first divisions/sections with \`f=geojson\`) to plot the historical parcel boundary alongside \`kinloom gnis\` coordinates.
 
 ## Environment variables
 

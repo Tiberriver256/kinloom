@@ -39,14 +39,15 @@ export interface GuideOnlyCommandSpec extends BaseRecordCommandSpec {
 export type RecordCommandSpec = NativeRecordCommandSpec | GuideOnlyCommandSpec;
 
 export const RECORD_COMMAND_SPECS: readonly RecordCommandSpec[] = [
-  // Federal & general record archives (12)
+  // Federal & general record archives (15)
   {
     kind: 'native',
     command: 'nara',
     aliases: [],
     category: 'federal-general',
     loadHandler: () => import('./clients/nara.js').then((mod) => mod.runNaraCommand),
-    summary: 'Search, inspect, and download National Archives Catalog, 1950 Census, and AAD records (NARA)',
+    summary:
+      'Search, inspect, and download National Archives Catalog, 1950 Census, and AAD/NUMIDENT records (NARA)',
   },
   {
     kind: 'native',
@@ -62,7 +63,8 @@ export const RECORD_COMMAND_SPECS: readonly RecordCommandSpec[] = [
     aliases: [],
     category: 'federal-general',
     loadHandler: () => import('./clients/chronam.js').then((mod) => mod.runChronamCommand),
-    summary: 'Search and download Library of Congress Chronicling America newspapers',
+    summary:
+      'Search Library of Congress Chronicling America newspapers, Sanborn maps, prints, and digital collections',
   },
   {
     kind: 'native',
@@ -127,7 +129,7 @@ export const RECORD_COMMAND_SPECS: readonly RecordCommandSpec[] = [
     category: 'federal-general',
     loadHandler: () => import('./clients/military.js').then((mod) => mod.runMilitaryCommand),
     summary:
-      'Search VA Nationwide Gravesite Locator, NARA AAD military files, and DANFS naval ship histories',
+      'Search VA Nationwide Gravesite Locator, BIRLS Death File, NARA AAD military files, and DANFS ship histories',
   },
   {
     kind: 'native',
@@ -137,15 +139,80 @@ export const RECORD_COMMAND_SPECS: readonly RecordCommandSpec[] = [
     loadHandler: () => import('./clients/obituaries.js').then((mod) => mod.runObituariesCommand),
     summary: 'Inspect open public memorial URLs and search open historical obituary texts',
   },
+  {
+    kind: 'native',
+    command: 'wikimedia',
+    aliases: [],
+    category: 'federal-general',
+    loadHandler: () => import('./clients/wikimedia.js').then((mod) => mod.runWikimediaCommand),
+    summary: 'Search Wikimedia Commons historical media files, extmetadata, and license verification',
+  },
+  {
+    kind: 'native',
+    command: 'dpla',
+    aliases: [],
+    category: 'federal-general',
+    loadHandler: () => import('./clients/dpla.js').then((mod) => mod.runDplaCommand),
+    summary: 'Search Digital Public Library of America (DPLA) items across U.S. partner hubs and archives',
+  },
+  {
+    kind: 'native',
+    command: 'nps-nrhp',
+    aliases: [],
+    category: 'federal-general',
+    loadHandler: () => import('./clients/nps-nrhp.js').then((mod) => mod.runNpsNrhpCommand),
+    summary: 'Search National Park Service National Register of Historic Places (NRHP) properties',
+  },
 
-  // State archives (9)
+  // State archives (21)
   {
     kind: 'native',
     command: 'ca-archives',
     aliases: [],
     category: 'state-archives',
     loadHandler: () => import('./clients/ca-archives.js').then((mod) => mod.runCaArchivesCommand),
-    summary: 'Search California archives (OAC, Calisphere, State Archives, CDNC)',
+    summary: 'Search California archives (OAC, Calisphere, State Archives, CDNC, MJC Digital Collections)',
+  },
+  {
+    kind: 'native',
+    command: 'calvin-banner',
+    aliases: [],
+    category: 'state-archives',
+    loadHandler: () => import('./clients/calvin-banner.js').then((mod) => mod.runCalvinBannerCommand),
+    summary: 'Match Calvin University Heritage Hall "The Banner" obituary and marriage index PDFs',
+  },
+  {
+    kind: 'native',
+    command: 'de-archives',
+    aliases: [],
+    category: 'state-archives',
+    loadHandler: () => import('./clients/de-archives.js').then((mod) => mod.runDeArchivesCommand),
+    summary: 'Search Delaware Public Archives SydneyPlus portal and colonial deed/probate guides',
+  },
+  {
+    kind: 'native',
+    command: 'digital-commonwealth',
+    aliases: [],
+    category: 'state-archives',
+    loadHandler: () =>
+      import('./clients/digital-commonwealth.js').then((mod) => mod.runDigitalCommonwealthCommand),
+    summary: 'Search Digital Commonwealth (Massachusetts) historical collections and items',
+  },
+  {
+    kind: 'native',
+    command: 'hi-archives',
+    aliases: [],
+    category: 'state-archives',
+    loadHandler: () => import('./clients/hi-archives.js').then((mod) => mod.runHiArchivesCommand),
+    summary: 'Search UH Manoa eVols DSpace repository and Digital Archives of Hawaii',
+  },
+  {
+    kind: 'native',
+    command: 'in-archives',
+    aliases: [],
+    category: 'state-archives',
+    loadHandler: () => import('./clients/in-archives.js').then((mod) => mod.runInArchivesCommand),
+    summary: 'Search Indiana Archives and Records Administration (IARA) digital catalog and indexes',
   },
   {
     kind: 'native',
@@ -177,7 +244,16 @@ export const RECORD_COMMAND_SPECS: readonly RecordCommandSpec[] = [
     aliases: [],
     category: 'state-archives',
     loadHandler: () => import('./clients/mo-archives.js').then((mod) => mod.runMoArchivesCommand),
-    summary: 'Search Missouri State Archives death certificates and vital abstracts',
+    summary:
+      'Search Missouri State Archives death certificates, vital abstracts, and SHSMO Digital Collections',
+  },
+  {
+    kind: 'native',
+    command: 'nh-archives',
+    aliases: [],
+    category: 'state-archives',
+    loadHandler: () => import('./clients/nh-archives.js').then((mod) => mod.runNhArchivesCommand),
+    summary: 'Search New Hampshire Historical Society catalog and vital/deed research guides',
   },
   {
     kind: 'native',
@@ -197,6 +273,22 @@ export const RECORD_COMMAND_SPECS: readonly RecordCommandSpec[] = [
   },
   {
     kind: 'native',
+    command: 'oh-archives',
+    aliases: [],
+    category: 'state-archives',
+    loadHandler: () => import('./clients/oh-archives.js').then((mod) => mod.runOhArchivesCommand),
+    summary: 'Search Ohio Memory CONTENTdm collections and Rutherford B. Hayes Ohio Obituary Index',
+  },
+  {
+    kind: 'native',
+    command: 'ok-archives',
+    aliases: [],
+    category: 'state-archives',
+    loadHandler: () => import('./clients/ok-archives.js').then((mod) => mod.runOkArchivesCommand),
+    summary: 'Search Gateway to Oklahoma History (OpenSearch/OAI-PMH) and OK2Explore vital indexes',
+  },
+  {
+    kind: 'native',
     command: 'texas-archives',
     aliases: [],
     category: 'state-archives',
@@ -211,15 +303,64 @@ export const RECORD_COMMAND_SPECS: readonly RecordCommandSpec[] = [
     loadHandler: () => import('./clients/va-archives.js').then((mod) => mod.runVaArchivesCommand),
     summary: 'Search Library of Virginia Chancery Records Index and Primo catalog',
   },
+  {
+    kind: 'native',
+    command: 'vt-archives',
+    aliases: [],
+    category: 'state-archives',
+    loadHandler: () => import('./clients/vt-archives.js').then((mod) => mod.runVtArchivesCommand),
+    summary: 'Search Vermont State Archives Preservica records and Vermont Historical Society collections',
+  },
+  {
+    kind: 'native',
+    command: 'wa-archives',
+    aliases: [],
+    category: 'state-archives',
+    loadHandler: () => import('./clients/wa-archives.js').then((mod) => mod.runWaArchivesCommand),
+    summary: 'Search Washington State Digital Archives vital, census, naturalization, and land records',
+  },
+  {
+    kind: 'native',
+    command: 'wmgs',
+    aliases: [],
+    category: 'state-archives',
+    loadHandler: () => import('./clients/wmgs.js').then((mod) => mod.runWmgsCommand),
+    summary: 'Search Western Michigan Genealogical Society (WMGS), KDL, MIGenWeb Kent, and Oakland archives',
+  },
+  {
+    kind: 'native',
+    command: 'wv-archives',
+    aliases: [],
+    category: 'state-archives',
+    loadHandler: () => import('./clients/wv-archives.js').then((mod) => mod.runWvArchivesCommand),
+    summary: 'Search West Virginia Vital Research Records (births, deaths, marriages)',
+  },
 
-  // International archives (4)
+  // International archives (6)
   {
     kind: 'native',
     command: 'fi-archives',
     aliases: [],
     category: 'international',
     loadHandler: () => import('./clients/fi-archives.js').then((mod) => mod.runFiArchivesCommand),
-    summary: 'Search Finnish HisKi parish registers, Digihakemisto index, and Astia folder scans',
+    summary: 'Search Finnish HisKi parish registers, Digihakemisto, Astia scans, Emigrant Register, and Digi',
+  },
+  {
+    kind: 'native',
+    command: 'nl-archives',
+    aliases: [],
+    category: 'international',
+    loadHandler: () => import('./clients/nl-archives.js').then((mod) => mod.runNlArchivesCommand),
+    summary:
+      'Search Dutch regional and national archives (Zeeuws Archief, Stadsarchief Rotterdam, Nationaal Archief OAI-PMH)',
+  },
+  {
+    kind: 'native',
+    command: 'no-archives',
+    aliases: [],
+    category: 'international',
+    loadHandler: () => import('./clients/no-archives.js').then((mod) => mod.runNoArchivesCommand),
+    summary: 'Search National Library of Norway (Nasjonalbiblioteket) and Digitalarkivet person records',
   },
   {
     kind: 'native',
@@ -227,7 +368,7 @@ export const RECORD_COMMAND_SPECS: readonly RecordCommandSpec[] = [
     aliases: [],
     category: 'international',
     loadHandler: () => import('./clients/openarchieven.js').then((mod) => mod.runOpenarchievenCommand),
-    summary: 'Search Dutch and Belgian civil, parish, and Rotterdam passenger records',
+    summary: 'Search Dutch/Belgian civil, parish, Rotterdam passenger, and KB Delpher newspaper/OCR records',
   },
   {
     kind: 'native',
@@ -235,7 +376,8 @@ export const RECORD_COMMAND_SPECS: readonly RecordCommandSpec[] = [
     aliases: [],
     category: 'international',
     loadHandler: () => import('./clients/se-archives.js').then((mod) => mod.runSeArchivesCommand),
-    summary: 'Search Swedish National Archives (Riksarkivet) records, church books, and IIIF scans',
+    summary:
+      'Search Swedish National Archives (Riksarkivet) records, IIIF scans, and KB historical newspapers',
   },
   {
     kind: 'native',
@@ -243,7 +385,8 @@ export const RECORD_COMMAND_SPECS: readonly RecordCommandSpec[] = [
     aliases: [],
     category: 'international',
     loadHandler: () => import('./clients/uk-archives.js').then((mod) => mod.runUkArchivesCommand),
-    summary: 'Search UK National Archives Discovery and FreeREG parish registers',
+    summary:
+      'Search UK National Archives Discovery, FreeREG, FreeBMD, Norfolk Record Office, and Lincolnshire',
   },
 
   // Research directories & guides (2)

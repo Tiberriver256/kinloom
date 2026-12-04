@@ -12,27 +12,44 @@ import { VERIFY_LIVE_GUIDE } from './ops/verify-live.js';
 import { ARCHIVE_ORG_GUIDE } from './records/archive-org.js';
 import { BOOKS_GUIDE } from './records/books.js';
 import { CA_ARCHIVES_GUIDE } from './records/ca-archives.js';
+import { CALVIN_BANNER_GUIDE } from './records/calvin-banner.js';
 import { CHRONAM_GUIDE } from './records/chronam.js';
+import { DE_ARCHIVES_GUIDE } from './records/de-archives.js';
+import { DIGITAL_COMMONWEALTH_GUIDE } from './records/digital-commonwealth.js';
+import { DPLA_GUIDE } from './records/dpla.js';
 import { FI_ARCHIVES_GUIDE } from './records/fi-archives.js';
 import { FINDAGRAVE_GUIDE } from './records/findagrave.js';
 import { GNIS_GUIDE } from './records/gnis.js';
 import { HATHI_GUIDE } from './records/hathi.js';
+import { HI_ARCHIVES_GUIDE } from './records/hi-archives.js';
+import { IN_ARCHIVES_GUIDE } from './records/in-archives.js';
 import { KY_ARCHIVES_GUIDE } from './records/ky-archives.js';
 import { MICHIGANOLOGY_GUIDE } from './records/michiganology.js';
 import { MILITARY_GUIDE } from './records/military.js';
 import { MN_ARCHIVES_GUIDE } from './records/mn-archives.js';
 import { MO_ARCHIVES_GUIDE } from './records/mo-archives.js';
 import { NARA_GUIDE } from './records/nara.js';
+import { NH_ARCHIVES_GUIDE } from './records/nh-archives.js';
 import { NJ_ARCHIVES_GUIDE } from './records/nj-archives.js';
+import { NL_ARCHIVES_GUIDE } from './records/nl-archives.js';
+import { NO_ARCHIVES_GUIDE } from './records/no-archives.js';
+import { NPS_NRHP_GUIDE } from './records/nps-nrhp.js';
 import { NY_ARCHIVES_GUIDE } from './records/ny-archives.js';
 import { OBITUARIES_GUIDE } from './records/obituaries.js';
+import { OH_ARCHIVES_GUIDE } from './records/oh-archives.js';
+import { OK_ARCHIVES_GUIDE } from './records/ok-archives.js';
 import { OPENARCHIEVEN_GUIDE } from './records/openarchieven.js';
 import { PERSI_GUIDE } from './records/persi.js';
 import { SE_ARCHIVES_GUIDE } from './records/se-archives.js';
 import { TEXAS_ARCHIVES_GUIDE } from './records/texas-archives.js';
 import { UK_ARCHIVES_GUIDE } from './records/uk-archives.js';
 import { VA_ARCHIVES_GUIDE } from './records/va-archives.js';
+import { VT_ARCHIVES_GUIDE } from './records/vt-archives.js';
+import { WA_ARCHIVES_GUIDE } from './records/wa-archives.js';
+import { WIKIMEDIA_GUIDE } from './records/wikimedia.js';
 import { WIKITREE_GUIDE } from './records/wikitree.js';
+import { WMGS_GUIDE } from './records/wmgs.js';
+import { WV_ARCHIVES_GUIDE } from './records/wv-archives.js';
 import { YEARBOOKS_GUIDE } from './records/yearbooks.js';
 import { DESIGN_STANDARDS_GUIDE } from './standards/design-standards.js';
 import { EDITORIAL_STYLE_GUIDE } from './standards/editorial-style.js';
@@ -70,7 +87,7 @@ export const STANDARDS_GUIDES: readonly EmbeddedGuide[] = [
 ];
 
 export const EMBEDDED_GUIDES: readonly EmbeddedGuide[] = [
-  // Federal & general record archives (12)
+  // Federal & general record archives (15)
   NARA_GUIDE,
   ARCHIVE_ORG_GUIDE,
   CHRONAM_GUIDE,
@@ -83,20 +100,37 @@ export const EMBEDDED_GUIDES: readonly EmbeddedGuide[] = [
   BOOKS_GUIDE,
   MILITARY_GUIDE,
   OBITUARIES_GUIDE,
+  WIKIMEDIA_GUIDE,
+  DPLA_GUIDE,
+  NPS_NRHP_GUIDE,
 
-  // State archives (9)
+  // State archives (21)
   CA_ARCHIVES_GUIDE,
+  CALVIN_BANNER_GUIDE,
+  DE_ARCHIVES_GUIDE,
+  DIGITAL_COMMONWEALTH_GUIDE,
+  HI_ARCHIVES_GUIDE,
+  IN_ARCHIVES_GUIDE,
   KY_ARCHIVES_GUIDE,
   MICHIGANOLOGY_GUIDE,
   MN_ARCHIVES_GUIDE,
   MO_ARCHIVES_GUIDE,
+  NH_ARCHIVES_GUIDE,
   NJ_ARCHIVES_GUIDE,
   NY_ARCHIVES_GUIDE,
+  OH_ARCHIVES_GUIDE,
+  OK_ARCHIVES_GUIDE,
   TEXAS_ARCHIVES_GUIDE,
   VA_ARCHIVES_GUIDE,
+  VT_ARCHIVES_GUIDE,
+  WA_ARCHIVES_GUIDE,
+  WMGS_GUIDE,
+  WV_ARCHIVES_GUIDE,
 
-  // International archives (4)
+  // International archives (6)
   FI_ARCHIVES_GUIDE,
+  NL_ARCHIVES_GUIDE,
+  NO_ARCHIVES_GUIDE,
   OPENARCHIEVEN_GUIDE,
   SE_ARCHIVES_GUIDE,
   UK_ARCHIVES_GUIDE,

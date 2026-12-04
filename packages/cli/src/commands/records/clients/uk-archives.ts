@@ -2,8 +2,23 @@ import { CliValidationError } from '../../../errors.js';
 import { resolveSubcommandAlias } from '../runtime/args.js';
 import { handleRecordCommandError } from '../runtime/primitives.js';
 import { emitStdout, type RecordCommandOutcome, type RecordHandler } from '../runtime/types.js';
-import { renderFreeregHelp, renderRootHelp, renderTnaHelp } from './ukArchives/cliSpecs.js';
-import { runFreeregSearch, runTnaGet, runTnaSearch, runUrl } from './ukArchives/commands.js';
+import {
+  renderFreebmdSearchHelp,
+  renderFreeregHelp,
+  renderLincolnshireSearchHelp,
+  renderNroSearchHelp,
+  renderRootHelp,
+  renderTnaHelp,
+} from './ukArchives/cliSpecs.js';
+import {
+  runFreebmdSearch,
+  runFreeregSearch,
+  runLincolnshireSearch,
+  runNroSearch,
+  runTnaGet,
+  runTnaSearch,
+  runUrl,
+} from './ukArchives/commands.js';
 import { TNA_SUBCOMMAND_ALIASES } from './ukArchives/domain.js';
 
 export {
@@ -15,6 +30,26 @@ export {
   parseFreeregResults,
   validateUkArchivesUrl,
 } from './ukArchives/domain.js';
+
+export {
+  ALLOWED_FREEBMD_HOSTS,
+  ALLOWED_LINCOLNSHIRE_HOSTS,
+  ALLOWED_NRO_HOSTS,
+  type FreebmdConcreteEventType,
+  type FreebmdEventType,
+  type FreebmdQuarter,
+  type FreebmdRecord,
+  LINCOLNSHIRE_OFFLINE_SCAN_NOTE,
+  LINCOLNSHIRE_SCAN_ORDER_URL,
+  type LincolnshireCatalogueRecord,
+  type LincolnshireSearchPayload,
+  type NroCatalogueRecord,
+  type NroSearchPayload,
+  parseFreebmdQuarterHeading,
+  parseFreebmdResults,
+  parseLincolnshireResults,
+  parseNroBrowseResults,
+} from './ukArchives/openArchivesDomain.js';
 
 export const runUkArchivesCommand: RecordHandler = async (args, ctx): Promise<RecordCommandOutcome> => {
   try {
@@ -53,6 +88,30 @@ export const runUkArchivesCommand: RecordHandler = async (args, ctx): Promise<Re
         throw new CliValidationError(
           `No such command '${subcmd}' under 'freereg'. Run 'kinloom uk-archives freereg --help'.`
         );
+      }
+
+      case 'freebmd': {
+        if (rest.length === 0 || rest[0] === '--help' || rest[0] === '-h') {
+          return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderFreebmdSearchHelp()) };
+        }
+        const subArgs = rest[0] === 'search' ? rest.slice(1) : rest;
+        return await runFreebmdSearch(subArgs, ctx);
+      }
+
+      case 'nro': {
+        if (rest.length === 0 || rest[0] === '--help' || rest[0] === '-h') {
+          return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderNroSearchHelp()) };
+        }
+        const subArgs = rest[0] === 'search' ? rest.slice(1) : rest;
+        return await runNroSearch(subArgs, ctx);
+      }
+
+      case 'lincolnshire': {
+        if (rest.length === 0 || rest[0] === '--help' || rest[0] === '-h') {
+          return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderLincolnshireSearchHelp()) };
+        }
+        const subArgs = rest[0] === 'search' ? rest.slice(1) : rest;
+        return await runLincolnshireSearch(subArgs, ctx);
       }
 
       case 'url':

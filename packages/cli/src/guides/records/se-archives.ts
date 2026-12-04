@@ -4,10 +4,10 @@ export const SE_ARCHIVES_GUIDE: EmbeddedGuide = {
   id: 'se-archives',
   command: 'se-archives',
   category: 'international',
-  summary: 'Search Swedish National Archives (Riksarkivet) records, church books, and IIIF scans',
+  summary: 'Search Swedish National Archives (Riksarkivet) records, IIIF scans, and KB historical newspapers',
   body: `# Swedish National Archives (Riksarkivet)
 
-Search Sweden's National Archives (Riksarkivet) open public APIs via \`kinloom se-archives\`: general archives and parish church books (*Kyrkoarkiv* and *Husförhörslängder*), HTR transcribed historical volumes, indexed birth records (*Födelseregister*), marriage records (*Vigselregister*), title deeds (*Lagfartsregister*), IIIF Presentation v3 collections and manifests, and verified JPEG scan downloads from \`lbiiif.riksarkivet.se\`. No account or API key is required.
+Search Sweden's National Archives (Riksarkivet) open public APIs via \`kinloom se-archives\`: general archives and parish church books (*Kyrkoarkiv* and *Husförhörslängder*), HTR transcribed historical volumes, indexed birth records (*Födelseregister*), marriage records (*Vigselregister*), title deeds (*Lagfartsregister*), IIIF Presentation v3 collections and manifests, verified JPEG scan downloads from \`lbiiif.riksarkivet.se\`, and Swedish Royal Library historical newspapers (\`kb-news\`). No account or API key is required.
 
 ## CLI usage (\`kinloom se-archives\`)
 

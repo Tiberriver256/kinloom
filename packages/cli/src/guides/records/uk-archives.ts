@@ -4,12 +4,12 @@ export const UK_ARCHIVES_GUIDE: EmbeddedGuide = {
   id: 'uk-archives',
   command: 'uk-archives',
   category: 'international',
-  summary: 'Search UK National Archives Discovery and FreeREG parish registers',
+  summary: 'Search UK National Archives Discovery, FreeREG, FreeBMD, Norfolk Record Office, and Lincolnshire',
   body: `# UK Archives: England and The National Archives
 
 Portals: [The National Archives Discovery](https://discovery.nationalarchives.gov.uk/), [FreeREG](https://www.freereg.org.uk/), [Nottinghamshire Archives catalogue](https://nawcat.nottinghamshire.gov.uk/), [British History Online](https://www.british-history.ac.uk/), [GENUKI England](https://www.genuki.org.uk/big/eng).
 
-Search The National Archives Discovery free JSON API (wills, Chancery, local deposit catalogues) and FreeREG parish register transcriptions via \`kinloom uk-archives\`. No account or API key is required.
+Search The National Archives Discovery free JSON API (wills, Chancery, local deposit catalogues), FreeREG parish register transcriptions, FreeBMD post-1837 civil registration indexes (\`freebmd\`), Norfolk Record Office (\`nro\`), and Lincolnshire Archives (\`lincolnshire\`) via \`kinloom uk-archives\`. No account or API key is required.
 
 ## CLI usage (\`kinloom uk-archives\`)
 

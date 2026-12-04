@@ -4,10 +4,11 @@ export const MO_ARCHIVES_GUIDE: EmbeddedGuide = {
   id: 'mo-archives',
   command: 'mo-archives',
   category: 'state-archives',
-  summary: 'Search Missouri State Archives death certificates and vital abstracts',
+  summary:
+    'Search Missouri State Archives death certificates, vital abstracts, and SHSMO Digital Collections',
   body: `# Missouri Archives
 
-Search Missouri State Archives vital records via \`kinloom mo-archives\`: Missouri Death Certificates 1910–1975 with certificate images, and the pre-1910 Birth and Death Records Database with full abstracts. No API key or login is required.
+Search Missouri State Archives vital records via \`kinloom mo-archives\`: Missouri Death Certificates 1910–1975 with certificate images, the pre-1910 Birth and Death Records Database with full abstracts, and State Historical Society of Missouri (\`shsmo\`) Digital Collections. No API key or login is required.
 
 ## CLI usage (\`kinloom mo-archives\`)
 

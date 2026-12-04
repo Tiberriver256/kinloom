@@ -1,6 +1,11 @@
 import { CliValidationError } from '../../../../errors.js';
 import { cachedJsonCall } from '../../runtime/cache.js';
-import { DEFAULT_USER_AGENT, httpRequest, SsrfBlockedError } from '../../runtime/http.js';
+import {
+  AntiBotChallengeError,
+  DEFAULT_USER_AGENT,
+  httpRequest,
+  SsrfBlockedError,
+} from '../../runtime/http.js';
 import { type RecordCommandContext, RecordRuntimeError } from '../../runtime/types.js';
 import {
   ALLOWED_DIGIHAKEMISTO_HOSTS,
@@ -59,6 +64,10 @@ export async function requestWithRetry(
     readonly label: string;
     readonly body?: string;
     readonly headers?: Readonly<Record<string, string>> | undefined;
+    readonly timeoutMs?: number | undefined;
+    readonly maxAttempts?: number | undefined;
+    readonly baseBackoffMs?: number | undefined;
+    readonly maxRetryAfterMs?: number | undefined;
   }
 ): Promise<{
   readonly status: number;
@@ -76,27 +85,35 @@ export async function requestWithRetry(
       headers: options.headers,
       body: options.body,
       userAgent: DEFAULT_USER_AGENT,
-      timeoutMs: REQUEST_TIMEOUT_MS,
-      maxAttempts: MAX_HTTP_ATTEMPTS,
-      baseBackoffMs: RETRY_BASE_MS,
+      timeoutMs: options.timeoutMs ?? REQUEST_TIMEOUT_MS,
+      maxAttempts: options.maxAttempts ?? MAX_HTTP_ATTEMPTS,
+      baseBackoffMs: options.baseBackoffMs ?? RETRY_BASE_MS,
+      maxRetryAfterMs: options.maxRetryAfterMs,
       retryStatuses: TRANSIENT_STATUS_CODES,
       urlPolicy: { allowedSchemes: ['https:'], allowedHosts: options.allowedHosts },
       fetchImpl: ctx.fetchImpl,
       sleepFn: ctx.sleepFn,
       nowMs: ctx.nowMs,
       throwOnHttpError: false,
+      rejectAntiBotChallenge: true,
     });
     validateFiUrl(res.url, options.allowedHosts);
     if (res.status >= 400) {
-      if ((res.headers.get('cf-mitigated') ?? '').toLowerCase() === 'challenge') {
-        throw new RecordRuntimeError(
-          `${options.label} returned HTTP ${res.status} (Cloudflare challenge); use a browser.`
-        );
-      }
       throw new RecordRuntimeError(`${options.label} returned HTTP ${res.status} from ${res.url}`);
     }
     return res;
   } catch (err: unknown) {
+    if (err instanceof AntiBotChallengeError) {
+      const kindLabel =
+        err.challengeKind === 'cloudflare'
+          ? 'Cloudflare challenge'
+          : err.challengeKind === 'waf'
+            ? 'WAF anti-bot challenge'
+            : 'CAPTCHA anti-bot challenge';
+      throw new RecordRuntimeError(
+        `${options.label} returned HTTP ${err.status} (${kindLabel}) for ${err.url}; Kinloom will not bypass anti-bot protections. Open it in a browser instead.`
+      );
+    }
     if (err instanceof SsrfBlockedError) {
       let host = '';
       try {

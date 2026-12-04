@@ -1,5 +1,10 @@
 import { CliValidationError } from '../../../../errors.js';
-import { DEFAULT_USER_AGENT, httpRequest, SsrfBlockedError } from '../../runtime/http.js';
+import {
+  AntiBotChallengeError,
+  DEFAULT_USER_AGENT,
+  httpRequest,
+  SsrfBlockedError,
+} from '../../runtime/http.js';
 import { isPlainRecord } from '../../runtime/primitives.js';
 import { type RecordCommandContext, RecordRuntimeError } from '../../runtime/types.js';
 import {
@@ -52,6 +57,7 @@ export async function requestWithRetry(
       sleepFn: ctx.sleepFn,
       nowMs: ctx.nowMs,
       throwOnHttpError: false,
+      rejectAntiBotChallenge: true,
     });
     validateSeUrl(res.url, allowedHosts);
     if (res.status >= 400) {
@@ -59,6 +65,9 @@ export async function requestWithRetry(
     }
     return res;
   } catch (err: unknown) {
+    if (err instanceof AntiBotChallengeError) {
+      throw err;
+    }
     if (err instanceof SsrfBlockedError) {
       let host = '';
       try {
@@ -169,6 +178,9 @@ export async function fetchIiifManifest(
       headers: { Accept: 'application/json' },
     });
   } catch (err: unknown) {
+    if (err instanceof AntiBotChallengeError) {
+      throw err;
+    }
     if (err instanceof RecordRuntimeError && err.message.includes('HTTP 403')) {
       throw new RecordRuntimeError(
         `HTTP 403 from ${url}: this volume is restricted on the public IIIF endpoint (check ${BILDVISNING_BASE}/${volumeId} in a browser).`

@@ -1,7 +1,18 @@
+import * as hegel from '@hegeldev/hegel';
+import * as gs from '@hegeldev/hegel/generators';
 import { describe, expect, it } from 'vitest';
 import { createRecordContext } from '../runtime/types.js';
 import {
+  buildHegelSettings,
+  corruptedXmlPayloadGen,
+  runClientHegelNetemSuite,
+} from '../testing/hegelArbitraries.js';
+import { createNetemContext } from '../testing/netem.js';
+import {
   buildDelpherCql,
+  buildDelpherOcrUrl,
+  extractDelpherUrn,
+  parseDelpherOcrXml,
   parseDelpherSruXml,
   parseGemeenteJson,
   runOpenarchievenCommand,
@@ -243,5 +254,393 @@ describe('openarchieven delpher and gemeente subcommands', () => {
     const minimalDelpherCtx = makeCaptureCtx(async () => new Response(singleRecordXml, { status: 200 }));
     expect((await runOpenarchievenCommand(['delpher', 'Bericht'], minimalDelpherCtx.ctx)).exitCode).toBe(0);
     expect(minimalDelpherCtx.stdout.join('\n')).toContain('- Bericht');
+  });
+
+  it('supports books and periodicals collections, resolver.kb.nl OCR XML, and delpher-ocr subcommand', async () => {
+    const booksXml = `<?xml version="1.0" encoding="UTF-8"?>
+<srw:searchRetrieveResponse xmlns:srw="http://www.loc.gov/zing/srw/" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <srw:numberOfRecords>1</srw:numberOfRecords>
+  <srw:records>
+    <srw:record>
+      <srw:recordData>
+        <dc:identifier>http://resolver.kb.nl/resolve?urn=MMKB18A:018244000:00396</dc:identifier>
+        <dc:title>Genealogiee\u0308n van Hendrik Bakker</dc:title>
+        <dc:publisher>Uitgeverij Noord</dc:publisher>
+      </srw:recordData>
+    </srw:record>
+  </srw:records>
+</srw:searchRetrieveResponse>`;
+
+    const periodicalsXml = `<?xml version="1.0" encoding="UTF-8"?>
+<srw:searchRetrieveResponse xmlns:srw="http://www.loc.gov/zing/srw/" xmlns:dcx="http://krait.kb.nl/coop/tel/handbook/telterms.html">
+  <srw:numberOfRecords>1</srw:numberOfRecords>
+  <srw:records>
+    <srw:record>
+      <srw:recordData>
+        <dcx:pageOcrUrl>http://resolver.kb.nl/resolve?urn=MMKNTB01:001436020:00023:ocr</dcx:pageOcrUrl>
+        <dcx:recordIdentifier>001436020</dcx:recordIdentifier>
+        <dcx:sequentialPageNumber>23</dcx:sequentialPageNumber>
+      </srw:recordData>
+    </srw:record>
+  </srw:records>
+</srw:searchRetrieveResponse>`;
+
+    const sampleOcrXml = `<?xml version="1.0" encoding="UTF-8"?>
+<text>
+  <title>Familiebericht Coo\u0308rdinatie</title>
+  <p>Hendrik Bakker en Clara Vance uit &apos;s-Gravenhage, 1903.</p>
+  <p>Geboorte van een zoon met ë, ï, é en ü.</p>
+</text>`;
+
+    expect(extractDelpherUrn('ddd:010990335:mpeg21:a0080')).toBe('ddd:010990335:mpeg21:a0080');
+    expect(extractDelpherUrn('ddd:010990335:mpeg21:a0080:ocr')).toBe('ddd:010990335:mpeg21:a0080');
+    expect(extractDelpherUrn('http://resolver.kb.nl/resolve?urn=MMKB18A:018244000:00396:ocr')).toBe(
+      'MMKB18A:018244000:00396'
+    );
+    expect(
+      extractDelpherUrn(
+        'https://www.delpher.nl/nl/kranten/view?coll=ddd&identifier=ddd%3A010990335%3Ampeg21%3Aa0080'
+      )
+    ).toBe('ddd:010990335:mpeg21:a0080');
+    expect(extractDelpherUrn('https://example.org/no-urn')).toBeNull();
+    expect(extractDelpherUrn('../etc/passwd')).toBeNull();
+    expect(extractDelpherUrn('   ')).toBeNull();
+    expect(buildDelpherOcrUrl('MMKB18A:018244000:00396')).toEqual({
+      urn: 'MMKB18A:018244000:00396',
+      url: 'https://resolver.kb.nl/resolve?urn=MMKB18A:018244000:00396:ocr',
+    });
+    expect(() => buildDelpherOcrUrl('bad-urn')).toThrow(/Invalid Delpher URN/);
+    expect(() => buildDelpherCql('Rotterdam', { from: '1920', to: '1850' })).toThrow(/Invalid date range/);
+
+    const ocrDoc = parseDelpherOcrXml(sampleOcrXml);
+    expect(ocrDoc.title).toBe('Familiebericht Coördinatie');
+    expect(ocrDoc.paragraphs).toEqual([
+      "Hendrik Bakker en Clara Vance uit 's-Gravenhage, 1903.",
+      'Geboorte van een zoon met ë, ï, é en ü.',
+    ]);
+    expect(ocrDoc.text).toContain('Familiebericht Coördinatie\n\nHendrik Bakker');
+
+    expect(parseDelpherOcrXml('<text>Enkele regel met e\u0301</text>')).toEqual({
+      title: null,
+      paragraphs: ['Enkele regel met é'],
+      text: 'Enkele regel met é',
+    });
+    expect(parseDelpherOcrXml('<text/>')).toEqual({ title: null, paragraphs: [], text: '' });
+    expect(parseDelpherOcrXml('<text><section>Los blok</section></text>')).toEqual({
+      title: null,
+      paragraphs: ['Los blok'],
+      text: 'Los blok',
+    });
+    expect(
+      parseDelpherOcrXml(
+        '<text lang="nl"><title>Kop</title><p><span lang="nl">Eerste</span><span>Tweede</span></p><p> </p><p>Derde\u0007tekst</p></text>'
+      )
+    ).toEqual({
+      title: 'Kop',
+      paragraphs: ['Eerste Tweede', 'Derdetekst'],
+      text: 'Kop\n\nEerste Tweede\n\nDerdetekst',
+    });
+    expect(parseDelpherOcrXml('<text lang="nl"><title>Alleen titel</title></text>')).toEqual({
+      title: 'Alleen titel',
+      paragraphs: [],
+      text: 'Alleen titel',
+    });
+    expect(extractDelpherUrn(null)).toBeNull();
+    expect(extractDelpherUrn('http://[::1')).toBeNull();
+    expect(() => parseDelpherOcrXml('')).toThrow(/empty OCR XML/);
+    expect(() => parseDelpherOcrXml('<!DOCTYPE html><html><body>502</body></html>')).toThrow(/HTML instead/);
+    expect(() => parseDelpherOcrXml('<text><p>truncated')).toThrow(/truncated or malformed/);
+    expect(() => parseDelpherOcrXml('<other>nope</other>')).toThrow(/truncated or malformed/);
+    expect(() => parseDelpherOcrXml('<wrapper><text>nested</text></wrapper>')).toThrow(/missing <text> root/);
+
+    const diagXml = `<?xml version="1.0" encoding="UTF-8"?>
+<srw:searchRetrieveResponse xmlns:srw="http://www.loc.gov/zing/srw/" xmlns:diag="http://www.loc.gov/zing/srw/diagnostic/">
+  <srw:numberOfRecords>0</srw:numberOfRecords>
+  <srw:diagnostics>
+    <diag:diagnostic><diag:details>Collection UNKNOWN does not exist.</diag:details></diag:diagnostic>
+    <diag:diagnostic><diag:message>Fallback</diag:message></diag:diagnostic>
+  </srw:diagnostics>
+</srw:searchRetrieveResponse>`;
+    expect(() => parseDelpherSruXml(diagXml)).toThrow(/Collection UNKNOWN does not exist/);
+    const diagMsgXml = `<?xml version="1.0" encoding="UTF-8"?>
+<srw:searchRetrieveResponse xmlns:srw="http://www.loc.gov/zing/srw/" xmlns:diag="http://www.loc.gov/zing/srw/diagnostic/">
+  <srw:diagnostics><diag:diagnostic><diag:message>General system error</diag:message></diag:diagnostic></srw:diagnostics>
+</srw:searchRetrieveResponse>`;
+    expect(() => parseDelpherSruXml(diagMsgXml)).toThrow(/General system error/);
+    const recIdOnlyXml = `<?xml version="1.0" encoding="UTF-8"?>
+<srw:searchRetrieveResponse xmlns:srw="http://www.loc.gov/zing/srw/" xmlns:dcx="http://krait.kb.nl/coop/tel/handbook/telterms.html">
+  <srw:numberOfRecords>1</srw:numberOfRecords>
+  <srw:records><srw:record><srw:recordData><dcx:recordIdentifier>998877</dcx:recordIdentifier></srw:recordData></srw:record></srw:records>
+</srw:searchRetrieveResponse>`;
+    expect(parseDelpherSruXml(recIdOnlyXml, 'periodicals').results[0]?.title).toBe('Record 998877');
+    expect(() => parseDelpherSruXml('')).toThrow(/empty body/);
+    expect(() => parseDelpherSruXml('<html><body>error</body></html>')).toThrow(/received HTML/);
+
+    const requested: string[] = [];
+    const { ctx, stdout } = makeCaptureCtx(async (input) => {
+      const url = String(input);
+      requested.push(url);
+      if (url.includes('x-collection=BOEKEN_pagina')) {
+        return new Response(booksXml, { status: 200, headers: { 'content-type': 'application/xml' } });
+      }
+      if (url.includes('x-collection=DTS_pagina')) {
+        return new Response(periodicalsXml, { status: 200, headers: { 'content-type': 'application/xml' } });
+      }
+      if (url.includes('resolver.kb.nl/resolve?urn=MMKB18A:018244000:00396:ocr')) {
+        return new Response(sampleOcrXml, { status: 200, headers: { 'content-type': 'application/xml' } });
+      }
+      if (url.includes('resolver.kb.nl/resolve?urn=MMKNTB01:001436020:00023:ocr')) {
+        return new Response('missing', { status: 404 });
+      }
+      return new Response(SAMPLE_DELPHER_XML, {
+        status: 200,
+        headers: { 'content-type': 'application/xml' },
+      });
+    });
+
+    const booksRes = await runOpenarchievenCommand(
+      ['delpher', '--query', 'Hendrik Bakker', '--collection', 'books', '--ocr', '--json'],
+      ctx
+    );
+    expect(booksRes.exitCode).toBe(0);
+    const booksJson = JSON.parse(stdout.join('\n')) as {
+      collection: string;
+      sru_collection: string;
+      results: Array<{ title: string; delpher_url: string; ocr_text: string }>;
+    };
+    expect(booksJson.collection).toBe('books');
+    expect(booksJson.sru_collection).toBe('BOEKEN_pagina');
+    expect(booksJson.results[0]?.title).toBe('Genealogieën van Hendrik Bakker');
+    expect(booksJson.results[0]?.delpher_url).toBe(
+      'https://www.delpher.nl/nl/boeken/view?coll=boeken&identifier=MMKB18A%3A018244000%3A00396'
+    );
+    expect(booksJson.results[0]?.ocr_text).toContain('Familiebericht Coördinatie');
+
+    stdout.length = 0;
+    const booksTextRes = await runOpenarchievenCommand(
+      ['delpher', '--query', 'Hendrik Bakker', '--collection', 'books', '--ocr'],
+      ctx
+    );
+    expect(booksTextRes.exitCode).toBe(0);
+    expect(stdout.join('\n')).toContain('KB Delpher SRU (BOEKEN_pagina): 1 book pages found');
+    expect(stdout.join('\n')).toContain('OCR: Familiebericht Coördinatie');
+
+    stdout.length = 0;
+    const perRes = await runOpenarchievenCommand(
+      ['delpher', '--query', 'Rotterdam', '--collection', 'periodicals', '--ocr'],
+      ctx
+    );
+    expect(perRes.exitCode).toBe(0);
+    expect(stdout.join('\n')).toContain('Record 001436020 (p. 23)');
+    expect(stdout.join('\n')).toContain('https://www.delpher.nl/nl/tijdschriften/view?coll=dts&identifier=');
+    expect(stdout.join('\n')).toContain('OCR error:');
+
+    stdout.length = 0;
+    expect((await runOpenarchievenCommand(['help', 'delpher-ocr'], ctx)).exitCode).toBe(0);
+    expect((await runOpenarchievenCommand(['delpher-ocr', '--help'], ctx)).exitCode).toBe(0);
+    expect(stdout.join('\n')).toContain('resolver.kb.nl');
+
+    stdout.length = 0;
+    const ocrJsonRes = await runOpenarchievenCommand(
+      ['delpher-ocr', 'MMKB18A:018244000:00396', '--json'],
+      ctx
+    );
+    expect(ocrJsonRes.exitCode).toBe(0);
+    expect(JSON.parse(stdout.join('\n'))).toMatchObject({
+      urn: 'MMKB18A:018244000:00396',
+      ocr_url: 'https://resolver.kb.nl/resolve?urn=MMKB18A:018244000:00396:ocr',
+      title: 'Familiebericht Coördinatie',
+    });
+
+    stdout.length = 0;
+    const ocrTextRes = await runOpenarchievenCommand(['delpher-ocr', 'MMKB18A:018244000:00396'], ctx);
+    expect(ocrTextRes.exitCode).toBe(0);
+    expect(stdout.join('\n')).toContain('Hendrik Bakker en Clara Vance');
+
+    const badUrn = await runOpenarchievenCommand(['delpher-ocr', 'not-a-valid-urn'], ctx);
+    expect(badUrn.exitCode).toBe(2);
+    expect(requested.some((u) => u.includes('x-collection=DTS_pagina'))).toBe(true);
+
+    // delpher --ocr with mixed hits (one with URN, one direct URL without URN) + empty OCR text branch
+    const emptyOcrCtx = makeCaptureCtx(async (input) => {
+      const url = String(input);
+      if (url.includes('resolver.kb.nl')) {
+        return new Response('<text/>', { status: 200, headers: { 'content-type': 'application/xml' } });
+      }
+      return new Response(SAMPLE_DELPHER_XML, {
+        status: 200,
+        headers: { 'content-type': 'application/xml' },
+      });
+    });
+    const mixedOcr = await runOpenarchievenCommand(
+      ['delpher', 'Rotterdam', '--ocr', '--json'],
+      emptyOcrCtx.ctx
+    );
+    expect(mixedOcr.exitCode).toBe(0);
+    const mixedParsed = JSON.parse(emptyOcrCtx.stdout.join('\n')) as {
+      results: Array<{ ocr_text: string | null }>;
+    };
+    expect(mixedParsed.results[0]?.ocr_text).toBe('');
+    expect(mixedParsed.results[1]?.ocr_text).toBeNull();
+
+    emptyOcrCtx.stdout.length = 0;
+    const emptyOcrText = await runOpenarchievenCommand(
+      ['delpher-ocr', 'ddd:010990335:mpeg21:a0080'],
+      emptyOcrCtx.ctx
+    );
+    expect(emptyOcrText.exitCode).toBe(0);
+    expect(emptyOcrCtx.stdout.join('\n')).toBe('(empty OCR text)');
+
+    // AntiBotChallengeError on resolver.kb.nl propagates out of delpher --ocr immediately.
+    const cfResolverEnv = createNetemContext({
+      baseFetch: async (input) => {
+        if (String(input).includes('jsru.kb.nl')) {
+          return new Response(SAMPLE_DELPHER_XML, {
+            status: 200,
+            headers: { 'content-type': 'application/xml' },
+          });
+        }
+        return new Response('<html><head><title>Just a moment...</title></head></html>', {
+          status: 403,
+          headers: { 'cf-mitigated': 'challenge', 'content-type': 'text/html' },
+        });
+      },
+    });
+    const cfOcrAbort = await runOpenarchievenCommand(['delpher', 'Rotterdam', '--ocr'], cfResolverEnv.ctx);
+    expect(cfOcrAbort.exitCode).toBe(1);
+    expect(cfResolverEnv.calls).toHaveLength(2);
+    expect(cfResolverEnv.stderr.join('\n')).toMatch(/cloudflare|anti-bot/i);
+  });
+});
+
+describe('openarchieven delpher Hegel + NetEm property tests', () => {
+  it('passes totality, bounded retries, secret hygiene, and Cloudflare 403 compliance for delpher', async () => {
+    const report = await runClientHegelNetemSuite({
+      name: 'openarchieven-delpher',
+      handler: runOpenarchievenCommand,
+      buildArgs: (query, years) => [
+        'delpher',
+        '--query',
+        query,
+        '--collection',
+        'articles',
+        '--from',
+        String(years.from),
+        '--to',
+        String(years.to),
+        '--json',
+      ],
+      probeArgs: ['delpher', '--query', 'Alden Mercer', '--collection', 'books', '--json'],
+      baseFetch: async () =>
+        new Response(SAMPLE_DELPHER_XML, {
+          status: 200,
+          headers: { 'content-type': 'application/xml' },
+        }),
+      testCases: 20,
+      maxRetryCalls: 6,
+      maxAntiBotCalls: 1,
+    });
+    expect(report.totalityCases).toBe(20);
+    expect(report.antiBotCases).toBe(10);
+  });
+
+  it('passes totality, bounded retries, secret hygiene, and Cloudflare 403 compliance for delpher-ocr', async () => {
+    const validOcr =
+      '<?xml version="1.0" encoding="UTF-8"?><text><title>Alden Mercer</title><p>Bericht voor Hendrik Bakker.</p></text>';
+    const report = await runClientHegelNetemSuite({
+      name: 'openarchieven-delpher-ocr',
+      handler: runOpenarchievenCommand,
+      buildArgs: (query) => ['delpher-ocr', query || 'ddd:010990335:mpeg21:a0080', '--json'],
+      probeArgs: ['delpher-ocr', 'ddd:010990335:mpeg21:a0080', '--json'],
+      baseFetch: async () =>
+        new Response(validOcr, {
+          status: 200,
+          headers: { 'content-type': 'application/xml' },
+        }),
+      testCases: 20,
+      maxRetryCalls: 6,
+      maxAntiBotCalls: 1,
+    });
+    expect(report.totalityCases).toBe(20);
+    expect(report.antiBotCases).toBe(10);
+  });
+
+  it('handles broken XML, Dutch diacritics, and Cloudflare/WAF challenges cleanly across Hegel samples', async () => {
+    const dutchDiacriticGen = gs.text({
+      minSize: 1,
+      maxSize: 28,
+      alphabet: 'HendrikBakkerClaraVanceëïéèöüäáóúijIJ\u0308\u0301 -\'"',
+    });
+
+    await hegel.testAsync(
+      async (tc) => {
+        const brokenXml = tc.draw(corruptedXmlPayloadGen(), 'brokenXml');
+        const env = createNetemContext({
+          baseFetch: async () =>
+            new Response(brokenXml, {
+              status: 200,
+              headers: { 'content-type': 'application/xml' },
+            }),
+        });
+        const res = await runOpenarchievenCommand(
+          ['delpher', '--query', 'Hendrik Bakker', '--json'],
+          env.ctx
+        );
+        expect(res.exitCode === 0 || res.exitCode === 1).toBe(true);
+
+        const ocrEnv = createNetemContext({
+          baseFetch: async () =>
+            new Response(brokenXml, {
+              status: 200,
+              headers: { 'content-type': 'application/xml' },
+            }),
+        });
+        const ocrRes = await runOpenarchievenCommand(
+          ['delpher-ocr', 'ddd:010990335:mpeg21:a0080', '--json'],
+          ocrEnv.ctx
+        );
+        expect(ocrRes.exitCode === 0 || ocrRes.exitCode === 1).toBe(true);
+      },
+      buildHegelSettings({ testCases: 20 })
+    );
+
+    await hegel.testAsync(
+      async (tc) => {
+        const name = tc.draw(dutchDiacriticGen, 'dutchName').replace(/[<>&]/g, '');
+        const ocrXml = `<?xml version="1.0" encoding="UTF-8"?><text><title>${name}</title><p>${name} te Rotterdam</p></text>`;
+        const parsed = parseDelpherOcrXml(ocrXml);
+        expect(parsed.text).toBe(parsed.text.normalize('NFC'));
+        expect(parsed.text).toContain('Rotterdam');
+      },
+      buildHegelSettings({ testCases: 20 })
+    );
+
+    // Cloudflare 403 on resolver.kb.nl aborts delpher --ocr immediately without retry/bypass.
+    const cfOcrEnv = createNetemContext({
+      faults: [{ kind: 'cloudflare_challenge', status: 403 }],
+      onExhausted: 'repeat_last',
+      baseFetch: async (input) => {
+        if (String(input).includes('jsru.kb.nl')) {
+          return new Response(SAMPLE_DELPHER_XML, {
+            status: 200,
+            headers: { 'content-type': 'application/xml' },
+          });
+        }
+        return new Response('', { status: 200 });
+      },
+    });
+    const cfSruRes = await runOpenarchievenCommand(['delpher', '--query', 'Hendrik Bakker'], cfOcrEnv.ctx);
+    expect(cfSruRes.exitCode).toBe(1);
+    expect(cfOcrEnv.calls).toHaveLength(1);
+    expect(cfOcrEnv.stderr.join('\n')).toMatch(/cloudflare|anti-bot/i);
+
+    const wafGemEnv = createNetemContext({
+      faults: [{ kind: 'waf_challenge_202' }],
+      onExhausted: 'repeat_last',
+    });
+    const wafGemRes = await runOpenarchievenCommand(['gemeente', 'Zundert'], wafGemEnv.ctx);
+    expect(wafGemRes.exitCode).toBe(1);
+    expect(wafGemEnv.calls).toHaveLength(1);
+    expect(wafGemEnv.stderr.join('\n')).toMatch(/waf|anti-bot/i);
   });
 });

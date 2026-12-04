@@ -33,6 +33,7 @@ import {
   DIGI_NEWSPAPERS_URL,
   DIGIHAKEMISTO_BASE,
   DIGIHAKEMISTO_PRESETS,
+  EMIGRANT_REGISTER_ORIGIN,
   FINNA_SEARCH_URL,
   HISKI_ENDPOINT,
   hiskiMaxkpl,
@@ -507,6 +508,9 @@ export function runUrl(argv: readonly string[], ctx: RecordCommandContext): Reco
   if (digi) {
     lines.push(`${DIGI_NEWSPAPERS_URL}?${new URLSearchParams({ query: digi.trim() }).toString()}`);
   }
+  if (getBooleanOption(parsed, 'emigrants')) {
+    lines.push(`${EMIGRANT_REGISTER_ORIGIN}/`);
+  }
   if (getBooleanOption(parsed, 'sshy')) {
     lines.push(SSHY_BASE_URL);
   }
@@ -517,6 +521,7 @@ export function runUrl(argv: readonly string[], ctx: RecordCommandContext): Reco
       `Digihakemisto: ${DIGIHAKEMISTO_BASE}/`,
       `Astia (NARC):  ${ASTIA_SEARCH_URL}`,
       `Finna:         ${FINNA_SEARCH_URL}`,
+      `Emigrants:     ${EMIGRANT_REGISTER_ORIGIN}/`,
       `SSHY:          ${SSHY_BASE_URL}`,
       `Digi (NLF):    ${DIGI_NEWSPAPERS_URL}`
     );

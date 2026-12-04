@@ -27,12 +27,30 @@ export const BILDVISNING_BASE = 'https://sok.riksarkivet.se/bildvisning';
 export const FOLKRAKNINGAR_URL = 'https://sok.riksarkivet.se/folkrakningar';
 export const KYRKOARKIV_URL = 'https://sok.riksarkivet.se/kyrkoarkiv';
 
+export const KB_NEWS_ORIGIN = 'https://tidningar.kb.se';
+export const KB_NEWS_SEARCH_URL = `${KB_NEWS_ORIGIN}/search`;
+
 export const ALLOWED_API_HOSTS = ['data.riksarkivet.se', 'lbiiif.riksarkivet.se'] as const;
 export const ALLOWED_DOWNLOAD_HOSTS = ['lbiiif.riksarkivet.se'] as const;
+export const ALLOWED_KB_NEWS_HOSTS = ['tidningar.kb.se', 'data.kb.se'] as const;
 export const TRANSIENT_STATUS_CODES: ReadonlySet<number> = new Set([429, 500, 502, 503, 504]);
 export const MAX_HTTP_ATTEMPTS = 3;
 export const RETRY_BASE_MS = 500;
 export const REQUEST_TIMEOUT_MS = 30_000;
+
+export const KB_NEWS_SORT_MAP: Readonly<Record<string, string>> = {
+  relevance: '',
+  'date-asc': 'datePublished',
+  'date-desc': '-datePublished',
+  'title-asc': 'title',
+  'title-desc': '-title',
+};
+
+export const KB_NEWS_GRANULARITY_MAP: Readonly<Record<string, 'part' | 'issue'>> = {
+  part: 'part',
+  page: 'part',
+  issue: 'issue',
+};
 
 export const RECORD_TYPE_FACETS: Readonly<Record<string, string>> = {
   volume: 'ObjectType:Record;Type:Volume',

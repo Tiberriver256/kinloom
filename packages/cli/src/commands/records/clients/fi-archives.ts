@@ -11,6 +11,8 @@ import {
   runParishes,
   runUrl,
 } from './fiArchives/commands.js';
+import { runDigi } from './fiArchives/digi.js';
+import { runEmigrants } from './fiArchives/emigrants.js';
 
 export {
   ALLOWED_ASTIA_HOSTS,
@@ -20,14 +22,32 @@ export {
   parseAstiaPageSpec,
 } from './fiArchives/astia.js';
 export {
+  buildDigiSearchUrl,
+  type DigiErrorCode,
+  type DigiErrorReport,
+  type DigiSearchItem,
+  type DigiSearchResult,
+  DigiStructuredError,
+  fetchDigiSearch,
+  parseDigiHtmlResponse,
+  parseDigiJsonResponse,
+} from './fiArchives/digi.js';
+export {
+  ALLOWED_DIGI_HOSTS,
   ALLOWED_DIGIHAKEMISTO_HOSTS,
+  ALLOWED_EMIGRANT_HOSTS,
   ALLOWED_HISKI_HOSTS,
+  DIGI_NEWSPAPERS_URL,
   DIGIHAKEMISTO_BASE,
   DIGIHAKEMISTO_SEARCH_URL,
   type DigihakemistoArchiveDetail,
   type DigihakemistoArchiveRow,
   type DigihakemistoChildRow,
   decodeIso88591,
+  EMIGRANT_MEMBERSHIP_URL,
+  EMIGRANT_PAID_ACCESS_NOTE,
+  EMIGRANT_REGISTER_ORIGIN,
+  EMIGRANT_SEARCH_API_URL,
   encodeIso88591Form,
   HISKI_BASE,
   HISKI_ENDPOINT,
@@ -37,6 +57,14 @@ export {
   type HiskiSearchResult,
   validateFiUrl,
 } from './fiArchives/domain.js';
+export {
+  buildEmigrantDetailUrl,
+  type EmigrantRecord,
+  type EmigrantSearchResult,
+  parseEmigrantSearchHtml,
+  parseEmigrantSearchJson,
+  parseEmigrantSearchResponse,
+} from './fiArchives/emigrants.js';
 export {
   parseDigihakemistoArchive,
   parseDigihakemistoSearch,
@@ -64,6 +92,10 @@ export const runFiArchivesCommand: RecordHandler = async (args, ctx): Promise<Re
         return await runArchiveInspect(rest, ctx);
       case 'astia':
         return await runAstia(rest, ctx);
+      case 'emigrants':
+        return await runEmigrants(rest, ctx);
+      case 'digi':
+        return await runDigi(rest, ctx);
       case 'url':
         return runUrl(rest, ctx);
       default:

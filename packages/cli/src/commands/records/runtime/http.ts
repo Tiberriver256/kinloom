@@ -2,6 +2,7 @@ import { type ExecFileOptions, execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { detectBotChallengeHtml } from './primitives.js';
 import { type ExecFileFn, type ExecFileResult, RecordRuntimeError } from './types.js';
 import {
   assertSafeUrl,
@@ -29,6 +30,63 @@ export {
   type UrlSecurityPolicy,
 } from './urlPolicy.js';
 
+export type AntiBotChallengeKind = 'cloudflare' | 'waf' | 'captcha';
+
+export class AntiBotChallengeError extends RecordRuntimeError {
+  readonly status: number;
+  readonly url: string;
+  readonly challengeKind: AntiBotChallengeKind;
+
+  constructor(challengeKind: AntiBotChallengeKind, status: number, url: string, label?: string) {
+    const prefix = label ? `${label} ` : '';
+    super(
+      `${prefix}returned a ${challengeKind} anti-bot challenge (HTTP ${status}) for ${url}; Kinloom will not bypass anti-bot protections. Open manually in a browser.`,
+      1
+    );
+    this.name = 'AntiBotChallengeError';
+    this.challengeKind = challengeKind;
+    this.status = status;
+    this.url = url;
+  }
+}
+
+export function detectAntiBotChallenge(response: {
+  readonly status: number;
+  readonly headers: Headers;
+  readonly bytes: Uint8Array;
+}): AntiBotChallengeKind | null {
+  if ((response.headers.get('cf-mitigated') ?? '').trim().toLowerCase() === 'challenge') {
+    return 'cloudflare';
+  }
+  if (
+    (response.headers.get('x-amzn-waf-action') ?? '').trim().toLowerCase() === 'challenge' ||
+    (response.status === 202 && response.bytes.length === 0)
+  ) {
+    return 'waf';
+  }
+  const sample = Buffer.from(response.bytes.subarray(0, 8192)).toString('utf8');
+  if (detectBotChallengeHtml(sample)) {
+    const lower = sample.toLowerCase();
+    if (
+      lower.includes('challenges.cloudflare.com') ||
+      lower.includes('<title>just a moment...</title>') ||
+      lower.includes('cf-browser-verification') ||
+      lower.includes('cf-turnstile')
+    ) {
+      return 'cloudflare';
+    }
+    return 'captcha';
+  }
+  return null;
+}
+
+export function assertNotAntiBotChallenge(response: HttpResponseResult, label?: string): void {
+  const challengeKind = detectAntiBotChallenge(response);
+  if (challengeKind !== null) {
+    throw new AntiBotChallengeError(challengeKind, response.status, response.url, label);
+  }
+}
+
 export interface HttpRequestOptions {
   readonly method?: 'GET' | 'POST' | 'HEAD' | undefined;
   readonly headers?: Readonly<Record<string, string>> | undefined;
@@ -46,6 +104,7 @@ export interface HttpRequestOptions {
   readonly sleepFn: (ms: number) => Promise<void>;
   readonly nowMs?: (() => number) | undefined;
   readonly throwOnHttpError?: boolean | undefined;
+  readonly rejectAntiBotChallenge?: boolean | undefined;
 }
 
 export interface HttpResponseResult {
@@ -144,6 +203,17 @@ export async function httpRequest(rawUrl: string, options: HttpRequestOptions): 
       const arrayBuf = await response.arrayBuffer();
       const bytes = Buffer.from(arrayBuf);
 
+      const responseResult: HttpResponseResult = {
+        status: response.status,
+        url: finalUrl,
+        headers: response.headers,
+        bytes,
+      };
+
+      if (options.rejectAntiBotChallenge) {
+        assertNotAntiBotChallenge(responseResult);
+      }
+
       if (retryStatuses.has(response.status) && attempt < maxAttempts) {
         const retryAfter = parseRetryAfterMs(response.headers.get('retry-after'), nowMs(), maxRetryAfterMs);
         const backoff = retryAfter ?? Math.min(maxRetryAfterMs, baseBackoffMs * 2 ** (attempt - 1));
@@ -156,14 +226,13 @@ export async function httpRequest(rawUrl: string, options: HttpRequestOptions): 
         throw new HttpStatusError(response.status, finalUrl, snippet);
       }
 
-      return {
-        status: response.status,
-        url: finalUrl,
-        headers: response.headers,
-        bytes,
-      };
+      return responseResult;
     } catch (err: unknown) {
-      if (err instanceof SsrfBlockedError || err instanceof HttpStatusError) {
+      if (
+        err instanceof SsrfBlockedError ||
+        err instanceof HttpStatusError ||
+        err instanceof AntiBotChallengeError
+      ) {
         throw err;
       }
       lastError = err;

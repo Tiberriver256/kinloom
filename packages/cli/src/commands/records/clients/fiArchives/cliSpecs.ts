@@ -1,5 +1,5 @@
 import { type CommandParseSpec, formatCommandUsage, type OptionSpec } from '../../runtime/args.js';
-import { DIGIHAKEMISTO_PRESETS } from './domain.js';
+import { DIGI_DEFAULT_TIMEOUT_MS, DIGIHAKEMISTO_PRESETS } from './domain.js';
 
 const CACHE_OPTIONS: readonly OptionSpec[] = [
   {
@@ -177,6 +177,114 @@ export const ASTIA_OPTIONS: readonly OptionSpec[] = [
   ...CACHE_OPTIONS,
 ];
 
+export const EMIGRANTS_OPTIONS: readonly OptionSpec[] = [
+  {
+    key: 'surname',
+    kind: 'string',
+    flags: ['--surname', '--last-name'],
+    help: 'Emigrant surname (last_name).',
+  },
+  {
+    key: 'given',
+    kind: 'string',
+    flags: ['--given', '--first-name'],
+    help: 'Emigrant given name(s) (first_names).',
+  },
+  {
+    key: 'query',
+    kind: 'string',
+    flags: ['--query', '-q'],
+    help: 'Free-text quick search keyword.',
+  },
+  {
+    key: 'registry',
+    kind: 'string',
+    flags: ['--registry'],
+    default: 'all',
+    help: 'Filter by registry (all, passports, passengers, passport_list, passenger_list, australian_finns, etc.).',
+  },
+  {
+    key: 'birthDate',
+    kind: 'string',
+    flags: ['--birth-date'],
+    help: 'Birth date filter (date_of_birth).',
+  },
+  {
+    key: 'destinationCountry',
+    kind: 'string',
+    flags: ['--destination-country'],
+    help: 'Destination country (e.g. USA, Canada, Australia).',
+  },
+  {
+    key: 'destination',
+    kind: 'string',
+    flags: ['--destination'],
+    help: 'Destination city or port.',
+  },
+  {
+    key: 'homeRegion',
+    kind: 'string',
+    flags: ['--home-region'],
+    help: 'Residence municipality or region before migration.',
+  },
+  {
+    key: 'departureDate',
+    kind: 'string',
+    flags: ['--departure-date'],
+    help: 'Departure date filter (DD.MM.YYYY).',
+  },
+  {
+    key: 'limit',
+    kind: 'integer',
+    flags: ['--limit'],
+    default: 30,
+    help: 'Maximum records to return (1-500, default 30).',
+  },
+  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit JSON with boolean cache_hit.' },
+  ...CACHE_OPTIONS,
+];
+
+export const DIGI_OPTIONS: readonly OptionSpec[] = [
+  {
+    key: 'query',
+    kind: 'string',
+    flags: ['--query', '-q'],
+    help: 'Search query (alternative to positional QUERY).',
+  },
+  { key: 'fromYear', kind: 'string', flags: ['--from-year', '--start-year'], help: 'Start year (YYYY).' },
+  { key: 'toYear', kind: 'string', flags: ['--to-year', '--end-year'], help: 'End year (YYYY).' },
+  {
+    key: 'format',
+    kind: 'string',
+    flags: ['--format'],
+    default: 'newspaper',
+    help: 'Publication format: newspaper, journal, book, ephemera, or all (default: newspaper).',
+  },
+  {
+    key: 'sort',
+    kind: 'string',
+    flags: ['--sort'],
+    default: 'relevance',
+    help: 'Sort order: relevance, date-asc, or date-desc (default: relevance).',
+  },
+  {
+    key: 'limit',
+    kind: 'integer',
+    flags: ['--limit'],
+    default: 20,
+    help: 'Maximum results to display (1-100, default 20).',
+  },
+  {
+    key: 'timeoutMs',
+    kind: 'integer',
+    flags: ['--timeout-ms'],
+    default: DIGI_DEFAULT_TIMEOUT_MS,
+    help: `Per-attempt HTTP timeout in ms (500-30000, default ${DIGI_DEFAULT_TIMEOUT_MS}).`,
+  },
+  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit JSON with boolean cache_hit.' },
+  ...CACHE_OPTIONS,
+];
+
 export const URL_OPTIONS: readonly OptionSpec[] = [
   {
     key: 'finna',
@@ -197,6 +305,12 @@ export const URL_OPTIONS: readonly OptionSpec[] = [
     kind: 'string',
     flags: ['--digi'],
     help: 'National Library of Finland Digi newspapers search URL.',
+  },
+  {
+    key: 'emigrants',
+    kind: 'boolean',
+    flags: ['--emigrants'],
+    help: 'Migration Institute of Finland Emigrant Register portal.',
   },
   {
     key: 'sshy',
@@ -235,12 +349,20 @@ export const ASTIA_SPEC: CommandParseSpec = {
   maxPositionals: 1,
   positionalLabel: 'folder_id_or_url',
 };
+export const EMIGRANTS_SPEC: CommandParseSpec = { options: EMIGRANTS_OPTIONS, allowPositionals: false };
+export const DIGI_SPEC: CommandParseSpec = {
+  options: DIGI_OPTIONS,
+  allowPositionals: true,
+  maxPositionals: 1,
+  positionalLabel: 'query',
+};
 export const URL_SPEC: CommandParseSpec = { options: URL_OPTIONS, allowPositionals: false };
 
 export function renderRootHelp(): string {
   return formatCommandUsage({
     usage: 'kinloom fi-archives <command> [options]',
-    summary: 'Search Finnish historical archives (HisKi parish registers & Digihakemisto/Astia index).',
+    summary:
+      'Search Finnish historical archives (HisKi, Digihakemisto/Astia, Emigrant Register, and NLF Digi).',
     subcommands: [
       { name: 'parishes', summary: 'List or filter HisKi Finnish parishes and 4-digit codes.' },
       { name: 'hiski', summary: 'Search HisKi parish baptisms, marriages, burials, and moves.' },
@@ -249,8 +371,16 @@ export function renderRootHelp(): string {
       { name: 'archive', summary: 'Inspect one Digihakemisto/Astia archive series or volume list.' },
       { name: 'astia', summary: 'List Astia folder scans and download cached scan images.' },
       {
+        name: 'emigrants',
+        summary: 'Search Migration Institute of Finland Emigrant Register (free basic search).',
+      },
+      {
+        name: 'digi',
+        summary: 'Search National Library of Finland Digi newspapers with bounded timeout/retry.',
+      },
+      {
         name: 'url',
-        summary: 'Build verified browser URLs for Finna, Astia, HisKi, Digihakemisto, Digi, SSHY.',
+        summary: 'Build verified browser URLs for Finna, Astia, HisKi, Digihakemisto, Emigrants, Digi, SSHY.',
       },
     ],
   });

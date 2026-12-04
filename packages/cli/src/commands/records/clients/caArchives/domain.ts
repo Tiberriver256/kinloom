@@ -16,6 +16,7 @@ export const OAC_BASE = 'https://oac.cdlib.org';
 export const CALISPHERE_BASE = 'https://calisphere.org';
 export const PORTAL_BASE = 'https://archives.sos.ca.gov';
 export const EXHIBITS_BASE = 'https://exhibits.sos.ca.gov';
+export const MJC_BASE = 'https://mjclibrarydigitalcollections.org';
 export const CDNC_BASE = 'https://cdnc.ucr.edu/cgi-bin/cdnc';
 export const MINERVA_URL =
   'https://gencat.sos.ca.gov/webcat/request/DoMenuRequest' +
@@ -29,8 +30,39 @@ export const USER_AGENT =
 export const SEARCHABLE_SOURCES = ['oac', 'calisphere', 'portal', 'exhibits'] as const;
 export type CaSearchableSource = (typeof SEARCHABLE_SOURCES)[number];
 
-export const ALL_SOURCES = ['oac', 'calisphere', 'portal', 'exhibits', 'cdnc', 'minerva'] as const;
+export const ALL_SOURCES = ['oac', 'calisphere', 'portal', 'exhibits', 'mjc', 'cdnc', 'minerva'] as const;
 export type CaSource = (typeof ALL_SOURCES)[number];
+
+export const MJC_COLLECTIONS = ['all', 'yearbooks', 'collegian', 'pirates-log', 'focus'] as const;
+export type MjcCollection = (typeof MJC_COLLECTIONS)[number];
+
+export const MJC_COLLECTION_IDS: Readonly<Record<Exclude<MjcCollection, 'all'>, string>> = {
+  yearbooks: '1',
+  collegian: '16',
+  'pirates-log': '17',
+  focus: '15',
+};
+
+export interface MjcSearchResultItem {
+  readonly id: string;
+  readonly title: string;
+  readonly url: string;
+  readonly publication?: string | undefined;
+  readonly date?: string | undefined;
+  readonly file_url?: string | undefined;
+  readonly thumbnail_url?: string | undefined;
+  readonly description?: string | undefined;
+}
+
+export interface MjcSearchResult {
+  readonly source: 'mjc';
+  readonly query: string;
+  readonly collection: MjcCollection;
+  readonly page: number;
+  readonly url: string;
+  readonly total: number | null;
+  readonly results: readonly MjcSearchResultItem[];
+}
 
 export interface CaSearchResultItem {
   readonly id?: string | undefined;
@@ -111,6 +143,26 @@ export function exhibitsUrl(query: string, limit = 10): string {
   return `${EXHIBITS_BASE}/api/items?search=${encodeUrlPathPreservingSlashes(query)}&per_page=${encodeUrlPathPreservingSlashes(String(limit))}`;
 }
 
+export function mjcUrl(
+  query: string,
+  options: { readonly collection?: MjcCollection | undefined; readonly page?: number | undefined } = {}
+): string {
+  const params = new URLSearchParams();
+  const trimmed = query.trim();
+  if (trimmed) {
+    params.set('search', trimmed);
+  }
+  const collection = options.collection ?? 'all';
+  if (collection !== 'all') {
+    params.set('collection', MJC_COLLECTION_IDS[collection]);
+  }
+  if (options.page !== undefined && options.page > 1) {
+    params.set('page', String(Math.trunc(options.page)));
+  }
+  const qs = params.toString();
+  return qs ? `${MJC_BASE}/items/browse?${qs}` : `${MJC_BASE}/items/browse`;
+}
+
 export function cdncUrl(query: string): string {
   return `${CDNC_BASE}?a=q&r=1&results=1&txq=${encodeUrlPathPreservingSlashes(query)}&e=-------en--20--1--txt-txIN-------`;
 }
@@ -125,6 +177,8 @@ export function buildUrl(source: CaSource, query: string, limit = 10): string {
       return portalUrl(query);
     case 'exhibits':
       return exhibitsUrl(query, limit);
+    case 'mjc':
+      return mjcUrl(query);
     case 'cdnc':
       return cdncUrl(query);
     case 'minerva':
@@ -177,6 +231,178 @@ export function parsePortalItemHtml(html: string, portalId: string, url: string)
     title,
     url,
   };
+}
+
+function classifyMjcPublication(title: string, fileUrl?: string): string | undefined {
+  const combined = `${title} ${fileUrl ?? ''}`.toLowerCase();
+  if (combined.includes('buccaneer') || combined.includes('yearbook')) {
+    return 'The Buccaneer (Yearbook)';
+  }
+  if (combined.includes('collegian')) {
+    return 'The Collegian (Newspaper)';
+  }
+  if (combined.includes('pirateslog') || /pirate'?s?\s*log/.test(combined)) {
+    return "Pirate's Log (Newspaper)";
+  }
+  if (combined.includes('focus')) {
+    return 'Focus (Newspaper)';
+  }
+  return undefined;
+}
+
+function extractMjcDate(title: string): string | undefined {
+  const iso = /\b((?:19|20)\d{2}-\d{2}-\d{2})\b/.exec(title);
+  if (iso?.[1]) {
+    return iso[1];
+  }
+  const year = /\b((?:19|20)\d{2})\b/.exec(title);
+  return year?.[1];
+}
+
+function normalizeMjcAssetUrl(raw: string | undefined): string | undefined {
+  if (!raw) {
+    return undefined;
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  try {
+    const parsed = new URL(trimmed, MJC_BASE);
+    if (
+      (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+      parsed.hostname.toLowerCase() === 'mjclibrarydigitalcollections.org'
+    ) {
+      parsed.protocol = 'https:';
+      return parsed.toString();
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+export function parseMjcSearchHtml(
+  html: string,
+  options: {
+    readonly query: string;
+    readonly collection: MjcCollection;
+    readonly page: number;
+    readonly url: string;
+    readonly limit?: number | undefined;
+  }
+): MjcSearchResult {
+  const limit = Math.max(0, options.limit ?? 10);
+  const totalMatch = /(?:Browse Items|Search)\s*\((\d+)\s+total\)/i.exec(html);
+  const total = totalMatch ? Number.parseInt(totalMatch[1] ?? '', 10) : null;
+
+  const $ = loadHtml(html);
+  const seenIds = new Set<string>();
+  const results: MjcSearchResultItem[] = [];
+
+  const pushItem = (
+    itemId: string,
+    title: string,
+    fileUrl: string | undefined,
+    thumbnailUrl: string | undefined,
+    description: string | undefined
+  ): void => {
+    if (!title || seenIds.has(itemId)) {
+      return;
+    }
+    seenIds.add(itemId);
+    const publication = classifyMjcPublication(title, fileUrl);
+    const date = extractMjcDate(title);
+    results.push({
+      id: itemId,
+      title,
+      url: `${MJC_BASE}/items/show/${itemId}`,
+      ...(publication ? { publication } : {}),
+      ...(date ? { date } : {}),
+      ...(fileUrl ? { file_url: fileUrl } : {}),
+      ...(thumbnailUrl ? { thumbnail_url: thumbnailUrl } : {}),
+      ...(description ? { description } : {}),
+    });
+  };
+
+  $('.item.hentry').each((_idx, el) => {
+    const link = $(el).find('h2 a[href*="/items/show/"], a.permalink[href*="/items/show/"]').first();
+    const href = link.attr('href') ?? '';
+    const match = /\/items\/show\/(\d+)/.exec(href);
+    if (!match?.[1]) {
+      return;
+    }
+    const title = collapseWhitespace(link.text());
+    const img = $(el).find('img').first();
+    const thumbnailUrl = normalizeMjcAssetUrl(img.attr('src'));
+    const fileUrl = normalizeMjcAssetUrl(img.attr('title') ?? img.attr('alt'));
+    const descText = collapseWhitespace($(el).find('.item-description').first().text());
+    pushItem(match[1], title, fileUrl, thumbnailUrl, descText || undefined);
+  });
+
+  if (results.length === 0) {
+    $('a[href*="/items/show/"]').each((_idx, el) => {
+      const href = $(el).attr('href') ?? '';
+      const match = /\/items\/show\/(\d+)/.exec(href);
+      if (!match?.[1]) {
+        return;
+      }
+      const title = collapseWhitespace($(el).text());
+      pushItem(match[1], title, undefined, undefined, undefined);
+    });
+  }
+
+  return {
+    source: 'mjc',
+    query: options.query,
+    collection: options.collection,
+    page: options.page,
+    url: options.url,
+    total,
+    results: results.slice(0, limit),
+  };
+}
+
+export function isMjcSearchResult(value: unknown): value is MjcSearchResult {
+  return (
+    isPlainRecord(value) &&
+    value['source'] === 'mjc' &&
+    typeof value['url'] === 'string' &&
+    Array.isArray(value['results'])
+  );
+}
+
+export function isMjcResultCacheable(entry: MjcSearchResult): boolean {
+  return entry.results.length > 0 || entry.total !== null;
+}
+
+export function formatMjcText(entry: MjcSearchResult & { readonly cache_hit: boolean }): string[] {
+  const lines: string[] = [];
+  const shown = entry.results.length;
+  let header = `MJC Digital Collections [${entry.collection}]`;
+  if (entry.total !== null) {
+    header += shown !== entry.total ? ` (${entry.total} total, showing ${shown})` : ` (${entry.total} total)`;
+  } else {
+    header += ` (showing ${shown})`;
+  }
+  if (entry.cache_hit) {
+    header += ' [cache]';
+  }
+  lines.push(header);
+  lines.push(`  ${entry.url}`);
+  if (entry.results.length === 0) {
+    lines.push('  No results.');
+    return lines;
+  }
+  entry.results.forEach((item, idx) => {
+    const meta = [item.publication, item.date].filter(Boolean).join(' | ');
+    lines.push(`  ${idx + 1}. ${item.title}${meta ? ` [${meta}]` : ''}`);
+    lines.push(`     ${item.url}`);
+    if (item.file_url) {
+      lines.push(`     PDF: ${item.file_url}`);
+    }
+  });
+  return lines;
 }
 
 export function extractOmekaTitle(item: Record<string, unknown>): string {

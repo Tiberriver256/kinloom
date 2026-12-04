@@ -115,7 +115,7 @@ Kinloom is a seven-workspace TypeScript monorepo (six published packages plus on
 | `packages/server` | `@kinloom/server` | Zero-Cloudflare Web-Standard Fetch HTTP router, authentication, invitations, RBAC, CSRF protection, revision ledger, byte-range media streaming, `KinloomServerPlugin` contracts, and `InMemory` test adapters. |
 | `packages/worker` | `@kinloom/worker` | Thin Cloudflare Workers adapter binding `@kinloom/server` to Cloudflare D1 SQLite and Cloudflare R2 object storage, including D1 SQL migrations. |
 | `packages/ui` | `@kinloom/ui` | Capability-driven React 19 archival explorer, Family Tree, Migration Map, Kinship Finder, Evidence & Sources browser, inline wiki editors, Admin hub, and `KinloomUiPlugin` slots. |
-| `packages/cli` | `@kinloom/cli` | Pure-TypeScript operator and research CLI covering archive lifecycle (`init`, `seed`, `sync`, `export-yaml`, `doctor`, `setup`), 23 archival/OCR/audio commands, and 26 embedded guides (`kinloom guide`). |
+| `packages/cli` | `@kinloom/cli` | Pure-TypeScript operator and research CLI covering archive lifecycle (`init`, `seed`, `sync`, `export-yaml`, `doctor`, `setup`), 46 archival/OCR/audio commands, and 55 embedded guides (`kinloom guide`). |
 | `examples/demo` | `@kinloom/demo` | Private static SPA showcasing the public-domain Lincoln and Todd historical archive with Vite. |
 
 ### Local development verification

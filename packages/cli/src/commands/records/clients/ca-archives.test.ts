@@ -4,10 +4,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createRecordContext, type OptionalBrowser, type OptionalBrowserProcess } from '../runtime/index.js';
+import { runClientHegelNetemSuite } from '../testing/hegelArbitraries.js';
+import { createNetemContext } from '../testing/netem.js';
 import {
   browserSearch,
   type CaArchivesOverrides,
   createCaArchivesCommand,
+  mjcUrl,
+  parseMjcSearchHtml,
   runCaArchivesCommand,
 } from './ca-archives.js';
 
@@ -421,5 +425,219 @@ describe('ca-archives native client', () => {
 
     const badTimeout = await invokeCa(['search', 'Sacramento', '--timeout', '0'], cacheDir, fetchFast);
     expect(badTimeout.exitCode).toBe(2);
+  });
+});
+
+const MJC_SEARCH_HTML = `<!DOCTYPE html>
+<html lang="en-US">
+<body>
+<h1>Browse Items (2 total)</h1>
+<div class="item hentry">
+  <h2><a href="/items/show/32472" class="permalink">1940 Buccaneer</a></h2>
+  <div class="item-meta">
+    <div class="item-img">
+      <a href="/items/show/32472"><img src="https://mjclibrarydigitalcollections.org/files/thumbnails/12/32472/buccaneer_1940.jpg" alt="http://mjclibrarydigitalcollections.org/files/original/yearbookpdf/buccaneer_1940.pdf" title="http://mjclibrarydigitalcollections.org/files/original/yearbookpdf/buccaneer_1940.pdf"></a>
+    </div>
+    <div class="item-description">Modesto Junior College yearbook featuring Alden Mercer.</div>
+  </div>
+</div>
+<div class="item hentry">
+  <h2><a href="/items/show/35351" class="permalink">Collegian 1944-04-21</a></h2>
+  <div class="item-meta">
+    <div class="item-img">
+      <a href="/items/show/35351"><img src="https://mjclibrarydigitalcollections.org/files/thumbnails/16/35351/collegian_19440421.jpg" alt="http://mjclibrarydigitalcollections.org/files/original/collegianpdf/collegian_19440421.pdf" title="http://mjclibrarydigitalcollections.org/files/original/collegianpdf/collegian_19440421.pdf"></a>
+    </div>
+  </div>
+</div>
+</body>
+</html>`;
+
+describe('ca-archives mjc (Modesto Junior College Digital Collections)', () => {
+  it('builds MJC URLs, parses Omeka HTML, caches results, and keeps CDNC browser-handoff only', async () => {
+    const cacheDir = await makeTempDir();
+    expect(mjcUrl('Alden Mercer')).toBe(
+      'https://mjclibrarydigitalcollections.org/items/browse?search=Alden+Mercer'
+    );
+    expect(mjcUrl('1940', { collection: 'yearbooks', page: 2 })).toBe(
+      'https://mjclibrarydigitalcollections.org/items/browse?search=1940&collection=1&page=2'
+    );
+    expect(mjcUrl('1944', { collection: 'collegian' })).toBe(
+      'https://mjclibrarydigitalcollections.org/items/browse?search=1944&collection=16'
+    );
+    expect(mjcUrl('   ')).toBe('https://mjclibrarydigitalcollections.org/items/browse');
+
+    const fallbackHtml =
+      '<html><body><h1>Browse Items (3 total)</h1>' +
+      '<a href="/items/show/101">Pirates Log 1986-10-24</a>' +
+      '<a href="/items/show/101">Duplicate Pirates Log</a>' +
+      '<a href="/items/show/102">Focus 1995-05-04</a>' +
+      '<a href="/items/show/103">Campus Bulletin</a>' +
+      '</body></html>';
+    const fallbackParsed = parseMjcSearchHtml(fallbackHtml, {
+      query: 'Mercer',
+      collection: 'all',
+      page: 1,
+      url: mjcUrl('Mercer'),
+      limit: 10,
+    });
+    expect(fallbackParsed.total).toBe(3);
+    expect(fallbackParsed.results[0]?.publication).toBe("Pirate's Log (Newspaper)");
+    expect(fallbackParsed.results[1]?.publication).toBe('Focus (Newspaper)');
+    expect(fallbackParsed.results[2]?.publication).toBeUndefined();
+    expect(fallbackParsed.results[2]?.date).toBeUndefined();
+
+    // Non-MJC asset URLs and empty/no-total HTML are handled safely.
+    const emptyMjc = parseMjcSearchHtml(
+      '<html><body><div class="item hentry"><h2><a href="/items/show/555">Campus Flyer</a></h2><img src="https://evil.example/a.jpg" title="   "></div></body></html>',
+      { query: 'Flyer', collection: 'all', page: 1, url: mjcUrl('Flyer') }
+    );
+    expect(emptyMjc.total).toBeNull();
+    expect(emptyMjc.results[0]?.thumbnail_url).toBeUndefined();
+    expect(emptyMjc.results[0]?.file_url).toBeUndefined();
+
+    const requested: string[] = [];
+    const fetchImpl: typeof fetch = async (input) => {
+      requested.push(String(input));
+      return new Response(MJC_SEARCH_HTML, {
+        status: 200,
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+      });
+    };
+
+    const helpRoot = await invokeCa(['--help'], cacheDir, fetchImpl);
+    expect(helpRoot.exitCode).toBe(0);
+    expect(helpRoot.stdout).toContain('mjc');
+
+    const helpMjc = await invokeCa(['mjc', '--help'], cacheDir, fetchImpl);
+    expect(helpMjc.exitCode).toBe(0);
+    expect(helpMjc.stdout).toContain('The Buccaneer');
+    expect(helpMjc.stdout).toContain('The Collegian');
+    expect(requested).toHaveLength(0);
+
+    const r1 = await invokeCa(
+      ['mjc', 'Alden', 'Mercer', '--collection', 'yearbooks', '--json'],
+      cacheDir,
+      fetchImpl
+    );
+    expect(r1.exitCode).toBe(0);
+    expect(requested).toHaveLength(1);
+    expect(requested[0]).toBe(
+      'https://mjclibrarydigitalcollections.org/items/browse?search=Alden+Mercer&collection=1'
+    );
+    const body1 = JSON.parse(r1.stdout) as {
+      source: string;
+      total: number;
+      cache_hit: boolean;
+      results: Array<{
+        id: string;
+        title: string;
+        publication?: string;
+        date?: string;
+        file_url?: string;
+      }>;
+    };
+    expect(body1.source).toBe('mjc');
+    expect(body1.total).toBe(2);
+    expect(body1.cache_hit).toBe(false);
+    expect(body1.results[0]).toMatchObject({
+      id: '32472',
+      title: '1940 Buccaneer',
+      publication: 'The Buccaneer (Yearbook)',
+      date: '1940',
+      file_url: 'https://mjclibrarydigitalcollections.org/files/original/yearbookpdf/buccaneer_1940.pdf',
+    });
+    expect(body1.results[1]).toMatchObject({
+      id: '35351',
+      title: 'Collegian 1944-04-21',
+      publication: 'The Collegian (Newspaper)',
+      date: '1944-04-21',
+    });
+
+    // Second identical call hits disk cache with zero additional HTTP calls.
+    const r2 = await invokeCa(['mjc', 'Alden', 'Mercer', '--collection', 'yearbooks'], cacheDir, fetchImpl);
+    expect(r2.exitCode).toBe(0);
+    expect(r2.cacheHit).toBe(true);
+    expect(requested).toHaveLength(1);
+    expect(r2.stdout).toContain('MJC Digital Collections [yearbooks] (2 total) [cache]');
+    expect(r2.stdout).toContain('1940 Buccaneer [The Buccaneer (Yearbook) | 1940]');
+    expect(r2.stdout).toContain(
+      'PDF: https://mjclibrarydigitalcollections.org/files/original/yearbookpdf/buccaneer_1940.pdf'
+    );
+
+    // Empty query rejected with validation exit code 2.
+    const badQuery = await invokeCa(['mjc', '   '], cacheDir, fetchImpl);
+    expect(badQuery.exitCode).toBe(2);
+
+    // Empty results text formatting + total > shown formatting.
+    const emptyRes = await invokeCa(
+      ['mjc', 'NoMatchQuery'],
+      cacheDir,
+      async () => new Response('<html><body><p>No results</p></body></html>', { status: 200 })
+    );
+    expect(emptyRes.exitCode).toBe(0);
+    expect(emptyRes.stdout).toContain('MJC Digital Collections [all] (showing 0)');
+    expect(emptyRes.stdout).toContain('No results.');
+
+    const limitedRes = await invokeCa(['mjc', 'Alden', 'Mercer', '--limit', '1'], cacheDir, fetchImpl);
+    expect(limitedRes.exitCode).toBe(0);
+    expect(limitedRes.stdout).toContain('(2 total, showing 1)');
+
+    // URL subcommand includes mjc and keeps CDNC guide-only with zero HTTP calls.
+    const urlRes = await invokeCa(
+      ['url', '--source', 'mjc', '--source', 'cdnc', 'Clara Vance'],
+      cacheDir,
+      async () => {
+        throw new Error('url command must never make HTTP calls');
+      }
+    );
+    expect(urlRes.exitCode).toBe(0);
+    expect(urlRes.stdout).toContain(
+      'mjc: https://mjclibrarydigitalcollections.org/items/browse?search=Clara+Vance'
+    );
+    expect(urlRes.stdout).toContain('cdnc: https://cdnc.ucr.edu/cgi-bin/cdnc');
+    expect(urlRes.stdout).toContain(
+      'note: CDNC is behind a Cloudflare challenge; open the URL in a browser.'
+    );
+  });
+
+  it('passes Hegel + NetEm totality, bounded retries, secret hygiene, and Cloudflare 403 compliance for mjc', async () => {
+    const report = await runClientHegelNetemSuite({
+      name: 'ca-archives-mjc',
+      handler: runCaArchivesCommand,
+      buildArgs: (query) => ['mjc', '--collection', 'all', '--json', '--', query],
+      probeArgs: ['mjc', 'Alden Mercer', '--collection', 'collegian', '--json'],
+      baseFetch: async () =>
+        new Response(MJC_SEARCH_HTML, {
+          status: 200,
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+        }),
+      testCases: 20,
+      maxRetryCalls: 6,
+      maxAntiBotCalls: 1,
+    });
+    expect(report.totalityCases).toBe(20);
+    expect(report.antiBotCases).toBe(10);
+
+    // Explicit Cloudflare 403 and WAF 202 anti-bot verification on mjc & portal.
+    const cfEnv = createNetemContext({
+      faults: [{ kind: 'cloudflare_challenge', status: 403 }],
+      onExhausted: 'repeat_last',
+    });
+    const cfRes = await runCaArchivesCommand(['mjc', 'Clara Vance', '--json'], cfEnv.ctx);
+    expect(cfRes.exitCode).toBe(1);
+    expect(cfEnv.calls).toHaveLength(1);
+    expect(cfEnv.stderr.join('\n')).toMatch(/cloudflare|anti-bot/i);
+
+    const wafPortalEnv = createNetemContext({
+      faults: [{ kind: 'waf_challenge_202' }],
+      onExhausted: 'repeat_last',
+    });
+    const wafPortalRes = await runCaArchivesCommand(
+      ['search', 'Clara Vance', '--source', 'portal', '--json'],
+      wafPortalEnv.ctx
+    );
+    expect(wafPortalRes.exitCode).toBe(1);
+    expect(wafPortalEnv.calls).toHaveLength(1);
+    expect(wafPortalEnv.stderr.join('\n')).toMatch(/waf|anti-bot/i);
   });
 });

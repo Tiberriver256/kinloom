@@ -287,7 +287,14 @@ export function renderRootHelp(): string {
         summary: 'Download scan images for one OpenArchieven record or a direct scan URL.',
       },
       { name: 'url', summary: 'Print a shareable OpenArchieven website URL offline.' },
-      { name: 'delpher', summary: 'Search Dutch historical newspapers via KB Delpher SRU API.' },
+      {
+        name: 'delpher',
+        summary: 'Search Dutch historical newspapers, books, and periodicals via KB Delpher SRU API.',
+      },
+      {
+        name: 'delpher-ocr',
+        summary: 'Fetch normalized full OCR text from KB resolver.kb.nl for a Delpher URN.',
+      },
       { name: 'gemeente', summary: 'Look up Dutch municipal boundary history via gemeentegeschiedenis.nl.' },
     ],
   });

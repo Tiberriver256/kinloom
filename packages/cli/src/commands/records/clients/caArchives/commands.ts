@@ -17,7 +17,9 @@ import {
 } from '../../runtime/types.js';
 import {
   GET_SPEC,
+  MJC_SPEC,
   renderGetHelp,
+  renderMjcHelp,
   renderSearchHelp,
   renderUrlHelp,
   SEARCH_SPEC,
@@ -36,13 +38,18 @@ import {
   type CaSourceOutput,
   DEFAULT_SEARCH_TIMEOUT_SEC,
   exhibitsUrl,
+  formatMjcText,
   formatSourceText,
   getCacheDir,
   isCaExhibitsItem,
   isCaPortalItem,
   isCaSourceEntry,
+  isMjcResultCacheable,
+  isMjcSearchResult,
   isSourceCacheable,
   isTimeoutFailure,
+  type MjcCollection,
+  type MjcSearchResult,
   makeTimedOutEntry,
   portalUrl,
   resolveTtl,
@@ -53,6 +60,7 @@ import {
   fetchExhibitsItem,
   fetchPortalItem,
   searchExhibits,
+  searchMjc,
   searchPortal,
   writeSchemaCacheEntry,
 } from './transport.js';
@@ -326,6 +334,59 @@ export async function runGet(
   return {
     exitCode: 0,
     bytesOut: emitStdout(ctx.io, lines.join('\n')),
+    cacheHit,
+  };
+}
+
+export async function runMjc(
+  argv: readonly string[],
+  ctx: RecordCommandContext
+): Promise<RecordCommandOutcome> {
+  const parsed = parseCommandArgs(argv, MJC_SPEC);
+  if (parsed.helpRequested) {
+    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderMjcHelp()) };
+  }
+
+  const query = parsed.positionals.join(' ').trim();
+  if (!query) {
+    throw new CliValidationError(
+      'Missing MJC search query. Example: kinloom ca-archives mjc "Buccaneer 1940"'
+    );
+  }
+  const collection = (getStringOption(parsed, 'collection') ?? 'all') as MjcCollection;
+  const page = getNumberOption(parsed, 'page') ?? 1;
+  const limit = getNumberOption(parsed, 'limit') ?? 10;
+  const asJson = getBooleanOption(parsed, 'asJson');
+  const refresh = getBooleanOption(parsed, 'refresh');
+  const ttlHours = resolveTtl(getNumberOption(parsed, 'cacheTtlHours'), ctx);
+  const cacheDir = getCacheDir(ctx);
+
+  const { value, cacheHit } = await cachedJsonCall<MjcSearchResult>({
+    cacheDir,
+    kind: 'search:mjc',
+    payload: { query, collection, page, limit },
+    ttlHours,
+    refresh,
+    schema: CACHE_SCHEMA,
+    fetch: () => searchMjc(ctx, query, { collection, page, limit }),
+    cacheable: isMjcResultCacheable,
+    validateCached: isMjcSearchResult,
+    nowMs: ctx.nowMs,
+    sleepFn: ctx.sleepFn,
+  });
+
+  const output = { ...value, cache_hit: cacheHit };
+  if (asJson) {
+    return {
+      exitCode: 0,
+      bytesOut: emitJsonStdout(ctx.io, output),
+      cacheHit,
+    };
+  }
+
+  return {
+    exitCode: 0,
+    bytesOut: emitStdout(ctx.io, formatMjcText(output).join('\n')),
     cacheHit,
   };
 }

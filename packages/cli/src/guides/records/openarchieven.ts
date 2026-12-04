@@ -4,10 +4,10 @@ export const OPENARCHIEVEN_GUIDE: EmbeddedGuide = {
   id: 'openarchieven',
   command: 'openarchieven',
   category: 'international',
-  summary: 'Search Dutch and Belgian civil, parish, and Rotterdam passenger records',
+  summary: 'Search Dutch/Belgian civil, parish, Rotterdam passenger, and KB Delpher newspaper/OCR records',
   body: `# OpenArchieven
 
-Search, inspect, and download Dutch and Belgian genealogical archives via \`kinloom openarchieven\` and the public OpenArchieven 1.0 JSON API (\`api.openarch.nl\`). No account or API key is required for read queries.
+Search, inspect, and download Dutch and Belgian genealogical archives via \`kinloom openarchieven\`, the public OpenArchieven 1.0 JSON API (\`api.openarch.nl\`), and KB Delpher historical newspapers and OCR (\`delpher\`, \`delpher-ocr\`). No account or API key is required for read queries.
 
 OpenArchieven (\`https://www.openarchieven.nl/\`) aggregates hundreds of millions of indexed person mentions from Dutch and Belgian municipal and regional archives (including Brabants Historisch Informatie Centrum, West-Brabants Archief, Stadsarchief Rotterdam, Stadsarchief Amsterdam, Zeeuws Archief, Regionaal Historisch Centrum Eindhoven, and Gelders Archief).
 

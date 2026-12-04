@@ -4,10 +4,10 @@ export const CA_ARCHIVES_GUIDE: EmbeddedGuide = {
   id: 'ca-archives',
   command: 'ca-archives',
   category: 'state-archives',
-  summary: 'Search California archives (OAC, Calisphere, State Archives, CDNC)',
+  summary: 'Search California archives (OAC, Calisphere, State Archives, CDNC, MJC Digital Collections)',
   body: `# California Archives
 
-Research California repositories for historical and family-history records across finding aids, digitized photographs, state archive catalogs, and historical newspapers via \`kinloom ca-archives\`.
+Research California repositories for historical and family-history records across finding aids, digitized photographs, state archive catalogs, Modesto Junior College Digital Collections (\`mjc\`), and historical newspapers via \`kinloom ca-archives\`.
 
 No account or API key is needed to search any source in this guide. The two browser-backed sources (OAC and Calisphere) use a local Chromium/Chrome executable (auto-detected as \`chromium\`, \`chromium-browser\`, \`google-chrome\`, or \`google-chrome-stable\`; override with \`CA_ARCHIVES_BROWSER\`). Fees apply only to ordering copies, noted per source.
 

@@ -1,12 +1,7 @@
 import { CliValidationError } from '../../../errors.js';
 import { resolveSubcommandAlias } from '../runtime/args.js';
-import { isBrokenPipeError } from '../runtime/primitives.js';
-import {
-  emitStdout,
-  type RecordCommandOutcome,
-  type RecordHandler,
-  RecordRuntimeError,
-} from '../runtime/types.js';
+import { handleRecordCommandError } from '../runtime/primitives.js';
+import { emitStdout, type RecordCommandOutcome, type RecordHandler } from '../runtime/types.js';
 import { runAad } from './nara/aad.js';
 import { runDownload, runGet, runSearch, runUrl } from './nara/catalogCommands.js';
 import { runCensus1950, runCensus1950Image } from './nara/censusCommands.js';
@@ -14,12 +9,25 @@ import { renderRootHelp, SUBCOMMAND_ALIASES } from './nara/cliSpecs.js';
 import type { NaraBrowserOverrides } from './nara/types.js';
 
 export {
+  AAD_BROWSER_HEADERS,
   AAD_DATABASE_PRESETS,
+  AAD_PARTIAL_RECORDS_BASE,
+  type AadNumidentParents,
+  type AadNumidentRecord,
   buildAadRecordUrl,
   buildAadSearchUrl,
+  buildNumidentCitation,
+  isNumidentDatabase,
+  isNumidentTable,
+  NUMIDENT_FILE_UNITS,
+  NUMIDENT_TABLES,
+  type NumidentFileUnitSpec,
+  type NumidentTableSpec,
   parseAadRecordHtml,
   parseAadSearchHtml,
+  parseNumidentFields,
   resolveAadDatabase,
+  validateAadTableId,
   validateAadUrl,
 } from './nara/aad.js';
 export { defaultBrowserGetRecords, defaultBrowserSearchMany } from './nara/browserFallback.js';
@@ -127,20 +135,7 @@ export function createNaraCommand(overrides: NaraBrowserOverrides = {}): RecordH
           throw new CliValidationError(`No such command '${rawSubcmd}'. Run 'kinloom nara --script-help'.`);
       }
     } catch (err: unknown) {
-      if (isBrokenPipeError(err)) {
-        return { exitCode: 0, bytesOut: 0 };
-      }
-      if (err instanceof CliValidationError) {
-        ctx.io.stderr(`Error: ${err.message}`);
-        return { exitCode: 2, bytesOut: 0 };
-      }
-      if (err instanceof RecordRuntimeError) {
-        ctx.io.stderr(`Error: ${err.message}`);
-        return { exitCode: err.exitCode, bytesOut: 0 };
-      }
-      const message = err instanceof Error ? err.message : String(err);
-      ctx.io.stderr(`Error: ${message}`);
-      return { exitCode: 1, bytesOut: 0 };
+      return handleRecordCommandError(err, ctx, { ignoreBrokenPipe: true });
     }
   };
 }

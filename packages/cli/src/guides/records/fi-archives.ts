@@ -4,10 +4,10 @@ export const FI_ARCHIVES_GUIDE: EmbeddedGuide = {
   id: 'fi-archives',
   command: 'fi-archives',
   category: 'international',
-  summary: 'Search Finnish HisKi parish registers and National Archives Digihakemisto index',
+  summary: 'Search Finnish HisKi parish registers, Digihakemisto, Astia scans, Emigrant Register, and Digi',
   body: `# Finnish Archives (HisKi & National Archives / Digihakemisto)
 
-Search Finnish historical and genealogical records via \`kinloom fi-archives\`. Covers open public HisKi parish register transcriptions (baptisms, marriages, burials, and parish moves across 560+ Finnish parishes from the Genealogical Society of Finland) and Digihakemisto's index to National Archives of Finland (Kansallisarkisto / Astia) church books, tax/population registers (*henkikirjat*), court books (*tuomiokirjat*), and estate inventories (*perukirjat*). No account or API key is required.
+Search Finnish historical and genealogical records via \`kinloom fi-archives\`. Covers open public HisKi parish register transcriptions (baptisms, marriages, burials, and parish moves across 560+ Finnish parishes from the Genealogical Society of Finland), Digihakemisto's index to National Archives of Finland (Kansallisarkisto / Astia) church books, tax/population registers (*henkikirjat*), court books (*tuomiokirjat*), and estate inventories (*perukirjat*), the Migration Institute of Finland Emigrant Register (\`emigrants\`), and National Library of Finland Digi newspapers (\`digi\`). No account or API key is required.
 
 ## CLI usage (\`kinloom fi-archives\`)
 

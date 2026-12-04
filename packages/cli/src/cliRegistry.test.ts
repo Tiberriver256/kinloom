@@ -99,7 +99,7 @@ describe('RECORD_COMMAND_SPECS lazy client loading', () => {
     expect(resolveRecordCommand('yb')?.command).toBe('yearbooks');
 
     const nativeSpecs = RECORD_COMMAND_SPECS.filter((spec) => spec.kind === 'native');
-    expect(nativeSpecs.length).toBe(29);
+    expect(nativeSpecs.length).toBe(46);
     for (const spec of nativeSpecs) {
       expect(spec.loadHandler).toBeTypeOf('function');
     }

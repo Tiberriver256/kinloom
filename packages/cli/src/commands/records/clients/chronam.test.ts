@@ -2,14 +2,31 @@ import fs from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import * as hegel from '@hegeldev/hegel';
+import * as gs from '@hegeldev/hegel/generators';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createRecordContext, RecordRuntimeError } from '../runtime/index.js';
+import { AntiBotChallengeError, createRecordContext, RecordRuntimeError } from '../runtime/index.js';
 import {
+  buildHegelSettings,
+  corruptedJsonPayloadGen,
+  genealogyQueryGen,
+  runClientHegelNetemSuite,
+} from '../testing/hegelArbitraries.js';
+import { createNetemContext, type NetemAtomicFault } from '../testing/netem.js';
+import {
+  buildLocSearchUrl,
   COLLECTION_BASE,
   cachedDownloadFile,
   DEFAULT_TIMEOUT,
+  fetchLocJsonWithBackoff,
+  formatLocCitation,
   getJson,
+  LOC_COLLECTIONS_BASE,
+  LOC_MAPS_BASE,
+  LOC_PRINTS_BASE,
+  type LocSearchKind,
   MAX_ATTEMPTS,
+  parseLocCatalogItems,
   runChronamCommand,
 } from './chronam.js';
 
@@ -864,5 +881,511 @@ describe('chronam download hardening', () => {
 
     expect(res.exitCode).not.toBe(0);
     expect(res.stderr).toContain('Unsafe output directory');
+  });
+});
+
+describe('Library of Congress maps, prints, and collections subcommands', () => {
+  it('25. root help lists newspaper and LOC subcommands and rejects unknown commands', async () => {
+    const cacheDir = await makeTempDir();
+    const fetchImpl: typeof fetch = async () => {
+      throw new Error('network should not be called');
+    };
+
+    const help = await invokeChronam(['--help'], { cacheDir, fetchImpl });
+    expect(help.exitCode).toBe(0);
+    expect(help.stdout).toContain('maps');
+    expect(help.stdout).toContain('prints');
+    expect(help.stdout).toContain('collections');
+    expect(help.stdout).toContain('search');
+
+    const bad = await invokeChronam(['nonexistent'], { cacheDir, fetchImpl });
+    expect(bad.exitCode).toBe(2);
+    expect(bad.stderr).toContain("No such command 'nonexistent'");
+
+    const urlRes = await invokeChronam(['url', 'Alden', 'Mercer', '--state', 'MO'], { cacheDir, fetchImpl });
+    expect(urlRes.exitCode).toBe(0);
+    expect(urlRes.stdout).toContain('https://www.loc.gov/collections/chronicling-america/?');
+    expect(urlRes.stdout).toContain('location_state%3Amissouri');
+  });
+
+  it('26. maps subcommand queries loc.gov/maps with Sanborn/state/county/dates facets, citations, and cache', async () => {
+    const cacheDir = await makeTempDir();
+    const capturedUrls: URL[] = [];
+    const mapsFixture = {
+      search: { hits: 14 },
+      pagination: { of: 14, current: 1 },
+      results: [
+        {
+          id: 'http://www.loc.gov/item/sanborn04825_001/',
+          url: 'https://www.loc.gov/item/sanborn04825_001/',
+          title: 'Sanborn Fire Insurance Map from Riverton, Mercer County, Missouri.',
+          date: '1891-06',
+          contributor: ['Sanborn Map Company'],
+          location_city: ['riverton'],
+          location_county: ['mercer county'],
+          location_state: ['missouri'],
+          partof: ['sanborn maps', 'geography and map division'],
+          original_format: ['map'],
+          shelf_id: 'G4164.R5G475 1891',
+          image_url: ['https://tile.loc.gov/storage-services/service/gmd/sample.gif'],
+        },
+      ],
+    };
+
+    const fetchImpl: typeof fetch = async (input) => {
+      capturedUrls.push(new URL(String(input)));
+      return new Response(JSON.stringify(mapsFixture), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+
+    const helpRes = await invokeChronam(['maps', '--help'], { cacheDir, fetchImpl });
+    expect(helpRes.exitCode).toBe(0);
+    expect(helpRes.stdout).toContain('--sanborn');
+
+    const args = [
+      'maps',
+      'Riverton',
+      '--sanborn',
+      '--state',
+      'MO',
+      '--county',
+      'Mercer',
+      '--dates',
+      '1885/1905',
+      '--limit',
+      '5',
+      '--json',
+    ];
+    const r1 = await invokeChronam(args, { cacheDir, fetchImpl });
+    const r2 = await invokeChronam(args, { cacheDir, fetchImpl });
+    const textRes = await invokeChronam(args.slice(0, -1), { cacheDir, fetchImpl });
+
+    expect(r1.exitCode, r1.stderr).toBe(0);
+    expect(r2.exitCode, r2.stderr).toBe(0);
+    expect(textRes.exitCode, textRes.stderr).toBe(0);
+    expect(capturedUrls).toHaveLength(1);
+
+    const reqUrl = capturedUrls[0]!;
+    expect(`${reqUrl.origin}${reqUrl.pathname}`).toBe(LOC_MAPS_BASE);
+    expect(reqUrl.searchParams.get('q')).toBe('Riverton');
+    expect(reqUrl.searchParams.get('fo')).toBe('json');
+    expect(reqUrl.searchParams.get('dates')).toBe('1885/1905');
+    expect(reqUrl.searchParams.getAll('fa')).toEqual([
+      'partof:sanborn maps',
+      'location:missouri',
+      'location:mercer',
+    ]);
+
+    const p1 = JSON.parse(r1.stdout) as {
+      kind: string;
+      hits: number;
+      cache_hit: boolean;
+      results: {
+        title: string;
+        call_number: string;
+        location: string;
+        citation: string;
+        image_url: string;
+      }[];
+    };
+    const p2 = JSON.parse(r2.stdout) as { cache_hit: boolean };
+    expect(p1.kind).toBe('maps');
+    expect(p1.hits).toBe(14);
+    expect(p1.cache_hit).toBe(false);
+    expect(p2.cache_hit).toBe(true);
+    expect(p1.results[0]!.call_number).toBe('G4164.R5G475 1891');
+    expect(p1.results[0]!.location).toBe('riverton, mercer county, missouri');
+    expect(p1.results[0]!.citation).toContain('Sanborn Map Company');
+    expect(p1.results[0]!.citation).toContain('Geography and Map Division, Library of Congress');
+    expect(p1.results[0]!.citation).toContain('call no. G4164.R5G475 1891');
+    expect(textRes.stdout).toContain('[cache]');
+    expect(textRes.stdout).toContain('Citation:');
+  });
+
+  it('27. prints subcommand queries loc.gov/pictures/search and parses Prints & Photographs JSON', async () => {
+    const cacheDir = await makeTempDir();
+    const capturedUrls: URL[] = [];
+    const printsFixture = {
+      search: { hits: 2 },
+      results: [
+        {
+          pk: '2001000001',
+          title: 'Main Street looking east, Riverton',
+          creator: 'Alden Mercer',
+          created_published_date: '[1904]',
+          call_number: 'LC-DIG-ppmsca-00001',
+          reproduction_number: 'LC-DIG-ppmsca-00001 (digital file)',
+          medium_brief: '1 photographic print :',
+          collection: ['pp', 'cph'],
+          links: {
+            item: 'https://www.loc.gov/pictures/item/2001000001/',
+            resource: 'https://www.loc.gov/pictures/item/2001000001/resource/',
+          },
+          image: {
+            full: 'https://tile.loc.gov/storage-services/service/pnp/ppmsca/00001r.jpg',
+            thumb: 'https://tile.loc.gov/storage-services/service/pnp/ppmsca/00001t.jpg',
+          },
+        },
+        {
+          pk: '2001000002',
+          title: 'Town Mill',
+          reproduction_number: 'LC-USZ62-99999',
+          links: { resource: 'https://www.loc.gov/pictures/item/2001000002/resource/' },
+          image: { thumb: 'https://tile.loc.gov/storage-services/service/pnp/cph/99999t.jpg' },
+        },
+      ],
+    };
+
+    const fetchImpl: typeof fetch = async (input) => {
+      capturedUrls.push(new URL(String(input)));
+      return new Response(JSON.stringify(printsFixture), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+
+    const res = await invokeChronam(
+      ['prints', '--query', 'Alden Mercer', '--collection', 'pp', '--limit', '5', '--json'],
+      { cacheDir, fetchImpl }
+    );
+
+    expect(res.exitCode, res.stderr).toBe(0);
+    expect(capturedUrls).toHaveLength(1);
+    const reqUrl = capturedUrls[0]!;
+    expect(`${reqUrl.origin}${reqUrl.pathname}`).toBe(LOC_PRINTS_BASE);
+    expect(reqUrl.searchParams.get('q')).toBe('Alden Mercer');
+    expect(reqUrl.searchParams.get('fo')).toBe('json');
+    expect(reqUrl.searchParams.get('co')).toBe('pp');
+    expect(reqUrl.searchParams.get('at')).toBeNull();
+
+    const payload = JSON.parse(res.stdout) as {
+      hits: number;
+      results: { id: string; url: string; image_url: string; citation: string }[];
+    };
+    expect(payload.hits).toBe(2);
+    expect(payload.results[0]!.id).toBe('2001000001');
+    expect(payload.results[0]!.url).toBe('https://www.loc.gov/pictures/item/2001000001/');
+    expect(payload.results[0]!.citation).toContain('Prints and Photographs Division, Library of Congress');
+    expect(payload.results[1]!.citation).toContain('reproduction no. LC-USZ62-99999');
+  });
+
+  it('28. collections subcommand queries loc.gov/search and handles URL-valued shelf_id and fallbacks', async () => {
+    const cacheDir = await makeTempDir();
+    const capturedUrls: URL[] = [];
+    const collectionsFixture = {
+      pagination: { of: 1 },
+      results: [
+        'non-record-ignored',
+        {
+          id: 'https://www.loc.gov/item/18840001/',
+          partof_title: ['County Atlas of Riverton'],
+          date: '1884',
+          location: ['united states', 'missouri', 'mercer county'],
+          shelf_id: 'https://www.loc.gov/item/18840001/',
+          partof: 'american memory',
+        },
+        {},
+      ],
+    };
+
+    const fetchImpl: typeof fetch = async (input) => {
+      capturedUrls.push(new URL(String(input)));
+      return new Response(JSON.stringify(collectionsFixture), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+
+    const res = await invokeChronam(
+      ['collections', 'Clara', 'Vance', '--collection', 'american memory', '--json'],
+      { cacheDir, fetchImpl }
+    );
+    expect(res.exitCode, res.stderr).toBe(0);
+    const reqUrl = capturedUrls[0]!;
+    expect(`${reqUrl.origin}${reqUrl.pathname}`).toBe(LOC_COLLECTIONS_BASE);
+    expect(reqUrl.searchParams.get('fa')).toBe('partof:american memory');
+
+    const payload = JSON.parse(res.stdout) as {
+      hits: number;
+      results: {
+        title: string;
+        call_number: string | null;
+        location: string | null;
+        url: string | null;
+        citation: string;
+      }[];
+    };
+    expect(payload.hits).toBe(1);
+    expect(payload.results).toHaveLength(2);
+    expect(payload.results[0]!.title).toBe('County Atlas of Riverton');
+    expect(payload.results[0]!.call_number).toBeNull();
+    expect(payload.results[0]!.url).toBe('https://www.loc.gov/item/18840001/');
+    expect(payload.results[0]!.location).toBe('united states, missouri, mercer county');
+    expect(payload.results[1]!.title).toBe('(untitled)');
+    expect(payload.results[1]!.citation).toBe('"(untitled)", Library of Congress.');
+
+    expect(
+      formatLocCitation('maps', {
+        title: 'Plat Map',
+        creator: null,
+        date: null,
+        call_number: null,
+        reproduction_number: null,
+        url: null,
+      })
+    ).toBe('"Plat Map", Geography and Map Division, Library of Congress.');
+    expect(parseLocCatalogItems('maps', { results: 'invalid' })).toEqual({ hits: null, results: [] });
+    expect(
+      parseLocCatalogItems('collections', {
+        results: [{ title: ['  '], partof_title: [''], location: [''], id: '   ' }],
+      }).results[0]
+    ).toMatchObject({ id: null, title: '(untitled)', location: null, url: null });
+  });
+
+  it('29. anti-bot challenges (403/503 Cloudflare, 202 WAF, HTML challenge) fail immediately without retry', async () => {
+    const cacheDir = await makeTempDir();
+
+    for (const [label, responseFactory] of [
+      [
+        '403 cf-mitigated',
+        () =>
+          new Response('blocked', {
+            status: 403,
+            headers: { 'cf-mitigated': 'challenge', 'content-type': 'text/html' },
+          }),
+      ],
+      [
+        '503 cf-mitigated',
+        () =>
+          new Response('challenge', {
+            status: 503,
+            headers: { 'cf-mitigated': 'challenge', 'content-type': 'text/html' },
+          }),
+      ],
+      [
+        '202 waf',
+        () =>
+          new Response('', {
+            status: 202,
+            headers: { 'x-amzn-waf-action': 'challenge', 'content-length': '0' },
+          }),
+      ],
+      [
+        '200 cloudflare html',
+        () =>
+          new Response(
+            '<!DOCTYPE html><html><head><title>Just a moment...</title></head><body>challenges.cloudflare.com</body></html>',
+            { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } }
+          ),
+      ],
+    ] as const) {
+      let calls = 0;
+      const fetchImpl: typeof fetch = async () => {
+        calls += 1;
+        return responseFactory();
+      };
+
+      const newsRes = await invokeChronam(['search', 'Alden Mercer', '--json'], { cacheDir, fetchImpl });
+      expect(newsRes.exitCode, `${label} search`).toBe(1);
+      expect(calls, `${label} search calls`).toBe(1);
+      expect(newsRes.stderr.toLowerCase()).toContain('anti-bot challenge');
+
+      calls = 0;
+      const mapsRes = await invokeChronam(['maps', 'Alden Mercer', '--json'], { cacheDir, fetchImpl });
+      expect(mapsRes.exitCode, `${label} maps`).toBe(1);
+      expect(calls, `${label} maps calls`).toBe(1);
+      expect(mapsRes.stderr.toLowerCase()).toContain('anti-bot challenge');
+    }
+
+    const directEnv = createNetemContext({
+      faults: [{ kind: 'cloudflare_challenge', status: 403 }],
+    });
+    await expect(
+      fetchLocJsonWithBackoff(
+        directEnv.ctx,
+        buildLocSearchUrl('maps', { query: 'Mercer', limit: 5, page: 1 }).url
+      )
+    ).rejects.toThrow(AntiBotChallengeError);
+  });
+
+  it('30. fetchLocJsonWithBackoff rejects HTML pages and non-object JSON cleanly', async () => {
+    const htmlEnv = createNetemContext({
+      baseFetch: async () =>
+        new Response('<!DOCTYPE html><html><body>Maintenance</body></html>', {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        }),
+    });
+    await expect(
+      fetchLocJsonWithBackoff(htmlEnv.ctx, 'https://www.loc.gov/maps/?q=Mercer&fo=json')
+    ).rejects.toThrow(/HTML page instead of JSON/);
+
+    const arrayEnv = createNetemContext({
+      baseFetch: async () =>
+        new Response('[1, 2, 3]', {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+    });
+    await expect(
+      fetchLocJsonWithBackoff(arrayEnv.ctx, 'https://www.loc.gov/maps/?q=Mercer&fo=json')
+    ).rejects.toThrow(/non-object JSON/);
+  });
+});
+
+describe('chronam Hegel + NetEm property tests', () => {
+  it('31. shared Hegel + NetEm suite passes for chronam search and LOC maps', async () => {
+    const validNewsFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          search: { hits: 1 },
+          results: [
+            {
+              partof_title: ['Riverton Gazette'],
+              date: '1892-05-01',
+              location_state: ['missouri'],
+              url: 'https://www.loc.gov/resource/sn83045462/1892-05-01/ed-1/?sp=1',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+
+    const newsReport = await runClientHegelNetemSuite({
+      name: 'chronam-search',
+      handler: runChronamCommand,
+      buildArgs: (query, years) => [
+        'search',
+        query,
+        '--date-from',
+        String(years.from),
+        '--date-to',
+        String(years.to),
+        '--json',
+      ],
+      probeArgs: ['search', 'Alden Mercer', '--json'],
+      baseFetch: validNewsFetch,
+      testCases: 12,
+      maxRetryCalls: MAX_ATTEMPTS,
+    });
+    expect(newsReport.totalityCases).toBe(12);
+
+    const mapsReport = await runClientHegelNetemSuite({
+      name: 'chronam-maps',
+      handler: runChronamCommand,
+      buildArgs: (query, years) => [
+        'maps',
+        query,
+        '--date-from',
+        String(years.from),
+        '--date-to',
+        String(years.to),
+        '--json',
+      ],
+      probeArgs: ['maps', 'Alden Mercer', '--sanborn', '--json'],
+      baseFetch: async () =>
+        new Response(
+          JSON.stringify({
+            search: { hits: 1 },
+            results: [{ id: 'https://www.loc.gov/item/sanborn0001/', title: 'Riverton Map', date: '1891' }],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        ),
+      testCases: 12,
+      maxRetryCalls: MAX_ATTEMPTS,
+    });
+    expect(mapsReport.antiBotCases).toBe(10);
+  }, 30_000);
+
+  it('32. proves bounded exponential backoff under 429/503/520/timeout storms via ctx.sleepFn', async () => {
+    const stormFaultGen: gs.PrintableGenerator<NetemAtomicFault> = gs.oneOf(
+      gs.just<NetemAtomicFault>({ kind: 'http_status', status: 503 }),
+      gs.just<NetemAtomicFault>({ kind: 'http_status', status: 520 }),
+      gs.just<NetemAtomicFault>({ kind: 'http_status', status: 429, retryAfter: '2' }),
+      gs.just<NetemAtomicFault>({ kind: 'timeout' })
+    );
+
+    const startWall = Date.now();
+    await hegel.testAsync(
+      async (tc) => {
+        const subcmd = tc.draw(
+          gs.sampledFrom<LocSearchKind | 'search'>(['search', 'maps', 'prints', 'collections'])
+        );
+        const failCount = tc.draw(gs.integers({ minValue: 1, maxValue: MAX_ATTEMPTS }));
+        const stormFaults: NetemAtomicFault[] = [];
+        for (let i = 0; i < failCount; i += 1) {
+          stormFaults.push(tc.draw(stormFaultGen));
+        }
+        const cacheDir = await makeTempDir('kinloom-chronam-storm-');
+        const env = createNetemContext({
+          faults: stormFaults,
+          onExhausted: 'passthrough',
+          maxCalls: MAX_ATTEMPTS + 2,
+          env: { KINLOOM_CHRONAM_CACHE_DIR: cacheDir },
+          baseFetch: async () =>
+            new Response(
+              JSON.stringify({
+                search: { hits: 1 },
+                results: [{ id: 'https://www.loc.gov/item/demo/', title: 'Demo Record', date: '1890' }],
+              }),
+              { status: 200, headers: { 'content-type': 'application/json' } }
+            ),
+        });
+
+        const outcome = await runChronamCommand([subcmd, 'Alden Mercer', '--json'], env.ctx);
+        expect(env.callLimitExceeded).toBe(false);
+        expect(env.calls.length).toBeLessThanOrEqual(MAX_ATTEMPTS);
+        expect(env.totalSimulatedDelayMs).toBeGreaterThan(0);
+        expect(env.totalSimulatedDelayMs).toBeLessThanOrEqual(MAX_ATTEMPTS * 30_000);
+
+        if (failCount < MAX_ATTEMPTS) {
+          expect(outcome.exitCode).toBe(0);
+          expect(env.calls.length).toBe(failCount + 1);
+        } else {
+          expect(outcome.exitCode).toBe(1);
+          expect(env.calls.length).toBe(MAX_ATTEMPTS);
+        }
+      },
+      buildHegelSettings({ testCases: 16 })
+    );
+    expect(Date.now() - startWall).toBeLessThan(10_000);
+  });
+
+  it('33. proves total parsing under truncated and corrupted LOC JSON payloads', async () => {
+    await hegel.testAsync(
+      async (tc) => {
+        const kind = tc.draw(gs.sampledFrom<LocSearchKind>(['maps', 'prints', 'collections']));
+        const query = tc.draw(genealogyQueryGen());
+        const body = tc.draw(corruptedJsonPayloadGen());
+        const cutBytes = tc.draw(gs.integers({ minValue: 0, maxValue: 96 }));
+        const truncate = tc.draw(gs.booleans());
+        const cacheDir = await makeTempDir('kinloom-chronam-trunc-');
+
+        const env = createNetemContext({
+          faults: truncate ? [{ kind: 'truncated_body', maxBytes: cutBytes }] : [],
+          env: { KINLOOM_CHRONAM_CACHE_DIR: cacheDir },
+          baseFetch: async () =>
+            new Response(body, {
+              status: 200,
+              headers: { 'content-type': 'application/json; charset=utf-8' },
+            }),
+        });
+
+        const outcome = await runChronamCommand([kind, query, '--json'], env.ctx);
+        expect(Number.isInteger(outcome.exitCode)).toBe(true);
+        expect(outcome.exitCode).toBeGreaterThanOrEqual(0);
+        expect(outcome.exitCode).toBeLessThanOrEqual(2);
+        if (outcome.exitCode === 0) {
+          const parsed = JSON.parse(env.stdout.join('\n')) as { kind: string; results: unknown[] };
+          expect(parsed.kind).toBe(kind);
+          expect(Array.isArray(parsed.results)).toBe(true);
+        } else {
+          expect(env.stderr.join('').trim().length).toBeGreaterThan(0);
+        }
+      },
+      buildHegelSettings({ testCases: 20 })
+    );
   });
 });

@@ -62,7 +62,7 @@ afterEach(async () => {
 });
 
 describe('record command registry and discovery', () => {
-  it('registers all 23 native TypeScript commands plus 2 embedded guide-only commands with zero legacy scripts', () => {
+  it('registers all 46 native TypeScript commands plus 2 embedded guide-only commands with zero legacy scripts', () => {
     const nativeCommands = RECORD_COMMAND_SPECS.filter((spec) => spec.kind === 'native')
       .map((spec) => spec.command)
       .sort();
@@ -75,11 +75,17 @@ describe('record command registry and discovery', () => {
       'archive-org',
       'books',
       'ca-archives',
+      'calvin-banner',
       'chronam',
+      'de-archives',
+      'digital-commonwealth',
+      'dpla',
       'fi-archives',
       'findagrave',
       'gnis',
       'hathi',
+      'hi-archives',
+      'in-archives',
       'ky-archives',
       'michiganology',
       'military',
@@ -87,10 +93,16 @@ describe('record command registry and discovery', () => {
       'mo-archives',
       'nara',
       'narrative-audio',
+      'nh-archives',
       'nj-archives',
+      'nl-archives',
+      'no-archives',
+      'nps-nrhp',
       'ny-archives',
       'obituaries',
       'ocr',
+      'oh-archives',
+      'ok-archives',
       'openarchieven',
       'pdf-grep',
       'persi',
@@ -99,12 +111,17 @@ describe('record command registry and discovery', () => {
       'texas-archives',
       'uk-archives',
       'va-archives',
+      'vt-archives',
+      'wa-archives',
+      'wikimedia',
       'wikitree',
+      'wmgs',
+      'wv-archives',
       'yearbooks',
     ]);
     expect(guideOnlyCommands).toEqual(['blm-glo', 'cyndis-list']);
-    expect(RECORD_COMMAND_SPECS).toHaveLength(31);
-    expect(EMBEDDED_GUIDES).toHaveLength(38);
+    expect(RECORD_COMMAND_SPECS).toHaveLength(48);
+    expect(EMBEDDED_GUIDES).toHaveLength(55);
 
     for (const spec of RECORD_COMMAND_SPECS) {
       const guide = resolveEmbeddedGuide(spec.command);
@@ -151,7 +168,7 @@ describe('embedded guides and help rendering', () => {
     expect(iaHelp).toContain('Aliases: kinloom ia');
   });
 
-  it('formats a grouped help catalog containing all 25 record commands', () => {
+  it('formats a grouped help catalog containing all 48 record commands', () => {
     const catalog = formatRecordCommandsHelp();
     expect(catalog).toContain('Federal & general record archives:');
     expect(catalog).toContain('State archives:');
@@ -240,7 +257,7 @@ describe('help vs subcommand routing, native dispatch, and telemetry', () => {
     }
   });
 
-  it('dispatches all 23 native TypeScript commands (plus ia alias) with zero uv/python3 spawns', async () => {
+  it('dispatches all 46 native TypeScript commands (plus ia and yb aliases) with zero uv/python3 spawns', async () => {
     const tmp = await makeTempDir('kinloom-native-dispatch-');
     const telemetryFile = path.join(tmp, 'calls.jsonl');
 
@@ -256,18 +273,39 @@ describe('help vs subcommand routing, native dispatch, and telemetry', () => {
       { cmd: 'persi', expectToken: 'surname' },
       { cmd: 'yearbooks', expectToken: 'directory' },
       { cmd: 'yb', expectToken: 'directory' },
-      { cmd: 'ca-archives', expectToken: 'search' },
+      { cmd: 'books', expectToken: 'search' },
+      { cmd: 'military', expectToken: 'birls' },
+      { cmd: 'obituaries', expectToken: 'search' },
+      { cmd: 'wikimedia', expectToken: 'search' },
+      { cmd: 'dpla', expectToken: 'search' },
+      { cmd: 'nps-nrhp', expectToken: 'search' },
+      { cmd: 'ca-archives', expectToken: 'mjc' },
+      { cmd: 'calvin-banner', expectToken: 'match-pdfs' },
+      { cmd: 'de-archives', expectToken: 'search' },
+      { cmd: 'digital-commonwealth', expectToken: 'search' },
+      { cmd: 'hi-archives', expectToken: 'evols' },
+      { cmd: 'in-archives', expectToken: 'search' },
       { cmd: 'ky-archives', expectToken: 'cdm' },
       { cmd: 'michiganology', expectToken: 'collections' },
       { cmd: 'mn-archives', expectToken: 'newspapers' },
-      { cmd: 'mo-archives', expectToken: 'death' },
+      { cmd: 'mo-archives', expectToken: 'shsmo' },
+      { cmd: 'nh-archives', expectToken: 'search' },
       { cmd: 'nj-archives', expectToken: 'monmouth' },
+      { cmd: 'ny-archives', expectToken: 'newspapers' },
+      { cmd: 'oh-archives', expectToken: 'memory' },
+      { cmd: 'ok-archives', expectToken: 'vitals' },
       { cmd: 'texas-archives', expectToken: 'portal' },
       { cmd: 'va-archives', expectToken: 'chancery' },
-      { cmd: 'fi-archives', expectToken: 'hiski' },
-      { cmd: 'openarchieven', expectToken: 'download' },
-      { cmd: 'se-archives', expectToken: 'manifest' },
-      { cmd: 'uk-archives', expectToken: 'freereg' },
+      { cmd: 'vt-archives', expectToken: 'preservica' },
+      { cmd: 'wa-archives', expectToken: 'search' },
+      { cmd: 'wmgs', expectToken: 'newspapers' },
+      { cmd: 'wv-archives', expectToken: 'births' },
+      { cmd: 'fi-archives', expectToken: 'emigrants' },
+      { cmd: 'nl-archives', expectToken: 'zeeland' },
+      { cmd: 'no-archives', expectToken: 'persons' },
+      { cmd: 'openarchieven', expectToken: 'delpher' },
+      { cmd: 'se-archives', expectToken: 'kb-news' },
+      { cmd: 'uk-archives', expectToken: 'freebmd' },
       { cmd: 'narrative-audio', expectToken: 'synth' },
       { cmd: 'prep-scan', expectToken: 'pdf-pages' },
       { cmd: 'ocr', expectToken: 'batch' },
@@ -863,8 +901,8 @@ describe('native TypeScript OCR, alias routing, and ubiquitous-language parity',
       { label: 'deprecated anchor years', regex: /\banchor years\b/i },
     ];
 
-    // Verify all 38 compiled embedded guides stay scrubbed and clean.
-    expect(EMBEDDED_GUIDES).toHaveLength(38);
+    // Verify all 55 compiled embedded guides stay scrubbed and clean.
+    expect(EMBEDDED_GUIDES).toHaveLength(55);
     for (const guide of EMBEDDED_GUIDES) {
       for (const { label, regex } of forbiddenPatterns) {
         if (

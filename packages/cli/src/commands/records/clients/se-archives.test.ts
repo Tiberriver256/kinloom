@@ -2,9 +2,17 @@ import fs from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import * as hegel from '@hegeldev/hegel';
+import * as gs from '@hegeldev/hegel/generators';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createRecordContext } from '../runtime/index.js';
-import { runSeArchivesCommand } from './se-archives.js';
+import {
+  buildHegelSettings,
+  corruptedPayloadGen,
+  runClientHegelNetemSuite,
+} from '../testing/hegelArbitraries.js';
+import { createNetemContext } from '../testing/netem.js';
+import { KB_NEWS_SEARCH_URL, parseKbNewsHtml, parseKbNewsJson, runSeArchivesCommand } from './se-archives.js';
 
 const SAMPLE_SEARCH_RESPONSE = {
   totalHits: 2,
@@ -572,5 +580,455 @@ describe('se-archives native client', () => {
     const help = await invokeSe(['--help'], cacheRoot);
     expect(help.exitCode).toBe(0);
     expect(help.stdout).toContain('kinloom se-archives');
+    expect(help.stdout).toContain('kb-news');
+  });
+
+  it('queries KB Svenska tidningar (tidningar.kb.se) SSR HTML and JSON with Nordic diacritics and caching', async () => {
+    const tmp = await makeTempDir();
+    const cacheRoot = path.join(tmp, 'cache');
+    const seenUrls: string[] = [];
+
+    const kbSampleHtml = `<!doctype html>
+<html lang="sv"><head><title>Svenska tidningar</title></head><body>
+<p id="search-hits-info" role="status"><span>Din sökning på <strong>Björn Åkerman</strong> hittades på 1\u00A0420 tidningssidor. Visar 1-2 av 1\u00A0420.</span></p>
+<ol aria-label="Träfflista">
+  <li>
+    <div class="search-result-item">
+      <a href="/gtwg57gldgvbpgs2/part/1/page/4?q=Bj%C3%B6rn+%C3%85kerman" aria-label="Göteborgs Handels- och Sjöfartstidning, 1885-06-18, Sida 4, Edition: Morgonupplaga, Göteborg" class="search-result-item-link">
+        <div>
+          <p class="search-result-item-date">1885-06-18</p>
+          <p><span class="search-result-item-page">Sida 4</span></p>
+        </div>
+        <div class="search-result-item-title">Göteborgs Handels- och Sjöfartstidning</div>
+        <div class="search-result-item-thumbnail-wrapper">
+          <div>
+            <img data-src="https://data.kb.se/iiif/3/dark-14782955%2Fpage_0004.jp2/full/250,/0/default.jpg" class="search-result-item-thumb" />
+            <div class="absolute"><span>Morgonupplaga, Göteborg</span></div>
+          </div>
+        </div>
+        <div>
+          <p>
+            <span class="search-result-item-hits">3 träffar</span>
+            <span class="snippet">Vigsel mellan <em>Björn Åkerman</em> och Clara Vance i Örebro.</span>
+          </p>
+        </div>
+      </a>
+    </div>
+  </li>
+  <li>
+    <div class="search-result-item">
+      <a href="/ab1234cd/part/1/page/2?q=Bj%C3%B6rn+%C3%85kerman" aria-label="Aftonbladet, 1892-11-03, Sida 2, Edition: Stockholm" class="search-result-item-link">
+        <p class="search-result-item-date">1892-11-03</p>
+        <span class="search-result-item-page">Sida 2</span>
+        <div class="search-result-item-title">Aftonbladet</div>
+        <span class="snippet">Sjökapten <em>Åkerman</em> afreste från Malmö.</span>
+      </a>
+    </div>
+  </li>
+</ol>
+</body></html>`;
+
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      seenUrls.push(url);
+      return new Response(kbSampleHtml, {
+        status: 200,
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+      });
+    };
+
+    const help = await invokeSe(['kb-news', '--help'], cacheRoot, fetchImpl);
+    expect(help.exitCode).toBe(0);
+    expect(help.stdout).toContain('kinloom se-archives kb-news [QUERY] [options]');
+
+    const r1 = await invokeSe(
+      [
+        'kb-news',
+        'Björn Åkerman',
+        '--year-min',
+        '1880',
+        '--year-max',
+        '1900',
+        '--sort',
+        'date-asc',
+        '--granularity',
+        'page',
+        '--offset',
+        '20',
+        '--newspaper-id',
+        'wf7fbxb71333dp5',
+        '--json',
+      ],
+      cacheRoot,
+      fetchImpl
+    );
+    expect(r1.exitCode, r1.stderr).toBe(0);
+    expect(seenUrls).toHaveLength(1);
+    const reqUrl = new URL(seenUrls[0]!);
+    expect(reqUrl.origin + reqUrl.pathname).toBe(KB_NEWS_SEARCH_URL);
+    expect(reqUrl.searchParams.get('q')).toBe('Björn Åkerman');
+    expect(reqUrl.searchParams.get('from')).toBe('1880-01-01');
+    expect(reqUrl.searchParams.get('to')).toBe('1900-12-31');
+    expect(reqUrl.searchParams.get('searchGranularity')).toBe('part');
+    expect(reqUrl.searchParams.get('sort')).toBe('datePublished');
+    expect(reqUrl.searchParams.get('offset')).toBe('20');
+    expect(reqUrl.searchParams.get('isPartOf.@id')).toBe('https://libris.kb.se/wf7fbxb71333dp5#it');
+
+    const j1 = JSON.parse(r1.stdout) as {
+      total: number;
+      returned: number;
+      cache_hit: boolean;
+      results: {
+        id: string;
+        title: string;
+        date: string;
+        page: string;
+        edition: string;
+        hits_on_page: string;
+        snippets: string[];
+        url: string;
+        thumbnail_url?: string;
+      }[];
+    };
+    expect(j1.cache_hit).toBe(false);
+    expect(j1.total).toBe(1420);
+    expect(j1.returned).toBe(2);
+    expect(j1.results[0]!.title).toBe('Göteborgs Handels- och Sjöfartstidning');
+    expect(j1.results[0]!.date).toBe('1885-06-18');
+    expect(j1.results[0]!.page).toBe('Sida 4');
+    expect(j1.results[0]!.edition).toBe('Morgonupplaga, Göteborg');
+    expect(j1.results[0]!.snippets[0]).toBe('Vigsel mellan Björn Åkerman och Clara Vance i Örebro.');
+    expect(j1.results[0]!.url).toBe(
+      'https://tidningar.kb.se/gtwg57gldgvbpgs2/part/1/page/4?q=Bj%C3%B6rn+%C3%85kerman'
+    );
+    expect(j1.results[1]!.edition).toBe('Stockholm');
+
+    // Second call hits disk cache, filters by --newspaper, and formats human-readable text.
+    const r2 = await invokeSe(
+      [
+        'kb-news',
+        'Björn Åkerman',
+        '--year-min',
+        '1880',
+        '--year-max',
+        '1900',
+        '--sort',
+        'date-asc',
+        '--granularity',
+        'page',
+        '--offset',
+        '20',
+        '--newspaper-id',
+        'wf7fbxb71333dp5',
+        '--newspaper',
+        'göteborg',
+      ],
+      cacheRoot,
+      fetchImpl
+    );
+    expect(r2.exitCode).toBe(0);
+    expect(seenUrls).toHaveLength(1);
+    expect(r2.cacheHit).toBe(true);
+    expect(r2.stdout).toContain('[cache]');
+    expect(r2.stdout).toContain('Göteborgs Handels- och Sjöfartstidning');
+    expect(r2.stdout).not.toContain('Aftonbladet');
+
+    // JSON-LD response parsing (data.kb.se format)
+    const jsonRes = parseKbNewsJson(
+      {
+        total: 5,
+        hits: [
+          'skip',
+          {
+            '@id': 'https://data.kb.se/dark-999/part/1/page/3',
+            title: 'Fallback Title',
+            isPartOf: { title: 'Malmö Tidning' },
+            datePublished: '1898-04-10',
+            part: 1,
+            page: 3,
+            editionStatement: 'Skåne',
+            hits_within_doc: 2,
+            snippets: ['<em>Nils Lindholm</em> föddes i Åmål.'],
+            hasIntellectualEntity: { '@id': 'https://libris.kb.se/xyz123#it' },
+            thumbnail: 'https://data.kb.se/iiif/3/thumb.jpg',
+            accessAllowed: true,
+          },
+        ],
+      },
+      {
+        query: 'Nils Lindholm',
+        from: '1890-01-01',
+        to: '1900-12-31',
+        granularity: 'part',
+        offset: 0,
+        searchUrl: 'https://tidningar.kb.se/search?q=Nils+Lindholm',
+      }
+    );
+    expect(jsonRes.total).toBe(5);
+    expect(jsonRes.results).toHaveLength(1);
+    expect(jsonRes.results[0]!.title).toBe('Malmö Tidning');
+    expect(jsonRes.results[0]!.page).toBe('Sida 3');
+    expect(jsonRes.results[0]!.snippets[0]).toBe('Nils Lindholm föddes i Åmål.');
+    expect(jsonRes.results[0]!.url).toBe('https://tidningar.kb.se/xyz123/part/1/page/3?q=Nils+Lindholm');
+
+    // Zero-hit valid HTML page, card without href, long snippet truncation, explicit --from/--to & full URI --newspaper-id, and error paths
+    const zeroHtml = parseKbNewsHtml(
+      '<html><head><title>Svenska tidningar</title></head><body><p id="search-hits-info">Inga träffar.</p><div class="search-result-item"><span>missing link</span></div></body></html>',
+      {
+        query: 'Zzz',
+        from: '',
+        to: '',
+        granularity: 'part',
+        offset: 0,
+        searchUrl: KB_NEWS_SEARCH_URL,
+      }
+    );
+    expect(zeroHtml.total).toBe(0);
+    expect(zeroHtml.results).toEqual([]);
+
+    const longSnippet = 'A'.repeat(210);
+    const jsonCmd = await invokeSe(
+      [
+        'kb-news',
+        '--query',
+        'Nils Lindholm',
+        '--from',
+        '1885-01-01',
+        '--to',
+        '1895-12-31',
+        '--granularity',
+        'issue',
+        '--newspaper-id',
+        'https://libris.kb.se/wf7fbxb71333dp5#it',
+        '--refresh',
+      ],
+      cacheRoot,
+      async () =>
+        new Response(
+          JSON.stringify({
+            total: 1,
+            hits: [
+              {
+                '@id': 'https://data.kb.se/dark-5',
+                title: 'Malmö Tidning',
+                datePublished: '1889-07-07',
+                snippets: [longSnippet],
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        )
+    );
+    expect(jsonCmd.exitCode).toBe(0);
+    expect(jsonCmd.stdout).toContain('...');
+    expect(jsonCmd.stdout).toContain('range=1885-01-01..1895-12-31');
+
+    const emptyKb = await invokeSe(['kb-news', 'Lindholm', '--refresh'], cacheRoot, async () => {
+      return new Response('  ', { status: 200, headers: { 'content-type': 'text/html' } });
+    });
+    expect(emptyKb.exitCode).toBe(1);
+    expect(emptyKb.stderr).toContain('empty response body');
+
+    const badJsonKb = await invokeSe(['kb-news', 'Lindholm', '--refresh'], cacheRoot, async () => {
+      return new Response('{bad', { status: 200, headers: { 'content-type': 'application/json' } });
+    });
+    expect(badJsonKb.exitCode).toBe(1);
+    expect(badJsonKb.stderr).toContain('invalid JSON');
+
+    expect(() =>
+      parseKbNewsHtml('<html><body>Unrelated error</body></html>', {
+        query: 'Zzz',
+        from: '',
+        to: '',
+        granularity: 'part',
+        offset: 0,
+        searchUrl: KB_NEWS_SEARCH_URL,
+      })
+    ).toThrow(/unrecognized/);
+    expect(() =>
+      parseKbNewsJson(
+        {},
+        {
+          query: 'Zzz',
+          from: '',
+          to: '',
+          granularity: 'part',
+          offset: 0,
+          searchUrl: KB_NEWS_SEARCH_URL,
+        }
+      )
+    ).toThrow(/unexpected JSON/);
+
+    // Validation errors
+    expect((await invokeSe(['kb-news'], cacheRoot)).exitCode).toBe(2);
+    expect((await invokeSe(['kb-news', 'Lindholm', '--year-min', '1500'], cacheRoot)).exitCode).toBe(2);
+    expect(
+      (await invokeSe(['kb-news', 'Lindholm', '--year-min', '1910', '--year-max', '1890'], cacheRoot))
+        .exitCode
+    ).toBe(2);
+    expect((await invokeSe(['kb-news', 'Lindholm', '--from', '1890'], cacheRoot)).exitCode).toBe(2);
+    expect(
+      (await invokeSe(['kb-news', 'Lindholm', '--from', '1910-01-01', '--to', '1890-01-01'], cacheRoot))
+        .exitCode
+    ).toBe(2);
+    expect((await invokeSe(['kb-news', 'Lindholm', '--granularity', 'word'], cacheRoot)).exitCode).toBe(2);
+    expect((await invokeSe(['kb-news', 'Lindholm', '--sort', 'random'], cacheRoot)).exitCode).toBe(2);
+
+    // Cloudflare 403 challenge fails immediately without retry on kb-news and manifest
+    let cfCalls = 0;
+    const cfRes = await invokeSe(['kb-news', 'Lindholm', '--refresh'], cacheRoot, async () => {
+      cfCalls += 1;
+      return new Response('<html><title>Just a moment...</title></html>', {
+        status: 403,
+        headers: { 'cf-mitigated': 'challenge', 'content-type': 'text/html' },
+      });
+    });
+    expect(cfRes.exitCode).toBe(1);
+    expect(cfCalls).toBe(1);
+    expect(cfRes.stderr).toContain('anti-bot challenge');
+
+    const cfManifest = await invokeSe(['manifest', '00124895', '--refresh'], cacheRoot, async () => {
+      return new Response('<html><title>Just a moment...</title></html>', {
+        status: 403,
+        headers: { 'cf-mitigated': 'challenge', 'content-type': 'text/html' },
+      });
+    });
+    expect(cfManifest.exitCode).toBe(1);
+    expect(cfManifest.stderr).toContain('anti-bot challenge');
+  });
+
+  it('satisfies Hegel + NetEm totality, bounded retries, secret hygiene, and anti-bot properties for kb-news and search', async () => {
+    const kbHtmlResponse =
+      '<!doctype html><html><head><title>Svenska tidningar</title></head><body>' +
+      '<p id="search-hits-info">1 träffar</p>' +
+      '<div class="search-result-item"><a href="/doc1/part/1/page/1" class="search-result-item-link">' +
+      '<p class="search-result-item-date">1888-05-01</p><div class="search-result-item-title">Svenska Dagbladet</div>' +
+      '<span class="snippet">Nils Lindholm i Uppsala</span></a></div></body></html>';
+
+    const kbReport = await runClientHegelNetemSuite({
+      name: 'se-archives:kb-news',
+      handler: runSeArchivesCommand,
+      buildArgs: (query, years) => [
+        'kb-news',
+        '--query',
+        query,
+        '--year-min',
+        String(years.from),
+        '--year-max',
+        String(years.to),
+        '--refresh',
+        '--json',
+      ],
+      probeArgs: ['kb-news', '--query', 'Nils Lindholm', '--refresh', '--json'],
+      baseFetch: async () =>
+        new Response(kbHtmlResponse, {
+          status: 200,
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+        }),
+      testCases: 12,
+      maxRetryCalls: 6,
+      maxAntiBotCalls: 1,
+    });
+    expect(kbReport.totalityCases).toBe(12);
+
+    const searchReport = await runClientHegelNetemSuite({
+      name: 'se-archives:search',
+      handler: runSeArchivesCommand,
+      buildArgs: (query, years) => [
+        'search',
+        '--text',
+        query,
+        '--year-min',
+        String(years.from),
+        '--year-max',
+        String(years.to),
+        '--refresh',
+        '--json',
+      ],
+      probeArgs: ['search', '--text', 'Nils Lindholm', '--refresh', '--json'],
+      baseFetch: async () =>
+        new Response(JSON.stringify(SAMPLE_SEARCH_RESPONSE), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      testCases: 12,
+      maxRetryCalls: 6,
+      maxAntiBotCalls: 1,
+    });
+    expect(searchReport.totalityCases).toBe(12);
+
+    // Explicit Nordic diacritics (ÅÄÖåäö), timeout bounding, and malformed payload property checks
+    const nordicQueryGen = gs.text({
+      minSize: 1,
+      maxSize: 20,
+      alphabet: 'ÅÄÖåäöØøÆæABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz -',
+    });
+    const tmpCache = await makeTempDir();
+    await hegel.testAsync(
+      async (tc) => {
+        const rawQuery = tc.draw(nordicQueryGen, 'nordicQuery').trim() || 'Åkerman';
+        const corrupt = tc.draw(corruptedPayloadGen(), 'corruptPayload');
+
+        const okEnv = createNetemContext({
+          env: { KINLOOM_CACHE_DIR: tmpCache },
+          baseFetch: async (input) => {
+            const u = new URL(String(input));
+            expect(u.searchParams.get('q')).toBe(rawQuery);
+            return new Response(
+              JSON.stringify({
+                total: 1,
+                hits: [
+                  {
+                    '@id': 'https://data.kb.se/dark-1',
+                    title: `Tidning ${rawQuery}`,
+                    datePublished: '1895-02-02',
+                    snippets: [`Notis om <em>${rawQuery}</em>`],
+                  },
+                ],
+              }),
+              { status: 200, headers: { 'content-type': 'application/json' } }
+            );
+          },
+        });
+        const okOut = await runSeArchivesCommand(
+          ['kb-news', '--query', rawQuery, '--refresh', '--json'],
+          okEnv.ctx
+        );
+        expect(okOut.exitCode).toBe(0);
+        const parsed = JSON.parse(okEnv.stdout.join('\n')) as {
+          query: string;
+          results: { title: string; snippets: string[] }[];
+        };
+        expect(parsed.query).toBe(rawQuery);
+        expect(parsed.results[0]!.snippets[0]).toContain(rawQuery.replace(/\s+/g, ' ').trim());
+
+        const timeoutEnv = createNetemContext({
+          faults: [{ kind: 'timeout' }],
+          onExhausted: 'repeat_last',
+          env: { KINLOOM_CACHE_DIR: tmpCache },
+        });
+        const timeoutOut = await runSeArchivesCommand(
+          ['kb-news', '--query', rawQuery, '--refresh', '--json'],
+          timeoutEnv.ctx
+        );
+        expect(timeoutOut.exitCode).toBe(1);
+        expect(timeoutEnv.calls.length).toBeLessThanOrEqual(3);
+
+        const corruptEnv = createNetemContext({
+          env: { KINLOOM_CACHE_DIR: tmpCache },
+          baseFetch: async () =>
+            new Response(corrupt.body, {
+              status: 200,
+              headers: { 'content-type': corrupt.contentType },
+            }),
+        });
+        const corruptOut = await runSeArchivesCommand(
+          ['kb-news', '--query', rawQuery, '--refresh', '--json'],
+          corruptEnv.ctx
+        );
+        expect(corruptOut.exitCode).toBe(1);
+      },
+      buildHegelSettings({ testCases: 12 })
+    );
   });
 });

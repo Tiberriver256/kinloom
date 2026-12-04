@@ -283,6 +283,84 @@ export const CENSUS_OPTIONS: readonly OptionSpec[] = [
   { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Output structured JSON.' },
 ];
 
+export const KB_NEWS_OPTIONS: readonly OptionSpec[] = [
+  {
+    key: 'query',
+    kind: 'string',
+    flags: ['--query', '-q'],
+    help: 'Free-text newspaper search query (alternative to positional QUERY).',
+  },
+  {
+    key: 'yearMin',
+    kind: 'integer',
+    flags: ['--year-min', '--from-year'],
+    metavar: 'YYYY',
+    help: 'Earliest publication year (1645-2100).',
+  },
+  {
+    key: 'yearMax',
+    kind: 'integer',
+    flags: ['--year-max', '--to-year'],
+    metavar: 'YYYY',
+    help: 'Latest publication year (1645-2100).',
+  },
+  {
+    key: 'from',
+    kind: 'string',
+    flags: ['--from'],
+    metavar: 'YYYY-MM-DD',
+    help: 'Exact earliest issue date (YYYY-MM-DD).',
+  },
+  {
+    key: 'to',
+    kind: 'string',
+    flags: ['--to'],
+    metavar: 'YYYY-MM-DD',
+    help: 'Exact latest issue date (YYYY-MM-DD).',
+  },
+  {
+    key: 'newspaper',
+    kind: 'string',
+    flags: ['--newspaper'],
+    help: 'Filter returned notices by newspaper title substring.',
+  },
+  {
+    key: 'newspaperId',
+    kind: 'string',
+    flags: ['--newspaper-id'],
+    help: 'Filter by Libris newspaper identifier or URI (isPartOf.@id).',
+  },
+  {
+    key: 'granularity',
+    kind: 'string',
+    flags: ['--granularity'],
+    default: 'part',
+    help: 'Search granularity: part/page (default) or issue.',
+  },
+  {
+    key: 'sort',
+    kind: 'string',
+    flags: ['--sort'],
+    default: 'relevance',
+    help: 'Sort order: relevance, date-asc, date-desc, title-asc, or title-desc (default: relevance).',
+  },
+  {
+    key: 'limit',
+    kind: 'integer',
+    flags: ['--limit'],
+    default: 20,
+    help: 'Maximum notices to return, 1-100 (default: 20).',
+  },
+  {
+    key: 'offset',
+    kind: 'integer',
+    flags: ['--offset'],
+    default: 0,
+    help: '0-based pagination offset (default: 0).',
+  },
+  ...CACHE_AND_JSON_OPTIONS,
+];
+
 export const SEARCH_SPEC: CommandParseSpec = { options: SEARCH_OPTIONS, allowPositionals: false };
 export const BIRTHS_SPEC: CommandParseSpec = { options: BIRTHS_OPTIONS, allowPositionals: false };
 export const MARRIAGES_SPEC: CommandParseSpec = { options: MARRIAGES_OPTIONS, allowPositionals: false };
@@ -316,11 +394,18 @@ export const DOWNLOAD_SPEC: CommandParseSpec = {
   positionalLabel: 'target',
 };
 export const CENSUS_SPEC: CommandParseSpec = { options: CENSUS_OPTIONS, allowPositionals: false };
+export const KB_NEWS_SPEC: CommandParseSpec = {
+  options: KB_NEWS_OPTIONS,
+  allowPositionals: true,
+  maxPositionals: 1,
+  positionalLabel: 'query',
+};
 
 export function renderRootHelp(): string {
   return formatCommandUsage({
     usage: 'kinloom se-archives <command> [options]',
-    summary: 'Search Swedish National Archives (Riksarkivet) open APIs and download IIIF scans.',
+    summary:
+      'Search Swedish National Archives (Riksarkivet) open APIs, IIIF scans, and KB Svenska tidningar.',
     subcommands: [
       { name: 'search', summary: 'Search archives, digitized volumes, registers, and HTR transcribed text.' },
       { name: 'births', summary: 'Search indexed birth records (Födelseregister).' },
@@ -330,6 +415,10 @@ export function renderRootHelp(): string {
       { name: 'collection', summary: 'Browse an archive or series IIIF Collection.' },
       { name: 'manifest', summary: "Inspect a digitized volume's IIIF Presentation v3 Manifest." },
       { name: 'download', summary: 'Download a verified IIIF page scan JPEG from lbiiif.riksarkivet.se.' },
+      {
+        name: 'kb-news',
+        summary: 'Search Swedish Royal Library historical newspapers (tidningar.kb.se).',
+      },
       {
         name: 'census',
         summary: 'Build browser URLs for Swedish National Censuses (Folkräkningar 1860-1930).',
@@ -408,5 +497,19 @@ export function renderCensusHelp(): string {
     summary:
       'Build browser URLs for Swedish National Censuses (Folkräkningar 1860-1930; CAPTCHA-gated web UI).',
     options: CENSUS_OPTIONS,
+  });
+}
+
+export function renderKbNewsHelp(): string {
+  return formatCommandUsage({
+    usage: 'kinloom se-archives kb-news [QUERY] [options]',
+    summary:
+      'Search Swedish Royal Library historical newspapers (tidningar.kb.se) for 19th- and 20th-century notices.',
+    options: KB_NEWS_OPTIONS,
+    notes: [
+      'Examples:',
+      '  kinloom se-archives kb-news "Nils Lindholm" --year-min 1880 --year-max 1900 --json',
+      '  kinloom se-archives kb-news --query "Björn Åkerman" --from 1890-01-01 --to 1915-12-31',
+    ],
   });
 }

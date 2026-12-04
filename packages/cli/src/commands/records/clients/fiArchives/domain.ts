@@ -16,16 +16,85 @@ export const DIGIHAKEMISTO_ARCHIVE_BASE = `${DIGIHAKEMISTO_BASE}/aineisto`;
 export const ASTIA_CARD_BASE = 'https://astia.narc.fi/uusiastia/kortti_aineisto.html';
 export const ASTIA_SEARCH_URL = 'https://astia.narc.fi/uusiastia/aineistot.html';
 export const FINNA_SEARCH_URL = 'https://www.finna.fi/Search/Results';
-export const DIGI_NEWSPAPERS_URL = 'https://digi.kansalliskirjasto.fi/search';
+export const DIGI_ORIGIN = 'https://digi.kansalliskirjasto.fi';
+export const DIGI_NEWSPAPERS_URL = `${DIGI_ORIGIN}/search`;
 export const SSHY_BASE_URL = 'https://www.sukuhistoria.fi/sshy/index_eng.htm';
+
+export const EMIGRANT_REGISTER_ORIGIN = 'https://siirtolaisrekisteri.siirtolaisuusinstituutti.fi';
+export const EMIGRANT_SEARCH_API_URL = `${EMIGRANT_REGISTER_ORIGIN}/api/search/`;
+export const EMIGRANT_MEMBERSHIP_URL = 'https://siirtolaisuusinstituutti.fi/en/emigrantregisters-user-fee/';
+export const EMIGRANT_PAID_ACCESS_NOTE =
+  'Free basic search returns name and registry matches only. Full record details require a paid Migration Institute of Finland membership.';
 
 export const ALLOWED_HISKI_HOSTS = ['hiski.genealogia.fi'] as const;
 export const ALLOWED_DIGIHAKEMISTO_HOSTS = ['digihakemisto.net'] as const;
+export const ALLOWED_EMIGRANT_HOSTS = ['siirtolaisrekisteri.siirtolaisuusinstituutti.fi'] as const;
+export const ALLOWED_DIGI_HOSTS = ['digi.kansalliskirjasto.fi'] as const;
 export const TRANSIENT_STATUS_CODES: ReadonlySet<number> = new Set([429, 500, 502, 503, 504]);
 export const MAX_HTTP_ATTEMPTS = 3;
 export const RETRY_BASE_MS = 500;
 export const MIN_INTERVAL_MS = 200;
 export const REQUEST_TIMEOUT_MS = 30_000;
+
+export const DIGI_DEFAULT_TIMEOUT_MS = 8_000;
+export const DIGI_MIN_TIMEOUT_MS = 500;
+export const DIGI_MAX_TIMEOUT_MS = 30_000;
+export const DIGI_MAX_ATTEMPTS = 2;
+export const DIGI_RETRY_BASE_MS = 500;
+export const DIGI_MAX_RETRY_AFTER_MS = 5_000;
+
+export const EMIGRANT_REGISTRIES: Readonly<Record<string, string>> = {
+  passenger_list: 'Passenger lists (Matkustajaluettelot)',
+  passport_list: 'Passport lists (Passiluettelot)',
+  australian_finns: 'Finns in Australia',
+  new_zealand_finns: 'Finns in New Zealand',
+  leitzinger_naturalizations: 'Naturalizations in Finland (Leitzinger)',
+  russian_finnish_persecution_victims: 'Victims of persecution in Soviet Russia',
+  martyrology_of_ingrian_finns: 'Martyrology of Ingrian Finns',
+  kaski_finns: 'Kaski Finns',
+  reference_database: 'Reference database',
+};
+
+export const EMIGRANT_REGISTRY_ALIASES: Readonly<Record<string, string>> = {
+  all: 'all',
+  passengers: 'passenger_list',
+  passenger: 'passenger_list',
+  passenger_list: 'passenger_list',
+  passports: 'passport_list',
+  passport: 'passport_list',
+  passport_list: 'passport_list',
+  australia: 'australian_finns',
+  australian_finns: 'australian_finns',
+  'new-zealand': 'new_zealand_finns',
+  new_zealand_finns: 'new_zealand_finns',
+  naturalizations: 'leitzinger_naturalizations',
+  leitzinger_naturalizations: 'leitzinger_naturalizations',
+  persecution: 'russian_finnish_persecution_victims',
+  russian_finnish_persecution_victims: 'russian_finnish_persecution_victims',
+  ingria: 'martyrology_of_ingrian_finns',
+  martyrology_of_ingrian_finns: 'martyrology_of_ingrian_finns',
+  kaski: 'kaski_finns',
+  kaski_finns: 'kaski_finns',
+  reference: 'reference_database',
+  reference_database: 'reference_database',
+};
+
+export const DIGI_FORMATS: Readonly<Record<string, string>> = {
+  all: '',
+  newspaper: 'NEWSPAPER',
+  newspapers: 'NEWSPAPER',
+  journal: 'JOURNAL',
+  journals: 'JOURNAL',
+  book: 'BOOK',
+  books: 'BOOK',
+  ephemera: 'EPHEMERA',
+};
+
+export const DIGI_SORT_ORDERS: Readonly<Record<string, string>> = {
+  relevance: 'RELEVANCE',
+  'date-asc': 'DATE_ASC',
+  'date-desc': 'DATE_DESC',
+};
 
 export const BOOK_ALIASES: Readonly<Record<string, string>> = {
   christened: 'kastetut',
