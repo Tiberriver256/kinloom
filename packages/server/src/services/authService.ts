@@ -39,6 +39,8 @@ export interface AuthServiceDeps {
   mode?: 'private' | 'public' | undefined;
   hasReadings?: boolean | undefined;
   hasMediaChecklist?: boolean | undefined;
+  hasMcp?: boolean | undefined;
+  mcpEndpointUrl?: string | undefined;
   bootstrapAdminEmail?: string | undefined;
   magicLinkTtlMinutes?: number | undefined;
   magicLinkMaxPerWindow?: number | undefined;
@@ -109,6 +111,8 @@ export class AuthService {
   private readonly mode: 'private' | 'public';
   private readonly hasReadingsOverride?: boolean | undefined;
   private readonly hasMediaChecklistOverride?: boolean | undefined;
+  private readonly hasMcpOverride?: boolean | undefined;
+  private readonly mcpEndpointUrlOverride?: string | undefined;
   private readonly bootstrapAdminEmail: string | null;
   private readonly magicLinkTtlMinutes: number;
   private readonly magicLinkMaxPerWindow: number;
@@ -124,6 +128,8 @@ export class AuthService {
     this.mode = deps.mode ?? 'private';
     this.hasReadingsOverride = deps.hasReadings;
     this.hasMediaChecklistOverride = deps.hasMediaChecklist;
+    this.hasMcpOverride = deps.hasMcp;
+    this.mcpEndpointUrlOverride = deps.mcpEndpointUrl;
     this.bootstrapAdminEmail = deps.bootstrapAdminEmail
       ? deps.bootstrapAdminEmail.trim().toLowerCase()
       : null;
@@ -184,6 +190,8 @@ export class AuthService {
         this.mode === 'public' || principal.kind === 'user' || principal.kind === 'invite_viewer',
       hasReadings: this.hasReadingsOverride ?? Boolean(this.siteConfig.featuredDocumentId),
       hasMediaChecklist: this.hasMediaChecklistOverride ?? false,
+      ...(this.hasMcpOverride !== undefined ? { hasMcp: this.hasMcpOverride } : {}),
+      ...(this.mcpEndpointUrlOverride ? { mcpEndpointUrl: this.mcpEndpointUrlOverride } : {}),
     };
 
     return {

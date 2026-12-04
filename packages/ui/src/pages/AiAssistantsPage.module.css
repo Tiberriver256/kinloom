@@ -1,0 +1,193 @@
+.page {
+  max-width: 48rem;
+  margin: 0 auto;
+  padding: 2rem 1.25rem 3.5rem;
+  color: var(--text-primary);
+}
+
+.backLink {
+  display: inline-block;
+  margin-bottom: 1rem;
+  font-size: 0.875rem;
+  color: var(--accent-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.title {
+  margin: 0 0 0.5rem;
+  font-family: var(--font-serif, Georgia, serif);
+  font-size: clamp(1.6rem, 3vw, 2.1rem);
+  line-height: 1.2;
+  color: var(--text-primary);
+}
+
+.lead {
+  margin: 0 0 1.25rem;
+  font-size: 1rem;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+
+.privacyCallout {
+  padding: 0.9rem 1.1rem;
+  margin-bottom: 1.5rem;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border-subtle);
+  border-left: 4px solid var(--accent-secondary);
+  background: var(--surface-card);
+  font-size: 0.925rem;
+  line-height: 1.5;
+}
+
+.addressBox {
+  padding: 1rem 1.1rem;
+  margin-bottom: 1.5rem;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+}
+
+.addressLabel {
+  display: block;
+  margin-bottom: 0.4rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.addressRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+}
+
+.addressCode {
+  flex: 1 1 16rem;
+  padding: 0.5rem 0.7rem;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-canvas);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.875rem;
+  overflow-x: auto;
+}
+
+.primaryButton {
+  padding: 0.5rem 0.95rem;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--surface-action-primary);
+  background: var(--surface-action-primary);
+  color: var(--text-on-action-primary);
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.secondaryButton {
+  padding: 0.45rem 0.85rem;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-control);
+  background: var(--surface-canvas);
+  color: var(--text-primary);
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tabList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-bottom: 1rem;
+}
+
+.tab {
+  padding: 0.45rem 0.85rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  color: var(--text-primary);
+  font-size: 0.875rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.tabActive {
+  border-color: var(--surface-action-primary);
+  background: var(--surface-action-primary);
+  color: var(--text-on-action-primary);
+}
+
+.guideCard {
+  padding: 1.25rem;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+}
+
+.guideHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.75rem;
+  margin-bottom: 0.4rem;
+}
+
+.guideName {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 600;
+}
+
+.guideBadge {
+  font-size: 0.75rem;
+  padding: 0.15rem 0.55rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-canvas);
+  color: var(--text-secondary);
+}
+
+.guideSummary {
+  margin: 0 0 0.9rem;
+  font-size: 0.925rem;
+  color: var(--text-secondary);
+}
+
+.stepList {
+  margin: 0 0 1rem;
+  padding-left: 1.3rem;
+  line-height: 1.65;
+  font-size: 0.95rem;
+}
+
+.stepList li + li {
+  margin-top: 0.4rem;
+}
+
+.snippetBox {
+  margin: 0.9rem 0;
+  padding: 0.85rem;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-canvas);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.8125rem;
+  white-space: pre-wrap;
+  overflow-x: auto;
+}
+
+.note {
+  margin: 0.75rem 0 0;
+  font-size: 0.84rem;
+  color: var(--text-secondary);
+}
+
+.disabledBox {
+  padding: 1.25rem;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+}

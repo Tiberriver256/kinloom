@@ -1,0 +1,832 @@
+import {
+  type ArchiveBundle,
+  findKinshipPath,
+  type KinloomMcpPromptContribution,
+  type KinloomMcpResourceContribution,
+  type KinloomMcpScope,
+  type KinloomMcpServerToolContext,
+  type KinloomMcpToolContribution,
+  type KinloomServerPlugin,
+  type KinloomSiteConfig,
+  McpEmptyInputSchema,
+  McpEvidenceGapsInputSchema,
+  McpGetEventInputSchema,
+  McpGetNarrativeInputSchema,
+  McpGetPersonInputSchema,
+  McpKinshipPathInputSchema,
+  McpListRevisionsInputSchema,
+  McpSearchEventsInputSchema,
+  McpSearchPeopleInputSchema,
+  McpSearchPlacesInputSchema,
+  McpSearchSourcesInputSchema,
+  namespaceAgentToolName,
+  type Person,
+  type Place,
+  type RevisionRecord,
+} from '@kinloom/core';
+import { frameUntrustedArchivalText } from './mcpProtocol.js';
+
+export interface McpToolDescriptor {
+  readonly name: string;
+  readonly description: string;
+  readonly inputSchema: Readonly<Record<string, unknown>>;
+  readonly annotations: {
+    readonly readOnlyHint: boolean;
+    readonly destructiveHint: boolean;
+    readonly idempotentHint: boolean;
+  };
+}
+
+export interface McpResourceDescriptor {
+  readonly uri: string;
+  readonly name: string;
+  readonly description: string;
+  readonly mimeType: string;
+}
+
+export interface McpPromptDescriptor {
+  readonly name: string;
+  readonly description: string;
+  readonly arguments?: readonly {
+    readonly name: string;
+    readonly description: string;
+    readonly required?: boolean;
+  }[];
+}
+
+export interface McpCatalogExecutionContext {
+  readonly bundle: ArchiveBundle;
+  readonly siteConfig: KinloomSiteConfig;
+  readonly mode: 'private' | 'public';
+  readonly origin: string;
+  readonly scope: KinloomMcpScope;
+  readonly listRevisions: (params: {
+    readonly entityId?: string | undefined;
+    readonly limit: number;
+  }) => Promise<readonly RevisionRecord[]>;
+  readonly siblingPlugins: readonly KinloomServerPlugin[];
+}
+
+function isLivingOrRedacted(person: Person): boolean {
+  return Boolean(person.is_living) || person.full_name.trim() === 'Living';
+}
+
+function parseOffsetCursor(cursor: string | undefined): number {
+  if (!cursor) return 0;
+  const parsed = Number.parseInt(cursor, 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+}
+
+function paginate<T>(
+  items: readonly T[],
+  cursor: string | undefined,
+  limit: number
+): {
+  readonly items: readonly T[];
+  readonly total: number;
+  readonly has_more: boolean;
+  readonly next_cursor: string | null;
+} {
+  const offset = parseOffsetCursor(cursor);
+  const clamped = Math.max(1, Math.min(50, Math.floor(limit)));
+  const slice = items.slice(offset, offset + clamped);
+  const nextOffset = offset + slice.length;
+  const hasMore = nextOffset < items.length;
+  return {
+    items: slice,
+    total: items.length,
+    has_more: hasMore,
+    next_cursor: hasMore ? String(nextOffset) : null,
+  };
+}
+
+const CORE_READ_TOOLS: readonly McpToolDescriptor[] = [
+  {
+    name: 'archive_overview',
+    description:
+      'Returns archive title, mode (public/private), entity counts, and living-person privacy policy summary.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+  },
+  {
+    name: 'get_event',
+    description:
+      'Returns a privacy-redacted archival event dossier by ID, including participants and citations.',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string', description: 'Event ID' } },
+      required: ['id'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+  },
+  {
+    name: 'get_evidence_gaps',
+    description:
+      'Lists deceased ancestors missing primary source citations or having unresolved fact conflicts.',
+    inputSchema: {
+      type: 'object',
+      properties: { limit: { type: 'integer', minimum: 1, maximum: 50 } },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+  },
+  {
+    name: 'get_kinship_path',
+    description:
+      'Finds the shortest documented genealogical relationship path between two people (respecting living-person redaction).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        from_person: { type: 'string', description: 'Starting person ID or slug' },
+        to_person: { type: 'string', description: 'Target person ID or slug' },
+      },
+      required: ['from_person', 'to_person'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+  },
+  {
+    name: 'get_narrative',
+    description:
+      'Fetches an archival narrative or biographical essay by ID or slug with untrusted-content framing.',
+    inputSchema: {
+      type: 'object',
+      properties: { id_or_slug: { type: 'string' } },
+      required: ['id_or_slug'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+  },
+  {
+    name: 'get_person',
+    description:
+      'Returns a privacy-redacted person dossier by ID or slug: vital facts, linked events, relatives, and kinloom:// URI.',
+    inputSchema: {
+      type: 'object',
+      properties: { id_or_slug: { type: 'string', description: 'Person ID or URL slug' } },
+      required: ['id_or_slug'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+  },
+  {
+    name: 'list_recent_revisions',
+    description: 'Lists recent archival revisions with author type and steward review status.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        entity_id: { type: 'string' },
+        limit: { type: 'integer', minimum: 1, maximum: 50 },
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+  },
+  {
+    name: 'search_events',
+    description: 'Searches privacy-redacted historical events by keyword, category, person ID, or place ID.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string' },
+        event_type: { type: 'string' },
+        person_id: { type: 'string' },
+        place_id: { type: 'string' },
+        limit: { type: 'integer', minimum: 1, maximum: 50 },
+        cursor: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+  },
+  {
+    name: 'search_people',
+    description:
+      'Searches people in the archive by name, birth-year range, or keyword with compact summary rows.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string' },
+        limit: { type: 'integer', minimum: 1, maximum: 50 },
+        birth_year_min: { type: 'integer' },
+        birth_year_max: { type: 'integer' },
+        cursor: { type: 'string' },
+      },
+      required: ['query'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+  },
+  {
+    name: 'search_places',
+    description: 'Searches historical places by name or summary with linked event counts.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string' },
+        limit: { type: 'integer', minimum: 1, maximum: 50 },
+        cursor: { type: 'string' },
+      },
+      required: ['query'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+  },
+  {
+    name: 'search_sources',
+    description: 'Searches primary and secondary archival sources by citation or repository keyword.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string' },
+        limit: { type: 'integer', minimum: 1, maximum: 50 },
+        cursor: { type: 'string' },
+      },
+      required: ['query'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+  },
+];
+
+const CORE_PROMPTS: readonly McpPromptDescriptor[] = [
+  {
+    name: 'draft_biography_from_sources',
+    description: 'Synthesize a cited biographical draft strictly from get_person and search_sources outputs.',
+    arguments: [{ name: 'person_slug', description: 'Target deceased person slug', required: true }],
+  },
+  {
+    name: 'prepare_research_batch',
+    description: 'Checklist for formatting a primary-source-backed archival research proposal.',
+    arguments: [{ name: 'topic', description: 'Family branch or ancestor focus', required: false }],
+  },
+  {
+    name: 'resolve_fact_conflict',
+    description: 'Compare conflicting dates or places across sources for an ancestor.',
+    arguments: [{ name: 'person_slug', description: 'Target person slug', required: true }],
+  },
+  {
+    name: 'verify_person_citations',
+    description: 'Audit a deceased ancestor’s events against primary sources and flag evidence gaps.',
+    arguments: [{ name: 'person_slug', description: 'Target deceased person slug', required: true }],
+  },
+];
+
+interface ResolvedSiblingTool {
+  readonly namespacedName: string;
+  readonly pluginId: string;
+  readonly contribution: KinloomMcpToolContribution;
+}
+
+function collectSiblingTools(siblingPlugins: readonly KinloomServerPlugin[]): readonly ResolvedSiblingTool[] {
+  const seen = new Set<string>(CORE_READ_TOOLS.map((t) => t.name));
+  const out: ResolvedSiblingTool[] = [];
+  for (const plugin of siblingPlugins) {
+    if (!plugin.mcpTools) continue;
+    for (const tool of plugin.mcpTools) {
+      if (!tool.readOnly) {
+        continue;
+      }
+      const namespacedName = namespaceAgentToolName(plugin.id, tool.name);
+      if (seen.has(namespacedName)) {
+        continue;
+      }
+      seen.add(namespacedName);
+      out.push({ namespacedName, pluginId: plugin.id, contribution: tool });
+    }
+  }
+  return out;
+}
+
+export function listMcpTools(siblingPlugins: readonly KinloomServerPlugin[]): readonly McpToolDescriptor[] {
+  const siblingDescriptors: McpToolDescriptor[] = collectSiblingTools(siblingPlugins).map((s) => ({
+    name: s.namespacedName,
+    description: s.contribution.description,
+    inputSchema: { type: 'object', additionalProperties: true },
+    annotations: {
+      readOnlyHint: s.contribution.readOnly,
+      destructiveHint: false,
+      idempotentHint: s.contribution.readOnly,
+    },
+  }));
+  return [...CORE_READ_TOOLS, ...siblingDescriptors].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export function listMcpResources(
+  siblingPlugins: readonly KinloomServerPlugin[]
+): readonly McpResourceDescriptor[] {
+  const core: McpResourceDescriptor[] = [
+    {
+      uri: 'kinloom://archive/overview',
+      name: 'Archive Overview',
+      description: 'JSON metadata, entity counts, and privacy policy for this family archive.',
+      mimeType: 'application/json',
+    },
+    {
+      uri: 'kinloom://revisions/recent',
+      name: 'Recent Revisions',
+      description: 'Latest 25 revisions with author attribution and steward review status.',
+      mimeType: 'application/json',
+    },
+  ];
+  const sibling: McpResourceDescriptor[] = [];
+  for (const plugin of siblingPlugins) {
+    for (const res of plugin.mcpResources ?? []) {
+      sibling.push({
+        uri: res.uri,
+        name: res.name,
+        description: res.description,
+        mimeType: res.mimeType,
+      });
+    }
+  }
+  return [...core, ...sibling].sort((a, b) => a.uri.localeCompare(b.uri));
+}
+
+export function listMcpPrompts(
+  siblingPlugins: readonly KinloomServerPlugin[]
+): readonly McpPromptDescriptor[] {
+  const sibling: McpPromptDescriptor[] = [];
+  for (const plugin of siblingPlugins) {
+    for (const p of plugin.mcpPrompts ?? []) {
+      sibling.push({
+        name: namespaceAgentToolName(plugin.id, p.name),
+        description: p.description,
+        ...(p.arguments ? { arguments: p.arguments } : {}),
+      });
+    }
+  }
+  return [...CORE_PROMPTS, ...sibling].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export async function executeMcpTool(
+  toolName: string,
+  rawArgs: unknown,
+  ctx: McpCatalogExecutionContext
+): Promise<{ readonly found: boolean; readonly isError?: boolean; readonly payload: unknown }> {
+  const { bundle, siteConfig, mode } = ctx;
+  const narratives = bundle.narratives ?? [];
+
+  switch (toolName) {
+    case 'archive_overview': {
+      McpEmptyInputSchema.parse(rawArgs ?? {});
+      const deceasedCount = bundle.people.filter((p) => !isLivingOrRedacted(p)).length;
+      return {
+        found: true,
+        payload: {
+          title: siteConfig.site.title,
+          description: siteConfig.site.description ?? null,
+          mode,
+          privacy_policy:
+            'Living people are redacted at the archive boundary. Only historical deceased records are exposed to AI assistants.',
+          counts: {
+            deceased_people: deceasedCount,
+            places: bundle.places.length,
+            events: bundle.events.length,
+            sources: bundle.sources.length,
+            narratives: narratives.length,
+          },
+        },
+      };
+    }
+
+    case 'search_people': {
+      const parsed = McpSearchPeopleInputSchema.safeParse(rawArgs ?? {});
+      if (!parsed.success) {
+        return { found: true, isError: true, payload: { error: 'Invalid search_people arguments.' } };
+      }
+      const needle = parsed.data.query.toLowerCase();
+      const matched = bundle.people
+        .filter((p) => !isLivingOrRedacted(p))
+        .filter((p) => {
+          const hay = `${p.full_name} ${p.slug} ${p.alt_names.join(' ')}`.toLowerCase();
+          if (!hay.includes(needle)) return false;
+          const by = p.birth_year;
+          if (parsed.data.birth_year_min !== undefined && (by === null || by < parsed.data.birth_year_min)) {
+            return false;
+          }
+          if (parsed.data.birth_year_max !== undefined && (by === null || by > parsed.data.birth_year_max)) {
+            return false;
+          }
+          return true;
+        })
+        .map((p) => ({
+          id: p.id,
+          slug: p.slug,
+          full_name: p.full_name,
+          birth_year: p.birth_year,
+          death_year: p.death_year,
+          branch: p.branch ?? null,
+          has_primary_source: Boolean(p.has_primary_source),
+          resource_uri: `kinloom://person/${p.id}`,
+        }));
+      return {
+        found: true,
+        payload: paginate(matched, parsed.data.cursor, parsed.data.limit ?? 20),
+      };
+    }
+
+    case 'get_person': {
+      const parsed = McpGetPersonInputSchema.safeParse(rawArgs ?? {});
+      if (!parsed.success) {
+        return { found: true, isError: true, payload: { error: 'Invalid get_person arguments.' } };
+      }
+      const key = parsed.data.id_or_slug;
+      const person = bundle.people.find((p) => p.id === key || p.slug === key);
+      if (!person || isLivingOrRedacted(person)) {
+        return {
+          found: true,
+          isError: true,
+          payload: { error: 'Person not found or is living/redacted.' },
+        };
+      }
+      const peopleById = new Map(bundle.people.map((p) => [p.id, p]));
+      const relatives: { id: string; slug: string; full_name: string; relation: string }[] = [];
+      for (const edge of bundle.kinship) {
+        if (edge.from !== person.id && edge.to !== person.id) continue;
+        const otherId = edge.from === person.id ? edge.to : edge.from;
+        const other = peopleById.get(otherId);
+        if (!other || isLivingOrRedacted(other)) continue;
+        relatives.push({
+          id: other.id,
+          slug: other.slug,
+          full_name: other.full_name,
+          relation: edge.relation,
+        });
+      }
+      const events = bundle.events
+        .filter((e) => e.participants.some((part) => part.person_id === person.id))
+        .slice(0, 30)
+        .map((e) => ({
+          id: e.id,
+          event_kind: e.event_kind,
+          category: e.category ?? null,
+          title: e.title,
+          date: e.display_date || e.edtf_date || null,
+        }));
+      return {
+        found: true,
+        payload: {
+          id: person.id,
+          slug: person.slug,
+          full_name: person.full_name,
+          birth_date: person.birth_edtf || null,
+          death_date: person.death_edtf || null,
+          birth_year: person.birth_year,
+          death_year: person.death_year,
+          branch: person.branch ?? null,
+          has_primary_source: Boolean(person.has_primary_source),
+          relatives,
+          events,
+          resource_uri: `kinloom://person/${person.id}`,
+        },
+      };
+    }
+
+    case 'get_kinship_path': {
+      const parsed = McpKinshipPathInputSchema.safeParse(rawArgs ?? {});
+      if (!parsed.success) {
+        return { found: true, isError: true, payload: { error: 'Invalid get_kinship_path arguments.' } };
+      }
+      const from = bundle.people.find(
+        (p) => p.id === parsed.data.from_person || p.slug === parsed.data.from_person
+      );
+      const to = bundle.people.find(
+        (p) => p.id === parsed.data.to_person || p.slug === parsed.data.to_person
+      );
+      if (!from || !to || isLivingOrRedacted(from) || isLivingOrRedacted(to)) {
+        return { found: true, isError: true, payload: { error: 'Person not found or redacted.' } };
+      }
+      const placesById = new Map<string, Place>(bundle.places.map((p) => [p.id, p]));
+      const kinship = findKinshipPath({ fromId: from.id, toId: to.id, bundle, placesById });
+      if (!kinship.connected) {
+        return { found: true, payload: { connected: false, path: [] } };
+      }
+      const peopleById = new Map(bundle.people.map((p) => [p.id, p]));
+      const steps: { id: string; slug: string; full_name: string }[] = [];
+      for (const pid of kinship.personIds) {
+        const p = peopleById.get(pid);
+        if (!p || isLivingOrRedacted(p)) {
+          return {
+            found: true,
+            isError: true,
+            payload: { error: 'Kinship path traverses a living/redacted person and cannot be disclosed.' },
+          };
+        }
+        steps.push({ id: p.id, slug: p.slug, full_name: p.full_name });
+      }
+      return {
+        found: true,
+        payload: { connected: true, label: kinship.relationshipLabel, path: steps },
+      };
+    }
+
+    case 'search_events': {
+      const parsed = McpSearchEventsInputSchema.safeParse(rawArgs ?? {});
+      if (!parsed.success) {
+        return { found: true, isError: true, payload: { error: 'Invalid search_events arguments.' } };
+      }
+      const livingIds = new Set(bundle.people.filter(isLivingOrRedacted).map((p) => p.id));
+      const needle = parsed.data.query?.toLowerCase();
+      const matched = bundle.events
+        .filter((e) => !e.participants.some((part) => livingIds.has(part.person_id)))
+        .filter((e) => {
+          if (
+            parsed.data.event_type &&
+            e.category !== parsed.data.event_type &&
+            e.event_kind !== parsed.data.event_type
+          ) {
+            return false;
+          }
+          if (
+            parsed.data.person_id &&
+            !e.participants.some((part) => part.person_id === parsed.data.person_id)
+          ) {
+            return false;
+          }
+          if (parsed.data.place_id && e.place_id !== parsed.data.place_id) return false;
+          if (needle) {
+            const hay = `${e.title} ${e.summary} ${e.category ?? ''} ${e.event_kind}`.toLowerCase();
+            if (!hay.includes(needle)) return false;
+          }
+          return true;
+        })
+        .map((e) => ({
+          id: e.id,
+          event_kind: e.event_kind,
+          category: e.category ?? null,
+          title: e.title,
+          date: e.display_date || e.edtf_date || null,
+          place_id: e.place_id ?? null,
+          person_ids: e.participants.map((part) => part.person_id),
+        }));
+      return {
+        found: true,
+        payload: paginate(matched, parsed.data.cursor, parsed.data.limit ?? 20),
+      };
+    }
+
+    case 'get_event': {
+      const parsed = McpGetEventInputSchema.safeParse(rawArgs ?? {});
+      if (!parsed.success) {
+        return { found: true, isError: true, payload: { error: 'Invalid get_event arguments.' } };
+      }
+      const livingIds = new Set(bundle.people.filter(isLivingOrRedacted).map((p) => p.id));
+      const ev = bundle.events.find((e) => e.id === parsed.data.id);
+      if (!ev || ev.participants.some((part) => livingIds.has(part.person_id))) {
+        return { found: true, isError: true, payload: { error: 'Event not found or redacted.' } };
+      }
+      return {
+        found: true,
+        payload: {
+          id: ev.id,
+          event_kind: ev.event_kind,
+          category: ev.category ?? null,
+          title: ev.title,
+          date: ev.display_date || ev.edtf_date || null,
+          place_id: ev.place_id ?? null,
+          person_ids: ev.participants.map((part) => part.person_id),
+          summary: frameUntrustedArchivalText(ev.summary, 2048),
+          sources: ev.sources,
+        },
+      };
+    }
+
+    case 'search_places': {
+      const parsed = McpSearchPlacesInputSchema.safeParse(rawArgs ?? {});
+      if (!parsed.success) {
+        return { found: true, isError: true, payload: { error: 'Invalid search_places arguments.' } };
+      }
+      const needle = parsed.data.query.toLowerCase();
+      const matched = bundle.places
+        .filter((p) => `${p.name} ${p.full_name} ${p.slug} ${p.summary ?? ''}`.toLowerCase().includes(needle))
+        .map((p) => ({
+          id: p.id,
+          slug: p.slug,
+          name: p.name,
+          full_name: p.full_name,
+          place_type: p.place_type,
+          event_count: bundle.events.filter((e) => e.place_id === p.id).length,
+        }));
+      return {
+        found: true,
+        payload: paginate(matched, parsed.data.cursor, parsed.data.limit ?? 20),
+      };
+    }
+
+    case 'search_sources': {
+      const parsed = McpSearchSourcesInputSchema.safeParse(rawArgs ?? {});
+      if (!parsed.success) {
+        return { found: true, isError: true, payload: { error: 'Invalid search_sources arguments.' } };
+      }
+      const needle = parsed.data.query.toLowerCase();
+      const matched = bundle.sources
+        .filter((s) => `${s.citation} ${s.author ?? ''} ${s.repository ?? ''}`.toLowerCase().includes(needle))
+        .map((s) => ({
+          id: s.id,
+          source_type: s.source_type,
+          repository: s.repository ?? null,
+          citation: frameUntrustedArchivalText(s.citation, 1024),
+          resource_uri: `kinloom://source/${s.id}`,
+        }));
+      return {
+        found: true,
+        payload: paginate(matched, parsed.data.cursor, parsed.data.limit ?? 20),
+      };
+    }
+
+    case 'get_narrative': {
+      const parsed = McpGetNarrativeInputSchema.safeParse(rawArgs ?? {});
+      if (!parsed.success) {
+        return { found: true, isError: true, payload: { error: 'Invalid get_narrative arguments.' } };
+      }
+      const nar = narratives.find(
+        (n) => n.id === parsed.data.id_or_slug || n.slug === parsed.data.id_or_slug
+      );
+      if (!nar) {
+        return { found: true, isError: true, payload: { error: 'Narrative not found.' } };
+      }
+      return {
+        found: true,
+        payload: {
+          id: nar.id,
+          slug: nar.slug,
+          title: nar.title,
+          body: frameUntrustedArchivalText(nar.body_md ?? '', 24 * 1024),
+          resource_uri: `kinloom://narrative/${nar.slug}`,
+        },
+      };
+    }
+
+    case 'list_recent_revisions': {
+      const parsed = McpListRevisionsInputSchema.safeParse(rawArgs ?? {});
+      if (!parsed.success) {
+        return {
+          found: true,
+          isError: true,
+          payload: { error: 'Invalid list_recent_revisions arguments.' },
+        };
+      }
+      const revisions = await ctx.listRevisions({
+        entityId: parsed.data.entity_id,
+        limit: parsed.data.limit ?? 20,
+      });
+      return {
+        found: true,
+        payload: {
+          revisions: revisions.map((r) => ({
+            revision_id: r.revision_id,
+            entity_type: r.entity_type,
+            entity_id: r.entity_id,
+            created_at: r.created_at,
+            author_type: r.author_type,
+            summary: r.summary,
+          })),
+        },
+      };
+    }
+
+    case 'get_evidence_gaps': {
+      const parsed = McpEvidenceGapsInputSchema.safeParse(rawArgs ?? {});
+      if (!parsed.success) {
+        return {
+          found: true,
+          isError: true,
+          payload: { error: 'Invalid get_evidence_gaps arguments.' },
+        };
+      }
+      const limit = parsed.data.limit ?? 20;
+      const gaps = bundle.people
+        .filter((p) => !isLivingOrRedacted(p))
+        .filter((p) => !p.has_primary_source)
+        .slice(0, limit)
+        .map((p) => ({
+          id: p.id,
+          slug: p.slug,
+          full_name: p.full_name,
+          reason: 'missing_primary_source',
+        }));
+      return { found: true, payload: { gaps, count: gaps.length } };
+    }
+
+    default: {
+      const sibling = collectSiblingTools(ctx.siblingPlugins).find((s) => s.namespacedName === toolName);
+      if (!sibling) {
+        return { found: false, payload: { error: `Unknown tool '${toolName}'.` } };
+      }
+      const parsed = sibling.contribution.inputSchema.safeParse(rawArgs ?? {});
+      if (!parsed.success) {
+        return { found: true, isError: true, payload: { error: `Invalid arguments for '${toolName}'.` } };
+      }
+      const toolCtx: KinloomMcpServerToolContext = {
+        mode: ctx.mode,
+        origin: ctx.origin,
+        scope: ctx.scope,
+        bundle: ctx.bundle,
+      };
+      const result = await sibling.contribution.execute(parsed.data, toolCtx);
+      return { found: true, payload: result };
+    }
+  }
+}
+
+export async function readMcpResource(
+  uri: string,
+  ctx: McpCatalogExecutionContext
+): Promise<{ readonly found: boolean; readonly mimeType?: string; readonly text?: string }> {
+  if (uri === 'kinloom://archive/overview') {
+    const res = await executeMcpTool('archive_overview', {}, ctx);
+    return { found: true, mimeType: 'application/json', text: JSON.stringify(res.payload, null, 2) };
+  }
+  if (uri === 'kinloom://revisions/recent') {
+    const res = await executeMcpTool('list_recent_revisions', { limit: 25 }, ctx);
+    return { found: true, mimeType: 'application/json', text: JSON.stringify(res.payload, null, 2) };
+  }
+  if (uri.startsWith('kinloom://person/')) {
+    const id = uri.slice('kinloom://person/'.length);
+    const res = await executeMcpTool('get_person', { id_or_slug: id }, ctx);
+    if (res.isError) return { found: false };
+    return { found: true, mimeType: 'application/json', text: JSON.stringify(res.payload, null, 2) };
+  }
+  if (uri.startsWith('kinloom://source/')) {
+    const id = uri.slice('kinloom://source/'.length);
+    const src = ctx.bundle.sources.find((s) => s.id === id);
+    if (!src) return { found: false };
+    return {
+      found: true,
+      mimeType: 'application/json',
+      text: JSON.stringify(
+        {
+          id: src.id,
+          source_type: src.source_type,
+          repository: src.repository ?? null,
+          citation: frameUntrustedArchivalText(src.citation, 2048),
+        },
+        null,
+        2
+      ),
+    };
+  }
+  if (uri.startsWith('kinloom://narrative/')) {
+    const slug = uri.slice('kinloom://narrative/'.length);
+    const res = await executeMcpTool('get_narrative', { id_or_slug: slug }, ctx);
+    if (res.isError) return { found: false };
+    return { found: true, mimeType: 'application/json', text: JSON.stringify(res.payload, null, 2) };
+  }
+
+  for (const plugin of ctx.siblingPlugins) {
+    const match: KinloomMcpResourceContribution | undefined = plugin.mcpResources?.find((r) => r.uri === uri);
+    if (match) {
+      const text = await match.read({
+        mode: ctx.mode,
+        origin: ctx.origin,
+        scope: ctx.scope,
+        bundle: ctx.bundle,
+      });
+      return { found: true, mimeType: match.mimeType, text };
+    }
+  }
+  return { found: false };
+}
+
+export function getMcpPrompt(
+  name: string,
+  args: Readonly<Record<string, string>>,
+  siblingPlugins: readonly KinloomServerPlugin[]
+): { readonly found: boolean; readonly text?: string } {
+  const slug = args['person_slug'] ?? '<person_slug>';
+  switch (name) {
+    case 'verify_person_citations':
+      return {
+        found: true,
+        text: `Audit the historical record for deceased ancestor "${slug}". Call get_person(id_or_slug="${slug}") and search_events(person_id=...), then compare each vital fact against search_sources() and list any unsupported claims or date conflicts.`,
+      };
+    case 'draft_biography_from_sources':
+      return {
+        found: true,
+        text: `Draft a calm, source-cited historical biography for "${slug}" using strictly verified facts returned by get_person and search_sources. Clearly note any gaps rather than guessing.`,
+      };
+    case 'resolve_fact_conflict':
+      return {
+        found: true,
+        text: `Inspect conflicting dates or places for "${slug}" using get_person and search_events, weigh primary vs. secondary sources, and summarize the strongest documented conclusion.`,
+      };
+    case 'prepare_research_batch':
+      return {
+        found: true,
+        text: `Review evidence gaps for "${args['topic'] ?? 'this archive'}" using get_evidence_gaps and search_sources, and prepare a concise, source-backed research checklist for the family steward.`,
+      };
+    default: {
+      for (const plugin of siblingPlugins) {
+        const match: KinloomMcpPromptContribution | undefined = plugin.mcpPrompts?.find(
+          (p) => namespaceAgentToolName(plugin.id, p.name) === name
+        );
+        if (match) {
+          return { found: true, text: match.render(args) };
+        }
+      }
+      return { found: false };
+    }
+  }
+}

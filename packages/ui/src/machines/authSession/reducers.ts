@@ -89,6 +89,8 @@ function normalizeCapabilitiesOverride(override: Partial<ArchiveCapabilities>): 
     ...(override.canReadArchive !== undefined ? { canReadArchive: override.canReadArchive } : {}),
     ...(override.hasReadings !== undefined ? { hasReadings: override.hasReadings } : {}),
     ...(override.hasMediaChecklist !== undefined ? { hasMediaChecklist: override.hasMediaChecklist } : {}),
+    ...(override.hasMcp !== undefined ? { hasMcp: override.hasMcp } : {}),
+    ...(override.mcpEndpointUrl !== undefined ? { mcpEndpointUrl: override.mcpEndpointUrl } : {}),
   };
 }
 

@@ -64,6 +64,8 @@ export interface KinloomServerConfig {
   mode?: 'private' | 'public';
   hasReadings?: boolean;
   hasMediaChecklist?: boolean;
+  hasMcp?: boolean;
+  mcpEndpointUrl?: string;
   bootstrapAdminEmail?: string;
   sessionTtlSeconds?: number;
   oauthCookieTtlSeconds?: number;
@@ -263,6 +265,8 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
     mode,
     hasReadings: config.hasReadings,
     hasMediaChecklist: config.hasMediaChecklist,
+    hasMcp: config.hasMcp,
+    mcpEndpointUrl: config.mcpEndpointUrl,
     bootstrapAdminEmail: config.bootstrapAdminEmail,
     magicLinkTtlMinutes: config.magicLinkTtlMinutes,
     userOnboardingStore: config.ports.userOnboardingStore,
@@ -360,6 +364,21 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
       sessionTtlSeconds,
       oauthCookieTtlSeconds,
       siteTitle: config.siteConfig.site.title,
+      resolveMcpCapability: async (origin: string) => {
+        const mcpPlugin = plugins.find((pl) => pl.id === 'kinloom-mcp-server');
+        if (!mcpPlugin || typeof mcpPlugin.getStatus !== 'function') {
+          return { hasMcp: false };
+        }
+        const status = await mcpPlugin.getStatus({
+          siteConfig: config.siteConfig,
+          ports: config.ports,
+          mode,
+        });
+        if (status.status === 'active') {
+          return { hasMcp: true, mcpEndpointUrl: `${origin}/mcp` };
+        }
+        return { hasMcp: false };
+      },
       assetHandler: config.ports.assetHandler,
     }),
     createInviteRouteHandler({ adminService }),

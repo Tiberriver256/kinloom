@@ -143,6 +143,8 @@ export interface ServerRequestTelemetryTracker {
 const EXACT_STATIC_ROUTES = new Set<string>([
   '/',
   '/api/bundle',
+  '/mcp',
+  '/.well-known/oauth-protected-resource',
   '/api/revisions',
   '/api/batches',
   '/api/export/yaml',
@@ -341,7 +343,8 @@ export function isApiOrBundleRoute(route: string): boolean {
     route.startsWith('/api/') ||
     route.startsWith('/data/') ||
     route.startsWith('/media/') ||
-    route.startsWith('/sources/')
+    route.startsWith('/sources/') ||
+    route === '/mcp'
   );
 }
 

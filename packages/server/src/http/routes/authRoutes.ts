@@ -116,6 +116,7 @@ export interface AuthRouteHandlerDeps {
   readonly oauthCookieTtlSeconds: number;
   readonly siteTitle?: string | undefined;
   readonly assetHandler?: AssetHandler | undefined;
+  readonly resolveMcpCapability?: (origin: string) => Promise<{ hasMcp: boolean; mcpEndpointUrl?: string }>;
 }
 
 export function createAuthRouteHandler(deps: AuthRouteHandlerDeps): HttpRouteHandler {
@@ -127,13 +128,22 @@ export function createAuthRouteHandler(deps: AuthRouteHandlerDeps): HttpRouteHan
     oauthCookieTtlSeconds,
     siteTitle,
     assetHandler,
+    resolveMcpCapability,
   } = deps;
 
   return async (ctx) => {
     const { request, url, pathname, method, isSecure, segments, auth, telemetry } = ctx;
 
     if (method === 'GET' && pathname === '/api/auth/me') {
-      return jsonResponse(authService.getSessionInfo(auth.principal), 200);
+      const info = authService.getSessionInfo(auth.principal);
+      if (resolveMcpCapability && info.capabilities.hasMcp === undefined) {
+        const mcpCap = await resolveMcpCapability(url.origin);
+        info.capabilities.hasMcp = mcpCap.hasMcp;
+        if (mcpCap.hasMcp && mcpCap.mcpEndpointUrl) {
+          info.capabilities.mcpEndpointUrl = mcpCap.mcpEndpointUrl;
+        }
+      }
+      return jsonResponse(info, 200);
     }
 
     if (method === 'GET' && pathname === '/api/auth/me/onboarding') {

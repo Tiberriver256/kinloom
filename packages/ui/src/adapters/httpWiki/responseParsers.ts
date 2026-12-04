@@ -199,6 +199,10 @@ export function parseSessionResponse(raw: unknown): {
     ...(typeof capsObj['hasMediaChecklist'] === 'boolean'
       ? { hasMediaChecklist: capsObj['hasMediaChecklist'] }
       : {}),
+    ...(typeof capsObj['hasMcp'] === 'boolean' ? { hasMcp: capsObj['hasMcp'] } : {}),
+    ...(typeof capsObj['mcpEndpointUrl'] === 'string' && capsObj['mcpEndpointUrl'].trim()
+      ? { mcpEndpointUrl: capsObj['mcpEndpointUrl'].trim() }
+      : {}),
   };
   let authProviders: ArchiveAuthProviders | undefined;
   if (obj['authProviders'] !== undefined) {

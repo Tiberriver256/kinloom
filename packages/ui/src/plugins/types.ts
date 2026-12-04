@@ -6,6 +6,7 @@ import type {
   EntityType,
   KinloomSiteConfig,
   KinloomTutorialChapterInput,
+  KinloomWebMcpToolContribution,
   MediaItem,
   Narrative,
   OnboardingRole,
@@ -157,4 +158,6 @@ export interface KinloomUiPlugin {
   readonly tutorialChapters?: readonly KinloomTutorialChapterInput[];
   /** Optional runtime resolver for chapters that depend on archive bundle or capabilities. */
   readonly getTutorialChapters?: (ctx: KinloomTutorialContext) => readonly KinloomTutorialChapterInput[];
+  /** Optional declarative WebMCP tools contributed to the opt-in kinloom-webmcp-ui host. */
+  readonly webMcpTools?: readonly KinloomWebMcpToolContribution[];
 }

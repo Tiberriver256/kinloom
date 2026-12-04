@@ -16,6 +16,7 @@ import {
   GoogleOAuthProvider,
   KinloomHttpError,
   type KinloomServerPlugin,
+  MCP_SERVER_PLUGIN_ID,
   OPEN_FINANCE_PLUGIN_ID,
   PAGE_VISIT_STATS_PLUGIN_ID,
   type PageVisitStatsStore,
@@ -69,6 +70,7 @@ export const BUILTIN_SERVER_PLUGIN_IDS: readonly string[] = [
   PAGE_VISIT_STATS_PLUGIN_ID,
   WORKERS_OBSERVABILITY_PLUGIN_ID,
   PRONUNCIATION_PLUGIN_ID,
+  MCP_SERVER_PLUGIN_ID,
 ];
 
 const BUILTIN_SERVER_PLUGIN_ID_SET = new Set<string>(BUILTIN_SERVER_PLUGIN_IDS);
@@ -159,6 +161,7 @@ export {
   createDefaultOpenFinanceConfig,
   createDeterministicPdfRenderer,
   createLuluBookPublisherAdapter,
+  createMcpServerPlugin,
   createMockBookPublisherAdapter,
   createOpenFinancePlugin,
   createPageVisitStatsPlugin,
@@ -181,6 +184,8 @@ export {
   isWebAnalyticsEnabled,
   type KinloomServerPlugin,
   type LuluBookPublisherOptions,
+  MCP_SERVER_PLUGIN_ID,
+  type McpServerPluginOptions,
   type MockBookPublisherOptions,
   type ObservabilityCacheOutcome,
   type ObservabilityCacheSummary,

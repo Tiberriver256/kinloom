@@ -5,6 +5,7 @@ import {
   type KinloomTutorialChapter,
   type KinloomTutorialChapterInput,
   KinloomTutorialChapterSchema,
+  namespaceAgentToolName,
   type PluginDocumentation,
 } from '@kinloom/core';
 import type {
@@ -53,6 +54,7 @@ export const RESERVED_UI_ROUTE_PATHS: readonly string[] = [
   '/evidence',
   '/changes',
   '/admin',
+  '/ai-assistants',
 ];
 
 function normalizeUiRoutePath(raw: string, pluginId: string): string {
@@ -424,6 +426,32 @@ export function validateAndCompileUiPlugins(plugins: readonly KinloomUiPlugin[])
 
     if (plugin.documentation !== undefined) {
       assertValidUiPluginDocumentation(plugin.documentation, `UI plugin '${pluginId}'`);
+    }
+
+    if (plugin.webMcpTools) {
+      const seenToolNames = new Set<string>();
+      for (const tool of plugin.webMcpTools) {
+        const namespaced = namespaceAgentToolName(pluginId, tool.name);
+        if (!tool.description.trim()) {
+          throw new RangeError(
+            `UI plugin '${pluginId}' WebMCP tool '${tool.name}' requires a non-empty description.`
+          );
+        }
+        if (tool.privacy !== 'deceased_only') {
+          throw new RangeError(
+            `UI plugin '${pluginId}' WebMCP tool '${tool.name}' must declare privacy: 'deceased_only' in v1.`
+          );
+        }
+        if (tool.readOnly !== true) {
+          throw new RangeError(
+            `UI plugin '${pluginId}' WebMCP tool '${tool.name}' must declare readOnly: true in v1.`
+          );
+        }
+        if (seenToolNames.has(namespaced)) {
+          throw new RangeError(`Duplicate WebMCP tool '${namespaced}' in UI plugin '${pluginId}'.`);
+        }
+        seenToolNames.add(namespaced);
+      }
     }
 
     if (plugin.routes) {

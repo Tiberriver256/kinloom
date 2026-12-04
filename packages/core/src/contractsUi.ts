@@ -110,6 +110,10 @@ export interface ArchiveCapabilities {
   canReadArchive?: boolean;
   hasReadings?: boolean;
   hasMediaChecklist?: boolean;
+  /** True when the archive backend exposes an active remote MCP endpoint for AI assistants. */
+  hasMcp?: boolean;
+  /** Optional canonical remote MCP endpoint URL when hasMcp is true (defaults to <origin>/mcp). */
+  mcpEndpointUrl?: string;
 }
 
 export interface PersonalShareInviteResponse {

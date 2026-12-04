@@ -38,6 +38,10 @@ const AdminPage = lazy(async () => {
   const module = await import('./pages/AdminPage.js');
   return { default: module.AdminPage };
 });
+const AiAssistantsPage = lazy(async () => {
+  const module = await import('./pages/AiAssistantsPage.js');
+  return { default: module.AiAssistantsPage };
+});
 const EvidencePage = lazy(async () => {
   const module = await import('./pages/EvidencePage.js');
   return { default: module.EvidencePage };
@@ -277,6 +281,7 @@ const ArchiveRoutes: React.FC = () => {
       <Route path="/evidence" element={<EvidencePage />} />
       <Route path="/changes" element={<RecentChangesPage />} />
       <Route path="/admin" element={<AdminPage />} />
+      <Route path="/ai-assistants" element={<AiAssistantsPage />} />
       {pluginRoutes.map((route) => {
         const PluginComponent = route.component;
         return (

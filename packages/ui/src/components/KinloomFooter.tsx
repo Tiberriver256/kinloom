@@ -39,7 +39,7 @@ export const KinloomMark: React.FC<{ size?: number }> = ({ size = 18 }) => (
 );
 
 export const KinloomFooter: React.FC<{ hideNav?: boolean }> = ({ hideNav = false }) => {
-  const { siteConfig } = useArchiveData();
+  const { siteConfig, capabilities } = useArchiveData();
   const inRouter = useInRouterContext();
   const credit = siteConfig.site.footerCredit || 'Built with Kinloom';
 
@@ -53,6 +53,11 @@ export const KinloomFooter: React.FC<{ hideNav?: boolean }> = ({ hideNav = false
           <NavLink to="/evidence" end className={cx(footerStyles, 'kinloom-footer-link')}>
             {KINLOOM_VOCABULARY.nav.evidenceFull}
           </NavLink>
+          {capabilities.hasMcp === true && (
+            <NavLink to="/ai-assistants" end className={cx(footerStyles, 'kinloom-footer-link')}>
+              Use with an AI assistant
+            </NavLink>
+          )}
           <PluginSlot name="footer" className={cx(footerStyles, 'kinloom-footer-plugin-slot')} />
         </nav>
       )}

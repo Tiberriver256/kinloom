@@ -36,6 +36,8 @@ export interface ArchiveCapabilities {
   canReadArchive?: boolean;
   hasReadings?: boolean;
   hasMediaChecklist?: boolean;
+  hasMcp?: boolean;
+  mcpEndpointUrl?: string;
 }
 
 export const DEFAULT_ARCHIVE_CAPABILITIES: CoreArchiveCapabilities = {
@@ -85,6 +87,8 @@ export function normalizeCapabilities(
     ...(caps.canReadArchive !== undefined ? { canReadArchive: caps.canReadArchive } : {}),
     ...(caps.hasReadings !== undefined ? { hasReadings: caps.hasReadings } : {}),
     ...(caps.hasMediaChecklist !== undefined ? { hasMediaChecklist: caps.hasMediaChecklist } : {}),
+    ...(caps.hasMcp !== undefined ? { hasMcp: caps.hasMcp } : {}),
+    ...(caps.mcpEndpointUrl !== undefined ? { mcpEndpointUrl: caps.mcpEndpointUrl } : {}),
   };
 }
 

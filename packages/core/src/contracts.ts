@@ -21,6 +21,11 @@ import type { ChangelogEntry } from './schemas/changelogs.js';
 import type { KinloomSiteConfig } from './schemas/config.js';
 import type { PluginRuntimeStatus, PluginStatusProbeResult } from './schemas/diagnostics.js';
 import type { ArchiveBundle, Pronunciation } from './schemas/entities.js';
+import type {
+  KinloomMcpPromptContribution,
+  KinloomMcpResourceContribution,
+  KinloomMcpToolContribution,
+} from './schemas/mcpTools.js';
 import type { UpdateOnboardingStateRequest, UserOnboardingState } from './schemas/onboarding.js';
 import type {
   AppliedPluginMigrationRecord,
@@ -365,6 +370,12 @@ export interface KinloomServerPlugin {
   readonly databaseNamespace?: string;
   /** Ordered, idempotent DDL migrations owned by this plugin. Requires databaseNamespace. */
   readonly migrations?: readonly PluginSqlMigration[];
+  /** Optional declarative MCP tools contributed to the opt-in kinloom-mcp-server host. */
+  readonly mcpTools?: readonly KinloomMcpToolContribution[];
+  /** Optional declarative MCP resources contributed to the opt-in kinloom-mcp-server host. */
+  readonly mcpResources?: readonly KinloomMcpResourceContribution[];
+  /** Optional declarative MCP prompts contributed to the opt-in kinloom-mcp-server host. */
+  readonly mcpPrompts?: readonly KinloomMcpPromptContribution[];
   getStatus?(
     ctx?: KinloomServerPluginStatusContext
   ): PluginStatusProbeResult | Promise<PluginStatusProbeResult>;

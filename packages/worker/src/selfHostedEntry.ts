@@ -4,6 +4,7 @@ import {
   BUILTIN_SERVER_PLUGIN_IDS,
   createBookPublishingServerPlugin,
   createCloudflareWorker,
+  createMcpServerPlugin,
   createOpenFinancePlugin,
   createPageVisitStatsPlugin,
   createPronunciationPlugin,
@@ -14,6 +15,7 @@ import {
   type KinloomServerPlugin,
   type KinloomWorkerEnv,
   loadSiteRuntimeConfig,
+  MCP_SERVER_PLUGIN_ID,
   OPEN_FINANCE_PLUGIN_ID,
   PAGE_VISIT_STATS_PLUGIN_ID,
   PRONUNCIATION_PLUGIN_ID,
@@ -41,6 +43,11 @@ const PLUGIN_ALIAS_MAP: Readonly<Record<string, string>> = {
   'open-finance': OPEN_FINANCE_PLUGIN_ID,
   open_finance: OPEN_FINANCE_PLUGIN_ID,
   '@kinloom/open-finance': OPEN_FINANCE_PLUGIN_ID,
+  [MCP_SERVER_PLUGIN_ID]: MCP_SERVER_PLUGIN_ID,
+  'mcp-server': MCP_SERVER_PLUGIN_ID,
+  mcp_server: MCP_SERVER_PLUGIN_ID,
+  mcp: MCP_SERVER_PLUGIN_ID,
+  '@kinloom/mcp-server': MCP_SERVER_PLUGIN_ID,
   [PAGE_VISIT_STATS_PLUGIN_ID]: PAGE_VISIT_STATS_PLUGIN_ID,
   'page-visit-stats': PAGE_VISIT_STATS_PLUGIN_ID,
   page_visit_stats: PAGE_VISIT_STATS_PLUGIN_ID,
@@ -176,6 +183,9 @@ function instantiateBuiltinServerPlugins(
   }
   if (idSet.has(PRONUNCIATION_PLUGIN_ID)) {
     plugins.push(createPronunciationPlugin());
+  }
+  if (idSet.has(MCP_SERVER_PLUGIN_ID)) {
+    plugins.push(createMcpServerPlugin());
   }
 
   return plugins;

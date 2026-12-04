@@ -317,6 +317,11 @@ export {
   verifyLuluWebhookHmac,
 } from './plugins/bookPublishing.js';
 export {
+  createMcpServerPlugin,
+  MCP_SERVER_PLUGIN_ID,
+  type McpServerPluginOptions,
+} from './plugins/mcpServerPlugin.js';
+export {
   type AllowlistedDonationUrl,
   buildDonationPlatformUrl,
   buildOpenFinancePublicSummary,

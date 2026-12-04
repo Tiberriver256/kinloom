@@ -398,4 +398,9 @@ export type {
   KinloomUiPluginSlots,
   OnboardingRole,
 } from './plugins/types.js';
+export {
+  createWebMcpPlugin,
+  WEBMCP_UI_PLUGIN_ID,
+  type WebMcpUiPluginOptions,
+} from './plugins/webMcpPlugin.js';
 export { KINLOOM_UI_VERSION } from './version.js';
