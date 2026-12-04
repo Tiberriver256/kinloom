@@ -80,13 +80,15 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
   const ancestorSelectId = useId();
   const sortSelectId = useId();
 
-  const [activeTab, setActiveTab] = useState<'all' | 'favorites'>(() => {
-    const favParam = searchParams.get('favorites');
-    if (initialTab === 'favorites' || favParam === '1' || favParam === 'true') {
-      return 'favorites';
-    }
-    return 'all';
-  });
+  const derivedTab: 'all' | 'favorites' =
+    initialTab === 'favorites' ||
+    searchParams.get('favorites') === '1' ||
+    searchParams.get('favorites') === 'true'
+      ? 'favorites'
+      : 'all';
+  const tabSyncKey = `${initialTab}:${searchParams.toString()}`;
+  const [prevTabSyncKey, setPrevTabSyncKey] = useState<string>(tabSyncKey);
+  const [activeTab, setActiveTab] = useState<'all' | 'favorites'>(derivedTab);
   const [query, setQuery] = useState<string>(() => searchParams.get('q') ?? '');
   const [course, setCourse] = useState<UiRecipeCourse | ''>(() => {
     const raw = searchParams.get('course');
@@ -120,16 +122,11 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
   const [disabledOnServer, setDisabledOnServer] = useState<boolean>(false);
   const [signInOpen, setSignInOpen] = useState<boolean>(false);
 
-  useEffect(() => {
-    if (initialTab === 'favorites') {
-      setActiveTab('favorites');
-      setOffset(0);
-    } else {
-      const favParam = searchParams.get('favorites');
-      setActiveTab(favParam === '1' || favParam === 'true' ? 'favorites' : 'all');
-      setOffset(0);
-    }
-  }, [initialTab, searchParams]);
+  if (prevTabSyncKey !== tabSyncKey) {
+    setPrevTabSyncKey(tabSyncKey);
+    setActiveTab(derivedTab);
+    setOffset(0);
+  }
 
   const deceasedPeople = useMemo(() => searchDeceasedPeople('', 100), [searchDeceasedPeople]);
 
@@ -320,12 +317,13 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
   }, [knownEras, era]);
 
   const tagOptions = data?.facets.tags ?? [];
-  const rawRecipes = data?.recipes ?? [];
+  const rawRecipes = useMemo(() => data?.recipes ?? [], [data]);
+  const totalCount = data?.total ?? 0;
   const normalizedEraFilter = era.trim().toLowerCase();
 
   const { recipes, total } = useMemo(() => {
     if (!normalizedEraFilter) {
-      return { recipes: rawRecipes, total: data?.total ?? 0 };
+      return { recipes: rawRecipes, total: totalCount };
     }
     const eraMatched = rawRecipes.filter(
       (item) => item.source_era.trim().toLowerCase() === normalizedEraFilter
@@ -334,7 +332,7 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
       recipes: eraMatched.slice(offset, offset + PAGE_SIZE),
       total: eraMatched.length,
     };
-  }, [rawRecipes, normalizedEraFilter, data?.total, offset]);
+  }, [rawRecipes, normalizedEraFilter, totalCount, offset]);
 
   const canCreate = Boolean(data?.permissions?.can_create && client.createRecipe);
   const canStar = Boolean(data?.permissions?.can_star && client.starRecipe && client.unstarRecipe);

@@ -1,7 +1,7 @@
 import type { ArchiveSearchResult, SearchResultKind } from '@kinloom/core';
 import { searchArchive } from '@kinloom/core';
 import type React from 'react';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { type RecentlyViewedItem, readRecentlyViewed } from '../browser/recentlyViewed.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
@@ -233,43 +233,47 @@ export const GlobalSearchModal: React.FC = () => {
     }
   }, [searchOpen, searchable, results.length, activeIdx, listboxId, dialogRef]);
 
+  const handleWindowKeyDown = useEffectEvent((e: KeyboardEvent): void => {
+    if (e.key === 'ArrowDown') {
+      if (results.length > 0) {
+        e.preventDefault();
+        keyboardNavPendingRef.current = true;
+        setActiveIdx((i) => searchNavNext(i, results.length));
+      }
+    } else if (e.key === 'ArrowUp') {
+      if (results.length > 0) {
+        e.preventDefault();
+        keyboardNavPendingRef.current = true;
+        setActiveIdx((i) => searchNavPrev(i));
+      }
+    } else if (e.key === 'Enter' && document.activeElement === inputRef.current && results[activeIdx]) {
+      e.preventDefault();
+      activateResult(results[activeIdx]);
+    } else if (previewSlip && !e.ctrlKey && !e.metaKey) {
+      const isTypingInInput = document.activeElement === inputRef.current;
+      const canTriggerOneKey = e.altKey || !isTypingInInput;
+      if (canTriggerOneKey) {
+        const matchedAction = findPreviewShortcutAction(previewSlip, e.key);
+        if (matchedAction) {
+          e.preventDefault();
+          activateShortcutAction(matchedAction);
+        }
+      }
+    }
+  });
+
   useEffect(() => {
     if (!searchOpen) {
       return undefined;
     }
     const onKeyDown = (e: KeyboardEvent): void => {
-      if (e.key === 'ArrowDown') {
-        if (results.length > 0) {
-          e.preventDefault();
-          keyboardNavPendingRef.current = true;
-          setActiveIdx((i) => searchNavNext(i, results.length));
-        }
-      } else if (e.key === 'ArrowUp') {
-        if (results.length > 0) {
-          e.preventDefault();
-          keyboardNavPendingRef.current = true;
-          setActiveIdx((i) => searchNavPrev(i));
-        }
-      } else if (e.key === 'Enter' && document.activeElement === inputRef.current && results[activeIdx]) {
-        e.preventDefault();
-        activateResult(results[activeIdx]);
-      } else if (previewSlip && !e.ctrlKey && !e.metaKey) {
-        const isTypingInInput = document.activeElement === inputRef.current;
-        const canTriggerOneKey = e.altKey || !isTypingInInput;
-        if (canTriggerOneKey) {
-          const matchedAction = findPreviewShortcutAction(previewSlip, e.key);
-          if (matchedAction) {
-            e.preventDefault();
-            activateShortcutAction(matchedAction);
-          }
-        }
-      }
+      handleWindowKeyDown(e);
     };
     window.addEventListener('keydown', onKeyDown);
     return (): void => {
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [searchOpen, results, activeIdx, previewSlip, activateResult, activateShortcutAction]);
+  }, [searchOpen]);
 
   if (!searchOpen) {
     return null;

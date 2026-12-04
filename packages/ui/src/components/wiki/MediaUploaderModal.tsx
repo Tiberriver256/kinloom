@@ -43,7 +43,7 @@ export const MediaUploaderModal: React.FC<MediaUploaderModalProps> = ({
   const [dateTouched, setDateTouched] = useState(false);
   const [summary, setSummary] = useState('Added family photo');
 
-  const [snapshot, send] = useMachine(mediaUploadMachine, {
+  const [snapshot, send, actorRef] = useMachine(mediaUploadMachine, {
     input: {
       dataSource,
       allowAudioVideo,
@@ -51,12 +51,25 @@ export const MediaUploaderModal: React.FC<MediaUploaderModalProps> = ({
     },
   });
 
+  const callbacksRef = useRef({ reloadArchive, onUploaded });
   useEffect(() => {
-    if (snapshot.matches('complete') && snapshot.context.mediaId) {
-      reloadArchive();
-      onUploaded?.(snapshot.context.mediaId);
-    }
-  }, [snapshot, reloadArchive, onUploaded]);
+    callbacksRef.current = { reloadArchive, onUploaded };
+  }, [reloadArchive, onUploaded]);
+
+  useEffect(() => {
+    let prevComplete = false;
+    const subscription = actorRef.subscribe((state) => {
+      const nowComplete = state.matches('complete') && Boolean(state.context.mediaId);
+      if (nowComplete && !prevComplete && state.context.mediaId) {
+        callbacksRef.current.reloadArchive();
+        callbacksRef.current.onUploaded?.(state.context.mediaId);
+      }
+      prevComplete = nowComplete;
+    });
+    return (): void => {
+      subscription.unsubscribe();
+    };
+  }, [actorRef]);
 
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const isBusy = snapshot.hasTag('busy');

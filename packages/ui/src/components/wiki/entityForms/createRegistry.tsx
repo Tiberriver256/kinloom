@@ -1,7 +1,7 @@
 import type { EntityPayload, EntityType, Person } from '@kinloom/core';
 import { buildEntityId, deriveKinshipEdgeId } from '@kinloom/core';
 import type React from 'react';
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { cx } from '../../../lib/cx.js';
 import formStyles from '../WikiForms.module.css';
 import type {
@@ -84,7 +84,7 @@ export const PersonCreateFields: React.FC<EntityCreateFieldProps> = ({
   const chronologyId = useId();
   const [birthTouched, setBirthTouched] = useState(false);
   const [deathTouched, setDeathTouched] = useState(false);
-  const [stashedDeath, setStashedDeath] = useState('');
+  const stashedDeathRef = useRef('');
 
   const birthParsed = parseNaturalHistoricalDate(draft.birthEdtf);
   const deathParsed = parseNaturalHistoricalDate(draft.deathEdtf);
@@ -101,14 +101,14 @@ export const PersonCreateFields: React.FC<EntityCreateFieldProps> = ({
   const handleToggleLiving = (living: boolean): void => {
     if (living) {
       if (draft.deathEdtf.trim()) {
-        setStashedDeath(draft.deathEdtf);
+        stashedDeathRef.current = draft.deathEdtf;
         updateDraft('deathEdtf', '');
       }
       updateDraft('isLiving', true);
       return;
     }
-    if (!draft.deathEdtf.trim() && stashedDeath) {
-      updateDraft('deathEdtf', stashedDeath);
+    if (!draft.deathEdtf.trim() && stashedDeathRef.current) {
+      updateDraft('deathEdtf', stashedDeathRef.current);
     }
     updateDraft('isLiving', false);
   };
@@ -802,8 +802,10 @@ export function resolveCreateFormRegistry(
     ...overrides,
   };
   const order: EntityType[] = [...CREATABLE_KIND_ORDER];
+  const seen = new Set<EntityType>(order);
   for (const key of Object.keys(overrides) as EntityType[]) {
-    if (overrides[key] && !order.includes(key)) {
+    if (overrides[key] && !seen.has(key)) {
+      seen.add(key);
       order.push(key);
     }
   }

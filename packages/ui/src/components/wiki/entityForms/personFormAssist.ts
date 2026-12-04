@@ -390,12 +390,10 @@ export function suggestPersonEditSummary(
   }
 
   // Collapse given name + surname + name into a single "name" label when synced together
-  const deduped = changedLabels.filter((label) => {
-    if ((label === 'given name' || label === 'surname') && changedLabels.includes('name')) {
-      return false;
-    }
-    return true;
-  });
+  const hasFullNameChange = changedLabels.includes('name');
+  const deduped = hasFullNameChange
+    ? changedLabels.filter((label) => label !== 'given name' && label !== 'surname')
+    : changedLabels;
 
   if (deduped.length === 0) {
     return { changedCount: 0, changedLabels: [], suggestedSummary: '' };

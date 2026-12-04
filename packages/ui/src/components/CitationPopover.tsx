@@ -1,7 +1,7 @@
 import type { MediaItem, SourceRecord } from '@kinloom/core';
 import { buildLibrarianCitation } from '@kinloom/core';
 import type React from 'react';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { cx, joinClasses } from '../lib/cx.js';
 import citationStyles from '../styles/Citations.module.css';
@@ -203,7 +203,7 @@ export interface CitationPopoverProps {
   popoverRef: React.RefObject<HTMLDivElement | null>;
   onMouseEnter: () => void;
   onMouseLeave: () => void;
-  onBlur: (event: React.FocusEvent<HTMLDivElement>) => void;
+  onBlur: (event: React.FocusEvent<HTMLElement>) => void;
   onClose: () => void;
   onInspectSource?: ((sourceId: string) => void) | undefined;
   onOpenMedia?: ((media: MediaItem) => void) | undefined;
@@ -239,15 +239,8 @@ export const CitationPopover: React.FC<CitationPopoverProps> = ({
       preferRightLane: true,
     })
   );
-  const [imageFailed, setImageFailed] = useState(false);
-  const prevMediaUrlRef = useRef<string | null>(mediaUrl);
-
-  if (prevMediaUrlRef.current !== mediaUrl) {
-    prevMediaUrlRef.current = mediaUrl;
-    if (imageFailed) {
-      setImageFailed(false);
-    }
-  }
+  const [failedMediaUrl, setFailedMediaUrl] = useState<string | null>(null);
+  const imageFailed = failedMediaUrl !== null && failedMediaUrl === mediaUrl;
 
   const reposition = useCallback(() => {
     const anchorRect = anchorEl.getBoundingClientRect();
@@ -301,10 +294,15 @@ export const CitationPopover: React.FC<CitationPopoverProps> = ({
   const showMediaPreview = Boolean(media && trimmedMediaUrl && !imageFailed);
 
   const card = (
-    <div
-      ref={popoverRef}
+    <dialog
+      ref={(el) => {
+        if (el) {
+          el.setAttribute('role', 'dialog');
+        }
+        (popoverRef as React.RefObject<HTMLElement | null>).current = el;
+      }}
+      open
       id={id}
-      role="dialog"
       aria-label={`Source citation ${footnoteNumber}`}
       className={joinClasses(
         cx(markdownStyles, `citation-popover is-${coords.placement} print-hide`),
@@ -314,6 +312,7 @@ export const CitationPopover: React.FC<CitationPopoverProps> = ({
         top: coords.top,
         left: coords.left,
         maxWidth: coords.maxWidth,
+        margin: 0,
       }}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
@@ -389,7 +388,7 @@ export const CitationPopover: React.FC<CitationPopoverProps> = ({
                   fallback={null}
                   onLoad={reposition}
                   onError={() => {
-                    setImageFailed(true);
+                    setFailedMediaUrl(mediaUrl);
                   }}
                 />
               </span>
@@ -408,7 +407,7 @@ export const CitationPopover: React.FC<CitationPopoverProps> = ({
                   fallback={null}
                   onLoad={reposition}
                   onError={() => {
-                    setImageFailed(true);
+                    setFailedMediaUrl(mediaUrl);
                   }}
                 />
               </div>
@@ -437,7 +436,7 @@ export const CitationPopover: React.FC<CitationPopoverProps> = ({
           </button>
         </div>
       )}
-    </div>
+    </dialog>
   );
 
   if (typeof document !== 'undefined' && document.body) {

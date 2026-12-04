@@ -189,15 +189,22 @@ const ArchiveDataProviderInner: React.FC<ArchiveDataProviderInnerProps> = ({
     session?.principal_kind ?? null
   );
   useEffect(() => {
-    const prevKind = prevPrincipalKindRef.current;
-    const nextKind = session?.principal_kind ?? null;
-    if (nextKind !== null) {
-      prevPrincipalKindRef.current = nextKind;
-    }
-    if ((prevKind === 'user' || prevKind === 'invite_viewer') && nextKind === 'anonymous') {
-      clearCachedArchiveState();
-    }
-  }, [session?.principal_kind, clearCachedArchiveState]);
+    const sub = authActorRef.subscribe((snap) => {
+      const nextKind = snap.matches('hydrating')
+        ? null
+        : deriveSessionFromAuthSnapshot(snap).session.principal_kind;
+      const prevKind = prevPrincipalKindRef.current;
+      if (nextKind !== null) {
+        prevPrincipalKindRef.current = nextKind;
+      }
+      if ((prevKind === 'user' || prevKind === 'invite_viewer') && nextKind === 'anonymous') {
+        clearCachedArchiveState();
+      }
+    });
+    return () => {
+      sub.unsubscribe();
+    };
+  }, [authActorRef, clearCachedArchiveState]);
 
   const refreshSession = useCallback(async (): Promise<void> => {
     if (!resolvedDataSource.getSession) {

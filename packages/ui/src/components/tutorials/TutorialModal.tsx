@@ -51,15 +51,21 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverr
   const [stepIndex, setStepIndex] = useState(0);
   const [mobileRailOpen, setMobileRailOpen] = useState(false);
   const [suppressAutoOpenChecked, setSuppressAutoOpenChecked] = useState(true);
-  const [stageModeKind, setStageModeKind] = useState<TutorialMediaDisplayMode['kind'] | null>(null);
+  const [stageModeOverride, setStageModeOverride] = useState<{
+    readonly key: string;
+    readonly kind: TutorialMediaDisplayMode['kind'];
+  } | null>(null);
 
   const shellRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLElement | null>(null);
   const railButtonsRef = useRef<Array<HTMLButtonElement | null>>([]);
   const catalogRef = useRef(catalog);
-  catalogRef.current = catalog;
   const titleId = useId();
   const descId = useId();
+
+  useEffect(() => {
+    catalogRef.current = catalog;
+  }, [catalog]);
 
   useEffect(() => {
     const currentCatalog = catalogRef.current;
@@ -73,18 +79,26 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverr
     setSuppressAutoOpenChecked(true);
   }, [open, onboarding?.activeTutorialChapterId]);
 
-  // Reset stage scroll position and media fallback state when switching steps or chapters.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset stage scroll and fallback kind on navigation
+  // Reset stage scroll position when switching steps or chapters.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset stage scroll position on navigation
   useEffect(() => {
-    setStageModeKind(null);
     if (stageRef.current) {
       stageRef.current.scrollTop = 0;
     }
   }, [open, selectedChapterId, stepIndex]);
 
-  const handleStageModeKindChange = useCallback((kind: TutorialMediaDisplayMode['kind']): void => {
-    setStageModeKind(kind);
-  }, []);
+  const activeChapter =
+    catalog?.chapters.find((chapter) => chapter.id === selectedChapterId) ?? catalog?.chapters[0] ?? null;
+  const clampedStepIndex = activeChapter ? Math.min(stepIndex, activeChapter.steps.length - 1) : 0;
+  const activeStep = activeChapter?.steps[clampedStepIndex] ?? null;
+  const activeStepKey = activeChapter && activeStep ? `${activeChapter.id}:${activeStep.id}` : '';
+
+  const handleStageModeKindChange = useCallback(
+    (kind: TutorialMediaDisplayMode['kind']): void => {
+      setStageModeOverride({ key: activeStepKey, kind });
+    },
+    [activeStepKey]
+  );
 
   const handleClose = useCallback((): void => {
     if (!onboarding) {
@@ -95,6 +109,10 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverr
         suppressAutoOpenChecked || onboarding.tutorialAutoOpened || onboarding.shouldAutoOpenTutorialModal,
     });
   }, [onboarding, suppressAutoOpenChecked]);
+  const handleCloseRef = useRef(handleClose);
+  useEffect(() => {
+    handleCloseRef.current = handleClose;
+  }, [handleClose]);
 
   const dialogRef = useDialogFocusTrap<HTMLDialogElement>({
     open,
@@ -102,24 +120,62 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverr
     initialFocusRef: shellRef,
   });
 
-  if (!open || !onboarding || !catalog || catalog.chapters.length === 0) {
+  const activeChapterStepsLength = activeChapter?.steps.length ?? 0;
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!open || !dialog) {
+      return undefined;
+    }
+    const onDialogKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Tab' && event.shiftKey && document.activeElement === shellRef.current) {
+        const focusables = getFocusableElements(dialog);
+        const last = focusables.at(-1);
+        if (last) {
+          event.preventDefault();
+          last.focus();
+          return;
+        }
+      }
+
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+        return;
+      }
+      if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') {
+        return;
+      }
+      if (isStepKeyInteractiveElement(event.target)) {
+        return;
+      }
+      if (event.key === 'ArrowRight' && clampedStepIndex < activeChapterStepsLength - 1) {
+        event.preventDefault();
+        setStepIndex((prev) => Math.min(activeChapterStepsLength - 1, prev + 1));
+      } else if (event.key === 'ArrowLeft' && clampedStepIndex > 0) {
+        event.preventDefault();
+        setStepIndex((prev) => Math.max(0, prev - 1));
+      }
+    };
+    const onDialogClick = (event: MouseEvent): void => {
+      if (event.target === dialog) {
+        handleCloseRef.current();
+      }
+    };
+    dialog.addEventListener('keydown', onDialogKeyDown);
+    dialog.addEventListener('click', onDialogClick);
+    return (): void => {
+      dialog.removeEventListener('keydown', onDialogKeyDown);
+      dialog.removeEventListener('click', onDialogClick);
+    };
+  }, [open, dialogRef, clampedStepIndex, activeChapterStepsLength]);
+
+  if (!open || !onboarding || !catalog || catalog.chapters.length === 0 || !activeChapter || !activeStep) {
     return null;
   }
 
-  const activeChapter =
-    catalog.chapters.find((chapter) => chapter.id === selectedChapterId) ?? catalog.chapters[0];
-  if (!activeChapter) {
-    return null;
-  }
   const activeChapterIndex = Math.max(
     0,
     catalog.chapters.findIndex((chapter) => chapter.id === activeChapter.id)
   );
-  const clampedStepIndex = Math.min(stepIndex, activeChapter.steps.length - 1);
-  const activeStep = activeChapter.steps[clampedStepIndex];
-  if (!activeStep) {
-    return null;
-  }
   const isChapterComplete = completedSet.has(activeChapter.id);
   const isLastStep = clampedStepIndex >= activeChapter.steps.length - 1;
   const mediaBaseUrl = siteConfig.tutorials?.mediaBaseUrl;
@@ -132,44 +188,13 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverr
     mediaBaseUrl,
     baseUrl,
   });
-  const effectiveMediaKind = stageModeKind ?? initialMediaMode.kind;
+  const effectiveMediaKind =
+    stageModeOverride?.key === activeStepKey ? stageModeOverride.kind : initialMediaMode.kind;
 
   const selectChapter = (chapterId: string): void => {
     setSelectedChapterId(chapterId);
     setStepIndex(0);
     setMobileRailOpen(false);
-  };
-
-  const handleDialogKeyDown = (event: React.KeyboardEvent<HTMLDialogElement>): void => {
-    if (event.key === 'Tab' && event.shiftKey && document.activeElement === shellRef.current) {
-      const container = dialogRef.current;
-      if (container) {
-        const focusables = getFocusableElements(container);
-        const last = focusables.at(-1);
-        if (last) {
-          event.preventDefault();
-          last.focus();
-          return;
-        }
-      }
-    }
-
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
-      return;
-    }
-    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') {
-      return;
-    }
-    if (isStepKeyInteractiveElement(event.target)) {
-      return;
-    }
-    if (event.key === 'ArrowRight' && clampedStepIndex < activeChapter.steps.length - 1) {
-      event.preventDefault();
-      setStepIndex((prev) => Math.min(activeChapter.steps.length - 1, prev + 1));
-    } else if (event.key === 'ArrowLeft' && clampedStepIndex > 0) {
-      event.preventDefault();
-      setStepIndex((prev) => Math.max(0, prev - 1));
-    }
   };
 
   const handleRailKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, flatIndex: number): void => {
@@ -278,12 +303,6 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverr
       aria-describedby={descId}
       className={cx(styles, 'tutorial-backdrop')}
       data-testid="tutorial-modal"
-      onKeyDown={handleDialogKeyDown}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) {
-          handleClose();
-        }
-      }}
     >
       <div ref={shellRef} tabIndex={-1} className={cx(styles, 'tutorial-shell')}>
         <header className={cx(styles, 'tutorial-header')}>

@@ -280,10 +280,8 @@ export function playTokenAudioUrls(
         closeContext();
         return;
       }
-      const decoded: AudioBuffer[] = [];
-      for (const buffer of arrayBuffers) {
-        decoded.push(await ctx.decodeAudioData(buffer));
-      }
+      const activeCtx = ctx;
+      const decoded = await Promise.all(arrayBuffers.map((buffer) => activeCtx.decodeAudioData(buffer)));
       if (stopped || !ctx) {
         closeContext();
         return;

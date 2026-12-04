@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 import { cx, joinClasses } from '../lib/cx.js';
 import {
   DEFAULT_IMAGE_UPLOAD_MAX_BYTES,
@@ -49,8 +49,7 @@ export const ArchivalFileDropzone: React.FC<ArchivalFileDropzoneProps> = ({
 
   const isDisabled = disabled || busy;
 
-  const processFileListRef = useRef<(fileList: FileList | readonly File[] | null) => void>(() => {});
-  processFileListRef.current = (fileList: FileList | readonly File[] | null): void => {
+  const processFileList = (fileList: FileList | readonly File[] | null): void => {
     if (!fileList || fileList.length === 0) {
       return;
     }
@@ -66,6 +65,10 @@ export const ArchivalFileDropzone: React.FC<ArchivalFileDropzoneProps> = ({
       onFilesAccepted(accepted);
     }
   };
+
+  const handleDroppedFiles = useEffectEvent((fileList: FileList | null): void => {
+    processFileList(fileList);
+  });
 
   useEffect(() => {
     const el = containerRef.current;
@@ -89,7 +92,7 @@ export const ArchivalFileDropzone: React.FC<ArchivalFileDropzoneProps> = ({
       if (isDisabled) {
         return;
       }
-      processFileListRef.current(event.dataTransfer?.files ?? null);
+      handleDroppedFiles(event.dataTransfer?.files ?? null);
     };
 
     el.addEventListener('dragover', handleDragOver);
@@ -104,7 +107,7 @@ export const ArchivalFileDropzone: React.FC<ArchivalFileDropzoneProps> = ({
   }, [isDisabled]);
 
   const handleInputChange = (event: React.ChangeEvent<HTMLInputElement>): void => {
-    processFileListRef.current(event.target.files);
+    processFileList(event.target.files);
     event.target.value = '';
   };
 

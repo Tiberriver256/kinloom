@@ -111,13 +111,14 @@ export const RecipeCommentsSection: React.FC<RecipeCommentsSectionProps> = ({
   const replyInputRef = useRef<HTMLTextAreaElement | null>(null);
   const editInputRef = useRef<HTMLTextAreaElement | null>(null);
   const onCommentCountChangeRef = useRef(onCommentCountChange);
-  onCommentCountChangeRef.current = onCommentCountChange;
-  const initialCountRef = useRef(initialCommentCount);
-  initialCountRef.current = initialCommentCount;
+  useEffect(() => {
+    onCommentCountChangeRef.current = onCommentCountChange;
+  }, [onCommentCountChange]);
 
   const [comments, setComments] = useState<readonly UiRecipeComment[]>([]);
-  const [commentCount, setCommentCount] = useState<number>(initialCommentCount);
-  const [serverCanComment, setServerCanComment] = useState<boolean>(canCommentProp);
+  const [loadedCommentCount, setLoadedCommentCount] = useState<number | null>(null);
+  const [serverCanCommentOverride, setServerCanCommentOverride] = useState<boolean | null>(null);
+  const [prevCanCommentProp, setPrevCanCommentProp] = useState<boolean>(canCommentProp);
   const [loading, setLoading] = useState<boolean>(Boolean(client.listRecipeComments));
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -127,19 +128,24 @@ export const RecipeCommentsSection: React.FC<RecipeCommentsSectionProps> = ({
   const [interaction, setInteraction] = useState<CommentInteractionState>({ kind: 'idle' });
   const [feedback, setFeedback] = useState<CommentFeedbackBanner | null>(null);
 
-  useEffect(() => {
-    setServerCanComment(canCommentProp);
-  }, [canCommentProp]);
+  if (prevCanCommentProp !== canCommentProp) {
+    setPrevCanCommentProp(canCommentProp);
+    setServerCanCommentOverride(null);
+  }
+
+  const commentCount = loadedCommentCount ?? initialCommentCount;
+  const serverCanComment = serverCanCommentOverride ?? canCommentProp;
 
   const syncCount = useCallback((nextCount: number) => {
-    setCommentCount(nextCount);
+    setLoadedCommentCount(nextCount);
     onCommentCountChangeRef.current?.(nextCount);
   }, []);
 
   useEffect(() => {
+    setServerCanCommentOverride(null);
     if (!client.listRecipeComments) {
       setComments([]);
-      setCommentCount(initialCountRef.current);
+      setLoadedCommentCount(null);
       setLoading(false);
       return undefined;
     }
@@ -166,7 +172,7 @@ export const RecipeCommentsSection: React.FC<RecipeCommentsSectionProps> = ({
           const nextCount = res.comment_count ?? countActiveRecipeComments(res.comments);
           syncCount(nextCount);
           if (res.permissions) {
-            setServerCanComment(res.permissions.can_comment);
+            setServerCanCommentOverride(res.permissions.can_comment);
           }
         }
         setLoading(false);

@@ -5,7 +5,7 @@ import {
   type KinloomSiteConfig,
   parseKinloomConfig,
 } from '@kinloom/core';
-import { act } from 'react';
+import { act, useLayoutEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
@@ -44,12 +44,14 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const BookBusTrigger: React.FC<{ onBind: (fn: () => void) => void }> = ({ onBind }) => {
   const { notifyPluginSettingsUpdated } = useKinloomPlugins();
-  onBind(() => {
-    notifyPluginSettingsUpdated({
-      pluginId: BOOK_PUBLISHING_SERVER_PLUGIN_ID,
-      source: 'plugin-settings-section',
+  useLayoutEffect(() => {
+    onBind(() => {
+      notifyPluginSettingsUpdated({
+        pluginId: BOOK_PUBLISHING_SERVER_PLUGIN_ID,
+        source: 'plugin-settings-section',
+      });
     });
-  });
+  }, [notifyPluginSettingsUpdated, onBind]);
   return null;
 };
 

@@ -142,9 +142,11 @@ export const OnboardingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const firstLoginPendingRef = useRef<boolean>(firstLoginPending);
   const tutorialAutoOpenedRef = useRef<boolean>(tutorialAutoOpened);
 
-  stateRef.current = state;
-  firstLoginPendingRef.current = firstLoginPending;
-  tutorialAutoOpenedRef.current = tutorialAutoOpened;
+  useEffect(() => {
+    stateRef.current = state;
+    firstLoginPendingRef.current = firstLoginPending;
+    tutorialAutoOpenedRef.current = tutorialAutoOpened;
+  }, [state, firstLoginPending, tutorialAutoOpened]);
 
   // Sync persisted onboarding state when session principal or account email changes.
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-hydrate when switching authenticated email accounts
@@ -397,6 +399,7 @@ export const OnboardingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       setGuideDialogChapter(null);
       const resolvedId = resolveInitialTutorialChapterId(tutorialCatalog, options?.chapterId);
       setActiveTutorialChapterId(resolvedId);
+      tutorialAutoOpenedRef.current = autoOpened;
       setTutorialAutoOpened(autoOpened);
       setTutorialModalOpen(true);
     },
@@ -410,6 +413,7 @@ export const OnboardingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         Boolean(options?.suppressAutoOpen) ||
         tutorialAutoOpenedRef.current ||
         (firstLoginPendingRef.current && stateRef.current.tutorial_modal_dismissed_at === null);
+      tutorialAutoOpenedRef.current = false;
       setTutorialAutoOpened(false);
       if (
         shouldSuppress &&

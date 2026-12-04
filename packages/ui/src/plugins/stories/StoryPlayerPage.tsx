@@ -738,7 +738,7 @@ const MapJourneyPlayer: React.FC<{
       <div className={cx(styles, 'map-canvas-card')}>
         <svg
           viewBox="0 0 640 360"
-          role="img"
+          role="group"
           aria-label={`Chronological route map for ${story.title}`}
           className={cx(styles, 'map-svg')}
         >

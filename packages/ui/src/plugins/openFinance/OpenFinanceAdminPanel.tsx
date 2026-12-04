@@ -324,9 +324,7 @@ export const OpenFinanceAdminPanel: React.FC = () => {
         }
         setLoadError(err instanceof Error ? err.message : String(err));
       } finally {
-        if (!signal?.aborted) {
-          setLoading(false);
-        }
+        setLoading((current) => (signal?.aborted ? current : false));
       }
     },
     [client, applyAdminUpdate]

@@ -317,17 +317,17 @@ function buildResidenceJourneyHook(
   placesById: ReadonlyMap<string, Place>
 ): string | null {
   const ordered = spans.toSorted(compareResidenceSpans);
-  const distinctPlaces: string[] = [];
+  const distinctPlaces = new Set<string>();
   for (const span of ordered) {
     const placeName = placesById.get(span.place_id)?.name.trim();
-    if (placeName && !distinctPlaces.includes(placeName)) {
-      distinctPlaces.push(placeName);
+    if (placeName) {
+      distinctPlaces.add(placeName);
     }
   }
-  if (distinctPlaces.length < 2) {
+  if (distinctPlaces.size < 2) {
     return null;
   }
-  return distinctPlaces.slice(0, 3).join(' → ');
+  return [...distinctPlaces].slice(0, 3).join(' → ');
 }
 
 function selectPersonStoryHookFromSlices(params: {

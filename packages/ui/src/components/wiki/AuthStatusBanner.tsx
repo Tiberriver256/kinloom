@@ -51,13 +51,8 @@ export const AuthStatusBanner: React.FC = () => {
     }
   }, []);
 
-  useEffect(() => {
-    if (session?.principal_kind === 'invite_viewer' && urlAuthError !== null) {
-      setSignInOpen(true);
-    }
-  }, [session?.principal_kind, urlAuthError]);
-
   const isInviteViewer = session?.principal_kind === 'invite_viewer';
+  const effectiveSignInOpen = signInOpen || (isInviteViewer && urlAuthError !== null);
   const inviteStorageKey = isInviteViewer ? getInviteStripDismissKey(session.inviteLabel) : null;
   const isInviteDismissed =
     inviteStorageKey !== null && (dismissedKey === inviteStorageKey || readDismissedState(inviteStorageKey));
@@ -114,7 +109,7 @@ export const AuthStatusBanner: React.FC = () => {
   }
 
   if (isInviteViewer && inviteStorageKey !== null) {
-    if (isInviteDismissed && !signInOpen && urlAuthError === null) {
+    if (isInviteDismissed && !effectiveSignInOpen && urlAuthError === null) {
       return null;
     }
 
@@ -163,7 +158,7 @@ export const AuthStatusBanner: React.FC = () => {
           </div>
         )}
         <SignInModal
-          open={signInOpen}
+          open={effectiveSignInOpen}
           inviteLabel={session.inviteLabel}
           initialUrlError={urlAuthError}
           onClose={() => {

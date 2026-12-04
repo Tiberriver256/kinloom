@@ -154,13 +154,11 @@ export function formatRevisionHeadline(
     }
     case 'update': {
       const diff = computeEntityDiff(rev.before_json, rev.after_json);
-      const uniqueLabels: string[] = [];
+      const uniqueLabelSet = new Set<string>();
       for (const field of diff.fields) {
-        const label = formatFieldLabel(field.path).toLowerCase();
-        if (!uniqueLabels.includes(label)) {
-          uniqueLabels.push(label);
-        }
+        uniqueLabelSet.add(formatFieldLabel(field.path).toLowerCase());
       }
+      const uniqueLabels = [...uniqueLabelSet];
       if (uniqueLabels.length === 0) {
         return `Updated ${targetName}`;
       }

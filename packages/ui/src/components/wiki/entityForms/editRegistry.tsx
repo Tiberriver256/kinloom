@@ -702,17 +702,15 @@ const JsonFallbackEditFields: React.FC<EntityEditFieldProps> = ({
   replaceDraft,
 }) => {
   const errorId = useId();
-  const [rawText, setRawText] = useState<string>(() => JSON.stringify(draft, null, 2));
-  const [jsonError, setJsonError] = useState<string | null>(null);
-  const lastEmittedDraftRef = useRef<EntityPayload | null>(null);
+  const [localEdit, setLocalEdit] = useState<{
+    baseDraft: EntityPayload;
+    rawText: string;
+    jsonError: string | null;
+  } | null>(null);
 
-  useEffect(() => {
-    if (draft === lastEmittedDraftRef.current) {
-      return;
-    }
-    setRawText(JSON.stringify(draft, null, 2));
-    setJsonError(null);
-  }, [draft]);
+  const isLocalActive = localEdit !== null && localEdit.baseDraft === draft;
+  const rawText = isLocalActive ? localEdit.rawText : JSON.stringify(draft, null, 2);
+  const jsonError = isLocalActive ? localEdit.jsonError : null;
 
   return (
     <label className={cx(uiStyles, 'wiki-field wiki-field-full')}>
@@ -728,21 +726,31 @@ const JsonFallbackEditFields: React.FC<EntityEditFieldProps> = ({
         aria-describedby={jsonError ? errorId : undefined}
         onChange={(e) => {
           const nextText = e.target.value;
-          setRawText(nextText);
           let parsed: unknown;
           try {
             parsed = JSON.parse(nextText);
           } catch {
-            setJsonError('Enter valid JSON syntax for this record.');
+            setLocalEdit({
+              baseDraft: draft,
+              rawText: nextText,
+              jsonError: 'Enter valid JSON syntax for this record.',
+            });
             return;
           }
           const validated = EntityPayloadSchema.safeParse(parsed);
           if (!validated.success) {
-            setJsonError('Record details must be a JSON object, not an array or primitive value.');
+            setLocalEdit({
+              baseDraft: draft,
+              rawText: nextText,
+              jsonError: 'Record details must be a JSON object, not an array or primitive value.',
+            });
             return;
           }
-          setJsonError(null);
-          lastEmittedDraftRef.current = validated.data;
+          setLocalEdit({
+            baseDraft: validated.data,
+            rawText: nextText,
+            jsonError: null,
+          });
           replaceDraft(validated.data);
         }}
         disabled={isBusy}

@@ -68,7 +68,9 @@ export function useDialogFocusTrap<T extends HTMLElement = HTMLDialogElement>({
 }: UseDialogFocusTrapOptions): React.RefObject<T | null> {
   const containerRef = useRef<T | null>(null);
   const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
+  useIsomorphicLayoutEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useIsomorphicLayoutEffect(() => {
     if (!open || typeof document === 'undefined' || typeof window === 'undefined') {

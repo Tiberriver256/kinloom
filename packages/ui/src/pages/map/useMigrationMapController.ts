@@ -56,6 +56,74 @@ export interface MigrationMapController {
   readonly handleFitClick: () => void;
 }
 
+function startJourneyPlaybackLoop(options: {
+  readonly mapRef: React.RefObject<MapLibreMap | null>;
+  readonly journeyRef: React.RefObject<MapJourneyState>;
+  readonly stopIdsRef: React.RefObject<readonly string[]>;
+  readonly applyJourney: (next: MapJourneyState, options?: { readonly replaceUrl?: boolean }) => void;
+}): () => void {
+  const { mapRef, journeyRef, stopIdsRef, applyJourney } = options;
+  let cancelled = false;
+  let tickTimer: number | undefined;
+  let renderFallbackTimer: number | undefined;
+  let activeRenderListener: (() => void) | null = null;
+
+  const waitForNextTick = (): void => {
+    if (cancelled) {
+      return;
+    }
+    const scheduleAdvance = (): void => {
+      if (cancelled) {
+        return;
+      }
+      window.clearTimeout(tickTimer);
+      tickTimer = window.setTimeout(() => {
+        tickTimer = undefined;
+        if (cancelled) {
+          return;
+        }
+        const next = journeyTick(journeyRef.current, [...stopIdsRef.current]);
+        applyJourney(next, { replaceUrl: true });
+        if (next.playing) {
+          waitForNextTick();
+        }
+      }, 950);
+    };
+
+    const map = mapRef.current;
+    if (!map) {
+      scheduleAdvance();
+      return;
+    }
+    let fired = false;
+    const onReady = (): void => {
+      if (fired || cancelled) {
+        return;
+      }
+      fired = true;
+      activeRenderListener = null;
+      window.clearTimeout(renderFallbackTimer);
+      renderFallbackTimer = undefined;
+      scheduleAdvance();
+    };
+    activeRenderListener = onReady;
+    map.once('render', onReady);
+    window.clearTimeout(renderFallbackTimer);
+    renderFallbackTimer = window.setTimeout(onReady, 350);
+  };
+
+  waitForNextTick();
+  return (): void => {
+    cancelled = true;
+    const map = mapRef.current;
+    if (map && activeRenderListener) {
+      map.off('render', activeRenderListener);
+    }
+    window.clearTimeout(tickTimer);
+    window.clearTimeout(renderFallbackTimer);
+  };
+}
+
 export function useMigrationMapController(params: UseMigrationMapControllerParams): MigrationMapController {
   const {
     loading,
@@ -269,8 +337,9 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
     usingOhmStyleRef.current = false;
     historicalFailedRef.current = false;
     lastAppliedDateRef.current = null;
-    let activeMap: MapLibreMap | null = null;
     let activeAttribution: AttributionControl | null = null;
+    let errorFallbackTimer: number | undefined;
+    let pendingMoveTimer: number | undefined;
 
     const buildAttributionControl = (offline: boolean): AttributionControl =>
       new AttributionControl({
@@ -294,116 +363,6 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
       map.addControl(activeAttribution, 'bottom-left');
     };
 
-    const mountMap = (initialStyle: StyleSpecification): MapLibreMap | null => {
-      if (cancelled) {
-        return null;
-      }
-      let map: MapLibreMap;
-      try {
-        map = new MapLibreMap({
-          container: host,
-          style: initialStyle,
-          bounds: defaultBounds,
-          fitBoundsOptions: measureFitOptions(false),
-          attributionControl: false,
-          dragRotate: false,
-          pitchWithRotate: false,
-          touchPitch: false,
-          maxPitch: 0,
-          minZoom: 0.6,
-          maxZoom: 12,
-          maxTileCacheSize: 240,
-          renderWorldCopies: true,
-          fadeDuration: 0,
-        });
-      } catch {
-        historicalFailedRef.current = true;
-        setHistoricalMap({ kind: 'failed' });
-        return null;
-      }
-      activeMap = map;
-      replaceAttribution(map, true);
-      mapRef.current = map;
-      host.kinloomMigrationMap = map;
-      map
-        .getCanvas()
-        .setAttribute(
-          'aria-label',
-          siteConfig.site.familyName ? `${siteConfig.site.familyName} migration map` : 'Migration map'
-        );
-
-      const onStyle = (): void => {
-        if (cancelled) {
-          return;
-        }
-        styleLoadedRef.current = true;
-        const darkNow = readResolvedDarkMode();
-        if (typeof map.resize === 'function') {
-          map.resize();
-        }
-        setPeriodBasemap(map, darkNow);
-        if (usingOhmStyleRef.current && !historicalFailedRef.current) {
-          lastAppliedDateRef.current = OVERVIEW_REFERENCE_YEAR;
-          setHistoricalMap({ kind: 'ready' });
-        } else if (historicalFailedRef.current) {
-          setHistoricalMap({ kind: 'failed' });
-        }
-        syncFamilyOverlay(
-          map,
-          overlayRef.current,
-          (id) => {
-            if (!cancelled) {
-              selectStopCallbackRef.current(id);
-            }
-          },
-          darkNow
-        );
-        applyMapThemeToLayers(map, darkNow);
-      };
-
-      const onError = (event: ErrorEvent): void => {
-        if (cancelled || historicalFailedRef.current || !usingOhmStyleRef.current) {
-          return;
-        }
-        if (!event.error?.message?.includes(OHM_STYLE_URL)) {
-          return;
-        }
-        historicalFailedRef.current = true;
-        usingOhmStyleRef.current = false;
-        setHistoricalMap({ kind: 'failed' });
-        replaceAttribution(map, true);
-        window.setTimeout(() => {
-          if (cancelled || mapRef.current !== map) {
-            return;
-          }
-          styleLoadedRef.current = false;
-          map.setStyle(buildPaperStyle(readResolvedDarkMode()));
-        }, 0);
-      };
-
-      const onUserCanvasInteract = (ev: { originalEvent?: unknown }): void => {
-        if (ev.originalEvent && !programmaticMoveRef.current) {
-          window.dispatchEvent(new CustomEvent('kinloom:canvas-interact'));
-        }
-      };
-      map.on('style.load', onStyle);
-      map.on('error', onError);
-      map.on('dragstart', onUserCanvasInteract);
-      map.on('zoomstart', onUserCanvasInteract);
-
-      if (pendingBoundsRef.current) {
-        const bounds = pendingBoundsRef.current;
-        pendingBoundsRef.current = null;
-        programmaticMoveRef.current = true;
-        map.fitBounds(bounds, measureFitOptions(false));
-        window.setTimeout(() => {
-          programmaticMoveRef.current = false;
-        }, 60);
-      }
-
-      return map;
-    };
-
     const initialIsDark = readResolvedDarkMode();
     const unsubscribeTheme = subscribeResolvedDarkMode((isDark) => {
       const map = mapRef.current;
@@ -412,12 +371,116 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
       }
     });
 
-    const mountedMap = mountMap(buildPaperStyle(initialIsDark));
-    if (!mountedMap) {
+    const initialStyle: StyleSpecification = buildPaperStyle(initialIsDark);
+    let mountedMap: MapLibreMap;
+    try {
+      mountedMap = new MapLibreMap({
+        container: host,
+        style: initialStyle,
+        bounds: defaultBounds,
+        fitBoundsOptions: measureFitOptions(false),
+        attributionControl: false,
+        dragRotate: false,
+        pitchWithRotate: false,
+        touchPitch: false,
+        maxPitch: 0,
+        minZoom: 0.6,
+        maxZoom: 12,
+        maxTileCacheSize: 240,
+        renderWorldCopies: true,
+        fadeDuration: 0,
+      });
+    } catch {
+      historicalFailedRef.current = true;
+      setHistoricalMap({ kind: 'failed' });
       return (): void => {
         cancelled = true;
         unsubscribeTheme();
       };
+    }
+
+    replaceAttribution(mountedMap, true);
+    mapRef.current = mountedMap;
+    host.kinloomMigrationMap = mountedMap;
+    mountedMap
+      .getCanvas()
+      .setAttribute(
+        'aria-label',
+        siteConfig.site.familyName ? `${siteConfig.site.familyName} migration map` : 'Migration map'
+      );
+
+    const onStyle = (): void => {
+      if (cancelled) {
+        return;
+      }
+      styleLoadedRef.current = true;
+      const darkNow = readResolvedDarkMode();
+      if (typeof mountedMap.resize === 'function') {
+        mountedMap.resize();
+      }
+      setPeriodBasemap(mountedMap, darkNow);
+      if (usingOhmStyleRef.current && !historicalFailedRef.current) {
+        lastAppliedDateRef.current = OVERVIEW_REFERENCE_YEAR;
+        setHistoricalMap({ kind: 'ready' });
+      } else if (historicalFailedRef.current) {
+        setHistoricalMap({ kind: 'failed' });
+      }
+      syncFamilyOverlay(
+        mountedMap,
+        overlayRef.current,
+        (id) => {
+          if (!cancelled) {
+            selectStopCallbackRef.current(id);
+          }
+        },
+        darkNow
+      );
+      applyMapThemeToLayers(mountedMap, darkNow);
+    };
+
+    const onError = (event: ErrorEvent): void => {
+      if (cancelled || historicalFailedRef.current || !usingOhmStyleRef.current) {
+        return;
+      }
+      if (!event.error?.message?.includes(OHM_STYLE_URL)) {
+        return;
+      }
+      historicalFailedRef.current = true;
+      usingOhmStyleRef.current = false;
+      setHistoricalMap({ kind: 'failed' });
+      replaceAttribution(mountedMap, true);
+      window.clearTimeout(errorFallbackTimer);
+      errorFallbackTimer = window.setTimeout(() => {
+        errorFallbackTimer = undefined;
+        if (cancelled || mapRef.current !== mountedMap) {
+          return;
+        }
+        styleLoadedRef.current = false;
+        mountedMap.setStyle(buildPaperStyle(readResolvedDarkMode()));
+      }, 0);
+    };
+
+    const onUserCanvasInteract = (ev: { originalEvent?: unknown }): void => {
+      if (ev.originalEvent && !programmaticMoveRef.current) {
+        window.dispatchEvent(new CustomEvent('kinloom:canvas-interact'));
+      }
+    };
+
+    mountedMap.on('style.load', onStyle);
+    mountedMap.on('error', onError);
+    mountedMap.on('dragstart', onUserCanvasInteract);
+    mountedMap.on('zoomstart', onUserCanvasInteract);
+
+    if (pendingBoundsRef.current) {
+      const bounds = pendingBoundsRef.current;
+      pendingBoundsRef.current = null;
+      programmaticMoveRef.current = true;
+      mountedMap.fitBounds(bounds, measureFitOptions(false));
+      window.clearTimeout(pendingMoveTimer);
+      pendingMoveTimer = window.setTimeout(() => {
+        pendingMoveTimer = undefined;
+        programmaticMoveRef.current = false;
+      }, 60);
     }
 
     void loadArchivalOhmStyle(OVERVIEW_REFERENCE_YEAR, fetch, initialIsDark)
@@ -451,15 +514,18 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
     return (): void => {
       cancelled = true;
       unsubscribeTheme();
+      window.clearTimeout(errorFallbackTimer);
+      window.clearTimeout(pendingMoveTimer);
+      mountedMap.off('style.load', onStyle);
+      mountedMap.off('error', onError);
+      mountedMap.off('dragstart', onUserCanvasInteract);
+      mountedMap.off('zoomstart', onUserCanvasInteract);
       styleLoadedRef.current = false;
       usingOhmStyleRef.current = false;
       historicalFailedRef.current = false;
       lastAppliedDateRef.current = null;
       delete host.kinloomMigrationMap;
-      if (activeMap) {
-        activeMap.remove();
-        activeMap = null;
-      }
+      mountedMap.remove();
       mapRef.current = null;
     };
   }, [loading, bundle, defaultBounds, siteConfig.site.familyName, measureFitOptions]);
@@ -499,11 +565,11 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !selectedStop || !styleLoadedRef.current) {
-      return;
+      return undefined;
     }
     const canvas = map.getCanvas().getBoundingClientRect();
     if (canvas.width === 0 || canvas.height === 0) {
-      return;
+      return undefined;
     }
     const point = map.project([selectedStop.place.lng, selectedStop.place.lat]);
     const isMobile = window.innerWidth <= 767;
@@ -520,7 +586,7 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
       point.y < marginTop ||
       point.y > canvas.height - marginBottom;
     if (!outOfView) {
-      return;
+      return undefined;
     }
     programmaticMoveRef.current = true;
     map.easeTo({
@@ -528,12 +594,15 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
       padding: measureFitOptions(true, marginBottom).padding,
       duration: playing ? 360 : 220,
     });
-    window.setTimeout(() => {
+    const moveTimer = window.setTimeout(() => {
       programmaticMoveRef.current = false;
     }, 420);
+    return (): void => {
+      window.clearTimeout(moveTimer);
+    };
   }, [selectedStop, playing, drawerExpanded, measureFitOptions]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure map layout when cardSide or historicalMap toggles
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure map layout when historicalMap toggles
   useLayoutEffect(() => {
     const map = mapRef.current;
     const card = cardRef.current;
@@ -557,7 +626,7 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
       return;
     }
     setCardSide((side) => (side === 'right' ? 'left' : 'right'));
-  }, [selectedStop, cardSide, historicalMap]);
+  }, [selectedStop, historicalMap]);
 
   useEffect(() => {
     if (!bundle) {
@@ -616,7 +685,6 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
     setSelectedStopId,
   ]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: fit map camera only when filter selection changes
   useEffect(() => {
     const key = `${selectedPersonId}:${selectedEraId}`;
     if (prevFilterKeyRef.current === key) {
@@ -636,74 +704,26 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
     }
     const bounds = computeAntimeridianSafeBounds(stops, siteConfig.mapDefaults) ?? defaultBounds;
     fitCameraBounds(bounds, selectedStopId !== null);
-  }, [selectedPersonId, selectedEraId]);
+  }, [
+    selectedPersonId,
+    selectedEraId,
+    onCanvasSelectStop,
+    stops,
+    setPlaying,
+    setStepIndex,
+    setDrawerExpanded,
+    setSelectedStopId,
+    siteConfig.mapDefaults,
+    defaultBounds,
+    fitCameraBounds,
+    selectedStopId,
+  ]);
 
   useEffect(() => {
     if (!playing || stops.length === 0) {
       return undefined;
     }
-    let cancelled = false;
-    let tickTimer: number | null = null;
-    let renderFallbackTimer: number | null = null;
-    let activeRenderListener: (() => void) | null = null;
-
-    const waitForNextTick = (): void => {
-      if (cancelled) {
-        return;
-      }
-      const scheduleAdvance = (): void => {
-        if (cancelled) {
-          return;
-        }
-        tickTimer = window.setTimeout(() => {
-          if (cancelled) {
-            return;
-          }
-          const next = journeyTick(journeyRef.current, [...stopIdsRef.current]);
-          applyJourney(next, { replaceUrl: true });
-          if (next.playing) {
-            waitForNextTick();
-          }
-        }, 950);
-      };
-
-      const map = mapRef.current;
-      if (!map) {
-        scheduleAdvance();
-        return;
-      }
-      let fired = false;
-      const onReady = (): void => {
-        if (fired || cancelled) {
-          return;
-        }
-        fired = true;
-        activeRenderListener = null;
-        if (renderFallbackTimer !== null) {
-          window.clearTimeout(renderFallbackTimer);
-          renderFallbackTimer = null;
-        }
-        scheduleAdvance();
-      };
-      activeRenderListener = onReady;
-      map.once('render', onReady);
-      renderFallbackTimer = window.setTimeout(onReady, 350);
-    };
-
-    waitForNextTick();
-    return (): void => {
-      cancelled = true;
-      const map = mapRef.current;
-      if (map && activeRenderListener) {
-        map.off('render', activeRenderListener);
-      }
-      if (tickTimer !== null) {
-        window.clearTimeout(tickTimer);
-      }
-      if (renderFallbackTimer !== null) {
-        window.clearTimeout(renderFallbackTimer);
-      }
-    };
+    return startJourneyPlaybackLoop({ mapRef, journeyRef, stopIdsRef, applyJourney });
   }, [playing, stops.length, applyJourney]);
 
   useEffect(() => {

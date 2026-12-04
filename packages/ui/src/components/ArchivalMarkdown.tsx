@@ -77,6 +77,20 @@ export const ArchivalMarkdown: React.FC<ArchivalMarkdownProps> = ({
     readableSourceIdsProp ?? archiveData?.readableSourceIds ?? EMPTY_READABLE_IDS;
   const [hoveredSourceId, setHoveredSourceId] = useState<string | null>(null);
   const blocks = useMemo(() => parseMarkdownBlocks(markdown), [markdown]);
+  const keyedBlocks = useMemo(() => {
+    const seen = new Map<string, number>();
+    return blocks.map((block) => {
+      const raw =
+        block.kind === 'list' ? `${block.ordered ? 'ol' : 'ul'}:${block.items.join('\n')}` : block.text;
+      const base = `${block.kind}:${raw.slice(0, 64)}:${raw.length}`;
+      const count = seen.get(base) ?? 0;
+      seen.set(base, count + 1);
+      return {
+        block,
+        key: count === 0 ? base : `${base}#${count}`,
+      };
+    });
+  }, [blocks]);
   const extractedCitations = useMemo(
     () => (sourcesById ? extractNarrativeCitations(markdown, { knownSourceIds: sourcesById }) : null),
     [markdown, sourcesById]
@@ -271,13 +285,12 @@ export const ArchivalMarkdown: React.FC<ArchivalMarkdownProps> = ({
 
   return (
     <div className={cx(markdownStyles, className ? `archival-markdown ${className}` : 'archival-markdown')}>
-      {blocks.map((block, idx) => {
-        const blockKey = `b-${idx}`;
+      {keyedBlocks.map(({ block, key: blockKey }, idx) => {
         const content = renderBlockContent(block, blockKey);
         if (!partitionedMarginalia) {
           return <div key={blockKey}>{content}</div>;
         }
-        const isLastBlock = idx === blocks.length - 1;
+        const isLastBlock = idx === keyedBlocks.length - 1;
         const rowCitations: readonly FolioMarginaliaCitation[] = isLastBlock
           ? [...(partitionedMarginalia.byBlockIndex[idx] ?? []), ...partitionedMarginalia.trailingCitations]
           : (partitionedMarginalia.byBlockIndex[idx] ?? []);

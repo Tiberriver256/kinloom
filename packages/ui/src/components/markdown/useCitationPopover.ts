@@ -26,7 +26,7 @@ export interface CitationPopoverController {
   handleTriggerLeave: (occurrenceKey: string) => void;
   handleTriggerFocus: (payload: InlineCitationPayload, anchorEl: HTMLButtonElement) => void;
   handleTriggerBlur: (event: React.FocusEvent<HTMLButtonElement>) => void;
-  handlePopoverBlur: (event: React.FocusEvent<HTMLDivElement>) => void;
+  handlePopoverBlur: (event: React.FocusEvent<HTMLElement>) => void;
   handleTriggerClick: (payload: InlineCitationPayload, anchorEl: HTMLButtonElement) => void;
 }
 
@@ -167,7 +167,7 @@ export function useCitationPopover(): CitationPopoverController {
   );
 
   const handlePopoverBlur = useCallback(
-    (event: React.FocusEvent<HTMLDivElement>) => {
+    (event: React.FocusEvent<HTMLElement>) => {
       handleFocusLeavingSurface(event.relatedTarget);
     },
     [handleFocusLeavingSurface]

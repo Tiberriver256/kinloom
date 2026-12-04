@@ -392,8 +392,14 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
   familyLabel,
   onSelectPerson,
 }) => {
-  const [hoveredPersonId, setHoveredPersonId] = useState<string | null>(null);
-  const [focusedPersonId, setFocusedPersonId] = useState<string | null>(null);
+  const [hoverPreview, setHoverPreview] = useState<{
+    readonly personId: string;
+    readonly selectionKey: string | null;
+  } | null>(null);
+  const [focusPreview, setFocusPreview] = useState<{
+    readonly personId: string;
+    readonly selectionKey: string | null;
+  } | null>(null);
   const [zoomMode, setZoomMode] = useState<LoomZoomMode>(getInitialLoomZoomMode);
   const [zoomScale, setZoomScale] = useState<number>(1);
   const [isCompactViewport, setIsCompactViewport] = useState<boolean>(getIsCompactLoomViewport);
@@ -404,11 +410,10 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
   const pointerInteractionRef = useRef<boolean>(false);
   const pinchStateRef = useRef<{ initialDist: number; initialScale: number } | null>(null);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset transient hover/focus preview whenever selection changes
-  useEffect(() => {
-    setHoveredPersonId(null);
-    setFocusedPersonId(null);
-  }, [selectedPersonId]);
+  const hoveredPersonId =
+    hoverPreview && hoverPreview.selectionKey === selectedPersonId ? hoverPreview.personId : null;
+  const focusedPersonId =
+    focusPreview && focusPreview.selectionKey === selectedPersonId ? focusPreview.personId : null;
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -457,9 +462,11 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
 
   const spotlight = useMemo(() => computeKinshipLoomSpotlight(model, activeTraceId), [model, activeTraceId]);
 
+  const nodeById = useMemo(() => new Map(layout.nodes.map((n) => [n.person.id, n])), [layout.nodes]);
+
   const activeTracePerson = useMemo(
-    () => (activeTraceId ? (layout.nodes.find((n) => n.person.id === activeTraceId)?.person ?? null) : null),
-    [layout.nodes, activeTraceId]
+    () => (activeTraceId ? (nodeById.get(activeTraceId)?.person ?? null) : null),
+    [nodeById, activeTraceId]
   );
 
   const focalPersonId = useMemo(() => {
@@ -598,23 +605,29 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
     nodeRefs.current[index] = el;
   }, []);
 
-  const handleHoverStart = useCallback((personId: string): void => {
-    setHoveredPersonId(personId);
-  }, []);
+  const handleHoverStart = useCallback(
+    (personId: string): void => {
+      setHoverPreview({ personId, selectionKey: selectedPersonId });
+    },
+    [selectedPersonId]
+  );
 
   const handleHoverEnd = useCallback((personId: string): void => {
-    setHoveredPersonId((cur) => (cur === personId ? null : cur));
+    setHoverPreview((cur) => (cur?.personId === personId ? null : cur));
   }, []);
 
-  const handleFocusStart = useCallback((personId: string): void => {
-    if (pointerInteractionRef.current) {
-      return;
-    }
-    setFocusedPersonId(personId);
-  }, []);
+  const handleFocusStart = useCallback(
+    (personId: string): void => {
+      if (pointerInteractionRef.current) {
+        return;
+      }
+      setFocusPreview({ personId, selectionKey: selectedPersonId });
+    },
+    [selectedPersonId]
+  );
 
   const handleFocusEnd = useCallback((personId: string): void => {
-    setFocusedPersonId((cur) => (cur === personId ? null : cur));
+    setFocusPreview((cur) => (cur?.personId === personId ? null : cur));
   }, []);
 
   const handleNodeFallbackClick = useCallback(
@@ -658,8 +671,8 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
         }
       }
       if (nearestNode) {
-        setHoveredPersonId(null);
-        setFocusedPersonId(null);
+        setHoverPreview(null);
+        setFocusPreview(null);
         onSelectPerson(nearestNode.person, false);
         return;
       }
@@ -672,7 +685,7 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
           clickSvgY >= placement.boxY - 4 &&
           clickSvgY <= placement.boxY + placement.height + 4
         ) {
-          const matched = layout.nodes.find((n) => n.person.id === pid);
+          const matched = nodeById.get(pid);
           if (matched) {
             onSelectPerson(matched.person, false);
             return;
@@ -680,7 +693,7 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
         }
       }
     },
-    [layout.nodes, layout.width, layout.height, labelPlacements, onSelectPerson]
+    [layout.nodes, nodeById, layout.width, layout.height, labelPlacements, onSelectPerson]
   );
 
   const handleNodeKeyDown = useCallback(
@@ -697,8 +710,8 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
         const prevIdx = (index - 1 + layout.nodes.length) % layout.nodes.length;
         nodeRefs.current[prevIdx]?.focus();
       } else if (e.key === 'Escape') {
-        setHoveredPersonId(null);
-        setFocusedPersonId(null);
+        setHoverPreview(null);
+        setFocusPreview(null);
       }
     },
     [layout.nodes.length, onSelectPerson]
@@ -715,14 +728,8 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
   }, []);
 
   const handleToggleFit = useCallback(() => {
-    setZoomMode((cur) => {
-      if (cur === 'fit') {
-        setZoomScale(1);
-        return 'auto';
-      }
-      setZoomScale(1);
-      return 'fit';
-    });
+    setZoomScale(1);
+    setZoomMode((cur) => (cur === 'fit' ? 'auto' : 'fit'));
   }, []);
 
   const hasSpotlight = spotlight !== null;

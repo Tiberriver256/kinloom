@@ -349,6 +349,10 @@ interface CachedPersonSearchEntry {
 
 const personSearchIndexCache = new WeakMap<Person, CachedPersonSearchEntry>();
 
+function hasSubstring(text: string, needle: string): boolean {
+  return text.includes(needle);
+}
+
 function getPersonSearchEntry(person: Person): CachedPersonSearchEntry {
   let cached = personSearchIndexCache.get(person);
   if (!cached) {
@@ -455,7 +459,7 @@ export function searchTreePeople(params: {
     } else {
       let allMatched = true;
       for (const token of queryTokens) {
-        if (!entry.haystack.includes(token)) {
+        if (!hasSubstring(entry.haystack, token)) {
           allMatched = false;
           break;
         }

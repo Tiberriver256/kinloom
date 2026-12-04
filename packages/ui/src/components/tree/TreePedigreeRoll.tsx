@@ -258,10 +258,10 @@ const UnionAttachments: React.FC<UnionAttachmentsProps> = ({
               </button>
 
               {union.isExpanded && hangingChildren.length > 0 && (
-                <div
+                <ul
                   className={cx(pedigreeRollStyles, 'tree-hanging-grid')}
-                  role="list"
                   aria-label={KINLOOM_VOCABULARY.tree.otherSiblingsAria}
+                  style={{ listStyle: 'none', margin: 0, paddingInline: 0, paddingBottom: 0 }}
                 >
                   {hangingChildren.map((sibling) => {
                     const rawThumb = personThumbMap.get(sibling.id) || sibling.portrait_url;
@@ -274,11 +274,7 @@ const UnionAttachments: React.FC<UnionAttachmentsProps> = ({
                         ? `m. ${siblingSpouses[0]}${siblingSpouses.length > 1 ? ` (+${siblingSpouses.length - 1})` : ''}`
                         : undefined;
                     return (
-                      <div
-                        key={sibling.id}
-                        className={cx(pedigreeRollStyles, 'tree-hanging-grid-item')}
-                        role="listitem"
-                      >
+                      <li key={sibling.id} className={cx(pedigreeRollStyles, 'tree-hanging-grid-item')}>
                         <RollPersonCard
                           person={sibling}
                           isDirect={false}
@@ -289,10 +285,10 @@ const UnionAttachments: React.FC<UnionAttachmentsProps> = ({
                           spouseLabel={spouseLabel}
                           onSelect={onSelectPerson}
                         />
-                      </div>
+                      </li>
                     );
                   })}
-                </div>
+                </ul>
               )}
             </div>
           );

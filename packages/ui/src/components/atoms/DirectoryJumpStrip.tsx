@@ -297,17 +297,15 @@ export const DirectoryJumpStrip: React.FC<DirectoryJumpStripProps> = ({
   const firstItemId = items[0]?.id ?? null;
   const lastItemId = items.at(-1)?.id ?? null;
 
-  const [activeId, setActiveId] = useState<string | null>(firstItemId);
+  const [selectedActiveId, setActiveId] = useState<string | null>(firstItemId);
   const [isStuck, setIsStuck] = useState(false);
 
-  useEffect(() => {
-    setActiveId((current) => {
-      if (current && items.some((item) => item.id === current)) {
-        return current;
-      }
-      return firstItemId;
-    });
-  }, [items, firstItemId]);
+  const activeId = useMemo(() => {
+    if (selectedActiveId && items.some((item) => item.id === selectedActiveId)) {
+      return selectedActiveId;
+    }
+    return firstItemId;
+  }, [selectedActiveId, items, firstItemId]);
 
   useHorizontalScrollFade(navRef, navKey && firstItemId && lastItemId ? navKey : '');
 

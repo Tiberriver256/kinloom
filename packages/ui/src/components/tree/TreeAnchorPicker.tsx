@@ -1,6 +1,6 @@
 import type { Person } from '@kinloom/core';
 import type React from 'react';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react';
 import type { TreeSearchCandidate } from '../../lib/archivalTreeModel.js';
 import { cx } from '../../lib/cx.js';
 import { searchNavNext, searchNavPrev, searchNavReset } from '../../lib/searchNavigation.js';
@@ -48,9 +48,13 @@ export const TreeAnchorPicker: React.FC<TreeAnchorPickerProps> = ({
     setActiveIdx(searchNavReset());
   }
 
-  useEffect(() => {
-    onOpenChange?.(isOpen);
-  }, [isOpen, onOpenChange]);
+  const setOpenState = useCallback(
+    (nextOpen: boolean): void => {
+      setIsOpen(nextOpen);
+      onOpenChange?.(nextOpen);
+    },
+    [onOpenChange]
+  );
 
   const clampedActiveIdx = useMemo(() => {
     if (candidates.length === 0) {
@@ -58,6 +62,10 @@ export const TreeAnchorPicker: React.FC<TreeAnchorPickerProps> = ({
     }
     return Math.max(0, Math.min(activeIdx, candidates.length - 1));
   }, [activeIdx, candidates.length]);
+
+  const closeFromEffect = useEffectEvent((): void => {
+    setOpenState(false);
+  });
 
   useEffect(() => {
     if (!isOpen) {
@@ -69,14 +77,14 @@ export const TreeAnchorPicker: React.FC<TreeAnchorPickerProps> = ({
 
     const onPointerDown = (e: MouseEvent): void => {
       if (containerRef.current && e.target instanceof Node && !containerRef.current.contains(e.target)) {
-        setIsOpen(false);
+        closeFromEffect();
       }
     };
     const onKeyDown = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        setIsOpen(false);
+        closeFromEffect();
         triggerRef.current?.focus();
       }
     };
@@ -95,14 +103,14 @@ export const TreeAnchorPicker: React.FC<TreeAnchorPickerProps> = ({
   const commitAnchor = (person: Person): void => {
     onSelectAnchor(person);
     onQueryChange('');
-    setIsOpen(false);
+    setOpenState(false);
     triggerRef.current?.focus();
   };
 
   const commitReset = (): void => {
     onResetAnchor();
     onQueryChange('');
-    setIsOpen(false);
+    setOpenState(false);
     triggerRef.current?.focus();
   };
 
@@ -122,7 +130,7 @@ export const TreeAnchorPicker: React.FC<TreeAnchorPickerProps> = ({
       if (query.length > 0) {
         onQueryChange('');
       } else {
-        setIsOpen(false);
+        setOpenState(false);
         triggerRef.current?.focus();
       }
     }
@@ -161,7 +169,7 @@ export const TreeAnchorPicker: React.FC<TreeAnchorPickerProps> = ({
           aria-controls={isOpen ? popoverId : undefined}
           aria-label={triggerAriaLabel}
           onClick={() => {
-            setIsOpen((prev) => !prev);
+            setOpenState(!isOpen);
           }}
         >
           <span className={cx(treeToolbarStyles, 'tree-anchor-trigger-label')}>
@@ -193,11 +201,12 @@ export const TreeAnchorPicker: React.FC<TreeAnchorPickerProps> = ({
       </div>
 
       {isOpen && (
-        <div
+        <dialog
           id={popoverId}
-          role="dialog"
+          open
           aria-label="Select focal person to trace ancestors from"
           className={cx(treeToolbarStyles, 'tree-search-popover tree-anchor-popover')}
+          style={{ padding: 0, margin: 0, color: 'inherit' }}
         >
           <div className={cx(treeToolbarStyles, 'tree-anchor-popover-header')}>
             <label htmlFor={inputId} className={'visually-hidden'}>
@@ -340,7 +349,7 @@ export const TreeAnchorPicker: React.FC<TreeAnchorPickerProps> = ({
               })
             )}
           </div>
-        </div>
+        </dialog>
       )}
     </div>
   );

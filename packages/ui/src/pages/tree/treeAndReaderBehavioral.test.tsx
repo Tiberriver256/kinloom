@@ -214,7 +214,9 @@ const OpenReaderOnMount: React.FC<{ sourceId?: string }> = ({ sourceId = 'src_bo
 
 const LocationSearchProbe: React.FC<{ readonly onSearch: (search: string) => void }> = ({ onSearch }) => {
   const loc = useLocation();
-  onSearch(loc.search);
+  useEffect(() => {
+    onSearch(loc.search);
+  }, [loc.search, onSearch]);
   return null;
 };
 

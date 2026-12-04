@@ -106,8 +106,18 @@ export const PronunciationBadge: React.FC<PronunciationBadgeProps> = ({
   className,
 }) => {
   const [playing, setPlaying] = useState(false);
-  const [selectedVariantIdx, setSelectedVariantIdx] = useState<number | null>(null);
-  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [interactionState, setInteractionState] = useState<{
+    pronunciation: PronunciationBadgeData | null | undefined;
+    selectedVariantIdx: number | null;
+    detailsOpen: boolean;
+  }>({
+    pronunciation,
+    selectedVariantIdx: null,
+    detailsOpen: false,
+  });
+  const isCurrentPronunciation = interactionState.pronunciation === pronunciation;
+  const selectedVariantIdx = isCurrentPronunciation ? interactionState.selectedVariantIdx : null;
+  const detailsOpen = isCurrentPronunciation ? interactionState.detailsOpen : false;
   const detailsId = useId();
   const stopSelfRef = useRef<(() => void) | null>(null);
 
@@ -120,12 +130,6 @@ export const PronunciationBadge: React.FC<PronunciationBadgeProps> = ({
     selectedVariantIdx !== null && selectedVariantIdx < variants.length ? selectedVariantIdx : null;
   const activeEntry: Pronunciation | PronunciationVariant | null | undefined =
     effectiveVariantIdx !== null ? variants[effectiveVariantIdx] : pronunciation;
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset audio playback and disclosure when pronunciation entry changes
-  useEffect(() => {
-    setSelectedVariantIdx(null);
-    setDetailsOpen(false);
-  }, [pronunciation]);
 
   useEffect(() => {
     return (): void => {
@@ -296,7 +300,11 @@ export const PronunciationBadge: React.FC<PronunciationBadgeProps> = ({
             aria-controls={detailsId}
             onClick={(e) => {
               e.stopPropagation();
-              setDetailsOpen((open) => !open);
+              setInteractionState((prev) => ({
+                pronunciation,
+                selectedVariantIdx: prev.pronunciation === pronunciation ? prev.selectedVariantIdx : null,
+                detailsOpen: prev.pronunciation === pronunciation ? !prev.detailsOpen : true,
+              }));
             }}
           >
             <span>Pronunciation details</span>
@@ -361,30 +369,53 @@ export const PronunciationBadge: React.FC<PronunciationBadgeProps> = ({
                 onClick={(e) => {
                   e.stopPropagation();
                   stopActivePronunciation();
-                  setSelectedVariantIdx(null);
+                  setInteractionState((prev) => ({
+                    pronunciation,
+                    selectedVariantIdx: null,
+                    detailsOpen: prev.pronunciation === pronunciation ? prev.detailsOpen : false,
+                  }));
                 }}
               >
                 {primaryVariantLabel}
               </button>
-              {variants.map((variant, idx) => (
-                <button
-                  // biome-ignore lint/suspicious/noArrayIndexKey: variant labels may repeat across locales
-                  key={`${variant.label}-${idx}`}
-                  type="button"
-                  className={cx(
-                    pronunciationBadgeStyles,
-                    `pronunciation-variant-btn${effectiveVariantIdx === idx ? ' is-active' : ''}`
-                  )}
-                  aria-pressed={effectiveVariantIdx === idx}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    stopActivePronunciation();
-                    setSelectedVariantIdx(idx);
-                  }}
-                >
-                  {variant.label}
-                </button>
-              ))}
+              {(() => {
+                const seenKeys = new Map<string, number>();
+                return variants.map((variant, idx) => {
+                  const baseKey = [
+                    variant.label,
+                    variant.language ?? '',
+                    variant.phonetic ?? '',
+                    variant.ipa ?? '',
+                    variant.audio_url ?? '',
+                    variant.note ?? '',
+                  ].join('|');
+                  const occurrence = seenKeys.get(baseKey) ?? 0;
+                  seenKeys.set(baseKey, occurrence + 1);
+                  const variantKey = occurrence === 0 ? baseKey : `${baseKey}#${occurrence}`;
+                  return (
+                    <button
+                      key={variantKey}
+                      type="button"
+                      className={cx(
+                        pronunciationBadgeStyles,
+                        `pronunciation-variant-btn${effectiveVariantIdx === idx ? ' is-active' : ''}`
+                      )}
+                      aria-pressed={effectiveVariantIdx === idx}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        stopActivePronunciation();
+                        setInteractionState((prev) => ({
+                          pronunciation,
+                          selectedVariantIdx: idx,
+                          detailsOpen: prev.pronunciation === pronunciation ? prev.detailsOpen : false,
+                        }));
+                      }}
+                    >
+                      {variant.label}
+                    </button>
+                  );
+                });
+              })()}
             </span>
           )}
         </span>

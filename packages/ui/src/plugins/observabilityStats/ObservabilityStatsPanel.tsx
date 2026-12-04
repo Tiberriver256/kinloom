@@ -95,94 +95,29 @@ function format30dComparativeMeta(views30d: number, viewsAllTime: number): strin
   return `${paceStr} · ${sharePct.toFixed(1)}% of all-time`;
 }
 
-const RouterSyncedObservabilityUrlBridge: React.FC<{
-  readonly defaultWindow: UiObservabilityStatsWindow;
-  readonly onSyncFromUrl: (win: UiObservabilityStatsWindow, cat: TopPagesCategoryFilter) => void;
-  readonly registerUrlWriter: (
-    writer: (nextWin: UiObservabilityStatsWindow, nextCat: TopPagesCategoryFilter) => void
-  ) => void;
-}> = ({ defaultWindow, onSyncFromUrl, registerUrlWriter }) => {
-  const location = useLocation();
-  const navigate = useNavigate();
+interface ObservabilityStatsPanelContentProps {
+  readonly activeWindow: UiObservabilityStatsWindow;
+  readonly categoryFilter: TopPagesCategoryFilter;
+  readonly onSelectWindow: (nextWin: UiObservabilityStatsWindow) => void;
+  readonly onSelectCategory: (nextCat: TopPagesCategoryFilter) => void;
+}
 
-  useEffect(() => {
-    const params = new URLSearchParams(location.search);
-    onSyncFromUrl(
-      parseObsWindowParam(params.get('obsWin'), defaultWindow),
-      parseObsCatParam(params.get('obsCat'))
-    );
-  }, [location.search, defaultWindow, onSyncFromUrl]);
-
-  useEffect(() => {
-    registerUrlWriter((nextWin, nextCat) => {
-      const next = new URLSearchParams(location.search);
-      if (nextWin === defaultWindow) {
-        next.delete('obsWin');
-      } else {
-        next.set('obsWin', nextWin);
-      }
-      if (nextCat === 'all') {
-        next.delete('obsCat');
-      } else {
-        next.set('obsCat', nextCat);
-      }
-      const nextSearch = next.toString();
-      navigate(
-        {
-          pathname: location.pathname,
-          search: nextSearch ? `?${nextSearch}` : '',
-          hash: location.hash,
-        },
-        { replace: true }
-      );
-    });
-  }, [defaultWindow, location.hash, location.pathname, location.search, navigate, registerUrlWriter]);
-
-  return null;
-};
-
-export const ObservabilityStatsPanel: React.FC = () => {
-  const { client, defaultWindow, setShowPublicBadges } = useObservabilityStatsContext();
+const ObservabilityStatsPanelContent: React.FC<ObservabilityStatsPanelContentProps> = ({
+  activeWindow,
+  categoryFilter,
+  onSelectWindow: handleSelectWindow,
+  onSelectCategory: handleSelectCategory,
+}) => {
+  const { client, setShowPublicBadges } = useObservabilityStatsContext();
   const { subscribePluginSettings, notifyPluginSettingsUpdated } = useKinloomPlugins();
-  const inRouter = useInRouterContext();
   const idPrefix = useId();
 
-  const [activeWindow, setActiveWindow] = useState<UiObservabilityStatsWindow>(defaultWindow);
-  const [categoryFilter, setCategoryFilter] = useState<TopPagesCategoryFilter>('all');
-  const [urlWriter, setUrlWriter] = useState<
-    ((win: UiObservabilityStatsWindow, cat: TopPagesCategoryFilter) => void) | null
-  >(null);
   const [stats, setStats] = useState<UiAdminObservabilityStats | null>(null);
   const [endpointDisabled, setEndpointDisabled] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [toggling, setToggling] = useState<boolean>(false);
   const [toggleFeedback, setToggleFeedback] = useState<ToggleFeedback>({ kind: 'idle' });
-
-  const handleSyncFromUrl = useCallback(
-    (win: UiObservabilityStatsWindow, cat: TopPagesCategoryFilter): void => {
-      setActiveWindow(win);
-      setCategoryFilter(cat);
-    },
-    []
-  );
-
-  const registerUrlWriter = useCallback(
-    (writer: (win: UiObservabilityStatsWindow, cat: TopPagesCategoryFilter) => void): void => {
-      setUrlWriter(() => writer);
-    },
-    []
-  );
-
-  const handleSelectWindow = (nextWin: UiObservabilityStatsWindow): void => {
-    setActiveWindow(nextWin);
-    urlWriter?.(nextWin, categoryFilter);
-  };
-
-  const handleSelectCategory = (nextCat: TopPagesCategoryFilter): void => {
-    setCategoryFilter(nextCat);
-    urlWriter?.(activeWindow, nextCat);
-  };
 
   const loadStats = useCallback(
     async (win: UiObservabilityStatsWindow, signal?: AbortSignal): Promise<void> => {
@@ -207,9 +142,7 @@ export const ObservabilityStatsPanel: React.FC = () => {
         }
         setError(err instanceof Error ? err.message : String(err));
       } finally {
-        if (!signal?.aborted) {
-          setLoading(false);
-        }
+        setLoading((current) => (signal?.aborted ? current : false));
       }
     },
     [client, setShowPublicBadges]
@@ -305,13 +238,6 @@ export const ObservabilityStatsPanel: React.FC = () => {
       aria-labelledby={headingId}
       data-testid="admin-observability-stats"
     >
-      {inRouter && (
-        <RouterSyncedObservabilityUrlBridge
-          defaultWindow={defaultWindow}
-          onSyncFromUrl={handleSyncFromUrl}
-          registerUrlWriter={registerUrlWriter}
-        />
-      )}
       <div className={cx(styles, 'obs-header')}>
         <div className={cx(styles, 'obs-header-copy')}>
           <h2 id={headingId} className={cx(wikiPanelStyles, 'wiki-section-title')}>
@@ -689,4 +615,93 @@ export const ObservabilityStatsPanel: React.FC = () => {
       )}
     </section>
   );
+};
+
+const RouterObservabilityStatsPanel: React.FC<{
+  readonly defaultWindow: UiObservabilityStatsWindow;
+}> = ({ defaultWindow }) => {
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  const { activeWindow, categoryFilter } = useMemo(() => {
+    const params = new URLSearchParams(location.search);
+    return {
+      activeWindow: parseObsWindowParam(params.get('obsWin'), defaultWindow),
+      categoryFilter: parseObsCatParam(params.get('obsCat')),
+    };
+  }, [location.search, defaultWindow]);
+
+  const writeUrl = useCallback(
+    (nextWin: UiObservabilityStatsWindow, nextCat: TopPagesCategoryFilter): void => {
+      const next = new URLSearchParams(location.search);
+      if (nextWin === defaultWindow) {
+        next.delete('obsWin');
+      } else {
+        next.set('obsWin', nextWin);
+      }
+      if (nextCat === 'all') {
+        next.delete('obsCat');
+      } else {
+        next.set('obsCat', nextCat);
+      }
+      const nextSearch = next.toString();
+      navigate(
+        {
+          pathname: location.pathname,
+          search: nextSearch ? `?${nextSearch}` : '',
+          hash: location.hash,
+        },
+        { replace: true }
+      );
+    },
+    [defaultWindow, location.hash, location.pathname, location.search, navigate]
+  );
+
+  const handleSelectWindow = useCallback(
+    (nextWin: UiObservabilityStatsWindow): void => {
+      writeUrl(nextWin, categoryFilter);
+    },
+    [writeUrl, categoryFilter]
+  );
+
+  const handleSelectCategory = useCallback(
+    (nextCat: TopPagesCategoryFilter): void => {
+      writeUrl(activeWindow, nextCat);
+    },
+    [writeUrl, activeWindow]
+  );
+
+  return (
+    <ObservabilityStatsPanelContent
+      activeWindow={activeWindow}
+      categoryFilter={categoryFilter}
+      onSelectWindow={handleSelectWindow}
+      onSelectCategory={handleSelectCategory}
+    />
+  );
+};
+
+const StandaloneObservabilityStatsPanel: React.FC<{
+  readonly defaultWindow: UiObservabilityStatsWindow;
+}> = ({ defaultWindow }) => {
+  const [activeWindow, setActiveWindow] = useState<UiObservabilityStatsWindow>(defaultWindow);
+  const [categoryFilter, setCategoryFilter] = useState<TopPagesCategoryFilter>('all');
+
+  return (
+    <ObservabilityStatsPanelContent
+      activeWindow={activeWindow}
+      categoryFilter={categoryFilter}
+      onSelectWindow={setActiveWindow}
+      onSelectCategory={setCategoryFilter}
+    />
+  );
+};
+
+export const ObservabilityStatsPanel: React.FC = () => {
+  const { defaultWindow } = useObservabilityStatsContext();
+  const inRouter = useInRouterContext();
+  if (inRouter) {
+    return <RouterObservabilityStatsPanel defaultWindow={defaultWindow} />;
+  }
+  return <StandaloneObservabilityStatsPanel defaultWindow={defaultWindow} />;
 };

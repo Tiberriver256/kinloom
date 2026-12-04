@@ -1,6 +1,6 @@
 import type { MediaItem } from '@kinloom/core';
 import type React from 'react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { cx } from '../lib/cx.js';
 import { buildNarrativeAudioDownload } from '../lib/narrativeAudioDownload.js';
@@ -171,24 +171,22 @@ const ArchivalAudioPlayer: React.FC<ArchivalAudioPlayerProps> = ({
   const activePointerIdRef = useRef<number | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
-  const [duration, setDuration] = useState<number>(
+  const initialDuration =
     media.duration_seconds !== undefined && media.duration_seconds !== null && media.duration_seconds > 0
       ? media.duration_seconds
-      : 0
-  );
+      : 0;
+  const [duration, setDuration] = useState<number>(initialDuration);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
+  const [prevDurationProp, setPrevDurationProp] = useState(media.duration_seconds);
 
-  useEffect(() => {
+  if (media.duration_seconds !== prevDurationProp) {
+    setPrevDurationProp(media.duration_seconds);
     setIsPlaying(false);
     setCurrentTime(0);
-    setDuration(
-      media.duration_seconds !== undefined && media.duration_seconds !== null && media.duration_seconds > 0
-        ? media.duration_seconds
-        : 0
-    );
+    setDuration(initialDuration);
     setPlaybackError(null);
-  }, [media.duration_seconds]);
+  }
 
   const seekToSeconds = useCallback(
     (nextSeconds: number) => {
@@ -220,15 +218,13 @@ const ArchivalAudioPlayer: React.FC<ArchivalAudioPlayerProps> = ({
   }, [isPlaying, playbackRate]);
 
   const cycleSpeed = useCallback(() => {
-    setPlaybackRate((prev) => {
-      const idx = AUDIO_SPEEDS.indexOf(prev);
-      const next = AUDIO_SPEEDS[(idx + 1) % AUDIO_SPEEDS.length] ?? 1;
-      if (audioRef.current) {
-        audioRef.current.playbackRate = next;
-      }
-      return next;
-    });
-  }, []);
+    const idx = AUDIO_SPEEDS.indexOf(playbackRate);
+    const next = AUDIO_SPEEDS[(idx + 1) % AUDIO_SPEEDS.length] ?? 1;
+    if (audioRef.current) {
+      audioRef.current.playbackRate = next;
+    }
+    setPlaybackRate(next);
+  }, [playbackRate]);
 
   const totalSec = duration > 0 ? duration : (media.duration_seconds ?? 0);
   const pct = totalSec > 0 ? Math.min(100, (currentTime / totalSec) * 100) : 0;
@@ -527,6 +523,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
         <iframe
           title={media.caption}
           src={src}
+          sandbox="allow-same-origin"
           className={cx(mediaGalleryStyles, 'media-player-pdf-frame')}
         />
         <div className={cx(mediaGalleryStyles, 'media-player-meta')}>

@@ -31,7 +31,8 @@
     "tutorials:render": "node tools/tutorials-video/src/renderTutorials.ts",
     "tokens:sync": "node scripts/sync-tokens.mjs",
     "check:tokens": "node scripts/sync-tokens.mjs --check",
-    "check:prose": "node scripts/check-prose.mjs"
+    "check:prose": "node scripts/check-prose.mjs",
+    "check:react": "react-doctor . -y --no-supply-chain --no-telemetry --blocking warning"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
@@ -46,6 +47,7 @@
     "@vitest/coverage-v8": "^5.1.2",
     "fast-check": "^4.11.0",
     "jsdom": "^31.0.1",
+    "react-doctor": "^0.9.23",
     "typescript": "^7.0.2",
     "vite": "^8.3.8",
     "vitest": "^5.1.2"

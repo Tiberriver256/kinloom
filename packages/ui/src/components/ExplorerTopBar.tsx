@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useArchiveUi } from '../context/ArchiveUiContext.js';
@@ -149,7 +149,26 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
   const [chapterPickerOpen, setChapterPickerOpen] = useState(false);
   const [signInOpen, setSignInOpen] = useState(false);
   const [shareModalMode, setShareModalMode] = useState<'archive' | 'page' | null>(null);
-  const [topbarHidden, setTopbarHidden] = useState(false);
+  const canvasRouteKey = `${location.pathname}:${String(canvasChromeCollapsible)}`;
+  const canvasRouteKeyRef = useRef(canvasRouteKey);
+  useEffect(() => {
+    canvasRouteKeyRef.current = canvasRouteKey;
+  }, [canvasRouteKey]);
+  const [topbarHiddenState, setTopbarHiddenState] = useState<{ hidden: boolean; routeKey: string }>({
+    hidden: false,
+    routeKey: canvasRouteKey,
+  });
+  const topbarHidden = topbarHiddenState.routeKey === canvasRouteKey ? topbarHiddenState.hidden : false;
+  const setTopbarHidden = useCallback((hidden: boolean) => {
+    const routeKey = canvasRouteKeyRef.current;
+    setTopbarHiddenState((prev) =>
+      prev.hidden === hidden && prev.routeKey === routeKey ? prev : { hidden, routeKey }
+    );
+  }, []);
+  const completedChapterIds = useMemo(
+    () => new Set(onboarding?.state.completed_chapter_ids ?? []),
+    [onboarding?.state.completed_chapter_ids]
+  );
   const [headerFocused, setHeaderFocused] = useState(false);
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth <= MOBILE_TOPBAR_AUTOHIDE_MAX_WIDTH : false
@@ -368,7 +387,7 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
       window.removeEventListener('scroll', scheduleEvaluate);
       window.removeEventListener('resize', scheduleEvaluate);
     };
-  }, []);
+  }, [setTopbarHidden]);
 
   useIsomorphicLayoutEffect(() => {
     if (typeof document === 'undefined') {
@@ -387,15 +406,6 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
       root.style.setProperty('--topbar-visible-offset', 'var(--topbar-height)');
     };
   }, [effectiveHidden]);
-
-  const prevCanvasRouteKeyRef = useRef(`${location.pathname}:${String(canvasChromeCollapsible)}`);
-  useEffect(() => {
-    const nextKey = `${location.pathname}:${String(canvasChromeCollapsible)}`;
-    if (prevCanvasRouteKeyRef.current !== nextKey) {
-      prevCanvasRouteKeyRef.current = nextKey;
-      setTopbarHidden(false);
-    }
-  }, [location.pathname, canvasChromeCollapsible]);
 
   useEffect(() => {
     if (!canvasChromeCollapsible || typeof window === 'undefined') {
@@ -421,7 +431,7 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
       window.removeEventListener('kinloom:canvas-interact', handleCanvasInteract);
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [canvasChromeCollapsible, effectiveHidden, isOverlayOrMenuOpen]);
+  }, [canvasChromeCollapsible, effectiveHidden, isOverlayOrMenuOpen, setTopbarHidden]);
 
   useEffect(() => {
     const headerEl = headerRef.current;
@@ -879,7 +889,7 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
 
         {onboarding && (
           <li className={cx(topBarStyles, 'topbar-account-item-mobile-only topbar-mobile-guide-li')}>
-            <div className={cx(wikiChromeStyles, 'topbar-account-divider')} role="separator" />
+            <hr className={cx(wikiChromeStyles, 'topbar-account-divider')} style={{ border: 0 }} />
             <div
               className={cx(wikiChromeStyles, 'topbar-menu-group')}
               role="group"
@@ -968,7 +978,7 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
         )}
 
         <li>
-          <div className={cx(wikiChromeStyles, 'topbar-account-divider')} role="separator" />
+          <hr className={cx(wikiChromeStyles, 'topbar-account-divider')} style={{ border: 0 }} />
           <div
             className={cx(wikiChromeStyles, 'topbar-theme-group')}
             role="radiogroup"
@@ -1602,7 +1612,7 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
                               }}
                             >
                               <span>{chapter.title}</span>
-                              {onboarding.state.completed_chapter_ids.includes(chapter.id) && (
+                              {completedChapterIds.has(chapter.id) && (
                                 <>
                                   <span className={cx(topBarStyles, 'topbar-guide-badge')} aria-hidden="true">
                                     ✓
@@ -1635,7 +1645,7 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
                   >
                     Keyboard Shortcuts
                   </button>
-                  <div className={cx(wikiChromeStyles, 'topbar-account-divider')} role="separator" />
+                  <hr className={cx(wikiChromeStyles, 'topbar-account-divider')} style={{ border: 0 }} />
                   <button
                     type="button"
                     role="menuitem"

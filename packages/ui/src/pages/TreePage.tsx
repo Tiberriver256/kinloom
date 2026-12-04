@@ -90,7 +90,7 @@ export const TreePage: React.FC = () => {
   const prevAnchorIdRef = useRef<string | null>(null);
   const lastFitKeyRef = useRef<string | null>(null);
   const lastFocusedNodeRef = useRef<Element | null>(null);
-  const lastSyncedSearchRef = useRef<string>(searchParams.toString());
+  const lastSyncedSearchRef = useRef<string | null>(null);
 
   const commitTreeSearchParams = useCallback(
     (patch: TreeSearchParamsPatch): void => {
@@ -107,6 +107,10 @@ export const TreePage: React.FC = () => {
   // Restore exact view mode, lineage scope, and generation depth on browser Back/Forward or external link navigation.
   useEffect(() => {
     const serialized = searchParams.toString();
+    if (lastSyncedSearchRef.current === null) {
+      lastSyncedSearchRef.current = serialized;
+      return;
+    }
     if (serialized === lastSyncedSearchRef.current) {
       return;
     }
@@ -307,19 +311,22 @@ export const TreePage: React.FC = () => {
     };
   }, [selectedPersonId, createPersonOpen, wallPrintOpen, restoreFocusedNode]);
 
-  const handleToggleUnionSiblings = useCallback((unionId: string): void => {
-    setExpandedUnionIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(unionId)) {
-        next.delete(unionId);
-        setLiveAnnouncement('Collapsed sibling group.');
-      } else {
-        next.add(unionId);
-        setLiveAnnouncement('Expanded sibling group.');
-      }
-      return next;
-    });
-  }, []);
+  const handleToggleUnionSiblings = useCallback(
+    (unionId: string): void => {
+      const isCurrentlyExpanded = expandedUnionIds.has(unionId);
+      setExpandedUnionIds((prev) => {
+        const next = new Set(prev);
+        if (isCurrentlyExpanded) {
+          next.delete(unionId);
+        } else {
+          next.add(unionId);
+        }
+        return next;
+      });
+      setLiveAnnouncement(isCurrentlyExpanded ? 'Collapsed sibling group.' : 'Expanded sibling group.');
+    },
+    [expandedUnionIds]
+  );
 
   const handleSelectPerson = useCallback(
     (person: Person, fromKeyboard = false): void => {
@@ -527,6 +534,33 @@ export const TreePage: React.FC = () => {
     canvas.applyInitialViewport,
   ]);
 
+  useEffect(() => {
+    if (!isReady || surface !== 'diagram') {
+      return undefined;
+    }
+    const container = containerRef.current;
+    if (!container) {
+      return undefined;
+    }
+    const onBackgroundClick = (e: MouseEvent): void => {
+      if (
+        e.target instanceof Element &&
+        e.target.closest(
+          'button, a, select, input, .tree-toolbar, .tree-toolbar-shell, .tree-search-popover, .tree-anchor-picker, .tree-anchor-popover, .tree-popover, .tree-controls, .tree-minimap, .tree-node-card, .tree-diagram-sibling-btn'
+        )
+      ) {
+        return;
+      }
+      if (!canvas.didDragMoveRef.current) {
+        setSelectedPersonId(null);
+      }
+    };
+    container.addEventListener('click', onBackgroundClick);
+    return (): void => {
+      container.removeEventListener('click', onBackgroundClick);
+    };
+  }, [isReady, surface, canvas.didDragMoveRef]);
+
   const stageStyle = useMemo(
     () => ({
       width: diagramLayout.bounds.maxX - diagramLayout.bounds.minX,
@@ -630,7 +664,6 @@ export const TreePage: React.FC = () => {
   return (
     <div className={cx(treePageStyles, `tree-shell tree-shell-${surface}`)}>
       <ExplorerTopBar canvasChromeCollapsible={surface !== 'roll'} />
-      {/* biome-ignore lint/a11y/useKeyWithClickEvents: interactive pan/zoom container clears selection on background click */}
       <main
         id="main-content"
         ref={containerRef}
@@ -643,22 +676,6 @@ export const TreePage: React.FC = () => {
         data-depth={maxGenerations !== null ? String(maxGenerations) : undefined}
         data-has-selection={selectedPerson ? 'true' : undefined}
         onPointerDown={canvas.handlePointerDown}
-        onClick={(e) => {
-          if (surface !== 'diagram') {
-            return;
-          }
-          if (
-            e.target instanceof Element &&
-            e.target.closest(
-              'button, a, select, input, .tree-toolbar, .tree-toolbar-shell, .tree-search-popover, .tree-anchor-picker, .tree-anchor-popover, .tree-popover, .tree-controls, .tree-minimap, .tree-node-card, .tree-diagram-sibling-btn'
-            )
-          ) {
-            return;
-          }
-          if (!canvas.didDragMoveRef.current) {
-            setSelectedPersonId(null);
-          }
-        }}
       >
         <h1 className={cx(canvasSurfaceStyles, 'canvas-sr-heading')}>
           {activeBranchLabel} {KINLOOM_VOCABULARY.tree.pageTitleSuffix}

@@ -1,6 +1,6 @@
 import type { KinloomTutorialStep } from '@kinloom/core';
 import type React from 'react';
-import { useEffect, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { prefersReducedMotion } from '../../browser/motion.js';
 import { cx } from '../../lib/cx.js';
 import { resolveTutorialMediaMode, type TutorialMediaDisplayMode } from '../../lib/tutorialModel.js';
@@ -25,15 +25,10 @@ export const TutorialMediaStage: React.FC<TutorialMediaStageProps> = ({
   reducedMotionOverride,
   onModeKindChange,
 }) => {
-  const [videoFailed, setVideoFailed] = useState(false);
-  const [imageFailed, setImageFailed] = useState(false);
-
-  // Reset media error state whenever the active step changes.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset media error state per step id
-  useEffect(() => {
-    setVideoFailed(false);
-    setImageFailed(false);
-  }, [step.id]);
+  const [failedVideoStepId, setFailedVideoStepId] = useState<string | null>(null);
+  const [failedImageStepId, setFailedImageStepId] = useState<string | null>(null);
+  const videoFailed = failedVideoStepId === step.id;
+  const imageFailed = failedImageStepId === step.id;
 
   const reducedMotion = reducedMotionOverride ?? prefersReducedMotion();
   const mode = resolveTutorialMediaMode({
@@ -45,16 +40,31 @@ export const TutorialMediaStage: React.FC<TutorialMediaStageProps> = ({
     baseUrl,
   });
 
-  useEffect(() => {
-    onModeKindChange?.(mode.kind);
-  }, [mode.kind, onModeKindChange]);
+  const lastReportedKindRef = useRef<TutorialMediaDisplayMode['kind'] | null>(null);
+  const reportStageRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      if (!node) {
+        lastReportedKindRef.current = null;
+        return;
+      }
+      if (lastReportedKindRef.current !== mode.kind) {
+        lastReportedKindRef.current = mode.kind;
+        onModeKindChange?.(mode.kind);
+      }
+    },
+    [mode.kind, onModeKindChange]
+  );
 
   if (mode.kind === 'video') {
     const handleVideoFailure = (): void => {
-      setVideoFailed(true);
+      setFailedVideoStepId(step.id);
     };
     return (
-      <div className={cx(styles, 'tutorial-media-frame')} data-testid="tutorial-video-stage">
+      <div
+        ref={reportStageRef}
+        className={cx(styles, 'tutorial-media-frame')}
+        data-testid="tutorial-video-stage"
+      >
         <video
           key={step.id}
           className={cx(styles, 'tutorial-video')}
@@ -89,7 +99,11 @@ export const TutorialMediaStage: React.FC<TutorialMediaStageProps> = ({
           ? 'Video preview unavailable — showing static visual guide'
           : 'Visual reference slide';
     return (
-      <div className={cx(styles, 'tutorial-media-frame')} data-testid="tutorial-slide-stage">
+      <div
+        ref={reportStageRef}
+        className={cx(styles, 'tutorial-media-frame')}
+        data-testid="tutorial-slide-stage"
+      >
         <figure className={cx(styles, 'tutorial-slide-figure')}>
           <img
             src={mode.posterUrl}
@@ -97,7 +111,7 @@ export const TutorialMediaStage: React.FC<TutorialMediaStageProps> = ({
             loading="lazy"
             className={cx(styles, 'tutorial-slide-img')}
             onError={() => {
-              setImageFailed(true);
+              setFailedImageStepId(step.id);
             }}
           />
           <figcaption className={cx(styles, 'tutorial-slide-caption')}>{reasonNote}</figcaption>
@@ -107,7 +121,11 @@ export const TutorialMediaStage: React.FC<TutorialMediaStageProps> = ({
   }
 
   return (
-    <div className={cx(styles, 'tutorial-media-frame')} data-testid="tutorial-card-stage">
+    <div
+      ref={reportStageRef}
+      className={cx(styles, 'tutorial-media-frame')}
+      data-testid="tutorial-card-stage"
+    >
       <div className={cx(styles, 'tutorial-card-stage')}>
         <div className={cx(styles, 'tutorial-card-top')}>
           <span className={cx(styles, 'tutorial-step-badge')}>

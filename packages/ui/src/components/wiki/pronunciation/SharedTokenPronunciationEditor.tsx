@@ -47,6 +47,16 @@ export const SharedTokenPronunciationEditor: React.FC<SharedTokenPronunciationEd
   const sharedEditorId = `${idPrefix}-shared-editor`;
   const sharedPhoneticHintId = `${idPrefix}-shared-phonetic-hint`;
   let firstEditableTokenAssigned = false;
+  const tokenOccurrences = new Map<string, number>();
+  const keyedTokens = tokens.map((token) => {
+    const baseKey = token.kind !== 'token' ? `${token.kind}-${token.text}` : `${token.role}-${token.text}`;
+    const count = (tokenOccurrences.get(baseKey) ?? 0) + 1;
+    tokenOccurrences.set(baseKey, count);
+    return {
+      token,
+      key: count === 1 ? baseKey : `${baseKey}#${count}`,
+    };
+  });
 
   return (
     <div
@@ -60,15 +70,11 @@ export const SharedTokenPronunciationEditor: React.FC<SharedTokenPronunciationEd
         className={`${cx(pronunciationBadgeStyles, 'wiki-pronunciation-breakdown-parts')} ${localStyles['token-chip-list']}`}
         data-testid="pronunciation-token-chips"
       >
-        {tokens.map((token, idx) => {
+        {keyedTokens.map(({ token, key }) => {
           const roleLabel = PRONUNCIATION_ROLE_LABELS[token.role];
           if (token.kind !== 'token') {
             return (
-              <span
-                // biome-ignore lint/suspicious/noArrayIndexKey: identical middle initials may repeat in one name
-                key={`${token.kind}-${token.text}-${idx}`}
-                className={localStyles['token-chip-static']}
-              >
+              <span key={key} className={localStyles['token-chip-static']}>
                 <span className={localStyles['token-role']}>{roleLabel}</span>
                 <strong className={localStyles['token-name']}>{token.text}</strong>
               </span>
@@ -92,8 +98,7 @@ export const SharedTokenPronunciationEditor: React.FC<SharedTokenPronunciationEd
 
           return (
             <div
-              // biome-ignore lint/suspicious/noArrayIndexKey: a person can repeat a given/middle/surname token
-              key={`${token.role}-${token.text}-${idx}`}
+              key={key}
               className={`${cx(pronunciationBadgeStyles, 'wiki-pronunciation-part')} ${localStyles['token-chip-item']}`}
             >
               <button

@@ -41,6 +41,8 @@ export interface TreeToolbarProps {
   readonly onMaxGenerationsChange?: (nextDepth: number | null) => void;
 }
 
+const EMPTY_ANCHOR_CANDIDATES: readonly TreeSearchCandidate[] = [];
+
 export const TreeToolbar: React.FC<TreeToolbarProps> = ({
   shellRef,
   populatedBranches,
@@ -65,7 +67,7 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
   activeAnchor = null,
   anchorQuery = '',
   onAnchorQueryChange,
-  anchorCandidates = [],
+  anchorCandidates = EMPTY_ANCHOR_CANDIDATES,
   onSelectAnchor,
   onResetAnchor,
   maxGenerations = null,

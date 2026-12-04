@@ -2,7 +2,7 @@
 import type { ArchiveBundle, KinloomSiteConfig } from '@kinloom/core';
 import { compileArchive, parseKinloomConfig } from '@kinloom/core';
 import type React from 'react';
-import { act, useState } from 'react';
+import { act, useLayoutEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
 import type { RecipesClient } from '../adapters/recipesClient.js';
@@ -43,24 +43,26 @@ declare global {
 
 const RecipesBusHarness: React.FC<{ onBind: (fn: (show: boolean) => void) => void }> = ({ onBind }) => {
   const { notifyPluginSettingsUpdated } = useKinloomPlugins();
-  onBind((show: boolean) => {
-    notifyPluginSettingsUpdated({
-      pluginId: 'kinloom-recipes',
-      source: 'plugin-settings-section',
-      snapshot: {
-        plugin_id: 'kinloom-recipes',
-        plugin_name: 'Family Recipe Sharing',
-        plugin_version: '0.59.0',
-        status: 'active',
-        schema: { sections: [] },
-        values: { show_home_widget: show },
-        secrets: {},
-        readonly_values: {},
-        updated_at: '2026-11-27T12:00:00.000Z',
-        updated_by: 'admin@archive.example',
-      },
+  useLayoutEffect(() => {
+    onBind((show: boolean) => {
+      notifyPluginSettingsUpdated({
+        pluginId: 'kinloom-recipes',
+        source: 'plugin-settings-section',
+        snapshot: {
+          plugin_id: 'kinloom-recipes',
+          plugin_name: 'Family Recipe Sharing',
+          plugin_version: '0.59.0',
+          status: 'active',
+          schema: { sections: [] },
+          values: { show_home_widget: show },
+          secrets: {},
+          readonly_values: {},
+          updated_at: '2026-11-27T12:00:00.000Z',
+          updated_by: 'admin@archive.example',
+        },
+      });
     });
-  });
+  }, [notifyPluginSettingsUpdated, onBind]);
   return null;
 };
 
@@ -262,12 +264,14 @@ const PluginContextProbe: React.FC<{ readonly onCapture: (snap: ContextProbeSnap
   onCapture,
 }) => {
   const ctx = useKinloomPluginContext();
-  onCapture({
-    deceasedAda: ctx.getDeceasedPersonById('p_ada')?.full_name ?? '',
-    living: ctx.getDeceasedPersonById('p_living'),
-    searchCount: ctx.searchDeceasedPeople('Augusta').length,
-    apiUrl: ctx.apiClient.resolveUrl('/api/plugins/recipes'),
-  });
+  useLayoutEffect(() => {
+    onCapture({
+      deceasedAda: ctx.getDeceasedPersonById('p_ada')?.full_name ?? '',
+      living: ctx.getDeceasedPersonById('p_living'),
+      searchCount: ctx.searchDeceasedPeople('Augusta').length,
+      apiUrl: ctx.apiClient.resolveUrl('/api/plugins/recipes'),
+    });
+  }, [ctx, onCapture]);
   return <div data-testid="ctx-probe">ok</div>;
 };
 

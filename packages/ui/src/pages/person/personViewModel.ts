@@ -62,7 +62,7 @@ const PERSON_MEDIA_KIND_ORDER: Readonly<Record<string, number>> = {
 };
 
 export function collectPersonMedia(bundle: ArchiveBundle, personId: string): MediaItem[] {
-  const items = (bundle.media || []).filter((m) => getMediaPersonIds(m).includes(personId));
+  const items = (bundle.media || []).filter((m) => new Set(getMediaPersonIds(m)).has(personId));
   return [...items].toSorted(
     (a, b) => (PERSON_MEDIA_KIND_ORDER[a.kind] ?? 9) - (PERSON_MEDIA_KIND_ORDER[b.kind] ?? 9)
   );

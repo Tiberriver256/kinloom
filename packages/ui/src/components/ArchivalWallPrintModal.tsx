@@ -15,7 +15,7 @@ import {
   renderArchivalWallPrint,
 } from '@kinloom/core';
 import type React from 'react';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
 import { cx } from '../lib/cx.js';
 import overlayStyles from '../styles/Overlays.module.css';
@@ -32,6 +32,7 @@ export interface ArchivalWallPrintModalProps {
 }
 
 const SIZE_OPTIONS: readonly ArchivalWallPrintSize[] = ['48x30', '18x24', '24x36', '36x24', '30x30', 'a2'];
+const EMPTY_BRANCHES: readonly BranchConfig[] = [];
 const ZOOM_STEPS: readonly number[] = [1, 1.5, 2.25, 3.25];
 const REDACTED_NAME_RE = /^(?:living(?:\s+person)?|redacted|private(?:\s+person)?)$/i;
 
@@ -61,7 +62,7 @@ export function resolveArchivalAssetUrl(rawUrl: string, baseUrl?: string): strin
   return new URL(trimmed, pageBase).href;
 }
 
-async function fetchImageAsDataUri(url: string): Promise<string | null> {
+async function loadImageAsDataUri(url: string): Promise<string | null> {
   try {
     const response = await fetch(url);
     if (!response.ok) {
@@ -82,12 +83,110 @@ async function fetchImageAsDataUri(url: string): Promise<string | null> {
   }
 }
 
+interface ArchivalMediaStore {
+  readonly cache: Map<string, string>;
+  readonly pending: Set<string>;
+  readonly subscribe: (listener: () => void) => () => void;
+  readonly getSnapshot: () => number;
+  readonly requestUrls: (urls: readonly string[]) => void;
+}
+
+function createArchivalMediaStore(): ArchivalMediaStore {
+  const cache = new Map<string, string>();
+  const pending = new Set<string>();
+  const listeners = new Set<() => void>();
+  let version = 0;
+
+  const notify = (): void => {
+    version += 1;
+    for (const listener of listeners) {
+      listener();
+    }
+  };
+
+  return {
+    cache,
+    pending,
+    subscribe(listener: () => void): () => void {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    getSnapshot(): number {
+      return version;
+    },
+    requestUrls(urls: readonly string[]): void {
+      const toLoad = urls.filter((url) => !cache.has(url) && !pending.has(url));
+      if (toLoad.length === 0) {
+        return;
+      }
+      for (const url of toLoad) {
+        pending.add(url);
+      }
+      notify();
+      void Promise.all(
+        toLoad.map(async (url) => {
+          const dataUri = await loadImageAsDataUri(url);
+          if (dataUri) {
+            cache.set(url, dataUri);
+          }
+          pending.delete(url);
+        })
+      ).then(() => {
+        notify();
+      });
+    },
+  };
+}
+
+function rasterizeSvgToPng(params: {
+  readonly svg: string;
+  readonly widthPx: number;
+  readonly heightPx: number;
+  readonly filename: string;
+  readonly onFinish: (status: string) => void;
+}): void {
+  const svgDataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(params.svg)}`;
+  const img = new Image();
+
+  img.onload = (): void => {
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = params.widthPx;
+      canvas.height = params.heightPx;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        params.onFinish('Canvas rendering is unavailable in this browser.');
+        return;
+      }
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      canvas.toBlob((pngBlob) => {
+        if (pngBlob) {
+          triggerBlobDownload(pngBlob, params.filename);
+          params.onFinish(`Downloaded ${params.filename} (${canvas.width} × ${canvas.height}\u00A0px).`);
+        } else {
+          params.onFinish('Unable to encode PNG image.');
+        }
+      }, 'image/png');
+    } catch {
+      params.onFinish('PNG export failed due to browser image security restrictions.');
+    }
+  };
+
+  img.onerror = (): void => {
+    params.onFinish('Unable to rasterize SVG to PNG.');
+  };
+
+  img.src = svgDataUrl;
+}
+
 export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
   open,
   bundle,
   familyName,
   baseUrl,
-  branches = [],
+  branches = EMPTY_BRANCHES,
   initialFocalPersonId = null,
   onClose,
 }) => {
@@ -96,7 +195,7 @@ export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
   const focalSelectId = useId();
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const presetBtnRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  const mediaCacheRef = useRef<Map<string, string>>(new Map());
+  const [mediaStore] = useState<ArchivalMediaStore>(() => createArchivalMediaStore());
   const dragOriginRef = useRef<{
     readonly pointerId: number;
     readonly startX: number;
@@ -113,9 +212,11 @@ export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
   const [includeEvents, setIncludeEvents] = useState<boolean>(true);
   const [exportStatus, setExportStatus] = useState<string>('');
   const [exportingPng, setExportingPng] = useState<boolean>(false);
-  const [portraitDataUris, setPortraitDataUris] = useState<Readonly<Record<string, string>>>({});
-  const [placePhotoDataUris, setPlacePhotoDataUris] = useState<Readonly<Record<string, string>>>({});
-  const [inliningMedia, setInliningMedia] = useState<boolean>(false);
+  const mediaStoreVersion = useSyncExternalStore(
+    mediaStore.subscribe,
+    mediaStore.getSnapshot,
+    mediaStore.getSnapshot
+  );
   const [zoomIndex, setZoomIndex] = useState<number>(0);
   const [pan, setPan] = useState<{ readonly x: number; readonly y: number }>({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState<boolean>(false);
@@ -128,21 +229,28 @@ export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
     initialFocusRef: closeBtnRef,
   });
 
-  useEffect(() => {
-    if (!open) {
-      return;
+  const [prevOpen, setPrevOpen] = useState(open);
+  const [prevInitialFocalPersonId, setPrevInitialFocalPersonId] = useState(initialFocalPersonId);
+  if (open !== prevOpen || initialFocalPersonId !== prevInitialFocalPersonId) {
+    setPrevOpen(open);
+    setPrevInitialFocalPersonId(initialFocalPersonId);
+    if (open) {
+      setExportStatus('');
+      setZoomIndex(0);
+      setPan({ x: 0, y: 0 });
+      if (initialFocalPersonId) {
+        setFocalPersonId(initialFocalPersonId);
+      }
     }
-    setExportStatus('');
-    setZoomIndex(0);
-    setPan({ x: 0, y: 0 });
-    if (initialFocalPersonId) {
-      setFocalPersonId(initialFocalPersonId);
-    }
-  }, [open, initialFocalPersonId]);
+  }
 
-  useEffect(() => {
+  const mediaAssetEntries = useMemo(() => {
     if (!open || !includePortraits) {
-      return;
+      return {
+        portraitEntries: [] as Array<readonly [string, string]>,
+        placeEntries: [] as Array<readonly [string, string]>,
+        uniqueUrls: [] as string[],
+      };
     }
 
     const portraitEntries: Array<readonly [string, string]> = [];
@@ -163,63 +271,47 @@ export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
       }
     }
 
-    if (portraitEntries.length === 0 && placeEntries.length === 0) {
-      return;
-    }
+    const uniqueUrlSet = new Set<string>();
+    for (const [, url] of portraitEntries) uniqueUrlSet.add(url);
+    for (const [, url] of placeEntries) uniqueUrlSet.add(url);
 
-    const uniqueUrls = new Set<string>();
-    for (const [, url] of portraitEntries) uniqueUrls.add(url);
-    for (const [, url] of placeEntries) uniqueUrls.add(url);
-
-    const cache = mediaCacheRef.current;
-    const uncachedUrls = [...uniqueUrls].filter((url) => !cache.has(url));
-
-    const applyFromCache = (): void => {
-      const nextPortraits: Record<string, string> = {};
-      for (const [id, url] of portraitEntries) {
-        const uri = cache.get(url);
-        if (uri) {
-          nextPortraits[id] = uri;
-        }
-      }
-      const nextPlaces: Record<string, string> = {};
-      for (const [id, url] of placeEntries) {
-        const uri = cache.get(url);
-        if (uri) {
-          nextPlaces[id] = uri;
-        }
-      }
-      setPortraitDataUris(nextPortraits);
-      setPlacePhotoDataUris(nextPlaces);
-    };
-
-    if (uncachedUrls.length === 0) {
-      applyFromCache();
-      return;
-    }
-
-    let cancelled = false;
-    setInliningMedia(true);
-
-    void Promise.all(
-      uncachedUrls.map(async (url) => {
-        const dataUri = await fetchImageAsDataUri(url);
-        if (dataUri) {
-          cache.set(url, dataUri);
-        }
-      })
-    ).then(() => {
-      if (cancelled) {
-        return;
-      }
-      applyFromCache();
-      setInliningMedia(false);
-    });
-
-    return () => {
-      cancelled = true;
+    return {
+      portraitEntries,
+      placeEntries,
+      uniqueUrls: [...uniqueUrlSet],
     };
   }, [open, includePortraits, bundle.people, bundle.places, baseUrl]);
+
+  useEffect(() => {
+    if (mediaAssetEntries.uniqueUrls.length === 0) {
+      return;
+    }
+    mediaStore.requestUrls(mediaAssetEntries.uniqueUrls);
+  }, [mediaAssetEntries.uniqueUrls, mediaStore]);
+
+  const { portraitDataUris, placePhotoDataUris, inliningMedia } = useMemo(() => {
+    void mediaStoreVersion;
+    const nextPortraits: Record<string, string> = {};
+    for (const [id, url] of mediaAssetEntries.portraitEntries) {
+      const uri = mediaStore.cache.get(url);
+      if (uri) {
+        nextPortraits[id] = uri;
+      }
+    }
+    const nextPlaces: Record<string, string> = {};
+    for (const [id, url] of mediaAssetEntries.placeEntries) {
+      const uri = mediaStore.cache.get(url);
+      if (uri) {
+        nextPlaces[id] = uri;
+      }
+    }
+    const pendingAny = mediaAssetEntries.uniqueUrls.some((url) => mediaStore.pending.has(url));
+    return {
+      portraitDataUris: nextPortraits,
+      placePhotoDataUris: nextPlaces,
+      inliningMedia: pendingAny,
+    };
+  }, [mediaAssetEntries, mediaStore, mediaStoreVersion]);
 
   const branchLabels = useMemo(() => {
     const map: Record<string, string> = {};
@@ -316,14 +408,12 @@ export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
   );
 
   const handleZoomOut = useCallback((): void => {
-    setZoomIndex((prev) => {
-      const next = Math.max(0, prev - 1);
-      if (next === 0) {
-        setPan({ x: 0, y: 0 });
-      }
-      return next;
-    });
-  }, []);
+    const next = Math.max(0, zoomIndex - 1);
+    setZoomIndex(next);
+    if (next === 0) {
+      setPan({ x: 0, y: 0 });
+    }
+  }, [zoomIndex]);
 
   const handleZoomIn = useCallback((): void => {
     setZoomIndex((prev) => Math.min(ZOOM_STEPS.length - 1, prev + 1));
@@ -451,48 +541,16 @@ export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
     setExportingPng(true);
     setExportStatus('Rendering high-resolution PNG…');
 
-    const svgBlob = new Blob([printResult.svg], { type: 'image/svg+xml;charset=utf-8' });
-    const svgUrl = URL.createObjectURL(svgBlob);
-    const img = new Image();
-
-    img.onload = (): void => {
-      try {
-        const canvas = document.createElement('canvas');
-        canvas.width = printResult.widthPx;
-        canvas.height = printResult.heightPx;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          setExportStatus('Canvas rendering is unavailable in this browser.');
-          setExportingPng(false);
-          URL.revokeObjectURL(svgUrl);
-          return;
-        }
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const filename = buildExportFilename('png');
-        canvas.toBlob((pngBlob) => {
-          URL.revokeObjectURL(svgUrl);
-          setExportingPng(false);
-          if (pngBlob) {
-            triggerBlobDownload(pngBlob, filename);
-            setExportStatus(`Downloaded ${filename} (${canvas.width} × ${canvas.height}\u00A0px).`);
-          } else {
-            setExportStatus('Unable to encode PNG image.');
-          }
-        }, 'image/png');
-      } catch {
-        URL.revokeObjectURL(svgUrl);
+    rasterizeSvgToPng({
+      svg: printResult.svg,
+      widthPx: printResult.widthPx,
+      heightPx: printResult.heightPx,
+      filename: buildExportFilename('png'),
+      onFinish: (status) => {
         setExportingPng(false);
-        setExportStatus('PNG export failed due to browser image security restrictions.');
-      }
-    };
-
-    img.onerror = (): void => {
-      URL.revokeObjectURL(svgUrl);
-      setExportingPng(false);
-      setExportStatus('Unable to rasterize SVG to PNG.');
-    };
-
-    img.src = svgUrl;
+        setExportStatus(status);
+      },
+    });
   }, [printResult, exportingPng, buildExportFilename]);
 
   const handlePrintPdf = useCallback((): void => {

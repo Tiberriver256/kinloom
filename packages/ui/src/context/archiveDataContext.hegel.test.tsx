@@ -10,7 +10,7 @@ import type {
 } from '@kinloom/core';
 import { compileArchive, parseKinloomConfig, resolveCapabilities } from '@kinloom/core';
 import type React from 'react';
-import { act } from 'react';
+import { act, useLayoutEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it } from 'vitest';
 import {
@@ -130,7 +130,9 @@ function CaptureConsumer({
   onValue: (value: ArchiveDataContextValue) => void;
 }): React.ReactElement {
   const ctx = useArchiveData();
-  onValue(ctx);
+  useLayoutEffect(() => {
+    onValue(ctx);
+  }, [ctx, onValue]);
   return <div data-status={ctx.status}>{ctx.bundle?.people[0]?.id ?? 'none'}</div>;
 }
 

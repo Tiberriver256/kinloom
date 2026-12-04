@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import type { ArchiveBundle, KinloomSiteConfig, KinshipEdge, Person, Place } from '@kinloom/core';
 import { parseKinloomConfig } from '@kinloom/core';
-import { act } from 'react';
+import { act, useLayoutEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -320,10 +320,12 @@ function TreeRouterProbe({
 }): null {
   const loc = useLocation();
   const nav = useNavigate();
-  onLocationSearch(loc.search);
-  onBindGoBack(() => {
-    nav(-1);
-  });
+  useLayoutEffect(() => {
+    onLocationSearch(loc.search);
+    onBindGoBack(() => {
+      nav(-1);
+    });
+  }, [loc.search, nav, onBindGoBack, onLocationSearch]);
   return null;
 }
 

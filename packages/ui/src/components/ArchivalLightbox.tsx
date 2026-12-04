@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 import { cx } from '../lib/cx.js';
 import {
   clampLightboxPan,
@@ -112,8 +112,7 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
   const dragRef = useRef<DragState | null>(null);
   const swipeRef = useRef<SwipeState | null>(null);
   const pressedOutsideRef = useRef(false);
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
+  const handleCloseEvent = useEffectEvent(onClose);
 
   const isOpen = activeIndex !== null && items.length > 0 && activeIndex >= 0 && activeIndex < items.length;
   const activeItem = isOpen ? items[activeIndex] : null;
@@ -220,7 +219,7 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
 
     const handleNativeClose = (): void => {
       dialog.returnValue = '';
-      onCloseRef.current();
+      handleCloseEvent();
     };
     dialog.addEventListener('close', handleNativeClose);
 
@@ -250,7 +249,7 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
         if (typeof dialog.close === 'function' && dialog.open) {
           dialog.close();
         } else {
-          onCloseRef.current();
+          handleCloseEvent();
         }
       } else {
         pressedOutsideRef.current = false;

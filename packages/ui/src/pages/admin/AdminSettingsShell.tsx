@@ -92,6 +92,8 @@ const PanelContainer: React.FC<{
     </div>
   );
 
+const EMPTY_PLUGIN_SETTINGS: readonly PluginSettingsSnapshot[] = [];
+
 /**
  * Composable Admin Settings area inside AdminPage.
  * Hosts Updates & Backups, Plugins & Publishing, and Diagnostics & Docs in dedicated tab panels
@@ -126,7 +128,7 @@ export const AdminSettingsShell: React.FC<AdminSettingsShellProps> = ({
   onDocsSelectId,
   onDocsKindChange,
   onDocsQueryChange,
-  pluginSettings = [],
+  pluginSettings = EMPTY_PLUGIN_SETTINGS,
   pluginSettingsLoading = false,
   pluginSettingsError = null,
   pluginSettingsSupported = false,

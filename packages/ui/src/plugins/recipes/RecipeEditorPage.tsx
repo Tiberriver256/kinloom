@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArchivalBanner, ArchivalPageShell } from '../../components/ArchivalLayout.js';
 import { ArchivalEmptyState, ArchivalModal, ArchivalToast } from '../../components/ArchivalPrimitives.js';
@@ -27,11 +27,15 @@ export const RecipeEditorPage: React.FC<RecipeEditorPageProps> = ({ mode }) => {
   const [loading, setLoading] = useState<boolean>(mode === 'edit');
   const [notFound, setNotFound] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
-  const [editorDirty, setEditorDirty] = useState<boolean>(false);
+  const editorDirtyRef = useRef<boolean>(false);
   const [confirmLeaveOpen, setConfirmLeaveOpen] = useState<boolean>(false);
 
+  const handleDirtyChange = useCallback((dirty: boolean) => {
+    editorDirtyRef.current = dirty;
+  }, []);
+
   useEffect(() => {
-    setEditorDirty(false);
+    editorDirtyRef.current = false;
     setConfirmLeaveOpen(false);
     if (mode === 'create') {
       setLoading(false);
@@ -96,7 +100,7 @@ export const RecipeEditorPage: React.FC<RecipeEditorPageProps> = ({ mode }) => {
             to={returnPath}
             className={cx(recipeStyles, 'recipe-back-link')}
             onClick={(event) => {
-              if (editorDirty) {
+              if (editorDirtyRef.current) {
                 event.preventDefault();
                 setConfirmLeaveOpen(true);
               }
@@ -179,7 +183,7 @@ export const RecipeEditorPage: React.FC<RecipeEditorPageProps> = ({ mode }) => {
           <RecipeEditorForm
             mode="create"
             headingId={headingId}
-            onDirtyChange={setEditorDirty}
+            onDirtyChange={handleDirtyChange}
             onSubmitCreate={async (payload) => {
               const res = await client.createRecipe?.(payload);
               if (!res) {
@@ -188,11 +192,11 @@ export const RecipeEditorPage: React.FC<RecipeEditorPageProps> = ({ mode }) => {
               return res.recipe;
             }}
             onSaved={(created) => {
-              setEditorDirty(false);
+              editorDirtyRef.current = false;
               void navigate(`${basePath}/${encodeURIComponent(created.slug)}`);
             }}
             onCancel={() => {
-              setEditorDirty(false);
+              editorDirtyRef.current = false;
               void navigate(basePath);
             }}
           />
@@ -204,7 +208,7 @@ export const RecipeEditorPage: React.FC<RecipeEditorPageProps> = ({ mode }) => {
             headingId={headingId}
             initialRecipe={detail.recipe}
             photos={detail.photos}
-            onDirtyChange={setEditorDirty}
+            onDirtyChange={handleDirtyChange}
             onSubmitUpdate={async (payload) => {
               const res = await client.updateRecipe?.(detail.recipe.slug, payload);
               if (!res) {
@@ -213,11 +217,11 @@ export const RecipeEditorPage: React.FC<RecipeEditorPageProps> = ({ mode }) => {
               return res.recipe;
             }}
             onSaved={(updated) => {
-              setEditorDirty(false);
+              editorDirtyRef.current = false;
               void navigate(`${basePath}/${encodeURIComponent(updated.slug)}`);
             }}
             onCancel={() => {
-              setEditorDirty(false);
+              editorDirtyRef.current = false;
               void navigate(returnPath);
             }}
           />
@@ -239,7 +243,7 @@ export const RecipeEditorPage: React.FC<RecipeEditorPageProps> = ({ mode }) => {
               className={cx(recipeStyles, 'recipe-photo-mini-btn recipe-photo-mini-btn-danger')}
               onClick={() => {
                 setConfirmLeaveOpen(false);
-                setEditorDirty(false);
+                editorDirtyRef.current = false;
                 void navigate(returnPath);
               }}
             >

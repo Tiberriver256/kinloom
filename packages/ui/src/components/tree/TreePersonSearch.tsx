@@ -34,6 +34,7 @@ export const TreePersonSearch: React.FC<TreePersonSearchProps> = ({
   const [prevQuery, setPrevQuery] = useState(query);
   const desktopInputRef = useRef<HTMLInputElement | null>(null);
   const mobileInputRef = useRef<HTMLInputElement | null>(null);
+  const mobilePopoverRef = useRef<HTMLDivElement | null>(null);
 
   if (query !== prevQuery) {
     setPrevQuery(query);
@@ -48,18 +49,31 @@ export const TreePersonSearch: React.FC<TreePersonSearchProps> = ({
   }, [activeIdx, candidates.length]);
 
   useEffect(() => {
-    if (mobileOpen) {
-      window.setTimeout(() => {
-        mobileInputRef.current?.focus();
-      }, 10);
+    if (!mobileOpen) {
+      return undefined;
     }
+    const timerId = window.setTimeout(() => {
+      mobileInputRef.current?.focus();
+    }, 10);
+    const popoverEl = mobilePopoverRef.current;
+    const onMouseDown = (e: MouseEvent): void => {
+      if (!(e.target instanceof HTMLInputElement)) {
+        e.preventDefault();
+      }
+    };
+    popoverEl?.addEventListener('mousedown', onMouseDown);
+    return (): void => {
+      window.clearTimeout(timerId);
+      popoverEl?.removeEventListener('mousedown', onMouseDown);
+    };
   }, [mobileOpen]);
 
   const showDesktopDropdown = isOpen && !mobileOpen;
 
-  useEffect(() => {
-    onDesktopOpenChange?.(showDesktopDropdown);
-  }, [showDesktopDropdown, onDesktopOpenChange]);
+  const updateDesktopOpen = (nextOpen: boolean): void => {
+    setIsOpen(nextOpen);
+    onDesktopOpenChange?.(nextOpen && !mobileOpen);
+  };
 
   const activeCandidate = clampedActiveIdx >= 0 ? candidates[clampedActiveIdx] : undefined;
   const activeOptionId = activeCandidate ? `${listboxId}-opt-${activeCandidate.person.id}` : undefined;
@@ -67,7 +81,7 @@ export const TreePersonSearch: React.FC<TreePersonSearchProps> = ({
   const commitSelection = (person: Person): void => {
     onSelectCandidate(person);
     onQueryChange('');
-    setIsOpen(false);
+    updateDesktopOpen(false);
     onMobileOpenChange(false);
     desktopInputRef.current?.blur();
     mobileInputRef.current?.blur();
@@ -77,13 +91,13 @@ export const TreePersonSearch: React.FC<TreePersonSearchProps> = ({
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       if (!isOpen && !mobileOpen) {
-        setIsOpen(true);
+        updateDesktopOpen(true);
       }
       setActiveIdx((i) => searchNavNext(i, candidates.length));
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       if (!isOpen && !mobileOpen) {
-        setIsOpen(true);
+        updateDesktopOpen(true);
       }
       setActiveIdx((i) => searchNavPrev(i));
     } else if (e.key === 'Enter' && activeCandidate) {
@@ -95,7 +109,7 @@ export const TreePersonSearch: React.FC<TreePersonSearchProps> = ({
       if (query.length > 0) {
         onQueryChange('');
       } else {
-        setIsOpen(false);
+        updateDesktopOpen(false);
         onMobileOpenChange(false);
         e.currentTarget.blur();
       }
@@ -192,16 +206,16 @@ export const TreePersonSearch: React.FC<TreePersonSearchProps> = ({
           aria-controls={listboxId}
           aria-activedescendant={showDesktopDropdown ? activeOptionId : undefined}
           onFocus={() => {
-            setIsOpen(true);
+            updateDesktopOpen(true);
           }}
           onBlur={() => {
             window.setTimeout(() => {
-              setIsOpen(false);
+              updateDesktopOpen(false);
             }, 140);
           }}
           onChange={(e) => {
             onQueryChange(e.target.value);
-            setIsOpen(true);
+            updateDesktopOpen(true);
           }}
           onKeyDown={handleKeyDown}
         />
@@ -246,7 +260,12 @@ export const TreePersonSearch: React.FC<TreePersonSearchProps> = ({
         aria-controls={mobileOpen ? listboxId : undefined}
         title="Find person"
         onClick={() => {
-          onMobileOpenChange(!mobileOpen);
+          const nextMobileOpen = !mobileOpen;
+          if (nextMobileOpen && isOpen) {
+            setIsOpen(false);
+            onDesktopOpenChange?.(false);
+          }
+          onMobileOpenChange(nextMobileOpen);
         }}
       >
         <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" focusable="false">
@@ -256,15 +275,7 @@ export const TreePersonSearch: React.FC<TreePersonSearchProps> = ({
       </button>
 
       {mobileOpen && (
-        // biome-ignore lint/a11y/noStaticElementInteractions: prevents input blur while clicking dropdown items
-        <div
-          className={cx(treeToolbarStyles, 'tree-search-popover is-mobile-open')}
-          onMouseDown={(e) => {
-            if (!(e.target instanceof HTMLInputElement)) {
-              e.preventDefault();
-            }
-          }}
-        >
+        <div ref={mobilePopoverRef} className={cx(treeToolbarStyles, 'tree-search-popover is-mobile-open')}>
           <div className={cx(treeToolbarStyles, 'tree-search-mobile-bar')}>
             <label htmlFor={`${inputId}-mobile`} className={'visually-hidden'}>
               Find person in family tree

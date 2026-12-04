@@ -1,6 +1,6 @@
 import type { ArchiveEvent, CoPresenceItem, Place, SourceRecord } from '@kinloom/core';
 import type React from 'react';
-import { useMemo } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { useOptionalArchiveData } from '../context/ArchiveDataContext.js';
 import { useArchiveUi } from '../context/ArchiveUiContext.js';
@@ -35,6 +35,44 @@ export const MilestoneStoryCard: React.FC<{
   onPivotPerson,
 }) => {
   const [marginaliaEnabled] = useMarginaliaPreference();
+  const articleRef = useRef<HTMLElement | null>(null);
+  const setArticleRef = useCallback(
+    (el: HTMLElement | null): void => {
+      if (el) {
+        el.tabIndex = 0;
+      }
+      articleRef.current = el;
+      cardRef?.(el);
+    },
+    [cardRef]
+  );
+
+  const handleSelectEvent = useEffectEvent(onSelect);
+
+  useEffect(() => {
+    const el = articleRef.current;
+    if (!el) {
+      return undefined;
+    }
+    const onArticleClick = (e: MouseEvent): void => {
+      if (e.target instanceof HTMLElement && e.target.closest('details, aside')) {
+        return;
+      }
+      handleSelectEvent();
+    };
+    const onArticleKeyDown = (e: KeyboardEvent): void => {
+      if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
+        e.preventDefault();
+        handleSelectEvent();
+      }
+    };
+    el.addEventListener('click', onArticleClick);
+    el.addEventListener('keydown', onArticleKeyDown);
+    return (): void => {
+      el.removeEventListener('click', onArticleClick);
+      el.removeEventListener('keydown', onArticleKeyDown);
+    };
+  }, []);
   const archiveData = useOptionalArchiveData();
   const { openSourceInspector, openSourceReader } = useArchiveUi();
   const readableSourceIds = archiveData?.readableSourceIds ?? EMPTY_READABLE_IDS;
@@ -129,24 +167,10 @@ export const MilestoneStoryCard: React.FC<{
 
   return (
     <article
-      // biome-ignore lint/a11y/noNoninteractiveTabindex: selectable story card with keyboard activation
-      tabIndex={0}
       id={event.id}
-      ref={cardRef}
+      ref={setArticleRef}
       data-event-id={event.id}
       className={cx(milestoneStyles, `story-card ${isActive ? 'active' : ''}`)}
-      onClick={(e) => {
-        if (e.target instanceof HTMLElement && e.target.closest('details, aside')) {
-          return;
-        }
-        onSelect();
-      }}
-      onKeyDown={(e) => {
-        if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
-          e.preventDefault();
-          onSelect();
-        }
-      }}
     >
       {showMarginalia ? (
         <div className={cx(marginaliaStyles, 'folio-marginalia-row')}>

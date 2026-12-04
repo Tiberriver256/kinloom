@@ -83,30 +83,24 @@ export const AuthSignInFlow: React.FC<AuthSignInFlowProps> = ({
   const inviteFormRef = useRef<HTMLFormElement | null>(null);
   const otpInputRef = useRef<HTMLInputElement | null>(null);
   const sentTitleRef = useRef<HTMLParagraphElement | null>(null);
-  const inviteOpenedByUserRef = useRef(false);
+  const emailTouchedRef = useRef(false);
 
   const [email, setEmail] = useState('');
-  const [emailTouched, setEmailTouched] = useState(false);
   const [emailError, setEmailError] = useState<string | null>(null);
 
-  const [inviteOpen, setInviteOpen] = useState(false);
+  const [inviteOverride, setInviteOverride] = useState<{ key: string | null; open: boolean } | null>(null);
   const [inviteValue, setInviteValue] = useState('');
   const [inviteError, setInviteError] = useState<string | null>(null);
 
-  const [otpOpen, setOtpOpen] = useState<boolean>(Boolean(onVerifyOtpCode));
+  const [manualOtpOpen, setManualOtpOpen] = useState(false);
   const [otpCode, setOtpCode] = useState('');
   const [otpError, setOtpError] = useState<string | null>(null);
   const [verifyingOtp, setVerifyingOtp] = useState(false);
+  const otpOpen = Boolean(onVerifyOtpCode) || manualOtpOpen;
 
   useEffect(() => {
     authActorRef.send({ type: 'SET_URL_ERROR', urlError: initialUrlError });
   }, [authActorRef, initialUrlError]);
-
-  useEffect(() => {
-    if (onVerifyOtpCode) {
-      setOtpOpen(true);
-    }
-  }, [onVerifyOtpCode]);
 
   const sending = authSnapshot.matches('requestingMagicLink');
   const resendCount = authSnapshot.context.magicLinkResendCount;
@@ -138,18 +132,20 @@ export const AuthSignInFlow: React.FC<AuthSignInFlowProps> = ({
         })
       : null);
 
-  useEffect(() => {
-    if (activeFeedback?.showInvitePaste && showInviteHelper) {
-      inviteOpenedByUserRef.current = false;
-      setInviteOpen(true);
-    }
-  }, [activeFeedback?.showInvitePaste, showInviteHelper]);
+  const autoOpenInviteKey = activeFeedback?.showInvitePaste && showInviteHelper ? activeFeedback.code : null;
+  const inviteOpen =
+    inviteOverride !== null && inviteOverride.key === autoOpenInviteKey
+      ? inviteOverride.open
+      : autoOpenInviteKey !== null;
+  const inviteOpenedByUser = Boolean(
+    inviteOverride !== null && inviteOverride.key === autoOpenInviteKey && inviteOverride.open
+  );
 
   useEffect(() => {
     if (!inviteOpen) {
       return;
     }
-    if (inviteOpenedByUserRef.current) {
+    if (inviteOpenedByUser) {
       inviteInputRef.current?.focus();
     } else if (typeof inviteFormRef.current?.scrollIntoView === 'function') {
       inviteFormRef.current.scrollIntoView({
@@ -157,7 +153,7 @@ export const AuthSignInFlow: React.FC<AuthSignInFlowProps> = ({
         behavior: scrollBehaviorForMotion(),
       });
     }
-  }, [inviteOpen]);
+  }, [inviteOpen, inviteOpenedByUser]);
 
   useEffect(() => {
     if (sentTo !== null) {
@@ -199,7 +195,7 @@ export const AuthSignInFlow: React.FC<AuthSignInFlowProps> = ({
     }
     const validationError = validateEmailInput(trimmed);
     if (validationError) {
-      setEmailTouched(true);
+      emailTouchedRef.current = true;
       setEmailError(validationError);
       emailInputRef.current?.focus();
       return;
@@ -464,7 +460,7 @@ export const AuthSignInFlow: React.FC<AuthSignInFlowProps> = ({
                   disabled={sending || verifyingOtp}
                   onClick={() => {
                     const nextOpen = !otpOpen;
-                    setOtpOpen(nextOpen);
+                    setManualOtpOpen(nextOpen);
                     setOtpError(null);
                     if (nextOpen) {
                       window.setTimeout(() => {
@@ -512,7 +508,7 @@ export const AuthSignInFlow: React.FC<AuthSignInFlowProps> = ({
                 onChange={(e) => {
                   const nextVal = e.target.value;
                   setEmail(nextVal);
-                  setEmailTouched(true);
+                  emailTouchedRef.current = true;
                   if (emailError) {
                     setEmailError(null);
                   }
@@ -523,7 +519,7 @@ export const AuthSignInFlow: React.FC<AuthSignInFlowProps> = ({
                 onBlur={(e) => {
                   const trimmed = e.currentTarget.value.trim();
                   setEmail(trimmed);
-                  if (emailTouched && trimmed.length > 0) {
+                  if (emailTouchedRef.current && trimmed.length > 0) {
                     setEmailError(validateEmailInput(trimmed));
                   }
                 }}
@@ -571,8 +567,7 @@ export const AuthSignInFlow: React.FC<AuthSignInFlowProps> = ({
             aria-expanded={inviteOpen}
             aria-controls={invitePanelId}
             onClick={() => {
-              inviteOpenedByUserRef.current = !inviteOpen;
-              setInviteOpen((prev) => !prev);
+              setInviteOverride({ key: autoOpenInviteKey, open: !inviteOpen });
               setInviteError(null);
             }}
           >

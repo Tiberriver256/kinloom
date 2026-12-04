@@ -50,7 +50,7 @@ const CheckIcon: React.FC = () => (
   </svg>
 );
 
-export const ShareInviteModal: React.FC<ShareInviteModalProps> = ({
+const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
   open,
   onClose,
   mode,
@@ -133,19 +133,10 @@ export const ShareInviteModal: React.FC<ShareInviteModalProps> = ({
   }, [canMintInvite, dataSource, mode, targetPath]);
 
   useEffect(() => {
-    if (!open) {
-      clearCopiedTimer();
-      setCopiedTarget(null);
-      setStatusMessage(null);
-      setManualCopyUrl(null);
-      setInviteError(null);
-      setPlainLinkOnly(false);
-      return;
-    }
     if (canMintInvite) {
       void loadPersonalInvite();
     }
-  }, [open, canMintInvite, loadPersonalInvite, clearCopiedTimer]);
+  }, [canMintInvite, loadPersonalInvite]);
 
   useEffect(() => {
     return () => {
@@ -501,4 +492,11 @@ export const ShareInviteModal: React.FC<ShareInviteModalProps> = ({
   );
 
   return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
+};
+
+export const ShareInviteModal: React.FC<ShareInviteModalProps> = (props) => {
+  if (!props.open) {
+    return null;
+  }
+  return <ShareInviteModalContent {...props} />;
 };

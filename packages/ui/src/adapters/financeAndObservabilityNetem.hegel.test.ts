@@ -891,7 +891,8 @@ describe('openFinanceModel property invariants', () => {
         funding_goal: goal,
       });
       const summary = buildUiOpenFinanceSummaryFromConfig(config, '2026-12-03T00:00:00.000Z');
-      const roundtripped = parseUiOpenFinanceSummary(JSON.parse(JSON.stringify(summary)));
+      const serializedSummary = JSON.stringify(summary);
+      const roundtripped = parseUiOpenFinanceSummary(JSON.parse(serializedSummary));
 
       expect(roundtripped.totals).toEqual(summary.totals);
       expect(roundtripped.funding_goal).toEqual(summary.funding_goal);
@@ -1026,7 +1027,8 @@ describe('observabilityStatsModel property invariants', () => {
         gs.sampledFrom(['all', 'people', 'places', 'narratives'] as const)
       ) as TopPagesCategoryFilter;
 
-      const parsed = parseAdminObservabilityStats(JSON.parse(JSON.stringify(stats)));
+      const serializedStats = JSON.stringify(stats);
+      const parsed = parseAdminObservabilityStats(JSON.parse(serializedStats));
       expect(parsed).toEqual(stats);
 
       const selected = selectTopPagesByCategory(parsed, category);

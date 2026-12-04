@@ -17,6 +17,12 @@ export { normalizeAuthErrorCode, normalizeAuthProvider, resolveAuthFeedback };
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const RAW_INVITE_TOKEN_PATTERN = /^[A-Za-z0-9_-]{6,256}$/;
 const OTP_SIX_DIGIT_PATTERN = /^[0-9]{6}$/;
+const INVITE_EXPIRY_DATE_FORMATTER = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+  year: 'numeric',
+  timeZone: 'UTC',
+});
 
 export function resolveClientAuthError(
   error: unknown,
@@ -282,10 +288,5 @@ export function formatInviteExpiryDate(isoDate: string | null | undefined): stri
   if (Number.isNaN(ms)) {
     return null;
   }
-  return new Intl.DateTimeFormat('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    timeZone: 'UTC',
-  }).format(new Date(ms));
+  return INVITE_EXPIRY_DATE_FORMATTER.format(new Date(ms));
 }

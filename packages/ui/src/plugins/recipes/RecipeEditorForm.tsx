@@ -53,11 +53,13 @@ export interface RecipeEditorFormProps {
   readonly onCancel: () => void;
 }
 
+const EMPTY_PHOTOS: readonly UiRecipePhoto[] = [];
+
 export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
   mode,
   headingId,
   initialRecipe = null,
-  photos = [],
+  photos = EMPTY_PHOTOS,
   onDirtyChange,
   onSubmitCreate,
   onSubmitUpdate,
@@ -99,10 +101,19 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
   const [selectedRefPhotoIdx, setSelectedRefPhotoIdx] = useState<number>(0);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
 
+  const [prevInitialRecipe, setPrevInitialRecipe] = useState<UiRecipeDetail | null>(initialRecipe);
+  if (prevInitialRecipe !== initialRecipe) {
+    setPrevInitialRecipe(initialRecipe);
+    setBaseline(initialDraft);
+    setDraft(initialDraft);
+    setExpectedVersion(initialRecipe?.version ?? 1);
+    setFieldErrors({});
+    setFormError(null);
+    setConflict(null);
+  }
+
   const nextRowSeqRef = useRef<number>(100);
   const pendingFocusRef = useRef<string | null>(null);
-  const onDirtyChangeRef = useRef(onDirtyChange);
-  onDirtyChangeRef.current = onDirtyChange;
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const slugInputRef = useRef<HTMLInputElement | null>(null);
   const prepInputRef = useRef<HTMLInputElement | null>(null);
@@ -110,23 +121,26 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
   const ingredientItemRefs = useRef<Map<string, HTMLInputElement | null>>(new Map());
   const stepTextareaRefs = useRef<Map<string, HTMLTextAreaElement | null>>(new Map());
 
+  const draftRef = useRef<RecipeEditorDraft>(initialDraft);
   useEffect(() => {
-    setBaseline(initialDraft);
-    setDraft(initialDraft);
-    setExpectedVersion(initialRecipe?.version ?? 1);
-    setFieldErrors({});
-    setFormError(null);
-    setConflict(null);
-  }, [initialDraft, initialRecipe]);
+    draftRef.current = draft;
+  }, [draft]);
 
   const isDirty = useMemo(() => isRecipeDraftDirty(draft, baseline), [draft, baseline]);
 
-  useEffect(() => {
-    onDirtyChangeRef.current?.(isDirty);
-    return (): void => {
-      onDirtyChangeRef.current?.(false);
-    };
-  }, [isDirty]);
+  const updateDraft = (
+    updater: RecipeEditorDraft | ((prev: RecipeEditorDraft) => RecipeEditorDraft)
+  ): void => {
+    const prevDraft = draftRef.current;
+    const nextDraft = typeof updater === 'function' ? updater(prevDraft) : updater;
+    draftRef.current = nextDraft;
+    setDraft(nextDraft);
+    const prevDirty = isRecipeDraftDirty(prevDraft, baseline);
+    const nextDirty = isRecipeDraftDirty(nextDraft, baseline);
+    if (nextDirty !== prevDirty) {
+      onDirtyChange?.(nextDirty);
+    }
+  };
 
   useEffect(() => {
     if (!isDirty || typeof window === 'undefined') {
@@ -272,7 +286,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
       setTagError(next.error);
       return;
     }
-    setDraft((prev) => ({ ...prev, tags: next.tags }));
+    updateDraft((prev) => ({ ...prev, tags: next.tags }));
     setTagInput('');
     setTagError(null);
     clearFieldError('tags');
@@ -282,7 +296,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
     nextRowSeqRef.current += 1;
     const id = `ing_${nextRowSeqRef.current}`;
     pendingFocusRef.current = id;
-    setDraft((prev) => ({
+    updateDraft((prev) => ({
       ...prev,
       ingredients: [...prev.ingredients, createEmptyIngredientDraft(id)],
     }));
@@ -292,7 +306,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
     nextRowSeqRef.current += 1;
     const id = `stp_${nextRowSeqRef.current}`;
     pendingFocusRef.current = id;
-    setDraft((prev) => ({
+    updateDraft((prev) => ({
       ...prev,
       steps: [...prev.steps, createEmptyStepDraft(id)],
     }));
@@ -317,6 +331,9 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
     setConflict(null);
     setFormError(null);
     setFieldErrors({});
+    if (isDirty) {
+      onDirtyChange?.(false);
+    }
   };
 
   const handleKeepDraftOverLatest = (): void => {
@@ -367,6 +384,9 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
       setBaseline(savedDraft);
       setDraft(savedDraft);
       setExpectedVersion(saved.version);
+      if (isDirty) {
+        onDirtyChange?.(false);
+      }
       onSaved(saved);
     } catch (err: unknown) {
       if (isArchiveApiError(err)) {
@@ -573,14 +593,17 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                 placeholder="e.g., Oatmeal Honey Biscuits"
                 className={cx(recipeStyles, 'recipe-filter-input')}
                 onChange={(e) => {
-                  setDraft((prev) => ({ ...prev, title: e.target.value }));
+                  updateDraft((prev) => ({ ...prev, title: e.target.value }));
                   clearFieldError('title');
                 }}
                 onBlur={() => {
                   const trimmed = draft.title.trim();
                   const next = trimmed !== draft.title ? { ...draft, title: trimmed } : draft;
                   if (next !== draft) {
-                    setDraft(next);
+                    updateDraft((prev) => {
+                      const prevTrimmed = prev.title.trim();
+                      return prevTrimmed !== prev.title ? { ...prev, title: prevTrimmed } : prev;
+                    });
                   }
                   validateSingleFieldOnBlur('title', next);
                 }}
@@ -605,7 +628,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                   onChange={(e) => {
                     const parsed = UiRecipeCourseSchema.safeParse(e.target.value);
                     if (parsed.success) {
-                      setDraft((prev) => ({ ...prev, course: parsed.data as UiRecipeCourse }));
+                      updateDraft((prev) => ({ ...prev, course: parsed.data as UiRecipeCourse }));
                     }
                   }}
                 >
@@ -641,14 +664,17 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                   placeholder="oatmeal-honey-biscuits"
                   className={cx(recipeStyles, 'recipe-filter-input')}
                   onChange={(e) => {
-                    setDraft((prev) => ({ ...prev, slug: e.target.value }));
+                    updateDraft((prev) => ({ ...prev, slug: e.target.value }));
                     clearFieldError('slug');
                   }}
                   onBlur={() => {
                     const trimmed = draft.slug.trim();
                     const next = trimmed !== draft.slug ? { ...draft, slug: trimmed } : draft;
                     if (next !== draft) {
-                      setDraft(next);
+                      updateDraft((prev) => {
+                        const prevTrimmed = prev.slug.trim();
+                        return prevTrimmed !== prev.slug ? { ...prev, slug: prevTrimmed } : prev;
+                      });
                     }
                     validateSingleFieldOnBlur('slug', next);
                   }}
@@ -676,7 +702,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                 placeholder="One-line description displayed on catalog cards."
                 className={cx(recipeStyles, 'recipe-editor-textarea')}
                 onChange={(e) => {
-                  setDraft((prev) => ({ ...prev, summary: e.target.value }));
+                  updateDraft((prev) => ({ ...prev, summary: e.target.value }));
                   clearFieldError('summary');
                 }}
                 onBlur={() => {
@@ -711,7 +737,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                   placeholder="15"
                   className={cx(recipeStyles, 'recipe-filter-input')}
                   onChange={(e) => {
-                    setDraft((prev) => ({ ...prev, prep_minutes: e.target.value }));
+                    updateDraft((prev) => ({ ...prev, prep_minutes: e.target.value }));
                     clearFieldError('prep_minutes');
                   }}
                   onBlur={() => {
@@ -741,7 +767,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                   placeholder="25"
                   className={cx(recipeStyles, 'recipe-filter-input')}
                   onChange={(e) => {
-                    setDraft((prev) => ({ ...prev, cook_minutes: e.target.value }));
+                    updateDraft((prev) => ({ ...prev, cook_minutes: e.target.value }));
                     clearFieldError('cook_minutes');
                   }}
                   onBlur={() => {
@@ -768,7 +794,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                   placeholder="12 biscuits"
                   className={cx(recipeStyles, 'recipe-filter-input')}
                   onChange={(e) => {
-                    setDraft((prev) => ({ ...prev, servings: e.target.value }));
+                    updateDraft((prev) => ({ ...prev, servings: e.target.value }));
                     clearFieldError('servings');
                   }}
                 />
@@ -789,7 +815,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                   placeholder="e.g., about 1940s"
                   className={cx(recipeStyles, 'recipe-filter-input')}
                   onChange={(e) => {
-                    setDraft((prev) => ({ ...prev, source_era: e.target.value }));
+                    updateDraft((prev) => ({ ...prev, source_era: e.target.value }));
                     clearFieldError('source_era');
                   }}
                 />
@@ -808,7 +834,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                   placeholder="e.g., Copied from the 1948 cedar recipe box"
                   className={cx(recipeStyles, 'recipe-filter-input')}
                   onChange={(e) => {
-                    setDraft((prev) => ({ ...prev, provenance_note: e.target.value }));
+                    updateDraft((prev) => ({ ...prev, provenance_note: e.target.value }));
                     clearFieldError('provenance_note');
                   }}
                 />
@@ -831,7 +857,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                     type="button"
                     className={cx(recipeStyles, 'recipe-photo-mini-btn')}
                     onClick={() => {
-                      setDraft((prev) => ({ ...prev, attributed_person_id: null }));
+                      updateDraft((prev) => ({ ...prev, attributed_person_id: null }));
                       setAncestorQuery('');
                     }}
                   >
@@ -862,7 +888,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                             type="button"
                             className={cx(recipeStyles, 'recipe-ancestor-option')}
                             onClick={() => {
-                              setDraft((prev) => ({ ...prev, attributed_person_id: person.id }));
+                              updateDraft((prev) => ({ ...prev, attributed_person_id: person.id }));
                               setAncestorQuery('');
                             }}
                           >
@@ -926,7 +952,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                     key={tag}
                     label={`#${tag}`}
                     onRemove={() => {
-                      setDraft((prev) => ({ ...prev, tags: removeDraftTag(prev.tags, tag) }));
+                      updateDraft((prev) => ({ ...prev, tags: removeDraftTag(prev.tags, tag) }));
                     }}
                   />
                 ))}
@@ -951,7 +977,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                           aria-label={`Move ingredient ${idx + 1} up`}
                           className={cx(recipeStyles, 'recipe-photo-mini-btn')}
                           onClick={() => {
-                            setDraft((prev) => ({
+                            updateDraft((prev) => ({
                               ...prev,
                               ingredients: moveDraftListItem(prev.ingredients, idx, -1),
                             }));
@@ -965,7 +991,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                           aria-label={`Move ingredient ${idx + 1} down`}
                           className={cx(recipeStyles, 'recipe-photo-mini-btn')}
                           onClick={() => {
-                            setDraft((prev) => ({
+                            updateDraft((prev) => ({
                               ...prev,
                               ingredients: moveDraftListItem(prev.ingredients, idx, 1),
                             }));
@@ -978,7 +1004,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                           aria-label={`Remove ingredient ${idx + 1}`}
                           className={cx(recipeStyles, 'recipe-photo-mini-btn recipe-photo-mini-btn-danger')}
                           onClick={() => {
-                            setDraft((prev) => {
+                            updateDraft((prev) => {
                               const next = prev.ingredients.filter((row) => row.id !== ing.id);
                               return {
                                 ...prev,
@@ -1010,7 +1036,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                           className={cx(recipeStyles, 'recipe-filter-input')}
                           onChange={(e) => {
                             const val = e.target.value;
-                            setDraft((prev) => ({
+                            updateDraft((prev) => ({
                               ...prev,
                               ingredients: prev.ingredients.map((row) =>
                                 row.id === ing.id ? { ...row, quantity: val } : row
@@ -1033,7 +1059,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                           className={cx(recipeStyles, 'recipe-filter-input')}
                           onChange={(e) => {
                             const val = e.target.value;
-                            setDraft((prev) => ({
+                            updateDraft((prev) => ({
                               ...prev,
                               ingredients: prev.ingredients.map((row) =>
                                 row.id === ing.id ? { ...row, unit: val } : row
@@ -1061,7 +1087,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                           className={cx(recipeStyles, 'recipe-filter-input')}
                           onChange={(e) => {
                             const val = e.target.value;
-                            setDraft((prev) => ({
+                            updateDraft((prev) => ({
                               ...prev,
                               ingredients: prev.ingredients.map((row) =>
                                 row.id === ing.id ? { ...row, item: val } : row
@@ -1088,7 +1114,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                           className={cx(recipeStyles, 'recipe-filter-input')}
                           onChange={(e) => {
                             const val = e.target.value;
-                            setDraft((prev) => ({
+                            updateDraft((prev) => ({
                               ...prev,
                               ingredients: prev.ingredients.map((row) =>
                                 row.id === ing.id ? { ...row, note: val } : row
@@ -1114,7 +1140,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                           className={cx(recipeStyles, 'recipe-filter-input')}
                           onChange={(e) => {
                             const val = e.target.value;
-                            setDraft((prev) => ({
+                            updateDraft((prev) => ({
                               ...prev,
                               ingredients: prev.ingredients.map((row) =>
                                 row.id === ing.id ? { ...row, group: val } : row
@@ -1161,7 +1187,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                           aria-label={`Move step ${idx + 1} up`}
                           className={cx(recipeStyles, 'recipe-photo-mini-btn')}
                           onClick={() => {
-                            setDraft((prev) => ({
+                            updateDraft((prev) => ({
                               ...prev,
                               steps: moveDraftListItem(prev.steps, idx, -1),
                             }));
@@ -1175,7 +1201,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                           aria-label={`Move step ${idx + 1} down`}
                           className={cx(recipeStyles, 'recipe-photo-mini-btn')}
                           onClick={() => {
-                            setDraft((prev) => ({
+                            updateDraft((prev) => ({
                               ...prev,
                               steps: moveDraftListItem(prev.steps, idx, 1),
                             }));
@@ -1188,7 +1214,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                           aria-label={`Remove step ${idx + 1}`}
                           className={cx(recipeStyles, 'recipe-photo-mini-btn recipe-photo-mini-btn-danger')}
                           onClick={() => {
-                            setDraft((prev) => {
+                            updateDraft((prev) => {
                               const next = prev.steps.filter((row) => row.id !== step.id);
                               return {
                                 ...prev,
@@ -1224,7 +1250,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                         className={cx(recipeStyles, 'recipe-editor-textarea')}
                         onChange={(e) => {
                           const val = e.target.value;
-                          setDraft((prev) => ({
+                          updateDraft((prev) => ({
                             ...prev,
                             steps: prev.steps.map((row) =>
                               row.id === step.id ? { ...row, instruction: val } : row
@@ -1256,7 +1282,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                         className={cx(recipeStyles, 'recipe-filter-input')}
                         onChange={(e) => {
                           const val = e.target.value;
-                          setDraft((prev) => ({
+                          updateDraft((prev) => ({
                             ...prev,
                             steps: prev.steps.map((row) =>
                               row.id === step.id ? { ...row, note: val } : row
@@ -1316,7 +1342,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
                   placeholder="Share who cooked this dish, when your family served it, or how you found the card…"
                   className={cx(recipeStyles, 'recipe-editor-textarea')}
                   onChange={(e) => {
-                    setDraft((prev) => ({ ...prev, story_md: e.target.value }));
+                    updateDraft((prev) => ({ ...prev, story_md: e.target.value }));
                     clearFieldError('story_md');
                   }}
                 />

@@ -301,30 +301,54 @@ export const RecipeDetailPage: React.FC = () => {
     if (!detail || !client.uploadRecipePhoto || files.length === 0) {
       return;
     }
+    const uploadPhoto = client.uploadRecipePhoto;
     const targetSlug = detail.recipe.slug;
     const filesToUpload = files.slice(0, Math.max(1, remainingPhotoSlots));
     setUploading(true);
     setPhotoFeedback(null);
+    setUploadProgress(
+      filesToUpload.length > 1
+        ? `Uploading ${filesToUpload.length} photos…`
+        : `Uploading ${filesToUpload[0]?.name ?? 'photo'}…`
+    );
 
-    let uploadedCount = 0;
-    const failureMessages: string[] = [];
-
-    for (let i = 0; i < filesToUpload.length; i += 1) {
-      const file = filesToUpload[i];
-      if (!file) continue;
-      setUploadProgress(
-        filesToUpload.length > 1
-          ? `Uploading photo ${i + 1} of ${filesToUpload.length} (${file.name})…`
-          : `Uploading ${file.name}…`
+    try {
+      const outcomes = await Promise.all(
+        filesToUpload.map(async (file, i) => {
+          try {
+            const res = await uploadPhoto(targetSlug, {
+              file,
+              caption: uploadCaption.trim(),
+              card_side: uploadCardSide,
+              set_cover: i === 0 && uploadSetCover,
+            });
+            return { ok: true as const, res };
+          } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : 'Upload failed.';
+            return { ok: false as const, error: `${file.name}: ${msg}` };
+          }
+        })
       );
-      try {
-        const res = await client.uploadRecipePhoto(targetSlug, {
-          file,
-          caption: uploadCaption.trim(),
-          card_side: uploadCardSide,
-          set_cover: i === 0 && uploadSetCover,
-        });
-        uploadedCount += 1;
+
+      const uploadedPhotos: UiRecipePhoto[] = [];
+      let latestCoverId: string | null | undefined;
+      let latestCoverUrl: string | null | undefined;
+      const failureMessages: string[] = [];
+
+      for (const outcome of outcomes) {
+        if (outcome.ok) {
+          uploadedPhotos.push(outcome.res.photo);
+          latestCoverId = outcome.res.cover_photo_id;
+          if (outcome.res.cover_photo_url) {
+            latestCoverUrl = outcome.res.cover_photo_url;
+          }
+        } else {
+          failureMessages.push(outcome.error);
+        }
+      }
+
+      const uploadedCount = uploadedPhotos.length;
+      if (uploadedCount > 0) {
         setDetail((prev) => {
           if (!prev) {
             return prev;
@@ -333,42 +357,36 @@ export const RecipeDetailPage: React.FC = () => {
             ...prev,
             recipe: {
               ...prev.recipe,
-              cover_photo_id: res.cover_photo_id,
-              cover_photo_url: res.cover_photo_url ?? prev.recipe.cover_photo_url,
+              cover_photo_id: latestCoverId !== undefined ? latestCoverId : prev.recipe.cover_photo_id,
+              cover_photo_url: latestCoverUrl ?? prev.recipe.cover_photo_url,
             },
-            photos: [...prev.photos, res.photo],
+            photos: [...prev.photos, ...uploadedPhotos],
           };
         });
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : 'Upload failed.';
-        failureMessages.push(`${file.name}: ${msg}`);
+        setUploadCaption('');
+        setUploadSetCover(false);
       }
-    }
 
-    setUploading(false);
-    setUploadProgress(null);
-
-    if (uploadedCount > 0) {
-      setUploadCaption('');
-      setUploadSetCover(false);
-    }
-
-    if (failureMessages.length > 0) {
-      setPhotoFeedback({
-        tone: 'error',
-        message:
-          uploadedCount > 0
-            ? `Uploaded ${uploadedCount} ${uploadedCount === 1 ? 'photo' : 'photos'}, but failed on: ${failureMessages.join(' ')}`
-            : failureMessages.join(' '),
-      });
-    } else if (uploadedCount > 0) {
-      setPhotoFeedback({
-        tone: 'success',
-        message:
-          uploadedCount === 1
-            ? 'Recipe card photo uploaded.'
-            : `Uploaded ${uploadedCount} recipe card photos.`,
-      });
+      if (failureMessages.length > 0) {
+        setPhotoFeedback({
+          tone: 'error',
+          message:
+            uploadedCount > 0
+              ? `Uploaded ${uploadedCount} ${uploadedCount === 1 ? 'photo' : 'photos'}, but failed on: ${failureMessages.join(' ')}`
+              : failureMessages.join(' '),
+        });
+      } else if (uploadedCount > 0) {
+        setPhotoFeedback({
+          tone: 'success',
+          message:
+            uploadedCount === 1
+              ? 'Recipe card photo uploaded.'
+              : `Uploaded ${uploadedCount} recipe card photos.`,
+        });
+      }
+    } finally {
+      setUploading(false);
+      setUploadProgress(null);
     }
   };
 

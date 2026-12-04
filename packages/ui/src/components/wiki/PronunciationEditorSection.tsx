@@ -6,7 +6,7 @@ import type {
 } from '@kinloom/core';
 import { inspectPersonPronunciationTokens } from '@kinloom/core';
 import type React from 'react';
-import { useEffect, useId, useState } from 'react';
+import { useId, useState } from 'react';
 import { useOptionalArchiveData } from '../../context/ArchiveDataContext.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { hasPronunciationContent } from '../PronunciationBadge.js';
@@ -46,7 +46,11 @@ export interface PronunciationEditorSectionProps {
   onSetPronunciations: (next: Record<string, Pronunciation>) => void;
 }
 
-export const PronunciationEditorSection: React.FC<PronunciationEditorSectionProps> = ({
+export const PronunciationEditorSection: React.FC<PronunciationEditorSectionProps> = (props) => (
+  <PronunciationEditorSectionContent key={`${props.entityType}:${props.entityId}`} {...props} />
+);
+
+const PronunciationEditorSectionContent: React.FC<PronunciationEditorSectionProps> = ({
   entityType,
   entityId,
   fullName,
@@ -91,17 +95,6 @@ export const PronunciationEditorSection: React.FC<PronunciationEditorSectionProp
   const hasPersonalOverride = hasPronunciationContent(draftPronunciation);
   const allTokensResolved = Boolean(inspection?.allTokensResolved);
   const hasAnySharedToken = Boolean(inspection?.hasAnySharedToken);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset local sub-editor state only when switching entities
-  useEffect(() => {
-    setActiveTokenDraft(null);
-    setSharedSaveStatus('idle');
-    setSharedSaveMessage(null);
-    setOverrideClearedNotice(null);
-    setAudioGenStatus('idle');
-    setAudioGenMessage(null);
-    setUserExpandedOverride(false);
-  }, [entityId, entityType]);
 
   const showPersonalOverrideFields =
     entityType !== 'person' || hasPersonalOverride || !allTokensResolved || userExpandedOverride;

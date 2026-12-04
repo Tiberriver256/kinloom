@@ -69,12 +69,9 @@ export const TreeFocusDrawer: React.FC<TreeFocusDrawerProps> = ({
 }) => {
   const breadcrumbRef = useRef<HTMLElement | null>(null);
   const breadcrumbKey = spotlight?.breadcrumb.map((ancestor) => ancestor.id).join('>') ?? '';
-  const [loomDetailsOpen, setLoomDetailsOpen] = useState(false);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: collapse mobile Loom focus bar when switching to a new person
-  useEffect(() => {
-    setLoomDetailsOpen(false);
-  }, [person.id, surface]);
+  const loomStateKey = `${person.id}:${surface}`;
+  const [openedLoomKey, setOpenedLoomKey] = useState<string | null>(null);
+  const loomDetailsOpen = openedLoomKey === loomStateKey;
 
   const isLoomCompactBar = surface === 'loom' && !loomDetailsOpen;
   const firstParentId = (model.parentMap.get(person.id) ?? [])[0];
@@ -171,7 +168,7 @@ export const TreeFocusDrawer: React.FC<TreeFocusDrawerProps> = ({
                 )}
                 aria-expanded={loomDetailsOpen}
                 onClick={() => {
-                  setLoomDetailsOpen((prev) => !prev);
+                  setOpenedLoomKey((prev) => (prev === loomStateKey ? null : loomStateKey));
                 }}
               >
                 {loomDetailsOpen ? 'Hide ▾' : 'Details ▴'}

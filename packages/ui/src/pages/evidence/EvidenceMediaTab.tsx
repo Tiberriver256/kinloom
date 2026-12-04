@@ -1,6 +1,6 @@
 import type { MediaChecklistItem, MediaItem } from '@kinloom/core';
 import type React from 'react';
-import { useEffect, useRef } from 'react';
+import { useEffect, useEffectEvent, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { EmptyStateNotice } from '../../components/Atoms.js';
 import mediaGalleryStyles from '../../components/MediaGallery.module.css';
@@ -280,25 +280,33 @@ export const EvidenceMediaLightbox: React.FC<EvidenceMediaLightboxProps> = ({
     initialFocusRef: lightboxCloseRef,
   });
 
-  useEffect(() => {
+  const hasLightboxItem = lightboxItem !== null;
+  const handleLightboxKeyDown = useEffectEvent((e: KeyboardEvent): void => {
     if (!lightboxItem) {
+      return;
+    }
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      const idx = navMedia.findIndex((m) => m.id === lightboxItem.id);
+      if (idx === -1 || navMedia.length <= 1) {
+        return;
+      }
+      const delta = e.key === 'ArrowRight' ? 1 : -1;
+      onSetLightboxItem(navMedia[(idx + delta + navMedia.length) % navMedia.length] ?? null);
+    }
+  });
+
+  useEffect(() => {
+    if (!hasLightboxItem) {
       return undefined;
     }
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-        const idx = navMedia.findIndex((m) => m.id === lightboxItem.id);
-        if (idx === -1 || navMedia.length <= 1) {
-          return;
-        }
-        const delta = e.key === 'ArrowRight' ? 1 : -1;
-        onSetLightboxItem(navMedia[(idx + delta + navMedia.length) % navMedia.length] ?? null);
-      }
+      handleLightboxKeyDown(e);
     };
     window.addEventListener('keydown', onKey);
     return (): void => {
       window.removeEventListener('keydown', onKey);
     };
-  }, [lightboxItem, navMedia, onSetLightboxItem]);
+  }, [hasLightboxItem]);
 
   if (!lightboxItem) {
     return null;

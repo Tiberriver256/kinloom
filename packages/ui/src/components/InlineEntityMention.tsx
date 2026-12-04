@@ -1,7 +1,7 @@
 import type { Person, Place, Pronunciation } from '@kinloom/core';
 import { resolvePersonPronunciation, resolvePlacePronunciation } from '@kinloom/core';
 import type React from 'react';
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useInRouterContext } from 'react-router-dom';
 import { useOptionalArchiveData } from '../context/ArchiveDataContext.js';
@@ -57,7 +57,7 @@ export const InlineEntityMention: React.FC<InlineEntityMentionProps> = (props) =
   const inRouter = useInRouterContext();
   const popoverId = useId();
   const anchorRef = useRef<HTMLAnchorElement | null>(null);
-  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const popoverRef = useRef<HTMLDialogElement | null>(null);
   const closeTimerRef = useRef<number | null>(null);
   const [openMode, setOpenMode] = useState<'closed' | 'hover' | 'focus'>('closed');
   const [coords, setCoords] = useState<PopoverCoordinates>({
@@ -136,42 +136,57 @@ export const InlineEntityMention: React.FC<InlineEntityMentionProps> = (props) =
     }
   }, [isOpen, reposition]);
 
+  const handleEscapeKeyDown = useEffectEvent((event: KeyboardEvent): void => {
+    if (event.key === 'Escape') {
+      const focusWasInside = Boolean(
+        popoverRef.current && document.activeElement && popoverRef.current.contains(document.activeElement)
+      );
+      closePopover();
+      if (focusWasInside) {
+        anchorRef.current?.focus();
+      }
+    }
+  });
+
+  const handleOutsidePointerDown = useEffectEvent((event: MouseEvent): void => {
+    const target = event.target;
+    if (!(target instanceof Node)) {
+      return;
+    }
+    if (anchorRef.current?.contains(target) || popoverRef.current?.contains(target)) {
+      return;
+    }
+    closePopover();
+  });
+
+  const handleViewportChange = useEffectEvent((): void => {
+    reposition();
+  });
+
   useEffect(() => {
     if (!isOpen) {
       return undefined;
     }
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
-        const focusWasInside = Boolean(
-          popoverRef.current && document.activeElement && popoverRef.current.contains(document.activeElement)
-        );
-        closePopover();
-        if (focusWasInside) {
-          anchorRef.current?.focus();
-        }
-      }
+      handleEscapeKeyDown(event);
     };
     const onOutsidePointerDown = (event: MouseEvent): void => {
-      const target = event.target;
-      if (!(target instanceof Node)) {
-        return;
-      }
-      if (anchorRef.current?.contains(target) || popoverRef.current?.contains(target)) {
-        return;
-      }
-      closePopover();
+      handleOutsidePointerDown(event);
+    };
+    const onViewportChange = (): void => {
+      handleViewportChange();
     };
     window.addEventListener('keydown', onKeyDown);
     document.addEventListener('mousedown', onOutsidePointerDown);
-    window.addEventListener('scroll', reposition, { capture: true, passive: true });
-    window.addEventListener('resize', reposition, { passive: true });
+    window.addEventListener('scroll', onViewportChange, { capture: true, passive: true });
+    window.addEventListener('resize', onViewportChange, { passive: true });
     return (): void => {
       window.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('mousedown', onOutsidePointerDown);
-      window.removeEventListener('scroll', reposition, true);
-      window.removeEventListener('resize', reposition);
+      window.removeEventListener('scroll', onViewportChange, true);
+      window.removeEventListener('resize', onViewportChange);
     };
-  }, [isOpen, closePopover, reposition]);
+  }, [isOpen]);
 
   if (isLivingPerson) {
     return <span>Living</span>;
@@ -214,16 +229,22 @@ export const InlineEntityMention: React.FC<InlineEntityMentionProps> = (props) =
   };
 
   const popoverCard = isOpen ? (
-    <div
-      ref={popoverRef}
+    <dialog
+      ref={(el) => {
+        if (el) {
+          el.setAttribute('role', 'dialog');
+        }
+        popoverRef.current = el;
+      }}
+      open
       id={popoverId}
-      role="dialog"
       aria-label={`${entityTitle} preview`}
       className={cx(markdownStyles, `citation-popover entity-popover is-${coords.placement} print-hide`)}
       style={{
         top: coords.top,
         left: coords.left,
         maxWidth: coords.maxWidth,
+        margin: 0,
       }}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
@@ -287,7 +308,7 @@ export const InlineEntityMention: React.FC<InlineEntityMentionProps> = (props) =
           </a>
         )}
       </div>
-    </div>
+    </dialog>
   ) : null;
 
   return (

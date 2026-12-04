@@ -18,7 +18,7 @@ import { asBatchId, asRevisionId, compileArchive, parseKinloomConfig } from '@ki
 import type { FeatureCollection } from 'geojson';
 import { Map as MapLibreMap } from 'maplibre-gl';
 import type React from 'react';
-import { act, useRef, useState } from 'react';
+import { act, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -636,7 +636,9 @@ const TreeViewportHarness: React.FC<{
   engineHolder: { current: TreeViewportTransformEngine | null };
   onSurface?: (surface: 'diagram' | 'roll') => void;
 }> = ({ layout, attachRefs = true, surface = 'diagram', engineHolder, onSurface }) => {
-  onSurface?.(surface);
+  useLayoutEffect(() => {
+    onSurface?.(surface);
+  }, [onSurface, surface]);
   const containerRef = useRef<HTMLElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const viewport = useTreeViewportTransform({
@@ -738,8 +740,8 @@ const DialogTrapHarness: React.FC<{
               <button type="button" hidden>
                 Hidden
               </button>
-              <div aria-hidden="true">
-                <button type="button">AriaHiddenChild</button>
+              <div hidden>
+                <button type="button">HiddenAncestorChild</button>
               </div>
               <button type="button" style={{ display: 'none' }}>
                 DisplayNone

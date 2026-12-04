@@ -55,8 +55,15 @@ export interface CreateEntityModalProps {
   onCreated?: (entityType: EntityType, entity: EntityPayload) => void;
 }
 
-export const CreateEntityModal: React.FC<CreateEntityModalProps> = ({
-  open,
+export const CreateEntityModal: React.FC<CreateEntityModalProps> = (props) => {
+  if (!props.open) {
+    return null;
+  }
+  const resetKey = `${props.defaultKind ?? 'person'}:${props.defaultPersonId ?? ''}:${props.relativeContext?.anchorPersonId ?? ''}:${props.relativeContext?.relation ?? ''}`;
+  return <CreateEntityModalContent key={resetKey} {...props} />;
+};
+
+const CreateEntityModalContent: React.FC<CreateEntityModalProps> = ({
   defaultKind = 'person',
   defaultPersonId,
   relativeContext,
@@ -66,7 +73,6 @@ export const CreateEntityModal: React.FC<CreateEntityModalProps> = ({
   const { dataSource, bundle, reloadArchive } = useArchiveData();
   const { entityCreateForms } = useKinloomPlugins();
   const createRegistry = useMemo(() => resolveCreateFormRegistry(entityCreateForms), [entityCreateForms]);
-  const anchorId = relativeContext?.anchorPersonId ?? null;
   const anchorRelation = relativeContext?.relation ?? null;
   const citationGroupName = useId();
   const summaryHintId = useId();
@@ -126,32 +132,16 @@ export const CreateEntityModal: React.FC<CreateEntityModalProps> = ({
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const closeHandlerRef = useRef<() => void>(onClose);
   const dialogRef = useDialogFocusTrap({
-    open,
+    open: true,
     onClose: () => {
       closeHandlerRef.current();
     },
     initialFocusRef: closeBtnRef,
   });
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-initialize form defaults when anchor entity changes
   useEffect(() => {
-    if (!open) {
-      pendingCreatedPersonRef.current = null;
-      return;
-    }
-    setKind(resolveSupportedKind(defaultKind));
-    setRelativeTab('create_new');
-    setSummary('');
-    setHasPrimarySource(false);
-    setConfirmingDiscard(false);
-    setSummaryTouched(false);
-    setSubmitted(false);
-    setPendingRetryLink(false);
-    pendingCreatedPersonRef.current = null;
-    setError(null);
-    setDraft(createInitialEntityDraft(defaultPersonId, anchorRelation));
     focusPrimaryDialogInput(dialogRef.current, closeBtnRef.current);
-  }, [open, defaultKind, defaultPersonId, anchorId, anchorRelation, resolveSupportedKind, dialogRef]);
+  }, [dialogRef]);
 
   const updateDraft = useCallback(
     <K extends keyof CreateEntityDraft>(key: K, value: CreateEntityDraft[K]): void => {
@@ -170,7 +160,9 @@ export const CreateEntityModal: React.FC<CreateEntityModalProps> = ({
     setConfirmingDiscard(false);
     onClose();
   }, [isDirty, submitting, onClose]);
-  closeHandlerRef.current = handleCloseAttempt;
+  useEffect(() => {
+    closeHandlerRef.current = handleCloseAttempt;
+  }, [handleCloseAttempt]);
 
   const focusFirstInvalidField = useCallback((): void => {
     window.setTimeout(() => {
@@ -230,10 +222,6 @@ export const CreateEntityModal: React.FC<CreateEntityModalProps> = ({
       })
       .toSorted((a, b) => a.full_name.localeCompare(b.full_name));
   }, [people, relativeContext, alreadyLinkedIds, draft.existingQuery]);
-
-  if (!open) {
-    return null;
-  }
 
   const relativeSpec = relativeContext ? RELATIVE_RELATION_SPECS[relativeContext.relation] : null;
   const resolvedKind = resolveSupportedKind(kind);

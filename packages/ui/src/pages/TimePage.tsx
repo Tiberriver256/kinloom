@@ -10,7 +10,7 @@ import {
   TIME_MIN_YEAR,
 } from '@kinloom/core';
 import type React from 'react';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { EmptyStateNotice } from '../components/Atoms.js';
 import atomStyles from '../components/Atoms.module.css';
@@ -55,7 +55,9 @@ export const TimePage: React.FC = () => {
   const scrubberWrapRef = useRef<HTMLDivElement | null>(null);
   const [isScrubberStuck, setIsScrubberStuck] = useState(false);
   const yearSheetOpenRef = useRef(yearSheetOpen);
-  yearSheetOpenRef.current = yearSheetOpen;
+  useLayoutEffect(() => {
+    yearSheetOpenRef.current = yearSheetOpen;
+  }, [yearSheetOpen]);
   const moreYearsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const sheetCloseBtnRef = useRef<HTMLButtonElement | null>(null);
   const activePointerIdRef = useRef<number | null>(null);

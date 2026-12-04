@@ -21,16 +21,24 @@ export interface EvidenceLegendProps {
   readonly className?: string;
 }
 
-const EpistemicSwatchGlyph: React.FC<{ readonly tier: EpistemicTier }> = ({ tier }) => (
-  <svg
-    width="13"
-    height="13"
-    viewBox="0 0 16 16"
-    fill="none"
-    aria-hidden="true"
-    className={cx(styles, 'evidence-legend-glyph')}
-  >
-    {tier === 'cited' && (
+const OPEN_QUESTION_NODES: ReadonlyArray<{ readonly id: string; readonly cx: string; readonly cy: string }> =
+  [
+    { id: 'left', cx: '4.5', cy: '3.5' },
+    { id: 'right', cx: '11.5', cy: '3.5' },
+    { id: 'bottom', cx: '8', cy: '12.5' },
+  ];
+
+const GPS_TAXONOMY_ROWS: ReadonlyArray<{ readonly term: string; readonly definition: string }> = [
+  { term: 'Sources', definition: 'Original · Derivative · Authored' },
+  { term: 'Information', definition: 'Primary (firsthand) · Secondary (hearsay) · Indeterminate' },
+  { term: 'Evidence', definition: 'Direct · Indirect · Negative' },
+  { term: 'Conclusions', definition: 'Proved · Probable · Possible · Not Proved · Disproved' },
+];
+
+const EpistemicSwatchGlyph: React.FC<{ readonly tier: EpistemicTier }> = ({ tier }) => {
+  let glyphBody: React.ReactNode;
+  if (tier === 'cited') {
+    glyphBody = (
       <>
         <circle cx="8" cy="8" r="6.5" stroke="currentColor" strokeWidth="1.5" />
         <path
@@ -41,8 +49,9 @@ const EpistemicSwatchGlyph: React.FC<{ readonly tier: EpistemicTier }> = ({ tier
           strokeLinejoin="round"
         />
       </>
-    )}
-    {tier === 'inferred' && (
+    );
+  } else if (tier === 'inferred') {
+    glyphBody = (
       <>
         <path
           d="M3 13L5.6 12.2L12.6 5.2C13.1 4.7 13.1 3.9 12.6 3.4L12.5 3.3C12 2.8 11.2 2.8 10.7 3.3L3.7 10.3L3 13Z"
@@ -52,12 +61,13 @@ const EpistemicSwatchGlyph: React.FC<{ readonly tier: EpistemicTier }> = ({ tier
         />
         <path d="M9.6 4.4L11.5 6.3" stroke="currentColor" strokeWidth="1.4" />
       </>
-    )}
-    {tier === 'open_question' && (
+    );
+  } else {
+    glyphBody = (
       <>
-        <circle cx="4.5" cy="3.5" r="1.75" stroke="currentColor" strokeWidth="1.4" />
-        <circle cx="11.5" cy="3.5" r="1.75" stroke="currentColor" strokeWidth="1.4" />
-        <circle cx="8" cy="12.5" r="1.75" stroke="currentColor" strokeWidth="1.4" />
+        {OPEN_QUESTION_NODES.map((node) => (
+          <circle key={node.id} cx={node.cx} cy={node.cy} r="1.75" stroke="currentColor" strokeWidth="1.4" />
+        ))}
         <path
           d="M4.5 5.3V7C4.5 8.1 5.4 9 6.5 9H9.5C10.6 9 11.5 8.1 11.5 7V5.3M8 9V10.7"
           stroke="currentColor"
@@ -65,9 +75,22 @@ const EpistemicSwatchGlyph: React.FC<{ readonly tier: EpistemicTier }> = ({ tier
           strokeLinecap="round"
         />
       </>
-    )}
-  </svg>
-);
+    );
+  }
+
+  return (
+    <svg
+      width="13"
+      height="13"
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+      className={cx(styles, 'evidence-legend-glyph')}
+    >
+      {glyphBody}
+    </svg>
+  );
+};
 
 /**
  * Compact toggleable "How we weigh evidence" legend explaining Kinloom's 3-tier reader vocabulary
@@ -121,22 +144,12 @@ export const EvidenceLegend: React.FC<EvidenceLegendProps> = ({
             })}
           </ul>
           <dl className={cx(styles, 'evidence-gps-taxonomy')}>
-            <div className={cx(styles, 'evidence-gps-row')}>
-              <dt>Sources</dt>
-              <dd>Original · Derivative · Authored</dd>
-            </div>
-            <div className={cx(styles, 'evidence-gps-row')}>
-              <dt>Information</dt>
-              <dd>Primary (firsthand) · Secondary (hearsay) · Indeterminate</dd>
-            </div>
-            <div className={cx(styles, 'evidence-gps-row')}>
-              <dt>Evidence</dt>
-              <dd>Direct · Indirect · Negative</dd>
-            </div>
-            <div className={cx(styles, 'evidence-gps-row')}>
-              <dt>Conclusions</dt>
-              <dd>Proved · Probable · Possible · Not Proved · Disproved</dd>
-            </div>
+            {GPS_TAXONOMY_ROWS.map((row) => (
+              <div key={row.term} className={cx(styles, 'evidence-gps-row')}>
+                <dt>{row.term}</dt>
+                <dd>{row.definition}</dd>
+              </div>
+            ))}
           </dl>
           {showRegistryLink && (
             <div className={cx(styles, 'evidence-legend-footer')}>

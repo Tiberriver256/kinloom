@@ -40,8 +40,14 @@ export interface EntityEditDrawerProps {
   onDeleted?: (() => void) | undefined;
 }
 
-export const EntityEditDrawer: React.FC<EntityEditDrawerProps> = ({
-  open,
+export const EntityEditDrawer: React.FC<EntityEditDrawerProps> = (props) => {
+  if (!props.open) {
+    return null;
+  }
+  return <EntityEditDrawerContent key={`${props.entityType}:${props.entityId}`} {...props} />;
+};
+
+const EntityEditDrawerContent: React.FC<EntityEditDrawerProps> = ({
   initialSection,
   entityType,
   entityId,
@@ -66,7 +72,7 @@ export const EntityEditDrawer: React.FC<EntityEditDrawerProps> = ({
   const [submitted, setSubmitted] = useState(false);
   const [noOpNotice, setNoOpNotice] = useState<string | null>(null);
 
-  const [snapshot, send] = useMachine(entityEditorMachine, {
+  const [snapshot, send, actorRef] = useMachine(entityEditorMachine, {
     input: {
       entityType,
       entityId,
@@ -77,62 +83,76 @@ export const EntityEditDrawer: React.FC<EntityEditDrawerProps> = ({
     },
   });
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: trigger OPEN_EDIT when drawer opens or entity changes
+  const initialOpenTargetRef = useRef({
+    entityType,
+    entityId,
+    revisionId,
+    initialData,
+    hasPrimarySource,
+  });
+
   useEffect(() => {
-    if (!open) {
-      return;
-    }
-    setSummaryTouched(false);
-    setSubmitted(false);
-    setNoOpNotice(null);
+    const target = initialOpenTargetRef.current;
     send({
       type: 'OPEN_EDIT',
-      entityType,
-      entityId,
-      revisionId,
-      snapshot: initialData,
-      hasPrimarySource,
+      entityType: target.entityType,
+      entityId: target.entityId,
+      revisionId: target.revisionId,
+      snapshot: target.initialData,
+      hasPrimarySource: target.hasPrimarySource,
     });
-  }, [open, entityType, entityId, dataSource]);
+  }, [send]);
+
+  const callbacksRef = useRef({ reloadArchive, onSaved, onDeleted, onClose });
+  useEffect(() => {
+    callbacksRef.current = { reloadArchive, onSaved, onDeleted, onClose };
+  }, [reloadArchive, onSaved, onDeleted, onClose]);
 
   useEffect(() => {
-    if (snapshot.matches('saved')) {
-      setSummaryTouched(false);
-      setSubmitted(false);
-      if (bodyRef.current) {
-        bodyRef.current.scrollTop = 0;
-      }
-      reloadArchive();
-      onSaved?.(snapshot.context.baseRevisionId, snapshot.context.baseSnapshot);
-    } else if (snapshot.matches('conflict409') || snapshot.matches('networkErrorRetryable')) {
-      if (bodyRef.current) {
-        bodyRef.current.scrollTop = 0;
-      }
-    }
-  }, [snapshot, reloadArchive, onSaved]);
+    let prevSaved = false;
+    let prevErrorBanner = false;
+    let prevDeleted = false;
+    const subscription = actorRef.subscribe((state) => {
+      const nowSaved = state.matches('saved');
+      const nowErrorBanner = state.matches('conflict409') || state.matches('networkErrorRetryable');
+      const nowDeleted = state.matches('deleted');
 
-  useEffect(() => {
-    if (snapshot.matches('deleted')) {
-      reloadArchive();
-      send({ type: 'DISMISS_DELETED' });
-      onDeleted?.();
-      onClose();
-    }
-  }, [snapshot, reloadArchive, send, onDeleted, onClose]);
+      if (nowSaved && !prevSaved) {
+        setSummaryTouched(false);
+        setSubmitted(false);
+        if (bodyRef.current) {
+          bodyRef.current.scrollTop = 0;
+        }
+        callbacksRef.current.reloadArchive();
+        callbacksRef.current.onSaved?.(state.context.baseRevisionId, state.context.baseSnapshot);
+      } else if (nowErrorBanner && !prevErrorBanner) {
+        if (bodyRef.current) {
+          bodyRef.current.scrollTop = 0;
+        }
+      }
+
+      if (nowDeleted && !prevDeleted) {
+        callbacksRef.current.reloadArchive();
+        send({ type: 'DISMISS_DELETED' });
+        callbacksRef.current.onDeleted?.();
+        callbacksRef.current.onClose();
+      }
+
+      prevSaved = nowSaved;
+      prevErrorBanner = nowErrorBanner;
+      prevDeleted = nowDeleted;
+    });
+    return (): void => {
+      subscription.unsubscribe();
+    };
+  }, [actorRef, send]);
 
   const syncingRevision = snapshot.hasTag('syncing');
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset scroll flag when target entityId changes
-  useEffect(() => {
-    if (!open) {
-      hasScrolledInitialSectionRef.current = false;
-    }
-  }, [open, entityId]);
 
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const closeHandlerRef = useRef<() => void>(onClose);
   const dialogRef = useDialogFocusTrap({
-    open,
+    open: true,
     onClose: () => {
       closeHandlerRef.current();
     },
@@ -141,7 +161,7 @@ export const EntityEditDrawer: React.FC<EntityEditDrawerProps> = ({
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: focus pronunciation section once revision sync finishes
   useEffect(() => {
-    if (!open || initialSection !== 'pronunciation') {
+    if (initialSection !== 'pronunciation') {
       return undefined;
     }
     const scrollAndFocus = (): void => {
@@ -161,15 +181,15 @@ export const EntityEditDrawer: React.FC<EntityEditDrawerProps> = ({
     return (): void => {
       window.clearTimeout(timer);
     };
-  }, [open, initialSection, syncingRevision]);
+  }, [initialSection, syncingRevision]);
 
   // Focus the primary field immediately on desktop once synced, without stealing user focus
   useEffect(() => {
-    if (!open || initialSection === 'pronunciation' || syncingRevision) {
+    if (initialSection === 'pronunciation' || syncingRevision) {
       return;
     }
     focusPrimaryDialogInput(dialogRef.current, closeBtnRef.current);
-  }, [open, entityId, initialSection, syncingRevision, dialogRef]);
+  }, [initialSection, syncingRevision, dialogRef]);
 
   const focusFirstInvalidField = useCallback((): void => {
     window.setTimeout(() => {
@@ -182,10 +202,6 @@ export const EntityEditDrawer: React.FC<EntityEditDrawerProps> = ({
       }
     }, 0);
   }, [dialogRef]);
-
-  if (!open) {
-    return null;
-  }
 
   const {
     baseSnapshot,
@@ -321,7 +337,9 @@ export const EntityEditDrawer: React.FC<EntityEditDrawerProps> = ({
     }
     onClose();
   };
-  closeHandlerRef.current = handleCloseAttempt;
+  useEffect(() => {
+    closeHandlerRef.current = handleCloseAttempt;
+  });
 
   const availableSources = bundle?.sources ?? [];
 

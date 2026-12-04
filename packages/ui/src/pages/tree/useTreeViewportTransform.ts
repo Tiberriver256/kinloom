@@ -21,6 +21,8 @@ export const MIN_READABLE_INITIAL_ZOOM = 0.75;
 export const MIN_MOBILE_INITIAL_ZOOM = 0.86;
 export const MOBILE_ZOOM_CONTROLS_COLUMN_PX = 58;
 const MIN_FIT_ZOOM = 0.05;
+const INITIAL_SEMANTIC_ZOOM: SemanticZoomLevel = resolveSemanticZoomLevel(INITIAL_TREE_TRANSFORM.zoom);
+const INITIAL_ZOOM_PERCENT: number = Math.round(INITIAL_TREE_TRANSFORM.zoom * 100);
 
 export interface ContainerOffsetRect {
   readonly left: number;
@@ -160,13 +162,11 @@ export function useTreeViewportTransform(params: {
   readonly minimapRef?: React.RefObject<HTMLElement | null>;
 }): TreeViewportTransformEngine {
   const { diagramLayout, containerRef, stageRef, toolbarRef, controlsRef, minimapRef } = params;
-  const [semanticZoom, setSemanticZoom] = useState<SemanticZoomLevel>(
-    resolveSemanticZoomLevel(INITIAL_TREE_TRANSFORM.zoom)
-  );
-  const [zoomPercent, setZoomPercent] = useState<number>(Math.round(INITIAL_TREE_TRANSFORM.zoom * 100));
+  const [semanticZoom, setSemanticZoom] = useState<SemanticZoomLevel>(INITIAL_SEMANTIC_ZOOM);
+  const [zoomPercent, setZoomPercent] = useState<number>(INITIAL_ZOOM_PERCENT);
 
   const semanticZoomRef = useRef<SemanticZoomLevel>(semanticZoom);
-  const zoomPercentRef = useRef<number>(Math.round(INITIAL_TREE_TRANSFORM.zoom * 100));
+  const zoomPercentRef = useRef<number>(zoomPercent);
   const transformRef = useRef<CanvasTransform>(INITIAL_TREE_TRANSFORM);
   const animationTargetRef = useRef<CanvasTransform | null>(null);
   const pendingTransformRef = useRef<CanvasTransform | null>(null);

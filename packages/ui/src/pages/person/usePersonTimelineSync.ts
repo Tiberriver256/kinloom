@@ -1,6 +1,6 @@
 import type { ArchiveEvent, Person } from '@kinloom/core';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useSearchParams } from 'react-router-dom';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { useArchiveUi } from '../../context/ArchiveUiContext.js';
 import {
   buildEventQueryUrl,
@@ -14,30 +14,59 @@ export interface PersonTimelineSyncResult {
   readonly cardRefs: React.RefObject<Map<string, HTMLElement>>;
 }
 
+function resolveDefaultActiveEventId(search: string, personEvents: readonly ArchiveEvent[]): string | null {
+  const params = new URLSearchParams(search);
+  const qEvt = params.get('event');
+  if (qEvt && personEvents.some((e) => e.id === qEvt)) {
+    return qEvt;
+  }
+  return personEvents[0]?.id ?? null;
+}
+
 export function usePersonTimelineSync(
   slug: string | undefined,
   person: Person | undefined,
   personEvents: readonly ArchiveEvent[]
 ): PersonTimelineSyncResult {
   const location = useLocation();
-  const [searchParams] = useSearchParams();
   const { setActiveYear, pushPivot } = useArchiveUi();
 
-  const [activeEventId, setActiveEventId] = useState<string | null>(searchParams.get('event'));
+  const [selection, setSelection] = useState<{
+    readonly search: string;
+    readonly events: readonly ArchiveEvent[];
+    readonly eventId: string | null;
+  }>(() => ({
+    search: location.search,
+    events: personEvents,
+    eventId: resolveDefaultActiveEventId(location.search, personEvents),
+  }));
+  const syncContextRef = useRef({ search: location.search, events: personEvents });
+  useLayoutEffect(() => {
+    syncContextRef.current = { search: location.search, events: personEvents };
+  }, [location.search, personEvents]);
+
+  const activeEventId =
+    selection.search === location.search && selection.events === personEvents
+      ? selection.eventId
+      : resolveDefaultActiveEventId(location.search, personEvents);
+
+  const setActiveEventId: React.Dispatch<React.SetStateAction<string | null>> = useCallback((next) => {
+    const { search, events } = syncContextRef.current;
+    setSelection((prev) => {
+      const currentId =
+        prev.search === search && prev.events === events
+          ? prev.eventId
+          : resolveDefaultActiveEventId(search, events);
+      const resolvedId = typeof next === 'function' ? next(currentId) : next;
+      if (prev.search === search && prev.events === events && prev.eventId === resolvedId) {
+        return prev;
+      }
+      return { search, events, eventId: resolvedId };
+    });
+  }, []);
+
   const cardRefs = useRef<Map<string, HTMLElement>>(new Map());
   const completedInitialScrollNavKeyRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    const params = new URLSearchParams(location.search);
-    const qEvt = params.get('event');
-    if (qEvt && personEvents.some((e) => e.id === qEvt)) {
-      setActiveEventId(qEvt);
-    } else if (personEvents.length > 0) {
-      if (personEvents[0]) setActiveEventId(personEvents[0].id);
-    } else {
-      setActiveEventId(null);
-    }
-  }, [location.search, personEvents]);
 
   useEffect(() => {
     const params = new URLSearchParams(location.search);
@@ -121,7 +150,7 @@ export function usePersonTimelineSync(
         window.cancelAnimationFrame(rafId);
       }
     };
-  }, [personEvents]);
+  }, [personEvents, setActiveEventId]);
 
   const activeEvent: ArchiveEvent | null = useMemo(() => {
     if (!activeEventId) {
@@ -145,12 +174,18 @@ export function usePersonTimelineSync(
     }
   }, [activeEvent, person, setActiveYear]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: push pivot breadcrumb only when person slug changes
+  const lastPushedSlugRef = useRef<string | null>(null);
   useEffect(() => {
-    if (person) {
-      pushPivot({ slug: person.slug, name: person.full_name, year: activeEvent?.year ?? null });
+    if (!person) {
+      lastPushedSlugRef.current = null;
+      return;
     }
-  }, [person?.slug]);
+    if (lastPushedSlugRef.current === person.slug) {
+      return;
+    }
+    lastPushedSlugRef.current = person.slug;
+    pushPivot({ slug: person.slug, name: person.full_name, year: activeEvent?.year ?? null });
+  }, [person, activeEvent?.year, pushPivot]);
 
   return { activeEvent, setActiveEventId, cardRefs };
 }

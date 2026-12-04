@@ -57,6 +57,7 @@ export function resolveMatchingPlaceIds(
 ): Set<string> {
   const set = new Set<string>([place.id]);
   const myAnc = bundle.place_ancestors[place.id] || [];
+  const myAncSet = new Set(myAnc);
   const countyAnc = myAnc.find((id) => placesById.get(id)?.place_type === 'county') || place.parent_id;
 
   for (const other of bundle.places) {
@@ -64,21 +65,18 @@ export function resolveMatchingPlaceIds(
       continue;
     }
     if (scopeMode === 'exact') {
-      if ((bundle.place_ancestors[other.id] || []).includes(place.id)) {
+      const otherAncSet = new Set(bundle.place_ancestors[other.id] || []);
+      if (otherAncSet.has(place.id)) {
         set.add(other.id);
       }
     } else if (scopeMode === 'radius15') {
       const d = haversineMiles(place.lat, place.lng, other.lat, other.lng);
-      if (d <= 15 || (bundle.place_ancestors[other.id] || []).includes(place.id)) {
+      if (d <= 15 || new Set(bundle.place_ancestors[other.id] || []).has(place.id)) {
         set.add(other.id);
       }
     } else if (scopeMode === 'county') {
-      const otherAnc = bundle.place_ancestors[other.id] || [];
-      if (
-        (countyAnc && otherAnc.includes(countyAnc)) ||
-        otherAnc.includes(place.id) ||
-        myAnc.includes(other.id)
-      ) {
+      const otherAncSet = new Set(bundle.place_ancestors[other.id] || []);
+      if ((countyAnc && otherAncSet.has(countyAnc)) || otherAncSet.has(place.id) || myAncSet.has(other.id)) {
         set.add(other.id);
       }
     }
