@@ -544,7 +544,8 @@
   }
 
   .place-ledger-name {
-    font-size: var(--text-xl);
+    font-size: var(--text-base);
+    font-weight: 600;
   }
 
   .place-ledger-name a {

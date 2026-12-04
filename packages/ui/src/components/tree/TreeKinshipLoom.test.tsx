@@ -517,7 +517,8 @@ describe('TreeKinshipLoom component & TreePage integration (#72, #123)', () => {
       expect(svg?.classList.contains('is-fit')).toBe(true);
       expect(svg?.getAttribute('viewBox')).toBe('0 0 440 660');
       const anchorNode = container.querySelector<SVGGElement>('[data-person-id="per_many_10"]');
-      expect(anchorNode?.textContent).toContain('Ancestor 10');
+      const anchorLabel = container.querySelector<SVGGElement>('[data-label-person-id="per_many_10"]');
+      expect(anchorLabel?.textContent).toContain('Ancestor 10');
       expect(
         Number(anchorNode?.querySelector('circle.kinship-loom-hit-target')?.getAttribute('r'))
       ).toBeGreaterThanOrEqual(22);
@@ -578,7 +579,9 @@ describe('TreeKinshipLoom pointer-type hover scoping & clickable person labels',
     expect(container.textContent).not.toContain('Trace My Thread:');
 
     // Clicking on either the SVG text label or the hit-bridge rect between dot and label selects the person
-    const labelText = thomasNode?.querySelector('text');
+    const labelText = container.querySelector<SVGTextElement>(
+      '[data-label-person-id="per_alder_child"] text'
+    );
     const hitBridge = thomasNode?.querySelector('rect.kinship-loom-hit-bridge');
     expect(labelText).not.toBeNull();
     expect(hitBridge).not.toBeNull();

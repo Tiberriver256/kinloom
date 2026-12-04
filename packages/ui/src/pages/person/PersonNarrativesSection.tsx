@@ -128,6 +128,19 @@ export const PersonNarrativesSection: React.FC<PersonNarrativesSectionProps> = (
                       ? `person-biography-body ${isLong && !isExpanded ? 'is-collapsed' : ''}`
                       : 'person-biography-body'
                   )}
+                  onFocusCapture={(e) => {
+                    if (!isBiography || !isLong || isExpanded) {
+                      return;
+                    }
+                    const target = e.target;
+                    if (target instanceof HTMLElement) {
+                      const containerRect = e.currentTarget.getBoundingClientRect();
+                      const targetRect = target.getBoundingClientRect();
+                      if (targetRect.bottom > containerRect.bottom - 4) {
+                        onToggleNarrativeBody(narrative.id);
+                      }
+                    }
+                  }}
                 >
                   <ArchivalMarkdown
                     markdown={narrative.body_md}

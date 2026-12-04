@@ -564,9 +564,14 @@
   }
 
   .place-dossier-title {
-    font-size: var(--text-xl);
+    font-size: var(--text-2xl);
     line-height: 1.12;
     margin: 0 0 2px;
+  }
+
+  .place-section-heading {
+    font-size: var(--text-lg);
+    line-height: 1.25;
   }
 
   .place-front-door-summary {

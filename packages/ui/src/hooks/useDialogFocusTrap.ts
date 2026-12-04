@@ -147,6 +147,13 @@ export function useDialogFocusTrap<T extends HTMLElement = HTMLDialogElement>({
       }
       if (previousFocus?.isConnected) {
         previousFocus.focus({ preventScroll: true });
+      } else if (previousFocus) {
+        const fallbackTrigger = document.querySelector<HTMLElement>(
+          'button[aria-label="Archive menu"], header button[aria-haspopup="menu"]'
+        );
+        if (fallbackTrigger?.isConnected && isElementVisible(fallbackTrigger)) {
+          fallbackTrigger.focus({ preventScroll: true });
+        }
       }
     };
   }, [open, initialFocusRef]);

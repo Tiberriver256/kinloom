@@ -329,9 +329,15 @@
   }
 
   .kinship-loom-bar:global(.has-active-trace) .kinship-loom-meta {
-    flex-wrap: wrap;
-    row-gap: 2px;
-    overflow: visible;
+    flex-wrap: nowrap;
+    overflow: hidden;
+  }
+
+  .kinship-loom-bar:global(.has-active-trace) .kinship-loom-trace {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
   }
 
   .kinship-loom-bar:global(.has-active-trace) .kinship-loom-span {

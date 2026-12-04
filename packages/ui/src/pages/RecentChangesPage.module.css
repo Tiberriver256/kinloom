@@ -237,6 +237,7 @@
   .changes-author-tabs {
     width: 100%;
     gap: 14px;
+    padding-right: 28px;
   }
 
   .changes-author-tabs :global(.pill-btn),

@@ -86,12 +86,23 @@ dialog[open] {
   margin-bottom: 4px;
 }
 
+p.empty-state-notice-title,
 .empty-state-notice-title {
   margin: 0;
   font-family: var(--font-serif);
   font-size: var(--text-base);
   font-weight: 600;
   color: var(--surface-header);
+}
+
+@media (prefers-color-scheme: dark) {
+  :global(:root:not([data-theme="light"])) p.empty-state-notice-title {
+    font-weight: 600;
+  }
+}
+
+:global([data-theme="dark"]) p.empty-state-notice-title {
+  font-weight: 600;
 }
 
 .empty-state-notice-body {
@@ -139,6 +150,16 @@ dialog[open] {
 
 .pill-btn:not(select):not(:disabled):active {
   transform: scale(0.97);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pill-btn {
+    transition-property: color, border-color, background-color, opacity;
+  }
+
+  .pill-btn:not(select):not(:disabled):active {
+    transform: none;
+  }
 }
 
 .pill-btn:global(.active) {

@@ -314,8 +314,6 @@ const KinshipLoomNodeItem: React.FC<{
   }) => {
     const pid = node.person.id;
     const lifespan = formatCardLifespan(node.person);
-    const relX = placement ? Math.round((placement.x - node.x) * 10) / 10 : 10;
-    const relY = placement ? Math.round((placement.y - node.y) * 10) / 10 : 0;
     const relBoxX = placement ? Math.round((placement.boxX - node.x) * 10) / 10 : 7;
     const relBoxY = placement ? Math.round((placement.boxY - node.y) * 10) / 10 : -8;
     const bridgeMinX = placement ? Math.min(-8, relBoxX) : 0;
@@ -374,36 +372,6 @@ const KinshipLoomNodeItem: React.FC<{
           />
         )}
         <circle r={isFocus ? 7 : node.isAnchor ? 6.5 : 5} className={cx(loomStyles, 'kinship-loom-dot')} />
-        {placement && (
-          <>
-            {placement.hasLeader && (
-              <line
-                x1={0}
-                y1={0}
-                x2={relX}
-                y2={relY}
-                className={cx(loomStyles, 'kinship-loom-label-leader')}
-              />
-            )}
-            <rect
-              x={relBoxX - (isRestingFocal ? 3 : 0)}
-              y={relBoxY - (isRestingFocal ? 2 : 0)}
-              width={placement.width + (isRestingFocal ? 6 : 0)}
-              height={placement.height + (isRestingFocal ? 4 : 0)}
-              rx={isRestingFocal ? 8 : 5}
-              className={cx(loomStyles, `kinship-loom-label-bg${isRestingFocal ? ' is-focal-pill' : ''}`)}
-            />
-            <text
-              x={relX}
-              y={relY + 4}
-              textAnchor={placement.textAnchor}
-              data-label-y={placement.y}
-              className={cx(loomStyles, 'kinship-loom-node-label')}
-            >
-              {node.person.full_name}
-            </text>
-          </>
-        )}
       </g>
     );
   }
@@ -433,6 +401,13 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
   const nodeRefs = useRef<Array<SVGGElement | null>>([]);
   const scrollWrapRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const pointerInteractionRef = useRef<boolean>(false);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset transient hover/focus preview whenever selection changes
+  useEffect(() => {
+    setHoveredPersonId(null);
+    setFocusedPersonId(null);
+  }, [selectedPersonId]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -595,6 +570,9 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
   }, []);
 
   const handleFocusStart = useCallback((personId: string): void => {
+    if (pointerInteractionRef.current) {
+      return;
+    }
     setFocusedPersonId(personId);
   }, []);
 
@@ -773,7 +751,6 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
 
       <div className={cx(loomStyles, 'kinship-loom-viewport')}>
         <div ref={scrollWrapRef} className={cx(loomStyles, 'kinship-loom-canvas-wrap')}>
-          {/* biome-ignore lint/a11y/useKeyWithClickEvents: nearest-node pointer click resolver delegates keyboard selection to focusable node buttons */}
           <svg
             ref={svgRef}
             className={cx(
@@ -784,6 +761,12 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
             style={svgStyle}
             role="group"
             aria-label={`${familyLabel} birth-year river constellation (${layout.minYear}–${layout.maxYear})`}
+            onPointerDown={() => {
+              pointerInteractionRef.current = true;
+            }}
+            onKeyDown={() => {
+              pointerInteractionRef.current = false;
+            }}
             onClick={handleSvgClick}
           >
             <g className={cx(loomStyles, 'kinship-loom-axis')}>
@@ -845,6 +828,70 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
                       onNodeFallbackClick={handleNodeFallbackClick}
                       onKeyDown={handleNodeKeyDown}
                     />
+                  );
+                })}
+            </g>
+
+            <g className={cx(loomStyles, 'kinship-loom-labels')} pointerEvents="none">
+              {layout.nodes
+                .filter((node) => labelPlacements.has(node.person.id))
+                .sort((a, b) => {
+                  const rank = (pid: string): number =>
+                    pid === activeTraceId ? 2 : pid === focalPersonId ? 1 : 0;
+                  return rank(a.person.id) - rank(b.person.id);
+                })
+                .map((node) => {
+                  const pid = node.person.id;
+                  const placement = labelPlacements.get(pid);
+                  if (!placement) {
+                    return null;
+                  }
+                  const isLit = Boolean(spotlight?.highlightedPersonIds.has(pid));
+                  const isFocus = activeTraceId === pid;
+                  const isRestingFocal = !hasSpotlight && focalPersonId === pid;
+                  return (
+                    // biome-ignore lint/a11y/noStaticElementInteractions: keyboard interaction is handled by the focusable node button; label layer delegates fallback clicks in jsdom
+                    <g
+                      key={`lbl-${pid}`}
+                      data-label-person-id={pid}
+                      className={cx(
+                        loomStyles,
+                        `kinship-loom-node${isLit ? ' is-lit' : ''}${isFocus ? ' is-focus' : ''}${node.isAnchor ? ' is-anchor' : ''}${isRestingFocal ? ' is-resting-focal' : ''}`
+                      )}
+                      onClick={(e) => {
+                        handleNodeFallbackClick(node.person, e);
+                      }}
+                    >
+                      {placement.hasLeader && (
+                        <line
+                          x1={node.x}
+                          y1={node.y}
+                          x2={placement.x}
+                          y2={placement.y}
+                          className={cx(loomStyles, 'kinship-loom-label-leader')}
+                        />
+                      )}
+                      <rect
+                        x={placement.boxX - (isRestingFocal ? 3 : 0)}
+                        y={placement.boxY - (isRestingFocal ? 2 : 0)}
+                        width={placement.width + (isRestingFocal ? 6 : 0)}
+                        height={placement.height + (isRestingFocal ? 4 : 0)}
+                        rx={isRestingFocal ? 8 : 5}
+                        className={cx(
+                          loomStyles,
+                          `kinship-loom-label-bg${isRestingFocal ? ' is-focal-pill' : ''}`
+                        )}
+                      />
+                      <text
+                        x={placement.x}
+                        y={placement.y + 4}
+                        textAnchor={placement.textAnchor}
+                        data-label-y={placement.y}
+                        className={cx(loomStyles, 'kinship-loom-node-label')}
+                      >
+                        {node.person.full_name}
+                      </text>
+                    </g>
                   );
                 })}
             </g>

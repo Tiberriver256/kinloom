@@ -332,6 +332,15 @@ export const AuthSignInFlow: React.FC<AuthSignInFlowProps> = ({
         </div>
       )}
 
+      {!authProviders.magicLink && !canSignInWithGoogle && !activeFeedback && (
+        <div className={cx(wikiPanelStyles, 'wiki-status-banner is-info')} role="status">
+          <p>
+            Sign-in is not enabled on this read-only archive preview. Administrator and family editor sign-in
+            is available on self-hosted Kinloom archives.
+          </p>
+        </div>
+      )}
+
       {authProviders.magicLink &&
         (sentTo ? (
           <div

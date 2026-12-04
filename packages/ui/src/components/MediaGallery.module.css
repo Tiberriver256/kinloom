@@ -421,6 +421,23 @@ button.media-lightbox-ctrl-btn:active:not(:disabled) {
   }
 }
 
+@media (max-width: 420px) {
+  .media-lightbox-header {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+
+  .media-lightbox-meta-head {
+    flex: 1 1 100%;
+    justify-content: space-between;
+  }
+
+  .media-lightbox-nav {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
 @media print {
   .person-media-card {
     break-inside: avoid;

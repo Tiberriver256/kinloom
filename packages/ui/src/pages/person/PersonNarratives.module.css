@@ -97,7 +97,7 @@
 
 .person-biography-body:global(.is-collapsed) {
   max-height: 13.5em;
-  overflow: hidden;
+  overflow: clip;
 }
 
 .person-biography-body:global(.is-collapsed)::after {

@@ -426,6 +426,18 @@ export const KinshipPage: React.FC = () => {
                   )}
                 </div>
               )}
+              {selectablePeople.length > 12 && normalizedFilter && (
+                <p
+                  className={cx(controlStyles, 'empty-ring-note')}
+                  role="status"
+                  aria-live="polite"
+                  style={{ margin: '6px 0 0', fontSize: 'var(--text-xs)' }}
+                >
+                  {filteredPeople.length === 0
+                    ? `No relatives match “${personFilter.trim()}”.`
+                    : `${filteredPeople.length} ${filteredPeople.length === 1 ? 'relative' : 'relatives'} matching “${personFilter.trim()}”`}
+                </p>
+              )}
 
               <div className={cx(kinshipStyles, 'kinship-selector-grid')}>
                 <label className={cx(kinshipStyles, 'kinship-field kinship-field-a')}>
@@ -528,76 +540,83 @@ export const KinshipPage: React.FC = () => {
                   </h2>
                   <p className={cx(kinshipStyles, 'kinship-result-subtitle')}>{presentation.subtitle}</p>
 
-                  <div className={cx(kinshipStyles, 'kinship-stats-row')}>
-                    <div className={cx(kinshipStyles, 'kinship-stat-box')}>
-                      <div className={cx(kinshipStyles, 'kinship-stat-label')}>Kinship distance</div>
-                      <div className={cx(kinshipStyles, 'kinship-stat-value')}>{presentation.hopsValue}</div>
-                    </div>
-                    <div className={cx(kinshipStyles, 'kinship-stat-box')}>
-                      <div className={cx(kinshipStyles, 'kinship-stat-label')}>Overlapping years alive</div>
-                      {result.overlapYears ? (
-                        <Link
-                          to={`/time?year=${result.overlapYears.start}`}
-                          className={cx(kinshipStyles, 'kinship-overlap-link')}
-                          aria-label={`Inspect family snapshot in ${result.overlapYears.start}`}
-                        >
-                          <div className={cx(kinshipStyles, 'kinship-stat-value')}>
-                            {result.overlapYears.start}–{result.overlapYears.end} (
-                            {`${result.overlapYears.durationYears}\u00A0yrs`}) →
-                          </div>
-                          {sparkline && (
-                            <KinshipOverlapSparklineSvg
-                              sparkline={sparkline}
-                              personAName={personA.full_name}
-                              personBName={personB.full_name}
-                            />
-                          )}
-                        </Link>
-                      ) : (
-                        <>
-                          <div className={cx(kinshipStyles, 'kinship-stat-value')}>No lifespan overlap</div>
-                          {sparkline && (
-                            <KinshipOverlapSparklineSvg
-                              sparkline={sparkline}
-                              personAName={personA.full_name}
-                              personBName={personB.full_name}
-                            />
-                          )}
-                        </>
-                      )}
-                    </div>
-                    <div className={cx(kinshipStyles, 'kinship-stat-box')}>
-                      <div className={cx(kinshipStyles, 'kinship-stat-label')}>Shared places</div>
-                      {result.sharedPlaces.length > 0 ? (
-                        // biome-ignore lint/a11y/useValidAnchor: in-page section anchor to #kinship-shared-places with smooth-scroll enhancement
-                        <a
-                          href="#kinship-shared-places"
-                          className={cx(kinshipStyles, 'kinship-shared-places-anchor')}
-                          onClick={(e) => {
-                            const target = document.getElementById('kinship-shared-places');
-                            if (target && typeof target.scrollIntoView === 'function') {
-                              e.preventDefault();
-                              target.scrollIntoView({
-                                behavior: scrollBehaviorForMotion(),
-                                block: 'start',
-                              });
-                            }
-                          }}
-                        >
-                          <div className={cx(kinshipStyles, 'kinship-stat-value')}>
-                            {`${result.sharedPlaces.length} shared place${result.sharedPlaces.length === 1 ? '' : 's'}\u00A0`}
-                            <span className={cx(kinshipStyles, 'kinship-stat-anchor-cue')} aria-hidden="true">
-                              ↓
-                            </span>
-                          </div>
-                        </a>
-                      ) : (
+                  {effectiveFromId !== effectiveToId && (
+                    <div className={cx(kinshipStyles, 'kinship-stats-row')}>
+                      <div className={cx(kinshipStyles, 'kinship-stat-box')}>
+                        <div className={cx(kinshipStyles, 'kinship-stat-label')}>Kinship distance</div>
                         <div className={cx(kinshipStyles, 'kinship-stat-value')}>
-                          {presentation.sharedPlacesEmptyText}
+                          {presentation.hopsValue}
                         </div>
-                      )}
+                      </div>
+                      <div className={cx(kinshipStyles, 'kinship-stat-box')}>
+                        <div className={cx(kinshipStyles, 'kinship-stat-label')}>Overlapping years alive</div>
+                        {result.overlapYears ? (
+                          <Link
+                            to={`/time?year=${result.overlapYears.start}`}
+                            className={cx(kinshipStyles, 'kinship-overlap-link')}
+                            aria-label={`Inspect family snapshot in ${result.overlapYears.start}`}
+                          >
+                            <div className={cx(kinshipStyles, 'kinship-stat-value')}>
+                              {result.overlapYears.start}–{result.overlapYears.end} (
+                              {`${result.overlapYears.durationYears}\u00A0yrs`}) →
+                            </div>
+                            {sparkline && (
+                              <KinshipOverlapSparklineSvg
+                                sparkline={sparkline}
+                                personAName={personA.full_name}
+                                personBName={personB.full_name}
+                              />
+                            )}
+                          </Link>
+                        ) : (
+                          <>
+                            <div className={cx(kinshipStyles, 'kinship-stat-value')}>No lifespan overlap</div>
+                            {sparkline && (
+                              <KinshipOverlapSparklineSvg
+                                sparkline={sparkline}
+                                personAName={personA.full_name}
+                                personBName={personB.full_name}
+                              />
+                            )}
+                          </>
+                        )}
+                      </div>
+                      <div className={cx(kinshipStyles, 'kinship-stat-box')}>
+                        <div className={cx(kinshipStyles, 'kinship-stat-label')}>Shared places</div>
+                        {result.sharedPlaces.length > 0 ? (
+                          // biome-ignore lint/a11y/useValidAnchor: in-page section anchor to #kinship-shared-places with smooth-scroll enhancement
+                          <a
+                            href="#kinship-shared-places"
+                            className={cx(kinshipStyles, 'kinship-shared-places-anchor')}
+                            onClick={(e) => {
+                              const target = document.getElementById('kinship-shared-places');
+                              if (target && typeof target.scrollIntoView === 'function') {
+                                e.preventDefault();
+                                target.scrollIntoView({
+                                  behavior: scrollBehaviorForMotion(),
+                                  block: 'start',
+                                });
+                              }
+                            }}
+                          >
+                            <div className={cx(kinshipStyles, 'kinship-stat-value')}>
+                              {`${result.sharedPlaces.length} shared place${result.sharedPlaces.length === 1 ? '' : 's'}\u00A0`}
+                              <span
+                                className={cx(kinshipStyles, 'kinship-stat-anchor-cue')}
+                                aria-hidden="true"
+                              >
+                                ↓
+                              </span>
+                            </div>
+                          </a>
+                        ) : (
+                          <div className={cx(kinshipStyles, 'kinship-stat-value')}>
+                            {presentation.sharedPlacesEmptyText}
+                          </div>
+                        )}
+                      </div>
                     </div>
-                  </div>
+                  )}
 
                   {result.connected && result.steps.length > 0 && topology && (
                     <div className={cx(kinshipStyles, 'kinship-path-block')}>
@@ -729,7 +748,7 @@ export const KinshipPage: React.FC = () => {
                     </div>
                   )}
 
-                  {result.sharedPlaces.length > 0 && (
+                  {effectiveFromId !== effectiveToId && result.sharedPlaces.length > 0 && (
                     <div id="kinship-shared-places" className={cx(kinshipStyles, 'kinship-shared-places')}>
                       <div className={cx(kinshipStyles, 'kinship-shared-places-heading')}>
                         {KINLOOM_VOCABULARY.kinship.sharedPlacesHeading}

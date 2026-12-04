@@ -595,18 +595,29 @@ export function computeCenterLabelPlacement(params: {
             makeSide(cx + outerSideOffset, cy - 8, 'start'),
             makeSide(cx - outerSideOffset, cy - 8, 'end'),
           ]
-        : [
-            makeSide(cx + pad, cy + 4, 'start'),
-            makeSide(cx - pad, cy + 4, 'end'),
-            makeMiddle(cy - topOffset),
-            makeMiddle(cy + bottomOffset),
-            makeSide(cx + pad, cy - 12, 'start'),
-            makeSide(cx - pad, cy - 12, 'end'),
-            makeSide(cx + pad, cy + 16, 'start'),
-            makeSide(cx - pad, cy + 16, 'end'),
-            makeMiddle(cy - 14),
-            makeMiddle(cy + 20),
-          ]),
+        : scopeMode === 'exact'
+          ? [
+              makeSide(cx + pad, cy + 4, 'start'),
+              makeSide(cx - pad, cy + 4, 'end'),
+              makeMiddle(cy - 14),
+              makeMiddle(cy + 20),
+              makeSide(cx + pad, cy - 12, 'start'),
+              makeSide(cx - pad, cy - 12, 'end'),
+              makeSide(cx + pad, cy + 16, 'start'),
+              makeSide(cx - pad, cy + 16, 'end'),
+            ]
+          : [
+              makeSide(cx + pad, cy + 4, 'start'),
+              makeSide(cx - pad, cy + 4, 'end'),
+              makeMiddle(cy - topOffset),
+              makeMiddle(cy + bottomOffset),
+              makeSide(cx + pad, cy - 12, 'start'),
+              makeSide(cx - pad, cy - 12, 'end'),
+              makeSide(cx + pad, cy + 16, 'start'),
+              makeSide(cx - pad, cy + 16, 'end'),
+              makeMiddle(cy - 14),
+              makeMiddle(cy + 20),
+            ]),
   ];
 
   const isInBounds = (box: SurveyBox): boolean =>

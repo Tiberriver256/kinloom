@@ -439,8 +439,15 @@ export const RecentChangesPage: React.FC<RecentChangesPageProps> = ({ initialRev
                   aria-selected={authorFilter === id}
                   aria-controls={tabpanelId}
                   className={cx(controlStyles, `pill-btn ${authorFilter === id ? 'active' : ''}`)}
-                  onClick={() => {
+                  onClick={(e) => {
                     applyFilters(id, onlyUnreviewed);
+                    if (typeof e.currentTarget.scrollIntoView === 'function') {
+                      e.currentTarget.scrollIntoView({
+                        behavior: scrollBehaviorForMotion(),
+                        inline: 'center',
+                        block: 'nearest',
+                      });
+                    }
                   }}
                 >
                   {label}
@@ -497,7 +504,7 @@ export const RecentChangesPage: React.FC<RecentChangesPageProps> = ({ initialRev
                         type="button"
                         className={cx(controlStyles, 'pill-btn')}
                         onClick={() => {
-                          applyFilters(authorFilter, false);
+                          applyFilters('all', false);
                         }}
                       >
                         Show all changes

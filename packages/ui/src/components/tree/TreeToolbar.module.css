@@ -1338,4 +1338,8 @@
   :global(.tree-page-loom) .tree-toolbar-shell {
     transition: none;
   }
+
+  .tree-toolbar .tree-filters-toggle-btn {
+    transition-property: background-color, border-color, color, opacity;
+  }
 }

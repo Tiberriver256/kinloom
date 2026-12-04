@@ -52,9 +52,12 @@
 }
 
 .archival-footnote-sup {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
   line-height: 0;
   vertical-align: super;
-  margin-left: 1px;
+  margin: 0 2px;
 }
 
 .archival-footnote-ref {
@@ -311,10 +314,11 @@
 
 @media (pointer: coarse), (max-width: 768px) {
   .archival-footnote-ref {
-    min-width: calc(var(--control-height-touch) + 2 * var(--border-width-thin));
+    position: static;
+    min-width: auto;
     min-height: auto;
-    padding: 1px 4px;
-    margin: 0 -13px;
+    padding: 2px 5px;
+    margin: 0;
   }
 
   .archival-footnote-ref:global(.is-active),
