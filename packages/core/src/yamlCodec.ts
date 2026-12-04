@@ -107,7 +107,7 @@ function isSafeUnquotedString(val: string, maxLen: number): boolean {
     const c = val.charCodeAt(i);
     if (
       c < 32 ||
-      c === 127 ||
+      (c >= 127 && c <= 159) ||
       c === 58 || // :
       c === 35 || // #
       c === 91 || // [

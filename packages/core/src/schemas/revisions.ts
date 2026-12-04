@@ -50,8 +50,8 @@ export const FieldDiffKindSchema = z.enum(['added', 'removed', 'changed']);
 export const FieldDiffSchema = z.object({
   path: z.string(),
   kind: FieldDiffKindSchema,
-  before: z.unknown(),
-  after: z.unknown(),
+  before: z.unknown().optional(),
+  after: z.unknown().optional(),
 });
 
 export const EntityDiffSummarySchema = z.object({

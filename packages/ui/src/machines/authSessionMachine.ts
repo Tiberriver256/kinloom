@@ -35,7 +35,12 @@ export const authSessionMachine = setup({
     isInitialEditorSession: ({ context }) =>
       context.initialSession != null &&
       hydrateOutcomeFromSession(context.initialSession).kind === 'authenticated' &&
-      context.initialSession.role !== 'admin',
+      context.initialSession.role !== 'admin' &&
+      context.initialSession.role !== 'viewer',
+    isInitialViewerSession: ({ context }) =>
+      context.initialSession != null &&
+      hydrateOutcomeFromSession(context.initialSession).kind === 'authenticated' &&
+      context.initialSession.role === 'viewer',
     isInitialInviteSession: ({ context }) =>
       context.initialSession != null &&
       hydrateOutcomeFromSession(context.initialSession).kind === 'invite_valid',
@@ -50,6 +55,10 @@ export const authSessionMachine = setup({
     isEditorHydration: ({ event }) => {
       const output = readHydrateOutput(event);
       return output !== null && output.kind === 'authenticated' && output.role === 'editor';
+    },
+    isViewerHydration: ({ event }) => {
+      const output = readHydrateOutput(event);
+      return output !== null && output.kind === 'authenticated' && output.role === 'viewer';
     },
     isValidInviteHydration: ({ event }) => {
       const output = readHydrateOutput(event);
@@ -172,6 +181,19 @@ export const authSessionMachine = setup({
           ),
         },
         {
+          guard: 'isInitialViewerSession',
+          target: 'authenticated.viewer',
+          actions: assign(({ context }) =>
+            context.initialSession
+              ? buildHydratedPatch(
+                  hydrateOutcomeFromSession(context.initialSession),
+                  context.authProviders,
+                  context.hasServerAuthProviders
+                )
+              : {}
+          ),
+        },
+        {
           guard: 'isInitialInviteSession',
           target: 'readOnlyInvite',
           actions: assign(({ context }) =>
@@ -207,6 +229,13 @@ export const authSessionMachine = setup({
           {
             guard: 'isEditorHydration',
             target: 'authenticated.editor',
+            actions: assign(({ context, event }) =>
+              buildHydratedPatch(event.output, context.authProviders, context.hasServerAuthProviders)
+            ),
+          },
+          {
+            guard: 'isViewerHydration',
+            target: 'authenticated.viewer',
             actions: assign(({ context, event }) =>
               buildHydratedPatch(event.output, context.authProviders, context.hasServerAuthProviders)
             ),
@@ -370,10 +399,11 @@ export const authSessionMachine = setup({
     },
     authenticated: {
       initial: 'editor',
-      tags: ['authenticated', 'canWrite'],
+      tags: ['authenticated'],
       states: {
-        editor: { tags: ['editor'] },
-        admin: { tags: ['admin'] },
+        viewer: { tags: ['viewer', 'readOnly'] },
+        editor: { tags: ['editor', 'canWrite'] },
+        admin: { tags: ['admin', 'canWrite'] },
       },
       on: {
         SIGN_OUT: [

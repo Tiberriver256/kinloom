@@ -64,8 +64,8 @@ export function createHttpObservabilityStatsClient(
       if (!res.ok) {
         throw await parseErrorEnvelope(res);
       }
-      const raw: unknown = await res.json();
       try {
+        const raw: unknown = await res.json();
         return parseAdminObservabilityStats(raw);
       } catch (err) {
         throw new ApiClientError(
@@ -94,7 +94,16 @@ export function createHttpObservabilityStatsClient(
       if (!res.ok) {
         throw await parseErrorEnvelope(res);
       }
-      const raw: unknown = await res.json();
+      let raw: unknown;
+      try {
+        raw = await res.json();
+      } catch (err) {
+        throw new ApiClientError(
+          res.status,
+          'INVALID_API_RESPONSE',
+          `Invalid observability plugin settings payload: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
       if (
         typeof raw === 'object' &&
         raw !== null &&

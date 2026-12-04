@@ -50,7 +50,7 @@ export function sanitizeAudioFilenameStem(raw: string | null | undefined): strin
 }
 
 export function extractAudioExtension(src: string): string {
-  const withoutQueryOrHash = src.split(/[?#]/, 1)[0] ?? '';
+  const withoutQueryOrHash = (src.trim().split(/[?#]/, 1)[0] ?? '').trim();
   const lastSegment = withoutQueryOrHash.split('/').pop() ?? '';
   const match = /\.([a-zA-Z0-9]{2,5})$/.exec(lastSegment);
   if (!match) {
@@ -67,7 +67,13 @@ function resolveDownloadStem(input: NarrativeAudioDownloadInput): string {
   }
   const personSlugStem = sanitizeAudioFilenameStem(input.personSlug);
   if (input.narrativeKind === 'biography' && personSlugStem) {
-    return personSlugStem.endsWith('-biography') ? personSlugStem : `${personSlugStem}-biography`;
+    if (personSlugStem.endsWith('-biography')) {
+      return personSlugStem;
+    }
+    const suffix = '-biography';
+    const maxPrefix = MAX_FILENAME_STEM_LENGTH - suffix.length;
+    const prefix = trimEdgeDashes(personSlugStem.slice(0, maxPrefix));
+    return prefix ? `${prefix}${suffix}` : 'biography';
   }
   const titleStem = sanitizeAudioFilenameStem(input.narrativeTitle);
   if (titleStem) {

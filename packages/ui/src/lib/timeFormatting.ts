@@ -55,8 +55,16 @@ export function formatYearSpan(
   endYear: number | string | null | undefined,
   fallback = 'Undated'
 ): string {
-  const start = startYear === null || startYear === undefined ? '' : String(startYear).trim();
-  const end = endYear === null || endYear === undefined ? '' : String(endYear).trim();
+  const start =
+    startYear === null ||
+    startYear === undefined ||
+    (typeof startYear === 'number' && !Number.isFinite(startYear))
+      ? ''
+      : String(startYear).trim();
+  const end =
+    endYear === null || endYear === undefined || (typeof endYear === 'number' && !Number.isFinite(endYear))
+      ? ''
+      : String(endYear).trim();
   if (!start && !end) {
     return fallback;
   }

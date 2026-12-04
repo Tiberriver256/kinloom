@@ -13,3 +13,6 @@ playwright-report/
 coverage/
 tools/tutorials-video/out/
 tools/tutorials-video/.cache/
+
+# Hegel property-based testing example database
+.hegel/

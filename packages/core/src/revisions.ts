@@ -5,8 +5,8 @@ export type FieldDiffKind = 'added' | 'removed' | 'changed';
 export interface FieldDiff {
   path: string;
   kind: FieldDiffKind;
-  before: unknown;
-  after: unknown;
+  before?: unknown;
+  after?: unknown;
 }
 
 export interface EntityDiffSummary {

@@ -17,7 +17,7 @@ const GEDCOM_MONTHS = [
 
 export function escapeGedcomValue(raw: string): string {
   const cleaned = raw.replaceAll(/\r\n?/g, '\n').trim();
-  return cleaned.startsWith('@') ? `@${cleaned}` : cleaned;
+  return cleaned.replaceAll('@', '@@');
 }
 
 export function pushTag(lines: string[], level: number, tag: string, value?: string): void {

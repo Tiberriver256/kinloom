@@ -62,8 +62,8 @@ export function createHttpBookPublishingClient(
       if (!res.ok) {
         throw await parseErrorEnvelope(res);
       }
-      const raw: unknown = await res.json();
       try {
+        const raw: unknown = await res.json();
         const parsed = parseUiBookStatusResponse(raw);
         if (!parsed.cached_render) {
           return parsed;
@@ -101,8 +101,8 @@ export function createHttpBookPublishingClient(
       if (!res.ok) {
         throw await parseErrorEnvelope(res);
       }
-      const raw: unknown = await res.json();
       try {
+        const raw: unknown = await res.json();
         const parsed = parseUiBookCompileResponse(raw);
         return {
           ...parsed,
@@ -134,8 +134,8 @@ export function createHttpBookPublishingClient(
       if (!res.ok) {
         throw await parseErrorEnvelope(res);
       }
-      const raw: unknown = await res.json();
       try {
+        const raw: unknown = await res.json();
         return parseUiBookEstimateResponse(raw);
       } catch (err) {
         throw new ApiClientError(
@@ -159,8 +159,8 @@ export function createHttpBookPublishingClient(
       if (!res.ok) {
         throw await parseErrorEnvelope(res);
       }
-      const raw: unknown = await res.json();
       try {
+        const raw: unknown = await res.json();
         return parseUiBookSubmitJobResponse(raw);
       } catch (err) {
         throw new ApiClientError(
@@ -179,8 +179,8 @@ export function createHttpBookPublishingClient(
       if (!res.ok) {
         throw await parseErrorEnvelope(res);
       }
-      const raw: unknown = await res.json();
       try {
+        const raw: unknown = await res.json();
         return parseUiBookSubmitJobResponse(raw).job;
       } catch (err) {
         throw new ApiClientError(

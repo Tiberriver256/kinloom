@@ -52,7 +52,7 @@ export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
     display_name TEXT NOT NULL,
     role TEXT NOT NULL CHECK (role IN ('admin', 'editor')),
     added_by TEXT NOT NULL,
-    created_at TEXT NOT NULL,
+    added_at TEXT NOT NULL,
     last_login_at TEXT
   )`,
   `CREATE TABLE IF NOT EXISTS invites (
@@ -60,35 +60,36 @@ export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
     label TEXT NOT NULL,
     created_by TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    expires_at TEXT NOT NULL,
-    revoked_at TEXT
+    expires_at TEXT,
+    revoked_at TEXT,
+    uses INTEGER NOT NULL DEFAULT 0,
+    last_used_at TEXT
   )`,
   `CREATE TABLE IF NOT EXISTS magic_links (
     token_hash TEXT PRIMARY KEY,
     email TEXT NOT NULL,
     invite_token TEXT,
-    created_at TEXT NOT NULL,
     expires_at TEXT NOT NULL,
-    consumed_at TEXT
+    used_at TEXT
   )`,
   `CREATE TABLE IF NOT EXISTS agent_tokens (
     token_id TEXT PRIMARY KEY,
-    token_hash TEXT NOT NULL UNIQUE,
+    token_hash TEXT NOT NULL,
     label TEXT NOT NULL,
-    scope TEXT NOT NULL CHECK (scope IN ('read', 'write', 'admin')),
+    scope TEXT NOT NULL DEFAULT 'write_batch' CHECK (scope IN ('write_batch', 'read_backup')),
     created_by TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    last_used_at TEXT,
     revoked_at TEXT
   )`,
   `CREATE TABLE IF NOT EXISTS talk_comments (
-    comment_id TEXT PRIMARY KEY,
-    entity_type TEXT NOT NULL CHECK (entity_type IN ('person', 'event', 'place', 'source', 'media', 'narrative')),
+    comment_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    entity_type TEXT NOT NULL CHECK (entity_type IN ('person', 'event', 'place', 'source', 'media', 'narrative', 'kinship_edge')),
     entity_id TEXT NOT NULL,
     author_id TEXT NOT NULL,
     author_name TEXT NOT NULL,
-    body TEXT NOT NULL,
+    body_md TEXT NOT NULL,
     created_at TEXT NOT NULL,
+    edited_at TEXT,
     deleted_at TEXT
   )`,
   `CREATE TABLE IF NOT EXISTS plugin_settings (

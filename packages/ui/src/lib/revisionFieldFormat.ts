@@ -51,19 +51,24 @@ function sentenceCaseKey(raw: string): string {
 /**
  * Convert an internal schema field path such as `birth_edtf` into a plain-English label.
  */
+function lookupFieldLabel(key: string): string | undefined {
+  return Object.hasOwn(FIELD_LABEL_MAP, key) ? FIELD_LABEL_MAP[key] : undefined;
+}
+
 export function formatFieldLabel(path: string): string {
-  const direct = FIELD_LABEL_MAP[path];
+  const direct = lookupFieldLabel(path);
   if (direct) {
     return direct;
   }
   const segments = path.split('.');
   const leaf = segments[segments.length - 1];
-  if (segments.length > 1 && leaf && FIELD_LABEL_MAP[leaf]) {
+  const leafLabel = leaf ? lookupFieldLabel(leaf) : undefined;
+  if (segments.length > 1 && leafLabel) {
     const prefix = segments
       .slice(0, -1)
-      .map((seg) => FIELD_LABEL_MAP[seg] ?? sentenceCaseKey(seg))
+      .map((seg) => lookupFieldLabel(seg) ?? sentenceCaseKey(seg))
       .join(' · ');
-    return `${prefix}: ${FIELD_LABEL_MAP[leaf]}`;
+    return `${prefix}: ${leafLabel}`;
   }
   return sentenceCaseKey(path);
 }

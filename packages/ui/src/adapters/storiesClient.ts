@@ -64,7 +64,13 @@ export function createHttpStoriesClient(options: HttpStoriesClientOptions = {}):
       if (!res.ok) {
         return [];
       }
-      const parsed = StoryManifestSchema.safeParse(await res.json());
+      let raw: unknown;
+      try {
+        raw = await res.json();
+      } catch {
+        return [];
+      }
+      const parsed = StoryManifestSchema.safeParse(raw);
       if (!parsed.success) {
         return [];
       }
@@ -77,7 +83,13 @@ export function createHttpStoriesClient(options: HttpStoriesClientOptions = {}):
       if (!res.ok) {
         return null;
       }
-      const parsed = SpecialtyStorySchema.safeParse(await res.json());
+      let raw: unknown;
+      try {
+        raw = await res.json();
+      } catch {
+        return null;
+      }
+      const parsed = SpecialtyStorySchema.safeParse(raw);
       return parsed.success ? parsed.data : null;
     },
   };

@@ -567,7 +567,8 @@ export function filterStaticRecipes(
     if (tagFilter && !recipe.tags.some((t) => t.toLowerCase() === tagFilter)) {
       return false;
     }
-    if (params.attributed_person_id && recipe.attributed_person_id !== params.attributed_person_id) {
+    const attributedPersonFilter = params.attributed_person_id?.trim() ?? '';
+    if (attributedPersonFilter && recipe.attributed_person_id !== attributedPersonFilter) {
       return false;
     }
     if (params.favorites && !recipe.viewer_has_starred) {

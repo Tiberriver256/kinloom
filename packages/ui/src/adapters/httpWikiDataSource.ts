@@ -111,8 +111,8 @@ export class HttpWikiDataSource implements ArchiveDataSource {
     if (!res.ok) {
       throw await parseErrorEnvelope(res);
     }
-    const raw: unknown = await res.json();
     try {
+      const raw: unknown = await res.json();
       return parse(raw);
     } catch (err) {
       throw new ApiClientError(
@@ -151,7 +151,16 @@ export class HttpWikiDataSource implements ArchiveDataSource {
       throw await parseErrorEnvelope(res);
     }
 
-    const raw: unknown = await res.json();
+    let raw: unknown;
+    try {
+      raw = await res.json();
+    } catch (err) {
+      throw new ApiClientError(
+        res.status,
+        'INVALID_API_RESPONSE',
+        `Invalid archive bundle payload: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
     let bundle = tryValidateArchiveBundle(raw);
     if (bundle === null) {
       try {
@@ -188,13 +197,21 @@ export class HttpWikiDataSource implements ArchiveDataSource {
     if (!res.ok) {
       throw await parseErrorEnvelope(res);
     }
-    const raw: unknown = await res.json();
-    const fast = tryValidateReadingsBundle(raw);
-    if (fast !== null) {
-      return fast;
+    try {
+      const raw: unknown = await res.json();
+      const fast = tryValidateReadingsBundle(raw);
+      if (fast !== null) {
+        return fast;
+      }
+      const { ReadingsBundleSchema } = await import('@kinloom/core/schemas');
+      return ReadingsBundleSchema.parse(raw);
+    } catch (err) {
+      throw new ApiClientError(
+        res.status,
+        'INVALID_API_RESPONSE',
+        `Invalid readings payload: ${err instanceof Error ? err.message : String(err)}`
+      );
     }
-    const { ReadingsBundleSchema } = await import('@kinloom/core/schemas');
-    return ReadingsBundleSchema.parse(raw);
   }
 
   async loadMediaChecklist(): Promise<MediaChecklistItem[]> {
@@ -215,7 +232,16 @@ export class HttpWikiDataSource implements ArchiveDataSource {
     if (!res.ok) {
       return [];
     }
-    const raw: unknown = await res.json();
+    let raw: unknown;
+    try {
+      raw = await res.json();
+    } catch (err) {
+      throw new ApiClientError(
+        res.status,
+        'INVALID_API_RESPONSE',
+        `Invalid media checklist payload: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
     if (typeof raw !== 'object' || raw === null || !('items' in raw) || !Array.isArray(raw.items)) {
       throw new ApiClientError(
         res.status,
@@ -322,14 +348,21 @@ export class HttpWikiDataSource implements ArchiveDataSource {
 
     if (res.status === 409) {
       const err = await parseErrorEnvelope(res);
-      return { ok: false, conflict: normalizeConflict(err.details) };
+      if (err.details !== undefined) {
+        try {
+          return { ok: false, conflict: normalizeConflict(err.details) };
+        } catch {
+          throw err;
+        }
+      }
+      throw err;
     }
     if (!res.ok) {
       throw await parseErrorEnvelope(res);
     }
 
-    const raw: unknown = await res.json();
     try {
+      const raw: unknown = await res.json();
       const parsed = parseEntityWriteResponse(raw);
       return { ok: true, ...parsed };
     } catch (err) {
@@ -478,8 +511,8 @@ export class HttpWikiDataSource implements ArchiveDataSource {
     if (!res.ok) {
       throw await parseErrorEnvelope(res);
     }
-    const raw: unknown = await res.json();
     try {
+      const raw: unknown = await res.json();
       return parseMediaUploadResponse(raw);
     } catch (err) {
       throw new ApiClientError(
@@ -560,8 +593,16 @@ export class HttpWikiDataSource implements ArchiveDataSource {
     if (!res.ok) {
       throw await parseErrorEnvelope(res);
     }
-    const raw: unknown = await res.json();
-    return parsePronunciationLexiconResponse(raw);
+    try {
+      const raw: unknown = await res.json();
+      return parsePronunciationLexiconResponse(raw);
+    } catch (err) {
+      throw new ApiClientError(
+        res.status,
+        'INVALID_API_RESPONSE',
+        `Invalid pronunciations payload: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
   }
 
   async upsertPronunciationTerm(

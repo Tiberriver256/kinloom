@@ -210,7 +210,7 @@ function parseClosedEdtfPoint(part: string): ParsedEdtfPoint | null {
     const y = parseFourDigitsAt(clean, 0);
     const mo = parseTwoDigitsAt(clean, 5);
     const rawD = parseTwoDigitsAt(clean, 8);
-    if (y >= 0 && mo >= 0 && rawD >= 0) {
+    if (y >= 0 && mo >= 1 && mo <= 12 && rawD >= 0) {
       const last = lastDayOfMonth(y, mo);
       const d = Math.max(1, Math.min(rawD, last));
       const j = daysSinceEpoch(y, mo, d);
@@ -229,7 +229,7 @@ function parseClosedEdtfPoint(part: string): ParsedEdtfPoint | null {
   } else if (len === 7 && clean.charCodeAt(4) === 45) {
     const y = parseFourDigitsAt(clean, 0);
     const mo = parseTwoDigitsAt(clean, 5);
-    if (y >= 0 && mo >= 0) {
+    if (y >= 0 && mo >= 1 && mo <= 12) {
       const last = lastDayOfMonth(y, mo);
       point = {
         year: y,

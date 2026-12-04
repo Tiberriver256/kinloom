@@ -119,7 +119,12 @@ export class StaticDemoDataSource implements ArchiveDataSource {
     if (!res.ok) {
       return [];
     }
-    const raw: unknown = await res.json();
+    let raw: unknown;
+    try {
+      raw = await res.json();
+    } catch {
+      return [];
+    }
     if (typeof raw !== 'object' || raw === null || !('items' in raw) || !Array.isArray(raw.items)) {
       throw new Error('Invalid media-checklist.json payload: expected object with items array');
     }

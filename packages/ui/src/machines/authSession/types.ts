@@ -16,7 +16,7 @@ export interface AuthSessionContext {
   inviteLabel: string | null;
   email: string | null;
   displayName: string | null;
-  role: AuthMemberRole | null;
+  role: AuthMemberRole | 'viewer' | null;
   magicLinkResendCount: number;
   magicLinkNextPath?: string | null | undefined;
   magicLinkInviteToken?: string | null | undefined;
@@ -59,7 +59,7 @@ export type HydrateOutcome =
       kind: 'authenticated';
       email: string;
       displayName: string;
-      role: AuthMemberRole;
+      role: AuthMemberRole | 'viewer';
       capabilities?: ArchiveCapabilities | undefined;
       authProviders?: ArchiveAuthProviders | undefined;
     }

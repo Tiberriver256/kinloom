@@ -96,7 +96,12 @@ export function formatArchivalEdtfDate(
   edtf: string | number | null | undefined,
   options?: FormatArchivalEdtfOptions
 ): string {
-  if (edtf === null || edtf === undefined || edtf === '') {
+  if (
+    edtf === null ||
+    edtf === undefined ||
+    edtf === '' ||
+    (typeof edtf === 'number' && !Number.isFinite(edtf))
+  ) {
     return 'Undated';
   }
   const raw = String(edtf).trim();

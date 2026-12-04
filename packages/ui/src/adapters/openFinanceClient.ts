@@ -53,8 +53,8 @@ export function createHttpOpenFinanceClient(options: HttpOpenFinanceClientOption
       if (!res.ok) {
         throw await parseErrorEnvelope(res);
       }
-      const raw: unknown = await res.json();
       try {
+        const raw: unknown = await res.json();
         return parseUiOpenFinanceSummary(raw);
       } catch (err) {
         throw new ApiClientError(
@@ -79,8 +79,8 @@ export function createHttpOpenFinanceClient(options: HttpOpenFinanceClientOption
       if (!res.ok) {
         throw await parseErrorEnvelope(res);
       }
-      const raw: unknown = await res.json();
       try {
+        const raw: unknown = await res.json();
         return parseUiOpenFinanceAdminConfig(raw);
       } catch (err) {
         throw new ApiClientError(
@@ -104,8 +104,8 @@ export function createHttpOpenFinanceClient(options: HttpOpenFinanceClientOption
       if (!res.ok) {
         throw await parseErrorEnvelope(res);
       }
-      const raw: unknown = await res.json();
       try {
+        const raw: unknown = await res.json();
         return parseUiOpenFinanceAdminConfig(raw);
       } catch (err) {
         throw new ApiClientError(

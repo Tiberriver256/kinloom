@@ -13,7 +13,8 @@ export function hydrateOutcomeFromSession(
   extra?: { capabilities?: ArchiveCapabilities | undefined; authProviders?: ArchiveAuthProviders | undefined }
 ): HydrateOutcome {
   if (session.authenticated && session.principal_kind === 'user') {
-    const role: AuthMemberRole = session.role === 'admin' ? 'admin' : 'editor';
+    const role: AuthMemberRole | 'viewer' =
+      session.role === 'admin' ? 'admin' : session.role === 'viewer' ? 'viewer' : 'editor';
     return {
       kind: 'authenticated',
       email: session.email ?? '',

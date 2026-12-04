@@ -75,7 +75,7 @@ export interface AuthSessionSnapshotLike {
       | 'requestingMagicLink'
       | 'awaitingMagicLinkClick'
       | 'signingOut'
-      | { authenticated: 'admin' | 'editor' }
+      | { authenticated: 'admin' | 'editor' | 'viewer' }
   ): boolean;
 }
 
@@ -120,6 +120,14 @@ export function deriveSessionFromAuthSnapshot(
       ...(snapshot.context.email ? { email: snapshot.context.email } : {}),
       ...(snapshot.context.displayName ? { displayName: snapshot.context.displayName } : {}),
       role: 'editor',
+    };
+  } else if (snapshot.matches({ authenticated: 'viewer' })) {
+    session = {
+      authenticated: true,
+      principal_kind: 'user',
+      ...(snapshot.context.email ? { email: snapshot.context.email } : {}),
+      ...(snapshot.context.displayName ? { displayName: snapshot.context.displayName } : {}),
+      role: 'viewer',
     };
   } else if (snapshot.matches('signingOut') && snapshot.context.role !== null) {
     session = {

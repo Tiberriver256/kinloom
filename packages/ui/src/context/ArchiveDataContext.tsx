@@ -163,12 +163,25 @@ const ArchiveDataProviderInner: React.FC<ArchiveDataProviderInnerProps> = ({
 
   const session: ArchiveSessionState | null = authSnapshot.matches('hydrating') ? null : derivedSession;
 
+  const readingsGenerationRef = useRef(0);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      readingsGenerationRef.current += 1;
+    };
+  }, []);
+
   const clearCachedArchiveState = useCallback(() => {
+    readingsGenerationRef.current += 1;
     hasBundleRef.current = false;
     etagRef.current = null;
     setEtag(null);
     setBundle(null);
     setReadings(null);
+    setReadingsLoading(false);
+    setReadingsError(null);
     readingsFetchedRef.current = false;
   }, []);
 
@@ -227,16 +240,23 @@ const ArchiveDataProviderInner: React.FC<ArchiveDataProviderInnerProps> = ({
     if (readingsFetchedRef.current) {
       return;
     }
+    const generation = readingsGenerationRef.current;
     readingsFetchedRef.current = true;
     setReadingsLoading(true);
     setReadingsError(null);
     resolvedDataSource
       .loadReadings()
       .then((data) => {
+        if (!mountedRef.current || readingsGenerationRef.current !== generation) {
+          return;
+        }
         setReadings(data);
         setReadingsLoading(false);
       })
       .catch((error_: unknown) => {
+        if (!mountedRef.current || readingsGenerationRef.current !== generation) {
+          return;
+        }
         readingsFetchedRef.current = false;
         setReadingsError(String(error_));
         setReadingsLoading(false);
