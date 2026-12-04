@@ -358,6 +358,7 @@ aside.tree-focus-drawer.tree-focus-drawer-loom {
   aside.tree-focus-drawer,
   .tree-focus-close-btn,
   .tree-focus-timeline-link,
+  .tree-focus-timeline-link:global(.pill-btn):global(.active),
   .tree-focus-anchor-btn,
   .tree-focus-clear-btn,
   .tree-focus-crumb-btn {

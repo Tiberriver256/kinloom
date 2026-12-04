@@ -1112,6 +1112,10 @@
     bottom: auto;
   }
 
+  .map-page:has(.is-filters-open) :global(.map-zoom-controls) {
+    display: none;
+  }
+
   .map-page :global(.map-zoom-controls) :global(.pill-btn) {
     min-width: 44px;
     min-height: var(--control-height-touch);

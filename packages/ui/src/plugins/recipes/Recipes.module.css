@@ -462,7 +462,7 @@
   align-items: center;
   gap: 6px;
   min-block-size: var(--control-height-md);
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
   font-size: var(--text-xs);
   font-weight: 600;
   color: var(--accent-primary);

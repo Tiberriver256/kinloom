@@ -7,11 +7,10 @@ import atomStyles from '../../components/Atoms.module.css';
 import { PronunciationBadge } from '../../components/PronunciationBadge.js';
 import type { RelativeCreateContext } from '../../components/wiki/CreateEntityModal.js';
 import { CitationBadge } from '../../components/wiki/WikiBadges.js';
-import { cx, joinClasses } from '../../lib/cx.js';
+import { cx } from '../../lib/cx.js';
 import { resolvePersonPortraitUrl } from '../../lib/personPortrait.js';
 import { isRedactedLivingPlaceholder } from '../../lib/tree/types.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
-import controlStyles from '../../styles/Controls.module.css';
 import personStyles from '../PersonPage.module.css';
 import {
   extractBirthYearForLiving,
@@ -33,7 +32,7 @@ export interface PersonProfileHeaderProps {
   readonly placesById: ReadonlyMap<string, Place>;
   readonly onOpenPortraitLightbox: () => void;
   readonly onEditPronunciation: () => void;
-  readonly onExportGedcom: () => void;
+  readonly onExportGedcom?: () => void;
   readonly onOpenRelativeModal: (ctx: RelativeCreateContext) => void;
 }
 
@@ -66,7 +65,6 @@ export const PersonProfileHeader: React.FC<PersonProfileHeaderProps> = ({
   placesById,
   onOpenPortraitLightbox,
   onEditPronunciation,
-  onExportGedcom,
   onOpenRelativeModal,
 }) => {
   const showFamilyStrip =
@@ -228,19 +226,6 @@ export const PersonProfileHeader: React.FC<PersonProfileHeaderProps> = ({
               Their route
             </Link>
           )}
-          <button
-            type="button"
-            className={joinClasses(
-              cx(controlStyles, 'cta-btn-secondary print-hide'),
-              cx(personStyles, 'person-export-gedcom-btn')
-            )}
-            onClick={onExportGedcom}
-            aria-label="Export GEDCOM"
-            title={`Download family tree file for ${person.full_name}`}
-          >
-            <span aria-hidden="true">↓</span>{' '}
-            <span className={cx(personStyles, 'person-export-gedcom-verb')}>Export </span>GEDCOM
-          </button>
         </div>
       </div>
 

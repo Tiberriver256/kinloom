@@ -279,6 +279,11 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverr
       className={cx(styles, 'tutorial-backdrop')}
       data-testid="tutorial-modal"
       onKeyDown={handleDialogKeyDown}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          handleClose();
+        }
+      }}
     >
       <div ref={shellRef} tabIndex={-1} className={cx(styles, 'tutorial-shell')}>
         <header className={cx(styles, 'tutorial-header')}>

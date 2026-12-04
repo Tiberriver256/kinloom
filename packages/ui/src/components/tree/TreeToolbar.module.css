@@ -1339,7 +1339,8 @@
     transition: none;
   }
 
-  .tree-toolbar .tree-filters-toggle-btn {
+  .tree-toolbar .tree-filters-toggle-btn,
+  .tree-filters-sheet-close {
     transition-property: background-color, border-color, color, opacity;
   }
 }

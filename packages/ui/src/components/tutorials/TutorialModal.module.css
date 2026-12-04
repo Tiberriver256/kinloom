@@ -621,8 +621,8 @@
   }
 
   .tutorial-header {
-    padding: 8px 12px;
-    gap: 3px;
+    padding: 6px 12px;
+    gap: 2px;
   }
 
   .tutorial-title {
@@ -698,8 +698,9 @@
   }
 
   .tutorial-footer {
-    padding: 8px 12px;
-    gap: 6px;
+    padding: 6px 12px;
+    gap: 4px;
+    box-shadow: 0 -6px 14px -8px rgba(0, 0, 0, 0.22);
   }
 
   /* Compact 2-column step nav on mobile so stage content gets >55% of viewport height */
