@@ -781,9 +781,16 @@ describe('ArchiveDataContext / ArchiveDataProvider netem concurrency properties'
     await hegel.testAsync(async (tc) => {
       const readingsDelay = tc.draw(gs.integers({ minValue: 2, maxValue: 4 }));
       let authenticated = true;
+      let releaseReadings!: () => void;
+      const readingsGate = new Promise<void>((resolve) => {
+        releaseReadings = resolve;
+      });
 
       const readingsNetem = createHegelNetemFetch(
-        async () => jsonResponse(makeReadingsBundle('src_private_diary')),
+        async () => {
+          await readingsGate;
+          return jsonResponse(makeReadingsBundle('src_private_diary'));
+        },
         [{ kind: 'delay_reorder', delayTicks: readingsDelay, retryAfterSec: 0, corruptVariant: 0 }]
       );
 
@@ -871,13 +878,15 @@ describe('ArchiveDataContext / ArchiveDataProvider netem concurrency properties'
           await latestCtxBox.current?.refreshSession();
         });
 
-        // Let the delayed /data/readings.json response arrive.
+        // Release and let the delayed /data/readings.json response arrive.
+        releaseReadings();
         await flushUi(12);
 
         expect(latestCtxBox.current?.session?.principal_kind).toBe('anonymous');
         expect(latestCtxBox.current?.bundle).toBeNull();
         expect(latestCtxBox.current?.readings).toBeNull();
       } finally {
+        releaseReadings();
         await act(async () => {
           root.unmount();
         });
