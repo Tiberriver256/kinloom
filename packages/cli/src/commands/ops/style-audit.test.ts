@@ -1034,3 +1034,221 @@ describe('quote-aware style-audit', () => {
     expect(sarif.runs[0].results[0]?.locations[0].physicalLocation.region.startColumn).toBeUndefined();
   });
 });
+
+describe('biography meta-researcher-chatter lint rules', () => {
+  it('flags the synthetic motivating sentence and every archival filing, bare-ID, and researcher-meta pattern in biography profile', () => {
+    const yaml = [
+      'people:',
+      '  - id: per_alden_mercer',
+      '    full_name: Alden Mercer',
+      '    summary: >',
+      '      Six newly uncovered National Archives Record Group 24 Navy muster rolls replace earlier guesswork with Alden’s exact wartime service trail.',
+      '    extensions:',
+      '      biography: |',
+      '        Cataloged under RG 24, RG24, NAID 1234567, NAID: 7654321, and ark:/61903/1:1:ABCD-123.',
+      '        Pulled from NARA AAD, NARA Catalog, NARA St. Louis, and an NPRC file request or NPRC request.',
+      '        Listed in ED 42-15, Enumeration District 42, Sheet 4B, Dwelling 12, Sample Line 19, and a non-sample line.',
+      '        Filed on Form P87 covering Item 32a, Items 33b, and OCR-misindexed transcripts.',
+      '        Raw leaked IDs: src_1950_census, per_alden_mercer, evt_service_1943, and med_muster_scan.',
+      '        Newly rescued census files, newly uncovered Navy muster rolls, and newly discovered rolls replaced prior guesswork.',
+      '        Documented a negative search, negative searches, an honest negative, and a positive-control audit.',
+      '        Rejected an unverified compiled online tree and an unsourced Ancestry tree.',
+      '        Followed the Genealogical Proof Standard with GPS Analysis, GPS Proof, and GPS Summary.',
+      '        Added Open Research Gaps, Source Conflicts Resolved, Candidate Exclusions, homonym disambiguation, and the VA Nationwide Gravesite Locator.',
+    ].join('\n');
+
+    const findings = lintYamlBiographyProse(yaml, 'data/people.yaml', { profile: 'biography' });
+
+    const filingMatches = findings
+      .filter((f) => f.rule === 'kinloom/archival-filing-chatter')
+      .map((f) => f.match);
+    expect(filingMatches).toEqual([
+      'Record Group 24',
+      'NAID 1234567',
+      'NAID: 7654321',
+      'ark:/61903/1:1:ABCD-123',
+      'RG 24',
+      'RG24',
+      'NARA AAD',
+      'NARA Catalog',
+      'NARA St. Louis',
+      'NPRC file request',
+      'NPRC request',
+      'ED 42-15',
+      'Enumeration District 42',
+      'Sheet 4B',
+      'Dwelling 12',
+      'Sample Line 19',
+      'non-sample line',
+      'Form P87',
+      'Item 32a',
+      'Items 33b',
+      'OCR-misindexed',
+    ]);
+
+    const leakedIdMatches = findings
+      .filter((f) => f.rule === 'kinloom/leaked-internal-id')
+      .map((f) => f.match);
+    expect(leakedIdMatches).toEqual([
+      'src_1950_census',
+      'per_alden_mercer',
+      'evt_service_1943',
+      'med_muster_scan',
+    ]);
+
+    const metaMatches = findings
+      .filter((f) => f.rule === 'kinloom/researcher-meta-chatter')
+      .map((f) => f.match);
+    expect(metaMatches).toEqual([
+      'newly uncovered National Archives Record',
+      'replace earlier guesswork',
+      'Newly rescued census',
+      'newly uncovered Navy muster rolls',
+      'newly discovered rolls',
+      'replaced prior guesswork',
+      'negative search',
+      'negative searches',
+      'honest negative',
+      'positive-control audit',
+      'unverified compiled online tree',
+      'unsourced Ancestry tree',
+      'Genealogical Proof Standard',
+      'GPS Analysis',
+      'GPS Proof',
+      'GPS Summary',
+      'Open Research Gaps',
+      'Source Conflicts Resolved',
+      'Candidate Exclusions',
+      'homonym disambiguation',
+      'VA Nationwide Gravesite Locator',
+    ]);
+
+    expect(findings.every((f) => f.severity === 'warning')).toBe(true);
+
+    // Non-biography profiles ('docs' and 'all') do not fire biography meta-chatter rules
+    expect(lintYamlBiographyProse(yaml, 'data/people.yaml', { profile: 'docs' })).toEqual([]);
+    expect(lintYamlBiographyProse(yaml, 'data/people.yaml', { profile: 'all' })).toEqual([]);
+  });
+
+  it('exempts inline footnotes, kind: research_note narratives, extensions.research_notes, and clean historical prose', () => {
+    const peopleYaml = [
+      'people:',
+      '  - id: per_clara_vance',
+      '    full_name: Clara Vance',
+      '    summary: >',
+      '      Clara Vance served as a telegraph operator in 1944 (Service No. 123 45 67) and received mail at Post Office Box 13.[^src_1950_census]',
+      '    extensions:',
+      '      biography: |',
+      '        The 1950 census recorded Clara Vance in Cedar Valley with a series-field connection to the National Archives.[^src_1950_census|med_census_scan]',
+      '        Uncle Ed 1912-1990 farmed nearby after returning from the Pacific.',
+      '      research_notes: |',
+      '        Record Group 24, RG 24, NAID 1234567, ark:/61903/1:1:ABCD-123, ED 42-15, Sheet 4B, src_1950_census.',
+      '        Six newly uncovered Navy muster rolls replace earlier guesswork after a negative search and GPS Analysis.',
+      '      research_note:',
+      '        summary: "NPRC file request for Form P87, Items 33b, per_clara_vance, and Candidate Exclusions."',
+    ].join('\n');
+
+    expect(lintYamlBiographyProse(peopleYaml, 'data/people.yaml', { profile: 'biography' })).toEqual([]);
+
+    const narrativesYaml = [
+      'narratives:',
+      '  - id: nar_clara_research',
+      '    kind: research_note',
+      '    title: Service Verification',
+      '    summary: "GPS Proof Summary covering Record Group 24, NAID 1234567, ED 42-15, and src_1950_census."',
+      '    body_md: |',
+      '      NARA St. Louis and NPRC request logs document a negative search and honest negative on Form P87.',
+      '      Open Research Gaps and Source Conflicts Resolved explain why we rejected an unsourced Ancestry tree.',
+      '  - id: nar_clara_bio',
+      '    kind: biography',
+      '    title: Clara Vance',
+      '    summary: "Clara Vance lived in Cedar Valley according to the 1950 census.[^src_1950_census]"',
+      '    body_md: |',
+      '      Clara Vance wrote letters from Post Office Box 13.[^src_1950_census]',
+      '      Her naval muster entry is filed in Record Group 24.',
+    ].join('\n');
+
+    const narrativeFindings = lintYamlBiographyProse(narrativesYaml, 'data/narratives.yaml', {
+      profile: 'biography',
+    });
+    expect(narrativeFindings).toEqual([
+      expect.objectContaining({
+        rule: 'kinloom/archival-filing-chatter',
+        fieldPath: 'narratives[1].body_md',
+        match: 'Record Group 24',
+      }),
+    ]);
+
+    // Still applies existing GPS terminology rules inside kind: research_note while exempting chatter rules
+    const researchNoteWithGpsError = [
+      'narratives:',
+      '  - id: nar_clara_gps_check',
+      '    kind: research_note',
+      '    body_md: |',
+      '      Record Group 24 primary source note with NAID 99999 and src_1950_census.',
+    ].join('\n');
+    expect(
+      lintYamlBiographyProse(researchNoteWithGpsError, 'data/narratives.yaml', { profile: 'biography' }).map(
+        (f) => ({ rule: f.rule, match: f.match })
+      )
+    ).toEqual([{ rule: 'kinloom/genealogy-terminology', match: 'primary source' }]);
+
+    // Markdown prose respects proseScope: research-note and inline footnote masking
+    const md = [
+      'Recorded in the 1950 census.[^src_1950_census]',
+      'Record Group 24 and src_1950_census appeared in raw prose.',
+    ].join('\n');
+    expect(
+      lintMarkdownProse(md, 'bio.md', { profile: 'biography' }).map((f) => ({ rule: f.rule, match: f.match }))
+    ).toEqual([
+      { rule: 'kinloom/archival-filing-chatter', match: 'Record Group 24' },
+      { rule: 'kinloom/leaked-internal-id', match: 'src_1950_census' },
+    ]);
+    expect(lintMarkdownProse(md, 'notes.md', { profile: 'biography', proseScope: 'research-note' })).toEqual(
+      []
+    );
+    expect(lintMarkdownProse(md, 'docs/guide.md', { profile: 'docs' })).toEqual([]);
+    expect(lintMarkdownProse(md, 'docs/guide.md', { profile: 'all' })).toEqual([]);
+  });
+
+  it('emits SARIF descriptions for the biography meta-chatter rules and honors disabledRules', () => {
+    const root = createTempDir();
+    writeFile(
+      root,
+      'data/people.yaml',
+      [
+        'people:',
+        '  - id: per_alden_mercer',
+        '    summary: "Record Group 24 and src_1950_census replace earlier guesswork."',
+      ].join('\n')
+    );
+
+    const res = runStyleAuditEngine({ rootDir: root, profile: 'biography' });
+    expect(res.ok).toBe(false);
+    expect(res.counts).toEqual({ error: 0, warning: 3, total: 3 });
+
+    const sarif = buildStyleAuditSarif(res);
+    const ruleIds = sarif.runs[0].tool.driver.rules.map((r) => r.id);
+    expect(ruleIds).toEqual([
+      'kinloom/archival-filing-chatter',
+      'kinloom/leaked-internal-id',
+      'kinloom/researcher-meta-chatter',
+    ]);
+    for (const rule of sarif.runs[0].tool.driver.rules) {
+      expect(rule.shortDescription.text).not.toBe(rule.id);
+    }
+
+    const disabledRes = runStyleAuditEngine({
+      rootDir: root,
+      profile: 'biography',
+      config: {
+        disabledRules: [
+          'kinloom/archival-filing-chatter',
+          'kinloom/leaked-internal-id',
+          'kinloom/researcher-meta-chatter',
+        ],
+      },
+    });
+    expect(disabledRes.ok).toBe(true);
+  });
+});

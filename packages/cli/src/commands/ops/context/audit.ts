@@ -644,6 +644,7 @@ export function runScopedStyleAudit(params: {
       const noteFindings = lintMarkdownProse(researchNotes.text, 'data/people.yaml', {
         profile: 'biography',
         config,
+        proseScope: 'research-note',
       });
       const noteOffset = researchNotes.startLine - 1 + (personStartLine - 1);
       for (const f of noteFindings) {

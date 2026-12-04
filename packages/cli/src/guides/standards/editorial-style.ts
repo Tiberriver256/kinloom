@@ -120,6 +120,7 @@ Write family biographies so readers can follow a human life clearly while seeing
 - **Present tense for surviving artifacts:** Describe extant records, photographs, and monuments in present tense (\`The 1870 census sheet lists...\`, \`The ledger stone stands...\`).
 - **Anti-IAE prose hygiene:** Remove International Art English nominalizations ending in \`-ity\` or \`-ability\` (\`visuality\`, \`spatiality\`, \`potentiality\`, \`globality\`), academic buzz-verbs (\`interrogates\`, \`subverts\`, \`imbricates\`, \`encodes\`, \`displaces\`), and weak hedges (\`serves to\`, \`functions to\`, \`might seem to\`).
 - **Calm punctuation:** Follow Butterick's exclamation-point limit: at most one exclamation point per long article or page.
+- **Keep researcher mechanics out of public prose:** Write biographies and family stories about the subject's life, not the researcher's discovery workflow. Move archival filing codes (Record Group, NAID, ARK, Enumeration District, Sheet, Dwelling, Sample Line, Form P87), raw entity or source IDs outside \`[^...]\` citations, and proof-process chatter (negative searches, GPS analysis headers, unsourced tree critiques, discovery phrasing) into structured source citations, \`extensions.research_notes\`, or \`kind: research_note\` narratives. Enforce this boundary automatically with \`kinloom style-audit --profile biography\`.
 
 ## Handling Source Discrepancies
 

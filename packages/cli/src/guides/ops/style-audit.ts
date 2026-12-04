@@ -26,7 +26,7 @@ Use \`kinloom context <personId> --audit\` for a single-shot profile audit combi
 | --- | --- | --- |
 | \`all\` | Full repository or archive | Combines \`docs\` and \`biography\` rulesets |
 | \`docs\` | Technical docs, guides, READMEs | Minimizing words (\`simply\`, \`easily\`, \`just\`, \`quick\`, \`quickly\`), heading depth \`<= ###\`, section length, input-neutral UI verbs, synthetic PII, code-block hygiene |
-| \`biography\` | Biographies, narratives, archival copy | GPS three-layer terms (flags \`primary source\` / \`secondary source\`), all-numeric slash dates, reparative historical vocabulary, anti-IAE prose hygiene, micro-typography |
+| \`biography\` | Biographies, narratives, archival copy | GPS three-layer terms (flags \`primary source\` / \`secondary source\`), archival dates, ubiquitous language, and biography researcher-chatter rules (\`kinloom/archival-filing-chatter\`, \`kinloom/leaked-internal-id\`, \`kinloom/researcher-meta-chatter\`) |
 
 ## Common Flags & Output Formats
 
@@ -57,6 +57,13 @@ By default, \`kinloom style-audit\` preserves verbatim historical quotations—s
 - **Always audited**: Structural rules (\`kinloom/generic-heading\`, \`kinloom/empty-table-cell\`), technical writing rules (\`kinloom/minimizing-words\`, \`kinloom/input-neutral-ui\`, \`kinloom/anthropomorphism\`), and custom \`forbidTerms\` continue to check all prose.
 
 Pass \`--include-quotes\` (or set \`"includeQuotes": true\` in \`.kinloom/style-audit.json\`) to enforce quote-exempt rules inside quoted transcriptions as well.
+
+## Public Biography vs. Research Notes
+
+The \`--profile biography\` ruleset separates public biography prose from scholarly apparatus so family stories stay focused on the subject's life:
+
+- **Flagged in public biography prose:** Archival record-group or catalog IDs and census filing coordinates (\`kinloom/archival-filing-chatter\`), bare internal IDs outside \`[^...]\` footnote markers (\`kinloom/leaked-internal-id\`), and biographer discovery or proof-process commentary (\`kinloom/researcher-meta-chatter\`).
+- **Exempt by design:** Inline footnote citations (\`[^src_...]\`), \`extensions.research_notes\` fields, and \`narratives.yaml\` entries with \`kind: research_note\` stay exempt so researchers can document NAIDs, record groups, census coordinates, and negative searches where they belong.
 
 ## Custom Rules (\`.kinloom/style-audit.json\`)
 

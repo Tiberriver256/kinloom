@@ -5,6 +5,7 @@ import { isMap, isPair, isScalar, isSeq, LineCounter, parseDocument } from 'yaml
 
 export type StyleAuditProfile = 'all' | 'docs' | 'biography';
 export type StyleAuditSeverity = 'error' | 'warning';
+export type StyleAuditProseScope = 'public-biography' | 'research-note';
 
 export interface StyleAuditForbidTerm {
   readonly term: string;
@@ -162,6 +163,7 @@ interface ProseRuleDef {
   readonly severity: StyleAuditSeverity;
   readonly profiles: readonly StyleAuditProfile[];
   readonly skipInQuotes?: boolean | undefined;
+  readonly publicBiographyOnly?: boolean | undefined;
   readonly pattern: RegExp;
   readonly formatMessage: (match: RegExpExecArray) => string;
 }
@@ -177,6 +179,12 @@ const RULE_DESCRIPTIONS: Readonly<Record<string, string>> = {
   'kinloom/archival-dates':
     'Use period-free era markers (BCE/CE/AD) and standard circa abbreviation (c. or about).',
   'kinloom/ubiquitous-language': 'Use Kinloom ubiquitous domain terms in archival prose.',
+  'kinloom/archival-filing-chatter':
+    'Keep archival record-group IDs, catalog numbers, and census filing coordinates in sources or research notes rather than public biography prose.',
+  'kinloom/leaked-internal-id':
+    'Keep raw Kinloom internal entity and source IDs inside footnote citations or metadata rather than public biography prose.',
+  'kinloom/researcher-meta-chatter':
+    'Write public biographies about the subject’s life and move discovery-process or proof commentary to research notes.',
   'kinloom/empty-table-cell': 'Fill empty Markdown table cells with explicit markers such as None or —.',
   'kinloom/generic-heading': 'Replace generic Markdown headings with topic-anchored headings.',
   'kinloom/broken-relative-link': 'Relative Markdown link target does not exist.',
@@ -357,6 +365,64 @@ const PROSE_RULES: readonly ProseRuleDef[] = [
     formatMessage: (match) =>
       `Use specific kinship terminology (e.g., 'aunt', 'uncle', 'cousin') or 'extended relative' instead of '${match[0]}'.`,
   },
+  {
+    rule: 'kinloom/archival-filing-chatter',
+    severity: 'warning',
+    profiles: ['biography'],
+    publicBiographyOnly: true,
+    pattern:
+      /\b(?:Record\s+Group\s+\d+|NAID\s*:?\s*\d+|ark:\/\d+\/[A-Za-z0-9._:/-]*[A-Za-z0-9_]|NARA\s+(?:AAD|Catalog|St\.\s*Louis)|NPRC\s+(?:file\s+)?requests?)\b/gi,
+    formatMessage: (match) =>
+      `Move archival catalog identifier '${match[0]}' out of public biography prose into source citations or research_notes.`,
+  },
+  {
+    rule: 'kinloom/archival-filing-chatter',
+    severity: 'warning',
+    profiles: ['biography'],
+    publicBiographyOnly: true,
+    pattern: /\b(?:RG\s*\d+|ED\s+\d+-\d+)\b/g,
+    formatMessage: (match) =>
+      `Move archival filing code '${match[0]}' out of public biography prose into source citations or research_notes.`,
+  },
+  {
+    rule: 'kinloom/archival-filing-chatter',
+    severity: 'warning',
+    profiles: ['biography'],
+    publicBiographyOnly: true,
+    pattern:
+      /\b(?:Enumeration\s+District\s+\d+(?:-\d+)?|Sheet\s+\d+[AB]|Dwelling\s+\d+|Sample\s+Line\s+\d+|non-sample\s+line|Form\s+P87|Items?\s+3[23][a-c]|OCR[- ]misindexed)\b/gi,
+    formatMessage: (match) =>
+      `Move census filing coordinate or form code '${match[0]}' out of public biography prose into source citations or research_notes.`,
+  },
+  {
+    rule: 'kinloom/leaked-internal-id',
+    severity: 'warning',
+    profiles: ['biography'],
+    publicBiographyOnly: true,
+    pattern: /\b(?:src|per|evt|med)_[a-z0-9_]+\b/gi,
+    formatMessage: (match) =>
+      `Remove raw internal ID '${match[0]}' from public biography prose (use an inline citation like '[^${match[0]}]' or plain prose instead).`,
+  },
+  {
+    rule: 'kinloom/researcher-meta-chatter',
+    severity: 'warning',
+    profiles: ['biography'],
+    publicBiographyOnly: true,
+    pattern:
+      /\bnewly\s+(?:uncovered|rescued|discovered)\b[^.!?\n]{0,120}?\b(?:muster\s+rolls?|records?|census|files?|rolls?)\b/gi,
+    formatMessage: (match) =>
+      `Rewrite researcher discovery phrasing '${match[0]}' to focus on the subject’s life; keep discovery context in research_notes.`,
+  },
+  {
+    rule: 'kinloom/researcher-meta-chatter',
+    severity: 'warning',
+    profiles: ['biography'],
+    publicBiographyOnly: true,
+    pattern:
+      /\b(?:replac(?:es?|ed|ing)\s+(?:earlier|prior)\s+guesswork|negative\s+search(?:es)?|honest\s+negative|positive[- ]control(?:\s+audit)?|unverified\s+compiled\s+online\s+trees?|unsourced\s+Ancestry(?:\s+trees?)?|Genealogical\s+Proof\s+Standard|GPS\s+(?:Analysis|Proof|Summary)|Open\s+Research\s+Gaps|Source\s+Conflicts?\s+Resolved|Candidate\s+Exclusions?|homonym\s+disambiguation|VA\s+Nationwide\s+Gravesite\s+Locator)\b/gi,
+    formatMessage: (match) =>
+      `Move researcher-process commentary '${match[0]}' out of public biography prose into research_notes or a kind: research_note narrative.`,
+  },
 ];
 
 const GENERIC_HEADING_RE = /^\s{0,3}(#{2,6})\s+(overview|introduction|known\s+limitations)\s*#*\s*$/i;
@@ -467,8 +533,13 @@ function maskLinkDestinations(line: string): string {
 }
 
 const BLOCKQUOTE_LINE_RE = /^\s{0,3}>/;
+const FOOTNOTE_REF_RE = /\[\^[^\]]+\]/g;
 const WORD_CHAR_RE = /[\p{L}\p{N}]/u;
 const WHITESPACE_RE = /\s/;
+
+function maskFootnoteCitations(line: string): string {
+  return line.replace(FOOTNOTE_REF_RE, (match) => ' '.repeat(match.length));
+}
 
 function charBefore(text: string, idx: number): string | undefined {
   if (idx <= 0) {
@@ -1184,9 +1255,13 @@ function applyProseRulesToLine(
   lineNo: number,
   ruleSet: CompiledRuleSet,
   fieldPath: string | undefined,
+  proseScope: StyleAuditProseScope,
   findings: StyleAuditFinding[]
 ): void {
   for (const ruleDef of ruleSet.proseRules) {
+    if (ruleDef.publicBiographyOnly && proseScope !== 'public-biography') {
+      continue;
+    }
     const targetLine = ruleDef.skipInQuotes ? unquotedProseLine : proseLine;
     ruleDef.pattern.lastIndex = 0;
     let match: RegExpExecArray | null;
@@ -1237,10 +1312,12 @@ export function lintMarkdownProse(
     readonly profile?: StyleAuditProfile | undefined;
     readonly config?: StyleAuditConfig | undefined;
     readonly includeQuotes?: boolean | undefined;
+    readonly proseScope?: StyleAuditProseScope | undefined;
   } = {}
 ): StyleAuditFinding[] {
   const profile = options.profile ?? options.config?.profile ?? 'all';
   const includeQuotes = options.includeQuotes ?? options.config?.includeQuotes ?? false;
+  const proseScope: StyleAuditProseScope = options.proseScope ?? 'public-biography';
   const ruleSet = compileRuleSet(profile, options.config ?? {});
   const findings: StyleAuditFinding[] = [];
   const lines = markdownText.split(/\r?\n/);
@@ -1279,7 +1356,7 @@ export function lintMarkdownProse(
     }
 
     activeLineFlags[idx] = true;
-    proseLines[idx] = maskLinkDestinations(maskInlineCode(line));
+    proseLines[idx] = maskFootnoteCitations(maskLinkDestinations(maskInlineCode(line)));
   }
 
   const unquotedProseLines = includeQuotes ? proseLines : maskVerbatimQuotesInLines(proseLines);
@@ -1333,7 +1410,16 @@ export function lintMarkdownProse(
 
     const proseLine = proseLines[idx] ?? '';
     const unquotedProseLine = unquotedProseLines[idx] ?? proseLine;
-    applyProseRulesToLine(proseLine, unquotedProseLine, relFile, lineNo, ruleSet, undefined, findings);
+    applyProseRulesToLine(
+      proseLine,
+      unquotedProseLine,
+      relFile,
+      lineNo,
+      ruleSet,
+      undefined,
+      proseScope,
+      findings
+    );
   }
 
   return findings;
@@ -1343,6 +1429,24 @@ export interface ExtractedYamlProseField {
   readonly fieldPath: string;
   readonly text: string;
   readonly startLine: number;
+  readonly proseScope: StyleAuditProseScope;
+}
+
+const RESEARCH_NOTE_CONTAINER_KEYS = new Set<string>(['research_notes', 'research_note']);
+
+function isResearchNoteMap(node: { readonly items: readonly unknown[] }): boolean {
+  for (const item of node.items) {
+    if (!isPair(item) || !isScalar(item.key) || !isScalar(item.value)) {
+      continue;
+    }
+    const keyLower = String(item.key.value ?? '')
+      .trim()
+      .toLowerCase();
+    if (keyLower === 'kind' && typeof item.value.value === 'string') {
+      return item.value.value.trim().toLowerCase() === 'research_note';
+    }
+  }
+  return false;
 }
 
 export function extractYamlProseFields(yamlText: string): {
@@ -1368,19 +1472,18 @@ export function extractYamlProseFields(yamlText: string): {
 
   const fields: ExtractedYamlProseField[] = [];
 
-  function walk(node: unknown, currentPath: string): void {
+  function walk(node: unknown, currentPath: string, inResearchNote: boolean): void {
     if (isMap(node)) {
+      const mapIsResearchNote = inResearchNote || isResearchNoteMap(node);
       for (const item of node.items) {
         if (!isPair(item)) {
           continue;
         }
         const keyStr = isScalar(item.key) ? String(item.key.value ?? '') : '';
+        const keyLower = keyStr.toLowerCase();
         const nextPath = currentPath ? `${currentPath}.${keyStr}` : keyStr;
-        if (
-          YAML_PROSE_FIELDS.has(keyStr.toLowerCase()) &&
-          isScalar(item.value) &&
-          typeof item.value.value === 'string'
-        ) {
+        const pairIsResearchNote = mapIsResearchNote || RESEARCH_NOTE_CONTAINER_KEYS.has(keyLower);
+        if (YAML_PROSE_FIELDS.has(keyLower) && isScalar(item.value) && typeof item.value.value === 'string') {
           const rangeStart = item.value.range?.[0] ?? 0;
           const pos = lineCounter.linePos(rangeStart);
           const rawSlice = yamlText.slice(rangeStart, item.value.range?.[1] ?? rangeStart);
@@ -1389,19 +1492,20 @@ export function extractYamlProseFields(yamlText: string): {
             fieldPath: nextPath,
             text: item.value.value,
             startLine: isBlockScalar ? pos.line + 1 : pos.line,
+            proseScope: pairIsResearchNote ? 'research-note' : 'public-biography',
           });
         } else {
-          walk(item.value, nextPath);
+          walk(item.value, nextPath, pairIsResearchNote);
         }
       }
     } else if (isSeq(node)) {
       for (const [i, item] of node.items.entries()) {
-        walk(item, `${currentPath}[${i}]`);
+        walk(item, `${currentPath}[${i}]`, inResearchNote);
       }
     }
   }
 
-  walk(doc.contents, '');
+  walk(doc.contents, '', false);
   return { fields, errors: [] };
 }
 
@@ -1451,7 +1555,7 @@ export function lintYamlBiographyProse(
         continue;
       }
       activeLineFlags[idx] = true;
-      proseLines[idx] = maskLinkDestinations(maskInlineCode(line));
+      proseLines[idx] = maskFootnoteCitations(maskLinkDestinations(maskInlineCode(line)));
     }
 
     const unquotedProseLines = includeQuotes ? proseLines : maskVerbatimQuotesInLines(proseLines);
@@ -1470,6 +1574,7 @@ export function lintYamlBiographyProse(
         lineNo,
         ruleSet,
         field.fieldPath,
+        field.proseScope,
         findings
       );
     }

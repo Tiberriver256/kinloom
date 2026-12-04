@@ -957,6 +957,7 @@ describe('context --audit: single-shot profile audit bundle', () => {
         '  summary: Born ca. 1818 according to a letter.',
         '  research_notes: |',
         '    Verify this primary source before publishing.',
+        '    Record Group 24, NAID 123456, src_1950_census, and negative search notes stay exempt here.',
         '',
       ].join('\n'),
       'data/narratives.yaml': [
