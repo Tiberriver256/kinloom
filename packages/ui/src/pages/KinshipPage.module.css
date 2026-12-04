@@ -912,8 +912,8 @@ a.kinship-shared-place-chip {
   }
 
   .kinship-examples-bar .kinship-example-chip {
-    max-width: calc(100% - 28px);
-    white-space: normal;
+    max-width: none;
+    white-space: nowrap;
     line-height: 1.25;
     font-size: var(--text-xs);
     text-align: left;

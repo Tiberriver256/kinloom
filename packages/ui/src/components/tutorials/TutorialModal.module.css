@@ -621,8 +621,8 @@
   }
 
   .tutorial-header {
-    padding: 6px 12px;
-    gap: 2px;
+    padding: 10px 12px 8px;
+    gap: 3px;
   }
 
   .tutorial-title {

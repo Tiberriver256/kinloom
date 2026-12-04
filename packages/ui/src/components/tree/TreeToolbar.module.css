@@ -1143,6 +1143,18 @@
     z-index: 42;
   }
 
+  :global(.tree-page-diagram) .tree-toolbar-shell:global(.is-filters-open),
+  :global(.tree-page-diagram) .tree-toolbar-shell:global(.is-popover-open),
+  :global(.tree-page-diagram) .tree-toolbar-shell:focus-within,
+  :global(.tree-page-loom) .tree-toolbar-shell:global(.is-filters-open),
+  :global(.tree-page-loom) .tree-toolbar-shell:global(.is-popover-open),
+  :global(.tree-page-loom) .tree-toolbar-shell:focus-within,
+  :global(.tree-page-roll) .tree-toolbar-shell:global(.is-filters-open),
+  :global(.tree-page-roll) .tree-toolbar-shell:global(.is-popover-open),
+  :global(.tree-page-roll) .tree-toolbar-shell:focus-within {
+    z-index: 38;
+  }
+
   .tree-filters-backdrop {
     display: block;
     position: fixed;
