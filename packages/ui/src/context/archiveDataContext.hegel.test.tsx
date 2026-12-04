@@ -786,13 +786,10 @@ describe('ArchiveDataContext / ArchiveDataProvider netem concurrency properties'
         releaseReadings = resolve;
       });
 
-      const readingsNetem = createHegelNetemFetch(
-        async () => {
-          await readingsGate;
-          return jsonResponse(makeReadingsBundle('src_private_diary'));
-        },
-        [{ kind: 'delay_reorder', delayTicks: readingsDelay, retryAfterSec: 0, corruptVariant: 0 }]
-      );
+      const readingsNetem = createHegelNetemFetch(async () => {
+        await readingsGate;
+        return jsonResponse(makeReadingsBundle('src_private_diary'));
+      }, [{ kind: 'delay_reorder', delayTicks: readingsDelay, retryAfterSec: 0, corruptVariant: 0 }]);
 
       const fetchImpl: typeof fetch = async (input, init) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
