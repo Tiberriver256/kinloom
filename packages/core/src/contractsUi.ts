@@ -100,6 +100,8 @@ export interface ArchiveSessionState {
   inviteLabel?: string;
 }
 
+export type ArchiveMcpAuthMode = 'bearer' | 'oauth' | 'public_anonymous';
+
 export interface ArchiveCapabilities {
   canEdit: boolean;
   canUploadMedia: boolean;
@@ -114,6 +116,8 @@ export interface ArchiveCapabilities {
   hasMcp?: boolean;
   /** Optional canonical remote MCP endpoint URL when hasMcp is true (defaults to <origin>/mcp). */
   mcpEndpointUrl?: string;
+  /** Active authentication mode for the remote MCP endpoint when hasMcp is true. */
+  mcpAuthMode?: ArchiveMcpAuthMode;
 }
 
 export interface PersonalShareInviteResponse {

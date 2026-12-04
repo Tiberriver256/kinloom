@@ -1,11 +1,12 @@
+import type { ArchiveMcpAuthMode } from '@kinloom/core';
 import type React from 'react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import {
-  AI_CLIENT_GUIDES,
   type AiClientGuide,
   type AiClientGuideId,
+  getAiClientGuides,
   resolveAiAssistantEndpointUrl,
 } from '../lib/aiOnboardingModel.js';
 import styles from './AiAssistantsPage.module.css';
@@ -26,6 +27,7 @@ interface AiClientGuidePanelProps {
   readonly guide: AiClientGuide;
   readonly archiveTitle: string;
   readonly endpointUrl: string;
+  readonly authMode: ArchiveMcpAuthMode;
   readonly copiedTarget: 'url' | 'message' | 'cli' | null;
   readonly onCopy: (target: 'url' | 'message' | 'cli', text: string) => void;
 }
@@ -34,11 +36,12 @@ const AiClientGuidePanel: React.FC<AiClientGuidePanelProps> = ({
   guide,
   archiveTitle,
   endpointUrl,
+  authMode,
   copiedTarget,
   onCopy,
 }) => {
-  const chatMessage = guide.chatPastePrompt?.(archiveTitle, endpointUrl) ?? null;
-  const cliSnippet = guide.cliSnippet?.(archiveTitle, endpointUrl) ?? null;
+  const chatMessage = guide.chatPastePrompt?.(archiveTitle, endpointUrl, authMode) ?? null;
+  const cliSnippet = guide.cliSnippet?.(archiveTitle, endpointUrl, authMode) ?? null;
 
   return (
     <section className={styles['guideCard']} role="tabpanel" aria-label={guide.name}>
@@ -92,7 +95,9 @@ export const AiAssistantsPage: React.FC = () => {
   const archiveTitle = siteConfig.site.title || 'Family Archive';
   const originFallback = typeof window !== 'undefined' ? window.location.origin : '';
   const endpointUrl = resolveAiAssistantEndpointUrl(capabilities.mcpEndpointUrl, originFallback);
-  const activeGuide = AI_CLIENT_GUIDES.find((g) => g.id === selectedClient) ?? AI_CLIENT_GUIDES[0];
+  const authMode: ArchiveMcpAuthMode = capabilities.mcpAuthMode ?? 'bearer';
+  const guides = getAiClientGuides(authMode);
+  const activeGuide = guides.find((g) => g.id === selectedClient) ?? guides[0];
 
   const handleCopy = (target: 'url' | 'message' | 'cli', text: string) => {
     void copyTextToClipboard(text).then((ok) => {
@@ -141,10 +146,23 @@ export const AiAssistantsPage: React.FC = () => {
                 {copiedTarget === 'url' ? 'Copied' : 'Copy Address'}
               </button>
             </div>
+            {authMode === 'bearer' && (
+              <p className={styles['note']}>
+                <strong>Access token required:</strong> This archive uses a read-only <code>klm_</code> token
+                (<code>read_backup</code> scope).{' '}
+                {capabilities.canManageSite ? (
+                  <>
+                    Mint one in <Link to="/admin">Admin → Agent &amp; Backup Tokens</Link>.
+                  </>
+                ) : (
+                  'Ask your archive administrator for a read-only token.'
+                )}
+              </p>
+            )}
           </section>
 
           <div className={styles['tabList']} role="tablist" aria-label="Choose your AI assistant">
-            {AI_CLIENT_GUIDES.map((guide) => {
+            {guides.map((guide) => {
               const isSelected = guide.id === selectedClient;
               return (
                 <button
@@ -166,6 +184,7 @@ export const AiAssistantsPage: React.FC = () => {
               guide={activeGuide}
               archiveTitle={archiveTitle}
               endpointUrl={endpointUrl}
+              authMode={authMode}
               copiedTarget={copiedTarget}
               onCopy={handleCopy}
             />

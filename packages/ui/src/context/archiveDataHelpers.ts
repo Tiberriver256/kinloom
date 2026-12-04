@@ -38,6 +38,7 @@ export interface ArchiveCapabilities {
   hasMediaChecklist?: boolean;
   hasMcp?: boolean;
   mcpEndpointUrl?: string;
+  mcpAuthMode?: 'bearer' | 'oauth' | 'public_anonymous';
 }
 
 export const DEFAULT_ARCHIVE_CAPABILITIES: CoreArchiveCapabilities = {
@@ -89,6 +90,7 @@ export function normalizeCapabilities(
     ...(caps.hasMediaChecklist !== undefined ? { hasMediaChecklist: caps.hasMediaChecklist } : {}),
     ...(caps.hasMcp !== undefined ? { hasMcp: caps.hasMcp } : {}),
     ...(caps.mcpEndpointUrl !== undefined ? { mcpEndpointUrl: caps.mcpEndpointUrl } : {}),
+    ...(caps.mcpAuthMode !== undefined ? { mcpAuthMode: caps.mcpAuthMode } : {}),
   };
 }
 

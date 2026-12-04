@@ -251,6 +251,7 @@ describe('kinloom-mcp-server plugin', () => {
     };
     expect(meJson.capabilities.hasMcp).toBe(true);
     expect(meJson.capabilities.mcpEndpointUrl).toBe('https://archive.example/mcp');
+    expect((meJson.capabilities as { mcpAuthMode?: string }).mcpAuthMode).toBe('public_anonymous');
     expect(MCP_SERVER_PLUGIN_ID).toBe('kinloom-mcp-server');
   });
 });

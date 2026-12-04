@@ -203,6 +203,11 @@ export function parseSessionResponse(raw: unknown): {
     ...(typeof capsObj['mcpEndpointUrl'] === 'string' && capsObj['mcpEndpointUrl'].trim()
       ? { mcpEndpointUrl: capsObj['mcpEndpointUrl'].trim() }
       : {}),
+    ...(capsObj['mcpAuthMode'] === 'bearer' ||
+    capsObj['mcpAuthMode'] === 'oauth' ||
+    capsObj['mcpAuthMode'] === 'public_anonymous'
+      ? { mcpAuthMode: capsObj['mcpAuthMode'] }
+      : {}),
   };
   let authProviders: ArchiveAuthProviders | undefined;
   if (obj['authProviders'] !== undefined) {

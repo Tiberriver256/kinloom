@@ -577,12 +577,19 @@ export function createMcpServerPlugin(options: McpServerPluginOptions = {}): Kin
     async getReadonlySettings(ctx: KinloomServerPluginReadonlySettingsContext) {
       const settings = parseMcpSettings(ctx.values, options);
       const endpoint = settings.oauthAudience || '/mcp';
+      const authMode =
+        settings.oauthEnabled && settings.oauthIssuerUrl
+          ? 'oauth'
+          : ctx.mode === 'public' && settings.allowAnonymousPublicReads
+            ? 'public_anonymous'
+            : 'bearer';
       return {
         mcp_endpoint_url: endpoint,
         protocol_version: `${MCP_PROTOCOL_LATEST} (2025 stateless compat)`,
         effective_scopes: settings.enabled
           ? 'archive:read (read-only; admin actions permanently blocked)'
           : 'disabled',
+        auth_mode: authMode,
       };
     },
     onSettingsUpdated(event) {

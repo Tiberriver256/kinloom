@@ -91,6 +91,7 @@ function normalizeCapabilitiesOverride(override: Partial<ArchiveCapabilities>): 
     ...(override.hasMediaChecklist !== undefined ? { hasMediaChecklist: override.hasMediaChecklist } : {}),
     ...(override.hasMcp !== undefined ? { hasMcp: override.hasMcp } : {}),
     ...(override.mcpEndpointUrl !== undefined ? { mcpEndpointUrl: override.mcpEndpointUrl } : {}),
+    ...(override.mcpAuthMode !== undefined ? { mcpAuthMode: override.mcpAuthMode } : {}),
   };
 }
 

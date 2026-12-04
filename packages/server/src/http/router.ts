@@ -375,7 +375,24 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
           mode,
         });
         if (status.status === 'active') {
-          return { hasMcp: true, mcpEndpointUrl: `${origin}/mcp` };
+          let mcpAuthMode: 'bearer' | 'oauth' | 'public_anonymous' = 'bearer';
+          if (typeof mcpPlugin.getReadonlySettings === 'function') {
+            const stored = config.ports.pluginSettingsStore
+              ? await config.ports.pluginSettingsStore.getSettings('kinloom-mcp-server')
+              : null;
+            const ro = await mcpPlugin.getReadonlySettings({
+              siteConfig: config.siteConfig,
+              ports: config.ports,
+              mode,
+              values: stored?.values ?? {},
+              configuredSecrets: {},
+            });
+            const rawMode = ro['auth_mode'];
+            if (rawMode === 'oauth' || rawMode === 'public_anonymous' || rawMode === 'bearer') {
+              mcpAuthMode = rawMode;
+            }
+          }
+          return { hasMcp: true, mcpEndpointUrl: `${origin}/mcp`, mcpAuthMode };
         }
         return { hasMcp: false };
       },

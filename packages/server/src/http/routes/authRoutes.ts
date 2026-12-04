@@ -116,7 +116,11 @@ export interface AuthRouteHandlerDeps {
   readonly oauthCookieTtlSeconds: number;
   readonly siteTitle?: string | undefined;
   readonly assetHandler?: AssetHandler | undefined;
-  readonly resolveMcpCapability?: (origin: string) => Promise<{ hasMcp: boolean; mcpEndpointUrl?: string }>;
+  readonly resolveMcpCapability?: (origin: string) => Promise<{
+    hasMcp: boolean;
+    mcpEndpointUrl?: string;
+    mcpAuthMode?: 'bearer' | 'oauth' | 'public_anonymous';
+  }>;
 }
 
 export function createAuthRouteHandler(deps: AuthRouteHandlerDeps): HttpRouteHandler {
@@ -141,6 +145,9 @@ export function createAuthRouteHandler(deps: AuthRouteHandlerDeps): HttpRouteHan
         info.capabilities.hasMcp = mcpCap.hasMcp;
         if (mcpCap.hasMcp && mcpCap.mcpEndpointUrl) {
           info.capabilities.mcpEndpointUrl = mcpCap.mcpEndpointUrl;
+        }
+        if (mcpCap.hasMcp && mcpCap.mcpAuthMode) {
+          info.capabilities.mcpAuthMode = mcpCap.mcpAuthMode;
         }
       }
       return jsonResponse(info, 200);
