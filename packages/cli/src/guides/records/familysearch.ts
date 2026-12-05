@@ -79,6 +79,7 @@ kinloom familysearch download 98765432 --out ./research/scans/mercer-portrait.jp
 kinloom familysearch disconnect --json
 \`\`\`
 
+- \`person\` and \`dossier.person\` surface \`living\` and \`lifespan\` on \`parents\`, \`spouses\`, and \`children\` directly from the \`?relatives=true\` response with zero extra HTTP requests.
 - \`dossier\` and \`ancestry\` treat \`--generations <N>\` as ancestor generations above the root person (for example, \`--generations 3\` returns the root person plus 3 ancestor generations, up to Ahnentafel \`1..15\`), request \`personDetails=true\` for birth and death vitals, and exclude non-numeric spouse entries (such as \`1-S\`).
 - \`sources\` and \`dossier.sources.sources[]\` expose normalized \`ark\` (\`ark:/61903/...\` when extractable from \`url\`, else \`null\`) alongside \`url\`.
 - \`memories\` and \`dossier\` expose \`artifact_url\`, \`thumbnail_url\`, \`width\`, \`height\`, \`size\`, and \`filename\`, and treat HTTP \`204\` as an empty list.
@@ -87,16 +88,16 @@ kinloom familysearch disconnect --json
 ### Search historical records, Tree, Catalog, and Research Wiki
 
 \`\`\`bash
-kinloom familysearch search --scope records --given Alden --surname Mercer --place "Illinois" --residence-place "Springfield, Illinois" --birth-year 1880-1885 --exact --limit 10 --offset 0 --json
+kinloom familysearch search --scope records --given Alden --surname Mercer --country "United States" --film-number 004123456 --place "Illinois" --residence-place "Springfield, Illinois" --birth-year 1880-1885 --exact --limit 10 --offset 0 --json
 kinloom familysearch search --scope tree --name "Clara Vance" --birth-year 1895 --death-place "Ohio" --json
 kinloom familysearch record ark:/61903/1:1:ABCD-1234 --json
 kinloom familysearch catalog --place "Springfield, Illinois" --surname "Smith" --limit 10 --json
 kinloom familysearch catalog --wiki --query "Illinois Vital Records" --limit 5 --json
 \`\`\`
 
-- \`search\` sends structured \`q.*\` parameters to \`/service/search/hr/v2/personas\` (\`--scope records\`) and \`/platform/tree/search\` (\`--scope tree\`), supports \`--place\` (\`q.anyPlace\`), \`--residence-place\` (\`q.residenceLikePlace\`), and \`--exact\` (\`.exact=on\`), splits \`--name\` or \`--query\` when \`--given\`/\`--surname\` are omitted, and accepts single years (\`1890\`) or ranges (\`1880-1900\`). Record hits derive canonical \`ark\` (\`ark:/61903/1:1:<ID>\`) and \`url\` from the matched persona \`entry.id\` and extract \`collection_id\` from \`sd_c_<ID>\` or collection URLs. Tree hits emit human \`/tree/person/details/<PID>\` URLs with vital snippets distinct from \`title\`.
-- \`record\` resolves \`ark:/61903/1:1:<ID>\` through \`/platform/records/personas/<ID>\` and returns \`principal\`, \`queried_person\`, household \`persons\` (each with \`ark\` and \`indexed_fields\`), \`relationships\` (including \`facts\`), top-level \`relationship_facts\`, \`record_fields\` (with SSN and internal metadata keys stripped), \`record_ark\`, \`image_ark\`, \`image_url\`, decoded custom fact types, and plain-text citations with HTML tags removed.
-- \`catalog\` routes \`--place\`, \`--surname\`, and \`--query\` to \`q.keywords\` on Catalog v2, parses \`searchHits\` and \`totalHits\`, filters \`score === 0\` fallback noise when a query is supplied, and exposes canonical catalog URLs, \`repositories\`, and \`score\`.
+- \`search\` sends structured \`q.*\` parameters to \`/service/search/hr/v2/personas\` (\`--scope records\`) and \`/platform/tree/search\` (\`--scope tree\`), supports \`--given\` (alias \`--given-name\`), \`--place\` (\`q.anyPlace\`), \`--residence-place\` (\`q.residenceLikePlace\`), \`--film-number\` (\`q.filmNumber\`), \`--country\` (\`f.recordCountry\`), and \`--exact\` (\`.exact=on\`), and accepts single years (\`1890\`) or ranges (\`1880-1900\`). On \`--scope records\`, \`--exact\` strictly filters names (\`q.givenName.exact=on\`, \`q.surname.exact=on\`), \`--collection\` and \`--country\` hard-filter the corpus, and \`--film-number\`, date, and place terms rank matching records to the top. Historical records search rejects free-text \`--query\` alongside structured name fields (exit \`2\`, \`INVALID_ARGUMENT\`) because \`hr/v2/personas\` returns HTTP \`400\` for \`q.any\`. Record hits derive canonical \`ark\` (\`ark:/61903/1:1:<ID>\`) and \`url\` from the matched persona \`entry.id\` and extract \`collection_id\` from \`sd_c_<ID>\` or collection URLs. Tree hits emit human \`/tree/person/details/<PID>\` URLs with vital snippets distinct from \`title\`.
+- \`record\` resolves \`ark:/61903/1:1:<ID>\` through \`/platform/records/personas/<ID>\` and returns \`principal\`, \`queried_person\`, household \`persons\` (each with \`ark\` and \`indexed_fields\`), \`relationships\` (including \`facts\`), top-level \`relationship_facts\`, \`record_fields\` (with SSN, 9-digit SSN values, and internal metadata keys stripped), parsed \`ExtData\` JSON fields (promoting fuller \`PR_BIR_DATE_ALT_ORIG\`, \`PR_DEA_DATE_ALT_ORIG\`, and \`PR_BUR_DATE_ALT_ORIG\` dates onto year-only or missing \`Birth\`/\`Death\`/\`Burial\` facts), \`record_ark\`, \`image_ark\`, \`image_url\`, decoded custom fact types, and plain-text citations with HTML tags removed.
+- \`catalog\` routes \`--place\`, \`--surname\`, and \`--query\` to \`q.keywords\` on Catalog v2, normalizes both \`koha:\` and \`olib:\` item identifiers to bare IDs and canonical \`/search/catalog/<id>\` URLs, extracts authors from metadata or MARC-style title statements, filters \`score === 0\` fallback noise when a query is supplied, and exposes \`returned\`, \`total_is_corpus_estimate\`, \`repositories\`, and \`score\`.
 
 ## Zero anti-bot bypass policy
 

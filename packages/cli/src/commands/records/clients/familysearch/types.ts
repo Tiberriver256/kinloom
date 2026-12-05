@@ -148,6 +148,8 @@ export interface FsRelatedPerson {
   readonly pid: string;
   readonly name: string | null;
   readonly relationship: 'parent' | 'spouse' | 'child';
+  readonly living: boolean | null;
+  readonly lifespan: string | null;
 }
 
 export interface FsPersonResult {
@@ -260,6 +262,8 @@ export interface FsSearchParams {
   readonly deathYear?: string | undefined;
   readonly exact?: boolean | undefined;
   readonly collection?: string | undefined;
+  readonly filmNumber?: string | undefined;
+  readonly country?: string | undefined;
   readonly query?: string | undefined;
   readonly offset?: number | undefined;
   readonly limit: number;
@@ -368,6 +372,8 @@ export interface FsCatalogResult {
   readonly mode: 'catalog' | 'wiki';
   readonly query_summary: string;
   readonly total: number;
+  readonly returned: number;
+  readonly total_is_corpus_estimate: boolean;
   readonly items: readonly FsCatalogItem[];
   readonly web_url: string;
   readonly transport: FamilySearchAuthMode | 'public';

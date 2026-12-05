@@ -6,6 +6,7 @@ import {
   getNumberOption,
   getStringOption,
   type OptionSpec,
+  type ParsedCommandArgs,
   parseCommandArgs,
 } from '../../runtime/args.js';
 import { atomicWriteFileSync, sha256Hex } from '../../runtime/cache.js';
@@ -32,7 +33,13 @@ import {
   resolveCdpEndpoint,
   runBrowserLogin,
 } from './browserTransport.js';
-import { assertAllowedFamilySearchUrl, parseArkOrUrl, parseYearOrRange, validatePid } from './domain.js';
+import {
+  assertAllowedFamilySearchUrl,
+  assertValidRecordsSearchParams,
+  parseArkOrUrl,
+  parseYearOrRange,
+  validatePid,
+} from './domain.js';
 import { createOAuthTransport, runOAuthLogin, runPublicCatalogFetch } from './oauth.js';
 import {
   assertInteractiveHuman,
@@ -317,64 +324,96 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     metavar: 'NAME',
     help: 'Combined full name (split into given and surname when --given/--surname are omitted).',
   },
-  { key: 'given', kind: 'string', flags: ['--given'], metavar: 'NAME', help: 'Given name filter.' },
-  { key: 'surname', kind: 'string', flags: ['--surname'], metavar: 'NAME', help: 'Surname filter.' },
+  {
+    key: 'given',
+    kind: 'string',
+    flags: ['--given', '--given-name'],
+    metavar: 'NAME',
+    help: 'Given name filter (strictly filtered with --exact).',
+  },
+  {
+    key: 'surname',
+    kind: 'string',
+    flags: ['--surname'],
+    metavar: 'NAME',
+    help: 'Surname filter (strictly filtered with --exact).',
+  },
   {
     key: 'place',
     kind: 'string',
     flags: ['--place'],
     metavar: 'PLACE',
-    help: 'Any event place filter (q.anyPlace).',
+    help: 'Any event place filter (q.anyPlace; ranks matching records).',
   },
   {
     key: 'residencePlace',
     kind: 'string',
     flags: ['--residence-place'],
     metavar: 'PLACE',
-    help: 'Residence place filter (q.residenceLikePlace).',
+    help: 'Residence place filter (q.residenceLikePlace; ranks matching records).',
   },
   {
     key: 'birthPlace',
     kind: 'string',
     flags: ['--birth-place'],
     metavar: 'PLACE',
-    help: 'Birth place filter.',
+    help: 'Birth place filter (ranks matching records).',
   },
   {
     key: 'birthYear',
     kind: 'string',
     flags: ['--birth-year'],
     metavar: 'YYYY[-YYYY]',
-    help: '4-digit birth year or year range (for example, 1890 or 1880-1900).',
+    help: '4-digit birth year or year range (for example, 1890 or 1880-1900; ranks matching records).',
   },
   {
     key: 'deathPlace',
     kind: 'string',
     flags: ['--death-place'],
     metavar: 'PLACE',
-    help: 'Death place filter.',
+    help: 'Death place filter (ranks matching records).',
   },
   {
     key: 'deathYear',
     kind: 'string',
     flags: ['--death-year'],
     metavar: 'YYYY[-YYYY]',
-    help: '4-digit death year or year range (for example, 1954 or 1950-1960).',
+    help: '4-digit death year or year range (for example, 1954 or 1950-1960; ranks matching records).',
   },
   {
     key: 'exact',
     kind: 'boolean',
     flags: ['--exact'],
-    help: 'Require exact matching (.exact=on) on supplied name, date, and place filters.',
+    help: 'Require exact matching (.exact=on); strictly filters names (q.givenName.exact=on, q.surname.exact=on).',
   },
   {
     key: 'collection',
     kind: 'string',
     flags: ['--collection'],
     metavar: 'ID',
-    help: 'FamilySearch collection ID filter.',
+    help: 'FamilySearch collection ID hard corpus filter (q.collectionId).',
   },
-  { key: 'query', kind: 'string', flags: ['--query', '-q'], metavar: 'TEXT', help: 'Free-text query.' },
+  {
+    key: 'filmNumber',
+    kind: 'string',
+    flags: ['--film-number'],
+    metavar: 'FILM',
+    help: 'Microfilm or DGS number filter (q.filmNumber; strongly ranks matching records).',
+  },
+  {
+    key: 'country',
+    kind: 'string',
+    flags: ['--country'],
+    metavar: 'COUNTRY',
+    help: 'Hard corpus country filter on records search (f.recordCountry).',
+  },
+  {
+    key: 'query',
+    kind: 'string',
+    flags: ['--query', '-q'],
+    metavar: 'TEXT',
+    help: 'Free-text query (Tree scope, or parsed as a name on records scope only when --given/--surname/--name are omitted).',
+  },
   {
     key: 'limit',
     kind: 'integer',
@@ -483,6 +522,169 @@ const RECORD_SPEC: CommandParseSpec = {
   positionalLabel: 'FamilySearch ARK or URL',
 };
 const CATALOG_SPEC: CommandParseSpec = { options: CATALOG_OPTIONS, allowPositionals: true };
+
+const OPTION_SYNONYM_MAP: Readonly<Record<string, readonly string[]>> = {
+  firstname: ['--given'],
+  'first-name': ['--given'],
+  first: ['--given'],
+  fname: ['--given'],
+  givenname: ['--given'],
+  lastname: ['--surname'],
+  'last-name': ['--surname'],
+  last: ['--surname'],
+  lname: ['--surname'],
+  'family-name': ['--surname'],
+  familyname: ['--surname'],
+  fullname: ['--name'],
+  'full-name': ['--name'],
+  birthplace: ['--birth-place'],
+  'birth-loc': ['--birth-place'],
+  'birth-location': ['--birth-place'],
+  deathplace: ['--death-place'],
+  'death-loc': ['--death-place'],
+  'death-location': ['--death-place'],
+  residence: ['--residence-place'],
+  residenceplace: ['--residence-place'],
+  'res-place': ['--residence-place'],
+  birthyear: ['--birth-year'],
+  born: ['--birth-year'],
+  'birth-date': ['--birth-year'],
+  deathyear: ['--death-year'],
+  died: ['--death-year'],
+  'death-date': ['--death-year'],
+  film: ['--film-number'],
+  filmnumber: ['--film-number'],
+  dgs: ['--film-number'],
+  microfilm: ['--film-number'],
+  'collection-id': ['--collection'],
+  collectionid: ['--collection'],
+  nation: ['--country'],
+  'record-country': ['--country'],
+  location: ['--place'],
+  locality: ['--place'],
+  gen: ['--generations'],
+  gens: ['--generations'],
+  generation: ['--generations'],
+  depth: ['--generations'],
+  count: ['--limit'],
+  max: ['--limit'],
+  'max-results': ['--limit'],
+  top: ['--limit'],
+  start: ['--offset'],
+  skip: ['--offset'],
+  page: ['--offset'],
+  output: ['--out'],
+  file: ['--out'],
+  'output-file': ['--out'],
+  dest: ['--out'],
+  format: ['--json'],
+  cdp: ['--cdp-url'],
+  'debug-url': ['--cdp-url'],
+  search: ['--query'],
+  text: ['--query'],
+  keywords: ['--query'],
+  keyword: ['--query'],
+  'media-type': ['--type'],
+  kind: ['--type'],
+  category: ['--type'],
+  creator: ['--author'],
+  compiler: ['--author'],
+  'exact-match': ['--exact'],
+  strict: ['--exact'],
+};
+
+function levenshteinDistance(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  let prev = Array.from({ length: n + 1 }, (_, idx) => idx);
+  let curr = new Array<number>(n + 1).fill(0);
+  for (let i = 1; i <= m; i += 1) {
+    curr[0] = i;
+    for (let j = 1; j <= n; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      const del = (prev[j] ?? 0) + 1;
+      const ins = (curr[j - 1] ?? 0) + 1;
+      const sub = (prev[j - 1] ?? 0) + cost;
+      curr[j] = Math.min(del, ins, sub);
+    }
+    const swap = prev;
+    prev = curr;
+    curr = swap;
+  }
+  return prev[n] ?? m;
+}
+
+export function suggestFamilySearchOption(
+  unknownFlag: string,
+  options: readonly OptionSpec[]
+): string | null {
+  const body = unknownFlag.replace(/^-+/, '').toLowerCase();
+  if (!body) {
+    return null;
+  }
+
+  const allLongFlags = new Set<string>();
+  const primaryLongFlags: string[] = [];
+  for (const opt of options) {
+    const firstLong = opt.flags.find((flag) => flag.startsWith('--'));
+    if (firstLong) {
+      primaryLongFlags.push(firstLong);
+    }
+    for (const flag of opt.flags) {
+      if (flag.startsWith('--')) {
+        allLongFlags.add(flag);
+      }
+    }
+  }
+
+  const synonyms = OPTION_SYNONYM_MAP[body];
+  if (synonyms) {
+    for (const candidate of synonyms) {
+      if (allLongFlags.has(candidate)) {
+        return candidate;
+      }
+    }
+  }
+
+  let bestFlag: string | null = null;
+  let bestDist = Number.POSITIVE_INFINITY;
+  for (const flag of primaryLongFlags) {
+    const candBody = flag.slice(2).toLowerCase();
+    const dist = levenshteinDistance(body, candBody);
+    const maxAllowed = candBody.length >= 8 ? 3 : 2;
+    const prefixBonus = body.length >= 4 && candBody.startsWith(body);
+    const isClose =
+      prefixBonus || (dist <= maxAllowed && dist < Math.ceil(Math.max(body.length, candBody.length) / 2));
+    if (isClose && dist < bestDist) {
+      bestDist = dist;
+      bestFlag = flag;
+    }
+  }
+  return bestFlag;
+}
+
+const UNKNOWN_OPTION_ERROR_RE = /^Unknown option '([^']+)'\.$/;
+
+function parseFamilySearchArgs(argv: readonly string[], spec: CommandParseSpec): ParsedCommandArgs {
+  try {
+    return parseCommandArgs(argv, spec);
+  } catch (err: unknown) {
+    if (err instanceof CliValidationError) {
+      const match = UNKNOWN_OPTION_ERROR_RE.exec(err.message);
+      if (match?.[1]) {
+        const unknownFlag = match[1];
+        const suggestion = suggestFamilySearchOption(unknownFlag, spec.options);
+        const validFlags = spec.options.map((opt) => opt.flags[0]);
+        const validHint = validFlags.length > 0 ? ` Valid options: ${validFlags.join(', ')}.` : '';
+        const didYouMean = suggestion ? ` Did you mean ${suggestion}?` : '';
+        throw new CliValidationError(`Unknown option '${unknownFlag}'.${didYouMean}${validHint}`);
+      }
+    }
+    throw err;
+  }
+}
 
 export function renderFamilySearchRootHelp(): string {
   return formatCommandUsage({
@@ -652,7 +854,7 @@ export async function runLoginSubcommand(
   overrides: FamilySearchOverrides | undefined,
   trackSecret: (secret: string | undefined) => void
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, LOGIN_SPEC);
+  const parsed = parseFamilySearchArgs(argv, LOGIN_SPEC);
   if (parsed.helpRequested) {
     return {
       exitCode: 0,
@@ -756,7 +958,7 @@ export async function runStatusSubcommand(
   overrides: FamilySearchOverrides | undefined,
   trackSecret: (secret: string | undefined) => void
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, STATUS_SPEC);
+  const parsed = parseFamilySearchArgs(argv, STATUS_SPEC);
   if (parsed.helpRequested) {
     return {
       exitCode: 0,
@@ -949,7 +1151,7 @@ export async function runLogoutSubcommand(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, LOGOUT_SPEC);
+  const parsed = parseFamilySearchArgs(argv, LOGOUT_SPEC);
   if (parsed.helpRequested) {
     return {
       exitCode: 0,
@@ -993,7 +1195,7 @@ export async function runDisconnectSubcommand(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, DISCONNECT_SPEC);
+  const parsed = parseFamilySearchArgs(argv, DISCONNECT_SPEC);
   if (parsed.helpRequested) {
     return {
       exitCode: 0,
@@ -1049,7 +1251,7 @@ export async function runBridgeSubcommand(
   ctx: RecordCommandContext,
   overrides: FamilySearchOverrides | undefined
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, BRIDGE_SPEC);
+  const parsed = parseFamilySearchArgs(argv, BRIDGE_SPEC);
   if (parsed.helpRequested) {
     return {
       exitCode: 0,
@@ -1110,7 +1312,7 @@ export async function runDossierSubcommand(
   overrides: FamilySearchOverrides | undefined,
   trackSecret: (secret: string | undefined) => void
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, DOSSIER_SPEC);
+  const parsed = parseFamilySearchArgs(argv, DOSSIER_SPEC);
   if (parsed.helpRequested) {
     return {
       exitCode: 0,
@@ -1233,7 +1435,7 @@ export async function runPersonSubcommand(
   overrides: FamilySearchOverrides | undefined,
   trackSecret: (secret: string | undefined) => void
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, PERSON_SPEC);
+  const parsed = parseFamilySearchArgs(argv, PERSON_SPEC);
   if (parsed.helpRequested) {
     return {
       exitCode: 0,
@@ -1280,14 +1482,16 @@ export async function runPersonSubcommand(
   if (result.death.date || result.death.place) {
     lines.push(`Death: ${[result.death.date, result.death.place].filter(Boolean).join(' | ')}`);
   }
+  const formatRelativeLine = (p: FsPersonResult['parents'][number]): string =>
+    `${p.name ?? p.pid} [${p.pid}]${p.lifespan ? ` (${p.lifespan})` : ''}${p.living === true ? ' [LIVING]' : ''}`;
   if (result.parents.length > 0) {
-    lines.push(`Parents: ${result.parents.map((p) => `${p.name ?? p.pid} [${p.pid}]`).join('; ')}`);
+    lines.push(`Parents: ${result.parents.map(formatRelativeLine).join('; ')}`);
   }
   if (result.spouses.length > 0) {
-    lines.push(`Spouses: ${result.spouses.map((p) => `${p.name ?? p.pid} [${p.pid}]`).join('; ')}`);
+    lines.push(`Spouses: ${result.spouses.map(formatRelativeLine).join('; ')}`);
   }
   if (result.children.length > 0) {
-    lines.push(`Children: ${result.children.map((p) => `${p.name ?? p.pid} [${p.pid}]`).join('; ')}`);
+    lines.push(`Children: ${result.children.map(formatRelativeLine).join('; ')}`);
   }
   lines.push(`URL: ${result.url}`);
   return { exitCode: 0, bytesOut: emitStdout(ctx.io, lines.join('\n')) };
@@ -1299,7 +1503,7 @@ export async function runSourcesSubcommand(
   overrides: FamilySearchOverrides | undefined,
   trackSecret: (secret: string | undefined) => void
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, SOURCES_SPEC);
+  const parsed = parseFamilySearchArgs(argv, SOURCES_SPEC);
   if (parsed.helpRequested) {
     return {
       exitCode: 0,
@@ -1350,7 +1554,7 @@ export async function runAncestrySubcommand(
   overrides: FamilySearchOverrides | undefined,
   trackSecret: (secret: string | undefined) => void
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, ANCESTRY_SPEC);
+  const parsed = parseFamilySearchArgs(argv, ANCESTRY_SPEC);
   if (parsed.helpRequested) {
     return {
       exitCode: 0,
@@ -1403,7 +1607,7 @@ export async function runMemoriesSubcommand(
   overrides: FamilySearchOverrides | undefined,
   trackSecret: (secret: string | undefined) => void
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, MEMORIES_SPEC);
+  const parsed = parseFamilySearchArgs(argv, MEMORIES_SPEC);
   if (parsed.helpRequested) {
     return {
       exitCode: 0,
@@ -1454,7 +1658,7 @@ export async function runDownloadSubcommand(
   overrides: FamilySearchOverrides | undefined,
   trackSecret: (secret: string | undefined) => void
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, DOWNLOAD_SPEC);
+  const parsed = parseFamilySearchArgs(argv, DOWNLOAD_SPEC);
   if (parsed.helpRequested) {
     return {
       exitCode: 0,
@@ -1517,7 +1721,7 @@ export async function runSearchSubcommand(
   overrides: FamilySearchOverrides | undefined,
   trackSecret: (secret: string | undefined) => void
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, SEARCH_SPEC);
+  const parsed = parseFamilySearchArgs(argv, SEARCH_SPEC);
   if (parsed.helpRequested) {
     return {
       exitCode: 0,
@@ -1525,9 +1729,16 @@ export async function runSearchSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch search [--scope records|tree] [--name NAME] [--given NAME] [--surname NAME] [--place PLACE] [--residence-place PLACE] [--birth-place PLACE] [--birth-year YYYY[-YYYY]] [--death-place PLACE] [--death-year YYYY[-YYYY]] [--exact] [--collection ID] [--query TEXT] [--limit N] [--offset N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+            'kinloom familysearch search [--scope records|tree] [--name NAME] [--given|--given-name NAME] [--surname NAME] [--place PLACE] [--residence-place PLACE] [--birth-place PLACE] [--birth-year YYYY[-YYYY]] [--death-place PLACE] [--death-year YYYY[-YYYY]] [--exact] [--collection ID] [--film-number FILM] [--country COUNTRY] [--query TEXT] [--limit N] [--offset N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
           summary: 'Search FamilySearch historical records or Tree profiles.',
           options: SEARCH_OPTIONS,
+          notes: [
+            'Records scope (--scope records) filter behavior:',
+            '  --exact strictly filters names (q.givenName.exact=on, q.surname.exact=on).',
+            '  --collection and --country (f.recordCountry) hard-filter the corpus.',
+            '  --film-number (q.filmNumber), dates, and places rank matching records to the top.',
+            '  Free-text --query is not supported alongside structured name fields on --scope records.',
+          ],
         })
       ),
     };
@@ -1552,6 +1763,8 @@ export async function runSearchSubcommand(
     deathYear: parseOptionalYear(getStringOption(parsed, 'deathYear'), '--death-year'),
     exact: getBooleanOption(parsed, 'exact') || undefined,
     collection: getStringOption(parsed, 'collection')?.trim() || undefined,
+    filmNumber: getStringOption(parsed, 'filmNumber')?.trim() || undefined,
+    country: getStringOption(parsed, 'country')?.trim() || undefined,
     query,
     offset: getNumberOption(parsed, 'offset'),
     limit: getNumberOption(parsed, 'limit') as number,
@@ -1568,12 +1781,16 @@ export async function runSearchSubcommand(
     !params.deathPlace &&
     !params.deathYear &&
     !params.collection &&
+    !params.filmNumber &&
+    !params.country &&
     !params.query
   ) {
     throw new CliValidationError(
-      'Missing search criteria. Provide at least one of --name, --given, --surname, --place, --residence-place, --birth-place, --birth-year, --death-place, --death-year, --collection, or --query.'
+      'Missing search criteria. Provide at least one of --name, --given, --surname, --place, --residence-place, --birth-place, --birth-year, --death-place, --death-year, --collection, --film-number, --country, or --query.'
     );
   }
+
+  assertValidRecordsSearchParams(params);
 
   const mode = (getStringOption(parsed, 'mode') ?? 'auto') as FamilySearchResolveMode;
   const cdpUrl = getStringOption(parsed, 'cdpUrl');
@@ -1608,7 +1825,7 @@ export async function runRecordSubcommand(
   overrides: FamilySearchOverrides | undefined,
   trackSecret: (secret: string | undefined) => void
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, RECORD_SPEC);
+  const parsed = parseFamilySearchArgs(argv, RECORD_SPEC);
   if (parsed.helpRequested) {
     return {
       exitCode: 0,
@@ -1666,7 +1883,7 @@ export async function runCatalogSubcommand(
   overrides: FamilySearchOverrides | undefined,
   trackSecret: (secret: string | undefined) => void
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, CATALOG_SPEC);
+  const parsed = parseFamilySearchArgs(argv, CATALOG_SPEC);
   if (parsed.helpRequested) {
     return {
       exitCode: 0,
@@ -1733,7 +1950,9 @@ export async function runCatalogSubcommand(
   }
 
   const lines: string[] = [
-    `FamilySearch ${result.mode}: ${result.total} result(s) (showing ${result.items.length})`,
+    result.total_is_corpus_estimate
+      ? `FamilySearch ${result.mode}: showing ${result.returned} relevance-ranked result(s) (corpus total: ${result.total})`
+      : `FamilySearch ${result.mode}: ${result.total} result(s) (showing ${result.items.length})`,
   ];
   for (const item of result.items) {
     const repoText = item.repositories.length > 0 ? item.repositories.join(', ') : null;

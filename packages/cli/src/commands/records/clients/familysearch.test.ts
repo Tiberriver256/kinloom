@@ -4,12 +4,14 @@ import os from 'node:os';
 import path from 'node:path';
 import fc from 'fast-check';
 import { afterEach, describe, expect, it } from 'vitest';
+import { FAMILYSEARCH_GUIDE } from '../../../guides/records/familysearch.js';
 import { detectAntiBotChallenge } from '../runtime/http.js';
 import { detectBotChallengeHtml } from '../runtime/primitives.js';
 import { createRecordContext, type RecordCommandContext, RecordRuntimeError } from '../runtime/types.js';
 import {
   assertAllowedFamilySearchUrl,
   assertValidBinaryDownloadResponse,
+  assertValidRecordsSearchParams,
   buildAuthorizationUrl,
   buildCatalogRequestUrl,
   buildCatalogWebUrl,
@@ -25,6 +27,7 @@ import {
   detectFamilySearchChallenge,
   detectFamilySearchLoginRedirect,
   extractArtifactUrlFromMemoryPayload,
+  extractMarcTitleAuthor,
   FAMILYSEARCH_LIVING_WARNING,
   type FamilySearchOverrides,
   getDefaultDevToolsActivePortPaths,
@@ -32,6 +35,7 @@ import {
   type HeadedBrowserFetchResponse,
   type HeadedBrowserHandle,
   isOAuthSessionExpired,
+  isPlausiblePersonalNameQuery,
   isReusableFamilySearchPageUrl,
   loadSession,
   normalizeAncestryResponse,
@@ -61,6 +65,7 @@ import {
   splitCombinedName,
   startLoopbackCallbackServer,
   stripHtmlTags,
+  suggestFamilySearchOption,
   validateCdpUrl,
   validatePid,
   verifyOAuthState,
@@ -2034,7 +2039,9 @@ describe('text output formatting, edge cases, and error branches across OAuth, b
         'production',
         'oauth'
       ).spouses
-    ).toEqual([{ pid: 'L7XY-890', name: 'Clara Vance', relationship: 'spouse' }]);
+    ).toEqual([
+      { pid: 'L7XY-890', name: 'Clara Vance', relationship: 'spouse', living: null, lifespan: null },
+    ]);
     expect(
       normalizeSourcesResponse(
         {
@@ -4931,14 +4938,15 @@ describe('Dogfood #1 production endpoint fixes & data-hygiene regressions', () =
     expect(buildGedcomXSearchQuery({ scope: 'records', birthYear: 'bad', limit: 5 })).toBe(
       'birthLikeDate.from:+bad birthLikeDate.to:+bad'
     );
-    const qsWithAny = buildSearchQueryParams({
-      scope: 'records',
-      given: 'John',
-      surname: 'Smith',
-      query: 'carpenter',
-      limit: 5,
-    });
-    expect(qsWithAny.get('q.any')).toBe('carpenter');
+    expect(() =>
+      buildSearchQueryParams({
+        scope: 'records',
+        given: 'John',
+        surname: 'Smith',
+        query: 'carpenter',
+        limit: 5,
+      })
+    ).toThrow(/does not support free-text --query alongside structured name fields/);
     expect(extractArtifactUrlFromMemoryPayload(null)).toBeNull();
     expect(
       extractArtifactUrlFromMemoryPayload({
@@ -6190,6 +6198,839 @@ describe('Dogfood #2 live defect fixes & invariants', () => {
           expect(qs.get('q.surname.exact')).toBe(useExact ? 'on' : null);
           expect(qs.get('q.anyPlace.exact')).toBe(useExact && usePlace ? 'on' : null);
           expect(qs.get('q.residenceLikePlace.exact')).toBe(useExact && useResidence ? 'on' : null);
+        }
+      )
+    );
+  });
+});
+
+describe('Dogfood #3 live defect fixes & invariants', () => {
+  const jsonResponse = (body: unknown, status = 200): Response =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { 'content-type': 'application/json' },
+    });
+
+  it('surfaces living and lifespan on parents, spouses, and children in person and dossier with zero extra HTTP calls', async () => {
+    const personPayload = {
+      persons: [
+        {
+          id: 'TEST-123',
+          living: false,
+          display: { name: 'John Smith', gender: 'Male', lifespan: '1858-1937' },
+        },
+        {
+          id: 'PRNT-111',
+          living: false,
+          display: { name: 'Sidney Jones', lifespan: '1824-Deceased' },
+        },
+        {
+          id: 'SPSP-222',
+          living: false,
+          display: { name: 'Jane Doe', lifespan: '1861-1940' },
+        },
+        {
+          id: 'CHLD-333',
+          living: true,
+          display: { name: 'Alex Garcia', lifespan: 'Living' },
+        },
+        {
+          id: 'CHLD-444',
+          display: { name: 'Clara Vance' },
+        },
+      ],
+      childAndParentsRelationships: [
+        {
+          child: { resourceId: 'TEST-123' },
+          parent1: { resourceId: 'PRNT-111' },
+          parent2: { resourceId: 'MISS-999' },
+        },
+        {
+          parent1: { resourceId: 'TEST-123' },
+          child: { resourceId: 'CHLD-333' },
+        },
+        {
+          parent1: { resourceId: 'TEST-123' },
+          child: { resourceId: 'CHLD-444' },
+        },
+      ],
+      relationships: [
+        {
+          type: 'http://gedcomx.org/Couple',
+          person1: { resourceId: 'TEST-123' },
+          person2: { resourceId: 'SPSP-222' },
+        },
+      ],
+    };
+
+    const normalized = normalizePersonResponse(personPayload, 'TEST-123', 'production', 'oauth');
+    expect(normalized.parents).toEqual([
+      {
+        pid: 'PRNT-111',
+        name: 'Sidney Jones',
+        relationship: 'parent',
+        living: false,
+        lifespan: '1824-Deceased',
+      },
+      {
+        pid: 'MISS-999',
+        name: null,
+        relationship: 'parent',
+        living: null,
+        lifespan: null,
+      },
+    ]);
+    expect(normalized.spouses).toEqual([
+      {
+        pid: 'SPSP-222',
+        name: 'Jane Doe',
+        relationship: 'spouse',
+        living: false,
+        lifespan: '1861-1940',
+      },
+    ]);
+    expect(normalized.children).toEqual([
+      {
+        pid: 'CHLD-333',
+        name: 'Alex Garcia',
+        relationship: 'child',
+        living: true,
+        lifespan: 'Living',
+      },
+      {
+        pid: 'CHLD-444',
+        name: 'Clara Vance',
+        relationship: 'child',
+        living: null,
+        lifespan: null,
+      },
+    ]);
+
+    // Service fallback normalizer also preserves relative living and lifespan.
+    const servicePerson = normalizeServicePersonResponse(
+      {
+        data: {
+          person: { id: 'TEST-123', name: 'John Smith', living: false, lifeSpan: '1858-1937' },
+          parents: [{ id: 'PRNT-111', name: 'Sidney Jones', isLiving: false, lifeSpan: '1824-Deceased' }],
+          spouses: [{ id: 'SPSP-222', name: 'Jane Doe', details: { living: false, lifespan: '1861-1940' } }],
+          children: [
+            { id: 'CHLD-333', name: 'Alex Garcia', details: { isLiving: true, lifeSpan: 'Living' } },
+          ],
+        },
+      },
+      'TEST-123',
+      'production',
+      'browser'
+    );
+    expect(servicePerson.parents[0]).toMatchObject({ living: false, lifespan: '1824-Deceased' });
+    expect(servicePerson.spouses[0]).toMatchObject({ living: false, lifespan: '1861-1940' });
+    expect(servicePerson.children[0]).toMatchObject({ living: true, lifespan: 'Living' });
+
+    // End-to-end CLI person and dossier emit relative living & lifespan with ZERO extra HTTP calls.
+    const tmpDir = makeTempDir('kinloom-fs-dogfood3-relatives-');
+    const env: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'tok_relatives',
+    };
+    const requestedUrls: string[] = [];
+    const fetchHandler = async (url: string): Promise<Response> => {
+      requestedUrls.push(url);
+      if (url.includes('/platform/tree/persons/TEST-123?relatives=true')) {
+        return jsonResponse(personPayload);
+      }
+      if (url.includes('/sources')) {
+        return jsonResponse({ sourceDescriptions: [] });
+      }
+      if (url.includes('/ancestry')) {
+        return jsonResponse({
+          persons: [
+            { id: 'TEST-123', living: false, display: { name: 'John Smith', ascendancyNumber: '1' } },
+          ],
+        });
+      }
+      if (url.includes('/memories')) {
+        return new Response(null, { status: 204 });
+      }
+      return jsonResponse({}, 404);
+    };
+
+    const handler = createFamilySearchCommand();
+    const personCap = makeTestContext({ env, fetchHandler });
+    const personRes = await handler(['person', 'TEST-123', '--json'], personCap.ctx);
+    expect(personRes.exitCode, personCap.stderr.join('\n')).toBe(0);
+    expect(requestedUrls).toHaveLength(1);
+    const personJson = JSON.parse(personCap.stdout.join('\n')) as {
+      parents: Array<{ pid: string; living: boolean | null; lifespan: string | null }>;
+      spouses: Array<{ pid: string; living: boolean | null; lifespan: string | null }>;
+      children: Array<{ pid: string; living: boolean | null; lifespan: string | null }>;
+    };
+    expect(personJson.parents[0]).toMatchObject({
+      pid: 'PRNT-111',
+      living: false,
+      lifespan: '1824-Deceased',
+    });
+    expect(personJson.children[0]).toMatchObject({
+      pid: 'CHLD-333',
+      living: true,
+      lifespan: 'Living',
+    });
+
+    // Plain text person output renders lifespan and [LIVING] tag.
+    const personTextCap = makeTestContext({ env, fetchHandler });
+    expect((await handler(['person', 'TEST-123'], personTextCap.ctx)).exitCode).toBe(0);
+    const personText = personTextCap.stdout.join('\n');
+    expect(personText).toContain('Sidney Jones [PRNT-111] (1824-Deceased)');
+    expect(personText).toContain('Alex Garcia [CHLD-333] (Living) [LIVING]');
+
+    // Dossier makes exactly 4 calls (person, sources, ancestry, memories) and surfaces relative living/lifespan.
+    requestedUrls.length = 0;
+    const dossierCap = makeTestContext({ env, fetchHandler });
+    const dossierRes = await handler(['dossier', 'TEST-123', '--json'], dossierCap.ctx);
+    expect(dossierRes.exitCode, dossierCap.stderr.join('\n')).toBe(0);
+    expect(requestedUrls).toHaveLength(4);
+    const dossierJson = JSON.parse(dossierCap.stdout.join('\n')) as {
+      person: {
+        parents: Array<{ pid: string; living: boolean | null; lifespan: string | null }>;
+        spouses: Array<{ pid: string; living: boolean | null; lifespan: string | null }>;
+        children: Array<{ pid: string; living: boolean | null; lifespan: string | null }>;
+      };
+    };
+    expect(dossierJson.person.parents[0]).toMatchObject({
+      pid: 'PRNT-111',
+      living: false,
+      lifespan: '1824-Deceased',
+    });
+    expect(dossierJson.person.spouses[0]).toMatchObject({
+      pid: 'SPSP-222',
+      living: false,
+      lifespan: '1861-1940',
+    });
+    expect(dossierJson.person.children[0]).toMatchObject({
+      pid: 'CHLD-333',
+      living: true,
+      lifespan: 'Living',
+    });
+  });
+
+  it('prevents q.any HTTP 400 on records search, parses plausible name queries, and supports --film-number and --country', async () => {
+    // Plausible name query without structured name fields splits cleanly into q.givenName + q.surname.
+    expect(isPlausiblePersonalNameQuery('John Smith')).toBe(true);
+    expect(isPlausiblePersonalNameQuery('Mary Ann Van Der Berg')).toBe(true);
+    expect(isPlausiblePersonalNameQuery('1880 census Springfield')).toBe(false);
+    expect(isPlausiblePersonalNameQuery('film:004123456')).toBe(false);
+    expect(isPlausiblePersonalNameQuery('   ')).toBe(false);
+    expect(isPlausiblePersonalNameQuery('one two three four five six')).toBe(false);
+    expect(isPlausiblePersonalNameQuery('---')).toBe(false);
+
+    const parsedNameQs = buildSearchQueryParams({
+      scope: 'records',
+      query: 'John Smith',
+      filmNumber: '004123456',
+      country: 'United States',
+      limit: 10,
+    });
+    expect(parsedNameQs.get('q.givenName')).toBe('John');
+    expect(parsedNameQs.get('q.surname')).toBe('Smith');
+    expect(parsedNameQs.get('q.filmNumber')).toBe('004123456');
+    expect(parsedNameQs.get('f.recordCountry')).toBe('United States');
+    expect(parsedNameQs.has('q.any')).toBe(false);
+
+    // Structured name + --query on records throws INVALID_ARGUMENT (exit 2) with actionable alternatives.
+    expect(() =>
+      assertValidRecordsSearchParams({
+        scope: 'records',
+        given: 'John',
+        surname: 'Smith',
+        query: 'Springfield',
+        limit: 10,
+      })
+    ).toThrow(
+      /--collection, --country, --film-number, --place, --residence-place, --birth-place, or --death-place/
+    );
+
+    // Non-plausible free-text --query alone on records throws INVALID_ARGUMENT (exit 2).
+    expect(() =>
+      buildSearchQueryParams({
+        scope: 'records',
+        query: '1880 census Springfield',
+        limit: 10,
+      })
+    ).toThrow(/hr\/v2\/personas rejects q\.any with HTTP 400/);
+
+    // Tree scope still permits --query alongside structured name without throwing.
+    const treeQs = buildSearchQueryParams({
+      scope: 'tree',
+      given: 'Jane',
+      surname: 'Doe',
+      query: 'Springfield',
+      limit: 5,
+    });
+    expect(treeQs.get('q.givenName')).toBe('Jane');
+    expect(treeQs.get('q.surname')).toBe('Doe');
+    expect(treeQs.has('q.any')).toBe(false);
+
+    // Web URL and GedcomX summary reflect --film-number and --country and omit q.any on records.
+    const recWebUrl = buildSearchWebUrl('production', {
+      scope: 'records',
+      given: 'John',
+      surname: 'Smith',
+      filmNumber: '004123456',
+      country: 'United States',
+      limit: 5,
+    });
+    expect(recWebUrl).toContain('q.filmNumber=004123456');
+    expect(recWebUrl).toContain('f.recordCountry=United+States');
+    expect(recWebUrl).not.toContain('q.any=');
+
+    const gedcomxSummary = buildGedcomXSearchQuery({
+      scope: 'records',
+      given: 'John',
+      surname: 'Smith',
+      filmNumber: '004123456',
+      country: 'United States',
+      limit: 5,
+    });
+    expect(gedcomxSummary).toContain('filmNumber:"004123456"');
+    expect(gedcomxSummary).toContain('recordCountry:"United States"');
+
+    // CLI fails fast with exit 2 INVALID_ARGUMENT before auth/network when --query is combined with --given on records.
+    const tmpDir = makeTempDir('kinloom-fs-dogfood3-search-');
+    const noAuthEnv: NodeJS.ProcessEnv = { KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir };
+    const handler = createFamilySearchCommand();
+    const badCap = makeTestContext({ env: noAuthEnv });
+    const badRes = await handler(
+      ['search', '--scope', 'records', '--given', 'John', '--query', 'Springfield', '--json'],
+      badCap.ctx
+    );
+    expect(badRes.exitCode).toBe(2);
+    expect(JSON.parse(badCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'INVALID_ARGUMENT',
+    });
+    expect(badCap.stdout.join('\n')).toContain('--film-number');
+    expect(badCap.stdout.join('\n')).toContain('--country');
+
+    // End-to-end CLI records search sends q.filmNumber and f.recordCountry (and works with --film-number / --country alone).
+    const authEnv: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'tok_search',
+    };
+    const seenUrls: string[] = [];
+    const fetchHandler = async (url: string): Promise<Response> => {
+      seenUrls.push(url);
+      return jsonResponse({ results: 1, entries: [] });
+    };
+    const filmCap = makeTestContext({ env: authEnv, fetchHandler });
+    const filmRes = await handler(
+      [
+        'search',
+        '--scope',
+        'records',
+        '--film-number',
+        '004123456',
+        '--country',
+        'United States',
+        '--exact',
+        '--json',
+      ],
+      filmCap.ctx
+    );
+    expect(filmRes.exitCode, filmCap.stderr.join('\n')).toBe(0);
+    const reqUrl = new URL(seenUrls[0]!);
+    expect(reqUrl.searchParams.get('q.filmNumber')).toBe('004123456');
+    expect(reqUrl.searchParams.get('f.recordCountry')).toBe('United States');
+    expect(reqUrl.searchParams.has('q.filmNumber.exact')).toBe(false);
+    expect(reqUrl.searchParams.has('f.recordCountry.exact')).toBe(false);
+    expect(reqUrl.searchParams.has('q.any')).toBe(false);
+
+    // Search help and guide document --film-number, --country, --given-name, and exact/ranking semantics.
+    const helpCap = makeTestContext({ env: noAuthEnv });
+    expect((await handler(['search', '--help'], helpCap.ctx)).exitCode).toBe(0);
+    const helpText = helpCap.stdout.join('\n');
+    expect(helpText).toContain('--film-number');
+    expect(helpText).toContain('--country');
+    expect(helpText).toContain('--given-name');
+    expect(helpText).toContain('q.givenName.exact=on');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('--film-number');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('--country');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('f.recordCountry');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('--given-name');
+  });
+
+  it('normalizes catalog olib:/koha: IDs, extracts MARC title authors safely, and surfaces returned + total_is_corpus_estimate', async () => {
+    expect(extractMarcTitleAuthor('Cemetery records for Springfield County / compiled by Jane Doe')).toBe(
+      'Jane Doe'
+    );
+    expect(extractMarcTitleAuthor('Family history / by John Smith')).toBe('John Smith');
+    expect(extractMarcTitleAuthor('Town records, 1850-1900 / edited by Alex Garcia.')).toBe('Alex Garcia');
+    expect(extractMarcTitleAuthor('History of Springfield / [by] Jane Doe')).toBe('Jane Doe');
+    expect(extractMarcTitleAuthor('Marriage index / John Smith Jr.')).toBe('John Smith Jr.');
+    expect(extractMarcTitleAuthor('County marriage index / John Smith')).toBe('John Smith');
+    expect(extractMarcTitleAuthor('Tax records, 1880/1890')).toBeNull();
+    expect(extractMarcTitleAuthor('Census records / 1880-1890')).toBeNull();
+    expect(extractMarcTitleAuthor('Deeds / Vol. 2')).toBeNull();
+    expect(extractMarcTitleAuthor('Deeds / v. 1-2')).toBeNull();
+    expect(extractMarcTitleAuthor('Births/deaths/marriages')).toBeNull();
+    expect(extractMarcTitleAuthor('Records /   ')).toBeNull();
+    expect(extractMarcTitleAuthor('Records / by 1890')).toBeNull();
+
+    const catalogRes = normalizeCatalogResponse(
+      {
+        totalHits: 2049912,
+        searchHits: [
+          {
+            metadataHit: {
+              score: 14.2,
+              metadata: {
+                title: 'Cemetery records for Springfield County / compiled by Jane Doe',
+                identifier: {
+                  value: 'https://www.familysearch.org/service/search/catalog/item/olib:3581367',
+                },
+                coverage: [{ spatial: { original: 'Springfield, Illinois' } }],
+              },
+            },
+          },
+          {
+            metadataHit: {
+              score: 9.8,
+              metadata: {
+                title: 'Family history / by John Smith',
+                identifier: 'olib:7654321',
+                creator: { name: 'Explicit Creator Name' },
+              },
+            },
+          },
+          {
+            metadataHit: {
+              score: 7.1,
+              metadata: {
+                title: 'Tax records, 1880/1890',
+                identifier: 'https://www.familysearch.org/service/search/catalog/item/koha:998877',
+              },
+            },
+          },
+          {
+            metadataHit: {
+              score: 5.5,
+              metadata: {
+                title: 'Church minutes / edited by Clara Vance.',
+                identifier: 'marc:445566',
+              },
+            },
+          },
+        ],
+      },
+      { query: 'Springfield', wiki: false, limit: 3 },
+      'production',
+      'public'
+    );
+
+    expect(catalogRes.total).toBe(2049912);
+    expect(catalogRes.returned).toBe(3);
+    expect(catalogRes.total_is_corpus_estimate).toBe(true);
+    expect(catalogRes.items).toHaveLength(3);
+    expect(catalogRes.items[0]).toMatchObject({
+      id: '3581367',
+      url: 'https://www.familysearch.org/search/catalog/3581367',
+      author: 'Jane Doe',
+    });
+    expect(catalogRes.items[1]).toMatchObject({
+      id: '7654321',
+      url: 'https://www.familysearch.org/search/catalog/7654321',
+      author: 'Explicit Creator Name',
+    });
+    expect(catalogRes.items[2]).toMatchObject({
+      id: '998877',
+      url: 'https://www.familysearch.org/search/catalog/998877',
+      author: null,
+    });
+
+    // Author-only query (no q.keywords) or wiki mode or zero-score-filtered results set total_is_corpus_estimate = false.
+    const authorOnlyRes = normalizeCatalogResponse(
+      {
+        totalHits: 12,
+        searchHits: [
+          {
+            metadataHit: {
+              score: 8.0,
+              metadata: {
+                title: 'Church minutes / edited by Clara Vance.',
+                identifier: 'marc:445566',
+              },
+            },
+          },
+        ],
+      },
+      { author: 'Clara Vance', wiki: false, limit: 10 },
+      'production',
+      'public'
+    );
+    expect(authorOnlyRes.returned).toBe(1);
+    expect(authorOnlyRes.total_is_corpus_estimate).toBe(false);
+    expect(authorOnlyRes.items[0]).toMatchObject({
+      id: '445566',
+      url: 'https://www.familysearch.org/search/catalog/445566',
+      author: 'Clara Vance',
+    });
+
+    const wikiRes = normalizeCatalogResponse(
+      { query: { searchinfo: { totalhits: 3 }, search: [{ pageid: 1, title: 'Illinois Vital Records' }] } },
+      { query: 'Illinois', wiki: true, limit: 5 },
+      'production',
+      'public'
+    );
+    expect(wikiRes.returned).toBe(1);
+    expect(wikiRes.total_is_corpus_estimate).toBe(false);
+
+    // Plain-text catalog output surfaces corpus total clarity when total_is_corpus_estimate is true.
+    const tmpDir = makeTempDir('kinloom-fs-dogfood3-catalog-');
+    const env: NodeJS.ProcessEnv = { KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir };
+    const handler = createFamilySearchCommand();
+    const catCap = makeTestContext({
+      env,
+      fetchHandler: async () =>
+        jsonResponse({
+          totalHits: 2049912,
+          searchHits: [
+            {
+              metadataHit: {
+                score: 12.0,
+                metadata: {
+                  title: 'Cemetery records / compiled by Jane Doe',
+                  identifier: 'https://www.familysearch.org/service/search/catalog/item/olib:3581367',
+                },
+              },
+            },
+          ],
+        }),
+    });
+    const catRes = await handler(['catalog', '--query', 'Springfield'], catCap.ctx);
+    expect(catRes.exitCode, catCap.stderr.join('\n')).toBe(0);
+    const catStdout = catCap.stdout.join('\n');
+    expect(catStdout).toContain('showing 1 relevance-ranked result(s) (corpus total: 2049912)');
+    expect(catStdout).toContain('[3581367]');
+    expect(catStdout).toContain('Jane Doe');
+    expect(catStdout).toContain('https://www.familysearch.org/search/catalog/3581367');
+  });
+
+  it('safely parses stringified ExtData JSON in record, scrubs SSNs and prototype keys, and promotes exact *_ALT_ORIG dates', () => {
+    const extPayload = JSON.stringify({
+      PR_DEA_DATE_ALT_ORIG: '25 Feb 1977',
+      PR_BIR_DATE_ALT_ORIG: '12 Mar 1892',
+      PR_BUR_DATE_ALT_ORIG: '28 Feb 1977',
+      PR_CERT_NUMBER: '77-04123',
+      PR_SSN: '123-45-6789',
+      SOCIAL_SECURITY_NUMBER: '987654321',
+      UNLABELED_NINE_DIGIT_SSN: '123456789',
+      HYPHENATED_SECRET: '555-66-7777',
+      SortKey: 'INTERNAL-SORT',
+      BatchId: 'B12345',
+      __proto__: { polluted: 'yes' },
+      constructor: 'bad',
+      prototype: 'bad',
+      NUMERIC_PAGE: 42,
+      EMPTY_STR: '   ',
+    });
+
+    const record = normalizeRecordResponse(
+      {
+        description: '#sd_p_1',
+        sourceDescriptions: [
+          {
+            id: 'sd_p_1',
+            about: '#p_1',
+            titles: [{ value: 'Death Index Entry for John Smith' }],
+          },
+        ],
+        fields: [
+          {
+            type: 'http://familysearch.org/v1/ExtData',
+            values: [{ type: 'http://gedcomx.org/Original', text: extPayload }],
+          },
+          {
+            type: 'http://familysearch.org/v1/ExtData',
+            values: [{ type: 'http://gedcomx.org/Original', text: '{malformed json here' }],
+          },
+          {
+            type: 'http://familysearch.org/v1/ExtData',
+            values: [{ type: 'http://gedcomx.org/Original', text: '[1, 2, 3]' }],
+          },
+        ],
+        persons: [
+          {
+            id: 'p_1',
+            principal: true,
+            identifiers: {
+              'http://gedcomx.org/Persistent': ['https://www.familysearch.org/ark:/61903/1:1:ABCD-1234'],
+            },
+            names: [{ nameForms: [{ fullText: 'John Smith' }] }],
+            facts: [
+              {
+                type: 'http://gedcomx.org/Death',
+                date: { original: '1977' },
+                place: { original: 'Springfield, Illinois' },
+              },
+              {
+                type: 'http://gedcomx.org/Burial',
+                date: null,
+                place: { original: 'Oak Ridge Cemetery' },
+              },
+            ],
+          },
+          {
+            id: 'p_2',
+            principal: false,
+            names: [{ nameForms: [{ fullText: 'Jane Doe' }] }],
+            facts: [{ type: 'http://gedcomx.org/Death', date: { original: '1985' } }],
+            fields: [
+              {
+                type: 'http://familysearch.org/v1/ExtData',
+                values: [
+                  {
+                    type: 'http://gedcomx.org/Original',
+                    text: JSON.stringify({
+                      PR_DEA_DATE_ALT_ORIG: '14 Jun 1985',
+                      PR_BIR_DATE_ALT_ORIG: '1895',
+                      SSN_RAW: '123-45-6789',
+                    }),
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      'ark:/61903/1:1:ABCD-1234',
+      'https://www.familysearch.org/ark:/61903/1:1:ABCD-1234',
+      'oauth'
+    );
+
+    // No raw ExtData JSON blob, no SSN keys, no 9-digit SSN values, no internal noisy keys, no prototype pollution.
+    expect('ExtData' in record.record_fields).toBe(false);
+    expect(record.record_fields['PR_DEA_DATE_ALT_ORIG']).toBe('25 Feb 1977');
+    expect(record.record_fields['PR_BIR_DATE_ALT_ORIG']).toBe('12 Mar 1892');
+    expect(record.record_fields['PR_CERT_NUMBER']).toBe('77-04123');
+    expect(record.record_fields['NUMERIC_PAGE']).toBe('42');
+    expect('PR_SSN' in record.record_fields).toBe(false);
+    expect('SOCIAL_SECURITY_NUMBER' in record.record_fields).toBe(false);
+    expect('UNLABELED_NINE_DIGIT_SSN' in record.record_fields).toBe(false);
+    expect('HYPHENATED_SECRET' in record.record_fields).toBe(false);
+    expect('SortKey' in record.record_fields).toBe(false);
+    expect('BatchId' in record.record_fields).toBe(false);
+    expect(Object.hasOwn(record.record_fields, '__proto__')).toBe(false);
+    expect(Object.hasOwn(record.record_fields, 'constructor')).toBe(false);
+    expect(Object.hasOwn(record.record_fields, 'prototype')).toBe(false);
+    expect(({} as Record<string, unknown>)['polluted']).toBeUndefined();
+
+    // Principal gets promoted exact dates on Death (year-only -> exact), Burial (null -> exact), and added Birth fact.
+    expect(record.principal?.facts).toEqual([
+      { type: 'Death', date: '25 Feb 1977', place: 'Springfield, Illinois', value: null },
+      { type: 'Burial', date: '28 Feb 1977', place: 'Oak Ridge Cemetery', value: null },
+      { type: 'Birth', date: '12 Mar 1892', place: null, value: null },
+    ]);
+    expect(record.queried_person?.facts).toEqual(record.principal?.facts);
+
+    // Non-principal person uses ONLY its own ExtData (not principal's record_fields) and strips SSNs.
+    const spouse = record.persons[1]!;
+    expect('SSN_RAW' in spouse.indexed_fields).toBe(false);
+    expect(spouse.facts).toEqual([
+      { type: 'Death', date: '14 Jun 1985', place: null, value: null },
+      { type: 'Birth', date: '1895', place: null, value: null },
+    ]);
+
+    // Existing full date is never overwritten by ExtData.
+    const alreadyFull = normalizeRecordResponse(
+      {
+        fields: [
+          {
+            type: 'http://familysearch.org/v1/ExtData',
+            values: [{ text: JSON.stringify({ PR_DEA_DATE_ALT_ORIG: '25 Feb 1977' }) }],
+          },
+        ],
+        persons: [
+          {
+            id: 'p_1',
+            principal: true,
+            names: [{ nameForms: [{ fullText: 'John Smith' }] }],
+            facts: [{ type: 'http://gedcomx.org/Death', date: { original: '25 February 1977' } }],
+          },
+        ],
+      },
+      'ark:/61903/1:1:ABCD-9999',
+      'https://www.familysearch.org/ark:/61903/1:1:ABCD-9999',
+      'oauth'
+    );
+    expect(alreadyFull.principal?.facts[0]?.date).toBe('25 February 1977');
+  });
+
+  it('supports --given-name alias on search and emits helpful Did you mean suggestions for unknown options', async () => {
+    const tmpDir = makeTempDir('kinloom-fs-dogfood3-ergonomics-');
+    const authEnv: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'tok_ergo',
+    };
+    const seenUrls: string[] = [];
+    const fetchHandler = async (url: string): Promise<Response> => {
+      seenUrls.push(url);
+      return jsonResponse({ results: 0, entries: [] });
+    };
+    const handler = createFamilySearchCommand();
+
+    // --given-name works identically to --given.
+    const aliasCap = makeTestContext({ env: authEnv, fetchHandler });
+    const aliasRes = await handler(
+      ['search', '--scope', 'records', '--given-name', 'John', '--surname', 'Smith', '--exact', '--json'],
+      aliasCap.ctx
+    );
+    expect(aliasRes.exitCode, aliasCap.stderr.join('\n')).toBe(0);
+    const aliasUrl = new URL(seenUrls[0]!);
+    expect(aliasUrl.searchParams.get('q.givenName')).toBe('John');
+    expect(aliasUrl.searchParams.get('q.givenName.exact')).toBe('on');
+    expect(aliasUrl.searchParams.get('q.surname')).toBe('Smith');
+
+    // Unknown options return exit 2 INVALID_ARGUMENT with close suggestions and valid options list.
+    const cases: readonly { readonly argv: readonly string[]; readonly expectedSuggestion: string }[] = [
+      { argv: ['search', '--firstname', 'John', '--json'], expectedSuggestion: 'Did you mean --given?' },
+      { argv: ['search', '--lastname', 'Smith', '--json'], expectedSuggestion: 'Did you mean --surname?' },
+      {
+        argv: ['search', '--film', '004123456', '--json'],
+        expectedSuggestion: 'Did you mean --film-number?',
+      },
+      { argv: ['search', '--surnmae', 'Smith', '--json'], expectedSuggestion: 'Did you mean --surname?' },
+      {
+        argv: ['ancestry', 'TEST-123', '--genertions', '3', '--json'],
+        expectedSuggestion: 'Did you mean --generations?',
+      },
+    ];
+    for (const c of cases) {
+      const cap = makeTestContext({ env: authEnv });
+      const res = await handler([...c.argv], cap.ctx);
+      expect(res.exitCode).toBe(2);
+      const parsed = JSON.parse(cap.stdout.join('\n')) as { error_code: string; message: string };
+      expect(parsed.error_code).toBe('INVALID_ARGUMENT');
+      expect(parsed.message).toContain(c.expectedSuggestion);
+      expect(parsed.message).toContain('Valid options:');
+    }
+
+    // Distant unknown option still lists valid options without a bogus Did you mean suggestion.
+    const unrelatedCap = makeTestContext({ env: authEnv });
+    const unrelatedRes = await handler(['person', 'TEST-123', '--zzzz-nonsense', '--json'], unrelatedCap.ctx);
+    expect(unrelatedRes.exitCode).toBe(2);
+    const unrelatedJson = JSON.parse(unrelatedCap.stdout.join('\n')) as {
+      error_code: string;
+      message: string;
+    };
+    expect(unrelatedJson.error_code).toBe('INVALID_ARGUMENT');
+    expect(unrelatedJson.message).not.toContain('Did you mean');
+    expect(unrelatedJson.message).toContain('Valid options:');
+
+    // Direct unit check on suggestFamilySearchOption edge case (empty body).
+    expect(suggestFamilySearchOption('--', [{ key: 'json', kind: 'boolean', flags: ['--json'] }])).toBeNull();
+  });
+
+  it('satisfies Dogfood #3 property-based invariants for records search, catalog olib:/koha: IDs, and ExtData safety', () => {
+    // 1. Records search NEVER emits q.any and always maps filmNumber/country faithfully.
+    fc.assert(
+      fc.property(
+        fc.stringMatching(/^[A-Za-z]{2,12}$/),
+        fc.stringMatching(/^[A-Za-z]{2,12}$/),
+        fc.stringMatching(/^\d{6,9}$/),
+        fc.constantFrom('United States', 'Canada', 'England', 'Germany'),
+        (given, surname, filmNumber, country) => {
+          const qs = buildSearchQueryParams({
+            scope: 'records',
+            given,
+            surname,
+            filmNumber,
+            country,
+            limit: 10,
+          });
+          expect(qs.has('q.any')).toBe(false);
+          expect(qs.get('q.filmNumber')).toBe(filmNumber);
+          expect(qs.get('f.recordCountry')).toBe(country);
+        }
+      )
+    );
+
+    // 2. Catalog item URLs with koha:/olib:/marc: always normalize to bare numeric id and canonical human URL.
+    fc.assert(
+      fc.property(
+        fc.constantFrom('koha', 'olib', 'marc'),
+        fc.stringMatching(/^\d{4,9}$/),
+        (scheme, numericId) => {
+          const res = normalizeCatalogResponse(
+            {
+              totalHits: 1000,
+              searchHits: [
+                {
+                  metadataHit: {
+                    score: 5.0,
+                    metadata: {
+                      title: 'Town records',
+                      identifier: {
+                        value: `https://www.familysearch.org/service/search/catalog/item/${scheme}:${numericId}`,
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+            { query: 'Springfield', wiki: false, limit: 5 },
+            'production',
+            'public'
+          );
+          expect(res.items[0]?.id).toBe(numericId);
+          expect(res.items[0]?.url).toBe(`https://www.familysearch.org/search/catalog/${numericId}`);
+          expect(res.returned).toBe(1);
+          expect(res.total_is_corpus_estimate).toBe(true);
+        }
+      )
+    );
+
+    // 3. Arbitrary malformed or adversarial ExtData JSON NEVER throws, NEVER pollutes prototype, and NEVER leaks SSNs.
+    fc.assert(
+      fc.property(
+        fc.string({ minLength: 0, maxLength: 60 }),
+        fc.stringMatching(/^\d{9}$/),
+        fc.stringMatching(/^\d{3}-\d{2}-\d{4}$/),
+        (arbitraryRaw, nineDigitSsn, dashedSsn) => {
+          const adversarialJson = JSON.stringify({
+            PR_SSN: dashedSsn,
+            SOC_SEC_NUM: nineDigitSsn,
+            HIDDEN_FIELD: nineDigitSsn,
+            HIDDEN_DASHED: dashedSsn,
+            SAFE_NOTE: 'Springfield',
+            __proto__: { evil: true },
+            constructor: 'evil',
+            prototype: 'evil',
+          });
+          const res = normalizeRecordResponse(
+            {
+              fields: [
+                { type: 'http://familysearch.org/v1/ExtData', values: [{ text: arbitraryRaw }] },
+                { type: 'http://familysearch.org/v1/ExtData', values: [{ text: adversarialJson }] },
+              ],
+              persons: [
+                {
+                  id: 'p_1',
+                  principal: true,
+                  names: [{ nameForms: [{ fullText: 'John Smith' }] }],
+                },
+              ],
+            },
+            'ark:/61903/1:1:TEST-1234',
+            'https://www.familysearch.org/ark:/61903/1:1:TEST-1234',
+            'oauth'
+          );
+          expect('ExtData' in res.record_fields).toBe(false);
+          expect(res.record_fields['SAFE_NOTE']).toBe('Springfield');
+          for (const [k, v] of Object.entries(res.record_fields)) {
+            expect(k.toLowerCase()).not.toContain('ssn');
+            expect(k.toLowerCase()).not.toContain('soc_sec');
+            expect(v).not.toBe(nineDigitSsn);
+            expect(v).not.toBe(dashedSsn);
+          }
+          expect(({} as Record<string, unknown>)['evil']).toBeUndefined();
         }
       )
     );

@@ -40,7 +40,28 @@ const RECORD_ARK_RE = /(ark:\/61903\/1:2:[A-Za-z0-9._-]+)/;
 const IMAGE_ARK_RE = /(ark:\/61903\/3:1:[A-Za-z0-9._-]+)/;
 const TREE_PERSON_URL_PID_RE =
   /\/(?:platform\/tree\/persons|tree\/person\/(?:details|vitals|sources|memories|collaborate))\/([A-Za-z0-9]{4}-[A-Za-z0-9]{3})(?:\/|$|\?)/i;
-const SENSITIVE_FIELD_RE = /ssn|social[_\s-]*security[_\s-]*(?:num|no|nbr|id)/i;
+const SENSITIVE_FIELD_RE = /ssn|social[_\s-]*security|soc[_\s-]*sec|ss[_\s-]*(?:num|no|nbr|id)/i;
+const SSN_VALUE_RE = /^(?:\d{3}[-\s]\d{2}[-\s]\d{4}|\d{9})$/;
+const FORBIDDEN_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const YEAR_ONLY_DATE_RE = /^\d{4}$/;
+const PLAUSIBLE_NAME_DISALLOWED_RE = /[\d:=/?*<>()[\]{}"\\]/;
+const RECORDS_QUERY_UNSUPPORTED_MSG =
+  'FamilySearch historical records search (--scope records) does not support free-text --query alongside structured name fields. Use --collection, --country, --film-number, --place, --residence-place, --birth-place, or --death-place instead.';
+const RECORDS_QUERY_NOT_NAME_MSG =
+  'FamilySearch historical records search (--scope records) does not support free-text --query (hr/v2/personas rejects q.any with HTTP 400). Use structured filters such as --given, --surname, --name, --collection, --country, --film-number, --place, --residence-place, --birth-place, or --death-place.';
+const EXT_DATA_PROMOTED_FACT_DATES: readonly {
+  readonly extKey: string;
+  readonly factType: 'Birth' | 'Death' | 'Burial';
+}[] = [
+  { extKey: 'PR_BIR_DATE_ALT_ORIG', factType: 'Birth' },
+  { extKey: 'PR_DEA_DATE_ALT_ORIG', factType: 'Death' },
+  { extKey: 'PR_BUR_DATE_ALT_ORIG', factType: 'Burial' },
+];
+const MARC_AUTHOR_ROLE_RE =
+  /^(?:\[?\s*(?:(?:compiled|edited|written|transcribed|indexed|collected|prepared|extracted|abstracted|arranged|recorded|authored|translated|revised|copied|gathered)(?:\s+and\s+(?:compiled|edited|written|transcribed|indexed|collected|prepared|extracted|abstracted|arranged|recorded|authored|translated|revised|copied|gathered))*\s+)?by\s*\]?\s+)/i;
+const NON_AUTHOR_STATEMENT_RE =
+  /^(?:\d|vol(?:ume)?s?\.?\b|v\.\s*\d|pt\.?\b|part\b|bk\.?\b|book\b|no\.?\b|nos\.?\b|pp?\.?\s*\d|pages?\b|ser(?:ies)?\.?\b|sec(?:tion)?\.?\b|film\b|roll\b|reel\b|item\b|microfilm\b|appendix\b|supplement\b)/i;
+const KEEP_TRAILING_PERIOD_RE = /(?:\b[A-Z]\.|\b(?:Jr|Sr|Dr|Mr|Mrs|Ms|Rev|Hon|Inc|Co|Ltd|Soc|Dept|Assn)\.)$/i;
 const NOISY_INDEXED_FIELD_KEYS = new Set([
   'sortkey',
   'recordversion',
@@ -509,9 +530,39 @@ function appendYearRangeParams(
   }
 }
 
+export function isPlausiblePersonalNameQuery(raw: string): boolean {
+  const cleaned = collapseWhitespace(raw);
+  if (!cleaned || PLAUSIBLE_NAME_DISALLOWED_RE.test(cleaned)) {
+    return false;
+  }
+  if (!/\p{L}/u.test(cleaned)) {
+    return false;
+  }
+  const tokens = cleaned.split(' ');
+  return tokens.length >= 1 && tokens.length <= 5;
+}
+
+export function assertValidRecordsSearchParams(params: FsSearchParams): void {
+  if (params.scope !== 'records') {
+    return;
+  }
+  const trimmedQuery = params.query?.trim();
+  if (!trimmedQuery) {
+    return;
+  }
+  const hasStructuredName = Boolean(params.given?.trim() || params.surname?.trim() || params.name?.trim());
+  if (hasStructuredName) {
+    throw new FamilySearchError('INVALID_ARGUMENT', RECORDS_QUERY_UNSUPPORTED_MSG, { exitCode: 2 });
+  }
+  if (!isPlausiblePersonalNameQuery(trimmedQuery)) {
+    throw new FamilySearchError('INVALID_ARGUMENT', RECORDS_QUERY_NOT_NAME_MSG, { exitCode: 2 });
+  }
+}
+
 export function buildSearchQueryParams(params: FsSearchParams): URLSearchParams {
+  assertValidRecordsSearchParams(params);
   const qs = new URLSearchParams();
-  const { given, surname, residualQuery } = resolveEffectiveSearchFields(params);
+  const { given, surname } = resolveEffectiveSearchFields(params);
 
   setSearchFilterParam(qs, 'q.givenName', given, params.exact);
   setSearchFilterParam(qs, 'q.surname', surname, params.exact);
@@ -522,9 +573,8 @@ export function buildSearchQueryParams(params: FsSearchParams): URLSearchParams 
   setSearchFilterParam(qs, 'q.deathLikePlace', params.deathPlace, params.exact);
   appendYearRangeParams(qs, 'q.deathLikeDate', params.deathYear, params.exact);
   if (params.collection?.trim()) qs.set('q.collectionId', params.collection.trim());
-  if (residualQuery && params.scope === 'records') {
-    qs.set('q.any', residualQuery);
-  }
+  if (params.filmNumber?.trim()) qs.set('q.filmNumber', params.filmNumber.trim());
+  if (params.country?.trim()) qs.set('f.recordCountry', params.country.trim());
   qs.set('count', String(params.limit));
   if (params.offset !== undefined && params.offset > 0) {
     qs.set('offset', String(params.offset));
@@ -568,10 +618,16 @@ export function buildGedcomXSearchQuery(params: FsSearchParams): string {
   if (params.collection?.trim()) {
     clauses.push(`collectionId:${params.collection.trim()}`);
   }
+  if (params.filmNumber?.trim()) {
+    clauses.push(`filmNumber:"${escapeGedcomXTerm(params.filmNumber)}"`);
+  }
+  if (params.country?.trim()) {
+    clauses.push(`recordCountry:"${escapeGedcomXTerm(params.country)}"`);
+  }
   if (params.exact) {
     clauses.push('exact:on');
   }
-  if (residualQuery) {
+  if (residualQuery && params.scope !== 'records') {
     clauses.push(residualQuery);
   }
   return clauses.join(' ').trim();
@@ -590,7 +646,9 @@ export function buildSearchWebUrl(env: FamilySearchEnv, params: FsSearchParams):
   setSearchFilterParam(qs, 'q.deathLikePlace', params.deathPlace, params.exact);
   appendYearRangeParams(qs, 'q.deathLikeDate', params.deathYear, params.exact);
   if (params.collection?.trim()) qs.set('f.collectionId', params.collection.trim());
-  if (residualQuery) qs.set('q.any', residualQuery);
+  if (params.filmNumber?.trim()) qs.set('q.filmNumber', params.filmNumber.trim());
+  if (params.country?.trim()) qs.set('f.recordCountry', params.country.trim());
+  if (residualQuery && params.scope !== 'records') qs.set('q.any', residualQuery);
   const encoded = qs.toString();
   const base = `${FAMILYSEARCH_ENDPOINTS[env].webOrigin}/search/${pathSegment}/results`;
   return encoded ? `${base}?${encoded}` : base;
@@ -732,7 +790,7 @@ function normalizeFieldFilterToken(raw: string): string {
 }
 
 function isDisallowedIndexedFieldKey(raw: string): boolean {
-  if (SENSITIVE_FIELD_RE.test(raw)) {
+  if (FORBIDDEN_OBJECT_KEYS.has(raw) || SENSITIVE_FIELD_RE.test(raw)) {
     return true;
   }
   const token = normalizeFieldFilterToken(raw);
@@ -740,6 +798,84 @@ function isDisallowedIndexedFieldKey(raw: string): boolean {
     return true;
   }
   return NOISY_INDEXED_FIELD_KEYS.has(token) || token.endsWith('sortkey');
+}
+
+function isSensitiveSsnValue(raw: string): boolean {
+  return SSN_VALUE_RE.test(raw.trim());
+}
+
+function appendIndexedFieldEntry(out: Record<string, string>, key: string, text: string): void {
+  if (FORBIDDEN_OBJECT_KEYS.has(key) || isDisallowedIndexedFieldKey(key) || isSensitiveSsnValue(text)) {
+    return;
+  }
+  const existing = Object.hasOwn(out, key) ? out[key] : undefined;
+  if (!existing) {
+    out[key] = text;
+    return;
+  }
+  const existingParts = existing.split('; ').map((part) => part.toLowerCase());
+  const newParts = text.split('; ').filter((part) => !existingParts.includes(part.toLowerCase()));
+  if (newParts.length > 0) {
+    out[key] = `${existing}; ${newParts.join('; ')}`;
+  }
+}
+
+function parseExtDataEntries(field: Record<string, unknown>): Record<string, string> {
+  const values = readRecordArray(field['values']);
+  const originals: string[] = [];
+  const interpreted: string[] = [];
+  const fallback: string[] = [];
+  for (const val of values) {
+    const rawText = typeof val['text'] === 'string' ? val['text'].trim() : '';
+    if (!rawText) {
+      continue;
+    }
+    const valType = (readNonEmptyString(val['type']) ?? '').toLowerCase();
+    if (valType.endsWith('/original') || valType === 'original') {
+      originals.push(rawText);
+    } else if (valType.endsWith('/interpreted') || valType === 'interpreted') {
+      interpreted.push(rawText);
+    } else {
+      fallback.push(rawText);
+    }
+  }
+
+  const orderedTexts = [...originals, ...interpreted, ...fallback];
+  const entries: Record<string, string> = {};
+  for (const rawText of orderedTexts) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      continue;
+    }
+    if (!isPlainRecord(parsed)) {
+      continue;
+    }
+    for (const rawKey of Object.keys(parsed)) {
+      if (!Object.hasOwn(parsed, rawKey)) {
+        continue;
+      }
+      const key = collapseWhitespace(rawKey);
+      if (!key || FORBIDDEN_OBJECT_KEYS.has(key) || isDisallowedIndexedFieldKey(key)) {
+        continue;
+      }
+      const rawVal = parsed[rawKey];
+      const text =
+        typeof rawVal === 'string'
+          ? readNonEmptyString(rawVal)
+          : typeof rawVal === 'number' && Number.isFinite(rawVal)
+            ? String(rawVal)
+            : null;
+      if (!text || isSensitiveSsnValue(text)) {
+        continue;
+      }
+      if (!Object.hasOwn(entries, key)) {
+        entries[key] = text;
+      }
+    }
+  }
+  return entries;
 }
 
 function extractIndexedFields(rawFields: unknown): Record<string, string> {
@@ -764,6 +900,16 @@ function extractIndexedFields(rawFields: unknown): Record<string, string> {
       continue;
     }
     if (
+      normalizeFieldFilterToken(candidateKey) === 'extdata' ||
+      labelIds.some((label) => normalizeFieldFilterToken(label) === 'extdata')
+    ) {
+      const extEntries = parseExtDataEntries(field);
+      for (const [extKey, extVal] of Object.entries(extEntries)) {
+        appendIndexedFieldEntry(out, extKey, extVal);
+      }
+      continue;
+    }
+    if (
       isDisallowedIndexedFieldKey(candidateKey) ||
       labelIds.some((label) => isDisallowedIndexedFieldKey(label))
     ) {
@@ -775,18 +921,49 @@ function extractIndexedFields(rawFields: unknown): Record<string, string> {
       continue;
     }
 
-    const existing = out[candidateKey];
-    if (!existing) {
-      out[candidateKey] = text;
-    } else {
-      const existingParts = existing.split('; ').map((part) => part.toLowerCase());
-      const newParts = text.split('; ').filter((part) => !existingParts.includes(part.toLowerCase()));
-      if (newParts.length > 0) {
-        out[candidateKey] = `${existing}; ${newParts.join('; ')}`;
+    appendIndexedFieldEntry(out, candidateKey, text);
+  }
+  return out;
+}
+
+function promoteExtDataDatesOnFacts(
+  facts: readonly FsFactSummary[],
+  extSources: readonly Readonly<Record<string, string>>[]
+): FsFactSummary[] {
+  const extLookup = new Map<string, string>();
+  for (const source of extSources) {
+    for (const [key, value] of Object.entries(source)) {
+      const lower = key.toLowerCase();
+      if (!extLookup.has(lower)) {
+        extLookup.set(lower, value);
       }
     }
   }
-  return out;
+
+  const next: FsFactSummary[] = [...facts];
+  for (const { extKey, factType } of EXT_DATA_PROMOTED_FACT_DATES) {
+    const extDate = extLookup.get(extKey.toLowerCase());
+    if (!extDate) {
+      continue;
+    }
+    const idx = next.findIndex((fact) => fact.type.toLowerCase() === factType.toLowerCase());
+    if (idx === -1) {
+      next.push({ type: factType, date: extDate, place: null, value: null });
+      continue;
+    }
+    const existing = next[idx];
+    if (!existing) {
+      continue;
+    }
+    if (existing.date === null) {
+      next[idx] = { ...existing, date: extDate };
+      continue;
+    }
+    if (YEAR_ONLY_DATE_RE.test(existing.date.trim()) && !YEAR_ONLY_DATE_RE.test(extDate.trim())) {
+      next[idx] = { ...existing, date: extDate };
+    }
+  }
+  return next;
 }
 
 function extractFacts(container: Record<string, unknown>): FsFactSummary[] {
@@ -869,11 +1046,19 @@ export function normalizePersonResponse(
     throw new FamilySearchError('NOT_FOUND', `FamilySearch person ${pid} was not found.`);
   }
 
-  const nameByPid = new Map<string, string>();
+  const relativeMetaByPid = new Map<
+    string,
+    { readonly name: string; readonly living: boolean | null; readonly lifespan: string | null }
+  >();
   for (const p of persons) {
     const id = readNonEmptyString(p['id'])?.toUpperCase();
     if (id) {
-      nameByPid.set(id, extractPersonName(p));
+      const pDisplay = readRecord(p['display']);
+      relativeMetaByPid.set(id, {
+        name: extractPersonName(p),
+        living: typeof p['living'] === 'boolean' ? p['living'] : null,
+        lifespan: pDisplay ? readNonEmptyString(pDisplay['lifespan']) : null,
+      });
     }
   }
 
@@ -901,7 +1086,14 @@ export function normalizePersonResponse(
     if (!relPid || relPid === targetPid || map.has(relPid)) {
       return;
     }
-    map.set(relPid, { pid: relPid, name: nameByPid.get(relPid) ?? null, relationship });
+    const meta = relativeMetaByPid.get(relPid);
+    map.set(relPid, {
+      pid: relPid,
+      name: meta?.name ?? null,
+      relationship,
+      living: meta?.living ?? null,
+      lifespan: meta?.lifespan ?? null,
+    });
   };
 
   for (const rel of root ? readRecordArray(root['childAndParentsRelationships']) : []) {
@@ -1648,10 +1840,30 @@ export function normalizeRecordResponse(
     collectionTitle = inferCollectionTitle(descriptions, title, citation);
   }
 
+  const recordFields = extractIndexedFields(root['fields']);
+  for (const desc of descriptions) {
+    const resType = (readNonEmptyString(desc['resourceType']) ?? '').toLowerCase();
+    if (resType.includes('record') && Array.isArray(desc['fields'])) {
+      const descFields = extractIndexedFields(desc['fields']);
+      for (const [key, value] of Object.entries(descFields)) {
+        if (!Object.hasOwn(recordFields, key)) {
+          recordFields[key] = value;
+        }
+      }
+    }
+  }
+
+  const rawPersons = readRecordArray(root['persons']);
+  const explicitPrincipalIdx = rawPersons.findIndex((rawPerson) => rawPerson['principal'] === true);
+  const principalIdx = explicitPrincipalIdx !== -1 ? explicitPrincipalIdx : rawPersons.length > 0 ? 0 : -1;
+
   const persons: FsRecordPerson[] = [];
   const personNameById = new Map<string, string>();
-  let principal: FsRecordPerson | null = null;
-  for (const rawPerson of readRecordArray(root['persons'])) {
+  for (let i = 0; i < rawPersons.length; i += 1) {
+    const rawPerson = rawPersons[i];
+    if (!rawPerson) {
+      continue;
+    }
     const id = readNonEmptyString(rawPerson['id']) ?? `p-${persons.length + 1}`;
     const personPersistentIds = extractPersistentIdentifiers(rawPerson);
     const personArk =
@@ -1660,24 +1872,21 @@ export function normalizeRecordResponse(
         .find((item): item is string => item !== null) ??
       personArkByRefId.get(id) ??
       null;
+    const indexedFields = extractIndexedFields(rawPerson['fields']);
+    const extSources = i === principalIdx ? [indexedFields, recordFields] : [indexedFields];
     const person: FsRecordPerson = {
       id,
       ark: personArk,
       name: extractPersonName(rawPerson),
       role: rawPerson['principal'] === true ? 'principal' : null,
       gender: extractPersonGender(rawPerson),
-      facts: extractFacts(rawPerson),
-      indexed_fields: extractIndexedFields(rawPerson['fields']),
+      facts: promoteExtDataDatesOnFacts(extractFacts(rawPerson), extSources),
+      indexed_fields: indexedFields,
     };
     persons.push(person);
     personNameById.set(id, person.name);
-    if (rawPerson['principal'] === true && principal === null) {
-      principal = person;
-    }
   }
-  if (principal === null && persons.length > 0) {
-    principal = persons[0] ?? null;
-  }
+  const principal: FsRecordPerson | null = principalIdx !== -1 ? (persons[principalIdx] ?? null) : null;
 
   const primaryDescAbout = primaryDesc ? readNonEmptyString(primaryDesc['about']) : null;
   const primaryDescTargetId = primaryDescAbout?.startsWith('#') ? primaryDescAbout.slice(1) : null;
@@ -1718,19 +1927,6 @@ export function normalizeRecordResponse(
     }
   }
 
-  const recordFields = extractIndexedFields(root['fields']);
-  for (const desc of descriptions) {
-    const resType = (readNonEmptyString(desc['resourceType']) ?? '').toLowerCase();
-    if (resType.includes('record') && Array.isArray(desc['fields'])) {
-      const descFields = extractIndexedFields(desc['fields']);
-      for (const [key, value] of Object.entries(descFields)) {
-        if (!(key in recordFields)) {
-          recordFields[key] = value;
-        }
-      }
-    }
-  }
-
   return {
     ok: true,
     ark,
@@ -1760,20 +1956,93 @@ function parseCatalogIdentifier(
   if (!rawIdentifier) {
     return { id: fallbackId, url: `${webOrigin}/search/catalog/${encodeURIComponent(fallbackId)}` };
   }
-  const kohaMatch = /\/catalog\/item\/(?:koha:)?([A-Za-z0-9._-]+)$/i.exec(rawIdentifier);
-  if (kohaMatch?.[1]) {
-    const id = kohaMatch[1];
+  const itemMatch = /\/catalog\/item\/(?:[a-z][a-z0-9_-]*:)?([A-Za-z0-9._-]+)\/?$/i.exec(rawIdentifier);
+  if (itemMatch?.[1]) {
+    const id = itemMatch[1];
     return { id, url: `${webOrigin}/search/catalog/${encodeURIComponent(id)}` };
   }
-  const bareKoha = /^koha:([A-Za-z0-9._-]+)$/i.exec(rawIdentifier);
-  if (bareKoha?.[1]) {
-    const id = bareKoha[1];
+  const bareSchemeMatch = /^(?:koha|olib):([A-Za-z0-9._-]+)$/i.exec(rawIdentifier);
+  if (bareSchemeMatch?.[1]) {
+    const id = bareSchemeMatch[1];
     return { id, url: `${webOrigin}/search/catalog/${encodeURIComponent(id)}` };
+  }
+  if (!/^https?:\/\//i.test(rawIdentifier)) {
+    const genericNumericScheme = /^[a-z][a-z0-9_-]*:(\d+)$/i.exec(rawIdentifier);
+    if (genericNumericScheme?.[1]) {
+      const id = genericNumericScheme[1];
+      return { id, url: `${webOrigin}/search/catalog/${encodeURIComponent(id)}` };
+    }
   }
   if (/^https?:\/\//i.test(rawIdentifier)) {
     return { id: rawIdentifier, url: rawIdentifier };
   }
   return { id: rawIdentifier, url: `${webOrigin}/search/catalog/${encodeURIComponent(rawIdentifier)}` };
+}
+
+export function extractMarcTitleAuthor(title: string): string | null {
+  const slashMatch = /\s+\/\s+([^/]+)$/.exec(title);
+  if (!slashMatch?.[1]) {
+    return null;
+  }
+  let statement = collapseWhitespace(slashMatch[1]);
+  if (!statement) {
+    return null;
+  }
+  const hasRolePrefix = MARC_AUTHOR_ROLE_RE.test(statement);
+  if (hasRolePrefix) {
+    statement = collapseWhitespace(statement.replace(MARC_AUTHOR_ROLE_RE, ''));
+  }
+  if (statement.startsWith('[') && statement.endsWith(']')) {
+    statement = collapseWhitespace(statement.slice(1, -1));
+  }
+  statement = statement.replace(/[,;:\s]+$/, '');
+  if (statement.endsWith('.') && !KEEP_TRAILING_PERIOD_RE.test(statement)) {
+    statement = statement.slice(0, -1).trim();
+  }
+  if (!statement || !/\p{L}/u.test(statement)) {
+    return null;
+  }
+  if (!hasRolePrefix) {
+    if (NON_AUTHOR_STATEMENT_RE.test(statement) || /\d{4}/.test(statement)) {
+      return null;
+    }
+  } else if (/^\d/.test(statement)) {
+    return null;
+  }
+  return statement;
+}
+
+function extractNameFromCreatorField(value: unknown): string | null {
+  const localized = readLocalizedText(value);
+  if (localized) {
+    return localized;
+  }
+  const single = readRecord(value);
+  if (single) {
+    const singleName = readNonEmptyString(single['name']) ?? readLocalizedText(single['value']);
+    if (singleName) {
+      return singleName;
+    }
+  }
+  for (const item of readRecordArray(value)) {
+    const name = readNonEmptyString(item['name']) ?? readLocalizedText(item['value']);
+    if (name) {
+      return name;
+    }
+  }
+  return null;
+}
+
+function extractCatalogAuthor(metadata: Record<string, unknown>, title: string): string | null {
+  const fromMeta =
+    extractNameFromCreatorField(metadata['author']) ??
+    extractNameFromCreatorField(metadata['authors']) ??
+    extractNameFromCreatorField(metadata['creator']) ??
+    extractNameFromCreatorField(metadata['creators']);
+  if (fromMeta) {
+    return fromMeta;
+  }
+  return extractMarcTitleAuthor(title);
 }
 
 function extractCatalogPlace(metadata: Record<string, unknown>): string | null {
@@ -1855,6 +2124,8 @@ export function normalizeCatalogResponse(
       mode: 'wiki',
       query_summary: querySummary,
       total,
+      returned: items.length,
+      total_is_corpus_estimate: false,
       items,
       web_url: buildCatalogWebUrl(env, params),
       transport,
@@ -1864,6 +2135,7 @@ export function normalizeCatalogResponse(
   const hasQuery = Boolean(
     params.query?.trim() || params.place?.trim() || params.surname?.trim() || params.author?.trim()
   );
+  const hasKeywordsQuery = Boolean(params.query?.trim() || params.place?.trim() || params.surname?.trim());
 
   const searchHits = root ? readRecordArray(root['searchHits']) : [];
   if (searchHits.length > 0 || (root && typeof root['totalHits'] === 'number')) {
@@ -1879,9 +2151,7 @@ export function normalizeCatalogResponse(
         readNonEmptyString(metadata['id']);
       const { id, url } = parseCatalogIdentifier(rawIdentifier, `cat-${idx + 1}`, webOrigin);
       const repositories = extractCatalogRepositories(metadata);
-      const author =
-        readLocalizedText(metadata['author'] ?? metadata['authors'] ?? metadata['creator']) ??
-        readNonEmptyString(readRecordArray(metadata['creator'])[0]?.['name']);
+      const author = extractCatalogAuthor(metadata, title);
       const place = extractCatalogPlace(metadata);
       const summary = readLocalizedText(metadata['summary'] ?? metadata['description'] ?? metadata['notes']);
       return {
@@ -1897,20 +2167,23 @@ export function normalizeCatalogResponse(
       };
     });
 
+    const rawTotalHits = readFiniteNumber(root?.['totalHits']);
     const hadZeroScoreNoise = hasQuery && mappedItems.some((item) => item.score !== null && item.score <= 0);
     const filteredItems = hadZeroScoreNoise
       ? mappedItems.filter((item) => item.score === null || item.score > 0)
       : mappedItems;
-    const total = hadZeroScoreNoise
-      ? filteredItems.length
-      : (readFiniteNumber(root?.['totalHits']) ?? filteredItems.length);
+    const total = hadZeroScoreNoise ? filteredItems.length : (rawTotalHits ?? filteredItems.length);
+    const pagedItems = filteredItems.slice(0, params.limit);
+    const totalIsCorpusEstimate = !hadZeroScoreNoise && rawTotalHits !== null && hasKeywordsQuery;
 
     return {
       ok: true,
       mode: 'catalog',
       query_summary: querySummary,
       total,
-      items: filteredItems.slice(0, params.limit),
+      returned: pagedItems.length,
+      total_is_corpus_estimate: totalIsCorpusEstimate,
+      items: pagedItems,
       web_url: buildCatalogWebUrl(env, params),
       transport,
     };
@@ -1921,19 +2194,17 @@ export function normalizeCatalogResponse(
     : [];
   const totalRaw = root?.['total'] ?? root?.['results'] ?? root?.['count'];
   const mappedFallback: FsCatalogItem[] = rawEntries.map((entry, idx) => {
-    const id = readNonEmptyString(entry['id']) ?? readNonEmptyString(entry['titleno']) ?? `cat-${idx + 1}`;
+    const rawId = readNonEmptyString(entry['id']) ?? readNonEmptyString(entry['titleno']);
+    const parsedId = parseCatalogIdentifier(rawId, `cat-${idx + 1}`, webOrigin);
     const title = readLocalizedText(entry['title']) ?? '(untitled catalog entry)';
-    const author = readLocalizedText(entry['author']);
+    const author = extractCatalogAuthor(entry, title);
     const place = readLocalizedText(entry['place']) ?? readLocalizedText(entry['locality']);
     const rawUrl = readNonEmptyString(entry['url']);
-    const url =
-      rawUrl && /^https?:\/\//i.test(rawUrl)
-        ? rawUrl
-        : `${webOrigin}/search/catalog/${encodeURIComponent(id)}`;
+    const url = rawUrl && /^https?:\/\//i.test(rawUrl) ? rawUrl : parsedId.url;
     const summary = readLocalizedText(entry['summary']) ?? readLocalizedText(entry['description']);
     const repositories = extractCatalogRepositories(entry);
     return {
-      id,
+      id: parsedId.id,
       kind: 'catalog',
       title,
       author,
@@ -1953,13 +2224,16 @@ export function normalizeCatalogResponse(
     : typeof totalRaw === 'number' && Number.isFinite(totalRaw)
       ? totalRaw
       : filteredFallback.length;
+  const pagedFallback = filteredFallback.slice(0, params.limit);
 
   return {
     ok: true,
     mode: 'catalog',
     query_summary: querySummary,
     total,
-    items: filteredFallback.slice(0, params.limit),
+    returned: pagedFallback.length,
+    total_is_corpus_estimate: false,
+    items: pagedFallback,
     web_url: buildCatalogWebUrl(env, params),
     transport,
   };
@@ -2091,10 +2365,30 @@ function addServiceRelatedPerson(
     return;
   }
   const extractedName = extractServicePersonName(rec);
+  const details = readRecord(rec['details']) ?? rec;
+  const display = readRecord(rec['display']);
+  const living =
+    typeof rec['living'] === 'boolean'
+      ? rec['living']
+      : typeof rec['isLiving'] === 'boolean'
+        ? rec['isLiving']
+        : typeof details['living'] === 'boolean'
+          ? details['living']
+          : typeof details['isLiving'] === 'boolean'
+            ? details['isLiving']
+            : null;
+  const lifespan =
+    readNonEmptyString(rec['lifeSpan']) ??
+    readNonEmptyString(rec['lifespan']) ??
+    readNonEmptyString(details['lifeSpan']) ??
+    readNonEmptyString(details['lifespan']) ??
+    (display ? readNonEmptyString(display['lifespan']) : null);
   map.set(relPid, {
     pid: relPid,
     name: extractedName === '(unknown name)' ? null : extractedName,
     relationship,
+    living,
+    lifespan,
   });
 }
 

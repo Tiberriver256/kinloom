@@ -83,10 +83,11 @@ export {
   runBrowserLogin,
   validateCdpUrl,
 } from './familysearch/browserTransport.js';
-export { renderFamilySearchRootHelp } from './familysearch/commands.js';
+export { renderFamilySearchRootHelp, suggestFamilySearchOption } from './familysearch/commands.js';
 export {
   assertAllowedFamilySearchUrl,
   assertValidBinaryDownloadResponse,
+  assertValidRecordsSearchParams,
   buildAncestryWebUrl,
   buildCatalogWebUrl,
   buildGedcomXSearchQuery,
@@ -99,6 +100,8 @@ export {
   detectFamilySearchChallenge,
   detectFamilySearchLoginRedirect,
   extractArtifactUrlFromMemoryPayload,
+  extractMarcTitleAuthor,
+  isPlausiblePersonalNameQuery,
   normalizeAncestryResponse,
   normalizeCatalogResponse,
   normalizeCurrentUser,
@@ -164,6 +167,7 @@ export {
   type FsRecordPerson,
   type FsRecordRelationship,
   type FsRecordRelationshipFact,
+  type FsRelatedPerson,
   type FsSourceItem,
   type HeadedBrowserFactory,
   type HeadedBrowserFetchResponse,
