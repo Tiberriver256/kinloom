@@ -204,6 +204,22 @@ async function flushUi(): Promise<void> {
   });
 }
 
+async function waitForLazySelector<T extends Element = Element>(
+  root: ParentNode,
+  selector: string,
+  timeoutMs = 2000
+): Promise<T | null> {
+  const deadline = Date.now() + timeoutMs;
+  let el = root.querySelector<T>(selector);
+  while (!el && Date.now() < deadline) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    });
+    el = root.querySelector<T>(selector);
+  }
+  return el;
+}
+
 const OpenReaderOnMount: React.FC<{ sourceId?: string }> = ({ sourceId = 'src_book' }) => {
   const { openSourceReader } = useArchiveUi();
   useEffect(() => {
@@ -775,7 +791,10 @@ describe('TreePage canvas gestures, SourceReaderDrawer actions, and ArchivalMark
 
     expect(rollMount.querySelector('main')?.getAttribute('data-surface')).toBe('roll');
     expect(rollMount.querySelector('main')?.getAttribute('data-mode')).toBe('spine');
-    const rollAnchorCard = rollMount.querySelector('button[data-person-id="per_clara"][data-anchor="true"]');
+    const rollAnchorCard = await waitForLazySelector(
+      rollMount,
+      'button[data-person-id="per_clara"][data-anchor="true"]'
+    );
     expect(rollAnchorCard).not.toBeNull();
     expect(rollAnchorCard?.textContent).toContain('Spine anchor');
   });
