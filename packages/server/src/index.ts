@@ -544,8 +544,10 @@ export { SqlRecipesRepository } from './plugins/recipes/sqlRecipesRepository.js'
 export * from './plugins/weeklyDigest/deliveryEngine.js';
 export * from './plugins/weeklyDigest/emailTemplate.js';
 export * from './plugins/weeklyDigest/store.js';
+export { type DigestRunRow, SqlWeeklyDigestStore } from './plugins/weeklyDigest/store.js';
 export * from './plugins/weeklyDigest/unsubscribeToken.js';
 export * from './plugins/weeklyDigestPlugin.js';
+export { createWeeklyDigestPlugin } from './plugins/weeklyDigestPlugin.js';
 export {
   buildSecurityTelemetryLogRecord,
   CLOUDFLARE_WEB_ANALYTICS_BEACON_URL,
