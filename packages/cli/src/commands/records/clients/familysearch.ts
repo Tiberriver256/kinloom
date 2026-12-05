@@ -10,7 +10,10 @@ import {
 import {
   renderFamilySearchRootHelp,
   runAncestrySubcommand,
+  runBridgeSubcommand,
   runCatalogSubcommand,
+  runDisconnectSubcommand,
+  runDossierSubcommand,
   runDownloadSubcommand,
   runLoginSubcommand,
   runLogoutSubcommand,
@@ -23,6 +26,43 @@ import {
 } from './familysearch/commands.js';
 import { collectSecretsFromEnv, redactFamilySearchSecrets } from './familysearch/session.js';
 import { FamilySearchError, type FamilySearchOverrides } from './familysearch/types.js';
+
+export {
+  BRIDGE_ENV_IDLE_MS_VAR,
+  BRIDGE_ENV_NO_BRIDGE_VAR,
+  type BridgeMetadata,
+  type BridgePingResult,
+  type BridgeRpcPayload,
+  type BridgeRpcRequest,
+  type BridgeServerHandle,
+  buildBridgeSpawnArgs,
+  callBridgeRpc,
+  cleanupBridgeFiles,
+  createBridgeClientHandle,
+  DEFAULT_BRIDGE_IDLE_TIMEOUT_MS,
+  DEFAULT_BRIDGE_READY_TIMEOUT_MS,
+  defaultSpawnBridgeDaemon,
+  type EnsureBridgeRunningOptions,
+  ensureBridgeRunning,
+  inspectBridgeStatus,
+  isBridgeDisabled,
+  MAX_ENV_BRIDGE_IDLE_TIMEOUT_MS,
+  MIN_ENV_BRIDGE_IDLE_TIMEOUT_MS,
+  MIN_INJECTABLE_BRIDGE_IDLE_TIMEOUT_MS,
+  pingBridge,
+  readBridgeMetadata,
+  resolveBridgeCliEntry,
+  resolveBridgeIdleTimeoutMs,
+  resolveBridgeLockPath,
+  resolveBridgeMetadataPath,
+  resolveBridgeSocketPath,
+  type StartBridgeServerOptions,
+  type StopRunningBridgeResult,
+  startFamilySearchBridgeServer,
+  stopRunningBridge,
+  verifyBridgeAuthToken,
+  writeBridgeMetadata,
+} from './familysearch/bridge.js';
 
 export {
   assertBrowserNotChallengedOrSignedOut,
@@ -96,6 +136,8 @@ export {
   saveSession,
 } from './familysearch/session.js';
 export {
+  type BridgeDaemonSpawner,
+  type BridgeSpawnResult,
   FAMILYSEARCH_ALLOWED_HOSTS,
   FAMILYSEARCH_ENDPOINTS,
   FAMILYSEARCH_LIVING_WARNING,
@@ -105,6 +147,10 @@ export {
   FamilySearchError,
   type FamilySearchErrorCode,
   type FamilySearchOverrides,
+  type FsBridgeStatus,
+  type FsDossierResult,
+  type FsDossierSection,
+  type FsDossierWarning,
   type HeadedBrowserFactory,
   type HeadedBrowserFetchResponse,
   type HeadedBrowserHandle,
@@ -139,6 +185,12 @@ export function createFamilySearchCommand(overrides?: FamilySearchOverrides): Re
           return await runStatusSubcommand(rest, ctx, overrides, trackSecret);
         case 'logout':
           return await runLogoutSubcommand(rest, ctx);
+        case 'disconnect':
+          return await runDisconnectSubcommand(rest, ctx);
+        case '_bridge':
+          return await runBridgeSubcommand(rest, ctx, overrides);
+        case 'dossier':
+          return await runDossierSubcommand(rest, ctx, overrides, trackSecret);
         case 'person':
           return await runPersonSubcommand(rest, ctx, overrides, trackSecret);
         case 'sources':

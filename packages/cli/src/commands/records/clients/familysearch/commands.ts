@@ -17,9 +17,19 @@ import {
   type RecordCommandOutcome,
 } from '../../runtime/types.js';
 import {
+  inspectBridgeStatus,
+  MAX_ENV_BRIDGE_IDLE_TIMEOUT_MS,
+  MIN_INJECTABLE_BRIDGE_IDLE_TIMEOUT_MS,
+  resolveBridgeIdleTimeoutMs,
+  startFamilySearchBridgeServer,
+  stopRunningBridge,
+} from './bridge.js';
+import {
   createBrowserTransport,
+  defaultHeadedBrowserFactory,
   formatStoredCdpTarget,
   parseCdpTarget,
+  resolveCdpEndpoint,
   runBrowserLogin,
 } from './browserTransport.js';
 import { assertAllowedFamilySearchUrl, parseArkOrUrl, validatePid } from './domain.js';
@@ -30,20 +40,31 @@ import {
   INTERACTIVE_LOGIN_ACTION,
   isOAuthSessionExpired,
   loadSession,
+  redactFamilySearchSecrets,
   resolveFamilySearchEnv,
   resolveSessionPath,
 } from './session.js';
 import {
+  FAMILYSEARCH_LIVING_WARNING,
   type FamilySearchAuthMode,
   FamilySearchError,
+  type FamilySearchErrorCode,
   type FamilySearchMemoryFilter,
   type FamilySearchOverrides,
   type FamilySearchResolveMode,
   type FamilySearchSearchScope,
   type FamilySearchTransport,
+  type FsAncestryResult,
+  type FsBridgeStatus,
   type FsCatalogParams,
+  type FsDossierResult,
+  type FsDossierSection,
+  type FsDossierWarning,
   type FsDownloadResult,
+  type FsMemoriesResult,
+  type FsPersonResult,
   type FsSearchParams,
+  type FsSourcesResult,
 } from './types.js';
 
 const MODE_OPTION: OptionSpec = {
@@ -144,6 +165,65 @@ const LOGOUT_OPTIONS: readonly OptionSpec[] = [
     flags: ['--all'],
     help: 'Also delete the local FamilySearch Chromium browser profile directory.',
   },
+  JSON_OPTION,
+];
+
+const DISCONNECT_OPTIONS: readonly OptionSpec[] = [JSON_OPTION];
+
+const BRIDGE_OPTIONS: readonly OptionSpec[] = [
+  {
+    key: 'env',
+    kind: 'string',
+    flags: ['--env'],
+    choices: ['production', 'beta', 'integration'],
+    metavar: 'ENV',
+    help: 'FamilySearch environment (production, beta, integration).',
+  },
+  CDP_URL_OPTION,
+  {
+    key: 'idleMs',
+    kind: 'integer',
+    flags: ['--idle-ms'],
+    min: MIN_INJECTABLE_BRIDGE_IDLE_TIMEOUT_MS,
+    max: MAX_ENV_BRIDGE_IDLE_TIMEOUT_MS,
+    metavar: 'MS',
+    help: 'Idle cool-off timeout in milliseconds before the bridge exits.',
+  },
+];
+
+const DOSSIER_OPTIONS: readonly OptionSpec[] = [
+  {
+    key: 'generations',
+    kind: 'integer',
+    flags: ['--generations', '-g'],
+    min: 1,
+    max: 8,
+    default: 4,
+    metavar: 'N',
+    help: 'Number of ancestor generations to retrieve (1..8, default: 4).',
+  },
+  {
+    key: 'sourceLimit',
+    kind: 'integer',
+    flags: ['--source-limit'],
+    min: 1,
+    max: 100,
+    default: 20,
+    metavar: 'N',
+    help: 'Maximum sources to return (1..100, default: 20).',
+  },
+  {
+    key: 'memoryLimit',
+    kind: 'integer',
+    flags: ['--memory-limit'],
+    min: 1,
+    max: 100,
+    default: 20,
+    metavar: 'N',
+    help: 'Maximum memories to return (1..100, default: 20).',
+  },
+  MODE_OPTION,
+  CDP_URL_OPTION,
   JSON_OPTION,
 ];
 
@@ -307,6 +387,15 @@ const CATALOG_OPTIONS: readonly OptionSpec[] = [
 const LOGIN_SPEC: CommandParseSpec = { options: LOGIN_OPTIONS, allowPositionals: false };
 const STATUS_SPEC: CommandParseSpec = { options: STATUS_OPTIONS, allowPositionals: false };
 const LOGOUT_SPEC: CommandParseSpec = { options: LOGOUT_OPTIONS, allowPositionals: false };
+const DISCONNECT_SPEC: CommandParseSpec = { options: DISCONNECT_OPTIONS, allowPositionals: false };
+const BRIDGE_SPEC: CommandParseSpec = { options: BRIDGE_OPTIONS, allowPositionals: false };
+const DOSSIER_SPEC: CommandParseSpec = {
+  options: DOSSIER_OPTIONS,
+  allowPositionals: true,
+  minPositionals: 1,
+  maxPositionals: 1,
+  positionalLabel: 'FamilySearch PID',
+};
 const PERSON_SPEC: CommandParseSpec = {
   options: PERSON_OPTIONS,
   allowPositionals: true,
@@ -366,6 +455,14 @@ export function renderFamilySearchRootHelp(): string {
       {
         name: 'logout',
         summary: 'Remove local FamilySearch session credentials (and browser profile with --all).',
+      },
+      {
+        name: 'disconnect',
+        summary: 'Stop the local FamilySearch CDP bridge daemon without removing session.json.',
+      },
+      {
+        name: 'dossier',
+        summary: 'Fetch person, sources, ancestry, and memories for a PID in one read-only call.',
       },
       { name: 'person', summary: 'Read a FamilySearch Tree person profile and relatives by PID (XXXX-XXX).' },
       { name: 'sources', summary: 'List attached source descriptions and citations for a PID.' },
@@ -647,6 +744,11 @@ export async function runStatusSubcommand(
     trackSecret(stored.client_id);
   }
 
+  const formatBridgeSuffix = (bridge: FsBridgeStatus): string =>
+    bridge.active
+      ? `\nCDP bridge: active (pid ${bridge.pid}, target: ${bridge.cdp_target}, expires: ${bridge.expires_at})`
+      : '';
+
   if (verify) {
     const transport = resolveAuthenticatedTransport({
       requestedMode: mode,
@@ -656,6 +758,7 @@ export async function runStatusSubcommand(
       trackSecret,
     });
     const verified = await transport.verifyStatus();
+    const bridge = await inspectBridgeStatus(ctx.env);
     const payload = {
       ok: true,
       authenticated: verified.authenticated,
@@ -664,6 +767,7 @@ export async function runStatusSubcommand(
       env: transport.env,
       user: verified.user ?? null,
       session_path: sessionPath,
+      bridge,
     };
     if (asJson) {
       return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, payload) };
@@ -673,10 +777,12 @@ export async function runStatusSubcommand(
       exitCode: 0,
       bytesOut: emitStdout(
         ctx.io,
-        `FamilySearch session verified (${transport.mode}, ${transport.env}): ${userLabel}`
+        `FamilySearch session verified (${transport.mode}, ${transport.env}): ${userLabel}${formatBridgeSuffix(bridge)}`
       ),
     };
   }
+
+  const bridge = await inspectBridgeStatus(ctx.env);
 
   const emitUnverifiedCdpStatus = (
     rawCdp: string,
@@ -694,6 +800,7 @@ export async function runStatusSubcommand(
       expired: false,
       user: null,
       session_path: sessionPath,
+      bridge,
     };
     if (asJson) {
       return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, payload) };
@@ -702,7 +809,7 @@ export async function runStatusSubcommand(
       exitCode: 0,
       bytesOut: emitStdout(
         ctx.io,
-        `FamilySearch status: active via Chrome CDP (browser, ${resolvedEnv}, cdp: ${normalizedCdp}). Run with --verify to confirm sign-in.`
+        `FamilySearch status: active via Chrome CDP (browser, ${resolvedEnv}, cdp: ${normalizedCdp}). Run with --verify to confirm sign-in.${formatBridgeSuffix(bridge)}`
       ),
     };
   };
@@ -723,13 +830,17 @@ export async function runStatusSubcommand(
       expired: false,
       user: null,
       session_path: sessionPath,
+      bridge,
     };
     if (asJson) {
       return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, payload) };
     }
     return {
       exitCode: 0,
-      bytesOut: emitStdout(ctx.io, `FamilySearch status: active via environment token (oauth, ${env})`),
+      bytesOut: emitStdout(
+        ctx.io,
+        `FamilySearch status: active via environment token (oauth, ${env})${formatBridgeSuffix(bridge)}`
+      ),
     };
   }
 
@@ -747,6 +858,7 @@ export async function runStatusSubcommand(
       expired: false,
       user: null,
       session_path: sessionPath,
+      bridge,
     };
     if (asJson) {
       return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, payload) };
@@ -755,7 +867,7 @@ export async function runStatusSubcommand(
       exitCode: 0,
       bytesOut: emitStdout(
         ctx.io,
-        'FamilySearch status: not signed in. Run `kinloom familysearch login` in an interactive terminal.'
+        `FamilySearch status: not signed in. Run \`kinloom familysearch login\` in an interactive terminal.${formatBridgeSuffix(bridge)}`
       ),
     };
   }
@@ -772,6 +884,7 @@ export async function runStatusSubcommand(
     expires_at: stored.mode === 'oauth' ? (stored.expires_at ?? null) : null,
     user: stored.user ?? null,
     session_path: sessionPath,
+    bridge,
   };
   if (asJson) {
     return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, payload) };
@@ -781,7 +894,7 @@ export async function runStatusSubcommand(
     exitCode: 0,
     bytesOut: emitStdout(
       ctx.io,
-      `FamilySearch status: ${stateLabel} (${stored.mode}, ${stored.env}, file: ${sessionPath})`
+      `FamilySearch status: ${stateLabel} (${stored.mode}, ${stored.env}, file: ${sessionPath})${formatBridgeSuffix(bridge)}`
     ),
   };
 }
@@ -807,24 +920,265 @@ export async function runLogoutSubcommand(
 
   const removeProfile = getBooleanOption(parsed, 'all');
   const asJson = getBooleanOption(parsed, 'asJson');
+  const bridgeStop = await stopRunningBridge(ctx.env);
   const cleared = clearSession(ctx.env, { removeProfile });
   const payload = {
     ok: true,
     removed_session: cleared.removedSession,
     removed_profile: cleared.removedProfile,
+    disconnected_bridge: bridgeStop.stopped,
   };
   if (asJson) {
     return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, payload) };
   }
+  const bridgeNote = bridgeStop.stopped ? ' Stopped active CDP bridge.' : '';
   return {
     exitCode: 0,
     bytesOut: emitStdout(
       ctx.io,
-      cleared.removedSession || cleared.removedProfile
-        ? `FamilySearch local session cleared (session=${cleared.removedSession}, profile=${cleared.removedProfile}).`
+      cleared.removedSession || cleared.removedProfile || bridgeStop.stopped
+        ? `FamilySearch local session cleared (session=${cleared.removedSession}, profile=${cleared.removedProfile}).${bridgeNote}`
         : 'No local FamilySearch session was present.'
     ),
   };
+}
+
+export async function runDisconnectSubcommand(
+  argv: readonly string[],
+  ctx: RecordCommandContext
+): Promise<RecordCommandOutcome> {
+  const parsed = parseCommandArgs(argv, DISCONNECT_SPEC);
+  if (parsed.helpRequested) {
+    return {
+      exitCode: 0,
+      bytesOut: emitStdout(
+        ctx.io,
+        formatCommandUsage({
+          usage: 'kinloom familysearch disconnect [--json]',
+          summary: 'Stop the local FamilySearch CDP bridge daemon without removing session.json.',
+          options: DISCONNECT_OPTIONS,
+        })
+      ),
+    };
+  }
+
+  const asJson = getBooleanOption(parsed, 'asJson');
+  const result = await stopRunningBridge(ctx.env);
+  const payload = {
+    ok: true,
+    disconnected: result.stopped,
+    had_active_bridge: result.hadActiveBridge,
+    cleaned_stale: result.cleanedStale,
+    pid: result.pid,
+  };
+  if (asJson) {
+    return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, payload) };
+  }
+  if (result.stopped) {
+    return {
+      exitCode: 0,
+      bytesOut: emitStdout(
+        ctx.io,
+        `FamilySearch CDP bridge disconnected (pid ${String(result.pid ?? 'unknown')}). Local session.json was preserved.`
+      ),
+    };
+  }
+  if (result.cleanedStale) {
+    return {
+      exitCode: 0,
+      bytesOut: emitStdout(
+        ctx.io,
+        'Removed stale FamilySearch CDP bridge files. Local session.json was preserved.'
+      ),
+    };
+  }
+  return {
+    exitCode: 0,
+    bytesOut: emitStdout(ctx.io, 'No active FamilySearch CDP bridge was running.'),
+  };
+}
+
+export async function runBridgeSubcommand(
+  argv: readonly string[],
+  ctx: RecordCommandContext,
+  overrides: FamilySearchOverrides | undefined
+): Promise<RecordCommandOutcome> {
+  const parsed = parseCommandArgs(argv, BRIDGE_SPEC);
+  if (parsed.helpRequested) {
+    return {
+      exitCode: 0,
+      bytesOut: emitStdout(
+        ctx.io,
+        formatCommandUsage({
+          usage: 'kinloom familysearch _bridge --cdp-url URL|auto [--env ENV] [--idle-ms MS]',
+          summary: 'Internal foreground CDP bridge daemon for FamilySearch CLI calls.',
+          options: BRIDGE_OPTIONS,
+        })
+      ),
+    };
+  }
+
+  const env = resolveFamilySearchEnv(getStringOption(parsed, 'env'), ctx.env);
+  const rawCdpUrl =
+    getStringOption(parsed, 'cdpUrl')?.trim() || ctx.env['KINLOOM_FAMILYSEARCH_CDP_URL']?.trim();
+  if (!rawCdpUrl) {
+    throw new CliValidationError('Missing required --cdp-url for FamilySearch CDP bridge daemon.');
+  }
+  const cdpTarget = formatStoredCdpTarget(parseCdpTarget(rawCdpUrl));
+  const resolvedCdpUrl = resolveCdpEndpoint(cdpTarget, { env: ctx.env });
+  const explicitIdleMs = getNumberOption(parsed, 'idleMs');
+  const idleTimeoutMs = resolveBridgeIdleTimeoutMs(ctx.env, explicitIdleMs);
+
+  const server = await startFamilySearchBridgeServer({
+    env: ctx.env,
+    familySearchEnv: env,
+    cdpTarget,
+    resolvedCdpUrl,
+    browserFactory: overrides?.browserFactory ?? defaultHeadedBrowserFactory,
+    idleTimeoutMs,
+    registerSignalHandlers: true,
+    nowMs: ctx.nowMs,
+  });
+
+  await server.closed;
+  return { exitCode: 0, bytesOut: 0 };
+}
+
+const FATAL_DOSSIER_ERROR_CODES: ReadonlySet<FamilySearchErrorCode> = new Set<FamilySearchErrorCode>([
+  'INTERACTIVE_HUMAN_AUTH_REQUIRED',
+  'SESSION_EXPIRED',
+  'ANTI_BOT_CHALLENGE',
+  'BROWSER_UNAVAILABLE',
+  'UNSUPPORTED_HOST',
+  'INVALID_IDENTIFIER',
+  'INVALID_ARGUMENT',
+]);
+
+function isFatalDossierError(err: unknown): boolean {
+  return err instanceof FamilySearchError && FATAL_DOSSIER_ERROR_CODES.has(err.errorCode);
+}
+
+export async function runDossierSubcommand(
+  argv: readonly string[],
+  ctx: RecordCommandContext,
+  overrides: FamilySearchOverrides | undefined,
+  trackSecret: (secret: string | undefined) => void
+): Promise<RecordCommandOutcome> {
+  const parsed = parseCommandArgs(argv, DOSSIER_SPEC);
+  if (parsed.helpRequested) {
+    return {
+      exitCode: 0,
+      bytesOut: emitStdout(
+        ctx.io,
+        formatCommandUsage({
+          usage:
+            'kinloom familysearch dossier <PID> [--generations 1-8] [--source-limit N] [--memory-limit N] [--cdp-url URL|auto] [--mode auto|oauth|browser] [--json]',
+          summary: 'Fetch person, sources, ancestry, and memories for a FamilySearch PID in one command.',
+          options: DOSSIER_OPTIONS,
+        })
+      ),
+    };
+  }
+
+  const pid = validatePid(parsed.positionals[0] as string);
+  const generations = getNumberOption(parsed, 'generations') as number;
+  const sourceLimit = getNumberOption(parsed, 'sourceLimit') as number;
+  const memoryLimit = getNumberOption(parsed, 'memoryLimit') as number;
+  const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
+  const cdpUrl = getStringOption(parsed, 'cdpUrl');
+  const asJson = getBooleanOption(parsed, 'asJson');
+
+  const transport = resolveAuthenticatedTransport({
+    requestedMode: mode,
+    cdpUrl,
+    ctx,
+    overrides,
+    trackSecret,
+  });
+
+  const warnings: FsDossierWarning[] = [];
+  let firstNonFatalError: unknown;
+
+  const fetchSection = async <T>(section: FsDossierSection, run: () => Promise<T>): Promise<T | null> => {
+    try {
+      return await run();
+    } catch (err: unknown) {
+      if (isFatalDossierError(err)) {
+        throw err;
+      }
+      if (firstNonFatalError === undefined) {
+        firstNonFatalError = err;
+      }
+      const rawMessage = err instanceof Error ? err.message : String(err);
+      warnings.push({
+        section,
+        error_code: err instanceof FamilySearchError ? err.errorCode : 'UNKNOWN_ERROR',
+        message: redactFamilySearchSecrets(rawMessage),
+      });
+      return null;
+    }
+  };
+
+  const person: FsPersonResult | null = await fetchSection('person', () => transport.getPerson(pid));
+  const sources: FsSourcesResult | null = await fetchSection('sources', () =>
+    transport.getSources(pid, sourceLimit)
+  );
+  const ancestry: FsAncestryResult | null = await fetchSection('ancestry', () =>
+    transport.getAncestry(pid, generations)
+  );
+  const memories: FsMemoriesResult | null = await fetchSection('memories', () =>
+    transport.getMemories(pid, 'all', memoryLimit)
+  );
+
+  if (person === null && sources === null && ancestry === null && memories === null && firstNonFatalError) {
+    throw firstNonFatalError;
+  }
+
+  const living = Boolean(person?.living || ancestry?.contains_living);
+  const livingWarning = living ? FAMILYSEARCH_LIVING_WARNING : null;
+
+  const result: FsDossierResult = {
+    ok: true,
+    pid,
+    living,
+    living_warning: livingWarning,
+    person,
+    sources,
+    ancestry,
+    memories,
+    warnings,
+    transport: transport.mode,
+  };
+
+  if (asJson) {
+    return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, result) };
+  }
+
+  const headerName = person
+    ? `${person.name}${person.lifespan ? ` (${person.lifespan})` : ''}`
+    : 'unavailable';
+  const lines: string[] = [`Dossier for ${pid}: ${headerName}`];
+  if (livingWarning) {
+    lines.push(`WARNING: ${livingWarning}`);
+  }
+  if (person) {
+    lines.push(
+      `Person: living=${person.living ? 'yes' : 'no'}, parents=${person.parents.length}, spouses=${person.spouses.length}, children=${person.children.length}`
+    );
+  }
+  if (sources) {
+    lines.push(`Sources: ${sources.total} attached (showing ${sources.sources.length})`);
+  }
+  if (ancestry) {
+    lines.push(`Ancestry: ${ancestry.generations} generations (${ancestry.ancestors.length} person(s))`);
+  }
+  if (memories) {
+    lines.push(`Memories: ${memories.total} total (showing ${memories.memories.length})`);
+  }
+  for (const warning of warnings) {
+    lines.push(`Warning [${warning.section}]: ${warning.message}`);
+  }
+  return { exitCode: 0, bytesOut: emitStdout(ctx.io, lines.join('\n')) };
 }
 
 export async function runPersonSubcommand(

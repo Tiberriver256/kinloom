@@ -5,6 +5,7 @@ import readline from 'node:readline/promises';
 import { expandHomePath } from '../../runtime/cache.js';
 import { looksLikeHtmlErrorPage } from '../../runtime/http.js';
 import type { RecordCommandContext } from '../../runtime/types.js';
+import { ensureBridgeRunning, isBridgeDisabled } from './bridge.js';
 import {
   assertAllowedFamilySearchUrl,
   buildGedcomXSearchQuery,
@@ -85,6 +86,7 @@ export interface PlaywrightBrowserLike {
   contexts(): PlaywrightContextLike[];
   newContext(): Promise<PlaywrightContextLike>;
   close(): Promise<void>;
+  on?(event: 'disconnected', listener: () => void): void;
 }
 
 export interface PlaywrightHeadedModule {
@@ -285,12 +287,14 @@ function wrapPlaywrightPage(options: {
   readonly closeTarget: () => Promise<void>;
   readonly profileDir?: string | undefined;
   readonly cdpUrl?: string | undefined;
+  readonly onDisconnected?: ((listener: () => void) => void) | undefined;
 }): HeadedBrowserHandle {
   const { page, closeTarget } = options;
   return {
     kind: options.kind,
     profileDir: options.profileDir,
     cdpUrl: options.cdpUrl,
+    onDisconnected: options.onDisconnected,
 
     async goto(url: string, timeoutMs: number) {
       assertAllowedFamilySearchUrl(url);
@@ -433,11 +437,19 @@ export async function defaultHeadedBrowserFactory(options: {
       }
     }
 
+    const onDisconnected =
+      typeof browser.on === 'function'
+        ? (listener: () => void): void => {
+            browser.on?.('disconnected', listener);
+          }
+        : undefined;
+
     if (reusedPage) {
       return wrapPlaywrightPage({
         kind: 'cdp',
         cdpUrl: safeCdp,
         page: reusedPage,
+        onDisconnected,
         closeTarget: async () => {
           // Disconnect CDP cleanly without closing the user's open tab or browser.
           await browser.close();
@@ -451,6 +463,7 @@ export async function defaultHeadedBrowserFactory(options: {
       kind: 'cdp',
       cdpUrl: safeCdp,
       page: tempPage,
+      onDisconnected,
       closeTarget: async () => {
         try {
           await tempPage.close();
@@ -615,6 +628,41 @@ async function fetchBrowserJsonWithServiceFallback(
   };
 }
 
+async function acquireBrowserHandle(options: {
+  readonly env: FamilySearchEnv;
+  readonly profileDir: string;
+  readonly storedCdpSetting: string | undefined;
+  readonly timeoutMs: number;
+  readonly ctx: RecordCommandContext;
+  readonly overrides: FamilySearchOverrides | undefined;
+}): Promise<HeadedBrowserHandle> {
+  const { env, profileDir, storedCdpSetting, timeoutMs, ctx, overrides } = options;
+  const endpoints = FAMILYSEARCH_ENDPOINTS[env];
+  if (storedCdpSetting && !overrides?.browserFactory && !isBridgeDisabled(ctx.env)) {
+    return ensureBridgeRunning({
+      env: ctx.env,
+      familySearchEnv: env,
+      cdpTarget: storedCdpSetting,
+      spawnDaemon: overrides?.bridgeSpawner,
+      validateBeforeSpawn: () => {
+        resolveCdpEndpoint(storedCdpSetting, { env: ctx.env });
+      },
+    });
+  }
+  const factory: HeadedBrowserFactory = overrides?.browserFactory ?? defaultHeadedBrowserFactory;
+  const resolvedCdpUrl = storedCdpSetting
+    ? resolveCdpEndpoint(storedCdpSetting, { env: ctx.env })
+    : undefined;
+  const connectTimeoutMs = resolvedCdpUrl ? Math.max(timeoutMs, DEFAULT_CDP_CONNECT_TIMEOUT_MS) : timeoutMs;
+  return factory({
+    env: ctx.env,
+    profileDir,
+    cdpUrl: resolvedCdpUrl,
+    webOrigin: endpoints.webOrigin,
+    timeoutMs: connectTimeoutMs,
+  });
+}
+
 export async function runBrowserLogin(options: {
   readonly env: FamilySearchEnv;
   readonly cdpUrl?: string | undefined;
@@ -632,19 +680,16 @@ export async function runBrowserLogin(options: {
   const rawCdpUrl = options.cdpUrl?.trim() || ctx.env['KINLOOM_FAMILYSEARCH_CDP_URL']?.trim() || undefined;
   const cdpTarget = rawCdpUrl ? parseCdpTarget(rawCdpUrl) : undefined;
   const storedCdpUrl = cdpTarget ? formatStoredCdpTarget(cdpTarget) : undefined;
-  const resolvedCdpUrl = storedCdpUrl ? resolveCdpEndpoint(storedCdpUrl, { env: ctx.env }) : undefined;
   const profileDir = resolveBrowserProfileDir(ctx.env);
   const endpoints = FAMILYSEARCH_ENDPOINTS[options.env];
-  const factory: HeadedBrowserFactory = overrides?.browserFactory ?? defaultHeadedBrowserFactory;
 
-  const handle = await factory({
-    env: ctx.env,
+  const handle = await acquireBrowserHandle({
+    env: options.env,
     profileDir,
-    cdpUrl: resolvedCdpUrl,
-    webOrigin: endpoints.webOrigin,
-    timeoutMs: resolvedCdpUrl
-      ? Math.max(options.timeoutMs, DEFAULT_CDP_CONNECT_TIMEOUT_MS)
-      : options.timeoutMs,
+    storedCdpSetting: storedCdpUrl,
+    timeoutMs: options.timeoutMs,
+    ctx,
+    overrides,
   });
 
   try {
@@ -717,19 +762,15 @@ export function createBrowserTransport(options: {
   const profileDir = options.profileDir ?? resolveBrowserProfileDir(ctx.env);
   const cdpTarget = options.cdpUrl ? parseCdpTarget(options.cdpUrl) : undefined;
   const storedCdpSetting = cdpTarget ? formatStoredCdpTarget(cdpTarget) : undefined;
-  const factory: HeadedBrowserFactory = overrides?.browserFactory ?? defaultHeadedBrowserFactory;
 
   async function withAuthenticatedPage<T>(fn: (handle: HeadedBrowserHandle) => Promise<T>): Promise<T> {
-    const resolvedCdpUrl = storedCdpSetting
-      ? resolveCdpEndpoint(storedCdpSetting, { env: ctx.env })
-      : undefined;
-    const connectTimeoutMs = resolvedCdpUrl ? Math.max(timeoutMs, DEFAULT_CDP_CONNECT_TIMEOUT_MS) : timeoutMs;
-    const handle = await factory({
-      env: ctx.env,
+    const handle = await acquireBrowserHandle({
+      env,
       profileDir,
-      cdpUrl: resolvedCdpUrl,
-      webOrigin: endpoints.webOrigin,
-      timeoutMs: connectTimeoutMs,
+      storedCdpSetting,
+      timeoutMs,
+      ctx,
+      overrides,
     });
     try {
       if (handle.kind === 'cdp') {

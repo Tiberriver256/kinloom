@@ -333,6 +333,43 @@ export interface FsStatusVerifyResult {
   readonly detail?: string | undefined;
 }
 
+export type FsBridgeStatus =
+  | {
+      readonly active: true;
+      readonly pid: number;
+      readonly cdp_target: string;
+      readonly idle_timeout_ms: number;
+      readonly expires_at: string;
+    }
+  | {
+      readonly active: false;
+      readonly pid: null;
+      readonly cdp_target: null;
+      readonly idle_timeout_ms: null;
+      readonly expires_at: null;
+    };
+
+export type FsDossierSection = 'person' | 'sources' | 'ancestry' | 'memories';
+
+export interface FsDossierWarning {
+  readonly section: FsDossierSection;
+  readonly error_code: FamilySearchErrorCode | 'UNKNOWN_ERROR';
+  readonly message: string;
+}
+
+export interface FsDossierResult {
+  readonly ok: true;
+  readonly pid: string;
+  readonly living: boolean;
+  readonly living_warning: string | null;
+  readonly person: FsPersonResult | null;
+  readonly sources: FsSourcesResult | null;
+  readonly ancestry: FsAncestryResult | null;
+  readonly memories: FsMemoriesResult | null;
+  readonly warnings: readonly FsDossierWarning[];
+  readonly transport: FamilySearchAuthMode;
+}
+
 export interface FamilySearchTransport {
   readonly mode: FamilySearchAuthMode;
   readonly env: FamilySearchEnv;
@@ -364,6 +401,7 @@ export interface HeadedBrowserHandle {
   currentState(): Promise<{ readonly url: string; readonly html: string }>;
   fetchInContext(url: string, acceptHeader: string, timeoutMs: number): Promise<HeadedBrowserFetchResponse>;
   close(): Promise<void>;
+  readonly onDisconnected?: ((listener: () => void) => void) | undefined;
 }
 
 export type HeadedBrowserFactory = (options: {
@@ -373,6 +411,18 @@ export type HeadedBrowserFactory = (options: {
   readonly webOrigin?: string | undefined;
   readonly timeoutMs: number;
 }) => Promise<HeadedBrowserHandle>;
+
+export interface BridgeSpawnResult {
+  readonly pid?: number | undefined;
+  readonly exited?: Promise<number | null> | undefined;
+}
+
+export type BridgeDaemonSpawner = (options: {
+  readonly env: NodeJS.ProcessEnv;
+  readonly familySearchEnv: FamilySearchEnv;
+  readonly cdpTarget: string;
+  readonly idleTimeoutMs: number;
+}) => BridgeSpawnResult | Promise<BridgeSpawnResult>;
 
 export type OAuthCallbackResult =
   | { readonly code: string; readonly state: string }
@@ -390,4 +440,5 @@ export interface FamilySearchOverrides {
       }) => Promise<OAuthCallbackResult>)
     | undefined;
   readonly browserFactory?: HeadedBrowserFactory | undefined;
+  readonly bridgeSpawner?: BridgeDaemonSpawner | undefined;
 }

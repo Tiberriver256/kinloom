@@ -287,11 +287,11 @@ export function redactFamilySearchSecrets(
   let out = text;
   out = out.replace(/(Bearer\s+)[^\s"',;]+/gi, '$1[REDACTED]');
   out = out.replace(
-    /((?:access_token|refresh_token|code_verifier|client_secret|id_token|session_id|fssessionid)=)[^&\s"'<>]+/gi,
+    /((?:access_token|refresh_token|code_verifier|client_secret|id_token|auth_token|session_id|fssessionid)=)[^&\s"'<>]+/gi,
     '$1[REDACTED]'
   );
   out = out.replace(
-    /("(?:access_token|refresh_token|code_verifier|client_secret|id_token)"\s*:\s*")[^"]+(")/gi,
+    /("(?:access_token|refresh_token|code_verifier|client_secret|id_token|auth_token)"\s*:\s*")[^"]+(")/gi,
     '$1[REDACTED]$2'
   );
   out = out.replace(/(cookie\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]');

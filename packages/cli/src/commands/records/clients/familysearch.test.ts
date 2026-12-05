@@ -1125,6 +1125,7 @@ describe('headed browser and CDP transport', () => {
       ok: true,
       removed_session: true,
       removed_profile: true,
+      disconnected_bridge: false,
     });
     expect(fs.existsSync(profileDir)).toBe(false);
   });

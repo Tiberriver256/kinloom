@@ -43,11 +43,23 @@ To attach to an already-running Chrome instance without launching a separate deb
 3. Run \`kinloom familysearch status --verify --cdp-url auto\` or any read command with \`--cdp-url auto\` (or set \`KINLOOM_FAMILYSEARCH_CDP_URL=auto\`).
 4. When Chrome displays the **Allow remote debugging?** consent prompt, select **Allow** within the 60-second connect timeout.
 
-\`--cdp-url auto\` reads the local \`DevToolsActivePort\` file (localhost \`127.0.0.1\` only), reuses an open \`familysearch.org\` tab without reloading or closing it, and disconnects CDP cleanly when the command finishes. To persist \`cdp_url: "auto"\` across Chrome restarts, run \`kinloom familysearch login --mode browser --cdp-url auto\`.
+\`--cdp-url auto\` reads the local \`DevToolsActivePort\` file (localhost \`127.0.0.1\` only) and reuses an open \`familysearch.org\` tab without reloading or closing it.
+
+### Automatic single-approval CDP bridge daemon
+
+Every CDP-backed \`kinloom familysearch\` command funnels through a private local bridge daemon (\`bridge.sock\` and \`bridge.json\` with \`0600\` permissions inside \`KINLOOM_FAMILYSEARCH_CONFIG_DIR\`, or a private named pipe on Windows).
+
+- **One Chrome approval per session:** The first CDP command starts the background daemon and opens one shared CDP connection, so you select **Allow** on Chrome's **Allow remote debugging?** dialog once. Subsequent commands and sibling threads queue safely through that shared connection with no extra Chrome popups.
+- **Automatic idle cool-off:** The daemon resets its timer on every request and closes automatically after 20 minutes of inactivity (override with \`KINLOOM_FAMILYSEARCH_BRIDGE_IDLE_MS\` from \`5000\` to \`7200000\` ms, or set \`KINLOOM_FAMILYSEARCH_NO_BRIDGE=1\` to bypass the daemon). When closing, the daemon disconnects CDP without closing Chrome or your open FamilySearch tab and deletes \`bridge.sock\` and \`bridge.json\`.
+- **Inspect or stop manually:** Run \`kinloom familysearch status --json\` to check \`bridge.active\` and \`bridge.expires_at\` without triggering a Chrome prompt. Run \`kinloom familysearch disconnect\` to stop the daemon while keeping \`session.json\`, or \`kinloom familysearch logout\` to stop the daemon and remove stored session credentials.
+
+To persist \`cdp_url: "auto"\` across Chrome restarts, run \`kinloom familysearch login --mode browser --cdp-url auto\`.
 
 \`\`\`bash
 kinloom familysearch status --verify --cdp-url auto --json
+kinloom familysearch dossier KWC1-234 --cdp-url auto --json
 kinloom familysearch person KWC1-234 --cdp-url auto --json
+kinloom familysearch disconnect --json
 kinloom familysearch login --mode browser --cdp-url auto
 kinloom familysearch login --mode browser
 kinloom familysearch logout --all
@@ -55,14 +67,16 @@ kinloom familysearch logout --all
 
 ## CLI usage (\`kinloom familysearch\` / \`kinloom fs\`)
 
-### Read Tree profiles, sources, ancestry, and memories
+### Read Tree profiles, dossiers, sources, ancestry, and memories
 
 \`\`\`bash
+kinloom familysearch dossier KWC1-234 --generations 4 --source-limit 20 --memory-limit 20 --json
 kinloom familysearch person KWC1-234 --json
 kinloom familysearch sources KWC1-234 --limit 25 --json
 kinloom familysearch ancestry KWC1-234 --generations 4 --json
 kinloom familysearch memories KWC1-234 --type photo --limit 10 --json
 kinloom familysearch download 98765432 --out ./research/scans/mercer-portrait.jpg --json
+kinloom familysearch disconnect --json
 \`\`\`
 
 ### Search historical records, Tree, Catalog, and Research Wiki
