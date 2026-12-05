@@ -24,7 +24,17 @@ import {
   parseDbTalkRow,
   parseDbUserRow,
 } from './rowMappers.js';
-import { prepareD1Statement } from './sqlHelpers.js';
+import { extractErrorMessages, prepareD1Statement } from './sqlHelpers.js';
+
+function isMissingMagicLinkNextPathColumnError(error: unknown): boolean {
+  return extractErrorMessages(error).some((text) => {
+    const lower = text.toLowerCase();
+    return (
+      (lower.includes('no such column') || lower.includes('has no column named')) &&
+      lower.includes('next_path')
+    );
+  });
+}
 
 export class D1AccessAndTalkStore implements AccessControlStore, TalkCommentStore {
   constructor(private readonly db: D1Database) {}
@@ -226,24 +236,60 @@ export class D1AccessAndTalkStore implements AccessControlStore, TalkCommentStor
 
   async insertMagicLink(record: MagicLinkRecord): Promise<void> {
     const normalizedEmail = record.email.trim().toLowerCase();
-    await prepareD1Statement(
-      this.db,
-      `INSERT INTO magic_links (token_hash, email, invite_token, expires_at, used_at)
-         VALUES (?, ?, ?, ?, ?)`
-    )
-      .bind(record.token_hash, normalizedEmail, record.invite_token, record.expires_at, record.used_at)
-      .run();
+    const nextPath = record.next_path ?? null;
+    try {
+      await prepareD1Statement(
+        this.db,
+        `INSERT INTO magic_links (token_hash, email, invite_token, next_path, expires_at, used_at)
+           VALUES (?, ?, ?, ?, ?, ?)`
+      )
+        .bind(
+          record.token_hash,
+          normalizedEmail,
+          record.invite_token,
+          nextPath,
+          record.expires_at,
+          record.used_at
+        )
+        .run();
+    } catch (error) {
+      if (!isMissingMagicLinkNextPathColumnError(error)) {
+        throw error;
+      }
+      await prepareD1Statement(
+        this.db,
+        `INSERT INTO magic_links (token_hash, email, invite_token, expires_at, used_at)
+           VALUES (?, ?, ?, ?, ?)`
+      )
+        .bind(record.token_hash, normalizedEmail, record.invite_token, record.expires_at, record.used_at)
+        .run();
+    }
   }
 
   async getMagicLink(tokenHash: Sha256Hex): Promise<MagicLinkRecord | null> {
-    const rawRow = await prepareD1Statement(
-      this.db,
-      `SELECT token_hash, email, invite_token, expires_at, used_at
-         FROM magic_links
-         WHERE token_hash = ?`
-    )
-      .bind(tokenHash)
-      .first<unknown>();
+    let rawRow: unknown;
+    try {
+      rawRow = await prepareD1Statement(
+        this.db,
+        `SELECT token_hash, email, invite_token, next_path, expires_at, used_at
+           FROM magic_links
+           WHERE token_hash = ?`
+      )
+        .bind(tokenHash)
+        .first<unknown>();
+    } catch (error) {
+      if (!isMissingMagicLinkNextPathColumnError(error)) {
+        throw error;
+      }
+      rawRow = await prepareD1Statement(
+        this.db,
+        `SELECT token_hash, email, invite_token, expires_at, used_at
+           FROM magic_links
+           WHERE token_hash = ?`
+      )
+        .bind(tokenHash)
+        .first<unknown>();
+    }
     return rawRow !== null ? mapMagicLinkRow(parseDbMagicLinkRow(rawRow)) : null;
   }
 
@@ -263,17 +309,35 @@ export class D1AccessAndTalkStore implements AccessControlStore, TalkCommentStor
 
   async consumeMagicLink(tokenHash: Sha256Hex, nowIso: string): Promise<MagicLinkRecord | null> {
     // Single atomic UPDATE prevents replay races across concurrent verification requests.
-    const rawRow = await prepareD1Statement(
-      this.db,
-      `UPDATE magic_links
-         SET used_at = ?
-         WHERE token_hash = ?
-           AND used_at IS NULL
-           AND expires_at > ?
-         RETURNING token_hash, email, invite_token, expires_at, used_at`
-    )
-      .bind(nowIso, tokenHash, nowIso)
-      .first<unknown>();
+    let rawRow: unknown;
+    try {
+      rawRow = await prepareD1Statement(
+        this.db,
+        `UPDATE magic_links
+           SET used_at = ?
+           WHERE token_hash = ?
+             AND used_at IS NULL
+             AND expires_at > ?
+           RETURNING token_hash, email, invite_token, next_path, expires_at, used_at`
+      )
+        .bind(nowIso, tokenHash, nowIso)
+        .first<unknown>();
+    } catch (error) {
+      if (!isMissingMagicLinkNextPathColumnError(error)) {
+        throw error;
+      }
+      rawRow = await prepareD1Statement(
+        this.db,
+        `UPDATE magic_links
+           SET used_at = ?
+           WHERE token_hash = ?
+             AND used_at IS NULL
+             AND expires_at > ?
+           RETURNING token_hash, email, invite_token, expires_at, used_at`
+      )
+        .bind(nowIso, tokenHash, nowIso)
+        .first<unknown>();
+    }
     return rawRow !== null ? mapMagicLinkRow(parseDbMagicLinkRow(rawRow)) : null;
   }
 

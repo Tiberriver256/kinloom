@@ -1,12 +1,15 @@
+import { asSha256Hex } from '@kinloom/core';
 import { FixedClock } from '@kinloom/server';
 import { Miniflare } from 'miniflare';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { D1Database } from '../../types.js';
 import { runD1PluginMigrations } from '../d1PluginDatabase.js';
 import { D1UserOnboardingStore } from '../d1UserOnboardingStore.js';
+import { D1AccessAndTalkStore } from './accessAndTalkStore.js';
 import {
   CORE_BOOTSTRAP_STATEMENTS,
   ensureD1SchemaBootstrapped,
+  ensureMagicLinksNextPathColumn,
   ensureRevisionsChangesetColumns,
 } from './autoBootstrap.js';
 import { D1EntityReadStore } from './entityReadStore.js';
@@ -21,6 +24,8 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
       FRESH_DB: 'test-auto-bootstrap-db',
       LEGACY_0009_DB: 'test-auto-bootstrap-legacy-0009',
       LEGACY_0010_DB: 'test-auto-bootstrap-legacy-0010',
+      LEGACY_0011_DB: 'test-auto-bootstrap-legacy-0011',
+      LEGACY_MAGIC_FALLBACK_DB: 'test-auto-bootstrap-legacy-magic-fallback',
       PARITY_DB: 'test-auto-bootstrap-schema-parity',
     },
   });
@@ -36,7 +41,7 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
     const first = await ensureD1SchemaBootstrapped(db);
     expect(first.bootstrapped).toBe(true);
     expect(first.statementsExecuted).toBe(CORE_BOOTSTRAP_STATEMENTS.length);
-    expect(await probeD1SchemaMigrationLevel(db)).toBe('0011_revision_batches.sql');
+    expect(await probeD1SchemaMigrationLevel(db)).toBe('0012_magic_link_next_path.sql');
 
     // Second call fast-paths with 0 statements executed
     const second = await ensureD1SchemaBootstrapped(db);
@@ -155,7 +160,7 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
 
     const boot = await ensureD1SchemaBootstrapped(legacyDb);
     expect(boot.bootstrapped).toBe(true);
-    expect(await probeD1SchemaMigrationLevel(legacyDb)).toBe('0011_revision_batches.sql');
+    expect(await probeD1SchemaMigrationLevel(legacyDb)).toBe('0012_magic_link_next_path.sql');
   });
 
   it('heals pre-0011 revisions table missing change_kind and include_in_digest columns idempotently', async () => {
@@ -184,7 +189,7 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
 
     const boot = await ensureD1SchemaBootstrapped(legacyDb);
     expect(boot.bootstrapped).toBe(true);
-    expect(await probeD1SchemaMigrationLevel(legacyDb)).toBe('0011_revision_batches.sql');
+    expect(await probeD1SchemaMigrationLevel(legacyDb)).toBe('0012_magic_link_next_path.sql');
 
     const cols = await legacyDb.prepare('PRAGMA table_info(revisions)').all<{ name: string }>();
     expect(cols.results.some((c) => c.name === 'change_kind')).toBe(true);
@@ -219,5 +224,87 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
       statementsExecuted: CORE_BOOTSTRAP_STATEMENTS.length,
     });
     expect(executed).toBe(CORE_BOOTSTRAP_STATEMENTS.length);
+  });
+
+  it('heals pre-0012 magic_links table missing next_path on fast-path and round-trips next_path via D1AccessAndTalkStore', async () => {
+    const legacyDb = (await mf.getD1Database('LEGACY_0011_DB')) as unknown as D1Database;
+    // Provision 0011 state: all 4 fast-path tables present, revisions has 0011 columns, magic_links lacks next_path.
+    for (const sql of CORE_BOOTSTRAP_STATEMENTS) {
+      if (sql.includes('CREATE TABLE IF NOT EXISTS magic_links')) {
+        await legacyDb
+          .prepare(
+            `CREATE TABLE IF NOT EXISTS magic_links (
+              token_hash TEXT PRIMARY KEY,
+              email TEXT NOT NULL,
+              invite_token TEXT,
+              expires_at TEXT NOT NULL,
+              used_at TEXT
+            )`
+          )
+          .run();
+      } else {
+        await legacyDb.prepare(sql).run();
+      }
+    }
+
+    expect(await probeD1SchemaMigrationLevel(legacyDb)).toBe('0011_revision_batches.sql');
+
+    // Fast-path bootstrap still heals magic_links.next_path idempotently.
+    const fastBoot = await ensureD1SchemaBootstrapped(legacyDb);
+    expect(fastBoot.bootstrapped).toBe(false);
+    expect(await probeD1SchemaMigrationLevel(legacyDb)).toBe('0012_magic_link_next_path.sql');
+    expect(await ensureMagicLinksNextPathColumn(legacyDb)).toBe(true);
+
+    const store = new D1AccessAndTalkStore(legacyDb);
+    const tokenHash = asSha256Hex('a'.repeat(64));
+    await store.insertMagicLink({
+      token_hash: tokenHash,
+      email: 'Relative@Example.Test',
+      invite_token: null,
+      next_path: '/person/arthur-pendleton',
+      expires_at: '2026-12-06T00:00:00.000Z',
+      used_at: null,
+    });
+
+    const loaded = await store.getMagicLink(tokenHash);
+    expect(loaded?.next_path).toBe('/person/arthur-pendleton');
+
+    const consumed = await store.consumeMagicLink(tokenHash, '2026-12-05T12:00:00.000Z');
+    expect(consumed?.next_path).toBe('/person/arthur-pendleton');
+    expect(consumed?.used_at).toBe('2026-12-05T12:00:00.000Z');
+  });
+
+  it('falls back cleanly on pre-0012 magic_links table without next_path during rolling deploy', async () => {
+    const legacyDb = (await mf.getD1Database('LEGACY_MAGIC_FALLBACK_DB')) as unknown as D1Database;
+    await legacyDb
+      .prepare(
+        `CREATE TABLE magic_links (
+          token_hash TEXT PRIMARY KEY,
+          email TEXT NOT NULL,
+          invite_token TEXT,
+          expires_at TEXT NOT NULL,
+          used_at TEXT
+        )`
+      )
+      .run();
+
+    const store = new D1AccessAndTalkStore(legacyDb);
+    const tokenHash = asSha256Hex('b'.repeat(64));
+    await store.insertMagicLink({
+      token_hash: tokenHash,
+      email: 'legacy@example.test',
+      invite_token: null,
+      next_path: '/changes',
+      expires_at: '2026-12-06T00:00:00.000Z',
+      used_at: null,
+    });
+
+    const loaded = await store.getMagicLink(tokenHash);
+    expect(loaded?.email).toBe('legacy@example.test');
+    expect(loaded?.next_path).toBeNull();
+
+    const consumed = await store.consumeMagicLink(tokenHash, '2026-12-05T12:00:00.000Z');
+    expect(consumed?.email).toBe('legacy@example.test');
+    expect(consumed?.next_path).toBeNull();
   });
 });

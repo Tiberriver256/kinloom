@@ -59,12 +59,22 @@ const STRIPPED_NEXT_PARAMS = [
   'error_description',
 ] as const;
 
+const MAX_NEXT_PATH_LENGTH = 256;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: reject ASCII control chars in post-login redirect paths
+const NEXT_PATH_CONTROL_CHAR_RE = /[\u0000-\u001F\u007F]/;
+const SAFE_RELATIVE_NEXT_PATH_RE = /^\/(?!\/)/;
+
 export function sanitizeNextPath(rawNext: string | null | undefined): string {
-  if (!rawNext) {
+  if (!rawNext || NEXT_PATH_CONTROL_CHAR_RE.test(rawNext)) {
     return '/';
   }
   const trimmed = rawNext.trim();
-  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\')) {
+  if (
+    trimmed.length === 0 ||
+    trimmed.length > MAX_NEXT_PATH_LENGTH ||
+    !SAFE_RELATIVE_NEXT_PATH_RE.test(trimmed) ||
+    trimmed.includes('\\')
+  ) {
     return '/';
   }
   try {
@@ -84,7 +94,15 @@ export function sanitizeNextPath(rawNext: string | null | undefined): string {
       parsed.searchParams.delete(key);
     }
     const sanitized = `${parsed.pathname}${parsed.search}${parsed.hash}`;
-    return sanitized.startsWith('/') && !sanitized.startsWith('//') ? sanitized : '/';
+    if (
+      sanitized.length > MAX_NEXT_PATH_LENGTH ||
+      !SAFE_RELATIVE_NEXT_PATH_RE.test(sanitized) ||
+      NEXT_PATH_CONTROL_CHAR_RE.test(sanitized) ||
+      sanitized.includes('\\')
+    ) {
+      return '/';
+    }
+    return sanitized;
   } catch {
     return '/';
   }
@@ -355,6 +373,9 @@ export class AuthService {
     const rawToken = randomBase64Url(32);
     const tokenHash = await sha256Hex(rawToken);
 
+    const safeNext = sanitizeNextPath(params.nextPath);
+    const storedNextPath = safeNext !== '/' ? safeNext : null;
+
     // Constant 202 response prevents email enumeration: record a pre-consumed marker row so rate limiting
     // persists identically for unenrolled addresses, without sending mail or issuing a usable token.
     if (!existingUser && !isBootstrap && !activeInviteToken) {
@@ -362,6 +383,7 @@ export class AuthService {
         token_hash: tokenHash,
         email: parsedEmail,
         invite_token: null,
+        next_path: null,
         expires_at: expiresAt,
         used_at: nowIso,
       });
@@ -372,11 +394,10 @@ export class AuthService {
       token_hash: tokenHash,
       email: parsedEmail,
       invite_token: activeInviteToken,
+      next_path: storedNextPath,
       expires_at: expiresAt,
       used_at: null,
     });
-
-    const safeNext = sanitizeNextPath(params.nextPath);
     const verifyUrl = new URL(params.verifyBaseUrl);
     verifyUrl.searchParams.set('token', rawToken);
     if (safeNext !== '/') {
@@ -404,7 +425,9 @@ export class AuthService {
     return { sent: true };
   }
 
-  async verifyMagicLink(params: { rawToken: string }): Promise<{ user: UserRecord; autoEnrolled: boolean }> {
+  async verifyMagicLink(params: {
+    rawToken: string;
+  }): Promise<{ user: UserRecord; autoEnrolled: boolean; nextPath: string | null }> {
     const trimmed = params.rawToken.trim();
     if (trimmed.length < 8) {
       throw new KinloomHttpError(400, 'TOKEN_INVALID_OR_EXPIRED', 'Sign-in link is invalid.', {
@@ -436,11 +459,16 @@ export class AuthService {
       });
     }
 
-    return this.resolveOrEnrollUser({
+    const resolved = await this.resolveOrEnrollUser({
       email: consumed.email,
       displayName: defaultDisplayNameForEmail(consumed.email),
       inviteToken: consumed.invite_token,
     });
+    const sanitizedStoredNext = consumed.next_path ? sanitizeNextPath(consumed.next_path) : null;
+    return {
+      ...resolved,
+      nextPath: sanitizedStoredNext && sanitizedStoredNext !== '/' ? sanitizedStoredNext : null,
+    };
   }
 
   async getOnboardingSession(principal: CallerPrincipal): Promise<OnboardingSessionResponse> {

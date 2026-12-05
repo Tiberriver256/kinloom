@@ -5,11 +5,12 @@ import {
 } from './runtimeConfigStore.js';
 
 const verifiedRevisionsChangesetColumnsDbs = new WeakSet<D1Database>();
+const verifiedMagicLinksNextPathColumnDbs = new WeakSet<D1Database>();
 
 /**
  * Idempotent core D1 schema statements for zero-config first-boot provisioning
  * (used by 1-click "Deploy to Cloudflare" deployments before manual `kinloom migrate`).
- * Mirrors canonical migrations `0001_initial.sql` through `0011_revision_batches.sql`.
+ * Mirrors canonical migrations `0001_initial.sql` through `0012_magic_link_next_path.sql`.
  */
 export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
   // 0001_initial.sql — core tables (+ 0011_revision_batches.sql additive columns on revisions)
@@ -76,6 +77,7 @@ export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
     token_hash TEXT PRIMARY KEY,
     email TEXT NOT NULL,
     invite_token TEXT,
+    next_path TEXT,
     expires_at TEXT NOT NULL,
     used_at TEXT
   )`,
@@ -363,6 +365,38 @@ export async function ensureRevisionsChangesetColumns(db: D1Database): Promise<b
 }
 
 /**
+ * Idempotently ensures additive `next_path` column exists on `magic_links`
+ * for sites upgrading from pre-`0012_magic_link_next_path.sql` schemas.
+ */
+export async function ensureMagicLinksNextPathColumn(db: D1Database): Promise<boolean> {
+  if (verifiedMagicLinksNextPathColumnDbs.has(db)) {
+    return true;
+  }
+  try {
+    const info = await db.prepare('PRAGMA table_info(magic_links)').all<{ name?: unknown }>();
+    const rows = Array.isArray(info.results) ? info.results : [];
+    if (rows.length === 0) {
+      return false;
+    }
+    const hasNextPath = rows.some((col) => col.name === 'next_path');
+    if (!hasNextPath) {
+      try {
+        await db.prepare('ALTER TABLE magic_links ADD COLUMN next_path TEXT').run();
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        if (!msg.toLowerCase().includes('duplicate column name')) {
+          return false;
+        }
+      }
+    }
+    verifiedMagicLinksNextPathColumnDbs.add(db);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Idempotently ensures core Kinloom D1 tables exist on first boot.
  * Fast-paths with a single sqlite_master lookup when already provisioned.
  */
@@ -376,6 +410,7 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
   if (Number(existing?.cnt ?? 0) >= 4) {
     await ensureSiteUpdateCheckpointsWorkerVersionColumn(db);
     await ensureRevisionsChangesetColumns(db);
+    await ensureMagicLinksNextPathColumn(db);
     return { bootstrapped: false, statementsExecuted: 0 };
   }
 
@@ -384,5 +419,6 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
   }
   await ensureSiteUpdateCheckpointsWorkerVersionColumn(db);
   await ensureRevisionsChangesetColumns(db);
+  await ensureMagicLinksNextPathColumn(db);
   return { bootstrapped: true, statementsExecuted: CORE_BOOTSTRAP_STATEMENTS.length };
 }

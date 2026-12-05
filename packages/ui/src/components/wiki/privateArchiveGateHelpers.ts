@@ -26,12 +26,81 @@ export function resolveInviteRouteContext(
     inviteToken === undefined && typeof window !== 'undefined'
       ? parseInviteRoutePath(window.location.pathname, window.location.search)
       : null;
+  const windowQueryNext =
+    inviteNextPath === undefined && !windowInviteRoute && typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get('next')
+      : null;
   const resolvedInviteToken = inviteToken ?? windowInviteRoute?.token ?? null;
   const resolvedNextPath =
     inviteNextPath !== undefined
       ? sanitizeUiNextPath(inviteNextPath)
-      : (windowInviteRoute?.nextPath ?? undefined);
+      : windowInviteRoute?.nextPath !== undefined
+        ? windowInviteRoute.nextPath
+        : windowQueryNext !== null
+          ? sanitizeUiNextPath(windowQueryNext)
+          : undefined;
   return { resolvedInviteToken, resolvedNextPath };
+}
+
+/**
+ * Zero-oracle route-class copy for unauthenticated private-archive sign-in gates.
+ * Maps a sanitized `?next=` path (or current pathname) strictly to static route-class copy
+ * without ever interpolating raw URL slugs or querying archive data while unauthenticated.
+ */
+export function resolvePrivateGateDestinationCopy(
+  rawNextPath: string | null | undefined,
+  siteTitle: string
+): string | null {
+  const safeNext = sanitizeUiNextPath(rawNextPath);
+  if (safeNext === '/') {
+    return null;
+  }
+  let pathname: string;
+  try {
+    pathname = new URL(safeNext, 'https://kinloom.local').pathname;
+  } catch {
+    return null;
+  }
+  const normalizedTitle = siteTitle.trim();
+  if (pathname.startsWith('/person/')) {
+    return normalizedTitle
+      ? `Sign in to view this family member's page in ${normalizedTitle}`
+      : "Sign in to view this family member's page";
+  }
+  if (pathname.startsWith('/stories/') || pathname.startsWith('/story/')) {
+    return 'Sign in to read this family story';
+  }
+  if (pathname === '/stories') {
+    return 'Sign in to read family stories';
+  }
+  if (pathname === '/changes' || pathname.startsWith('/changes/')) {
+    return 'Sign in to view Recent Changes';
+  }
+  if (pathname.startsWith('/place/')) {
+    return 'Sign in to view this family place';
+  }
+  if (pathname === '/places') {
+    return 'Sign in to explore family places';
+  }
+  if (pathname === '/tree' || pathname.startsWith('/tree/')) {
+    return 'Sign in to explore the family tree';
+  }
+  if (pathname === '/time' || pathname.startsWith('/time/')) {
+    return 'Sign in to explore the family timeline';
+  }
+  if (pathname === '/map' || pathname.startsWith('/map/')) {
+    return 'Sign in to explore the family map';
+  }
+  if (pathname === '/kinship' || pathname.startsWith('/kinship/')) {
+    return 'Sign in to explore family relationships';
+  }
+  if (pathname === '/evidence' || pathname.startsWith('/evidence/')) {
+    return 'Sign in to review family sources and evidence';
+  }
+  if (pathname === '/admin' || pathname.startsWith('/admin/')) {
+    return 'Sign in to open archive administration';
+  }
+  return null;
 }
 
 export function resolveGateLeadCopy(

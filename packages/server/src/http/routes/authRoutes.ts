@@ -316,7 +316,8 @@ export function createAuthRouteHandler(deps: AuthRouteHandlerDeps): HttpRouteHan
       const rawToken = url.searchParams.get('token') ?? '';
       const nextPath = sanitizeNextPath(url.searchParams.get('next'));
       try {
-        const { user } = await authService.verifyMagicLink({ rawToken });
+        const { user, nextPath: persistedNextPath } = await authService.verifyMagicLink({ rawToken });
+        const redirectNextPath = persistedNextPath ?? nextPath;
         const sessionToken = await signSessionToken({
           secret: sessionSecret,
           clock,
@@ -328,7 +329,7 @@ export function createAuthRouteHandler(deps: AuthRouteHandlerDeps): HttpRouteHan
             role: user.role,
           },
         });
-        return redirectResponse(nextPath, [
+        return redirectResponse(redirectNextPath, [
           serializeSetCookie({
             name: getSessionCookieName(isSecure),
             value: sessionToken,

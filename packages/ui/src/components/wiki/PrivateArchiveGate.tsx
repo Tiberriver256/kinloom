@@ -4,7 +4,7 @@ import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { cx } from '../../lib/cx.js';
 import { KinloomFooter, KinloomMark } from '../KinloomFooter.js';
 import { AuthSignInFlow, type AuthSignInFlowProps } from './AuthSignInFlow.js';
-import { type AuthUrlError, consumeAuthErrorFromWindow } from './authErrorCopy.js';
+import { type AuthUrlError, consumeAuthErrorFromWindow, getCleanNextPath } from './authErrorCopy.js';
 import {
   buildGuestPreviewUrl,
   defaultStartGuestPreview,
@@ -13,6 +13,7 @@ import {
   formatGuestPassCaption,
   resolveGateLeadCopy,
   resolveInviteRouteContext,
+  resolvePrivateGateDestinationCopy,
   useInvitePreview,
 } from './privateArchiveGateHelpers.js';
 import wikiAuthStyles from './WikiAuth.module.css';
@@ -124,7 +125,11 @@ export const PrivateArchiveGate: React.FC<PrivateArchiveGateProps> = ({
   }, [isActiveInvite, siteConfig.site.title]);
 
   const canSignInWithGoogle = Boolean(authProviders.google && dataSource.getGoogleSignInUrl?.('/'));
-  const leadCopy = resolveGateLeadCopy(isActiveInvite, canSignInWithGoogle, authProviders.magicLink);
+  const destinationCopy = !isActiveInvite
+    ? resolvePrivateGateDestinationCopy(resolvedNextPath ?? getCleanNextPath(), siteConfig.site.title)
+    : null;
+  const leadCopy =
+    destinationCopy ?? resolveGateLeadCopy(isActiveInvite, canSignInWithGoogle, authProviders.magicLink);
   const guestCaption = formatGuestPassCaption(isActiveInvite, invitePreview?.expires_at);
 
   const handleGuestPreview = (token: string): void => {
