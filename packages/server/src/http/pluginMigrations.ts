@@ -30,6 +30,12 @@ export const FORBIDDEN_PLUGIN_CORE_TABLES: ReadonlySet<string> = new Set([
   'd1_migrations',
   'plugin_migrations',
   'steward_reviews',
+  'user_onboarding_state',
+  'site_update_policy',
+  'site_update_checkpoints',
+  'site_update_runs',
+  'site_runtime_config',
+  'revision_batches',
 ]);
 
 const FORBIDDEN_SQL_DIRECTIVES: ReadonlySet<string> = new Set([

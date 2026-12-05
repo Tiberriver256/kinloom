@@ -3,7 +3,9 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   asBatchId,
+  asRevisionId,
   type BatchSubmission,
+  type ChangeKind,
   type EntityPayload,
   type Place,
   type RawEvent,
@@ -13,6 +15,7 @@ import {
 import {
   BundleReadService,
   createInMemoryServerPorts,
+  KinloomHttpError,
   readStreamToBytes,
   WikiWriteService,
 } from '@kinloom/server';
@@ -31,6 +34,10 @@ const THIS_DIR = dirname(fileURLToPath(import.meta.url));
 const INITIAL_MIGRATION_SQL = readFileSync(resolve(THIS_DIR, '../migrations/0001_initial.sql'), 'utf8');
 const STEWARD_REVIEWS_MIGRATION_SQL = readFileSync(
   resolve(THIS_DIR, '../migrations/0007_steward_reviews.sql'),
+  'utf8'
+);
+const REVISION_BATCHES_MIGRATION_SQL = readFileSync(
+  resolve(THIS_DIR, '../migrations/0011_revision_batches.sql'),
   'utf8'
 );
 const REPO_DIFF_SEED = 20261128;
@@ -159,6 +166,7 @@ describe('Differential: InMemoryArchiveRepository vs Cloudflare D1 + R2 (Minifla
       const bucket = (await mf.getR2Bucket('MEDIA_BUCKET')) as unknown as R2Bucket;
       await applySqlScript(db, INITIAL_MIGRATION_SQL);
       await applySqlScript(db, STEWARD_REVIEWS_MIGRATION_SQL);
+      await applySqlScript(db, REVISION_BATCHES_MIGRATION_SQL);
 
       const siteConfig = createSyntheticSiteConfig();
 
@@ -171,6 +179,7 @@ describe('Differential: InMemoryArchiveRepository vs Cloudflare D1 + R2 (Minifla
       for (const ops of sequences) {
         runCounter += 1;
         await db.batch([
+          db.prepare('DELETE FROM revision_batches'),
           db.prepare('DELETE FROM steward_reviews'),
           db.prepare('DELETE FROM revisions'),
           db.prepare('DELETE FROM entities'),
@@ -530,6 +539,319 @@ describe('Differential: InMemoryArchiveRepository vs Cloudflare D1 + R2 (Minifla
           expect(JSON.parse(d1Text)).toEqual(JSON.parse(memText));
         }
       }
+    } finally {
+      await mf.dispose();
+    }
+  }, 30_000);
+
+  it('maintains 0011 revision_batches parity: duplicate batch_id, invalid change_kind, revert, listRevisionBatchesByIds, digest-metadata cascade, standalone override, and legacy fallback', async () => {
+    const mf = new Miniflare({
+      modules: true,
+      script: 'export default { fetch() { return new Response("ok"); } };',
+      d1Databases: {
+        DB_0011: 'kinloom-diff-0011-db',
+        DB_LEGACY: 'kinloom-diff-legacy-db',
+      },
+    });
+
+    try {
+      const db = (await mf.getD1Database('DB_0011')) as unknown as D1Database;
+      await applySqlScript(db, INITIAL_MIGRATION_SQL);
+      await applySqlScript(db, STEWARD_REVIEWS_MIGRATION_SQL);
+      await applySqlScript(db, REVISION_BATCHES_MIGRATION_SQL);
+
+      const siteConfig = createSyntheticSiteConfig();
+      const memPorts = createInMemoryServerPorts(siteConfig);
+      const memRepo = memPorts.repository;
+      const d1Repo = new D1ArchiveRepository(db);
+
+      const author = {
+        author_id: 'usr_diff',
+        author_name: 'Differential Tester',
+        author_type: 'human' as const,
+      };
+      const t1 = '2026-06-01T10:00:00.000Z';
+      const t2 = '2026-06-02T10:00:00.000Z';
+      const t3 = '2026-06-03T10:00:00.000Z';
+      const t4 = '2026-06-04T10:00:00.000Z';
+
+      const person1 = makePerson(1, 1860, false, 'Alder');
+      const person2 = makePerson(2, 1864, false, 'Birch');
+      const place1 = makePlace(1);
+
+      // 1. Grouped chunked batches (batch_group_id) with revision_count = operations.length
+      const chunk1Params = {
+        batch_id: asBatchId('batch_grp_1'),
+        author,
+        nowIso: t1,
+        batchMetadata: {
+          batch_group_id: 'grp_sync_1',
+          change_kind: 'addition' as const,
+          title: 'Added Alder and Birch founders',
+          notes: 'Part 1 of 2',
+          include_in_digest: true,
+        },
+        operations: [
+          {
+            entity_type: 'person' as const,
+            entity_id: person1.id,
+            action: 'create' as const,
+            expected_parent_revision_id: null,
+            summary: 'addition: Added Alder and Birch founders',
+            has_primary_source: true,
+            before_json: null,
+            after_json: person1 as unknown as EntityPayload,
+          },
+          {
+            entity_type: 'person' as const,
+            entity_id: person2.id,
+            action: 'create' as const,
+            expected_parent_revision_id: null,
+            summary: 'addition: Added Alder and Birch founders',
+            has_primary_source: true,
+            before_json: null,
+            after_json: person2 as unknown as EntityPayload,
+          },
+        ],
+      };
+
+      const memC1 = await memRepo.commitAtomicMutations(chunk1Params);
+      const d1C1 = await d1Repo.commitAtomicMutations(chunk1Params);
+      expect(memC1.kind).toBe('committed');
+      expect(d1C1.kind).toBe('committed');
+      if (memC1.kind === 'committed' && d1C1.kind === 'committed') {
+        expect(d1C1.revisions).toEqual(memC1.revisions);
+        expect(d1C1.revisions[0]?.change_kind).toBe('addition');
+        expect(d1C1.revisions[0]?.include_in_digest).toBe(true);
+      }
+
+      const chunk2Params = {
+        batch_id: asBatchId('batch_grp_2'),
+        author,
+        nowIso: t2,
+        batchMetadata: {
+          batch_group_id: 'grp_sync_1',
+          change_kind: 'addition' as const,
+          title: 'Added Alder and Birch founders',
+          notes: 'Part 2 of 2',
+          include_in_digest: true,
+        },
+        operations: [
+          {
+            entity_type: 'place' as const,
+            entity_id: place1.id,
+            action: 'create' as const,
+            expected_parent_revision_id: null,
+            summary: 'addition: Added Alder and Birch founders',
+            has_primary_source: true,
+            before_json: null,
+            after_json: place1 as unknown as EntityPayload,
+          },
+        ],
+      };
+      await memRepo.commitAtomicMutations(chunk2Params);
+      await d1Repo.commitAtomicMutations(chunk2Params);
+
+      // 2. Duplicate batch_id -> 409 DUPLICATE_BATCH_ID (never optimistic-lock conflict)
+      const dupParams = {
+        batch_id: asBatchId('batch_grp_1'),
+        author,
+        nowIso: t2,
+        batchMetadata: {
+          change_kind: 'research' as const,
+          title: 'Duplicate batch id attempt',
+          include_in_digest: true,
+        },
+        operations: [
+          {
+            entity_type: 'source' as const,
+            entity_id: 'src_dup_1',
+            action: 'create' as const,
+            expected_parent_revision_id: null,
+            summary: 'research: Duplicate batch id attempt',
+            has_primary_source: true,
+            before_json: null,
+            after_json: makeSource(1) as unknown as EntityPayload,
+          },
+        ],
+      };
+      await expect(memRepo.commitAtomicMutations(dupParams)).rejects.toMatchObject({
+        status: 409,
+        code: 'DUPLICATE_BATCH_ID',
+      });
+      await expect(d1Repo.commitAtomicMutations(dupParams)).rejects.toMatchObject({
+        status: 409,
+        code: 'DUPLICATE_BATCH_ID',
+      });
+
+      // 3. Invalid change_kind -> 400 VALIDATION_ERROR (never optimistic-lock conflict)
+      const invalidKindParams = {
+        batch_id: asBatchId('batch_bad_kind'),
+        author,
+        nowIso: t2,
+        batchMetadata: {
+          change_kind: 'bogus_kind' as unknown as ChangeKind,
+          title: 'Invalid kind test',
+          include_in_digest: true,
+        },
+        operations: [
+          {
+            entity_type: 'source' as const,
+            entity_id: 'src_bad_1',
+            action: 'create' as const,
+            expected_parent_revision_id: null,
+            summary: 'Invalid kind test',
+            has_primary_source: true,
+            before_json: null,
+            after_json: makeSource(2) as unknown as EntityPayload,
+          },
+        ],
+      };
+      await expect(memRepo.commitAtomicMutations(invalidKindParams)).rejects.toMatchObject({
+        status: 400,
+        code: 'VALIDATION_ERROR',
+      });
+      await expect(d1Repo.commitAtomicMutations(invalidKindParams)).rejects.toMatchObject({
+        status: 400,
+        code: 'VALIDATION_ERROR',
+      });
+
+      // 4. Standalone revision (batch_id = null) with explicit change_kind/include_in_digest
+      const standaloneParams = {
+        batch_id: null,
+        author,
+        nowIso: t3,
+        operations: [
+          {
+            entity_type: 'person' as const,
+            entity_id: person1.id,
+            action: 'update' as const,
+            expected_parent_revision_id: asRevisionId(1),
+            summary: 'Corrected birth date for Alder1',
+            has_primary_source: true,
+            change_kind: 'fix' as const,
+            include_in_digest: true,
+            before_json: person1 as unknown as EntityPayload,
+            after_json: { ...person1, birth_edtf: '1860-04-11' } as unknown as EntityPayload,
+          },
+        ],
+      };
+      const memStandalone = await memRepo.commitAtomicMutations(standaloneParams);
+      const d1Standalone = await d1Repo.commitAtomicMutations(standaloneParams);
+      expect(memStandalone.kind).toBe('committed');
+      expect(d1Standalone.kind).toBe('committed');
+      const standaloneRevId =
+        d1Standalone.kind === 'committed'
+          ? asRevisionId(d1Standalone.revisions[0]!.revision_id)
+          : asRevisionId(0);
+
+      // 5. listRevisionBatchesByIds parity
+      const memBatches = await memRepo.listRevisionBatchesByIds!(['batch_grp_1', 'batch_grp_2', 'missing']);
+      const d1Batches = await d1Repo.listRevisionBatchesByIds!(['batch_grp_1', 'batch_grp_2', 'missing']);
+      expect(Object.fromEntries(d1Batches)).toEqual(Object.fromEntries(memBatches));
+      expect(d1Batches.get('batch_grp_1')?.revision_count).toBe(2);
+      expect(d1Batches.get('batch_grp_2')?.revision_count).toBe(1);
+
+      // 6. updateRevisionBatchDigestMetadata cascades across sibling batch_group_id rows
+      const memUpdated = await memRepo.updateRevisionBatchDigestMetadata!(
+        asBatchId('batch_grp_1'),
+        { change_kind: 'research', title: 'Updated grouped title', include_in_digest: false },
+        'admin@example.test',
+        t4
+      );
+      const d1Updated = await d1Repo.updateRevisionBatchDigestMetadata!(
+        asBatchId('batch_grp_1'),
+        { change_kind: 'research', title: 'Updated grouped title', include_in_digest: false },
+        'admin@example.test',
+        t4
+      );
+      expect(d1Updated).toEqual(memUpdated);
+
+      const memAfterCascade = await memRepo.listRevisionBatchesByIds!(['batch_grp_1', 'batch_grp_2']);
+      const d1AfterCascade = await d1Repo.listRevisionBatchesByIds!(['batch_grp_1', 'batch_grp_2']);
+      expect(Object.fromEntries(d1AfterCascade)).toEqual(Object.fromEntries(memAfterCascade));
+      expect(d1AfterCascade.get('batch_grp_2')?.title).toBe('Updated grouped title');
+      expect(d1AfterCascade.get('batch_grp_2')?.change_kind).toBe('research');
+      expect(d1AfterCascade.get('batch_grp_2')?.include_in_digest).toBe(false);
+      expect(d1AfterCascade.get('batch_grp_2')?.updated_by).toBe('admin@example.test');
+
+      // 7. upsertStandaloneRevisionDigestOverride writes companion rev_<id> row without mutating revisions
+      const memOverride = await memRepo.upsertStandaloneRevisionDigestOverride!(
+        standaloneRevId,
+        { change_kind: 'chore', include_in_digest: false },
+        'admin@example.test',
+        t4
+      );
+      const d1Override = await d1Repo.upsertStandaloneRevisionDigestOverride!(
+        standaloneRevId,
+        { change_kind: 'chore', include_in_digest: false },
+        'admin@example.test',
+        t4
+      );
+      expect(d1Override).toEqual(memOverride);
+      expect(d1Override?.batch_id).toBe(`rev_${standaloneRevId}`);
+      // Original revisions row remains strictly append-only (still 'fix' / true)
+      const d1RevAfterOverride = await d1Repo.getRevisionById(standaloneRevId);
+      const memRevAfterOverride = await memRepo.getRevisionById(standaloneRevId);
+      expect(d1RevAfterOverride?.change_kind).toBe('fix');
+      expect(memRevAfterOverride?.change_kind).toBe('fix');
+
+      // 8. markBatchReverted parity (including no-op on unknown/pre-0011 batch)
+      await memRepo.markBatchReverted!(asBatchId('batch_grp_1'), t4);
+      await d1Repo.markBatchReverted!(asBatchId('batch_grp_1'), t4);
+      await memRepo.markBatchReverted!(asBatchId('pre_0011_batch'), t4);
+      await d1Repo.markBatchReverted!(asBatchId('pre_0011_batch'), t4);
+      const memAfterRevert = await memRepo.listRevisionBatchesByIds!(['batch_grp_1']);
+      const d1AfterRevert = await d1Repo.listRevisionBatchesByIds!(['batch_grp_1']);
+      expect(d1AfterRevert.get('batch_grp_1')?.reverted_at).toBe(t4);
+      expect(d1AfterRevert.get('batch_grp_1')).toEqual(memAfterRevert.get('batch_grp_1'));
+
+      // 9. listRevisions filters: change_kind, from, to
+      const memFix = await memRepo.listRevisions({ change_kind: 'fix' });
+      const d1Fix = await d1Repo.listRevisions({ change_kind: 'fix' });
+      expect(d1Fix.items.map((r) => r.revision_id)).toEqual(memFix.items.map((r) => r.revision_id));
+      expect(d1Fix.items).toHaveLength(1);
+
+      const memWindow = await memRepo.listRevisions({ from: t2, to: t3 });
+      const d1Window = await d1Repo.listRevisions({ from: t2, to: t3 });
+      expect(d1Window.items.map((r) => r.revision_id)).toEqual(memWindow.items.map((r) => r.revision_id));
+      expect(d1Window.items).toHaveLength(2);
+
+      // 10. Pre-0011 legacy D1 schema fallback (reads + writes succeed without 500s)
+      const legacyDb = (await mf.getD1Database('DB_LEGACY')) as unknown as D1Database;
+      await applySqlScript(legacyDb, INITIAL_MIGRATION_SQL);
+      await applySqlScript(legacyDb, STEWARD_REVIEWS_MIGRATION_SQL);
+      const legacyRepo = new D1ArchiveRepository(legacyDb);
+
+      const legacyCommit = await legacyRepo.commitAtomicMutations(chunk1Params);
+      expect(legacyCommit.kind).toBe('committed');
+      const legacyList = await legacyRepo.listRevisions({ limit: 10 });
+      expect(legacyList.items).toHaveLength(2);
+      expect((await legacyRepo.listRevisionBatchesByIds!(['batch_grp_1'])).size).toBe(0);
+      expect(await legacyRepo.listRevisions({ change_kind: 'addition' })).toEqual({
+        items: [],
+        next_cursor: null,
+      });
+      expect(
+        await legacyRepo.updateRevisionBatchDigestMetadata!(
+          asBatchId('batch_grp_1'),
+          { title: 'No-op' },
+          'admin@example.test',
+          t4
+        )
+      ).toBeNull();
+      expect(
+        await legacyRepo.upsertStandaloneRevisionDigestOverride!(
+          asRevisionId(1),
+          { include_in_digest: false },
+          'admin@example.test',
+          t4
+        )
+      ).toBeNull();
+      await expect(legacyRepo.markBatchReverted!(asBatchId('batch_grp_1'), t4)).resolves.toBeUndefined();
+
+      // Suppress unused import check if KinloomHttpError is only referenced structurally
+      expect(KinloomHttpError).toBeDefined();
     } finally {
       await mf.dispose();
     }

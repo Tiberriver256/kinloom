@@ -6,15 +6,18 @@ import {
   AuthorTypeSchema,
   asRevisionId,
   asSha256Hex,
+  ChangeKindSchema,
   type EntityPayload,
   type EntityType,
   EntityTypeSchema,
   type InviteRecord,
+  isChangeKind,
   type KinshipEdge,
   type MagicLinkRecord,
   parseEntityPayload,
   type RevisionAction,
   RevisionActionSchema,
+  type RevisionBatchMeta,
   type RevisionRecord,
   type StewardReviewStamp,
   type StewardReviewTargetKind,
@@ -78,6 +81,8 @@ export interface RawDbRevisionRow {
   author_type: string;
   summary: string;
   has_primary_source: number;
+  change_kind?: string | null;
+  include_in_digest?: number | null;
   before_json: string | null;
   after_json: string | null;
   created_at: string;
@@ -87,6 +92,23 @@ export interface RawDbRevisionRow {
   review_reviewer_name?: string | null;
   review_note?: string | null;
   review_reviewed_at?: string | null;
+}
+
+export interface RawDbRevisionBatchRow {
+  batch_id: string;
+  batch_group_id: string | null;
+  change_kind: string;
+  title: string;
+  notes: string | null;
+  include_in_digest: number;
+  revision_count: number;
+  author_id: string;
+  author_name: string;
+  author_type: string;
+  reverted_at: string | null;
+  updated_at: string | null;
+  updated_by: string | null;
+  created_at: string;
 }
 
 export interface RawDbTalkRow {
@@ -347,6 +369,8 @@ export function parseDbRevisionRow(raw: unknown): RawDbRevisionRow {
     author_type: expectString(raw, 'author_type'),
     summary: expectString(raw, 'summary'),
     has_primary_source: expectNumber(raw, 'has_primary_source'),
+    change_kind: expectNullableString(raw, 'change_kind'),
+    include_in_digest: expectNullableNumber(raw, 'include_in_digest'),
     before_json: expectNullableString(raw, 'before_json'),
     after_json: expectNullableString(raw, 'after_json'),
     created_at: expectString(raw, 'created_at'),
@@ -356,6 +380,28 @@ export function parseDbRevisionRow(raw: unknown): RawDbRevisionRow {
     review_reviewer_name: expectNullableString(raw, 'review_reviewer_name'),
     review_note: expectNullableString(raw, 'review_note'),
     review_reviewed_at: expectNullableString(raw, 'review_reviewed_at'),
+  };
+}
+
+export function parseDbRevisionBatchRow(raw: unknown): RawDbRevisionBatchRow {
+  if (!isRecord(raw)) {
+    throw new Error('Expected D1 revision_batches row object.');
+  }
+  return {
+    batch_id: expectString(raw, 'batch_id'),
+    batch_group_id: expectNullableString(raw, 'batch_group_id'),
+    change_kind: expectString(raw, 'change_kind'),
+    title: expectString(raw, 'title'),
+    notes: expectNullableString(raw, 'notes'),
+    include_in_digest: expectNumber(raw, 'include_in_digest'),
+    revision_count: expectNumber(raw, 'revision_count'),
+    author_id: expectString(raw, 'author_id'),
+    author_name: expectString(raw, 'author_name'),
+    author_type: expectString(raw, 'author_type'),
+    reverted_at: expectNullableString(raw, 'reverted_at'),
+    updated_at: expectNullableString(raw, 'updated_at'),
+    updated_by: expectNullableString(raw, 'updated_by'),
+    created_at: expectString(raw, 'created_at'),
   };
 }
 
@@ -539,6 +585,16 @@ export function mapRevisionRow(row: RawDbRevisionRow): RevisionRecord {
   const authorType = AUTHOR_TYPES.has(row.author_type as AuthorType)
     ? (row.author_type as AuthorType)
     : AuthorTypeSchema.parse(row.author_type);
+  const changeKind =
+    row.change_kind !== null && row.change_kind !== undefined
+      ? isChangeKind(row.change_kind)
+        ? row.change_kind
+        : ChangeKindSchema.parse(row.change_kind)
+      : null;
+  const includeInDigest =
+    row.include_in_digest !== null && row.include_in_digest !== undefined
+      ? row.include_in_digest !== 0
+      : null;
   const review = mapJoinedStewardReview(row);
   return {
     revision_id: asRevisionId(row.revision_id),
@@ -553,10 +609,37 @@ export function mapRevisionRow(row: RawDbRevisionRow): RevisionRecord {
     author_type: authorType,
     summary: row.summary,
     has_primary_source: row.has_primary_source !== 0,
+    ...(changeKind !== null ? { change_kind: changeKind } : {}),
+    ...(includeInDigest !== null ? { include_in_digest: includeInDigest } : {}),
     before_json: row.before_json !== null ? parseJsonObject(row.before_json) : null,
     after_json: row.after_json !== null ? parseJsonObject(row.after_json) : null,
     created_at: row.created_at,
     ...(review ? { review } : {}),
+  };
+}
+
+export function mapRevisionBatchRow(row: RawDbRevisionBatchRow): RevisionBatchMeta {
+  const changeKind = isChangeKind(row.change_kind)
+    ? row.change_kind
+    : ChangeKindSchema.parse(row.change_kind);
+  const authorType = AUTHOR_TYPES.has(row.author_type as AuthorType)
+    ? (row.author_type as AuthorType)
+    : AuthorTypeSchema.parse(row.author_type);
+  return {
+    batch_id: row.batch_id,
+    batch_group_id: row.batch_group_id,
+    change_kind: changeKind,
+    title: row.title,
+    notes: row.notes,
+    include_in_digest: row.include_in_digest !== 0,
+    revision_count: row.revision_count,
+    author_id: row.author_id,
+    author_name: row.author_name,
+    author_type: authorType,
+    reverted_at: row.reverted_at,
+    updated_at: row.updated_at,
+    updated_by: row.updated_by,
+    created_at: row.created_at,
   };
 }
 

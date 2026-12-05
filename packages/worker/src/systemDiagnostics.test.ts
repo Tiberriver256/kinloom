@@ -39,6 +39,7 @@ const MIGRATION_0007 = readFileSync(resolve(THIS_DIR, '../migrations/0007_stewar
 const MIGRATION_0008 = readFileSync(resolve(THIS_DIR, '../migrations/0008_user_onboarding.sql'), 'utf8');
 const MIGRATION_0009 = readFileSync(resolve(THIS_DIR, '../migrations/0009_site_updates.sql'), 'utf8');
 const MIGRATION_0010 = readFileSync(resolve(THIS_DIR, '../migrations/0010_site_update_runtime.sql'), 'utf8');
+const MIGRATION_0011 = readFileSync(resolve(THIS_DIR, '../migrations/0011_revision_batches.sql'), 'utf8');
 
 async function applySqlScript(db: D1Database, sqlScript: string): Promise<void> {
   const withoutComments = sqlScript
@@ -111,11 +112,14 @@ describe('Cloudflare Worker GET /api/admin/system diagnostics (Miniflare D1/R2)'
     await applySqlScript(emptyDb, MIGRATION_0010);
     expect(await probeD1SchemaMigrationLevel(emptyDb)).toBe('0010_site_update_runtime.sql');
 
+    await applySqlScript(emptyDb, MIGRATION_0011);
+    expect(await probeD1SchemaMigrationLevel(emptyDb)).toBe('0011_revision_batches.sql');
+
     await emptyDb
       .prepare('CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL)')
       .run();
     // Empty d1_migrations ledger falls back cleanly to sqlite_master inspection
-    expect(await probeD1SchemaMigrationLevel(emptyDb)).toBe('0010_site_update_runtime.sql');
+    expect(await probeD1SchemaMigrationLevel(emptyDb)).toBe('0011_revision_batches.sql');
 
     await emptyDb
       .prepare("INSERT INTO d1_migrations (name) VALUES ('0003_pronunciation_provenance.sql')")

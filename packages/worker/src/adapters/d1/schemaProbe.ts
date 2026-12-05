@@ -19,7 +19,7 @@ export async function probeD1SchemaMigrationLevel(db: D1Database): Promise<strin
   try {
     const tablesRes = await db
       .prepare(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('entities', 'pronunciation_lexicon', 'plugin_settings', 'plugin_setting_secrets', 'page_visit_daily', 'observability_cache_daily', 'plugin_migrations', 'steward_reviews', 'user_onboarding_state', 'site_update_checkpoints', 'site_runtime_config')"
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('entities', 'pronunciation_lexicon', 'plugin_settings', 'plugin_setting_secrets', 'page_visit_daily', 'observability_cache_daily', 'plugin_migrations', 'steward_reviews', 'user_onboarding_state', 'site_update_checkpoints', 'site_runtime_config', 'revision_batches')"
       )
       .all<{ name?: unknown }>();
     const tableNames = new Set(
@@ -27,6 +27,14 @@ export async function probeD1SchemaMigrationLevel(db: D1Database): Promise<strin
         .map((row) => (typeof row.name === 'string' ? row.name : ''))
         .filter((name) => name.length > 0)
     );
+    if (tableNames.has('revision_batches')) {
+      const revColsRes = await db.prepare('PRAGMA table_info(revisions)').all<{ name?: unknown }>();
+      const hasChangeKind = revColsRes.results.some((col) => col.name === 'change_kind');
+      const hasIncludeInDigest = revColsRes.results.some((col) => col.name === 'include_in_digest');
+      if (hasChangeKind && hasIncludeInDigest) {
+        return '0011_revision_batches.sql';
+      }
+    }
     if (tableNames.has('site_runtime_config')) {
       return '0010_site_update_runtime.sql';
     }

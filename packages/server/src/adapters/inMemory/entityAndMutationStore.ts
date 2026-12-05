@@ -7,16 +7,22 @@ import {
   type Clock,
   type CommitMutationsResult,
   computeEntityDiff,
+  defaultIncludeInDigest,
   type EntityLookupKey,
   type EntityPayload,
   type EntityReadStore,
   type EntityType,
   entityLookupCompositeKey,
+  inferLegacyChangeKind,
+  isChangeKind,
   type KinshipEdge,
   type OptimisticConflictError,
   type PrivacyConfig,
   parseEntityPayload,
   type RevisionAuthor,
+  type RevisionBatchDigestMetadataPatch,
+  type RevisionBatchInput,
+  type RevisionBatchMeta,
   type RevisionId,
   type RevisionLogStore,
   type RevisionQuery,
@@ -29,6 +35,7 @@ import {
   type StoredKinshipRow,
   storedRecordToEntityPayload,
 } from '@kinloom/core';
+import { KinloomHttpError } from '../../errors.js';
 import { SystemClock } from '../systemClock.js';
 
 function entityCompositeKey(entityType: EntityType, entityId: string): string {
@@ -48,6 +55,7 @@ export class InMemoryEntityAndMutationStore
   private readonly entities = new Map<string, StoredEntityRow>();
   private readonly kinship = new Map<string, StoredKinshipRow>();
   private readonly revisions: RevisionRecord[] = [];
+  private readonly revisionBatches = new Map<string, RevisionBatchMeta>();
   private readonly stewardReviews = new Map<string, StewardReviewStamp>();
   private readonly privacyConfig?: Partial<PrivacyConfig> | undefined;
   private readonly clock: Clock;
@@ -192,7 +200,44 @@ export class InMemoryEntityAndMutationStore
     author: RevisionAuthor;
     nowIso: string;
     operations: readonly AtomicMutationOp[];
+    batchMetadata?: RevisionBatchInput;
   }): Promise<CommitMutationsResult> {
+    if (params.operations.length === 0) {
+      return {
+        kind: 'committed',
+        head_revision_id: await this.getHeadRevisionId(),
+        revisions: [],
+      };
+    }
+
+    if (params.batchMetadata !== undefined && !isChangeKind(params.batchMetadata.change_kind)) {
+      throw new KinloomHttpError(
+        400,
+        'VALIDATION_ERROR',
+        'Invalid change_kind. Expected one of: addition, story, research, fix, chore.'
+      );
+    }
+    for (const op of params.operations) {
+      if (op.change_kind !== undefined && op.change_kind !== null && !isChangeKind(op.change_kind)) {
+        throw new KinloomHttpError(
+          400,
+          'VALIDATION_ERROR',
+          'Invalid change_kind. Expected one of: addition, story, research, fix, chore.'
+        );
+      }
+    }
+    if (
+      params.batch_id !== null &&
+      params.batchMetadata !== undefined &&
+      this.revisionBatches.has(params.batch_id)
+    ) {
+      throw new KinloomHttpError(
+        409,
+        'DUPLICATE_BATCH_ID',
+        `Batch '${params.batch_id}' has already been submitted.`
+      );
+    }
+
     // Stage writes in isolated clones so any optimistic-lock conflict rolls back atomically.
     const workingEntities = new Map<string, StoredEntityRow>();
     for (const [key, row] of this.entities.entries()) {
@@ -205,6 +250,8 @@ export class InMemoryEntityAndMutationStore
     const workingRevisions = [...this.revisions];
     const stagedRevisions: RevisionRecord[] = [];
     const mutatedInBatch = new Set<string>();
+    const defaultChangeKind = params.batchMetadata?.change_kind ?? null;
+    const defaultIncludeInDigest = params.batchMetadata?.include_in_digest ?? null;
 
     let nextRevNum = (workingRevisions[workingRevisions.length - 1]?.revision_id ?? 0) + 1;
 
@@ -260,6 +307,8 @@ export class InMemoryEntityAndMutationStore
       nextRevNum += 1;
 
       const parentRevId = existing ? existing.current_revision_id : null;
+      const changeKind = op.change_kind ?? defaultChangeKind ?? null;
+      const includeInDigest = op.include_in_digest ?? defaultIncludeInDigest ?? null;
       const revRecord: RevisionRecord = {
         revision_id: assignedRevId,
         batch_id: params.batch_id,
@@ -273,6 +322,8 @@ export class InMemoryEntityAndMutationStore
         author_type: params.author.author_type,
         summary: op.summary,
         has_primary_source: op.has_primary_source,
+        ...(changeKind !== null ? { change_kind: changeKind } : {}),
+        ...(includeInDigest !== null ? { include_in_digest: includeInDigest } : {}),
         before_json: op.before_json ? structuredClone(op.before_json) : null,
         after_json: op.after_json ? structuredClone(op.after_json) : null,
         created_at: params.nowIso,
@@ -334,6 +385,25 @@ export class InMemoryEntityAndMutationStore
     }
     this.revisions.push(...stagedRevisions);
 
+    if (params.batch_id !== null && params.batchMetadata !== undefined) {
+      this.revisionBatches.set(params.batch_id, {
+        batch_id: params.batch_id,
+        batch_group_id: params.batchMetadata.batch_group_id ?? null,
+        change_kind: params.batchMetadata.change_kind,
+        title: params.batchMetadata.title,
+        notes: params.batchMetadata.notes ?? null,
+        include_in_digest: params.batchMetadata.include_in_digest,
+        revision_count: params.operations.length,
+        author_id: params.author.author_id,
+        author_name: params.author.author_name,
+        author_type: params.author.author_type,
+        reverted_at: null,
+        updated_at: null,
+        updated_by: null,
+        created_at: params.nowIso,
+      });
+    }
+
     return {
       kind: 'committed',
       head_revision_id: await this.getHeadRevisionId(),
@@ -378,6 +448,15 @@ export class InMemoryEntityAndMutationStore
       if (query.author_type && rev.author_type !== query.author_type) {
         continue;
       }
+      if (query.change_kind && rev.change_kind !== query.change_kind) {
+        continue;
+      }
+      if (query.from && rev.created_at < query.from) {
+        continue;
+      }
+      if (query.to && rev.created_at > query.to) {
+        continue;
+      }
       filtered.push(this.attachStewardReview(rev));
       if (filtered.length > limit) {
         break;
@@ -403,6 +482,140 @@ export class InMemoryEntityAndMutationStore
       .filter((r) => r.batch_id === batchId)
       .toSorted((a, b) => a.revision_id - b.revision_id)
       .map((r) => this.attachStewardReview(r));
+  }
+
+  async listRevisionBatchesByIds(
+    batchIds: readonly string[]
+  ): Promise<ReadonlyMap<string, RevisionBatchMeta>> {
+    const result = new Map<string, RevisionBatchMeta>();
+    for (const batchId of batchIds) {
+      if (!batchId || result.has(batchId)) {
+        continue;
+      }
+      const meta = this.revisionBatches.get(batchId);
+      if (meta) {
+        result.set(batchId, structuredClone(meta));
+      }
+    }
+    return result;
+  }
+
+  async updateRevisionBatchDigestMetadata(
+    batchId: BatchId,
+    patch: RevisionBatchDigestMetadataPatch,
+    actorId: string,
+    updatedAt: string
+  ): Promise<RevisionBatchMeta | null> {
+    if (patch.change_kind !== undefined && !isChangeKind(patch.change_kind)) {
+      throw new KinloomHttpError(
+        400,
+        'VALIDATION_ERROR',
+        'Invalid change_kind. Expected one of: addition, story, research, fix, chore.'
+      );
+    }
+
+    const existing = this.revisionBatches.get(batchId);
+    if (!existing) {
+      return null;
+    }
+
+    const nextChangeKind = patch.change_kind ?? existing.change_kind;
+    const nextTitle = patch.title ?? existing.title;
+    const nextIncludeInDigest =
+      patch.include_in_digest !== undefined ? patch.include_in_digest : existing.include_in_digest;
+
+    if (existing.batch_group_id !== null) {
+      for (const [id, row] of this.revisionBatches.entries()) {
+        if (row.batch_group_id === existing.batch_group_id) {
+          this.revisionBatches.set(id, {
+            ...row,
+            change_kind: nextChangeKind,
+            title: nextTitle,
+            include_in_digest: nextIncludeInDigest,
+            updated_at: updatedAt,
+            updated_by: actorId,
+          });
+        }
+      }
+    } else {
+      this.revisionBatches.set(batchId, {
+        ...existing,
+        change_kind: nextChangeKind,
+        title: nextTitle,
+        include_in_digest: nextIncludeInDigest,
+        updated_at: updatedAt,
+        updated_by: actorId,
+      });
+    }
+
+    const updated = this.revisionBatches.get(batchId);
+    return updated ? structuredClone(updated) : null;
+  }
+
+  async upsertStandaloneRevisionDigestOverride(
+    revisionId: RevisionId,
+    patch: RevisionBatchDigestMetadataPatch,
+    actorId: string,
+    updatedAt: string
+  ): Promise<RevisionBatchMeta | null> {
+    if (patch.change_kind !== undefined && !isChangeKind(patch.change_kind)) {
+      throw new KinloomHttpError(
+        400,
+        'VALIDATION_ERROR',
+        'Invalid change_kind. Expected one of: addition, story, research, fix, chore.'
+      );
+    }
+
+    const rev = this.revisions.find((r) => r.revision_id === revisionId);
+    if (!rev) {
+      return null;
+    }
+
+    const overrideBatchId = `rev_${revisionId}`;
+    const existingOverride = this.revisionBatches.get(overrideBatchId);
+    const resolvedChangeKind =
+      patch.change_kind ??
+      existingOverride?.change_kind ??
+      rev.change_kind ??
+      inferLegacyChangeKind(rev.entity_type, rev.action) ??
+      'chore';
+    const resolvedTitle = patch.title ?? existingOverride?.title ?? rev.summary.slice(0, 120);
+    const resolvedIncludeInDigest =
+      patch.include_in_digest ??
+      existingOverride?.include_in_digest ??
+      rev.include_in_digest ??
+      defaultIncludeInDigest(resolvedChangeKind);
+    const createdAt = existingOverride?.created_at ?? rev.created_at;
+
+    const meta: RevisionBatchMeta = {
+      batch_id: overrideBatchId,
+      batch_group_id: null,
+      change_kind: resolvedChangeKind,
+      title: resolvedTitle,
+      notes: null,
+      include_in_digest: resolvedIncludeInDigest,
+      revision_count: 1,
+      author_id: rev.author_id,
+      author_name: rev.author_name,
+      author_type: rev.author_type,
+      reverted_at: existingOverride?.reverted_at ?? null,
+      updated_at: updatedAt,
+      updated_by: actorId,
+      created_at: createdAt,
+    };
+
+    this.revisionBatches.set(overrideBatchId, meta);
+    return structuredClone(meta);
+  }
+
+  async markBatchReverted(batchId: BatchId, revertedAt: string): Promise<void> {
+    const existing = this.revisionBatches.get(batchId);
+    if (existing) {
+      this.revisionBatches.set(batchId, {
+        ...existing,
+        reverted_at: revertedAt,
+      });
+    }
   }
 
   async upsertStewardReview(input: {

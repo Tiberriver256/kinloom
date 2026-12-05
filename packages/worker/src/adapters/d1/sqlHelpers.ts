@@ -2,6 +2,7 @@ import {
   type AtomicMutationOp,
   asRevisionId,
   type BatchId,
+  type ChangeKind,
   type EntityPayload,
   type EntityType,
   type RevisionAuthor,
@@ -97,8 +98,21 @@ export function buildCommittedRevisionRecord(params: {
   batchId: BatchId | null;
   author: RevisionAuthor;
   nowIso: string;
+  defaultChangeKind?: ChangeKind | null;
+  defaultIncludeInDigest?: boolean | null;
 }): RevisionRecord {
-  const { revisionId, parentRevisionId, op, batchId, author, nowIso } = params;
+  const {
+    revisionId,
+    parentRevisionId,
+    op,
+    batchId,
+    author,
+    nowIso,
+    defaultChangeKind = null,
+    defaultIncludeInDigest = null,
+  } = params;
+  const changeKind = op.change_kind ?? defaultChangeKind ?? null;
+  const includeInDigest = op.include_in_digest ?? defaultIncludeInDigest ?? null;
   return {
     revision_id: asRevisionId(revisionId),
     batch_id: batchId,
@@ -112,6 +126,8 @@ export function buildCommittedRevisionRecord(params: {
     author_type: author.author_type,
     summary: op.summary,
     has_primary_source: op.has_primary_source,
+    ...(changeKind !== null ? { change_kind: changeKind } : {}),
+    ...(includeInDigest !== null ? { include_in_digest: includeInDigest } : {}),
     before_json: op.before_json,
     after_json: op.after_json,
     created_at: nowIso,
@@ -126,17 +142,7 @@ export function rowToEntityPayload(row: StoredEntityRow | StoredKinshipRow): Ent
   return storedRecordToEntityPayload(row);
 }
 
-export function isSqliteConstraintError(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error);
-  return (
-    message.includes('SQLITE_CONSTRAINT') ||
-    message.includes('CHECK constraint failed') ||
-    message.includes('UNIQUE constraint failed') ||
-    message.includes('PRIMARY KEY constraint failed')
-  );
-}
-
-export function isTransientSqliteBusyError(error: unknown): boolean {
+export function extractErrorMessages(error: unknown): string[] {
   const parts: string[] = [];
   if (error instanceof Error) {
     parts.push(error.message);
@@ -146,7 +152,50 @@ export function isTransientSqliteBusyError(error: unknown): boolean {
   } else {
     parts.push(String(error));
   }
-  return parts.some((msg) => {
+  return parts;
+}
+
+export function isSqliteConstraintError(error: unknown): boolean {
+  return extractErrorMessages(error).some(
+    (message) =>
+      message.includes('SQLITE_CONSTRAINT') ||
+      message.includes('CHECK constraint failed') ||
+      message.includes('UNIQUE constraint failed') ||
+      message.includes('PRIMARY KEY constraint failed')
+  );
+}
+
+export function isDuplicateRevisionBatchError(error: unknown): boolean {
+  return extractErrorMessages(error).some((text) => {
+    const lower = text.toLowerCase();
+    return (
+      lower.includes('revision_batches.batch_id') ||
+      (lower.includes('revision_batches') &&
+        (lower.includes('unique constraint failed') || lower.includes('primary key constraint failed')))
+    );
+  });
+}
+
+export function isInvalidChangeKindCheckError(error: unknown): boolean {
+  return extractErrorMessages(error).some((text) => {
+    const lower = text.toLowerCase();
+    return lower.includes('check constraint failed') && lower.includes('change_kind');
+  });
+}
+
+export function isMissingChangesetSchemaError(error: unknown): boolean {
+  return extractErrorMessages(error).some((text) => {
+    const lower = text.toLowerCase();
+    return (
+      (lower.includes('no such table') && lower.includes('revision_batches')) ||
+      ((lower.includes('no such column') || lower.includes('has no column named')) &&
+        (lower.includes('change_kind') || lower.includes('include_in_digest')))
+    );
+  });
+}
+
+export function isTransientSqliteBusyError(error: unknown): boolean {
+  return extractErrorMessages(error).some((msg) => {
     const upper = msg.toUpperCase();
     return (
       upper.includes('SQLITE_BUSY') ||
