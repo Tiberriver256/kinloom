@@ -35,8 +35,9 @@ function hasModuleSideEffects(rawId: string): boolean | undefined {
 
 /**
  * 1. Inlines entry-chunk CSS stylesheets into dist/index.html so first paint has zero
- *    render-blocking stylesheet round trips (while lazy route CSS remains code-split),
- *    and deletes the inlined CSS asset from the emitted bundle.
+ *    render-blocking stylesheet round trips (while lazy route CSS remains code-split).
+ *    Keep the emitted CSS asset in the bundle so Vite __vitePreload arrays in lazy chunks
+ *    never 404 and trigger clientTelemetry chunk-reload loops.
  * 2. Injects a tiny synchronous route preloader BEFORE the entry module script so direct
  *    navigations to lazy routes fetch their chunk in parallel with index.js and archive.json.
  */
@@ -54,8 +55,7 @@ function kinloomPerfPlugin(): Plugin {
         return html;
       }
 
-      // 1. Inline entry CSS links emitted into index.html and delete inlined CSS assets from bundle
-      const inlinedCssKeys: string[] = [];
+      // 1. Inline entry CSS links emitted into index.html (keep emitted CSS files so __vitePreload never 404s)
       let out = html.replace(
         /<link\s+rel="stylesheet"[^>]*href="([^"]+\.css)"[^>]*>/g,
         (tag, href: string) => {
@@ -64,15 +64,11 @@ function kinloomPerfPlugin(): Plugin {
             : href.replace(/^\/+/, '');
           const asset = bundle[clean];
           if (asset && asset.type === 'asset' && typeof asset.source === 'string') {
-            inlinedCssKeys.push(clean);
             return `<style>${asset.source}</style>`;
           }
           return tag;
         }
       );
-      for (const key of inlinedCssKeys) {
-        delete bundle[key];
-      }
 
       // 2. Build compact route -> { j: JS chunks, c: CSS files } non-blocking preload map
       const routeMap: Record<string, { j: string[]; c: string[] }> = {};

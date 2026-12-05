@@ -122,10 +122,10 @@ test('404 portrait and place photo responses degrade gracefully to archival mono
   page,
 }) => {
   const errors = attachRuntimeErrorCollector(page, true);
-  await page.route('**/media/portrait-*.jpg', (route) =>
+  await page.route(/\/media\/(?:thumbs\/)?portrait-[^/]+\.jpg$/i, (route) =>
     route.fulfill({ status: 404, contentType: 'text/plain', body: 'Not Found' })
   );
-  await page.route('**/media/place-*.jpg', (route) =>
+  await page.route(/\/media\/(?:thumbs\/)?place-[^/]+\.jpg$/i, (route) =>
     route.fulfill({ status: 404, contentType: 'text/plain', body: 'Not Found' })
   );
 
