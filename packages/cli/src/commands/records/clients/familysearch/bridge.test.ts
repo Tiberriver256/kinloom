@@ -1634,4 +1634,52 @@ describe('FamilySearch dossier subcommand', () => {
       error_code: 'NOT_FOUND',
     });
   });
+
+  it('preserves retryAfter header and RATE_LIMITED error code across bridge RPC', async () => {
+    const cfgDir = makeTempDir();
+    const env: NodeJS.ProcessEnv = { KINLOOM_FAMILYSEARCH_CONFIG_DIR: cfgDir };
+    const browser = createFakeBridgeBrowser({
+      fetchHandler: (url) => {
+        if (url.includes('/rate-limited-header')) {
+          return {
+            status: 429,
+            url,
+            contentType: 'application/json',
+            bodyBase64: Buffer.from('{}').toString('base64'),
+            retryAfter: '4',
+          };
+        }
+        throw new FamilySearchError('RATE_LIMITED', 'Simulated bridge rate limit', { status: 429 });
+      },
+    });
+    const srv = await startFamilySearchBridgeServer({
+      env,
+      familySearchEnv: 'production',
+      cdpTarget: 'http://127.0.0.1:9222',
+      resolvedCdpUrl: 'http://127.0.0.1:9222',
+      browserFactory: browser.factory,
+      idleTimeoutMs: 60_000,
+    });
+    activeServers.push(srv);
+    const client = createBridgeClientHandle(srv.metadata);
+
+    const fetched = await client.fetchInContext(
+      'https://www.familysearch.org/service/search/hr/v2/personas/rate-limited-header',
+      'application/json',
+      5000
+    );
+    expect(fetched.status).toBe(429);
+    expect(fetched.retryAfter).toBe('4');
+
+    await expect(
+      client.fetchInContext(
+        'https://www.familysearch.org/service/search/hr/v2/personas/throw-rl',
+        'application/json',
+        5000
+      )
+    ).rejects.toMatchObject({
+      errorCode: 'RATE_LIMITED',
+      status: 429,
+    });
+  });
 });

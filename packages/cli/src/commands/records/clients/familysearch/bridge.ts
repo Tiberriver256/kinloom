@@ -49,6 +49,7 @@ const VALID_ERROR_CODES: ReadonlySet<string> = new Set<FamilySearchErrorCode>([
   'NOT_FOUND',
   'IMAGE_RESTRICTED',
   'IMAGE_UNAVAILABLE',
+  'RATE_LIMITED',
   'TRANSPORT_ERROR',
   'OAUTH_STATE_MISMATCH',
   'OAUTH_ERROR',
@@ -663,11 +664,13 @@ function parseFetchInContextResult(raw: unknown): HeadedBrowserFetchResponse {
       requiresInteractiveHuman: false,
     });
   }
+  const retryAfter = typeof raw['retryAfter'] === 'string' ? raw['retryAfter'] : undefined;
   return {
     status: raw['status'],
     url: raw['url'],
     contentType: raw['contentType'],
     bodyBase64: raw['bodyBase64'],
+    ...(retryAfter !== undefined ? { retryAfter } : {}),
   };
 }
 

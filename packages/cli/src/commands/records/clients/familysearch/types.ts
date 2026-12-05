@@ -18,6 +18,7 @@ export type FamilySearchErrorCode =
   | 'NOT_FOUND'
   | 'IMAGE_RESTRICTED'
   | 'IMAGE_UNAVAILABLE'
+  | 'RATE_LIMITED'
   | 'TRANSPORT_ERROR'
   | 'OAUTH_STATE_MISMATCH'
   | 'OAUTH_ERROR'
@@ -329,6 +330,7 @@ export interface FsSearchParams {
   readonly spouseGiven?: string | undefined;
   readonly spouseSurname?: string | undefined;
   readonly exact?: boolean | undefined;
+  readonly exactSurname?: boolean | undefined;
   readonly collection?: string | undefined;
   readonly filmNumber?: string | undefined;
   readonly country?: string | undefined;
@@ -361,6 +363,7 @@ export interface FsSearchHit {
   readonly collection_id: string | null;
   readonly collection_title: string | null;
   readonly ark: string | null;
+  readonly image_ark: string | null;
   readonly url: string | null;
   readonly snippet: string | null;
 }
@@ -459,7 +462,39 @@ export interface FsCatalogItem {
   readonly url: string;
   readonly summary: string | null;
   readonly repositories: readonly string[];
+  readonly dgs_numbers: readonly string[];
+  readonly film_numbers: readonly string[];
   readonly score: number | null;
+}
+
+export interface FsCatalogFilmNote {
+  readonly dgs_number: string | null;
+  readonly film_number: string | null;
+  readonly note: string | null;
+  readonly items: string | null;
+  readonly volume: string | null;
+  readonly inclusive_dates: string | null;
+  readonly digital_film_rights: string | null;
+  readonly location: string | null;
+}
+
+export interface FsCatalogDetailResult {
+  readonly ok: true;
+  readonly mode: 'catalog_item';
+  readonly id: string;
+  readonly title: string;
+  readonly author: string | null;
+  readonly format: string | null;
+  readonly inclusive_dates: string | null;
+  readonly available_online: boolean | null;
+  readonly subjects: readonly string[];
+  readonly notes: readonly string[];
+  readonly repositories: readonly string[];
+  readonly dgs_numbers: readonly string[];
+  readonly film_numbers: readonly string[];
+  readonly films: readonly FsCatalogFilmNote[];
+  readonly url: string;
+  readonly transport: FamilySearchAuthMode | 'public';
 }
 
 export interface FsCatalogResult {
@@ -538,6 +573,7 @@ export interface FamilySearchTransport {
   search(params: FsSearchParams): Promise<FsSearchResult>;
   getRecord(arkOrUrl: string): Promise<FsRecordResult>;
   searchCatalog(params: FsCatalogParams): Promise<FsCatalogResult>;
+  getCatalogItem(catalogId: string): Promise<FsCatalogDetailResult>;
 }
 
 export interface HeadedBrowserFetchResponse {
@@ -545,6 +581,7 @@ export interface HeadedBrowserFetchResponse {
   readonly url: string;
   readonly contentType: string;
   readonly bodyBase64: string;
+  readonly retryAfter?: string | null | undefined;
 }
 
 export interface HeadedBrowserHandle {
@@ -595,4 +632,5 @@ export interface FamilySearchOverrides {
     | undefined;
   readonly browserFactory?: HeadedBrowserFactory | undefined;
   readonly bridgeSpawner?: BridgeDaemonSpawner | undefined;
+  readonly random?: (() => number) | undefined;
 }

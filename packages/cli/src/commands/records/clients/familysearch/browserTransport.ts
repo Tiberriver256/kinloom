@@ -5,6 +5,7 @@ import readline from 'node:readline/promises';
 import { expandHomePath } from '../../runtime/cache.js';
 import {
   AntiBotChallengeError,
+  DEFAULT_RETRY_STATUSES,
   DEFAULT_USER_AGENT,
   httpRequest,
   looksLikeHtmlErrorPage,
@@ -17,11 +18,14 @@ import {
   buildRecordImageDirectDownloadUrl,
   buildRecordRequestUrl,
   buildSearchQueryParams,
+  computeRateLimitDelayMs,
   detectFamilySearchChallenge,
   detectFamilySearchLoginRedirect,
   extractArkFromText,
   extractArtifactUrlFromMemoryPayload,
+  FAMILYSEARCH_RATE_LIMIT_MAX_RETRIES,
   normalizeAncestryResponse,
+  normalizeCatalogItemResponse,
   normalizeCatalogResponse,
   normalizeCurrentUser,
   normalizeMemoriesResponse,
@@ -34,11 +38,12 @@ import {
   normalizeServiceSourcesResponse,
   normalizeSourcesResponse,
   parseArkOrUrl,
+  parseCatalogIdTarget,
   parseMemoryDownloadTarget,
   resolveRecordImageDownload,
   validatePid,
 } from './domain.js';
-import { buildCatalogRequestUrl } from './oauth.js';
+import { buildCatalogItemRequestUrl, buildCatalogRequestUrl } from './oauth.js';
 import {
   assertInteractiveHuman,
   ensurePrivateDir,
@@ -66,6 +71,9 @@ import {
 const GEDCOMX_JSON_ACCEPT = 'application/x-gedcomx-v1+json';
 const GEDCOMX_ATOM_ACCEPT = 'application/x-gedcomx-atom+json';
 const SERVICE_JSON_ACCEPT = 'application/json';
+const NON_429_RETRY_STATUSES: ReadonlySet<number> = new Set(
+  [...DEFAULT_RETRY_STATUSES].filter((status) => status !== 429)
+);
 
 export const DEFAULT_CDP_CONNECT_TIMEOUT_MS = 60_000;
 
@@ -392,11 +400,13 @@ function wrapPlaywrightPage(options: {
             for (let i = 0; i < buf.length; i += chunk) {
               binary += String.fromCharCode(...buf.subarray(i, i + chunk));
             }
+            const retryAfter = response.headers.get('retry-after');
             return {
               status: response.status,
               url: response.url || req.url,
               contentType: response.headers.get('content-type') ?? 'application/octet-stream',
               bodyBase64: btoa(binary),
+              ...(retryAfter !== null ? { retryAfter } : {}),
             };
           } finally {
             clearTimeout(timer);
@@ -557,11 +567,50 @@ interface BrowserFallbackFetchSpec {
   readonly allowNoContent?: boolean | undefined;
 }
 
+interface RateLimitRetryOptions {
+  readonly sleepFn: (ms: number) => Promise<void>;
+  readonly nowMs: () => number;
+  readonly random?: (() => number) | undefined;
+}
+
+async function fetchInContextWithRateLimitRetry(options: {
+  readonly handle: HeadedBrowserHandle;
+  readonly url: string;
+  readonly acceptHeader: string;
+  readonly timeoutMs: number;
+  readonly retry: RateLimitRetryOptions;
+}): Promise<HeadedBrowserFetchResponse> {
+  for (let retryIndex = 0; ; retryIndex += 1) {
+    const res = await options.handle.fetchInContext(options.url, options.acceptHeader, options.timeoutMs);
+    if (res.status !== 429 || retryIndex >= FAMILYSEARCH_RATE_LIMIT_MAX_RETRIES) {
+      return res;
+    }
+    const sample = Buffer.from(res.bodyBase64, 'base64').subarray(0, 8192).toString('utf8');
+    if (detectFamilySearchChallenge(sample)) {
+      return res;
+    }
+    const delayMs = computeRateLimitDelayMs({
+      retryIndex,
+      retryAfterHeader: res.retryAfter,
+      nowMs: options.retry.nowMs(),
+      random: options.retry.random,
+    });
+    await options.retry.sleepFn(delayMs);
+  }
+}
+
 function parseBrowserJsonResponse(
   res: HeadedBrowserFetchResponse,
   bytes: Buffer,
   allowNoContent: boolean
 ): unknown {
+  if (res.status === 429) {
+    throw new FamilySearchError(
+      'RATE_LIMITED',
+      `FamilySearch rate limited browser request (HTTP 429) for ${res.url} after ${FAMILYSEARCH_RATE_LIMIT_MAX_RETRIES + 1} attempts.`,
+      { exitCode: 1, requiresInteractiveHuman: false, status: 429 }
+    );
+  }
   if (res.status === 404) {
     throw new FamilySearchError('NOT_FOUND', `FamilySearch resource not found (HTTP 404): ${res.url}`, {
       exitCode: 1,
@@ -603,11 +652,18 @@ function parseBrowserJsonResponse(
 async function fetchBrowserJsonWithServiceFallback(
   handle: HeadedBrowserHandle,
   spec: BrowserFallbackFetchSpec,
-  timeoutMs: number
+  timeoutMs: number,
+  retry: RateLimitRetryOptions
 ): Promise<BrowserJsonFetchResult> {
   const allowNoContent = spec.allowNoContent ?? false;
   assertAllowedFamilySearchUrl(spec.primaryUrl);
-  const primaryRes = await handle.fetchInContext(spec.primaryUrl, spec.primaryAccept, timeoutMs);
+  const primaryRes = await fetchInContextWithRateLimitRetry({
+    handle,
+    url: spec.primaryUrl,
+    acceptHeader: spec.primaryAccept,
+    timeoutMs,
+    retry,
+  });
   if (primaryRes.status === 204 && allowNoContent) {
     return { source: 'platform', data: {} };
   }
@@ -631,7 +687,13 @@ async function fetchBrowserJsonWithServiceFallback(
         continue;
       }
       assertAllowedFamilySearchUrl(fallbackUrl);
-      const fbRes = await handle.fetchInContext(fallbackUrl, SERVICE_JSON_ACCEPT, timeoutMs);
+      const fbRes = await fetchInContextWithRateLimitRetry({
+        handle,
+        url: fallbackUrl,
+        acceptHeader: SERVICE_JSON_ACCEPT,
+        timeoutMs,
+        retry,
+      });
       const fbBytes = Buffer.from(fbRes.bodyBase64, 'base64');
       const fbSample = fbBytes.subarray(0, 8192).toString('utf8');
       assertBrowserNotChallengedOrSignedOut(fbRes.url, fbSample, fbRes.status);
@@ -742,7 +804,8 @@ export async function runBrowserLogin(options: {
           primaryAccept: GEDCOMX_JSON_ACCEPT,
           fallbackUrls: [`${endpoints.webOrigin}/service/tree/tree-data/current-user`],
         },
-        options.timeoutMs
+        options.timeoutMs,
+        { sleepFn: ctx.sleepFn, nowMs: ctx.nowMs, random: overrides?.random }
       );
       user = normalizeCurrentUser(userResult.data);
     } catch (err: unknown) {
@@ -818,6 +881,12 @@ export function createBrowserTransport(options: {
     }
   }
 
+  const retryOpts: RateLimitRetryOptions = {
+    sleepFn: ctx.sleepFn,
+    nowMs: ctx.nowMs,
+    random: overrides?.random,
+  };
+
   async function fetchJsonViaBrowser(
     handle: HeadedBrowserHandle,
     url: string,
@@ -827,7 +896,8 @@ export function createBrowserTransport(options: {
     const result = await fetchBrowserJsonWithServiceFallback(
       handle,
       { primaryUrl: url, primaryAccept: accept, fallbackUrls: [], allowNoContent },
-      timeoutMs
+      timeoutMs,
+      retryOpts
     );
     return result.data;
   }
@@ -859,7 +929,8 @@ export function createBrowserTransport(options: {
             primaryAccept: GEDCOMX_JSON_ACCEPT,
             fallbackUrls: [`${endpoints.webOrigin}/service/tree/tree-data/current-user`],
           },
-          timeoutMs
+          timeoutMs,
+          retryOpts
         );
         return {
           verified: true,
@@ -880,7 +951,8 @@ export function createBrowserTransport(options: {
             primaryAccept: GEDCOMX_JSON_ACCEPT,
             fallbackUrls: [`${endpoints.webOrigin}/service/tree/tree-data/v8/person/${encodedPid}/all`],
           },
-          timeoutMs
+          timeoutMs,
+          retryOpts
         );
         return result.source === 'service'
           ? normalizeServicePersonResponse(result.data, pid, env, 'browser')
@@ -903,7 +975,8 @@ export function createBrowserTransport(options: {
             ],
             allowNoContent: true,
           },
-          timeoutMs
+          timeoutMs,
+          retryOpts
         );
         return result.source === 'service'
           ? normalizeServiceSourcesResponse(result.data, pid, limit, env, 'browser')
@@ -930,7 +1003,8 @@ export function createBrowserTransport(options: {
               `${endpoints.webOrigin}/service/tree/tree-data/v8/person/${encodedPid}/ancestry?${fallbackQs.toString()}`,
             ],
           },
-          timeoutMs
+          timeoutMs,
+          retryOpts
         );
         return result.source === 'service'
           ? normalizeServiceAncestryResponse(result.data, pid, generations, env, 'browser')
@@ -952,7 +1026,8 @@ export function createBrowserTransport(options: {
             ],
             allowNoContent: true,
           },
-          timeoutMs
+          timeoutMs,
+          retryOpts
         );
         return result.source === 'service'
           ? normalizeServiceMemoriesResponse(result.data, pid, filterType, limit, env, 'browser')
@@ -983,39 +1058,62 @@ export function createBrowserTransport(options: {
       }> => {
         const safeUrl = assertAllowedFamilySearchUrl(artifactUrl).toString();
         let response: Awaited<ReturnType<typeof httpRequest>>;
-        try {
-          response = await httpRequest(safeUrl, {
-            method: 'GET',
-            headers: { Accept: '*/*' },
-            userAgent: DEFAULT_USER_AGENT,
-            urlPolicy: FAMILYSEARCH_URL_POLICY,
-            rejectAntiBotChallenge: true,
-            throwOnHttpError: false,
-            maxAttempts: 4,
-            timeoutMs,
-            fetchImpl: ctx.fetchImpl,
-            sleepFn: ctx.sleepFn,
-            nowMs: ctx.nowMs,
-          });
-        } catch (err: unknown) {
-          if (err instanceof AntiBotChallengeError) {
-            throw new FamilySearchError('ANTI_BOT_CHALLENGE', err.message, {
-              exitCode: 1,
-              requiresInteractiveHuman: true,
-              status: err.status,
+        let contentType = 'application/octet-stream';
+        let sample = '';
+        for (let rateLimitRetry = 0; ; rateLimitRetry += 1) {
+          try {
+            response = await httpRequest(safeUrl, {
+              method: 'GET',
+              headers: { Accept: '*/*' },
+              userAgent: DEFAULT_USER_AGENT,
+              urlPolicy: FAMILYSEARCH_URL_POLICY,
+              rejectAntiBotChallenge: true,
+              throwOnHttpError: false,
+              retryStatuses: NON_429_RETRY_STATUSES,
+              maxAttempts: 4,
+              timeoutMs,
+              fetchImpl: ctx.fetchImpl,
+              sleepFn: ctx.sleepFn,
+              nowMs: ctx.nowMs,
             });
+          } catch (err: unknown) {
+            if (err instanceof AntiBotChallengeError) {
+              throw new FamilySearchError('ANTI_BOT_CHALLENGE', err.message, {
+                exitCode: 1,
+                requiresInteractiveHuman: true,
+                status: err.status,
+              });
+            }
+            throw err;
           }
-          throw err;
-        }
 
-        const contentType = response.headers.get('content-type') ?? 'application/octet-stream';
-        const sample = response.bytes.subarray(0, 8192).toString('utf8');
-        if (detectFamilySearchChallenge(sample, response.headers)) {
-          throw new FamilySearchError(
-            'ANTI_BOT_CHALLENGE',
-            `FamilySearch returned an anti-bot/WAF challenge (HTTP ${response.status}) for ${response.url}. Kinloom will not bypass challenges; open in a visible browser.`,
-            { exitCode: 1, requiresInteractiveHuman: true, status: response.status }
-          );
+          contentType = response.headers.get('content-type') ?? 'application/octet-stream';
+          sample = response.bytes.subarray(0, 8192).toString('utf8');
+          if (detectFamilySearchChallenge(sample, response.headers)) {
+            throw new FamilySearchError(
+              'ANTI_BOT_CHALLENGE',
+              `FamilySearch returned an anti-bot/WAF challenge (HTTP ${response.status}) for ${response.url}. Kinloom will not bypass challenges; open in a visible browser.`,
+              { exitCode: 1, requiresInteractiveHuman: true, status: response.status }
+            );
+          }
+          if (response.status === 429) {
+            if (rateLimitRetry < FAMILYSEARCH_RATE_LIMIT_MAX_RETRIES) {
+              const delayMs = computeRateLimitDelayMs({
+                retryIndex: rateLimitRetry,
+                retryAfterHeader: response.headers.get('retry-after'),
+                nowMs: ctx.nowMs(),
+                random: overrides?.random,
+              });
+              await ctx.sleepFn(delayMs);
+              continue;
+            }
+            throw new FamilySearchError(
+              'RATE_LIMITED',
+              `FamilySearch rate limited download request (HTTP 429) for ${response.url} after ${FAMILYSEARCH_RATE_LIMIT_MAX_RETRIES + 1} attempts.`,
+              { exitCode: 1, requiresInteractiveHuman: false, status: 429 }
+            );
+          }
+          break;
         }
         if (
           response.status === 401 ||
@@ -1054,13 +1152,26 @@ export function createBrowserTransport(options: {
       return withAuthenticatedPage(async (handle) => {
         if (target.kind === 'record_image_ark') {
           const metaUrl = `${endpoints.webOrigin}/${target.ark}`;
-          const metaRes = await handle.fetchInContext(metaUrl, GEDCOMX_JSON_ACCEPT, timeoutMs);
+          const metaRes = await fetchInContextWithRateLimitRetry({
+            handle,
+            url: metaUrl,
+            acceptHeader: GEDCOMX_JSON_ACCEPT,
+            timeoutMs,
+            retry: retryOpts,
+          });
           const metaText = Buffer.from(metaRes.bodyBase64, 'base64').toString('utf8');
           if (detectFamilySearchChallenge(metaText)) {
             throw new FamilySearchError(
               'ANTI_BOT_CHALLENGE',
               `FamilySearch presented an anti-bot/WAF challenge while loading '${target.ark}'. Complete it in your visible browser window before retrying.`,
               { exitCode: 1, requiresInteractiveHuman: true, status: metaRes.status }
+            );
+          }
+          if (metaRes.status === 429) {
+            throw new FamilySearchError(
+              'RATE_LIMITED',
+              `FamilySearch rate limited image metadata request (HTTP 429) for ${metaRes.url} after ${FAMILYSEARCH_RATE_LIMIT_MAX_RETRIES + 1} attempts.`,
+              { exitCode: 1, requiresInteractiveHuman: false, status: 429 }
             );
           }
           if (detectFamilySearchLoginRedirect(metaRes.url, metaText) || metaRes.status === 401) {
@@ -1127,7 +1238,13 @@ export function createBrowserTransport(options: {
             resolution.apid,
             target.imageId
           );
-          const imgRes = await handle.fetchInContext(directDownloadUrl, '*/*', timeoutMs);
+          const imgRes = await fetchInContextWithRateLimitRetry({
+            handle,
+            url: directDownloadUrl,
+            acceptHeader: '*/*',
+            timeoutMs,
+            retry: retryOpts,
+          });
           const bytes = Buffer.from(imgRes.bodyBase64, 'base64');
           const sample = bytes.subarray(0, 8192).toString('utf8');
           if (detectFamilySearchChallenge(sample)) {
@@ -1207,7 +1324,13 @@ export function createBrowserTransport(options: {
           return downloadDirectViaNode(artifactUrl);
         }
 
-        const res = await handle.fetchInContext(artifactUrl, '*/*', timeoutMs);
+        const res = await fetchInContextWithRateLimitRetry({
+          handle,
+          url: artifactUrl,
+          acceptHeader: '*/*',
+          timeoutMs,
+          retry: retryOpts,
+        });
         const bytes = Buffer.from(res.bodyBase64, 'base64');
         const sample = bytes.subarray(0, 8192).toString('utf8');
         assertBrowserNotChallengedOrSignedOut(res.url, sample, res.status);
@@ -1254,6 +1377,15 @@ export function createBrowserTransport(options: {
       return withAuthenticatedPage(async (handle) => {
         const data = await fetchJsonViaBrowser(handle, url, 'application/json', true);
         return normalizeCatalogResponse(data, params, env, 'browser');
+      });
+    },
+
+    async getCatalogItem(catalogId: string) {
+      const safeId = parseCatalogIdTarget(catalogId);
+      const url = buildCatalogItemRequestUrl(safeId, env);
+      return withAuthenticatedPage(async (handle) => {
+        const data = await fetchJsonViaBrowser(handle, url, 'application/json', false);
+        return normalizeCatalogItemResponse(data, safeId, env, 'browser');
       });
     },
   };

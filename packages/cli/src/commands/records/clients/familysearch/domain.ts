@@ -1,4 +1,9 @@
-import { assertSafeUrl, looksLikeHtmlErrorPage, SsrfBlockedError } from '../../runtime/http.js';
+import {
+  assertSafeUrl,
+  looksLikeHtmlErrorPage,
+  parseRetryAfterMs,
+  SsrfBlockedError,
+} from '../../runtime/http.js';
 import { collapseWhitespace } from '../../runtime/parse.js';
 import { detectBotChallengeHtml, isPlainRecord } from '../../runtime/primitives.js';
 import {
@@ -17,6 +22,8 @@ import {
   type FamilySearchUserSummary,
   type FsAncestryEntry,
   type FsAncestryResult,
+  type FsCatalogDetailResult,
+  type FsCatalogFilmNote,
   type FsCatalogItem,
   type FsCatalogParams,
   type FsCatalogResult,
@@ -516,6 +523,31 @@ export function resolveRecordImageDownload(payload: unknown, ark: string): Recor
   };
 }
 
+export const FAMILYSEARCH_RATE_LIMIT_MAX_RETRIES = 3;
+export const FAMILYSEARCH_RATE_LIMIT_BASE_DELAY_MS = 500;
+export const FAMILYSEARCH_RATE_LIMIT_MAX_DELAY_MS = 15_000;
+
+export function computeRateLimitDelayMs(options: {
+  readonly retryIndex: number;
+  readonly retryAfterHeader?: string | null | undefined;
+  readonly nowMs: number;
+  readonly random?: (() => number) | undefined;
+  readonly baseDelayMs?: number | undefined;
+  readonly maxDelayMs?: number | undefined;
+}): number {
+  const maxDelayMs = Math.max(0, options.maxDelayMs ?? FAMILYSEARCH_RATE_LIMIT_MAX_DELAY_MS);
+  const retryAfter = parseRetryAfterMs(options.retryAfterHeader ?? null, options.nowMs, maxDelayMs);
+  if (retryAfter !== undefined) {
+    return Math.max(0, Math.min(maxDelayMs, retryAfter));
+  }
+  const baseDelayMs = Math.max(1, options.baseDelayMs ?? FAMILYSEARCH_RATE_LIMIT_BASE_DELAY_MS);
+  const retryIndex = Math.max(0, Math.floor(options.retryIndex));
+  const rawExp = Math.min(maxDelayMs, baseDelayMs * 2 ** retryIndex);
+  const rawRand = options.random ? options.random() : Math.random();
+  const clampedRand = Number.isFinite(rawRand) ? Math.min(1, Math.max(0, rawRand)) : 0.5;
+  return Math.max(0, Math.min(maxDelayMs, Math.round(rawExp * (0.5 + 0.5 * clampedRand))));
+}
+
 export function assertValidBinaryDownloadResponse(res: {
   readonly status: number;
   readonly url: string;
@@ -527,6 +559,13 @@ export function assertValidBinaryDownloadResponse(res: {
       'NOT_FOUND',
       `FamilySearch returned HTTP 204 (no content) for ${res.url}; no binary media is available.`,
       { exitCode: 1, requiresInteractiveHuman: false, status: 204 }
+    );
+  }
+  if (res.status === 429) {
+    throw new FamilySearchError(
+      'RATE_LIMITED',
+      `FamilySearch rate limited download request (HTTP 429) for ${res.url}.`,
+      { exitCode: 1, requiresInteractiveHuman: false, status: 429 }
     );
   }
   if (res.status === 404) {
@@ -819,8 +858,9 @@ export function buildSearchQueryParams(params: FsSearchParams): URLSearchParams 
   const { given, surname } = resolveEffectiveSearchFields(params);
   const anyPlace = resolveAnyPlace(params);
 
+  const surnameExact = Boolean(params.exact || params.exactSurname);
   setSearchFilterParam(qs, 'q.givenName', given, params.exact);
-  setSearchFilterParam(qs, 'q.surname', surname, params.exact);
+  setSearchFilterParam(qs, 'q.surname', surname, surnameExact);
   setSearchFilterParam(qs, 'q.anyPlace', anyPlace, params.exact);
   appendYearRangeParams(qs, 'q.anyDate', params.eventYear, params.exact);
   setSearchFilterParam(qs, 'q.residenceLikePlace', params.residencePlace, params.exact);
@@ -837,7 +877,7 @@ export function buildSearchQueryParams(params: FsSearchParams): URLSearchParams 
   if (collectionId) qs.set('q.collectionId', collectionId);
   if (params.filmNumber?.trim()) qs.set('q.filmNumber', params.filmNumber.trim());
   if (params.country?.trim()) qs.set('f.recordCountry', params.country.trim());
-  if (params.exact) qs.set('m.queryRequireDefault', 'on');
+  if (params.exact || params.exactSurname) qs.set('m.queryRequireDefault', 'on');
   qs.set('count', String(params.limit));
   if (params.offset !== undefined && params.offset > 0) {
     qs.set('offset', String(params.offset));
@@ -910,6 +950,8 @@ export function buildGedcomXSearchQuery(params: FsSearchParams): string {
   }
   if (params.exact) {
     clauses.push('exact:on');
+  } else if (params.exactSurname) {
+    clauses.push('surnameExact:on');
   }
   if (residualQuery && params.scope !== 'records') {
     clauses.push(residualQuery);
@@ -923,8 +965,9 @@ export function buildSearchWebUrl(env: FamilySearchEnv, params: FsSearchParams):
   const qs = new URLSearchParams();
   const { given, surname, residualQuery } = resolveEffectiveSearchFields(params);
   const anyPlace = resolveAnyPlace(params);
+  const surnameExact = Boolean(params.exact || params.exactSurname);
   setSearchFilterParam(qs, 'q.givenName', given, params.exact);
-  setSearchFilterParam(qs, 'q.surname', surname, params.exact);
+  setSearchFilterParam(qs, 'q.surname', surname, surnameExact);
   setSearchFilterParam(qs, 'q.anyPlace', anyPlace, params.exact);
   appendYearRangeParams(qs, 'q.anyDate', params.eventYear, params.exact);
   setSearchFilterParam(qs, 'q.residenceLikePlace', params.residencePlace, params.exact);
@@ -941,7 +984,7 @@ export function buildSearchWebUrl(env: FamilySearchEnv, params: FsSearchParams):
   if (collectionId) qs.set('f.collectionId', collectionId);
   if (params.filmNumber?.trim()) qs.set('q.filmNumber', params.filmNumber.trim());
   if (params.country?.trim()) qs.set('f.recordCountry', params.country.trim());
-  if (params.exact) qs.set('m.queryRequireDefault', 'on');
+  if (params.exact || params.exactSurname) qs.set('m.queryRequireDefault', 'on');
   if (residualQuery && params.scope !== 'records') qs.set('q.any', residualQuery);
   const encoded = qs.toString();
   const base = `${FAMILYSEARCH_ENDPOINTS[env].webOrigin}/search/${pathSegment}/results`;
@@ -2671,6 +2714,125 @@ function extractPrimarySearchEvent(options: {
   return { type: null, date: null, place: null };
 }
 
+const BARE_IMAGE_ARK_PARAM_RE = /(?:^|[?&])arkName=(3:1:[A-Za-z0-9._-]+)/i;
+
+function extractImageArkFromCandidate(candidate: string | null | undefined): string | null {
+  if (!candidate) {
+    return null;
+  }
+  const direct = IMAGE_ARK_RE.exec(candidate);
+  if (direct?.[1]) {
+    return direct[1];
+  }
+  const paramMatch = BARE_IMAGE_ARK_PARAM_RE.exec(candidate);
+  if (paramMatch?.[1]) {
+    return `ark:/61903/${paramMatch[1]}`;
+  }
+  return null;
+}
+
+function extractImageArkFromSourceDescription(sd: Record<string, unknown>): string | null {
+  const about = readNonEmptyString(sd['about']);
+  const persistentIds = extractPersistentIdentifiers(sd);
+  const links = readRecord(sd['links']);
+  const imageLink = links ? (readRecord(links['image']) ?? readRecord(links['digital-artifact'])) : null;
+  const imageHref = imageLink ? readNonEmptyString(imageLink['href']) : null;
+  const descriptor = readRecord(sd['descriptor']);
+  const descriptorResource = descriptor ? readNonEmptyString(descriptor['resource']) : null;
+
+  for (const candidate of [about, ...persistentIds, imageHref, descriptorResource]) {
+    const found = extractImageArkFromCandidate(candidate);
+    if (found) {
+      return found;
+    }
+  }
+  return null;
+}
+
+export function extractSearchHitImageArk(options: {
+  readonly sourceDescs: readonly Record<string, unknown>[];
+  readonly entry?: Record<string, unknown> | null | undefined;
+  readonly gedcomx?: Record<string, unknown> | null | undefined;
+}): string | null {
+  const descById = new Map<string, Record<string, unknown>>();
+  for (const sd of options.sourceDescs) {
+    const id = readNonEmptyString(sd['id']);
+    if (id) {
+      descById.set(id, sd);
+    }
+  }
+
+  // Prefer DigitalArtifact descriptions referenced by the Record sourceDescription in order.
+  for (const sd of options.sourceDescs) {
+    const resType = (readNonEmptyString(sd['resourceType']) ?? '').toLowerCase();
+    if (!resType.includes('record')) {
+      continue;
+    }
+    for (const ref of readRecordArray(sd['sources'])) {
+      const refId =
+        readNonEmptyString(ref['descriptionId']) ??
+        readNonEmptyString(ref['description'])?.replace(/^#/, '') ??
+        null;
+      if (!refId) {
+        continue;
+      }
+      const target = descById.get(refId);
+      if (target) {
+        const found = extractImageArkFromSourceDescription(target);
+        if (found) {
+          return found;
+        }
+      }
+    }
+  }
+
+  // Next check any DigitalArtifact sourceDescription directly.
+  for (const sd of options.sourceDescs) {
+    const resType = (readNonEmptyString(sd['resourceType']) ?? '').toLowerCase();
+    if (resType.endsWith('/digitalartifact') || resType === 'digitalartifact') {
+      const found = extractImageArkFromSourceDescription(sd);
+      if (found) {
+        return found;
+      }
+    }
+  }
+
+  // Fallback: inspect remaining sourceDescriptions, entry/gedcomx links, and fields.
+  for (const sd of options.sourceDescs) {
+    const found = extractImageArkFromSourceDescription(sd);
+    if (found) {
+      return found;
+    }
+  }
+
+  for (const container of [options.entry, options.gedcomx]) {
+    const links = container ? readRecord(container['links']) : null;
+    if (links) {
+      for (const linkKey of ['image', 'digital-artifact', 'record']) {
+        const linkObj = readRecord(links[linkKey]);
+        const found = extractImageArkFromCandidate(linkObj ? readNonEmptyString(linkObj['href']) : null);
+        if (found) {
+          return found;
+        }
+      }
+    }
+  }
+
+  const gxFields = options.gedcomx ? readRecordArray(options.gedcomx['fields']) : [];
+  for (const field of gxFields) {
+    for (const val of readRecordArray(field['values'])) {
+      for (const candidate of [readNonEmptyString(val['resource']), readNonEmptyString(val['text'])]) {
+        const found = extractImageArkFromCandidate(candidate);
+        if (found) {
+          return found;
+        }
+      }
+    }
+  }
+
+  return null;
+}
+
 export function normalizeSearchResponse(
   payload: unknown,
   params: FsSearchParams,
@@ -2814,6 +2976,9 @@ export function normalizeSearchResponse(
         ? buildTreeSearchSnippet(primary, birth, death, title, citation)
         : (title ?? citation);
 
+    const imageArk =
+      params.scope === 'records' ? extractSearchHitImageArk({ sourceDescs, entry, gedcomx }) : null;
+
     hits.push({
       id: entryId,
       pid: treePid,
@@ -2838,6 +3003,7 @@ export function normalizeSearchResponse(
       collection_id: collectionId,
       collection_title: collectionTitle,
       ark: canonicalArk,
+      image_ark: imageArk,
       url: resolvedUrl,
       snippet,
     });
@@ -3452,6 +3618,232 @@ function extractCatalogRepositories(container: Record<string, unknown>): string[
   return repositories;
 }
 
+function asRecordList(value: unknown): Record<string, unknown>[] {
+  if (Array.isArray(value)) {
+    return readRecordArray(value);
+  }
+  const single = readRecord(value);
+  return single ? [single] : [];
+}
+
+function readStringOrInt(value: unknown): string | null {
+  const str = readNonEmptyString(value);
+  if (str) {
+    return str;
+  }
+  if (typeof value === 'number' && Number.isInteger(value)) {
+    return String(value);
+  }
+  return null;
+}
+
+function pushUnique(target: string[], value: string | null): void {
+  if (value && !target.includes(value)) {
+    target.push(value);
+  }
+}
+
+function extractStringListField(value: unknown): string[] {
+  const out: string[] = [];
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      pushUnique(out, readStringOrInt(item));
+    }
+    return out;
+  }
+  pushUnique(out, readStringOrInt(value));
+  return out;
+}
+
+function extractCatalogFilmNotes(container: Record<string, unknown>): {
+  readonly dgsNumbers: string[];
+  readonly filmNumbers: string[];
+  readonly films: FsCatalogFilmNote[];
+} {
+  const dgsNumbers: string[] = [];
+  const filmNumbers: string[] = [];
+  const films: FsCatalogFilmNote[] = [];
+
+  for (const dgs of [
+    ...extractStringListField(container['digitalFilmNumbers']),
+    ...extractStringListField(container['dgsNumbers']),
+    ...extractStringListField(container['digital_film_nos']),
+  ]) {
+    pushUnique(dgsNumbers, dgs);
+  }
+  for (const film of [
+    ...extractStringListField(container['filmNumbers']),
+    ...extractStringListField(container['film_nos']),
+  ]) {
+    pushUnique(filmNumbers, film);
+  }
+
+  const rawFilmNotes = [
+    ...asRecordList(container['film_note']),
+    ...asRecordList(container['filmNotes']),
+    ...asRecordList(container['film_notes']),
+  ];
+  for (const raw of rawFilmNotes) {
+    const dgsNumber =
+      readStringOrInt(raw['digital_film_no']) ??
+      readStringOrInt(raw['digitalFilmNumber']) ??
+      readStringOrInt(raw['dgs_number']) ??
+      readStringOrInt(raw['dgs']);
+    const filmNumber =
+      readStringOrInt(raw['filmno']) ??
+      readStringOrInt(raw['filmNumber']) ??
+      readStringOrInt(raw['film_number']) ??
+      readStringOrInt(raw['film_no']);
+    const rawNote = readNonEmptyString(raw['text']) ?? readNonEmptyString(raw['public_note']);
+    const note = rawNote ? stripHtmlTags(rawNote) || null : null;
+    const items = readNonEmptyString(raw['items']);
+    const volume = readNonEmptyString(raw['volume']);
+    const inclusiveDates = readNonEmptyString(raw['inclusive_dates']);
+    const rights = readNonEmptyString(raw['digital_film_rights']);
+    const location = readNonEmptyString(raw['copy_location']) ?? readNonEmptyString(raw['location']);
+
+    pushUnique(dgsNumbers, dgsNumber);
+    pushUnique(filmNumbers, filmNumber);
+
+    if (dgsNumber || filmNumber || note || items || volume) {
+      films.push({
+        dgs_number: dgsNumber,
+        film_number: filmNumber,
+        note,
+        items,
+        volume,
+        inclusive_dates: inclusiveDates,
+        digital_film_rights: rights,
+        location,
+      });
+    }
+  }
+
+  return { dgsNumbers, filmNumbers, films };
+}
+
+export function parseCatalogIdTarget(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    throw new FamilySearchError(
+      'INVALID_IDENTIFIER',
+      'Missing catalog ID. Pass a numeric FamilySearch catalog ID (for example, 513294), koha:<ID>, or a /search/catalog/<ID> URL.',
+      { exitCode: 2 }
+    );
+  }
+  if (/^https?:\/\//i.test(trimmed)) {
+    const parsed = assertAllowedFamilySearchUrl(trimmed);
+    const match =
+      /^\/(?:[a-z]{2}\/)?(?:search\/catalog|service\/search\/catalog\/item)\/(?:[a-z][a-z0-9_-]*:)?(\d+)\/?$/i.exec(
+        parsed.pathname
+      );
+    if (!match?.[1]) {
+      throw new FamilySearchError(
+        'INVALID_IDENTIFIER',
+        `Could not extract a numeric FamilySearch catalog ID from URL '${raw}'.`,
+        { exitCode: 2 }
+      );
+    }
+    return match[1];
+  }
+  const prefixed = /^(?:koha|olib):(\d+)$/i.exec(trimmed);
+  if (prefixed?.[1]) {
+    return prefixed[1];
+  }
+  if (/^\d+$/.test(trimmed)) {
+    return trimmed;
+  }
+  throw new FamilySearchError(
+    'INVALID_IDENTIFIER',
+    `Invalid FamilySearch catalog ID '${raw}'. Expected a numeric ID (for example, 513294), koha:<ID>, or a FamilySearch catalog URL.`,
+    { exitCode: 2 }
+  );
+}
+
+export function normalizeCatalogItemResponse(
+  payload: unknown,
+  catalogId: string,
+  env: FamilySearchEnv,
+  transport: FamilySearchAuthMode | 'public'
+): FsCatalogDetailResult {
+  const webOrigin = FAMILYSEARCH_ENDPOINTS[env].webOrigin;
+  const root = readRecord(payload);
+  const source = (root ? readRecord(root['source']) : null) ?? root;
+  if (!source || Object.keys(source).length === 0) {
+    throw new FamilySearchError(
+      'NOT_FOUND',
+      `FamilySearch catalog item '${catalogId}' returned empty JSON.`,
+      { exitCode: 1, requiresInteractiveHuman: false }
+    );
+  }
+
+  const resolvedId = readStringOrInt(source['titleno']) ?? catalogId;
+  const title =
+    readNonEmptyString(source['display_title']) ??
+    readLocalizedText(source['title']) ??
+    '(untitled catalog entry)';
+
+  const authors: string[] = [];
+  for (const rawAuthor of asRecordList(source['author'])) {
+    const label =
+      readNonEmptyString(rawAuthor['display_text']) ??
+      readNonEmptyString(rawAuthor['fullname']) ??
+      readNonEmptyString(rawAuthor['surname']);
+    pushUnique(authors, label);
+  }
+  const author = authors.length > 0 ? authors.join('; ') : (extractCatalogAuthor(source, title) ?? null);
+
+  const subjects: string[] = [];
+  for (const rawSubject of asRecordList(source['subject'])) {
+    pushUnique(subjects, readNonEmptyString(rawSubject['text']));
+  }
+
+  const notes: string[] = [];
+  for (const rawNote of asRecordList(source['note'])) {
+    const rawText = readNonEmptyString(rawNote['text']);
+    const cleaned = rawText ? stripHtmlTags(rawText) || null : null;
+    pushUnique(notes, cleaned);
+  }
+
+  const repositories: string[] = [];
+  for (const rawCopy of asRecordList(source['copy'])) {
+    const loc = readNonEmptyString(rawCopy['copy_location']) ?? readNonEmptyString(rawCopy['location']);
+    pushUnique(repositories, loc);
+  }
+
+  const { dgsNumbers, filmNumbers, films } = extractCatalogFilmNotes(source);
+  for (const film of films) {
+    pushUnique(repositories, film.location);
+  }
+
+  const availableRaw = readNonEmptyString(source['available_online'])?.toUpperCase();
+  const availableOnline =
+    availableRaw === 'Y' || availableRaw === 'TRUE'
+      ? true
+      : availableRaw === 'N' || availableRaw === 'FALSE'
+        ? false
+        : null;
+
+  return {
+    ok: true,
+    mode: 'catalog_item',
+    id: resolvedId,
+    title,
+    author,
+    format: readNonEmptyString(source['format']),
+    inclusive_dates: readNonEmptyString(source['inclusive_dates']),
+    available_online: availableOnline,
+    subjects,
+    notes,
+    repositories,
+    dgs_numbers: dgsNumbers,
+    film_numbers: filmNumbers,
+    films,
+    url: `${webOrigin}/search/catalog/${encodeURIComponent(resolvedId)}`,
+    transport,
+  };
+}
+
 export function normalizeCatalogResponse(
   payload: unknown,
   params: FsCatalogParams,
@@ -3487,6 +3879,8 @@ export function normalizeCatalogResponse(
         url: `${webOrigin}/en/wiki/${encodeURIComponent(title.replaceAll(' ', '_'))}`,
         summary: cleanSnippet,
         repositories: [],
+        dgs_numbers: [],
+        film_numbers: [],
         score: null,
       };
     });
@@ -3523,6 +3917,7 @@ export function normalizeCatalogResponse(
         readNonEmptyString(metadata['id']);
       const { id, url } = parseCatalogIdentifier(rawIdentifier, `cat-${idx + 1}`, webOrigin);
       const repositories = extractCatalogRepositories(metadata);
+      const { dgsNumbers, filmNumbers } = extractCatalogFilmNotes(metadata);
       const author = extractCatalogAuthor(metadata, title);
       const place = extractCatalogPlace(metadata);
       const summary = readLocalizedText(metadata['summary'] ?? metadata['description'] ?? metadata['notes']);
@@ -3535,6 +3930,8 @@ export function normalizeCatalogResponse(
         url,
         summary,
         repositories,
+        dgs_numbers: dgsNumbers,
+        film_numbers: filmNumbers,
         score,
       };
     });
@@ -3575,6 +3972,7 @@ export function normalizeCatalogResponse(
     const url = rawUrl && /^https?:\/\//i.test(rawUrl) ? rawUrl : parsedId.url;
     const summary = readLocalizedText(entry['summary']) ?? readLocalizedText(entry['description']);
     const repositories = extractCatalogRepositories(entry);
+    const { dgsNumbers, filmNumbers } = extractCatalogFilmNotes(entry);
     return {
       id: parsedId.id,
       kind: 'catalog',
@@ -3584,6 +3982,8 @@ export function normalizeCatalogResponse(
       url,
       summary,
       repositories,
+      dgs_numbers: dgsNumbers,
+      film_numbers: filmNumbers,
       score: readFiniteNumber(entry['score']),
     };
   });

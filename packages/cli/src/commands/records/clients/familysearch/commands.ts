@@ -38,13 +38,19 @@ import {
   computeDossierPrivacyWarning,
   computeDossierSourceMemoryIds,
   parseArkOrUrl,
+  parseCatalogIdTarget,
   parseMemoryDownloadTarget,
   parseRecordTarget,
   parseYearOrRange,
   validateCollectionId,
   validatePid,
 } from './domain.js';
-import { createOAuthTransport, runOAuthLogin, runPublicCatalogFetch } from './oauth.js';
+import {
+  createOAuthTransport,
+  runOAuthLogin,
+  runPublicCatalogFetch,
+  runPublicCatalogItemFetch,
+} from './oauth.js';
 import {
   assertInteractiveHuman,
   clearSession,
@@ -68,6 +74,7 @@ import {
   type FamilySearchTransport,
   type FsAncestryResult,
   type FsBridgeStatus,
+  type FsCatalogDetailResult,
   type FsCatalogParams,
   type FsDossierResult,
   type FsDossierSection,
@@ -353,14 +360,14 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     kind: 'string',
     flags: ['--given', '--given-name'],
     metavar: 'NAME',
-    help: 'Given name filter (with --exact, acts as a relevance boost on hr/v2/personas).',
+    help: 'Given name filter (with --exact, enforces exact full-given-name equality and drops middle names or initials; use --exact-surname to keep middle-name matches).',
   },
   {
     key: 'surname',
     kind: 'string',
     flags: ['--surname'],
     metavar: 'NAME',
-    help: 'Surname filter (strictly filtered with --exact via q.surname.exact=on).',
+    help: 'Surname filter (strictly filtered with --exact or --exact-surname via q.surname.exact=on).',
   },
   {
     key: 'place',
@@ -374,7 +381,7 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     kind: 'string',
     flags: ['--event-year'],
     metavar: 'YYYY[-YYYY]',
-    help: '4-digit event year or year range (q.anyDate.from/to, for example, 1914 or 1910-1920; adds q.anyDate.exact=on with --exact).',
+    help: '4-digit event year or year range (q.anyDate.from/to, for example, 1914 or 1910-1920; without --exact this is a fuzzy relevance boost on hr/v2/personas; with --exact adds q.anyDate.exact=on to hard-filter any indexed date on any person in the record).',
   },
   {
     key: 'residencePlace',
@@ -414,9 +421,9 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
   {
     key: 'fatherGiven',
     kind: 'string',
-    flags: ['--father-given'],
+    flags: ['--father-given', '--father-given-name'],
     metavar: 'NAME',
-    help: 'Father given name filter (q.fatherGivenName; adds q.fatherGivenName.exact=on with --exact).',
+    help: 'Father given name filter (q.fatherGivenName; --father-given-name is an alias; adds q.fatherGivenName.exact=on with --exact).',
   },
   {
     key: 'fatherSurname',
@@ -428,9 +435,9 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
   {
     key: 'motherGiven',
     kind: 'string',
-    flags: ['--mother-given'],
+    flags: ['--mother-given', '--mother-given-name'],
     metavar: 'NAME',
-    help: 'Mother given name filter (q.motherGivenName; adds q.motherGivenName.exact=on with --exact).',
+    help: 'Mother given name filter (q.motherGivenName; --mother-given-name is an alias; adds q.motherGivenName.exact=on with --exact).',
   },
   {
     key: 'motherSurname',
@@ -442,9 +449,9 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
   {
     key: 'spouseGiven',
     kind: 'string',
-    flags: ['--spouse-given'],
+    flags: ['--spouse-given', '--spouse-given-name'],
     metavar: 'NAME',
-    help: 'Spouse given name filter (q.spouseGivenName; adds q.spouseGivenName.exact=on with --exact).',
+    help: 'Spouse given name filter (q.spouseGivenName; --spouse-given-name is an alias; adds q.spouseGivenName.exact=on with --exact).',
   },
   {
     key: 'spouseSurname',
@@ -457,7 +464,13 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     key: 'exact',
     kind: 'boolean',
     flags: ['--exact'],
-    help: 'Enable exact matching (sets .exact=on on active filters and m.queryRequireDefault=on so given-name, surname, date, place, and relationship filters are enforced as required matches).',
+    help: 'Enable exact matching across all active filters (sets .exact=on and m.queryRequireDefault=on; note that q.givenName.exact=on drops middle names and initials—use --exact-surname instead to match surname strictly while keeping middle names).',
+  },
+  {
+    key: 'exactSurname',
+    kind: 'boolean',
+    flags: ['--exact-surname'],
+    help: 'Require exact surname matching without forcing exact full-given-name matching (sets q.surname.exact=on and m.queryRequireDefault=on while omitting q.givenName.exact=on so middle names and initials still match).',
   },
   {
     key: 'collection',
@@ -519,6 +532,13 @@ const RECORD_OPTIONS: readonly OptionSpec[] = [
 ];
 
 const CATALOG_OPTIONS: readonly OptionSpec[] = [
+  {
+    key: 'id',
+    kind: 'string',
+    flags: ['--id'],
+    metavar: 'ID_OR_URL',
+    help: 'Fetch one FamilySearch catalog item by numeric ID (for example, 513294), koha:<ID>, or /search/catalog/<ID> URL to inspect film_numbers, dgs_numbers, and film notes.',
+  },
   { key: 'query', kind: 'string', flags: ['--query', '-q'], metavar: 'TEXT', help: 'Free-text query.' },
   { key: 'place', kind: 'string', flags: ['--place'], metavar: 'PLACE', help: 'Locality or place filter.' },
   { key: 'surname', kind: 'string', flags: ['--surname'], metavar: 'NAME', help: 'Surname filter.' },
@@ -635,15 +655,12 @@ const OPTION_SYNONYM_MAP: Readonly<Record<string, readonly string[]>> = {
   'event-location': ['--event-place', '--place'],
   father: ['--father-given', '--father-surname'],
   fathergiven: ['--father-given'],
-  'father-given-name': ['--father-given'],
   fathersurname: ['--father-surname'],
   mother: ['--mother-given', '--mother-surname'],
   mothergiven: ['--mother-given'],
-  'mother-given-name': ['--mother-given'],
   mothersurname: ['--mother-surname'],
   spouse: ['--spouse-given', '--spouse-surname'],
   spousegiven: ['--spouse-given'],
-  'spouse-given-name': ['--spouse-given'],
   spousesurname: ['--spouse-surname'],
   film: ['--film-number'],
   filmnumber: ['--film-number'],
@@ -684,6 +701,9 @@ const OPTION_SYNONYM_MAP: Readonly<Record<string, readonly string[]>> = {
   compiler: ['--author'],
   'exact-match': ['--exact'],
   strict: ['--exact'],
+  'surname-exact': ['--exact-surname'],
+  'catalog-id': ['--id'],
+  titleno: ['--id'],
 };
 
 function levenshteinDistance(a: string, b: string): number {
@@ -870,7 +890,7 @@ function resolveAuthenticatedTransport(options: {
   if (envToken && (requestedMode === 'auto' || requestedMode === 'oauth')) {
     trackSecret(envToken);
     const env = resolveFamilySearchEnv(undefined, ctx.env);
-    return createOAuthTransport({ env, accessToken: envToken, ctx });
+    return createOAuthTransport({ env, accessToken: envToken, ctx, random: overrides?.random });
   }
 
   if (!stored) {
@@ -927,7 +947,12 @@ function resolveAuthenticatedTransport(options: {
         }
       );
     }
-    return createOAuthTransport({ env: stored.env, accessToken: stored.access_token, ctx });
+    return createOAuthTransport({
+      env: stored.env,
+      accessToken: stored.access_token,
+      ctx,
+      random: overrides?.random,
+    });
   }
 
   if (requestedMode === 'oauth') {
@@ -2025,13 +2050,14 @@ export async function runSearchSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch search [--scope records|tree] [--name NAME] [--given|--given-name NAME] [--surname NAME] [--place|--event-place PLACE] [--event-year YYYY[-YYYY]] [--residence-place PLACE] [--birth-place PLACE] [--birth-year YYYY[-YYYY]] [--death-place PLACE] [--death-year YYYY[-YYYY]] [--father-given NAME] [--father-surname NAME] [--mother-given NAME] [--mother-surname NAME] [--spouse-given NAME] [--spouse-surname NAME] [--exact] [--collection ID] [--film-number FILM] [--country COUNTRY] [--query TEXT] [--limit N] [--offset N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+            'kinloom familysearch search [--scope records|tree] [--name NAME] [--given|--given-name NAME] [--surname NAME] [--place|--event-place PLACE] [--event-year YYYY[-YYYY]] [--residence-place PLACE] [--birth-place PLACE] [--birth-year YYYY[-YYYY]] [--death-place PLACE] [--death-year YYYY[-YYYY]] [--father-given|--father-given-name NAME] [--father-surname NAME] [--mother-given|--mother-given-name NAME] [--mother-surname NAME] [--spouse-given|--spouse-given-name NAME] [--spouse-surname NAME] [--exact] [--exact-surname] [--collection ID] [--film-number FILM] [--country COUNTRY] [--query TEXT] [--limit N] [--offset N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
           summary: 'Search FamilySearch historical records or Tree profiles.',
           options: SEARCH_OPTIONS,
           notes: [
             'Records scope (--scope records) filter behavior:',
-            '  --exact sets .exact=on on active filters and m.queryRequireDefault=on so given-name, surname, date, place, and relationship filters act as strict required matches.',
-            '  --father-given, --father-surname, --mother-given, --mother-surname, --spouse-given, and --spouse-surname map to q.fatherGivenName, q.fatherSurname, q.motherGivenName, q.motherSurname, q.spouseGivenName, and q.spouseSurname.',
+            '  --exact sets .exact=on on active filters and m.queryRequireDefault=on so given-name, surname, date, place, and relationship filters act as strict required matches. Because q.givenName.exact=on drops middle names and initials, use --exact-surname instead to require exact surname matching while allowing middle-name variations.',
+            '  --event-year sends q.anyDate.from and q.anyDate.to. Without --exact, hr/v2/personas treats date filters as fuzzy relevance boosts; with --exact it hard-filters any indexed date on any person in the record.',
+            '  --father-given (--father-given-name), --father-surname, --mother-given (--mother-given-name), --mother-surname, --spouse-given (--spouse-given-name), and --spouse-surname map to q.fatherGivenName, q.fatherSurname, q.motherGivenName, q.motherSurname, q.spouseGivenName, and q.spouseSurname.',
             '  --collection (f.collectionId in web_url, q.collectionId on API) and --country (f.recordCountry) hard-filter the corpus; partner-restricted collections may limit search hits even when direct record <ARK> lookup succeeds.',
             '  --film-number (q.filmNumber), dates, and places rank matching records to the top.',
             '  Free-text --query is not supported alongside structured name fields on --scope records.',
@@ -2066,6 +2092,7 @@ export async function runSearchSubcommand(
     spouseGiven: getStringOption(parsed, 'spouseGiven')?.trim() || undefined,
     spouseSurname: getStringOption(parsed, 'spouseSurname')?.trim() || undefined,
     exact: getBooleanOption(parsed, 'exact') || undefined,
+    exactSurname: getBooleanOption(parsed, 'exactSurname') || undefined,
     collection: validateCollectionId(getStringOption(parsed, 'collection')),
     filmNumber: getStringOption(parsed, 'filmNumber')?.trim() || undefined,
     country: getStringOption(parsed, 'country')?.trim() || undefined,
@@ -2331,6 +2358,30 @@ export async function runRecordSubcommand(
   return { exitCode, bytesOut: emitStdout(ctx.io, lines.join('\n')) };
 }
 
+function formatCatalogDetailLines(result: FsCatalogDetailResult): string[] {
+  const lines: string[] = [`Catalog item [${result.id}]: ${result.title}`];
+  if (result.author) lines.push(`Author: ${result.author}`);
+  if (result.format) lines.push(`Format: ${result.format}`);
+  if (result.inclusive_dates) lines.push(`Dates: ${result.inclusive_dates}`);
+  if (result.dgs_numbers.length > 0) lines.push(`DGS numbers: ${result.dgs_numbers.join(', ')}`);
+  if (result.film_numbers.length > 0) lines.push(`Film numbers: ${result.film_numbers.join(', ')}`);
+  if (result.repositories.length > 0) lines.push(`Repositories: ${result.repositories.join('; ')}`);
+  for (const film of result.films) {
+    const parts = [
+      film.dgs_number ? `DGS ${film.dgs_number}` : null,
+      film.film_number ? `Film ${film.film_number}` : null,
+      film.items,
+      film.volume,
+      film.note,
+    ].filter(Boolean);
+    if (parts.length > 0) {
+      lines.push(`- ${parts.join(' | ')}`);
+    }
+  }
+  lines.push(`URL: ${result.url}`);
+  return lines;
+}
+
 export async function runCatalogSubcommand(
   argv: readonly string[],
   ctx: RecordCommandContext,
@@ -2345,12 +2396,49 @@ export async function runCatalogSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch catalog [--query TEXT] [--place PLACE] [--surname NAME] [--author NAME] [--wiki] [--limit N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
-          summary: 'Search the FamilySearch Catalog or Research Wiki (--wiki).',
+            'kinloom familysearch catalog [--id ID_OR_URL] [--query TEXT] [--place PLACE] [--surname NAME] [--author NAME] [--wiki] [--limit N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+          summary:
+            'Search the FamilySearch Catalog or Research Wiki (--wiki), or inspect one catalog item by --id.',
           options: CATALOG_OPTIONS,
         })
       ),
     };
+  }
+
+  const catalogIdRaw = getStringOption(parsed, 'id')?.trim() || undefined;
+  const wiki = getBooleanOption(parsed, 'wiki');
+  const mode = (getStringOption(parsed, 'mode') ?? 'auto') as FamilySearchResolveMode;
+  const cdpUrl = getStringOption(parsed, 'cdpUrl');
+  const asJson = getBooleanOption(parsed, 'asJson');
+  const hasExplicitCdp = Boolean(cdpUrl?.trim() || ctx.env['KINLOOM_FAMILYSEARCH_CDP_URL']?.trim());
+  const hasSessionOrToken =
+    Boolean(ctx.env['KINLOOM_FAMILYSEARCH_ACCESS_TOKEN']?.trim()) ||
+    loadSession(ctx.env) !== null ||
+    hasExplicitCdp;
+
+  if (catalogIdRaw !== undefined) {
+    if (wiki) {
+      throw new CliValidationError('Cannot combine --id with --wiki.');
+    }
+    const safeId = parseCatalogIdTarget(catalogIdRaw);
+    let detail: FsCatalogDetailResult;
+    if (mode === 'auto' && !hasSessionOrToken) {
+      const env = resolveFamilySearchEnv(undefined, ctx.env);
+      detail = await runPublicCatalogItemFetch(safeId, env, ctx, overrides?.random);
+    } else {
+      const transport = resolveAuthenticatedTransport({
+        requestedMode: mode,
+        cdpUrl,
+        ctx,
+        overrides,
+        trackSecret,
+      });
+      detail = await transport.getCatalogItem(safeId);
+    }
+    if (asJson) {
+      return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, detail) };
+    }
+    return { exitCode: 0, bytesOut: emitStdout(ctx.io, formatCatalogDetailLines(detail).join('\n')) };
   }
 
   const positionalText = parsed.positionals
@@ -2364,30 +2452,21 @@ export async function runCatalogSubcommand(
     place: getStringOption(parsed, 'place')?.trim() || undefined,
     surname: getStringOption(parsed, 'surname')?.trim() || undefined,
     author: getStringOption(parsed, 'author')?.trim() || undefined,
-    wiki: getBooleanOption(parsed, 'wiki'),
+    wiki,
     limit: getNumberOption(parsed, 'limit') as number,
   };
 
   if (!params.query && !params.place && !params.surname && !params.author) {
     throw new CliValidationError(
-      'Missing catalog search criteria. Provide at least one of --query, --place, --surname, or --author.'
+      'Missing catalog search criteria. Provide --id or at least one of --query, --place, --surname, or --author.'
     );
   }
 
-  const mode = (getStringOption(parsed, 'mode') ?? 'auto') as FamilySearchResolveMode;
-  const cdpUrl = getStringOption(parsed, 'cdpUrl');
-  const asJson = getBooleanOption(parsed, 'asJson');
-
   let result: Awaited<ReturnType<FamilySearchTransport['searchCatalog']>>;
-  const hasExplicitCdp = Boolean(cdpUrl?.trim() || ctx.env['KINLOOM_FAMILYSEARCH_CDP_URL']?.trim());
-  const hasSessionOrToken =
-    Boolean(ctx.env['KINLOOM_FAMILYSEARCH_ACCESS_TOKEN']?.trim()) ||
-    loadSession(ctx.env) !== null ||
-    hasExplicitCdp;
 
   if (mode === 'auto' && !hasSessionOrToken) {
     const env = resolveFamilySearchEnv(undefined, ctx.env);
-    result = await runPublicCatalogFetch(params, env, ctx);
+    result = await runPublicCatalogFetch(params, env, ctx, overrides?.random);
   } else {
     const transport = resolveAuthenticatedTransport({
       requestedMode: mode,

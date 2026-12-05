@@ -3,6 +3,7 @@ import http from 'node:http';
 import { CliValidationError } from '../../../../errors.js';
 import {
   AntiBotChallengeError,
+  DEFAULT_RETRY_STATUSES,
   DEFAULT_USER_AGENT,
   defaultExecFile,
   httpRequest,
@@ -15,11 +16,14 @@ import {
   assertValidBinaryDownloadResponse,
   buildRecordRequestUrl,
   buildSearchQueryParams,
+  computeRateLimitDelayMs,
   detectFamilySearchChallenge,
   detectFamilySearchLoginRedirect,
   extractArkFromText,
   extractArtifactUrlFromMemoryPayload,
+  FAMILYSEARCH_RATE_LIMIT_MAX_RETRIES,
   normalizeAncestryResponse,
+  normalizeCatalogItemResponse,
   normalizeCatalogResponse,
   normalizeCurrentUser,
   normalizeMemoriesResponse,
@@ -28,6 +32,7 @@ import {
   normalizeSearchResponse,
   normalizeSourcesResponse,
   parseArkOrUrl,
+  parseCatalogIdTarget,
   parseMemoryDownloadTarget,
   resolveRecordImageDownload,
   validatePid,
@@ -42,6 +47,7 @@ import {
   type FamilySearchOverrides,
   type FamilySearchTransport,
   type FamilySearchUserSummary,
+  type FsCatalogDetailResult,
   type FsCatalogParams,
   type FsCatalogResult,
   type FsSearchParams,
@@ -51,6 +57,9 @@ import {
 
 const GEDCOMX_JSON_ACCEPT = 'application/x-gedcomx-v1+json';
 const GEDCOMX_ATOM_ACCEPT = 'application/x-gedcomx-atom+json';
+const NON_429_RETRY_STATUSES: ReadonlySet<number> = new Set(
+  [...DEFAULT_RETRY_STATUSES].filter((status) => status !== 429)
+);
 
 export function generateCodeVerifier(): string {
   return crypto.randomBytes(32).toString('base64url');
@@ -469,6 +478,7 @@ async function performFamilySearchHttp(options: {
   readonly allowNoContent?: boolean | undefined;
   readonly binary?: boolean | undefined;
   readonly treatForbiddenAsImageRestricted?: boolean | undefined;
+  readonly random?: (() => number) | undefined;
 }): Promise<{
   readonly status: number;
   readonly url: string;
@@ -482,39 +492,64 @@ async function performFamilySearchHttp(options: {
   }
 
   let response: Awaited<ReturnType<typeof httpRequest>>;
-  try {
-    response = await httpRequest(options.url, {
-      method: 'GET',
-      headers,
-      userAgent: DEFAULT_USER_AGENT,
-      urlPolicy: FAMILYSEARCH_URL_POLICY,
-      rejectAntiBotChallenge: true,
-      throwOnHttpError: false,
-      maxAttempts: 4,
-      fetchImpl: options.ctx.fetchImpl,
-      sleepFn: options.ctx.sleepFn,
-      nowMs: options.ctx.nowMs,
-    });
-  } catch (err: unknown) {
-    if (err instanceof AntiBotChallengeError) {
-      throw new FamilySearchError('ANTI_BOT_CHALLENGE', err.message, {
-        exitCode: 1,
-        requiresInteractiveHuman: true,
-        status: err.status,
+  let contentType = 'application/octet-stream';
+  let sampleText = '';
+
+  for (let rateLimitRetry = 0; ; rateLimitRetry += 1) {
+    try {
+      response = await httpRequest(options.url, {
+        method: 'GET',
+        headers,
+        userAgent: DEFAULT_USER_AGENT,
+        urlPolicy: FAMILYSEARCH_URL_POLICY,
+        rejectAntiBotChallenge: true,
+        throwOnHttpError: false,
+        retryStatuses: NON_429_RETRY_STATUSES,
+        maxAttempts: 4,
+        fetchImpl: options.ctx.fetchImpl,
+        sleepFn: options.ctx.sleepFn,
+        nowMs: options.ctx.nowMs,
       });
+    } catch (err: unknown) {
+      if (err instanceof AntiBotChallengeError) {
+        throw new FamilySearchError('ANTI_BOT_CHALLENGE', err.message, {
+          exitCode: 1,
+          requiresInteractiveHuman: true,
+          status: err.status,
+        });
+      }
+      throw err;
     }
-    throw err;
-  }
 
-  const contentType = response.headers.get('content-type') ?? 'application/octet-stream';
-  const sampleText = response.bytes.subarray(0, 8192).toString('utf8');
+    contentType = response.headers.get('content-type') ?? 'application/octet-stream';
+    sampleText = response.bytes.subarray(0, 8192).toString('utf8');
 
-  if (detectFamilySearchChallenge(sampleText, response.headers)) {
-    throw new FamilySearchError(
-      'ANTI_BOT_CHALLENGE',
-      `FamilySearch returned an anti-bot/WAF challenge (HTTP ${response.status}) for ${response.url}. Kinloom will not bypass challenges; open in a visible browser.`,
-      { exitCode: 1, requiresInteractiveHuman: true, status: response.status }
-    );
+    if (detectFamilySearchChallenge(sampleText, response.headers)) {
+      throw new FamilySearchError(
+        'ANTI_BOT_CHALLENGE',
+        `FamilySearch returned an anti-bot/WAF challenge (HTTP ${response.status}) for ${response.url}. Kinloom will not bypass challenges; open in a visible browser.`,
+        { exitCode: 1, requiresInteractiveHuman: true, status: response.status }
+      );
+    }
+
+    if (response.status === 429) {
+      if (rateLimitRetry < FAMILYSEARCH_RATE_LIMIT_MAX_RETRIES) {
+        const delayMs = computeRateLimitDelayMs({
+          retryIndex: rateLimitRetry,
+          retryAfterHeader: response.headers.get('retry-after'),
+          nowMs: options.ctx.nowMs(),
+          random: options.random,
+        });
+        await options.ctx.sleepFn(delayMs);
+        continue;
+      }
+      throw new FamilySearchError(
+        'RATE_LIMITED',
+        `FamilySearch rate limited request (HTTP 429) for ${response.url} after ${FAMILYSEARCH_RATE_LIMIT_MAX_RETRIES + 1} attempts.`,
+        { exitCode: 1, requiresInteractiveHuman: false, status: 429 }
+      );
+    }
+    break;
   }
 
   if (
@@ -586,6 +621,7 @@ async function fetchFamilySearchJson(options: {
   readonly ctx: RecordCommandContext;
   readonly allowNoContent?: boolean | undefined;
   readonly treatForbiddenAsImageRestricted?: boolean | undefined;
+  readonly random?: (() => number) | undefined;
 }): Promise<unknown> {
   const res = await performFamilySearchHttp(options);
   if (res.status === 204 || res.bytes.length === 0) {
@@ -638,10 +674,16 @@ export function buildCatalogRequestUrl(params: FsCatalogParams, env: FamilySearc
   return `${webOrigin}/service/search/catalog/v2/search?${qs.toString()}`;
 }
 
+export function buildCatalogItemRequestUrl(catalogId: string, env: FamilySearchEnv): string {
+  const safeId = parseCatalogIdTarget(catalogId);
+  return `${FAMILYSEARCH_ENDPOINTS[env].webOrigin}/service/search/catalog/item/${encodeURIComponent(safeId)}`;
+}
+
 export async function runPublicCatalogFetch(
   params: FsCatalogParams,
   env: FamilySearchEnv,
-  ctx: RecordCommandContext
+  ctx: RecordCommandContext,
+  random?: () => number
 ): Promise<FsCatalogResult> {
   const url = buildCatalogRequestUrl(params, env);
   const data = await fetchFamilySearchJson({
@@ -649,16 +691,35 @@ export async function runPublicCatalogFetch(
     accept: 'application/json',
     ctx,
     allowNoContent: true,
+    random,
   });
   return normalizeCatalogResponse(data, params, env, 'public');
+}
+
+export async function runPublicCatalogItemFetch(
+  catalogId: string,
+  env: FamilySearchEnv,
+  ctx: RecordCommandContext,
+  random?: () => number
+): Promise<FsCatalogDetailResult> {
+  const safeId = parseCatalogIdTarget(catalogId);
+  const url = buildCatalogItemRequestUrl(safeId, env);
+  const data = await fetchFamilySearchJson({
+    url,
+    accept: 'application/json',
+    ctx,
+    random,
+  });
+  return normalizeCatalogItemResponse(data, safeId, env, 'public');
 }
 
 export function createOAuthTransport(options: {
   readonly env: FamilySearchEnv;
   readonly accessToken: string;
   readonly ctx: RecordCommandContext;
+  readonly random?: (() => number) | undefined;
 }): FamilySearchTransport {
-  const { env, accessToken, ctx } = options;
+  const { env, accessToken, ctx, random } = options;
   const endpoints = FAMILYSEARCH_ENDPOINTS[env];
 
   return {
@@ -675,6 +736,7 @@ export function createOAuthTransport(options: {
         accept: GEDCOMX_JSON_ACCEPT,
         accessToken,
         ctx,
+        random,
       });
       return {
         verified: true,
@@ -690,6 +752,7 @@ export function createOAuthTransport(options: {
         accept: GEDCOMX_JSON_ACCEPT,
         accessToken,
         ctx,
+        random,
       });
       return normalizePersonResponse(data, pid, env, 'oauth');
     },
@@ -702,6 +765,7 @@ export function createOAuthTransport(options: {
         accessToken,
         ctx,
         allowNoContent: true,
+        random,
       });
       return normalizeSourcesResponse(data, pid, limit, env, 'oauth');
     },
@@ -718,6 +782,7 @@ export function createOAuthTransport(options: {
         accept: GEDCOMX_JSON_ACCEPT,
         accessToken,
         ctx,
+        random,
       });
       return normalizeAncestryResponse(data, pid, generations, env, 'oauth');
     },
@@ -730,6 +795,7 @@ export function createOAuthTransport(options: {
         accessToken,
         ctx,
         allowNoContent: true,
+        random,
       });
       return normalizeMemoriesResponse(data, pid, filterType, limit, env, 'oauth');
     },
@@ -743,6 +809,7 @@ export function createOAuthTransport(options: {
           accessToken,
           ctx,
           treatForbiddenAsImageRestricted: true,
+          random,
         });
         const resolution = resolveRecordImageDownload(meta, target.ark);
         if (resolution.status === 'restricted') {
@@ -766,6 +833,7 @@ export function createOAuthTransport(options: {
           ctx,
           binary: true,
           treatForbiddenAsImageRestricted: true,
+          random,
         });
         return {
           sourceUrl: fileRes.url,
@@ -795,6 +863,7 @@ export function createOAuthTransport(options: {
           accept: GEDCOMX_JSON_ACCEPT,
           accessToken,
           ctx,
+          random,
         });
         const discovered = extractArtifactUrlFromMemoryPayload(meta);
         if (!discovered) {
@@ -815,6 +884,7 @@ export function createOAuthTransport(options: {
         accessToken: sameOrigin ? accessToken : undefined,
         ctx,
         binary: true,
+        random,
       });
       return {
         sourceUrl: fileRes.url,
@@ -836,6 +906,7 @@ export function createOAuthTransport(options: {
         accessToken,
         ctx,
         allowNoContent: true,
+        random,
       });
       return normalizeSearchResponse(data, params, env, 'oauth');
     },
@@ -848,6 +919,7 @@ export function createOAuthTransport(options: {
         accept: GEDCOMX_JSON_ACCEPT,
         accessToken,
         ctx,
+        random,
       });
       return normalizeRecordResponse(data, ark, canonicalUrl, 'oauth', currentYear);
     },
@@ -860,8 +932,22 @@ export function createOAuthTransport(options: {
         accessToken,
         ctx,
         allowNoContent: true,
+        random,
       });
       return normalizeCatalogResponse(data, params, env, 'oauth');
+    },
+
+    async getCatalogItem(catalogId: string) {
+      const safeId = parseCatalogIdTarget(catalogId);
+      const url = buildCatalogItemRequestUrl(safeId, env);
+      const data = await fetchFamilySearchJson({
+        url,
+        accept: 'application/json',
+        accessToken,
+        ctx,
+        random,
+      });
+      return normalizeCatalogItemResponse(data, safeId, env, 'oauth');
     },
   };
 }
