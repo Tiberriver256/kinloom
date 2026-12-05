@@ -1000,6 +1000,11 @@ describe('useMigrationMapController branch coverage', () => {
       applyJourney,
     };
 
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      cb(0);
+      return 1;
+    });
+
     // 1. Unattached host hits !host branch
     const mounted = mountEl(
       <MapControllerHarness baseParams={baseMapParams} ctrlHolder={ctrlHolder} attachHost={false} />

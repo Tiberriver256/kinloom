@@ -3,6 +3,7 @@ import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { focusPrimaryDialogInput, useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
+import { useManagedTimeout } from '../../hooks/useTransientFlag.js';
 import { cx } from '../../lib/cx.js';
 import { useKinloomPlugins } from '../../plugins/PluginContext.js';
 import overlayStyles from '../../styles/Overlays.module.css';
@@ -60,15 +61,13 @@ export const CreateEntityModal: React.FC<CreateEntityModalProps> = (props) => {
 };
 
 function focusFirstInvalidControl(dialogEl: HTMLDialogElement | null): void {
-  window.setTimeout(() => {
-    const firstInvalid = dialogEl?.querySelector<HTMLElement>('[aria-invalid="true"]');
-    if (firstInvalid) {
-      if (typeof firstInvalid.scrollIntoView === 'function') {
-        firstInvalid.scrollIntoView({ block: 'center', behavior: 'smooth' });
-      }
-      firstInvalid.focus();
+  const firstInvalid = dialogEl?.querySelector<HTMLElement>('[aria-invalid="true"]');
+  if (firstInvalid) {
+    if (typeof firstInvalid.scrollIntoView === 'function') {
+      firstInvalid.scrollIntoView({ block: 'center', behavior: 'smooth' });
     }
-  }, 0);
+    firstInvalid.focus();
+  }
 }
 
 const CreateEntityModalContent: React.FC<CreateEntityModalProps> = ({
@@ -105,6 +104,7 @@ const CreateEntityModalContent: React.FC<CreateEntityModalProps> = ({
   const formRef = useRef<HTMLFormElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const closeHandlerRef = useRef<() => void>(onClose);
+  const invalidFocusTimer = useManagedTimeout();
 
   const defaultLineageGroup = anchorRelation
     ? RELATIVE_RELATION_SPECS[anchorRelation].defaultLineageGroup
@@ -185,7 +185,11 @@ const CreateEntityModalContent: React.FC<CreateEntityModalProps> = ({
     });
     if (!validation.ok) {
       setError(validation.error);
-      if (validation.focusInvalid) focusFirstInvalidControl(dialogRef.current);
+      if (validation.focusInvalid) {
+        invalidFocusTimer.schedule(() => {
+          focusFirstInvalidControl(dialogRef.current);
+        }, 0);
+      }
       return;
     }
 
@@ -223,7 +227,11 @@ const CreateEntityModalContent: React.FC<CreateEntityModalProps> = ({
       reloadArchive();
     }
     setError(outcome.error);
-    if (outcome.focusInvalid) focusFirstInvalidControl(dialogRef.current);
+    if (outcome.focusInvalid) {
+      invalidFocusTimer.schedule(() => {
+        focusFirstInvalidControl(dialogRef.current);
+      }, 0);
+    }
   };
 
   return (

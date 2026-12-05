@@ -30,6 +30,13 @@ export interface SelfHostedWorkerOverrides {
   readonly autoBootstrapD1?: boolean;
 }
 
+/**
+ * Built-in server plugins that default to disabled in `plugin_settings` until an admin
+ * explicitly enables them in Admin Settings. Always mounted when booting from an older
+ * `site_runtime_config` snapshot so upgraded archives can discover and toggle them.
+ */
+const ALWAYS_MOUNTED_OFF_BY_DEFAULT_BUILTIN_PLUGIN_IDS: readonly string[] = [MCP_SERVER_PLUGIN_ID];
+
 const PLUGIN_ALIAS_MAP: Readonly<Record<string, string>> = {
   [BOOK_PUBLISHING_PLUGIN_ID]: BOOK_PUBLISHING_PLUGIN_ID,
   'book-publishing': BOOK_PUBLISHING_PLUGIN_ID,
@@ -125,9 +132,26 @@ export function buildFallbackSiteConfigFromEnv(env: Partial<KinloomWorkerEnv>): 
 function resolveEnabledBuiltinPluginIds(params: {
   readonly siteConfig: KinloomSiteConfig;
   readonly persistedPluginIds?: readonly string[];
+  readonly preferSiteConfigPlugins?: boolean;
 }): readonly string[] {
-  if (params.persistedPluginIds !== undefined) {
+  const hasExplicitSiteConfigPlugins =
+    Array.isArray(params.siteConfig.plugins) && params.siteConfig.plugins.length > 0;
+
+  if (params.preferSiteConfigPlugins && hasExplicitSiteConfigPlugins) {
     const normalized = new Set<string>();
+    for (const raw of params.siteConfig.plugins ?? []) {
+      const mapped = PLUGIN_ALIAS_MAP[raw.trim().toLowerCase()];
+      if (mapped) {
+        normalized.add(mapped);
+      }
+    }
+    if (normalized.size > 0) {
+      return BUILTIN_SERVER_PLUGIN_IDS.filter((id) => normalized.has(id));
+    }
+  }
+
+  if (params.persistedPluginIds !== undefined) {
+    const normalized = new Set<string>(ALWAYS_MOUNTED_OFF_BY_DEFAULT_BUILTIN_PLUGIN_IDS);
     for (const raw of params.persistedPluginIds) {
       const mapped = PLUGIN_ALIAS_MAP[raw.trim().toLowerCase()];
       if (mapped) {
@@ -137,9 +161,9 @@ function resolveEnabledBuiltinPluginIds(params: {
     return BUILTIN_SERVER_PLUGIN_IDS.filter((id) => normalized.has(id));
   }
 
-  if (Array.isArray(params.siteConfig.plugins) && params.siteConfig.plugins.length > 0) {
+  if (hasExplicitSiteConfigPlugins) {
     const normalized = new Set<string>();
-    for (const raw of params.siteConfig.plugins) {
+    for (const raw of params.siteConfig.plugins ?? []) {
       const mapped = PLUGIN_ALIAS_MAP[raw.trim().toLowerCase()];
       if (mapped) {
         normalized.add(mapped);
@@ -205,6 +229,7 @@ async function resolveRuntimeConfiguration(env: KinloomWorkerEnv): Promise<{
       const parsed = parseKinloomConfig(JSON.parse(envConfigRaw));
       const enabledPluginIds = resolveEnabledBuiltinPluginIds({
         siteConfig: parsed,
+        preferSiteConfigPlugins: true,
         ...(persisted?.workerOptions.enabledBuiltinPluginIds !== undefined
           ? { persistedPluginIds: persisted.workerOptions.enabledBuiltinPluginIds }
           : {}),

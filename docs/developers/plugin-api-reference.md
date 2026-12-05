@@ -423,6 +423,30 @@ All four request-lifecycle hooks below are fault-isolated: thrown errors are for
 
 > **Warning:** Living-person privacy filter state. Both `KinloomAuditCheckContext` (`livePeople`, `mergedPeople`) and `KinloomVerifyCheckContext` (`people: readonly RawPerson[]`) receive **raw, unredacted local YAML records**. Never write living-person names or birth dates to public artifacts or shared logs from CLI checks; use synthetic fixtures (`Sidney Jones`, `Zhang Wei`, `Alex Garcia`) in tests.
 
+## AI assistant contribution hooks (`mcpTools`, `mcpResources`, `mcpPrompts`, `webMcpTools`)
+
+Sibling plugins can expose domain-specific read-only tools, resources, and prompts to AI assistants without importing `kinloom-mcp-server`, `kinloom-webmcp-ui`, or any MCP transport SDK. `@kinloom/core` (`packages/core/src/schemas/mcpTools.ts`) defines runtime-agnostic contribution interfaces; the opt-in host plugins aggregate, namespace (`namespaceAgentToolName`), and rate-limit every contribution automatically when enabled.
+
+### Server MCP contributions (`mcpTools`, `mcpResources`, `mcpPrompts`)
+
+- **Previous hook:** `kinloom-mcp-server` authentication, `Origin` validation, and sliding-window rate limiting on `POST /mcp`.
+- **Next hook:** 64 KB response capping (`capMcpToolPayload`) and JSON-RPC 2.0 response serialization.
+- **When:** Discovered when `kinloom-mcp-server` handles `tools/list`, `tools/call`, `resources/list`, `resources/read`, `prompts/list`, or `prompts/get`. When `kinloom-mcp-server` is disabled, sibling contributions incur zero runtime execution.
+- **Why:** Expose sibling plugin domain data (for example, heirloom recipes or book-readiness summaries) through the archive's unified `/mcp` endpoint with automatic `<pluginPrefix>_<name>` namespacing, alphabetical prompt-cache ordering, and unified OAuth 2.1 / `klm_` bearer authorization.
+- **Options / Types:** Declared on `KinloomServerPlugin` via optional `mcpTools?: readonly KinloomMcpToolContribution[]`, `mcpResources?: readonly KinloomMcpResourceContribution[]`, and `mcpPrompts?: readonly KinloomMcpPromptContribution[]`. Each tool requires a valid snake_case `name` (`isValidAgentToolSlug`), `description`, Zod `inputSchema`, `requiredScope: KinloomMcpScope` (`'archive:read' | 'archive:propose' | 'archive:write'`—`'archive:admin'` is structurally absent), `privacy: KinloomAgentPrivacyGuarantee` (`'deceased_only' | 'respects_archive_mode'`), `readOnly: boolean`, and `execute(input, ctx: KinloomMcpServerToolContext)`. **Added in:** `@kinloom/core` / `@kinloom/server` `0.113.0`.
+
+> **Warning:** Living-person privacy filter state. The current `kinloom-mcp-server` host registers read-only tools (`readOnly: true`) and passes the pre-redacted `ctx.bundle` inside `KinloomMcpServerToolContext`. If your sibling tool queries `plugin_<namespace>_*` tables or external state, filter out every living person (`is_living: true` or `full_name === 'Living'`) before returning payloads, and set `untrustedContent: true` on free-text archival fields.
+
+### Browser WebMCP contributions (`webMcpTools`)
+
+- **Previous hook:** `WebMcpShellBridge` route-scope resolution and secure-context / `document.modelContext` feature detection inside `<PluginSlot name="appShell" />`.
+- **Next hook:** Shared 30-calls-per-10-seconds rate limiting, uniform JSON envelope formatting, and `AbortController` teardown on route change or session revocation.
+- **When:** Aggregated by `kinloom-webmcp-ui` whenever WebMCP is enabled, the browser supports `document.modelContext`, the archive bundle is loaded, and `routePrefix` (if set) matches the active pathname.
+- **Why:** Let sibling `@kinloom/ui` plugins register contextual in-tab tools for browser-native AI assistants without duplicating browser adapters, rate limiters, or cleanup logic.
+- **Options / Types:** Declared on `KinloomUiPlugin` via optional `webMcpTools?: readonly KinloomWebMcpToolContribution[]` (`name`, `description`, Zod `inputSchema`, optional `routePrefix`, `privacy: 'deceased_only'`, `readOnly: true`, optional `untrustedContent`, and `execute(input, ctx: KinloomWebMcpExecutionContext)`). The v1 WebMCP host skips any contribution that does not declare both `privacy: 'deceased_only'` and `readOnly: true`. **Added in:** `@kinloom/core` / `@kinloom/ui` `0.113.0`.
+
+See [AI assistants (Remote MCP and browser WebMCP)](../ai-assistants.md) for administrator settings, built-in OAuth 2.1, and visitor onboarding details.
+
 ## Historical dates and EDTF handling in plugins
 
 Do not coerce Extended Date/Time Format (EDTF) strings such as `1985-04`, `1984?`, `1789~`, `198X`, `1964/..`, or `[1667,1668]` with `new Date()`. JavaScript `Date` parsing silently drops archival precision, shifts time zones, or returns `Invalid Date` on EDTF Level 1 and Level 2 syntax. Parse and format dates with `@kinloom/core`'s EDTF utilities instead:
@@ -450,6 +474,7 @@ export function summarizeArchivalDate(rawEdtf: string): {
 
 ## Related topics
 
+- [AI assistants (Remote MCP and browser WebMCP)](../ai-assistants.md)
 - [Kinloom plugin authoring guide](plugin-authoring.md)
 - [Declarative plugin settings schema](../plugin-settings.md)
 - [Testing and publishing Kinloom plugins](testing-and-publishing-plugins.md)

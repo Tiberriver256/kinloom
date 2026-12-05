@@ -9,9 +9,74 @@ const DARK_DTCG_PATH = path.join(TOKENS_DIR, 'kinloom.dark.tokens.json');
 const RESOLVER_PATH = path.join(TOKENS_DIR, 'kinloom.resolver.json');
 const LEGACY_TOKENS_PATH = path.join(TOKENS_DIR, 'tokens.json');
 const CSS_OUT_PATH = path.join(TOKENS_DIR, 'kinloom.css');
+const UI_SRC_DIR = path.join(REPO_ROOT, 'packages/ui/src');
+const UI_STYLES_DIR = path.join(UI_SRC_DIR, 'styles');
 
 const ALIAS_RE = /^\{([^}]+)\}$/;
 const MODE_BAKED_RE = /(^|[.-])(dark|light|high-contrast|compact)($|[.-])/i;
+const CSS_VAR_DEF_RE = /(--[a-zA-Z0-9_-]+)\s*:/g;
+const CSS_VAR_NO_FALLBACK_RE = /var\(\s*(--[a-zA-Z0-9_-]+)\s*\)/g;
+
+function collectCssFiles(dir, out = []) {
+  if (!fs.existsSync(dir)) {
+    return out;
+  }
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      collectCssFiles(full, out);
+    } else if (entry.name.endsWith('.css')) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+function stripCssCommentsPreserveNewlines(cssText) {
+  return cssText.replace(/\/\*[\s\S]*?\*\//g, (match) => match.replace(/[^\n]/g, ' '));
+}
+
+export function validateUiCssModuleTokens(generatedKinloomCss) {
+  const globalDefined = new Set();
+  for (const m of stripCssCommentsPreserveNewlines(generatedKinloomCss).matchAll(CSS_VAR_DEF_RE)) {
+    globalDefined.add(m[1]);
+  }
+  for (const styleFile of collectCssFiles(UI_STYLES_DIR)) {
+    const text = stripCssCommentsPreserveNewlines(fs.readFileSync(styleFile, 'utf8'));
+    for (const m of text.matchAll(CSS_VAR_DEF_RE)) {
+      globalDefined.add(m[1]);
+    }
+  }
+
+  const violations = [];
+  const moduleFiles = collectCssFiles(UI_SRC_DIR)
+    .filter((filePath) => filePath.endsWith('.module.css'))
+    .sort();
+
+  for (const moduleFile of moduleFiles) {
+    const raw = fs.readFileSync(moduleFile, 'utf8');
+    const clean = stripCssCommentsPreserveNewlines(raw);
+    const localDefined = new Set();
+    for (const m of clean.matchAll(CSS_VAR_DEF_RE)) {
+      localDefined.add(m[1]);
+    }
+    const lines = clean.split('\n');
+    for (let i = 0; i < lines.length; i += 1) {
+      for (const m of lines[i].matchAll(CSS_VAR_NO_FALLBACK_RE)) {
+        const varName = m[1];
+        if (!globalDefined.has(varName) && !localDefined.has(varName)) {
+          violations.push({
+            file: path.relative(REPO_ROOT, moduleFile),
+            line: i + 1,
+            token: varName,
+          });
+        }
+      }
+    }
+  }
+
+  return { checkedFiles: moduleFiles.length, violations };
+}
 
 function walkDtcg(obj, prefix = [], inheritedType = undefined, out = new Map()) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
@@ -417,15 +482,21 @@ function main() {
     if (curJson !== nextLegacyJson) {
       diffs.push('packages/tokens/tokens.json is out of sync with W3C DTCG .tokens.json sources.');
     }
+    const tokenAudit = validateUiCssModuleTokens(nextCss);
+    for (const v of tokenAudit.violations) {
+      diffs.push(`Undefined CSS token reference ${v.token} in ${v.file}:${v.line}`);
+    }
     if (diffs.length > 0) {
       for (const d of diffs) {
         console.error(`FAIL [tokens-sync] ${d}`);
       }
-      console.error('Run `npm run tokens:sync` to regenerate.');
+      if (curCss !== nextCss || curJson !== nextLegacyJson) {
+        console.error('Run `npm run tokens:sync` to regenerate.');
+      }
       process.exit(1);
     }
     console.log(
-      `PASS [tokens-sync] Validated W3C DTCG 2025.10 sources (${sources.baseTokens.size} base + ${sources.darkTokens.size} dark tokens) and verified kinloom.css + tokens.json parity.`
+      `PASS [tokens-sync] Validated W3C DTCG 2025.10 sources (${sources.baseTokens.size} base + ${sources.darkTokens.size} dark tokens), verified kinloom.css + tokens.json parity, and checked ${tokenAudit.checkedFiles} UI CSS modules for undefined var(--...) references.`
     );
     return;
   }

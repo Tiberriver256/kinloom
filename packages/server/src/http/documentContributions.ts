@@ -175,10 +175,11 @@ export async function finalizeServerResponse(params: {
   if (canRewriteBody) {
     const originalHtml = await response.text();
     const rewrittenHtml = injectHtmlSnippets(originalHtml, documentContributions.bodyEndHtml);
+    const headers = new Headers(response.headers);
+    headers.delete('content-length');
+    headers.delete('content-encoding');
     if (rewrittenHtml !== originalHtml) {
-      const headers = new Headers(response.headers);
-      headers.delete('content-length');
-      headers.delete('content-encoding');
+      headers.delete('etag');
       targetResponse = new Response(rewrittenHtml, {
         status: response.status,
         statusText: response.statusText,
@@ -188,7 +189,7 @@ export async function finalizeServerResponse(params: {
       targetResponse = new Response(originalHtml, {
         status: response.status,
         statusText: response.statusText,
-        headers: new Headers(response.headers),
+        headers,
       });
     }
   }

@@ -18,7 +18,6 @@ const ROUTE_CHUNK_PATTERNS: ReadonlyArray<readonly [string, string]> = [
 const EAGER_VENDOR_CHUNKS = new Set([
   'vendor-react',
   'vendor-router',
-  'vendor-zod',
   'vendor-xstate',
   'kinloom-initial',
 ]);
@@ -36,7 +35,8 @@ function hasModuleSideEffects(rawId: string): boolean | undefined {
 
 /**
  * 1. Inlines entry-chunk CSS stylesheets into dist/index.html so first paint has zero
- *    render-blocking stylesheet round trips (while lazy route CSS remains code-split).
+ *    render-blocking stylesheet round trips (while lazy route CSS remains code-split),
+ *    and deletes the inlined CSS asset from the emitted bundle.
  * 2. Injects a tiny synchronous route preloader BEFORE the entry module script so direct
  *    navigations to lazy routes fetch their chunk in parallel with index.js and archive.json.
  */
@@ -54,7 +54,8 @@ function kinloomPerfPlugin(): Plugin {
         return html;
       }
 
-      // 1. Inline entry CSS links emitted into index.html
+      // 1. Inline entry CSS links emitted into index.html and delete inlined CSS assets from bundle
+      const inlinedCssKeys: string[] = [];
       let out = html.replace(
         /<link\s+rel="stylesheet"[^>]*href="([^"]+\.css)"[^>]*>/g,
         (tag, href: string) => {
@@ -63,11 +64,15 @@ function kinloomPerfPlugin(): Plugin {
             : href.replace(/^\/+/, '');
           const asset = bundle[clean];
           if (asset && asset.type === 'asset' && typeof asset.source === 'string') {
+            inlinedCssKeys.push(clean);
             return `<style>${asset.source}</style>`;
           }
           return tag;
         }
       );
+      for (const key of inlinedCssKeys) {
+        delete bundle[key];
+      }
 
       // 2. Build compact route -> { j: JS chunks, c: CSS files } non-blocking preload map
       const routeMap: Record<string, { j: string[]; c: string[] }> = {};

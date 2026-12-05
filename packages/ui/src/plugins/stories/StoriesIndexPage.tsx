@@ -119,7 +119,7 @@ export const StoriesIndexPage: React.FC = () => {
   return (
     <div>
       <ExplorerTopBar />
-      <main className={cx(styles, 'stories-page')}>
+      <main id="main-content" tabIndex={-1} className={cx(styles, 'stories-page')}>
         <header className={cx(styles, 'stories-header')}>
           <h1 className={cx(styles, 'stories-title')}>{pageTitle}</h1>
           <p className={cx(styles, 'stories-subtitle')}>{pageDescription}</p>

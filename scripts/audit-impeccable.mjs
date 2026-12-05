@@ -25,6 +25,7 @@ const DEMO_ROUTES = [
   '/evidence',
   '/kinship',
   '/changes',
+  '/ai-assistants',
   '/person/abraham-lincoln-1809',
   '/person/robert-todd-lincoln',
   '/place/springfield-illinois',

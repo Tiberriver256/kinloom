@@ -180,7 +180,7 @@ function buildMcpSettingsSchema(options: McpServerPluginOptions): PluginSettings
             type: 'boolean',
             defaultValue: Boolean(options.defaultAllowAnonymousPublicReads),
             helpText:
-              'Only applies when archive mode is public. Private archives always require OAuth sign-in or a scoped klm_ token.',
+              'Only applies when archive mode is public. Built-In OAuth 2.1 Sign-In takes precedence for auth_mode advertisement when enabled; turn off Built-In OAuth if you want public anonymous reads advertised as the primary mode. Private archives always require OAuth sign-in or a scoped klm_ token.',
           },
           {
             key: 'allowed_origins',
@@ -212,7 +212,8 @@ function buildMcpSettingsSchema(options: McpServerPluginOptions): PluginSettings
             label: 'Use External OAuth 2.1 Authorization Server',
             type: 'boolean',
             defaultValue: false,
-            helpText: 'Overrides /.well-known/oauth-protected-resource to point to an external IdP.',
+            helpText:
+              'Overrides /.well-known/oauth-protected-resource to point to an external IdP and disables Kinloom’s built-in /oauth/* endpoints. Kinloom does not validate external IdP JWTs directly—external tokens must be validated by an upstream gateway or paired with scoped klm_ tokens.',
           },
           {
             key: 'oauth_issuer_url',
@@ -273,6 +274,22 @@ function oauthJsonResponse(body: unknown, status = 200, extraHeaders?: Record<st
   });
 }
 
+function withMcpCorsHeaders(response: Response, originHeader: string | null): Response {
+  const normalizedOrigin = originHeader?.trim();
+  if (!normalizedOrigin) {
+    return response;
+  }
+  const headers = new Headers(response.headers);
+  headers.set('Access-Control-Allow-Origin', normalizedOrigin);
+  headers.set('Vary', 'Origin');
+  headers.set('Access-Control-Expose-Headers', 'MCP-Protocol-Version');
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
 const OAUTH_HTML_CONTENT_SECURITY_POLICY =
   "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
 
@@ -306,7 +323,7 @@ const MCP_SERVER_DOCS = {
 
 export function createMcpServerPlugin(options: McpServerPluginOptions = {}): KinloomServerPlugin {
   const limiter = new McpSlidingWindowLimiter();
-  const usedAuthCodes = new Set<string>();
+  const usedAuthCodes = new Map<string, number>();
   let cachedSettings: { expiresAt: number; value: EffectiveMcpSettings } | null = null;
 
   async function loadEffectiveSettings(
@@ -333,6 +350,52 @@ export function createMcpServerPlugin(options: McpServerPluginOptions = {}): Kin
     return (
       settings.enabled && settings.builtinOauthEnabled && !(settings.oauthEnabled && settings.oauthIssuerUrl)
     );
+  }
+
+  async function handleOAuthOptions(ctx: KinloomServerPluginContext): Promise<Response> {
+    const settings = await loadEffectiveSettings(ctx.ports.pluginSettingsStore);
+    if (!isBuiltinOAuthActive(settings)) {
+      return oauthJsonResponse({ error: 'Not Found' }, 404);
+    }
+    return new Response(null, {
+      status: 204,
+      headers: {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'POST, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+        'Access-Control-Max-Age': '600',
+      },
+    });
+  }
+
+  async function handleMcpOptions(ctx: KinloomServerPluginContext): Promise<Response> {
+    const settings = await loadEffectiveSettings(ctx.ports.pluginSettingsStore);
+    if (!settings.enabled) {
+      return new Response(JSON.stringify({ error: 'Not Found' }), {
+        status: 404,
+        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+      });
+    }
+    const originHeader = ctx.request.headers.get('Origin');
+    if (!isAllowedMcpOrigin(originHeader, ctx.url.origin, settings.allowedOrigins)) {
+      return new Response(JSON.stringify({ error: 'Forbidden origin for MCP endpoint.' }), {
+        status: 403,
+        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+      });
+    }
+    const headers: Record<string, string> = {
+      'Access-Control-Allow-Methods': 'POST, OPTIONS',
+      'Access-Control-Allow-Headers':
+        'Content-Type, Authorization, MCP-Protocol-Version, Mcp-Method, Mcp-Name',
+      'Access-Control-Expose-Headers': 'MCP-Protocol-Version',
+      'Access-Control-Max-Age': '600',
+    };
+    const normalizedOrigin = originHeader?.trim();
+    if (normalizedOrigin) {
+      headers['Access-Control-Allow-Origin'] = normalizedOrigin;
+      headers['Vary'] = 'Origin';
+    }
+    return new Response(null, { status: 204, headers });
   }
 
   async function handleWellKnownProtectedResource(ctx: KinloomServerPluginContext): Promise<Response> {
@@ -472,6 +535,7 @@ export function createMcpServerPlugin(options: McpServerPluginOptions = {}): Kin
       );
     }
 
+    const redirectHost = new URL(redirectUri).host;
     const archiveTitle = ctx.siteConfig.site.title || 'Family Archive';
     if (ctx.principal.kind !== 'user') {
       const hasGoogleAuth = Boolean(ctx.ports.authProvider && ctx.ports.authProvider.configured !== false);
@@ -481,6 +545,7 @@ export function createMcpServerPlugin(options: McpServerPluginOptions = {}): Kin
           clientName: clientCheck.displayName,
           authorizeReturnPath: `${ctx.url.pathname}${ctx.url.search}`,
           hasGoogleAuth,
+          redirectHost,
         })
       );
     }
@@ -503,6 +568,7 @@ export function createMcpServerPlugin(options: McpServerPluginOptions = {}): Kin
         userName: ctx.principal.display_name || ctx.principal.email,
         userEmail: ctx.principal.email,
         csrfToken,
+        redirectHost,
       })
     );
   }
@@ -520,7 +586,15 @@ export function createMcpServerPlugin(options: McpServerPluginOptions = {}): Kin
       return oauthJsonResponse({ error: 'server_error' }, 500);
     }
 
-    const form = await ctx.request.formData();
+    let form: FormData;
+    try {
+      form = await ctx.request.formData();
+    } catch {
+      return oauthJsonResponse(
+        { error: 'invalid_request', error_description: 'Malformed authorization form body.' },
+        400
+      );
+    }
     const csrfRaw = String(form.get('csrf_token') ?? '');
     const decision = String(form.get('decision') ?? '');
     const consent = await verifyConsentCsrfToken(csrfRaw, ctx.principal.email, signingKey);
@@ -603,8 +677,15 @@ export function createMcpServerPlugin(options: McpServerPluginOptions = {}): Kin
     if (grantType !== 'authorization_code') {
       return oauthJsonResponse({ error: 'unsupported_grant_type' }, 400);
     }
-    if (!code || !codeVerifier) {
+    if (!code || !codeVerifier || !clientId || !redirectUri) {
       return oauthJsonResponse({ error: 'invalid_request' }, 400);
+    }
+
+    const nowMs = Date.now();
+    for (const [jti, expMs] of usedAuthCodes.entries()) {
+      if (expMs <= nowMs) {
+        usedAuthCodes.delete(jti);
+      }
     }
 
     const verified = await verifyAuthorizationCode(code, signingKey);
@@ -614,10 +695,7 @@ export function createMcpServerPlugin(options: McpServerPluginOptions = {}): Kin
     if (verified.iss !== ctx.url.origin) {
       return oauthJsonResponse({ error: 'invalid_grant' }, 400);
     }
-    if (clientId && verified.client_id !== clientId) {
-      return oauthJsonResponse({ error: 'invalid_grant' }, 400);
-    }
-    if (redirectUri && verified.redirect_uri !== redirectUri) {
+    if (verified.client_id !== clientId || verified.redirect_uri !== redirectUri) {
       return oauthJsonResponse({ error: 'invalid_grant' }, 400);
     }
     const canonicalResource = settings.oauthAudience || `${ctx.url.origin}/mcp`;
@@ -633,9 +711,11 @@ export function createMcpServerPlugin(options: McpServerPluginOptions = {}): Kin
       );
     }
 
-    usedAuthCodes.add(verified.jti);
-    if (usedAuthCodes.size > 1024) {
-      usedAuthCodes.clear();
+    usedAuthCodes.set(verified.jti, verified.exp * 1000);
+    while (usedAuthCodes.size > 1024) {
+      const oldestKey = usedAuthCodes.keys().next().value;
+      if (oldestKey === undefined) break;
+      usedAuthCodes.delete(oldestKey);
     }
 
     const issued = await issueOAuthAccessToken(
@@ -683,12 +763,15 @@ export function createMcpServerPlugin(options: McpServerPluginOptions = {}): Kin
     }
 
     // 1. DNS Rebinding / Origin validation
-    if (!isAllowedMcpOrigin(ctx.request.headers.get('Origin'), ctx.url.origin, settings.allowedOrigins)) {
+    const originHeader = ctx.request.headers.get('Origin');
+    if (!isAllowedMcpOrigin(originHeader, ctx.url.origin, settings.allowedOrigins)) {
       return new Response(JSON.stringify({ error: 'Forbidden origin for MCP endpoint.' }), {
         status: 403,
         headers: { 'Content-Type': 'application/json; charset=utf-8' },
       });
     }
+
+    const respond = (res: Response): Response => withMcpCorsHeaders(res, originHeader);
 
     // 2. Reject browser cookie sessions — /mcp requires Bearer token (OAuth 2.1 or klm_ agent token)
     const authHeader = ctx.request.headers.get('Authorization')?.trim() ?? '';
@@ -703,17 +786,19 @@ export function createMcpServerPlugin(options: McpServerPluginOptions = {}): Kin
       : 'Bearer realm="kinloom-mcp"';
 
     if ((ctx.principal.kind === 'user' || ctx.principal.kind === 'invite_viewer') && !hasBearer) {
-      return new Response(
-        JSON.stringify({
-          error: 'Browser session cookies are not accepted on /mcp. Use Bearer authentication.',
-        }),
-        {
-          status: 401,
-          headers: {
-            'Content-Type': 'application/json; charset=utf-8',
-            'WWW-Authenticate': wwwAuthenticate,
-          },
-        }
+      return respond(
+        new Response(
+          JSON.stringify({
+            error: 'Browser session cookies are not accepted on /mcp. Use Bearer authentication.',
+          }),
+          {
+            status: 401,
+            headers: {
+              'Content-Type': 'application/json; charset=utf-8',
+              'WWW-Authenticate': wwwAuthenticate,
+            },
+          }
+        )
       );
     }
 
@@ -733,8 +818,11 @@ export function createMcpServerPlugin(options: McpServerPluginOptions = {}): Kin
           signingKey
         );
         if (oauthPayload) {
-          actorKey = `oauth:${oauthPayload.sub}`;
-          authenticated = true;
+          const liveUser = await ctx.ports.repository.getUser(oauthPayload.sub);
+          if (liveUser) {
+            actorKey = `oauth:${oauthPayload.sub}`;
+            authenticated = true;
+          }
         }
       }
     }
@@ -752,19 +840,25 @@ export function createMcpServerPlugin(options: McpServerPluginOptions = {}): Kin
     }
 
     if (!authenticated) {
-      return new Response(JSON.stringify({ error: 'Valid Bearer authentication required for /mcp.' }), {
-        status: 401,
-        headers: {
-          'Content-Type': 'application/json; charset=utf-8',
-          'WWW-Authenticate': wwwAuthenticate,
-        },
-      });
+      const errorMessage =
+        settings.oauthEnabled && !isBuiltinOAuthActive(settings) && hasBearer
+          ? 'Built-in OAuth is disabled while External OAuth is active. Validate external tokens at an upstream gateway or present a scoped klm_ agent token.'
+          : 'Valid Bearer authentication required for /mcp.';
+      return respond(
+        new Response(JSON.stringify({ error: errorMessage }), {
+          status: 401,
+          headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+            'WWW-Authenticate': wwwAuthenticate,
+          },
+        })
+      );
     }
 
     // 3. Protocol version negotiation
     const protocolVersion = negotiateMcpProtocolVersion(ctx.request.headers.get('MCP-Protocol-Version'));
     if (!protocolVersion) {
-      return jsonRpcError(null, -32600, 'Unsupported MCP-Protocol-Version header.', 400);
+      return respond(jsonRpcError(null, -32600, 'Unsupported MCP-Protocol-Version header.', 400));
     }
 
     // 4. Parse JSON-RPC body
@@ -772,25 +866,27 @@ export function createMcpServerPlugin(options: McpServerPluginOptions = {}): Kin
     try {
       rawBody = await ctx.request.json();
     } catch {
-      return jsonRpcError(null, -32700, 'Invalid JSON body.', 400, protocolVersion);
+      return respond(jsonRpcError(null, -32700, 'Invalid JSON body.', 400, protocolVersion));
     }
     const rpc = parseJsonRpcRequest(rawBody);
     if (!rpc) {
-      return jsonRpcError(null, -32600, 'Invalid JSON-RPC 2.0 request.', 400, protocolVersion);
+      return respond(jsonRpcError(null, -32600, 'Invalid JSON-RPC 2.0 request.', 400, protocolVersion));
     }
 
     // 5. Header/body consistency check (Mcp-Method / Mcp-Name)
     const headerMismatch = validateMcpRoutingHeaders(ctx.request, rpc);
     if (headerMismatch) {
-      return jsonRpcError(rpc.id, -32600, headerMismatch, 400, protocolVersion);
+      return respond(jsonRpcError(rpc.id, -32600, headerMismatch, 400, protocolVersion));
     }
 
     // 6. Rate limiting
     const rate = limiter.check(`${actorKey}:${rpc.method}`, Date.now(), settings.maxRequestsPerMinute);
     if (!rate.allowed) {
-      return jsonRpcError(rpc.id, -32000, 'Rate limit exceeded for MCP endpoint.', 429, protocolVersion, {
-        'Retry-After': String(rate.retryAfterSeconds),
-      });
+      return respond(
+        jsonRpcError(rpc.id, -32000, 'Rate limit exceeded for MCP endpoint.', 429, protocolVersion, {
+          'Retry-After': String(rate.retryAfterSeconds),
+        })
+      );
     }
 
     const siblingPlugins = (ctx.ports.plugins ?? []).filter((p) => p.id !== MCP_SERVER_PLUGIN_ID);
@@ -798,78 +894,90 @@ export function createMcpServerPlugin(options: McpServerPluginOptions = {}): Kin
     // 7. Stateless JSON-RPC 2.0 method dispatch
     switch (rpc.method) {
       case 'initialize':
-        return jsonRpcSuccess(
-          rpc.id,
-          {
-            protocolVersion,
-            capabilities: {
-              tools: { listChanged: false },
-              resources: { subscribe: false, listChanged: false },
-              prompts: { listChanged: false },
+        return respond(
+          jsonRpcSuccess(
+            rpc.id,
+            {
+              protocolVersion,
+              capabilities: {
+                tools: { listChanged: false },
+                resources: { subscribe: false, listChanged: false },
+                prompts: { listChanged: false },
+              },
+              serverInfo: {
+                name: ctx.siteConfig.site.title || 'Kinloom Family Archive',
+                version: KINLOOM_SERVER_VERSION,
+              },
             },
-            serverInfo: {
-              name: ctx.siteConfig.site.title || 'Kinloom Family Archive',
-              version: KINLOOM_SERVER_VERSION,
-            },
-          },
-          protocolVersion
+            protocolVersion
+          )
         );
 
       case 'notifications/initialized':
-        return new Response(null, {
-          status: 202,
-          headers: { 'MCP-Protocol-Version': protocolVersion },
-        });
+        return respond(
+          new Response(null, {
+            status: 202,
+            headers: { 'MCP-Protocol-Version': protocolVersion },
+          })
+        );
 
       case 'ping':
-        return jsonRpcSuccess(rpc.id, {}, protocolVersion);
+        return respond(jsonRpcSuccess(rpc.id, {}, protocolVersion));
 
       case 'server/discover':
-        return jsonRpcSuccess(
-          rpc.id,
-          {
-            protocolVersion,
-            serverInfo: {
-              name: ctx.siteConfig.site.title || 'Kinloom Family Archive',
-              version: KINLOOM_SERVER_VERSION,
+        return respond(
+          jsonRpcSuccess(
+            rpc.id,
+            {
+              protocolVersion,
+              serverInfo: {
+                name: ctx.siteConfig.site.title || 'Kinloom Family Archive',
+                version: KINLOOM_SERVER_VERSION,
+              },
+              capabilities: {
+                tools: { listChanged: false },
+                resources: { subscribe: false, listChanged: false },
+                prompts: { listChanged: false },
+              },
             },
-            capabilities: {
-              tools: { listChanged: false },
-              resources: { subscribe: false, listChanged: false },
-              prompts: { listChanged: false },
-            },
-          },
-          protocolVersion
+            protocolVersion
+          )
         );
 
       case 'tools/list':
-        return jsonRpcSuccess(
-          rpc.id,
-          {
-            tools: listMcpTools(siblingPlugins),
-            _meta: { ttlMs: 300_000, cacheScope: 'server' },
-          },
-          protocolVersion
+        return respond(
+          jsonRpcSuccess(
+            rpc.id,
+            {
+              tools: listMcpTools(siblingPlugins),
+              _meta: { ttlMs: 300_000, cacheScope: 'server' },
+            },
+            protocolVersion
+          )
         );
 
       case 'resources/list':
-        return jsonRpcSuccess(
-          rpc.id,
-          {
-            resources: listMcpResources(siblingPlugins),
-            _meta: { ttlMs: 300_000, cacheScope: 'server' },
-          },
-          protocolVersion
+        return respond(
+          jsonRpcSuccess(
+            rpc.id,
+            {
+              resources: listMcpResources(siblingPlugins),
+              _meta: { ttlMs: 300_000, cacheScope: 'server' },
+            },
+            protocolVersion
+          )
         );
 
       case 'prompts/list':
-        return jsonRpcSuccess(
-          rpc.id,
-          {
-            prompts: listMcpPrompts(siblingPlugins),
-            _meta: { ttlMs: 300_000, cacheScope: 'server' },
-          },
-          protocolVersion
+        return respond(
+          jsonRpcSuccess(
+            rpc.id,
+            {
+              prompts: listMcpPrompts(siblingPlugins),
+              _meta: { ttlMs: 300_000, cacheScope: 'server' },
+            },
+            protocolVersion
+          )
         );
 
       case 'prompts/get': {
@@ -884,19 +992,23 @@ export function createMcpServerPlugin(options: McpServerPluginOptions = {}): Kin
         }
         const prompt = getMcpPrompt(promptName, stringArgs, siblingPlugins);
         if (!prompt.found || !prompt.text) {
-          return jsonRpcError(rpc.id, -32602, `Unknown prompt '${promptName}'.`, 200, protocolVersion);
+          return respond(
+            jsonRpcError(rpc.id, -32602, `Unknown prompt '${promptName}'.`, 200, protocolVersion)
+          );
         }
-        return jsonRpcSuccess(
-          rpc.id,
-          {
-            messages: [
-              {
-                role: 'user',
-                content: { type: 'text', text: prompt.text },
-              },
-            ],
-          },
-          protocolVersion
+        return respond(
+          jsonRpcSuccess(
+            rpc.id,
+            {
+              messages: [
+                {
+                  role: 'user',
+                  content: { type: 'text', text: prompt.text },
+                },
+              ],
+            },
+            protocolVersion
+          )
         );
       }
 
@@ -910,7 +1022,9 @@ export function createMcpServerPlugin(options: McpServerPluginOptions = {}): Kin
         });
         const bundleRes = await bundleService.getBundle({ ifNoneMatch: null });
         if (bundleRes.status !== 'hit') {
-          return jsonRpcError(rpc.id, -32603, 'Compiled archive bundle unavailable.', 500, protocolVersion);
+          return respond(
+            jsonRpcError(rpc.id, -32603, 'Compiled archive bundle unavailable.', 500, protocolVersion)
+          );
         }
         const bundle = await decodeCompiledBundle(bundleRes.object.body);
         const execCtx = {
@@ -936,15 +1050,19 @@ export function createMcpServerPlugin(options: McpServerPluginOptions = {}): Kin
           const uri = typeof rpc.params?.['uri'] === 'string' ? rpc.params['uri'] : '';
           const res = await readMcpResource(uri, execCtx);
           if (!res.found || res.text === undefined) {
-            return jsonRpcError(rpc.id, -32602, `Resource '${uri}' not found.`, 200, protocolVersion);
+            return respond(
+              jsonRpcError(rpc.id, -32602, `Resource '${uri}' not found.`, 200, protocolVersion)
+            );
           }
-          return jsonRpcSuccess(
-            rpc.id,
-            {
-              contents: [{ uri, mimeType: res.mimeType ?? 'application/json', text: res.text }],
-              _meta: { ttlMs: 60_000, cacheScope: 'user' },
-            },
-            protocolVersion
+          return respond(
+            jsonRpcSuccess(
+              rpc.id,
+              {
+                contents: [{ uri, mimeType: res.mimeType ?? 'application/json', text: res.text }],
+                _meta: { ttlMs: 60_000, cacheScope: 'user' },
+              },
+              protocolVersion
+            )
           );
         }
 
@@ -952,21 +1070,25 @@ export function createMcpServerPlugin(options: McpServerPluginOptions = {}): Kin
         const toolArgs = rpc.params?.['arguments'] ?? {};
         const result = await executeMcpTool(toolName, toolArgs, execCtx);
         if (!result.found) {
-          return jsonRpcError(rpc.id, -32601, `Unknown tool '${toolName}'.`, 200, protocolVersion);
+          return respond(jsonRpcError(rpc.id, -32601, `Unknown tool '${toolName}'.`, 200, protocolVersion));
         }
         const capped = capMcpToolPayload(result.payload);
-        return jsonRpcSuccess(
-          rpc.id,
-          {
-            content: [{ type: 'text', text: capped.text }],
-            ...(result.isError ? { isError: true } : {}),
-          },
-          protocolVersion
+        return respond(
+          jsonRpcSuccess(
+            rpc.id,
+            {
+              content: [{ type: 'text', text: capped.text }],
+              ...(result.isError ? { isError: true } : {}),
+            },
+            protocolVersion
+          )
         );
       }
 
       default:
-        return jsonRpcError(rpc.id, -32601, `Method '${rpc.method}' not found.`, 200, protocolVersion);
+        return respond(
+          jsonRpcError(rpc.id, -32601, `Method '${rpc.method}' not found.`, 200, protocolVersion)
+        );
     }
   }
 
@@ -982,6 +1104,18 @@ export function createMcpServerPlugin(options: McpServerPluginOptions = {}): Kin
         return {
           status: 'disabled',
           detail: 'Remote AI assistant endpoint (/mcp) is disabled in settings.',
+        };
+      }
+      if (settings.oauthEnabled && !settings.oauthIssuerUrl && !settings.builtinOauthEnabled) {
+        return {
+          status: 'active',
+          detail: `Serving stateless MCP ${MCP_PROTOCOL_LATEST} on /mcp (external OAuth enabled without issuer URL; falling back to scoped klm_ tokens).`,
+        };
+      }
+      if (settings.oauthEnabled && settings.oauthIssuerUrl) {
+        return {
+          status: 'active',
+          detail: `Serving stateless MCP ${MCP_PROTOCOL_LATEST} on /mcp (external OAuth metadata advertised for ${settings.oauthIssuerUrl}; requires upstream validation or scoped klm_ tokens).`,
         };
       }
       return {
@@ -1016,6 +1150,12 @@ export function createMcpServerPlugin(options: McpServerPluginOptions = {}): Kin
         handle: handleMcpPost,
       },
       {
+        method: 'OPTIONS',
+        pathPrefix: '/mcp',
+        minRole: 'public',
+        handle: handleMcpOptions,
+      },
+      {
         method: 'GET',
         pathPrefix: '/mcp',
         minRole: 'public',
@@ -1046,6 +1186,12 @@ export function createMcpServerPlugin(options: McpServerPluginOptions = {}): Kin
         handle: handleOAuthRegister,
       },
       {
+        method: 'OPTIONS',
+        pathPrefix: '/oauth/register',
+        minRole: 'public',
+        handle: handleOAuthOptions,
+      },
+      {
         method: 'GET',
         pathPrefix: '/oauth/authorize',
         minRole: 'public',
@@ -1062,6 +1208,12 @@ export function createMcpServerPlugin(options: McpServerPluginOptions = {}): Kin
         pathPrefix: '/oauth/token',
         minRole: 'public',
         handle: handleOAuthToken,
+      },
+      {
+        method: 'OPTIONS',
+        pathPrefix: '/oauth/token',
+        minRole: 'public',
+        handle: handleOAuthOptions,
       },
     ],
   };

@@ -1,5 +1,4 @@
 import type { ArchiveBundle, Place } from '@kinloom/core';
-import { buildFilteredGedcom7, buildGedcomExportFilename } from '@kinloom/core';
 import type { ArchiveDataContextValue } from '../../context/ArchiveDataContext.js';
 import type { PeopleDirectoryModel, PeopleDirectoryView } from '../../lib/peopleDirectoryModel.js';
 
@@ -61,35 +60,40 @@ export function exportFilteredGedcom(input: ExportFilteredGedcomInput): string |
     filterParts.push(`Search: "${query.trim()}"`);
   }
 
-  const gedcomText = buildFilteredGedcom7({
-    people: [...model.filteredPeople],
-    bundle,
-    placesById,
-    sourcesById,
-    siteConfig,
-    filterDescription: filterParts.join(' · '),
-  });
-  const filename = buildGedcomExportFilename({
-    familySlug: siteConfig.site.familyName,
-    lineageFilter: branch,
-    selectedEra: 'all',
-    onlyWithMedia: onlyWithPhotos,
-    query,
-    sortBy: view === 'az' ? 'name_asc' : 'birth_asc',
-    count: model.filteredPeople.length,
+  const peopleToExport = [...model.filteredPeople];
+  const filterDescription = filterParts.join(' · ');
+
+  void import('@kinloom/core').then(({ buildFilteredGedcom7, buildGedcomExportFilename }) => {
+    const gedcomText = buildFilteredGedcom7({
+      people: peopleToExport,
+      bundle,
+      placesById,
+      sourcesById,
+      siteConfig,
+      filterDescription,
+    });
+    const filename = buildGedcomExportFilename({
+      familySlug: siteConfig.site.familyName,
+      lineageFilter: branch,
+      selectedEra: 'all',
+      onlyWithMedia: onlyWithPhotos,
+      query,
+      sortBy: view === 'az' ? 'name_asc' : 'birth_asc',
+      count: peopleToExport.length,
+    });
+
+    const blob = new Blob([gedcomText], { type: 'text/vnd.familysearch.gedcom;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => {
+      URL.revokeObjectURL(url);
+    }, 1000);
   });
 
-  const blob = new Blob([gedcomText], { type: 'text/vnd.familysearch.gedcom;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  window.setTimeout(() => {
-    URL.revokeObjectURL(url);
-  }, 1000);
-
-  return `Exported ${model.filteredPeople.length} relative${model.filteredPeople.length === 1 ? '' : 's'} to ${filename}`;
+  return `Exported ${peopleToExport.length} relative${peopleToExport.length === 1 ? '' : 's'} to GEDCOM`;
 }

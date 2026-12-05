@@ -24,8 +24,7 @@ export function ensureMapLibreConfigured(): void {
   }
   maplibreConfigured = true;
   setWorkerUrl(maplibreWorkerUrl);
-  const workerCount = Math.min(6, Math.max(2, navigator.hardwareConcurrency || 4));
-  setWorkerCount(workerCount);
+  setWorkerCount(1);
   setMaxParallelImageRequests(16);
 }
 

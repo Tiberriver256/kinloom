@@ -124,6 +124,31 @@ function startJourneyPlaybackLoop(options: {
   };
 }
 
+function scheduleDeferredTimeout(
+  previousId: number | undefined,
+  callback: () => void,
+  delayMs: number
+): number {
+  window.clearTimeout(previousId);
+  return window.setTimeout(callback, delayMs);
+}
+function attachMapListeners(
+  map: MapLibreMap,
+  onStyle: () => void,
+  onError: (event: ErrorEvent) => void,
+  onUserCanvasInteract: (ev: { originalEvent?: unknown }) => void
+): () => void {
+  map.on('style.load', onStyle);
+  map.on('error', onError);
+  map.on('dragstart', onUserCanvasInteract);
+  map.on('zoomstart', onUserCanvasInteract);
+  return (): void => {
+    map.off('style.load', onStyle);
+    map.off('error', onError);
+    map.off('dragstart', onUserCanvasInteract);
+    map.off('zoomstart', onUserCanvasInteract);
+  };
+}
 export function useMigrationMapController(params: UseMigrationMapControllerParams): MigrationMapController {
   const {
     loading,
@@ -340,6 +365,9 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
     let activeAttribution: AttributionControl | null = null;
     let errorFallbackTimer: number | undefined;
     let pendingMoveTimer: number | undefined;
+    let rafId: number | null = null;
+    let mountedMap: MapLibreMap | null = null;
+    let detachMapListeners: (() => void) | null = null;
 
     const buildAttributionControl = (offline: boolean): AttributionControl =>
       new AttributionControl({
@@ -371,161 +399,177 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
       }
     });
 
-    const initialStyle: StyleSpecification = buildPaperStyle(initialIsDark);
-    let mountedMap: MapLibreMap;
-    try {
-      mountedMap = new MapLibreMap({
-        container: host,
-        style: initialStyle,
-        bounds: defaultBounds,
-        fitBoundsOptions: measureFitOptions(false),
-        attributionControl: false,
-        dragRotate: false,
-        pitchWithRotate: false,
-        touchPitch: false,
-        maxPitch: 0,
-        minZoom: 0.6,
-        maxZoom: 12,
-        maxTileCacheSize: 240,
-        renderWorldCopies: true,
-        fadeDuration: 0,
-      });
-    } catch {
-      historicalFailedRef.current = true;
-      setHistoricalMap({ kind: 'failed' });
-      return (): void => {
-        cancelled = true;
-        unsubscribeTheme();
-      };
-    }
-
-    replaceAttribution(mountedMap, true);
-    mapRef.current = mountedMap;
-    host.kinloomMigrationMap = mountedMap;
-    mountedMap
-      .getCanvas()
-      .setAttribute(
-        'aria-label',
-        siteConfig.site.familyName ? `${siteConfig.site.familyName} migration map` : 'Migration map'
-      );
-
-    const onStyle = (): void => {
+    const mountMap = (): void => {
       if (cancelled) {
         return;
       }
-      styleLoadedRef.current = true;
-      const darkNow = readResolvedDarkMode();
-      if (typeof mountedMap.resize === 'function') {
-        mountedMap.resize();
-      }
-      setPeriodBasemap(mountedMap, darkNow);
-      if (usingOhmStyleRef.current && !historicalFailedRef.current) {
-        lastAppliedDateRef.current = OVERVIEW_REFERENCE_YEAR;
-        setHistoricalMap({ kind: 'ready' });
-      } else if (historicalFailedRef.current) {
-        setHistoricalMap({ kind: 'failed' });
-      }
-      syncFamilyOverlay(
-        mountedMap,
-        overlayRef.current,
-        (id) => {
-          if (!cancelled) {
-            selectStopCallbackRef.current(id);
-          }
-        },
-        darkNow
-      );
-      applyMapThemeToLayers(mountedMap, darkNow);
-    };
 
-    const onError = (event: ErrorEvent): void => {
-      if (cancelled || historicalFailedRef.current || !usingOhmStyleRef.current) {
-        return;
-      }
-      if (!event.error?.message?.includes(OHM_STYLE_URL)) {
-        return;
-      }
-      historicalFailedRef.current = true;
-      usingOhmStyleRef.current = false;
-      setHistoricalMap({ kind: 'failed' });
-      replaceAttribution(mountedMap, true);
-      window.clearTimeout(errorFallbackTimer);
-      errorFallbackTimer = window.setTimeout(() => {
-        errorFallbackTimer = undefined;
-        if (cancelled || mapRef.current !== mountedMap) {
-          return;
-        }
-        styleLoadedRef.current = false;
-        mountedMap.setStyle(buildPaperStyle(readResolvedDarkMode()));
-      }, 0);
-    };
-
-    const onUserCanvasInteract = (ev: { originalEvent?: unknown }): void => {
-      if (ev.originalEvent && !programmaticMoveRef.current) {
-        window.dispatchEvent(new CustomEvent('kinloom:canvas-interact'));
-      }
-    };
-
-    mountedMap.on('style.load', onStyle);
-    mountedMap.on('error', onError);
-    mountedMap.on('dragstart', onUserCanvasInteract);
-    mountedMap.on('zoomstart', onUserCanvasInteract);
-
-    if (pendingBoundsRef.current) {
-      const bounds = pendingBoundsRef.current;
-      pendingBoundsRef.current = null;
-      programmaticMoveRef.current = true;
-      mountedMap.fitBounds(bounds, measureFitOptions(false));
-      window.clearTimeout(pendingMoveTimer);
-      pendingMoveTimer = window.setTimeout(() => {
-        pendingMoveTimer = undefined;
-        programmaticMoveRef.current = false;
-      }, 60);
-    }
-
-    void loadArchivalOhmStyle(OVERVIEW_REFERENCE_YEAR, fetch, initialIsDark)
-      .then(async (archivalStyle) => {
-        if (cancelled || mapRef.current !== mountedMap) {
-          return;
-        }
-        const darkNow = readResolvedDarkMode();
-        const resolvedStyle =
-          darkNow === initialIsDark
-            ? archivalStyle
-            : await loadArchivalOhmStyle(OVERVIEW_REFERENCE_YEAR, fetch, darkNow);
-        if (cancelled || mapRef.current !== mountedMap) {
-          return;
-        }
-        usingOhmStyleRef.current = true;
-        historicalFailedRef.current = false;
-        styleLoadedRef.current = false;
-        replaceAttribution(mountedMap, false);
-        mountedMap.setStyle(resolvedStyle);
-      })
-      .catch(() => {
-        if (cancelled || mapRef.current !== mountedMap) {
-          return;
-        }
-        usingOhmStyleRef.current = false;
+      const initialStyle: StyleSpecification = buildPaperStyle(initialIsDark);
+      let mapInstance: MapLibreMap;
+      try {
+        mapInstance = new MapLibreMap({
+          container: host,
+          style: initialStyle,
+          bounds: defaultBounds,
+          fitBoundsOptions: measureFitOptions(false),
+          attributionControl: false,
+          dragRotate: false,
+          pitchWithRotate: false,
+          touchPitch: false,
+          maxPitch: 0,
+          minZoom: 0.6,
+          maxZoom: 12,
+          maxTileCacheSize: 240,
+          renderWorldCopies: true,
+          fadeDuration: 0,
+        });
+      } catch {
         historicalFailedRef.current = true;
         setHistoricalMap({ kind: 'failed' });
+        return;
+      }
+
+      mountedMap = mapInstance;
+      replaceAttribution(mapInstance, true);
+      mapRef.current = mapInstance;
+      host.kinloomMigrationMap = mapInstance;
+      mapInstance
+        .getCanvas()
+        .setAttribute(
+          'aria-label',
+          siteConfig.site.familyName ? `${siteConfig.site.familyName} migration map` : 'Migration map'
+        );
+
+      const onStyle = (): void => {
+        if (cancelled) {
+          return;
+        }
+        styleLoadedRef.current = true;
+        const darkNow = readResolvedDarkMode();
+        if (typeof mapInstance.resize === 'function') {
+          mapInstance.resize();
+        }
+        setPeriodBasemap(mapInstance, darkNow);
+        if (usingOhmStyleRef.current && !historicalFailedRef.current) {
+          lastAppliedDateRef.current = OVERVIEW_REFERENCE_YEAR;
+          setHistoricalMap({ kind: 'ready' });
+        } else if (historicalFailedRef.current) {
+          setHistoricalMap({ kind: 'failed' });
+        }
+        syncFamilyOverlay(
+          mapInstance,
+          overlayRef.current,
+          (id) => {
+            if (!cancelled) {
+              selectStopCallbackRef.current(id);
+            }
+          },
+          darkNow
+        );
+        applyMapThemeToLayers(mapInstance, darkNow);
+      };
+
+      const onError = (event: ErrorEvent): void => {
+        if (cancelled || historicalFailedRef.current || !usingOhmStyleRef.current) {
+          return;
+        }
+        if (!event.error?.message?.includes(OHM_STYLE_URL)) {
+          return;
+        }
+        historicalFailedRef.current = true;
+        usingOhmStyleRef.current = false;
+        setHistoricalMap({ kind: 'failed' });
+        replaceAttribution(mapInstance, true);
+        errorFallbackTimer = scheduleDeferredTimeout(
+          errorFallbackTimer,
+          () => {
+            errorFallbackTimer = undefined;
+            if (cancelled || mapRef.current !== mapInstance) {
+              return;
+            }
+            styleLoadedRef.current = false;
+            mapInstance.setStyle(buildPaperStyle(readResolvedDarkMode()));
+          },
+          0
+        );
+      };
+
+      const onUserCanvasInteract = (ev: { originalEvent?: unknown }): void => {
+        if (ev.originalEvent && !programmaticMoveRef.current) {
+          window.dispatchEvent(new CustomEvent('kinloom:canvas-interact'));
+        }
+      };
+
+      detachMapListeners = attachMapListeners(mapInstance, onStyle, onError, onUserCanvasInteract);
+
+      if (pendingBoundsRef.current) {
+        const bounds = pendingBoundsRef.current;
+        pendingBoundsRef.current = null;
+        programmaticMoveRef.current = true;
+        mapInstance.fitBounds(bounds, measureFitOptions(false));
+        pendingMoveTimer = scheduleDeferredTimeout(
+          pendingMoveTimer,
+          () => {
+            pendingMoveTimer = undefined;
+            programmaticMoveRef.current = false;
+          },
+          60
+        );
+      }
+
+      void loadArchivalOhmStyle(OVERVIEW_REFERENCE_YEAR, fetch, initialIsDark)
+        .then(async (archivalStyle) => {
+          if (cancelled || mapRef.current !== mapInstance) {
+            return;
+          }
+          const darkNow = readResolvedDarkMode();
+          const resolvedStyle =
+            darkNow === initialIsDark
+              ? archivalStyle
+              : await loadArchivalOhmStyle(OVERVIEW_REFERENCE_YEAR, fetch, darkNow);
+          if (cancelled || mapRef.current !== mapInstance) {
+            return;
+          }
+          usingOhmStyleRef.current = true;
+          historicalFailedRef.current = false;
+          styleLoadedRef.current = false;
+          replaceAttribution(mapInstance, false);
+          mapInstance.setStyle(resolvedStyle);
+        })
+        .catch(() => {
+          if (cancelled || mapRef.current !== mapInstance) {
+            return;
+          }
+          usingOhmStyleRef.current = false;
+          historicalFailedRef.current = true;
+          setHistoricalMap({ kind: 'failed' });
+        });
+    };
+
+    if (typeof window.requestAnimationFrame === 'function') {
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        mountMap();
       });
+    } else {
+      mountMap();
+    }
 
     return (): void => {
       cancelled = true;
+      if (rafId !== null && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(rafId);
+      }
       unsubscribeTheme();
       window.clearTimeout(errorFallbackTimer);
       window.clearTimeout(pendingMoveTimer);
-      mountedMap.off('style.load', onStyle);
-      mountedMap.off('error', onError);
-      mountedMap.off('dragstart', onUserCanvasInteract);
-      mountedMap.off('zoomstart', onUserCanvasInteract);
+      detachMapListeners?.();
       styleLoadedRef.current = false;
       usingOhmStyleRef.current = false;
       historicalFailedRef.current = false;
       lastAppliedDateRef.current = null;
       delete host.kinloomMigrationMap;
-      mountedMap.remove();
+      mountedMap?.remove();
       mapRef.current = null;
     };
   }, [loading, bundle, defaultBounds, siteConfig.site.familyName, measureFitOptions]);

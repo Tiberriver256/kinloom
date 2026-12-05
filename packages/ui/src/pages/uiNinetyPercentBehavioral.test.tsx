@@ -410,8 +410,9 @@ describe('UI >=90% behavioral completion suite across pages, drawers, and machin
       (b) =>
         b.textContent?.toLowerCase().includes('gedcom') || b.textContent?.toLowerCase().includes('export')
     );
-    act(() => {
+    await act(async () => {
       exportBtn?.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(clickSpy).toHaveBeenCalled();
 

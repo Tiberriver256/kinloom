@@ -74,6 +74,8 @@ Extend any private archive without forking core packages. Every built-in plugin 
 
 | Plugin | Surface | Guide | Description |
 | --- | --- | --- | --- |
+| **AI Assistants (Remote MCP)** | Server, UI | [AI assistants (Remote MCP and browser WebMCP)](docs/ai-assistants.md) | Stateless MCP `2026-07-28` read-only endpoint (`/mcp`) with built-in OAuth 2.1, scoped `klm_` bearer tokens, `/ai-assistants` setup guide, and strict living-person redaction. |
+| **In-Browser AI Tools (WebMCP)** | UI | [AI assistants (Remote MCP and browser WebMCP)](docs/ai-assistants.md) | Browser-native `document.modelContext` tools (11 deceased-only read and navigation tools) with zero overhead on unsupported browsers. |
 | **Family Recipes** | UI, Server | [Kinloom plugin authoring guide](docs/developers/plugin-authoring.md) | Heirloom recipe box with card scans, ancestor attribution, favorites, and threaded family comments. |
 | **Narrative Audio** | UI, CLI | [Colab GPU TTS backend](docs/colab-gpu-tts.md) | Spoken family biographies with a persistent playback dock and narrated editor notes. |
 | **Pronunciation Guide** | UI, Server, CLI | [Declarative plugin settings schema](docs/plugin-settings.md) | Canonical surname and place IPA and respelling lexicon with cached neural TTS audio clips. |

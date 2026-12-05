@@ -79,6 +79,23 @@ const RouteHarness: React.FC = () => {
   );
 };
 
+async function waitForLazySelector(
+  parent: ParentNode,
+  selector: string,
+  timeoutMs = 2000
+): Promise<Element | null> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const found = parent.querySelector(selector);
+    if (found) {
+      return found;
+    }
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    });
+  }
+  return parent.querySelector(selector);
+}
 describe('ScrollMemory, KinloomFooter aria-current, ExplorerTopBar menu actions, and NotFoundPage polish', () => {
   const originalScrollTo = window.scrollTo;
   const originalScrollIntoView = Element.prototype.scrollIntoView;
@@ -266,7 +283,7 @@ describe('ScrollMemory, KinloomFooter aria-current, ExplorerTopBar menu actions,
     container.remove();
   });
 
-  it('exercises ExplorerTopBar account/more/public mobile disclosure actions and ArrowDown/ArrowUp keyboard cycling', () => {
+  it('exercises ExplorerTopBar account/more/public mobile disclosure actions and ArrowDown/ArrowUp keyboard cycling', async () => {
     const testPlugin: KinloomUiPlugin = {
       id: 'recipes-test',
       name: 'Recipes Test',
@@ -408,10 +425,11 @@ describe('ScrollMemory, KinloomFooter aria-current, ExplorerTopBar menu actions,
     });
 
     openAccount();
-    act(() => {
+    await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="account-menu-invite-family"]')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(document.body.querySelector('[data-testid="share-invite-modal"]')).not.toBeNull();
+    expect(await waitForLazySelector(document.body, '[data-testid="share-invite-modal"]')).not.toBeNull();
 
     act(() => {
       root.unmount();
@@ -433,10 +451,11 @@ describe('ScrollMemory, KinloomFooter aria-current, ExplorerTopBar menu actions,
     });
     const pubShareBtn = container.querySelector<HTMLButtonElement>('[data-testid="archive-menu-share"]');
     expect(pubShareBtn?.textContent).toBe('Share This Page');
-    act(() => {
+    await act(async () => {
       pubShareBtn?.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(document.body.querySelector('[data-testid="share-invite-modal"]')).not.toBeNull();
+    expect(await waitForLazySelector(document.body, '[data-testid="share-invite-modal"]')).not.toBeNull();
 
     act(() => {
       pubRoot.unmount();
@@ -444,7 +463,7 @@ describe('ScrollMemory, KinloomFooter aria-current, ExplorerTopBar menu actions,
     container.remove();
   });
 
-  it('sets dynamic document.title on NotFoundPage, middle-truncates long missing paths with full title tooltip, and opens instant search', () => {
+  it('sets dynamic document.title on NotFoundPage, middle-truncates long missing paths with full title tooltip, and opens instant search', async () => {
     const container = document.createElement('div');
     document.body.append(container);
     const root = createRoot(container);
@@ -468,10 +487,11 @@ describe('ScrollMemory, KinloomFooter aria-current, ExplorerTopBar menu actions,
     const searchBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
       b.textContent?.includes('Search Archive')
     );
-    act(() => {
+    await act(async () => {
       searchBtn?.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(container.querySelector('dialog[aria-label]')).not.toBeNull();
+    expect(await waitForLazySelector(container, 'dialog[aria-label]')).not.toBeNull();
 
     act(() => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));

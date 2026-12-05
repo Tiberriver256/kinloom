@@ -205,7 +205,7 @@ describe('ExplorerTopBar mobile & account menu behavior', () => {
     unmount();
   });
 
-  it('keeps Sign in to edit accessible in ExplorerTopBar and Archive menu after invite strip is dismissed', () => {
+  it('keeps Sign in to edit accessible in ExplorerTopBar and Archive menu after invite strip is dismissed', async () => {
     window.sessionStorage.clear();
     const bundle = buildTestBundle([]);
     const { container, unmount } = renderIntoDom(
@@ -250,8 +250,9 @@ describe('ExplorerTopBar mobile & account menu behavior', () => {
       ...container.querySelectorAll<HTMLButtonElement>('.topbar-account-menu a, .topbar-account-menu button'),
     ].find((b) => b.textContent?.trim() === 'Sign in to edit');
     expect(menuSignInBtn).not.toBeNull();
-    act(() => {
+    await act(async () => {
       menuSignInBtn?.click();
+      await Promise.resolve();
     });
     expect(container.querySelector('dialog[aria-label="Sign in to family archive"]')).not.toBeNull();
 

@@ -306,7 +306,7 @@ describe('IndexPage People Directory (#65)', () => {
     expect(container.textContent).not.toContain('Clara Birch');
   });
 
-  it('restores ?q= & ?photos=1 from initial URL, supports single-field search clear & blur trim, exports filtered GEDCOM, and renders curly-quoted filter-empty states', () => {
+  it('restores ?q= & ?photos=1 from initial URL, supports single-field search clear & blur trim, exports filtered GEDCOM, and renders curly-quoted filter-empty states', async () => {
     const place: Place = {
       id: 'plc_hud',
       slug: 'hudsonville',
@@ -368,8 +368,9 @@ describe('IndexPage People Directory (#65)', () => {
 
     // Export GEDCOM creates blob download and status message
     const exportBtn = container.querySelector<HTMLButtonElement>('.index-export-link');
-    act(() => {
+    await act(async () => {
       exportBtn?.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
     expect(container.querySelector('.index-export-status')?.textContent).toContain('Exported 1 relative');
@@ -910,7 +911,7 @@ describe('IndexPage People Directory (#65)', () => {
     }
   });
 
-  it('clears the GEDCOM export status timeout on unmount before 4,000 ms', () => {
+  it('clears the GEDCOM export status timeout on unmount before 4,000 ms', async () => {
     vi.useFakeTimers();
     try {
       const config = parseKinloomConfig({
@@ -933,8 +934,10 @@ describe('IndexPage People Directory (#65)', () => {
       );
 
       const exportBtn = container.querySelector<HTMLButtonElement>('.index-export-link');
-      act(() => {
+      await act(async () => {
         exportBtn?.click();
+        await Promise.resolve();
+        await Promise.resolve();
       });
       expect(container.querySelector('.index-export-status')?.textContent).toContain('Exported 1 relative');
 

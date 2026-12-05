@@ -442,6 +442,7 @@ export async function executeMcpTool(
         };
       }
       const peopleById = new Map(bundle.people.map((p) => [p.id, p]));
+      const livingIds = new Set(bundle.people.filter(isLivingOrRedacted).map((p) => p.id));
       const relatives: { id: string; slug: string; full_name: string; relation: string }[] = [];
       for (const edge of bundle.kinship) {
         if (edge.from !== person.id && edge.to !== person.id) continue;
@@ -457,6 +458,7 @@ export async function executeMcpTool(
       }
       const events = bundle.events
         .filter((e) => e.participants.some((part) => part.person_id === person.id))
+        .filter((e) => !e.participants.some((part) => livingIds.has(part.person_id)))
         .slice(0, 30)
         .map((e) => ({
           id: e.id,
@@ -668,14 +670,29 @@ export async function executeMcpTool(
           payload: { error: 'Invalid list_recent_revisions arguments.' },
         };
       }
+      const livingIds = new Set(bundle.people.filter(isLivingOrRedacted).map((p) => p.id));
+      const redactedEventIds = new Set(
+        bundle.events
+          .filter((e) => e.participants.some((part) => livingIds.has(part.person_id)))
+          .map((e) => e.id)
+      );
+      const isRedactedEntity = (entityId: string): boolean =>
+        livingIds.has(entityId) || redactedEventIds.has(entityId);
+
+      if (parsed.data.entity_id && isRedactedEntity(parsed.data.entity_id)) {
+        return { found: true, payload: { revisions: [] } };
+      }
+
+      const requestedLimit = parsed.data.limit ?? 20;
       const revisions = await ctx.listRevisions({
         entityId: parsed.data.entity_id,
-        limit: parsed.data.limit ?? 20,
+        limit: Math.min(50, requestedLimit * 2),
       });
+      const filtered = revisions.filter((r) => !isRedactedEntity(r.entity_id)).slice(0, requestedLimit);
       return {
         found: true,
         payload: {
-          revisions: revisions.map((r) => ({
+          revisions: filtered.map((r) => ({
             revision_id: r.revision_id,
             entity_type: r.entity_type,
             entity_id: r.entity_id,

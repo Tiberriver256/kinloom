@@ -4,7 +4,7 @@ import { parseKinloomConfig } from '@kinloom/core';
 import { act, useLayoutEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import canvasSurfaceStyles from '../components/CanvasSurfacePrimitives.module.css';
 import { TreeAnchorPicker } from '../components/tree/TreeAnchorPicker.js';
 import treeFocusStyles from '../components/tree/TreeFocusDrawer.module.css';
@@ -328,6 +328,37 @@ function TreeRouterProbe({
   }, [loc.search, nav, onBindGoBack, onLocationSearch]);
   return null;
 }
+
+beforeAll(async () => {
+  await Promise.all([
+    import('../components/tree/TreePedigreeRoll.js'),
+    import('../components/tree/TreeKinshipLoom.js'),
+  ]);
+  for (const entry of ['/tree?surface=roll', '/tree?surface=loom']) {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={[entry]}>
+          <ArchiveProvider
+            siteConfig={TEST_SITE_CONFIG}
+            initialBundle={buildTestBundle()}
+            initialReadings={{ version: 1, documents: {}, event_page_map: {} }}
+            session={null}
+          >
+            <TreePage />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+  }
+});
 
 afterEach(() => {
   activeCleanup?.();

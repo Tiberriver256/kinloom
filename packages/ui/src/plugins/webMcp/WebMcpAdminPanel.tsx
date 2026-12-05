@@ -49,9 +49,7 @@ export const WebMcpAdminPanel: React.FC = () => {
         )}
       </div>
       {state.activeTools.length > 0 && (
-        <p className={styles['adminMeta']} style={{ marginTop: '0.65rem' }}>
-          Registered tools: {state.activeTools.join(', ')}
-        </p>
+        <p className={styles['adminMeta']}>Registered tools: {state.activeTools.join(', ')}</p>
       )}
     </section>
   );

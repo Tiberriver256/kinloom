@@ -11,6 +11,7 @@ const OAUTH_CSRF_PREFIX = 'klm_csrf_';
 const OAUTH_CODE_TTL_SECONDS = 120;
 const OAUTH_CSRF_TTL_SECONDS = 600;
 const OAUTH_ACCESS_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60; // 30 days
+const BARE_CLIENT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9 _-]{0,63}$/;
 
 function bytesToBase64Url(bytes: Uint8Array): string {
   let binary = '';
@@ -96,6 +97,16 @@ export async function computePkceS256Challenge(codeVerifier: string): Promise<st
   return bytesToBase64Url(new Uint8Array(digest));
 }
 
+function isLoopbackRedirectUrl(url: URL): boolean {
+  return (
+    url.protocol === 'http:' &&
+    (url.hostname === 'localhost' ||
+      url.hostname === '127.0.0.1' ||
+      url.hostname === '[::1]' ||
+      url.hostname === '::1')
+  );
+}
+
 export function isAllowedOAuthRedirectUri(rawUri: string): boolean {
   try {
     const u = new URL(rawUri);
@@ -105,13 +116,7 @@ export function isAllowedOAuthRedirectUri(rawUri: string): boolean {
     if (u.protocol === 'https:') {
       return Boolean(u.hostname);
     }
-    if (
-      u.protocol === 'http:' &&
-      (u.hostname === 'localhost' ||
-        u.hostname === '127.0.0.1' ||
-        u.hostname === '[::1]' ||
-        u.hostname === '::1')
-    ) {
+    if (isLoopbackRedirectUrl(u)) {
       return true;
     }
     return false;
@@ -174,6 +179,11 @@ export async function resolveOAuthClientDisplay(
   if (!trimmed) {
     return { valid: false, displayName: 'AI Assistant', error: 'Missing client_id.' };
   }
+  if (!isAllowedOAuthRedirectUri(redirectUri)) {
+    return { valid: false, displayName: 'AI Assistant', error: 'Invalid redirect_uri.' };
+  }
+  const redirectUrl = new URL(redirectUri);
+
   if (trimmed.startsWith(OAUTH_DCR_CLIENT_PREFIX)) {
     const parsed = await verifySignedPayload<RegisteredDcrClientPayload>(
       trimmed,
@@ -192,14 +202,38 @@ export async function resolveOAuthClientDisplay(
     }
     return { valid: true, displayName: parsed.name || 'AI Assistant' };
   }
-  // CIMD (HTTPS URL client_id) or pre-registered identifier
-  try {
-    const url = new URL(trimmed);
-    if (url.protocol === 'https:' && url.hostname) {
+
+  // CIMD (HTTPS URL client_id): require redirect_uri origin to match client_id origin (or loopback)
+  if (trimmed.includes('://')) {
+    try {
+      const url = new URL(trimmed);
+      if (url.protocol !== 'https:' || !url.hostname) {
+        return {
+          valid: false,
+          displayName: 'AI Assistant',
+          error: 'URL client_id must use https://.',
+        };
+      }
+      if (!isLoopbackRedirectUrl(redirectUrl) && redirectUrl.origin !== url.origin) {
+        return {
+          valid: false,
+          displayName: url.hostname,
+          error: 'redirect_uri origin does not match client_id origin.',
+        };
+      }
       return { valid: true, displayName: url.hostname };
+    } catch {
+      return { valid: false, displayName: 'AI Assistant', error: 'Invalid client_id URL.' };
     }
-  } catch {
-    // Non-URL client_id; still require a valid redirect_uri
+  }
+
+  // Bare non-DCR string (e.g. meta-muse): forbid domain-name spoofing or URL-like characters
+  if (!BARE_CLIENT_ID_PATTERN.test(trimmed)) {
+    return {
+      valid: false,
+      displayName: 'AI Assistant',
+      error: 'Unregistered client_id cannot resemble a domain name or URL.',
+    };
   }
   return { valid: true, displayName: trimmed.slice(0, 64) };
 }
@@ -324,14 +358,65 @@ export async function verifyOAuthAccessToken(
   return payload;
 }
 
+const OAUTH_PAGE_BASE_STYLES = `
+  :root {
+    --bg: #F5EFE2;
+    --surface: #FCF9F2;
+    --surface-muted: #EAE1CE;
+    --border: #D5CBB8;
+    --btn-secondary-border: #827A6A;
+    --heading: #1B2A41;
+    --text: #23272E;
+    --text-muted: #4E4A42;
+    --primary-bg: #1B2A41;
+    --primary-fg: #FCF9F2;
+    --accent-privacy: #244A3C;
+    --focus: #1B2A41;
+    --shadow: 0 8px 24px rgba(27,42,65,0.08);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #16181D;
+      --surface: #1F2229;
+      --surface-muted: #2A2E37;
+      --border: #3B404C;
+      --btn-secondary-border: #8E8577;
+      --heading: #F2ECE1;
+      --text: #EAE4D9;
+      --text-muted: #C2BBAE;
+      --primary-bg: #D9C39A;
+      --primary-fg: #16181D;
+      --accent-privacy: #5FA68C;
+      --focus: #E5D1A8;
+      --shadow: 0 8px 24px rgba(0,0,0,0.4);
+    }
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  body { margin:0; font-family: Georgia, serif; background:var(--bg); color:var(--text); display:flex; min-height:100dvh; align-items:center; justify-content:center; padding:1.5rem; }
+  .card { max-width:30rem; width:100%; background:var(--surface); border:1px solid var(--border); border-radius:0.75rem; padding:1.75rem; box-shadow:var(--shadow); }
+  h1 { margin:0 0 0.6rem; font-size:1.35rem; color:var(--heading); overflow-wrap:anywhere; }
+  p, li { font-family: system-ui, -apple-system, sans-serif; font-size:0.94rem; line-height:1.55; color:var(--text-muted); }
+  .who { background:var(--surface-muted); border-radius:0.45rem; padding:0.55rem 0.8rem; margin:0.75rem 0 1rem; color:var(--text); font-size:0.875rem; overflow-wrap:anywhere; }
+  .privacy { border-left:4px solid var(--accent-privacy); background:var(--bg); padding:0.7rem 0.9rem; border-radius:0.35rem; margin:0 0 1.25rem; }
+  .btn, button { min-height:44px; padding:0.7rem 1rem; border-radius:0.45rem; font-family: system-ui, -apple-system, sans-serif; font-size:0.95rem; font-weight:600; text-decoration:none; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; }
+  .btn { width:100%; margin-bottom:0.65rem; }
+  .btn-primary, .allow { background:var(--primary-bg); color:var(--primary-fg); border:1px solid transparent; }
+  .btn-secondary, .deny { background:var(--surface-muted); color:var(--text); border:1px solid var(--btn-secondary-border); }
+  .actions { display:flex; gap:0.65rem; flex-wrap:wrap; }
+  button { flex:1 1 10rem; }
+  .btn:focus-visible, button:focus-visible, a:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+`;
+
 export function renderOAuthSignInRequiredHtml(params: {
   readonly archiveTitle: string;
   readonly clientName: string;
   readonly authorizeReturnPath: string;
   readonly hasGoogleAuth: boolean;
+  readonly redirectHost?: string;
 }): string {
   const title = escapeHtml(params.archiveTitle);
   const client = escapeHtml(params.clientName);
+  const redirectHost = params.redirectHost ? escapeHtml(params.redirectHost) : null;
   const nextEncoded = encodeURIComponent(params.authorizeReturnPath);
   const googleUrl = `/api/auth/google/start?next=${nextEncoded}`;
   const homeSignInUrl = `/?next=${nextEncoded}`;
@@ -342,20 +427,13 @@ export function renderOAuthSignInRequiredHtml(params: {
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Sign in to connect ${client} — ${title}</title>
-<style>
-  body { margin:0; font-family: Georgia, serif; background:#F5EFE2; color:#23272E; display:flex; min-height:100vh; align-items:center; justify-content:center; padding:1.5rem; }
-  .card { max-width:28rem; width:100%; background:#FCF9F2; border:1px solid #D5CBB8; border-radius:0.75rem; padding:1.75rem; box-shadow:0 8px 24px rgba(27,42,65,0.08); }
-  h1 { margin:0 0 0.6rem; font-size:1.35rem; color:#1B2A41; }
-  p { margin:0 0 1.1rem; font-family: system-ui, -apple-system, sans-serif; font-size:0.95rem; line-height:1.55; color:#4E4A42; }
-  .btn { display:block; width:100%; box-sizing:border-box; text-align:center; padding:0.7rem 1rem; border-radius:0.45rem; font-family: system-ui, -apple-system, sans-serif; font-size:0.95rem; font-weight:600; text-decoration:none; margin-bottom:0.65rem; }
-  .btn-primary { background:#1B2A41; color:#FCF9F2; }
-  .btn-secondary { background:#EAE1CE; color:#23272E; border:1px solid #C8BDA8; }
-</style>
+<style>${OAUTH_PAGE_BASE_STYLES}</style>
 </head>
 <body>
   <main class="card">
     <h1>Sign in to ${title}</h1>
     <p><strong>${client}</strong> is requesting read-only access to deceased historical records in this family archive. Sign in with your archive account to continue.</p>
+    ${redirectHost ? `<p class="who">Redirect destination: <strong>${redirectHost}</strong></p>` : ''}
     ${params.hasGoogleAuth ? `<a class="btn btn-primary" href="${escapeHtml(googleUrl)}">Continue with Google</a>` : ''}
     <a class="btn ${params.hasGoogleAuth ? 'btn-secondary' : 'btn-primary'}" href="${escapeHtml(homeSignInUrl)}">Sign in with Email Link</a>
   </main>
@@ -369,12 +447,14 @@ export function renderOAuthConsentHtml(params: {
   readonly userName: string;
   readonly userEmail: string;
   readonly csrfToken: string;
+  readonly redirectHost?: string;
 }): string {
   const title = escapeHtml(params.archiveTitle);
   const client = escapeHtml(params.clientName);
   const userName = escapeHtml(params.userName);
   const userEmail = escapeHtml(params.userEmail);
   const csrf = escapeHtml(params.csrfToken);
+  const redirectHost = params.redirectHost ? escapeHtml(params.redirectHost) : null;
 
   return `<!doctype html>
 <html lang="en">
@@ -382,24 +462,13 @@ export function renderOAuthConsentHtml(params: {
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Connect ${client} — ${title}</title>
-<style>
-  body { margin:0; font-family: Georgia, serif; background:#F5EFE2; color:#23272E; display:flex; min-height:100vh; align-items:center; justify-content:center; padding:1.5rem; }
-  .card { max-width:30rem; width:100%; background:#FCF9F2; border:1px solid #D5CBB8; border-radius:0.75rem; padding:1.75rem; box-shadow:0 8px 24px rgba(27,42,65,0.08); }
-  h1 { margin:0 0 0.5rem; font-size:1.35rem; color:#1B2A41; }
-  p, li { font-family: system-ui, -apple-system, sans-serif; font-size:0.94rem; line-height:1.55; color:#4E4A42; }
-  .who { background:#EAE1CE; border-radius:0.45rem; padding:0.55rem 0.8rem; margin:0.75rem 0 1rem; color:#23272E; font-size:0.875rem; }
-  .privacy { border-left:4px solid #244A3C; background:#F5EFE2; padding:0.7rem 0.9rem; border-radius:0.35rem; margin:0 0 1.25rem; }
-  .actions { display:flex; gap:0.65rem; flex-wrap:wrap; }
-  button { flex:1 1 10rem; padding:0.7rem 1rem; border-radius:0.45rem; font-family: system-ui, -apple-system, sans-serif; font-size:0.95rem; font-weight:600; cursor:pointer; border:none; }
-  .allow { background:#1B2A41; color:#FCF9F2; }
-  .deny { background:#EAE1CE; color:#23272E; border:1px solid #C8BDA8; }
-</style>
+<style>${OAUTH_PAGE_BASE_STYLES}</style>
 </head>
 <body>
   <main class="card">
     <h1>Connect ${client} to ${title}?</h1>
-    <p class="who">Signed in as <strong>${userName}</strong> (${userEmail})</p>
-    <div class="privacy">
+    <p class="who">Signed in as <strong>${userName}</strong> (${userEmail})${redirectHost ? `<br />Redirect destination: <strong>${redirectHost}</strong>` : ''}</p>
+    <div class="privacy" role="note">
       <p style="margin:0;"><strong>Read-only historical access:</strong> ${client} will be able to search and read deceased family records, places, events, and sources. Living family members stay private, and it cannot edit or delete anything.</p>
     </div>
     <form method="POST" action="/oauth/authorize" class="actions">

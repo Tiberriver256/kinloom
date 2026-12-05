@@ -76,7 +76,7 @@ export function isAllowedMcpOrigin(
   requestOrigin: string,
   allowedOriginsCsv: string
 ): boolean {
-  if (!originHeader || !originHeader.trim()) {
+  if (!originHeader?.trim()) {
     return true;
   }
   const normalized = originHeader.trim().replace(/\/+$/, '');
@@ -95,7 +95,7 @@ export function isAllowedMcpOrigin(
  * Validates incoming `MCP-Protocol-Version` header (defaults to latest if omitted).
  */
 export function negotiateMcpProtocolVersion(headerValue: string | null): string | null {
-  if (!headerValue || !headerValue.trim()) {
+  if (!headerValue?.trim()) {
     return MCP_PROTOCOL_LATEST;
   }
   const trimmed = headerValue.trim();

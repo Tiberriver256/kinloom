@@ -4,6 +4,7 @@ import type React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
+import { useManagedTimeout } from '../../hooks/useTransientFlag.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { entityEditorMachine } from '../../machines/entityEditorMachine.js';
 import { useKinloomPlugins } from '../../plugins/PluginContext.js';
@@ -36,15 +37,13 @@ export interface EntityEditDrawerProps {
 }
 
 function focusFirstInvalidControl(dialogEl: HTMLDialogElement | null): void {
-  window.setTimeout(() => {
-    const firstInvalid = dialogEl?.querySelector<HTMLElement>('[aria-invalid="true"]');
-    if (firstInvalid) {
-      if (typeof firstInvalid.scrollIntoView === 'function') {
-        firstInvalid.scrollIntoView({ block: 'center', behavior: 'smooth' });
-      }
-      firstInvalid.focus();
+  const firstInvalid = dialogEl?.querySelector<HTMLElement>('[aria-invalid="true"]');
+  if (firstInvalid) {
+    if (typeof firstInvalid.scrollIntoView === 'function') {
+      firstInvalid.scrollIntoView({ block: 'center', behavior: 'smooth' });
     }
-  }, 0);
+    firstInvalid.focus();
+  }
 }
 
 export const EntityEditDrawer: React.FC<EntityEditDrawerProps> = (props) => {
@@ -74,6 +73,7 @@ const EntityEditDrawerContent: React.FC<EntityEditDrawerProps> = ({
   const formRef = useRef<HTMLFormElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const closeHandlerRef = useRef<() => void>(onClose);
+  const invalidFocusTimer = useManagedTimeout();
   const [summaryTouched, setSummaryTouched] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [noOpNotice, setNoOpNotice] = useState<string | null>(null);
@@ -199,7 +199,9 @@ const EntityEditDrawerContent: React.FC<EntityEditDrawerProps> = ({
     setSubmitted(true);
     setSummaryTouched(true);
     if (derived.hasValidationBlocker) {
-      focusFirstInvalidControl(dialogRef.current);
+      invalidFocusTimer.schedule(() => {
+        focusFirstInvalidControl(dialogRef.current);
+      }, 0);
       return;
     }
     if (preparedDraft) {

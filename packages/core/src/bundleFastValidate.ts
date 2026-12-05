@@ -174,31 +174,53 @@ function isValidCompiledEvent(v: unknown): boolean {
   ) {
     return false;
   }
-  if (
-    v['alternate_dates'] !== undefined ||
-    v['alternate_places'] !== undefined ||
-    v['fact_conflicts'] !== undefined ||
-    v['weather_metrics'] !== undefined ||
-    v['extensions'] !== undefined
-  ) {
-    // Allow simple alternate_dates arrays; bail to full Zod if exotic nested arrays exist
-    if (
-      v['alternate_places'] !== undefined ||
-      v['fact_conflicts'] !== undefined ||
-      v['weather_metrics'] !== undefined ||
-      v['extensions'] !== undefined
-    ) {
-      return false;
-    }
+  if (v['weather_metrics'] !== undefined || v['extensions'] !== undefined) {
+    return false;
+  }
+  if (v['alternate_dates'] !== undefined) {
     if (!Array.isArray(v['alternate_dates'])) {
       return false;
     }
-    for (const ad of v['alternate_dates']) {
+    for (let i = 0; i < v['alternate_dates'].length; i += 1) {
+      const ad = v['alternate_dates'][i];
       if (
         !isPlainObj(ad) ||
         typeof ad['edtf_date'] !== 'string' ||
         !isNonEmptyStr(ad['source_id']) ||
         typeof ad['note'] !== 'string'
+      ) {
+        return false;
+      }
+    }
+  }
+  if (v['alternate_places'] !== undefined) {
+    if (!Array.isArray(v['alternate_places'])) {
+      return false;
+    }
+    for (let i = 0; i < v['alternate_places'].length; i += 1) {
+      const ap = v['alternate_places'][i];
+      if (
+        !isPlainObj(ap) ||
+        !isNonEmptyStr(ap['place_name']) ||
+        !isOptNullStr(ap['place_id']) ||
+        !isNonEmptyStr(ap['source_id']) ||
+        typeof ap['note'] !== 'string'
+      ) {
+        return false;
+      }
+    }
+  }
+  if (v['fact_conflicts'] !== undefined) {
+    if (!Array.isArray(v['fact_conflicts'])) {
+      return false;
+    }
+    for (let i = 0; i < v['fact_conflicts'].length; i += 1) {
+      const fc = v['fact_conflicts'][i];
+      if (
+        !isPlainObj(fc) ||
+        !isNonEmptyStr(fc['claim']) ||
+        !isNonEmptyStr(fc['source_id']) ||
+        typeof fc['note'] !== 'string'
       ) {
         return false;
       }
@@ -244,12 +266,23 @@ function isValidPlace(v: unknown): boolean {
   ) {
     return false;
   }
-  if (
-    v['historical_names'] !== undefined ||
-    v['sources'] !== undefined ||
-    v['extensions'] !== undefined ||
-    v['ancestor_ids'] !== undefined
-  ) {
+  if (v['historical_names'] !== undefined) {
+    if (!Array.isArray(v['historical_names'])) {
+      return false;
+    }
+    for (let i = 0; i < v['historical_names'].length; i += 1) {
+      const hn = v['historical_names'][i];
+      if (
+        !isPlainObj(hn) ||
+        !isNonEmptyStr(hn['name']) ||
+        !isOptNullStr(hn['valid_from']) ||
+        !isOptNullStr(hn['valid_to'])
+      ) {
+        return false;
+      }
+    }
+  }
+  if (v['sources'] !== undefined || v['extensions'] !== undefined || v['ancestor_ids'] !== undefined) {
     return false;
   }
   return true;
@@ -430,7 +463,7 @@ export function tryValidateArchiveBundle(raw: unknown): ArchiveBundle | null {
         !isStringArray(n['source_ids'], true) ||
         (n['updated_at'] !== undefined && typeof n['updated_at'] !== 'string') ||
         (n['has_primary_source'] !== undefined && typeof n['has_primary_source'] !== 'boolean') ||
-        n['extensions'] !== undefined
+        (n['extensions'] !== undefined && !isPlainObj(n['extensions']))
       ) {
         return null;
       }

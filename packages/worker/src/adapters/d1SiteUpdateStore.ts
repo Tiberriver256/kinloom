@@ -412,7 +412,7 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
   }): Promise<SiteUpdateCheckpoint> {
     const createdAt = this.clock.now().toISOString();
     const stamp = createdAt.replaceAll(/[^0-9]/g, '').slice(0, 14);
-    const checkpointId = `chk_${stamp}`;
+    const checkpointId = `chk_${stamp}_${crypto.randomUUID().slice(0, 6)}`;
 
     await ensureSiteUpdateCheckpointsWorkerVersionColumn(this.db);
 

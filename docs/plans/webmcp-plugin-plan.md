@@ -1,6 +1,6 @@
 # Kinloom WebMCP Plugin Plan (`@kinloom/ui` Built-In Opt-In Plugin)
 
-**Status:** Design Plan (10-Round Polished Architecture)  
+**Status:** Phase 1 Implemented (v0.113.0–v0.114.1)  
 **Target Package:** `@kinloom/ui` (`packages/ui/src/plugins/webMcpPlugin.tsx` + supporting modules)  
 **Plugin ID:** `kinloom-webmcp-ui`  
 **Default State:** Off by default (explicit opt-in via plugin factory / site configuration / Admin Settings toggle)  
@@ -126,7 +126,7 @@ To let optional sibling plugins (`recipes`, `stories`, `bookPublishing`, or thir
 - **On `KinloomUiPlugin` (`packages/ui/src/plugins/types.ts`):**
   Add optional `readonly webMcpTools?: readonly KinloomWebMcpToolContribution[];`.
 - **Centralized Enforcement in `kinloom-webmcp-ui` (Opt-In Host Plugin):**
-  When enabled and `document.modelContext` is supported, `WebMcpShellBridge` aggregates Kinloom's 10 core archival tools plus `webMcpTools` from every **currently enabled** sibling plugin, then uniformly enforces:
+  When enabled and `document.modelContext` is supported, `WebMcpShellBridge` aggregates Kinloom's 11 core archival tools plus `webMcpTools` from every **currently enabled** sibling plugin, then uniformly enforces:
   1. **Automatic namespacing**: `<pluginId>_<name>` (e.g. `recipes_search`, `stories_list`), eliminating collisions.
   2. **Fail-fast startup validation** (`validatePlugins.ts`): rejects duplicate names, missing descriptions, or any v1 contribution that fails `privacy: 'deceased_only'` or attempts silent writes without `readOnly: true`.
   3. **Shared rate limiting, payload caps (8 KB), and `AbortController` route/logout teardown** across all sibling contributions.
@@ -203,7 +203,7 @@ Following Kinloom's behavioral testing discipline (structure-insensitive tests +
 
 Applying `断捨離` and `減築`, v1 ships strictly read-only + navigation tools, deferring mutations and unstable HTML form attributes to later phases:
 
-- **Phase 1 (v1 — Read-Only & Collaborative Navigation)**: Core adapter, pure model, off-by-default plugin factory, 10 read-only/navigation tools (5 global + 5 route-scoped), deceased-only privacy wall, subtle footer status pill with tab pause switch, Admin Settings panel, full Vitest/Hegel/Playwright suite.
+- **Phase 1 (v1 — Read-Only & Collaborative Navigation)**: Core adapter, pure model, off-by-default plugin factory, 11 read-only/navigation tools (5 global + 6 route-scoped), deceased-only privacy wall, subtle footer status pill with tab pause switch, Admin Settings panel, full Vitest/Hegel/Playwright suite.
 - **Phase 2 (v2 — Human-Confirmed Drafting)**: Add `kinloom_propose_biography_note` and `kinloom_propose_source_citation` behind `capabilities.canEdit` + mandatory `ArchivalModal` diff-confirmation UX + audit logging.
 - **Phase 3 (v3 — Declarative Form Binding, Spec-Gated)**: Add `toolname` / `tooldescription` / `toolparamdescription` to `GlobalSearchModal` and filter forms **only** if/when the W3C Declarative API enters the formal specification track and gains multi-engine consensus.
 
@@ -220,11 +220,11 @@ Applying `断捨離` and `減築`, v1 ships strictly read-only + navigation tool
 - `packages/ui/src/index.ts` — Export `createWebMcpPlugin`, `WEBMCP_UI_PLUGIN_ID`, and `WebMcpUiPluginOptions`.
 
 ### Phase 1 Acceptance Criteria
-- [ ] `createWebMcpPlugin({ enabled: false })` adds zero provider, zero slots, zero listeners, and zero bundle execution.
-- [ ] Zero tools register when `!window.isSecureContext`, when `document.modelContext` is absent, or when `PrivateArchiveGate` is active.
-- [ ] Zero living-person fields can be returned by any v1 tool (verified by Hegel property tests).
-- [ ] Route transitions and cross-tab session revocation abort stale tools cleanly with zero memory leaks.
-- [ ] `npm run check:arch`, `npm run check:react`, `npm run typecheck`, and all unit/E2E tests pass 100%.
+- [x] `createWebMcpPlugin({ enabled: false })` adds zero provider, zero slots, zero listeners, and zero bundle execution.
+- [x] Zero tools register when `!window.isSecureContext`, when `document.modelContext` is absent, or when `PrivateArchiveGate` is active.
+- [x] Zero living-person fields can be returned by any v1 tool (verified by Hegel property tests).
+- [x] Route transitions and cross-tab session revocation abort stale tools cleanly with zero memory leaks.
+- [x] `npm run check:arch`, `npm run check:react`, `npm run typecheck`, and all unit/E2E tests pass 100%.
 
 ---
 
@@ -239,7 +239,7 @@ Applying `断捨離` and `減築`, v1 ships strictly read-only + navigation tool
 | **根回し (Nemawashi)** | Aligned with existing `KinloomUiPlugin` slots, `PluginApiClient`, `ArchiveDataContext`, and `check-architecture.mjs` invariants so zero core rewrites are needed. |
 | **断捨離 (Danshari)** | Cut write mutations, declarative HTML form attributes, and third-party `use-webmcp-tool` dependencies from v1. |
 | **無駄取り (Muda-tori)** | Lazy-loaded `WebMcpShellBridge` only when enabled and browser-supported — 0 KB execution overhead for non-WebMCP visitors. |
-| **引き算の設計 (Hikizan no sekkei)** | Zero extra chrome, modals, or banners for standard visitors; 10 tightly scoped atomic tools instead of a sprawling API surface. |
+| **引き算の設計 (Hikizan no sekkei)** | Zero extra chrome, modals, or banners for standard visitors; 11 tightly scoped atomic tools instead of a sprawling API surface. |
 | **減築 (Genchiku)** | Reused existing `useKinloomPluginContext().searchDeceasedPeople`, `ArchiveUiContext` drawers, and `ArchiveDataContext` entity maps instead of building parallel data layers. |
 | **簡素 (Kanso)** | Single ~90-line `webMcpAdapter.ts` isolating all browser API volatility; flat, readable JSON tool responses. |
 | **ポカヨケ (Poka-yoke)** | Deceased-only projection guards, Zod input parsing, `AbortController` cleanup, `isSecureContext` gating, and mandatory human modal confirmation for v2 writes. |
@@ -259,7 +259,7 @@ Applying `断捨離` and `減築`, v1 ships strictly read-only + navigation tool
 | **Round 3** | Auth, Same-Origin Session & Living-Person Privacy | Draft initially allowed logged-in admins to query living persons via WebMCP and missed cross-tab logout revocation. | Locked v1 strictly to `isDeceasedPublicPerson()` (preventing living-person PII leakage to third-party agent contexts), tied tool registration to `PrivateArchiveGate` + `canReadArchive`, and wired `AbortController` teardown to `useArchiveSessionRevocation` + `401`/`403` responses. |
 | **Round 4** | Adversarial Threat Model | Overlooked indirect prompt injection in archival biographies/transcriptions, advisory-only `readOnlyHint`/`consequentialHint`, and machine-speed tool loops. | Added `untrustedContentHint: true` + `contentTrust` metadata + 8 KB truncation on archival prose, Zod validation in `execute()`, `kinloom_` tool namespacing, same-origin `exposedTo` restriction, and a 30-calls/10s token-bucket rate limiter. |
 | **Round 5** | Kinloom Plugin Seam & `check-architecture.mjs` Compliance | Initial design placed `useLocation()` inside `KinloomUiPlugin.provider` (which mounts **above** `BrowserRouter` in `KinloomApp.tsx`) and risked violating `pure-ui-model-globals` and `no-as-unknown-as`. | Moved route-aware registration into `<PluginSlot name="appShell" />` (inside `BrowserRouter` and after `PrivateArchiveGate`), isolated `document.modelContext` in `browser/webMcpAdapter.ts` with a runtime type guard, kept `lib/webMcpModel.ts` 100% pure, and lazy-loaded the runtime. |
-| **Round 6** | Curated Tool Catalog & Dynamic Registration | Initial 22-tool catalog had overlapping search tools and exposed admin/mutation tools globally on every route. | Pruned to 5 global + 5 route-scoped atomic verb-named tools in v1, dynamically registered/aborted on route change, reusing `ArchiveDataContext` maps and `ArchiveUiContext` drawers. |
+| **Round 6** | Curated Tool Catalog & Dynamic Registration | Initial 22-tool catalog had overlapping search tools and exposed admin/mutation tools globally on every route. | Pruned to 5 global + 6 route-scoped atomic verb-named tools in v1, dynamically registered/aborted on route change, reusing `ArchiveDataContext` maps and `ArchiveUiContext` drawers. |
 | **Round 7** | Human-in-the-Loop UX & `引き算の設計` | Early draft proposed a persistent top-bar badge for all users and silent execution for editor writes. | Removed all top-bar chrome (zero DOM for non-WebMCP visitors), moved the quiet status pill to `footer` with a one-click tab pause switch, and mandated an `ArchivalModal` human-approval gate for all v2 `consequentialHint: true` tools. |
 | **Round 8** | Cross-Browser Reality & Future Trajectory | Draft assumed `use-webmcp-tool` and rapid multi-browser adoption, risking lock-in to a pre-standard Chrome-only API. | Documented Chrome 146–160 / Edge vs. Firefox (neutral) / Safari (opposed) reality, removed the experimental `use-webmcp-tool` dependency in favor of our 90-line `webMcpAdapter.ts`, and clarified complementarity with a future backend MCP Server plugin. |
 | **Round 9** | Verification & `ポカヨケ`/`自働化` Gates | Testing section only listed basic unit tests without property-based privacy proofs or Chrome 153 in-flight `AbortSignal` coverage. | Specified a mock `document.modelContext` harness, Hegel property tests for zero living-person leakage, route/revocation cleanup tests, Playwright E2E, and `check:arch` + `check:react` CI gates. |

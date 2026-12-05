@@ -259,6 +259,81 @@ describe('Bundle fast-validation behavioral equivalence with Zod schemas', () =>
     expect(fast).toEqual(ArchiveBundleSchema.parse(raw));
   });
 
+  it('accepts events with alternate_places & fact_conflicts and places with historical_names while rejecting malformed entries', () => {
+    const raw = createRichCanonicalBundle() as Record<string, any>;
+    raw['events'][0].alternate_places = [
+      { place_name: 'Old Hudsonville', place_id: 'plc_mi', source_id: 'src_1', note: 'County map' },
+      { place_name: 'Georgetown Station', place_id: null, source_id: 'src_1', note: '' },
+      { place_name: 'Rush Creek', source_id: 'src_1', note: '' },
+    ];
+    raw['events'][0].fact_conflicts = [
+      { claim: 'Age listed as 24', source_id: 'src_1', note: 'Off by one year' },
+    ];
+    raw['places'][0].historical_names = [
+      { name: 'Michigan Territory', valid_from: '1805', valid_to: '1837' },
+      { name: 'Old Territory', valid_from: null },
+    ];
+
+    const fast = tryValidateArchiveBundle(raw);
+    expect(fast).not.toBeNull();
+    expect(fast && isTrustedArchiveBundle(fast)).toBe(true);
+    expect(fast).toEqual(ArchiveBundleSchema.parse(raw));
+
+    const cloneWith = (mutator: (draft: Record<string, any>) => void) => {
+      const draft = structuredClone(raw) as Record<string, any>;
+      mutator(draft);
+      return draft;
+    };
+
+    const malformedCases = [
+      cloneWith((d) => {
+        d['events'][0].alternate_places = 'bad';
+      }),
+      cloneWith((d) => {
+        d['events'][0].alternate_places = [{ place_name: '', source_id: 'src_1', note: '' }];
+      }),
+      cloneWith((d) => {
+        d['events'][0].alternate_places = [
+          { place_name: 'Town', place_id: 123, source_id: 'src_1', note: '' },
+        ];
+      }),
+      cloneWith((d) => {
+        d['events'][0].alternate_places = [{ place_name: 'Town', source_id: '', note: '' }];
+      }),
+      cloneWith((d) => {
+        d['events'][0].alternate_places = [{ place_name: 'Town', source_id: 'src_1', note: null }];
+      }),
+      cloneWith((d) => {
+        d['events'][0].fact_conflicts = 'bad';
+      }),
+      cloneWith((d) => {
+        d['events'][0].fact_conflicts = [{ claim: '', source_id: 'src_1', note: '' }];
+      }),
+      cloneWith((d) => {
+        d['events'][0].fact_conflicts = [{ claim: 'Conflict', source_id: '', note: '' }];
+      }),
+      cloneWith((d) => {
+        d['events'][0].fact_conflicts = [{ claim: 'Conflict', source_id: 'src_1' }];
+      }),
+      cloneWith((d) => {
+        d['places'][0].historical_names = 'bad';
+      }),
+      cloneWith((d) => {
+        d['places'][0].historical_names = [{ name: '' }];
+      }),
+      cloneWith((d) => {
+        d['places'][0].historical_names = [{ name: 'Old Town', valid_from: 1850 }];
+      }),
+      cloneWith((d) => {
+        d['places'][0].historical_names = [{ name: 'Old Town', valid_to: 1870 }];
+      }),
+    ];
+
+    for (const candidate of malformedCases) {
+      expect(tryValidateArchiveBundle(candidate)).toBeNull();
+    }
+  });
+
   it('rejects malformed or exotic ArchiveBundle payloads by returning null without false positives', () => {
     const base = createRichCanonicalBundle();
     const cloneWith = (mutator: (draft: Record<string, any>) => void) => {
@@ -317,9 +392,7 @@ describe('Bundle fast-validation behavioral equivalence with Zod schemas', () =>
         d['events'][0].scope = 'galactic';
       }),
       cloneWith((d) => {
-        d['events'][0].alternate_places = [
-          { place_name: 'Old Hudsonville', place_id: 'plc_mi', source_id: 'src_1', note: '' },
-        ];
+        d['events'][0].weather_metrics = { temp_f: 72 };
       }),
       cloneWith((d) => {
         d['events'][0].alternate_dates = 'bad';
@@ -355,7 +428,7 @@ describe('Bundle fast-validation behavioral equivalence with Zod schemas', () =>
         d['places'][0].lat = 120;
       }),
       cloneWith((d) => {
-        d['places'][0].historical_names = [{ name: 'Old Town' }];
+        d['places'][0].historical_names = [{ name: '' }];
       }),
       cloneWith((d) => {
         d['place_ancestors'].plc_hudsonville = [42];
@@ -385,7 +458,7 @@ describe('Bundle fast-validation behavioral equivalence with Zod schemas', () =>
         d['narratives'][0].kind = 'poem';
       }),
       cloneWith((d) => {
-        d['narratives'][0].extensions = { draft: true };
+        d['narratives'][0].extensions = 'bad';
       }),
       cloneWith((d) => {
         d['pronunciations'] = [];

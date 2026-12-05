@@ -221,6 +221,7 @@ Accepts partial non-secret `values` and explicit write-only `secrets` mutations 
 
 Apply core migration `0004_plugin_settings.sql` via `npx kinloom migrate` (or `npx wrangler d1 migrations apply`) to create the `plugin_settings` and `plugin_setting_secrets` tables. Inspect these shipped plugins for complete `settingsSchema` examples:
 
+- **AI Assistants (Remote MCP) (`createMcpServerPlugin`):** Off by default. Read-only endpoint, protocol baseline, and active scope summary plus toggles for `enabled`, `builtin_oauth_enabled`, `allow_anonymous_public_reads`, `allowed_origins`, `max_requests_per_minute`, and optional external OAuth 2.1 overrides. See [AI assistants (Remote MCP and browser WebMCP)](ai-assistants.md).
 - **Cloudflare Workers Observability (`createWorkersObservabilityPlugin`):** Read-only runtime platform and binding status plus toggles for `Server-Timing`, `X-Request-Id`, and minimum structured log level. See [Observability and telemetry](observability.md).
 - **Pronunciation & TTS (`createPronunciationPlugin`):** Read-only active TTS adapter status, backend and voice selectors, phoneme mode (`ipa`, `arpabet`, `plain`), and write-only provider API keys.
 - **Open Finance & Donations (`createOpenFinancePlugin`):** Off by default. Read-only ledger totals, visibility toggles, currency selector, allowlisted donation URLs, and `preserveKeys` for cost ledger data. See [Open Finance & Donations](open-finance.md).
@@ -228,6 +229,7 @@ Apply core migration `0004_plugin_settings.sql` via `npx kinloom migrate` (or `n
 
 ## Related topics
 
+- [AI assistants (Remote MCP and browser WebMCP)](ai-assistants.md)
 - [Kinloom plugin API reference](developers/plugin-api-reference.md)
 - [Kinloom plugin authoring guide](developers/plugin-authoring.md)
 - [Testing and publishing Kinloom plugins](developers/testing-and-publishing-plugins.md)

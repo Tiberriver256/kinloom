@@ -655,7 +655,7 @@ test('11. Declarative Plugin Settings UI enforces RBAC, masks write-only secrets
   await page.getByRole('tab', { name: /Plugins & Publishing/i }).click();
   const pluginSection = page.getByTestId('admin-plugin-settings');
   await expect(pluginSection).toBeVisible();
-  await expect(pluginSection).toContainText('Plugins & Integrations');
+  await expect(pluginSection).toContainText('Plugins & Publishing');
 
   // Both reference adopters render automatically from settingsSchema
   const obsCard = page.getByTestId('plugin-settings-card-kinloom-workers-observability');

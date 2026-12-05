@@ -1,9 +1,8 @@
 import type { Person } from '@kinloom/core';
 import type React from 'react';
+import { lazy, Suspense } from 'react';
 import { EmptyStateNotice } from '../../components/Atoms.js';
-import { TreeKinshipLoom } from '../../components/tree/TreeKinshipLoom.js';
 import { TreeOrthogonalCanvas } from '../../components/tree/TreeOrthogonalCanvas.js';
-import { TreePedigreeRoll } from '../../components/tree/TreePedigreeRoll.js';
 import type { OnboardingContextValue } from '../../context/OnboardingContext.js';
 import type {
   ArchivalDiagramLayout,
@@ -18,6 +17,15 @@ import treePageStyles from '../TreePage.module.css';
 import { TreeMinimap } from './TreeMinimap.js';
 import { TreeZoomControls } from './TreeZoomControls.js';
 import type { useTreeViewportTransform } from './useTreeViewportTransform.js';
+
+const LazyTreePedigreeRoll = lazy(async () => {
+  const module = await import('../../components/tree/TreePedigreeRoll.js');
+  return { default: module.TreePedigreeRoll };
+});
+const LazyTreeKinshipLoom = lazy(async () => {
+  const module = await import('../../components/tree/TreeKinshipLoom.js');
+  return { default: module.TreeKinshipLoom };
+});
 
 interface TreeEmptyStateProps {
   readonly totalArchivePeople: number;
@@ -149,32 +157,36 @@ export const TreeSurfaceViewport: React.FC<TreeSurfaceViewportProps> = ({
 
   if (surface === 'roll') {
     return (
-      <TreePedigreeRoll
-        model={model}
-        spotlight={spotlight}
-        selectedPersonId={selectedPersonId}
-        anchorPersonId={model.anchorPersonId}
-        personThumbMap={personThumbMap}
-        baseUrl={baseUrl}
-        familyLabel={activeBranchLabel}
-        branchLabelsById={branchLabelsById}
-        showBranchLabels={showBranchLabels}
-        onSelectPerson={(person) => {
-          onSelectPerson(person, true);
-        }}
-        onToggleUnionSiblings={onToggleUnionSiblings}
-      />
+      <Suspense fallback={null}>
+        <LazyTreePedigreeRoll
+          model={model}
+          spotlight={spotlight}
+          selectedPersonId={selectedPersonId}
+          anchorPersonId={model.anchorPersonId}
+          personThumbMap={personThumbMap}
+          baseUrl={baseUrl}
+          familyLabel={activeBranchLabel}
+          branchLabelsById={branchLabelsById}
+          showBranchLabels={showBranchLabels}
+          onSelectPerson={(person) => {
+            onSelectPerson(person, true);
+          }}
+          onToggleUnionSiblings={onToggleUnionSiblings}
+        />
+      </Suspense>
     );
   }
 
   if (surface === 'loom') {
     return (
-      <TreeKinshipLoom
-        model={model}
-        selectedPersonId={selectedPersonId}
-        familyLabel={activeBranchLabel}
-        onSelectPerson={onSelectPerson}
-      />
+      <Suspense fallback={null}>
+        <LazyTreeKinshipLoom
+          model={model}
+          selectedPersonId={selectedPersonId}
+          familyLabel={activeBranchLabel}
+          onSelectPerson={onSelectPerson}
+        />
+      </Suspense>
     );
   }
 

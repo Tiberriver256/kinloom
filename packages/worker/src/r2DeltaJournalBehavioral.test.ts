@@ -11,6 +11,8 @@ import { describe, expect, it } from 'vitest';
 import {
   coalesceDeltaMutations,
   R2IncrementalPatchBundleCache,
+  stringifyArchiveBundleJson,
+  stringifyArchiveBundleWithBytes,
   utf8ByteLengthFast,
 } from './adapters/r2BundleCache.js';
 import type { R2Bucket, R2Object, R2ObjectBody, R2PutOptions } from './types.js';
@@ -430,5 +432,48 @@ describe('R2IncrementalPatchBundleCache delta journal & coalescing behavioral su
     });
     const yieldedToFresher = await staleCache.rebuildAndStore(baseSnap); // rev 1 < rev 2 in R2
     expect(yieldedToFresher.revision_id).toBe(asRevisionId(2));
+
+    // stringifyArchiveBundleJson matches stringifyArchiveBundleWithBytes exactly across cold & warm bundles
+    const bundleObj = appliedRev2.parsedBundle!;
+    const withBytes = stringifyArchiveBundleWithBytes(bundleObj);
+    const jsonOnly = stringifyArchiveBundleJson(bundleObj);
+    expect(jsonOnly).toBe(withBytes.json);
+    expect(withBytes.bytes).toBe(new TextEncoder().encode(withBytes.json).byteLength);
+
+    // Stale isolate in delta mode must NOT clobber active .base when R2 already has a fresher revision
+    const memRace = createMemoryR2Bucket();
+    const freshDeltaCache = new R2IncrementalPatchBundleCache({
+      bucket: memRace.bucket,
+      siteConfig,
+      clock,
+      deltaThresholdBytes: 128,
+    });
+    const rev1Built = await freshDeltaCache.rebuildAndStore(baseSnap);
+    await freshDeltaCache.applyMutationsAndStore(rev1Built.parsedBundle!, [rev2]);
+    const activeBaseBefore = memRace.entries.get('compiled/archive.json.base')!;
+    expect(activeBaseBefore).toBeDefined();
+
+    const staleDeltaCache = new R2IncrementalPatchBundleCache({
+      bucket: memRace.cloneColdView(),
+      siteConfig,
+      clock,
+      deltaThresholdBytes: 128,
+    });
+    const raceResult = await staleDeltaCache.rebuildAndStore(baseSnap); // stale rev 1 vs active rev 2
+    expect(raceResult.revision_id).toBe(asRevisionId(2));
+    // Active .base ETag and contents remain completely untouched
+    expect(memRace.entries.get('compiled/archive.json.base')?.etag).toBe(activeBaseBefore.etag);
+
+    const coldVerifyAfterRace = new R2IncrementalPatchBundleCache({
+      bucket: memRace.cloneColdView(),
+      siteConfig,
+      clock,
+      deltaThresholdBytes: 128,
+    });
+    const hitAfterRace = await coldVerifyAfterRace.getCached(null);
+    expect(hitAfterRace.status).toBe('hit');
+    if (hitAfterRace.status === 'hit') {
+      expect(hitAfterRace.object.revision_id).toBe(asRevisionId(2));
+    }
   });
 });

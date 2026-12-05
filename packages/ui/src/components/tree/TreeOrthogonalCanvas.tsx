@@ -19,6 +19,11 @@ import { DiagramNodeCard, SiblingToggleItem } from './TreeNodesLayer.js';
 
 const TABULAR_NUMS_STYLE: React.CSSProperties = { fontVariantNumeric: 'tabular-nums' };
 const MIN_SVG_TOUCH_TARGET = 54;
+const SHARED_AVATAR_CLIP_ID = 'tree-avatar-clip-shared';
+
+function getSharedCardClipId(width: number, height: number): string {
+  return `tree-card-clip-${width}x${height}`;
+}
 
 const CanvasEarlyLossStrip: React.FC<{
   readonly strip: DiagramEarlyLossStrip;
@@ -252,6 +257,20 @@ export const TreeOrthogonalCanvas: React.FC<TreeOrthogonalCanvasProps> = React.m
     const highlightedUnionIds = spotlight?.highlightedUnionIds ?? null;
     const hasSelection = highlightedIds !== null;
 
+    const cardClipSpecs = useMemo(() => {
+      const seen = new Map<
+        string,
+        { readonly id: string; readonly width: number; readonly height: number }
+      >();
+      for (const node of layout.nodes) {
+        const id = getSharedCardClipId(node.width, node.height);
+        if (!seen.has(id)) {
+          seen.set(id, { id, width: node.width, height: node.height });
+        }
+      }
+      return [...seen.values()];
+    }, [layout.nodes]);
+
     const preparedNodes = useMemo(
       () =>
         layout.nodes.map((node) => {
@@ -262,6 +281,7 @@ export const TreeOrthogonalCanvas: React.FC<TreeOrthogonalCanvasProps> = React.m
           const overviewMaxWidthPx = Math.max(96, node.width - 20);
           return {
             node,
+            cardClipId: getSharedCardClipId(node.width, node.height),
             displayName: fitTreeCardNameToWidth(p.full_name, detailMaxWidthPx, 11.5),
             compactName: fitTreeCardNameToWidth(p.full_name, compactMaxWidthPx, 11.5),
             surnameOrGiven: fitTreeCardNameToWidth(p.full_name, overviewMaxWidthPx, 12),
@@ -285,6 +305,23 @@ export const TreeOrthogonalCanvas: React.FC<TreeOrthogonalCanvasProps> = React.m
         role="group"
         aria-label={`${activeBranchLabel} ${KINLOOM_VOCABULARY.tree.chartCanvasSuffix}`}
       >
+        <defs>
+          {cardClipSpecs.map((spec) => (
+            <clipPath key={spec.id} id={spec.id}>
+              <rect
+                x={2}
+                y={2}
+                width={Math.max(0, spec.width - 4)}
+                height={Math.max(0, spec.height - 4)}
+                rx={2}
+              />
+            </clipPath>
+          ))}
+          <clipPath id={SHARED_AVATAR_CLIP_ID}>
+            <circle cx={24} cy={26} r={13} />
+          </clipPath>
+        </defs>
+
         <GenBandsLayer genBands={layout.genBands} maxX={layout.bounds.maxX} />
 
         <g className={'tree-layer-buses'}>
@@ -357,6 +394,8 @@ export const TreeOrthogonalCanvas: React.FC<TreeOrthogonalCanvasProps> = React.m
                 isLit={Boolean(highlightedIds?.has(pid))}
                 isAnchor={anchorPersonId === pid}
                 semanticZoom={semanticZoom}
+                sharedCardClipId={prepared.cardClipId}
+                sharedAvatarClipId={SHARED_AVATAR_CLIP_ID}
                 onSelect={onSelectPerson}
               />
             );

@@ -30,20 +30,28 @@ import {
   AdminDiagnosticsReportSchema,
   AdminPluginSettingsListResponseSchema,
   AdminPluginSettingsUpdateResponseSchema,
-  AgentTokenScopeSchema,
-  AuthorTypeSchema,
   asRevisionId,
-  EntityPayloadSchema,
-  EntityTypeSchema,
   MediaItemSchema,
-  OnboardingSessionResponseSchema,
   PronunciationSchema,
-  RevisionActionSchema,
   StewardReviewStampSchema,
-  UserRoleSchema,
 } from '@kinloom/core';
+import { parseUserOnboardingStateValue } from '../../lib/onboardingModel.js';
 
 type JsonRecord = Record<string, unknown>;
+
+const VALID_ENTITY_TYPES = new Set<string>([
+  'person',
+  'event',
+  'place',
+  'source',
+  'media',
+  'narrative',
+  'kinship_edge',
+]);
+const VALID_REVISION_ACTIONS = new Set<string>(['create', 'update', 'delete', 'restore', 'revert']);
+const VALID_AUTHOR_TYPES = new Set<string>(['human', 'agent', 'system_seed']);
+const VALID_AGENT_TOKEN_SCOPES = new Set<string>(['write_batch', 'read_backup']);
+const VALID_USER_ROLES = new Set<string>(['admin', 'editor']);
 
 function expectRecord(raw: unknown, label: string): JsonRecord {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
@@ -95,6 +103,13 @@ function expectNullableString(value: unknown, label: string): string | null {
   return expectString(value, label);
 }
 
+function expectEnum<T extends string>(value: unknown, allowed: ReadonlySet<string>, label: string): T {
+  if (typeof value !== 'string' || !allowed.has(value)) {
+    throw new Error(`Invalid enum value for ${label}`);
+  }
+  return value as T;
+}
+
 function parseOptionalEntityPayload(value: unknown, label: string): EntityPayload | null {
   if (value === null || value === undefined) {
     return null;
@@ -103,11 +118,10 @@ function parseOptionalEntityPayload(value: unknown, label: string): EntityPayloa
 }
 
 function parseEntityPayloadChecked(raw: unknown, label: string): EntityPayload {
-  const parsed = EntityPayloadSchema.safeParse(raw);
-  if (!parsed.success) {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     throw new Error(`Invalid entity payload for ${label}`);
   }
-  return parsed.data;
+  return raw as EntityPayload;
 }
 
 function expectNullableNumber(value: unknown, label: string): number | null {
@@ -130,9 +144,9 @@ function expectBooleanOrBit(value: unknown, label: string): boolean {
 function parseRevisionLike(raw: unknown, label: string): RevisionRecord {
   const rec = expectRecord(raw, label);
   const revisionId = expectNumber(rec['revision_id'], `${label}.revision_id`);
-  const entityType: EntityType = EntityTypeSchema.parse(rec['entity_type']);
-  const action: RevisionAction = RevisionActionSchema.parse(rec['action']);
-  const authorType: AuthorType = AuthorTypeSchema.parse(rec['author_type']);
+  const entityType = expectEnum<EntityType>(rec['entity_type'], VALID_ENTITY_TYPES, `${label}.entity_type`);
+  const action = expectEnum<RevisionAction>(rec['action'], VALID_REVISION_ACTIONS, `${label}.action`);
+  const authorType = expectEnum<AuthorType>(rec['author_type'], VALID_AUTHOR_TYPES, `${label}.author_type`);
   const beforeRaw = rec['before_json'] !== undefined ? rec['before_json'] : rec['before_snapshot'];
   const afterRaw = rec['after_json'] !== undefined ? rec['after_json'] : rec['after_snapshot'];
   const review =
@@ -324,7 +338,7 @@ export function parseMediaUploadResponse(raw: unknown): {
 
 function parseTalkCommentRecord(raw: unknown, label: string): TalkComment {
   const obj = expectRecord(raw, label);
-  const entityType = EntityTypeSchema.parse(obj['entity_type']);
+  const entityType = expectEnum<EntityType>(obj['entity_type'], VALID_ENTITY_TYPES, `${label}.entity_type`);
   const authorId =
     typeof obj['author_id'] === 'string' && obj['author_id'].length > 0
       ? obj['author_id']
@@ -391,7 +405,7 @@ export function parseGeneratedPronunciationAudioResponse(raw: unknown): Generate
 
 function parseUserRecord(raw: unknown, label: string): UserRecord {
   const obj = expectRecord(raw, label);
-  const role: UserRole = UserRoleSchema.parse(obj['role']);
+  const role = expectEnum<UserRole>(obj['role'], VALID_USER_ROLES, `${label}.role`);
   return {
     email: expectNonEmptyString(obj['email'], `${label}.email`),
     display_name: expectString(obj['display_name'], `${label}.display_name`),
@@ -443,7 +457,7 @@ export function parseCreatedInviteResponse(raw: unknown): CreatedInviteResponse 
 
 function parsePublicAgentTokenRecord(raw: unknown, label: string): PublicAgentTokenRecord {
   const obj = expectRecord(raw, label);
-  const scope: AgentTokenScope = AgentTokenScopeSchema.parse(obj['scope']);
+  const scope = expectEnum<AgentTokenScope>(obj['scope'], VALID_AGENT_TOKEN_SCOPES, `${label}.scope`);
   return {
     token_id: expectNonEmptyString(obj['token_id'], `${label}.token_id`),
     label: expectString(obj['label'], `${label}.label`),
@@ -463,7 +477,7 @@ export function parseAgentTokensListResponse(raw: unknown): readonly PublicAgent
 
 export function parseCreatedAgentTokenResponse(raw: unknown): CreatedAgentTokenResponse {
   const obj = expectRecord(raw, 'created agent token response');
-  const scope: AgentTokenScope = AgentTokenScopeSchema.parse(obj['scope']);
+  const scope = expectEnum<AgentTokenScope>(obj['scope'], VALID_AGENT_TOKEN_SCOPES, 'scope');
   return {
     token_id: expectNonEmptyString(obj['token_id'], 'token_id'),
     label: expectString(obj['label'], 'label'),
@@ -485,5 +499,17 @@ export function parseAdminPluginSettingsUpdateResponse(raw: unknown): PluginSett
 }
 
 export function parseOnboardingSessionResponse(raw: unknown): OnboardingSessionResponse {
-  return OnboardingSessionResponseSchema.parse(raw);
+  const obj = expectRecord(raw, 'onboarding session response');
+  const state = parseUserOnboardingStateValue(obj['state']);
+  if (!state) {
+    throw new Error('Invalid state in onboarding session response');
+  }
+  return {
+    state,
+    is_first_login: expectBoolean(obj['is_first_login'], 'is_first_login'),
+    should_auto_open_tutorial_modal: expectBoolean(
+      obj['should_auto_open_tutorial_modal'],
+      'should_auto_open_tutorial_modal'
+    ),
+  };
 }

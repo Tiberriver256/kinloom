@@ -55,11 +55,49 @@ const { bundle: publicBundle }: { bundle: ArchiveBundle } = compileArchive({
 
 const cleanups: Array<() => void> = [];
 
+interface PropertySnapshot {
+  readonly target: object;
+  readonly prop: PropertyKey;
+  readonly existed: boolean;
+  readonly descriptor: PropertyDescriptor | undefined;
+}
+
+function captureSnapshot(target: object, prop: PropertyKey): PropertySnapshot {
+  const existed = Object.hasOwn(target, prop);
+  return {
+    target,
+    prop,
+    existed,
+    descriptor: existed ? Object.getOwnPropertyDescriptor(target, prop) : undefined,
+  };
+}
+
+function restoreSnapshot(snapshot: PropertySnapshot): void {
+  if (snapshot.existed && snapshot.descriptor) {
+    Object.defineProperty(snapshot.target, snapshot.prop, snapshot.descriptor);
+  } else if (Object.hasOwn(snapshot.target, snapshot.prop)) {
+    Reflect.deleteProperty(snapshot.target, snapshot.prop);
+  }
+}
+
+const BROWSER_GLOBAL_SNAPSHOTS: readonly PropertySnapshot[] = [
+  captureSnapshot(navigator, 'share'),
+  captureSnapshot(navigator, 'canShare'),
+  captureSnapshot(navigator, 'clipboard'),
+  captureSnapshot(navigator, 'userAgent'),
+  captureSnapshot(document, 'execCommand'),
+  captureSnapshot(window, 'matchMedia'),
+];
+
 afterEach(() => {
   while (cleanups.length > 0) {
     cleanups.pop()?.();
   }
+  vi.useRealTimers();
   vi.restoreAllMocks();
+  for (const snapshot of BROWSER_GLOBAL_SNAPSHOTS) {
+    restoreSnapshot(snapshot);
+  }
 });
 
 describe('shareHelpers & ShareInviteModal (#129)', () => {
@@ -169,13 +207,16 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       value: { writeText: vi.fn().mockRejectedValue(new Error('denied')) },
     });
     const origExec = document.execCommand;
-    document.execCommand = vi.fn().mockReturnValue(true);
-    expect(await copyToClipboard('https://stout.family')).toBe(true);
+    try {
+      document.execCommand = vi.fn().mockReturnValue(true);
+      expect(await copyToClipboard('https://stout.family')).toBe(true);
 
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
-    document.execCommand = undefined as unknown as typeof document.execCommand;
-    expect(await copyToClipboard('https://stout.family')).toBe(false);
-    document.execCommand = origExec;
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+      document.execCommand = undefined as unknown as typeof document.execCommand;
+      expect(await copyToClipboard('https://stout.family')).toBe(false);
+    } finally {
+      document.execCommand = origExec;
+    }
   });
 
   it('pre-mints personal invite on open, triggers navigator.share synchronously, handles living cue, and toggles recipient link radiogroup via click and keyboard', async () => {
@@ -663,8 +704,11 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       configurable: true,
       value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)',
     });
-    expect(buildSmsUrl('Hi Dave')).toBe('sms:&body=Hi%20Dave');
-    Object.defineProperty(navigator, 'userAgent', { configurable: true, value: origUa });
+    try {
+      expect(buildSmsUrl('Hi Dave')).toBe('sms:&body=Hi%20Dave');
+    } finally {
+      Object.defineProperty(navigator, 'userAgent', { configurable: true, value: origUa });
+    }
 
     const notAllowed = new Error('NotAllowedError');
     notAllowed.name = 'NotAllowedError';

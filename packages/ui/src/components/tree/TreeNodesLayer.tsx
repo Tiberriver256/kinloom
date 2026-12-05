@@ -32,6 +32,8 @@ export const DiagramNodeCard: React.FC<{
   readonly isLit: boolean;
   readonly isAnchor?: boolean;
   readonly semanticZoom: SemanticZoomLevel;
+  readonly sharedCardClipId?: string;
+  readonly sharedAvatarClipId?: string;
   readonly onSelect: (person: Person, fromKeyboard: boolean) => void;
 }> = React.memo(
   ({
@@ -46,6 +48,8 @@ export const DiagramNodeCard: React.FC<{
     isLit,
     isAnchor = false,
     semanticZoom,
+    sharedCardClipId,
+    sharedAvatarClipId,
     onSelect,
   }) => {
     const { person } = node;
@@ -62,9 +66,11 @@ export const DiagramNodeCard: React.FC<{
       isLit,
       isAnchor,
     });
-    const safeId = person.id.replace(/[^a-zA-Z0-9_-]/g, '_');
-    const clipId = `tree-avatar-clip-${safeId}`;
-    const cardClipId = `tree-card-clip-${safeId}`;
+    const safeId = !sharedCardClipId || !sharedAvatarClipId ? person.id.replace(/[^a-zA-Z0-9_-]/g, '_') : '';
+    const clipId = sharedAvatarClipId ?? `tree-avatar-clip-${safeId}`;
+    const cardClipId = sharedCardClipId ?? `tree-card-clip-${safeId}`;
+    const needsLocalCardClip = !sharedCardClipId;
+    const needsLocalAvatarClip = !sharedAvatarClipId && semanticZoom === 'detail' && showSvgPortrait;
 
     return (
       <g
@@ -92,16 +98,20 @@ export const DiagramNodeCard: React.FC<{
         }}
       >
         <title>{person.full_name}</title>
-        <defs>
-          <clipPath id={cardClipId}>
-            <rect x={2} y={2} width={node.width - 4} height={node.height - 4} rx={2} />
-          </clipPath>
-          {semanticZoom === 'detail' && showSvgPortrait && (
-            <clipPath id={clipId}>
-              <circle cx={24} cy={26} r={13} />
-            </clipPath>
-          )}
-        </defs>
+        {(needsLocalCardClip || needsLocalAvatarClip) && (
+          <defs>
+            {needsLocalCardClip && (
+              <clipPath id={cardClipId}>
+                <rect x={2} y={2} width={node.width - 4} height={node.height - 4} rx={2} />
+              </clipPath>
+            )}
+            {needsLocalAvatarClip && (
+              <clipPath id={clipId}>
+                <circle cx={24} cy={26} r={13} />
+              </clipPath>
+            )}
+          </defs>
+        )}
         <rect
           width={node.width}
           height={node.height}

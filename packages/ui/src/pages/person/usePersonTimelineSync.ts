@@ -85,7 +85,9 @@ export function usePersonTimelineSync(
       const el = qEvt ? cardRefs.current.get(qEvt) : undefined;
       if (el) {
         completedInitialScrollNavKeyRef.current = navKey;
-        el.scrollIntoView({ behavior: 'auto', block: 'start' });
+        if (typeof el.scrollIntoView === 'function') {
+          el.scrollIntoView({ behavior: 'auto', block: 'start' });
+        }
       }
     } else if (personEvents.length > 0 && completedInitialScrollNavKeyRef.current !== navKey) {
       completedInitialScrollNavKeyRef.current = navKey;

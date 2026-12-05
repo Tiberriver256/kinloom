@@ -15,11 +15,9 @@ import { AppErrorBoundary } from './components/AppErrorBoundary.js';
 import statusShellStyles from './components/ArchiveStatusShell.module.css';
 import { BlankScreenWatchdog } from './components/BlankScreenWatchdog.js';
 import { ExplorerTopBar } from './components/ExplorerTopBar.js';
-import { GlobalSearchModal } from './components/GlobalSearchModal.js';
 import { ScrollMemory } from './components/ScrollMemory.js';
 import { AuthStatusBanner } from './components/wiki/AuthStatusBanner.js';
 import { parseInviteRoutePath } from './components/wiki/authErrorCopy.js';
-import { PrivateArchiveGate } from './components/wiki/PrivateArchiveGate.js';
 import type { ArchiveCapabilities, ArchiveDataLoader, ArchiveSession } from './context/ArchiveDataContext.js';
 import { useArchiveData } from './context/ArchiveDataContext.js';
 import { ArchiveProvider } from './context/ArchiveProvider.js';
@@ -78,6 +76,15 @@ const TreePage = lazy(async () => {
   const module = await import('./pages/TreePage.js');
   return { default: module.TreePage };
 });
+const loadGlobalSearchModal = () => import('./components/GlobalSearchModal.js');
+const LazyGlobalSearchModal = lazy(async () => {
+  const module = await loadGlobalSearchModal();
+  return { default: module.GlobalSearchModal };
+});
+const LazyPrivateArchiveGate = lazy(async () => {
+  const module = await import('./components/wiki/PrivateArchiveGate.js');
+  return { default: module.PrivateArchiveGate };
+});
 const LazySourceReaderDrawer = lazy(async () => {
   const module = await import('./components/SourceReaderDrawer.js');
   return { default: module.SourceReaderDrawer };
@@ -128,15 +135,13 @@ const ShellOverlays: React.FC = () => {
   const { searchOpen, sourceReader, sourceInspector } = useArchiveUi();
   const onboarding = useOptionalOnboarding();
   return (
-    <>
-      {searchOpen && <GlobalSearchModal />}
-      <Suspense fallback={null}>
-        {sourceReader !== null && <LazySourceReaderDrawer />}
-        {sourceInspector !== null && <LazySourceInspectorDrawer />}
-        {onboarding?.shortcutsDialogOpen && <LazyKeyboardShortcutsDialog />}
-        {onboarding?.tutorialModalOpen && <LazyTutorialModal />}
-      </Suspense>
-    </>
+    <Suspense fallback={null}>
+      {searchOpen && <LazyGlobalSearchModal />}
+      {sourceReader !== null && <LazySourceReaderDrawer />}
+      {sourceInspector !== null && <LazySourceInspectorDrawer />}
+      {onboarding?.shortcutsDialogOpen && <LazyKeyboardShortcutsDialog />}
+      {onboarding?.tutorialModalOpen && <LazyTutorialModal />}
+    </Suspense>
   );
 };
 
@@ -323,10 +328,12 @@ const RoutedAppShell: React.FC<{ siteTitle: string; baseUrl: string }> = ({ site
     return (
       <>
         <BlankScreenWatchdog />
-        <PrivateArchiveGate
-          inviteToken={gateOutcome.inviteToken}
-          inviteNextPath={gateOutcome.inviteNextPath}
-        />
+        <Suspense fallback={null}>
+          <LazyPrivateArchiveGate
+            inviteToken={gateOutcome.inviteToken}
+            inviteNextPath={gateOutcome.inviteNextPath}
+          />
+        </Suspense>
       </>
     );
   }

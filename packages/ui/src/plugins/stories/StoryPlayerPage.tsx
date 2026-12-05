@@ -1217,7 +1217,7 @@ export const StoryPlayerPage: React.FC = () => {
   return (
     <div>
       <ExplorerTopBar />
-      <main className={cx(styles, 'player-shell')}>
+      <main id="main-content" tabIndex={-1} className={cx(styles, 'player-shell')}>
         <div className={cx(styles, 'player-topbar')}>
           <Link
             to={basePath}

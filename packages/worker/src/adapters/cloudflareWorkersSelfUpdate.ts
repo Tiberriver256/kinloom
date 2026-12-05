@@ -564,6 +564,16 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
     const entries = Array.isArray(manifest.migrations) ? manifest.migrations : [];
     const byName = new Map(entries.map((entry) => [entry.name, entry]));
 
+    let hasD1MigrationsLedger = false;
+    try {
+      const ledgerTable = await this.db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'd1_migrations'")
+        .first<{ name?: unknown }>();
+      hasD1MigrationsLedger = typeof ledgerTable?.name === 'string';
+    } catch {
+      hasD1MigrationsLedger = false;
+    }
+
     for (const migrationName of params.migrations) {
       const entry = byName.get(migrationName);
       if (!entry) {
@@ -601,6 +611,19 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
           };
         }
       }
+
+      if (hasD1MigrationsLedger) {
+        const existingLedgerRow = await this.db
+          .prepare('SELECT name FROM d1_migrations WHERE name = ? LIMIT 1')
+          .bind(migrationName)
+          .first<{ name?: unknown }>();
+        if (!existingLedgerRow) {
+          await this.db
+            .prepare('INSERT OR IGNORE INTO d1_migrations (name, applied_at) VALUES (?, ?)')
+            .bind(migrationName, this.clock.now().toISOString())
+            .run();
+        }
+      }
     }
 
     return {
@@ -609,7 +632,10 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
     };
   }
 
-  private async verifyProvenanceAttestation(provenanceUrl: string): Promise<{
+  private async verifyProvenanceAttestation(
+    provenanceUrl: string,
+    expectedSha256?: string
+  ): Promise<{
     readonly ok: boolean;
     readonly detail: string;
   }> {
@@ -637,14 +663,90 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
     if (!firstLine) {
       return { ok: false, detail: 'SLSA provenance bundle is empty.' };
     }
+    let parsed: unknown;
     try {
-      const parsed: unknown = JSON.parse(firstLine);
+      parsed = JSON.parse(firstLine);
       if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
         return { ok: false, detail: 'SLSA provenance bundle is not a valid JSONL attestation.' };
       }
     } catch {
       return { ok: false, detail: 'SLSA provenance bundle contains malformed JSON.' };
     }
+
+    const record = parsed as Record<string, unknown>;
+    const dsseEnvelope = record['dsseEnvelope'];
+    const rawDssePayload =
+      typeof dsseEnvelope === 'object' &&
+      dsseEnvelope !== null &&
+      !Array.isArray(dsseEnvelope) &&
+      typeof (dsseEnvelope as Record<string, unknown>)['payload'] === 'string'
+        ? ((dsseEnvelope as Record<string, unknown>)['payload'] as string)
+        : typeof record['payload'] === 'string'
+          ? record['payload']
+          : null;
+
+    const normalizedExpected = expectedSha256?.trim().toLowerCase() ?? null;
+
+    if (rawDssePayload !== null) {
+      let decodedStatement: unknown;
+      try {
+        const binary = atob(rawDssePayload);
+        const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
+        decodedStatement = JSON.parse(new TextDecoder().decode(bytes));
+      } catch {
+        return { ok: false, detail: 'SLSA provenance DSSE payload could not be decoded.' };
+      }
+      if (
+        typeof decodedStatement !== 'object' ||
+        decodedStatement === null ||
+        Array.isArray(decodedStatement)
+      ) {
+        return { ok: false, detail: 'SLSA provenance DSSE payload is not a valid in-toto statement.' };
+      }
+      if (normalizedExpected) {
+        const subjects = (decodedStatement as Record<string, unknown>)['subject'];
+        const hasMatchingDigest =
+          Array.isArray(subjects) &&
+          subjects.some((subj) => {
+            if (typeof subj !== 'object' || subj === null || Array.isArray(subj)) {
+              return false;
+            }
+            const digest = (subj as Record<string, unknown>)['digest'];
+            if (typeof digest !== 'object' || digest === null || Array.isArray(digest)) {
+              return false;
+            }
+            const sha = (digest as Record<string, unknown>)['sha256'];
+            return typeof sha === 'string' && sha.trim().toLowerCase() === normalizedExpected;
+          });
+        if (!hasMatchingDigest) {
+          return {
+            ok: false,
+            detail: 'SLSA provenance DSSE attestation subject digest does not match Worker bundle SHA-256.',
+          };
+        }
+      }
+    } else if (normalizedExpected && Array.isArray(record['subject'])) {
+      const subjectDigests = record['subject']
+        .map((subj) => {
+          if (typeof subj !== 'object' || subj === null || Array.isArray(subj)) {
+            return null;
+          }
+          const digest = (subj as Record<string, unknown>)['digest'];
+          if (typeof digest !== 'object' || digest === null || Array.isArray(digest)) {
+            return null;
+          }
+          const sha = (digest as Record<string, unknown>)['sha256'];
+          return typeof sha === 'string' ? sha.trim().toLowerCase() : null;
+        })
+        .filter((sha): sha is string => sha !== null);
+      if (subjectDigests.length > 0 && !subjectDigests.includes(normalizedExpected)) {
+        return {
+          ok: false,
+          detail: 'SLSA provenance attestation subject digest does not match Worker bundle SHA-256.',
+        };
+      }
+    }
+
     return { ok: true, detail: 'SLSA provenance bundle verified.' };
   }
 
@@ -908,7 +1010,7 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
       return { ok: false, detail: preSafety.reasons.join(' ') };
     }
 
-    const provenanceCheck = await this.verifyProvenanceAttestation(release.provenance_url);
+    const provenanceCheck = await this.verifyProvenanceAttestation(release.provenance_url, release.sha256);
     if (!provenanceCheck.ok) {
       return provenanceCheck;
     }
