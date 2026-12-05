@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import type { BatchSubmission, EntityPatch } from '@kinloom/core';
+import type { BatchSubmission, ChangeKind, EntityPatch } from '@kinloom/core';
 import { type GetBundleResult, KinloomApiClient, type SubmitBatchResponse } from '../../../client.js';
 import { KinloomApiError } from '../../../errors.js';
 import {
@@ -62,6 +62,11 @@ export async function submitPatchChunks(params: {
   ctx: SyncExecutionContext;
   writeToken: string;
   batchLabel: string;
+  batchGroupId: string;
+  changeKind: ChangeKind;
+  title: string;
+  notes: string | null;
+  includeInDigest: boolean;
   summary: string;
   patches: readonly EntityPatch[];
   chunkSize: number;
@@ -85,13 +90,19 @@ export async function submitPatchChunks(params: {
     const slice = params.patches.slice(i * params.chunkSize, (i + 1) * params.chunkSize);
     const batchId =
       totalChunks === 1 ? baseBatchId : `${baseBatchId}-p${String(i + 1).padStart(padWidth, '0')}`;
-    const chunkSummary =
-      totalChunks === 1 ? params.summary : `${params.summary} (part ${i + 1}/${totalChunks})`;
+    const partNote = totalChunks > 1 ? `Part ${i + 1} of ${totalChunks}` : null;
+    const chunkNotes =
+      partNote !== null ? (params.notes ? `${params.notes}\n\n${partNote}` : partNote) : params.notes;
 
     const payload: BatchSubmission = {
       batch_id: batchId,
+      batch_group_id: params.batchGroupId,
       author_type: 'agent',
-      summary: chunkSummary,
+      change_kind: params.changeKind,
+      title: params.title,
+      ...(chunkNotes !== null ? { notes: chunkNotes } : {}),
+      include_in_digest: params.includeInDigest,
+      summary: params.summary,
       has_primary_source: true,
       patches: [...slice],
     };
@@ -114,6 +125,7 @@ export async function submitPatchChunks(params: {
 
     responses.push({
       batch_id: submitted.batch_id,
+      batch_group_id: params.batchGroupId,
       patchCount: slice.length,
       head_revision_id: submitted.head_revision_id,
       etag: submitted.etag,

@@ -582,7 +582,7 @@ describe('kinloom CLI commands', () => {
             author_id: 'system',
             author_name: 'Seeder',
             author_type: body.author_type,
-            summary: body.summary,
+            summary: body.summary ?? `${body.change_kind ?? 'chore'}: ${body.title ?? 'Seed'}`,
             has_primary_source: body.has_primary_source,
             before_json: null,
             after_json: patch.action === 'create' || patch.action === 'update' ? patch.data : null,
@@ -682,7 +682,7 @@ describe('kinloom CLI commands', () => {
       invalidPath,
       JSON.stringify({
         batch_id: 'batch_bad_1',
-        summary: 'Missing required person fields',
+        summary: 'fix: Missing required person fields',
         patches: [
           {
             action: 'create',
@@ -718,7 +718,7 @@ describe('kinloom CLI commands', () => {
       [
         'batch_id: batch_research_42',
         'author_type: agent',
-        'summary: Add 1880 census source and update Arthur Alder',
+        'summary: "research: Add 1880 census source and update Arthur Alder"',
         'has_primary_source: true',
         'patches:',
         '  - action: create',
@@ -945,7 +945,7 @@ describe('kinloom CLI commands', () => {
         '--metadata',
         JSON.stringify({ id: 'med_bad', kind: 'document_scan', caption: 'Bad file' }),
         '--summary',
-        'Attempt invalid upload',
+        'addition: Attempt invalid upload',
         '--site',
         'https://alder.example.test',
       ],
@@ -979,7 +979,7 @@ describe('kinloom CLI commands', () => {
           caption: '1880 census page scan',
         }),
         '--summary',
-        'Upload 1880 census scan',
+        'addition: Upload 1880 census scan',
         '--site',
         'https://alder.example.test',
         '--token',
@@ -1028,7 +1028,7 @@ describe('kinloom CLI commands', () => {
       }
     );
     expect(okCode).toBe(EXIT_OK);
-    expect(receivedSummary).toBe('Upload 1880 census scan');
+    expect(receivedSummary).toBe('addition: Upload 1880 census scan');
     expect(receivedFileType).toBe('image/png');
     expect(JSON.parse(String(receivedMetadata))).toMatchObject({
       id: 'med_1880_scan',
@@ -1190,7 +1190,7 @@ describe('kinloom CLI commands', () => {
         '--metadata',
         JSON.stringify({ id: 'med_large', kind: 'portrait', caption: 'Large portrait' }),
         '--summary',
-        'Upload oversized portrait',
+        'addition: Upload oversized portrait',
         '--site',
         'https://alder.example.test',
         '--max-bytes',
@@ -1217,7 +1217,7 @@ describe('kinloom CLI commands', () => {
         '--metadata',
         JSON.stringify({ id: 'med_ok', kind: 'portrait', caption: 'Portrait' }),
         '--summary',
-        'Validate portrait locally',
+        'addition: Validate portrait locally',
         '--dry-run',
       ],
       { io: dryCap.io }

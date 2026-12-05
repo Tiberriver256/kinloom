@@ -5,6 +5,8 @@ import {
   type ArchiveRawSnapshot,
   asRevisionId,
   type BatchSubmission,
+  type ChangeKind,
+  ChangeKindSchema,
   EntityPayloadSchema,
   EntityTypeSchema,
   KinshipEdgeSchema,
@@ -20,6 +22,9 @@ import {
 import { z } from 'zod';
 import { CliValidationError, KinloomApiError } from './errors.js';
 
+export const KINLOOM_CHANGESET_VERSION_HEADER = 'X-Kinloom-Changeset-Version';
+export const KINLOOM_CHANGESET_VERSION = '1';
+
 export interface KinloomApiClientOptions {
   baseUrl: string;
   token?: string | undefined;
@@ -32,6 +37,9 @@ const SubmitBatchResponseSchema = z.object({
   revisions: z.array(RevisionRecordSchema),
   head_revision_id: z.number().int().nonnegative(),
   etag: z.string().min(1),
+  change_kind: ChangeKindSchema.optional(),
+  title: z.string().min(1).max(120).optional(),
+  include_in_digest: z.boolean().optional(),
 });
 
 export type SubmitBatchResponse = z.infer<typeof SubmitBatchResponseSchema>;
@@ -109,6 +117,9 @@ const UploadMediaResponseSchema = z.object({
   url: z.string().min(1),
   revision: RevisionRecordSchema,
   etag: z.string().min(1),
+  change_kind: ChangeKindSchema.optional(),
+  title: z.string().min(1).max(120).optional(),
+  include_in_digest: z.boolean().optional(),
 });
 
 export type UploadMediaResponse = {
@@ -116,6 +127,9 @@ export type UploadMediaResponse = {
   url: string;
   revision: RevisionRecord;
   etag: string;
+  change_kind?: ChangeKind | undefined;
+  title?: string | undefined;
+  include_in_digest?: boolean | undefined;
 };
 
 export interface UploadMediaRequest {
@@ -124,6 +138,10 @@ export interface UploadMediaRequest {
   mimeType: string;
   metadata: Record<string, unknown>;
   summary: string;
+  change_kind?: ChangeKind | undefined;
+  title?: string | undefined;
+  notes?: string | null | undefined;
+  include_in_digest?: boolean | undefined;
 }
 
 function normalizeBaseUrl(rawUrl: string): string {
@@ -260,7 +278,10 @@ export class KinloomApiClient {
     const endpoint = '/api/batches';
     const response = await this.fetchImpl(`${this.baseUrl}${endpoint}`, {
       method: 'POST',
-      headers: this.buildHeaders({ 'Content-Type': 'application/json' }),
+      headers: this.buildHeaders({
+        'Content-Type': 'application/json',
+        [KINLOOM_CHANGESET_VERSION_HEADER]: KINLOOM_CHANGESET_VERSION,
+      }),
       body: JSON.stringify(batch),
     });
 
@@ -398,10 +419,24 @@ export class KinloomApiClient {
     formData.set('file', blob, request.fileName);
     formData.set('metadata', JSON.stringify(request.metadata));
     formData.set('summary', request.summary);
+    if (request.change_kind !== undefined) {
+      formData.set('change_kind', request.change_kind);
+    }
+    if (request.title !== undefined) {
+      formData.set('title', request.title);
+    }
+    if (request.notes !== undefined && request.notes !== null && request.notes.trim().length > 0) {
+      formData.set('notes', request.notes.trim());
+    }
+    if (request.include_in_digest !== undefined) {
+      formData.set('include_in_digest', request.include_in_digest ? 'true' : 'false');
+    }
 
     const response = await this.fetchImpl(`${this.baseUrl}${endpoint}`, {
       method: 'POST',
-      headers: this.buildHeaders(),
+      headers: this.buildHeaders({
+        [KINLOOM_CHANGESET_VERSION_HEADER]: KINLOOM_CHANGESET_VERSION,
+      }),
       body: formData,
     });
 

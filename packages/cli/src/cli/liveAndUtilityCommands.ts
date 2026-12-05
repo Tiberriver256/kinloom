@@ -1,4 +1,5 @@
 import { type CliExitCode, CliValidationError, EXIT_ERROR, EXIT_OK } from '../errors.js';
+import { assertNoSummaryMessageConflict } from './changesetArgs.js';
 import {
   type CliDispatchContext,
   parseOptionalPositiveInt,
@@ -15,7 +16,12 @@ interface ParsedSyncArgs {
   uploadMediaPaths: string[];
   concurrency?: number;
   chunkSize?: number;
+  kind?: string;
+  title?: string;
+  notes?: string;
+  message?: string;
   summary?: string;
+  noDigest: boolean;
   allowDeletes: boolean;
   deleteTokens: string[];
   includeLiving: boolean;
@@ -28,6 +34,7 @@ function parseSyncArgs(argv: readonly string[]): ParsedSyncArgs {
   const parsed: ParsedSyncArgs = {
     syncMissingMedia: false,
     uploadMediaPaths: [],
+    noDigest: false,
     allowDeletes: false,
     deleteTokens: [],
     includeLiving: false,
@@ -56,6 +63,10 @@ function parseSyncArgs(argv: readonly string[]): ParsedSyncArgs {
     if (arg === undefined) continue;
     if (arg === '--sync-missing-media') {
       parsed.syncMissingMedia = true;
+      continue;
+    }
+    if (arg === '--no-digest') {
+      parsed.noDigest = true;
       continue;
     }
     if (arg === '--allow-deletes') {
@@ -99,6 +110,31 @@ function parseSyncArgs(argv: readonly string[]): ParsedSyncArgs {
     if (arg === '--types' || arg.startsWith('--types=')) {
       const [val, nextIdx] = readFlagValue(arg, i, '--types');
       parsed.typesRaw = parsed.typesRaw ? `${parsed.typesRaw},${val}` : val;
+      i = nextIdx;
+      continue;
+    }
+    if (arg === '--kind' || arg.startsWith('--kind=')) {
+      const [val, nextIdx] = readFlagValue(arg, i, '--kind');
+      parsed.kind = val;
+      i = nextIdx;
+      continue;
+    }
+    if (arg === '--title' || arg.startsWith('--title=')) {
+      const [val, nextIdx] = readFlagValue(arg, i, '--title');
+      parsed.title = val;
+      i = nextIdx;
+      continue;
+    }
+    if (arg === '--notes' || arg.startsWith('--notes=')) {
+      const [val, nextIdx] = readFlagValue(arg, i, '--notes');
+      parsed.notes = val;
+      i = nextIdx;
+      continue;
+    }
+    if (arg === '-m' || arg.startsWith('-m=') || arg === '--message' || arg.startsWith('--message=')) {
+      const flagName = arg.startsWith('--message') ? '--message' : '-m';
+      const [val, nextIdx] = readFlagValue(arg, i, flagName);
+      parsed.message = val;
       i = nextIdx;
       continue;
     }
@@ -160,6 +196,7 @@ function parseSyncArgs(argv: readonly string[]): ParsedSyncArgs {
     throw new CliValidationError(`Unknown argument '${arg}' for \`kinloom sync\`.`);
   }
 
+  assertNoSummaryMessageConflict(parsed.message, parsed.summary);
   return parsed;
 }
 
@@ -188,7 +225,12 @@ export async function runSync(rest: readonly string[], ctx: CliDispatchContext):
         uploadMediaPaths: parsed.uploadMediaPaths,
         concurrency: parsed.concurrency,
         chunkSize: parsed.chunkSize,
+        kind: parsed.kind,
+        title: parsed.title,
+        notes: parsed.notes,
+        message: parsed.message,
         summary: parsed.summary,
+        noDigest: parsed.noDigest,
         allowDeletes: parsed.allowDeletes,
         explicitDeletes,
         includeLiving: parsed.includeLiving,

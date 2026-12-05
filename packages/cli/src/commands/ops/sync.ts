@@ -1,5 +1,7 @@
+import { randomBytes } from 'node:crypto';
 import path from 'node:path';
-import type { EntityType } from '@kinloom/core';
+import type { EntityType, ParsedChangeMetadata } from '@kinloom/core';
+import { assertNoSummaryMessageConflict, resolveChangesetMetadataOrThrow } from '../../cli/changesetArgs.js';
 import { CliValidationError } from '../../errors.js';
 import { withEphemeralD1Auth } from './shared/ephemeralAuth.js';
 import {
@@ -82,6 +84,14 @@ export {
 const DEFAULT_CHUNK_SIZE = 25;
 const DEFAULT_UPLOAD_CONCURRENCY = 6;
 
+function generateSyncBatchGroupId(): string {
+  const stamp = new Date()
+    .toISOString()
+    .replaceAll(/[^0-9]/g, '')
+    .slice(0, 14);
+  return `sync-grp-${stamp}-${randomBytes(4).toString('hex')}`;
+}
+
 export async function runSyncCommand(options: SyncCommandOptions = {}): Promise<SyncCommandResult> {
   const repoDir = path.resolve(options.repoDir?.trim() || process.cwd());
   const selectedTypes: EntityType[] =
@@ -105,9 +115,32 @@ export async function runSyncCommand(options: SyncCommandOptions = {}): Promise<
   if (!Number.isInteger(chunkSize) || chunkSize <= 0) {
     throw new CliValidationError('Option `--chunk-size` must be a positive integer.');
   }
-  if (options.summary !== undefined && options.summary.trim().length < 3) {
-    throw new CliValidationError('Option `--summary` requires text of at least 3 characters.');
+
+  // Two-tier changeset validation BEFORE ephemeral D1 auth or any HTTP call:
+  // 1) Always validate any supplied changeset flags immediately.
+  // 2) When dryRun is false, require -m or --kind + --title.
+  // 3) When dryRun is true with no changeset flags, allow read-only diff inspection with change_kind: null.
+  assertNoSummaryMessageConflict(options.message, options.summary);
+  const hasSuppliedChangesetFlags =
+    options.kind !== undefined ||
+    options.title !== undefined ||
+    options.notes !== undefined ||
+    options.message !== undefined ||
+    options.summary !== undefined;
+
+  let resolvedChangeset: ParsedChangeMetadata | null = null;
+  if (hasSuppliedChangesetFlags || !dryRun) {
+    resolvedChangeset = resolveChangesetMetadataOrThrow({
+      kind: options.kind,
+      title: options.title,
+      notes: options.notes,
+      message: options.message,
+      summary: options.summary,
+      noDigest: options.noDigest,
+    });
   }
+
+  const batchGroupId = resolvedChangeset !== null ? generateSyncBatchGroupId() : null;
 
   const bindings = loadWranglerBindings(repoDir, options.siteUrl);
   const wranglerBin = resolveWranglerBin(repoDir, options.wranglerBin);
@@ -124,8 +157,6 @@ export async function runSyncCommand(options: SyncCommandOptions = {}): Promise<
 
   const local = await loadLocalArchive(repoDir);
   const sanitizedLocal = buildSanitizedLocalEntries(local);
-  const summary =
-    options.summary?.trim() || `Sync ${local.siteConfig.site.familyName} archive from local YAML`;
 
   const { value: baseReport, cleanup: ephemeralCleanup } = await withEphemeralD1Auth(
     {
@@ -188,12 +219,17 @@ export async function runSyncCommand(options: SyncCommandOptions = {}): Promise<
         if (mediaUploadTargets.length > 0) {
           uploadedKeys = await uploadMediaTargets(ctx, mediaUploadTargets, concurrency);
         }
-        if (plan.patches.length > 0) {
+        if (plan.patches.length > 0 && resolvedChangeset !== null && batchGroupId !== null) {
           batchesSubmitted = await submitPatchChunks({
             ctx,
             writeToken,
             batchLabel: local.siteConfig.site.familyName,
-            summary,
+            batchGroupId,
+            changeKind: resolvedChangeset.change_kind,
+            title: resolvedChangeset.title,
+            notes: resolvedChangeset.notes,
+            includeInDigest: resolvedChangeset.include_in_digest,
+            summary: resolvedChangeset.summary,
             patches: plan.patches,
             chunkSize,
           });
@@ -218,6 +254,12 @@ export async function runSyncCommand(options: SyncCommandOptions = {}): Promise<
         dbName: bindings.dbName,
         r2Bucket: bindings.r2Bucket,
         dryRun,
+        change_kind: resolvedChangeset?.change_kind ?? null,
+        title: resolvedChangeset?.title ?? null,
+        notes: resolvedChangeset?.notes ?? null,
+        include_in_digest:
+          resolvedChangeset !== null ? resolvedChangeset.include_in_digest : options.noDigest ? false : null,
+        batch_group_id: batchGroupId,
         selectedTypes,
         remoteHeadBefore: remoteSnap.headRevisionId,
         remoteEtagBefore: remoteSnap.etag,

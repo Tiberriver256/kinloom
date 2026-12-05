@@ -1,5 +1,6 @@
 import type {
   ArchiveBundle,
+  ChangeKind,
   EntityPatch,
   EntityPayload,
   EntityType,
@@ -48,7 +49,12 @@ export interface SyncCommandOptions {
   uploadMediaPaths?: readonly string[] | undefined;
   concurrency?: number | undefined;
   chunkSize?: number | undefined;
+  kind?: ChangeKind | string | undefined;
+  title?: string | undefined;
+  notes?: string | undefined;
+  message?: string | undefined;
   summary?: string | undefined;
+  noDigest?: boolean | undefined;
   allowDeletes?: boolean | undefined;
   explicitDeletes?: readonly SyncDeleteTarget[] | undefined;
   includeLiving?: boolean | undefined;
@@ -100,6 +106,7 @@ export interface SyncPlan {
 
 export interface SyncSubmittedBatch {
   batch_id: string;
+  batch_group_id?: string | undefined;
   patchCount: number;
   head_revision_id: number;
   etag: string;
@@ -142,6 +149,11 @@ export interface SyncCommandResult {
   dbName: string;
   r2Bucket: string;
   dryRun: boolean;
+  change_kind: ChangeKind | null;
+  title: string | null;
+  notes: string | null;
+  include_in_digest: boolean | null;
+  batch_group_id: string | null;
   selectedTypes: EntityType[];
   remoteHeadBefore: number;
   remoteEtagBefore: string | null;
