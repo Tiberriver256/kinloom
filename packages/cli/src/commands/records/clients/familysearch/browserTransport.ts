@@ -20,10 +20,13 @@ import {
   buildRecordRequestUrl,
   buildSearchQueryParams,
   computeRateLimitDelayMs,
+  type DasFrameIdentity,
   detectFamilySearchChallenge,
   detectFamilySearchLoginRedirect,
   extractArkFromText,
   extractArtifactUrlFromMemoryPayload,
+  extractDasFrameIdentityFromName,
+  extractDasFrameIdentityFromNode,
   extractRecordImageNavigation,
   FAMILYSEARCH_RATE_LIMIT_MAX_RETRIES,
   normalizeAncestryResponse,
@@ -625,6 +628,17 @@ function parseBrowserJsonResponse(
       status: 404,
     });
   }
+  if (res.status === 410) {
+    throw new FamilySearchError(
+      'NOT_FOUND',
+      `FamilySearch resource is retired or gone (HTTP 410): ${res.url}`,
+      {
+        exitCode: 1,
+        requiresInteractiveHuman: false,
+        status: 410,
+      }
+    );
+  }
   if (res.status === 204 && allowNoContent) {
     return {};
   }
@@ -1070,6 +1084,8 @@ export function createBrowserTransport(options: {
         readonly bytes: Buffer;
         readonly contentType: string;
         readonly ark: string | null;
+        readonly dgsNumber: string | null;
+        readonly imageNumber: number | null;
       }> => {
         const safeUrl = assertAllowedFamilySearchUrl(artifactUrl).toString();
         let response: Awaited<ReturnType<typeof httpRequest>>;
@@ -1157,6 +1173,8 @@ export function createBrowserTransport(options: {
           bytes: response.bytes,
           contentType,
           ark: resolvedArk,
+          dgsNumber: null,
+          imageNumber: null,
         };
       };
 
@@ -1214,6 +1232,13 @@ export function createBrowserTransport(options: {
             { exitCode: 1, requiresInteractiveHuman: false, status: 404 }
           );
         }
+        if (metaRes.status === 410) {
+          throw new FamilySearchError(
+            'NOT_FOUND',
+            `FamilySearch record image is retired or gone (HTTP 410): ${metaRes.url}`,
+            { exitCode: 1, requiresInteractiveHuman: false, status: 410 }
+          );
+        }
         if (metaRes.status < 200 || metaRes.status >= 300) {
           throw new FamilySearchError(
             'TRANSPORT_ERROR',
@@ -1238,7 +1263,8 @@ export function createBrowserTransport(options: {
         apidOrId: string,
         fallbackId: string,
         label: string,
-        ark: string | null
+        ark: string | null,
+        frameIdentity: DasFrameIdentity
       ) => {
         const directDownloadUrl = buildRecordImageDirectDownloadUrl(
           endpoints.webOrigin,
@@ -1291,7 +1317,42 @@ export function createBrowserTransport(options: {
           bytes,
           contentType: imgRes.contentType,
           ark,
+          dgsNumber: frameIdentity.dgs_number,
+          imageNumber: frameIdentity.image_number,
         };
+      };
+
+      const tryResolveDasParentIdentity = async (
+        handle: HeadedBrowserHandle,
+        apid: string | null,
+        label: string
+      ): Promise<DasFrameIdentity> => {
+        if (!apid) {
+          return { dgs_number: null, image_number: null };
+        }
+        try {
+          const parentsJson = await fetchImageMetaJson(
+            handle,
+            `${endpoints.webOrigin}/das/v2/${encodeURIComponent(apid)}/parents`,
+            SERVICE_JSON_ACCEPT,
+            label
+          );
+          const parentInfo = parseDasParentsResponse(parentsJson);
+          if (parentInfo) {
+            return {
+              dgs_number: parentInfo.dgs_number,
+              image_number: parentInfo.image_number,
+            };
+          }
+        } catch (err: unknown) {
+          if (
+            err instanceof FamilySearchError &&
+            (err.errorCode === 'ANTI_BOT_CHALLENGE' || err.errorCode === 'SESSION_EXPIRED')
+          ) {
+            throw err;
+          }
+        }
+        return { dgs_number: null, image_number: null };
       };
 
       const downloadVerifiedRecordImageArk = async (
@@ -1318,10 +1379,19 @@ export function createBrowserTransport(options: {
             requiresInteractiveHuman: false,
           });
         }
-        return fetchDasImageBytes(handle, resolution.apid ?? imageId, imageId, ark, ark);
+        const nav = extractRecordImageNavigation(metaJson);
+        const resolvedApid = resolution.apid ?? nav.apid;
+        const frameIdentity = await tryResolveDasParentIdentity(handle, resolvedApid, ark);
+        return fetchDasImageBytes(handle, resolvedApid ?? imageId, imageId, ark, ark, frameIdentity);
       };
 
-      const downloadVerifiedDasTarget = async (handle: HeadedBrowserHandle, dasId: string, label: string) => {
+      const downloadVerifiedDasTarget = async (
+        handle: HeadedBrowserHandle,
+        dasId: string,
+        label: string,
+        fallbackIdentity?: DasFrameIdentity,
+        ark: string | null = null
+      ) => {
         const nodeJson = await fetchImageMetaJson(
           handle,
           `${endpoints.webOrigin}/das/v2/${encodeURIComponent(dasId)}`,
@@ -1341,7 +1411,8 @@ export function createBrowserTransport(options: {
             requiresInteractiveHuman: false,
           });
         }
-        return fetchDasImageBytes(handle, resolution.apid ?? dasId, dasId, label, null);
+        const frameIdentity = extractDasFrameIdentityFromNode(nodeJson, fallbackIdentity);
+        return fetchDasImageBytes(handle, resolution.apid ?? dasId, dasId, label, ark, frameIdentity);
       };
 
       if (target.kind === 'artifact_url' && !isSameOrigin(target.url)) {
@@ -1350,7 +1421,11 @@ export function createBrowserTransport(options: {
 
       return withAuthenticatedPage(async (handle) => {
         if (target.kind === 'das_frame_locator') {
-          return downloadVerifiedDasTarget(handle, target.locator, target.locator);
+          const parsedIdentity = extractDasFrameIdentityFromName(target.frameName);
+          return downloadVerifiedDasTarget(handle, target.locator, target.locator, {
+            dgs_number: target.dgsNumber,
+            image_number: parsedIdentity.image_number,
+          });
         }
         if (target.kind === 'das_apid') {
           return downloadVerifiedDasTarget(handle, target.apid, target.apid);
@@ -1430,7 +1505,16 @@ export function createBrowserTransport(options: {
               { exitCode: 1, requiresInteractiveHuman: false }
             );
           }
-          return downloadVerifiedDasTarget(handle, targetFrame.apid, targetFrame.locator);
+          return downloadVerifiedDasTarget(
+            handle,
+            targetFrame.apid,
+            targetFrame.locator,
+            {
+              dgs_number: parentInfo.dgs_number,
+              image_number: targetFrame.image_number,
+            },
+            targetFrame.ark
+          );
         }
 
         let artifactUrl: string;
@@ -1491,6 +1575,8 @@ export function createBrowserTransport(options: {
           bytes,
           contentType: res.contentType,
           ark: resolvedArk,
+          dgsNumber: null,
+          imageNumber: null,
         };
       });
     },

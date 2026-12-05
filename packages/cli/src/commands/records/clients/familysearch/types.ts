@@ -307,6 +307,8 @@ export interface FsDownloadResult {
   readonly sha256: string;
   readonly content_type: string;
   readonly ark: string | null;
+  readonly dgs_number: string | null;
+  readonly image_number: number | null;
   readonly transport: FamilySearchAuthMode;
 }
 
@@ -333,6 +335,7 @@ export interface FsSearchParams {
   readonly exactSurname?: boolean | undefined;
   readonly exactYear?: boolean | undefined;
   readonly exactPlace?: boolean | undefined;
+  readonly exactRelatives?: boolean | undefined;
   readonly collection?: string | undefined;
   readonly filmNumber?: string | undefined;
   readonly country?: string | undefined;
@@ -608,6 +611,8 @@ export interface FamilySearchTransport {
     readonly bytes: Buffer;
     readonly contentType: string;
     readonly ark: string | null;
+    readonly dgsNumber: string | null;
+    readonly imageNumber: number | null;
   }>;
   getFilm(
     target: string,

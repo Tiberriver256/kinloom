@@ -36,6 +36,8 @@ import {
   detectFamilySearchLoginRedirect,
   extractArtifactUrlFromMemoryPayload,
   extractCollectionId,
+  extractDasFrameIdentityFromName,
+  extractDasFrameIdentityFromNode,
   extractMarcTitleAuthor,
   extractRecordFilmMetadata,
   extractRecordImageNavigation,
@@ -61,6 +63,7 @@ import {
   normalizeCatalogItemResponse,
   normalizeCatalogResponse,
   normalizeCurrentUser,
+  normalizeDgsNumber,
   normalizeMemoriesResponse,
   normalizeMemoryType,
   normalizePersonResponse,
@@ -11803,10 +11806,13 @@ describe('Between-Wave Pass #10: records relatives, strict --exact, 3:1 image do
       sha256: crypto.createHash('sha256').update(fakeJpeg).digest('hex'),
       content_type: 'image/jpeg',
       ark: 'ark:/61903/3:1:SCAN-0001',
+      dgs_number: null,
+      image_number: null,
       transport: 'browser',
     });
     expect(fetchedBrowserUrls).toEqual([
       'https://www.familysearch.org/ark:/61903/3:1:SCAN-0001',
+      'https://www.familysearch.org/das/v2/TH-SCAN-1/parents',
       'https://www.familysearch.org/das/v2/TH-SCAN-1/dist.jpg?redirect=false',
     ]);
 
@@ -12956,11 +12962,11 @@ describe('Between-Wave Pass #11: HTTP 429 backoff/RATE_LIMITED, search image_ark
       subjects: ['United States, Illinois, Sangamon - Census - 1880'],
       notes: ['Includes surname index.', 'View digital'],
       repositories: ['FamilySearch Library'],
-      dgs_numbers: ['7561279'],
+      dgs_numbers: ['007561279'],
       film_numbers: ['1697986'],
       films: [
         {
-          dgs_number: '7561279',
+          dgs_number: '007561279',
           film_number: '1697986',
           note: 'Starts at frame 228',
           items: 'Item 3',
@@ -12999,7 +13005,7 @@ describe('Between-Wave Pass #11: HTTP 429 backoff/RATE_LIMITED, search image_ark
     };
     const multiDetail = normalizeCatalogItemResponse(multiFilmPayload, '233154', 'production', 'oauth');
     expect(multiDetail.available_online).toBe(false);
-    expect(multiDetail.dgs_numbers).toEqual(['9066406', '9066407']);
+    expect(multiDetail.dgs_numbers).toEqual(['009066406', '009066407']);
     expect(multiDetail.film_numbers).toEqual(['11316', '11317']);
     expect(multiDetail.films).toHaveLength(3);
 
@@ -13030,7 +13036,7 @@ describe('Between-Wave Pass #11: HTTP 429 backoff/RATE_LIMITED, search image_ark
       'production',
       'browser'
     );
-    expect(searchWithFilms.items[0]?.dgs_numbers).toEqual(['9066406']);
+    expect(searchWithFilms.items[0]?.dgs_numbers).toEqual(['009066406']);
     expect(searchWithFilms.items[0]?.film_numbers).toEqual(['11316']);
 
     // CLI catalog --id rejects combining --id with --wiki (exit code 2).
@@ -13058,7 +13064,7 @@ describe('Between-Wave Pass #11: HTTP 429 backoff/RATE_LIMITED, search image_ark
       ok: true,
       mode: 'catalog_item',
       id: '513294',
-      dgs_numbers: ['7561279'],
+      dgs_numbers: ['007561279'],
       film_numbers: ['1697986'],
       transport: 'public',
     });
@@ -13073,9 +13079,9 @@ describe('Between-Wave Pass #11: HTTP 429 backoff/RATE_LIMITED, search image_ark
     });
     expect((await runFamilySearchCommand(['catalog', '--id', '513294'], pubTextCap.ctx)).exitCode).toBe(0);
     const detailText = pubTextCap.stdout.join('\n');
-    expect(detailText).toContain('DGS numbers: 7561279');
+    expect(detailText).toContain('DGS numbers: 007561279');
     expect(detailText).toContain('Film numbers: 1697986');
-    expect(detailText).toContain('DGS 7561279 | Film 1697986 | Item 3 | Starts at frame 228');
+    expect(detailText).toContain('DGS 007561279 | Film 1697986 | Item 3 | Starts at frame 228');
 
     // CLI catalog --id via OAuth and browser transports.
     const oauthCap = makeTestContext({
@@ -13094,7 +13100,7 @@ describe('Between-Wave Pass #11: HTTP 429 backoff/RATE_LIMITED, search image_ark
     ).toBe(0);
     expect(JSON.parse(oauthCap.stdout.join('\n'))).toMatchObject({
       id: '233154',
-      dgs_numbers: ['9066406', '9066407'],
+      dgs_numbers: ['009066406', '009066407'],
       transport: 'oauth',
     });
 
@@ -13136,7 +13142,7 @@ describe('Between-Wave Pass #11: HTTP 429 backoff/RATE_LIMITED, search image_ark
     expect((await browserHandler(['catalog', '--id', '233154', '--json'], browserCap.ctx)).exitCode).toBe(0);
     expect(JSON.parse(browserCap.stdout.join('\n'))).toMatchObject({
       id: '233154',
-      dgs_numbers: ['9066406', '9066407'],
+      dgs_numbers: ['009066406', '009066407'],
       transport: 'browser',
     });
 
@@ -13197,7 +13203,7 @@ describe('Between-Wave Pass #11: HTTP 429 backoff/RATE_LIMITED, search image_ark
       id: '777777',
       author: 'Clara Vance',
       available_online: null,
-      dgs_numbers: ['7561280'],
+      dgs_numbers: ['007561280'],
       film_numbers: ['1697987'],
       repositories: ['State Archive', 'Branch Library'],
     });
@@ -14396,6 +14402,866 @@ describe('Between-Wave Pass #12: record film metadata, film command + download -
         expect(extracted.image_number).toBe(String(imgNum));
         expect(parseFilmTarget(dgs)).toEqual({ kind: 'dgs', dgsNumber: dgs });
       }),
+      { numRuns: 50 }
+    );
+  });
+});
+
+describe('Between-Wave Pass #13: 9-digit DGS padding, HTTP 410 NOT_FOUND, download dgs_number/image_number, and --exact-relatives', () => {
+  it('zero-pads 1-9 digit DGS numbers consistently across normalizeDgsNumber, catalog, film, download, and record metadata', async () => {
+    expect(normalizeDgsNumber('7')).toBe('000000007');
+    expect(normalizeDgsNumber('5810220')).toBe('005810220');
+    expect(normalizeDgsNumber(' 8593559 ')).toBe('008593559');
+    expect(normalizeDgsNumber('005810220')).toBe('005810220');
+    expect(normalizeDgsNumber('1234567890')).toBe('1234567890');
+    expect(normalizeDgsNumber('non-numeric')).toBe('non-numeric');
+
+    expect(parseFilmTarget('5810220')).toEqual({ kind: 'dgs', dgsNumber: '005810220' });
+    expect(parseFilmTarget('dgs:5810220')).toEqual({ kind: 'dgs', dgsNumber: '005810220' });
+    expect(parseFilmTarget('dgs:1234')).toEqual({ kind: 'dgs', dgsNumber: '000001234' });
+    expect(parseFilmTarget('https://www.familysearch.org/search/film/5810220')).toEqual({
+      kind: 'dgs',
+      dgsNumber: '005810220',
+    });
+    expect(
+      parseFilmTarget(
+        'https://www.familysearch.org/en/records/images/search-results?imageGroupNumbers=5810220'
+      )
+    ).toEqual({
+      kind: 'dgs',
+      dgsNumber: '005810220',
+    });
+
+    expect(parseMemoryDownloadTarget('dgs:5157315.742')).toEqual({
+      kind: 'das_frame_locator',
+      locator: 'dgs:005157315.005157315_00742',
+      dgsNumber: '005157315',
+      frameName: '005157315_00742',
+    });
+    expect(parseMemoryDownloadTarget('dgs:5157315.00742')).toEqual({
+      kind: 'das_frame_locator',
+      locator: 'dgs:005157315.005157315_00742',
+      dgsNumber: '005157315',
+      frameName: '005157315_00742',
+    });
+    expect(parseMemoryDownloadTarget('dgs:5157315.5157315_742')).toEqual({
+      kind: 'das_frame_locator',
+      locator: 'dgs:005157315.005157315_00742',
+      dgsNumber: '005157315',
+      frameName: '005157315_00742',
+    });
+    expect(parseMemoryDownloadTarget('dgs:5157315.5157315_00742')).toEqual({
+      kind: 'das_frame_locator',
+      locator: 'dgs:005157315.005157315_00742',
+      dgsNumber: '005157315',
+      frameName: '005157315_00742',
+    });
+    expect(parseMemoryDownloadTarget('dgs:005157315.005157315_00742')).toEqual({
+      kind: 'das_frame_locator',
+      locator: 'dgs:005157315.005157315_00742',
+      dgsNumber: '005157315',
+      frameName: '005157315_00742',
+    });
+    expect(parseMemoryDownloadTarget('dgs:5157315.5157315_00742_a')).toEqual({
+      kind: 'das_frame_locator',
+      locator: 'dgs:005157315.005157315_00742_a',
+      dgsNumber: '005157315',
+      frameName: '005157315_00742_a',
+    });
+    expect(parseMemoryDownloadTarget('dgs:5157315.custom_frame')).toEqual({
+      kind: 'das_frame_locator',
+      locator: 'dgs:005157315.custom_frame',
+      dgsNumber: '005157315',
+      frameName: 'custom_frame',
+    });
+    expect(parseMemoryDownloadTarget('dgs:5157315.9999999_00742')).toEqual({
+      kind: 'das_frame_locator',
+      locator: 'dgs:005157315.9999999_00742',
+      dgsNumber: '005157315',
+      frameName: '9999999_00742',
+    });
+
+    expect(
+      extractRecordFilmMetadata({
+        recordFields: { DigitalFilmNumber: '5157315', ImageNumber: '00742' },
+      })
+    ).toEqual({
+      fhl_film_number: null,
+      digital_film_number: '005157315',
+      image_number: '742',
+    });
+    expect(
+      extractRecordFilmMetadata({
+        sourceDescs: [{ about: 'https://www.familysearch.org/das/v2/dgs:5157315' }],
+      })
+    ).toEqual({
+      fhl_film_number: null,
+      digital_film_number: '005157315',
+      image_number: null,
+    });
+
+    const filmNode = parseDasFilmNodeResponse(
+      { name: '5157315', apid: 'TH-1-2-3-4', childCount: 12 },
+      '5157315'
+    );
+    expect(filmNode.dgs_number).toBe('005157315');
+    const parents = parseDasParentsResponse({
+      parents: [{ nameSpace: 'dgs', parentApid: 'TH-1-2-3-4', childName: '5157315_00742' }],
+    });
+    expect(parents).toEqual({
+      dgs_number: '005157315',
+      film_apid: 'TH-1-2-3-4',
+      child_name: '5157315_00742',
+      image_number: 742,
+    });
+    const children = parseDasFilmChildrenResponse(
+      { children: [{ apid: 'TH-1-2-3-5', name: '005157315_00742', order: 742 }] },
+      '5157315',
+      'production'
+    );
+    expect(children[0]).toMatchObject({
+      locator: 'dgs:005157315.005157315_00742',
+      viewer_url: 'https://www.familysearch.org/en/records/images/search-results?imageGroupNumbers=005157315',
+    });
+
+    const requestedUrls: string[] = [];
+    const tmpDir = makeTempDir('kinloom-fs-p13-dgs-');
+    const browserEnv: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_NO_BRIDGE: '1',
+    };
+    saveSession(browserEnv, {
+      schema: 1,
+      mode: 'browser',
+      env: 'production',
+      profile_dir: path.join(tmpDir, 'profile'),
+      authenticated_at: '2026-12-05T13:30:00Z',
+    });
+    const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9]);
+    const browserHandler = createFamilySearchCommand({
+      browserFactory: async () => ({
+        kind: 'persistent',
+        async goto(url) {
+          return { url, html: '<html><body>Signed in</body></html>' };
+        },
+        async currentState() {
+          return {
+            url: 'https://www.familysearch.org/tree/overview',
+            html: '<html><body>Signed in</body></html>',
+          };
+        },
+        async fetchInContext(url) {
+          requestedUrls.push(url);
+          if (url === 'https://www.familysearch.org/das/v2/dgs%3A005157315') {
+            return {
+              status: 200,
+              url,
+              contentType: 'application/json',
+              bodyBase64: Buffer.from(
+                JSON.stringify({ name: '005157315', apid: 'TH-10-20-30-40', childCount: 808 })
+              ).toString('base64'),
+            };
+          }
+          if (url === 'https://www.familysearch.org/das/v2/dgs%3A005157315/children?pos=0&count=2') {
+            return {
+              status: 200,
+              url,
+              contentType: 'application/json',
+              bodyBase64: Buffer.from(
+                JSON.stringify({
+                  children: [
+                    { apid: 'TH-10-20-30-41', name: '005157315_00001', order: 1 },
+                    { apid: 'TH-10-20-30-42', name: '005157315_00002', order: 2 },
+                  ],
+                })
+              ).toString('base64'),
+            };
+          }
+          if (url === 'https://www.familysearch.org/das/v2/dgs%3A005157315.005157315_00742') {
+            return {
+              status: 200,
+              url,
+              contentType: 'application/json',
+              bodyBase64: Buffer.from(
+                JSON.stringify({
+                  name: '005157315_00742',
+                  apid: 'TH-10-20-30-742',
+                  link: [
+                    {
+                      rel: 'stream-image-dist',
+                      href: 'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/TH-10-20-30-742/dist.jpg',
+                    },
+                  ],
+                })
+              ).toString('base64'),
+            };
+          }
+          if (url === 'https://www.familysearch.org/das/v2/TH-10-20-30-742/dist.jpg?redirect=false') {
+            return {
+              status: 200,
+              url,
+              contentType: 'image/jpeg',
+              bodyBase64: jpegBytes.toString('base64'),
+            };
+          }
+          return { status: 404, url, contentType: 'text/plain', bodyBase64: '' };
+        },
+        async close() {},
+      }),
+    });
+
+    const filmCap = makeTestContext({ env: browserEnv });
+    expect(
+      (await browserHandler(['film', '5157315', '--start', '1', '--limit', '2', '--json'], filmCap.ctx))
+        .exitCode
+    ).toBe(0);
+    expect(JSON.parse(filmCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      dgs_number: '005157315',
+      total_images: 808,
+      returned: 2,
+    });
+
+    const outShort = path.join(tmpDir, 'short-dgs.jpg');
+    const dlShortCap = makeTestContext({ env: browserEnv });
+    expect(
+      (await browserHandler(['download', 'dgs:5157315.742', '--out', outShort, '--json'], dlShortCap.ctx))
+        .exitCode
+    ).toBe(0);
+    expect(JSON.parse(dlShortCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      ark: null,
+      dgs_number: '005157315',
+      image_number: 742,
+      bytes: jpegBytes.length,
+    });
+    expect(requestedUrls).toContain('https://www.familysearch.org/das/v2/dgs%3A005157315');
+    expect(requestedUrls).toContain('https://www.familysearch.org/das/v2/dgs%3A005157315.005157315_00742');
+  });
+
+  it('maps HTTP 410 (Gone) on retired resources to NOT_FOUND across browser, OAuth, and binary download paths', async () => {
+    expect(() =>
+      assertValidBinaryDownloadResponse({
+        status: 410,
+        url: 'https://www.familysearch.org/das/v2/TH-1-2-3-4/dist.jpg',
+        contentType: 'application/json',
+        bytes: Buffer.from('{}'),
+      })
+    ).toThrow(FamilySearchError);
+    try {
+      assertValidBinaryDownloadResponse({
+        status: 410,
+        url: 'https://www.familysearch.org/das/v2/TH-1-2-3-4/dist.jpg',
+        contentType: 'application/json',
+        bytes: Buffer.from('{}'),
+      });
+    } catch (err: unknown) {
+      expect(err).toBeInstanceOf(FamilySearchError);
+      expect((err as FamilySearchError).errorCode).toBe('NOT_FOUND');
+      expect((err as FamilySearchError).status).toBe(410);
+      expect((err as FamilySearchError).message).toContain('HTTP 410');
+    }
+
+    const tmpDir = makeTempDir('kinloom-fs-p13-410-');
+    const browserEnv: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_NO_BRIDGE: '1',
+    };
+    saveSession(browserEnv, {
+      schema: 1,
+      mode: 'browser',
+      env: 'production',
+      profile_dir: path.join(tmpDir, 'profile'),
+      authenticated_at: '2026-12-05T13:30:00Z',
+    });
+    const browser410 = createFamilySearchCommand({
+      browserFactory: async () => ({
+        kind: 'persistent',
+        async goto(url) {
+          return { url, html: '<html><body>Signed in</body></html>' };
+        },
+        async currentState() {
+          return {
+            url: 'https://www.familysearch.org/tree/overview',
+            html: '<html><body>Signed in</body></html>',
+          };
+        },
+        async fetchInContext(url) {
+          return {
+            status: 410,
+            url,
+            contentType: 'application/json',
+            bodyBase64: Buffer.from(JSON.stringify({ error: 'Gone' })).toString('base64'),
+          };
+        },
+        async close() {},
+      }),
+    });
+
+    const commandsToCheck: readonly (readonly string[])[] = [
+      ['record', 'ark:/61903/1:1:RETIRED-410', '--json'],
+      ['person', 'KWC1-234', '--json'],
+      ['sources', 'KWC1-234', '--json'],
+      ['memories', 'KWC1-234', '--json'],
+      ['catalog', '--id', '513294', '--json'],
+      ['film', '005157315', '--json'],
+      ['download', 'ark:/61903/3:1:33SQ-GONE-410', '--out', path.join(tmpDir, 'gone.jpg'), '--json'],
+    ];
+
+    for (const argv of commandsToCheck) {
+      const cap = makeTestContext({ env: browserEnv });
+      const res = await browser410([...argv], cap.ctx);
+      expect(res.exitCode, `browser 410 for ${argv.join(' ')}`).toBe(1);
+      const parsed = JSON.parse(cap.stdout.join('\n')) as {
+        ok: boolean;
+        error_code: string;
+        status: number;
+        message: string;
+        requires_interactive_human: boolean;
+      };
+      expect(parsed.ok).toBe(false);
+      expect(parsed.error_code).toBe('NOT_FOUND');
+      expect(parsed.status).toBe(410);
+      expect(parsed.message).toContain('HTTP 410');
+      expect(parsed.requires_interactive_human).toBe(false);
+    }
+
+    const oauthEnv: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: makeTempDir('kinloom-fs-p13-410-oauth-'),
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'synthetic-oauth-410-tok',
+    };
+    for (const argv of commandsToCheck) {
+      const cap = makeTestContext({
+        env: oauthEnv,
+        fetchHandler: () =>
+          new Response(JSON.stringify({ error: 'Gone' }), {
+            status: 410,
+            headers: { 'content-type': 'application/json' },
+          }),
+      });
+      const res = await runFamilySearchCommand([...argv], cap.ctx);
+      expect(res.exitCode, `oauth 410 for ${argv.join(' ')}`).toBe(1);
+      const parsed = JSON.parse(cap.stdout.join('\n')) as {
+        ok: boolean;
+        error_code: string;
+        status: number;
+        message: string;
+      };
+      expect(parsed.ok).toBe(false);
+      expect(parsed.error_code).toBe('NOT_FOUND');
+      expect(parsed.status).toBe(410);
+      expect(parsed.message).toContain('HTTP 410');
+    }
+  });
+
+  it('populates dgs_number and image_number on download JSON for 3:1, --offset, dgs:, and APID targets while keeping them null for memories', async () => {
+    expect(extractDasFrameIdentityFromName('005157315_00742')).toEqual({
+      dgs_number: '005157315',
+      image_number: 742,
+    });
+    expect(extractDasFrameIdentityFromName('5157315_00001')).toEqual({
+      dgs_number: '005157315',
+      image_number: 1,
+    });
+    expect(extractDasFrameIdentityFromName('custom_name')).toEqual({
+      dgs_number: null,
+      image_number: null,
+    });
+    expect(extractDasFrameIdentityFromName(null)).toEqual({
+      dgs_number: null,
+      image_number: null,
+    });
+    expect(
+      extractDasFrameIdentityFromNode(
+        { name: 'custom_name', order: 12 },
+        { dgs_number: '005157315', image_number: null }
+      )
+    ).toEqual({
+      dgs_number: '005157315',
+      image_number: 12,
+    });
+    expect(extractDasFrameIdentityFromNode(null, { dgs_number: '005157315', image_number: 5 })).toEqual({
+      dgs_number: '005157315',
+      image_number: 5,
+    });
+
+    const tmpDir = makeTempDir('kinloom-fs-p13-dl-');
+    const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9]);
+
+    const makeMockPayload = (url: string): { status: number; ct: string; body: Buffer } => {
+      if (url.endsWith('/ark:/61903/3:1:33SQ-P13-742')) {
+        return {
+          status: 200,
+          ct: 'application/x-gedcomx-v1+json',
+          body: Buffer.from(
+            JSON.stringify({
+              links: {
+                next: { href: 'https://www.familysearch.org/ark:/61903/3:1:33SQ-P13-743?cc=1417683' },
+                'image-parents': {
+                  href: 'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/TH-1942-25150-22713-72/parents',
+                },
+                'image-stream-image-dist': {
+                  href: 'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/TH-1942-25150-22713-72/dist.jpg',
+                },
+              },
+            })
+          ),
+        };
+      }
+      if (url.endsWith('/ark:/61903/3:1:33SQ-P13-743')) {
+        return {
+          status: 200,
+          ct: 'application/x-gedcomx-v1+json',
+          body: Buffer.from(
+            JSON.stringify({
+              links: {
+                prev: { href: 'https://www.familysearch.org/ark:/61903/3:1:33SQ-P13-742?cc=1417683' },
+                'image-parents': {
+                  href: 'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/TH-1951-25150-22858-71/parents',
+                },
+                'image-stream-image-dist': {
+                  href: 'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/TH-1951-25150-22858-71/dist.jpg',
+                },
+              },
+            })
+          ),
+        };
+      }
+      if (url.endsWith('/ark:/61903/3:1:33SQ-P13-NOLINK')) {
+        return {
+          status: 200,
+          ct: 'application/x-gedcomx-v1+json',
+          body: Buffer.from(
+            JSON.stringify({
+              links: {
+                'image-stream-image-dist': {
+                  href: 'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/TH-1942-25150-22713-72/dist.jpg',
+                },
+              },
+            })
+          ),
+        };
+      }
+      if (url.endsWith('/das/v2/TH-1942-25150-22713-72/parents')) {
+        return {
+          status: 200,
+          ct: 'application/json',
+          body: Buffer.from(
+            JSON.stringify({
+              parents: [
+                { nameSpace: 'dgs', parentApid: 'TH-1951-25150-20342-34', childName: '005157315_00742' },
+              ],
+            })
+          ),
+        };
+      }
+      if (url.endsWith('/das/v2/TH-1951-25150-22858-71/parents')) {
+        return {
+          status: 200,
+          ct: 'application/json',
+          body: Buffer.from(
+            JSON.stringify({
+              parents: [
+                { nameSpace: 'dgs', parentApid: 'TH-1951-25150-20342-34', childName: '005157315_00743' },
+              ],
+            })
+          ),
+        };
+      }
+      if (url.endsWith('/das/v2/dgs%3A005157315/children?pos=742&count=1')) {
+        return {
+          status: 200,
+          ct: 'application/json',
+          body: Buffer.from(
+            JSON.stringify({
+              children: [{ apid: 'TH-1951-25150-22858-71', name: '005157315_00743', order: 743 }],
+            })
+          ),
+        };
+      }
+      if (
+        url.endsWith('/das/v2/TH-1951-25150-22858-71') ||
+        url.endsWith('/das/v2/dgs%3A005157315.005157315_00743')
+      ) {
+        return {
+          status: 200,
+          ct: 'application/json',
+          body: Buffer.from(
+            JSON.stringify({
+              name: '005157315_00743',
+              apid: 'TH-1951-25150-22858-71',
+              link: [
+                {
+                  rel: 'stream-image-dist',
+                  href: 'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/TH-1951-25150-22858-71/dist.jpg',
+                },
+              ],
+            })
+          ),
+        };
+      }
+      if (url.includes('/dist.jpg')) {
+        return { status: 200, ct: 'image/jpeg', body: jpegBytes };
+      }
+      if (url.endsWith('/platform/memories/memories/MEM-999')) {
+        return {
+          status: 200,
+          ct: 'application/x-gedcomx-v1+json',
+          body: Buffer.from(
+            JSON.stringify({
+              sourceDescriptions: [{ about: 'https://www.familysearch.org/artifactmanager/MEM-999.jpg' }],
+            })
+          ),
+        };
+      }
+      if (url.endsWith('/artifactmanager/MEM-999.jpg')) {
+        return { status: 200, ct: 'image/jpeg', body: jpegBytes };
+      }
+      return { status: 404, ct: 'text/plain', body: Buffer.from('not found') };
+    };
+
+    const browserEnv: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_NO_BRIDGE: '1',
+    };
+    saveSession(browserEnv, {
+      schema: 1,
+      mode: 'browser',
+      env: 'production',
+      profile_dir: path.join(tmpDir, 'profile'),
+      authenticated_at: '2026-12-05T13:30:00Z',
+    });
+    const browserCmd = createFamilySearchCommand({
+      browserFactory: async () => ({
+        kind: 'persistent',
+        async goto(url) {
+          return { url, html: '<html><body>Signed in</body></html>' };
+        },
+        async currentState() {
+          return {
+            url: 'https://www.familysearch.org/tree/overview',
+            html: '<html><body>Signed in</body></html>',
+          };
+        },
+        async fetchInContext(url) {
+          const r = makeMockPayload(url);
+          return { status: r.status, url, contentType: r.ct, bodyBase64: r.body.toString('base64') };
+        },
+        async close() {},
+      }),
+    });
+
+    // Browser: 3:1 direct, 3:1 --offset 1 (direct next_image_ark), 3:1 --offset 1 (DAS fallback), dgs:, APID, memory, and plain text.
+    const bDirect = makeTestContext({ env: browserEnv });
+    expect(
+      (
+        await browserCmd(
+          ['download', 'ark:/61903/3:1:33SQ-P13-742', '--out', path.join(tmpDir, 'b1.jpg'), '--json'],
+          bDirect.ctx
+        )
+      ).exitCode
+    ).toBe(0);
+    expect(JSON.parse(bDirect.stdout.join('\n'))).toMatchObject({
+      ark: 'ark:/61903/3:1:33SQ-P13-742',
+      dgs_number: '005157315',
+      image_number: 742,
+    });
+
+    const bOffsetDirect = makeTestContext({ env: browserEnv });
+    expect(
+      (
+        await browserCmd(
+          [
+            'download',
+            'ark:/61903/3:1:33SQ-P13-742',
+            '--offset',
+            '1',
+            '--out',
+            path.join(tmpDir, 'b2.jpg'),
+            '--json',
+          ],
+          bOffsetDirect.ctx
+        )
+      ).exitCode
+    ).toBe(0);
+    expect(JSON.parse(bOffsetDirect.stdout.join('\n'))).toMatchObject({
+      ark: 'ark:/61903/3:1:33SQ-P13-743',
+      dgs_number: '005157315',
+      image_number: 743,
+    });
+
+    const bOffsetFallback = makeTestContext({ env: browserEnv });
+    expect(
+      (
+        await browserCmd(
+          [
+            'download',
+            'ark:/61903/3:1:33SQ-P13-NOLINK',
+            '--offset',
+            '1',
+            '--out',
+            path.join(tmpDir, 'b3.jpg'),
+            '--json',
+          ],
+          bOffsetFallback.ctx
+        )
+      ).exitCode
+    ).toBe(0);
+    expect(JSON.parse(bOffsetFallback.stdout.join('\n'))).toMatchObject({
+      ark: null,
+      dgs_number: '005157315',
+      image_number: 743,
+    });
+
+    const bApid = makeTestContext({ env: browserEnv });
+    expect(
+      (
+        await browserCmd(
+          ['download', 'TH-1951-25150-22858-71', '--out', path.join(tmpDir, 'b4.jpg'), '--json'],
+          bApid.ctx
+        )
+      ).exitCode
+    ).toBe(0);
+    expect(JSON.parse(bApid.stdout.join('\n'))).toMatchObject({
+      ark: null,
+      dgs_number: '005157315',
+      image_number: 743,
+    });
+
+    const bMem = makeTestContext({ env: browserEnv });
+    expect(
+      (await browserCmd(['download', 'MEM-999', '--out', path.join(tmpDir, 'b5.jpg'), '--json'], bMem.ctx))
+        .exitCode
+    ).toBe(0);
+    expect(JSON.parse(bMem.stdout.join('\n'))).toMatchObject({
+      ark: null,
+      dgs_number: null,
+      image_number: null,
+    });
+
+    const bText = makeTestContext({ env: browserEnv });
+    expect(
+      (
+        await browserCmd(
+          ['download', 'ark:/61903/3:1:33SQ-P13-742', '--out', path.join(tmpDir, 'b6.jpg')],
+          bText.ctx
+        )
+      ).exitCode
+    ).toBe(0);
+    expect(bText.stdout.join('\n')).toContain('DGS: 005157315 (image #742)');
+
+    // OAuth: 3:1 direct, 3:1 --offset 1, dgs: shorthand, APID, and memory.
+    const oauthEnv: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: makeTempDir('kinloom-fs-p13-dl-oauth-'),
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'synthetic-p13-oauth-tok',
+    };
+    const oauthFetch = (url: string): Response => {
+      const r = makeMockPayload(url);
+      return new Response(new Uint8Array(r.body), { status: r.status, headers: { 'content-type': r.ct } });
+    };
+
+    const oOffset = makeTestContext({ env: oauthEnv, fetchHandler: oauthFetch });
+    expect(
+      (
+        await runFamilySearchCommand(
+          [
+            'download',
+            'ark:/61903/3:1:33SQ-P13-742',
+            '--offset',
+            '1',
+            '--out',
+            path.join(tmpDir, 'o1.jpg'),
+            '--json',
+          ],
+          oOffset.ctx
+        )
+      ).exitCode
+    ).toBe(0);
+    expect(JSON.parse(oOffset.stdout.join('\n'))).toMatchObject({
+      ark: 'ark:/61903/3:1:33SQ-P13-743',
+      dgs_number: '005157315',
+      image_number: 743,
+      transport: 'oauth',
+    });
+
+    const oDgs = makeTestContext({ env: oauthEnv, fetchHandler: oauthFetch });
+    expect(
+      (
+        await runFamilySearchCommand(
+          ['download', 'dgs:5157315.743', '--out', path.join(tmpDir, 'o2.jpg'), '--json'],
+          oDgs.ctx
+        )
+      ).exitCode
+    ).toBe(0);
+    expect(JSON.parse(oDgs.stdout.join('\n'))).toMatchObject({
+      ark: null,
+      dgs_number: '005157315',
+      image_number: 743,
+      transport: 'oauth',
+    });
+
+    const oMem = makeTestContext({ env: oauthEnv, fetchHandler: oauthFetch });
+    expect(
+      (
+        await runFamilySearchCommand(
+          ['download', 'MEM-999', '--out', path.join(tmpDir, 'o3.jpg'), '--json'],
+          oMem.ctx
+        )
+      ).exitCode
+    ).toBe(0);
+    expect(JSON.parse(oMem.stdout.join('\n'))).toMatchObject({
+      ark: null,
+      dgs_number: null,
+      image_number: null,
+      transport: 'oauth',
+    });
+  });
+
+  it('supports --exact-relatives on search without touching q.givenName.exact across query builders, CLI, help, and guide', async () => {
+    const params = {
+      scope: 'records' as const,
+      given: 'Alden',
+      surname: 'Mercer',
+      fatherGiven: 'Thomas',
+      fatherSurname: 'Mercer',
+      motherGiven: 'Clara',
+      motherSurname: 'Vance',
+      spouseGiven: 'Elena',
+      spouseSurname: 'Reed',
+      exactSurname: true,
+      exactRelatives: true,
+      collection: '1417683',
+      limit: 5,
+    };
+
+    const qs = buildSearchQueryParams(params);
+    expect(qs.get('q.givenName')).toBe('Alden');
+    expect(qs.has('q.givenName.exact')).toBe(false);
+    expect(qs.get('q.surname.exact')).toBe('on');
+    expect(qs.get('q.fatherGivenName.exact')).toBe('on');
+    expect(qs.get('q.fatherSurname.exact')).toBe('on');
+    expect(qs.get('q.motherGivenName.exact')).toBe('on');
+    expect(qs.get('q.motherSurname.exact')).toBe('on');
+    expect(qs.get('q.spouseGivenName.exact')).toBe('on');
+    expect(qs.get('q.spouseSurname.exact')).toBe('on');
+    expect(qs.get('m.queryRequireDefault')).toBe('on');
+
+    const onlyRelativesQs = buildSearchQueryParams({
+      scope: 'records',
+      given: 'Alden',
+      surname: 'Mercer',
+      motherGiven: 'Clara',
+      exactRelatives: true,
+      limit: 5,
+    });
+    expect(onlyRelativesQs.has('q.givenName.exact')).toBe(false);
+    expect(onlyRelativesQs.has('q.surname.exact')).toBe(false);
+    expect(onlyRelativesQs.get('q.motherGivenName.exact')).toBe('on');
+    expect(onlyRelativesQs.has('q.fatherGivenName.exact')).toBe(false);
+    expect(onlyRelativesQs.get('m.queryRequireDefault')).toBe('on');
+
+    const webUrl = new URL(buildSearchWebUrl('production', params));
+    expect(webUrl.searchParams.has('q.givenName.exact')).toBe(false);
+    expect(webUrl.searchParams.get('q.fatherGivenName.exact')).toBe('on');
+    expect(webUrl.searchParams.get('q.motherGivenName.exact')).toBe('on');
+    expect(webUrl.searchParams.get('q.spouseGivenName.exact')).toBe('on');
+    expect(webUrl.searchParams.get('m.queryRequireDefault')).toBe('on');
+
+    const gedcomxQuery = buildGedcomXSearchQuery(params);
+    expect(gedcomxQuery).toContain('surnameExact:on');
+    expect(gedcomxQuery).toContain('relativesExact:on');
+    expect(gedcomxQuery).not.toContain(' exact:on');
+
+    const badFlagCap = makeTestContext({
+      env: { KINLOOM_FAMILYSEARCH_CONFIG_DIR: makeTempDir('kinloom-fs-p13-sug-') },
+    });
+    expect(
+      (await runFamilySearchCommand(['search', '--relatives-exact', '--json'], badFlagCap.ctx)).exitCode
+    ).toBe(2);
+    expect(JSON.parse(badFlagCap.stdout.join('\n')).message).toContain('--exact-relatives');
+
+    const capturedUrls: string[] = [];
+    const oauthEnv: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: makeTempDir('kinloom-fs-p13-rel-'),
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'synthetic-p13-rel-tok',
+    };
+    const searchCap = makeTestContext({
+      env: oauthEnv,
+      fetchHandler: (url) => {
+        capturedUrls.push(url);
+        return new Response(JSON.stringify({ total: 0, entries: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      },
+    });
+    const searchRes = await runFamilySearchCommand(
+      [
+        'search',
+        '--scope',
+        'records',
+        '--given',
+        'Alden',
+        '--surname',
+        'Mercer',
+        '--mother-given-name',
+        'Clara',
+        '--father-given',
+        'Thomas',
+        '--exact-relatives',
+        '--limit',
+        '3',
+        '--json',
+      ],
+      searchCap.ctx
+    );
+    expect(searchRes.exitCode, searchCap.stderr.join('\n')).toBe(0);
+    const reqUrl = new URL(capturedUrls[0] ?? 'https://example.invalid');
+    expect(reqUrl.searchParams.get('q.motherGivenName')).toBe('Clara');
+    expect(reqUrl.searchParams.get('q.motherGivenName.exact')).toBe('on');
+    expect(reqUrl.searchParams.get('q.fatherGivenName')).toBe('Thomas');
+    expect(reqUrl.searchParams.get('q.fatherGivenName.exact')).toBe('on');
+    expect(reqUrl.searchParams.get('m.queryRequireDefault')).toBe('on');
+    expect(reqUrl.searchParams.has('q.givenName.exact')).toBe(false);
+    expect(reqUrl.searchParams.has('q.surname.exact')).toBe(false);
+
+    const helpCap = makeTestContext({ env: oauthEnv });
+    expect((await runFamilySearchCommand(['search', '--help'], helpCap.ctx)).exitCode).toBe(0);
+    expect(helpCap.stdout.join('\n')).toContain('--exact-relatives');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('--exact-relatives');
+  });
+
+  it('satisfies Pass #13 property-based invariants for normalizeDgsNumber and --exact-relatives', () => {
+    fc.assert(
+      fc.property(fc.stringMatching(/^\d{1,9}$/), (rawDigits) => {
+        const normalized = normalizeDgsNumber(rawDigits);
+        expect(normalized).toMatch(/^\d{9}$/);
+        expect(normalized.endsWith(rawDigits)).toBe(true);
+        expect(normalizeDgsNumber(normalized)).toBe(normalized);
+      }),
+      { numRuns: 50 }
+    );
+
+    fc.assert(
+      fc.property(
+        fc.stringMatching(/^[A-Za-z]{2,12}$/),
+        fc.stringMatching(/^[A-Za-z]{2,12}$/),
+        fc.stringMatching(/^[A-Za-z]{2,12}$/),
+        (given, surname, fatherGiven) => {
+          const qs = buildSearchQueryParams({
+            scope: 'records',
+            given,
+            surname,
+            fatherGiven,
+            exactRelatives: true,
+            limit: 5,
+          });
+          expect(qs.get('q.fatherGivenName.exact')).toBe('on');
+          expect(qs.get('m.queryRequireDefault')).toBe('on');
+          expect(qs.has('q.givenName.exact')).toBe(false);
+          expect(qs.has('q.surname.exact')).toBe(false);
+        }
+      ),
       { numRuns: 50 }
     );
   });

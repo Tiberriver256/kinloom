@@ -459,48 +459,48 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     kind: 'string',
     flags: ['--father-given', '--father-given-name'],
     metavar: 'NAME',
-    help: 'Father given name filter (q.fatherGivenName; --father-given-name is an alias; adds q.fatherGivenName.exact=on with --exact).',
+    help: 'Father given name filter (q.fatherGivenName; --father-given-name is an alias; adds q.fatherGivenName.exact=on with --exact or --exact-relatives).',
   },
   {
     key: 'fatherSurname',
     kind: 'string',
     flags: ['--father-surname'],
     metavar: 'NAME',
-    help: 'Father surname filter (q.fatherSurname; adds q.fatherSurname.exact=on with --exact).',
+    help: 'Father surname filter (q.fatherSurname; adds q.fatherSurname.exact=on with --exact or --exact-relatives).',
   },
   {
     key: 'motherGiven',
     kind: 'string',
     flags: ['--mother-given', '--mother-given-name'],
     metavar: 'NAME',
-    help: 'Mother given name filter (q.motherGivenName; --mother-given-name is an alias; adds q.motherGivenName.exact=on with --exact).',
+    help: 'Mother given name filter (q.motherGivenName; --mother-given-name is an alias; adds q.motherGivenName.exact=on with --exact or --exact-relatives).',
   },
   {
     key: 'motherSurname',
     kind: 'string',
     flags: ['--mother-surname'],
     metavar: 'NAME',
-    help: 'Mother surname filter (q.motherSurname; adds q.motherSurname.exact=on with --exact).',
+    help: 'Mother surname filter (q.motherSurname; adds q.motherSurname.exact=on with --exact or --exact-relatives).',
   },
   {
     key: 'spouseGiven',
     kind: 'string',
     flags: ['--spouse-given', '--spouse-given-name'],
     metavar: 'NAME',
-    help: 'Spouse given name filter (q.spouseGivenName; --spouse-given-name is an alias; adds q.spouseGivenName.exact=on with --exact).',
+    help: 'Spouse given name filter (q.spouseGivenName; --spouse-given-name is an alias; adds q.spouseGivenName.exact=on with --exact or --exact-relatives).',
   },
   {
     key: 'spouseSurname',
     kind: 'string',
     flags: ['--spouse-surname'],
     metavar: 'NAME',
-    help: 'Spouse surname filter (q.spouseSurname; adds q.spouseSurname.exact=on with --exact).',
+    help: 'Spouse surname filter (q.spouseSurname; adds q.spouseSurname.exact=on with --exact or --exact-relatives).',
   },
   {
     key: 'exact',
     kind: 'boolean',
     flags: ['--exact'],
-    help: 'Enable exact matching across all active filters (sets .exact=on and m.queryRequireDefault=on; note that q.givenName.exact=on drops middle names and initials—use --exact-surname, --exact-year, or --exact-place instead to keep middle-name matches).',
+    help: 'Enable exact matching across all active filters (sets .exact=on and m.queryRequireDefault=on; note that q.givenName.exact=on drops middle names and initials—use --exact-surname, --exact-year, --exact-place, or --exact-relatives instead to keep middle-name matches).',
   },
   {
     key: 'exactSurname',
@@ -519,6 +519,12 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     kind: 'boolean',
     flags: ['--exact-place'],
     help: 'Require exact place matching on active place filters without touching q.givenName.exact (sets q.anyPlace.exact=on, q.residenceLikePlace.exact=on, q.birthLikePlace.exact=on, and/or q.deathLikePlace.exact=on plus m.queryRequireDefault=on).',
+  },
+  {
+    key: 'exactRelatives',
+    kind: 'boolean',
+    flags: ['--exact-relatives'],
+    help: 'Require exact matching on active parent/spouse name filters without touching q.givenName.exact (sets .exact=on on active q.father*, q.mother*, and q.spouse* filters plus m.queryRequireDefault=on).',
   },
   {
     key: 'collection',
@@ -762,6 +768,9 @@ const OPTION_SYNONYM_MAP: Readonly<Record<string, readonly string[]>> = {
   'date-exact': ['--exact-year'],
   'place-exact': ['--exact-place'],
   'exact-location': ['--exact-place'],
+  'relatives-exact': ['--exact-relatives'],
+  'exact-relative': ['--exact-relatives'],
+  'exact-parents': ['--exact-relatives'],
   'catalog-id': ['--id'],
   titleno: ['--id'],
 };
@@ -2055,8 +2064,9 @@ export async function runDownloadSubcommand(
             'Supported targets:',
             '  Memory IDs (e.g. 123456789), /memories/memory/<ID> or /platform/memories/memories/<ID> URLs, memory ARKs (ark:/61903/3:2:*), and allowlisted artifact URLs.',
             '  Viewable historical record image ARKs (ark:/61903/3:1:* or https://www.familysearch.org/ark:/61903/3:1:*), verified against FamilySearch accessControl rights; partner-restricted or non-downloadable scans fail cleanly with IMAGE_RESTRICTED or IMAGE_UNAVAILABLE.',
-            '  DAS film frame locators (dgs:<DGS>.<FRAME>, e.g. dgs:007621645.007621645_00143) or DAS APIDs (TH-...) returned by `kinloom familysearch film`, verified against FamilySearch DAS node metadata and HTTP access controls.',
+            '  DAS film frame locators (dgs:<DGS>.<FRAME>, e.g. dgs:007621645.007621645_00143 or shorthand dgs:7621645.143) or DAS APIDs (TH-...) returned by `kinloom familysearch film`, verified against FamilySearch DAS node metadata and HTTP access controls.',
             '  Pass --offset <±N> (for example, --offset 1 for a facing ledger page or --offset -1 for the preceding page) with a 3:1 image ARK to resolve and download an adjacent frame on the same film.',
+            '  JSON output (--json) includes resolved ark, dgs_number, and image_number when available from DAS metadata (null for memory downloads).',
           ],
         })
       ),
@@ -2096,17 +2106,22 @@ export async function runDownloadSubcommand(
     sha256: sha256Hex(downloaded.bytes),
     content_type: downloaded.contentType,
     ark: downloaded.ark,
+    dgs_number: downloaded.dgsNumber,
+    image_number: downloaded.imageNumber,
     transport: transport.mode,
   };
 
   if (asJson) {
     return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, result) };
   }
+  const dgsLine = result.dgs_number
+    ? `\nDGS: ${result.dgs_number}${result.image_number !== null ? ` (image #${result.image_number})` : ''}`
+    : '';
   return {
     exitCode: 0,
     bytesOut: emitStdout(
       ctx.io,
-      `Downloaded ${result.bytes} bytes (${result.content_type}) to ${result.output_path}\nSHA-256: ${result.sha256}`
+      `Downloaded ${result.bytes} bytes (${result.content_type}) to ${result.output_path}\nSHA-256: ${result.sha256}${dgsLine}`
     ),
   };
 }
@@ -2204,12 +2219,12 @@ export async function runSearchSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch search [--scope records|tree] [--name NAME] [--given|--given-name NAME] [--surname NAME] [--place|--event-place PLACE] [--event-year YYYY[-YYYY]] [--residence-place PLACE] [--birth-place PLACE] [--birth-year YYYY[-YYYY]] [--death-place PLACE] [--death-year YYYY[-YYYY]] [--father-given|--father-given-name NAME] [--father-surname NAME] [--mother-given|--mother-given-name NAME] [--mother-surname NAME] [--spouse-given|--spouse-given-name NAME] [--spouse-surname NAME] [--exact] [--exact-surname] [--exact-year] [--exact-place] [--collection ID] [--film-number FILM] [--country COUNTRY] [--query TEXT] [--limit N] [--offset N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+            'kinloom familysearch search [--scope records|tree] [--name NAME] [--given|--given-name NAME] [--surname NAME] [--place|--event-place PLACE] [--event-year YYYY[-YYYY]] [--residence-place PLACE] [--birth-place PLACE] [--birth-year YYYY[-YYYY]] [--death-place PLACE] [--death-year YYYY[-YYYY]] [--father-given|--father-given-name NAME] [--father-surname NAME] [--mother-given|--mother-given-name NAME] [--mother-surname NAME] [--spouse-given|--spouse-given-name NAME] [--spouse-surname NAME] [--exact] [--exact-surname] [--exact-year] [--exact-place] [--exact-relatives] [--collection ID] [--film-number FILM] [--country COUNTRY] [--query TEXT] [--limit N] [--offset N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
           summary: 'Search FamilySearch historical records or Tree profiles.',
           options: SEARCH_OPTIONS,
           notes: [
             'Records scope (--scope records) filter behavior:',
-            '  --exact sets .exact=on on active filters and m.queryRequireDefault=on so given-name, surname, date, place, and relationship filters act as strict required matches. Because q.givenName.exact=on drops middle names and initials, use --exact-surname, --exact-year, and/or --exact-place instead to enforce exact surname, date, or place matching while keeping middle-name variations.',
+            '  --exact sets .exact=on on active filters and m.queryRequireDefault=on so given-name, surname, date, place, and relationship filters act as strict required matches. Because q.givenName.exact=on drops middle names and initials, use --exact-surname, --exact-year, --exact-place, and/or --exact-relatives instead to enforce exact surname, date, place, or parent/spouse matching while keeping middle-name variations.',
             '  --event-year sends q.anyDate.from and q.anyDate.to. Without --exact or --exact-year, hr/v2/personas treats date filters as fuzzy relevance boosts; with --exact or --exact-year it hard-filters any indexed date on any person in the record.',
             '  --father-given (--father-given-name), --father-surname, --mother-given (--mother-given-name), --mother-surname, --spouse-given (--spouse-given-name), and --spouse-surname map to q.fatherGivenName, q.fatherSurname, q.motherGivenName, q.motherSurname, q.spouseGivenName, and q.spouseSurname.',
             '  --collection (f.collectionId in web_url, q.collectionId on API) and --country (f.recordCountry) hard-filter the corpus; inspect hit.collection_title to verify the matched collection. Partner-restricted collections may limit search hits even when direct record <ARK> lookup succeeds.',
@@ -2250,6 +2265,7 @@ export async function runSearchSubcommand(
     exactSurname: getBooleanOption(parsed, 'exactSurname') || undefined,
     exactYear: getBooleanOption(parsed, 'exactYear') || undefined,
     exactPlace: getBooleanOption(parsed, 'exactPlace') || undefined,
+    exactRelatives: getBooleanOption(parsed, 'exactRelatives') || undefined,
     collection: validateCollectionId(getStringOption(parsed, 'collection')),
     filmNumber: getStringOption(parsed, 'filmNumber')?.trim() || undefined,
     country: getStringOption(parsed, 'country')?.trim() || undefined,
