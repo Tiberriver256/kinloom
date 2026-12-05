@@ -76,6 +76,60 @@ const IDENT_HOSTS = new Set([
   'identbeta.familysearch.org',
   'identint.familysearch.org',
 ]);
+const UNKNOWN_NAME_PLACEHOLDER_RE = /^<unknown>$/i;
+const NAME_PART_ORDER: Readonly<Record<string, number>> = {
+  prefix: 0,
+  given: 1,
+  surname: 2,
+  suffix: 3,
+};
+const GENERIC_COUNTRY_PLACES = new Set([
+  'united states',
+  'united states of america',
+  'usa',
+  'u.s.a.',
+  'u.s.',
+  'us',
+  'canada',
+  'mexico',
+  'united kingdom',
+  'great britain',
+  'england',
+  'scotland',
+  'wales',
+  'ireland',
+  'northern ireland',
+  'germany',
+  'france',
+  'italy',
+  'spain',
+  'portugal',
+  'netherlands',
+  'the netherlands',
+  'holland',
+  'belgium',
+  'switzerland',
+  'austria',
+  'poland',
+  'sweden',
+  'norway',
+  'denmark',
+  'finland',
+  'russia',
+  'ukraine',
+  'czechia',
+  'czech republic',
+  'hungary',
+  'greece',
+  'australia',
+  'new zealand',
+  'china',
+  'japan',
+  'india',
+  'brazil',
+  'argentina',
+  'south africa',
+]);
 
 function readNonEmptyString(value: unknown): string | null {
   if (typeof value !== 'string') {
@@ -269,6 +323,16 @@ function decodePathMemoryId(rawSegment: string, originalInput: string): string {
   return trimmed;
 }
 
+function assertNotRecordImageViewerArk(ark: string): void {
+  if (/^ark:\/61903\/3:1:/i.test(ark)) {
+    throw new FamilySearchError(
+      'INVALID_ARGUMENT',
+      `Cannot download '${ark}': FamilySearch 3:1 ARKs are digitized record image viewer pages (record.image_url) that must be viewed in a browser. 'kinloom familysearch download' supports Memory IDs, memory ARKs, /platform/memories/memories/<id> URLs, and Memory artifact URLs.`,
+      { exitCode: 2 }
+    );
+  }
+}
+
 export function parseMemoryDownloadTarget(raw: string): ParsedMemoryDownloadTarget {
   const trimmed = raw.trim();
   if (!trimmed) {
@@ -288,16 +352,18 @@ export function parseMemoryDownloadTarget(raw: string): ParsedMemoryDownloadTarg
       return { kind: 'memory_id', memoryId: decodePathMemoryId(webMatch[1], raw) };
     }
     const arkMatch = /^(ark:\/61903\/[0-9]+:[0-9]+:[A-Za-z0-9._-]+)$/i.exec(
-      parsed.pathname.replace(/^\/+/, '')
+      parsed.pathname.replace(/^\/+|\/+$/g, '')
     );
     if (arkMatch?.[1]) {
+      assertNotRecordImageViewerArk(arkMatch[1]);
       return { kind: 'memory_ark', ark: arkMatch[1] };
     }
     return { kind: 'artifact_url', url: parsed.toString() };
   }
 
-  if (/^ark:/i.test(trimmed)) {
+  if (/^\/?ark:/i.test(trimmed)) {
     const { ark } = parseArkOrUrl(trimmed);
+    assertNotRecordImageViewerArk(ark);
     return { kind: 'memory_ark', ark };
   }
 
@@ -688,17 +754,73 @@ export function normalizeMemoryType(
   return 'photo';
 }
 
+function extractNameFromParts(rawParts: unknown): string | null {
+  const parts = readRecordArray(rawParts);
+  if (parts.length === 0) {
+    return null;
+  }
+  const extracted: { readonly text: string; readonly rank: number; readonly index: number }[] = [];
+  for (let index = 0; index < parts.length; index += 1) {
+    const part = parts[index];
+    if (!part) {
+      continue;
+    }
+    const text = readNonEmptyString(part['value']) ?? extractFirstFieldText(part['fields']);
+    if (!text) {
+      continue;
+    }
+    const rawType = readNonEmptyString(part['type']);
+    const shortType = rawType ? shortFactType(rawType).toLowerCase() : '';
+    const rank = Object.hasOwn(NAME_PART_ORDER, shortType) ? (NAME_PART_ORDER[shortType] ?? 4) : 4;
+    extracted.push({ text, rank, index });
+  }
+  if (extracted.length === 0) {
+    return null;
+  }
+  const hasTypedPart = extracted.some((item) => item.rank < 4);
+  const ordered = hasTypedPart
+    ? [...extracted].sort((a, b) => a.rank - b.rank || a.index - b.index)
+    : extracted;
+  const joined = collapseWhitespace(ordered.map((item) => item.text).join(' '));
+  return joined.length > 0 ? joined : null;
+}
+
+function extractNameFromForm(form: Record<string, unknown>): string | null {
+  const fullText = readNonEmptyString(form['fullText']);
+  if (fullText && !UNKNOWN_NAME_PLACEHOLDER_RE.test(fullText)) {
+    return fullText;
+  }
+  return extractNameFromParts(form['parts']);
+}
+
+function isResolvedPersonName(name: string | null | undefined): name is string {
+  return Boolean(name && name !== '(unknown name)' && !UNKNOWN_NAME_PLACEHOLDER_RE.test(name));
+}
+
+function replaceUnknownTitlePrefix(title: string | null, resolvedName: string | null): string | null {
+  if (!title || !isResolvedPersonName(resolvedName)) {
+    return title;
+  }
+  if (/^<unknown>\s*,/i.test(title)) {
+    return title.replace(/^<unknown>(?=\s*,)/i, resolvedName);
+  }
+  if (UNKNOWN_NAME_PLACEHOLDER_RE.test(title)) {
+    return resolvedName;
+  }
+  return title;
+}
+
 function extractPersonName(person: Record<string, unknown>): string {
   const display = readRecord(person['display']);
   const displayName = display ? readNonEmptyString(display['name']) : null;
-  if (displayName) {
+  if (displayName && !UNKNOWN_NAME_PLACEHOLDER_RE.test(displayName)) {
     return displayName;
   }
   for (const nameObj of readRecordArray(person['names'])) {
     for (const form of readRecordArray(nameObj['nameForms'])) {
-      const fullText = readNonEmptyString(form['fullText']);
-      if (fullText) {
-        return fullText;
+      const candidate = extractNameFromForm(form);
+      if (candidate) {
+        return candidate;
       }
     }
   }
@@ -966,6 +1088,59 @@ function promoteExtDataDatesOnFacts(
   return next;
 }
 
+export function normalizePlaceText(raw: string | null): string | null {
+  if (!raw) {
+    return null;
+  }
+  const segments = raw
+    .split(',')
+    .map((part) => collapseWhitespace(part))
+    .filter((part) => part.length > 0);
+  return segments.length > 0 ? segments.join(', ') : null;
+}
+
+function selectMoreSpecificPlace(displayPlace: string | null, factPlace: string | null): string | null {
+  const cleanDisplay = normalizePlaceText(displayPlace);
+  const cleanFact = normalizePlaceText(factPlace);
+  if (!cleanDisplay) {
+    return cleanFact;
+  }
+  if (!cleanFact) {
+    return cleanDisplay;
+  }
+  const displaySegments = cleanDisplay.split(', ');
+  const factSegments = cleanFact.split(', ');
+  if (
+    displaySegments.length === 1 &&
+    GENERIC_COUNTRY_PLACES.has(cleanDisplay.toLowerCase()) &&
+    factSegments.length > 1
+  ) {
+    return cleanFact;
+  }
+  return cleanDisplay;
+}
+
+function selectMostSpecificFactPlace(facts: readonly FsFactSummary[]): string | null {
+  let best: string | null = null;
+  let bestSegments = 0;
+  for (const fact of facts) {
+    const cleaned = normalizePlaceText(fact.place);
+    if (!cleaned) {
+      continue;
+    }
+    const segCount = cleaned.split(', ').length;
+    if (
+      best === null ||
+      segCount > bestSegments ||
+      (segCount === bestSegments && cleaned.length > best.length)
+    ) {
+      best = cleaned;
+      bestSegments = segCount;
+    }
+  }
+  return best;
+}
+
 function extractFacts(container: Record<string, unknown>): FsFactSummary[] {
   const facts: FsFactSummary[] = [];
   for (const rawFact of readRecordArray(container['facts'])) {
@@ -977,9 +1152,10 @@ function extractFacts(container: Record<string, unknown>): FsFactSummary[] {
         extractFirstFieldText(dateObj['fields'], 'Date') ??
         readNonEmptyString(dateObj['formal']))
       : null;
-    const place = placeObj
+    const rawPlace = placeObj
       ? (readNonEmptyString(placeObj['original']) ?? extractFirstFieldText(placeObj['fields'], 'Place'))
       : null;
+    const place = normalizePlaceText(rawPlace);
     const value = readNonEmptyString(rawFact['value']);
     facts.push({ type: shortFactType(rawType), date, place, value });
   }
@@ -993,11 +1169,13 @@ function extractVital(
 ): { readonly date: string | null; readonly place: string | null } {
   const display = readRecord(person['display']);
   const displayDate = display ? readNonEmptyString(display[`${kind}Date`]) : null;
-  const displayPlace = display ? readNonEmptyString(display[`${kind}Place`]) : null;
-  const matchingFact = facts.find((f) => f.type.toLowerCase() === kind);
+  const displayPlace = display ? normalizePlaceText(readNonEmptyString(display[`${kind}Place`])) : null;
+  const matchingFacts = facts.filter((f) => f.type.toLowerCase() === kind);
+  const matchingDate = matchingFacts.find((f) => f.date !== null)?.date ?? null;
+  const matchingPlace = selectMostSpecificFactPlace(matchingFacts);
   return {
-    date: displayDate ?? matchingFact?.date ?? null,
-    place: displayPlace ?? matchingFact?.place ?? null,
+    date: displayDate ?? matchingDate,
+    place: selectMoreSpecificPlace(displayPlace, matchingPlace),
   };
 }
 
@@ -1633,7 +1811,9 @@ export function normalizeSearchResponse(
       persistentIds.push(...extractPersistentIdentifiers(sd));
     }
 
-    const title = readNonEmptyString(entry['title']) ?? sdTitle;
+    const resolvedPrimaryName = primary ? extractPersonName(primary) : null;
+    const rawTitle = readNonEmptyString(entry['title']) ?? sdTitle;
+    const title = replaceUnknownTitlePrefix(rawTitle, resolvedPrimaryName);
     const citation = cleanCitationText(rawCitation);
     const collectionTitle = inferCollectionTitle(sourceDescs, title, citation);
     const gedcomxId = gedcomx ? readNonEmptyString(gedcomx['id']) : null;
@@ -1681,7 +1861,7 @@ export function normalizeSearchResponse(
       citation,
       score,
       confidence,
-      name: primary ? extractPersonName(primary) : (title ?? '(untitled hit)'),
+      name: resolvedPrimaryName ?? title ?? '(untitled hit)',
       birth,
       death,
       birth_date: birth.date,
@@ -1897,6 +2077,13 @@ export function normalizeRecordResponse(
     (rootDescTargetId ? persons.find((p) => p.id === rootDescTargetId) : undefined) ??
     null;
 
+  const resolvedTitlePersonName = isResolvedPersonName(queriedPerson?.name)
+    ? queriedPerson.name
+    : isResolvedPersonName(principal?.name)
+      ? principal.name
+      : null;
+  const resolvedTitle = replaceUnknownTitlePrefix(title, resolvedTitlePersonName);
+
   const relationships: FsRecordRelationship[] = [];
   const relationshipFacts: FsRecordRelationshipFact[] = [];
   for (const rawRel of readRecordArray(root['relationships'])) {
@@ -1931,7 +2118,7 @@ export function normalizeRecordResponse(
     ok: true,
     ark,
     record_ark: recordArk,
-    title: title ?? ark,
+    title: resolvedTitle ?? ark,
     collection_id: collectionId,
     collection_title: collectionTitle,
     citation,
@@ -1980,15 +2167,23 @@ function parseCatalogIdentifier(
 }
 
 export function extractMarcTitleAuthor(title: string): string | null {
-  const slashMatch = /\s+\/\s+([^/]+)$/.exec(title);
-  if (!slashMatch?.[1]) {
+  const slashMatch = /(\s*)\/(\s*)([^/]+)$/.exec(title);
+  if (!slashMatch?.[3]) {
     return null;
   }
-  let statement = collapseWhitespace(slashMatch[1]);
+  if (slashMatch.index > 0 && title[slashMatch.index - 1] === '/') {
+    return null;
+  }
+  const hasSpaceBefore = Boolean(slashMatch[1]);
+  const hasSpaceAfter = Boolean(slashMatch[2]);
+  let statement = collapseWhitespace(slashMatch[3]);
   if (!statement) {
     return null;
   }
   const hasRolePrefix = MARC_AUTHOR_ROLE_RE.test(statement);
+  if (!hasRolePrefix && !(hasSpaceBefore && hasSpaceAfter)) {
+    return null;
+  }
   if (hasRolePrefix) {
     statement = collapseWhitespace(statement.replace(MARC_AUTHOR_ROLE_RE, ''));
   }
@@ -2302,9 +2497,9 @@ function extractServicePersonName(person: Record<string, unknown>): string {
   const conclusionDetails = nameConclusion ? readRecord(nameConclusion['details']) : null;
   if (conclusionDetails) {
     for (const form of readRecordArray(conclusionDetails['nameForms'])) {
-      const fullText = readNonEmptyString(form['fullText']);
-      if (fullText) {
-        return fullText;
+      const candidate = extractNameFromForm(form);
+      if (candidate) {
+        return candidate;
       }
     }
   }
@@ -2322,12 +2517,12 @@ function extractServiceVital(
       ? (readFlexibleText(vitalDetails['date'], DATE_TEXT_KEYS) ??
         readNonEmptyString(vitalDetails['dateText']))
       : null) ?? readNonEmptyString(container[`${field}Date`]);
-  const place =
+  const rawPlace =
     (vitalDetails
       ? (readFlexibleText(vitalDetails['place'], PLACE_TEXT_KEYS) ??
         readNonEmptyString(vitalDetails['placeText']))
       : null) ?? readNonEmptyString(container[`${field}Place`]);
-  return { date, place };
+  return { date, place: normalizePlaceText(rawPlace) };
 }
 
 function extractServiceFacts(container: Record<string, unknown>): FsFactSummary[] {
@@ -2338,8 +2533,9 @@ function extractServiceFacts(container: Record<string, unknown>): FsFactSummary[
     const rawType =
       readNonEmptyString(rawFact['type']) ?? readNonEmptyString(rawFact['conclusionType']) ?? 'Fact';
     const date = readFlexibleText(details['date'], DATE_TEXT_KEYS) ?? readNonEmptyString(details['dateText']);
-    const place =
+    const rawPlace =
       readFlexibleText(details['place'], PLACE_TEXT_KEYS) ?? readNonEmptyString(details['placeText']);
+    const place = normalizePlaceText(rawPlace);
     const value = readNonEmptyString(details['value']) ?? readNonEmptyString(details['description']);
     facts.push({ type: shortFactType(rawType), date, place, value });
   }
@@ -2470,15 +2666,15 @@ export function normalizeServicePersonResponse(
     }
   }
 
-  const birthFact = facts.find((f) => f.type.toLowerCase() === 'birth');
-  const deathFact = facts.find((f) => f.type.toLowerCase() === 'death');
+  const birthFacts = facts.filter((f) => f.type.toLowerCase() === 'birth');
+  const deathFacts = facts.filter((f) => f.type.toLowerCase() === 'death');
   const birth = {
-    date: birthVital.date ?? birthFact?.date ?? null,
-    place: birthVital.place ?? birthFact?.place ?? null,
+    date: birthVital.date ?? birthFacts.find((f) => f.date !== null)?.date ?? null,
+    place: selectMoreSpecificPlace(birthVital.place, selectMostSpecificFactPlace(birthFacts)),
   };
   const death = {
-    date: deathVital.date ?? deathFact?.date ?? null,
-    place: deathVital.place ?? deathFact?.place ?? null,
+    date: deathVital.date ?? deathFacts.find((f) => f.date !== null)?.date ?? null,
+    place: selectMoreSpecificPlace(deathVital.place, selectMostSpecificFactPlace(deathFacts)),
   };
 
   const parentsMap = new Map<string, FsRelatedPerson>();
@@ -2716,9 +2912,9 @@ export function normalizeServiceAncestryResponse(
         readNonEmptyString(person['lifespan']) ??
         (display ? readNonEmptyString(display['lifespan']) : null),
       birth_date: serviceBirth.date ?? gedcomBirth.date,
-      birth_place: serviceBirth.place ?? gedcomBirth.place,
+      birth_place: selectMoreSpecificPlace(serviceBirth.place, gedcomBirth.place),
       death_date: serviceDeath.date ?? gedcomDeath.date,
-      death_place: serviceDeath.place ?? gedcomDeath.place,
+      death_place: selectMoreSpecificPlace(serviceDeath.place, gedcomDeath.place),
       url: buildPersonWebUrl(env, personPid),
     });
   }

@@ -108,6 +108,7 @@ export {
   normalizeMemoriesResponse,
   normalizeMemoryType,
   normalizePersonResponse,
+  normalizePlaceText,
   normalizeRecordResponse,
   normalizeSearchResponse,
   normalizeServiceAncestryResponse,
@@ -249,7 +250,6 @@ export function createFamilySearchCommand(overrides?: FamilySearchOverrides): Re
         };
         if (wantsJson) {
           const bytesOut = emitJsonStdout(ctx.io, errorPayload);
-          ctx.io.stderr(`Error [${err.errorCode}]: ${safeMessage}`);
           return { exitCode: err.exitCode, bytesOut };
         }
         if (err.errorCode === 'INTERACTIVE_HUMAN_AUTH_REQUIRED') {
@@ -268,7 +268,6 @@ export function createFamilySearchCommand(overrides?: FamilySearchOverrides): Re
             requires_interactive_human: false,
             message: safeMessage,
           });
-          ctx.io.stderr(`Error: ${safeMessage}`);
           return { exitCode: 2, bytesOut };
         }
         ctx.io.stderr(`Error: ${safeMessage}`);
@@ -276,10 +275,28 @@ export function createFamilySearchCommand(overrides?: FamilySearchOverrides): Re
       }
 
       if (err instanceof RecordRuntimeError) {
+        if (wantsJson) {
+          const bytesOut = emitJsonStdout(ctx.io, {
+            ok: false,
+            error_code: 'TRANSPORT_ERROR',
+            requires_interactive_human: false,
+            message: safeMessage,
+          });
+          return { exitCode: err.exitCode, bytesOut };
+        }
         ctx.io.stderr(`Error: ${safeMessage}`);
         return { exitCode: err.exitCode, bytesOut: 0 };
       }
 
+      if (wantsJson) {
+        const bytesOut = emitJsonStdout(ctx.io, {
+          ok: false,
+          error_code: 'TRANSPORT_ERROR',
+          requires_interactive_human: false,
+          message: safeMessage,
+        });
+        return { exitCode: 1, bytesOut };
+      }
       ctx.io.stderr(`Error: ${safeMessage}`);
       return { exitCode: 1, bytesOut: 0 };
     }

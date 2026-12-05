@@ -29,6 +29,7 @@ import {
   extractArtifactUrlFromMemoryPayload,
   extractMarcTitleAuthor,
   FAMILYSEARCH_LIVING_WARNING,
+  FamilySearchError,
   type FamilySearchOverrides,
   getDefaultDevToolsActivePortPaths,
   type HeadedBrowserFactory,
@@ -44,6 +45,7 @@ import {
   normalizeMemoriesResponse,
   normalizeMemoryType,
   normalizePersonResponse,
+  normalizePlaceText,
   normalizeRecordResponse,
   normalizeSearchResponse,
   normalizeServiceAncestryResponse,
@@ -3872,11 +3874,11 @@ describe('Dogfood #1 production endpoint fixes & data-hygiene regressions', () =
       })
     ).toBeNull();
 
-    // 2. Target parser handles numeric IDs, ARKs, /platform/memories/memories/<id>, /memories/memory/<id>, and storage URLs
+    // 2. Target parser handles numeric IDs, memory ARKs (non-3:1), /platform/memories/memories/<id>, /memories/memory/<id>, and storage URLs
     expect(parseMemoryDownloadTarget('123456789')).toEqual({ kind: 'memory_id', memoryId: '123456789' });
-    expect(parseMemoryDownloadTarget('ark:/61903/3:1:ABCD-1234')).toEqual({
+    expect(parseMemoryDownloadTarget('ark:/61903/3:2:MEM-1234')).toEqual({
       kind: 'memory_ark',
-      ark: 'ark:/61903/3:1:ABCD-1234',
+      ark: 'ark:/61903/3:2:MEM-1234',
     });
     expect(
       parseMemoryDownloadTarget('https://www.familysearch.org/platform/memories/memories/123456789')
@@ -3889,9 +3891,9 @@ describe('Dogfood #1 production endpoint fixes & data-hygiene regressions', () =
       kind: 'memory_id',
       memoryId: '123456789',
     });
-    expect(parseMemoryDownloadTarget('https://www.familysearch.org/ark:/61903/3:1:ABCD-1234')).toEqual({
+    expect(parseMemoryDownloadTarget('https://www.familysearch.org/ark:/61903/3:2:MEM-1234')).toEqual({
       kind: 'memory_ark',
-      ark: 'ark:/61903/3:1:ABCD-1234',
+      ark: 'ark:/61903/3:2:MEM-1234',
     });
     expect(parseMemoryDownloadTarget(storageUrl)).toEqual({ kind: 'artifact_url', url: storageUrl });
     expect(() => parseMemoryDownloadTarget('')).toThrow(/Invalid FamilySearch memory id/);
@@ -3923,7 +3925,7 @@ describe('Dogfood #1 production endpoint fixes & data-hygiene regressions', () =
           browserFetchedUrls.push(url);
           if (
             url.endsWith('/platform/memories/memories/123456789') ||
-            url.endsWith('/ark:/61903/3:1:ABCD-1234')
+            url.endsWith('/ark:/61903/3:2:MEM-1234')
           ) {
             return {
               status: 200,
@@ -3958,7 +3960,7 @@ describe('Dogfood #1 production endpoint fixes & data-hygiene regressions', () =
     for (const [label, targetArg] of [
       ['memory-id', '123456789'],
       ['platform-url', 'https://www.familysearch.org/platform/memories/memories/123456789'],
-      ['memory-ark', 'ark:/61903/3:1:ABCD-1234'],
+      ['memory-ark', 'ark:/61903/3:2:MEM-1234'],
       ['direct-storage-url', storageUrl],
     ] as const) {
       const outPath = path.join(tmpDir, `${label}.jpg`);
@@ -5125,7 +5127,7 @@ describe('Dogfood #1 production endpoint fixes & data-hygiene regressions', () =
     const sameOriginOauthCap = makeTestContext({
       env: oauthEnv,
       fetchHandler: (url) => {
-        if (url.endsWith('/ark:/61903/3:1:IMG-1')) {
+        if (url.endsWith('/ark:/61903/3:2:MEM-1')) {
           return new Response(
             JSON.stringify({
               sourceDescriptions: [
@@ -5142,7 +5144,7 @@ describe('Dogfood #1 production endpoint fixes & data-hygiene regressions', () =
     expect(
       (
         await runFamilySearchCommand(
-          ['download', 'ark:/61903/3:1:IMG-1', '--out', sameOriginOauthOut, '--json'],
+          ['download', 'ark:/61903/3:2:MEM-1', '--out', sameOriginOauthOut, '--json'],
           sameOriginOauthCap.ctx
         )
       ).exitCode
@@ -5156,7 +5158,7 @@ describe('Dogfood #1 production endpoint fixes & data-hygiene regressions', () =
     expect(
       (
         await runFamilySearchCommand(
-          ['download', 'ark:/61903/3:1:IMG-EMPTY', '--out', path.join(tmpDir, 'none.png'), '--json'],
+          ['download', 'ark:/61903/3:2:MEM-EMPTY', '--out', path.join(tmpDir, 'none.png'), '--json'],
           missingArkOauthCap.ctx
         )
       ).exitCode
@@ -5170,7 +5172,7 @@ describe('Dogfood #1 production endpoint fixes & data-hygiene regressions', () =
     const browserEdgeHandler = createFamilySearchCommand({
       browserFactory: createFakeBrowserFactory({
         fetchOverride: (url) => {
-          if (url.includes('/ark:/61903/3:1:IMG-EMPTY')) {
+          if (url.includes('/ark:/61903/3:2:MEM-EMPTY')) {
             return {
               status: 200,
               url,
@@ -5211,7 +5213,7 @@ describe('Dogfood #1 production endpoint fixes & data-hygiene regressions', () =
     expect(
       (
         await browserEdgeHandler(
-          ['download', 'ark:/61903/3:1:IMG-EMPTY', '--out', path.join(tmpDir, 'b-none.png'), '--json'],
+          ['download', 'ark:/61903/3:2:MEM-EMPTY', '--out', path.join(tmpDir, 'b-none.png'), '--json'],
           makeTestContext({ env: browserEnv }).ctx
         )
       ).exitCode
@@ -6550,7 +6552,8 @@ describe('Dogfood #3 live defect fixes & invariants', () => {
     expect(helpText).toContain('--film-number');
     expect(helpText).toContain('--country');
     expect(helpText).toContain('--given-name');
-    expect(helpText).toContain('q.givenName.exact=on');
+    expect(helpText).toContain('q.surname.exact=on');
+    expect(helpText).toContain('f.collectionId');
     expect(FAMILYSEARCH_GUIDE.body).toContain('--film-number');
     expect(FAMILYSEARCH_GUIDE.body).toContain('--country');
     expect(FAMILYSEARCH_GUIDE.body).toContain('f.recordCountry');
@@ -7033,6 +7036,655 @@ describe('Dogfood #3 live defect fixes & invariants', () => {
           expect(({} as Record<string, unknown>)['evil']).toBeUndefined();
         }
       )
+    );
+  });
+});
+
+describe('Dogfood #4 final polish fixes & invariants', () => {
+  it('reconstructs 1950 Census names from nameForms[0].parts[] and replaces <Unknown> record/search titles', () => {
+    const census1950Payload = {
+      description: '#sd_p_1',
+      sourceDescriptions: [
+        {
+          id: 'sd_p_1',
+          about: '#p_1',
+          titles: [{ value: '<Unknown>, United States, Census, 1950' }],
+          identifiers: {
+            'http://gedcomx.org/Persistent': ['https://www.familysearch.org/ark:/61903/1:1:ABCD-1234'],
+          },
+        },
+        {
+          id: 'sd_c_4464515',
+          resourceType: 'http://gedcomx.org/Collection',
+          titles: [{ value: 'United States, Census, 1950' }],
+        },
+      ],
+      persons: [
+        {
+          id: 'p_1',
+          principal: true,
+          names: [
+            {
+              nameForms: [
+                {
+                  parts: [
+                    {
+                      type: 'http://gedcomx.org/Given',
+                      value: 'John M',
+                      fields: [{ values: [{ type: 'http://gedcomx.org/Original', text: 'John M' }] }],
+                    },
+                    {
+                      type: 'http://gedcomx.org/Surname',
+                      value: 'Smith',
+                      fields: [{ values: [{ type: 'http://gedcomx.org/Original', text: 'Smith' }] }],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+        {
+          id: 'p_2',
+          names: [
+            {
+              nameForms: [
+                {
+                  parts: [
+                    {
+                      type: 'http://gedcomx.org/Suffix',
+                      fields: [{ values: [{ type: 'http://gedcomx.org/Original', text: 'Jr.' }] }],
+                    },
+                    {
+                      type: 'http://gedcomx.org/Surname',
+                      fields: [{ values: [{ type: 'http://gedcomx.org/Original', text: 'Doe' }] }],
+                    },
+                    {
+                      type: 'http://gedcomx.org/Given',
+                      fields: [{ values: [{ type: 'http://gedcomx.org/Original', text: 'Jane' }] }],
+                    },
+                    {
+                      type: 'http://gedcomx.org/Prefix',
+                      fields: [{ values: [{ type: 'http://gedcomx.org/Original', text: 'Dr.' }] }],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+        {
+          id: 'p_3',
+          names: [
+            {
+              nameForms: [
+                {
+                  parts: [{ value: 'Mary' }, { value: 'Ann' }, { value: 'Roe' }],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    const rec = normalizeRecordResponse(
+      census1950Payload,
+      'ark:/61903/1:1:ABCD-1234',
+      'https://www.familysearch.org/ark:/61903/1:1:ABCD-1234',
+      'browser'
+    );
+    expect(rec.principal?.name).toBe('John M Smith');
+    expect(rec.queried_person?.name).toBe('John M Smith');
+    expect(rec.persons.map((p) => p.name)).toEqual(['John M Smith', 'Dr. Jane Doe Jr.', 'Mary Ann Roe']);
+    expect(rec.title).toBe('John M Smith, United States, Census, 1950');
+
+    // Bare <Unknown> title is replaced when resolved; unresolved names preserve <Unknown> title untouched.
+    const bareUnknown = normalizeRecordResponse(
+      {
+        sourceDescriptions: [{ id: 'sd1', titles: [{ value: '<Unknown>' }] }],
+        persons: [
+          {
+            id: 'p_1',
+            principal: true,
+            display: { name: '<Unknown>' },
+            names: [
+              {
+                nameForms: [
+                  {
+                    parts: [
+                      { type: 'http://gedcomx.org/Given', value: 'Alex' },
+                      { type: 'http://gedcomx.org/Surname', value: 'Garcia' },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      'ark:/61903/1:1:TEST-9001',
+      'https://www.familysearch.org/ark:/61903/1:1:TEST-9001',
+      'oauth'
+    );
+    expect(bareUnknown.principal?.name).toBe('Alex Garcia');
+    expect(bareUnknown.title).toBe('Alex Garcia');
+
+    const trulyUnknown = normalizeRecordResponse(
+      {
+        sourceDescriptions: [{ id: 'sd1', titles: [{ value: '<Unknown>, United States, Census, 1950' }] }],
+        persons: [{ id: 'p_1', principal: true, names: [{ nameForms: [{ parts: [] }] }] }],
+      },
+      'ark:/61903/1:1:TEST-9002',
+      'https://www.familysearch.org/ark:/61903/1:1:TEST-9002',
+      'oauth'
+    );
+    expect(trulyUnknown.principal?.name).toBe('(unknown name)');
+    expect(trulyUnknown.title).toBe('<Unknown>, United States, Census, 1950');
+
+    // normalizePersonResponse, normalizeServicePersonResponse, and normalizeSearchResponse also reconstruct parts[].
+    const personRes = normalizePersonResponse(
+      {
+        persons: [
+          {
+            id: 'TEST-123',
+            names: [
+              {
+                nameForms: [
+                  {
+                    parts: [
+                      { type: 'http://gedcomx.org/Surname', value: 'Smith' },
+                      { type: 'http://gedcomx.org/Given', value: 'John M' },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      'TEST-123',
+      'production',
+      'oauth'
+    );
+    expect(personRes.name).toBe('John M Smith');
+
+    const svcPerson = normalizeServicePersonResponse(
+      {
+        person: {
+          id: 'TEST-123',
+          nameConclusion: {
+            details: {
+              nameForms: [
+                {
+                  parts: [
+                    { type: 'http://gedcomx.org/Given', value: 'Jane' },
+                    { type: 'http://gedcomx.org/Surname', value: 'Doe' },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+      },
+      'TEST-123',
+      'production',
+      'browser'
+    );
+    expect(svcPerson.name).toBe('Jane Doe');
+
+    const searchRes = normalizeSearchResponse(
+      {
+        results: 1,
+        entries: [
+          {
+            id: 'ABCD-1234',
+            title: '<Unknown>, United States, Census, 1950',
+            content: {
+              gedcomx: {
+                persons: [
+                  {
+                    id: 'p_1',
+                    principal: true,
+                    names: [
+                      {
+                        nameForms: [
+                          {
+                            parts: [
+                              { type: 'http://gedcomx.org/Given', value: 'John M' },
+                              { type: 'http://gedcomx.org/Surname', value: 'Smith' },
+                            ],
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      },
+      { scope: 'records', surname: 'Smith', limit: 5 },
+      'production',
+      'browser'
+    );
+    expect(searchRes.hits[0]?.name).toBe('John M Smith');
+    expect(searchRes.hits[0]?.title).toBe('John M Smith, United States, Census, 1950');
+  });
+
+  it('extracts MARC catalog authors with missing space before / while refusing date/fraction slashes', () => {
+    expect(extractMarcTitleAuthor('The Rosebud Cemetery : Some County, State/ compiled by Jane Doe')).toBe(
+      'Jane Doe'
+    );
+    expect(extractMarcTitleAuthor('A Smith family history/ by John Smith')).toBe('John Smith');
+    expect(extractMarcTitleAuthor('County records/ edited by Mary Roe')).toBe('Mary Roe');
+    expect(extractMarcTitleAuthor('Land abstracts/ prepared by Alex Garcia')).toBe('Alex Garcia');
+    expect(extractMarcTitleAuthor('Town directory/ written by Jane Doe')).toBe('Jane Doe');
+    expect(extractMarcTitleAuthor('Church register/ transcribed by John Smith')).toBe('John Smith');
+    expect(extractMarcTitleAuthor('Probate packets/ indexed by Mary Roe')).toBe('Mary Roe');
+    expect(extractMarcTitleAuthor('Cemetery inscriptions, 1850-1950/ compiled by Jane Doe')).toBe('Jane Doe');
+    expect(extractMarcTitleAuthor('Family history/by John Smith')).toBe('John Smith');
+
+    // Still refuses non-author slashes, date ranges, volume fractions, and double slashes.
+    expect(extractMarcTitleAuthor('Tax records, 1880/1890')).toBeNull();
+    expect(extractMarcTitleAuthor('Deeds v. 1/2')).toBeNull();
+    expect(extractMarcTitleAuthor('Births/deaths/marriages')).toBeNull();
+    expect(extractMarcTitleAuthor('City/ County records')).toBeNull();
+    expect(extractMarcTitleAuthor('https://example.org//by Jane Doe')).toBeNull();
+
+    const catalogRes = normalizeCatalogResponse(
+      {
+        totalHits: 2,
+        searchHits: [
+          {
+            metadataHit: {
+              score: 9.2,
+              metadata: {
+                title: 'The Rosebud Cemetery : Some County, State/ compiled by Jane Doe',
+                identifier: { value: 'https://www.familysearch.org/service/search/catalog/item/olib:1001' },
+              },
+            },
+          },
+          {
+            metadataHit: {
+              score: 8.4,
+              metadata: {
+                title: 'A Smith family history/ by John Smith',
+                identifier: { value: 'https://www.familysearch.org/service/search/catalog/item/koha:1002' },
+              },
+            },
+          },
+        ],
+      },
+      { place: 'Springfield, Illinois', wiki: false, limit: 10 },
+      'production',
+      'public'
+    );
+    expect(catalogRes.items.map((item) => item.author)).toEqual(['Jane Doe', 'John Smith']);
+  });
+
+  it('cleans leading/trailing commas in places and prefers fuller multi-segment fact places over generic country display places', () => {
+    expect(normalizePlaceText(', Springfield, Sangamon County, Illinois')).toBe(
+      'Springfield, Sangamon County, Illinois'
+    );
+    expect(normalizePlaceText(' , , Springfield,  Illinois , ')).toBe('Springfield, Illinois');
+    expect(normalizePlaceText('Springfield, , Illinois')).toBe('Springfield, Illinois');
+    expect(normalizePlaceText(', , ')).toBeNull();
+    expect(normalizePlaceText(null)).toBeNull();
+
+    const personRes = normalizePersonResponse(
+      {
+        persons: [
+          {
+            id: 'TEST-123',
+            display: {
+              name: 'John Smith',
+              birthDate: '12 May 1880',
+              birthPlace: 'United States',
+              deathDate: '4 Nov 1954',
+              deathPlace: 'Canada',
+            },
+            facts: [
+              {
+                type: 'http://gedcomx.org/Birth',
+                date: { original: '12 May 1880' },
+                place: { original: ', Springfield, Sangamon County, Illinois' },
+              },
+              {
+                type: 'http://gedcomx.org/Death',
+                date: { original: '4 Nov 1954' },
+                place: { original: ' , , Ottawa, Carleton, Ontario, Canada , ' },
+              },
+            ],
+          },
+        ],
+      },
+      'TEST-123',
+      'production',
+      'oauth'
+    );
+    expect(personRes.birth.place).toBe('Springfield, Sangamon County, Illinois');
+    expect(personRes.death.place).toBe('Ottawa, Carleton, Ontario, Canada');
+    expect(personRes.facts[0]?.place).toBe('Springfield, Sangamon County, Illinois');
+    expect(personRes.facts[1]?.place).toBe('Ottawa, Carleton, Ontario, Canada');
+
+    // Specific display places and non-country single-segment display places are preserved (with comma cleanup).
+    const preservedRes = normalizePersonResponse(
+      {
+        persons: [
+          {
+            id: 'TEST-124',
+            display: {
+              name: 'Jane Doe',
+              birthPlace: ', Springfield, Sangamon, Illinois, United States',
+              deathPlace: 'Springfield',
+            },
+            facts: [
+              { type: 'http://gedcomx.org/Birth', place: { original: 'Springfield, Illinois' } },
+              { type: 'http://gedcomx.org/Death', place: { original: 'Springfield, Sangamon, Illinois' } },
+            ],
+          },
+        ],
+      },
+      'TEST-124',
+      'production',
+      'oauth'
+    );
+    expect(preservedRes.birth.place).toBe('Springfield, Sangamon, Illinois, United States');
+    expect(preservedRes.death.place).toBe('Springfield');
+
+    // Multiple Birth facts choose the most specific cleaned place when display.birthPlace is generic country.
+    const multiFactRes = normalizePersonResponse(
+      {
+        persons: [
+          {
+            id: 'TEST-125',
+            display: { name: 'Alex Garcia', birthPlace: 'United States' },
+            facts: [
+              { type: 'http://gedcomx.org/Birth', place: { original: 'United States' } },
+              {
+                type: 'http://gedcomx.org/Birth',
+                place: { original: ', Springfield, Sangamon County, Illinois' },
+              },
+            ],
+          },
+        ],
+      },
+      'TEST-125',
+      'production',
+      'oauth'
+    );
+    expect(multiFactRes.birth.place).toBe('Springfield, Sangamon County, Illinois');
+
+    // Service person & ancestry normalizers also clean commas and promote specific fact places.
+    const svcPerson = normalizeServicePersonResponse(
+      {
+        person: {
+          id: 'TEST-126',
+          name: 'Mary Roe',
+          birth: { date: '1885', place: 'United States' },
+          facts: [{ type: 'Birth', date: '1885', place: ', Springfield, Sangamon County, Illinois' }],
+        },
+      },
+      'TEST-126',
+      'production',
+      'browser'
+    );
+    expect(svcPerson.birth.place).toBe('Springfield, Sangamon County, Illinois');
+    expect(svcPerson.facts[0]?.place).toBe('Springfield, Sangamon County, Illinois');
+
+    const svcAncestry = normalizeServiceAncestryResponse(
+      {
+        ancestors: [
+          {
+            id: 'TEST-126',
+            name: 'Mary Roe',
+            ahnentafel: 1,
+            birth: { date: '1885', place: 'United States' },
+            facts: [{ type: 'http://gedcomx.org/Birth', place: { original: ', Springfield, Illinois' } }],
+          },
+        ],
+      },
+      'TEST-126',
+      1,
+      'production',
+      'browser'
+    );
+    expect(svcAncestry.ancestors[0]?.birth_place).toBe('Springfield, Illinois');
+  });
+
+  it('fails fast on 3:1 digitized image viewer ARKs in download and suppresses duplicate plaintext stderr on --json errors', async () => {
+    const tmpDir = makeTempDir('kinloom-fs-dogfood4-dl-');
+    const outPath = path.join(tmpDir, 'should-not-exist.jpg');
+
+    for (const viewerTarget of [
+      'ark:/61903/3:1:ABCD-1234',
+      '/ark:/61903/3:1:ABCD-1234',
+      'https://www.familysearch.org/ark:/61903/3:1:ABCD-1234',
+      'https://www.familysearch.org/ark:/61903/3:1:ABCD-1234/',
+      'https://www.familysearch.org/ark:/61903/3:1:ABCD-1234?cc=1325221',
+    ]) {
+      let thrown: unknown;
+      try {
+        parseMemoryDownloadTarget(viewerTarget);
+      } catch (err: unknown) {
+        thrown = err;
+      }
+      expect(thrown).toBeInstanceOf(FamilySearchError);
+      const fsErr = thrown as FamilySearchError;
+      expect(fsErr.errorCode).toBe('INVALID_ARGUMENT');
+      expect(fsErr.exitCode).toBe(2);
+      expect(fsErr.message).toContain('3:1');
+      expect(fsErr.message).toContain('record.image_url');
+      expect(fsErr.message).toContain('browser');
+    }
+
+    // End-to-end CLI fails fast BEFORE auth or network, creates no file, emits ONLY JSON stdout, and writes ZERO stderr.
+    const noAuthEnv: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_NON_INTERACTIVE: '1',
+    };
+    const dlCap = makeTestContext({ env: noAuthEnv });
+    const dlRes = await runFamilySearchCommand(
+      ['download', 'https://www.familysearch.org/ark:/61903/3:1:ABCD-1234', '--out', outPath, '--json'],
+      dlCap.ctx
+    );
+    expect(dlRes.exitCode).toBe(2);
+    expect(dlCap.calls).toHaveLength(0);
+    expect(fs.existsSync(outPath)).toBe(false);
+    expect(dlCap.stderr).toEqual([]);
+    expect(JSON.parse(dlCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'INVALID_ARGUMENT',
+      requires_interactive_human: false,
+    });
+
+    // --json suppresses duplicate plaintext stderr for FamilySearchError, CliValidationError, RecordRuntimeError, and generic Error.
+    const authErrCap = makeTestContext({ env: noAuthEnv });
+    const authErrRes = await runFamilySearchCommand(['person', 'TEST-123', '--json'], authErrCap.ctx);
+    expect(authErrRes.exitCode).toBe(2);
+    expect(authErrCap.stderr).toEqual([]);
+    expect(JSON.parse(authErrCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'INTERACTIVE_HUMAN_AUTH_REQUIRED',
+      requires_interactive_human: true,
+    });
+
+    const validationCap = makeTestContext({ env: noAuthEnv });
+    const validationRes = await runFamilySearchCommand(['no-such-cmd', '--json'], validationCap.ctx);
+    expect(validationRes.exitCode).toBe(2);
+    expect(validationCap.stderr).toEqual([]);
+    expect(JSON.parse(validationCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'INVALID_ARGUMENT',
+    });
+
+    const runtimeErrHandler = createFamilySearchCommand({
+      browserFactory: async () => {
+        throw new RecordRuntimeError('Simulated runtime failure', 3);
+      },
+    });
+    const browserEnv: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_CDP_URL: 'http://127.0.0.1:9222',
+    };
+    const rtJsonCap = makeTestContext({ env: browserEnv });
+    const rtJsonRes = await runtimeErrHandler(['person', 'TEST-123', '--json'], rtJsonCap.ctx);
+    expect(rtJsonRes.exitCode).toBe(3);
+    expect(rtJsonCap.stderr).toEqual([]);
+    expect(JSON.parse(rtJsonCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'TRANSPORT_ERROR',
+      message: 'Simulated runtime failure',
+    });
+
+    const genericErrHandler = createFamilySearchCommand({
+      browserFactory: async () => {
+        throw new Error('Unexpected socket collapse');
+      },
+    });
+    const genericJsonCap = makeTestContext({ env: browserEnv });
+    const genericJsonRes = await genericErrHandler(['person', 'TEST-123', '--json'], genericJsonCap.ctx);
+    expect(genericJsonRes.exitCode).toBe(1);
+    expect(genericJsonCap.stderr).toEqual([]);
+    expect(JSON.parse(genericJsonCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'TRANSPORT_ERROR',
+      message: 'Unexpected socket collapse',
+    });
+  });
+
+  it('documents accurate --collection (f.collectionId + partner-restricted caveat) and --exact (strict surname, boost others) semantics', async () => {
+    const tmpDir = makeTempDir('kinloom-fs-dogfood4-help-');
+    const helpCap = makeTestContext({ env: { KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir } });
+    const helpRes = await runFamilySearchCommand(['search', '--help'], helpCap.ctx);
+    expect(helpRes.exitCode).toBe(0);
+    const helpText = helpCap.stdout.join('\n');
+
+    expect(helpText).toContain('f.collectionId');
+    expect(helpText).toContain('partner-restricted collections');
+    expect(helpText).toContain('record <ARK>');
+    expect(helpText).toContain('strictly filters surname (q.surname.exact=on)');
+    expect(helpText).toContain('relevance boosts rather than strict hard filters');
+
+    expect(FAMILYSEARCH_GUIDE.body).toContain('f.collectionId');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('partner-restricted collections');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('strictly filters surname (`q.surname.exact=on`)');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('backend relevance boosts rather than strict hard filters');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('ark:/61903/3:1:');
+  });
+
+  it('satisfies Dogfood #4 property-based invariants for parts[] names, MARC authors, normalized places, and 3:1 ARK rejection', () => {
+    // 1. Any permutation of Prefix/Given/Surname/Suffix parts reconstructs canonical order and replaces <Unknown>, prefix.
+    fc.assert(
+      fc.property(
+        fc.constantFrom('Dr.', 'Rev.', 'Mr.'),
+        fc.stringMatching(/^[A-Z][a-z]{2,8}$/),
+        fc.stringMatching(/^[A-Z][a-z]{2,8}$/),
+        fc.constantFrom('Jr.', 'Sr.', 'III'),
+        fc.shuffledSubarray([0, 1, 2, 3], { minLength: 4, maxLength: 4 }),
+        (prefix, given, surname, suffix, perm) => {
+          const orderedParts = [
+            { type: 'http://gedcomx.org/Prefix', value: prefix },
+            { type: 'http://gedcomx.org/Given', value: given },
+            { type: 'http://gedcomx.org/Surname', value: surname },
+            { type: 'http://gedcomx.org/Suffix', value: suffix },
+          ];
+          const shuffled = perm.map((idx) => orderedParts[idx]!);
+          const rec = normalizeRecordResponse(
+            {
+              sourceDescriptions: [
+                { id: 'sd1', titles: [{ value: '<Unknown>, United States, Census, 1950' }] },
+              ],
+              persons: [{ id: 'p_1', principal: true, names: [{ nameForms: [{ parts: shuffled }] }] }],
+            },
+            'ark:/61903/1:1:ABCD-1234',
+            'https://www.familysearch.org/ark:/61903/1:1:ABCD-1234',
+            'browser'
+          );
+          const expected = `${prefix} ${given} ${surname} ${suffix}`;
+          expect(rec.principal?.name).toBe(expected);
+          expect(rec.title).toBe(`${expected}, United States, Census, 1950`);
+        }
+      )
+    );
+
+    // 2. MARC titles with optional space before / + role verb always extract the author; date/fraction slashes never do.
+    fc.assert(
+      fc.property(
+        fc.constantFrom(
+          'compiled by',
+          'edited by',
+          'prepared by',
+          'written by',
+          'transcribed by',
+          'indexed by',
+          'by'
+        ),
+        fc.stringMatching(/^[A-Z][a-z]{2,8}$/),
+        fc.stringMatching(/^[A-Z][a-z]{2,8}$/),
+        fc.boolean(),
+        fc.integer({ min: 1700, max: 1999 }),
+        fc.integer({ min: 1, max: 20 }),
+        (role, first, last, includeSpaceBefore, year, vol) => {
+          const space = includeSpaceBefore ? ' ' : '';
+          const title = `County records${space}/ ${role} ${first} ${last}`;
+          expect(extractMarcTitleAuthor(title)).toBe(`${first} ${last}`);
+          expect(extractMarcTitleAuthor(`Tax rolls, ${year}/${year + 1}`)).toBeNull();
+          expect(extractMarcTitleAuthor(`Deeds v. ${vol}/${vol + 1}`)).toBeNull();
+        }
+      )
+    );
+
+    // 3. normalizePlaceText never leaves stray leading/trailing/empty commas, and generic countries yield to multi-segment fact places.
+    fc.assert(
+      fc.property(
+        fc.constantFrom('United States', 'Canada', 'England', 'Germany'),
+        fc.stringMatching(/^[A-Z][a-z]{2,10}$/),
+        fc.stringMatching(/^[A-Z][a-z]{2,10}$/),
+        fc.integer({ min: 0, max: 3 }),
+        (country, city, state, leadingCommas) => {
+          const messy = `${', '.repeat(leadingCommas)}${city},  , ${state}, ${country} , `;
+          const cleaned = normalizePlaceText(messy);
+          expect(cleaned).toBe(`${city}, ${state}, ${country}`);
+          expect(cleaned).not.toMatch(/^[\s,]|[\s,]$|,\s*,|\s{2,}/);
+
+          const person = normalizePersonResponse(
+            {
+              persons: [
+                {
+                  id: 'TEST-123',
+                  display: { name: 'John Smith', birthPlace: country },
+                  facts: [{ type: 'http://gedcomx.org/Birth', place: { original: messy } }],
+                },
+              ],
+            },
+            'TEST-123',
+            'production',
+            'oauth'
+          );
+          expect(person.birth.place).toBe(`${city}, ${state}, ${country}`);
+        }
+      )
+    );
+
+    // 4. Every 3:1 digitized image viewer ARK (bare or URL) fails fast with INVALID_ARGUMENT (exit 2).
+    fc.assert(
+      fc.property(fc.stringMatching(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/), fc.boolean(), (suffix, asUrl) => {
+        const raw = asUrl
+          ? `https://www.familysearch.org/ark:/61903/3:1:${suffix}`
+          : `ark:/61903/3:1:${suffix}`;
+        let caught: unknown;
+        try {
+          parseMemoryDownloadTarget(raw);
+        } catch (err: unknown) {
+          caught = err;
+        }
+        expect(caught).toBeInstanceOf(FamilySearchError);
+        expect((caught as FamilySearchError).errorCode).toBe('INVALID_ARGUMENT');
+        expect((caught as FamilySearchError).exitCode).toBe(2);
+      })
     );
   });
 });

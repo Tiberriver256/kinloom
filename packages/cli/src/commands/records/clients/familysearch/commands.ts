@@ -34,9 +34,9 @@ import {
   runBrowserLogin,
 } from './browserTransport.js';
 import {
-  assertAllowedFamilySearchUrl,
   assertValidRecordsSearchParams,
   parseArkOrUrl,
+  parseMemoryDownloadTarget,
   parseYearOrRange,
   validatePid,
 } from './domain.js';
@@ -329,14 +329,14 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     kind: 'string',
     flags: ['--given', '--given-name'],
     metavar: 'NAME',
-    help: 'Given name filter (strictly filtered with --exact).',
+    help: 'Given name filter (with --exact, acts as a relevance boost on hr/v2/personas).',
   },
   {
     key: 'surname',
     kind: 'string',
     flags: ['--surname'],
     metavar: 'NAME',
-    help: 'Surname filter (strictly filtered with --exact).',
+    help: 'Surname filter (strictly filtered with --exact via q.surname.exact=on).',
   },
   {
     key: 'place',
@@ -384,14 +384,14 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     key: 'exact',
     kind: 'boolean',
     flags: ['--exact'],
-    help: 'Require exact matching (.exact=on); strictly filters names (q.givenName.exact=on, q.surname.exact=on).',
+    help: 'Enable exact matching (.exact=on): strictly filters surname (q.surname.exact=on), while given-name, date, and place exact flags act as backend relevance boosts rather than strict hard filters.',
   },
   {
     key: 'collection',
     kind: 'string',
     flags: ['--collection'],
     metavar: 'ID',
-    help: 'FamilySearch collection ID hard corpus filter (q.collectionId).',
+    help: 'FamilySearch collection ID hard corpus filter (f.collectionId in web_url, q.collectionId on API; partner-restricted collections may limit search hits even when direct record <ARK> lookup succeeds).',
   },
   {
     key: 'filmNumber',
@@ -1675,9 +1675,7 @@ export async function runDownloadSubcommand(
   }
 
   const target = (parsed.positionals[0] as string).trim();
-  if (/^https?:\/\//i.test(target)) {
-    assertAllowedFamilySearchUrl(target);
-  }
+  parseMemoryDownloadTarget(target);
   const outRaw = getStringOption(parsed, 'out') as string;
   const outputPath = resolveUserPathFromContext(outRaw, ctx);
   const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
@@ -1734,8 +1732,8 @@ export async function runSearchSubcommand(
           options: SEARCH_OPTIONS,
           notes: [
             'Records scope (--scope records) filter behavior:',
-            '  --exact strictly filters names (q.givenName.exact=on, q.surname.exact=on).',
-            '  --collection and --country (f.recordCountry) hard-filter the corpus.',
+            '  --exact strictly filters surname (q.surname.exact=on); given-name, date, and place .exact=on flags act as backend relevance boosts rather than strict hard filters.',
+            '  --collection (f.collectionId in web_url, q.collectionId on API) and --country (f.recordCountry) hard-filter the corpus; partner-restricted collections may limit search hits even when direct record <ARK> lookup succeeds.',
             '  --film-number (q.filmNumber), dates, and places rank matching records to the top.',
             '  Free-text --query is not supported alongside structured name fields on --scope records.',
           ],
