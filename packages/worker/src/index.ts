@@ -61,7 +61,7 @@ import type {
   ScheduledController,
 } from './types.js';
 
-export const KINLOOM_WORKER_VERSION = '0.117.0';
+export const KINLOOM_WORKER_VERSION = '0.117.1';
 
 export const BUILTIN_SERVER_PLUGIN_IDS: readonly string[] = [
   BOOK_PUBLISHING_PLUGIN_ID,
