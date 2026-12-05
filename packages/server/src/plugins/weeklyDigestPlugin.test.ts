@@ -449,4 +449,465 @@ describe('kinloom-weekly-digest server plugin (all 9 routes + lifecycle hooks)',
     });
     expect(await h.store.getSubscriber('member@archive.example.org')).toBeNull();
   });
+
+  it('reports getStatus states (disabled, degraded origin, degraded missing key, active) and requires pluginDb without storeOverride', async () => {
+    const hDisabled = await setupHarness({ enabled: false });
+    expect(
+      await hDisabled.plugin.getStatus?.({
+        siteConfig: hDisabled.siteConfig,
+        mode: 'private',
+        ports: {
+          repository: hDisabled.repository,
+          bundleCache: hDisabled.bundleCache,
+          mediaStore: hDisabled.mediaStore,
+          emailSender: hDisabled.emailSender,
+          clock: hDisabled.clock,
+          pluginSettingsStore: hDisabled.pluginSettingsStore,
+        },
+      })
+    ).toEqual({ status: 'disabled', summary: 'Weekly updates email is off.' });
+
+    const hBadOrigin = await setupHarness({ siteOrigin: 'http://localhost:8787' });
+    expect(
+      await hBadOrigin.plugin.getStatus?.({
+        siteConfig: hBadOrigin.siteConfig,
+        mode: 'private',
+        ports: {
+          repository: hBadOrigin.repository,
+          bundleCache: hBadOrigin.bundleCache,
+          mediaStore: hBadOrigin.mediaStore,
+          emailSender: hBadOrigin.emailSender,
+          clock: hBadOrigin.clock,
+          pluginSettingsStore: hBadOrigin.pluginSettingsStore,
+        },
+      })
+    ).toEqual({ status: 'degraded', summary: 'SITE_ORIGIN must be a valid public HTTPS URL.' });
+
+    // Missing Resend API key degrades status
+    const barePlugin = createWeeklyDigestPlugin({ siteOrigin: ORIGIN });
+    const hNoKey = await setupHarness({ provider: 'resend' });
+    await hNoKey.pluginSettingsStore.savePluginSettings({
+      pluginId: WEEKLY_DIGEST_PLUGIN_ID,
+      values: { enabled: true, delivery_provider: 'resend' },
+      secretMutations: [{ key: 'resend_api_key', action: 'clear' }],
+      updatedBy: 'admin@archive.example.org',
+      updatedAt: hNoKey.clock.nowIso(),
+    });
+    expect(
+      await barePlugin.getStatus?.({
+        siteConfig: hNoKey.siteConfig,
+        mode: 'private',
+        ports: {
+          repository: hNoKey.repository,
+          bundleCache: hNoKey.bundleCache,
+          mediaStore: hNoKey.mediaStore,
+          emailSender: hNoKey.emailSender,
+          clock: hNoKey.clock,
+          pluginSettingsStore: hNoKey.pluginSettingsStore,
+        },
+      })
+    ).toEqual({ status: 'degraded', summary: 'Resend API key is not configured.' });
+
+    // Active status with configured key
+    const hActive = await setupHarness({ provider: 'resend' });
+    expect(
+      await hActive.plugin.getStatus?.({
+        siteConfig: hActive.siteConfig,
+        mode: 'private',
+        ports: {
+          repository: hActive.repository,
+          bundleCache: hActive.bundleCache,
+          mediaStore: hActive.mediaStore,
+          emailSender: hActive.emailSender,
+          clock: hActive.clock,
+          pluginSettingsStore: hActive.pluginSettingsStore,
+        },
+      })
+    ).toEqual({ status: 'active', summary: 'Active (resend).' });
+
+    // onUserDeleted is a safe no-op when neither pluginDb nor storeOverride is provided
+    await expect(
+      barePlugin.onUserDeleted?.({ email: 'alex@example.com', deletedAt: hActive.clock.nowIso() })
+    ).resolves.toBeUndefined();
+  });
+
+  it('covers onScheduled branches: disabled, misconfigured origin, active run resume, not due, empty digest, and zero recipients', async () => {
+    const hDisabled = await setupHarness({ enabled: false });
+    await hDisabled.plugin.onScheduled?.({
+      cron: '0 * * * *',
+      scheduledTime: hDisabled.clock.now().getTime(),
+      siteConfig: hDisabled.siteConfig,
+      mode: 'private',
+      ports: {
+        repository: hDisabled.repository,
+        bundleCache: hDisabled.bundleCache,
+        mediaStore: hDisabled.mediaStore,
+        emailSender: hDisabled.emailSender,
+        clock: hDisabled.clock,
+        pluginSettingsStore: hDisabled.pluginSettingsStore,
+      },
+    });
+    expect(await hDisabled.store.getCronState()).toBeNull();
+
+    // Misconfigured siteOrigin records MISCONFIGURED_SITE_ORIGIN
+    const hBadOrigin = await setupHarness({ siteOrigin: 'not-a-url' });
+    await hBadOrigin.plugin.onScheduled?.({
+      cron: '0 * * * *',
+      scheduledTime: hBadOrigin.clock.now().getTime(),
+      siteConfig: hBadOrigin.siteConfig,
+      mode: 'private',
+      ports: {
+        repository: hBadOrigin.repository,
+        bundleCache: hBadOrigin.bundleCache,
+        mediaStore: hBadOrigin.mediaStore,
+        emailSender: hBadOrigin.emailSender,
+        clock: hBadOrigin.clock,
+        pluginSettingsStore: hBadOrigin.pluginSettingsStore,
+      },
+    });
+    expect((await hBadOrigin.store.getCronState())?.last_skip_reason).toBe('MISCONFIGURED_SITE_ORIGIN');
+
+    // Empty digest creates skipped_empty run
+    const hEmpty = await setupHarness({ withChanges: false });
+    await hEmpty.plugin.onScheduled?.({
+      cron: '0 * * * *',
+      scheduledTime: hEmpty.clock.now().getTime(),
+      siteConfig: hEmpty.siteConfig,
+      mode: 'private',
+      ports: {
+        repository: hEmpty.repository,
+        bundleCache: hEmpty.bundleCache,
+        mediaStore: hEmpty.mediaStore,
+        emailSender: hEmpty.emailSender,
+        clock: hEmpty.clock,
+        pluginSettingsStore: hEmpty.pluginSettingsStore,
+      },
+    });
+    const emptyRuns = await hEmpty.store.listRecentRuns(5);
+    expect(emptyRuns[0]?.status).toBe('skipped_empty');
+
+    // Due with changes but 0 subscribed recipients creates no run
+    const hNoSubs = await setupHarness({ withChanges: true });
+    await hNoSubs.plugin.onScheduled?.({
+      cron: '0 * * * *',
+      scheduledTime: hNoSubs.clock.now().getTime(),
+      siteConfig: hNoSubs.siteConfig,
+      mode: 'private',
+      ports: {
+        repository: hNoSubs.repository,
+        bundleCache: hNoSubs.bundleCache,
+        mediaStore: hNoSubs.mediaStore,
+        emailSender: hNoSubs.emailSender,
+        clock: hNoSubs.clock,
+        pluginSettingsStore: hNoSubs.pluginSettingsStore,
+      },
+    });
+    expect(await hNoSubs.store.listRecentRuns(5)).toEqual([]);
+
+    // Active partial run gets resumed and cron state records resumed_active_run
+    const hResume = await setupHarness({ provider: 'cloudflare_email' });
+    await hResume.store.createRunWithDeliveries({
+      run: {
+        run_id: 'run_partial_resume',
+        week_key: '2026-W49',
+        trigger_kind: 'scheduled',
+        triggered_by: 'cron',
+        window_start: '2026-11-29T14:00:00.000Z',
+        window_end: '2026-12-06T14:00:00.000Z',
+        status: 'partial',
+        lease_owner: null,
+        lease_expires_at: null,
+        last_heartbeat_at: hResume.clock.nowIso(),
+        tick_count: 1,
+        frozen_digest_json: JSON.stringify({
+          subject: 'Weekly Update',
+          htmlTemplate: '<p>{{UNSUBSCRIBE_URL}}</p>',
+          textTemplate: '{{UNSUBSCRIBE_URL}}',
+          includedBatchIds: ['batch_digest_01'],
+        }),
+        batch_count: 1,
+        recipient_count: 1,
+        sent_count: 0,
+        failed_count: 0,
+        excluded_summary_json: '{}',
+        subject: 'Weekly Update',
+        error_summary: null,
+        started_at: hResume.clock.nowIso(),
+        completed_at: null,
+      },
+      recipientEmails: ['member@archive.example.org'],
+    });
+    await hResume.plugin.onScheduled?.({
+      cron: '0 * * * *',
+      scheduledTime: hResume.clock.now().getTime(),
+      siteConfig: hResume.siteConfig,
+      mode: 'private',
+      ports: {
+        repository: hResume.repository,
+        bundleCache: hResume.bundleCache,
+        mediaStore: hResume.mediaStore,
+        emailSender: hResume.emailSender,
+        clock: hResume.clock,
+        pluginSettingsStore: hResume.pluginSettingsStore,
+      },
+    });
+    expect((await hResume.store.getCronState())?.last_outcome).toBe('resumed_active_run');
+    expect((await hResume.store.getRunById('run_partial_resume'))?.status).toBe('sent');
+
+    // Outside schedule window records NOT_DUE
+    const hNotDue = await setupHarness({ provider: 'resend' });
+    await hNotDue.pluginSettingsStore.savePluginSettings({
+      pluginId: WEEKLY_DIGEST_PLUGIN_ID,
+      values: {
+        enabled: true,
+        schedule_day_local: 'wednesday',
+        schedule_hour_local: 9,
+      },
+      secretMutations: [],
+      updatedBy: 'admin@archive.example.org',
+      updatedAt: hNotDue.clock.nowIso(),
+    });
+    await hNotDue.plugin.onScheduled?.({
+      cron: '0 * * * *',
+      scheduledTime: hNotDue.clock.now().getTime(),
+      siteConfig: hNotDue.siteConfig,
+      mode: 'private',
+      ports: {
+        repository: hNotDue.repository,
+        bundleCache: hNotDue.bundleCache,
+        mediaStore: hNotDue.mediaStore,
+        emailSender: hNotDue.emailSender,
+        clock: hNotDue.clock,
+        pluginSettingsStore: hNotDue.pluginSettingsStore,
+      },
+    });
+    expect((await hNotDue.store.getCronState())?.last_skip_reason).toBe('NOT_DUE');
+  });
+
+  it('covers diagnostics warnings, send-test rate limit & missing provider config, send-now guards, unsubscribe rate limit, resubscribe guards, and non-suppression webhooks', async () => {
+    // Diagnostics warnings: bad origin, invalid fromEmail, cloudflare multi-recipient, slow cron cadence
+    const hWarn = await setupHarness({ provider: 'cloudflare_email', siteOrigin: 'http://localhost:3000' });
+    await hWarn.pluginSettingsStore.savePluginSettings({
+      pluginId: WEEKLY_DIGEST_PLUGIN_ID,
+      values: {
+        enabled: true,
+        delivery_provider: 'cloudflare_email',
+        from_email: 'not-an-email',
+      },
+      secretMutations: [],
+      updatedBy: 'admin@archive.example.org',
+      updatedAt: hWarn.clock.nowIso(),
+    });
+    await hWarn.store.upsertSubscriber({
+      email: 'a@example.com',
+      subscribed: true,
+      consent_source: 'self_opt_in',
+      nowIso: hWarn.clock.nowIso(),
+    });
+    await hWarn.store.upsertSubscriber({
+      email: 'b@example.com',
+      subscribed: true,
+      consent_source: 'self_opt_in',
+      nowIso: hWarn.clock.nowIso(),
+    });
+    await hWarn.store.upsertCronState({
+      last_tick_at: hWarn.clock.nowIso(),
+      last_cron_expr: '0 */3 * * *',
+      observed_interval_minutes: 180,
+      last_outcome: 'idle',
+      last_skip_reason: 'NOT_DUE',
+      next_scheduled_send_utc: null,
+      updated_at: hWarn.clock.nowIso(),
+    });
+    const diagWarnRes = await hWarn.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/diagnostics`, { headers: hWarn.adminHeaders })
+    );
+    expect(diagWarnRes.status).toBe(200);
+    const diagWarnJson = (await diagWarnRes.json()) as { cron_status: string; warnings: string[] };
+    expect(diagWarnJson.cron_status).toBe('active');
+    expect(diagWarnJson.warnings).toEqual([
+      'MISCONFIGURED_SITE_ORIGIN',
+      'INVALID_FROM_EMAIL',
+      'SEND_EMAIL_MULTI_RECIPIENT_WARNING',
+      'CRON_CADENCE_MISMATCH',
+    ]);
+
+    // send-now rejects bad SITE_ORIGIN with 400
+    const badOriginSendNow = await hWarn.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/send-now`, {
+        method: 'POST',
+        headers: { ...hWarn.adminHeaders, 'content-type': 'application/json' },
+        body: 'invalid-json',
+      })
+    );
+    expect(badOriginSendNow.status).toBe(400);
+
+    // send-test rate limit (5 allowed, 6th returns 429)
+    const hRate = await setupHarness({ provider: 'cloudflare_email' });
+    for (let i = 0; i < 5; i += 1) {
+      const r = await hRate.server.fetch(
+        new Request(`${ORIGIN}/api/plugins/weekly-digest/send-test`, {
+          method: 'POST',
+          headers: hRate.adminHeaders,
+        })
+      );
+      expect(r.status).toBe(200);
+    }
+    const sixth = await hRate.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/send-test`, {
+        method: 'POST',
+        headers: hRate.adminHeaders,
+      })
+    );
+    expect(sixth.status).toBe(429);
+
+    // send-now when digest is empty returns skipped_empty, and when active run exists returns 409
+    const hEmpty = await setupHarness({ withChanges: false });
+    const emptySendNow = await hEmpty.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/send-now`, {
+        method: 'POST',
+        headers: { ...hEmpty.adminHeaders, 'content-type': 'application/json' },
+        body: JSON.stringify({ force: true, confirm_force: true }),
+      })
+    );
+    expect(emptySendNow.status).toBe(200);
+    expect((await emptySendNow.json()) as { status: string }).toMatchObject({ status: 'skipped_empty' });
+
+    await hEmpty.store.createRunWithDeliveries({
+      run: {
+        run_id: 'run_active_block',
+        week_key: '2026-W49',
+        trigger_kind: 'manual',
+        triggered_by: 'admin@archive.example.org',
+        window_start: '2026-11-29T14:00:00.000Z',
+        window_end: hEmpty.clock.nowIso(),
+        status: 'running',
+        lease_owner: 'worker-1',
+        lease_expires_at: '2026-12-06T14:30:00.000Z',
+        last_heartbeat_at: hEmpty.clock.nowIso(),
+        tick_count: 1,
+        frozen_digest_json: '{}',
+        batch_count: 1,
+        recipient_count: 1,
+        sent_count: 0,
+        failed_count: 0,
+        excluded_summary_json: '{}',
+        subject: 'Weekly Update',
+        error_summary: null,
+        started_at: hEmpty.clock.nowIso(),
+        completed_at: null,
+      },
+      recipientEmails: ['member@archive.example.org'],
+    });
+    const conflictSendNow = await hEmpty.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/send-now`, {
+        method: 'POST',
+        headers: { ...hEmpty.adminHeaders, 'content-type': 'application/json' },
+        body: JSON.stringify({}),
+      })
+    );
+    expect(conflictSendNow.status).toBe(409);
+
+    // Unsubscribe POST invalid token -> 400 for 20 attempts, then 429 on 21st
+    for (let i = 0; i < 20; i += 1) {
+      const r = await hEmpty.server.fetch(
+        new Request(`${ORIGIN}/api/plugins/weekly-digest/unsubscribe?token=invalid_tok`, {
+          method: 'POST',
+          headers: { 'cf-connecting-ip': '198.51.100.7' },
+        })
+      );
+      expect(r.status).toBe(400);
+    }
+    const throttled = await hEmpty.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/unsubscribe?token=invalid_tok`, {
+        method: 'POST',
+        headers: { 'cf-connecting-ip': '198.51.100.7' },
+      })
+    );
+    expect(throttled.status).toBe(429);
+
+    // Resubscribe invalid token -> 400
+    const badResub = await hEmpty.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/resubscribe`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, 'content-type': 'application/json' },
+        body: 'bad-json',
+      })
+    );
+    expect(badResub.status).toBe(400);
+
+    // Resubscribe suppressed subscriber -> 403 SUPPRESSED
+    await hEmpty.store.upsertSubscriber({
+      email: 'member@archive.example.org',
+      subscribed: false,
+      consent_source: 'self_opt_in',
+      nowIso: hEmpty.clock.nowIso(),
+    });
+    await hEmpty.store.suppressSubscriber('member@archive.example.org', 'hard_bounce', hEmpty.clock.nowIso());
+    const { signDigestToken } = await import('./weeklyDigest/unsubscribeToken.js');
+    const suppressedRow = await hEmpty.store.getSubscriber('member@archive.example.org');
+    const supResubToken = await signDigestToken(
+      {
+        purpose: 'resub',
+        canonicalOrigin: ORIGIN,
+        email: 'member@archive.example.org',
+        subscriptionNonce: suppressedRow!.subscription_nonce,
+        issuedAtUnix: Math.floor(hEmpty.clock.now().getTime() / 1000),
+      },
+      HMAC_SECRET
+    );
+    const supResubRes = await hEmpty.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/resubscribe`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, 'content-type': 'application/json' },
+        body: JSON.stringify({ token: supResubToken }),
+      })
+    );
+    expect(supResubRes.status).toBe(403);
+
+    // Resubscribe for non-member user -> 403 FORBIDDEN
+    const nonMemberToken = await signDigestToken(
+      {
+        purpose: 'resub',
+        canonicalOrigin: ORIGIN,
+        email: 'former@archive.example.org',
+        subscriptionNonce: 1,
+        issuedAtUnix: Math.floor(hEmpty.clock.now().getTime() / 1000),
+      },
+      HMAC_SECRET
+    );
+    const nonMemberRes = await hEmpty.server.fetch(
+      new Request(
+        `${ORIGIN}/api/plugins/weekly-digest/resubscribe?token=${encodeURIComponent(nonMemberToken)}`,
+        {
+          method: 'POST',
+          headers: { origin: ORIGIN },
+        }
+      )
+    );
+    expect(nonMemberRes.status).toBe(403);
+
+    // Non-suppression webhook event (email.delivered) returns suppressed: 0
+    const deliveredBody = JSON.stringify({
+      type: 'email.delivered',
+      data: { to: ['member@archive.example.org'] },
+    });
+    const ts = String(Math.floor(hEmpty.clock.now().getTime() / 1000));
+    const svixId = 'msg_svix_delivered_1';
+    const svixSig = makeSvixSignature(WEBHOOK_SECRET, svixId, ts, deliveredBody);
+    const deliveredRes = await hEmpty.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/webhooks/resend`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'svix-id': svixId,
+          'svix-timestamp': ts,
+          'svix-signature': svixSig,
+        },
+        body: deliveredBody,
+      })
+    );
+    expect(deliveredRes.status).toBe(200);
+    expect((await deliveredRes.json()) as { suppressed: number }).toEqual({ ok: true, suppressed: 0 });
+  });
 });
