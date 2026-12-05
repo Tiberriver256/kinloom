@@ -72,6 +72,16 @@ export const FAMILYSEARCH_URL_POLICY: UrlSecurityPolicy = {
 export const FAMILYSEARCH_LIVING_WARNING =
   'Living person record detected. Never publish living people details (exact birth dates, portraits, addresses, or pronunciations) in public Kinloom archives or public repositories.';
 
+export const FAMILYSEARCH_MAX_BATCH_SIZE = 50;
+export const FAMILYSEARCH_RECORD_PRIVACY_EVENT_YEAR = 1945;
+export const FAMILYSEARCH_LIVING_BIRTH_WINDOW_YEARS = 105;
+
+export const FAMILYSEARCH_RECORD_PRIVACY_WARNING =
+  'Potentially living people may be named in this post-1945 or recent-birth record. Verify living status before storing or publishing non-principal household members or survivors in Kinloom archives.';
+
+export const FAMILYSEARCH_DOSSIER_PRIVACY_WARNING =
+  'Potentially living relatives detected in this dossier. Verify living status before storing or publishing non-principal relatives in Kinloom archives.';
+
 export interface FamilySearchErrorOptions {
   readonly exitCode?: number | undefined;
   readonly requiresInteractiveHuman?: boolean | undefined;
@@ -152,6 +162,12 @@ export interface FsRelatedPerson {
   readonly lifespan: string | null;
 }
 
+export interface FsSpouseSummary extends FsRelatedPerson {
+  readonly relationship: 'spouse';
+  readonly marriage_date: string | null;
+  readonly marriage_place: string | null;
+}
+
 export interface FsPersonResult {
   readonly ok: true;
   readonly pid: string;
@@ -164,7 +180,7 @@ export interface FsPersonResult {
   readonly death: { readonly date: string | null; readonly place: string | null };
   readonly facts: readonly FsFactSummary[];
   readonly parents: readonly FsRelatedPerson[];
-  readonly spouses: readonly FsRelatedPerson[];
+  readonly spouses: readonly FsSpouseSummary[];
   readonly children: readonly FsRelatedPerson[];
   readonly url: string;
   readonly transport: FamilySearchAuthMode;
@@ -239,6 +255,24 @@ export interface FsMemoriesResult {
   readonly transport: FamilySearchAuthMode;
 }
 
+export type FsMemoriesBatchItem =
+  | { readonly pid: string; readonly ok: true; readonly result: FsMemoriesResult }
+  | {
+      readonly pid: string;
+      readonly ok: false;
+      readonly error_code: FamilySearchErrorCode | 'UNKNOWN_ERROR';
+      readonly message: string;
+    };
+
+export interface FsMemoriesBatchResult {
+  readonly ok: boolean;
+  readonly batch: true;
+  readonly requested: number;
+  readonly succeeded: number;
+  readonly failed: number;
+  readonly results: readonly FsMemoriesBatchItem[];
+}
+
 export interface FsDownloadResult {
   readonly ok: true;
   readonly source_url: string;
@@ -282,6 +316,9 @@ export interface FsSearchHit {
   readonly birth_place: string | null;
   readonly death_date: string | null;
   readonly death_place: string | null;
+  readonly event_type: string | null;
+  readonly event_date: string | null;
+  readonly event_place: string | null;
   readonly collection_id: string | null;
   readonly collection_title: string | null;
   readonly ark: string | null;
@@ -340,10 +377,29 @@ export interface FsRecordResult {
   readonly relationships: readonly FsRecordRelationship[];
   readonly relationship_facts: readonly FsRecordRelationshipFact[];
   readonly record_fields: Readonly<Record<string, string>>;
+  readonly privacy_warning: string | null;
   readonly image_ark: string | null;
   readonly image_url: string | null;
   readonly url: string;
   readonly transport: FamilySearchAuthMode;
+}
+
+export type FsRecordBatchItem =
+  | { readonly target: string; readonly ok: true; readonly result: FsRecordResult }
+  | {
+      readonly target: string;
+      readonly ok: false;
+      readonly error_code: FamilySearchErrorCode | 'UNKNOWN_ERROR';
+      readonly message: string;
+    };
+
+export interface FsRecordBatchResult {
+  readonly ok: boolean;
+  readonly batch: true;
+  readonly requested: number;
+  readonly succeeded: number;
+  readonly failed: number;
+  readonly results: readonly FsRecordBatchItem[];
 }
 
 export interface FsCatalogParams {
@@ -415,6 +471,7 @@ export interface FsDossierResult {
   readonly pid: string;
   readonly living: boolean;
   readonly living_warning: string | null;
+  readonly privacy_warning: string | null;
   readonly person: FsPersonResult | null;
   readonly sources: FsSourcesResult | null;
   readonly ancestry: FsAncestryResult | null;
@@ -426,6 +483,7 @@ export interface FsDossierResult {
 export interface FamilySearchTransport {
   readonly mode: FamilySearchAuthMode;
   readonly env: FamilySearchEnv;
+  withSession?<T>(fn: () => Promise<T>): Promise<T>;
   verifyStatus(): Promise<FsStatusVerifyResult>;
   getPerson(pid: string): Promise<FsPersonResult>;
   getSources(pid: string, limit: number): Promise<FsSourcesResult>;

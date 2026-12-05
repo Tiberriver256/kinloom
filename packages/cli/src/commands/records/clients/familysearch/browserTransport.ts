@@ -785,7 +785,12 @@ export function createBrowserTransport(options: {
   const cdpTarget = options.cdpUrl ? parseCdpTarget(options.cdpUrl) : undefined;
   const storedCdpSetting = cdpTarget ? formatStoredCdpTarget(cdpTarget) : undefined;
 
+  let activeHandle: HeadedBrowserHandle | null = null;
+
   async function withAuthenticatedPage<T>(fn: (handle: HeadedBrowserHandle) => Promise<T>): Promise<T> {
+    if (activeHandle) {
+      return await fn(activeHandle);
+    }
     const handle = await acquireBrowserHandle({
       env,
       profileDir,
@@ -827,6 +832,20 @@ export function createBrowserTransport(options: {
   return {
     mode: 'browser',
     env,
+
+    async withSession<T>(fn: () => Promise<T>): Promise<T> {
+      if (activeHandle) {
+        return await fn();
+      }
+      return withAuthenticatedPage(async (handle) => {
+        activeHandle = handle;
+        try {
+          return await fn();
+        } finally {
+          activeHandle = null;
+        }
+      });
+    },
 
     async verifyStatus() {
       return withAuthenticatedPage(async (handle) => {
@@ -1088,9 +1107,10 @@ export function createBrowserTransport(options: {
     async getRecord(arkOrUrl: string) {
       const { ark, canonicalUrl } = parseArkOrUrl(arkOrUrl, env);
       const requestUrl = buildRecordRequestUrl(ark, endpoints.webOrigin);
+      const currentYear = new Date(ctx.nowMs()).getUTCFullYear();
       return withAuthenticatedPage(async (handle) => {
         const data = await fetchJsonViaBrowser(handle, requestUrl, GEDCOMX_JSON_ACCEPT);
-        return normalizeRecordResponse(data, ark, canonicalUrl, 'browser');
+        return normalizeRecordResponse(data, ark, canonicalUrl, 'browser', currentYear);
       });
     },
 

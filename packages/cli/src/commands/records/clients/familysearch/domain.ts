@@ -2,8 +2,12 @@ import { assertSafeUrl, looksLikeHtmlErrorPage, SsrfBlockedError } from '../../r
 import { collapseWhitespace } from '../../runtime/parse.js';
 import { detectBotChallengeHtml, isPlainRecord } from '../../runtime/primitives.js';
 import {
+  FAMILYSEARCH_DOSSIER_PRIVACY_WARNING,
   FAMILYSEARCH_ENDPOINTS,
+  FAMILYSEARCH_LIVING_BIRTH_WINDOW_YEARS,
   FAMILYSEARCH_LIVING_WARNING,
+  FAMILYSEARCH_RECORD_PRIVACY_EVENT_YEAR,
+  FAMILYSEARCH_RECORD_PRIVACY_WARNING,
   FAMILYSEARCH_URL_POLICY,
   type FamilySearchAuthMode,
   type FamilySearchEnv,
@@ -30,6 +34,7 @@ import {
   type FsSearchResult,
   type FsSourceItem,
   type FsSourcesResult,
+  type FsSpouseSummary,
 } from './types.js';
 
 const PID_RE = /^[A-Z0-9]{4}-[A-Z0-9]{3}$/;
@@ -292,6 +297,21 @@ export function parseArkOrUrl(
     ark: normalized,
     canonicalUrl: `${webOrigin}/${normalized}`,
   };
+}
+
+export function parseRecordTarget(
+  raw: string,
+  env: FamilySearchEnv = 'production'
+): { readonly ark: string; readonly canonicalUrl: string } {
+  const parsed = parseArkOrUrl(raw, env);
+  if (/^ark:\/61903\/3:1:/i.test(parsed.ark)) {
+    throw new FamilySearchError(
+      'INVALID_ARGUMENT',
+      `Cannot read record '${parsed.ark}': FamilySearch 3:1 ARKs are digitized record image viewer pages (record.image_url) that must be viewed in a browser. Pass a persona or record ARK (ark:/61903/1:1:... or ark:/61903/1:2:...).`,
+      { exitCode: 2 }
+    );
+  }
+  return parsed;
 }
 
 export function buildRecordRequestUrl(ark: string, origin: string): string {
@@ -1212,6 +1232,17 @@ export function normalizeCurrentUser(payload: unknown): FamilySearchUserSummary 
   };
 }
 
+function extractCoupleMarriage(rel: Record<string, unknown>): {
+  readonly date: string | null;
+  readonly place: string | null;
+} {
+  const facts = extractFacts(rel);
+  const marriageFacts = facts.filter((fact) => fact.type.toLowerCase() === 'marriage');
+  const date = marriageFacts.find((fact) => fact.date !== null)?.date ?? null;
+  const place = selectMostSpecificFactPlace(marriageFacts);
+  return { date, place };
+}
+
 export function normalizePersonResponse(
   payload: unknown,
   pid: string,
@@ -1253,13 +1284,13 @@ export function normalizePersonResponse(
   const death = extractVital(target, facts, 'death');
 
   const parentsMap = new Map<string, FsRelatedPerson>();
-  const spousesMap = new Map<string, FsRelatedPerson>();
+  const spousesMap = new Map<string, FsSpouseSummary>();
   const childrenMap = new Map<string, FsRelatedPerson>();
 
   const addRel = (
     map: Map<string, FsRelatedPerson>,
     relPid: string | null,
-    relationship: 'parent' | 'spouse' | 'child'
+    relationship: 'parent' | 'child'
   ): void => {
     if (!relPid || relPid === targetPid || map.has(relPid)) {
       return;
@@ -1271,6 +1302,34 @@ export function normalizePersonResponse(
       relationship,
       living: meta?.living ?? null,
       lifespan: meta?.lifespan ?? null,
+    });
+  };
+
+  const addSpouse = (
+    relPid: string | null,
+    marriage: { readonly date: string | null; readonly place: string | null }
+  ): void => {
+    if (!relPid || relPid === targetPid) {
+      return;
+    }
+    const existing = spousesMap.get(relPid);
+    if (existing) {
+      spousesMap.set(relPid, {
+        ...existing,
+        marriage_date: existing.marriage_date ?? marriage.date,
+        marriage_place: selectMoreSpecificPlace(existing.marriage_place, marriage.place),
+      });
+      return;
+    }
+    const meta = relativeMetaByPid.get(relPid);
+    spousesMap.set(relPid, {
+      pid: relPid,
+      name: meta?.name ?? null,
+      relationship: 'spouse',
+      living: meta?.living ?? null,
+      lifespan: meta?.lifespan ?? null,
+      marriage_date: marriage.date,
+      marriage_place: marriage.place,
     });
   };
 
@@ -1292,8 +1351,9 @@ export function normalizePersonResponse(
     const p1 = extractResourceId(rel['person1']);
     const p2 = extractResourceId(rel['person2']);
     if (type.includes('couple')) {
-      if (p1 === targetPid) addRel(spousesMap, p2, 'spouse');
-      if (p2 === targetPid) addRel(spousesMap, p1, 'spouse');
+      const marriage = extractCoupleMarriage(rel);
+      if (p1 === targetPid) addSpouse(p2, marriage);
+      if (p2 === targetPid) addSpouse(p1, marriage);
     } else if (type.includes('parentchild')) {
       if (p2 === targetPid) addRel(parentsMap, p1, 'parent');
       if (p1 === targetPid) addRel(childrenMap, p2, 'child');
@@ -1752,6 +1812,129 @@ function extractTreePidFromSearchHit(
   return null;
 }
 
+function extractCoverageEvent(sourceDescs: readonly Record<string, unknown>[]): {
+  readonly type: string | null;
+  readonly date: string | null;
+  readonly place: string | null;
+} | null {
+  for (const sd of sourceDescs) {
+    for (const cov of readRecordArray(sd['coverage'])) {
+      const temporal = readRecord(cov['temporal']);
+      const spatial = readRecord(cov['spatial']);
+      const date = temporal
+        ? (readNonEmptyString(temporal['original']) ??
+          extractFirstFieldText(temporal['fields'], 'Date') ??
+          readNonEmptyString(temporal['formal']))
+        : null;
+      const rawPlace = spatial
+        ? (readNonEmptyString(spatial['original']) ??
+          extractFirstFieldText(spatial['fields'], 'Place') ??
+          readNonEmptyString(spatial['description']))
+        : null;
+      const place = normalizePlaceText(rawPlace);
+      if (date !== null || place !== null) {
+        const rawRecordType = readNonEmptyString(cov['recordType']);
+        return {
+          type: rawRecordType ? shortFactType(rawRecordType) : null,
+          date,
+          place,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+function pickBestEventFact(facts: readonly FsFactSummary[]): FsFactSummary | null {
+  const withDetails = facts.filter((fact) => fact.date !== null || fact.place !== null);
+  if (withDetails.length === 0) {
+    return null;
+  }
+  return (
+    withDetails.find((fact) => fact.date !== null && fact.place !== null) ??
+    withDetails.find((fact) => fact.date !== null) ??
+    withDetails[0] ??
+    null
+  );
+}
+
+function extractPrimarySearchEvent(options: {
+  readonly primaryFacts: readonly FsFactSummary[];
+  readonly birth: { readonly date: string | null; readonly place: string | null };
+  readonly death: { readonly date: string | null; readonly place: string | null };
+  readonly gedcomx: Record<string, unknown> | null;
+  readonly sourceDescs: readonly Record<string, unknown>[];
+}): {
+  readonly type: string | null;
+  readonly date: string | null;
+  readonly place: string | null;
+} {
+  const { primaryFacts, birth, death, gedcomx, sourceDescs } = options;
+  const nonVitalPrimary = primaryFacts.filter((fact) => {
+    const lower = fact.type.toLowerCase();
+    return lower !== 'birth' && lower !== 'death';
+  });
+  const bestPrimaryEvent = pickBestEventFact(nonVitalPrimary);
+  if (bestPrimaryEvent) {
+    return {
+      type: bestPrimaryEvent.type,
+      date: bestPrimaryEvent.date,
+      place: bestPrimaryEvent.place,
+    };
+  }
+
+  if (gedcomx) {
+    const relFacts: FsFactSummary[] = [];
+    for (const rel of readRecordArray(gedcomx['relationships'])) {
+      relFacts.push(...extractFacts(rel));
+    }
+    const bestRelEvent = pickBestEventFact(relFacts);
+    if (bestRelEvent) {
+      return {
+        type: bestRelEvent.type,
+        date: bestRelEvent.date,
+        place: bestRelEvent.place,
+      };
+    }
+  }
+
+  const coverageEvent = extractCoverageEvent(sourceDescs);
+  const coverageTypeLower = coverageEvent?.type?.toLowerCase() ?? null;
+  if (
+    coverageEvent &&
+    coverageTypeLower !== null &&
+    coverageTypeLower !== 'birth' &&
+    coverageTypeLower !== 'death'
+  ) {
+    return coverageEvent;
+  }
+
+  const deathFact = pickBestEventFact(primaryFacts.filter((f) => f.type.toLowerCase() === 'death'));
+  const birthFact = pickBestEventFact(primaryFacts.filter((f) => f.type.toLowerCase() === 'birth'));
+
+  if (coverageTypeLower === 'birth' && (birth.date !== null || birth.place !== null)) {
+    return { type: 'Birth', date: birth.date, place: birth.place };
+  }
+  if (deathFact || death.date !== null || death.place !== null) {
+    return {
+      type: 'Death',
+      date: death.date ?? deathFact?.date ?? null,
+      place: selectMoreSpecificPlace(death.place, deathFact?.place ?? null),
+    };
+  }
+  if (birthFact || birth.date !== null || birth.place !== null) {
+    return {
+      type: 'Birth',
+      date: birth.date ?? birthFact?.date ?? null,
+      place: selectMoreSpecificPlace(birth.place, birthFact?.place ?? null),
+    };
+  }
+  if (coverageEvent) {
+    return coverageEvent;
+  }
+  return { type: null, date: null, place: null };
+}
+
 export function normalizeSearchResponse(
   payload: unknown,
   params: FsSearchParams,
@@ -1850,6 +2033,14 @@ export function normalizeSearchResponse(
       }
     }
 
+    const primaryEvent = extractPrimarySearchEvent({
+      primaryFacts: facts,
+      birth,
+      death,
+      gedcomx,
+      sourceDescs,
+    });
+
     const snippet =
       params.scope === 'tree'
         ? buildTreeSearchSnippet(primary, birth, death, title, citation)
@@ -1868,6 +2059,9 @@ export function normalizeSearchResponse(
       birth_place: birth.place,
       death_date: death.date,
       death_place: death.place,
+      event_type: primaryEvent.type,
+      event_date: primaryEvent.date,
+      event_place: primaryEvent.place,
       collection_id: collectionId,
       collection_title: collectionTitle,
       ark: canonicalArk,
@@ -1908,11 +2102,157 @@ function extractRecordPersonRefId(ref: unknown): string | null {
   return slashIdx === -1 ? resource : resource.slice(slashIdx + 1) || null;
 }
 
+const RECORD_EVENT_FIELD_KEY_RE =
+  /(?:^|_)(?:event|census|obituary|residence|marriage|death|burial|record)(?:_?(?:date|year))$/i;
+const RECORD_BIRTH_FIELD_KEY_RE = /(?:^|_)(?:birth|bir)(?:_?(?:date|year))(?:_alt_orig)?$/i;
+const YEAR_RANGE_RE = /\b(?:1\d{3}|20\d{2})\s*[-–]\s*(?:1\d{3}|20\d{2})\b/g;
+
+function extractPlausibleYears(text: string | null, maxPlausibleYear: number): number[] {
+  if (!text) {
+    return [];
+  }
+  const years: number[] = [];
+  const regex = /\b(1\d{3}|20\d{2})\b/g;
+  for (const match of text.matchAll(regex)) {
+    const rawYear = match[1];
+    if (!rawYear) {
+      continue;
+    }
+    const parsed = Number.parseInt(rawYear, 10);
+    if (parsed >= 1000 && parsed <= maxPlausibleYear) {
+      years.push(parsed);
+    }
+  }
+  return years;
+}
+
+export function computeRecordPrivacyWarning(options: {
+  readonly title: string | null;
+  readonly collectionTitle: string | null;
+  readonly persons: readonly FsRecordPerson[];
+  readonly principalIndex: number;
+  readonly relationshipFacts: readonly FsRecordRelationshipFact[];
+  readonly recordFields: Readonly<Record<string, string>>;
+  readonly coverageDates: readonly string[];
+  readonly currentYear?: number | undefined;
+}): string | null {
+  const currentYear = options.currentYear ?? new Date().getUTCFullYear();
+  const maxPlausibleYear = currentYear + 1;
+  const livingBirthCutoffYear = currentYear - FAMILYSEARCH_LIVING_BIRTH_WINDOW_YEARS;
+
+  const hasRecentEventYear = (text: string | null): boolean =>
+    extractPlausibleYears(text, maxPlausibleYear).some(
+      (year) => year >= FAMILYSEARCH_RECORD_PRIVACY_EVENT_YEAR
+    );
+
+  for (const person of options.persons) {
+    for (const fact of person.facts) {
+      if (fact.type.toLowerCase() !== 'birth' && hasRecentEventYear(fact.date)) {
+        return FAMILYSEARCH_RECORD_PRIVACY_WARNING;
+      }
+    }
+  }
+
+  for (const relFact of options.relationshipFacts) {
+    if (hasRecentEventYear(relFact.date)) {
+      return FAMILYSEARCH_RECORD_PRIVACY_WARNING;
+    }
+  }
+
+  for (const covDate of options.coverageDates) {
+    if (hasRecentEventYear(covDate)) {
+      return FAMILYSEARCH_RECORD_PRIVACY_WARNING;
+    }
+  }
+
+  for (const [key, value] of Object.entries(options.recordFields)) {
+    if (RECORD_EVENT_FIELD_KEY_RE.test(key) && hasRecentEventYear(value)) {
+      return FAMILYSEARCH_RECORD_PRIVACY_WARNING;
+    }
+  }
+
+  for (const heading of [options.title, options.collectionTitle]) {
+    if (heading && /\bcensus\b/i.test(heading)) {
+      const withoutRanges = heading.replace(YEAR_RANGE_RE, ' ');
+      if (hasRecentEventYear(withoutRanges)) {
+        return FAMILYSEARCH_RECORD_PRIVACY_WARNING;
+      }
+    }
+  }
+
+  for (let i = 0; i < options.persons.length; i += 1) {
+    if (i === options.principalIndex) {
+      continue;
+    }
+    const person = options.persons[i];
+    if (!person) {
+      continue;
+    }
+    for (const fact of person.facts) {
+      if (
+        fact.type.toLowerCase() === 'birth' &&
+        extractPlausibleYears(fact.date, maxPlausibleYear).some((year) => year >= livingBirthCutoffYear)
+      ) {
+        return FAMILYSEARCH_RECORD_PRIVACY_WARNING;
+      }
+    }
+    for (const [key, value] of Object.entries(person.indexed_fields)) {
+      if (
+        RECORD_BIRTH_FIELD_KEY_RE.test(key) &&
+        extractPlausibleYears(value, maxPlausibleYear).some((year) => year >= livingBirthCutoffYear)
+      ) {
+        return FAMILYSEARCH_RECORD_PRIVACY_WARNING;
+      }
+    }
+  }
+
+  return null;
+}
+
+export function computeDossierPrivacyWarning(options: {
+  readonly person: FsPersonResult | null;
+  readonly ancestry: FsAncestryResult | null;
+  readonly currentYear?: number | undefined;
+}): string | null {
+  if (options.person?.living || options.ancestry?.contains_living) {
+    return FAMILYSEARCH_LIVING_WARNING;
+  }
+  const person = options.person;
+  if (!person) {
+    return null;
+  }
+  const currentYear = options.currentYear ?? new Date().getUTCFullYear();
+  const maxPlausibleYear = currentYear + 1;
+  const livingBirthCutoffYear = currentYear - FAMILYSEARCH_LIVING_BIRTH_WINDOW_YEARS;
+  const relatives: readonly FsRelatedPerson[] = [...person.parents, ...person.spouses, ...person.children];
+  for (const rel of relatives) {
+    if (rel.living === true) {
+      return FAMILYSEARCH_DOSSIER_PRIVACY_WARNING;
+    }
+    if (rel.lifespan) {
+      if (/\bliving\b/i.test(rel.lifespan)) {
+        return FAMILYSEARCH_DOSSIER_PRIVACY_WARNING;
+      }
+      if (rel.living !== false) {
+        const match = /^\s*(1\d{3}|20\d{2})\s*[-–]\s*$/.exec(rel.lifespan);
+        if (match?.[1]) {
+          const birthYear = Number.parseInt(match[1], 10);
+          if (birthYear >= livingBirthCutoffYear && birthYear <= maxPlausibleYear) {
+            return FAMILYSEARCH_DOSSIER_PRIVACY_WARNING;
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
+
 export function normalizeRecordResponse(
   payload: unknown,
   ark: string,
   canonicalUrl: string,
-  transport: FamilySearchAuthMode
+  transport: FamilySearchAuthMode,
+  currentYear?: number
 ): FsRecordResult {
   const root = readRecord(payload);
   if (!root) {
@@ -2114,6 +2454,32 @@ export function normalizeRecordResponse(
     }
   }
 
+  const coverageDates: string[] = [];
+  for (const desc of descriptions) {
+    for (const cov of readRecordArray(desc['coverage'])) {
+      const temporal = readRecord(cov['temporal']);
+      const covDate = temporal
+        ? (readNonEmptyString(temporal['original']) ??
+          extractFirstFieldText(temporal['fields'], 'Date') ??
+          readNonEmptyString(temporal['formal']))
+        : null;
+      if (covDate) {
+        coverageDates.push(covDate);
+      }
+    }
+  }
+
+  const privacyWarning = computeRecordPrivacyWarning({
+    title: resolvedTitle,
+    collectionTitle,
+    persons,
+    principalIndex: principalIdx,
+    relationshipFacts,
+    recordFields,
+    coverageDates,
+    currentYear,
+  });
+
   return {
     ok: true,
     ark,
@@ -2128,6 +2494,7 @@ export function normalizeRecordResponse(
     relationships,
     relationship_facts: relationshipFacts,
     record_fields: recordFields,
+    privacy_warning: privacyWarning,
     image_ark: imageArk,
     image_url: imageUrl,
     url: canonicalUrl,
@@ -2542,23 +2909,62 @@ function extractServiceFacts(container: Record<string, unknown>): FsFactSummary[
   return facts;
 }
 
-function addServiceRelatedPerson(
-  map: Map<string, FsRelatedPerson>,
+function extractServiceMarriage(container: Record<string, unknown>): {
+  readonly date: string | null;
+  readonly place: string | null;
+} {
+  const facts = extractServiceFacts(container);
+  const marriageFacts = facts.filter((fact) => fact.type.toLowerCase() === 'marriage');
+  let date = marriageFacts.find((fact) => fact.date !== null)?.date ?? null;
+  let place = selectMostSpecificFactPlace(marriageFacts);
+
+  for (const candidateKey of ['marriage', 'marriageEvent', 'marriageFact', 'event'] as const) {
+    const node = readRecord(container[candidateKey]);
+    if (!node) {
+      continue;
+    }
+    const nodeType = (readNonEmptyString(node['type']) ?? '').toLowerCase();
+    if (candidateKey === 'event' && nodeType && !nodeType.includes('marriage')) {
+      continue;
+    }
+    const details = readRecord(node['details']) ?? node;
+    const nodeDate =
+      readFlexibleText(details['date'], DATE_TEXT_KEYS) ?? readNonEmptyString(details['dateText']);
+    const nodePlace = normalizePlaceText(
+      readFlexibleText(details['place'], PLACE_TEXT_KEYS) ?? readNonEmptyString(details['placeText'])
+    );
+    date = date ?? nodeDate;
+    place = selectMoreSpecificPlace(place, nodePlace);
+  }
+
+  const directDate = readFlexibleText(container['marriageDate'], DATE_TEXT_KEYS);
+  const directPlace = normalizePlaceText(readFlexibleText(container['marriagePlace'], PLACE_TEXT_KEYS));
+  return {
+    date: date ?? directDate,
+    place: selectMoreSpecificPlace(place, directPlace),
+  };
+}
+
+function parseServiceRelativeMeta(
   raw: unknown,
-  targetPid: string,
-  relationship: 'parent' | 'spouse' | 'child'
-): void {
+  targetPid: string
+): {
+  readonly pid: string;
+  readonly name: string | null;
+  readonly living: boolean | null;
+  readonly lifespan: string | null;
+} | null {
   const rec = readRecord(raw);
   if (!rec) {
-    return;
+    return null;
   }
   const relPid = (
     readNonEmptyString(rec['id']) ??
     readNonEmptyString(rec['personId']) ??
     extractResourceId(rec)
   )?.toUpperCase();
-  if (!relPid || relPid === targetPid || map.has(relPid)) {
-    return;
+  if (!relPid || relPid === targetPid) {
+    return null;
   }
   const extractedName = extractServicePersonName(rec);
   const details = readRecord(rec['details']) ?? rec;
@@ -2579,12 +2985,54 @@ function addServiceRelatedPerson(
     readNonEmptyString(details['lifeSpan']) ??
     readNonEmptyString(details['lifespan']) ??
     (display ? readNonEmptyString(display['lifespan']) : null);
-  map.set(relPid, {
+  return {
     pid: relPid,
     name: extractedName === '(unknown name)' ? null : extractedName,
-    relationship,
     living,
     lifespan,
+  };
+}
+
+function addServiceSpouse(
+  map: Map<string, FsSpouseSummary>,
+  raw: unknown,
+  targetPid: string,
+  marriage: { readonly date: string | null; readonly place: string | null }
+): void {
+  const meta = parseServiceRelativeMeta(raw, targetPid);
+  if (!meta) {
+    return;
+  }
+  const existing = map.get(meta.pid);
+  if (existing) {
+    map.set(meta.pid, {
+      ...existing,
+      marriage_date: existing.marriage_date ?? marriage.date,
+      marriage_place: selectMoreSpecificPlace(existing.marriage_place, marriage.place),
+    });
+    return;
+  }
+  map.set(meta.pid, {
+    ...meta,
+    relationship: 'spouse',
+    marriage_date: marriage.date,
+    marriage_place: marriage.place,
+  });
+}
+
+function addServiceRelatedPerson(
+  map: Map<string, FsRelatedPerson>,
+  raw: unknown,
+  targetPid: string,
+  relationship: 'parent' | 'child'
+): void {
+  const meta = parseServiceRelativeMeta(raw, targetPid);
+  if (!meta || map.has(meta.pid)) {
+    return;
+  }
+  map.set(meta.pid, {
+    ...meta,
+    relationship,
   });
 }
 
@@ -2678,7 +3126,7 @@ export function normalizeServicePersonResponse(
   };
 
   const parentsMap = new Map<string, FsRelatedPerson>();
-  const spousesMap = new Map<string, FsRelatedPerson>();
+  const spousesMap = new Map<string, FsSpouseSummary>();
   const childrenMap = new Map<string, FsRelatedPerson>();
 
   for (const item of [...readRecordArray(data['parents']), ...readRecordArray(data['familiesAsChild'])]) {
@@ -2705,16 +3153,17 @@ export function normalizeServicePersonResponse(
     ...readRecordArray(data['familiesAsParent']),
     ...readRecordArray(data['families']),
   ]) {
+    const marriage = extractServiceMarriage(item);
     const partnerKeys = ['spouse', 'husband', 'wife', 'parent1', 'parent2'] as const;
     let foundPartner = false;
     for (const key of partnerKeys) {
       if (item[key]) {
-        addServiceRelatedPerson(spousesMap, item[key], targetPid, 'spouse');
+        addServiceSpouse(spousesMap, item[key], targetPid, marriage);
         foundPartner = true;
       }
     }
     if (!foundPartner) {
-      addServiceRelatedPerson(spousesMap, item, targetPid, 'spouse');
+      addServiceSpouse(spousesMap, item, targetPid, marriage);
     }
     for (const child of readRecordArray(item['children'])) {
       addServiceRelatedPerson(childrenMap, child, targetPid, 'child');

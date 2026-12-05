@@ -19,6 +19,8 @@ import {
   buildRecordRequestUrl,
   buildSearchQueryParams,
   buildSearchWebUrl,
+  computeDossierPrivacyWarning,
+  computeRecordPrivacyWarning,
   createFamilySearchCommand,
   DEFAULT_CDP_CONNECT_TIMEOUT_MS,
   defaultHeadedBrowserFactory,
@@ -28,7 +30,10 @@ import {
   detectFamilySearchLoginRedirect,
   extractArtifactUrlFromMemoryPayload,
   extractMarcTitleAuthor,
+  FAMILYSEARCH_DOSSIER_PRIVACY_WARNING,
   FAMILYSEARCH_LIVING_WARNING,
+  FAMILYSEARCH_MAX_BATCH_SIZE,
+  FAMILYSEARCH_RECORD_PRIVACY_WARNING,
   FamilySearchError,
   type FamilySearchOverrides,
   getDefaultDevToolsActivePortPaths,
@@ -56,6 +61,7 @@ import {
   type PlaywrightHeadedModule,
   parseArkOrUrl,
   parseMemoryDownloadTarget,
+  parseRecordTarget,
   parseYearOrRange,
   redactFamilySearchSecrets,
   resolveBrowserProfileDir,
@@ -2042,7 +2048,15 @@ describe('text output formatting, edge cases, and error branches across OAuth, b
         'oauth'
       ).spouses
     ).toEqual([
-      { pid: 'L7XY-890', name: 'Clara Vance', relationship: 'spouse', living: null, lifespan: null },
+      {
+        pid: 'L7XY-890',
+        name: 'Clara Vance',
+        relationship: 'spouse',
+        living: null,
+        lifespan: null,
+        marriage_date: null,
+        marriage_place: null,
+      },
     ]);
     expect(
       normalizeSourcesResponse(
@@ -6289,6 +6303,8 @@ describe('Dogfood #3 live defect fixes & invariants', () => {
         relationship: 'spouse',
         living: false,
         lifespan: '1861-1940',
+        marriage_date: null,
+        marriage_place: null,
       },
     ]);
     expect(normalized.children).toEqual([
@@ -7678,6 +7694,1313 @@ describe('Dogfood #4 final polish fixes & invariants', () => {
         let caught: unknown;
         try {
           parseMemoryDownloadTarget(raw);
+        } catch (err: unknown) {
+          caught = err;
+        }
+        expect(caught).toBeInstanceOf(FamilySearchError);
+        expect((caught as FamilySearchError).errorCode).toBe('INVALID_ARGUMENT');
+        expect((caught as FamilySearchError).exitCode).toBe(2);
+      })
+    );
+  });
+});
+
+describe('Wave 2–3 performance and schema optimizations', () => {
+  it('batches record <ARK...> and memories <PID...> over one warm browser handle, keeps 1-arg output unchanged, and handles partial 404/401 errors', async () => {
+    const tmpDir = makeTempDir('kinloom-fs-batch-');
+    const env: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_CDP_URL: 'http://127.0.0.1:9222',
+    };
+
+    let factoryCalls = 0;
+    let closeCalls = 0;
+    const fetchedUrls: string[] = [];
+
+    const mkRecordBody = (id: string, name: string, year: string) =>
+      JSON.stringify({
+        description: `#sd_${id}`,
+        sourceDescriptions: [
+          {
+            id: `sd_${id}`,
+            titles: [{ value: `${name}, United States Census, ${year}` }],
+          },
+        ],
+        persons: [
+          {
+            id: `p_${id}`,
+            principal: true,
+            names: [{ nameForms: [{ fullText: name }] }],
+            facts: [
+              { type: 'http://gedcomx.org/Census', date: { original: year }, place: { original: 'Ohio' } },
+            ],
+          },
+        ],
+      });
+
+    const mkMemoriesBody = (pid: string, memId: string, title: string) =>
+      JSON.stringify({
+        sourceDescriptions: [
+          {
+            id: memId,
+            mediaType: 'image/jpeg',
+            about: `https://familysearch.org/patron/v2/TH-1/${pid}-${memId}.jpg`,
+            titles: [{ value: title }],
+          },
+        ],
+      });
+
+    const handler = createFamilySearchCommand({
+      browserFactory: async () => {
+        factoryCalls += 1;
+        return {
+          kind: 'cdp',
+          cdpUrl: 'http://127.0.0.1:9222',
+          async goto(url) {
+            return { url, html: '<html><body>ok</body></html>' };
+          },
+          async currentState() {
+            return {
+              url: 'https://www.familysearch.org/tree/overview',
+              html: '<html><body>ok</body></html>',
+            };
+          },
+          async fetchInContext(url) {
+            fetchedUrls.push(url);
+            if (url.endsWith('/personas/ABCD-1111')) {
+              return {
+                status: 200,
+                url,
+                contentType: 'application/x-gedcomx-v1+json',
+                bodyBase64: Buffer.from(mkRecordBody('1111', 'Sidney Jones', '1910')).toString('base64'),
+              };
+            }
+            if (url.endsWith('/personas/ABCD-2222')) {
+              return {
+                status: 200,
+                url,
+                contentType: 'application/x-gedcomx-v1+json',
+                bodyBase64: Buffer.from(mkRecordBody('2222', 'Zhang Wei', '1920')).toString('base64'),
+              };
+            }
+            if (url.endsWith('/personas/MISS-4040')) {
+              return {
+                status: 404,
+                url,
+                contentType: 'text/plain',
+                bodyBase64: Buffer.from('Not Found').toString('base64'),
+              };
+            }
+            if (url.endsWith('/personas/LOCK-4010')) {
+              return {
+                status: 401,
+                url,
+                contentType: 'text/plain',
+                bodyBase64: Buffer.from('Unauthorized partner collection').toString('base64'),
+              };
+            }
+            if (url.endsWith('/personas/WAF-4030')) {
+              return {
+                status: 403,
+                url,
+                contentType: 'text/html',
+                bodyBase64: Buffer.from(
+                  '<html><title>Pardon Our Interruption</title><body>Incapsula incident ID</body></html>'
+                ).toString('base64'),
+              };
+            }
+            if (url.includes('/persons/TEST-111/memories')) {
+              return {
+                status: 200,
+                url,
+                contentType: 'application/x-gedcomx-v1+json',
+                bodyBase64: Buffer.from(mkMemoriesBody('TEST-111', 'mem-1', 'Portrait A')).toString('base64'),
+              };
+            }
+            if (url.includes('/persons/TEST-222/memories')) {
+              return {
+                status: 200,
+                url,
+                contentType: 'application/x-gedcomx-v1+json',
+                bodyBase64: Buffer.from(mkMemoriesBody('TEST-222', 'mem-2', 'Portrait B')).toString('base64'),
+              };
+            }
+            if (url.includes('/persons/MISS-404/memories')) {
+              return {
+                status: 404,
+                url,
+                contentType: 'text/plain',
+                bodyBase64: Buffer.from('Not Found').toString('base64'),
+              };
+            }
+            return {
+              status: 404,
+              url,
+              contentType: 'text/plain',
+              bodyBase64: Buffer.from('Not Found').toString('base64'),
+            };
+          },
+          async close() {
+            closeCalls += 1;
+          },
+        };
+      },
+    });
+
+    // 1. Single-target record keeps exact backward-compatible JSON shape (no batch envelope).
+    const singleRecCap = makeTestContext({ env });
+    const singleRecRes = await handler(['record', 'ark:/61903/1:1:ABCD-1111', '--json'], singleRecCap.ctx);
+    expect(singleRecRes.exitCode).toBe(0);
+    const singleRecJson = JSON.parse(singleRecCap.stdout.join('\n')) as Record<string, unknown>;
+    expect(singleRecJson['batch']).toBeUndefined();
+    expect(singleRecJson['ark']).toBe('ark:/61903/1:1:ABCD-1111');
+    expect(singleRecJson['privacy_warning']).toBeNull();
+
+    // 2. Multi-ARK record batch acquires browser handle ONCE and preserves healthy records alongside 404 and 401 failures.
+    factoryCalls = 0;
+    closeCalls = 0;
+    fetchedUrls.length = 0;
+    const batchRecCap = makeTestContext({ env });
+    const batchRecRes = await handler(
+      [
+        'record',
+        'ark:/61903/1:1:ABCD-1111',
+        'ark:/61903/1:1:MISS-4040',
+        'ark:/61903/1:1:LOCK-4010',
+        'https://www.familysearch.org/ark:/61903/1:1:ABCD-2222',
+        '--json',
+      ],
+      batchRecCap.ctx
+    );
+    expect(batchRecRes.exitCode).toBe(0);
+    expect(factoryCalls).toBe(1);
+    expect(closeCalls).toBe(1);
+    const batchRecJson = JSON.parse(batchRecCap.stdout.join('\n')) as {
+      ok: boolean;
+      batch: true;
+      requested: number;
+      succeeded: number;
+      failed: number;
+      results: Array<
+        | { target: string; ok: true; result: { ark: string; principal: { name: string } } }
+        | { target: string; ok: false; error_code: string; message: string }
+      >;
+    };
+    expect(batchRecJson.ok).toBe(true);
+    expect(batchRecJson.batch).toBe(true);
+    expect(batchRecJson.requested).toBe(4);
+    expect(batchRecJson.succeeded).toBe(2);
+    expect(batchRecJson.failed).toBe(2);
+    expect(batchRecJson.results[0]).toMatchObject({
+      target: 'ark:/61903/1:1:ABCD-1111',
+      ok: true,
+      result: { ark: 'ark:/61903/1:1:ABCD-1111', principal: { name: 'Sidney Jones' } },
+    });
+    expect(batchRecJson.results[1]).toMatchObject({
+      target: 'ark:/61903/1:1:MISS-4040',
+      ok: false,
+      error_code: 'NOT_FOUND',
+    });
+    expect(batchRecJson.results[2]).toMatchObject({
+      target: 'ark:/61903/1:1:LOCK-4010',
+      ok: false,
+      error_code: 'SESSION_EXPIRED',
+    });
+    expect(batchRecJson.results[3]).toMatchObject({
+      target: 'ark:/61903/1:1:ABCD-2222',
+      ok: true,
+      result: { ark: 'ark:/61903/1:1:ABCD-2222', principal: { name: 'Zhang Wei' } },
+    });
+
+    // 3. Plain-text output for record batch renders summary, healthy record, and error line.
+    const batchRecTextCap = makeTestContext({ env });
+    const batchRecTextRes = await handler(
+      ['record', 'ark:/61903/1:1:ABCD-1111', 'ark:/61903/1:1:MISS-4040'],
+      batchRecTextCap.ctx
+    );
+    expect(batchRecTextRes.exitCode).toBe(0);
+    const batchRecText = batchRecTextCap.stdout.join('\n');
+    expect(batchRecText).toContain('Record batch: 1/2 succeeded (1 failed)');
+    expect(batchRecText).toContain('Sidney Jones, United States Census, 1910 [ark:/61903/1:1:ABCD-1111]');
+    expect(batchRecText).toContain('Record ark:/61903/1:1:MISS-4040: ERROR [NOT_FOUND]');
+
+    // 4. All-failed record batch returns exitCode 1 and ok: false.
+    const allFailRecCap = makeTestContext({ env });
+    const allFailRecRes = await handler(
+      ['record', 'ark:/61903/1:1:MISS-4040', 'ark:/61903/1:1:LOCK-4010', '--json'],
+      allFailRecCap.ctx
+    );
+    expect(allFailRecRes.exitCode).toBe(1);
+    expect(JSON.parse(allFailRecCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      batch: true,
+      requested: 2,
+      succeeded: 0,
+      failed: 2,
+    });
+
+    // 5. --no-continue-on-error fails fast without fetching targets after the first error.
+    fetchedUrls.length = 0;
+    const failFastRecCap = makeTestContext({ env });
+    const failFastRecRes = await handler(
+      ['record', 'ark:/61903/1:1:MISS-4040', 'ark:/61903/1:1:ABCD-1111', '--no-continue-on-error', '--json'],
+      failFastRecCap.ctx
+    );
+    expect(failFastRecRes.exitCode).toBe(1);
+    expect(JSON.parse(failFastRecCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'NOT_FOUND',
+    });
+    expect(fetchedUrls.some((u) => u.includes('ABCD-1111'))).toBe(false);
+
+    // 6. ANTI_BOT_CHALLENGE always aborts the batch immediately even with --continue-on-error.
+    fetchedUrls.length = 0;
+    const wafBatchCap = makeTestContext({ env });
+    const wafBatchRes = await handler(
+      ['record', 'ark:/61903/1:1:WAF-4030', 'ark:/61903/1:1:ABCD-1111', '--continue-on-error', '--json'],
+      wafBatchCap.ctx
+    );
+    expect(wafBatchRes.exitCode).toBe(1);
+    expect(JSON.parse(wafBatchCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'ANTI_BOT_CHALLENGE',
+    });
+    expect(fetchedUrls.some((u) => u.includes('ABCD-1111'))).toBe(false);
+
+    // 7. Single-PID memories keeps exact backward-compatible JSON shape; multi-PID memories acquires handle ONCE.
+    const singleMemCap = makeTestContext({ env });
+    const singleMemRes = await handler(['memories', 'TEST-111', '--json'], singleMemCap.ctx);
+    expect(singleMemRes.exitCode).toBe(0);
+    const singleMemJson = JSON.parse(singleMemCap.stdout.join('\n')) as Record<string, unknown>;
+    expect(singleMemJson['batch']).toBeUndefined();
+    expect(singleMemJson['pid']).toBe('TEST-111');
+
+    factoryCalls = 0;
+    closeCalls = 0;
+    const batchMemCap = makeTestContext({ env });
+    const batchMemRes = await handler(
+      ['memories', 'test-111', 'MISS-404', 'TEST-222', '--json'],
+      batchMemCap.ctx
+    );
+    expect(batchMemRes.exitCode).toBe(0);
+    expect(factoryCalls).toBe(1);
+    expect(closeCalls).toBe(1);
+    const batchMemJson = JSON.parse(batchMemCap.stdout.join('\n')) as {
+      ok: boolean;
+      batch: true;
+      requested: number;
+      succeeded: number;
+      failed: number;
+      results: Array<
+        | { pid: string; ok: true; result: { pid: string; total: number } }
+        | { pid: string; ok: false; error_code: string; message: string }
+      >;
+    };
+    expect(batchMemJson).toMatchObject({
+      ok: true,
+      batch: true,
+      requested: 3,
+      succeeded: 2,
+      failed: 1,
+    });
+    expect(batchMemJson.results[0]).toMatchObject({ pid: 'TEST-111', ok: true, result: { total: 1 } });
+    expect(batchMemJson.results[1]).toMatchObject({ pid: 'MISS-404', ok: false, error_code: 'NOT_FOUND' });
+    expect(batchMemJson.results[2]).toMatchObject({ pid: 'TEST-222', ok: true, result: { total: 1 } });
+
+    // Plain-text output for memories batch + fail-fast --no-continue-on-error on memories.
+    const batchMemTextCap = makeTestContext({ env });
+    const batchMemTextRes = await handler(['memories', 'TEST-111', 'MISS-404'], batchMemTextCap.ctx);
+    expect(batchMemTextRes.exitCode).toBe(0);
+    expect(batchMemTextCap.stdout.join('\n')).toContain('Memories batch: 1/2 succeeded (1 failed)');
+    expect(batchMemTextCap.stdout.join('\n')).toContain('Memories for MISS-404: ERROR [NOT_FOUND]');
+
+    const failFastMemCap = makeTestContext({ env });
+    const failFastMemRes = await handler(
+      ['memories', 'MISS-404', 'TEST-111', '--no-continue-on-error', '--json'],
+      failFastMemCap.ctx
+    );
+    expect(failFastMemRes.exitCode).toBe(1);
+    expect(JSON.parse(failFastMemCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'NOT_FOUND',
+    });
+
+    // 8. Upfront validation rejects 3:1 image viewer ARKs, invalid PIDs, and >50 targets with ZERO network calls.
+    factoryCalls = 0;
+    const viewerArkCap = makeTestContext({ env });
+    const viewerArkRes = await handler(
+      ['record', 'ark:/61903/1:1:ABCD-1111', 'ark:/61903/3:1:33SQ-G999-111', '--json'],
+      viewerArkCap.ctx
+    );
+    expect(viewerArkRes.exitCode).toBe(2);
+    expect(factoryCalls).toBe(0);
+    expect(JSON.parse(viewerArkCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'INVALID_ARGUMENT',
+    });
+
+    const badPidCap = makeTestContext({ env });
+    const badPidRes = await handler(['memories', 'TEST-111', 'not-a-pid', '--json'], badPidCap.ctx);
+    expect(badPidRes.exitCode).toBe(2);
+    expect(factoryCalls).toBe(0);
+    expect(JSON.parse(badPidCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'INVALID_IDENTIFIER',
+    });
+
+    const tooManyArks = Array.from(
+      { length: FAMILYSEARCH_MAX_BATCH_SIZE + 1 },
+      (_, idx) => `ark:/61903/1:1:ABCD-${String(1000 + idx)}`
+    );
+    const overCapRec = makeTestContext({ env });
+    const overCapRecRes = await handler(['record', ...tooManyArks, '--json'], overCapRec.ctx);
+    expect(overCapRecRes.exitCode).toBe(2);
+    expect(factoryCalls).toBe(0);
+    expect(JSON.parse(overCapRec.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'INVALID_ARGUMENT',
+    });
+
+    const tooManyPids = Array.from(
+      { length: FAMILYSEARCH_MAX_BATCH_SIZE + 1 },
+      (_, idx) => `AB${String(10 + Math.floor(idx / 10))}-${String(100 + idx)}`
+    );
+    const overCapMem = makeTestContext({ env });
+    const overCapMemRes = await handler(['memories', ...tooManyPids, '--json'], overCapMem.ctx);
+    expect(overCapMemRes.exitCode).toBe(2);
+    expect(factoryCalls).toBe(0);
+    expect(JSON.parse(overCapMem.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'INVALID_ARGUMENT',
+    });
+
+    // 9. OAuth transport batch works cleanly through withSession as well.
+    const oauthEnv: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'tok_batch_oauth',
+    };
+    const oauthFetch = async (input: string | URL): Promise<Response> => {
+      const url = String(input);
+      if (url.includes('ABCD-1111')) {
+        return new Response(mkRecordBody('1111', 'Sidney Jones', '1910'), {
+          status: 200,
+          headers: { 'content-type': 'application/x-gedcomx-v1+json' },
+        });
+      }
+      if (url.includes('ABCD-2222')) {
+        return new Response(mkRecordBody('2222', 'Zhang Wei', '1920'), {
+          status: 200,
+          headers: { 'content-type': 'application/x-gedcomx-v1+json' },
+        });
+      }
+      return new Response('Not Found', { status: 404 });
+    };
+    const oauthBatchCap = makeTestContext({ env: oauthEnv, fetchHandler: oauthFetch });
+    const oauthBatchRes = await runFamilySearchCommand(
+      ['record', 'ark:/61903/1:1:ABCD-1111', 'ark:/61903/1:1:ABCD-2222', '--json'],
+      oauthBatchCap.ctx
+    );
+    expect(oauthBatchRes.exitCode).toBe(0);
+    expect(JSON.parse(oauthBatchCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      batch: true,
+      requested: 2,
+      succeeded: 2,
+      failed: 0,
+    });
+  });
+
+  it('surfaces marriage_date and marriage_place on person.spouses[] from GEDCOM X Couple and service payloads with zero extra HTTP calls', async () => {
+    const personPayload = {
+      persons: [
+        {
+          id: 'TEST-123',
+          living: false,
+          display: { name: 'Alden Mercer', gender: 'Male', lifespan: '1880-1950' },
+        },
+        {
+          id: 'SPSP-222',
+          living: false,
+          display: { name: 'Clara Vance', lifespan: '1883-1955' },
+        },
+        {
+          id: 'SPSP-333',
+          living: false,
+          display: { name: 'Zhang Wei', lifespan: '1885-1960' },
+        },
+      ],
+      relationships: [
+        {
+          type: 'http://gedcomx.org/Couple',
+          person1: { resourceId: 'TEST-123' },
+          person2: { resourceId: 'SPSP-222' },
+          facts: [
+            {
+              type: 'http://gedcomx.org/Marriage',
+              date: { original: '14 Jun 1905' },
+              place: { original: ', , Cook, Illinois, United States' },
+            },
+          ],
+        },
+        {
+          type: 'http://gedcomx.org/Couple',
+          person1: { resourceId: 'SPSP-222' },
+          person2: { resourceId: 'TEST-123' },
+          facts: [
+            {
+              type: 'http://gedcomx.org/Marriage',
+              place: { original: 'Chicago, Cook, Illinois, United States' },
+            },
+          ],
+        },
+        {
+          type: 'http://gedcomx.org/Couple',
+          person1: { resourceId: 'SPSP-333' },
+          person2: { resourceId: 'TEST-123' },
+        },
+      ],
+    };
+
+    const normalized = normalizePersonResponse(personPayload, 'TEST-123', 'production', 'oauth');
+    expect(normalized.spouses).toEqual([
+      {
+        pid: 'SPSP-222',
+        name: 'Clara Vance',
+        relationship: 'spouse',
+        living: false,
+        lifespan: '1883-1955',
+        marriage_date: '14 Jun 1905',
+        marriage_place: 'Cook, Illinois, United States',
+      },
+      {
+        pid: 'SPSP-333',
+        name: 'Zhang Wei',
+        relationship: 'spouse',
+        living: false,
+        lifespan: '1885-1960',
+        marriage_date: null,
+        marriage_place: null,
+      },
+    ]);
+
+    // Service fallback payload with marriage event and leading commas.
+    const servicePerson = normalizeServicePersonResponse(
+      {
+        data: {
+          person: { id: 'TEST-123', name: 'Alden Mercer', living: false },
+          familiesAsParent: [
+            {
+              spouse: { id: 'SPSP-222', name: 'Clara Vance', living: false, lifeSpan: '1883-1955' },
+              event: {
+                type: 'MARRIAGE',
+                details: {
+                  date: { original: '14 Jun 1905' },
+                  place: { original: ', Springfield, Illinois' },
+                },
+              },
+            },
+            {
+              spouse: { id: 'SPSP-333', name: 'Zhang Wei', living: false },
+              marriageDate: '20 Aug 1920',
+              marriagePlace: ', , Detroit, Michigan',
+            },
+          ],
+        },
+      },
+      'TEST-123',
+      'production',
+      'browser'
+    );
+    expect(servicePerson.spouses).toEqual([
+      {
+        pid: 'SPSP-222',
+        name: 'Clara Vance',
+        relationship: 'spouse',
+        living: false,
+        lifespan: '1883-1955',
+        marriage_date: '14 Jun 1905',
+        marriage_place: 'Springfield, Illinois',
+      },
+      {
+        pid: 'SPSP-333',
+        name: 'Zhang Wei',
+        relationship: 'spouse',
+        living: false,
+        lifespan: null,
+        marriage_date: '20 Aug 1920',
+        marriage_place: 'Detroit, Michigan',
+      },
+    ]);
+
+    // End-to-end person text and JSON output emit marriage details with zero extra HTTP requests.
+    const tmpDir = makeTempDir('kinloom-fs-spouse-marriage-');
+    const env: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'tok_spouse_marriage',
+    };
+    const seenUrls: string[] = [];
+    const fetchHandler = async (input: string | URL): Promise<Response> => {
+      seenUrls.push(String(input));
+      return new Response(JSON.stringify(personPayload), {
+        status: 200,
+        headers: { 'content-type': 'application/x-gedcomx-v1+json' },
+      });
+    };
+
+    const personTextCap = makeTestContext({ env, fetchHandler });
+    const personTextRes = await runFamilySearchCommand(['person', 'TEST-123'], personTextCap.ctx);
+    expect(personTextRes.exitCode).toBe(0);
+    expect(seenUrls).toHaveLength(1);
+    expect(personTextCap.stdout.join('\n')).toContain(
+      'Clara Vance [SPSP-222] (1883-1955) [m. 14 Jun 1905 | Cook, Illinois, United States]'
+    );
+  });
+
+  it('surfaces event_type, event_date, and event_place on search hits across obituary, marriage, census, coverage, and vital records', async () => {
+    const searchPayload = {
+      results: 6,
+      entries: [
+        {
+          id: 'OBIT-1001',
+          title: 'Alex Garcia in entry for Alden Mercer, Obituary',
+          content: {
+            gedcomx: {
+              persons: [
+                {
+                  id: 'p_survivor',
+                  principal: false,
+                  identifiers: {
+                    'http://gedcomx.org/Persistent': ['https://familysearch.org/ark:/61903/1:1:OBIT-1001'],
+                  },
+                  names: [{ nameForms: [{ fullText: 'Alex Garcia' }] }],
+                  facts: [
+                    {
+                      type: 'http://gedcomx.org/Obituary',
+                      date: { original: '15 Mar 1968' },
+                      place: { original: ', Springfield, Illinois' },
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        {
+          id: 'MARR-2002',
+          title: 'Sidney Jones, Marriage',
+          content: {
+            gedcomx: {
+              persons: [
+                {
+                  id: 'p_groom',
+                  principal: true,
+                  names: [{ nameForms: [{ fullText: 'Sidney Jones' }] }],
+                },
+              ],
+              relationships: [
+                {
+                  type: 'http://gedcomx.org/Couple',
+                  facts: [
+                    {
+                      type: 'http://gedcomx.org/Marriage',
+                      date: { original: '12 Jun 1912' },
+                      place: { original: 'Cook, Illinois' },
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        {
+          id: 'CENS-3003',
+          title: 'Clara Vance, United States Census, 1930',
+          content: {
+            gedcomx: {
+              persons: [
+                {
+                  id: 'p_cens',
+                  principal: true,
+                  names: [{ nameForms: [{ fullText: 'Clara Vance' }] }],
+                  facts: [
+                    {
+                      type: 'http://gedcomx.org/Birth',
+                      date: { original: '1890' },
+                      place: { original: 'Ohio' },
+                    },
+                    {
+                      type: 'http://gedcomx.org/Residence',
+                      date: { original: '1930' },
+                      place: { original: 'Detroit, Wayne, Michigan' },
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        {
+          id: 'COVG-4004',
+          title: 'Zhang Wei in entry for Obituary',
+          content: {
+            gedcomx: {
+              persons: [
+                {
+                  id: 'p_cov',
+                  principal: true,
+                  names: [{ nameForms: [{ fullText: 'Zhang Wei' }] }],
+                  facts: [{ type: 'http://gedcomx.org/Birth', date: { original: '1912' } }],
+                },
+              ],
+              sourceDescriptions: [
+                {
+                  id: 'sd_cov',
+                  coverage: [
+                    {
+                      recordType: 'http://gedcomx.org/Obituary',
+                      temporal: { original: '04 Nov 1974' },
+                      spatial: { original: ', , Madison, Wisconsin' },
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        {
+          id: 'DEAT-5005',
+          title: 'Alden Mercer, Death Certificate',
+          content: {
+            gedcomx: {
+              persons: [
+                {
+                  id: 'p_death',
+                  principal: true,
+                  names: [{ nameForms: [{ fullText: 'Alden Mercer' }] }],
+                  facts: [
+                    {
+                      type: 'http://gedcomx.org/Birth',
+                      date: { original: '1875' },
+                      place: { original: 'Indiana' },
+                    },
+                    {
+                      type: 'http://gedcomx.org/Death',
+                      date: { original: '02 Feb 1941' },
+                      place: { original: 'Ohio' },
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        {
+          id: 'BARE-6006',
+          title: 'Bare Index Entry',
+          content: {
+            gedcomx: {
+              persons: [
+                { id: 'p_bare', principal: true, names: [{ nameForms: [{ fullText: 'Bare Index' }] }] },
+              ],
+              sourceDescriptions: [
+                {
+                  id: 'sd_bare',
+                  coverage: [{ temporal: { formal: '+1900' }, spatial: { description: 'Illinois' } }],
+                },
+              ],
+            },
+          },
+        },
+      ],
+    };
+
+    const res = normalizeSearchResponse(
+      searchPayload,
+      { scope: 'records', surname: 'Mercer', limit: 10 },
+      'production',
+      'oauth'
+    );
+    expect(res.hits).toHaveLength(6);
+    expect(res.hits[0]).toMatchObject({
+      birth_date: null,
+      death_date: null,
+      event_type: 'Obituary',
+      event_date: '15 Mar 1968',
+      event_place: 'Springfield, Illinois',
+    });
+    expect(res.hits[1]).toMatchObject({
+      birth_date: null,
+      death_date: null,
+      event_type: 'Marriage',
+      event_date: '12 Jun 1912',
+      event_place: 'Cook, Illinois',
+    });
+    expect(res.hits[2]).toMatchObject({
+      birth_date: '1890',
+      birth_place: 'Ohio',
+      event_type: 'Residence',
+      event_date: '1930',
+      event_place: 'Detroit, Wayne, Michigan',
+    });
+    expect(res.hits[3]).toMatchObject({
+      birth_date: '1912',
+      event_type: 'Obituary',
+      event_date: '04 Nov 1974',
+      event_place: 'Madison, Wisconsin',
+    });
+    expect(res.hits[4]).toMatchObject({
+      birth_date: '1875',
+      death_date: '02 Feb 1941',
+      event_type: 'Death',
+      event_date: '02 Feb 1941',
+      event_place: 'Ohio',
+    });
+    expect(res.hits[5]).toMatchObject({
+      birth_date: null,
+      death_date: null,
+      event_type: null,
+      event_date: '+1900',
+      event_place: 'Illinois',
+    });
+
+    // Plain-text search output displays primary event metadata when birth_date/birth_place are null.
+    const tmpDir = makeTempDir('kinloom-fs-search-event-');
+    const env: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'tok_search_event',
+    };
+    const searchTextCap = makeTestContext({
+      env,
+      fetchHandler: async () =>
+        new Response(JSON.stringify({ results: 1, entries: [searchPayload.entries[0]] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+    });
+    const searchTextRes = await runFamilySearchCommand(
+      ['search', '--scope', 'records', '--surname', 'Garcia'],
+      searchTextCap.ctx
+    );
+    expect(searchTextRes.exitCode).toBe(0);
+    expect(searchTextCap.stdout.join('\n')).toContain('Obituary | 15 Mar 1968 | Springfield, Illinois');
+  });
+
+  it('flags privacy_warning on post-1945 or recent-birth records and dossiers with living relatives, and keeps null for pre-1945 records', async () => {
+    // 1. Pre-1945 census with historical non-principal birth year and a modern citation access date -> null.
+    const historical1910 = normalizeRecordResponse(
+      {
+        sourceDescriptions: [
+          {
+            id: 'sd_1910',
+            titles: [{ value: 'Alden Mercer, United States Census, 1910' }],
+            citations: [{ value: '"United States Census, 1910", FamilySearch (accessed 14 March 2026).' }],
+          },
+        ],
+        persons: [
+          {
+            id: 'p1',
+            principal: true,
+            names: [{ nameForms: [{ fullText: 'Alden Mercer' }] }],
+            facts: [
+              { type: 'http://gedcomx.org/Birth', date: { original: '1875' } },
+              { type: 'http://gedcomx.org/Census', date: { original: '1910' } },
+            ],
+          },
+          {
+            id: 'p2',
+            principal: false,
+            names: [{ nameForms: [{ fullText: 'Sidney Jones' }] }],
+            facts: [{ type: 'http://gedcomx.org/Birth', date: { original: '1905' } }],
+          },
+        ],
+      },
+      'ark:/61903/1:1:HIST-1910',
+      'https://www.familysearch.org/ark:/61903/1:1:HIST-1910',
+      'oauth',
+      2026
+    );
+    expect(historical1910.privacy_warning).toBeNull();
+
+    // 2. Pre-1945 obituary inside a wide collection date range (1815-2011) does not false-positive.
+    const historicalObit = normalizeRecordResponse(
+      {
+        sourceDescriptions: [
+          {
+            id: 'sd_obit',
+            titles: [{ value: 'Alden Mercer, Obituary' }],
+          },
+          {
+            id: 'sd_c_1',
+            resourceType: 'http://gedcomx.org/Collection',
+            titles: [{ value: 'United States, Historical Newspaper Obituaries, 1815-2011' }],
+          },
+        ],
+        persons: [
+          {
+            id: 'p1',
+            principal: true,
+            names: [{ nameForms: [{ fullText: 'Alden Mercer' }] }],
+            facts: [{ type: 'http://gedcomx.org/Obituary', date: { original: '10 May 1898' } }],
+          },
+        ],
+      },
+      'ark:/61903/1:1:OBIT-1898',
+      'https://www.familysearch.org/ark:/61903/1:1:OBIT-1898',
+      'oauth',
+      2026
+    );
+    expect(historicalObit.privacy_warning).toBeNull();
+
+    // 3. 1950 Census triggers privacy_warning even when listed people have no birth years.
+    const census1950 = normalizeRecordResponse(
+      {
+        sourceDescriptions: [
+          {
+            id: 'sd_1950',
+            titles: [{ value: 'Alden Mercer, United States Census, 1950' }],
+          },
+        ],
+        persons: [
+          {
+            id: 'p1',
+            principal: true,
+            names: [{ nameForms: [{ fullText: 'Alden Mercer' }] }],
+            facts: [{ type: 'http://gedcomx.org/Census', date: { original: '1950' } }],
+          },
+          {
+            id: 'p2',
+            principal: false,
+            names: [{ nameForms: [{ fullText: 'Alex Garcia' }] }],
+          },
+        ],
+      },
+      'ark:/61903/1:1:CENS-1950',
+      'https://www.familysearch.org/ark:/61903/1:1:CENS-1950',
+      'oauth',
+      2026
+    );
+    expect(census1950.privacy_warning).toBe(FAMILYSEARCH_RECORD_PRIVACY_WARNING);
+
+    // 4. 1940 Census with non-principal child born in 1921 (exactly 105 years before 2026) triggers; 1920 does not.
+    const makeChildRecord = (childBirthYear: string) =>
+      normalizeRecordResponse(
+        {
+          sourceDescriptions: [{ id: 'sd_1940', titles: [{ value: 'United States Census, 1940' }] }],
+          persons: [
+            {
+              id: 'p1',
+              principal: true,
+              names: [{ nameForms: [{ fullText: 'Alden Mercer' }] }],
+              facts: [{ type: 'http://gedcomx.org/Census', date: { original: '1940' } }],
+            },
+            {
+              id: 'p2',
+              principal: false,
+              names: [{ nameForms: [{ fullText: 'Alex Garcia' }] }],
+              facts: [{ type: 'http://gedcomx.org/Birth', date: { original: childBirthYear } }],
+            },
+          ],
+        },
+        'ark:/61903/1:1:CENS-1940',
+        'https://www.familysearch.org/ark:/61903/1:1:CENS-1940',
+        'oauth',
+        2026
+      );
+    expect(makeChildRecord('1921').privacy_warning).toBe(FAMILYSEARCH_RECORD_PRIVACY_WARNING);
+    expect(makeChildRecord('1920').privacy_warning).toBeNull();
+
+    // 5. Coverage date, relationship fact, record_fields event year, and non-principal indexed_fields birth year all trigger.
+    expect(
+      computeRecordPrivacyWarning({
+        title: 'Marriage Register',
+        collectionTitle: null,
+        persons: [],
+        principalIndex: -1,
+        relationshipFacts: [
+          {
+            type: 'Marriage',
+            date: '14 Jun 1952',
+            place: 'Ohio',
+            value: null,
+            relationship_type: 'Couple',
+            person1_id: 'p1',
+            person1_name: 'Sidney Jones',
+            person2_id: 'p2',
+            person2_name: 'Clara Vance',
+          },
+        ],
+        recordFields: {},
+        coverageDates: [],
+        currentYear: 2026,
+      })
+    ).toBe(FAMILYSEARCH_RECORD_PRIVACY_WARNING);
+
+    expect(
+      computeRecordPrivacyWarning({
+        title: 'Obituary',
+        collectionTitle: null,
+        persons: [],
+        principalIndex: -1,
+        relationshipFacts: [],
+        recordFields: {},
+        coverageDates: ['12 Sep 1968'],
+        currentYear: 2026,
+      })
+    ).toBe(FAMILYSEARCH_RECORD_PRIVACY_WARNING);
+
+    expect(
+      computeRecordPrivacyWarning({
+        title: 'Index Card',
+        collectionTitle: null,
+        persons: [],
+        principalIndex: -1,
+        relationshipFacts: [],
+        recordFields: { EventDate: '1955' },
+        coverageDates: [],
+        currentYear: 2026,
+      })
+    ).toBe(FAMILYSEARCH_RECORD_PRIVACY_WARNING);
+
+    expect(
+      computeRecordPrivacyWarning({
+        title: 'United States Census, 1950',
+        collectionTitle: null,
+        persons: [],
+        principalIndex: -1,
+        relationshipFacts: [],
+        recordFields: {},
+        coverageDates: [],
+        currentYear: 2026,
+      })
+    ).toBe(FAMILYSEARCH_RECORD_PRIVACY_WARNING);
+
+    expect(
+      computeRecordPrivacyWarning({
+        title: 'Household Record',
+        collectionTitle: null,
+        persons: [
+          {
+            id: 'p1',
+            ark: null,
+            name: 'Alden Mercer',
+            role: 'principal',
+            gender: null,
+            facts: [],
+            indexed_fields: {},
+          },
+          {
+            id: 'p2',
+            ark: null,
+            name: 'Alex Garcia',
+            role: null,
+            gender: null,
+            facts: [],
+            indexed_fields: { BirthYear: '1938' },
+          },
+        ],
+        principalIndex: 0,
+        relationshipFacts: [],
+        recordFields: {},
+        coverageDates: [],
+        currentYear: 2026,
+      })
+    ).toBe(FAMILYSEARCH_RECORD_PRIVACY_WARNING);
+
+    // 6. Dossier privacy_warning: null when everyone is deceased, warns when a non-principal relative is living or potentially living.
+    const deceasedPerson = normalizePersonResponse(
+      {
+        persons: [
+          { id: 'TEST-123', living: false, display: { name: 'Alden Mercer', lifespan: '1880-1950' } },
+          { id: 'CHLD-111', living: false, display: { name: 'Sidney Jones', lifespan: '1910-1985' } },
+        ],
+        childAndParentsRelationships: [
+          { parent1: { resourceId: 'TEST-123' }, child: { resourceId: 'CHLD-111' } },
+        ],
+      },
+      'TEST-123',
+      'production',
+      'oauth'
+    );
+    expect(
+      computeDossierPrivacyWarning({ person: deceasedPerson, ancestry: null, currentYear: 2026 })
+    ).toBeNull();
+
+    const personWithLivingChild = normalizePersonResponse(
+      {
+        persons: [
+          { id: 'TEST-123', living: false, display: { name: 'Alden Mercer', lifespan: '1910-1980' } },
+          { id: 'CHLD-222', living: true, display: { name: 'Alex Garcia', lifespan: 'Living' } },
+        ],
+        childAndParentsRelationships: [
+          { parent1: { resourceId: 'TEST-123' }, child: { resourceId: 'CHLD-222' } },
+        ],
+      },
+      'TEST-123',
+      'production',
+      'oauth'
+    );
+    expect(
+      computeDossierPrivacyWarning({ person: personWithLivingChild, ancestry: null, currentYear: 2026 })
+    ).toBe(FAMILYSEARCH_DOSSIER_PRIVACY_WARNING);
+
+    const personWithOpenRecentLifespan = normalizePersonResponse(
+      {
+        persons: [
+          { id: 'TEST-123', living: false, display: { name: 'Alden Mercer', lifespan: '1910-1980' } },
+          { id: 'CHLD-333', display: { name: 'Zhang Wei', lifespan: '1940-' } },
+        ],
+        childAndParentsRelationships: [
+          { parent1: { resourceId: 'TEST-123' }, child: { resourceId: 'CHLD-333' } },
+        ],
+      },
+      'TEST-123',
+      'production',
+      'oauth'
+    );
+    expect(
+      computeDossierPrivacyWarning({
+        person: personWithOpenRecentLifespan,
+        ancestry: null,
+        currentYear: 2026,
+      })
+    ).toBe(FAMILYSEARCH_DOSSIER_PRIVACY_WARNING);
+
+    // End-to-end CLI dossier and record plain-text output show PRIVACY WARNING when triggered.
+    const tmpDir = makeTempDir('kinloom-fs-privacy-cli-');
+    const env: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'tok_privacy_cli',
+    };
+    const fetchHandler = async (input: string | URL): Promise<Response> => {
+      const url = String(input);
+      if (url.includes('/platform/tree/persons/TEST-123?relatives=true')) {
+        return new Response(
+          JSON.stringify({
+            persons: [
+              { id: 'TEST-123', living: false, display: { name: 'Alden Mercer', lifespan: '1910-1980' } },
+              { id: 'CHLD-222', living: true, display: { name: 'Alex Garcia', lifespan: 'Living' } },
+            ],
+            childAndParentsRelationships: [
+              { parent1: { resourceId: 'TEST-123' }, child: { resourceId: 'CHLD-222' } },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/x-gedcomx-v1+json' } }
+        );
+      }
+      if (url.includes('/platform/tree/persons/TEST-123/sources')) {
+        return new Response(JSON.stringify({ sourceDescriptions: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/x-gedcomx-v1+json' },
+        });
+      }
+      if (url.includes('/platform/tree/ancestry')) {
+        return new Response(
+          JSON.stringify({
+            persons: [
+              {
+                id: 'TEST-123',
+                living: false,
+                display: { name: 'Alden Mercer', ascendancyNumber: '1' },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/x-gedcomx-v1+json' } }
+        );
+      }
+      if (url.includes('/platform/tree/persons/TEST-123/memories')) {
+        return new Response(null, { status: 204 });
+      }
+      if (url.includes('/platform/records/personas/CENS-1950')) {
+        return new Response(
+          JSON.stringify({
+            sourceDescriptions: [
+              { id: 'sd1', titles: [{ value: 'Alden Mercer, United States Census, 1950' }] },
+            ],
+            persons: [
+              {
+                id: 'p1',
+                principal: true,
+                names: [{ nameForms: [{ fullText: 'Alden Mercer' }] }],
+                facts: [{ type: 'http://gedcomx.org/Census', date: { original: '1950' } }],
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/x-gedcomx-v1+json' } }
+        );
+      }
+      return new Response('Not Found', { status: 404 });
+    };
+
+    const dossierTextCap = makeTestContext({ env, fetchHandler });
+    const dossierTextRes = await runFamilySearchCommand(['dossier', 'TEST-123'], dossierTextCap.ctx);
+    expect(dossierTextRes.exitCode).toBe(0);
+    expect(dossierTextCap.stdout.join('\n')).toContain(
+      `PRIVACY WARNING: ${FAMILYSEARCH_DOSSIER_PRIVACY_WARNING}`
+    );
+
+    const dossierJsonCap = makeTestContext({ env, fetchHandler });
+    const dossierJsonRes = await runFamilySearchCommand(
+      ['dossier', 'TEST-123', '--json'],
+      dossierJsonCap.ctx
+    );
+    expect(dossierJsonRes.exitCode).toBe(0);
+    expect(JSON.parse(dossierJsonCap.stdout.join('\n'))).toMatchObject({
+      living: false,
+      living_warning: null,
+      privacy_warning: FAMILYSEARCH_DOSSIER_PRIVACY_WARNING,
+    });
+
+    const recTextCap = makeTestContext({ env, fetchHandler });
+    const recTextRes = await runFamilySearchCommand(['record', 'ark:/61903/1:1:CENS-1950'], recTextCap.ctx);
+    expect(recTextRes.exitCode).toBe(0);
+    expect(recTextCap.stdout.join('\n')).toContain(`PRIVACY WARNING: ${FAMILYSEARCH_RECORD_PRIVACY_WARNING}`);
+  });
+
+  it('documents multi-ID batching, marriage fields, search event fields, and privacy_warning in help and embedded guide', async () => {
+    const tmpDir = makeTempDir('kinloom-fs-wave3-help-');
+    const env: NodeJS.ProcessEnv = { KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir };
+
+    const recHelpCap = makeTestContext({ env });
+    expect((await runFamilySearchCommand(['record', '--help'], recHelpCap.ctx)).exitCode).toBe(0);
+    expect(recHelpCap.stdout.join('\n')).toContain('[ARK_OR_URL2 ...]');
+    expect(recHelpCap.stdout.join('\n')).toContain('--continue-on-error');
+
+    const memHelpCap = makeTestContext({ env });
+    expect((await runFamilySearchCommand(['memories', '--help'], memHelpCap.ctx)).exitCode).toBe(0);
+    expect(memHelpCap.stdout.join('\n')).toContain('[PID2 ...]');
+    expect(memHelpCap.stdout.join('\n')).toContain('--continue-on-error');
+
+    expect(FAMILYSEARCH_GUIDE.body).toContain('marriage_date');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('marriage_place');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('event_date');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('event_place');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('privacy_warning');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('--continue-on-error');
+  });
+
+  it('satisfies property-based invariants for record privacy thresholds, spouse marriage place cleanup, and 3:1 ARK rejection', () => {
+    // 1. Event year threshold: with pre-1900 non-principals, privacy_warning is set iff event year >= 1945.
+    fc.assert(
+      fc.property(fc.integer({ min: 1700, max: 2025 }), (eventYear) => {
+        const rec = normalizeRecordResponse(
+          {
+            sourceDescriptions: [{ id: 'sd1', titles: [{ value: 'Vital Record' }] }],
+            persons: [
+              {
+                id: 'p1',
+                principal: true,
+                names: [{ nameForms: [{ fullText: 'Alden Mercer' }] }],
+                facts: [
+                  { type: 'http://gedcomx.org/Birth', date: { original: '1880' } },
+                  { type: 'http://gedcomx.org/Residence', date: { original: String(eventYear) } },
+                ],
+              },
+              {
+                id: 'p2',
+                principal: false,
+                names: [{ nameForms: [{ fullText: 'Clara Vance' }] }],
+                facts: [{ type: 'http://gedcomx.org/Birth', date: { original: '1885' } }],
+              },
+            ],
+          },
+          'ark:/61903/1:1:PROP-0001',
+          'https://www.familysearch.org/ark:/61903/1:1:PROP-0001',
+          'oauth',
+          2026
+        );
+        expect(rec.privacy_warning !== null).toBe(eventYear >= 1945);
+      })
+    );
+
+    // 2. Non-principal birth year window: on a pre-1945 record, privacy_warning is set iff currentYear - birthYear <= 105.
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 2000, max: 2040 }),
+        fc.integer({ min: 1850, max: 1999 }),
+        (currentYear, nonPrincipalBirthYear) => {
+          const rec = normalizeRecordResponse(
+            {
+              sourceDescriptions: [{ id: 'sd1', titles: [{ value: 'Census Record' }] }],
+              persons: [
+                {
+                  id: 'p1',
+                  principal: true,
+                  names: [{ nameForms: [{ fullText: 'Alden Mercer' }] }],
+                  facts: [{ type: 'http://gedcomx.org/Census', date: { original: '1940' } }],
+                },
+                {
+                  id: 'p2',
+                  principal: false,
+                  names: [{ nameForms: [{ fullText: 'Alex Garcia' }] }],
+                  facts: [
+                    { type: 'http://gedcomx.org/Birth', date: { original: String(nonPrincipalBirthYear) } },
+                  ],
+                },
+              ],
+            },
+            'ark:/61903/1:1:PROP-0002',
+            'https://www.familysearch.org/ark:/61903/1:1:PROP-0002',
+            'oauth',
+            currentYear
+          );
+          expect(rec.privacy_warning !== null).toBe(currentYear - nonPrincipalBirthYear <= 105);
+        }
+      )
+    );
+
+    // 3. Spouse marriage place normalization strips leading/empty/trailing commas cleanly.
+    fc.assert(
+      fc.property(
+        fc.stringMatching(/^[A-Z][a-z]{2,10}$/),
+        fc.stringMatching(/^[A-Z][a-z]{2,10}$/),
+        fc.integer({ min: 1, max: 3 }),
+        (county, state, leadingCommas) => {
+          const messyPlace = `${', '.repeat(leadingCommas)}${county}, , ${state} ,`;
+          const person = normalizePersonResponse(
+            {
+              persons: [
+                { id: 'TEST-123', display: { name: 'Alden Mercer' } },
+                { id: 'SPSP-222', display: { name: 'Clara Vance' } },
+              ],
+              relationships: [
+                {
+                  type: 'http://gedcomx.org/Couple',
+                  person1: { resourceId: 'TEST-123' },
+                  person2: { resourceId: 'SPSP-222' },
+                  facts: [
+                    {
+                      type: 'http://gedcomx.org/Marriage',
+                      date: { original: '1908' },
+                      place: { original: messyPlace },
+                    },
+                  ],
+                },
+              ],
+            },
+            'TEST-123',
+            'production',
+            'oauth'
+          );
+          expect(person.spouses[0]?.marriage_date).toBe('1908');
+          expect(person.spouses[0]?.marriage_place).toBe(`${county}, ${state}`);
+        }
+      )
+    );
+
+    // 4. parseRecordTarget accepts 1:1 and 1:2 ARKs and rejects all 3:1 viewer ARKs with INVALID_ARGUMENT (exit 2).
+    fc.assert(
+      fc.property(fc.stringMatching(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/), fc.boolean(), (suffix, asUrl) => {
+        const personaRaw = asUrl
+          ? `https://www.familysearch.org/ark:/61903/1:1:${suffix}`
+          : `ark:/61903/1:1:${suffix}`;
+        expect(parseRecordTarget(personaRaw).ark).toBe(`ark:/61903/1:1:${suffix}`);
+
+        const viewerRaw = asUrl
+          ? `https://www.familysearch.org/ark:/61903/3:1:${suffix}`
+          : `ark:/61903/3:1:${suffix}`;
+        let caught: unknown;
+        try {
+          parseRecordTarget(viewerRaw);
         } catch (err: unknown) {
           caught = err;
         }

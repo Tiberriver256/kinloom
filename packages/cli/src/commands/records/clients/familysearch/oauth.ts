@@ -649,6 +649,10 @@ export function createOAuthTransport(options: {
     mode: 'oauth',
     env,
 
+    async withSession<T>(fn: () => Promise<T>): Promise<T> {
+      return await fn();
+    },
+
     async verifyStatus() {
       const data = await fetchFamilySearchJson({
         url: `${endpoints.apiOrigin}/platform/users/current`,
@@ -775,13 +779,14 @@ export function createOAuthTransport(options: {
 
     async getRecord(arkOrUrl: string) {
       const { ark, canonicalUrl } = parseArkOrUrl(arkOrUrl, env);
+      const currentYear = new Date(ctx.nowMs()).getUTCFullYear();
       const data = await fetchFamilySearchJson({
         url: buildRecordRequestUrl(ark, endpoints.apiOrigin),
         accept: GEDCOMX_JSON_ACCEPT,
         accessToken,
         ctx,
       });
-      return normalizeRecordResponse(data, ark, canonicalUrl, 'oauth');
+      return normalizeRecordResponse(data, ark, canonicalUrl, 'oauth', currentYear);
     },
 
     async searchCatalog(params: FsCatalogParams) {
