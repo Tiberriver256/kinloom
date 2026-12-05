@@ -4954,6 +4954,7 @@ describe('ops/sync', () => {
 
     const result = await runSyncCommand({
       repoDir,
+      message: 'research: Sync Arthur Alder archive updates',
       syncMissingMedia: true,
       chunkSize: 10,
       fetchImpl,
@@ -5076,9 +5077,14 @@ describe('ops/sync', () => {
 
     const failingFetch: typeof fetch = async () => new Response('upstream failure', { status: 500 });
 
-    await expect(runSyncCommand({ repoDir, fetchImpl: failingFetch, execWrangler })).rejects.toThrow(
-      'GET /api/export/snapshot failed with HTTP 500'
-    );
+    await expect(
+      runSyncCommand({
+        repoDir,
+        message: 'research: Sync test snapshot failure',
+        fetchImpl: failingFetch,
+        execWrangler,
+      })
+    ).rejects.toThrow('GET /api/export/snapshot failed with HTTP 500');
     expect(sawCleanupDelete).toBe(true);
   });
 
@@ -5205,6 +5211,7 @@ describe('ops/sync', () => {
 
     const passRes = await runSyncCommand({
       repoDir,
+      message: 'addition: Sync Arthur scan with live verify',
       syncMissingMedia: true,
       verifyLive: true,
       json: true,
@@ -5263,6 +5270,7 @@ describe('ops/sync', () => {
 
     const failRes = await runSyncCommand({
       repoDir,
+      message: 'addition: Sync Arthur scan expecting verify failure',
       syncMissingMedia: true,
       verifyLive: true,
       json: true,
@@ -5338,6 +5346,7 @@ describe('ops/sync', () => {
     await expect(
       runSyncCommand({
         repoDir,
+        message: 'research: Sync bad batch schema test',
         fetchImpl: badBatchFetch,
         execWrangler,
       })
@@ -5374,6 +5383,7 @@ describe('ops/sync', () => {
     await expect(
       runSyncCommand({
         repoDir,
+        message: 'research: Sync bad bundle schema test',
         fetchImpl: badBundleFetch,
         execWrangler,
       })

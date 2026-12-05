@@ -1,14 +1,20 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { MediaItemSchema, validateMediaSelection } from '@kinloom/core';
+import { type ChangeKind, MediaItemSchema, validateMediaSelection } from '@kinloom/core';
 import { z } from 'zod';
+import { resolveChangesetMetadataOrThrow } from '../cli/changesetArgs.js';
 import { KinloomApiClient, resolveAuthToken, type UploadMediaResponse } from '../client.js';
 import { CliValidationError } from '../errors.js';
 
 export interface UploadMediaCommandOptions {
   filePath: string;
   metadataInput: string;
-  summary: string;
+  kind?: ChangeKind | string | undefined;
+  title?: string | undefined;
+  notes?: string | undefined;
+  message?: string | undefined;
+  summary?: string | undefined;
+  noDigest?: boolean | undefined;
   siteUrl: string;
   token?: string | undefined;
   mimeType?: string | undefined;
@@ -23,6 +29,11 @@ export interface UploadMediaCommandResult {
   fileName: string;
   mimeType: string;
   sizeBytes: number;
+  change_kind: ChangeKind;
+  title: string;
+  notes: string | null;
+  include_in_digest: boolean;
+  batch_group_id: null;
   response?: UploadMediaResponse;
 }
 
@@ -153,14 +164,19 @@ async function parseMetadataInput(rawInput: string): Promise<z.infer<typeof Uplo
 export async function runUploadMediaCommand(
   options: UploadMediaCommandOptions
 ): Promise<UploadMediaCommandResult> {
-  const filePath = options.filePath.trim();
-  const summary = options.summary.trim();
+  // Validate structured changeset metadata locally before any file or HTTP I/O.
+  const changeset = resolveChangesetMetadataOrThrow({
+    kind: options.kind,
+    title: options.title,
+    notes: options.notes,
+    message: options.message,
+    summary: options.summary,
+    noDigest: options.noDigest,
+  });
 
+  const filePath = options.filePath.trim();
   if (!filePath) {
     throw new CliValidationError('`--file` path is required for `kinloom upload-media`.');
-  }
-  if (summary.length < 3) {
-    throw new CliValidationError('`--summary` must be at least 3 characters.');
   }
 
   const metadata = await parseMetadataInput(options.metadataInput);
@@ -189,6 +205,11 @@ export async function runUploadMediaCommand(
       fileName,
       mimeType,
       sizeBytes: fileBytes.byteLength,
+      change_kind: changeset.change_kind,
+      title: changeset.title,
+      notes: changeset.notes,
+      include_in_digest: changeset.include_in_digest,
+      batch_group_id: null,
     };
   }
 
@@ -203,7 +224,11 @@ export async function runUploadMediaCommand(
     fileName,
     mimeType,
     metadata,
-    summary,
+    summary: changeset.summary,
+    change_kind: changeset.change_kind,
+    title: changeset.title,
+    notes: changeset.notes,
+    include_in_digest: changeset.include_in_digest,
   });
 
   return {
@@ -211,6 +236,11 @@ export async function runUploadMediaCommand(
     fileName,
     mimeType,
     sizeBytes: fileBytes.byteLength,
+    change_kind: changeset.change_kind,
+    title: changeset.title,
+    notes: changeset.notes,
+    include_in_digest: changeset.include_in_digest,
+    batch_group_id: null,
     response,
   };
 }

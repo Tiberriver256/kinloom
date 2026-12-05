@@ -127,8 +127,15 @@ Options:
   --token <secret>     Bearer token (defaults to KINLOOM_TOKEN)
   --batch-id <id>      Explicit batch identifier (default: content-hashed)
   --chunk-size <N>     Max patches per POST /api/batches request (default: 25)
-  --summary <text>     Revision summary for the seed batch
+  --kind <kind>        Changeset kind: addition|story|research|fix|chore (default: chore)
+  --title <text>       Changeset title (5-120 chars; default: clamped seed title)
+  --notes <text>       Optional changeset notes
+  -m, --message <text> Conventional changeset message ("<kind>: <title>")
+  --summary <text>     Deprecated alias for -m/--message
+  --include-in-digest  Include seed batch in the weekly family digest (default: false)
+  --no-digest          Exclude seed batch from the weekly family digest (default)
   --dry-run            Validate YAML, run compileArchive locally, and skip HTTP
+  --json               Emit structured JSON output
   -h, --help           Show this help message`,
   },
   {
@@ -141,7 +148,14 @@ Options:
   --file <path>        BatchSubmission JSON or YAML file (or first positional arg)
   --site <url>         Target Kinloom server URL (required unless --dry-run)
   --token <secret>     Bearer token (defaults to KINLOOM_TOKEN)
+  --kind <kind>        Override changeset kind: addition|story|research|fix|chore
+  --title <text>       Override changeset title (5-120 chars)
+  --notes <text>       Override optional changeset notes
+  -m, --message <text> Supply or override conventional summary ("<kind>: <title>")
+  --summary <text>     Deprecated alias for -m/--message
+  --no-digest          Exclude batch from the weekly family digest
   --dry-run            Validate envelope and per-entity payloads without HTTP
+  --json               Emit structured JSON output
   -h, --help           Show this help message`,
   },
   {
@@ -161,18 +175,24 @@ Options:
     name: 'upload-media',
     category: 'lifecycle',
     summary: 'Validate and upload a media scan or recording via multipart POST',
-    help: `Usage: kinloom upload-media --file <path> --metadata <json|@file> --summary <text> --site <url> [options]
+    help: `Usage: kinloom upload-media --file <path> --metadata <json|@file> -m "<kind>: <title>" --site <url> [options]
 
 Options:
   --file <path>          Local media file to upload (required)
   --metadata <json>      Media metadata JSON string or @file path (required)
-  --summary <text>       Edit summary (minimum 3 characters, required)
+  -m, --message <text>   Conventional changeset message ("<kind>: <title>", e.g. "addition: Portrait of Ada")
+  --kind <kind>          Changeset kind: addition|story|research|fix|chore (paired with --title)
+  --title <text>         Changeset title (5-120 chars, paired with --kind)
+  --notes <text>         Optional changeset notes
+  --summary <text>       Deprecated alias for -m/--message
+  --no-digest            Exclude upload from the weekly family digest
   --site <url>           Target Kinloom server URL (required unless --dry-run)
   --token <secret>       Bearer token (defaults to KINLOOM_TOKEN)
   --mime <type>          Override detected MIME type
   --allow-audio-video    Allow MP4/WebM/MP3/M4A/OGG/WAV uploads
   --max-bytes <n>        Override maximum allowed file size in bytes
   --dry-run              Validate file and metadata locally without HTTP
+  --json                 Emit structured JSON output
   -h, --help             Show this help message`,
   },
   {

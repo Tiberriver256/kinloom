@@ -4,6 +4,11 @@ export function formatSyncReport(report: Omit<SyncCommandResult, 'rendered'>): s
   const lines: string[] = [
     `Archive: ${report.baseUrl}`,
     `Mode: ${report.dryRun ? 'DRY RUN (no remote D1/R2 mutations)' : 'LIVE SYNC'}`,
+    ...(report.change_kind !== null
+      ? [
+          `Changeset: [${report.change_kind}] ${report.title ?? ''} (digest=${report.include_in_digest ? 'yes' : 'no'}${report.batch_group_id ? `, group=${report.batch_group_id}` : ''})`,
+        ]
+      : []),
     `Bindings: D1=${report.dbName}, R2=${report.r2Bucket}`,
     `Remote head before sync: r${report.remoteHeadBefore} (etag=${report.remoteEtagBefore ?? 'none'})`,
     `Entity diff by type (${report.selectedTypes.join(', ')}):`,

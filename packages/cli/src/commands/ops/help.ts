@@ -208,7 +208,12 @@ Options:
   --upload-media <paths...> Upload one or more local media files to R2 in parallel
   --concurrency <N>         Parallel R2 upload concurrency (default: 6)
   --chunk-size <N>          Max patches per POST /api/batches request (default: 25)
-  --summary <text>          Batch revision summary (minimum 3 characters)
+  -m, --message <text>      Required for live sync (unless --kind + --title): "<kind>: <title>" (kinds: addition, story, research, fix, chore)
+  --kind <kind>             Changeset kind: addition|story|research|fix|chore (paired with --title)
+  --title <text>            Changeset title (5-120 chars, paired with --kind)
+  --notes <text>            Optional changeset notes
+  --no-digest               Exclude synced batches from the weekly family digest
+  --summary <text>          Deprecated alias for -m/--message (cannot be combined with -m)
   --allow-deletes           Emit delete patches for remote entities absent locally
   --delete <type:id,...>    Explicitly soft-delete specific remote entities (e.g. narrative:nar_old)
   --include-living          Include living person records in diff and sync

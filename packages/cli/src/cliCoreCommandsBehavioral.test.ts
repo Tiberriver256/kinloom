@@ -475,7 +475,7 @@ if (sql.includes('DELETE FROM agent_tokens')) {
         '--concurrency=2',
         '--chunk-size',
         '10',
-        '--summary=Sync Oakville archive',
+        '--summary=research: Sync Oakville archive',
         '--allow-deletes',
         '--delete=person:per_removed',
         '--include-living',
@@ -540,7 +540,17 @@ if (sql.includes('DELETE FROM agent_tokens')) {
 
     const failVerifyCap = createCaptureIo();
     const failVerifyCode = await runCli(
-      ['sync', '--repo', repoDir, '--site', 'https://archive.example.test', '--verify-live', '--json'],
+      [
+        'sync',
+        '--repo',
+        repoDir,
+        '--site',
+        'https://archive.example.test',
+        '-m',
+        'research: Verify live sync bundle',
+        '--verify-live',
+        '--json',
+      ],
       { io: failVerifyCap.io, fetchImpl: verifyFailFetch }
     );
     expect(failVerifyCode).toBe(EXIT_ERROR);
@@ -1107,7 +1117,9 @@ describe('commands/seed.ts full entity types, chunked submission, snapshot diffi
       'seed-oakville-p2',
       'seed-oakville-p3',
     ]);
-    expect(postedBatches[0]!.summary).toContain('(part 1/3)');
+    expect(postedBatches[0]!.title).not.toContain('(part 1/3)');
+    expect(postedBatches[0]!.notes).toContain('Part 1 of 3');
+    expect(postedBatches[0]!.batch_group_id).toBe(postedBatches[2]!.batch_group_id);
     expect(postedBatches[2]!.patches).toHaveLength(2);
   });
 });
@@ -1126,7 +1138,7 @@ describe('commands/submitBatch.ts validation branches and dry-run CLI path', () 
     try {
       validateBatchSubmission({
         batch_id: 'b_empty_upd',
-        summary: 'Empty update payload',
+        summary: 'fix: Empty update payload',
         patches: [{ action: 'update', entity_type: 'person', entity_id: 'per_1', data: {} }],
       });
     } catch (err: unknown) {
@@ -1141,7 +1153,7 @@ describe('commands/submitBatch.ts validation branches and dry-run CLI path', () 
     expect(() =>
       validateBatchSubmission({
         batch_id: 'b_full_upd_bad',
-        summary: 'Bad full update',
+        summary: 'fix: Bad full update',
         patches: [
           {
             action: 'update',
@@ -1158,7 +1170,7 @@ describe('commands/submitBatch.ts validation branches and dry-run CLI path', () 
     expect(() =>
       validateBatchSubmission({
         batch_id: 'b_restore_bad',
-        summary: 'Bad restore payload',
+        summary: 'fix: Bad restore payload',
         patches: [
           {
             action: 'restore',
@@ -1173,7 +1185,7 @@ describe('commands/submitBatch.ts validation branches and dry-run CLI path', () 
     // Valid batch with delete + restore (with and without data)
     const validBatch = validateBatchSubmission({
       batch_id: 'b_del_restore',
-      summary: 'Delete and restore patches',
+      summary: 'chore: Delete and restore patches',
       patches: [
         { action: 'delete', entity_type: 'source', entity_id: 'src_old' },
         {
@@ -1251,7 +1263,7 @@ describe('commands/uploadMedia.ts MIME detection and metadata parsing', () => {
       runUploadMediaCommand({
         filePath: '  ',
         metadataInput: '{}',
-        summary: 'Valid summary',
+        summary: 'addition: Valid summary',
         siteUrl: 'https://archive.example.test',
       })
     ).rejects.toThrow(/--file/);
@@ -1259,17 +1271,17 @@ describe('commands/uploadMedia.ts MIME detection and metadata parsing', () => {
       runUploadMediaCommand({
         filePath: jpgPath,
         metadataInput: '{}',
-        summary: 'ab',
+        summary: 'addition: ab',
         siteUrl: 'https://archive.example.test',
       })
-    ).rejects.toThrow(/at least 3 characters/);
+    ).rejects.toThrow(/TITLE_TOO_SHORT/);
 
     // Empty metadata, invalid JSON, schema failure
     await expect(
       runUploadMediaCommand({
         filePath: jpgPath,
         metadataInput: '  ',
-        summary: 'Upload test',
+        summary: 'addition: Upload test',
         siteUrl: 'https://archive.example.test',
       })
     ).rejects.toThrow(/--metadata/);
@@ -1277,7 +1289,7 @@ describe('commands/uploadMedia.ts MIME detection and metadata parsing', () => {
       runUploadMediaCommand({
         filePath: jpgPath,
         metadataInput: '{bad json',
-        summary: 'Upload test',
+        summary: 'addition: Upload test',
         siteUrl: 'https://archive.example.test',
       })
     ).rejects.toThrow(/Invalid JSON/);
@@ -1285,7 +1297,7 @@ describe('commands/uploadMedia.ts MIME detection and metadata parsing', () => {
       runUploadMediaCommand({
         filePath: jpgPath,
         metadataInput: JSON.stringify({ kind: 'not_a_real_kind' }),
-        summary: 'Upload test',
+        summary: 'addition: Upload test',
         siteUrl: 'https://archive.example.test',
       })
     ).rejects.toThrow(/Media metadata failed validation/);
@@ -1300,20 +1312,40 @@ describe('commands/uploadMedia.ts MIME detection and metadata parsing', () => {
     const atRes = await runUploadMediaCommand({
       filePath: jpgPath,
       metadataInput: `@${metaPath}`,
-      summary: 'Dry run via @file',
+      summary: 'addition: Dry run via @file',
       siteUrl: 'https://archive.example.test',
       dryRun: true,
     });
-    expect(atRes).toEqual({ dryRun: true, fileName: 'portrait.jpg', mimeType: 'image/jpeg', sizeBytes: 6 });
+    expect(atRes).toEqual({
+      dryRun: true,
+      fileName: 'portrait.jpg',
+      mimeType: 'image/jpeg',
+      sizeBytes: 6,
+      change_kind: 'addition',
+      title: 'Dry run via @file',
+      notes: null,
+      include_in_digest: true,
+      batch_group_id: null,
+    });
 
     const bareRes = await runUploadMediaCommand({
       filePath: jpgPath,
       metadataInput: metaPath,
-      summary: 'Dry run via path',
+      summary: 'addition: Dry run via path',
       siteUrl: 'https://archive.example.test',
       dryRun: true,
     });
-    expect(bareRes).toEqual({ dryRun: true, fileName: 'portrait.jpg', mimeType: 'image/jpeg', sizeBytes: 6 });
+    expect(bareRes).toEqual({
+      dryRun: true,
+      fileName: 'portrait.jpg',
+      mimeType: 'image/jpeg',
+      sizeBytes: 6,
+      change_kind: 'addition',
+      title: 'Dry run via path',
+      notes: null,
+      include_in_digest: true,
+      batch_group_id: null,
+    });
   });
 });
 

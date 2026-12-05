@@ -4,6 +4,7 @@ import {
   type ArchiveBundle,
   type ArchiveRawSnapshot,
   type BatchSubmission,
+  type ChangeKind,
   compileArchive,
   computeEntityDiff,
   deriveKinshipEdgeId,
@@ -12,6 +13,13 @@ import {
   type EntityType,
   parseKinloomConfigYaml,
 } from '@kinloom/core';
+import {
+  assertNoDigestFlagConflict,
+  assertNoSummaryMessageConflict,
+  clampDefaultChangeTitle,
+  parseChangeKindFlag,
+  resolveChangesetMetadataOrThrow,
+} from '../cli/changesetArgs.js';
 import { KinloomApiClient, resolveAuthToken, type SubmitBatchResponse } from '../client.js';
 import { CliValidationError, KinloomApiError } from '../errors.js';
 import { type LocalArchiveData, loadArchiveDataDir } from './dataFiles.js';
@@ -24,7 +32,13 @@ export interface SeedCommandOptions {
   token?: string | undefined;
   dryRun?: boolean;
   batchId?: string | undefined;
+  kind?: ChangeKind | string | undefined;
+  title?: string | undefined;
+  notes?: string | undefined;
+  message?: string | undefined;
   summary?: string | undefined;
+  noDigest?: boolean | undefined;
+  includeInDigest?: boolean | undefined;
   chunkSize?: number | undefined;
   fetchImpl?: typeof fetch | undefined;
 }
@@ -32,6 +46,11 @@ export interface SeedCommandOptions {
 export interface SeedCommandResult {
   dryRun: boolean;
   batchId: string;
+  change_kind: ChangeKind;
+  title: string;
+  notes: string | null;
+  include_in_digest: boolean;
+  batch_group_id: string;
   createdCount: number;
   updatedCount: number;
   unchangedCount: number;
@@ -143,6 +162,11 @@ function indexRemoteSnapshot(
 }
 
 export async function runSeedCommand(options: SeedCommandOptions): Promise<SeedCommandResult> {
+  // Validate CLI changeset flags up front before reading files or making HTTP requests.
+  assertNoSummaryMessageConflict(options.message, options.summary);
+  assertNoDigestFlagConflict(options.noDigest, options.includeInDigest);
+  const explicitKind = parseChangeKindFlag(options.kind);
+
   const dataDir = options.dataDir.trim();
   const configPath = options.configPath.trim();
 
@@ -161,6 +185,27 @@ export async function runSeedCommand(options: SeedCommandOptions): Promise<SeedC
     const message = err instanceof Error ? err.message : String(err);
     throw new CliValidationError(`Invalid config '${configPath}': ${message}`);
   }
+
+  const hasExplicitMessage = options.message !== undefined || options.summary !== undefined;
+  const hasExplicitTitle = options.title !== undefined;
+  const defaultTitle = clampDefaultChangeTitle(`Seed ${siteConfig.site.familyName} archive from YAML`);
+  const includeInDigest = options.includeInDigest === true ? true : false;
+
+  const changeset = hasExplicitMessage
+    ? resolveChangesetMetadataOrThrow({
+        kind: explicitKind,
+        title: options.title,
+        notes: options.notes,
+        message: options.message,
+        summary: options.summary,
+        includeInDigest,
+      })
+    : resolveChangesetMetadataOrThrow({
+        kind: explicitKind ?? 'chore',
+        title: hasExplicitTitle ? options.title : defaultTitle,
+        notes: options.notes,
+        includeInDigest,
+      });
 
   let data: LocalArchiveData;
   try {
@@ -184,7 +229,7 @@ export async function runSeedCommand(options: SeedCommandOptions): Promise<SeedC
 
   const entries = collectSeedEntries(data);
   const batchId = options.batchId?.trim() || deriveDeterministicBatchId(entries);
-  const summary = options.summary?.trim() || `Seed ${siteConfig.site.familyName} archive from YAML`;
+  const batchGroupId = `seed-group-${batchId}`;
 
   if (options.dryRun) {
     const createPatches: EntityPatch[] = entries.map((entry) => ({
@@ -197,8 +242,13 @@ export async function runSeedCommand(options: SeedCommandOptions): Promise<SeedC
     if (createPatches.length > 0) {
       validateBatchSubmission({
         batch_id: batchId,
+        batch_group_id: batchGroupId,
         author_type: 'system_seed',
-        summary,
+        change_kind: changeset.change_kind,
+        title: changeset.title,
+        ...(changeset.notes !== null ? { notes: changeset.notes } : {}),
+        include_in_digest: changeset.include_in_digest,
+        summary: changeset.summary,
         has_primary_source: true,
         patches: createPatches,
       });
@@ -206,6 +256,11 @@ export async function runSeedCommand(options: SeedCommandOptions): Promise<SeedC
     return {
       dryRun: true,
       batchId,
+      change_kind: changeset.change_kind,
+      title: changeset.title,
+      notes: changeset.notes,
+      include_in_digest: changeset.include_in_digest,
+      batch_group_id: batchGroupId,
       createdCount: createPatches.length,
       updatedCount: 0,
       unchangedCount: 0,
@@ -275,6 +330,11 @@ export async function runSeedCommand(options: SeedCommandOptions): Promise<SeedC
     return {
       dryRun: false,
       batchId,
+      change_kind: changeset.change_kind,
+      title: changeset.title,
+      notes: changeset.notes,
+      include_in_digest: changeset.include_in_digest,
+      batch_group_id: batchGroupId,
       createdCount: 0,
       updatedCount: 0,
       unchangedCount,
@@ -295,8 +355,13 @@ export async function runSeedCommand(options: SeedCommandOptions): Promise<SeedC
   if (patches.length <= chunkSize) {
     const batch: BatchSubmission = validateBatchSubmission({
       batch_id: batchId,
+      batch_group_id: batchGroupId,
       author_type: 'system_seed',
-      summary,
+      change_kind: changeset.change_kind,
+      title: changeset.title,
+      ...(changeset.notes !== null ? { notes: changeset.notes } : {}),
+      include_in_digest: changeset.include_in_digest,
+      summary: changeset.summary,
       has_primary_source: true,
       patches,
     });
@@ -310,10 +375,17 @@ export async function runSeedCommand(options: SeedCommandOptions): Promise<SeedC
       const slice = patches.slice(start, start + chunkSize);
       const partLabel = String(index + 1).padStart(padWidth, '0');
       const chunkBatchId = `${batchId}-p${partLabel}`;
+      const partNote = `Part ${index + 1} of ${totalChunks}`;
+      const chunkNotes = changeset.notes ? `${changeset.notes}\n\n${partNote}` : partNote;
       const batch: BatchSubmission = validateBatchSubmission({
         batch_id: chunkBatchId,
+        batch_group_id: batchGroupId,
         author_type: 'system_seed',
-        summary: `${summary} (part ${index + 1}/${totalChunks})`,
+        change_kind: changeset.change_kind,
+        title: changeset.title,
+        notes: chunkNotes,
+        include_in_digest: changeset.include_in_digest,
+        summary: changeset.summary,
         has_primary_source: true,
         patches: slice,
       });
@@ -325,6 +397,11 @@ export async function runSeedCommand(options: SeedCommandOptions): Promise<SeedC
   return {
     dryRun: false,
     batchId: chunksSubmitted === 1 && lastResponse ? lastResponse.batch_id : batchId,
+    change_kind: changeset.change_kind,
+    title: changeset.title,
+    notes: changeset.notes,
+    include_in_digest: changeset.include_in_digest,
+    batch_group_id: batchGroupId,
     createdCount,
     updatedCount,
     unchangedCount,

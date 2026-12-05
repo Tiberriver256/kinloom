@@ -13,7 +13,9 @@ import {
   type StoryValidationResult,
   validateStoryBundle,
 } from '@kinloom/core';
+import { resolveChangesetMetadataOrThrow } from '../cli/changesetArgs.js';
 import type { CliDispatchContext } from '../cli/types.js';
+import { KINLOOM_CHANGESET_VERSION, KINLOOM_CHANGESET_VERSION_HEADER } from '../client.js';
 import { type CliExitCode, CliValidationError, EXIT_ERROR, EXIT_OK, EXIT_USAGE } from '../errors.js';
 
 export const STORIES_HELP = `Usage: kinloom stories <subcommand> [options]
@@ -29,8 +31,15 @@ Examples:
   kinloom stories init --person person-ada --format documentary --title "Ada's Journey"
   kinloom stories validate ./stories/adas-journey
   kinloom stories build ./stories/adas-journey --out ./dist/stories
-  kinloom stories publish ./stories/adas-journey --dry-run
+  kinloom stories publish ./stories/adas-journey --dry-run --json
+  kinloom stories publish ./stories/adas-journey --site https://archive.example --notes "Added audio"
   kinloom stories list --person person-ada
+
+Publish options:
+  --notes <text>  Optional changeset notes recorded with the published story
+  --no-digest     Exclude this story publication from the weekly family digest
+  --dry-run       Validate story and changeset metadata without writing or HTTP
+  --json          Emit structured JSON output ({ slug, change_kind, title, notes, include_in_digest, batch_group_id })
 
 Options:
   -h, --help  Show this help message`;
@@ -48,6 +57,7 @@ const VALUE_FLAGS = new Set([
   '--person',
   '--format',
   '--title',
+  '--notes',
   '--out',
   '--site',
   '--token',
@@ -68,7 +78,7 @@ function parseStoryArgs(args: readonly string[]): ParsedFlags {
       booleans.add('--help');
       continue;
     }
-    if (arg === '--dry-run' || arg === '--json' || arg === '--force') {
+    if (arg === '--dry-run' || arg === '--json' || arg === '--force' || arg === '--no-digest') {
       booleans.add(arg);
       continue;
     }
@@ -482,7 +492,7 @@ async function runStoriesPublish(args: readonly string[], ctx: CliDispatchContex
   const target = parsed.positionals[0];
   if (!target) {
     throw new CliValidationError(
-      'Usage: kinloom stories publish <path> [--out <dir>] [--manifest <file>] [--site <url>] [--dry-run]'
+      'Usage: kinloom stories publish <path> [--out <dir>] [--manifest <file>] [--site <url>] [--notes <text>] [--no-digest] [--dry-run] [--json]'
     );
   }
 
@@ -493,16 +503,42 @@ async function runStoriesPublish(args: readonly string[], ctx: CliDispatchContex
   }
 
   const story = result.story;
+  const changeset = resolveChangesetMetadataOrThrow({
+    kind: 'story',
+    title: story.title,
+    notes: parsed.values.get('--notes'),
+    noDigest: parsed.booleans.has('--no-digest'),
+  });
+
   const dryRun = parsed.booleans.has('--dry-run');
+  const jsonOutput = parsed.booleans.has('--json');
   const siteUrl = parsed.values.get('--site');
   const publishedAt = story.publishedAt ?? new Date().toISOString();
   const bundleFileName = `${story.slug}.story.json`;
   const entry = buildStorySummary(story, { bundlePath: bundleFileName, publishedAt });
 
   if (dryRun) {
-    ctx.io.stdout(
-      `[dry-run] Validated '${story.title}' (${story.slug}, ${story.format}, ${entry.beatCount} beats) for ${story.personId}. Ready to publish.`
-    );
+    if (jsonOutput) {
+      ctx.io.stdout(
+        JSON.stringify(
+          {
+            slug: story.slug,
+            dryRun: true,
+            change_kind: changeset.change_kind,
+            title: changeset.title,
+            notes: changeset.notes,
+            include_in_digest: changeset.include_in_digest,
+            batch_group_id: null,
+          },
+          null,
+          2
+        )
+      );
+    } else {
+      ctx.io.stdout(
+        `[dry-run] Validated '${story.title}' (${story.slug}, ${story.format}, ${entry.beatCount} beats) for ${story.personId}. Ready to publish.`
+      );
+    }
     return EXIT_OK;
   }
 
@@ -510,14 +546,24 @@ async function runStoriesPublish(args: readonly string[], ctx: CliDispatchContex
     const trimmed = siteUrl.replace(/\/+$/, '');
     const token = parsed.values.get('--token') ?? process.env['KINLOOM_TOKEN'];
     const fetchFn = ctx.fetchImpl ?? globalThis.fetch;
-    const headers: Record<string, string> = { 'content-type': 'application/json' };
+    const headers: Record<string, string> = {
+      'content-type': 'application/json',
+      [KINLOOM_CHANGESET_VERSION_HEADER]: KINLOOM_CHANGESET_VERSION,
+    };
     if (token) {
       headers['authorization'] = `Bearer ${token}`;
     }
     const res = await fetchFn(`${trimmed}/api/plugins/stories/publish`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ story, summary: entry }),
+      body: JSON.stringify({
+        story,
+        summary: entry,
+        change_kind: changeset.change_kind,
+        title: changeset.title,
+        ...(changeset.notes !== null ? { notes: changeset.notes } : {}),
+        include_in_digest: changeset.include_in_digest,
+      }),
     });
     if (!res.ok) {
       ctx.io.stderr(
@@ -525,7 +571,26 @@ async function runStoriesPublish(args: readonly string[], ctx: CliDispatchContex
       );
       return EXIT_ERROR;
     }
-    ctx.io.stdout(`Published '${story.slug}' to ${trimmed}`);
+    if (jsonOutput) {
+      ctx.io.stdout(
+        JSON.stringify(
+          {
+            slug: story.slug,
+            dryRun: false,
+            site: trimmed,
+            change_kind: changeset.change_kind,
+            title: changeset.title,
+            notes: changeset.notes,
+            include_in_digest: changeset.include_in_digest,
+            batch_group_id: null,
+          },
+          null,
+          2
+        )
+      );
+    } else {
+      ctx.io.stdout(`Published '${story.slug}' to ${trimmed}`);
+    }
     return EXIT_OK;
   }
 
@@ -549,7 +614,26 @@ async function runStoriesPublish(args: readonly string[], ctx: CliDispatchContex
 
   await writeFile(path.join(outDir, bundleFileName), `${JSON.stringify(story, null, 2)}\n`, 'utf8');
   await writeFile(manifestPath, `${JSON.stringify(nextManifest, null, 2)}\n`, 'utf8');
-  ctx.io.stdout(`Published '${story.slug}' (${story.format}) to ${manifestPath}`);
+  if (jsonOutput) {
+    ctx.io.stdout(
+      JSON.stringify(
+        {
+          slug: story.slug,
+          dryRun: false,
+          manifestPath,
+          change_kind: changeset.change_kind,
+          title: changeset.title,
+          notes: changeset.notes,
+          include_in_digest: changeset.include_in_digest,
+          batch_group_id: null,
+        },
+        null,
+        2
+      )
+    );
+  } else {
+    ctx.io.stdout(`Published '${story.slug}' (${story.format}) to ${manifestPath}`);
+  }
   return EXIT_OK;
 }
 

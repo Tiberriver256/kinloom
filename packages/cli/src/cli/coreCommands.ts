@@ -154,9 +154,16 @@ export async function runSeed(rest: readonly string[], ctx: CliDispatchContext):
       site: { type: 'string' },
       token: { type: 'string' },
       'batch-id': { type: 'string' },
+      kind: { type: 'string' },
+      title: { type: 'string' },
+      notes: { type: 'string' },
+      message: { type: 'string', short: 'm' },
       summary: { type: 'string' },
+      'no-digest': { type: 'boolean', default: false },
+      'include-in-digest': { type: 'boolean', default: false },
       'chunk-size': { type: 'string' },
       'dry-run': { type: 'boolean', default: false },
+      json: { type: 'boolean', default: false },
     },
   });
   const dryRun = Boolean(values['dry-run']);
@@ -172,10 +179,46 @@ export async function runSeed(rest: readonly string[], ctx: CliDispatchContext):
     token: values.token,
     dryRun,
     batchId: values['batch-id'],
+    kind: values.kind,
+    title: values.title,
+    notes: values.notes,
+    message: values.message,
     summary: values.summary,
+    noDigest: values['no-digest'],
+    includeInDigest: values['include-in-digest'],
     chunkSize: parseOptionalPositiveInt(values['chunk-size'], '--chunk-size'),
     fetchImpl: ctx.fetchImpl,
   });
+
+  if (values.json) {
+    ctx.io.stdout(
+      JSON.stringify(
+        {
+          dryRun: result.dryRun,
+          batchId: result.batchId,
+          change_kind: result.change_kind,
+          title: result.title,
+          notes: result.notes,
+          include_in_digest: result.include_in_digest,
+          batch_group_id: result.batch_group_id,
+          createdCount: result.createdCount,
+          updatedCount: result.updatedCount,
+          unchangedCount: result.unchangedCount,
+          totalEntities: result.totalEntities,
+          ...(result.chunksSubmitted !== undefined ? { chunksSubmitted: result.chunksSubmitted } : {}),
+          ...(result.response
+            ? {
+                head_revision_id: result.response.head_revision_id,
+                etag: result.response.etag,
+              }
+            : {}),
+        },
+        null,
+        2
+      )
+    );
+    return EXIT_OK;
+  }
 
   if (result.dryRun) {
     ctx.io.stdout(
@@ -199,7 +242,14 @@ export async function runSubmitBatch(rest: readonly string[], ctx: CliDispatchCo
       file: { type: 'string' },
       site: { type: 'string' },
       token: { type: 'string' },
+      kind: { type: 'string' },
+      title: { type: 'string' },
+      notes: { type: 'string' },
+      message: { type: 'string', short: 'm' },
+      summary: { type: 'string' },
+      'no-digest': { type: 'boolean', default: false },
       'dry-run': { type: 'boolean', default: false },
+      json: { type: 'boolean', default: false },
     },
   });
   const dryRun = Boolean(values['dry-run']);
@@ -213,9 +263,42 @@ export async function runSubmitBatch(rest: readonly string[], ctx: CliDispatchCo
     filePath: requireStringFlag(filePath, '--file'),
     siteUrl,
     token: values.token,
+    kind: values.kind,
+    title: values.title,
+    notes: values.notes,
+    message: values.message,
+    summary: values.summary,
+    noDigest: values['no-digest'],
     dryRun,
     fetchImpl: ctx.fetchImpl,
   });
+
+  if (values.json) {
+    ctx.io.stdout(
+      JSON.stringify(
+        {
+          dryRun: result.dryRun,
+          batchId: result.batchId,
+          patchCount: result.patchCount,
+          change_kind: result.change_kind,
+          title: result.title,
+          notes: result.notes,
+          include_in_digest: result.include_in_digest,
+          batch_group_id: result.batch_group_id,
+          ...(result.response
+            ? {
+                head_revision_id: result.response.head_revision_id,
+                etag: result.response.etag,
+                revision_count: result.response.revisions.length,
+              }
+            : {}),
+        },
+        null,
+        2
+      )
+    );
+    return EXIT_OK;
+  }
 
   if (result.dryRun || !result.response) {
     ctx.io.stdout(`Dry-run OK: batch ${result.batchId} (${result.patchCount} patch(es)) passed validation.`);
@@ -275,13 +358,19 @@ export async function runUploadMedia(rest: readonly string[], ctx: CliDispatchCo
     options: {
       file: { type: 'string' },
       metadata: { type: 'string' },
+      kind: { type: 'string' },
+      title: { type: 'string' },
+      notes: { type: 'string' },
+      message: { type: 'string', short: 'm' },
       summary: { type: 'string' },
+      'no-digest': { type: 'boolean', default: false },
       site: { type: 'string' },
       token: { type: 'string' },
       mime: { type: 'string' },
       'allow-audio-video': { type: 'boolean', default: false },
       'max-bytes': { type: 'string' },
       'dry-run': { type: 'boolean', default: false },
+      json: { type: 'boolean', default: false },
     },
   });
   const dryRun = Boolean(values['dry-run']);
@@ -293,7 +382,12 @@ export async function runUploadMedia(rest: readonly string[], ctx: CliDispatchCo
   const result = await runUploadMediaCommand({
     filePath: requireStringFlag(values.file, '--file'),
     metadataInput: requireStringFlag(values.metadata, '--metadata'),
-    summary: requireStringFlag(values.summary, '--summary'),
+    kind: values.kind,
+    title: values.title,
+    notes: values.notes,
+    message: values.message,
+    summary: values.summary,
+    noDigest: values['no-digest'],
     siteUrl,
     token: values.token,
     mimeType: values.mime,
@@ -302,6 +396,35 @@ export async function runUploadMedia(rest: readonly string[], ctx: CliDispatchCo
     dryRun,
     fetchImpl: ctx.fetchImpl,
   });
+
+  if (values.json) {
+    ctx.io.stdout(
+      JSON.stringify(
+        {
+          dryRun: result.dryRun,
+          fileName: result.fileName,
+          mimeType: result.mimeType,
+          sizeBytes: result.sizeBytes,
+          change_kind: result.change_kind,
+          title: result.title,
+          notes: result.notes,
+          include_in_digest: result.include_in_digest,
+          batch_group_id: result.batch_group_id,
+          ...(result.response
+            ? {
+                media_id: result.response.media.id,
+                url: result.response.url,
+                revision_id: result.response.revision.revision_id,
+                etag: result.response.etag,
+              }
+            : {}),
+        },
+        null,
+        2
+      )
+    );
+    return EXIT_OK;
+  }
 
   if (result.dryRun || !result.response) {
     ctx.io.stdout(
