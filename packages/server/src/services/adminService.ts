@@ -4,6 +4,7 @@ import {
   AgentTokenScopeSchema,
   type Clock,
   type InviteRecord,
+  type PluginDatabaseFactory,
   type PublicAgentTokenRecord,
   type UserRecord,
   type UserRole,
@@ -12,6 +13,7 @@ import {
 import { z } from 'zod';
 import { randomBase64Url, sha256Hex } from '../crypto.js';
 import { KinloomHttpError } from '../errors.js';
+import { type KinloomServerPlugin, runPluginUserDeletedHooks } from '../http/pluginLifecycle.js';
 import { sanitizeNextPath } from './authService.js';
 
 const CreateUserSchema = z.object({
@@ -40,15 +42,24 @@ export type { PublicAgentTokenRecord } from '@kinloom/core';
 export interface AdminServiceDeps {
   repository: AccessControlStore;
   clock: Clock;
+  plugins?: readonly KinloomServerPlugin[] | undefined;
+  pluginDatabaseFactory?: PluginDatabaseFactory | undefined;
+  onPluginError?: ((pluginId: string, error: unknown) => void) | undefined;
 }
 
 export class AdminService {
   private readonly repository: AccessControlStore;
   private readonly clock: Clock;
+  private readonly plugins: readonly KinloomServerPlugin[];
+  private readonly pluginDatabaseFactory?: PluginDatabaseFactory | undefined;
+  private readonly onPluginError?: ((pluginId: string, error: unknown) => void) | undefined;
 
   constructor(deps: AdminServiceDeps) {
     this.repository = deps.repository;
     this.clock = deps.clock;
+    this.plugins = deps.plugins ?? [];
+    this.pluginDatabaseFactory = deps.pluginDatabaseFactory;
+    this.onPluginError = deps.onPluginError;
   }
 
   async listUsers(): Promise<readonly UserRecord[]> {
@@ -130,6 +141,20 @@ export class AdminService {
     const deleted = await this.repository.deleteUser(normalizedEmail);
     if (!deleted) {
       throw new KinloomHttpError(404, 'NOT_FOUND', `User '${normalizedEmail}' was not found.`);
+    }
+
+    if (this.plugins.length > 0) {
+      await runPluginUserDeletedHooks(
+        this.plugins,
+        {
+          email: normalizedEmail,
+          deletedAt: this.clock.nowIso(),
+        },
+        {
+          pluginDatabaseFactory: this.pluginDatabaseFactory,
+          onPluginError: this.onPluginError,
+        }
+      );
     }
   }
 

@@ -283,9 +283,11 @@ export {
 export {
   buildMagicLinkEmailMessage,
   buildMagicLinkMimeMessage,
+  buildTransactionalEmailMessage,
   CloudflareEmailSender,
   type CloudflareEmailSenderOptions,
   DEFAULT_EMAIL_FROM,
+  encodeRfc2047Base64,
 } from './adapters/cloudflareEmailSender.js';
 export {
   CLOUDFLARE_WORKERS_SECRET_KEYS,

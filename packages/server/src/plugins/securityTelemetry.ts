@@ -120,6 +120,10 @@ export function buildSecurityTelemetryLogRecord(params: {
     case 'auth.magic_link.invalid_or_expired':
     case 'auth.invite.invalid':
     case 'auth.agent_token.rejected':
+    case 'digest.unsubscribe.invalid_token':
+    case 'digest.webhook.invalid_signature':
+    case 'digest.send.triggered':
+    case 'digest.privacy.withheld':
       return base;
     case 'auth.oauth.failed':
       return {

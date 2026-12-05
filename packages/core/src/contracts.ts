@@ -280,6 +280,18 @@ export interface AssetHandler {
   fetch(request: Request): Promise<Response>;
 }
 
+export interface TransactionalEmailMessage {
+  readonly to: string;
+  readonly from: string;
+  readonly fromName?: string;
+  readonly replyTo?: string;
+  readonly subject: string;
+  readonly html: string;
+  readonly text: string;
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly idempotencyKey?: string;
+}
+
 export interface EmailSender {
   readonly adapterKind?: string;
   sendMagicLink(params: {
@@ -288,6 +300,7 @@ export interface EmailSender {
     magicLinkUrl: string;
     expiresMinutes: number;
   }): Promise<void>;
+  sendEmail?(message: TransactionalEmailMessage): Promise<{ messageId?: string }>;
 }
 
 export interface AuthProvider {
@@ -345,6 +358,24 @@ export interface KinloomServerPluginStatusContext {
   readonly mode: 'private' | 'public';
 }
 
+export interface KinloomServerPluginScheduledContext {
+  readonly cron: string;
+  readonly scheduledTime: number;
+  readonly siteConfig: KinloomSiteConfig;
+  readonly ports: KinloomServerPorts;
+  readonly mode: 'private' | 'public';
+  readonly siteOrigin?: string | undefined;
+  readonly pluginDb?: PluginDatabasePort | undefined;
+  readonly derivePluginSigningKey?: ((purpose?: string) => Promise<string>) | undefined;
+  readonly waitUntil?: ((promise: Promise<unknown>) => void) | undefined;
+}
+
+export interface KinloomServerPluginUserDeletedEvent {
+  readonly email: string;
+  readonly deletedAt: string;
+  readonly pluginDb?: PluginDatabasePort | undefined;
+}
+
 /**
  * HTTP route registration exposed by a {@link KinloomServerPlugin}.
  *
@@ -355,6 +386,12 @@ export interface KinloomServerPluginRoute {
   method: string;
   pathPrefix: string;
   minRole: PluginRouteMinRole;
+  /**
+   * Explicitly exempts a `minRole: 'public'` route from browser CSRF origin enforcement
+   * (for example RFC 8058 one-click unsubscribe or cryptographically verified webhooks).
+   * Forbidden for any non-public `minRole` (validated at server startup).
+   */
+  readonly csrfExempt?: boolean;
   handle(ctx: KinloomServerPluginContext): Promise<Response>;
 }
 
@@ -410,6 +447,8 @@ export interface KinloomServerPlugin {
     revisions: readonly RevisionRecord[];
     headRevisionId: RevisionId;
   }): Promise<void>;
+  onScheduled?(ctx: KinloomServerPluginScheduledContext): Promise<void>;
+  onUserDeleted?(event: KinloomServerPluginUserDeletedEvent): Promise<void>;
 }
 
 export interface StoredPluginSettingsRecord {
