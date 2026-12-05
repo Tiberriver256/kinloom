@@ -280,6 +280,11 @@ function mountEl(element: React.ReactElement): HTMLDivElement {
 async function flushUi(): Promise<void> {
   await act(async () => {
     await Promise.resolve();
+    if (typeof window.requestAnimationFrame === 'function') {
+      await new Promise<void>((resolve) => {
+        window.requestAnimationFrame(() => resolve());
+      });
+    }
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
 }
