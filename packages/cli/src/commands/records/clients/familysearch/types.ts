@@ -331,6 +331,8 @@ export interface FsSearchParams {
   readonly spouseSurname?: string | undefined;
   readonly exact?: boolean | undefined;
   readonly exactSurname?: boolean | undefined;
+  readonly exactYear?: boolean | undefined;
+  readonly exactPlace?: boolean | undefined;
   readonly collection?: string | undefined;
   readonly filmNumber?: string | undefined;
   readonly country?: string | undefined;
@@ -419,6 +421,9 @@ export interface FsRecordResult {
   readonly relationships: readonly FsRecordRelationship[];
   readonly relationship_facts: readonly FsRecordRelationshipFact[];
   readonly record_fields: Readonly<Record<string, string>>;
+  readonly fhl_film_number: string | null;
+  readonly digital_film_number: string | null;
+  readonly image_number: string | null;
   readonly privacy_warning: string | null;
   readonly image_ark: string | null;
   readonly image_url: string | null;
@@ -442,6 +447,37 @@ export interface FsRecordBatchResult {
   readonly succeeded: number;
   readonly failed: number;
   readonly results: readonly FsRecordBatchItem[];
+}
+
+export interface FsFilmFrame {
+  readonly image_number: number;
+  readonly name: string;
+  readonly apid: string;
+  readonly locator: string;
+  readonly ark: string | null;
+  readonly viewer_url: string;
+}
+
+export interface FsFilmResult {
+  readonly ok: true;
+  readonly dgs_number: string;
+  readonly film_apid: string | null;
+  readonly total_images: number;
+  readonly start: number;
+  readonly limit: number;
+  readonly returned: number;
+  readonly truncated: boolean;
+  readonly current_image_number: number | null;
+  readonly current_image_ark: string | null;
+  readonly prev_image_ark: string | null;
+  readonly next_image_ark: string | null;
+  readonly prev_frame: FsFilmFrame | null;
+  readonly next_frame: FsFilmFrame | null;
+  readonly waypoint_image_index: number | null;
+  readonly waypoint_image_count: number | null;
+  readonly frames: readonly FsFilmFrame[];
+  readonly url: string;
+  readonly transport: FamilySearchAuthMode;
 }
 
 export interface FsCatalogParams {
@@ -564,12 +600,19 @@ export interface FamilySearchTransport {
   getSources(pid: string, limit: number): Promise<FsSourcesResult>;
   getAncestry(pid: string, generations: number): Promise<FsAncestryResult>;
   getMemories(pid: string, filterType: FamilySearchMemoryFilter, limit: number): Promise<FsMemoriesResult>;
-  downloadMemory(memoryIdOrUrl: string): Promise<{
+  downloadMemory(
+    memoryIdOrUrl: string,
+    options?: { readonly offset?: number | undefined }
+  ): Promise<{
     readonly sourceUrl: string;
     readonly bytes: Buffer;
     readonly contentType: string;
     readonly ark: string | null;
   }>;
+  getFilm(
+    target: string,
+    options: { readonly start?: number | undefined; readonly limit: number }
+  ): Promise<FsFilmResult>;
   search(params: FsSearchParams): Promise<FsSearchResult>;
   getRecord(arkOrUrl: string): Promise<FsRecordResult>;
   searchCatalog(params: FsCatalogParams): Promise<FsCatalogResult>;

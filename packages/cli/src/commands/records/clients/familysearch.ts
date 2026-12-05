@@ -15,6 +15,7 @@ import {
   runDisconnectSubcommand,
   runDossierSubcommand,
   runDownloadSubcommand,
+  runFilmSubcommand,
   runLoginSubcommand,
   runLogoutSubcommand,
   runMemoriesSubcommand,
@@ -85,11 +86,13 @@ export {
 } from './familysearch/browserTransport.js';
 export { renderFamilySearchRootHelp, suggestFamilySearchOption } from './familysearch/commands.js';
 export {
+  assembleFilmResult,
   assertAllowedFamilySearchUrl,
   assertValidBinaryDownloadResponse,
   assertValidRecordsSearchParams,
   buildAncestryWebUrl,
   buildCatalogWebUrl,
+  buildFilmViewerUrl,
   buildGedcomXSearchQuery,
   buildMemoriesWebUrl,
   buildPersonWebUrl,
@@ -102,16 +105,21 @@ export {
   computeDossierSourceMemoryIds,
   computeRateLimitDelayMs,
   computeRecordPrivacyWarning,
+  type DasFilmNodeInfo,
+  type DasParentDgsInfo,
   detectFamilySearchChallenge,
   detectFamilySearchLoginRedirect,
   extractArtifactUrlFromMemoryPayload,
   extractCollectionId,
   extractMarcTitleAuthor,
+  extractRecordFilmMetadata,
+  extractRecordImageNavigation,
   extractSearchHitImageArk,
   extractSourceMemoryId,
   FAMILYSEARCH_RATE_LIMIT_BASE_DELAY_MS,
   FAMILYSEARCH_RATE_LIMIT_MAX_DELAY_MS,
   FAMILYSEARCH_RATE_LIMIT_MAX_RETRIES,
+  type FsRecordFilmMetadata,
   isPlausiblePersonalNameQuery,
   normalizeAncestryResponse,
   normalizeCatalogItemResponse,
@@ -128,13 +136,20 @@ export {
   normalizeServicePersonResponse,
   normalizeServiceSourcesResponse,
   normalizeSourcesResponse,
+  type ParsedFilmTarget,
   type ParsedMemoryDownloadTarget,
   parseArkOrUrl,
   parseCatalogIdTarget,
+  parseDasFilmChildrenResponse,
+  parseDasFilmNodeResponse,
+  parseDasParentsResponse,
+  parseFilmTarget,
   parseMemoryDownloadTarget,
   parseRecordTarget,
   parseYearOrRange,
+  type RecordImageNavigation,
   type RecordImageResolution,
+  resolveDasNodeDownload,
   resolveRecordImageDownload,
   splitCombinedName,
   stripHtmlTags,
@@ -191,6 +206,8 @@ export {
   type FsDossierResult,
   type FsDossierSection,
   type FsDossierWarning,
+  type FsFilmFrame,
+  type FsFilmResult,
   type FsMemoriesBatchItem,
   type FsMemoriesBatchResult,
   type FsRecordBatchItem,
@@ -254,6 +271,8 @@ export function createFamilySearchCommand(overrides?: FamilySearchOverrides): Re
           return await runMemoriesSubcommand(rest, ctx, overrides, trackSecret);
         case 'download':
           return await runDownloadSubcommand(rest, ctx, overrides, trackSecret);
+        case 'film':
+          return await runFilmSubcommand(rest, ctx, overrides, trackSecret);
         case 'search':
           return await runSearchSubcommand(rest, ctx, overrides, trackSecret);
         case 'record':

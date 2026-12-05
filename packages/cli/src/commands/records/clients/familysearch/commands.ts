@@ -39,6 +39,7 @@ import {
   computeDossierSourceMemoryIds,
   parseArkOrUrl,
   parseCatalogIdTarget,
+  parseFilmTarget,
   parseMemoryDownloadTarget,
   parseRecordTarget,
   parseYearOrRange,
@@ -80,6 +81,7 @@ import {
   type FsDossierSection,
   type FsDossierWarning,
   type FsDownloadResult,
+  type FsFilmResult,
   type FsMemoriesBatchItem,
   type FsMemoriesBatchResult,
   type FsMemoriesResult,
@@ -271,10 +273,10 @@ const SOURCES_OPTIONS: readonly OptionSpec[] = [
     kind: 'integer',
     flags: ['--limit', '-n'],
     min: 1,
-    max: 100,
-    default: 50,
+    max: 200,
+    default: 100,
     metavar: 'N',
-    help: 'Maximum sources to return (1..100, default: 50).',
+    help: 'Maximum sources to return (1..200, default: 100).',
   },
   CONTINUE_ON_ERROR_OPTION,
   MODE_OPTION,
@@ -332,6 +334,40 @@ const DOWNLOAD_OPTIONS: readonly OptionSpec[] = [
     required: true,
     metavar: 'PATH',
     help: 'Destination file path for the downloaded memory artifact or historical record scan.',
+  },
+  {
+    key: 'offset',
+    kind: 'integer',
+    flags: ['--offset'],
+    min: -50,
+    max: 50,
+    metavar: 'N',
+    help: 'Adjacent film frame offset for 3:1 image ARKs (for example, 1 for facing/next page, -1 for previous page; range -50..50).',
+  },
+  MODE_OPTION,
+  CDP_URL_OPTION,
+  JSON_OPTION,
+];
+
+const FILM_OPTIONS: readonly OptionSpec[] = [
+  {
+    key: 'start',
+    kind: 'integer',
+    flags: ['--start'],
+    min: 1,
+    max: 100_000,
+    metavar: 'N',
+    help: '1-based starting image number on the DGS film (default: 1 for DGS numbers, or max(1, current_image_number - 1) for 3:1 image ARKs).',
+  },
+  {
+    key: 'limit',
+    kind: 'integer',
+    flags: ['--limit', '-n'],
+    min: 1,
+    max: 100,
+    default: 20,
+    metavar: 'N',
+    help: 'Maximum film frames to return (1..100, default: 20).',
   },
   MODE_OPTION,
   CDP_URL_OPTION,
@@ -464,13 +500,25 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     key: 'exact',
     kind: 'boolean',
     flags: ['--exact'],
-    help: 'Enable exact matching across all active filters (sets .exact=on and m.queryRequireDefault=on; note that q.givenName.exact=on drops middle names and initials—use --exact-surname instead to match surname strictly while keeping middle names).',
+    help: 'Enable exact matching across all active filters (sets .exact=on and m.queryRequireDefault=on; note that q.givenName.exact=on drops middle names and initials—use --exact-surname, --exact-year, or --exact-place instead to keep middle-name matches).',
   },
   {
     key: 'exactSurname',
     kind: 'boolean',
     flags: ['--exact-surname'],
     help: 'Require exact surname matching without forcing exact full-given-name matching (sets q.surname.exact=on and m.queryRequireDefault=on while omitting q.givenName.exact=on so middle names and initials still match).',
+  },
+  {
+    key: 'exactYear',
+    kind: 'boolean',
+    flags: ['--exact-year'],
+    help: 'Require exact year/range matching on active date filters without touching q.givenName.exact (sets q.anyDate.exact=on, q.birthLikeDate.exact=on, and/or q.deathLikeDate.exact=on plus m.queryRequireDefault=on).',
+  },
+  {
+    key: 'exactPlace',
+    kind: 'boolean',
+    flags: ['--exact-place'],
+    help: 'Require exact place matching on active place filters without touching q.givenName.exact (sets q.anyPlace.exact=on, q.residenceLikePlace.exact=on, q.birthLikePlace.exact=on, and/or q.deathLikePlace.exact=on plus m.queryRequireDefault=on).',
   },
   {
     key: 'collection',
@@ -609,6 +657,13 @@ const DOWNLOAD_SPEC: CommandParseSpec = {
   maxPositionals: 1,
   positionalLabel: 'memory ID or URL',
 };
+const FILM_SPEC: CommandParseSpec = {
+  options: FILM_OPTIONS,
+  allowPositionals: true,
+  minPositionals: 1,
+  maxPositionals: 1,
+  positionalLabel: 'DGS film number or 3:1 image ARK',
+};
 const SEARCH_SPEC: CommandParseSpec = { options: SEARCH_OPTIONS, allowPositionals: true };
 const RECORD_SPEC: CommandParseSpec = {
   options: RECORD_OPTIONS,
@@ -702,6 +757,11 @@ const OPTION_SYNONYM_MAP: Readonly<Record<string, readonly string[]>> = {
   'exact-match': ['--exact'],
   strict: ['--exact'],
   'surname-exact': ['--exact-surname'],
+  'year-exact': ['--exact-year'],
+  'exact-date': ['--exact-year'],
+  'date-exact': ['--exact-year'],
+  'place-exact': ['--exact-place'],
+  'exact-location': ['--exact-place'],
   'catalog-id': ['--id'],
   titleno: ['--id'],
 };
@@ -832,7 +892,12 @@ export function renderFamilySearchRootHelp(): string {
       {
         name: 'download',
         summary:
-          'Download a memory artifact or viewable historical record scan (ark:/61903/3:1:*) from an allowlisted FamilySearch host.',
+          'Download a memory artifact, historical record scan (3:1:* with optional --offset), or DAS film frame (dgs:<DGS>.<FRAME> or TH-...).',
+      },
+      {
+        name: 'film',
+        summary:
+          'List digitized frames on a DGS film or inspect adjacent prev/next frames around a 3:1 image ARK.',
       },
       { name: 'search', summary: 'Search FamilySearch historical records or Tree profiles.' },
       {
@@ -1982,14 +2047,16 @@ export async function runDownloadSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch download <MEMORY_ID_OR_ARK_OR_URL> --out <PATH> [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+            'kinloom familysearch download <MEMORY_ID_OR_ARK_OR_FRAME_OR_URL> --out <PATH> [--offset N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
           summary:
-            'Download a memory artifact or viewable historical record scan (ark:/61903/3:1:*) from an allowlisted FamilySearch host atomically.',
+            'Download a memory artifact, viewable historical record scan (ark:/61903/3:1:*), or DAS film frame from an allowlisted FamilySearch host atomically.',
           options: DOWNLOAD_OPTIONS,
           notes: [
             'Supported targets:',
             '  Memory IDs (e.g. 123456789), /memories/memory/<ID> or /platform/memories/memories/<ID> URLs, memory ARKs (ark:/61903/3:2:*), and allowlisted artifact URLs.',
             '  Viewable historical record image ARKs (ark:/61903/3:1:* or https://www.familysearch.org/ark:/61903/3:1:*), verified against FamilySearch accessControl rights; partner-restricted or non-downloadable scans fail cleanly with IMAGE_RESTRICTED or IMAGE_UNAVAILABLE.',
+            '  DAS film frame locators (dgs:<DGS>.<FRAME>, e.g. dgs:007621645.007621645_00143) or DAS APIDs (TH-...) returned by `kinloom familysearch film`, verified against FamilySearch DAS node metadata and HTTP access controls.',
+            '  Pass --offset <±N> (for example, --offset 1 for a facing ledger page or --offset -1 for the preceding page) with a 3:1 image ARK to resolve and download an adjacent frame on the same film.',
           ],
         })
       ),
@@ -1997,7 +2064,15 @@ export async function runDownloadSubcommand(
   }
 
   const target = (parsed.positionals[0] as string).trim();
-  parseMemoryDownloadTarget(target);
+  const parsedTarget = parseMemoryDownloadTarget(target);
+  const offset = getNumberOption(parsed, 'offset');
+  if (offset !== undefined && offset !== 0 && parsedTarget.kind !== 'record_image_ark') {
+    throw new FamilySearchError(
+      'INVALID_ARGUMENT',
+      `Option '--offset' is only supported for historical record image ARKs (ark:/61903/3:1:*).`,
+      { exitCode: 2 }
+    );
+  }
   const outRaw = getStringOption(parsed, 'out') as string;
   const outputPath = resolveUserPathFromContext(outRaw, ctx);
   const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
@@ -2011,7 +2086,7 @@ export async function runDownloadSubcommand(
     trackSecret,
   });
 
-  const downloaded = await transport.downloadMemory(target);
+  const downloaded = await transport.downloadMemory(target, offset !== undefined ? { offset } : undefined);
   atomicWriteFileSync(outputPath, downloaded.bytes);
   const result: FsDownloadResult = {
     ok: true,
@@ -2036,6 +2111,85 @@ export async function runDownloadSubcommand(
   };
 }
 
+function formatFilmLines(result: FsFilmResult): string[] {
+  const truncatedNote = result.truncated ? ', truncated' : '';
+  const lines: string[] = [
+    `DGS Film ${result.dgs_number} (${result.total_images} images, start=${result.start}, showing=${result.returned}${truncatedNote})`,
+  ];
+  if (result.current_image_number !== null) {
+    const arkNote = result.current_image_ark ? ` [${result.current_image_ark}]` : '';
+    lines.push(`Current image: #${result.current_image_number}${arkNote}`);
+  }
+  if (result.prev_frame || result.prev_image_ark) {
+    const prevTarget = result.prev_image_ark ?? result.prev_frame?.locator ?? '';
+    const prevNum = result.prev_frame ? `#${result.prev_frame.image_number} ` : '';
+    lines.push(`Prev: ${prevNum}${prevTarget}`.trim());
+  }
+  if (result.next_frame || result.next_image_ark) {
+    const nextTarget = result.next_image_ark ?? result.next_frame?.locator ?? '';
+    const nextNum = result.next_frame ? `#${result.next_frame.image_number} ` : '';
+    lines.push(`Next: ${nextNum}${nextTarget}`.trim());
+  }
+  for (const frame of result.frames) {
+    const arkSuffix = frame.ark ? ` | ${frame.ark}` : '';
+    lines.push(`- #${frame.image_number} ${frame.name} | ${frame.locator} | ${frame.apid}${arkSuffix}`);
+  }
+  lines.push(`URL: ${result.url}`);
+  return lines;
+}
+
+export async function runFilmSubcommand(
+  argv: readonly string[],
+  ctx: RecordCommandContext,
+  overrides: FamilySearchOverrides | undefined,
+  trackSecret: (secret: string | undefined) => void
+): Promise<RecordCommandOutcome> {
+  const parsed = parseFamilySearchArgs(argv, FILM_SPEC);
+  if (parsed.helpRequested) {
+    return {
+      exitCode: 0,
+      bytesOut: emitStdout(
+        ctx.io,
+        formatCommandUsage({
+          usage:
+            'kinloom familysearch film <DGS_OR_3_1_ARK> [--start N] [--limit N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+          summary:
+            'List digitized frames on a FamilySearch DGS film or inspect adjacent prev/next frames around a 3:1 image ARK.',
+          options: FILM_OPTIONS,
+          notes: [
+            'Supported targets:',
+            '  DGS film numbers (for example, 007621645, dgs:007621645, or /en/records/images/search-results?imageGroupNumbers=007621645).',
+            '  Digitized record image ARKs (ark:/61903/3:1:... or full URL), resolving the parent DGS film plus prev_image_ark/next_image_ark (when exposed by FamilySearch) and prev_frame/next_frame locators.',
+            'JSON output shape (--json):',
+            '  { ok: true, dgs_number, film_apid, total_images, start, limit, returned, truncated, current_image_number, current_image_ark, prev_image_ark, next_image_ark, prev_frame, next_frame, waypoint_image_index, waypoint_image_count, frames: [{ image_number, name, apid, locator, ark, viewer_url }], url, transport }',
+          ],
+        })
+      ),
+    };
+  }
+
+  const rawTarget = (parsed.positionals[0] as string).trim();
+  parseFilmTarget(rawTarget);
+  const start = getNumberOption(parsed, 'start');
+  const limit = getNumberOption(parsed, 'limit') as number;
+  const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
+  const cdpUrl = getStringOption(parsed, 'cdpUrl');
+  const asJson = getBooleanOption(parsed, 'asJson');
+  const transport = resolveAuthenticatedTransport({
+    requestedMode: mode,
+    cdpUrl,
+    ctx,
+    overrides,
+    trackSecret,
+  });
+
+  const result = await transport.getFilm(rawTarget, { start, limit });
+  if (asJson) {
+    return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, result) };
+  }
+  return { exitCode: 0, bytesOut: emitStdout(ctx.io, formatFilmLines(result).join('\n')) };
+}
+
 export async function runSearchSubcommand(
   argv: readonly string[],
   ctx: RecordCommandContext,
@@ -2050,15 +2204,16 @@ export async function runSearchSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch search [--scope records|tree] [--name NAME] [--given|--given-name NAME] [--surname NAME] [--place|--event-place PLACE] [--event-year YYYY[-YYYY]] [--residence-place PLACE] [--birth-place PLACE] [--birth-year YYYY[-YYYY]] [--death-place PLACE] [--death-year YYYY[-YYYY]] [--father-given|--father-given-name NAME] [--father-surname NAME] [--mother-given|--mother-given-name NAME] [--mother-surname NAME] [--spouse-given|--spouse-given-name NAME] [--spouse-surname NAME] [--exact] [--exact-surname] [--collection ID] [--film-number FILM] [--country COUNTRY] [--query TEXT] [--limit N] [--offset N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+            'kinloom familysearch search [--scope records|tree] [--name NAME] [--given|--given-name NAME] [--surname NAME] [--place|--event-place PLACE] [--event-year YYYY[-YYYY]] [--residence-place PLACE] [--birth-place PLACE] [--birth-year YYYY[-YYYY]] [--death-place PLACE] [--death-year YYYY[-YYYY]] [--father-given|--father-given-name NAME] [--father-surname NAME] [--mother-given|--mother-given-name NAME] [--mother-surname NAME] [--spouse-given|--spouse-given-name NAME] [--spouse-surname NAME] [--exact] [--exact-surname] [--exact-year] [--exact-place] [--collection ID] [--film-number FILM] [--country COUNTRY] [--query TEXT] [--limit N] [--offset N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
           summary: 'Search FamilySearch historical records or Tree profiles.',
           options: SEARCH_OPTIONS,
           notes: [
             'Records scope (--scope records) filter behavior:',
-            '  --exact sets .exact=on on active filters and m.queryRequireDefault=on so given-name, surname, date, place, and relationship filters act as strict required matches. Because q.givenName.exact=on drops middle names and initials, use --exact-surname instead to require exact surname matching while allowing middle-name variations.',
-            '  --event-year sends q.anyDate.from and q.anyDate.to. Without --exact, hr/v2/personas treats date filters as fuzzy relevance boosts; with --exact it hard-filters any indexed date on any person in the record.',
+            '  --exact sets .exact=on on active filters and m.queryRequireDefault=on so given-name, surname, date, place, and relationship filters act as strict required matches. Because q.givenName.exact=on drops middle names and initials, use --exact-surname, --exact-year, and/or --exact-place instead to enforce exact surname, date, or place matching while keeping middle-name variations.',
+            '  --event-year sends q.anyDate.from and q.anyDate.to. Without --exact or --exact-year, hr/v2/personas treats date filters as fuzzy relevance boosts; with --exact or --exact-year it hard-filters any indexed date on any person in the record.',
             '  --father-given (--father-given-name), --father-surname, --mother-given (--mother-given-name), --mother-surname, --spouse-given (--spouse-given-name), and --spouse-surname map to q.fatherGivenName, q.fatherSurname, q.motherGivenName, q.motherSurname, q.spouseGivenName, and q.spouseSurname.',
-            '  --collection (f.collectionId in web_url, q.collectionId on API) and --country (f.recordCountry) hard-filter the corpus; partner-restricted collections may limit search hits even when direct record <ARK> lookup succeeds.',
+            '  --collection (f.collectionId in web_url, q.collectionId on API) and --country (f.recordCountry) hard-filter the corpus; inspect hit.collection_title to verify the matched collection. Partner-restricted collections may limit search hits even when direct record <ARK> lookup succeeds.',
+            '  Some collections (for example, 1675357) omit 3:1 DigitalArtifact image_ark values from hr/v2/personas search hits; run `record <1:1:ARK>` to inspect the full record image_ark and film metadata.',
             '  --film-number (q.filmNumber), dates, and places rank matching records to the top.',
             '  Free-text --query is not supported alongside structured name fields on --scope records.',
           ],
@@ -2093,6 +2248,8 @@ export async function runSearchSubcommand(
     spouseSurname: getStringOption(parsed, 'spouseSurname')?.trim() || undefined,
     exact: getBooleanOption(parsed, 'exact') || undefined,
     exactSurname: getBooleanOption(parsed, 'exactSurname') || undefined,
+    exactYear: getBooleanOption(parsed, 'exactYear') || undefined,
+    exactPlace: getBooleanOption(parsed, 'exactPlace') || undefined,
     collection: validateCollectionId(getStringOption(parsed, 'collection')),
     filmNumber: getStringOption(parsed, 'filmNumber')?.trim() || undefined,
     country: getStringOption(parsed, 'country')?.trim() || undefined,
@@ -2155,7 +2312,10 @@ export async function runSearchSubcommand(
         ? [hit.birth_date, hit.birth_place]
         : [hit.event_type, hit.event_date, hit.event_place];
     const livingTag = hit.living === true ? '[LIVING]' : null;
-    const meta = [hit.lifespan, livingTag, ...primaryMeta, hit.ark].filter(Boolean).join(' | ');
+    const collectionTag = result.scope === 'records' && hit.collection_title ? hit.collection_title : null;
+    const meta = [hit.lifespan, livingTag, ...primaryMeta, collectionTag, hit.ark]
+      .filter(Boolean)
+      .join(' | ');
     lines.push(`- [${hit.id}] ${hit.name}${meta ? ` | ${meta}` : ''}`);
     if (hit.url) lines.push(`  ${hit.url}`);
   }
@@ -2165,7 +2325,21 @@ export async function runSearchSubcommand(
 function formatRecordLines(result: FsRecordResult): string[] {
   const lines: string[] = [`${result.title} [${result.ark}]`];
   if (result.privacy_warning) lines.push(`PRIVACY WARNING: ${result.privacy_warning}`);
-  if (result.collection_id) lines.push(`Collection: ${result.collection_id}`);
+  if (result.collection_id || result.collection_title) {
+    const colLabel =
+      result.collection_id && result.collection_title
+        ? `${result.collection_id} (${result.collection_title})`
+        : (result.collection_id ?? result.collection_title);
+    lines.push(`Collection: ${colLabel}`);
+  }
+  const filmParts = [
+    result.fhl_film_number ? `FHL ${result.fhl_film_number}` : null,
+    result.digital_film_number ? `DGS ${result.digital_film_number}` : null,
+    result.image_number ? `Image ${result.image_number}` : null,
+  ].filter(Boolean);
+  if (filmParts.length > 0) {
+    lines.push(`Film: ${filmParts.join(' | ')}`);
+  }
   if (result.citation) lines.push(`Citation: ${result.citation}`);
   if (result.persons.length > 0) {
     lines.push(`Persons: ${result.persons.map((p) => p.name).join('; ')}`);
@@ -2218,7 +2392,7 @@ export async function runRecordSubcommand(
           options: RECORD_OPTIONS,
           notes: [
             'JSON output shapes (--json):',
-            '  Single target (1 arg): { ok: true, ark, record_ark, title, collection_id, collection_title, citation, principal, queried_person, persons, relationships, relationship_facts, record_fields, privacy_warning, image_ark, image_url, url, transport }',
+            '  Single target (1 arg): { ok: true, ark, record_ark, title, collection_id, collection_title, citation, principal, queried_person, persons, relationships, relationship_facts, record_fields, fhl_film_number, digital_film_number, image_number, privacy_warning, image_ark, image_url, url, transport }',
             '  Batch mode (2..50 args): { ok, batch: true, requested, succeeded, failed, results: [{ target, ok: true, result } | { target, ok: false, error_code, message }] }',
           ],
         })

@@ -13,6 +13,7 @@ import {
 import type { RecordCommandContext } from '../../runtime/types.js';
 import { ensureBridgeRunning, isBridgeDisabled } from './bridge.js';
 import {
+  assembleFilmResult,
   assertAllowedFamilySearchUrl,
   assertValidBinaryDownloadResponse,
   buildRecordImageDirectDownloadUrl,
@@ -23,6 +24,7 @@ import {
   detectFamilySearchLoginRedirect,
   extractArkFromText,
   extractArtifactUrlFromMemoryPayload,
+  extractRecordImageNavigation,
   FAMILYSEARCH_RATE_LIMIT_MAX_RETRIES,
   normalizeAncestryResponse,
   normalizeCatalogItemResponse,
@@ -39,7 +41,12 @@ import {
   normalizeSourcesResponse,
   parseArkOrUrl,
   parseCatalogIdTarget,
+  parseDasFilmChildrenResponse,
+  parseDasFilmNodeResponse,
+  parseDasParentsResponse,
+  parseFilmTarget,
   parseMemoryDownloadTarget,
+  resolveDasNodeDownload,
   resolveRecordImageDownload,
   validatePid,
 } from './domain.js';
@@ -1035,8 +1042,16 @@ export function createBrowserTransport(options: {
       });
     },
 
-    async downloadMemory(memoryIdOrUrl: string) {
+    async downloadMemory(memoryIdOrUrl: string, downloadOptions?: { readonly offset?: number | undefined }) {
       const target = parseMemoryDownloadTarget(memoryIdOrUrl);
+      const offset = downloadOptions?.offset ?? 0;
+      if (offset !== 0 && target.kind !== 'record_image_ark') {
+        throw new FamilySearchError(
+          'INVALID_ARGUMENT',
+          `Option '--offset' is only supported for historical record image ARKs (ark:/61903/3:1:*).`,
+          { exitCode: 2 }
+        );
+      }
       const webOriginLower = new URL(endpoints.webOrigin).origin.toLowerCase();
       const isSameOrigin = (rawUrl: string): boolean =>
         new URL(rawUrl).origin.toLowerCase() === webOriginLower;
@@ -1145,80 +1160,211 @@ export function createBrowserTransport(options: {
         };
       };
 
+      const fetchImageMetaJson = async (
+        handle: HeadedBrowserHandle,
+        url: string,
+        acceptHeader: string,
+        label: string
+      ): Promise<unknown> => {
+        const metaRes = await fetchInContextWithRateLimitRetry({
+          handle,
+          url,
+          acceptHeader,
+          timeoutMs,
+          retry: retryOpts,
+        });
+        const metaText = Buffer.from(metaRes.bodyBase64, 'base64').toString('utf8');
+        if (detectFamilySearchChallenge(metaText)) {
+          throw new FamilySearchError(
+            'ANTI_BOT_CHALLENGE',
+            `FamilySearch presented an anti-bot/WAF challenge while loading '${label}'. Complete it in your visible browser window before retrying.`,
+            { exitCode: 1, requiresInteractiveHuman: true, status: metaRes.status }
+          );
+        }
+        if (metaRes.status === 429) {
+          throw new FamilySearchError(
+            'RATE_LIMITED',
+            `FamilySearch rate limited image metadata request (HTTP 429) for ${metaRes.url} after ${FAMILYSEARCH_RATE_LIMIT_MAX_RETRIES + 1} attempts.`,
+            { exitCode: 1, requiresInteractiveHuman: false, status: 429 }
+          );
+        }
+        if (detectFamilySearchLoginRedirect(metaRes.url, metaText) || metaRes.status === 401) {
+          throw new FamilySearchError(
+            'SESSION_EXPIRED',
+            `FamilySearch browser session expired or unauthorized (HTTP ${metaRes.status}) for ${metaRes.url}.`,
+            {
+              exitCode: 1,
+              requiresInteractiveHuman: true,
+              status: metaRes.status,
+              actionRequired: INTERACTIVE_LOGIN_ACTION,
+            }
+          );
+        }
+        if (metaRes.status === 403) {
+          throw new FamilySearchError(
+            'IMAGE_RESTRICTED',
+            `Image '${label}' is restricted or partner-controlled (HTTP 403). Open it in an authorized browser session or affiliate library.`,
+            { exitCode: 1, requiresInteractiveHuman: false, status: 403 }
+          );
+        }
+        if (metaRes.status === 404) {
+          throw new FamilySearchError(
+            'NOT_FOUND',
+            `FamilySearch record image not found (HTTP 404): ${metaRes.url}`,
+            { exitCode: 1, requiresInteractiveHuman: false, status: 404 }
+          );
+        }
+        if (metaRes.status < 200 || metaRes.status >= 300) {
+          throw new FamilySearchError(
+            'TRANSPORT_ERROR',
+            `FamilySearch returned HTTP ${metaRes.status} for ${metaRes.url}.`,
+            { exitCode: 1, requiresInteractiveHuman: false, status: metaRes.status }
+          );
+        }
+        try {
+          return JSON.parse(metaText) as unknown;
+        } catch (err: unknown) {
+          const detail = err instanceof Error ? err.message : String(err);
+          throw new FamilySearchError(
+            'TRANSPORT_ERROR',
+            `Invalid JSON metadata from ${metaRes.url}: ${detail}`,
+            { exitCode: 1, requiresInteractiveHuman: false }
+          );
+        }
+      };
+
+      const fetchDasImageBytes = async (
+        handle: HeadedBrowserHandle,
+        apidOrId: string,
+        fallbackId: string,
+        label: string,
+        ark: string | null
+      ) => {
+        const directDownloadUrl = buildRecordImageDirectDownloadUrl(
+          endpoints.webOrigin,
+          apidOrId,
+          fallbackId
+        );
+        const imgRes = await fetchInContextWithRateLimitRetry({
+          handle,
+          url: directDownloadUrl,
+          acceptHeader: '*/*',
+          timeoutMs,
+          retry: retryOpts,
+        });
+        const bytes = Buffer.from(imgRes.bodyBase64, 'base64');
+        const sample = bytes.subarray(0, 8192).toString('utf8');
+        if (detectFamilySearchChallenge(sample)) {
+          throw new FamilySearchError(
+            'ANTI_BOT_CHALLENGE',
+            `FamilySearch presented an anti-bot/WAF challenge while downloading '${label}'. Complete it in your visible browser window before retrying.`,
+            { exitCode: 1, requiresInteractiveHuman: true, status: imgRes.status }
+          );
+        }
+        if (detectFamilySearchLoginRedirect(imgRes.url, sample)) {
+          throw new FamilySearchError(
+            'SESSION_EXPIRED',
+            `FamilySearch browser session expired while downloading '${label}'.`,
+            {
+              exitCode: 1,
+              requiresInteractiveHuman: true,
+              status: imgRes.status,
+              actionRequired: INTERACTIVE_LOGIN_ACTION,
+            }
+          );
+        }
+        if (imgRes.status === 401 || imgRes.status === 403) {
+          throw new FamilySearchError(
+            'IMAGE_RESTRICTED',
+            `Image '${label}' cannot be downloaded (HTTP ${imgRes.status}). It may be partner-restricted or require affiliate library access.`,
+            { exitCode: 1, requiresInteractiveHuman: false, status: imgRes.status }
+          );
+        }
+        assertValidBinaryDownloadResponse({
+          status: imgRes.status,
+          url: imgRes.url,
+          contentType: imgRes.contentType,
+          bytes,
+        });
+        return {
+          sourceUrl: imgRes.url,
+          bytes,
+          contentType: imgRes.contentType,
+          ark,
+        };
+      };
+
+      const downloadVerifiedRecordImageArk = async (
+        handle: HeadedBrowserHandle,
+        ark: string,
+        imageId: string
+      ) => {
+        const metaJson = await fetchImageMetaJson(
+          handle,
+          `${endpoints.webOrigin}/${ark}`,
+          GEDCOMX_JSON_ACCEPT,
+          ark
+        );
+        const resolution = resolveRecordImageDownload(metaJson, ark);
+        if (resolution.status === 'restricted') {
+          throw new FamilySearchError('IMAGE_RESTRICTED', resolution.reason, {
+            exitCode: 1,
+            requiresInteractiveHuman: false,
+          });
+        }
+        if (resolution.status === 'unavailable') {
+          throw new FamilySearchError('IMAGE_UNAVAILABLE', resolution.reason, {
+            exitCode: 1,
+            requiresInteractiveHuman: false,
+          });
+        }
+        return fetchDasImageBytes(handle, resolution.apid ?? imageId, imageId, ark, ark);
+      };
+
+      const downloadVerifiedDasTarget = async (handle: HeadedBrowserHandle, dasId: string, label: string) => {
+        const nodeJson = await fetchImageMetaJson(
+          handle,
+          `${endpoints.webOrigin}/das/v2/${encodeURIComponent(dasId)}`,
+          SERVICE_JSON_ACCEPT,
+          label
+        );
+        const resolution = resolveDasNodeDownload(nodeJson, label);
+        if (resolution.status === 'restricted') {
+          throw new FamilySearchError('IMAGE_RESTRICTED', resolution.reason, {
+            exitCode: 1,
+            requiresInteractiveHuman: false,
+          });
+        }
+        if (resolution.status === 'unavailable') {
+          throw new FamilySearchError('IMAGE_UNAVAILABLE', resolution.reason, {
+            exitCode: 1,
+            requiresInteractiveHuman: false,
+          });
+        }
+        return fetchDasImageBytes(handle, resolution.apid ?? dasId, dasId, label, null);
+      };
+
       if (target.kind === 'artifact_url' && !isSameOrigin(target.url)) {
         return downloadDirectViaNode(target.url);
       }
 
       return withAuthenticatedPage(async (handle) => {
+        if (target.kind === 'das_frame_locator') {
+          return downloadVerifiedDasTarget(handle, target.locator, target.locator);
+        }
+        if (target.kind === 'das_apid') {
+          return downloadVerifiedDasTarget(handle, target.apid, target.apid);
+        }
         if (target.kind === 'record_image_ark') {
-          const metaUrl = `${endpoints.webOrigin}/${target.ark}`;
-          const metaRes = await fetchInContextWithRateLimitRetry({
+          if (offset === 0) {
+            return downloadVerifiedRecordImageArk(handle, target.ark, target.imageId);
+          }
+          const metaJson = await fetchImageMetaJson(
             handle,
-            url: metaUrl,
-            acceptHeader: GEDCOMX_JSON_ACCEPT,
-            timeoutMs,
-            retry: retryOpts,
-          });
-          const metaText = Buffer.from(metaRes.bodyBase64, 'base64').toString('utf8');
-          if (detectFamilySearchChallenge(metaText)) {
-            throw new FamilySearchError(
-              'ANTI_BOT_CHALLENGE',
-              `FamilySearch presented an anti-bot/WAF challenge while loading '${target.ark}'. Complete it in your visible browser window before retrying.`,
-              { exitCode: 1, requiresInteractiveHuman: true, status: metaRes.status }
-            );
-          }
-          if (metaRes.status === 429) {
-            throw new FamilySearchError(
-              'RATE_LIMITED',
-              `FamilySearch rate limited image metadata request (HTTP 429) for ${metaRes.url} after ${FAMILYSEARCH_RATE_LIMIT_MAX_RETRIES + 1} attempts.`,
-              { exitCode: 1, requiresInteractiveHuman: false, status: 429 }
-            );
-          }
-          if (detectFamilySearchLoginRedirect(metaRes.url, metaText) || metaRes.status === 401) {
-            throw new FamilySearchError(
-              'SESSION_EXPIRED',
-              `FamilySearch browser session expired or unauthorized (HTTP ${metaRes.status}) for ${metaRes.url}.`,
-              {
-                exitCode: 1,
-                requiresInteractiveHuman: true,
-                status: metaRes.status,
-                actionRequired: INTERACTIVE_LOGIN_ACTION,
-              }
-            );
-          }
-          if (metaRes.status === 403) {
-            throw new FamilySearchError(
-              'IMAGE_RESTRICTED',
-              `Image '${target.ark}' is restricted or partner-controlled (HTTP 403). Open it in an authorized browser session or affiliate library.`,
-              { exitCode: 1, requiresInteractiveHuman: false, status: 403 }
-            );
-          }
-          if (metaRes.status === 404) {
-            throw new FamilySearchError(
-              'NOT_FOUND',
-              `FamilySearch record image not found (HTTP 404): ${metaRes.url}`,
-              { exitCode: 1, requiresInteractiveHuman: false, status: 404 }
-            );
-          }
-          if (metaRes.status < 200 || metaRes.status >= 300) {
-            throw new FamilySearchError(
-              'TRANSPORT_ERROR',
-              `FamilySearch returned HTTP ${metaRes.status} for ${metaRes.url}.`,
-              { exitCode: 1, requiresInteractiveHuman: false, status: metaRes.status }
-            );
-          }
-          let metaJson: unknown;
-          try {
-            metaJson = JSON.parse(metaText) as unknown;
-          } catch (err: unknown) {
-            const detail = err instanceof Error ? err.message : String(err);
-            throw new FamilySearchError(
-              'TRANSPORT_ERROR',
-              `Invalid JSON metadata from ${metaRes.url}: ${detail}`,
-              { exitCode: 1, requiresInteractiveHuman: false }
-            );
-          }
-
+            `${endpoints.webOrigin}/${target.ark}`,
+            GEDCOMX_JSON_ACCEPT,
+            target.ark
+          );
           const resolution = resolveRecordImageDownload(metaJson, target.ark);
           if (resolution.status === 'restricted') {
             throw new FamilySearchError('IMAGE_RESTRICTED', resolution.reason, {
@@ -1232,59 +1378,59 @@ export function createBrowserTransport(options: {
               requiresInteractiveHuman: false,
             });
           }
+          const nav = extractRecordImageNavigation(metaJson);
+          const directAdjacentArk =
+            offset === 1 ? nav.next_image_ark : offset === -1 ? nav.prev_image_ark : null;
+          if (directAdjacentArk) {
+            const adjImageId = directAdjacentArk.replace(/^ark:\/61903\//i, '');
+            return downloadVerifiedRecordImageArk(handle, directAdjacentArk, adjImageId);
+          }
 
-          const directDownloadUrl = buildRecordImageDirectDownloadUrl(
-            endpoints.webOrigin,
-            resolution.apid,
-            target.imageId
-          );
-          const imgRes = await fetchInContextWithRateLimitRetry({
+          const sourceApid = resolution.apid ?? nav.apid;
+          if (!sourceApid) {
+            throw new FamilySearchError(
+              'IMAGE_UNAVAILABLE',
+              `Cannot resolve adjacent frame (offset ${offset}) for '${target.ark}': image metadata did not expose a DAS APID or prev/next link.`,
+              { exitCode: 1, requiresInteractiveHuman: false }
+            );
+          }
+          const parentsJson = await fetchImageMetaJson(
             handle,
-            url: directDownloadUrl,
-            acceptHeader: '*/*',
-            timeoutMs,
-            retry: retryOpts,
-          });
-          const bytes = Buffer.from(imgRes.bodyBase64, 'base64');
-          const sample = bytes.subarray(0, 8192).toString('utf8');
-          if (detectFamilySearchChallenge(sample)) {
+            `${endpoints.webOrigin}/das/v2/${encodeURIComponent(sourceApid)}/parents`,
+            SERVICE_JSON_ACCEPT,
+            target.ark
+          );
+          const parentInfo = parseDasParentsResponse(parentsJson);
+          if (!parentInfo || parentInfo.image_number === null) {
             throw new FamilySearchError(
-              'ANTI_BOT_CHALLENGE',
-              `FamilySearch presented an anti-bot/WAF challenge while downloading '${target.ark}'. Complete it in your visible browser window before retrying.`,
-              { exitCode: 1, requiresInteractiveHuman: true, status: imgRes.status }
+              'IMAGE_UNAVAILABLE',
+              `Cannot resolve adjacent frame (offset ${offset}) for '${target.ark}': image has no DGS film parent metadata.`,
+              { exitCode: 1, requiresInteractiveHuman: false }
             );
           }
-          if (detectFamilySearchLoginRedirect(imgRes.url, sample)) {
+          const targetImageNumber = parentInfo.image_number + offset;
+          if (targetImageNumber < 1) {
             throw new FamilySearchError(
-              'SESSION_EXPIRED',
-              `FamilySearch browser session expired while downloading '${target.ark}'.`,
-              {
-                exitCode: 1,
-                requiresInteractiveHuman: true,
-                status: imgRes.status,
-                actionRequired: INTERACTIVE_LOGIN_ACTION,
-              }
+              'NOT_FOUND',
+              `Adjacent frame offset ${offset} from image ${parentInfo.image_number} on DGS ${parentInfo.dgs_number} is before frame 1.`,
+              { exitCode: 1, requiresInteractiveHuman: false }
             );
           }
-          if (imgRes.status === 401 || imgRes.status === 403) {
+          const childrenJson = await fetchImageMetaJson(
+            handle,
+            `${endpoints.webOrigin}/das/v2/${encodeURIComponent(`dgs:${parentInfo.dgs_number}`)}/children?pos=${targetImageNumber - 1}&count=1`,
+            SERVICE_JSON_ACCEPT,
+            `dgs:${parentInfo.dgs_number}`
+          );
+          const targetFrame = parseDasFilmChildrenResponse(childrenJson, parentInfo.dgs_number, env)[0];
+          if (!targetFrame) {
             throw new FamilySearchError(
-              'IMAGE_RESTRICTED',
-              `Image '${target.ark}' cannot be downloaded (HTTP ${imgRes.status}). It may be partner-restricted or require affiliate library access.`,
-              { exitCode: 1, requiresInteractiveHuman: false, status: imgRes.status }
+              'NOT_FOUND',
+              `Frame ${targetImageNumber} (offset ${offset} from image ${parentInfo.image_number}) does not exist on DGS ${parentInfo.dgs_number}.`,
+              { exitCode: 1, requiresInteractiveHuman: false }
             );
           }
-          assertValidBinaryDownloadResponse({
-            status: imgRes.status,
-            url: imgRes.url,
-            contentType: imgRes.contentType,
-            bytes,
-          });
-          return {
-            sourceUrl: imgRes.url,
-            bytes,
-            contentType: imgRes.contentType,
-            ark: target.ark,
-          };
+          return downloadVerifiedDasTarget(handle, targetFrame.apid, targetFrame.locator);
         }
 
         let artifactUrl: string;
@@ -1346,6 +1492,99 @@ export function createBrowserTransport(options: {
           contentType: res.contentType,
           ark: resolvedArk,
         };
+      });
+    },
+
+    async getFilm(
+      rawTarget: string,
+      filmOptions: { readonly start?: number | undefined; readonly limit: number }
+    ) {
+      const parsedTarget = parseFilmTarget(rawTarget, env);
+      return withAuthenticatedPage(async (handle) => {
+        let dgsNumber: string;
+        let filmApid: string | null = null;
+        let currentImageNumber: number | null = null;
+        let currentImageArk: string | null = null;
+        let prevImageArk: string | null = null;
+        let nextImageArk: string | null = null;
+        let waypointImageIndex: number | null = null;
+        let waypointImageCount: number | null = null;
+
+        if (parsedTarget.kind === 'dgs') {
+          dgsNumber = parsedTarget.dgsNumber;
+        } else {
+          currentImageArk = parsedTarget.ark;
+          const imgMeta = await fetchJsonViaBrowser(
+            handle,
+            `${endpoints.webOrigin}/${parsedTarget.ark}`,
+            GEDCOMX_JSON_ACCEPT
+          );
+          const nav = extractRecordImageNavigation(imgMeta);
+          prevImageArk = nav.prev_image_ark;
+          nextImageArk = nav.next_image_ark;
+          waypointImageIndex = nav.waypoint_image_index;
+          waypointImageCount = nav.waypoint_image_count;
+          if (!nav.apid) {
+            throw new FamilySearchError(
+              'IMAGE_UNAVAILABLE',
+              `Image '${parsedTarget.ark}' did not expose a DAS APID to resolve its parent DGS film.`,
+              { exitCode: 1, requiresInteractiveHuman: false }
+            );
+          }
+          const parentsData = await fetchJsonViaBrowser(
+            handle,
+            `${endpoints.webOrigin}/das/v2/${encodeURIComponent(nav.apid)}/parents`,
+            SERVICE_JSON_ACCEPT
+          );
+          const parentInfo = parseDasParentsResponse(parentsData);
+          if (!parentInfo) {
+            throw new FamilySearchError(
+              'IMAGE_UNAVAILABLE',
+              `Image '${parsedTarget.ark}' did not expose a parent DGS film in DAS metadata.`,
+              { exitCode: 1, requiresInteractiveHuman: false }
+            );
+          }
+          dgsNumber = parentInfo.dgs_number;
+          filmApid = parentInfo.film_apid;
+          currentImageNumber = parentInfo.image_number;
+        }
+
+        const encodedDgs = encodeURIComponent(`dgs:${dgsNumber}`);
+        const nodeData = await fetchJsonViaBrowser(
+          handle,
+          `${endpoints.webOrigin}/das/v2/${encodedDgs}`,
+          SERVICE_JSON_ACCEPT
+        );
+        const filmNode = parseDasFilmNodeResponse(nodeData, dgsNumber);
+        const start =
+          filmOptions.start ?? (currentImageNumber !== null ? Math.max(1, currentImageNumber - 1) : 1);
+        const fetchCount =
+          currentImageNumber !== null && filmOptions.start === undefined
+            ? Math.max(filmOptions.limit, 3)
+            : filmOptions.limit;
+        const childrenData = await fetchJsonViaBrowser(
+          handle,
+          `${endpoints.webOrigin}/das/v2/${encodedDgs}/children?pos=${start - 1}&count=${fetchCount}`,
+          SERVICE_JSON_ACCEPT
+        );
+        const fetchedFrames = parseDasFilmChildrenResponse(childrenData, filmNode.dgs_number, env);
+
+        return assembleFilmResult({
+          dgsNumber: filmNode.dgs_number,
+          filmApid: filmNode.film_apid ?? filmApid,
+          totalImages: filmNode.total_images,
+          start,
+          limit: filmOptions.limit,
+          fetchedFrames,
+          currentImageNumber,
+          currentImageArk,
+          prevImageArk,
+          nextImageArk,
+          waypointImageIndex,
+          waypointImageCount,
+          env,
+          transport: 'browser',
+        });
       });
     },
 

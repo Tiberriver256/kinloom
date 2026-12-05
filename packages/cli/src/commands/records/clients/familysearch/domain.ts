@@ -28,6 +28,8 @@ import {
   type FsCatalogParams,
   type FsCatalogResult,
   type FsFactSummary,
+  type FsFilmFrame,
+  type FsFilmResult,
   type FsMemoriesResult,
   type FsMemoryItem,
   type FsPersonResult,
@@ -336,7 +338,45 @@ export type ParsedMemoryDownloadTarget =
   | { readonly kind: 'memory_id'; readonly memoryId: string }
   | { readonly kind: 'memory_ark'; readonly ark: string }
   | { readonly kind: 'record_image_ark'; readonly ark: string; readonly imageId: string }
+  | {
+      readonly kind: 'das_frame_locator';
+      readonly locator: string;
+      readonly dgsNumber: string;
+      readonly frameName: string;
+    }
+  | { readonly kind: 'das_apid'; readonly apid: string }
   | { readonly kind: 'artifact_url'; readonly url: string };
+
+export type ParsedFilmTarget =
+  | { readonly kind: 'dgs'; readonly dgsNumber: string }
+  | { readonly kind: 'image_ark'; readonly ark: string; readonly imageId: string };
+
+export interface RecordImageNavigation {
+  readonly apid: string | null;
+  readonly prev_image_ark: string | null;
+  readonly next_image_ark: string | null;
+  readonly waypoint_image_index: number | null;
+  readonly waypoint_image_count: number | null;
+}
+
+export interface DasParentDgsInfo {
+  readonly dgs_number: string;
+  readonly film_apid: string | null;
+  readonly child_name: string;
+  readonly image_number: number | null;
+}
+
+export interface DasFilmNodeInfo {
+  readonly dgs_number: string;
+  readonly film_apid: string | null;
+  readonly total_images: number;
+}
+
+const DAS_APID_RE = /^TH-\d+-\d+-\d+-\d+$/i;
+const DAS_FRAME_LOCATOR_RE = /^dgs:(\d{5,12})\.([A-Za-z0-9._-]+)$/i;
+const DGS_BARE_RE = /^(?:dgs:)?(\d{5,12})$/i;
+const DGS_CHILD_NAME_RE = /^(\d{5,12})_(\d+)$/;
+const DAS_URL_APID_RE = /\/das\/v2\/([^/?#]+)(?:\/|$)/i;
 
 export type RecordImageResolution =
   | { readonly status: 'available'; readonly apid: string | null; readonly distUrl: string }
@@ -404,6 +444,20 @@ export function parseMemoryDownloadTarget(raw: string): ParsedMemoryDownloadTarg
     return classifyArkDownloadTarget(ark);
   }
 
+  const dasLocatorMatch = DAS_FRAME_LOCATOR_RE.exec(trimmed);
+  if (dasLocatorMatch?.[1] && dasLocatorMatch[2]) {
+    return {
+      kind: 'das_frame_locator',
+      locator: `dgs:${dasLocatorMatch[1]}.${dasLocatorMatch[2]}`,
+      dgsNumber: dasLocatorMatch[1],
+      frameName: dasLocatorMatch[2],
+    };
+  }
+
+  if (DAS_APID_RE.test(trimmed)) {
+    return { kind: 'das_apid', apid: trimmed.toUpperCase() };
+  }
+
   if (/[/\\?#\s]/.test(trimmed) || trimmed.includes('..')) {
     throw new FamilySearchError('INVALID_IDENTIFIER', `Invalid FamilySearch memory id '${raw}'.`, {
       exitCode: 2,
@@ -411,6 +465,309 @@ export function parseMemoryDownloadTarget(raw: string): ParsedMemoryDownloadTarg
   }
 
   return { kind: 'memory_id', memoryId: trimmed };
+}
+
+export function buildFilmViewerUrl(env: FamilySearchEnv, dgsNumber: string): string {
+  return `${FAMILYSEARCH_ENDPOINTS[env].webOrigin}/en/records/images/search-results?imageGroupNumbers=${encodeURIComponent(dgsNumber)}`;
+}
+
+export function parseFilmTarget(raw: string, env: FamilySearchEnv = 'production'): ParsedFilmTarget {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    throw new FamilySearchError(
+      'INVALID_IDENTIFIER',
+      `Invalid FamilySearch film target '${raw}'. Expected a DGS number (for example, 007621645), dgs:<DGS>, or a 3:1 image ARK (ark:/61903/3:1:...).`,
+      { exitCode: 2 }
+    );
+  }
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    const parsed = assertAllowedFamilySearchUrl(trimmed);
+    const dgsParam =
+      parsed.searchParams.get('imageGroupNumbers') ??
+      parsed.searchParams.get('dgs') ??
+      parsed.searchParams.get('filmNumber');
+    if (dgsParam) {
+      const firstDgs = dgsParam.split(',')[0]?.trim() ?? '';
+      const dgsMatch = DGS_BARE_RE.exec(firstDgs);
+      if (dgsMatch?.[1]) {
+        return { kind: 'dgs', dgsNumber: dgsMatch[1] };
+      }
+    }
+    const filmPathMatch = /\/(?:search\/)?film\/(\d{5,12})(?:\/|$)/i.exec(parsed.pathname);
+    if (filmPathMatch?.[1]) {
+      return { kind: 'dgs', dgsNumber: filmPathMatch[1] };
+    }
+    const stripped = parsed.pathname.replace(/^\/+/, '');
+    const imgMatch = /^ark:\/61903\/(3:1:[A-Za-z0-9._-]+)$/i.exec(stripped);
+    if (imgMatch?.[1]) {
+      return {
+        kind: 'image_ark',
+        ark: `ark:/61903/${imgMatch[1]}`,
+        imageId: imgMatch[1],
+      };
+    }
+    throw new FamilySearchError(
+      'INVALID_IDENTIFIER',
+      `URL '${raw}' is not a FamilySearch DGS film URL or 3:1 image ARK URL.`,
+      { exitCode: 2 }
+    );
+  }
+
+  if (/^\/?ark:/i.test(trimmed)) {
+    const { ark } = parseArkOrUrl(trimmed, env);
+    const imgMatch = /^ark:\/61903\/(3:1:[A-Za-z0-9._-]+)$/i.exec(ark);
+    if (!imgMatch?.[1]) {
+      throw new FamilySearchError(
+        'INVALID_IDENTIFIER',
+        `Unsupported ARK '${ark}' for 'film'. Pass a digitized image ARK (ark:/61903/3:1:...) or a DGS number (for example, 007621645).`,
+        { exitCode: 2 }
+      );
+    }
+    return {
+      kind: 'image_ark',
+      ark: `ark:/61903/${imgMatch[1]}`,
+      imageId: imgMatch[1],
+    };
+  }
+
+  const dgsMatch = DGS_BARE_RE.exec(trimmed);
+  if (dgsMatch?.[1]) {
+    return { kind: 'dgs', dgsNumber: dgsMatch[1] };
+  }
+
+  throw new FamilySearchError(
+    'INVALID_IDENTIFIER',
+    `Invalid FamilySearch film target '${raw}'. Expected a DGS number (for example, 007621645), dgs:<DGS>, or a 3:1 image ARK (ark:/61903/3:1:...).`,
+    { exitCode: 2 }
+  );
+}
+
+export function extractRecordImageNavigation(payload: unknown): RecordImageNavigation {
+  const root = readRecord(payload);
+  if (!root) {
+    return {
+      apid: null,
+      prev_image_ark: null,
+      next_image_ark: null,
+      waypoint_image_index: null,
+      waypoint_image_count: null,
+    };
+  }
+
+  const links = readRecord(root['links']);
+  const prevHref = links ? readLinkHref(links, 'prev') : null;
+  const nextHref = links ? readLinkHref(links, 'next') : null;
+  const selfLink = links ? readRecord(links['self']) : null;
+  const rawOffset = selfLink ? readFiniteNumber(selfLink['offset']) : null;
+  const rawResults = selfLink ? readFiniteNumber(selfLink['results']) : null;
+
+  let apid = readNonEmptyString(root['apid']);
+  if (!apid && links) {
+    for (const rel of [
+      'image-parents',
+      'image-node',
+      'image-stream-image-dist',
+      'stream-image-dist',
+      'image-dist',
+    ]) {
+      const href = readLinkHref(links, rel);
+      const match = href ? DAS_URL_APID_RE.exec(href) : null;
+      if (match?.[1]) {
+        apid = match[1];
+        break;
+      }
+    }
+  }
+  if (!apid) {
+    for (const linkItem of readRecordArray(root['link'])) {
+      const href = readNonEmptyString(linkItem['href']);
+      const match = href ? DAS_URL_APID_RE.exec(href) : null;
+      if (match?.[1]) {
+        apid = match[1];
+        break;
+      }
+    }
+  }
+
+  return {
+    apid,
+    prev_image_ark: extractImageArkFromCandidate(prevHref),
+    next_image_ark: extractImageArkFromCandidate(nextHref),
+    waypoint_image_index:
+      rawOffset !== null && Number.isInteger(rawOffset) && rawOffset >= 0 ? rawOffset : null,
+    waypoint_image_count:
+      rawResults !== null && Number.isInteger(rawResults) && rawResults >= 0 ? rawResults : null,
+  };
+}
+
+export function parseDasParentsResponse(payload: unknown): DasParentDgsInfo | null {
+  const root = readRecord(payload);
+  if (!root) {
+    return null;
+  }
+  const parents = readRecordArray(root['parents']);
+  const dgsParent =
+    parents.find((entry) => (readNonEmptyString(entry['nameSpace']) ?? '').toLowerCase() === 'dgs') ??
+    parents[0];
+  if (!dgsParent) {
+    return null;
+  }
+  const childName = readNonEmptyString(dgsParent['childName']);
+  if (!childName) {
+    return null;
+  }
+  const match = DGS_CHILD_NAME_RE.exec(childName);
+  if (!match?.[1]) {
+    return null;
+  }
+  const parsedImageNum = match[2] ? Number.parseInt(match[2], 10) : Number.NaN;
+  return {
+    dgs_number: match[1],
+    film_apid: readNonEmptyString(dgsParent['parentApid']),
+    child_name: childName,
+    image_number: Number.isInteger(parsedImageNum) && parsedImageNum >= 1 ? parsedImageNum : null,
+  };
+}
+
+export function parseDasFilmNodeResponse(payload: unknown, fallbackDgs: string): DasFilmNodeInfo {
+  const root = readRecord(payload);
+  const name = root ? readNonEmptyString(root['name']) : null;
+  const filmApid = root ? readNonEmptyString(root['apid']) : null;
+  const childCount = root ? readFiniteNumber(root['childCount']) : null;
+  return {
+    dgs_number: name && /^\d{5,12}$/.test(name) ? name : fallbackDgs,
+    film_apid: filmApid,
+    total_images: childCount !== null && Number.isInteger(childCount) && childCount >= 0 ? childCount : 0,
+  };
+}
+
+export function parseDasFilmChildrenResponse(
+  payload: unknown,
+  dgsNumber: string,
+  env: FamilySearchEnv
+): FsFilmFrame[] {
+  const root = readRecord(payload);
+  if (!root) {
+    return [];
+  }
+  const viewerUrl = buildFilmViewerUrl(env, dgsNumber);
+  const frames: FsFilmFrame[] = [];
+  for (const child of readRecordArray(root['children'])) {
+    const apid = readNonEmptyString(child['apid']);
+    const name = readNonEmptyString(child['name']);
+    if (!apid || !name) {
+      continue;
+    }
+    const locator = readNonEmptyString(child['locator']) ?? `dgs:${dgsNumber}.${name}`;
+    const orderRaw = readFiniteNumber(child['order']);
+    let imageNumber: number | null =
+      orderRaw !== null && Number.isInteger(orderRaw) && orderRaw >= 1 ? orderRaw : null;
+    if (imageNumber === null) {
+      const childMatch = DGS_CHILD_NAME_RE.exec(name);
+      if (childMatch?.[2]) {
+        const parsedNum = Number.parseInt(childMatch[2], 10);
+        if (Number.isInteger(parsedNum) && parsedNum >= 1) {
+          imageNumber = parsedNum;
+        }
+      }
+    }
+    if (imageNumber === null) {
+      imageNumber = frames.length + 1;
+    }
+    frames.push({
+      image_number: imageNumber,
+      name,
+      apid,
+      locator,
+      ark: null,
+      viewer_url: viewerUrl,
+    });
+  }
+  return frames;
+}
+
+export function resolveDasNodeDownload(payload: unknown, targetLabel: string): RecordImageResolution {
+  const root = readRecord(payload);
+  if (!root) {
+    return {
+      status: 'unavailable',
+      reason: `No DAS image node metadata returned for '${targetLabel}'.`,
+    };
+  }
+  return resolveRecordImageDownload(root, targetLabel);
+}
+
+export function assembleFilmResult(options: {
+  readonly dgsNumber: string;
+  readonly filmApid: string | null;
+  readonly totalImages: number;
+  readonly start: number;
+  readonly limit: number;
+  readonly fetchedFrames: readonly FsFilmFrame[];
+  readonly currentImageNumber: number | null;
+  readonly currentImageArk: string | null;
+  readonly prevImageArk: string | null;
+  readonly nextImageArk: string | null;
+  readonly waypointImageIndex: number | null;
+  readonly waypointImageCount: number | null;
+  readonly env: FamilySearchEnv;
+  readonly transport: FamilySearchAuthMode;
+}): FsFilmResult {
+  const annotateFrame = (frame: FsFilmFrame): FsFilmFrame => {
+    if (options.currentImageNumber === null) {
+      return frame;
+    }
+    if (frame.image_number === options.currentImageNumber && options.currentImageArk) {
+      return { ...frame, ark: options.currentImageArk };
+    }
+    if (frame.image_number === options.currentImageNumber - 1 && options.prevImageArk) {
+      return { ...frame, ark: options.prevImageArk };
+    }
+    if (frame.image_number === options.currentImageNumber + 1 && options.nextImageArk) {
+      return { ...frame, ark: options.nextImageArk };
+    }
+    return frame;
+  };
+
+  const currentImageNumber = options.currentImageNumber;
+  const annotatedAll = options.fetchedFrames.map(annotateFrame);
+  const frames = annotatedAll.slice(0, options.limit);
+  const prevFrame =
+    currentImageNumber !== null && currentImageNumber > 1
+      ? (annotatedAll.find((f) => f.image_number === currentImageNumber - 1) ?? null)
+      : null;
+  const nextFrame =
+    currentImageNumber !== null
+      ? (annotatedAll.find((f) => f.image_number === currentImageNumber + 1) ?? null)
+      : null;
+  const totalImages = Math.max(
+    options.totalImages,
+    frames.length > 0 ? (frames[frames.length - 1]?.image_number ?? 0) : 0
+  );
+  const lastReturned = frames.length > 0 ? (frames[frames.length - 1]?.image_number ?? 0) : 0;
+
+  return {
+    ok: true,
+    dgs_number: options.dgsNumber,
+    film_apid: options.filmApid,
+    total_images: totalImages,
+    start: options.start,
+    limit: options.limit,
+    returned: frames.length,
+    truncated: totalImages > 0 && lastReturned < totalImages,
+    current_image_number: options.currentImageNumber,
+    current_image_ark: options.currentImageArk,
+    prev_image_ark: options.prevImageArk,
+    next_image_ark: options.nextImageArk,
+    prev_frame: prevFrame,
+    next_frame: nextFrame,
+    waypoint_image_index: options.waypointImageIndex,
+    waypoint_image_count: options.waypointImageCount,
+    frames,
+    url: buildFilmViewerUrl(options.env, options.dgsNumber),
+    transport: options.transport,
+  };
 }
 
 export function buildRecordImageDirectDownloadUrl(
@@ -859,15 +1216,17 @@ export function buildSearchQueryParams(params: FsSearchParams): URLSearchParams 
   const anyPlace = resolveAnyPlace(params);
 
   const surnameExact = Boolean(params.exact || params.exactSurname);
+  const yearExact = Boolean(params.exact || params.exactYear);
+  const placeExact = Boolean(params.exact || params.exactPlace);
   setSearchFilterParam(qs, 'q.givenName', given, params.exact);
   setSearchFilterParam(qs, 'q.surname', surname, surnameExact);
-  setSearchFilterParam(qs, 'q.anyPlace', anyPlace, params.exact);
-  appendYearRangeParams(qs, 'q.anyDate', params.eventYear, params.exact);
-  setSearchFilterParam(qs, 'q.residenceLikePlace', params.residencePlace, params.exact);
-  setSearchFilterParam(qs, 'q.birthLikePlace', params.birthPlace, params.exact);
-  appendYearRangeParams(qs, 'q.birthLikeDate', params.birthYear, params.exact);
-  setSearchFilterParam(qs, 'q.deathLikePlace', params.deathPlace, params.exact);
-  appendYearRangeParams(qs, 'q.deathLikeDate', params.deathYear, params.exact);
+  setSearchFilterParam(qs, 'q.anyPlace', anyPlace, placeExact);
+  appendYearRangeParams(qs, 'q.anyDate', params.eventYear, yearExact);
+  setSearchFilterParam(qs, 'q.residenceLikePlace', params.residencePlace, placeExact);
+  setSearchFilterParam(qs, 'q.birthLikePlace', params.birthPlace, placeExact);
+  appendYearRangeParams(qs, 'q.birthLikeDate', params.birthYear, yearExact);
+  setSearchFilterParam(qs, 'q.deathLikePlace', params.deathPlace, placeExact);
+  appendYearRangeParams(qs, 'q.deathLikeDate', params.deathYear, yearExact);
   setSearchFilterParam(qs, 'q.fatherGivenName', params.fatherGiven, params.exact);
   setSearchFilterParam(qs, 'q.fatherSurname', params.fatherSurname, params.exact);
   setSearchFilterParam(qs, 'q.motherGivenName', params.motherGiven, params.exact);
@@ -877,7 +1236,9 @@ export function buildSearchQueryParams(params: FsSearchParams): URLSearchParams 
   if (collectionId) qs.set('q.collectionId', collectionId);
   if (params.filmNumber?.trim()) qs.set('q.filmNumber', params.filmNumber.trim());
   if (params.country?.trim()) qs.set('f.recordCountry', params.country.trim());
-  if (params.exact || params.exactSurname) qs.set('m.queryRequireDefault', 'on');
+  if (params.exact || params.exactSurname || params.exactYear || params.exactPlace) {
+    qs.set('m.queryRequireDefault', 'on');
+  }
   qs.set('count', String(params.limit));
   if (params.offset !== undefined && params.offset > 0) {
     qs.set('offset', String(params.offset));
@@ -950,8 +1311,16 @@ export function buildGedcomXSearchQuery(params: FsSearchParams): string {
   }
   if (params.exact) {
     clauses.push('exact:on');
-  } else if (params.exactSurname) {
-    clauses.push('surnameExact:on');
+  } else {
+    if (params.exactSurname) {
+      clauses.push('surnameExact:on');
+    }
+    if (params.exactYear) {
+      clauses.push('yearExact:on');
+    }
+    if (params.exactPlace) {
+      clauses.push('placeExact:on');
+    }
   }
   if (residualQuery && params.scope !== 'records') {
     clauses.push(residualQuery);
@@ -966,15 +1335,17 @@ export function buildSearchWebUrl(env: FamilySearchEnv, params: FsSearchParams):
   const { given, surname, residualQuery } = resolveEffectiveSearchFields(params);
   const anyPlace = resolveAnyPlace(params);
   const surnameExact = Boolean(params.exact || params.exactSurname);
+  const yearExact = Boolean(params.exact || params.exactYear);
+  const placeExact = Boolean(params.exact || params.exactPlace);
   setSearchFilterParam(qs, 'q.givenName', given, params.exact);
   setSearchFilterParam(qs, 'q.surname', surname, surnameExact);
-  setSearchFilterParam(qs, 'q.anyPlace', anyPlace, params.exact);
-  appendYearRangeParams(qs, 'q.anyDate', params.eventYear, params.exact);
-  setSearchFilterParam(qs, 'q.residenceLikePlace', params.residencePlace, params.exact);
-  setSearchFilterParam(qs, 'q.birthLikePlace', params.birthPlace, params.exact);
-  appendYearRangeParams(qs, 'q.birthLikeDate', params.birthYear, params.exact);
-  setSearchFilterParam(qs, 'q.deathLikePlace', params.deathPlace, params.exact);
-  appendYearRangeParams(qs, 'q.deathLikeDate', params.deathYear, params.exact);
+  setSearchFilterParam(qs, 'q.anyPlace', anyPlace, placeExact);
+  appendYearRangeParams(qs, 'q.anyDate', params.eventYear, yearExact);
+  setSearchFilterParam(qs, 'q.residenceLikePlace', params.residencePlace, placeExact);
+  setSearchFilterParam(qs, 'q.birthLikePlace', params.birthPlace, placeExact);
+  appendYearRangeParams(qs, 'q.birthLikeDate', params.birthYear, yearExact);
+  setSearchFilterParam(qs, 'q.deathLikePlace', params.deathPlace, placeExact);
+  appendYearRangeParams(qs, 'q.deathLikeDate', params.deathYear, yearExact);
   setSearchFilterParam(qs, 'q.fatherGivenName', params.fatherGiven, params.exact);
   setSearchFilterParam(qs, 'q.fatherSurname', params.fatherSurname, params.exact);
   setSearchFilterParam(qs, 'q.motherGivenName', params.motherGiven, params.exact);
@@ -984,7 +1355,9 @@ export function buildSearchWebUrl(env: FamilySearchEnv, params: FsSearchParams):
   if (collectionId) qs.set('f.collectionId', collectionId);
   if (params.filmNumber?.trim()) qs.set('q.filmNumber', params.filmNumber.trim());
   if (params.country?.trim()) qs.set('f.recordCountry', params.country.trim());
-  if (params.exact || params.exactSurname) qs.set('m.queryRequireDefault', 'on');
+  if (params.exact || params.exactSurname || params.exactYear || params.exactPlace) {
+    qs.set('m.queryRequireDefault', 'on');
+  }
   if (residualQuery && params.scope !== 'records') qs.set('q.any', residualQuery);
   const encoded = qs.toString();
   const base = `${FAMILYSEARCH_ENDPOINTS[env].webOrigin}/search/${pathSegment}/results`;
@@ -2122,21 +2495,58 @@ function extractPersistentIdentifiers(desc: Record<string, unknown>): string[] {
 function inferCollectionTitle(
   sourceDescs: readonly Record<string, unknown>[],
   title: string | null,
-  citation: string | null
+  citation: string | null,
+  extraContainers?: readonly (Record<string, unknown> | null | undefined)[]
 ): string | null {
-  for (const sd of sourceDescs) {
-    const resType = (readNonEmptyString(sd['resourceType']) ?? '').toLowerCase();
-    if (resType.includes('collection')) {
-      const colTitle = readLocalizedText(sd['titles']);
-      if (colTitle) {
-        return colTitle;
+  if (extraContainers) {
+    for (const container of extraContainers) {
+      if (!container) {
+        continue;
+      }
+      const direct =
+        readNonEmptyString(container['collectionName']) ?? readNonEmptyString(container['collectionTitle']);
+      if (direct) {
+        return direct;
       }
     }
+  }
+  let autoCollectionTitle: string | null = null;
+  let genericCollectionTitle: string | null = null;
+  for (const sd of sourceDescs) {
+    const resType = (readNonEmptyString(sd['resourceType']) ?? '').toLowerCase();
+    if (!resType.includes('collection')) {
+      continue;
+    }
+    const colTitle = readLocalizedText(sd['titles']);
+    if (!colTitle) {
+      continue;
+    }
+    const sdId = readNonEmptyString(sd['id']) ?? '';
+    const isAuto = resType.includes('/collection/auto') || sdId.toLowerCase().startsWith('sd_auto_');
+    if (isAuto) {
+      if (!autoCollectionTitle) {
+        autoCollectionTitle = colTitle;
+      }
+      continue;
+    }
+    if (COLLECTION_REF_ID_RE.test(sdId)) {
+      return colTitle;
+    }
+    if (!genericCollectionTitle) {
+      genericCollectionTitle = colTitle;
+    }
+  }
+  if (genericCollectionTitle) {
+    return genericCollectionTitle;
   }
   if (title) {
     const entryMatch = /^Entry for .+?(?:,\s*|\s+in\s+)"([^"]+)"/i.exec(title);
     if (entryMatch?.[1]) {
       return collapseWhitespace(entryMatch[1]);
+    }
+    const householdMatch = /^Household of .+?(?:,\s*|\s+in\s+)"([^"]+)"/i.exec(title);
+    if (householdMatch?.[1]) {
+      return collapseWhitespace(householdMatch[1]);
     }
   }
   if (citation) {
@@ -2145,7 +2555,7 @@ function inferCollectionTitle(
       return collapseWhitespace(quotedMatch[1]);
     }
   }
-  return null;
+  return autoCollectionTitle;
 }
 
 const COLLECTION_URI_PATH_RE = /(?:^|\/)collections?\/(\d+)(?![0-9A-Za-z_-])/i;
@@ -2731,22 +3141,61 @@ function extractImageArkFromCandidate(candidate: string | null | undefined): str
   return null;
 }
 
-function extractImageArkFromSourceDescription(sd: Record<string, unknown>): string | null {
-  const about = readNonEmptyString(sd['about']);
-  const persistentIds = extractPersistentIdentifiers(sd);
-  const links = readRecord(sd['links']);
-  const imageLink = links ? (readRecord(links['image']) ?? readRecord(links['digital-artifact'])) : null;
-  const imageHref = imageLink ? readNonEmptyString(imageLink['href']) : null;
-  const descriptor = readRecord(sd['descriptor']);
-  const descriptorResource = descriptor ? readNonEmptyString(descriptor['resource']) : null;
+function extractImageArkFromFields(rawFields: unknown): string | null {
+  for (const field of readRecordArray(rawFields)) {
+    for (const val of readRecordArray(field['values'])) {
+      for (const candidate of [readNonEmptyString(val['resource']), readNonEmptyString(val['text'])]) {
+        const found = extractImageArkFromCandidate(candidate);
+        if (found) {
+          return found;
+        }
+      }
+    }
+  }
+  return null;
+}
 
-  for (const candidate of [about, ...persistentIds, imageHref, descriptorResource]) {
-    const found = extractImageArkFromCandidate(candidate);
+function extractImageArkFromLinks(container: Record<string, unknown>): string | null {
+  const links = readRecord(container['links']);
+  if (links) {
+    for (const preferredKey of ['image', 'digital-artifact', 'record']) {
+      const linkObj = readRecord(links[preferredKey]);
+      const found = extractImageArkFromCandidate(linkObj ? readNonEmptyString(linkObj['href']) : null);
+      if (found) {
+        return found;
+      }
+    }
+    for (const linkVal of Object.values(links)) {
+      const linkObj = readRecord(linkVal);
+      const found = extractImageArkFromCandidate(linkObj ? readNonEmptyString(linkObj['href']) : null);
+      if (found) {
+        return found;
+      }
+    }
+  }
+  for (const linkItem of readRecordArray(container['link'])) {
+    const found = extractImageArkFromCandidate(readNonEmptyString(linkItem['href']));
     if (found) {
       return found;
     }
   }
   return null;
+}
+
+function extractImageArkFromSourceDescription(sd: Record<string, unknown>): string | null {
+  const about = readNonEmptyString(sd['about']);
+  const persistentIds = extractPersistentIdentifiers(sd);
+  const allIds = extractAllIdentifierStrings(sd);
+  const descriptor = readRecord(sd['descriptor']);
+  const descriptorResource = descriptor ? readNonEmptyString(descriptor['resource']) : null;
+
+  for (const candidate of [about, ...persistentIds, ...allIds, descriptorResource]) {
+    const found = extractImageArkFromCandidate(candidate);
+    if (found) {
+      return found;
+    }
+  }
+  return extractImageArkFromLinks(sd) ?? extractImageArkFromFields(sd['fields']);
 }
 
 export function extractSearchHitImageArk(options: {
@@ -2806,31 +3255,16 @@ export function extractSearchHitImageArk(options: {
   }
 
   for (const container of [options.entry, options.gedcomx]) {
-    const links = container ? readRecord(container['links']) : null;
-    if (links) {
-      for (const linkKey of ['image', 'digital-artifact', 'record']) {
-        const linkObj = readRecord(links[linkKey]);
-        const found = extractImageArkFromCandidate(linkObj ? readNonEmptyString(linkObj['href']) : null);
-        if (found) {
-          return found;
-        }
-      }
+    if (!container) {
+      continue;
+    }
+    const found = extractImageArkFromLinks(container);
+    if (found) {
+      return found;
     }
   }
 
-  const gxFields = options.gedcomx ? readRecordArray(options.gedcomx['fields']) : [];
-  for (const field of gxFields) {
-    for (const val of readRecordArray(field['values'])) {
-      for (const candidate of [readNonEmptyString(val['resource']), readNonEmptyString(val['text'])]) {
-        const found = extractImageArkFromCandidate(candidate);
-        if (found) {
-          return found;
-        }
-      }
-    }
-  }
-
-  return null;
+  return options.gedcomx ? extractImageArkFromFields(options.gedcomx['fields']) : null;
 }
 
 export function normalizeSearchResponse(
@@ -2907,7 +3341,7 @@ export function normalizeSearchResponse(
       persons,
       citation,
     });
-    const collectionTitle = inferCollectionTitle(sourceDescs, title, citation);
+    const collectionTitle = inferCollectionTitle(sourceDescs, title, citation, [entry, gedcomx]);
     const gedcomxId = gedcomx ? readNonEmptyString(gedcomx['id']) : null;
     const primaryPersistentIds = primary ? extractPersistentIdentifiers(primary) : [];
 
@@ -3213,6 +3647,227 @@ export function computeDossierSourceMemoryIds(
   return missingIds;
 }
 
+export interface FsRecordFilmMetadata {
+  readonly fhl_film_number: string | null;
+  readonly digital_film_number: string | null;
+  readonly image_number: string | null;
+}
+
+const FHL_FILM_TOKENS = new Set([
+  'filmnbr',
+  'filmnumber',
+  'fsfilmnbr',
+  'fsfilmnumber',
+  'fhlfilmnbr',
+  'fhlfilmnumber',
+  'gsfilmnbr',
+  'gsfilmnumber',
+  'microfilmnbr',
+  'microfilmnumber',
+]);
+
+const DIGITAL_FILM_TOKENS = new Set([
+  'digitalfilmnbr',
+  'digitalfilmnumber',
+  'fsdigitalfilmnbr',
+  'fsdigitalfilmnumber',
+  'dgsnbr',
+  'dgsnumber',
+  'dgs',
+  'digitalfoldernbr',
+  'digitalfoldernumber',
+  'fsdigitalfoldernbr',
+]);
+
+const IMAGE_NUMBER_TOKENS = new Set(['imagenbr', 'imagenumber', 'fsimagenbr', 'fsimagenumber', 'imageindex']);
+
+const IMS_IMAGE_ID_TOKENS = new Set(['fsimsimageid', 'imsimageid']);
+const DGS_URI_RE = /\bdgs:(\d{5,12})\b/i;
+
+function normalizeImageNumberText(raw: string): string | null {
+  const trimmed = collapseWhitespace(raw);
+  if (!trimmed) {
+    return null;
+  }
+  if (/^\d+$/.test(trimmed)) {
+    const stripped = trimmed.replace(/^0+/, '');
+    return stripped || '0';
+  }
+  return trimmed;
+}
+
+function parseJsonObjectSegments(raw: string): Record<string, unknown>[] {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return [];
+  }
+  const tryParse = (candidate: string): Record<string, unknown> | null => {
+    try {
+      const parsed: unknown = JSON.parse(candidate);
+      return isPlainRecord(parsed) ? parsed : null;
+    } catch {
+      return null;
+    }
+  };
+  const whole = tryParse(trimmed);
+  if (whole) {
+    return [whole];
+  }
+  const results: Record<string, unknown>[] = [];
+  for (const part of trimmed.split(/;\s*/)) {
+    const segment = part.trim();
+    if (!segment.startsWith('{')) {
+      continue;
+    }
+    const obj = tryParse(segment);
+    if (obj) {
+      results.push(obj);
+    }
+  }
+  return results;
+}
+
+export function extractRecordFilmMetadata(options: {
+  readonly rootFields?: unknown;
+  readonly sourceDescs?: readonly Record<string, unknown>[];
+  readonly recordFields?: Readonly<Record<string, string>>;
+}): FsRecordFilmMetadata {
+  let fhlFilmNumber: string | null = null;
+  let digitalFilmNumber: string | null = null;
+  let imageNumber: string | null = null;
+
+  const applyKeyValue = (rawKey: string, rawValue: string): void => {
+    const token = normalizeFieldFilterToken(rawKey);
+    const cleaned = collapseWhitespace(rawValue);
+    if (!token || !cleaned) {
+      return;
+    }
+    if (!fhlFilmNumber && FHL_FILM_TOKENS.has(token)) {
+      fhlFilmNumber = cleaned;
+      return;
+    }
+    if (!digitalFilmNumber && DIGITAL_FILM_TOKENS.has(token)) {
+      digitalFilmNumber = cleaned;
+      return;
+    }
+    if (!imageNumber && IMAGE_NUMBER_TOKENS.has(token)) {
+      imageNumber = normalizeImageNumberText(cleaned);
+      return;
+    }
+    if (IMS_IMAGE_ID_TOKENS.has(token)) {
+      const imsMatch = DGS_CHILD_NAME_RE.exec(cleaned);
+      if (imsMatch?.[1] && !digitalFilmNumber) {
+        digitalFilmNumber = imsMatch[1];
+      }
+      if (imsMatch?.[2] && !imageNumber) {
+        imageNumber = normalizeImageNumberText(imsMatch[2]);
+      }
+    }
+  };
+
+  const applyJsonBlob = (rawText: string): void => {
+    for (const obj of parseJsonObjectSegments(rawText)) {
+      for (const rawKey of Object.keys(obj)) {
+        if (!Object.hasOwn(obj, rawKey) || FORBIDDEN_OBJECT_KEYS.has(rawKey)) {
+          continue;
+        }
+        const rawVal = obj[rawKey];
+        const text =
+          typeof rawVal === 'string'
+            ? readNonEmptyString(rawVal)
+            : typeof rawVal === 'number' && Number.isFinite(rawVal)
+              ? String(rawVal)
+              : null;
+        if (text) {
+          applyKeyValue(rawKey, text);
+        }
+      }
+    }
+  };
+
+  const jsonBlobs: string[] = [];
+
+  const inspectRawFieldList = (rawFields: unknown): void => {
+    for (const field of readRecordArray(rawFields)) {
+      const rawType = readNonEmptyString(field['type']);
+      const shortType = rawType ? shortFactType(rawType) : null;
+      const values = readRecordArray(field['values']);
+      const labelIds = values
+        .map((v) => readNonEmptyString(v['labelId']))
+        .filter((v): v is string => v !== null);
+      const keys = [shortType, ...labelIds].filter((k): k is string => Boolean(k));
+      const isJsonCarrier = keys.some((k) => {
+        const tok = normalizeFieldFilterToken(k);
+        return tok === 'fsunsupported' || tok === 'extdata';
+      });
+      if (isJsonCarrier) {
+        for (const val of values) {
+          const text = typeof val['text'] === 'string' ? val['text'].trim() : '';
+          if (text) {
+            jsonBlobs.push(text);
+          }
+        }
+        continue;
+      }
+      const fieldText = extractFieldValueText(field);
+      if (!fieldText) {
+        continue;
+      }
+      for (const key of keys) {
+        applyKeyValue(key, fieldText);
+      }
+    }
+  };
+
+  inspectRawFieldList(options.rootFields);
+  for (const desc of options.sourceDescs ?? []) {
+    const resType = (readNonEmptyString(desc['resourceType']) ?? '').toLowerCase();
+    if (
+      (resType.includes('record') || resType.includes('digitalartifact')) &&
+      Array.isArray(desc['fields'])
+    ) {
+      inspectRawFieldList(desc['fields']);
+    }
+  }
+
+  if (options.recordFields) {
+    for (const [key, value] of Object.entries(options.recordFields)) {
+      const tok = normalizeFieldFilterToken(key);
+      if (tok === 'fsunsupported' || tok === 'extdata') {
+        jsonBlobs.push(value);
+      } else {
+        applyKeyValue(key, value);
+      }
+    }
+  }
+
+  for (const blob of jsonBlobs) {
+    applyJsonBlob(blob);
+  }
+
+  if (!digitalFilmNumber) {
+    for (const desc of options.sourceDescs ?? []) {
+      const candidates = [readNonEmptyString(desc['about']), ...extractAllIdentifierStrings(desc)];
+      for (const candidate of candidates) {
+        const dgsMatch = candidate ? DGS_URI_RE.exec(candidate) : null;
+        if (dgsMatch?.[1]) {
+          digitalFilmNumber = dgsMatch[1];
+          break;
+        }
+      }
+      if (digitalFilmNumber) {
+        break;
+      }
+    }
+  }
+
+  return {
+    fhl_film_number: fhlFilmNumber,
+    digital_film_number: digitalFilmNumber,
+    image_number: imageNumber,
+  };
+}
+
 export function normalizeRecordResponse(
   payload: unknown,
   ark: string,
@@ -3247,7 +3902,6 @@ export function normalizeRecordResponse(
 
   let title: string | null = primaryDesc ? readLocalizedText(primaryDesc['titles']) : null;
   let rawCitation: string | null = primaryDesc ? readLocalizedText(primaryDesc['citations']) : null;
-  let collectionTitle: string | null = null;
   let recordArk: string | null = null;
   let imageArk: string | null = null;
   let imageUrl: string | null = null;
@@ -3265,10 +3919,6 @@ export function normalizeRecordResponse(
     const resType = (readNonEmptyString(desc['resourceType']) ?? '').toLowerCase();
     const descAbout = readNonEmptyString(desc['about']);
     const persistentIds = extractPersistentIdentifiers(desc);
-
-    if (!collectionTitle && resType.includes('collection')) {
-      collectionTitle = readLocalizedText(desc['titles']);
-    }
 
     if (descAbout?.startsWith('#')) {
       const refId = descAbout.slice(1);
@@ -3321,9 +3971,7 @@ export function normalizeRecordResponse(
   }
 
   const citation = cleanCitationText(rawCitation);
-  if (!collectionTitle) {
-    collectionTitle = inferCollectionTitle(descriptions, title, citation);
-  }
+  const collectionTitle = inferCollectionTitle(descriptions, title, citation, [root]);
 
   const recordFields = extractIndexedFields(root['fields']);
   for (const desc of descriptions) {
@@ -3337,6 +3985,11 @@ export function normalizeRecordResponse(
       }
     }
   }
+  const filmMetadata = extractRecordFilmMetadata({
+    rootFields: root['fields'],
+    sourceDescs: descriptions,
+    recordFields,
+  });
 
   const rawPersons = readRecordArray(root['persons']);
   const collectionId = extractCollectionId({
@@ -3470,6 +4123,9 @@ export function normalizeRecordResponse(
     relationships,
     relationship_facts: relationshipFacts,
     record_fields: recordFields,
+    fhl_film_number: filmMetadata.fhl_film_number,
+    digital_film_number: filmMetadata.digital_film_number,
+    image_number: filmMetadata.image_number,
     privacy_warning: privacyWarning,
     image_ark: imageArk,
     image_url: imageUrl,
