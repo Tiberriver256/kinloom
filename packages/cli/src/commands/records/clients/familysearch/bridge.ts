@@ -29,8 +29,14 @@ export const BRIDGE_ENV_IDLE_MS_VAR = 'KINLOOM_FAMILYSEARCH_BRIDGE_IDLE_MS';
 export const BRIDGE_ENV_NO_BRIDGE_VAR = 'KINLOOM_FAMILYSEARCH_NO_BRIDGE';
 
 const MAX_RPC_LINE_BYTES = 64 * 1024 * 1024;
-const PING_TIMEOUT_MS = 3_000;
+const PING_TIMEOUT_MS = 5_000;
 const SHUTDOWN_TIMEOUT_MS = 3_000;
+const QUEUED_RPC_TIMEOUT_SLACK_MS = 60_000;
+const MIN_QUEUED_RPC_TIMEOUT_MS = 120_000;
+
+function computeQueuedRpcTimeoutMs(timeoutMs: number): number {
+  return Math.max(MIN_QUEUED_RPC_TIMEOUT_MS, timeoutMs + QUEUED_RPC_TIMEOUT_SLACK_MS);
+}
 
 const VALID_ENVS: ReadonlySet<string> = new Set(['production', 'beta', 'integration']);
 const VALID_ERROR_CODES: ReadonlySet<string> = new Set<FamilySearchErrorCode>([
@@ -41,6 +47,9 @@ const VALID_ERROR_CODES: ReadonlySet<string> = new Set<FamilySearchErrorCode>([
   'INVALID_ARGUMENT',
   'UNSUPPORTED_HOST',
   'NOT_FOUND',
+  'IMAGE_RESTRICTED',
+  'IMAGE_UNAVAILABLE',
+  'RATE_LIMITED',
   'TRANSPORT_ERROR',
   'OAUTH_STATE_MISMATCH',
   'OAUTH_ERROR',
@@ -124,6 +133,7 @@ export interface EnsureBridgeRunningOptions {
   readonly cdpTarget: string;
   readonly idleTimeoutMs?: number | undefined;
   readonly readyTimeoutMs?: number | undefined;
+  readonly pingTimeoutMs?: number | undefined;
   readonly pollIntervalMs?: number | undefined;
   readonly spawnDaemon?: BridgeDaemonSpawner | undefined;
   readonly validateBeforeSpawn?: (() => void) | undefined;
@@ -525,7 +535,24 @@ export function callBridgeRpc(
       );
     });
     socket.once('error', (err: Error) => {
-      finishError(err);
+      finishError(
+        err instanceof FamilySearchError
+          ? err
+          : new FamilySearchError('TRANSPORT_ERROR', `Bridge RPC socket error: ${err.message}`, {
+              exitCode: 1,
+              requiresInteractiveHuman: false,
+            })
+      );
+    });
+    socket.once('close', () => {
+      if (!settled) {
+        finishError(
+          new FamilySearchError('TRANSPORT_ERROR', 'Bridge socket closed before returning a response.', {
+            exitCode: 1,
+            requiresInteractiveHuman: false,
+          })
+        );
+      }
     });
     socket.once('connect', () => {
       const requestFrame: BridgeRpcRequest = { ...payload, auth_token: authToken };
@@ -637,11 +664,13 @@ function parseFetchInContextResult(raw: unknown): HeadedBrowserFetchResponse {
       requiresInteractiveHuman: false,
     });
   }
+  const retryAfter = typeof raw['retryAfter'] === 'string' ? raw['retryAfter'] : undefined;
   return {
     status: raw['status'],
     url: raw['url'],
     contentType: raw['contentType'],
     bodyBase64: raw['bodyBase64'],
+    ...(retryAfter !== undefined ? { retryAfter } : {}),
   };
 }
 
@@ -655,7 +684,7 @@ export function createBridgeClientHandle(metadata: BridgeMetadata): HeadedBrowse
         metadata.socket_path,
         metadata.auth_token,
         { method: 'currentState' },
-        35_000
+        MIN_QUEUED_RPC_TIMEOUT_MS
       );
       return parsePageStateResult(result);
     },
@@ -665,7 +694,7 @@ export function createBridgeClientHandle(metadata: BridgeMetadata): HeadedBrowse
         metadata.socket_path,
         metadata.auth_token,
         { method: 'goto', url, timeoutMs },
-        timeoutMs + 5_000
+        computeQueuedRpcTimeoutMs(timeoutMs)
       );
       return parsePageStateResult(result);
     },
@@ -675,7 +704,7 @@ export function createBridgeClientHandle(metadata: BridgeMetadata): HeadedBrowse
         metadata.socket_path,
         metadata.auth_token,
         { method: 'fetchInContext', url, acceptHeader, timeoutMs },
-        timeoutMs + 5_000
+        computeQueuedRpcTimeoutMs(timeoutMs)
       );
       return parseFetchInContextResult(result);
     },
@@ -777,20 +806,26 @@ export async function stopRunningBridge(
 type BridgeProbeResult =
   | { readonly kind: 'none' }
   | { readonly kind: 'stale'; readonly metadata: BridgeMetadata }
+  | { readonly kind: 'busy'; readonly metadata: BridgeMetadata }
   | { readonly kind: 'matching'; readonly metadata: BridgeMetadata; readonly ping: BridgePingResult }
   | { readonly kind: 'mismatched'; readonly metadata: BridgeMetadata; readonly ping: BridgePingResult };
 
 async function probeBridge(
   env: NodeJS.ProcessEnv,
   familySearchEnv: FamilySearchEnv,
-  cdpTarget: string
+  cdpTarget: string,
+  pingTimeoutMs: number = PING_TIMEOUT_MS
 ): Promise<BridgeProbeResult> {
   const metadata = readBridgeMetadata(env);
   if (!metadata) {
     return { kind: 'none' };
   }
-  const ping = await pingBridge(metadata, PING_TIMEOUT_MS);
+  const ping = await pingBridge(metadata, pingTimeoutMs);
   if (!ping) {
+    // Keep bridge.json and bridge.sock intact while the recorded daemon PID is still alive.
+    if (isProcessAlive(metadata.pid)) {
+      return { kind: 'busy', metadata };
+    }
     return { kind: 'stale', metadata };
   }
   if (ping.env === familySearchEnv && ping.cdp_target === cdpTarget) {
@@ -913,10 +948,11 @@ export async function ensureBridgeRunning(options: EnsureBridgeRunningOptions): 
   const platform = options.platform ?? process.platform;
   const idleTimeoutMs = resolveBridgeIdleTimeoutMs(env, options.idleTimeoutMs);
   const readyTimeoutMs = options.readyTimeoutMs ?? DEFAULT_BRIDGE_READY_TIMEOUT_MS;
+  const pingTimeoutMs = options.pingTimeoutMs ?? PING_TIMEOUT_MS;
   const pollIntervalMs = options.pollIntervalMs ?? 100;
   const spawner = options.spawnDaemon ?? defaultSpawnBridgeDaemon;
 
-  const initial = await probeBridge(env, familySearchEnv, cdpTarget);
+  const initial = await probeBridge(env, familySearchEnv, cdpTarget, pingTimeoutMs);
   if (initial.kind === 'matching') {
     return createBridgeClientHandle(initial.metadata);
   }
@@ -924,67 +960,103 @@ export async function ensureBridgeRunning(options: EnsureBridgeRunningOptions): 
   ensurePrivateDir(resolveConfigDir(env));
   const lockPath = resolveBridgeLockPath(env);
   const deadline = Date.now() + readyTimeoutMs;
+  let latestProbe: BridgeProbeResult = initial;
+  let busyAttempt = 0;
 
   while (Date.now() < deadline) {
+    if (latestProbe.kind === 'busy') {
+      const backoffMs = Math.min(pollIntervalMs * 2 ** Math.min(busyAttempt, 4), 1_000);
+      busyAttempt += 1;
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0) {
+        break;
+      }
+      await sleepMs(Math.min(backoffMs, remainingMs));
+      latestProbe = await probeBridge(env, familySearchEnv, cdpTarget, pingTimeoutMs);
+      if (latestProbe.kind === 'matching') {
+        return createBridgeClientHandle(latestProbe.metadata);
+      }
+      continue;
+    }
+
     const acquired = tryAcquireStartupLock(lockPath);
     if (acquired) {
+      let shouldRetryBusy = false;
       try {
-        const recheck = await probeBridge(env, familySearchEnv, cdpTarget);
-        if (recheck.kind === 'matching') {
-          return createBridgeClientHandle(recheck.metadata);
-        }
-        if (recheck.kind === 'mismatched') {
-          await stopRunningBridge(env, { platform });
-        } else if (recheck.kind === 'stale') {
-          cleanupBridgeFiles(env, { expectedAuthToken: recheck.metadata.auth_token, platform });
-        } else if (platform !== 'win32') {
-          removeFileIfExists(resolveBridgeSocketPath(env, platform));
-        }
-
-        options.validateBeforeSpawn?.();
-
-        const spawnResult = await spawner({
-          env,
-          familySearchEnv,
-          cdpTarget,
-          idleTimeoutMs,
-        });
-
-        let daemonExited = false;
-        let daemonExitCode: number | null = null;
-        if (spawnResult.exited) {
-          void spawnResult.exited.then((code) => {
-            daemonExited = true;
-            daemonExitCode = code;
-          });
-        }
-
-        while (Date.now() < deadline) {
-          const ready = await probeBridge(env, familySearchEnv, cdpTarget);
-          if (ready.kind === 'matching') {
-            return createBridgeClientHandle(ready.metadata);
-          }
-          if (daemonExited) {
-            const finalProbe = await probeBridge(env, familySearchEnv, cdpTarget);
-            if (finalProbe.kind === 'matching') {
-              return createBridgeClientHandle(finalProbe.metadata);
+        const recheck = await probeBridge(env, familySearchEnv, cdpTarget, pingTimeoutMs);
+        switch (recheck.kind) {
+          case 'matching':
+            return createBridgeClientHandle(recheck.metadata);
+          case 'busy':
+            latestProbe = recheck;
+            shouldRetryBusy = true;
+            break;
+          case 'mismatched':
+            await stopRunningBridge(env, { platform });
+            break;
+          case 'stale':
+            cleanupBridgeFiles(env, { expectedAuthToken: recheck.metadata.auth_token, platform });
+            break;
+          case 'none':
+            if (platform !== 'win32') {
+              removeFileIfExists(resolveBridgeSocketPath(env, platform));
             }
-            throw new FamilySearchError(
-              'BROWSER_UNAVAILABLE',
-              `FamilySearch CDP bridge daemon exited before becoming ready (exit code ${String(daemonExitCode ?? 'unknown')}). Verify Chrome remote debugging is enabled and Allow was selected.`,
-              { exitCode: 1, requiresInteractiveHuman: false }
-            );
+            break;
+          default: {
+            const _exhaustive: never = recheck;
+            return _exhaustive;
           }
-          await sleepMs(pollIntervalMs);
         }
 
-        throw new FamilySearchError(
-          'BROWSER_UNAVAILABLE',
-          `Timed out after ${readyTimeoutMs}ms waiting for the FamilySearch CDP bridge daemon to connect to Chrome. Select Allow on Chrome's remote debugging prompt and retry.`,
-          { exitCode: 1, requiresInteractiveHuman: false }
-        );
+        if (!shouldRetryBusy) {
+          options.validateBeforeSpawn?.();
+
+          const spawnResult = await spawner({
+            env,
+            familySearchEnv,
+            cdpTarget,
+            idleTimeoutMs,
+          });
+
+          let daemonExited = false;
+          let daemonExitCode: number | null = null;
+          if (spawnResult.exited) {
+            void spawnResult.exited.then((code) => {
+              daemonExited = true;
+              daemonExitCode = code;
+            });
+          }
+
+          while (Date.now() < deadline) {
+            const ready = await probeBridge(env, familySearchEnv, cdpTarget, pingTimeoutMs);
+            if (ready.kind === 'matching') {
+              return createBridgeClientHandle(ready.metadata);
+            }
+            if (daemonExited) {
+              const finalProbe = await probeBridge(env, familySearchEnv, cdpTarget, pingTimeoutMs);
+              if (finalProbe.kind === 'matching') {
+                return createBridgeClientHandle(finalProbe.metadata);
+              }
+              throw new FamilySearchError(
+                'BROWSER_UNAVAILABLE',
+                `FamilySearch CDP bridge daemon exited before becoming ready (exit code ${String(daemonExitCode ?? 'unknown')}). Verify Chrome remote debugging is enabled and Allow was selected.`,
+                { exitCode: 1, requiresInteractiveHuman: false }
+              );
+            }
+            await sleepMs(pollIntervalMs);
+          }
+
+          throw new FamilySearchError(
+            'BROWSER_UNAVAILABLE',
+            `Timed out after ${readyTimeoutMs}ms waiting for the FamilySearch CDP bridge daemon to connect to Chrome. Select Allow on Chrome's remote debugging prompt and retry.`,
+            { exitCode: 1, requiresInteractiveHuman: false }
+          );
+        }
       } finally {
         removeFileIfExists(lockPath);
+      }
+      if (shouldRetryBusy) {
+        continue;
       }
     }
 
@@ -993,16 +1065,24 @@ export async function ensureBridgeRunning(options: EnsureBridgeRunningOptions): 
       continue;
     }
 
-    const peerReady = await probeBridge(env, familySearchEnv, cdpTarget);
+    const peerReady = await probeBridge(env, familySearchEnv, cdpTarget, pingTimeoutMs);
     if (peerReady.kind === 'matching') {
       return createBridgeClientHandle(peerReady.metadata);
     }
+    latestProbe = peerReady;
     await sleepMs(pollIntervalMs);
   }
 
-  const finalCheck = await probeBridge(env, familySearchEnv, cdpTarget);
+  const finalCheck = await probeBridge(env, familySearchEnv, cdpTarget, pingTimeoutMs);
   if (finalCheck.kind === 'matching') {
     return createBridgeClientHandle(finalCheck.metadata);
+  }
+  if (finalCheck.kind === 'busy') {
+    throw new FamilySearchError(
+      'BROWSER_UNAVAILABLE',
+      `Timed out after ${readyTimeoutMs}ms waiting for active FamilySearch CDP bridge daemon (pid ${finalCheck.metadata.pid}) to respond.`,
+      { exitCode: 1, requiresInteractiveHuman: false }
+    );
   }
 
   throw new FamilySearchError(
@@ -1147,6 +1227,25 @@ export async function startFamilySearchBridgeServer(
       };
     }
 
+    if (parsed.method === 'ping') {
+      if (state !== 'running') {
+        return {
+          response: {
+            ok: false,
+            error: {
+              kind: 'familysearch',
+              errorCode: 'TRANSPORT_ERROR',
+              message: 'FamilySearch CDP bridge daemon is shutting down.',
+              exitCode: 1,
+              requiresInteractiveHuman: false,
+            },
+          },
+          shouldShutdown: false,
+        };
+      }
+      return { response: { ok: true, result: buildPing() }, shouldShutdown: false };
+    }
+
     return enqueue(async () => {
       if (state !== 'running') {
         return {
@@ -1171,8 +1270,6 @@ export async function startFamilySearchBridgeServer(
 
       try {
         switch (parsed.method) {
-          case 'ping':
-            return { response: { ok: true, result: buildPing() }, shouldShutdown: false };
           case 'currentState': {
             const pageState = await browserHandle.currentState();
             return { response: { ok: true, result: pageState }, shouldShutdown: false };

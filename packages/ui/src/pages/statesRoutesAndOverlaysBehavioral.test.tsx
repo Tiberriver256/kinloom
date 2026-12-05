@@ -222,6 +222,18 @@ async function flushUi(): Promise<void> {
   });
 }
 
+async function waitForCondition(predicate: () => boolean, timeoutMs = 3000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate()) {
+    if (Date.now() >= deadline) {
+      throw new Error(`Timed out after ${timeoutMs}ms waiting for route condition.`);
+    }
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    });
+  }
+}
+
 function setInputValue(input: HTMLInputElement | HTMLTextAreaElement, value: string): void {
   const proto =
     input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
@@ -378,7 +390,7 @@ describe('Loading/error states, KinloomApp routes, ExplorerTopBar, Atoms actions
       '/place/hudsonville',
       '/unknown-route',
     ]) {
-      mountEl(
+      const routeContainer = mountEl(
         <KinloomApp
           siteConfig={SITE_CONFIG}
           initialBundle={SAMPLE_BUNDLE}
@@ -386,8 +398,8 @@ describe('Loading/error states, KinloomApp routes, ExplorerTopBar, Atoms actions
           initialEntries={[route]}
         />
       );
-      await flushUi();
-      await flushUi();
+      await waitForCondition(() => routeContainer.querySelector('.archive-loading-shell') === null);
+      cleanups.pop()?.();
     }
   });
 

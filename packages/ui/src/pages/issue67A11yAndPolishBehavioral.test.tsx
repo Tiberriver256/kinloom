@@ -151,6 +151,22 @@ async function flushUi(): Promise<void> {
   });
 }
 
+async function waitForLazySelector<T extends Element = Element>(
+  root: ParentNode,
+  selector: string,
+  timeoutMs = 2000
+): Promise<T | null> {
+  const deadline = Date.now() + timeoutMs;
+  let el = root.querySelector<T>(selector);
+  while (!el && Date.now() < deadline) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    });
+    el = root.querySelector<T>(selector);
+  }
+  return el;
+}
+
 function setInputValue(input: HTMLInputElement, value: string): void {
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
   act(() => {
@@ -327,8 +343,8 @@ describe('Issue #67: A11y hardening, keycaps, pedigree roll focus, and sticky fo
     act(() => {
       signInBtn?.click();
     });
-    await flushUi();
-    expect(adminEl.querySelector('dialog[open]')).not.toBeNull();
+    const signInDialog = await waitForLazySelector(adminEl, 'dialog[open]');
+    expect(signInDialog).not.toBeNull();
 
     // RecentChangesPage and NotFoundPage use sticky page-shell
     const changesEl = mountEl(

@@ -47,6 +47,33 @@ function makeTempDir(prefix = 'kl-fsb-'): string {
   return dir;
 }
 
+function makeIsolatedTestEnv(rawEnv: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+  const hasConfigDir = Boolean(rawEnv['KINLOOM_FAMILYSEARCH_CONFIG_DIR']?.trim());
+  const hasXdg = Boolean(rawEnv['XDG_CONFIG_HOME']?.trim());
+  const hasHome = Boolean(rawEnv['HOME']?.trim());
+  const hasAppData = Boolean(rawEnv['APPDATA']?.trim());
+
+  if (hasConfigDir && hasXdg && hasHome && hasAppData) {
+    return rawEnv;
+  }
+
+  const sandboxRoot = makeTempDir('kl-fsb-sandbox-');
+  const isolated: NodeJS.ProcessEnv = { ...rawEnv };
+  if (!hasHome) {
+    isolated['HOME'] = sandboxRoot;
+  }
+  if (!hasAppData) {
+    isolated['APPDATA'] = path.join(sandboxRoot, 'appdata');
+  }
+  if (!hasXdg && (hasConfigDir || !hasHome)) {
+    isolated['XDG_CONFIG_HOME'] = path.join(sandboxRoot, 'xdg');
+  }
+  if (!hasConfigDir && !hasXdg && !hasHome) {
+    isolated['KINLOOM_FAMILYSEARCH_CONFIG_DIR'] = path.join(sandboxRoot, 'config');
+  }
+  return isolated;
+}
+
 afterEach(async () => {
   while (activeServers.length > 0) {
     const server = activeServers.pop();
@@ -76,7 +103,7 @@ function makeTestContext(env: NodeJS.ProcessEnv = {}): TestCapture {
       stdout: (line) => stdout.push(line),
       stderr: (line) => stderr.push(line),
     },
-    env,
+    env: makeIsolatedTestEnv(env),
     cwd: process.cwd(),
     fetchImpl: async () =>
       new Response(JSON.stringify({}), {
@@ -1204,6 +1231,226 @@ describe('FamilySearch auto-closing CDP bridge daemon', () => {
       fs.rmSync(rawSockPath, { force: true });
     }
   });
+
+  it('answers ping out-of-band while fetchInContext is stalled and serves 6 concurrent callers without respawning', async () => {
+    const cfgDir = makeTempDir();
+    const env: NodeJS.ProcessEnv = { KINLOOM_FAMILYSEARCH_CONFIG_DIR: cfgDir };
+
+    let notifyStallEntered: (() => void) | undefined;
+    const stallEntered = new Promise<void>((resolve) => {
+      notifyStallEntered = resolve;
+    });
+
+    const browser = createFakeBridgeBrowser({
+      fetchHandler: async (url) => {
+        if (url.endsWith('/slow-initial')) {
+          notifyStallEntered?.();
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          return makeJsonFetchResponse(url, { ok: true, slow: true });
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        const workerId = url.split('/').pop() ?? '';
+        return makeJsonFetchResponse(url, { ok: true, worker: workerId });
+      },
+    });
+
+    const server = await startFamilySearchBridgeServer({
+      env,
+      familySearchEnv: 'production',
+      cdpTarget: 'http://127.0.0.1:9222/',
+      resolvedCdpUrl: 'http://127.0.0.1:9222/',
+      browserFactory: browser.factory,
+      idleTimeoutMs: 60_000,
+    });
+    activeServers.push(server);
+
+    const metaPath = resolveBridgeMetadataPath(env);
+    const socketPath = resolveBridgeSocketPath(env);
+    const initialToken = server.metadata.auth_token;
+
+    const slowClient = createBridgeClientHandle(server.metadata);
+    const slowFetchPromise = slowClient.fetchInContext(
+      'https://www.familysearch.org/slow-initial',
+      'application/json',
+      5_000
+    );
+    await stallEntered;
+
+    const pingStartMs = performance.now();
+    const immediatePing = await pingBridge(server.metadata, 120);
+    const pingElapsedMs = performance.now() - pingStartMs;
+
+    expect(immediatePing).toMatchObject({
+      pid: process.pid,
+      env: 'production',
+      cdp_target: 'http://127.0.0.1:9222/',
+    });
+    expect(pingElapsedMs).toBeLessThan(50);
+
+    let extraSpawnCalls = 0;
+    const workerResults = await Promise.all(
+      Array.from({ length: 6 }, async (_, idx) => {
+        const handle = await ensureBridgeRunning({
+          env,
+          familySearchEnv: 'production',
+          cdpTarget: 'http://127.0.0.1:9222/',
+          pingTimeoutMs: 120,
+          readyTimeoutMs: 2_000,
+          pollIntervalMs: 10,
+          spawnDaemon: async () => {
+            extraSpawnCalls += 1;
+            return { pid: process.pid };
+          },
+        });
+        const ping = await pingBridge(server.metadata, 120);
+        expect(ping?.pid).toBe(process.pid);
+        expect(fs.existsSync(metaPath)).toBe(true);
+        expect(fs.existsSync(socketPath)).toBe(true);
+
+        const res = await handle.fetchInContext(
+          `https://www.familysearch.org/worker/${idx}`,
+          'application/json',
+          5_000
+        );
+        return {
+          status: res.status,
+          body: JSON.parse(Buffer.from(res.bodyBase64, 'base64').toString('utf8')) as {
+            readonly ok: boolean;
+            readonly worker: string;
+          },
+        };
+      })
+    );
+
+    const slowRes = await slowFetchPromise;
+    expect(slowRes.status).toBe(200);
+    expect(JSON.parse(Buffer.from(slowRes.bodyBase64, 'base64').toString('utf8'))).toEqual({
+      ok: true,
+      slow: true,
+    });
+    expect(workerResults).toEqual(
+      Array.from({ length: 6 }, (_, idx) => ({
+        status: 200,
+        body: { ok: true, worker: String(idx) },
+      }))
+    );
+    expect(extraSpawnCalls).toBe(0);
+    expect(browser.getFactoryCalls()).toBe(1);
+    expect(browser.getMaxConcurrency()).toBe(1);
+    expect(fs.existsSync(metaPath)).toBe(true);
+    expect(fs.existsSync(socketPath)).toBe(true);
+    expect(readBridgeMetadata(env)?.auth_token).toBe(initialToken);
+  });
+
+  it('never unlinks bridge.sock or bridge.json or respawns when ping returns null while metadata.pid is alive', async () => {
+    const cfgDir = makeTempDir();
+    const env: NodeJS.ProcessEnv = { KINLOOM_FAMILYSEARCH_CONFIG_DIR: cfgDir };
+    const metaPath = resolveBridgeMetadataPath(env);
+    const sockPath = resolveBridgeSocketPath(env);
+
+    let pingAttempts = 0;
+    let answerAfterAttempt = Number.POSITIVE_INFINITY;
+    const rawSockets = new Set<net.Socket>();
+    const busyServer = net.createServer((sock) => {
+      rawSockets.add(sock);
+      sock.on('close', () => {
+        rawSockets.delete(sock);
+      });
+      sock.once('data', () => {
+        pingAttempts += 1;
+        if (pingAttempts >= answerAfterAttempt) {
+          sock.end(
+            `${JSON.stringify({
+              ok: true,
+              result: {
+                pid: process.pid,
+                env: 'production',
+                cdp_target: 'http://127.0.0.1:9222/',
+                started_at: '2026-12-05T00:00:00.000Z',
+                idle_timeout_ms: 60_000,
+                last_activity_at: '2026-12-05T00:00:00.000Z',
+                expires_at: '2026-12-05T00:01:00.000Z',
+              },
+            })}\n`
+          );
+        }
+      });
+    });
+    await new Promise<void>((resolve) => busyServer.listen(sockPath, () => resolve()));
+
+    try {
+      const liveMeta = {
+        schema: 1 as const,
+        pid: process.pid,
+        socket_path: sockPath,
+        auth_token: 'live-busy-token',
+        env: 'production' as const,
+        cdp_target: 'http://127.0.0.1:9222/',
+        started_at: '2026-12-05T00:00:00.000Z',
+        idle_timeout_ms: 60_000,
+        last_activity_at: '2026-12-05T00:00:00.000Z',
+        expires_at: '2026-12-05T00:01:00.000Z',
+      };
+      writeBridgeMetadata(env, liveMeta);
+      expect(await pingBridge(liveMeta, 100)).toBeNull();
+
+      let spawnCalls = 0;
+      await expect(
+        ensureBridgeRunning({
+          env,
+          familySearchEnv: 'production',
+          cdpTarget: 'http://127.0.0.1:9222/',
+          pingTimeoutMs: 100,
+          readyTimeoutMs: 220,
+          pollIntervalMs: 15,
+          spawnDaemon: async () => {
+            spawnCalls += 1;
+            return { pid: process.pid };
+          },
+        })
+      ).rejects.toMatchObject({
+        errorCode: 'BROWSER_UNAVAILABLE',
+        message: expect.stringContaining(`pid ${process.pid}`),
+      });
+
+      expect(spawnCalls).toBe(0);
+      expect(fs.existsSync(metaPath)).toBe(true);
+      expect(fs.existsSync(sockPath)).toBe(true);
+      expect(readBridgeMetadata(env)?.auth_token).toBe('live-busy-token');
+
+      pingAttempts = 0;
+      answerAfterAttempt = 2;
+      const recoveredHandle = await ensureBridgeRunning({
+        env,
+        familySearchEnv: 'production',
+        cdpTarget: 'http://127.0.0.1:9222/',
+        pingTimeoutMs: 100,
+        readyTimeoutMs: 1_500,
+        pollIntervalMs: 15,
+        spawnDaemon: async () => {
+          spawnCalls += 1;
+          return { pid: process.pid };
+        },
+      });
+      expect(recoveredHandle.cdpUrl).toBe('http://127.0.0.1:9222/');
+      expect(spawnCalls).toBe(0);
+      expect(fs.existsSync(metaPath)).toBe(true);
+      expect(fs.existsSync(sockPath)).toBe(true);
+      expect(readBridgeMetadata(env)?.auth_token).toBe('live-busy-token');
+
+      await expect(
+        callBridgeRpc(path.join(cfgDir, 'missing.sock'), 'tok', { method: 'ping' }, 200)
+      ).rejects.toMatchObject({
+        errorCode: 'TRANSPORT_ERROR',
+      });
+    } finally {
+      for (const sock of rawSockets) {
+        sock.destroy();
+      }
+      await new Promise<void>((resolve) => busyServer.close(() => resolve()));
+      fs.rmSync(sockPath, { force: true });
+    }
+  });
 });
 
 describe('FamilySearch dossier subcommand', () => {
@@ -1385,6 +1632,54 @@ describe('FamilySearch dossier subcommand', () => {
     expect(JSON.parse(all404Cap.stdout.join('\n'))).toMatchObject({
       ok: false,
       error_code: 'NOT_FOUND',
+    });
+  });
+
+  it('preserves retryAfter header and RATE_LIMITED error code across bridge RPC', async () => {
+    const cfgDir = makeTempDir();
+    const env: NodeJS.ProcessEnv = { KINLOOM_FAMILYSEARCH_CONFIG_DIR: cfgDir };
+    const browser = createFakeBridgeBrowser({
+      fetchHandler: (url) => {
+        if (url.includes('/rate-limited-header')) {
+          return {
+            status: 429,
+            url,
+            contentType: 'application/json',
+            bodyBase64: Buffer.from('{}').toString('base64'),
+            retryAfter: '4',
+          };
+        }
+        throw new FamilySearchError('RATE_LIMITED', 'Simulated bridge rate limit', { status: 429 });
+      },
+    });
+    const srv = await startFamilySearchBridgeServer({
+      env,
+      familySearchEnv: 'production',
+      cdpTarget: 'http://127.0.0.1:9222',
+      resolvedCdpUrl: 'http://127.0.0.1:9222',
+      browserFactory: browser.factory,
+      idleTimeoutMs: 60_000,
+    });
+    activeServers.push(srv);
+    const client = createBridgeClientHandle(srv.metadata);
+
+    const fetched = await client.fetchInContext(
+      'https://www.familysearch.org/service/search/hr/v2/personas/rate-limited-header',
+      'application/json',
+      5000
+    );
+    expect(fetched.status).toBe(429);
+    expect(fetched.retryAfter).toBe('4');
+
+    await expect(
+      client.fetchInContext(
+        'https://www.familysearch.org/service/search/hr/v2/personas/throw-rl',
+        'application/json',
+        5000
+      )
+    ).rejects.toMatchObject({
+      errorCode: 'RATE_LIMITED',
+      status: 429,
     });
   });
 });

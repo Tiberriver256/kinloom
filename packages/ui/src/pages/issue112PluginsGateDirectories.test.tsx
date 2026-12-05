@@ -56,6 +56,22 @@ async function flushUi(): Promise<void> {
   });
 }
 
+async function waitForLazySelector<T extends Element = Element>(
+  root: ParentNode,
+  selector: string,
+  timeoutMs = 2000
+): Promise<T | null> {
+  const deadline = Date.now() + timeoutMs;
+  let el = root.querySelector<T>(selector);
+  while (!el && Date.now() < deadline) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    });
+    el = root.querySelector<T>(selector);
+  }
+  return el;
+}
+
 afterEach(() => {
   while (cleanups.length > 0) {
     cleanups.pop()?.();
@@ -238,7 +254,8 @@ describe('Issue #112 — /recipes empty-state filter hiding & recovery CTA', () 
     await act(async () => {
       signInCta?.click();
     });
-    expect(container.querySelector('dialog[open]')).not.toBeNull();
+    const signInDialog = await waitForLazySelector(container, 'dialog[open]');
+    expect(signInDialog).not.toBeNull();
   });
 
   it('shows + Add Recipe CTA for editors when 0 recipes exist', async () => {

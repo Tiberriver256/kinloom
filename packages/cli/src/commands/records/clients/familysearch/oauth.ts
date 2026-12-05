@@ -3,6 +3,7 @@ import http from 'node:http';
 import { CliValidationError } from '../../../../errors.js';
 import {
   AntiBotChallengeError,
+  DEFAULT_RETRY_STATUSES,
   DEFAULT_USER_AGENT,
   defaultExecFile,
   httpRequest,
@@ -11,14 +12,23 @@ import {
 import { isPlainRecord } from '../../runtime/primitives.js';
 import type { RecordCommandContext } from '../../runtime/types.js';
 import {
+  assembleFilmResult,
   assertAllowedFamilySearchUrl,
   assertValidBinaryDownloadResponse,
   buildRecordRequestUrl,
   buildSearchQueryParams,
+  computeRateLimitDelayMs,
+  type DasFrameIdentity,
   detectFamilySearchChallenge,
   detectFamilySearchLoginRedirect,
+  extractArkFromText,
   extractArtifactUrlFromMemoryPayload,
+  extractDasFrameIdentityFromName,
+  extractDasFrameIdentityFromNode,
+  extractRecordImageNavigation,
+  FAMILYSEARCH_RATE_LIMIT_MAX_RETRIES,
   normalizeAncestryResponse,
+  normalizeCatalogItemResponse,
   normalizeCatalogResponse,
   normalizeCurrentUser,
   normalizeMemoriesResponse,
@@ -27,7 +37,14 @@ import {
   normalizeSearchResponse,
   normalizeSourcesResponse,
   parseArkOrUrl,
+  parseCatalogIdTarget,
+  parseDasFilmChildrenResponse,
+  parseDasFilmNodeResponse,
+  parseDasParentsResponse,
+  parseFilmTarget,
   parseMemoryDownloadTarget,
+  resolveDasNodeDownload,
+  resolveRecordImageDownload,
   validatePid,
 } from './domain.js';
 import { assertInteractiveHuman, INTERACTIVE_LOGIN_ACTION, saveSession } from './session.js';
@@ -40,6 +57,7 @@ import {
   type FamilySearchOverrides,
   type FamilySearchTransport,
   type FamilySearchUserSummary,
+  type FsCatalogDetailResult,
   type FsCatalogParams,
   type FsCatalogResult,
   type FsSearchParams,
@@ -49,6 +67,9 @@ import {
 
 const GEDCOMX_JSON_ACCEPT = 'application/x-gedcomx-v1+json';
 const GEDCOMX_ATOM_ACCEPT = 'application/x-gedcomx-atom+json';
+const NON_429_RETRY_STATUSES: ReadonlySet<number> = new Set(
+  [...DEFAULT_RETRY_STATUSES].filter((status) => status !== 429)
+);
 
 export function generateCodeVerifier(): string {
   return crypto.randomBytes(32).toString('base64url');
@@ -466,6 +487,8 @@ async function performFamilySearchHttp(options: {
   readonly ctx: RecordCommandContext;
   readonly allowNoContent?: boolean | undefined;
   readonly binary?: boolean | undefined;
+  readonly treatForbiddenAsImageRestricted?: boolean | undefined;
+  readonly random?: (() => number) | undefined;
 }): Promise<{
   readonly status: number;
   readonly url: string;
@@ -479,38 +502,75 @@ async function performFamilySearchHttp(options: {
   }
 
   let response: Awaited<ReturnType<typeof httpRequest>>;
-  try {
-    response = await httpRequest(options.url, {
-      method: 'GET',
-      headers,
-      userAgent: DEFAULT_USER_AGENT,
-      urlPolicy: FAMILYSEARCH_URL_POLICY,
-      rejectAntiBotChallenge: true,
-      throwOnHttpError: false,
-      maxAttempts: 4,
-      fetchImpl: options.ctx.fetchImpl,
-      sleepFn: options.ctx.sleepFn,
-      nowMs: options.ctx.nowMs,
-    });
-  } catch (err: unknown) {
-    if (err instanceof AntiBotChallengeError) {
-      throw new FamilySearchError('ANTI_BOT_CHALLENGE', err.message, {
-        exitCode: 1,
-        requiresInteractiveHuman: true,
-        status: err.status,
+  let contentType = 'application/octet-stream';
+  let sampleText = '';
+
+  for (let rateLimitRetry = 0; ; rateLimitRetry += 1) {
+    try {
+      response = await httpRequest(options.url, {
+        method: 'GET',
+        headers,
+        userAgent: DEFAULT_USER_AGENT,
+        urlPolicy: FAMILYSEARCH_URL_POLICY,
+        rejectAntiBotChallenge: true,
+        throwOnHttpError: false,
+        retryStatuses: NON_429_RETRY_STATUSES,
+        maxAttempts: 4,
+        fetchImpl: options.ctx.fetchImpl,
+        sleepFn: options.ctx.sleepFn,
+        nowMs: options.ctx.nowMs,
       });
+    } catch (err: unknown) {
+      if (err instanceof AntiBotChallengeError) {
+        throw new FamilySearchError('ANTI_BOT_CHALLENGE', err.message, {
+          exitCode: 1,
+          requiresInteractiveHuman: true,
+          status: err.status,
+        });
+      }
+      throw err;
     }
-    throw err;
+
+    contentType = response.headers.get('content-type') ?? 'application/octet-stream';
+    sampleText = response.bytes.subarray(0, 8192).toString('utf8');
+
+    if (detectFamilySearchChallenge(sampleText, response.headers)) {
+      throw new FamilySearchError(
+        'ANTI_BOT_CHALLENGE',
+        `FamilySearch returned an anti-bot/WAF challenge (HTTP ${response.status}) for ${response.url}. Kinloom will not bypass challenges; open in a visible browser.`,
+        { exitCode: 1, requiresInteractiveHuman: true, status: response.status }
+      );
+    }
+
+    if (response.status === 429) {
+      if (rateLimitRetry < FAMILYSEARCH_RATE_LIMIT_MAX_RETRIES) {
+        const delayMs = computeRateLimitDelayMs({
+          retryIndex: rateLimitRetry,
+          retryAfterHeader: response.headers.get('retry-after'),
+          nowMs: options.ctx.nowMs(),
+          random: options.random,
+        });
+        await options.ctx.sleepFn(delayMs);
+        continue;
+      }
+      throw new FamilySearchError(
+        'RATE_LIMITED',
+        `FamilySearch rate limited request (HTTP 429) for ${response.url} after ${FAMILYSEARCH_RATE_LIMIT_MAX_RETRIES + 1} attempts.`,
+        { exitCode: 1, requiresInteractiveHuman: false, status: 429 }
+      );
+    }
+    break;
   }
 
-  const contentType = response.headers.get('content-type') ?? 'application/octet-stream';
-  const sampleText = response.bytes.subarray(0, 8192).toString('utf8');
-
-  if (detectFamilySearchChallenge(sampleText, response.headers)) {
+  if (
+    options.treatForbiddenAsImageRestricted &&
+    response.status === 403 &&
+    !detectFamilySearchLoginRedirect(response.url, sampleText)
+  ) {
     throw new FamilySearchError(
-      'ANTI_BOT_CHALLENGE',
-      `FamilySearch returned an anti-bot/WAF challenge (HTTP ${response.status}) for ${response.url}. Kinloom will not bypass challenges; open in a visible browser.`,
-      { exitCode: 1, requiresInteractiveHuman: true, status: response.status }
+      'IMAGE_RESTRICTED',
+      `Image resource at ${response.url} is restricted or partner-controlled (HTTP 403).`,
+      { exitCode: 1, requiresInteractiveHuman: false, status: 403 }
     );
   }
 
@@ -548,6 +608,17 @@ async function performFamilySearchHttp(options: {
       status: 404,
     });
   }
+  if (response.status === 410) {
+    throw new FamilySearchError(
+      'NOT_FOUND',
+      `FamilySearch resource is retired or gone (HTTP 410): ${response.url}`,
+      {
+        exitCode: 1,
+        requiresInteractiveHuman: false,
+        status: 410,
+      }
+    );
+  }
 
   if (response.status === 204 && options.allowNoContent) {
     return { status: 204, url: response.url, contentType, bytes: Buffer.alloc(0) };
@@ -570,6 +641,8 @@ async function fetchFamilySearchJson(options: {
   readonly accessToken?: string | undefined;
   readonly ctx: RecordCommandContext;
   readonly allowNoContent?: boolean | undefined;
+  readonly treatForbiddenAsImageRestricted?: boolean | undefined;
+  readonly random?: (() => number) | undefined;
 }): Promise<unknown> {
   const res = await performFamilySearchHttp(options);
   if (res.status === 204 || res.bytes.length === 0) {
@@ -622,10 +695,16 @@ export function buildCatalogRequestUrl(params: FsCatalogParams, env: FamilySearc
   return `${webOrigin}/service/search/catalog/v2/search?${qs.toString()}`;
 }
 
+export function buildCatalogItemRequestUrl(catalogId: string, env: FamilySearchEnv): string {
+  const safeId = parseCatalogIdTarget(catalogId);
+  return `${FAMILYSEARCH_ENDPOINTS[env].webOrigin}/service/search/catalog/item/${encodeURIComponent(safeId)}`;
+}
+
 export async function runPublicCatalogFetch(
   params: FsCatalogParams,
   env: FamilySearchEnv,
-  ctx: RecordCommandContext
+  ctx: RecordCommandContext,
+  random?: () => number
 ): Promise<FsCatalogResult> {
   const url = buildCatalogRequestUrl(params, env);
   const data = await fetchFamilySearchJson({
@@ -633,21 +712,44 @@ export async function runPublicCatalogFetch(
     accept: 'application/json',
     ctx,
     allowNoContent: true,
+    random,
   });
   return normalizeCatalogResponse(data, params, env, 'public');
+}
+
+export async function runPublicCatalogItemFetch(
+  catalogId: string,
+  env: FamilySearchEnv,
+  ctx: RecordCommandContext,
+  random?: () => number
+): Promise<FsCatalogDetailResult> {
+  const safeId = parseCatalogIdTarget(catalogId);
+  const url = buildCatalogItemRequestUrl(safeId, env);
+  const data = await fetchFamilySearchJson({
+    url,
+    accept: 'application/json',
+    ctx,
+    random,
+  });
+  return normalizeCatalogItemResponse(data, safeId, env, 'public');
 }
 
 export function createOAuthTransport(options: {
   readonly env: FamilySearchEnv;
   readonly accessToken: string;
   readonly ctx: RecordCommandContext;
+  readonly random?: (() => number) | undefined;
 }): FamilySearchTransport {
-  const { env, accessToken, ctx } = options;
+  const { env, accessToken, ctx, random } = options;
   const endpoints = FAMILYSEARCH_ENDPOINTS[env];
 
   return {
     mode: 'oauth',
     env,
+
+    async withSession<T>(fn: () => Promise<T>): Promise<T> {
+      return await fn();
+    },
 
     async verifyStatus() {
       const data = await fetchFamilySearchJson({
@@ -655,6 +757,7 @@ export function createOAuthTransport(options: {
         accept: GEDCOMX_JSON_ACCEPT,
         accessToken,
         ctx,
+        random,
       });
       return {
         verified: true,
@@ -670,6 +773,7 @@ export function createOAuthTransport(options: {
         accept: GEDCOMX_JSON_ACCEPT,
         accessToken,
         ctx,
+        random,
       });
       return normalizePersonResponse(data, pid, env, 'oauth');
     },
@@ -682,6 +786,7 @@ export function createOAuthTransport(options: {
         accessToken,
         ctx,
         allowNoContent: true,
+        random,
       });
       return normalizeSourcesResponse(data, pid, limit, env, 'oauth');
     },
@@ -698,6 +803,7 @@ export function createOAuthTransport(options: {
         accept: GEDCOMX_JSON_ACCEPT,
         accessToken,
         ctx,
+        random,
       });
       return normalizeAncestryResponse(data, pid, generations, env, 'oauth');
     },
@@ -710,12 +816,245 @@ export function createOAuthTransport(options: {
         accessToken,
         ctx,
         allowNoContent: true,
+        random,
       });
       return normalizeMemoriesResponse(data, pid, filterType, limit, env, 'oauth');
     },
 
-    async downloadMemory(memoryIdOrUrl: string) {
+    async downloadMemory(memoryIdOrUrl: string, downloadOptions?: { readonly offset?: number | undefined }) {
       const target = parseMemoryDownloadTarget(memoryIdOrUrl);
+      const offset = downloadOptions?.offset ?? 0;
+      if (offset !== 0 && target.kind !== 'record_image_ark') {
+        throw new FamilySearchError(
+          'INVALID_ARGUMENT',
+          `Option '--offset' is only supported for historical record image ARKs (ark:/61903/3:1:*).`,
+          { exitCode: 2 }
+        );
+      }
+
+      const downloadResolvedDistUrl = async (
+        distUrl: string,
+        ark: string | null,
+        frameIdentity: DasFrameIdentity
+      ) => {
+        const distHost = new URL(distUrl).hostname.toLowerCase();
+        const isFamilySearchHost = distHost === 'familysearch.org' || distHost.endsWith('.familysearch.org');
+        const fileRes = await performFamilySearchHttp({
+          url: distUrl,
+          accept: '*/*',
+          accessToken: isFamilySearchHost ? accessToken : undefined,
+          ctx,
+          binary: true,
+          treatForbiddenAsImageRestricted: true,
+          random,
+        });
+        return {
+          sourceUrl: fileRes.url,
+          bytes: fileRes.bytes,
+          contentType: fileRes.contentType,
+          ark,
+          dgsNumber: frameIdentity.dgs_number,
+          imageNumber: frameIdentity.image_number,
+        };
+      };
+
+      const tryResolveDasParentIdentity = async (apid: string | null): Promise<DasFrameIdentity> => {
+        if (!apid) {
+          return { dgs_number: null, image_number: null };
+        }
+        try {
+          const parentsData = await fetchFamilySearchJson({
+            url: `${endpoints.webOrigin}/das/v2/${encodeURIComponent(apid)}/parents`,
+            accept: 'application/json',
+            accessToken,
+            ctx,
+            treatForbiddenAsImageRestricted: true,
+            random,
+          });
+          const parentInfo = parseDasParentsResponse(parentsData);
+          if (parentInfo) {
+            return {
+              dgs_number: parentInfo.dgs_number,
+              image_number: parentInfo.image_number,
+            };
+          }
+        } catch (err: unknown) {
+          if (
+            err instanceof FamilySearchError &&
+            (err.errorCode === 'ANTI_BOT_CHALLENGE' || err.errorCode === 'SESSION_EXPIRED')
+          ) {
+            throw err;
+          }
+        }
+        return { dgs_number: null, image_number: null };
+      };
+
+      const downloadVerifiedRecordImageArk = async (ark: string) => {
+        const meta = await fetchFamilySearchJson({
+          url: `${endpoints.apiOrigin}/${ark}`,
+          accept: GEDCOMX_JSON_ACCEPT,
+          accessToken,
+          ctx,
+          treatForbiddenAsImageRestricted: true,
+          random,
+        });
+        const resolution = resolveRecordImageDownload(meta, ark);
+        if (resolution.status === 'restricted') {
+          throw new FamilySearchError('IMAGE_RESTRICTED', resolution.reason, {
+            exitCode: 1,
+            requiresInteractiveHuman: false,
+          });
+        }
+        if (resolution.status === 'unavailable') {
+          throw new FamilySearchError('IMAGE_UNAVAILABLE', resolution.reason, {
+            exitCode: 1,
+            requiresInteractiveHuman: false,
+          });
+        }
+        const nav = extractRecordImageNavigation(meta);
+        const frameIdentity = await tryResolveDasParentIdentity(resolution.apid ?? nav.apid);
+        return downloadResolvedDistUrl(resolution.distUrl, ark, frameIdentity);
+      };
+
+      const downloadVerifiedDasTarget = async (
+        dasId: string,
+        label: string,
+        fallbackIdentity?: DasFrameIdentity,
+        ark: string | null = null
+      ) => {
+        const nodeMeta = await fetchFamilySearchJson({
+          url: `${endpoints.webOrigin}/das/v2/${encodeURIComponent(dasId)}`,
+          accept: 'application/json',
+          accessToken,
+          ctx,
+          treatForbiddenAsImageRestricted: true,
+          random,
+        });
+        const resolution = resolveDasNodeDownload(nodeMeta, label);
+        if (resolution.status === 'restricted') {
+          throw new FamilySearchError('IMAGE_RESTRICTED', resolution.reason, {
+            exitCode: 1,
+            requiresInteractiveHuman: false,
+          });
+        }
+        if (resolution.status === 'unavailable') {
+          throw new FamilySearchError('IMAGE_UNAVAILABLE', resolution.reason, {
+            exitCode: 1,
+            requiresInteractiveHuman: false,
+          });
+        }
+        const frameIdentity = extractDasFrameIdentityFromNode(nodeMeta, fallbackIdentity);
+        return downloadResolvedDistUrl(resolution.distUrl, ark, frameIdentity);
+      };
+
+      if (target.kind === 'das_frame_locator') {
+        const parsedIdentity = extractDasFrameIdentityFromName(target.frameName);
+        return downloadVerifiedDasTarget(target.locator, target.locator, {
+          dgs_number: target.dgsNumber,
+          image_number: parsedIdentity.image_number,
+        });
+      }
+      if (target.kind === 'das_apid') {
+        return downloadVerifiedDasTarget(target.apid, target.apid);
+      }
+      if (target.kind === 'record_image_ark') {
+        if (offset === 0) {
+          return downloadVerifiedRecordImageArk(target.ark);
+        }
+        const meta = await fetchFamilySearchJson({
+          url: `${endpoints.apiOrigin}/${target.ark}`,
+          accept: GEDCOMX_JSON_ACCEPT,
+          accessToken,
+          ctx,
+          treatForbiddenAsImageRestricted: true,
+          random,
+        });
+        const resolution = resolveRecordImageDownload(meta, target.ark);
+        if (resolution.status === 'restricted') {
+          throw new FamilySearchError('IMAGE_RESTRICTED', resolution.reason, {
+            exitCode: 1,
+            requiresInteractiveHuman: false,
+          });
+        }
+        if (resolution.status === 'unavailable') {
+          throw new FamilySearchError('IMAGE_UNAVAILABLE', resolution.reason, {
+            exitCode: 1,
+            requiresInteractiveHuman: false,
+          });
+        }
+        const nav = extractRecordImageNavigation(meta);
+        const directAdjacentArk =
+          offset === 1 ? nav.next_image_ark : offset === -1 ? nav.prev_image_ark : null;
+        if (directAdjacentArk) {
+          return downloadVerifiedRecordImageArk(directAdjacentArk);
+        }
+
+        const sourceApid = resolution.apid ?? nav.apid;
+        if (!sourceApid) {
+          throw new FamilySearchError(
+            'IMAGE_UNAVAILABLE',
+            `Cannot resolve adjacent frame (offset ${offset}) for '${target.ark}': image metadata did not expose a DAS APID or prev/next link.`,
+            { exitCode: 1, requiresInteractiveHuman: false }
+          );
+        }
+        const parentsData = await fetchFamilySearchJson({
+          url: `${endpoints.webOrigin}/das/v2/${encodeURIComponent(sourceApid)}/parents`,
+          accept: 'application/json',
+          accessToken,
+          ctx,
+          treatForbiddenAsImageRestricted: true,
+          random,
+        });
+        const parentInfo = parseDasParentsResponse(parentsData);
+        if (!parentInfo || parentInfo.image_number === null) {
+          throw new FamilySearchError(
+            'IMAGE_UNAVAILABLE',
+            `Cannot resolve adjacent frame (offset ${offset}) for '${target.ark}': image has no DGS film parent metadata.`,
+            { exitCode: 1, requiresInteractiveHuman: false }
+          );
+        }
+        const targetImageNumber = parentInfo.image_number + offset;
+        if (targetImageNumber < 1) {
+          throw new FamilySearchError(
+            'NOT_FOUND',
+            `Adjacent frame offset ${offset} from image ${parentInfo.image_number} on DGS ${parentInfo.dgs_number} is before frame 1.`,
+            { exitCode: 1, requiresInteractiveHuman: false }
+          );
+        }
+        const childrenData = await fetchFamilySearchJson({
+          url: `${endpoints.webOrigin}/das/v2/${encodeURIComponent(`dgs:${parentInfo.dgs_number}`)}/children?pos=${targetImageNumber - 1}&count=1`,
+          accept: 'application/json',
+          accessToken,
+          ctx,
+          treatForbiddenAsImageRestricted: true,
+          random,
+        });
+        const targetFrame = parseDasFilmChildrenResponse(childrenData, parentInfo.dgs_number, env)[0];
+        if (!targetFrame) {
+          throw new FamilySearchError(
+            'NOT_FOUND',
+            `Frame ${targetImageNumber} (offset ${offset} from image ${parentInfo.image_number}) does not exist on DGS ${parentInfo.dgs_number}.`,
+            { exitCode: 1, requiresInteractiveHuman: false }
+          );
+        }
+        return downloadVerifiedDasTarget(
+          targetFrame.apid,
+          targetFrame.locator,
+          {
+            dgs_number: parentInfo.dgs_number,
+            image_number: targetFrame.image_number,
+          },
+          targetFrame.ark
+        );
+      }
+
+      const resolvedArk =
+        target.kind === 'memory_ark'
+          ? target.ark
+          : target.kind === 'artifact_url'
+            ? extractArkFromText(target.url)
+            : null;
+
       let artifactUrl: string;
       if (target.kind === 'artifact_url') {
         artifactUrl = target.url;
@@ -729,6 +1068,7 @@ export function createOAuthTransport(options: {
           accept: GEDCOMX_JSON_ACCEPT,
           accessToken,
           ctx,
+          random,
         });
         const discovered = extractArtifactUrlFromMemoryPayload(meta);
         if (!discovered) {
@@ -749,12 +1089,119 @@ export function createOAuthTransport(options: {
         accessToken: sameOrigin ? accessToken : undefined,
         ctx,
         binary: true,
+        random,
       });
       return {
         sourceUrl: fileRes.url,
         bytes: fileRes.bytes,
         contentType: fileRes.contentType,
+        ark: resolvedArk,
+        dgsNumber: null,
+        imageNumber: null,
       };
+    },
+
+    async getFilm(
+      rawTarget: string,
+      filmOptions: { readonly start?: number | undefined; readonly limit: number }
+    ) {
+      const parsedTarget = parseFilmTarget(rawTarget, env);
+      let dgsNumber: string;
+      let filmApid: string | null = null;
+      let currentImageNumber: number | null = null;
+      let currentImageArk: string | null = null;
+      let prevImageArk: string | null = null;
+      let nextImageArk: string | null = null;
+      let waypointImageIndex: number | null = null;
+      let waypointImageCount: number | null = null;
+
+      if (parsedTarget.kind === 'dgs') {
+        dgsNumber = parsedTarget.dgsNumber;
+      } else {
+        currentImageArk = parsedTarget.ark;
+        const imgMeta = await fetchFamilySearchJson({
+          url: `${endpoints.apiOrigin}/${parsedTarget.ark}`,
+          accept: GEDCOMX_JSON_ACCEPT,
+          accessToken,
+          ctx,
+          treatForbiddenAsImageRestricted: true,
+          random,
+        });
+        const nav = extractRecordImageNavigation(imgMeta);
+        prevImageArk = nav.prev_image_ark;
+        nextImageArk = nav.next_image_ark;
+        waypointImageIndex = nav.waypoint_image_index;
+        waypointImageCount = nav.waypoint_image_count;
+        if (!nav.apid) {
+          throw new FamilySearchError(
+            'IMAGE_UNAVAILABLE',
+            `Image '${parsedTarget.ark}' did not expose a DAS APID to resolve its parent DGS film.`,
+            { exitCode: 1, requiresInteractiveHuman: false }
+          );
+        }
+        const parentsData = await fetchFamilySearchJson({
+          url: `${endpoints.webOrigin}/das/v2/${encodeURIComponent(nav.apid)}/parents`,
+          accept: 'application/json',
+          accessToken,
+          ctx,
+          treatForbiddenAsImageRestricted: true,
+          random,
+        });
+        const parentInfo = parseDasParentsResponse(parentsData);
+        if (!parentInfo) {
+          throw new FamilySearchError(
+            'IMAGE_UNAVAILABLE',
+            `Image '${parsedTarget.ark}' did not expose a parent DGS film in DAS metadata.`,
+            { exitCode: 1, requiresInteractiveHuman: false }
+          );
+        }
+        dgsNumber = parentInfo.dgs_number;
+        filmApid = parentInfo.film_apid;
+        currentImageNumber = parentInfo.image_number;
+      }
+
+      const encodedDgs = encodeURIComponent(`dgs:${dgsNumber}`);
+      const nodeData = await fetchFamilySearchJson({
+        url: `${endpoints.webOrigin}/das/v2/${encodedDgs}`,
+        accept: 'application/json',
+        accessToken,
+        ctx,
+        treatForbiddenAsImageRestricted: true,
+        random,
+      });
+      const filmNode = parseDasFilmNodeResponse(nodeData, dgsNumber);
+      const start =
+        filmOptions.start ?? (currentImageNumber !== null ? Math.max(1, currentImageNumber - 1) : 1);
+      const fetchCount =
+        currentImageNumber !== null && filmOptions.start === undefined
+          ? Math.max(filmOptions.limit, 3)
+          : filmOptions.limit;
+      const childrenData = await fetchFamilySearchJson({
+        url: `${endpoints.webOrigin}/das/v2/${encodedDgs}/children?pos=${start - 1}&count=${fetchCount}`,
+        accept: 'application/json',
+        accessToken,
+        ctx,
+        treatForbiddenAsImageRestricted: true,
+        random,
+      });
+      const fetchedFrames = parseDasFilmChildrenResponse(childrenData, filmNode.dgs_number, env);
+
+      return assembleFilmResult({
+        dgsNumber: filmNode.dgs_number,
+        filmApid: filmNode.film_apid ?? filmApid,
+        totalImages: filmNode.total_images,
+        start,
+        limit: filmOptions.limit,
+        fetchedFrames,
+        currentImageNumber,
+        currentImageArk,
+        prevImageArk,
+        nextImageArk,
+        waypointImageIndex,
+        waypointImageCount,
+        env,
+        transport: 'oauth',
+      });
     },
 
     async search(params: FsSearchParams) {
@@ -769,19 +1216,22 @@ export function createOAuthTransport(options: {
         accessToken,
         ctx,
         allowNoContent: true,
+        random,
       });
       return normalizeSearchResponse(data, params, env, 'oauth');
     },
 
     async getRecord(arkOrUrl: string) {
       const { ark, canonicalUrl } = parseArkOrUrl(arkOrUrl, env);
+      const currentYear = new Date(ctx.nowMs()).getUTCFullYear();
       const data = await fetchFamilySearchJson({
         url: buildRecordRequestUrl(ark, endpoints.apiOrigin),
         accept: GEDCOMX_JSON_ACCEPT,
         accessToken,
         ctx,
+        random,
       });
-      return normalizeRecordResponse(data, ark, canonicalUrl, 'oauth');
+      return normalizeRecordResponse(data, ark, canonicalUrl, 'oauth', currentYear);
     },
 
     async searchCatalog(params: FsCatalogParams) {
@@ -792,8 +1242,22 @@ export function createOAuthTransport(options: {
         accessToken,
         ctx,
         allowNoContent: true,
+        random,
       });
       return normalizeCatalogResponse(data, params, env, 'oauth');
+    },
+
+    async getCatalogItem(catalogId: string) {
+      const safeId = parseCatalogIdTarget(catalogId);
+      const url = buildCatalogItemRequestUrl(safeId, env);
+      const data = await fetchFamilySearchJson({
+        url,
+        accept: 'application/json',
+        accessToken,
+        ctx,
+        random,
+      });
+      return normalizeCatalogItemResponse(data, safeId, env, 'oauth');
     },
   };
 }

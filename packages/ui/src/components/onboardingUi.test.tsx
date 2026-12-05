@@ -360,6 +360,16 @@ describe('UI plugin onboarding seam validation and Narrative Audio reference ste
   });
 });
 
+async function waitForLazyText(root: ParentNode, expectedText: string, timeoutMs = 2000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (!(root.textContent ?? '').includes(expectedText) && Date.now() < deadline) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    });
+  }
+  return (root.textContent ?? '').includes(expectedText);
+}
+
 describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty states', () => {
   beforeEach(() => {
     window.localStorage.clear();
@@ -518,12 +528,8 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
     });
     await act(async () => {
       findButtonByText(secondMount.container, 'Keyboard Shortcuts')?.click();
-      await Promise.resolve();
     });
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 20));
-    });
-    expect(secondMount.container.textContent).toContain('Open global archive search');
+    expect(await waitForLazyText(secondMount.container, 'Open global archive search')).toBe(true);
     await act(async () => {
       findButtonByText(secondMount.container, 'Close')?.click();
     });
@@ -534,9 +540,8 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
     });
     await act(async () => {
       findButtonByText(secondMount.container, 'Interactive Tutorials')?.click();
-      await new Promise((r) => setTimeout(r, 20));
     });
-    expect(secondMount.container.textContent).toContain('Kinloom Archive Guide');
+    expect(await waitForLazyText(secondMount.container, 'Kinloom Archive Guide')).toBe(true);
     await act(async () => {
       findButtonByText(secondMount.container, 'Next step')?.click();
     });

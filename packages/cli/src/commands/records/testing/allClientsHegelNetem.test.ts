@@ -342,7 +342,10 @@ function makeIsolatedEnv(
   return {
     ...baseEnv,
     HOME: homeDir,
+    XDG_CONFIG_HOME: path.join(homeDir, '.config'),
     XDG_CACHE_HOME: path.join(homeDir, '.cache'),
+    APPDATA: path.join(homeDir, 'AppData', 'Roaming'),
+    KINLOOM_FAMILYSEARCH_CONFIG_DIR: path.join(homeDir, '.config', 'kinloom', 'familysearch'),
     ...extraEnv,
   };
 }

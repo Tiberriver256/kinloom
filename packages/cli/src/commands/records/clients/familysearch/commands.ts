@@ -35,12 +35,23 @@ import {
 } from './browserTransport.js';
 import {
   assertValidRecordsSearchParams,
+  computeDossierPrivacyWarning,
+  computeDossierSourceMemoryIds,
   parseArkOrUrl,
+  parseCatalogIdTarget,
+  parseFilmTarget,
   parseMemoryDownloadTarget,
+  parseRecordTarget,
   parseYearOrRange,
+  validateCollectionId,
   validatePid,
 } from './domain.js';
-import { createOAuthTransport, runOAuthLogin, runPublicCatalogFetch } from './oauth.js';
+import {
+  createOAuthTransport,
+  runOAuthLogin,
+  runPublicCatalogFetch,
+  runPublicCatalogItemFetch,
+} from './oauth.js';
 import {
   assertInteractiveHuman,
   clearSession,
@@ -53,6 +64,7 @@ import {
 } from './session.js';
 import {
   FAMILYSEARCH_LIVING_WARNING,
+  FAMILYSEARCH_MAX_BATCH_SIZE,
   type FamilySearchAuthMode,
   FamilySearchError,
   type FamilySearchErrorCode,
@@ -63,15 +75,25 @@ import {
   type FamilySearchTransport,
   type FsAncestryResult,
   type FsBridgeStatus,
+  type FsCatalogDetailResult,
   type FsCatalogParams,
   type FsDossierResult,
   type FsDossierSection,
   type FsDossierWarning,
   type FsDownloadResult,
+  type FsFilmResult,
+  type FsMemoriesBatchItem,
+  type FsMemoriesBatchResult,
   type FsMemoriesResult,
   type FsPersonResult,
+  type FsRecordBatchItem,
+  type FsRecordBatchResult,
+  type FsRecordResult,
   type FsSearchParams,
+  type FsSourcesBatchItem,
+  type FsSourcesBatchResult,
   type FsSourcesResult,
+  type FsSpouseSummary,
 } from './types.js';
 
 const MODE_OPTION: OptionSpec = {
@@ -97,6 +119,15 @@ const JSON_OPTION: OptionSpec = {
   kind: 'boolean',
   flags: ['--json'],
   help: 'Emit structured JSON output.',
+};
+
+const CONTINUE_ON_ERROR_OPTION: OptionSpec = {
+  key: 'continueOnError',
+  kind: 'boolean',
+  flags: ['--continue-on-error'],
+  negatable: true,
+  default: true,
+  help: 'In multi-target batch mode, keep processing remaining targets after per-item errors such as HTTP 404/401 (default: true; pass --no-continue-on-error to fail fast).',
 };
 
 const LOGIN_OPTIONS: readonly OptionSpec[] = [
@@ -237,18 +268,19 @@ const DOSSIER_OPTIONS: readonly OptionSpec[] = [
 const PERSON_OPTIONS: readonly OptionSpec[] = [MODE_OPTION, CDP_URL_OPTION, JSON_OPTION];
 
 const SOURCES_OPTIONS: readonly OptionSpec[] = [
-  MODE_OPTION,
-  CDP_URL_OPTION,
   {
     key: 'limit',
     kind: 'integer',
     flags: ['--limit', '-n'],
     min: 1,
-    max: 100,
-    default: 20,
+    max: 200,
+    default: 100,
     metavar: 'N',
-    help: 'Maximum sources to return (1..100, default: 20).',
+    help: 'Maximum sources to return (1..200, default: 100).',
   },
+  CONTINUE_ON_ERROR_OPTION,
+  MODE_OPTION,
+  CDP_URL_OPTION,
   JSON_OPTION,
 ];
 
@@ -288,6 +320,7 @@ const MEMORIES_OPTIONS: readonly OptionSpec[] = [
     metavar: 'N',
     help: 'Maximum memories to return (1..100, default: 20).',
   },
+  CONTINUE_ON_ERROR_OPTION,
   MODE_OPTION,
   CDP_URL_OPTION,
   JSON_OPTION,
@@ -300,7 +333,41 @@ const DOWNLOAD_OPTIONS: readonly OptionSpec[] = [
     flags: ['--out', '-o'],
     required: true,
     metavar: 'PATH',
-    help: 'Destination file path for the downloaded memory artifact.',
+    help: 'Destination file path for the downloaded memory artifact or historical record scan.',
+  },
+  {
+    key: 'offset',
+    kind: 'integer',
+    flags: ['--offset'],
+    min: -50,
+    max: 50,
+    metavar: 'N',
+    help: 'Adjacent film frame offset for 3:1 image ARKs (for example, 1 for facing/next page, -1 for previous page; range -50..50).',
+  },
+  MODE_OPTION,
+  CDP_URL_OPTION,
+  JSON_OPTION,
+];
+
+const FILM_OPTIONS: readonly OptionSpec[] = [
+  {
+    key: 'start',
+    kind: 'integer',
+    flags: ['--start'],
+    min: 1,
+    max: 100_000,
+    metavar: 'N',
+    help: '1-based starting image number on the DGS film (default: 1 for DGS numbers, or max(1, current_image_number - 1) for 3:1 image ARKs).',
+  },
+  {
+    key: 'limit',
+    kind: 'integer',
+    flags: ['--limit', '-n'],
+    min: 1,
+    max: 100,
+    default: 20,
+    metavar: 'N',
+    help: 'Maximum film frames to return (1..100, default: 20).',
   },
   MODE_OPTION,
   CDP_URL_OPTION,
@@ -329,21 +396,28 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     kind: 'string',
     flags: ['--given', '--given-name'],
     metavar: 'NAME',
-    help: 'Given name filter (with --exact, acts as a relevance boost on hr/v2/personas).',
+    help: 'Given name filter (with --exact, enforces exact full-given-name equality and drops middle names or initials; use --exact-surname to keep middle-name matches).',
   },
   {
     key: 'surname',
     kind: 'string',
     flags: ['--surname'],
     metavar: 'NAME',
-    help: 'Surname filter (strictly filtered with --exact via q.surname.exact=on).',
+    help: 'Surname filter (strictly filtered with --exact or --exact-surname via q.surname.exact=on).',
   },
   {
     key: 'place',
     kind: 'string',
-    flags: ['--place'],
+    flags: ['--place', '--event-place'],
     metavar: 'PLACE',
-    help: 'Any event place filter (q.anyPlace; ranks matching records).',
+    help: 'Any event place filter (q.anyPlace; --event-place is an alias for --place; ranks matching records).',
+  },
+  {
+    key: 'eventYear',
+    kind: 'string',
+    flags: ['--event-year'],
+    metavar: 'YYYY[-YYYY]',
+    help: '4-digit event year or year range (q.anyDate.from/to, for example, 1914 or 1910-1920; without --exact this is a fuzzy relevance boost on hr/v2/personas; with --exact adds q.anyDate.exact=on to hard-filter any indexed date on any person in the record).',
   },
   {
     key: 'residencePlace',
@@ -381,17 +455,83 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     help: '4-digit death year or year range (for example, 1954 or 1950-1960; ranks matching records).',
   },
   {
+    key: 'fatherGiven',
+    kind: 'string',
+    flags: ['--father-given', '--father-given-name'],
+    metavar: 'NAME',
+    help: 'Father given name filter (q.fatherGivenName; --father-given-name is an alias; adds q.fatherGivenName.exact=on with --exact or --exact-relatives).',
+  },
+  {
+    key: 'fatherSurname',
+    kind: 'string',
+    flags: ['--father-surname'],
+    metavar: 'NAME',
+    help: 'Father surname filter (q.fatherSurname; adds q.fatherSurname.exact=on with --exact or --exact-relatives).',
+  },
+  {
+    key: 'motherGiven',
+    kind: 'string',
+    flags: ['--mother-given', '--mother-given-name'],
+    metavar: 'NAME',
+    help: 'Mother given name filter (q.motherGivenName; --mother-given-name is an alias; adds q.motherGivenName.exact=on with --exact or --exact-relatives).',
+  },
+  {
+    key: 'motherSurname',
+    kind: 'string',
+    flags: ['--mother-surname'],
+    metavar: 'NAME',
+    help: 'Mother surname filter (q.motherSurname; adds q.motherSurname.exact=on with --exact or --exact-relatives).',
+  },
+  {
+    key: 'spouseGiven',
+    kind: 'string',
+    flags: ['--spouse-given', '--spouse-given-name'],
+    metavar: 'NAME',
+    help: 'Spouse given name filter (q.spouseGivenName; --spouse-given-name is an alias; adds q.spouseGivenName.exact=on with --exact or --exact-relatives).',
+  },
+  {
+    key: 'spouseSurname',
+    kind: 'string',
+    flags: ['--spouse-surname'],
+    metavar: 'NAME',
+    help: 'Spouse surname filter (q.spouseSurname; adds q.spouseSurname.exact=on with --exact or --exact-relatives).',
+  },
+  {
     key: 'exact',
     kind: 'boolean',
     flags: ['--exact'],
-    help: 'Enable exact matching (.exact=on): strictly filters surname (q.surname.exact=on), while given-name, date, and place exact flags act as backend relevance boosts rather than strict hard filters.',
+    help: 'Enable exact matching across all active filters (sets .exact=on and m.queryRequireDefault=on; note that q.givenName.exact=on drops middle names and initials—use --exact-surname, --exact-year, --exact-place, or --exact-relatives instead to keep middle-name matches).',
+  },
+  {
+    key: 'exactSurname',
+    kind: 'boolean',
+    flags: ['--exact-surname'],
+    help: 'Require exact surname matching without forcing exact full-given-name matching (sets q.surname.exact=on and m.queryRequireDefault=on while omitting q.givenName.exact=on so middle names and initials still match).',
+  },
+  {
+    key: 'exactYear',
+    kind: 'boolean',
+    flags: ['--exact-year'],
+    help: 'Require exact year/range matching on active date filters without touching q.givenName.exact (sets q.anyDate.exact=on, q.birthLikeDate.exact=on, and/or q.deathLikeDate.exact=on plus m.queryRequireDefault=on).',
+  },
+  {
+    key: 'exactPlace',
+    kind: 'boolean',
+    flags: ['--exact-place'],
+    help: 'Require exact place matching on active place filters without touching q.givenName.exact (sets q.anyPlace.exact=on, q.residenceLikePlace.exact=on, q.birthLikePlace.exact=on, and/or q.deathLikePlace.exact=on plus m.queryRequireDefault=on).',
+  },
+  {
+    key: 'exactRelatives',
+    kind: 'boolean',
+    flags: ['--exact-relatives'],
+    help: 'Require exact matching on active parent/spouse name filters without touching q.givenName.exact (sets .exact=on on active q.father*, q.mother*, and q.spouse* filters plus m.queryRequireDefault=on).',
   },
   {
     key: 'collection',
     kind: 'string',
     flags: ['--collection'],
     metavar: 'ID',
-    help: 'FamilySearch collection ID hard corpus filter (f.collectionId in web_url, q.collectionId on API; partner-restricted collections may limit search hits even when direct record <ARK> lookup succeeds).',
+    help: 'Numeric FamilySearch collection ID hard corpus filter (f.collectionId in web_url, q.collectionId on API; partner-restricted collections may limit search hits even when direct record <ARK> lookup succeeds).',
   },
   {
     key: 'filmNumber',
@@ -438,9 +578,21 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
   JSON_OPTION,
 ];
 
-const RECORD_OPTIONS: readonly OptionSpec[] = [MODE_OPTION, CDP_URL_OPTION, JSON_OPTION];
+const RECORD_OPTIONS: readonly OptionSpec[] = [
+  CONTINUE_ON_ERROR_OPTION,
+  MODE_OPTION,
+  CDP_URL_OPTION,
+  JSON_OPTION,
+];
 
 const CATALOG_OPTIONS: readonly OptionSpec[] = [
+  {
+    key: 'id',
+    kind: 'string',
+    flags: ['--id'],
+    metavar: 'ID_OR_URL',
+    help: 'Fetch one FamilySearch catalog item by numeric ID (for example, 513294), koha:<ID>, or /search/catalog/<ID> URL to inspect film_numbers, dgs_numbers, and film notes.',
+  },
   { key: 'query', kind: 'string', flags: ['--query', '-q'], metavar: 'TEXT', help: 'Free-text query.' },
   { key: 'place', kind: 'string', flags: ['--place'], metavar: 'PLACE', help: 'Locality or place filter.' },
   { key: 'surname', kind: 'string', flags: ['--surname'], metavar: 'NAME', help: 'Surname filter.' },
@@ -489,7 +641,6 @@ const SOURCES_SPEC: CommandParseSpec = {
   options: SOURCES_OPTIONS,
   allowPositionals: true,
   minPositionals: 1,
-  maxPositionals: 1,
   positionalLabel: 'FamilySearch PID',
 };
 const ANCESTRY_SPEC: CommandParseSpec = {
@@ -503,7 +654,6 @@ const MEMORIES_SPEC: CommandParseSpec = {
   options: MEMORIES_OPTIONS,
   allowPositionals: true,
   minPositionals: 1,
-  maxPositionals: 1,
   positionalLabel: 'FamilySearch PID',
 };
 const DOWNLOAD_SPEC: CommandParseSpec = {
@@ -513,12 +663,18 @@ const DOWNLOAD_SPEC: CommandParseSpec = {
   maxPositionals: 1,
   positionalLabel: 'memory ID or URL',
 };
+const FILM_SPEC: CommandParseSpec = {
+  options: FILM_OPTIONS,
+  allowPositionals: true,
+  minPositionals: 1,
+  maxPositionals: 1,
+  positionalLabel: 'DGS film number or 3:1 image ARK',
+};
 const SEARCH_SPEC: CommandParseSpec = { options: SEARCH_OPTIONS, allowPositionals: true };
 const RECORD_SPEC: CommandParseSpec = {
   options: RECORD_OPTIONS,
   allowPositionals: true,
   minPositionals: 1,
-  maxPositionals: 1,
   positionalLabel: 'FamilySearch ARK or URL',
 };
 const CATALOG_SPEC: CommandParseSpec = { options: CATALOG_OPTIONS, allowPositionals: true };
@@ -552,6 +708,21 @@ const OPTION_SYNONYM_MAP: Readonly<Record<string, readonly string[]>> = {
   deathyear: ['--death-year'],
   died: ['--death-year'],
   'death-date': ['--death-year'],
+  eventyear: ['--event-year'],
+  'event-date': ['--event-year'],
+  year: ['--event-year'],
+  date: ['--event-year'],
+  eventplace: ['--event-place', '--place'],
+  'event-location': ['--event-place', '--place'],
+  father: ['--father-given', '--father-surname'],
+  fathergiven: ['--father-given'],
+  fathersurname: ['--father-surname'],
+  mother: ['--mother-given', '--mother-surname'],
+  mothergiven: ['--mother-given'],
+  mothersurname: ['--mother-surname'],
+  spouse: ['--spouse-given', '--spouse-surname'],
+  spousegiven: ['--spouse-given'],
+  spousesurname: ['--spouse-surname'],
   film: ['--film-number'],
   filmnumber: ['--film-number'],
   dgs: ['--film-number'],
@@ -591,6 +762,17 @@ const OPTION_SYNONYM_MAP: Readonly<Record<string, readonly string[]>> = {
   compiler: ['--author'],
   'exact-match': ['--exact'],
   strict: ['--exact'],
+  'surname-exact': ['--exact-surname'],
+  'year-exact': ['--exact-year'],
+  'exact-date': ['--exact-year'],
+  'date-exact': ['--exact-year'],
+  'place-exact': ['--exact-place'],
+  'exact-location': ['--exact-place'],
+  'relatives-exact': ['--exact-relatives'],
+  'exact-relative': ['--exact-relatives'],
+  'exact-parents': ['--exact-relatives'],
+  'catalog-id': ['--id'],
+  titleno: ['--id'],
 };
 
 function levenshteinDistance(a: string, b: string): number {
@@ -710,12 +892,27 @@ export function renderFamilySearchRootHelp(): string {
         summary: 'Fetch person, sources, ancestry, and memories for a PID in one read-only call.',
       },
       { name: 'person', summary: 'Read a FamilySearch Tree person profile and relatives by PID (XXXX-XXX).' },
-      { name: 'sources', summary: 'List attached source descriptions and citations for a PID.' },
+      { name: 'sources', summary: 'List attached source descriptions and citations for one or more PIDs.' },
       { name: 'ancestry', summary: 'Read 1-8 generations of ancestors for a PID.' },
-      { name: 'memories', summary: 'List photos, documents, stories, and audio memories attached to a PID.' },
-      { name: 'download', summary: 'Download a memory artifact from an allowlisted FamilySearch host.' },
+      {
+        name: 'memories',
+        summary: 'List photos, documents, stories, and audio memories attached to one or more PIDs.',
+      },
+      {
+        name: 'download',
+        summary:
+          'Download a memory artifact, historical record scan (3:1:* with optional --offset), or DAS film frame (dgs:<DGS>.<FRAME> or TH-...).',
+      },
+      {
+        name: 'film',
+        summary:
+          'List digitized frames on a DGS film or inspect adjacent prev/next frames around a 3:1 image ARK.',
+      },
       { name: 'search', summary: 'Search FamilySearch historical records or Tree profiles.' },
-      { name: 'record', summary: 'Read a historical record by ARK (ark:/61903/...) or FamilySearch URL.' },
+      {
+        name: 'record',
+        summary: 'Read one or more historical records by ARK (ark:/61903/...) or FamilySearch URL.',
+      },
       { name: 'catalog', summary: 'Search the FamilySearch Catalog or Research Wiki (--wiki).' },
     ],
     notes: [
@@ -767,7 +964,7 @@ function resolveAuthenticatedTransport(options: {
   if (envToken && (requestedMode === 'auto' || requestedMode === 'oauth')) {
     trackSecret(envToken);
     const env = resolveFamilySearchEnv(undefined, ctx.env);
-    return createOAuthTransport({ env, accessToken: envToken, ctx });
+    return createOAuthTransport({ env, accessToken: envToken, ctx, random: overrides?.random });
   }
 
   if (!stored) {
@@ -824,7 +1021,12 @@ function resolveAuthenticatedTransport(options: {
         }
       );
     }
-    return createOAuthTransport({ env: stored.env, accessToken: stored.access_token, ctx });
+    return createOAuthTransport({
+      env: stored.env,
+      accessToken: stored.access_token,
+      ctx,
+      random: overrides?.random,
+    });
   }
 
   if (requestedMode === 'oauth') {
@@ -1302,6 +1504,23 @@ const FATAL_DOSSIER_ERROR_CODES: ReadonlySet<FamilySearchErrorCode> = new Set<Fa
   'INVALID_ARGUMENT',
 ]);
 
+const FATAL_BATCH_ERROR_CODES: ReadonlySet<FamilySearchErrorCode> = new Set<FamilySearchErrorCode>([
+  'INTERACTIVE_HUMAN_AUTH_REQUIRED',
+  'ANTI_BOT_CHALLENGE',
+  'BROWSER_UNAVAILABLE',
+  'UNSUPPORTED_HOST',
+  'INVALID_IDENTIFIER',
+  'INVALID_ARGUMENT',
+]);
+
+function isFatalBatchError(err: unknown): boolean {
+  return err instanceof FamilySearchError && FATAL_BATCH_ERROR_CODES.has(err.errorCode);
+}
+
+async function withTransportSession<T>(transport: FamilySearchTransport, fn: () => Promise<T>): Promise<T> {
+  return transport.withSession ? await transport.withSession(fn) : await fn();
+}
+
 function isFatalDossierError(err: unknown): boolean {
   return err instanceof FamilySearchError && FATAL_DOSSIER_ERROR_CODES.has(err.errorCode);
 }
@@ -1367,16 +1586,19 @@ export async function runDossierSubcommand(
     }
   };
 
-  const person: FsPersonResult | null = await fetchSection('person', () => transport.getPerson(pid));
-  const sources: FsSourcesResult | null = await fetchSection('sources', () =>
-    transport.getSources(pid, sourceLimit)
-  );
-  const ancestry: FsAncestryResult | null = await fetchSection('ancestry', () =>
-    transport.getAncestry(pid, generations)
-  );
-  const memories: FsMemoriesResult | null = await fetchSection('memories', () =>
-    transport.getMemories(pid, 'all', memoryLimit)
-  );
+  const { person, sources, ancestry, memories } = await withTransportSession(transport, async () => {
+    const personRes: FsPersonResult | null = await fetchSection('person', () => transport.getPerson(pid));
+    const sourcesRes: FsSourcesResult | null = await fetchSection('sources', () =>
+      transport.getSources(pid, sourceLimit)
+    );
+    const ancestryRes: FsAncestryResult | null = await fetchSection('ancestry', () =>
+      transport.getAncestry(pid, generations)
+    );
+    const memoriesRes: FsMemoriesResult | null = await fetchSection('memories', () =>
+      transport.getMemories(pid, 'all', memoryLimit)
+    );
+    return { person: personRes, sources: sourcesRes, ancestry: ancestryRes, memories: memoriesRes };
+  });
 
   if (person === null && sources === null && ancestry === null && memories === null && firstNonFatalError) {
     throw firstNonFatalError;
@@ -1384,16 +1606,25 @@ export async function runDossierSubcommand(
 
   const living = Boolean(person?.living || ancestry?.contains_living);
   const livingWarning = living ? FAMILYSEARCH_LIVING_WARNING : null;
+  const privacyWarning = computeDossierPrivacyWarning({
+    person,
+    ancestry,
+    currentYear: new Date(ctx.nowMs()).getUTCFullYear(),
+  });
+
+  const sourceMemoryIds = computeDossierSourceMemoryIds(sources, memories);
 
   const result: FsDossierResult = {
     ok: true,
     pid,
     living,
     living_warning: livingWarning,
+    privacy_warning: privacyWarning,
     person,
     sources,
     ancestry,
     memories,
+    source_memory_ids: sourceMemoryIds,
     warnings,
     transport: transport.mode,
   };
@@ -1408,6 +1639,8 @@ export async function runDossierSubcommand(
   const lines: string[] = [`Dossier for ${pid}: ${headerName}`];
   if (livingWarning) {
     lines.push(`WARNING: ${livingWarning}`);
+  } else if (privacyWarning) {
+    lines.push(`PRIVACY WARNING: ${privacyWarning}`);
   }
   if (person) {
     lines.push(
@@ -1422,6 +1655,9 @@ export async function runDossierSubcommand(
   }
   if (memories) {
     lines.push(`Memories: ${memories.total} total (showing ${memories.memories.length})`);
+  }
+  if (sourceMemoryIds.length > 0) {
+    lines.push(`Source-only memory IDs: ${sourceMemoryIds.join(', ')}`);
   }
   for (const warning of warnings) {
     lines.push(`Warning [${warning.section}]: ${warning.message}`);
@@ -1484,17 +1720,36 @@ export async function runPersonSubcommand(
   }
   const formatRelativeLine = (p: FsPersonResult['parents'][number]): string =>
     `${p.name ?? p.pid} [${p.pid}]${p.lifespan ? ` (${p.lifespan})` : ''}${p.living === true ? ' [LIVING]' : ''}`;
+  const formatSpouseLine = (s: FsSpouseSummary): string => {
+    const base = formatRelativeLine(s);
+    const marriage = [s.marriage_date, s.marriage_place].filter(Boolean).join(' | ');
+    return marriage ? `${base} [m. ${marriage}]` : base;
+  };
   if (result.parents.length > 0) {
     lines.push(`Parents: ${result.parents.map(formatRelativeLine).join('; ')}`);
   }
   if (result.spouses.length > 0) {
-    lines.push(`Spouses: ${result.spouses.map(formatRelativeLine).join('; ')}`);
+    lines.push(`Spouses: ${result.spouses.map(formatSpouseLine).join('; ')}`);
   }
   if (result.children.length > 0) {
     lines.push(`Children: ${result.children.map(formatRelativeLine).join('; ')}`);
   }
   lines.push(`URL: ${result.url}`);
   return { exitCode: 0, bytesOut: emitStdout(ctx.io, lines.join('\n')) };
+}
+
+function formatSourcesLines(result: FsSourcesResult): string[] {
+  const truncatedNote = result.truncated ? '; truncated, pass a higher --limit' : '';
+  const lines: string[] = [
+    `Sources for ${result.pid}: ${result.total} attached (showing ${result.sources.length}${truncatedNote})`,
+  ];
+  for (const src of result.sources) {
+    lines.push(`- [${src.id}] ${src.title}`);
+    if (src.citation) lines.push(`  Citation: ${src.citation}`);
+    if (src.url) lines.push(`  URL: ${src.url}`);
+    if (src.memory_id) lines.push(`  Memory ID: ${src.memory_id}`);
+  }
+  return lines;
 }
 
 export async function runSourcesSubcommand(
@@ -1511,19 +1766,34 @@ export async function runSourcesSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch sources <PID> [--mode auto|oauth|browser] [--cdp-url URL|auto] [--limit N] [--json]',
-          summary: 'List attached source citations for a FamilySearch Tree person.',
+            'kinloom familysearch sources <PID> [PID2 ...] [--limit N] [--continue-on-error|--no-continue-on-error] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+          summary:
+            'List attached source citations for one FamilySearch Tree PID or a batch of up to 50 PIDs.',
           options: SOURCES_OPTIONS,
+          notes: [
+            'JSON output shapes (--json):',
+            '  Single PID (1 arg): { ok: true, pid, total, truncated, sources: [{ id, title, citation, url, ark, memory_id, notes, modified }], url, transport }',
+            '  Batch mode (2..50 args): { ok, batch: true, requested, succeeded, failed, results: [{ target, pid, ok: true, result } | { target, pid, ok: false, error_code, message }] }',
+          ],
         })
       ),
     };
   }
 
+  if (parsed.positionals.length > FAMILYSEARCH_MAX_BATCH_SIZE) {
+    throw new FamilySearchError(
+      'INVALID_ARGUMENT',
+      `Too many PIDs (${parsed.positionals.length}). Maximum batch size is ${FAMILYSEARCH_MAX_BATCH_SIZE}.`,
+      { exitCode: 2 }
+    );
+  }
+
+  const pids = parsed.positionals.map((raw) => validatePid(raw));
   const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
   const cdpUrl = getStringOption(parsed, 'cdpUrl');
   const limit = getNumberOption(parsed, 'limit') as number;
+  const continueOnError = getBooleanOption(parsed, 'continueOnError');
   const asJson = getBooleanOption(parsed, 'asJson');
-  const pid = validatePid(parsed.positionals[0] as string);
   const transport = resolveAuthenticatedTransport({
     requestedMode: mode,
     cdpUrl,
@@ -1531,21 +1801,67 @@ export async function runSourcesSubcommand(
     overrides,
     trackSecret,
   });
-  const result = await transport.getSources(pid, limit);
+
+  if (pids.length === 1) {
+    const result = await transport.getSources(pids[0] as string, limit);
+    if (asJson) {
+      return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, result) };
+    }
+    return { exitCode: 0, bytesOut: emitStdout(ctx.io, formatSourcesLines(result).join('\n')) };
+  }
+
+  const batchItems: FsSourcesBatchItem[] = [];
+  let succeeded = 0;
+  let failed = 0;
+
+  await withTransportSession(transport, async () => {
+    for (const pid of pids) {
+      try {
+        const result = await transport.getSources(pid, limit);
+        batchItems.push({ target: pid, pid, ok: true, result });
+        succeeded += 1;
+      } catch (err: unknown) {
+        if (!continueOnError || isFatalBatchError(err)) {
+          throw err;
+        }
+        const rawMessage = err instanceof Error ? err.message : String(err);
+        batchItems.push({
+          target: pid,
+          pid,
+          ok: false,
+          error_code: err instanceof FamilySearchError ? err.errorCode : 'UNKNOWN_ERROR',
+          message: redactFamilySearchSecrets(rawMessage),
+        });
+        failed += 1;
+      }
+    }
+  });
+
+  const batchResult: FsSourcesBatchResult = {
+    ok: succeeded > 0,
+    batch: true,
+    requested: pids.length,
+    succeeded,
+    failed,
+    results: batchItems,
+  };
+  const exitCode = batchResult.ok ? 0 : 1;
 
   if (asJson) {
-    return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, result) };
+    return { exitCode, bytesOut: emitJsonStdout(ctx.io, batchResult) };
   }
 
   const lines: string[] = [
-    `Sources for ${result.pid}: ${result.total} attached (showing ${result.sources.length})`,
+    `Sources batch: ${succeeded}/${batchResult.requested} succeeded (${failed} failed)`,
   ];
-  for (const src of result.sources) {
-    lines.push(`- [${src.id}] ${src.title}`);
-    if (src.citation) lines.push(`  Citation: ${src.citation}`);
-    if (src.url) lines.push(`  URL: ${src.url}`);
+  for (const item of batchItems) {
+    if (item.ok) {
+      lines.push('', ...formatSourcesLines(item.result));
+    } else {
+      lines.push('', `Sources for ${item.pid}: ERROR [${item.error_code}] ${item.message}`);
+    }
   }
-  return { exitCode: 0, bytesOut: emitStdout(ctx.io, lines.join('\n')) };
+  return { exitCode, bytesOut: emitStdout(ctx.io, lines.join('\n')) };
 }
 
 export async function runAncestrySubcommand(
@@ -1601,6 +1917,18 @@ export async function runAncestrySubcommand(
   return { exitCode: 0, bytesOut: emitStdout(ctx.io, lines.join('\n')) };
 }
 
+function formatMemoriesLines(result: FsMemoriesResult): string[] {
+  const truncatedNote = result.truncated ? ', truncated' : '';
+  const lines: string[] = [
+    `Memories for ${result.pid} (filter=${result.filter_type}, total=${result.total}, showing=${result.memories.length}${truncatedNote}):`,
+  ];
+  for (const mem of result.memories) {
+    lines.push(`- [${mem.id}] (${mem.media_type}) ${mem.title}`);
+    if (mem.artifact_url) lines.push(`  Artifact: ${mem.artifact_url}`);
+  }
+  return lines;
+}
+
 export async function runMemoriesSubcommand(
   argv: readonly string[],
   ctx: RecordCommandContext,
@@ -1615,17 +1943,32 @@ export async function runMemoriesSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch memories <PID> [--type photo|document|story|audio|all] [--limit N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
-          summary: 'List attached memories (photos, documents, stories, audio) for a PID.',
+            'kinloom familysearch memories <PID> [PID2 ...] [--type photo|document|story|audio|all] [--limit N] [--continue-on-error|--no-continue-on-error] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+          summary:
+            'List attached memories (photos, documents, stories, audio) for one PID or a batch of up to 50 PIDs.',
           options: MEMORIES_OPTIONS,
+          notes: [
+            'JSON output shapes (--json):',
+            '  Single PID (1 arg): { ok: true, pid, filter_type, total, truncated, memories, url, transport }',
+            '  Batch mode (2..50 args): { ok, batch: true, requested, succeeded, failed, results: [{ target, pid, ok: true, result } | { target, pid, ok: false, error_code, message }] }',
+          ],
         })
       ),
     };
   }
 
-  const pid = validatePid(parsed.positionals[0] as string);
+  if (parsed.positionals.length > FAMILYSEARCH_MAX_BATCH_SIZE) {
+    throw new FamilySearchError(
+      'INVALID_ARGUMENT',
+      `Too many PIDs (${parsed.positionals.length}). Maximum batch size is ${FAMILYSEARCH_MAX_BATCH_SIZE}.`,
+      { exitCode: 2 }
+    );
+  }
+
+  const pids = parsed.positionals.map((raw) => validatePid(raw));
   const filterType = getStringOption(parsed, 'type') as FamilySearchMemoryFilter;
   const limit = getNumberOption(parsed, 'limit') as number;
+  const continueOnError = getBooleanOption(parsed, 'continueOnError');
   const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
   const cdpUrl = getStringOption(parsed, 'cdpUrl');
   const asJson = getBooleanOption(parsed, 'asJson');
@@ -1636,20 +1979,67 @@ export async function runMemoriesSubcommand(
     overrides,
     trackSecret,
   });
-  const result = await transport.getMemories(pid, filterType, limit);
+
+  if (pids.length === 1) {
+    const result = await transport.getMemories(pids[0] as string, filterType, limit);
+    if (asJson) {
+      return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, result) };
+    }
+    return { exitCode: 0, bytesOut: emitStdout(ctx.io, formatMemoriesLines(result).join('\n')) };
+  }
+
+  const batchItems: FsMemoriesBatchItem[] = [];
+  let succeeded = 0;
+  let failed = 0;
+
+  await withTransportSession(transport, async () => {
+    for (const pid of pids) {
+      try {
+        const result = await transport.getMemories(pid, filterType, limit);
+        batchItems.push({ target: pid, pid, ok: true, result });
+        succeeded += 1;
+      } catch (err: unknown) {
+        if (!continueOnError || isFatalBatchError(err)) {
+          throw err;
+        }
+        const rawMessage = err instanceof Error ? err.message : String(err);
+        batchItems.push({
+          target: pid,
+          pid,
+          ok: false,
+          error_code: err instanceof FamilySearchError ? err.errorCode : 'UNKNOWN_ERROR',
+          message: redactFamilySearchSecrets(rawMessage),
+        });
+        failed += 1;
+      }
+    }
+  });
+
+  const batchResult: FsMemoriesBatchResult = {
+    ok: succeeded > 0,
+    batch: true,
+    requested: pids.length,
+    succeeded,
+    failed,
+    results: batchItems,
+  };
+  const exitCode = batchResult.ok ? 0 : 1;
 
   if (asJson) {
-    return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, result) };
+    return { exitCode, bytesOut: emitJsonStdout(ctx.io, batchResult) };
   }
 
   const lines: string[] = [
-    `Memories for ${result.pid} (filter=${result.filter_type}, total=${result.total}, showing=${result.memories.length}):`,
+    `Memories batch: ${succeeded}/${batchResult.requested} succeeded (${failed} failed)`,
   ];
-  for (const mem of result.memories) {
-    lines.push(`- [${mem.id}] (${mem.media_type}) ${mem.title}`);
-    if (mem.artifact_url) lines.push(`  Artifact: ${mem.artifact_url}`);
+  for (const item of batchItems) {
+    if (item.ok) {
+      lines.push('', ...formatMemoriesLines(item.result));
+    } else {
+      lines.push('', `Memories for ${item.pid}: ERROR [${item.error_code}] ${item.message}`);
+    }
   }
-  return { exitCode: 0, bytesOut: emitStdout(ctx.io, lines.join('\n')) };
+  return { exitCode, bytesOut: emitStdout(ctx.io, lines.join('\n')) };
 }
 
 export async function runDownloadSubcommand(
@@ -1666,16 +2056,33 @@ export async function runDownloadSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch download <MEMORY_ID_OR_URL> --out <PATH> [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
-          summary: 'Download a memory artifact from an allowlisted FamilySearch host atomically.',
+            'kinloom familysearch download <MEMORY_ID_OR_ARK_OR_FRAME_OR_URL> --out <PATH> [--offset N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+          summary:
+            'Download a memory artifact, viewable historical record scan (ark:/61903/3:1:*), or DAS film frame from an allowlisted FamilySearch host atomically.',
           options: DOWNLOAD_OPTIONS,
+          notes: [
+            'Supported targets:',
+            '  Memory IDs (e.g. 123456789), /memories/memory/<ID> or /platform/memories/memories/<ID> URLs, memory ARKs (ark:/61903/3:2:*), and allowlisted artifact URLs.',
+            '  Viewable historical record image ARKs (ark:/61903/3:1:* or https://www.familysearch.org/ark:/61903/3:1:*), verified against FamilySearch accessControl rights; partner-restricted or non-downloadable scans fail cleanly with IMAGE_RESTRICTED or IMAGE_UNAVAILABLE.',
+            '  DAS film frame locators (dgs:<DGS>.<FRAME>, e.g. dgs:007621645.007621645_00143 or shorthand dgs:7621645.143) or DAS APIDs (TH-...) returned by `kinloom familysearch film`, verified against FamilySearch DAS node metadata and HTTP access controls.',
+            '  Pass --offset <±N> (for example, --offset 1 for a facing ledger page or --offset -1 for the preceding page) with a 3:1 image ARK to resolve and download an adjacent frame on the same film.',
+            '  JSON output (--json) includes resolved ark, dgs_number, and image_number when available from DAS metadata (null for memory downloads).',
+          ],
         })
       ),
     };
   }
 
   const target = (parsed.positionals[0] as string).trim();
-  parseMemoryDownloadTarget(target);
+  const parsedTarget = parseMemoryDownloadTarget(target);
+  const offset = getNumberOption(parsed, 'offset');
+  if (offset !== undefined && offset !== 0 && parsedTarget.kind !== 'record_image_ark') {
+    throw new FamilySearchError(
+      'INVALID_ARGUMENT',
+      `Option '--offset' is only supported for historical record image ARKs (ark:/61903/3:1:*).`,
+      { exitCode: 2 }
+    );
+  }
   const outRaw = getStringOption(parsed, 'out') as string;
   const outputPath = resolveUserPathFromContext(outRaw, ctx);
   const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
@@ -1689,7 +2096,7 @@ export async function runDownloadSubcommand(
     trackSecret,
   });
 
-  const downloaded = await transport.downloadMemory(target);
+  const downloaded = await transport.downloadMemory(target, offset !== undefined ? { offset } : undefined);
   atomicWriteFileSync(outputPath, downloaded.bytes);
   const result: FsDownloadResult = {
     ok: true,
@@ -1698,19 +2105,104 @@ export async function runDownloadSubcommand(
     bytes: downloaded.bytes.length,
     sha256: sha256Hex(downloaded.bytes),
     content_type: downloaded.contentType,
+    ark: downloaded.ark,
+    dgs_number: downloaded.dgsNumber,
+    image_number: downloaded.imageNumber,
     transport: transport.mode,
   };
 
   if (asJson) {
     return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, result) };
   }
+  const dgsLine = result.dgs_number
+    ? `\nDGS: ${result.dgs_number}${result.image_number !== null ? ` (image #${result.image_number})` : ''}`
+    : '';
   return {
     exitCode: 0,
     bytesOut: emitStdout(
       ctx.io,
-      `Downloaded ${result.bytes} bytes (${result.content_type}) to ${result.output_path}\nSHA-256: ${result.sha256}`
+      `Downloaded ${result.bytes} bytes (${result.content_type}) to ${result.output_path}\nSHA-256: ${result.sha256}${dgsLine}`
     ),
   };
+}
+
+function formatFilmLines(result: FsFilmResult): string[] {
+  const truncatedNote = result.truncated ? ', truncated' : '';
+  const lines: string[] = [
+    `DGS Film ${result.dgs_number} (${result.total_images} images, start=${result.start}, showing=${result.returned}${truncatedNote})`,
+  ];
+  if (result.current_image_number !== null) {
+    const arkNote = result.current_image_ark ? ` [${result.current_image_ark}]` : '';
+    lines.push(`Current image: #${result.current_image_number}${arkNote}`);
+  }
+  if (result.prev_frame || result.prev_image_ark) {
+    const prevTarget = result.prev_image_ark ?? result.prev_frame?.locator ?? '';
+    const prevNum = result.prev_frame ? `#${result.prev_frame.image_number} ` : '';
+    lines.push(`Prev: ${prevNum}${prevTarget}`.trim());
+  }
+  if (result.next_frame || result.next_image_ark) {
+    const nextTarget = result.next_image_ark ?? result.next_frame?.locator ?? '';
+    const nextNum = result.next_frame ? `#${result.next_frame.image_number} ` : '';
+    lines.push(`Next: ${nextNum}${nextTarget}`.trim());
+  }
+  for (const frame of result.frames) {
+    const arkSuffix = frame.ark ? ` | ${frame.ark}` : '';
+    lines.push(`- #${frame.image_number} ${frame.name} | ${frame.locator} | ${frame.apid}${arkSuffix}`);
+  }
+  lines.push(`URL: ${result.url}`);
+  return lines;
+}
+
+export async function runFilmSubcommand(
+  argv: readonly string[],
+  ctx: RecordCommandContext,
+  overrides: FamilySearchOverrides | undefined,
+  trackSecret: (secret: string | undefined) => void
+): Promise<RecordCommandOutcome> {
+  const parsed = parseFamilySearchArgs(argv, FILM_SPEC);
+  if (parsed.helpRequested) {
+    return {
+      exitCode: 0,
+      bytesOut: emitStdout(
+        ctx.io,
+        formatCommandUsage({
+          usage:
+            'kinloom familysearch film <DGS_OR_3_1_ARK> [--start N] [--limit N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+          summary:
+            'List digitized frames on a FamilySearch DGS film or inspect adjacent prev/next frames around a 3:1 image ARK.',
+          options: FILM_OPTIONS,
+          notes: [
+            'Supported targets:',
+            '  DGS film numbers (for example, 007621645, dgs:007621645, or /en/records/images/search-results?imageGroupNumbers=007621645).',
+            '  Digitized record image ARKs (ark:/61903/3:1:... or full URL), resolving the parent DGS film plus prev_image_ark/next_image_ark (when exposed by FamilySearch) and prev_frame/next_frame locators.',
+            'JSON output shape (--json):',
+            '  { ok: true, dgs_number, film_apid, total_images, start, limit, returned, truncated, current_image_number, current_image_ark, prev_image_ark, next_image_ark, prev_frame, next_frame, waypoint_image_index, waypoint_image_count, frames: [{ image_number, name, apid, locator, ark, viewer_url }], url, transport }',
+          ],
+        })
+      ),
+    };
+  }
+
+  const rawTarget = (parsed.positionals[0] as string).trim();
+  parseFilmTarget(rawTarget);
+  const start = getNumberOption(parsed, 'start');
+  const limit = getNumberOption(parsed, 'limit') as number;
+  const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
+  const cdpUrl = getStringOption(parsed, 'cdpUrl');
+  const asJson = getBooleanOption(parsed, 'asJson');
+  const transport = resolveAuthenticatedTransport({
+    requestedMode: mode,
+    cdpUrl,
+    ctx,
+    overrides,
+    trackSecret,
+  });
+
+  const result = await transport.getFilm(rawTarget, { start, limit });
+  if (asJson) {
+    return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, result) };
+  }
+  return { exitCode: 0, bytesOut: emitStdout(ctx.io, formatFilmLines(result).join('\n')) };
 }
 
 export async function runSearchSubcommand(
@@ -1727,13 +2219,16 @@ export async function runSearchSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch search [--scope records|tree] [--name NAME] [--given|--given-name NAME] [--surname NAME] [--place PLACE] [--residence-place PLACE] [--birth-place PLACE] [--birth-year YYYY[-YYYY]] [--death-place PLACE] [--death-year YYYY[-YYYY]] [--exact] [--collection ID] [--film-number FILM] [--country COUNTRY] [--query TEXT] [--limit N] [--offset N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+            'kinloom familysearch search [--scope records|tree] [--name NAME] [--given|--given-name NAME] [--surname NAME] [--place|--event-place PLACE] [--event-year YYYY[-YYYY]] [--residence-place PLACE] [--birth-place PLACE] [--birth-year YYYY[-YYYY]] [--death-place PLACE] [--death-year YYYY[-YYYY]] [--father-given|--father-given-name NAME] [--father-surname NAME] [--mother-given|--mother-given-name NAME] [--mother-surname NAME] [--spouse-given|--spouse-given-name NAME] [--spouse-surname NAME] [--exact] [--exact-surname] [--exact-year] [--exact-place] [--exact-relatives] [--collection ID] [--film-number FILM] [--country COUNTRY] [--query TEXT] [--limit N] [--offset N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
           summary: 'Search FamilySearch historical records or Tree profiles.',
           options: SEARCH_OPTIONS,
           notes: [
             'Records scope (--scope records) filter behavior:',
-            '  --exact strictly filters surname (q.surname.exact=on); given-name, date, and place .exact=on flags act as backend relevance boosts rather than strict hard filters.',
-            '  --collection (f.collectionId in web_url, q.collectionId on API) and --country (f.recordCountry) hard-filter the corpus; partner-restricted collections may limit search hits even when direct record <ARK> lookup succeeds.',
+            '  --exact sets .exact=on on active filters and m.queryRequireDefault=on so given-name, surname, date, place, and relationship filters act as strict required matches. Because q.givenName.exact=on drops middle names and initials, use --exact-surname, --exact-year, --exact-place, and/or --exact-relatives instead to enforce exact surname, date, place, or parent/spouse matching while keeping middle-name variations.',
+            '  --event-year sends q.anyDate.from and q.anyDate.to. Without --exact or --exact-year, hr/v2/personas treats date filters as fuzzy relevance boosts; with --exact or --exact-year it hard-filters any indexed date on any person in the record.',
+            '  --father-given (--father-given-name), --father-surname, --mother-given (--mother-given-name), --mother-surname, --spouse-given (--spouse-given-name), and --spouse-surname map to q.fatherGivenName, q.fatherSurname, q.motherGivenName, q.motherSurname, q.spouseGivenName, and q.spouseSurname.',
+            '  --collection (f.collectionId in web_url, q.collectionId on API) and --country (f.recordCountry) hard-filter the corpus; inspect hit.collection_title to verify the matched collection. Partner-restricted collections may limit search hits even when direct record <ARK> lookup succeeds.',
+            '  Some collections (for example, 1675357) omit 3:1 DigitalArtifact image_ark values from hr/v2/personas search hits; run `record <1:1:ARK>` to inspect the full record image_ark and film metadata.',
             '  --film-number (q.filmNumber), dates, and places rank matching records to the top.',
             '  Free-text --query is not supported alongside structured name fields on --scope records.',
           ],
@@ -1754,13 +2249,24 @@ export async function runSearchSubcommand(
     given: getStringOption(parsed, 'given')?.trim() || undefined,
     surname: getStringOption(parsed, 'surname')?.trim() || undefined,
     place: getStringOption(parsed, 'place')?.trim() || undefined,
+    eventYear: parseOptionalYear(getStringOption(parsed, 'eventYear'), '--event-year'),
     residencePlace: getStringOption(parsed, 'residencePlace')?.trim() || undefined,
     birthPlace: getStringOption(parsed, 'birthPlace')?.trim() || undefined,
     birthYear: parseOptionalYear(getStringOption(parsed, 'birthYear'), '--birth-year'),
     deathPlace: getStringOption(parsed, 'deathPlace')?.trim() || undefined,
     deathYear: parseOptionalYear(getStringOption(parsed, 'deathYear'), '--death-year'),
+    fatherGiven: getStringOption(parsed, 'fatherGiven')?.trim() || undefined,
+    fatherSurname: getStringOption(parsed, 'fatherSurname')?.trim() || undefined,
+    motherGiven: getStringOption(parsed, 'motherGiven')?.trim() || undefined,
+    motherSurname: getStringOption(parsed, 'motherSurname')?.trim() || undefined,
+    spouseGiven: getStringOption(parsed, 'spouseGiven')?.trim() || undefined,
+    spouseSurname: getStringOption(parsed, 'spouseSurname')?.trim() || undefined,
     exact: getBooleanOption(parsed, 'exact') || undefined,
-    collection: getStringOption(parsed, 'collection')?.trim() || undefined,
+    exactSurname: getBooleanOption(parsed, 'exactSurname') || undefined,
+    exactYear: getBooleanOption(parsed, 'exactYear') || undefined,
+    exactPlace: getBooleanOption(parsed, 'exactPlace') || undefined,
+    exactRelatives: getBooleanOption(parsed, 'exactRelatives') || undefined,
+    collection: validateCollectionId(getStringOption(parsed, 'collection')),
     filmNumber: getStringOption(parsed, 'filmNumber')?.trim() || undefined,
     country: getStringOption(parsed, 'country')?.trim() || undefined,
     query,
@@ -1773,18 +2279,25 @@ export async function runSearchSubcommand(
     !params.given &&
     !params.surname &&
     !params.place &&
+    !params.eventYear &&
     !params.residencePlace &&
     !params.birthPlace &&
     !params.birthYear &&
     !params.deathPlace &&
     !params.deathYear &&
+    !params.fatherGiven &&
+    !params.fatherSurname &&
+    !params.motherGiven &&
+    !params.motherSurname &&
+    !params.spouseGiven &&
+    !params.spouseSurname &&
     !params.collection &&
     !params.filmNumber &&
     !params.country &&
     !params.query
   ) {
     throw new CliValidationError(
-      'Missing search criteria. Provide at least one of --name, --given, --surname, --place, --residence-place, --birth-place, --birth-year, --death-place, --death-year, --collection, --film-number, --country, or --query.'
+      'Missing search criteria. Provide at least one of --name, --given, --surname, --place, --event-place, --event-year, --residence-place, --birth-place, --birth-year, --death-place, --death-year, --father-given, --father-surname, --mother-given, --mother-surname, --spouse-given, --spouse-surname, --collection, --film-number, --country, or --query.'
     );
   }
 
@@ -1810,11 +2323,70 @@ export async function runSearchSubcommand(
     `FamilySearch ${result.scope} search: ${result.total} hit(s) (showing ${result.hits.length})`,
   ];
   for (const hit of result.hits) {
-    const meta = [hit.birth_date, hit.birth_place, hit.ark].filter(Boolean).join(' | ');
+    const primaryMeta =
+      hit.birth_date || hit.birth_place
+        ? [hit.birth_date, hit.birth_place]
+        : [hit.event_type, hit.event_date, hit.event_place];
+    const livingTag = hit.living === true ? '[LIVING]' : null;
+    const collectionTag = result.scope === 'records' && hit.collection_title ? hit.collection_title : null;
+    const meta = [hit.lifespan, livingTag, ...primaryMeta, collectionTag, hit.ark]
+      .filter(Boolean)
+      .join(' | ');
     lines.push(`- [${hit.id}] ${hit.name}${meta ? ` | ${meta}` : ''}`);
     if (hit.url) lines.push(`  ${hit.url}`);
   }
   return { exitCode: 0, bytesOut: emitStdout(ctx.io, lines.join('\n')) };
+}
+
+function formatRecordLines(result: FsRecordResult): string[] {
+  const lines: string[] = [`${result.title} [${result.ark}]`];
+  if (result.privacy_warning) lines.push(`PRIVACY WARNING: ${result.privacy_warning}`);
+  if (result.collection_id || result.collection_title) {
+    const colLabel =
+      result.collection_id && result.collection_title
+        ? `${result.collection_id} (${result.collection_title})`
+        : (result.collection_id ?? result.collection_title);
+    lines.push(`Collection: ${colLabel}`);
+  }
+  const filmParts = [
+    result.fhl_film_number ? `FHL ${result.fhl_film_number}` : null,
+    result.digital_film_number ? `DGS ${result.digital_film_number}` : null,
+    result.image_number ? `Image ${result.image_number}` : null,
+  ].filter(Boolean);
+  if (filmParts.length > 0) {
+    lines.push(`Film: ${filmParts.join(' | ')}`);
+  }
+  if (result.citation) lines.push(`Citation: ${result.citation}`);
+  if (result.persons.length > 0) {
+    lines.push(`Persons: ${result.persons.map((p) => p.name).join('; ')}`);
+  }
+  if (result.relationship_facts.length > 0) {
+    const formattedFacts = result.relationship_facts.map((fact) => {
+      const details = [fact.date, fact.place, fact.value].filter(Boolean).join(' | ');
+      return details ? `${fact.type} (${details})` : fact.type;
+    });
+    lines.push(`Relationship facts: ${formattedFacts.join('; ')}`);
+  }
+  if (result.image_url) lines.push(`Image: ${result.image_url}`);
+  lines.push(`URL: ${result.url}`);
+  return lines;
+}
+
+type ParsedRecordBatchTarget =
+  | { readonly ok: true; readonly target: string; readonly ark: string }
+  | {
+      readonly ok: false;
+      readonly target: string;
+      readonly errorCode: FamilySearchErrorCode | 'UNKNOWN_ERROR';
+      readonly message: string;
+    };
+
+function formatFailedRecordTarget(raw: string): string {
+  try {
+    return parseArkOrUrl(raw).ark;
+  } catch {
+    return raw.trim();
+  }
 }
 
 export async function runRecordSubcommand(
@@ -1831,19 +2403,80 @@ export async function runRecordSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch record <ARK_OR_URL> [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
-          summary: 'Inspect a single FamilySearch historical record by ARK or URL.',
+            'kinloom familysearch record <ARK_OR_URL> [ARK_OR_URL2 ...] [--continue-on-error|--no-continue-on-error] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+          summary: 'Inspect one FamilySearch historical record or a batch of up to 50 records by ARK or URL.',
           options: RECORD_OPTIONS,
+          notes: [
+            'JSON output shapes (--json):',
+            '  Single target (1 arg): { ok: true, ark, record_ark, title, collection_id, collection_title, citation, principal, queried_person, persons, relationships, relationship_facts, record_fields, fhl_film_number, digital_film_number, image_number, privacy_warning, image_ark, image_url, url, transport }',
+            '  Batch mode (2..50 args): { ok, batch: true, requested, succeeded, failed, results: [{ target, ok: true, result } | { target, ok: false, error_code, message }] }',
+          ],
         })
       ),
     };
   }
 
-  const rawArk = parsed.positionals[0] as string;
-  parseArkOrUrl(rawArk);
+  if (parsed.positionals.length > FAMILYSEARCH_MAX_BATCH_SIZE) {
+    throw new FamilySearchError(
+      'INVALID_ARGUMENT',
+      `Too many record targets (${parsed.positionals.length}). Maximum batch size is ${FAMILYSEARCH_MAX_BATCH_SIZE}.`,
+      { exitCode: 2 }
+    );
+  }
+
+  const continueOnError = getBooleanOption(parsed, 'continueOnError');
   const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
   const cdpUrl = getStringOption(parsed, 'cdpUrl');
   const asJson = getBooleanOption(parsed, 'asJson');
+
+  if (parsed.positionals.length === 1) {
+    const singleTarget = parseRecordTarget(parsed.positionals[0] as string);
+    const transport = resolveAuthenticatedTransport({
+      requestedMode: mode,
+      cdpUrl,
+      ctx,
+      overrides,
+      trackSecret,
+    });
+    const result = await transport.getRecord(singleTarget.ark);
+    if (asJson) {
+      return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, result) };
+    }
+    return { exitCode: 0, bytesOut: emitStdout(ctx.io, formatRecordLines(result).join('\n')) };
+  }
+
+  let parsedTargets: ParsedRecordBatchTarget[];
+  if (!continueOnError) {
+    parsedTargets = parsed.positionals.map((raw) => {
+      const parsedTarget = parseRecordTarget(raw);
+      return { ok: true, target: parsedTarget.ark, ark: parsedTarget.ark };
+    });
+  } else {
+    let hasValidTarget = false;
+    let firstParseError: unknown;
+    parsedTargets = parsed.positionals.map((raw): ParsedRecordBatchTarget => {
+      try {
+        const parsedTarget = parseRecordTarget(raw);
+        hasValidTarget = true;
+        return { ok: true, target: parsedTarget.ark, ark: parsedTarget.ark };
+      } catch (err: unknown) {
+        if (firstParseError === undefined) {
+          firstParseError = err;
+        }
+        const rawMessage = err instanceof Error ? err.message : String(err);
+        return {
+          ok: false,
+          target: formatFailedRecordTarget(raw),
+          errorCode: err instanceof FamilySearchError ? err.errorCode : 'UNKNOWN_ERROR',
+          message: redactFamilySearchSecrets(rawMessage),
+        };
+      }
+    });
+    if (!hasValidTarget) {
+      throw firstParseError;
+    }
+  }
+
   const transport = resolveAuthenticatedTransport({
     requestedMode: mode,
     cdpUrl,
@@ -1851,28 +2484,92 @@ export async function runRecordSubcommand(
     overrides,
     trackSecret,
   });
-  const result = await transport.getRecord(rawArk);
+
+  const batchItems: FsRecordBatchItem[] = [];
+  let succeeded = 0;
+  let failed = 0;
+
+  await withTransportSession(transport, async () => {
+    for (const entry of parsedTargets) {
+      if (!entry.ok) {
+        batchItems.push({
+          target: entry.target,
+          ok: false,
+          error_code: entry.errorCode,
+          message: entry.message,
+        });
+        failed += 1;
+        continue;
+      }
+      try {
+        const result = await transport.getRecord(entry.ark);
+        batchItems.push({ target: entry.target, ok: true, result });
+        succeeded += 1;
+      } catch (err: unknown) {
+        if (!continueOnError || isFatalBatchError(err)) {
+          throw err;
+        }
+        const rawMessage = err instanceof Error ? err.message : String(err);
+        batchItems.push({
+          target: entry.target,
+          ok: false,
+          error_code: err instanceof FamilySearchError ? err.errorCode : 'UNKNOWN_ERROR',
+          message: redactFamilySearchSecrets(rawMessage),
+        });
+        failed += 1;
+      }
+    }
+  });
+
+  const batchResult: FsRecordBatchResult = {
+    ok: succeeded > 0,
+    batch: true,
+    requested: parsedTargets.length,
+    succeeded,
+    failed,
+    results: batchItems,
+  };
+  const exitCode = batchResult.ok ? 0 : 1;
 
   if (asJson) {
-    return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, result) };
+    return { exitCode, bytesOut: emitJsonStdout(ctx.io, batchResult) };
   }
 
-  const lines: string[] = [`${result.title} [${result.ark}]`];
-  if (result.collection_id) lines.push(`Collection: ${result.collection_id}`);
-  if (result.citation) lines.push(`Citation: ${result.citation}`);
-  if (result.persons.length > 0) {
-    lines.push(`Persons: ${result.persons.map((p) => p.name).join('; ')}`);
+  const lines: string[] = [
+    `Record batch: ${succeeded}/${batchResult.requested} succeeded (${failed} failed)`,
+  ];
+  for (const item of batchItems) {
+    if (item.ok) {
+      lines.push('', ...formatRecordLines(item.result));
+    } else {
+      lines.push('', `Record ${item.target}: ERROR [${item.error_code}] ${item.message}`);
+    }
   }
-  if (result.relationship_facts.length > 0) {
-    const formattedFacts = result.relationship_facts.map((fact) => {
-      const details = [fact.date, fact.place, fact.value].filter(Boolean).join(' | ');
-      return details ? `${fact.type} (${details})` : fact.type;
-    });
-    lines.push(`Relationship facts: ${formattedFacts.join('; ')}`);
+  return { exitCode, bytesOut: emitStdout(ctx.io, lines.join('\n')) };
+}
+
+function formatCatalogDetailLines(result: FsCatalogDetailResult): string[] {
+  const lines: string[] = [`Catalog item [${result.id}]: ${result.title}`];
+  if (result.author) lines.push(`Author: ${result.author}`);
+  if (result.format) lines.push(`Format: ${result.format}`);
+  if (result.inclusive_dates) lines.push(`Dates: ${result.inclusive_dates}`);
+  if (result.dgs_numbers.length > 0) lines.push(`DGS numbers: ${result.dgs_numbers.join(', ')}`);
+  if (result.film_numbers.length > 0) lines.push(`Film numbers: ${result.film_numbers.join(', ')}`);
+  if (result.repositories.length > 0) lines.push(`Repositories: ${result.repositories.join('; ')}`);
+  for (const film of result.films) {
+    const parts = [
+      film.dgs_number ? `DGS ${film.dgs_number}` : null,
+      film.film_number ? `Film ${film.film_number}` : null,
+      film.items,
+      film.volume,
+      film.note,
+    ].filter(Boolean);
+    if (parts.length > 0) {
+      lines.push(`- ${parts.join(' | ')}`);
+    }
   }
-  if (result.image_url) lines.push(`Image: ${result.image_url}`);
   lines.push(`URL: ${result.url}`);
-  return { exitCode: 0, bytesOut: emitStdout(ctx.io, lines.join('\n')) };
+  return lines;
 }
 
 export async function runCatalogSubcommand(
@@ -1889,12 +2586,49 @@ export async function runCatalogSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch catalog [--query TEXT] [--place PLACE] [--surname NAME] [--author NAME] [--wiki] [--limit N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
-          summary: 'Search the FamilySearch Catalog or Research Wiki (--wiki).',
+            'kinloom familysearch catalog [--id ID_OR_URL] [--query TEXT] [--place PLACE] [--surname NAME] [--author NAME] [--wiki] [--limit N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+          summary:
+            'Search the FamilySearch Catalog or Research Wiki (--wiki), or inspect one catalog item by --id.',
           options: CATALOG_OPTIONS,
         })
       ),
     };
+  }
+
+  const catalogIdRaw = getStringOption(parsed, 'id')?.trim() || undefined;
+  const wiki = getBooleanOption(parsed, 'wiki');
+  const mode = (getStringOption(parsed, 'mode') ?? 'auto') as FamilySearchResolveMode;
+  const cdpUrl = getStringOption(parsed, 'cdpUrl');
+  const asJson = getBooleanOption(parsed, 'asJson');
+  const hasExplicitCdp = Boolean(cdpUrl?.trim() || ctx.env['KINLOOM_FAMILYSEARCH_CDP_URL']?.trim());
+  const hasSessionOrToken =
+    Boolean(ctx.env['KINLOOM_FAMILYSEARCH_ACCESS_TOKEN']?.trim()) ||
+    loadSession(ctx.env) !== null ||
+    hasExplicitCdp;
+
+  if (catalogIdRaw !== undefined) {
+    if (wiki) {
+      throw new CliValidationError('Cannot combine --id with --wiki.');
+    }
+    const safeId = parseCatalogIdTarget(catalogIdRaw);
+    let detail: FsCatalogDetailResult;
+    if (mode === 'auto' && !hasSessionOrToken) {
+      const env = resolveFamilySearchEnv(undefined, ctx.env);
+      detail = await runPublicCatalogItemFetch(safeId, env, ctx, overrides?.random);
+    } else {
+      const transport = resolveAuthenticatedTransport({
+        requestedMode: mode,
+        cdpUrl,
+        ctx,
+        overrides,
+        trackSecret,
+      });
+      detail = await transport.getCatalogItem(safeId);
+    }
+    if (asJson) {
+      return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, detail) };
+    }
+    return { exitCode: 0, bytesOut: emitStdout(ctx.io, formatCatalogDetailLines(detail).join('\n')) };
   }
 
   const positionalText = parsed.positionals
@@ -1908,30 +2642,21 @@ export async function runCatalogSubcommand(
     place: getStringOption(parsed, 'place')?.trim() || undefined,
     surname: getStringOption(parsed, 'surname')?.trim() || undefined,
     author: getStringOption(parsed, 'author')?.trim() || undefined,
-    wiki: getBooleanOption(parsed, 'wiki'),
+    wiki,
     limit: getNumberOption(parsed, 'limit') as number,
   };
 
   if (!params.query && !params.place && !params.surname && !params.author) {
     throw new CliValidationError(
-      'Missing catalog search criteria. Provide at least one of --query, --place, --surname, or --author.'
+      'Missing catalog search criteria. Provide --id or at least one of --query, --place, --surname, or --author.'
     );
   }
 
-  const mode = (getStringOption(parsed, 'mode') ?? 'auto') as FamilySearchResolveMode;
-  const cdpUrl = getStringOption(parsed, 'cdpUrl');
-  const asJson = getBooleanOption(parsed, 'asJson');
-
   let result: Awaited<ReturnType<FamilySearchTransport['searchCatalog']>>;
-  const hasExplicitCdp = Boolean(cdpUrl?.trim() || ctx.env['KINLOOM_FAMILYSEARCH_CDP_URL']?.trim());
-  const hasSessionOrToken =
-    Boolean(ctx.env['KINLOOM_FAMILYSEARCH_ACCESS_TOKEN']?.trim()) ||
-    loadSession(ctx.env) !== null ||
-    hasExplicitCdp;
 
   if (mode === 'auto' && !hasSessionOrToken) {
     const env = resolveFamilySearchEnv(undefined, ctx.env);
-    result = await runPublicCatalogFetch(params, env, ctx);
+    result = await runPublicCatalogFetch(params, env, ctx, overrides?.random);
   } else {
     const transport = resolveAuthenticatedTransport({
       requestedMode: mode,

@@ -16,6 +16,9 @@ export type FamilySearchErrorCode =
   | 'INVALID_ARGUMENT'
   | 'UNSUPPORTED_HOST'
   | 'NOT_FOUND'
+  | 'IMAGE_RESTRICTED'
+  | 'IMAGE_UNAVAILABLE'
+  | 'RATE_LIMITED'
   | 'TRANSPORT_ERROR'
   | 'OAUTH_STATE_MISMATCH'
   | 'OAUTH_ERROR'
@@ -71,6 +74,16 @@ export const FAMILYSEARCH_URL_POLICY: UrlSecurityPolicy = {
 
 export const FAMILYSEARCH_LIVING_WARNING =
   'Living person record detected. Never publish living people details (exact birth dates, portraits, addresses, or pronunciations) in public Kinloom archives or public repositories.';
+
+export const FAMILYSEARCH_MAX_BATCH_SIZE = 50;
+export const FAMILYSEARCH_RECORD_PRIVACY_EVENT_YEAR = 1945;
+export const FAMILYSEARCH_LIVING_BIRTH_WINDOW_YEARS = 105;
+
+export const FAMILYSEARCH_RECORD_PRIVACY_WARNING =
+  'Potentially living people may be named in this post-1945 or recent-birth record. Verify living status before storing or publishing non-principal household members or survivors in Kinloom archives.';
+
+export const FAMILYSEARCH_DOSSIER_PRIVACY_WARNING =
+  'Potentially living relatives detected in this dossier. Verify living status before storing or publishing non-principal relatives in Kinloom archives.';
 
 export interface FamilySearchErrorOptions {
   readonly exitCode?: number | undefined;
@@ -152,6 +165,12 @@ export interface FsRelatedPerson {
   readonly lifespan: string | null;
 }
 
+export interface FsSpouseSummary extends FsRelatedPerson {
+  readonly relationship: 'spouse';
+  readonly marriage_date: string | null;
+  readonly marriage_place: string | null;
+}
+
 export interface FsPersonResult {
   readonly ok: true;
   readonly pid: string;
@@ -164,7 +183,7 @@ export interface FsPersonResult {
   readonly death: { readonly date: string | null; readonly place: string | null };
   readonly facts: readonly FsFactSummary[];
   readonly parents: readonly FsRelatedPerson[];
-  readonly spouses: readonly FsRelatedPerson[];
+  readonly spouses: readonly FsSpouseSummary[];
   readonly children: readonly FsRelatedPerson[];
   readonly url: string;
   readonly transport: FamilySearchAuthMode;
@@ -176,6 +195,7 @@ export interface FsSourceItem {
   readonly citation: string | null;
   readonly url: string | null;
   readonly ark: string | null;
+  readonly memory_id: string | null;
   readonly notes: readonly string[];
   readonly modified: string | null;
 }
@@ -184,9 +204,29 @@ export interface FsSourcesResult {
   readonly ok: true;
   readonly pid: string;
   readonly total: number;
+  readonly truncated: boolean;
   readonly sources: readonly FsSourceItem[];
   readonly url: string;
   readonly transport: FamilySearchAuthMode;
+}
+
+export type FsSourcesBatchItem =
+  | { readonly target: string; readonly pid: string; readonly ok: true; readonly result: FsSourcesResult }
+  | {
+      readonly target: string;
+      readonly pid: string;
+      readonly ok: false;
+      readonly error_code: FamilySearchErrorCode | 'UNKNOWN_ERROR';
+      readonly message: string;
+    };
+
+export interface FsSourcesBatchResult {
+  readonly ok: boolean;
+  readonly batch: true;
+  readonly requested: number;
+  readonly succeeded: number;
+  readonly failed: number;
+  readonly results: readonly FsSourcesBatchItem[];
 }
 
 export interface FsAncestryEntry {
@@ -234,9 +274,29 @@ export interface FsMemoriesResult {
   readonly pid: string;
   readonly filter_type: FamilySearchMemoryFilter;
   readonly total: number;
+  readonly truncated: boolean;
   readonly memories: readonly FsMemoryItem[];
   readonly url: string;
   readonly transport: FamilySearchAuthMode;
+}
+
+export type FsMemoriesBatchItem =
+  | { readonly target: string; readonly pid: string; readonly ok: true; readonly result: FsMemoriesResult }
+  | {
+      readonly target: string;
+      readonly pid: string;
+      readonly ok: false;
+      readonly error_code: FamilySearchErrorCode | 'UNKNOWN_ERROR';
+      readonly message: string;
+    };
+
+export interface FsMemoriesBatchResult {
+  readonly ok: boolean;
+  readonly batch: true;
+  readonly requested: number;
+  readonly succeeded: number;
+  readonly failed: number;
+  readonly results: readonly FsMemoriesBatchItem[];
 }
 
 export interface FsDownloadResult {
@@ -246,6 +306,9 @@ export interface FsDownloadResult {
   readonly bytes: number;
   readonly sha256: string;
   readonly content_type: string;
+  readonly ark: string | null;
+  readonly dgs_number: string | null;
+  readonly image_number: number | null;
   readonly transport: FamilySearchAuthMode;
 }
 
@@ -255,12 +318,24 @@ export interface FsSearchParams {
   readonly given?: string | undefined;
   readonly surname?: string | undefined;
   readonly place?: string | undefined;
+  readonly eventPlace?: string | undefined;
+  readonly eventYear?: string | undefined;
   readonly residencePlace?: string | undefined;
   readonly birthPlace?: string | undefined;
   readonly birthYear?: string | undefined;
   readonly deathPlace?: string | undefined;
   readonly deathYear?: string | undefined;
+  readonly fatherGiven?: string | undefined;
+  readonly fatherSurname?: string | undefined;
+  readonly motherGiven?: string | undefined;
+  readonly motherSurname?: string | undefined;
+  readonly spouseGiven?: string | undefined;
+  readonly spouseSurname?: string | undefined;
   readonly exact?: boolean | undefined;
+  readonly exactSurname?: boolean | undefined;
+  readonly exactYear?: boolean | undefined;
+  readonly exactPlace?: boolean | undefined;
+  readonly exactRelatives?: boolean | undefined;
   readonly collection?: string | undefined;
   readonly filmNumber?: string | undefined;
   readonly country?: string | undefined;
@@ -271,20 +346,29 @@ export interface FsSearchParams {
 
 export interface FsSearchHit {
   readonly id: string;
+  readonly pid: string | null;
+  readonly living: boolean | null;
   readonly title: string | null;
   readonly citation: string | null;
   readonly score: number | null;
   readonly confidence: number | null;
   readonly name: string;
+  readonly lifespan: string | null;
+  readonly parents: readonly string[];
+  readonly spouses: readonly string[];
   readonly birth: { readonly date: string | null; readonly place: string | null };
   readonly death: { readonly date: string | null; readonly place: string | null };
   readonly birth_date: string | null;
   readonly birth_place: string | null;
   readonly death_date: string | null;
   readonly death_place: string | null;
+  readonly event_type: string | null;
+  readonly event_date: string | null;
+  readonly event_place: string | null;
   readonly collection_id: string | null;
   readonly collection_title: string | null;
   readonly ark: string | null;
+  readonly image_ark: string | null;
   readonly url: string | null;
   readonly snippet: string | null;
 }
@@ -340,8 +424,61 @@ export interface FsRecordResult {
   readonly relationships: readonly FsRecordRelationship[];
   readonly relationship_facts: readonly FsRecordRelationshipFact[];
   readonly record_fields: Readonly<Record<string, string>>;
+  readonly fhl_film_number: string | null;
+  readonly digital_film_number: string | null;
+  readonly image_number: string | null;
+  readonly privacy_warning: string | null;
   readonly image_ark: string | null;
   readonly image_url: string | null;
+  readonly url: string;
+  readonly transport: FamilySearchAuthMode;
+}
+
+export type FsRecordBatchItem =
+  | { readonly target: string; readonly ok: true; readonly result: FsRecordResult }
+  | {
+      readonly target: string;
+      readonly ok: false;
+      readonly error_code: FamilySearchErrorCode | 'UNKNOWN_ERROR';
+      readonly message: string;
+    };
+
+export interface FsRecordBatchResult {
+  readonly ok: boolean;
+  readonly batch: true;
+  readonly requested: number;
+  readonly succeeded: number;
+  readonly failed: number;
+  readonly results: readonly FsRecordBatchItem[];
+}
+
+export interface FsFilmFrame {
+  readonly image_number: number;
+  readonly name: string;
+  readonly apid: string;
+  readonly locator: string;
+  readonly ark: string | null;
+  readonly viewer_url: string;
+}
+
+export interface FsFilmResult {
+  readonly ok: true;
+  readonly dgs_number: string;
+  readonly film_apid: string | null;
+  readonly total_images: number;
+  readonly start: number;
+  readonly limit: number;
+  readonly returned: number;
+  readonly truncated: boolean;
+  readonly current_image_number: number | null;
+  readonly current_image_ark: string | null;
+  readonly prev_image_ark: string | null;
+  readonly next_image_ark: string | null;
+  readonly prev_frame: FsFilmFrame | null;
+  readonly next_frame: FsFilmFrame | null;
+  readonly waypoint_image_index: number | null;
+  readonly waypoint_image_count: number | null;
+  readonly frames: readonly FsFilmFrame[];
   readonly url: string;
   readonly transport: FamilySearchAuthMode;
 }
@@ -364,7 +501,39 @@ export interface FsCatalogItem {
   readonly url: string;
   readonly summary: string | null;
   readonly repositories: readonly string[];
+  readonly dgs_numbers: readonly string[];
+  readonly film_numbers: readonly string[];
   readonly score: number | null;
+}
+
+export interface FsCatalogFilmNote {
+  readonly dgs_number: string | null;
+  readonly film_number: string | null;
+  readonly note: string | null;
+  readonly items: string | null;
+  readonly volume: string | null;
+  readonly inclusive_dates: string | null;
+  readonly digital_film_rights: string | null;
+  readonly location: string | null;
+}
+
+export interface FsCatalogDetailResult {
+  readonly ok: true;
+  readonly mode: 'catalog_item';
+  readonly id: string;
+  readonly title: string;
+  readonly author: string | null;
+  readonly format: string | null;
+  readonly inclusive_dates: string | null;
+  readonly available_online: boolean | null;
+  readonly subjects: readonly string[];
+  readonly notes: readonly string[];
+  readonly repositories: readonly string[];
+  readonly dgs_numbers: readonly string[];
+  readonly film_numbers: readonly string[];
+  readonly films: readonly FsCatalogFilmNote[];
+  readonly url: string;
+  readonly transport: FamilySearchAuthMode | 'public';
 }
 
 export interface FsCatalogResult {
@@ -415,10 +584,12 @@ export interface FsDossierResult {
   readonly pid: string;
   readonly living: boolean;
   readonly living_warning: string | null;
+  readonly privacy_warning: string | null;
   readonly person: FsPersonResult | null;
   readonly sources: FsSourcesResult | null;
   readonly ancestry: FsAncestryResult | null;
   readonly memories: FsMemoriesResult | null;
+  readonly source_memory_ids: readonly string[];
   readonly warnings: readonly FsDossierWarning[];
   readonly transport: FamilySearchAuthMode;
 }
@@ -426,17 +597,31 @@ export interface FsDossierResult {
 export interface FamilySearchTransport {
   readonly mode: FamilySearchAuthMode;
   readonly env: FamilySearchEnv;
+  withSession?<T>(fn: () => Promise<T>): Promise<T>;
   verifyStatus(): Promise<FsStatusVerifyResult>;
   getPerson(pid: string): Promise<FsPersonResult>;
   getSources(pid: string, limit: number): Promise<FsSourcesResult>;
   getAncestry(pid: string, generations: number): Promise<FsAncestryResult>;
   getMemories(pid: string, filterType: FamilySearchMemoryFilter, limit: number): Promise<FsMemoriesResult>;
   downloadMemory(
-    memoryIdOrUrl: string
-  ): Promise<{ readonly sourceUrl: string; readonly bytes: Buffer; readonly contentType: string }>;
+    memoryIdOrUrl: string,
+    options?: { readonly offset?: number | undefined }
+  ): Promise<{
+    readonly sourceUrl: string;
+    readonly bytes: Buffer;
+    readonly contentType: string;
+    readonly ark: string | null;
+    readonly dgsNumber: string | null;
+    readonly imageNumber: number | null;
+  }>;
+  getFilm(
+    target: string,
+    options: { readonly start?: number | undefined; readonly limit: number }
+  ): Promise<FsFilmResult>;
   search(params: FsSearchParams): Promise<FsSearchResult>;
   getRecord(arkOrUrl: string): Promise<FsRecordResult>;
   searchCatalog(params: FsCatalogParams): Promise<FsCatalogResult>;
+  getCatalogItem(catalogId: string): Promise<FsCatalogDetailResult>;
 }
 
 export interface HeadedBrowserFetchResponse {
@@ -444,6 +629,7 @@ export interface HeadedBrowserFetchResponse {
   readonly url: string;
   readonly contentType: string;
   readonly bodyBase64: string;
+  readonly retryAfter?: string | null | undefined;
 }
 
 export interface HeadedBrowserHandle {
@@ -494,4 +680,5 @@ export interface FamilySearchOverrides {
     | undefined;
   readonly browserFactory?: HeadedBrowserFactory | undefined;
   readonly bridgeSpawner?: BridgeDaemonSpawner | undefined;
+  readonly random?: (() => number) | undefined;
 }

@@ -578,12 +578,21 @@ describe('AdminPage AdminDataSource capability seam & full Access/Updates lifecy
     act(() => {
       signInBtn?.click();
     });
-    const closeBtn = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+    const signInDeadline = Date.now() + 2000;
+    while (!document.querySelector('dialog[open]') && Date.now() < signInDeadline) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      });
+    }
+    expect(document.querySelector('dialog[open]')).not.toBeNull();
+    const closeBtn = [...document.querySelectorAll<HTMLButtonElement>('dialog[open] button')].find(
       (b) => /close|cancel/i.test(b.textContent ?? '') || b.getAttribute('aria-label')?.includes('Close')
     );
+    expect(closeBtn).toBeDefined();
     act(() => {
       closeBtn?.click();
     });
+    expect(document.querySelector('dialog[open]')).toBeNull();
 
     await act(async () => {
       root.render(

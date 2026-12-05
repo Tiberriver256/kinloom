@@ -253,7 +253,10 @@ describe('ExplorerTopBar, MediaUploaderModal, MilestoneStoryCard, TreePage canva
       act(() => {
         signInBtn.click();
       });
-      await flushUi();
+      await waitForCondition(
+        () => Boolean(inviteBar.querySelector('dialog[open]')),
+        'SignInModal dialog open'
+      );
       // Test Tab focus trap inside SignInModal
       act(() => {
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
