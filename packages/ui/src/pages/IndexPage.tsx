@@ -1,10 +1,11 @@
 import { buildPersonThumbMap } from '@kinloom/core';
 import type React from 'react';
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import atomStyles from '../components/Atoms.module.css';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../components/KinloomFooter.js';
+import { lazyImport } from '../components/lazyImport.js';
 import { OnboardingChecklistCard } from '../components/OnboardingChecklistCard.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useOptionalOnboarding } from '../context/OnboardingContext.js';
@@ -28,7 +29,7 @@ import { exportFilteredGedcom, parseRawDirectoryParams } from './index/indexExpo
 
 const VIRTUALIZE_PEOPLE_THRESHOLD = 150;
 
-const LazyCreateEntityModal = lazy(async () => {
+const LazyCreateEntityModal = lazyImport(async () => {
   const module = await import('../components/wiki/CreateEntityModal.js');
   return { default: module.CreateEntityModal };
 });

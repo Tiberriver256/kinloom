@@ -1,5 +1,5 @@
 import type React from 'react';
-import { lazy, Suspense, useState } from 'react';
+import { Suspense, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArchivalBanner, ArchivalPageShell } from '../../components/ArchivalLayout.js';
 import {
@@ -11,6 +11,7 @@ import {
 } from '../../components/ArchivalPrimitives.js';
 import { ExplorerTopBar } from '../../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../../components/KinloomFooter.js';
+import { lazyImport } from '../../components/lazyImport.js';
 import { cx } from '../../lib/cx.js';
 import {
   CATALOG_PAGE_SIZE,
@@ -22,7 +23,7 @@ import {
 import recipeStyles from './Recipes.module.css';
 import { useRecipeCatalog } from './useRecipeCatalog.js';
 
-const LazySignInModal = lazy(async () => {
+const LazySignInModal = lazyImport(async () => {
   const module = await import('../../components/wiki/SignInModal.js');
   return { default: module.SignInModal };
 });

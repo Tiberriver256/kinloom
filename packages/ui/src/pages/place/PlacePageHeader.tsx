@@ -1,11 +1,12 @@
 import type { ArchiveBundle, Place, Pronunciation } from '@kinloom/core';
 import type React from 'react';
-import { lazy, Suspense } from 'react';
+import { Suspense } from 'react';
 import { Link } from 'react-router-dom';
 import atomStyles from '../../components/Atoms.module.css';
 import { ExplorerTopBar } from '../../components/ExplorerTopBar.js';
 import { FolioMarginaliaToggle } from '../../components/FolioMarginalia.js';
 import { KinloomFooter } from '../../components/KinloomFooter.js';
+import { lazyImport } from '../../components/lazyImport.js';
 import { PronunciationBadge } from '../../components/PronunciationBadge.js';
 import type { EntityEditDrawerSection } from '../../components/wiki/EntityEditDrawer.js';
 import type { WikiEntityTab } from '../../components/wiki/WikiActionBar.js';
@@ -21,16 +22,16 @@ import {
   type PlaceScopeMode,
 } from './placeViewModel.js';
 
-const LazyEntityEditDrawer = lazy(async () => ({
+const LazyEntityEditDrawer = lazyImport(async () => ({
   default: (await import('../../components/wiki/EntityEditDrawer.js')).EntityEditDrawer,
 }));
-const LazyRevisionHistoryPanel = lazy(async () => ({
+const LazyRevisionHistoryPanel = lazyImport(async () => ({
   default: (await import('../../components/wiki/RevisionHistoryPanel.js')).RevisionHistoryPanel,
 }));
-const LazyTalkPanel = lazy(async () => ({
+const LazyTalkPanel = lazyImport(async () => ({
   default: (await import('../../components/wiki/TalkPanel.js')).TalkPanel,
 }));
-const LazyWikiActionBar = lazy(async () => ({
+const LazyWikiActionBar = lazyImport(async () => ({
   default: (await import('../../components/wiki/WikiActionBar.js')).WikiActionBar,
 }));
 

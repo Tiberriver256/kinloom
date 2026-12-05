@@ -733,12 +733,11 @@ describe('PersonPage biography narratives and plain-English copy', () => {
     act(() => {
       addParentBtn?.click();
     });
-    await vi.waitFor(() => {
-      expect(
-        editorRender.container.querySelector('dialog[aria-label="Add parent of Stephen Barton"]')
-      ).not.toBeNull();
-    });
-    const dialog = editorRender.container.querySelector('dialog[aria-label="Add parent of Stephen Barton"]');
+    const dialog = await waitForLazySelector(
+      editorRender.container,
+      'dialog[aria-label="Add parent of Stephen Barton"]'
+    );
+    expect(dialog).not.toBeNull();
     expect(dialog?.textContent).toContain('Create new person');
     expect(dialog?.textContent).toContain('Link existing person');
 
@@ -782,11 +781,9 @@ describe('PersonPage biography narratives and plain-English copy', () => {
     act(() => {
       addPersonBtn?.click();
     });
-    await vi.waitFor(() => {
-      expect(
-        editorTree.container.querySelector('dialog[aria-label="Add to the Family Archive"]')
-      ).not.toBeNull();
-    });
+    expect(
+      await waitForLazySelector(editorTree.container, 'dialog[aria-label="Add to the Family Archive"]')
+    ).not.toBeNull();
 
     editorTree.unmount();
   });

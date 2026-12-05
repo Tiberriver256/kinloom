@@ -1,6 +1,17 @@
-import { afterEach, vi } from 'vitest';
+import { afterAll, afterEach, vi } from 'vitest';
 
 const ORIGINAL_FETCH = globalThis.fetch;
+const PENDING_DYNAMIC_IMPORTS_KEY = Symbol.for('kinloom.pendingDynamicImports');
+
+async function flushPendingDynamicImports() {
+  const pending = globalThis[PENDING_DYNAMIC_IMPORTS_KEY];
+  if (!(pending instanceof Set)) {
+    return;
+  }
+  while (pending.size > 0) {
+    await Promise.allSettled([...pending]);
+  }
+}
 
 /**
  * Install noise-free stubs for jsdom unimplemented media/canvas/scroll APIs
@@ -92,7 +103,8 @@ const SNAPSHOTS = [
     : null,
 ].filter(Boolean);
 
-afterEach(() => {
+afterEach(async () => {
+  await flushPendingDynamicImports();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
@@ -142,4 +154,9 @@ afterEach(() => {
     document.body.innerHTML = '';
     document.title = '';
   }
+  await flushPendingDynamicImports();
+});
+
+afterAll(async () => {
+  await flushPendingDynamicImports();
 });

@@ -1,8 +1,9 @@
 import type React from 'react';
-import { lazy, Suspense, useMemo, useRef, useState } from 'react';
+import { Suspense, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import canvasSurfaceStyles from '../components/CanvasSurfacePrimitives.module.css';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
+import { lazyImport } from '../components/lazyImport.js';
 import { TreeFocusDrawer } from '../components/tree/TreeFocusDrawer.js';
 import { TreeToolbar } from '../components/tree/TreeToolbar.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
@@ -19,13 +20,15 @@ import { useTreeDerivedModel } from './tree/useTreeDerivedModel.js';
 import { useTreePageActions } from './tree/useTreePageActions.js';
 import { useTreeViewportTransform } from './tree/useTreeViewportTransform.js';
 
-const ArchivalWallPrintModal = lazy(() =>
-  import('../components/ArchivalWallPrintModal.js').then((m) => ({ default: m.ArchivalWallPrintModal }))
-);
+const ArchivalWallPrintModal = lazyImport(async () => {
+  const m = await import('../components/ArchivalWallPrintModal.js');
+  return { default: m.ArchivalWallPrintModal };
+});
 
-const CreateEntityModal = lazy(() =>
-  import('../components/wiki/CreateEntityModal.js').then((m) => ({ default: m.CreateEntityModal }))
-);
+const CreateEntityModal = lazyImport(async () => {
+  const m = await import('../components/wiki/CreateEntityModal.js');
+  return { default: m.CreateEntityModal };
+});
 
 export const TreePage: React.FC = () => {
   const { siteConfig, baseUrl, bundle, placesById, capabilities, loading } = useArchiveData();

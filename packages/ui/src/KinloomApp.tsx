@@ -1,6 +1,6 @@
 import type { ArchiveBundle, ArchiveDataSource, KinloomSiteConfig, ReadingsBundle } from '@kinloom/core';
 import type React from 'react';
-import { lazy, Suspense, useEffect, useRef } from 'react';
+import { Suspense, useEffect, useRef } from 'react';
 import {
   BrowserRouter,
   MemoryRouter,
@@ -15,6 +15,7 @@ import { AppErrorBoundary } from './components/AppErrorBoundary.js';
 import statusShellStyles from './components/ArchiveStatusShell.module.css';
 import { BlankScreenWatchdog } from './components/BlankScreenWatchdog.js';
 import { ExplorerTopBar } from './components/ExplorerTopBar.js';
+import { lazyImport } from './components/lazyImport.js';
 import { ScrollMemory } from './components/ScrollMemory.js';
 import { AuthStatusBanner } from './components/wiki/AuthStatusBanner.js';
 import { parseInviteRoutePath } from './components/wiki/authErrorCopy.js';
@@ -32,72 +33,72 @@ import { PluginSlot, useKinloomPlugins } from './plugins/PluginContext.js';
 import type { KinloomUiPlugin } from './plugins/types.js';
 import layoutStyles from './styles/Layout.module.css';
 
-const AdminPage = lazy(async () => {
+const AdminPage = lazyImport(async () => {
   const module = await import('./pages/AdminPage.js');
   return { default: module.AdminPage };
 });
-const AiAssistantsPage = lazy(async () => {
+const AiAssistantsPage = lazyImport(async () => {
   const module = await import('./pages/AiAssistantsPage.js');
   return { default: module.AiAssistantsPage };
 });
-const EvidencePage = lazy(async () => {
+const EvidencePage = lazyImport(async () => {
   const module = await import('./pages/EvidencePage.js');
   return { default: module.EvidencePage };
 });
-const KinshipPage = lazy(async () => {
+const KinshipPage = lazyImport(async () => {
   const module = await import('./pages/KinshipPage.js');
   return { default: module.KinshipPage };
 });
-const MapPage = lazy(async () => {
+const MapPage = lazyImport(async () => {
   const module = await import('./pages/MapPage.js');
   return { default: module.MapPage };
 });
-const PersonPage = lazy(async () => {
+const PersonPage = lazyImport(async () => {
   const module = await import('./pages/PersonPage.js');
   return { default: module.PersonPage };
 });
-const PlacePage = lazy(async () => {
+const PlacePage = lazyImport(async () => {
   const module = await import('./pages/PlacePage.js');
   return { default: module.PlacePage };
 });
-const PlacesIndexPage = lazy(async () => {
+const PlacesIndexPage = lazyImport(async () => {
   const module = await import('./pages/PlacesIndexPage.js');
   return { default: module.PlacesIndexPage };
 });
-const RecentChangesPage = lazy(async () => {
+const RecentChangesPage = lazyImport(async () => {
   const module = await import('./pages/RecentChangesPage.js');
   return { default: module.RecentChangesPage };
 });
-const TimePage = lazy(async () => {
+const TimePage = lazyImport(async () => {
   const module = await import('./pages/TimePage.js');
   return { default: module.TimePage };
 });
-const TreePage = lazy(async () => {
+const TreePage = lazyImport(async () => {
   const module = await import('./pages/TreePage.js');
   return { default: module.TreePage };
 });
 const loadGlobalSearchModal = () => import('./components/GlobalSearchModal.js');
-const LazyGlobalSearchModal = lazy(async () => {
+const LazyGlobalSearchModal = lazyImport(async () => {
   const module = await loadGlobalSearchModal();
   return { default: module.GlobalSearchModal };
 });
-const LazyPrivateArchiveGate = lazy(async () => {
+const LazyPrivateArchiveGate = lazyImport(async () => {
   const module = await import('./components/wiki/PrivateArchiveGate.js');
   return { default: module.PrivateArchiveGate };
 });
-const LazySourceReaderDrawer = lazy(async () => {
+const LazySourceReaderDrawer = lazyImport(async () => {
   const module = await import('./components/SourceReaderDrawer.js');
   return { default: module.SourceReaderDrawer };
 });
-const LazySourceInspectorDrawer = lazy(async () => {
+const LazySourceInspectorDrawer = lazyImport(async () => {
   const module = await import('./components/SourceInspectorDrawer.js');
   return { default: module.SourceInspectorDrawer };
 });
-const LazyKeyboardShortcutsDialog = lazy(async () => {
+const LazyKeyboardShortcutsDialog = lazyImport(async () => {
   const module = await import('./components/GuideOverlays.js');
   return { default: module.KeyboardShortcutsDialog };
 });
-const LazyTutorialModal = lazy(async () => {
+const LazyTutorialModal = lazyImport(async () => {
   const module = await import('./components/tutorials/TutorialModal.js');
   return { default: module.TutorialModal };
 });

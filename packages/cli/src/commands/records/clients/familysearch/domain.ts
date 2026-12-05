@@ -2068,6 +2068,7 @@ export function normalizePersonResponse(
 
   return {
     ok: true,
+    id: targetPid,
     pid: targetPid,
     name: extractPersonName(target),
     gender: extractPersonGender(target),
@@ -5125,6 +5126,7 @@ export function normalizeServicePersonResponse(
 
   return {
     ok: true,
+    id: targetPid,
     pid: targetPid,
     name: extractServicePersonName(personNode),
     gender: normalizeGenderLabel(personNode['gender'] ?? details['gender']),

@@ -491,8 +491,18 @@ export class InMemoryWeeklyDigestStore implements WeeklyDigestStore {
     this.cronState = { ...state };
   }
 
-  async purgeOldDeliveries(_olderThanIso: string): Promise<number> {
-    return 0;
+  async purgeOldDeliveries(olderThanIso: string): Promise<number> {
+    let purged = 0;
+    for (const [runId, run] of this.runs.entries()) {
+      if (run.completed_at !== null && run.completed_at < olderThanIso) {
+        const delMap = this.deliveries.get(runId);
+        if (delMap) {
+          purged += delMap.size;
+          delMap.clear();
+        }
+      }
+    }
+    return purged;
   }
 }
 
@@ -763,7 +773,7 @@ export class SqlWeeklyDigestStore implements WeeklyDigestStore {
       return { created: true };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes('idx_plugin_weekly_digest_runs_scheduled_week')) {
+      if (msg.includes('idx_plugin_weekly_digest_runs_scheduled_week') || msg.includes('week_key')) {
         return { created: false, reason: 'WEEK_ALREADY_SENT' };
       }
       if (msg.includes('UNIQUE constraint failed') || msg.includes('single_active_run')) {

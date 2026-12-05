@@ -15266,3 +15266,124 @@ describe('Between-Wave Pass #13: 9-digit DGS padding, HTTP 410 NOT_FOUND, downlo
     );
   });
 });
+
+describe('Between-Wave Pass #14: dossier.person id consistency, catalog --subject alias, and search exact-flag docs', () => {
+  it('exposes consistent id and pid on person and dossier.person across GEDCOM X and service normalizers', async () => {
+    const gedcomxPerson = normalizePersonResponse(PERSON_DECEASED_FIXTURE, 'KWC1-234', 'production', 'oauth');
+    expect(gedcomxPerson.id).toBe('KWC1-234');
+    expect(gedcomxPerson.pid).toBe('KWC1-234');
+
+    const servicePerson = normalizeServicePersonResponse(
+      {
+        data: {
+          person: {
+            id: 'KWC1-234',
+            name: 'Alden Mercer',
+            gender: 'Male',
+            living: false,
+            lifespan: '1850-1920',
+          },
+        },
+      },
+      'KWC1-234',
+      'production',
+      'browser'
+    );
+    expect(servicePerson.id).toBe('KWC1-234');
+    expect(servicePerson.pid).toBe('KWC1-234');
+
+    const env: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: makeTempDir('kinloom-fs-p14-dossier-'),
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'synthetic-p14-token',
+    };
+    const fetchHandler = (url: string): Response => {
+      if (url.includes('/platform/tree/persons/KWC1-234/sources')) {
+        return new Response(JSON.stringify({ sourceDescriptions: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/x-gedcomx-v1+json' },
+        });
+      }
+      if (url.includes('/platform/tree/persons/KWC1-234/memories')) {
+        return new Response(null, { status: 204 });
+      }
+      if (url.includes('/platform/tree/ancestry')) {
+        return new Response(JSON.stringify({ persons: [PERSON_DECEASED_FIXTURE.persons[0]] }), {
+          status: 200,
+          headers: { 'content-type': 'application/x-gedcomx-v1+json' },
+        });
+      }
+      if (url.includes('/platform/tree/persons/KWC1-234')) {
+        return new Response(JSON.stringify(PERSON_DECEASED_FIXTURE), {
+          status: 200,
+          headers: { 'content-type': 'application/x-gedcomx-v1+json' },
+        });
+      }
+      return new Response('Not Found', { status: 404 });
+    };
+
+    const dossierCap = makeTestContext({ env, fetchHandler });
+    const dossierRes = await runFamilySearchCommand(['dossier', 'KWC1-234', '--json'], dossierCap.ctx);
+    expect(dossierRes.exitCode, dossierCap.stderr.join('\n')).toBe(0);
+    const dossierJson = JSON.parse(dossierCap.stdout.join('\n')) as {
+      readonly pid: string;
+      readonly person: { readonly id: string; readonly pid: string; readonly name: string } | null;
+    };
+    expect(dossierJson.pid).toBe('KWC1-234');
+    expect(dossierJson.person).toMatchObject({
+      id: 'KWC1-234',
+      pid: 'KWC1-234',
+    });
+  });
+
+  it('supports --subject as an alias for --query on catalog and documents it in help and guide', async () => {
+    const env: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: makeTempDir('kinloom-fs-p14-catalog-'),
+    };
+    const capturedUrls: string[] = [];
+    const fetchHandler = (url: string): Response => {
+      capturedUrls.push(url);
+      return new Response(JSON.stringify(CATALOG_FIXTURE), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+
+    const subjectCap = makeTestContext({ env, fetchHandler });
+    const subjectRes = await runFamilySearchCommand(
+      ['catalog', '--subject', 'Vital records', '--place', 'Springfield, Illinois', '--json'],
+      subjectCap.ctx
+    );
+    expect(subjectRes.exitCode, subjectCap.stderr.join('\n')).toBe(0);
+    expect(capturedUrls).toHaveLength(1);
+    const catalogUrl = new URL(capturedUrls[0] ?? 'https://example.invalid');
+    expect(catalogUrl.searchParams.get('q.keywords')).toContain('Vital records');
+    expect(JSON.parse(subjectCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      mode: 'catalog',
+      returned: 1,
+    });
+
+    const helpCap = makeTestContext({ env });
+    expect((await runFamilySearchCommand(['catalog', '--help'], helpCap.ctx)).exitCode).toBe(0);
+    expect(helpCap.stdout.join('\n')).toContain('--subject');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('--subject');
+
+    const emptyCap = makeTestContext({ env });
+    const emptyRes = await runFamilySearchCommand(['catalog', '--json'], emptyCap.ctx);
+    expect(emptyRes.exitCode).toBe(2);
+    expect(emptyCap.stdout.join('\n')).toContain('--subject');
+  });
+
+  it('documents --exact-place indexed locality sensitivity and --given-name middle-initial behavior in help and guide', async () => {
+    const env: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: makeTempDir('kinloom-fs-p14-search-docs-'),
+    };
+    const helpCap = makeTestContext({ env });
+    expect((await runFamilySearchCommand(['search', '--help'], helpCap.ctx)).exitCode).toBe(0);
+    const helpOut = helpCap.stdout.join('\n');
+    expect(helpOut).toContain('exact indexed locality string');
+    expect(helpOut).toContain('single-letter middle initials');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('exact indexed locality string');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('single-letter middle initials');
+  });
+});

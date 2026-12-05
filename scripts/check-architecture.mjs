@@ -679,6 +679,27 @@ for (const file of packageFiles) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Invariant 8: All UI React.lazy() calls must use lazyImport() so jsdom teardown
+// drains unsettled dynamic imports before closing the shared test environment
+// ---------------------------------------------------------------------------
+for (const file of packageFiles) {
+  if (!file.startsWith('packages/ui/src/') || file === 'packages/ui/src/components/lazyImport.ts') {
+    continue;
+  }
+  const masked = maskSource(sourceCache.get(file), { blankStrings: true });
+  const rawLazyRe = /\b(?:React\.)?lazy\s*\(/g;
+  let m;
+  while ((m = rawLazyRe.exec(masked)) !== null) {
+    addViolation(
+      'tracked-ui-lazy-import',
+      file,
+      lineNumberAt(masked, m.index),
+      'UI modules must use `lazyImport(...)` from `components/lazyImport.js` instead of raw `React.lazy(...)` so jsdom teardown drains in-flight imports.'
+    );
+  }
+}
+
 if (violations.length > 0) {
   console.error(`Architecture check FAILED with ${violations.length} violation(s):\n`);
   for (const v of violations) {
@@ -690,5 +711,5 @@ if (violations.length > 0) {
 console.log(
   `Architecture check PASSED (0 violations across ${allCheckedFiles.length} non-test TS/TSX files: ` +
     `0 runtime cycles, 0 type cycles, 0 dynamic-import cycles, 0 reverse-layer/adapter/cross-page-CSS/atom-drawer-CSS imports, ` +
-    `0 raw UI /api/ fetch or sendBeacon calls, 0 pure-UI leaks, 0 escape hatches, 0 eager record-client imports, 0 ambient Date in privacy).`
+    `0 raw UI /api/ fetch or sendBeacon calls, 0 pure-UI leaks, 0 escape hatches, 0 eager record-client imports, 0 ambient Date in privacy, 0 untracked UI React.lazy calls).`
 );

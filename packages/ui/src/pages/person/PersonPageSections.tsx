@@ -10,10 +10,11 @@ import type {
   SourceRecord,
 } from '@kinloom/core';
 import type React from 'react';
-import { lazy, Suspense } from 'react';
+import { Suspense } from 'react';
 import { Link } from 'react-router-dom';
 import { ExplorerTopBar } from '../../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../../components/KinloomFooter.js';
+import { lazyImport } from '../../components/lazyImport.js';
 import type { RelativeCreateContext } from '../../components/wiki/CreateEntityModal.js';
 import type { EntityEditDrawerSection } from '../../components/wiki/EntityEditDrawer.js';
 import type { WikiEntityTab } from '../../components/wiki/WikiActionBar.js';
@@ -28,22 +29,22 @@ import { PersonMediaSection } from './PersonMediaSection.js';
 import { PersonNarrativesSection } from './PersonNarrativesSection.js';
 import { buildPersonEditInitialData, type TimelineScrubberTick } from './personViewModel.js';
 
-const LazyCreateEntityModal = lazy(async () => ({
+const LazyCreateEntityModal = lazyImport(async () => ({
   default: (await import('../../components/wiki/CreateEntityModal.js')).CreateEntityModal,
 }));
-const LazyEntityEditDrawer = lazy(async () => ({
+const LazyEntityEditDrawer = lazyImport(async () => ({
   default: (await import('../../components/wiki/EntityEditDrawer.js')).EntityEditDrawer,
 }));
-const LazyMediaUploaderModal = lazy(async () => ({
+const LazyMediaUploaderModal = lazyImport(async () => ({
   default: (await import('../../components/wiki/MediaUploaderModal.js')).MediaUploaderModal,
 }));
-const LazyRevisionHistoryPanel = lazy(async () => ({
+const LazyRevisionHistoryPanel = lazyImport(async () => ({
   default: (await import('../../components/wiki/RevisionHistoryPanel.js')).RevisionHistoryPanel,
 }));
-const LazyTalkPanel = lazy(async () => ({
+const LazyTalkPanel = lazyImport(async () => ({
   default: (await import('../../components/wiki/TalkPanel.js')).TalkPanel,
 }));
-const LazyWikiActionBar = lazy(async () => ({
+const LazyWikiActionBar = lazyImport(async () => ({
   default: (await import('../../components/wiki/WikiActionBar.js')).WikiActionBar,
 }));
 

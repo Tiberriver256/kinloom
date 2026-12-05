@@ -697,6 +697,13 @@ describe('Map, Tree, TopBar, Context, Telemetry, NarrativeAudio, and Pages behav
     act(() => {
       signInToEditBtn?.click();
     });
+    await act(async () => {
+      const deadline = Date.now() + 2000;
+      while (Date.now() < deadline && !inviteContainer.querySelector('dialog[open]')) {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      }
+    });
+    expect(inviteContainer.querySelector('dialog[open]')).not.toBeNull();
     const archiveMenuBtn = inviteContainer.querySelector<HTMLButtonElement>(
       'button[aria-label="Archive menu"]'
     );

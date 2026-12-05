@@ -1,9 +1,10 @@
 import type React from 'react';
-import { lazy, Suspense } from 'react';
+import { Suspense } from 'react';
 import { Link } from 'react-router-dom';
 import atomStyles from '../../components/Atoms.module.css';
 import { ExplorerTopBar } from '../../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../../components/KinloomFooter.js';
+import { lazyImport } from '../../components/lazyImport.js';
 import { cx } from '../../lib/cx.js';
 import controlStyles from '../../styles/Controls.module.css';
 import layoutStyles from '../../styles/Layout.module.css';
@@ -11,7 +12,7 @@ import navStyles from './AdminNavShell.module.css';
 import type { AdminSectionTabId } from './AdminSettingsShell.js';
 import { ADMIN_TABS } from './useAdminNavigation.js';
 
-const LazySignInModal = lazy(async () => {
+const LazySignInModal = lazyImport(async () => {
   const module = await import('../../components/wiki/SignInModal.js');
   return { default: module.SignInModal };
 });

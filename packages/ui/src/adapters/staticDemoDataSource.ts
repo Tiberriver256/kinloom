@@ -13,6 +13,7 @@ import {
   tryValidateMediaChecklistItems,
   tryValidateReadingsBundle,
 } from '@kinloom/core';
+import { trackedImport } from '../lib/trackedImport.js';
 
 declare global {
   var __KINLOOM_ARCHIVE_PROMISE__: Promise<Response> | null | undefined;
@@ -83,7 +84,7 @@ export class StaticDemoDataSource implements ArchiveDataSource {
         notModified: false,
       };
     }
-    const { ArchiveBundleSchema } = await import('@kinloom/core/schemas/bundle-lazy');
+    const { ArchiveBundleSchema } = await trackedImport(() => import('@kinloom/core/schemas/bundle-lazy'));
     const bundle = ArchiveBundleSchema.parse(raw);
     return {
       bundle,
@@ -105,7 +106,7 @@ export class StaticDemoDataSource implements ArchiveDataSource {
     if (fast !== null) {
       return fast;
     }
-    const { ReadingsBundleSchema } = await import('@kinloom/core/schemas/bundle-lazy');
+    const { ReadingsBundleSchema } = await trackedImport(() => import('@kinloom/core/schemas/bundle-lazy'));
     return ReadingsBundleSchema.parse(raw);
   }
 
@@ -132,7 +133,9 @@ export class StaticDemoDataSource implements ArchiveDataSource {
     if (fast !== null) {
       return fast;
     }
-    const { MediaChecklistItemSchema } = await import('@kinloom/core/schemas/bundle-lazy');
+    const { MediaChecklistItemSchema } = await trackedImport(
+      () => import('@kinloom/core/schemas/bundle-lazy')
+    );
     return raw.items.map((item) => MediaChecklistItemSchema.parse(item));
   }
 

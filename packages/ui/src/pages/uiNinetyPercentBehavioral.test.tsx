@@ -282,6 +282,24 @@ async function flushUi(): Promise<void> {
   });
 }
 
+async function waitForLazySelector<T extends Element = Element>(
+  parent: ParentNode,
+  selector: string,
+  timeoutMs = 2000
+): Promise<T | null> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const found = parent.querySelector<T>(selector);
+    if (found) {
+      return found;
+    }
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    });
+  }
+  return parent.querySelector<T>(selector);
+}
+
 function setFieldValue(el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, value: string): void {
   const proto =
     el instanceof HTMLSelectElement
@@ -2357,6 +2375,7 @@ describe('UI >=90% behavioral completion suite across pages, drawers, and machin
         .find((b) => b.textContent?.includes('Sign in to edit'))
         ?.click();
     });
+    expect(await waitForLazySelector(topBarView, 'dialog[open]')).not.toBeNull();
     act(() => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });

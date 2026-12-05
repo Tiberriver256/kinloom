@@ -1,10 +1,11 @@
 import type React from 'react';
-import { lazy, Suspense, useLayoutEffect } from 'react';
+import { Suspense, useLayoutEffect } from 'react';
 import { cx } from '../../lib/cx.js';
+import { lazyImport } from '../lazyImport.js';
 import type { AuthFeedback, AuthUrlError } from './authErrorCopy.js';
 import wikiAuthStyles from './WikiAuth.module.css';
 
-const LazySignInModal = lazy(async () => {
+const LazySignInModal = lazyImport(async () => {
   const module = await import('./SignInModal.js');
   return { default: module.SignInModal };
 });

@@ -1,5 +1,6 @@
-import { lazy, Suspense } from 'react';
+import { Suspense } from 'react';
 import type { WebMcpHostAdapter } from '../browser/webMcpAdapter.js';
+import { lazyImport } from '../components/lazyImport.js';
 import { KINLOOM_UI_VERSION } from '../version.js';
 import type { KinloomUiPlugin, KinloomUiPluginSlotContext } from './types.js';
 import { WebMcpAdminPanel } from './webMcp/WebMcpAdminPanel.js';
@@ -20,7 +21,7 @@ export interface WebMcpUiPluginOptions {
   readonly adapter?: WebMcpHostAdapter;
 }
 
-const LazyWebMcpShellBridge = lazy(async () => {
+const LazyWebMcpShellBridge = lazyImport(async () => {
   const mod = await import('./webMcp/WebMcpShellBridge.js');
   return { default: mod.WebMcpShellBridge };
 });

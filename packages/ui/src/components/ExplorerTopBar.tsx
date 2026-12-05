@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useCallback, useId, useMemo, useState } from 'react';
+import React, { Suspense, useCallback, useId, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useArchiveUi } from '../context/ArchiveUiContext.js';
@@ -6,12 +6,14 @@ import { useOptionalOnboarding } from '../context/OnboardingContext.js';
 import { useThemePreference } from '../hooks/useThemePreference.js';
 import { cx } from '../lib/cx.js';
 import { isPluginNavRouteActive, selectVisiblePluginNavRoutes } from '../lib/pluginNav.js';
+import { trackedImport } from '../lib/trackedImport.js';
 import { KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
 import { AuthSessionActorContext } from '../machines/authSessionMachine.js';
 import { useKinloomPlugins } from '../plugins/PluginContext.js';
 import type { KinloomUiPluginRoute } from '../plugins/types.js';
 import controlStyles from '../styles/Controls.module.css';
 import topBarStyles from './ExplorerTopBar.module.css';
+import { lazyImport } from './lazyImport.js';
 import { TopBarAccountMenu } from './topBar/TopBarAccountMenu.js';
 import { TopBarCenterActions } from './topBar/TopBarCenterActions.js';
 import { TopBarGuideMenu } from './topBar/TopBarGuideMenu.js';
@@ -23,11 +25,11 @@ import {
   useTopBarMenuState,
 } from './topBar/useTopBarController.js';
 
-const LazyShareInviteModal = lazy(async () => {
+const LazyShareInviteModal = lazyImport(async () => {
   const module = await import('./ShareInviteModal.js');
   return { default: module.ShareInviteModal };
 });
-const LazySignInModal = lazy(async () => {
+const LazySignInModal = lazyImport(async () => {
   const module = await import('./wiki/SignInModal.js');
   return { default: module.SignInModal };
 });
@@ -38,7 +40,7 @@ function preloadGlobalSearchModalOnce(): void {
     return;
   }
   globalSearchModalPreloaded = true;
-  void import('./GlobalSearchModal.js');
+  void trackedImport(() => import('./GlobalSearchModal.js'));
 }
 
 function isSearchTriggerTarget(target: EventTarget | null): boolean {

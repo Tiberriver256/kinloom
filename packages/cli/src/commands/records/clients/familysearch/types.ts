@@ -173,6 +173,7 @@ export interface FsSpouseSummary extends FsRelatedPerson {
 
 export interface FsPersonResult {
   readonly ok: true;
+  readonly id: string;
   readonly pid: string;
   readonly name: string;
   readonly gender: string | null;

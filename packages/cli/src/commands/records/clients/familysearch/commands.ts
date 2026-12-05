@@ -396,7 +396,7 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     kind: 'string',
     flags: ['--given', '--given-name'],
     metavar: 'NAME',
-    help: 'Given name filter (with --exact, enforces exact full-given-name equality and drops middle names or initials; use --exact-surname to keep middle-name matches).',
+    help: 'Given name filter (with --exact, enforces exact full-given-name equality and drops middle names or initials; without --exact, noisy collections can match single-letter middle initials, so pair with --exact-relatives or filter hits client-side when needed).',
   },
   {
     key: 'surname',
@@ -518,7 +518,7 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     key: 'exactPlace',
     kind: 'boolean',
     flags: ['--exact-place'],
-    help: 'Require exact place matching on active place filters without touching q.givenName.exact (sets q.anyPlace.exact=on, q.residenceLikePlace.exact=on, q.birthLikePlace.exact=on, and/or q.deathLikePlace.exact=on plus m.queryRequireDefault=on).',
+    help: 'Require exact place matching on active place filters without touching q.givenName.exact (sets q.anyPlace.exact=on, q.residenceLikePlace.exact=on, q.birthLikePlace.exact=on, and/or q.deathLikePlace.exact=on plus m.queryRequireDefault=on). Matches FamilySearch indexed locality strings verbatim, so township variants such as "Springfield Township" vs "Springfield" can return 0 hits.',
   },
   {
     key: 'exactRelatives',
@@ -593,7 +593,13 @@ const CATALOG_OPTIONS: readonly OptionSpec[] = [
     metavar: 'ID_OR_URL',
     help: 'Fetch one FamilySearch catalog item by numeric ID (for example, 513294), koha:<ID>, or /search/catalog/<ID> URL to inspect film_numbers, dgs_numbers, and film notes.',
   },
-  { key: 'query', kind: 'string', flags: ['--query', '-q'], metavar: 'TEXT', help: 'Free-text query.' },
+  {
+    key: 'query',
+    kind: 'string',
+    flags: ['--query', '-q', '--subject'],
+    metavar: 'TEXT',
+    help: 'Free-text or subject query (--subject is an alias for --query).',
+  },
   { key: 'place', kind: 'string', flags: ['--place'], metavar: 'PLACE', help: 'Locality or place filter.' },
   { key: 'surname', kind: 'string', flags: ['--surname'], metavar: 'NAME', help: 'Surname filter.' },
   { key: 'author', kind: 'string', flags: ['--author'], metavar: 'NAME', help: 'Author filter.' },
@@ -755,6 +761,7 @@ const OPTION_SYNONYM_MAP: Readonly<Record<string, readonly string[]>> = {
   text: ['--query'],
   keywords: ['--query'],
   keyword: ['--query'],
+  subjects: ['--subject', '--query'],
   'media-type': ['--type'],
   kind: ['--type'],
   category: ['--type'],
@@ -2225,6 +2232,8 @@ export async function runSearchSubcommand(
           notes: [
             'Records scope (--scope records) filter behavior:',
             '  --exact sets .exact=on on active filters and m.queryRequireDefault=on so given-name, surname, date, place, and relationship filters act as strict required matches. Because q.givenName.exact=on drops middle names and initials, use --exact-surname, --exact-year, --exact-place, and/or --exact-relatives instead to enforce exact surname, date, place, or parent/spouse matching while keeping middle-name variations.',
+            '  --exact-place requires matching the exact indexed locality string in FamilySearch (for example, "Springfield Township" vs "Springfield" can return 0 hits under --exact-place); omit --exact-place when township or county wording varies.',
+            '  --given (--given-name) without --exact can match single-letter middle initials in noisy collections; combine with --exact-relatives or filter returned hits client-side when needed.',
             '  --event-year sends q.anyDate.from and q.anyDate.to. Without --exact or --exact-year, hr/v2/personas treats date filters as fuzzy relevance boosts; with --exact or --exact-year it hard-filters any indexed date on any person in the record.',
             '  --father-given (--father-given-name), --father-surname, --mother-given (--mother-given-name), --mother-surname, --spouse-given (--spouse-given-name), and --spouse-surname map to q.fatherGivenName, q.fatherSurname, q.motherGivenName, q.motherSurname, q.spouseGivenName, and q.spouseSurname.',
             '  --collection (f.collectionId in web_url, q.collectionId on API) and --country (f.recordCountry) hard-filter the corpus; inspect hit.collection_title to verify the matched collection. Partner-restricted collections may limit search hits even when direct record <ARK> lookup succeeds.',
@@ -2586,7 +2595,7 @@ export async function runCatalogSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch catalog [--id ID_OR_URL] [--query TEXT] [--place PLACE] [--surname NAME] [--author NAME] [--wiki] [--limit N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+            'kinloom familysearch catalog [--id ID_OR_URL] [--query|--subject TEXT] [--place PLACE] [--surname NAME] [--author NAME] [--wiki] [--limit N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
           summary:
             'Search the FamilySearch Catalog or Research Wiki (--wiki), or inspect one catalog item by --id.',
           options: CATALOG_OPTIONS,
@@ -2648,7 +2657,7 @@ export async function runCatalogSubcommand(
 
   if (!params.query && !params.place && !params.surname && !params.author) {
     throw new CliValidationError(
-      'Missing catalog search criteria. Provide --id or at least one of --query, --place, --surname, or --author.'
+      'Missing catalog search criteria. Provide --id or at least one of --query (--subject), --place, --surname, or --author.'
     );
   }
 

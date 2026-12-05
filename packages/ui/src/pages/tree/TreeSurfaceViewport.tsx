@@ -1,7 +1,8 @@
 import type { Person } from '@kinloom/core';
 import type React from 'react';
-import { lazy, Suspense } from 'react';
+import { Suspense } from 'react';
 import { EmptyStateNotice } from '../../components/Atoms.js';
+import { lazyImport } from '../../components/lazyImport.js';
 import { TreeOrthogonalCanvas } from '../../components/tree/TreeOrthogonalCanvas.js';
 import type { OnboardingContextValue } from '../../context/OnboardingContext.js';
 import type {
@@ -18,11 +19,11 @@ import { TreeMinimap } from './TreeMinimap.js';
 import { TreeZoomControls } from './TreeZoomControls.js';
 import type { useTreeViewportTransform } from './useTreeViewportTransform.js';
 
-const LazyTreePedigreeRoll = lazy(async () => {
+const LazyTreePedigreeRoll = lazyImport(async () => {
   const module = await import('../../components/tree/TreePedigreeRoll.js');
   return { default: module.TreePedigreeRoll };
 });
-const LazyTreeKinshipLoom = lazy(async () => {
+const LazyTreeKinshipLoom = lazyImport(async () => {
   const module = await import('../../components/tree/TreeKinshipLoom.js');
   return { default: module.TreeKinshipLoom };
 });

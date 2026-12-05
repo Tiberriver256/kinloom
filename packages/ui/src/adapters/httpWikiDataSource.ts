@@ -34,6 +34,7 @@ import {
   tryValidateMediaChecklistItems,
   tryValidateReadingsBundle,
 } from '@kinloom/core';
+import { trackedImport } from '../lib/trackedImport.js';
 import { createHttpAdminDataSource } from './httpWiki/adminClient.js';
 import {
   ApiClientError,
@@ -165,7 +166,9 @@ export class HttpWikiDataSource implements ArchiveDataSource {
     let bundle = tryValidateArchiveBundle(raw);
     if (bundle === null) {
       try {
-        const { ArchiveBundleSchema } = await import('@kinloom/core/schemas/bundle-lazy');
+        const { ArchiveBundleSchema } = await trackedImport(
+          () => import('@kinloom/core/schemas/bundle-lazy')
+        );
         bundle = ArchiveBundleSchema.parse(raw);
       } catch (err) {
         throw new ApiClientError(
@@ -204,7 +207,7 @@ export class HttpWikiDataSource implements ArchiveDataSource {
       if (fast !== null) {
         return fast;
       }
-      const { ReadingsBundleSchema } = await import('@kinloom/core/schemas/bundle-lazy');
+      const { ReadingsBundleSchema } = await trackedImport(() => import('@kinloom/core/schemas/bundle-lazy'));
       return ReadingsBundleSchema.parse(raw);
     } catch (err) {
       throw new ApiClientError(
@@ -255,7 +258,9 @@ export class HttpWikiDataSource implements ArchiveDataSource {
       return fast;
     }
     try {
-      const { MediaChecklistItemSchema } = await import('@kinloom/core/schemas/bundle-lazy');
+      const { MediaChecklistItemSchema } = await trackedImport(
+        () => import('@kinloom/core/schemas/bundle-lazy')
+      );
       return raw.items.map((item) => MediaChecklistItemSchema.parse(item));
     } catch (err) {
       throw new ApiClientError(
