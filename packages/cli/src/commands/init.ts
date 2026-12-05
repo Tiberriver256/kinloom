@@ -296,11 +296,18 @@ function renderWranglerJsonc(branchId: string): string {
   "vars": {
     "ARCHIVE_MODE": "private"
   },
-  // Hourly cron trigger for automatic maintenance-window self-updates.
-  // Exits immediately outside the UTC maintenance window configured in /admin.
+  // Hourly cron trigger for automatic maintenance-window self-updates and scheduled plugins (e.g. weekly digest).
+  // Exits immediately outside the UTC maintenance window configured in /admin when no scheduled plugin is active.
   "triggers": {
     "crons": ["0 * * * *"]
   },
+  // Optional Cloudflare Email Service binding for magic links and owner-only digest tests.
+  // For multi-recipient weekly family digests, configure Resend (RESEND_API_KEY) in /admin -> Plugins.
+  // "send_email": [
+  //   {
+  //     "name": "SEND_EMAIL"
+  //   }
+  // ],
   // Optional Cloudflare Workers Observability (off by default).
   // Uncomment to collect structured JSON logs from createWorkersObservabilityPlugin().
   // "observability": {

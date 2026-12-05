@@ -170,6 +170,47 @@ export async function runD1PluginMigrations(
 }
 
 /**
+ * Creates a lazy, per-isolate idempotent plugin migration runner memoized by `WeakSet<D1Database>`
+ * with in-flight promise coalescing so concurrent cold-start requests never race on `plugin_migrations`.
+ */
+export function createLazyD1PluginMigrator(): (
+  db: D1Database,
+  plugins: readonly Pick<KinloomServerPlugin, 'id' | 'databaseNamespace' | 'migrations'>[],
+  clock: Clock
+) => Promise<boolean> {
+  const migratedDbs = new WeakSet<D1Database>();
+  const inFlightByDb = new WeakMap<D1Database, Promise<boolean>>();
+
+  return async function ensureD1PluginMigrations(db, plugins, clock): Promise<boolean> {
+    if (migratedDbs.has(db)) {
+      return false;
+    }
+    const pluginsWithMigrations = plugins.filter(
+      (plugin) =>
+        Boolean(plugin.databaseNamespace) && Array.isArray(plugin.migrations) && plugin.migrations.length > 0
+    );
+    if (pluginsWithMigrations.length === 0) {
+      migratedDbs.add(db);
+      return false;
+    }
+    const existing = inFlightByDb.get(db);
+    if (existing) {
+      return existing;
+    }
+    const runPromise = runD1PluginMigrations(db, pluginsWithMigrations, clock)
+      .then(() => {
+        migratedDbs.add(db);
+        return true;
+      })
+      .finally(() => {
+        inFlightByDb.delete(db);
+      });
+    inFlightByDb.set(db, runPromise);
+    return runPromise;
+  };
+}
+
+/**
  * Convenience factory creating a Cloudflare D1-backed SqlRecipesRepository
  * confined strictly to the `plugin_recipes_*` namespace.
  */

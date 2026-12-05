@@ -195,7 +195,11 @@ describe('selfHostedEntry, runtimeConfigStore, and legacy D1 checkpoint fallback
     expect(persistedJson.siteConfig.wiki?.allowTalk).toBe(false);
     expect(persistedJson.mode).toBe('private');
     expect(persistedJson.authenticated).toBe(false);
-    expect(persistedJson.enabledServerPlugins).toEqual([BOOK_PUBLISHING_PLUGIN_ID, PRONUNCIATION_PLUGIN_ID]);
+    expect(persistedJson.enabledServerPlugins).toEqual([
+      BOOK_PUBLISHING_PLUGIN_ID,
+      PRONUNCIATION_PLUGIN_ID,
+      MCP_SERVER_PLUGIN_ID,
+    ]);
 
     // When siteConfig.plugins contains only unknown names, falls back to all BUILTIN_SERVER_PLUGIN_IDS
     await persistSiteRuntimeConfig(dbPersisted, {
@@ -302,7 +306,7 @@ describe('selfHostedEntry, runtimeConfigStore, and legacy D1 checkpoint fallback
     );
     expect(explicitEnvRes.status).toBe(200);
     const explicitEnvJson = (await explicitEnvRes.json()) as { enabledServerPlugins: string[] };
-    expect(explicitEnvJson.enabledServerPlugins).toEqual([PRONUNCIATION_PLUGIN_ID]);
+    expect(explicitEnvJson.enabledServerPlugins).toEqual([PRONUNCIATION_PLUGIN_ID, MCP_SERVER_PLUGIN_ID]);
   });
 
   it('persists, parses, and heals runtimeConfigStore edge cases cleanly', async () => {

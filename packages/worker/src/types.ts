@@ -167,6 +167,8 @@ export interface KinloomWorkerEnv {
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
   EMAIL_FROM?: string;
+  RESEND_API_KEY?: string;
+  RESEND_WEBHOOK_SECRET?: string;
   ARCHIVE_MODE?: 'public' | 'private';
   GEMINI_API_KEY?: string;
   GEMINI_TTS_MODEL?: string;

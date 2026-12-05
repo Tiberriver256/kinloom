@@ -13,9 +13,12 @@ import {
 import {
   BOOK_PUBLISHING_PLUGIN_ID,
   createKinloomServer,
+  createPluginSigningKeyDeriver,
   GoogleOAuthProvider,
+  hasScheduledPlugins,
   KinloomHttpError,
   type KinloomServerPlugin,
+  type KinloomServerPorts,
   MCP_SERVER_PLUGIN_ID,
   OPEN_FINANCE_PLUGIN_ID,
   PAGE_VISIT_STATS_PLUGIN_ID,
@@ -23,6 +26,7 @@ import {
   PRONUNCIATION_PLUGIN_ID,
   RECIPES_PLUGIN_ID,
   RecentErrorRingBuffer,
+  runPluginScheduledHooks,
   type SiteUpdatePort,
   SiteUpdateService,
   SystemClock,
@@ -45,7 +49,7 @@ import {
 } from './adapters/d1/runtimeConfigStore.js';
 import { probeD1SchemaMigrationLevel } from './adapters/d1/schemaProbe.js';
 import { D1PageVisitStatsStore } from './adapters/d1PageVisitStatsStore.js';
-import { D1PluginDatabaseFactory } from './adapters/d1PluginDatabase.js';
+import { createLazyD1PluginMigrator, D1PluginDatabaseFactory } from './adapters/d1PluginDatabase.js';
 import { D1PluginSettingsStore } from './adapters/d1PluginSettingsStore.js';
 import { D1PronunciationLexiconStore } from './adapters/d1PronunciationLexiconStore.js';
 import { createD1ArchiveRepository } from './adapters/d1Repository.js';
@@ -328,6 +332,7 @@ export { D1PageVisitStatsStore } from './adapters/d1PageVisitStatsStore.js';
 export {
   createD1PluginMigrationExecutor,
   createD1RecipesRepository,
+  createLazyD1PluginMigrator,
   D1PluginDatabaseFactory,
   D1PluginDatabasePort,
   runD1PluginMigrations,
@@ -486,10 +491,32 @@ export function createCloudflareWorker(
 ): ExportedHandler<KinloomWorkerEnv> {
   const plugins = options.plugins ? [...options.plugins] : [];
   const compiledPluginRoutes = validateAndCompilePluginRoutes(plugins);
+  const pluginsWithMigrations = plugins.filter(
+    (plugin) =>
+      Boolean(plugin.databaseNamespace) && Array.isArray(plugin.migrations) && plugin.migrations.length > 0
+  );
+  const ensurePluginMigrations = createLazyD1PluginMigrator();
   const { enabledBuiltinPluginIds, customServerPluginIds } = classifyWorkerServerPlugins(plugins);
   const isolateRecentErrors = new RecentErrorRingBuffer(options.recentErrorsCapacity);
   const runtimeConfigPersistedOriginByDb = new WeakMap<D1Database, string | null>();
   let d1Bootstrapped = false;
+
+  function isPluginAccessOrActivationPath(pathname: string): boolean {
+    if (pathname.startsWith('/api/admin/plugin-settings') || pathname.startsWith('/api/plugins/')) {
+      return true;
+    }
+    const cleanPath = pathname.length > 1 && pathname.endsWith('/') ? pathname.replace(/\/+$/, '') : pathname;
+    for (const compiled of compiledPluginRoutes) {
+      if (
+        compiled.normalizedPrefix === '/' ||
+        cleanPath === compiled.normalizedPrefix ||
+        cleanPath.startsWith(`${compiled.normalizedPrefix}/`)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   function buildPersistedWorkerOptions(
     env: KinloomWorkerEnv,
@@ -683,11 +710,15 @@ export function createCloudflareWorker(
       const pageVisitStatsStore = options.pageVisitStatsStore ?? new D1PageVisitStatsStore(env.DB);
       const userOnboardingStore = options.userOnboardingStore ?? new D1UserOnboardingStore(env.DB);
 
-      let isSiteUpdateRoute = false;
+      let requestPathname = '';
       try {
-        isSiteUpdateRoute = new URL(request.url).pathname.startsWith('/api/admin/updates');
+        requestPathname = new URL(request.url).pathname;
       } catch {
-        isSiteUpdateRoute = false;
+        requestPathname = '';
+      }
+      const isSiteUpdateRoute = requestPathname.startsWith('/api/admin/updates');
+      if (pluginsWithMigrations.length > 0 && isPluginAccessOrActivationPath(requestPathname)) {
+        await ensurePluginMigrations(env.DB, pluginsWithMigrations, clock);
       }
 
       const siteUpdatePort = await buildSiteUpdatePort({
@@ -741,7 +772,11 @@ export function createCloudflareWorker(
       return server.fetch(request, ctx ? { waitUntil: (promise) => ctx.waitUntil(promise) } : undefined);
     },
 
-    async scheduled(controller: ScheduledController, env: KinloomWorkerEnv): Promise<void> {
+    async scheduled(
+      controller: ScheduledController,
+      env: KinloomWorkerEnv,
+      ctx?: ExecutionContext
+    ): Promise<void> {
       if (options.autoBootstrapD1 && !d1Bootstrapped) {
         await ensureD1SchemaBootstrapped(env.DB);
         d1Bootstrapped = true;
@@ -752,149 +787,277 @@ export function createCloudflareWorker(
         !options.siteUpdateHealthOrigin && !env.SITE_ORIGIN ? await loadSiteRuntimeConfig(env.DB) : null;
       const persistedSiteOrigin = persistedRuntime?.workerOptions.siteOrigin ?? null;
       const pluginSettingsStore = options.pluginSettingsStore ?? new D1PluginSettingsStore(env.DB);
-      const siteUpdatePort = await buildSiteUpdatePort({
-        env,
-        clock,
-        pluginSettingsStore,
-        shouldReadSecretStore: true,
-        persistedSiteOrigin,
-      });
-
       const cronExpr = controller?.cron ?? 'unknown';
-      if (!siteUpdatePort.supportsLiveApply) {
-        console.warn(
-          JSON.stringify({
-            event: 'kinloom.scheduled_update',
-            outcome: 'skipped',
-            reason: 'live_apply_unconfigured',
-            cron: cronExpr,
-            version: KINLOOM_WORKER_VERSION,
-          })
-        );
-        return;
-      }
 
-      const policy = await siteUpdatePort.getPolicy();
-      if (policy.mode === 'manual') {
-        console.info(
-          JSON.stringify({
-            event: 'kinloom.scheduled_update',
-            outcome: 'skipped',
-            reason: 'policy_manual',
-            cron: cronExpr,
-            version: KINLOOM_WORKER_VERSION,
-          })
-        );
-        return;
-      }
-      if (!isWithinMaintenanceWindowUtc(policy.maintenance_window_utc, clock.now())) {
-        console.info(
-          JSON.stringify({
-            event: 'kinloom.scheduled_update',
-            outcome: 'skipped',
-            reason: 'outside_maintenance_window',
-            cron: cronExpr,
-            maintenance_window_utc: policy.maintenance_window_utc,
-            now_utc: clock.now().toISOString(),
-          })
-        );
-        return;
-      }
+      async function runScheduledSiteUpdate(): Promise<void> {
+        const siteUpdatePort = await buildSiteUpdatePort({
+          env,
+          clock,
+          pluginSettingsStore,
+          shouldReadSecretStore: true,
+          persistedSiteOrigin,
+        });
 
-      const startedAt = clock.now().toISOString();
-      const service = new SiteUpdateService(siteUpdatePort, clock);
-      try {
-        const result = await service.runAutoUpdateIfEligible();
-        if (!result) {
-          console.info(
+        if (!siteUpdatePort.supportsLiveApply) {
+          console.warn(
             JSON.stringify({
               event: 'kinloom.scheduled_update',
               outcome: 'skipped',
-              reason: 'no_eligible_release',
+              reason: 'live_apply_unconfigured',
               cron: cronExpr,
-              mode: policy.mode,
               version: KINLOOM_WORKER_VERSION,
             })
           );
           return;
         }
-        if (result.run.status === 'succeeded') {
+
+        const policy = await siteUpdatePort.getPolicy();
+        if (policy.mode === 'manual') {
           console.info(
             JSON.stringify({
               event: 'kinloom.scheduled_update',
-              outcome: 'applied',
+              outcome: 'skipped',
+              reason: 'policy_manual',
               cron: cronExpr,
-              from_version: result.run.from_version,
-              to_version: result.run.to_version,
-              run_id: result.run.run_id,
+              version: KINLOOM_WORKER_VERSION,
             })
           );
           return;
         }
-        isolateRecentErrors.record({
-          timestamp: result.run.completed_at,
-          route: '/scheduled/site-update',
-          status: 500,
-          errorCode:
-            result.run.status === 'rolled_back' ? 'SCHEDULED_UPDATE_ROLLED_BACK' : 'SCHEDULED_UPDATE_FAILED',
-        });
-        console.error(
-          JSON.stringify({
-            event: 'kinloom.scheduled_update',
-            outcome: result.run.status,
-            cron: cronExpr,
-            from_version: result.run.from_version,
-            to_version: result.run.to_version,
-            run_id: result.run.run_id,
-            error_message: result.run.error_message,
-          })
-        );
-      } catch (error) {
-        const completedAt = clock.now().toISOString();
-        const errorCode = error instanceof KinloomHttpError ? error.code : 'SCHEDULED_UPDATE_EXCEPTION';
-        const status = error instanceof KinloomHttpError ? error.status : 500;
-        const message = error instanceof Error ? error.message : String(error);
-        isolateRecentErrors.record({
-          timestamp: completedAt,
-          route: '/scheduled/site-update',
-          status,
-          errorCode,
-        });
-        console.error(
-          JSON.stringify({
-            event: 'kinloom.scheduled_update',
-            outcome: 'failed',
-            cron: cronExpr,
-            code: errorCode,
-            error_message: message,
-            version: KINLOOM_WORKER_VERSION,
-          })
-        );
+        if (!isWithinMaintenanceWindowUtc(policy.maintenance_window_utc, clock.now())) {
+          console.info(
+            JSON.stringify({
+              event: 'kinloom.scheduled_update',
+              outcome: 'skipped',
+              reason: 'outside_maintenance_window',
+              cron: cronExpr,
+              maintenance_window_utc: policy.maintenance_window_utc,
+              now_utc: clock.now().toISOString(),
+            })
+          );
+          return;
+        }
+
+        const startedAt = clock.now().toISOString();
+        const service = new SiteUpdateService(siteUpdatePort, clock);
         try {
-          const stamp = completedAt.replaceAll(/[^0-9]/g, '').slice(0, 14);
-          await siteUpdatePort.recordRun({
-            run_id: `upd_${stamp}_err`,
-            kind: 'apply',
-            status: 'failed',
-            from_version: KINLOOM_WORKER_VERSION,
-            to_version: KINLOOM_WORKER_VERSION,
-            triggered_by: 'auto-update-policy',
-            trigger_source: 'auto_policy',
-            started_at: startedAt,
-            completed_at: completedAt,
-            checkpoint_id: null,
-            error_message: `${errorCode}: ${message}`,
-            steps: [
-              {
-                step: 'preflight',
-                status: 'fail',
-                detail: `${errorCode}: ${message}`,
-                duration_ms: 0,
-              },
-            ],
+          const result = await service.runAutoUpdateIfEligible();
+          if (!result) {
+            console.info(
+              JSON.stringify({
+                event: 'kinloom.scheduled_update',
+                outcome: 'skipped',
+                reason: 'no_eligible_release',
+                cron: cronExpr,
+                mode: policy.mode,
+                version: KINLOOM_WORKER_VERSION,
+              })
+            );
+            return;
+          }
+          if (result.run.status === 'succeeded') {
+            console.info(
+              JSON.stringify({
+                event: 'kinloom.scheduled_update',
+                outcome: 'applied',
+                cron: cronExpr,
+                from_version: result.run.from_version,
+                to_version: result.run.to_version,
+                run_id: result.run.run_id,
+              })
+            );
+            return;
+          }
+          isolateRecentErrors.record({
+            timestamp: result.run.completed_at,
+            route: '/scheduled/site-update',
+            status: 500,
+            errorCode:
+              result.run.status === 'rolled_back'
+                ? 'SCHEDULED_UPDATE_ROLLED_BACK'
+                : 'SCHEDULED_UPDATE_FAILED',
           });
-        } catch {
-          // Best-effort diagnostic persistence; never mask scheduled failure log
+          console.error(
+            JSON.stringify({
+              event: 'kinloom.scheduled_update',
+              outcome: result.run.status,
+              cron: cronExpr,
+              from_version: result.run.from_version,
+              to_version: result.run.to_version,
+              run_id: result.run.run_id,
+              error_message: result.run.error_message,
+            })
+          );
+        } catch (error) {
+          const completedAt = clock.now().toISOString();
+          const errorCode = error instanceof KinloomHttpError ? error.code : 'SCHEDULED_UPDATE_EXCEPTION';
+          const status = error instanceof KinloomHttpError ? error.status : 500;
+          const message = error instanceof Error ? error.message : String(error);
+          isolateRecentErrors.record({
+            timestamp: completedAt,
+            route: '/scheduled/site-update',
+            status,
+            errorCode,
+          });
+          console.error(
+            JSON.stringify({
+              event: 'kinloom.scheduled_update',
+              outcome: 'failed',
+              cron: cronExpr,
+              code: errorCode,
+              error_message: message,
+              version: KINLOOM_WORKER_VERSION,
+            })
+          );
+          try {
+            const stamp = completedAt.replaceAll(/[^0-9]/g, '').slice(0, 14);
+            await siteUpdatePort.recordRun({
+              run_id: `upd_${stamp}_err`,
+              kind: 'apply',
+              status: 'failed',
+              from_version: KINLOOM_WORKER_VERSION,
+              to_version: KINLOOM_WORKER_VERSION,
+              triggered_by: 'auto-update-policy',
+              trigger_source: 'auto_policy',
+              started_at: startedAt,
+              completed_at: completedAt,
+              checkpoint_id: null,
+              error_message: `${errorCode}: ${message}`,
+              steps: [
+                {
+                  step: 'preflight',
+                  status: 'fail',
+                  detail: `${errorCode}: ${message}`,
+                  duration_ms: 0,
+                },
+              ],
+            });
+          } catch {
+            // Best-effort diagnostic persistence; never mask scheduled failure log
+          }
+        }
+      }
+
+      async function runScheduledPlugins(): Promise<void> {
+        if (!hasScheduledPlugins(plugins)) {
+          return;
+        }
+        if (pluginsWithMigrations.length > 0) {
+          await ensurePluginMigrations(env.DB, pluginsWithMigrations, clock);
+        }
+        const mode: 'public' | 'private' = env.ARCHIVE_MODE === 'public' ? 'public' : 'private';
+        const repository = createD1ArchiveRepository(env.DB, {
+          privacyConfig: options.siteConfig.privacy,
+          clock,
+        });
+        const bundleCache = new R2IncrementalPatchBundleCache({
+          bucket: env.MEDIA_BUCKET,
+          siteConfig: options.siteConfig,
+          clock,
+          mode,
+        });
+        const mediaStore = new R2MediaStore(env.MEDIA_BUCKET);
+        const emailSender =
+          options.emailSender ??
+          new CloudflareEmailSender({
+            binding: env.SEND_EMAIL,
+            fromEmail: env.EMAIL_FROM,
+            clock,
+          });
+        const assetHandler = createCloudflareAssetHandler(env.ASSETS, {
+          siteConfig: options.siteConfig,
+        });
+        const pluginDatabaseFactory = options.pluginDatabaseFactory ?? new D1PluginDatabaseFactory(env.DB);
+        const pronunciationLexiconStore =
+          options.pronunciationLexiconStore ?? new D1PronunciationLexiconStore(env.DB);
+        const pageVisitStatsStore = options.pageVisitStatsStore ?? new D1PageVisitStatsStore(env.DB);
+        const userOnboardingStore = options.userOnboardingStore ?? new D1UserOnboardingStore(env.DB);
+        const resolvedSiteOrigin =
+          extractCanonicalHttpsOrigin(env.SITE_ORIGIN) ??
+          extractCanonicalHttpsOrigin(options.siteUpdateHealthOrigin) ??
+          extractCanonicalHttpsOrigin(persistedSiteOrigin) ??
+          undefined;
+
+        const ports: KinloomServerPorts = {
+          repository,
+          bundleCache,
+          mediaStore,
+          emailSender,
+          clock,
+          assetHandler,
+          pronunciationLexiconStore,
+          pluginSettingsStore,
+          pluginDatabaseFactory,
+          pageVisitStatsStore,
+          userOnboardingStore,
+          ...(env.BROWSER !== undefined ? { browserBinding: env.BROWSER } : {}),
+          plugins,
+        };
+
+        await runPluginScheduledHooks(
+          plugins,
+          (plugin) => {
+            const pluginDb = plugin.databaseNamespace
+              ? pluginDatabaseFactory.forPlugin(plugin.id, plugin.databaseNamespace)
+              : undefined;
+            const derivePluginSigningKey =
+              env.SESSION_SECRET && env.SESSION_SECRET.length >= 16
+                ? createPluginSigningKeyDeriver(env.SESSION_SECRET, plugin.id)
+                : undefined;
+            return {
+              cron: cronExpr,
+              scheduledTime: controller?.scheduledTime ?? clock.now().getTime(),
+              siteConfig: options.siteConfig,
+              ports,
+              mode,
+              ...(resolvedSiteOrigin !== undefined ? { siteOrigin: resolvedSiteOrigin } : {}),
+              ...(pluginDb !== undefined ? { pluginDb } : {}),
+              ...(derivePluginSigningKey !== undefined ? { derivePluginSigningKey } : {}),
+              ...(ctx ? { waitUntil: (promise: Promise<unknown>) => ctx.waitUntil(promise) } : {}),
+            };
+          },
+          (pluginId, error) => {
+            const message = error instanceof Error ? error.message : String(error);
+            isolateRecentErrors.record({
+              timestamp: clock.now().toISOString(),
+              route: `/scheduled/plugin/${pluginId}`,
+              status: 500,
+              errorCode: 'SCHEDULED_PLUGIN_ERROR',
+            });
+            console.error(
+              JSON.stringify({
+                event: 'kinloom.scheduled_plugin',
+                outcome: 'failed',
+                plugin_id: pluginId,
+                cron: cronExpr,
+                error_message: message.slice(0, 200),
+              })
+            );
+            options.onPluginError?.(pluginId, error);
+          }
+        );
+      }
+
+      const stageResults = await Promise.allSettled([runScheduledSiteUpdate(), runScheduledPlugins()]);
+      for (const [stageIdx, result] of stageResults.entries()) {
+        if (result.status === 'rejected') {
+          const stageName = stageIdx === 0 ? 'site_update' : 'plugins';
+          const message = result.reason instanceof Error ? result.reason.message : String(result.reason);
+          isolateRecentErrors.record({
+            timestamp: clock.now().toISOString(),
+            route: `/scheduled/${stageName}`,
+            status: 500,
+            errorCode: 'SCHEDULED_STAGE_EXCEPTION',
+          });
+          console.error(
+            JSON.stringify({
+              event: 'kinloom.scheduled_stage',
+              stage: stageName,
+              outcome: 'failed',
+              cron: cronExpr,
+              error_message: message.slice(0, 200),
+            })
+          );
         }
       }
     },
