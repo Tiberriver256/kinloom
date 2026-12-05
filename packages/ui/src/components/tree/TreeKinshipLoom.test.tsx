@@ -376,7 +376,25 @@ describe('TreeKinshipLoom component & TreePage integration (#72, #123)', () => {
     expect(onSelectPerson).toHaveBeenCalledTimes(1);
   });
 
-  it('promotes Loom to a first-class 3rd segment in TreeToolbar and switches cleanly between List, Chart, and Loom (#123)', () => {
+  async function waitForLazySelector(
+    parent: ParentNode,
+    selector: string,
+    timeoutMs = 2000
+  ): Promise<Element | null> {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const found = parent.querySelector(selector);
+      if (found) {
+        return found;
+      }
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      });
+    }
+    return parent.querySelector(selector);
+  }
+
+  it('promotes Loom to a first-class 3rd segment in TreeToolbar and switches cleanly between List, Chart, and Loom (#123)', async () => {
     const siteConfig = parseKinloomConfig({
       site: {
         title: 'Alder Archive',
@@ -430,7 +448,7 @@ describe('TreeKinshipLoom component & TreePage integration (#72, #123)', () => {
 
     const main = container.querySelector<HTMLElement>('main#main-content');
     expect(main?.getAttribute('data-surface')).toBe('loom');
-    expect(container.querySelector('section[aria-label*="Kinship Loom"]')).not.toBeNull();
+    expect(await waitForLazySelector(container, 'section[aria-label*="Kinship Loom"]')).not.toBeNull();
 
     // Switch to Chart via primary toolbar segmented control
     act(() => {
@@ -447,7 +465,7 @@ describe('TreeKinshipLoom component & TreePage integration (#72, #123)', () => {
     });
     expect(loomBtn?.getAttribute('aria-pressed')).toBe('true');
     expect(main?.getAttribute('data-surface')).toBe('loom');
-    expect(container.querySelector('section[aria-label*="Kinship Loom"]')).not.toBeNull();
+    expect(await waitForLazySelector(container, 'section[aria-label*="Kinship Loom"]')).not.toBeNull();
 
     // While on Loom, Direct Line / Full Tree and Trace from anchor picker are hidden
     expect(container.querySelector('[role="group"][aria-label="Lineage scope"]')).toBeNull();
