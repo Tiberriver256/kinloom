@@ -170,10 +170,11 @@ export function loadSession(env: NodeJS.ProcessEnv): StoredFamilySearchSession |
       typeof parsed['profile_dir'] === 'string' && parsed['profile_dir'].trim()
         ? parsed['profile_dir'].trim()
         : undefined;
-    const cdpUrl =
+    const rawCdpUrl =
       typeof parsed['cdp_url'] === 'string' && parsed['cdp_url'].trim()
         ? parsed['cdp_url'].trim()
         : undefined;
+    const cdpUrl = rawCdpUrl?.toLowerCase() === 'auto' ? 'auto' : rawCdpUrl;
     const session: StoredBrowserSession = {
       schema: 1,
       mode: 'browser',

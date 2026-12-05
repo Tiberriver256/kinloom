@@ -370,6 +370,7 @@ export type HeadedBrowserFactory = (options: {
   readonly env: NodeJS.ProcessEnv;
   readonly profileDir: string;
   readonly cdpUrl?: string | undefined;
+  readonly webOrigin?: string | undefined;
   readonly timeoutMs: number;
 }) => Promise<HeadedBrowserHandle>;
 

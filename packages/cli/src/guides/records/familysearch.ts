@@ -34,11 +34,22 @@ kinloom familysearch status --verify --json
 
 ### Visible browser and Chrome CDP mode (\`--mode browser\`)
 
-Use \`--mode browser\` when authenticating interactively without a Production App Key. Kinloom opens a visible Chromium window (\`headless: false\`, zero evasion flags) or attaches to your local Chrome DevTools Protocol port (\`--cdp-url http://127.0.0.1:9222\` or \`KINLOOM_FAMILYSEARCH_CDP_URL\`). Complete sign-in and any MFA prompt directly in the browser, then press Enter in the terminal.
+Use \`--mode browser\` when authenticating interactively without a Production App Key. Kinloom opens a visible Chromium window (\`headless: false\`, zero evasion flags) or attaches to your already-running Chrome or Chromium instance over localhost Chrome DevTools Protocol (\`--cdp-url auto\`, \`--cdp-url http://127.0.0.1:9222\`, or \`KINLOOM_FAMILYSEARCH_CDP_URL\`).
+
+To attach to an already-running Chrome instance without launching a separate debugging profile:
+
+1. Open \`chrome://inspect/#remote-debugging\` in Chrome and enable remote debugging.
+2. Sign in to \`https://www.familysearch.org\` in a Chrome tab.
+3. Run \`kinloom familysearch status --verify --cdp-url auto\` or any read command with \`--cdp-url auto\` (or set \`KINLOOM_FAMILYSEARCH_CDP_URL=auto\`).
+4. When Chrome displays the **Allow remote debugging?** consent prompt, select **Allow** within the 60-second connect timeout.
+
+\`--cdp-url auto\` reads the local \`DevToolsActivePort\` file (localhost \`127.0.0.1\` only), reuses an open \`familysearch.org\` tab without reloading or closing it, and disconnects CDP cleanly when the command finishes. To persist \`cdp_url: "auto"\` across Chrome restarts, run \`kinloom familysearch login --mode browser --cdp-url auto\`.
 
 \`\`\`bash
+kinloom familysearch status --verify --cdp-url auto --json
+kinloom familysearch person KWC1-234 --cdp-url auto --json
+kinloom familysearch login --mode browser --cdp-url auto
 kinloom familysearch login --mode browser
-kinloom familysearch login --mode browser --cdp-url http://127.0.0.1:9222
 kinloom familysearch logout --all
 \`\`\`
 

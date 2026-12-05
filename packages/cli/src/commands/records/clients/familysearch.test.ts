@@ -13,6 +13,7 @@ import {
   buildGedcomXSearchQuery,
   buildSearchWebUrl,
   createFamilySearchCommand,
+  DEFAULT_CDP_CONNECT_TIMEOUT_MS,
   defaultHeadedBrowserFactory,
   defaultOpenSystemBrowser,
   deriveCodeChallenge,
@@ -20,10 +21,12 @@ import {
   detectFamilySearchLoginRedirect,
   FAMILYSEARCH_LIVING_WARNING,
   type FamilySearchOverrides,
+  getDefaultDevToolsActivePortPaths,
   type HeadedBrowserFactory,
   type HeadedBrowserFetchResponse,
   type HeadedBrowserHandle,
   isOAuthSessionExpired,
+  isReusableFamilySearchPageUrl,
   loadSession,
   normalizeCatalogResponse,
   normalizeCurrentUser,
@@ -37,6 +40,7 @@ import {
   parseArkOrUrl,
   redactFamilySearchSecrets,
   resolveBrowserProfileDir,
+  resolveCdpEndpoint,
   resolveConfigDir,
   resolveFamilySearchEnv,
   runFamilySearchCommand,
@@ -2330,5 +2334,479 @@ describe('text output formatting, edge cases, and error branches across OAuth, b
     } finally {
       globalThis.fetch = origFetch;
     }
+  });
+});
+
+describe('Chrome DevToolsActivePort auto-attach, direct CDP commands, and tab reuse', () => {
+  it('resolves DevToolsActivePort across Linux/macOS paths, handles missing/malformed files, and enforces localhost', () => {
+    const tmpDir = makeTempDir('kinloom-fs-cdp-auto-');
+    const xdgDir = path.join(tmpDir, 'xdg');
+    const homeDir = path.join(tmpDir, 'home');
+
+    const linuxPaths = getDefaultDevToolsActivePortPaths({ XDG_CONFIG_HOME: xdgDir, HOME: homeDir }, 'linux');
+    expect(linuxPaths).toEqual([
+      path.join(xdgDir, 'google-chrome', 'DevToolsActivePort'),
+      path.join(xdgDir, 'chromium', 'DevToolsActivePort'),
+      path.join(xdgDir, 'BraveSoftware', 'Brave-Browser', 'DevToolsActivePort'),
+      path.join(homeDir, '.config', 'google-chrome', 'DevToolsActivePort'),
+      path.join(homeDir, '.config', 'chromium', 'DevToolsActivePort'),
+      path.join(homeDir, '.config', 'BraveSoftware', 'Brave-Browser', 'DevToolsActivePort'),
+    ]);
+
+    const dedupLinuxPaths = getDefaultDevToolsActivePortPaths(
+      { XDG_CONFIG_HOME: path.join(homeDir, '.config'), HOME: homeDir },
+      'linux'
+    );
+    expect(dedupLinuxPaths).toHaveLength(3);
+
+    const macPaths = getDefaultDevToolsActivePortPaths({ HOME: homeDir }, 'darwin');
+    expect(macPaths).toEqual([
+      path.join(homeDir, 'Library', 'Application Support', 'Google', 'Chrome', 'DevToolsActivePort'),
+      path.join(homeDir, 'Library', 'Application Support', 'Chromium', 'DevToolsActivePort'),
+    ]);
+
+    // Missing DevToolsActivePort throws BROWSER_UNAVAILABLE with actionable instructions.
+    expect(() =>
+      resolveCdpEndpoint('auto', { env: { XDG_CONFIG_HOME: xdgDir, HOME: homeDir }, platform: 'linux' })
+    ).toThrow(/chrome:\/\/inspect\/#remote-debugging/);
+
+    // Valid DevToolsActivePort under XDG_CONFIG_HOME resolves to ws://127.0.0.1:<port><wsPath>.
+    const chromePortFile = path.join(xdgDir, 'google-chrome', 'DevToolsActivePort');
+    fs.mkdirSync(path.dirname(chromePortFile), { recursive: true });
+    fs.writeFileSync(chromePortFile, '41234\r\n/devtools/browser/1111-2222-3333\r\n', 'utf8');
+    expect(
+      resolveCdpEndpoint('AUTO', { env: { XDG_CONFIG_HOME: xdgDir, HOME: homeDir }, platform: 'linux' })
+    ).toBe('ws://127.0.0.1:41234/devtools/browser/1111-2222-3333');
+
+    // Falls back to next valid browser file when first candidate is malformed.
+    expect(
+      resolveCdpEndpoint('auto', {
+        candidatePaths: ['/fake/bad', '/fake/good'],
+        readFileSync: (p) =>
+          p === '/fake/bad' ? 'not-a-port\n/devtools/browser/a\n' : '9222\n/devtools/browser/ok-guid\n',
+      })
+    ).toBe('ws://127.0.0.1:9222/devtools/browser/ok-guid');
+
+    // Malformed port/path errors report BROWSER_UNAVAILABLE.
+    for (const badContent of [
+      'abc\n/devtools/browser/guid\n',
+      '0\n/devtools/browser/guid\n',
+      '70000\n/devtools/browser/guid\n',
+      '9222\n/wrong/path\n',
+      '9222\n/devtools/browser/\n',
+      '9222\n/devtools/browser/has space\n',
+    ]) {
+      expect(() =>
+        resolveCdpEndpoint('auto', {
+          candidatePaths: ['/fake/DevToolsActivePort'],
+          readFileSync: () => badContent,
+        })
+      ).toThrow(/Malformed DevToolsActivePort/);
+    }
+
+    // Explicit URLs still enforce localhost only.
+    expect(resolveCdpEndpoint('http://127.0.0.1:9222')).toBe('http://127.0.0.1:9222/');
+    expect(() => resolveCdpEndpoint('http://192.168.1.99:9222')).toThrow(/Refused remote --cdp-url/);
+  });
+
+  it('persists cdp_url: "auto" on login and resolves fresh DevToolsActivePort dynamically across Chrome restarts', async () => {
+    const tmpDir = makeTempDir('kinloom-fs-cdp-persist-');
+    const cfgDir = path.join(tmpDir, 'cfg');
+    const xdgDir = path.join(tmpDir, 'xdg');
+    const portFile = path.join(xdgDir, 'google-chrome', 'DevToolsActivePort');
+    fs.mkdirSync(path.dirname(portFile), { recursive: true });
+    fs.writeFileSync(portFile, '43001\n/devtools/browser/session-a\n', 'utf8');
+
+    const env: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: cfgDir,
+      XDG_CONFIG_HOME: xdgDir,
+      HOME: tmpDir,
+    };
+
+    const seenEndpoints: string[] = [];
+    const seenTimeouts: number[] = [];
+    const baseFactory = createFakeBrowserFactory();
+    const handler = createFamilySearchCommand({
+      isInteractive: () => true,
+      waitForEnter: async () => {},
+      browserFactory: async (opts) => {
+        if (opts.cdpUrl) seenEndpoints.push(opts.cdpUrl);
+        seenTimeouts.push(opts.timeoutMs);
+        return baseFactory(opts);
+      },
+    });
+
+    const loginCap = makeTestContext({ env });
+    const loginRes = await handler(
+      ['login', '--mode', 'browser', '--cdp-url', 'auto', '--json'],
+      loginCap.ctx
+    );
+    expect(loginRes.exitCode, loginCap.stderr.join('\n')).toBe(0);
+    expect(JSON.parse(loginCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      mode: 'browser',
+      cdp_url: 'auto',
+    });
+    expect(loadSession(env)).toMatchObject({
+      mode: 'browser',
+      cdp_url: 'auto',
+    });
+    expect(seenEndpoints).toEqual(['ws://127.0.0.1:43001/devtools/browser/session-a']);
+
+    // Simulate Chrome restart with a new ephemeral port and browser GUID.
+    fs.writeFileSync(portFile, '45999\n/devtools/browser/session-b\n', 'utf8');
+    const personCap = makeTestContext({ env });
+    const personRes = await handler(['person', 'KWC1-234', '--json'], personCap.ctx);
+    expect(personRes.exitCode, personCap.stderr.join('\n')).toBe(0);
+    expect(JSON.parse(personCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      pid: 'KWC1-234',
+      transport: 'browser',
+    });
+    expect(seenEndpoints).toEqual([
+      'ws://127.0.0.1:43001/devtools/browser/session-a',
+      'ws://127.0.0.1:45999/devtools/browser/session-b',
+    ]);
+    expect(seenTimeouts[1]).toBe(DEFAULT_CDP_CONNECT_TIMEOUT_MS);
+
+    // Case-insensitive "AUTO" stored in session.json normalizes to "auto".
+    saveSession(env, {
+      schema: 1,
+      mode: 'browser',
+      env: 'production',
+      cdp_url: 'AUTO',
+      authenticated_at: '2026-12-04T18:00:00Z',
+    });
+    expect(loadSession(env)).toMatchObject({ mode: 'browser', cdp_url: 'auto' });
+  });
+
+  it('supports direct --cdp-url and KINLOOM_FAMILYSEARCH_CDP_URL on status and all read commands without session.json', async () => {
+    const tmpDir = makeTempDir('kinloom-fs-direct-cdp-');
+    const cfgDir = path.join(tmpDir, 'cfg');
+    const xdgDir = path.join(tmpDir, 'xdg');
+    const portFile = path.join(xdgDir, 'google-chrome', 'DevToolsActivePort');
+    fs.mkdirSync(path.dirname(portFile), { recursive: true });
+    fs.writeFileSync(portFile, '44111\n/devtools/browser/direct-guid\n', 'utf8');
+
+    const baseEnv: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: cfgDir,
+      XDG_CONFIG_HOME: xdgDir,
+      HOME: tmpDir,
+      KINLOOM_NON_INTERACTIVE: '1',
+    };
+
+    const capturedConnects: Array<{ cdpUrl?: string | undefined; timeoutMs: number }> = [];
+    const baseFactory = createFakeBrowserFactory();
+    const handler = createFamilySearchCommand({
+      browserFactory: async (opts) => {
+        capturedConnects.push({ cdpUrl: opts.cdpUrl, timeoutMs: opts.timeoutMs });
+        return baseFactory(opts);
+      },
+    });
+
+    // Without session.json and without CDP URL, fail-fast INTERACTIVE_HUMAN_AUTH_REQUIRED is preserved.
+    const noCdpCap = makeTestContext({ env: baseEnv });
+    const noCdpRes = await handler(['status', '--verify', '--json'], noCdpCap.ctx);
+    expect(noCdpRes.exitCode).toBe(2);
+    expect(JSON.parse(noCdpCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'INTERACTIVE_HUMAN_AUTH_REQUIRED',
+      requires_interactive_human: true,
+    });
+
+    // With --mode oauth and --cdp-url auto (and no OAuth session), fail-fast is preserved.
+    const oauthModeCap = makeTestContext({ env: baseEnv });
+    expect(
+      (
+        await handler(
+          ['person', 'KWC1-234', '--mode', 'oauth', '--cdp-url', 'auto', '--json'],
+          oauthModeCap.ctx
+        )
+      ).exitCode
+    ).toBe(2);
+
+    // status (without --verify) reports unverified CDP source for both CLI flag and env var.
+    const statusCliCap = makeTestContext({ env: baseEnv });
+    expect((await handler(['status', '--cdp-url', 'auto', '--json'], statusCliCap.ctx)).exitCode).toBe(0);
+    expect(JSON.parse(statusCliCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      authenticated: true,
+      verified: false,
+      source: 'cdp',
+      mode: 'browser',
+      cdp_url: 'auto',
+    });
+
+    const statusEnvTextCap = makeTestContext({
+      env: { ...baseEnv, KINLOOM_FAMILYSEARCH_CDP_URL: 'auto' },
+    });
+    expect((await handler(['status'], statusEnvTextCap.ctx)).exitCode).toBe(0);
+    expect(statusEnvTextCap.stdout.join('\n')).toContain('active via Chrome CDP');
+
+    // status --verify works directly with --cdp-url auto and 60s timeout without session.json.
+    const verifyCap = makeTestContext({ env: baseEnv });
+    expect(
+      (await handler(['status', '--verify', '--cdp-url', 'auto', '--json'], verifyCap.ctx)).exitCode
+    ).toBe(0);
+    expect(JSON.parse(verifyCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      authenticated: true,
+      verified: true,
+      mode: 'browser',
+      user: { contact_name: 'Alex Garcia' },
+    });
+    expect(capturedConnects[0]).toEqual({
+      cdpUrl: 'ws://127.0.0.1:44111/devtools/browser/direct-guid',
+      timeoutMs: DEFAULT_CDP_CONNECT_TIMEOUT_MS,
+    });
+
+    // All 8 read subcommands accept --cdp-url auto directly without session.json.
+    const readCases: string[][] = [
+      ['person', 'KWC1-234', '--cdp-url', 'auto', '--json'],
+      ['sources', 'KWC1-234', '--cdp-url', 'auto', '--json'],
+      ['ancestry', 'L7XY-890', '--generations', '2', '--cdp-url', 'auto', '--json'],
+      ['memories', 'KWC1-234', '--cdp-url', 'auto', '--json'],
+      ['download', '98765432', '--out', path.join(tmpDir, 'direct.jpg'), '--cdp-url', 'auto', '--json'],
+      ['search', '--surname', 'Mercer', '--cdp-url', 'auto', '--json'],
+      ['record', 'ark:/61903/1:1:ABCD-1234', '--cdp-url', 'auto', '--json'],
+      ['catalog', '--place', 'Kent County', '--cdp-url', 'auto', '--json'],
+    ];
+    for (const args of readCases) {
+      const cap = makeTestContext({ env: baseEnv });
+      const res = await handler(args, cap.ctx);
+      expect(res.exitCode, `${args.join(' ')}: ${cap.stderr.join('\n')}`).toBe(0);
+      expect(JSON.parse(cap.stdout.join('\n'))).toMatchObject({ ok: true, transport: 'browser' });
+    }
+
+    // KINLOOM_FAMILYSEARCH_CDP_URL works without CLI flag or session.json, and with --mode browser over stored OAuth.
+    const envCdpCap = makeTestContext({ env: { ...baseEnv, KINLOOM_FAMILYSEARCH_CDP_URL: 'auto' } });
+    expect((await handler(['person', 'KWC1-234', '--json'], envCdpCap.ctx)).exitCode).toBe(0);
+    expect(JSON.parse(envCdpCap.stdout.join('\n'))).toMatchObject({ ok: true, transport: 'browser' });
+
+    saveSession(baseEnv, {
+      schema: 1,
+      mode: 'oauth',
+      env: 'production',
+      client_id: 'cid',
+      access_token: 'tok',
+      token_type: 'Bearer',
+      obtained_at: '2026-12-04T18:00:00Z',
+    });
+    const envOverOAuthCap = makeTestContext({ env: { ...baseEnv, KINLOOM_FAMILYSEARCH_CDP_URL: 'auto' } });
+    expect(
+      (await handler(['person', 'KWC1-234', '--mode', 'browser', '--json'], envOverOAuthCap.ctx)).exitCode
+    ).toBe(0);
+    expect(JSON.parse(envOverOAuthCap.stdout.join('\n'))).toMatchObject({ ok: true, transport: 'browser' });
+  });
+
+  it('reuses an open familysearch.org tab without goto or closing it, and disconnects CDP cleanly', async () => {
+    const tmpDir = makeTempDir('kinloom-fs-tab-reuse-');
+    const xdgDir = path.join(tmpDir, 'xdg');
+    const portFile = path.join(xdgDir, 'google-chrome', 'DevToolsActivePort');
+    fs.mkdirSync(path.dirname(portFile), { recursive: true });
+    fs.writeFileSync(portFile, '44222\n/devtools/browser/reuse-guid\n', 'utf8');
+
+    expect(
+      isReusableFamilySearchPageUrl(
+        'https://www.familysearch.org/tree/person/details/KWC1-234',
+        'https://www.familysearch.org'
+      )
+    ).toBe(true);
+    expect(
+      isReusableFamilySearchPageUrl(
+        'https://ident.familysearch.org/cis-web/oauth2/v3/authorization',
+        'https://www.familysearch.org'
+      )
+    ).toBe(false);
+    expect(
+      isReusableFamilySearchPageUrl(
+        'https://www.familysearch.org/auth/familysearch/login',
+        'https://www.familysearch.org'
+      )
+    ).toBe(false);
+    expect(isReusableFamilySearchPageUrl('about:blank', 'https://www.familysearch.org')).toBe(false);
+    expect(isReusableFamilySearchPageUrl('not-a-url', 'https://www.familysearch.org')).toBe(false);
+
+    const oauthFetch = createFakeOAuthFetch();
+    let gotoCalls = 0;
+    let reusedTabClosed = false;
+    let newPageCalls = 0;
+    let browserClosed = false;
+    let capturedTimeout: number | undefined;
+
+    const otherTab = {
+      goto: async () => {},
+      url: () => 'https://example.com/notes',
+      content: async () => '<html><body>Notes</body></html>',
+      evaluate: async <R, A>(_fn: (arg: A) => Promise<R> | R, _arg: A): Promise<R> => ({}) as R,
+      close: async () => {},
+    };
+    const identTab = {
+      goto: async () => {},
+      url: () => 'https://ident.familysearch.org/cis-web/oauth2/v3/authorization',
+      content: async () => '<html><title>Sign In</title></html>',
+      evaluate: async <R, A>(_fn: (arg: A) => Promise<R> | R, _arg: A): Promise<R> => ({}) as R,
+      close: async () => {},
+    };
+    const existingFsTab = {
+      goto: async () => {
+        gotoCalls += 1;
+      },
+      url: () => 'https://www.familysearch.org/tree/person/details/KWC1-234',
+      content: async () => '<html><title>Alden Mercer — FamilySearch</title><body>Signed in</body></html>',
+      evaluate: async <R, A>(_fn: (arg: A) => Promise<R> | R, arg: A): Promise<R> => {
+        const req = arg as { readonly url: string };
+        const res = oauthFetch(req.url, undefined);
+        const bytes = Buffer.from(await res.arrayBuffer());
+        return {
+          status: res.status,
+          url: req.url,
+          contentType: res.headers.get('content-type') ?? 'application/octet-stream',
+          bodyBase64: bytes.toString('base64'),
+        } as unknown as R;
+      },
+      close: async () => {
+        reusedTabClosed = true;
+      },
+    };
+
+    const fakePlaywright: PlaywrightHeadedModule = {
+      chromium: {
+        launchPersistentContext: async () => {
+          throw new Error('should not launch persistent browser');
+        },
+        connectOverCDP: async (_endpoint, opts) => {
+          capturedTimeout = opts?.timeout;
+          return {
+            contexts: () => [
+              {
+                pages: () => [otherTab, identTab, existingFsTab],
+                newPage: async () => {
+                  newPageCalls += 1;
+                  return existingFsTab;
+                },
+                close: async () => {},
+              },
+            ],
+            newContext: async () => {
+              throw new Error('should not create context');
+            },
+            close: async () => {
+              browserClosed = true;
+            },
+          };
+        },
+      },
+    };
+
+    const handler = createFamilySearchCommand({
+      browserFactory: (opts) =>
+        defaultHeadedBrowserFactory({
+          ...opts,
+          loadPlaywright: async () => fakePlaywright,
+        }),
+    });
+
+    const env: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: path.join(tmpDir, 'cfg'),
+      XDG_CONFIG_HOME: xdgDir,
+      HOME: tmpDir,
+    };
+    const cap = makeTestContext({ env });
+    const res = await handler(['person', 'KWC1-234', '--cdp-url', 'auto', '--json'], cap.ctx);
+    expect(res.exitCode, cap.stderr.join('\n')).toBe(0);
+    expect(JSON.parse(cap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      pid: 'KWC1-234',
+      name: 'Alden Mercer',
+      transport: 'browser',
+    });
+    expect(capturedTimeout).toBe(DEFAULT_CDP_CONNECT_TIMEOUT_MS);
+    expect(newPageCalls).toBe(0);
+    expect(gotoCalls).toBe(0);
+    expect(reusedTabClosed).toBe(false);
+    expect(browserClosed).toBe(true);
+  });
+
+  it('opens and closes a temporary tab and still disconnects CDP when no familysearch.org tab is open', async () => {
+    const tmpDir = makeTempDir('kinloom-fs-temp-tab-');
+    const oauthFetch = createFakeOAuthFetch();
+    let tempUrl = 'about:blank';
+    let gotoCalls = 0;
+    let tempClosed = false;
+    let browserClosed = false;
+
+    const tempTab = {
+      goto: async (url: string) => {
+        gotoCalls += 1;
+        tempUrl = url;
+      },
+      url: () => tempUrl,
+      content: async () => '<html><title>FamilySearch Tree</title><body>Signed in</body></html>',
+      evaluate: async <R, A>(_fn: (arg: A) => Promise<R> | R, arg: A): Promise<R> => {
+        const req = arg as { readonly url: string };
+        const res = oauthFetch(req.url, undefined);
+        const bytes = Buffer.from(await res.arrayBuffer());
+        return {
+          status: res.status,
+          url: req.url,
+          contentType: res.headers.get('content-type') ?? 'application/octet-stream',
+          bodyBase64: bytes.toString('base64'),
+        } as unknown as R;
+      },
+      close: async () => {
+        tempClosed = true;
+      },
+    };
+
+    const fakePlaywright: PlaywrightHeadedModule = {
+      chromium: {
+        launchPersistentContext: async () => {
+          throw new Error('should not launch persistent browser');
+        },
+        connectOverCDP: async () => ({
+          contexts: () => [
+            {
+              pages: () => [
+                {
+                  goto: async () => {},
+                  url: () => 'https://ident.familysearch.org/cis-web/oauth2/v3/authorization',
+                  content: async () => '<html><title>Sign In</title></html>',
+                  evaluate: async <R, A>(_fn: (arg: A) => Promise<R> | R, _arg: A): Promise<R> => ({}) as R,
+                  close: async () => {},
+                },
+              ],
+              newPage: async () => tempTab,
+              close: async () => {},
+            },
+          ],
+          newContext: async () => {
+            throw new Error('should not create context');
+          },
+          close: async () => {
+            browserClosed = true;
+          },
+        }),
+      },
+    };
+
+    const handler = createFamilySearchCommand({
+      browserFactory: (opts) =>
+        defaultHeadedBrowserFactory({
+          ...opts,
+          loadPlaywright: async () => fakePlaywright,
+        }),
+    });
+
+    const env: NodeJS.ProcessEnv = { KINLOOM_FAMILYSEARCH_CONFIG_DIR: path.join(tmpDir, 'cfg') };
+    const cap = makeTestContext({ env });
+    const res = await handler(
+      ['person', 'KWC1-234', '--cdp-url', 'http://127.0.0.1:9222', '--json'],
+      cap.ctx
+    );
+    expect(res.exitCode, cap.stderr.join('\n')).toBe(0);
+    expect(gotoCalls).toBe(1);
+    expect(tempClosed).toBe(true);
+    expect(browserClosed).toBe(true);
   });
 });

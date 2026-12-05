@@ -26,12 +26,20 @@ import { FamilySearchError, type FamilySearchOverrides } from './familysearch/ty
 
 export {
   assertBrowserNotChallengedOrSignedOut,
+  type CdpTargetSpec,
   createBrowserTransport,
+  DEFAULT_CDP_CONNECT_TIMEOUT_MS,
   defaultHeadedBrowserFactory,
+  formatStoredCdpTarget,
+  getDefaultDevToolsActivePortPaths,
+  isReusableFamilySearchPageUrl,
   type PlaywrightBrowserLike,
   type PlaywrightContextLike,
   type PlaywrightHeadedModule,
   type PlaywrightPageLike,
+  parseCdpTarget,
+  type ResolveCdpEndpointOptions,
+  resolveCdpEndpoint,
   runBrowserLogin,
   validateCdpUrl,
 } from './familysearch/browserTransport.js';

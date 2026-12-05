@@ -16,7 +16,12 @@ import {
   type RecordCommandContext,
   type RecordCommandOutcome,
 } from '../../runtime/types.js';
-import { createBrowserTransport, runBrowserLogin } from './browserTransport.js';
+import {
+  createBrowserTransport,
+  formatStoredCdpTarget,
+  parseCdpTarget,
+  runBrowserLogin,
+} from './browserTransport.js';
 import { assertAllowedFamilySearchUrl, parseArkOrUrl, validatePid } from './domain.js';
 import { createOAuthTransport, runOAuthLogin, runPublicCatalogFetch } from './oauth.js';
 import {
@@ -49,6 +54,14 @@ const MODE_OPTION: OptionSpec = {
   default: 'auto',
   metavar: 'MODE',
   help: 'Transport mode: auto, oauth, or browser (default: auto).',
+};
+
+const CDP_URL_OPTION: OptionSpec = {
+  key: 'cdpUrl',
+  kind: 'string',
+  flags: ['--cdp-url'],
+  metavar: 'URL|auto',
+  help: 'Localhost Chrome DevTools Protocol URL or "auto" (reads DevToolsActivePort; or KINLOOM_FAMILYSEARCH_CDP_URL).',
 };
 
 const JSON_OPTION: OptionSpec = {
@@ -98,13 +111,7 @@ const LOGIN_OPTIONS: readonly OptionSpec[] = [
     metavar: 'PORT',
     help: 'Loopback callback port for OAuth (default: ephemeral OS port).',
   },
-  {
-    key: 'cdpUrl',
-    kind: 'string',
-    flags: ['--cdp-url'],
-    metavar: 'URL',
-    help: 'Localhost Chrome DevTools Protocol URL for --mode browser (or KINLOOM_FAMILYSEARCH_CDP_URL).',
-  },
+  CDP_URL_OPTION,
   {
     key: 'timeoutMs',
     kind: 'integer',
@@ -120,6 +127,7 @@ const LOGIN_OPTIONS: readonly OptionSpec[] = [
 
 const STATUS_OPTIONS: readonly OptionSpec[] = [
   MODE_OPTION,
+  CDP_URL_OPTION,
   {
     key: 'verify',
     kind: 'boolean',
@@ -139,10 +147,11 @@ const LOGOUT_OPTIONS: readonly OptionSpec[] = [
   JSON_OPTION,
 ];
 
-const PERSON_OPTIONS: readonly OptionSpec[] = [MODE_OPTION, JSON_OPTION];
+const PERSON_OPTIONS: readonly OptionSpec[] = [MODE_OPTION, CDP_URL_OPTION, JSON_OPTION];
 
 const SOURCES_OPTIONS: readonly OptionSpec[] = [
   MODE_OPTION,
+  CDP_URL_OPTION,
   {
     key: 'limit',
     kind: 'integer',
@@ -168,6 +177,7 @@ const ANCESTRY_OPTIONS: readonly OptionSpec[] = [
     help: 'Number of ancestor generations to retrieve (1..8, default: 4).',
   },
   MODE_OPTION,
+  CDP_URL_OPTION,
   JSON_OPTION,
 ];
 
@@ -192,6 +202,7 @@ const MEMORIES_OPTIONS: readonly OptionSpec[] = [
     help: 'Maximum memories to return (1..100, default: 20).',
   },
   MODE_OPTION,
+  CDP_URL_OPTION,
   JSON_OPTION,
 ];
 
@@ -205,6 +216,7 @@ const DOWNLOAD_OPTIONS: readonly OptionSpec[] = [
     help: 'Destination file path for the downloaded memory artifact.',
   },
   MODE_OPTION,
+  CDP_URL_OPTION,
   JSON_OPTION,
 ];
 
@@ -260,10 +272,11 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     help: 'Maximum search hits to return (1..100, default: 10).',
   },
   MODE_OPTION,
+  CDP_URL_OPTION,
   JSON_OPTION,
 ];
 
-const RECORD_OPTIONS: readonly OptionSpec[] = [MODE_OPTION, JSON_OPTION];
+const RECORD_OPTIONS: readonly OptionSpec[] = [MODE_OPTION, CDP_URL_OPTION, JSON_OPTION];
 
 const CATALOG_OPTIONS: readonly OptionSpec[] = [
   { key: 'query', kind: 'string', flags: ['--query', '-q'], metavar: 'TEXT', help: 'Free-text query.' },
@@ -287,6 +300,7 @@ const CATALOG_OPTIONS: readonly OptionSpec[] = [
     help: 'Maximum catalog/wiki entries to return (1..100, default: 10).',
   },
   MODE_OPTION,
+  CDP_URL_OPTION,
   JSON_OPTION,
 ];
 
@@ -384,11 +398,25 @@ function parseOptionalYear(raw: string | undefined, flag: string): string | unde
 
 function resolveAuthenticatedTransport(options: {
   readonly requestedMode: FamilySearchResolveMode;
+  readonly cdpUrl?: string | undefined;
   readonly ctx: RecordCommandContext;
   readonly overrides?: FamilySearchOverrides | undefined;
   readonly trackSecret: (secret: string | undefined) => void;
 }): FamilySearchTransport {
   const { requestedMode, ctx, overrides, trackSecret } = options;
+  const cliCdpUrl = options.cdpUrl?.trim() || undefined;
+  const envCdpUrl = ctx.env['KINLOOM_FAMILYSEARCH_CDP_URL']?.trim() || undefined;
+  const effectiveCdpUrl = cliCdpUrl ?? envCdpUrl;
+  const stored = loadSession(ctx.env);
+
+  if (cliCdpUrl && (requestedMode === 'auto' || requestedMode === 'browser')) {
+    return createBrowserTransport({
+      env: stored?.env ?? resolveFamilySearchEnv(undefined, ctx.env),
+      cdpUrl: cliCdpUrl,
+      ctx,
+      overrides,
+    });
+  }
 
   const envToken = ctx.env['KINLOOM_FAMILYSEARCH_ACCESS_TOKEN']?.trim();
   if (envToken && (requestedMode === 'auto' || requestedMode === 'oauth')) {
@@ -397,8 +425,15 @@ function resolveAuthenticatedTransport(options: {
     return createOAuthTransport({ env, accessToken: envToken, ctx });
   }
 
-  const stored = loadSession(ctx.env);
   if (!stored) {
+    if (effectiveCdpUrl && (requestedMode === 'auto' || requestedMode === 'browser')) {
+      return createBrowserTransport({
+        env: resolveFamilySearchEnv(undefined, ctx.env),
+        cdpUrl: effectiveCdpUrl,
+        ctx,
+        overrides,
+      });
+    }
     throw new FamilySearchError(
       'INTERACTIVE_HUMAN_AUTH_REQUIRED',
       'No FamilySearch session is active. Interactive human login is required before reading FamilySearch records.',
@@ -415,6 +450,14 @@ function resolveAuthenticatedTransport(options: {
     trackSecret(stored.refresh_token);
     trackSecret(stored.client_id);
     if (requestedMode === 'browser') {
+      if (effectiveCdpUrl) {
+        return createBrowserTransport({
+          env: stored.env,
+          cdpUrl: effectiveCdpUrl,
+          ctx,
+          overrides,
+        });
+      }
       throw new FamilySearchError(
         'INTERACTIVE_HUMAN_AUTH_REQUIRED',
         'No FamilySearch browser session is stored (only an OAuth session exists). Run `kinloom familysearch login --mode browser` interactively.',
@@ -454,7 +497,7 @@ function resolveAuthenticatedTransport(options: {
   return createBrowserTransport({
     env: stored.env,
     profileDir: stored.profile_dir,
-    cdpUrl: stored.cdp_url,
+    cdpUrl: effectiveCdpUrl ?? stored.cdp_url,
     ctx,
     overrides,
   });
@@ -474,7 +517,7 @@ export async function runLoginSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch login [--mode oauth|browser] [--env production|beta|integration] [--client-id ID] [--redirect-uri URL] [--port N] [--cdp-url URL] [--timeout-ms N] [--json]',
+            'kinloom familysearch login [--mode oauth|browser] [--env production|beta|integration] [--client-id ID] [--redirect-uri URL] [--port N] [--cdp-url URL|auto] [--timeout-ms N] [--json]',
           summary: 'Sign in interactively with a live human in a visible browser.',
           options: LOGIN_OPTIONS,
         })
@@ -577,7 +620,8 @@ export async function runStatusSubcommand(
       bytesOut: emitStdout(
         ctx.io,
         formatCommandUsage({
-          usage: 'kinloom familysearch status [--mode auto|oauth|browser] [--verify] [--json]',
+          usage:
+            'kinloom familysearch status [--mode auto|oauth|browser] [--cdp-url URL|auto] [--verify] [--json]',
           summary: 'Inspect saved FamilySearch session metadata without printing tokens or secrets.',
           options: STATUS_OPTIONS,
         })
@@ -586,10 +630,12 @@ export async function runStatusSubcommand(
   }
 
   const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
+  const cdpUrl = getStringOption(parsed, 'cdpUrl');
   const verify = getBooleanOption(parsed, 'verify');
   const asJson = getBooleanOption(parsed, 'asJson');
   const sessionPath = resolveSessionPath(ctx.env);
   const envToken = ctx.env['KINLOOM_FAMILYSEARCH_ACCESS_TOKEN']?.trim();
+  const effectiveCdpUrl = cdpUrl?.trim() || ctx.env['KINLOOM_FAMILYSEARCH_CDP_URL']?.trim() || undefined;
   const stored = loadSession(ctx.env);
 
   if (envToken) {
@@ -604,6 +650,7 @@ export async function runStatusSubcommand(
   if (verify) {
     const transport = resolveAuthenticatedTransport({
       requestedMode: mode,
+      cdpUrl,
       ctx,
       overrides,
       trackSecret,
@@ -631,6 +678,39 @@ export async function runStatusSubcommand(
     };
   }
 
+  const emitUnverifiedCdpStatus = (
+    rawCdp: string,
+    resolvedEnv: ReturnType<typeof resolveFamilySearchEnv>
+  ) => {
+    const normalizedCdp = formatStoredCdpTarget(parseCdpTarget(rawCdp));
+    const payload = {
+      ok: true,
+      authenticated: true,
+      verified: false,
+      source: 'cdp',
+      mode: 'browser',
+      env: resolvedEnv,
+      cdp_url: normalizedCdp,
+      expired: false,
+      user: null,
+      session_path: sessionPath,
+    };
+    if (asJson) {
+      return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, payload) };
+    }
+    return {
+      exitCode: 0,
+      bytesOut: emitStdout(
+        ctx.io,
+        `FamilySearch status: active via Chrome CDP (browser, ${resolvedEnv}, cdp: ${normalizedCdp}). Run with --verify to confirm sign-in.`
+      ),
+    };
+  };
+
+  if (cdpUrl?.trim() && (mode === 'auto' || mode === 'browser')) {
+    return emitUnverifiedCdpStatus(cdpUrl, stored?.env ?? resolveFamilySearchEnv(undefined, ctx.env));
+  }
+
   if (envToken && (mode === 'auto' || mode === 'oauth')) {
     const env = resolveFamilySearchEnv(undefined, ctx.env);
     const payload = {
@@ -654,6 +734,9 @@ export async function runStatusSubcommand(
   }
 
   if (!stored) {
+    if (effectiveCdpUrl && (mode === 'auto' || mode === 'browser')) {
+      return emitUnverifiedCdpStatus(effectiveCdpUrl, resolveFamilySearchEnv(undefined, ctx.env));
+    }
     const payload = {
       ok: true,
       authenticated: false,
@@ -757,7 +840,8 @@ export async function runPersonSubcommand(
       bytesOut: emitStdout(
         ctx.io,
         formatCommandUsage({
-          usage: 'kinloom familysearch person <PID> [--mode auto|oauth|browser] [--json]',
+          usage:
+            'kinloom familysearch person <PID> [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
           summary: 'Read a FamilySearch Tree person profile and relatives.',
           options: PERSON_OPTIONS,
         })
@@ -767,8 +851,15 @@ export async function runPersonSubcommand(
 
   const pid = validatePid(parsed.positionals[0] as string);
   const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
+  const cdpUrl = getStringOption(parsed, 'cdpUrl');
   const asJson = getBooleanOption(parsed, 'asJson');
-  const transport = resolveAuthenticatedTransport({ requestedMode: mode, ctx, overrides, trackSecret });
+  const transport = resolveAuthenticatedTransport({
+    requestedMode: mode,
+    cdpUrl,
+    ctx,
+    overrides,
+    trackSecret,
+  });
   const result = await transport.getPerson(pid);
 
   if (asJson) {
@@ -815,7 +906,8 @@ export async function runSourcesSubcommand(
       bytesOut: emitStdout(
         ctx.io,
         formatCommandUsage({
-          usage: 'kinloom familysearch sources <PID> [--mode auto|oauth|browser] [--limit N] [--json]',
+          usage:
+            'kinloom familysearch sources <PID> [--mode auto|oauth|browser] [--cdp-url URL|auto] [--limit N] [--json]',
           summary: 'List attached source citations for a FamilySearch Tree person.',
           options: SOURCES_OPTIONS,
         })
@@ -824,10 +916,17 @@ export async function runSourcesSubcommand(
   }
 
   const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
+  const cdpUrl = getStringOption(parsed, 'cdpUrl');
   const limit = getNumberOption(parsed, 'limit') as number;
   const asJson = getBooleanOption(parsed, 'asJson');
   const pid = validatePid(parsed.positionals[0] as string);
-  const transport = resolveAuthenticatedTransport({ requestedMode: mode, ctx, overrides, trackSecret });
+  const transport = resolveAuthenticatedTransport({
+    requestedMode: mode,
+    cdpUrl,
+    ctx,
+    overrides,
+    trackSecret,
+  });
   const result = await transport.getSources(pid, limit);
 
   if (asJson) {
@@ -859,7 +958,7 @@ export async function runAncestrySubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch ancestry <PID> [--generations 1-8] [--mode auto|oauth|browser] [--json]',
+            'kinloom familysearch ancestry <PID> [--generations 1-8] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
           summary: 'Read 1-8 generations of ancestors for a FamilySearch Tree person.',
           options: ANCESTRY_OPTIONS,
         })
@@ -870,8 +969,15 @@ export async function runAncestrySubcommand(
   const pid = validatePid(parsed.positionals[0] as string);
   const generations = getNumberOption(parsed, 'generations') as number;
   const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
+  const cdpUrl = getStringOption(parsed, 'cdpUrl');
   const asJson = getBooleanOption(parsed, 'asJson');
-  const transport = resolveAuthenticatedTransport({ requestedMode: mode, ctx, overrides, trackSecret });
+  const transport = resolveAuthenticatedTransport({
+    requestedMode: mode,
+    cdpUrl,
+    ctx,
+    overrides,
+    trackSecret,
+  });
   const result = await transport.getAncestry(pid, generations);
 
   if (asJson) {
@@ -907,7 +1013,7 @@ export async function runMemoriesSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch memories <PID> [--type photo|document|story|audio|all] [--limit N] [--mode auto|oauth|browser] [--json]',
+            'kinloom familysearch memories <PID> [--type photo|document|story|audio|all] [--limit N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
           summary: 'List attached memories (photos, documents, stories, audio) for a PID.',
           options: MEMORIES_OPTIONS,
         })
@@ -919,8 +1025,15 @@ export async function runMemoriesSubcommand(
   const filterType = getStringOption(parsed, 'type') as FamilySearchMemoryFilter;
   const limit = getNumberOption(parsed, 'limit') as number;
   const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
+  const cdpUrl = getStringOption(parsed, 'cdpUrl');
   const asJson = getBooleanOption(parsed, 'asJson');
-  const transport = resolveAuthenticatedTransport({ requestedMode: mode, ctx, overrides, trackSecret });
+  const transport = resolveAuthenticatedTransport({
+    requestedMode: mode,
+    cdpUrl,
+    ctx,
+    overrides,
+    trackSecret,
+  });
   const result = await transport.getMemories(pid, filterType, limit);
 
   if (asJson) {
@@ -951,7 +1064,7 @@ export async function runDownloadSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch download <MEMORY_ID_OR_URL> --out <PATH> [--mode auto|oauth|browser] [--json]',
+            'kinloom familysearch download <MEMORY_ID_OR_URL> --out <PATH> [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
           summary: 'Download a memory artifact from an allowlisted FamilySearch host atomically.',
           options: DOWNLOAD_OPTIONS,
         })
@@ -966,8 +1079,15 @@ export async function runDownloadSubcommand(
   const outRaw = getStringOption(parsed, 'out') as string;
   const outputPath = resolveUserPathFromContext(outRaw, ctx);
   const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
+  const cdpUrl = getStringOption(parsed, 'cdpUrl');
   const asJson = getBooleanOption(parsed, 'asJson');
-  const transport = resolveAuthenticatedTransport({ requestedMode: mode, ctx, overrides, trackSecret });
+  const transport = resolveAuthenticatedTransport({
+    requestedMode: mode,
+    cdpUrl,
+    ctx,
+    overrides,
+    trackSecret,
+  });
 
   const downloaded = await transport.downloadMemory(target);
   atomicWriteFileSync(outputPath, downloaded.bytes);
@@ -1007,7 +1127,7 @@ export async function runSearchSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch search [--scope records|tree] [--given NAME] [--surname NAME] [--birth-place PLACE] [--birth-year YYYY] [--death-year YYYY] [--collection ID] [--query TEXT] [--limit N] [--mode auto|oauth|browser] [--json]',
+            'kinloom familysearch search [--scope records|tree] [--given NAME] [--surname NAME] [--birth-place PLACE] [--birth-year YYYY] [--death-year YYYY] [--collection ID] [--query TEXT] [--limit N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
           summary: 'Search FamilySearch historical records or Tree profiles.',
           options: SEARCH_OPTIONS,
         })
@@ -1048,8 +1168,15 @@ export async function runSearchSubcommand(
   }
 
   const mode = (getStringOption(parsed, 'mode') ?? 'auto') as FamilySearchResolveMode;
+  const cdpUrl = getStringOption(parsed, 'cdpUrl');
   const asJson = getBooleanOption(parsed, 'asJson');
-  const transport = resolveAuthenticatedTransport({ requestedMode: mode, ctx, overrides, trackSecret });
+  const transport = resolveAuthenticatedTransport({
+    requestedMode: mode,
+    cdpUrl,
+    ctx,
+    overrides,
+    trackSecret,
+  });
   const result = await transport.search(params);
 
   if (asJson) {
@@ -1080,7 +1207,8 @@ export async function runRecordSubcommand(
       bytesOut: emitStdout(
         ctx.io,
         formatCommandUsage({
-          usage: 'kinloom familysearch record <ARK_OR_URL> [--mode auto|oauth|browser] [--json]',
+          usage:
+            'kinloom familysearch record <ARK_OR_URL> [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
           summary: 'Inspect a single FamilySearch historical record by ARK or URL.',
           options: RECORD_OPTIONS,
         })
@@ -1091,8 +1219,15 @@ export async function runRecordSubcommand(
   const rawArk = parsed.positionals[0] as string;
   parseArkOrUrl(rawArk);
   const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
+  const cdpUrl = getStringOption(parsed, 'cdpUrl');
   const asJson = getBooleanOption(parsed, 'asJson');
-  const transport = resolveAuthenticatedTransport({ requestedMode: mode, ctx, overrides, trackSecret });
+  const transport = resolveAuthenticatedTransport({
+    requestedMode: mode,
+    cdpUrl,
+    ctx,
+    overrides,
+    trackSecret,
+  });
   const result = await transport.getRecord(rawArk);
 
   if (asJson) {
@@ -1124,7 +1259,7 @@ export async function runCatalogSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch catalog [--query TEXT] [--place PLACE] [--surname NAME] [--author NAME] [--wiki] [--limit N] [--mode auto|oauth|browser] [--json]',
+            'kinloom familysearch catalog [--query TEXT] [--place PLACE] [--surname NAME] [--author NAME] [--wiki] [--limit N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
           summary: 'Search the FamilySearch Catalog or Research Wiki (--wiki).',
           options: CATALOG_OPTIONS,
         })
@@ -1154,17 +1289,27 @@ export async function runCatalogSubcommand(
   }
 
   const mode = (getStringOption(parsed, 'mode') ?? 'auto') as FamilySearchResolveMode;
+  const cdpUrl = getStringOption(parsed, 'cdpUrl');
   const asJson = getBooleanOption(parsed, 'asJson');
 
   let result: Awaited<ReturnType<FamilySearchTransport['searchCatalog']>>;
+  const hasExplicitCdp = Boolean(cdpUrl?.trim() || ctx.env['KINLOOM_FAMILYSEARCH_CDP_URL']?.trim());
   const hasSessionOrToken =
-    Boolean(ctx.env['KINLOOM_FAMILYSEARCH_ACCESS_TOKEN']?.trim()) || loadSession(ctx.env) !== null;
+    Boolean(ctx.env['KINLOOM_FAMILYSEARCH_ACCESS_TOKEN']?.trim()) ||
+    loadSession(ctx.env) !== null ||
+    hasExplicitCdp;
 
   if (mode === 'auto' && !hasSessionOrToken) {
     const env = resolveFamilySearchEnv(undefined, ctx.env);
     result = await runPublicCatalogFetch(params, env, ctx);
   } else {
-    const transport = resolveAuthenticatedTransport({ requestedMode: mode, ctx, overrides, trackSecret });
+    const transport = resolveAuthenticatedTransport({
+      requestedMode: mode,
+      cdpUrl,
+      ctx,
+      overrides,
+      trackSecret,
+    });
     result = await transport.searchCatalog(params);
   }
 
