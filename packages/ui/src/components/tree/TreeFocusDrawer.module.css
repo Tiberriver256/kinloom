@@ -400,7 +400,7 @@ aside.tree-focus-drawer.tree-focus-drawer-loom {
     color: var(--text-primary);
   }
 
-  .tree-focus-close-kbd {
+  .tree-focus-close-btn .tree-focus-close-kbd {
     display: none;
   }
 
