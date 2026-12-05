@@ -315,11 +315,12 @@ export default {
 };
 ```
 
-<!-- kinloom-section id=optional-plugins-and-settings kind=configuration keywords=plugins,observability,plugin-settings,open-finance,book-publishing,recipes,audio,pronunciation -->
+<!-- kinloom-section id=optional-plugins-and-settings kind=configuration keywords=plugins,observability,plugin-settings,open-finance,book-publishing,recipes,audio,pronunciation,mcp,webmcp,ai-assistants -->
 ## Enable optional built-in plugins and runtime settings
 
-Every optional Kinloom plugin is disabled by default so unconfigured archives expose zero extra routes, scripts, or UI controls. Register plugins in `createCloudflareWorker` and `<KinloomApp />`, then go to `/admin` > **Plugins & Integrations** to manage runtime settings and write-only API keys.
+Every optional Kinloom plugin is disabled by default so unconfigured archives expose zero extra routes, scripts, or UI controls. Register plugins in `createCloudflareWorker` and `<KinloomApp />`, then go to `/admin` > **Plugins & Publishing** to manage runtime settings and write-only API keys.
 
+- **AI Assistants (Remote MCP and browser WebMCP):** Enable `createMcpServerPlugin()` (`kinloom-mcp-server`) for stateless read-only `/mcp` access with built-in OAuth 2.1, scoped `klm_` bearer tokens, and `/ai-assistants` setup instructions, and optionally register `createWebMcpPlugin()` (`kinloom-webmcp-ui`) for in-browser `document.modelContext` tools. See [AI assistants (Remote MCP and browser WebMCP)](../ai-assistants.md).
 - **Workers Observability and Page Visit Stats:** Enable `createWorkersObservabilityPlugin()` and `createPageVisitStatsPlugin()` (`0005_page_visit_stats.sql`) for privacy-safe JSON request logs, `Server-Timing`, and aggregate visit counts. See [Cloudflare Workers observability](../observability.md).
 - **Declarative Plugin Settings (`settingsSchema`):** Non-secret plugin settings persist in `plugin_settings`, while write-only secrets persist in `plugin_setting_secrets` (`0004_plugin_settings.sql`). See [Declarative plugin settings schema](../plugin-settings.md).
 - **Open Finance and Donations:** Publish a hosting cost ledger and allowlisted donation links with `createOpenFinancePlugin()`. See [Open Finance plugin](../open-finance.md).
@@ -334,6 +335,7 @@ Every optional Kinloom plugin is disabled by default so unconfigured archives ex
 - [Access control and living-person privacy](./access-and-privacy.md): Roles, invites, private vs. public modes, and privacy audits.
 - [Operations, backups, and upgrades](./operations.md): Syncing YAML and media, automated backups, disaster recovery, and lockstep upgrades.
 - [Troubleshooting and diagnostics](./troubleshooting.md): Reading `/admin` System Diagnostics and resolving HTTP and CLI errors.
+- [AI assistants (Remote MCP and browser WebMCP)](../ai-assistants.md): Visitor setup at `/ai-assistants`, built-in OAuth 2.1, `klm_` bearer tokens, and browser WebMCP.
 
 ## Troubleshooting
 

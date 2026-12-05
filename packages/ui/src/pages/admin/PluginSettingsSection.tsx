@@ -259,7 +259,7 @@ export const PluginSettingsSection: React.FC<PluginSettingsSectionProps> = ({
     <div className={cx(styles, 'plugin-settings-header')}>
       <div className={cx(styles, 'plugin-settings-header-copy')}>
         <h2 id="admin-plugin-settings-heading" className={cx(wikiPanelStyles, 'wiki-section-title')}>
-          Plugins &amp; Integrations
+          Plugins &amp; Publishing
         </h2>
         <p className={cx(styles, 'plugin-settings-subtitle')}>
           Configure active archive extensions and external integrations. We store API keys and secrets as

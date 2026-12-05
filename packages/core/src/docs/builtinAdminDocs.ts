@@ -149,7 +149,7 @@ const BUILTIN_ADMIN_DOCS_DATA: readonly AdminDocEntry[] = [
           'Start every incident check inside **Site Administration**:',
           '',
           '- **System Diagnostics**: Confirms archive mode, active storage adapters, installed server & UI plugins, and the in-memory recent error ring buffer.',
-          '- **Plugins & Integrations**: Verifies declarative plugin settings and whether required secrets are configured (secret values are never echoed back to the browser).',
+          '- **Plugins & Publishing**: Verifies declarative plugin settings and whether required secrets are configured (secret values are never echoed back to the browser).',
           '- **Changelogs & What’s New**: Confirms the exact running versions of `@kinloom/core`, `@kinloom/server`, and every registered plugin.',
         ].join('\n'),
       },

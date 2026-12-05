@@ -50,6 +50,7 @@ Use this Diátaxis-mapped index to find end-user family researcher guides, self-
 
 | Guide | Diátaxis quadrant | Topics covered |
 | --- | --- | --- |
+| [AI assistants (Remote MCP and browser WebMCP)](ai-assistants.md) | Reference and how-to | Visitor setup at `/ai-assistants`, built-in stateless OAuth 2.1 (`builtin_oauth_enabled`), `klm_` bearer tokens, `allow_anonymous_public_reads` precedence, living-person privacy guarantees, and browser WebMCP (`kinloom-webmcp-ui`). |
 | [Observability, telemetry, and page visit stats](observability.md) | Reference and how-to | Cloudflare Workers Observability, security telemetry, WAF rate-limiting rules, `kinloom probe`, CWV budgets, and Page Visit Stats. |
 | [Open Finance and donations plugin](open-finance.md) | Reference and how-to | Opt-in transparent operating cost ledger and allowlisted zero-custody external donation links. |
 | [Archival hardcover book publishing plugin](book-publishing.md) | Reference and how-to | Opt-in landscape hardcover PDF compilation, living-person privacy gating, and Lulu Print API or mock fulfillment. |

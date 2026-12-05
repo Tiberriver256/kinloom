@@ -1,9 +1,22 @@
 # Kinloom MCP Server Plugin Plan
 
-**Target Scope:** Built-in, opt-in (strictly off-by-default) Model Context Protocol (MCP) Server Plugin spanning `@kinloom/core`, `@kinloom/server`, `@kinloom/worker`, and `@kinloom/ui` (Admin Settings).  
+**Status:** Implemented (v0.113.0–v0.114.2)  
+**Target Scope:** Built-in, opt-in (strictly off-by-default) Model Context Protocol (MCP) Server Plugin spanning `@kinloom/core`, `@kinloom/server`, `@kinloom/worker`, and `@kinloom/ui` (Admin Settings and `/ai-assistants`).  
 **Protocol Baseline:** MCP `2026-07-28` Stateless Streamable HTTP (with stateless backward compatibility for 2025 Streamable HTTP clients).  
 **Deployment Model:** Cloudflare Workers (stateless isolates, D1 + R2, zero Durable Objects required) and portable self-hosted Fetch runtimes.  
 **Date:** December 4, 2026
+
+> **Steady-state reference:** For current configuration, authentication, and visitor setup instructions, see [AI assistants (Remote MCP and browser WebMCP)](../ai-assistants.md).
+
+## Shipped vs. Planned
+
+| Capability | Original Plan | Shipped (v0.113.0–v0.114.2) |
+| --- | --- | --- |
+| **OAuth 2.1 Sign-In** | Deferred to v2 as external Authorization Server only (`oauth_enabled`). | **Built-in stateless OAuth 2.1 + PKCE (`S256`) + CIMD/DCR** shipped in v0.114.0 (`builtin_oauth_enabled`, default `true`, zero D1 tables/Durable Objects), plus optional external OAuth 2.1 override. |
+| **Core MCP Tools** | 11 read tools + `validate_batch` in v1; `propose_batch`/`commit_batch` in v2. | **11 core read-only tools** shipped (`archive_overview`, `get_event`, `get_evidence_gaps`, `get_kinship_path`, `get_narrative`, `get_person`, `list_recent_revisions`, `search_events`, `search_people`, `search_places`, `search_sources`). Write/proposal tools remain deferred. |
+| **Core `kinloom://` Resources & Prompts** | 5 resource templates + 4 research prompts. | **2 core resources** (`kinloom://archive/overview`, `kinloom://revisions/recent`) + **4 core research prompts** shipped; per-entity resource templates deferred. |
+| **Visitor Onboarding & Admin UX** | Admin-only MCP Client Setup Card. | Dedicated visitor guide at **`/ai-assistants`** (Claude, ChatGPT, Grok, Meta Muse, Gemini CLI) adapting live to `capabilities.mcpAuthMode`, plus Admin → **Plugins & Publishing** settings. |
+| **Sibling Plugin Seam** | `@kinloom/core` contribution hooks (`mcpTools`, `mcpResources`, `mcpPrompts`). | Shipped in `@kinloom/core` (`packages/core/src/schemas/mcpTools.ts`) and wired into `kinloom-mcp-server`. |
 
 ---
 
@@ -13,7 +26,7 @@ Kinloom is a family-archive and genealogy wiki platform whose core trust contrac
 
 This plan specifies **`kinloom-mcp-server`**, a first-class built-in `KinloomServerPlugin` that:
 
-1. **Ships strictly off-by-default (`断捨離` / `ポカヨケ`):** Registered in `BUILTIN_SERVER_PLUGIN_IDS` so stewards can inspect its documentation and declarative `PluginSettingsSchema` in Admin → **Plugins & Integrations**, but returns `404 Not Found` on `/mcp` and `/.well-known/oauth-protected-resource` until explicitly enabled. Zero overhead or behavioral change on core routes when disabled.
+1. **Ships strictly off-by-default (`断捨離` / `ポカヨケ`):** Registered in `BUILTIN_SERVER_PLUGIN_IDS` so stewards can inspect its documentation and declarative `PluginSettingsSchema` in Admin → **Plugins & Publishing**, but returns `404 Not Found` on `/mcp` and `/.well-known/oauth-protected-resource` until explicitly enabled. Zero overhead or behavioral change on core routes when disabled.
 2. **Adopts MCP `2026-07-28` Stateless Streamable HTTP (`減築` / `簡素`):** Uses the Web-Standards `createMcpHandler` pattern graduated into the official MCP TypeScript SDK ([Cloudflare Blog: The next generation of MCP](https://blog.cloudflare.com/mcp-v2)) rather than the deprecated, feature-frozen Durable Object `McpAgent` class ([Cloudflare Remote MCP Server Guide](https://developers.cloudflare.com/agents/model-context-protocol/guides/remote-mcp-server/)). Every request stands alone—no `initialize` handshake, no `Mcp-Session-Id`, no sticky sessions, and zero Durable Object costs.
 3. **Implements a Dual-Track Security Model (`ポカヨケ` / `守破離`):**
    - **Track A (v1 — Zero-Dependency):** Kinloom's existing Scoped Agent Bearer Tokens (`resolveCallerPrincipal` → `principal.kind === 'agent'`), mapped cleanly from `AgentTokenScopeSchema` (`read_backup`, `write_batch`, and additive v2 `mcp_read`/`mcp_propose`) to least-privilege MCP scopes (`archive:read`, `archive:propose`, `archive:write`).

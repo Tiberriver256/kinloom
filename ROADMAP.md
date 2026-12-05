@@ -9,7 +9,6 @@ Items listed here are not yet committed to `main` and may change in scope or pri
 | Initiative | Target area | Description |
 | --- | --- | --- |
 | **Vale prose linting in CI** | `.vale.ini`, GitHub Actions | Add a version-controlled `.vale.ini` configuration with Google or Microsoft, Diataxis, GlobalEnglish, and A11y packages plus a Kinloom vocabulary directory (`accept.txt` and `reject.txt`) to run alongside Biome and `npm run check:docs`. |
-| **Architecture Decision Records** | `docs/adr/` | Capture major domain, compiler, Cloudflare D1 SQLite, and living-person privacy trade-offs as append-only numbered Markdown records following Michael Nygard's Status, Context, Decision, and Consequences structure. |
 | **Cloudflare Workers `.md` mirrors** | `packages/worker`, `docs/` | Serve chrome-free Markdown mirrors at `.md` endpoints for documentation pages so coding agents and research assistants consume exact content with lower token overhead. |
 | **Prompt-based documentation evals** | `scripts/`, `docs/` | Convert recurring contributor and coding-agent misconfigurations into repeatable prompt-based documentation evaluations verified via `docs-to-mcp-cli`. |
 

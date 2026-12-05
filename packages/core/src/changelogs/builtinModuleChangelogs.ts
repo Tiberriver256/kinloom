@@ -21,55 +21,59 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
       {
         version: '0.114.2',
         date: '2026-12-04',
-        summary: 'Kinloom v0.114.2 release.',
+        summary: 'Hardened OAuth consent CSP and AI Assistants onboarding guidance.',
         changes: [
           {
             category: 'changed',
-            text: 'Updated module for Kinloom v0.114.2.',
+            text: 'Aligned module version with v0.114.2 MCP OAuth consent CSP fix and Meta Muse onboarding updates.',
           },
         ],
       },
       {
         version: '0.114.1',
         date: '2026-12-04',
-        summary: 'Kinloom v0.114.1 release.',
+        summary: 'Aligned module version with v0.114.1 WebMCP navigation fix.',
         changes: [
           {
             category: 'changed',
-            text: 'Updated module for Kinloom v0.114.1.',
+            text: 'Aligned module version with v0.114.1 WebMcpShellBridge render-loop fix.',
           },
         ],
       },
       {
         version: '0.114.0',
         date: '2026-12-04',
-        summary: 'Kinloom v0.114.0 release.',
+        summary: 'Aligned module version with built-in stateless OAuth 2.1 support for Remote MCP.',
         changes: [
           {
             category: 'changed',
-            text: 'Updated module for Kinloom v0.114.0.',
+            text: 'Aligned module version with v0.114.0 built-in stateless OAuth 2.1 + PKCE (S256) + CIMD/DCR release.',
           },
         ],
       },
       {
         version: '0.113.1',
         date: '2026-12-04',
-        summary: 'Kinloom v0.113.1 release.',
+        summary: 'Exported ArchiveMcpAuthMode contract for live AI Assistants auth-mode adaptation.',
         changes: [
           {
-            category: 'changed',
-            text: 'Updated module for Kinloom v0.113.1.',
+            category: 'added',
+            text: 'Exported ArchiveMcpAuthMode and capabilities.mcpAuthMode contract from @kinloom/core.',
           },
         ],
       },
       {
         version: '0.113.0',
         date: '2026-12-04',
-        summary: 'Kinloom v0.113.0 release.',
+        summary: 'Added runtime-agnostic AI assistant tool contribution seam for MCP and WebMCP plugins.',
         changes: [
           {
-            category: 'changed',
-            text: 'Updated module for Kinloom v0.113.0.',
+            category: 'added',
+            text: 'Added KinloomMcpToolContribution, KinloomMcpResourceContribution, KinloomMcpPromptContribution, and KinloomWebMcpToolContribution contracts plus shared Zod schemas.',
+          },
+          {
+            category: 'added',
+            text: "Added namespaceAgentToolName and privacy guarantee types ('deceased_only' and 'respects_archive_mode') with archive:admin structurally excluded.",
           },
         ],
       },
@@ -1132,55 +1136,63 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
       {
         version: '0.114.2',
         date: '2026-12-04',
-        summary: 'Kinloom v0.114.2 release.',
+        summary: 'Fixed OAuth consent page CSP blocking redirects to external AI assistant callbacks.',
         changes: [
           {
-            category: 'changed',
-            text: 'Updated module for Kinloom v0.114.2.',
+            category: 'fixed',
+            text: 'Removed restrictive form-action CSP directive on /oauth/authorize consent responses so external AI client redirects succeed.',
           },
         ],
       },
       {
         version: '0.114.1',
         date: '2026-12-04',
-        summary: 'Kinloom v0.114.1 release.',
+        summary: 'Aligned module version with v0.114.1 WebMCP navigation fix.',
         changes: [
           {
             category: 'changed',
-            text: 'Updated module for Kinloom v0.114.1.',
+            text: 'Aligned module version with v0.114.1 WebMcpShellBridge render-loop fix.',
           },
         ],
       },
       {
         version: '0.114.0',
         date: '2026-12-04',
-        summary: 'Kinloom v0.114.0 release.',
+        summary: 'Added built-in stateless OAuth 2.1 + PKCE (S256) + CIMD/DCR sign-in for Remote MCP.',
         changes: [
           {
-            category: 'changed',
-            text: 'Updated module for Kinloom v0.114.0.',
+            category: 'added',
+            text: 'Added built-in stateless OAuth 2.1 endpoints (/.well-known/oauth-authorization-server, /oauth/register, /oauth/authorize, /oauth/token) enabled by default (builtin_oauth_enabled: true) with zero extra D1 tables.',
+          },
+          {
+            category: 'security',
+            text: 'Signed klm_oauth_ access tokens, short-lived authorization codes, and consent CSRF tokens with HMAC-SHA256 derived from SESSION_SECRET.',
           },
         ],
       },
       {
         version: '0.113.1',
         date: '2026-12-04',
-        summary: 'Kinloom v0.113.1 release.',
+        summary: 'Exposed live capabilities.mcpAuthMode from server session capabilities.',
         changes: [
           {
-            category: 'changed',
-            text: 'Updated module for Kinloom v0.113.1.',
+            category: 'fixed',
+            text: "Computed and returned live capabilities.mcpAuthMode ('oauth', 'bearer', or 'public_anonymous') so /ai-assistants matches active archive settings.",
           },
         ],
       },
       {
         version: '0.113.0',
         date: '2026-12-04',
-        summary: 'Kinloom v0.113.0 release.',
+        summary: 'Added off-by-default Remote MCP 2026-07-28 server plugin (kinloom-mcp-server).',
         changes: [
           {
-            category: 'changed',
-            text: 'Updated module for Kinloom v0.113.0.',
+            category: 'added',
+            text: 'Added createMcpServerPlugin serving stateless POST /mcp with 11 read-only archival tools, 2 core kinloom:// resources, 4 research prompts, and sibling plugin aggregation.',
+          },
+          {
+            category: 'security',
+            text: 'Enforced living-person redaction via BundleReadService, Origin DNS-rebinding checks, browser-cookie rejection, sliding-window rate limits, and 64 KB payload caps.',
           },
         ],
       },
@@ -2246,55 +2258,56 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
       {
         version: '0.114.2',
         date: '2026-12-04',
-        summary: 'Kinloom v0.114.2 release.',
+        summary: 'Included v0.114.2 OAuth consent CSP fix in Cloudflare Worker runtime.',
         changes: [
           {
-            category: 'changed',
-            text: 'Updated module for Kinloom v0.114.2.',
+            category: 'fixed',
+            text: 'Bundled v0.114.2 MCP OAuth consent CSP fix and updated Worker dependencies.',
           },
         ],
       },
       {
         version: '0.114.1',
         date: '2026-12-04',
-        summary: 'Kinloom v0.114.1 release.',
+        summary: 'Aligned Cloudflare Worker bundle with v0.114.1 WebMCP navigation fix.',
         changes: [
           {
             category: 'changed',
-            text: 'Updated module for Kinloom v0.114.1.',
+            text: 'Aligned Worker package with v0.114.1 UI fix.',
           },
         ],
       },
       {
         version: '0.114.0',
         date: '2026-12-04',
-        summary: 'Kinloom v0.114.0 release.',
+        summary: 'Wired built-in stateless OAuth 2.1 MCP routes for Cloudflare Workers isolates.',
         changes: [
           {
-            category: 'changed',
-            text: 'Updated module for Kinloom v0.114.0.',
+            category: 'added',
+            text: 'Enabled zero-Durable-Object stateless OAuth 2.1 + PKCE (S256) + CIMD/DCR MCP sign-in on Cloudflare Workers.',
           },
         ],
       },
       {
         version: '0.113.1',
         date: '2026-12-04',
-        summary: 'Kinloom v0.113.1 release.',
+        summary: 'Propagated live capabilities.mcpAuthMode through Cloudflare Worker responses.',
         changes: [
           {
-            category: 'changed',
-            text: 'Updated module for Kinloom v0.113.1.',
+            category: 'fixed',
+            text: 'Surfaced live capabilities.mcpAuthMode for Remote MCP archives deployed on Cloudflare Workers.',
           },
         ],
       },
       {
         version: '0.113.0',
         date: '2026-12-04',
-        summary: 'Kinloom v0.113.0 release.',
+        summary:
+          'Registered built-in kinloom-mcp-server plugin (off by default) in Cloudflare Worker entrypoints.',
         changes: [
           {
-            category: 'changed',
-            text: 'Updated module for Kinloom v0.113.0.',
+            category: 'added',
+            text: 'Added kinloom-mcp-server to BUILTIN_SERVER_PLUGIN_IDS and self-hosted Worker plugin aliases with off-by-default isolation.',
           },
         ],
       },
@@ -3356,55 +3369,60 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
       {
         version: '0.114.2',
         date: '2026-12-04',
-        summary: 'Kinloom v0.114.2 release.',
+        summary: 'Added Meta Muse Client ID setup hint to /ai-assistants and expanded UI test coverage.',
         changes: [
           {
-            category: 'changed',
-            text: 'Updated module for Kinloom v0.114.2.',
+            category: 'added',
+            text: 'Added Meta Muse Client ID onboarding hint to AiAssistantsPage alongside model-based and E2E OAuth tests.',
           },
         ],
       },
       {
         version: '0.114.1',
         date: '2026-12-04',
-        summary: 'Kinloom v0.114.1 release.',
+        summary: 'Fixed WebMcpShellBridge infinite render loop blocking SPA navigation.',
         changes: [
           {
-            category: 'changed',
-            text: 'Updated module for Kinloom v0.114.1.',
+            category: 'fixed',
+            text: 'Eliminated a WebMcpShellBridge infinite render loop that could freeze SPA route navigation when WebMCP was enabled.',
           },
         ],
       },
       {
         version: '0.114.0',
         date: '2026-12-04',
-        summary: 'Kinloom v0.114.0 release.',
+        summary: 'Updated /ai-assistants onboarding guides for built-in OAuth 2.1 sign-in.',
         changes: [
           {
-            category: 'changed',
-            text: 'Updated module for Kinloom v0.114.0.',
+            category: 'added',
+            text: 'Updated Claude, ChatGPT, Grok, and Meta Muse setup guides on /ai-assistants to default to one-click OAuth 2.1 sign-in.',
           },
         ],
       },
       {
         version: '0.113.1',
         date: '2026-12-04',
-        summary: 'Kinloom v0.113.1 release.',
+        summary: 'Adapted /ai-assistants setup instructions dynamically to capabilities.mcpAuthMode.',
         changes: [
           {
-            category: 'changed',
-            text: 'Updated module for Kinloom v0.113.1.',
+            category: 'fixed',
+            text: 'Wired AiAssistantsPage to live capabilities.mcpAuthMode so visitors see accurate OAuth, bearer token, or anonymous public setup steps.',
           },
         ],
       },
       {
         version: '0.113.0',
         date: '2026-12-04',
-        summary: 'Kinloom v0.113.0 release.',
+        summary:
+          'Added browser WebMCP UI plugin (kinloom-webmcp-ui) and /ai-assistants visitor onboarding page.',
         changes: [
           {
-            category: 'changed',
-            text: 'Updated module for Kinloom v0.113.0.',
+            category: 'added',
+            text: 'Added off-by-default createWebMcpPlugin exposing 11 deceased-only read and navigation tools (5 global + 6 route-scoped) via document.modelContext with footer status pill and tab pause control.',
+          },
+          {
+            category: 'added',
+            text: 'Added /ai-assistants onboarding page with copyable endpoint URL and client guides for Claude, ChatGPT, Grok, Meta Muse, and Gemini CLI.',
           },
         ],
       },
@@ -4475,55 +4493,55 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
       {
         version: '0.114.2',
         date: '2026-12-04',
-        summary: 'Kinloom v0.114.2 release.',
+        summary: 'Aligned CLI release with v0.114.2 OAuth consent CSP fix.',
         changes: [
           {
             category: 'changed',
-            text: 'Updated module for Kinloom v0.114.2.',
+            text: 'Aligned @kinloom/cli version with v0.114.2 release.',
           },
         ],
       },
       {
         version: '0.114.1',
         date: '2026-12-04',
-        summary: 'Kinloom v0.114.1 release.',
+        summary: 'Aligned CLI release with v0.114.1 WebMCP navigation fix.',
         changes: [
           {
             category: 'changed',
-            text: 'Updated module for Kinloom v0.114.1.',
+            text: 'Aligned @kinloom/cli version with v0.114.1 release.',
           },
         ],
       },
       {
         version: '0.114.0',
         date: '2026-12-04',
-        summary: 'Kinloom v0.114.0 release.',
+        summary: 'Aligned CLI release with v0.114.0 built-in stateless OAuth 2.1 for Remote MCP.',
         changes: [
           {
             category: 'changed',
-            text: 'Updated module for Kinloom v0.114.0.',
+            text: 'Aligned @kinloom/cli version with v0.114.0 built-in OAuth 2.1 MCP release.',
           },
         ],
       },
       {
         version: '0.113.1',
         date: '2026-12-04',
-        summary: 'Kinloom v0.113.1 release.',
+        summary: 'Aligned CLI release with v0.113.1 capabilities.mcpAuthMode update.',
         changes: [
           {
             category: 'changed',
-            text: 'Updated module for Kinloom v0.113.1.',
+            text: 'Aligned @kinloom/cli version with v0.113.1 capabilities.mcpAuthMode fix.',
           },
         ],
       },
       {
         version: '0.113.0',
         date: '2026-12-04',
-        summary: 'Kinloom v0.113.0 release.',
+        summary: 'Aligned CLI release with v0.113.0 MCP and WebMCP AI assistants release.',
         changes: [
           {
             category: 'changed',
-            text: 'Updated module for Kinloom v0.113.0.',
+            text: 'Aligned @kinloom/cli version with v0.113.0 Remote MCP, WebMCP, and /ai-assistants release.',
           },
         ],
       },
@@ -5581,55 +5599,55 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
       {
         version: '0.114.2',
         date: '2026-12-04',
-        summary: 'Kinloom v0.114.2 release.',
+        summary: 'Aligned tokens release with v0.114.2 OAuth consent CSP fix.',
         changes: [
           {
             category: 'changed',
-            text: 'Updated module for Kinloom v0.114.2.',
+            text: 'Aligned @kinloom/tokens version with v0.114.2 release.',
           },
         ],
       },
       {
         version: '0.114.1',
         date: '2026-12-04',
-        summary: 'Kinloom v0.114.1 release.',
+        summary: 'Aligned tokens release with v0.114.1 WebMCP navigation fix.',
         changes: [
           {
             category: 'changed',
-            text: 'Updated module for Kinloom v0.114.1.',
+            text: 'Aligned @kinloom/tokens version with v0.114.1 release.',
           },
         ],
       },
       {
         version: '0.114.0',
         date: '2026-12-04',
-        summary: 'Kinloom v0.114.0 release.',
+        summary: 'Aligned tokens release with v0.114.0 built-in stateless OAuth 2.1 for Remote MCP.',
         changes: [
           {
             category: 'changed',
-            text: 'Updated module for Kinloom v0.114.0.',
+            text: 'Aligned @kinloom/tokens version with v0.114.0 release.',
           },
         ],
       },
       {
         version: '0.113.1',
         date: '2026-12-04',
-        summary: 'Kinloom v0.113.1 release.',
+        summary: 'Aligned tokens release with v0.113.1 capabilities.mcpAuthMode update.',
         changes: [
           {
             category: 'changed',
-            text: 'Updated module for Kinloom v0.113.1.',
+            text: 'Aligned @kinloom/tokens version with v0.113.1 release.',
           },
         ],
       },
       {
         version: '0.113.0',
         date: '2026-12-04',
-        summary: 'Kinloom v0.113.0 release.',
+        summary: 'Aligned tokens release with v0.113.0 MCP and WebMCP AI assistants release.',
         changes: [
           {
             category: 'changed',
-            text: 'Updated module for Kinloom v0.113.0.',
+            text: 'Aligned @kinloom/tokens version with v0.113.0 release.',
           },
         ],
       },
