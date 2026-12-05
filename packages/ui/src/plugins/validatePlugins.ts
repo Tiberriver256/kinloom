@@ -1,12 +1,12 @@
 import {
   type EntityType,
-  isSafeInternalRoute,
-  KinloomOnboardingStepSchema,
   type KinloomTutorialChapter,
   type KinloomTutorialChapterInput,
-  KinloomTutorialChapterSchema,
+  type KinloomTutorialStep,
   namespaceAgentToolName,
+  type OnboardingRole,
   type PluginDocumentation,
+  type TutorialStepMedia,
 } from '@kinloom/core';
 import type {
   EntityCreateFormEntry,
@@ -56,6 +56,520 @@ export const RESERVED_UI_ROUTE_PATHS: readonly string[] = [
   '/admin',
   '/ai-assistants',
 ];
+
+const ONBOARDING_ROLES = new Set<string>(['viewer', 'editor', 'admin']);
+const TUTORIAL_ID_RE = /^[a-z0-9][a-z0-9:_-]{1,118}$/;
+const SAFE_TUTORIAL_ROUTE_RE = /^\/(?!\/)[^\s<>"]*$/;
+const SAFE_TUTORIAL_MEDIA_URL_RE = /^(?:\/(?!\/)|https:\/\/)[^\s<>"]+$/i;
+
+const ONBOARDING_STEP_KEYS = new Set([
+  'id',
+  'title',
+  'description',
+  'minRole',
+  'roles',
+  'order',
+  'targetRoute',
+  'tutorialChapterId',
+]);
+
+const TUTORIAL_CHAPTER_KEYS = new Set([
+  'id',
+  'title',
+  'summary',
+  'minRole',
+  'roles',
+  'order',
+  'estimatedSeconds',
+  'steps',
+]);
+
+const TUTORIAL_STEP_KEYS = new Set([
+  'id',
+  'title',
+  'instructions',
+  'transcript',
+  'targetRoute',
+  'targetRouteLabel',
+  'highlights',
+  'media',
+]);
+
+const TUTORIAL_MEDIA_KEYS = new Set([
+  'videoMp4Url',
+  'videoWebmUrl',
+  'posterUrl',
+  'posterAlt',
+  'captionsVttUrl',
+  'durationSeconds',
+]);
+
+function isSafeInternalRouteLocal(route: string): boolean {
+  const trimmed = route.trim();
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\')) {
+    return false;
+  }
+  const lower = trimmed.toLowerCase();
+  return !lower.startsWith('/javascript:') && !lower.includes('\u0000');
+}
+
+function isSafeTutorialRouteLocal(route: string): boolean {
+  const trimmed = route.trim();
+  if (!SAFE_TUTORIAL_ROUTE_RE.test(trimmed) || trimmed.includes('\\') || trimmed.includes('\u0000')) {
+    return false;
+  }
+  return !trimmed.toLowerCase().startsWith('/javascript:');
+}
+
+function isSafeTutorialMediaUrlLocal(url: string): boolean {
+  const trimmed = url.trim();
+  if (!SAFE_TUTORIAL_MEDIA_URL_RE.test(trimmed) || trimmed.includes('\\') || trimmed.includes('\u0000')) {
+    return false;
+  }
+  return !trimmed.toLowerCase().startsWith('/javascript:');
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isOnboardingRole(value: unknown): value is OnboardingRole {
+  return typeof value === 'string' && ONBOARDING_ROLES.has(value);
+}
+
+type ValidationResult<T> =
+  | { readonly success: true; readonly data: T }
+  | { readonly success: false; readonly path: string; readonly message: string };
+
+function validateTrimmedString(
+  value: unknown,
+  path: string,
+  minLen: number,
+  maxLen?: number
+): ValidationResult<string> {
+  if (typeof value !== 'string') {
+    return { success: false, path, message: 'Expected string' };
+  }
+  const trimmed = value.trim();
+  if (trimmed.length < minLen) {
+    return { success: false, path, message: `String must contain at least ${minLen} character(s)` };
+  }
+  if (maxLen !== undefined && trimmed.length > maxLen) {
+    return { success: false, path, message: `String must contain at most ${maxLen} character(s)` };
+  }
+  return { success: true, data: trimmed };
+}
+
+function checkUnknownKeys(
+  obj: Record<string, unknown>,
+  allowed: ReadonlySet<string>,
+  prefix: string
+): ValidationResult<null> {
+  for (const key of Object.keys(obj)) {
+    if (!allowed.has(key)) {
+      return {
+        success: false,
+        path: prefix,
+        message: `Unrecognized key(s) in object: '${key}'`,
+      };
+    }
+  }
+  return { success: true, data: null };
+}
+
+interface ParsedOnboardingStepMetadata {
+  readonly id: string;
+  readonly title: string;
+  readonly description: string;
+  readonly minRole?: OnboardingRole;
+  readonly roles?: OnboardingRole[];
+  readonly order?: number;
+  readonly targetRoute?: string;
+  readonly tutorialChapterId?: string;
+}
+
+function parseOnboardingStepMetadata(
+  raw: Record<string, unknown>
+): ValidationResult<ParsedOnboardingStepMetadata> {
+  const unknownCheck = checkUnknownKeys(raw, ONBOARDING_STEP_KEYS, 'step');
+  if (!unknownCheck.success) {
+    return unknownCheck;
+  }
+
+  const idRes = validateTrimmedString(raw['id'], 'id', 1, 120);
+  if (!idRes.success) {
+    return idRes;
+  }
+  const titleRes = validateTrimmedString(raw['title'], 'title', 1, 100);
+  if (!titleRes.success) {
+    return titleRes;
+  }
+  const descRes = validateTrimmedString(raw['description'], 'description', 1, 280);
+  if (!descRes.success) {
+    return descRes;
+  }
+
+  let minRole: OnboardingRole | undefined;
+  if (raw['minRole'] !== undefined) {
+    if (!isOnboardingRole(raw['minRole'])) {
+      return {
+        success: false,
+        path: 'minRole',
+        message: "Invalid role; expected 'viewer', 'editor', or 'admin'",
+      };
+    }
+    minRole = raw['minRole'];
+  }
+
+  let roles: OnboardingRole[] | undefined;
+  if (raw['roles'] !== undefined) {
+    if (!Array.isArray(raw['roles']) || raw['roles'].length < 1) {
+      return { success: false, path: 'roles', message: 'Array must contain at least 1 element(s)' };
+    }
+    const parsedRoles: OnboardingRole[] = [];
+    for (let i = 0; i < raw['roles'].length; i += 1) {
+      const role = raw['roles'][i];
+      if (!isOnboardingRole(role)) {
+        return {
+          success: false,
+          path: `roles.${i}`,
+          message: "Invalid role; expected 'viewer', 'editor', or 'admin'",
+        };
+      }
+      parsedRoles.push(role);
+    }
+    roles = parsedRoles;
+  }
+
+  let order: number | undefined;
+  if (raw['order'] !== undefined) {
+    if (typeof raw['order'] !== 'number' || !Number.isFinite(raw['order'])) {
+      return { success: false, path: 'order', message: 'Expected finite number' };
+    }
+    order = raw['order'];
+  }
+
+  let targetRoute: string | undefined;
+  if (raw['targetRoute'] !== undefined) {
+    const routeRes = validateTrimmedString(raw['targetRoute'], 'targetRoute', 1);
+    if (!routeRes.success) {
+      return routeRes;
+    }
+    if (!isSafeInternalRouteLocal(routeRes.data)) {
+      return {
+        success: false,
+        path: 'targetRoute',
+        message: 'targetRoute must be a safe internal path starting with "/".',
+      };
+    }
+    targetRoute = routeRes.data;
+  }
+
+  let tutorialChapterId: string | undefined;
+  if (raw['tutorialChapterId'] !== undefined) {
+    const chapRes = validateTrimmedString(raw['tutorialChapterId'], 'tutorialChapterId', 1, 120);
+    if (!chapRes.success) {
+      return chapRes;
+    }
+    tutorialChapterId = chapRes.data;
+  }
+
+  return {
+    success: true,
+    data: {
+      id: idRes.data,
+      title: titleRes.data,
+      description: descRes.data,
+      ...(minRole !== undefined ? { minRole } : {}),
+      ...(roles !== undefined ? { roles } : {}),
+      ...(order !== undefined ? { order } : {}),
+      ...(targetRoute !== undefined ? { targetRoute } : {}),
+      ...(tutorialChapterId !== undefined ? { tutorialChapterId } : {}),
+    },
+  };
+}
+
+function parseTutorialStepMedia(raw: unknown, prefix: string): ValidationResult<TutorialStepMedia> {
+  if (!isPlainObject(raw)) {
+    return { success: false, path: prefix, message: 'Expected object' };
+  }
+  const unknownCheck = checkUnknownKeys(raw, TUTORIAL_MEDIA_KEYS, prefix);
+  if (!unknownCheck.success) {
+    return unknownCheck;
+  }
+
+  const posterAltRes = validateTrimmedString(raw['posterAlt'], `${prefix}.posterAlt`, 1, 240);
+  if (!posterAltRes.success) {
+    return posterAltRes;
+  }
+
+  const out: {
+    videoMp4Url?: string;
+    videoWebmUrl?: string;
+    posterUrl?: string;
+    posterAlt: string;
+    captionsVttUrl?: string;
+    durationSeconds?: number;
+  } = {
+    posterAlt: posterAltRes.data,
+  };
+
+  for (const urlKey of ['videoMp4Url', 'videoWebmUrl', 'posterUrl', 'captionsVttUrl'] as const) {
+    const val = raw[urlKey];
+    if (val !== undefined) {
+      if (typeof val !== 'string') {
+        return { success: false, path: `${prefix}.${urlKey}`, message: 'Expected string' };
+      }
+      const trimmed = val.trim();
+      if (!isSafeTutorialMediaUrlLocal(trimmed)) {
+        return {
+          success: false,
+          path: `${prefix}.${urlKey}`,
+          message: 'Media URL must be a safe relative path starting with "/" or an https:// URL.',
+        };
+      }
+      out[urlKey] = trimmed;
+    }
+  }
+
+  if (raw['durationSeconds'] !== undefined) {
+    const dur = raw['durationSeconds'];
+    if (typeof dur !== 'number' || !Number.isInteger(dur) || dur <= 0 || dur > 600) {
+      return {
+        success: false,
+        path: `${prefix}.durationSeconds`,
+        message: 'Expected positive integer <= 600',
+      };
+    }
+    out.durationSeconds = dur;
+  }
+
+  return { success: true, data: out };
+}
+
+function parseTutorialStep(raw: unknown, index: number): ValidationResult<KinloomTutorialStep> {
+  const prefix = `steps.${index}`;
+  if (!isPlainObject(raw)) {
+    return { success: false, path: prefix, message: 'Expected object' };
+  }
+  const unknownCheck = checkUnknownKeys(raw, TUTORIAL_STEP_KEYS, prefix);
+  if (!unknownCheck.success) {
+    return unknownCheck;
+  }
+
+  if (typeof raw['id'] !== 'string') {
+    return { success: false, path: `${prefix}.id`, message: 'Expected string' };
+  }
+  const id = raw['id'].trim();
+  if (!TUTORIAL_ID_RE.test(id)) {
+    return {
+      success: false,
+      path: `${prefix}.id`,
+      message: 'Tutorial step id must match /^[a-z0-9][a-z0-9:_-]{1,118}$/.',
+    };
+  }
+
+  const titleRes = validateTrimmedString(raw['title'], `${prefix}.title`, 1, 100);
+  if (!titleRes.success) {
+    return titleRes;
+  }
+  const instructionsRes = validateTrimmedString(raw['instructions'], `${prefix}.instructions`, 1, 500);
+  if (!instructionsRes.success) {
+    return instructionsRes;
+  }
+  const transcriptRes = validateTrimmedString(raw['transcript'], `${prefix}.transcript`, 1, 2000);
+  if (!transcriptRes.success) {
+    return transcriptRes;
+  }
+
+  let targetRoute: string | undefined;
+  if (raw['targetRoute'] !== undefined) {
+    if (typeof raw['targetRoute'] !== 'string') {
+      return { success: false, path: `${prefix}.targetRoute`, message: 'Expected string' };
+    }
+    const trimmedRoute = raw['targetRoute'].trim();
+    if (!isSafeTutorialRouteLocal(trimmedRoute)) {
+      return {
+        success: false,
+        path: `${prefix}.targetRoute`,
+        message: 'Route must be a safe internal path starting with "/".',
+      };
+    }
+    targetRoute = trimmedRoute;
+  }
+
+  let targetRouteLabel: string | undefined;
+  if (raw['targetRouteLabel'] !== undefined) {
+    const labelRes = validateTrimmedString(raw['targetRouteLabel'], `${prefix}.targetRouteLabel`, 1, 60);
+    if (!labelRes.success) {
+      return labelRes;
+    }
+    targetRouteLabel = labelRes.data;
+  }
+
+  let highlights: string[] | undefined;
+  if (raw['highlights'] !== undefined) {
+    if (!Array.isArray(raw['highlights']) || raw['highlights'].length > 5) {
+      return {
+        success: false,
+        path: `${prefix}.highlights`,
+        message: 'Expected array with at most 5 elements',
+      };
+    }
+    const parsedHighlights: string[] = [];
+    for (let i = 0; i < raw['highlights'].length; i += 1) {
+      const hlRes = validateTrimmedString(raw['highlights'][i], `${prefix}.highlights.${i}`, 1, 160);
+      if (!hlRes.success) {
+        return hlRes;
+      }
+      parsedHighlights.push(hlRes.data);
+    }
+    highlights = parsedHighlights;
+  }
+
+  let media: TutorialStepMedia | undefined;
+  if (raw['media'] !== undefined) {
+    const mediaRes = parseTutorialStepMedia(raw['media'], `${prefix}.media`);
+    if (!mediaRes.success) {
+      return mediaRes;
+    }
+    media = mediaRes.data;
+  }
+
+  return {
+    success: true,
+    data: {
+      id,
+      title: titleRes.data,
+      instructions: instructionsRes.data,
+      transcript: transcriptRes.data,
+      ...(targetRoute !== undefined ? { targetRoute } : {}),
+      ...(targetRouteLabel !== undefined ? { targetRouteLabel } : {}),
+      ...(highlights !== undefined ? { highlights } : {}),
+      ...(media !== undefined ? { media } : {}),
+    },
+  };
+}
+
+function parseTutorialChapter(raw: unknown): ValidationResult<KinloomTutorialChapter> {
+  if (!isPlainObject(raw)) {
+    return { success: false, path: 'chapter', message: 'Expected object' };
+  }
+  const unknownCheck = checkUnknownKeys(raw, TUTORIAL_CHAPTER_KEYS, 'chapter');
+  if (!unknownCheck.success) {
+    return unknownCheck;
+  }
+
+  if (typeof raw['id'] !== 'string') {
+    return { success: false, path: 'id', message: 'Expected string' };
+  }
+  const id = raw['id'].trim();
+  if (!TUTORIAL_ID_RE.test(id)) {
+    return {
+      success: false,
+      path: 'id',
+      message: 'Tutorial chapter id must match /^[a-z0-9][a-z0-9:_-]{1,118}$/.',
+    };
+  }
+
+  const titleRes = validateTrimmedString(raw['title'], 'title', 1, 100);
+  if (!titleRes.success) {
+    return titleRes;
+  }
+  const summaryRes = validateTrimmedString(raw['summary'], 'summary', 1, 260);
+  if (!summaryRes.success) {
+    return summaryRes;
+  }
+
+  let minRole: OnboardingRole = 'viewer';
+  if (raw['minRole'] !== undefined) {
+    if (!isOnboardingRole(raw['minRole'])) {
+      return {
+        success: false,
+        path: 'minRole',
+        message: "Invalid role; expected 'viewer', 'editor', or 'admin'",
+      };
+    }
+    minRole = raw['minRole'];
+  }
+
+  let roles: OnboardingRole[] | undefined;
+  if (raw['roles'] !== undefined) {
+    if (!Array.isArray(raw['roles']) || raw['roles'].length < 1 || raw['roles'].length > 3) {
+      return { success: false, path: 'roles', message: 'Expected array of 1 to 3 roles' };
+    }
+    const parsedRoles: OnboardingRole[] = [];
+    for (let i = 0; i < raw['roles'].length; i += 1) {
+      const role = raw['roles'][i];
+      if (!isOnboardingRole(role)) {
+        return {
+          success: false,
+          path: `roles.${i}`,
+          message: "Invalid role; expected 'viewer', 'editor', or 'admin'",
+        };
+      }
+      parsedRoles.push(role);
+    }
+    roles = parsedRoles;
+  }
+
+  let order = 200;
+  if (raw['order'] !== undefined) {
+    if (
+      typeof raw['order'] !== 'number' ||
+      !Number.isInteger(raw['order']) ||
+      raw['order'] < 0 ||
+      raw['order'] > 9999
+    ) {
+      return { success: false, path: 'order', message: 'Expected integer between 0 and 9999' };
+    }
+    order = raw['order'];
+  }
+
+  let estimatedSeconds: number | undefined;
+  if (raw['estimatedSeconds'] !== undefined) {
+    const est = raw['estimatedSeconds'];
+    if (typeof est !== 'number' || !Number.isInteger(est) || est <= 0 || est > 1800) {
+      return { success: false, path: 'estimatedSeconds', message: 'Expected positive integer <= 1800' };
+    }
+    estimatedSeconds = est;
+  }
+
+  if (!Array.isArray(raw['steps']) || raw['steps'].length < 1 || raw['steps'].length > 12) {
+    return { success: false, path: 'steps', message: 'Expected array of 1 to 12 steps' };
+  }
+  const steps: KinloomTutorialStep[] = [];
+  const seenStepIds = new Set<string>();
+  for (let i = 0; i < raw['steps'].length; i += 1) {
+    const stepRes = parseTutorialStep(raw['steps'][i], i);
+    if (!stepRes.success) {
+      return stepRes;
+    }
+    if (seenStepIds.has(stepRes.data.id)) {
+      return {
+        success: false,
+        path: 'chapter',
+        message: 'Step IDs within a tutorial chapter must be unique.',
+      };
+    }
+    seenStepIds.add(stepRes.data.id);
+    steps.push(stepRes.data);
+  }
+
+  return {
+    success: true,
+    data: {
+      id,
+      title: titleRes.data,
+      summary: summaryRes.data,
+      minRole,
+      ...(roles !== undefined ? { roles } : {}),
+      order,
+      ...(estimatedSeconds !== undefined ? { estimatedSeconds } : {}),
+      steps,
+    },
+  };
+}
 
 function normalizeUiRoutePath(raw: string, pluginId: string): string {
   const trimmed = raw.trim();
@@ -124,7 +638,7 @@ function validatePluginOnboardingStep(
   pluginId: string,
   seenStepOwners: Map<string, string>
 ): CompiledKinloomOnboardingStep {
-  const parsed = KinloomOnboardingStepSchema.safeParse({
+  const parsed = parseOnboardingStepMetadata({
     id: step.id,
     title: step.title,
     description: step.description,
@@ -136,10 +650,8 @@ function validatePluginOnboardingStep(
   });
 
   if (!parsed.success) {
-    const issue = parsed.error.issues[0];
-    const pathLabel = issue?.path?.length ? issue.path.join('.') : 'step';
     throw new RangeError(
-      `UI plugin '${pluginId}' onboarding step '${String(step.id ?? '')}' has invalid ${pathLabel}: ${issue?.message ?? 'invalid schema'}.`
+      `UI plugin '${pluginId}' onboarding step '${String(step.id ?? '')}' has invalid ${parsed.path}: ${parsed.message}.`
     );
   }
 
@@ -165,7 +677,7 @@ function validatePluginOnboardingStep(
       );
     }
     if (action.kind === 'route') {
-      if (typeof action.to !== 'string' || !isSafeInternalRoute(action.to)) {
+      if (typeof action.to !== 'string' || !isSafeInternalRouteLocal(action.to)) {
         throw new RangeError(
           `UI plugin '${pluginId}' onboarding step '${normalizedId}' action.to '${String(action.to)}' must be a safe internal route starting with '/'.`
         );
@@ -210,12 +722,10 @@ function validatePluginTutorialChapter(
   pluginName: string,
   seenChapterOwners: Map<string, string>
 ): CompiledKinloomTutorialChapter {
-  const parsed = KinloomTutorialChapterSchema.safeParse(chapter);
+  const parsed = parseTutorialChapter(chapter);
   if (!parsed.success) {
-    const issue = parsed.error.issues[0];
-    const pathLabel = issue?.path?.length ? issue.path.join('.') : 'chapter';
     throw new RangeError(
-      `UI plugin '${pluginId}' tutorial chapter '${String(chapter?.id ?? '')}' has invalid ${pathLabel}: ${issue?.message ?? 'invalid schema'}.`
+      `UI plugin '${pluginId}' tutorial chapter '${String(chapter?.id ?? '')}' has invalid ${parsed.path}: ${parsed.message}.`
     );
   }
 

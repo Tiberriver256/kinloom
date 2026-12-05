@@ -1,7 +1,16 @@
 import type { ArchiveSearchResult } from '@kinloom/core';
 import { searchArchive } from '@kinloom/core';
 import type React from 'react';
-import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useNavigate } from 'react-router-dom';
 import { type RecentlyViewedItem, readRecentlyViewed } from '../browser/recentlyViewed.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
@@ -104,9 +113,10 @@ export const GlobalSearchModal: React.FC = () => {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const keyboardNavPendingRef = useRef(false);
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
   const [activeIdx, setActiveIdx] = useState(0);
 
-  const searchKey = `${searchOpen}:${query}`;
+  const searchKey = `${searchOpen}:${deferredQuery}`;
   const [prevSearchKey, setPrevSearchKey] = useState(searchKey);
   if (searchKey !== prevSearchKey) {
     setPrevSearchKey(searchKey);
@@ -131,8 +141,8 @@ export const GlobalSearchModal: React.FC = () => {
   );
 
   const rawResults = useMemo(
-    () => searchArchive({ query, bundle, placesById, readings, limitPerKind: 6 }),
-    [query, bundle, placesById, readings]
+    () => searchArchive({ query: deferredQuery, bundle, placesById, readings, limitPerKind: 6 }),
+    [deferredQuery, bundle, placesById, readings]
   );
 
   const grouped = useMemo(
@@ -145,7 +155,7 @@ export const GlobalSearchModal: React.FC = () => {
   );
 
   const results = useMemo(() => grouped.flatMap((g) => g.items), [grouped]);
-  const searchable = isSearchableQuery(query);
+  const searchable = isSearchableQuery(deferredQuery);
 
   const previewSlip = useMemo(
     () =>
@@ -208,7 +218,7 @@ export const GlobalSearchModal: React.FC = () => {
     return null;
   }
 
-  const trimmedQuery = query.trim();
+  const trimmedQuery = deferredQuery.trim();
   const activeOptionId = searchable && results[activeIdx] ? `${listboxId}-option-${activeIdx}` : undefined;
   const selectQueryAndFocus = (nextQuery: string): void => {
     setQuery(nextQuery);
@@ -305,7 +315,7 @@ export const GlobalSearchModal: React.FC = () => {
                 grouped={grouped}
                 results={results}
                 activeIdx={activeIdx}
-                query={query}
+                query={deferredQuery}
                 previewSlip={previewSlip}
                 baseUrl={baseUrl}
                 onHoverIndex={setActiveIdx}

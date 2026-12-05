@@ -24,7 +24,8 @@
       "file": "/media/portrait-abraham-lincoln.jpg",
       "caption": "Portrait of President Abraham Lincoln by Alexander Gardner, Washington, D.C., November 8, 1863 (Ostendorf O-74)",
       "date_edtf": "1863-11-08",
-      "provenance": "Alexander Gardner, Library of Congress Prints and Photographs Division (Public Domain — PD-US)"
+      "provenance": "Alexander Gardner, Library of Congress Prints and Photographs Division (Public Domain — PD-US)",
+      "thumb_file": "/media/thumbs/portrait-abraham-lincoln-thumb.jpg"
     },
     {
       "id": "med_portrait_mary_todd",
@@ -35,7 +36,8 @@
       "file": "/media/portrait-mary-todd.jpg",
       "caption": "First Lady Mary Ann Todd Lincoln photographed in Washington, D.C., by Mathew Brady’s studio, ca. 1861 (LCCN 2008680392)",
       "date_edtf": "1861",
-      "provenance": "Mathew Brady Studio, Library of Congress Prints and Photographs Division, LCCN 2008680392 (Public Domain — PD-US)"
+      "provenance": "Mathew Brady Studio, Library of Congress Prints and Photographs Division, LCCN 2008680392 (Public Domain — PD-US)",
+      "thumb_file": "/media/thumbs/portrait-mary-todd-thumb.jpg"
     },
     {
       "id": "med_shared_oak_ridge_headstone",
@@ -53,7 +55,8 @@
       "file": "/media/headstone-oak-ridge-tomb.jpg",
       "caption": "Lincoln Tomb and Oak Ridge Cemetery monument in Springfield, Illinois, resting place of Abraham Lincoln (1809–1865), Mary Ann Todd Lincoln (1818–1882), and sons Eddie, Willie, and Tad",
       "date_edtf": "1882",
-      "provenance": "Historic photograph of Lincoln Tomb, Oak Ridge Cemetery, Springfield, Illinois, via Wikimedia Commons (Public Domain — PD-US)"
+      "provenance": "Historic photograph of Lincoln Tomb, Oak Ridge Cemetery, Springfield, Illinois, via Wikimedia Commons (Public Domain — PD-US)",
+      "thumb_file": "/media/thumbs/headstone-oak-ridge-tomb-thumb.jpg"
     },
     {
       "id": "med_portrait_thomas_lincoln",
@@ -64,7 +67,8 @@
       "file": "/media/portrait-thomas-lincoln.jpg",
       "caption": "Daguerreotype portrait of Thomas Lincoln (1778–1851), father of Abraham Lincoln, taken in Illinois, ca. 1846",
       "date_edtf": "1846~",
-      "provenance": "Nineteenth-century U.S. daguerreotype via Wikimedia Commons (Public Domain — PD-US)"
+      "provenance": "Nineteenth-century U.S. daguerreotype via Wikimedia Commons (Public Domain — PD-US)",
+      "thumb_file": "/media/thumbs/portrait-thomas-lincoln-thumb.jpg"
     },
     {
       "id": "med_portrait_sarah_bush_lincoln",
@@ -75,7 +79,8 @@
       "file": "/media/portrait-sarah-bush-lincoln.jpg",
       "caption": "Photograph of Sarah Bush Johnston Lincoln (1788–1869), Abraham Lincoln’s stepmother, taken in Coles County, Illinois, ca. 1865",
       "date_edtf": "1865~",
-      "provenance": "1865 Illinois ambrotype/photograph via Wikimedia Commons (Public Domain — PD-US)"
+      "provenance": "1865 Illinois ambrotype/photograph via Wikimedia Commons (Public Domain — PD-US)",
+      "thumb_file": "/media/thumbs/portrait-sarah-bush-lincoln-thumb.jpg"
     },
     {
       "id": "med_portrait_robert_smith_todd",
@@ -86,7 +91,8 @@
       "file": "/media/portrait-robert-smith-todd.jpg",
       "caption": "Early 1840s daguerreotype portrait of Lexington banker and Kentucky legislator Robert Smith Todd (1791–1849)",
       "date_edtf": "1843~",
-      "provenance": "1840s daguerreotype, Kentucky Historical Society / Wikimedia Commons (Public Domain — PD-US)"
+      "provenance": "1840s daguerreotype, Kentucky Historical Society / Wikimedia Commons (Public Domain — PD-US)",
+      "thumb_file": "/media/thumbs/portrait-robert-smith-todd-thumb.jpg"
     },
     {
       "id": "med_portrait_robert_todd_lincoln",
@@ -97,7 +103,8 @@
       "file": "/media/portrait-robert-todd-lincoln.jpg",
       "caption": "Portrait of Robert Todd Lincoln (1843–1926), later U.S. Secretary of War and Minister to the United Kingdom, Brady-Handy collection, ca. 1875",
       "date_edtf": "1875~",
-      "provenance": "Brady-Handy photograph collection, Library of Congress (Public Domain — PD-US)"
+      "provenance": "Brady-Handy photograph collection, Library of Congress (Public Domain — PD-US)",
+      "thumb_file": "/media/thumbs/portrait-robert-todd-lincoln-thumb.jpg"
     },
     {
       "id": "med_portrait_mary_harlan_lincoln",
@@ -108,7 +115,8 @@
       "file": "/media/portrait-mary-harlan-lincoln.jpg",
       "caption": "Studio portrait of Mary Eunice Harlan Lincoln (1846–1937), daughter of Senator James Harlan and wife of Robert Todd Lincoln",
       "date_edtf": "1868~",
-      "provenance": "Nineteenth-century studio portrait via Wikimedia Commons (Public Domain — PD-US)"
+      "provenance": "Nineteenth-century studio portrait via Wikimedia Commons (Public Domain — PD-US)",
+      "thumb_file": "/media/thumbs/portrait-mary-harlan-lincoln-thumb.jpg"
     },
     {
       "id": "med_portrait_james_harlan",
@@ -120,7 +128,8 @@
       "file": "/media/portrait-james-harlan.jpg",
       "caption": "Portrait of Hon. James Harlan of Iowa (1820–1899), U.S. Senator and Secretary of the Interior, Mathew Brady studio (NARA NAID 525596)",
       "date_edtf": "1862~",
-      "provenance": "National Archives and Records Administration, NAID 525596, RG 111-B, https://catalog.archives.gov/id/525596 (Public Domain — U.S. Federal)"
+      "provenance": "National Archives and Records Administration, NAID 525596, RG 111-B, https://catalog.archives.gov/id/525596 (Public Domain — U.S. Federal)",
+      "thumb_file": "/media/thumbs/portrait-james-harlan-thumb.jpg"
     },
     {
       "id": "med_portrait_edward_baker_lincoln",
@@ -131,7 +140,8 @@
       "file": "/media/portrait-edward-baker-lincoln.jpg",
       "caption": "Daguerreotype portrait of young Edward Baker “Eddie” Lincoln (1846–1850) in Springfield, Illinois",
       "date_edtf": "1849~",
-      "provenance": "ca. 1849 daguerreotype via Wikimedia Commons (Public Domain — PD-US)"
+      "provenance": "ca. 1849 daguerreotype via Wikimedia Commons (Public Domain — PD-US)",
+      "thumb_file": "/media/thumbs/portrait-edward-baker-lincoln-thumb.jpg"
     },
     {
       "id": "med_portrait_willie_lincoln",
@@ -142,7 +152,8 @@
       "file": "/media/portrait-willie-lincoln.jpg",
       "caption": "Portrait of William Wallace “Willie” Lincoln (1850–1862), taken shortly before his death at the White House",
       "date_edtf": "1861~",
-      "provenance": "1861 photograph via Library of Congress / Wikimedia Commons (Public Domain — PD-US)"
+      "provenance": "1861 photograph via Library of Congress / Wikimedia Commons (Public Domain — PD-US)",
+      "thumb_file": "/media/thumbs/portrait-willie-lincoln-thumb.jpg"
     },
     {
       "id": "med_portrait_tad_lincoln",
@@ -153,7 +164,8 @@
       "file": "/media/portrait-tad-lincoln.jpg",
       "caption": "Portrait of Thomas “Tad” Lincoln (1853–1871) photographed by Mathew Brady’s Washington studio (LCCN 2008680395)",
       "date_edtf": "1864~",
-      "provenance": "Mathew Brady Studio, Library of Congress Prints and Photographs Division, LCCN 2008680395 (Public Domain — PD-US)"
+      "provenance": "Mathew Brady Studio, Library of Congress Prints and Photographs Division, LCCN 2008680395 (Public Domain — PD-US)",
+      "thumb_file": "/media/thumbs/portrait-tad-lincoln-thumb.jpg"
     },
     {
       "id": "med_portrait_dennis_hanks",
@@ -164,7 +176,8 @@
       "file": "/media/portrait-dennis-hanks.jpg",
       "caption": "Photograph of Dennis Friend Hanks (1799–1892), maternal cousin and boyhood companion of Abraham Lincoln in Kentucky, Indiana, and Illinois",
       "date_edtf": "1865~",
-      "provenance": "Nineteenth-century Illinois photograph via Wikimedia Commons (Public Domain — PD-US)"
+      "provenance": "Nineteenth-century Illinois photograph via Wikimedia Commons (Public Domain — PD-US)",
+      "thumb_file": "/media/thumbs/portrait-dennis-hanks-thumb.jpg"
     },
     {
       "id": "med_portrait_john_hanks",
@@ -175,7 +188,8 @@
       "file": "/media/portrait-john-hanks.jpg",
       "caption": "Photograph of John Hanks (1802–1889), who split walnut rails with Abraham Lincoln in Macon County, Illinois, in 1830",
       "date_edtf": "1865~",
-      "provenance": "Nineteenth-century photograph via Library of Congress / Wikimedia Commons (Public Domain — PD-US)"
+      "provenance": "Nineteenth-century photograph via Library of Congress / Wikimedia Commons (Public Domain — PD-US)",
+      "thumb_file": "/media/thumbs/portrait-john-hanks-thumb.jpg"
     },
     {
       "id": "med_portrait_jessie_harlan_lincoln",
@@ -186,7 +200,8 @@
       "file": "/media/portrait-jessie-harlan-lincoln.jpg",
       "caption": "Studio portrait of Jessie Harlan Lincoln (1875–1948), granddaughter of Abraham Lincoln and mother of Robert Todd Lincoln Beckwith",
       "date_edtf": "1897~",
-      "provenance": "Late nineteenth-century portrait via Wikimedia Commons (Public Domain — PD-US)"
+      "provenance": "Late nineteenth-century portrait via Wikimedia Commons (Public Domain — PD-US)",
+      "thumb_file": "/media/thumbs/portrait-jessie-harlan-lincoln-thumb.jpg"
     },
     {
       "id": "med_family_abraham_tad_1865",
@@ -201,7 +216,8 @@
       "file": "/media/family-abraham-tad-1865.jpg",
       "caption": "President Abraham Lincoln seated holding a photograph album beside his youngest son Thomas “Tad” Lincoln, photographed by Alexander Gardner, February 5, 1865 (LCCN 2009630691)",
       "date_edtf": "1865-02-05",
-      "provenance": "Alexander Gardner, Library of Congress Prints and Photographs Division, LCCN 2009630691 (Public Domain — PD-US)"
+      "provenance": "Alexander Gardner, Library of Congress Prints and Photographs Division, LCCN 2009630691 (Public Domain — PD-US)",
+      "thumb_file": "/media/thumbs/family-abraham-tad-1865-thumb.jpg"
     },
     {
       "id": "med_family_willie_tad_1861",
@@ -216,7 +232,8 @@
       "file": "/media/family-willie-tad-lockwood.jpg",
       "caption": "William Wallace “Willie” Lincoln and Thomas “Tad” Lincoln with their cousin Lockwood Todd, photographed by Mathew Brady, ca. 1861 (LCCN 2008680398)",
       "date_edtf": "1861~",
-      "provenance": "Mathew Brady Studio, Library of Congress, LCCN 2008680398 (Public Domain — PD-US)"
+      "provenance": "Mathew Brady Studio, Library of Congress, LCCN 2008680398 (Public Domain — PD-US)",
+      "thumb_file": "/media/thumbs/family-willie-tad-lockwood-thumb.jpg"
     },
     {
       "id": "med_family_lincoln_grandchildren",
@@ -232,7 +249,8 @@
       "file": "/media/family-lincoln-grandchildren.jpg",
       "caption": "The three children of Robert Todd Lincoln and Mary Eunice Harlan — Mary “Mamie”, Abraham Lincoln II “Jack”, and Jessie Harlan Lincoln, ca. 1882",
       "date_edtf": "1882~",
-      "provenance": "ca. 1882 Chicago/Washington cabinet card via Wikimedia Commons (Public Domain — PD-US)"
+      "provenance": "ca. 1882 Chicago/Washington cabinet card via Wikimedia Commons (Public Domain — PD-US)",
+      "thumb_file": "/media/thumbs/family-lincoln-grandchildren-thumb.jpg"
     },
     {
       "id": "med_scan_nara_patent_6469_drawing",
@@ -246,7 +264,8 @@
       "file": "/media/scan-nara-patent-6469-drawing.jpg",
       "caption": "Original patent drawing for U.S. Patent No. 6,469, “Manner of Buoying Vessels,” granted to Abraham Lincoln on May 22, 1849 (NARA NAID 2524934, RG 241)",
       "date_edtf": "1849-05-22",
-      "provenance": "National Archives and Records Administration, NAID 2524934 (RG 241, Selected Patent Files), https://catalog.archives.gov/id/2524934 (Public Domain — U.S. Federal)"
+      "provenance": "National Archives and Records Administration, NAID 2524934 (RG 241, Selected Patent Files), https://catalog.archives.gov/id/2524934 (Public Domain — U.S. Federal)",
+      "thumb_file": "/media/thumbs/scan-nara-patent-6469-drawing-thumb.jpg"
     },
     {
       "id": "med_scan_nara_patent_6469_petition",
@@ -260,7 +279,8 @@
       "file": "/media/scan-nara-patent-6469-petition.jpg",
       "caption": "Signed patent petition and specification filed by Abraham Lincoln for U.S. Patent No. 6,469 (NARA NAID 2524934, RG 241, direct NARA catalog scan)",
       "date_edtf": "1849-03-10",
-      "provenance": "National Archives and Records Administration, NAID 2524934 (RG 241, Selected Patent Files), https://catalog.archives.gov/id/2524934 (Public Domain — U.S. Federal)"
+      "provenance": "National Archives and Records Administration, NAID 2524934 (RG 241, Selected Patent Files), https://catalog.archives.gov/id/2524934 (Public Domain — U.S. Federal)",
+      "thumb_file": "/media/thumbs/scan-nara-patent-6469-petition-thumb.jpg"
     },
     {
       "id": "med_scan_census_1850",
@@ -276,7 +296,8 @@
       "file": "/media/scan-census-1850-springfield.jpg",
       "caption": "1850 U.S. Federal Census Schedule I, City of Springfield, Sangamon County, Illinois, p. 129A, family 375 (NARA M432, Roll 127)",
       "date_edtf": "1850-08-29",
-      "provenance": "National Archives Microfilm Publication M432, Roll 127 (Public Domain — U.S. Federal)"
+      "provenance": "National Archives Microfilm Publication M432, Roll 127 (Public Domain — U.S. Federal)",
+      "thumb_file": "/media/thumbs/scan-census-1850-springfield-thumb.jpg"
     },
     {
       "id": "med_scan_census_1860",
@@ -294,7 +315,8 @@
       "file": "/media/scan-census-1860-springfield.jpg",
       "caption": "1860 U.S. Federal Census Schedule I, Springfield, Sangamon County, Illinois, p. 113, dwelling 827 (NARA M653, Roll 226)",
       "date_edtf": "1860-07-14",
-      "provenance": "National Archives Microfilm Publication M653, Roll 226 (Public Domain — U.S. Federal)"
+      "provenance": "National Archives Microfilm Publication M653, Roll 226 (Public Domain — U.S. Federal)",
+      "thumb_file": "/media/thumbs/scan-census-1860-springfield-thumb.jpg"
     },
     {
       "id": "med_scan_nara_emancipation_1863",
@@ -308,7 +330,8 @@
       "file": "/media/scan-nara-emancipation-1863.jpg",
       "caption": "Manuscript page 1 of the Emancipation Proclamation signed by President Abraham Lincoln on January 1, 1863 (NARA NAID 299998, RG 11)",
       "date_edtf": "1863-01-01",
-      "provenance": "National Archives and Records Administration, NAID 299998 (RG 11, Presidential Proclamations), https://catalog.archives.gov/id/299998 (Public Domain — U.S. Federal)"
+      "provenance": "National Archives and Records Administration, NAID 299998 (RG 11, Presidential Proclamations), https://catalog.archives.gov/id/299998 (Public Domain — U.S. Federal)",
+      "thumb_file": "/media/thumbs/scan-nara-emancipation-1863-thumb.jpg"
     },
     {
       "id": "med_scan_chronam_evening_star_1865",
@@ -324,7 +347,8 @@
       "file": "/media/scan-chronam-evening-star-1865.jpg",
       "caption": "Front page of the Washington, D.C., Evening Star, April 15, 1865, reporting the death of President Abraham Lincoln (Chronicling America, LCCN sn83045462)",
       "date_edtf": "1865-04-15",
-      "provenance": "Library of Congress, Chronicling America, https://www.loc.gov/resource/sn83045462/1865-04-15/ed-1/?sp=1 (Public Domain — PD-US)"
+      "provenance": "Library of Congress, Chronicling America, https://www.loc.gov/resource/sn83045462/1865-04-15/ed-1/?sp=1 (Public Domain — PD-US)",
+      "thumb_file": "/media/thumbs/scan-chronam-evening-star-1865-thumb.jpg"
     },
     {
       "id": "med_scan_nara_treasury_1868",
@@ -339,7 +363,8 @@
       "file": "/media/scan-nara-treasury-1868.jpg",
       "caption": "$10,000 U.S. Treasury Department security issued to Abraham Lincoln and redeemed by his eldest son Robert Todd Lincoln on January 4, 1868 (NARA NAID 280924039, RG 53)",
       "date_edtf": "1868-01-04",
-      "provenance": "National Archives and Records Administration, NAID 280924039 (RG 53, Bureau of the Public Debt), https://catalog.archives.gov/id/280924039 (Public Domain — U.S. Federal)"
+      "provenance": "National Archives and Records Administration, NAID 280924039 (RG 53, Bureau of the Public Debt), https://catalog.archives.gov/id/280924039 (Public Domain — U.S. Federal)",
+      "thumb_file": "/media/thumbs/scan-nara-treasury-1868-thumb.jpg"
     },
     {
       "id": "med_milestone_springfield_rally_1860",
@@ -352,7 +377,8 @@
       "file": "/media/place-springfield-rally-1860.jpg",
       "caption": "Abraham Lincoln standing in white coat by the doorway of his Eighth Street home in Springfield during the Republican rally of August 8, 1860 (LCCN 2009630655)",
       "date_edtf": "1860-08-08",
-      "provenance": "Library of Congress Prints and Photographs Division, LCCN 2009630655 (Public Domain — PD-US)"
+      "provenance": "Library of Congress Prints and Photographs Division, LCCN 2009630655 (Public Domain — PD-US)",
+      "thumb_file": "/media/thumbs/place-springfield-rally-1860-thumb.jpg"
     },
     {
       "id": "med_milestone_inauguration_1861",
@@ -366,7 +392,8 @@
       "file": "/media/place-inauguration-capitol-1861.jpg",
       "caption": "First Inauguration of President Abraham Lincoln before the unfinished U.S. Capitol dome, Washington, D.C., March 4, 1861 (LCCN 00652340)",
       "date_edtf": "1861-03-04",
-      "provenance": "Library of Congress Prints and Photographs Division, LCCN 00652340 (Public Domain — PD-US)"
+      "provenance": "Library of Congress Prints and Photographs Division, LCCN 00652340 (Public Domain — PD-US)",
+      "thumb_file": "/media/thumbs/place-inauguration-capitol-1861-thumb.jpg"
     },
     {
       "id": "med_milestone_old_ship_church_1681",
@@ -380,7 +407,8 @@
       "file": "/media/place-old-ship-church-hingham.jpg",
       "caption": "Old Ship Meetinghouse (built 1681), Hingham, Massachusetts — attended by Samuel Lincoln and his sons (HABS MASS,12-HING,5-17)",
       "date_edtf": "1681",
-      "provenance": "Historic American Buildings Survey, Library of Congress, HABS MASS,12-HING,5-17 (Public Domain — U.S. Federal)"
+      "provenance": "Historic American Buildings Survey, Library of Congress, HABS MASS,12-HING,5-17 (Public Domain — U.S. Federal)",
+      "thumb_file": "/media/thumbs/place-old-ship-church-hingham-thumb.jpg"
     },
     {
       "id": "med_milestone_mordecai_house_1733",
@@ -394,7 +422,8 @@
       "file": "/media/place-mordecai-lincoln-house-pa.jpg",
       "caption": "Stone homestead built in 1733 by Mordecai Lincoln Jr. in Exeter Township, Berks County, Pennsylvania",
       "date_edtf": "1733",
-      "provenance": "Berks County historic photograph via Wikimedia Commons (CC0 Public Domain)"
+      "provenance": "Berks County historic photograph via Wikimedia Commons (CC0 Public Domain)",
+      "thumb_file": "/media/thumbs/place-mordecai-lincoln-house-pa-thumb.jpg"
     }
   ],
   "people": [
@@ -914,7 +943,8 @@
       "death_year": 1851,
       "event_count": 17,
       "media_count": 1,
-      "primary_place_id": "pl_pigeon_creek_in"
+      "primary_place_id": "pl_pigeon_creek_in",
+      "thumb_url": "/media/thumbs/portrait-thomas-lincoln-thumb.jpg"
     },
     {
       "id": "p_nancy_hanks",
@@ -958,7 +988,8 @@
       "death_year": 1869,
       "event_count": 8,
       "media_count": 1,
-      "primary_place_id": "pl_coles_il"
+      "primary_place_id": "pl_coles_il",
+      "thumb_url": "/media/thumbs/portrait-sarah-bush-lincoln-thumb.jpg"
     },
     {
       "id": "p_robert_smith_todd",
@@ -978,7 +1009,8 @@
       "death_year": 1849,
       "event_count": 10,
       "media_count": 1,
-      "primary_place_id": "pl_lexington_ky"
+      "primary_place_id": "pl_lexington_ky",
+      "thumb_url": "/media/thumbs/portrait-robert-smith-todd-thumb.jpg"
     },
     {
       "id": "p_eliza_parker",
@@ -1086,7 +1118,8 @@
       "death_year": 1892,
       "event_count": 9,
       "media_count": 1,
-      "primary_place_id": "pl_coles_il"
+      "primary_place_id": "pl_coles_il",
+      "thumb_url": "/media/thumbs/portrait-dennis-hanks-thumb.jpg"
     },
     {
       "id": "p_john_hanks",
@@ -1106,7 +1139,8 @@
       "death_year": 1889,
       "event_count": 4,
       "media_count": 1,
-      "primary_place_id": "pl_macon_il"
+      "primary_place_id": "pl_macon_il",
+      "thumb_url": "/media/thumbs/portrait-john-hanks-thumb.jpg"
     },
     {
       "id": "p_elizabeth_johnston_hanks",
@@ -1172,7 +1206,8 @@
       "death_year": 1865,
       "event_count": 26,
       "media_count": 12,
-      "primary_place_id": "pl_springfield_il"
+      "primary_place_id": "pl_springfield_il",
+      "thumb_url": "/media/thumbs/portrait-abraham-lincoln-thumb.jpg"
     },
     {
       "id": "p_thomas_lincoln_jr",
@@ -1278,7 +1313,8 @@
       "death_year": 1882,
       "event_count": 18,
       "media_count": 7,
-      "primary_place_id": "pl_springfield_il"
+      "primary_place_id": "pl_springfield_il",
+      "thumb_url": "/media/thumbs/portrait-mary-todd-thumb.jpg"
     },
     {
       "id": "p_emilie_todd_helm",
@@ -1322,7 +1358,8 @@
       "death_year": 1899,
       "event_count": 10,
       "media_count": 2,
-      "primary_place_id": "pl_mount_pleasant_ia"
+      "primary_place_id": "pl_mount_pleasant_ia",
+      "thumb_url": "/media/thumbs/portrait-james-harlan-thumb.jpg"
     },
     {
       "id": "p_ann_eliza_peck",
@@ -1364,7 +1401,8 @@
       "death_year": 1926,
       "event_count": 17,
       "media_count": 5,
-      "primary_place_id": "pl_washington_dc"
+      "primary_place_id": "pl_washington_dc",
+      "thumb_url": "/media/thumbs/portrait-robert-todd-lincoln-thumb.jpg"
     },
     {
       "id": "p_mary_harlan_lincoln",
@@ -1386,7 +1424,8 @@
       "death_year": 1937,
       "event_count": 15,
       "media_count": 1,
-      "primary_place_id": "pl_washington_dc"
+      "primary_place_id": "pl_washington_dc",
+      "thumb_url": "/media/thumbs/portrait-mary-harlan-lincoln-thumb.jpg"
     },
     {
       "id": "p_edward_baker_lincoln",
@@ -1408,7 +1447,8 @@
       "death_year": 1850,
       "event_count": 2,
       "media_count": 2,
-      "primary_place_id": "pl_springfield_il"
+      "primary_place_id": "pl_springfield_il",
+      "thumb_url": "/media/thumbs/portrait-edward-baker-lincoln-thumb.jpg"
     },
     {
       "id": "p_william_wallace_lincoln",
@@ -1430,7 +1470,8 @@
       "death_year": 1862,
       "event_count": 4,
       "media_count": 4,
-      "primary_place_id": "pl_springfield_il"
+      "primary_place_id": "pl_springfield_il",
+      "thumb_url": "/media/thumbs/portrait-willie-lincoln-thumb.jpg"
     },
     {
       "id": "p_thomas_tad_lincoln",
@@ -1452,7 +1493,8 @@
       "death_year": 1871,
       "event_count": 7,
       "media_count": 5,
-      "primary_place_id": "pl_washington_dc"
+      "primary_place_id": "pl_washington_dc",
+      "thumb_url": "/media/thumbs/portrait-tad-lincoln-thumb.jpg"
     },
     {
       "id": "p_mary_lincoln_isham",
@@ -1518,7 +1560,8 @@
       "death_year": 1948,
       "event_count": 6,
       "media_count": 2,
-      "primary_place_id": "pl_washington_dc"
+      "primary_place_id": "pl_washington_dc",
+      "thumb_url": "/media/thumbs/portrait-jessie-harlan-lincoln-thumb.jpg"
     },
     {
       "id": "p_robert_todd_lincoln_beckwith",

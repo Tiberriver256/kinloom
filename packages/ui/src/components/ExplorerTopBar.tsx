@@ -1,4 +1,4 @@
-import React, { useId, useMemo, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useId, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useArchiveUi } from '../context/ArchiveUiContext.js';
@@ -12,7 +12,6 @@ import { useKinloomPlugins } from '../plugins/PluginContext.js';
 import type { KinloomUiPluginRoute } from '../plugins/types.js';
 import controlStyles from '../styles/Controls.module.css';
 import topBarStyles from './ExplorerTopBar.module.css';
-import { ShareInviteModal } from './ShareInviteModal.js';
 import { TopBarAccountMenu } from './topBar/TopBarAccountMenu.js';
 import { TopBarCenterActions } from './topBar/TopBarCenterActions.js';
 import { TopBarGuideMenu } from './topBar/TopBarGuideMenu.js';
@@ -23,7 +22,40 @@ import {
   useTopBarChromeEffects,
   useTopBarMenuState,
 } from './topBar/useTopBarController.js';
-import { SignInModal } from './wiki/SignInModal.js';
+
+const LazyShareInviteModal = lazy(async () => {
+  const module = await import('./ShareInviteModal.js');
+  return { default: module.ShareInviteModal };
+});
+const LazySignInModal = lazy(async () => {
+  const module = await import('./wiki/SignInModal.js');
+  return { default: module.SignInModal };
+});
+
+let globalSearchModalPreloaded = false;
+function preloadGlobalSearchModalOnce(): void {
+  if (globalSearchModalPreloaded) {
+    return;
+  }
+  globalSearchModalPreloaded = true;
+  void import('./GlobalSearchModal.js');
+}
+
+function isSearchTriggerTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) {
+    return false;
+  }
+  const btn = target.closest('button');
+  if (!btn) {
+    return false;
+  }
+  return (
+    btn.classList.contains('nav-search-btn') ||
+    btn.getAttribute('aria-keyshortcuts')?.includes('/') === true ||
+    btn.getAttribute('aria-label') === KINLOOM_VOCABULARY.nav.searchAria ||
+    btn.getAttribute('aria-label') === KINLOOM_VOCABULARY.nav.searchDesktop
+  );
+}
 
 export interface ActiveOverflowNavSection {
   readonly id: string;
@@ -182,17 +214,19 @@ const TopBarOverlaysAndModals: React.FC<{
       />
     )}
     {isMobileViewport && accountMenuNode}
-    {isInviteViewer && (
-      <SignInModal open={signInOpen} inviteLabel={inviteLabel ?? undefined} onClose={onCloseSignIn} />
-    )}
-    {shareModalMode !== null && (
-      <ShareInviteModal
-        open={true}
-        mode={shareModalMode}
-        targetPath={shareTargetPath}
-        onClose={onCloseShare}
-      />
-    )}
+    <Suspense fallback={null}>
+      {isInviteViewer && signInOpen && (
+        <LazySignInModal open={signInOpen} inviteLabel={inviteLabel ?? undefined} onClose={onCloseSignIn} />
+      )}
+      {shareModalMode !== null && (
+        <LazyShareInviteModal
+          open={true}
+          mode={shareModalMode}
+          targetPath={shareTargetPath}
+          onClose={onCloseShare}
+        />
+      )}
+    </Suspense>
   </>
 );
 
@@ -231,6 +265,12 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
     setIsMobileViewport: menus.setIsMobileViewport,
     headerFocused,
   });
+
+  const handleHeaderPreloadSearch = useCallback((event: React.SyntheticEvent<HTMLElement>) => {
+    if (isSearchTriggerTarget(event.target)) {
+      preloadGlobalSearchModalOnce();
+    }
+  }, []);
 
   const activeOverflowSection = resolveOverflowNavSection(location.pathname, navPluginRoutes);
   const isSignedInMember = Boolean(session?.authenticated && session.principal_kind === 'user');
@@ -323,6 +363,8 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
         ref={headerRef}
         data-hidden={effectiveHidden ? 'true' : 'false'}
         className={cx(topBarStyles, 'topbar')}
+        onMouseOverCapture={handleHeaderPreloadSearch}
+        onFocusCapture={handleHeaderPreloadSearch}
       >
         <TopBarPrimaryNav
           siteTitle={siteConfig.site.title}

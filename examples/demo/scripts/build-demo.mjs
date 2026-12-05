@@ -13,6 +13,7 @@ import {
   parseSourcesYaml,
   renderPrivacySafeServiceWorkerScript,
 } from '@kinloom/core';
+import sharp from 'sharp';
 
 const demoRoot = path.resolve(import.meta.dirname, '..');
 const repoRoot = path.resolve(demoRoot, '../..');
@@ -20,10 +21,15 @@ const dataDir = path.join(demoRoot, 'data');
 const publicDir = path.join(demoRoot, 'public');
 const publicDataDir = path.join(publicDir, 'data');
 const publicMediaDir = path.join(publicDir, 'media');
+const publicMediaThumbsDir = path.join(publicMediaDir, 'thumbs');
 const generatedDir = path.join(demoRoot, 'src', 'generated');
+
+const THUMB_MAX_DIM = 400;
+const THUMB_JPEG_QUALITY = 78;
 
 fs.mkdirSync(publicDataDir, { recursive: true });
 fs.mkdirSync(publicMediaDir, { recursive: true });
+fs.mkdirSync(publicMediaThumbsDir, { recursive: true });
 fs.mkdirSync(generatedDir, { recursive: true });
 
 function readText(name) {
@@ -52,6 +58,55 @@ function isValidRasterImage(filePath) {
   }
 }
 
+async function generateMediaThumbnails(mediaItems) {
+  const thumbUrlByFile = new Map();
+  const seenFiles = new Set();
+
+  for (const item of mediaItems) {
+    const fileUrl = item.file;
+    if (!fileUrl || !fileUrl.startsWith('/media/') || seenFiles.has(fileUrl)) {
+      continue;
+    }
+    seenFiles.add(fileUrl);
+
+    const srcAbs = path.join(publicDir, fileUrl.slice(1));
+    if (!fs.existsSync(srcAbs) || !isValidRasterImage(srcAbs)) {
+      continue;
+    }
+
+    const parsed = path.parse(fileUrl.slice('/media/'.length));
+    const thumbFileName = `${parsed.name}-thumb.jpg`;
+    const thumbAbs = path.join(publicMediaThumbsDir, thumbFileName);
+    const thumbUrl = `/media/thumbs/${thumbFileName}`;
+
+    let needsGenerate = true;
+    if (fs.existsSync(thumbAbs)) {
+      const srcStat = fs.statSync(srcAbs);
+      const thumbStat = fs.statSync(thumbAbs);
+      if (thumbStat.mtimeMs >= srcStat.mtimeMs && thumbStat.size > 0) {
+        needsGenerate = false;
+      }
+    }
+
+    if (needsGenerate) {
+      await sharp(srcAbs)
+        .rotate()
+        .resize({
+          width: THUMB_MAX_DIM,
+          height: THUMB_MAX_DIM,
+          fit: 'inside',
+          withoutEnlargement: true,
+        })
+        .jpeg({ quality: THUMB_JPEG_QUALITY, mozjpeg: true })
+        .toFile(thumbAbs);
+    }
+
+    thumbUrlByFile.set(fileUrl, thumbUrl);
+  }
+
+  return thumbUrlByFile;
+}
+
 function verifyAllReferencedMedia(bundle, readings) {
   const refs = new Set();
   for (const person of bundle.people) {
@@ -77,6 +132,9 @@ function verifyAllReferencedMedia(bundle, readings) {
   for (const item of bundle.media ?? []) {
     if (item.file) {
       refs.add(item.file);
+    }
+    if (item.thumb_file) {
+      refs.add(item.thumb_file);
     }
   }
   for (const doc of Object.values(readings.documents ?? {})) {
@@ -135,6 +193,8 @@ const narratives = parseNarrativesYaml(readText('narratives.yaml'));
 const readingsText = readText('readings.json');
 const readings = JSON.parse(readingsText);
 
+const thumbUrlByFile = await generateMediaThumbnails(media);
+
 const { bundle, reviewFlags } = compileArchive({
   people,
   events,
@@ -153,6 +213,7 @@ const { bundle, reviewFlags } = compileArchive({
     }
     return fs.existsSync(path.join(publicDir, fileUrl.slice(1)));
   },
+  resolveThumbUrl: (fileUrl) => thumbUrlByFile.get(fileUrl),
 });
 
 const verifiedMediaCount = verifyAllReferencedMedia(bundle, readings);
@@ -172,5 +233,5 @@ fs.writeFileSync(
 );
 
 console.log(
-  `Built demo archive: ${bundle.meta.counts.people} people (${bundle.meta.counts.living_redacted} living redacted), ${bundle.meta.counts.events} events, ${bundle.meta.counts.residence_spans} residence spans, ${bundle.meta.counts.places} places, ${bundle.meta.counts.sources} sources, ${bundle.meta.counts.media ?? 0} media (${verifiedMediaCount} verified raster assets), ${bundle.meta.counts.narratives ?? 0} narratives (${reviewFlags.length} review flags).`,
+  `Built demo archive: ${bundle.meta.counts.people} people (${bundle.meta.counts.living_redacted} living redacted), ${bundle.meta.counts.events} events, ${bundle.meta.counts.residence_spans} residence spans, ${bundle.meta.counts.places} places, ${bundle.meta.counts.sources} sources, ${bundle.meta.counts.media ?? 0} media (${verifiedMediaCount} verified raster assets, ${thumbUrlByFile.size} thumbnails), ${bundle.meta.counts.narratives ?? 0} narratives (${reviewFlags.length} review flags).`,
 );
