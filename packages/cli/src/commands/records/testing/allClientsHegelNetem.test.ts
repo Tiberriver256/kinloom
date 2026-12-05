@@ -34,6 +34,8 @@ const DUMMY_SECRET_ENV_KEYS = [
   'NARA_API_KEY',
   'GOOGLE_CLOUD_TTS_API_KEY',
   'KINLOOM_TOKEN',
+  'KINLOOM_FAMILYSEARCH_ACCESS_TOKEN',
+  'KINLOOM_FAMILYSEARCH_CLIENT_ID',
 ] as const;
 
 function sanitizeFlagSafeQuery(query: string): string {
@@ -51,7 +53,7 @@ function normalizeYearPair(years: HistoricalYearRange): { from: string; to: stri
 }
 
 const CLIENT_PROBES: Readonly<Record<string, ClientProbeProfile>> = {
-  // Federal & general (15)
+  // Federal & general (16)
   nara: {
     buildArgs: (q) => ['aad', '--db', 'numident', '--query', q, '--limit', '5', '--json'],
     probeArgs: ['aad', '--db', 'numident', '--query', 'Alden Mercer', '--limit', '5', '--json'],
@@ -115,6 +117,36 @@ const CLIENT_PROBES: Readonly<Record<string, ClientProbeProfile>> = {
   'nps-nrhp': {
     buildArgs: (q) => ['search', '--query', q, '--state', 'PA', '--limit', '5', '--json'],
     probeArgs: ['search', '--query', 'Mercer Mill', '--state', 'PA', '--limit', '5', '--json'],
+  },
+  familysearch: {
+    buildArgs: (q, yrs) => {
+      const { from } = normalizeYearPair(yrs);
+      return [
+        'search',
+        '--scope',
+        'records',
+        '--query',
+        sanitizeFlagSafeQuery(q),
+        '--birth-year',
+        from,
+        '--limit',
+        '5',
+        '--json',
+      ];
+    },
+    probeArgs: [
+      'search',
+      '--scope',
+      'records',
+      '--given',
+      'Alden',
+      '--surname',
+      'Mercer',
+      '--limit',
+      '5',
+      '--json',
+    ],
+    baseEnv: { KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'kl_probe_fs_token_0001' },
   },
 
   // State archives (21)
@@ -329,7 +361,7 @@ afterAll(() => {
 
 describe('Master Cross-Client Hegel + NetEm Property Test Suite', () => {
   it('covers every native record client registered in RECORD_COMMAND_SPECS without omissions', () => {
-    expect(NATIVE_SPECS.length).toBeGreaterThanOrEqual(46);
+    expect(NATIVE_SPECS.length).toBeGreaterThanOrEqual(47);
     const registeredCommands = NATIVE_SPECS.map((s) => s.command).sort();
     const profiledCommands = Object.keys(CLIENT_PROBES).sort();
     expect(profiledCommands).toEqual(registeredCommands);

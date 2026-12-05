@@ -95,11 +95,14 @@ describe('RECORD_COMMAND_SPECS lazy client loading', () => {
     expect(isRecordCommand('yearbooks')).toBe(true);
     expect(isRecordCommand('yb')).toBe(true);
     expect(isRecordCommand('pdf-grep')).toBe(true);
+    expect(isRecordCommand('familysearch')).toBe(true);
+    expect(isRecordCommand('fs')).toBe(true);
     expect(resolveRecordCommand('ia')?.command).toBe('archive-org');
     expect(resolveRecordCommand('yb')?.command).toBe('yearbooks');
+    expect(resolveRecordCommand('fs')?.command).toBe('familysearch');
 
     const nativeSpecs = RECORD_COMMAND_SPECS.filter((spec) => spec.kind === 'native');
-    expect(nativeSpecs.length).toBe(46);
+    expect(nativeSpecs.length).toBe(47);
     for (const spec of nativeSpecs) {
       expect(spec.loadHandler).toBeTypeOf('function');
     }

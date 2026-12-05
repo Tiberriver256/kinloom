@@ -35,19 +35,19 @@ const SKILL_ORIGIN_GUIDE_IDS = new Set([
 ]);
 
 describe('embedded workflow guides', () => {
-  it('ships all 55 embedded guides across the 7 guide categories plus standards & narrative-audio subguides', () => {
-    expect(EMBEDDED_GUIDES).toHaveLength(55);
+  it('ships all 56 embedded guides across the 7 guide categories plus standards & narrative-audio subguides', () => {
+    expect(EMBEDDED_GUIDES).toHaveLength(56);
     expect(GUIDE_CATEGORIES).toHaveLength(7);
 
     const ids = EMBEDDED_GUIDES.map((g) => g.id);
-    expect(new Set(ids).size).toBe(55);
+    expect(new Set(ids).size).toBe(56);
 
     const byCategory = new Map<string, number>();
     for (const guide of EMBEDDED_GUIDES) {
       byCategory.set(guide.category, (byCategory.get(guide.category) ?? 0) + 1);
     }
 
-    expect(byCategory.get('federal-general')).toBe(15);
+    expect(byCategory.get('federal-general')).toBe(16);
     expect(byCategory.get('state-archives')).toBe(21);
     expect(byCategory.get('international')).toBe(6);
     expect(byCategory.get('directories-guides')).toBe(2);
@@ -70,6 +70,10 @@ describe('embedded workflow guides', () => {
     const ybResolved = resolveEmbeddedGuide('yb');
     expect(ybResolved?.guide.command).toBe('yearbooks');
     expect(ybResolved?.content).toContain('# Yearbooks');
+
+    const fsResolved = resolveEmbeddedGuide('fs');
+    expect(fsResolved?.guide.command).toBe('familysearch');
+    expect(fsResolved?.content).toContain('# FamilySearch');
 
     const subguideResolved = resolveEmbeddedGuide('narrative-audio/script-rules');
     expect(subguideResolved?.guide.command).toBe('narrative-audio');
@@ -162,7 +166,7 @@ describe('embedded workflow guides', () => {
     expect(ocr?.content).toContain('OMP_THREAD_LIMIT=1');
   });
 
-  it('formats the guides catalog with all 55 topics grouped by category and renders footers cleanly', () => {
+  it('formats the guides catalog with all 56 topics grouped by category and renders footers cleanly', () => {
     const catalog = formatGuidesCatalog();
 
     for (const category of GUIDE_CATEGORIES) {

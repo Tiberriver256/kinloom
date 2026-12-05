@@ -87,7 +87,10 @@ export function detectBotChallengeHtml(html: string): boolean {
     sample.includes('grecaptcha') ||
     sample.includes('not a robot') ||
     sample.includes('h-captcha') ||
-    sample.includes('cf-turnstile')
+    sample.includes('cf-turnstile') ||
+    sample.includes('pardon our interruption') ||
+    sample.includes('visid_incap') ||
+    sample.includes('_incapsula_resource')
   );
 }
 

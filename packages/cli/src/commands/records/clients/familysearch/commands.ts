@@ -1,0 +1,1184 @@
+import { CliValidationError } from '../../../../errors.js';
+import {
+  type CommandParseSpec,
+  formatCommandUsage,
+  getBooleanOption,
+  getNumberOption,
+  getStringOption,
+  type OptionSpec,
+  parseCommandArgs,
+} from '../../runtime/args.js';
+import { atomicWriteFileSync, sha256Hex } from '../../runtime/cache.js';
+import { resolveUserPathFromContext } from '../../runtime/primitives.js';
+import {
+  emitJsonStdout,
+  emitStdout,
+  type RecordCommandContext,
+  type RecordCommandOutcome,
+} from '../../runtime/types.js';
+import { createBrowserTransport, runBrowserLogin } from './browserTransport.js';
+import { assertAllowedFamilySearchUrl, parseArkOrUrl, validatePid } from './domain.js';
+import { createOAuthTransport, runOAuthLogin, runPublicCatalogFetch } from './oauth.js';
+import {
+  assertInteractiveHuman,
+  clearSession,
+  INTERACTIVE_LOGIN_ACTION,
+  isOAuthSessionExpired,
+  loadSession,
+  resolveFamilySearchEnv,
+  resolveSessionPath,
+} from './session.js';
+import {
+  type FamilySearchAuthMode,
+  FamilySearchError,
+  type FamilySearchMemoryFilter,
+  type FamilySearchOverrides,
+  type FamilySearchResolveMode,
+  type FamilySearchSearchScope,
+  type FamilySearchTransport,
+  type FsCatalogParams,
+  type FsDownloadResult,
+  type FsSearchParams,
+} from './types.js';
+
+const MODE_OPTION: OptionSpec = {
+  key: 'mode',
+  kind: 'string',
+  flags: ['--mode'],
+  choices: ['auto', 'oauth', 'browser'],
+  default: 'auto',
+  metavar: 'MODE',
+  help: 'Transport mode: auto, oauth, or browser (default: auto).',
+};
+
+const JSON_OPTION: OptionSpec = {
+  key: 'asJson',
+  kind: 'boolean',
+  flags: ['--json'],
+  help: 'Emit structured JSON output.',
+};
+
+const LOGIN_OPTIONS: readonly OptionSpec[] = [
+  {
+    key: 'mode',
+    kind: 'string',
+    flags: ['--mode'],
+    choices: ['oauth', 'browser'],
+    metavar: 'MODE',
+    help: 'Auth mode: oauth (OAuth 2.0 + PKCE) or browser (visible Chromium / CDP).',
+  },
+  {
+    key: 'env',
+    kind: 'string',
+    flags: ['--env'],
+    choices: ['production', 'beta', 'integration'],
+    metavar: 'ENV',
+    help: 'FamilySearch environment (production, beta, integration).',
+  },
+  {
+    key: 'clientId',
+    kind: 'string',
+    flags: ['--client-id'],
+    metavar: 'ID',
+    help: 'FamilySearch OAuth client id / App Key (or set KINLOOM_FAMILYSEARCH_CLIENT_ID).',
+  },
+  {
+    key: 'redirectUri',
+    kind: 'string',
+    flags: ['--redirect-uri'],
+    metavar: 'URL',
+    help: 'Local loopback redirect URI for OAuth callback (http://127.0.0.1:... or http://localhost:...).',
+  },
+  {
+    key: 'port',
+    kind: 'integer',
+    flags: ['--port'],
+    min: 1,
+    max: 65535,
+    metavar: 'PORT',
+    help: 'Loopback callback port for OAuth (default: ephemeral OS port).',
+  },
+  {
+    key: 'cdpUrl',
+    kind: 'string',
+    flags: ['--cdp-url'],
+    metavar: 'URL',
+    help: 'Localhost Chrome DevTools Protocol URL for --mode browser (or KINLOOM_FAMILYSEARCH_CDP_URL).',
+  },
+  {
+    key: 'timeoutMs',
+    kind: 'integer',
+    flags: ['--timeout-ms'],
+    min: 1000,
+    max: 600_000,
+    default: 180_000,
+    metavar: 'MS',
+    help: 'Interactive login timeout in milliseconds (default: 180000).',
+  },
+  JSON_OPTION,
+];
+
+const STATUS_OPTIONS: readonly OptionSpec[] = [
+  MODE_OPTION,
+  {
+    key: 'verify',
+    kind: 'boolean',
+    flags: ['--verify'],
+    help: 'Verify the active session against FamilySearch /platform/users/current.',
+  },
+  JSON_OPTION,
+];
+
+const LOGOUT_OPTIONS: readonly OptionSpec[] = [
+  {
+    key: 'all',
+    kind: 'boolean',
+    flags: ['--all'],
+    help: 'Also delete the local FamilySearch Chromium browser profile directory.',
+  },
+  JSON_OPTION,
+];
+
+const PERSON_OPTIONS: readonly OptionSpec[] = [MODE_OPTION, JSON_OPTION];
+
+const SOURCES_OPTIONS: readonly OptionSpec[] = [
+  MODE_OPTION,
+  {
+    key: 'limit',
+    kind: 'integer',
+    flags: ['--limit', '-n'],
+    min: 1,
+    max: 100,
+    default: 20,
+    metavar: 'N',
+    help: 'Maximum sources to return (1..100, default: 20).',
+  },
+  JSON_OPTION,
+];
+
+const ANCESTRY_OPTIONS: readonly OptionSpec[] = [
+  {
+    key: 'generations',
+    kind: 'integer',
+    flags: ['--generations', '-g'],
+    min: 1,
+    max: 8,
+    default: 4,
+    metavar: 'N',
+    help: 'Number of ancestor generations to retrieve (1..8, default: 4).',
+  },
+  MODE_OPTION,
+  JSON_OPTION,
+];
+
+const MEMORIES_OPTIONS: readonly OptionSpec[] = [
+  {
+    key: 'type',
+    kind: 'string',
+    flags: ['--type'],
+    choices: ['photo', 'document', 'story', 'audio', 'all'],
+    default: 'all',
+    metavar: 'TYPE',
+    help: 'Filter by memory type: photo, document, story, audio, or all (default: all).',
+  },
+  {
+    key: 'limit',
+    kind: 'integer',
+    flags: ['--limit', '-n'],
+    min: 1,
+    max: 100,
+    default: 20,
+    metavar: 'N',
+    help: 'Maximum memories to return (1..100, default: 20).',
+  },
+  MODE_OPTION,
+  JSON_OPTION,
+];
+
+const DOWNLOAD_OPTIONS: readonly OptionSpec[] = [
+  {
+    key: 'out',
+    kind: 'string',
+    flags: ['--out', '-o'],
+    required: true,
+    metavar: 'PATH',
+    help: 'Destination file path for the downloaded memory artifact.',
+  },
+  MODE_OPTION,
+  JSON_OPTION,
+];
+
+const SEARCH_OPTIONS: readonly OptionSpec[] = [
+  {
+    key: 'scope',
+    kind: 'string',
+    flags: ['--scope'],
+    choices: ['records', 'tree'],
+    default: 'records',
+    metavar: 'SCOPE',
+    help: 'Search scope: records or tree (default: records).',
+  },
+  { key: 'given', kind: 'string', flags: ['--given'], metavar: 'NAME', help: 'Given name filter.' },
+  { key: 'surname', kind: 'string', flags: ['--surname'], metavar: 'NAME', help: 'Surname filter.' },
+  {
+    key: 'birthPlace',
+    kind: 'string',
+    flags: ['--birth-place'],
+    metavar: 'PLACE',
+    help: 'Birth place filter.',
+  },
+  {
+    key: 'birthYear',
+    kind: 'string',
+    flags: ['--birth-year'],
+    metavar: 'YYYY',
+    help: '4-digit birth year filter.',
+  },
+  {
+    key: 'deathYear',
+    kind: 'string',
+    flags: ['--death-year'],
+    metavar: 'YYYY',
+    help: '4-digit death year filter.',
+  },
+  {
+    key: 'collection',
+    kind: 'string',
+    flags: ['--collection'],
+    metavar: 'ID',
+    help: 'FamilySearch collection ID filter.',
+  },
+  { key: 'query', kind: 'string', flags: ['--query', '-q'], metavar: 'TEXT', help: 'Free-text query.' },
+  {
+    key: 'limit',
+    kind: 'integer',
+    flags: ['--limit', '-n'],
+    min: 1,
+    max: 100,
+    default: 10,
+    metavar: 'N',
+    help: 'Maximum search hits to return (1..100, default: 10).',
+  },
+  MODE_OPTION,
+  JSON_OPTION,
+];
+
+const RECORD_OPTIONS: readonly OptionSpec[] = [MODE_OPTION, JSON_OPTION];
+
+const CATALOG_OPTIONS: readonly OptionSpec[] = [
+  { key: 'query', kind: 'string', flags: ['--query', '-q'], metavar: 'TEXT', help: 'Free-text query.' },
+  { key: 'place', kind: 'string', flags: ['--place'], metavar: 'PLACE', help: 'Locality or place filter.' },
+  { key: 'surname', kind: 'string', flags: ['--surname'], metavar: 'NAME', help: 'Surname filter.' },
+  { key: 'author', kind: 'string', flags: ['--author'], metavar: 'NAME', help: 'Author filter.' },
+  {
+    key: 'wiki',
+    kind: 'boolean',
+    flags: ['--wiki'],
+    help: 'Search the FamilySearch Research Wiki instead of the Catalog.',
+  },
+  {
+    key: 'limit',
+    kind: 'integer',
+    flags: ['--limit', '-n'],
+    min: 1,
+    max: 100,
+    default: 10,
+    metavar: 'N',
+    help: 'Maximum catalog/wiki entries to return (1..100, default: 10).',
+  },
+  MODE_OPTION,
+  JSON_OPTION,
+];
+
+const LOGIN_SPEC: CommandParseSpec = { options: LOGIN_OPTIONS, allowPositionals: false };
+const STATUS_SPEC: CommandParseSpec = { options: STATUS_OPTIONS, allowPositionals: false };
+const LOGOUT_SPEC: CommandParseSpec = { options: LOGOUT_OPTIONS, allowPositionals: false };
+const PERSON_SPEC: CommandParseSpec = {
+  options: PERSON_OPTIONS,
+  allowPositionals: true,
+  minPositionals: 1,
+  maxPositionals: 1,
+  positionalLabel: 'FamilySearch PID',
+};
+const SOURCES_SPEC: CommandParseSpec = {
+  options: SOURCES_OPTIONS,
+  allowPositionals: true,
+  minPositionals: 1,
+  maxPositionals: 1,
+  positionalLabel: 'FamilySearch PID',
+};
+const ANCESTRY_SPEC: CommandParseSpec = {
+  options: ANCESTRY_OPTIONS,
+  allowPositionals: true,
+  minPositionals: 1,
+  maxPositionals: 1,
+  positionalLabel: 'FamilySearch PID',
+};
+const MEMORIES_SPEC: CommandParseSpec = {
+  options: MEMORIES_OPTIONS,
+  allowPositionals: true,
+  minPositionals: 1,
+  maxPositionals: 1,
+  positionalLabel: 'FamilySearch PID',
+};
+const DOWNLOAD_SPEC: CommandParseSpec = {
+  options: DOWNLOAD_OPTIONS,
+  allowPositionals: true,
+  minPositionals: 1,
+  maxPositionals: 1,
+  positionalLabel: 'memory ID or URL',
+};
+const SEARCH_SPEC: CommandParseSpec = { options: SEARCH_OPTIONS, allowPositionals: true };
+const RECORD_SPEC: CommandParseSpec = {
+  options: RECORD_OPTIONS,
+  allowPositionals: true,
+  minPositionals: 1,
+  maxPositionals: 1,
+  positionalLabel: 'FamilySearch ARK or URL',
+};
+const CATALOG_SPEC: CommandParseSpec = { options: CATALOG_OPTIONS, allowPositionals: true };
+
+export function renderFamilySearchRootHelp(): string {
+  return formatCommandUsage({
+    usage: 'kinloom familysearch <command> [options]',
+    summary:
+      'Read-only FamilySearch Tree, sources, ancestry, memories, records, and catalog lookup (interactive browser login required).',
+    subcommands: [
+      {
+        name: 'login',
+        summary: 'Authenticate interactively in a visible browser (OAuth 2.0 + PKCE or headed browser).',
+      },
+      { name: 'status', summary: 'Inspect local session state and optionally verify against FamilySearch.' },
+      {
+        name: 'logout',
+        summary: 'Remove local FamilySearch session credentials (and browser profile with --all).',
+      },
+      { name: 'person', summary: 'Read a FamilySearch Tree person profile and relatives by PID (XXXX-XXX).' },
+      { name: 'sources', summary: 'List attached source descriptions and citations for a PID.' },
+      { name: 'ancestry', summary: 'Read 1-8 generations of ancestors for a PID.' },
+      { name: 'memories', summary: 'List photos, documents, stories, and audio memories attached to a PID.' },
+      { name: 'download', summary: 'Download a memory artifact from an allowlisted FamilySearch host.' },
+      { name: 'search', summary: 'Search FamilySearch historical records or Tree profiles.' },
+      { name: 'record', summary: 'Read a historical record by ARK (ark:/61903/...) or FamilySearch URL.' },
+      { name: 'catalog', summary: 'Search the FamilySearch Catalog or Research Wiki (--wiki).' },
+    ],
+    notes: [
+      'Interactive human login requirement:',
+      '  FamilySearch authentication requires a live human in an interactive terminal and visible browser.',
+      '  Run `kinloom familysearch login` interactively before invoking authenticated read commands.',
+      '  Kinloom never bypasses sign-in walls, MFA, CAPTCHAs, or WAF challenges.',
+    ],
+  });
+}
+
+function parseOptionalYear(raw: string | undefined, flag: string): string | undefined {
+  if (raw === undefined) {
+    return undefined;
+  }
+  const trimmed = raw.trim();
+  if (!/^\d{4}$/.test(trimmed)) {
+    throw new CliValidationError(`Invalid ${flag} value '${raw}' (expected 4-digit YYYY).`);
+  }
+  return trimmed;
+}
+
+function resolveAuthenticatedTransport(options: {
+  readonly requestedMode: FamilySearchResolveMode;
+  readonly ctx: RecordCommandContext;
+  readonly overrides?: FamilySearchOverrides | undefined;
+  readonly trackSecret: (secret: string | undefined) => void;
+}): FamilySearchTransport {
+  const { requestedMode, ctx, overrides, trackSecret } = options;
+
+  const envToken = ctx.env['KINLOOM_FAMILYSEARCH_ACCESS_TOKEN']?.trim();
+  if (envToken && (requestedMode === 'auto' || requestedMode === 'oauth')) {
+    trackSecret(envToken);
+    const env = resolveFamilySearchEnv(undefined, ctx.env);
+    return createOAuthTransport({ env, accessToken: envToken, ctx });
+  }
+
+  const stored = loadSession(ctx.env);
+  if (!stored) {
+    throw new FamilySearchError(
+      'INTERACTIVE_HUMAN_AUTH_REQUIRED',
+      'No FamilySearch session is active. Interactive human login is required before reading FamilySearch records.',
+      {
+        exitCode: 2,
+        requiresInteractiveHuman: true,
+        actionRequired: INTERACTIVE_LOGIN_ACTION,
+      }
+    );
+  }
+
+  if (stored.mode === 'oauth') {
+    trackSecret(stored.access_token);
+    trackSecret(stored.refresh_token);
+    trackSecret(stored.client_id);
+    if (requestedMode === 'browser') {
+      throw new FamilySearchError(
+        'INTERACTIVE_HUMAN_AUTH_REQUIRED',
+        'No FamilySearch browser session is stored (only an OAuth session exists). Run `kinloom familysearch login --mode browser` interactively.',
+        {
+          exitCode: 2,
+          requiresInteractiveHuman: true,
+          actionRequired: INTERACTIVE_LOGIN_ACTION,
+        }
+      );
+    }
+    if (isOAuthSessionExpired(stored, ctx.nowMs())) {
+      throw new FamilySearchError(
+        'SESSION_EXPIRED',
+        'Stored FamilySearch OAuth session has expired. Re-authenticate interactively with `kinloom familysearch login --mode oauth`.',
+        {
+          exitCode: 1,
+          requiresInteractiveHuman: true,
+          actionRequired: INTERACTIVE_LOGIN_ACTION,
+        }
+      );
+    }
+    return createOAuthTransport({ env: stored.env, accessToken: stored.access_token, ctx });
+  }
+
+  if (requestedMode === 'oauth') {
+    throw new FamilySearchError(
+      'INTERACTIVE_HUMAN_AUTH_REQUIRED',
+      'No FamilySearch OAuth session is stored (only a browser session exists). Run `kinloom familysearch login --mode oauth` interactively.',
+      {
+        exitCode: 2,
+        requiresInteractiveHuman: true,
+        actionRequired: INTERACTIVE_LOGIN_ACTION,
+      }
+    );
+  }
+
+  return createBrowserTransport({
+    env: stored.env,
+    profileDir: stored.profile_dir,
+    cdpUrl: stored.cdp_url,
+    ctx,
+    overrides,
+  });
+}
+
+export async function runLoginSubcommand(
+  argv: readonly string[],
+  ctx: RecordCommandContext,
+  overrides: FamilySearchOverrides | undefined,
+  trackSecret: (secret: string | undefined) => void
+): Promise<RecordCommandOutcome> {
+  const parsed = parseCommandArgs(argv, LOGIN_SPEC);
+  if (parsed.helpRequested) {
+    return {
+      exitCode: 0,
+      bytesOut: emitStdout(
+        ctx.io,
+        formatCommandUsage({
+          usage:
+            'kinloom familysearch login [--mode oauth|browser] [--env production|beta|integration] [--client-id ID] [--redirect-uri URL] [--port N] [--cdp-url URL] [--timeout-ms N] [--json]',
+          summary: 'Sign in interactively with a live human in a visible browser.',
+          options: LOGIN_OPTIONS,
+        })
+      ),
+    };
+  }
+
+  const explicitMode = getStringOption(parsed, 'mode') as FamilySearchAuthMode | undefined;
+  const clientId = getStringOption(parsed, 'clientId');
+  const cdpUrl = getStringOption(parsed, 'cdpUrl');
+  const redirectUri = getStringOption(parsed, 'redirectUri');
+  const port = getNumberOption(parsed, 'port');
+  const timeoutMs = getNumberOption(parsed, 'timeoutMs') as number;
+  const asJson = getBooleanOption(parsed, 'asJson');
+  const env = resolveFamilySearchEnv(getStringOption(parsed, 'env'), ctx.env);
+
+  const hasClientId = Boolean(clientId?.trim() || ctx.env['KINLOOM_FAMILYSEARCH_CLIENT_ID']?.trim());
+  const hasCdpUrl = Boolean(cdpUrl?.trim() || ctx.env['KINLOOM_FAMILYSEARCH_CDP_URL']?.trim());
+  const mode: FamilySearchAuthMode =
+    explicitMode ?? (hasClientId && !hasCdpUrl ? 'oauth' : hasCdpUrl ? 'browser' : 'oauth');
+
+  if (!(mode === 'oauth' && overrides?.oauthCallbackHook)) {
+    assertInteractiveHuman(
+      ctx.env,
+      'Cannot run `kinloom familysearch login` in a non-interactive environment.',
+      overrides?.isInteractive
+    );
+  }
+
+  if (mode === 'oauth') {
+    const { session, sessionPath } = await runOAuthLogin({
+      env,
+      clientId,
+      redirectUri,
+      port,
+      timeoutMs,
+      ctx,
+      overrides,
+      trackSecret,
+    });
+    const payload = {
+      ok: true,
+      mode: 'oauth',
+      env: session.env,
+      obtained_at: session.obtained_at,
+      expires_at: session.expires_at ?? null,
+      user: session.user ?? null,
+      session_path: sessionPath,
+    };
+    if (asJson) {
+      return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, payload) };
+    }
+    return {
+      exitCode: 0,
+      bytesOut: emitStdout(
+        ctx.io,
+        `FamilySearch OAuth login succeeded (${session.env}). Session saved to ${sessionPath} (mode 0600).`
+      ),
+    };
+  }
+
+  const { session, sessionPath } = await runBrowserLogin({
+    env,
+    cdpUrl,
+    timeoutMs,
+    ctx,
+    overrides,
+  });
+  const payload = {
+    ok: true,
+    mode: 'browser',
+    env: session.env,
+    authenticated_at: session.authenticated_at,
+    cdp_url: session.cdp_url ?? null,
+    user: session.user ?? null,
+    session_path: sessionPath,
+  };
+  if (asJson) {
+    return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, payload) };
+  }
+  return {
+    exitCode: 0,
+    bytesOut: emitStdout(
+      ctx.io,
+      `FamilySearch browser login succeeded (${session.env}). Session saved to ${sessionPath} (mode 0600).`
+    ),
+  };
+}
+
+export async function runStatusSubcommand(
+  argv: readonly string[],
+  ctx: RecordCommandContext,
+  overrides: FamilySearchOverrides | undefined,
+  trackSecret: (secret: string | undefined) => void
+): Promise<RecordCommandOutcome> {
+  const parsed = parseCommandArgs(argv, STATUS_SPEC);
+  if (parsed.helpRequested) {
+    return {
+      exitCode: 0,
+      bytesOut: emitStdout(
+        ctx.io,
+        formatCommandUsage({
+          usage: 'kinloom familysearch status [--mode auto|oauth|browser] [--verify] [--json]',
+          summary: 'Inspect saved FamilySearch session metadata without printing tokens or secrets.',
+          options: STATUS_OPTIONS,
+        })
+      ),
+    };
+  }
+
+  const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
+  const verify = getBooleanOption(parsed, 'verify');
+  const asJson = getBooleanOption(parsed, 'asJson');
+  const sessionPath = resolveSessionPath(ctx.env);
+  const envToken = ctx.env['KINLOOM_FAMILYSEARCH_ACCESS_TOKEN']?.trim();
+  const stored = loadSession(ctx.env);
+
+  if (envToken) {
+    trackSecret(envToken);
+  }
+  if (stored?.mode === 'oauth') {
+    trackSecret(stored.access_token);
+    trackSecret(stored.refresh_token);
+    trackSecret(stored.client_id);
+  }
+
+  if (verify) {
+    const transport = resolveAuthenticatedTransport({
+      requestedMode: mode,
+      ctx,
+      overrides,
+      trackSecret,
+    });
+    const verified = await transport.verifyStatus();
+    const payload = {
+      ok: true,
+      authenticated: verified.authenticated,
+      verified: verified.verified,
+      mode: transport.mode,
+      env: transport.env,
+      user: verified.user ?? null,
+      session_path: sessionPath,
+    };
+    if (asJson) {
+      return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, payload) };
+    }
+    const userLabel = verified.user?.contact_name ?? verified.user?.id ?? 'authenticated user';
+    return {
+      exitCode: 0,
+      bytesOut: emitStdout(
+        ctx.io,
+        `FamilySearch session verified (${transport.mode}, ${transport.env}): ${userLabel}`
+      ),
+    };
+  }
+
+  if (envToken && (mode === 'auto' || mode === 'oauth')) {
+    const env = resolveFamilySearchEnv(undefined, ctx.env);
+    const payload = {
+      ok: true,
+      authenticated: true,
+      verified: false,
+      source: 'env',
+      mode: 'oauth',
+      env,
+      expired: false,
+      user: null,
+      session_path: sessionPath,
+    };
+    if (asJson) {
+      return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, payload) };
+    }
+    return {
+      exitCode: 0,
+      bytesOut: emitStdout(ctx.io, `FamilySearch status: active via environment token (oauth, ${env})`),
+    };
+  }
+
+  if (!stored) {
+    const payload = {
+      ok: true,
+      authenticated: false,
+      verified: false,
+      source: 'none',
+      mode: null,
+      env: resolveFamilySearchEnv(undefined, ctx.env),
+      expired: false,
+      user: null,
+      session_path: sessionPath,
+    };
+    if (asJson) {
+      return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, payload) };
+    }
+    return {
+      exitCode: 0,
+      bytesOut: emitStdout(
+        ctx.io,
+        'FamilySearch status: not signed in. Run `kinloom familysearch login` in an interactive terminal.'
+      ),
+    };
+  }
+
+  const expired = stored.mode === 'oauth' ? isOAuthSessionExpired(stored, ctx.nowMs()) : false;
+  const payload = {
+    ok: true,
+    authenticated: !expired,
+    verified: false,
+    source: 'session_file',
+    mode: stored.mode,
+    env: stored.env,
+    expired,
+    expires_at: stored.mode === 'oauth' ? (stored.expires_at ?? null) : null,
+    user: stored.user ?? null,
+    session_path: sessionPath,
+  };
+  if (asJson) {
+    return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, payload) };
+  }
+  const stateLabel = expired ? 'expired' : 'active';
+  return {
+    exitCode: 0,
+    bytesOut: emitStdout(
+      ctx.io,
+      `FamilySearch status: ${stateLabel} (${stored.mode}, ${stored.env}, file: ${sessionPath})`
+    ),
+  };
+}
+
+export async function runLogoutSubcommand(
+  argv: readonly string[],
+  ctx: RecordCommandContext
+): Promise<RecordCommandOutcome> {
+  const parsed = parseCommandArgs(argv, LOGOUT_SPEC);
+  if (parsed.helpRequested) {
+    return {
+      exitCode: 0,
+      bytesOut: emitStdout(
+        ctx.io,
+        formatCommandUsage({
+          usage: 'kinloom familysearch logout [--all] [--json]',
+          summary: 'Clear stored FamilySearch session data.',
+          options: LOGOUT_OPTIONS,
+        })
+      ),
+    };
+  }
+
+  const removeProfile = getBooleanOption(parsed, 'all');
+  const asJson = getBooleanOption(parsed, 'asJson');
+  const cleared = clearSession(ctx.env, { removeProfile });
+  const payload = {
+    ok: true,
+    removed_session: cleared.removedSession,
+    removed_profile: cleared.removedProfile,
+  };
+  if (asJson) {
+    return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, payload) };
+  }
+  return {
+    exitCode: 0,
+    bytesOut: emitStdout(
+      ctx.io,
+      cleared.removedSession || cleared.removedProfile
+        ? `FamilySearch local session cleared (session=${cleared.removedSession}, profile=${cleared.removedProfile}).`
+        : 'No local FamilySearch session was present.'
+    ),
+  };
+}
+
+export async function runPersonSubcommand(
+  argv: readonly string[],
+  ctx: RecordCommandContext,
+  overrides: FamilySearchOverrides | undefined,
+  trackSecret: (secret: string | undefined) => void
+): Promise<RecordCommandOutcome> {
+  const parsed = parseCommandArgs(argv, PERSON_SPEC);
+  if (parsed.helpRequested) {
+    return {
+      exitCode: 0,
+      bytesOut: emitStdout(
+        ctx.io,
+        formatCommandUsage({
+          usage: 'kinloom familysearch person <PID> [--mode auto|oauth|browser] [--json]',
+          summary: 'Read a FamilySearch Tree person profile and relatives.',
+          options: PERSON_OPTIONS,
+        })
+      ),
+    };
+  }
+
+  const pid = validatePid(parsed.positionals[0] as string);
+  const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
+  const asJson = getBooleanOption(parsed, 'asJson');
+  const transport = resolveAuthenticatedTransport({ requestedMode: mode, ctx, overrides, trackSecret });
+  const result = await transport.getPerson(pid);
+
+  if (asJson) {
+    return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, result) };
+  }
+
+  const lines: string[] = [
+    `${result.name} [${result.pid}]${result.lifespan ? ` (${result.lifespan})` : ''}`,
+    `Living: ${result.living ? 'yes' : 'no'}`,
+  ];
+  if (result.living_warning) {
+    lines.push(`WARNING: ${result.living_warning}`);
+  }
+  if (result.gender) lines.push(`Gender: ${result.gender}`);
+  if (result.birth.date || result.birth.place) {
+    lines.push(`Birth: ${[result.birth.date, result.birth.place].filter(Boolean).join(' | ')}`);
+  }
+  if (result.death.date || result.death.place) {
+    lines.push(`Death: ${[result.death.date, result.death.place].filter(Boolean).join(' | ')}`);
+  }
+  if (result.parents.length > 0) {
+    lines.push(`Parents: ${result.parents.map((p) => `${p.name ?? p.pid} [${p.pid}]`).join('; ')}`);
+  }
+  if (result.spouses.length > 0) {
+    lines.push(`Spouses: ${result.spouses.map((p) => `${p.name ?? p.pid} [${p.pid}]`).join('; ')}`);
+  }
+  if (result.children.length > 0) {
+    lines.push(`Children: ${result.children.map((p) => `${p.name ?? p.pid} [${p.pid}]`).join('; ')}`);
+  }
+  lines.push(`URL: ${result.url}`);
+  return { exitCode: 0, bytesOut: emitStdout(ctx.io, lines.join('\n')) };
+}
+
+export async function runSourcesSubcommand(
+  argv: readonly string[],
+  ctx: RecordCommandContext,
+  overrides: FamilySearchOverrides | undefined,
+  trackSecret: (secret: string | undefined) => void
+): Promise<RecordCommandOutcome> {
+  const parsed = parseCommandArgs(argv, SOURCES_SPEC);
+  if (parsed.helpRequested) {
+    return {
+      exitCode: 0,
+      bytesOut: emitStdout(
+        ctx.io,
+        formatCommandUsage({
+          usage: 'kinloom familysearch sources <PID> [--mode auto|oauth|browser] [--limit N] [--json]',
+          summary: 'List attached source citations for a FamilySearch Tree person.',
+          options: SOURCES_OPTIONS,
+        })
+      ),
+    };
+  }
+
+  const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
+  const limit = getNumberOption(parsed, 'limit') as number;
+  const asJson = getBooleanOption(parsed, 'asJson');
+  const pid = validatePid(parsed.positionals[0] as string);
+  const transport = resolveAuthenticatedTransport({ requestedMode: mode, ctx, overrides, trackSecret });
+  const result = await transport.getSources(pid, limit);
+
+  if (asJson) {
+    return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, result) };
+  }
+
+  const lines: string[] = [
+    `Sources for ${result.pid}: ${result.total} attached (showing ${result.sources.length})`,
+  ];
+  for (const src of result.sources) {
+    lines.push(`- [${src.id}] ${src.title}`);
+    if (src.citation) lines.push(`  Citation: ${src.citation}`);
+    if (src.url) lines.push(`  URL: ${src.url}`);
+  }
+  return { exitCode: 0, bytesOut: emitStdout(ctx.io, lines.join('\n')) };
+}
+
+export async function runAncestrySubcommand(
+  argv: readonly string[],
+  ctx: RecordCommandContext,
+  overrides: FamilySearchOverrides | undefined,
+  trackSecret: (secret: string | undefined) => void
+): Promise<RecordCommandOutcome> {
+  const parsed = parseCommandArgs(argv, ANCESTRY_SPEC);
+  if (parsed.helpRequested) {
+    return {
+      exitCode: 0,
+      bytesOut: emitStdout(
+        ctx.io,
+        formatCommandUsage({
+          usage:
+            'kinloom familysearch ancestry <PID> [--generations 1-8] [--mode auto|oauth|browser] [--json]',
+          summary: 'Read 1-8 generations of ancestors for a FamilySearch Tree person.',
+          options: ANCESTRY_OPTIONS,
+        })
+      ),
+    };
+  }
+
+  const pid = validatePid(parsed.positionals[0] as string);
+  const generations = getNumberOption(parsed, 'generations') as number;
+  const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
+  const asJson = getBooleanOption(parsed, 'asJson');
+  const transport = resolveAuthenticatedTransport({ requestedMode: mode, ctx, overrides, trackSecret });
+  const result = await transport.getAncestry(pid, generations);
+
+  if (asJson) {
+    return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, result) };
+  }
+
+  const lines: string[] = [
+    `Ancestry for ${result.pid} (${result.generations} generations, ${result.ancestors.length} person(s)):`,
+  ];
+  if (result.living_warning) {
+    lines.push(`WARNING: ${result.living_warning}`);
+  }
+  for (const anc of result.ancestors) {
+    const genLabel = anc.generation !== null ? `G${anc.generation}` : 'G?';
+    const numLabel = anc.ascendancy_number !== null ? `#${anc.ascendancy_number}` : '#?';
+    const livingTag = anc.living ? ' [LIVING]' : '';
+    lines.push(`- ${genLabel} ${numLabel} [${anc.pid}] ${anc.name}${livingTag}`);
+  }
+  return { exitCode: 0, bytesOut: emitStdout(ctx.io, lines.join('\n')) };
+}
+
+export async function runMemoriesSubcommand(
+  argv: readonly string[],
+  ctx: RecordCommandContext,
+  overrides: FamilySearchOverrides | undefined,
+  trackSecret: (secret: string | undefined) => void
+): Promise<RecordCommandOutcome> {
+  const parsed = parseCommandArgs(argv, MEMORIES_SPEC);
+  if (parsed.helpRequested) {
+    return {
+      exitCode: 0,
+      bytesOut: emitStdout(
+        ctx.io,
+        formatCommandUsage({
+          usage:
+            'kinloom familysearch memories <PID> [--type photo|document|story|audio|all] [--limit N] [--mode auto|oauth|browser] [--json]',
+          summary: 'List attached memories (photos, documents, stories, audio) for a PID.',
+          options: MEMORIES_OPTIONS,
+        })
+      ),
+    };
+  }
+
+  const pid = validatePid(parsed.positionals[0] as string);
+  const filterType = getStringOption(parsed, 'type') as FamilySearchMemoryFilter;
+  const limit = getNumberOption(parsed, 'limit') as number;
+  const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
+  const asJson = getBooleanOption(parsed, 'asJson');
+  const transport = resolveAuthenticatedTransport({ requestedMode: mode, ctx, overrides, trackSecret });
+  const result = await transport.getMemories(pid, filterType, limit);
+
+  if (asJson) {
+    return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, result) };
+  }
+
+  const lines: string[] = [
+    `Memories for ${result.pid} (filter=${result.filter_type}, total=${result.total}, showing=${result.memories.length}):`,
+  ];
+  for (const mem of result.memories) {
+    lines.push(`- [${mem.id}] (${mem.media_type}) ${mem.title}`);
+    if (mem.artifact_url) lines.push(`  Artifact: ${mem.artifact_url}`);
+  }
+  return { exitCode: 0, bytesOut: emitStdout(ctx.io, lines.join('\n')) };
+}
+
+export async function runDownloadSubcommand(
+  argv: readonly string[],
+  ctx: RecordCommandContext,
+  overrides: FamilySearchOverrides | undefined,
+  trackSecret: (secret: string | undefined) => void
+): Promise<RecordCommandOutcome> {
+  const parsed = parseCommandArgs(argv, DOWNLOAD_SPEC);
+  if (parsed.helpRequested) {
+    return {
+      exitCode: 0,
+      bytesOut: emitStdout(
+        ctx.io,
+        formatCommandUsage({
+          usage:
+            'kinloom familysearch download <MEMORY_ID_OR_URL> --out <PATH> [--mode auto|oauth|browser] [--json]',
+          summary: 'Download a memory artifact from an allowlisted FamilySearch host atomically.',
+          options: DOWNLOAD_OPTIONS,
+        })
+      ),
+    };
+  }
+
+  const target = (parsed.positionals[0] as string).trim();
+  if (/^https?:\/\//i.test(target)) {
+    assertAllowedFamilySearchUrl(target);
+  }
+  const outRaw = getStringOption(parsed, 'out') as string;
+  const outputPath = resolveUserPathFromContext(outRaw, ctx);
+  const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
+  const asJson = getBooleanOption(parsed, 'asJson');
+  const transport = resolveAuthenticatedTransport({ requestedMode: mode, ctx, overrides, trackSecret });
+
+  const downloaded = await transport.downloadMemory(target);
+  atomicWriteFileSync(outputPath, downloaded.bytes);
+  const result: FsDownloadResult = {
+    ok: true,
+    source_url: downloaded.sourceUrl,
+    output_path: outputPath,
+    bytes: downloaded.bytes.length,
+    sha256: sha256Hex(downloaded.bytes),
+    content_type: downloaded.contentType,
+    transport: transport.mode,
+  };
+
+  if (asJson) {
+    return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, result) };
+  }
+  return {
+    exitCode: 0,
+    bytesOut: emitStdout(
+      ctx.io,
+      `Downloaded ${result.bytes} bytes (${result.content_type}) to ${result.output_path}\nSHA-256: ${result.sha256}`
+    ),
+  };
+}
+
+export async function runSearchSubcommand(
+  argv: readonly string[],
+  ctx: RecordCommandContext,
+  overrides: FamilySearchOverrides | undefined,
+  trackSecret: (secret: string | undefined) => void
+): Promise<RecordCommandOutcome> {
+  const parsed = parseCommandArgs(argv, SEARCH_SPEC);
+  if (parsed.helpRequested) {
+    return {
+      exitCode: 0,
+      bytesOut: emitStdout(
+        ctx.io,
+        formatCommandUsage({
+          usage:
+            'kinloom familysearch search [--scope records|tree] [--given NAME] [--surname NAME] [--birth-place PLACE] [--birth-year YYYY] [--death-year YYYY] [--collection ID] [--query TEXT] [--limit N] [--mode auto|oauth|browser] [--json]',
+          summary: 'Search FamilySearch historical records or Tree profiles.',
+          options: SEARCH_OPTIONS,
+        })
+      ),
+    };
+  }
+
+  const positionalText = parsed.positionals
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .join(' ');
+  const queryOpt = getStringOption(parsed, 'query')?.trim();
+  const query = [queryOpt, positionalText].filter(Boolean).join(' ').trim() || undefined;
+  const params: FsSearchParams = {
+    scope: getStringOption(parsed, 'scope') as FamilySearchSearchScope,
+    given: getStringOption(parsed, 'given')?.trim() || undefined,
+    surname: getStringOption(parsed, 'surname')?.trim() || undefined,
+    birthPlace: getStringOption(parsed, 'birthPlace')?.trim() || undefined,
+    birthYear: parseOptionalYear(getStringOption(parsed, 'birthYear'), '--birth-year'),
+    deathYear: parseOptionalYear(getStringOption(parsed, 'deathYear'), '--death-year'),
+    collection: getStringOption(parsed, 'collection')?.trim() || undefined,
+    query,
+    limit: getNumberOption(parsed, 'limit') as number,
+  };
+
+  if (
+    !params.given &&
+    !params.surname &&
+    !params.birthPlace &&
+    !params.birthYear &&
+    !params.deathYear &&
+    !params.collection &&
+    !params.query
+  ) {
+    throw new CliValidationError(
+      'Missing search criteria. Provide at least one of --given, --surname, --birth-place, --birth-year, --death-year, --collection, or --query.'
+    );
+  }
+
+  const mode = (getStringOption(parsed, 'mode') ?? 'auto') as FamilySearchResolveMode;
+  const asJson = getBooleanOption(parsed, 'asJson');
+  const transport = resolveAuthenticatedTransport({ requestedMode: mode, ctx, overrides, trackSecret });
+  const result = await transport.search(params);
+
+  if (asJson) {
+    return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, result) };
+  }
+
+  const lines: string[] = [
+    `FamilySearch ${result.scope} search: ${result.total} hit(s) (showing ${result.hits.length})`,
+  ];
+  for (const hit of result.hits) {
+    const meta = [hit.birth_date, hit.birth_place, hit.ark].filter(Boolean).join(' | ');
+    lines.push(`- [${hit.id}] ${hit.name}${meta ? ` | ${meta}` : ''}`);
+    if (hit.url) lines.push(`  ${hit.url}`);
+  }
+  return { exitCode: 0, bytesOut: emitStdout(ctx.io, lines.join('\n')) };
+}
+
+export async function runRecordSubcommand(
+  argv: readonly string[],
+  ctx: RecordCommandContext,
+  overrides: FamilySearchOverrides | undefined,
+  trackSecret: (secret: string | undefined) => void
+): Promise<RecordCommandOutcome> {
+  const parsed = parseCommandArgs(argv, RECORD_SPEC);
+  if (parsed.helpRequested) {
+    return {
+      exitCode: 0,
+      bytesOut: emitStdout(
+        ctx.io,
+        formatCommandUsage({
+          usage: 'kinloom familysearch record <ARK_OR_URL> [--mode auto|oauth|browser] [--json]',
+          summary: 'Inspect a single FamilySearch historical record by ARK or URL.',
+          options: RECORD_OPTIONS,
+        })
+      ),
+    };
+  }
+
+  const rawArk = parsed.positionals[0] as string;
+  parseArkOrUrl(rawArk);
+  const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
+  const asJson = getBooleanOption(parsed, 'asJson');
+  const transport = resolveAuthenticatedTransport({ requestedMode: mode, ctx, overrides, trackSecret });
+  const result = await transport.getRecord(rawArk);
+
+  if (asJson) {
+    return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, result) };
+  }
+
+  const lines: string[] = [`${result.title} [${result.ark}]`];
+  if (result.collection_id) lines.push(`Collection: ${result.collection_id}`);
+  if (result.citation) lines.push(`Citation: ${result.citation}`);
+  if (result.persons.length > 0) {
+    lines.push(`Persons: ${result.persons.map((p) => p.name).join('; ')}`);
+  }
+  if (result.image_url) lines.push(`Image: ${result.image_url}`);
+  lines.push(`URL: ${result.url}`);
+  return { exitCode: 0, bytesOut: emitStdout(ctx.io, lines.join('\n')) };
+}
+
+export async function runCatalogSubcommand(
+  argv: readonly string[],
+  ctx: RecordCommandContext,
+  overrides: FamilySearchOverrides | undefined,
+  trackSecret: (secret: string | undefined) => void
+): Promise<RecordCommandOutcome> {
+  const parsed = parseCommandArgs(argv, CATALOG_SPEC);
+  if (parsed.helpRequested) {
+    return {
+      exitCode: 0,
+      bytesOut: emitStdout(
+        ctx.io,
+        formatCommandUsage({
+          usage:
+            'kinloom familysearch catalog [--query TEXT] [--place PLACE] [--surname NAME] [--author NAME] [--wiki] [--limit N] [--mode auto|oauth|browser] [--json]',
+          summary: 'Search the FamilySearch Catalog or Research Wiki (--wiki).',
+          options: CATALOG_OPTIONS,
+        })
+      ),
+    };
+  }
+
+  const positionalText = parsed.positionals
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .join(' ');
+  const queryOpt = getStringOption(parsed, 'query')?.trim();
+  const query = [queryOpt, positionalText].filter(Boolean).join(' ').trim() || undefined;
+  const params: FsCatalogParams = {
+    query,
+    place: getStringOption(parsed, 'place')?.trim() || undefined,
+    surname: getStringOption(parsed, 'surname')?.trim() || undefined,
+    author: getStringOption(parsed, 'author')?.trim() || undefined,
+    wiki: getBooleanOption(parsed, 'wiki'),
+    limit: getNumberOption(parsed, 'limit') as number,
+  };
+
+  if (!params.query && !params.place && !params.surname && !params.author) {
+    throw new CliValidationError(
+      'Missing catalog search criteria. Provide at least one of --query, --place, --surname, or --author.'
+    );
+  }
+
+  const mode = (getStringOption(parsed, 'mode') ?? 'auto') as FamilySearchResolveMode;
+  const asJson = getBooleanOption(parsed, 'asJson');
+
+  let result: Awaited<ReturnType<FamilySearchTransport['searchCatalog']>>;
+  const hasSessionOrToken =
+    Boolean(ctx.env['KINLOOM_FAMILYSEARCH_ACCESS_TOKEN']?.trim()) || loadSession(ctx.env) !== null;
+
+  if (mode === 'auto' && !hasSessionOrToken) {
+    const env = resolveFamilySearchEnv(undefined, ctx.env);
+    result = await runPublicCatalogFetch(params, env, ctx);
+  } else {
+    const transport = resolveAuthenticatedTransport({ requestedMode: mode, ctx, overrides, trackSecret });
+    result = await transport.searchCatalog(params);
+  }
+
+  if (asJson) {
+    return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, result) };
+  }
+
+  const lines: string[] = [
+    `FamilySearch ${result.mode}: ${result.total} result(s) (showing ${result.items.length})`,
+  ];
+  for (const item of result.items) {
+    const meta = [item.place, item.author].filter(Boolean).join(' | ');
+    lines.push(`- [${item.id}] ${item.title}${meta ? ` | ${meta}` : ''}`);
+    lines.push(`  ${item.url}`);
+  }
+  return { exitCode: 0, bytesOut: emitStdout(ctx.io, lines.join('\n')) };
+}

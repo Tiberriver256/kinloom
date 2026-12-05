@@ -1,0 +1,207 @@
+import { CliValidationError } from '../../../errors.js';
+import { isBrokenPipeError } from '../runtime/primitives.js';
+import {
+  emitJsonStdout,
+  emitStdout,
+  type RecordCommandOutcome,
+  type RecordHandler,
+  RecordRuntimeError,
+} from '../runtime/types.js';
+import {
+  renderFamilySearchRootHelp,
+  runAncestrySubcommand,
+  runCatalogSubcommand,
+  runDownloadSubcommand,
+  runLoginSubcommand,
+  runLogoutSubcommand,
+  runMemoriesSubcommand,
+  runPersonSubcommand,
+  runRecordSubcommand,
+  runSearchSubcommand,
+  runSourcesSubcommand,
+  runStatusSubcommand,
+} from './familysearch/commands.js';
+import { collectSecretsFromEnv, redactFamilySearchSecrets } from './familysearch/session.js';
+import { FamilySearchError, type FamilySearchOverrides } from './familysearch/types.js';
+
+export {
+  assertBrowserNotChallengedOrSignedOut,
+  createBrowserTransport,
+  defaultHeadedBrowserFactory,
+  type PlaywrightBrowserLike,
+  type PlaywrightContextLike,
+  type PlaywrightHeadedModule,
+  type PlaywrightPageLike,
+  runBrowserLogin,
+  validateCdpUrl,
+} from './familysearch/browserTransport.js';
+export { renderFamilySearchRootHelp } from './familysearch/commands.js';
+export {
+  assertAllowedFamilySearchUrl,
+  buildAncestryWebUrl,
+  buildCatalogWebUrl,
+  buildGedcomXSearchQuery,
+  buildMemoriesWebUrl,
+  buildPersonWebUrl,
+  buildSearchWebUrl,
+  buildSourcesWebUrl,
+  detectFamilySearchChallenge,
+  detectFamilySearchLoginRedirect,
+  normalizeAncestryResponse,
+  normalizeCatalogResponse,
+  normalizeCurrentUser,
+  normalizeMemoriesResponse,
+  normalizeMemoryType,
+  normalizePersonResponse,
+  normalizeRecordResponse,
+  normalizeSearchResponse,
+  normalizeSourcesResponse,
+  parseArkOrUrl,
+  validatePid,
+} from './familysearch/domain.js';
+export {
+  buildAuthorizationUrl,
+  createOAuthTransport,
+  defaultOpenSystemBrowser,
+  deriveCodeChallenge,
+  generateCodeVerifier,
+  generateOAuthState,
+  runOAuthLogin,
+  startLoopbackCallbackServer,
+  verifyOAuthState,
+} from './familysearch/oauth.js';
+export {
+  assertInteractiveHuman,
+  clearSession,
+  isInteractiveTerminal,
+  isOAuthSessionExpired,
+  loadSession,
+  redactFamilySearchSecrets,
+  resolveBrowserProfileDir,
+  resolveConfigDir,
+  resolveFamilySearchEnv,
+  resolveSessionPath,
+  saveSession,
+} from './familysearch/session.js';
+export {
+  FAMILYSEARCH_ALLOWED_HOSTS,
+  FAMILYSEARCH_ENDPOINTS,
+  FAMILYSEARCH_LIVING_WARNING,
+  FAMILYSEARCH_URL_POLICY,
+  type FamilySearchAuthMode,
+  type FamilySearchEnv,
+  FamilySearchError,
+  type FamilySearchErrorCode,
+  type FamilySearchOverrides,
+  type HeadedBrowserFactory,
+  type HeadedBrowserFetchResponse,
+  type HeadedBrowserHandle,
+  type StoredBrowserSession,
+  type StoredFamilySearchSession,
+  type StoredOAuthSession,
+} from './familysearch/types.js';
+
+export function createFamilySearchCommand(overrides?: FamilySearchOverrides): RecordHandler {
+  return async (args, ctx): Promise<RecordCommandOutcome> => {
+    const trackedSecrets = new Set<string>(collectSecretsFromEnv(ctx.env));
+    const trackSecret = (secret: string | undefined): void => {
+      const trimmed = secret?.trim();
+      if (trimmed) {
+        trackedSecrets.add(trimmed);
+      }
+    };
+    const wantsJson = args.includes('--json');
+
+    try {
+      if (args.length === 0 || args[0] === '--help' || args[0] === '-h') {
+        return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderFamilySearchRootHelp()) };
+      }
+
+      const [rawSubcmd = '', ...rest] = args;
+      const subcmd = rawSubcmd.trim().toLowerCase();
+
+      switch (subcmd) {
+        case 'login':
+          return await runLoginSubcommand(rest, ctx, overrides, trackSecret);
+        case 'status':
+          return await runStatusSubcommand(rest, ctx, overrides, trackSecret);
+        case 'logout':
+          return await runLogoutSubcommand(rest, ctx);
+        case 'person':
+          return await runPersonSubcommand(rest, ctx, overrides, trackSecret);
+        case 'sources':
+          return await runSourcesSubcommand(rest, ctx, overrides, trackSecret);
+        case 'ancestry':
+          return await runAncestrySubcommand(rest, ctx, overrides, trackSecret);
+        case 'memories':
+          return await runMemoriesSubcommand(rest, ctx, overrides, trackSecret);
+        case 'download':
+          return await runDownloadSubcommand(rest, ctx, overrides, trackSecret);
+        case 'search':
+          return await runSearchSubcommand(rest, ctx, overrides, trackSecret);
+        case 'record':
+          return await runRecordSubcommand(rest, ctx, overrides, trackSecret);
+        case 'catalog':
+          return await runCatalogSubcommand(rest, ctx, overrides, trackSecret);
+        default:
+          throw new CliValidationError(
+            `No such command '${rawSubcmd}'. Run 'kinloom familysearch --script-help'.`
+          );
+      }
+    } catch (err: unknown) {
+      if (isBrokenPipeError(err)) {
+        return { exitCode: 0, bytesOut: 0 };
+      }
+      const secretList = [...trackedSecrets];
+      const rawMessage = err instanceof Error ? err.message : String(err);
+      const safeMessage = redactFamilySearchSecrets(rawMessage, secretList);
+
+      if (err instanceof FamilySearchError) {
+        const errorPayload = {
+          ok: false as const,
+          error_code: err.errorCode,
+          requires_interactive_human: err.requiresInteractiveHuman,
+          message: safeMessage,
+          ...(err.actionRequired ? { action_required: err.actionRequired } : {}),
+          ...(err.status !== undefined ? { status: err.status } : {}),
+        };
+        if (wantsJson) {
+          const bytesOut = emitJsonStdout(ctx.io, errorPayload);
+          ctx.io.stderr(`Error [${err.errorCode}]: ${safeMessage}`);
+          return { exitCode: err.exitCode, bytesOut };
+        }
+        if (err.errorCode === 'INTERACTIVE_HUMAN_AUTH_REQUIRED') {
+          ctx.io.stderr(JSON.stringify(errorPayload));
+          return { exitCode: err.exitCode, bytesOut: 0 };
+        }
+        ctx.io.stderr(`Error [${err.errorCode}]: ${safeMessage}`);
+        return { exitCode: err.exitCode, bytesOut: 0 };
+      }
+
+      if (err instanceof CliValidationError) {
+        if (wantsJson) {
+          const bytesOut = emitJsonStdout(ctx.io, {
+            ok: false,
+            error_code: 'INVALID_ARGUMENT',
+            requires_interactive_human: false,
+            message: safeMessage,
+          });
+          ctx.io.stderr(`Error: ${safeMessage}`);
+          return { exitCode: 2, bytesOut };
+        }
+        ctx.io.stderr(`Error: ${safeMessage}`);
+        return { exitCode: 2, bytesOut: 0 };
+      }
+
+      if (err instanceof RecordRuntimeError) {
+        ctx.io.stderr(`Error: ${safeMessage}`);
+        return { exitCode: err.exitCode, bytesOut: 0 };
+      }
+
+      ctx.io.stderr(`Error: ${safeMessage}`);
+      return { exitCode: 1, bytesOut: 0 };
+    }
+  };
+}
+
+export const runFamilySearchCommand: RecordHandler = createFamilySearchCommand();

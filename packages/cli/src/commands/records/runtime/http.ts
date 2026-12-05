@@ -75,6 +75,13 @@ export function detectAntiBotChallenge(response: {
     ) {
       return 'cloudflare';
     }
+    if (
+      lower.includes('pardon our interruption') ||
+      lower.includes('visid_incap') ||
+      lower.includes('_incapsula_resource')
+    ) {
+      return 'waf';
+    }
     return 'captcha';
   }
   return null;

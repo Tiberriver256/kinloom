@@ -64,6 +64,9 @@ export function formatRecordCommandsHelp(): string {
       if (spec.aliases.length > 0) {
         tags.push(`alias: ${spec.aliases.join(', ')}`);
       }
+      if (spec.interactiveAuth) {
+        tags.push('interactive browser login required');
+      }
       if (spec.kind === 'guide-only') {
         tags.push('guide');
       }

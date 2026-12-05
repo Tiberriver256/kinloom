@@ -1,0 +1,392 @@
+import type { HostAllowRule, UrlSecurityPolicy } from '../../runtime/http.js';
+import { type RecordCommandContext, RecordRuntimeError } from '../../runtime/types.js';
+
+export type FamilySearchEnv = 'production' | 'beta' | 'integration';
+export type FamilySearchAuthMode = 'oauth' | 'browser';
+export type FamilySearchResolveMode = 'auto' | FamilySearchAuthMode;
+export type FamilySearchSearchScope = 'records' | 'tree';
+export type FamilySearchMemoryType = 'photo' | 'document' | 'story' | 'audio';
+export type FamilySearchMemoryFilter = FamilySearchMemoryType | 'all';
+
+export type FamilySearchErrorCode =
+  | 'INTERACTIVE_HUMAN_AUTH_REQUIRED'
+  | 'SESSION_EXPIRED'
+  | 'ANTI_BOT_CHALLENGE'
+  | 'INVALID_IDENTIFIER'
+  | 'INVALID_ARGUMENT'
+  | 'UNSUPPORTED_HOST'
+  | 'NOT_FOUND'
+  | 'TRANSPORT_ERROR'
+  | 'OAUTH_STATE_MISMATCH'
+  | 'OAUTH_ERROR'
+  | 'BROWSER_UNAVAILABLE';
+
+export interface FamilySearchEndpoints {
+  readonly env: FamilySearchEnv;
+  readonly webOrigin: string;
+  readonly apiOrigin: string;
+  readonly identOrigin: string;
+  readonly authorizeUrl: string;
+  readonly tokenUrl: string;
+}
+
+export const FAMILYSEARCH_ENDPOINTS: Readonly<Record<FamilySearchEnv, FamilySearchEndpoints>> = {
+  production: {
+    env: 'production',
+    webOrigin: 'https://www.familysearch.org',
+    apiOrigin: 'https://api.familysearch.org',
+    identOrigin: 'https://ident.familysearch.org',
+    authorizeUrl: 'https://ident.familysearch.org/cis-web/oauth2/v3/authorization',
+    tokenUrl: 'https://ident.familysearch.org/cis-web/oauth2/v3/token',
+  },
+  beta: {
+    env: 'beta',
+    webOrigin: 'https://beta.familysearch.org',
+    apiOrigin: 'https://apibeta.familysearch.org',
+    identOrigin: 'https://identbeta.familysearch.org',
+    authorizeUrl: 'https://identbeta.familysearch.org/cis-web/oauth2/v3/authorization',
+    tokenUrl: 'https://identbeta.familysearch.org/cis-web/oauth2/v3/token',
+  },
+  integration: {
+    env: 'integration',
+    webOrigin: 'https://integration.familysearch.org',
+    apiOrigin: 'https://api-integ.familysearch.org',
+    identOrigin: 'https://identint.familysearch.org',
+    authorizeUrl: 'https://identint.familysearch.org/cis-web/oauth2/v3/authorization',
+    tokenUrl: 'https://identint.familysearch.org/cis-web/oauth2/v3/token',
+  },
+};
+
+export const FAMILYSEARCH_ALLOWED_HOSTS: readonly HostAllowRule[] = [
+  '.familysearch.org',
+  '.familysearchcdn.org',
+  '.fsstatic.org',
+];
+
+export const FAMILYSEARCH_URL_POLICY: UrlSecurityPolicy = {
+  allowedSchemes: ['https:'],
+  allowedHosts: FAMILYSEARCH_ALLOWED_HOSTS,
+  blockPrivateIps: true,
+};
+
+export const FAMILYSEARCH_LIVING_WARNING =
+  'Living person record detected. Never publish living people details (exact birth dates, portraits, addresses, or pronunciations) in public Kinloom archives or public repositories.';
+
+export interface FamilySearchErrorOptions {
+  readonly exitCode?: number | undefined;
+  readonly requiresInteractiveHuman?: boolean | undefined;
+  readonly actionRequired?: string | undefined;
+  readonly status?: number | undefined;
+}
+
+export class FamilySearchError extends RecordRuntimeError {
+  readonly errorCode: FamilySearchErrorCode;
+  readonly requiresInteractiveHuman: boolean;
+  readonly actionRequired: string | undefined;
+  readonly status: number | undefined;
+
+  constructor(code: FamilySearchErrorCode, message: string, options: FamilySearchErrorOptions = {}) {
+    const defaultExit =
+      code === 'INTERACTIVE_HUMAN_AUTH_REQUIRED' ||
+      code === 'INVALID_IDENTIFIER' ||
+      code === 'INVALID_ARGUMENT' ||
+      code === 'UNSUPPORTED_HOST'
+        ? 2
+        : 1;
+    super(message, options.exitCode ?? defaultExit);
+    this.name = 'FamilySearchError';
+    this.errorCode = code;
+    this.requiresInteractiveHuman =
+      options.requiresInteractiveHuman ??
+      (code === 'INTERACTIVE_HUMAN_AUTH_REQUIRED' ||
+        code === 'SESSION_EXPIRED' ||
+        code === 'ANTI_BOT_CHALLENGE');
+    this.actionRequired = options.actionRequired;
+    this.status = options.status;
+  }
+}
+
+export interface FamilySearchUserSummary {
+  readonly id?: string | undefined;
+  readonly contact_name?: string | undefined;
+  readonly person_id?: string | undefined;
+}
+
+export interface StoredOAuthSession {
+  readonly schema: 1;
+  readonly mode: 'oauth';
+  readonly env: FamilySearchEnv;
+  readonly client_id: string;
+  readonly access_token: string;
+  readonly token_type: string;
+  readonly refresh_token?: string | undefined;
+  readonly expires_at?: string | undefined;
+  readonly obtained_at: string;
+  readonly user?: FamilySearchUserSummary | undefined;
+}
+
+export interface StoredBrowserSession {
+  readonly schema: 1;
+  readonly mode: 'browser';
+  readonly env: FamilySearchEnv;
+  readonly profile_dir?: string | undefined;
+  readonly cdp_url?: string | undefined;
+  readonly authenticated_at: string;
+  readonly user?: FamilySearchUserSummary | undefined;
+}
+
+export type StoredFamilySearchSession = StoredOAuthSession | StoredBrowserSession;
+
+export interface FsFactSummary {
+  readonly type: string;
+  readonly date: string | null;
+  readonly place: string | null;
+  readonly value: string | null;
+}
+
+export interface FsRelatedPerson {
+  readonly pid: string;
+  readonly name: string | null;
+  readonly relationship: 'parent' | 'spouse' | 'child';
+}
+
+export interface FsPersonResult {
+  readonly ok: true;
+  readonly pid: string;
+  readonly name: string;
+  readonly gender: string | null;
+  readonly living: boolean;
+  readonly living_warning: string | null;
+  readonly lifespan: string | null;
+  readonly birth: { readonly date: string | null; readonly place: string | null };
+  readonly death: { readonly date: string | null; readonly place: string | null };
+  readonly facts: readonly FsFactSummary[];
+  readonly parents: readonly FsRelatedPerson[];
+  readonly spouses: readonly FsRelatedPerson[];
+  readonly children: readonly FsRelatedPerson[];
+  readonly url: string;
+  readonly transport: FamilySearchAuthMode;
+}
+
+export interface FsSourceItem {
+  readonly id: string;
+  readonly title: string;
+  readonly citation: string | null;
+  readonly url: string | null;
+  readonly notes: readonly string[];
+  readonly modified: string | null;
+}
+
+export interface FsSourcesResult {
+  readonly ok: true;
+  readonly pid: string;
+  readonly total: number;
+  readonly sources: readonly FsSourceItem[];
+  readonly url: string;
+  readonly transport: FamilySearchAuthMode;
+}
+
+export interface FsAncestryEntry {
+  readonly ascendancy_number: number | null;
+  readonly generation: number | null;
+  readonly pid: string;
+  readonly name: string;
+  readonly living: boolean;
+  readonly lifespan: string | null;
+  readonly birth_date: string | null;
+  readonly birth_place: string | null;
+  readonly death_date: string | null;
+  readonly death_place: string | null;
+  readonly url: string;
+}
+
+export interface FsAncestryResult {
+  readonly ok: true;
+  readonly pid: string;
+  readonly generations: number;
+  readonly contains_living: boolean;
+  readonly living_warning: string | null;
+  readonly ancestors: readonly FsAncestryEntry[];
+  readonly url: string;
+  readonly transport: FamilySearchAuthMode;
+}
+
+export interface FsMemoryItem {
+  readonly id: string;
+  readonly title: string;
+  readonly media_type: FamilySearchMemoryType;
+  readonly content_type: string | null;
+  readonly url: string | null;
+  readonly artifact_url: string | null;
+  readonly description: string | null;
+}
+
+export interface FsMemoriesResult {
+  readonly ok: true;
+  readonly pid: string;
+  readonly filter_type: FamilySearchMemoryFilter;
+  readonly total: number;
+  readonly memories: readonly FsMemoryItem[];
+  readonly url: string;
+  readonly transport: FamilySearchAuthMode;
+}
+
+export interface FsDownloadResult {
+  readonly ok: true;
+  readonly source_url: string;
+  readonly output_path: string;
+  readonly bytes: number;
+  readonly sha256: string;
+  readonly content_type: string;
+  readonly transport: FamilySearchAuthMode;
+}
+
+export interface FsSearchParams {
+  readonly scope: FamilySearchSearchScope;
+  readonly given?: string | undefined;
+  readonly surname?: string | undefined;
+  readonly birthPlace?: string | undefined;
+  readonly birthYear?: string | undefined;
+  readonly deathYear?: string | undefined;
+  readonly collection?: string | undefined;
+  readonly query?: string | undefined;
+  readonly limit: number;
+}
+
+export interface FsSearchHit {
+  readonly id: string;
+  readonly score: number | null;
+  readonly name: string;
+  readonly birth_date: string | null;
+  readonly birth_place: string | null;
+  readonly death_date: string | null;
+  readonly death_place: string | null;
+  readonly collection_id: string | null;
+  readonly ark: string | null;
+  readonly url: string | null;
+  readonly snippet: string | null;
+}
+
+export interface FsSearchResult {
+  readonly ok: true;
+  readonly scope: FamilySearchSearchScope;
+  readonly query_summary: string;
+  readonly total: number;
+  readonly hits: readonly FsSearchHit[];
+  readonly web_url: string;
+  readonly transport: FamilySearchAuthMode;
+}
+
+export interface FsRecordPerson {
+  readonly id: string;
+  readonly name: string;
+  readonly role: string | null;
+  readonly gender: string | null;
+  readonly facts: readonly FsFactSummary[];
+}
+
+export interface FsRecordResult {
+  readonly ok: true;
+  readonly ark: string;
+  readonly title: string;
+  readonly collection_id: string | null;
+  readonly citation: string | null;
+  readonly persons: readonly FsRecordPerson[];
+  readonly image_url: string | null;
+  readonly url: string;
+  readonly transport: FamilySearchAuthMode;
+}
+
+export interface FsCatalogParams {
+  readonly query?: string | undefined;
+  readonly place?: string | undefined;
+  readonly surname?: string | undefined;
+  readonly author?: string | undefined;
+  readonly wiki: boolean;
+  readonly limit: number;
+}
+
+export interface FsCatalogItem {
+  readonly id: string;
+  readonly kind: 'catalog' | 'wiki';
+  readonly title: string;
+  readonly author: string | null;
+  readonly place: string | null;
+  readonly url: string;
+  readonly summary: string | null;
+}
+
+export interface FsCatalogResult {
+  readonly ok: true;
+  readonly mode: 'catalog' | 'wiki';
+  readonly query_summary: string;
+  readonly total: number;
+  readonly items: readonly FsCatalogItem[];
+  readonly web_url: string;
+  readonly transport: FamilySearchAuthMode | 'public';
+}
+
+export interface FsStatusVerifyResult {
+  readonly verified: boolean;
+  readonly authenticated: boolean;
+  readonly user?: FamilySearchUserSummary | undefined;
+  readonly detail?: string | undefined;
+}
+
+export interface FamilySearchTransport {
+  readonly mode: FamilySearchAuthMode;
+  readonly env: FamilySearchEnv;
+  verifyStatus(): Promise<FsStatusVerifyResult>;
+  getPerson(pid: string): Promise<FsPersonResult>;
+  getSources(pid: string, limit: number): Promise<FsSourcesResult>;
+  getAncestry(pid: string, generations: number): Promise<FsAncestryResult>;
+  getMemories(pid: string, filterType: FamilySearchMemoryFilter, limit: number): Promise<FsMemoriesResult>;
+  downloadMemory(
+    memoryIdOrUrl: string
+  ): Promise<{ readonly sourceUrl: string; readonly bytes: Buffer; readonly contentType: string }>;
+  search(params: FsSearchParams): Promise<FsSearchResult>;
+  getRecord(arkOrUrl: string): Promise<FsRecordResult>;
+  searchCatalog(params: FsCatalogParams): Promise<FsCatalogResult>;
+}
+
+export interface HeadedBrowserFetchResponse {
+  readonly status: number;
+  readonly url: string;
+  readonly contentType: string;
+  readonly bodyBase64: string;
+}
+
+export interface HeadedBrowserHandle {
+  readonly kind: 'persistent' | 'cdp';
+  readonly profileDir?: string | undefined;
+  readonly cdpUrl?: string | undefined;
+  goto(url: string, timeoutMs: number): Promise<{ readonly url: string; readonly html: string }>;
+  currentState(): Promise<{ readonly url: string; readonly html: string }>;
+  fetchInContext(url: string, acceptHeader: string, timeoutMs: number): Promise<HeadedBrowserFetchResponse>;
+  close(): Promise<void>;
+}
+
+export type HeadedBrowserFactory = (options: {
+  readonly env: NodeJS.ProcessEnv;
+  readonly profileDir: string;
+  readonly cdpUrl?: string | undefined;
+  readonly timeoutMs: number;
+}) => Promise<HeadedBrowserHandle>;
+
+export type OAuthCallbackResult =
+  | { readonly code: string; readonly state: string }
+  | { readonly error: string; readonly errorDescription?: string | undefined };
+
+export interface FamilySearchOverrides {
+  readonly isInteractive?: ((env: NodeJS.ProcessEnv) => boolean) | undefined;
+  readonly openBrowser?: ((url: string, ctx: RecordCommandContext) => Promise<void>) | undefined;
+  readonly waitForEnter?: ((prompt: string) => Promise<void>) | undefined;
+  readonly oauthCallbackHook?:
+    | ((params: {
+        readonly authorizeUrl: string;
+        readonly state: string;
+        readonly redirectUri: string;
+      }) => Promise<OAuthCallbackResult>)
+    | undefined;
+  readonly browserFactory?: HeadedBrowserFactory | undefined;
+}

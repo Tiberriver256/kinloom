@@ -90,6 +90,7 @@ export function buildRecordsCatalogJson(): {
     readonly aliases: readonly string[];
     readonly category: string;
     readonly kind: 'native' | 'guide-only';
+    readonly interactiveAuth: boolean;
     readonly summary: string;
   }[];
 } {
@@ -100,6 +101,7 @@ export function buildRecordsCatalogJson(): {
       aliases: [...spec.aliases],
       category: spec.category,
       kind: spec.kind,
+      interactiveAuth: Boolean(spec.interactiveAuth),
       summary: spec.summary,
     })),
   };

@@ -17,6 +17,7 @@ import { CHRONAM_GUIDE } from './records/chronam.js';
 import { DE_ARCHIVES_GUIDE } from './records/de-archives.js';
 import { DIGITAL_COMMONWEALTH_GUIDE } from './records/digital-commonwealth.js';
 import { DPLA_GUIDE } from './records/dpla.js';
+import { FAMILYSEARCH_GUIDE } from './records/familysearch.js';
 import { FI_ARCHIVES_GUIDE } from './records/fi-archives.js';
 import { FINDAGRAVE_GUIDE } from './records/findagrave.js';
 import { GNIS_GUIDE } from './records/gnis.js';
@@ -87,7 +88,7 @@ export const STANDARDS_GUIDES: readonly EmbeddedGuide[] = [
 ];
 
 export const EMBEDDED_GUIDES: readonly EmbeddedGuide[] = [
-  // Federal & general record archives (15)
+  // Federal & general record archives (16)
   NARA_GUIDE,
   ARCHIVE_ORG_GUIDE,
   CHRONAM_GUIDE,
@@ -103,6 +104,7 @@ export const EMBEDDED_GUIDES: readonly EmbeddedGuide[] = [
   WIKIMEDIA_GUIDE,
   DPLA_GUIDE,
   NPS_NRHP_GUIDE,
+  FAMILYSEARCH_GUIDE,
 
   // State archives (21)
   CA_ARCHIVES_GUIDE,

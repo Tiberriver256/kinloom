@@ -25,6 +25,7 @@ export interface BaseRecordCommandSpec {
   readonly aliases: readonly string[];
   readonly category: RecordCommandCategory;
   readonly summary: string;
+  readonly interactiveAuth?: boolean;
 }
 
 export interface NativeRecordCommandSpec extends BaseRecordCommandSpec {
@@ -39,7 +40,7 @@ export interface GuideOnlyCommandSpec extends BaseRecordCommandSpec {
 export type RecordCommandSpec = NativeRecordCommandSpec | GuideOnlyCommandSpec;
 
 export const RECORD_COMMAND_SPECS: readonly RecordCommandSpec[] = [
-  // Federal & general record archives (15)
+  // Federal & general record archives (16)
   {
     kind: 'native',
     command: 'nara',
@@ -162,6 +163,15 @@ export const RECORD_COMMAND_SPECS: readonly RecordCommandSpec[] = [
     category: 'federal-general',
     loadHandler: () => import('./clients/nps-nrhp.js').then((mod) => mod.runNpsNrhpCommand),
     summary: 'Search National Park Service National Register of Historic Places (NRHP) properties',
+  },
+  {
+    kind: 'native',
+    command: 'familysearch',
+    aliases: ['fs'],
+    category: 'federal-general',
+    interactiveAuth: true,
+    loadHandler: () => import('./clients/familysearch.js').then((mod) => mod.runFamilySearchCommand),
+    summary: 'Read-only FamilySearch Tree, sources, memories, records, and catalog lookup',
   },
 
   // State archives (21)
