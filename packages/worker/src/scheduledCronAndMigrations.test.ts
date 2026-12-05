@@ -53,7 +53,6 @@ function makeController(cron = '0 * * * *', isoTime = '2026-12-06T14:00:00Z'): S
 function makeStubSiteUpdatePort(overrides: Partial<SiteUpdatePort> = {}): SiteUpdatePort {
   return {
     supportsLiveApply: true,
-    hasCustomDeployHook: false,
     getPolicy: async () => ({
       mode: 'manual',
       channel: 'stable',
@@ -63,24 +62,18 @@ function makeStubSiteUpdatePort(overrides: Partial<SiteUpdatePort> = {}): SiteUp
       updated_at: null,
       updated_by: null,
     }),
-    savePolicy: async (policy) => policy,
+    savePolicy: async (policy: unknown) => policy,
     listRuns: async () => [],
-    recordRun: async (run) => run,
+    recordRun: async () => {},
     listCheckpoints: async () => [],
     createCheckpoint: async () => {
       throw new Error('not implemented');
     },
-    checkLatestRelease: async () => {
-      throw new Error('not implemented');
-    },
-    applyUpdate: async () => {
-      throw new Error('not implemented');
-    },
-    rollbackToCheckpoint: async () => {
+    fetchLatestRelease: async () => {
       throw new Error('not implemented');
     },
     ...overrides,
-  };
+  } as unknown as SiteUpdatePort;
 }
 
 const SAMPLE_PLUGIN_MIGRATION_SQL = `
@@ -380,7 +373,7 @@ describe('P2a.3: Worker cron isolation, off-by-default mounting & lazy runtime p
             minRole: 'public',
             async handle(ctx) {
               const rows = await ctx.pluginDb?.query('SELECT item_id FROM plugin_cron_demo_items', [], (r) =>
-                String(r.item_id)
+                String(r['item_id'])
               );
               return Response.json({ ok: true, count: rows?.length ?? 0 });
             },

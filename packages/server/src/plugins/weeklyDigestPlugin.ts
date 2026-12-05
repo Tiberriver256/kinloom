@@ -195,7 +195,8 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
       typeof values['schedule_day_local'] === 'string' && values['schedule_day_local'].trim()
         ? values['schedule_day_local'].trim().toLowerCase()
         : 'sunday';
-    const scheduleHourLocal = typeof values['schedule_hour_local'] === 'number' ? values['schedule_hour_local'] : 9;
+    const scheduleHourLocal =
+      typeof values['schedule_hour_local'] === 'number' ? values['schedule_hour_local'] : 9;
     const deliveryProvider: DigestDeliveryProvider =
       values['delivery_provider'] === 'cloudflare_email' ? 'cloudflare_email' : 'resend';
     const fromName =
