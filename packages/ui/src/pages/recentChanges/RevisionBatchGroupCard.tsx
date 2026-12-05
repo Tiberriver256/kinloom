@@ -1,4 +1,5 @@
 import type { Person, RevisionRecord, SourceRecord } from '@kinloom/core';
+import type { ChangeKind } from '@kinloom/core/changesets';
 import type React from 'react';
 import { Link } from 'react-router-dom';
 import { AuthorPill, StewardReviewBadge } from '../../components/wiki/WikiBadges.js';
@@ -13,6 +14,8 @@ import {
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import controlStyles from '../../styles/Controls.module.css';
 import layoutStyles from '../../styles/Layout.module.css';
+import changesStyles from '../RecentChangesPage.module.css';
+import { ChangeKindBadge } from './ChangeKindBadge.js';
 import { type DuplicateEventWarning, formatBatchReportSummary } from './fieldReportFormatter.js';
 import { DuplicateEventWarningList, RevisionFeedItem } from './RevisionFeedItem.js';
 import type { FeedGroup, PendingRevertConfirm, ResolvedEntityLink } from './recentChangesViewModel.js';
@@ -22,22 +25,53 @@ type BatchReportSummary = ReturnType<typeof formatBatchReportSummary>;
 const BatchHeaderMain: React.FC<{
   readonly first: RevisionRecord;
   readonly groupBatchId: string;
+  readonly headline: string;
+  readonly changeKind: ChangeKind | null;
+  readonly loadedCount: number;
+  readonly totalRevisionCount: number;
+  readonly revertedAt: string | null;
   readonly report: BatchReportSummary;
   readonly canClearBatchReview: boolean;
   readonly busyKey: string | null;
   readonly onClearBatchReview: (batchId: string) => Promise<void>;
-}> = ({ first, groupBatchId, report, canClearBatchReview, busyKey, onClearBatchReview }) => {
+}> = ({
+  first,
+  groupBatchId,
+  headline,
+  changeKind,
+  loadedCount,
+  totalRevisionCount,
+  revertedAt,
+  report,
+  canClearBatchReview,
+  busyKey,
+  onClearBatchReview,
+}) => {
   const extraTouchedCount = Math.max(0, report.totalTouchedCount - report.touchedRecords.length);
   return (
     <div className={cx(wikiPanelStyles, 'wiki-batch-main')}>
-      <h2 className={cx(wikiPanelStyles, 'wiki-batch-headline')}>{report.headline}</h2>
+      <h2 className={cx(wikiPanelStyles, 'wiki-batch-headline')}>{headline}</h2>
       <div className={cx(wikiPanelStyles, 'wiki-revision-topline')}>
+        {changeKind !== null && <ChangeKindBadge kind={changeKind} />}
         <AuthorPill authorType={first.author_type} authorName={first.author_name} />
         <span className={cx(wikiPanelStyles, 'wiki-panel-meta')}>
           <time dateTime={first.created_at} title={formatExactTimestampTitle(first.created_at)}>
             {formatArchivalTimestamp(first.created_at)}
           </time>
         </span>
+        {totalRevisionCount > loadedCount && (
+          <span className={cx(wikiPanelStyles, 'wiki-panel-meta')}>
+            Showing {loadedCount.toLocaleString()} of {totalRevisionCount.toLocaleString()} changes
+          </span>
+        )}
+        {revertedAt !== null && (
+          <span
+            className={cx(changesStyles, 'batch-reverted-badge')}
+            title={`Reverted ${formatExactTimestampTitle(revertedAt)}`}
+          >
+            Reverted
+          </span>
+        )}
         {report.batchReview && <StewardReviewBadge review={report.batchReview} />}
         {canClearBatchReview && report.batchReview?.target_kind === 'batch' && (
           <button
@@ -79,7 +113,9 @@ const BatchHeaderMain: React.FC<{
 const BatchActionsBar: React.FC<{
   readonly groupKey: string;
   readonly groupBatchId: string;
-  readonly revisionCount: number;
+  readonly loadedCount: number;
+  readonly totalRevisionCount: number;
+  readonly isReverted: boolean;
   readonly hasBatchReview: boolean;
   readonly batchExpanded: boolean;
   readonly canReviewBatch: boolean;
@@ -92,7 +128,9 @@ const BatchActionsBar: React.FC<{
 }> = ({
   groupKey,
   groupBatchId,
-  revisionCount,
+  loadedCount,
+  totalRevisionCount,
+  isReverted,
   hasBatchReview,
   batchExpanded,
   canReviewBatch,
@@ -103,10 +141,10 @@ const BatchActionsBar: React.FC<{
   onToggleBatchExpanded,
   onRequestRevertBatch,
 }) => {
-  const revNoun = revisionCount === 1 ? 'change' : 'changes';
+  const revNoun = loadedCount === 1 ? 'change' : 'changes';
   const toggleLabel = batchExpanded
-    ? `Hide ${revisionCount} individual record ${revNoun}`
-    : `Show ${revisionCount} individual record ${revNoun}`;
+    ? `Hide ${loadedCount} individual record ${revNoun}`
+    : `Show ${loadedCount} individual record ${revNoun}`;
 
   return (
     <div className={cx(wikiPanelStyles, 'wiki-revision-actions')}>
@@ -134,13 +172,13 @@ const BatchActionsBar: React.FC<{
       >
         {toggleLabel}
       </button>
-      {canRevertBatch && !confirmingBatch && (
+      {canRevertBatch && !confirmingBatch && !isReverted && (
         <button
           type="button"
           className={joinClasses(cx(controlStyles, 'pill-btn'), cx(wikiFormStyles, 'wiki-danger-btn'))}
           disabled={busyKey !== null}
           onClick={() => {
-            onRequestRevertBatch(groupBatchId, revisionCount);
+            onRequestRevertBatch(groupBatchId, totalRevisionCount);
           }}
         >
           {busyKey === groupKey ? 'Reverting Batch…' : 'Revert Entire Batch'}
@@ -161,7 +199,7 @@ const BatchConfirmRevertBanner: React.FC<{
   return (
     <div className={cx(wikiPanelStyles, 'wiki-confirm-inline')} role="alert">
       <p className={cx(wikiPanelStyles, 'wiki-confirm-inline-text')}>
-        Revert all <strong>{revisionCount}</strong> {revNoun} in this research batch? This appends new revert
+        Revert all <strong>{revisionCount}</strong> {revNoun} in this update? This appends new revert
         revisions without deleting history.
       </p>
       <div className={cx(wikiPanelStyles, 'wiki-inline-actions')}>
@@ -251,14 +289,27 @@ export const RevisionBatchGroupCard: React.FC<RevisionBatchGroupCardProps> = ({
   }
 
   const report = formatBatchReportSummary(group.revisions, entityLinkByKey);
+  const headline = group.batchMeta?.title?.trim() ? group.batchMeta.title : report.headline;
+  const loadedCount = group.revisions.length;
+  const totalRevisionCount = Math.max(group.totalRevisionCount, loadedCount);
+  const revertedAt = group.batchMeta?.reverted_at ?? null;
   const confirmingBatch = pendingConfirm?.kind === 'batch' && pendingConfirm.batchId === groupBatchId;
 
   return (
-    <section data-batch-id={groupBatchId} className={cx(layoutStyles, 'place-map-box wiki-batch-group')}>
+    <section
+      data-batch-id={groupBatchId}
+      data-batch-group-id={group.batchGroupId ?? undefined}
+      className={cx(layoutStyles, 'place-map-box wiki-batch-group')}
+    >
       <div className={cx(wikiPanelStyles, 'wiki-batch-header')}>
         <BatchHeaderMain
           first={first}
           groupBatchId={groupBatchId}
+          headline={headline}
+          changeKind={group.changeKind}
+          loadedCount={loadedCount}
+          totalRevisionCount={totalRevisionCount}
+          revertedAt={revertedAt}
           report={report}
           canClearBatchReview={canClearBatchReview}
           busyKey={busyKey}
@@ -267,7 +318,9 @@ export const RevisionBatchGroupCard: React.FC<RevisionBatchGroupCardProps> = ({
         <BatchActionsBar
           groupKey={group.key}
           groupBatchId={groupBatchId}
-          revisionCount={group.revisions.length}
+          loadedCount={loadedCount}
+          totalRevisionCount={totalRevisionCount}
+          isReverted={revertedAt !== null}
           hasBatchReview={Boolean(report.batchReview)}
           batchExpanded={batchExpanded}
           canReviewBatch={canReviewBatch}
@@ -285,7 +338,7 @@ export const RevisionBatchGroupCard: React.FC<RevisionBatchGroupCardProps> = ({
       {confirmingBatch && (
         <BatchConfirmRevertBanner
           groupBatchId={groupBatchId}
-          revisionCount={group.revisions.length}
+          revisionCount={totalRevisionCount}
           busyKey={busyKey}
           onConfirmRevertBatch={onConfirmRevertBatch}
           onCancelRevert={onCancelRevert}
@@ -294,6 +347,9 @@ export const RevisionBatchGroupCard: React.FC<RevisionBatchGroupCardProps> = ({
 
       {batchExpanded && (
         <>
+          {group.batchMeta?.notes && (
+            <p className={cx(changesStyles, 'batch-notes')}>{group.batchMeta.notes}</p>
+          )}
           <div className={cx(wikiPanelStyles, 'wiki-revision-list')}>
             {group.revisions.map((rev) => (
               <RevisionFeedItem

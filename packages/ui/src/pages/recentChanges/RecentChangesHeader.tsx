@@ -1,4 +1,5 @@
 import type { RevisionId } from '@kinloom/core';
+import { CHANGE_KIND_LABELS, CHANGE_KINDS } from '@kinloom/core/changesets';
 import type React from 'react';
 import { useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
@@ -10,7 +11,12 @@ import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import controlStyles from '../../styles/Controls.module.css';
 import layoutStyles from '../../styles/Layout.module.css';
 import changesStyles from '../RecentChangesPage.module.css';
-import { type AuthorFilter, getEmptyRevisionFeedMessage } from './recentChangesViewModel.js';
+import {
+  type AuthorFilter,
+  type ChangeKindFilter,
+  getEmptyRevisionFeedMessage,
+  parseChangeKindFilterParam,
+} from './recentChangesViewModel.js';
 
 const AUTHOR_TABS: readonly (readonly [AuthorFilter, string])[] = [
   ['all', 'All Authors'],
@@ -83,7 +89,11 @@ export interface RecentChangesToolbarProps {
   readonly authorFilter: AuthorFilter;
   readonly onlyUnreviewed: boolean;
   readonly unreviewedGroupCount: number;
+  readonly changeKindFilter?: ChangeKindFilter | undefined;
+  readonly hideMaintenance?: boolean | undefined;
   readonly onApplyFilters: (nextAuthor: AuthorFilter, nextUnreviewed: boolean) => void;
+  readonly onChangeKindFilter?: ((nextKind: ChangeKindFilter) => void) | undefined;
+  readonly onToggleHideMaintenance?: (() => void) | undefined;
 }
 
 export const RecentChangesToolbar: React.FC<RecentChangesToolbarProps> = ({
@@ -92,7 +102,11 @@ export const RecentChangesToolbar: React.FC<RecentChangesToolbarProps> = ({
   authorFilter,
   onlyUnreviewed,
   unreviewedGroupCount,
+  changeKindFilter = 'all',
+  hideMaintenance = false,
   onApplyFilters,
+  onChangeKindFilter,
+  onToggleHideMaintenance,
 }) => {
   const authorTabRefs = useRef<Partial<Record<AuthorFilter, HTMLButtonElement | null>>>({});
 
@@ -148,19 +162,53 @@ export const RecentChangesToolbar: React.FC<RecentChangesToolbarProps> = ({
         ))}
       </div>
 
-      <button
-        type="button"
-        aria-pressed={onlyUnreviewed}
-        className={joinClasses(
-          cx(controlStyles, `pill-btn ${onlyUnreviewed ? 'active' : ''}`),
-          cx(changesStyles, 'changes-review-toggle')
+      <div className={cx(changesStyles, 'changes-filter-controls')}>
+        {onChangeKindFilter && (
+          <select
+            aria-label="Filter by change category"
+            value={changeKindFilter}
+            className={cx(changesStyles, 'changes-kind-select')}
+            onChange={(e) => {
+              onChangeKindFilter(parseChangeKindFilterParam(e.target.value));
+            }}
+          >
+            <option value="all">All categories</option>
+            {CHANGE_KINDS.map((kind) => (
+              <option key={kind} value={kind}>
+                {CHANGE_KIND_LABELS[kind]}
+              </option>
+            ))}
+          </select>
         )}
-        onClick={() => {
-          onApplyFilters(authorFilter, !onlyUnreviewed);
-        }}
-      >
-        {KINLOOM_VOCABULARY.stewardship.needsReviewLabel} ({unreviewedGroupCount})
-      </button>
+
+        {onToggleHideMaintenance && (
+          <button
+            type="button"
+            aria-pressed={hideMaintenance}
+            className={joinClasses(
+              cx(controlStyles, `pill-btn ${hideMaintenance ? 'active' : ''}`),
+              cx(changesStyles, 'changes-maintenance-toggle')
+            )}
+            onClick={onToggleHideMaintenance}
+          >
+            Hide internal maintenance
+          </button>
+        )}
+
+        <button
+          type="button"
+          aria-pressed={onlyUnreviewed}
+          className={joinClasses(
+            cx(controlStyles, `pill-btn ${onlyUnreviewed ? 'active' : ''}`),
+            cx(changesStyles, 'changes-review-toggle')
+          )}
+          onClick={() => {
+            onApplyFilters(authorFilter, !onlyUnreviewed);
+          }}
+        >
+          {KINLOOM_VOCABULARY.stewardship.needsReviewLabel} ({unreviewedGroupCount})
+        </button>
+      </div>
     </div>
   );
 };
@@ -168,42 +216,54 @@ export const RecentChangesToolbar: React.FC<RecentChangesToolbarProps> = ({
 export interface RecentChangesEmptyStateProps {
   readonly authorFilter: AuthorFilter;
   readonly onlyUnreviewed: boolean;
+  readonly changeKindFilter?: ChangeKindFilter | undefined;
+  readonly hideMaintenance?: boolean | undefined;
   readonly canEdit: boolean;
   readonly onApplyFilters: (nextAuthor: AuthorFilter, nextUnreviewed: boolean) => void;
+  readonly onResetAllFilters?: (() => void) | undefined;
 }
 
 export const RecentChangesEmptyState: React.FC<RecentChangesEmptyStateProps> = ({
   authorFilter,
   onlyUnreviewed,
+  changeKindFilter = 'all',
+  hideMaintenance = false,
   canEdit,
   onApplyFilters,
+  onResetAllFilters,
 }) => {
-  const isDefaultView = authorFilter === 'all' && !onlyUnreviewed;
-  const action = onlyUnreviewed ? (
-    <button
-      type="button"
-      className={cx(controlStyles, 'pill-btn')}
-      onClick={() => {
-        onApplyFilters('all', false);
-      }}
-    >
-      Show all changes
-    </button>
-  ) : authorFilter !== 'all' ? (
-    <button
-      type="button"
-      className={cx(controlStyles, 'pill-btn')}
-      onClick={() => {
-        onApplyFilters('all', onlyUnreviewed);
-      }}
-    >
-      Show all authors
-    </button>
-  ) : (
-    <Link to="/" className={cx(controlStyles, 'cta-btn-primary')}>
-      {canEdit ? 'Browse People to Edit →' : 'Explore People Directory →'}
-    </Link>
-  );
+  const hasCategoryFilter = changeKindFilter !== 'all' || hideMaintenance;
+  const isDefaultView = authorFilter === 'all' && !onlyUnreviewed && !hasCategoryFilter;
+  const action =
+    onlyUnreviewed || hasCategoryFilter ? (
+      <button
+        type="button"
+        className={cx(controlStyles, 'pill-btn')}
+        onClick={() => {
+          if (onResetAllFilters) {
+            onResetAllFilters();
+          } else {
+            onApplyFilters('all', false);
+          }
+        }}
+      >
+        Show all changes
+      </button>
+    ) : authorFilter !== 'all' ? (
+      <button
+        type="button"
+        className={cx(controlStyles, 'pill-btn')}
+        onClick={() => {
+          onApplyFilters('all', onlyUnreviewed);
+        }}
+      >
+        Show all authors
+      </button>
+    ) : (
+      <Link to="/" className={cx(controlStyles, 'cta-btn-primary')}>
+        {canEdit ? 'Browse People to Edit →' : 'Explore People Directory →'}
+      </Link>
+    );
 
   return (
     <EmptyStateNotice
@@ -211,7 +271,7 @@ export const RecentChangesEmptyState: React.FC<RecentChangesEmptyStateProps> = (
       title={
         isDefaultView
           ? 'No archival changes have been recorded yet.'
-          : getEmptyRevisionFeedMessage(authorFilter, onlyUnreviewed)
+          : getEmptyRevisionFeedMessage(authorFilter, onlyUnreviewed, changeKindFilter, hideMaintenance)
       }
       body={
         isDefaultView

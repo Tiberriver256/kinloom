@@ -1,4 +1,4 @@
-import type { Person, RevisionRecord, SourceRecord } from '@kinloom/core';
+import type { Person, RevisionBatchMeta, RevisionRecord, SourceRecord } from '@kinloom/core';
 import type React from 'react';
 import { useId } from 'react';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
@@ -20,6 +20,7 @@ import { useRecentChangesFeed } from './recentChanges/useRecentChangesFeed.js';
 
 export interface RecentChangesPageProps {
   initialRevisions?: readonly RevisionRecord[];
+  initialBatches?: Readonly<Record<string, RevisionBatchMeta>>;
 }
 
 interface FeedPermissions {
@@ -64,8 +65,11 @@ const RecentChangesFeedBody: React.FC<{
         <RecentChangesEmptyState
           authorFilter={feed.authorFilter}
           onlyUnreviewed={feed.onlyUnreviewed}
+          changeKindFilter={feed.changeKindFilter}
+          hideMaintenance={feed.hideMaintenance}
           canEdit={permissions.canEdit}
           onApplyFilters={feed.applyFilters}
+          onResetAllFilters={feed.resetAllFilters}
         />
       )}
 
@@ -150,11 +154,12 @@ const RecentChangesFeedBody: React.FC<{
   );
 };
 
-export const RecentChangesPage: React.FC<RecentChangesPageProps> = ({ initialRevisions }) => {
+export const RecentChangesPage: React.FC<RecentChangesPageProps> = ({ initialRevisions, initialBatches }) => {
   const { bundle, peopleById, sourcesById, dataSource, capabilities, reloadArchive } = useArchiveData();
   const tabBaseId = useId();
   const feed = useRecentChangesFeed({
     initialRevisions,
+    initialBatches,
     bundle,
     dataSource,
     reloadArchive,
@@ -172,7 +177,12 @@ export const RecentChangesPage: React.FC<RecentChangesPageProps> = ({ initialRev
     canClearBatchReview: Boolean(canReviewBatch && dataSource.clearBatchReview),
   };
   const showFilterToolbar =
-    !feed.loading && (feed.revisions.length > 0 || feed.authorFilter !== 'all' || feed.onlyUnreviewed);
+    !feed.loading &&
+    (feed.revisions.length > 0 ||
+      feed.authorFilter !== 'all' ||
+      feed.onlyUnreviewed ||
+      feed.changeKindFilter !== 'all' ||
+      feed.hideMaintenance);
   const batchCount = feed.allGroupedFeed.filter((g) => g.batchId !== null).length;
 
   const feedBody = (
@@ -204,7 +214,11 @@ export const RecentChangesPage: React.FC<RecentChangesPageProps> = ({ initialRev
             authorFilter={feed.authorFilter}
             onlyUnreviewed={feed.onlyUnreviewed}
             unreviewedGroupCount={feed.unreviewedGroupCount}
+            changeKindFilter={feed.changeKindFilter}
+            hideMaintenance={feed.hideMaintenance}
             onApplyFilters={feed.applyFilters}
+            onChangeKindFilter={feed.applyChangeKindFilter}
+            onToggleHideMaintenance={feed.toggleHideMaintenance}
           />
         )}
 

@@ -1,0 +1,47 @@
+/* WCAG 1.4.1 compliant change-kind badge: icon + label + semantic token */
+.change-kind-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 1.4;
+  border: var(--border-width-thin) solid currentColor;
+  white-space: nowrap;
+}
+
+.change-kind-icon {
+  flex-shrink: 0;
+}
+
+.kind-addition {
+  background: var(--badge-cited-bg);
+  color: var(--badge-cited-fg);
+}
+
+.kind-story {
+  background: var(--badge-memory-bg);
+  color: var(--badge-memory-fg);
+}
+
+.kind-research {
+  background: var(--surface-linen);
+  color: var(--surface-header);
+  border-color: var(--border-control);
+}
+
+.kind-fix {
+  background: var(--surface-subtle);
+  color: var(--text-primary);
+  border-color: var(--border-control);
+}
+
+.kind-chore {
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+  border-color: var(--border-decorative);
+}

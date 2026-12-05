@@ -456,7 +456,7 @@ describe('RecentChanges stewardship, SourceInspector/Reader drawers, and Wiki fo
     act(() => {
       singleBatchRevertBtn?.click();
     });
-    expect(c.textContent).toContain('Revert all 1 change in this research batch?');
+    expect(c.textContent).toContain('Revert all 1 change in this update?');
     const confirmBatchRevertBtn = [
       ...c.querySelectorAll<HTMLButtonElement>('section[data-batch-id="batch_single"] button'),
     ].find((b) => b.textContent === 'Confirm Batch Revert');
