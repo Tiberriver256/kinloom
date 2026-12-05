@@ -275,7 +275,7 @@ describe('Wiki UI components and tree display polish helpers', () => {
     });
 
     expect(updateCalls).toBe(2);
-    expect(container.textContent).toContain('Saved revision');
+    expect(container.textContent).toContain('Saved changes to');
     unmount();
   });
 

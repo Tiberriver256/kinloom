@@ -67,7 +67,7 @@ describe('entityEditorMachine', () => {
     actor.send({ type: 'SUBMIT' });
 
     expect(actor.getSnapshot().value).toBe('validationError');
-    expect(actor.getSnapshot().context.validationErrors[0]).toContain('at least 3 characters');
+    expect(actor.getSnapshot().context.validationErrors[0]).toContain('5–120 characters');
 
     actor.send({ type: 'SET_SUMMARY', summary: 'Add full given name from register' });
     actor.send({ type: 'SUBMIT' });

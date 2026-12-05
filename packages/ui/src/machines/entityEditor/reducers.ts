@@ -1,6 +1,12 @@
-import { isEditSummaryValid, rebaseEntityDraft, validateEntityDraft } from '@kinloom/core';
+import { rebaseEntityDraft, validateEntityDraft } from '@kinloom/core';
+import { CHANGE_TITLE_MAX_LENGTH, CHANGE_TITLE_MIN_LENGTH } from '@kinloom/core/changesets';
 import { defaultCitationMode } from './actors.js';
 import type { EntityEditorContext, EntityEditorEvent, EntityEditorInput } from './types.js';
+
+export function isMachineSummaryValid(summary: string): boolean {
+  const trimmed = summary.trim();
+  return trimmed.length >= CHANGE_TITLE_MIN_LENGTH && trimmed.length <= CHANGE_TITLE_MAX_LENGTH;
+}
 
 export function createInitialEntityEditorContext(input: EntityEditorInput): EntityEditorContext {
   return {
@@ -17,6 +23,10 @@ export function createInitialEntityEditorContext(input: EntityEditorInput): Enti
     lastAppliedGen: 0,
     lastSavedEntityId: null,
     lastEtag: null,
+    beforeSaveSnapshot: null,
+    preSaveDraft: null,
+    preSaveSummary: '',
+    revertError: null,
     conflict: null,
     validationErrors: [],
     networkError: null,
@@ -32,6 +42,7 @@ export function buildResetDraftPatch(context: EntityEditorContext): Partial<Enti
     draft: structuredClone(context.baseSnapshot),
     summary: '',
     dirty: false,
+    revertError: null,
     conflict: null,
     validationErrors: [],
     networkError: null,
@@ -62,6 +73,10 @@ export function buildOpenEditPatch(
         : context.citationMode,
     sourceIds: [],
     dirty: false,
+    beforeSaveSnapshot: null,
+    preSaveDraft: null,
+    preSaveSummary: '',
+    revertError: null,
     conflict: null,
     validationErrors: [],
     networkError: null,
@@ -85,6 +100,10 @@ export function buildEntityTargetPatch(event: EntityEditorEvent): Partial<Entity
     citationMode: defaultCitationMode(event.hasPrimarySource),
     sourceIds: [],
     dirty: false,
+    beforeSaveSnapshot: null,
+    preSaveDraft: null,
+    preSaveSummary: '',
+    revertError: null,
     conflict: null,
     validationErrors: [],
     networkError: null,
@@ -109,6 +128,10 @@ export function buildPendingLeavePatch(context: EntityEditorContext): Partial<En
     citationMode: defaultCitationMode(target.hasPrimarySource),
     sourceIds: [],
     dirty: false,
+    beforeSaveSnapshot: null,
+    preSaveDraft: null,
+    preSaveSummary: '',
+    revertError: null,
     conflict: null,
     validationErrors: [],
     networkError: null,
@@ -123,8 +146,8 @@ export function collectValidationErrors(context: EntityEditorContext): readonly 
   if (!context.dirty) {
     errors.push('Make at least one change before saving.');
   }
-  if (!isEditSummaryValid(context.summary)) {
-    errors.push('Edit summary must be at least 3 characters.');
+  if (!isMachineSummaryValid(context.summary)) {
+    errors.push(`Edit summary must be ${CHANGE_TITLE_MIN_LENGTH}–${CHANGE_TITLE_MAX_LENGTH} characters.`);
   }
   const check = validateEntityDraft(context.entityType, context.draft);
   if (!check.ok) {

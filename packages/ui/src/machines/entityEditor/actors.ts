@@ -6,6 +6,8 @@ import type {
   EntityEditorConflict,
   LoadLatestEntityInput,
   LoadLatestEntityResult,
+  RevertEntityInput,
+  RevertEntityResult,
   SaveEntityInput,
   SaveEntityResult,
 } from './types.js';
@@ -63,6 +65,31 @@ export const defaultDeleteEntityActor = fromPromise<void, DeleteEntityInput>(asy
     summary: input.summary.trim(),
   });
 });
+
+export const defaultRevertEntityActor = fromPromise<RevertEntityResult, RevertEntityInput>(
+  async ({ input }) => {
+    if (!input.dataSource?.revertRevision) {
+      throw new Error('Undoing changes is not supported by this archive.');
+    }
+    const res = await input.dataSource.revertRevision(asRevisionId(input.revisionId), 'Undo recent edit');
+    if (input.dataSource.getEntity) {
+      try {
+        const live = await input.dataSource.getEntity(input.entityType, input.entityId);
+        return {
+          revisionId: live.current_revision_id,
+          snapshot: live.entity,
+        };
+      } catch {
+        // Fall back to revision payload or pre-save snapshot if live fetch fails.
+      }
+    }
+    const snapshot = res.revision.after_json ?? input.fallbackSnapshot;
+    return {
+      revisionId: res.revision.revision_id,
+      snapshot,
+    };
+  }
+);
 
 export const defaultSaveEntityActor = fromPromise<SaveEntityResult, SaveEntityInput>(
   async ({ input, signal }) => {

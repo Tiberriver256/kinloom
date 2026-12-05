@@ -1,4 +1,5 @@
 import type { EditorCitationMode, EntityPayload, EntityType } from '@kinloom/core';
+import { CHANGE_KIND_LABELS, type ChangeKind } from '@kinloom/core/changesets';
 import { useMachine } from '@xstate/react';
 import type React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -9,11 +10,18 @@ import { cx, joinClasses } from '../../lib/cx.js';
 import { entityEditorMachine } from '../../machines/entityEditorMachine.js';
 import { useKinloomPlugins } from '../../plugins/PluginContext.js';
 import overlayStyles from '../../styles/Overlays.module.css';
+import {
+  type ContinuationWindowEntry,
+  evaluateContinuationMatch,
+  readContinuationWindow,
+  readLatestAuthorContinuation,
+  recordContinuationSave,
+} from './entityForms/continuationWindow.js';
 import { EntityEditDrawerBody } from './entityForms/EntityEditDrawerBody.js';
 import { EntityEditDrawerFooter, EntityEditDrawerHeader } from './entityForms/EntityEditDrawerSections.js';
 import { getEntityEditFormEntry } from './entityForms/editRegistry.js';
 import { deriveEditDrawerState, isPreparedEditNoOp } from './entityForms/entityEditDrawerHelpers.js';
-import { isTextareaSubmitShortcut } from './entityForms/fieldTypes.js';
+import { asString, isTextareaSubmitShortcut } from './entityForms/fieldTypes.js';
 import {
   useEditorMachineSideEffects,
   useInitialSectionFocus,
@@ -46,6 +54,14 @@ function focusFirstInvalidControl(dialogEl: HTMLDialogElement | null): void {
   }
 }
 
+function resolvePrimaryPersonId(entityType: EntityType, entityId: string, draft: EntityPayload): string {
+  if (entityType === 'person') {
+    return entityId;
+  }
+  const linkedPerson = asString(draft['person_id']).trim();
+  return linkedPerson || entityId;
+}
+
 export const EntityEditDrawer: React.FC<EntityEditDrawerProps> = (props) => {
   if (!props.open) {
     return null;
@@ -65,18 +81,30 @@ const EntityEditDrawerContent: React.FC<EntityEditDrawerProps> = ({
   onSaved,
   onDeleted,
 }) => {
-  const { dataSource, bundle, baseUrl, reloadArchive, pronunciations, setPronunciations } = useArchiveData();
+  const { dataSource, bundle, session, baseUrl, reloadArchive, pronunciations, setPronunciations } =
+    useArchiveData();
   const { entityEditForms } = useKinloomPlugins();
   const pronunciationFieldsetRef = useRef<HTMLFieldSetElement | null>(null);
   const pronunciationPrimaryFocusRef = useRef<HTMLElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const formRef = useRef<HTMLFormElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const doneBtnRef = useRef<HTMLButtonElement | null>(null);
+  const reopenBtnRef = useRef<HTMLButtonElement | null>(null);
   const closeHandlerRef = useRef<() => void>(onClose);
   const invalidFocusTimer = useManagedTimeout();
   const [summaryTouched, setSummaryTouched] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [noOpNotice, setNoOpNotice] = useState<string | null>(null);
+  const [selectedChangeKind, setSelectedChangeKind] = useState<ChangeKind | null>(null);
+  const [continuationMode, setContinuationMode] = useState<'auto' | 'continue' | 'separate'>('auto');
+  const [lastSavedChangeKind, setLastSavedChangeKind] = useState<ChangeKind>('fix');
+
+  const authorId = session?.email ?? session?.displayName ?? 'local-author';
+  const initialPrimaryPersonId = resolvePrimaryPersonId(entityType, entityId, initialData);
+  const [activeContinuation, setActiveContinuation] = useState<ContinuationWindowEntry | null>(
+    () => readContinuationWindow(authorId, initialPrimaryPersonId) ?? readLatestAuthorContinuation(authorId)
+  );
 
   const [snapshot, send, actorRef] = useMachine(entityEditorMachine, {
     input: { entityType, entityId, revisionId, snapshot: initialData, hasPrimarySource, dataSource },
@@ -95,10 +123,114 @@ const EntityEditDrawerContent: React.FC<EntityEditDrawerProps> = ({
     });
   }, [send]);
 
-  const callbacksRef = useRef({ reloadArchive, onSaved, onDeleted, onClose });
+  const ctx = snapshot.context;
+  const formEntry = getEntityEditFormEntry(entityType, entityEditForms);
+  const syncingRevision = snapshot.hasTag('syncing');
+  const isSaving = snapshot.matches('saving');
+  const isDeleting = snapshot.matches('deleting');
+  const isReverting = snapshot.matches('reverting');
+  const isReverted = snapshot.matches('reverted');
+  const isBusy = snapshot.hasTag('busy');
+  const isSaved = snapshot.matches('saved');
+
+  const availableSources = bundle?.sources ?? [];
+  const selectedSourceId = ctx.sourceIds[0] ?? null;
+  const selectedSourceLabel = selectedSourceId
+    ? availableSources.find((s) => s.id === selectedSourceId)?.citation
+    : undefined;
+
+  const derived = deriveEditDrawerState({
+    entityType,
+    baseSnapshot: ctx.baseSnapshot,
+    draft: ctx.draft,
+    summary: ctx.summary,
+    citationMode: ctx.citationMode,
+    sourceIds: ctx.sourceIds,
+    sourceLabel: selectedSourceLabel,
+    entityTitle: title,
+    hasPrimarySource,
+    validationErrors: ctx.validationErrors,
+    summaryTouched,
+    submitted,
+    syncingRevision,
+    isSaving,
+    dirty: ctx.dirty,
+    noOpNotice,
+  });
+
+  const effectiveChangeKind: ChangeKind = selectedChangeKind ?? derived.suggestedChangeKind;
+  const primaryPersonId = resolvePrimaryPersonId(entityType, entityId, ctx.draft);
+
+  const saveMetaRef = useRef({
+    authorId,
+    primaryPersonId,
+    effectiveChangeKind,
+    selectedSourceId,
+    continuationMode,
+    activeContinuation,
+    summary: ctx.summary,
+    autoDefaultSummary: derived.autoDefaultSummary,
+  });
+  saveMetaRef.current = {
+    authorId,
+    primaryPersonId,
+    effectiveChangeKind,
+    selectedSourceId,
+    continuationMode,
+    activeContinuation,
+    summary: ctx.summary,
+    autoDefaultSummary: derived.autoDefaultSummary,
+  };
+
+  const handleSavedCallback = useCallback(
+    (savedRevisionId: number, savedSnapshot: EntityPayload) => {
+      const meta = saveMetaRef.current;
+      const match = evaluateContinuationMatch(meta.activeContinuation, {
+        primaryPersonId: meta.primaryPersonId,
+        changeKind: meta.effectiveChangeKind,
+        sourceKey: meta.selectedSourceId,
+      });
+      const resolvedMode: 'continue' | 'separate' =
+        meta.continuationMode === 'separate'
+          ? 'separate'
+          : meta.continuationMode === 'continue'
+            ? 'continue'
+            : match.status === 'continue'
+              ? 'continue'
+              : 'separate';
+      const headline = meta.summary.trim() || meta.activeContinuation?.headline || meta.autoDefaultSummary;
+      const nextWindow = recordContinuationSave({
+        authorId: meta.authorId,
+        primaryPersonId: meta.primaryPersonId,
+        changeKind: meta.effectiveChangeKind,
+        sourceKey: meta.selectedSourceId,
+        headline,
+        mode: resolvedMode,
+        previousWindow: meta.activeContinuation,
+      });
+      setActiveContinuation(nextWindow);
+      setLastSavedChangeKind(meta.effectiveChangeKind);
+      setContinuationMode('auto');
+      setSelectedChangeKind(null);
+      onSaved?.(savedRevisionId, savedSnapshot);
+    },
+    [onSaved]
+  );
+
+  const callbacksRef = useRef({
+    reloadArchive,
+    onSaved: handleSavedCallback,
+    onDeleted,
+    onClose,
+  });
   useEffect(() => {
-    callbacksRef.current = { reloadArchive, onSaved, onDeleted, onClose };
-  }, [reloadArchive, onSaved, onDeleted, onClose]);
+    callbacksRef.current = {
+      reloadArchive,
+      onSaved: handleSavedCallback,
+      onDeleted,
+      onClose,
+    };
+  }, [reloadArchive, handleSavedCallback, onDeleted, onClose]);
 
   const resetFormFlags = useCallback((): void => {
     setSummaryTouched(false);
@@ -107,7 +239,14 @@ const EntityEditDrawerContent: React.FC<EntityEditDrawerProps> = ({
 
   useEditorMachineSideEffects(actorRef, send, bodyRef, callbacksRef, resetFormFlags);
 
-  const syncingRevision = snapshot.hasTag('syncing');
+  useEffect(() => {
+    if (isSaved) {
+      doneBtnRef.current?.focus();
+    } else if (isReverted) {
+      reopenBtnRef.current?.focus();
+    }
+  }, [isSaved, isReverted]);
+
   const dialogRef = useDialogFocusTrap({
     open: true,
     onClose: () => closeHandlerRef.current(),
@@ -122,30 +261,6 @@ const EntityEditDrawerContent: React.FC<EntityEditDrawerProps> = ({
     pronunciationFieldsetRef,
     pronunciationPrimaryFocusRef
   );
-
-  const ctx = snapshot.context;
-  const formEntry = getEntityEditFormEntry(entityType, entityEditForms);
-  const isSaving = snapshot.matches('saving');
-  const isDeleting = snapshot.matches('deleting');
-  const isBusy = snapshot.hasTag('busy');
-  const isSaved = snapshot.matches('saved');
-
-  const derived = deriveEditDrawerState({
-    entityType,
-    baseSnapshot: ctx.baseSnapshot,
-    draft: ctx.draft,
-    summary: ctx.summary,
-    citationMode: ctx.citationMode,
-    sourceIds: ctx.sourceIds,
-    hasPrimarySource,
-    validationErrors: ctx.validationErrors,
-    summaryTouched,
-    submitted,
-    syncingRevision,
-    isSaving,
-    dirty: ctx.dirty,
-    noOpNotice,
-  });
 
   const updateField = (key: string, value: unknown): void => {
     setNoOpNotice(null);
@@ -169,7 +284,7 @@ const EntityEditDrawerContent: React.FC<EntityEditDrawerProps> = ({
       });
       return;
     }
-    send({ type: isSaved ? 'DISMISS_SAVED' : 'CANCEL_EDIT' });
+    send({ type: isSaved || isReverted ? 'DISMISS_SAVED' : 'CANCEL_EDIT' });
     onClose();
   };
   useEffect(() => {
@@ -208,13 +323,33 @@ const EntityEditDrawerContent: React.FC<EntityEditDrawerProps> = ({
       send({ type: 'EDIT_FIELD', draft: preparedDraft });
     }
     const trimmedSummary = ctx.summary.trim();
-    if (!trimmedSummary && derived.autoDefaultSummary) {
-      send({ type: 'SET_SUMMARY', summary: derived.autoDefaultSummary });
+    const match = evaluateContinuationMatch(activeContinuation, {
+      primaryPersonId,
+      changeKind: effectiveChangeKind,
+      sourceKey: selectedSourceId,
+    });
+    const isContinuing =
+      activeContinuation !== null &&
+      ((match.status === 'continue' && continuationMode !== 'separate') ||
+        (match.status === 'auto_split' && continuationMode === 'continue'));
+
+    const fallbackSummary =
+      isContinuing && activeContinuation ? activeContinuation.headline : derived.autoDefaultSummary;
+
+    if (!trimmedSummary && fallbackSummary) {
+      send({ type: 'SET_SUMMARY', summary: fallbackSummary });
     } else if (trimmedSummary && trimmedSummary !== ctx.summary) {
       send({ type: 'SET_SUMMARY', summary: trimmedSummary });
     }
     send({ type: 'SUBMIT' });
   };
+
+  const entityDisplayName =
+    asString(ctx.draft['full_name']).trim() ||
+    asString(ctx.draft['name']).trim() ||
+    asString(ctx.draft['title']).trim() ||
+    title ||
+    `${entityType}/${entityId}`;
 
   return (
     <dialog
@@ -267,9 +402,10 @@ const EntityEditDrawerContent: React.FC<EntityEditDrawerProps> = ({
             formEntry={formEntry}
             draft={ctx.draft}
             summary={ctx.summary}
+            changeKind={effectiveChangeKind}
             citationMode={ctx.citationMode}
             sourceIds={ctx.sourceIds}
-            availableSources={bundle?.sources ?? []}
+            availableSources={availableSources}
             baseRevisionId={ctx.baseRevisionId}
             syncingRevision={syncingRevision}
             isSaving={isSaving}
@@ -281,6 +417,9 @@ const EntityEditDrawerContent: React.FC<EntityEditDrawerProps> = ({
             networkError={ctx.networkError}
             submitted={submitted}
             derived={derived}
+            activeContinuation={activeContinuation}
+            primaryPersonId={primaryPersonId}
+            continuationMode={continuationMode}
             pronunciations={pronunciations}
             dataSource={dataSource}
             baseUrl={baseUrl}
@@ -299,6 +438,8 @@ const EntityEditDrawerContent: React.FC<EntityEditDrawerProps> = ({
             }}
             onSummaryChange={(nextSummary) => send({ type: 'SET_SUMMARY', summary: nextSummary })}
             onSummaryBlur={() => setSummaryTouched(true)}
+            onChangeKind={(nextKind) => setSelectedChangeKind(nextKind)}
+            onContinuationModeChange={(mode) => setContinuationMode(mode)}
             onSend={send}
             onReloadArchive={reloadArchive}
             onClose={onClose}
@@ -307,9 +448,19 @@ const EntityEditDrawerContent: React.FC<EntityEditDrawerProps> = ({
           <EntityEditDrawerFooter
             isConfirmingLeave={snapshot.matches('confirmingLeave')}
             isSaving={isSaving}
+            isSaved={isSaved}
+            isReverting={isReverting}
+            isReverted={isReverted}
             isBusy={isBusy}
             dirty={ctx.dirty}
             saveDisabledHint={derived.saveDisabledHint}
+            entityDisplayName={entityDisplayName}
+            isLivingPerson={entityType === 'person' && Boolean(ctx.draft['is_living'])}
+            savedChangeKindLabel={CHANGE_KIND_LABELS[lastSavedChangeKind]}
+            canUndo={Boolean(dataSource.revertRevision)}
+            revertError={ctx.revertError}
+            doneBtnRef={doneBtnRef}
+            reopenBtnRef={reopenBtnRef}
             onStayEditing={() => send({ type: 'STAY_EDITING' })}
             onConfirmLeave={() => {
               send({ type: 'CONFIRM_LEAVE' });
@@ -317,6 +468,12 @@ const EntityEditDrawerContent: React.FC<EntityEditDrawerProps> = ({
             }}
             onCancelSave={() => send({ type: 'CANCEL_SAVE' })}
             onCloseAttempt={handleCloseAttempt}
+            onUndoSave={() => send({ type: 'UNDO_SAVE' })}
+            onDone={() => {
+              send({ type: 'DISMISS_SAVED' });
+              onClose();
+            }}
+            onReopenAfterUndo={() => send({ type: 'REOPEN_AFTER_UNDO' })}
           />
         </form>
       </aside>

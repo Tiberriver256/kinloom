@@ -68,6 +68,19 @@ export interface DeleteEntityInput {
   dataSource?: ArchiveDataSource | undefined;
 }
 
+export interface RevertEntityInput {
+  entityType: EntityType;
+  entityId: string;
+  revisionId: number;
+  fallbackSnapshot: EntityPayload;
+  dataSource?: ArchiveDataSource | undefined;
+}
+
+export interface RevertEntityResult {
+  revisionId: number;
+  snapshot: EntityPayload;
+}
+
 export interface EntityEditorInput {
   entityType: EntityType;
   entityId: string;
@@ -91,6 +104,10 @@ export interface EntityEditorContext {
   lastAppliedGen: number;
   lastSavedEntityId: string | null;
   lastEtag: string | null;
+  beforeSaveSnapshot: EntityPayload | null;
+  preSaveDraft: EntityPayload | null;
+  preSaveSummary: string;
+  revertError: string | null;
   conflict: EntityEditorConflict | null;
   validationErrors: readonly string[];
   networkError: string | null;
@@ -133,6 +150,8 @@ export type EntityEditorEvent =
   | { type: 'RETRY_SAVE' }
   | { type: 'RETURN_TO_EDIT' }
   | { type: 'DISMISS_SAVED' }
+  | { type: 'UNDO_SAVE' }
+  | { type: 'REOPEN_AFTER_UNDO' }
   | { type: 'REQUEST_DELETE' }
   | { type: 'CANCEL_DELETE' }
   | { type: 'SET_DELETE_SUMMARY'; summary: string }

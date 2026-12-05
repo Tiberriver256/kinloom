@@ -48,7 +48,7 @@ export function useEditorMachineSideEffects(
   actorRef: {
     subscribe: (
       listener: (state: {
-        matches: (s: 'saved' | 'conflict409' | 'networkErrorRetryable' | 'deleted') => boolean;
+        matches: (s: 'saved' | 'reverted' | 'conflict409' | 'networkErrorRetryable' | 'deleted') => boolean;
         context: { baseRevisionId: number; baseSnapshot: EntityPayload };
       }) => void
     ) => { unsubscribe: () => void };
@@ -58,6 +58,7 @@ export function useEditorMachineSideEffects(
   callbacksRef: React.RefObject<{
     reloadArchive: () => void;
     onSaved?: ((revisionId: number, snapshot: EntityPayload) => void) | undefined;
+    onReverted?: ((revisionId: number, snapshot: EntityPayload) => void) | undefined;
     onDeleted?: (() => void) | undefined;
     onClose: () => void;
   }>,
@@ -70,20 +71,22 @@ export function useEditorMachineSideEffects(
 
   useEffect(() => {
     let prevSaved = false;
+    let prevReverted = false;
     let prevErrorBanner = false;
     let prevDeleted = false;
     const subscription = actorRef.subscribe((state) => {
       const nowSaved = state.matches('saved');
+      const nowReverted = state.matches('reverted');
       const nowErrorBanner = state.matches('conflict409') || state.matches('networkErrorRetryable');
       const nowDeleted = state.matches('deleted');
 
       if (nowSaved && !prevSaved) {
         resetFlagsRef.current();
-        if (bodyRef.current) {
-          bodyRef.current.scrollTop = 0;
-        }
         callbacksRef.current.reloadArchive();
         callbacksRef.current.onSaved?.(state.context.baseRevisionId, state.context.baseSnapshot);
+      } else if (nowReverted && !prevReverted) {
+        callbacksRef.current.reloadArchive();
+        callbacksRef.current.onReverted?.(state.context.baseRevisionId, state.context.baseSnapshot);
       } else if (nowErrorBanner && !prevErrorBanner && bodyRef.current) {
         bodyRef.current.scrollTop = 0;
       }
@@ -96,6 +99,7 @@ export function useEditorMachineSideEffects(
       }
 
       prevSaved = nowSaved;
+      prevReverted = nowReverted;
       prevErrorBanner = nowErrorBanner;
       prevDeleted = nowDeleted;
     });

@@ -1300,8 +1300,7 @@ describe('UI >=90% behavioral completion suite across pages, drawers, and machin
     });
     await flushUi();
 
-    // Saved banner: Edit Again -> edit -> submit -> Saved -> Done
-    clickDrawerBtn('Edit Again');
+    // Saved footer: direct edit from saved -> submit -> Saved -> Done
     if (textInputs[0]) {
       setFieldValue(textInputs[0], 'Hudsonville Station');
     }

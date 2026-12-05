@@ -1,7 +1,7 @@
 import type { EditorCitationMode, EntityPayload, EntityType } from '@kinloom/core';
-import { isEditSummaryValid } from '@kinloom/core';
+import { CHANGE_TITLE_MAX_LENGTH, CHANGE_TITLE_MIN_LENGTH, type ChangeKind } from '@kinloom/core/changesets';
 import { checkPlaceDraftCoordinates } from './editRegistry.js';
-import { asString } from './fieldTypes.js';
+import { asString, asStringArray } from './fieldTypes.js';
 import {
   checkVitalDateChronology,
   hasInvalidVitalDate,
@@ -10,11 +10,394 @@ import {
 
 type PersonEditSummaryResult = ReturnType<typeof suggestPersonEditSummary>;
 
+export type EntityChangeMode = 'create' | 'edit' | 'delete';
+
+export interface EntityChangeSuggestion {
+  readonly changeKind: ChangeKind;
+  readonly autoDefaultSummary: string;
+}
+
+export interface DeriveEntityChangeSuggestionOptions {
+  readonly sourceLabel?: string | undefined;
+  readonly entityTitle?: string | undefined;
+}
+
+const PERSON_MINOR_KEYS = new Set(['pronunciation', 'sort_key', 'tags', 'internal_tags']);
+
+const PLACE_FIELD_LABELS: readonly { readonly key: string; readonly label: string }[] = [
+  { key: 'name', label: 'name' },
+  { key: 'full_name', label: 'full name' },
+  { key: 'lat', label: 'coordinates' },
+  { key: 'lng', label: 'coordinates' },
+  { key: 'summary', label: 'description' },
+  { key: 'description', label: 'description' },
+  { key: 'pronunciation', label: 'pronunciation' },
+];
+
+const EVENT_FIELD_LABELS: readonly { readonly key: string; readonly label: string }[] = [
+  { key: 'title', label: 'title' },
+  { key: 'edtf_date', label: 'date' },
+  { key: 'date_edtf', label: 'date' },
+  { key: 'place_id', label: 'place' },
+  { key: 'summary', label: 'details' },
+  { key: 'description', label: 'details' },
+  { key: 'type', label: 'event type' },
+];
+
+const SOURCE_FIELD_LABELS: readonly { readonly key: string; readonly label: string }[] = [
+  { key: 'citation', label: 'citation' },
+  { key: 'transcription', label: 'transcription' },
+  { key: 'repository', label: 'repository' },
+  { key: 'title', label: 'title' },
+  { key: 'date_edtf', label: 'date' },
+  { key: 'url', label: 'link' },
+  { key: 'notes', label: 'notes' },
+];
+
+const MEDIA_FIELD_LABELS: readonly { readonly key: string; readonly label: string }[] = [
+  { key: 'caption', label: 'caption' },
+  { key: 'title', label: 'title' },
+  { key: 'date_edtf', label: 'date' },
+  { key: 'description', label: 'description' },
+  { key: 'source_id', label: 'source' },
+  { key: 'tags', label: 'tags' },
+];
+
+function valuesEqual(a: unknown, b: unknown): boolean {
+  if (a === b) {
+    return true;
+  }
+  if ((a === undefined || a === null || a === '') && (b === undefined || b === null || b === '')) {
+    return true;
+  }
+  if (typeof a === 'string' && typeof b === 'string') {
+    return a.trim() === b.trim();
+  }
+  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+}
+
+function diffMappedKeys(
+  baseSnapshot: EntityPayload,
+  draft: EntityPayload,
+  fieldLabels: readonly { readonly key: string; readonly label: string }[]
+): readonly string[] {
+  const labels: string[] = [];
+  const seenKeys = new Set<string>();
+
+  for (const field of fieldLabels) {
+    seenKeys.add(field.key);
+    if (!valuesEqual(baseSnapshot[field.key], draft[field.key]) && !labels.includes(field.label)) {
+      labels.push(field.label);
+    }
+  }
+
+  const extraKeys = new Set([...Object.keys(baseSnapshot), ...Object.keys(draft)]);
+  for (const key of extraKeys) {
+    if (seenKeys.has(key) || key === 'id' || key === 'updated_at' || key === 'created_at') {
+      continue;
+    }
+    if (!valuesEqual(baseSnapshot[key], draft[key])) {
+      const readable = key.replace(/_/g, ' ');
+      if (!labels.includes(readable)) {
+        labels.push(readable);
+      }
+    }
+  }
+  return labels;
+}
+
+function formatFieldList(labels: readonly string[]): string {
+  if (labels.length === 0) {
+    return 'details';
+  }
+  if (labels.length === 1) {
+    return labels[0] ?? 'details';
+  }
+  if (labels.length === 2) {
+    return `${labels[0]} and ${labels[1]}`;
+  }
+  return `${labels[0]}, ${labels[1]}, and more`;
+}
+
+function clampChangeSummary(raw: string, fallback: string): string {
+  const cleaned = raw
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const candidate = cleaned.length >= CHANGE_TITLE_MIN_LENGTH ? cleaned : fallback.trim();
+  if (candidate.length <= CHANGE_TITLE_MAX_LENGTH) {
+    return candidate;
+  }
+  return `${candidate.slice(0, CHANGE_TITLE_MAX_LENGTH - 1).trimEnd()}…`;
+}
+
+function pickEntityName(
+  entityType: EntityType,
+  draft: EntityPayload,
+  baseSnapshot: EntityPayload,
+  fallbackTitle?: string
+): string {
+  const get = (key: string): string => asString(draft[key]).trim() || asString(baseSnapshot[key]).trim();
+  if (entityType === 'person') {
+    const full = get('full_name');
+    if (full) return full;
+    const combined = `${get('given_name')} ${get('surname')}`.trim();
+    return combined || fallbackTitle?.trim() || 'family member';
+  }
+  if (entityType === 'place') {
+    return get('name') || get('full_name') || fallbackTitle?.trim() || 'place';
+  }
+  if (entityType === 'source') {
+    return get('title') || get('citation') || fallbackTitle?.trim() || 'archival source';
+  }
+  if (entityType === 'media') {
+    return get('title') || get('caption') || fallbackTitle?.trim() || 'photograph';
+  }
+  return get('title') || get('name') || fallbackTitle?.trim() || entityType;
+}
+
+function isOnlyPersonMinorChange(
+  baseSnapshot: EntityPayload,
+  draft: EntityPayload
+): {
+  readonly isMinorOnly: boolean;
+  readonly changedMinorLabels: readonly string[];
+  readonly changedSubstantiveLabels: readonly string[];
+} {
+  const allKeys = new Set([...Object.keys(baseSnapshot), ...Object.keys(draft)]);
+  const changedMinorLabels: string[] = [];
+  const changedSubstantiveLabels: string[] = [];
+
+  const keyToLabel: Readonly<Record<string, string>> = {
+    full_name: 'name',
+    given_name: 'given name',
+    surname: 'surname',
+    birth_edtf: 'birth date',
+    death_edtf: 'death date',
+    alt_names: 'nicknames',
+    is_living: 'living status',
+    sex: 'sex',
+    lineage_group: 'family branch',
+    bio: 'biography',
+    biography: 'biography',
+    notes: 'notes',
+    pronunciation: 'pronunciation',
+    sort_key: 'sort key',
+    tags: 'tags',
+    internal_tags: 'tags',
+  };
+
+  for (const key of allKeys) {
+    if (key === 'id' || key === 'updated_at' || key === 'created_at') {
+      continue;
+    }
+    const before = baseSnapshot[key];
+    const after = draft[key];
+    const same =
+      key === 'alt_names'
+        ? JSON.stringify(asStringArray(before)) === JSON.stringify(asStringArray(after))
+        : key === 'is_living'
+          ? Boolean(before) === Boolean(after)
+          : valuesEqual(before, after);
+    if (same) {
+      continue;
+    }
+    const label = keyToLabel[key] ?? key.replace(/_/g, ' ');
+    if (PERSON_MINOR_KEYS.has(key)) {
+      if (!changedMinorLabels.includes(label)) {
+        changedMinorLabels.push(label);
+      }
+    } else if (!changedSubstantiveLabels.includes(label)) {
+      changedSubstantiveLabels.push(label);
+    }
+  }
+
+  const dedupedSubstantive = changedSubstantiveLabels.includes('name')
+    ? changedSubstantiveLabels.filter((l) => l !== 'given name' && l !== 'surname')
+    : changedSubstantiveLabels;
+
+  return {
+    isMinorOnly: changedMinorLabels.length > 0 && dedupedSubstantive.length === 0,
+    changedMinorLabels,
+    changedSubstantiveLabels: dedupedSubstantive,
+  };
+}
+
+export function isValidChangeSummary(summary: string): boolean {
+  const trimmed = summary.trim();
+  return trimmed.length >= CHANGE_TITLE_MIN_LENGTH && trimmed.length <= CHANGE_TITLE_MAX_LENGTH;
+}
+
+/**
+ * Pure helper deriving the suggested archival `changeKind` and `5..120` char
+ * `autoDefaultSummary` across all 6 entity types (`person`, `place`, `event`,
+ * `source`, `narrative`, `media`) and all 3 modes (`create`, `edit`, `delete`).
+ */
+export function deriveEntityChangeSuggestion(
+  entityType: EntityType,
+  mode: EntityChangeMode,
+  baseSnapshot: EntityPayload,
+  draft: EntityPayload,
+  citationChanged: boolean,
+  options?: DeriveEntityChangeSuggestionOptions
+): EntityChangeSuggestion {
+  const entityName = pickEntityName(entityType, draft, baseSnapshot, options?.entityTitle);
+  const sourceSuffix = options?.sourceLabel?.trim() ? ` from ${options.sourceLabel.trim()}` : '';
+
+  if (mode === 'delete') {
+    const noun = entityType === 'event' ? `${entityName} event` : entityName;
+    return {
+      changeKind: 'chore',
+      autoDefaultSummary: clampChangeSummary(`Removed ${noun}`, 'Removed duplicate record'),
+    };
+  }
+
+  if (entityType === 'narrative') {
+    const verb = mode === 'create' ? 'Added' : 'Updated';
+    return {
+      changeKind: 'story',
+      autoDefaultSummary: clampChangeSummary(`${verb} story: ${entityName}`, `${verb} family story`),
+    };
+  }
+
+  if (entityType === 'person') {
+    if (mode === 'create') {
+      return {
+        changeKind: 'addition',
+        autoDefaultSummary: clampChangeSummary(
+          `Added ${entityName} to the family tree`,
+          'Added new person to the family tree'
+        ),
+      };
+    }
+
+    const diff = isOnlyPersonMinorChange(baseSnapshot, draft);
+    if (diff.isMinorOnly && !citationChanged) {
+      return {
+        changeKind: 'chore',
+        autoDefaultSummary: clampChangeSummary(
+          `Updated ${formatFieldList(diff.changedMinorLabels)} for ${entityName}`,
+          `Tidied details for ${entityName}`
+        ),
+      };
+    }
+
+    const changedList = [...diff.changedSubstantiveLabels, ...diff.changedMinorLabels];
+    if (citationChanged) {
+      const targetDesc =
+        changedList.length > 0
+          ? `Updated ${entityName}'s ${formatFieldList(changedList)}${sourceSuffix}`
+          : `Added archival source for ${entityName}${sourceSuffix}`;
+      return {
+        changeKind: 'research',
+        autoDefaultSummary: clampChangeSummary(targetDesc, `Updated ${entityName} with archival source`),
+      };
+    }
+
+    const fixDesc =
+      changedList.length > 0
+        ? `Updated ${entityName}'s ${formatFieldList(changedList)}`
+        : `Updated ${entityName}`;
+    return {
+      changeKind: 'fix',
+      autoDefaultSummary: clampChangeSummary(fixDesc, `Updated ${entityName}`),
+    };
+  }
+
+  if (entityType === 'place') {
+    if (mode === 'create') {
+      return {
+        changeKind: 'addition',
+        autoDefaultSummary: clampChangeSummary(
+          `Added place: ${entityName}`,
+          'Added new place to the archive'
+        ),
+      };
+    }
+    const changedLabels = diffMappedKeys(baseSnapshot, draft, PLACE_FIELD_LABELS);
+    if (changedLabels.length === 1 && changedLabels[0] === 'pronunciation' && !citationChanged) {
+      return {
+        changeKind: 'chore',
+        autoDefaultSummary: clampChangeSummary(
+          `Updated pronunciation for ${entityName}`,
+          `Updated pronunciation for ${entityName}`
+        ),
+      };
+    }
+    const changeKind: ChangeKind = citationChanged ? 'research' : 'fix';
+    const desc =
+      changedLabels.length > 0
+        ? `Updated ${formatFieldList(changedLabels)} for ${entityName}${sourceSuffix}`
+        : `Updated ${entityName}`;
+    return {
+      changeKind,
+      autoDefaultSummary: clampChangeSummary(desc, `Updated ${entityName}`),
+    };
+  }
+
+  if (entityType === 'event') {
+    if (mode === 'create') {
+      return {
+        changeKind: 'research',
+        autoDefaultSummary: clampChangeSummary(`Added ${entityName} event`, 'Added new historical event'),
+      };
+    }
+    const changedLabels = diffMappedKeys(baseSnapshot, draft, EVENT_FIELD_LABELS);
+    const changeKind: ChangeKind = citationChanged ? 'research' : 'fix';
+    const desc =
+      changedLabels.length > 0
+        ? `Updated ${formatFieldList(changedLabels)} for ${entityName}${sourceSuffix}`
+        : `Updated ${entityName}`;
+    return {
+      changeKind,
+      autoDefaultSummary: clampChangeSummary(desc, `Updated ${entityName}`),
+    };
+  }
+
+  if (entityType === 'source') {
+    if (mode === 'create') {
+      return {
+        changeKind: 'research',
+        autoDefaultSummary: clampChangeSummary(`Added source: ${entityName}`, 'Added new archival source'),
+      };
+    }
+    const changedLabels = diffMappedKeys(baseSnapshot, draft, SOURCE_FIELD_LABELS);
+    const changeKind: ChangeKind = citationChanged ? 'research' : 'fix';
+    const desc =
+      changedLabels.length > 0
+        ? `Updated ${formatFieldList(changedLabels)} for ${entityName}`
+        : `Updated source: ${entityName}`;
+    return {
+      changeKind,
+      autoDefaultSummary: clampChangeSummary(desc, `Updated archival source`),
+    };
+  }
+
+  // media
+  if (mode === 'create') {
+    return {
+      changeKind: 'addition',
+      autoDefaultSummary: clampChangeSummary(`Added photo: ${entityName}`, 'Added new photo to the archive'),
+    };
+  }
+  const changedLabels = diffMappedKeys(baseSnapshot, draft, MEDIA_FIELD_LABELS);
+  const changeKind: ChangeKind = citationChanged ? 'research' : 'fix';
+  const desc =
+    changedLabels.length > 0
+      ? `Updated ${formatFieldList(changedLabels)} on ${entityName}`
+      : `Updated ${entityName}`;
+  return {
+    changeKind,
+    autoDefaultSummary: clampChangeSummary(desc, `Updated photograph details`),
+  };
+}
+
 export interface DerivedEditDrawerState {
   readonly isPerson: boolean;
   readonly missingPersonName: boolean;
   readonly citationChanged: boolean;
   readonly personChanges: PersonEditSummaryResult | null;
+  readonly suggestedChangeKind: ChangeKind;
   readonly autoDefaultSummary: string;
   readonly summaryValid: boolean;
   readonly showSummaryError: boolean;
@@ -60,7 +443,7 @@ function buildSaveDisabledHint(params: {
     return 'Finish entering a valid date (e.g. 1850 or June 14, 1850).';
   }
   if (!params.summaryValid) {
-    return 'Add a short edit note (3+ characters) to save.';
+    return `Add a short summary (${CHANGE_TITLE_MIN_LENGTH}–${CHANGE_TITLE_MAX_LENGTH} characters) to save.`;
   }
   if (params.personChanges && params.personChanges.changedCount > 0) {
     const noun = params.personChanges.changedCount === 1 ? 'change' : 'changes';
@@ -76,6 +459,8 @@ export function deriveEditDrawerState(params: {
   summary: string;
   citationMode: EditorCitationMode;
   sourceIds: readonly string[];
+  sourceLabel?: string | undefined;
+  entityTitle?: string | undefined;
   hasPrimarySource: boolean;
   validationErrors: readonly string[];
   summaryTouched: boolean;
@@ -97,11 +482,23 @@ export function deriveEditDrawerState(params: {
   const personChanges = isPerson
     ? suggestPersonEditSummary(params.baseSnapshot, params.draft, { citationChanged })
     : null;
-  const autoDefaultSummary = isPerson ? (personChanges?.suggestedSummary ?? '') : '';
+  const suggestion = deriveEntityChangeSuggestion(
+    params.entityType,
+    'edit',
+    params.baseSnapshot,
+    params.draft,
+    citationChanged,
+    {
+      sourceLabel: params.sourceLabel,
+      entityTitle: params.entityTitle,
+    }
+  );
+  const autoDefaultSummary = suggestion.autoDefaultSummary;
+  const suggestedChangeKind = suggestion.changeKind;
   const summaryValid =
     params.summary.trim().length > 0
-      ? isEditSummaryValid(params.summary)
-      : isEditSummaryValid(autoDefaultSummary);
+      ? isValidChangeSummary(params.summary)
+      : isValidChangeSummary(autoDefaultSummary);
   const showSummaryError = (params.summaryTouched || params.submitted) && !summaryValid;
 
   const personChronologyError = isPerson
@@ -135,7 +532,7 @@ export function deriveEditDrawerState(params: {
     }
     if (!summaryValid) {
       clientValidationErrors.push(
-        'Please write a short note about what you changed (at least 3 characters).'
+        `Please write a short summary (${CHANGE_TITLE_MIN_LENGTH}–${CHANGE_TITLE_MAX_LENGTH} characters).`
       );
     }
   }
@@ -167,6 +564,7 @@ export function deriveEditDrawerState(params: {
     missingPersonName,
     citationChanged,
     personChanges,
+    suggestedChangeKind,
     autoDefaultSummary,
     summaryValid,
     showSummaryError,
