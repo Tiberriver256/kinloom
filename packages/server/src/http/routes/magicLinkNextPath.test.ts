@@ -1,4 +1,4 @@
-import type { EmailSender, KinloomSiteConfig, MagicLinkEmailParams } from '@kinloom/core';
+import type { EmailSender, KinloomSiteConfig } from '@kinloom/core';
 import { describe, expect, it } from 'vitest';
 import { InMemoryArchiveRepository, InMemoryMediaStore } from '../../adapters/inMemory.js';
 import { FixedClock } from '../../adapters/systemClock.js';
@@ -6,26 +6,28 @@ import { sha256Hex } from '../../crypto.js';
 import { createKinloomServer } from '../../http/router.js';
 import { AuthService, sanitizeNextPath } from '../../services/authService.js';
 
-const testSiteConfig: KinloomSiteConfig = {
-  schema_version: '1.0',
+const testSiteConfig = {
+  schemaVersion: 1,
   site: {
-    id: 'jones-archive',
     title: 'The Jones Family Archive',
-    language: 'en',
+    familyName: 'Jones',
+    gedcomSourceName: 'Test',
+    footerCredit: '',
   },
   privacy: {
-    livingThresholdYears: 110,
-    redactLivingNames: true,
-    hideLivingMedia: true,
-    scrubLivingFromSources: true,
+    livingCutoffYears: 110,
+    privateModeShowsBirthYear: true,
+    stripLivingPortraits: true,
+    stripLivingResidenceSpans: true,
+    markGedcomLivingConfidential: true,
   },
-};
+} as unknown as KinloomSiteConfig;
 
 function createRecordingEmailSender(): {
   sender: EmailSender;
-  sent: MagicLinkEmailParams[];
+  sent: Parameters<EmailSender['sendMagicLink']>[0][];
 } {
-  const sent: MagicLinkEmailParams[] = [];
+  const sent: Parameters<EmailSender['sendMagicLink']>[0][] = [];
   return {
     sent,
     sender: {
@@ -87,6 +89,16 @@ describe('magic_links.next_path persistence and redirect round-trip (P2a.2)', ()
     const server = createKinloomServer({
       ports: {
         repository: repo,
+        bundleCache: {
+          getCached: async () => ({ status: 'miss' }),
+          rebuildAndStore: async () => ({
+            etag: '"r1"',
+            revision_id: 1 as never,
+            body: '{}',
+            byteLength: 2,
+            generated_at: clock.nowIso(),
+          }),
+        },
         mediaStore: new InMemoryMediaStore(),
         emailSender: sender,
         clock,
@@ -117,7 +129,7 @@ describe('magic_links.next_path persistence and redirect round-trip (P2a.2)', ()
     expect(rawToken).toBeTruthy();
 
     // Verify stored magic_links row persisted next_path
-    const stored = await repo.getMagicLink(await sha256Hex(rawToken!));
+    const stored = await repo.getMagicLink?.(await sha256Hex(rawToken!));
     expect(stored?.next_path).toBe('/person/arthur-jones?tab=timeline');
 
     // Simulate mobile in-app browser / email client stripping ?next= from verify URL
@@ -166,7 +178,7 @@ describe('magic_links.next_path persistence and redirect round-trip (P2a.2)', ()
         nextPath: badNext,
       });
       const rawToken = new URL(sent[0]!.magicLinkUrl).searchParams.get('token')!;
-      const stored = await repo.getMagicLink(await sha256Hex(rawToken));
+      const stored = await repo.getMagicLink?.(await sha256Hex(rawToken));
       expect(stored?.next_path).toBeNull();
 
       const verified = await authService.verifyMagicLink({ rawToken });

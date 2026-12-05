@@ -28,11 +28,10 @@ const SECRET = 'kinloom-plugin-lifecycle-secret-2026-abcdef123456';
 
 function createStubPluginDb(label: string): PluginDatabasePort {
   return {
+    adapterKind: 'stub',
     namespace: label,
-    tablePrefix: `plugin_${label}_`,
-    indexPrefix: `idx_plugin_${label}_`,
     first: async () => null,
-    all: async () => [],
+    query: async () => [],
     run: async () => ({ success: true, changes: 0 }),
     batch: async () => [],
   };
@@ -93,7 +92,7 @@ describe('Plugin lifecycle hooks, csrfExempt, signing key deriver & digest telem
 
       const securityRecords: SecurityTelemetryLogRecord[] = [];
       const observabilityPlugin = createWorkersObservabilityPlugin({
-        serverTiming: false,
+        emitServerTiming: false,
         securityTelemetry: {
           enabled: true,
           sink: (record) => {
@@ -288,10 +287,12 @@ describe('Plugin lifecycle hooks, csrfExempt, signing key deriver & digest telem
 
   describe('runPluginUserDeletedHooks and Admin user deletion wiring', () => {
     it('isolates plugin failures, normalizes email, and injects per-plugin pluginDb', async () => {
-      const received: Array<{ pluginId: string; email: string; deletedAt: string; ns?: string }> = [];
+      const received: Array<{ pluginId: string; email: string; deletedAt: string; ns?: string | undefined }> =
+        [];
       const reportedErrors: string[] = [];
 
       const pluginDatabaseFactory: PluginDatabaseFactory = {
+        adapterKind: 'stub',
         forPlugin: (_pluginId, namespace) => createStubPluginDb(namespace),
       };
 
@@ -378,7 +379,7 @@ describe('Plugin lifecycle hooks, csrfExempt, signing key deriver & digest telem
         last_login_at: null,
       });
 
-      const deletedEvents: Array<{ email: string; deletedAt: string; namespace?: string }> = [];
+      const deletedEvents: Array<{ email: string; deletedAt: string; namespace?: string | undefined }> = [];
       const onPluginError = vi.fn();
 
       const server = createKinloomServer({
@@ -386,6 +387,7 @@ describe('Plugin lifecycle hooks, csrfExempt, signing key deriver & digest telem
         ports: {
           ...ports,
           pluginDatabaseFactory: {
+            adapterKind: 'stub',
             forPlugin: (_pluginId, namespace) => createStubPluginDb(namespace),
           },
           plugins: [
@@ -487,7 +489,7 @@ describe('Plugin lifecycle hooks, csrfExempt, signing key deriver & digest telem
       const records: SecurityTelemetryLogRecord[] = [];
 
       const observabilityPlugin = createWorkersObservabilityPlugin({
-        serverTiming: false,
+        emitServerTiming: false,
         securityTelemetry: {
           enabled: true,
           sink: (record) => {

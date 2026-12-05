@@ -1008,10 +1008,13 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     const bundleSpy = vi.fn(async () => {
       throw new Error('Must not query archive bundle while unauthenticated');
     });
-    const magicCalls: Array<{ email: string; options?: { next?: string; inviteToken?: string | null } }> = [];
+    const magicCalls: Array<{
+      email: string;
+      options?: { next?: string; inviteToken?: string | null; signal?: AbortSignal } | undefined;
+    }> = [];
     const zeroOracleDs: ArchiveDataSource = {
       ...makeAuthDataSource({ google: true, magicLink: true }),
-      loadBundle: bundleSpy,
+      loadArchive: bundleSpy,
       requestMagicLink: async (email, options) => {
         magicCalls.push({ email, options });
         return { sent: true };
