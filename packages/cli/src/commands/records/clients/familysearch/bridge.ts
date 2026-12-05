@@ -24,8 +24,12 @@ export const DEFAULT_BRIDGE_IDLE_TIMEOUT_MS = 20 * 60 * 1000;
 export const MIN_ENV_BRIDGE_IDLE_TIMEOUT_MS = 5_000;
 export const MAX_ENV_BRIDGE_IDLE_TIMEOUT_MS = 7_200_000;
 export const MIN_INJECTABLE_BRIDGE_IDLE_TIMEOUT_MS = 10;
-export const DEFAULT_BRIDGE_READY_TIMEOUT_MS = 65_000;
+export const DEFAULT_BRIDGE_READY_TIMEOUT_MS = 300_000;
+export const MIN_ENV_BRIDGE_START_TIMEOUT_MS = 1_000;
+export const MAX_ENV_BRIDGE_START_TIMEOUT_MS = 1_800_000;
+export const MIN_INJECTABLE_BRIDGE_START_TIMEOUT_MS = 10;
 export const BRIDGE_ENV_IDLE_MS_VAR = 'KINLOOM_FAMILYSEARCH_BRIDGE_IDLE_MS';
+export const BRIDGE_ENV_START_TIMEOUT_MS_VAR = 'KINLOOM_FAMILYSEARCH_BRIDGE_START_TIMEOUT_MS';
 export const BRIDGE_ENV_NO_BRIDGE_VAR = 'KINLOOM_FAMILYSEARCH_NO_BRIDGE';
 
 const MAX_RPC_LINE_BYTES = 64 * 1024 * 1024;
@@ -194,6 +198,38 @@ export function resolveBridgeIdleTimeoutMs(env: NodeJS.ProcessEnv, injectableMs?
   if (parsed < MIN_ENV_BRIDGE_IDLE_TIMEOUT_MS || parsed > MAX_ENV_BRIDGE_IDLE_TIMEOUT_MS) {
     throw new CliValidationError(
       `Invalid ${BRIDGE_ENV_IDLE_MS_VAR} value '${raw}'. Expected an integer between ${MIN_ENV_BRIDGE_IDLE_TIMEOUT_MS} and ${MAX_ENV_BRIDGE_IDLE_TIMEOUT_MS} ms.`
+    );
+  }
+  return parsed;
+}
+
+export function resolveBridgeStartTimeoutMs(env: NodeJS.ProcessEnv, injectableMs?: number): number {
+  if (injectableMs !== undefined) {
+    if (
+      !Number.isInteger(injectableMs) ||
+      injectableMs < MIN_INJECTABLE_BRIDGE_START_TIMEOUT_MS ||
+      injectableMs > MAX_ENV_BRIDGE_START_TIMEOUT_MS
+    ) {
+      throw new CliValidationError(
+        `Invalid bridge start timeout '${String(injectableMs)}'. Expected an integer between ${MIN_INJECTABLE_BRIDGE_START_TIMEOUT_MS} and ${MAX_ENV_BRIDGE_START_TIMEOUT_MS} ms.`
+      );
+    }
+    return injectableMs;
+  }
+
+  const raw = env[BRIDGE_ENV_START_TIMEOUT_MS_VAR]?.trim();
+  if (!raw) {
+    return DEFAULT_BRIDGE_READY_TIMEOUT_MS;
+  }
+  if (!/^\d+$/.test(raw)) {
+    throw new CliValidationError(
+      `Invalid ${BRIDGE_ENV_START_TIMEOUT_MS_VAR} value '${raw}'. Expected an integer between ${MIN_ENV_BRIDGE_START_TIMEOUT_MS} and ${MAX_ENV_BRIDGE_START_TIMEOUT_MS} ms.`
+    );
+  }
+  const parsed = Number.parseInt(raw, 10);
+  if (parsed < MIN_ENV_BRIDGE_START_TIMEOUT_MS || parsed > MAX_ENV_BRIDGE_START_TIMEOUT_MS) {
+    throw new CliValidationError(
+      `Invalid ${BRIDGE_ENV_START_TIMEOUT_MS_VAR} value '${raw}'. Expected an integer between ${MIN_ENV_BRIDGE_START_TIMEOUT_MS} and ${MAX_ENV_BRIDGE_START_TIMEOUT_MS} ms.`
     );
   }
   return parsed;
@@ -947,7 +983,7 @@ export async function ensureBridgeRunning(options: EnsureBridgeRunningOptions): 
   const { env, familySearchEnv, cdpTarget } = options;
   const platform = options.platform ?? process.platform;
   const idleTimeoutMs = resolveBridgeIdleTimeoutMs(env, options.idleTimeoutMs);
-  const readyTimeoutMs = options.readyTimeoutMs ?? DEFAULT_BRIDGE_READY_TIMEOUT_MS;
+  const readyTimeoutMs = resolveBridgeStartTimeoutMs(env, options.readyTimeoutMs);
   const pingTimeoutMs = options.pingTimeoutMs ?? PING_TIMEOUT_MS;
   const pollIntervalMs = options.pollIntervalMs ?? 100;
   const spawner = options.spawnDaemon ?? defaultSpawnBridgeDaemon;
@@ -1099,6 +1135,7 @@ export async function startFamilySearchBridgeServer(
   const platform = options.platform ?? process.platform;
   const nowMs = options.nowMs ?? Date.now;
   const idleTimeoutMs = resolveBridgeIdleTimeoutMs(env, options.idleTimeoutMs);
+  const connectTimeoutMs = resolveBridgeStartTimeoutMs(env, options.connectTimeoutMs);
   const endpoints = FAMILYSEARCH_ENDPOINTS[familySearchEnv];
   const profileDir = resolveBrowserProfileDir(env);
 
@@ -1110,7 +1147,7 @@ export async function startFamilySearchBridgeServer(
     profileDir,
     cdpUrl: resolvedCdpUrl,
     webOrigin: endpoints.webOrigin,
-    timeoutMs: options.connectTimeoutMs ?? 60_000,
+    timeoutMs: connectTimeoutMs,
   });
 
   const authToken = crypto.randomBytes(32).toString('hex');

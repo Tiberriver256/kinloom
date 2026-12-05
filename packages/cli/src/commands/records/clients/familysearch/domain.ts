@@ -971,6 +971,67 @@ export function computeRateLimitDelayMs(options: {
   return Math.max(0, Math.min(maxDelayMs, Math.round(rawExp * (0.5 + 0.5 * clampedRand))));
 }
 
+const DOWNLOAD_MIME_EXTENSIONS: Readonly<
+  Record<string, { readonly canonical: string; readonly accepted: readonly string[] }>
+> = {
+  'application/pdf': { canonical: '.pdf', accepted: ['.pdf'] },
+  'image/jpeg': { canonical: '.jpg', accepted: ['.jpg', '.jpeg'] },
+  'image/jpg': { canonical: '.jpg', accepted: ['.jpg', '.jpeg'] },
+  'image/png': { canonical: '.png', accepted: ['.png'] },
+  'image/gif': { canonical: '.gif', accepted: ['.gif'] },
+  'image/webp': { canonical: '.webp', accepted: ['.webp'] },
+  'image/tiff': { canonical: '.tif', accepted: ['.tif', '.tiff'] },
+  'image/bmp': { canonical: '.bmp', accepted: ['.bmp'] },
+  'image/svg+xml': { canonical: '.svg', accepted: ['.svg'] },
+  'audio/mpeg': { canonical: '.mp3', accepted: ['.mp3'] },
+  'audio/wav': { canonical: '.wav', accepted: ['.wav'] },
+  'audio/x-wav': { canonical: '.wav', accepted: ['.wav'] },
+  'audio/wave': { canonical: '.wav', accepted: ['.wav'] },
+  'audio/mp4': { canonical: '.m4a', accepted: ['.m4a', '.mp4'] },
+  'audio/x-m4a': { canonical: '.m4a', accepted: ['.m4a', '.mp4'] },
+  'audio/ogg': { canonical: '.ogg', accepted: ['.ogg'] },
+  'video/mp4': { canonical: '.mp4', accepted: ['.mp4'] },
+  'video/webm': { canonical: '.webm', accepted: ['.webm'] },
+  'text/plain': { canonical: '.txt', accepted: ['.txt'] },
+  'text/html': { canonical: '.html', accepted: ['.html', '.htm'] },
+  'application/json': { canonical: '.json', accepted: ['.json'] },
+  'application/zip': { canonical: '.zip', accepted: ['.zip'] },
+};
+
+function extractLowercaseFileExtension(filePath: string): string {
+  const trimmed = filePath.trim();
+  const lastSlash = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
+  const baseName = lastSlash >= 0 ? trimmed.slice(lastSlash + 1) : trimmed;
+  const lastDot = baseName.lastIndexOf('.');
+  if (lastDot <= 0 || lastDot === baseName.length - 1) {
+    return '';
+  }
+  return baseName.slice(lastDot).toLowerCase();
+}
+
+export interface FsDownloadExtensionCheck {
+  readonly extension_mismatch: boolean;
+  readonly suggested_extension: string | null;
+}
+
+export function checkDownloadExtensionMismatch(
+  contentType: string,
+  outputPath: string
+): FsDownloadExtensionCheck {
+  const normalizedMime = (contentType.split(';')[0] ?? '').trim().toLowerCase();
+  const spec = Object.hasOwn(DOWNLOAD_MIME_EXTENSIONS, normalizedMime)
+    ? DOWNLOAD_MIME_EXTENSIONS[normalizedMime]
+    : undefined;
+  if (!spec) {
+    return { extension_mismatch: false, suggested_extension: null };
+  }
+  const actualExt = extractLowercaseFileExtension(outputPath);
+  if (!actualExt || spec.accepted.includes(actualExt)) {
+    return { extension_mismatch: false, suggested_extension: null };
+  }
+  return { extension_mismatch: true, suggested_extension: spec.canonical };
+}
+
 export function assertValidBinaryDownloadResponse(res: {
   readonly status: number;
   readonly url: string;
@@ -1444,6 +1505,43 @@ export function buildSearchWebUrl(env: FamilySearchEnv, params: FsSearchParams):
   const encoded = qs.toString();
   const base = `${FAMILYSEARCH_ENDPOINTS[env].webOrigin}/search/${pathSegment}/results`;
   return encoded ? `${base}?${encoded}` : base;
+}
+
+function tokenizeCatalogKeywords(raw: string): string[] {
+  const tokens: string[] = [];
+  const tokenRe = /"([^"]+)"|(\S+)/g;
+  for (const match of raw.matchAll(tokenRe)) {
+    const phrase = match[1]?.trim();
+    const word = match[2]?.trim();
+    if (phrase) {
+      tokens.push(phrase);
+    } else if (word) {
+      const cleaned = word.replaceAll('"', '').trim();
+      if (cleaned) {
+        tokens.push(cleaned);
+      }
+    }
+  }
+  return tokens;
+}
+
+export function buildCatalogSearchQuery(params: FsCatalogParams): string {
+  const clauses: string[] = [];
+  if (params.place?.trim()) {
+    clauses.push(`+place:"${escapeGedcomXTerm(params.place)}"`);
+  }
+  if (params.query?.trim()) {
+    for (const token of tokenizeCatalogKeywords(params.query)) {
+      clauses.push(`+keywords:"${escapeGedcomXTerm(token)}"`);
+    }
+  }
+  if (params.surname?.trim()) {
+    clauses.push(`+surname:"${escapeGedcomXTerm(params.surname)}"`);
+  }
+  if (params.author?.trim()) {
+    clauses.push(`+author:"${escapeGedcomXTerm(params.author)}"`);
+  }
+  return clauses.join(' ');
 }
 
 export function buildCatalogWebUrl(env: FamilySearchEnv, params: FsCatalogParams): string {
@@ -3135,13 +3233,14 @@ function extractPrimarySearchEvent(options: {
   readonly birth: { readonly date: string | null; readonly place: string | null };
   readonly death: { readonly date: string | null; readonly place: string | null };
   readonly gedcomx: Record<string, unknown> | null;
+  readonly relationshipFacts?: readonly FsFactSummary[] | undefined;
   readonly sourceDescs: readonly Record<string, unknown>[];
 }): {
   readonly type: string | null;
   readonly date: string | null;
   readonly place: string | null;
 } {
-  const { primaryFacts, birth, death, gedcomx, sourceDescs } = options;
+  const { primaryFacts, birth, death, gedcomx, relationshipFacts, sourceDescs } = options;
   const nonVitalPrimary = primaryFacts.filter((fact) => {
     const lower = fact.type.toLowerCase();
     return lower !== 'birth' && lower !== 'death';
@@ -3155,11 +3254,13 @@ function extractPrimarySearchEvent(options: {
     };
   }
 
-  if (gedcomx) {
-    const relFacts: FsFactSummary[] = [];
+  const relFacts: FsFactSummary[] = relationshipFacts ? [...relationshipFacts] : [];
+  if (relFacts.length === 0 && gedcomx) {
     for (const rel of readRecordArray(gedcomx['relationships'])) {
       relFacts.push(...extractFacts(rel));
     }
+  }
+  if (relFacts.length > 0) {
     const bestRelEvent = pickBestEventFact(relFacts);
     if (bestRelEvent) {
       return {
@@ -3951,6 +4052,99 @@ export function extractRecordFilmMetadata(options: {
   };
 }
 
+const RECORD_EVENT_TYPE_KEYS = ['EVENT_TYPE', 'EventType', 'event_type'] as const;
+const RECORD_EVENT_DATE_KEYS = ['EVENT_DATE', 'EventDate', 'event_date'] as const;
+const RECORD_EVENT_PLACE_KEYS = ['EVENT_PLACE', 'EventPlace', 'event_place'] as const;
+
+function readFirstRecordField(
+  fields: Readonly<Record<string, string>>,
+  keys: readonly string[]
+): string | null {
+  for (const key of keys) {
+    if (Object.hasOwn(fields, key)) {
+      const value = fields[key]?.trim();
+      if (value) {
+        return value;
+      }
+    }
+  }
+  return null;
+}
+
+export interface FsRecordPrimaryEvent {
+  readonly event_type: string | null;
+  readonly event_date: string | null;
+  readonly event_place: string | null;
+}
+
+export function extractRecordPrimaryEvent(options: {
+  readonly principal: FsRecordPerson | null;
+  readonly queriedPerson: FsRecordPerson | null;
+  readonly relationshipFacts: readonly FsRecordRelationshipFact[];
+  readonly sourceDescs: readonly Record<string, unknown>[];
+  readonly recordFields: Readonly<Record<string, string>>;
+}): FsRecordPrimaryEvent {
+  const { principal, queriedPerson, relationshipFacts, sourceDescs, recordFields } = options;
+  const primaryFacts: readonly FsFactSummary[] =
+    principal && principal.facts.length > 0
+      ? principal.facts
+      : queriedPerson && queriedPerson.facts.length > 0
+        ? queriedPerson.facts
+        : [];
+  const birthFact = pickBestEventFact(primaryFacts.filter((fact) => fact.type.toLowerCase() === 'birth'));
+  const deathFact = pickBestEventFact(primaryFacts.filter((fact) => fact.type.toLowerCase() === 'death'));
+  const recordDescs = sourceDescs.filter((desc) => {
+    const resType = (readNonEmptyString(desc['resourceType']) ?? '').toLowerCase();
+    const descId = readNonEmptyString(desc['id']) ?? '';
+    return !resType.includes('collection') && !COLLECTION_REF_ID_RE.test(descId);
+  });
+
+  const base = extractPrimarySearchEvent({
+    primaryFacts,
+    birth: { date: birthFact?.date ?? null, place: birthFact?.place ?? null },
+    death: { date: deathFact?.date ?? null, place: deathFact?.place ?? null },
+    gedcomx: null,
+    relationshipFacts,
+    sourceDescs: recordDescs,
+  });
+
+  let eventType = base.type;
+  let eventDate = base.date;
+  let eventPlace = base.place;
+
+  const fieldType = readFirstRecordField(recordFields, RECORD_EVENT_TYPE_KEYS);
+  const fieldDate = readFirstRecordField(recordFields, RECORD_EVENT_DATE_KEYS);
+  const fieldPlace = normalizePlaceText(readFirstRecordField(recordFields, RECORD_EVENT_PLACE_KEYS));
+
+  if (eventType === null && eventDate === null && eventPlace === null) {
+    return {
+      event_type: fieldType,
+      event_date: fieldDate,
+      event_place: fieldPlace,
+    };
+  }
+
+  const fieldTypeMatches =
+    fieldType === null || eventType === null || fieldType.toLowerCase() === eventType.toLowerCase();
+  if (fieldTypeMatches) {
+    if (eventType === null && fieldType !== null) {
+      eventType = fieldType;
+    }
+    if (eventDate === null && fieldDate !== null) {
+      eventDate = fieldDate;
+    }
+    if (eventPlace === null && fieldPlace !== null) {
+      eventPlace = fieldPlace;
+    }
+  }
+
+  return {
+    event_type: eventType,
+    event_date: eventDate,
+    event_place: eventPlace,
+  };
+}
+
 export function normalizeRecordResponse(
   payload: unknown,
   ark: string,
@@ -4181,6 +4375,14 @@ export function normalizeRecordResponse(
     }
   }
 
+  const primaryEvent = extractRecordPrimaryEvent({
+    principal,
+    queriedPerson,
+    relationshipFacts,
+    sourceDescs: descriptions,
+    recordFields,
+  });
+
   const privacyWarning = computeRecordPrivacyWarning({
     title: resolvedTitle,
     collectionTitle,
@@ -4199,6 +4401,9 @@ export function normalizeRecordResponse(
     title: resolvedTitle ?? ark,
     collection_id: collectionId,
     collection_title: collectionTitle,
+    event_type: primaryEvent.event_type,
+    event_date: primaryEvent.event_date,
+    event_place: primaryEvent.event_place,
     citation,
     principal,
     queried_person: queriedPerson,
@@ -4641,7 +4846,6 @@ export function normalizeCatalogResponse(
   const hasQuery = Boolean(
     params.query?.trim() || params.place?.trim() || params.surname?.trim() || params.author?.trim()
   );
-  const hasKeywordsQuery = Boolean(params.query?.trim() || params.place?.trim() || params.surname?.trim());
 
   const searchHits = root ? readRecordArray(root['searchHits']) : [];
   if (searchHits.length > 0 || (root && typeof root['totalHits'] === 'number')) {
@@ -4683,7 +4887,8 @@ export function normalizeCatalogResponse(
       : mappedItems;
     const total = hadZeroScoreNoise ? filteredItems.length : (rawTotalHits ?? filteredItems.length);
     const pagedItems = filteredItems.slice(0, params.limit);
-    const totalIsCorpusEstimate = !hadZeroScoreNoise && rawTotalHits !== null && hasKeywordsQuery;
+    const totalIsCorpusEstimate =
+      !hadZeroScoreNoise && rawTotalHits !== null && hasQuery && rawTotalHits >= 2_000_000;
 
     return {
       ok: true,

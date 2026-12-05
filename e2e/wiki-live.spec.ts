@@ -170,10 +170,10 @@ test('2. inline edit without primary source renders Family memory badge and pers
   await altNamesInput.fill('Abe Lincoln, Rail-Splitter, Honest Abe');
 
   await drawer.locator('label.wiki-radio-card', { hasText: 'Family memory' }).click();
-  await drawer.getByLabel(/What did you change/).fill('Record oral family nickname without primary citation');
+  await drawer.getByLabel(/Short summary/).fill('Record oral family nickname without primary citation');
 
   await drawer.getByRole('button', { name: 'Save Changes' }).click();
-  await expect(drawer).toContainText('Saved revision');
+  await expect(drawer).toContainText('Saved changes to Abraham Lincoln.');
   await drawer.getByRole('button', { name: 'Done' }).click();
 
   await expect(page.locator('.person-header')).toContainText('Family memory');
@@ -197,7 +197,7 @@ test('3. optimistic concurrency 409 Conflict shows field diff and Rebase & Save 
   const altNamesInput = drawer.getByLabel('Nicknames or maiden names');
   await expect(altNamesInput).toBeEnabled();
   await altNamesInput.fill('Mary Todd Lincoln, Molly Todd');
-  await drawer.getByLabel(/What did you change/).fill('Add childhood nickname from family letters');
+  await drawer.getByLabel(/Short summary/).fill('Add childhood nickname from family letters');
 
   // Trigger a concurrent server update to a different field while the drawer stays open
   await wiki.ports.repository.upsertUser({
@@ -257,7 +257,7 @@ test('3. optimistic concurrency 409 Conflict shows field diff and Rebase & Save 
   await expect(conflictBox).toContainText('Molly Todd');
 
   await conflictBox.getByRole('button', { name: 'Rebase & Save Again' }).click();
-  await expect(drawer).toContainText('Saved revision');
+  await expect(drawer).toContainText('Saved changes to Mary Ann Todd.');
   await drawer.getByRole('button', { name: 'Done' }).click();
 
   await page.reload();
@@ -282,9 +282,9 @@ test('4. History tab renders visual side-by-side diff and one-click Undo / Rever
   const altNamesInput = drawer.getByLabel('Nicknames or maiden names');
   await expect(altNamesInput).toBeEnabled();
   await altNamesInput.fill('Bob Lincoln');
-  await drawer.getByLabel(/What did you change/).fill('Add informal family nickname');
+  await drawer.getByLabel(/Short summary/).fill('Add informal family nickname');
   await drawer.getByRole('button', { name: 'Save Changes' }).click();
-  await expect(drawer).toContainText('Saved revision');
+  await expect(drawer).toContainText('Saved changes to Robert Todd Lincoln.');
   await drawer.getByRole('button', { name: 'Done' }).click();
 
   await expect(page.locator('.person-header')).toContainText('Bob Lincoln');
@@ -486,7 +486,7 @@ test('7. AI agent batch submit shows Research agent badge in /changes and one-cl
   await page.goto(`${wiki.baseUrl}/changes`);
   const batchSection = page.locator('section.wiki-batch-group', { hasText: batchId });
   await expect(batchSection).toBeVisible();
-  await expect(batchSection).toContainText('Research Field Report: 1 person updated, 1 source linked');
+  await expect(batchSection).toContainText('Import verified 1860 census source and alias');
   await expect(batchSection).toContainText('Research agent · Demo Research Agent');
   await expect(batchSection).toContainText('2 individual record changes');
 

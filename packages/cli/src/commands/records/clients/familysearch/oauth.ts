@@ -15,6 +15,7 @@ import {
   assembleFilmResult,
   assertAllowedFamilySearchUrl,
   assertValidBinaryDownloadResponse,
+  buildCatalogSearchQuery,
   buildRecordRequestUrl,
   buildSearchQueryParams,
   computeRateLimitDelayMs,
@@ -683,14 +684,9 @@ export function buildCatalogRequestUrl(params: FsCatalogParams, env: FamilySearc
     return `${webOrigin}/en/wiki/api.php?${qs.toString()}`;
   }
   const qs = new URLSearchParams({ count: String(params.limit) });
-  const keywordParts = [params.query, params.place, params.surname]
-    .map((v) => v?.trim())
-    .filter((v): v is string => Boolean(v));
-  if (keywordParts.length > 0) {
-    qs.set('q.keywords', keywordParts.join(' '));
-  }
-  if (params.author?.trim()) {
-    qs.set('q.author', params.author.trim());
+  const queryExpr = buildCatalogSearchQuery(params);
+  if (queryExpr) {
+    qs.set('query', queryExpr);
   }
   return `${webOrigin}/service/search/catalog/v2/search?${qs.toString()}`;
 }

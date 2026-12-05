@@ -706,7 +706,9 @@ test.describe('Wave 53B signed-in editor UX, per-element overflow/collision, and
       hasText: 'batch_wave53b_mobile_diff',
     });
     await expect(batchSection).toBeVisible();
-    await expect(batchSection).toContainText('Research Field Report:');
+    await expect(batchSection).toContainText(
+      'Seeded census enrichment for Wave 53B diff and confirmation tests'
+    );
 
     const firstViewDiff = batchSection.getByRole('button', { name: 'View Diff' }).first();
     await expect(firstViewDiff).toHaveAttribute('aria-expanded', 'false');

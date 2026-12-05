@@ -307,6 +307,8 @@ export interface FsDownloadResult {
   readonly bytes: number;
   readonly sha256: string;
   readonly content_type: string;
+  readonly extension_mismatch: boolean;
+  readonly suggested_extension: string | null;
   readonly ark: string | null;
   readonly dgs_number: string | null;
   readonly image_number: number | null;
@@ -418,6 +420,9 @@ export interface FsRecordResult {
   readonly title: string;
   readonly collection_id: string | null;
   readonly collection_title: string | null;
+  readonly event_type: string | null;
+  readonly event_date: string | null;
+  readonly event_place: string | null;
   readonly citation: string | null;
   readonly principal: FsRecordPerson | null;
   readonly queried_person: FsRecordPerson | null;

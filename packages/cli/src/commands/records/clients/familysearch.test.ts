@@ -16,6 +16,7 @@ import {
   buildAuthorizationUrl,
   buildCatalogItemRequestUrl,
   buildCatalogRequestUrl,
+  buildCatalogSearchQuery,
   buildCatalogWebUrl,
   buildFilmViewerUrl,
   buildGedcomXSearchQuery,
@@ -23,6 +24,7 @@ import {
   buildRecordRequestUrl,
   buildSearchQueryParams,
   buildSearchWebUrl,
+  checkDownloadExtensionMismatch,
   computeDossierPrivacyWarning,
   computeDossierSourceMemoryIds,
   computeRateLimitDelayMs,
@@ -41,6 +43,7 @@ import {
   extractMarcTitleAuthor,
   extractRecordFilmMetadata,
   extractRecordImageNavigation,
+  extractRecordPrimaryEvent,
   extractSearchHitImageArk,
   extractSourceMemoryId,
   FAMILYSEARCH_DOSSIER_PRIVACY_WARNING,
@@ -5300,16 +5303,17 @@ describe('Dogfood #1 production endpoint fixes & data-hygiene regressions', () =
 });
 
 describe('Dogfood #2 live defect fixes & invariants', () => {
-  it('routes catalog --place, --surname, and --query to q.keywords (never q.any/q.place/q.surname) and filters score === 0 noise', async () => {
+  it('routes catalog --place, --surname, --query, and --author to structured query=+field clauses and filters score === 0 noise', async () => {
     const tmpDir = makeTempDir('kinloom-fs-df2-cat-');
     const placeUrl = new URL(
       buildCatalogRequestUrl({ place: 'Springfield County Illinois', wiki: false, limit: 5 }, 'production')
     );
     expect(placeUrl.pathname).toBe('/service/search/catalog/v2/search');
-    expect(placeUrl.searchParams.get('q.keywords')).toBe('Springfield County Illinois');
+    expect(placeUrl.searchParams.get('query')).toBe('+place:"Springfield County Illinois"');
     expect(placeUrl.searchParams.has('q.place')).toBe(false);
     expect(placeUrl.searchParams.has('q.any')).toBe(false);
     expect(placeUrl.searchParams.has('q.surname')).toBe(false);
+    expect(placeUrl.searchParams.has('q.keywords')).toBe(false);
 
     const combinedUrl = new URL(
       buildCatalogRequestUrl(
@@ -5324,11 +5328,14 @@ describe('Dogfood #2 live defect fixes & invariants', () => {
         'production'
       )
     );
-    expect(combinedUrl.searchParams.get('q.keywords')).toBe('deeds Springfield, Illinois Smith');
-    expect(combinedUrl.searchParams.get('q.author')).toBe('County Clerk');
+    expect(combinedUrl.searchParams.get('query')).toBe(
+      '+place:"Springfield, Illinois" +keywords:"deeds" +surname:"Smith" +author:"County Clerk"'
+    );
+    expect(combinedUrl.searchParams.has('q.author')).toBe(false);
     expect(combinedUrl.searchParams.has('q.any')).toBe(false);
     expect(combinedUrl.searchParams.has('q.place')).toBe(false);
     expect(combinedUrl.searchParams.has('q.surname')).toBe(false);
+    expect(combinedUrl.searchParams.has('q.keywords')).toBe(false);
 
     // Unfiltered score: 0 dump returns empty items and total: 0 when query was supplied
     const zeroDump = normalizeCatalogResponse(
@@ -5422,7 +5429,7 @@ describe('Dogfood #2 live defect fixes & invariants', () => {
     expect(fallbackNoise.total).toBe(1);
     expect(fallbackNoise.items.map((item) => item.id)).toEqual(['f-1']);
 
-    // End-to-end CLI catalog --query sends q.keywords (never q.any HTTP 400)
+    // End-to-end CLI catalog --query sends structured query=+... (never q.any/q.keywords)
     const seenUrls: string[] = [];
     const cap = makeTestContext({
       env: { KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir },
@@ -5455,7 +5462,10 @@ describe('Dogfood #2 live defect fixes & invariants', () => {
     );
     expect(res.exitCode, cap.stderr.join('\n')).toBe(0);
     const reqUrl = new URL(seenUrls[0]!);
-    expect(reqUrl.searchParams.get('q.keywords')).toBe('cemetery Springfield Smith');
+    expect(reqUrl.searchParams.get('query')).toBe(
+      '+place:"Springfield" +keywords:"cemetery" +surname:"Smith"'
+    );
+    expect(reqUrl.searchParams.has('q.keywords')).toBe(false);
     expect(reqUrl.searchParams.has('q.any')).toBe(false);
     expect(reqUrl.searchParams.has('q.place')).toBe(false);
     expect(reqUrl.searchParams.has('q.surname')).toBe(false);
@@ -6134,8 +6144,8 @@ describe('Dogfood #2 live defect fixes & invariants', () => {
     expect(ancestryHelpCap.stdout.join('\n')).toContain('Ahnentafel 1..15');
   });
 
-  it('satisfies Dogfood #2 property-based invariants for catalog q.keywords, SSN stripping, matched persona ARKs, and .exact=on', () => {
-    // 1. Catalog URL builder never emits q.any, q.place, or q.surname and always packs query/place/surname into q.keywords
+  it('satisfies Dogfood #2 property-based invariants for catalog query clauses, SSN stripping, matched persona ARKs, and .exact=on', () => {
+    // 1. Catalog URL builder never emits q.any, q.place, q.surname, or q.keywords and encodes structured +place/+keywords/+surname clauses in query=
     fc.assert(
       fc.property(
         fc.stringMatching(/^[A-Za-z]{2,10}$/),
@@ -6148,10 +6158,11 @@ describe('Dogfood #2 live defect fixes & invariants', () => {
           expect(url.searchParams.has('q.any')).toBe(false);
           expect(url.searchParams.has('q.place')).toBe(false);
           expect(url.searchParams.has('q.surname')).toBe(false);
-          const kw = url.searchParams.get('q.keywords') ?? '';
-          expect(kw).toContain(place);
-          expect(kw).toContain(surname);
-          expect(kw).toContain(query);
+          expect(url.searchParams.has('q.keywords')).toBe(false);
+          const q = url.searchParams.get('query') ?? '';
+          expect(q).toContain(`+place:"${place}"`);
+          expect(q).toContain(`+keywords:"${query}"`);
+          expect(q).toContain(`+surname:"${surname}"`);
         }
       )
     );
@@ -7055,7 +7066,7 @@ describe('Dogfood #3 live defect fixes & invariants', () => {
           expect(res.items[0]?.id).toBe(numericId);
           expect(res.items[0]?.url).toBe(`https://www.familysearch.org/search/catalog/${numericId}`);
           expect(res.returned).toBe(1);
-          expect(res.total_is_corpus_estimate).toBe(true);
+          expect(res.total_is_corpus_estimate).toBe(false);
         }
       )
     );
@@ -11805,6 +11816,8 @@ describe('Between-Wave Pass #10: records relatives, strict --exact, 3:1 image do
       bytes: fakeJpeg.length,
       sha256: crypto.createHash('sha256').update(fakeJpeg).digest('hex'),
       content_type: 'image/jpeg',
+      extension_mismatch: false,
+      suggested_extension: null,
       ark: 'ark:/61903/3:1:SCAN-0001',
       dgs_number: null,
       image_number: null,
@@ -15356,7 +15369,9 @@ describe('Between-Wave Pass #14: dossier.person id consistency, catalog --subjec
     expect(subjectRes.exitCode, subjectCap.stderr.join('\n')).toBe(0);
     expect(capturedUrls).toHaveLength(1);
     const catalogUrl = new URL(capturedUrls[0] ?? 'https://example.invalid');
-    expect(catalogUrl.searchParams.get('q.keywords')).toContain('Vital records');
+    expect(catalogUrl.searchParams.get('query')).toBe(
+      '+place:"Springfield, Illinois" +keywords:"Vital" +keywords:"records"'
+    );
     expect(JSON.parse(subjectCap.stdout.join('\n'))).toMatchObject({
       ok: true,
       mode: 'catalog',
@@ -15385,5 +15400,335 @@ describe('Between-Wave Pass #14: dossier.person id consistency, catalog --subjec
     expect(helpOut).toContain('single-letter middle initials');
     expect(FAMILYSEARCH_GUIDE.body).toContain('exact indexed locality string');
     expect(FAMILYSEARCH_GUIDE.body).toContain('single-letter middle initials');
+  });
+});
+
+describe('Between-Wave Pass #15 fixes (catalog filtering, download MIME guard, record event fields)', () => {
+  it('builds structured catalog query= clauses for multi-word keywords, quoted phrases, empty queries, and escaped quotes', () => {
+    expect(
+      buildCatalogSearchQuery({
+        place: 'United States, Illinois, Sangamon',
+        query: 'Probate records',
+        wiki: false,
+        limit: 10,
+      })
+    ).toBe('+place:"United States, Illinois, Sangamon" +keywords:"Probate" +keywords:"records"');
+
+    expect(
+      buildCatalogSearchQuery({
+        place: 'United States, Illinois, Sangamon',
+        query: '"Vital records" index',
+        wiki: false,
+        limit: 10,
+      })
+    ).toBe('+place:"United States, Illinois, Sangamon" +keywords:"Vital records" +keywords:"index"');
+
+    expect(
+      buildCatalogSearchQuery({
+        query: '""   ',
+        wiki: false,
+        limit: 10,
+      })
+    ).toBe('');
+
+    const emptyUrl = new URL(buildCatalogRequestUrl({ wiki: false, limit: 5 }, 'production'));
+    expect(emptyUrl.searchParams.has('query')).toBe(false);
+    expect(emptyUrl.searchParams.get('count')).toBe('5');
+  });
+
+  it('detects MIME vs file extension mismatches on download in JSON and plain-text outputs', async () => {
+    expect(checkDownloadExtensionMismatch('application/pdf', '/tmp/memory.jpg')).toEqual({
+      extension_mismatch: true,
+      suggested_extension: '.pdf',
+    });
+    expect(checkDownloadExtensionMismatch('image/png; charset=binary', 'C:\\scans\\doc.JPG')).toEqual({
+      extension_mismatch: true,
+      suggested_extension: '.png',
+    });
+    expect(checkDownloadExtensionMismatch('image/jpeg', '/tmp/photo.jpeg')).toEqual({
+      extension_mismatch: false,
+      suggested_extension: null,
+    });
+    expect(checkDownloadExtensionMismatch('application/pdf', '/tmp/record.PDF')).toEqual({
+      extension_mismatch: false,
+      suggested_extension: null,
+    });
+    expect(checkDownloadExtensionMismatch('application/octet-stream', '/tmp/raw.jpg')).toEqual({
+      extension_mismatch: false,
+      suggested_extension: null,
+    });
+    expect(checkDownloadExtensionMismatch('application/pdf', '/tmp/noext')).toEqual({
+      extension_mismatch: false,
+      suggested_extension: null,
+    });
+    expect(checkDownloadExtensionMismatch('application/pdf', '/tmp/.hidden')).toEqual({
+      extension_mismatch: false,
+      suggested_extension: null,
+    });
+    expect(checkDownloadExtensionMismatch('constructor', '/tmp/foo.jpg')).toEqual({
+      extension_mismatch: false,
+      suggested_extension: null,
+    });
+
+    const tmpDir = makeTempDir('kinloom-fs-p15-dl-');
+    const env: NodeJS.ProcessEnv = { KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir };
+    saveSession(env, {
+      schema: 1,
+      mode: 'oauth',
+      env: 'production',
+      client_id: 'client-p15',
+      access_token: 'tok-p15-dl',
+      token_type: 'Bearer',
+      obtained_at: '2026-01-01T00:00:00Z',
+      expires_at: '2099-01-01T00:00:00Z',
+    });
+
+    const pdfBytes = Buffer.from('%PDF-1.4 synthetic pdf bytes');
+    const fetchHandler = (url: string): Response => {
+      if (url.includes('/platform/memories/memories/555111')) {
+        return new Response(
+          JSON.stringify({
+            sourceDescriptions: [
+              {
+                id: '555111',
+                about: 'https://sg30p0.familysearchcdn.org/service/memories/555111.pdf',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (url.includes('555111.pdf')) {
+        return new Response(pdfBytes, {
+          status: 200,
+          headers: { 'content-type': 'application/pdf' },
+        });
+      }
+      return new Response('Not Found', { status: 404 });
+    };
+
+    const jsonOutPath = path.join(tmpDir, 'wrong-ext.jpg');
+    const jsonCap = makeTestContext({ env, fetchHandler });
+    const jsonRes = await runFamilySearchCommand(
+      ['download', '555111', '--out', jsonOutPath, '--json'],
+      jsonCap.ctx
+    );
+    expect(jsonRes.exitCode, jsonCap.stderr.join('\n')).toBe(0);
+    expect(JSON.parse(jsonCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      content_type: 'application/pdf',
+      extension_mismatch: true,
+      suggested_extension: '.pdf',
+    });
+
+    const textOutPath = path.join(tmpDir, 'wrong-ext-plain.jpg');
+    const textCap = makeTestContext({ env, fetchHandler });
+    const textRes = await runFamilySearchCommand(['download', '555111', '--out', textOutPath], textCap.ctx);
+    expect(textRes.exitCode, textCap.stderr.join('\n')).toBe(0);
+    const plainOut = textCap.stdout.join('\n');
+    expect(plainOut).toContain(
+      "Warning: content type 'application/pdf' does not match output extension '.jpg'"
+    );
+    expect(plainOut).toContain('suggested extension: .pdf');
+
+    const matchingOutPath = path.join(tmpDir, 'right-ext.pdf');
+    const matchCap = makeTestContext({ env, fetchHandler });
+    const matchRes = await runFamilySearchCommand(
+      ['download', '555111', '--out', matchingOutPath],
+      matchCap.ctx
+    );
+    expect(matchRes.exitCode, matchCap.stderr.join('\n')).toBe(0);
+    expect(matchCap.stdout.join('\n')).not.toContain('Warning: content type');
+  });
+
+  it('exposes top-level event_type, event_date, and event_place on record matching search --scope records', async () => {
+    const censusRec = normalizeRecordResponse(
+      {
+        description: '#sd_p_1',
+        sourceDescriptions: [
+          {
+            id: 'sd_col',
+            resourceType: 'http://gedcomx.org/Collection',
+            titles: [{ value: 'United States Census, 1880' }],
+            coverage: [{ temporal: { original: '1880-1880' }, spatial: { original: 'United States' } }],
+          },
+          {
+            id: 'sd_p_1',
+            about: '#p_1',
+            titles: [{ value: 'John Smith, United States Census, 1880' }],
+          },
+        ],
+        persons: [
+          {
+            id: 'p_1',
+            principal: true,
+            names: [{ nameForms: [{ fullText: 'John Smith' }] }],
+            facts: [
+              {
+                type: 'http://gedcomx.org/Birth',
+                date: { original: '1845' },
+                place: { original: 'Illinois' },
+              },
+              {
+                type: 'http://gedcomx.org/Census',
+                date: { original: '1880' },
+                place: { original: 'Springfield, Sangamon, Illinois, United States' },
+              },
+            ],
+          },
+        ],
+      },
+      'ark:/61903/1:1:MXSYN-1880',
+      'https://www.familysearch.org/ark:/61903/1:1:MXSYN-1880',
+      'browser',
+      2026
+    );
+    expect(censusRec.event_type).toBe('Census');
+    expect(censusRec.event_date).toBe('1880');
+    expect(censusRec.event_place).toBe('Springfield, Sangamon, Illinois, United States');
+
+    // Relationship Marriage fact takes precedence over vital-only Birth fact and ignores collection-level coverage.
+    const marriageRec = normalizeRecordResponse(
+      {
+        description: '#sd_p_1',
+        sourceDescriptions: [
+          {
+            id: 'sd_col',
+            resourceType: 'http://gedcomx.org/Collection',
+            coverage: [{ temporal: { original: '1800-1950' }, spatial: { original: 'Illinois' } }],
+          },
+          {
+            id: 'sd_rec',
+            resourceType: 'http://gedcomx.org/Record',
+            coverage: [
+              {
+                recordType: 'http://gedcomx.org/Marriage',
+                temporal: { original: '1892' },
+                spatial: { original: 'Illinois' },
+              },
+            ],
+          },
+        ],
+        persons: [
+          {
+            id: 'p_1',
+            principal: true,
+            names: [{ nameForms: [{ fullText: 'Sidney Jones' }] }],
+            facts: [{ type: 'http://gedcomx.org/Birth', date: { original: '1868' } }],
+          },
+          {
+            id: 'p_2',
+            names: [{ nameForms: [{ fullText: 'Alex Garcia' }] }],
+          },
+        ],
+        relationships: [
+          {
+            type: 'http://gedcomx.org/Couple',
+            person1: { resourceId: 'p_1' },
+            person2: { resourceId: 'p_2' },
+            facts: [
+              {
+                type: 'http://gedcomx.org/Marriage',
+                date: { original: '14 Jun 1892' },
+                place: { original: 'Springfield, Sangamon, Illinois' },
+              },
+            ],
+          },
+        ],
+      },
+      'ark:/61903/1:1:MXSYN-1892',
+      'https://www.familysearch.org/ark:/61903/1:1:MXSYN-1892',
+      'oauth',
+      2026
+    );
+    expect(marriageRec.event_type).toBe('Marriage');
+    expect(marriageRec.event_date).toBe('14 Jun 1892');
+    expect(marriageRec.event_place).toBe('Springfield, Sangamon, Illinois');
+
+    // Fallback to record_fields when neither facts nor coverage carry the event, and fill missing place/date when types match.
+    expect(
+      extractRecordPrimaryEvent({
+        principal: null,
+        queriedPerson: null,
+        relationshipFacts: [],
+        sourceDescs: [],
+        recordFields: {
+          EVENT_TYPE: 'Death',
+          EVENT_DATE: '12 Mar 1914',
+          EVENT_PLACE: 'Springfield, Illinois',
+        },
+      })
+    ).toEqual({
+      event_type: 'Death',
+      event_date: '12 Mar 1914',
+      event_place: 'Springfield, Illinois',
+    });
+
+    expect(
+      extractRecordPrimaryEvent({
+        principal: {
+          id: 'p_1',
+          ark: null,
+          name: 'Sidney Jones',
+          role: 'principal',
+          gender: null,
+          facts: [{ type: 'Death', date: '12 Mar 1914', place: null, value: null }],
+          indexed_fields: {},
+        },
+        queriedPerson: null,
+        relationshipFacts: [],
+        sourceDescs: [],
+        recordFields: {
+          EVENT_TYPE: 'Death',
+          EVENT_PLACE: 'Springfield, Sangamon, Illinois',
+        },
+      })
+    ).toEqual({
+      event_type: 'Death',
+      event_date: '12 Mar 1914',
+      event_place: 'Springfield, Sangamon, Illinois',
+    });
+
+    // Queried person facts are used when principal has no facts; plain-text record output includes Event: line.
+    const tmpDir = makeTempDir('kinloom-fs-p15-rec-');
+    const env: NodeJS.ProcessEnv = { KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir };
+    saveSession(env, {
+      schema: 1,
+      mode: 'oauth',
+      env: 'production',
+      client_id: 'client-p15',
+      access_token: 'tok-p15-rec',
+      token_type: 'Bearer',
+      obtained_at: '2026-01-01T00:00:00Z',
+      expires_at: '2099-01-01T00:00:00Z',
+    });
+    const recCap = makeTestContext({
+      env,
+      fetchHandler: () =>
+        new Response(
+          JSON.stringify({
+            description: '#sd_p_2',
+            sourceDescriptions: [{ id: 'sd_p_2', about: '#p_2', titles: [{ value: 'Record Title' }] }],
+            persons: [
+              { id: 'p_1', principal: true, names: [{ nameForms: [{ fullText: 'Head Person' }] }] },
+              {
+                id: 'p_2',
+                names: [{ nameForms: [{ fullText: 'Queried Person' }] }],
+                facts: [
+                  {
+                    type: 'http://gedcomx.org/Census',
+                    date: { original: '1900' },
+                    place: { original: 'Springfield, Illinois' },
+                  },
+                ],
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        ),
+    });
+    const recRes = await runFamilySearchCommand(['record', 'ark:/61903/1:1:MXSYN-1900'], recCap.ctx);
+    expect(recRes.exitCode, recCap.stderr.join('\n')).toBe(0);
+    expect(recCap.stdout.join('\n')).toContain('Event: Census | 1900 | Springfield, Illinois');
   });
 });

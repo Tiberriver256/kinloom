@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { CliValidationError } from '../../../../errors.js';
 import {
   type CommandParseSpec,
@@ -35,6 +36,7 @@ import {
 } from './browserTransport.js';
 import {
   assertValidRecordsSearchParams,
+  checkDownloadExtensionMismatch,
   computeDossierPrivacyWarning,
   computeDossierSourceMemoryIds,
   parseArkOrUrl,
@@ -2073,7 +2075,7 @@ export async function runDownloadSubcommand(
             '  Viewable historical record image ARKs (ark:/61903/3:1:* or https://www.familysearch.org/ark:/61903/3:1:*), verified against FamilySearch accessControl rights; partner-restricted or non-downloadable scans fail cleanly with IMAGE_RESTRICTED or IMAGE_UNAVAILABLE.',
             '  DAS film frame locators (dgs:<DGS>.<FRAME>, e.g. dgs:007621645.007621645_00143 or shorthand dgs:7621645.143) or DAS APIDs (TH-...) returned by `kinloom familysearch film`, verified against FamilySearch DAS node metadata and HTTP access controls.',
             '  Pass --offset <±N> (for example, --offset 1 for a facing ledger page or --offset -1 for the preceding page) with a 3:1 image ARK to resolve and download an adjacent frame on the same film.',
-            '  JSON output (--json) includes resolved ark, dgs_number, and image_number when available from DAS metadata (null for memory downloads).',
+            '  JSON output (--json) includes resolved ark, dgs_number, image_number (null for memory downloads), extension_mismatch, and suggested_extension.',
           ],
         })
       ),
@@ -2105,6 +2107,7 @@ export async function runDownloadSubcommand(
 
   const downloaded = await transport.downloadMemory(target, offset !== undefined ? { offset } : undefined);
   atomicWriteFileSync(outputPath, downloaded.bytes);
+  const extensionCheck = checkDownloadExtensionMismatch(downloaded.contentType, outputPath);
   const result: FsDownloadResult = {
     ok: true,
     source_url: downloaded.sourceUrl,
@@ -2112,6 +2115,8 @@ export async function runDownloadSubcommand(
     bytes: downloaded.bytes.length,
     sha256: sha256Hex(downloaded.bytes),
     content_type: downloaded.contentType,
+    extension_mismatch: extensionCheck.extension_mismatch,
+    suggested_extension: extensionCheck.suggested_extension,
     ark: downloaded.ark,
     dgs_number: downloaded.dgsNumber,
     image_number: downloaded.imageNumber,
@@ -2124,11 +2129,15 @@ export async function runDownloadSubcommand(
   const dgsLine = result.dgs_number
     ? `\nDGS: ${result.dgs_number}${result.image_number !== null ? ` (image #${result.image_number})` : ''}`
     : '';
+  const mismatchLine =
+    result.extension_mismatch && result.suggested_extension
+      ? `\nWarning: content type '${result.content_type}' does not match output extension '${path.extname(result.output_path).toLowerCase()}' (suggested extension: ${result.suggested_extension}).`
+      : '';
   return {
     exitCode: 0,
     bytesOut: emitStdout(
       ctx.io,
-      `Downloaded ${result.bytes} bytes (${result.content_type}) to ${result.output_path}\nSHA-256: ${result.sha256}${dgsLine}`
+      `Downloaded ${result.bytes} bytes (${result.content_type}) to ${result.output_path}\nSHA-256: ${result.sha256}${dgsLine}${mismatchLine}`
     ),
   };
 }
@@ -2357,6 +2366,10 @@ function formatRecordLines(result: FsRecordResult): string[] {
         : (result.collection_id ?? result.collection_title);
     lines.push(`Collection: ${colLabel}`);
   }
+  const eventParts = [result.event_type, result.event_date, result.event_place].filter(Boolean);
+  if (eventParts.length > 0) {
+    lines.push(`Event: ${eventParts.join(' | ')}`);
+  }
   const filmParts = [
     result.fhl_film_number ? `FHL ${result.fhl_film_number}` : null,
     result.digital_film_number ? `DGS ${result.digital_film_number}` : null,
@@ -2417,7 +2430,7 @@ export async function runRecordSubcommand(
           options: RECORD_OPTIONS,
           notes: [
             'JSON output shapes (--json):',
-            '  Single target (1 arg): { ok: true, ark, record_ark, title, collection_id, collection_title, citation, principal, queried_person, persons, relationships, relationship_facts, record_fields, fhl_film_number, digital_film_number, image_number, privacy_warning, image_ark, image_url, url, transport }',
+            '  Single target (1 arg): { ok: true, ark, record_ark, title, collection_id, collection_title, event_type, event_date, event_place, citation, principal, queried_person, persons, relationships, relationship_facts, record_fields, fhl_film_number, digital_film_number, image_number, privacy_warning, image_ark, image_url, url, transport }',
             '  Batch mode (2..50 args): { ok, batch: true, requested, succeeded, failed, results: [{ target, ok: true, result } | { target, ok: false, error_code, message }] }',
           ],
         })

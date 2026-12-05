@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createRecordContext, type RecordCommandContext } from '../../runtime/types.js';
 import {
+  BRIDGE_ENV_START_TIMEOUT_MS_VAR,
   type BridgeServerHandle,
   buildBridgeSpawnArgs,
   callBridgeRpc,
@@ -12,6 +13,7 @@ import {
   createBridgeClientHandle,
   createFamilySearchCommand,
   DEFAULT_BRIDGE_IDLE_TIMEOUT_MS,
+  DEFAULT_BRIDGE_READY_TIMEOUT_MS,
   defaultHeadedBrowserFactory,
   ensureBridgeRunning,
   FAMILYSEARCH_LIVING_WARNING,
@@ -21,6 +23,8 @@ import {
   inspectBridgeStatus,
   isBridgeDisabled,
   loadSession,
+  MAX_ENV_BRIDGE_START_TIMEOUT_MS,
+  MIN_ENV_BRIDGE_START_TIMEOUT_MS,
   type PlaywrightHeadedModule,
   pingBridge,
   readBridgeMetadata,
@@ -31,6 +35,7 @@ import {
   resolveBridgeLockPath,
   resolveBridgeMetadataPath,
   resolveBridgeSocketPath,
+  resolveBridgeStartTimeoutMs,
   saveSession,
   startFamilySearchBridgeServer,
   stopRunningBridge,
@@ -816,6 +821,25 @@ describe('FamilySearch auto-closing CDP bridge daemon', () => {
       /KINLOOM_FAMILYSEARCH_BRIDGE_IDLE_MS/
     );
     expect(() => resolveBridgeIdleTimeoutMs({}, 5)).toThrow(/Invalid bridge idle timeout/);
+    // Startup handshake timeout defaults to 300s (5 minutes) and supports env override.
+    expect(DEFAULT_BRIDGE_READY_TIMEOUT_MS).toBe(300_000);
+    expect(resolveBridgeStartTimeoutMs({})).toBe(300_000);
+    expect(resolveBridgeStartTimeoutMs({ [BRIDGE_ENV_START_TIMEOUT_MS_VAR]: '120000' })).toBe(120_000);
+    expect(resolveBridgeStartTimeoutMs({ [BRIDGE_ENV_START_TIMEOUT_MS_VAR]: '120000' }, 250)).toBe(250);
+    expect(() => resolveBridgeStartTimeoutMs({ [BRIDGE_ENV_START_TIMEOUT_MS_VAR]: 'nope' })).toThrow(
+      new RegExp(BRIDGE_ENV_START_TIMEOUT_MS_VAR)
+    );
+    expect(() =>
+      resolveBridgeStartTimeoutMs({
+        [BRIDGE_ENV_START_TIMEOUT_MS_VAR]: String(MIN_ENV_BRIDGE_START_TIMEOUT_MS - 1),
+      })
+    ).toThrow(new RegExp(BRIDGE_ENV_START_TIMEOUT_MS_VAR));
+    expect(() =>
+      resolveBridgeStartTimeoutMs({
+        [BRIDGE_ENV_START_TIMEOUT_MS_VAR]: String(MAX_ENV_BRIDGE_START_TIMEOUT_MS + 1),
+      })
+    ).toThrow(new RegExp(BRIDGE_ENV_START_TIMEOUT_MS_VAR));
+    expect(() => resolveBridgeStartTimeoutMs({}, 5)).toThrow(/Invalid bridge start timeout/);
     expect(isBridgeDisabled({ KINLOOM_FAMILYSEARCH_NO_BRIDGE: '1' })).toBe(true);
     expect(isBridgeDisabled({})).toBe(false);
     expect(
@@ -1681,5 +1705,57 @@ describe('FamilySearch dossier subcommand', () => {
       errorCode: 'RATE_LIMITED',
       status: 429,
     });
+  });
+
+  it('defaults bridge startup handshake timeout to 300s and honors KINLOOM_FAMILYSEARCH_BRIDGE_START_TIMEOUT_MS', async () => {
+    const defaultCfg = makeTempDir('kl-fsb-start-default-');
+    const seenTimeouts: number[] = [];
+    const baseBrowser = createFakeBridgeBrowser();
+    const recordingFactory: HeadedBrowserFactory = async (opts) => {
+      seenTimeouts.push(opts.timeoutMs);
+      return baseBrowser.factory(opts);
+    };
+
+    const defaultSrv = await startFamilySearchBridgeServer({
+      env: makeIsolatedTestEnv({ KINLOOM_FAMILYSEARCH_CONFIG_DIR: defaultCfg }),
+      familySearchEnv: 'production',
+      cdpTarget: 'http://127.0.0.1:9222',
+      resolvedCdpUrl: 'http://127.0.0.1:9222',
+      browserFactory: recordingFactory,
+      idleTimeoutMs: 60_000,
+    });
+    activeServers.push(defaultSrv);
+    expect(seenTimeouts[0]).toBe(300_000);
+
+    const envCfg = makeTempDir('kl-fsb-start-env-');
+    const envWithOverride = makeIsolatedTestEnv({
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: envCfg,
+      [BRIDGE_ENV_START_TIMEOUT_MS_VAR]: '1200',
+    });
+    const envSrv = await startFamilySearchBridgeServer({
+      env: envWithOverride,
+      familySearchEnv: 'production',
+      cdpTarget: 'http://127.0.0.1:9222',
+      resolvedCdpUrl: 'http://127.0.0.1:9222',
+      browserFactory: recordingFactory,
+      idleTimeoutMs: 60_000,
+    });
+    activeServers.push(envSrv);
+    expect(seenTimeouts[1]).toBe(1_200);
+
+    const timeoutCfg = makeTempDir('kl-fsb-start-timeout-');
+    const timeoutEnv = makeIsolatedTestEnv({
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: timeoutCfg,
+      [BRIDGE_ENV_START_TIMEOUT_MS_VAR]: '1000',
+    });
+    await expect(
+      ensureBridgeRunning({
+        env: timeoutEnv,
+        familySearchEnv: 'production',
+        cdpTarget: 'http://127.0.0.1:9222',
+        pollIntervalMs: 25,
+        spawnDaemon: async () => ({ pid: 1 }),
+      })
+    ).rejects.toThrow(/Timed out after 1000ms waiting for the FamilySearch CDP bridge daemon/);
   });
 });
