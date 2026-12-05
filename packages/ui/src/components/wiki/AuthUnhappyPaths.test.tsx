@@ -579,9 +579,15 @@ describe('PrivateArchiveGate, SignInModal, and AuthStatusBanner unhappy-path rec
         <AuthStatusBanner />
       </ArchiveProvider>
     );
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 20));
-    });
+    const signInDeadline = Date.now() + 2000;
+    while (
+      !inviteViewerRender.container.querySelector('dialog[aria-label="Sign in to family archive"]') &&
+      Date.now() < signInDeadline
+    ) {
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 15));
+      });
+    }
     expect(window.location.search).toBe('');
     const dialog = inviteViewerRender.container.querySelector(
       'dialog[aria-label="Sign in to family archive"]'

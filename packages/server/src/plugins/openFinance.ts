@@ -333,7 +333,7 @@ const OPEN_FINANCE_DOCS = {
       id: 'visibility',
       heading: 'Visibility & Access',
       markdown:
-        'Control whether the Support & Finance page appears in site navigation and footer links from **Plugins & Integrations**. Only `admin` users can modify ledger entries.',
+        'Control whether the Support & Finance page appears in site navigation and footer links from **Plugins & Publishing**. Only `admin` users can modify ledger entries.',
     },
   ],
 } as const;

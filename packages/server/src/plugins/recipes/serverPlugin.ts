@@ -911,7 +911,7 @@ const RECIPES_SERVER_DOCS = {
       id: 'attribution-privacy',
       heading: 'Ancestor Attribution & Permissions',
       markdown:
-        'Recipes can be attributed to deceased ancestors in the archive. Configure editor/viewer permissions and photo upload limits under **Plugins & Integrations**.',
+        'Recipes can be attributed to deceased ancestors in the archive. Configure editor/viewer permissions and photo upload limits under **Plugins & Publishing**.',
     },
   ],
 } as const;

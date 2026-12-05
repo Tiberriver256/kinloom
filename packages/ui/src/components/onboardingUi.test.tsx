@@ -467,11 +467,14 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
     expect(guideBtn).toBeTruthy();
     await act(async () => {
       guideBtn?.click();
+      await new Promise((r) => setTimeout(r, 0));
     });
     expect(secondMount.container.querySelector('[role="menu"][aria-label="Guide and help"]')).toBeTruthy();
 
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    });
+    await act(async () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
     expect(secondMount.container.querySelector('[role="menu"][aria-label="Guide and help"]')).toBeNull();

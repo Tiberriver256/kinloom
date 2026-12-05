@@ -21,6 +21,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./gedcom-export": {
+      "types": "./dist/gedcom/export.d.ts",
+      "import": "./dist/gedcom/export.js"
+    },
     "./machines": {
       "types": "./dist/machines/index.d.ts",
       "import": "./dist/machines/index.js"
@@ -28,6 +32,10 @@
     "./schemas": {
       "types": "./dist/schemas/index.d.ts",
       "import": "./dist/schemas/index.js"
+    },
+    "./schemas/bundle-lazy": {
+      "types": "./dist/schemas/bundleLazy.d.ts",
+      "import": "./dist/schemas/bundleLazy.js"
     }
   },
   "files": [

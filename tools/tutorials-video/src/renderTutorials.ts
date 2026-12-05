@@ -141,8 +141,16 @@ export function parseCliArgs(argv: readonly string[]): RenderTutorialsCliOptions
  */
 export function extractCoreChapterStepMap(sourceText: string): ReadonlyMap<string, readonly string[]> {
   const map = new Map<string, string[]>();
-  const chapterSplit = sourceText.split('KinloomTutorialChapterSchema.parse(').slice(1);
-  for (const block of chapterSplit) {
+  const legacyBlocks = sourceText.split('KinloomTutorialChapterSchema.parse(').slice(1);
+  let chapterBlocks: string[];
+  if (legacyBlocks.length > 0) {
+    chapterBlocks = legacyBlocks;
+  } else {
+    const endIdx = sourceText.indexOf('export const CORE_TUTORIAL_CHAPTERS');
+    const arraySection = endIdx === -1 ? sourceText : sourceText.slice(0, endIdx);
+    chapterBlocks = arraySection.split(/\n {2}\{\n(?= {4}id:\s*')/).slice(1);
+  }
+  for (const block of chapterBlocks) {
     const chapterMatch = /\bid:\s*'([^']+)'/.exec(block);
     if (!chapterMatch) {
       continue;

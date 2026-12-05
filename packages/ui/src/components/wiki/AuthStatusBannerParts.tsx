@@ -1,9 +1,13 @@
 import type React from 'react';
-import { useLayoutEffect } from 'react';
+import { lazy, Suspense, useLayoutEffect } from 'react';
 import { cx } from '../../lib/cx.js';
 import type { AuthFeedback, AuthUrlError } from './authErrorCopy.js';
-import { SignInModal } from './SignInModal.js';
 import wikiAuthStyles from './WikiAuth.module.css';
+
+const LazySignInModal = lazy(async () => {
+  const module = await import('./SignInModal.js');
+  return { default: module.SignInModal };
+});
 
 export function readDismissedState(storageKey: string): boolean {
   try {
@@ -116,12 +120,16 @@ export const InviteViewerBanner: React.FC<InviteViewerBannerProps> = ({
           </button>
         </div>
       )}
-      <SignInModal
-        open={signInOpen}
-        inviteLabel={inviteLabel}
-        initialUrlError={urlAuthError}
-        onClose={onCloseSignIn}
-      />
+      {signInOpen && (
+        <Suspense fallback={null}>
+          <LazySignInModal
+            open={signInOpen}
+            inviteLabel={inviteLabel}
+            initialUrlError={urlAuthError}
+            onClose={onCloseSignIn}
+          />
+        </Suspense>
+      )}
     </>
   );
 };

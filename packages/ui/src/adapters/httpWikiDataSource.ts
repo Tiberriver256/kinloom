@@ -164,7 +164,7 @@ export class HttpWikiDataSource implements ArchiveDataSource {
     let bundle = tryValidateArchiveBundle(raw);
     if (bundle === null) {
       try {
-        const { ArchiveBundleSchema } = await import('@kinloom/core/schemas');
+        const { ArchiveBundleSchema } = await import('@kinloom/core/schemas/bundle-lazy');
         bundle = ArchiveBundleSchema.parse(raw);
       } catch (err) {
         throw new ApiClientError(
@@ -203,7 +203,7 @@ export class HttpWikiDataSource implements ArchiveDataSource {
       if (fast !== null) {
         return fast;
       }
-      const { ReadingsBundleSchema } = await import('@kinloom/core/schemas');
+      const { ReadingsBundleSchema } = await import('@kinloom/core/schemas/bundle-lazy');
       return ReadingsBundleSchema.parse(raw);
     } catch (err) {
       throw new ApiClientError(
@@ -254,7 +254,7 @@ export class HttpWikiDataSource implements ArchiveDataSource {
       return fast;
     }
     try {
-      const { MediaChecklistItemSchema } = await import('@kinloom/core/schemas');
+      const { MediaChecklistItemSchema } = await import('@kinloom/core/schemas/bundle-lazy');
       return raw.items.map((item) => MediaChecklistItemSchema.parse(item));
     } catch (err) {
       throw new ApiClientError(

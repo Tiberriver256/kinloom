@@ -656,98 +656,112 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
       };
     }
     const body = (await res.text()).trim();
-    const firstLine = body
+    const lines = body
       .split('\n')
       .map((line) => line.trim())
-      .find((line) => line.length > 0);
-    if (!firstLine) {
+      .filter((line) => line.length > 0);
+    if (lines.length === 0) {
       return { ok: false, detail: 'SLSA provenance bundle is empty.' };
     }
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(firstLine);
-      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-        return { ok: false, detail: 'SLSA provenance bundle is not a valid JSONL attestation.' };
-      }
-    } catch {
-      return { ok: false, detail: 'SLSA provenance bundle contains malformed JSON.' };
-    }
-
-    const record = parsed as Record<string, unknown>;
-    const dsseEnvelope = record['dsseEnvelope'];
-    const rawDssePayload =
-      typeof dsseEnvelope === 'object' &&
-      dsseEnvelope !== null &&
-      !Array.isArray(dsseEnvelope) &&
-      typeof (dsseEnvelope as Record<string, unknown>)['payload'] === 'string'
-        ? ((dsseEnvelope as Record<string, unknown>)['payload'] as string)
-        : typeof record['payload'] === 'string'
-          ? record['payload']
-          : null;
 
     const normalizedExpected = expectedSha256?.trim().toLowerCase() ?? null;
+    let lastFailureDetail: string | null = null;
 
-    if (rawDssePayload !== null) {
-      let decodedStatement: unknown;
+    for (const line of lines) {
+      let parsed: unknown;
       try {
-        const binary = atob(rawDssePayload);
-        const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
-        decodedStatement = JSON.parse(new TextDecoder().decode(bytes));
+        parsed = JSON.parse(line);
       } catch {
-        return { ok: false, detail: 'SLSA provenance DSSE payload could not be decoded.' };
+        lastFailureDetail = 'SLSA provenance bundle contains malformed JSON.';
+        continue;
       }
-      if (
-        typeof decodedStatement !== 'object' ||
-        decodedStatement === null ||
-        Array.isArray(decodedStatement)
-      ) {
-        return { ok: false, detail: 'SLSA provenance DSSE payload is not a valid in-toto statement.' };
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+        lastFailureDetail = 'SLSA provenance bundle is not a valid JSONL attestation.';
+        continue;
       }
-      if (normalizedExpected) {
-        const subjects = (decodedStatement as Record<string, unknown>)['subject'];
-        const hasMatchingDigest =
-          Array.isArray(subjects) &&
-          subjects.some((subj) => {
+
+      const record = parsed as Record<string, unknown>;
+      const dsseEnvelope = record['dsseEnvelope'];
+      const rawDssePayload =
+        typeof dsseEnvelope === 'object' &&
+        dsseEnvelope !== null &&
+        !Array.isArray(dsseEnvelope) &&
+        typeof (dsseEnvelope as Record<string, unknown>)['payload'] === 'string'
+          ? ((dsseEnvelope as Record<string, unknown>)['payload'] as string)
+          : typeof record['payload'] === 'string'
+            ? record['payload']
+            : null;
+
+      if (rawDssePayload !== null) {
+        let decodedStatement: unknown;
+        try {
+          const binary = atob(rawDssePayload);
+          const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
+          decodedStatement = JSON.parse(new TextDecoder().decode(bytes));
+        } catch {
+          lastFailureDetail = 'SLSA provenance DSSE payload could not be decoded.';
+          continue;
+        }
+        if (
+          typeof decodedStatement !== 'object' ||
+          decodedStatement === null ||
+          Array.isArray(decodedStatement)
+        ) {
+          lastFailureDetail = 'SLSA provenance DSSE payload is not a valid in-toto statement.';
+          continue;
+        }
+        if (normalizedExpected) {
+          const subjects = (decodedStatement as Record<string, unknown>)['subject'];
+          const hasMatchingDigest =
+            Array.isArray(subjects) &&
+            subjects.some((subj) => {
+              if (typeof subj !== 'object' || subj === null || Array.isArray(subj)) {
+                return false;
+              }
+              const digest = (subj as Record<string, unknown>)['digest'];
+              if (typeof digest !== 'object' || digest === null || Array.isArray(digest)) {
+                return false;
+              }
+              const sha = (digest as Record<string, unknown>)['sha256'];
+              return typeof sha === 'string' && sha.trim().toLowerCase() === normalizedExpected;
+            });
+          if (!hasMatchingDigest) {
+            lastFailureDetail =
+              'SLSA provenance DSSE attestation subject digest does not match Worker bundle SHA-256.';
+            continue;
+          }
+        }
+        return { ok: true, detail: 'SLSA provenance bundle verified.' };
+      }
+
+      if (normalizedExpected && Array.isArray(record['subject'])) {
+        const subjectDigests = record['subject']
+          .map((subj) => {
             if (typeof subj !== 'object' || subj === null || Array.isArray(subj)) {
-              return false;
+              return null;
             }
             const digest = (subj as Record<string, unknown>)['digest'];
             if (typeof digest !== 'object' || digest === null || Array.isArray(digest)) {
-              return false;
+              return null;
             }
             const sha = (digest as Record<string, unknown>)['sha256'];
-            return typeof sha === 'string' && sha.trim().toLowerCase() === normalizedExpected;
-          });
-        if (!hasMatchingDigest) {
-          return {
-            ok: false,
-            detail: 'SLSA provenance DSSE attestation subject digest does not match Worker bundle SHA-256.',
-          };
+            return typeof sha === 'string' ? sha.trim().toLowerCase() : null;
+          })
+          .filter((sha): sha is string => sha !== null);
+        if (subjectDigests.length > 0 && !subjectDigests.includes(normalizedExpected)) {
+          lastFailureDetail =
+            'SLSA provenance attestation subject digest does not match Worker bundle SHA-256.';
+          continue;
         }
       }
-    } else if (normalizedExpected && Array.isArray(record['subject'])) {
-      const subjectDigests = record['subject']
-        .map((subj) => {
-          if (typeof subj !== 'object' || subj === null || Array.isArray(subj)) {
-            return null;
-          }
-          const digest = (subj as Record<string, unknown>)['digest'];
-          if (typeof digest !== 'object' || digest === null || Array.isArray(digest)) {
-            return null;
-          }
-          const sha = (digest as Record<string, unknown>)['sha256'];
-          return typeof sha === 'string' ? sha.trim().toLowerCase() : null;
-        })
-        .filter((sha): sha is string => sha !== null);
-      if (subjectDigests.length > 0 && !subjectDigests.includes(normalizedExpected)) {
-        return {
-          ok: false,
-          detail: 'SLSA provenance attestation subject digest does not match Worker bundle SHA-256.',
-        };
-      }
+
+      return { ok: true, detail: 'SLSA provenance bundle verified.' };
     }
 
-    return { ok: true, detail: 'SLSA provenance bundle verified.' };
+    return {
+      ok: false,
+      detail: lastFailureDetail ?? 'SLSA provenance bundle contains no matching attestation.',
+    };
   }
 
   private async uploadSpaAssetsBundle(params: {

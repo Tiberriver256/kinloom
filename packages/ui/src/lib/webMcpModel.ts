@@ -279,12 +279,20 @@ export function resolveWebMcpRouteScope(pathname: string): {
 } {
   const clean = pathname.replace(/\/+$/, '') || '/';
   if (clean.startsWith('/person/')) {
-    const slug = decodeURIComponent(clean.slice('/person/'.length));
-    return slug ? { scope: 'person_detail', slug } : { scope: 'global' };
+    try {
+      const slug = decodeURIComponent(clean.slice('/person/'.length));
+      return slug ? { scope: 'person_detail', slug } : { scope: 'global' };
+    } catch {
+      return { scope: 'global' };
+    }
   }
   if (clean.startsWith('/place/')) {
-    const slug = decodeURIComponent(clean.slice('/place/'.length));
-    return slug ? { scope: 'place_detail', slug } : { scope: 'global' };
+    try {
+      const slug = decodeURIComponent(clean.slice('/place/'.length));
+      return slug ? { scope: 'place_detail', slug } : { scope: 'global' };
+    } catch {
+      return { scope: 'global' };
+    }
   }
   if (clean === '/tree') return { scope: 'tree' };
   if (clean === '/time') return { scope: 'time' };

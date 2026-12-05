@@ -1,9 +1,9 @@
-import { type ArchiveBundle, type KinloomTutorialChapter, KinloomTutorialChapterSchema } from '@kinloom/core';
+import type { ArchiveBundle, KinloomTutorialChapter } from '@kinloom/core';
 import type { CompiledKinloomTutorialChapter } from '../plugins/validatePlugins.js';
 import { pickFeaturedDossierPerson } from './onboardingModel.js';
 
 const RAW_CORE_TUTORIAL_CHAPTERS: readonly KinloomTutorialChapter[] = [
-  KinloomTutorialChapterSchema.parse({
+  {
     id: 'core-navigation-search',
     title: 'Navigating the Archive & Global Search',
     summary: 'Move across People, Places, Time, Family Tree, Migration Map, and instant Global Search.',
@@ -42,8 +42,8 @@ const RAW_CORE_TUTORIAL_CHAPTERS: readonly KinloomTutorialChapter[] = [
         ],
       },
     ],
-  }),
-  KinloomTutorialChapterSchema.parse({
+  },
+  {
     id: 'core-person-dossier',
     title: 'Reading Person Profiles, Citations & Audio',
     summary:
@@ -97,8 +97,8 @@ const RAW_CORE_TUTORIAL_CHAPTERS: readonly KinloomTutorialChapter[] = [
         ],
       },
     ],
-  }),
-  KinloomTutorialChapterSchema.parse({
+  },
+  {
     id: 'core-tree-pedigree',
     title: 'Exploring the Family Tree',
     summary: 'Switch between Chart View and List View, filter by branch, and spotlight direct lineage paths.',
@@ -135,8 +135,8 @@ const RAW_CORE_TUTORIAL_CHAPTERS: readonly KinloomTutorialChapter[] = [
         ],
       },
     ],
-  }),
-  KinloomTutorialChapterSchema.parse({
+  },
+  {
     id: 'core-map-timeline',
     title: 'Tracing the Migration Map & Time View',
     summary: 'Animate documented family migrations on the map and scrub historical years on the Time view.',
@@ -173,8 +173,8 @@ const RAW_CORE_TUTORIAL_CHAPTERS: readonly KinloomTutorialChapter[] = [
         ],
       },
     ],
-  }),
-  KinloomTutorialChapterSchema.parse({
+  },
+  {
     id: 'core-editing-records',
     title: 'Editing Records, Citations & Uploading Scans',
     summary:
@@ -226,8 +226,8 @@ const RAW_CORE_TUTORIAL_CHAPTERS: readonly KinloomTutorialChapter[] = [
         ],
       },
     ],
-  }),
-  KinloomTutorialChapterSchema.parse({
+  },
+  {
     id: 'core-admin-settings',
     title: 'Managing Members, Invites & Archive Settings',
     summary:
@@ -280,7 +280,7 @@ const RAW_CORE_TUTORIAL_CHAPTERS: readonly KinloomTutorialChapter[] = [
         ],
       },
     ],
-  }),
+  },
 ];
 
 export const CORE_TUTORIAL_CHAPTERS: readonly CompiledKinloomTutorialChapter[] =

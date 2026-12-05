@@ -503,9 +503,18 @@ describe('Wiki UI components and tree display polish helpers', () => {
     const signInBtn = [...inviteRender.container.querySelectorAll('button')].find((b) =>
       b.textContent?.includes('Sign in to edit')
     );
-    act(() => {
+    await act(async () => {
       signInBtn?.click();
     });
+    const signInDeadline = Date.now() + 2000;
+    while (
+      !inviteRender.container.querySelector('dialog[aria-label="Sign in to family archive"]') &&
+      Date.now() < signInDeadline
+    ) {
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 15));
+      });
+    }
     expect(
       inviteRender.container.querySelector('dialog[aria-label="Sign in to family archive"]')
     ).not.toBeNull();

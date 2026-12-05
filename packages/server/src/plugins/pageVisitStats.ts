@@ -506,7 +506,7 @@ const PAGE_VISIT_STATS_DOCS = {
       id: 'administration',
       heading: 'Configuration & Badges',
       markdown:
-        'Configure tracking status and public badge visibility under **Plugins & Integrations**. Pair with the Page Visit Stats UI plugin to display counters and admin analytics panels.',
+        'Configure tracking status and public badge visibility under **Plugins & Publishing**. Pair with the Page Visit Stats UI plugin to display counters and admin analytics panels.',
     },
   ],
 } as const;
