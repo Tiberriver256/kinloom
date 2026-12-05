@@ -743,8 +743,11 @@ describe('ocr native client', () => {
       const base = path.basename(args[0]!);
       try {
         if (base === 'page-02.png') {
-          // Simulate hung page that exceeds 0.05s timeout.
-          await new Promise((resolve) => setTimeout(resolve, 400).unref());
+          // Simulate a hung subprocess killed by Node execFile's timeout/killSignal before the
+          // worker slot is released, matching real subprocess cleanup under bounded concurrency.
+          const killAfterMs = Math.max(15, Math.floor((options?.timeout ?? 50) * 0.6));
+          await new Promise((resolve) => setTimeout(resolve, killAfterMs));
+          throw Object.assign(new Error('Command timed out'), { killed: true, signal: 'SIGKILL' });
         } else {
           await new Promise((resolve) => setTimeout(resolve, 10));
         }
