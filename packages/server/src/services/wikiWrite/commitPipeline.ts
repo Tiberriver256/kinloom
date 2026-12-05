@@ -19,6 +19,7 @@ import {
   type OptimisticConflictError,
   parseEntityPayload,
   type RevisionAuthor,
+  type RevisionBatchInput,
   type RevisionId,
   type RevisionLogStore,
   type RevisionRecord,
@@ -133,6 +134,7 @@ export class WikiCommitPipeline {
     batchId: BatchId | null;
     author: RevisionAuthor;
     operations: readonly AtomicMutationOp[];
+    batchMetadata?: RevisionBatchInput | undefined;
   }): Promise<{
     head_revision_id: RevisionId;
     revisions: readonly RevisionRecord[];
@@ -143,6 +145,7 @@ export class WikiCommitPipeline {
       author: params.author,
       nowIso: this.deps.clock.nowIso(),
       operations: params.operations,
+      ...(params.batchMetadata !== undefined ? { batchMetadata: params.batchMetadata } : {}),
     });
     if (result.kind === 'conflict') {
       throw new KinloomHttpError(

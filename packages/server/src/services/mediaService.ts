@@ -1,6 +1,7 @@
 import {
   assertMediaAllowedForPrivacy,
   buildEntityId,
+  type ChangeKind,
   type EntityReadStore,
   isEditSummaryValid,
   type KinloomSiteConfig,
@@ -204,6 +205,8 @@ export class MediaService {
     metadata: Record<string, unknown>;
     summary: string;
     hasPrimarySource?: boolean;
+    changeKind?: ChangeKind | undefined;
+    includeInDigest?: boolean | undefined;
     author: RevisionAuthor;
     onUploadRejected?: ((info: MediaUploadRejectionInfo) => void) | undefined;
   }): Promise<{
@@ -336,6 +339,8 @@ export class MediaService {
       data: toEntityPayload(parsedMedia),
       summary: params.summary.trim(),
       hasPrimarySource: params.hasPrimarySource ?? true,
+      changeKind: params.changeKind,
+      includeInDigest: params.includeInDigest,
       author: params.author,
     });
 

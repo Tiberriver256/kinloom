@@ -13,6 +13,7 @@ import {
   parseEntityPayload,
   type RawEvent,
   type RawPerson,
+  type RevisionBatchMeta,
   type RevisionId,
   type RevisionLogStore,
   type RevisionQuery,
@@ -189,12 +190,36 @@ export class BundleReadService {
   async listRevisions(query: RevisionQuery): Promise<{
     items: readonly RevisionRecord[];
     next_cursor: RevisionId | null;
+    batches: Record<string, RevisionBatchMeta>;
   }> {
     const limit = query.limit === undefined ? 50 : Math.min(200, Math.max(1, query.limit));
-    return this.repository.listRevisions({
+    const listed = await this.repository.listRevisions({
       ...query,
       limit,
     });
+
+    const batchIds: string[] = [];
+    const seen = new Set<string>();
+    for (const item of listed.items) {
+      if (item.batch_id && !seen.has(item.batch_id)) {
+        seen.add(item.batch_id);
+        batchIds.push(item.batch_id);
+      }
+    }
+
+    const batches: Record<string, RevisionBatchMeta> = {};
+    if (batchIds.length > 0 && this.repository.listRevisionBatchesByIds) {
+      const metaMap = await this.repository.listRevisionBatchesByIds(batchIds);
+      for (const [batchId, meta] of metaMap.entries()) {
+        batches[batchId] = meta;
+      }
+    }
+
+    return {
+      items: listed.items,
+      next_cursor: listed.next_cursor,
+      batches,
+    };
   }
 
   async exportYaml(params: {

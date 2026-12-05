@@ -13,13 +13,16 @@ import {
   type EntityReadStore,
   type EntityType,
   entityLookupCompositeKey,
+  inferLegacyBatchChangeKind,
   type KinloomSiteConfig,
+  type RevisionBatchInput,
   type RevisionId,
   type RevisionLogStore,
   type StoredEntityRecord,
 } from '@kinloom/core';
 import { KinloomHttpError } from '../../errors.js';
 import { compileBatchRevertOps, indexPrefetchedEvents } from './batchRevertCompiler.js';
+import { resolveHttpChangesetMetadata } from './changesetPolicy.js';
 import type { WikiCommitPipeline } from './commitPipeline.js';
 import {
   assertEditSummaryValid,
@@ -59,6 +62,15 @@ function isPlainPayloadObject(value: unknown): value is EntityPayload {
 
 function tryFastValidateBatchSubmission(raw: unknown): BatchSubmission | null {
   if (!isPlainPayloadObject(raw)) {
+    return null;
+  }
+  if (
+    raw['batch_group_id'] !== undefined ||
+    raw['change_kind'] !== undefined ||
+    raw['title'] !== undefined ||
+    raw['notes'] !== undefined ||
+    raw['include_in_digest'] !== undefined
+  ) {
     return null;
   }
   const batchId = raw['batch_id'];
@@ -220,13 +232,40 @@ async function resolveBatchExpectedParent(
 
 export async function compileBatchSubmissionOps(
   deps: BatchCompilerDeps,
-  submission: BatchSubmission
+  submission: BatchSubmission,
+  options?: { readonly changesetVersionHeader?: string | null | undefined }
 ): Promise<{
   batchId: BatchId;
   operations: AtomicMutationOp[];
+  batchMetadata: RevisionBatchInput;
+  deprecatedLegacy: boolean;
 }> {
   const parsed = tryFastValidateBatchSubmission(submission) ?? BatchSubmissionSchema.parse(submission);
   const batchId = asBatchId(parsed.batch_id);
+  const resolvedChangeset = resolveHttpChangesetMetadata({
+    summary: parsed.summary,
+    change_kind: parsed.change_kind,
+    title: parsed.title,
+    notes: parsed.notes,
+    include_in_digest: parsed.include_in_digest,
+    changesetVersionHeader: options?.changesetVersionHeader ?? null,
+    inferLegacyKind: () => inferLegacyBatchChangeKind(parsed.patches),
+  });
+  const batchMetadata: RevisionBatchInput = {
+    batch_group_id: parsed.batch_group_id ?? null,
+    change_kind: resolvedChangeset.change_kind,
+    title: resolvedChangeset.title,
+    notes: resolvedChangeset.notes,
+    include_in_digest: resolvedChangeset.include_in_digest,
+  };
+
+  if (deps.repository.listRevisionBatchesByIds) {
+    const existingBatches = await deps.repository.listRevisionBatchesByIds([batchId]);
+    if (existingBatches.has(batchId)) {
+      throw new KinloomHttpError(409, 'DUPLICATE_BATCH_ID', `Batch '${batchId}' has already been submitted.`);
+    }
+  }
+
   const nowIso = deps.clock.nowIso();
   const referenceYear = deps.clock.currentYear();
 
@@ -311,8 +350,7 @@ export async function compileBatchSubmissionOps(
     const key = entityLookupCompositeKey(entityType, entityId);
     const current = await getWorking(entityType, entityId);
     const alreadyMutatedInBatch = lockedInitialByKey.has(key);
-    const defaultSummary =
-      parsed.summary ?? (parsed.change_kind && parsed.title ? `${parsed.change_kind}: ${parsed.title}` : '');
+    const defaultSummary = resolvedChangeset.summary;
     const summary = (patch.summary ?? defaultSummary).trim();
     assertEditSummaryValid(summary);
 
@@ -358,6 +396,8 @@ export async function compileBatchSubmissionOps(
           expected_parent_revision_id: null,
           summary,
           has_primary_source: hasPrimarySource,
+          change_kind: resolvedChangeset.change_kind,
+          include_in_digest: resolvedChangeset.include_in_digest,
           before_json: null,
           after_json: validated.sanitized,
         });
@@ -429,6 +469,8 @@ export async function compileBatchSubmissionOps(
           expected_parent_revision_id: expectedParent,
           summary,
           has_primary_source: hasPrimarySource,
+          change_kind: resolvedChangeset.change_kind,
+          include_in_digest: resolvedChangeset.include_in_digest,
           before_json: previousData,
           after_json: validated.sanitized,
         });
@@ -483,6 +525,8 @@ export async function compileBatchSubmissionOps(
           expected_parent_revision_id: expectedParent,
           summary,
           has_primary_source: current.hasPrimarySource,
+          change_kind: resolvedChangeset.change_kind,
+          include_in_digest: resolvedChangeset.include_in_digest,
           before_json: previousData,
           after_json: null,
           soft_delete: true,
@@ -560,6 +604,8 @@ export async function compileBatchSubmissionOps(
           expected_parent_revision_id: expectedParent,
           summary,
           has_primary_source: current.hasPrimarySource,
+          change_kind: resolvedChangeset.change_kind,
+          include_in_digest: resolvedChangeset.include_in_digest,
           before_json: null,
           after_json: validated.sanitized,
           restore_deleted: true,
@@ -583,5 +629,10 @@ export async function compileBatchSubmissionOps(
     }
   }
 
-  return { batchId, operations };
+  return {
+    batchId,
+    operations,
+    batchMetadata,
+    deprecatedLegacy: resolvedChangeset.deprecatedLegacy,
+  };
 }

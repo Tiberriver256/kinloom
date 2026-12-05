@@ -3,6 +3,7 @@ import {
   asBatchId,
   asRevisionId,
   BatchSubmissionSchema,
+  ChangeKindSchema,
   EntityDeleteInputSchema,
   EntityRestoreInputSchema,
   EntityUpdateInputSchema,
@@ -13,6 +14,11 @@ import {
 } from '@kinloom/core';
 import { z } from 'zod';
 import type { BundleReadService } from '../../services/bundleReadService.js';
+import {
+  KINLOOM_CHANGESET_VERSION_HEADER,
+  KINLOOM_DEPRECATION_HEADER,
+  KINLOOM_LEGACY_DEPRECATION_VALUE,
+} from '../../services/wikiWrite/changesetPolicy.js';
 import type { WikiWriteService } from '../../services/wikiWriteService.js';
 import { KINLOOM_SERVER_VERSION } from '../../version.js';
 import { enforceCsrfOrigin, principalToRevisionAuthor, requireMinRole } from '../authMiddleware.js';
@@ -174,6 +180,8 @@ export function createWikiRouteHandler(deps: WikiRouteHandlerDeps): HttpRouteHan
             data: body.data,
             summary: body.summary,
             hasPrimarySource: body.has_primary_source,
+            changeKind: body.change_kind,
+            includeInDigest: body.include_in_digest,
             author: principalToRevisionAuthor(auth.principal),
           })
         );
@@ -210,6 +218,8 @@ export function createWikiRouteHandler(deps: WikiRouteHandlerDeps): HttpRouteHan
               merge: body.merge,
               summary: body.summary,
               hasPrimarySource: body.has_primary_source,
+              changeKind: body.change_kind,
+              includeInDigest: body.include_in_digest,
               author: principalToRevisionAuthor(auth.principal),
             })
           );
@@ -227,6 +237,8 @@ export function createWikiRouteHandler(deps: WikiRouteHandlerDeps): HttpRouteHan
               entityId,
               expectedParentRevisionId: asRevisionId(body.expected_parent_revision_id),
               summary: body.summary,
+              changeKind: body.change_kind,
+              includeInDigest: body.include_in_digest,
               author: principalToRevisionAuthor(auth.principal),
             })
           );
@@ -248,6 +260,8 @@ export function createWikiRouteHandler(deps: WikiRouteHandlerDeps): HttpRouteHan
             expectedParentRevisionId: asRevisionId(body.expected_parent_revision_id),
             data: body.data,
             summary: body.summary,
+            changeKind: body.change_kind,
+            includeInDigest: body.include_in_digest,
             author: principalToRevisionAuthor(auth.principal),
           })
         );
@@ -279,6 +293,18 @@ export function createWikiRouteHandler(deps: WikiRouteHandlerDeps): HttpRouteHan
       const authorTypeRaw = url.searchParams.get('author_type');
       if (authorTypeRaw) {
         query.author_type = AuthorTypeSchema.parse(authorTypeRaw);
+      }
+      const changeKindRaw = url.searchParams.get('change_kind') ?? url.searchParams.get('kind');
+      if (changeKindRaw) {
+        query.change_kind = ChangeKindSchema.parse(changeKindRaw);
+      }
+      const fromRaw = url.searchParams.get('from')?.trim();
+      if (fromRaw) {
+        query.from = fromRaw;
+      }
+      const toRaw = url.searchParams.get('to')?.trim();
+      if (toRaw) {
+        query.to = toRaw;
       }
       const cursorRaw = url.searchParams.get('cursor');
       if (cursorRaw) {
@@ -357,10 +383,16 @@ export function createWikiRouteHandler(deps: WikiRouteHandlerDeps): HttpRouteHan
         wikiWriteService.submitBatch({
           submission,
           author: principalToRevisionAuthor(auth.principal, submission.author_type),
+          changesetVersionHeader: request.headers.get(KINLOOM_CHANGESET_VERSION_HEADER),
         })
       );
       telemetry?.setBundleRevision(committed.head_revision_id);
-      return jsonResponse(committed, 201);
+      const { deprecatedLegacy, ...responseBody } = committed;
+      return jsonResponse(
+        responseBody,
+        201,
+        deprecatedLegacy ? { [KINLOOM_DEPRECATION_HEADER]: KINLOOM_LEGACY_DEPRECATION_VALUE } : undefined
+      );
     }
 
     if (
