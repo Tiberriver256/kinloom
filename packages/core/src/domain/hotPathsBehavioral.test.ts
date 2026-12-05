@@ -509,6 +509,43 @@ describe('Core Hot-Path Caching, Shallow-Clone Invalidation & Behavioral Invaria
     expect(buildExcerpt('Records show A B Smith lived in Hudsonville.', 'A  B', 12)).toContain('A B Smith');
   });
 
+  it('preserves exact top-K score ordering and deterministic tie-breaking on short prefixes', () => {
+    const fix = createFixture();
+    const extraPeople: RawPerson[] = Array.from({ length: 10 }, (_, idx) => ({
+      id: `p-tie-${idx}`,
+      slug: `stout-person-${idx}`,
+      full_name: idx < 3 ? 'Stout' : idx < 6 ? `Stout Alpha ${idx}` : `Middle Stout ${idx}`,
+      given_name: 'Stout',
+      surname: `Person${idx}`,
+      alt_names: [],
+      sex: 'U',
+      is_living: false,
+      lineage_group: 'stout',
+      birth_edtf: '1880',
+      death_edtf: '1950',
+      portrait_url: null,
+    }));
+    const { bundle } = compileArchive({
+      ...fix,
+      people: [...fix.people, ...extraPeople],
+      siteConfig: SITE_CONFIG,
+      mode: 'public',
+      generatedAt: '2026-06-01T00:00:00Z',
+    });
+    const placesById = new Map(bundle.places.map((p) => [p.id, p]));
+
+    expect(searchArchive({ query: 'stout', bundle, placesById, limitPerKind: 0 })).toEqual([]);
+
+    const limited = searchArchive({ query: 'stout', bundle, placesById, limitPerKind: 5 }).filter(
+      (r) => r.kind === 'person'
+    );
+    const unlimited = searchArchive({ query: 'stout', bundle, placesById, limitPerKind: 100 }).filter(
+      (r) => r.kind === 'person'
+    );
+    expect(limited).toEqual(unlimited.slice(0, 5));
+    expect(limited.map((r) => r.score)).toEqual([120, 120, 120, 105, 105]);
+  });
+
   it('computes kinship paths, cousin/in-law labels, life overlap, and invalidates WeakMap graph on shallow clone', () => {
     const fix = createFixture();
     const { bundle } = compileArchive({

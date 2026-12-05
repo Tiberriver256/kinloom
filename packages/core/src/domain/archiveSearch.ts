@@ -60,6 +60,11 @@ interface IndexedReadingPageEntry {
   readonly hay: string;
 }
 
+interface ScoredCandidate<T> {
+  readonly entry: T;
+  readonly score: number;
+}
+
 const TITLE_COLLATOR = new Intl.Collator();
 
 const bundleSearchCache = new WeakMap<
@@ -297,11 +302,11 @@ function matchesQuery(haystack: string, singleToken: string | undefined, tokens:
   return true;
 }
 
-function countNonOverlappingOccurrences(textLower: string, needle: string): number {
+function countNonOverlappingOccurrences(textLower: string, needle: string, maxCount: number): number {
   let count = 0;
   let pos = 0;
   const step = needle.length;
-  while (true) {
+  while (count < maxCount) {
     const idx = textLower.indexOf(needle, pos);
     if (idx === -1) {
       return count;
@@ -309,6 +314,43 @@ function countNonOverlappingOccurrences(textLower: string, needle: string): numb
     count += 1;
     pos = idx + step;
   }
+  return count;
+}
+
+/**
+ * Maintains a bounded top-K array in descending `score` order while preserving
+ * exact stable insertion order on equal scores.
+ */
+function insertTopK<T>(top: ScoredCandidate<T>[], entry: T, score: number, limit: number): number {
+  const len = top.length;
+  const tail = len === limit ? top[len - 1] : undefined;
+  if (tail !== undefined && score <= tail.score) {
+    return tail.score;
+  }
+  // Find rightmost insertion point so earlier equal-score entries remain ahead.
+  let pos = len;
+  while (pos > 0) {
+    const prev = top[pos - 1];
+    if (prev === undefined || prev.score >= score) {
+      break;
+    }
+    pos -= 1;
+  }
+  const candidate: ScoredCandidate<T> = { entry, score };
+  if (len < limit) {
+    top.splice(pos, 0, candidate);
+    const nextTail = top.length === limit ? top[limit - 1] : undefined;
+    return nextTail !== undefined ? nextTail.score : Number.NEGATIVE_INFINITY;
+  }
+  for (let i = limit - 1; i > pos; i -= 1) {
+    const prev = top[i - 1];
+    if (prev !== undefined) {
+      top[i] = prev;
+    }
+  }
+  top[pos] = candidate;
+  const nextTail = top[limit - 1];
+  return nextTail !== undefined ? nextTail.score : Number.NEGATIVE_INFINITY;
 }
 
 export function searchArchive(params: {
@@ -321,7 +363,7 @@ export function searchArchive(params: {
   const { query, bundle, placesById, readings, limitPerKind = 6 } = params;
   const trimmedQuery = query.trim().replace(/\s+/g, ' ');
   const q = trimmedQuery.toLowerCase();
-  if (!bundle || q.length < 2) {
+  if (!bundle || q.length < 2 || limitPerKind <= 0) {
     return [];
   }
 
@@ -330,78 +372,117 @@ export function searchArchive(params: {
   const singleToken = tokens.length === 1 ? tokens[0] : undefined;
   const index = getOrBuildBundleSearchIndex(bundle, placesById);
 
-  // 1. People
-  const peopleCandidates: { entry: IndexedPersonSearchEntry; score: number }[] = [];
+  // 1. People (discrete score buckets: 120, 105, 92, 70)
+  const peopleB120: IndexedPersonSearchEntry[] = [];
+  const peopleB105: IndexedPersonSearchEntry[] = [];
+  const peopleB92: IndexedPersonSearchEntry[] = [];
+  const peopleB70: IndexedPersonSearchEntry[] = [];
   for (const entry of index.peopleEntries) {
     if (!matchesQuery(entry.hay, singleToken, tokens)) {
       continue;
     }
-    let score = 70;
     if (entry.nameLower === q) {
-      score = 120;
+      peopleB120.push(entry);
+      if (peopleB120.length >= limitPerKind) {
+        break;
+      }
     } else if (entry.nameLower.startsWith(q)) {
-      score = 105;
+      if (peopleB120.length + peopleB105.length < limitPerKind) {
+        peopleB105.push(entry);
+      }
     } else if (entry.nameLower.includes(q)) {
-      score = 92;
+      if (peopleB120.length + peopleB105.length + peopleB92.length < limitPerKind) {
+        peopleB92.push(entry);
+      }
+    } else if (peopleB120.length + peopleB105.length + peopleB92.length + peopleB70.length < limitPerKind) {
+      peopleB70.push(entry);
     }
-    peopleCandidates.push({ entry, score });
   }
-  peopleCandidates.sort((a, b) => b.score - a.score);
-  const topPeople: ArchiveSearchResult[] = peopleCandidates
-    .slice(0, limitPerKind)
-    .map(({ entry: { person: p, primaryPlace: pl }, score }) => ({
-      id: `person:${p.id}`,
-      kind: 'person',
-      title: p.full_name,
-      subtitle: `${p.birth_year || '?'}–${p.death_year || (p.is_living ? 'Living' : '?')}${
-        pl ? ` · ${pl.full_name}` : ''
-      }`,
-      score,
-      route: `/person/${p.slug}`,
-    }));
+  const topPeople: ArchiveSearchResult[] = [];
+  const pushPersonBucket = (bucket: readonly IndexedPersonSearchEntry[], score: number) => {
+    for (const item of bucket) {
+      if (topPeople.length >= limitPerKind) {
+        break;
+      }
+      const { person: p, primaryPlace: pl } = item;
+      topPeople.push({
+        id: `person:${p.id}`,
+        kind: 'person',
+        title: p.full_name,
+        subtitle: `${p.birth_year || '?'}–${p.death_year || (p.is_living ? 'Living' : '?')}${
+          pl ? ` · ${pl.full_name}` : ''
+        }`,
+        score,
+        route: `/person/${p.slug}`,
+      });
+    }
+  };
+  pushPersonBucket(peopleB120, 120);
+  pushPersonBucket(peopleB105, 105);
+  pushPersonBucket(peopleB92, 92);
+  pushPersonBucket(peopleB70, 70);
 
-  // 2. Places
-  const placeCandidates: { entry: IndexedPlaceSearchEntry; score: number }[] = [];
+  // 2. Places (discrete score buckets: 110, 98, 82)
+  const placeB110: IndexedPlaceSearchEntry[] = [];
+  const placeB98: IndexedPlaceSearchEntry[] = [];
+  const placeB82: IndexedPlaceSearchEntry[] = [];
   for (const entry of index.placeEntries) {
     if (!matchesQuery(entry.hay, singleToken, tokens)) {
       continue;
     }
-    let score = 82;
     if (entry.nameLower === q) {
-      score = 110;
+      placeB110.push(entry);
+      if (placeB110.length >= limitPerKind) {
+        break;
+      }
     } else if (entry.nameLower.startsWith(q)) {
-      score = 98;
+      if (placeB110.length + placeB98.length < limitPerKind) {
+        placeB98.push(entry);
+      }
+    } else if (placeB110.length + placeB98.length + placeB82.length < limitPerKind) {
+      placeB82.push(entry);
     }
-    placeCandidates.push({ entry, score });
   }
-  placeCandidates.sort((a, b) => b.score - a.score);
-  const topPlaces: ArchiveSearchResult[] = placeCandidates
-    .slice(0, limitPerKind)
-    .map(({ entry: { place: pl }, score }) => ({
-      id: `place:${pl.id}`,
-      kind: 'place',
-      title: pl.full_name,
-      subtitle: `${pl.place_type.toUpperCase()} · ${pl.lat.toFixed(2)}°N, ${Math.abs(pl.lng).toFixed(2)}°${
-        pl.lng >= 0 ? 'E' : 'W'
-      }`,
-      score,
-      route: `/place/${pl.slug}`,
-    }));
+  const topPlaces: ArchiveSearchResult[] = [];
+  const pushPlaceBucket = (bucket: readonly IndexedPlaceSearchEntry[], score: number) => {
+    for (const item of bucket) {
+      if (topPlaces.length >= limitPerKind) {
+        break;
+      }
+      const { place: pl } = item;
+      topPlaces.push({
+        id: `place:${pl.id}`,
+        kind: 'place',
+        title: pl.full_name,
+        subtitle: `${pl.place_type.toUpperCase()} · ${pl.lat.toFixed(2)}°N, ${Math.abs(pl.lng).toFixed(2)}°${
+          pl.lng >= 0 ? 'E' : 'W'
+        }`,
+        score,
+        route: `/place/${pl.slug}`,
+      });
+    }
+  };
+  pushPlaceBucket(placeB110, 110);
+  pushPlaceBucket(placeB98, 98);
+  pushPlaceBucket(placeB82, 82);
 
-  // 3. Events
-  const eventCandidates: { entry: IndexedEventSearchEntry; score: number }[] = [];
+  // 3. Events (bounded top-K insertion preserving exact stable tie-breaking)
+  const eventCandidates: ScoredCandidate<IndexedEventSearchEntry>[] = [];
+  let minEventScore = Number.NEGATIVE_INFINITY;
   for (const entry of index.eventEntries) {
+    if (eventCandidates.length === limitPerKind && 94 + entry.sevBonus <= minEventScore) {
+      continue;
+    }
     if (!matchesQuery(entry.hay, singleToken, tokens)) {
       continue;
     }
-    const titleHit = entry.titleLower.includes(q);
-    eventCandidates.push({
-      entry,
-      score: (titleHit ? 94 : 76) + entry.sevBonus,
-    });
+    const score = (entry.titleLower.includes(q) ? 94 : 76) + entry.sevBonus;
+    if (eventCandidates.length === limitPerKind && score <= minEventScore) {
+      continue;
+    }
+    minEventScore = insertTopK(eventCandidates, entry, score, limitPerKind);
   }
-  eventCandidates.sort((a, b) => b.score - a.score);
-  const topEvents: ArchiveSearchResult[] = eventCandidates.slice(0, limitPerKind).map(({ entry, score }) => {
+  const topEvents: ArchiveSearchResult[] = eventCandidates.map(({ entry, score }) => {
     const { event: ev, place: pl, firstPerson } = entry;
     let route = '/';
     if (firstPerson) {
@@ -422,23 +503,27 @@ export function searchArchive(params: {
     };
   });
 
-  // 4. Primary Source Transcriptions
+  // 4. Primary Source Transcriptions (bounded top-K insertion, max score 94)
   let topReadings: ArchiveSearchResult[] = [];
   if (readings) {
     const readingEntries = getOrBuildReadingsIndex(readings);
-    const readingCandidates: { entry: IndexedReadingPageEntry; score: number }[] = [];
+    const readingCandidates: ScoredCandidate<IndexedReadingPageEntry>[] = [];
+    let minReadingScore = Number.NEGATIVE_INFINITY;
     for (const pg of readingEntries) {
+      if (readingCandidates.length === limitPerKind && minReadingScore >= 94) {
+        break;
+      }
       if (!matchesQuery(pg.hay, singleToken, tokens)) {
         continue;
       }
-      const exactCount = countNonOverlappingOccurrences(pg.textLower, q);
-      readingCandidates.push({
-        entry: pg,
-        score: 74 + Math.min(20, exactCount * 4),
-      });
+      const exactCount = countNonOverlappingOccurrences(pg.textLower, q, 5);
+      const score = 74 + Math.min(20, exactCount * 4);
+      if (readingCandidates.length === limitPerKind && score <= minReadingScore) {
+        continue;
+      }
+      minReadingScore = insertTopK(readingCandidates, pg, score, limitPerKind);
     }
-    readingCandidates.sort((a, b) => b.score - a.score);
-    topReadings = readingCandidates.slice(0, limitPerKind).map(({ entry, score }) => ({
+    topReadings = readingCandidates.map(({ entry, score }) => ({
       id: `reading:${entry.sourceId}:${entry.page}`,
       kind: 'reading',
       title: `${entry.docTitle} — ${entry.label}`,
