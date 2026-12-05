@@ -11,6 +11,8 @@ export * from './clock.js';
 export * from './compileArchive.js';
 // Shared Phase 3 Contracts & Port Interfaces
 export * from './contracts.js';
+// Pure Fail-Closed Weekly Digest Compiler & Living-Person Text Guard
+export * from './digest/compileWeeklyDigest.js';
 export * from './docs/builtinAdminDocs.js';
 export * from './domain/archiveSearch.js';
 export * from './domain/archiveStatus.js';
