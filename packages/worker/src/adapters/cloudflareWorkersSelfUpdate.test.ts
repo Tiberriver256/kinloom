@@ -11,9 +11,9 @@ import {
   type KinloomServerPlugin,
   MCP_SERVER_PLUGIN_ID,
   RECIPES_PLUGIN_ID,
-  WEEKLY_DIGEST_PLUGIN_ID,
   SiteUpdateService,
   signSessionToken,
+  WEEKLY_DIGEST_PLUGIN_ID,
 } from '@kinloom/server';
 import { createSyntheticSiteConfig } from '@kinloom/server/testing';
 import { Miniflare } from 'miniflare';

@@ -1040,9 +1040,7 @@ describe('EntityEditDrawer pronunciation editing and audio generation', () => {
     const oxfordPhonetic = secondRender.container.querySelector<HTMLInputElement>(
       'input[placeholder="e.g. MER-ser or LAY-den"]'
     );
-    const oxfordSummary = secondRender.container.querySelector<HTMLInputElement>(
-      '.wiki-record-change-input'
-    );
+    const oxfordSummary = secondRender.container.querySelector<HTMLInputElement>('.wiki-record-change-input');
     act(() => {
       setNativeInputValue(oxfordPhonetic!, '   ');
       setNativeInputValue(oxfordSummary!, 'Cleared phonetic pronunciation');
