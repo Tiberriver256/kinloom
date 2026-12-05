@@ -74,9 +74,15 @@ const RevisionRecordArraySchema = RevisionRecordSchema.array();
 // - On writes (`tryApplyMutationsFromMemo`), verified atomically by R2 conditional `put({ onlyIf: { etagMatches } })`.
 const storedBundleMemos = new WeakMap<R2Bucket, Map<string, StoredBundleMemo>>();
 
-// WeakMap caches for copy-on-write incremental JSON serialization + exact UTF-8 byte lengths.
-const collectionJsonCache = new WeakMap<object, SerializedWithBytes>();
-const itemJsonCache = new WeakMap<object, SerializedWithBytes>();
+interface SerializedCollectionEntry {
+  readonly json: string;
+  bytes: number | null;
+}
+
+// WeakMap cache for copy-on-write collection JSON serialization + lazy exact UTF-8 byte lengths.
+// Cold arrays fast-path directly to native JSON.stringify(arr) without per-item WeakMap churn,
+// while unchanged collections across COW mutations reuse cached JSON in O(1).
+const collectionJsonCache = new WeakMap<object, SerializedCollectionEntry>();
 
 export function utf8ByteLengthFast(str: string): number {
   const len = str.length;
@@ -112,39 +118,50 @@ function createBytesStream(bytes: Uint8Array): ReadableStream<Uint8Array> {
   });
 }
 
-function serializeArrayWithItemCache(arr: readonly unknown[]): SerializedWithBytes {
-  const cached = collectionJsonCache.get(arr);
+function serializeCollectionJson(val: object): string {
+  const cached = collectionJsonCache.get(val);
   if (cached !== undefined) {
-    return cached;
+    return cached.json;
   }
-  const len = arr.length;
-  if (len === 0) {
-    const empty: SerializedWithBytes = { json: '[]', bytes: 2 };
-    collectionJsonCache.set(arr, empty);
-    return empty;
-  }
-  const parts = new Array<string>(len);
-  let totalBytes = 2 + (len - 1); // '[' + commas + ']'
-  for (let i = 0; i < len; i += 1) {
-    const item = arr[i];
-    if (item !== null && typeof item === 'object') {
-      let itemEntry = itemJsonCache.get(item);
-      if (itemEntry === undefined) {
-        const json = JSON.stringify(item);
-        itemEntry = { json, bytes: utf8ByteLengthFast(json) };
-        itemJsonCache.set(item, itemEntry);
-      }
-      parts[i] = itemEntry.json;
-      totalBytes += itemEntry.bytes;
-    } else {
-      const json = item === undefined ? 'null' : JSON.stringify(item);
-      parts[i] = json;
-      totalBytes += utf8ByteLengthFast(json);
+  const json = JSON.stringify(val);
+  collectionJsonCache.set(val, { json, bytes: null });
+  return json;
+}
+
+function serializeCollectionWithBytes(val: object): SerializedWithBytes {
+  const cached = collectionJsonCache.get(val);
+  if (cached !== undefined) {
+    if (cached.bytes === null) {
+      cached.bytes = utf8ByteLengthFast(cached.json);
     }
+    return { json: cached.json, bytes: cached.bytes };
   }
-  const entry: SerializedWithBytes = { json: `[${parts.join(',')}]`, bytes: totalBytes };
-  collectionJsonCache.set(arr, entry);
-  return entry;
+  const json = JSON.stringify(val);
+  const bytes = utf8ByteLengthFast(json);
+  collectionJsonCache.set(val, { json, bytes });
+  return { json, bytes };
+}
+
+export function stringifyArchiveBundleJson(bundle: ArchiveBundle): string {
+  const entries = Object.entries(bundle);
+  const topParts: string[] = [];
+
+  for (const [k, val] of entries) {
+    if (val === undefined) {
+      continue;
+    }
+    let valJson: string;
+    if (k === 'meta') {
+      valJson = JSON.stringify(val);
+    } else if (val !== null && typeof val === 'object') {
+      valJson = serializeCollectionJson(val);
+    } else {
+      valJson = JSON.stringify(val);
+    }
+    topParts.push(`${JSON.stringify(k)}:${valJson}`);
+  }
+
+  return `{${topParts.join(',')}}`;
 }
 
 export function stringifyArchiveBundleWithBytes(bundle: ArchiveBundle): SerializedWithBytes {
@@ -160,17 +177,8 @@ export function stringifyArchiveBundleWithBytes(bundle: ArchiveBundle): Serializ
     if (k === 'meta') {
       const json = JSON.stringify(val);
       valEntry = { json, bytes: utf8ByteLengthFast(json) };
-    } else if (Array.isArray(val)) {
-      valEntry = serializeArrayWithItemCache(val);
     } else if (val !== null && typeof val === 'object') {
-      const cachedObj = collectionJsonCache.get(val);
-      if (cachedObj !== undefined) {
-        valEntry = cachedObj;
-      } else {
-        const json = JSON.stringify(val);
-        valEntry = { json, bytes: utf8ByteLengthFast(json) };
-        collectionJsonCache.set(val, valEntry);
-      }
+      valEntry = serializeCollectionWithBytes(val);
     } else {
       const json = JSON.stringify(val);
       valEntry = { json, bytes: utf8ByteLengthFast(json) };
@@ -187,13 +195,13 @@ export function stringifyArchiveBundleWithBytes(bundle: ArchiveBundle): Serializ
 }
 
 export function stringifyArchiveBundleFast(bundle: ArchiveBundle): string {
-  return stringifyArchiveBundleWithBytes(bundle).json;
+  return stringifyArchiveBundleJson(bundle);
 }
 
 function ensureMemoEncoded(memo: StoredBundleMemo): Uint8Array {
   if (memo.encoded === null) {
     if (memo.serialized === null) {
-      memo.serialized = stringifyArchiveBundleWithBytes(memo.bundle).json;
+      memo.serialized = stringifyArchiveBundleJson(memo.bundle);
     }
     memo.encoded = UTF8_ENCODER.encode(memo.serialized);
   }
@@ -697,6 +705,19 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
     const etag = `"r${headRevisionId}-${this.configHash}"`;
     const priorMemo = storedBundleMemos.get(this.bucket)?.get(this.memoKey);
 
+    // Check R2 head before writing .base so a stale isolate losing a race never clobbers an active fresher .base.
+    const initialHead = await this.bucket.head(this.key);
+    if (initialHead) {
+      const existingRev = parseRevisionMetadata(initialHead.customMetadata?.['revision']);
+      const sameConfig = initialHead.customMetadata?.['config_hash'] === this.configHash;
+      if (sameConfig && existingRev !== null && existingRev > headRevisionId) {
+        const fresher = await this.getCached(null);
+        if (fresher.status === 'hit') {
+          return fresher.object;
+        }
+      }
+    }
+
     let deltaBasePutEtag: string | null = null;
     let payloadToPut = serialized;
     let customMetadata: Record<string, string> = {
@@ -707,7 +728,19 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
     };
 
     if (byteLength >= this.deltaThresholdBytes) {
+      const existingBase = await this.bucket.head(this.baseKey);
+      if (existingBase) {
+        const existingBaseRev = parseRevisionMetadata(existingBase.customMetadata?.['revision']);
+        const sameBaseConfig = existingBase.customMetadata?.['config_hash'] === this.configHash;
+        if (sameBaseConfig && existingBaseRev !== null && existingBaseRev > headRevisionId) {
+          const fresher = await this.getCached(null);
+          if (fresher.status === 'hit' && fresher.object.revision_id >= headRevisionId) {
+            return fresher.object;
+          }
+        }
+      }
       const basePut = await this.bucket.put(this.baseKey, serialized, {
+        onlyIf: existingBase ? { etagMatches: existingBase.etag } : { etagDoesNotMatch: '*' },
         httpMetadata: {
           contentType: 'application/json; charset=utf-8',
         },
@@ -730,14 +763,21 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
           format: DELTA_FORMAT_V1,
           base_revision: String(headRevisionId),
         };
+      } else {
+        const fresher = await this.getCached(null);
+        if (fresher.status === 'hit' && fresher.object.revision_id >= headRevisionId) {
+          return fresher.object;
+        }
       }
     }
 
     for (let attempt = 0; attempt < MAX_R2_STORE_ATTEMPTS; attempt += 1) {
       let matchR2Etag: string | null = null;
-      if (attempt === 0 && priorMemo && priorMemo.revision < headRevisionId && priorMemo.r2Etag) {
+      if (attempt === 0 && initialHead !== null) {
+        matchR2Etag = initialHead.etag;
+      } else if (attempt === 0 && priorMemo && priorMemo.revision < headRevisionId && priorMemo.r2Etag) {
         matchR2Etag = priorMemo.r2Etag;
-      } else {
+      } else if (attempt > 0) {
         const existingHead = await this.bucket.head(this.key);
         if (existingHead) {
           const existingRev = parseRevisionMetadata(existingHead.customMetadata?.['revision']);

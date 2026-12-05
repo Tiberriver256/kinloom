@@ -9,6 +9,7 @@ import {
   FixedClock,
   getSessionCookieName,
   type KinloomServerPlugin,
+  MCP_SERVER_PLUGIN_ID,
   RECIPES_PLUGIN_ID,
   SiteUpdateService,
   signSessionToken,
@@ -879,7 +880,7 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
     expect(anonConfigJson.siteConfig.theme?.accent).toBe('#3B5998');
     expect(anonConfigJson.siteConfig.branches).toEqual([]);
     expect(anonConfigJson.authenticated).toBe(false);
-    expect(anonConfigJson.enabledServerPlugins).toEqual([RECIPES_PLUGIN_ID]);
+    expect(anonConfigJson.enabledServerPlugins).toEqual([RECIPES_PLUGIN_ID, MCP_SERVER_PLUGIN_ID]);
 
     // Authenticated user receives full siteConfig including branches
     await legacyUpgradeDb
@@ -2154,6 +2155,90 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
         })
       ).ok
     ).toBe(false);
+
+    // DSSE provenance payload verification: matching digest succeeds, mismatched or corrupt base64 rejected
+    const matchingDsseStatement = JSON.stringify({
+      _type: 'https://in-toto.io/Statement/v1',
+      predicateType: 'https://slsa.dev/provenance/v1',
+      subject: [{ name: 'kinloom-worker-v0.97.1.mjs', digest: { sha256: bundleSha } }],
+    });
+    const mismatchedDsseStatement = JSON.stringify({
+      _type: 'https://in-toto.io/Statement/v1',
+      predicateType: 'https://slsa.dev/provenance/v1',
+      subject: [{ name: 'kinloom-worker-v0.97.1.mjs', digest: { sha256: 'f'.repeat(64) } }],
+    });
+    const mismatchDsseBundle = JSON.stringify({
+      dsseEnvelope: {
+        payloadType: 'application/vnd.in-toto+json',
+        payload: Buffer.from(mismatchedDsseStatement, 'utf8').toString('base64'),
+      },
+    });
+    const mismatchRes = await makeAdapter(async (input) => {
+      if (String(input).endsWith('.intoto.jsonl')) return new Response(mismatchDsseBundle);
+      return new Response(SAMPLE_WORKER_BUNDLE);
+    }).applyRelease({ release: baseRelease, checkpoint: null });
+    expect(mismatchRes.ok).toBe(false);
+    expect(mismatchRes.detail).toContain('subject digest does not match');
+
+    const corruptDsseRes = await makeAdapter(async (input) => {
+      if (String(input).endsWith('.intoto.jsonl')) {
+        return new Response(JSON.stringify({ payload: '!!!not-valid-base64!!!' }));
+      }
+      return new Response(SAMPLE_WORKER_BUNDLE);
+    }).applyRelease({ release: baseRelease, checkpoint: null });
+    expect(corruptDsseRes.ok).toBe(false);
+    expect(corruptDsseRes.detail).toContain('DSSE payload could not be decoded');
+
+    const matchingDsseBundle = JSON.stringify({
+      dsseEnvelope: {
+        payloadType: 'application/vnd.in-toto+json',
+        payload: Buffer.from(matchingDsseStatement, 'utf8').toString('base64'),
+      },
+    });
+    const matchingDsseRes = await makeAdapter(async (input) => {
+      const u = String(input);
+      if (u.endsWith('.intoto.jsonl')) return new Response(matchingDsseBundle);
+      if (u.endsWith('.mjs')) return new Response(SAMPLE_WORKER_BUNDLE);
+      if (u.endsWith('/versions')) {
+        return new Response(JSON.stringify({ success: true, result: { id: 'ver_dsse_ok' } }));
+      }
+      if (u.endsWith('/deployments')) {
+        return new Response(JSON.stringify({ success: true, result: { id: 'dep_dsse_ok' } }));
+      }
+      return new Response('not found', { status: 404 });
+    }).applyRelease({ release: baseRelease, checkpoint: null });
+    expect(matchingDsseRes.ok).toBe(true);
+
+    // runMigrations records applied migrations into Wrangler d1_migrations ledger when present (idempotently)
+    await db
+      .prepare(
+        'CREATE TABLE IF NOT EXISTS d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TEXT NOT NULL)'
+      )
+      .run();
+    const ledgerMigAdapter = makeAdapter(
+      async () =>
+        new Response(
+          JSON.stringify({
+            version: '0.97.1',
+            tag: 'v0.97.1',
+            migrations: [{ name: '0011_ledger_smoke.sql', sha256: migSha, sql: ADDITIVE_MIGRATION_SQL }],
+          })
+        )
+    );
+    expect(
+      (await ledgerMigAdapter.runMigrations({ migrations: ['0011_ledger_smoke.sql'], release: baseRelease }))
+        .ok
+    ).toBe(true);
+    // Re-running ignores duplicates cleanly
+    expect(
+      (await ledgerMigAdapter.runMigrations({ migrations: ['0011_ledger_smoke.sql'], release: baseRelease }))
+        .ok
+    ).toBe(true);
+    const ledgerRows = await db
+      .prepare("SELECT name FROM d1_migrations WHERE name = '0011_ledger_smoke.sql'")
+      .all<{ name: string }>();
+    expect(ledgerRows.results).toHaveLength(1);
+    await db.prepare('DROP TABLE IF EXISTS d1_migrations').run();
     expect(
       (
         await makeAdapter(async (input) => {
@@ -2452,7 +2537,7 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
         enabledServerPlugins: string[];
       };
       expect(mfSiteCfgBody.siteConfig.site.title).toBe('Bundled Workerd Family Archive');
-      expect(mfSiteCfgBody.enabledServerPlugins).toEqual([RECIPES_PLUGIN_ID]);
+      expect(mfSiteCfgBody.enabledServerPlugins).toEqual([RECIPES_PLUGIN_ID, MCP_SERVER_PLUGIN_ID]);
 
       const manifestJson = JSON.parse(readFileSync(packaged.release_manifest, 'utf8')) as {
         worker_bundle: { filename: string; sha256: string };

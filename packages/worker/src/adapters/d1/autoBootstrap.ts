@@ -7,8 +7,10 @@ import {
 /**
  * Idempotent core D1 schema statements for zero-config first-boot provisioning
  * (used by 1-click "Deploy to Cloudflare" deployments before manual `kinloom migrate`).
+ * Mirrors canonical migrations `0001_initial.sql` through `0010_site_update_runtime.sql`.
  */
 export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
+  // 0001_initial.sql — core tables
   `CREATE TABLE IF NOT EXISTS entities (
     entity_type TEXT NOT NULL CHECK (entity_type IN ('person', 'event', 'place', 'source', 'media', 'narrative')),
     entity_id TEXT NOT NULL,
@@ -45,7 +47,8 @@ export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
     has_primary_source INTEGER NOT NULL,
     before_json TEXT,
     after_json TEXT,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    CHECK (action IN ('create', 'restore') OR parent_revision_id IS NOT NULL)
   )`,
   `CREATE TABLE IF NOT EXISTS users (
     email TEXT PRIMARY KEY,
@@ -92,6 +95,57 @@ export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
     edited_at TEXT,
     deleted_at TEXT
   )`,
+  `CREATE TABLE IF NOT EXISTS watchlists (
+    email TEXT NOT NULL,
+    entity_type TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (email, entity_type, entity_id)
+  )`,
+  // 0001_initial.sql — secondary indexes
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_entities_active_slug
+    ON entities (entity_type, slug)
+    WHERE slug IS NOT NULL AND deleted_at IS NULL`,
+  `CREATE INDEX IF NOT EXISTS idx_entities_active_type
+    ON entities (entity_type, entity_id)
+    WHERE deleted_at IS NULL`,
+  `CREATE INDEX IF NOT EXISTS idx_revisions_entity_history
+    ON revisions (entity_type, entity_id, revision_id DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_revisions_batch_lookup
+    ON revisions (batch_id, revision_id DESC)
+    WHERE batch_id IS NOT NULL`,
+  `CREATE INDEX IF NOT EXISTS idx_revisions_author_type_recent
+    ON revisions (author_type, revision_id DESC)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_kinship_active_edge
+    ON kinship_edges (from_person_id, to_person_id, relation)
+    WHERE deleted_at IS NULL`,
+  `CREATE INDEX IF NOT EXISTS idx_kinship_to_person
+    ON kinship_edges (to_person_id)
+    WHERE deleted_at IS NULL`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_tokens_hash
+    ON agent_tokens (token_hash)
+    WHERE revoked_at IS NULL`,
+  `CREATE INDEX IF NOT EXISTS idx_talk_comments_entity
+    ON talk_comments (entity_type, entity_id, comment_id ASC)
+    WHERE deleted_at IS NULL`,
+  `CREATE INDEX IF NOT EXISTS idx_magic_links_email_expires
+    ON magic_links (email, expires_at DESC)`,
+  // 0002_pronunciations.sql + 0003_pronunciation_provenance.sql
+  `CREATE TABLE IF NOT EXISTS pronunciation_lexicon (
+    term TEXT PRIMARY KEY,
+    phonetic TEXT,
+    ipa TEXT,
+    language TEXT,
+    audio_url TEXT,
+    note TEXT,
+    updated_by TEXT,
+    updated_at TEXT NOT NULL,
+    source_url TEXT,
+    source_label TEXT,
+    region TEXT,
+    variants_json TEXT
+  )`,
+  // 0004_plugin_settings.sql
   `CREATE TABLE IF NOT EXISTS plugin_settings (
     plugin_id TEXT PRIMARY KEY,
     values_json TEXT NOT NULL,
@@ -106,31 +160,67 @@ export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
     updated_at TEXT NOT NULL,
     PRIMARY KEY (plugin_id, field_key)
   )`,
-  `CREATE TABLE IF NOT EXISTS plugin_migrations (
-    namespace TEXT NOT NULL,
-    migration_name TEXT NOT NULL,
-    applied_at TEXT NOT NULL,
-    PRIMARY KEY (namespace, migration_name)
+  `CREATE INDEX IF NOT EXISTS idx_plugin_setting_secrets_plugin_id
+    ON plugin_setting_secrets (plugin_id)`,
+  // 0005_page_visit_stats.sql
+  `CREATE TABLE IF NOT EXISTS page_visit_daily (
+    route_key TEXT NOT NULL,
+    entity_kind TEXT NOT NULL,
+    entity_slug TEXT,
+    day_utc TEXT NOT NULL,
+    views INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (route_key, day_utc)
   )`,
+  `CREATE INDEX IF NOT EXISTS idx_page_visit_daily_day_utc
+    ON page_visit_daily (day_utc)`,
+  `CREATE INDEX IF NOT EXISTS idx_page_visit_daily_kind_day
+    ON page_visit_daily (entity_kind, day_utc)`,
+  `CREATE TABLE IF NOT EXISTS observability_cache_daily (
+    day_utc TEXT NOT NULL PRIMARY KEY,
+    hits INTEGER NOT NULL DEFAULT 0,
+    misses INTEGER NOT NULL DEFAULT 0,
+    not_modified INTEGER NOT NULL DEFAULT 0
+  )`,
+  // 0006_plugin_migrations.sql
+  `CREATE TABLE IF NOT EXISTS plugin_migrations (
+    plugin_id TEXT NOT NULL,
+    namespace TEXT NOT NULL,
+    version INTEGER NOT NULL CHECK (version >= 1),
+    migration_id TEXT NOT NULL,
+    checksum_sha256 TEXT NOT NULL,
+    applied_at TEXT NOT NULL,
+    PRIMARY KEY (plugin_id, version)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_plugin_migrations_namespace
+    ON plugin_migrations (namespace, version DESC)`,
+  // 0007_steward_reviews.sql
   `CREATE TABLE IF NOT EXISTS steward_reviews (
-    review_id TEXT PRIMARY KEY,
     target_kind TEXT NOT NULL CHECK (target_kind IN ('revision', 'batch')),
     target_id TEXT NOT NULL,
-    status TEXT NOT NULL CHECK (status IN ('reviewed', 'needs_follow_up')),
-    note TEXT,
-    reviewer_email TEXT NOT NULL,
+    reviewer_id TEXT NOT NULL,
     reviewer_name TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    UNIQUE (target_kind, target_id)
+    note TEXT,
+    reviewed_at TEXT NOT NULL,
+    PRIMARY KEY (target_kind, target_id)
   )`,
+  `CREATE INDEX IF NOT EXISTS idx_steward_reviews_reviewed_at
+    ON steward_reviews (reviewed_at DESC)`,
+  // 0008_user_onboarding.sql
   `CREATE TABLE IF NOT EXISTS user_onboarding_state (
-    user_email TEXT PRIMARY KEY,
-    completed_at TEXT,
-    dismissed_at TEXT,
-    last_step_id TEXT,
+    email TEXT PRIMARY KEY,
+    schema_version INTEGER NOT NULL DEFAULT 1,
+    checklist_visibility TEXT NOT NULL DEFAULT 'open'
+      CHECK (checklist_visibility IN ('open', 'collapsed', 'dismissed')),
+    first_login_pending INTEGER NOT NULL DEFAULT 0 CHECK (first_login_pending IN (0, 1)),
+    completed_step_ids_json TEXT NOT NULL DEFAULT '[]',
+    skipped_step_ids_json TEXT NOT NULL DEFAULT '[]',
+    completed_chapter_ids_json TEXT NOT NULL DEFAULT '[]',
+    tutorial_modal_dismissed_at TEXT,
+    checklist_dismissed_at TEXT,
+    last_seen_version TEXT,
     updated_at TEXT NOT NULL
   )`,
+  // 0009_site_updates.sql
   `CREATE TABLE IF NOT EXISTS site_update_policy (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     mode TEXT NOT NULL DEFAULT 'patch_only',
@@ -169,6 +259,11 @@ export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
     error_message TEXT,
     steps_json TEXT NOT NULL
   )`,
+  `CREATE INDEX IF NOT EXISTS idx_site_update_checkpoints_created_at
+    ON site_update_checkpoints (created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_site_update_runs_started_at
+    ON site_update_runs (started_at DESC)`,
+  // 0010_site_update_runtime.sql
   SITE_RUNTIME_CONFIG_DDL,
 ];
 

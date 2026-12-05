@@ -156,6 +156,21 @@ describe('D1SiteUpdateAdapter (Miniflare D1 + R2)', () => {
     const allRuns = await adapter.listRuns();
     expect(allRuns).toHaveLength(3);
     expect(allRuns.find((r) => r.run_id === 'upd_failed_auto')?.trigger_source).toBe('auto_policy');
+
+    // Two checkpoints created within the exact same second (FixedClock) get unique random-suffixed IDs
+    const cpA = await adapter.createCheckpoint({
+      fromVersion: '0.91.0',
+      targetVersion: '0.91.1',
+      createdBy: 'admin@example.com',
+    });
+    const cpB = await adapter.createCheckpoint({
+      fromVersion: '0.91.0',
+      targetVersion: '0.91.1',
+      createdBy: 'admin@example.com',
+    });
+    expect(cpA.checkpoint_id).not.toBe(cpB.checkpoint_id);
+    expect(cpA.checkpoint_id).toMatch(/^chk_20261129120000_[0-9a-f-]{6}$/);
+    expect(cpB.checkpoint_id).toMatch(/^chk_20261129120000_[0-9a-f-]{6}$/);
   });
 
   it('handles missing tables, non-OK feeds, major/unchanged releases, preflight without provenance, and rethrows unexpected DB errors', async () => {

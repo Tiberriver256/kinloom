@@ -12,6 +12,7 @@ import {
   type KinloomServerPlugin,
   type KinloomWorkerEnv,
   loadSiteRuntimeConfig,
+  MCP_SERVER_PLUGIN_ID,
   PRONUNCIATION_PLUGIN_ID,
   persistSiteRuntimeConfig,
   type R2Bucket,
@@ -131,7 +132,7 @@ describe('selfHostedEntry, runtimeConfigStore, and legacy D1 checkpoint fallback
     };
     expect(firstJson.siteConfig.site.title).toBe('Env Binding Override Archive');
     expect(firstJson.mode).toBe('public');
-    expect(firstJson.enabledServerPlugins).toEqual([RECIPES_PLUGIN_ID]);
+    expect(firstJson.enabledServerPlugins).toEqual([RECIPES_PLUGIN_ID, MCP_SERVER_PLUGIN_ID]);
 
     // Second request hits cached worker fingerprint + HEAD /api/health returns empty 200
     const headHealth = await selfHosted.fetch(
@@ -240,6 +241,68 @@ describe('selfHostedEntry, runtimeConfigStore, and legacy D1 checkpoint fallback
     };
     expect(fallbackJson.siteConfig.site.title).toBe('Mercer Family Archive');
     expect(fallbackJson.enabledServerPlugins).toEqual([...BUILTIN_SERVER_PLUGIN_IDS]);
+  });
+
+  it('prefers explicit KINLOOM_SITE_CONFIG_JSON plugins over stale D1 persistedPluginIds and mounts kinloom-mcp-server on legacy site_runtime_config upgrades', async () => {
+    const clock = new FixedClock('2026-12-04T04:00:00Z');
+    const selfHosted = createSelfHostedCloudflareWorker({
+      clock,
+      siteUpdateFetch: async () => new Response('not found', { status: 404 }),
+    });
+    const dbUpgrade = (await mf.getD1Database('DB_ENV_CFG')) as unknown as D1Database;
+
+    // Seed an older site_runtime_config predating kinloom-mcp-server
+    await persistSiteRuntimeConfig(
+      dbUpgrade,
+      {
+        siteConfig: parseKinloomConfig({
+          schemaVersion: 1,
+          site: { title: 'Legacy Upgraded Archive', familyName: 'Legacy', gedcomSourceName: 'LEGACY' },
+        }),
+        workerOptions: {
+          archiveMode: 'public',
+          enabledBuiltinPluginIds: [BOOK_PUBLISHING_PLUGIN_ID, RECIPES_PLUGIN_ID],
+        },
+        updatedAt: '2026-10-01T00:00:00Z',
+      },
+      { createTableIfMissing: true }
+    );
+
+    // 1) Booting from older site_runtime_config (no KINLOOM_SITE_CONFIG_JSON) mounts kinloom-mcp-server
+    const upgradedRes = await selfHosted.fetch(
+      new Request('https://legacy.archive.example/api/site-config'),
+      {
+        DB: dbUpgrade,
+        MEDIA_BUCKET: bucket,
+        SESSION_SECRET: 'self-hosted-test-session-secret-32chars',
+      }
+    );
+    expect(upgradedRes.status).toBe(200);
+    const upgradedJson = (await upgradedRes.json()) as { enabledServerPlugins: string[] };
+    expect(upgradedJson.enabledServerPlugins).toEqual([
+      BOOK_PUBLISHING_PLUGIN_ID,
+      RECIPES_PLUGIN_ID,
+      MCP_SERVER_PLUGIN_ID,
+    ]);
+
+    // 2) Explicit KINLOOM_SITE_CONFIG_JSON.plugins is NOT overridden by stale D1 persistedPluginIds
+    const explicitEnvRes = await selfHosted.fetch(
+      new Request('https://legacy.archive.example/api/site-config'),
+      {
+        DB: dbUpgrade,
+        MEDIA_BUCKET: bucket,
+        SESSION_SECRET: 'self-hosted-test-session-secret-32chars',
+        ARCHIVE_MODE: 'public',
+        KINLOOM_SITE_CONFIG_JSON: JSON.stringify({
+          schemaVersion: 1,
+          site: { title: 'Explicit Plugins Archive', familyName: 'Explicit', gedcomSourceName: 'EXPLICIT' },
+          plugins: ['pronunciation'],
+        }),
+      }
+    );
+    expect(explicitEnvRes.status).toBe(200);
+    const explicitEnvJson = (await explicitEnvRes.json()) as { enabledServerPlugins: string[] };
+    expect(explicitEnvJson.enabledServerPlugins).toEqual([PRONUNCIATION_PLUGIN_ID]);
   });
 
   it('persists, parses, and heals runtimeConfigStore edge cases cleanly', async () => {
