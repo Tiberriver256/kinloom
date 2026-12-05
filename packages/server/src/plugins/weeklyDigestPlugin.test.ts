@@ -445,6 +445,7 @@ describe('kinloom-weekly-digest server plugin (all 9 routes + lifecycle hooks)',
     // onUserDeleted scrubs subscriber row
     await h.plugin.onUserDeleted?.({
       email: 'member@archive.example.org',
+      deletedAt: h.clock.nowIso(),
     });
     expect(await h.store.getSubscriber('member@archive.example.org')).toBeNull();
   });
