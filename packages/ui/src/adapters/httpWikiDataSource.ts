@@ -20,6 +20,7 @@ import type {
   Pronunciation,
   PronunciationLexicon,
   ReadingsBundle,
+  RevisionBatchMeta,
   RevisionId,
   RevisionQuery,
   RevisionRecord,
@@ -409,6 +410,8 @@ export class HttpWikiDataSource implements ArchiveDataSource {
   async listRevisions(query: RevisionQuery = {}): Promise<{
     items: readonly RevisionRecord[];
     next_cursor: RevisionId | null;
+    total?: number;
+    batches?: Readonly<Record<string, RevisionBatchMeta>>;
   }> {
     const params = new URLSearchParams();
     if (query.entity_type) {
@@ -422,6 +425,15 @@ export class HttpWikiDataSource implements ArchiveDataSource {
     }
     if (query.author_type) {
       params.set('author_type', query.author_type);
+    }
+    if (query.change_kind) {
+      params.set('change_kind', query.change_kind);
+    }
+    if (query.from) {
+      params.set('from', query.from);
+    }
+    if (query.to) {
+      params.set('to', query.to);
     }
     if (query.cursor !== undefined) {
       params.set('cursor', String(query.cursor));

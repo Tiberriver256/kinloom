@@ -23,6 +23,7 @@ import type {
   AgentTokenScope,
   EntityPayload,
   EntityType,
+  RevisionBatchMeta,
   RevisionRecord,
   StewardReviewStamp,
   TalkComment,
@@ -245,6 +246,8 @@ export interface ArchiveDataSource {
   listRevisions?(query: RevisionQuery): Promise<{
     items: readonly RevisionRecord[];
     next_cursor: RevisionId | null;
+    total?: number;
+    batches?: Readonly<Record<string, RevisionBatchMeta>>;
   }>;
   revertRevision?(
     revisionId: RevisionId,

@@ -1,4 +1,10 @@
-import type { ArchiveBundle, ArchiveDataSource, RevisionId, RevisionRecord } from '@kinloom/core';
+import type {
+  ArchiveBundle,
+  ArchiveDataSource,
+  RevisionBatchMeta,
+  RevisionId,
+  RevisionRecord,
+} from '@kinloom/core';
 import { asBatchId, asRevisionId } from '@kinloom/core';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -7,15 +13,20 @@ import { detectDuplicateEventWarnings } from './fieldReportFormatter.js';
 import {
   type AuthorFilter,
   buildEntityLinkMap,
+  type ChangeKindFilter,
   groupRevisionsByBatch,
   isFeedGroupReviewed,
   type PendingRevertConfirm,
   parseAuthorFilterParam,
+  parseChangeKindFilterParam,
+  parseDateRangeParam,
+  parseHideMaintenanceParam,
   parseUnreviewedParam,
 } from './recentChangesViewModel.js';
 
 export interface UseRecentChangesFeedOptions {
   readonly initialRevisions?: readonly RevisionRecord[] | undefined;
+  readonly initialBatches?: Readonly<Record<string, RevisionBatchMeta>> | undefined;
   readonly bundle: ArchiveBundle | null;
   readonly dataSource: ArchiveDataSource;
   readonly reloadArchive: () => void;
@@ -23,6 +34,7 @@ export interface UseRecentChangesFeedOptions {
 
 export function useRecentChangesFeed({
   initialRevisions,
+  initialBatches,
   bundle,
   dataSource,
   reloadArchive,
@@ -34,7 +46,20 @@ export function useRecentChangesFeed({
   const [onlyUnreviewed, setOnlyUnreviewed] = useState<boolean>(() =>
     parseUnreviewedParam(searchParams.get('unreviewed'))
   );
+  const [changeKindFilter, setChangeKindFilter] = useState<ChangeKindFilter>(() =>
+    parseChangeKindFilterParam(searchParams.get('change_kind') ?? searchParams.get('kind'))
+  );
+  const [hideMaintenance, setHideMaintenance] = useState<boolean>(() =>
+    parseHideMaintenanceParam(searchParams.get('hide_chore'))
+  );
+  const [fromParam, setFromParam] = useState<string | null>(() =>
+    parseDateRangeParam(searchParams.get('from'))
+  );
+  const [toParam, setToParam] = useState<string | null>(() => parseDateRangeParam(searchParams.get('to')));
   const [revisions, setRevisions] = useState<readonly RevisionRecord[]>(initialRevisions ?? []);
+  const [batchesById, setBatchesById] = useState<Readonly<Record<string, RevisionBatchMeta>>>(
+    () => initialBatches ?? {}
+  );
   const [nextCursor, setNextCursor] = useState<RevisionId | null>(null);
   const [totalCount, setTotalCount] = useState<number | null>(null);
   const [loading, setLoading] = useState<boolean>(initialRevisions === undefined);
@@ -51,8 +76,18 @@ export function useRecentChangesFeed({
   useEffect(() => {
     const urlAuthor = parseAuthorFilterParam(searchParams.get('author'));
     const urlUnreviewed = parseUnreviewedParam(searchParams.get('unreviewed'));
+    const urlChangeKind = parseChangeKindFilterParam(
+      searchParams.get('change_kind') ?? searchParams.get('kind')
+    );
+    const urlHideMaintenance = parseHideMaintenanceParam(searchParams.get('hide_chore'));
+    const urlFrom = parseDateRangeParam(searchParams.get('from'));
+    const urlTo = parseDateRangeParam(searchParams.get('to'));
     setAuthorFilter((prev) => (prev === urlAuthor ? prev : urlAuthor));
     setOnlyUnreviewed((prev) => (prev === urlUnreviewed ? prev : urlUnreviewed));
+    setChangeKindFilter((prev) => (prev === urlChangeKind ? prev : urlChangeKind));
+    setHideMaintenance((prev) => (prev === urlHideMaintenance ? prev : urlHideMaintenance));
+    setFromParam((prev) => (prev === urlFrom ? prev : urlFrom));
+    setToParam((prev) => (prev === urlTo ? prev : urlTo));
   }, [searchParams]);
 
   const applyFilters = useCallback(
@@ -80,6 +115,81 @@ export function useRecentChangesFeed({
     [setSearchParams]
   );
 
+  const applyChangeKindFilter = useCallback(
+    (nextKind: ChangeKindFilter): void => {
+      setChangeKindFilter(nextKind);
+      if (nextKind === 'chore') {
+        setHideMaintenance(false);
+      }
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.delete('kind');
+          if (nextKind === 'all') {
+            next.delete('change_kind');
+          } else {
+            next.set('change_kind', nextKind);
+          }
+          if (nextKind === 'chore') {
+            next.delete('hide_chore');
+          }
+          return next;
+        },
+        { replace: true }
+      );
+    },
+    [setSearchParams]
+  );
+
+  const toggleHideMaintenance = useCallback((): void => {
+    setHideMaintenance((prevHide) => {
+      const nextHide = !prevHide;
+      if (nextHide && changeKindFilter === 'chore') {
+        setChangeKindFilter('all');
+      }
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (nextHide) {
+            next.set('hide_chore', '1');
+            if (prev.get('change_kind') === 'chore' || prev.get('kind') === 'chore') {
+              next.delete('change_kind');
+              next.delete('kind');
+            }
+          } else {
+            next.delete('hide_chore');
+          }
+          return next;
+        },
+        { replace: true }
+      );
+      return nextHide;
+    });
+  }, [changeKindFilter, setSearchParams]);
+
+  const resetAllFilters = useCallback((): void => {
+    setAuthorFilter('all');
+    setOnlyUnreviewed(false);
+    setChangeKindFilter('all');
+    setHideMaintenance(false);
+    setFromParam(null);
+    setToParam(null);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('author');
+        next.delete('unreviewed');
+        next.delete('change_kind');
+        next.delete('kind');
+        next.delete('hide_chore');
+        next.delete('from');
+        next.delete('to');
+        return next;
+      },
+      { replace: true }
+    );
+  }, [setSearchParams]);
+
   const entityLinkByKey = useMemo(() => buildEntityLinkMap(bundle), [bundle]);
 
   const loadFeed = useCallback(async (): Promise<void> => {
@@ -92,9 +202,13 @@ export function useRecentChangesFeed({
     try {
       const res = await dataSource.listRevisions({
         ...(authorFilter !== 'all' ? { author_type: authorFilter } : {}),
+        ...(changeKindFilter !== 'all' ? { change_kind: changeKindFilter } : {}),
+        ...(fromParam ? { from: fromParam } : {}),
+        ...(toParam ? { to: toParam } : {}),
         limit: 100,
       });
       setRevisions(res.items);
+      setBatchesById(res.batches ? { ...res.batches } : {});
       setNextCursor(res.next_cursor ?? null);
       const resTotal = 'total' in res && typeof res.total === 'number' ? res.total : null;
       setTotalCount(resTotal);
@@ -103,7 +217,7 @@ export function useRecentChangesFeed({
     } finally {
       setLoading(false);
     }
-  }, [dataSource, authorFilter]);
+  }, [dataSource, authorFilter, changeKindFilter, fromParam, toParam]);
 
   const handleLoadMore = useCallback(async (): Promise<void> => {
     if (!dataSource.listRevisions || nextCursor === null || loadingMore) {
@@ -114,6 +228,9 @@ export function useRecentChangesFeed({
     try {
       const res = await dataSource.listRevisions({
         ...(authorFilter !== 'all' ? { author_type: authorFilter } : {}),
+        ...(changeKindFilter !== 'all' ? { change_kind: changeKindFilter } : {}),
+        ...(fromParam ? { from: fromParam } : {}),
+        ...(toParam ? { to: toParam } : {}),
         limit: 100,
         cursor: nextCursor,
       });
@@ -122,6 +239,10 @@ export function useRecentChangesFeed({
         const appended = res.items.filter((item) => !seen.has(item.revision_id));
         return [...prev, ...appended];
       });
+      if (res.batches) {
+        const nextBatches = res.batches;
+        setBatchesById((prev) => ({ ...prev, ...nextBatches }));
+      }
       setNextCursor(res.next_cursor ?? null);
       if ('total' in res && typeof res.total === 'number') {
         setTotalCount(res.total);
@@ -131,7 +252,7 @@ export function useRecentChangesFeed({
     } finally {
       setLoadingMore(false);
     }
-  }, [dataSource, authorFilter, nextCursor, loadingMore]);
+  }, [dataSource, authorFilter, changeKindFilter, fromParam, toParam, nextCursor, loadingMore]);
 
   useEffect(() => {
     if (initialRevisions !== undefined) {
@@ -147,7 +268,24 @@ export function useRecentChangesFeed({
     return revisions.filter((r) => r.author_type === authorFilter);
   }, [revisions, authorFilter]);
 
-  const allGroupedFeed = useMemo(() => groupRevisionsByBatch(filteredRevisions), [filteredRevisions]);
+  const authorGroupedFeed = useMemo(
+    () => groupRevisionsByBatch(filteredRevisions, batchesById),
+    [filteredRevisions, batchesById]
+  );
+
+  const allGroupedFeed = useMemo(
+    () =>
+      authorGroupedFeed.filter((group) => {
+        if (changeKindFilter !== 'all' && group.changeKind !== changeKindFilter) {
+          return false;
+        }
+        if (hideMaintenance && group.changeKind === 'chore') {
+          return false;
+        }
+        return true;
+      }),
+    [authorGroupedFeed, changeKindFilter, hideMaintenance]
+  );
 
   const unreviewedGroupCount = useMemo(
     () => allGroupedFeed.filter((group) => !isFeedGroupReviewed(group)).length,
@@ -283,8 +421,16 @@ export function useRecentChangesFeed({
   return {
     authorFilter,
     onlyUnreviewed,
+    changeKindFilter,
+    hideMaintenance,
+    fromParam,
+    toParam,
     applyFilters,
+    applyChangeKindFilter,
+    toggleHideMaintenance,
+    resetAllFilters,
     revisions,
+    batchesById,
     nextCursor,
     totalCount,
     loading,

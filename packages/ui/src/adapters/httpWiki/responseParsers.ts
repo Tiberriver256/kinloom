@@ -18,6 +18,7 @@ import type {
   PronunciationLexicon,
   PublicAgentTokenRecord,
   RevisionAction,
+  RevisionBatchMeta,
   RevisionId,
   RevisionRecord,
   StewardReviewStamp,
@@ -35,6 +36,7 @@ import {
   PronunciationSchema,
   StewardReviewStampSchema,
 } from '@kinloom/core';
+import { CHANGE_KINDS, type ChangeKind } from '@kinloom/core/changesets';
 import { parseUserOnboardingStateValue } from '../../lib/onboardingModel.js';
 
 type JsonRecord = Record<string, unknown>;
@@ -50,6 +52,7 @@ const VALID_ENTITY_TYPES = new Set<string>([
 ]);
 const VALID_REVISION_ACTIONS = new Set<string>(['create', 'update', 'delete', 'restore', 'revert']);
 const VALID_AUTHOR_TYPES = new Set<string>(['human', 'agent', 'system_seed']);
+const VALID_CHANGE_KINDS = new Set<string>(CHANGE_KINDS);
 const VALID_AGENT_TOKEN_SCOPES = new Set<string>(['write_batch', 'read_backup']);
 const VALID_USER_ROLES = new Set<string>(['admin', 'editor']);
 
@@ -166,6 +169,22 @@ function parseRevisionLike(raw: unknown, label: string): RevisionRecord {
     author_type: authorType,
     summary: expectString(rec['summary'], `${label}.summary`),
     has_primary_source: expectBooleanOrBit(rec['has_primary_source'], `${label}.has_primary_source`),
+    ...(rec['change_kind'] !== undefined
+      ? {
+          change_kind:
+            rec['change_kind'] === null
+              ? null
+              : expectEnum<ChangeKind>(rec['change_kind'], VALID_CHANGE_KINDS, `${label}.change_kind`),
+        }
+      : {}),
+    ...(rec['include_in_digest'] !== undefined
+      ? {
+          include_in_digest:
+            rec['include_in_digest'] === null
+              ? null
+              : expectBooleanOrBit(rec['include_in_digest'], `${label}.include_in_digest`),
+        }
+      : {}),
     before_json: parseOptionalEntityPayload(beforeRaw, `${label}.before_json`),
     after_json: parseOptionalEntityPayload(afterRaw, `${label}.after_json`),
     created_at: expectNonEmptyString(rec['created_at'], `${label}.created_at`),
@@ -289,10 +308,35 @@ export function parseRevisionOnlyResponse(raw: unknown): {
   };
 }
 
+function parseRevisionBatchMeta(raw: unknown, label: string): RevisionBatchMeta {
+  const rec = expectRecord(raw, label);
+  const revisionCount = expectNumber(rec['revision_count'], `${label}.revision_count`);
+  if (!Number.isInteger(revisionCount) || revisionCount < 0) {
+    throw new Error(`Expected non-negative integer for ${label}.revision_count`);
+  }
+  return {
+    batch_id: expectNonEmptyString(rec['batch_id'], `${label}.batch_id`),
+    batch_group_id: expectNullableString(rec['batch_group_id'], `${label}.batch_group_id`),
+    change_kind: expectEnum<ChangeKind>(rec['change_kind'], VALID_CHANGE_KINDS, `${label}.change_kind`),
+    title: expectNonEmptyString(rec['title'], `${label}.title`),
+    notes: expectNullableString(rec['notes'], `${label}.notes`),
+    include_in_digest: expectBooleanOrBit(rec['include_in_digest'], `${label}.include_in_digest`),
+    revision_count: revisionCount,
+    author_id: expectNonEmptyString(rec['author_id'], `${label}.author_id`),
+    author_name: expectNonEmptyString(rec['author_name'], `${label}.author_name`),
+    author_type: expectEnum<AuthorType>(rec['author_type'], VALID_AUTHOR_TYPES, `${label}.author_type`),
+    reverted_at: expectNullableString(rec['reverted_at'], `${label}.reverted_at`),
+    updated_at: expectNullableString(rec['updated_at'], `${label}.updated_at`),
+    updated_by: expectNullableString(rec['updated_by'], `${label}.updated_by`),
+    created_at: expectNonEmptyString(rec['created_at'], `${label}.created_at`),
+  };
+}
+
 export function parseRevisionListResponse(raw: unknown): {
   items: readonly RevisionRecord[];
   next_cursor: RevisionId | null;
   total?: number;
+  batches?: Readonly<Record<string, RevisionBatchMeta>>;
 } {
   const obj = expectRecord(raw, 'revision list response');
   const items = expectArray(obj['items'], 'items').map((item, idx) =>
@@ -303,7 +347,20 @@ export function parseRevisionListResponse(raw: unknown): {
       ? null
       : asRevisionId(expectNumber(obj['next_cursor'], 'next_cursor'));
   const total = typeof obj['total'] === 'number' && Number.isFinite(obj['total']) ? obj['total'] : undefined;
-  return total !== undefined ? { items, next_cursor: nextCursor, total } : { items, next_cursor: nextCursor };
+  let batches: Record<string, RevisionBatchMeta> | undefined;
+  if (obj['batches'] !== undefined && obj['batches'] !== null) {
+    const rawBatches = expectRecord(obj['batches'], 'batches');
+    batches = {};
+    for (const [batchId, meta] of Object.entries(rawBatches)) {
+      batches[batchId] = parseRevisionBatchMeta(meta, `batches.${batchId}`);
+    }
+  }
+  return {
+    items,
+    next_cursor: nextCursor,
+    ...(total !== undefined ? { total } : {}),
+    ...(batches !== undefined ? { batches } : {}),
+  };
 }
 
 export function parseBatchRevertResponse(raw: unknown): {
