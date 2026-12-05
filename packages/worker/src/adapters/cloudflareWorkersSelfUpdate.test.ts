@@ -11,6 +11,7 @@ import {
   type KinloomServerPlugin,
   MCP_SERVER_PLUGIN_ID,
   RECIPES_PLUGIN_ID,
+  WEEKLY_DIGEST_PLUGIN_ID,
   SiteUpdateService,
   signSessionToken,
 } from '@kinloom/server';
@@ -880,7 +881,11 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
     expect(anonConfigJson.siteConfig.theme?.accent).toBe('#3B5998');
     expect(anonConfigJson.siteConfig.branches).toEqual([]);
     expect(anonConfigJson.authenticated).toBe(false);
-    expect(anonConfigJson.enabledServerPlugins).toEqual([RECIPES_PLUGIN_ID, MCP_SERVER_PLUGIN_ID]);
+    expect(anonConfigJson.enabledServerPlugins).toEqual([
+      RECIPES_PLUGIN_ID,
+      MCP_SERVER_PLUGIN_ID,
+      WEEKLY_DIGEST_PLUGIN_ID,
+    ]);
 
     // Authenticated user receives full siteConfig including branches
     await legacyUpgradeDb
@@ -2561,7 +2566,11 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
         enabledServerPlugins: string[];
       };
       expect(mfSiteCfgBody.siteConfig.site.title).toBe('Bundled Workerd Family Archive');
-      expect(mfSiteCfgBody.enabledServerPlugins).toEqual([RECIPES_PLUGIN_ID, MCP_SERVER_PLUGIN_ID]);
+      expect(mfSiteCfgBody.enabledServerPlugins).toEqual([
+        RECIPES_PLUGIN_ID,
+        MCP_SERVER_PLUGIN_ID,
+        WEEKLY_DIGEST_PLUGIN_ID,
+      ]);
 
       const manifestJson = JSON.parse(readFileSync(packaged.release_manifest, 'utf8')) as {
         worker_bundle: { filename: string; sha256: string };

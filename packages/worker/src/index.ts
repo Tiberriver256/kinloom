@@ -720,7 +720,11 @@ export function createCloudflareWorker(
         requestPathname = '';
       }
       const isSiteUpdateRoute = requestPathname.startsWith('/api/admin/updates');
-      if (pluginsWithMigrations.length > 0 && isPluginAccessOrActivationPath(requestPathname)) {
+      if (
+        options.autoBootstrapD1 &&
+        pluginsWithMigrations.length > 0 &&
+        isPluginAccessOrActivationPath(requestPathname)
+      ) {
         await ensurePluginMigrations(env.DB, pluginsWithMigrations, clock);
       }
 

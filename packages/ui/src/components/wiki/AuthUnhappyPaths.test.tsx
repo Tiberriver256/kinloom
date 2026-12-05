@@ -1014,6 +1014,18 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     }> = [];
     const zeroOracleDs: ArchiveDataSource = {
       ...makeAuthDataSource({ google: true, magicLink: true }),
+      getSession: async () => ({
+        session: { authenticated: false, principal_kind: 'anonymous' },
+        capabilities: {
+          canReadArchive: false,
+          canEdit: false,
+          canUploadMedia: false,
+          hasRevisionHistory: false,
+          hasTalk: false,
+          canManageSite: false,
+        },
+        authProviders: { google: true, magicLink: true },
+      }),
       loadArchive: bundleSpy,
       requestMagicLink: async (email, options) => {
         magicCalls.push({ email, options });

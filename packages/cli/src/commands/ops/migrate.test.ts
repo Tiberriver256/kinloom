@@ -189,6 +189,7 @@ function createFullyMigratedCoreState(): MockD1State {
   return {
     tables: new Set([
       'revisions',
+      'magic_links',
       'pronunciation_lexicon',
       'plugin_settings',
       'plugin_setting_secrets',
@@ -201,6 +202,7 @@ function createFullyMigratedCoreState(): MockD1State {
       'site_update_checkpoints',
       'site_update_runs',
       'site_runtime_config',
+      'revision_batches',
     ]),
     indexes: new Set([
       'idx_plugin_setting_secrets_plugin_id',
@@ -210,9 +212,17 @@ function createFullyMigratedCoreState(): MockD1State {
       'idx_steward_reviews_reviewed_at',
       'idx_site_update_checkpoints_created_at',
       'idx_site_update_runs_started_at',
+      'idx_revision_batches_created',
+      'idx_revision_batches_digest_window',
+      'idx_revision_batches_group',
+      'idx_revisions_standalone_created',
+      'idx_revisions_created_at',
+      'idx_revisions_reverted_target',
     ]),
     columnsByTable: new Map([
       ['pronunciation_lexicon', new Set(['source_url', 'source_label', 'region', 'variants_json'])],
+      ['revisions', new Set(['change_kind', 'include_in_digest'])],
+      ['magic_links', new Set(['next_path'])],
     ]),
     trackedMigrations: new Set(),
     pluginLedger: [],
@@ -236,6 +246,8 @@ describe('kinloom migrate', () => {
       '0008_user_onboarding.sql',
       '0009_site_updates.sql',
       '0010_site_update_runtime.sql',
+      '0011_revision_batches.sql',
+      '0012_magic_link_next_path.sql',
     ]);
     expect(migrations[0]!.requirements.isInitialSchema).toBe(true);
     expect(migrations[0]!.requirements.createdTables).toContain('revisions');
@@ -329,6 +341,8 @@ database_name = "example-toml-db" # archive database
       '0008_user_onboarding.sql',
       '0009_site_updates.sql',
       '0010_site_update_runtime.sql',
+      '0011_revision_batches.sql',
+      '0012_magic_link_next_path.sql',
     ]);
     expect(calls.every((c) => !c.args.includes('--file'))).toBe(true);
     expect(calls.every((c) => c.args.includes('--remote'))).toBe(true);
@@ -352,7 +366,7 @@ database_name = "example-toml-db" # archive database
     );
 
     const state: MockD1State = {
-      tables: new Set(['entities', 'revisions']),
+      tables: new Set(['entities', 'revisions', 'magic_links']),
       indexes: new Set(),
       columnsByTable: new Map(),
       trackedMigrations: new Set(),
@@ -380,6 +394,8 @@ database_name = "example-toml-db" # archive database
       '0008_user_onboarding.sql',
       '0009_site_updates.sql',
       '0010_site_update_runtime.sql',
+      '0011_revision_batches.sql',
+      '0012_magic_link_next_path.sql',
     ]);
     expect(first.applied.map((m) => [m.id, m.satisfiedBy])).toEqual([
       ['0001_initial.sql', 'schema'],
@@ -392,10 +408,12 @@ database_name = "example-toml-db" # archive database
       ['0008_user_onboarding.sql', 'applied_now'],
       ['0009_site_updates.sql', 'applied_now'],
       ['0010_site_update_runtime.sql', 'applied_now'],
+      ['0011_revision_batches.sql', 'applied_now'],
+      ['0012_magic_link_next_path.sql', 'applied_now'],
     ]);
 
     const fileExecs = calls.filter((c) => c.args.includes('--file'));
-    expect(fileExecs).toHaveLength(9);
+    expect(fileExecs).toHaveLength(11);
     expect(path.basename(fileExecs[0]!.args[fileExecs[0]!.args.indexOf('--file') + 1]!)).toBe(
       '0002_pronunciations.sql'
     );
@@ -430,7 +448,7 @@ database_name = "example-toml-db" # archive database
     expect(second.verified).toBe(true);
     expect(second.executed).toEqual([]);
     expect(second.pending).toEqual([]);
-    expect(second.applied).toHaveLength(10);
+    expect(second.applied).toHaveLength(12);
     const secondCalls = calls.slice(callCountBeforeSecond);
     expect(secondCalls.every((c) => !c.args.includes('--file'))).toBe(true);
   });
@@ -446,6 +464,7 @@ database_name = "example-toml-db" # archive database
     const state: MockD1State = {
       tables: new Set([
         'revisions',
+        'magic_links',
         'pronunciation_lexicon',
         'plugin_settings',
         'plugin_setting_secrets',
@@ -458,6 +477,7 @@ database_name = "example-toml-db" # archive database
         'site_update_checkpoints',
         'site_update_runs',
         'site_runtime_config',
+        'revision_batches',
       ]),
       indexes: new Set([
         'idx_plugin_setting_secrets_plugin_id',
@@ -467,9 +487,17 @@ database_name = "example-toml-db" # archive database
         'idx_steward_reviews_reviewed_at',
         'idx_site_update_checkpoints_created_at',
         'idx_site_update_runs_started_at',
+        'idx_revision_batches_created',
+        'idx_revision_batches_digest_window',
+        'idx_revision_batches_group',
+        'idx_revisions_standalone_created',
+        'idx_revisions_created_at',
+        'idx_revisions_reverted_target',
       ]),
       columnsByTable: new Map([
         ['pronunciation_lexicon', new Set(['term', 'phonetic', 'source_url', 'source_label'])],
+        ['revisions', new Set(['change_kind', 'include_in_digest'])],
+        ['magic_links', new Set(['next_path'])],
       ]),
       trackedMigrations: new Set(),
     };
@@ -598,6 +626,7 @@ database_name = "example-toml-db" # archive database
     const state: MockD1State = {
       tables: new Set([
         'revisions',
+        'magic_links',
         'pronunciation_lexicon',
         'plugin_settings',
         'plugin_setting_secrets',
@@ -609,6 +638,7 @@ database_name = "example-toml-db" # archive database
         'site_update_checkpoints',
         'site_update_runs',
         'site_runtime_config',
+        'revision_batches',
       ]),
       indexes: new Set([
         'idx_plugin_setting_secrets_plugin_id',
@@ -617,9 +647,17 @@ database_name = "example-toml-db" # archive database
         'idx_steward_reviews_reviewed_at',
         'idx_site_update_checkpoints_created_at',
         'idx_site_update_runs_started_at',
+        'idx_revision_batches_created',
+        'idx_revision_batches_digest_window',
+        'idx_revision_batches_group',
+        'idx_revisions_standalone_created',
+        'idx_revisions_created_at',
+        'idx_revisions_reverted_target',
       ]),
       columnsByTable: new Map([
         ['pronunciation_lexicon', new Set(['source_url', 'source_label', 'region', 'variants_json'])],
+        ['revisions', new Set(['change_kind', 'include_in_digest'])],
+        ['magic_links', new Set(['next_path'])],
       ]),
       trackedMigrations: new Set(),
       pluginLedger: [],
@@ -1033,7 +1071,7 @@ export const plugins = [createRecipesServerPlugin(), createBookPublishingServerP
       });
       expect(first.ok).toBe(true);
       expect(first.verified).toBe(true);
-      expect(first.executed).toHaveLength(10);
+      expect(first.executed).toHaveLength(12);
       expect(first.pluginExecuted).toEqual([
         'book_publishing/0001_book_publishing_initial',
         'recipes/0001_recipes_initial',
