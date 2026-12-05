@@ -63,12 +63,24 @@ function jsonRes(body: unknown, status = 200): Response {
   });
 }
 
-async function flushUi(ticks = 6): Promise<void> {
-  for (let i = 0; i < ticks; i += 1) {
+async function waitForText(
+  container: HTMLElement,
+  pattern: RegExp | string,
+  timeoutMs = 2000
+): Promise<string> {
+  const deadline = Date.now() + timeoutMs;
+  const matches = (text: string) =>
+    typeof pattern === 'string' ? text.includes(pattern) : pattern.test(text);
+  while (Date.now() < deadline) {
+    const text = container.textContent ?? '';
+    if (matches(text)) {
+      return text;
+    }
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      await new Promise((resolve) => setTimeout(resolve, 15));
     });
   }
+  return container.textContent ?? '';
 }
 
 describe('Private Archive Gate & capability-gated fetches (Issue #106)', () => {
@@ -124,9 +136,9 @@ describe('Private Archive Gate & capability-gated fetches (Issue #106)', () => {
         );
       });
 
-      await flushUi();
+      const gateText = await waitForText(container, /private family archive/i);
 
-      expect(container.textContent).toMatch(/private family archive/i);
+      expect(gateText).toMatch(/private family archive/i);
       expect(requestedUrls).toEqual(['/api/auth/me']);
       expect(requestedUrls.some((u) => u.includes('/api/bundle'))).toBe(false);
       expect(requestedUrls.some((u) => u.includes('/api/open-finance/summary'))).toBe(false);
@@ -191,9 +203,9 @@ describe('Private Archive Gate & capability-gated fetches (Issue #106)', () => {
         );
       });
 
-      await flushUi();
+      const archiveText = await waitForText(container, 'Henry Alder');
 
-      expect(container.textContent).toContain('Henry Alder');
+      expect(archiveText).toContain('Henry Alder');
       expect(requestedUrls).toContain('/api/auth/me');
       expect(requestedUrls).toContain('/api/bundle');
       expect(requestedUrls.some((u) => u.includes('readings.json'))).toBe(false);

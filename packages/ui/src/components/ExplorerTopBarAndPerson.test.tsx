@@ -106,6 +106,24 @@ function renderIntoDom(element: React.ReactElement): {
   };
 }
 
+async function waitForLazySelector(
+  parent: ParentNode,
+  selector: string,
+  timeoutMs = 2000
+): Promise<Element | null> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const found = parent.querySelector(selector);
+    if (found) {
+      return found;
+    }
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    });
+  }
+  return parent.querySelector(selector);
+}
+
 describe('ExplorerTopBar mobile & account menu behavior', () => {
   it('renders compact account pill with initials and Primary Sources item inside menu when signed in', () => {
     const bundle = buildTestBundle([]);
@@ -252,9 +270,10 @@ describe('ExplorerTopBar mobile & account menu behavior', () => {
     expect(menuSignInBtn).not.toBeNull();
     await act(async () => {
       menuSignInBtn?.click();
-      await Promise.resolve();
     });
-    expect(container.querySelector('dialog[aria-label="Sign in to family archive"]')).not.toBeNull();
+    expect(
+      await waitForLazySelector(container, 'dialog[aria-label="Sign in to family archive"]')
+    ).not.toBeNull();
 
     unmount();
     window.sessionStorage.clear();

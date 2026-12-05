@@ -13,6 +13,7 @@ import { z } from 'zod';
 import type { WebMcpHostAdapter, WebMcpRegisteredToolDefinition } from '../../browser/webMcpAdapter.js';
 import { type ArchiveCapabilities, ArchiveDataProvider } from '../../context/ArchiveDataContext.js';
 import { ArchiveUiProvider } from '../../context/ArchiveUiContext.js';
+import { resolveWebMcpRouteScope } from '../../lib/webMcpModel.js';
 import { KinloomPluginProvider } from '../PluginContext.js';
 import type { KinloomUiPlugin } from '../types.js';
 import { WebMcpAdminPanel } from './WebMcpAdminPanel.js';
@@ -672,5 +673,12 @@ describe('WebMCP all 11 tool handlers, privacy walls, route scoping, abort & rat
       ok: false,
       error: 'RATE_LIMITED',
     });
+  });
+
+  it('guards malformed percent-encoding in resolveWebMcpRouteScope without throwing URIError', () => {
+    expect(() => resolveWebMcpRouteScope('/person/%E0%A4%A')).not.toThrow();
+    expect(resolveWebMcpRouteScope('/person/%E0%A4%A')).toEqual({ scope: 'global' });
+    expect(() => resolveWebMcpRouteScope('/place/%ZZ')).not.toThrow();
+    expect(resolveWebMcpRouteScope('/place/%ZZ')).toEqual({ scope: 'global' });
   });
 });
