@@ -19,6 +19,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom Core',
     entries: [
       {
+        version: '0.117.2',
+        date: '2026-12-05',
+        summary: 'Kinloom v0.117.2 release.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated module for Kinloom v0.117.2.',
+          },
+        ],
+      },
+      {
         version: '0.117.1',
         date: '2026-12-05',
         summary: 'Kinloom v0.117.1 release.',
@@ -1232,6 +1243,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/server',
     name: 'Kinloom Server',
     entries: [
+      {
+        version: '0.117.2',
+        date: '2026-12-05',
+        summary: 'Kinloom v0.117.2 release.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated module for Kinloom v0.117.2.',
+          },
+        ],
+      },
       {
         version: '0.117.1',
         date: '2026-12-05',
@@ -2454,6 +2476,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom Cloudflare Worker',
     entries: [
       {
+        version: '0.117.2',
+        date: '2026-12-05',
+        summary: 'Kinloom v0.117.2 release.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated module for Kinloom v0.117.2.',
+          },
+        ],
+      },
+      {
         version: '0.117.1',
         date: '2026-12-05',
         summary: 'Kinloom v0.117.1 release.',
@@ -3663,6 +3696,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/ui',
     name: 'Kinloom UI',
     entries: [
+      {
+        version: '0.117.2',
+        date: '2026-12-05',
+        summary: 'Kinloom v0.117.2 release.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated module for Kinloom v0.117.2.',
+          },
+        ],
+      },
       {
         version: '0.117.1',
         date: '2026-12-05',
@@ -4887,6 +4931,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom CLI',
     entries: [
       {
+        version: '0.117.2',
+        date: '2026-12-05',
+        summary: 'Kinloom v0.117.2 release.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated module for Kinloom v0.117.2.',
+          },
+        ],
+      },
+      {
         version: '0.117.1',
         date: '2026-12-05',
         summary: 'Kinloom v0.117.1 release.',
@@ -6091,6 +6146,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/tokens',
     name: 'Kinloom Design Tokens',
     entries: [
+      {
+        version: '0.117.2',
+        date: '2026-12-05',
+        summary: 'Kinloom v0.117.2 release.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated module for Kinloom v0.117.2.',
+          },
+        ],
+      },
       {
         version: '0.117.1',
         date: '2026-12-05',
