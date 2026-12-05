@@ -5,6 +5,7 @@ import {
   type BatchId,
   type BatchSubmission,
   type BundleCache,
+  type ChangeKind,
   type Clock,
   type EntityPayload,
   type EntityReadStore,
@@ -24,6 +25,7 @@ import {
 } from '@kinloom/core';
 import { KinloomHttpError } from '../errors.js';
 import { compileBatchRevertOps, compileBatchSubmissionOps } from './wikiWrite/batchCompiler.js';
+import { resolveStandaloneEntityChangeset } from './wikiWrite/changesetPolicy.js';
 import { WikiCommitPipeline } from './wikiWrite/commitPipeline.js';
 import {
   assertEditSummaryValid,
@@ -88,6 +90,8 @@ export class WikiWriteService {
     data: EntityPayload;
     summary: string;
     hasPrimarySource: boolean;
+    changeKind?: ChangeKind | undefined;
+    includeInDigest?: boolean | undefined;
     author: RevisionAuthor;
   }): Promise<{ entity: EntityPayload; revision: RevisionRecord; etag: string }> {
     assertEditSummaryValid(params.summary);
@@ -129,6 +133,12 @@ export class WikiWriteService {
       }
     );
 
+    const changeset = resolveStandaloneEntityChangeset(
+      params.entityType,
+      'create',
+      params.changeKind,
+      params.includeInDigest
+    );
     const op: AtomicMutationOp = {
       entity_type: params.entityType,
       entity_id: entityId,
@@ -137,6 +147,8 @@ export class WikiWriteService {
       expected_parent_revision_id: null,
       summary: params.summary.trim(),
       has_primary_source: params.hasPrimarySource,
+      change_kind: changeset.change_kind,
+      include_in_digest: changeset.include_in_digest,
       before_json: null,
       after_json: sanitized,
     };
@@ -162,6 +174,8 @@ export class WikiWriteService {
     merge?: boolean | undefined;
     summary: string;
     hasPrimarySource: boolean;
+    changeKind?: ChangeKind | undefined;
+    includeInDigest?: boolean | undefined;
     author: RevisionAuthor;
   }): Promise<{ entity: EntityPayload; revision: RevisionRecord; etag: string }> {
     assertEditSummaryValid(params.summary);
@@ -217,6 +231,12 @@ export class WikiWriteService {
       }
     );
 
+    const changeset = resolveStandaloneEntityChangeset(
+      params.entityType,
+      'update',
+      params.changeKind,
+      params.includeInDigest
+    );
     const op: AtomicMutationOp = {
       entity_type: params.entityType,
       entity_id: params.entityId,
@@ -225,6 +245,8 @@ export class WikiWriteService {
       expected_parent_revision_id: params.expectedParentRevisionId,
       summary: params.summary.trim(),
       has_primary_source: params.hasPrimarySource,
+      change_kind: changeset.change_kind,
+      include_in_digest: changeset.include_in_digest,
       before_json: existingPayload,
       after_json: sanitized,
     };
@@ -247,6 +269,8 @@ export class WikiWriteService {
     entityId: string;
     expectedParentRevisionId: RevisionId;
     summary: string;
+    changeKind?: ChangeKind | undefined;
+    includeInDigest?: boolean | undefined;
     author: RevisionAuthor;
   }): Promise<{ revision: RevisionRecord; etag: string }> {
     assertEditSummaryValid(params.summary);
@@ -271,6 +295,12 @@ export class WikiWriteService {
     }
 
     const beforePayload = rowToPayload(existing);
+    const changeset = resolveStandaloneEntityChangeset(
+      params.entityType,
+      'delete',
+      params.changeKind,
+      params.includeInDigest
+    );
     const op: AtomicMutationOp = {
       entity_type: params.entityType,
       entity_id: params.entityId,
@@ -279,6 +309,8 @@ export class WikiWriteService {
       expected_parent_revision_id: params.expectedParentRevisionId,
       summary: params.summary.trim(),
       has_primary_source: 'edge' in existing ? true : existing.has_primary_source,
+      change_kind: changeset.change_kind,
+      include_in_digest: changeset.include_in_digest,
       before_json: beforePayload,
       after_json: null,
       soft_delete: true,
@@ -302,6 +334,8 @@ export class WikiWriteService {
     expectedParentRevisionId: RevisionId;
     data?: EntityPayload | undefined;
     summary: string;
+    changeKind?: ChangeKind | undefined;
+    includeInDigest?: boolean | undefined;
     author: RevisionAuthor;
   }): Promise<{ entity: EntityPayload; revision: RevisionRecord; etag: string }> {
     assertEditSummaryValid(params.summary);
@@ -342,6 +376,12 @@ export class WikiWriteService {
       });
     }
 
+    const changeset = resolveStandaloneEntityChangeset(
+      params.entityType,
+      'restore',
+      params.changeKind,
+      params.includeInDigest
+    );
     const op: AtomicMutationOp = {
       entity_type: params.entityType,
       entity_id: params.entityId,
@@ -350,6 +390,8 @@ export class WikiWriteService {
       expected_parent_revision_id: params.expectedParentRevisionId,
       summary: params.summary.trim(),
       has_primary_source: hasPrimary,
+      change_kind: changeset.change_kind,
+      include_in_digest: changeset.include_in_digest,
       before_json: null,
       after_json: sanitized,
       restore_deleted: true,
@@ -426,6 +468,8 @@ export class WikiWriteService {
       reverted_revision_id: asRevisionId(targetRev.revision_id),
       summary: outcome.revisionInsert.summary,
       has_primary_source: targetRev.has_primary_source,
+      change_kind: 'chore',
+      include_in_digest: false,
       before_json: outcome.revisionInsert.beforeJson,
       after_json: sanitizedAfter,
       soft_delete: sanitizedAfter === null,
@@ -444,26 +488,36 @@ export class WikiWriteService {
     };
   }
 
-  async submitBatch(params: { submission: BatchSubmission; author: RevisionAuthor }): Promise<{
+  async submitBatch(params: {
+    submission: BatchSubmission;
+    author: RevisionAuthor;
+    changesetVersionHeader?: string | null | undefined;
+  }): Promise<{
     batch_id: BatchId;
     revisions: readonly RevisionRecord[];
     head_revision_id: RevisionId;
     etag: string;
+    change_kind: ChangeKind;
+    title: string;
+    include_in_digest: boolean;
+    deprecatedLegacy: boolean;
   }> {
-    const { batchId, operations } = await compileBatchSubmissionOps(
+    const { batchId, operations, batchMetadata, deprecatedLegacy } = await compileBatchSubmissionOps(
       {
         repository: this.repository,
         clock: this.clock,
         siteConfig: this.siteConfig,
         commitPipeline: this.commitPipeline,
       },
-      params.submission
+      params.submission,
+      { changesetVersionHeader: params.changesetVersionHeader }
     );
 
     const committed = await this.commitPipeline.commitAndPropagate({
       batchId,
       author: params.author,
       operations,
+      batchMetadata,
     });
 
     return {
@@ -471,6 +525,10 @@ export class WikiWriteService {
       revisions: committed.revisions,
       head_revision_id: committed.head_revision_id,
       etag: committed.etag,
+      change_kind: batchMetadata.change_kind,
+      title: batchMetadata.title,
+      include_in_digest: batchMetadata.include_in_digest,
+      deprecatedLegacy,
     };
   }
 
@@ -498,6 +556,9 @@ export class WikiWriteService {
       author: params.author,
       operations,
     });
+
+    const revertedAt = committed.revisions[0]?.created_at ?? this.clock.nowIso();
+    await this.repository.markBatchReverted?.(params.batchId, revertedAt);
 
     return {
       reverted_batch_id: params.batchId,

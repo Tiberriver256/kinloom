@@ -182,6 +182,8 @@ export async function compileBatchRevertOps(
           : null,
       summary: step.revisionInsert.summary,
       has_primary_source: hasPrimarySource,
+      change_kind: 'chore',
+      include_in_digest: false,
       before_json: step.revisionInsert.beforeJson,
       after_json: sanitizedAfter,
       soft_delete: sanitizedAfter === null,

@@ -1,7 +1,14 @@
+import { inferLegacyChangeKind } from '@kinloom/core';
 import { z } from 'zod';
 import { KinloomHttpError } from '../../errors.js';
 import type { MediaService } from '../../services/mediaService.js';
 import type { TalkService } from '../../services/talkService.js';
+import {
+  KINLOOM_CHANGESET_VERSION_HEADER,
+  KINLOOM_DEPRECATION_HEADER,
+  KINLOOM_LEGACY_DEPRECATION_VALUE,
+  resolveHttpChangesetMetadata,
+} from '../../services/wikiWrite/changesetPolicy.js';
 import { enforceCsrfOrigin, principalToRevisionAuthor, requireMinRole } from '../authMiddleware.js';
 import {
   decodeSegment,
@@ -92,7 +99,40 @@ export function createMediaAndTalkRouteHandler(deps: MediaAndTalkRouteHandlerDep
       }
 
       const summaryPart = formData.get('summary');
-      const summary = typeof summaryPart === 'string' ? summaryPart : '';
+      const rawSummary = typeof summaryPart === 'string' ? summaryPart : undefined;
+      const changeKindPart = formData.get('change_kind');
+      const rawChangeKind = typeof changeKindPart === 'string' ? changeKindPart.trim() : undefined;
+      const titlePart = formData.get('title');
+      const rawTitle = typeof titlePart === 'string' ? titlePart : undefined;
+      const notesPart = formData.get('notes');
+      const rawNotes = typeof notesPart === 'string' ? notesPart : undefined;
+      const includeInDigestPart = formData.get('include_in_digest');
+      let includeInDigest: boolean | undefined;
+      if (typeof includeInDigestPart === 'string' && includeInDigestPart.trim().length > 0) {
+        const normalizedBool = includeInDigestPart.trim().toLowerCase();
+        if (normalizedBool === 'true' || normalizedBool === '1') {
+          includeInDigest = true;
+        } else if (normalizedBool === 'false' || normalizedBool === '0') {
+          includeInDigest = false;
+        } else {
+          throw new KinloomHttpError(
+            400,
+            'VALIDATION_ERROR',
+            "include_in_digest field must be 'true' or 'false'."
+          );
+        }
+      }
+
+      const resolvedChangeset = resolveHttpChangesetMetadata({
+        summary: rawSummary,
+        change_kind: rawChangeKind,
+        title: rawTitle,
+        notes: rawNotes,
+        include_in_digest: includeInDigest,
+        changesetVersionHeader: request.headers.get(KINLOOM_CHANGESET_VERSION_HEADER),
+        inferLegacyKind: () => inferLegacyChangeKind('media', 'create') ?? 'addition',
+      });
+
       const hasPrimaryRaw = formData.get('has_primary_source');
       const hasPrimarySource = typeof hasPrimaryRaw === 'string' ? hasPrimaryRaw !== 'false' : true;
 
@@ -121,8 +161,10 @@ export function createMediaAndTalkRouteHandler(deps: MediaAndTalkRouteHandlerDep
           bytes: new Uint8Array(arrayBuffer),
           contentType: filePart.type,
           metadata: metadataJson as Record<string, unknown>,
-          summary,
+          summary: resolvedChangeset.summary,
           hasPrimarySource,
+          changeKind: resolvedChangeset.change_kind,
+          includeInDigest: resolvedChangeset.include_in_digest,
           author: principalToRevisionAuthor(auth.principal),
           onUploadRejected,
         })
@@ -135,8 +177,14 @@ export function createMediaAndTalkRouteHandler(deps: MediaAndTalkRouteHandlerDep
           url: uploaded.url,
           revision: uploaded.revision,
           etag: uploaded.etag,
+          change_kind: resolvedChangeset.change_kind,
+          title: resolvedChangeset.title,
+          include_in_digest: resolvedChangeset.include_in_digest,
         },
-        201
+        201,
+        resolvedChangeset.deprecatedLegacy
+          ? { [KINLOOM_DEPRECATION_HEADER]: KINLOOM_LEGACY_DEPRECATION_VALUE }
+          : undefined
       );
     }
 
