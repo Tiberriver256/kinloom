@@ -3,6 +3,8 @@
  * can import domain projections without pulling Zod schema definitions into initial load.
  */
 
+export * from './changeKind.js';
+
 export type PureEntityType = 'person' | 'event' | 'place' | 'source' | 'media' | 'narrative' | 'kinship_edge';
 
 export type PureEntityPayload = Record<string, unknown>;

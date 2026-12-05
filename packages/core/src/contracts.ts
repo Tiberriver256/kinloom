@@ -9,6 +9,8 @@ import type {
   InviteRecord,
   MagicLinkRecord,
   RevisionAuthor,
+  RevisionBatchDigestMetadataPatch,
+  RevisionBatchInput,
   RevisionId,
   RevisionQuery,
   Sha256Hex,
@@ -45,6 +47,7 @@ import type {
   AgentTokenScope,
   ApiErrorEnvelope,
   EntityType,
+  RevisionBatchMeta,
   RevisionRecord,
   StewardReviewStamp,
   StewardReviewTargetKind,
@@ -68,6 +71,8 @@ export {
   type MagicLinkRecord,
   type OptimisticConflictError,
   type RevisionAuthor,
+  type RevisionBatchDigestMetadataPatch,
+  type RevisionBatchInput,
   type RevisionId,
   type RevisionQuery,
   type Sha256Hex,
@@ -134,6 +139,7 @@ export interface AtomicMutationStore {
     author: RevisionAuthor;
     nowIso: string;
     operations: readonly AtomicMutationOp[];
+    batchMetadata?: RevisionBatchInput;
   }): Promise<CommitMutationsResult>;
 }
 
@@ -153,6 +159,20 @@ export interface RevisionLogStore {
     reviewed_at: string;
   }): Promise<StewardReviewStamp>;
   deleteStewardReview(targetKind: StewardReviewTargetKind, targetId: string): Promise<boolean>;
+  listRevisionBatchesByIds?(batchIds: readonly string[]): Promise<ReadonlyMap<string, RevisionBatchMeta>>;
+  updateRevisionBatchDigestMetadata?(
+    batchId: BatchId,
+    patch: RevisionBatchDigestMetadataPatch,
+    actorId: string,
+    updatedAt: string
+  ): Promise<RevisionBatchMeta | null>;
+  upsertStandaloneRevisionDigestOverride?(
+    revisionId: RevisionId,
+    patch: RevisionBatchDigestMetadataPatch,
+    actorId: string,
+    updatedAt: string
+  ): Promise<RevisionBatchMeta | null>;
+  markBatchReverted?(batchId: BatchId, revertedAt: string): Promise<void>;
 }
 
 export interface TalkCommentStore {

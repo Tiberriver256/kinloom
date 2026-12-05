@@ -21,6 +21,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./changesets": {
+      "types": "./dist/schemas/changeKind.d.ts",
+      "import": "./dist/schemas/changeKind.js"
+    },
     "./gedcom-export": {
       "types": "./dist/gedcom/export.d.ts",
       "import": "./dist/gedcom/export.js"

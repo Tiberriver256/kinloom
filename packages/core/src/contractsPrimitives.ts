@@ -1,4 +1,5 @@
 import type { EntityDiffSummary } from './revisions.js';
+import type { ChangeKind } from './schemas/changeKind.js';
 import type { KinshipEdge } from './schemas/entities.js';
 import { toEntityPayload } from './schemas/pureHelpers.js';
 import type {
@@ -96,6 +97,20 @@ export interface RevisionAuthor {
   author_type: AuthorType;
 }
 
+export interface RevisionBatchInput {
+  readonly batch_group_id?: string | null;
+  readonly change_kind: ChangeKind;
+  readonly title: string;
+  readonly notes?: string | null;
+  readonly include_in_digest: boolean;
+}
+
+export interface RevisionBatchDigestMetadataPatch {
+  readonly change_kind?: ChangeKind;
+  readonly title?: string;
+  readonly include_in_digest?: boolean;
+}
+
 export interface AtomicMutationOp {
   entity_type: EntityType;
   entity_id: string;
@@ -105,6 +120,8 @@ export interface AtomicMutationOp {
   reverted_revision_id?: RevisionId | null;
   summary: string;
   has_primary_source: boolean;
+  change_kind?: ChangeKind | null;
+  include_in_digest?: boolean | null;
   before_json: EntityPayload | null;
   after_json: EntityPayload | null;
   soft_delete?: boolean;
@@ -156,6 +173,7 @@ export interface MagicLinkRecord {
   token_hash: Sha256Hex;
   email: string;
   invite_token: string | null;
+  next_path?: string | null;
   expires_at: string;
   used_at: string | null;
 }
@@ -175,6 +193,9 @@ export interface RevisionQuery {
   entity_id?: string;
   batch_id?: BatchId;
   author_type?: AuthorType;
+  change_kind?: ChangeKind;
+  from?: string;
+  to?: string;
   cursor?: RevisionId;
   limit?: number;
 }
