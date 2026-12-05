@@ -50,6 +50,20 @@ const { bundle: testBundle } = compileArchive({
   kinship: [],
 });
 
+const activeUnmounts = new Set<() => void>();
+
+async function waitForCondition(predicate: () => boolean, timeoutMs = 3000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate()) {
+    if (Date.now() >= deadline) {
+      throw new Error(`Timed out after ${timeoutMs}ms waiting for auth UI condition.`);
+    }
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 15));
+    });
+  }
+}
+
 function renderIntoDom(element: React.ReactElement): {
   container: HTMLDivElement;
   unmount: () => void;
@@ -60,15 +74,20 @@ function renderIntoDom(element: React.ReactElement): {
   act(() => {
     root.render(element);
   });
-  return {
-    container,
-    unmount: () => {
-      act(() => {
-        root.unmount();
-      });
-      container.remove();
-    },
+  let unmounted = false;
+  const unmount = (): void => {
+    if (unmounted) {
+      return;
+    }
+    unmounted = true;
+    activeUnmounts.delete(unmount);
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
   };
+  activeUnmounts.add(unmount);
+  return { container, unmount };
 }
 
 function setInputValue(el: HTMLInputElement, value: string): void {
@@ -121,6 +140,9 @@ function makeAuthDataSource(options: {
 }
 
 afterEach(() => {
+  for (const unmount of [...activeUnmounts]) {
+    unmount();
+  }
   window.history.replaceState(null, '', '/');
   window.sessionStorage.clear();
 });
@@ -943,9 +965,9 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
         initialEntries={['/invite/inv_app_133?next=%2Fplaces']}
       />
     );
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 40));
-    });
+    await waitForCondition(() =>
+      Boolean(anonRender.container.textContent?.includes('You’ve been invited to Alder Family Archive'))
+    );
     expect(anonRender.container.textContent).toContain('You’ve been invited to Alder Family Archive');
     expect(anonRender.container.textContent).toContain('View without logging in');
     anonRender.unmount();
@@ -979,9 +1001,12 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
         initialEntries={['/invite/inv_app_133?next=%2Fplaces']}
       />
     );
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 40));
-    });
+    await waitForCondition(
+      () =>
+        authedRender.container.querySelector('.archive-loading-shell') === null &&
+        authedRender.container.querySelector('h1')?.textContent === 'Places'
+    );
+    expect(authedRender.container.querySelector('h1')?.textContent).toBe('Places');
     expect(authedRender.container.textContent).not.toContain('View without logging in');
     expect(authedRender.container.textContent).not.toContain('You’ve been invited to');
     authedRender.unmount();

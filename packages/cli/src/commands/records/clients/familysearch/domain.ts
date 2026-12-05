@@ -711,6 +711,12 @@ export function buildSearchQueryParams(params: FsSearchParams): URLSearchParams 
   appendYearRangeParams(qs, 'q.birthLikeDate', params.birthYear, params.exact);
   setSearchFilterParam(qs, 'q.deathLikePlace', params.deathPlace, params.exact);
   appendYearRangeParams(qs, 'q.deathLikeDate', params.deathYear, params.exact);
+  setSearchFilterParam(qs, 'q.fatherGivenName', params.fatherGiven, params.exact);
+  setSearchFilterParam(qs, 'q.fatherSurname', params.fatherSurname, params.exact);
+  setSearchFilterParam(qs, 'q.motherGivenName', params.motherGiven, params.exact);
+  setSearchFilterParam(qs, 'q.motherSurname', params.motherSurname, params.exact);
+  setSearchFilterParam(qs, 'q.spouseGivenName', params.spouseGiven, params.exact);
+  setSearchFilterParam(qs, 'q.spouseSurname', params.spouseSurname, params.exact);
   if (collectionId) qs.set('q.collectionId', collectionId);
   if (params.filmNumber?.trim()) qs.set('q.filmNumber', params.filmNumber.trim());
   if (params.country?.trim()) qs.set('f.recordCountry', params.country.trim());
@@ -757,6 +763,24 @@ export function buildGedcomXSearchQuery(params: FsSearchParams): string {
     clauses.push(`deathLikePlace:"${escapeGedcomXTerm(params.deathPlace)}"`);
   }
   appendGedcomXYearClauses(clauses, 'deathLikeDate', params.deathYear);
+  if (params.fatherGiven?.trim()) {
+    clauses.push(`fatherGivenName:"${escapeGedcomXTerm(params.fatherGiven)}"`);
+  }
+  if (params.fatherSurname?.trim()) {
+    clauses.push(`fatherSurname:"${escapeGedcomXTerm(params.fatherSurname)}"`);
+  }
+  if (params.motherGiven?.trim()) {
+    clauses.push(`motherGivenName:"${escapeGedcomXTerm(params.motherGiven)}"`);
+  }
+  if (params.motherSurname?.trim()) {
+    clauses.push(`motherSurname:"${escapeGedcomXTerm(params.motherSurname)}"`);
+  }
+  if (params.spouseGiven?.trim()) {
+    clauses.push(`spouseGivenName:"${escapeGedcomXTerm(params.spouseGiven)}"`);
+  }
+  if (params.spouseSurname?.trim()) {
+    clauses.push(`spouseSurname:"${escapeGedcomXTerm(params.spouseSurname)}"`);
+  }
   if (collectionId) {
     clauses.push(`collectionId:${collectionId}`);
   }
@@ -790,6 +814,12 @@ export function buildSearchWebUrl(env: FamilySearchEnv, params: FsSearchParams):
   appendYearRangeParams(qs, 'q.birthLikeDate', params.birthYear, params.exact);
   setSearchFilterParam(qs, 'q.deathLikePlace', params.deathPlace, params.exact);
   appendYearRangeParams(qs, 'q.deathLikeDate', params.deathYear, params.exact);
+  setSearchFilterParam(qs, 'q.fatherGivenName', params.fatherGiven, params.exact);
+  setSearchFilterParam(qs, 'q.fatherSurname', params.fatherSurname, params.exact);
+  setSearchFilterParam(qs, 'q.motherGivenName', params.motherGiven, params.exact);
+  setSearchFilterParam(qs, 'q.motherSurname', params.motherSurname, params.exact);
+  setSearchFilterParam(qs, 'q.spouseGivenName', params.spouseGiven, params.exact);
+  setSearchFilterParam(qs, 'q.spouseSurname', params.spouseSurname, params.exact);
   if (collectionId) qs.set('f.collectionId', collectionId);
   if (params.filmNumber?.trim()) qs.set('q.filmNumber', params.filmNumber.trim());
   if (params.country?.trim()) qs.set('f.recordCountry', params.country.trim());
@@ -2026,6 +2056,116 @@ export function extractCollectionId(options: {
   return extractCollectionIdFromUri(citation ?? null);
 }
 
+function extractFourDigitYear(raw: string | null): string | null {
+  if (!raw) {
+    return null;
+  }
+  const match = /\b(1\d{3}|20\d{2})\b/.exec(raw);
+  return match?.[1] ?? null;
+}
+
+function extractTreeSearchLifespan(
+  primary: Record<string, unknown> | undefined,
+  birth: { readonly date: string | null; readonly place: string | null },
+  death: { readonly date: string | null; readonly place: string | null }
+): string | null {
+  const display = primary ? readRecord(primary['display']) : null;
+  const displayLifespan = display ? readNonEmptyString(display['lifespan']) : null;
+  if (displayLifespan) {
+    return displayLifespan;
+  }
+  const birthYear = extractFourDigitYear(birth.date);
+  const deathYear = extractFourDigitYear(death.date);
+  if (birthYear && deathYear) {
+    return `${birthYear}-${deathYear}`;
+  }
+  if (birthYear) {
+    return `${birthYear}-`;
+  }
+  if (deathYear) {
+    return `-${deathYear}`;
+  }
+  return null;
+}
+
+function extractTreeRefKey(ref: unknown): string | null {
+  const raw = extractRecordPersonRefId(ref);
+  if (!raw) {
+    return null;
+  }
+  const qIdx = raw.indexOf('?');
+  const cleaned = (qIdx === -1 ? raw : raw.slice(0, qIdx)).trim();
+  return cleaned ? cleaned.toUpperCase() : null;
+}
+
+function extractTreeSearchRelatives(
+  gedcomx: Record<string, unknown> | null,
+  persons: readonly Record<string, unknown>[],
+  primaryId: string | null
+): { readonly parents: readonly string[]; readonly spouses: readonly string[] } {
+  if (!gedcomx || !primaryId) {
+    return { parents: [], spouses: [] };
+  }
+  const personNameById = new Map<string, string>();
+  for (const person of persons) {
+    const id = readNonEmptyString(person['id'])?.toUpperCase();
+    if (!id) {
+      continue;
+    }
+    const name = extractPersonName(person);
+    if (name !== '(unknown name)') {
+      personNameById.set(id, name);
+    }
+  }
+
+  const parents: string[] = [];
+  const spouses: string[] = [];
+  const seenParents = new Set<string>();
+  const seenSpouses = new Set<string>();
+
+  const addRelativeName = (target: string[], seen: Set<string>, relId: string | null): void => {
+    if (!relId || relId === primaryId) {
+      return;
+    }
+    const name = personNameById.get(relId);
+    if (!name || seen.has(name)) {
+      return;
+    }
+    seen.add(name);
+    target.push(name);
+  };
+
+  for (const rel of readRecordArray(gedcomx['relationships'])) {
+    const type = (readNonEmptyString(rel['type']) ?? '').toLowerCase();
+    const p1 = extractTreeRefKey(rel['person1']);
+    const p2 = extractTreeRefKey(rel['person2']);
+    if (type.includes('parentchild')) {
+      if (p2 === primaryId) {
+        addRelativeName(parents, seenParents, p1);
+      }
+    } else if (type.includes('couple')) {
+      if (p1 === primaryId) {
+        addRelativeName(spouses, seenSpouses, p2);
+      } else if (p2 === primaryId) {
+        addRelativeName(spouses, seenSpouses, p1);
+      }
+    }
+  }
+
+  for (const rel of readRecordArray(gedcomx['childAndParentsRelationships'])) {
+    const childId = extractTreeRefKey(rel['child']);
+    if (childId !== primaryId) {
+      continue;
+    }
+    const parent1Id = extractTreeRefKey(rel['parent1']) ?? extractTreeRefKey(rel['father']);
+    const parent2Id = extractTreeRefKey(rel['parent2']) ?? extractTreeRefKey(rel['mother']);
+    addRelativeName(parents, seenParents, parent1Id);
+    addRelativeName(parents, seenParents, parent2Id);
+  }
+
+  return { parents, spouses };
+}
+
 function buildTreeSearchSnippet(
   primary: Record<string, unknown> | undefined,
   birth: { readonly date: string | null; readonly place: string | null },
@@ -2239,7 +2379,12 @@ export function normalizeSearchResponse(
           )
         )
       : undefined;
-    const primary = matchedByArk ?? persons.find((p) => p['principal'] === true) ?? persons[0];
+    const matchedByTreeId =
+      rawEntryId && params.scope === 'tree'
+        ? persons.find((p) => readNonEmptyString(p['id'])?.toUpperCase() === rawEntryId.toUpperCase())
+        : undefined;
+    const primary =
+      matchedByArk ?? matchedByTreeId ?? persons.find((p) => p['principal'] === true) ?? persons[0];
     const facts = primary ? extractFacts(primary) : [];
     const birth = primary ? extractVital(primary, facts, 'birth') : { date: null, place: null };
     const death = primary ? extractVital(primary, facts, 'death') : { date: null, place: null };
@@ -2294,13 +2439,14 @@ export function normalizeSearchResponse(
 
     let canonicalArk: string | null = null;
     let resolvedUrl: string | null = null;
+    let treePid: string | null = null;
 
     if (params.scope === 'records') {
       canonicalArk = entryPersonaArk ?? personaArkMatch?.[1] ?? anyArkMatch?.[1] ?? null;
       resolvedUrl = canonicalArk ? `${webOrigin}/${canonicalArk}` : linkHref;
     } else {
       canonicalArk = anyArkMatch?.[1] ?? null;
-      const treePid = extractTreePidFromSearchHit(rawEntryId, primary, linkHref, canonicalArk);
+      treePid = extractTreePidFromSearchHit(rawEntryId, primary, linkHref, canonicalArk);
       if (treePid) {
         resolvedUrl = buildPersonWebUrl(env, treePid);
       } else if (linkHref && !/\/platform\//i.test(linkHref)) {
@@ -2320,6 +2466,16 @@ export function normalizeSearchResponse(
       sourceDescs,
     });
 
+    const lifespan = params.scope === 'tree' ? extractTreeSearchLifespan(primary, birth, death) : null;
+    const treePrimaryId =
+      params.scope === 'tree'
+        ? ((primary ? readNonEmptyString(primary['id'])?.toUpperCase() : null) ?? treePid)
+        : null;
+    const treeRelatives =
+      params.scope === 'tree'
+        ? extractTreeSearchRelatives(gedcomx, persons, treePrimaryId)
+        : { parents: [], spouses: [] };
+
     const snippet =
       params.scope === 'tree'
         ? buildTreeSearchSnippet(primary, birth, death, title, citation)
@@ -2332,6 +2488,9 @@ export function normalizeSearchResponse(
       score,
       confidence,
       name: resolvedPrimaryName ?? title ?? '(untitled hit)',
+      lifespan,
+      parents: treeRelatives.parents,
+      spouses: treeRelatives.spouses,
       birth,
       death,
       birth_date: birth.date,

@@ -317,6 +317,12 @@ export interface FsSearchParams {
   readonly birthYear?: string | undefined;
   readonly deathPlace?: string | undefined;
   readonly deathYear?: string | undefined;
+  readonly fatherGiven?: string | undefined;
+  readonly fatherSurname?: string | undefined;
+  readonly motherGiven?: string | undefined;
+  readonly motherSurname?: string | undefined;
+  readonly spouseGiven?: string | undefined;
+  readonly spouseSurname?: string | undefined;
   readonly exact?: boolean | undefined;
   readonly collection?: string | undefined;
   readonly filmNumber?: string | undefined;
@@ -333,6 +339,9 @@ export interface FsSearchHit {
   readonly score: number | null;
   readonly confidence: number | null;
   readonly name: string;
+  readonly lifespan: string | null;
+  readonly parents: readonly string[];
+  readonly spouses: readonly string[];
   readonly birth: { readonly date: string | null; readonly place: string | null };
   readonly death: { readonly date: string | null; readonly place: string | null };
   readonly birth_date: string | null;

@@ -10356,4 +10356,544 @@ describe('Wave 5 CLI improvements: source memory IDs, sources batching, resilien
       { numRuns: 50 }
     );
   });
+
+  it('wires relationship search options across query params, GEDCOM X summary, web URL, CLI command, help, and guide', async () => {
+    const relParams = {
+      scope: 'records' as const,
+      given: 'Sidney',
+      surname: 'Jones',
+      fatherGiven: 'Morgan',
+      fatherSurname: 'Jones',
+      motherGiven: 'Taylor',
+      motherSurname: 'Brooks',
+      spouseGiven: 'Alex',
+      spouseSurname: 'Garcia',
+      limit: 10,
+    };
+
+    const plainQs = buildSearchQueryParams(relParams);
+    expect(plainQs.get('q.fatherGivenName')).toBe('Morgan');
+    expect(plainQs.get('q.fatherSurname')).toBe('Jones');
+    expect(plainQs.get('q.motherGivenName')).toBe('Taylor');
+    expect(plainQs.get('q.motherSurname')).toBe('Brooks');
+    expect(plainQs.get('q.spouseGivenName')).toBe('Alex');
+    expect(plainQs.get('q.spouseSurname')).toBe('Garcia');
+    expect(plainQs.get('q.fatherGivenName.exact')).toBeNull();
+    expect(plainQs.get('q.spouseSurname.exact')).toBeNull();
+
+    const exactQs = buildSearchQueryParams({ ...relParams, exact: true });
+    expect(exactQs.get('q.fatherGivenName.exact')).toBe('on');
+    expect(exactQs.get('q.fatherSurname.exact')).toBe('on');
+    expect(exactQs.get('q.motherGivenName.exact')).toBe('on');
+    expect(exactQs.get('q.motherSurname.exact')).toBe('on');
+    expect(exactQs.get('q.spouseGivenName.exact')).toBe('on');
+    expect(exactQs.get('q.spouseSurname.exact')).toBe('on');
+
+    const gedcomxQuery = buildGedcomXSearchQuery({ ...relParams, exact: true });
+    expect(gedcomxQuery).toContain('fatherGivenName:"Morgan"');
+    expect(gedcomxQuery).toContain('fatherSurname:"Jones"');
+    expect(gedcomxQuery).toContain('motherGivenName:"Taylor"');
+    expect(gedcomxQuery).toContain('motherSurname:"Brooks"');
+    expect(gedcomxQuery).toContain('spouseGivenName:"Alex"');
+    expect(gedcomxQuery).toContain('spouseSurname:"Garcia"');
+
+    const webUrl = new URL(buildSearchWebUrl('production', { ...relParams, exact: true }));
+    expect(webUrl.searchParams.get('q.fatherGivenName')).toBe('Morgan');
+    expect(webUrl.searchParams.get('q.fatherGivenName.exact')).toBe('on');
+    expect(webUrl.searchParams.get('q.fatherSurname')).toBe('Jones');
+    expect(webUrl.searchParams.get('q.fatherSurname.exact')).toBe('on');
+    expect(webUrl.searchParams.get('q.motherGivenName')).toBe('Taylor');
+    expect(webUrl.searchParams.get('q.motherGivenName.exact')).toBe('on');
+    expect(webUrl.searchParams.get('q.motherSurname')).toBe('Brooks');
+    expect(webUrl.searchParams.get('q.motherSurname.exact')).toBe('on');
+    expect(webUrl.searchParams.get('q.spouseGivenName')).toBe('Alex');
+    expect(webUrl.searchParams.get('q.spouseGivenName.exact')).toBe('on');
+    expect(webUrl.searchParams.get('q.spouseSurname')).toBe('Garcia');
+    expect(webUrl.searchParams.get('q.spouseSurname.exact')).toBe('on');
+
+    // Boundary: whitespace-only relationship fields are omitted cleanly
+    const blankQs = buildSearchQueryParams({
+      scope: 'records',
+      surname: 'Jones',
+      fatherGiven: '   ',
+      fatherSurname: '',
+      motherGiven: ' ',
+      motherSurname: ' ',
+      spouseGiven: ' ',
+      spouseSurname: ' ',
+      limit: 5,
+    });
+    expect(blankQs.has('q.fatherGivenName')).toBe(false);
+    expect(blankQs.has('q.motherSurname')).toBe(false);
+    expect(blankQs.has('q.spouseGivenName')).toBe(false);
+
+    // Typo suggestions cover relationship flags via CLI validation errors
+    const tmpDir = makeTempDir('fs-rel-search-');
+    const typoFatherCap = makeTestContext({ env: { KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir } });
+    const typoFatherRes = await runFamilySearchCommand(
+      ['search', '--father', 'Morgan', '--json'],
+      typoFatherCap.ctx
+    );
+    expect(typoFatherRes.exitCode).toBe(2);
+    expect(JSON.parse(typoFatherCap.stdout.join('\n')).message).toContain('--father-given');
+
+    const typoMotherCap = makeTestContext({ env: { KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir } });
+    const typoMotherRes = await runFamilySearchCommand(
+      ['search', '--mother-given-name', 'Taylor', '--json'],
+      typoMotherCap.ctx
+    );
+    expect(typoMotherRes.exitCode).toBe(2);
+    expect(JSON.parse(typoMotherCap.stdout.join('\n')).message).toContain('--mother-given');
+
+    const typoSpouseCap = makeTestContext({ env: { KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir } });
+    const typoSpouseRes = await runFamilySearchCommand(
+      ['search', '--spousesurname', 'Garcia', '--json'],
+      typoSpouseCap.ctx
+    );
+    expect(typoSpouseRes.exitCode).toBe(2);
+    expect(JSON.parse(typoSpouseCap.stdout.join('\n')).message).toContain('--spouse-surname');
+
+    // Help and guide document all 6 flags
+    const helpCap = makeTestContext({ env: { KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir } });
+    expect((await runFamilySearchCommand(['search', '--help'], helpCap.ctx)).exitCode).toBe(0);
+    const helpText = helpCap.stdout.join('\n');
+    for (const flag of [
+      '--father-given',
+      '--father-surname',
+      '--mother-given',
+      '--mother-surname',
+      '--spouse-given',
+      '--spouse-surname',
+    ]) {
+      expect(helpText).toContain(flag);
+      expect(FAMILYSEARCH_GUIDE.body).toContain(flag);
+    }
+
+    // End-to-end CLI dispatch with OAuth mock: relationship-only search succeeds and forwards q.* params
+    const env = { KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir };
+    saveSession(env, {
+      schema: 1,
+      mode: 'oauth',
+      env: 'production',
+      client_id: 'synthetic-client',
+      access_token: 'synthetic-token',
+      token_type: 'Bearer',
+      obtained_at: '2026-12-05T00:00:00.000Z',
+    });
+    const relCliCap = makeTestContext({
+      env,
+      fetchHandler: () =>
+        new Response(JSON.stringify({ results: 0, entries: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+    });
+    const relCliRes = await runFamilySearchCommand(
+      [
+        'search',
+        '--scope',
+        'records',
+        '--father-given',
+        'Morgan',
+        '--father-surname',
+        'Jones',
+        '--mother-given',
+        'Taylor',
+        '--mother-surname',
+        'Brooks',
+        '--spouse-given',
+        'Alex',
+        '--spouse-surname',
+        'Garcia',
+        '--exact',
+        '--mode',
+        'oauth',
+        '--json',
+      ],
+      relCliCap.ctx
+    );
+    expect(relCliRes.exitCode).toBe(0);
+    expect(relCliCap.calls).toHaveLength(1);
+    const reqUrl = new URL(relCliCap.calls[0]!.url);
+    expect(reqUrl.pathname).toBe('/service/search/hr/v2/personas');
+    expect(reqUrl.searchParams.get('q.fatherGivenName')).toBe('Morgan');
+    expect(reqUrl.searchParams.get('q.fatherGivenName.exact')).toBe('on');
+    expect(reqUrl.searchParams.get('q.fatherSurname')).toBe('Jones');
+    expect(reqUrl.searchParams.get('q.fatherSurname.exact')).toBe('on');
+    expect(reqUrl.searchParams.get('q.motherGivenName')).toBe('Taylor');
+    expect(reqUrl.searchParams.get('q.motherGivenName.exact')).toBe('on');
+    expect(reqUrl.searchParams.get('q.motherSurname')).toBe('Brooks');
+    expect(reqUrl.searchParams.get('q.motherSurname.exact')).toBe('on');
+    expect(reqUrl.searchParams.get('q.spouseGivenName')).toBe('Alex');
+    expect(reqUrl.searchParams.get('q.spouseGivenName.exact')).toBe('on');
+    expect(reqUrl.searchParams.get('q.spouseSurname')).toBe('Garcia');
+    expect(reqUrl.searchParams.get('q.spouseSurname.exact')).toBe('on');
+  });
+
+  it('extracts lifespan, parents, and spouses on tree search hits while keeping records hits empty', async () => {
+    const treeResult = normalizeSearchResponse(
+      {
+        results: 5,
+        entries: [
+          {
+            id: 'TEST-101',
+            title: 'Sidney Jones',
+            content: {
+              gedcomx: {
+                id: 'ark:/61903/4:1:TEST-101',
+                persons: [
+                  { id: 'TEST-201', display: { name: 'Morgan Jones' } },
+                  { id: 'TEST-202', display: { name: 'Taylor Brooks' } },
+                  {
+                    id: 'TEST-101',
+                    display: {
+                      name: 'Sidney Jones',
+                      lifespan: '1882-1954',
+                      birthDate: '14 May 1882',
+                      deathDate: '3 Nov 1954',
+                    },
+                  },
+                  { id: 'TEST-301', display: { name: 'Alex Garcia' } },
+                  { id: 'TEST-302', display: { name: 'Robin Patel' } },
+                  { id: 'TEST-401', display: { name: 'Jordan Jones' } },
+                  { id: 'TEST-999', display: { name: '<Unknown>' } },
+                ],
+                relationships: [
+                  {
+                    type: 'http://gedcomx.org/ParentChild',
+                    person1: { resourceId: 'TEST-201' },
+                    person2: { resourceId: 'TEST-101' },
+                  },
+                  {
+                    type: 'http://gedcomx.org/ParentChild',
+                    person1: {
+                      resource: 'https://www.familysearch.org/platform/tree/persons/TEST-202?flag=fsh',
+                    },
+                    person2: { resource: '#TEST-101' },
+                  },
+                  {
+                    // Duplicate parent link should deduplicate
+                    type: 'http://gedcomx.org/ParentChild',
+                    person1: { resource: '#TEST-201' },
+                    person2: { resourceId: 'TEST-101' },
+                  },
+                  {
+                    // Child of primary must NOT appear in parents
+                    type: 'http://gedcomx.org/ParentChild',
+                    person1: { resourceId: 'TEST-101' },
+                    person2: { resourceId: 'TEST-401' },
+                  },
+                  {
+                    // Unknown-name parent is ignored
+                    type: 'http://gedcomx.org/ParentChild',
+                    person1: { resourceId: 'TEST-999' },
+                    person2: { resourceId: 'TEST-101' },
+                  },
+                  {
+                    type: 'http://gedcomx.org/Couple',
+                    person1: { resourceId: 'TEST-101' },
+                    person2: { resourceId: 'TEST-301' },
+                  },
+                  {
+                    type: 'http://gedcomx.org/Couple',
+                    person1: { resource: '#TEST-302' },
+                    person2: { resourceId: 'TEST-101' },
+                  },
+                  {
+                    // Self-link is ignored
+                    type: 'http://gedcomx.org/Couple',
+                    person1: { resourceId: 'TEST-101' },
+                    person2: { resourceId: 'TEST-101' },
+                  },
+                ],
+              },
+            },
+          },
+          {
+            // No display.lifespan -> computed birthYear-deathYear; parents via childAndParentsRelationships
+            id: 'TEST-102',
+            title: 'Zhang Wei',
+            content: {
+              gedcomx: {
+                persons: [
+                  {
+                    id: 'TEST-102',
+                    principal: true,
+                    display: { name: 'Zhang Wei', birthDate: '12 Jan 1890', deathDate: '8 Aug 1965' },
+                  },
+                  { id: 'TEST-211', display: { name: 'Zhang Lin' } },
+                  { id: 'TEST-212', display: { name: 'Chen Mei' } },
+                  { id: 'TEST-299', display: { name: 'Other Child' } },
+                ],
+                childAndParentsRelationships: [
+                  {
+                    child: { resourceId: 'TEST-102' },
+                    father: { resourceId: 'TEST-211' },
+                    mother: { resource: '#TEST-212' },
+                  },
+                  {
+                    // Unrelated child row is skipped
+                    child: { resourceId: 'TEST-299' },
+                    parent1: { resourceId: 'TEST-102' },
+                  },
+                ],
+              },
+            },
+          },
+          {
+            // Birth year only -> "1875-"
+            id: 'TEST-103',
+            title: 'Casey Park',
+            content: {
+              gedcomx: {
+                persons: [{ id: 'TEST-103', display: { name: 'Casey Park', birthDate: 'about 1875' } }],
+              },
+            },
+          },
+          {
+            // Death year only -> "-1920"
+            id: 'TEST-104',
+            title: 'Riley Quinn',
+            content: {
+              gedcomx: {
+                persons: [{ id: 'TEST-104', display: { name: 'Riley Quinn', deathDate: '1920' } }],
+              },
+            },
+          },
+          {
+            // No dates or relationships -> null / empty arrays
+            id: 'TEST-105',
+            title: 'Jamie Ortiz',
+            content: {
+              gedcomx: {
+                persons: [{ display: { name: 'Jamie Ortiz' } }],
+              },
+            },
+          },
+        ],
+      },
+      { scope: 'tree', surname: 'Jones', limit: 10 },
+      'production',
+      'oauth'
+    );
+
+    expect(treeResult.hits[0]).toMatchObject({
+      id: 'TEST-101',
+      name: 'Sidney Jones',
+      lifespan: '1882-1954',
+      parents: ['Morgan Jones', 'Taylor Brooks'],
+      spouses: ['Alex Garcia', 'Robin Patel'],
+    });
+    expect(treeResult.hits[1]).toMatchObject({
+      id: 'TEST-102',
+      lifespan: '1890-1965',
+      parents: ['Zhang Lin', 'Chen Mei'],
+      spouses: [],
+    });
+    expect(treeResult.hits[2]).toMatchObject({
+      id: 'TEST-103',
+      lifespan: '1875-',
+      parents: [],
+      spouses: [],
+    });
+    expect(treeResult.hits[3]).toMatchObject({
+      id: 'TEST-104',
+      lifespan: '-1920',
+      parents: [],
+      spouses: [],
+    });
+    expect(treeResult.hits[4]).toMatchObject({
+      id: 'TEST-105',
+      lifespan: null,
+      parents: [],
+      spouses: [],
+    });
+
+    // Records scope leaves lifespan null and parents/spouses empty
+    const recordsResult = normalizeSearchResponse(
+      {
+        results: 1,
+        entries: [
+          {
+            id: 'ark:/61903/1:1:ABCD-1234',
+            title: 'Sidney Jones, United States Census, 1920',
+            content: {
+              gedcomx: {
+                persons: [
+                  {
+                    id: 'p_1',
+                    principal: true,
+                    display: { name: 'Sidney Jones', lifespan: '1882-1954', birthDate: '1882' },
+                  },
+                  { id: 'p_2', display: { name: 'Morgan Jones' } },
+                ],
+                relationships: [
+                  {
+                    type: 'http://gedcomx.org/ParentChild',
+                    person1: { resourceId: 'p_2' },
+                    person2: { resourceId: 'p_1' },
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      },
+      { scope: 'records', surname: 'Jones', limit: 5 },
+      'production',
+      'oauth'
+    );
+    expect(recordsResult.hits[0]).toMatchObject({
+      lifespan: null,
+      parents: [],
+      spouses: [],
+    });
+
+    // Text-mode CLI output surfaces tree hit lifespan
+    const tmpDir = makeTempDir('fs-tree-hits-');
+    const textEnv = { KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir };
+    saveSession(textEnv, {
+      schema: 1,
+      mode: 'oauth',
+      env: 'production',
+      client_id: 'synthetic-client',
+      access_token: 'synthetic-token',
+      token_type: 'Bearer',
+      obtained_at: '2026-12-05T00:00:00.000Z',
+    });
+    const textCap = makeTestContext({
+      env: textEnv,
+      fetchHandler: () =>
+        new Response(
+          JSON.stringify({
+            results: 1,
+            entries: [
+              {
+                id: 'TEST-101',
+                title: 'Sidney Jones',
+                content: {
+                  gedcomx: {
+                    persons: [{ id: 'TEST-101', display: { name: 'Sidney Jones', lifespan: '1882-1954' } }],
+                  },
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        ),
+    });
+    const textRes = await runFamilySearchCommand(
+      ['search', '--scope', 'tree', '--name', 'Sidney Jones', '--mode', 'oauth'],
+      textCap.ctx
+    );
+    expect(textRes.exitCode).toBe(0);
+    expect(textCap.stdout.join('\n')).toContain('1882-1954');
+  });
+
+  it('satisfies property-based invariants for relationship search params and tree hit lifespan/relatives extraction', () => {
+    const tokenArb = fc.stringMatching(/^[A-Za-z]{2,12}$/);
+    fc.assert(
+      fc.property(
+        tokenArb,
+        tokenArb,
+        tokenArb,
+        tokenArb,
+        tokenArb,
+        tokenArb,
+        fc.boolean(),
+        (fg, fs, mg, ms, sg, ss, exact) => {
+          const params = {
+            scope: 'records' as const,
+            fatherGiven: ` ${fg} `,
+            fatherSurname: fs,
+            motherGiven: mg,
+            motherSurname: ms,
+            spouseGiven: sg,
+            spouseSurname: ss,
+            exact,
+            limit: 10,
+          };
+          const qs = buildSearchQueryParams(params);
+          const web = new URL(buildSearchWebUrl('production', params));
+          const gx = buildGedcomXSearchQuery(params);
+
+          const pairs: readonly [string, string][] = [
+            ['q.fatherGivenName', fg],
+            ['q.fatherSurname', fs],
+            ['q.motherGivenName', mg],
+            ['q.motherSurname', ms],
+            ['q.spouseGivenName', sg],
+            ['q.spouseSurname', ss],
+          ];
+          for (const [key, expected] of pairs) {
+            expect(qs.get(key)).toBe(expected);
+            expect(web.searchParams.get(key)).toBe(expected);
+            expect(qs.get(`${key}.exact`)).toBe(exact ? 'on' : null);
+            expect(web.searchParams.get(`${key}.exact`)).toBe(exact ? 'on' : null);
+            expect(gx).toContain(`${key.slice(2)}:"${expected}"`);
+          }
+        }
+      ),
+      { numRuns: 50 }
+    );
+
+    const yearArb = fc.integer({ min: 1700, max: 2020 }).map(String);
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(tokenArb, { minLength: 0, maxLength: 3 }),
+        fc.uniqueArray(tokenArb, { minLength: 0, maxLength: 3 }),
+        yearArb,
+        yearArb,
+        (parentTokens, spouseTokens, birthYear, deathYear) => {
+          const persons: Record<string, unknown>[] = [
+            {
+              id: 'TEST-001',
+              display: {
+                name: 'Primary Person',
+                birthDate: `10 Mar ${birthYear}`,
+                deathDate: `20 Oct ${deathYear}`,
+              },
+            },
+          ];
+          const relationships: Record<string, unknown>[] = [];
+          parentTokens.forEach((tok, idx) => {
+            const pid = `TEST-P0${idx}`;
+            persons.push({ id: pid, display: { name: `Parent ${tok}` } });
+            relationships.push({
+              type: 'http://gedcomx.org/ParentChild',
+              person1: { resourceId: pid },
+              person2: { resourceId: 'TEST-001' },
+            });
+          });
+          spouseTokens.forEach((tok, idx) => {
+            const pid = `TEST-S0${idx}`;
+            persons.push({ id: pid, display: { name: `Spouse ${tok}` } });
+            relationships.push({
+              type: 'http://gedcomx.org/Couple',
+              person1: { resourceId: 'TEST-001' },
+              person2: { resourceId: pid },
+            });
+          });
+          const res = normalizeSearchResponse(
+            {
+              results: 1,
+              entries: [
+                { id: 'TEST-001', title: 'Primary Person', content: { gedcomx: { persons, relationships } } },
+              ],
+            },
+            { scope: 'tree', name: 'Primary Person', limit: 5 },
+            'production',
+            'oauth'
+          );
+          const hit = res.hits[0]!;
+          expect(hit.lifespan).toBe(`${birthYear}-${deathYear}`);
+          expect(hit.parents).toEqual(parentTokens.map((t) => `Parent ${t}`));
+          expect(hit.spouses).toEqual(spouseTokens.map((t) => `Spouse ${t}`));
+          expect(hit.parents).not.toContain('Primary Person');
+          expect(hit.spouses).not.toContain('Primary Person');
+        }
+      ),
+      { numRuns: 50 }
+    );
+  });
 });

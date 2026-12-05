@@ -3,8 +3,8 @@ import type { ArchiveBundle, KinloomSiteConfig } from '@kinloom/core';
 import { compileArchive, parseKinloomConfig } from '@kinloom/core';
 import type React from 'react';
 import { act, useLayoutEffect, useState } from 'react';
-import { createRoot } from 'react-dom/client';
-import { describe, expect, it, vi } from 'vitest';
+import { type Root, createRoot as reactCreateRoot } from 'react-dom/client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RecipesClient } from '../adapters/recipesClient.js';
 import { ArchivalFileDropzone } from '../components/ArchivalFileDropzone.js';
 import { ArchivalLightbox } from '../components/ArchivalLightbox.js';
@@ -31,6 +31,31 @@ import { IndexRecipesWidget, PersonRecipesSlot } from './recipes/RecipeSlots.js'
 import { useRecipesPlugin } from './recipes/RecipesContext.js';
 import { createRecipesUiPlugin } from './recipesPlugin.js';
 import type { KinloomUiPlugin } from './types.js';
+
+const activeRoots = new Set<{ readonly root: Root; readonly container: Element }>();
+
+function createRoot(container: Element): Root {
+  const root = reactCreateRoot(container);
+  const entry = { root, container };
+  activeRoots.add(entry);
+  const originalUnmount = root.unmount.bind(root);
+  root.unmount = (): void => {
+    if (!activeRoots.delete(entry)) {
+      return;
+    }
+    originalUnmount();
+  };
+  return root;
+}
+
+afterEach(() => {
+  for (const entry of [...activeRoots]) {
+    act(() => {
+      entry.root.unmount();
+    });
+    entry.container.remove();
+  }
+});
 
 function must<T>(val: T | undefined, label = 'value'): T {
   if (val === undefined) throw new Error(`Expected ${label}`);
@@ -600,7 +625,10 @@ describe('KinloomUiPlugin seams, ArchivalPrimitives, and Family Recipes UI (#47)
         />
       );
     });
-    await waitForCondition(() => Boolean(container.querySelector('h1')));
+    await waitForCondition(
+      () =>
+        container.querySelector('.archive-loading-shell') === null && Boolean(container.querySelector('h1'))
+    );
     expect(container.querySelector('[data-slot="personRelated"]')).toBeNull();
 
     // 3. Catalog page filtering, tabs, ancestor filter excludes living person
@@ -1008,7 +1036,10 @@ describe('KinloomUiPlugin seams, ArchivalPrimitives, and Family Recipes UI (#47)
         />
       );
     });
-    await waitForCondition(() => Boolean(container.querySelector('h1')));
+    await waitForCondition(
+      () =>
+        container.querySelector('.archive-loading-shell') === null && Boolean(container.querySelector('h1'))
+    );
     expect(container.textContent).not.toContain('Heirloom Recipes');
 
     await act(async () => {

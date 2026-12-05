@@ -646,7 +646,12 @@ describe('AdminPage, RecentChangesPage, EvidencePage, PlacePage, and KinloomApp 
         session={{ authenticated: false, principal_kind: 'anonymous' }}
       />
     );
-    await flushUi();
+    const gateDeadline = Date.now() + 3000;
+    while (!/sign in|private|archive/i.test(gateApp.textContent ?? '') && Date.now() < gateDeadline) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      });
+    }
     expect(gateApp.textContent).toMatch(/sign in|private|archive/i);
   });
 });

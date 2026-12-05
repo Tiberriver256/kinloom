@@ -412,6 +412,48 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     help: '4-digit death year or year range (for example, 1954 or 1950-1960; ranks matching records).',
   },
   {
+    key: 'fatherGiven',
+    kind: 'string',
+    flags: ['--father-given'],
+    metavar: 'NAME',
+    help: 'Father given name filter (q.fatherGivenName; adds q.fatherGivenName.exact=on with --exact).',
+  },
+  {
+    key: 'fatherSurname',
+    kind: 'string',
+    flags: ['--father-surname'],
+    metavar: 'NAME',
+    help: 'Father surname filter (q.fatherSurname; adds q.fatherSurname.exact=on with --exact).',
+  },
+  {
+    key: 'motherGiven',
+    kind: 'string',
+    flags: ['--mother-given'],
+    metavar: 'NAME',
+    help: 'Mother given name filter (q.motherGivenName; adds q.motherGivenName.exact=on with --exact).',
+  },
+  {
+    key: 'motherSurname',
+    kind: 'string',
+    flags: ['--mother-surname'],
+    metavar: 'NAME',
+    help: 'Mother surname filter (q.motherSurname; adds q.motherSurname.exact=on with --exact).',
+  },
+  {
+    key: 'spouseGiven',
+    kind: 'string',
+    flags: ['--spouse-given'],
+    metavar: 'NAME',
+    help: 'Spouse given name filter (q.spouseGivenName; adds q.spouseGivenName.exact=on with --exact).',
+  },
+  {
+    key: 'spouseSurname',
+    kind: 'string',
+    flags: ['--spouse-surname'],
+    metavar: 'NAME',
+    help: 'Spouse surname filter (q.spouseSurname; adds q.spouseSurname.exact=on with --exact).',
+  },
+  {
     key: 'exact',
     kind: 'boolean',
     flags: ['--exact'],
@@ -591,6 +633,18 @@ const OPTION_SYNONYM_MAP: Readonly<Record<string, readonly string[]>> = {
   date: ['--event-year'],
   eventplace: ['--event-place', '--place'],
   'event-location': ['--event-place', '--place'],
+  father: ['--father-given', '--father-surname'],
+  fathergiven: ['--father-given'],
+  'father-given-name': ['--father-given'],
+  fathersurname: ['--father-surname'],
+  mother: ['--mother-given', '--mother-surname'],
+  mothergiven: ['--mother-given'],
+  'mother-given-name': ['--mother-given'],
+  mothersurname: ['--mother-surname'],
+  spouse: ['--spouse-given', '--spouse-surname'],
+  spousegiven: ['--spouse-given'],
+  'spouse-given-name': ['--spouse-given'],
+  spousesurname: ['--spouse-surname'],
   film: ['--film-number'],
   filmnumber: ['--film-number'],
   dgs: ['--film-number'],
@@ -1958,12 +2012,13 @@ export async function runSearchSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch search [--scope records|tree] [--name NAME] [--given|--given-name NAME] [--surname NAME] [--place|--event-place PLACE] [--event-year YYYY[-YYYY]] [--residence-place PLACE] [--birth-place PLACE] [--birth-year YYYY[-YYYY]] [--death-place PLACE] [--death-year YYYY[-YYYY]] [--exact] [--collection ID] [--film-number FILM] [--country COUNTRY] [--query TEXT] [--limit N] [--offset N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+            'kinloom familysearch search [--scope records|tree] [--name NAME] [--given|--given-name NAME] [--surname NAME] [--place|--event-place PLACE] [--event-year YYYY[-YYYY]] [--residence-place PLACE] [--birth-place PLACE] [--birth-year YYYY[-YYYY]] [--death-place PLACE] [--death-year YYYY[-YYYY]] [--father-given NAME] [--father-surname NAME] [--mother-given NAME] [--mother-surname NAME] [--spouse-given NAME] [--spouse-surname NAME] [--exact] [--collection ID] [--film-number FILM] [--country COUNTRY] [--query TEXT] [--limit N] [--offset N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
           summary: 'Search FamilySearch historical records or Tree profiles.',
           options: SEARCH_OPTIONS,
           notes: [
             'Records scope (--scope records) filter behavior:',
-            '  --exact strictly filters surname (q.surname.exact=on); given-name, date, and place .exact=on flags act as backend relevance boosts rather than strict hard filters.',
+            '  --exact strictly filters surname (q.surname.exact=on); given-name, relationship-name, date, and place .exact=on flags act as backend relevance boosts rather than strict hard filters.',
+            '  --father-given, --father-surname, --mother-given, --mother-surname, --spouse-given, and --spouse-surname map to q.fatherGivenName, q.fatherSurname, q.motherGivenName, q.motherSurname, q.spouseGivenName, and q.spouseSurname.',
             '  --collection (f.collectionId in web_url, q.collectionId on API) and --country (f.recordCountry) hard-filter the corpus; partner-restricted collections may limit search hits even when direct record <ARK> lookup succeeds.',
             '  --film-number (q.filmNumber), dates, and places rank matching records to the top.',
             '  Free-text --query is not supported alongside structured name fields on --scope records.',
@@ -1991,6 +2046,12 @@ export async function runSearchSubcommand(
     birthYear: parseOptionalYear(getStringOption(parsed, 'birthYear'), '--birth-year'),
     deathPlace: getStringOption(parsed, 'deathPlace')?.trim() || undefined,
     deathYear: parseOptionalYear(getStringOption(parsed, 'deathYear'), '--death-year'),
+    fatherGiven: getStringOption(parsed, 'fatherGiven')?.trim() || undefined,
+    fatherSurname: getStringOption(parsed, 'fatherSurname')?.trim() || undefined,
+    motherGiven: getStringOption(parsed, 'motherGiven')?.trim() || undefined,
+    motherSurname: getStringOption(parsed, 'motherSurname')?.trim() || undefined,
+    spouseGiven: getStringOption(parsed, 'spouseGiven')?.trim() || undefined,
+    spouseSurname: getStringOption(parsed, 'spouseSurname')?.trim() || undefined,
     exact: getBooleanOption(parsed, 'exact') || undefined,
     collection: validateCollectionId(getStringOption(parsed, 'collection')),
     filmNumber: getStringOption(parsed, 'filmNumber')?.trim() || undefined,
@@ -2011,13 +2072,19 @@ export async function runSearchSubcommand(
     !params.birthYear &&
     !params.deathPlace &&
     !params.deathYear &&
+    !params.fatherGiven &&
+    !params.fatherSurname &&
+    !params.motherGiven &&
+    !params.motherSurname &&
+    !params.spouseGiven &&
+    !params.spouseSurname &&
     !params.collection &&
     !params.filmNumber &&
     !params.country &&
     !params.query
   ) {
     throw new CliValidationError(
-      'Missing search criteria. Provide at least one of --name, --given, --surname, --place, --event-place, --event-year, --residence-place, --birth-place, --birth-year, --death-place, --death-year, --collection, --film-number, --country, or --query.'
+      'Missing search criteria. Provide at least one of --name, --given, --surname, --place, --event-place, --event-year, --residence-place, --birth-place, --birth-year, --death-place, --death-year, --father-given, --father-surname, --mother-given, --mother-surname, --spouse-given, --spouse-surname, --collection, --film-number, --country, or --query.'
     );
   }
 
@@ -2047,7 +2114,7 @@ export async function runSearchSubcommand(
       hit.birth_date || hit.birth_place
         ? [hit.birth_date, hit.birth_place]
         : [hit.event_type, hit.event_date, hit.event_place];
-    const meta = [...primaryMeta, hit.ark].filter(Boolean).join(' | ');
+    const meta = [hit.lifespan, ...primaryMeta, hit.ark].filter(Boolean).join(' | ');
     lines.push(`- [${hit.id}] ${hit.name}${meta ? ` | ${meta}` : ''}`);
     if (hit.url) lines.push(`  ${hit.url}`);
   }
