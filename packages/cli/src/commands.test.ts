@@ -317,6 +317,8 @@ describe('kinloom CLI commands', () => {
     expect(parsedConfig.defaultBranchId).toBe('alder');
 
     const wranglerJsonc = await readFile(path.join(targetDir, 'wrangler.jsonc'), 'utf8');
+    expect(wranglerJsonc).toContain('// "send_email": [');
+    expect(wranglerJsonc).toContain('//     "name": "SEND_EMAIL"');
     expect(wranglerJsonc).toContain('// "observability": {');
     const parsedWrangler = JSON.parse(stripJsoncCommentsAndTrailingCommas(wranglerJsonc)) as {
       name: string;

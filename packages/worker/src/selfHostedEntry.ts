@@ -1,9 +1,11 @@
 import { type Clock, type KinloomSiteConfig, parseKinloomConfig } from '@kinloom/core';
+import { hasScheduledPlugins, SystemClock } from '@kinloom/server';
 import {
   BOOK_PUBLISHING_PLUGIN_ID,
   BUILTIN_SERVER_PLUGIN_IDS,
   createBookPublishingServerPlugin,
   createCloudflareWorker,
+  createLazyD1PluginMigrator,
   createMcpServerPlugin,
   createOpenFinancePlugin,
   createPageVisitStatsPlugin,
@@ -32,10 +34,10 @@ export interface SelfHostedWorkerOverrides {
 
 /**
  * Built-in server plugins that default to disabled in `plugin_settings` until an admin
- * explicitly enables them in Admin Settings. Always mounted when booting from an older
- * `site_runtime_config` snapshot so upgraded archives can discover and toggle them.
+ * explicitly enables them in Admin Settings. Always mounted across all resolution branches
+ * so upgraded and explicitly-configured archives can discover and toggle them.
  */
-const ALWAYS_MOUNTED_OFF_BY_DEFAULT_BUILTIN_PLUGIN_IDS: readonly string[] = [MCP_SERVER_PLUGIN_ID];
+export const ALWAYS_MOUNTED_OFF_BY_DEFAULT_BUILTIN_PLUGIN_IDS: readonly string[] = [MCP_SERVER_PLUGIN_ID];
 
 const PLUGIN_ALIAS_MAP: Readonly<Record<string, string>> = {
   [BOOK_PUBLISHING_PLUGIN_ID]: BOOK_PUBLISHING_PLUGIN_ID,
@@ -129,7 +131,7 @@ export function buildFallbackSiteConfigFromEnv(env: Partial<KinloomWorkerEnv>): 
   });
 }
 
-function resolveEnabledBuiltinPluginIds(params: {
+export function resolveEnabledBuiltinPluginIds(params: {
   readonly siteConfig: KinloomSiteConfig;
   readonly persistedPluginIds?: readonly string[];
   readonly preferSiteConfigPlugins?: boolean;
@@ -146,6 +148,9 @@ function resolveEnabledBuiltinPluginIds(params: {
       }
     }
     if (normalized.size > 0) {
+      for (const id of ALWAYS_MOUNTED_OFF_BY_DEFAULT_BUILTIN_PLUGIN_IDS) {
+        normalized.add(id);
+      }
       return BUILTIN_SERVER_PLUGIN_IDS.filter((id) => normalized.has(id));
     }
   }
@@ -170,6 +175,9 @@ function resolveEnabledBuiltinPluginIds(params: {
       }
     }
     if (normalized.size > 0) {
+      for (const id of ALWAYS_MOUNTED_OFF_BY_DEFAULT_BUILTIN_PLUGIN_IDS) {
+        normalized.add(id);
+      }
       return BUILTIN_SERVER_PLUGIN_IDS.filter((id) => normalized.has(id));
     }
   }
@@ -280,6 +288,39 @@ async function resolveRuntimeConfiguration(env: KinloomWorkerEnv): Promise<{
 }
 
 /**
+ * Resolves mounted built-in server plugins for `scheduled()` without constructing heavy
+ * worker dependencies (`repository`, `bundleCache`, `emailSender`, `pluginDatabaseFactory`)
+ * when no mounted plugin defines an `onScheduled` hook.
+ */
+export async function resolveMountedSelfHostedPluginsForScheduled(env: KinloomWorkerEnv): Promise<{
+  readonly enabledPluginIds: readonly string[];
+  readonly plugins: readonly KinloomServerPlugin[];
+  readonly hasScheduledHooks: boolean;
+}> {
+  const resolved = await resolveRuntimeConfiguration(env);
+  const plugins = instantiateBuiltinServerPlugins(resolved.enabledPluginIds, resolved.effectiveEnv);
+  return {
+    enabledPluginIds: resolved.enabledPluginIds,
+    plugins,
+    hasScheduledHooks: hasScheduledPlugins(plugins),
+  };
+}
+
+const ensureSelfHostedPluginMigrations = createLazyD1PluginMigrator();
+
+/**
+ * Lazily and idempotently applies mounted plugin D1 migrations once per isolate `D1Database`
+ * instance so self-updated archives create plugin tables automatically on first plugin access/activation.
+ */
+export async function ensureSelfHostedD1PluginMigrations(
+  env: KinloomWorkerEnv,
+  plugins: readonly KinloomServerPlugin[],
+  clock: Clock = new SystemClock()
+): Promise<boolean> {
+  return ensureSelfHostedPluginMigrations(env.DB, plugins, clock);
+}
+
+/**
  * Creates a self-contained Cloudflare Worker ES module handler (`{ fetch, scheduled }`)
  * that dynamically loads `siteConfig` and enabled built-in plugins from `KINLOOM_SITE_CONFIG_JSON`,
  * D1 `site_runtime_config`, or safe `env` defaults.
@@ -299,6 +340,8 @@ export function createSelfHostedCloudflareWorker(
       siteConfig: resolved.siteConfig,
       plugins: resolved.enabledPluginIds,
       webAnalytics: env.CF_WEB_ANALYTICS_TOKEN ?? null,
+      hasResendApiKey: Boolean(env.RESEND_API_KEY?.trim()),
+      hasResendWebhookSecret: Boolean(env.RESEND_WEBHOOK_SECRET?.trim()),
       skipPersistence: resolved.skipPersistence,
     });
 
