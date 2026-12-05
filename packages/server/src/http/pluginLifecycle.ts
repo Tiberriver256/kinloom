@@ -4,9 +4,14 @@ import type {
   KinloomServerPlugin as CoreKinloomServerPlugin,
   KinloomServerPluginContext as CoreKinloomServerPluginContext,
   KinloomServerPorts as CoreKinloomServerPorts,
+  KinloomServerPluginScheduledContext,
   KinloomServerPluginStatusContext,
+  KinloomServerPluginUserDeletedEvent,
   KinloomSiteConfig,
+  PluginDatabaseFactory,
+  PluginDatabasePort,
 } from '@kinloom/core';
+import { hmacSignBase64Url } from '../crypto.js';
 import type { CloudflareBrowserBinding } from '../plugins/bookPublishing/pdfEngine.js';
 import type { PageVisitStatsStore } from '../plugins/pageVisitStatsTypes.js';
 import type { SiteUpdatePort } from '../services/siteUpdateService.js';
@@ -25,6 +30,10 @@ export {
 export {
   type AgentTokenRejectedReason,
   type CsrfRejectedReason,
+  type DigestPrivacyWithheldReason,
+  type DigestSendTriggeredReason,
+  type DigestUnsubscribeInvalidTokenReason,
+  type DigestWebhookInvalidSignatureReason,
   type InviteInvalidReason,
   type MagicLinkInvalidReason,
   type MediaUploadRejectedReason,
@@ -249,11 +258,21 @@ export function normalizeServerRouteTemplate(
       }
       return '/api/entities/*';
     }
-    if (domain === 'revisions' && segments.length === 4 && segments[3] === 'revert') {
-      return '/api/revisions/:id/revert';
+    if (domain === 'revisions' && segments.length === 4) {
+      if (segments[3] === 'revert') {
+        return '/api/revisions/:id/revert';
+      }
+      if (segments[3] === 'digest-metadata') {
+        return '/api/revisions/:id/digest-metadata';
+      }
     }
-    if (domain === 'batches' && segments.length === 4 && segments[3] === 'revert') {
-      return '/api/batches/:id/revert';
+    if (domain === 'batches' && segments.length === 4) {
+      if (segments[3] === 'revert') {
+        return '/api/batches/:id/revert';
+      }
+      if (segments[3] === 'digest-metadata') {
+        return '/api/batches/:id/digest-metadata';
+      }
     }
     if (domain === 'auth' && segments[2] === 'invite') {
       if (segments.length === 4) {
@@ -536,6 +555,94 @@ export async function runPluginLifecycleHook<TEvent>(
         onPluginError?.(plugin.id, error);
       } catch {
         // Isolate reporter failures so telemetry never fails user requests.
+      }
+    }
+  }
+}
+
+export function hasScheduledPlugins(plugins: readonly KinloomServerPlugin[]): boolean {
+  return plugins.some((plugin) => typeof plugin.onScheduled === 'function');
+}
+
+/**
+ * Derives domain-separated, deterministic HMAC-SHA256 signing keys for a plugin without
+ * exposing the host sessionSecret. Safe across Cloudflare Worker isolates.
+ */
+export function createPluginSigningKeyDeriver(
+  sessionSecret: string,
+  pluginId: string
+): (purpose?: string) => Promise<string> {
+  const normalizedPluginId = pluginId.trim();
+  if (!sessionSecret || sessionSecret.length < 16) {
+    throw new RangeError('sessionSecret must be at least 16 characters.');
+  }
+  if (!normalizedPluginId) {
+    throw new RangeError('pluginId must be a non-empty string.');
+  }
+  return (purpose = 'default') =>
+    hmacSignBase64Url(sessionSecret, `kinloom-plugin-signing-key:v1:${normalizedPluginId}:${purpose}`);
+}
+
+/**
+ * Executes `onScheduled` hooks across mounted plugins with strict per-plugin try/catch isolation.
+ */
+export async function runPluginScheduledHooks(
+  plugins: readonly KinloomServerPlugin[],
+  buildContext: (
+    plugin: KinloomServerPlugin
+  ) => KinloomServerPluginScheduledContext | Promise<KinloomServerPluginScheduledContext>,
+  onPluginError?: (pluginId: string, error: unknown) => void
+): Promise<void> {
+  for (const plugin of plugins) {
+    const hook = plugin.onScheduled;
+    if (typeof hook !== 'function') {
+      continue;
+    }
+    try {
+      const ctx = await buildContext(plugin);
+      await hook(ctx);
+    } catch (error) {
+      try {
+        onPluginError?.(plugin.id, error);
+      } catch {
+        // Isolate reporter failures so scheduled hooks never crash the cron runner.
+      }
+    }
+  }
+}
+
+/**
+ * Executes `onUserDeleted` hooks across mounted plugins with strict per-plugin try/catch isolation.
+ */
+export async function runPluginUserDeletedHooks(
+  plugins: readonly KinloomServerPlugin[],
+  event: KinloomServerPluginUserDeletedEvent,
+  options?: {
+    readonly pluginDatabaseFactory?: PluginDatabaseFactory | undefined;
+    readonly onPluginError?: ((pluginId: string, error: unknown) => void) | undefined;
+  }
+): Promise<void> {
+  const normalizedEmail = event.email.trim().toLowerCase();
+  for (const plugin of plugins) {
+    const hook = plugin.onUserDeleted;
+    if (typeof hook !== 'function') {
+      continue;
+    }
+    try {
+      const pluginDb: PluginDatabasePort | undefined =
+        plugin.databaseNamespace && options?.pluginDatabaseFactory
+          ? options.pluginDatabaseFactory.forPlugin(plugin.id, plugin.databaseNamespace)
+          : event.pluginDb;
+      await hook({
+        email: normalizedEmail,
+        deletedAt: event.deletedAt,
+        ...(pluginDb ? { pluginDb } : {}),
+      });
+    } catch (error) {
+      try {
+        options?.onPluginError?.(plugin.id, error);
+      } catch {
+        // Isolate reporter failures so user deletion never fails on plugin cleanup errors.
       }
     }
   }

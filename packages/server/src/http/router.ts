@@ -4,7 +4,6 @@ import {
   type KinloomSiteConfig,
   validatePluginDocumentation,
 } from '@kinloom/core';
-import { hmacSignBase64Url } from '../crypto.js';
 import { KinloomHttpError, toErrorResponseData } from '../errors.js';
 import { AdminDocsService } from '../services/adminDocsService.js';
 import { AdminService } from '../services/adminService.js';
@@ -26,6 +25,7 @@ import { enforceCsrfOrigin, requireMinRole, resolveCallerPrincipal } from './aut
 import { compilePluginDocumentContributions, finalizeServerResponse } from './documentContributions.js';
 import { type HttpRequestContext, type HttpRouteHandler, jsonResponse } from './httpPrimitives.js';
 import {
+  createPluginSigningKeyDeriver,
   createRequestTelemetryTracker,
   hasRequestLifecyclePlugins,
   hasSecurityEventPlugins,
@@ -180,6 +180,11 @@ export function validateAndCompilePluginRoutes(
         throw new RangeError(`Server plugin '${pluginId}' route method must be non-empty.`);
       }
       const normalizedPrefix = normalizePluginPathPrefix(route.pathPrefix, pluginId);
+      if (route.csrfExempt === true && route.minRole !== 'public') {
+        throw new RangeError(
+          `Server plugin '${pluginId}' route '${method} ${normalizedPrefix}' sets csrfExempt: true, which is only allowed when minRole is 'public' (got '${route.minRole}').`
+        );
+      }
 
       for (const reservedPrefix of RESERVED_SERVER_ROUTE_PREFIXES) {
         if (
@@ -308,6 +313,9 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
   const adminService = new AdminService({
     repository: config.ports.repository,
     clock: config.ports.clock,
+    plugins,
+    pluginDatabaseFactory: config.ports.pluginDatabaseFactory,
+    onPluginError: config.onPluginError,
   });
 
   const recentErrors =
@@ -474,7 +482,8 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
     const matchedPluginRoute = matchPluginRoute(pluginRoutes, method, pathname);
     if (matchedPluginRoute) {
       const { route: pluginRoute, pluginId, databaseNamespace } = matchedPluginRoute;
-      enforceCsrfOrigin(request, url, auth.authMethod, telemetry);
+      const isCsrfExempt = pluginRoute.csrfExempt === true && pluginRoute.minRole === 'public';
+      enforceCsrfOrigin(request, url, auth.authMethod, telemetry, { csrfExempt: isCsrfExempt });
       const effectiveMinRole =
         pluginRoute.minRole === 'archive_read'
           ? mode === 'public'
@@ -504,8 +513,7 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
         siteConfig: config.siteConfig,
         ports: config.ports,
         mode,
-        derivePluginSigningKey: (purpose = 'default') =>
-          hmacSignBase64Url(config.sessionSecret, `kinloom-plugin-signing-key:v1:${pluginId}:${purpose}`),
+        derivePluginSigningKey: createPluginSigningKeyDeriver(config.sessionSecret, pluginId),
         ...(pluginDb ? { pluginDb } : {}),
         ...(telemetry ? { emitSecurityEvent: (payload) => telemetry.queueSecurityEvent(payload) } : {}),
       };

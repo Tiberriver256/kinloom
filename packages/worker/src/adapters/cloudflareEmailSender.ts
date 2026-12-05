@@ -1,8 +1,12 @@
-import type { Clock, EmailSender } from '@kinloom/core';
+import type { Clock, EmailSender, TransactionalEmailMessage } from '@kinloom/core';
 import { KinloomHttpError, randomBase64Url } from '@kinloom/server';
 import type { SendEmailBinding, SendEmailMessageBuilder } from '../types.js';
 
 export const DEFAULT_EMAIL_FROM = 'noreply@familyloom.org';
+
+const TEXT_ENCODER = new TextEncoder();
+// RFC 2047 §2 caps each encoded-word at 75 chars: "=?UTF-8?B?" (10) + base64(<=45 bytes = 60 chars) + "?=" (2) = 72 <= 75.
+const MAX_RFC2047_CHUNK_BYTES = 45;
 
 export interface CloudflareEmailSenderOptions {
   binding?: SendEmailBinding | undefined;
@@ -26,6 +30,77 @@ function sanitizeHeaderValue(value: string): string {
     out += value[i];
   }
   return out.trim();
+}
+
+function base64EncodeBytes(bytes: Uint8Array): string {
+  let binary = '';
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte);
+  }
+  return btoa(binary);
+}
+
+function hasNonAsciiPrintable(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code > 0x7e) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Encodes a header value using RFC 2047 Base64 (`=?UTF-8?B?...?=`) when it contains
+ * non-ASCII characters, splitting safely on Unicode codepoint boundaries so each
+ * encoded-word stays within the 75-character RFC 2047 limit. Pure printable ASCII
+ * strings are sanitized and returned unchanged.
+ */
+export function encodeRfc2047Base64(value: string): string {
+  const sanitized = sanitizeHeaderValue(value);
+  if (!sanitized || !hasNonAsciiPrintable(sanitized)) {
+    return sanitized;
+  }
+
+  const encodedWords: string[] = [];
+  let chunkBytes: number[] = [];
+
+  for (const ch of sanitized) {
+    const charBytes = TEXT_ENCODER.encode(ch);
+    if (chunkBytes.length > 0 && chunkBytes.length + charBytes.length > MAX_RFC2047_CHUNK_BYTES) {
+      encodedWords.push(`=?UTF-8?B?${base64EncodeBytes(new Uint8Array(chunkBytes))}?=`);
+      chunkBytes = [];
+    }
+    for (const byte of charBytes) {
+      chunkBytes.push(byte);
+    }
+  }
+
+  if (chunkBytes.length > 0) {
+    encodedWords.push(`=?UTF-8?B?${base64EncodeBytes(new Uint8Array(chunkBytes))}?=`);
+  }
+
+  return encodedWords.join(' ');
+}
+
+function sanitizeCustomHeaders(
+  headers: Readonly<Record<string, string>> | undefined
+): Record<string, string> | undefined {
+  if (!headers) {
+    return undefined;
+  }
+  const sanitized: Record<string, string> = {};
+  let count = 0;
+  for (const [rawKey, rawValue] of Object.entries(headers)) {
+    const key = sanitizeHeaderValue(rawKey);
+    const val = sanitizeHeaderValue(rawValue);
+    if (!key || !val || /[\s:]/.test(key)) {
+      continue;
+    }
+    sanitized[key] = encodeRfc2047Base64(val);
+    count += 1;
+  }
+  return count > 0 ? sanitized : undefined;
 }
 
 function escapeHtml(value: string): string {
@@ -93,6 +168,25 @@ export function buildMagicLinkEmailMessage(params: {
   };
 }
 
+export function buildTransactionalEmailMessage(message: TransactionalEmailMessage): SendEmailMessageBuilder {
+  const fromEmail = sanitizeHeaderValue(message.from);
+  const fromName = message.fromName ? encodeRfc2047Base64(message.fromName) : '';
+  const to = sanitizeHeaderValue(message.to);
+  const subject = encodeRfc2047Base64(message.subject);
+  const replyTo = message.replyTo ? sanitizeHeaderValue(message.replyTo) : '';
+  const headers = sanitizeCustomHeaders(message.headers);
+
+  return {
+    from: fromName ? { email: fromEmail, name: fromName } : fromEmail,
+    to,
+    subject,
+    text: message.text,
+    html: message.html,
+    ...(replyTo ? { replyTo } : {}),
+    ...(headers ? { headers } : {}),
+  };
+}
+
 export function buildMagicLinkMimeMessage(params: {
   fromEmail: string;
   toEmail: string;
@@ -131,9 +225,9 @@ export function buildMagicLinkMimeMessage(params: {
   return `${headers.join('\r\n')}\r\n\r\n${bodyLines.join('\r\n')}\r\n`;
 }
 
-function formatDeliveryErrorDetail(error: unknown, magicLinkUrl: string): string {
+function formatDeliveryErrorDetail(error: unknown, secretToRedact: string): string {
   const raw = error instanceof Error ? error.message : String(error);
-  return magicLinkUrl ? raw.split(magicLinkUrl).join('[redacted]') : raw;
+  return secretToRedact ? raw.split(secretToRedact).join('[redacted]') : raw;
 }
 
 // Cloudflare Email Service rejects these recipients before delivery. On the Workers Free plan,
@@ -150,6 +244,14 @@ function readErrorCode(error: unknown): string | null {
   }
   const code = (error as { code: unknown }).code;
   return typeof code === 'string' && code ? code : null;
+}
+
+function readMessageId(result: unknown): string | undefined {
+  if (typeof result !== 'object' || result === null || !('messageId' in result)) {
+    return undefined;
+  }
+  const id = (result as { messageId: unknown }).messageId;
+  return typeof id === 'string' && id.length > 0 ? id : undefined;
 }
 
 /**
@@ -208,6 +310,46 @@ export class CloudflareEmailSender implements EmailSender {
         502,
         'EMAIL_DELIVERY_FAILED',
         'Unable to send sign-in email right now. Please try again later.'
+      );
+    }
+  }
+
+  async sendEmail(message: TransactionalEmailMessage): Promise<{ messageId?: string }> {
+    if (!this.binding) {
+      throw new KinloomHttpError(
+        503,
+        'EMAIL_SENDER_UNCONFIGURED',
+        'Email delivery is not configured for this archive.'
+      );
+    }
+
+    const payload = buildTransactionalEmailMessage({
+      ...message,
+      from: sanitizeHeaderValue(message.from) || this.fromEmail,
+    });
+
+    try {
+      const result = await this.binding.send(payload);
+      const messageId = readMessageId(result);
+      return messageId ? { messageId } : {};
+    } catch (error) {
+      if (error instanceof KinloomHttpError) {
+        throw error;
+      }
+      const detail = formatDeliveryErrorDetail(error, message.to);
+      const code = readErrorCode(error);
+      console.error(`[kinloom/worker] SEND_EMAIL binding delivery failed (${code ?? 'no code'}): ${detail}`);
+      if (code && RECIPIENT_REJECTION_CODES.has(code)) {
+        throw new KinloomHttpError(
+          502,
+          'EMAIL_RECIPIENT_NOT_ALLOWED',
+          'This archive cannot send email to that address.'
+        );
+      }
+      throw new KinloomHttpError(
+        502,
+        'EMAIL_DELIVERY_FAILED',
+        'Unable to send email right now. Please try again later.'
       );
     }
   }

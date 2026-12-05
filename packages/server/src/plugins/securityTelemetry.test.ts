@@ -724,9 +724,10 @@ describe('Security and abuse telemetry module (Issue #31)', () => {
       auth_method: 'cookie',
     });
 
-    // Verify all 8 closed union event types were observed.
+    // Verify all 8 core HTTP security denial event types were observed.
     const observedTypes = new Set(securityRecords.map((r) => r.event_type));
-    for (const expectedType of SERVER_SECURITY_EVENT_TYPES) {
+    const coreHttpEventTypes = SERVER_SECURITY_EVENT_TYPES.filter((t) => !t.startsWith('digest.'));
+    for (const expectedType of coreHttpEventTypes) {
       expect(observedTypes.has(expectedType)).toBe(true);
     }
     expect(alertRecords).toHaveLength(securityRecords.length);

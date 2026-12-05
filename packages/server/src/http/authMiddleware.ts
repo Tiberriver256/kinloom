@@ -156,8 +156,12 @@ export function enforceCsrfOrigin(
   request: Request,
   url: URL,
   authMethod: AuthMethod,
-  telemetry?: Partial<SecurityEventQueueTarget>
+  telemetry?: Partial<SecurityEventQueueTarget>,
+  options?: { readonly csrfExempt?: boolean | undefined }
 ): void {
+  if (options?.csrfExempt === true) {
+    return;
+  }
   const method = request.method.toUpperCase();
   if (!MUTATION_METHODS.has(method)) {
     return;

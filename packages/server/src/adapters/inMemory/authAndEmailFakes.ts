@@ -1,4 +1,4 @@
-import type { AuthProvider, EmailSender } from '@kinloom/core';
+import type { AuthProvider, EmailSender, TransactionalEmailMessage } from '@kinloom/core';
 import { KinloomHttpError } from '../../errors.js';
 
 export interface SentMagicLinkEmail {
@@ -11,9 +11,18 @@ export interface SentMagicLinkEmail {
 export class InMemoryEmailSender implements EmailSender {
   readonly adapterKind = 'in-memory';
   readonly sentMessages: SentMagicLinkEmail[] = [];
+  readonly sentEmails: TransactionalEmailMessage[] = [];
 
   async sendMagicLink(params: SentMagicLinkEmail): Promise<void> {
     this.sentMessages.push({ ...params });
+  }
+
+  async sendEmail(message: TransactionalEmailMessage): Promise<{ messageId?: string }> {
+    this.sentEmails.push({
+      ...message,
+      ...(message.headers ? { headers: { ...message.headers } } : {}),
+    });
+    return { messageId: `in-memory-${this.sentEmails.length}` };
   }
 }
 

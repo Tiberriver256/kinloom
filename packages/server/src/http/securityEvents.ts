@@ -7,6 +7,10 @@ export const SERVER_SECURITY_EVENT_TYPES = [
   'auth.write.forbidden',
   'media.upload.rejected',
   'csrf.rejected',
+  'digest.unsubscribe.invalid_token',
+  'digest.webhook.invalid_signature',
+  'digest.send.triggered',
+  'digest.privacy.withheld',
 ] as const;
 
 export type ServerSecurityEventType = (typeof SERVER_SECURITY_EVENT_TYPES)[number];
@@ -41,6 +45,31 @@ export type MediaUploadRejectedReason =
   | 'empty_file';
 
 export type CsrfRejectedReason = 'missing_origin' | 'origin_mismatch';
+
+export type DigestUnsubscribeInvalidTokenReason =
+  | 'missing_token'
+  | 'malformed_token'
+  | 'invalid_signature'
+  | 'expired'
+  | 'future_issued_at'
+  | 'wrong_purpose'
+  | 'origin_mismatch'
+  | 'nonce_mismatch'
+  | 'rate_limited';
+
+export type DigestWebhookInvalidSignatureReason =
+  | 'missing_headers'
+  | 'invalid_timestamp'
+  | 'timestamp_out_of_window'
+  | 'invalid_signature'
+  | 'payload_too_large';
+
+export type DigestSendTriggeredReason = 'scheduled' | 'manual' | 'manual_force' | 'test';
+
+export type DigestPrivacyWithheldReason =
+  | 'living_person_excluded'
+  | 'living_name_matched'
+  | 'subject_fallback';
 
 export type ServerSecurityEventPayload =
   | {
@@ -89,6 +118,26 @@ export type ServerSecurityEventPayload =
       readonly status: number;
       readonly reason: CsrfRejectedReason;
       readonly authMethod: 'cookie' | 'none';
+    }
+  | {
+      readonly type: 'digest.unsubscribe.invalid_token';
+      readonly status: number;
+      readonly reason: DigestUnsubscribeInvalidTokenReason;
+    }
+  | {
+      readonly type: 'digest.webhook.invalid_signature';
+      readonly status: number;
+      readonly reason: DigestWebhookInvalidSignatureReason;
+    }
+  | {
+      readonly type: 'digest.send.triggered';
+      readonly status: number;
+      readonly reason: DigestSendTriggeredReason;
+    }
+  | {
+      readonly type: 'digest.privacy.withheld';
+      readonly status: number;
+      readonly reason: DigestPrivacyWithheldReason;
     };
 
 export interface ServerSecurityEventBase {
