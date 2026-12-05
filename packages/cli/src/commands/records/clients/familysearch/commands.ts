@@ -359,9 +359,16 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
   {
     key: 'place',
     kind: 'string',
-    flags: ['--place'],
+    flags: ['--place', '--event-place'],
     metavar: 'PLACE',
-    help: 'Any event place filter (q.anyPlace; ranks matching records).',
+    help: 'Any event place filter (q.anyPlace; --event-place is an alias for --place; ranks matching records).',
+  },
+  {
+    key: 'eventYear',
+    kind: 'string',
+    flags: ['--event-year'],
+    metavar: 'YYYY[-YYYY]',
+    help: '4-digit event year or year range (q.anyDate.from/to, for example, 1914 or 1910-1920; adds q.anyDate.exact=on with --exact).',
   },
   {
     key: 'residencePlace',
@@ -573,6 +580,12 @@ const OPTION_SYNONYM_MAP: Readonly<Record<string, readonly string[]>> = {
   deathyear: ['--death-year'],
   died: ['--death-year'],
   'death-date': ['--death-year'],
+  eventyear: ['--event-year'],
+  'event-date': ['--event-year'],
+  year: ['--event-year'],
+  date: ['--event-year'],
+  eventplace: ['--event-place', '--place'],
+  'event-location': ['--event-place', '--place'],
   film: ['--film-number'],
   filmnumber: ['--film-number'],
   dgs: ['--film-number'],
@@ -1690,6 +1703,11 @@ export async function runMemoriesSubcommand(
           summary:
             'List attached memories (photos, documents, stories, audio) for one PID or a batch of up to 50 PIDs.',
           options: MEMORIES_OPTIONS,
+          notes: [
+            'JSON output shapes (--json):',
+            '  Single PID (1 arg): { ok: true, pid, filter_type, total, memories, url, transport }',
+            '  Batch mode (2..50 args): { ok, batch: true, requested, succeeded, failed, results: [{ target, pid, ok: true, result } | { target, pid, ok: false, error_code, message }] }',
+          ],
         })
       ),
     };
@@ -1734,7 +1752,7 @@ export async function runMemoriesSubcommand(
     for (const pid of pids) {
       try {
         const result = await transport.getMemories(pid, filterType, limit);
-        batchItems.push({ pid, ok: true, result });
+        batchItems.push({ target: pid, pid, ok: true, result });
         succeeded += 1;
       } catch (err: unknown) {
         if (!continueOnError || isFatalBatchError(err)) {
@@ -1742,6 +1760,7 @@ export async function runMemoriesSubcommand(
         }
         const rawMessage = err instanceof Error ? err.message : String(err);
         batchItems.push({
+          target: pid,
           pid,
           ok: false,
           error_code: err instanceof FamilySearchError ? err.errorCode : 'UNKNOWN_ERROR',
@@ -1854,7 +1873,7 @@ export async function runSearchSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch search [--scope records|tree] [--name NAME] [--given|--given-name NAME] [--surname NAME] [--place PLACE] [--residence-place PLACE] [--birth-place PLACE] [--birth-year YYYY[-YYYY]] [--death-place PLACE] [--death-year YYYY[-YYYY]] [--exact] [--collection ID] [--film-number FILM] [--country COUNTRY] [--query TEXT] [--limit N] [--offset N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+            'kinloom familysearch search [--scope records|tree] [--name NAME] [--given|--given-name NAME] [--surname NAME] [--place|--event-place PLACE] [--event-year YYYY[-YYYY]] [--residence-place PLACE] [--birth-place PLACE] [--birth-year YYYY[-YYYY]] [--death-place PLACE] [--death-year YYYY[-YYYY]] [--exact] [--collection ID] [--film-number FILM] [--country COUNTRY] [--query TEXT] [--limit N] [--offset N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
           summary: 'Search FamilySearch historical records or Tree profiles.',
           options: SEARCH_OPTIONS,
           notes: [
@@ -1881,6 +1900,7 @@ export async function runSearchSubcommand(
     given: getStringOption(parsed, 'given')?.trim() || undefined,
     surname: getStringOption(parsed, 'surname')?.trim() || undefined,
     place: getStringOption(parsed, 'place')?.trim() || undefined,
+    eventYear: parseOptionalYear(getStringOption(parsed, 'eventYear'), '--event-year'),
     residencePlace: getStringOption(parsed, 'residencePlace')?.trim() || undefined,
     birthPlace: getStringOption(parsed, 'birthPlace')?.trim() || undefined,
     birthYear: parseOptionalYear(getStringOption(parsed, 'birthYear'), '--birth-year'),
@@ -1900,6 +1920,7 @@ export async function runSearchSubcommand(
     !params.given &&
     !params.surname &&
     !params.place &&
+    !params.eventYear &&
     !params.residencePlace &&
     !params.birthPlace &&
     !params.birthYear &&
@@ -1911,7 +1932,7 @@ export async function runSearchSubcommand(
     !params.query
   ) {
     throw new CliValidationError(
-      'Missing search criteria. Provide at least one of --name, --given, --surname, --place, --residence-place, --birth-place, --birth-year, --death-place, --death-year, --collection, --film-number, --country, or --query.'
+      'Missing search criteria. Provide at least one of --name, --given, --surname, --place, --event-place, --event-year, --residence-place, --birth-place, --birth-year, --death-place, --death-year, --collection, --film-number, --country, or --query.'
     );
   }
 
@@ -1985,6 +2006,11 @@ export async function runRecordSubcommand(
             'kinloom familysearch record <ARK_OR_URL> [ARK_OR_URL2 ...] [--continue-on-error|--no-continue-on-error] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
           summary: 'Inspect one FamilySearch historical record or a batch of up to 50 records by ARK or URL.',
           options: RECORD_OPTIONS,
+          notes: [
+            'JSON output shapes (--json):',
+            '  Single target (1 arg): { ok: true, ark, record_ark, title, collection_id, collection_title, citation, principal, queried_person, persons, relationships, relationship_facts, record_fields, privacy_warning, image_ark, image_url, url, transport }',
+            '  Batch mode (2..50 args): { ok, batch: true, requested, succeeded, failed, results: [{ target, ok: true, result } | { target, ok: false, error_code, message }] }',
+          ],
         })
       ),
     };

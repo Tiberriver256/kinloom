@@ -334,7 +334,10 @@ beforeAll(async () => {
     import('../components/tree/TreePedigreeRoll.js'),
     import('../components/tree/TreeKinshipLoom.js'),
   ]);
-  for (const entry of ['/tree?surface=roll', '/tree?surface=loom']) {
+  for (const [entry, readySelector] of [
+    ['/tree?surface=roll', '.tree-roll-scroll'],
+    ['/tree?surface=loom', 'section[aria-label*="Kinship Loom"]'],
+  ] as const) {
     const container = document.createElement('div');
     document.body.appendChild(container);
     const root = createRoot(container);
@@ -351,8 +354,13 @@ beforeAll(async () => {
           </ArchiveProvider>
         </MemoryRouter>
       );
-      await new Promise((resolve) => setTimeout(resolve, 0));
     });
+    const deadline = Date.now() + 2000;
+    while (!container.querySelector(readySelector) && Date.now() < deadline) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      });
+    }
     act(() => {
       root.unmount();
     });

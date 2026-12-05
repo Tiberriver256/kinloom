@@ -256,8 +256,9 @@ export interface FsMemoriesResult {
 }
 
 export type FsMemoriesBatchItem =
-  | { readonly pid: string; readonly ok: true; readonly result: FsMemoriesResult }
+  | { readonly target: string; readonly pid: string; readonly ok: true; readonly result: FsMemoriesResult }
   | {
+      readonly target: string;
       readonly pid: string;
       readonly ok: false;
       readonly error_code: FamilySearchErrorCode | 'UNKNOWN_ERROR';
@@ -289,6 +290,8 @@ export interface FsSearchParams {
   readonly given?: string | undefined;
   readonly surname?: string | undefined;
   readonly place?: string | undefined;
+  readonly eventPlace?: string | undefined;
+  readonly eventYear?: string | undefined;
   readonly residencePlace?: string | undefined;
   readonly birthPlace?: string | undefined;
   readonly birthYear?: string | undefined;

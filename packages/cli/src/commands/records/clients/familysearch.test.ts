@@ -29,6 +29,7 @@ import {
   detectFamilySearchChallenge,
   detectFamilySearchLoginRedirect,
   extractArtifactUrlFromMemoryPayload,
+  extractCollectionId,
   extractMarcTitleAuthor,
   FAMILYSEARCH_DOSSIER_PRIVACY_WARNING,
   FAMILYSEARCH_LIVING_WARNING,
@@ -7992,8 +7993,8 @@ describe('Wave 2–3 performance and schema optimizations', () => {
       succeeded: number;
       failed: number;
       results: Array<
-        | { pid: string; ok: true; result: { pid: string; total: number } }
-        | { pid: string; ok: false; error_code: string; message: string }
+        | { target: string; pid: string; ok: true; result: { pid: string; total: number } }
+        | { target: string; pid: string; ok: false; error_code: string; message: string }
       >;
     };
     expect(batchMemJson).toMatchObject({
@@ -8003,9 +8004,24 @@ describe('Wave 2–3 performance and schema optimizations', () => {
       succeeded: 2,
       failed: 1,
     });
-    expect(batchMemJson.results[0]).toMatchObject({ pid: 'TEST-111', ok: true, result: { total: 1 } });
-    expect(batchMemJson.results[1]).toMatchObject({ pid: 'MISS-404', ok: false, error_code: 'NOT_FOUND' });
-    expect(batchMemJson.results[2]).toMatchObject({ pid: 'TEST-222', ok: true, result: { total: 1 } });
+    expect(batchMemJson.results[0]).toMatchObject({
+      target: 'TEST-111',
+      pid: 'TEST-111',
+      ok: true,
+      result: { total: 1 },
+    });
+    expect(batchMemJson.results[1]).toMatchObject({
+      target: 'MISS-404',
+      pid: 'MISS-404',
+      ok: false,
+      error_code: 'NOT_FOUND',
+    });
+    expect(batchMemJson.results[2]).toMatchObject({
+      target: 'TEST-222',
+      pid: 'TEST-222',
+      ok: true,
+      result: { total: 1 },
+    });
 
     // Plain-text output for memories batch + fail-fast --no-continue-on-error on memories.
     const batchMemTextCap = makeTestContext({ env });
@@ -8664,15 +8680,15 @@ describe('Wave 2–3 performance and schema optimizations', () => {
     expect(
       computeRecordPrivacyWarning({
         title: 'United States Census, 1950',
-        collectionTitle: null,
+        collectionTitle: 'State Marriages, 1865-1950',
         persons: [],
         principalIndex: -1,
         relationshipFacts: [],
         recordFields: {},
-        coverageDates: [],
+        coverageDates: ['1865-1950', '+1865/+1950'],
         currentYear: 2026,
       })
-    ).toBe(FAMILYSEARCH_RECORD_PRIVACY_WARNING);
+    ).toBeNull();
 
     expect(
       computeRecordPrivacyWarning({
@@ -9009,5 +9025,485 @@ describe('Wave 2–3 performance and schema optimizations', () => {
         expect((caught as FamilySearchError).exitCode).toBe(2);
       })
     );
+  });
+
+  it('prevents false-positive privacy_warning on pre-1945 records inside post-1945 collection ranges while flagging 1950 census and 1978 obituary', () => {
+    const marriage1914 = normalizeRecordResponse(
+      {
+        sourceDescriptions: [
+          {
+            id: 'sd_rec_1914',
+            resourceType: 'http://gedcomx.org/Record',
+            titles: [{ value: 'Sidney Jones, State Marriages, 1865-1950' }],
+            citations: [{ value: '"State Marriages, 1865-1950", FamilySearch (accessed 5 Dec 2026).' }],
+            coverage: [{ temporal: { original: '12 Jun 1914' } }],
+          },
+          {
+            id: 'sd_c_1865',
+            resourceType: 'http://gedcomx.org/Collection',
+            titles: [{ value: 'State Marriages, 1865-1950' }],
+            coverage: [{ temporal: { original: '1865-1950', formal: '+1865/+1950' } }],
+          },
+        ],
+        persons: [
+          {
+            id: 'p1',
+            principal: true,
+            names: [{ nameForms: [{ fullText: 'Sidney Jones' }] }],
+            facts: [
+              { type: 'http://gedcomx.org/Birth', date: { original: '1888' } },
+              { type: 'http://gedcomx.org/Marriage', date: { original: '12 Jun 1914' } },
+            ],
+          },
+          {
+            id: 'p2',
+            principal: false,
+            names: [{ nameForms: [{ fullText: 'Alex Garcia' }] }],
+            facts: [{ type: 'http://gedcomx.org/Birth', date: { original: '1891' } }],
+          },
+        ],
+        relationships: [
+          {
+            type: 'http://gedcomx.org/Couple',
+            person1: { resource: '#p1' },
+            person2: { resource: '#p2' },
+            facts: [{ type: 'http://gedcomx.org/Marriage', date: { original: '12 Jun 1914' } }],
+          },
+        ],
+      },
+      'ark:/61903/1:1:MARR-1914',
+      'https://www.familysearch.org/ark:/61903/1:1:MARR-1914',
+      'oauth',
+      2026
+    );
+    expect(marriage1914.collection_title).toBe('State Marriages, 1865-1950');
+    expect(marriage1914.privacy_warning).toBeNull();
+
+    const census1950 = normalizeRecordResponse(
+      {
+        sourceDescriptions: [
+          {
+            id: 'sd_c_1950',
+            resourceType: 'http://gedcomx.org/Collection',
+            titles: [{ value: 'United States Census, 1950' }],
+          },
+        ],
+        persons: [
+          {
+            id: 'p1',
+            principal: true,
+            names: [{ nameForms: [{ fullText: 'Zhang Wei' }] }],
+            facts: [{ type: 'http://gedcomx.org/Census', date: { original: '10 Apr 1950' } }],
+          },
+        ],
+      },
+      'ark:/61903/1:1:CENS-1951',
+      'https://www.familysearch.org/ark:/61903/1:1:CENS-1951',
+      'oauth',
+      2026
+    );
+    expect(census1950.privacy_warning).toBe(FAMILYSEARCH_RECORD_PRIVACY_WARNING);
+
+    const obituary1978 = normalizeRecordResponse(
+      {
+        sourceDescriptions: [
+          {
+            id: 'sd_obit_1978',
+            titles: [{ value: 'Sidney Jones, Historical Obituaries, 1850-2000' }],
+          },
+        ],
+        persons: [
+          {
+            id: 'p1',
+            principal: true,
+            names: [{ nameForms: [{ fullText: 'Sidney Jones' }] }],
+            facts: [
+              { type: 'http://gedcomx.org/Birth', date: { original: '1892' } },
+              { type: 'http://gedcomx.org/Obituary', date: { original: '4 Oct 1978' } },
+            ],
+          },
+        ],
+      },
+      'ark:/61903/1:1:OBIT-1978',
+      'https://www.familysearch.org/ark:/61903/1:1:OBIT-1978',
+      'oauth',
+      2026
+    );
+    expect(obituary1978.privacy_warning).toBe(FAMILYSEARCH_RECORD_PRIVACY_WARNING);
+  });
+
+  it('supports --event-year and --event-place on familysearch search, query builders, web URLs, and help/guide docs', async () => {
+    const exactQs = buildSearchQueryParams({
+      scope: 'records',
+      surname: 'Jones',
+      eventPlace: 'Springfield, Illinois',
+      eventYear: '1914',
+      exact: true,
+      limit: 10,
+    });
+    expect(exactQs.get('q.anyPlace')).toBe('Springfield, Illinois');
+    expect(exactQs.get('q.anyPlace.exact')).toBe('on');
+    expect(exactQs.get('q.anyDate.from')).toBe('1914');
+    expect(exactQs.get('q.anyDate.to')).toBe('1914');
+    expect(exactQs.get('q.anyDate.exact')).toBe('on');
+
+    const rangeQs = buildSearchQueryParams({
+      scope: 'records',
+      eventPlace: 'Ohio',
+      eventYear: '1910-1920',
+      limit: 5,
+    });
+    expect(rangeQs.get('q.anyPlace')).toBe('Ohio');
+    expect(rangeQs.get('q.anyPlace.exact')).toBeNull();
+    expect(rangeQs.get('q.anyDate.from')).toBe('1910');
+    expect(rangeQs.get('q.anyDate.to')).toBe('1920');
+    expect(rangeQs.get('q.anyDate.exact')).toBeNull();
+
+    const gedcomxQuery = buildGedcomXSearchQuery({
+      scope: 'records',
+      surname: 'Garcia',
+      eventPlace: 'Cook County, Illinois',
+      eventYear: '1910-1920',
+      limit: 10,
+    });
+    expect(gedcomxQuery).toContain('anyPlace:"Cook County, Illinois"');
+    expect(gedcomxQuery).toContain('anyDate.from:+1910');
+    expect(gedcomxQuery).toContain('anyDate.to:+1920');
+
+    const webUrl = buildSearchWebUrl('production', {
+      scope: 'records',
+      surname: 'Garcia',
+      eventPlace: 'Cook County, Illinois',
+      eventYear: '1914',
+      exact: true,
+      limit: 10,
+    });
+    expect(webUrl).toContain('q.anyPlace=Cook+County%2C+Illinois');
+    expect(webUrl).toContain('q.anyPlace.exact=on');
+    expect(webUrl).toContain('q.anyDate.from=1914');
+    expect(webUrl).toContain('q.anyDate.to=1914');
+    expect(webUrl).toContain('q.anyDate.exact=on');
+
+    const fetchHandler = async () =>
+      new Response(JSON.stringify({ results: 0, entries: [] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+
+    const env: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'synthetic-event-search-token',
+    };
+    const handler = createFamilySearchCommand();
+
+    const cliCap = makeTestContext({ env, fetchHandler });
+    const cliRes = await handler(
+      [
+        'search',
+        '--scope',
+        'records',
+        '--surname',
+        'Jones',
+        '--event-place',
+        'Ohio',
+        '--event-year',
+        '1910-1920',
+        '--exact',
+        '--json',
+      ],
+      cliCap.ctx
+    );
+    expect(cliRes.exitCode, cliCap.stderr.join('\n')).toBe(0);
+    expect(cliCap.calls[0]?.url).toContain('q.anyPlace=Ohio');
+    expect(cliCap.calls[0]?.url).toContain('q.anyPlace.exact=on');
+    expect(cliCap.calls[0]?.url).toContain('q.anyDate.from=1910');
+    expect(cliCap.calls[0]?.url).toContain('q.anyDate.to=1920');
+    expect(cliCap.calls[0]?.url).toContain('q.anyDate.exact=on');
+
+    // Solo --event-year satisfies the required-criteria check; malformed year fails with exit 2.
+    const soloYearCap = makeTestContext({ env, fetchHandler });
+    const soloYearRes = await handler(['search', '--event-year', '1914', '--json'], soloYearCap.ctx);
+    expect(soloYearRes.exitCode).toBe(0);
+
+    const badYearCap = makeTestContext({ env, fetchHandler });
+    const badYearRes = await handler(['search', '--event-year', '1920-1910', '--json'], badYearCap.ctx);
+    expect(badYearRes.exitCode).toBe(2);
+    expect(JSON.parse(badYearCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'INVALID_ARGUMENT',
+    });
+
+    // Help text and embedded guide document --event-year, --event-place, and single vs batch JSON envelopes.
+    const searchHelpCap = makeTestContext({ env });
+    expect((await handler(['search', '--help'], searchHelpCap.ctx)).exitCode).toBe(0);
+    const searchHelpText = searchHelpCap.stdout.join('\n');
+    expect(searchHelpText).toContain('--event-place');
+    expect(searchHelpText).toContain('--event-year');
+
+    const recordHelpCap = makeTestContext({ env });
+    expect((await handler(['record', '--help'], recordHelpCap.ctx)).exitCode).toBe(0);
+    const recordHelpText = recordHelpCap.stdout.join('\n');
+    expect(recordHelpText).toContain('Batch mode (2..50 args)');
+    expect(recordHelpText).toContain('results: [{ target, ok: true, result }');
+
+    const memoriesHelpCap = makeTestContext({ env });
+    expect((await handler(['memories', '--help'], memoriesHelpCap.ctx)).exitCode).toBe(0);
+    const memoriesHelpText = memoriesHelpCap.stdout.join('\n');
+    expect(memoriesHelpText).toContain('Batch mode (2..50 args)');
+    expect(memoriesHelpText).toContain('results: [{ target, pid, ok: true, result }');
+
+    expect(FAMILYSEARCH_GUIDE.body).toContain('--event-year');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('--event-place');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('{ target, pid, ok: true, result }');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('{ target, ok: true, result }');
+  });
+
+  it('extracts collection_id from all GEDCOM X locations on place-filtered search --scope records hits', () => {
+    const payload = {
+      results: 7,
+      entries: [
+        {
+          id: 'HIT-LINK-01',
+          title: 'Sidney Jones, County Marriages',
+          links: {
+            collection: { href: 'https://www.familysearch.org/search/collection/1488411' },
+          },
+          content: {
+            gedcomx: {
+              persons: [
+                { id: 'p1', principal: true, names: [{ nameForms: [{ fullText: 'Sidney Jones' }] }] },
+              ],
+              sourceDescriptions: [{ id: 'sd1', titles: [{ value: 'County Marriages' }] }],
+            },
+          },
+        },
+        {
+          id: 'HIT-SD-LINK-02',
+          title: 'Alex Garcia, State Vital Index',
+          content: {
+            gedcomx: {
+              persons: [{ id: 'p2', principal: true, names: [{ nameForms: [{ fullText: 'Alex Garcia' }] }] }],
+              sourceDescriptions: [
+                {
+                  id: 'sd2',
+                  links: {
+                    collection: { href: 'https://api.familysearch.org/platform/records/collections/2044112' },
+                  },
+                },
+              ],
+            },
+          },
+        },
+        {
+          id: 'HIT-ABOUT-SINGULAR-03',
+          title: 'Zhang Wei, City Directory',
+          content: {
+            gedcomx: {
+              persons: [{ id: 'p3', principal: true, names: [{ nameForms: [{ fullText: 'Zhang Wei' }] }] }],
+              sourceDescriptions: [
+                {
+                  id: 'sd3',
+                  about: 'https://www.familysearch.org/en/search/collection/3055223/details',
+                },
+              ],
+            },
+          },
+        },
+        {
+          id: 'HIT-SD-ID-04',
+          title: 'Alden Mercer, Census Index',
+          content: {
+            gedcomx: {
+              persons: [
+                { id: 'p4', principal: true, names: [{ nameForms: [{ fullText: 'Alden Mercer' }] }] },
+              ],
+              sourceDescriptions: [{ id: 'sd_c_4066334', titles: [{ value: 'Census Index' }] }],
+            },
+          },
+        },
+        {
+          id: 'HIT-IDENT-05',
+          title: 'Clara Vance, Probate Index',
+          content: {
+            gedcomx: {
+              persons: [{ id: 'p5', principal: true, names: [{ nameForms: [{ fullText: 'Clara Vance' }] }] }],
+              sourceDescriptions: [
+                {
+                  id: 'sd5',
+                  identifiers: {
+                    'http://gedcomx.org/Persistent': [
+                      'https://www.familysearch.org/platform/records/collections/5077445',
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        },
+        {
+          id: 'HIT-FIELD-06',
+          title: 'Sidney Jones, Tax Rolls',
+          content: {
+            gedcomx: {
+              persons: [
+                { id: 'p6', principal: true, names: [{ nameForms: [{ fullText: 'Sidney Jones' }] }] },
+              ],
+              fields: [
+                {
+                  type: 'http://familysearch.org/v1/CollectionId',
+                  values: [{ text: '6088556', labelId: 'COLLECTION_ID' }],
+                },
+              ],
+              sourceDescriptions: [],
+            },
+          },
+        },
+        {
+          id: 'HIT-PERSON-SRC-07',
+          title: 'Alex Garcia, Parish Register',
+          content: {
+            gedcomx: {
+              persons: [
+                {
+                  id: 'p7',
+                  principal: true,
+                  names: [{ nameForms: [{ fullText: 'Alex Garcia' }] }],
+                  sources: [{ descriptionId: '#sd_c_7099667' }],
+                },
+              ],
+              sourceDescriptions: [],
+            },
+          },
+        },
+      ],
+    };
+
+    const res = normalizeSearchResponse(
+      payload,
+      { scope: 'records', place: 'Illinois', limit: 10 },
+      'production',
+      'oauth'
+    );
+    expect(res.hits.map((h) => h.collection_id)).toEqual([
+      '1488411',
+      '2044112',
+      '3055223',
+      '4066334',
+      '5077445',
+      '6088556',
+      '7099667',
+    ]);
+
+    // Explicit collection URL takes priority over local sd_c_1 description ID; query-param and citation fallbacks work.
+    expect(
+      extractCollectionId({
+        sourceDescs: [
+          {
+            id: 'sd_c_1',
+            resourceType: 'http://gedcomx.org/Collection',
+            about: 'https://www.familysearch.org/platform/collections/1968530',
+          },
+        ],
+      })
+    ).toBe('1968530');
+    expect(
+      extractCollectionId({
+        sourceDescs: [],
+        entry: {
+          links: {
+            self: { href: 'https://www.familysearch.org/search/record/results?f.collectionId=8100778' },
+          },
+        },
+      })
+    ).toBe('8100778');
+    expect(
+      extractCollectionId({
+        sourceDescs: [{ id: '9200889', resourceType: 'http://gedcomx.org/Collection' }],
+      })
+    ).toBe('9200889');
+    expect(
+      extractCollectionId({
+        sourceDescs: [],
+        citation: '"County Register", FamilySearch (https://www.familysearch.org/search/collection/9300990).',
+      })
+    ).toBe('9300990');
+    expect(
+      extractCollectionId({
+        sourceDescs: [],
+        entry: { collectionId: 9401112 },
+      })
+    ).toBe('9401112');
+    expect(
+      extractCollectionId({
+        sourceDescs: [],
+        gedcomx: { collection: 'https://www.familysearch.org/search/collection/9502223' },
+      })
+    ).toBe('9502223');
+    expect(
+      extractCollectionId({
+        sourceDescs: [
+          {
+            id: 'sd_src_uri',
+            sources: [{ description: 'https://api.familysearch.org/platform/records/collections/9603334' }],
+          },
+        ],
+      })
+    ).toBe('9603334');
+    expect(
+      extractCollectionId({
+        sourceDescs: [
+          {
+            id: 'sd_src_ref',
+            sources: [{ descriptionId: 'c_9704445' }],
+          },
+        ],
+      })
+    ).toBe('9704445');
+    expect(
+      extractCollectionId({
+        sourceDescs: [
+          {
+            id: 'sd_ident_str',
+            identifiers: { 'http://gedcomx.org/Persistent': 'collections/9805556' },
+          },
+        ],
+      })
+    ).toBe('9805556');
+    expect(
+      extractCollectionId({
+        sourceDescs: [
+          {
+            id: 'sd_link_digits',
+            links: { collection: { href: '9906667' } },
+          },
+        ],
+      })
+    ).toBe('9906667');
+    expect(
+      extractCollectionId({
+        sourceDescs: [
+          {
+            id: 'sd_fields_col',
+            fields: [
+              {
+                type: 'http://familysearch.org/v1/CollectionId',
+                values: [{ text: 'https://www.familysearch.org/search/collection/9917778' }],
+              },
+            ],
+          },
+        ],
+      })
+    ).toBe('9917778');
+    expect(
+      extractCollectionId({
+        sourceDescs: [],
+        persons: [
+          {
+            id: 'p_field_col',
+            fields: [{ type: 'http://familysearch.org/v1/Collection', values: [{ text: '9928889' }] }],
+          },
+        ],
+      })
+    ).toBe('9928889');
+    expect(extractCollectionId({ sourceDescs: [{ id: 'sd_plain' }] })).toBeNull();
   });
 });

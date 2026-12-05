@@ -102,6 +102,7 @@ export {
   detectFamilySearchChallenge,
   detectFamilySearchLoginRedirect,
   extractArtifactUrlFromMemoryPayload,
+  extractCollectionId,
   extractMarcTitleAuthor,
   isPlausiblePersonalNameQuery,
   normalizeAncestryResponse,

@@ -51,9 +51,9 @@ const FORBIDDEN_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const YEAR_ONLY_DATE_RE = /^\d{4}$/;
 const PLAUSIBLE_NAME_DISALLOWED_RE = /[\d:=/?*<>()[\]{}"\\]/;
 const RECORDS_QUERY_UNSUPPORTED_MSG =
-  'FamilySearch historical records search (--scope records) does not support free-text --query alongside structured name fields. Use --collection, --country, --film-number, --place, --residence-place, --birth-place, or --death-place instead.';
+  'FamilySearch historical records search (--scope records) does not support free-text --query alongside structured name fields. Use --collection, --country, --film-number, --place, --residence-place, --birth-place, or --death-place (or --event-place / --event-year) instead.';
 const RECORDS_QUERY_NOT_NAME_MSG =
-  'FamilySearch historical records search (--scope records) does not support free-text --query (hr/v2/personas rejects q.any with HTTP 400). Use structured filters such as --given, --surname, --name, --collection, --country, --film-number, --place, --residence-place, --birth-place, or --death-place.';
+  'FamilySearch historical records search (--scope records) does not support free-text --query (hr/v2/personas rejects q.any with HTTP 400). Use structured filters such as --given, --surname, --name, --collection, --country, --film-number, --place, --residence-place, --birth-place, --death-place, --event-place, or --event-year.';
 const EXT_DATA_PROMOTED_FACT_DATES: readonly {
   readonly extKey: string;
   readonly factType: 'Birth' | 'Death' | 'Burial';
@@ -645,14 +645,20 @@ export function assertValidRecordsSearchParams(params: FsSearchParams): void {
   }
 }
 
+function resolveAnyPlace(params: FsSearchParams): string | undefined {
+  return params.place?.trim() || params.eventPlace?.trim() || undefined;
+}
+
 export function buildSearchQueryParams(params: FsSearchParams): URLSearchParams {
   assertValidRecordsSearchParams(params);
   const qs = new URLSearchParams();
   const { given, surname } = resolveEffectiveSearchFields(params);
+  const anyPlace = resolveAnyPlace(params);
 
   setSearchFilterParam(qs, 'q.givenName', given, params.exact);
   setSearchFilterParam(qs, 'q.surname', surname, params.exact);
-  setSearchFilterParam(qs, 'q.anyPlace', params.place, params.exact);
+  setSearchFilterParam(qs, 'q.anyPlace', anyPlace, params.exact);
+  appendYearRangeParams(qs, 'q.anyDate', params.eventYear, params.exact);
   setSearchFilterParam(qs, 'q.residenceLikePlace', params.residencePlace, params.exact);
   setSearchFilterParam(qs, 'q.birthLikePlace', params.birthPlace, params.exact);
   appendYearRangeParams(qs, 'q.birthLikeDate', params.birthYear, params.exact);
@@ -681,15 +687,17 @@ function appendGedcomXYearClauses(clauses: string[], prefix: string, rawYear: st
 export function buildGedcomXSearchQuery(params: FsSearchParams): string {
   const clauses: string[] = [];
   const { given, surname, residualQuery } = resolveEffectiveSearchFields(params);
+  const anyPlace = resolveAnyPlace(params);
   if (given) {
     clauses.push(`givenName:"${escapeGedcomXTerm(given)}"`);
   }
   if (surname) {
     clauses.push(`surname:"${escapeGedcomXTerm(surname)}"`);
   }
-  if (params.place?.trim()) {
-    clauses.push(`anyPlace:"${escapeGedcomXTerm(params.place)}"`);
+  if (anyPlace) {
+    clauses.push(`anyPlace:"${escapeGedcomXTerm(anyPlace)}"`);
   }
+  appendGedcomXYearClauses(clauses, 'anyDate', params.eventYear);
   if (params.residencePlace?.trim()) {
     clauses.push(`residenceLikePlace:"${escapeGedcomXTerm(params.residencePlace)}"`);
   }
@@ -723,9 +731,11 @@ export function buildSearchWebUrl(env: FamilySearchEnv, params: FsSearchParams):
   const pathSegment = params.scope === 'tree' ? 'tree' : 'record';
   const qs = new URLSearchParams();
   const { given, surname, residualQuery } = resolveEffectiveSearchFields(params);
+  const anyPlace = resolveAnyPlace(params);
   setSearchFilterParam(qs, 'q.givenName', given, params.exact);
   setSearchFilterParam(qs, 'q.surname', surname, params.exact);
-  setSearchFilterParam(qs, 'q.anyPlace', params.place, params.exact);
+  setSearchFilterParam(qs, 'q.anyPlace', anyPlace, params.exact);
+  appendYearRangeParams(qs, 'q.anyDate', params.eventYear, params.exact);
   setSearchFilterParam(qs, 'q.residenceLikePlace', params.residencePlace, params.exact);
   setSearchFilterParam(qs, 'q.birthLikePlace', params.birthPlace, params.exact);
   appendYearRangeParams(qs, 'q.birthLikeDate', params.birthYear, params.exact);
@@ -1708,49 +1718,262 @@ function inferCollectionTitle(
   return null;
 }
 
-function extractCollectionIdFromSourceDescriptions(
-  sourceDescs: readonly Record<string, unknown>[]
-): string | null {
-  for (const sd of sourceDescs) {
-    const about = readNonEmptyString(sd['about']);
-    const aboutMatch = about ? /collections\/(\d+)/i.exec(about) : null;
-    if (aboutMatch?.[1]) {
-      return aboutMatch[1];
-    }
-    const comp = readRecord(sd['componentOf']);
-    const compDesc = comp ? readNonEmptyString(comp['description']) : null;
-    const compDescMatch = compDesc ? /collections\/(\d+)/i.exec(compDesc) : null;
-    if (compDescMatch?.[1]) {
-      return compDescMatch[1];
-    }
-    const compDescId = comp ? readNonEmptyString(comp['descriptionId']) : null;
-    const compIdUrlMatch = compDescId ? /collections\/(\d+)/i.exec(compDescId) : null;
-    if (compIdUrlMatch?.[1]) {
-      return compIdUrlMatch[1];
+const COLLECTION_URI_PATH_RE = /(?:^|\/)collections?\/(\d+)(?![0-9A-Za-z_-])/i;
+const COLLECTION_URI_QUERY_RE = /[?&](?:[fq]\.)?collection(?:_?id)?=(\d+)(?![0-9A-Za-z_-])/i;
+const COLLECTION_REF_ID_RE = /^#?(?:sd_)?c_(\d+)$/i;
+const BARE_NUMERIC_ID_RE = /^\d+$/;
+
+function extractCollectionIdFromUri(raw: string | null): string | null {
+  if (!raw) {
+    return null;
+  }
+  const pathMatch = COLLECTION_URI_PATH_RE.exec(raw);
+  if (pathMatch?.[1]) {
+    return pathMatch[1];
+  }
+  const queryMatch = COLLECTION_URI_QUERY_RE.exec(raw);
+  if (queryMatch?.[1]) {
+    return queryMatch[1];
+  }
+  return null;
+}
+
+function extractCollectionIdFromRef(raw: string | null): string | null {
+  if (!raw) {
+    return null;
+  }
+  const refMatch = COLLECTION_REF_ID_RE.exec(raw);
+  return refMatch?.[1] ?? null;
+}
+
+function extractAllIdentifierStrings(container: Record<string, unknown>): string[] {
+  const identifiers = readRecord(container['identifiers']);
+  if (!identifiers) {
+    return [];
+  }
+  const out: string[] = [];
+  for (const raw of Object.values(identifiers)) {
+    if (typeof raw === 'string') {
+      const cleaned = readNonEmptyString(raw);
+      if (cleaned) {
+        out.push(cleaned);
+      }
+    } else if (Array.isArray(raw)) {
+      for (const item of raw) {
+        const cleaned = readNonEmptyString(item);
+        if (cleaned) {
+          out.push(cleaned);
+        }
+      }
     }
   }
-  for (const sd of sourceDescs) {
-    const comp = readRecord(sd['componentOf']);
-    const compDescId = comp ? readNonEmptyString(comp['descriptionId']) : null;
-    const descIdMatch = compDescId ? /^#?sd_c_(\d+)$/i.exec(compDescId) : null;
-    if (descIdMatch?.[1]) {
-      return descIdMatch[1];
+  return out;
+}
+
+function extractCollectionIdFromLinks(rawLinks: unknown): string | null {
+  const links = readRecord(rawLinks);
+  if (!links) {
+    return null;
+  }
+  const directCol = readRecord(links['collection']);
+  if (directCol) {
+    const href = readNonEmptyString(directCol['href']);
+    const fromHref = extractCollectionIdFromUri(href);
+    if (fromHref) {
+      return fromHref;
     }
-    const compDesc = comp ? readNonEmptyString(comp['description']) : null;
-    const descMatch = compDesc ? /^#?sd_c_(\d+)$/i.exec(compDesc) : null;
-    if (descMatch?.[1]) {
-      return descMatch[1];
+    if (href && BARE_NUMERIC_ID_RE.test(href)) {
+      return href;
     }
-    const resType = (readNonEmptyString(sd['resourceType']) ?? '').toLowerCase();
-    const sdId = readNonEmptyString(sd['id']);
-    if (resType.includes('collection') && sdId) {
-      const sdIdMatch = /^sd_c_(\d+)$/i.exec(sdId);
-      if (sdIdMatch?.[1]) {
-        return sdIdMatch[1];
+  }
+  for (const val of Object.values(links)) {
+    const rec = readRecord(val);
+    const href = rec ? readNonEmptyString(rec['href']) : null;
+    const fromHref = extractCollectionIdFromUri(href);
+    if (fromHref) {
+      return fromHref;
+    }
+  }
+  return null;
+}
+
+function extractCollectionIdFromSourceRefs(rawSources: unknown, mode: 'uri' | 'ref'): string | null {
+  for (const src of readRecordArray(rawSources)) {
+    const desc = readNonEmptyString(src['description']);
+    const descId = readNonEmptyString(src['descriptionId']);
+    if (mode === 'uri') {
+      const found = extractCollectionIdFromUri(desc) ?? extractCollectionIdFromUri(descId);
+      if (found) {
+        return found;
+      }
+    } else {
+      const found = extractCollectionIdFromRef(descId) ?? extractCollectionIdFromRef(desc);
+      if (found) {
+        return found;
       }
     }
   }
   return null;
+}
+
+function extractCollectionIdFromFields(rawFields: unknown): string | null {
+  for (const field of readRecordArray(rawFields)) {
+    const rawType = readNonEmptyString(field['type']);
+    const shortType = rawType ? normalizeFieldFilterToken(shortFactType(rawType)) : '';
+    const values = readRecordArray(field['values']);
+    const hasCollectionLabel = values.some((v) => {
+      const label = readNonEmptyString(v['labelId']);
+      if (!label) {
+        return false;
+      }
+      const norm = normalizeFieldFilterToken(label);
+      return norm === 'collectionid' || norm === 'collection';
+    });
+    if (shortType !== 'collectionid' && shortType !== 'collection' && !hasCollectionLabel) {
+      continue;
+    }
+    const text = extractFieldValueText(field);
+    if (!text) {
+      continue;
+    }
+    const fromUri = extractCollectionIdFromUri(text);
+    if (fromUri) {
+      return fromUri;
+    }
+    if (BARE_NUMERIC_ID_RE.test(text)) {
+      return text;
+    }
+  }
+  return null;
+}
+
+function extractDirectCollectionProp(container: Record<string, unknown> | null | undefined): string | null {
+  if (!container) {
+    return null;
+  }
+  for (const key of ['collectionId', 'collection_id', 'collection'] as const) {
+    const raw = container[key];
+    if (typeof raw === 'number' && Number.isInteger(raw) && raw > 0) {
+      return String(raw);
+    }
+    const text = readNonEmptyString(raw);
+    if (!text) {
+      continue;
+    }
+    const fromUri = extractCollectionIdFromUri(text);
+    if (fromUri) {
+      return fromUri;
+    }
+    if (BARE_NUMERIC_ID_RE.test(text)) {
+      return text;
+    }
+  }
+  return null;
+}
+
+export function extractCollectionId(options: {
+  readonly sourceDescs: readonly Record<string, unknown>[];
+  readonly entry?: Record<string, unknown> | null | undefined;
+  readonly gedcomx?: Record<string, unknown> | null | undefined;
+  readonly persons?: readonly Record<string, unknown>[] | undefined;
+  readonly citation?: string | null | undefined;
+}): string | null {
+  const { sourceDescs, entry, gedcomx, persons = [], citation } = options;
+
+  // Pass 1: Explicit collection URIs take priority over local description IDs such as sd_c_1.
+  for (const sd of sourceDescs) {
+    const fromAbout = extractCollectionIdFromUri(readNonEmptyString(sd['about']));
+    if (fromAbout) {
+      return fromAbout;
+    }
+    const comp = readRecord(sd['componentOf']);
+    if (comp) {
+      const fromComp =
+        extractCollectionIdFromUri(readNonEmptyString(comp['description'])) ??
+        extractCollectionIdFromUri(readNonEmptyString(comp['descriptionId']));
+      if (fromComp) {
+        return fromComp;
+      }
+    }
+    const fromLinks = extractCollectionIdFromLinks(sd['links']);
+    if (fromLinks) {
+      return fromLinks;
+    }
+    for (const ident of extractAllIdentifierStrings(sd)) {
+      const fromIdent = extractCollectionIdFromUri(ident);
+      if (fromIdent) {
+        return fromIdent;
+      }
+    }
+    const fromSources = extractCollectionIdFromSourceRefs(sd['sources'], 'uri');
+    if (fromSources) {
+      return fromSources;
+    }
+  }
+
+  const fromContainerLinks =
+    extractCollectionIdFromLinks(gedcomx?.['links']) ?? extractCollectionIdFromLinks(entry?.['links']);
+  if (fromContainerLinks) {
+    return fromContainerLinks;
+  }
+
+  // Pass 2: Explicit collectionId properties and GEDCOM X CollectionId fields.
+  const fromDirectProp = extractDirectCollectionProp(entry) ?? extractDirectCollectionProp(gedcomx);
+  if (fromDirectProp) {
+    return fromDirectProp;
+  }
+  const fromGedcomxFields = extractCollectionIdFromFields(gedcomx?.['fields']);
+  if (fromGedcomxFields) {
+    return fromGedcomxFields;
+  }
+  for (const sd of sourceDescs) {
+    const fromSdFields = extractCollectionIdFromFields(sd['fields']);
+    if (fromSdFields) {
+      return fromSdFields;
+    }
+  }
+  for (const person of persons) {
+    const fromPersonFields = extractCollectionIdFromFields(person['fields']);
+    if (fromPersonFields) {
+      return fromPersonFields;
+    }
+  }
+
+  // Pass 3: Structured sd_c_<digits> / c_<digits> references and collection-typed numeric IDs.
+  for (const sd of sourceDescs) {
+    const comp = readRecord(sd['componentOf']);
+    if (comp) {
+      const fromCompRef =
+        extractCollectionIdFromRef(readNonEmptyString(comp['descriptionId'])) ??
+        extractCollectionIdFromRef(readNonEmptyString(comp['description']));
+      if (fromCompRef) {
+        return fromCompRef;
+      }
+    }
+    const sdId = readNonEmptyString(sd['id']);
+    const fromSdRef = extractCollectionIdFromRef(sdId);
+    if (fromSdRef) {
+      return fromSdRef;
+    }
+    const resType = (readNonEmptyString(sd['resourceType']) ?? '').toLowerCase();
+    if (resType.includes('collection') && sdId && BARE_NUMERIC_ID_RE.test(sdId)) {
+      return sdId;
+    }
+    const fromSourcesRef = extractCollectionIdFromSourceRefs(sd['sources'], 'ref');
+    if (fromSourcesRef) {
+      return fromSourcesRef;
+    }
+  }
+
+  for (const person of persons) {
+    const fromPersonSourceRef = extractCollectionIdFromSourceRefs(person['sources'], 'ref');
+    if (fromPersonSourceRef) {
+      return fromPersonSourceRef;
+    }
+  }
+
+  // Pass 4: Fallback to explicit collection URL inside citation text.
+  return extractCollectionIdFromUri(citation ?? null);
 }
 
 function buildTreeSearchSnippet(
@@ -1979,7 +2202,6 @@ export function normalizeSearchResponse(
     const confidence = readFiniteNumber(entry['confidence']);
 
     const sourceDescs = gedcomx ? readRecordArray(gedcomx['sourceDescriptions']) : [];
-    const collectionId = extractCollectionIdFromSourceDescriptions(sourceDescs);
     let sdTitle: string | null = null;
     let rawCitation: string | null = null;
     const persistentIds: string[] = [];
@@ -1998,6 +2220,13 @@ export function normalizeSearchResponse(
     const rawTitle = readNonEmptyString(entry['title']) ?? sdTitle;
     const title = replaceUnknownTitlePrefix(rawTitle, resolvedPrimaryName);
     const citation = cleanCitationText(rawCitation);
+    const collectionId = extractCollectionId({
+      sourceDescs,
+      entry,
+      gedcomx,
+      persons,
+      citation,
+    });
     const collectionTitle = inferCollectionTitle(sourceDescs, title, citation);
     const gedcomxId = gedcomx ? readNonEmptyString(gedcomx['id']) : null;
     const primaryPersistentIds = primary ? extractPersistentIdentifiers(primary) : [];
@@ -2105,7 +2334,7 @@ function extractRecordPersonRefId(ref: unknown): string | null {
 const RECORD_EVENT_FIELD_KEY_RE =
   /(?:^|_)(?:event|census|obituary|residence|marriage|death|burial|record)(?:_?(?:date|year))$/i;
 const RECORD_BIRTH_FIELD_KEY_RE = /(?:^|_)(?:birth|bir)(?:_?(?:date|year))(?:_alt_orig)?$/i;
-const YEAR_RANGE_RE = /\b(?:1\d{3}|20\d{2})\s*[-–]\s*(?:1\d{3}|20\d{2})\b/g;
+const YEAR_RANGE_RE = /\+?\b(?:1\d{3}|20\d{2})\s*(?:[-–/]|\bto\b)\s*\+?(?:1\d{3}|20\d{2})\b/gi;
 
 function extractPlausibleYears(text: string | null, maxPlausibleYear: number): number[] {
   if (!text) {
@@ -2127,8 +2356,8 @@ function extractPlausibleYears(text: string | null, maxPlausibleYear: number): n
 }
 
 export function computeRecordPrivacyWarning(options: {
-  readonly title: string | null;
-  readonly collectionTitle: string | null;
+  readonly title?: string | null | undefined;
+  readonly collectionTitle?: string | null | undefined;
   readonly persons: readonly FsRecordPerson[];
   readonly principalIndex: number;
   readonly relationshipFacts: readonly FsRecordRelationshipFact[];
@@ -2145,6 +2374,7 @@ export function computeRecordPrivacyWarning(options: {
       (year) => year >= FAMILYSEARCH_RECORD_PRIVACY_EVENT_YEAR
     );
 
+  // Inspect ONLY structured event/fact years, never collection_title or title year ranges.
   for (const person of options.persons) {
     for (const fact of person.facts) {
       if (fact.type.toLowerCase() !== 'birth' && hasRecentEventYear(fact.date)) {
@@ -2160,20 +2390,15 @@ export function computeRecordPrivacyWarning(options: {
   }
 
   for (const covDate of options.coverageDates) {
-    if (hasRecentEventYear(covDate)) {
+    const withoutRanges = covDate.replace(YEAR_RANGE_RE, ' ');
+    if (hasRecentEventYear(withoutRanges)) {
       return FAMILYSEARCH_RECORD_PRIVACY_WARNING;
     }
   }
 
   for (const [key, value] of Object.entries(options.recordFields)) {
-    if (RECORD_EVENT_FIELD_KEY_RE.test(key) && hasRecentEventYear(value)) {
-      return FAMILYSEARCH_RECORD_PRIVACY_WARNING;
-    }
-  }
-
-  for (const heading of [options.title, options.collectionTitle]) {
-    if (heading && /\bcensus\b/i.test(heading)) {
-      const withoutRanges = heading.replace(YEAR_RANGE_RE, ' ');
+    if (RECORD_EVENT_FIELD_KEY_RE.test(key)) {
+      const withoutRanges = value.replace(YEAR_RANGE_RE, ' ');
       if (hasRecentEventYear(withoutRanges)) {
         return FAMILYSEARCH_RECORD_PRIVACY_WARNING;
       }
@@ -2281,7 +2506,6 @@ export function normalizeRecordResponse(
 
   let title: string | null = primaryDesc ? readLocalizedText(primaryDesc['titles']) : null;
   let rawCitation: string | null = primaryDesc ? readLocalizedText(primaryDesc['citations']) : null;
-  const collectionId = extractCollectionIdFromSourceDescriptions(descriptions);
   let collectionTitle: string | null = null;
   let recordArk: string | null = null;
   let imageArk: string | null = null;
@@ -2374,6 +2598,12 @@ export function normalizeRecordResponse(
   }
 
   const rawPersons = readRecordArray(root['persons']);
+  const collectionId = extractCollectionId({
+    sourceDescs: descriptions,
+    gedcomx: root,
+    persons: rawPersons,
+    citation,
+  });
   const explicitPrincipalIdx = rawPersons.findIndex((rawPerson) => rawPerson['principal'] === true);
   const principalIdx = explicitPrincipalIdx !== -1 ? explicitPrincipalIdx : rawPersons.length > 0 ? 0 : -1;
 
@@ -2456,6 +2686,11 @@ export function normalizeRecordResponse(
 
   const coverageDates: string[] = [];
   for (const desc of descriptions) {
+    const resType = (readNonEmptyString(desc['resourceType']) ?? '').toLowerCase();
+    const descId = readNonEmptyString(desc['id']) ?? '';
+    if (resType.includes('collection') || COLLECTION_REF_ID_RE.test(descId)) {
+      continue;
+    }
     for (const cov of readRecordArray(desc['coverage'])) {
       const temporal = readRecord(cov['temporal']);
       const covDate = temporal
