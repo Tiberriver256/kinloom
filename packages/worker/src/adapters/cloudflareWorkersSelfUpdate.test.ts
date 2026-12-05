@@ -2209,6 +2209,30 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
     }).applyRelease({ release: baseRelease, checkpoint: null });
     expect(matchingDsseRes.ok).toBe(true);
 
+    // Multi-line .intoto.jsonl bundle: succeeds when a later line matches bundleSha, rejects when no line matches
+    const multiLineMatchingBundle = `${mismatchDsseBundle}\n\n${matchingDsseBundle}\n`;
+    const multiLineMatchRes = await makeAdapter(async (input) => {
+      const u = String(input);
+      if (u.endsWith('.intoto.jsonl')) return new Response(multiLineMatchingBundle);
+      if (u.endsWith('.mjs')) return new Response(SAMPLE_WORKER_BUNDLE);
+      if (u.endsWith('/versions')) {
+        return new Response(JSON.stringify({ success: true, result: { id: 'ver_multiline_ok' } }));
+      }
+      if (u.endsWith('/deployments')) {
+        return new Response(JSON.stringify({ success: true, result: { id: 'dep_multiline_ok' } }));
+      }
+      return new Response('not found', { status: 404 });
+    }).applyRelease({ release: baseRelease, checkpoint: null });
+    expect(multiLineMatchRes.ok).toBe(true);
+
+    const multiLineMismatchBundle = `${mismatchDsseBundle}\n${mismatchDsseBundle}\n`;
+    const multiLineMismatchRes = await makeAdapter(async (input) => {
+      if (String(input).endsWith('.intoto.jsonl')) return new Response(multiLineMismatchBundle);
+      return new Response(SAMPLE_WORKER_BUNDLE);
+    }).applyRelease({ release: baseRelease, checkpoint: null });
+    expect(multiLineMismatchRes.ok).toBe(false);
+    expect(multiLineMismatchRes.detail).toContain('subject digest does not match');
+
     // runMigrations records applied migrations into Wrangler d1_migrations ledger when present (idempotently)
     await db
       .prepare(

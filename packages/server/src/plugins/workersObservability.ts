@@ -415,7 +415,7 @@ const WORKERS_OBSERVABILITY_DOCS = {
       id: 'configuration',
       heading: 'Enabling & Privacy Disclosures',
       markdown:
-        'Toggle observability, `Server-Timing`, security telemetry, and Cloudflare Web Analytics from **Plugins & Integrations** in Site Administration. When Web Analytics is active, Kinloom automatically adds its disclosure to `/privacy`.',
+        'Toggle observability, `Server-Timing`, security telemetry, and Cloudflare Web Analytics from **Plugins & Publishing** in Site Administration. When Web Analytics is active, Kinloom automatically adds its disclosure to `/privacy`.',
     },
   ],
 } as const;

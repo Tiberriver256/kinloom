@@ -250,7 +250,7 @@ const PRONUNCIATION_DOCS = {
       id: 'tts-providers',
       heading: 'Configuring TTS Providers',
       markdown:
-        'Select primary and optional fallback TTS backends (Google Gemini TTS, Google Cloud Chirp 3 HD TTS, or OpenAI-compatible speech) and configure write-only provider credentials in **Plugins & Integrations**. Secret keys are never returned to the browser.',
+        'Select primary and optional fallback TTS backends (Google Gemini TTS, Google Cloud Chirp 3 HD TTS, or OpenAI-compatible speech) and configure write-only provider credentials in **Plugins & Publishing**. Secret keys are never returned to the browser.',
     },
   ],
 } as const;

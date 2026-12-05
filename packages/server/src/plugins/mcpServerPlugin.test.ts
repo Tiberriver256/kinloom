@@ -912,4 +912,468 @@ describe('kinloom-mcp-server plugin', () => {
     );
     expect(afterDelete.status).toBe(401);
   });
+
+  it('enforces revision privacy allowlist: blocks kinship_edge, stripped living media, and soft-deleted living person revisions', async () => {
+    const { server, ports } = await makeServer({
+      defaultEnabled: true,
+      defaultAllowAnonymousPublicReads: true,
+      mode: 'public',
+    });
+
+    const deletedLiving = createSyntheticLivingPerson({
+      id: 'P-LIVING-DELETED',
+      slug: 'deleted-living-relative',
+      full_name: 'Deleted Living Relative',
+      given_name: 'Deleted',
+      surname: 'Living',
+    });
+
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_type: 'human', author_id: 'admin@archive.example', author_name: 'Admin' },
+      nowIso: '2026-12-04T12:05:00.000Z',
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'media',
+          entity_id: 'M-DECEASED-PHOTO',
+          slug: null,
+          expected_parent_revision_id: null,
+          summary: 'Upload historical portrait of John Stout',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'M-DECEASED-PHOTO',
+            kind: 'portrait',
+            file: '/api/media/historical-john.jpg',
+            caption: 'John Stout portrait circa 1900',
+            person_id: 'P-DECEASED',
+            person_ids: ['P-DECEASED'],
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'media',
+          entity_id: 'M-LIVING-PHOTO',
+          slug: null,
+          expected_parent_revision_id: null,
+          summary: 'Upload private photo of Secret Living Relative',
+          has_primary_source: false,
+          before_json: null,
+          after_json: {
+            id: 'M-LIVING-PHOTO',
+            kind: 'family_photo',
+            file: '/api/media/private-living.jpg',
+            caption: 'Secret Living Relative photo',
+            person_id: 'P-LIVING',
+            person_ids: ['P-LIVING'],
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: deletedLiving.id,
+          slug: deletedLiving.slug,
+          expected_parent_revision_id: null,
+          summary: 'Create living relative before soft delete',
+          has_primary_source: false,
+          before_json: null,
+          after_json: deletedLiving,
+        },
+      ],
+    });
+
+    const createdDeletedLiving = await ports.repository.getEntity('person', deletedLiving.id);
+    expect(createdDeletedLiving).not.toBeNull();
+
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_type: 'human', author_id: 'admin@archive.example', author_name: 'Admin' },
+      nowIso: '2026-12-04T12:06:00.000Z',
+      operations: [
+        {
+          action: 'delete',
+          entity_type: 'person',
+          entity_id: deletedLiving.id,
+          slug: deletedLiving.slug,
+          expected_parent_revision_id: createdDeletedLiving?.current_revision_id ?? null,
+          summary: 'Soft-delete living relative record',
+          has_primary_source: false,
+          before_json: deletedLiving,
+          after_json: null,
+        },
+      ],
+    });
+
+    const callTool = async (id: number, name: string, args: Record<string, unknown>) => {
+      const res = await server.fetch(
+        new Request('https://archive.example/mcp', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id,
+            method: 'tools/call',
+            params: { name, arguments: args },
+          }),
+        })
+      );
+      expect(res.status).toBe(200);
+      return (await res.json()) as { result: { isError?: boolean; content: { text: string }[] } };
+    };
+
+    const listRes = await callTool(1, 'list_recent_revisions', { limit: 50 });
+    const listPayload = JSON.parse(listRes.result.content[0]?.text ?? '{}') as {
+      revisions: { entity_type: string; entity_id: string }[];
+    };
+    const returnedIds = listPayload.revisions.map((r) => r.entity_id);
+    expect(returnedIds).toContain('P-DECEASED');
+    expect(returnedIds).toContain('E-HISTORICAL');
+    expect(returnedIds).toContain('M-DECEASED-PHOTO');
+    expect(listPayload.revisions.some((r) => r.entity_type === 'kinship_edge')).toBe(false);
+    expect(returnedIds).not.toContain('K-DECEASED-TO-LIVING');
+    expect(returnedIds).not.toContain('K-LIVING-TO-DECEASED-CHILD');
+    expect(returnedIds).not.toContain('M-LIVING-PHOTO');
+    expect(returnedIds).not.toContain('P-LIVING-DELETED');
+    expect(returnedIds).not.toContain('P-LIVING');
+    expect(returnedIds).not.toContain('E-LIVING-MIXED');
+
+    // Resource kinloom://revisions/recent enforces the same allowlist
+    const resRead = await server.fetch(
+      new Request('https://archive.example/mcp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'resources/read',
+          params: { uri: 'kinloom://revisions/recent' },
+        }),
+      })
+    );
+    expect(resRead.status).toBe(200);
+    const resReadJson = (await resRead.json()) as { result: { contents: { text: string }[] } };
+    const resText = resReadJson.result.contents[0]?.text ?? '';
+    expect(resText).toContain('M-DECEASED-PHOTO');
+    expect(resText).not.toContain('kinship_edge');
+    expect(resText).not.toContain('M-LIVING-PHOTO');
+    expect(resText).not.toContain('P-LIVING-DELETED');
+
+    // Direct entity_id lookups for excluded entities return empty revisions immediately
+    for (const blockedId of ['K-DECEASED-TO-LIVING', 'M-LIVING-PHOTO', 'P-LIVING-DELETED']) {
+      const directRes = await callTool(3, 'list_recent_revisions', { entity_id: blockedId });
+      const directPayload = JSON.parse(directRes.result.content[0]?.text ?? '{}') as {
+        revisions: unknown[];
+      };
+      expect(directPayload.revisions).toEqual([]);
+    }
+  });
+
+  it('covers core tools, resources, error branches, DELETE /mcp 405, and klm_ scoped agent token auth', async () => {
+    const { server, ports } = await makeServer({
+      defaultEnabled: true,
+      mode: 'private',
+    });
+
+    const unsourcedPerson = createSyntheticHistoricalPerson({
+      id: 'P-UNSOURCED',
+      slug: 'unsourced-ancestor',
+      full_name: 'Clara Unsourced',
+      given_name: 'Clara',
+      surname: 'Unsourced',
+      has_primary_source: false,
+    });
+    const migrationEvent = createSyntheticEvent({
+      id: 'E-MIGRATION',
+      event_kind: 'point_event',
+      category: 'migration',
+      title: 'Stout Family Move to Hudsonville',
+      summary: 'John Stout relocated to Hudsonville, Michigan in 1899.',
+      place_id: 'PL-HUDSONVILLE',
+      participants: [{ person_id: 'P-DECEASED', role: 'principal' }],
+    });
+
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_type: 'human', author_id: 'admin@archive.example', author_name: 'Admin' },
+      nowIso: '2026-12-04T12:10:00.000Z',
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: 'PL-HUDSONVILLE',
+          slug: 'hudsonville-mi',
+          expected_parent_revision_id: null,
+          summary: 'Seed Hudsonville place',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'PL-HUDSONVILLE',
+            slug: 'hudsonville-mi',
+            name: 'Hudsonville',
+            full_name: 'Hudsonville, Ottawa County, Michigan',
+            place_type: 'town',
+            parent_id: null,
+            lat: 42.8709,
+            lng: -85.865,
+            summary: 'Historic farming community in western Michigan.',
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'source',
+          entity_id: 'S-CENSUS-1900',
+          slug: null,
+          expected_parent_revision_id: null,
+          summary: 'Seed 1900 census source',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'S-CENSUS-1900',
+            source_type: 'census',
+            citation: '1900 U.S. Federal Census, Ottawa County, Michigan, household of John Stout.',
+            author: 'U.S. Census Bureau',
+            repository: 'National Archives',
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'narrative',
+          entity_id: 'N-HOMESTEAD',
+          slug: 'homestead-story',
+          expected_parent_revision_id: null,
+          summary: 'Seed homestead narrative',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'N-HOMESTEAD',
+            slug: 'homestead-story',
+            title: 'The 1898 Homestead',
+            body_md: 'John Stout settled the Ottawa County farm in 1898.',
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: unsourcedPerson.id,
+          slug: unsourcedPerson.slug,
+          expected_parent_revision_id: null,
+          summary: 'Seed unsourced deceased ancestor',
+          has_primary_source: false,
+          before_json: null,
+          after_json: unsourcedPerson,
+        },
+        {
+          action: 'create',
+          entity_type: 'event',
+          entity_id: migrationEvent.id,
+          slug: null,
+          expected_parent_revision_id: null,
+          summary: 'Seed migration event at Hudsonville',
+          has_primary_source: true,
+          before_json: null,
+          after_json: migrationEvent,
+        },
+      ],
+    });
+
+    // Mint a real scoped klm_ agent token via /api/admin/agent-tokens
+    await ports.repository.upsertUser({
+      email: 'admin@archive.example',
+      display_name: 'Archive Admin',
+      role: 'admin',
+      added_by: 'bootstrap',
+      added_at: '2026-12-04T12:00:00.000Z',
+      last_login_at: '2026-12-04T12:00:00.000Z',
+    });
+    const adminSession = await signSessionToken({
+      secret: TEST_SESSION_SECRET,
+      clock: ports.clock,
+      ttlSeconds: 3600,
+      payload: {
+        kind: 'user',
+        email: 'admin@archive.example',
+        display_name: 'Archive Admin',
+        role: 'admin',
+      },
+    });
+    const adminCookie = `${getSessionCookieName(true)}=${adminSession}`;
+    const tokRes = await server.fetch(
+      new Request('https://archive.example/api/admin/agent-tokens', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://archive.example',
+          Cookie: adminCookie,
+        },
+        body: JSON.stringify({ label: 'MCP Reader Agent', scope: 'read_backup' }),
+      })
+    );
+    expect(tokRes.status).toBe(201);
+    const agentTok = (await tokRes.json()) as { plaintext_secret: string };
+    expect(agentTok.plaintext_secret).toMatch(/^klm_/);
+
+    const authHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${agentTok.plaintext_secret}`,
+    };
+
+    // DELETE /mcp returns 405 with Allow: POST
+    const delRes = await server.fetch(new Request('https://archive.example/mcp', { method: 'DELETE' }));
+    expect(delRes.status).toBe(405);
+    expect(delRes.headers.get('Allow')).toBe('POST');
+
+    const postMcp = (body: unknown) =>
+      server.fetch(
+        new Request('https://archive.example/mcp', {
+          method: 'POST',
+          headers: authHeaders,
+          body: typeof body === 'string' ? body : JSON.stringify(body),
+        })
+      );
+
+    // Lifecycle methods with klm_ token on private archive
+    const initRes = await postMcp({ jsonrpc: '2.0', id: 1, method: 'initialize' });
+    expect(initRes.status).toBe(200);
+    const initJson = (await initRes.json()) as {
+      result: { protocolVersion: string; serverInfo: { name: string } };
+    };
+    expect(initJson.result.serverInfo.name).toBe('Alder Synthetic Family Archive');
+
+    const notifRes = await postMcp({ jsonrpc: '2.0', method: 'notifications/initialized' });
+    expect(notifRes.status).toBe(202);
+
+    const discoverRes = await postMcp({ jsonrpc: '2.0', id: 2, method: 'server/discover' });
+    expect(discoverRes.status).toBe(200);
+
+    const resListRes = await postMcp({ jsonrpc: '2.0', id: 3, method: 'resources/list' });
+    expect(resListRes.status).toBe(200);
+    const resListJson = (await resListRes.json()) as { result: { resources: { uri: string }[] } };
+    expect(resListJson.result.resources.map((r) => r.uri)).toContain('kinloom://archive/overview');
+
+    const promptListRes = await postMcp({ jsonrpc: '2.0', id: 4, method: 'prompts/list' });
+    expect(promptListRes.status).toBe(200);
+    const promptListJson = (await promptListRes.json()) as { result: { prompts: { name: string }[] } };
+    expect(promptListJson.result.prompts.map((p) => p.name)).toContain('verify_person_citations');
+
+    const callTool = async (id: number, name: string, args: Record<string, unknown>) => {
+      const res = await postMcp({
+        jsonrpc: '2.0',
+        id,
+        method: 'tools/call',
+        params: { name, arguments: args },
+      });
+      expect(res.status).toBe(200);
+      return (await res.json()) as {
+        result?: { isError?: boolean; content: { text: string }[] };
+        error?: { code: number; message: string };
+      };
+    };
+
+    // search_places
+    const placesRes = await callTool(10, 'search_places', { query: 'Hudsonville' });
+    const placesPayload = JSON.parse(placesRes.result?.content[0]?.text ?? '{}') as {
+      items: { id: string; event_count: number }[];
+    };
+    expect(placesPayload.items).toHaveLength(1);
+    expect(placesPayload.items[0]?.id).toBe('PL-HUDSONVILLE');
+    expect(placesPayload.items[0]?.event_count).toBe(1);
+
+    // search_sources + kinloom://source/<id> resource
+    const sourcesRes = await callTool(11, 'search_sources', { query: 'Ottawa' });
+    const sourcesPayload = JSON.parse(sourcesRes.result?.content[0]?.text ?? '{}') as {
+      items: { id: string; resource_uri: string }[];
+    };
+    expect(sourcesPayload.items[0]?.id).toBe('S-CENSUS-1900');
+    expect(sourcesPayload.items[0]?.resource_uri).toBe('kinloom://source/S-CENSUS-1900');
+
+    const sourceResourceRes = await postMcp({
+      jsonrpc: '2.0',
+      id: 12,
+      method: 'resources/read',
+      params: { uri: 'kinloom://source/S-CENSUS-1900' },
+    });
+    expect(sourceResourceRes.status).toBe(200);
+    const sourceResourceJson = (await sourceResourceRes.json()) as {
+      result: { contents: { text: string }[] };
+    };
+    expect(sourceResourceJson.result.contents[0]?.text).toContain('National Archives');
+
+    // get_narrative (by slug) + kinloom://narrative/<slug> resource
+    const narrativeRes = await callTool(13, 'get_narrative', { id_or_slug: 'homestead-story' });
+    expect(narrativeRes.result?.isError).toBeUndefined();
+    expect(narrativeRes.result?.content[0]?.text).toContain('The 1898 Homestead');
+
+    const narrativeResourceRes = await postMcp({
+      jsonrpc: '2.0',
+      id: 14,
+      method: 'resources/read',
+      params: { uri: 'kinloom://narrative/homestead-story' },
+    });
+    expect(narrativeResourceRes.status).toBe(200);
+    const narrativeResourceJson = (await narrativeResourceRes.json()) as {
+      result: { contents: { text: string }[] };
+    };
+    expect(narrativeResourceJson.result.contents[0]?.text).toContain('settled the Ottawa County farm');
+
+    // get_evidence_gaps
+    const gapsRes = await callTool(15, 'get_evidence_gaps', { limit: 10 });
+    const gapsPayload = JSON.parse(gapsRes.result?.content[0]?.text ?? '{}') as {
+      gaps: { id: string; reason: string }[];
+      count: number;
+    };
+    expect(gapsPayload.gaps.map((g) => g.id)).toContain('P-UNSOURCED');
+    expect(gapsPayload.gaps.map((g) => g.id)).not.toContain('P-LIVING');
+    expect(gapsPayload.gaps.every((g) => g.reason === 'missing_primary_source')).toBe(true);
+
+    // search_events with query + event_type + person_id + place_id filters + get_event success
+    const filteredEventsRes = await callTool(16, 'search_events', {
+      query: 'Hudsonville',
+      event_type: 'migration',
+      person_id: 'P-DECEASED',
+      place_id: 'PL-HUDSONVILLE',
+    });
+    const filteredEventsPayload = JSON.parse(filteredEventsRes.result?.content[0]?.text ?? '{}') as {
+      items: { id: string }[];
+    };
+    expect(filteredEventsPayload.items.map((e) => e.id)).toEqual(['E-MIGRATION']);
+
+    const getEventRes = await callTool(17, 'get_event', { id: 'E-MIGRATION' });
+    expect(getEventRes.result?.isError).toBeUndefined();
+    expect(getEventRes.result?.content[0]?.text).toContain('Stout Family Move to Hudsonville');
+
+    // Invalid JSON-RPC, unknown method, unknown tool, unknown resource, unknown prompt
+    const malformedJsonRes = await postMcp('{not-valid-json');
+    expect(malformedJsonRes.status).toBe(400);
+    expect(((await malformedJsonRes.json()) as { error: { code: number } }).error.code).toBe(-32700);
+
+    const invalidRpcRes = await postMcp({ jsonrpc: '1.0', id: 20, method: 'ping' });
+    expect(invalidRpcRes.status).toBe(400);
+    expect(((await invalidRpcRes.json()) as { error: { code: number } }).error.code).toBe(-32600);
+
+    const unknownMethodRes = await postMcp({ jsonrpc: '2.0', id: 21, method: 'unknown/method' });
+    expect(unknownMethodRes.status).toBe(200);
+    expect(((await unknownMethodRes.json()) as { error: { code: number } }).error.code).toBe(-32601);
+
+    const unknownToolRes = await callTool(22, 'nonexistent_tool', {});
+    expect(unknownToolRes.error?.code).toBe(-32601);
+
+    const unknownResourceRes = await postMcp({
+      jsonrpc: '2.0',
+      id: 23,
+      method: 'resources/read',
+      params: { uri: 'kinloom://source/DOES-NOT-EXIST' },
+    });
+    expect(unknownResourceRes.status).toBe(200);
+    expect(((await unknownResourceRes.json()) as { error: { code: number } }).error.code).toBe(-32602);
+
+    const unknownPromptRes = await postMcp({
+      jsonrpc: '2.0',
+      id: 24,
+      method: 'prompts/get',
+      params: { name: 'nonexistent_prompt', arguments: {} },
+    });
+    expect(unknownPromptRes.status).toBe(200);
+    expect(((await unknownPromptRes.json()) as { error: { code: number } }).error.code).toBe(-32602);
+  });
 });

@@ -671,15 +671,28 @@ export async function executeMcpTool(
         };
       }
       const livingIds = new Set(bundle.people.filter(isLivingOrRedacted).map((p) => p.id));
-      const redactedEventIds = new Set(
-        bundle.events
-          .filter((e) => e.participants.some((part) => livingIds.has(part.person_id)))
-          .map((e) => e.id)
-      );
-      const isRedactedEntity = (entityId: string): boolean =>
-        livingIds.has(entityId) || redactedEventIds.has(entityId);
+      const allowedByType: Readonly<Record<string, ReadonlySet<string>>> = {
+        person: new Set(bundle.people.filter((p) => !isLivingOrRedacted(p)).map((p) => p.id)),
+        event: new Set(
+          bundle.events
+            .filter((e) => !e.participants.some((part) => livingIds.has(part.person_id)))
+            .map((e) => e.id)
+        ),
+        place: new Set(bundle.places.map((p) => p.id)),
+        source: new Set(bundle.sources.map((s) => s.id)),
+        narrative: new Set((bundle.narratives ?? []).map((n) => n.id)),
+        media: new Set((bundle.media ?? []).map((m) => m.id)),
+      };
+      const isAllowedRevision = (entityType: string, entityId: string): boolean => {
+        if (entityType === 'kinship_edge') {
+          return false;
+        }
+        return allowedByType[entityType]?.has(entityId) ?? false;
+      };
+      const isAllowedEntityId = (entityId: string): boolean =>
+        Object.values(allowedByType).some((ids) => ids.has(entityId));
 
-      if (parsed.data.entity_id && isRedactedEntity(parsed.data.entity_id)) {
+      if (parsed.data.entity_id && !isAllowedEntityId(parsed.data.entity_id)) {
         return { found: true, payload: { revisions: [] } };
       }
 
@@ -688,7 +701,9 @@ export async function executeMcpTool(
         entityId: parsed.data.entity_id,
         limit: Math.min(50, requestedLimit * 2),
       });
-      const filtered = revisions.filter((r) => !isRedactedEntity(r.entity_id)).slice(0, requestedLimit);
+      const filtered = revisions
+        .filter((r) => isAllowedRevision(r.entity_type, r.entity_id))
+        .slice(0, requestedLimit);
       return {
         found: true,
         payload: {
