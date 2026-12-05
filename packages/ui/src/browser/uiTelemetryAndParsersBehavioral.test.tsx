@@ -27,7 +27,16 @@ import {
   collectPlaceLocalRecords,
   filterLocalRecordsByDecade,
 } from '../pages/place/placeViewModel.js';
-import { CHUNK_RELOAD_STORAGE_KEY } from './clientTelemetry.js';
+import {
+  CHUNK_RELOAD_STORAGE_KEY,
+  installGlobalErrorHandlers,
+  isChunkLoadError,
+  reportClientError,
+  safeSessionStorage,
+  sanitizeReport,
+  sanitizeRoute,
+  shouldAttemptChunkReload,
+} from './clientTelemetry.js';
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
@@ -35,28 +44,50 @@ declare global {
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
+const ORIGINAL_SEND_BEACON_DESC = Object.getOwnPropertyDescriptor(window.navigator, 'sendBeacon');
+const ORIGINAL_SESSION_STORAGE_DESC = Object.getOwnPropertyDescriptor(window, 'sessionStorage');
+
+function restoreSendBeacon(): void {
+  if (ORIGINAL_SEND_BEACON_DESC) {
+    Object.defineProperty(window.navigator, 'sendBeacon', ORIGINAL_SEND_BEACON_DESC);
+  } else if (Object.hasOwn(window.navigator, 'sendBeacon')) {
+    Reflect.deleteProperty(window.navigator, 'sendBeacon');
+  }
+}
+
+function restoreSessionStorage(): void {
+  if (ORIGINAL_SESSION_STORAGE_DESC) {
+    Object.defineProperty(window, 'sessionStorage', ORIGINAL_SESSION_STORAGE_DESC);
+  }
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  restoreSessionStorage();
+  restoreSendBeacon();
+  installGlobalErrorHandlers()();
+  try {
+    window.sessionStorage.clear();
+  } catch {
+    // Ignore storage errors on non-standard test origins.
+  }
   document.body.innerHTML = '';
 });
 
 describe('clientTelemetry browser lifecycle, sanitization, and transport fallbacks', () => {
-  it('handles missing window, throwing sessionStorage, non-Error chunk reasons, and malformed URL sanitization', async () => {
-    vi.resetModules();
-    const telemetry = await import('./clientTelemetry.js');
-
+  it('handles missing window, throwing sessionStorage, non-Error chunk reasons, and malformed URL sanitization', () => {
     // Throwing storage getter inside safeSessionStorage
-    const originalStorageDesc = Object.getOwnPropertyDescriptor(window, 'sessionStorage');
     Object.defineProperty(window, 'sessionStorage', {
       configurable: true,
       get() {
         throw new Error('SecurityError');
       },
     });
-    expect(telemetry.safeSessionStorage()).toBeNull();
-    if (originalStorageDesc) {
-      Object.defineProperty(window, 'sessionStorage', originalStorageDesc);
+    try {
+      expect(safeSessionStorage()).toBeNull();
+    } finally {
+      restoreSessionStorage();
     }
 
     // Throwing storage inside shouldAttemptChunkReload
@@ -66,23 +97,21 @@ describe('clientTelemetry browser lifecycle, sanitization, and transport fallbac
       },
       setItem: () => undefined,
     };
-    expect(telemetry.shouldAttemptChunkReload(brokenStorage, 10_000)).toBe(false);
+    expect(shouldAttemptChunkReload(brokenStorage, 10_000)).toBe(false);
 
     // ChunkLoadError identified via error.name and JSON-stringified/circular non-Error reasons
     const namedChunkErr = new Error('Unexpected module failure');
     namedChunkErr.name = 'ChunkLoadError';
-    expect(telemetry.isChunkLoadError(namedChunkErr)).toBe(true);
-    expect(telemetry.isChunkLoadError({ detail: 'Unable to preload CSS chunk' })).toBe(true);
+    expect(isChunkLoadError(namedChunkErr)).toBe(true);
+    expect(isChunkLoadError({ detail: 'Unable to preload CSS chunk' })).toBe(true);
 
     const circular: Record<string, unknown> = {};
     circular['self'] = circular;
-    expect(telemetry.isChunkLoadError(circular)).toBe(false);
+    expect(isChunkLoadError(circular)).toBe(false);
 
     // Malformed URL fallback in sanitizeRoute and stripSensitiveUrl
-    expect(telemetry.sanitizeRoute('http://[::1/invite/secret-tok?token=dropme')).toBe(
-      'http://[::1/invite/secret-tok'
-    );
-    const sanitizedMalformed = telemetry.sanitizeReport({
+    expect(sanitizeRoute('http://[::1/invite/secret-tok?token=dropme')).toBe('http://[::1/invite/secret-tok');
+    const sanitizedMalformed = sanitizeReport({
       route: '/invite/secret-tok?person=per_1&secret=hidden',
       assetUrl: 'http://[::1/assets/chunk.js?token=abc#hash',
       timestamp: '2026-11-27T08:00:00.000Z',
@@ -92,14 +121,18 @@ describe('clientTelemetry browser lifecycle, sanitization, and transport fallbac
 
     // SSR / undefined window fallback
     vi.stubGlobal('window', undefined);
-    expect(telemetry.safeSessionStorage()).toBeNull();
-    const noopCleanup = telemetry.installGlobalErrorHandlers();
-    expect(() => noopCleanup()).not.toThrow();
+    try {
+      expect(safeSessionStorage()).toBeNull();
+      const noopCleanup = installGlobalErrorHandlers();
+      expect(() => noopCleanup()).not.toThrow();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('enforces session report cap, falls back from sendBeacon to fetch (catching rejections), and routes chunk errors from global listeners', async () => {
-    vi.resetModules();
-    const telemetry = await import('./clientTelemetry.js');
+    // Reset module-level counters without calling vi.resetModules() (which poisons sibling suites under isolate:false)
+    installGlobalErrorHandlers()();
 
     // Keep reload in cooldown so jsdom never attempts window.location.reload()
     window.sessionStorage.setItem(CHUNK_RELOAD_STORAGE_KEY, String(Date.now()));
@@ -112,73 +145,77 @@ describe('clientTelemetry browser lifecycle, sanitization, and transport fallbac
     const fetchMock = vi.fn(() => Promise.reject(new Error('offline')));
     vi.stubGlobal('fetch', fetchMock);
 
-    // Trigger endpoint fallback to rejecting fetch
-    telemetry.reportClientError(
-      { message: 'Endpoint fallback failure', route: '/people/jane-doe' },
-      { endpoint: 'https://archive.example.test/api/telemetry' }
-    );
-    expect(sendBeaconMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    await Promise.resolve();
-
-    // Global handlers: non-ErrorEvent ignored, chunk ErrorEvent, chunk rejection, and malformed vite:preloadError
     const captured: string[] = [];
-    const cleanup = telemetry.installGlobalErrorHandlers({
-      transport: (payload) => {
-        captured.push(payload);
-      },
-    });
-
-    // Non-ErrorEvent on 'error' is ignored
-    window.dispatchEvent(new Event('error'));
-    expect(captured).toHaveLength(0);
-
-    // Chunk load ErrorEvent triggers chunk_preload report
-    window.dispatchEvent(
-      new ErrorEvent('error', {
-        message: 'Failed to fetch dynamically imported module: /assets/tree.js',
-        filename: 'https://archive.example.test/assets/tree.js?v=1',
-      })
-    );
-    expect(captured).toHaveLength(1);
-    expect(JSON.parse(captured[0] ?? '')).toMatchObject({
-      kind: 'chunk_preload',
-      assetUrl: '/assets/tree.js',
-    });
-
-    // Unhandled rejection with chunk error triggers chunk_preload report
-    const rejectionEvent = new Event('unhandledrejection');
-    Object.defineProperty(rejectionEvent, 'reason', {
-      value: new Error('Loading chunk 7 failed'),
-    });
-    window.dispatchEvent(rejectionEvent);
-    expect(captured).toHaveLength(2);
-    expect(JSON.parse(captured[1] ?? '')).toMatchObject({
-      kind: 'chunk_preload',
-      message: 'Loading chunk 7 failed',
-    });
-
-    // vite:preloadError without preventDefault method is ignored safely
-    const badPreloadEvent = new Event('vite:preloadError');
-    Object.defineProperty(badPreloadEvent, 'preventDefault', { value: undefined });
-    window.dispatchEvent(badPreloadEvent);
-    expect(captured).toHaveLength(2);
-
-    // Fill up remaining session budget (1 via endpoint + 2 via handlers = 3 so far; max is 8)
-    for (let i = 0; i < 10; i += 1) {
-      telemetry.reportClientError(
-        { message: `Distinct client failure ${i}`, route: '/index' },
-        {
-          transport: (payload) => {
-            captured.push(payload);
-          },
-        }
+    let cleanup: (() => void) | null = null;
+    try {
+      // Trigger endpoint fallback to rejecting fetch
+      reportClientError(
+        { message: 'Endpoint fallback failure', route: '/people/jane-doe' },
+        { endpoint: 'https://archive.example.test/api/telemetry' }
       );
-    }
-    // Only 5 more reports fit before hitting MAX_REPORTS_PER_SESSION = 8
-    expect(captured).toHaveLength(7);
+      expect(sendBeaconMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      await Promise.resolve();
 
-    cleanup();
+      // Global handlers: non-ErrorEvent ignored, chunk ErrorEvent, chunk rejection, and malformed vite:preloadError
+      cleanup = installGlobalErrorHandlers({
+        transport: (payload) => {
+          captured.push(payload);
+        },
+      });
+
+      // Non-ErrorEvent on 'error' is ignored
+      window.dispatchEvent(new Event('error'));
+      expect(captured).toHaveLength(0);
+
+      // Chunk load ErrorEvent triggers chunk_preload report
+      window.dispatchEvent(
+        new ErrorEvent('error', {
+          message: 'Failed to fetch dynamically imported module: /assets/tree.js',
+          filename: 'https://archive.example.test/assets/tree.js?v=1',
+        })
+      );
+      expect(captured).toHaveLength(1);
+      expect(JSON.parse(captured[0] ?? '')).toMatchObject({
+        kind: 'chunk_preload',
+        assetUrl: '/assets/tree.js',
+      });
+
+      // Unhandled rejection with chunk error triggers chunk_preload report
+      const rejectionEvent = new Event('unhandledrejection');
+      Object.defineProperty(rejectionEvent, 'reason', {
+        value: new Error('Loading chunk 7 failed'),
+      });
+      window.dispatchEvent(rejectionEvent);
+      expect(captured).toHaveLength(2);
+      expect(JSON.parse(captured[1] ?? '')).toMatchObject({
+        kind: 'chunk_preload',
+        message: 'Loading chunk 7 failed',
+      });
+
+      // vite:preloadError without preventDefault method is ignored safely
+      const badPreloadEvent = new Event('vite:preloadError');
+      Object.defineProperty(badPreloadEvent, 'preventDefault', { value: undefined });
+      window.dispatchEvent(badPreloadEvent);
+      expect(captured).toHaveLength(2);
+
+      // Fill up remaining session budget (1 via endpoint + 2 via handlers = 3 so far; max is 8)
+      for (let i = 0; i < 10; i += 1) {
+        reportClientError(
+          { message: `Distinct client failure ${i}`, route: '/index' },
+          {
+            transport: (payload) => {
+              captured.push(payload);
+            },
+          }
+        );
+      }
+      // Only 5 more reports fit before hitting MAX_REPORTS_PER_SESSION = 8
+      expect(captured).toHaveLength(7);
+    } finally {
+      cleanup?.();
+      restoreSendBeacon();
+    }
   });
 });
 

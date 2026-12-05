@@ -1,5 +1,6 @@
 import type React from 'react';
 import { useEffect, useRef, useState } from 'react';
+import { useManagedTimeout } from '../../hooks/useTransientFlag.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { normalizeOtpCodeInput, validateOtpCodeInput } from './authErrorCopy.js';
 import type { VerifyOtpCodeParams } from './authSignInHelpers.js';
@@ -128,6 +129,7 @@ export const AuthMagicLinkSentPanel: React.FC<AuthMagicLinkSentPanelProps> = ({
 }) => {
   const sentTitleRef = useRef<HTMLParagraphElement | null>(null);
   const otpInputRef = useRef<HTMLInputElement | null>(null);
+  const focusTimer = useManagedTimeout();
   const [otpCode, setOtpCode] = useState('');
   const [otpError, setOtpError] = useState<string | null>(null);
   const [verifyingOtp, setVerifyingOtp] = useState(false);
@@ -241,7 +243,7 @@ export const AuthMagicLinkSentPanel: React.FC<AuthMagicLinkSentPanelProps> = ({
               onSetManualOtpOpen(nextOpen);
               setOtpError(null);
               if (nextOpen) {
-                window.setTimeout(() => {
+                focusTimer.schedule(() => {
                   otpInputRef.current?.focus();
                 }, 0);
               }

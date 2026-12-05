@@ -2,6 +2,7 @@ import type React from 'react';
 import { useEffect } from 'react';
 import { prefersReducedMotion } from '../../browser/motion.js';
 import { getFocusableElements } from '../../hooks/useDialogFocusTrap.js';
+import { createManagedTimeout } from '../../hooks/useTransientFlag.js';
 import { cx } from '../../lib/cx.js';
 import {
   formatTutorialDuration,
@@ -235,12 +236,12 @@ export function findNextIncompleteChapterId(
   return nextIncomplete?.id ?? null;
 }
 
+const onboardingChecklistFocusTimer = createManagedTimeout();
+
 export function focusOnboardingChecklistLater(): void {
-  if (typeof window !== 'undefined') {
-    window.setTimeout(() => {
-      document.getElementById('onboarding-checklist')?.focus({ preventScroll: false });
-    }, 0);
-  }
+  onboardingChecklistFocusTimer.schedule(() => {
+    document.getElementById('onboarding-checklist')?.focus({ preventScroll: false });
+  }, 0);
 }
 
 export interface TutorialModalHeaderProps {

@@ -1,5 +1,6 @@
 import type { Person } from '@kinloom/core';
 import type React from 'react';
+import { useManagedTimeout } from '../../hooks/useTransientFlag.js';
 import type { TreeSearchCandidate } from '../../lib/archivalTreeModel.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
@@ -124,81 +125,86 @@ export const TreePersonSearchDesktop: React.FC<TreePersonSearchDesktopProps> = (
   onKeyDown,
   onSetActiveIdx,
   onCommitSelection,
-}) => (
-  <div className={cx(treeToolbarStyles, 'tree-search-desktop')}>
-    <label htmlFor={inputId} className={'visually-hidden'}>
-      Find person in family tree
-    </label>
-    <span className={cx(treeToolbarStyles, 'tree-search-icon')} aria-hidden="true">
-      <svg viewBox="0 0 20 20" width="14" height="14" focusable="false" aria-hidden="true">
-        <circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.7" />
-        <path d="M13 13l4 4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-      </svg>
-    </span>
-    <input
-      ref={desktopInputRef}
-      id={inputId}
-      type="search"
-      role="combobox"
-      className={cx(treeToolbarStyles, 'tree-search-input')}
-      placeholder="Find person…"
-      value={query}
-      spellCheck={false}
-      autoComplete="off"
-      aria-autocomplete="list"
-      aria-expanded={showDesktopDropdown}
-      aria-controls={listboxId}
-      aria-activedescendant={showDesktopDropdown ? activeOptionId : undefined}
-      onFocus={() => {
-        onDesktopOpenChange(true);
-      }}
-      onBlur={() => {
-        window.setTimeout(() => {
-          onDesktopOpenChange(false);
-        }, 140);
-      }}
-      onChange={(e) => {
-        onQueryChange(e.target.value);
-        onDesktopOpenChange(true);
-      }}
-      onKeyDown={onKeyDown}
-    />
-    {query.length > 0 && (
-      <button
-        type="button"
-        className={cx(treeToolbarStyles, 'tree-search-clear')}
-        aria-label="Clear person search"
-        onMouseDown={(e) => {
-          e.preventDefault();
+}) => {
+  const blurCloseTimer = useManagedTimeout();
+
+  return (
+    <div className={cx(treeToolbarStyles, 'tree-search-desktop')}>
+      <label htmlFor={inputId} className={'visually-hidden'}>
+        Find person in family tree
+      </label>
+      <span className={cx(treeToolbarStyles, 'tree-search-icon')} aria-hidden="true">
+        <svg viewBox="0 0 20 20" width="14" height="14" focusable="false" aria-hidden="true">
+          <circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.7" />
+          <path d="M13 13l4 4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+        </svg>
+      </span>
+      <input
+        ref={desktopInputRef}
+        id={inputId}
+        type="search"
+        role="combobox"
+        className={cx(treeToolbarStyles, 'tree-search-input')}
+        placeholder="Find person…"
+        value={query}
+        spellCheck={false}
+        autoComplete="off"
+        aria-autocomplete="list"
+        aria-expanded={showDesktopDropdown}
+        aria-controls={listboxId}
+        aria-activedescendant={showDesktopDropdown ? activeOptionId : undefined}
+        onFocus={() => {
+          blurCloseTimer.cancel();
+          onDesktopOpenChange(true);
         }}
-        onClick={() => {
-          onQueryChange('');
-          desktopInputRef.current?.focus();
+        onBlur={() => {
+          blurCloseTimer.schedule(() => {
+            onDesktopOpenChange(false);
+          }, 140);
         }}
-      >
-        ✕
-      </button>
-    )}
-    {showDesktopDropdown && (
-      // biome-ignore lint/a11y/noStaticElementInteractions: prevents input blur while clicking dropdown items
-      <div
-        className={cx(treeToolbarStyles, 'tree-search-popover')}
-        onMouseDown={(e) => {
-          e.preventDefault();
+        onChange={(e) => {
+          onQueryChange(e.target.value);
+          onDesktopOpenChange(true);
         }}
-      >
-        <TreePersonSearchListbox
-          listboxId={listboxId}
-          query={query}
-          candidates={candidates}
-          clampedActiveIdx={clampedActiveIdx}
-          onSetActiveIdx={onSetActiveIdx}
-          onSelectCandidate={onCommitSelection}
-        />
-      </div>
-    )}
-  </div>
-);
+        onKeyDown={onKeyDown}
+      />
+      {query.length > 0 && (
+        <button
+          type="button"
+          className={cx(treeToolbarStyles, 'tree-search-clear')}
+          aria-label="Clear person search"
+          onMouseDown={(e) => {
+            e.preventDefault();
+          }}
+          onClick={() => {
+            onQueryChange('');
+            desktopInputRef.current?.focus();
+          }}
+        >
+          ✕
+        </button>
+      )}
+      {showDesktopDropdown && (
+        // biome-ignore lint/a11y/noStaticElementInteractions: prevents input blur while clicking dropdown items
+        <div
+          className={cx(treeToolbarStyles, 'tree-search-popover')}
+          onMouseDown={(e) => {
+            e.preventDefault();
+          }}
+        >
+          <TreePersonSearchListbox
+            listboxId={listboxId}
+            query={query}
+            candidates={candidates}
+            clampedActiveIdx={clampedActiveIdx}
+            onSetActiveIdx={onSetActiveIdx}
+            onSelectCandidate={onCommitSelection}
+          />
+        </div>
+      )}
+    </div>
+  );
+};
 
 export interface TreePersonSearchMobileProps {
   readonly inputId: string;

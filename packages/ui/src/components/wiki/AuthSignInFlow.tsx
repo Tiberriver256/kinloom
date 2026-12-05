@@ -1,6 +1,7 @@
 import type React from 'react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
+import { useManagedTimeout } from '../../hooks/useTransientFlag.js';
 import { cx } from '../../lib/cx.js';
 import { AuthSessionActorContext } from '../../machines/authSessionMachine.js';
 import { AuthMagicLinkSentPanel } from './AuthMagicLinkSentPanel.js';
@@ -74,6 +75,7 @@ export const AuthSignInFlow: React.FC<AuthSignInFlowProps> = ({
   const internalFeedbackRef = useRef<HTMLDivElement | null>(null);
   const emailInputRef = externalEmailInputRef ?? internalEmailInputRef;
   const feedbackRef = externalFeedbackRef ?? internalFeedbackRef;
+  const focusTimer = useManagedTimeout();
 
   const [email, setEmail] = useState('');
   const [emailError, setEmailError] = useState<string | null>(null);
@@ -120,7 +122,7 @@ export const AuthSignInFlow: React.FC<AuthSignInFlowProps> = ({
     authActorRef.send({ type: 'CANCEL_MAGIC_LINK' });
     clearFeedback();
     setEmailError(null);
-    window.setTimeout(() => {
+    focusTimer.schedule(() => {
       emailInputRef.current?.focus();
     }, 0);
   };
