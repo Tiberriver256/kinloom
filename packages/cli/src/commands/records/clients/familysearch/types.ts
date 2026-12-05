@@ -201,6 +201,7 @@ export interface FsSourcesResult {
   readonly ok: true;
   readonly pid: string;
   readonly total: number;
+  readonly truncated: boolean;
   readonly sources: readonly FsSourceItem[];
   readonly url: string;
   readonly transport: FamilySearchAuthMode;
@@ -270,6 +271,7 @@ export interface FsMemoriesResult {
   readonly pid: string;
   readonly filter_type: FamilySearchMemoryFilter;
   readonly total: number;
+  readonly truncated: boolean;
   readonly memories: readonly FsMemoryItem[];
   readonly url: string;
   readonly transport: FamilySearchAuthMode;
@@ -334,6 +336,8 @@ export interface FsSearchParams {
 
 export interface FsSearchHit {
   readonly id: string;
+  readonly pid: string | null;
+  readonly living: boolean | null;
   readonly title: string | null;
   readonly citation: string | null;
   readonly score: number | null;

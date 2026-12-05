@@ -47,6 +47,33 @@ function makeTempDir(prefix = 'kl-fsb-'): string {
   return dir;
 }
 
+function makeIsolatedTestEnv(rawEnv: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+  const hasConfigDir = Boolean(rawEnv['KINLOOM_FAMILYSEARCH_CONFIG_DIR']?.trim());
+  const hasXdg = Boolean(rawEnv['XDG_CONFIG_HOME']?.trim());
+  const hasHome = Boolean(rawEnv['HOME']?.trim());
+  const hasAppData = Boolean(rawEnv['APPDATA']?.trim());
+
+  if (hasConfigDir && hasXdg && hasHome && hasAppData) {
+    return rawEnv;
+  }
+
+  const sandboxRoot = makeTempDir('kl-fsb-sandbox-');
+  const isolated: NodeJS.ProcessEnv = { ...rawEnv };
+  if (!hasHome) {
+    isolated['HOME'] = sandboxRoot;
+  }
+  if (!hasAppData) {
+    isolated['APPDATA'] = path.join(sandboxRoot, 'appdata');
+  }
+  if (!hasXdg && (hasConfigDir || !hasHome)) {
+    isolated['XDG_CONFIG_HOME'] = path.join(sandboxRoot, 'xdg');
+  }
+  if (!hasConfigDir && !hasXdg && !hasHome) {
+    isolated['KINLOOM_FAMILYSEARCH_CONFIG_DIR'] = path.join(sandboxRoot, 'config');
+  }
+  return isolated;
+}
+
 afterEach(async () => {
   while (activeServers.length > 0) {
     const server = activeServers.pop();
@@ -76,7 +103,7 @@ function makeTestContext(env: NodeJS.ProcessEnv = {}): TestCapture {
       stdout: (line) => stdout.push(line),
       stderr: (line) => stderr.push(line),
     },
-    env,
+    env: makeIsolatedTestEnv(env),
     cwd: process.cwd(),
     fetchImpl: async () =>
       new Response(JSON.stringify({}), {

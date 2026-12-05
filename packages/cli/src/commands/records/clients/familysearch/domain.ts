@@ -1514,11 +1514,13 @@ export function normalizeSourcesResponse(
     });
   }
 
+  const sources = items.slice(0, limit);
   return {
     ok: true,
     pid,
     total: items.length,
-    sources: items.slice(0, limit),
+    truncated: sources.length < items.length,
+    sources,
     url: buildSourcesWebUrl(env, pid),
     transport,
   };
@@ -1718,13 +1720,15 @@ export function normalizeMemoriesResponse(
 
   const filtered =
     filterType === 'all' ? allItems : allItems.filter((item) => item.media_type === filterType);
+  const memories = filtered.slice(0, limit);
 
   return {
     ok: true,
     pid,
     filter_type: filterType,
     total: filtered.length,
-    memories: filtered.slice(0, limit),
+    truncated: memories.length < filtered.length,
+    memories,
     url: buildMemoriesWebUrl(env, pid),
     transport,
   };
@@ -2467,6 +2471,8 @@ export function normalizeSearchResponse(
     });
 
     const lifespan = params.scope === 'tree' ? extractTreeSearchLifespan(primary, birth, death) : null;
+    const living =
+      params.scope === 'tree' && primary && typeof primary['living'] === 'boolean' ? primary['living'] : null;
     const treePrimaryId =
       params.scope === 'tree'
         ? ((primary ? readNonEmptyString(primary['id'])?.toUpperCase() : null) ?? treePid)
@@ -2483,6 +2489,8 @@ export function normalizeSearchResponse(
 
     hits.push({
       id: entryId,
+      pid: treePid,
+      living,
       title,
       citation,
       score,
@@ -3753,11 +3761,13 @@ export function normalizeServiceSourcesResponse(
     });
   }
 
+  const sources = items.slice(0, limit);
   return {
     ok: true,
     pid,
     total: items.length,
-    sources: items.slice(0, limit),
+    truncated: sources.length < items.length,
+    sources,
     url: buildSourcesWebUrl(env, pid),
     transport,
   };
@@ -3936,13 +3946,15 @@ export function normalizeServiceMemoriesResponse(
 
   const filtered =
     filterType === 'all' ? allItems : allItems.filter((item) => item.media_type === filterType);
+  const memories = filtered.slice(0, limit);
 
   return {
     ok: true,
     pid,
     filter_type: filterType,
     total: filtered.length,
-    memories: filtered.slice(0, limit),
+    truncated: memories.length < filtered.length,
+    memories,
     url: buildMemoriesWebUrl(env, pid),
     transport,
   };

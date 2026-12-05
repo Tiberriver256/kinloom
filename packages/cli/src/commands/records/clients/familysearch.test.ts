@@ -91,6 +91,33 @@ function makeTempDir(prefix: string): string {
   return dir;
 }
 
+function makeIsolatedTestEnv(rawEnv: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+  const hasConfigDir = Boolean(rawEnv['KINLOOM_FAMILYSEARCH_CONFIG_DIR']?.trim());
+  const hasXdg = Boolean(rawEnv['XDG_CONFIG_HOME']?.trim());
+  const hasHome = Boolean(rawEnv['HOME']?.trim());
+  const hasAppData = Boolean(rawEnv['APPDATA']?.trim());
+
+  if (hasConfigDir && hasXdg && hasHome && hasAppData) {
+    return rawEnv;
+  }
+
+  const sandboxRoot = makeTempDir('kinloom-fs-sandbox-');
+  const isolated: NodeJS.ProcessEnv = { ...rawEnv };
+  if (!hasHome) {
+    isolated['HOME'] = sandboxRoot;
+  }
+  if (!hasAppData) {
+    isolated['APPDATA'] = path.join(sandboxRoot, 'appdata');
+  }
+  if (!hasXdg && (hasConfigDir || !hasHome)) {
+    isolated['XDG_CONFIG_HOME'] = path.join(sandboxRoot, 'xdg');
+  }
+  if (!hasConfigDir && !hasXdg && !hasHome) {
+    isolated['KINLOOM_FAMILYSEARCH_CONFIG_DIR'] = path.join(sandboxRoot, 'config');
+  }
+  return isolated;
+}
+
 afterEach(() => {
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
@@ -146,7 +173,7 @@ function makeTestContext(options: {
       stdout: (line) => stdout.push(line),
       stderr: (line) => stderr.push(line),
     },
-    env: options.env ?? {},
+    env: makeIsolatedTestEnv(options.env),
     cwd: options.cwd ?? process.cwd(),
     fetchImpl,
     execFileImpl: async () => ({ stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) }),
@@ -1259,7 +1286,7 @@ describe('headed browser and CDP transport', () => {
     };
 
     const persistentHandle = await defaultHeadedBrowserFactory({
-      env: {},
+      env: makeIsolatedTestEnv(),
       profileDir,
       timeoutMs: 5000,
       loadPlaywright: async () => fakePlaywright,
@@ -1283,7 +1310,7 @@ describe('headed browser and CDP transport', () => {
     expect(contextClosed).toBe(true);
 
     const cdpHandle = await defaultHeadedBrowserFactory({
-      env: {},
+      env: makeIsolatedTestEnv(),
       profileDir,
       cdpUrl: 'http://127.0.0.1:9222',
       timeoutMs: 5000,
@@ -1295,7 +1322,7 @@ describe('headed browser and CDP transport', () => {
 
     await expect(
       defaultHeadedBrowserFactory({
-        env: {},
+        env: makeIsolatedTestEnv(),
         profileDir,
         timeoutMs: 5000,
         loadPlaywright: async () => {
@@ -1999,14 +2026,14 @@ describe('text output formatting, edge cases, and error branches across OAuth, b
       },
     };
     const h1 = await defaultHeadedBrowserFactory({
-      env: {},
+      env: makeIsolatedTestEnv(),
       profileDir: path.join(tmpDir, 'p1'),
       timeoutMs: 1000,
       loadPlaywright: async () => emptyCtxPlaywright,
     });
     await h1.close();
     const h2 = await defaultHeadedBrowserFactory({
-      env: {},
+      env: makeIsolatedTestEnv(),
       profileDir: path.join(tmpDir, 'p2'),
       cdpUrl: 'http://127.0.0.1:9222',
       timeoutMs: 1000,
@@ -2268,7 +2295,7 @@ describe('text output formatting, edge cases, and error branches across OAuth, b
     let openedArgs: { file: string; args: readonly string[] } | undefined;
     const openerCtx = createRecordContext({
       io: { stdout: () => {}, stderr: () => {} },
-      env: {},
+      env: makeIsolatedTestEnv(),
       execFileImpl: async (file, args) => {
         openedArgs = { file, args };
         return { stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) };
@@ -2345,7 +2372,7 @@ describe('text output formatting, edge cases, and error branches across OAuth, b
         close: async () => {},
       };
       const evalHandle = await defaultHeadedBrowserFactory({
-        env: {},
+        env: makeIsolatedTestEnv(),
         profileDir: path.join(tmpDir, 'eval-prof'),
         timeoutMs: 2000,
         loadPlaywright: async () => ({
@@ -2928,7 +2955,7 @@ describe('in-page fssessionid Bearer attachment and /service/* cookie fallback',
       };
 
       const handle = await defaultHeadedBrowserFactory({
-        env: {},
+        env: makeIsolatedTestEnv(),
         profileDir: path.join(tmpDir, 'prof'),
         cdpUrl: 'http://127.0.0.1:9222',
         timeoutMs: 2000,
@@ -9200,7 +9227,9 @@ describe('Wave 2–3 performance and schema optimizations', () => {
         headers: { 'content-type': 'application/json' },
       });
 
+    const tmpDir = makeTempDir('kinloom-fs-event-search-');
     const env: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
       KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'synthetic-event-search-token',
     };
     const handler = createFamilySearchCommand();
@@ -10279,6 +10308,7 @@ describe('Wave 5 CLI improvements: source memory IDs, sources batching, resilien
             ok: true as const,
             pid: 'KWC1-234',
             total: srcIds.length,
+            truncated: false,
             sources: srcIds.map((id, idx) => ({
               id: `src-${idx}`,
               title: `Source ${idx}`,
@@ -10297,6 +10327,7 @@ describe('Wave 5 CLI improvements: source memory IDs, sources batching, resilien
             pid: 'KWC1-234',
             filter_type: 'all' as const,
             total: memIds.length,
+            truncated: false,
             memories: memIds.map((id) => ({
               id,
               title: `Memory ${id}`,
@@ -10895,5 +10926,463 @@ describe('Wave 5 CLI improvements: source memory IDs, sources batching, resilien
       ),
       { numRuns: 50 }
     );
+  });
+
+  it('sandboxes test contexts away from the real user config directory', () => {
+    const bareCap = makeTestContext({});
+    const tokenOnlyCap = makeTestContext({
+      env: { KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'synthetic-token' },
+    });
+    const realConfigDir = path.join(os.homedir(), '.config', 'kinloom', 'familysearch');
+
+    for (const cap of [bareCap, tokenOnlyCap]) {
+      const resolvedDir = resolveConfigDir(cap.ctx.env);
+      expect(resolvedDir).not.toBe(realConfigDir);
+      expect(resolvedDir.startsWith(os.tmpdir())).toBe(true);
+      expect(cap.ctx.env['HOME']?.startsWith(os.tmpdir())).toBe(true);
+      expect(cap.ctx.env['XDG_CONFIG_HOME']?.startsWith(os.tmpdir())).toBe(true);
+      expect(cap.ctx.env['APPDATA']?.startsWith(os.tmpdir())).toBe(true);
+    }
+
+    const savedPath = saveSession(bareCap.ctx.env, {
+      schema: 1,
+      mode: 'oauth',
+      env: 'production',
+      client_id: 'synthetic-client',
+      access_token: 'synthetic-token',
+      token_type: 'Bearer',
+      obtained_at: '2026-12-05T00:00:00.000Z',
+    });
+    expect(savedPath.startsWith(os.tmpdir())).toBe(true);
+    expect(savedPath).not.toBe(path.join(realConfigDir, 'session.json'));
+  });
+
+  it('defaults familysearch sources --limit to 50 and exposes truncated on sources and memories', async () => {
+    const makeSourceDescriptions = (count: number) =>
+      Array.from({ length: count }, (_, idx) => ({
+        id: `SD-${idx + 1}`,
+        about: `https://www.familysearch.org/ark:/61903/1:1:SYN-${String(idx + 1).padStart(4, '0')}`,
+        titles: [{ value: `Synthetic Source ${idx + 1}` }],
+        citations: [{ value: `Synthetic citation ${idx + 1}.` }],
+      }));
+
+    // Domain normalizer boundary checks: 0 items, exact limit, limit + 1, and service fallbacks.
+    const emptySources = normalizeSourcesResponse(
+      { sourceDescriptions: [] },
+      'KWC1-234',
+      50,
+      'production',
+      'oauth'
+    );
+    expect(emptySources).toMatchObject({ total: 0, truncated: false });
+    expect(emptySources.sources).toHaveLength(0);
+
+    const exactSources = normalizeSourcesResponse(
+      { sourceDescriptions: makeSourceDescriptions(50) },
+      'KWC1-234',
+      50,
+      'production',
+      'oauth'
+    );
+    expect(exactSources).toMatchObject({ total: 50, truncated: false });
+    expect(exactSources.sources).toHaveLength(50);
+
+    const truncatedSources = normalizeSourcesResponse(
+      { sourceDescriptions: makeSourceDescriptions(51) },
+      'KWC1-234',
+      50,
+      'production',
+      'oauth'
+    );
+    expect(truncatedSources).toMatchObject({ total: 51, truncated: true });
+    expect(truncatedSources.sources).toHaveLength(50);
+
+    const serviceTruncatedSources = normalizeServiceSourcesResponse(
+      {
+        sources: Array.from({ length: 4 }, (_, idx) => ({
+          id: `SVC-${idx + 1}`,
+          title: `Service Source ${idx + 1}`,
+        })),
+      },
+      'KWC1-234',
+      3,
+      'production',
+      'browser'
+    );
+    expect(serviceTruncatedSources).toMatchObject({ total: 4, truncated: true });
+    expect(serviceTruncatedSources.sources).toHaveLength(3);
+
+    const serviceExactSources = normalizeServiceSourcesResponse(
+      {
+        sources: Array.from({ length: 3 }, (_, idx) => ({
+          id: `SVC-${idx + 1}`,
+          title: `Service Source ${idx + 1}`,
+        })),
+      },
+      'KWC1-234',
+      3,
+      'production',
+      'browser'
+    );
+    expect(serviceExactSources).toMatchObject({ total: 3, truncated: false });
+
+    // Memories normalizers compute truncated after filter_type filtering.
+    const memDescs = [
+      { id: '101', mediaType: 'image/jpeg', titles: [{ value: 'Photo 1' }] },
+      { id: '102', mediaType: 'image/jpeg', titles: [{ value: 'Photo 2' }] },
+      { id: '103', mediaType: 'image/jpeg', titles: [{ value: 'Photo 3' }] },
+      { id: '104', resourceType: 'http://gedcomx.org/Story', titles: [{ value: 'Story 1' }] },
+    ];
+    expect(
+      normalizeMemoriesResponse(
+        { sourceDescriptions: memDescs },
+        'KWC1-234',
+        'photo',
+        2,
+        'production',
+        'oauth'
+      )
+    ).toMatchObject({ total: 3, truncated: true });
+    expect(
+      normalizeMemoriesResponse(
+        { sourceDescriptions: memDescs },
+        'KWC1-234',
+        'photo',
+        3,
+        'production',
+        'oauth'
+      )
+    ).toMatchObject({ total: 3, truncated: false });
+    expect(
+      normalizeMemoriesResponse(
+        { sourceDescriptions: memDescs },
+        'KWC1-234',
+        'story',
+        2,
+        'production',
+        'oauth'
+      )
+    ).toMatchObject({ total: 1, truncated: false });
+    expect(
+      normalizeServiceMemoriesResponse(
+        {
+          memories: [
+            { id: '201', category: 'IMAGE', title: 'Service Photo 1' },
+            { id: '202', category: 'IMAGE', title: 'Service Photo 2' },
+          ],
+        },
+        'KWC1-234',
+        'photo',
+        1,
+        'production',
+        'browser'
+      )
+    ).toMatchObject({ total: 2, truncated: true });
+    expect(
+      normalizeServiceMemoriesResponse(
+        {
+          memories: [{ id: '201', category: 'IMAGE', title: 'Service Photo 1' }],
+        },
+        'KWC1-234',
+        'photo',
+        1,
+        'production',
+        'browser'
+      )
+    ).toMatchObject({ total: 1, truncated: false });
+
+    // End-to-end CLI single and batch tests with default --limit 50 and explicit override.
+    const tmpDir = makeTempDir('kinloom-fs-sources-limit50-');
+    const env: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'synthetic-sources-token',
+    };
+    const fetchHandler = (url: string): Response => {
+      if (url.includes('/platform/tree/persons/KWC1-234/sources')) {
+        return new Response(JSON.stringify({ sourceDescriptions: makeSourceDescriptions(35) }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url.includes('/platform/tree/persons/M2AB-345/sources')) {
+        return new Response(JSON.stringify({ sourceDescriptions: makeSourceDescriptions(55) }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url.includes('/platform/tree/persons/KWC1-234/memories')) {
+        return new Response(JSON.stringify({ sourceDescriptions: memDescs }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response('Not Found', { status: 404 });
+    };
+
+    // 35 sources returns all 35 with default --limit 50 (no longer silently truncated at 20).
+    const cap35 = makeTestContext({ env, fetchHandler });
+    expect((await runFamilySearchCommand(['sources', 'KWC1-234', '--json'], cap35.ctx)).exitCode).toBe(0);
+    const json35 = JSON.parse(cap35.stdout.join('\n')) as {
+      total: number;
+      truncated: boolean;
+      sources: unknown[];
+    };
+    expect(json35.total).toBe(35);
+    expect(json35.sources).toHaveLength(35);
+    expect(json35.truncated).toBe(false);
+
+    // 55 sources returns 50 with truncated: true by default, and all 55 with --limit 60.
+    const cap55 = makeTestContext({ env, fetchHandler });
+    expect((await runFamilySearchCommand(['sources', 'M2AB-345', '--json'], cap55.ctx)).exitCode).toBe(0);
+    const json55 = JSON.parse(cap55.stdout.join('\n')) as {
+      total: number;
+      truncated: boolean;
+      sources: unknown[];
+    };
+    expect(json55.total).toBe(55);
+    expect(json55.sources).toHaveLength(50);
+    expect(json55.truncated).toBe(true);
+
+    const capOverride = makeTestContext({ env, fetchHandler });
+    expect(
+      (await runFamilySearchCommand(['sources', 'M2AB-345', '--limit', '60', '--json'], capOverride.ctx))
+        .exitCode
+    ).toBe(0);
+    const jsonOverride = JSON.parse(capOverride.stdout.join('\n')) as {
+      total: number;
+      truncated: boolean;
+      sources: unknown[];
+    };
+    expect(jsonOverride.total).toBe(55);
+    expect(jsonOverride.sources).toHaveLength(55);
+    expect(jsonOverride.truncated).toBe(false);
+
+    // Batch mode uses default limit 50 and marks truncated per PID.
+    const batchCap = makeTestContext({ env, fetchHandler });
+    expect(
+      (await runFamilySearchCommand(['sources', 'KWC1-234', 'M2AB-345', '--json'], batchCap.ctx)).exitCode
+    ).toBe(0);
+    const batchJson = JSON.parse(batchCap.stdout.join('\n')) as {
+      results: Array<{
+        pid: string;
+        ok: boolean;
+        result: { total: number; truncated: boolean; sources: unknown[] };
+      }>;
+    };
+    expect(batchJson.results[0]?.result).toMatchObject({ total: 35, truncated: false });
+    expect(batchJson.results[0]?.result.sources).toHaveLength(35);
+    expect(batchJson.results[1]?.result).toMatchObject({ total: 55, truncated: true });
+    expect(batchJson.results[1]?.result.sources).toHaveLength(50);
+
+    // Plain-text output indicates truncation on both sources and memories.
+    const srcTextCap = makeTestContext({ env, fetchHandler });
+    expect((await runFamilySearchCommand(['sources', 'M2AB-345'], srcTextCap.ctx)).exitCode).toBe(0);
+    expect(srcTextCap.stdout.join('\n')).toContain('showing 50; truncated, pass a higher --limit');
+
+    const memTextCap = makeTestContext({ env, fetchHandler });
+    expect(
+      (await runFamilySearchCommand(['memories', 'KWC1-234', '--limit', '2'], memTextCap.ctx)).exitCode
+    ).toBe(0);
+    expect(memTextCap.stdout.join('\n')).toContain('showing=2, truncated');
+
+    // Help and guide reflect default 50 and truncated field.
+    const srcHelpCap = makeTestContext({ env });
+    expect((await runFamilySearchCommand(['sources', '--help'], srcHelpCap.ctx)).exitCode).toBe(0);
+    const srcHelp = srcHelpCap.stdout.join('\n');
+    expect(srcHelp).toContain('default: 50');
+    expect(srcHelp).toContain('truncated');
+
+    const memHelpCap = makeTestContext({ env });
+    expect((await runFamilySearchCommand(['memories', '--help'], memHelpCap.ctx)).exitCode).toBe(0);
+    expect(memHelpCap.stdout.join('\n')).toContain('truncated');
+
+    expect(FAMILYSEARCH_GUIDE.body).toContain('default `--limit 50`');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('truncated');
+  });
+
+  it('exposes pid and living on search --scope tree hits and keeps them null on --scope records', async () => {
+    const treeResult = normalizeSearchResponse(
+      {
+        results: 5,
+        entries: [
+          {
+            // Deceased person with open-ended lifespan "1882-" -> living: false avoids extra person call.
+            id: 'TEST-101',
+            title: 'Sidney Jones',
+            content: {
+              gedcomx: {
+                persons: [
+                  {
+                    id: 'TEST-101',
+                    living: false,
+                    display: { name: 'Sidney Jones', lifespan: '1882-' },
+                  },
+                ],
+              },
+            },
+          },
+          {
+            // Matched primary is NOT persons[0]; living reads from matched primary, not parent at index 0.
+            id: 'test-102',
+            title: 'Alex Garcia',
+            content: {
+              gedcomx: {
+                persons: [
+                  { id: 'TEST-201', living: false, display: { name: 'Morgan Garcia' } },
+                  { id: 'TEST-102', living: true, display: { name: 'Alex Garcia', lifespan: 'Living' } },
+                ],
+              },
+            },
+          },
+          {
+            // Missing living field -> null (never coerced to false); PID extracted from links.person.href.
+            id: 'urn:fs:hit-3',
+            title: 'Zhang Wei',
+            links: {
+              person: { href: 'https://www.familysearch.org/platform/tree/persons/TEST-103' },
+            },
+            content: {
+              gedcomx: {
+                persons: [{ display: { name: 'Zhang Wei', birthDate: '1890' } }],
+              },
+            },
+          },
+          {
+            // Non-boolean living value -> null; non-PID id with no PID elsewhere -> pid: null, id preserved.
+            id: 'opaque-hit-4',
+            title: 'Casey Park',
+            content: {
+              gedcomx: {
+                persons: [{ living: 'false', display: { name: 'Casey Park' } }],
+              },
+            },
+          },
+        ],
+      },
+      { scope: 'tree', surname: 'Jones', limit: 10 },
+      'production',
+      'oauth'
+    );
+
+    expect(treeResult.hits[0]).toMatchObject({
+      id: 'TEST-101',
+      pid: 'TEST-101',
+      living: false,
+      lifespan: '1882-',
+    });
+    expect(treeResult.hits[1]).toMatchObject({
+      id: 'test-102',
+      pid: 'TEST-102',
+      living: true,
+    });
+    expect(treeResult.hits[2]).toMatchObject({
+      id: 'urn:fs:hit-3',
+      pid: 'TEST-103',
+      living: null,
+    });
+    expect(treeResult.hits[3]).toMatchObject({
+      id: 'opaque-hit-4',
+      pid: null,
+      living: null,
+    });
+
+    // Records scope always sets pid: null and living: null while preserving id.
+    const recordsResult = normalizeSearchResponse(
+      {
+        results: 1,
+        entries: [
+          {
+            id: 'ark:/61903/1:1:ABCD-1234',
+            title: 'Sidney Jones, 1900 Census',
+            content: {
+              gedcomx: {
+                persons: [
+                  {
+                    id: 'TEST-101',
+                    principal: true,
+                    living: false,
+                    display: { name: 'Sidney Jones', birthDate: '1882' },
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      },
+      { scope: 'records', surname: 'Jones', limit: 5 },
+      'production',
+      'oauth'
+    );
+    expect(recordsResult.hits[0]).toMatchObject({
+      id: 'ark:/61903/1:1:ABCD-1234',
+      pid: null,
+      living: null,
+    });
+
+    // End-to-end CLI JSON and text output surface pid, living, and [LIVING] tag.
+    const tmpDir = makeTempDir('kinloom-fs-tree-pid-living-');
+    const env: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'synthetic-tree-search-token',
+    };
+    const fetchHandler = () =>
+      new Response(
+        JSON.stringify({
+          results: 2,
+          entries: [
+            {
+              id: 'TEST-101',
+              title: 'Sidney Jones',
+              content: {
+                gedcomx: {
+                  persons: [
+                    { id: 'TEST-101', living: false, display: { name: 'Sidney Jones', lifespan: '1882-' } },
+                  ],
+                },
+              },
+            },
+            {
+              id: 'TEST-102',
+              title: 'Alex Garcia',
+              content: {
+                gedcomx: {
+                  persons: [
+                    { id: 'TEST-102', living: true, display: { name: 'Alex Garcia', lifespan: 'Living' } },
+                  ],
+                },
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+
+    const jsonCap = makeTestContext({ env, fetchHandler });
+    expect(
+      (
+        await runFamilySearchCommand(
+          ['search', '--scope', 'tree', '--surname', 'Jones', '--json'],
+          jsonCap.ctx
+        )
+      ).exitCode
+    ).toBe(0);
+    const parsedJson = JSON.parse(jsonCap.stdout.join('\n')) as {
+      hits: Array<{ id: string; pid: string | null; living: boolean | null }>;
+    };
+    expect(parsedJson.hits).toEqual([
+      expect.objectContaining({ id: 'TEST-101', pid: 'TEST-101', living: false }),
+      expect.objectContaining({ id: 'TEST-102', pid: 'TEST-102', living: true }),
+    ]);
+
+    const textCap = makeTestContext({ env, fetchHandler });
+    expect(
+      (await runFamilySearchCommand(['search', '--scope', 'tree', '--surname', 'Jones'], textCap.ctx))
+        .exitCode
+    ).toBe(0);
+    const textOut = textCap.stdout.join('\n');
+    expect(textOut).toContain('Sidney Jones | 1882-');
+    expect(textOut).toContain('Alex Garcia | Living | [LIVING]');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('`pid`');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('`living`');
   });
 });

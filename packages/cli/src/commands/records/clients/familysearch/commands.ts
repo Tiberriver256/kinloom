@@ -265,9 +265,9 @@ const SOURCES_OPTIONS: readonly OptionSpec[] = [
     flags: ['--limit', '-n'],
     min: 1,
     max: 100,
-    default: 20,
+    default: 50,
     metavar: 'N',
-    help: 'Maximum sources to return (1..100, default: 20).',
+    help: 'Maximum sources to return (1..100, default: 50).',
   },
   CONTINUE_ON_ERROR_OPTION,
   MODE_OPTION,
@@ -1636,8 +1636,9 @@ export async function runPersonSubcommand(
 }
 
 function formatSourcesLines(result: FsSourcesResult): string[] {
+  const truncatedNote = result.truncated ? '; truncated, pass a higher --limit' : '';
   const lines: string[] = [
-    `Sources for ${result.pid}: ${result.total} attached (showing ${result.sources.length})`,
+    `Sources for ${result.pid}: ${result.total} attached (showing ${result.sources.length}${truncatedNote})`,
   ];
   for (const src of result.sources) {
     lines.push(`- [${src.id}] ${src.title}`);
@@ -1668,7 +1669,7 @@ export async function runSourcesSubcommand(
           options: SOURCES_OPTIONS,
           notes: [
             'JSON output shapes (--json):',
-            '  Single PID (1 arg): { ok: true, pid, total, sources: [{ id, title, citation, url, ark, memory_id, notes, modified }], url, transport }',
+            '  Single PID (1 arg): { ok: true, pid, total, truncated, sources: [{ id, title, citation, url, ark, memory_id, notes, modified }], url, transport }',
             '  Batch mode (2..50 args): { ok, batch: true, requested, succeeded, failed, results: [{ target, pid, ok: true, result } | { target, pid, ok: false, error_code, message }] }',
           ],
         })
@@ -1814,8 +1815,9 @@ export async function runAncestrySubcommand(
 }
 
 function formatMemoriesLines(result: FsMemoriesResult): string[] {
+  const truncatedNote = result.truncated ? ', truncated' : '';
   const lines: string[] = [
-    `Memories for ${result.pid} (filter=${result.filter_type}, total=${result.total}, showing=${result.memories.length}):`,
+    `Memories for ${result.pid} (filter=${result.filter_type}, total=${result.total}, showing=${result.memories.length}${truncatedNote}):`,
   ];
   for (const mem of result.memories) {
     lines.push(`- [${mem.id}] (${mem.media_type}) ${mem.title}`);
@@ -1844,7 +1846,7 @@ export async function runMemoriesSubcommand(
           options: MEMORIES_OPTIONS,
           notes: [
             'JSON output shapes (--json):',
-            '  Single PID (1 arg): { ok: true, pid, filter_type, total, memories, url, transport }',
+            '  Single PID (1 arg): { ok: true, pid, filter_type, total, truncated, memories, url, transport }',
             '  Batch mode (2..50 args): { ok, batch: true, requested, succeeded, failed, results: [{ target, pid, ok: true, result } | { target, pid, ok: false, error_code, message }] }',
           ],
         })
@@ -2114,7 +2116,8 @@ export async function runSearchSubcommand(
       hit.birth_date || hit.birth_place
         ? [hit.birth_date, hit.birth_place]
         : [hit.event_type, hit.event_date, hit.event_place];
-    const meta = [hit.lifespan, ...primaryMeta, hit.ark].filter(Boolean).join(' | ');
+    const livingTag = hit.living === true ? '[LIVING]' : null;
+    const meta = [hit.lifespan, livingTag, ...primaryMeta, hit.ark].filter(Boolean).join(' | ');
     lines.push(`- [${hit.id}] ${hit.name}${meta ? ` | ${meta}` : ''}`);
     if (hit.url) lines.push(`  ${hit.url}`);
   }
