@@ -18,6 +18,10 @@ import {
   normalizePersonResponse,
   normalizeRecordResponse,
   normalizeSearchResponse,
+  normalizeServiceAncestryResponse,
+  normalizeServiceMemoriesResponse,
+  normalizeServicePersonResponse,
+  normalizeServiceSourcesResponse,
   normalizeSourcesResponse,
   parseArkOrUrl,
   validatePid,
@@ -47,6 +51,7 @@ import {
 } from './types.js';
 
 const GEDCOMX_JSON_ACCEPT = 'application/x-gedcomx-v1+json';
+const SERVICE_JSON_ACCEPT = 'application/json';
 
 export const DEFAULT_CDP_CONNECT_TIMEOUT_MS = 60_000;
 
@@ -314,10 +319,48 @@ function wrapPlaywrightPage(options: {
           const controller = new AbortController();
           const timer = setTimeout(() => controller.abort(), req.timeoutMs);
           try {
+            const headers: Record<string, string> = { Accept: req.accept };
+            let shouldAttachBearer = false;
+            try {
+              const parsed = new URL(req.url);
+              const host = parsed.hostname.toLowerCase();
+              const isFsHost = host === 'familysearch.org' || host.endsWith('.familysearch.org');
+              const isApiPath =
+                parsed.pathname.startsWith('/platform/') || parsed.pathname.startsWith('/service/');
+              shouldAttachBearer = isFsHost && isApiPath;
+            } catch {
+              shouldAttachBearer = false;
+            }
+            if (shouldAttachBearer) {
+              const maybeDoc = (globalThis as { readonly document?: { readonly cookie?: unknown } }).document;
+              const rawCookie = typeof maybeDoc?.cookie === 'string' ? maybeDoc.cookie : '';
+              for (const part of rawCookie.split(';')) {
+                const eqIdx = part.indexOf('=');
+                if (eqIdx === -1) {
+                  continue;
+                }
+                const name = part.slice(0, eqIdx).trim();
+                if (name === 'fssessionid') {
+                  const rawVal = part.slice(eqIdx + 1).trim();
+                  if (rawVal.length > 0) {
+                    let token = rawVal;
+                    try {
+                      token = decodeURIComponent(rawVal);
+                    } catch {
+                      token = rawVal;
+                    }
+                    if (token.length > 0) {
+                      headers['Authorization'] = `Bearer ${token}`;
+                    }
+                  }
+                  break;
+                }
+              }
+            }
             const response = await fetch(req.url, {
               method: 'GET',
               credentials: 'include',
-              headers: { Accept: req.accept },
+              headers,
               signal: controller.signal,
             });
             const buf = new Uint8Array(await response.arrayBuffer());
@@ -471,6 +514,107 @@ export function assertBrowserNotChallengedOrSignedOut(
   }
 }
 
+type BrowserJsonFetchResult =
+  | { readonly source: 'platform'; readonly data: unknown }
+  | { readonly source: 'service'; readonly data: unknown };
+
+interface BrowserFallbackFetchSpec {
+  readonly primaryUrl: string;
+  readonly primaryAccept: string;
+  readonly fallbackUrls: readonly string[];
+  readonly allowNoContent?: boolean | undefined;
+}
+
+function parseBrowserJsonResponse(
+  res: HeadedBrowserFetchResponse,
+  bytes: Buffer,
+  allowNoContent: boolean
+): unknown {
+  if (res.status === 404) {
+    throw new FamilySearchError('NOT_FOUND', `FamilySearch resource not found (HTTP 404): ${res.url}`, {
+      exitCode: 1,
+      requiresInteractiveHuman: false,
+      status: 404,
+    });
+  }
+  if (res.status === 204 && allowNoContent) {
+    return {};
+  }
+  if (res.status < 200 || res.status >= 300) {
+    throw new FamilySearchError(
+      'TRANSPORT_ERROR',
+      `FamilySearch browser request failed with HTTP ${res.status} for ${res.url}.`,
+      { exitCode: 1, requiresInteractiveHuman: false, status: res.status }
+    );
+  }
+  if (looksLikeHtmlErrorPage(bytes)) {
+    throw new FamilySearchError(
+      'TRANSPORT_ERROR',
+      `Expected JSON from ${res.url}, but received an HTML page.`,
+      { exitCode: 1, requiresInteractiveHuman: false }
+    );
+  }
+  try {
+    return JSON.parse(bytes.toString('utf8')) as unknown;
+  } catch (err: unknown) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new FamilySearchError('TRANSPORT_ERROR', `Invalid JSON from ${res.url}: ${detail}`, {
+      exitCode: 1,
+      requiresInteractiveHuman: false,
+    });
+  }
+}
+
+async function fetchBrowserJsonWithServiceFallback(
+  handle: HeadedBrowserHandle,
+  spec: BrowserFallbackFetchSpec,
+  timeoutMs: number
+): Promise<BrowserJsonFetchResult> {
+  const allowNoContent = spec.allowNoContent ?? false;
+  assertAllowedFamilySearchUrl(spec.primaryUrl);
+  const primaryRes = await handle.fetchInContext(spec.primaryUrl, spec.primaryAccept, timeoutMs);
+  const primaryBytes = Buffer.from(primaryRes.bodyBase64, 'base64');
+  const primarySample = primaryBytes.subarray(0, 8192).toString('utf8');
+
+  if (
+    detectFamilySearchChallenge(primarySample) ||
+    detectFamilySearchLoginRedirect(primaryRes.url, primarySample)
+  ) {
+    assertBrowserNotChallengedOrSignedOut(primaryRes.url, primarySample, primaryRes.status);
+  }
+
+  if ((primaryRes.status === 401 || primaryRes.status === 403) && spec.fallbackUrls.length > 0) {
+    const pageState = await handle.currentState();
+    assertBrowserNotChallengedOrSignedOut(pageState.url, pageState.html);
+
+    for (let i = 0; i < spec.fallbackUrls.length; i += 1) {
+      const fallbackUrl = spec.fallbackUrls[i];
+      if (!fallbackUrl) {
+        continue;
+      }
+      assertAllowedFamilySearchUrl(fallbackUrl);
+      const fbRes = await handle.fetchInContext(fallbackUrl, SERVICE_JSON_ACCEPT, timeoutMs);
+      const fbBytes = Buffer.from(fbRes.bodyBase64, 'base64');
+      const fbSample = fbBytes.subarray(0, 8192).toString('utf8');
+      assertBrowserNotChallengedOrSignedOut(fbRes.url, fbSample, fbRes.status);
+
+      if (fbRes.status === 404 && i < spec.fallbackUrls.length - 1) {
+        continue;
+      }
+      return {
+        source: 'service',
+        data: parseBrowserJsonResponse(fbRes, fbBytes, allowNoContent),
+      };
+    }
+  }
+
+  assertBrowserNotChallengedOrSignedOut(primaryRes.url, primarySample, primaryRes.status);
+  return {
+    source: 'platform',
+    data: parseBrowserJsonResponse(primaryRes, primaryBytes, allowNoContent),
+  };
+}
+
 export async function runBrowserLogin(options: {
   readonly env: FamilySearchEnv;
   readonly cdpUrl?: string | undefined;
@@ -521,19 +665,23 @@ export async function runBrowserLogin(options: {
 
     let user: FamilySearchUserSummary | undefined;
     try {
-      const userRes = await handle.fetchInContext(
-        `${endpoints.webOrigin}/platform/users/current`,
-        GEDCOMX_JSON_ACCEPT,
+      const userResult = await fetchBrowserJsonWithServiceFallback(
+        handle,
+        {
+          primaryUrl: `${endpoints.webOrigin}/platform/users/current`,
+          primaryAccept: GEDCOMX_JSON_ACCEPT,
+          fallbackUrls: [`${endpoints.webOrigin}/service/tree/tree-data/current-user`],
+        },
         options.timeoutMs
       );
-      const userBytes = Buffer.from(userRes.bodyBase64, 'base64');
-      const userText = userBytes.toString('utf8');
-      assertBrowserNotChallengedOrSignedOut(userRes.url, userText, userRes.status);
-      if (userRes.status >= 200 && userRes.status < 300 && !looksLikeHtmlErrorPage(userBytes)) {
-        user = normalizeCurrentUser(JSON.parse(userText) as unknown);
-      }
+      user = normalizeCurrentUser(userResult.data);
     } catch (err: unknown) {
-      if (err instanceof FamilySearchError) {
+      if (
+        err instanceof FamilySearchError &&
+        (err.errorCode === 'SESSION_EXPIRED' ||
+          err.errorCode === 'ANTI_BOT_CHALLENGE' ||
+          err.errorCode === 'UNSUPPORTED_HOST')
+      ) {
         throw err;
       }
       // Best-effort user metadata lookup.
@@ -605,45 +753,12 @@ export function createBrowserTransport(options: {
     accept: string,
     allowNoContent = false
   ): Promise<unknown> {
-    assertAllowedFamilySearchUrl(url);
-    const res = await handle.fetchInContext(url, accept, timeoutMs);
-    const bytes = Buffer.from(res.bodyBase64, 'base64');
-    const sample = bytes.subarray(0, 8192).toString('utf8');
-    assertBrowserNotChallengedOrSignedOut(res.url, sample, res.status);
-
-    if (res.status === 404) {
-      throw new FamilySearchError('NOT_FOUND', `FamilySearch resource not found (HTTP 404): ${res.url}`, {
-        exitCode: 1,
-        requiresInteractiveHuman: false,
-        status: 404,
-      });
-    }
-    if (res.status === 204 && allowNoContent) {
-      return {};
-    }
-    if (res.status < 200 || res.status >= 300) {
-      throw new FamilySearchError(
-        'TRANSPORT_ERROR',
-        `FamilySearch browser request failed with HTTP ${res.status} for ${res.url}.`,
-        { exitCode: 1, requiresInteractiveHuman: false, status: res.status }
-      );
-    }
-    if (looksLikeHtmlErrorPage(bytes)) {
-      throw new FamilySearchError(
-        'TRANSPORT_ERROR',
-        `Expected JSON from ${res.url}, but received an HTML page.`,
-        { exitCode: 1, requiresInteractiveHuman: false }
-      );
-    }
-    try {
-      return JSON.parse(bytes.toString('utf8')) as unknown;
-    } catch (err: unknown) {
-      const detail = err instanceof Error ? err.message : String(err);
-      throw new FamilySearchError('TRANSPORT_ERROR', `Invalid JSON from ${res.url}: ${detail}`, {
-        exitCode: 1,
-        requiresInteractiveHuman: false,
-      });
-    }
+    const result = await fetchBrowserJsonWithServiceFallback(
+      handle,
+      { primaryUrl: url, primaryAccept: accept, fallbackUrls: [], allowNoContent },
+      timeoutMs
+    );
+    return result.data;
   }
 
   return {
@@ -652,67 +767,107 @@ export function createBrowserTransport(options: {
 
     async verifyStatus() {
       return withAuthenticatedPage(async (handle) => {
-        const data = await fetchJsonViaBrowser(
+        const result = await fetchBrowserJsonWithServiceFallback(
           handle,
-          `${endpoints.webOrigin}/platform/users/current`,
-          GEDCOMX_JSON_ACCEPT
+          {
+            primaryUrl: `${endpoints.webOrigin}/platform/users/current`,
+            primaryAccept: GEDCOMX_JSON_ACCEPT,
+            fallbackUrls: [`${endpoints.webOrigin}/service/tree/tree-data/current-user`],
+          },
+          timeoutMs
         );
         return {
           verified: true,
           authenticated: true,
-          user: normalizeCurrentUser(data),
+          user: normalizeCurrentUser(result.data),
         };
       });
     },
 
     async getPerson(rawPid: string) {
       const pid = validatePid(rawPid);
+      const encodedPid = encodeURIComponent(pid);
       return withAuthenticatedPage(async (handle) => {
-        const data = await fetchJsonViaBrowser(
+        const result = await fetchBrowserJsonWithServiceFallback(
           handle,
-          `${endpoints.webOrigin}/platform/tree/persons/${encodeURIComponent(pid)}?relatives=true`,
-          GEDCOMX_JSON_ACCEPT
+          {
+            primaryUrl: `${endpoints.webOrigin}/platform/tree/persons/${encodedPid}?relatives=true`,
+            primaryAccept: GEDCOMX_JSON_ACCEPT,
+            fallbackUrls: [`${endpoints.webOrigin}/service/tree/tree-data/v8/person/${encodedPid}/all`],
+          },
+          timeoutMs
         );
-        return normalizePersonResponse(data, pid, env, 'browser');
+        return result.source === 'service'
+          ? normalizeServicePersonResponse(result.data, pid, env, 'browser')
+          : normalizePersonResponse(result.data, pid, env, 'browser');
       });
     },
 
     async getSources(rawPid: string, limit: number) {
       const pid = validatePid(rawPid);
+      const encodedPid = encodeURIComponent(pid);
       return withAuthenticatedPage(async (handle) => {
-        const data = await fetchJsonViaBrowser(
+        const result = await fetchBrowserJsonWithServiceFallback(
           handle,
-          `${endpoints.webOrigin}/platform/tree/persons/${encodeURIComponent(pid)}/sources`,
-          GEDCOMX_JSON_ACCEPT,
-          true
+          {
+            primaryUrl: `${endpoints.webOrigin}/platform/tree/persons/${encodedPid}/sources`,
+            primaryAccept: GEDCOMX_JSON_ACCEPT,
+            fallbackUrls: [
+              `${endpoints.webOrigin}/service/tree/tree-data/v8/person/${encodedPid}/sources`,
+              `${endpoints.webOrigin}/service/tree/tree-data/v8/person/${encodedPid}/source-references`,
+            ],
+            allowNoContent: true,
+          },
+          timeoutMs
         );
-        return normalizeSourcesResponse(data, pid, limit, env, 'browser');
+        return result.source === 'service'
+          ? normalizeServiceSourcesResponse(result.data, pid, limit, env, 'browser')
+          : normalizeSourcesResponse(result.data, pid, limit, env, 'browser');
       });
     },
 
     async getAncestry(rawPid: string, generations: number) {
       const pid = validatePid(rawPid);
+      const encodedPid = encodeURIComponent(pid);
       return withAuthenticatedPage(async (handle) => {
         const qs = new URLSearchParams({ person: pid, generations: String(generations) });
-        const data = await fetchJsonViaBrowser(
+        const fallbackQs = new URLSearchParams({ generations: String(generations) });
+        const result = await fetchBrowserJsonWithServiceFallback(
           handle,
-          `${endpoints.webOrigin}/platform/tree/ancestry?${qs.toString()}`,
-          GEDCOMX_JSON_ACCEPT
+          {
+            primaryUrl: `${endpoints.webOrigin}/platform/tree/ancestry?${qs.toString()}`,
+            primaryAccept: GEDCOMX_JSON_ACCEPT,
+            fallbackUrls: [
+              `${endpoints.webOrigin}/service/tree/tree-data/v8/person/${encodedPid}/ancestry?${fallbackQs.toString()}`,
+            ],
+          },
+          timeoutMs
         );
-        return normalizeAncestryResponse(data, pid, generations, env, 'browser');
+        return result.source === 'service'
+          ? normalizeServiceAncestryResponse(result.data, pid, generations, env, 'browser')
+          : normalizeAncestryResponse(result.data, pid, generations, env, 'browser');
       });
     },
 
     async getMemories(rawPid: string, filterType: FamilySearchMemoryFilter, limit: number) {
       const pid = validatePid(rawPid);
+      const encodedPid = encodeURIComponent(pid);
       return withAuthenticatedPage(async (handle) => {
-        const data = await fetchJsonViaBrowser(
+        const result = await fetchBrowserJsonWithServiceFallback(
           handle,
-          `${endpoints.webOrigin}/platform/tree/persons/${encodeURIComponent(pid)}/memories`,
-          GEDCOMX_JSON_ACCEPT,
-          true
+          {
+            primaryUrl: `${endpoints.webOrigin}/platform/tree/persons/${encodedPid}/memories`,
+            primaryAccept: GEDCOMX_JSON_ACCEPT,
+            fallbackUrls: [
+              `${endpoints.webOrigin}/service/memories/manager/persons/personsByTreePersonId/${encodedPid}/memories`,
+            ],
+            allowNoContent: true,
+          },
+          timeoutMs
         );
-        return normalizeMemoriesResponse(data, pid, filterType, limit, env, 'browser');
+        return result.source === 'service'
+          ? normalizeServiceMemoriesResponse(result.data, pid, filterType, limit, env, 'browser')
+          : normalizeMemoriesResponse(result.data, pid, filterType, limit, env, 'browser');
       });
     },
 

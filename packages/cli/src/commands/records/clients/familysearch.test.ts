@@ -35,6 +35,10 @@ import {
   normalizePersonResponse,
   normalizeRecordResponse,
   normalizeSearchResponse,
+  normalizeServiceAncestryResponse,
+  normalizeServiceMemoriesResponse,
+  normalizeServicePersonResponse,
+  normalizeServiceSourcesResponse,
   normalizeSourcesResponse,
   type PlaywrightHeadedModule,
   parseArkOrUrl,
@@ -2808,5 +2812,950 @@ describe('Chrome DevToolsActivePort auto-attach, direct CDP commands, and tab re
     expect(gotoCalls).toBe(1);
     expect(tempClosed).toBe(true);
     expect(browserClosed).toBe(true);
+  });
+});
+
+describe('in-page fssessionid Bearer attachment and /service/* cookie fallback', () => {
+  it('attaches fssessionid as Authorization Bearer only on *.familysearch.org /platform/ and /service/ requests without leaking it', async () => {
+    const tmpDir = makeTempDir('kinloom-fs-bearer-');
+    const secretSessionId = 'fs_cookie_secret_884422';
+    const capturedRequests: Array<{
+      readonly url: string;
+      readonly credentials: RequestInit['credentials'];
+      readonly authorization: string | null;
+      readonly accept: string | null;
+    }> = [];
+
+    const origFetch = globalThis.fetch;
+    const globalWithDoc = globalThis as { document?: { cookie: string } | undefined };
+    const hadDocument = 'document' in globalWithDoc;
+    const origDocument = globalWithDoc.document;
+
+    globalWithDoc.document = {
+      cookie: `other=value; malformed_entry; fssessionid=${encodeURIComponent(secretSessionId)}; theme=dark`,
+    };
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const headers = new Headers(init?.headers);
+      capturedRequests.push({
+        url,
+        credentials: init?.credentials,
+        authorization: headers.get('authorization'),
+        accept: headers.get('accept'),
+      });
+      if (url.includes('/platform/tree/persons/KWC1-234')) {
+        return new Response(JSON.stringify(PERSON_DECEASED_FIXTURE), {
+          status: 200,
+          headers: { 'content-type': 'application/x-gedcomx-v1+json' },
+        });
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }) as typeof fetch;
+
+    try {
+      const livePage = {
+        goto: async () => {},
+        url: () => 'https://www.familysearch.org/en/home/portal/',
+        content: async () => '<html><title>FamilySearch Portal</title><body>Signed in</body></html>',
+        evaluate: async <R, A>(fn: (arg: A) => Promise<R> | R, arg: A): Promise<R> => fn(arg),
+        close: async () => {},
+      };
+      const fakePlaywright: PlaywrightHeadedModule = {
+        chromium: {
+          launchPersistentContext: async () => ({
+            pages: () => [livePage],
+            newPage: async () => livePage,
+            close: async () => {},
+          }),
+          connectOverCDP: async () => ({
+            contexts: () => [
+              {
+                pages: () => [livePage],
+                newPage: async () => livePage,
+                close: async () => {},
+              },
+            ],
+            newContext: async () => {
+              throw new Error('should not create context');
+            },
+            close: async () => {},
+          }),
+        },
+      };
+
+      const handle = await defaultHeadedBrowserFactory({
+        env: {},
+        profileDir: path.join(tmpDir, 'prof'),
+        cdpUrl: 'http://127.0.0.1:9222',
+        timeoutMs: 2000,
+        loadPlaywright: async () => fakePlaywright,
+      });
+
+      const platformRes = await handle.fetchInContext(
+        'https://www.familysearch.org/platform/users/current',
+        'application/x-gedcomx-v1+json',
+        2000
+      );
+      const serviceRes = await handle.fetchInContext(
+        'https://www.familysearch.org/service/tree/tree-data/current-user',
+        'application/json',
+        2000
+      );
+      const cdnRes = await handle.fetchInContext(
+        'https://sg30p0.familysearchcdn.org/service/memories/98765432.jpg',
+        '*/*',
+        2000
+      );
+      const arkRes = await handle.fetchInContext(
+        'https://www.familysearch.org/ark:/61903/1:1:ABCD-1234',
+        'application/x-gedcomx-v1+json',
+        2000
+      );
+
+      // Token must never be returned out of page.evaluate().
+      expect(JSON.stringify([platformRes, serviceRes, cdnRes, arkRes])).not.toContain(secretSessionId);
+
+      expect(capturedRequests).toEqual([
+        {
+          url: 'https://www.familysearch.org/platform/users/current',
+          credentials: 'include',
+          authorization: `Bearer ${secretSessionId}`,
+          accept: 'application/x-gedcomx-v1+json',
+        },
+        {
+          url: 'https://www.familysearch.org/service/tree/tree-data/current-user',
+          credentials: 'include',
+          authorization: `Bearer ${secretSessionId}`,
+          accept: 'application/json',
+        },
+        {
+          url: 'https://sg30p0.familysearchcdn.org/service/memories/98765432.jpg',
+          credentials: 'include',
+          authorization: null,
+          accept: '*/*',
+        },
+        {
+          url: 'https://www.familysearch.org/ark:/61903/1:1:ABCD-1234',
+          credentials: 'include',
+          authorization: null,
+          accept: 'application/x-gedcomx-v1+json',
+        },
+      ]);
+
+      // Malformed percent-encoding in fssessionid falls back to raw cookie value.
+      globalWithDoc.document = { cookie: 'fssessionid=raw%ZZtoken' };
+      await handle.fetchInContext(
+        'https://www.familysearch.org/platform/users/current',
+        'application/json',
+        2000
+      );
+      expect(capturedRequests.at(-1)?.authorization).toBe('Bearer raw%ZZtoken');
+
+      // Empty fssessionid omits Authorization header.
+      globalWithDoc.document = { cookie: 'fssessionid= ; other=1' };
+      await handle.fetchInContext(
+        'https://www.familysearch.org/platform/users/current',
+        'application/json',
+        2000
+      );
+      expect(capturedRequests.at(-1)?.authorization).toBeNull();
+      await handle.close();
+
+      // End-to-end CLI command with live fssessionid never leaks secret to stdout, stderr, or JSON.
+      globalWithDoc.document = { cookie: `fssessionid=${secretSessionId}` };
+      const handler = createFamilySearchCommand({
+        browserFactory: (opts) =>
+          defaultHeadedBrowserFactory({
+            ...opts,
+            loadPlaywright: async () => fakePlaywright,
+          }),
+      });
+      const cap = makeTestContext({ env: { KINLOOM_FAMILYSEARCH_CONFIG_DIR: path.join(tmpDir, 'cfg') } });
+      const res = await handler(
+        ['person', 'KWC1-234', '--cdp-url', 'http://127.0.0.1:9222', '--json'],
+        cap.ctx
+      );
+      expect(res.exitCode, cap.stderr.join('\n')).toBe(0);
+      const output = `${cap.stdout.join('\n')}\n${cap.stderr.join('\n')}`;
+      expect(output).not.toContain(secretSessionId);
+      expect(JSON.parse(cap.stdout.join('\n'))).toMatchObject({
+        ok: true,
+        pid: 'KWC1-234',
+        name: 'Alden Mercer',
+        transport: 'browser',
+      });
+    } finally {
+      globalThis.fetch = origFetch;
+      if (hadDocument) {
+        globalWithDoc.document = origDocument;
+      } else {
+        delete globalWithDoc.document;
+      }
+    }
+
+    expect(redactFamilySearchSecrets('fssessionid=tok_12345')).toBe('fssessionid=[REDACTED]');
+  });
+
+  it('falls back to cookie-authenticated /service/* endpoints when /platform/* returns HTTP 401 or 403', async () => {
+    const tmpDir = makeTempDir('kinloom-fs-service-fallback-');
+    const env: NodeJS.ProcessEnv = { KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir };
+    const seenUrls: string[] = [];
+    let useSourceReferencesEndpoint = false;
+
+    const handler = createFamilySearchCommand({
+      isInteractive: () => true,
+      waitForEnter: async () => {},
+      browserFactory: createFakeBrowserFactory({
+        landingUrl: 'https://www.familysearch.org/en/home/portal/',
+        landingHtml: '<html><title>FamilySearch Portal</title><body>Signed in</body></html>',
+        fetchOverride: (url) => {
+          seenUrls.push(url);
+          if (url.includes('/platform/')) {
+            return {
+              status: useSourceReferencesEndpoint ? 403 : 401,
+              url,
+              contentType: 'application/json',
+              bodyBase64: Buffer.from('{"error":"unauthorized"}').toString('base64'),
+            };
+          }
+          if (url.endsWith('/service/tree/tree-data/current-user')) {
+            return {
+              status: 200,
+              url,
+              contentType: 'application/json',
+              bodyBase64: Buffer.from(
+                JSON.stringify({
+                  status: 'OK',
+                  data: {
+                    user: {
+                      cisId: 'cis.user.42',
+                      displayName: 'Zhang Wei',
+                      personId: 'kwc1-234',
+                    },
+                  },
+                })
+              ).toString('base64'),
+            };
+          }
+          if (url.endsWith('/service/tree/tree-data/v8/person/KWC1-234/all')) {
+            return {
+              status: 200,
+              url,
+              contentType: 'application/json',
+              bodyBase64: Buffer.from(
+                JSON.stringify({
+                  status: 'OK',
+                  data: {
+                    id: 'KWC1-234',
+                    nameConclusion: {
+                      details: { nameForms: [{ fullText: 'Alden Mercer' }] },
+                    },
+                    gender: 'MALE',
+                    living: false,
+                    lifeSpan: '1882-1954',
+                    birth: {
+                      date: { originalText: '14 March 1882' },
+                      place: { originalText: 'Grand Rapids, Kent, Michigan, United States' },
+                    },
+                    death: {
+                      date: { localizedText: '8 November 1954' },
+                      place: { localizedText: 'Lansing, Ingham, Michigan, United States' },
+                    },
+                    burial: {
+                      dateText: '11 November 1954',
+                      placeText: 'Lansing, Ingham, Michigan, United States',
+                    },
+                    otherFacts: [
+                      {
+                        conclusionType: 'http://gedcomx.org/Occupation',
+                        details: { description: 'Printer' },
+                      },
+                    ],
+                    familiesAsChild: [
+                      {
+                        father: { id: 'M2AB-345', name: 'Sidney Jones' },
+                        mother: { personId: 'P4EF-111', fullName: 'Clara Vance' },
+                      },
+                    ],
+                    familiesAsParent: [
+                      {
+                        parent1: { id: 'KWC1-234', name: 'Alden Mercer' },
+                        parent2: { id: 'L7XY-890', displayName: 'Zhang Wei' },
+                        children: [{ id: 'N9CD-678', name: 'Alex Garcia' }],
+                      },
+                    ],
+                  },
+                })
+              ).toString('base64'),
+            };
+          }
+          if (url.endsWith('/service/tree/tree-data/v8/person/KWC1-234/sources')) {
+            if (useSourceReferencesEndpoint) {
+              return {
+                status: 404,
+                url,
+                contentType: 'application/json',
+                bodyBase64: Buffer.from('{"error":"not_found"}').toString('base64'),
+              };
+            }
+            return {
+              status: 200,
+              url,
+              contentType: 'application/json',
+              bodyBase64: Buffer.from(
+                JSON.stringify({
+                  data: {
+                    sources: [
+                      {
+                        sourceId: 'SRC-1',
+                        title: '1900 United States Federal Census',
+                        citation: '1900 U.S. census, Kent County, Michigan, ED 42, sheet 3B.',
+                        uri: 'https://www.familysearch.org/ark:/61903/1:1:ABCD-1234',
+                        notes: ['Enumerated in Ward 3.', { text: 'Original microfilm verified.' }],
+                        modifiedDate: 1700000000000,
+                      },
+                    ],
+                  },
+                })
+              ).toString('base64'),
+            };
+          }
+          if (url.endsWith('/service/tree/tree-data/v8/person/KWC1-234/source-references')) {
+            return {
+              status: 200,
+              url,
+              contentType: 'application/json',
+              bodyBase64: Buffer.from(
+                JSON.stringify({
+                  sourceReferences: [
+                    {
+                      descriptionId: 'SRCREF-2',
+                      sourceTitle: '1910 United States Federal Census',
+                      sourceCitation: '1910 U.S. census, Ingham County, Michigan.',
+                      webUrl: 'https://www.familysearch.org/ark:/61903/1:1:EFGH-5678',
+                      note: 'Resided on Maple Street.',
+                      modified: '2026-01-15',
+                    },
+                  ],
+                })
+              ).toString('base64'),
+            };
+          }
+          if (url.includes('/service/tree/tree-data/v8/person/L7XY-890/ancestry?generations=2')) {
+            return {
+              status: 200,
+              url,
+              contentType: 'application/json',
+              bodyBase64: Buffer.from(
+                JSON.stringify({
+                  data: {
+                    persons: {
+                      '2': {
+                        id: 'KWC1-234',
+                        name: 'Alden Mercer',
+                        living: false,
+                        lifeSpan: '1882-1954',
+                        birthDate: '1882',
+                        birthPlace: 'Michigan',
+                      },
+                      '1': {
+                        personId: 'L7XY-890',
+                        fullName: 'Clara Vance',
+                        isLiving: true,
+                        lifespan: 'Living',
+                      },
+                    },
+                  },
+                })
+              ).toString('base64'),
+            };
+          }
+          if (url.endsWith('/service/memories/manager/persons/personsByTreePersonId/KWC1-234/memories')) {
+            return {
+              status: 200,
+              url,
+              contentType: 'application/json',
+              bodyBase64: Buffer.from(
+                JSON.stringify({
+                  memories: [
+                    {
+                      id: 98765432,
+                      category: 'IMAGE',
+                      contentType: 'image/jpeg',
+                      title: 'Alden Mercer Portrait 1910',
+                      description: 'Studio cabinet card.',
+                      artifactUrl: 'https://sg30p0.familysearchcdn.org/service/memories/98765432.jpg',
+                    },
+                    {
+                      memoryId: '98765433',
+                      artifactType: 'STORY',
+                      mimeType: 'text/plain',
+                      title: 'Print Shop Reminiscence',
+                    },
+                  ],
+                })
+              ).toString('base64'),
+            };
+          }
+          return {
+            status: 404,
+            url,
+            contentType: 'text/plain',
+            bodyBase64: Buffer.from('Not Found').toString('base64'),
+          };
+        },
+      }),
+    });
+
+    // Browser login uses /service/tree/tree-data/current-user when /platform/users/current returns 401.
+    const loginCap = makeTestContext({ env });
+    const loginRes = await handler(
+      ['login', '--mode', 'browser', '--cdp-url', 'http://127.0.0.1:9222', '--json'],
+      loginCap.ctx
+    );
+    expect(loginRes.exitCode, loginCap.stderr.join('\n')).toBe(0);
+    expect(JSON.parse(loginCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      mode: 'browser',
+      user: { id: 'cis.user.42', contact_name: 'Zhang Wei', person_id: 'KWC1-234' },
+    });
+
+    // status --verify falls back to /service/tree/tree-data/current-user.
+    const verifyCap = makeTestContext({ env });
+    const verifyRes = await handler(['status', '--verify', '--json'], verifyCap.ctx);
+    expect(verifyRes.exitCode, verifyCap.stderr.join('\n')).toBe(0);
+    expect(JSON.parse(verifyCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      verified: true,
+      authenticated: true,
+      user: { id: 'cis.user.42', contact_name: 'Zhang Wei', person_id: 'KWC1-234' },
+    });
+
+    // person falls back to /service/tree/tree-data/v8/person/KWC1-234/all.
+    const personCap = makeTestContext({ env });
+    const personRes = await handler(['person', 'KWC1-234', '--json'], personCap.ctx);
+    expect(personRes.exitCode, personCap.stderr.join('\n')).toBe(0);
+    expect(JSON.parse(personCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      pid: 'KWC1-234',
+      name: 'Alden Mercer',
+      gender: 'Male',
+      living: false,
+      living_warning: null,
+      lifespan: '1882-1954',
+      birth: { date: '14 March 1882', place: 'Grand Rapids, Kent, Michigan, United States' },
+      death: { date: '8 November 1954', place: 'Lansing, Ingham, Michigan, United States' },
+      facts: [
+        { type: 'Occupation', date: null, place: null, value: 'Printer' },
+        {
+          type: 'Birth',
+          date: '14 March 1882',
+          place: 'Grand Rapids, Kent, Michigan, United States',
+          value: null,
+        },
+        {
+          type: 'Death',
+          date: '8 November 1954',
+          place: 'Lansing, Ingham, Michigan, United States',
+          value: null,
+        },
+        {
+          type: 'Burial',
+          date: '11 November 1954',
+          place: 'Lansing, Ingham, Michigan, United States',
+          value: null,
+        },
+      ],
+      parents: [
+        { pid: 'M2AB-345', name: 'Sidney Jones', relationship: 'parent' },
+        { pid: 'P4EF-111', name: 'Clara Vance', relationship: 'parent' },
+      ],
+      spouses: [{ pid: 'L7XY-890', name: 'Zhang Wei', relationship: 'spouse' }],
+      children: [{ pid: 'N9CD-678', name: 'Alex Garcia', relationship: 'child' }],
+      transport: 'browser',
+    });
+
+    // sources falls back to /service/tree/tree-data/v8/person/KWC1-234/sources.
+    const sourcesCap = makeTestContext({ env });
+    const sourcesRes = await handler(['sources', 'KWC1-234', '--json'], sourcesCap.ctx);
+    expect(sourcesRes.exitCode, sourcesCap.stderr.join('\n')).toBe(0);
+    expect(JSON.parse(sourcesCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      pid: 'KWC1-234',
+      total: 1,
+      sources: [
+        {
+          id: 'SRC-1',
+          title: '1900 United States Federal Census',
+          citation: '1900 U.S. census, Kent County, Michigan, ED 42, sheet 3B.',
+          url: 'https://www.familysearch.org/ark:/61903/1:1:ABCD-1234',
+          notes: ['Enumerated in Ward 3.', 'Original microfilm verified.'],
+          modified: new Date(1700000000000).toISOString(),
+        },
+      ],
+      transport: 'browser',
+    });
+
+    // sources falls back further to source-references when /sources returns 404.
+    useSourceReferencesEndpoint = true;
+    const sourceRefsCap = makeTestContext({ env });
+    const sourceRefsRes = await handler(['sources', 'KWC1-234', '--json'], sourceRefsCap.ctx);
+    expect(sourceRefsRes.exitCode, sourceRefsCap.stderr.join('\n')).toBe(0);
+    expect(JSON.parse(sourceRefsCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      pid: 'KWC1-234',
+      total: 1,
+      sources: [
+        {
+          id: 'SRCREF-2',
+          title: '1910 United States Federal Census',
+          citation: '1910 U.S. census, Ingham County, Michigan.',
+          url: 'https://www.familysearch.org/ark:/61903/1:1:EFGH-5678',
+          notes: ['Resided on Maple Street.'],
+          modified: '2026-01-15',
+        },
+      ],
+      transport: 'browser',
+    });
+    useSourceReferencesEndpoint = false;
+
+    // ancestry falls back to /service/tree/tree-data/v8/person/L7XY-890/ancestry?generations=2.
+    const ancestryCap = makeTestContext({ env });
+    const ancestryRes = await handler(
+      ['ancestry', 'L7XY-890', '--generations', '2', '--json'],
+      ancestryCap.ctx
+    );
+    expect(ancestryRes.exitCode, ancestryCap.stderr.join('\n')).toBe(0);
+    expect(JSON.parse(ancestryCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      pid: 'L7XY-890',
+      generations: 2,
+      contains_living: true,
+      living_warning: FAMILYSEARCH_LIVING_WARNING,
+      ancestors: [
+        {
+          ascendancy_number: 1,
+          generation: 1,
+          pid: 'L7XY-890',
+          name: 'Clara Vance',
+          living: true,
+          lifespan: 'Living',
+        },
+        {
+          ascendancy_number: 2,
+          generation: 2,
+          pid: 'KWC1-234',
+          name: 'Alden Mercer',
+          living: false,
+          lifespan: '1882-1954',
+          birth_date: '1882',
+          birth_place: 'Michigan',
+        },
+      ],
+      transport: 'browser',
+    });
+
+    // memories falls back to /service/memories/manager/persons/personsByTreePersonId/KWC1-234/memories.
+    const memoriesCap = makeTestContext({ env });
+    const memoriesRes = await handler(['memories', 'KWC1-234', '--type', 'photo', '--json'], memoriesCap.ctx);
+    expect(memoriesRes.exitCode, memoriesCap.stderr.join('\n')).toBe(0);
+    expect(JSON.parse(memoriesCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      pid: 'KWC1-234',
+      filter_type: 'photo',
+      total: 1,
+      memories: [
+        {
+          id: '98765432',
+          title: 'Alden Mercer Portrait 1910',
+          media_type: 'photo',
+          content_type: 'image/jpeg',
+          artifact_url: 'https://sg30p0.familysearchcdn.org/service/memories/98765432.jpg',
+          description: 'Studio cabinet card.',
+        },
+      ],
+      transport: 'browser',
+    });
+
+    expect(seenUrls.some((u) => u.includes('/service/tree/tree-data/current-user'))).toBe(true);
+    expect(seenUrls.some((u) => u.includes('/service/tree/tree-data/v8/person/KWC1-234/all'))).toBe(true);
+    expect(seenUrls.some((u) => u.includes('/service/tree/tree-data/v8/person/KWC1-234/sources'))).toBe(true);
+    expect(
+      seenUrls.some((u) => u.includes('/service/tree/tree-data/v8/person/KWC1-234/source-references'))
+    ).toBe(true);
+    expect(seenUrls.some((u) => u.includes('/service/tree/tree-data/v8/person/L7XY-890/ancestry'))).toBe(
+      true
+    );
+    expect(
+      seenUrls.some((u) =>
+        u.includes('/service/memories/manager/persons/personsByTreePersonId/KWC1-234/memories')
+      )
+    ).toBe(true);
+  });
+
+  it('throws SESSION_EXPIRED when both /platform/* and /service/* fail with 401/403 and never bypasses challenges or login walls', async () => {
+    const tmpDir = makeTempDir('kinloom-fs-both-401-');
+    const env: NodeJS.ProcessEnv = { KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir };
+
+    // Both /platform/* and /service/* return 401 across all fallback-enabled commands.
+    const both401Handler = createFamilySearchCommand({
+      browserFactory: createFakeBrowserFactory({
+        landingUrl: 'https://www.familysearch.org/en/home/portal/',
+        fetchOverride: (url) => ({
+          status: 401,
+          url,
+          contentType: 'application/json',
+          bodyBase64: Buffer.from('{"error":"unauthorized"}').toString('base64'),
+        }),
+      }),
+    });
+
+    const commands: string[][] = [
+      ['status', '--verify', '--cdp-url', 'http://127.0.0.1:9222', '--json'],
+      ['person', 'KWC1-234', '--cdp-url', 'http://127.0.0.1:9222', '--json'],
+      ['sources', 'KWC1-234', '--cdp-url', 'http://127.0.0.1:9222', '--json'],
+      ['ancestry', 'KWC1-234', '--cdp-url', 'http://127.0.0.1:9222', '--json'],
+      ['memories', 'KWC1-234', '--cdp-url', 'http://127.0.0.1:9222', '--json'],
+    ];
+    for (const args of commands) {
+      const cap = makeTestContext({ env });
+      const res = await both401Handler(args, cap.ctx);
+      expect(res.exitCode, args.join(' ')).toBe(1);
+      expect(JSON.parse(cap.stdout.join('\n'))).toMatchObject({
+        ok: false,
+        error_code: 'SESSION_EXPIRED',
+        requires_interactive_human: true,
+      });
+    }
+
+    // Imperva challenge on /platform/* throws ANTI_BOT_CHALLENGE immediately without calling /service/*.
+    const calledOnChallenge: string[] = [];
+    const primaryChallengeHandler = createFamilySearchCommand({
+      browserFactory: createFakeBrowserFactory({
+        landingUrl: 'https://www.familysearch.org/en/home/portal/',
+        fetchOverride: (url) => {
+          calledOnChallenge.push(url);
+          return {
+            status: 403,
+            url,
+            contentType: 'text/html',
+            bodyBase64: Buffer.from(
+              '<html><title>Pardon Our Interruption</title><body>_Incapsula_Resource</body></html>'
+            ).toString('base64'),
+          };
+        },
+      }),
+    });
+    const chalCap = makeTestContext({ env });
+    expect(
+      (
+        await primaryChallengeHandler(
+          ['person', 'KWC1-234', '--cdp-url', 'http://127.0.0.1:9222', '--json'],
+          chalCap.ctx
+        )
+      ).exitCode
+    ).toBe(1);
+    expect(JSON.parse(chalCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'ANTI_BOT_CHALLENGE',
+      requires_interactive_human: true,
+    });
+    expect(calledOnChallenge).toHaveLength(1);
+    expect(calledOnChallenge[0]).toContain('/platform/tree/persons/KWC1-234');
+
+    // Login redirect on /platform/* throws SESSION_EXPIRED immediately without calling /service/*.
+    const calledOnRedirect: string[] = [];
+    const primaryRedirectHandler = createFamilySearchCommand({
+      browserFactory: createFakeBrowserFactory({
+        landingUrl: 'https://www.familysearch.org/en/home/portal/',
+        fetchOverride: (url) => {
+          calledOnRedirect.push(url);
+          return {
+            status: 401,
+            url: 'https://ident.familysearch.org/cis-web/oauth2/v3/authorization',
+            contentType: 'text/html',
+            bodyBase64: Buffer.from('<html><title>Sign In - FamilySearch</title></html>').toString('base64'),
+          };
+        },
+      }),
+    });
+    const redirCap = makeTestContext({ env });
+    expect(
+      (
+        await primaryRedirectHandler(
+          ['person', 'KWC1-234', '--cdp-url', 'http://127.0.0.1:9222', '--json'],
+          redirCap.ctx
+        )
+      ).exitCode
+    ).toBe(1);
+    expect(JSON.parse(redirCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'SESSION_EXPIRED',
+      requires_interactive_human: true,
+    });
+    expect(calledOnRedirect).toHaveLength(1);
+
+    // Imperva challenge on /service/* fallback throws ANTI_BOT_CHALLENGE.
+    const fbChallengeHandler = createFamilySearchCommand({
+      browserFactory: createFakeBrowserFactory({
+        landingUrl: 'https://www.familysearch.org/en/home/portal/',
+        fetchOverride: (url) => {
+          if (url.includes('/platform/')) {
+            return {
+              status: 401,
+              url,
+              contentType: 'application/json',
+              bodyBase64: Buffer.from('{"error":"unauthorized"}').toString('base64'),
+            };
+          }
+          return {
+            status: 200,
+            url,
+            contentType: 'text/html',
+            bodyBase64: Buffer.from(
+              '<html><title>Pardon Our Interruption</title><body>visid_incap</body></html>'
+            ).toString('base64'),
+          };
+        },
+      }),
+    });
+    const fbChalCap = makeTestContext({ env });
+    expect(
+      (
+        await fbChallengeHandler(
+          ['person', 'KWC1-234', '--cdp-url', 'http://127.0.0.1:9222', '--json'],
+          fbChalCap.ctx
+        )
+      ).exitCode
+    ).toBe(1);
+    expect(JSON.parse(fbChalCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'ANTI_BOT_CHALLENGE',
+      requires_interactive_human: true,
+    });
+
+    // If the browser page itself redirected to ident.familysearch.org before fallback, stop without calling /service/*.
+    const calledWhenPageSignedOut: string[] = [];
+    let stateCalls = 0;
+    const pageNavigatedOutHandler = createFamilySearchCommand({
+      browserFactory: async ({ cdpUrl }) => ({
+        kind: 'cdp',
+        cdpUrl,
+        async goto(url) {
+          return { url, html: '<html>OK</html>' };
+        },
+        async currentState() {
+          stateCalls += 1;
+          if (stateCalls === 1) {
+            return {
+              url: 'https://www.familysearch.org/en/home/portal/',
+              html: '<html><title>FamilySearch</title></html>',
+            };
+          }
+          return {
+            url: 'https://ident.familysearch.org/cis-web/oauth2/v3/authorization',
+            html: '<html><title>Sign In - FamilySearch</title></html>',
+          };
+        },
+        async fetchInContext(url) {
+          calledWhenPageSignedOut.push(url);
+          return {
+            status: 401,
+            url,
+            contentType: 'application/json',
+            bodyBase64: Buffer.from('{"error":"unauthorized"}').toString('base64'),
+          };
+        },
+        async close() {},
+      }),
+    });
+    const navOutCap = makeTestContext({ env });
+    expect(
+      (
+        await pageNavigatedOutHandler(
+          ['person', 'KWC1-234', '--cdp-url', 'http://127.0.0.1:9222', '--json'],
+          navOutCap.ctx
+        )
+      ).exitCode
+    ).toBe(1);
+    expect(JSON.parse(navOutCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'SESSION_EXPIRED',
+      requires_interactive_human: true,
+    });
+    expect(calledWhenPageSignedOut).toHaveLength(1);
+  });
+
+  it('covers pure /service/* web JSON normalizer edge shapes cleanly', () => {
+    // normalizeCurrentUser handles user, data, cisId, displayName, and contactName variants.
+    expect(
+      normalizeCurrentUser({ user: { cisId: 'cis.9', contactName: 'Sidney Jones', personId: 'kwc1-234' } })
+    ).toEqual({
+      id: 'cis.9',
+      contact_name: 'Sidney Jones',
+      person_id: 'KWC1-234',
+    });
+    expect(normalizeCurrentUser({ data: { id: 'u-1', displayName: 'Alex Garcia' } })).toEqual({
+      id: 'u-1',
+      contact_name: 'Alex Garcia',
+      person_id: undefined,
+    });
+
+    // normalizeServicePersonResponse handles GEDCOM X passthrough, missing payloads, nested details/person, living flag, and direct relatives.
+    expect(
+      normalizeServicePersonResponse(PERSON_DECEASED_FIXTURE, 'KWC1-234', 'production', 'browser').name
+    ).toBe('Alden Mercer');
+    expect(() => normalizeServicePersonResponse({}, 'KWC1-234', 'production', 'browser')).toThrow(
+      /was not found/
+    );
+    expect(() => normalizeServicePersonResponse(null, 'KWC1-234', 'production', 'browser')).toThrow(
+      /was not found/
+    );
+
+    const nestedPerson = normalizeServicePersonResponse(
+      {
+        data: {
+          person: {
+            personId: 'L7XY-890',
+            isLiving: true,
+            gender: { type: 'http://gedcomx.org/Female' },
+            details: {
+              fullName: 'Clara Vance',
+              lifespan: 'Living',
+              facts: [{ type: 'Birth', date: '1995', place: 'Ohio' }],
+            },
+          },
+          parents: [{ parents: [{ id: 'M2AB-345', name: 'Sidney Jones' }] }, { id: 'P4EF-111' }],
+          spouses: [{ id: 'KWC1-234', name: 'Alden Mercer' }],
+          children: [{ id: 'N9CD-678', name: 'Alex Garcia' }],
+        },
+      },
+      'L7XY-890',
+      'production',
+      'browser'
+    );
+    expect(nestedPerson).toMatchObject({
+      pid: 'L7XY-890',
+      name: 'Clara Vance',
+      gender: 'Female',
+      living: true,
+      living_warning: FAMILYSEARCH_LIVING_WARNING,
+      birth: { date: '1995', place: 'Ohio' },
+      parents: [
+        { pid: 'M2AB-345', name: 'Sidney Jones', relationship: 'parent' },
+        { pid: 'P4EF-111', name: null, relationship: 'parent' },
+      ],
+      spouses: [{ pid: 'KWC1-234', name: 'Alden Mercer', relationship: 'spouse' }],
+      children: [{ pid: 'N9CD-678', name: 'Alex Garcia', relationship: 'child' }],
+    });
+
+    const unknownGenderPerson = normalizeServicePersonResponse(
+      { id: 'KWC1-234', gender: 'UNKNOWN', details: { name: 'Zhang Wei' } },
+      'KWC1-234',
+      'production',
+      'browser'
+    );
+    expect(unknownGenderPerson.gender).toBe('Unknown');
+    expect(
+      normalizeServicePersonResponse(
+        { id: 'KWC1-234', gender: 'Custom' },
+        'KWC1-234',
+        'production',
+        'browser'
+      ).gender
+    ).toBe('Custom');
+
+    // normalizeServiceSourcesResponse handles GEDCOM X passthrough, top-level arrays, and sparse objects.
+    expect(
+      normalizeServiceSourcesResponse(SOURCES_FIXTURE, 'KWC1-234', 10, 'production', 'browser').total
+    ).toBe(1);
+    expect(
+      normalizeServiceSourcesResponse({ data: SOURCES_FIXTURE }, 'KWC1-234', 10, 'production', 'browser')
+        .total
+    ).toBe(1);
+    expect(
+      normalizeServiceSourcesResponse(
+        [{ title: 'City Directory', url: 'not-a-url' }],
+        'KWC1-234',
+        10,
+        'production',
+        'browser'
+      ).sources
+    ).toEqual([
+      {
+        id: 'src-1',
+        title: 'City Directory',
+        citation: null,
+        url: null,
+        notes: [],
+        modified: null,
+      },
+    ]);
+
+    // normalizeServiceAncestryResponse handles array collections, explicit generation, and missing PIDs.
+    const arrayAncestry = normalizeServiceAncestryResponse(
+      {
+        ancestors: [
+          { name: 'Skipped No Pid' },
+          {
+            id: 'KWC1-234',
+            name: 'Alden Mercer',
+            ahnentafel: '2',
+            generation: 2,
+            death: { date: '1954', place: 'Michigan' },
+          },
+        ],
+      },
+      'L7XY-890',
+      2,
+      'production',
+      'browser'
+    );
+    expect(arrayAncestry.ancestors).toHaveLength(1);
+    expect(arrayAncestry.ancestors[0]).toMatchObject({
+      pid: 'KWC1-234',
+      ascendancy_number: 2,
+      generation: 2,
+      death_date: '1954',
+      death_place: 'Michigan',
+    });
+
+    // normalizeServiceMemoriesResponse handles GEDCOM X passthrough, top-level arrays, links, and skipped items without id.
+    expect(
+      normalizeServiceMemoriesResponse(MEMORIES_FIXTURE, 'KWC1-234', 'all', 10, 'production', 'browser').total
+    ).toBe(2);
+    expect(
+      normalizeServiceMemoriesResponse(
+        [
+          { title: 'Missing id' },
+          {
+            artifactId: 'm-55',
+            type: 'DOCUMENT',
+            links: {
+              artifact: { href: 'https://sg30p0.familysearchcdn.org/m55.pdf' },
+              memory: { href: 'https://www.familysearch.org/memories/memory/m-55' },
+            },
+          },
+        ],
+        'KWC1-234',
+        'all',
+        10,
+        'production',
+        'browser'
+      ).memories
+    ).toEqual([
+      {
+        id: 'm-55',
+        title: '(untitled memory)',
+        media_type: 'document',
+        content_type: null,
+        url: 'https://www.familysearch.org/memories/memory/m-55',
+        artifact_url: 'https://sg30p0.familysearchcdn.org/m55.pdf',
+        description: null,
+      },
+    ]);
   });
 });

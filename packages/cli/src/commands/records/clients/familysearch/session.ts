@@ -287,7 +287,7 @@ export function redactFamilySearchSecrets(
   let out = text;
   out = out.replace(/(Bearer\s+)[^\s"',;]+/gi, '$1[REDACTED]');
   out = out.replace(
-    /((?:access_token|refresh_token|code_verifier|client_secret|id_token|session_id)=)[^&\s"'<>]+/gi,
+    /((?:access_token|refresh_token|code_verifier|client_secret|id_token|session_id|fssessionid)=)[^&\s"'<>]+/gi,
     '$1[REDACTED]'
   );
   out = out.replace(
