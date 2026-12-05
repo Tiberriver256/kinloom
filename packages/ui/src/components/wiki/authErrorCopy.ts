@@ -319,3 +319,9 @@ export function formatInviteExpiryDate(isoDate: string | null | undefined): stri
   }
   return INVITE_EXPIRY_DATE_FORMATTER.format(new Date(ms));
 }
+
+export function readSafeNextQueryParam(search: string): string | undefined {
+  const params = new URLSearchParams(search);
+  const raw = params.get('next');
+  return raw !== null ? sanitizeUiNextPath(raw) : undefined;
+}

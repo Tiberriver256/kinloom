@@ -1,5 +1,5 @@
 import type { EditorCitationMode, EntityPayload, EntityType } from '@kinloom/core';
-import { CHANGE_KIND_LABELS, type ChangeKind } from '@kinloom/core/changesets';
+import { CHANGE_KIND_LABELS } from '@kinloom/core/changesets';
 import { useMachine } from '@xstate/react';
 import type React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -10,18 +10,12 @@ import { cx, joinClasses } from '../../lib/cx.js';
 import { entityEditorMachine } from '../../machines/entityEditorMachine.js';
 import { useKinloomPlugins } from '../../plugins/PluginContext.js';
 import overlayStyles from '../../styles/Overlays.module.css';
-import {
-  type ContinuationWindowEntry,
-  evaluateContinuationMatch,
-  readContinuationWindow,
-  readLatestAuthorContinuation,
-  recordContinuationSave,
-} from './entityForms/continuationWindow.js';
 import { EntityEditDrawerBody } from './entityForms/EntityEditDrawerBody.js';
 import { EntityEditDrawerFooter, EntityEditDrawerHeader } from './entityForms/EntityEditDrawerSections.js';
 import { getEntityEditFormEntry } from './entityForms/editRegistry.js';
 import { deriveEditDrawerState, isPreparedEditNoOp } from './entityForms/entityEditDrawerHelpers.js';
 import { asString, isTextareaSubmitShortcut } from './entityForms/fieldTypes.js';
+import { useEntityEditContinuation } from './entityForms/useEntityEditContinuation.js';
 import {
   useEditorMachineSideEffects,
   useInitialSectionFocus,
@@ -52,14 +46,6 @@ function focusFirstInvalidControl(dialogEl: HTMLDialogElement | null): void {
     }
     firstInvalid.focus();
   }
-}
-
-function resolvePrimaryPersonId(entityType: EntityType, entityId: string, draft: EntityPayload): string {
-  if (entityType === 'person') {
-    return entityId;
-  }
-  const linkedPerson = asString(draft['person_id']).trim();
-  return linkedPerson || entityId;
 }
 
 export const EntityEditDrawer: React.FC<EntityEditDrawerProps> = (props) => {
@@ -96,31 +82,21 @@ const EntityEditDrawerContent: React.FC<EntityEditDrawerProps> = ({
   const [summaryTouched, setSummaryTouched] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [noOpNotice, setNoOpNotice] = useState<string | null>(null);
-  const [selectedChangeKind, setSelectedChangeKind] = useState<ChangeKind | null>(null);
-  const [continuationMode, setContinuationMode] = useState<'auto' | 'continue' | 'separate'>('auto');
-  const [lastSavedChangeKind, setLastSavedChangeKind] = useState<ChangeKind>('fix');
-
   const authorId = session?.email ?? session?.displayName ?? 'local-author';
-  const initialPrimaryPersonId = resolvePrimaryPersonId(entityType, entityId, initialData);
-  const [activeContinuation, setActiveContinuation] = useState<ContinuationWindowEntry | null>(
-    () => readContinuationWindow(authorId, initialPrimaryPersonId) ?? readLatestAuthorContinuation(authorId)
-  );
 
   const [snapshot, send, actorRef] = useMachine(entityEditorMachine, {
     input: { entityType, entityId, revisionId, snapshot: initialData, hasPrimarySource, dataSource },
   });
 
-  const initialOpenTargetRef = useRef({ entityType, entityId, revisionId, initialData, hasPrimarySource });
+  const initialOpenTargetRef = useRef({
+    entityType,
+    entityId,
+    revisionId,
+    snapshot: initialData,
+    hasPrimarySource,
+  });
   useEffect(() => {
-    const t = initialOpenTargetRef.current;
-    send({
-      type: 'OPEN_EDIT',
-      entityType: t.entityType,
-      entityId: t.entityId,
-      revisionId: t.revisionId,
-      snapshot: t.initialData,
-      hasPrimarySource: t.hasPrimarySource,
-    });
+    send({ type: 'OPEN_EDIT', ...initialOpenTargetRef.current });
   }, [send]);
 
   const ctx = snapshot.context;
@@ -158,78 +134,32 @@ const EntityEditDrawerContent: React.FC<EntityEditDrawerProps> = ({
     noOpNotice,
   });
 
-  const effectiveChangeKind: ChangeKind = selectedChangeKind ?? derived.suggestedChangeKind;
-  const primaryPersonId = resolvePrimaryPersonId(entityType, entityId, ctx.draft);
-
-  const saveMetaRef = useRef({
-    authorId,
-    primaryPersonId,
-    effectiveChangeKind,
-    selectedSourceId,
-    continuationMode,
+  const {
     activeContinuation,
+    continuationMode,
+    setContinuationMode,
+    effectiveChangeKind,
+    setSelectedChangeKind,
+    lastSavedChangeKind,
+    primaryPersonId,
+    handleSavedCallback,
+    resolveSubmitFallbackSummary,
+  } = useEntityEditContinuation({
+    authorId,
+    entityType,
+    entityId,
+    initialData,
+    draft: ctx.draft,
+    suggestedChangeKind: derived.suggestedChangeKind,
+    selectedSourceId,
     summary: ctx.summary,
     autoDefaultSummary: derived.autoDefaultSummary,
+    onSaved,
   });
-  saveMetaRef.current = {
-    authorId,
-    primaryPersonId,
-    effectiveChangeKind,
-    selectedSourceId,
-    continuationMode,
-    activeContinuation,
-    summary: ctx.summary,
-    autoDefaultSummary: derived.autoDefaultSummary,
-  };
 
-  const handleSavedCallback = useCallback(
-    (savedRevisionId: number, savedSnapshot: EntityPayload) => {
-      const meta = saveMetaRef.current;
-      const match = evaluateContinuationMatch(meta.activeContinuation, {
-        primaryPersonId: meta.primaryPersonId,
-        changeKind: meta.effectiveChangeKind,
-        sourceKey: meta.selectedSourceId,
-      });
-      const resolvedMode: 'continue' | 'separate' =
-        meta.continuationMode === 'separate'
-          ? 'separate'
-          : meta.continuationMode === 'continue'
-            ? 'continue'
-            : match.status === 'continue'
-              ? 'continue'
-              : 'separate';
-      const headline = meta.summary.trim() || meta.activeContinuation?.headline || meta.autoDefaultSummary;
-      const nextWindow = recordContinuationSave({
-        authorId: meta.authorId,
-        primaryPersonId: meta.primaryPersonId,
-        changeKind: meta.effectiveChangeKind,
-        sourceKey: meta.selectedSourceId,
-        headline,
-        mode: resolvedMode,
-        previousWindow: meta.activeContinuation,
-      });
-      setActiveContinuation(nextWindow);
-      setLastSavedChangeKind(meta.effectiveChangeKind);
-      setContinuationMode('auto');
-      setSelectedChangeKind(null);
-      onSaved?.(savedRevisionId, savedSnapshot);
-    },
-    [onSaved]
-  );
-
-  const callbacksRef = useRef({
-    reloadArchive,
-    onSaved: handleSavedCallback,
-    onDeleted,
-    onClose,
-  });
+  const callbacksRef = useRef({ reloadArchive, onSaved: handleSavedCallback, onDeleted, onClose });
   useEffect(() => {
-    callbacksRef.current = {
-      reloadArchive,
-      onSaved: handleSavedCallback,
-      onDeleted,
-      onClose,
-    };
+    callbacksRef.current = { reloadArchive, onSaved: handleSavedCallback, onDeleted, onClose };
   }, [reloadArchive, handleSavedCallback, onDeleted, onClose]);
 
   const resetFormFlags = useCallback((): void => {
@@ -266,12 +196,10 @@ const EntityEditDrawerContent: React.FC<EntityEditDrawerProps> = ({
     setNoOpNotice(null);
     send({ type: 'EDIT_FIELD', draft: { ...ctx.draft, [key]: value } });
   };
-
   const replaceDraft = (nextDraft: EntityPayload): void => {
     setNoOpNotice(null);
     send({ type: 'EDIT_FIELD', draft: nextDraft });
   };
-
   const handleCloseAttempt = (): void => {
     if (snapshot.hasTag('dirty')) {
       send({
@@ -290,10 +218,8 @@ const EntityEditDrawerContent: React.FC<EntityEditDrawerProps> = ({
   useEffect(() => {
     closeHandlerRef.current = handleCloseAttempt;
   });
-
-  const handleCitationModeChange = (mode: EditorCitationMode): void => {
+  const handleCitationModeChange = (mode: EditorCitationMode): void =>
     send({ type: 'SET_CITATION', mode, sourceIds: mode === 'cited' ? ctx.sourceIds : [] });
-  };
 
   const handleSubmit = (e: React.FormEvent): void => {
     e.preventDefault();
@@ -314,169 +240,206 @@ const EntityEditDrawerContent: React.FC<EntityEditDrawerProps> = ({
     setSubmitted(true);
     setSummaryTouched(true);
     if (derived.hasValidationBlocker) {
-      invalidFocusTimer.schedule(() => {
-        focusFirstInvalidControl(dialogRef.current);
-      }, 0);
+      invalidFocusTimer.schedule(() => focusFirstInvalidControl(dialogRef.current), 0);
       return;
     }
-    if (preparedDraft) {
-      send({ type: 'EDIT_FIELD', draft: preparedDraft });
-    }
-    const trimmedSummary = ctx.summary.trim();
-    const match = evaluateContinuationMatch(activeContinuation, {
-      primaryPersonId,
-      changeKind: effectiveChangeKind,
-      sourceKey: selectedSourceId,
-    });
-    const isContinuing =
-      activeContinuation !== null &&
-      ((match.status === 'continue' && continuationMode !== 'separate') ||
-        (match.status === 'auto_split' && continuationMode === 'continue'));
-
-    const fallbackSummary =
-      isContinuing && activeContinuation ? activeContinuation.headline : derived.autoDefaultSummary;
-
-    if (!trimmedSummary && fallbackSummary) {
-      send({ type: 'SET_SUMMARY', summary: fallbackSummary });
-    } else if (trimmedSummary && trimmedSummary !== ctx.summary) {
-      send({ type: 'SET_SUMMARY', summary: trimmedSummary });
-    }
-    send({ type: 'SUBMIT' });
+    commitPreparedDrawerSubmit(preparedDraft, ctx.summary, resolveSubmitFallbackSummary(), send);
   };
 
-  const entityDisplayName =
-    asString(ctx.draft['full_name']).trim() ||
-    asString(ctx.draft['name']).trim() ||
-    asString(ctx.draft['title']).trim() ||
-    title ||
-    `${entityType}/${entityId}`;
+  const entityDisplayName = resolveEntityDisplayName(ctx.draft, title, entityType, entityId);
 
   return (
-    <dialog
-      ref={dialogRef}
-      open
-      aria-modal="true"
-      className={cx(overlayStyles, 'drawer-backdrop wiki-edit-drawer-backdrop')}
-      aria-label={`Edit ${title ?? `${entityType} ${entityId}`}`}
+    <EntityEditDrawerShell
+      dialogRef={dialogRef}
+      formRef={formRef}
+      closeBtnRef={closeBtnRef}
+      ariaLabel={`Edit ${title ?? `${entityType} ${entityId}`}`}
+      headerTitle={title ?? `${entityType}/${entityId}`}
+      isBusy={isBusy}
+      dirty={ctx.dirty}
+      onCloseAttempt={handleCloseAttempt}
+      onSubmit={handleSubmit}
     >
-      <button
-        type="button"
-        tabIndex={-1}
-        className={cx(overlayStyles, 'lightbox-backdrop-close')}
-        aria-label="Close edit drawer"
-        onClick={handleCloseAttempt}
+      <EntityEditDrawerBody
+        bodyRef={bodyRef}
+        entityId={entityId}
+        title={title}
+        formEntry={formEntry}
+        draft={ctx.draft}
+        summary={ctx.summary}
+        changeKind={effectiveChangeKind}
+        citationMode={ctx.citationMode}
+        sourceIds={ctx.sourceIds}
+        availableSources={availableSources}
+        baseRevisionId={ctx.baseRevisionId}
+        syncingRevision={syncingRevision}
+        isSaving={isSaving}
+        isSaved={isSaved}
+        isBusy={isBusy}
+        isConflict={snapshot.matches('conflict409')}
+        conflict={ctx.conflict}
+        isNetworkError={snapshot.matches('networkErrorRetryable')}
+        networkError={ctx.networkError}
+        submitted={submitted}
+        derived={derived}
+        activeContinuation={activeContinuation}
+        primaryPersonId={primaryPersonId}
+        continuationMode={continuationMode}
+        pronunciations={pronunciations}
+        dataSource={dataSource}
+        baseUrl={baseUrl}
+        pronunciationFieldsetRef={pronunciationFieldsetRef}
+        pronunciationPrimaryFocusRef={pronunciationPrimaryFocusRef}
+        deleteConfirmOpen={snapshot.matches('confirmingDelete') || isDeleting}
+        deleteSummary={ctx.deleteSummary}
+        isDeleting={isDeleting}
+        deleteError={ctx.deleteError}
+        updateField={updateField}
+        replaceDraft={replaceDraft}
+        onSetPronunciations={setPronunciations}
+        onCitationModeChange={handleCitationModeChange}
+        onSourceIdChange={(nextId) => {
+          send({ type: 'SET_CITATION', mode: 'cited', sourceIds: nextId ? [nextId] : [] });
+        }}
+        onSummaryChange={(nextSummary) => send({ type: 'SET_SUMMARY', summary: nextSummary })}
+        onSummaryBlur={() => setSummaryTouched(true)}
+        onChangeKind={(nextKind) => setSelectedChangeKind(nextKind)}
+        onContinuationModeChange={(mode) => setContinuationMode(mode)}
+        onSend={send}
+        onReloadArchive={reloadArchive}
+        onClose={onClose}
       />
-      <aside
-        className={joinClasses(
-          cx(overlayStyles, 'drawer-panel'),
-          cx(wikiFormStyles, 'wiki-edit-drawer-panel')
-        )}
-      >
-        <EntityEditDrawerHeader
-          title={title ?? `${entityType}/${entityId}`}
-          closeBtnRef={closeBtnRef}
-          onCloseAttempt={handleCloseAttempt}
-        />
 
-        <form
-          ref={formRef}
-          noValidate
-          className={cx(wikiFormStyles, 'wiki-edit-drawer-form')}
-          onKeyDown={(e) => {
-            if (
-              e.target instanceof HTMLTextAreaElement &&
-              isTextareaSubmitShortcut(e.nativeEvent) &&
-              !isBusy &&
-              ctx.dirty
-            ) {
-              e.preventDefault();
-              formRef.current?.requestSubmit();
-            }
-          }}
-          onSubmit={handleSubmit}
-        >
-          <EntityEditDrawerBody
-            bodyRef={bodyRef}
-            entityId={entityId}
-            title={title}
-            formEntry={formEntry}
-            draft={ctx.draft}
-            summary={ctx.summary}
-            changeKind={effectiveChangeKind}
-            citationMode={ctx.citationMode}
-            sourceIds={ctx.sourceIds}
-            availableSources={availableSources}
-            baseRevisionId={ctx.baseRevisionId}
-            syncingRevision={syncingRevision}
-            isSaving={isSaving}
-            isSaved={isSaved}
-            isBusy={isBusy}
-            isConflict={snapshot.matches('conflict409')}
-            conflict={ctx.conflict}
-            isNetworkError={snapshot.matches('networkErrorRetryable')}
-            networkError={ctx.networkError}
-            submitted={submitted}
-            derived={derived}
-            activeContinuation={activeContinuation}
-            primaryPersonId={primaryPersonId}
-            continuationMode={continuationMode}
-            pronunciations={pronunciations}
-            dataSource={dataSource}
-            baseUrl={baseUrl}
-            pronunciationFieldsetRef={pronunciationFieldsetRef}
-            pronunciationPrimaryFocusRef={pronunciationPrimaryFocusRef}
-            deleteConfirmOpen={snapshot.matches('confirmingDelete') || isDeleting}
-            deleteSummary={ctx.deleteSummary}
-            isDeleting={isDeleting}
-            deleteError={ctx.deleteError}
-            updateField={updateField}
-            replaceDraft={replaceDraft}
-            onSetPronunciations={setPronunciations}
-            onCitationModeChange={handleCitationModeChange}
-            onSourceIdChange={(nextId) => {
-              send({ type: 'SET_CITATION', mode: 'cited', sourceIds: nextId ? [nextId] : [] });
-            }}
-            onSummaryChange={(nextSummary) => send({ type: 'SET_SUMMARY', summary: nextSummary })}
-            onSummaryBlur={() => setSummaryTouched(true)}
-            onChangeKind={(nextKind) => setSelectedChangeKind(nextKind)}
-            onContinuationModeChange={(mode) => setContinuationMode(mode)}
-            onSend={send}
-            onReloadArchive={reloadArchive}
-            onClose={onClose}
-          />
-
-          <EntityEditDrawerFooter
-            isConfirmingLeave={snapshot.matches('confirmingLeave')}
-            isSaving={isSaving}
-            isSaved={isSaved}
-            isReverting={isReverting}
-            isReverted={isReverted}
-            isBusy={isBusy}
-            dirty={ctx.dirty}
-            saveDisabledHint={derived.saveDisabledHint}
-            entityDisplayName={entityDisplayName}
-            isLivingPerson={entityType === 'person' && Boolean(ctx.draft['is_living'])}
-            savedChangeKindLabel={CHANGE_KIND_LABELS[lastSavedChangeKind]}
-            canUndo={Boolean(dataSource.revertRevision)}
-            revertError={ctx.revertError}
-            doneBtnRef={doneBtnRef}
-            reopenBtnRef={reopenBtnRef}
-            onStayEditing={() => send({ type: 'STAY_EDITING' })}
-            onConfirmLeave={() => {
-              send({ type: 'CONFIRM_LEAVE' });
-              onClose();
-            }}
-            onCancelSave={() => send({ type: 'CANCEL_SAVE' })}
-            onCloseAttempt={handleCloseAttempt}
-            onUndoSave={() => send({ type: 'UNDO_SAVE' })}
-            onDone={() => {
-              send({ type: 'DISMISS_SAVED' });
-              onClose();
-            }}
-            onReopenAfterUndo={() => send({ type: 'REOPEN_AFTER_UNDO' })}
-          />
-        </form>
-      </aside>
-    </dialog>
+      <EntityEditDrawerFooter
+        isConfirmingLeave={snapshot.matches('confirmingLeave')}
+        isSaving={isSaving}
+        isSaved={isSaved}
+        isReverting={isReverting}
+        isReverted={isReverted}
+        isBusy={isBusy}
+        dirty={ctx.dirty}
+        saveDisabledHint={derived.saveDisabledHint}
+        entityDisplayName={entityDisplayName}
+        isLivingPerson={entityType === 'person' && Boolean(ctx.draft['is_living'])}
+        savedChangeKindLabel={CHANGE_KIND_LABELS[lastSavedChangeKind]}
+        canUndo={Boolean(dataSource.revertRevision)}
+        revertError={ctx.revertError}
+        doneBtnRef={doneBtnRef}
+        reopenBtnRef={reopenBtnRef}
+        onStayEditing={() => send({ type: 'STAY_EDITING' })}
+        onConfirmLeave={() => {
+          send({ type: 'CONFIRM_LEAVE' });
+          onClose();
+        }}
+        onCancelSave={() => send({ type: 'CANCEL_SAVE' })}
+        onCloseAttempt={handleCloseAttempt}
+        onUndoSave={() => send({ type: 'UNDO_SAVE' })}
+        onDone={() => {
+          send({ type: 'DISMISS_SAVED' });
+          onClose();
+        }}
+        onReopenAfterUndo={() => send({ type: 'REOPEN_AFTER_UNDO' })}
+      />
+    </EntityEditDrawerShell>
   );
 };
+
+const EntityEditDrawerShell: React.FC<{
+  readonly dialogRef: React.RefObject<HTMLDialogElement | null>;
+  readonly formRef: React.RefObject<HTMLFormElement | null>;
+  readonly closeBtnRef: React.RefObject<HTMLButtonElement | null>;
+  readonly ariaLabel: string;
+  readonly headerTitle: string;
+  readonly isBusy: boolean;
+  readonly dirty: boolean;
+  readonly onCloseAttempt: () => void;
+  readonly onSubmit: (e: React.FormEvent) => void;
+  readonly children: React.ReactNode;
+}> = ({
+  dialogRef,
+  formRef,
+  closeBtnRef,
+  ariaLabel,
+  headerTitle,
+  isBusy,
+  dirty,
+  onCloseAttempt,
+  onSubmit,
+  children,
+}) => (
+  <dialog
+    ref={dialogRef}
+    open
+    aria-modal="true"
+    className={cx(overlayStyles, 'drawer-backdrop wiki-edit-drawer-backdrop')}
+    aria-label={ariaLabel}
+  >
+    <button
+      type="button"
+      tabIndex={-1}
+      className={cx(overlayStyles, 'lightbox-backdrop-close')}
+      aria-label="Close edit drawer"
+      onClick={onCloseAttempt}
+    />
+    <aside
+      className={joinClasses(cx(overlayStyles, 'drawer-panel'), cx(wikiFormStyles, 'wiki-edit-drawer-panel'))}
+    >
+      <EntityEditDrawerHeader title={headerTitle} closeBtnRef={closeBtnRef} onCloseAttempt={onCloseAttempt} />
+      <form
+        ref={formRef}
+        noValidate
+        className={cx(wikiFormStyles, 'wiki-edit-drawer-form')}
+        onKeyDown={(e) => {
+          if (
+            e.target instanceof HTMLTextAreaElement &&
+            isTextareaSubmitShortcut(e.nativeEvent) &&
+            !isBusy &&
+            dirty
+          ) {
+            e.preventDefault();
+            formRef.current?.requestSubmit();
+          }
+        }}
+        onSubmit={onSubmit}
+      >
+        {children}
+      </form>
+    </aside>
+  </dialog>
+);
+
+function resolveEntityDisplayName(
+  draft: EntityPayload,
+  title: string | undefined,
+  entityType: EntityType,
+  entityId: string
+): string {
+  return (
+    asString(draft['full_name']).trim() ||
+    asString(draft['name']).trim() ||
+    asString(draft['title']).trim() ||
+    title ||
+    `${entityType}/${entityId}`
+  );
+}
+
+function commitPreparedDrawerSubmit(
+  preparedDraft: EntityPayload | null | undefined,
+  currentSummary: string,
+  fallbackSummary: string,
+  send: (
+    event:
+      | { type: 'EDIT_FIELD'; draft: EntityPayload }
+      | { type: 'SET_SUMMARY'; summary: string }
+      | { type: 'SUBMIT' }
+  ) => void
+): void {
+  if (preparedDraft) {
+    send({ type: 'EDIT_FIELD', draft: preparedDraft });
+  }
+  const nextSummary = currentSummary.trim() || fallbackSummary;
+  if (nextSummary && nextSummary !== currentSummary) {
+    send({ type: 'SET_SUMMARY', summary: nextSummary });
+  }
+  send({ type: 'SUBMIT' });
+}

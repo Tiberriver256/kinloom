@@ -82,11 +82,13 @@ function diffMappedKeys(
   fieldLabels: readonly { readonly key: string; readonly label: string }[]
 ): readonly string[] {
   const labels: string[] = [];
+  const seenLabels = new Set<string>();
   const seenKeys = new Set<string>();
 
   for (const field of fieldLabels) {
     seenKeys.add(field.key);
-    if (!valuesEqual(baseSnapshot[field.key], draft[field.key]) && !labels.includes(field.label)) {
+    if (!valuesEqual(baseSnapshot[field.key], draft[field.key]) && !seenLabels.has(field.label)) {
+      seenLabels.add(field.label);
       labels.push(field.label);
     }
   }
@@ -98,7 +100,8 @@ function diffMappedKeys(
     }
     if (!valuesEqual(baseSnapshot[key], draft[key])) {
       const readable = key.replace(/_/g, ' ');
-      if (!labels.includes(readable)) {
+      if (!seenLabels.has(readable)) {
+        seenLabels.add(readable);
         labels.push(readable);
       }
     }
@@ -167,6 +170,8 @@ function isOnlyPersonMinorChange(
   const allKeys = new Set([...Object.keys(baseSnapshot), ...Object.keys(draft)]);
   const changedMinorLabels: string[] = [];
   const changedSubstantiveLabels: string[] = [];
+  const seenMinorLabels = new Set<string>();
+  const seenSubstantiveLabels = new Set<string>();
 
   const keyToLabel: Readonly<Record<string, string>> = {
     full_name: 'name',
@@ -204,10 +209,12 @@ function isOnlyPersonMinorChange(
     }
     const label = keyToLabel[key] ?? key.replace(/_/g, ' ');
     if (PERSON_MINOR_KEYS.has(key)) {
-      if (!changedMinorLabels.includes(label)) {
+      if (!seenMinorLabels.has(label)) {
+        seenMinorLabels.add(label);
         changedMinorLabels.push(label);
       }
-    } else if (!changedSubstantiveLabels.includes(label)) {
+    } else if (!seenSubstantiveLabels.has(label)) {
+      seenSubstantiveLabels.add(label);
       changedSubstantiveLabels.push(label);
     }
   }

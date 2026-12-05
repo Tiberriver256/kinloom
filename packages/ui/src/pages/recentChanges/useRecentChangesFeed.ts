@@ -142,30 +142,28 @@ export function useRecentChangesFeed({
   );
 
   const toggleHideMaintenance = useCallback((): void => {
-    setHideMaintenance((prevHide) => {
-      const nextHide = !prevHide;
-      if (nextHide && changeKindFilter === 'chore') {
-        setChangeKindFilter('all');
-      }
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          if (nextHide) {
-            next.set('hide_chore', '1');
-            if (prev.get('change_kind') === 'chore' || prev.get('kind') === 'chore') {
-              next.delete('change_kind');
-              next.delete('kind');
-            }
-          } else {
-            next.delete('hide_chore');
+    const nextHide = !hideMaintenance;
+    setHideMaintenance(nextHide);
+    if (nextHide && changeKindFilter === 'chore') {
+      setChangeKindFilter('all');
+    }
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (nextHide) {
+          next.set('hide_chore', '1');
+          if (prev.get('change_kind') === 'chore' || prev.get('kind') === 'chore') {
+            next.delete('change_kind');
+            next.delete('kind');
           }
-          return next;
-        },
-        { replace: true }
-      );
-      return nextHide;
-    });
-  }, [changeKindFilter, setSearchParams]);
+        } else {
+          next.delete('hide_chore');
+        }
+        return next;
+      },
+      { replace: true }
+    );
+  }, [hideMaintenance, changeKindFilter, setSearchParams]);
 
   const resetAllFilters = useCallback((): void => {
     setAuthorFilter('all');

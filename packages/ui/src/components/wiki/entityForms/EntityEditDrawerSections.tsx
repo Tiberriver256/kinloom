@@ -250,6 +250,112 @@ export interface EntityEditDrawerFooterProps {
   readonly onReopenAfterUndo?: (() => void) | undefined;
 }
 
+const EntityEditDrawerConfirmLeaveFooter: React.FC<{
+  readonly onStayEditing: () => void;
+  readonly onConfirmLeave: () => void;
+}> = ({ onStayEditing, onConfirmLeave }) => (
+  <div className={cx(wikiFormStyles, 'wiki-drawer-footer')}>
+    <span className={cx(wikiFormStyles, 'wiki-drawer-footer-hint is-warning')} role="alert">
+      Unsaved changes — discard your edits?
+    </span>
+    <div className={cx(wikiPanelStyles, 'wiki-form-actions')}>
+      <button type="button" className={cx(wikiFormStyles, 'wiki-btn-ghost')} onClick={onStayEditing}>
+        Keep Editing
+      </button>
+      <button type="button" className={cx(wikiFormStyles, 'wiki-danger-btn')} onClick={onConfirmLeave}>
+        Discard &amp; Close
+      </button>
+    </div>
+  </div>
+);
+
+const EntityEditDrawerRevertedFooter: React.FC<{
+  readonly reopenBtnRef?: React.RefObject<HTMLButtonElement | null> | undefined;
+  readonly onReopenAfterUndo?: (() => void) | undefined;
+  readonly onDone: () => void;
+}> = ({ reopenBtnRef, onReopenAfterUndo, onDone }) => (
+  <div className={cx(wikiFormStyles, 'wiki-drawer-footer')}>
+    <div
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+      className={cx(wikiFormStyles, 'wiki-drawer-footer-status')}
+    >
+      <span className={cx(wikiFormStyles, 'wiki-drawer-footer-status-primary')}>Change undone.</span>
+    </div>
+    <div className={cx(wikiPanelStyles, 'wiki-form-actions')}>
+      <button
+        ref={reopenBtnRef}
+        type="button"
+        className={cx(wikiFormStyles, 'wiki-btn-ghost')}
+        onClick={onReopenAfterUndo}
+      >
+        Re-open to edit
+      </button>
+      <button type="button" className={cx(wikiChromeStyles, 'wiki-btn-primary')} onClick={onDone}>
+        Done
+      </button>
+    </div>
+  </div>
+);
+
+const EntityEditDrawerSavedFooter: React.FC<{
+  readonly entityDisplayName: string;
+  readonly isLivingPerson: boolean;
+  readonly savedChangeKindLabel: string;
+  readonly canUndo: boolean;
+  readonly revertError: string | null;
+  readonly doneBtnRef?: React.RefObject<HTMLButtonElement | null> | undefined;
+  readonly onUndoSave?: (() => void) | undefined;
+  readonly onDone: () => void;
+}> = ({
+  entityDisplayName,
+  isLivingPerson,
+  savedChangeKindLabel,
+  canUndo,
+  revertError,
+  doneBtnRef,
+  onUndoSave,
+  onDone,
+}) => {
+  const subline = isLivingPerson
+    ? `Recorded privately in Recent Changes · ${savedChangeKindLabel}`
+    : `Recorded in Recent Changes · ${savedChangeKindLabel}`;
+
+  return (
+    <div className={cx(wikiFormStyles, 'wiki-drawer-footer')}>
+      <div
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        className={cx(wikiFormStyles, 'wiki-drawer-footer-status')}
+      >
+        <span className={cx(wikiFormStyles, 'wiki-drawer-footer-status-primary')}>
+          Saved changes to {entityDisplayName}.
+        </span>
+        <span className={cx(wikiFormStyles, 'wiki-drawer-footer-status-subline')}>
+          {revertError ? `Undo failed: ${revertError}` : subline}
+        </span>
+      </div>
+      <div className={cx(wikiPanelStyles, 'wiki-form-actions')}>
+        {canUndo && onUndoSave && (
+          <button type="button" className={cx(wikiFormStyles, 'wiki-btn-ghost')} onClick={onUndoSave}>
+            Undo
+          </button>
+        )}
+        <button
+          ref={doneBtnRef}
+          type="button"
+          className={cx(wikiChromeStyles, 'wiki-btn-primary')}
+          onClick={onDone}
+        >
+          Done
+        </button>
+      </div>
+    </div>
+  );
+};
+
 export const EntityEditDrawerFooter: React.FC<EntityEditDrawerFooterProps> = ({
   isConfirmingLeave,
   isSaving,
@@ -276,22 +382,9 @@ export const EntityEditDrawerFooter: React.FC<EntityEditDrawerFooterProps> = ({
 }) => {
   if (isConfirmingLeave) {
     return (
-      <div className={cx(wikiFormStyles, 'wiki-drawer-footer')}>
-        <span className={cx(wikiFormStyles, 'wiki-drawer-footer-hint is-warning')} role="alert">
-          Unsaved changes — discard your edits?
-        </span>
-        <div className={cx(wikiPanelStyles, 'wiki-form-actions')}>
-          <button type="button" className={cx(wikiFormStyles, 'wiki-btn-ghost')} onClick={onStayEditing}>
-            Keep Editing
-          </button>
-          <button type="button" className={cx(wikiFormStyles, 'wiki-danger-btn')} onClick={onConfirmLeave}>
-            Discard &amp; Close
-          </button>
-        </div>
-      </div>
+      <EntityEditDrawerConfirmLeaveFooter onStayEditing={onStayEditing} onConfirmLeave={onConfirmLeave} />
     );
   }
-
   if (isReverting) {
     return (
       <div className={cx(wikiFormStyles, 'wiki-drawer-footer')}>
@@ -306,75 +399,27 @@ export const EntityEditDrawerFooter: React.FC<EntityEditDrawerFooterProps> = ({
       </div>
     );
   }
-
   if (isReverted) {
     return (
-      <div className={cx(wikiFormStyles, 'wiki-drawer-footer')}>
-        <div
-          role="status"
-          aria-live="polite"
-          aria-atomic="true"
-          className={cx(wikiFormStyles, 'wiki-drawer-footer-status')}
-        >
-          <span className={cx(wikiFormStyles, 'wiki-drawer-footer-status-primary')}>Change undone.</span>
-        </div>
-        <div className={cx(wikiPanelStyles, 'wiki-form-actions')}>
-          <button
-            ref={reopenBtnRef}
-            type="button"
-            className={cx(wikiFormStyles, 'wiki-btn-ghost')}
-            onClick={onReopenAfterUndo}
-          >
-            Re-open to edit
-          </button>
-          <button
-            type="button"
-            className={cx(wikiChromeStyles, 'wiki-btn-primary')}
-            onClick={onDone ?? onCloseAttempt}
-          >
-            Done
-          </button>
-        </div>
-      </div>
+      <EntityEditDrawerRevertedFooter
+        reopenBtnRef={reopenBtnRef}
+        onReopenAfterUndo={onReopenAfterUndo}
+        onDone={onDone ?? onCloseAttempt}
+      />
     );
   }
-
   if (isSaved) {
-    const subline = isLivingPerson
-      ? `Recorded privately in Recent Changes · ${savedChangeKindLabel}`
-      : `Recorded in Recent Changes · ${savedChangeKindLabel}`;
-
     return (
-      <div className={cx(wikiFormStyles, 'wiki-drawer-footer')}>
-        <div
-          role="status"
-          aria-live="polite"
-          aria-atomic="true"
-          className={cx(wikiFormStyles, 'wiki-drawer-footer-status')}
-        >
-          <span className={cx(wikiFormStyles, 'wiki-drawer-footer-status-primary')}>
-            Saved changes to {entityDisplayName}.
-          </span>
-          <span className={cx(wikiFormStyles, 'wiki-drawer-footer-status-subline')}>
-            {revertError ? `Undo failed: ${revertError}` : subline}
-          </span>
-        </div>
-        <div className={cx(wikiPanelStyles, 'wiki-form-actions')}>
-          {canUndo && onUndoSave && (
-            <button type="button" className={cx(wikiFormStyles, 'wiki-btn-ghost')} onClick={onUndoSave}>
-              Undo
-            </button>
-          )}
-          <button
-            ref={doneBtnRef}
-            type="button"
-            className={cx(wikiChromeStyles, 'wiki-btn-primary')}
-            onClick={onDone ?? onCloseAttempt}
-          >
-            Done
-          </button>
-        </div>
-      </div>
+      <EntityEditDrawerSavedFooter
+        entityDisplayName={entityDisplayName}
+        isLivingPerson={isLivingPerson}
+        savedChangeKindLabel={savedChangeKindLabel}
+        canUndo={canUndo}
+        revertError={revertError}
+        doneBtnRef={doneBtnRef}
+        onUndoSave={onUndoSave}
+        onDone={onDone ?? onCloseAttempt}
+      />
     );
   }
 

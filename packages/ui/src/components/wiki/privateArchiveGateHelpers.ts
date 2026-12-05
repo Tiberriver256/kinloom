@@ -1,7 +1,12 @@
 import type { ArchiveDataSource, InvitePreviewResponse } from '@kinloom/core';
 import { useEffect, useState } from 'react';
 import { getInviteStripDismissKey } from './AuthStatusBanner.js';
-import { formatInviteExpiryDate, parseInviteRoutePath, sanitizeUiNextPath } from './authErrorCopy.js';
+import {
+  formatInviteExpiryDate,
+  parseInviteRoutePath,
+  readSafeNextQueryParam,
+  sanitizeUiNextPath,
+} from './authErrorCopy.js';
 
 export const EXPIRED_INVITE_MESSAGE =
   'This guest invite link has expired. Sign in below if you already have an account, or ask the family member who invited you for a fresh link.';
@@ -28,17 +33,15 @@ export function resolveInviteRouteContext(
       : null;
   const windowQueryNext =
     inviteNextPath === undefined && !windowInviteRoute && typeof window !== 'undefined'
-      ? new URLSearchParams(window.location.search).get('next')
-      : null;
+      ? readSafeNextQueryParam(window.location.search)
+      : undefined;
   const resolvedInviteToken = inviteToken ?? windowInviteRoute?.token ?? null;
   const resolvedNextPath =
     inviteNextPath !== undefined
       ? sanitizeUiNextPath(inviteNextPath)
       : windowInviteRoute?.nextPath !== undefined
         ? windowInviteRoute.nextPath
-        : windowQueryNext !== null
-          ? sanitizeUiNextPath(windowQueryNext)
-          : undefined;
+        : windowQueryNext;
   return { resolvedInviteToken, resolvedNextPath };
 }
 
