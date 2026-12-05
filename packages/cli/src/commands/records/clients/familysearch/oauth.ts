@@ -12,7 +12,9 @@ import { isPlainRecord } from '../../runtime/primitives.js';
 import type { RecordCommandContext } from '../../runtime/types.js';
 import {
   assertAllowedFamilySearchUrl,
-  buildGedcomXSearchQuery,
+  assertValidBinaryDownloadResponse,
+  buildRecordRequestUrl,
+  buildSearchQueryParams,
   detectFamilySearchChallenge,
   detectFamilySearchLoginRedirect,
   extractArtifactUrlFromMemoryPayload,
@@ -25,6 +27,7 @@ import {
   normalizeSearchResponse,
   normalizeSourcesResponse,
   parseArkOrUrl,
+  parseMemoryDownloadTarget,
   validatePid,
 } from './domain.js';
 import { assertInteractiveHuman, INTERACTIVE_LOGIN_ACTION, saveSession } from './session.js';
@@ -45,6 +48,7 @@ import {
 } from './types.js';
 
 const GEDCOMX_JSON_ACCEPT = 'application/x-gedcomx-v1+json';
+const GEDCOMX_ATOM_ACCEPT = 'application/x-gedcomx-atom+json';
 
 export function generateCodeVerifier(): string {
   return crypto.randomBytes(32).toString('base64url');
@@ -527,6 +531,16 @@ async function performFamilySearchHttp(options: {
     );
   }
 
+  if (options.binary) {
+    assertValidBinaryDownloadResponse({
+      status: response.status,
+      url: response.url,
+      contentType,
+      bytes: response.bytes,
+    });
+    return { status: response.status, url: response.url, contentType, bytes: response.bytes };
+  }
+
   if (response.status === 404) {
     throw new FamilySearchError('NOT_FOUND', `FamilySearch resource not found (HTTP 404): ${response.url}`, {
       exitCode: 1,
@@ -544,14 +558,6 @@ async function performFamilySearchHttp(options: {
       'TRANSPORT_ERROR',
       `FamilySearch API returned HTTP ${response.status} for ${response.url}.`,
       { exitCode: 1, requiresInteractiveHuman: false, status: response.status }
-    );
-  }
-
-  if (options.binary && looksLikeHtmlErrorPage(response.bytes)) {
-    throw new FamilySearchError(
-      'TRANSPORT_ERROR',
-      `Expected media bytes from ${response.url}, but received an HTML page.`,
-      { exitCode: 1, requiresInteractiveHuman: false }
     );
   }
 
@@ -680,6 +686,7 @@ export function createOAuthTransport(options: {
       const qs = new URLSearchParams({
         person: pid,
         generations: String(generations),
+        personDetails: 'true',
       });
       const data = await fetchFamilySearchJson({
         url: `${endpoints.apiOrigin}/platform/tree/ancestry?${qs.toString()}`,
@@ -703,38 +710,38 @@ export function createOAuthTransport(options: {
     },
 
     async downloadMemory(memoryIdOrUrl: string) {
-      const trimmed = memoryIdOrUrl.trim();
+      const target = parseMemoryDownloadTarget(memoryIdOrUrl);
       let artifactUrl: string;
-      if (/^https?:\/\//i.test(trimmed)) {
-        artifactUrl = assertAllowedFamilySearchUrl(trimmed).toString();
+      if (target.kind === 'artifact_url') {
+        artifactUrl = target.url;
       } else {
-        if (!trimmed || /[/\\?#\s]/.test(trimmed) || trimmed.includes('..')) {
-          throw new FamilySearchError(
-            'INVALID_IDENTIFIER',
-            `Invalid FamilySearch memory id '${memoryIdOrUrl}'.`,
-            { exitCode: 2 }
-          );
-        }
+        const metaUrl =
+          target.kind === 'memory_id'
+            ? `${endpoints.apiOrigin}/platform/memories/memories/${encodeURIComponent(target.memoryId)}`
+            : `${endpoints.apiOrigin}/${target.ark}`;
         const meta = await fetchFamilySearchJson({
-          url: `${endpoints.apiOrigin}/platform/memories/memories/${encodeURIComponent(trimmed)}`,
+          url: metaUrl,
           accept: GEDCOMX_JSON_ACCEPT,
           accessToken,
           ctx,
         });
         const discovered = extractArtifactUrlFromMemoryPayload(meta);
         if (!discovered) {
+          const label = target.kind === 'memory_id' ? target.memoryId : target.ark;
           throw new FamilySearchError(
             'NOT_FOUND',
-            `No downloadable artifact URL found for memory '${trimmed}'.`
+            `No downloadable artifact URL found for memory '${label}'.`
           );
         }
         artifactUrl = assertAllowedFamilySearchUrl(discovered).toString();
       }
 
+      const apiOriginLower = new URL(endpoints.apiOrigin).origin.toLowerCase();
+      const sameOrigin = new URL(artifactUrl).origin.toLowerCase() === apiOriginLower;
       const fileRes = await performFamilySearchHttp({
         url: artifactUrl,
         accept: '*/*',
-        accessToken,
+        accessToken: sameOrigin ? accessToken : undefined,
         ctx,
         binary: true,
       });
@@ -746,15 +753,14 @@ export function createOAuthTransport(options: {
     },
 
     async search(params: FsSearchParams) {
-      const q = buildGedcomXSearchQuery(params);
-      const qs = new URLSearchParams({
-        q,
-        count: String(params.limit),
-      });
-      const pathSegment = params.scope === 'tree' ? 'tree' : 'records';
+      const qs = buildSearchQueryParams(params);
+      const isTree = params.scope === 'tree';
+      const url = isTree
+        ? `${endpoints.apiOrigin}/platform/tree/search?${qs.toString()}`
+        : `${endpoints.webOrigin}/service/search/hr/v2/personas?${qs.toString()}`;
       const data = await fetchFamilySearchJson({
-        url: `${endpoints.apiOrigin}/platform/${pathSegment}/search?${qs.toString()}`,
-        accept: GEDCOMX_JSON_ACCEPT,
+        url,
+        accept: isTree ? GEDCOMX_ATOM_ACCEPT : 'application/json',
         accessToken,
         ctx,
         allowNoContent: true,
@@ -765,7 +771,7 @@ export function createOAuthTransport(options: {
     async getRecord(arkOrUrl: string) {
       const { ark, canonicalUrl } = parseArkOrUrl(arkOrUrl, env);
       const data = await fetchFamilySearchJson({
-        url: `${endpoints.apiOrigin}/${ark}`,
+        url: buildRecordRequestUrl(ark, endpoints.apiOrigin),
         accept: GEDCOMX_JSON_ACCEPT,
         accessToken,
         ctx,

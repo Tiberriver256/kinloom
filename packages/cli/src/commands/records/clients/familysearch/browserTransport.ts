@@ -3,12 +3,19 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline/promises';
 import { expandHomePath } from '../../runtime/cache.js';
-import { looksLikeHtmlErrorPage } from '../../runtime/http.js';
+import {
+  AntiBotChallengeError,
+  DEFAULT_USER_AGENT,
+  httpRequest,
+  looksLikeHtmlErrorPage,
+} from '../../runtime/http.js';
 import type { RecordCommandContext } from '../../runtime/types.js';
 import { ensureBridgeRunning, isBridgeDisabled } from './bridge.js';
 import {
   assertAllowedFamilySearchUrl,
-  buildGedcomXSearchQuery,
+  assertValidBinaryDownloadResponse,
+  buildRecordRequestUrl,
+  buildSearchQueryParams,
   detectFamilySearchChallenge,
   detectFamilySearchLoginRedirect,
   extractArtifactUrlFromMemoryPayload,
@@ -25,6 +32,7 @@ import {
   normalizeServiceSourcesResponse,
   normalizeSourcesResponse,
   parseArkOrUrl,
+  parseMemoryDownloadTarget,
   validatePid,
 } from './domain.js';
 import { buildCatalogRequestUrl } from './oauth.js';
@@ -37,6 +45,7 @@ import {
 } from './session.js';
 import {
   FAMILYSEARCH_ENDPOINTS,
+  FAMILYSEARCH_URL_POLICY,
   type FamilySearchEnv,
   FamilySearchError,
   type FamilySearchMemoryFilter,
@@ -52,6 +61,7 @@ import {
 } from './types.js';
 
 const GEDCOMX_JSON_ACCEPT = 'application/x-gedcomx-v1+json';
+const GEDCOMX_ATOM_ACCEPT = 'application/x-gedcomx-atom+json';
 const SERVICE_JSON_ACCEPT = 'application/json';
 
 export const DEFAULT_CDP_CONNECT_TIMEOUT_MS = 60_000;
@@ -328,10 +338,16 @@ function wrapPlaywrightPage(options: {
             try {
               const parsed = new URL(req.url);
               const host = parsed.hostname.toLowerCase();
-              const isFsHost = host === 'familysearch.org' || host.endsWith('.familysearch.org');
+              const isWebOriginHost =
+                host === 'familysearch.org' ||
+                host === 'www.familysearch.org' ||
+                host === 'beta.familysearch.org' ||
+                host === 'integration.familysearch.org';
               const isApiPath =
-                parsed.pathname.startsWith('/platform/') || parsed.pathname.startsWith('/service/');
-              shouldAttachBearer = isFsHost && isApiPath;
+                parsed.pathname.startsWith('/platform/') ||
+                parsed.pathname.startsWith('/service/') ||
+                parsed.pathname.startsWith('/ark:/');
+              shouldAttachBearer = isWebOriginHost && isApiPath;
             } catch {
               shouldAttachBearer = false;
             }
@@ -560,6 +576,9 @@ function parseBrowserJsonResponse(
       { exitCode: 1, requiresInteractiveHuman: false, status: res.status }
     );
   }
+  if (bytes.length === 0 && allowNoContent) {
+    return {};
+  }
   if (looksLikeHtmlErrorPage(bytes)) {
     throw new FamilySearchError(
       'TRANSPORT_ERROR',
@@ -586,6 +605,9 @@ async function fetchBrowserJsonWithServiceFallback(
   const allowNoContent = spec.allowNoContent ?? false;
   assertAllowedFamilySearchUrl(spec.primaryUrl);
   const primaryRes = await handle.fetchInContext(spec.primaryUrl, spec.primaryAccept, timeoutMs);
+  if (primaryRes.status === 204 && allowNoContent) {
+    return { source: 'platform', data: {} };
+  }
   const primaryBytes = Buffer.from(primaryRes.bodyBase64, 'base64');
   const primarySample = primaryBytes.subarray(0, 8192).toString('utf8');
 
@@ -871,7 +893,11 @@ export function createBrowserTransport(options: {
       const pid = validatePid(rawPid);
       const encodedPid = encodeURIComponent(pid);
       return withAuthenticatedPage(async (handle) => {
-        const qs = new URLSearchParams({ person: pid, generations: String(generations) });
+        const qs = new URLSearchParams({
+          person: pid,
+          generations: String(generations),
+          personDetails: 'true',
+        });
         const fallbackQs = new URLSearchParams({ generations: String(generations) });
         const result = await fetchBrowserJsonWithServiceFallback(
           handle,
@@ -913,54 +939,131 @@ export function createBrowserTransport(options: {
     },
 
     async downloadMemory(memoryIdOrUrl: string) {
-      const trimmed = memoryIdOrUrl.trim();
-      const preValidatedUrl = /^https?:\/\//i.test(trimmed)
-        ? assertAllowedFamilySearchUrl(trimmed).toString()
-        : undefined;
-      if (!preValidatedUrl && (!trimmed || /[/\\?#\s]/.test(trimmed) || trimmed.includes('..'))) {
-        throw new FamilySearchError(
-          'INVALID_IDENTIFIER',
-          `Invalid FamilySearch memory id '${memoryIdOrUrl}'.`,
-          { exitCode: 2 }
-        );
+      const target = parseMemoryDownloadTarget(memoryIdOrUrl);
+      const webOriginLower = new URL(endpoints.webOrigin).origin.toLowerCase();
+      const isSameOrigin = (rawUrl: string): boolean =>
+        new URL(rawUrl).origin.toLowerCase() === webOriginLower;
+
+      const downloadDirectViaNode = async (
+        artifactUrl: string
+      ): Promise<{ readonly sourceUrl: string; readonly bytes: Buffer; readonly contentType: string }> => {
+        const safeUrl = assertAllowedFamilySearchUrl(artifactUrl).toString();
+        let response: Awaited<ReturnType<typeof httpRequest>>;
+        try {
+          response = await httpRequest(safeUrl, {
+            method: 'GET',
+            headers: { Accept: '*/*' },
+            userAgent: DEFAULT_USER_AGENT,
+            urlPolicy: FAMILYSEARCH_URL_POLICY,
+            rejectAntiBotChallenge: true,
+            throwOnHttpError: false,
+            maxAttempts: 4,
+            timeoutMs,
+            fetchImpl: ctx.fetchImpl,
+            sleepFn: ctx.sleepFn,
+            nowMs: ctx.nowMs,
+          });
+        } catch (err: unknown) {
+          if (err instanceof AntiBotChallengeError) {
+            throw new FamilySearchError('ANTI_BOT_CHALLENGE', err.message, {
+              exitCode: 1,
+              requiresInteractiveHuman: true,
+              status: err.status,
+            });
+          }
+          throw err;
+        }
+
+        const contentType = response.headers.get('content-type') ?? 'application/octet-stream';
+        const sample = response.bytes.subarray(0, 8192).toString('utf8');
+        if (detectFamilySearchChallenge(sample, response.headers)) {
+          throw new FamilySearchError(
+            'ANTI_BOT_CHALLENGE',
+            `FamilySearch returned an anti-bot/WAF challenge (HTTP ${response.status}) for ${response.url}. Kinloom will not bypass challenges; open in a visible browser.`,
+            { exitCode: 1, requiresInteractiveHuman: true, status: response.status }
+          );
+        }
+        if (
+          response.status === 401 ||
+          response.status === 403 ||
+          detectFamilySearchLoginRedirect(response.url, sample)
+        ) {
+          throw new FamilySearchError(
+            'SESSION_EXPIRED',
+            `FamilySearch session expired or unauthorized (HTTP ${response.status}) for ${response.url}.`,
+            {
+              exitCode: 1,
+              requiresInteractiveHuman: true,
+              status: response.status,
+              actionRequired: INTERACTIVE_LOGIN_ACTION,
+            }
+          );
+        }
+        assertValidBinaryDownloadResponse({
+          status: response.status,
+          url: response.url,
+          contentType,
+          bytes: response.bytes,
+        });
+        return {
+          sourceUrl: response.url,
+          bytes: response.bytes,
+          contentType,
+        };
+      };
+
+      if (target.kind === 'artifact_url' && !isSameOrigin(target.url)) {
+        return downloadDirectViaNode(target.url);
       }
 
       return withAuthenticatedPage(async (handle) => {
-        let artifactUrl = preValidatedUrl;
-        if (!artifactUrl) {
+        let artifactUrl: string;
+        if (target.kind === 'memory_id') {
           const meta = await fetchJsonViaBrowser(
             handle,
-            `${endpoints.webOrigin}/platform/memories/memories/${encodeURIComponent(trimmed)}`,
+            `${endpoints.webOrigin}/platform/memories/memories/${encodeURIComponent(target.memoryId)}`,
             GEDCOMX_JSON_ACCEPT
           );
           const discovered = extractArtifactUrlFromMemoryPayload(meta);
           if (!discovered) {
             throw new FamilySearchError(
               'NOT_FOUND',
-              `No downloadable artifact URL found for memory '${trimmed}'.`
+              `No downloadable artifact URL found for memory '${target.memoryId}'.`
             );
           }
           artifactUrl = assertAllowedFamilySearchUrl(discovered).toString();
+        } else if (target.kind === 'memory_ark') {
+          const meta = await fetchJsonViaBrowser(
+            handle,
+            `${endpoints.webOrigin}/${target.ark}`,
+            GEDCOMX_JSON_ACCEPT
+          );
+          const discovered = extractArtifactUrlFromMemoryPayload(meta);
+          if (!discovered) {
+            throw new FamilySearchError(
+              'NOT_FOUND',
+              `No downloadable artifact URL found for memory '${target.ark}'.`
+            );
+          }
+          artifactUrl = assertAllowedFamilySearchUrl(discovered).toString();
+        } else {
+          artifactUrl = target.url;
+        }
+
+        if (!isSameOrigin(artifactUrl)) {
+          return downloadDirectViaNode(artifactUrl);
         }
 
         const res = await handle.fetchInContext(artifactUrl, '*/*', timeoutMs);
         const bytes = Buffer.from(res.bodyBase64, 'base64');
         const sample = bytes.subarray(0, 8192).toString('utf8');
         assertBrowserNotChallengedOrSignedOut(res.url, sample, res.status);
-        if (res.status < 200 || res.status >= 300) {
-          throw new FamilySearchError(
-            'TRANSPORT_ERROR',
-            `Download failed with HTTP ${res.status} for ${res.url}.`,
-            { exitCode: 1, requiresInteractiveHuman: false, status: res.status }
-          );
-        }
-        if (looksLikeHtmlErrorPage(bytes)) {
-          throw new FamilySearchError(
-            'TRANSPORT_ERROR',
-            `Expected media bytes from ${res.url}, but received an HTML page.`,
-            { exitCode: 1, requiresInteractiveHuman: false }
-          );
-        }
+        assertValidBinaryDownloadResponse({
+          status: res.status,
+          url: res.url,
+          contentType: res.contentType,
+          bytes,
+        });
         return {
           sourceUrl: res.url,
           bytes,
@@ -970,24 +1073,23 @@ export function createBrowserTransport(options: {
     },
 
     async search(params: FsSearchParams) {
-      const q = buildGedcomXSearchQuery(params);
-      const qs = new URLSearchParams({ q, count: String(params.limit) });
-      const pathSegment = params.scope === 'tree' ? 'tree' : 'records';
+      const qs = buildSearchQueryParams(params);
+      const searchUrl =
+        params.scope === 'tree'
+          ? `${endpoints.webOrigin}/platform/tree/search?${qs.toString()}`
+          : `${endpoints.webOrigin}/service/search/hr/v2/personas?${qs.toString()}`;
+      const accept = params.scope === 'tree' ? GEDCOMX_ATOM_ACCEPT : SERVICE_JSON_ACCEPT;
       return withAuthenticatedPage(async (handle) => {
-        const data = await fetchJsonViaBrowser(
-          handle,
-          `${endpoints.webOrigin}/platform/${pathSegment}/search?${qs.toString()}`,
-          GEDCOMX_JSON_ACCEPT,
-          true
-        );
+        const data = await fetchJsonViaBrowser(handle, searchUrl, accept, true);
         return normalizeSearchResponse(data, params, env, 'browser');
       });
     },
 
     async getRecord(arkOrUrl: string) {
       const { ark, canonicalUrl } = parseArkOrUrl(arkOrUrl, env);
+      const requestUrl = buildRecordRequestUrl(ark, endpoints.webOrigin);
       return withAuthenticatedPage(async (handle) => {
-        const data = await fetchJsonViaBrowser(handle, `${endpoints.webOrigin}/${ark}`, GEDCOMX_JSON_ACCEPT);
+        const data = await fetchJsonViaBrowser(handle, requestUrl, GEDCOMX_JSON_ACCEPT);
         return normalizeRecordResponse(data, ark, canonicalUrl, 'browser');
       });
     },

@@ -1,4 +1,4 @@
-import { assertSafeUrl, SsrfBlockedError } from '../../runtime/http.js';
+import { assertSafeUrl, looksLikeHtmlErrorPage, SsrfBlockedError } from '../../runtime/http.js';
 import { collapseWhitespace } from '../../runtime/parse.js';
 import { detectBotChallengeHtml, isPlainRecord } from '../../runtime/primitives.js';
 import {
@@ -21,6 +21,7 @@ import {
   type FsMemoryItem,
   type FsPersonResult,
   type FsRecordPerson,
+  type FsRecordRelationship,
   type FsRecordResult,
   type FsRelatedPerson,
   type FsSearchHit,
@@ -77,8 +78,47 @@ function readLocalizedText(value: unknown): string | null {
   return null;
 }
 
+function readFiniteNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+export function stripHtmlTags(raw: string): string {
+  const withoutTags = raw
+    .replace(/<(?:br|\/p|\/div|\/li|p|div|li)(?:\s[^>]*)?\/?>/gi, ' ')
+    .replace(/<[^>]*>/g, '');
+  const decoded = withoutTags
+    .replaceAll('&nbsp;', ' ')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&#39;', "'")
+    .replaceAll('&apos;', "'")
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&amp;', '&');
+  return collapseWhitespace(decoded);
+}
+
+function cleanCitationText(raw: string | null): string | null {
+  if (!raw) {
+    return null;
+  }
+  const cleaned = stripHtmlTags(raw);
+  return cleaned.length > 0 ? cleaned : null;
+}
+
 function shortFactType(rawType: string): string {
   const trimmed = rawType.trim();
+  if (/^data:[^,]*,/i.test(trimmed)) {
+    const commaIdx = trimmed.indexOf(',');
+    const payload = trimmed.slice(commaIdx + 1);
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(payload);
+    } catch {
+      decoded = payload;
+    }
+    const cleaned = collapseWhitespace(decoded);
+    return cleaned || 'Fact';
+  }
   const slashIdx = trimmed.lastIndexOf('/');
   const tail = slashIdx === -1 ? trimmed : trimmed.slice(slashIdx + 1);
   return tail || 'Fact';
@@ -162,6 +202,131 @@ export function parseArkOrUrl(
   };
 }
 
+export function buildRecordRequestUrl(ark: string, origin: string): string {
+  const personaMatch = /^ark:\/61903\/1:1:([A-Za-z0-9._-]+)$/.exec(ark);
+  if (personaMatch?.[1]) {
+    return `${origin}/platform/records/personas/${encodeURIComponent(personaMatch[1])}`;
+  }
+  return `${origin}/${ark}`;
+}
+
+export type ParsedMemoryDownloadTarget =
+  | { readonly kind: 'memory_id'; readonly memoryId: string }
+  | { readonly kind: 'memory_ark'; readonly ark: string }
+  | { readonly kind: 'artifact_url'; readonly url: string };
+
+function decodePathMemoryId(rawSegment: string, originalInput: string): string {
+  let decoded = rawSegment;
+  try {
+    decoded = decodeURIComponent(rawSegment);
+  } catch {
+    decoded = rawSegment;
+  }
+  const trimmed = decoded.trim();
+  if (!trimmed || /[/\\?#\s]/.test(trimmed) || trimmed.includes('..')) {
+    throw new FamilySearchError('INVALID_IDENTIFIER', `Invalid FamilySearch memory id '${originalInput}'.`, {
+      exitCode: 2,
+    });
+  }
+  return trimmed;
+}
+
+export function parseMemoryDownloadTarget(raw: string): ParsedMemoryDownloadTarget {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    throw new FamilySearchError('INVALID_IDENTIFIER', `Invalid FamilySearch memory id '${raw}'.`, {
+      exitCode: 2,
+    });
+  }
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    const parsed = assertAllowedFamilySearchUrl(trimmed);
+    const platformMatch = /^\/platform\/memories\/memories\/([^/?#]+)(?:\/.*)?$/i.exec(parsed.pathname);
+    if (platformMatch?.[1]) {
+      return { kind: 'memory_id', memoryId: decodePathMemoryId(platformMatch[1], raw) };
+    }
+    const webMatch = /^\/memories\/memory\/([^/?#]+)(?:\/.*)?$/i.exec(parsed.pathname);
+    if (webMatch?.[1]) {
+      return { kind: 'memory_id', memoryId: decodePathMemoryId(webMatch[1], raw) };
+    }
+    const arkMatch = /^(ark:\/61903\/[0-9]+:[0-9]+:[A-Za-z0-9._-]+)$/i.exec(
+      parsed.pathname.replace(/^\/+/, '')
+    );
+    if (arkMatch?.[1]) {
+      return { kind: 'memory_ark', ark: arkMatch[1] };
+    }
+    return { kind: 'artifact_url', url: parsed.toString() };
+  }
+
+  if (/^ark:/i.test(trimmed)) {
+    const { ark } = parseArkOrUrl(trimmed);
+    return { kind: 'memory_ark', ark };
+  }
+
+  if (/[/\\?#\s]/.test(trimmed) || trimmed.includes('..')) {
+    throw new FamilySearchError('INVALID_IDENTIFIER', `Invalid FamilySearch memory id '${raw}'.`, {
+      exitCode: 2,
+    });
+  }
+
+  return { kind: 'memory_id', memoryId: trimmed };
+}
+
+export function assertValidBinaryDownloadResponse(res: {
+  readonly status: number;
+  readonly url: string;
+  readonly contentType: string;
+  readonly bytes: Buffer;
+}): void {
+  if (res.status === 204) {
+    throw new FamilySearchError(
+      'NOT_FOUND',
+      `FamilySearch returned HTTP 204 (no content) for ${res.url}; no binary media is available.`,
+      { exitCode: 1, requiresInteractiveHuman: false, status: 204 }
+    );
+  }
+  if (res.status === 404) {
+    throw new FamilySearchError('NOT_FOUND', `FamilySearch resource not found (HTTP 404): ${res.url}`, {
+      exitCode: 1,
+      requiresInteractiveHuman: false,
+      status: 404,
+    });
+  }
+  if (res.status < 200 || res.status >= 300) {
+    throw new FamilySearchError(
+      'TRANSPORT_ERROR',
+      `Download failed with HTTP ${res.status} for ${res.url}.`,
+      { exitCode: 1, requiresInteractiveHuman: false, status: res.status }
+    );
+  }
+  if (res.bytes.length === 0) {
+    throw new FamilySearchError('TRANSPORT_ERROR', `Download returned an empty 0-byte body for ${res.url}.`, {
+      exitCode: 1,
+      requiresInteractiveHuman: false,
+      status: res.status,
+    });
+  }
+  const mediaType = (res.contentType.split(';')[0] ?? '').trim().toLowerCase();
+  if (
+    mediaType === 'text/html' ||
+    mediaType === 'application/xhtml+xml' ||
+    looksLikeHtmlErrorPage(res.bytes)
+  ) {
+    throw new FamilySearchError(
+      'TRANSPORT_ERROR',
+      `Expected media bytes from ${res.url}, but received an HTML page (${res.contentType}).`,
+      { exitCode: 1, requiresInteractiveHuman: false, status: res.status }
+    );
+  }
+  if (mediaType === 'application/json' || mediaType.endsWith('+json')) {
+    throw new FamilySearchError(
+      'TRANSPORT_ERROR',
+      `Expected binary media from ${res.url}, but received JSON (${res.contentType}).`,
+      { exitCode: 1, requiresInteractiveHuman: false, status: res.status }
+    );
+  }
+}
+
 export function detectFamilySearchChallenge(html: string, headers?: Headers): boolean {
   if (headers) {
     if ((headers.get('cf-mitigated') ?? '').trim().toLowerCase() === 'challenge') {
@@ -230,32 +395,132 @@ function escapeGedcomXTerm(value: string): string {
   return value.replaceAll('\\', '\\\\').replaceAll('"', '\\"').trim();
 }
 
+export function parseYearOrRange(raw: string): { readonly from: string; readonly to: string } | null {
+  const trimmed = raw.trim();
+  if (/^\d{4}$/.test(trimmed)) {
+    return { from: trimmed, to: trimmed };
+  }
+  const rangeMatch = /^(\d{4})\s*-\s*(\d{4})$/.exec(trimmed);
+  if (rangeMatch?.[1] && rangeMatch[2]) {
+    const start = Number.parseInt(rangeMatch[1], 10);
+    const end = Number.parseInt(rangeMatch[2], 10);
+    if (start <= end) {
+      return { from: rangeMatch[1], to: rangeMatch[2] };
+    }
+  }
+  return null;
+}
+
+export function splitCombinedName(raw: string): {
+  readonly given?: string | undefined;
+  readonly surname?: string | undefined;
+} {
+  const cleaned = collapseWhitespace(raw);
+  if (!cleaned) {
+    return {};
+  }
+  const tokens = cleaned.split(' ');
+  if (tokens.length === 1) {
+    return { surname: tokens[0] };
+  }
+  const surname = tokens.at(-1);
+  const given = tokens.slice(0, -1).join(' ');
+  return { given, surname };
+}
+
+function resolveEffectiveSearchFields(params: FsSearchParams): {
+  readonly given?: string | undefined;
+  readonly surname?: string | undefined;
+  readonly residualQuery?: string | undefined;
+} {
+  let given = params.given?.trim() || undefined;
+  let surname = params.surname?.trim() || undefined;
+  let residualQuery: string | undefined;
+
+  if (params.name?.trim()) {
+    const split = splitCombinedName(params.name);
+    given ??= split.given;
+    surname ??= split.surname;
+  }
+
+  if (params.query?.trim()) {
+    if (!given && !surname) {
+      const split = splitCombinedName(params.query);
+      given = split.given;
+      surname = split.surname;
+    } else {
+      residualQuery = params.query.trim();
+    }
+  }
+
+  return { given, surname, residualQuery };
+}
+
+function appendYearRangeParams(qs: URLSearchParams, prefix: string, rawYear: string | undefined): void {
+  const trimmed = rawYear?.trim();
+  if (!trimmed) {
+    return;
+  }
+  const range = parseYearOrRange(trimmed);
+  if (range) {
+    qs.set(`${prefix}.from`, range.from);
+    qs.set(`${prefix}.to`, range.to);
+  }
+}
+
+export function buildSearchQueryParams(params: FsSearchParams): URLSearchParams {
+  const qs = new URLSearchParams();
+  const { given, surname, residualQuery } = resolveEffectiveSearchFields(params);
+
+  if (given) qs.set('q.givenName', given);
+  if (surname) qs.set('q.surname', surname);
+  if (params.birthPlace?.trim()) qs.set('q.birthLikePlace', params.birthPlace.trim());
+  appendYearRangeParams(qs, 'q.birthLikeDate', params.birthYear);
+  if (params.deathPlace?.trim()) qs.set('q.deathLikePlace', params.deathPlace.trim());
+  appendYearRangeParams(qs, 'q.deathLikeDate', params.deathYear);
+  if (params.collection?.trim()) qs.set('q.collectionId', params.collection.trim());
+  if (residualQuery && params.scope === 'records') {
+    qs.set('q.any', residualQuery);
+  }
+  qs.set('count', String(params.limit));
+  if (params.offset !== undefined && params.offset > 0) {
+    qs.set('offset', String(params.offset));
+  }
+  return qs;
+}
+
+function appendGedcomXYearClauses(clauses: string[], prefix: string, rawYear: string | undefined): void {
+  const trimmed = rawYear?.trim();
+  if (!trimmed) {
+    return;
+  }
+  const range = parseYearOrRange(trimmed);
+  clauses.push(`${prefix}.from:+${range ? range.from : trimmed}`);
+  clauses.push(`${prefix}.to:+${range ? range.to : trimmed}`);
+}
+
 export function buildGedcomXSearchQuery(params: FsSearchParams): string {
   const clauses: string[] = [];
-  if (params.given?.trim()) {
-    clauses.push(`givenName:"${escapeGedcomXTerm(params.given)}"`);
+  const { given, surname, residualQuery } = resolveEffectiveSearchFields(params);
+  if (given) {
+    clauses.push(`givenName:"${escapeGedcomXTerm(given)}"`);
   }
-  if (params.surname?.trim()) {
-    clauses.push(`surname:"${escapeGedcomXTerm(params.surname)}"`);
+  if (surname) {
+    clauses.push(`surname:"${escapeGedcomXTerm(surname)}"`);
   }
   if (params.birthPlace?.trim()) {
     clauses.push(`birthLikePlace:"${escapeGedcomXTerm(params.birthPlace)}"`);
   }
-  if (params.birthYear?.trim()) {
-    const y = params.birthYear.trim();
-    clauses.push(`birthLikeDate.from:+${y}`);
-    clauses.push(`birthLikeDate.to:+${y}`);
+  appendGedcomXYearClauses(clauses, 'birthLikeDate', params.birthYear);
+  if (params.deathPlace?.trim()) {
+    clauses.push(`deathLikePlace:"${escapeGedcomXTerm(params.deathPlace)}"`);
   }
-  if (params.deathYear?.trim()) {
-    const y = params.deathYear.trim();
-    clauses.push(`deathLikeDate.from:+${y}`);
-    clauses.push(`deathLikeDate.to:+${y}`);
-  }
+  appendGedcomXYearClauses(clauses, 'deathLikeDate', params.deathYear);
   if (params.collection?.trim()) {
     clauses.push(`collectionId:${params.collection.trim()}`);
   }
-  if (params.query?.trim()) {
-    clauses.push(params.query.trim());
+  if (residualQuery) {
+    clauses.push(residualQuery);
   }
   return clauses.join(' ').trim();
 }
@@ -263,19 +528,15 @@ export function buildGedcomXSearchQuery(params: FsSearchParams): string {
 export function buildSearchWebUrl(env: FamilySearchEnv, params: FsSearchParams): string {
   const pathSegment = params.scope === 'tree' ? 'tree' : 'record';
   const qs = new URLSearchParams();
-  if (params.given?.trim()) qs.set('q.givenName', params.given.trim());
-  if (params.surname?.trim()) qs.set('q.surname', params.surname.trim());
+  const { given, surname, residualQuery } = resolveEffectiveSearchFields(params);
+  if (given) qs.set('q.givenName', given);
+  if (surname) qs.set('q.surname', surname);
   if (params.birthPlace?.trim()) qs.set('q.birthLikePlace', params.birthPlace.trim());
-  if (params.birthYear?.trim()) {
-    qs.set('q.birthLikeDate.from', params.birthYear.trim());
-    qs.set('q.birthLikeDate.to', params.birthYear.trim());
-  }
-  if (params.deathYear?.trim()) {
-    qs.set('q.deathLikeDate.from', params.deathYear.trim());
-    qs.set('q.deathLikeDate.to', params.deathYear.trim());
-  }
+  appendYearRangeParams(qs, 'q.birthLikeDate', params.birthYear);
+  if (params.deathPlace?.trim()) qs.set('q.deathLikePlace', params.deathPlace.trim());
+  appendYearRangeParams(qs, 'q.deathLikeDate', params.deathYear);
   if (params.collection?.trim()) qs.set('f.collectionId', params.collection.trim());
-  if (params.query?.trim()) qs.set('q.any', params.query.trim());
+  if (residualQuery) qs.set('q.any', residualQuery);
   const encoded = qs.toString();
   const base = `${FAMILYSEARCH_ENDPOINTS[env].webOrigin}/search/${pathSegment}/results`;
   return encoded ? `${base}?${encoded}` : base;
@@ -514,7 +775,7 @@ export function normalizeSourcesResponse(
     const id = readNonEmptyString(desc['id']) ?? `src-${items.length + 1}`;
     const about = readNonEmptyString(desc['about']);
     const title = readLocalizedText(desc['titles']) ?? '(untitled source)';
-    const citation = readLocalizedText(desc['citations']);
+    const citation = cleanCitationText(readLocalizedText(desc['citations']));
     if (about === `#${pid}` && !citation && title === '(untitled source)') {
       continue;
     }
@@ -552,6 +813,20 @@ export function normalizeSourcesResponse(
   };
 }
 
+function parseStrictAscendancyNumber(raw: unknown): number | null {
+  if (typeof raw === 'number') {
+    return Number.isInteger(raw) && raw >= 1 ? raw : null;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (/^\d+$/.test(trimmed)) {
+      const parsed = Number.parseInt(trimmed, 10);
+      return parsed >= 1 ? parsed : null;
+    }
+  }
+  return null;
+}
+
 export function normalizeAncestryResponse(
   payload: unknown,
   pid: string,
@@ -569,14 +844,11 @@ export function normalizeAncestryResponse(
       continue;
     }
     const display = readRecord(person['display']);
-    const ascRaw = display?.['ascendancyNumber'];
-    const ascNum =
-      typeof ascRaw === 'number'
-        ? ascRaw
-        : typeof ascRaw === 'string' && /^\d+$/.test(ascRaw.trim())
-          ? Number.parseInt(ascRaw.trim(), 10)
-          : null;
-    const generation = ascNum !== null && ascNum >= 1 ? Math.floor(Math.log2(ascNum)) + 1 : null;
+    const ascNum = parseStrictAscendancyNumber(display?.['ascendancyNumber']);
+    if (ascNum === null) {
+      continue;
+    }
+    const generation = Math.floor(Math.log2(ascNum)) + 1;
     const facts = extractFacts(person);
     const birth = extractVital(person, facts, 'birth');
     const death = extractVital(person, facts, 'death');
@@ -596,7 +868,7 @@ export function normalizeAncestryResponse(
     });
   }
 
-  ancestors.sort((a, b) => (a.ascendancy_number ?? 999_999) - (b.ascendancy_number ?? 999_999));
+  ancestors.sort((a, b) => a.ascendancy_number - b.ascendancy_number);
   const containsLiving = ancestors.some((a) => a.living);
 
   return {
@@ -609,6 +881,84 @@ export function normalizeAncestryResponse(
     url: buildAncestryWebUrl(env, pid),
     transport,
   };
+}
+
+function isNonBinaryMemoryPath(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    const p = parsed.pathname.toLowerCase();
+    return p.startsWith('/platform/memories/') || p.startsWith('/memories/memory/');
+  } catch {
+    return true;
+  }
+}
+
+function readBinaryCandidateUrl(value: unknown): string | null {
+  const url = readNonEmptyString(value);
+  if (!url || !/^https?:\/\//i.test(url)) {
+    return null;
+  }
+  return isNonBinaryMemoryPath(url) ? null : url;
+}
+
+function readLinkHref(links: Record<string, unknown> | null, key: string): string | null {
+  if (!links) {
+    return null;
+  }
+  const linkObj = readRecord(links[key]);
+  const href = linkObj ? readNonEmptyString(linkObj['href']) : null;
+  return href && /^https?:\/\//i.test(href) ? href : null;
+}
+
+function selectMemoryArtifactUrl(desc: Record<string, unknown>): string | null {
+  const about = readBinaryCandidateUrl(desc['about']);
+  if (about) {
+    return about;
+  }
+  const links = readRecord(desc['links']);
+  const imageHref = readBinaryCandidateUrl(readLinkHref(links, 'image'));
+  if (imageHref) {
+    return imageHref;
+  }
+  const digitalArtifactHref = readBinaryCandidateUrl(readLinkHref(links, 'digital-artifact'));
+  if (digitalArtifactHref) {
+    return digitalArtifactHref;
+  }
+  const thumbHref = readBinaryCandidateUrl(readLinkHref(links, 'image-thumbnail'));
+  if (thumbHref) {
+    return thumbHref;
+  }
+  // Never select /platform/memories/.../artifacts/0?flag=fsh (returns HTTP 405 on GET).
+  return readBinaryCandidateUrl(readLinkHref(links, 'artifact'));
+}
+
+function selectMemoryThumbnailUrl(desc: Record<string, unknown>): string | null {
+  const links = readRecord(desc['links']);
+  return (
+    readLinkHref(links, 'image-thumbnail') ??
+    readLinkHref(links, 'image-icon') ??
+    readNonEmptyString(desc['thumbnailUrl']) ??
+    readNonEmptyString(desc['thumbUrl']) ??
+    readNonEmptyString(desc['iconUrl'])
+  );
+}
+
+function extractArtifactMetadataFields(container: Record<string, unknown>): {
+  readonly width: number | null;
+  readonly height: number | null;
+  readonly size: number | null;
+  readonly filename: string | null;
+} {
+  const metaList = readRecordArray(container['artifactMetadata']);
+  const meta = metaList[0] ?? null;
+  const width = readFiniteNumber(meta?.['width'] ?? container['width']);
+  const height = readFiniteNumber(meta?.['height'] ?? container['height']);
+  const size = readFiniteNumber(meta?.['size'] ?? container['size']);
+  const filename =
+    readNonEmptyString(meta?.['filename']) ??
+    readNonEmptyString(container['filename']) ??
+    readNonEmptyString(container['fileName']);
+  return { width, height, size, filename };
 }
 
 export function normalizeMemoriesResponse(
@@ -632,14 +982,11 @@ export function normalizeMemoriesResponse(
     const resourceType = readNonEmptyString(desc['resourceType']);
     const mediaType = normalizeMemoryType(resourceType, contentType);
     const links = readRecord(desc['links']);
-    const memoryLink = links ? readRecord(links['memory']) : null;
-    const artifactLink = links ? readRecord(links['artifact']) : null;
-    const aboutUrl = readNonEmptyString(desc['about']);
-    const artifactUrl =
-      (artifactLink ? readNonEmptyString(artifactLink['href']) : null) ??
-      (aboutUrl && /^https?:\/\//i.test(aboutUrl) ? aboutUrl : null);
+    const artifactUrl = selectMemoryArtifactUrl(desc);
+    const thumbnailUrl = selectMemoryThumbnailUrl(desc);
+    const meta = extractArtifactMetadataFields(desc);
     const pageUrl =
-      (memoryLink ? readNonEmptyString(memoryLink['href']) : null) ??
+      readLinkHref(links, 'memory') ??
       `${FAMILYSEARCH_ENDPOINTS[env].webOrigin}/memories/memory/${encodeURIComponent(id)}`;
 
     allItems.push({
@@ -649,6 +996,11 @@ export function normalizeMemoriesResponse(
       content_type: contentType,
       url: pageUrl,
       artifact_url: artifactUrl,
+      thumbnail_url: thumbnailUrl,
+      width: meta.width,
+      height: meta.height,
+      size: meta.size,
+      filename: meta.filename,
       description: readLocalizedText(desc['descriptions']),
     });
   }
@@ -673,15 +1025,66 @@ export function extractArtifactUrlFromMemoryPayload(payload: unknown): string | 
     return null;
   }
   const descriptions = readRecordArray(root['sourceDescriptions']);
-  const first = descriptions[0] ?? root;
-  const links = readRecord(first['links']);
-  const artifact = links ? readRecord(links['artifact']) : null;
-  const href = artifact ? readNonEmptyString(artifact['href']) : null;
-  if (href && /^https?:\/\//i.test(href)) {
-    return href;
+  const candidates = descriptions.length > 0 ? descriptions : [root];
+  for (const desc of candidates) {
+    const found = selectMemoryArtifactUrl(desc);
+    if (found) {
+      return found;
+    }
   }
-  const about = readNonEmptyString(first['about']);
-  return about && /^https?:\/\//i.test(about) ? about : null;
+  return null;
+}
+
+function extractPersistentIdentifiers(desc: Record<string, unknown>): string[] {
+  const identifiers = readRecord(desc['identifiers']);
+  if (!identifiers) {
+    return [];
+  }
+  const raw = identifiers['http://gedcomx.org/Persistent'];
+  if (typeof raw === 'string') {
+    const cleaned = readNonEmptyString(raw);
+    return cleaned ? [cleaned] : [];
+  }
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const out: string[] = [];
+  for (const item of raw) {
+    const cleaned = readNonEmptyString(item);
+    if (cleaned) {
+      out.push(cleaned);
+    }
+  }
+  return out;
+}
+
+function inferCollectionTitle(
+  sourceDescs: readonly Record<string, unknown>[],
+  title: string | null,
+  citation: string | null
+): string | null {
+  for (const sd of sourceDescs) {
+    const resType = (readNonEmptyString(sd['resourceType']) ?? '').toLowerCase();
+    if (resType.includes('collection')) {
+      const colTitle = readLocalizedText(sd['titles']);
+      if (colTitle) {
+        return colTitle;
+      }
+    }
+  }
+  if (title) {
+    const entryMatch = /^Entry for .+?(?:,\s*|\s+in\s+)"([^"]+)"/i.exec(title);
+    if (entryMatch?.[1]) {
+      return collapseWhitespace(entryMatch[1]);
+    }
+  }
+  if (citation) {
+    const quotedMatch = /^"([^"]+)"/.exec(citation);
+    if (quotedMatch?.[1]) {
+      return collapseWhitespace(quotedMatch[1]);
+    }
+  }
+  return null;
 }
 
 export function normalizeSearchResponse(
@@ -694,6 +1097,7 @@ export function normalizeSearchResponse(
   const entries = root ? readRecordArray(root['entries']) : [];
   const totalRaw = root?.['results'];
   const total = typeof totalRaw === 'number' && Number.isFinite(totalRaw) ? totalRaw : entries.length;
+  const webOrigin = FAMILYSEARCH_ENDPOINTS[env].webOrigin;
   const hits: FsSearchHit[] = [];
 
   for (const entry of entries.slice(0, params.limit)) {
@@ -704,51 +1108,87 @@ export function normalizeSearchResponse(
     const facts = primary ? extractFacts(primary) : [];
     const birth = primary ? extractVital(primary, facts, 'birth') : { date: null, place: null };
     const death = primary ? extractVital(primary, facts, 'death') : { date: null, place: null };
+    const rawEntryId = readNonEmptyString(entry['id']);
     const entryId =
-      readNonEmptyString(entry['id']) ??
-      (primary ? readNonEmptyString(primary['id']) : null) ??
-      `hit-${hits.length + 1}`;
+      rawEntryId ?? (primary ? readNonEmptyString(primary['id']) : null) ?? `hit-${hits.length + 1}`;
     const links = readRecord(entry['links']);
     const personLink = links ? (readRecord(links['person']) ?? readRecord(links['record'])) : null;
     const linkHref = personLink ? readNonEmptyString(personLink['href']) : null;
-    const arkMatch = /(ark:\/61903\/[0-9]+:[0-9]+:[A-Za-z0-9._-]+)/.exec(`${entryId} ${linkHref ?? ''}`);
-    const ark = arkMatch?.[1] ?? null;
-    const scoreRaw = entry['score'];
-    const score = typeof scoreRaw === 'number' && Number.isFinite(scoreRaw) ? scoreRaw : null;
+    const score = readFiniteNumber(entry['score']);
+    const confidence = readFiniteNumber(entry['confidence']);
 
-    let collectionId: string | null = null;
     const sourceDescs = gedcomx ? readRecordArray(gedcomx['sourceDescriptions']) : [];
+    let collectionId: string | null = null;
+    let sdTitle: string | null = null;
+    let rawCitation: string | null = null;
+    const persistentIds: string[] = [];
+
     for (const sd of sourceDescs) {
-      const comp = readRecord(sd['componentOf']);
-      const compDesc = comp ? readNonEmptyString(comp['description']) : null;
-      const colMatch = /collections\/(\d+)/.exec(compDesc ?? '');
-      if (colMatch?.[1]) {
-        collectionId = colMatch[1];
-        break;
+      if (!sdTitle) {
+        sdTitle = readLocalizedText(sd['titles']);
+      }
+      if (!rawCitation) {
+        rawCitation = readLocalizedText(sd['citations']);
+      }
+      persistentIds.push(...extractPersistentIdentifiers(sd));
+      if (!collectionId) {
+        const comp = readRecord(sd['componentOf']);
+        const compDesc = comp ? readNonEmptyString(comp['description']) : null;
+        const colMatch = /collections\/(\d+)/.exec(compDesc ?? '');
+        if (colMatch?.[1]) {
+          collectionId = colMatch[1];
+        }
       }
     }
 
-    const webOrigin = FAMILYSEARCH_ENDPOINTS[env].webOrigin;
+    const title = readNonEmptyString(entry['title']) ?? sdTitle;
+    const citation = cleanCitationText(rawCitation);
+    const collectionTitle = inferCollectionTitle(sourceDescs, title, citation);
+    const gedcomxId = gedcomx ? readNonEmptyString(gedcomx['id']) : null;
+
+    const arkSearchCorpus = [entryId, linkHref ?? '', citation ?? '', gedcomxId ?? '', ...persistentIds].join(
+      ' '
+    );
+    const personaArkMatch = /(ark:\/61903\/1:1:[A-Za-z0-9._-]+)/.exec(arkSearchCorpus);
+    const anyArkMatch = /(ark:\/61903\/[0-9]+:[0-9]+:[A-Za-z0-9._-]+)/.exec(arkSearchCorpus);
+
+    let arkUrl: string | null = null;
+    if (params.scope === 'records') {
+      if (personaArkMatch?.[1]) {
+        arkUrl = `${webOrigin}/${personaArkMatch[1]}`;
+      } else if (rawEntryId && /^[A-Za-z0-9._-]+$/.test(rawEntryId)) {
+        arkUrl = `${webOrigin}/ark:/61903/1:1:${rawEntryId}`;
+      } else if (anyArkMatch?.[1]) {
+        arkUrl = `${webOrigin}/${anyArkMatch[1]}`;
+      }
+    } else if (anyArkMatch?.[1]) {
+      arkUrl = `${webOrigin}/${anyArkMatch[1]}`;
+    }
+
     const resolvedUrl =
       linkHref ??
-      (ark
-        ? `${webOrigin}/${ark}`
-        : params.scope === 'tree' && PID_RE.test(entryId.toUpperCase())
-          ? buildPersonWebUrl(env, entryId.toUpperCase())
-          : null);
+      (params.scope === 'tree' && PID_RE.test(entryId.toUpperCase())
+        ? buildPersonWebUrl(env, entryId.toUpperCase())
+        : arkUrl);
 
     hits.push({
       id: entryId,
+      title,
+      citation,
       score,
-      name: primary ? extractPersonName(primary) : (readNonEmptyString(entry['title']) ?? '(untitled hit)'),
+      confidence,
+      name: primary ? extractPersonName(primary) : (title ?? '(untitled hit)'),
+      birth,
+      death,
       birth_date: birth.date,
       birth_place: birth.place,
       death_date: death.date,
       death_place: death.place,
       collection_id: collectionId,
-      ark,
+      collection_title: collectionTitle,
+      ark: arkUrl,
       url: resolvedUrl,
-      snippet: readNonEmptyString(entry['title']),
+      snippet: title ?? citation,
     });
   }
 
@@ -763,6 +1203,27 @@ export function normalizeSearchResponse(
   };
 }
 
+function extractRecordPersonRefId(ref: unknown): string | null {
+  const rec = readRecord(ref);
+  if (!rec) {
+    return null;
+  }
+  const resourceId = readNonEmptyString(rec['resourceId']);
+  if (resourceId) {
+    return resourceId;
+  }
+  const resource = readNonEmptyString(rec['resource']);
+  if (!resource) {
+    return null;
+  }
+  const hashIdx = resource.lastIndexOf('#');
+  if (hashIdx !== -1 && hashIdx < resource.length - 1) {
+    return resource.slice(hashIdx + 1);
+  }
+  const slashIdx = resource.lastIndexOf('/');
+  return slashIdx === -1 ? resource : resource.slice(slashIdx + 1) || null;
+}
+
 export function normalizeRecordResponse(
   payload: unknown,
   ark: string,
@@ -775,19 +1236,64 @@ export function normalizeRecordResponse(
   }
 
   const descriptions = readRecordArray(root['sourceDescriptions']);
-  const primaryDesc = descriptions[0];
-  const title = (primaryDesc ? readLocalizedText(primaryDesc['titles']) : null) ?? ark;
-  const citation = primaryDesc ? readLocalizedText(primaryDesc['citations']) : null;
-
-  let collectionId: string | null = null;
-  let imageUrl: string | null = null;
+  const descById = new Map<string, Record<string, unknown>>();
   for (const desc of descriptions) {
+    const id = readNonEmptyString(desc['id']);
+    if (id) {
+      descById.set(id, desc);
+    }
+  }
+
+  const rootDescRef = readNonEmptyString(root['description']);
+  const rootDescId = rootDescRef?.startsWith('#') ? rootDescRef.slice(1) : rootDescRef;
+  const primaryDesc = (rootDescId ? descById.get(rootDescId) : undefined) ?? descriptions[0];
+
+  let title: string | null = primaryDesc ? readLocalizedText(primaryDesc['titles']) : null;
+  let rawCitation: string | null = primaryDesc ? readLocalizedText(primaryDesc['citations']) : null;
+  let collectionId: string | null = null;
+  let collectionTitle: string | null = null;
+  let recordArk: string | null = null;
+  let imageUrl: string | null = null;
+
+  for (const desc of descriptions) {
+    if (!title) {
+      title = readLocalizedText(desc['titles']);
+    }
+    if (!rawCitation) {
+      rawCitation = readLocalizedText(desc['citations']);
+    }
+
+    const resType = (readNonEmptyString(desc['resourceType']) ?? '').toLowerCase();
+    const descAbout = readNonEmptyString(desc['about']);
+    if (!collectionTitle && resType.includes('collection')) {
+      collectionTitle = readLocalizedText(desc['titles']);
+    }
+    if (!collectionId && descAbout) {
+      const aboutColMatch = /collections\/(\d+)/.exec(descAbout);
+      if (aboutColMatch?.[1]) {
+        collectionId = aboutColMatch[1];
+      }
+    }
+
     const comp = readRecord(desc['componentOf']);
     const compRef = comp ? readNonEmptyString(comp['description']) : null;
     const colMatch = /collections\/(\d+)/.exec(compRef ?? '');
     if (colMatch?.[1] && !collectionId) {
       collectionId = colMatch[1];
     }
+
+    if (!recordArk) {
+      const about = readNonEmptyString(desc['about']);
+      const candidates = [about ?? '', ...extractPersistentIdentifiers(desc)];
+      for (const candidate of candidates) {
+        const recMatch = /(ark:\/61903\/1:2:[A-Za-z0-9._-]+)/.exec(candidate);
+        if (recMatch?.[1]) {
+          recordArk = recMatch[1];
+          break;
+        }
+      }
+    }
+
     const links = readRecord(desc['links']);
     const imgLink = links ? (readRecord(links['image']) ?? readRecord(links['digital-artifact'])) : null;
     const imgHref = imgLink ? readNonEmptyString(imgLink['href']) : null;
@@ -796,29 +1302,121 @@ export function normalizeRecordResponse(
     }
   }
 
+  const citation = cleanCitationText(rawCitation);
+  if (!collectionTitle) {
+    collectionTitle = inferCollectionTitle(descriptions, title, citation);
+  }
+
   const persons: FsRecordPerson[] = [];
+  const personNameById = new Map<string, string>();
+  let principal: FsRecordPerson | null = null;
   for (const rawPerson of readRecordArray(root['persons'])) {
     const id = readNonEmptyString(rawPerson['id']) ?? `p-${persons.length + 1}`;
-    persons.push({
+    const person: FsRecordPerson = {
       id,
       name: extractPersonName(rawPerson),
       role: rawPerson['principal'] === true ? 'principal' : null,
       gender: extractPersonGender(rawPerson),
       facts: extractFacts(rawPerson),
+    };
+    persons.push(person);
+    personNameById.set(id, person.name);
+    if (rawPerson['principal'] === true && principal === null) {
+      principal = person;
+    }
+  }
+  if (principal === null && persons.length > 0) {
+    principal = persons[0] ?? null;
+  }
+
+  const relationships: FsRecordRelationship[] = [];
+  for (const rawRel of readRecordArray(root['relationships'])) {
+    const rawType = readNonEmptyString(rawRel['type']) ?? 'Relationship';
+    const person1Id = extractRecordPersonRefId(rawRel['person1']);
+    const person2Id = extractRecordPersonRefId(rawRel['person2']);
+    relationships.push({
+      type: shortFactType(rawType),
+      person1_id: person1Id,
+      person1_name: person1Id ? (personNameById.get(person1Id) ?? null) : null,
+      person2_id: person2Id,
+      person2_name: person2Id ? (personNameById.get(person2Id) ?? null) : null,
     });
   }
 
   return {
     ok: true,
     ark,
-    title,
+    record_ark: recordArk,
+    title: title ?? ark,
     collection_id: collectionId,
+    collection_title: collectionTitle,
     citation,
+    principal,
     persons,
+    relationships,
     image_url: imageUrl,
     url: canonicalUrl,
     transport,
   };
+}
+
+function parseCatalogIdentifier(
+  rawIdentifier: string | null,
+  fallbackId: string,
+  webOrigin: string
+): { readonly id: string; readonly url: string } {
+  if (!rawIdentifier) {
+    return { id: fallbackId, url: `${webOrigin}/search/catalog/${encodeURIComponent(fallbackId)}` };
+  }
+  const kohaMatch = /\/catalog\/item\/(?:koha:)?([A-Za-z0-9._-]+)$/i.exec(rawIdentifier);
+  if (kohaMatch?.[1]) {
+    const id = kohaMatch[1];
+    return { id, url: `${webOrigin}/search/catalog/${encodeURIComponent(id)}` };
+  }
+  const bareKoha = /^koha:([A-Za-z0-9._-]+)$/i.exec(rawIdentifier);
+  if (bareKoha?.[1]) {
+    const id = bareKoha[1];
+    return { id, url: `${webOrigin}/search/catalog/${encodeURIComponent(id)}` };
+  }
+  if (/^https?:\/\//i.test(rawIdentifier)) {
+    return { id: rawIdentifier, url: rawIdentifier };
+  }
+  return { id: rawIdentifier, url: `${webOrigin}/search/catalog/${encodeURIComponent(rawIdentifier)}` };
+}
+
+function extractCatalogPlace(metadata: Record<string, unknown>): string | null {
+  const direct =
+    readLocalizedText(metadata['place']) ??
+    readLocalizedText(metadata['places']) ??
+    readLocalizedText(metadata['locality']) ??
+    readLocalizedText(metadata['spatial']);
+  if (direct) {
+    return direct;
+  }
+  for (const cov of readRecordArray(metadata['coverage'])) {
+    const spatial = readRecord(cov['spatial']);
+    const place =
+      (spatial
+        ? (readNonEmptyString(spatial['original']) ??
+          readLocalizedText(spatial['name']) ??
+          readNonEmptyString(spatial['value']))
+        : null) ?? readLocalizedText(cov['spatial']);
+    if (place) {
+      return place;
+    }
+  }
+  return null;
+}
+
+function extractCatalogRepositories(container: Record<string, unknown>): string[] {
+  const repositories: string[] = [];
+  for (const repo of readRecordArray(container['repositoryCalls'])) {
+    const repoTitle = readLocalizedText(repo['title']);
+    if (repoTitle && !repositories.includes(repoTitle)) {
+      repositories.push(repoTitle);
+    }
+  }
+  return repositories;
 }
 
 export function normalizeCatalogResponse(
@@ -846,7 +1444,7 @@ export function normalizeCatalogResponse(
           ? String(hit['pageid'])
           : (readNonEmptyString(hit['pageid']) ?? String(idx + 1));
       const rawSnippet = readNonEmptyString(hit['snippet']);
-      const cleanSnippet = rawSnippet ? collapseWhitespace(rawSnippet.replace(/<[^>]+>/g, ' ')) : null;
+      const cleanSnippet = rawSnippet ? stripHtmlTags(rawSnippet) || null : null;
       return {
         id: pageId,
         kind: 'wiki',
@@ -855,6 +1453,8 @@ export function normalizeCatalogResponse(
         place: params.place?.trim() || null,
         url: `${webOrigin}/en/wiki/${encodeURIComponent(title.replaceAll(' ', '_'))}`,
         summary: cleanSnippet,
+        repositories: [],
+        score: null,
       };
     });
 
@@ -869,22 +1469,67 @@ export function normalizeCatalogResponse(
     };
   }
 
+  const searchHits = root ? readRecordArray(root['searchHits']) : [];
+  if (searchHits.length > 0 || (root && typeof root['totalHits'] === 'number')) {
+    const total = readFiniteNumber(root?.['totalHits']) ?? searchHits.length;
+    const items: FsCatalogItem[] = searchHits.slice(0, params.limit).map((hit, idx) => {
+      const metadataHit = readRecord(hit['metadataHit']) ?? hit;
+      const metadata = readRecord(metadataHit['metadata']) ?? metadataHit;
+      const score = readFiniteNumber(metadataHit['score'] ?? hit['score']);
+      const title = readLocalizedText(metadata['title'] ?? metadata['titles']) ?? '(untitled catalog entry)';
+      const identifierObj = readRecord(metadata['identifier']);
+      const rawIdentifier =
+        (identifierObj ? readNonEmptyString(identifierObj['value']) : null) ??
+        readNonEmptyString(metadata['identifier']) ??
+        readNonEmptyString(metadata['id']);
+      const { id, url } = parseCatalogIdentifier(rawIdentifier, `cat-${idx + 1}`, webOrigin);
+      const repositories = extractCatalogRepositories(metadata);
+      const author =
+        readLocalizedText(metadata['author'] ?? metadata['authors'] ?? metadata['creator']) ??
+        readNonEmptyString(readRecordArray(metadata['creator'])[0]?.['name']);
+      const place = extractCatalogPlace(metadata);
+      const summary = readLocalizedText(metadata['summary'] ?? metadata['description'] ?? metadata['notes']);
+      return {
+        id,
+        kind: 'catalog',
+        title,
+        author,
+        place,
+        url,
+        summary,
+        repositories,
+        score,
+      };
+    });
+
+    return {
+      ok: true,
+      mode: 'catalog',
+      query_summary: querySummary,
+      total,
+      items,
+      web_url: buildCatalogWebUrl(env, params),
+      transport,
+    };
+  }
+
   const rawEntries = root
-    ? readRecordArray(root['entries'] ?? root['hits'] ?? root['results'] ?? root['docs'])
+    ? readRecordArray(root['entries'] ?? root['items'] ?? root['hits'] ?? root['results'] ?? root['docs'])
     : [];
   const totalRaw = root?.['total'] ?? root?.['results'] ?? root?.['count'];
   const total = typeof totalRaw === 'number' && Number.isFinite(totalRaw) ? totalRaw : rawEntries.length;
   const items: FsCatalogItem[] = rawEntries.slice(0, params.limit).map((entry, idx) => {
     const id = readNonEmptyString(entry['id']) ?? readNonEmptyString(entry['titleno']) ?? `cat-${idx + 1}`;
-    const title = readNonEmptyString(entry['title']) ?? '(untitled catalog entry)';
-    const author = readNonEmptyString(entry['author']);
-    const place = readNonEmptyString(entry['place']) ?? readNonEmptyString(entry['locality']);
+    const title = readLocalizedText(entry['title']) ?? '(untitled catalog entry)';
+    const author = readLocalizedText(entry['author']);
+    const place = readLocalizedText(entry['place']) ?? readLocalizedText(entry['locality']);
     const rawUrl = readNonEmptyString(entry['url']);
     const url =
       rawUrl && /^https?:\/\//i.test(rawUrl)
         ? rawUrl
         : `${webOrigin}/search/catalog/${encodeURIComponent(id)}`;
-    const summary = readNonEmptyString(entry['summary']) ?? readNonEmptyString(entry['description']);
+    const summary = readLocalizedText(entry['summary']) ?? readLocalizedText(entry['description']);
+    const repositories = extractCatalogRepositories(entry);
     return {
       id,
       kind: 'catalog',
@@ -893,6 +1538,8 @@ export function normalizeCatalogResponse(
       place,
       url,
       summary,
+      repositories,
+      score: readFiniteNumber(entry['score']),
     };
   });
 
@@ -1233,7 +1880,9 @@ export function normalizeServiceSourcesResponse(
       `src-${items.length + 1}`;
     const title =
       readLocalizedText(entry['title'] ?? entry['titles'] ?? entry['sourceTitle']) ?? '(untitled source)';
-    const citation = readLocalizedText(entry['citation'] ?? entry['citations'] ?? entry['sourceCitation']);
+    const citation = cleanCitationText(
+      readLocalizedText(entry['citation'] ?? entry['citations'] ?? entry['sourceCitation'])
+    );
     const rawUrl =
       readNonEmptyString(entry['url']) ??
       readNonEmptyString(entry['about']) ??
@@ -1332,21 +1981,17 @@ export function normalizeServiceAncestryResponse(
       continue;
     }
     const display = readRecord(person['display']);
-    const ascRaw =
-      person['ascendancyNumber'] ?? person['ahnentafel'] ?? display?.['ascendancyNumber'] ?? fallbackAsc;
-    const ascNum =
-      typeof ascRaw === 'number' && Number.isFinite(ascRaw)
-        ? ascRaw
-        : typeof ascRaw === 'string' && /^\d+$/.test(ascRaw.trim())
-          ? Number.parseInt(ascRaw.trim(), 10)
-          : null;
+    const ascNum = parseStrictAscendancyNumber(
+      person['ascendancyNumber'] ?? person['ahnentafel'] ?? display?.['ascendancyNumber'] ?? fallbackAsc
+    );
+    if (ascNum === null) {
+      continue;
+    }
     const genRaw = person['generation'];
     const generation =
-      typeof genRaw === 'number' && Number.isFinite(genRaw)
+      typeof genRaw === 'number' && Number.isInteger(genRaw) && genRaw >= 1
         ? genRaw
-        : ascNum !== null && ascNum >= 1
-          ? Math.floor(Math.log2(ascNum)) + 1
-          : null;
+        : Math.floor(Math.log2(ascNum)) + 1;
     const facts = extractFacts(person);
     const serviceBirth = extractServiceVital(person, 'birth');
     const serviceDeath = extractServiceVital(person, 'death');
@@ -1371,7 +2016,7 @@ export function normalizeServiceAncestryResponse(
     });
   }
 
-  ancestors.sort((a, b) => (a.ascendancy_number ?? 999_999) - (b.ascendancy_number ?? 999_999));
+  ancestors.sort((a, b) => a.ascendancy_number - b.ascendancy_number);
   const containsLiving = ancestors.some((a) => a.living);
 
   return {
@@ -1431,15 +2076,14 @@ export function normalizeServiceMemoriesResponse(
       readNonEmptyString(item['resourceType']);
     const mediaType = normalizeMemoryType(resourceType, contentType);
     const links = readRecord(item['links']);
-    const artifactLink = links ? readRecord(links['artifact']) : null;
     const memoryLink = links ? readRecord(links['memory']) : null;
-    const rawArtifactUrl =
-      readNonEmptyString(item['artifactUrl']) ??
-      readNonEmptyString(item['originalUrl']) ??
-      readNonEmptyString(item['url']) ??
-      (artifactLink ? readNonEmptyString(artifactLink['href']) : null) ??
-      readNonEmptyString(item['about']);
-    const artifactUrl = rawArtifactUrl && /^https?:\/\//i.test(rawArtifactUrl) ? rawArtifactUrl : null;
+    const artifactUrl =
+      readBinaryCandidateUrl(item['artifactUrl']) ??
+      readBinaryCandidateUrl(item['originalUrl']) ??
+      readBinaryCandidateUrl(item['url']) ??
+      selectMemoryArtifactUrl(item);
+    const thumbnailUrl = selectMemoryThumbnailUrl(item);
+    const meta = extractArtifactMetadataFields(item);
     const pageUrl =
       readNonEmptyString(item['pageUrl']) ??
       readNonEmptyString(item['memoryUrl']) ??
@@ -1453,6 +2097,11 @@ export function normalizeServiceMemoriesResponse(
       content_type: contentType,
       url: pageUrl,
       artifact_url: artifactUrl,
+      thumbnail_url: thumbnailUrl,
+      width: meta.width,
+      height: meta.height,
+      size: meta.size,
+      filename: meta.filename,
       description: readLocalizedText(item['description'] ?? item['descriptions']),
     });
   }

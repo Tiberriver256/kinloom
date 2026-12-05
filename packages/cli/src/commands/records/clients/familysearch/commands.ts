@@ -32,7 +32,7 @@ import {
   resolveCdpEndpoint,
   runBrowserLogin,
 } from './browserTransport.js';
-import { assertAllowedFamilySearchUrl, parseArkOrUrl, validatePid } from './domain.js';
+import { assertAllowedFamilySearchUrl, parseArkOrUrl, parseYearOrRange, validatePid } from './domain.js';
 import { createOAuthTransport, runOAuthLogin, runPublicCatalogFetch } from './oauth.js';
 import {
   assertInteractiveHuman,
@@ -310,6 +310,13 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     metavar: 'SCOPE',
     help: 'Search scope: records or tree (default: records).',
   },
+  {
+    key: 'name',
+    kind: 'string',
+    flags: ['--name'],
+    metavar: 'NAME',
+    help: 'Combined full name (split into given and surname when --given/--surname are omitted).',
+  },
   { key: 'given', kind: 'string', flags: ['--given'], metavar: 'NAME', help: 'Given name filter.' },
   { key: 'surname', kind: 'string', flags: ['--surname'], metavar: 'NAME', help: 'Surname filter.' },
   {
@@ -323,15 +330,22 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     key: 'birthYear',
     kind: 'string',
     flags: ['--birth-year'],
-    metavar: 'YYYY',
-    help: '4-digit birth year filter.',
+    metavar: 'YYYY[-YYYY]',
+    help: '4-digit birth year or year range (for example, 1890 or 1880-1900).',
+  },
+  {
+    key: 'deathPlace',
+    kind: 'string',
+    flags: ['--death-place'],
+    metavar: 'PLACE',
+    help: 'Death place filter.',
   },
   {
     key: 'deathYear',
     kind: 'string',
     flags: ['--death-year'],
-    metavar: 'YYYY',
-    help: '4-digit death year filter.',
+    metavar: 'YYYY[-YYYY]',
+    help: '4-digit death year or year range (for example, 1954 or 1950-1960).',
   },
   {
     key: 'collection',
@@ -350,6 +364,15 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     default: 10,
     metavar: 'N',
     help: 'Maximum search hits to return (1..100, default: 10).',
+  },
+  {
+    key: 'offset',
+    kind: 'integer',
+    flags: ['--offset'],
+    min: 0,
+    max: 10_000,
+    metavar: 'N',
+    help: 'Result offset for pagination (default: 0).',
   },
   MODE_OPTION,
   CDP_URL_OPTION,
@@ -487,10 +510,13 @@ function parseOptionalYear(raw: string | undefined, flag: string): string | unde
     return undefined;
   }
   const trimmed = raw.trim();
-  if (!/^\d{4}$/.test(trimmed)) {
-    throw new CliValidationError(`Invalid ${flag} value '${raw}' (expected 4-digit YYYY).`);
+  const parsed = parseYearOrRange(trimmed);
+  if (!parsed) {
+    throw new CliValidationError(
+      `Invalid ${flag} value '${raw}' (expected 4-digit YYYY or range YYYY-YYYY).`
+    );
   }
-  return trimmed;
+  return parsed.from === parsed.to ? parsed.from : `${parsed.from}-${parsed.to}`;
 }
 
 function resolveAuthenticatedTransport(options: {
@@ -1345,10 +1371,8 @@ export async function runAncestrySubcommand(
     lines.push(`WARNING: ${result.living_warning}`);
   }
   for (const anc of result.ancestors) {
-    const genLabel = anc.generation !== null ? `G${anc.generation}` : 'G?';
-    const numLabel = anc.ascendancy_number !== null ? `#${anc.ascendancy_number}` : '#?';
     const livingTag = anc.living ? ' [LIVING]' : '';
-    lines.push(`- ${genLabel} ${numLabel} [${anc.pid}] ${anc.name}${livingTag}`);
+    lines.push(`- G${anc.generation} #${anc.ascendancy_number} [${anc.pid}] ${anc.name}${livingTag}`);
   }
   return { exitCode: 0, bytesOut: emitStdout(ctx.io, lines.join('\n')) };
 }
@@ -1481,7 +1505,7 @@ export async function runSearchSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch search [--scope records|tree] [--given NAME] [--surname NAME] [--birth-place PLACE] [--birth-year YYYY] [--death-year YYYY] [--collection ID] [--query TEXT] [--limit N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+            'kinloom familysearch search [--scope records|tree] [--name NAME] [--given NAME] [--surname NAME] [--birth-place PLACE] [--birth-year YYYY[-YYYY]] [--death-place PLACE] [--death-year YYYY[-YYYY]] [--collection ID] [--query TEXT] [--limit N] [--offset N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
           summary: 'Search FamilySearch historical records or Tree profiles.',
           options: SEARCH_OPTIONS,
         })
@@ -1497,27 +1521,32 @@ export async function runSearchSubcommand(
   const query = [queryOpt, positionalText].filter(Boolean).join(' ').trim() || undefined;
   const params: FsSearchParams = {
     scope: getStringOption(parsed, 'scope') as FamilySearchSearchScope,
+    name: getStringOption(parsed, 'name')?.trim() || undefined,
     given: getStringOption(parsed, 'given')?.trim() || undefined,
     surname: getStringOption(parsed, 'surname')?.trim() || undefined,
     birthPlace: getStringOption(parsed, 'birthPlace')?.trim() || undefined,
     birthYear: parseOptionalYear(getStringOption(parsed, 'birthYear'), '--birth-year'),
+    deathPlace: getStringOption(parsed, 'deathPlace')?.trim() || undefined,
     deathYear: parseOptionalYear(getStringOption(parsed, 'deathYear'), '--death-year'),
     collection: getStringOption(parsed, 'collection')?.trim() || undefined,
     query,
+    offset: getNumberOption(parsed, 'offset'),
     limit: getNumberOption(parsed, 'limit') as number,
   };
 
   if (
+    !params.name &&
     !params.given &&
     !params.surname &&
     !params.birthPlace &&
     !params.birthYear &&
+    !params.deathPlace &&
     !params.deathYear &&
     !params.collection &&
     !params.query
   ) {
     throw new CliValidationError(
-      'Missing search criteria. Provide at least one of --given, --surname, --birth-place, --birth-year, --death-year, --collection, or --query.'
+      'Missing search criteria. Provide at least one of --name, --given, --surname, --birth-place, --birth-year, --death-place, --death-year, --collection, or --query.'
     );
   }
 
@@ -1675,7 +1704,8 @@ export async function runCatalogSubcommand(
     `FamilySearch ${result.mode}: ${result.total} result(s) (showing ${result.items.length})`,
   ];
   for (const item of result.items) {
-    const meta = [item.place, item.author].filter(Boolean).join(' | ');
+    const repoText = item.repositories.length > 0 ? item.repositories.join(', ') : null;
+    const meta = [item.place, item.author, repoText].filter(Boolean).join(' | ');
     lines.push(`- [${item.id}] ${item.title}${meta ? ` | ${meta}` : ''}`);
     lines.push(`  ${item.url}`);
   }

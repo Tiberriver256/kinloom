@@ -79,15 +79,23 @@ kinloom familysearch download 98765432 --out ./research/scans/mercer-portrait.jp
 kinloom familysearch disconnect --json
 \`\`\`
 
+- \`ancestry\` requests \`personDetails=true\` for birth and death vitals and excludes non-numeric spouse entries (such as \`1-S\`).
+- \`memories\` and \`dossier\` expose \`artifact_url\`, \`thumbnail_url\`, \`width\`, \`height\`, \`size\`, and \`filename\`, and treat HTTP \`204\` as an empty list.
+- \`download\` accepts a memory ID, memory ARK (\`ark:/61903/...\`), \`/platform/memories/memories/<id>\` URL, or allowlisted storage URL. Cross-origin binary downloads use direct Node HTTPS without forwarding \`Authorization: Bearer\`, and HTTP \`204\`, 0-byte, JSON, or HTML responses fail without creating the output file.
+
 ### Search historical records, Tree, Catalog, and Research Wiki
 
 \`\`\`bash
-kinloom familysearch search --scope records --given Alden --surname Mercer --birth-place "Michigan" --birth-year 1882 --limit 10 --json
-kinloom familysearch search --scope tree --given Clara --surname Vance --json
+kinloom familysearch search --scope records --given Alden --surname Mercer --birth-place "Michigan" --birth-year 1880-1885 --limit 10 --offset 0 --json
+kinloom familysearch search --scope tree --name "Clara Vance" --birth-year 1895 --death-place "Ohio" --json
 kinloom familysearch record ark:/61903/1:1:ABCD-1234 --json
 kinloom familysearch catalog --place "Kent County, Michigan" --limit 10 --json
 kinloom familysearch catalog --wiki --query "Michigan Vital Records" --limit 5 --json
 \`\`\`
+
+- \`search\` uses structured \`q.*\` parameters against \`/service/search/hr/v2/personas\` (\`--scope records\`) and \`/platform/tree/search\` (\`--scope tree\`), splits \`--name\` or \`--query\` when \`--given\`/\`--surname\` are omitted, and supports single years (\`1890\`) or ranges (\`1880-1900\`).
+- \`record\` resolves \`ark:/61903/1:1:<ID>\` through \`/platform/records/personas/<ID>\` and returns the \`principal\` persona, household \`persons\`, \`relationships\`, \`record_ark\`, decoded custom fact types, and plain-text citations with HTML tags removed.
+- \`catalog\` parses Catalog v2 \`searchHits\` and \`totalHits\`, exposing canonical catalog URLs, \`repositories\`, and \`score\`.
 
 ## Zero anti-bot bypass policy
 

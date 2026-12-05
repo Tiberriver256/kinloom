@@ -187,8 +187,8 @@ export interface FsSourcesResult {
 }
 
 export interface FsAncestryEntry {
-  readonly ascendancy_number: number | null;
-  readonly generation: number | null;
+  readonly ascendancy_number: number;
+  readonly generation: number;
   readonly pid: string;
   readonly name: string;
   readonly living: boolean;
@@ -218,6 +218,11 @@ export interface FsMemoryItem {
   readonly content_type: string | null;
   readonly url: string | null;
   readonly artifact_url: string | null;
+  readonly thumbnail_url: string | null;
+  readonly width: number | null;
+  readonly height: number | null;
+  readonly size: number | null;
+  readonly filename: string | null;
   readonly description: string | null;
 }
 
@@ -243,25 +248,34 @@ export interface FsDownloadResult {
 
 export interface FsSearchParams {
   readonly scope: FamilySearchSearchScope;
+  readonly name?: string | undefined;
   readonly given?: string | undefined;
   readonly surname?: string | undefined;
   readonly birthPlace?: string | undefined;
   readonly birthYear?: string | undefined;
+  readonly deathPlace?: string | undefined;
   readonly deathYear?: string | undefined;
   readonly collection?: string | undefined;
   readonly query?: string | undefined;
+  readonly offset?: number | undefined;
   readonly limit: number;
 }
 
 export interface FsSearchHit {
   readonly id: string;
+  readonly title: string | null;
+  readonly citation: string | null;
   readonly score: number | null;
+  readonly confidence: number | null;
   readonly name: string;
+  readonly birth: { readonly date: string | null; readonly place: string | null };
+  readonly death: { readonly date: string | null; readonly place: string | null };
   readonly birth_date: string | null;
   readonly birth_place: string | null;
   readonly death_date: string | null;
   readonly death_place: string | null;
   readonly collection_id: string | null;
+  readonly collection_title: string | null;
   readonly ark: string | null;
   readonly url: string | null;
   readonly snippet: string | null;
@@ -285,13 +299,25 @@ export interface FsRecordPerson {
   readonly facts: readonly FsFactSummary[];
 }
 
+export interface FsRecordRelationship {
+  readonly type: string;
+  readonly person1_id: string | null;
+  readonly person1_name: string | null;
+  readonly person2_id: string | null;
+  readonly person2_name: string | null;
+}
+
 export interface FsRecordResult {
   readonly ok: true;
   readonly ark: string;
+  readonly record_ark: string | null;
   readonly title: string;
   readonly collection_id: string | null;
+  readonly collection_title: string | null;
   readonly citation: string | null;
+  readonly principal: FsRecordPerson | null;
   readonly persons: readonly FsRecordPerson[];
+  readonly relationships: readonly FsRecordRelationship[];
   readonly image_url: string | null;
   readonly url: string;
   readonly transport: FamilySearchAuthMode;
@@ -314,6 +340,8 @@ export interface FsCatalogItem {
   readonly place: string | null;
   readonly url: string;
   readonly summary: string | null;
+  readonly repositories: readonly string[];
+  readonly score: number | null;
 }
 
 export interface FsCatalogResult {
