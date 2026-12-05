@@ -200,7 +200,7 @@ const DOSSIER_OPTIONS: readonly OptionSpec[] = [
     max: 8,
     default: 4,
     metavar: 'N',
-    help: 'Number of ancestor generations to retrieve (1..8, default: 4).',
+    help: 'Ancestor generations above the root person (1..8, default: 4; e.g., 3 returns root + 3 ancestor generations = up to Ahnentafel 1..15).',
   },
   {
     key: 'sourceLimit',
@@ -254,7 +254,7 @@ const ANCESTRY_OPTIONS: readonly OptionSpec[] = [
     max: 8,
     default: 4,
     metavar: 'N',
-    help: 'Number of ancestor generations to retrieve (1..8, default: 4).',
+    help: 'Ancestor generations above the root person (1..8, default: 4; e.g., 3 returns root + 3 ancestor generations = up to Ahnentafel 1..15).',
   },
   MODE_OPTION,
   CDP_URL_OPTION,
@@ -320,6 +320,20 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
   { key: 'given', kind: 'string', flags: ['--given'], metavar: 'NAME', help: 'Given name filter.' },
   { key: 'surname', kind: 'string', flags: ['--surname'], metavar: 'NAME', help: 'Surname filter.' },
   {
+    key: 'place',
+    kind: 'string',
+    flags: ['--place'],
+    metavar: 'PLACE',
+    help: 'Any event place filter (q.anyPlace).',
+  },
+  {
+    key: 'residencePlace',
+    kind: 'string',
+    flags: ['--residence-place'],
+    metavar: 'PLACE',
+    help: 'Residence place filter (q.residenceLikePlace).',
+  },
+  {
     key: 'birthPlace',
     kind: 'string',
     flags: ['--birth-place'],
@@ -346,6 +360,12 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     flags: ['--death-year'],
     metavar: 'YYYY[-YYYY]',
     help: '4-digit death year or year range (for example, 1954 or 1950-1960).',
+  },
+  {
+    key: 'exact',
+    kind: 'boolean',
+    flags: ['--exact'],
+    help: 'Require exact matching (.exact=on) on supplied name, date, and place filters.',
   },
   {
     key: 'collection',
@@ -1505,7 +1525,7 @@ export async function runSearchSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch search [--scope records|tree] [--name NAME] [--given NAME] [--surname NAME] [--birth-place PLACE] [--birth-year YYYY[-YYYY]] [--death-place PLACE] [--death-year YYYY[-YYYY]] [--collection ID] [--query TEXT] [--limit N] [--offset N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+            'kinloom familysearch search [--scope records|tree] [--name NAME] [--given NAME] [--surname NAME] [--place PLACE] [--residence-place PLACE] [--birth-place PLACE] [--birth-year YYYY[-YYYY]] [--death-place PLACE] [--death-year YYYY[-YYYY]] [--exact] [--collection ID] [--query TEXT] [--limit N] [--offset N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
           summary: 'Search FamilySearch historical records or Tree profiles.',
           options: SEARCH_OPTIONS,
         })
@@ -1524,10 +1544,13 @@ export async function runSearchSubcommand(
     name: getStringOption(parsed, 'name')?.trim() || undefined,
     given: getStringOption(parsed, 'given')?.trim() || undefined,
     surname: getStringOption(parsed, 'surname')?.trim() || undefined,
+    place: getStringOption(parsed, 'place')?.trim() || undefined,
+    residencePlace: getStringOption(parsed, 'residencePlace')?.trim() || undefined,
     birthPlace: getStringOption(parsed, 'birthPlace')?.trim() || undefined,
     birthYear: parseOptionalYear(getStringOption(parsed, 'birthYear'), '--birth-year'),
     deathPlace: getStringOption(parsed, 'deathPlace')?.trim() || undefined,
     deathYear: parseOptionalYear(getStringOption(parsed, 'deathYear'), '--death-year'),
+    exact: getBooleanOption(parsed, 'exact') || undefined,
     collection: getStringOption(parsed, 'collection')?.trim() || undefined,
     query,
     offset: getNumberOption(parsed, 'offset'),
@@ -1538,6 +1561,8 @@ export async function runSearchSubcommand(
     !params.name &&
     !params.given &&
     !params.surname &&
+    !params.place &&
+    !params.residencePlace &&
     !params.birthPlace &&
     !params.birthYear &&
     !params.deathPlace &&
@@ -1546,7 +1571,7 @@ export async function runSearchSubcommand(
     !params.query
   ) {
     throw new CliValidationError(
-      'Missing search criteria. Provide at least one of --name, --given, --surname, --birth-place, --birth-year, --death-place, --death-year, --collection, or --query.'
+      'Missing search criteria. Provide at least one of --name, --given, --surname, --place, --residence-place, --birth-place, --birth-year, --death-place, --death-year, --collection, or --query.'
     );
   }
 
@@ -1622,6 +1647,13 @@ export async function runRecordSubcommand(
   if (result.citation) lines.push(`Citation: ${result.citation}`);
   if (result.persons.length > 0) {
     lines.push(`Persons: ${result.persons.map((p) => p.name).join('; ')}`);
+  }
+  if (result.relationship_facts.length > 0) {
+    const formattedFacts = result.relationship_facts.map((fact) => {
+      const details = [fact.date, fact.place, fact.value].filter(Boolean).join(' | ');
+      return details ? `${fact.type} (${details})` : fact.type;
+    });
+    lines.push(`Relationship facts: ${formattedFacts.join('; ')}`);
   }
   if (result.image_url) lines.push(`Image: ${result.image_url}`);
   lines.push(`URL: ${result.url}`);

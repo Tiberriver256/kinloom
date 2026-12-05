@@ -173,6 +173,7 @@ export interface FsSourceItem {
   readonly title: string;
   readonly citation: string | null;
   readonly url: string | null;
+  readonly ark: string | null;
   readonly notes: readonly string[];
   readonly modified: string | null;
 }
@@ -251,10 +252,13 @@ export interface FsSearchParams {
   readonly name?: string | undefined;
   readonly given?: string | undefined;
   readonly surname?: string | undefined;
+  readonly place?: string | undefined;
+  readonly residencePlace?: string | undefined;
   readonly birthPlace?: string | undefined;
   readonly birthYear?: string | undefined;
   readonly deathPlace?: string | undefined;
   readonly deathYear?: string | undefined;
+  readonly exact?: boolean | undefined;
   readonly collection?: string | undefined;
   readonly query?: string | undefined;
   readonly offset?: number | undefined;
@@ -293,14 +297,25 @@ export interface FsSearchResult {
 
 export interface FsRecordPerson {
   readonly id: string;
+  readonly ark: string | null;
   readonly name: string;
   readonly role: string | null;
   readonly gender: string | null;
   readonly facts: readonly FsFactSummary[];
+  readonly indexed_fields: Readonly<Record<string, string>>;
 }
 
 export interface FsRecordRelationship {
   readonly type: string;
+  readonly person1_id: string | null;
+  readonly person1_name: string | null;
+  readonly person2_id: string | null;
+  readonly person2_name: string | null;
+  readonly facts: readonly FsFactSummary[];
+}
+
+export interface FsRecordRelationshipFact extends FsFactSummary {
+  readonly relationship_type: string;
   readonly person1_id: string | null;
   readonly person1_name: string | null;
   readonly person2_id: string | null;
@@ -316,8 +331,12 @@ export interface FsRecordResult {
   readonly collection_title: string | null;
   readonly citation: string | null;
   readonly principal: FsRecordPerson | null;
+  readonly queried_person: FsRecordPerson | null;
   readonly persons: readonly FsRecordPerson[];
   readonly relationships: readonly FsRecordRelationship[];
+  readonly relationship_facts: readonly FsRecordRelationshipFact[];
+  readonly record_fields: Readonly<Record<string, string>>;
+  readonly image_ark: string | null;
   readonly image_url: string | null;
   readonly url: string;
   readonly transport: FamilySearchAuthMode;

@@ -122,6 +122,7 @@ export {
 } from './familysearch/domain.js';
 export {
   buildAuthorizationUrl,
+  buildCatalogRequestUrl,
   createOAuthTransport,
   defaultOpenSystemBrowser,
   deriveCodeChallenge,
@@ -160,7 +161,10 @@ export {
   type FsDossierResult,
   type FsDossierSection,
   type FsDossierWarning,
+  type FsRecordPerson,
   type FsRecordRelationship,
+  type FsRecordRelationshipFact,
+  type FsSourceItem,
   type HeadedBrowserFactory,
   type HeadedBrowserFetchResponse,
   type HeadedBrowserHandle,

@@ -610,10 +610,15 @@ export function buildCatalogRequestUrl(params: FsCatalogParams, env: FamilySearc
     return `${webOrigin}/en/wiki/api.php?${qs.toString()}`;
   }
   const qs = new URLSearchParams({ count: String(params.limit) });
-  if (params.query?.trim()) qs.set('q.any', params.query.trim());
-  if (params.place?.trim()) qs.set('q.place', params.place.trim());
-  if (params.surname?.trim()) qs.set('q.surname', params.surname.trim());
-  if (params.author?.trim()) qs.set('q.author', params.author.trim());
+  const keywordParts = [params.query, params.place, params.surname]
+    .map((v) => v?.trim())
+    .filter((v): v is string => Boolean(v));
+  if (keywordParts.length > 0) {
+    qs.set('q.keywords', keywordParts.join(' '));
+  }
+  if (params.author?.trim()) {
+    qs.set('q.author', params.author.trim());
+  }
   return `${webOrigin}/service/search/catalog/v2/search?${qs.toString()}`;
 }
 

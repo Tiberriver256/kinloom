@@ -22,6 +22,7 @@ import {
   type FsPersonResult,
   type FsRecordPerson,
   type FsRecordRelationship,
+  type FsRecordRelationshipFact,
   type FsRecordResult,
   type FsRelatedPerson,
   type FsSearchHit,
@@ -33,6 +34,22 @@ import {
 
 const PID_RE = /^[A-Z0-9]{4}-[A-Z0-9]{3}$/;
 const ARK_RE = /^ark:\/61903\/[0-9]+:[0-9]+:[A-Za-z0-9._-]+$/;
+const ANY_ARK_RE = /(ark:\/61903\/[0-9]+:[0-9]+:[A-Za-z0-9._-]+)/;
+const PERSONA_ARK_RE = /(ark:\/61903\/1:1:[A-Za-z0-9._-]+)/;
+const RECORD_ARK_RE = /(ark:\/61903\/1:2:[A-Za-z0-9._-]+)/;
+const IMAGE_ARK_RE = /(ark:\/61903\/3:1:[A-Za-z0-9._-]+)/;
+const TREE_PERSON_URL_PID_RE =
+  /\/(?:platform\/tree\/persons|tree\/person\/(?:details|vitals|sources|memories|collaborate))\/([A-Za-z0-9]{4}-[A-Za-z0-9]{3})(?:\/|$|\?)/i;
+const SENSITIVE_FIELD_RE = /ssn|social[_\s-]*security[_\s-]*(?:num|no|nbr|id)/i;
+const NOISY_INDEXED_FIELD_KEYS = new Set([
+  'sortkey',
+  'recordversion',
+  'publicationstatus',
+  'usermodified',
+  'batchid',
+  'cdsbatchid',
+  'imsctlfileid',
+]);
 const IDENT_HOSTS = new Set([
   'ident.familysearch.org',
   'identbeta.familysearch.org',
@@ -456,7 +473,28 @@ function resolveEffectiveSearchFields(params: FsSearchParams): {
   return { given, surname, residualQuery };
 }
 
-function appendYearRangeParams(qs: URLSearchParams, prefix: string, rawYear: string | undefined): void {
+function setSearchFilterParam(
+  qs: URLSearchParams,
+  key: string,
+  value: string | undefined,
+  exact?: boolean
+): void {
+  const trimmed = value?.trim();
+  if (!trimmed) {
+    return;
+  }
+  qs.set(key, trimmed);
+  if (exact) {
+    qs.set(`${key}.exact`, 'on');
+  }
+}
+
+function appendYearRangeParams(
+  qs: URLSearchParams,
+  prefix: string,
+  rawYear: string | undefined,
+  exact?: boolean
+): void {
   const trimmed = rawYear?.trim();
   if (!trimmed) {
     return;
@@ -465,6 +503,9 @@ function appendYearRangeParams(qs: URLSearchParams, prefix: string, rawYear: str
   if (range) {
     qs.set(`${prefix}.from`, range.from);
     qs.set(`${prefix}.to`, range.to);
+    if (exact) {
+      qs.set(`${prefix}.exact`, 'on');
+    }
   }
 }
 
@@ -472,12 +513,14 @@ export function buildSearchQueryParams(params: FsSearchParams): URLSearchParams 
   const qs = new URLSearchParams();
   const { given, surname, residualQuery } = resolveEffectiveSearchFields(params);
 
-  if (given) qs.set('q.givenName', given);
-  if (surname) qs.set('q.surname', surname);
-  if (params.birthPlace?.trim()) qs.set('q.birthLikePlace', params.birthPlace.trim());
-  appendYearRangeParams(qs, 'q.birthLikeDate', params.birthYear);
-  if (params.deathPlace?.trim()) qs.set('q.deathLikePlace', params.deathPlace.trim());
-  appendYearRangeParams(qs, 'q.deathLikeDate', params.deathYear);
+  setSearchFilterParam(qs, 'q.givenName', given, params.exact);
+  setSearchFilterParam(qs, 'q.surname', surname, params.exact);
+  setSearchFilterParam(qs, 'q.anyPlace', params.place, params.exact);
+  setSearchFilterParam(qs, 'q.residenceLikePlace', params.residencePlace, params.exact);
+  setSearchFilterParam(qs, 'q.birthLikePlace', params.birthPlace, params.exact);
+  appendYearRangeParams(qs, 'q.birthLikeDate', params.birthYear, params.exact);
+  setSearchFilterParam(qs, 'q.deathLikePlace', params.deathPlace, params.exact);
+  appendYearRangeParams(qs, 'q.deathLikeDate', params.deathYear, params.exact);
   if (params.collection?.trim()) qs.set('q.collectionId', params.collection.trim());
   if (residualQuery && params.scope === 'records') {
     qs.set('q.any', residualQuery);
@@ -508,6 +551,12 @@ export function buildGedcomXSearchQuery(params: FsSearchParams): string {
   if (surname) {
     clauses.push(`surname:"${escapeGedcomXTerm(surname)}"`);
   }
+  if (params.place?.trim()) {
+    clauses.push(`anyPlace:"${escapeGedcomXTerm(params.place)}"`);
+  }
+  if (params.residencePlace?.trim()) {
+    clauses.push(`residenceLikePlace:"${escapeGedcomXTerm(params.residencePlace)}"`);
+  }
   if (params.birthPlace?.trim()) {
     clauses.push(`birthLikePlace:"${escapeGedcomXTerm(params.birthPlace)}"`);
   }
@@ -519,6 +568,9 @@ export function buildGedcomXSearchQuery(params: FsSearchParams): string {
   if (params.collection?.trim()) {
     clauses.push(`collectionId:${params.collection.trim()}`);
   }
+  if (params.exact) {
+    clauses.push('exact:on');
+  }
   if (residualQuery) {
     clauses.push(residualQuery);
   }
@@ -529,12 +581,14 @@ export function buildSearchWebUrl(env: FamilySearchEnv, params: FsSearchParams):
   const pathSegment = params.scope === 'tree' ? 'tree' : 'record';
   const qs = new URLSearchParams();
   const { given, surname, residualQuery } = resolveEffectiveSearchFields(params);
-  if (given) qs.set('q.givenName', given);
-  if (surname) qs.set('q.surname', surname);
-  if (params.birthPlace?.trim()) qs.set('q.birthLikePlace', params.birthPlace.trim());
-  appendYearRangeParams(qs, 'q.birthLikeDate', params.birthYear);
-  if (params.deathPlace?.trim()) qs.set('q.deathLikePlace', params.deathPlace.trim());
-  appendYearRangeParams(qs, 'q.deathLikeDate', params.deathYear);
+  setSearchFilterParam(qs, 'q.givenName', given, params.exact);
+  setSearchFilterParam(qs, 'q.surname', surname, params.exact);
+  setSearchFilterParam(qs, 'q.anyPlace', params.place, params.exact);
+  setSearchFilterParam(qs, 'q.residenceLikePlace', params.residencePlace, params.exact);
+  setSearchFilterParam(qs, 'q.birthLikePlace', params.birthPlace, params.exact);
+  appendYearRangeParams(qs, 'q.birthLikeDate', params.birthYear, params.exact);
+  setSearchFilterParam(qs, 'q.deathLikePlace', params.deathPlace, params.exact);
+  appendYearRangeParams(qs, 'q.deathLikeDate', params.deathYear, params.exact);
   if (params.collection?.trim()) qs.set('f.collectionId', params.collection.trim());
   if (residualQuery) qs.set('q.any', residualQuery);
   const encoded = qs.toString();
@@ -604,16 +658,151 @@ function extractPersonGender(person: Record<string, unknown>): string | null {
   return rawType ? shortFactType(rawType) : null;
 }
 
-function extractFacts(person: Record<string, unknown>): FsFactSummary[] {
+function extractArkFromText(raw: string | null): string | null {
+  if (!raw) {
+    return null;
+  }
+  const match = ANY_ARK_RE.exec(raw);
+  return match?.[1] ?? null;
+}
+
+function extractFieldValueText(field: Record<string, unknown>): string | null {
+  const values = readRecordArray(field['values']);
+  const originals: string[] = [];
+  const interpreted: string[] = [];
+  const fallback: string[] = [];
+  for (const val of values) {
+    const text = readNonEmptyString(val['text']);
+    if (!text) {
+      continue;
+    }
+    const valType = (readNonEmptyString(val['type']) ?? '').toLowerCase();
+    if (valType.endsWith('/original') || valType === 'original') {
+      originals.push(text);
+    } else if (valType.endsWith('/interpreted') || valType === 'interpreted') {
+      interpreted.push(text);
+    } else {
+      fallback.push(text);
+    }
+  }
+  const chosen = originals.length > 0 ? originals : interpreted.length > 0 ? interpreted : fallback;
+  if (chosen.length === 0) {
+    return null;
+  }
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const item of chosen) {
+    const key = item.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      unique.push(item);
+    }
+  }
+  return unique.join('; ');
+}
+
+function extractFirstFieldText(rawFields: unknown, preferredTail?: string): string | null {
+  const fields = readRecordArray(rawFields);
+  if (preferredTail) {
+    const target = preferredTail.toLowerCase();
+    for (const field of fields) {
+      const rawType = readNonEmptyString(field['type']);
+      if (rawType && shortFactType(rawType).toLowerCase() === target) {
+        const text = extractFieldValueText(field);
+        if (text) {
+          return text;
+        }
+      }
+    }
+  }
+  for (const field of fields) {
+    const text = extractFieldValueText(field);
+    if (text) {
+      return text;
+    }
+  }
+  return null;
+}
+
+function normalizeFieldFilterToken(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '')
+    .replace(/orig$/, '');
+}
+
+function isDisallowedIndexedFieldKey(raw: string): boolean {
+  if (SENSITIVE_FIELD_RE.test(raw)) {
+    return true;
+  }
+  const token = normalizeFieldFilterToken(raw);
+  if (!token) {
+    return true;
+  }
+  return NOISY_INDEXED_FIELD_KEYS.has(token) || token.endsWith('sortkey');
+}
+
+function extractIndexedFields(rawFields: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const field of readRecordArray(rawFields)) {
+    const rawType = readNonEmptyString(field['type']);
+    const values = readRecordArray(field['values']);
+    const labelIds = values
+      .map((v) => readNonEmptyString(v['labelId']))
+      .filter((v): v is string => v !== null);
+
+    if (
+      (rawType && SENSITIVE_FIELD_RE.test(rawType)) ||
+      labelIds.some((label) => SENSITIVE_FIELD_RE.test(label))
+    ) {
+      continue;
+    }
+
+    const shortType = rawType ? shortFactType(rawType) : null;
+    const candidateKey = shortType && shortType.toLowerCase() !== 'field' ? shortType : (labelIds[0] ?? null);
+    if (!candidateKey) {
+      continue;
+    }
+    if (
+      isDisallowedIndexedFieldKey(candidateKey) ||
+      labelIds.some((label) => isDisallowedIndexedFieldKey(label))
+    ) {
+      continue;
+    }
+
+    const text = extractFieldValueText(field);
+    if (!text) {
+      continue;
+    }
+
+    const existing = out[candidateKey];
+    if (!existing) {
+      out[candidateKey] = text;
+    } else {
+      const existingParts = existing.split('; ').map((part) => part.toLowerCase());
+      const newParts = text.split('; ').filter((part) => !existingParts.includes(part.toLowerCase()));
+      if (newParts.length > 0) {
+        out[candidateKey] = `${existing}; ${newParts.join('; ')}`;
+      }
+    }
+  }
+  return out;
+}
+
+function extractFacts(container: Record<string, unknown>): FsFactSummary[] {
   const facts: FsFactSummary[] = [];
-  for (const rawFact of readRecordArray(person['facts'])) {
+  for (const rawFact of readRecordArray(container['facts'])) {
     const rawType = readNonEmptyString(rawFact['type']) ?? 'Fact';
     const dateObj = readRecord(rawFact['date']);
     const placeObj = readRecord(rawFact['place']);
     const date = dateObj
-      ? (readNonEmptyString(dateObj['original']) ?? readNonEmptyString(dateObj['formal']))
+      ? (readNonEmptyString(dateObj['original']) ??
+        extractFirstFieldText(dateObj['fields'], 'Date') ??
+        readNonEmptyString(dateObj['formal']))
       : null;
-    const place = placeObj ? readNonEmptyString(placeObj['original']) : null;
+    const place = placeObj
+      ? (readNonEmptyString(placeObj['original']) ?? extractFirstFieldText(placeObj['fields'], 'Place'))
+      : null;
     const value = readNonEmptyString(rawFact['value']);
     facts.push({ type: shortFactType(rawType), date, place, value });
   }
@@ -793,11 +982,13 @@ export function normalizeSourcesResponse(
         ? new Date(modifiedRaw).toISOString()
         : readNonEmptyString(modifiedRaw);
 
+    const resolvedUrl = about && /^https?:\/\//i.test(about) ? about : null;
     items.push({
       id,
       title,
       citation,
-      url: about && /^https?:\/\//i.test(about) ? about : null,
+      url: resolvedUrl,
+      ark: extractArkFromText(resolvedUrl) ?? extractArkFromText(about),
       notes,
       modified,
     });
@@ -1087,6 +1278,110 @@ function inferCollectionTitle(
   return null;
 }
 
+function extractCollectionIdFromSourceDescriptions(
+  sourceDescs: readonly Record<string, unknown>[]
+): string | null {
+  for (const sd of sourceDescs) {
+    const about = readNonEmptyString(sd['about']);
+    const aboutMatch = about ? /collections\/(\d+)/i.exec(about) : null;
+    if (aboutMatch?.[1]) {
+      return aboutMatch[1];
+    }
+    const comp = readRecord(sd['componentOf']);
+    const compDesc = comp ? readNonEmptyString(comp['description']) : null;
+    const compDescMatch = compDesc ? /collections\/(\d+)/i.exec(compDesc) : null;
+    if (compDescMatch?.[1]) {
+      return compDescMatch[1];
+    }
+    const compDescId = comp ? readNonEmptyString(comp['descriptionId']) : null;
+    const compIdUrlMatch = compDescId ? /collections\/(\d+)/i.exec(compDescId) : null;
+    if (compIdUrlMatch?.[1]) {
+      return compIdUrlMatch[1];
+    }
+  }
+  for (const sd of sourceDescs) {
+    const comp = readRecord(sd['componentOf']);
+    const compDescId = comp ? readNonEmptyString(comp['descriptionId']) : null;
+    const descIdMatch = compDescId ? /^#?sd_c_(\d+)$/i.exec(compDescId) : null;
+    if (descIdMatch?.[1]) {
+      return descIdMatch[1];
+    }
+    const compDesc = comp ? readNonEmptyString(comp['description']) : null;
+    const descMatch = compDesc ? /^#?sd_c_(\d+)$/i.exec(compDesc) : null;
+    if (descMatch?.[1]) {
+      return descMatch[1];
+    }
+    const resType = (readNonEmptyString(sd['resourceType']) ?? '').toLowerCase();
+    const sdId = readNonEmptyString(sd['id']);
+    if (resType.includes('collection') && sdId) {
+      const sdIdMatch = /^sd_c_(\d+)$/i.exec(sdId);
+      if (sdIdMatch?.[1]) {
+        return sdIdMatch[1];
+      }
+    }
+  }
+  return null;
+}
+
+function buildTreeSearchSnippet(
+  primary: Record<string, unknown> | undefined,
+  birth: { readonly date: string | null; readonly place: string | null },
+  death: { readonly date: string | null; readonly place: string | null },
+  title: string | null,
+  citation: string | null
+): string | null {
+  const display = primary ? readRecord(primary['display']) : null;
+  const lifespan = display ? readNonEmptyString(display['lifespan']) : null;
+  const parts: string[] = [];
+  if (lifespan) {
+    parts.push(lifespan);
+  }
+  if (birth.date || birth.place) {
+    parts.push(`b. ${[birth.date, birth.place].filter(Boolean).join(', ')}`);
+  }
+  if (death.date || death.place) {
+    parts.push(`d. ${[death.date, death.place].filter(Boolean).join(', ')}`);
+  }
+  if (parts.length > 0) {
+    const summary = parts.join(' | ');
+    if (summary !== title) {
+      return summary;
+    }
+  }
+  if (citation && citation !== title) {
+    return citation;
+  }
+  return null;
+}
+
+function extractTreePidFromSearchHit(
+  rawEntryId: string | null,
+  primary: Record<string, unknown> | undefined,
+  linkHref: string | null,
+  ark: string | null
+): string | null {
+  if (rawEntryId && PID_RE.test(rawEntryId.toUpperCase())) {
+    return rawEntryId.toUpperCase();
+  }
+  const primaryId = primary ? readNonEmptyString(primary['id']) : null;
+  if (primaryId && PID_RE.test(primaryId.toUpperCase())) {
+    return primaryId.toUpperCase();
+  }
+  if (linkHref) {
+    const urlMatch = TREE_PERSON_URL_PID_RE.exec(linkHref);
+    if (urlMatch?.[1]) {
+      return urlMatch[1].toUpperCase();
+    }
+  }
+  if (ark) {
+    const arkPidMatch = /ark:\/61903\/4:1:([A-Za-z0-9]{4}-[A-Za-z0-9]{3})$/i.exec(ark);
+    if (arkPidMatch?.[1]) {
+      return arkPidMatch[1].toUpperCase();
+    }
+  }
+  return null;
+}
+
 export function normalizeSearchResponse(
   payload: unknown,
   params: FsSearchParams,
@@ -1104,11 +1399,24 @@ export function normalizeSearchResponse(
     const content = readRecord(entry['content']);
     const gedcomx = content ? readRecord(content['gedcomx']) : null;
     const persons = gedcomx ? readRecordArray(gedcomx['persons']) : [];
-    const primary = persons.find((p) => p['principal'] === true) ?? persons[0];
+    const rawEntryId = readNonEmptyString(entry['id']);
+    const entryPersonaArk =
+      rawEntryId && params.scope === 'records'
+        ? (PERSONA_ARK_RE.exec(rawEntryId)?.[1] ??
+          (/^[A-Za-z0-9._-]+$/.test(rawEntryId) ? `ark:/61903/1:1:${rawEntryId}` : null))
+        : null;
+
+    const matchedByArk = entryPersonaArk
+      ? persons.find((p) =>
+          extractPersistentIdentifiers(p).some((id) =>
+            id.toLowerCase().includes(entryPersonaArk.toLowerCase())
+          )
+        )
+      : undefined;
+    const primary = matchedByArk ?? persons.find((p) => p['principal'] === true) ?? persons[0];
     const facts = primary ? extractFacts(primary) : [];
     const birth = primary ? extractVital(primary, facts, 'birth') : { date: null, place: null };
     const death = primary ? extractVital(primary, facts, 'death') : { date: null, place: null };
-    const rawEntryId = readNonEmptyString(entry['id']);
     const entryId =
       rawEntryId ?? (primary ? readNonEmptyString(primary['id']) : null) ?? `hit-${hits.length + 1}`;
     const links = readRecord(entry['links']);
@@ -1118,7 +1426,7 @@ export function normalizeSearchResponse(
     const confidence = readFiniteNumber(entry['confidence']);
 
     const sourceDescs = gedcomx ? readRecordArray(gedcomx['sourceDescriptions']) : [];
-    let collectionId: string | null = null;
+    const collectionId = extractCollectionIdFromSourceDescriptions(sourceDescs);
     let sdTitle: string | null = null;
     let rawCitation: string | null = null;
     const persistentIds: string[] = [];
@@ -1131,45 +1439,49 @@ export function normalizeSearchResponse(
         rawCitation = readLocalizedText(sd['citations']);
       }
       persistentIds.push(...extractPersistentIdentifiers(sd));
-      if (!collectionId) {
-        const comp = readRecord(sd['componentOf']);
-        const compDesc = comp ? readNonEmptyString(comp['description']) : null;
-        const colMatch = /collections\/(\d+)/.exec(compDesc ?? '');
-        if (colMatch?.[1]) {
-          collectionId = colMatch[1];
-        }
-      }
     }
 
     const title = readNonEmptyString(entry['title']) ?? sdTitle;
     const citation = cleanCitationText(rawCitation);
     const collectionTitle = inferCollectionTitle(sourceDescs, title, citation);
     const gedcomxId = gedcomx ? readNonEmptyString(gedcomx['id']) : null;
+    const primaryPersistentIds = primary ? extractPersistentIdentifiers(primary) : [];
 
-    const arkSearchCorpus = [entryId, linkHref ?? '', citation ?? '', gedcomxId ?? '', ...persistentIds].join(
-      ' '
-    );
-    const personaArkMatch = /(ark:\/61903\/1:1:[A-Za-z0-9._-]+)/.exec(arkSearchCorpus);
-    const anyArkMatch = /(ark:\/61903\/[0-9]+:[0-9]+:[A-Za-z0-9._-]+)/.exec(arkSearchCorpus);
+    const arkSearchCorpus = [
+      ...primaryPersistentIds,
+      rawEntryId ?? '',
+      linkHref ?? '',
+      citation ?? '',
+      gedcomxId ?? '',
+      ...persistentIds,
+    ].join(' ');
+    const personaArkMatch = PERSONA_ARK_RE.exec(arkSearchCorpus);
+    const anyArkMatch = ANY_ARK_RE.exec(arkSearchCorpus);
 
-    let arkUrl: string | null = null;
+    let canonicalArk: string | null = null;
+    let resolvedUrl: string | null = null;
+
     if (params.scope === 'records') {
-      if (personaArkMatch?.[1]) {
-        arkUrl = `${webOrigin}/${personaArkMatch[1]}`;
-      } else if (rawEntryId && /^[A-Za-z0-9._-]+$/.test(rawEntryId)) {
-        arkUrl = `${webOrigin}/ark:/61903/1:1:${rawEntryId}`;
-      } else if (anyArkMatch?.[1]) {
-        arkUrl = `${webOrigin}/${anyArkMatch[1]}`;
+      canonicalArk = entryPersonaArk ?? personaArkMatch?.[1] ?? anyArkMatch?.[1] ?? null;
+      resolvedUrl = canonicalArk ? `${webOrigin}/${canonicalArk}` : linkHref;
+    } else {
+      canonicalArk = anyArkMatch?.[1] ?? null;
+      const treePid = extractTreePidFromSearchHit(rawEntryId, primary, linkHref, canonicalArk);
+      if (treePid) {
+        resolvedUrl = buildPersonWebUrl(env, treePid);
+      } else if (linkHref && !/\/platform\//i.test(linkHref)) {
+        resolvedUrl = linkHref;
+      } else if (canonicalArk) {
+        resolvedUrl = `${webOrigin}/${canonicalArk}`;
+      } else {
+        resolvedUrl = linkHref;
       }
-    } else if (anyArkMatch?.[1]) {
-      arkUrl = `${webOrigin}/${anyArkMatch[1]}`;
     }
 
-    const resolvedUrl =
-      linkHref ??
-      (params.scope === 'tree' && PID_RE.test(entryId.toUpperCase())
-        ? buildPersonWebUrl(env, entryId.toUpperCase())
-        : arkUrl);
+    const snippet =
+      params.scope === 'tree'
+        ? buildTreeSearchSnippet(primary, birth, death, title, citation)
+        : (title ?? citation);
 
     hits.push({
       id: entryId,
@@ -1186,9 +1498,9 @@ export function normalizeSearchResponse(
       death_place: death.place,
       collection_id: collectionId,
       collection_title: collectionTitle,
-      ark: arkUrl,
+      ark: canonicalArk,
       url: resolvedUrl,
-      snippet: title ?? citation,
+      snippet,
     });
   }
 
@@ -1235,6 +1547,13 @@ export function normalizeRecordResponse(
     throw new FamilySearchError('NOT_FOUND', `FamilySearch record ${ark} returned empty JSON.`);
   }
 
+  let webOrigin = FAMILYSEARCH_ENDPOINTS.production.webOrigin;
+  try {
+    webOrigin = new URL(canonicalUrl).origin;
+  } catch {
+    webOrigin = FAMILYSEARCH_ENDPOINTS.production.webOrigin;
+  }
+
   const descriptions = readRecordArray(root['sourceDescriptions']);
   const descById = new Map<string, Record<string, unknown>>();
   for (const desc of descriptions) {
@@ -1250,10 +1569,13 @@ export function normalizeRecordResponse(
 
   let title: string | null = primaryDesc ? readLocalizedText(primaryDesc['titles']) : null;
   let rawCitation: string | null = primaryDesc ? readLocalizedText(primaryDesc['citations']) : null;
-  let collectionId: string | null = null;
+  const collectionId = extractCollectionIdFromSourceDescriptions(descriptions);
   let collectionTitle: string | null = null;
   let recordArk: string | null = null;
+  let imageArk: string | null = null;
   let imageUrl: string | null = null;
+  let fallbackImageUrl: string | null = null;
+  const personArkByRefId = new Map<string, string>();
 
   for (const desc of descriptions) {
     if (!title) {
@@ -1265,28 +1587,27 @@ export function normalizeRecordResponse(
 
     const resType = (readNonEmptyString(desc['resourceType']) ?? '').toLowerCase();
     const descAbout = readNonEmptyString(desc['about']);
+    const persistentIds = extractPersistentIdentifiers(desc);
+
     if (!collectionTitle && resType.includes('collection')) {
       collectionTitle = readLocalizedText(desc['titles']);
     }
-    if (!collectionId && descAbout) {
-      const aboutColMatch = /collections\/(\d+)/.exec(descAbout);
-      if (aboutColMatch?.[1]) {
-        collectionId = aboutColMatch[1];
+
+    if (descAbout?.startsWith('#')) {
+      const refId = descAbout.slice(1);
+      if (refId && !personArkByRefId.has(refId)) {
+        const personaCandidate = persistentIds
+          .map((item) => PERSONA_ARK_RE.exec(item)?.[1] ?? ANY_ARK_RE.exec(item)?.[1] ?? null)
+          .find((item): item is string => item !== null);
+        if (personaCandidate) {
+          personArkByRefId.set(refId, personaCandidate);
+        }
       }
     }
 
-    const comp = readRecord(desc['componentOf']);
-    const compRef = comp ? readNonEmptyString(comp['description']) : null;
-    const colMatch = /collections\/(\d+)/.exec(compRef ?? '');
-    if (colMatch?.[1] && !collectionId) {
-      collectionId = colMatch[1];
-    }
-
     if (!recordArk) {
-      const about = readNonEmptyString(desc['about']);
-      const candidates = [about ?? '', ...extractPersistentIdentifiers(desc)];
-      for (const candidate of candidates) {
-        const recMatch = /(ark:\/61903\/1:2:[A-Za-z0-9._-]+)/.exec(candidate);
+      for (const candidate of [descAbout ?? '', ...persistentIds]) {
+        const recMatch = RECORD_ARK_RE.exec(candidate);
         if (recMatch?.[1]) {
           recordArk = recMatch[1];
           break;
@@ -1297,9 +1618,29 @@ export function normalizeRecordResponse(
     const links = readRecord(desc['links']);
     const imgLink = links ? (readRecord(links['image']) ?? readRecord(links['digital-artifact'])) : null;
     const imgHref = imgLink ? readNonEmptyString(imgLink['href']) : null;
-    if (imgHref && !imageUrl) {
-      imageUrl = imgHref;
+
+    if (!imageArk) {
+      const isDigitalArtifact = resType.endsWith('/digitalartifact') || resType === 'digitalartifact';
+      const imageCandidates = [descAbout ?? '', ...persistentIds, imgHref ?? ''];
+      for (const candidate of imageCandidates) {
+        const imgArkMatch = IMAGE_ARK_RE.exec(candidate);
+        if (imgArkMatch?.[1]) {
+          imageArk = imgArkMatch[1];
+          imageUrl = `${webOrigin}/${imageArk}`;
+          break;
+        }
+      }
+      if (!imageArk && isDigitalArtifact && descAbout && /^https?:\/\//i.test(descAbout) && !imageUrl) {
+        imageUrl = descAbout;
+      }
     }
+    if (imgHref && !fallbackImageUrl) {
+      fallbackImageUrl = imgHref;
+    }
+  }
+
+  if (!imageUrl && fallbackImageUrl) {
+    imageUrl = fallbackImageUrl;
   }
 
   const citation = cleanCitationText(rawCitation);
@@ -1312,12 +1653,21 @@ export function normalizeRecordResponse(
   let principal: FsRecordPerson | null = null;
   for (const rawPerson of readRecordArray(root['persons'])) {
     const id = readNonEmptyString(rawPerson['id']) ?? `p-${persons.length + 1}`;
+    const personPersistentIds = extractPersistentIdentifiers(rawPerson);
+    const personArk =
+      personPersistentIds
+        .map((item) => PERSONA_ARK_RE.exec(item)?.[1] ?? ANY_ARK_RE.exec(item)?.[1] ?? null)
+        .find((item): item is string => item !== null) ??
+      personArkByRefId.get(id) ??
+      null;
     const person: FsRecordPerson = {
       id,
+      ark: personArk,
       name: extractPersonName(rawPerson),
       role: rawPerson['principal'] === true ? 'principal' : null,
       gender: extractPersonGender(rawPerson),
       facts: extractFacts(rawPerson),
+      indexed_fields: extractIndexedFields(rawPerson['fields']),
     };
     persons.push(person);
     personNameById.set(id, person.name);
@@ -1329,18 +1679,56 @@ export function normalizeRecordResponse(
     principal = persons[0] ?? null;
   }
 
+  const primaryDescAbout = primaryDesc ? readNonEmptyString(primaryDesc['about']) : null;
+  const primaryDescTargetId = primaryDescAbout?.startsWith('#') ? primaryDescAbout.slice(1) : null;
+  const rootDescTargetId = rootDescId && rootDescId.startsWith('sd_') ? rootDescId.slice(3) : null;
+  const queriedPerson =
+    persons.find((p) => p.ark !== null && p.ark.toLowerCase() === ark.toLowerCase()) ??
+    (primaryDescTargetId ? persons.find((p) => p.id === primaryDescTargetId) : undefined) ??
+    (rootDescTargetId ? persons.find((p) => p.id === rootDescTargetId) : undefined) ??
+    null;
+
   const relationships: FsRecordRelationship[] = [];
+  const relationshipFacts: FsRecordRelationshipFact[] = [];
   for (const rawRel of readRecordArray(root['relationships'])) {
     const rawType = readNonEmptyString(rawRel['type']) ?? 'Relationship';
+    const relType = shortFactType(rawType);
     const person1Id = extractRecordPersonRefId(rawRel['person1']);
     const person2Id = extractRecordPersonRefId(rawRel['person2']);
+    const person1Name = person1Id ? (personNameById.get(person1Id) ?? null) : null;
+    const person2Name = person2Id ? (personNameById.get(person2Id) ?? null) : null;
+    const relFacts = extractFacts(rawRel);
     relationships.push({
-      type: shortFactType(rawType),
+      type: relType,
       person1_id: person1Id,
-      person1_name: person1Id ? (personNameById.get(person1Id) ?? null) : null,
+      person1_name: person1Name,
       person2_id: person2Id,
-      person2_name: person2Id ? (personNameById.get(person2Id) ?? null) : null,
+      person2_name: person2Name,
+      facts: relFacts,
     });
+    for (const fact of relFacts) {
+      relationshipFacts.push({
+        ...fact,
+        relationship_type: relType,
+        person1_id: person1Id,
+        person1_name: person1Name,
+        person2_id: person2Id,
+        person2_name: person2Name,
+      });
+    }
+  }
+
+  const recordFields = extractIndexedFields(root['fields']);
+  for (const desc of descriptions) {
+    const resType = (readNonEmptyString(desc['resourceType']) ?? '').toLowerCase();
+    if (resType.includes('record') && Array.isArray(desc['fields'])) {
+      const descFields = extractIndexedFields(desc['fields']);
+      for (const [key, value] of Object.entries(descFields)) {
+        if (!(key in recordFields)) {
+          recordFields[key] = value;
+        }
+      }
+    }
   }
 
   return {
@@ -1352,8 +1740,12 @@ export function normalizeRecordResponse(
     collection_title: collectionTitle,
     citation,
     principal,
+    queried_person: queriedPerson,
     persons,
     relationships,
+    relationship_facts: relationshipFacts,
+    record_fields: recordFields,
+    image_ark: imageArk,
     image_url: imageUrl,
     url: canonicalUrl,
     transport,
@@ -1469,10 +1861,13 @@ export function normalizeCatalogResponse(
     };
   }
 
+  const hasQuery = Boolean(
+    params.query?.trim() || params.place?.trim() || params.surname?.trim() || params.author?.trim()
+  );
+
   const searchHits = root ? readRecordArray(root['searchHits']) : [];
   if (searchHits.length > 0 || (root && typeof root['totalHits'] === 'number')) {
-    const total = readFiniteNumber(root?.['totalHits']) ?? searchHits.length;
-    const items: FsCatalogItem[] = searchHits.slice(0, params.limit).map((hit, idx) => {
+    const mappedItems: FsCatalogItem[] = searchHits.map((hit, idx) => {
       const metadataHit = readRecord(hit['metadataHit']) ?? hit;
       const metadata = readRecord(metadataHit['metadata']) ?? metadataHit;
       const score = readFiniteNumber(metadataHit['score'] ?? hit['score']);
@@ -1502,12 +1897,20 @@ export function normalizeCatalogResponse(
       };
     });
 
+    const hadZeroScoreNoise = hasQuery && mappedItems.some((item) => item.score !== null && item.score <= 0);
+    const filteredItems = hadZeroScoreNoise
+      ? mappedItems.filter((item) => item.score === null || item.score > 0)
+      : mappedItems;
+    const total = hadZeroScoreNoise
+      ? filteredItems.length
+      : (readFiniteNumber(root?.['totalHits']) ?? filteredItems.length);
+
     return {
       ok: true,
       mode: 'catalog',
       query_summary: querySummary,
       total,
-      items,
+      items: filteredItems.slice(0, params.limit),
       web_url: buildCatalogWebUrl(env, params),
       transport,
     };
@@ -1517,8 +1920,7 @@ export function normalizeCatalogResponse(
     ? readRecordArray(root['entries'] ?? root['items'] ?? root['hits'] ?? root['results'] ?? root['docs'])
     : [];
   const totalRaw = root?.['total'] ?? root?.['results'] ?? root?.['count'];
-  const total = typeof totalRaw === 'number' && Number.isFinite(totalRaw) ? totalRaw : rawEntries.length;
-  const items: FsCatalogItem[] = rawEntries.slice(0, params.limit).map((entry, idx) => {
+  const mappedFallback: FsCatalogItem[] = rawEntries.map((entry, idx) => {
     const id = readNonEmptyString(entry['id']) ?? readNonEmptyString(entry['titleno']) ?? `cat-${idx + 1}`;
     const title = readLocalizedText(entry['title']) ?? '(untitled catalog entry)';
     const author = readLocalizedText(entry['author']);
@@ -1542,13 +1944,22 @@ export function normalizeCatalogResponse(
       score: readFiniteNumber(entry['score']),
     };
   });
+  const fallbackZeroNoise = hasQuery && mappedFallback.some((item) => item.score !== null && item.score <= 0);
+  const filteredFallback = fallbackZeroNoise
+    ? mappedFallback.filter((item) => item.score === null || item.score > 0)
+    : mappedFallback;
+  const total = fallbackZeroNoise
+    ? filteredFallback.length
+    : typeof totalRaw === 'number' && Number.isFinite(totalRaw)
+      ? totalRaw
+      : filteredFallback.length;
 
   return {
     ok: true,
     mode: 'catalog',
     query_summary: querySummary,
     total,
-    items,
+    items: filteredFallback.slice(0, params.limit),
     web_url: buildCatalogWebUrl(env, params),
     transport,
   };
@@ -1915,11 +2326,13 @@ export function normalizeServiceSourcesResponse(
         ? new Date(modifiedRaw).toISOString()
         : readNonEmptyString(modifiedRaw);
 
+    const resolvedUrl = rawUrl && /^https?:\/\//i.test(rawUrl) ? rawUrl : null;
     items.push({
       id,
       title,
       citation,
-      url: rawUrl && /^https?:\/\//i.test(rawUrl) ? rawUrl : null,
+      url: resolvedUrl,
+      ark: extractArkFromText(resolvedUrl) ?? extractArkFromText(rawUrl),
       notes,
       modified,
     });

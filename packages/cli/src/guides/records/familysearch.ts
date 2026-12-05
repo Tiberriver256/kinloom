@@ -79,23 +79,24 @@ kinloom familysearch download 98765432 --out ./research/scans/mercer-portrait.jp
 kinloom familysearch disconnect --json
 \`\`\`
 
-- \`ancestry\` requests \`personDetails=true\` for birth and death vitals and excludes non-numeric spouse entries (such as \`1-S\`).
+- \`dossier\` and \`ancestry\` treat \`--generations <N>\` as ancestor generations above the root person (for example, \`--generations 3\` returns the root person plus 3 ancestor generations, up to Ahnentafel \`1..15\`), request \`personDetails=true\` for birth and death vitals, and exclude non-numeric spouse entries (such as \`1-S\`).
+- \`sources\` and \`dossier.sources.sources[]\` expose normalized \`ark\` (\`ark:/61903/...\` when extractable from \`url\`, else \`null\`) alongside \`url\`.
 - \`memories\` and \`dossier\` expose \`artifact_url\`, \`thumbnail_url\`, \`width\`, \`height\`, \`size\`, and \`filename\`, and treat HTTP \`204\` as an empty list.
 - \`download\` accepts a memory ID, memory ARK (\`ark:/61903/...\`), \`/platform/memories/memories/<id>\` URL, or allowlisted storage URL. Cross-origin binary downloads use direct Node HTTPS without forwarding \`Authorization: Bearer\`, and HTTP \`204\`, 0-byte, JSON, or HTML responses fail without creating the output file.
 
 ### Search historical records, Tree, Catalog, and Research Wiki
 
 \`\`\`bash
-kinloom familysearch search --scope records --given Alden --surname Mercer --birth-place "Michigan" --birth-year 1880-1885 --limit 10 --offset 0 --json
+kinloom familysearch search --scope records --given Alden --surname Mercer --place "Illinois" --residence-place "Springfield, Illinois" --birth-year 1880-1885 --exact --limit 10 --offset 0 --json
 kinloom familysearch search --scope tree --name "Clara Vance" --birth-year 1895 --death-place "Ohio" --json
 kinloom familysearch record ark:/61903/1:1:ABCD-1234 --json
-kinloom familysearch catalog --place "Kent County, Michigan" --limit 10 --json
-kinloom familysearch catalog --wiki --query "Michigan Vital Records" --limit 5 --json
+kinloom familysearch catalog --place "Springfield, Illinois" --surname "Smith" --limit 10 --json
+kinloom familysearch catalog --wiki --query "Illinois Vital Records" --limit 5 --json
 \`\`\`
 
-- \`search\` uses structured \`q.*\` parameters against \`/service/search/hr/v2/personas\` (\`--scope records\`) and \`/platform/tree/search\` (\`--scope tree\`), splits \`--name\` or \`--query\` when \`--given\`/\`--surname\` are omitted, and supports single years (\`1890\`) or ranges (\`1880-1900\`).
-- \`record\` resolves \`ark:/61903/1:1:<ID>\` through \`/platform/records/personas/<ID>\` and returns the \`principal\` persona, household \`persons\`, \`relationships\`, \`record_ark\`, decoded custom fact types, and plain-text citations with HTML tags removed.
-- \`catalog\` parses Catalog v2 \`searchHits\` and \`totalHits\`, exposing canonical catalog URLs, \`repositories\`, and \`score\`.
+- \`search\` sends structured \`q.*\` parameters to \`/service/search/hr/v2/personas\` (\`--scope records\`) and \`/platform/tree/search\` (\`--scope tree\`), supports \`--place\` (\`q.anyPlace\`), \`--residence-place\` (\`q.residenceLikePlace\`), and \`--exact\` (\`.exact=on\`), splits \`--name\` or \`--query\` when \`--given\`/\`--surname\` are omitted, and accepts single years (\`1890\`) or ranges (\`1880-1900\`). Record hits derive canonical \`ark\` (\`ark:/61903/1:1:<ID>\`) and \`url\` from the matched persona \`entry.id\` and extract \`collection_id\` from \`sd_c_<ID>\` or collection URLs. Tree hits emit human \`/tree/person/details/<PID>\` URLs with vital snippets distinct from \`title\`.
+- \`record\` resolves \`ark:/61903/1:1:<ID>\` through \`/platform/records/personas/<ID>\` and returns \`principal\`, \`queried_person\`, household \`persons\` (each with \`ark\` and \`indexed_fields\`), \`relationships\` (including \`facts\`), top-level \`relationship_facts\`, \`record_fields\` (with SSN and internal metadata keys stripped), \`record_ark\`, \`image_ark\`, \`image_url\`, decoded custom fact types, and plain-text citations with HTML tags removed.
+- \`catalog\` routes \`--place\`, \`--surname\`, and \`--query\` to \`q.keywords\` on Catalog v2, parses \`searchHits\` and \`totalHits\`, filters \`score === 0\` fallback noise when a query is supplied, and exposes canonical catalog URLs, \`repositories\`, and \`score\`.
 
 ## Zero anti-bot bypass policy
 

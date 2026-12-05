@@ -11,6 +11,7 @@ import {
   assertAllowedFamilySearchUrl,
   assertValidBinaryDownloadResponse,
   buildAuthorizationUrl,
+  buildCatalogRequestUrl,
   buildCatalogWebUrl,
   buildGedcomXSearchQuery,
   buildRecordRequestUrl,
@@ -958,7 +959,7 @@ describe('all 11 subcommands via OAuth REST transport', () => {
       hits: Array<{ ark: string; collection_id: string }>;
     };
     expect(searchJson.total).toBe(1);
-    expect(searchJson.hits[0]!.ark).toBe('https://www.familysearch.org/ark:/61903/1:1:ABCD-1234');
+    expect(searchJson.hits[0]!.ark).toBe('ark:/61903/1:1:ABCD-1234');
     expect(searchJson.hits[0]!.collection_id).toBe('1325221');
 
     // 8. record
@@ -3716,6 +3717,7 @@ describe('in-page fssessionid Bearer attachment and /service/* cookie fallback',
         title: 'City Directory',
         citation: null,
         url: null,
+        ark: null,
         notes: [],
         modified: null,
       },
@@ -4461,7 +4463,7 @@ describe('Dogfood #1 production endpoint fixes & data-hygiene regressions', () =
       hits: [
         {
           id: 'ABCD-1234',
-          ark: 'https://www.familysearch.org/ark:/61903/1:1:ABCD-1234',
+          ark: 'ark:/61903/1:1:ABCD-1234',
           url: 'https://www.familysearch.org/ark:/61903/1:1:ABCD-1234',
           title: 'Entry for John Smith, "United States Census, 1900"',
           citation:
@@ -4521,7 +4523,7 @@ describe('Dogfood #1 production endpoint fixes & data-hygiene regressions', () =
           name: 'John Smith',
           birth: { date: '1888', place: 'Springfield, Illinois' },
           death: { date: '1962', place: 'Springfield, Illinois' },
-          ark: 'https://www.familysearch.org/ark:/61903/4:1:TEST-123',
+          ark: 'ark:/61903/4:1:TEST-123',
           url: 'https://www.familysearch.org/tree/person/details/TEST-123',
         },
       ],
@@ -4567,9 +4569,9 @@ describe('Dogfood #1 production endpoint fixes & data-hygiene regressions', () =
       searchHits: [
         {
           metadataHit: {
-            score: 0,
+            score: 8121,
             metadata: {
-              title: [{ value: 'v. 7 (1916)', lang: 'en-US' }],
+              title: [{ value: 'Sangamon County Deeds, 1850-1916', lang: 'en-US' }],
               identifier: { value: 'https://www.familysearch.org/service/search/catalog/item/koha:810076' },
               repositoryCalls: [{ title: 'FamilySearch Library' }, { title: 'Springfield Archives' }],
               coverage: [{ spatial: { original: 'Springfield, Illinois' }, temporal: {} }],
@@ -4579,7 +4581,7 @@ describe('Dogfood #1 production endpoint fixes & data-hygiene regressions', () =
       ],
       facets: [],
       offset: 0,
-      totalHits: 2049912,
+      totalHits: 12,
     };
 
     const result = normalizeCatalogResponse(
@@ -4591,16 +4593,16 @@ describe('Dogfood #1 production endpoint fixes & data-hygiene regressions', () =
     expect(result).toMatchObject({
       ok: true,
       mode: 'catalog',
-      total: 2049912,
+      total: 12,
       items: [
         {
           id: '810076',
           kind: 'catalog',
-          title: 'v. 7 (1916)',
+          title: 'Sangamon County Deeds, 1850-1916',
           place: 'Springfield, Illinois',
           url: 'https://www.familysearch.org/search/catalog/810076',
           repositories: ['FamilySearch Library', 'Springfield Archives'],
-          score: 0,
+          score: 8121,
         },
       ],
     });
@@ -5062,8 +5064,16 @@ describe('Dogfood #1 production endpoint fixes & data-hygiene regressions', () =
         person1_name: 'John Smith',
         person2_id: 'p2',
         person2_name: 'Jane Doe',
+        facts: [],
       },
-      { type: 'ParentChild', person1_id: null, person1_name: null, person2_id: null, person2_name: null },
+      {
+        type: 'ParentChild',
+        person1_id: null,
+        person1_name: null,
+        person2_id: null,
+        person2_name: null,
+        facts: [],
+      },
     ]);
 
     // Search hit with non-1:1 ARK fallback & tree scope without ARK
@@ -5093,7 +5103,8 @@ describe('Dogfood #1 production endpoint fixes & data-hygiene regressions', () =
       'browser'
     );
     expect(searchEdge.hits[0]).toMatchObject({
-      ark: 'https://www.familysearch.org/ark:/61903/1:2:REC-77',
+      ark: 'ark:/61903/1:2:REC-77',
+      url: 'https://www.familysearch.org/ark:/61903/1:2:REC-77',
       collection_title: 'Vital Records Index',
     });
 
@@ -5207,5 +5218,980 @@ describe('Dogfood #1 production endpoint fixes & data-hygiene regressions', () =
     const empty200Cap = makeTestContext({ env: browserEnv });
     expect((await browserEdgeHandler(['sources', 'TEST-123', '--json'], empty200Cap.ctx)).exitCode).toBe(0);
     expect(JSON.parse(empty200Cap.stdout.join('\n'))).toMatchObject({ total: 0, sources: [] });
+  });
+});
+
+describe('Dogfood #2 live defect fixes & invariants', () => {
+  it('routes catalog --place, --surname, and --query to q.keywords (never q.any/q.place/q.surname) and filters score === 0 noise', async () => {
+    const tmpDir = makeTempDir('kinloom-fs-df2-cat-');
+    const placeUrl = new URL(
+      buildCatalogRequestUrl({ place: 'Springfield County Illinois', wiki: false, limit: 5 }, 'production')
+    );
+    expect(placeUrl.pathname).toBe('/service/search/catalog/v2/search');
+    expect(placeUrl.searchParams.get('q.keywords')).toBe('Springfield County Illinois');
+    expect(placeUrl.searchParams.has('q.place')).toBe(false);
+    expect(placeUrl.searchParams.has('q.any')).toBe(false);
+    expect(placeUrl.searchParams.has('q.surname')).toBe(false);
+
+    const combinedUrl = new URL(
+      buildCatalogRequestUrl(
+        {
+          query: 'deeds',
+          place: 'Springfield, Illinois',
+          surname: 'Smith',
+          author: 'County Clerk',
+          wiki: false,
+          limit: 10,
+        },
+        'production'
+      )
+    );
+    expect(combinedUrl.searchParams.get('q.keywords')).toBe('deeds Springfield, Illinois Smith');
+    expect(combinedUrl.searchParams.get('q.author')).toBe('County Clerk');
+    expect(combinedUrl.searchParams.has('q.any')).toBe(false);
+    expect(combinedUrl.searchParams.has('q.place')).toBe(false);
+    expect(combinedUrl.searchParams.has('q.surname')).toBe(false);
+
+    // Unfiltered score: 0 dump returns empty items and total: 0 when query was supplied
+    const zeroDump = normalizeCatalogResponse(
+      {
+        totalHits: 2049912,
+        searchHits: [
+          {
+            metadataHit: {
+              score: 0,
+              metadata: {
+                title: [{ value: 'v. 7 (1916)' }],
+                identifier: { value: 'https://www.familysearch.org/service/search/catalog/item/koha:1001' },
+              },
+            },
+          },
+          {
+            metadataHit: {
+              score: 0,
+              metadata: {
+                title: [{ value: 'v. 8 (1917)' }],
+                identifier: { value: 'https://www.familysearch.org/service/search/catalog/item/koha:1002' },
+              },
+            },
+          },
+        ],
+      },
+      { place: 'Springfield, Illinois', wiki: false, limit: 5 },
+      'production',
+      'browser'
+    );
+    expect(zeroDump.items).toEqual([]);
+    expect(zeroDump.total).toBe(0);
+
+    // Mixed positive-score and zero-score hits keep only scored matches and report true count
+    const mixedResult = normalizeCatalogResponse(
+      {
+        totalHits: 2049912,
+        searchHits: [
+          {
+            metadataHit: {
+              score: 8121,
+              metadata: {
+                title: [{ value: 'Springfield County Deed Index' }],
+                identifier: { value: 'https://www.familysearch.org/service/search/catalog/item/koha:2001' },
+              },
+            },
+          },
+          {
+            metadataHit: {
+              score: 101,
+              metadata: {
+                title: [{ value: 'Smith Family Genealogy' }],
+                identifier: { value: 'https://www.familysearch.org/service/search/catalog/item/koha:2002' },
+              },
+            },
+          },
+          {
+            metadataHit: {
+              score: 0,
+              metadata: {
+                title: [{ value: 'v. 7 (1916)' }],
+                identifier: { value: 'https://www.familysearch.org/service/search/catalog/item/koha:1001' },
+              },
+            },
+          },
+        ],
+      },
+      { place: 'Springfield County Illinois', surname: 'Smith', wiki: false, limit: 5 },
+      'production',
+      'browser'
+    );
+    expect(mixedResult.total).toBe(2);
+    expect(mixedResult.items.map((item) => [item.id, item.score])).toEqual([
+      ['2001', 8121],
+      ['2002', 101],
+    ]);
+
+    // Fallback entries branch also filters score === 0 noise
+    const fallbackNoise = normalizeCatalogResponse(
+      {
+        total: 999,
+        entries: [
+          { id: 'f-1', title: 'Matched Index', score: 42 },
+          { id: 'f-2', title: 'Noise Entry', score: 0 },
+        ],
+      },
+      { query: 'deeds', wiki: false, limit: 5 },
+      'production',
+      'public'
+    );
+    expect(fallbackNoise.total).toBe(1);
+    expect(fallbackNoise.items.map((item) => item.id)).toEqual(['f-1']);
+
+    // End-to-end CLI catalog --query sends q.keywords (never q.any HTTP 400)
+    const seenUrls: string[] = [];
+    const cap = makeTestContext({
+      env: { KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir },
+      fetchHandler: (url) => {
+        seenUrls.push(url);
+        return new Response(
+          JSON.stringify({
+            totalHits: 2049912,
+            searchHits: [
+              {
+                metadataHit: {
+                  score: 512,
+                  metadata: {
+                    title: [{ value: 'Springfield Cemetery Records' }],
+                    identifier: {
+                      value: 'https://www.familysearch.org/service/search/catalog/item/koha:3001',
+                    },
+                  },
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      },
+    });
+    const res = await runFamilySearchCommand(
+      ['catalog', '--query', 'cemetery', '--place', 'Springfield', '--surname', 'Smith', '--json'],
+      cap.ctx
+    );
+    expect(res.exitCode, cap.stderr.join('\n')).toBe(0);
+    const reqUrl = new URL(seenUrls[0]!);
+    expect(reqUrl.searchParams.get('q.keywords')).toBe('cemetery Springfield Smith');
+    expect(reqUrl.searchParams.has('q.any')).toBe(false);
+    expect(reqUrl.searchParams.has('q.place')).toBe(false);
+    expect(reqUrl.searchParams.has('q.surname')).toBe(false);
+  });
+
+  it('extracts record relationships[].facts, top-level relationship_facts, date/place fields fallback, DigitalArtifact image_ark/image_url, indexed/record fields without SSNs, and queried_person vs principal', async () => {
+    const tmpDir = makeTempDir('kinloom-fs-df2-record-');
+    const liveLikeRecordPayload = {
+      description: '#sd_p_child',
+      fields: [
+        {
+          type: 'http://familysearch.org/types/fields/ExtPubNbr',
+          values: [{ type: 'http://gedcomx.org/Original', labelId: 'EXT_PUB_NBR_ORIG', text: 'M1509' }],
+        },
+        {
+          type: 'http://familysearch.org/types/fields/HouseholdId',
+          values: [{ type: 'http://gedcomx.org/Original', labelId: 'HOUSEHOLD_ID', text: '142' }],
+        },
+        {
+          type: 'http://familysearch.org/types/fields/SourceSsn',
+          values: [{ type: 'http://gedcomx.org/Original', labelId: 'SOURCE_SSN_ORIG', text: '000-00-0000' }],
+        },
+        {
+          type: 'http://gedcomx.org/Field',
+          values: [{ labelId: 'SOCIAL_SECURITY_NUMBER', text: '000-00-1111' }],
+        },
+        {
+          type: 'http://familysearch.org/types/fields/SortKey',
+          values: [{ labelId: 'SORT_KEY', text: '999999' }],
+        },
+        {
+          type: 'http://familysearch.org/types/fields/RecordVersion',
+          values: [{ labelId: 'RECORD_VERSION', text: '4' }],
+        },
+        {
+          type: 'http://familysearch.org/types/fields/PublicationStatus',
+          values: [{ labelId: 'PUBLICATION_STATUS', text: 'PUBLISHED' }],
+        },
+        {
+          type: 'http://familysearch.org/types/fields/UserModified',
+          values: [{ labelId: 'USER_MODIFIED', text: 'false' }],
+        },
+        {
+          type: 'http://familysearch.org/types/fields/BatchId',
+          values: [{ labelId: 'BATCH_ID', text: 'B-123' }],
+        },
+        {
+          type: 'http://familysearch.org/types/fields/CdsBatchId',
+          values: [{ labelId: 'CDS_BATCH_ID', text: 'CDS-123' }],
+        },
+        {
+          type: 'http://familysearch.org/types/fields/ImsCtlFileId',
+          values: [{ labelId: 'IMS_CTL_FILE_ID', text: 'IMS-123' }],
+        },
+      ],
+      persons: [
+        {
+          id: 'p_head',
+          principal: true,
+          identifiers: {
+            'http://gedcomx.org/Persistent': ['https://www.familysearch.org/ark:/61903/1:1:HEAD-0001'],
+          },
+          names: [{ nameForms: [{ fullText: 'John Smith' }] }],
+          gender: { type: 'http://gedcomx.org/Male' },
+          fields: [
+            {
+              type: 'http://gedcomx.org/Age',
+              values: [
+                { type: 'http://gedcomx.org/Original', labelId: 'PR_AGE', text: '40' },
+                { type: 'http://gedcomx.org/Interpreted', labelId: 'PR_AGE', text: '40' },
+              ],
+            },
+            {
+              type: 'http://familysearch.org/types/fields/Occupation',
+              values: [
+                { type: 'http://gedcomx.org/Original', text: 'Farmer' },
+                { type: 'http://gedcomx.org/Original', text: 'Carpenter' },
+              ],
+            },
+            {
+              type: 'http://familysearch.org/types/fields/SourceSsn',
+              values: [{ labelId: 'SOURCE_SSN_ORIG', text: '000-00-2222' }],
+            },
+          ],
+        },
+        {
+          id: 'p_spouse',
+          principal: false,
+          identifiers: {
+            'http://gedcomx.org/Persistent': ['https://www.familysearch.org/ark:/61903/1:1:SPSE-1111'],
+          },
+          names: [{ nameForms: [{ fullText: 'Jane Doe' }] }],
+          gender: { type: 'http://gedcomx.org/Female' },
+          fields: [
+            {
+              type: "data:,Mother's%20Maiden%20Name",
+              values: [{ type: 'http://gedcomx.org/Interpreted', text: 'Brown' }],
+            },
+          ],
+        },
+        {
+          id: 'p_child',
+          principal: false,
+          identifiers: {
+            'http://gedcomx.org/Persistent': ['https://www.familysearch.org/ark:/61903/1:1:CHLD-2222'],
+          },
+          names: [{ nameForms: [{ fullText: 'Tom Smith' }] }],
+          gender: { type: 'http://gedcomx.org/Male' },
+          fields: [
+            {
+              type: 'http://gedcomx.org/Age',
+              values: [{ type: 'http://gedcomx.org/Original', labelId: 'PR_AGE', text: '12' }],
+            },
+            {
+              type: 'http://familysearch.org/types/fields/RelationshipToHead',
+              values: [
+                { type: 'http://gedcomx.org/Original', labelId: 'PR_RELATIONSHIP_TO_HEAD', text: 'Son' },
+              ],
+            },
+            {
+              values: [{ labelId: 'PR_SORT_KEY', text: '000012' }],
+            },
+            {
+              values: [{ labelId: 'PR_RESIDENCE_STATE', text: 'Illinois' }],
+            },
+          ],
+        },
+      ],
+      relationships: [
+        {
+          type: 'http://gedcomx.org/Couple',
+          person1: { resource: '#p_head' },
+          person2: { resource: '#p_spouse' },
+          facts: [
+            {
+              type: 'http://gedcomx.org/Marriage',
+              date: {
+                original: '16Sep1914',
+                fields: [
+                  {
+                    type: 'http://gedcomx.org/Date',
+                    values: [{ type: 'http://gedcomx.org/Original', text: '16Sep1914' }],
+                  },
+                ],
+              },
+              place: { original: 'Springfield, Illinois' },
+            },
+            {
+              type: 'http://gedcomx.org/MarriageLicense',
+              date: {
+                fields: [
+                  {
+                    type: 'http://gedcomx.org/Date',
+                    values: [{ type: 'http://gedcomx.org/Original', text: '14Sep1914' }],
+                  },
+                ],
+              },
+              place: {
+                fields: [
+                  {
+                    type: 'http://gedcomx.org/Place',
+                    values: [{ type: 'http://gedcomx.org/Interpreted', text: 'Sangamon County, Illinois' }],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+      sourceDescriptions: [
+        {
+          id: 'sd_img',
+          resourceType: 'http://gedcomx.org/DigitalArtifact',
+          about: 'https://www.familysearch.org/ark:/61903/3:1:33SQ-G123-456?cc=1968530',
+          identifiers: {
+            'http://gedcomx.org/Persistent': ['https://www.familysearch.org/ark:/61903/3:1:33SQ-G123-456'],
+          },
+        },
+        {
+          id: 'sd_r_1',
+          resourceType: 'http://gedcomx.org/Record',
+          componentOf: { descriptionId: 'sd_c_1438024' },
+          identifiers: {
+            'http://gedcomx.org/Persistent': ['https://www.familysearch.org/ark:/61903/1:2:REC-5555'],
+          },
+          fields: [
+            {
+              type: 'http://familysearch.org/types/fields/SheetNumber',
+              values: [{ text: '4B' }],
+            },
+          ],
+        },
+        {
+          id: 'sd_p_child',
+          about: '#p_child',
+          titles: [{ value: 'Entry for Tom Smith, "United States Census, 1930"' }],
+          citations: [{ value: '"United States Census, 1930", <i>FamilySearch</i>.' }],
+        },
+      ],
+    };
+
+    const parsed = normalizeRecordResponse(
+      liveLikeRecordPayload,
+      'ark:/61903/1:1:CHLD-2222',
+      'https://www.familysearch.org/ark:/61903/1:1:CHLD-2222',
+      'browser'
+    );
+
+    expect(parsed.collection_id).toBe('1438024');
+    expect(parsed.image_ark).toBe('ark:/61903/3:1:33SQ-G123-456');
+    expect(parsed.image_url).toBe('https://www.familysearch.org/ark:/61903/3:1:33SQ-G123-456');
+    expect(parsed.principal?.id).toBe('p_head');
+    expect(parsed.principal?.ark).toBe('ark:/61903/1:1:HEAD-0001');
+    expect(parsed.queried_person?.id).toBe('p_child');
+    expect(parsed.queried_person?.ark).toBe('ark:/61903/1:1:CHLD-2222');
+    expect(parsed.queried_person?.name).toBe('Tom Smith');
+    expect(parsed.persons.map((p) => [p.id, p.ark])).toEqual([
+      ['p_head', 'ark:/61903/1:1:HEAD-0001'],
+      ['p_spouse', 'ark:/61903/1:1:SPSE-1111'],
+      ['p_child', 'ark:/61903/1:1:CHLD-2222'],
+    ]);
+    expect(parsed.principal?.indexed_fields).toEqual({
+      Age: '40',
+      Occupation: 'Farmer; Carpenter',
+    });
+    expect(parsed.queried_person?.indexed_fields).toEqual({
+      Age: '12',
+      RelationshipToHead: 'Son',
+      PR_RESIDENCE_STATE: 'Illinois',
+    });
+    expect(parsed.persons[1]?.indexed_fields).toEqual({
+      "Mother's Maiden Name": 'Brown',
+    });
+    expect(parsed.record_fields).toEqual({
+      ExtPubNbr: 'M1509',
+      HouseholdId: '142',
+      SheetNumber: '4B',
+    });
+    expect(JSON.stringify(parsed)).not.toContain('000-00-0000');
+    expect(JSON.stringify(parsed)).not.toContain('000-00-1111');
+    expect(JSON.stringify(parsed)).not.toContain('000-00-2222');
+
+    expect(parsed.relationships).toEqual([
+      {
+        type: 'Couple',
+        person1_id: 'p_head',
+        person1_name: 'John Smith',
+        person2_id: 'p_spouse',
+        person2_name: 'Jane Doe',
+        facts: [
+          { type: 'Marriage', date: '16Sep1914', place: 'Springfield, Illinois', value: null },
+          { type: 'MarriageLicense', date: '14Sep1914', place: 'Sangamon County, Illinois', value: null },
+        ],
+      },
+    ]);
+    expect(parsed.relationship_facts).toEqual([
+      {
+        type: 'Marriage',
+        date: '16Sep1914',
+        place: 'Springfield, Illinois',
+        value: null,
+        relationship_type: 'Couple',
+        person1_id: 'p_head',
+        person1_name: 'John Smith',
+        person2_id: 'p_spouse',
+        person2_name: 'Jane Doe',
+      },
+      {
+        type: 'MarriageLicense',
+        date: '14Sep1914',
+        place: 'Sangamon County, Illinois',
+        value: null,
+        relationship_type: 'Couple',
+        person1_id: 'p_head',
+        person1_name: 'John Smith',
+        person2_id: 'p_spouse',
+        person2_name: 'Jane Doe',
+      },
+    ]);
+
+    // Fallback matching queried_person via #sd_p_<id> when person.identifiers is absent, plus DigitalArtifact non-ARK URL
+    const descMatched = normalizeRecordResponse(
+      {
+        description: '#sd_p_target',
+        persons: [
+          { id: 'p_head', principal: true, names: [{ nameForms: [{ fullText: 'John Smith' }] }] },
+          { id: 'p_target', principal: false, names: [{ nameForms: [{ fullText: 'Mary Smith' }] }] },
+        ],
+        sourceDescriptions: [
+          {
+            id: 'sd_p_target',
+            about: '#p_target',
+            identifiers: {
+              'http://gedcomx.org/Persistent': ['https://www.familysearch.org/ark:/61903/1:1:MARY-3333'],
+            },
+          },
+          {
+            id: 'sd_img_fallback',
+            resourceType: 'http://gedcomx.org/DigitalArtifact',
+            about: 'https://www.familysearch.org/records/images/sample-image',
+          },
+        ],
+      },
+      'ark:/61903/1:1:UNMATCHED-1',
+      'https://www.familysearch.org/ark:/61903/1:1:UNMATCHED-1',
+      'browser'
+    );
+    expect(descMatched.queried_person?.id).toBe('p_target');
+    expect(descMatched.queried_person?.ark).toBe('ark:/61903/1:1:MARY-3333');
+    expect(descMatched.image_ark).toBeNull();
+    expect(descMatched.image_url).toBe('https://www.familysearch.org/records/images/sample-image');
+
+    // Plain-text CLI output includes relationship_facts
+    const textCap = makeTestContext({
+      env: {
+        KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+        KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'fs_df2_rec_tok',
+      },
+      fetchHandler: () =>
+        new Response(JSON.stringify(liveLikeRecordPayload), {
+          status: 200,
+          headers: { 'content-type': 'application/x-gedcomx-v1+json' },
+        }),
+    });
+    const textRes = await runFamilySearchCommand(['record', 'ark:/61903/1:1:CHLD-2222'], textCap.ctx);
+    expect(textRes.exitCode, textCap.stderr.join('\n')).toBe(0);
+    expect(textCap.stdout.join('\n')).toContain(
+      'Relationship facts: Marriage (16Sep1914 | Springfield, Illinois)'
+    );
+  });
+
+  it('derives records search hit ark/url from matched entry.id (not household head) and extracts collection_id from sd_c_<ID>', () => {
+    const payload = {
+      results: 2,
+      entries: [
+        {
+          id: 'CHLD-2222',
+          score: 7.4,
+          confidence: 5,
+          links: {
+            record: { href: 'https://www.familysearch.org/ark:/61903/1:1:HEAD-0001' },
+          },
+          content: {
+            gedcomx: {
+              persons: [
+                {
+                  id: 'p_head',
+                  principal: true,
+                  identifiers: {
+                    'http://gedcomx.org/Persistent': [
+                      'https://www.familysearch.org/ark:/61903/1:1:HEAD-0001',
+                    ],
+                  },
+                  names: [{ nameForms: [{ fullText: 'John Smith' }] }],
+                },
+                {
+                  id: 'p_child',
+                  principal: false,
+                  identifiers: {
+                    'http://gedcomx.org/Persistent': [
+                      'https://www.familysearch.org/ark:/61903/1:1:CHLD-2222',
+                    ],
+                  },
+                  names: [{ nameForms: [{ fullText: 'Tom Smith' }] }],
+                  facts: [
+                    {
+                      type: 'http://gedcomx.org/Birth',
+                      date: { original: '1918' },
+                      place: { original: 'Springfield, Illinois' },
+                    },
+                  ],
+                },
+              ],
+              sourceDescriptions: [
+                {
+                  id: 'sd_r_1',
+                  componentOf: { descriptionId: 'sd_c_1438024' },
+                  titles: [{ value: 'Entry for John Smith, "United States Census, 1930"' }],
+                  citations: [
+                    {
+                      value:
+                        '"United States Census, 1930", <i>FamilySearch</i> (https://www.familysearch.org/ark:/61903/1:1:HEAD-0001 : accessed 4 Dec 2026).',
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        {
+          id: 'SPSE-1111',
+          score: 6.1,
+          confidence: 4,
+          content: {
+            gedcomx: {
+              persons: [{ principal: true, names: [{ nameForms: [{ fullText: 'Jane Doe' }] }] }],
+              sourceDescriptions: [
+                {
+                  id: 'sd_r_2',
+                  componentOf: { description: '#sd_c_2061540' },
+                  titles: [{ value: 'Entry for Jane Doe, "Illinois Marriages"' }],
+                },
+              ],
+            },
+          },
+        },
+      ],
+    };
+
+    const result = normalizeSearchResponse(
+      payload,
+      { scope: 'records', surname: 'Smith', limit: 10 },
+      'production',
+      'browser'
+    );
+
+    expect(result.hits[0]).toMatchObject({
+      id: 'CHLD-2222',
+      name: 'Tom Smith',
+      birth: { date: '1918', place: 'Springfield, Illinois' },
+      ark: 'ark:/61903/1:1:CHLD-2222',
+      url: 'https://www.familysearch.org/ark:/61903/1:1:CHLD-2222',
+      collection_id: '1438024',
+      collection_title: 'United States Census, 1930',
+    });
+    expect(result.hits[1]).toMatchObject({
+      id: 'SPSE-1111',
+      ark: 'ark:/61903/1:1:SPSE-1111',
+      url: 'https://www.familysearch.org/ark:/61903/1:1:SPSE-1111',
+      collection_id: '2061540',
+    });
+  });
+
+  it('supports --place, --residence-place, and --exact (.exact=on) on records and tree search', async () => {
+    const tmpDir = makeTempDir('kinloom-fs-df2-search-flags-');
+    const seenUrls: string[] = [];
+    const env: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'fs_df2_search_tok',
+    };
+
+    const runSearch = async (args: readonly string[]) => {
+      const cap = makeTestContext({
+        env,
+        fetchHandler: (url) => {
+          seenUrls.push(url);
+          return new Response(JSON.stringify({ results: 0, entries: [] }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        },
+      });
+      const res = await runFamilySearchCommand(['search', ...args, '--json'], cap.ctx);
+      return { res, cap };
+    };
+
+    const { res: exactRecRes, cap: exactRecCap } = await runSearch([
+      '--scope',
+      'records',
+      '--given',
+      'John',
+      '--surname',
+      'Smith',
+      '--place',
+      'Illinois',
+      '--residence-place',
+      'Springfield, Illinois',
+      '--birth-place',
+      'Ohio',
+      '--birth-year',
+      '1880-1890',
+      '--death-place',
+      'Illinois',
+      '--death-year',
+      '1954',
+      '--collection',
+      '1438024',
+      '--exact',
+    ]);
+    expect(exactRecRes.exitCode, exactRecCap.stderr.join('\n')).toBe(0);
+
+    const recUrl = new URL(seenUrls[0]!);
+    expect(recUrl.pathname).toBe('/service/search/hr/v2/personas');
+    expect(recUrl.searchParams.get('q.givenName')).toBe('John');
+    expect(recUrl.searchParams.get('q.givenName.exact')).toBe('on');
+    expect(recUrl.searchParams.get('q.surname')).toBe('Smith');
+    expect(recUrl.searchParams.get('q.surname.exact')).toBe('on');
+    expect(recUrl.searchParams.get('q.anyPlace')).toBe('Illinois');
+    expect(recUrl.searchParams.get('q.anyPlace.exact')).toBe('on');
+    expect(recUrl.searchParams.get('q.residenceLikePlace')).toBe('Springfield, Illinois');
+    expect(recUrl.searchParams.get('q.residenceLikePlace.exact')).toBe('on');
+    expect(recUrl.searchParams.get('q.birthLikePlace')).toBe('Ohio');
+    expect(recUrl.searchParams.get('q.birthLikePlace.exact')).toBe('on');
+    expect(recUrl.searchParams.get('q.birthLikeDate.from')).toBe('1880');
+    expect(recUrl.searchParams.get('q.birthLikeDate.to')).toBe('1890');
+    expect(recUrl.searchParams.get('q.birthLikeDate.exact')).toBe('on');
+    expect(recUrl.searchParams.get('q.deathLikePlace')).toBe('Illinois');
+    expect(recUrl.searchParams.get('q.deathLikePlace.exact')).toBe('on');
+    expect(recUrl.searchParams.get('q.deathLikeDate.from')).toBe('1954');
+    expect(recUrl.searchParams.get('q.deathLikeDate.to')).toBe('1954');
+    expect(recUrl.searchParams.get('q.deathLikeDate.exact')).toBe('on');
+    expect(recUrl.searchParams.get('q.collectionId')).toBe('1438024');
+    expect(recUrl.searchParams.has('q.collectionId.exact')).toBe(false);
+    expect([...recUrl.searchParams.values()]).not.toContain('true');
+
+    const exactJson = JSON.parse(exactRecCap.stdout.join('\n')) as {
+      query_summary: string;
+      web_url: string;
+    };
+    expect(exactJson.query_summary).toContain('anyPlace:"Illinois"');
+    expect(exactJson.query_summary).toContain('residenceLikePlace:"Springfield, Illinois"');
+    expect(exactJson.query_summary).toContain('exact:on');
+    expect(exactJson.web_url).toContain('q.anyPlace.exact=on');
+    expect(exactJson.web_url).toContain('q.residenceLikePlace.exact=on');
+
+    // --place alone and --residence-place alone are valid search criteria; --exact alone fails with exit 2
+    expect((await runSearch(['--place', 'Springfield, Illinois'])).res.exitCode).toBe(0);
+    expect((await runSearch(['--residence-place', 'Springfield, Illinois'])).res.exitCode).toBe(0);
+    expect(
+      (await runSearch(['--scope', 'tree', '--surname', 'Smith', '--place', 'Illinois', '--exact'])).res
+        .exitCode
+    ).toBe(0);
+    const treeUrl = new URL(seenUrls[3]!);
+    expect(treeUrl.pathname).toBe('/platform/tree/search');
+    expect(treeUrl.searchParams.get('q.surname.exact')).toBe('on');
+    expect(treeUrl.searchParams.get('q.anyPlace')).toBe('Illinois');
+    expect(treeUrl.searchParams.get('q.anyPlace.exact')).toBe('on');
+
+    const exactOnly = await runSearch(['--exact']);
+    expect(exactOnly.res.exitCode).toBe(2);
+  });
+
+  it('adds normalized ark to sources and dossier.sources, emits human Tree URLs and distinct snippets on tree search, and clarifies --generations help', async () => {
+    const tmpDir = makeTempDir('kinloom-fs-df2-polish-');
+
+    // 1. sources and service sources expose normalized ark alongside url
+    const gedcomSources = normalizeSourcesResponse(
+      {
+        sourceDescriptions: [
+          {
+            id: 'S-1',
+            about: 'https://www.familysearch.org/ark:/61903/1:1:ABCD-1234?lang=en',
+            titles: [{ value: '1900 Census' }],
+          },
+          {
+            id: 'S-2',
+            about: 'https://example.org/deed-book-1',
+            titles: [{ value: 'External Deed Index' }],
+          },
+          {
+            id: 'S-3',
+            about: 'ark:/61903/1:2:WXYZ-5678',
+            titles: [{ value: 'Bare ARK Source' }],
+          },
+        ],
+      },
+      'TEST-123',
+      10,
+      'production',
+      'browser'
+    );
+    expect(gedcomSources.sources.map((s) => [s.id, s.url, s.ark])).toEqual([
+      ['S-1', 'https://www.familysearch.org/ark:/61903/1:1:ABCD-1234?lang=en', 'ark:/61903/1:1:ABCD-1234'],
+      ['S-2', 'https://example.org/deed-book-1', null],
+      ['S-3', null, 'ark:/61903/1:2:WXYZ-5678'],
+    ]);
+
+    const serviceSources = normalizeServiceSourcesResponse(
+      {
+        sources: [
+          {
+            id: 'SVC-1',
+            title: 'Marriage Register',
+            uri: 'https://www.familysearch.org/ark:/61903/1:1:MARR-9999',
+          },
+          {
+            id: 'SVC-2',
+            title: 'Town History',
+            url: 'https://example.org/history',
+          },
+        ],
+      },
+      'TEST-123',
+      10,
+      'production',
+      'browser'
+    );
+    expect(serviceSources.sources.map((s) => [s.id, s.ark])).toEqual([
+      ['SVC-1', 'ark:/61903/1:1:MARR-9999'],
+      ['SVC-2', null],
+    ]);
+
+    // 2. search --scope tree emits human /tree/person/details/<PID> URL (never raw /platform/tree/persons/<PID>?flag=fsh) and distinct snippet
+    const treeSearch = normalizeSearchResponse(
+      {
+        results: 3,
+        entries: [
+          {
+            id: 'TEST-123',
+            title: 'John Smith',
+            score: 9.2,
+            links: {
+              person: { href: 'https://www.familysearch.org/platform/tree/persons/TEST-123?flag=fsh' },
+            },
+            content: {
+              gedcomx: {
+                id: 'ark:/61903/4:1:TEST-123',
+                persons: [
+                  {
+                    id: 'TEST-123',
+                    display: {
+                      name: 'John Smith',
+                      lifespan: '1882-1954',
+                      birthDate: '1882',
+                      birthPlace: 'Springfield, Illinois',
+                      deathDate: '1954',
+                      deathPlace: 'Springfield, Illinois',
+                    },
+                  },
+                ],
+              },
+            },
+          },
+          {
+            id: 'entry-no-pid',
+            title: 'Jane Doe',
+            links: {
+              person: { href: 'https://www.familysearch.org/platform/tree/persons/TEST-456?flag=fsh' },
+            },
+            content: {
+              gedcomx: {
+                persons: [{ display: { name: 'Jane Doe' } }],
+              },
+            },
+          },
+          {
+            id: 'entry-ark-only',
+            title: 'Tom Smith',
+            content: {
+              gedcomx: {
+                id: 'ark:/61903/4:1:TEST-789',
+                persons: [{ display: { name: 'Tom Smith', lifespan: '1918-1990' } }],
+              },
+            },
+          },
+        ],
+      },
+      { scope: 'tree', surname: 'Smith', limit: 10 },
+      'production',
+      'browser'
+    );
+    expect(treeSearch.hits[0]).toMatchObject({
+      id: 'TEST-123',
+      title: 'John Smith',
+      url: 'https://www.familysearch.org/tree/person/details/TEST-123',
+      ark: 'ark:/61903/4:1:TEST-123',
+      snippet: '1882-1954 | b. 1882, Springfield, Illinois | d. 1954, Springfield, Illinois',
+    });
+    expect(treeSearch.hits[0]!.snippet).not.toBe(treeSearch.hits[0]!.title);
+    expect(treeSearch.hits[1]).toMatchObject({
+      url: 'https://www.familysearch.org/tree/person/details/TEST-456',
+      snippet: null,
+    });
+    expect(treeSearch.hits[2]).toMatchObject({
+      url: 'https://www.familysearch.org/tree/person/details/TEST-789',
+      snippet: '1918-1990',
+    });
+
+    // 3. dossier --help and ancestry --help clarify --generations semantics
+    const dossierHelpCap = makeTestContext({ env: { KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir } });
+    expect((await runFamilySearchCommand(['dossier', '--help'], dossierHelpCap.ctx)).exitCode).toBe(0);
+    expect(dossierHelpCap.stdout.join('\n')).toContain('Ahnentafel 1..15');
+
+    const ancestryHelpCap = makeTestContext({ env: { KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir } });
+    expect((await runFamilySearchCommand(['ancestry', '--help'], ancestryHelpCap.ctx)).exitCode).toBe(0);
+    expect(ancestryHelpCap.stdout.join('\n')).toContain('Ahnentafel 1..15');
+  });
+
+  it('satisfies Dogfood #2 property-based invariants for catalog q.keywords, SSN stripping, matched persona ARKs, and .exact=on', () => {
+    // 1. Catalog URL builder never emits q.any, q.place, or q.surname and always packs query/place/surname into q.keywords
+    fc.assert(
+      fc.property(
+        fc.stringMatching(/^[A-Za-z]{2,10}$/),
+        fc.stringMatching(/^[A-Za-z]{2,10}$/),
+        fc.stringMatching(/^[A-Za-z]{2,10}$/),
+        (place, surname, query) => {
+          const url = new URL(
+            buildCatalogRequestUrl({ place, surname, query, wiki: false, limit: 5 }, 'production')
+          );
+          expect(url.searchParams.has('q.any')).toBe(false);
+          expect(url.searchParams.has('q.place')).toBe(false);
+          expect(url.searchParams.has('q.surname')).toBe(false);
+          const kw = url.searchParams.get('q.keywords') ?? '';
+          expect(kw).toContain(place);
+          expect(kw).toContain(surname);
+          expect(kw).toContain(query);
+        }
+      )
+    );
+
+    // 2. SSN fields are NEVER exposed in record_fields or indexed_fields under any key/labelId casing
+    fc.assert(
+      fc.property(
+        fc.constantFrom(
+          'SourceSsn',
+          'SOURCE_SSN_ORIG',
+          'PR_SSN',
+          'ssn',
+          'SocialSecurityNumber',
+          'social_security_nbr'
+        ),
+        fc.stringMatching(/^[0-9]{3}-[0-9]{2}-[0-9]{4}$/),
+        (ssnKey, fakeSsn) => {
+          const rec = normalizeRecordResponse(
+            {
+              fields: [
+                { type: `http://familysearch.org/types/fields/${ssnKey}`, values: [{ text: fakeSsn }] },
+                { type: 'http://familysearch.org/types/fields/HouseholdId', values: [{ text: '12' }] },
+              ],
+              persons: [
+                {
+                  id: 'p1',
+                  principal: true,
+                  names: [{ nameForms: [{ fullText: 'John Smith' }] }],
+                  fields: [{ values: [{ labelId: ssnKey, text: fakeSsn }] }],
+                },
+              ],
+            },
+            'ark:/61903/1:1:ABCD-1234',
+            'https://www.familysearch.org/ark:/61903/1:1:ABCD-1234',
+            'browser'
+          );
+          expect(Object.values(rec.record_fields)).not.toContain(fakeSsn);
+          expect(Object.values(rec.persons[0]!.indexed_fields)).not.toContain(fakeSsn);
+          expect(rec.record_fields['HouseholdId']).toBe('12');
+        }
+      )
+    );
+
+    // 3. Records search always derives canonical ark/url from valid entry.id even when citation contains household head ARK
+    fc.assert(
+      fc.property(
+        fc.stringMatching(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/),
+        fc.stringMatching(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/),
+        (matchedId, headId) => {
+          const res = normalizeSearchResponse(
+            {
+              entries: [
+                {
+                  id: matchedId,
+                  content: {
+                    gedcomx: {
+                      persons: [
+                        {
+                          principal: true,
+                          identifiers: {
+                            'http://gedcomx.org/Persistent': [
+                              `https://www.familysearch.org/ark:/61903/1:1:${headId}`,
+                            ],
+                          },
+                          names: [{ nameForms: [{ fullText: 'John Smith' }] }],
+                        },
+                      ],
+                      sourceDescriptions: [
+                        {
+                          citations: [
+                            {
+                              value: `"Census", FamilySearch (https://www.familysearch.org/ark:/61903/1:1:${headId}).`,
+                            },
+                          ],
+                        },
+                      ],
+                    },
+                  },
+                },
+              ],
+            },
+            { scope: 'records', surname: 'Smith', limit: 5 },
+            'production',
+            'browser'
+          );
+          expect(res.hits[0]!.ark).toBe(`ark:/61903/1:1:${matchedId}`);
+          expect(res.hits[0]!.url).toBe(`https://www.familysearch.org/ark:/61903/1:1:${matchedId}`);
+        }
+      )
+    );
+
+    // 4. --exact always sets .exact=on (never true) only on supplied name/date/place filters
+    fc.assert(
+      fc.property(
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        fc.constantFrom<'records' | 'tree'>('records', 'tree'),
+        (usePlace, useResidence, useExact, scope) => {
+          const qs = buildSearchQueryParams({
+            scope,
+            surname: 'Smith',
+            place: usePlace ? 'Illinois' : undefined,
+            residencePlace: useResidence ? 'Springfield, Illinois' : undefined,
+            exact: useExact,
+            limit: 5,
+          });
+          for (const [k, v] of qs.entries()) {
+            if (k.endsWith('.exact')) {
+              expect(v).toBe('on');
+              expect(useExact).toBe(true);
+            }
+          }
+          expect(qs.get('q.surname.exact')).toBe(useExact ? 'on' : null);
+          expect(qs.get('q.anyPlace.exact')).toBe(useExact && usePlace ? 'on' : null);
+          expect(qs.get('q.residenceLikePlace.exact')).toBe(useExact && useResidence ? 'on' : null);
+        }
+      )
+    );
   });
 });
