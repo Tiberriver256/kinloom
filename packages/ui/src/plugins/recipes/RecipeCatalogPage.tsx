@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArchivalBanner, ArchivalPageShell } from '../../components/ArchivalLayout.js';
 import {
@@ -11,7 +11,6 @@ import {
 } from '../../components/ArchivalPrimitives.js';
 import { ExplorerTopBar } from '../../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../../components/KinloomFooter.js';
-import { SignInModal } from '../../components/wiki/SignInModal.js';
 import { cx } from '../../lib/cx.js';
 import {
   CATALOG_PAGE_SIZE,
@@ -22,6 +21,11 @@ import {
 } from './RecipeCatalogSections.js';
 import recipeStyles from './Recipes.module.css';
 import { useRecipeCatalog } from './useRecipeCatalog.js';
+
+const LazySignInModal = lazy(async () => {
+  const module = await import('../../components/wiki/SignInModal.js');
+  return { default: module.SignInModal };
+});
 
 export interface RecipeCatalogPageProps {
   readonly initialTab?: 'all' | 'favorites';
@@ -223,7 +227,11 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
 
         <RecipeCatalogBody cat={cat} onTagSelect={handleTagSelect} onOpenSignIn={() => setSignInOpen(true)} />
 
-        {cat.archiveData && <SignInModal open={signInOpen} onClose={() => setSignInOpen(false)} />}
+        {cat.archiveData && signInOpen && (
+          <Suspense fallback={null}>
+            <LazySignInModal open={signInOpen} onClose={() => setSignInOpen(false)} />
+          </Suspense>
+        )}
       </ArchivalPageShell>
       <KinloomFooter />
     </div>

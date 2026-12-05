@@ -63,7 +63,7 @@ export function exportFilteredGedcom(input: ExportFilteredGedcomInput): string |
   const peopleToExport = [...model.filteredPeople];
   const filterDescription = filterParts.join(' · ');
 
-  void import('@kinloom/core').then(({ buildFilteredGedcom7, buildGedcomExportFilename }) => {
+  void import('@kinloom/core/gedcom-export').then(({ buildFilteredGedcom7, buildGedcomExportFilename }) => {
     const gedcomText = buildFilteredGedcom7({
       people: peopleToExport,
       bundle,

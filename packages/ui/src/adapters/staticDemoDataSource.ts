@@ -83,7 +83,7 @@ export class StaticDemoDataSource implements ArchiveDataSource {
         notModified: false,
       };
     }
-    const { ArchiveBundleSchema } = await import('@kinloom/core/schemas');
+    const { ArchiveBundleSchema } = await import('@kinloom/core/schemas/bundle-lazy');
     const bundle = ArchiveBundleSchema.parse(raw);
     return {
       bundle,
@@ -105,7 +105,7 @@ export class StaticDemoDataSource implements ArchiveDataSource {
     if (fast !== null) {
       return fast;
     }
-    const { ReadingsBundleSchema } = await import('@kinloom/core/schemas');
+    const { ReadingsBundleSchema } = await import('@kinloom/core/schemas/bundle-lazy');
     return ReadingsBundleSchema.parse(raw);
   }
 
@@ -132,7 +132,7 @@ export class StaticDemoDataSource implements ArchiveDataSource {
     if (fast !== null) {
       return fast;
     }
-    const { MediaChecklistItemSchema } = await import('@kinloom/core/schemas');
+    const { MediaChecklistItemSchema } = await import('@kinloom/core/schemas/bundle-lazy');
     return raw.items.map((item) => MediaChecklistItemSchema.parse(item));
   }
 

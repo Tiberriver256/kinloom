@@ -37,6 +37,8 @@ export * from './gedcom/parse.js';
 export * from './gedcom/slice.js';
 // Zero-Dependency State Machine Guards & Entity Lifecycle Table
 export * from './machines/index.js';
+export * from './mcpToolNames.js';
+export * from './onboardingHelpers.js';
 export * from './patchArchive.js';
 // Archival Wall Prints Engine (5 Heirloom Plates)
 export * from './prints/index.js';
