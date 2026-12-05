@@ -31,6 +31,7 @@ import {
   SiteUpdateService,
   SystemClock,
   validateAndCompilePluginRoutes,
+  WEEKLY_DIGEST_PLUGIN_ID,
   WORKERS_OBSERVABILITY_PLUGIN_ID,
 } from '@kinloom/server';
 import { createCloudflareAssetHandler } from './adapters/cloudflareAssets.js';
@@ -75,6 +76,7 @@ export const BUILTIN_SERVER_PLUGIN_IDS: readonly string[] = [
   WORKERS_OBSERVABILITY_PLUGIN_ID,
   PRONUNCIATION_PLUGIN_ID,
   MCP_SERVER_PLUGIN_ID,
+  WEEKLY_DIGEST_PLUGIN_ID,
 ];
 
 const BUILTIN_SERVER_PLUGIN_ID_SET = new Set<string>(BUILTIN_SERVER_PLUGIN_IDS);
@@ -272,6 +274,7 @@ export {
   validateCloudflareWebAnalyticsToken,
   validateDonationPlatformUrl,
   validateOpenFinanceConfig,
+  WEEKLY_DIGEST_PLUGIN_ID,
   type WebAnalyticsOptions,
   WORKERS_OBSERVABILITY_PLUGIN_ID,
   type WorkersObservabilityLogLevel,
@@ -1063,3 +1066,5 @@ export function createCloudflareWorker(
     },
   };
 }
+
+export { createWeeklyDigestPlugin, WEEKLY_DIGEST_PLUGIN_MIGRATIONS } from '@kinloom/server';

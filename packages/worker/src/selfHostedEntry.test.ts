@@ -17,6 +17,7 @@ import {
   persistSiteRuntimeConfig,
   type R2Bucket,
   RECIPES_PLUGIN_ID,
+  WEEKLY_DIGEST_PLUGIN_ID,
 } from './index.js';
 import { buildFallbackSiteConfigFromEnv, createSelfHostedCloudflareWorker } from './selfHostedEntry.js';
 import type { D1Database } from './types.js';
@@ -132,7 +133,11 @@ describe('selfHostedEntry, runtimeConfigStore, and legacy D1 checkpoint fallback
     };
     expect(firstJson.siteConfig.site.title).toBe('Env Binding Override Archive');
     expect(firstJson.mode).toBe('public');
-    expect(firstJson.enabledServerPlugins).toEqual([RECIPES_PLUGIN_ID, MCP_SERVER_PLUGIN_ID]);
+    expect(firstJson.enabledServerPlugins).toEqual([
+      RECIPES_PLUGIN_ID,
+      MCP_SERVER_PLUGIN_ID,
+      WEEKLY_DIGEST_PLUGIN_ID,
+    ]);
 
     // Second request hits cached worker fingerprint + HEAD /api/health returns empty 200
     const headHealth = await selfHosted.fetch(
@@ -199,6 +204,7 @@ describe('selfHostedEntry, runtimeConfigStore, and legacy D1 checkpoint fallback
       BOOK_PUBLISHING_PLUGIN_ID,
       PRONUNCIATION_PLUGIN_ID,
       MCP_SERVER_PLUGIN_ID,
+      WEEKLY_DIGEST_PLUGIN_ID,
     ]);
 
     // When siteConfig.plugins contains only unknown names, falls back to all BUILTIN_SERVER_PLUGIN_IDS
@@ -287,6 +293,7 @@ describe('selfHostedEntry, runtimeConfigStore, and legacy D1 checkpoint fallback
       BOOK_PUBLISHING_PLUGIN_ID,
       RECIPES_PLUGIN_ID,
       MCP_SERVER_PLUGIN_ID,
+      WEEKLY_DIGEST_PLUGIN_ID,
     ]);
 
     // 2) Explicit KINLOOM_SITE_CONFIG_JSON.plugins is NOT overridden by stale D1 persistedPluginIds
@@ -306,7 +313,11 @@ describe('selfHostedEntry, runtimeConfigStore, and legacy D1 checkpoint fallback
     );
     expect(explicitEnvRes.status).toBe(200);
     const explicitEnvJson = (await explicitEnvRes.json()) as { enabledServerPlugins: string[] };
-    expect(explicitEnvJson.enabledServerPlugins).toEqual([PRONUNCIATION_PLUGIN_ID, MCP_SERVER_PLUGIN_ID]);
+    expect(explicitEnvJson.enabledServerPlugins).toEqual([
+      PRONUNCIATION_PLUGIN_ID,
+      MCP_SERVER_PLUGIN_ID,
+      WEEKLY_DIGEST_PLUGIN_ID,
+    ]);
   });
 
   it('persists, parses, and heals runtimeConfigStore edge cases cleanly', async () => {

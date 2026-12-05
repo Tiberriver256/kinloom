@@ -19,7 +19,7 @@ async function signSvix(secretB64: string, id: string, ts: string, body: string)
 describe('Resend Batch API sender & Svix webhook verifier', () => {
   it('sends a Resend batch to the hardcoded endpoint with deterministic Idempotency-Key', async () => {
     const calls: Array<{ url: string; headers: Record<string, string> }> = [];
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const fetchMock = vi.fn(async (input: string | URL, init?: RequestInit) => {
       calls.push({
         url: String(input),
         headers: (init?.headers ?? {}) as Record<string, string>,

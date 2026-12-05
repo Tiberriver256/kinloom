@@ -21,6 +21,7 @@ import {
   type R2Bucket,
   RECIPES_PLUGIN_ID,
   type ScheduledController,
+  WEEKLY_DIGEST_PLUGIN_ID,
 } from './index.js';
 import {
   ALWAYS_MOUNTED_OFF_BY_DEFAULT_BUILTIN_PLUGIN_IDS,
@@ -286,7 +287,7 @@ describe('P2a.3: Worker cron isolation, off-by-default mounting & lazy runtime p
       // Helper resolves mounted built-in plugins without constructing heavy worker deps
       const resolved = await resolveMountedSelfHostedPluginsForScheduled(env);
       expect(resolved.enabledPluginIds.length).toBeGreaterThan(0);
-      expect(resolved.hasScheduledHooks).toBe(false);
+      expect(resolved.hasScheduledHooks).toBe(true);
     });
   });
 
@@ -298,7 +299,11 @@ describe('P2a.3: Worker cron isolation, off-by-default mounting & lazy runtime p
         persistedPluginIds: [RECIPES_PLUGIN_ID],
         preferSiteConfigPlugins: true,
       });
-      expect(fromPreferExplicit).toEqual([PRONUNCIATION_PLUGIN_ID, MCP_SERVER_PLUGIN_ID]);
+      expect(fromPreferExplicit).toEqual([
+        PRONUNCIATION_PLUGIN_ID,
+        MCP_SERVER_PLUGIN_ID,
+        WEEKLY_DIGEST_PLUGIN_ID,
+      ]);
       for (const id of ALWAYS_MOUNTED_OFF_BY_DEFAULT_BUILTIN_PLUGIN_IDS) {
         expect(fromPreferExplicit).toContain(id);
       }
@@ -307,14 +312,18 @@ describe('P2a.3: Worker cron isolation, off-by-default mounting & lazy runtime p
       const fromExplicitOnly = resolveEnabledBuiltinPluginIds({
         siteConfig: makeSiteConfig(['book-publishing']),
       });
-      expect(fromExplicitOnly).toEqual([BOOK_PUBLISHING_PLUGIN_ID, MCP_SERVER_PLUGIN_ID]);
+      expect(fromExplicitOnly).toEqual([
+        BOOK_PUBLISHING_PLUGIN_ID,
+        MCP_SERVER_PLUGIN_ID,
+        WEEKLY_DIGEST_PLUGIN_ID,
+      ]);
 
       // 3) persistedPluginIds branch
       const fromPersisted = resolveEnabledBuiltinPluginIds({
         siteConfig: makeSiteConfig(),
         persistedPluginIds: ['recipes'],
       });
-      expect(fromPersisted).toEqual([RECIPES_PLUGIN_ID, MCP_SERVER_PLUGIN_ID]);
+      expect(fromPersisted).toEqual([RECIPES_PLUGIN_ID, MCP_SERVER_PLUGIN_ID, WEEKLY_DIGEST_PLUGIN_ID]);
 
       // 4) unknown-only siteConfig.plugins still falls back to all BUILTIN_SERVER_PLUGIN_IDS
       const fromUnknownFallback = resolveEnabledBuiltinPluginIds({

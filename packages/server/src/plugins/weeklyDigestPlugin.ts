@@ -1,0 +1,1135 @@
+/**
+ * Built-in `kinloom-weekly-digest` server plugin (off by default).
+ * Exposes all 9 consolidated routes, fault-tolerant `onScheduled`, `onUserDeleted`,
+ * admin diagnostics, Light/Dark/Plain-Text preview, and RFC 8058 one-click unsubscribe.
+ */
+
+import {
+  compileArchive,
+  compileWeeklyDigest,
+  type KinloomServerPlugin,
+  type KinloomServerPluginContext,
+  type KinloomServerPluginScheduledContext,
+  type KinloomServerPorts,
+  type KinloomSiteConfig,
+  type PluginDatabasePort,
+  type PluginSettingsSchema,
+  type RevisionBatchMeta,
+} from '@kinloom/core';
+import {
+  computeLocalIsoWeekKey,
+  type DigestDeliveryProvider,
+  type FrozenDigestSnapshot,
+  isDueForScheduledDigest,
+  processDigestRunChunk,
+} from './weeklyDigest/deliveryEngine.js';
+import { renderWeeklyDigestEmail } from './weeklyDigest/emailTemplate.js';
+import {
+  WEEKLY_DIGEST_DB_NAMESPACE,
+  WEEKLY_DIGEST_PLUGIN_ID,
+  WEEKLY_DIGEST_PLUGIN_MIGRATIONS,
+} from './weeklyDigest/migrations.js';
+import { sendResendEmailBatch } from './weeklyDigest/resendSender.js';
+import { verifyResendWebhook } from './weeklyDigest/resendWebhook.js';
+import { type DigestRunRow, SqlWeeklyDigestStore, type WeeklyDigestStore } from './weeklyDigest/store.js';
+import {
+  InvalidTokenRateLimiter,
+  isValidBareEmailAddress,
+  sanitizeDigestError,
+  signDigestToken,
+  verifyDigestToken,
+} from './weeklyDigest/unsubscribeToken.js';
+
+export { WEEKLY_DIGEST_DB_NAMESPACE, WEEKLY_DIGEST_PLUGIN_ID, WEEKLY_DIGEST_PLUGIN_MIGRATIONS };
+
+export interface WeeklyDigestPluginOptions {
+  readonly siteOrigin?: string;
+  readonly resendApiKey?: string;
+  readonly resendWebhookSecret?: string;
+  readonly storeOverride?: WeeklyDigestStore;
+  readonly fetchImpl?: typeof fetch;
+  readonly sleepImpl?: (ms: number) => Promise<void>;
+}
+
+const WEEKLY_DIGEST_SETTINGS_SCHEMA: PluginSettingsSchema = {
+  title: 'Weekly Family Updates Email',
+  description:
+    'Send a calm, privacy-safe weekly email summarizing new people, stories, research, and corrections.',
+  sections: [
+    {
+      id: 'delivery',
+      title: 'Schedule & Delivery',
+      fields: [
+        { key: 'enabled', label: 'Enable Weekly Updates Email', type: 'boolean', defaultValue: false },
+        {
+          key: 'schedule_timezone',
+          label: 'Schedule timezone (IANA)',
+          type: 'string',
+          defaultValue: 'America/New_York',
+        },
+        {
+          key: 'schedule_day_local',
+          label: 'Delivery day',
+          type: 'string',
+          defaultValue: 'sunday',
+        },
+        {
+          key: 'schedule_hour_local',
+          label: 'Delivery hour (0-23)',
+          type: 'number',
+          defaultValue: 9,
+        },
+        {
+          key: 'delivery_provider',
+          label: 'Delivery provider',
+          type: 'string',
+          defaultValue: 'resend',
+        },
+        {
+          key: 'resend_api_key',
+          label: 'Resend API key (write-only fallback)',
+          type: 'secret',
+        },
+        {
+          key: 'resend_webhook_secret',
+          label: 'Resend Svix webhook secret (write-only fallback)',
+          type: 'secret',
+        },
+        {
+          key: 'unsubscribe_hmac_secret',
+          label: 'Unsubscribe HMAC secret',
+          type: 'secret',
+        },
+        {
+          key: 'unsubscribe_hmac_secret_prev',
+          label: 'Previous unsubscribe HMAC secret (rotation)',
+          type: 'secret',
+        },
+        {
+          key: 'from_name',
+          label: 'Sender display name',
+          type: 'string',
+          defaultValue: 'Family Archive Updates',
+        },
+        {
+          key: 'from_email',
+          label: 'Sender email address',
+          type: 'string',
+          defaultValue: 'updates@archive.example.org',
+        },
+        {
+          key: 'reply_to_email',
+          label: 'Reply-to email address',
+          type: 'string',
+          defaultValue: '',
+        },
+        {
+          key: 'agent_batch_policy',
+          label: 'AI research batch policy',
+          type: 'string',
+          defaultValue: 'require_review',
+        },
+      ],
+    },
+  ],
+};
+
+const UNSUB_SECURITY_HEADERS: Readonly<Record<string, string>> = {
+  'Referrer-Policy': 'no-referrer',
+  'Cache-Control': 'no-store',
+  'X-Robots-Tag': 'noindex, nofollow',
+  'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+};
+
+function jsonResp(data: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { 'content-type': 'application/json; charset=utf-8', ...(extraHeaders ?? {}) },
+  });
+}
+
+function htmlResp(html: string, status = 200): Response {
+  return new Response(html, {
+    status,
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      ...UNSUB_SECURITY_HEADERS,
+    },
+  });
+}
+
+function isValidHttpsOrigin(origin: string | undefined): origin is string {
+  if (!origin) return false;
+  try {
+    const u = new URL(origin);
+    return u.protocol === 'https:' && u.hostname !== 'localhost' && u.hostname !== '127.0.0.1';
+  } catch {
+    return false;
+  }
+}
+
+export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}): KinloomServerPlugin {
+  const invalidTokenLimiter = new InvalidTokenRateLimiter();
+  const sendTestTimestamps = new Map<string, number[]>();
+  let lastManualSendMs = 0;
+
+  function resolveStore(pluginDb?: PluginDatabasePort): WeeklyDigestStore {
+    if (options.storeOverride) {
+      return options.storeOverride;
+    }
+    if (!pluginDb) {
+      throw new Error('Weekly digest plugin requires a scoped PluginDatabasePort');
+    }
+    return new SqlWeeklyDigestStore(pluginDb);
+  }
+
+  async function loadSettings(ports?: Pick<KinloomServerPorts, 'pluginSettingsStore'>) {
+    const stored = await ports?.pluginSettingsStore?.getSettings(WEEKLY_DIGEST_PLUGIN_ID);
+    const values = stored?.values ?? {};
+    const enabled = values['enabled'] === true;
+    const scheduleTimezone =
+      typeof values['schedule_timezone'] === 'string' && values['schedule_timezone'].trim()
+        ? values['schedule_timezone'].trim()
+        : 'America/New_York';
+    const scheduleDayLocal =
+      typeof values['schedule_day_local'] === 'string' && values['schedule_day_local'].trim()
+        ? values['schedule_day_local'].trim().toLowerCase()
+        : 'sunday';
+    const scheduleHourLocal = typeof values['schedule_hour_local'] === 'number' ? values['schedule_hour_local'] : 9;
+    const deliveryProvider: DigestDeliveryProvider =
+      values['delivery_provider'] === 'cloudflare_email' ? 'cloudflare_email' : 'resend';
+    const fromName =
+      typeof values['from_name'] === 'string' && values['from_name'].trim()
+        ? values['from_name'].trim()
+        : 'Family Archive Updates';
+    const fromEmail =
+      typeof values['from_email'] === 'string' && values['from_email'].trim()
+        ? values['from_email'].trim()
+        : 'updates@archive.example.org';
+    const replyToEmail =
+      typeof values['reply_to_email'] === 'string' && values['reply_to_email'].trim()
+        ? values['reply_to_email'].trim()
+        : null;
+    const agentBatchPolicy: 'require_review' | 'include_all' =
+      values['agent_batch_policy'] === 'include_all' ? 'include_all' : 'require_review';
+
+    const secretApiKey =
+      options.resendApiKey ||
+      (await ports?.pluginSettingsStore?.getSecretValue?.(WEEKLY_DIGEST_PLUGIN_ID, 'resend_api_key')) ||
+      null;
+    const secretWebhook =
+      options.resendWebhookSecret ||
+      (await ports?.pluginSettingsStore?.getSecretValue?.(
+        WEEKLY_DIGEST_PLUGIN_ID,
+        'resend_webhook_secret'
+      )) ||
+      null;
+    const hmacPrimary =
+      (await ports?.pluginSettingsStore?.getSecretValue?.(
+        WEEKLY_DIGEST_PLUGIN_ID,
+        'unsubscribe_hmac_secret'
+      )) || 'kinloom-default-digest-hmac-fallback';
+    const hmacPrev =
+      (await ports?.pluginSettingsStore?.getSecretValue?.(
+        WEEKLY_DIGEST_PLUGIN_ID,
+        'unsubscribe_hmac_secret_prev'
+      )) || null;
+
+    return {
+      enabled,
+      scheduleTimezone,
+      scheduleDayLocal,
+      scheduleHourLocal,
+      deliveryProvider,
+      fromName,
+      fromEmail,
+      replyToEmail,
+      agentBatchPolicy,
+      resendApiKey: secretApiKey,
+      resendWebhookSecret: secretWebhook,
+      hmacPrimary,
+      hmacPrev,
+    };
+  }
+
+  async function compileLiveDigest(
+    ports: KinloomServerPorts,
+    siteConfig: KinloomSiteConfig,
+    mode: 'private' | 'public',
+    store: WeeklyDigestStore,
+    params: {
+      readonly windowStart: string;
+      readonly windowEnd: string;
+      readonly triggerKind: 'scheduled' | 'manual' | 'manual_force';
+    }
+  ) {
+    const settings = await loadSettings(ports);
+    const snapshot = await ports.repository.loadActiveSnapshot();
+    const rawPeople = snapshot.entities
+      .filter((e) => e.entity_type === 'person' && !e.deleted_at)
+      .map((e) => e.data as never);
+    const rawEvents = snapshot.entities
+      .filter((e) => e.entity_type === 'event' && !e.deleted_at)
+      .map((e) => e.data as never);
+    const rawPlaces = snapshot.entities
+      .filter((e) => e.entity_type === 'place' && !e.deleted_at)
+      .map((e) => e.data as never);
+    const rawSources = snapshot.entities
+      .filter((e) => e.entity_type === 'source' && !e.deleted_at)
+      .map((e) => e.data as never);
+    const rawMedia = snapshot.entities
+      .filter((e) => e.entity_type === 'media' && !e.deleted_at)
+      .map((e) => e.data as never);
+    const rawNarratives = snapshot.entities
+      .filter((e) => e.entity_type === 'narrative' && !e.deleted_at)
+      .map((e) => e.data as never);
+    const rawKinship = snapshot.kinship.filter((k) => !k.deleted_at).map((k) => k.edge);
+
+    // Fail-closed: ALWAYS compile in 'public' mode even on private archives
+    const compiled = compileArchive({
+      mode: 'public',
+      referenceYear: ports.clock.currentYear(),
+      siteConfig,
+      people: rawPeople,
+      events: rawEvents,
+      places: rawPlaces,
+      sources: rawSources,
+      media: rawMedia,
+      narratives: rawNarratives,
+      kinship: rawKinship,
+    });
+
+    const listed = await ports.repository.listRevisions({
+      from: params.windowStart,
+      to: params.windowEnd,
+      limit: 500,
+    });
+    const batchIds = [
+      ...new Set(listed.items.map((r) => r.batch_id).filter((id): id is string => Boolean(id))),
+    ];
+    const batchesMap =
+      ports.repository.listRevisionBatchesByIds && batchIds.length > 0
+        ? await ports.repository.listRevisionBatchesByIds(batchIds)
+        : new Map<string, RevisionBatchMeta>();
+    const previouslyIncludedBatchIds = await store.listIncludedBatchIds();
+
+    const digest = compileWeeklyDigest({
+      publicBundle: compiled.bundle,
+      rawPeople,
+      rawEvents,
+      rawNarratives,
+      rawMedia,
+      siteConfig,
+      referenceYear: ports.clock.currentYear(),
+      revisions: listed.items,
+      batchesById: batchesMap,
+      windowStart: params.windowStart,
+      windowEnd: params.windowEnd,
+      triggerKind: params.triggerKind,
+      agentBatchPolicy: settings.agentBatchPolicy,
+      previouslyIncludedBatchIds,
+    });
+
+    const siteOrigin = options.siteOrigin ?? 'https://archive.example.org';
+    const rendered = renderWeeklyDigestEmail(digest, {
+      siteTitle: siteConfig.site.title,
+      siteOrigin,
+      archiveMode: mode,
+      unsubscribeUrl: '{{UNSUBSCRIBE_URL}}',
+      replyToEmail: settings.replyToEmail,
+    });
+
+    return { digest, rendered, settings };
+  }
+
+  return {
+    id: WEEKLY_DIGEST_PLUGIN_ID,
+    name: 'Weekly Family Updates Email',
+    databaseNamespace: WEEKLY_DIGEST_DB_NAMESPACE,
+    migrations: WEEKLY_DIGEST_PLUGIN_MIGRATIONS,
+    settingsSchema: WEEKLY_DIGEST_SETTINGS_SCHEMA,
+
+    async getStatus(ctx) {
+      const settings = await loadSettings(ctx?.ports);
+      if (!settings.enabled) {
+        return { status: 'disabled', summary: 'Weekly updates email is off.' };
+      }
+      if (!isValidHttpsOrigin(options.siteOrigin)) {
+        return { status: 'degraded', summary: 'SITE_ORIGIN must be a valid public HTTPS URL.' };
+      }
+      if (settings.deliveryProvider === 'resend' && !settings.resendApiKey) {
+        return { status: 'degraded', summary: 'Resend API key is not configured.' };
+      }
+      return { status: 'active', summary: `Active (${settings.deliveryProvider}).` };
+    },
+
+    async onUserDeleted(event) {
+      if (!event.pluginDb && !options.storeOverride) return;
+      const store = resolveStore(event.pluginDb);
+      await store.deleteSubscriber(event.email);
+    },
+
+    async onScheduled(ctx: KinloomServerPluginScheduledContext) {
+      const settings = await loadSettings(ctx.ports);
+      if (!settings.enabled) {
+        return;
+      }
+      const store = resolveStore(ctx.pluginDb);
+      const nowDate = ctx.ports.clock.now();
+      const nowIso = nowDate.toISOString();
+      const siteOrigin = ctx.siteOrigin ?? options.siteOrigin;
+      if (!isValidHttpsOrigin(siteOrigin)) {
+        await store.upsertCronState({
+          last_tick_at: nowIso,
+          last_cron_expr: ctx.cron,
+          observed_interval_minutes: null,
+          last_outcome: 'skipped',
+          last_skip_reason: 'MISCONFIGURED_SITE_ORIGIN',
+          next_scheduled_send_utc: null,
+          updated_at: nowIso,
+        });
+        return;
+      }
+
+      const activeRun = await store.getActiveRun();
+      if (activeRun) {
+        await processDigestRunChunk({
+          store,
+          run: activeRun,
+          provider: settings.deliveryProvider,
+          fromEmail: settings.fromEmail,
+          fromName: settings.fromName,
+          replyToEmail: settings.replyToEmail,
+          siteOrigin,
+          hmacSecret: settings.hmacPrimary,
+          resendApiKey: settings.resendApiKey,
+          emailSender: ctx.ports.emailSender,
+          leaseOwner: `cron-${nowDate.getTime()}`,
+          nowDate,
+          ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+          ...(options.sleepImpl ? { sleepImpl: options.sleepImpl } : {}),
+        });
+        await store.upsertCronState({
+          last_tick_at: nowIso,
+          last_cron_expr: ctx.cron,
+          observed_interval_minutes: null,
+          last_outcome: 'resumed_active_run',
+          last_skip_reason: null,
+          next_scheduled_send_utc: null,
+          updated_at: nowIso,
+        });
+        return;
+      }
+
+      const { due, weekKey } = isDueForScheduledDigest({
+        nowDate,
+        timeZone: settings.scheduleTimezone,
+        scheduleDayLocal: settings.scheduleDayLocal,
+        scheduleHourLocal: settings.scheduleHourLocal,
+      });
+
+      if (!due || (await store.hasScheduledRunForWeek(weekKey))) {
+        await store.upsertCronState({
+          last_tick_at: nowIso,
+          last_cron_expr: ctx.cron,
+          observed_interval_minutes: null,
+          last_outcome: 'idle',
+          last_skip_reason: due ? 'WEEK_ALREADY_SENT' : 'NOT_DUE',
+          next_scheduled_send_utc: null,
+          updated_at: nowIso,
+        });
+        return;
+      }
+
+      const prevRun = await store.getLatestTerminalScheduledRun();
+      const maxLookbackIso = new Date(nowDate.getTime() - 14 * 86_400_000).toISOString();
+      const defaultStartIso = new Date(nowDate.getTime() - 7 * 86_400_000).toISOString();
+      const windowStart =
+        prevRun && prevRun.window_end > maxLookbackIso ? prevRun.window_end : defaultStartIso;
+
+      const { digest, rendered } = await compileLiveDigest(
+        ctx.ports,
+        ctx.siteConfig,
+        ctx.mode ?? 'private',
+        store,
+        {
+          windowStart,
+          windowEnd: nowIso,
+          triggerKind: 'scheduled',
+        }
+      );
+
+      if (digest.isEmpty) {
+        await store.createRunWithDeliveries({
+          run: {
+            run_id: `run_${nowDate.getTime()}`,
+            week_key: weekKey,
+            trigger_kind: 'scheduled',
+            triggered_by: 'cron',
+            window_start: windowStart,
+            window_end: nowIso,
+            status: 'skipped_empty',
+            lease_owner: null,
+            lease_expires_at: null,
+            last_heartbeat_at: nowIso,
+            tick_count: 1,
+            frozen_digest_json: null,
+            batch_count: 0,
+            recipient_count: 0,
+            sent_count: 0,
+            failed_count: 0,
+            excluded_summary_json: JSON.stringify(digest.excluded_summary),
+            subject: rendered.subject,
+            error_summary: null,
+            started_at: nowIso,
+            completed_at: nowIso,
+          },
+          recipientEmails: [],
+        });
+        return;
+      }
+
+      const activeUsers = await ctx.ports.repository.listUsers();
+      const activeEmails = new Set(activeUsers.map((u) => u.email.trim().toLowerCase()));
+      const subscribers = await store.listSubscribers();
+      const recipients = subscribers
+        .filter((s) => s.subscribed && !s.suppressed_at && activeEmails.has(s.email))
+        .map((s) => s.email);
+
+      if (recipients.length === 0) return;
+
+      const frozen: FrozenDigestSnapshot = {
+        subject: rendered.subject,
+        htmlTemplate: rendered.html,
+        textTemplate: rendered.text,
+        includedBatchIds: digest.includedBatchIds,
+      };
+      const runId = `run_${nowDate.getTime()}`;
+      const newRun: DigestRunRow = {
+        run_id: runId,
+        week_key: weekKey,
+        trigger_kind: 'scheduled',
+        triggered_by: 'cron',
+        window_start: windowStart,
+        window_end: nowIso,
+        status: 'partial',
+        lease_owner: null,
+        lease_expires_at: null,
+        last_heartbeat_at: nowIso,
+        tick_count: 0,
+        frozen_digest_json: JSON.stringify(frozen),
+        batch_count: digest.includedBatchIds.length,
+        recipient_count: recipients.length,
+        sent_count: 0,
+        failed_count: 0,
+        excluded_summary_json: JSON.stringify(digest.excluded_summary),
+        subject: rendered.subject,
+        error_summary: null,
+        started_at: nowIso,
+        completed_at: null,
+      };
+
+      const created = await store.createRunWithDeliveries({
+        run: newRun,
+        recipientEmails: recipients,
+      });
+      if (created.created) {
+        await processDigestRunChunk({
+          store,
+          run: newRun,
+          provider: settings.deliveryProvider,
+          fromEmail: settings.fromEmail,
+          fromName: settings.fromName,
+          replyToEmail: settings.replyToEmail,
+          siteOrigin,
+          hmacSecret: settings.hmacPrimary,
+          resendApiKey: settings.resendApiKey,
+          emailSender: ctx.ports.emailSender,
+          leaseOwner: `cron-${nowDate.getTime()}`,
+          nowDate,
+          ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+          ...(options.sleepImpl ? { sleepImpl: options.sleepImpl } : {}),
+        });
+      }
+    },
+
+    routes: [
+      {
+        method: 'GET',
+        pathPrefix: '/api/plugins/weekly-digest/preview',
+        minRole: 'admin',
+        handle: async (ctx: KinloomServerPluginContext) => {
+          const store = resolveStore(ctx.pluginDb);
+          const nowIso = ctx.ports.clock.nowIso();
+          const prevRun = await store.getLatestTerminalScheduledRun();
+          const windowStart =
+            prevRun?.window_end ?? new Date(ctx.ports.clock.now().getTime() - 7 * 86_400_000).toISOString();
+          const { digest, rendered } = await compileLiveDigest(
+            ctx.ports,
+            ctx.siteConfig,
+            ctx.mode ?? 'private',
+            store,
+            {
+              windowStart,
+              windowEnd: nowIso,
+              triggerKind: 'manual',
+            }
+          );
+          return jsonResp({
+            digest,
+            html: rendered.html,
+            text: rendered.text,
+            subject: rendered.subject,
+            html_bytes: rendered.htmlBytes,
+            trimmed_count: rendered.trimmedCount,
+          });
+        },
+      },
+      {
+        method: 'POST',
+        pathPrefix: '/api/plugins/weekly-digest/send-test',
+        minRole: 'admin',
+        handle: async (ctx: KinloomServerPluginContext) => {
+          if (ctx.principal.kind !== 'user') {
+            return jsonResp({ error: { code: 'FORBIDDEN', message: 'User session required' } }, 403);
+          }
+          const adminEmail = ctx.principal.email.trim().toLowerCase();
+          const nowMs = ctx.ports.clock.now().getTime();
+          const recent = (sendTestTimestamps.get(adminEmail) ?? []).filter((t) => nowMs - t < 3_600_000);
+          if (recent.length >= 5) {
+            return jsonResp(
+              { error: { code: 'RATE_LIMITED', message: 'Max 5 test emails per hour per admin' } },
+              429
+            );
+          }
+          recent.push(nowMs);
+          sendTestTimestamps.set(adminEmail, recent);
+
+          const store = resolveStore(ctx.pluginDb);
+          const settings = await loadSettings(ctx.ports);
+          const nowIso = ctx.ports.clock.nowIso();
+          const windowStart = new Date(nowMs - 7 * 86_400_000).toISOString();
+          const { rendered } = await compileLiveDigest(
+            ctx.ports,
+            ctx.siteConfig,
+            ctx.mode ?? 'private',
+            store,
+            {
+              windowStart,
+              windowEnd: nowIso,
+              triggerKind: 'manual',
+            }
+          );
+
+          if (settings.deliveryProvider === 'resend') {
+            if (!settings.resendApiKey) {
+              return jsonResp(
+                { error: { code: 'MISCONFIGURED_PROVIDER', message: 'Resend API key missing' } },
+                400
+              );
+            }
+            const outcomes = await sendResendEmailBatch({
+              apiKey: settings.resendApiKey,
+              runId: `test_${nowMs}`,
+              chunkIndex: 0,
+              items: [
+                {
+                  to: adminEmail,
+                  from: settings.fromEmail,
+                  fromName: settings.fromName,
+                  ...(settings.replyToEmail ? { replyTo: settings.replyToEmail } : {}),
+                  subject: `[Test] ${rendered.subject}`,
+                  html: rendered.html,
+                  text: rendered.text,
+                },
+              ],
+              ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+              ...(options.sleepImpl ? { sleepImpl: options.sleepImpl } : {}),
+            });
+            return jsonResp({ ok: outcomes[0]?.ok ?? false, to: adminEmail, outcome: outcomes[0] });
+          }
+
+          if (!ctx.ports.emailSender.sendEmail) {
+            return jsonResp(
+              { error: { code: 'MISCONFIGURED_PROVIDER', message: 'EmailSender unavailable' } },
+              400
+            );
+          }
+          const res = await ctx.ports.emailSender.sendEmail({
+            to: adminEmail,
+            from: settings.fromEmail,
+            fromName: settings.fromName,
+            ...(settings.replyToEmail ? { replyTo: settings.replyToEmail } : {}),
+            subject: `[Test] ${rendered.subject}`,
+            html: rendered.html,
+            text: rendered.text,
+          });
+          return jsonResp({ ok: true, to: adminEmail, messageId: res.messageId ?? null });
+        },
+      },
+      {
+        method: 'POST',
+        pathPrefix: '/api/plugins/weekly-digest/send-now',
+        minRole: 'admin',
+        handle: async (ctx: KinloomServerPluginContext) => {
+          const nowDate = ctx.ports.clock.now();
+          const nowMs = nowDate.getTime();
+          const nowIso = nowDate.toISOString();
+          if (nowMs - lastManualSendMs < 10 * 60 * 1000) {
+            return jsonResp(
+              {
+                error: {
+                  code: 'COOLDOWN_ACTIVE',
+                  message: 'Wait 10 minutes between manual sends',
+                },
+              },
+              429
+            );
+          }
+
+          let body: { force?: boolean; confirm_force?: boolean } = {};
+          try {
+            body = (await ctx.request.json()) as { force?: boolean; confirm_force?: boolean };
+          } catch {
+            body = {};
+          }
+          if (body.force && !body.confirm_force) {
+            return jsonResp(
+              {
+                error: {
+                  code: 'CONFIRM_FORCE_REQUIRED',
+                  message: 'confirm_force: true required when force: true',
+                },
+              },
+              400
+            );
+          }
+
+          const store = resolveStore(ctx.pluginDb);
+          const settings = await loadSettings(ctx.ports);
+          const siteOrigin = options.siteOrigin;
+          if (!isValidHttpsOrigin(siteOrigin)) {
+            return jsonResp(
+              {
+                error: {
+                  code: 'MISCONFIGURED_SITE_ORIGIN',
+                  message: 'Public HTTPS SITE_ORIGIN required',
+                },
+              },
+              400
+            );
+          }
+
+          const existingActive = await store.getActiveRun();
+          if (existingActive) {
+            return jsonResp(
+              {
+                error: {
+                  code: 'DIGEST_RUN_IN_PROGRESS',
+                  message: 'A weekly digest run is already active',
+                },
+              },
+              409
+            );
+          }
+
+          const prevRun = await store.getLatestTerminalScheduledRun();
+          const windowStart = prevRun?.window_end ?? new Date(nowMs - 7 * 86_400_000).toISOString();
+          const triggerKind = body.force ? 'manual_force' : 'manual';
+          const { digest, rendered } = await compileLiveDigest(
+            ctx.ports,
+            ctx.siteConfig,
+            ctx.mode ?? 'private',
+            store,
+            {
+              windowStart,
+              windowEnd: nowIso,
+              triggerKind,
+            }
+          );
+
+          if (digest.isEmpty) {
+            return jsonResp({ status: 'skipped_empty', recipient_count: 0 });
+          }
+
+          const activeUsers = await ctx.ports.repository.listUsers();
+          const activeEmails = new Set(activeUsers.map((u) => u.email.trim().toLowerCase()));
+          const subscribers = await store.listSubscribers();
+          const recipients = subscribers
+            .filter((s) => s.subscribed && !s.suppressed_at && activeEmails.has(s.email))
+            .map((s) => s.email);
+
+          const runId = `run_manual_${nowMs}`;
+          const weekKey = computeLocalIsoWeekKey(nowDate, settings.scheduleTimezone);
+          const frozen: FrozenDigestSnapshot = {
+            subject: rendered.subject,
+            htmlTemplate: rendered.html,
+            textTemplate: rendered.text,
+            includedBatchIds: digest.includedBatchIds,
+          };
+          const newRun: DigestRunRow = {
+            run_id: runId,
+            week_key: weekKey,
+            trigger_kind: triggerKind,
+            triggered_by: ctx.principal.kind === 'user' ? ctx.principal.email : 'admin',
+            window_start: windowStart,
+            window_end: nowIso,
+            status: 'partial',
+            lease_owner: null,
+            lease_expires_at: null,
+            last_heartbeat_at: nowIso,
+            tick_count: 0,
+            frozen_digest_json: JSON.stringify(frozen),
+            batch_count: digest.includedBatchIds.length,
+            recipient_count: recipients.length,
+            sent_count: 0,
+            failed_count: 0,
+            excluded_summary_json: JSON.stringify(digest.excluded_summary),
+            subject: rendered.subject,
+            error_summary: null,
+            started_at: nowIso,
+            completed_at: null,
+          };
+
+          const created = await store.createRunWithDeliveries({
+            run: newRun,
+            recipientEmails: recipients,
+          });
+          if (!created.created) {
+            return jsonResp(
+              {
+                error: {
+                  code: 'DIGEST_RUN_IN_PROGRESS',
+                  message: 'A weekly digest run is already active',
+                },
+              },
+              409
+            );
+          }
+
+          lastManualSendMs = nowMs;
+          const chunkRes = await processDigestRunChunk({
+            store,
+            run: newRun,
+            provider: settings.deliveryProvider,
+            fromEmail: settings.fromEmail,
+            fromName: settings.fromName,
+            replyToEmail: settings.replyToEmail,
+            siteOrigin,
+            hmacSecret: settings.hmacPrimary,
+            resendApiKey: settings.resendApiKey,
+            emailSender: ctx.ports.emailSender,
+            leaseOwner: `manual-${nowMs}`,
+            nowDate,
+            ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+            ...(options.sleepImpl ? { sleepImpl: options.sleepImpl } : {}),
+          });
+
+          return jsonResp(
+            {
+              run_id: runId,
+              status: chunkRes.status,
+              sent_count: chunkRes.sentCount,
+              failed_count: chunkRes.failedCount,
+              recipient_count: recipients.length,
+            },
+            chunkRes.status === 'partial' ? 202 : 200
+          );
+        },
+      },
+      {
+        method: 'GET',
+        pathPrefix: '/api/plugins/weekly-digest/runs',
+        minRole: 'admin',
+        handle: async (ctx: KinloomServerPluginContext) => {
+          const store = resolveStore(ctx.pluginDb);
+          const runs = await store.listRecentRuns(20);
+          return jsonResp({ runs });
+        },
+      },
+      {
+        method: 'GET',
+        pathPrefix: '/api/plugins/weekly-digest/diagnostics',
+        minRole: 'admin',
+        handle: async (ctx: KinloomServerPluginContext) => {
+          const store = resolveStore(ctx.pluginDb);
+          const settings = await loadSettings(ctx.ports);
+          const cronState = await store.getCronState();
+          const subscribers = await store.listSubscribers();
+          const subscribedCount = subscribers.filter((s) => s.subscribed && !s.suppressed_at).length;
+          const warnings: string[] = [];
+
+          if (!isValidHttpsOrigin(options.siteOrigin)) warnings.push('MISCONFIGURED_SITE_ORIGIN');
+          if (!isValidBareEmailAddress(settings.fromEmail)) warnings.push('INVALID_FROM_EMAIL');
+          if (settings.deliveryProvider === 'cloudflare_email' && subscribedCount > 1) {
+            warnings.push('SEND_EMAIL_MULTI_RECIPIENT_WARNING');
+          }
+          if (
+            cronState?.observed_interval_minutes !== null &&
+            cronState?.observed_interval_minutes !== undefined &&
+            cronState.observed_interval_minutes > 90
+          ) {
+            warnings.push('CRON_CADENCE_MISMATCH');
+          }
+
+          return jsonResp({
+            enabled: settings.enabled,
+            delivery_provider: settings.deliveryProvider,
+            subscriber_count: subscribedCount,
+            cron_status: cronState ? 'active' : 'awaiting_first_tick',
+            cron_state: cronState,
+            warnings,
+          });
+        },
+      },
+      {
+        method: 'GET',
+        pathPrefix: '/api/plugins/weekly-digest/subscription',
+        minRole: 'viewer',
+        handle: async (ctx: KinloomServerPluginContext) => {
+          if (ctx.principal.kind !== 'user') {
+            return jsonResp(
+              { error: { code: 'FORBIDDEN', message: 'Registered user account required' } },
+              403
+            );
+          }
+          const store = resolveStore(ctx.pluginDb);
+          const sub = await store.getSubscriber(ctx.principal.email);
+          return jsonResp({
+            email: ctx.principal.email.toLowerCase(),
+            subscribed: Boolean(sub?.subscribed && !sub.suppressed_at),
+            suppressed: Boolean(sub?.suppressed_at),
+            suppression_reason: sub?.suppression_reason ?? null,
+          });
+        },
+      },
+      {
+        method: 'POST',
+        pathPrefix: '/api/plugins/weekly-digest/subscription',
+        minRole: 'viewer',
+        handle: async (ctx: KinloomServerPluginContext) => {
+          if (ctx.principal.kind !== 'user') {
+            return jsonResp(
+              { error: { code: 'FORBIDDEN', message: 'Registered user account required' } },
+              403
+            );
+          }
+          let body: { subscribed?: boolean; consent_source?: 'self_opt_in' | 'onboarding' } = {};
+          try {
+            body = (await ctx.request.json()) as typeof body;
+          } catch {
+            return jsonResp({ error: { code: 'VALIDATION_ERROR', message: 'Invalid JSON body' } }, 400);
+          }
+          const store = resolveStore(ctx.pluginDb);
+          const row = await store.upsertSubscriber({
+            email: ctx.principal.email,
+            subscribed: Boolean(body.subscribed),
+            consent_source: body.consent_source === 'onboarding' ? 'onboarding' : 'self_opt_in',
+            display_name: ctx.principal.display_name,
+            bumpNonce: !body.subscribed,
+            nowIso: ctx.ports.clock.nowIso(),
+          });
+          return jsonResp({
+            email: row.email,
+            subscribed: row.subscribed,
+            suppressed: Boolean(row.suppressed_at),
+          });
+        },
+      },
+      {
+        method: 'GET',
+        pathPrefix: '/api/plugins/weekly-digest/unsubscribe',
+        minRole: 'public',
+        csrfExempt: true,
+        handle: async (ctx: KinloomServerPluginContext) => {
+          const url = new URL(ctx.request.url);
+          const token = url.searchParams.get('token') ?? '';
+          const settings = await loadSettings(ctx.ports);
+          const siteOrigin = options.siteOrigin ?? url.origin;
+          const verified = await verifyDigestToken({
+            token,
+            expectedPurpose: 'unsub',
+            expectedOrigin: siteOrigin,
+            primarySecret: settings.hmacPrimary,
+            previousSecret: settings.hmacPrev,
+            nowUnixSeconds: Math.floor(ctx.ports.clock.now().getTime() / 1000),
+          });
+          if (!verified.ok) {
+            return htmlResp(
+              '<!DOCTYPE html><html lang="en"><body><h1>Invalid or expired unsubscribe link</h1><p>Sign in to your archive account to manage email preferences.</p></body></html>',
+              400
+            );
+          }
+          return htmlResp(
+            `<!DOCTYPE html><html lang="en"><body><h1>Unsubscribe from Weekly Updates</h1><form method="POST" action="/api/plugins/weekly-digest/unsubscribe?token=${encodeURIComponent(token)}"><button type="submit">Confirm Unsubscribe</button></form></body></html>`,
+            200
+          );
+        },
+      },
+      {
+        method: 'POST',
+        pathPrefix: '/api/plugins/weekly-digest/unsubscribe',
+        minRole: 'public',
+        csrfExempt: true,
+        handle: async (ctx: KinloomServerPluginContext) => {
+          const url = new URL(ctx.request.url);
+          const token = url.searchParams.get('token') ?? '';
+          const ip = ctx.request.headers.get('cf-connecting-ip') ?? 'unknown';
+          const nowMs = ctx.ports.clock.now().getTime();
+          if (invalidTokenLimiter.isBlocked(ip, nowMs)) {
+            return jsonResp({ error: { code: 'RATE_LIMITED', message: 'Too many invalid attempts' } }, 429);
+          }
+          const settings = await loadSettings(ctx.ports);
+          const siteOrigin = options.siteOrigin ?? url.origin;
+          const verified = await verifyDigestToken({
+            token,
+            expectedPurpose: 'unsub',
+            expectedOrigin: siteOrigin,
+            primarySecret: settings.hmacPrimary,
+            previousSecret: settings.hmacPrev,
+            nowUnixSeconds: Math.floor(nowMs / 1000),
+          });
+          if (!verified.ok) {
+            invalidTokenLimiter.recordFailure(ip, nowMs);
+            return jsonResp(
+              { error: { code: 'INVALID_TOKEN', message: 'Invalid or expired unsubscribe token' } },
+              400,
+              { ...UNSUB_SECURITY_HEADERS }
+            );
+          }
+
+          const store = resolveStore(ctx.pluginDb);
+          const updated = await store.upsertSubscriber({
+            email: verified.claims.email,
+            subscribed: false,
+            consent_source: 'self_opt_in',
+            bumpNonce: true,
+            nowIso: ctx.ports.clock.nowIso(),
+          });
+
+          const resubToken = await signDigestToken(
+            {
+              purpose: 'resub',
+              canonicalOrigin: siteOrigin,
+              email: updated.email,
+              subscriptionNonce: updated.subscription_nonce,
+              issuedAtUnix: Math.floor(nowMs / 1000),
+            },
+            settings.hmacPrimary
+          );
+
+          return jsonResp({ unsubscribed: true, resubscribe_token: resubToken }, 200, {
+            ...UNSUB_SECURITY_HEADERS,
+          });
+        },
+      },
+      {
+        method: 'POST',
+        pathPrefix: '/api/plugins/weekly-digest/resubscribe',
+        minRole: 'public',
+        csrfExempt: false,
+        handle: async (ctx: KinloomServerPluginContext) => {
+          const url = new URL(ctx.request.url);
+          let body: { token?: string } = {};
+          try {
+            body = (await ctx.request.json()) as { token?: string };
+          } catch {
+            body = {};
+          }
+          const token = body.token ?? url.searchParams.get('token') ?? '';
+          const settings = await loadSettings(ctx.ports);
+          const siteOrigin = options.siteOrigin ?? url.origin;
+          const nowMs = ctx.ports.clock.now().getTime();
+          const verified = await verifyDigestToken({
+            token,
+            expectedPurpose: 'resub',
+            expectedOrigin: siteOrigin,
+            primarySecret: settings.hmacPrimary,
+            previousSecret: settings.hmacPrev,
+            nowUnixSeconds: Math.floor(nowMs / 1000),
+          });
+          if (!verified.ok) {
+            return jsonResp(
+              { error: { code: 'INVALID_TOKEN', message: 'Invalid or expired resubscribe token' } },
+              400,
+              { ...UNSUB_SECURITY_HEADERS }
+            );
+          }
+
+          const store = resolveStore(ctx.pluginDb);
+          const existing = await store.getSubscriber(verified.claims.email);
+          if (existing?.suppressed_at) {
+            return jsonResp(
+              {
+                error: {
+                  code: 'SUPPRESSED',
+                  message: 'Address is suppressed due to bounce or complaint',
+                },
+              },
+              403,
+              { ...UNSUB_SECURITY_HEADERS }
+            );
+          }
+          if (existing && existing.subscription_nonce !== verified.claims.subscriptionNonce) {
+            return jsonResp(
+              { error: { code: 'TOKEN_REPLAYED', message: 'Resubscribe token was already used' } },
+              409,
+              { ...UNSUB_SECURITY_HEADERS }
+            );
+          }
+
+          const activeUsers = await ctx.ports.repository.listUsers();
+          const isActive = activeUsers.some((u) => u.email.trim().toLowerCase() === verified.claims.email);
+          if (!isActive) {
+            return jsonResp(
+              { error: { code: 'FORBIDDEN', message: 'Active archive membership required' } },
+              403,
+              { ...UNSUB_SECURITY_HEADERS }
+            );
+          }
+
+          await store.upsertSubscriber({
+            email: verified.claims.email,
+            subscribed: true,
+            consent_source: 'self_opt_in',
+            bumpNonce: true,
+            nowIso: ctx.ports.clock.nowIso(),
+          });
+
+          return jsonResp({ subscribed: true }, 200, { ...UNSUB_SECURITY_HEADERS });
+        },
+      },
+      {
+        method: 'POST',
+        pathPrefix: '/api/plugins/weekly-digest/webhooks/resend',
+        minRole: 'public',
+        csrfExempt: true,
+        handle: async (ctx: KinloomServerPluginContext) => {
+          const settings = await loadSettings(ctx.ports);
+          const rawBody = await ctx.request.text();
+          const result = await verifyResendWebhook({
+            secret: settings.resendWebhookSecret,
+            rawBody,
+            svixId: ctx.request.headers.get('svix-id'),
+            svixTimestamp: ctx.request.headers.get('svix-timestamp'),
+            svixSignature: ctx.request.headers.get('svix-signature'),
+            nowUnixSeconds: Math.floor(ctx.ports.clock.now().getTime() / 1000),
+          });
+          if (!result.ok) {
+            return jsonResp(
+              { error: { code: result.code, message: sanitizeDigestError(result.code) } },
+              result.status
+            );
+          }
+          if (result.suppression) {
+            const store = resolveStore(ctx.pluginDb);
+            for (const email of result.suppression.emails) {
+              await store.suppressSubscriber(email, result.suppression.reason, ctx.ports.clock.nowIso());
+            }
+          }
+          return jsonResp({ ok: true, suppressed: result.suppression?.emails.length ?? 0 });
+        },
+      },
+    ],
+  };
+}

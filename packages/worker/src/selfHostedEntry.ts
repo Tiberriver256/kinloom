@@ -11,6 +11,7 @@ import {
   createPageVisitStatsPlugin,
   createPronunciationPlugin,
   createRecipesServerPlugin,
+  createWeeklyDigestPlugin,
   createWorkersObservabilityPlugin,
   type ExecutionContext,
   type ExportedHandler,
@@ -23,6 +24,7 @@ import {
   PRONUNCIATION_PLUGIN_ID,
   RECIPES_PLUGIN_ID,
   type ScheduledController,
+  WEEKLY_DIGEST_PLUGIN_ID,
   WORKERS_OBSERVABILITY_PLUGIN_ID,
 } from './index.js';
 
@@ -37,7 +39,10 @@ export interface SelfHostedWorkerOverrides {
  * explicitly enables them in Admin Settings. Always mounted across all resolution branches
  * so upgraded and explicitly-configured archives can discover and toggle them.
  */
-export const ALWAYS_MOUNTED_OFF_BY_DEFAULT_BUILTIN_PLUGIN_IDS: readonly string[] = [MCP_SERVER_PLUGIN_ID];
+export const ALWAYS_MOUNTED_OFF_BY_DEFAULT_BUILTIN_PLUGIN_IDS: readonly string[] = [
+  MCP_SERVER_PLUGIN_ID,
+  WEEKLY_DIGEST_PLUGIN_ID,
+];
 
 const PLUGIN_ALIAS_MAP: Readonly<Record<string, string>> = {
   [BOOK_PUBLISHING_PLUGIN_ID]: BOOK_PUBLISHING_PLUGIN_ID,
@@ -57,6 +62,10 @@ const PLUGIN_ALIAS_MAP: Readonly<Record<string, string>> = {
   mcp_server: MCP_SERVER_PLUGIN_ID,
   mcp: MCP_SERVER_PLUGIN_ID,
   '@kinloom/mcp-server': MCP_SERVER_PLUGIN_ID,
+  [WEEKLY_DIGEST_PLUGIN_ID]: WEEKLY_DIGEST_PLUGIN_ID,
+  'weekly-digest': WEEKLY_DIGEST_PLUGIN_ID,
+  weekly_digest: WEEKLY_DIGEST_PLUGIN_ID,
+  '@kinloom/weekly-digest': WEEKLY_DIGEST_PLUGIN_ID,
   [PAGE_VISIT_STATS_PLUGIN_ID]: PAGE_VISIT_STATS_PLUGIN_ID,
   'page-visit-stats': PAGE_VISIT_STATS_PLUGIN_ID,
   page_visit_stats: PAGE_VISIT_STATS_PLUGIN_ID,
@@ -218,6 +227,15 @@ function instantiateBuiltinServerPlugins(
   }
   if (idSet.has(MCP_SERVER_PLUGIN_ID)) {
     plugins.push(createMcpServerPlugin());
+  }
+  if (idSet.has(WEEKLY_DIGEST_PLUGIN_ID)) {
+    plugins.push(
+      createWeeklyDigestPlugin({
+        ...(env.SITE_ORIGIN ? { siteOrigin: env.SITE_ORIGIN } : {}),
+        ...(env.RESEND_API_KEY ? { resendApiKey: env.RESEND_API_KEY } : {}),
+        ...(env.RESEND_WEBHOOK_SECRET ? { resendWebhookSecret: env.RESEND_WEBHOOK_SECRET } : {}),
+      })
+    );
   }
 
   return plugins;
