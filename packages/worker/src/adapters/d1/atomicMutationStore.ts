@@ -3,17 +3,20 @@ import {
   type AtomicMutationStore,
   asRevisionId,
   type BatchId,
+  type ChangeKind,
   type CommitMutationsResult,
   computeEntityDiff,
   type EntityReadStore,
   type OptimisticConflictError,
   parseEntityPayload,
   type RevisionAuthor,
+  type RevisionBatchInput,
   type RevisionId,
   type RevisionRecord,
   type StoredEntityRow,
   type StoredKinshipRow,
 } from '@kinloom/core';
+import { KinloomHttpError } from '@kinloom/server';
 import type { D1Database, D1PreparedStatement } from '../../types.js';
 import {
   pushCreateRunStatements,
@@ -28,6 +31,9 @@ import {
 import {
   buildCommittedRevisionRecord,
   entityCompositeKey,
+  isDuplicateRevisionBatchError,
+  isInvalidChangeKindCheckError,
+  isMissingChangesetSchemaError,
   isSqliteConstraintError,
   prepareD1Statement,
   resolveSlugForOp,
@@ -45,6 +51,14 @@ function isBulkEligibleEntityUpdateOp(op: AtomicMutationOp): boolean {
   );
 }
 
+interface CommitAtomicMutationsParams {
+  batch_id: BatchId | null;
+  author: RevisionAuthor;
+  nowIso: string;
+  operations: readonly AtomicMutationOp[];
+  batchMetadata?: RevisionBatchInput;
+}
+
 export class D1AtomicMutationStore implements AtomicMutationStore {
   constructor(
     private readonly db: D1Database,
@@ -57,12 +71,7 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
     }
   ) {}
 
-  async commitAtomicMutations(params: {
-    batch_id: BatchId | null;
-    author: RevisionAuthor;
-    nowIso: string;
-    operations: readonly AtomicMutationOp[];
-  }): Promise<CommitMutationsResult> {
+  async commitAtomicMutations(params: CommitAtomicMutationsParams): Promise<CommitMutationsResult> {
     if (params.operations.length === 0) {
       return {
         kind: 'committed',
@@ -71,10 +80,44 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
       };
     }
 
+    return this.executeCommitBatch(params, true);
+  }
+
+  private async executeCommitBatch(
+    params: CommitAtomicMutationsParams,
+    includeChangesetColumns: boolean
+  ): Promise<CommitMutationsResult> {
     const statements: D1PreparedStatement[] = [];
     const revisionResultEntries: RevisionResultEntry[] = [];
     const mutatedInBatch = new Set<string>();
     const ops = params.operations;
+    const defaultChangeKind = params.batchMetadata?.change_kind ?? null;
+    const defaultIncludeInDigest = params.batchMetadata?.include_in_digest ?? null;
+
+    if (includeChangesetColumns && params.batch_id !== null && params.batchMetadata !== undefined) {
+      statements.push(
+        prepareD1Statement(
+          this.db,
+          `INSERT INTO revision_batches (
+             batch_id, batch_group_id, change_kind, title, notes,
+             include_in_digest, revision_count, author_id, author_name, author_type,
+             reverted_at, updated_at, updated_by, created_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?)`
+        ).bind(
+          params.batch_id,
+          params.batchMetadata.batch_group_id ?? null,
+          params.batchMetadata.change_kind,
+          params.batchMetadata.title,
+          params.batchMetadata.notes ?? null,
+          params.batchMetadata.include_in_digest ? 1 : 0,
+          ops.length,
+          params.author.author_id,
+          params.author.author_name,
+          params.author.author_type,
+          params.nowIso
+        )
+      );
+    }
 
     for (let i = 0; i < ops.length; i += 1) {
       const op = ops[i];
@@ -100,6 +143,9 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
           nowIso: params.nowIso,
           statements,
           revisionResultEntries,
+          defaultChangeKind,
+          defaultIncludeInDigest,
+          includeChangesetColumns,
         });
         i = runEnd - 1;
         continue;
@@ -131,6 +177,9 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
             nowIso: params.nowIso,
             statements,
             revisionResultEntries,
+            defaultChangeKind,
+            defaultIncludeInDigest,
+            includeChangesetColumns,
           });
           i = runEnd - 1;
           continue;
@@ -149,6 +198,9 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
         author: params.author,
         nowIso: params.nowIso,
         alreadyMutatedInBatch,
+        defaultChangeKind,
+        defaultIncludeInDigest,
+        includeChangesetColumns,
       });
       revisionResultEntries.push({
         stmtIndex: statements.length,
@@ -188,6 +240,8 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
                 batchId: params.batch_id,
                 author: params.author,
                 nowIso: params.nowIso,
+                defaultChangeKind,
+                defaultIncludeInDigest,
               })
             );
           }
@@ -212,6 +266,8 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
                 batchId: params.batch_id,
                 author: params.author,
                 nowIso: params.nowIso,
+                defaultChangeKind,
+                defaultIncludeInDigest,
               })
             );
           }
@@ -233,6 +289,8 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
               batchId: params.batch_id,
               author: params.author,
               nowIso: params.nowIso,
+              defaultChangeKind,
+              defaultIncludeInDigest,
             })
           );
         }
@@ -254,6 +312,23 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
         revisions: committedRevisions,
       };
     } catch (error) {
+      if (includeChangesetColumns && isMissingChangesetSchemaError(error)) {
+        return this.executeCommitBatch(params, false);
+      }
+      if (isDuplicateRevisionBatchError(error)) {
+        throw new KinloomHttpError(
+          409,
+          'DUPLICATE_BATCH_ID',
+          `Batch '${params.batch_id ?? ''}' has already been submitted.`
+        );
+      }
+      if (isInvalidChangeKindCheckError(error)) {
+        throw new KinloomHttpError(
+          400,
+          'VALIDATION_ERROR',
+          'Invalid change_kind. Expected one of: addition, story, research, fix, chore.'
+        );
+      }
       if (!isSqliteConstraintError(error)) {
         throw error;
       }
@@ -267,17 +342,70 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
     author: RevisionAuthor;
     nowIso: string;
     alreadyMutatedInBatch: boolean;
+    defaultChangeKind: ChangeKind | null;
+    defaultIncludeInDigest: boolean | null;
+    includeChangesetColumns: boolean;
   }): D1PreparedStatement {
-    const { op, batchId, author, nowIso, alreadyMutatedInBatch } = params;
+    const {
+      op,
+      batchId,
+      author,
+      nowIso,
+      alreadyMutatedInBatch,
+      defaultChangeKind,
+      defaultIncludeInDigest,
+      includeChangesetColumns,
+    } = params;
     const beforeJson = op.before_json !== null ? JSON.stringify(op.before_json) : null;
     const afterJson = op.after_json !== null ? JSON.stringify(op.after_json) : null;
     const hasPrimary = op.has_primary_source ? 1 : 0;
     const revertedRevId = op.reverted_revision_id ?? null;
+    const changeKind = op.change_kind ?? defaultChangeKind ?? null;
+    const resolvedIncludeInDigest = op.include_in_digest ?? defaultIncludeInDigest ?? null;
+    const includeInDigestInt = resolvedIncludeInDigest === null ? null : resolvedIncludeInDigest ? 1 : 0;
 
     const lockWhere = this.buildLockWhereClause(op, alreadyMutatedInBatch);
 
     if (op.action === 'restore') {
       // Guard restore atomically through the action CHECK constraint so stale or active rows roll back DB.batch().
+      if (includeChangesetColumns) {
+        return prepareD1Statement(
+          this.db,
+          `INSERT INTO revisions (
+               batch_id, entity_type, entity_id, parent_revision_id, action,
+               reverted_revision_id, author_id, author_name, author_type,
+               summary, has_primary_source, change_kind, include_in_digest,
+               before_json, after_json, created_at
+             ) VALUES (
+               ?, ?, ?,
+               (SELECT current_revision_id FROM ${lockWhere.table} WHERE ${lockWhere.sql}),
+               CASE
+                 WHEN EXISTS (SELECT 1 FROM ${lockWhere.table} WHERE ${lockWhere.sql}) THEN 'restore'
+                 ELSE 'invalid_restore_lock'
+               END,
+               ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+             )
+             RETURNING revision_id, parent_revision_id`
+        ).bind(
+          batchId,
+          op.entity_type,
+          op.entity_id,
+          ...lockWhere.bindings,
+          ...lockWhere.bindings,
+          revertedRevId,
+          author.author_id,
+          author.author_name,
+          author.author_type,
+          op.summary,
+          hasPrimary,
+          changeKind,
+          includeInDigestInt,
+          beforeJson,
+          afterJson,
+          nowIso
+        );
+      }
+
       return prepareD1Statement(
         this.db,
         `INSERT INTO revisions (
@@ -306,6 +434,40 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
         author.author_type,
         op.summary,
         hasPrimary,
+        beforeJson,
+        afterJson,
+        nowIso
+      );
+    }
+
+    if (includeChangesetColumns) {
+      return prepareD1Statement(
+        this.db,
+        `INSERT INTO revisions (
+             batch_id, entity_type, entity_id, parent_revision_id, action,
+             reverted_revision_id, author_id, author_name, author_type,
+             summary, has_primary_source, change_kind, include_in_digest,
+             before_json, after_json, created_at
+           ) VALUES (
+             ?, ?, ?,
+             (SELECT current_revision_id FROM ${lockWhere.table} WHERE ${lockWhere.sql}),
+             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+           )
+           RETURNING revision_id, parent_revision_id`
+      ).bind(
+        batchId,
+        op.entity_type,
+        op.entity_id,
+        ...lockWhere.bindings,
+        op.action,
+        revertedRevId,
+        author.author_id,
+        author.author_name,
+        author.author_type,
+        op.summary,
+        hasPrimary,
+        changeKind,
+        includeInDigestInt,
         beforeJson,
         afterJson,
         nowIso

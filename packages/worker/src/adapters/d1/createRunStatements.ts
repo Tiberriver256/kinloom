@@ -1,4 +1,10 @@
-import { type AtomicMutationOp, type BatchId, parseEntityPayload, type RevisionAuthor } from '@kinloom/core';
+import {
+  type AtomicMutationOp,
+  type BatchId,
+  type ChangeKind,
+  parseEntityPayload,
+  type RevisionAuthor,
+} from '@kinloom/core';
 import type { D1Database, D1PreparedStatement } from '../../types.js';
 import {
   chunkJsonArray,
@@ -13,6 +19,21 @@ export interface RevisionResultEntry {
   readonly ops: readonly AtomicMutationOp[];
 }
 
+function resolveOpChangeKind(op: AtomicMutationOp, defaultChangeKind: ChangeKind | null): ChangeKind | null {
+  return op.change_kind ?? defaultChangeKind;
+}
+
+function resolveOpIncludeInDigestInt(
+  op: AtomicMutationOp,
+  defaultIncludeInDigest: boolean | null
+): number | null {
+  const resolved = op.include_in_digest ?? defaultIncludeInDigest;
+  if (resolved === null || resolved === undefined) {
+    return null;
+  }
+  return resolved ? 1 : 0;
+}
+
 export function pushCreateRunStatements(
   db: D1Database,
   params: {
@@ -22,9 +43,22 @@ export function pushCreateRunStatements(
     nowIso: string;
     statements: D1PreparedStatement[];
     revisionResultEntries: RevisionResultEntry[];
+    defaultChangeKind?: ChangeKind | null;
+    defaultIncludeInDigest?: boolean | null;
+    includeChangesetColumns?: boolean;
   }
 ): void {
-  const { ops, batchId, author, nowIso, statements, revisionResultEntries } = params;
+  const {
+    ops,
+    batchId,
+    author,
+    nowIso,
+    statements,
+    revisionResultEntries,
+    defaultChangeKind = null,
+    defaultIncludeInDigest = null,
+    includeChangesetColumns = true,
+  } = params;
 
   const [firstOp] = ops;
   if (!firstOp) {
@@ -41,12 +75,17 @@ export function pushCreateRunStatements(
 
   const firstSummary = firstOp.summary;
   const firstPrimary = firstOp.has_primary_source;
+  const firstChangeKind = resolveOpChangeKind(firstOp, defaultChangeKind);
+  const firstIncludeInDigestInt = resolveOpIncludeInDigestInt(firstOp, defaultIncludeInDigest);
   const uniformMetadata = ops.every(
     (op) =>
       op.summary === firstSummary &&
       op.has_primary_source === firstPrimary &&
       op.before_json === null &&
-      (op.reverted_revision_id ?? null) === null
+      (op.reverted_revision_id ?? null) === null &&
+      (!includeChangesetColumns ||
+        (resolveOpChangeKind(op, defaultChangeKind) === firstChangeKind &&
+          resolveOpIncludeInDigestInt(op, defaultIncludeInDigest) === firstIncludeInDigestInt))
   );
 
   if (uniformMetadata) {
@@ -58,62 +97,124 @@ export function pushCreateRunStatements(
         kind: 'create',
         ops: ops.slice(chunk.start, chunk.start + chunk.count),
       });
-      statements.push(
-        prepareD1Statement(
-          db,
-          `INSERT INTO revisions (
-             batch_id, entity_type, entity_id, parent_revision_id, action,
-             reverted_revision_id, author_id, author_name, author_type,
-             summary, has_primary_source, before_json, after_json, created_at
-           )
-           SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]'), NULL, 'create',
-                  NULL, ?, ?, ?, ?, ?, NULL, json_extract(value, '$[2]'), ?
-           FROM json_each(?)
-           RETURNING revision_id`
-        ).bind(
-          batchId,
-          author.author_id,
-          author.author_name,
-          author.author_type,
-          firstSummary,
-          uniformPrimaryInt,
-          nowIso,
-          chunk.json
-        )
-      );
+      if (includeChangesetColumns) {
+        statements.push(
+          prepareD1Statement(
+            db,
+            `INSERT INTO revisions (
+               batch_id, entity_type, entity_id, parent_revision_id, action,
+               reverted_revision_id, author_id, author_name, author_type,
+               summary, has_primary_source, change_kind, include_in_digest,
+               before_json, after_json, created_at
+             )
+             SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]'), NULL, 'create',
+                    NULL, ?, ?, ?, ?, ?, ?, ?, NULL, json_extract(value, '$[2]'), ?
+             FROM json_each(?)
+             RETURNING revision_id`
+          ).bind(
+            batchId,
+            author.author_id,
+            author.author_name,
+            author.author_type,
+            firstSummary,
+            uniformPrimaryInt,
+            firstChangeKind,
+            firstIncludeInDigestInt,
+            nowIso,
+            chunk.json
+          )
+        );
+      } else {
+        statements.push(
+          prepareD1Statement(
+            db,
+            `INSERT INTO revisions (
+               batch_id, entity_type, entity_id, parent_revision_id, action,
+               reverted_revision_id, author_id, author_name, author_type,
+               summary, has_primary_source, before_json, after_json, created_at
+             )
+             SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]'), NULL, 'create',
+                    NULL, ?, ?, ?, ?, ?, NULL, json_extract(value, '$[2]'), ?
+             FROM json_each(?)
+             RETURNING revision_id`
+          ).bind(
+            batchId,
+            author.author_id,
+            author.author_name,
+            author.author_type,
+            firstSummary,
+            uniformPrimaryInt,
+            nowIso,
+            chunk.json
+          )
+        );
+      }
     }
   } else {
-    const revisionRows = ops.map((op, i) => [
-      op.entity_type,
-      op.entity_id,
-      op.reverted_revision_id ?? null,
-      op.summary,
-      op.has_primary_source ? 1 : 0,
-      op.before_json !== null ? JSON.stringify(op.before_json) : null,
-      afterJsons[i],
-    ]);
+    const revisionRows = includeChangesetColumns
+      ? ops.map((op, i) => [
+          op.entity_type,
+          op.entity_id,
+          op.reverted_revision_id ?? null,
+          op.summary,
+          op.has_primary_source ? 1 : 0,
+          resolveOpChangeKind(op, defaultChangeKind),
+          resolveOpIncludeInDigestInt(op, defaultIncludeInDigest),
+          op.before_json !== null ? JSON.stringify(op.before_json) : null,
+          afterJsons[i],
+        ])
+      : ops.map((op, i) => [
+          op.entity_type,
+          op.entity_id,
+          op.reverted_revision_id ?? null,
+          op.summary,
+          op.has_primary_source ? 1 : 0,
+          op.before_json !== null ? JSON.stringify(op.before_json) : null,
+          afterJsons[i],
+        ]);
     for (const chunk of chunkJsonArrayWithRanges(revisionRows)) {
       revisionResultEntries.push({
         stmtIndex: statements.length,
         kind: 'create',
         ops: ops.slice(chunk.start, chunk.start + chunk.count),
       });
-      statements.push(
-        prepareD1Statement(
-          db,
-          `INSERT INTO revisions (
-             batch_id, entity_type, entity_id, parent_revision_id, action,
-             reverted_revision_id, author_id, author_name, author_type,
-             summary, has_primary_source, before_json, after_json, created_at
-           )
-           SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]'), NULL, 'create',
-                  json_extract(value, '$[2]'), ?, ?, ?,
-                  json_extract(value, '$[3]'), json_extract(value, '$[4]'),
-                  json_extract(value, '$[5]'), json_extract(value, '$[6]'), ?
-           FROM json_each(?)
-           RETURNING revision_id`
-        ).bind(batchId, author.author_id, author.author_name, author.author_type, nowIso, chunk.json)
-      );
+      if (includeChangesetColumns) {
+        statements.push(
+          prepareD1Statement(
+            db,
+            `INSERT INTO revisions (
+               batch_id, entity_type, entity_id, parent_revision_id, action,
+               reverted_revision_id, author_id, author_name, author_type,
+               summary, has_primary_source, change_kind, include_in_digest,
+               before_json, after_json, created_at
+             )
+             SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]'), NULL, 'create',
+                    json_extract(value, '$[2]'), ?, ?, ?,
+                    json_extract(value, '$[3]'), json_extract(value, '$[4]'),
+                    json_extract(value, '$[5]'), json_extract(value, '$[6]'),
+                    json_extract(value, '$[7]'), json_extract(value, '$[8]'), ?
+             FROM json_each(?)
+             RETURNING revision_id`
+          ).bind(batchId, author.author_id, author.author_name, author.author_type, nowIso, chunk.json)
+        );
+      } else {
+        statements.push(
+          prepareD1Statement(
+            db,
+            `INSERT INTO revisions (
+               batch_id, entity_type, entity_id, parent_revision_id, action,
+               reverted_revision_id, author_id, author_name, author_type,
+               summary, has_primary_source, before_json, after_json, created_at
+             )
+             SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]'), NULL, 'create',
+                    json_extract(value, '$[2]'), ?, ?, ?,
+                    json_extract(value, '$[3]'), json_extract(value, '$[4]'),
+                    json_extract(value, '$[5]'), json_extract(value, '$[6]'), ?
+             FROM json_each(?)
+             RETURNING revision_id`
+          ).bind(batchId, author.author_id, author.author_name, author.author_type, nowIso, chunk.json)
+        );
+      }
     }
   }
 
@@ -215,9 +316,22 @@ export function pushUpdateRunStatements(
     nowIso: string;
     statements: D1PreparedStatement[];
     revisionResultEntries: RevisionResultEntry[];
+    defaultChangeKind?: ChangeKind | null;
+    defaultIncludeInDigest?: boolean | null;
+    includeChangesetColumns?: boolean;
   }
 ): void {
-  const { ops, batchId, author, nowIso, statements, revisionResultEntries } = params;
+  const {
+    ops,
+    batchId,
+    author,
+    nowIso,
+    statements,
+    revisionResultEntries,
+    defaultChangeKind = null,
+    defaultIncludeInDigest = null,
+    includeChangesetColumns = true,
+  } = params;
 
   const [firstOp] = ops;
   if (!firstOp) {
@@ -230,11 +344,16 @@ export function pushUpdateRunStatements(
 
   const firstSummary = firstOp.summary;
   const firstPrimary = firstOp.has_primary_source;
+  const firstChangeKind = resolveOpChangeKind(firstOp, defaultChangeKind);
+  const firstIncludeInDigestInt = resolveOpIncludeInDigestInt(firstOp, defaultIncludeInDigest);
   const uniformMetadata = ops.every(
     (op) =>
       op.summary === firstSummary &&
       op.has_primary_source === firstPrimary &&
-      (op.reverted_revision_id ?? null) === null
+      (op.reverted_revision_id ?? null) === null &&
+      (!includeChangesetColumns ||
+        (resolveOpChangeKind(op, defaultChangeKind) === firstChangeKind &&
+          resolveOpIncludeInDigestInt(op, defaultIncludeInDigest) === firstIncludeInDigestInt))
   );
 
   if (uniformMetadata) {
@@ -252,54 +371,109 @@ export function pushUpdateRunStatements(
         kind: 'update',
         ops: ops.slice(chunk.start, chunk.start + chunk.count),
       });
-      statements.push(
-        prepareD1Statement(
-          db,
-          `INSERT INTO revisions (
-             batch_id, entity_type, entity_id, parent_revision_id, action,
-             reverted_revision_id, author_id, author_name, author_type,
-             summary, has_primary_source, before_json, after_json, created_at
-           )
-           SELECT ?, j.entity_type, j.entity_id, e.current_revision_id, 'update',
-                  NULL, ?, ?, ?,
-                  ?, ?, j.before_json, j.after_json, ?
-           FROM (
-             SELECT json_extract(value, '$[0]') AS entity_type,
-                    json_extract(value, '$[1]') AS entity_id,
-                    json_extract(value, '$[2]') AS expected_parent,
-                    json_extract(value, '$[3]') AS before_json,
-                    json_extract(value, '$[4]') AS after_json
-             FROM json_each(?)
-           ) AS j
-           LEFT JOIN entities AS e
-             ON e.entity_type = j.entity_type
-            AND e.entity_id = j.entity_id
-            AND e.current_revision_id = j.expected_parent
-            AND e.deleted_at IS NULL
-           RETURNING revision_id, parent_revision_id`
-        ).bind(
-          batchId,
-          author.author_id,
-          author.author_name,
-          author.author_type,
-          firstSummary,
-          uniformPrimaryInt,
-          nowIso,
-          chunk.json
-        )
-      );
+      if (includeChangesetColumns) {
+        statements.push(
+          prepareD1Statement(
+            db,
+            `INSERT INTO revisions (
+               batch_id, entity_type, entity_id, parent_revision_id, action,
+               reverted_revision_id, author_id, author_name, author_type,
+               summary, has_primary_source, change_kind, include_in_digest,
+               before_json, after_json, created_at
+             )
+             SELECT ?, j.entity_type, j.entity_id, e.current_revision_id, 'update',
+                    NULL, ?, ?, ?,
+                    ?, ?, ?, ?, j.before_json, j.after_json, ?
+             FROM (
+               SELECT json_extract(value, '$[0]') AS entity_type,
+                      json_extract(value, '$[1]') AS entity_id,
+                      json_extract(value, '$[2]') AS expected_parent,
+                      json_extract(value, '$[3]') AS before_json,
+                      json_extract(value, '$[4]') AS after_json
+               FROM json_each(?)
+             ) AS j
+             LEFT JOIN entities AS e
+               ON e.entity_type = j.entity_type
+              AND e.entity_id = j.entity_id
+              AND e.current_revision_id = j.expected_parent
+              AND e.deleted_at IS NULL
+             RETURNING revision_id, parent_revision_id`
+          ).bind(
+            batchId,
+            author.author_id,
+            author.author_name,
+            author.author_type,
+            firstSummary,
+            uniformPrimaryInt,
+            firstChangeKind,
+            firstIncludeInDigestInt,
+            nowIso,
+            chunk.json
+          )
+        );
+      } else {
+        statements.push(
+          prepareD1Statement(
+            db,
+            `INSERT INTO revisions (
+               batch_id, entity_type, entity_id, parent_revision_id, action,
+               reverted_revision_id, author_id, author_name, author_type,
+               summary, has_primary_source, before_json, after_json, created_at
+             )
+             SELECT ?, j.entity_type, j.entity_id, e.current_revision_id, 'update',
+                    NULL, ?, ?, ?,
+                    ?, ?, j.before_json, j.after_json, ?
+             FROM (
+               SELECT json_extract(value, '$[0]') AS entity_type,
+                      json_extract(value, '$[1]') AS entity_id,
+                      json_extract(value, '$[2]') AS expected_parent,
+                      json_extract(value, '$[3]') AS before_json,
+                      json_extract(value, '$[4]') AS after_json
+               FROM json_each(?)
+             ) AS j
+             LEFT JOIN entities AS e
+               ON e.entity_type = j.entity_type
+              AND e.entity_id = j.entity_id
+              AND e.current_revision_id = j.expected_parent
+              AND e.deleted_at IS NULL
+             RETURNING revision_id, parent_revision_id`
+          ).bind(
+            batchId,
+            author.author_id,
+            author.author_name,
+            author.author_type,
+            firstSummary,
+            uniformPrimaryInt,
+            nowIso,
+            chunk.json
+          )
+        );
+      }
     }
   } else {
-    const revisionRows = ops.map((op, i) => [
-      op.entity_type,
-      op.entity_id,
-      op.expected_parent_revision_id,
-      op.reverted_revision_id ?? null,
-      op.summary,
-      op.has_primary_source ? 1 : 0,
-      op.before_json !== null ? JSON.stringify(op.before_json) : null,
-      afterJsons[i],
-    ]);
+    const revisionRows = includeChangesetColumns
+      ? ops.map((op, i) => [
+          op.entity_type,
+          op.entity_id,
+          op.expected_parent_revision_id,
+          op.reverted_revision_id ?? null,
+          op.summary,
+          op.has_primary_source ? 1 : 0,
+          resolveOpChangeKind(op, defaultChangeKind),
+          resolveOpIncludeInDigestInt(op, defaultIncludeInDigest),
+          op.before_json !== null ? JSON.stringify(op.before_json) : null,
+          afterJsons[i],
+        ])
+      : ops.map((op, i) => [
+          op.entity_type,
+          op.entity_id,
+          op.expected_parent_revision_id,
+          op.reverted_revision_id ?? null,
+          op.summary,
+          op.has_primary_source ? 1 : 0,
+          op.before_json !== null ? JSON.stringify(op.before_json) : null,
+          afterJsons[i],
+        ]);
 
     for (const chunk of chunkJsonArrayWithRanges(revisionRows)) {
       revisionResultEntries.push({
@@ -307,36 +481,73 @@ export function pushUpdateRunStatements(
         kind: 'update',
         ops: ops.slice(chunk.start, chunk.start + chunk.count),
       });
-      statements.push(
-        prepareD1Statement(
-          db,
-          `INSERT INTO revisions (
-             batch_id, entity_type, entity_id, parent_revision_id, action,
-             reverted_revision_id, author_id, author_name, author_type,
-             summary, has_primary_source, before_json, after_json, created_at
-           )
-           SELECT ?, j.entity_type, j.entity_id, e.current_revision_id, 'update',
-                  j.reverted_revision_id, ?, ?, ?,
-                  j.summary, j.has_primary_source, j.before_json, j.after_json, ?
-           FROM (
-             SELECT json_extract(value, '$[0]') AS entity_type,
-                    json_extract(value, '$[1]') AS entity_id,
-                    json_extract(value, '$[2]') AS expected_parent,
-                    json_extract(value, '$[3]') AS reverted_revision_id,
-                    json_extract(value, '$[4]') AS summary,
-                    json_extract(value, '$[5]') AS has_primary_source,
-                    json_extract(value, '$[6]') AS before_json,
-                    json_extract(value, '$[7]') AS after_json
-             FROM json_each(?)
-           ) AS j
-           LEFT JOIN entities AS e
-             ON e.entity_type = j.entity_type
-            AND e.entity_id = j.entity_id
-            AND e.current_revision_id = j.expected_parent
-            AND e.deleted_at IS NULL
-           RETURNING revision_id, parent_revision_id`
-        ).bind(batchId, author.author_id, author.author_name, author.author_type, nowIso, chunk.json)
-      );
+      if (includeChangesetColumns) {
+        statements.push(
+          prepareD1Statement(
+            db,
+            `INSERT INTO revisions (
+               batch_id, entity_type, entity_id, parent_revision_id, action,
+               reverted_revision_id, author_id, author_name, author_type,
+               summary, has_primary_source, change_kind, include_in_digest,
+               before_json, after_json, created_at
+             )
+             SELECT ?, j.entity_type, j.entity_id, e.current_revision_id, 'update',
+                    j.reverted_revision_id, ?, ?, ?,
+                    j.summary, j.has_primary_source, j.change_kind, j.include_in_digest,
+                    j.before_json, j.after_json, ?
+             FROM (
+               SELECT json_extract(value, '$[0]') AS entity_type,
+                      json_extract(value, '$[1]') AS entity_id,
+                      json_extract(value, '$[2]') AS expected_parent,
+                      json_extract(value, '$[3]') AS reverted_revision_id,
+                      json_extract(value, '$[4]') AS summary,
+                      json_extract(value, '$[5]') AS has_primary_source,
+                      json_extract(value, '$[6]') AS change_kind,
+                      json_extract(value, '$[7]') AS include_in_digest,
+                      json_extract(value, '$[8]') AS before_json,
+                      json_extract(value, '$[9]') AS after_json
+               FROM json_each(?)
+             ) AS j
+             LEFT JOIN entities AS e
+               ON e.entity_type = j.entity_type
+              AND e.entity_id = j.entity_id
+              AND e.current_revision_id = j.expected_parent
+              AND e.deleted_at IS NULL
+             RETURNING revision_id, parent_revision_id`
+          ).bind(batchId, author.author_id, author.author_name, author.author_type, nowIso, chunk.json)
+        );
+      } else {
+        statements.push(
+          prepareD1Statement(
+            db,
+            `INSERT INTO revisions (
+               batch_id, entity_type, entity_id, parent_revision_id, action,
+               reverted_revision_id, author_id, author_name, author_type,
+               summary, has_primary_source, before_json, after_json, created_at
+             )
+             SELECT ?, j.entity_type, j.entity_id, e.current_revision_id, 'update',
+                    j.reverted_revision_id, ?, ?, ?,
+                    j.summary, j.has_primary_source, j.before_json, j.after_json, ?
+             FROM (
+               SELECT json_extract(value, '$[0]') AS entity_type,
+                      json_extract(value, '$[1]') AS entity_id,
+                      json_extract(value, '$[2]') AS expected_parent,
+                      json_extract(value, '$[3]') AS reverted_revision_id,
+                      json_extract(value, '$[4]') AS summary,
+                      json_extract(value, '$[5]') AS has_primary_source,
+                      json_extract(value, '$[6]') AS before_json,
+                      json_extract(value, '$[7]') AS after_json
+               FROM json_each(?)
+             ) AS j
+             LEFT JOIN entities AS e
+               ON e.entity_type = j.entity_type
+              AND e.entity_id = j.entity_id
+              AND e.current_revision_id = j.expected_parent
+              AND e.deleted_at IS NULL
+             RETURNING revision_id, parent_revision_id`
+          ).bind(batchId, author.author_id, author.author_name, author.author_type, nowIso, chunk.json)
+        );
+      }
     }
   }
 

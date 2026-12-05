@@ -4,7 +4,11 @@ import { afterAll, describe, expect, it } from 'vitest';
 import type { D1Database } from '../../types.js';
 import { runD1PluginMigrations } from '../d1PluginDatabase.js';
 import { D1UserOnboardingStore } from '../d1UserOnboardingStore.js';
-import { CORE_BOOTSTRAP_STATEMENTS, ensureD1SchemaBootstrapped } from './autoBootstrap.js';
+import {
+  CORE_BOOTSTRAP_STATEMENTS,
+  ensureD1SchemaBootstrapped,
+  ensureRevisionsChangesetColumns,
+} from './autoBootstrap.js';
 import { D1EntityReadStore } from './entityReadStore.js';
 import { ensureSiteUpdateCheckpointsWorkerVersionColumn } from './runtimeConfigStore.js';
 import { probeD1SchemaMigrationLevel } from './schemaProbe.js';
@@ -16,6 +20,7 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
     d1Databases: {
       FRESH_DB: 'test-auto-bootstrap-db',
       LEGACY_0009_DB: 'test-auto-bootstrap-legacy-0009',
+      LEGACY_0010_DB: 'test-auto-bootstrap-legacy-0010',
       PARITY_DB: 'test-auto-bootstrap-schema-parity',
     },
   });
@@ -31,7 +36,7 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
     const first = await ensureD1SchemaBootstrapped(db);
     expect(first.bootstrapped).toBe(true);
     expect(first.statementsExecuted).toBe(CORE_BOOTSTRAP_STATEMENTS.length);
-    expect(await probeD1SchemaMigrationLevel(db)).toBe('0010_site_update_runtime.sql');
+    expect(await probeD1SchemaMigrationLevel(db)).toBe('0011_revision_batches.sql');
 
     // Second call fast-paths with 0 statements executed
     const second = await ensureD1SchemaBootstrapped(db);
@@ -39,12 +44,12 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
     expect(second.statementsExecuted).toBe(0);
   });
 
-  it('matches canonical 0001-0010 schemas so D1UserOnboardingStore, D1EntityReadStore.listRevisions, and runD1PluginMigrations succeed', async () => {
+  it('matches canonical 0001-0011 schemas so D1UserOnboardingStore, D1EntityReadStore.listRevisions, and runD1PluginMigrations succeed', async () => {
     const db = (await mf.getD1Database('PARITY_DB')) as unknown as D1Database;
     const boot = await ensureD1SchemaBootstrapped(db);
     expect(boot.bootstrapped).toBe(true);
 
-    // Verify previously missing tables and 0001 indexes exist
+    // Verify previously missing tables, revision_batches, and all canonical indexes exist
     const objectsRes = await db
       .prepare("SELECT type, name FROM sqlite_master WHERE type IN ('table', 'index')")
       .all<{ type: string; name: string }>();
@@ -55,10 +60,17 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
     expect(tableNames.has('page_visit_daily')).toBe(true);
     expect(tableNames.has('observability_cache_daily')).toBe(true);
     expect(tableNames.has('watchlists')).toBe(true);
+    expect(tableNames.has('revision_batches')).toBe(true);
     expect(indexNames.has('idx_entities_active_slug')).toBe(true);
     expect(indexNames.has('idx_revisions_entity_history')).toBe(true);
     expect(indexNames.has('idx_kinship_active_edge')).toBe(true);
     expect(indexNames.has('idx_agent_tokens_hash')).toBe(true);
+    expect(indexNames.has('idx_revision_batches_created')).toBe(true);
+    expect(indexNames.has('idx_revision_batches_digest_window')).toBe(true);
+    expect(indexNames.has('idx_revision_batches_group')).toBe(true);
+    expect(indexNames.has('idx_revisions_standalone_created')).toBe(true);
+    expect(indexNames.has('idx_revisions_created_at')).toBe(true);
+    expect(indexNames.has('idx_revisions_reverted_target')).toBe(true);
 
     // 1. D1UserOnboardingStore succeeds against canonical user_onboarding_state schema
     const onboarding = new D1UserOnboardingStore(db);
@@ -73,8 +85,9 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
       .prepare(
         `INSERT INTO revisions (
           entity_type, entity_id, parent_revision_id, action, author_id, author_name,
-          author_type, summary, has_primary_source, before_json, after_json, created_at
-        ) VALUES ('person', 'per_1', NULL, 'create', 'steward@archive.example', 'Steward', 'human', 'Seed person', 1, NULL, '{}', '2026-12-04T12:00:00Z')`
+          author_type, summary, has_primary_source, change_kind, include_in_digest,
+          before_json, after_json, created_at
+        ) VALUES ('person', 'per_1', NULL, 'create', 'steward@archive.example', 'Steward', 'human', 'Seed person', 1, 'addition', 1, NULL, '{}', '2026-12-04T12:00:00Z')`
       )
       .run();
     await db
@@ -88,6 +101,8 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
     const revisions = await readStore.listRevisions({ limit: 10 });
     expect(revisions.items).toHaveLength(1);
     expect(revisions.items[0]?.review?.reviewer_id).toBe('steward@archive.example');
+    expect(revisions.items[0]?.change_kind).toBe('addition');
+    expect(revisions.items[0]?.include_in_digest).toBe(true);
 
     // 3. runD1PluginMigrations succeeds against canonical plugin_migrations schema
     const clock = new FixedClock('2026-12-04T12:02:00Z');
@@ -113,7 +128,7 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
     expect(migResult.applied[0]?.plugin_id).toBe('test-bootstrap-plugin');
   });
 
-  it('heals 0.95.x-0.97.x site_update_checkpoints tables missing worker_version_id and adds site_runtime_config', async () => {
+  it('heals 0.95.x-0.97.x site_update_checkpoints tables missing worker_version_id and adds 0010-0011 tables', async () => {
     const legacyDb = (await mf.getD1Database('LEGACY_0009_DB')) as unknown as D1Database;
     await legacyDb
       .prepare(
@@ -140,7 +155,43 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
 
     const boot = await ensureD1SchemaBootstrapped(legacyDb);
     expect(boot.bootstrapped).toBe(true);
-    expect(await probeD1SchemaMigrationLevel(legacyDb)).toBe('0010_site_update_runtime.sql');
+    expect(await probeD1SchemaMigrationLevel(legacyDb)).toBe('0011_revision_batches.sql');
+  });
+
+  it('heals pre-0011 revisions table missing change_kind and include_in_digest columns idempotently', async () => {
+    const legacyDb = (await mf.getD1Database('LEGACY_0010_DB')) as unknown as D1Database;
+    await legacyDb
+      .prepare(
+        `CREATE TABLE revisions (
+          revision_id INTEGER PRIMARY KEY AUTOINCREMENT,
+          batch_id TEXT,
+          entity_type TEXT NOT NULL,
+          entity_id TEXT NOT NULL,
+          parent_revision_id INTEGER,
+          action TEXT NOT NULL,
+          reverted_revision_id INTEGER,
+          author_id TEXT NOT NULL,
+          author_name TEXT NOT NULL,
+          author_type TEXT NOT NULL,
+          summary TEXT NOT NULL,
+          has_primary_source INTEGER NOT NULL,
+          before_json TEXT,
+          after_json TEXT,
+          created_at TEXT NOT NULL
+        )`
+      )
+      .run();
+
+    const boot = await ensureD1SchemaBootstrapped(legacyDb);
+    expect(boot.bootstrapped).toBe(true);
+    expect(await probeD1SchemaMigrationLevel(legacyDb)).toBe('0011_revision_batches.sql');
+
+    const cols = await legacyDb.prepare('PRAGMA table_info(revisions)').all<{ name: string }>();
+    expect(cols.results.some((c) => c.name === 'change_kind')).toBe(true);
+    expect(cols.results.some((c) => c.name === 'include_in_digest')).toBe(true);
+
+    // Calling ensureRevisionsChangesetColumns again is an idempotent no-op
+    expect(await ensureRevisionsChangesetColumns(legacyDb)).toBe(true);
   });
 
   it('handles D1 adapters returning null from sqlite_master COUNT(*) query', async () => {

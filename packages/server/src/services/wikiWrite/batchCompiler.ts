@@ -311,7 +311,9 @@ export async function compileBatchSubmissionOps(
     const key = entityLookupCompositeKey(entityType, entityId);
     const current = await getWorking(entityType, entityId);
     const alreadyMutatedInBatch = lockedInitialByKey.has(key);
-    const summary = (patch.summary ?? parsed.summary).trim();
+    const defaultSummary =
+      parsed.summary ?? (parsed.change_kind && parsed.title ? `${parsed.change_kind}: ${parsed.title}` : '');
+    const summary = (patch.summary ?? defaultSummary).trim();
     assertEditSummaryValid(summary);
 
     const hasPrimarySource =

@@ -4,13 +4,18 @@ import {
   asRevisionId,
   type BatchId,
   type Clock,
+  defaultIncludeInDigest,
   type EntityLookupKey,
   type EntityReadStore,
   type EntityType,
   entityLookupCompositeKey,
   fastLocaleCompare,
+  inferLegacyChangeKind,
+  isChangeKind,
   type PrefetchedWriteContext,
   type PrivacyConfig,
+  type RevisionBatchDigestMetadataPatch,
+  type RevisionBatchMeta,
   type RevisionId,
   type RevisionLogStore,
   type RevisionQuery,
@@ -21,11 +26,12 @@ import {
   type StoredEntityRecord,
   type StoredEntityRow,
 } from '@kinloom/core';
-import { SystemClock } from '@kinloom/server';
+import { KinloomHttpError, SystemClock } from '@kinloom/server';
 import type { D1Database, D1PreparedStatement } from '../../types.js';
 import {
   mapEntityRow,
   mapKinshipRow,
+  mapRevisionBatchRow,
   mapRevisionRow,
   type NonKinshipEntityType,
   parseDbEntityRow,
@@ -33,9 +39,15 @@ import {
   parseDbKinshipRow,
   parseDbLivingPersonDeltaRow,
   parseDbLivingPersonProjectionRow,
+  parseDbRevisionBatchRow,
   parseDbRevisionRow,
 } from './rowMappers.js';
-import { chunkJsonArray, prepareD1Statement } from './sqlHelpers.js';
+import {
+  chunkJsonArray,
+  extractErrorMessages,
+  isMissingChangesetSchemaError,
+  prepareD1Statement,
+} from './sqlHelpers.js';
 
 interface CachedLivingPeopleState {
   headRevisionId: number;
@@ -70,10 +82,32 @@ const LIVING_FULL_SQL = `SELECT entity_id,
 
 const REVISION_BASE_SELECT = `SELECT revision_id, batch_id, entity_type, entity_id, parent_revision_id, action,
                 reverted_revision_id, author_id, author_name, author_type,
+                summary, has_primary_source, change_kind, include_in_digest,
+                before_json, after_json, created_at
+         FROM revisions`;
+
+const REVISION_BASE_LEGACY_SELECT = `SELECT revision_id, batch_id, entity_type, entity_id, parent_revision_id, action,
+                reverted_revision_id, author_id, author_name, author_type,
                 summary, has_primary_source, before_json, after_json, created_at
          FROM revisions`;
 
 const REVISION_WITH_REVIEW_SELECT = `SELECT r.revision_id, r.batch_id, r.entity_type, r.entity_id, r.parent_revision_id, r.action,
+                r.reverted_revision_id, r.author_id, r.author_name, r.author_type,
+                r.summary, r.has_primary_source, r.change_kind, r.include_in_digest,
+                r.before_json, r.after_json, r.created_at,
+                COALESCE(sr_rev.target_kind, sr_batch.target_kind) AS review_target_kind,
+                COALESCE(sr_rev.target_id, sr_batch.target_id) AS review_target_id,
+                COALESCE(sr_rev.reviewer_id, sr_batch.reviewer_id) AS review_reviewer_id,
+                COALESCE(sr_rev.reviewer_name, sr_batch.reviewer_name) AS review_reviewer_name,
+                CASE WHEN sr_rev.target_id IS NOT NULL THEN sr_rev.note ELSE sr_batch.note END AS review_note,
+                COALESCE(sr_rev.reviewed_at, sr_batch.reviewed_at) AS review_reviewed_at
+         FROM revisions AS r
+         LEFT JOIN steward_reviews AS sr_rev
+           ON sr_rev.target_kind = 'revision' AND sr_rev.target_id = CAST(r.revision_id AS TEXT)
+         LEFT JOIN steward_reviews AS sr_batch
+           ON sr_batch.target_kind = 'batch' AND sr_batch.target_id = r.batch_id`;
+
+const REVISION_WITH_REVIEW_LEGACY_SELECT = `SELECT r.revision_id, r.batch_id, r.entity_type, r.entity_id, r.parent_revision_id, r.action,
                 r.reverted_revision_id, r.author_id, r.author_name, r.author_type,
                 r.summary, r.has_primary_source, r.before_json, r.after_json, r.created_at,
                 COALESCE(sr_rev.target_kind, sr_batch.target_kind) AS review_target_kind,
@@ -88,17 +122,13 @@ const REVISION_WITH_REVIEW_SELECT = `SELECT r.revision_id, r.batch_id, r.entity_
          LEFT JOIN steward_reviews AS sr_batch
            ON sr_batch.target_kind = 'batch' AND sr_batch.target_id = r.batch_id`;
 
+const REVISION_BATCH_SELECT = `SELECT batch_id, batch_group_id, change_kind, title, notes,
+                include_in_digest, revision_count, author_id, author_name, author_type,
+                reverted_at, updated_at, updated_by, created_at
+         FROM revision_batches`;
+
 function isMissingStewardReviewsTableError(error: unknown): boolean {
-  const parts: string[] = [];
-  if (error instanceof Error) {
-    parts.push(error.message);
-    if ('cause' in error && error.cause !== undefined) {
-      parts.push(error.cause instanceof Error ? error.cause.message : String(error.cause));
-    }
-  } else {
-    parts.push(String(error));
-  }
-  return parts.some((text) => {
+  return extractErrorMessages(error).some((text) => {
     const lower = text.toLowerCase();
     return lower.includes('no such table') && lower.includes('steward_reviews');
   });
@@ -115,6 +145,87 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
   ) {
     this.clock = clock ?? new SystemClock();
     this.privacyKey = JSON.stringify(privacyConfig ?? null);
+  }
+
+  private async queryRevisionRowsWithFallback(
+    suffixSql: string,
+    bindings: readonly unknown[],
+    options?: { readonly requiresChangesetColumn?: boolean }
+  ): Promise<unknown[]> {
+    const run = async (selectSql: string) =>
+      (
+        await prepareD1Statement(this.db, `${selectSql}\n${suffixSql}`)
+          .bind(...bindings)
+          .all<unknown>()
+      ).results;
+
+    try {
+      return await run(REVISION_WITH_REVIEW_SELECT);
+    } catch (error) {
+      if (isMissingChangesetSchemaError(error)) {
+        if (options?.requiresChangesetColumn) {
+          return [];
+        }
+        try {
+          return await run(REVISION_WITH_REVIEW_LEGACY_SELECT);
+        } catch (nested) {
+          if (!isMissingStewardReviewsTableError(nested)) {
+            throw nested;
+          }
+          return run(REVISION_BASE_LEGACY_SELECT);
+        }
+      }
+      if (!isMissingStewardReviewsTableError(error)) {
+        throw error;
+      }
+      try {
+        return await run(REVISION_BASE_SELECT);
+      } catch (nested) {
+        if (!isMissingChangesetSchemaError(nested)) {
+          throw nested;
+        }
+        if (options?.requiresChangesetColumn) {
+          return [];
+        }
+        return run(REVISION_BASE_LEGACY_SELECT);
+      }
+    }
+  }
+
+  private async querySingleRevisionRowWithFallback(
+    suffixSql: string,
+    bindings: readonly unknown[]
+  ): Promise<unknown> {
+    const run = async (selectSql: string) =>
+      prepareD1Statement(this.db, `${selectSql}\n${suffixSql}`)
+        .bind(...bindings)
+        .first<unknown>();
+
+    try {
+      return await run(REVISION_WITH_REVIEW_SELECT);
+    } catch (error) {
+      if (isMissingChangesetSchemaError(error)) {
+        try {
+          return await run(REVISION_WITH_REVIEW_LEGACY_SELECT);
+        } catch (nested) {
+          if (!isMissingStewardReviewsTableError(nested)) {
+            throw nested;
+          }
+          return run(REVISION_BASE_LEGACY_SELECT);
+        }
+      }
+      if (!isMissingStewardReviewsTableError(error)) {
+        throw error;
+      }
+      try {
+        return await run(REVISION_BASE_SELECT);
+      } catch (nested) {
+        if (!isMissingChangesetSchemaError(nested)) {
+          throw nested;
+        }
+        return run(REVISION_BASE_LEGACY_SELECT);
+      }
+    }
   }
 
   private buildEntityLookupBatchStatements(
@@ -520,40 +631,34 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
       conditions.push('author_type = ?');
       bindings.push(query.author_type);
     }
+    if (query.change_kind) {
+      conditions.push('change_kind = ?');
+      bindings.push(query.change_kind);
+    }
+    if (query.from) {
+      conditions.push('created_at >= ?');
+      bindings.push(query.from);
+    }
+    if (query.to) {
+      conditions.push('created_at <= ?');
+      bindings.push(query.to);
+    }
     if (query.cursor !== undefined) {
       conditions.push('revision_id < ?');
       bindings.push(query.cursor);
     }
 
     const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-    let res: { results: unknown[] };
-    try {
-      res = await prepareD1Statement(
-        this.db,
-        `${REVISION_WITH_REVIEW_SELECT}
-         ${whereSql}
-         ORDER BY revision_id DESC
-         LIMIT ?`
-      )
-        .bind(...bindings, limit + 1)
-        .all<unknown>();
-    } catch (error) {
-      if (!isMissingStewardReviewsTableError(error)) {
-        throw error;
-      }
-      res = await prepareD1Statement(
-        this.db,
-        `${REVISION_BASE_SELECT}
-         ${whereSql}
-         ORDER BY revision_id DESC
-         LIMIT ?`
-      )
-        .bind(...bindings, limit + 1)
-        .all<unknown>();
-    }
+    const rawRows = await this.queryRevisionRowsWithFallback(
+      `${whereSql}
+       ORDER BY revision_id DESC
+       LIMIT ?`,
+      [...bindings, limit + 1],
+      { requiresChangesetColumn: Boolean(query.change_kind) }
+    );
 
-    const hasMore = res.results.length > limit;
-    const sliced = hasMore ? res.results.slice(0, limit) : res.results;
+    const hasMore = rawRows.length > limit;
+    const sliced = hasMore ? rawRows.slice(0, limit) : rawRows;
     const items = sliced.map((rawRow) => mapRevisionRow(parseDbRevisionRow(rawRow)));
     const lastItem = items[items.length - 1];
 
@@ -564,55 +669,242 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
   }
 
   async getRevisionById(revisionId: RevisionId): Promise<RevisionRecord | null> {
-    let rawRow: unknown;
-    try {
-      rawRow = await prepareD1Statement(
-        this.db,
-        `${REVISION_WITH_REVIEW_SELECT}
-         WHERE revision_id = ?`
-      )
-        .bind(revisionId)
-        .first<unknown>();
-    } catch (error) {
-      if (!isMissingStewardReviewsTableError(error)) {
-        throw error;
-      }
-      rawRow = await prepareD1Statement(
-        this.db,
-        `${REVISION_BASE_SELECT}
-         WHERE revision_id = ?`
-      )
-        .bind(revisionId)
-        .first<unknown>();
-    }
+    const rawRow = await this.querySingleRevisionRowWithFallback('WHERE revision_id = ?', [revisionId]);
     return rawRow !== null ? mapRevisionRow(parseDbRevisionRow(rawRow)) : null;
   }
 
   async getRevisionsByBatch(batchId: BatchId): Promise<readonly RevisionRecord[]> {
-    let res: { results: unknown[] };
-    try {
-      res = await prepareD1Statement(
-        this.db,
-        `${REVISION_WITH_REVIEW_SELECT}
-         WHERE batch_id = ? AND batch_id IS NOT NULL
-         ORDER BY revision_id ASC`
-      )
-        .bind(batchId)
-        .all<unknown>();
-    } catch (error) {
-      if (!isMissingStewardReviewsTableError(error)) {
-        throw error;
-      }
-      res = await prepareD1Statement(
-        this.db,
-        `${REVISION_BASE_SELECT}
-         WHERE batch_id = ? AND batch_id IS NOT NULL
-         ORDER BY revision_id ASC`
-      )
-        .bind(batchId)
-        .all<unknown>();
+    const rawRows = await this.queryRevisionRowsWithFallback(
+      `WHERE batch_id = ? AND batch_id IS NOT NULL
+       ORDER BY revision_id ASC`,
+      [batchId]
+    );
+    return rawRows.map((rawRow) => mapRevisionRow(parseDbRevisionRow(rawRow)));
+  }
+
+  async listRevisionBatchesByIds(
+    batchIds: readonly string[]
+  ): Promise<ReadonlyMap<string, RevisionBatchMeta>> {
+    const result = new Map<string, RevisionBatchMeta>();
+    const uniqueIds = Array.from(new Set(batchIds.filter((id) => id.trim().length > 0)));
+    if (uniqueIds.length === 0) {
+      return result;
     }
-    return res.results.map((rawRow) => mapRevisionRow(parseDbRevisionRow(rawRow)));
+
+    try {
+      for (const idsJson of chunkJsonArray(uniqueIds)) {
+        const res = await prepareD1Statement(
+          this.db,
+          `${REVISION_BATCH_SELECT}
+           WHERE batch_id IN (SELECT value FROM json_each(?))`
+        )
+          .bind(idsJson)
+          .all<unknown>();
+        for (const rawRow of res.results) {
+          const mapped = mapRevisionBatchRow(parseDbRevisionBatchRow(rawRow));
+          result.set(mapped.batch_id, mapped);
+        }
+      }
+      return result;
+    } catch (error) {
+      if (isMissingChangesetSchemaError(error)) {
+        return result;
+      }
+      throw error;
+    }
+  }
+
+  async updateRevisionBatchDigestMetadata(
+    batchId: BatchId,
+    patch: RevisionBatchDigestMetadataPatch,
+    actorId: string,
+    updatedAt: string
+  ): Promise<RevisionBatchMeta | null> {
+    if (patch.change_kind !== undefined && !isChangeKind(patch.change_kind)) {
+      throw new KinloomHttpError(
+        400,
+        'VALIDATION_ERROR',
+        'Invalid change_kind. Expected one of: addition, story, research, fix, chore.'
+      );
+    }
+
+    let existingRaw: unknown;
+    try {
+      existingRaw = await prepareD1Statement(
+        this.db,
+        `${REVISION_BATCH_SELECT}
+         WHERE batch_id = ?`
+      )
+        .bind(batchId)
+        .first<unknown>();
+    } catch (error) {
+      if (isMissingChangesetSchemaError(error)) {
+        return null;
+      }
+      throw error;
+    }
+
+    if (existingRaw === null) {
+      return null;
+    }
+
+    const existing = mapRevisionBatchRow(parseDbRevisionBatchRow(existingRaw));
+    const nextChangeKind = patch.change_kind ?? existing.change_kind;
+    const nextTitle = patch.title ?? existing.title;
+    const nextIncludeInDigest =
+      patch.include_in_digest !== undefined ? patch.include_in_digest : existing.include_in_digest;
+    const nextIncludeInDigestInt = nextIncludeInDigest ? 1 : 0;
+
+    if (existing.batch_group_id !== null) {
+      await prepareD1Statement(
+        this.db,
+        `UPDATE revision_batches
+            SET change_kind = ?, title = ?, include_in_digest = ?, updated_at = ?, updated_by = ?
+          WHERE batch_group_id = ?`
+      )
+        .bind(nextChangeKind, nextTitle, nextIncludeInDigestInt, updatedAt, actorId, existing.batch_group_id)
+        .run();
+    } else {
+      await prepareD1Statement(
+        this.db,
+        `UPDATE revision_batches
+            SET change_kind = ?, title = ?, include_in_digest = ?, updated_at = ?, updated_by = ?
+          WHERE batch_id = ?`
+      )
+        .bind(nextChangeKind, nextTitle, nextIncludeInDigestInt, updatedAt, actorId, batchId)
+        .run();
+    }
+
+    return {
+      ...existing,
+      change_kind: nextChangeKind,
+      title: nextTitle,
+      include_in_digest: nextIncludeInDigest,
+      updated_at: updatedAt,
+      updated_by: actorId,
+    };
+  }
+
+  async upsertStandaloneRevisionDigestOverride(
+    revisionId: RevisionId,
+    patch: RevisionBatchDigestMetadataPatch,
+    actorId: string,
+    updatedAt: string
+  ): Promise<RevisionBatchMeta | null> {
+    if (patch.change_kind !== undefined && !isChangeKind(patch.change_kind)) {
+      throw new KinloomHttpError(
+        400,
+        'VALIDATION_ERROR',
+        'Invalid change_kind. Expected one of: addition, story, research, fix, chore.'
+      );
+    }
+
+    const rev = await this.getRevisionById(revisionId);
+    if (!rev) {
+      return null;
+    }
+
+    const overrideBatchId = `rev_${revisionId}`;
+    let existingOverride: RevisionBatchMeta | null = null;
+    try {
+      const raw = await prepareD1Statement(
+        this.db,
+        `${REVISION_BATCH_SELECT}
+         WHERE batch_id = ?`
+      )
+        .bind(overrideBatchId)
+        .first<unknown>();
+      existingOverride = raw !== null ? mapRevisionBatchRow(parseDbRevisionBatchRow(raw)) : null;
+    } catch (error) {
+      if (isMissingChangesetSchemaError(error)) {
+        return null;
+      }
+      throw error;
+    }
+
+    const resolvedChangeKind =
+      patch.change_kind ??
+      existingOverride?.change_kind ??
+      rev.change_kind ??
+      inferLegacyChangeKind(rev.entity_type, rev.action) ??
+      'chore';
+    const resolvedTitle = patch.title ?? existingOverride?.title ?? rev.summary.slice(0, 120);
+    const resolvedIncludeInDigest =
+      patch.include_in_digest ??
+      existingOverride?.include_in_digest ??
+      rev.include_in_digest ??
+      defaultIncludeInDigest(resolvedChangeKind);
+    const createdAt = existingOverride?.created_at ?? rev.created_at;
+
+    try {
+      await prepareD1Statement(
+        this.db,
+        `INSERT INTO revision_batches (
+           batch_id, batch_group_id, change_kind, title, notes,
+           include_in_digest, revision_count, author_id, author_name, author_type,
+           reverted_at, updated_at, updated_by, created_at
+         ) VALUES (?, NULL, ?, ?, NULL, ?, 1, ?, ?, ?, NULL, ?, ?, ?)
+         ON CONFLICT(batch_id) DO UPDATE SET
+           change_kind = excluded.change_kind,
+           title = excluded.title,
+           include_in_digest = excluded.include_in_digest,
+           updated_at = excluded.updated_at,
+           updated_by = excluded.updated_by`
+      )
+        .bind(
+          overrideBatchId,
+          resolvedChangeKind,
+          resolvedTitle,
+          resolvedIncludeInDigest ? 1 : 0,
+          rev.author_id,
+          rev.author_name,
+          rev.author_type,
+          updatedAt,
+          actorId,
+          createdAt
+        )
+        .run();
+    } catch (error) {
+      if (isMissingChangesetSchemaError(error)) {
+        return null;
+      }
+      throw error;
+    }
+
+    return {
+      batch_id: overrideBatchId,
+      batch_group_id: null,
+      change_kind: resolvedChangeKind,
+      title: resolvedTitle,
+      notes: null,
+      include_in_digest: resolvedIncludeInDigest,
+      revision_count: 1,
+      author_id: rev.author_id,
+      author_name: rev.author_name,
+      author_type: rev.author_type,
+      reverted_at: existingOverride?.reverted_at ?? null,
+      updated_at: updatedAt,
+      updated_by: actorId,
+      created_at: createdAt,
+    };
+  }
+
+  async markBatchReverted(batchId: BatchId, revertedAt: string): Promise<void> {
+    try {
+      await prepareD1Statement(
+        this.db,
+        `UPDATE revision_batches
+            SET reverted_at = ?
+          WHERE batch_id = ?`
+      )
+        .bind(revertedAt, batchId)
+        .run();
+    } catch (error) {
+      if (isMissingChangesetSchemaError(error)) {
+        return;
+      }
+      throw error;
+    }
   }
 
   async upsertStewardReview(input: {

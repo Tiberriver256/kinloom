@@ -4,13 +4,15 @@ import {
   SITE_RUNTIME_CONFIG_DDL,
 } from './runtimeConfigStore.js';
 
+const verifiedRevisionsChangesetColumnsDbs = new WeakSet<D1Database>();
+
 /**
  * Idempotent core D1 schema statements for zero-config first-boot provisioning
  * (used by 1-click "Deploy to Cloudflare" deployments before manual `kinloom migrate`).
- * Mirrors canonical migrations `0001_initial.sql` through `0010_site_update_runtime.sql`.
+ * Mirrors canonical migrations `0001_initial.sql` through `0011_revision_batches.sql`.
  */
 export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
-  // 0001_initial.sql — core tables
+  // 0001_initial.sql — core tables (+ 0011_revision_batches.sql additive columns on revisions)
   `CREATE TABLE IF NOT EXISTS entities (
     entity_type TEXT NOT NULL CHECK (entity_type IN ('person', 'event', 'place', 'source', 'media', 'narrative')),
     entity_id TEXT NOT NULL,
@@ -48,6 +50,8 @@ export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
     before_json TEXT,
     after_json TEXT,
     created_at TEXT NOT NULL,
+    change_kind TEXT CHECK (change_kind IS NULL OR change_kind IN ('addition', 'story', 'research', 'fix', 'chore')),
+    include_in_digest INTEGER CHECK (include_in_digest IS NULL OR include_in_digest IN (0, 1)),
     CHECK (action IN ('create', 'restore') OR parent_revision_id IS NOT NULL)
   )`,
   `CREATE TABLE IF NOT EXISTS users (
@@ -265,11 +269,97 @@ export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
     ON site_update_runs (started_at DESC)`,
   // 0010_site_update_runtime.sql
   SITE_RUNTIME_CONFIG_DDL,
+  // 0011_revision_batches.sql
+  `CREATE TABLE IF NOT EXISTS revision_batches (
+    batch_id TEXT PRIMARY KEY,
+    batch_group_id TEXT,
+    change_kind TEXT NOT NULL CHECK (
+      change_kind IN ('addition', 'story', 'research', 'fix', 'chore')
+    ),
+    title TEXT NOT NULL,
+    notes TEXT,
+    include_in_digest INTEGER NOT NULL DEFAULT 1 CHECK (include_in_digest IN (0, 1)),
+    revision_count INTEGER NOT NULL DEFAULT 0,
+    author_id TEXT NOT NULL,
+    author_name TEXT NOT NULL,
+    author_type TEXT NOT NULL CHECK (author_type IN ('human', 'agent', 'system_seed')),
+    reverted_at TEXT,
+    updated_at TEXT,
+    updated_by TEXT,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_revision_batches_created
+    ON revision_batches (created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_revision_batches_digest_window
+    ON revision_batches (include_in_digest, created_at DESC)
+    WHERE reverted_at IS NULL`,
+  `CREATE INDEX IF NOT EXISTS idx_revision_batches_group
+    ON revision_batches (batch_group_id)
+    WHERE batch_group_id IS NOT NULL`,
+  `CREATE INDEX IF NOT EXISTS idx_revisions_standalone_created
+    ON revisions (created_at DESC)
+    WHERE batch_id IS NULL`,
+  `CREATE INDEX IF NOT EXISTS idx_revisions_created_at
+    ON revisions (created_at DESC, revision_id DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_revisions_reverted_target
+    ON revisions (reverted_revision_id)
+    WHERE reverted_revision_id IS NOT NULL`,
 ];
 
 export interface AutoBootstrapResult {
   readonly bootstrapped: boolean;
   readonly statementsExecuted: number;
+}
+
+/**
+ * Idempotently ensures additive `change_kind` and `include_in_digest` columns exist on `revisions`
+ * for sites upgrading from pre-`0011_revision_batches.sql` schemas.
+ */
+export async function ensureRevisionsChangesetColumns(db: D1Database): Promise<boolean> {
+  if (verifiedRevisionsChangesetColumnsDbs.has(db)) {
+    return true;
+  }
+  try {
+    const info = await db.prepare('PRAGMA table_info(revisions)').all<{ name?: unknown }>();
+    const rows = Array.isArray(info.results) ? info.results : [];
+    if (rows.length === 0) {
+      return false;
+    }
+    const hasChangeKind = rows.some((col) => col.name === 'change_kind');
+    const hasIncludeInDigest = rows.some((col) => col.name === 'include_in_digest');
+    if (!hasChangeKind) {
+      try {
+        await db
+          .prepare(
+            "ALTER TABLE revisions ADD COLUMN change_kind TEXT CHECK (change_kind IS NULL OR change_kind IN ('addition', 'story', 'research', 'fix', 'chore'))"
+          )
+          .run();
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        if (!msg.toLowerCase().includes('duplicate column name')) {
+          return false;
+        }
+      }
+    }
+    if (!hasIncludeInDigest) {
+      try {
+        await db
+          .prepare(
+            'ALTER TABLE revisions ADD COLUMN include_in_digest INTEGER CHECK (include_in_digest IS NULL OR include_in_digest IN (0, 1))'
+          )
+          .run();
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        if (!msg.toLowerCase().includes('duplicate column name')) {
+          return false;
+        }
+      }
+    }
+    verifiedRevisionsChangesetColumnsDbs.add(db);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -279,12 +369,13 @@ export interface AutoBootstrapResult {
 export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBootstrapResult> {
   const existing = await db
     .prepare(
-      "SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type = 'table' AND name IN ('entities', 'site_update_checkpoints', 'site_runtime_config')"
+      "SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type = 'table' AND name IN ('entities', 'site_update_checkpoints', 'site_runtime_config', 'revision_batches')"
     )
     .first<{ cnt: number }>();
 
-  if (Number(existing?.cnt ?? 0) >= 3) {
+  if (Number(existing?.cnt ?? 0) >= 4) {
     await ensureSiteUpdateCheckpointsWorkerVersionColumn(db);
+    await ensureRevisionsChangesetColumns(db);
     return { bootstrapped: false, statementsExecuted: 0 };
   }
 
@@ -292,5 +383,6 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
     await db.prepare(sql).run();
   }
   await ensureSiteUpdateCheckpointsWorkerVersionColumn(db);
+  await ensureRevisionsChangesetColumns(db);
   return { bootstrapped: true, statementsExecuted: CORE_BOOTSTRAP_STATEMENTS.length };
 }
