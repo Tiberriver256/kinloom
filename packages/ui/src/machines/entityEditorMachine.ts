@@ -9,6 +9,7 @@ import {
   defaultCitationMode,
   defaultDeleteEntityActor,
   defaultLoadLatestEntityActor,
+  defaultRevertEntityActor,
   defaultSaveEntityActor,
   readSaveEntityOutput,
 } from './entityEditor/actors.js';
@@ -20,6 +21,7 @@ import {
   buildResetDraftPatch,
   collectValidationErrors,
   createInitialEntityEditorContext,
+  isMachineSummaryValid,
 } from './entityEditor/reducers.js';
 import type {
   DeleteEntityInput,
@@ -30,6 +32,8 @@ import type {
   LoadLatestEntityInput,
   LoadLatestEntityResult,
   PendingEntityTarget,
+  RevertEntityInput,
+  RevertEntityResult,
   SaveEntityInput,
   SaveEntityResult,
 } from './entityEditor/types.js';
@@ -43,10 +47,17 @@ export type {
   LoadLatestEntityInput,
   LoadLatestEntityResult,
   PendingEntityTarget,
+  RevertEntityInput,
+  RevertEntityResult,
   SaveEntityInput,
   SaveEntityResult,
 };
-export { defaultDeleteEntityActor, defaultLoadLatestEntityActor, defaultSaveEntityActor };
+export {
+  defaultDeleteEntityActor,
+  defaultLoadLatestEntityActor,
+  defaultRevertEntityActor,
+  defaultSaveEntityActor,
+};
 
 export const entityEditorMachine = setup({
   types: {
@@ -58,15 +69,17 @@ export const entityEditorMachine = setup({
     loadLatestEntity: defaultLoadLatestEntityActor,
     saveEntity: defaultSaveEntityActor,
     deleteEntity: defaultDeleteEntityActor,
+    revertEntity: defaultRevertEntityActor,
   },
   guards: {
     canSyncLatest: ({ context }) => Boolean(context.dataSource?.getEntity),
     canSubmit: ({ context }) =>
       context.dirty &&
-      isEditSummaryValid(context.summary) &&
+      isMachineSummaryValid(context.summary) &&
       validateEntityDraft(context.entityType, context.draft).ok,
     canConfirmDelete: ({ context }) =>
       Boolean(context.dataSource?.deleteEntity) && isEditSummaryValid(context.deleteSummary),
+    canUndoSave: ({ context }) => Boolean(context.dataSource?.revertRevision),
     isDirty: ({ context }) => context.dirty,
     hasPendingConflict: ({ context }) => hasPendingConflict(context.conflict),
     isOkResult: ({ context, event }) => {
@@ -124,6 +137,7 @@ export const entityEditorMachine = setup({
       saveGen: context.saveGen + 1,
       validationErrors: [],
       networkError: null,
+      revertError: null,
     })),
     rebaseOntoServer: assign(({ context }) => buildRebasePatch(context)),
   },
@@ -357,9 +371,12 @@ export const entityEditorMachine = setup({
           {
             guard: 'isOkResult',
             target: 'saved',
-            actions: assign(({ event }) =>
+            actions: assign(({ context, event }) =>
               event.output.kind === 'ok'
                 ? {
+                    beforeSaveSnapshot: structuredClone(context.baseSnapshot),
+                    preSaveDraft: structuredClone(context.draft),
+                    preSaveSummary: context.summary,
                     baseRevisionId: event.output.revisionId,
                     baseSnapshot: structuredClone(event.output.snapshot),
                     draft: structuredClone(event.output.snapshot),
@@ -369,6 +386,7 @@ export const entityEditorMachine = setup({
                     lastSavedEntityId: event.output.entityId,
                     lastEtag: event.output.etag,
                     networkError: null,
+                    revertError: null,
                   }
                 : {}
             ),
@@ -399,6 +417,30 @@ export const entityEditorMachine = setup({
     saved: {
       tags: ['saved'],
       on: {
+        EDIT_FIELD: {
+          target: 'editing.dirty',
+          actions: assign(({ event }) => ({
+            draft: event.draft,
+            summary: '',
+            dirty: true,
+            revertError: null,
+          })),
+        },
+        SET_CITATION: {
+          target: 'editing.dirty',
+          actions: assign(({ event }) => ({
+            citationMode: event.mode,
+            sourceIds: event.sourceIds,
+            summary: '',
+            dirty: true,
+            revertError: null,
+          })),
+        },
+        UNDO_SAVE: {
+          guard: 'canUndoSave',
+          target: 'reverting',
+          actions: assign(() => ({ revertError: null })),
+        },
         DISMISS_SAVED: { target: 'viewing' },
         OPEN_EDIT: [
           { guard: 'canSyncLatest', target: 'syncingRevision', actions: [{ type: 'applyOpenEditTarget' }] },
@@ -406,6 +448,65 @@ export const entityEditorMachine = setup({
         ],
         START_EDIT: { target: 'editing', actions: [{ type: 'resetDraftToBase' }] },
         REQUEST_DELETE: { target: 'confirmingDelete', actions: [{ type: 'clearDeleteState' }] },
+        ENTITY_CHANGED: { target: 'viewing', actions: [{ type: 'applyEntityTarget' }] },
+      },
+    },
+    reverting: {
+      tags: ['busy', 'reverting'],
+      invoke: {
+        id: 'revertEntity',
+        src: 'revertEntity',
+        input: ({ context }) => ({
+          entityType: context.entityType,
+          entityId: context.entityId,
+          revisionId: context.baseRevisionId,
+          fallbackSnapshot: context.beforeSaveSnapshot ?? context.baseSnapshot,
+          dataSource: context.dataSource,
+        }),
+        onDone: {
+          target: 'reverted',
+          actions: assign(({ event }) => ({
+            baseRevisionId: event.output.revisionId,
+            baseSnapshot: structuredClone(event.output.snapshot),
+            draft: structuredClone(event.output.snapshot),
+            dirty: false,
+            revertError: null,
+          })),
+        },
+        onError: {
+          target: 'saved',
+          actions: assign(({ event }) => ({
+            revertError: event.error instanceof Error ? event.error.message : String(event.error),
+          })),
+        },
+      },
+      on: {
+        ENTITY_CHANGED: { target: 'viewing', actions: [{ type: 'applyEntityTarget' }] },
+      },
+    },
+    reverted: {
+      tags: ['reverted'],
+      on: {
+        REOPEN_AFTER_UNDO: {
+          target: 'editing.dirty',
+          actions: assign(({ context }) => ({
+            draft: structuredClone(context.preSaveDraft ?? context.baseSnapshot),
+            summary: context.preSaveSummary,
+            dirty: true,
+            revertError: null,
+          })),
+        },
+        EDIT_FIELD: {
+          target: 'editing.dirty',
+          actions: assign(({ event }) => ({
+            draft: event.draft,
+            summary: '',
+            dirty: true,
+            revertError: null,
+          })),
+        },
+        DISMISS_SAVED: { target: 'viewing' },
+        CANCEL_EDIT: { target: 'viewing' },
         ENTITY_CHANGED: { target: 'viewing', actions: [{ type: 'applyEntityTarget' }] },
       },
     },

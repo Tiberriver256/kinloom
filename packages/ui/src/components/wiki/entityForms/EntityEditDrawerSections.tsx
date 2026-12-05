@@ -1,6 +1,6 @@
 import type { EditorCitationMode } from '@kinloom/core';
 import type React from 'react';
-import { useId } from 'react';
+import { useId, useState } from 'react';
 import { cx } from '../../../lib/cx.js';
 import overlayStyles from '../../../styles/Overlays.module.css';
 import { CitationBadge } from '../WikiBadges.js';
@@ -23,7 +23,7 @@ export const EntityEditDrawerHeader: React.FC<EntityEditDrawerHeaderProps> = ({
     <div>
       <h2 className={'drawer-title'}>Edit {title}</h2>
       <div className={cx(wikiFormStyles, 'wiki-drawer-subtitle')}>
-        Saved to family history — you can undo this anytime.
+        Nothing changes until you select Save Changes — and you can undo anytime.
       </div>
     </div>
     <button
@@ -43,6 +43,7 @@ export interface EntityCitationFieldsetProps {
   readonly sourceIds: readonly string[];
   readonly availableSources: readonly { readonly id: string; readonly citation: string }[];
   readonly isBusy: boolean;
+  readonly collapseMinorEdit?: boolean | undefined;
   readonly onChangeMode: (mode: EditorCitationMode) => void;
   readonly onChangeSourceId: (sourceId: string) => void;
 }
@@ -53,67 +54,95 @@ export const EntityCitationFieldset: React.FC<EntityCitationFieldsetProps> = ({
   sourceIds,
   availableSources,
   isBusy,
+  collapseMinorEdit = false,
   onChangeMode,
   onChangeSourceId,
-}) => (
-  <fieldset className={cx(wikiFormStyles, 'wiki-citation-fieldset')}>
-    <legend className={cx(wikiFormStyles, 'wiki-field-label')}>Source Verification</legend>
-    <div className={cx(wikiFormStyles, 'wiki-citation-options')}>
-      <label className={cx(wikiFormStyles, 'wiki-radio-card')}>
-        <input
-          type="radio"
-          name={`citation-mode-${entityId}`}
-          checked={citationMode === 'cited'}
-          onChange={() => {
-            onChangeMode('cited');
-          }}
-          disabled={isBusy}
-        />
-        <CitationBadge hasPrimarySource />
-        <span className={cx(wikiFormStyles, 'wiki-radio-desc')}>
-          Backed by an original or derivative archival source
-        </span>
-      </label>
+}) => {
+  const [expanded, setExpanded] = useState(false);
+  const isCollapsed =
+    collapseMinorEdit && !expanded && citationMode === 'familyMemory' && sourceIds.length === 0;
 
-      <label className={cx(wikiFormStyles, 'wiki-radio-card')}>
-        <input
-          type="radio"
-          name={`citation-mode-${entityId}`}
-          checked={citationMode === 'familyMemory'}
-          onChange={() => {
-            onChangeMode('familyMemory');
-          }}
-          disabled={isBusy}
-        />
-        <CitationBadge hasPrimarySource={false} />
-        <span className={cx(wikiFormStyles, 'wiki-radio-desc')}>
-          Oral recollection or family note (labeled as Family memory until you cite an archival source)
+  if (isCollapsed) {
+    return (
+      <div className={cx(wikiFormStyles, 'wiki-record-change-strip')}>
+        <span className={cx(wikiFormStyles, 'wiki-record-change-type-label')}>
+          Source: <strong>Family memory</strong>
         </span>
-      </label>
-    </div>
-
-    {citationMode === 'cited' && availableSources.length > 0 && (
-      <label className={cx(wikiFormStyles, 'wiki-field wiki-citation-source-field')}>
-        <span className={cx(wikiFormStyles, 'wiki-field-label')}>Link archival source (optional)</span>
-        <select
-          className={cx(wikiFormStyles, 'wiki-input')}
-          value={sourceIds[0] ?? ''}
-          onChange={(e) => {
-            onChangeSourceId(e.target.value);
-          }}
+        <button
+          type="button"
+          className={cx(wikiFormStyles, 'wiki-record-change-toggle')}
+          aria-expanded={false}
           disabled={isBusy}
+          onClick={() => {
+            setExpanded(true);
+          }}
         >
-          <option value="">Select archived source…</option>
-          {availableSources.map((src) => (
-            <option key={src.id} value={src.id}>
-              {src.citation}
-            </option>
-          ))}
-        </select>
-      </label>
-    )}
-  </fieldset>
-);
+          Change
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <fieldset className={cx(wikiFormStyles, 'wiki-citation-fieldset')}>
+      <legend className={cx(wikiFormStyles, 'wiki-field-label')}>Source Verification</legend>
+      <div className={cx(wikiFormStyles, 'wiki-citation-options')}>
+        <label className={cx(wikiFormStyles, 'wiki-radio-card')}>
+          <input
+            type="radio"
+            name={`citation-mode-${entityId}`}
+            checked={citationMode === 'cited'}
+            onChange={() => {
+              onChangeMode('cited');
+            }}
+            disabled={isBusy}
+          />
+          <CitationBadge hasPrimarySource />
+          <span className={cx(wikiFormStyles, 'wiki-radio-desc')}>
+            Backed by a record (census, certificate, newspaper, or book)
+          </span>
+        </label>
+
+        <label className={cx(wikiFormStyles, 'wiki-radio-card')}>
+          <input
+            type="radio"
+            name={`citation-mode-${entityId}`}
+            checked={citationMode === 'familyMemory'}
+            onChange={() => {
+              onChangeMode('familyMemory');
+            }}
+            disabled={isBusy}
+          />
+          <CitationBadge hasPrimarySource={false} />
+          <span className={cx(wikiFormStyles, 'wiki-radio-desc')}>
+            Family story or personal memory (you can add a record later)
+          </span>
+        </label>
+      </div>
+
+      {citationMode === 'cited' && availableSources.length > 0 && (
+        <label className={cx(wikiFormStyles, 'wiki-field wiki-citation-source-field')}>
+          <span className={cx(wikiFormStyles, 'wiki-field-label')}>Link archival source (optional)</span>
+          <select
+            className={cx(wikiFormStyles, 'wiki-input')}
+            value={sourceIds[0] ?? ''}
+            onChange={(e) => {
+              onChangeSourceId(e.target.value);
+            }}
+            disabled={isBusy}
+          >
+            <option value="">Select archived source…</option>
+            {availableSources.map((src) => (
+              <option key={src.id} value={src.id}>
+                {src.citation}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+    </fieldset>
+  );
+};
 
 export interface EntityEditSummaryFieldProps {
   readonly summary: string;
@@ -142,18 +171,19 @@ export const EntityEditSummaryField: React.FC<EntityEditSummaryFieldProps> = ({
     <div className={cx(wikiFormStyles, 'wiki-field')}>
       <label className={cx(wikiFormStyles, 'wiki-field')}>
         <span className={cx(wikiFormStyles, 'wiki-field-label')}>
-          {autoDefaultSummary ? 'What did you change? (optional)' : 'What did you change?'}
+          {autoDefaultSummary ? 'Short summary (optional)' : 'Short summary of this change'}
         </span>
         <span id={summaryHintId} className={cx(wikiFormStyles, 'wiki-field-helper')}>
           {autoDefaultSummary
-            ? `Auto-filled on save as “${autoDefaultSummary}” if left blank.`
+            ? `Leave blank to save as “${autoDefaultSummary}”.`
             : 'For example, corrected birth year from 1880 census or family Bible.'}
         </span>
         <input
           type="text"
           className={cx(wikiFormStyles, 'wiki-input')}
-          required
-          minLength={3}
+          required={!autoDefaultSummary}
+          maxLength={120}
+          placeholder={autoDefaultSummary}
           enterKeyHint="done"
           aria-invalid={showSummaryError ? 'true' : undefined}
           aria-describedby={[summaryHintId, showSummaryError ? summaryErrorId : null]
@@ -168,9 +198,7 @@ export const EntityEditSummaryField: React.FC<EntityEditSummaryFieldProps> = ({
         />
         {showSummaryError && (
           <span id={summaryErrorId} className={cx(wikiFormStyles, 'wiki-field-error')} role="alert">
-            {suggestedSummary
-              ? 'Please write a short note (at least 3 characters) or pick a suggestion below.'
-              : 'Please write a short note (at least 3 characters).'}
+            Please write a short summary (5–120 characters).
           </span>
         )}
       </label>
@@ -200,25 +228,51 @@ export const EntityEditSummaryField: React.FC<EntityEditSummaryFieldProps> = ({
 export interface EntityEditDrawerFooterProps {
   readonly isConfirmingLeave: boolean;
   readonly isSaving: boolean;
+  readonly isSaved?: boolean | undefined;
+  readonly isReverting?: boolean | undefined;
+  readonly isReverted?: boolean | undefined;
   readonly isBusy: boolean;
   readonly dirty: boolean;
   readonly saveDisabledHint: string | null;
+  readonly entityDisplayName?: string | undefined;
+  readonly isLivingPerson?: boolean | undefined;
+  readonly savedChangeKindLabel?: string | undefined;
+  readonly canUndo?: boolean | undefined;
+  readonly revertError?: string | null | undefined;
+  readonly doneBtnRef?: React.RefObject<HTMLButtonElement | null> | undefined;
+  readonly reopenBtnRef?: React.RefObject<HTMLButtonElement | null> | undefined;
   readonly onStayEditing: () => void;
   readonly onConfirmLeave: () => void;
   readonly onCancelSave: () => void;
   readonly onCloseAttempt: () => void;
+  readonly onUndoSave?: (() => void) | undefined;
+  readonly onDone?: (() => void) | undefined;
+  readonly onReopenAfterUndo?: (() => void) | undefined;
 }
 
 export const EntityEditDrawerFooter: React.FC<EntityEditDrawerFooterProps> = ({
   isConfirmingLeave,
   isSaving,
+  isSaved = false,
+  isReverting = false,
+  isReverted = false,
   isBusy,
   dirty,
   saveDisabledHint,
+  entityDisplayName = 'record',
+  isLivingPerson = false,
+  savedChangeKindLabel = 'Correction',
+  canUndo = false,
+  revertError = null,
+  doneBtnRef,
+  reopenBtnRef,
   onStayEditing,
   onConfirmLeave,
   onCancelSave,
   onCloseAttempt,
+  onUndoSave,
+  onDone,
+  onReopenAfterUndo,
 }) => {
   if (isConfirmingLeave) {
     return (
@@ -232,6 +286,92 @@ export const EntityEditDrawerFooter: React.FC<EntityEditDrawerFooterProps> = ({
           </button>
           <button type="button" className={cx(wikiFormStyles, 'wiki-danger-btn')} onClick={onConfirmLeave}>
             Discard &amp; Close
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (isReverting) {
+    return (
+      <div className={cx(wikiFormStyles, 'wiki-drawer-footer')}>
+        <div
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+          className={cx(wikiFormStyles, 'wiki-drawer-footer-status')}
+        >
+          <span className={cx(wikiFormStyles, 'wiki-drawer-footer-status-primary')}>Undoing change…</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (isReverted) {
+    return (
+      <div className={cx(wikiFormStyles, 'wiki-drawer-footer')}>
+        <div
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+          className={cx(wikiFormStyles, 'wiki-drawer-footer-status')}
+        >
+          <span className={cx(wikiFormStyles, 'wiki-drawer-footer-status-primary')}>Change undone.</span>
+        </div>
+        <div className={cx(wikiPanelStyles, 'wiki-form-actions')}>
+          <button
+            ref={reopenBtnRef}
+            type="button"
+            className={cx(wikiFormStyles, 'wiki-btn-ghost')}
+            onClick={onReopenAfterUndo}
+          >
+            Re-open to edit
+          </button>
+          <button
+            type="button"
+            className={cx(wikiChromeStyles, 'wiki-btn-primary')}
+            onClick={onDone ?? onCloseAttempt}
+          >
+            Done
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (isSaved) {
+    const subline = isLivingPerson
+      ? `Recorded privately in Recent Changes · ${savedChangeKindLabel}`
+      : `Recorded in Recent Changes · ${savedChangeKindLabel}`;
+
+    return (
+      <div className={cx(wikiFormStyles, 'wiki-drawer-footer')}>
+        <div
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+          className={cx(wikiFormStyles, 'wiki-drawer-footer-status')}
+        >
+          <span className={cx(wikiFormStyles, 'wiki-drawer-footer-status-primary')}>
+            Saved changes to {entityDisplayName}.
+          </span>
+          <span className={cx(wikiFormStyles, 'wiki-drawer-footer-status-subline')}>
+            {revertError ? `Undo failed: ${revertError}` : subline}
+          </span>
+        </div>
+        <div className={cx(wikiPanelStyles, 'wiki-form-actions')}>
+          {canUndo && onUndoSave && (
+            <button type="button" className={cx(wikiFormStyles, 'wiki-btn-ghost')} onClick={onUndoSave}>
+              Undo
+            </button>
+          )}
+          <button
+            ref={doneBtnRef}
+            type="button"
+            className={cx(wikiChromeStyles, 'wiki-btn-primary')}
+            onClick={onDone ?? onCloseAttempt}
+          >
+            Done
           </button>
         </div>
       </div>

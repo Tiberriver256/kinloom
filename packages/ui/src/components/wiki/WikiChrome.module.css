@@ -516,6 +516,7 @@
   :global(.wiki-admin-row) :global(.pill-btn),
   :global(.wiki-modal-header) :global(.pill-btn),
   :global(.wiki-form-actions) :global(.pill-btn),
+  :global(.wiki-inline-actions) :global(.pill-btn),
   :global(.wiki-danger-zone) :global(.pill-btn),
   :global(.tree-toolbar) :global(.pill-btn),
   :global(.place-map-box) :global(.pill-btn),

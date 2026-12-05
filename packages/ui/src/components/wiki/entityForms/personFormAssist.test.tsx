@@ -628,19 +628,12 @@ describe('Person authoring & editing UX behavioral flows', () => {
     expect(c.textContent).toContain('Finish entering a valid date');
     setInput(liveDeathInput, '1865-04-15');
 
-    // Switch citation mode -> Family memory, click smart auto-summary chip
-    const familyRadio = findRadioByLabel(c, 'Oral recollection or family note');
+    // Switch citation mode -> Family memory, verify auto-filled summary helper in RecordChangeCard
+    const familyRadio = findRadioByLabel(c, 'Family story or personal memory');
     act(() => {
       familyRadio?.click();
     });
-    const smartChip = Array.from(c.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Use: “Updated')
-    );
-    expect(smartChip).not.toBeUndefined();
-    act(() => {
-      smartChip?.click();
-    });
-    expect(c.textContent).toContain('✓ Using');
+    expect(c.textContent).toContain('Leave blank to save as “Updated');
 
     // Cancel opens sticky discard guard (and NOT a duplicate top banner); Keep Editing stays; Discard closes
     const cancelBtn = Array.from(c.querySelectorAll('button')).find((b) => b.textContent === 'Cancel');

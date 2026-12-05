@@ -5,15 +5,18 @@ import type {
   EntityType,
   Pronunciation,
 } from '@kinloom/core';
+import type { ChangeKind } from '@kinloom/core/changesets';
 import type React from 'react';
 import { cx } from '../../../lib/cx.js';
 import { PronunciationEditorSection, readDraftPronunciation } from '../PronunciationEditorSection.js';
 import wikiFormStyles from '../WikiForms.module.css';
+import type { ContinuationWindowEntry } from './continuationWindow.js';
 import { EntityDangerZone, EntityDrawerStatusBanners } from './EntityDrawerChrome.js';
-import { EntityCitationFieldset, EntityEditSummaryField } from './EntityEditDrawerSections.js';
+import { EntityCitationFieldset } from './EntityEditDrawerSections.js';
 import type { DerivedEditDrawerState } from './entityEditDrawerHelpers.js';
 import { asString, asStringArray, type EntityEditFormEntry } from './fieldTypes.js';
 import { PersonLivePreviewCard } from './PersonLivePreviewCard.js';
+import { RecordChangeCard } from './RecordChangeCard.js';
 
 export interface EntityEditDrawerBodyProps {
   readonly bodyRef: React.RefObject<HTMLDivElement | null>;
@@ -22,6 +25,7 @@ export interface EntityEditDrawerBodyProps {
   readonly formEntry: EntityEditFormEntry;
   readonly draft: EntityPayload;
   readonly summary: string;
+  readonly changeKind: ChangeKind;
   readonly citationMode: EditorCitationMode;
   readonly sourceIds: readonly string[];
   readonly availableSources: readonly { readonly id: string; readonly citation: string }[];
@@ -36,6 +40,9 @@ export interface EntityEditDrawerBodyProps {
   readonly networkError: string | null;
   readonly submitted: boolean;
   readonly derived: DerivedEditDrawerState;
+  readonly activeContinuation: ContinuationWindowEntry | null;
+  readonly primaryPersonId: string;
+  readonly continuationMode: 'auto' | 'continue' | 'separate';
   readonly pronunciations: Readonly<Record<string, Pronunciation>>;
   readonly dataSource: ArchiveDataSource;
   readonly baseUrl?: string | undefined;
@@ -52,6 +59,8 @@ export interface EntityEditDrawerBodyProps {
   readonly onSourceIdChange: (nextId: string) => void;
   readonly onSummaryChange: (nextSummary: string) => void;
   readonly onSummaryBlur: () => void;
+  readonly onChangeKind: (nextKind: ChangeKind) => void;
+  readonly onContinuationModeChange: (mode: 'continue' | 'separate') => void;
   readonly onSend: (
     event:
       | { type: 'STAY_EDITING' }
@@ -80,13 +89,13 @@ export const EntityEditDrawerBody: React.FC<EntityEditDrawerBodyProps> = ({
   formEntry,
   draft,
   summary,
+  changeKind,
   citationMode,
   sourceIds,
   availableSources,
   baseRevisionId,
   syncingRevision,
   isSaving,
-  isSaved,
   isBusy,
   isConflict,
   conflict,
@@ -94,6 +103,9 @@ export const EntityEditDrawerBody: React.FC<EntityEditDrawerBodyProps> = ({
   networkError,
   submitted,
   derived,
+  activeContinuation,
+  primaryPersonId,
+  continuationMode,
   pronunciations,
   dataSource,
   baseUrl,
@@ -110,6 +122,8 @@ export const EntityEditDrawerBody: React.FC<EntityEditDrawerBodyProps> = ({
   onSourceIdChange,
   onSummaryChange,
   onSummaryBlur,
+  onChangeKind,
+  onContinuationModeChange,
   onSend,
   onReloadArchive,
   onClose,
@@ -127,7 +141,7 @@ export const EntityEditDrawerBody: React.FC<EntityEditDrawerBodyProps> = ({
         syncingRevision={syncingRevision}
         isSaving={isSaving}
         isConfirmingLeave={false}
-        isSaved={isSaved}
+        isSaved={false}
         baseRevisionId={baseRevisionId}
         isConflict={isConflict}
         conflict={conflict}
@@ -208,18 +222,26 @@ export const EntityEditDrawerBody: React.FC<EntityEditDrawerBodyProps> = ({
           sourceIds={sourceIds}
           availableSources={availableSources}
           isBusy={isBusy}
+          collapseMinorEdit={changeKind === 'chore'}
           onChangeMode={onCitationModeChange}
           onChangeSourceId={onSourceIdChange}
         />
 
-        <EntityEditSummaryField
+        <RecordChangeCard
           summary={summary}
           autoDefaultSummary={derived.autoDefaultSummary}
-          suggestedSummary={derived.personChanges?.suggestedSummary}
+          changeKind={changeKind}
+          suggestedChangeKind={derived.suggestedChangeKind}
           showSummaryError={derived.showSummaryError}
           isBusy={isBusy}
+          activeContinuation={activeContinuation}
+          primaryPersonId={primaryPersonId}
+          sourceKey={sourceIds[0] ?? null}
+          continuationMode={continuationMode}
           onChangeSummary={onSummaryChange}
           onBlurSummary={onSummaryBlur}
+          onChangeKind={onChangeKind}
+          onContinuationModeChange={onContinuationModeChange}
         />
       </div>
 
