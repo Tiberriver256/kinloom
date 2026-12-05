@@ -25,6 +25,8 @@ export interface ResolvedAuthContext {
 type SecurityEventQueueTarget = Pick<ServerRequestTelemetryTracker, 'queueSecurityEvent'>;
 
 const MUTATION_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const OAUTH_ACCESS_TOKEN_PREFIX = 'klm_oauth_';
+const CROSS_ORIGIN_BEARER_OR_OAUTH_PATHS = new Set(['/mcp', '/oauth/token', '/oauth/register']);
 
 export async function resolveCallerPrincipal(params: {
   request: Request;
@@ -41,6 +43,14 @@ export async function resolveCallerPrincipal(params: {
   const lowerAuth = trimmedAuth.toLowerCase();
   if (lowerAuth === 'bearer' || lowerAuth.startsWith('bearer ')) {
     const rawBearer = trimmedAuth.slice(6).trim();
+    if (rawBearer.startsWith(OAUTH_ACCESS_TOKEN_PREFIX)) {
+      // Built-in MCP OAuth 2.1 tokens are verified by the MCP server plugin; do not emit false-positive agent token telemetry.
+      return {
+        principal: { kind: 'anonymous' },
+        authMethod: 'none',
+        inviteToken: null,
+      };
+    }
     if (rawBearer.length > 0) {
       const tokenHash = await sha256Hex(rawBearer);
       const tokenRecord = await timeSpan(params.telemetry, 'd1', () =>
@@ -171,7 +181,12 @@ export function enforceCsrfOrigin(
     return;
   }
 
-  if (authMethod === 'none' && origin && origin !== url.origin) {
+  if (
+    authMethod === 'none' &&
+    origin &&
+    origin !== url.origin &&
+    !CROSS_ORIGIN_BEARER_OR_OAUTH_PATHS.has(url.pathname)
+  ) {
     telemetry?.queueSecurityEvent?.({
       type: 'csrf.rejected',
       status: 403,

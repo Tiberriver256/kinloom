@@ -104,6 +104,14 @@ const plainClientIdGen = gs.oneOf(
     .map((chars) => `client-${chars.join('')}`)
 );
 
+function buildValidCimdClientId(redirectUri: string, fallbackLabel: string): string {
+  const parsed = new URL(redirectUri);
+  if (parsed.protocol === 'https:') {
+    return `${parsed.origin}/oauth/client.json`;
+  }
+  return `https://${fallbackLabel}.example.test/oauth/client.json`;
+}
+
 async function makeOAuthTestServer() {
   const siteConfig = createSyntheticSiteConfig();
   const ports = createInMemoryServerPorts(siteConfig, {
@@ -236,7 +244,7 @@ describe('mcpOAuth Hegel property-based invariants', () => {
     }, HEGEL_UNIT_SETTINGS);
   });
 
-  it('validates DCR, CIMD, plain, tampered, and mismatched client_ids consistently', async () => {
+  it('validates DCR, CIMD, plain, tampered, spoofed, and mismatched client_ids consistently', async () => {
     await hegel.testAsync(async (tc) => {
       const secret = tc.draw(oauthStateGen).padEnd(24, 'x');
       const primaryRedirect = tc.draw(validRedirectUriGen);
@@ -258,10 +266,19 @@ describe('mcpOAuth Hegel property-based invariants', () => {
       const tamperedDcr = await resolveOAuthClientDisplay(tamperedDcrId, primaryRedirect, secret);
       expect(tamperedDcr.valid).toBe(false);
 
-      const cimdHost = `${tc.draw(dnsLabelGen)}.example.test`;
-      const cimdId = `https://${cimdHost}/oauth/client.json`;
+      const cimdId = buildValidCimdClientId(primaryRedirect, tc.draw(dnsLabelGen));
       const cimdCheck = await resolveOAuthClientDisplay(cimdId, primaryRedirect, secret);
-      expect(cimdCheck).toEqual({ valid: true, displayName: cimdHost });
+      expect(cimdCheck).toEqual({ valid: true, displayName: new URL(cimdId).hostname });
+
+      const spoofedCimd = await resolveOAuthClientDisplay(
+        'https://claude.ai/client.json',
+        otherRedirect,
+        secret
+      );
+      expect(spoofedCimd.valid).toBe(false);
+
+      const spoofedDomainBare = await resolveOAuthClientDisplay('claude.ai', primaryRedirect, secret);
+      expect(spoofedDomainBare.valid).toBe(false);
 
       const plainCheck = await resolveOAuthClientDisplay(clientName, primaryRedirect, secret);
       expect(plainCheck).toEqual({ valid: true, displayName: clientName });
@@ -301,7 +318,7 @@ describe('mcpOAuth Hegel property-based invariants', () => {
         const regJson = (await regRes.json()) as { client_id: string };
         clientId = regJson.client_id;
       } else if (clientKind === 'cimd') {
-        clientId = `https://${tc.draw(dnsLabelGen)}.example.test/client.json`;
+        clientId = buildValidCimdClientId(redirectUri, tc.draw(dnsLabelGen));
       } else {
         clientId = tc.draw(plainClientIdGen);
       }
@@ -353,7 +370,7 @@ describe('mcpOAuth Hegel property-based invariants', () => {
         const regJson = (await regRes.json()) as { client_id: string };
         clientId = regJson.client_id;
       } else if (clientKind === 'cimd') {
-        clientId = `https://${tc.draw(dnsLabelGen)}.example.test/meta.json`;
+        clientId = buildValidCimdClientId(redirectUri, tc.draw(dnsLabelGen));
       } else {
         clientId = tc.draw(plainClientIdGen);
       }
