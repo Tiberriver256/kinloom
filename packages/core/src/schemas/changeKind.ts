@@ -6,7 +6,14 @@
  * change labels and helpers without pulling Zod into initial load.
  */
 
-import type { PureEntityType } from './pureHelpers.js';
+export type ChangeKindEntityType =
+  | 'person'
+  | 'event'
+  | 'place'
+  | 'source'
+  | 'media'
+  | 'narrative'
+  | 'kinship_edge';
 
 export const CHANGE_KINDS = ['addition', 'story', 'research', 'fix', 'chore'] as const;
 
@@ -307,7 +314,7 @@ export function parseChangeKindFromSummary(input: string | ParseChangeMetadataIn
  * Returns `null` for `revert` actions (which are never digest-eligible).
  */
 export function inferLegacyChangeKind(
-  entityType: PureEntityType,
+  entityType: ChangeKindEntityType,
   action: PureRevisionAction
 ): ChangeKind | null {
   if (action === 'revert') {
@@ -337,7 +344,7 @@ const LEGACY_BATCH_PRECEDENCE: Readonly<Record<ChangeKind, number>> = {
  * Deterministic multi-row batch fallback precedence: `addition > story > research > fix > chore`.
  */
 export function inferLegacyBatchChangeKind(
-  rows: readonly { readonly entity_type: PureEntityType; readonly action: PureRevisionAction }[]
+  rows: readonly { readonly entity_type: ChangeKindEntityType; readonly action: PureRevisionAction }[]
 ): ChangeKind {
   let best: ChangeKind | null = null;
   for (const row of rows) {

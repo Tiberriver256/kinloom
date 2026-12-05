@@ -412,7 +412,20 @@ describe('entityEditorMachine saved -> editing and UNDO_SAVE -> Re-open', () => 
     const dataSource: ArchiveDataSource = {
       loadArchive: vi.fn(async () => ({
         bundle: {
-          generated_at: '2026-12-05T12:00:00Z',
+          meta: {
+            build_mode: 'public' as const,
+            generated_at: '2026-12-05T12:00:00Z',
+            counts: {
+              people: 0,
+              living_redacted: 0,
+              places: 0,
+              events: 0,
+              residence_spans: 0,
+              sources: 0,
+              narratives: 0,
+              media: 0,
+            },
+          },
           people: [],
           places: [],
           events: [],
@@ -420,6 +433,8 @@ describe('entityEditorMachine saved -> editing and UNDO_SAVE -> Re-open', () => 
           narratives: [],
           media: [],
           kinship: [],
+          residence_spans: [],
+          place_ancestors: {},
         },
         etag: '"r1"',
         notModified: false,
@@ -581,8 +596,12 @@ describe('entityEditorMachine saved -> editing and UNDO_SAVE -> Re-open', () => 
 
   it('renders v4 drawer copy, post-save footer status with focus on Done, and forgiving Undo -> Re-open to edit', async () => {
     const dataSource = buildTestDataSource();
-    const bundle: ArchiveBundle = {
-      generated_at: '2026-12-05T12:00:00Z',
+    const bundle = {
+      meta: {
+        build_mode: 'public' as const,
+        generated_at: '2026-12-05T12:00:00Z',
+        counts: { people: 1, places: 0, events: 0, sources: 1, narratives: 0, media: 0, kinship: 0 },
+      },
       people: [
         {
           id: 'per_sidney',
@@ -594,25 +613,29 @@ describe('entityEditorMachine saved -> editing and UNDO_SAVE -> Re-open', () => 
           death_edtf: '1950',
           is_living: false,
           alt_names: [],
-          parents: [],
-          spouses: [],
-          children: [],
-          event_ids: [],
-          media_ids: [],
-          narrative_ids: [],
+          sex: 'M',
+          lineage_group: 'primary',
+          primary_place_id: null,
         },
       ],
       places: [],
       events: [],
-      sources: [{ id: 'src_1880', citation: '1880 US Federal Census' }],
+      sources: [{ id: 'src_1880', citation: '1880 US Federal Census', source_type: 'census' }],
       narratives: [],
       media: [],
       kinship: [],
-    };
+      residence_spans: [],
+      place_ancestors: {},
+    } as unknown as ArchiveBundle;
 
     const { container } = mount(
       <ArchiveDataProvider
-        siteConfig={{ title: 'Test Archive', subtitle: '', familyName: 'Jones' }}
+        siteConfig={
+          {
+            schemaVersion: 1,
+            site: { title: 'Test Archive', familyName: 'Jones', gedcomSourceName: 'Test', footerCredit: '' },
+          } as unknown as Parameters<typeof ArchiveDataProvider>[0]['siteConfig']
+        }
         initialBundle={bundle}
         dataSource={dataSource}
       >

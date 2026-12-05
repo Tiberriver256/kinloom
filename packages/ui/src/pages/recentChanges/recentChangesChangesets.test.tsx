@@ -449,7 +449,6 @@ describe('P1.6 Recent Changes Feed & Chunk Grouping', () => {
     });
 
     const client = new HttpWikiDataSource({
-      apiBase: 'https://archive.example.org',
       fetchImpl: fetchMock,
     });
 
@@ -462,9 +461,9 @@ describe('P1.6 Recent Changes Feed & Chunk Grouping', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(result.items).toHaveLength(1);
     expect(result.items[0]?.change_kind).toBe('research');
-    expect(result.batches?.batch_http_1?.title).toBe('Added 1900 census citation');
-    expect(result.batches?.batch_http_1?.batch_group_id).toBe('grp_http_1');
-    expect(result.batches?.batch_http_1?.revision_count).toBe(14);
-    expect(result.batches?.batch_http_1?.include_in_digest).toBe(true);
+    expect(result.batches?.['batch_http_1']?.title).toBe('Added 1900 census citation');
+    expect(result.batches?.['batch_http_1']?.batch_group_id).toBe('grp_http_1');
+    expect(result.batches?.['batch_http_1']?.revision_count).toBe(14);
+    expect(result.batches?.['batch_http_1']?.include_in_digest).toBe(true);
   });
 });

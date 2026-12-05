@@ -810,7 +810,18 @@ describe('Research Field Report formatting, diff readability, empty states, and 
     expect(pluralBatch.headline).toBe('Research Field Report: 2 people updated');
     expect(pluralBatch.batchReview).toEqual(revStamp);
 
-    expect(isFeedGroupReviewed({ key: 'empty', batchId: null, revisions: [] })).toBe(false);
+    expect(
+      isFeedGroupReviewed({
+        key: 'empty',
+        batchId: null,
+        batchGroupId: null,
+        chunkBatchIds: [],
+        batchMeta: null,
+        totalRevisionCount: 0,
+        changeKind: null,
+        revisions: [],
+      })
+    ).toBe(false);
 
     // Same-category 3-way duplicate bucket + delete/null-after/empty-token/numeric-year revisions
     const groups = groupRevisionsByBatch([
