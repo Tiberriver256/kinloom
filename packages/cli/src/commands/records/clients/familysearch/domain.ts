@@ -38,6 +38,9 @@ import {
 } from './types.js';
 
 const PID_RE = /^[A-Z0-9]{4}-[A-Z0-9]{3}$/;
+const NUMERIC_COLLECTION_ID_RE = /^\d+$/;
+const SOURCE_MEMORY_URL_PATH_RE =
+  /(?:^|\/)(?:photos\/artifacts|platform\/memories\/memories|memories\/memor(?:y|ies))\/(\d+)(?=$|\/)/i;
 const ARK_RE = /^ark:\/61903\/[0-9]+:[0-9]+:[A-Za-z0-9._-]+$/;
 const ANY_ARK_RE = /(ark:\/61903\/[0-9]+:[0-9]+:[A-Za-z0-9._-]+)/;
 const PERSONA_ARK_RE = /(ark:\/61903\/1:1:[A-Za-z0-9._-]+)/;
@@ -649,8 +652,52 @@ function resolveAnyPlace(params: FsSearchParams): string | undefined {
   return params.place?.trim() || params.eventPlace?.trim() || undefined;
 }
 
+export function validateCollectionId(raw: string | undefined): string | undefined {
+  if (raw === undefined) {
+    return undefined;
+  }
+  const trimmed = raw.trim();
+  if (!NUMERIC_COLLECTION_ID_RE.test(trimmed)) {
+    throw new FamilySearchError(
+      'INVALID_ARGUMENT',
+      `Invalid --collection value '${raw}'. Expected a numeric FamilySearch collection ID (for example, 2215693).`,
+      { exitCode: 2 }
+    );
+  }
+  return trimmed;
+}
+
+export function extractSourceMemoryId(raw: string | null | undefined): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (/^https?:\/\//i.test(trimmed)) {
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      return null;
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (host !== 'familysearch.org' && !host.endsWith('.familysearch.org')) {
+      return null;
+    }
+    const match = SOURCE_MEMORY_URL_PATH_RE.exec(parsed.pathname);
+    return match?.[1] ?? null;
+  }
+  if (trimmed.startsWith('/')) {
+    const qIdx = trimmed.search(/[?#]/);
+    const pathname = qIdx === -1 ? trimmed : trimmed.slice(0, qIdx);
+    const match = SOURCE_MEMORY_URL_PATH_RE.exec(pathname);
+    return match?.[1] ?? null;
+  }
+  return null;
+}
+
 export function buildSearchQueryParams(params: FsSearchParams): URLSearchParams {
   assertValidRecordsSearchParams(params);
+  const collectionId = validateCollectionId(params.collection);
   const qs = new URLSearchParams();
   const { given, surname } = resolveEffectiveSearchFields(params);
   const anyPlace = resolveAnyPlace(params);
@@ -664,7 +711,7 @@ export function buildSearchQueryParams(params: FsSearchParams): URLSearchParams 
   appendYearRangeParams(qs, 'q.birthLikeDate', params.birthYear, params.exact);
   setSearchFilterParam(qs, 'q.deathLikePlace', params.deathPlace, params.exact);
   appendYearRangeParams(qs, 'q.deathLikeDate', params.deathYear, params.exact);
-  if (params.collection?.trim()) qs.set('q.collectionId', params.collection.trim());
+  if (collectionId) qs.set('q.collectionId', collectionId);
   if (params.filmNumber?.trim()) qs.set('q.filmNumber', params.filmNumber.trim());
   if (params.country?.trim()) qs.set('f.recordCountry', params.country.trim());
   qs.set('count', String(params.limit));
@@ -685,6 +732,7 @@ function appendGedcomXYearClauses(clauses: string[], prefix: string, rawYear: st
 }
 
 export function buildGedcomXSearchQuery(params: FsSearchParams): string {
+  const collectionId = validateCollectionId(params.collection);
   const clauses: string[] = [];
   const { given, surname, residualQuery } = resolveEffectiveSearchFields(params);
   const anyPlace = resolveAnyPlace(params);
@@ -709,8 +757,8 @@ export function buildGedcomXSearchQuery(params: FsSearchParams): string {
     clauses.push(`deathLikePlace:"${escapeGedcomXTerm(params.deathPlace)}"`);
   }
   appendGedcomXYearClauses(clauses, 'deathLikeDate', params.deathYear);
-  if (params.collection?.trim()) {
-    clauses.push(`collectionId:${params.collection.trim()}`);
+  if (collectionId) {
+    clauses.push(`collectionId:${collectionId}`);
   }
   if (params.filmNumber?.trim()) {
     clauses.push(`filmNumber:"${escapeGedcomXTerm(params.filmNumber)}"`);
@@ -728,6 +776,7 @@ export function buildGedcomXSearchQuery(params: FsSearchParams): string {
 }
 
 export function buildSearchWebUrl(env: FamilySearchEnv, params: FsSearchParams): string {
+  const collectionId = validateCollectionId(params.collection);
   const pathSegment = params.scope === 'tree' ? 'tree' : 'record';
   const qs = new URLSearchParams();
   const { given, surname, residualQuery } = resolveEffectiveSearchFields(params);
@@ -741,7 +790,7 @@ export function buildSearchWebUrl(env: FamilySearchEnv, params: FsSearchParams):
   appendYearRangeParams(qs, 'q.birthLikeDate', params.birthYear, params.exact);
   setSearchFilterParam(qs, 'q.deathLikePlace', params.deathPlace, params.exact);
   appendYearRangeParams(qs, 'q.deathLikeDate', params.deathYear, params.exact);
-  if (params.collection?.trim()) qs.set('f.collectionId', params.collection.trim());
+  if (collectionId) qs.set('f.collectionId', collectionId);
   if (params.filmNumber?.trim()) qs.set('q.filmNumber', params.filmNumber.trim());
   if (params.country?.trim()) qs.set('f.recordCountry', params.country.trim());
   if (residualQuery && params.scope !== 'records') qs.set('q.any', residualQuery);
@@ -1429,6 +1478,7 @@ export function normalizeSourcesResponse(
       citation,
       url: resolvedUrl,
       ark: extractArkFromText(resolvedUrl) ?? extractArkFromText(about),
+      memory_id: extractSourceMemoryId(resolvedUrl) ?? extractSourceMemoryId(about),
       notes,
       modified,
     });
@@ -2472,6 +2522,37 @@ export function computeDossierPrivacyWarning(options: {
   return null;
 }
 
+export function computeDossierSourceMemoryIds(
+  sources: FsSourcesResult | null,
+  memories: FsMemoriesResult | null
+): readonly string[] {
+  if (!sources || sources.sources.length === 0) {
+    return [];
+  }
+  const existingMemoryIds = new Set<string>();
+  for (const mem of memories?.memories ?? []) {
+    const trimmedId = mem.id.trim();
+    if (trimmedId) {
+      existingMemoryIds.add(trimmedId);
+    }
+    const urlMemoryId = extractSourceMemoryId(mem.url);
+    if (urlMemoryId) {
+      existingMemoryIds.add(urlMemoryId);
+    }
+  }
+  const seen = new Set<string>();
+  const missingIds: string[] = [];
+  for (const src of sources.sources) {
+    const memoryId = src.memory_id?.trim() || extractSourceMemoryId(src.url);
+    if (!memoryId || existingMemoryIds.has(memoryId) || seen.has(memoryId)) {
+      continue;
+    }
+    seen.add(memoryId);
+    missingIds.push(memoryId);
+  }
+  return missingIds;
+}
+
 export function normalizeRecordResponse(
   payload: unknown,
   ark: string,
@@ -3507,6 +3588,7 @@ export function normalizeServiceSourcesResponse(
       citation,
       url: resolvedUrl,
       ark: extractArkFromText(resolvedUrl) ?? extractArkFromText(rawUrl),
+      memory_id: extractSourceMemoryId(resolvedUrl) ?? extractSourceMemoryId(rawUrl),
       notes,
       modified,
     });

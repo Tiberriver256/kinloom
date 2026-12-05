@@ -20,6 +20,7 @@ import {
   buildSearchQueryParams,
   buildSearchWebUrl,
   computeDossierPrivacyWarning,
+  computeDossierSourceMemoryIds,
   computeRecordPrivacyWarning,
   createFamilySearchCommand,
   DEFAULT_CDP_CONNECT_TIMEOUT_MS,
@@ -31,6 +32,7 @@ import {
   extractArtifactUrlFromMemoryPayload,
   extractCollectionId,
   extractMarcTitleAuthor,
+  extractSourceMemoryId,
   FAMILYSEARCH_DOSSIER_PRIVACY_WARNING,
   FAMILYSEARCH_LIVING_WARNING,
   FAMILYSEARCH_MAX_BATCH_SIZE,
@@ -76,6 +78,7 @@ import {
   stripHtmlTags,
   suggestFamilySearchOption,
   validateCdpUrl,
+  validateCollectionId,
   validatePid,
   verifyOAuthState,
 } from './familysearch.js';
@@ -3742,6 +3745,7 @@ describe('in-page fssessionid Bearer attachment and /service/* cookie fallback',
         citation: null,
         url: null,
         ark: null,
+        memory_id: null,
         notes: [],
         modified: null,
       },
@@ -8041,11 +8045,17 @@ describe('Wave 2–3 performance and schema optimizations', () => {
       error_code: 'NOT_FOUND',
     });
 
-    // 8. Upfront validation rejects 3:1 image viewer ARKs, invalid PIDs, and >50 targets with ZERO network calls.
+    // 8. Upfront validation rejects 3:1 image viewer ARKs under --no-continue-on-error, invalid PIDs, and >50 targets with ZERO network calls.
     factoryCalls = 0;
     const viewerArkCap = makeTestContext({ env });
     const viewerArkRes = await handler(
-      ['record', 'ark:/61903/1:1:ABCD-1111', 'ark:/61903/3:1:33SQ-G999-111', '--json'],
+      [
+        'record',
+        'ark:/61903/1:1:ABCD-1111',
+        'ark:/61903/3:1:33SQ-G999-111',
+        '--no-continue-on-error',
+        '--json',
+      ],
       viewerArkCap.ctx
     );
     expect(viewerArkRes.exitCode).toBe(2);
@@ -9505,5 +9515,845 @@ describe('Wave 2–3 performance and schema optimizations', () => {
       })
     ).toBe('9928889');
     expect(extractCollectionId({ sourceDescs: [{ id: 'sd_plain' }] })).toBeNull();
+  });
+});
+
+describe('Wave 5 CLI improvements: source memory IDs, sources batching, resilient record batches, and numeric collection validation', () => {
+  it('extracts memory_id on sources[] items and computes deduplicated source_memory_ids on dossier', async () => {
+    expect(extractSourceMemoryId('https://www.familysearch.org/photos/artifacts/123456789')).toBe(
+      '123456789'
+    );
+    expect(
+      extractSourceMemoryId('https://www.familysearch.org/en/photos/artifacts/234567890?cid=mem_copy')
+    ).toBe('234567890');
+    expect(
+      extractSourceMemoryId('https://api.familysearch.org/platform/memories/memories/345678901/comments')
+    ).toBe('345678901');
+    expect(extractSourceMemoryId('https://www.familysearch.org/memories/memory/456789012')).toBe('456789012');
+    expect(extractSourceMemoryId('https://www.familysearch.org/memories/memories/567890123/')).toBe(
+      '567890123'
+    );
+    expect(extractSourceMemoryId('/photos/artifacts/678901234?ref=source')).toBe('678901234');
+    expect(extractSourceMemoryId('/photos/artifacts/678901234')).toBe('678901234');
+    expect(extractSourceMemoryId('/tree/person/details/KWC1-234')).toBeNull();
+    expect(extractSourceMemoryId('https://www.familysearch.org/photos/artifacts/12345abc')).toBeNull();
+    expect(extractSourceMemoryId('https://www.familysearch.org/ark:/61903/1:1:ABCD-1234')).toBeNull();
+    expect(extractSourceMemoryId('https://archive.example.com/photos/artifacts/123456789')).toBeNull();
+    expect(extractSourceMemoryId('http://[invalid-url')).toBeNull();
+    expect(extractSourceMemoryId('not-a-url')).toBeNull();
+    expect(extractSourceMemoryId(null)).toBeNull();
+    expect(extractSourceMemoryId(undefined)).toBeNull();
+
+    const normalizedSources = normalizeSourcesResponse(
+      {
+        sourceDescriptions: [
+          {
+            id: 'SD-MEM-1',
+            about: 'https://www.familysearch.org/photos/artifacts/111222333?cid=mem_copy',
+            titles: [{ value: 'County Deed Scan (1898)' }],
+          },
+          {
+            id: 'SD-MEM-2',
+            about: 'https://www.familysearch.org/platform/memories/memories/222333444',
+            titles: [{ value: 'Newspaper Obituary Clipping (1932)' }],
+          },
+          {
+            id: 'SD-MEM-DUP',
+            about: 'https://www.familysearch.org/memories/memory/111222333',
+            titles: [{ value: 'Duplicate County Deed Reference' }],
+          },
+          {
+            id: 'SD-MEM-EXISTING',
+            about: 'https://www.familysearch.org/memories/memories/999888777',
+            titles: [{ value: 'Portrait Already In Memories' }],
+          },
+          {
+            id: 'SD-REC-1',
+            about: 'https://www.familysearch.org/ark:/61903/1:1:ABCD-1111',
+            titles: [{ value: 'United States Census, 1910' }],
+          },
+        ],
+      },
+      'KWC1-234',
+      20,
+      'production',
+      'browser'
+    );
+    expect(normalizedSources.sources.map((s) => ({ id: s.id, memory_id: s.memory_id }))).toEqual([
+      { id: 'SD-MEM-1', memory_id: '111222333' },
+      { id: 'SD-MEM-2', memory_id: '222333444' },
+      { id: 'SD-MEM-DUP', memory_id: '111222333' },
+      { id: 'SD-MEM-EXISTING', memory_id: '999888777' },
+      { id: 'SD-REC-1', memory_id: null },
+    ]);
+
+    const serviceSources = normalizeServiceSourcesResponse(
+      [
+        {
+          id: 'SVC-1',
+          title: 'Township Plat Map',
+          url: 'https://www.familysearch.org/photos/artifacts/333444555',
+        },
+      ],
+      'KWC1-234',
+      10,
+      'production',
+      'browser'
+    );
+    expect(serviceSources.sources[0]?.memory_id).toBe('333444555');
+
+    const memoriesPayload = normalizeMemoriesResponse(
+      {
+        sourceDescriptions: [
+          {
+            id: '999888777',
+            mediaType: 'image/jpeg',
+            about: 'https://familysearch.org/patron/v2/TH-1/999888777.jpg',
+            titles: [{ value: 'Existing Portrait' }],
+          },
+        ],
+      },
+      'KWC1-234',
+      'all',
+      20,
+      'production',
+      'browser'
+    );
+    expect(computeDossierSourceMemoryIds(normalizedSources, memoriesPayload)).toEqual([
+      '111222333',
+      '222333444',
+    ]);
+    expect(computeDossierSourceMemoryIds(null, memoriesPayload)).toEqual([]);
+    expect(computeDossierSourceMemoryIds(normalizedSources, null)).toEqual([
+      '111222333',
+      '222333444',
+      '999888777',
+    ]);
+    expect(
+      computeDossierSourceMemoryIds(
+        {
+          ...normalizedSources,
+          sources: [
+            {
+              id: 'SD-URL-ONLY',
+              title: 'Deed Scan',
+              citation: null,
+              url: 'https://www.familysearch.org/photos/artifacts/555444333',
+              ark: null,
+              memory_id: null,
+              notes: [],
+              modified: null,
+            },
+          ],
+        },
+        {
+          ...memoriesPayload,
+          memories: [
+            {
+              ...memoriesPayload.memories[0]!,
+              id: 'opaque-mem-id',
+              url: 'https://www.familysearch.org/memories/memory/555444333',
+            },
+          ],
+        }
+      )
+    ).toEqual([]);
+
+    const tmpDir = makeTempDir('kinloom-fs-wave5-dossier-');
+    const env: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'tok_wave5_dossier',
+    };
+    const fetchHandler = async (input: string | URL): Promise<Response> => {
+      const url = String(input);
+      if (url.includes('/persons/KWC1-234/sources')) {
+        return new Response(
+          JSON.stringify({
+            sourceDescriptions: [
+              {
+                id: 'SD-DEED',
+                about: 'https://www.familysearch.org/photos/artifacts/111222333',
+                titles: [{ value: 'County Deed Scan' }],
+              },
+              {
+                id: 'SD-PORTRAIT',
+                about: 'https://www.familysearch.org/memories/memory/999888777',
+                titles: [{ value: 'Existing Portrait' }],
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/x-gedcomx-v1+json' } }
+        );
+      }
+      if (url.includes('/persons/KWC1-234/memories')) {
+        return new Response(
+          JSON.stringify({
+            sourceDescriptions: [
+              {
+                id: '999888777',
+                mediaType: 'image/jpeg',
+                about: 'https://familysearch.org/patron/v2/TH-1/999888777.jpg',
+                titles: [{ value: 'Existing Portrait' }],
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/x-gedcomx-v1+json' } }
+        );
+      }
+      if (url.includes('/ancestry')) {
+        return new Response(
+          JSON.stringify({
+            persons: [
+              {
+                id: 'KWC1-234',
+                living: false,
+                display: { name: 'Sidney Jones', ascendancyNumber: '1', lifespan: '1880-1940' },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/x-gedcomx-v1+json' } }
+        );
+      }
+      if (url.includes('/persons/KWC1-234')) {
+        return new Response(
+          JSON.stringify({
+            persons: [
+              {
+                id: 'KWC1-234',
+                living: false,
+                display: { name: 'Sidney Jones', lifespan: '1880-1940' },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/x-gedcomx-v1+json' } }
+        );
+      }
+      return new Response('Not Found', { status: 404 });
+    };
+
+    const dossierJsonCap = makeTestContext({ env, fetchHandler });
+    const dossierJsonRes = await runFamilySearchCommand(
+      ['dossier', 'KWC1-234', '--json'],
+      dossierJsonCap.ctx
+    );
+    expect(dossierJsonRes.exitCode).toBe(0);
+    const dossierJson = JSON.parse(dossierJsonCap.stdout.join('\n')) as {
+      source_memory_ids: string[];
+      sources: { sources: Array<{ id: string; memory_id: string | null }> };
+    };
+    expect(dossierJson.source_memory_ids).toEqual(['111222333']);
+    expect(dossierJson.sources.sources).toEqual([
+      expect.objectContaining({ id: 'SD-DEED', memory_id: '111222333' }),
+      expect.objectContaining({ id: 'SD-PORTRAIT', memory_id: '999888777' }),
+    ]);
+
+    const dossierTextCap = makeTestContext({ env, fetchHandler });
+    const dossierTextRes = await runFamilySearchCommand(['dossier', 'KWC1-234'], dossierTextCap.ctx);
+    expect(dossierTextRes.exitCode).toBe(0);
+    expect(dossierTextCap.stdout.join('\n')).toContain('Source-only memory IDs: 111222333');
+
+    const sourcesTextCap = makeTestContext({ env, fetchHandler });
+    const sourcesTextRes = await runFamilySearchCommand(['sources', 'KWC1-234'], sourcesTextCap.ctx);
+    expect(sourcesTextRes.exitCode).toBe(0);
+    expect(sourcesTextCap.stdout.join('\n')).toContain('Memory ID: 111222333');
+  });
+
+  it('batches sources <PID> [PID2 ...] over one warm handle, preserves single-PID shape, and stops on ANTI_BOT_CHALLENGE', async () => {
+    const tmpDir = makeTempDir('kinloom-fs-wave5-sources-batch-');
+    const env: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_CDP_URL: 'http://127.0.0.1:9222',
+    };
+
+    let factoryCalls = 0;
+    let closeCalls = 0;
+    const fetchedUrls: string[] = [];
+
+    const mkSourcesBody = (id: string, title: string, about: string) =>
+      JSON.stringify({
+        sourceDescriptions: [{ id, about, titles: [{ value: title }] }],
+      });
+
+    const handler = createFamilySearchCommand({
+      browserFactory: async () => {
+        factoryCalls += 1;
+        return {
+          kind: 'cdp',
+          cdpUrl: 'http://127.0.0.1:9222',
+          async goto(url) {
+            return { url, html: '<html><body>ok</body></html>' };
+          },
+          async currentState() {
+            return {
+              url: 'https://www.familysearch.org/tree/overview',
+              html: '<html><body>ok</body></html>',
+            };
+          },
+          async fetchInContext(url) {
+            fetchedUrls.push(url);
+            if (url.includes('/persons/TEST-111/sources')) {
+              return {
+                status: 200,
+                url,
+                contentType: 'application/x-gedcomx-v1+json',
+                bodyBase64: Buffer.from(
+                  mkSourcesBody(
+                    'SRC-1',
+                    'County Deed Book A',
+                    'https://www.familysearch.org/photos/artifacts/777666555'
+                  )
+                ).toString('base64'),
+              };
+            }
+            if (url.includes('/persons/TEST-222/sources')) {
+              return {
+                status: 200,
+                url,
+                contentType: 'application/x-gedcomx-v1+json',
+                bodyBase64: Buffer.from(
+                  mkSourcesBody(
+                    'SRC-2',
+                    'United States Census, 1920',
+                    'https://www.familysearch.org/ark:/61903/1:1:ABCD-2222'
+                  )
+                ).toString('base64'),
+              };
+            }
+            if (url.includes('/persons/MISS-404/sources')) {
+              return {
+                status: 404,
+                url,
+                contentType: 'text/plain',
+                bodyBase64: Buffer.from('Not Found').toString('base64'),
+              };
+            }
+            if (url.includes('/persons/WAF1-403/sources')) {
+              return {
+                status: 403,
+                url,
+                contentType: 'text/html',
+                bodyBase64: Buffer.from(
+                  '<html><title>Pardon Our Interruption</title><body>Incapsula incident ID</body></html>'
+                ).toString('base64'),
+              };
+            }
+            return {
+              status: 404,
+              url,
+              contentType: 'text/plain',
+              bodyBase64: Buffer.from('Not Found').toString('base64'),
+            };
+          },
+          async close() {
+            closeCalls += 1;
+          },
+        };
+      },
+    });
+
+    const singleCap = makeTestContext({ env });
+    const singleRes = await handler(['sources', 'TEST-111', '--json'], singleCap.ctx);
+    expect(singleRes.exitCode).toBe(0);
+    const singleJson = JSON.parse(singleCap.stdout.join('\n')) as Record<string, unknown>;
+    expect(singleJson['batch']).toBeUndefined();
+    expect(singleJson['pid']).toBe('TEST-111');
+    expect(singleJson['sources']).toEqual([expect.objectContaining({ id: 'SRC-1', memory_id: '777666555' })]);
+
+    factoryCalls = 0;
+    closeCalls = 0;
+    const batchCap = makeTestContext({ env });
+    const batchRes = await handler(['sources', 'test-111', 'MISS-404', 'TEST-222', '--json'], batchCap.ctx);
+    expect(batchRes.exitCode).toBe(0);
+    expect(factoryCalls).toBe(1);
+    expect(closeCalls).toBe(1);
+    const batchJson = JSON.parse(batchCap.stdout.join('\n')) as {
+      ok: boolean;
+      batch: true;
+      requested: number;
+      succeeded: number;
+      failed: number;
+      results: Array<Record<string, unknown>>;
+    };
+    expect(batchJson).toMatchObject({
+      ok: true,
+      batch: true,
+      requested: 3,
+      succeeded: 2,
+      failed: 1,
+    });
+    expect(batchJson.results[0]).toMatchObject({
+      target: 'TEST-111',
+      pid: 'TEST-111',
+      ok: true,
+      result: { total: 1, sources: [expect.objectContaining({ memory_id: '777666555' })] },
+    });
+    expect(batchJson.results[1]).toMatchObject({
+      target: 'MISS-404',
+      pid: 'MISS-404',
+      ok: false,
+      error_code: 'NOT_FOUND',
+    });
+    expect(batchJson.results[2]).toMatchObject({
+      target: 'TEST-222',
+      pid: 'TEST-222',
+      ok: true,
+      result: {
+        total: 1,
+        sources: [expect.objectContaining({ ark: 'ark:/61903/1:1:ABCD-2222', memory_id: null })],
+      },
+    });
+
+    const batchTextCap = makeTestContext({ env });
+    const batchTextRes = await handler(['sources', 'TEST-111', 'MISS-404'], batchTextCap.ctx);
+    expect(batchTextRes.exitCode).toBe(0);
+    const batchText = batchTextCap.stdout.join('\n');
+    expect(batchText).toContain('Sources batch: 1/2 succeeded (1 failed)');
+    expect(batchText).toContain('Memory ID: 777666555');
+    expect(batchText).toContain('Sources for MISS-404: ERROR [NOT_FOUND]');
+
+    const allFailCap = makeTestContext({ env });
+    const allFailRes = await handler(['sources', 'MISS-404', 'MISS-404', '--json'], allFailCap.ctx);
+    expect(allFailRes.exitCode).toBe(1);
+    expect(JSON.parse(allFailCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      batch: true,
+      requested: 2,
+      succeeded: 0,
+      failed: 2,
+    });
+
+    fetchedUrls.length = 0;
+    const failFastCap = makeTestContext({ env });
+    const failFastRes = await handler(
+      ['sources', 'MISS-404', 'TEST-111', '--no-continue-on-error', '--json'],
+      failFastCap.ctx
+    );
+    expect(failFastRes.exitCode).toBe(1);
+    expect(JSON.parse(failFastCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'NOT_FOUND',
+    });
+    expect(fetchedUrls.some((u) => u.includes('TEST-111'))).toBe(false);
+
+    fetchedUrls.length = 0;
+    const wafCap = makeTestContext({ env });
+    const wafRes = await handler(
+      ['sources', 'WAF1-403', 'TEST-111', '--continue-on-error', '--json'],
+      wafCap.ctx
+    );
+    expect(wafRes.exitCode).toBe(1);
+    expect(JSON.parse(wafCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'ANTI_BOT_CHALLENGE',
+    });
+    expect(fetchedUrls.some((u) => u.includes('TEST-111'))).toBe(false);
+
+    factoryCalls = 0;
+    const badPidCap = makeTestContext({ env });
+    const badPidRes = await handler(['sources', 'TEST-111', 'not-a-pid', '--json'], badPidCap.ctx);
+    expect(badPidRes.exitCode).toBe(2);
+    expect(factoryCalls).toBe(0);
+    expect(JSON.parse(badPidCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'INVALID_IDENTIFIER',
+    });
+
+    const tooManyPids = Array.from(
+      { length: FAMILYSEARCH_MAX_BATCH_SIZE + 1 },
+      (_, idx) => `AB${String(10 + Math.floor(idx / 10))}-${String(100 + idx)}`
+    );
+    const overCap = makeTestContext({ env });
+    const overRes = await handler(['sources', ...tooManyPids, '--json'], overCap.ctx);
+    expect(overRes.exitCode).toBe(2);
+    expect(factoryCalls).toBe(0);
+    expect(JSON.parse(overCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'INVALID_ARGUMENT',
+    });
+
+    const helpCap = makeTestContext({ env });
+    const helpRes = await handler(['sources', '--help'], helpCap.ctx);
+    expect(helpRes.exitCode).toBe(0);
+    const helpText = helpCap.stdout.join('\n');
+    expect(helpText).toContain('sources <PID> [PID2 ...]');
+    expect(helpText).toContain('Single PID (1 arg)');
+    expect(helpText).toContain('Batch mode (2..50 args)');
+    expect(helpText).toContain('memory_id');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('sources KWC1-234 M2AB-345');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('source_memory_ids');
+  });
+
+  it('continues fetching valid 1:1 ARKs in batch record when a 3:1 image ARK or bad target is present under --continue-on-error', async () => {
+    const tmpDir = makeTempDir('kinloom-fs-wave5-record-batch-');
+    const env: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_CDP_URL: 'http://127.0.0.1:9222',
+    };
+
+    let factoryCalls = 0;
+    const fetchedUrls: string[] = [];
+
+    const mkRecordBody = (id: string, name: string) =>
+      JSON.stringify({
+        description: `#sd_${id}`,
+        sourceDescriptions: [{ id: `sd_${id}`, titles: [{ value: `${name}, United States Census, 1910` }] }],
+        persons: [
+          {
+            id: `p_${id}`,
+            principal: true,
+            names: [{ nameForms: [{ fullText: name }] }],
+            facts: [
+              { type: 'http://gedcomx.org/Census', date: { original: '1910' }, place: { original: 'Ohio' } },
+            ],
+          },
+        ],
+      });
+
+    const handler = createFamilySearchCommand({
+      browserFactory: async () => {
+        factoryCalls += 1;
+        return {
+          kind: 'cdp',
+          cdpUrl: 'http://127.0.0.1:9222',
+          async goto(url) {
+            return { url, html: '<html><body>ok</body></html>' };
+          },
+          async currentState() {
+            return {
+              url: 'https://www.familysearch.org/tree/overview',
+              html: '<html><body>ok</body></html>',
+            };
+          },
+          async fetchInContext(url) {
+            fetchedUrls.push(url);
+            if (url.endsWith('/personas/ABCD-1111')) {
+              return {
+                status: 200,
+                url,
+                contentType: 'application/x-gedcomx-v1+json',
+                bodyBase64: Buffer.from(mkRecordBody('1111', 'Sidney Jones')).toString('base64'),
+              };
+            }
+            if (url.endsWith('/personas/ABCD-2222')) {
+              return {
+                status: 200,
+                url,
+                contentType: 'application/x-gedcomx-v1+json',
+                bodyBase64: Buffer.from(mkRecordBody('2222', 'Alex Garcia')).toString('base64'),
+              };
+            }
+            return {
+              status: 404,
+              url,
+              contentType: 'text/plain',
+              bodyBase64: Buffer.from('Not Found').toString('base64'),
+            };
+          },
+          async close() {},
+        };
+      },
+    });
+
+    const mixedCap = makeTestContext({ env });
+    const mixedRes = await handler(
+      [
+        'record',
+        'ark:/61903/1:1:ABCD-1111',
+        'https://www.familysearch.org/ark:/61903/3:1:33SQ-G999-111',
+        'not-a-valid-ark',
+        'ark:/61903/1:1:ABCD-2222',
+        '--json',
+      ],
+      mixedCap.ctx
+    );
+    expect(mixedRes.exitCode).toBe(0);
+    expect(factoryCalls).toBe(1);
+    expect(fetchedUrls.some((u) => u.includes('3:1:'))).toBe(false);
+    const mixedJson = JSON.parse(mixedCap.stdout.join('\n')) as {
+      ok: boolean;
+      batch: true;
+      requested: number;
+      succeeded: number;
+      failed: number;
+      results: Array<Record<string, unknown>>;
+    };
+    expect(mixedJson).toMatchObject({
+      ok: true,
+      batch: true,
+      requested: 4,
+      succeeded: 2,
+      failed: 2,
+    });
+    expect(mixedJson.results[0]).toMatchObject({
+      target: 'ark:/61903/1:1:ABCD-1111',
+      ok: true,
+      result: { ark: 'ark:/61903/1:1:ABCD-1111', principal: { name: 'Sidney Jones' } },
+    });
+    expect(mixedJson.results[1]).toMatchObject({
+      target: 'ark:/61903/3:1:33SQ-G999-111',
+      ok: false,
+      error_code: 'INVALID_ARGUMENT',
+    });
+    expect(mixedJson.results[2]).toMatchObject({
+      target: 'not-a-valid-ark',
+      ok: false,
+      error_code: 'INVALID_IDENTIFIER',
+    });
+    expect(mixedJson.results[3]).toMatchObject({
+      target: 'ark:/61903/1:1:ABCD-2222',
+      ok: true,
+      result: { ark: 'ark:/61903/1:1:ABCD-2222', principal: { name: 'Alex Garcia' } },
+    });
+
+    factoryCalls = 0;
+    const singleViewerCap = makeTestContext({ env });
+    const singleViewerRes = await handler(
+      ['record', 'ark:/61903/3:1:33SQ-G999-111', '--json'],
+      singleViewerCap.ctx
+    );
+    expect(singleViewerRes.exitCode).toBe(2);
+    expect(factoryCalls).toBe(0);
+    expect(JSON.parse(singleViewerCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'INVALID_ARGUMENT',
+    });
+
+    const allInvalidCap = makeTestContext({ env });
+    const allInvalidRes = await handler(
+      ['record', 'ark:/61903/3:1:33SQ-G999-111', 'ark:/61903/3:1:33SQ-G999-222', '--json'],
+      allInvalidCap.ctx
+    );
+    expect(allInvalidRes.exitCode).toBe(2);
+    expect(factoryCalls).toBe(0);
+    expect(JSON.parse(allInvalidCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'INVALID_ARGUMENT',
+    });
+
+    const strictBatchCap = makeTestContext({ env });
+    const strictBatchRes = await handler(
+      [
+        'record',
+        'ark:/61903/1:1:ABCD-1111',
+        'ark:/61903/3:1:33SQ-G999-111',
+        '--no-continue-on-error',
+        '--json',
+      ],
+      strictBatchCap.ctx
+    );
+    expect(strictBatchRes.exitCode).toBe(2);
+    expect(factoryCalls).toBe(0);
+    expect(JSON.parse(strictBatchCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'INVALID_ARGUMENT',
+    });
+  });
+
+  it('validates --collection is numeric upfront on familysearch search and query builders', async () => {
+    expect(validateCollectionId(undefined)).toBeUndefined();
+    expect(validateCollectionId(' 2215693 ')).toBe('2215693');
+
+    for (const bad of ['State, Obituaries', '', '   ', '2215693a', '-2215693', 'collection/2215693']) {
+      expect(() => validateCollectionId(bad)).toThrowError(FamilySearchError);
+      try {
+        validateCollectionId(bad);
+      } catch (err: unknown) {
+        expect(err).toBeInstanceOf(FamilySearchError);
+        const fsErr = err as FamilySearchError;
+        expect(fsErr.errorCode).toBe('INVALID_ARGUMENT');
+        expect(fsErr.exitCode).toBe(2);
+        expect(fsErr.message).toBe(
+          `Invalid --collection value '${bad}'. Expected a numeric FamilySearch collection ID (for example, 2215693).`
+        );
+      }
+    }
+
+    expect(() =>
+      buildSearchQueryParams({
+        scope: 'records',
+        given: 'Sidney',
+        surname: 'Jones',
+        collection: 'State, Obituaries',
+        limit: 10,
+      })
+    ).toThrowError(/Invalid --collection value 'State, Obituaries'/);
+    expect(() =>
+      buildGedcomXSearchQuery({
+        scope: 'tree',
+        given: 'Sidney',
+        collection: 'NotNumeric',
+        limit: 10,
+      })
+    ).toThrowError(/Invalid --collection value 'NotNumeric'/);
+    expect(() =>
+      buildSearchWebUrl('production', {
+        scope: 'records',
+        given: 'Sidney',
+        collection: 'NotNumeric',
+        limit: 10,
+      })
+    ).toThrowError(/Invalid --collection value 'NotNumeric'/);
+
+    const tmpDir = makeTempDir('kinloom-fs-wave5-collection-');
+    const env: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_CDP_URL: 'http://127.0.0.1:9222',
+    };
+    let factoryCalls = 0;
+    const handler = createFamilySearchCommand({
+      browserFactory: async () => {
+        factoryCalls += 1;
+        throw new Error('browserFactory must not be called when --collection validation fails');
+      },
+    });
+
+    const badRecCap = makeTestContext({ env });
+    const badRecRes = await handler(
+      [
+        'search',
+        '--scope',
+        'records',
+        '--given',
+        'Sidney',
+        '--surname',
+        'Jones',
+        '--collection',
+        'State, Obituaries',
+        '--json',
+      ],
+      badRecCap.ctx
+    );
+    expect(badRecRes.exitCode).toBe(2);
+    expect(factoryCalls).toBe(0);
+    expect(JSON.parse(badRecCap.stdout.join('\n'))).toEqual({
+      ok: false,
+      error_code: 'INVALID_ARGUMENT',
+      requires_interactive_human: false,
+      message:
+        "Invalid --collection value 'State, Obituaries'. Expected a numeric FamilySearch collection ID (for example, 2215693).",
+    });
+
+    const badTreeCap = makeTestContext({ env });
+    const badTreeRes = await handler(
+      ['search', '--scope', 'tree', '--name', 'Zhang Wei', '--collection', 'US-1940', '--json'],
+      badTreeCap.ctx
+    );
+    expect(badTreeRes.exitCode).toBe(2);
+    expect(factoryCalls).toBe(0);
+    expect(JSON.parse(badTreeCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'INVALID_ARGUMENT',
+    });
+  });
+
+  it('satisfies Wave 5 property-based invariants for source memory extraction, dossier deduplication, and numeric collection validation', () => {
+    const digitsArb = fc.stringMatching(/^[0-9]{1,12}$/);
+    const pathKindArb = fc.constantFrom(
+      '/photos/artifacts/',
+      '/en/photos/artifacts/',
+      '/platform/memories/memories/',
+      '/memories/memory/',
+      '/memories/memories/'
+    );
+    const hostArb = fc.constantFrom(
+      'www.familysearch.org',
+      'api.familysearch.org',
+      'familysearch.org',
+      'beta.familysearch.org'
+    );
+
+    fc.assert(
+      fc.property(hostArb, pathKindArb, digitsArb, (host, prefix, id) => {
+        expect(extractSourceMemoryId(`https://${host}${prefix}${id}?cid=mem_copy`)).toBe(id);
+        expect(extractSourceMemoryId(`https://archive.example.com${prefix}${id}`)).toBeNull();
+      }),
+      { numRuns: 50 }
+    );
+
+    fc.assert(
+      fc.property(
+        fc.array(digitsArb, { maxLength: 10 }),
+        fc.array(digitsArb, { maxLength: 10 }),
+        (srcIds, memIds) => {
+          const sources = {
+            ok: true as const,
+            pid: 'KWC1-234',
+            total: srcIds.length,
+            sources: srcIds.map((id, idx) => ({
+              id: `src-${idx}`,
+              title: `Source ${idx}`,
+              citation: null,
+              url: `https://www.familysearch.org/photos/artifacts/${id}`,
+              ark: null,
+              memory_id: id,
+              notes: [],
+              modified: null,
+            })),
+            url: 'https://www.familysearch.org/tree/person/sources/KWC1-234',
+            transport: 'browser' as const,
+          };
+          const memories = {
+            ok: true as const,
+            pid: 'KWC1-234',
+            filter_type: 'all' as const,
+            total: memIds.length,
+            memories: memIds.map((id) => ({
+              id,
+              title: `Memory ${id}`,
+              media_type: 'document' as const,
+              content_type: 'application/pdf',
+              url: `https://www.familysearch.org/memories/memory/${id}`,
+              artifact_url: null,
+              thumbnail_url: null,
+              width: null,
+              height: null,
+              size: null,
+              filename: null,
+              description: null,
+            })),
+            url: 'https://www.familysearch.org/tree/person/memories/KWC1-234',
+            transport: 'browser' as const,
+          };
+          const out = computeDossierSourceMemoryIds(sources, memories);
+          const memSet = new Set(memIds);
+          expect(new Set(out).size).toBe(out.length);
+          for (const id of out) {
+            expect(memSet.has(id)).toBe(false);
+          }
+        }
+      ),
+      { numRuns: 50 }
+    );
+
+    fc.assert(
+      fc.property(digitsArb, (digits) => {
+        expect(validateCollectionId(digits)).toBe(digits);
+        const qs = buildSearchQueryParams({
+          scope: 'records',
+          surname: 'Jones',
+          collection: digits,
+          limit: 5,
+        });
+        expect(qs.get('q.collectionId')).toBe(digits);
+      }),
+      { numRuns: 50 }
+    );
+
+    const nonNumericArb = fc.string({ minLength: 1, maxLength: 32 }).filter((s) => !/^\d+$/.test(s.trim()));
+    fc.assert(
+      fc.property(nonNumericArb, (bad) => {
+        let caught: unknown;
+        try {
+          validateCollectionId(bad);
+        } catch (err: unknown) {
+          caught = err;
+        }
+        expect(caught).toBeInstanceOf(FamilySearchError);
+        const fsErr = caught as FamilySearchError;
+        expect(fsErr.errorCode).toBe('INVALID_ARGUMENT');
+        expect(fsErr.exitCode).toBe(2);
+      }),
+      { numRuns: 50 }
+    );
   });
 });

@@ -36,9 +36,12 @@ import {
 import {
   assertValidRecordsSearchParams,
   computeDossierPrivacyWarning,
+  computeDossierSourceMemoryIds,
+  parseArkOrUrl,
   parseMemoryDownloadTarget,
   parseRecordTarget,
   parseYearOrRange,
+  validateCollectionId,
   validatePid,
 } from './domain.js';
 import { createOAuthTransport, runOAuthLogin, runPublicCatalogFetch } from './oauth.js';
@@ -78,6 +81,8 @@ import {
   type FsRecordBatchResult,
   type FsRecordResult,
   type FsSearchParams,
+  type FsSourcesBatchItem,
+  type FsSourcesBatchResult,
   type FsSourcesResult,
   type FsSpouseSummary,
 } from './types.js';
@@ -254,8 +259,6 @@ const DOSSIER_OPTIONS: readonly OptionSpec[] = [
 const PERSON_OPTIONS: readonly OptionSpec[] = [MODE_OPTION, CDP_URL_OPTION, JSON_OPTION];
 
 const SOURCES_OPTIONS: readonly OptionSpec[] = [
-  MODE_OPTION,
-  CDP_URL_OPTION,
   {
     key: 'limit',
     kind: 'integer',
@@ -266,6 +269,9 @@ const SOURCES_OPTIONS: readonly OptionSpec[] = [
     metavar: 'N',
     help: 'Maximum sources to return (1..100, default: 20).',
   },
+  CONTINUE_ON_ERROR_OPTION,
+  MODE_OPTION,
+  CDP_URL_OPTION,
   JSON_OPTION,
 ];
 
@@ -416,7 +422,7 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     kind: 'string',
     flags: ['--collection'],
     metavar: 'ID',
-    help: 'FamilySearch collection ID hard corpus filter (f.collectionId in web_url, q.collectionId on API; partner-restricted collections may limit search hits even when direct record <ARK> lookup succeeds).',
+    help: 'Numeric FamilySearch collection ID hard corpus filter (f.collectionId in web_url, q.collectionId on API; partner-restricted collections may limit search hits even when direct record <ARK> lookup succeeds).',
   },
   {
     key: 'filmNumber',
@@ -519,7 +525,6 @@ const SOURCES_SPEC: CommandParseSpec = {
   options: SOURCES_OPTIONS,
   allowPositionals: true,
   minPositionals: 1,
-  maxPositionals: 1,
   positionalLabel: 'FamilySearch PID',
 };
 const ANCESTRY_SPEC: CommandParseSpec = {
@@ -744,7 +749,7 @@ export function renderFamilySearchRootHelp(): string {
         summary: 'Fetch person, sources, ancestry, and memories for a PID in one read-only call.',
       },
       { name: 'person', summary: 'Read a FamilySearch Tree person profile and relatives by PID (XXXX-XXX).' },
-      { name: 'sources', summary: 'List attached source descriptions and citations for a PID.' },
+      { name: 'sources', summary: 'List attached source descriptions and citations for one or more PIDs.' },
       { name: 'ancestry', summary: 'Read 1-8 generations of ancestors for a PID.' },
       {
         name: 'memories',
@@ -1450,6 +1455,8 @@ export async function runDossierSubcommand(
     currentYear: new Date(ctx.nowMs()).getUTCFullYear(),
   });
 
+  const sourceMemoryIds = computeDossierSourceMemoryIds(sources, memories);
+
   const result: FsDossierResult = {
     ok: true,
     pid,
@@ -1460,6 +1467,7 @@ export async function runDossierSubcommand(
     sources,
     ancestry,
     memories,
+    source_memory_ids: sourceMemoryIds,
     warnings,
     transport: transport.mode,
   };
@@ -1490,6 +1498,9 @@ export async function runDossierSubcommand(
   }
   if (memories) {
     lines.push(`Memories: ${memories.total} total (showing ${memories.memories.length})`);
+  }
+  if (sourceMemoryIds.length > 0) {
+    lines.push(`Source-only memory IDs: ${sourceMemoryIds.join(', ')}`);
   }
   for (const warning of warnings) {
     lines.push(`Warning [${warning.section}]: ${warning.message}`);
@@ -1570,6 +1581,19 @@ export async function runPersonSubcommand(
   return { exitCode: 0, bytesOut: emitStdout(ctx.io, lines.join('\n')) };
 }
 
+function formatSourcesLines(result: FsSourcesResult): string[] {
+  const lines: string[] = [
+    `Sources for ${result.pid}: ${result.total} attached (showing ${result.sources.length})`,
+  ];
+  for (const src of result.sources) {
+    lines.push(`- [${src.id}] ${src.title}`);
+    if (src.citation) lines.push(`  Citation: ${src.citation}`);
+    if (src.url) lines.push(`  URL: ${src.url}`);
+    if (src.memory_id) lines.push(`  Memory ID: ${src.memory_id}`);
+  }
+  return lines;
+}
+
 export async function runSourcesSubcommand(
   argv: readonly string[],
   ctx: RecordCommandContext,
@@ -1584,19 +1608,34 @@ export async function runSourcesSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch sources <PID> [--mode auto|oauth|browser] [--cdp-url URL|auto] [--limit N] [--json]',
-          summary: 'List attached source citations for a FamilySearch Tree person.',
+            'kinloom familysearch sources <PID> [PID2 ...] [--limit N] [--continue-on-error|--no-continue-on-error] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+          summary:
+            'List attached source citations for one FamilySearch Tree PID or a batch of up to 50 PIDs.',
           options: SOURCES_OPTIONS,
+          notes: [
+            'JSON output shapes (--json):',
+            '  Single PID (1 arg): { ok: true, pid, total, sources: [{ id, title, citation, url, ark, memory_id, notes, modified }], url, transport }',
+            '  Batch mode (2..50 args): { ok, batch: true, requested, succeeded, failed, results: [{ target, pid, ok: true, result } | { target, pid, ok: false, error_code, message }] }',
+          ],
         })
       ),
     };
   }
 
+  if (parsed.positionals.length > FAMILYSEARCH_MAX_BATCH_SIZE) {
+    throw new FamilySearchError(
+      'INVALID_ARGUMENT',
+      `Too many PIDs (${parsed.positionals.length}). Maximum batch size is ${FAMILYSEARCH_MAX_BATCH_SIZE}.`,
+      { exitCode: 2 }
+    );
+  }
+
+  const pids = parsed.positionals.map((raw) => validatePid(raw));
   const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
   const cdpUrl = getStringOption(parsed, 'cdpUrl');
   const limit = getNumberOption(parsed, 'limit') as number;
+  const continueOnError = getBooleanOption(parsed, 'continueOnError');
   const asJson = getBooleanOption(parsed, 'asJson');
-  const pid = validatePid(parsed.positionals[0] as string);
   const transport = resolveAuthenticatedTransport({
     requestedMode: mode,
     cdpUrl,
@@ -1604,21 +1643,67 @@ export async function runSourcesSubcommand(
     overrides,
     trackSecret,
   });
-  const result = await transport.getSources(pid, limit);
+
+  if (pids.length === 1) {
+    const result = await transport.getSources(pids[0] as string, limit);
+    if (asJson) {
+      return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, result) };
+    }
+    return { exitCode: 0, bytesOut: emitStdout(ctx.io, formatSourcesLines(result).join('\n')) };
+  }
+
+  const batchItems: FsSourcesBatchItem[] = [];
+  let succeeded = 0;
+  let failed = 0;
+
+  await withTransportSession(transport, async () => {
+    for (const pid of pids) {
+      try {
+        const result = await transport.getSources(pid, limit);
+        batchItems.push({ target: pid, pid, ok: true, result });
+        succeeded += 1;
+      } catch (err: unknown) {
+        if (!continueOnError || isFatalBatchError(err)) {
+          throw err;
+        }
+        const rawMessage = err instanceof Error ? err.message : String(err);
+        batchItems.push({
+          target: pid,
+          pid,
+          ok: false,
+          error_code: err instanceof FamilySearchError ? err.errorCode : 'UNKNOWN_ERROR',
+          message: redactFamilySearchSecrets(rawMessage),
+        });
+        failed += 1;
+      }
+    }
+  });
+
+  const batchResult: FsSourcesBatchResult = {
+    ok: succeeded > 0,
+    batch: true,
+    requested: pids.length,
+    succeeded,
+    failed,
+    results: batchItems,
+  };
+  const exitCode = batchResult.ok ? 0 : 1;
 
   if (asJson) {
-    return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, result) };
+    return { exitCode, bytesOut: emitJsonStdout(ctx.io, batchResult) };
   }
 
   const lines: string[] = [
-    `Sources for ${result.pid}: ${result.total} attached (showing ${result.sources.length})`,
+    `Sources batch: ${succeeded}/${batchResult.requested} succeeded (${failed} failed)`,
   ];
-  for (const src of result.sources) {
-    lines.push(`- [${src.id}] ${src.title}`);
-    if (src.citation) lines.push(`  Citation: ${src.citation}`);
-    if (src.url) lines.push(`  URL: ${src.url}`);
+  for (const item of batchItems) {
+    if (item.ok) {
+      lines.push('', ...formatSourcesLines(item.result));
+    } else {
+      lines.push('', `Sources for ${item.pid}: ERROR [${item.error_code}] ${item.message}`);
+    }
   }
-  return { exitCode: 0, bytesOut: emitStdout(ctx.io, lines.join('\n')) };
+  return { exitCode, bytesOut: emitStdout(ctx.io, lines.join('\n')) };
 }
 
 export async function runAncestrySubcommand(
@@ -1907,7 +1992,7 @@ export async function runSearchSubcommand(
     deathPlace: getStringOption(parsed, 'deathPlace')?.trim() || undefined,
     deathYear: parseOptionalYear(getStringOption(parsed, 'deathYear'), '--death-year'),
     exact: getBooleanOption(parsed, 'exact') || undefined,
-    collection: getStringOption(parsed, 'collection')?.trim() || undefined,
+    collection: validateCollectionId(getStringOption(parsed, 'collection')),
     filmNumber: getStringOption(parsed, 'filmNumber')?.trim() || undefined,
     country: getStringOption(parsed, 'country')?.trim() || undefined,
     query,
@@ -1989,6 +2074,23 @@ function formatRecordLines(result: FsRecordResult): string[] {
   return lines;
 }
 
+type ParsedRecordBatchTarget =
+  | { readonly ok: true; readonly target: string; readonly ark: string }
+  | {
+      readonly ok: false;
+      readonly target: string;
+      readonly errorCode: FamilySearchErrorCode | 'UNKNOWN_ERROR';
+      readonly message: string;
+    };
+
+function formatFailedRecordTarget(raw: string): string {
+  try {
+    return parseArkOrUrl(raw).ark;
+  } catch {
+    return raw.trim();
+  }
+}
+
 export async function runRecordSubcommand(
   argv: readonly string[],
   ctx: RecordCommandContext,
@@ -2024,11 +2126,59 @@ export async function runRecordSubcommand(
     );
   }
 
-  const targets = parsed.positionals.map((raw) => parseRecordTarget(raw));
   const continueOnError = getBooleanOption(parsed, 'continueOnError');
   const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
   const cdpUrl = getStringOption(parsed, 'cdpUrl');
   const asJson = getBooleanOption(parsed, 'asJson');
+
+  if (parsed.positionals.length === 1) {
+    const singleTarget = parseRecordTarget(parsed.positionals[0] as string);
+    const transport = resolveAuthenticatedTransport({
+      requestedMode: mode,
+      cdpUrl,
+      ctx,
+      overrides,
+      trackSecret,
+    });
+    const result = await transport.getRecord(singleTarget.ark);
+    if (asJson) {
+      return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, result) };
+    }
+    return { exitCode: 0, bytesOut: emitStdout(ctx.io, formatRecordLines(result).join('\n')) };
+  }
+
+  let parsedTargets: ParsedRecordBatchTarget[];
+  if (!continueOnError) {
+    parsedTargets = parsed.positionals.map((raw) => {
+      const parsedTarget = parseRecordTarget(raw);
+      return { ok: true, target: parsedTarget.ark, ark: parsedTarget.ark };
+    });
+  } else {
+    let hasValidTarget = false;
+    let firstParseError: unknown;
+    parsedTargets = parsed.positionals.map((raw): ParsedRecordBatchTarget => {
+      try {
+        const parsedTarget = parseRecordTarget(raw);
+        hasValidTarget = true;
+        return { ok: true, target: parsedTarget.ark, ark: parsedTarget.ark };
+      } catch (err: unknown) {
+        if (firstParseError === undefined) {
+          firstParseError = err;
+        }
+        const rawMessage = err instanceof Error ? err.message : String(err);
+        return {
+          ok: false,
+          target: formatFailedRecordTarget(raw),
+          errorCode: err instanceof FamilySearchError ? err.errorCode : 'UNKNOWN_ERROR',
+          message: redactFamilySearchSecrets(rawMessage),
+        };
+      }
+    });
+    if (!hasValidTarget) {
+      throw firstParseError;
+    }
+  }
+
   const transport = resolveAuthenticatedTransport({
     requestedMode: mode,
     cdpUrl,
@@ -2037,23 +2187,25 @@ export async function runRecordSubcommand(
     trackSecret,
   });
 
-  if (targets.length === 1) {
-    const result = await transport.getRecord((targets[0] as { readonly ark: string }).ark);
-    if (asJson) {
-      return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, result) };
-    }
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, formatRecordLines(result).join('\n')) };
-  }
-
   const batchItems: FsRecordBatchItem[] = [];
   let succeeded = 0;
   let failed = 0;
 
   await withTransportSession(transport, async () => {
-    for (const target of targets) {
+    for (const entry of parsedTargets) {
+      if (!entry.ok) {
+        batchItems.push({
+          target: entry.target,
+          ok: false,
+          error_code: entry.errorCode,
+          message: entry.message,
+        });
+        failed += 1;
+        continue;
+      }
       try {
-        const result = await transport.getRecord(target.ark);
-        batchItems.push({ target: target.ark, ok: true, result });
+        const result = await transport.getRecord(entry.ark);
+        batchItems.push({ target: entry.target, ok: true, result });
         succeeded += 1;
       } catch (err: unknown) {
         if (!continueOnError || isFatalBatchError(err)) {
@@ -2061,7 +2213,7 @@ export async function runRecordSubcommand(
         }
         const rawMessage = err instanceof Error ? err.message : String(err);
         batchItems.push({
-          target: target.ark,
+          target: entry.target,
           ok: false,
           error_code: err instanceof FamilySearchError ? err.errorCode : 'UNKNOWN_ERROR',
           message: redactFamilySearchSecrets(rawMessage),
@@ -2074,7 +2226,7 @@ export async function runRecordSubcommand(
   const batchResult: FsRecordBatchResult = {
     ok: succeeded > 0,
     batch: true,
-    requested: targets.length,
+    requested: parsedTargets.length,
     succeeded,
     failed,
     results: batchItems,

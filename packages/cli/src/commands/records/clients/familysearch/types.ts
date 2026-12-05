@@ -192,6 +192,7 @@ export interface FsSourceItem {
   readonly citation: string | null;
   readonly url: string | null;
   readonly ark: string | null;
+  readonly memory_id: string | null;
   readonly notes: readonly string[];
   readonly modified: string | null;
 }
@@ -203,6 +204,25 @@ export interface FsSourcesResult {
   readonly sources: readonly FsSourceItem[];
   readonly url: string;
   readonly transport: FamilySearchAuthMode;
+}
+
+export type FsSourcesBatchItem =
+  | { readonly target: string; readonly pid: string; readonly ok: true; readonly result: FsSourcesResult }
+  | {
+      readonly target: string;
+      readonly pid: string;
+      readonly ok: false;
+      readonly error_code: FamilySearchErrorCode | 'UNKNOWN_ERROR';
+      readonly message: string;
+    };
+
+export interface FsSourcesBatchResult {
+  readonly ok: boolean;
+  readonly batch: true;
+  readonly requested: number;
+  readonly succeeded: number;
+  readonly failed: number;
+  readonly results: readonly FsSourcesBatchItem[];
 }
 
 export interface FsAncestryEntry {
@@ -479,6 +499,7 @@ export interface FsDossierResult {
   readonly sources: FsSourcesResult | null;
   readonly ancestry: FsAncestryResult | null;
   readonly memories: FsMemoriesResult | null;
+  readonly source_memory_ids: readonly string[];
   readonly warnings: readonly FsDossierWarning[];
   readonly transport: FamilySearchAuthMode;
 }
