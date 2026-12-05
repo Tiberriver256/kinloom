@@ -141,6 +141,7 @@ export class InMemoryAccessAndTalkStore implements AccessControlStore, TalkComme
     const normalized: MagicLinkRecord = {
       ...structuredClone(record),
       email: record.email.trim().toLowerCase(),
+      next_path: record.next_path ?? null,
     };
     this.magicLinks.set(normalized.token_hash, normalized);
   }

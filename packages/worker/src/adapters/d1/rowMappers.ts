@@ -147,6 +147,7 @@ export interface RawDbMagicLinkRow {
   token_hash: string;
   email: string;
   invite_token: string | null;
+  next_path?: string | null;
   expires_at: string;
   used_at: string | null;
 }
@@ -460,6 +461,7 @@ export function parseDbMagicLinkRow(raw: unknown): RawDbMagicLinkRow {
     token_hash: expectString(raw, 'token_hash'),
     email: expectString(raw, 'email'),
     invite_token: expectNullableString(raw, 'invite_token'),
+    next_path: expectNullableString(raw, 'next_path'),
     expires_at: expectString(raw, 'expires_at'),
     used_at: expectNullableString(raw, 'used_at'),
   };
@@ -687,6 +689,7 @@ export function mapMagicLinkRow(row: RawDbMagicLinkRow): MagicLinkRecord {
     token_hash: asSha256Hex(row.token_hash),
     email: row.email,
     invite_token: row.invite_token,
+    next_path: row.next_path ?? null,
     expires_at: row.expires_at,
     used_at: row.used_at,
   };

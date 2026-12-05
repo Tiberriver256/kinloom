@@ -4,7 +4,7 @@ import { compileArchive, parseKinloomConfig } from '@kinloom/core';
 import type React from 'react';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiClientError, HttpWikiDataSource } from '../../adapters/httpWikiDataSource.js';
 import { ArchiveProvider } from '../../context/ArchiveProvider.js';
 import { KinloomApp } from '../../KinloomApp.js';
@@ -23,6 +23,7 @@ import {
   validateOtpCodeInput,
 } from './authErrorCopy.js';
 import { PrivateArchiveGate } from './PrivateArchiveGate.js';
+import { resolvePrivateGateDestinationCopy } from './privateArchiveGateHelpers.js';
 import { SignInModal } from './SignInModal.js';
 
 declare global {
@@ -985,5 +986,104 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     expect(authedRender.container.textContent).not.toContain('View without logging in');
     expect(authedRender.container.textContent).not.toContain('You’ve been invited to');
     authedRender.unmount();
+  });
+
+  it('maps ?next= strictly to static zero-oracle route-class copy without leaking raw slugs or querying archive data', async () => {
+    expect(resolvePrivateGateDestinationCopy('/person/secret-living-relative', 'Alder Family Archive')).toBe(
+      "Sign in to view this family member's page in Alder Family Archive"
+    );
+    expect(resolvePrivateGateDestinationCopy('/stories/hidden-diary-1922', 'Alder Family Archive')).toBe(
+      'Sign in to read this family story'
+    );
+    expect(resolvePrivateGateDestinationCopy('/changes?kind=story', 'Alder Family Archive')).toBe(
+      'Sign in to view Recent Changes'
+    );
+    expect(resolvePrivateGateDestinationCopy('//evil.com/person/phish', 'Alder Family Archive')).toBeNull();
+    expect(resolvePrivateGateDestinationCopy('/person/bad\\path', 'Alder Family Archive')).toBeNull();
+    expect(resolvePrivateGateDestinationCopy('/person/bad\nline', 'Alder Family Archive')).toBeNull();
+    expect(
+      resolvePrivateGateDestinationCopy(`/person/${'z'.repeat(260)}`, 'Alder Family Archive')
+    ).toBeNull();
+
+    const bundleSpy = vi.fn(async () => {
+      throw new Error('Must not query archive bundle while unauthenticated');
+    });
+    const magicCalls: Array<{ email: string; options?: { next?: string; inviteToken?: string | null } }> = [];
+    const zeroOracleDs: ArchiveDataSource = {
+      ...makeAuthDataSource({ google: true, magicLink: true }),
+      loadBundle: bundleSpy,
+      requestMagicLink: async (email, options) => {
+        magicCalls.push({ email, options });
+        return { sent: true };
+      },
+    };
+
+    window.history.replaceState(null, '', '/?next=%2Fperson%2Fsecret-living-jane-doe');
+    const personRender = renderIntoDom(
+      <ArchiveProvider siteConfig={siteConfig} dataSource={zeroOracleDs} initialBundle={null}>
+        <PrivateArchiveGate />
+      </ArchiveProvider>
+    );
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(personRender.container.textContent).toContain(
+      "Sign in to view this family member's page in Alder Family Archive"
+    );
+    expect(personRender.container.textContent).not.toContain('secret-living-jane-doe');
+    expect(bundleSpy).not.toHaveBeenCalled();
+
+    const emailInput = personRender.container.querySelector<HTMLInputElement>('input[name="email"]')!;
+    act(() => {
+      setInputValue(emailInput, 'family@alder.test');
+    });
+    await act(async () => {
+      emailInput.closest('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(magicCalls[0]).toEqual({
+      email: 'family@alder.test',
+      options: { next: '/person/secret-living-jane-doe' },
+    });
+    personRender.unmount();
+
+    window.history.replaceState(null, '', '/?next=%2Fstories%2Fprivate-1934-letters');
+    const storyRender = renderIntoDom(
+      <ArchiveProvider siteConfig={siteConfig} dataSource={zeroOracleDs} initialBundle={null}>
+        <PrivateArchiveGate />
+      </ArchiveProvider>
+    );
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(storyRender.container.textContent).toContain('Sign in to read this family story');
+    expect(storyRender.container.textContent).not.toContain('private-1934-letters');
+    storyRender.unmount();
+
+    window.history.replaceState(null, '', '/?next=%2Fchanges');
+    const changesRender = renderIntoDom(
+      <ArchiveProvider siteConfig={siteConfig} dataSource={zeroOracleDs} initialBundle={null}>
+        <PrivateArchiveGate />
+      </ArchiveProvider>
+    );
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(changesRender.container.textContent).toContain('Sign in to view Recent Changes');
+    changesRender.unmount();
+
+    window.history.replaceState(null, '', '/?next=%2F%2Fevil.com%2Fphish-text');
+    const evilRender = renderIntoDom(
+      <ArchiveProvider siteConfig={siteConfig} dataSource={zeroOracleDs} initialBundle={null}>
+        <PrivateArchiveGate />
+      </ArchiveProvider>
+    );
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(evilRender.container.textContent).not.toContain('evil.com');
+    expect(evilRender.container.textContent).not.toContain('phish-text');
+    expect(bundleSpy).not.toHaveBeenCalled();
+    evilRender.unmount();
   });
 });

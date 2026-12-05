@@ -238,21 +238,50 @@ export function getCleanNextPath(): string {
   return stripAuthErrorParams(window.location.pathname, window.location.search);
 }
 
+const MAX_UI_NEXT_PATH_LENGTH = 256;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: reject ASCII control chars in post-login redirect paths
+const UI_NEXT_PATH_CONTROL_CHAR_RE = /[\u0000-\u001F\u007F]/;
+const UI_SAFE_RELATIVE_NEXT_PATH_RE = /^\/(?!\/)/;
+
 export function sanitizeUiNextPath(rawNext: string | null | undefined): string {
-  const trimmed = rawNext?.trim() ?? '';
-  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\')) {
+  if (!rawNext || UI_NEXT_PATH_CONTROL_CHAR_RE.test(rawNext)) {
     return '/';
   }
-  const parsed = new URL(trimmed, 'https://kinloom.local');
+  const trimmed = rawNext.trim();
   if (
-    parsed.pathname === '/api' ||
-    parsed.pathname.startsWith('/api/') ||
-    parsed.pathname === '/invite' ||
-    parsed.pathname.startsWith('/invite/')
+    trimmed.length === 0 ||
+    trimmed.length > MAX_UI_NEXT_PATH_LENGTH ||
+    !UI_SAFE_RELATIVE_NEXT_PATH_RE.test(trimmed) ||
+    trimmed.includes('\\')
   ) {
     return '/';
   }
-  return stripAuthErrorParams(parsed.pathname, parsed.search, parsed.hash);
+  try {
+    const parsed = new URL(trimmed, 'https://kinloom.local');
+    if (parsed.origin !== 'https://kinloom.local') {
+      return '/';
+    }
+    if (
+      parsed.pathname === '/api' ||
+      parsed.pathname.startsWith('/api/') ||
+      parsed.pathname === '/invite' ||
+      parsed.pathname.startsWith('/invite/')
+    ) {
+      return '/';
+    }
+    const cleaned = stripAuthErrorParams(parsed.pathname, parsed.search, parsed.hash);
+    if (
+      cleaned.length > MAX_UI_NEXT_PATH_LENGTH ||
+      !UI_SAFE_RELATIVE_NEXT_PATH_RE.test(cleaned) ||
+      UI_NEXT_PATH_CONTROL_CHAR_RE.test(cleaned) ||
+      cleaned.includes('\\')
+    ) {
+      return '/';
+    }
+    return cleaned;
+  } catch {
+    return '/';
+  }
 }
 
 export function parseInviteRoutePath(
