@@ -16,6 +16,8 @@ export type FamilySearchErrorCode =
   | 'INVALID_ARGUMENT'
   | 'UNSUPPORTED_HOST'
   | 'NOT_FOUND'
+  | 'IMAGE_RESTRICTED'
+  | 'IMAGE_UNAVAILABLE'
   | 'TRANSPORT_ERROR'
   | 'OAUTH_STATE_MISMATCH'
   | 'OAUTH_ERROR'
@@ -303,6 +305,7 @@ export interface FsDownloadResult {
   readonly bytes: number;
   readonly sha256: string;
   readonly content_type: string;
+  readonly ark: string | null;
   readonly transport: FamilySearchAuthMode;
 }
 
@@ -526,9 +529,12 @@ export interface FamilySearchTransport {
   getSources(pid: string, limit: number): Promise<FsSourcesResult>;
   getAncestry(pid: string, generations: number): Promise<FsAncestryResult>;
   getMemories(pid: string, filterType: FamilySearchMemoryFilter, limit: number): Promise<FsMemoriesResult>;
-  downloadMemory(
-    memoryIdOrUrl: string
-  ): Promise<{ readonly sourceUrl: string; readonly bytes: Buffer; readonly contentType: string }>;
+  downloadMemory(memoryIdOrUrl: string): Promise<{
+    readonly sourceUrl: string;
+    readonly bytes: Buffer;
+    readonly contentType: string;
+    readonly ark: string | null;
+  }>;
   search(params: FsSearchParams): Promise<FsSearchResult>;
   getRecord(arkOrUrl: string): Promise<FsRecordResult>;
   searchCatalog(params: FsCatalogParams): Promise<FsCatalogResult>;

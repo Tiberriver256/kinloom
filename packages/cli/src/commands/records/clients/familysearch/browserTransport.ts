@@ -14,10 +14,12 @@ import { ensureBridgeRunning, isBridgeDisabled } from './bridge.js';
 import {
   assertAllowedFamilySearchUrl,
   assertValidBinaryDownloadResponse,
+  buildRecordImageDirectDownloadUrl,
   buildRecordRequestUrl,
   buildSearchQueryParams,
   detectFamilySearchChallenge,
   detectFamilySearchLoginRedirect,
+  extractArkFromText,
   extractArtifactUrlFromMemoryPayload,
   normalizeAncestryResponse,
   normalizeCatalogResponse,
@@ -33,6 +35,7 @@ import {
   normalizeSourcesResponse,
   parseArkOrUrl,
   parseMemoryDownloadTarget,
+  resolveRecordImageDownload,
   validatePid,
 } from './domain.js';
 import { buildCatalogRequestUrl } from './oauth.js';
@@ -963,9 +966,21 @@ export function createBrowserTransport(options: {
       const isSameOrigin = (rawUrl: string): boolean =>
         new URL(rawUrl).origin.toLowerCase() === webOriginLower;
 
+      const resolvedArk =
+        target.kind === 'record_image_ark' || target.kind === 'memory_ark'
+          ? target.ark
+          : target.kind === 'artifact_url'
+            ? extractArkFromText(target.url)
+            : null;
+
       const downloadDirectViaNode = async (
         artifactUrl: string
-      ): Promise<{ readonly sourceUrl: string; readonly bytes: Buffer; readonly contentType: string }> => {
+      ): Promise<{
+        readonly sourceUrl: string;
+        readonly bytes: Buffer;
+        readonly contentType: string;
+        readonly ark: string | null;
+      }> => {
         const safeUrl = assertAllowedFamilySearchUrl(artifactUrl).toString();
         let response: Awaited<ReturnType<typeof httpRequest>>;
         try {
@@ -1028,6 +1043,7 @@ export function createBrowserTransport(options: {
           sourceUrl: response.url,
           bytes: response.bytes,
           contentType,
+          ark: resolvedArk,
         };
       };
 
@@ -1036,6 +1052,124 @@ export function createBrowserTransport(options: {
       }
 
       return withAuthenticatedPage(async (handle) => {
+        if (target.kind === 'record_image_ark') {
+          const metaUrl = `${endpoints.webOrigin}/${target.ark}`;
+          const metaRes = await handle.fetchInContext(metaUrl, GEDCOMX_JSON_ACCEPT, timeoutMs);
+          const metaText = Buffer.from(metaRes.bodyBase64, 'base64').toString('utf8');
+          if (detectFamilySearchChallenge(metaText)) {
+            throw new FamilySearchError(
+              'ANTI_BOT_CHALLENGE',
+              `FamilySearch presented an anti-bot/WAF challenge while loading '${target.ark}'. Complete it in your visible browser window before retrying.`,
+              { exitCode: 1, requiresInteractiveHuman: true, status: metaRes.status }
+            );
+          }
+          if (detectFamilySearchLoginRedirect(metaRes.url, metaText) || metaRes.status === 401) {
+            throw new FamilySearchError(
+              'SESSION_EXPIRED',
+              `FamilySearch browser session expired or unauthorized (HTTP ${metaRes.status}) for ${metaRes.url}.`,
+              {
+                exitCode: 1,
+                requiresInteractiveHuman: true,
+                status: metaRes.status,
+                actionRequired: INTERACTIVE_LOGIN_ACTION,
+              }
+            );
+          }
+          if (metaRes.status === 403) {
+            throw new FamilySearchError(
+              'IMAGE_RESTRICTED',
+              `Image '${target.ark}' is restricted or partner-controlled (HTTP 403). Open it in an authorized browser session or affiliate library.`,
+              { exitCode: 1, requiresInteractiveHuman: false, status: 403 }
+            );
+          }
+          if (metaRes.status === 404) {
+            throw new FamilySearchError(
+              'NOT_FOUND',
+              `FamilySearch record image not found (HTTP 404): ${metaRes.url}`,
+              { exitCode: 1, requiresInteractiveHuman: false, status: 404 }
+            );
+          }
+          if (metaRes.status < 200 || metaRes.status >= 300) {
+            throw new FamilySearchError(
+              'TRANSPORT_ERROR',
+              `FamilySearch returned HTTP ${metaRes.status} for ${metaRes.url}.`,
+              { exitCode: 1, requiresInteractiveHuman: false, status: metaRes.status }
+            );
+          }
+          let metaJson: unknown;
+          try {
+            metaJson = JSON.parse(metaText) as unknown;
+          } catch (err: unknown) {
+            const detail = err instanceof Error ? err.message : String(err);
+            throw new FamilySearchError(
+              'TRANSPORT_ERROR',
+              `Invalid JSON metadata from ${metaRes.url}: ${detail}`,
+              { exitCode: 1, requiresInteractiveHuman: false }
+            );
+          }
+
+          const resolution = resolveRecordImageDownload(metaJson, target.ark);
+          if (resolution.status === 'restricted') {
+            throw new FamilySearchError('IMAGE_RESTRICTED', resolution.reason, {
+              exitCode: 1,
+              requiresInteractiveHuman: false,
+            });
+          }
+          if (resolution.status === 'unavailable') {
+            throw new FamilySearchError('IMAGE_UNAVAILABLE', resolution.reason, {
+              exitCode: 1,
+              requiresInteractiveHuman: false,
+            });
+          }
+
+          const directDownloadUrl = buildRecordImageDirectDownloadUrl(
+            endpoints.webOrigin,
+            resolution.apid,
+            target.imageId
+          );
+          const imgRes = await handle.fetchInContext(directDownloadUrl, '*/*', timeoutMs);
+          const bytes = Buffer.from(imgRes.bodyBase64, 'base64');
+          const sample = bytes.subarray(0, 8192).toString('utf8');
+          if (detectFamilySearchChallenge(sample)) {
+            throw new FamilySearchError(
+              'ANTI_BOT_CHALLENGE',
+              `FamilySearch presented an anti-bot/WAF challenge while downloading '${target.ark}'. Complete it in your visible browser window before retrying.`,
+              { exitCode: 1, requiresInteractiveHuman: true, status: imgRes.status }
+            );
+          }
+          if (detectFamilySearchLoginRedirect(imgRes.url, sample)) {
+            throw new FamilySearchError(
+              'SESSION_EXPIRED',
+              `FamilySearch browser session expired while downloading '${target.ark}'.`,
+              {
+                exitCode: 1,
+                requiresInteractiveHuman: true,
+                status: imgRes.status,
+                actionRequired: INTERACTIVE_LOGIN_ACTION,
+              }
+            );
+          }
+          if (imgRes.status === 401 || imgRes.status === 403) {
+            throw new FamilySearchError(
+              'IMAGE_RESTRICTED',
+              `Image '${target.ark}' cannot be downloaded (HTTP ${imgRes.status}). It may be partner-restricted or require affiliate library access.`,
+              { exitCode: 1, requiresInteractiveHuman: false, status: imgRes.status }
+            );
+          }
+          assertValidBinaryDownloadResponse({
+            status: imgRes.status,
+            url: imgRes.url,
+            contentType: imgRes.contentType,
+            bytes,
+          });
+          return {
+            sourceUrl: imgRes.url,
+            bytes,
+            contentType: imgRes.contentType,
+            ark: target.ark,
+          };
+        }
+
         let artifactUrl: string;
         if (target.kind === 'memory_id') {
           const meta = await fetchJsonViaBrowser(
@@ -1087,6 +1221,7 @@ export function createBrowserTransport(options: {
           sourceUrl: res.url,
           bytes,
           contentType: res.contentType,
+          ark: resolvedArk,
         };
       });
     },

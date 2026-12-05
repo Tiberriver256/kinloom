@@ -16,6 +16,7 @@ import {
   buildCatalogRequestUrl,
   buildCatalogWebUrl,
   buildGedcomXSearchQuery,
+  buildRecordImageDirectDownloadUrl,
   buildRecordRequestUrl,
   buildSearchQueryParams,
   buildSearchWebUrl,
@@ -71,6 +72,7 @@ import {
   resolveCdpEndpoint,
   resolveConfigDir,
   resolveFamilySearchEnv,
+  resolveRecordImageDownload,
   runFamilySearchCommand,
   saveSession,
   splitCombinedName,
@@ -7502,7 +7504,7 @@ describe('Dogfood #4 final polish fixes & invariants', () => {
     expect(svcAncestry.ancestors[0]?.birth_place).toBe('Springfield, Illinois');
   });
 
-  it('fails fast on 3:1 digitized image viewer ARKs in download and suppresses duplicate plaintext stderr on --json errors', async () => {
+  it('parses 3:1 digitized image ARKs as record_image_ark in download and suppresses duplicate plaintext stderr on --json errors', async () => {
     const tmpDir = makeTempDir('kinloom-fs-dogfood4-dl-');
     const outPath = path.join(tmpDir, 'should-not-exist.jpg');
 
@@ -7513,22 +7515,14 @@ describe('Dogfood #4 final polish fixes & invariants', () => {
       'https://www.familysearch.org/ark:/61903/3:1:ABCD-1234/',
       'https://www.familysearch.org/ark:/61903/3:1:ABCD-1234?cc=1325221',
     ]) {
-      let thrown: unknown;
-      try {
-        parseMemoryDownloadTarget(viewerTarget);
-      } catch (err: unknown) {
-        thrown = err;
-      }
-      expect(thrown).toBeInstanceOf(FamilySearchError);
-      const fsErr = thrown as FamilySearchError;
-      expect(fsErr.errorCode).toBe('INVALID_ARGUMENT');
-      expect(fsErr.exitCode).toBe(2);
-      expect(fsErr.message).toContain('3:1');
-      expect(fsErr.message).toContain('record.image_url');
-      expect(fsErr.message).toContain('browser');
+      expect(parseMemoryDownloadTarget(viewerTarget)).toEqual({
+        kind: 'record_image_ark',
+        ark: 'ark:/61903/3:1:ABCD-1234',
+        imageId: '3:1:ABCD-1234',
+      });
     }
 
-    // End-to-end CLI fails fast BEFORE auth or network, creates no file, emits ONLY JSON stdout, and writes ZERO stderr.
+    // End-to-end CLI fails fast BEFORE network when unauthenticated, creates no file, emits ONLY JSON stdout, and writes ZERO stderr.
     const noAuthEnv: NodeJS.ProcessEnv = {
       KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
       KINLOOM_NON_INTERACTIVE: '1',
@@ -7544,8 +7538,8 @@ describe('Dogfood #4 final polish fixes & invariants', () => {
     expect(dlCap.stderr).toEqual([]);
     expect(JSON.parse(dlCap.stdout.join('\n'))).toMatchObject({
       ok: false,
-      error_code: 'INVALID_ARGUMENT',
-      requires_interactive_human: false,
+      error_code: 'INTERACTIVE_HUMAN_AUTH_REQUIRED',
+      requires_interactive_human: true,
     });
 
     // --json suppresses duplicate plaintext stderr for FamilySearchError, CliValidationError, RecordRuntimeError, and generic Error.
@@ -7603,7 +7597,7 @@ describe('Dogfood #4 final polish fixes & invariants', () => {
     });
   });
 
-  it('documents accurate --collection (f.collectionId + partner-restricted caveat) and --exact (strict surname, boost others) semantics', async () => {
+  it('documents accurate --collection (f.collectionId + partner-restricted caveat) and --exact (m.queryRequireDefault=on + .exact=on) semantics', async () => {
     const tmpDir = makeTempDir('kinloom-fs-dogfood4-help-');
     const helpCap = makeTestContext({ env: { KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir } });
     const helpRes = await runFamilySearchCommand(['search', '--help'], helpCap.ctx);
@@ -7613,14 +7607,15 @@ describe('Dogfood #4 final polish fixes & invariants', () => {
     expect(helpText).toContain('f.collectionId');
     expect(helpText).toContain('partner-restricted collections');
     expect(helpText).toContain('record <ARK>');
-    expect(helpText).toContain('strictly filters surname (q.surname.exact=on)');
-    expect(helpText).toContain('relevance boosts rather than strict hard filters');
+    expect(helpText).toContain('m.queryRequireDefault=on');
+    expect(helpText).toContain('strict required matches');
 
     expect(FAMILYSEARCH_GUIDE.body).toContain('f.collectionId');
     expect(FAMILYSEARCH_GUIDE.body).toContain('partner-restricted collections');
-    expect(FAMILYSEARCH_GUIDE.body).toContain('strictly filters surname (`q.surname.exact=on`)');
-    expect(FAMILYSEARCH_GUIDE.body).toContain('backend relevance boosts rather than strict hard filters');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('m.queryRequireDefault=on');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('strict required matches');
     expect(FAMILYSEARCH_GUIDE.body).toContain('ark:/61903/3:1:');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('IMAGE_RESTRICTED');
   });
 
   it('satisfies Dogfood #4 property-based invariants for parts[] names, MARC authors, normalized places, and 3:1 ARK rejection', () => {
@@ -7717,21 +7712,17 @@ describe('Dogfood #4 final polish fixes & invariants', () => {
       )
     );
 
-    // 4. Every 3:1 digitized image viewer ARK (bare or URL) fails fast with INVALID_ARGUMENT (exit 2).
+    // 4. Every 3:1 digitized image ARK (bare or URL) parses to a canonical record_image_ark target.
     fc.assert(
       fc.property(fc.stringMatching(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/), fc.boolean(), (suffix, asUrl) => {
         const raw = asUrl
           ? `https://www.familysearch.org/ark:/61903/3:1:${suffix}`
           : `ark:/61903/3:1:${suffix}`;
-        let caught: unknown;
-        try {
-          parseMemoryDownloadTarget(raw);
-        } catch (err: unknown) {
-          caught = err;
-        }
-        expect(caught).toBeInstanceOf(FamilySearchError);
-        expect((caught as FamilySearchError).errorCode).toBe('INVALID_ARGUMENT');
-        expect((caught as FamilySearchError).exitCode).toBe(2);
+        expect(parseMemoryDownloadTarget(raw)).toEqual({
+          kind: 'record_image_ark',
+          ark: `ark:/61903/3:1:${suffix}`,
+          imageId: `3:1:${suffix}`,
+        });
       })
     );
   });
@@ -10740,7 +10731,7 @@ describe('Wave 5 CLI improvements: source memory IDs, sources batching, resilien
       spouses: [],
     });
 
-    // Records scope leaves lifespan null and parents/spouses empty
+    // Records scope leaves lifespan null while populating parents/spouses from GEDCOM X relationships
     const recordsResult = normalizeSearchResponse(
       {
         results: 1,
@@ -10776,7 +10767,7 @@ describe('Wave 5 CLI improvements: source memory IDs, sources batching, resilien
     );
     expect(recordsResult.hits[0]).toMatchObject({
       lifespan: null,
-      parents: [],
+      parents: ['Morgan Jones'],
       spouses: [],
     });
 
@@ -11384,5 +11375,924 @@ describe('Wave 5 CLI improvements: source memory IDs, sources batching, resilien
     expect(textOut).toContain('Alex Garcia | Living | [LIVING]');
     expect(FAMILYSEARCH_GUIDE.body).toContain('`pid`');
     expect(FAMILYSEARCH_GUIDE.body).toContain('`living`');
+  });
+});
+
+describe('Between-Wave Pass #10: records relatives, strict --exact, 3:1 image downloads, and sources dedupe/titles', () => {
+  it('populates parents and spouses on --scope records hits from GEDCOM X relationships without leaking non-relatives', () => {
+    const res = normalizeSearchResponse(
+      {
+        results: 2,
+        entries: [
+          {
+            id: 'ABCD-1001',
+            content: {
+              gedcomx: {
+                persons: [
+                  {
+                    id: 'p_10',
+                    principal: true,
+                    display: { name: 'Morgan Jones', birthDate: '1845' },
+                    identifiers: {
+                      'http://gedcomx.org/Persistent': [
+                        'https://www.familysearch.org/ark:/61903/1:1:ABCD-1000',
+                      ],
+                    },
+                  },
+                  {
+                    id: 'p_11',
+                    principal: true,
+                    display: { name: 'Taylor Brooks', birthDate: '1848' },
+                    identifiers: {
+                      'http://gedcomx.org/Persistent': [
+                        'https://www.familysearch.org/ark:/61903/1:1:ABCD-1002',
+                      ],
+                    },
+                  },
+                  {
+                    id: 'p_12',
+                    principal: true,
+                    display: { name: 'Sidney Jones', birthDate: '1872' },
+                    identifiers: {
+                      'http://gedcomx.org/Persistent': [
+                        'https://www.familysearch.org/ark:/61903/1:1:ABCD-1001',
+                      ],
+                    },
+                  },
+                  {
+                    id: 'p_13',
+                    principal: false,
+                    display: { name: 'Alex Garcia', birthDate: '1874' },
+                    identifiers: {
+                      'http://gedcomx.org/Persistent': [
+                        'https://www.familysearch.org/ark:/61903/1:1:ABCD-1003',
+                      ],
+                    },
+                  },
+                  {
+                    id: 'p_14',
+                    principal: false,
+                    display: { name: 'Robin Jones', birthDate: '1896' },
+                  },
+                ],
+                relationships: [
+                  {
+                    type: 'http://gedcomx.org/ParentChild',
+                    person1: { resource: '#p_10', resourceId: 'p_10' },
+                    person2: { resource: '#p_12', resourceId: 'p_12' },
+                  },
+                  {
+                    type: 'http://gedcomx.org/ParentChild',
+                    person1: {
+                      resource: 'https://www.familysearch.org/ark:/61903/1:1:ABCD-1002',
+                    },
+                    person2: { resourceId: 'p_12' },
+                  },
+                  {
+                    type: 'http://gedcomx.org/Couple',
+                    person1: { resourceId: 'p_10' },
+                    person2: { resourceId: 'p_11' },
+                  },
+                  {
+                    type: 'http://gedcomx.org/Couple',
+                    person1: { resourceId: 'p_12' },
+                    person2: { resourceId: 'p_13' },
+                  },
+                  {
+                    type: 'http://gedcomx.org/ParentChild',
+                    person1: { resourceId: 'p_12' },
+                    person2: { resourceId: 'p_14' },
+                  },
+                ],
+              },
+            },
+          },
+          {
+            id: 'ABCD-2001',
+            content: {
+              gedcomx: {
+                persons: [
+                  {
+                    id: 'p_20',
+                    principal: true,
+                    display: { name: 'Zhang Wei', birthDate: '1855' },
+                    identifiers: {
+                      'http://gedcomx.org/Persistent': [
+                        'https://www.familysearch.org/ark:/61903/1:1:ABCD-2001',
+                      ],
+                    },
+                  },
+                  { id: 'p_21', principal: true, display: { name: 'Alden Mercer' } },
+                ],
+              },
+            },
+          },
+        ],
+      },
+      { scope: 'records', surname: 'Jones', limit: 10 },
+      'production',
+      'browser'
+    );
+
+    expect(res.hits[0]).toMatchObject({
+      ark: 'ark:/61903/1:1:ABCD-1001',
+      name: 'Sidney Jones',
+      parents: ['Morgan Jones', 'Taylor Brooks'],
+      spouses: ['Alex Garcia'],
+      lifespan: null,
+      pid: null,
+      living: null,
+    });
+    expect(res.hits[1]).toMatchObject({
+      ark: 'ark:/61903/1:1:ABCD-2001',
+      name: 'Zhang Wei',
+      parents: [],
+      spouses: [],
+    });
+  });
+
+  it('sends m.queryRequireDefault=on alongside .exact=on when --exact is set on records and tree search', () => {
+    const exactParams = {
+      scope: 'records' as const,
+      given: 'Sidney',
+      surname: 'Jones',
+      eventYear: '1874',
+      collection: '1417683',
+      exact: true,
+      limit: 10,
+    };
+    const exactQs = buildSearchQueryParams(exactParams);
+    expect(exactQs.get('q.givenName')).toBe('Sidney');
+    expect(exactQs.get('q.givenName.exact')).toBe('on');
+    expect(exactQs.get('q.surname')).toBe('Jones');
+    expect(exactQs.get('q.surname.exact')).toBe('on');
+    expect(exactQs.get('q.anyDate.from')).toBe('1874');
+    expect(exactQs.get('q.anyDate.to')).toBe('1874');
+    expect(exactQs.get('q.anyDate.exact')).toBe('on');
+    expect(exactQs.get('m.queryRequireDefault')).toBe('on');
+
+    const exactWebUrl = new URL(buildSearchWebUrl('production', exactParams));
+    expect(exactWebUrl.searchParams.get('m.queryRequireDefault')).toBe('on');
+    expect(exactWebUrl.searchParams.get('q.givenName.exact')).toBe('on');
+    expect(exactWebUrl.searchParams.get('q.anyDate.exact')).toBe('on');
+
+    const nonExactQs = buildSearchQueryParams({ ...exactParams, exact: false });
+    expect(nonExactQs.get('m.queryRequireDefault')).toBeNull();
+    expect(nonExactQs.get('q.givenName.exact')).toBeNull();
+    const nonExactWebUrl = new URL(buildSearchWebUrl('production', { ...exactParams, exact: false }));
+    expect(nonExactWebUrl.searchParams.get('m.queryRequireDefault')).toBeNull();
+  });
+
+  it('downloads viewable 3:1 historical record images in browser and OAuth modes and returns structured errors for restricted or unavailable scans', async () => {
+    const tmpDir = makeTempDir('kinloom-fs-pass10-31-');
+    const fakeJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
+
+    // Pure metadata resolver covers available (GEDCOM X + DAS JSON), restricted, and unavailable cases
+    expect(
+      resolveRecordImageDownload(
+        {
+          links: {
+            'image-stream-image-dist': {
+              href: 'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/TH-1951-25163-2938-98/dist.jpg',
+            },
+          },
+          sourceDescriptions: [
+            {
+              rights: [
+                'http://familysearch.org/accessControl?restricted=false&allowDownload=true&allowPrint=true&authorized=true',
+              ],
+            },
+          ],
+        },
+        'ark:/61903/3:1:TEST-0001'
+      )
+    ).toEqual({
+      status: 'available',
+      apid: 'TH-1951-25163-2938-98',
+      distUrl:
+        'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/TH-1951-25163-2938-98/dist.jpg',
+    });
+
+    expect(
+      resolveRecordImageDownload(
+        {
+          apid: 'TH-100-200',
+          link: [
+            {
+              rel: 'stream-image-dist',
+              href: 'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/TH-100-200/dist.jpg',
+            },
+          ],
+        },
+        'ark:/61903/3:1:TEST-0002'
+      )
+    ).toEqual({
+      status: 'available',
+      apid: 'TH-100-200',
+      distUrl: 'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/TH-100-200/dist.jpg',
+    });
+
+    expect(
+      resolveRecordImageDownload(
+        {
+          sourceDescriptions: [
+            {
+              rights: [
+                'http://familysearch.org/accessControl?restricted=true&allowDownload=false&authorized=false',
+              ],
+            },
+          ],
+          links: {
+            'image-stream-image-dist': {
+              href: 'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/TH-1/dist.jpg',
+            },
+          },
+        },
+        'ark:/61903/3:1:TEST-0003'
+      ).status
+    ).toBe('restricted');
+
+    expect(
+      resolveRecordImageDownload(
+        {
+          sourceDescriptions: [
+            {
+              rights: [
+                'http://familysearch.org/accessControl?restricted=false&allowDownload=false&authorized=true',
+              ],
+            },
+          ],
+        },
+        'ark:/61903/3:1:TEST-0004'
+      ).status
+    ).toBe('restricted');
+
+    expect(
+      resolveRecordImageDownload(
+        {
+          sourceDescriptions: [{ rights: ['http://familysearch.org/accessControl?restricted=true'] }],
+        },
+        'ark:/61903/3:1:TEST-0005'
+      ).status
+    ).toBe('restricted');
+
+    expect(resolveRecordImageDownload({ links: {} }, 'ark:/61903/3:1:TEST-0006').status).toBe('unavailable');
+    expect(resolveRecordImageDownload(null, 'ark:/61903/3:1:TEST-0007').status).toBe('unavailable');
+
+    expect(
+      buildRecordImageDirectDownloadUrl(
+        'https://www.familysearch.org',
+        'TH-1951-25163-2938-98',
+        '3:1:TEST-0001'
+      )
+    ).toBe('https://www.familysearch.org/das/v2/TH-1951-25163-2938-98/dist.jpg?redirect=false');
+    expect(buildRecordImageDirectDownloadUrl('https://www.familysearch.org', null, '3:1:TEST-0001')).toBe(
+      'https://www.familysearch.org/das/v2/3%3A1%3ATEST-0001/dist.jpg?redirect=false'
+    );
+
+    // 1. Browser transport happy path via full URL
+    const fetchedBrowserUrls: string[] = [];
+    const browserHandler = createFamilySearchCommand({
+      browserFactory: async () => ({
+        kind: 'cdp',
+        cdpUrl: 'http://127.0.0.1:9222',
+        async goto(url) {
+          return { url, html: '<html><body>Signed in</body></html>' };
+        },
+        async currentState() {
+          return { url: 'https://www.familysearch.org/en/', html: '<html><body>Signed in</body></html>' };
+        },
+        async fetchInContext(url) {
+          fetchedBrowserUrls.push(url);
+          if (url.endsWith('/ark:/61903/3:1:SCAN-0001')) {
+            return {
+              status: 200,
+              url,
+              contentType: 'application/x-gedcomx-v1+json',
+              bodyBase64: Buffer.from(
+                JSON.stringify({
+                  sourceDescriptions: [
+                    {
+                      rights: [
+                        'http://familysearch.org/accessControl?restricted=false&allowDownload=true&authorized=true',
+                      ],
+                    },
+                  ],
+                  links: {
+                    'image-stream-image-dist': {
+                      href: 'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/TH-SCAN-1/dist.jpg',
+                    },
+                  },
+                })
+              ).toString('base64'),
+            };
+          }
+          if (url === 'https://www.familysearch.org/das/v2/TH-SCAN-1/dist.jpg?redirect=false') {
+            return {
+              status: 200,
+              url,
+              contentType: 'image/jpeg',
+              bodyBase64: fakeJpeg.toString('base64'),
+            };
+          }
+          if (url.endsWith('/ark:/61903/3:1:LOCK-403')) {
+            return {
+              status: 403,
+              url,
+              contentType: 'application/json',
+              bodyBase64: Buffer.from(JSON.stringify({ error: 'Forbidden' })).toString('base64'),
+            };
+          }
+          if (url.endsWith('/ark:/61903/3:1:LOCK-RIGHTS')) {
+            return {
+              status: 200,
+              url,
+              contentType: 'application/x-gedcomx-v1+json',
+              bodyBase64: Buffer.from(
+                JSON.stringify({
+                  sourceDescriptions: [
+                    {
+                      rights: [
+                        'http://familysearch.org/accessControl?restricted=true&allowDownload=false&authorized=false',
+                      ],
+                    },
+                  ],
+                })
+              ).toString('base64'),
+            };
+          }
+          if (url.endsWith('/ark:/61903/3:1:LOCK-BIN')) {
+            return {
+              status: 200,
+              url,
+              contentType: 'application/x-gedcomx-v1+json',
+              bodyBase64: Buffer.from(
+                JSON.stringify({
+                  links: {
+                    'image-stream-image-dist': {
+                      href: 'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/TH-LOCK-BIN/dist.jpg',
+                    },
+                  },
+                })
+              ).toString('base64'),
+            };
+          }
+          if (url === 'https://www.familysearch.org/das/v2/TH-LOCK-BIN/dist.jpg?redirect=false') {
+            return {
+              status: 403,
+              url,
+              contentType: 'application/json',
+              bodyBase64: Buffer.from(JSON.stringify({ error: 'Forbidden' })).toString('base64'),
+            };
+          }
+          if (url.endsWith('/ark:/61903/3:1:NO-STREAM')) {
+            return {
+              status: 200,
+              url,
+              contentType: 'application/x-gedcomx-v1+json',
+              bodyBase64: Buffer.from(JSON.stringify({ links: {} })).toString('base64'),
+            };
+          }
+          return { status: 404, url, contentType: 'text/plain', bodyBase64: '' };
+        },
+        async close() {},
+      }),
+    });
+
+    const browserEnv: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_CDP_URL: 'http://127.0.0.1:9222',
+      KINLOOM_FAMILYSEARCH_NO_BRIDGE: '1',
+    };
+    const scanOut = path.join(tmpDir, 'census-scan.jpg');
+    const okCap = makeTestContext({ env: browserEnv });
+    const okRes = await browserHandler(
+      [
+        'download',
+        'https://www.familysearch.org/ark:/61903/3:1:SCAN-0001?cc=1417683',
+        '--out',
+        scanOut,
+        '--json',
+      ],
+      okCap.ctx
+    );
+    expect(okRes.exitCode, okCap.stderr.join('\n')).toBe(0);
+    expect(fs.readFileSync(scanOut)).toEqual(fakeJpeg);
+    expect(JSON.parse(okCap.stdout.join('\n'))).toEqual({
+      ok: true,
+      source_url: 'https://www.familysearch.org/das/v2/TH-SCAN-1/dist.jpg?redirect=false',
+      output_path: scanOut,
+      bytes: fakeJpeg.length,
+      sha256: crypto.createHash('sha256').update(fakeJpeg).digest('hex'),
+      content_type: 'image/jpeg',
+      ark: 'ark:/61903/3:1:SCAN-0001',
+      transport: 'browser',
+    });
+    expect(fetchedBrowserUrls).toEqual([
+      'https://www.familysearch.org/ark:/61903/3:1:SCAN-0001',
+      'https://www.familysearch.org/das/v2/TH-SCAN-1/dist.jpg?redirect=false',
+    ]);
+
+    // 2. Partner-restricted and unavailable cases fail cleanly without writing output file
+    for (const [ark, expectedCode] of [
+      ['ark:/61903/3:1:LOCK-403', 'IMAGE_RESTRICTED'],
+      ['ark:/61903/3:1:LOCK-RIGHTS', 'IMAGE_RESTRICTED'],
+      ['ark:/61903/3:1:LOCK-BIN', 'IMAGE_RESTRICTED'],
+      ['ark:/61903/3:1:NO-STREAM', 'IMAGE_UNAVAILABLE'],
+      ['ark:/61903/3:1:MISSING-404', 'NOT_FOUND'],
+    ] as const) {
+      const blockedOut = path.join(tmpDir, `${ark.slice(-6)}.jpg`);
+      const blockedCap = makeTestContext({ env: browserEnv });
+      const blockedRes = await browserHandler(
+        ['download', ark, '--out', blockedOut, '--json'],
+        blockedCap.ctx
+      );
+      expect(blockedRes.exitCode).toBe(1);
+      expect(fs.existsSync(blockedOut)).toBe(false);
+      expect(JSON.parse(blockedCap.stdout.join('\n'))).toMatchObject({
+        ok: false,
+        error_code: expectedCode,
+        requires_interactive_human: false,
+      });
+    }
+
+    // 3. OAuth transport downloads 3:1 image and handles HTTP 403 as IMAGE_RESTRICTED
+    const oauthEnv: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'synthetic-oauth-tok',
+    };
+    const oauthOut = path.join(tmpDir, 'oauth-scan.jpg');
+    const oauthCap = makeTestContext({
+      env: oauthEnv,
+      fetchHandler: (url) => {
+        if (url === 'https://api.familysearch.org/ark:/61903/3:1:OAUTH-0001') {
+          return new Response(
+            JSON.stringify({
+              sourceDescriptions: [
+                {
+                  rights: [
+                    'http://familysearch.org/accessControl?restricted=false&allowDownload=true&authorized=true',
+                  ],
+                },
+              ],
+              links: {
+                'image-stream-image-dist': {
+                  href: 'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/TH-OAUTH-1/dist.jpg',
+                },
+              },
+            }),
+            { status: 200, headers: { 'content-type': 'application/x-gedcomx-v1+json' } }
+          );
+        }
+        if (
+          url ===
+          'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/TH-OAUTH-1/dist.jpg'
+        ) {
+          return new Response(fakeJpeg, { status: 200, headers: { 'content-type': 'image/jpeg' } });
+        }
+        if (url === 'https://api.familysearch.org/ark:/61903/3:1:OAUTH-403') {
+          return new Response(JSON.stringify({ error: 'Forbidden' }), {
+            status: 403,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        return new Response('not found', { status: 404 });
+      },
+    });
+    const oauthOk = await runFamilySearchCommand(
+      ['download', 'ark:/61903/3:1:OAUTH-0001', '--out', oauthOut, '--json'],
+      oauthCap.ctx
+    );
+    expect(oauthOk.exitCode).toBe(0);
+    expect(JSON.parse(oauthCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      output_path: oauthOut,
+      bytes: fakeJpeg.length,
+      content_type: 'image/jpeg',
+      ark: 'ark:/61903/3:1:OAUTH-0001',
+      transport: 'oauth',
+    });
+
+    const oauthRestrictedCap = makeTestContext({
+      env: oauthEnv,
+      fetchHandler: () =>
+        new Response(JSON.stringify({ error: 'Forbidden' }), {
+          status: 403,
+          headers: { 'content-type': 'application/json' },
+        }),
+    });
+    const oauthRestricted = await runFamilySearchCommand(
+      ['download', 'ark:/61903/3:1:OAUTH-403', '--out', path.join(tmpDir, 'nope.jpg'), '--json'],
+      oauthRestrictedCap.ctx
+    );
+    expect(oauthRestricted.exitCode).toBe(1);
+    expect(JSON.parse(oauthRestrictedCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'IMAGE_RESTRICTED',
+      requires_interactive_human: false,
+    });
+
+    // 4. Download --help documents 3:1 historical record scan support
+    const helpCap = makeTestContext({ env: { KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir } });
+    const helpRes = await runFamilySearchCommand(['download', '--help'], helpCap.ctx);
+    expect(helpRes.exitCode).toBe(0);
+    expect(helpCap.stdout.join('\n')).toContain('ark:/61903/3:1:*');
+    expect(helpCap.stdout.join('\n')).toContain('IMAGE_RESTRICTED');
+  });
+
+  it('deduplicates identical source attachments and replaces <Unknown> or empty titles cleanly in GEDCOM X and service responses', () => {
+    const gedcomxSources = normalizeSourcesResponse(
+      {
+        sourceDescriptions: [
+          {
+            id: 'SD-1',
+            about: 'https://www.familysearch.org/ark:/61903/1:1:ABCD-1234',
+            titles: [{ value: '<Unknown>' }],
+            citations: [
+              {
+                value:
+                  '"United States, Census, 1880", FamilySearch (https://www.familysearch.org/ark:/61903/1:1:ABCD-1234 : Tue Oct 07 2025), Entry for Sidney Jones and Alex Garcia, 1880.',
+              },
+            ],
+            notes: [{ text: 'First attachment note' }],
+          },
+          {
+            // Exact duplicate ARK + resolved title + citation (different SD id, extra note)
+            id: 'SD-2',
+            about: 'https://www.familysearch.org/ark:/61903/1:1:ABCD-1234?cc=1417683',
+            titles: [{ value: '<Unknown>' }],
+            citations: [
+              {
+                value:
+                  '"United States, Census, 1880", FamilySearch (https://www.familysearch.org/ark:/61903/1:1:ABCD-1234 : Tue Oct 07 2025), Entry for Sidney Jones and Alex Garcia, 1880.',
+              },
+            ],
+            notes: [{ text: 'First attachment note' }, { text: 'Second unique note' }],
+          },
+          {
+            // Same ARK + title but distinct citation must be preserved
+            id: 'SD-3',
+            about: 'https://www.familysearch.org/ark:/61903/1:1:ABCD-1234',
+            titles: [{ value: 'United States, Census, 1880 (Entry for Sidney Jones and Alex Garcia, 1880)' }],
+            citations: [{ value: 'Alternate transcribed census extract for Sidney Jones, 1880.' }],
+          },
+          {
+            // Missing title & citation, ARK fallback
+            id: 'SD-4',
+            about: 'https://www.familysearch.org/ark:/61903/1:1:EFGH-5678',
+            titles: [{ value: '<Unknown>' }],
+          },
+          {
+            // <Unknown>, prefix stripped cleanly
+            id: 'SD-5',
+            about: 'https://www.familysearch.org/ark:/61903/1:1:IJKL-9012',
+            titles: [{ value: '<Unknown>, United States, Census, 1950' }],
+          },
+          {
+            // Truly empty unlocated source still falls back to (untitled source)
+            id: 'SD-6',
+            notes: [{ text: 'Oral family note' }],
+          },
+        ],
+      },
+      'TEST-101',
+      50,
+      'production',
+      'browser'
+    );
+
+    expect(gedcomxSources.total).toBe(5);
+    expect(gedcomxSources.sources.map((s) => s.title)).toEqual([
+      'United States, Census, 1880 (Entry for Sidney Jones and Alex Garcia, 1880)',
+      'United States, Census, 1880 (Entry for Sidney Jones and Alex Garcia, 1880)',
+      'FamilySearch Record (ark:/61903/1:1:EFGH-5678)',
+      'United States, Census, 1950',
+      '(untitled source)',
+    ]);
+    expect(gedcomxSources.sources[0]?.notes).toEqual(['First attachment note', 'Second unique note']);
+
+    // Service sources response also deduplicates and resolves <Unknown> titles
+    const serviceSources = normalizeServiceSourcesResponse(
+      {
+        sources: [
+          {
+            id: 'svc-1',
+            title: '<Unknown>',
+            url: 'https://www.familysearch.org/ark:/61903/3:1:IMG-9999',
+          },
+          {
+            id: 'svc-2',
+            title: '<Unknown>',
+            url: 'https://www.familysearch.org/ark:/61903/3:1:IMG-9999/',
+          },
+          {
+            id: 'svc-3',
+            title: 'Unknown',
+            url: 'https://www.familysearch.org/memories/memory/778899',
+          },
+        ],
+      },
+      'TEST-101',
+      50,
+      'production',
+      'browser'
+    );
+    expect(serviceSources.total).toBe(2);
+    expect(serviceSources.sources.map((s) => s.title)).toEqual([
+      'FamilySearch Image (ark:/61903/3:1:IMG-9999)',
+      'FamilySearch Memory (778899)',
+    ]);
+  });
+
+  it('covers 3:1 download error branches (challenge, login redirect, 500, invalid JSON, OAuth restricted/unavailable) and source fallback title/dedupe edges', async () => {
+    const tmpDir = makeTempDir('kinloom-fs-pass10-edges-');
+
+    // Resolver edge cases: string rights, non-accessControl rights, malformed accessControl URI, dist.jpg URL match without rel
+    expect(
+      resolveRecordImageDownload(
+        {
+          rights: 'http://familysearch.org/rights/terms',
+          sourceDescriptions: [
+            { rights: ['http://familysearch.org/accessControl?restricted=false', 'not-a-url-accessControl'] },
+          ],
+          link: [
+            {
+              rel: 'other',
+              href: 'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/TH-9/dist.jpg',
+            },
+          ],
+        },
+        'ark:/61903/3:1:EDGE-1'
+      )
+    ).toEqual({
+      status: 'available',
+      apid: 'TH-9',
+      distUrl: 'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/TH-9/dist.jpg',
+    });
+
+    // Source fallback titles & dedupe edge cases: plain citation, long citation, 3:2 ARK, 1:2/generic ARK, plain URL, unlocated dedupe, missing-citation merge
+    const longText = `Transcribed parish register entry for Sidney Jones in Springfield county covering ${'historical details '.repeat(12)}end.`;
+    const edgeSources = normalizeSourcesResponse(
+      {
+        sourceDescriptions: [
+          { id: 'E1', titles: [{ value: '<Unknown>' }], citations: [{ value: longText }] },
+          {
+            id: 'E2',
+            titles: [{ value: '<Unknown>' }],
+            about: 'https://www.familysearch.org/ark:/61903/3:2:MEM-1',
+          },
+          {
+            id: 'E3',
+            titles: [{ value: '<Unknown>' }],
+            about: 'https://www.familysearch.org/ark:/61903/9:9:GEN-1',
+          },
+          { id: 'E4', titles: [{ value: '<Unknown>' }], about: 'https://example.org/parish/register/' },
+          { id: 'E5', titles: [{ value: '<Unknown>' }], about: 'https://example.org/' },
+          {
+            id: 'E6',
+            titles: [{ value: 'Census 1880' }],
+            about: 'https://www.familysearch.org/ark:/61903/1:1:MERGE-1',
+          },
+          {
+            id: 'E7',
+            titles: [{ value: 'Census 1880' }],
+            about: 'https://www.familysearch.org/ark:/61903/1:1:MERGE-1',
+            citations: [{ value: 'Full census citation for Sidney Jones.' }],
+          },
+          { id: 'E8', titles: [{ value: 'Oral Note' }], notes: [{ text: 'Shared note' }] },
+          { id: 'E9', titles: [{ value: 'Oral Note' }], notes: [{ text: 'Shared note' }] },
+          { id: 'E10', titles: [{ value: '<Unknown>, ' }], about: 'https://example.org/fallback?b=2&a=1' },
+          { id: 'E11', titles: [{ value: '<Unknown>, ' }], about: 'https://example.org/fallback?a=1&b=2' },
+        ],
+      },
+      'TEST-101',
+      50,
+      'production',
+      'browser'
+    );
+    expect(edgeSources.total).toBe(8);
+    expect(edgeSources.sources[0]?.title.endsWith('...')).toBe(true);
+    expect(edgeSources.sources[1]?.title).toBe('FamilySearch Memory (ark:/61903/3:2:MEM-1)');
+    expect(edgeSources.sources[2]?.title).toBe('FamilySearch Source (ark:/61903/9:9:GEN-1)');
+    expect(edgeSources.sources[3]?.title).toBe('Source (example.org/parish/register)');
+    expect(edgeSources.sources[4]?.title).toBe('Source (example.org)');
+    expect(edgeSources.sources[5]?.citation).toBe('Full census citation for Sidney Jones.');
+    expect(edgeSources.sources[6]?.title).toBe('Oral Note');
+    expect(edgeSources.sources[7]?.title).toBe('Source (example.org/fallback)');
+
+    // Browser transport 3:1 error paths: metadata challenge, metadata 401, metadata 500, metadata invalid JSON, binary challenge, binary login redirect
+    const browserEnv: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_CDP_URL: 'http://127.0.0.1:9222',
+      KINLOOM_FAMILYSEARCH_NO_BRIDGE: '1',
+    };
+    const cases: ReadonlyArray<{
+      readonly ark: string;
+      readonly expectedCode: string;
+      readonly metaRes: { status: number; url: string; contentType: string; body: string };
+      readonly imgRes?: { status: number; url: string; contentType: string; body: string };
+    }> = [
+      {
+        ark: 'ark:/61903/3:1:WAF-META',
+        expectedCode: 'ANTI_BOT_CHALLENGE',
+        metaRes: {
+          status: 403,
+          url: 'https://www.familysearch.org/ark:/61903/3:1:WAF-META',
+          contentType: 'text/html',
+          body: '<html><title>Pardon Our Interruption</title></html>',
+        },
+      },
+      {
+        ark: 'ark:/61903/3:1:EXP-META',
+        expectedCode: 'SESSION_EXPIRED',
+        metaRes: {
+          status: 401,
+          url: 'https://www.familysearch.org/ark:/61903/3:1:EXP-META',
+          contentType: 'application/json',
+          body: '{}',
+        },
+      },
+      {
+        ark: 'ark:/61903/3:1:ERR-500',
+        expectedCode: 'TRANSPORT_ERROR',
+        metaRes: {
+          status: 500,
+          url: 'https://www.familysearch.org/ark:/61903/3:1:ERR-500',
+          contentType: 'text/plain',
+          body: 'boom',
+        },
+      },
+      {
+        ark: 'ark:/61903/3:1:BAD-JSON',
+        expectedCode: 'TRANSPORT_ERROR',
+        metaRes: {
+          status: 200,
+          url: 'https://www.familysearch.org/ark:/61903/3:1:BAD-JSON',
+          contentType: 'application/json',
+          body: '{not-json',
+        },
+      },
+      {
+        ark: 'ark:/61903/3:1:WAF-BIN',
+        expectedCode: 'ANTI_BOT_CHALLENGE',
+        metaRes: {
+          status: 200,
+          url: 'https://www.familysearch.org/ark:/61903/3:1:WAF-BIN',
+          contentType: 'application/x-gedcomx-v1+json',
+          body: JSON.stringify({
+            links: {
+              'image-stream-image-dist': {
+                href: 'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/TH-WAF/dist.jpg',
+              },
+            },
+          }),
+        },
+        imgRes: {
+          status: 403,
+          url: 'https://www.familysearch.org/das/v2/TH-WAF/dist.jpg?redirect=false',
+          contentType: 'text/html',
+          body: '<html><title>Pardon Our Interruption</title></html>',
+        },
+      },
+      {
+        ark: 'ark:/61903/3:1:LOGIN-BIN',
+        expectedCode: 'SESSION_EXPIRED',
+        metaRes: {
+          status: 200,
+          url: 'https://www.familysearch.org/ark:/61903/3:1:LOGIN-BIN',
+          contentType: 'application/x-gedcomx-v1+json',
+          body: JSON.stringify({
+            links: {
+              'image-stream-image-dist': {
+                href: 'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/TH-LOGIN/dist.jpg',
+              },
+            },
+          }),
+        },
+        imgRes: {
+          status: 200,
+          url: 'https://ident.familysearch.org/cis-web/oauth2/v3/authorization',
+          contentType: 'text/html',
+          body: '<html><title>Sign In - FamilySearch</title></html>',
+        },
+      },
+    ];
+
+    for (const c of cases) {
+      const handler = createFamilySearchCommand({
+        browserFactory: async () => ({
+          kind: 'cdp',
+          cdpUrl: 'http://127.0.0.1:9222',
+          async goto(url) {
+            return { url, html: '<html><body>Signed in</body></html>' };
+          },
+          async currentState() {
+            return { url: 'https://www.familysearch.org/en/', html: '<html><body>Signed in</body></html>' };
+          },
+          async fetchInContext(url) {
+            const picked = url.includes('/das/v2/') && c.imgRes ? c.imgRes : c.metaRes;
+            return {
+              status: picked.status,
+              url: picked.url,
+              contentType: picked.contentType,
+              bodyBase64: Buffer.from(picked.body).toString('base64'),
+            };
+          },
+          async close() {},
+        }),
+      });
+      const cap = makeTestContext({ env: browserEnv });
+      const res = await handler(
+        ['download', c.ark, '--out', path.join(tmpDir, `${c.ark.slice(-6)}.jpg`), '--json'],
+        cap.ctx
+      );
+      expect(res.exitCode).toBe(1);
+      expect(JSON.parse(cap.stdout.join('\n'))).toMatchObject({ ok: false, error_code: c.expectedCode });
+    }
+
+    // OAuth 3:1 rights-restricted and unavailable branches
+    const oauthEnv: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'synthetic-oauth-edge',
+    };
+    const oauthRightsCap = makeTestContext({
+      env: oauthEnv,
+      fetchHandler: () =>
+        new Response(
+          JSON.stringify({
+            sourceDescriptions: [{ rights: ['http://familysearch.org/accessControl?authorized=false'] }],
+          }),
+          { status: 200, headers: { 'content-type': 'application/x-gedcomx-v1+json' } }
+        ),
+    });
+    expect(
+      (
+        await runFamilySearchCommand(
+          ['download', 'ark:/61903/3:1:OAUTH-LOCK', '--out', path.join(tmpDir, 'ol.jpg'), '--json'],
+          oauthRightsCap.ctx
+        )
+      ).exitCode
+    ).toBe(1);
+    expect(JSON.parse(oauthRightsCap.stdout.join('\n'))).toMatchObject({ error_code: 'IMAGE_RESTRICTED' });
+
+    const oauthUnavailCap = makeTestContext({
+      env: oauthEnv,
+      fetchHandler: () =>
+        new Response(JSON.stringify({ links: {} }), {
+          status: 200,
+          headers: { 'content-type': 'application/x-gedcomx-v1+json' },
+        }),
+    });
+    expect(
+      (
+        await runFamilySearchCommand(
+          ['download', 'ark:/61903/3:1:OAUTH-NONE', '--out', path.join(tmpDir, 'on.jpg'), '--json'],
+          oauthUnavailCap.ctx
+        )
+      ).exitCode
+    ).toBe(1);
+    expect(JSON.parse(oauthUnavailCap.stdout.join('\n'))).toMatchObject({ error_code: 'IMAGE_UNAVAILABLE' });
+  });
+
+  it('satisfies Pass #10 property-based invariants for --exact m.queryRequireDefault and idempotent source deduplication', () => {
+    fc.assert(
+      fc.property(
+        fc.stringMatching(/^[A-Z][a-z]{2,8}$/),
+        fc.stringMatching(/^[A-Z][a-z]{2,8}$/),
+        fc.boolean(),
+        (given, surname, exact) => {
+          const qs = buildSearchQueryParams({ scope: 'records', given, surname, exact, limit: 5 });
+          expect(qs.get('m.queryRequireDefault')).toBe(exact ? 'on' : null);
+          expect(qs.get('q.givenName.exact')).toBe(exact ? 'on' : null);
+          expect(qs.get('q.surname.exact')).toBe(exact ? 'on' : null);
+        }
+      ),
+      { numRuns: 50 }
+    );
+
+    fc.assert(
+      fc.property(
+        fc.stringMatching(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/),
+        fc.integer({ min: 2, max: 5 }),
+        (arkSuffix, copies) => {
+          const descs = Array.from({ length: copies }, (_, idx) => ({
+            id: `SD-${idx + 1}`,
+            about: `https://www.familysearch.org/ark:/61903/1:1:${arkSuffix}`,
+            titles: [{ value: '<Unknown>' }],
+          }));
+          const normalized = normalizeSourcesResponse(
+            { sourceDescriptions: descs },
+            'TEST-101',
+            50,
+            'production',
+            'oauth'
+          );
+          expect(normalized.total).toBe(1);
+          expect(normalized.sources[0]?.title).toBe(`FamilySearch Record (ark:/61903/1:1:${arkSuffix})`);
+          expect(normalized.sources[0]?.title).not.toContain('<Unknown>');
+        }
+      ),
+      { numRuns: 50 }
+    );
   });
 });

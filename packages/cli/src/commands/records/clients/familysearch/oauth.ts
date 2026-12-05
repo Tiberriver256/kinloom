@@ -17,6 +17,7 @@ import {
   buildSearchQueryParams,
   detectFamilySearchChallenge,
   detectFamilySearchLoginRedirect,
+  extractArkFromText,
   extractArtifactUrlFromMemoryPayload,
   normalizeAncestryResponse,
   normalizeCatalogResponse,
@@ -28,6 +29,7 @@ import {
   normalizeSourcesResponse,
   parseArkOrUrl,
   parseMemoryDownloadTarget,
+  resolveRecordImageDownload,
   validatePid,
 } from './domain.js';
 import { assertInteractiveHuman, INTERACTIVE_LOGIN_ACTION, saveSession } from './session.js';
@@ -466,6 +468,7 @@ async function performFamilySearchHttp(options: {
   readonly ctx: RecordCommandContext;
   readonly allowNoContent?: boolean | undefined;
   readonly binary?: boolean | undefined;
+  readonly treatForbiddenAsImageRestricted?: boolean | undefined;
 }): Promise<{
   readonly status: number;
   readonly url: string;
@@ -511,6 +514,18 @@ async function performFamilySearchHttp(options: {
       'ANTI_BOT_CHALLENGE',
       `FamilySearch returned an anti-bot/WAF challenge (HTTP ${response.status}) for ${response.url}. Kinloom will not bypass challenges; open in a visible browser.`,
       { exitCode: 1, requiresInteractiveHuman: true, status: response.status }
+    );
+  }
+
+  if (
+    options.treatForbiddenAsImageRestricted &&
+    response.status === 403 &&
+    !detectFamilySearchLoginRedirect(response.url, sampleText)
+  ) {
+    throw new FamilySearchError(
+      'IMAGE_RESTRICTED',
+      `Image resource at ${response.url} is restricted or partner-controlled (HTTP 403).`,
+      { exitCode: 1, requiresInteractiveHuman: false, status: 403 }
     );
   }
 
@@ -570,6 +585,7 @@ async function fetchFamilySearchJson(options: {
   readonly accessToken?: string | undefined;
   readonly ctx: RecordCommandContext;
   readonly allowNoContent?: boolean | undefined;
+  readonly treatForbiddenAsImageRestricted?: boolean | undefined;
 }): Promise<unknown> {
   const res = await performFamilySearchHttp(options);
   if (res.status === 204 || res.bytes.length === 0) {
@@ -720,6 +736,52 @@ export function createOAuthTransport(options: {
 
     async downloadMemory(memoryIdOrUrl: string) {
       const target = parseMemoryDownloadTarget(memoryIdOrUrl);
+      if (target.kind === 'record_image_ark') {
+        const meta = await fetchFamilySearchJson({
+          url: `${endpoints.apiOrigin}/${target.ark}`,
+          accept: GEDCOMX_JSON_ACCEPT,
+          accessToken,
+          ctx,
+          treatForbiddenAsImageRestricted: true,
+        });
+        const resolution = resolveRecordImageDownload(meta, target.ark);
+        if (resolution.status === 'restricted') {
+          throw new FamilySearchError('IMAGE_RESTRICTED', resolution.reason, {
+            exitCode: 1,
+            requiresInteractiveHuman: false,
+          });
+        }
+        if (resolution.status === 'unavailable') {
+          throw new FamilySearchError('IMAGE_UNAVAILABLE', resolution.reason, {
+            exitCode: 1,
+            requiresInteractiveHuman: false,
+          });
+        }
+        const distHost = new URL(resolution.distUrl).hostname.toLowerCase();
+        const isFamilySearchHost = distHost === 'familysearch.org' || distHost.endsWith('.familysearch.org');
+        const fileRes = await performFamilySearchHttp({
+          url: resolution.distUrl,
+          accept: '*/*',
+          accessToken: isFamilySearchHost ? accessToken : undefined,
+          ctx,
+          binary: true,
+          treatForbiddenAsImageRestricted: true,
+        });
+        return {
+          sourceUrl: fileRes.url,
+          bytes: fileRes.bytes,
+          contentType: fileRes.contentType,
+          ark: target.ark,
+        };
+      }
+
+      const resolvedArk =
+        target.kind === 'memory_ark'
+          ? target.ark
+          : target.kind === 'artifact_url'
+            ? extractArkFromText(target.url)
+            : null;
+
       let artifactUrl: string;
       if (target.kind === 'artifact_url') {
         artifactUrl = target.url;
@@ -758,6 +820,7 @@ export function createOAuthTransport(options: {
         sourceUrl: fileRes.url,
         bytes: fileRes.bytes,
         contentType: fileRes.contentType,
+        ark: resolvedArk,
       };
     },
 

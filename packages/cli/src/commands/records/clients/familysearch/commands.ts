@@ -324,7 +324,7 @@ const DOWNLOAD_OPTIONS: readonly OptionSpec[] = [
     flags: ['--out', '-o'],
     required: true,
     metavar: 'PATH',
-    help: 'Destination file path for the downloaded memory artifact.',
+    help: 'Destination file path for the downloaded memory artifact or historical record scan.',
   },
   MODE_OPTION,
   CDP_URL_OPTION,
@@ -457,7 +457,7 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     key: 'exact',
     kind: 'boolean',
     flags: ['--exact'],
-    help: 'Enable exact matching (.exact=on): strictly filters surname (q.surname.exact=on), while given-name, date, and place exact flags act as backend relevance boosts rather than strict hard filters.',
+    help: 'Enable exact matching (sets .exact=on on active filters and m.queryRequireDefault=on so given-name, surname, date, place, and relationship filters are enforced as required matches).',
   },
   {
     key: 'collection',
@@ -809,7 +809,11 @@ export function renderFamilySearchRootHelp(): string {
         name: 'memories',
         summary: 'List photos, documents, stories, and audio memories attached to one or more PIDs.',
       },
-      { name: 'download', summary: 'Download a memory artifact from an allowlisted FamilySearch host.' },
+      {
+        name: 'download',
+        summary:
+          'Download a memory artifact or viewable historical record scan (ark:/61903/3:1:*) from an allowlisted FamilySearch host.',
+      },
       { name: 'search', summary: 'Search FamilySearch historical records or Tree profiles.' },
       {
         name: 'record',
@@ -1953,9 +1957,15 @@ export async function runDownloadSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch download <MEMORY_ID_OR_URL> --out <PATH> [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
-          summary: 'Download a memory artifact from an allowlisted FamilySearch host atomically.',
+            'kinloom familysearch download <MEMORY_ID_OR_ARK_OR_URL> --out <PATH> [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+          summary:
+            'Download a memory artifact or viewable historical record scan (ark:/61903/3:1:*) from an allowlisted FamilySearch host atomically.',
           options: DOWNLOAD_OPTIONS,
+          notes: [
+            'Supported targets:',
+            '  Memory IDs (e.g. 123456789), /memories/memory/<ID> or /platform/memories/memories/<ID> URLs, memory ARKs (ark:/61903/3:2:*), and allowlisted artifact URLs.',
+            '  Viewable historical record image ARKs (ark:/61903/3:1:* or https://www.familysearch.org/ark:/61903/3:1:*), verified against FamilySearch accessControl rights; partner-restricted or non-downloadable scans fail cleanly with IMAGE_RESTRICTED or IMAGE_UNAVAILABLE.',
+          ],
         })
       ),
     };
@@ -1985,6 +1995,7 @@ export async function runDownloadSubcommand(
     bytes: downloaded.bytes.length,
     sha256: sha256Hex(downloaded.bytes),
     content_type: downloaded.contentType,
+    ark: downloaded.ark,
     transport: transport.mode,
   };
 
@@ -2019,7 +2030,7 @@ export async function runSearchSubcommand(
           options: SEARCH_OPTIONS,
           notes: [
             'Records scope (--scope records) filter behavior:',
-            '  --exact strictly filters surname (q.surname.exact=on); given-name, relationship-name, date, and place .exact=on flags act as backend relevance boosts rather than strict hard filters.',
+            '  --exact sets .exact=on on active filters and m.queryRequireDefault=on so given-name, surname, date, place, and relationship filters act as strict required matches.',
             '  --father-given, --father-surname, --mother-given, --mother-surname, --spouse-given, and --spouse-surname map to q.fatherGivenName, q.fatherSurname, q.motherGivenName, q.motherSurname, q.spouseGivenName, and q.spouseSurname.',
             '  --collection (f.collectionId in web_url, q.collectionId on API) and --country (f.recordCountry) hard-filter the corpus; partner-restricted collections may limit search hits even when direct record <ARK> lookup succeeds.',
             '  --film-number (q.filmNumber), dates, and places rank matching records to the top.',
