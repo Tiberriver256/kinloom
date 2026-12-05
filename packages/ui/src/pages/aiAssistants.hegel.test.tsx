@@ -124,12 +124,16 @@ function assertDomMatchesModel(params: {
   for (let i = 0; i < guides.length; i += 1) {
     const tab = tabs[i];
     const guide = guides[i];
+    const isSelected = guide?.id === model.selectedClient;
     expect(tab?.textContent?.trim()).toBe(guide?.name);
-    expect(tab?.getAttribute('aria-selected')).toBe(guide?.id === model.selectedClient ? 'true' : 'false');
+    expect(tab?.getAttribute('aria-selected')).toBe(isSelected ? 'true' : 'false');
+    expect(tab?.tabIndex).toBe(isSelected ? 0 : -1);
+    expect(tab?.getAttribute('aria-controls')).toBe(`ai-client-panel-${guide?.id}`);
   }
 
   const panel = container.querySelector<HTMLElement>('[role="tabpanel"]');
-  expect(panel?.getAttribute('aria-label')).toBe(expectedGuide.name);
+  expect(panel?.id).toBe(`ai-client-panel-${expectedGuide.id}`);
+  expect(panel?.getAttribute('aria-labelledby')).toBe(`ai-client-tab-${expectedGuide.id}`);
 
   const stepText = Array.from(panel?.querySelectorAll('ol li') ?? [])
     .map((li) => li.textContent ?? '')
@@ -190,6 +194,7 @@ describe('AiAssistantsPage model-based UI Hegel tests', () => {
       const clipboardWorks = tc.draw(gs.booleans());
       const actions = tc.draw(gs.arrays(uiActionGen, { minSize: 4, maxSize: 12 }));
 
+      const originalClipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
       const copiedPayloads: string[] = [];
       const writeTextMock = vi.fn(async (text: string) => {
         if (!clipboardWorks) {
@@ -288,6 +293,7 @@ describe('AiAssistantsPage model-based UI Hegel tests', () => {
               tab?.click();
             });
             model.selectedClient = action.client;
+            model.copiedTarget = null;
           } else if (action.kind === 'copy_address') {
             const btn = getButtonByText(container, ['Copy Address', 'Copied']);
             expect(btn).not.toBeNull();
@@ -372,6 +378,11 @@ describe('AiAssistantsPage model-based UI Hegel tests', () => {
           root.unmount();
         });
         container.remove();
+        if (originalClipboardDescriptor) {
+          Object.defineProperty(navigator, 'clipboard', originalClipboardDescriptor);
+        } else {
+          Reflect.deleteProperty(navigator, 'clipboard');
+        }
         vi.useRealTimers();
       }
     }, HEGEL_UI_SETTINGS);

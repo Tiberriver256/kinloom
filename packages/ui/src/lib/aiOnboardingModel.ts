@@ -111,7 +111,7 @@ export function getAiClientGuides(authMode: ArchiveMcpAuthMode): readonly AiClie
           ? [
               'Click "Copy Setup Message" below and paste it into any Meta Muse conversation.',
               'Tap the secure connect link that Meta Muse replies with.',
-              'If Meta Muse asks for a Client ID, enter meta-muse (no Client Secret is needed), then finish signing in.',
+              'If Meta Muse asks for a Client ID, enter "meta-muse" (no Client Secret is needed), then sign in with your normal Kinloom archive account.',
               'Ask Meta Muse about anyone in your family history.',
             ]
           : [
@@ -139,7 +139,9 @@ export function getAiClientGuides(authMode: ArchiveMcpAuthMode): readonly AiClie
         isBearer
           ? 'Add the server block below to ~/.gemini/settings.json and replace <PASTE_KLM_TOKEN> with your read-only klm_ token (note the httpUrl field for remote servers).'
           : 'Add the server block below to ~/.gemini/settings.json (note the httpUrl field for remote servers).',
-        'Restart Gemini CLI and run /mcp to verify the connection.',
+        isOauth
+          ? 'Restart Gemini CLI, run /mcp, and complete the browser OAuth sign-in prompt with your normal Kinloom archive account.'
+          : 'Restart Gemini CLI and run /mcp to verify the connection.',
       ],
       cliSnippet: (archiveTitle, endpointUrl, mode) => {
         const key =

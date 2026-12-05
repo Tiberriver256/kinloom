@@ -1,6 +1,6 @@
 import type { ArchiveMcpAuthMode } from '@kinloom/core';
 import type React from 'react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import {
@@ -10,6 +10,14 @@ import {
   resolveAiAssistantEndpointUrl,
 } from '../lib/aiOnboardingModel.js';
 import styles from './AiAssistantsPage.module.css';
+
+type CopyTarget = 'url' | 'message' | 'cli';
+
+const COPY_SUCCESS_MESSAGES: Readonly<Record<CopyTarget, string>> = {
+  url: 'Archive connection address copied to clipboard.',
+  message: 'Setup message copied to clipboard.',
+  cli: 'JSON configuration copied to clipboard.',
+};
 
 async function copyTextToClipboard(text: string): Promise<boolean> {
   if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
@@ -28,8 +36,8 @@ interface AiClientGuidePanelProps {
   readonly archiveTitle: string;
   readonly endpointUrl: string;
   readonly authMode: ArchiveMcpAuthMode;
-  readonly copiedTarget: 'url' | 'message' | 'cli' | null;
-  readonly onCopy: (target: 'url' | 'message' | 'cli', text: string) => void;
+  readonly copiedTarget: CopyTarget | null;
+  readonly onCopy: (target: CopyTarget, text: string) => void;
 }
 
 const AiClientGuidePanel: React.FC<AiClientGuidePanelProps> = ({
@@ -44,7 +52,12 @@ const AiClientGuidePanel: React.FC<AiClientGuidePanelProps> = ({
   const cliSnippet = guide.cliSnippet?.(archiveTitle, endpointUrl, authMode) ?? null;
 
   return (
-    <section className={styles['guideCard']} role="tabpanel" aria-label={guide.name}>
+    <section
+      id={`ai-client-panel-${guide.id}`}
+      className={styles['guideCard']}
+      role="tabpanel"
+      aria-labelledby={`ai-client-tab-${guide.id}`}
+    >
       <div className={styles['guideHeader']}>
         <h2 className={styles['guideName']}>{guide.name}</h2>
         <span className={styles['guideBadge']}>{guide.shortBadge}</span>
@@ -58,7 +71,15 @@ const AiClientGuidePanel: React.FC<AiClientGuidePanelProps> = ({
 
       {chatMessage && (
         <div>
-          <pre className={styles['snippetBox']}>{chatMessage}</pre>
+          <pre
+            className={styles['snippetBox']}
+            role="region"
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable code region must be keyboard-focusable (WCAG 2.1.1)
+            tabIndex={0}
+            aria-label={`${guide.name} setup message`}
+          >
+            {chatMessage}
+          </pre>
           <button
             type="button"
             className={styles['secondaryButton']}
@@ -71,7 +92,15 @@ const AiClientGuidePanel: React.FC<AiClientGuidePanelProps> = ({
 
       {cliSnippet && (
         <div>
-          <pre className={styles['snippetBox']}>{cliSnippet}</pre>
+          <pre
+            className={styles['snippetBox']}
+            role="region"
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable code region must be keyboard-focusable (WCAG 2.1.1)
+            tabIndex={0}
+            aria-label={`${guide.name} JSON configuration`}
+          >
+            {cliSnippet}
+          </pre>
           <button
             type="button"
             className={styles['secondaryButton']}
@@ -90,7 +119,11 @@ const AiClientGuidePanel: React.FC<AiClientGuidePanelProps> = ({
 export const AiAssistantsPage: React.FC = () => {
   const { siteConfig, capabilities } = useArchiveData();
   const [selectedClient, setSelectedClient] = useState<AiClientGuideId>('claude');
-  const [copiedTarget, setCopiedTarget] = useState<'url' | 'message' | 'cli' | null>(null);
+  const [copiedTarget, setCopiedTarget] = useState<CopyTarget | null>(null);
+  const [copyStatusMessage, setCopyStatusMessage] = useState('');
+  const copyTimerRef = useRef<number | null>(null);
+  const isMountedRef = useRef(true);
+  const tabRefs = useRef<Partial<Record<AiClientGuideId, HTMLButtonElement | null>>>({});
 
   const archiveTitle = siteConfig.site.title || 'Family Archive';
   const originFallback = typeof window !== 'undefined' ? window.location.origin : '';
@@ -99,18 +132,77 @@ export const AiAssistantsPage: React.FC = () => {
   const guides = getAiClientGuides(authMode);
   const activeGuide = guides.find((g) => g.id === selectedClient) ?? guides[0];
 
-  const handleCopy = (target: 'url' | 'message' | 'cli', text: string) => {
+  useEffect(() => {
+    document.title = `Use with an AI Assistant — ${archiveTitle}`;
+  }, [archiveTitle]);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const clearCopyTimer = () => {
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+  };
+
+  const selectClientTab = (clientId: AiClientGuideId) => {
+    clearCopyTimer();
+    setCopiedTarget(null);
+    setSelectedClient(clientId);
+  };
+
+  const handleTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
+    if (guides.length === 0) return;
+    let nextIndex: number | null = null;
+    if (event.key === 'ArrowRight') {
+      nextIndex = (currentIndex + 1) % guides.length;
+    } else if (event.key === 'ArrowLeft') {
+      nextIndex = (currentIndex - 1 + guides.length) % guides.length;
+    } else if (event.key === 'Home') {
+      nextIndex = 0;
+    } else if (event.key === 'End') {
+      nextIndex = guides.length - 1;
+    }
+    if (nextIndex === null) return;
+    const nextGuide = guides[nextIndex];
+    if (!nextGuide) return;
+    event.preventDefault();
+    selectClientTab(nextGuide.id);
+    tabRefs.current[nextGuide.id]?.focus();
+  };
+
+  const handleCopy = (target: CopyTarget, text: string) => {
     void copyTextToClipboard(text).then((ok) => {
-      if (!ok) return;
+      if (!isMountedRef.current) return;
+      if (!ok) {
+        setCopyStatusMessage('Could not copy to clipboard. Please select and copy manually.');
+        return;
+      }
+      clearCopyTimer();
       setCopiedTarget(target);
-      window.setTimeout(() => {
+      setCopyStatusMessage(COPY_SUCCESS_MESSAGES[target]);
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        if (!isMountedRef.current) return;
         setCopiedTarget((curr) => (curr === target ? null : curr));
       }, 2000);
     });
   };
 
   return (
-    <main className={styles['page']}>
+    <main className={styles['page']} id="main-content" tabIndex={-1}>
+      <span className="visually-hidden" role="status" aria-live="polite" aria-atomic="true">
+        {copyStatusMessage}
+      </span>
       <Link to="/" className={styles['backLink']}>
         ← Back to {archiveTitle}
       </Link>
@@ -127,7 +219,7 @@ export const AiAssistantsPage: React.FC = () => {
 
       {!capabilities.hasMcp ? (
         <section className={styles['disabledBox']}>
-          <p style={{ margin: 0 }}>
+          <p className={styles['disabledText']}>
             AI assistant connections are not currently enabled for this archive. Site administrators can turn
             this on under <strong>Admin → Plugins &amp; Publishing</strong>.
           </p>
@@ -137,7 +229,15 @@ export const AiAssistantsPage: React.FC = () => {
           <section className={styles['addressBox']} aria-label="Archive connection address">
             <span className={styles['addressLabel']}>Archive Connection Address</span>
             <div className={styles['addressRow']}>
-              <code className={styles['addressCode']}>{endpointUrl}</code>
+              <code
+                className={styles['addressCode']}
+                role="region"
+                // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable code region must be keyboard-focusable (WCAG 2.1.1)
+                tabIndex={0}
+                aria-label="Archive connection address URL"
+              >
+                {endpointUrl}
+              </code>
               <button
                 type="button"
                 className={styles['primaryButton']}
@@ -159,19 +259,38 @@ export const AiAssistantsPage: React.FC = () => {
                 )}
               </p>
             )}
+            {authMode === 'oauth' && (
+              <p className={styles['note']}>
+                <strong>Archive sign-in required:</strong> Your AI assistant will prompt you to sign in with
+                your normal Kinloom archive account — no manual access token is needed.
+              </p>
+            )}
+            {authMode === 'public_anonymous' && (
+              <p className={styles['note']}>
+                <strong>Open public archive:</strong> No sign-in or access token is required. Anyone can
+                connect read-only to ask about deceased historical records.
+              </p>
+            )}
           </section>
 
           <div className={styles['tabList']} role="tablist" aria-label="Choose your AI assistant">
-            {guides.map((guide) => {
+            {guides.map((guide, index) => {
               const isSelected = guide.id === selectedClient;
               return (
                 <button
                   key={guide.id}
+                  ref={(node) => {
+                    tabRefs.current[guide.id] = node;
+                  }}
+                  id={`ai-client-tab-${guide.id}`}
                   type="button"
                   role="tab"
                   aria-selected={isSelected}
+                  aria-controls={`ai-client-panel-${guide.id}`}
+                  tabIndex={isSelected ? 0 : -1}
                   className={isSelected ? `${styles['tab']} ${styles['tabActive']}` : styles['tab']}
-                  onClick={() => setSelectedClient(guide.id)}
+                  onClick={() => selectClientTab(guide.id)}
+                  onKeyDown={(event) => handleTabKeyDown(event, index)}
                 >
                   {guide.name}
                 </button>

@@ -25,14 +25,14 @@
 }
 
 /* Declarative background scroll lock while any modal dialog or mobile menu scrim is open */
-html:has(dialog[open][aria-modal="true"]),
-html:has([data-testid="mobile-menu-scrim"]) {
+html:has([data-testid="mobile-menu-scrim"]),
+html:has(dialog[open][aria-modal="true"]) {
   overflow: hidden;
   overscroll-behavior: none;
 }
 
-html:has(dialog[open][aria-modal="true"]) body,
-html:has([data-testid="mobile-menu-scrim"]) body {
+html:has([data-testid="mobile-menu-scrim"]) body,
+html:has(dialog[open][aria-modal="true"]) body {
   overflow: hidden;
   overscroll-behavior: none;
 }

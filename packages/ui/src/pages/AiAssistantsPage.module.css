@@ -6,12 +6,20 @@
 }
 
 .backLink {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
   margin-bottom: 1rem;
   font-size: 0.875rem;
   color: var(--accent-primary);
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+
+@media (pointer: coarse) {
+  .backLink {
+    min-height: var(--control-height-touch);
+  }
 }
 
 .title {
@@ -32,8 +40,8 @@
 .privacyCallout {
   padding: 0.9rem 1.1rem;
   margin-bottom: 1.5rem;
-  border-radius: var(--radius-card);
-  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-mat);
   border-left: 4px solid var(--accent-secondary);
   background: var(--surface-card);
   font-size: 0.925rem;
@@ -43,8 +51,8 @@
 .addressBox {
   padding: 1rem 1.1rem;
   margin-bottom: 1.5rem;
-  border-radius: var(--radius-card);
-  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-mat);
   background: var(--surface-card);
 }
 
@@ -67,7 +75,7 @@
   flex: 1 1 16rem;
   padding: 0.5rem 0.7rem;
   border-radius: var(--radius-control);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-mat);
   background: var(--surface-canvas);
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 0.875rem;
@@ -106,7 +114,7 @@
 .tab {
   padding: 0.45rem 0.85rem;
   border-radius: var(--radius-pill);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-control);
   background: var(--surface-card);
   color: var(--text-primary);
   font-size: 0.875rem;
@@ -122,8 +130,8 @@
 
 .guideCard {
   padding: 1.25rem;
-  border-radius: var(--radius-card);
-  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-mat);
   background: var(--surface-card);
 }
 
@@ -145,7 +153,7 @@
   font-size: 0.75rem;
   padding: 0.15rem 0.55rem;
   border-radius: var(--radius-pill);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-mat);
   background: var(--surface-canvas);
   color: var(--text-secondary);
 }
@@ -171,7 +179,7 @@
   margin: 0.9rem 0;
   padding: 0.85rem;
   border-radius: var(--radius-control);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-mat);
   background: var(--surface-canvas);
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 0.8125rem;
@@ -187,7 +195,11 @@
 
 .disabledBox {
   padding: 1.25rem;
-  border-radius: var(--radius-card);
-  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-mat);
   background: var(--surface-card);
+}
+
+.disabledText {
+  margin: 0;
 }
