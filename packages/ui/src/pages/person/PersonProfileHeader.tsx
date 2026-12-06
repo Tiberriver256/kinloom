@@ -43,6 +43,11 @@ function formatCompactYearRange(birthEdtf?: string | null, deathEdtf?: string | 
   return `${b}–${d}`;
 }
 
+function formatNamesakeLabel(other: Person): string {
+  const cleanName = other.full_name.replace(/\s*\(\d{4}(?:[–-]\d{4})?\)\s*$/, '').trim();
+  return `${cleanName} (${formatCompactYearRange(other.birth_edtf, other.death_edtf)})`;
+}
+
 export function formatPersonHeaderLifespan(birthEdtf?: string | null, deathEdtf?: string | null): string {
   const birth = birthEdtf?.trim() || '?';
   const death = deathEdtf?.trim() || '?';
@@ -125,9 +130,7 @@ export const PersonProfileHeader: React.FC<PersonProfileHeaderProps> = ({
               {namesakes.map((other, idx) => (
                 <span key={other.id}>
                   {idx > 0 ? ' · ' : ''}
-                  <Link to={`/person/${other.slug}`}>
-                    {other.full_name} ({formatCompactYearRange(other.birth_edtf, other.death_edtf)})
-                  </Link>
+                  <Link to={`/person/${other.slug}`}>{formatNamesakeLabel(other)}</Link>
                 </span>
               ))}
             </div>

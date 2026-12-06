@@ -1,4 +1,4 @@
-import React, { Suspense, useCallback, useId, useMemo, useState } from 'react';
+import React, { createContext, Suspense, useCallback, useContext, useId, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useArchiveUi } from '../context/ArchiveUiContext.js';
@@ -97,7 +97,9 @@ export interface ExplorerTopBarProps {
   readonly canvasChromeCollapsible?: boolean;
 }
 
-const SkipToContentLink: React.FC = () => (
+export const ShellSkipLinkContext = createContext(false);
+
+export const SkipToContentLink: React.FC = () => (
   // biome-ignore lint/a11y/useValidAnchor: skip-to-content landmark anchor
   <a
     href="#main-content"
@@ -236,6 +238,7 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
   const { siteConfig, bundle, featuredDocumentId, capabilities, session, dataSource } = useArchiveData();
   const authActorRef = AuthSessionActorContext.useActorRef();
   const signingOut = AuthSessionActorContext.useSelector((state) => state.matches('signingOut'));
+  const hasShellSkipLink = useContext(ShellSkipLinkContext);
   const ui = useArchiveUi();
   const onboarding = useOptionalOnboarding();
   const { preference, systemTheme, isDark, setPreference, toggleQuickTheme } = useThemePreference();
@@ -360,7 +363,7 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
 
   return (
     <>
-      <SkipToContentLink />
+      {!hasShellSkipLink && <SkipToContentLink />}
       <header
         ref={headerRef}
         data-hidden={effectiveHidden ? 'true' : 'false'}

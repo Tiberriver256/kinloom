@@ -14,7 +14,7 @@ import { registerKinloomServiceWorker } from './browser/registerServiceWorker.js
 import { AppErrorBoundary } from './components/AppErrorBoundary.js';
 import statusShellStyles from './components/ArchiveStatusShell.module.css';
 import { BlankScreenWatchdog } from './components/BlankScreenWatchdog.js';
-import { ExplorerTopBar } from './components/ExplorerTopBar.js';
+import { ExplorerTopBar, ShellSkipLinkContext, SkipToContentLink } from './components/ExplorerTopBar.js';
 import { lazyImport } from './components/lazyImport.js';
 import { ScrollMemory } from './components/ScrollMemory.js';
 import { AuthStatusBanner } from './components/wiki/AuthStatusBanner.js';
@@ -340,8 +340,9 @@ const RoutedAppShell: React.FC<{ siteTitle: string; baseUrl: string }> = ({ site
   }
 
   return (
-    <>
+    <ShellSkipLinkContext.Provider value={true}>
       <BlankScreenWatchdog />
+      <SkipToContentLink />
       <AuthStatusBanner />
       <AppErrorBoundary key={location.pathname} siteTitle={siteTitle} baseUrl={baseUrl}>
         <ScrollMemory />
@@ -351,7 +352,7 @@ const RoutedAppShell: React.FC<{ siteTitle: string; baseUrl: string }> = ({ site
       </AppErrorBoundary>
       <ShellOverlays />
       <PluginSlot name="appShell" className={'kinloom-app-shell-slot'} />
-    </>
+    </ShellSkipLinkContext.Provider>
   );
 };
 
