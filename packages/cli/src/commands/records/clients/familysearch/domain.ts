@@ -623,6 +623,14 @@ export function parseMemoryDownloadTarget(raw: string): ParsedMemoryDownloadTarg
     return { kind: 'das_apid', apid: trimmed.toUpperCase() };
   }
 
+  if (/^memory:/i.test(trimmed)) {
+    const stripped = trimmed.slice('memory:'.length).trim();
+    if (!stripped || /[/\\?#\s:]/.test(stripped) || stripped.includes('..')) {
+      throw invalidDownloadTargetError(raw);
+    }
+    return { kind: 'memory_id', memoryId: stripped };
+  }
+
   if (/[/\\?#\s]/.test(trimmed) || trimmed.includes('..')) {
     throw new FamilySearchError('INVALID_IDENTIFIER', `Invalid FamilySearch memory id '${raw}'.`, {
       exitCode: 2,
@@ -1583,6 +1591,7 @@ export function assertValidRecordsSearchParams(params: FsSearchParams): void {
   if (params.scope !== 'records') {
     return;
   }
+  resolveSearchFilmFilters(params);
   const trimmedQuery = params.query?.trim();
   if (!trimmedQuery) {
     return;
@@ -1644,11 +1653,10 @@ export function extractSourceMemoryId(raw: string | null | undefined): string | 
 }
 
 const SEARCH_DGS_RE = /^(?:dgs:)?(\d{1,9})$/i;
-const NINE_DIGIT_ZERO_PADDED_DGS_RE = /^0\d{8}$/;
 
 export interface ResolvedSearchFilmFilters {
   readonly filmNumber?: string | undefined;
-  readonly digitalFilmNumber?: string | undefined;
+  readonly requireFilm: boolean;
   readonly warnings: readonly string[];
 }
 
@@ -1676,28 +1684,30 @@ export function resolveSearchFilmFilters(
 ): ResolvedSearchFilmFilters {
   const rawFilm = params.filmNumber?.trim() || undefined;
   const normalizedDgs = normalizeSearchDgs(params.dgs);
-  const warnings: string[] = [];
 
-  if (rawFilm && NINE_DIGIT_ZERO_PADDED_DGS_RE.test(rawFilm)) {
-    if (!normalizedDgs) {
-      warnings.push(
-        `--film-number '${rawFilm}' looks like a 9-digit digital film (DGS) number; routed to q.digitalFilmNumber=${rawFilm} because q.filmNumber expects a legacy FHL microfilm number and ignores 9-digit DGS numbers. Use --dgs ${rawFilm} directly.`
+  if (rawFilm && normalizedDgs) {
+    const sameFilm =
+      rawFilm === normalizedDgs ||
+      (/^\d{1,9}$/.test(rawFilm) && normalizeDgsNumber(rawFilm) === normalizedDgs);
+    if (!sameFilm) {
+      throw new FamilySearchError(
+        'INVALID_ARGUMENT',
+        `Conflicting film filters: --film-number ('${rawFilm}') and --dgs ('${normalizedDgs}') both map to q.filmNumber on FamilySearch hr/v2/personas, which accepts only one film number per query.`,
+        { exitCode: 2 }
       );
-      return {
-        filmNumber: undefined,
-        digitalFilmNumber: rawFilm,
-        warnings,
-      };
     }
-    warnings.push(
-      `--film-number '${rawFilm}' looks like a 9-digit digital film (DGS) number; --film-number expects a legacy FHL microfilm number while --dgs filters by 9-digit DGS number.`
-    );
+    return {
+      filmNumber: normalizedDgs,
+      requireFilm: true,
+      warnings: [],
+    };
   }
 
+  const effectiveFilm = normalizedDgs ?? rawFilm;
   return {
-    filmNumber: rawFilm,
-    digitalFilmNumber: normalizedDgs,
-    warnings,
+    filmNumber: effectiveFilm,
+    requireFilm: effectiveFilm !== undefined,
+    warnings: [],
   };
 }
 
@@ -1729,8 +1739,12 @@ export function buildSearchQueryParams(params: FsSearchParams): URLSearchParams 
   setSearchFilterParam(qs, 'q.spouseGivenName', params.spouseGiven, relativesExact);
   setSearchFilterParam(qs, 'q.spouseSurname', params.spouseSurname, relativesExact);
   if (collectionId) qs.set('q.collectionId', collectionId);
-  if (filmFilters.filmNumber) qs.set('q.filmNumber', filmFilters.filmNumber);
-  if (filmFilters.digitalFilmNumber) qs.set('q.digitalFilmNumber', filmFilters.digitalFilmNumber);
+  if (filmFilters.filmNumber) {
+    qs.set('q.filmNumber', filmFilters.filmNumber);
+    if (params.scope === 'records' && filmFilters.requireFilm) {
+      qs.set('q.filmNumber.require', 'on');
+    }
+  }
   if (params.country?.trim()) qs.set('f.recordCountry', params.country.trim());
   if (params.exact || params.exactSurname || params.exactYear || params.exactPlace || params.exactRelatives) {
     qs.set('m.queryRequireDefault', 'on');
@@ -1803,9 +1817,6 @@ export function buildGedcomXSearchQuery(params: FsSearchParams): string {
   if (filmFilters.filmNumber) {
     clauses.push(`filmNumber:"${escapeGedcomXTerm(filmFilters.filmNumber)}"`);
   }
-  if (filmFilters.digitalFilmNumber) {
-    clauses.push(`digitalFilmNumber:"${escapeGedcomXTerm(filmFilters.digitalFilmNumber)}"`);
-  }
   if (params.country?.trim()) {
     clauses.push(`recordCountry:"${escapeGedcomXTerm(params.country)}"`);
   }
@@ -1858,8 +1869,12 @@ export function buildSearchWebUrl(env: FamilySearchEnv, params: FsSearchParams):
   setSearchFilterParam(qs, 'q.spouseGivenName', params.spouseGiven, relativesExact);
   setSearchFilterParam(qs, 'q.spouseSurname', params.spouseSurname, relativesExact);
   if (collectionId) qs.set('f.collectionId', collectionId);
-  if (filmFilters.filmNumber) qs.set('q.filmNumber', filmFilters.filmNumber);
-  if (filmFilters.digitalFilmNumber) qs.set('q.digitalFilmNumber', filmFilters.digitalFilmNumber);
+  if (filmFilters.filmNumber) {
+    qs.set('q.filmNumber', filmFilters.filmNumber);
+    if (params.scope === 'records' && filmFilters.requireFilm) {
+      qs.set('q.filmNumber.require', 'on');
+    }
+  }
   if (params.country?.trim()) qs.set('f.recordCountry', params.country.trim());
   if (params.exact || params.exactSurname || params.exactYear || params.exactPlace || params.exactRelatives) {
     qs.set('m.queryRequireDefault', 'on');
@@ -3341,6 +3356,10 @@ function extractCollectionIdFromSourceRefs(rawSources: unknown, mode: 'uri' | 'r
   return null;
 }
 
+function isCollectionFieldToken(token: string): boolean {
+  return token === 'collectionid' || token === 'fscollectionid' || token === 'collection';
+}
+
 function extractCollectionIdFromFields(rawFields: unknown): string | null {
   for (const field of readRecordArray(rawFields)) {
     const rawType = readNonEmptyString(field['type']);
@@ -3348,13 +3367,9 @@ function extractCollectionIdFromFields(rawFields: unknown): string | null {
     const values = readRecordArray(field['values']);
     const hasCollectionLabel = values.some((v) => {
       const label = readNonEmptyString(v['labelId']);
-      if (!label) {
-        return false;
-      }
-      const norm = normalizeFieldFilterToken(label);
-      return norm === 'collectionid' || norm === 'collection';
+      return label ? isCollectionFieldToken(normalizeFieldFilterToken(label)) : false;
     });
-    if (shortType !== 'collectionid' && shortType !== 'collection' && !hasCollectionLabel) {
+    if (!isCollectionFieldToken(shortType) && !hasCollectionLabel) {
       continue;
     }
     const text = extractFieldValueText(field);
@@ -3376,7 +3391,7 @@ function extractDirectCollectionProp(container: Record<string, unknown> | null |
   if (!container) {
     return null;
   }
-  for (const key of ['collectionId', 'collection_id', 'collection'] as const) {
+  for (const key of ['collectionId', 'collection_id', 'FS_COLLECTION_ID', 'collection'] as const) {
     const raw = container[key];
     if (typeof raw === 'number' && Number.isInteger(raw) && raw > 0) {
       return String(raw);
@@ -3404,6 +3419,8 @@ export function extractCollectionId(options: {
   readonly citation?: string | null | undefined;
 }): string | null {
   const { sourceDescs, entry, gedcomx, persons = [], citation } = options;
+  const entryMeta = readRecord(entry?.['meta']);
+  const gedcomxMeta = readRecord(gedcomx?.['meta']);
 
   // Pass 1: Explicit collection URIs take priority over local description IDs such as sd_c_1.
   for (const sd of sourceDescs) {
@@ -3436,14 +3453,33 @@ export function extractCollectionId(options: {
     }
   }
 
+  for (const container of [gedcomx, entry]) {
+    if (!container) {
+      continue;
+    }
+    for (const ident of extractAllIdentifierStrings(container)) {
+      const fromIdent = extractCollectionIdFromUri(ident);
+      if (fromIdent) {
+        return fromIdent;
+      }
+    }
+  }
+
   const fromContainerLinks =
-    extractCollectionIdFromLinks(gedcomx?.['links']) ?? extractCollectionIdFromLinks(entry?.['links']);
+    extractCollectionIdFromLinks(gedcomx?.['links']) ??
+    extractCollectionIdFromLinks(entry?.['links']) ??
+    extractCollectionIdFromLinks(gedcomxMeta?.['links']) ??
+    extractCollectionIdFromLinks(entryMeta?.['links']);
   if (fromContainerLinks) {
     return fromContainerLinks;
   }
 
-  // Pass 2: Explicit collectionId properties and GEDCOM X CollectionId fields.
-  const fromDirectProp = extractDirectCollectionProp(entry) ?? extractDirectCollectionProp(gedcomx);
+  // Pass 2: Explicit collectionId / FS_COLLECTION_ID properties and GEDCOM X fields.
+  const fromDirectProp =
+    extractDirectCollectionProp(entry) ??
+    extractDirectCollectionProp(entryMeta) ??
+    extractDirectCollectionProp(gedcomx) ??
+    extractDirectCollectionProp(gedcomxMeta);
   if (fromDirectProp) {
     return fromDirectProp;
   }
@@ -3452,6 +3488,10 @@ export function extractCollectionId(options: {
     return fromGedcomxFields;
   }
   for (const sd of sourceDescs) {
+    const fromSdProp = extractDirectCollectionProp(sd) ?? extractDirectCollectionProp(readRecord(sd['meta']));
+    if (fromSdProp) {
+      return fromSdProp;
+    }
     const fromSdFields = extractCollectionIdFromFields(sd['fields']);
     if (fromSdFields) {
       return fromSdFields;

@@ -338,9 +338,15 @@ const DOWNLOAD_OPTIONS: readonly OptionSpec[] = [
     key: 'out',
     kind: 'string',
     flags: ['--out', '-o'],
-    required: true,
     metavar: 'PATH',
-    help: 'Destination file path for the downloaded memory artifact or historical record scan.',
+    help: 'Destination file path for the downloaded memory artifact or historical record scan (--output is an alias).',
+  },
+  {
+    key: 'output',
+    kind: 'string',
+    flags: ['--output'],
+    metavar: 'PATH',
+    help: 'Alias for --out.',
   },
   {
     key: 'offset',
@@ -545,14 +551,14 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     kind: 'string',
     flags: ['--film-number'],
     metavar: 'FILM',
-    help: 'FHL microfilm number filter (q.filmNumber; for 9-digit digital film / DGS numbers such as 001122334, use --dgs instead).',
+    help: 'Film or DGS number hard filter (sends q.filmNumber and q.filmNumber.require=on on records search; works for both legacy FHL microfilm numbers and 9-digit DGS numbers).',
   },
   {
     key: 'dgs',
     kind: 'string',
     flags: ['--dgs'],
     metavar: 'DGS',
-    help: '9-digit digital film (DGS / Image Group Number) filter (normalized to 9 digits with leading zeros; sends q.digitalFilmNumber).',
+    help: '9-digit digital film (DGS / Image Group Number) hard filter (normalized to 9 digits with leading zeros; sends q.filmNumber and q.filmNumber.require=on).',
   },
   {
     key: 'country',
@@ -2176,7 +2182,7 @@ export async function runDownloadSubcommand(
           options: DOWNLOAD_OPTIONS,
           notes: [
             'Supported targets:',
-            '  Memory IDs (e.g. 123456789), /memories/memory/<ID> or /platform/memories/memories/<ID> URLs, memory ARKs (ark:/61903/3:2:* or bare 3:2:*), and allowlisted artifact URLs.',
+            '  Memory IDs (e.g. 123456789 or memory:123456789), /memories/memory/<ID> or /platform/memories/memories/<ID> URLs, memory ARKs (ark:/61903/3:2:* or bare 3:2:*), and allowlisted artifact URLs.',
             '  Viewable historical record image ARKs (ark:/61903/3:1:*, bare 3:1:*, or https://www.familysearch.org/ark:/61903/3:1:*), verified against FamilySearch accessControl rights; partner-restricted or non-downloadable scans fail cleanly with IMAGE_RESTRICTED or IMAGE_UNAVAILABLE.',
             '  DAS film frame locators (dgs:<DGS>.<FRAME> or dgs:<DGS>:<FRAME>, e.g. dgs:007621645.007621645_00143, dgs:7621645.143, or dgs:7621645:143) or DAS APIDs (TH-...) returned by `kinloom familysearch film`, verified against FamilySearch DAS node metadata and HTTP access controls.',
             '  Pass --offset <±N> (for example, --offset 1 for a facing ledger page or --offset -1 for the preceding page) with a 3:1 image ARK to resolve and download an adjacent frame on the same film.',
@@ -2187,6 +2193,19 @@ export async function runDownloadSubcommand(
     };
   }
 
+  const outFlag = getStringOption(parsed, 'out');
+  const outputAlias = getStringOption(parsed, 'output');
+  if (outFlag !== undefined && outputAlias !== undefined && outFlag !== outputAlias) {
+    throw new FamilySearchError(
+      'INVALID_ARGUMENT',
+      `Conflicting output paths: '--out' ('${outFlag}') and '--output' ('${outputAlias}') must match when both are provided.`,
+      { exitCode: 2 }
+    );
+  }
+  const outRaw = outFlag ?? outputAlias;
+  if (outRaw === undefined) {
+    throw new CliValidationError("Missing required option '--out'.");
+  }
   const target = (parsed.positionals[0] as string).trim();
   const parsedTarget = parseMemoryDownloadTarget(target);
   const offset = getNumberOption(parsed, 'offset');
@@ -2197,7 +2216,6 @@ export async function runDownloadSubcommand(
       { exitCode: 2 }
     );
   }
-  const outRaw = getStringOption(parsed, 'out') as string;
   const outputPath = resolveUserPathFromContext(outRaw, ctx);
   const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
   const cdpUrl = getStringOption(parsed, 'cdpUrl');
@@ -2362,7 +2380,7 @@ export async function runSearchSubcommand(
             '  --father-given (--father-given-name), --father-surname, --mother-given (--mother-given-name), --mother-surname, --spouse-given (--spouse-given-name), and --spouse-surname map to q.fatherGivenName, q.fatherSurname, q.motherGivenName, q.motherSurname, q.spouseGivenName, and q.spouseSurname.',
             '  --collection (f.collectionId in web_url, q.collectionId on API) and --country (f.recordCountry) hard-filter the corpus; inspect hit.collection_title to verify the matched collection. Partner-restricted collections may limit search hits even when direct record <ARK> lookup succeeds.',
             '  Some collections (for example, 1675357) omit 3:1 DigitalArtifact image_ark values from hr/v2/personas search hits; run `record <1:1:ARK>` to inspect the full record image_ark and film metadata.',
-            '  --film-number (q.filmNumber) targets legacy FHL microfilm numbers; --dgs (q.digitalFilmNumber, zero-padded to 9 digits) targets 9-digit digital film (DGS / Image Group) numbers. Passing a 9-digit zero-padded DGS (0XXXXXXXX) to --film-number auto-routes to q.digitalFilmNumber with a warning.',
+            '  --film-number and --dgs both map to q.filmNumber with q.filmNumber.require=on on records search (hr/v2/personas accepts both legacy FHL microfilm numbers and 9-digit DGS numbers on q.filmNumber and rejects q.digitalFilmNumber). --dgs normalizes 1-to-9-digit values with leading zeros.',
             '  Free-text --query is not supported alongside structured name fields on --scope records.',
           ],
         })
@@ -2466,7 +2484,12 @@ export async function runSearchSubcommand(
         ? [hit.birth_date, hit.birth_place]
         : [hit.event_type, hit.event_date, hit.event_place];
     const livingTag = hit.living === true ? '[LIVING]' : null;
-    const collectionTag = result.scope === 'records' && hit.collection_title ? hit.collection_title : null;
+    const collectionTag =
+      result.scope === 'records' && (hit.collection_id || hit.collection_title)
+        ? hit.collection_id && hit.collection_title
+          ? `${hit.collection_title} [col:${hit.collection_id}]`
+          : (hit.collection_title ?? `col:${hit.collection_id}`)
+        : null;
     const meta = [hit.lifespan, livingTag, ...primaryMeta, collectionTag, hit.ark]
       .filter(Boolean)
       .join(' | ');

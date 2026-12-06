@@ -16995,42 +16995,62 @@ describe('Between-Wave Pass #17: film 403 IMAGE_RESTRICTED, merged-PID dossier r
     expect(truncText).toContain('Warning [memories]: Memories list truncated at 2 of 5 items');
   });
 
-  it('supports search --dgs (q.digitalFilmNumber) and guards 9-digit zero-padded DGS passed to --film-number', async () => {
+  it('supports search --dgs via q.filmNumber + q.filmNumber.require=on and rejects conflicting --film-number + --dgs', async () => {
     expect(normalizeSearchDgs(undefined)).toBeUndefined();
     expect(normalizeSearchDgs('   ')).toBeUndefined();
     expect(normalizeSearchDgs('1122334')).toBe('001122334');
     expect(normalizeSearchDgs('dgs:001122334')).toBe('001122334');
     expect(() => normalizeSearchDgs('not-a-dgs')).toThrow(/Invalid --dgs value/);
 
-    const resolvedAutoRoute = resolveSearchFilmFilters({ filmNumber: '001122334' });
-    expect(resolvedAutoRoute).toEqual({
+    expect(resolveSearchFilmFilters({})).toEqual({
       filmNumber: undefined,
-      digitalFilmNumber: '001122334',
-      warnings: [
-        "--film-number '001122334' looks like a 9-digit digital film (DGS) number; routed to q.digitalFilmNumber=001122334 because q.filmNumber expects a legacy FHL microfilm number and ignores 9-digit DGS numbers. Use --dgs 001122334 directly.",
-      ],
+      requireFilm: false,
+      warnings: [],
     });
 
-    const resolvedBoth = resolveSearchFilmFilters({ filmNumber: '001122334', dgs: '2233445' });
-    expect(resolvedBoth.filmNumber).toBe('001122334');
-    expect(resolvedBoth.digitalFilmNumber).toBe('002233445');
-    expect(resolvedBoth.warnings).toHaveLength(1);
-    expect(resolvedBoth.warnings[0]).toContain('--film-number expects a legacy FHL microfilm number');
+    expect(resolveSearchFilmFilters({ filmNumber: '001122334' })).toEqual({
+      filmNumber: '001122334',
+      requireFilm: true,
+      warnings: [],
+    });
+
+    expect(resolveSearchFilmFilters({ dgs: '1122334' })).toEqual({
+      filmNumber: '001122334',
+      requireFilm: true,
+      warnings: [],
+    });
+
+    expect(resolveSearchFilmFilters({ filmNumber: '1122334', dgs: '001122334' })).toEqual({
+      filmNumber: '001122334',
+      requireFilm: true,
+      warnings: [],
+    });
+
+    expect(() => resolveSearchFilmFilters({ filmNumber: '001122334', dgs: '2233445' })).toThrow(
+      /Conflicting film filters/
+    );
 
     const dgsQs = buildSearchQueryParams({ scope: 'records', dgs: '1122334', limit: 5 });
-    expect(dgsQs.get('q.digitalFilmNumber')).toBe('001122334');
-    expect(dgsQs.has('q.filmNumber')).toBe(false);
+    expect(dgsQs.get('q.filmNumber')).toBe('001122334');
+    expect(dgsQs.get('q.filmNumber.require')).toBe('on');
+    expect(dgsQs.has('q.digitalFilmNumber')).toBe(false);
     expect(buildSearchWebUrl('production', { scope: 'records', dgs: '1122334', limit: 5 })).toContain(
-      'q.digitalFilmNumber=001122334'
+      'q.filmNumber=001122334&q.filmNumber.require=on'
     );
     expect(buildGedcomXSearchQuery({ scope: 'records', dgs: '1122334', limit: 5 })).toContain(
-      'digitalFilmNumber:"001122334"'
+      'filmNumber:"001122334"'
+    );
+    const treeFilmQs = buildSearchQueryParams({ scope: 'tree', filmNumber: '1412345', limit: 5 });
+    expect(treeFilmQs.get('q.filmNumber')).toBe('1412345');
+    expect(treeFilmQs.has('q.filmNumber.require')).toBe(false);
+    expect(buildSearchWebUrl('production', { scope: 'tree', filmNumber: '1412345', limit: 5 })).not.toContain(
+      'q.filmNumber.require'
     );
 
-    const tmpDir = makeTempDir('kinloom-fs-p18-search-dgs-');
+    const tmpDir = makeTempDir('kinloom-fs-p19-search-dgs-');
     const authEnv: NodeJS.ProcessEnv = {
       KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
-      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'tok-p18-dgs',
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'tok-p19-dgs',
     };
     const seenUrls: string[] = [];
     const fetchHandler = async (url: string): Promise<Response> => {
@@ -17041,7 +17061,6 @@ describe('Between-Wave Pass #17: film 403 IMAGE_RESTRICTED, merged-PID dossier r
       });
     };
 
-    // Explicit --dgs works standalone and sends q.digitalFilmNumber with zero warnings.
     const dgsCap = makeTestContext({ env: authEnv, fetchHandler });
     const dgsRes = await runFamilySearchCommand(
       ['search', '--scope', 'records', '--dgs', '1122334', '--json'],
@@ -17049,37 +17068,36 @@ describe('Between-Wave Pass #17: film 403 IMAGE_RESTRICTED, merged-PID dossier r
     );
     expect(dgsRes.exitCode, dgsCap.stderr.join('\n')).toBe(0);
     const dgsReqUrl = new URL(seenUrls[0]!);
-    expect(dgsReqUrl.searchParams.get('q.digitalFilmNumber')).toBe('001122334');
-    expect(dgsReqUrl.searchParams.has('q.filmNumber')).toBe(false);
+    expect(dgsReqUrl.searchParams.get('q.filmNumber')).toBe('001122334');
+    expect(dgsReqUrl.searchParams.get('q.filmNumber.require')).toBe('on');
+    expect(dgsReqUrl.searchParams.has('q.digitalFilmNumber')).toBe(false);
     expect(JSON.parse(dgsCap.stdout.join('\n'))).toMatchObject({
       ok: true,
       warnings: [],
     });
 
-    // Passing a 9-digit zero-padded DGS to --film-number auto-routes to q.digitalFilmNumber and warns in JSON + text.
-    const guardCap = makeTestContext({ env: authEnv, fetchHandler });
-    const guardRes = await runFamilySearchCommand(
+    const filmCap = makeTestContext({ env: authEnv, fetchHandler });
+    const filmRes = await runFamilySearchCommand(
       ['search', '--scope', 'records', '--film-number', '001122334', '--json'],
-      guardCap.ctx
+      filmCap.ctx
     );
-    expect(guardRes.exitCode, guardCap.stderr.join('\n')).toBe(0);
-    const guardReqUrl = new URL(seenUrls[1]!);
-    expect(guardReqUrl.searchParams.get('q.digitalFilmNumber')).toBe('001122334');
-    expect(guardReqUrl.searchParams.has('q.filmNumber')).toBe(false);
-    expect(JSON.parse(guardCap.stdout.join('\n'))).toMatchObject({
-      ok: true,
-      warnings: [expect.stringContaining('Use --dgs 001122334 directly.')],
+    expect(filmRes.exitCode, filmCap.stderr.join('\n')).toBe(0);
+    const filmReqUrl = new URL(seenUrls[1]!);
+    expect(filmReqUrl.searchParams.get('q.filmNumber')).toBe('001122334');
+    expect(filmReqUrl.searchParams.get('q.filmNumber.require')).toBe('on');
+    expect(filmReqUrl.searchParams.has('q.digitalFilmNumber')).toBe(false);
+
+    const conflictCap = makeTestContext({ env: { KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir } });
+    const conflictRes = await runFamilySearchCommand(
+      ['search', '--scope', 'records', '--film-number', '1412345', '--dgs', '001122334', '--json'],
+      conflictCap.ctx
+    );
+    expect(conflictRes.exitCode).toBe(2);
+    expect(JSON.parse(conflictCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'INVALID_ARGUMENT',
     });
 
-    const guardTextCap = makeTestContext({ env: authEnv, fetchHandler });
-    const guardTextRes = await runFamilySearchCommand(
-      ['search', '--scope', 'records', '--film-number', '001122334'],
-      guardTextCap.ctx
-    );
-    expect(guardTextRes.exitCode, guardTextCap.stderr.join('\n')).toBe(0);
-    expect(guardTextCap.stdout.join('\n')).toContain('Warning: --film-number');
-
-    // Invalid --dgs fails fast with exit 2 INVALID_ARGUMENT before auth/network.
     const badDgsCap = makeTestContext({ env: { KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir } });
     const badDgsRes = await runFamilySearchCommand(['search', '--dgs', 'ABC', '--json'], badDgsCap.ctx);
     expect(badDgsRes.exitCode).toBe(2);
@@ -17261,5 +17279,270 @@ describe('Between-Wave Pass #17: film 403 IMAGE_RESTRICTED, merged-PID dossier r
       image_number: 9,
       viewer_url: 'https://www.familysearch.org/ark:/61903/3:1:33SQ-SYNTH-F9',
     });
+  });
+
+  it('strips memory: prefix on download targets, rejects malformed memory: locally, and supports --output alias', async () => {
+    expect(parseMemoryDownloadTarget('memory:12345678')).toEqual({
+      kind: 'memory_id',
+      memoryId: '12345678',
+    });
+    expect(parseMemoryDownloadTarget('MEMORY:12345678')).toEqual({
+      kind: 'memory_id',
+      memoryId: '12345678',
+    });
+    for (const bad of ['memory:', 'memory:   ', 'memory:../secret', 'memory:123/456', 'memory:123:456']) {
+      let caught: unknown;
+      try {
+        parseMemoryDownloadTarget(bad);
+      } catch (err: unknown) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(FamilySearchError);
+      expect((caught as FamilySearchError).errorCode).toBe('INVALID_ARGUMENT');
+      expect((caught as FamilySearchError).exitCode).toBe(2);
+    }
+
+    const tmpDir = makeTempDir('kinloom-fs-p19-dl-');
+    const authEnv: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'tok-p19-dl',
+    };
+    const seenUrls: string[] = [];
+    const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
+    const fetchHandler = async (url: string): Promise<Response> => {
+      seenUrls.push(url);
+      if (url.endsWith('/platform/memories/memories/12345678')) {
+        return new Response(
+          JSON.stringify({
+            sourceDescriptions: [
+              {
+                about: 'https://sg30p0.familysearchcdn.org/service/memories/12345678.jpg',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (url === 'https://sg30p0.familysearchcdn.org/service/memories/12345678.jpg') {
+        return new Response(jpegBytes, { status: 200, headers: { 'content-type': 'image/jpeg' } });
+      }
+      return new Response('Bad Request', { status: 400 });
+    };
+
+    const memOutPath = path.join(tmpDir, 'mem-prefix.jpg');
+    const memCap = makeTestContext({ env: authEnv, fetchHandler });
+    const memRes = await runFamilySearchCommand(
+      ['download', 'memory:12345678', '--output', memOutPath, '--mode', 'oauth', '--json'],
+      memCap.ctx
+    );
+    expect(memRes.exitCode, memCap.stderr.join('\n')).toBe(0);
+    expect(seenUrls[0]).toBe('https://api.familysearch.org/platform/memories/memories/12345678');
+    expect(fs.readFileSync(memOutPath)).toEqual(jpegBytes);
+    expect(JSON.parse(memCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      output_path: memOutPath,
+      bytes: jpegBytes.length,
+    });
+
+    const samePath = path.join(tmpDir, 'same-both.jpg');
+    const sameCap = makeTestContext({ env: authEnv, fetchHandler });
+    const sameRes = await runFamilySearchCommand(
+      ['download', '12345678', '--out', samePath, '--output', samePath, '--mode', 'oauth', '--json'],
+      sameCap.ctx
+    );
+    expect(sameRes.exitCode, sameCap.stderr.join('\n')).toBe(0);
+    expect(fs.readFileSync(samePath)).toEqual(jpegBytes);
+
+    let unexpectedNetworkCalls = 0;
+    const failFetch = async (): Promise<Response> => {
+      unexpectedNetworkCalls += 1;
+      return new Response('Should not run', { status: 500 });
+    };
+
+    const badMemCap = makeTestContext({ env: authEnv, fetchHandler: failFetch });
+    const badMemRes = await runFamilySearchCommand(
+      ['download', 'memory:', '--out', path.join(tmpDir, 'never.jpg'), '--json'],
+      badMemCap.ctx
+    );
+    expect(badMemRes.exitCode).toBe(2);
+    expect(JSON.parse(badMemCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'INVALID_ARGUMENT',
+    });
+
+    const conflictOutCap = makeTestContext({ env: authEnv, fetchHandler: failFetch });
+    const conflictOutRes = await runFamilySearchCommand(
+      [
+        'download',
+        '12345678',
+        '--out',
+        path.join(tmpDir, 'a.jpg'),
+        '--output',
+        path.join(tmpDir, 'b.jpg'),
+        '--json',
+      ],
+      conflictOutCap.ctx
+    );
+    expect(conflictOutRes.exitCode).toBe(2);
+    expect(JSON.parse(conflictOutCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'INVALID_ARGUMENT',
+    });
+
+    const missingOutCap = makeTestContext({ env: authEnv, fetchHandler: failFetch });
+    const missingOutRes = await runFamilySearchCommand(['download', '12345678', '--json'], missingOutCap.ctx);
+    expect(missingOutRes.exitCode).toBe(2);
+    expect(JSON.parse(missingOutCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'INVALID_ARGUMENT',
+    });
+
+    expect(unexpectedNetworkCalls).toBe(0);
+  });
+
+  it('extracts collection_id from FS_COLLECTION_ID fields, meta, and identifiers on records search hits and renders it in text output', async () => {
+    const payload = {
+      results: 6,
+      entries: [
+        {
+          id: 'AAAA-111',
+          content: {
+            gedcomx: {
+              persons: [
+                {
+                  id: 'p1',
+                  principal: true,
+                  names: [{ nameForms: [{ fullText: 'Sidney Jones' }] }],
+                  fields: [
+                    {
+                      type: 'http://familysearch.org/types/fields/FS_COLLECTION_ID',
+                      values: [{ text: '1110001' }],
+                    },
+                  ],
+                },
+              ],
+              sourceDescriptions: [
+                {
+                  id: 'sd_1',
+                  resourceType: 'http://gedcomx.org/Collection',
+                  titles: [{ value: 'Synthetic Census Collection' }],
+                },
+              ],
+            },
+          },
+        },
+        {
+          id: 'AAAA-222',
+          meta: { FS_COLLECTION_ID: '2220002' },
+          content: {
+            gedcomx: {
+              persons: [{ id: 'p2', principal: true, names: [{ nameForms: [{ fullText: 'Zhang Wei' }] }] }],
+              sourceDescriptions: [],
+            },
+          },
+        },
+        {
+          id: 'AAAA-333',
+          identifiers: {
+            'http://gedcomx.org/Primary': ['https://www.familysearch.org/collection/3330003'],
+          },
+          content: {
+            gedcomx: {
+              persons: [{ id: 'p3', principal: true, names: [{ nameForms: [{ fullText: 'Alex Garcia' }] }] }],
+              sourceDescriptions: [],
+            },
+          },
+        },
+        {
+          id: 'AAAA-444',
+          content: {
+            gedcomx: {
+              persons: [{ id: 'p4', principal: true, names: [{ nameForms: [{ fullText: 'Morgan Lee' }] }] }],
+              sourceDescriptions: [
+                {
+                  id: 'sd_4',
+                  meta: { collectionId: 4440004 },
+                  titles: [{ value: 'Synthetic Vital Collection' }],
+                },
+              ],
+            },
+          },
+        },
+        {
+          id: 'AAAA-555',
+          content: {
+            gedcomx: {
+              persons: [
+                {
+                  id: 'p5',
+                  principal: true,
+                  names: [{ nameForms: [{ fullText: 'Jordan Patel' }] }],
+                  fields: [
+                    {
+                      type: 'http://familysearch.org/types/fields/Other',
+                      values: [{ labelId: 'FS_COLLECTION_ID', text: '5550005' }],
+                    },
+                  ],
+                },
+              ],
+              sourceDescriptions: [],
+            },
+          },
+        },
+        {
+          id: 'AAAA-666',
+          content: {
+            gedcomx: {
+              persons: [{ id: 'p6', principal: true, names: [{ nameForms: [{ fullText: 'Taylor Kim' }] }] }],
+              sourceDescriptions: [
+                {
+                  id: 'sd_6',
+                  resourceType: 'http://gedcomx.org/Collection',
+                  titles: [{ value: 'Unnumbered Collection' }],
+                },
+              ],
+            },
+          },
+        },
+      ],
+    };
+
+    const normalized = normalizeSearchResponse(
+      payload,
+      { scope: 'records', surname: 'Jones', limit: 10 },
+      'production',
+      'browser'
+    );
+    expect(normalized.hits.map((h) => h.collection_id)).toEqual([
+      '1110001',
+      '2220002',
+      '3330003',
+      '4440004',
+      '5550005',
+      null,
+    ]);
+
+    const tmpDir = makeTempDir('kinloom-fs-p19-colid-');
+    const authEnv: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'tok-p19-colid',
+    };
+    const textCap = makeTestContext({
+      env: authEnv,
+      fetchHandler: async () =>
+        new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+    });
+    const textRes = await runFamilySearchCommand(
+      ['search', '--scope', 'records', '--surname', 'Jones'],
+      textCap.ctx
+    );
+    expect(textRes.exitCode, textCap.stderr.join('\n')).toBe(0);
+    const outText = textCap.stdout.join('\n');
+    expect(outText).toContain('Synthetic Census Collection [col:1110001]');
+    expect(outText).toContain('col:2220002');
+    expect(outText).toContain('Unnumbered Collection');
   });
 });
