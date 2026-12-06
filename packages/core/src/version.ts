@@ -1,1 +1,1 @@
-export const KINLOOM_CORE_VERSION = '0.122.7';
+export const KINLOOM_CORE_VERSION = '0.122.8';
