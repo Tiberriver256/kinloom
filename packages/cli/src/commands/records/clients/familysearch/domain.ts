@@ -58,7 +58,12 @@ const IMAGE_ARK_RE = /(ark:\/61903\/3:1:[A-Za-z0-9._-]+)/;
 const TREE_PERSON_URL_PID_RE =
   /\/(?:platform\/tree\/persons|service\/tree\/tree-data\/v\d+\/person|tree\/person\/(?:details|vitals|sources|memories|collaborate))\/([A-Za-z0-9]{4}-[A-Za-z0-9]{3})(?:\/|$|\?)/i;
 const SENSITIVE_FIELD_RE = /ssn|social[_\s-]*security|soc[_\s-]*sec|ss[_\s-]*(?:num|no|nbr|id)/i;
+const EXT_ID_FIELD_RE = /(?:^|[^a-z0-9])ext(?:ernal)?[_\s-]*id(?:$|[^a-z0-9])/i;
 const SSN_VALUE_RE = /^(?:\d{3}[-\s]\d{2}[-\s]\d{4}|\d{9})$/;
+const NUMIDENT_SSN_VALUE_RE = /^NUMIDENT\s*:\s*\d{3}-?\d{2}-?\d{4}$/i;
+const EMBEDDED_NUMIDENT_SSN_RE = /\bNUMIDENT\s*:\s*\d{3}-?\d{2}-?\d{4}\b/gi;
+const EMBEDDED_DASHED_SSN_RE = /(?<![\d-])\d{3}-\d{2}-\d{4}(?![\d-])/g;
+const NUMIDENT_COLLECTION_ID = '5000016';
 const FORBIDDEN_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const YEAR_ONLY_DATE_RE = /^\d{4}$/;
 const PLAUSIBLE_NAME_DISALLOWED_RE = /[\d:=/?*<>()[\]{}"\\]/;
@@ -457,6 +462,7 @@ export interface DasFrameIdentity {
 
 const DAS_APID_RE = /^TH-\d+-\d+-\d+-\d+$/i;
 const DAS_FRAME_LOCATOR_RE = /^dgs:(\d{1,12})[.:]([A-Za-z0-9][A-Za-z0-9._-]*)$/i;
+const BARE_DGS_PREFIX_RE = /^dgs:(\d{1,12})$/i;
 const DGS_BARE_RE = /^(?:dgs:(\d{1,12})|(\d{5,12}))$/i;
 const BARE_DOWNLOAD_ARK_RE = /^(3:[12]:[A-Za-z0-9._-]+)$/;
 const BARE_IMAGE_ARK_RE = /^(3:1:[A-Za-z0-9._-]+)$/;
@@ -556,7 +562,44 @@ function classifyArkDownloadTarget(rawArk: string): ParsedMemoryDownloadTarget {
 function invalidDownloadTargetError(raw: string): FamilySearchError {
   return new FamilySearchError(
     'INVALID_ARGUMENT',
-    `Invalid FamilySearch download target '${raw}'. Expected a DGS frame locator (for example, dgs:005157315.742 or dgs:005157315:742), a record image or memory ARK (for example, ark:/61903/3:1:... or 3:1:...), a DAS APID (TH-...), a memory ID, or a FamilySearch URL.`,
+    `Invalid FamilySearch download target '${raw}'. Expected a DGS frame locator (for example, dgs:005157315.742, dgs:005157315:742, or dgs:005157315 --image 742), a record image or memory ARK (for example, ark:/61903/3:1:... or 3:1:...), a DAS APID (TH-...), a memory ID, or a FamilySearch URL.`,
+    { exitCode: 2 }
+  );
+}
+
+export function resolveDownloadTargetWithImage(
+  rawTarget: string,
+  image?: number
+): { readonly target: string; readonly parsed: ParsedMemoryDownloadTarget } {
+  const trimmed = rawTarget.trim();
+  if (image === undefined) {
+    return { target: trimmed, parsed: parseMemoryDownloadTarget(trimmed) };
+  }
+  if (!Number.isInteger(image) || image < 1) {
+    throw new FamilySearchError(
+      'INVALID_ARGUMENT',
+      `Invalid '--image' value '${String(image)}'. Expected a positive 1-based integer frame index.`,
+      { exitCode: 2 }
+    );
+  }
+  const bareDgsMatch = BARE_DGS_PREFIX_RE.exec(trimmed);
+  if (bareDgsMatch?.[1]) {
+    const resolvedTarget = `dgs:${normalizeDgsNumber(bareDgsMatch[1])}:${image}`;
+    return { target: resolvedTarget, parsed: parseMemoryDownloadTarget(resolvedTarget) };
+  }
+  if (DAS_FRAME_LOCATOR_RE.test(trimmed)) {
+    throw new FamilySearchError(
+      'INVALID_ARGUMENT',
+      `Cannot combine '--image' with target '${rawTarget}' because it already specifies a film frame. Pass either 'dgs:<DGS> --image <N>' or 'dgs:<DGS>:<N>'.`,
+      { exitCode: 2 }
+    );
+  }
+  if (/^dgs:/i.test(trimmed)) {
+    throw invalidDownloadTargetError(rawTarget);
+  }
+  throw new FamilySearchError(
+    'INVALID_ARGUMENT',
+    `Option '--image' is only supported for bare DGS targets (for example, 'dgs:001122334 --image 5').`,
     { exitCode: 2 }
   );
 }
@@ -1543,7 +1586,8 @@ function setSearchFilterParam(
   qs: URLSearchParams,
   key: string,
   value: string | undefined,
-  exact?: boolean
+  exact?: boolean,
+  require?: boolean
 ): void {
   const trimmed = value?.trim();
   if (!trimmed) {
@@ -1553,13 +1597,17 @@ function setSearchFilterParam(
   if (exact) {
     qs.set(`${key}.exact`, 'on');
   }
+  if (require) {
+    qs.set(`${key}.require`, 'on');
+  }
 }
 
 function appendYearRangeParams(
   qs: URLSearchParams,
   prefix: string,
   rawYear: string | undefined,
-  exact?: boolean
+  exact?: boolean,
+  require?: boolean
 ): void {
   const trimmed = rawYear?.trim();
   if (!trimmed) {
@@ -1572,7 +1620,42 @@ function appendYearRangeParams(
     if (exact) {
       qs.set(`${prefix}.exact`, 'on');
     }
+    if (require) {
+      qs.set(`${prefix}.require`, 'on');
+    }
   }
+}
+
+function hasParentSearchFilter(params: FsSearchParams): boolean {
+  return Boolean(
+    params.fatherGiven?.trim() ||
+      params.fatherSurname?.trim() ||
+      params.motherGiven?.trim() ||
+      params.motherSurname?.trim()
+  );
+}
+
+function shouldDowngradeNumidentParentExact(
+  params: FsSearchParams,
+  collectionId: string | undefined
+): boolean {
+  return (
+    params.scope === 'records' &&
+    collectionId === NUMIDENT_COLLECTION_ID &&
+    Boolean(params.exact || params.exactRelatives) &&
+    hasParentSearchFilter(params)
+  );
+}
+
+function collectSearchWarnings(params: FsSearchParams): readonly string[] {
+  const warnings = [...resolveSearchFilmFilters(params).warnings];
+  const collectionId = validateCollectionId(params.collection);
+  if (shouldDowngradeNumidentParentExact(params, collectionId)) {
+    warnings.push(
+      'Collection 5000016 (NUMIDENT) indexes parents without gender, so q.father*.exact=on and q.mother*.exact=on return 0 hits on hr/v2/personas. Applied .require=on on parent name filters instead; verify mother vs father roles client-side.'
+    );
+  }
+  return warnings;
 }
 
 export function isPlausiblePersonalNameQuery(raw: string): boolean {
@@ -1718,30 +1801,35 @@ export function buildSearchQueryParams(params: FsSearchParams): URLSearchParams 
   const qs = new URLSearchParams();
   const { given, surname } = resolveEffectiveSearchFields(params);
   const anyPlace = resolveAnyPlace(params);
+  const isRecords = params.scope === 'records';
 
   const surnameExact = Boolean(params.exact || params.exactSurname);
   const yearExact = Boolean(params.exact || params.exactYear);
   const placeExact = Boolean(params.exact || params.exactPlace);
   const relativesExact = Boolean(params.exact || params.exactRelatives);
+  const downgradeNumidentParentExact = shouldDowngradeNumidentParentExact(params, collectionId);
+  const parentExact = relativesExact && !downgradeNumidentParentExact;
+  const parentRequire = downgradeNumidentParentExact;
+
   setSearchFilterParam(qs, 'q.givenName', given, params.exact);
   setSearchFilterParam(qs, 'q.surname', surname, surnameExact);
   setSearchFilterParam(qs, 'q.anyPlace', anyPlace, placeExact);
-  appendYearRangeParams(qs, 'q.anyDate', params.eventYear, yearExact);
+  appendYearRangeParams(qs, 'q.anyDate', params.eventYear, yearExact, isRecords);
   setSearchFilterParam(qs, 'q.residenceLikePlace', params.residencePlace, placeExact);
   setSearchFilterParam(qs, 'q.birthLikePlace', params.birthPlace, placeExact);
   appendYearRangeParams(qs, 'q.birthLikeDate', params.birthYear, yearExact);
   setSearchFilterParam(qs, 'q.deathLikePlace', params.deathPlace, placeExact);
   appendYearRangeParams(qs, 'q.deathLikeDate', params.deathYear, yearExact);
-  setSearchFilterParam(qs, 'q.fatherGivenName', params.fatherGiven, relativesExact);
-  setSearchFilterParam(qs, 'q.fatherSurname', params.fatherSurname, relativesExact);
-  setSearchFilterParam(qs, 'q.motherGivenName', params.motherGiven, relativesExact);
-  setSearchFilterParam(qs, 'q.motherSurname', params.motherSurname, relativesExact);
+  setSearchFilterParam(qs, 'q.fatherGivenName', params.fatherGiven, parentExact, parentRequire);
+  setSearchFilterParam(qs, 'q.fatherSurname', params.fatherSurname, parentExact, parentRequire);
+  setSearchFilterParam(qs, 'q.motherGivenName', params.motherGiven, parentExact, parentRequire);
+  setSearchFilterParam(qs, 'q.motherSurname', params.motherSurname, parentExact, parentRequire);
   setSearchFilterParam(qs, 'q.spouseGivenName', params.spouseGiven, relativesExact);
   setSearchFilterParam(qs, 'q.spouseSurname', params.spouseSurname, relativesExact);
   if (collectionId) qs.set('q.collectionId', collectionId);
   if (filmFilters.filmNumber) {
     qs.set('q.filmNumber', filmFilters.filmNumber);
-    if (params.scope === 'records' && filmFilters.requireFilm) {
+    if (isRecords && filmFilters.requireFilm) {
       qs.set('q.filmNumber.require', 'on');
     }
   }
@@ -1846,6 +1934,7 @@ export function buildSearchWebUrl(env: FamilySearchEnv, params: FsSearchParams):
   const collectionId = validateCollectionId(params.collection);
   const filmFilters = resolveSearchFilmFilters(params);
   const pathSegment = params.scope === 'tree' ? 'tree' : 'record';
+  const isRecords = params.scope === 'records';
   const qs = new URLSearchParams();
   const { given, surname, residualQuery } = resolveEffectiveSearchFields(params);
   const anyPlace = resolveAnyPlace(params);
@@ -1853,25 +1942,29 @@ export function buildSearchWebUrl(env: FamilySearchEnv, params: FsSearchParams):
   const yearExact = Boolean(params.exact || params.exactYear);
   const placeExact = Boolean(params.exact || params.exactPlace);
   const relativesExact = Boolean(params.exact || params.exactRelatives);
+  const downgradeNumidentParentExact = shouldDowngradeNumidentParentExact(params, collectionId);
+  const parentExact = relativesExact && !downgradeNumidentParentExact;
+  const parentRequire = downgradeNumidentParentExact;
+
   setSearchFilterParam(qs, 'q.givenName', given, params.exact);
   setSearchFilterParam(qs, 'q.surname', surname, surnameExact);
   setSearchFilterParam(qs, 'q.anyPlace', anyPlace, placeExact);
-  appendYearRangeParams(qs, 'q.anyDate', params.eventYear, yearExact);
+  appendYearRangeParams(qs, 'q.anyDate', params.eventYear, yearExact, isRecords);
   setSearchFilterParam(qs, 'q.residenceLikePlace', params.residencePlace, placeExact);
   setSearchFilterParam(qs, 'q.birthLikePlace', params.birthPlace, placeExact);
   appendYearRangeParams(qs, 'q.birthLikeDate', params.birthYear, yearExact);
   setSearchFilterParam(qs, 'q.deathLikePlace', params.deathPlace, placeExact);
   appendYearRangeParams(qs, 'q.deathLikeDate', params.deathYear, yearExact);
-  setSearchFilterParam(qs, 'q.fatherGivenName', params.fatherGiven, relativesExact);
-  setSearchFilterParam(qs, 'q.fatherSurname', params.fatherSurname, relativesExact);
-  setSearchFilterParam(qs, 'q.motherGivenName', params.motherGiven, relativesExact);
-  setSearchFilterParam(qs, 'q.motherSurname', params.motherSurname, relativesExact);
+  setSearchFilterParam(qs, 'q.fatherGivenName', params.fatherGiven, parentExact, parentRequire);
+  setSearchFilterParam(qs, 'q.fatherSurname', params.fatherSurname, parentExact, parentRequire);
+  setSearchFilterParam(qs, 'q.motherGivenName', params.motherGiven, parentExact, parentRequire);
+  setSearchFilterParam(qs, 'q.motherSurname', params.motherSurname, parentExact, parentRequire);
   setSearchFilterParam(qs, 'q.spouseGivenName', params.spouseGiven, relativesExact);
   setSearchFilterParam(qs, 'q.spouseSurname', params.spouseSurname, relativesExact);
   if (collectionId) qs.set('f.collectionId', collectionId);
   if (filmFilters.filmNumber) {
     qs.set('q.filmNumber', filmFilters.filmNumber);
-    if (params.scope === 'records' && filmFilters.requireFilm) {
+    if (isRecords && filmFilters.requireFilm) {
       qs.set('q.filmNumber.require', 'on');
     }
   }
@@ -2125,20 +2218,62 @@ function isDisallowedIndexedFieldKey(raw: string): boolean {
 }
 
 function isSensitiveSsnValue(raw: string): boolean {
-  return SSN_VALUE_RE.test(raw.trim());
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return false;
+  }
+  if (SSN_VALUE_RE.test(trimmed) || NUMIDENT_SSN_VALUE_RE.test(trimmed)) {
+    return true;
+  }
+  const parts = trimmed
+    .split(';')
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+  return (
+    parts.length > 1 && parts.every((part) => SSN_VALUE_RE.test(part) || NUMIDENT_SSN_VALUE_RE.test(part))
+  );
+}
+
+function containsEmbeddedSsn(raw: string): boolean {
+  EMBEDDED_NUMIDENT_SSN_RE.lastIndex = 0;
+  if (EMBEDDED_NUMIDENT_SSN_RE.test(raw)) {
+    return true;
+  }
+  EMBEDDED_DASHED_SSN_RE.lastIndex = 0;
+  return EMBEDDED_DASHED_SSN_RE.test(raw);
+}
+
+export function scrubSsnText(raw: string): string {
+  return raw.replace(EMBEDDED_NUMIDENT_SSN_RE, '[REDACTED]').replace(EMBEDDED_DASHED_SSN_RE, '[REDACTED]');
+}
+
+function scrubNullableSsnText(raw: string | null): string | null {
+  return raw === null ? null : scrubSsnText(raw);
+}
+
+function shouldStripIndexedField(key: string, text: string): boolean {
+  if (isSensitiveSsnValue(text)) {
+    return true;
+  }
+  return EXT_ID_FIELD_RE.test(key) && containsEmbeddedSsn(text);
 }
 
 function appendIndexedFieldEntry(out: Record<string, string>, key: string, text: string): void {
-  if (FORBIDDEN_OBJECT_KEYS.has(key) || isDisallowedIndexedFieldKey(key) || isSensitiveSsnValue(text)) {
+  if (
+    FORBIDDEN_OBJECT_KEYS.has(key) ||
+    isDisallowedIndexedFieldKey(key) ||
+    shouldStripIndexedField(key, text)
+  ) {
     return;
   }
+  const safeText = scrubSsnText(text);
   const existing = Object.hasOwn(out, key) ? out[key] : undefined;
   if (!existing) {
-    out[key] = text;
+    out[key] = safeText;
     return;
   }
   const existingParts = existing.split('; ').map((part) => part.toLowerCase());
-  const newParts = text.split('; ').filter((part) => !existingParts.includes(part.toLowerCase()));
+  const newParts = safeText.split('; ').filter((part) => !existingParts.includes(part.toLowerCase()));
   if (newParts.length > 0) {
     out[key] = `${existing}; ${newParts.join('; ')}`;
   }
@@ -2191,11 +2326,11 @@ function parseExtDataEntries(field: Record<string, unknown>): Record<string, str
           : typeof rawVal === 'number' && Number.isFinite(rawVal)
             ? String(rawVal)
             : null;
-      if (!text || isSensitiveSsnValue(text)) {
+      if (!text || shouldStripIndexedField(key, text)) {
         continue;
       }
       if (!Object.hasOwn(entries, key)) {
-        entries[key] = text;
+        entries[key] = scrubSsnText(text);
       }
     }
   }
@@ -2347,6 +2482,10 @@ function extractFacts(container: Record<string, unknown>): FsFactSummary[] {
   const facts: FsFactSummary[] = [];
   for (const rawFact of readRecordArray(container['facts'])) {
     const rawType = readNonEmptyString(rawFact['type']) ?? 'Fact';
+    const shortType = shortFactType(rawType);
+    if (SENSITIVE_FIELD_RE.test(rawType) || SENSITIVE_FIELD_RE.test(shortType)) {
+      continue;
+    }
     const dateObj = readRecord(rawFact['date']);
     const placeObj = readRecord(rawFact['place']);
     const date = dateObj
@@ -2358,8 +2497,13 @@ function extractFacts(container: Record<string, unknown>): FsFactSummary[] {
       ? (readNonEmptyString(placeObj['original']) ?? extractFirstFieldText(placeObj['fields'], 'Place'))
       : null;
     const place = normalizePlaceText(rawPlace);
-    const value = readNonEmptyString(rawFact['value']);
-    facts.push({ type: shortFactType(rawType), date, place, value });
+    const rawValue = readNonEmptyString(rawFact['value']);
+    const valueIsSensitive = rawValue !== null && isSensitiveSsnValue(rawValue);
+    const value = valueIsSensitive ? null : scrubNullableSsnText(rawValue);
+    if (valueIsSensitive && date === null && place === null) {
+      continue;
+    }
+    facts.push({ type: shortType, date, place, value });
   }
   return facts;
 }
@@ -2922,12 +3066,12 @@ export function normalizeSourcesResponse(
 
     rawItems.push({
       id,
-      title,
-      citation,
+      title: scrubSsnText(title),
+      citation: scrubNullableSsnText(citation),
       url: resolvedUrl,
       ark,
       memory_id: memoryId,
-      notes,
+      notes: notes.map((note) => scrubSsnText(note)),
       modified,
     });
   }
@@ -3295,13 +3439,13 @@ function extractAllIdentifierStrings(container: Record<string, unknown>): string
   for (const raw of Object.values(identifiers)) {
     if (typeof raw === 'string') {
       const cleaned = readNonEmptyString(raw);
-      if (cleaned) {
+      if (cleaned && !isSensitiveSsnValue(cleaned) && !containsEmbeddedSsn(cleaned)) {
         out.push(cleaned);
       }
     } else if (Array.isArray(raw)) {
       for (const item of raw) {
         const cleaned = readNonEmptyString(item);
-        if (cleaned) {
+        if (cleaned && !isSensitiveSsnValue(cleaned) && !containsEmbeddedSsn(cleaned)) {
           out.push(cleaned);
         }
       }
@@ -4141,15 +4285,19 @@ export function normalizeSearchResponse(
     const imageArk =
       params.scope === 'records' ? extractSearchHitImageArk({ sourceDescs, entry, gedcomx }) : null;
 
+    const safeTitle = scrubNullableSsnText(title);
+    const safeCitation = scrubNullableSsnText(citation);
+    const safeSnippet = scrubNullableSsnText(snippet);
+
     hits.push({
       id: entryId,
       pid: treePid,
       living,
-      title,
-      citation,
+      title: safeTitle,
+      citation: safeCitation,
       score,
       confidence,
-      name: resolvedPrimaryName ?? title ?? '(untitled hit)',
+      name: resolvedPrimaryName ?? safeTitle ?? '(untitled hit)',
       lifespan,
       parents: searchRelatives.parents,
       spouses: searchRelatives.spouses,
@@ -4167,7 +4315,7 @@ export function normalizeSearchResponse(
       ark: canonicalArk,
       image_ark: imageArk,
       url: resolvedUrl,
-      snippet,
+      snippet: safeSnippet,
     });
   }
 
@@ -4177,7 +4325,7 @@ export function normalizeSearchResponse(
     query_summary: buildGedcomXSearchQuery(params),
     total,
     hits,
-    warnings: resolveSearchFilmFilters(params).warnings,
+    warnings: collectSearchWarnings(params),
     web_url: buildSearchWebUrl(env, params),
     transport,
   };
@@ -4943,13 +5091,13 @@ export function normalizeRecordResponse(
     ok: true,
     ark,
     record_ark: recordArk,
-    title: resolvedTitle ?? ark,
+    title: scrubNullableSsnText(resolvedTitle) ?? ark,
     collection_id: collectionId,
     collection_title: collectionTitle,
     event_type: primaryEvent.event_type,
     event_date: primaryEvent.event_date,
     event_place: primaryEvent.event_place,
-    citation,
+    citation: scrubNullableSsnText(citation),
     principal,
     queried_person: queriedPerson,
     persons,
@@ -5987,12 +6135,12 @@ export function normalizeServiceSourcesResponse(
     const title = resolveSourceTitle(rawTitle, citation, ark, resolvedUrl, memoryId);
     normalizedItems.push({
       id,
-      title,
-      citation,
+      title: scrubSsnText(title),
+      citation: scrubNullableSsnText(citation),
       url: resolvedUrl,
       ark,
       memory_id: memoryId,
-      notes,
+      notes: notes.map((note) => scrubSsnText(note)),
       modified,
     });
   }

@@ -192,6 +192,25 @@ export interface FsPersonResult {
   readonly transport: FamilySearchAuthMode;
 }
 
+export type FsPersonBatchItem =
+  | { readonly target: string; readonly pid: string; readonly ok: true; readonly result: FsPersonResult }
+  | {
+      readonly target: string;
+      readonly pid: string;
+      readonly ok: false;
+      readonly error_code: FamilySearchErrorCode | 'UNKNOWN_ERROR';
+      readonly message: string;
+    };
+
+export interface FsPersonBatchResult {
+  readonly ok: boolean;
+  readonly batch: true;
+  readonly requested: number;
+  readonly succeeded: number;
+  readonly failed: number;
+  readonly results: readonly FsPersonBatchItem[];
+}
+
 export interface FsSourceItem {
   readonly id: string;
   readonly title: string;

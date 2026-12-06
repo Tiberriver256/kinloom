@@ -97,11 +97,13 @@ import {
   resolveCdpEndpoint,
   resolveConfigDir,
   resolveDasNodeDownload,
+  resolveDownloadTargetWithImage,
   resolveFamilySearchEnv,
   resolveRecordImageDownload,
   resolveSearchFilmFilters,
   runFamilySearchCommand,
   saveSession,
+  scrubSsnText,
   splitCombinedName,
   startLoopbackCallbackServer,
   stripHtmlTags,
@@ -17544,5 +17546,668 @@ describe('Between-Wave Pass #17: film 403 IMAGE_RESTRICTED, merged-PID dossier r
     expect(outText).toContain('Synthetic Census Collection [col:1110001]');
     expect(outText).toContain('col:2220002');
     expect(outText).toContain('Unnumbered Collection');
+  });
+
+  it('Pass #20: scrubs NUMIDENT:<SSN> in record_fields.ExtId and embedded SSNs across record, search, and sources while preserving DGS/film metadata', () => {
+    expect(scrubSsnText('')).toBe('');
+    expect(scrubSsnText('NUMIDENT:123456789')).toBe('[REDACTED]');
+    expect(scrubSsnText('NUMIDENT: 123-45-6789')).toBe('[REDACTED]');
+    expect(scrubSsnText('Ref 123-45-6789 on roll 001122334')).toBe('Ref [REDACTED] on roll 001122334');
+    expect(scrubSsnText('APID TH-123-45-6789-01 stays intact')).toBe('APID TH-123-45-6789-01 stays intact');
+
+    const numidentPayload = {
+      description: '#sd_p1',
+      sourceDescriptions: [
+        {
+          id: 'sd_p1',
+          about: '#p1',
+          titles: [{ value: 'Sidney Jones (NUMIDENT:123456789), "United States, NUMIDENT"' }],
+          citations: [{ value: '"United States, NUMIDENT", Entry for Sidney Jones, 123-45-6789.' }],
+          identifiers: {
+            'http://gedcomx.org/Persistent': [
+              'https://www.familysearch.org/ark:/61903/1:1:AAAA-111',
+              'NUMIDENT:123456789',
+            ],
+            'http://familysearch.org/v1/External': '123-45-6789',
+          },
+        },
+        {
+          id: 'sd_r1',
+          resourceType: 'http://gedcomx.org/Record',
+          about: 'https://www.familysearch.org/ark:/61903/1:2:BBBB-222',
+          fields: [
+            {
+              type: 'http://familysearch.org/types/fields/DigitalFilmNbr',
+              values: [{ labelId: 'FS_DIGITAL_FILM_NBR', text: '001122334' }],
+            },
+            {
+              type: 'http://familysearch.org/types/fields/ExtId',
+              values: [{ labelId: 'EXT_ID', text: 'NUMIDENT:123456789' }],
+            },
+          ],
+        },
+      ],
+      persons: [
+        {
+          id: 'p1',
+          principal: true,
+          names: [{ nameForms: [{ fullText: 'Sidney Jones' }] }],
+          facts: [
+            {
+              type: 'http://gedcomx.org/SocialSecurityNumber',
+              value: '123-45-6789',
+            },
+            {
+              type: 'http://gedcomx.org/Other',
+              value: 'NUMIDENT:123456789',
+            },
+            {
+              type: 'http://gedcomx.org/Residence',
+              date: { original: '1965' },
+              place: { original: 'Springfield, Illinois' },
+              value: 'NUMIDENT:123456789',
+            },
+            {
+              type: 'http://gedcomx.org/Occupation',
+              value: 'Clerk ref 123-45-6789',
+            },
+          ],
+          fields: [
+            {
+              type: 'http://familysearch.org/types/fields/ExternalId',
+              values: [{ text: 'prefix NUMIDENT: 123-45-6789' }],
+            },
+            {
+              type: 'http://familysearch.org/types/fields/SafeExtId',
+              values: [{ labelId: 'ExtId', text: 'CERT-1940-0012' }],
+            },
+            {
+              type: 'http://familysearch.org/types/fields/Notes',
+              values: [{ text: 'Filed under NUMIDENT:123456789; ref 123-45-6789' }],
+            },
+          ],
+        },
+      ],
+      fields: [
+        {
+          type: 'http://familysearch.org/types/fields/ExtId',
+          values: [{ labelId: 'EXT_ID', text: 'NUMIDENT:123456789' }],
+        },
+        {
+          type: 'http://familysearch.org/types/fields/ExternalId',
+          values: [{ text: 'ref 123-45-6789' }],
+        },
+        {
+          type: 'http://familysearch.org/types/fields/DualSecret',
+          values: [
+            { type: 'http://gedcomx.org/Original', text: 'NUMIDENT:123456789' },
+            { type: 'http://gedcomx.org/Original', text: '123-45-6789' },
+          ],
+        },
+        {
+          type: 'http://familysearch.org/types/fields/FilmNbr',
+          values: [{ labelId: 'FS_FILM_NBR', text: '1254078' }],
+        },
+        {
+          type: 'http://familysearch.org/types/fields/ImageNbr',
+          values: [{ labelId: 'FS_IMAGE_NBR', text: '00042' }],
+        },
+        {
+          type: 'http://familysearch.org/types/fields/ExtData',
+          values: [
+            {
+              text: JSON.stringify({
+                ExtId: 'NUMIDENT:123456789',
+                PR_EXT_ID: 'tag 123-45-6789',
+                MEMO: 'Claim NUMIDENT:123456789 approved',
+                PR_CERT_NO: 'CERT-99',
+              }),
+            },
+          ],
+        },
+      ],
+    };
+
+    const rec = normalizeRecordResponse(
+      numidentPayload,
+      'ark:/61903/1:1:AAAA-111',
+      'https://www.familysearch.org/ark:/61903/1:1:AAAA-111',
+      'browser',
+      2026
+    );
+    const serializedRecord = JSON.stringify(rec);
+    expect(serializedRecord).not.toContain('123456789');
+    expect(serializedRecord).not.toContain('123-45-6789');
+    expect('ExtId' in rec.record_fields).toBe(false);
+    expect('ExternalId' in rec.record_fields).toBe(false);
+    expect('DualSecret' in rec.record_fields).toBe(false);
+    expect('PR_EXT_ID' in rec.record_fields).toBe(false);
+    expect(rec.record_fields['MEMO']).toBe('Claim [REDACTED] approved');
+    expect(rec.record_fields['PR_CERT_NO']).toBe('CERT-99');
+    expect(rec.title).toBe('Sidney Jones ([REDACTED]), "United States, NUMIDENT"');
+    expect(rec.citation).toBe('"United States, NUMIDENT", Entry for Sidney Jones, [REDACTED].');
+    expect(rec.digital_film_number).toBe('001122334');
+    expect(rec.fhl_film_number).toBe('1254078');
+    expect(rec.image_number).toBe('42');
+    expect(rec.ark).toBe('ark:/61903/1:1:AAAA-111');
+    expect(rec.record_ark).toBe('ark:/61903/1:2:BBBB-222');
+    expect(rec.principal?.indexed_fields['ExternalId']).toBeUndefined();
+    expect(rec.principal?.indexed_fields['SafeExtId']).toBe('CERT-1940-0012');
+    expect(rec.principal?.indexed_fields['Notes']).toBe('Filed under [REDACTED]; ref [REDACTED]');
+    expect(rec.principal?.facts).toEqual([
+      { type: 'Residence', date: '1965', place: 'Springfield, Illinois', value: null },
+      { type: 'Occupation', date: null, place: null, value: 'Clerk ref [REDACTED]' },
+    ]);
+
+    const searchRes = normalizeSearchResponse(
+      {
+        results: 1,
+        entries: [
+          {
+            id: 'AAAA-111',
+            title: 'Sidney Jones NUMIDENT:123456789',
+            content: {
+              gedcomx: {
+                persons: [
+                  { id: 'p1', principal: true, names: [{ nameForms: [{ fullText: 'Sidney Jones' }] }] },
+                ],
+                sourceDescriptions: [
+                  {
+                    id: 'sd_1',
+                    titles: [{ value: 'NUMIDENT Entry 123-45-6789' }],
+                    citations: [{ value: 'Claim NUMIDENT:123456789 (123-45-6789)' }],
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      },
+      { scope: 'records', surname: 'Jones', limit: 5 },
+      'production',
+      'browser'
+    );
+    expect(JSON.stringify(searchRes)).not.toContain('123456789');
+    expect(JSON.stringify(searchRes)).not.toContain('123-45-6789');
+    expect(searchRes.hits[0]?.title).toBe('Sidney Jones [REDACTED]');
+    expect(searchRes.hits[0]?.citation).toBe('Claim [REDACTED] ([REDACTED])');
+
+    const sourcesRes = normalizeSourcesResponse(
+      {
+        sourceDescriptions: [
+          {
+            id: 'src-1',
+            titles: [{ value: 'NUMIDENT:123456789 record' }],
+            citations: [{ value: 'Social Security 123-45-6789' }],
+            notes: [{ text: 'Extracted from NUMIDENT:123456789' }],
+          },
+        ],
+      },
+      'AAAA-111',
+      10,
+      'production',
+      'oauth'
+    );
+    expect(JSON.stringify(sourcesRes)).not.toContain('123456789');
+    expect(JSON.stringify(sourcesRes)).not.toContain('123-45-6789');
+    expect(sourcesRes.sources[0]?.title).toBe('[REDACTED] record');
+    expect(sourcesRes.sources[0]?.citation).toBe('Social Security [REDACTED]');
+    expect(sourcesRes.sources[0]?.notes).toEqual(['Extracted from [REDACTED]']);
+
+    const serviceSourcesRes = normalizeServiceSourcesResponse(
+      {
+        sources: [
+          {
+            id: 'svc-1',
+            title: 'NUMIDENT:123456789 service source',
+            citation: 'Ref 123-45-6789',
+            notes: ['Note NUMIDENT:123456789'],
+          },
+        ],
+      },
+      'AAAA-111',
+      10,
+      'production',
+      'browser'
+    );
+    expect(JSON.stringify(serviceSourcesRes)).not.toContain('123456789');
+    expect(JSON.stringify(serviceSourcesRes)).not.toContain('123-45-6789');
+    expect(serviceSourcesRes.sources[0]?.title).toBe('[REDACTED] service source');
+    expect(serviceSourcesRes.sources[0]?.citation).toBe('Ref [REDACTED]');
+    expect(serviceSourcesRes.sources[0]?.notes).toEqual(['Note [REDACTED]']);
+  });
+
+  it('Pass #20: supports batch positional PIDs on person while preserving single-PID backwards compatibility', async () => {
+    const tmpDir = makeTempDir('kinloom-fs-p20-person-batch-');
+    const authEnv: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'tok-p20-person',
+    };
+    const mkPersonPayload = (pid: string, name: string) => ({
+      persons: [
+        {
+          id: pid,
+          living: false,
+          display: { name, gender: 'Unknown', lifespan: '1880-1950' },
+          names: [{ nameForms: [{ fullText: name }] }],
+        },
+      ],
+    });
+    const fetchHandler = async (url: string): Promise<Response> => {
+      if (url.includes('/platform/tree/persons/AAAA-111')) {
+        return new Response(JSON.stringify(mkPersonPayload('AAAA-111', 'Sidney Jones')), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url.includes('/platform/tree/persons/BBBB-222')) {
+        return new Response(JSON.stringify(mkPersonPayload('BBBB-222', 'Zhang Wei')), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url.includes('/platform/tree/persons/CCCC-333')) {
+        return new Response('Not Found', { status: 404 });
+      }
+      if (url.includes('/platform/tree/persons/DDDD-444')) {
+        return new Response('<html><title>Pardon Our Interruption</title><body>Incapsula</body></html>', {
+          status: 403,
+          headers: { 'content-type': 'text/html' },
+        });
+      }
+      if (url.includes('/platform/tree/persons/EEEE-555')) {
+        throw new Error('synthetic socket reset');
+      }
+      return new Response('Not Found', { status: 404 });
+    };
+
+    // 1. Single PID preserves exact single-object JSON shape (no batch wrapper).
+    const singleCap = makeTestContext({ env: authEnv, fetchHandler });
+    const singleRes = await runFamilySearchCommand(['person', 'AAAA-111', '--json'], singleCap.ctx);
+    expect(singleRes.exitCode, singleCap.stderr.join('\n')).toBe(0);
+    const singleJson = JSON.parse(singleCap.stdout.join('\n')) as Record<string, unknown>;
+    expect(singleJson).toMatchObject({
+      ok: true,
+      id: 'AAAA-111',
+      pid: 'AAAA-111',
+      name: 'Sidney Jones',
+      living: false,
+    });
+    expect('batch' in singleJson).toBe(false);
+
+    // 2. Multi-PID batch success (2 PIDs).
+    const batchOkCap = makeTestContext({ env: authEnv, fetchHandler });
+    const batchOkRes = await runFamilySearchCommand(
+      ['person', 'AAAA-111', 'BBBB-222', '--json'],
+      batchOkCap.ctx
+    );
+    expect(batchOkRes.exitCode, batchOkCap.stderr.join('\n')).toBe(0);
+    expect(JSON.parse(batchOkCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      batch: true,
+      requested: 2,
+      succeeded: 2,
+      failed: 0,
+      results: [
+        { target: 'AAAA-111', pid: 'AAAA-111', ok: true, result: { pid: 'AAAA-111', name: 'Sidney Jones' } },
+        { target: 'BBBB-222', pid: 'BBBB-222', ok: true, result: { pid: 'BBBB-222', name: 'Zhang Wei' } },
+      ],
+    });
+
+    // 3. Partial failure with default --continue-on-error (JSON + plain text) and UNKNOWN_ERROR handling.
+    const partialCap = makeTestContext({ env: authEnv, fetchHandler });
+    const partialRes = await runFamilySearchCommand(
+      ['person', 'AAAA-111', 'CCCC-333', 'EEEE-555', '--json'],
+      partialCap.ctx
+    );
+    expect(partialRes.exitCode).toBe(0);
+    expect(JSON.parse(partialCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      batch: true,
+      requested: 3,
+      succeeded: 1,
+      failed: 2,
+      results: [
+        { target: 'AAAA-111', pid: 'AAAA-111', ok: true, result: { pid: 'AAAA-111', name: 'Sidney Jones' } },
+        { target: 'CCCC-333', pid: 'CCCC-333', ok: false, error_code: 'NOT_FOUND' },
+        { target: 'EEEE-555', pid: 'EEEE-555', ok: false, error_code: 'UNKNOWN_ERROR' },
+      ],
+    });
+
+    const partialTextCap = makeTestContext({ env: authEnv, fetchHandler });
+    const partialTextRes = await runFamilySearchCommand(
+      ['person', 'AAAA-111', 'CCCC-333'],
+      partialTextCap.ctx
+    );
+    expect(partialTextRes.exitCode).toBe(0);
+    const partialText = partialTextCap.stdout.join('\n');
+    expect(partialText).toContain('Person batch: 1/2 succeeded (1 failed)');
+    expect(partialText).toContain('Sidney Jones [AAAA-111]');
+    expect(partialText).toContain('Person CCCC-333: ERROR [NOT_FOUND]');
+
+    // 4. All-failed batch exits 1 with ok: false.
+    const allFailCap = makeTestContext({ env: authEnv, fetchHandler });
+    const allFailRes = await runFamilySearchCommand(
+      ['person', 'CCCC-333', 'FFFF-666', '--json'],
+      allFailCap.ctx
+    );
+    expect(allFailRes.exitCode).toBe(1);
+    expect(JSON.parse(allFailCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      batch: true,
+      requested: 2,
+      succeeded: 0,
+      failed: 2,
+    });
+
+    // 5. --no-continue-on-error fails fast and fatal ANTI_BOT_CHALLENGE aborts batch.
+    const failFastCap = makeTestContext({ env: authEnv, fetchHandler });
+    const failFastRes = await runFamilySearchCommand(
+      ['person', 'CCCC-333', 'AAAA-111', '--no-continue-on-error', '--json'],
+      failFastCap.ctx
+    );
+    expect(failFastRes.exitCode).toBe(1);
+    expect(JSON.parse(failFastCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'NOT_FOUND',
+    });
+
+    const fatalCap = makeTestContext({ env: authEnv, fetchHandler });
+    const fatalRes = await runFamilySearchCommand(
+      ['person', 'AAAA-111', 'DDDD-444', 'BBBB-222', '--json'],
+      fatalCap.ctx
+    );
+    expect(fatalRes.exitCode).toBe(1);
+    expect(JSON.parse(fatalCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'ANTI_BOT_CHALLENGE',
+    });
+
+    // 6. Browser transport batch reuses one warm session across multiple PIDs.
+    let browserLaunchCount = 0;
+    const browserFactory: HeadedBrowserFactory = async () => {
+      browserLaunchCount += 1;
+      return {
+        kind: 'cdp',
+        cdpUrl: 'http://127.0.0.1:9222',
+        async goto(url) {
+          return { url, html: '<html>ok</html>' };
+        },
+        async currentState() {
+          return { url: 'https://www.familysearch.org/tree/', html: '<html>ok</html>' };
+        },
+        async fetchInContext(url) {
+          const payload = url.includes('AAAA-111')
+            ? mkPersonPayload('AAAA-111', 'Sidney Jones')
+            : mkPersonPayload('BBBB-222', 'Zhang Wei');
+          return {
+            status: 200,
+            url,
+            contentType: 'application/json',
+            bodyBase64: Buffer.from(JSON.stringify(payload), 'utf8').toString('base64'),
+          };
+        },
+        async close() {},
+      };
+    };
+    const browserHandler = createFamilySearchCommand({ browserFactory });
+    const browserEnv: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: makeTempDir('kinloom-fs-p20-person-br-'),
+      KINLOOM_FAMILYSEARCH_NO_BRIDGE: '1',
+    };
+    const browserCap = makeTestContext({ env: browserEnv });
+    const browserRes = await browserHandler(
+      ['person', 'AAAA-111', 'BBBB-222', '--mode', 'browser', '--cdp-url', 'http://127.0.0.1:9222', '--json'],
+      browserCap.ctx
+    );
+    expect(browserRes.exitCode, browserCap.stderr.join('\n')).toBe(0);
+    expect(browserLaunchCount).toBe(1);
+
+    // 7. Rejects >50 PIDs locally with zero network calls and documents batch mode in help/guide.
+    let networkCalls = 0;
+    const tooManyCap = makeTestContext({
+      env: authEnv,
+      fetchHandler: async () => {
+        networkCalls += 1;
+        return new Response('Should not run', { status: 500 });
+      },
+    });
+    const fiftyOnePids = Array.from(
+      { length: FAMILYSEARCH_MAX_BATCH_SIZE + 1 },
+      (_, idx) => `AAAA-${String(100 + idx)}`
+    );
+    const tooManyRes = await runFamilySearchCommand(['person', ...fiftyOnePids, '--json'], tooManyCap.ctx);
+    expect(tooManyRes.exitCode).toBe(2);
+    expect(JSON.parse(tooManyCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'INVALID_ARGUMENT',
+    });
+    expect(networkCalls).toBe(0);
+
+    const helpCap = makeTestContext({ env: authEnv });
+    expect((await runFamilySearchCommand(['person', '--help'], helpCap.ctx)).exitCode).toBe(0);
+    expect(helpCap.stdout.join('\n')).toContain('[PID2 ...]');
+    expect(helpCap.stdout.join('\n')).toContain('Batch mode (2..50 args)');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('kinloom familysearch person KWC1-234 M2AB-345 --json');
+  });
+
+  it('Pass #20: resolves download dgs:<DGS> --image <N> shortcut and rejects invalid/conflicting/non-DGS --image locally', async () => {
+    expect(resolveDownloadTargetWithImage('dgs:001122334', 5)).toEqual({
+      target: 'dgs:001122334:5',
+      parsed: {
+        kind: 'das_frame_locator',
+        locator: 'dgs:001122334.001122334_00005',
+        dgsNumber: '001122334',
+        frameName: '001122334_00005',
+      },
+    });
+    expect(resolveDownloadTargetWithImage('dgs:1122334', 12).target).toBe('dgs:001122334:12');
+
+    for (const [rawTarget, img] of [
+      ['dgs:001122334', 0],
+      ['dgs:001122334', -2],
+      ['dgs:001122334', 1.5],
+      ['dgs:001122334:5', 6],
+      ['dgs:001122334.5', 6],
+      ['dgs:notdigits', 5],
+      ['12345678', 5],
+      ['memory:12345678', 5],
+      ['ark:/61903/3:1:33SQ-SYNTH-001', 5],
+      ['TH-1-2-3-4', 5],
+    ] as const) {
+      let caught: unknown;
+      try {
+        resolveDownloadTargetWithImage(rawTarget, img);
+      } catch (err: unknown) {
+        caught = err;
+      }
+      expect(caught, `${rawTarget} --image ${img}`).toBeInstanceOf(FamilySearchError);
+      expect((caught as FamilySearchError).errorCode).toBe('INVALID_ARGUMENT');
+      expect((caught as FamilySearchError).exitCode).toBe(2);
+    }
+
+    const tmpDir = makeTempDir('kinloom-fs-p20-dl-img-');
+    const authEnv: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'tok-p20-dl-img',
+    };
+    const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0xff, 0xd9]);
+    const seenUrls: string[] = [];
+    const dlFetchHandler = async (url: string): Promise<Response> => {
+      seenUrls.push(url);
+      if (url.endsWith('/das/v2/dgs%3A001122334.001122334_00008')) {
+        return new Response(
+          JSON.stringify({
+            apid: 'TH-1-2-3-8',
+            name: '001122334_00008',
+            order: 8,
+            links: {
+              'image-stream-image-dist': {
+                href: 'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/TH-1-2-3-8/dist.jpg',
+              },
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (url.includes('/dist.jpg')) {
+        return new Response(jpegBytes, { status: 200, headers: { 'content-type': 'image/jpeg' } });
+      }
+      return new Response('Not Found', { status: 404 });
+    };
+
+    const outPath = path.join(tmpDir, 'frame8.jpg');
+    const okCap = makeTestContext({ env: authEnv, fetchHandler: dlFetchHandler });
+    const okRes = await runFamilySearchCommand(
+      ['download', 'dgs:001122334', '--image', '8', '--out', outPath, '--mode', 'oauth', '--json'],
+      okCap.ctx
+    );
+    expect(okRes.exitCode, okCap.stderr.join('\n')).toBe(0);
+    expect(seenUrls[0]).toContain('/das/v2/dgs%3A001122334.001122334_00008');
+    expect(fs.readFileSync(outPath)).toEqual(jpegBytes);
+    expect(JSON.parse(okCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      dgs_number: '001122334',
+      image_number: 8,
+      viewer_url: 'https://www.familysearch.org/search/film/001122334?i=7',
+    });
+
+    let unexpectedNetworkCalls = 0;
+    const failFetch = async (): Promise<Response> => {
+      unexpectedNetworkCalls += 1;
+      return new Response('Should not run', { status: 500 });
+    };
+    const invalidCliInvocations: readonly (readonly string[])[] = [
+      ['download', 'dgs:001122334', '--image', '0', '--out', path.join(tmpDir, 'bad0.jpg'), '--json'],
+      ['download', 'dgs:001122334', '--image', '-1', '--out', path.join(tmpDir, 'badneg.jpg'), '--json'],
+      ['download', 'dgs:001122334', '--image', 'abc', '--out', path.join(tmpDir, 'badnan.jpg'), '--json'],
+      ['download', 'dgs:001122334:5', '--image', '6', '--out', path.join(tmpDir, 'dup.jpg'), '--json'],
+      ['download', '12345678', '--image', '5', '--out', path.join(tmpDir, 'mem.jpg'), '--json'],
+      [
+        'download',
+        'ark:/61903/3:1:33SQ-SYNTH-001',
+        '--image',
+        '5',
+        '--out',
+        path.join(tmpDir, 'ark.jpg'),
+        '--json',
+      ],
+      [
+        'download',
+        'dgs:001122334',
+        '--image',
+        '5',
+        '--offset',
+        '1',
+        '--out',
+        path.join(tmpDir, 'off.jpg'),
+        '--json',
+      ],
+    ];
+    for (const argv of invalidCliInvocations) {
+      const cap = makeTestContext({ env: authEnv, fetchHandler: failFetch });
+      const res = await runFamilySearchCommand([...argv], cap.ctx);
+      expect(res.exitCode, argv.join(' ')).toBe(2);
+      expect(JSON.parse(cap.stdout.join('\n'))).toMatchObject({
+        ok: false,
+        error_code: 'INVALID_ARGUMENT',
+      });
+    }
+    expect(unexpectedNetworkCalls).toBe(0);
+
+    const badFlagCap = makeTestContext({ env: authEnv, fetchHandler: failFetch });
+    const badFlagRes = await runFamilySearchCommand(
+      ['download', 'dgs:001122334', '--frame', '5', '--out', path.join(tmpDir, 'f.jpg'), '--json'],
+      badFlagCap.ctx
+    );
+    expect(badFlagRes.exitCode).toBe(2);
+    expect(JSON.parse(badFlagCap.stdout.join('\n')).message).toContain('--image');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('download dgs:007621645 --image 143');
+  });
+
+  it('Pass #20: requires q.anyDate on records --event-year and downgrades NUMIDENT parent .exact=on to .require=on with warning', () => {
+    // 1. --event-year on records sends q.anyDate.require=on even without --exact-year; --exact-year adds q.anyDate.exact=on.
+    const fuzzyEventQs = buildSearchQueryParams({
+      scope: 'records',
+      surname: 'Jones',
+      collection: '2333694',
+      eventYear: '1959',
+      limit: 5,
+    });
+    expect(fuzzyEventQs.get('q.anyDate.from')).toBe('1959');
+    expect(fuzzyEventQs.get('q.anyDate.to')).toBe('1959');
+    expect(fuzzyEventQs.get('q.anyDate.require')).toBe('on');
+    expect(fuzzyEventQs.has('q.anyDate.exact')).toBe(false);
+
+    const exactEventQs = buildSearchQueryParams({
+      scope: 'records',
+      surname: 'Jones',
+      collection: '2333694',
+      eventYear: '1959',
+      exactYear: true,
+      limit: 5,
+    });
+    expect(exactEventQs.get('q.anyDate.require')).toBe('on');
+    expect(exactEventQs.get('q.anyDate.exact')).toBe('on');
+    expect(exactEventQs.get('m.queryRequireDefault')).toBe('on');
+
+    const treeEventQs = buildSearchQueryParams({
+      scope: 'tree',
+      surname: 'Jones',
+      eventYear: '1959',
+      limit: 5,
+    });
+    expect(treeEventQs.has('q.anyDate.require')).toBe(false);
+
+    // 2. NUMIDENT (5000016) + --exact-relatives with parent filters downgrades parent .exact=on -> .require=on while preserving spouse/surname .exact=on.
+    const numidentMotherOnlyParams = {
+      scope: 'records' as const,
+      collection: '5000016',
+      motherSurname: 'Jones',
+      fatherGiven: 'Alden',
+      spouseSurname: 'Vance',
+      exactRelatives: true,
+      limit: 5,
+    };
+    const numidentQs = buildSearchQueryParams(numidentMotherOnlyParams);
+    expect(numidentQs.get('q.motherSurname')).toBe('Jones');
+    expect(numidentQs.has('q.motherSurname.exact')).toBe(false);
+    expect(numidentQs.get('q.motherSurname.require')).toBe('on');
+    expect(numidentQs.get('q.fatherGivenName')).toBe('Alden');
+    expect(numidentQs.has('q.fatherGivenName.exact')).toBe(false);
+    expect(numidentQs.get('q.fatherGivenName.require')).toBe('on');
+    expect(numidentQs.get('q.spouseSurname.exact')).toBe('on');
+    expect(numidentQs.get('m.queryRequireDefault')).toBe('on');
+
+    const numidentWebUrl = new URL(buildSearchWebUrl('production', numidentMotherOnlyParams));
+    expect(numidentWebUrl.searchParams.has('q.motherSurname.exact')).toBe(false);
+    expect(numidentWebUrl.searchParams.get('q.motherSurname.require')).toBe('on');
+    expect(numidentWebUrl.searchParams.get('q.spouseSurname.exact')).toBe('on');
+
+    const numidentNormalized = normalizeSearchResponse(
+      { results: 0, entries: [] },
+      numidentMotherOnlyParams,
+      'production',
+      'browser'
+    );
+    expect(numidentNormalized.warnings).toHaveLength(1);
+    expect(numidentNormalized.warnings[0]).toContain('5000016');
+    expect(numidentNormalized.warnings[0]).toContain('.require=on');
+
+    // 3. Non-NUMIDENT collection with --mother-surname --exact-relatives (no principal name) preserves q.motherSurname.exact=on and emits no warning.
+    const censusParams = {
+      scope: 'records' as const,
+      collection: '2000219',
+      motherSurname: 'Jones',
+      exactRelatives: true,
+      limit: 5,
+    };
+    const censusQs = buildSearchQueryParams(censusParams);
+    expect(censusQs.get('q.motherSurname.exact')).toBe('on');
+    expect(censusQs.has('q.motherSurname.require')).toBe(false);
+    expect(censusQs.get('m.queryRequireDefault')).toBe('on');
+    expect(
+      normalizeSearchResponse({ results: 0, entries: [] }, censusParams, 'production', 'browser').warnings
+    ).toEqual([]);
   });
 });

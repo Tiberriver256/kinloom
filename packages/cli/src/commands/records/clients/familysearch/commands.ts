@@ -46,9 +46,9 @@ import {
   parseArkOrUrl,
   parseCatalogIdTarget,
   parseFilmTarget,
-  parseMemoryDownloadTarget,
   parseRecordTarget,
   parseYearOrRange,
+  resolveDownloadTargetWithImage,
   validateCollectionId,
   validatePid,
 } from './domain.js';
@@ -92,6 +92,8 @@ import {
   type FsMemoriesBatchItem,
   type FsMemoriesBatchResult,
   type FsMemoriesResult,
+  type FsPersonBatchItem,
+  type FsPersonBatchResult,
   type FsPersonResult,
   type FsRecordBatchItem,
   type FsRecordBatchResult,
@@ -272,7 +274,12 @@ const DOSSIER_OPTIONS: readonly OptionSpec[] = [
   JSON_OPTION,
 ];
 
-const PERSON_OPTIONS: readonly OptionSpec[] = [MODE_OPTION, CDP_URL_OPTION, JSON_OPTION];
+const PERSON_OPTIONS: readonly OptionSpec[] = [
+  CONTINUE_ON_ERROR_OPTION,
+  MODE_OPTION,
+  CDP_URL_OPTION,
+  JSON_OPTION,
+];
 
 const SOURCES_OPTIONS: readonly OptionSpec[] = [
   {
@@ -357,6 +364,15 @@ const DOWNLOAD_OPTIONS: readonly OptionSpec[] = [
     metavar: 'N',
     help: 'Adjacent film frame offset for 3:1 image ARKs (for example, 1 for facing/next page, -1 for previous page; range -50..50).',
   },
+  {
+    key: 'image',
+    kind: 'integer',
+    flags: ['--image'],
+    min: 1,
+    max: 100_000,
+    metavar: 'N',
+    help: '1-based frame index for a bare dgs:<DGS> target (for example, download dgs:001122334 --image 5 --out page.jpg).',
+  },
   MODE_OPTION,
   CDP_URL_OPTION,
   JSON_OPTION,
@@ -430,7 +446,7 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     kind: 'string',
     flags: ['--event-year'],
     metavar: 'YYYY[-YYYY]',
-    help: '4-digit event year or year range (q.anyDate.from/to, for example, 1914 or 1910-1920; without --exact this is a fuzzy relevance boost on hr/v2/personas; with --exact adds q.anyDate.exact=on to hard-filter any indexed date on any person in the record).',
+    help: '4-digit event year or year range (q.anyDate.from/to plus q.anyDate.require=on on records search, for example, 1914 or 1910-1920; without --exact-year uses FamilySearch fuzzy year matching; with --exact or --exact-year adds q.anyDate.exact=on to hard-filter strictly to the exact year/range).',
   },
   {
     key: 'residencePlace',
@@ -537,7 +553,7 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     key: 'exactRelatives',
     kind: 'boolean',
     flags: ['--exact-relatives'],
-    help: 'Require exact matching on active parent/spouse name filters without touching q.givenName.exact (sets .exact=on on active q.father*, q.mother*, and q.spouse* filters plus m.queryRequireDefault=on).',
+    help: 'Require exact matching on active parent/spouse name filters without touching q.givenName.exact (sets .exact=on on active q.father*, q.mother*, and q.spouse* filters plus m.queryRequireDefault=on; on Collection 5000016 NUMIDENT, downgrades parent .exact=on to .require=on because parents are indexed without gender).',
   },
   {
     key: 'collection',
@@ -660,7 +676,6 @@ const PERSON_SPEC: CommandParseSpec = {
   options: PERSON_OPTIONS,
   allowPositionals: true,
   minPositionals: 1,
-  maxPositionals: 1,
   positionalLabel: 'FamilySearch PID',
 };
 const SOURCES_SPEC: CommandParseSpec = {
@@ -803,6 +818,9 @@ const OPTION_SYNONYM_MAP: Readonly<Record<string, readonly string[]>> = {
   'exact-parents': ['--exact-relatives'],
   'catalog-id': ['--id'],
   titleno: ['--id'],
+  frame: ['--image'],
+  'image-number': ['--image'],
+  'image-num': ['--image'],
 };
 
 function levenshteinDistance(a: string, b: string): number {
@@ -921,7 +939,10 @@ export function renderFamilySearchRootHelp(): string {
         name: 'dossier',
         summary: 'Fetch person, sources, ancestry, and memories for a PID in one read-only call.',
       },
-      { name: 'person', summary: 'Read a FamilySearch Tree person profile and relatives by PID (XXXX-XXX).' },
+      {
+        name: 'person',
+        summary: 'Read one or more FamilySearch Tree person profiles and relatives by PID (XXXX-XXX).',
+      },
       { name: 'sources', summary: 'List attached source descriptions and citations for one or more PIDs.' },
       { name: 'ancestry', summary: 'Read 1-8 generations of ancestors for a PID.' },
       {
@@ -931,7 +952,7 @@ export function renderFamilySearchRootHelp(): string {
       {
         name: 'download',
         summary:
-          'Download a memory artifact, historical record scan (3:1:* with optional --offset), or DAS film frame (dgs:<DGS>.<FRAME>, dgs:<DGS>:<FRAME>, or TH-...).',
+          'Download a memory artifact, historical record scan (3:1:* with optional --offset), or DAS film frame (dgs:<DGS>.<FRAME>, dgs:<DGS>:<FRAME>, dgs:<DGS> --image <N>, or TH-...).',
       },
       {
         name: 'film',
@@ -1784,45 +1805,7 @@ export async function runDossierSubcommand(
   return { exitCode: 0, bytesOut: emitStdout(ctx.io, lines.join('\n')) };
 }
 
-export async function runPersonSubcommand(
-  argv: readonly string[],
-  ctx: RecordCommandContext,
-  overrides: FamilySearchOverrides | undefined,
-  trackSecret: (secret: string | undefined) => void
-): Promise<RecordCommandOutcome> {
-  const parsed = parseFamilySearchArgs(argv, PERSON_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage:
-            'kinloom familysearch person <PID> [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
-          summary: 'Read a FamilySearch Tree person profile and relatives.',
-          options: PERSON_OPTIONS,
-        })
-      ),
-    };
-  }
-
-  const pid = validatePid(parsed.positionals[0] as string);
-  const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
-  const cdpUrl = getStringOption(parsed, 'cdpUrl');
-  const asJson = getBooleanOption(parsed, 'asJson');
-  const transport = resolveAuthenticatedTransport({
-    requestedMode: mode,
-    cdpUrl,
-    ctx,
-    overrides,
-    trackSecret,
-  });
-  const result = await transport.getPerson(pid);
-
-  if (asJson) {
-    return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, result) };
-  }
-
+function formatPersonLines(result: FsPersonResult): string[] {
   const lines: string[] = [
     `${result.name} [${result.pid}]${result.lifespan ? ` (${result.lifespan})` : ''}`,
     ...(result.redirected_from ? [`Redirected from: ${result.redirected_from}`] : []),
@@ -1855,7 +1838,117 @@ export async function runPersonSubcommand(
     lines.push(`Children: ${result.children.map(formatRelativeLine).join('; ')}`);
   }
   lines.push(`URL: ${result.url}`);
-  return { exitCode: 0, bytesOut: emitStdout(ctx.io, lines.join('\n')) };
+  return lines;
+}
+
+export async function runPersonSubcommand(
+  argv: readonly string[],
+  ctx: RecordCommandContext,
+  overrides: FamilySearchOverrides | undefined,
+  trackSecret: (secret: string | undefined) => void
+): Promise<RecordCommandOutcome> {
+  const parsed = parseFamilySearchArgs(argv, PERSON_SPEC);
+  if (parsed.helpRequested) {
+    return {
+      exitCode: 0,
+      bytesOut: emitStdout(
+        ctx.io,
+        formatCommandUsage({
+          usage:
+            'kinloom familysearch person <PID> [PID2 ...] [--continue-on-error|--no-continue-on-error] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+          summary: 'Read one FamilySearch Tree person profile and relatives, or a batch of up to 50 PIDs.',
+          options: PERSON_OPTIONS,
+          notes: [
+            'JSON output shapes (--json):',
+            '  Single PID (1 arg): { ok: true, id, pid, name, gender, living, living_warning, lifespan, birth, death, facts, parents, spouses, children, url, transport }',
+            '  Batch mode (2..50 args): { ok, batch: true, requested, succeeded, failed, results: [{ target, pid, ok: true, result } | { target, pid, ok: false, error_code, message }] }',
+          ],
+        })
+      ),
+    };
+  }
+
+  if (parsed.positionals.length > FAMILYSEARCH_MAX_BATCH_SIZE) {
+    throw new FamilySearchError(
+      'INVALID_ARGUMENT',
+      `Too many PIDs (${parsed.positionals.length}). Maximum batch size is ${FAMILYSEARCH_MAX_BATCH_SIZE}.`,
+      { exitCode: 2 }
+    );
+  }
+
+  const pids = parsed.positionals.map((raw) => validatePid(raw));
+  const continueOnError = getBooleanOption(parsed, 'continueOnError');
+  const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
+  const cdpUrl = getStringOption(parsed, 'cdpUrl');
+  const asJson = getBooleanOption(parsed, 'asJson');
+  const transport = resolveAuthenticatedTransport({
+    requestedMode: mode,
+    cdpUrl,
+    ctx,
+    overrides,
+    trackSecret,
+  });
+
+  if (pids.length === 1) {
+    const result = await transport.getPerson(pids[0] as string);
+    if (asJson) {
+      return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, result) };
+    }
+    return { exitCode: 0, bytesOut: emitStdout(ctx.io, formatPersonLines(result).join('\n')) };
+  }
+
+  const batchItems: FsPersonBatchItem[] = [];
+  let succeeded = 0;
+  let failed = 0;
+
+  await withTransportSession(transport, async () => {
+    for (const pid of pids) {
+      try {
+        const result = await transport.getPerson(pid);
+        batchItems.push({ target: pid, pid, ok: true, result });
+        succeeded += 1;
+      } catch (err: unknown) {
+        if (!continueOnError || isFatalBatchError(err)) {
+          throw err;
+        }
+        const rawMessage = err instanceof Error ? err.message : String(err);
+        batchItems.push({
+          target: pid,
+          pid,
+          ok: false,
+          error_code: err instanceof FamilySearchError ? err.errorCode : 'UNKNOWN_ERROR',
+          message: redactFamilySearchSecrets(rawMessage),
+        });
+        failed += 1;
+      }
+    }
+  });
+
+  const batchResult: FsPersonBatchResult = {
+    ok: succeeded > 0,
+    batch: true,
+    requested: pids.length,
+    succeeded,
+    failed,
+    results: batchItems,
+  };
+  const exitCode = batchResult.ok ? 0 : 1;
+
+  if (asJson) {
+    return { exitCode, bytesOut: emitJsonStdout(ctx.io, batchResult) };
+  }
+
+  const lines: string[] = [
+    `Person batch: ${succeeded}/${batchResult.requested} succeeded (${failed} failed)`,
+  ];
+  for (const item of batchItems) {
+    if (item.ok) {
+      lines.push('', ...formatPersonLines(item.result));
+    } else {
+      lines.push('', `Person ${item.pid}: ERROR [${item.error_code}] ${item.message}`);
+    }
+  }
+  return { exitCode, bytesOut: emitStdout(ctx.io, lines.join('\n')) };
 }
 
 function formatSourcesLines(result: FsSourcesResult): string[] {
@@ -2176,7 +2269,7 @@ export async function runDownloadSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch download <MEMORY_ID_OR_ARK_OR_FRAME_OR_URL> --out <PATH> [--offset N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+            'kinloom familysearch download <MEMORY_ID_OR_ARK_OR_FRAME_OR_URL> --out <PATH> [--image N] [--offset N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
           summary:
             'Download a memory artifact, viewable historical record scan (ark:/61903/3:1:*), or DAS film frame from an allowlisted FamilySearch host atomically.',
           options: DOWNLOAD_OPTIONS,
@@ -2184,7 +2277,7 @@ export async function runDownloadSubcommand(
             'Supported targets:',
             '  Memory IDs (e.g. 123456789 or memory:123456789), /memories/memory/<ID> or /platform/memories/memories/<ID> URLs, memory ARKs (ark:/61903/3:2:* or bare 3:2:*), and allowlisted artifact URLs.',
             '  Viewable historical record image ARKs (ark:/61903/3:1:*, bare 3:1:*, or https://www.familysearch.org/ark:/61903/3:1:*), verified against FamilySearch accessControl rights; partner-restricted or non-downloadable scans fail cleanly with IMAGE_RESTRICTED or IMAGE_UNAVAILABLE.',
-            '  DAS film frame locators (dgs:<DGS>.<FRAME> or dgs:<DGS>:<FRAME>, e.g. dgs:007621645.007621645_00143, dgs:7621645.143, or dgs:7621645:143) or DAS APIDs (TH-...) returned by `kinloom familysearch film`, verified against FamilySearch DAS node metadata and HTTP access controls.',
+            '  DAS film frame locators (dgs:<DGS>.<FRAME>, dgs:<DGS>:<FRAME>, or bare dgs:<DGS> --image <N>, e.g. dgs:007621645.007621645_00143, dgs:7621645.143, dgs:7621645:143, or dgs:007621645 --image 143) or DAS APIDs (TH-...) returned by `kinloom familysearch film`, verified against FamilySearch DAS node metadata and HTTP access controls.',
             '  Pass --offset <±N> (for example, --offset 1 for a facing ledger page or --offset -1 for the preceding page) with a 3:1 image ARK to resolve and download an adjacent frame on the same film.',
             '  JSON output (--json) includes resolved ark, dgs_number, image_number, viewer_url (null for non-ARK memory downloads), extension_mismatch, and suggested_extension.',
           ],
@@ -2206,8 +2299,9 @@ export async function runDownloadSubcommand(
   if (outRaw === undefined) {
     throw new CliValidationError("Missing required option '--out'.");
   }
-  const target = (parsed.positionals[0] as string).trim();
-  const parsedTarget = parseMemoryDownloadTarget(target);
+  const rawTarget = (parsed.positionals[0] as string).trim();
+  const image = getNumberOption(parsed, 'image');
+  const { target, parsed: parsedTarget } = resolveDownloadTargetWithImage(rawTarget, image);
   const offset = getNumberOption(parsed, 'offset');
   if (offset !== undefined && offset !== 0 && parsedTarget.kind !== 'record_image_ark') {
     throw new FamilySearchError(
