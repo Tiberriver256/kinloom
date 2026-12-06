@@ -492,6 +492,7 @@ button.person-media-show-all-btn:focus-visible {
 }
 
 .media-player-pdf-frame {
+  display: block;
   width: 100%;
   min-height: 60vh;
   border: 1px solid var(--border-control);

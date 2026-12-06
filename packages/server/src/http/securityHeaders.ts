@@ -17,7 +17,9 @@ const BASE_CSP_DIRECTIVES = [
   ['connect-src', "'self' https://www.openhistoricalmap.org https://*.openhistoricalmap.org"],
   ['media-src', "'self' blob:"],
   ['worker-src', "'self' blob:"],
-  ['object-src', "'none'"],
+  // Same-origin object-src allows built-in browser PDF viewers via <object data="/media/*.pdf" type="application/pdf">;
+  // non-PDF media still sends X-Frame-Options: DENY, default-src 'none'; sandbox, and nosniff.
+  ['object-src', "'self'"],
   ['base-uri', "'self'"],
   ['frame-ancestors', "'none'"],
   ['form-action', "'self' https://accounts.google.com"],
@@ -90,8 +92,8 @@ export interface ApplySecurityHeadersOptions {
 
 /**
  * Applies standard edge HTTP security headers to API, HTML, static asset, and /media responses.
- * Permits same-origin framing exclusively for application/pdf media responses so built-in
- * browser PDF viewers render inside same-origin iframes without weakening non-PDF routes.
+ * Permits same-origin embedding exclusively for application/pdf media responses so built-in
+ * browser PDF viewers render inside same-origin <object> elements without weakening non-PDF routes.
  */
 export function applySecurityHeaders(response: Response, options: ApplySecurityHeadersOptions): Response {
   const headers = new Headers(response.headers);

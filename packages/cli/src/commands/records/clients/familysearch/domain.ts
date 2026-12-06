@@ -5228,21 +5228,39 @@ const FHL_FILM_TOKENS = new Set([
 
 const DIGITAL_FILM_TOKENS = new Set([
   'digitalfilm',
+  'digitalfilmid',
+  'digitalfilmno',
   'digitalfilmnbr',
   'digitalfilmnumber',
+  'fsdigitalfilmid',
+  'fsdigitalfilmno',
   'fsdigitalfilmnbr',
   'fsdigitalfilmnumber',
+  'dgs',
+  'dgsno',
   'dgsnbr',
   'dgsnumber',
-  'dgs',
+  'fsdgs',
+  'fsdgsno',
+  'fsdgsnbr',
+  'fsdgsnumber',
   'digitalfolder',
+  'digitalfolderid',
+  'digitalfolderno',
   'digitalfoldernbr',
   'digitalfoldernumber',
+  'fsdigitalfolderid',
+  'fsdigitalfolderno',
   'fsdigitalfoldernbr',
   'fsdigitalfoldernumber',
+  'imagegroupno',
   'imagegroupnbr',
   'imagegroupnumber',
+  'fsimagegroupno',
+  'fsimagegroupnbr',
+  'fsimagegroupnumber',
   'ign',
+  'fsign',
 ]);
 
 const AUTHORITATIVE_IMAGE_NUMBER_TOKENS = new Set(['fsimagenbr', 'fsimagenumber']);
@@ -5265,6 +5283,34 @@ const IMS_IMAGE_ID_TOKENS = new Set([
 ]);
 const IMS_IMAGE_PATH_RE = /(?:^|\/)(\d{5,12})_(\d+)(?:\.[A-Za-z0-9]+)?$/;
 const DGS_URI_RE = /\bdgs:(\d{5,12})(?:_[A-Za-z0-9-]+)*(?!\d)/i;
+const FILM_PATH_DGS_RE =
+  /\/(?:search\/film|records\/images\/film|film)\/(\d{5,12})(?:_[A-Za-z0-9-]+)*(?:[/?#]|$)/i;
+const QUERY_DGS_PARAM_RE =
+  /[?&](?:digitalFilmNumber|digital_film_number|imageGroupNumber|image_group_number|dgs|dgsNumber)=(\d{5,12})(?:_[A-Za-z0-9-]+)*(?:[&#]|$)/i;
+const CITATION_DGS_RE =
+  /\b(?:(?:digital\s+(?:folder|film)|image\s+group)\s*(?:number|no\.?|nbr\.?|#)?|dgs\s*(?:number|no\.?|nbr\.?|#)?)\s*[:#-]?\s*(\d{5,12})(?:_[A-Za-z0-9-]+)*(?!\d)/i;
+
+function extractDgsFromSourceUri(candidate: string): string | null {
+  const match =
+    DGS_URI_RE.exec(candidate) ?? FILM_PATH_DGS_RE.exec(candidate) ?? QUERY_DGS_PARAM_RE.exec(candidate);
+  return match?.[1] ? normalizeDgsNumber(match[1]) : null;
+}
+
+function extractLinkHrefsFromRecord(container: Record<string, unknown>): string[] {
+  const links = readRecord(container['links']);
+  if (!links) {
+    return [];
+  }
+  const hrefs: string[] = [];
+  for (const rawLink of Object.values(links)) {
+    const linkRec = readRecord(rawLink);
+    const href = linkRec ? readNonEmptyString(linkRec['href']) : readNonEmptyString(rawLink);
+    if (href) {
+      hrefs.push(href);
+    }
+  }
+  return hrefs;
+}
 
 function normalizeImageNumberText(raw: string): string | null {
   const trimmed = collapseWhitespace(raw);
@@ -5468,11 +5514,52 @@ export function extractRecordFilmMetadata(options: {
 
   if (!digitalFilmNumber) {
     for (const desc of options.sourceDescs ?? []) {
-      const candidates = [readNonEmptyString(desc['about']), ...extractAllIdentifierStrings(desc)];
+      const identifiers = readRecord(desc['identifiers']);
+      if (identifiers) {
+        for (const [idKey, rawVal] of Object.entries(identifiers)) {
+          const shortKey = shortFactType(idKey);
+          if (typeof rawVal === 'string') {
+            applyKeyValue(shortKey, rawVal);
+          } else if (Array.isArray(rawVal)) {
+            for (const item of rawVal) {
+              if (typeof item === 'string') {
+                applyKeyValue(shortKey, item);
+              }
+            }
+          }
+          if (digitalFilmNumber) {
+            break;
+          }
+        }
+      }
+      if (digitalFilmNumber) {
+        break;
+      }
+      const candidates = [
+        readNonEmptyString(desc['about']),
+        ...extractAllIdentifierStrings(desc),
+        ...extractLinkHrefsFromRecord(desc),
+      ];
       for (const candidate of candidates) {
-        const dgsMatch = candidate ? DGS_URI_RE.exec(candidate) : null;
-        if (dgsMatch?.[1]) {
-          digitalFilmNumber = normalizeDgsNumber(dgsMatch[1]);
+        const extractedDgs = candidate ? extractDgsFromSourceUri(candidate) : null;
+        if (extractedDgs) {
+          digitalFilmNumber = extractedDgs;
+          break;
+        }
+      }
+      if (digitalFilmNumber) {
+        break;
+      }
+    }
+  }
+
+  if (!digitalFilmNumber) {
+    for (const desc of options.sourceDescs ?? []) {
+      for (const rawCitation of readRecordArray(desc['citations'])) {
+        const text = readNonEmptyString(rawCitation['value']);
+        const citationMatch = text ? CITATION_DGS_RE.exec(text) : null;
+        if (citationMatch?.[1]) {
+          digitalFilmNumber = normalizeDgsNumber(citationMatch[1]);
           break;
         }
       }
@@ -6454,10 +6541,32 @@ const CATALOG_ONLINE_URL_KEYS = [
   'digitalUrls',
   'electronic_location',
   'electronicLocation',
+  'electronic_access',
+  'electronicAccess',
   'links',
+  'link',
   'url',
+  'note_link',
+  'noteLink',
+  'summary',
+  'description',
 ] as const;
-const HTML_HREF_RE = /href\s*=\s*(?:"([^"]+)"|'([^']+)')/gi;
+const CATALOG_ONLINE_LIST_KEYS = ['note', 'notes', 'copy', 'copies', 'film_note', 'filmNotes'] as const;
+const CATALOG_URL_RECORD_KEYS = [
+  'href',
+  'url',
+  'uri',
+  'link',
+  'text',
+  'note',
+  'note_link',
+  'noteLink',
+  'value',
+  'content',
+  'description',
+  'display_text',
+] as const;
+const HTML_HREF_RE = /href\s*=\s*(?:"([^"]+)"|'([^']+)'|(https?:\/\/[^\s"'<>]+))/gi;
 const BARE_HTTP_URL_RE = /https?:\/\/[^\s<>"']+/gi;
 
 function normalizeCatalogOnlineUrl(raw: string): string | null {
@@ -6488,13 +6597,19 @@ function normalizeCatalogOnlineUrl(raw: string): string | null {
 }
 
 function collectUrlsFromCatalogText(raw: string, out: string[]): void {
-  for (const match of raw.matchAll(HTML_HREF_RE)) {
-    const candidate = match[1] ?? match[2];
+  const inspectable = raw
+    .replaceAll('&quot;', '"')
+    .replaceAll('&#39;', "'")
+    .replaceAll('&apos;', "'")
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>');
+  for (const match of inspectable.matchAll(HTML_HREF_RE)) {
+    const candidate = match[1] ?? match[2] ?? match[3];
     if (candidate) {
       pushUnique(out, normalizeCatalogOnlineUrl(candidate));
     }
   }
-  const stripped = stripHtmlTags(raw);
+  const stripped = stripHtmlTags(inspectable);
   for (const match of stripped.matchAll(BARE_HTTP_URL_RE)) {
     pushUnique(out, normalizeCatalogOnlineUrl(match[0]));
   }
@@ -6519,7 +6634,7 @@ function collectUrlsFromCatalogValue(value: unknown, out: string[], depth: numbe
     return;
   }
   let matchedDirect = false;
-  for (const key of ['href', 'url', 'uri', 'text', 'note_link']) {
+  for (const key of CATALOG_URL_RECORD_KEYS) {
     if (rec[key] !== undefined) {
       matchedDirect = true;
       collectUrlsFromCatalogValue(rec[key], out, depth + 1);
@@ -6532,6 +6647,18 @@ function collectUrlsFromCatalogValue(value: unknown, out: string[], depth: numbe
   }
 }
 
+function collectUrlsFromCatalogEntryList(value: unknown, out: string[]): void {
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      collectUrlsFromCatalogValue(entry, out, 0);
+    }
+    return;
+  }
+  if (value !== undefined) {
+    collectUrlsFromCatalogValue(value, out, 0);
+  }
+}
+
 export function extractCatalogOnlineUrls(source: Record<string, unknown>): string[] {
   const urls: string[] = [];
   for (const key of CATALOG_ONLINE_URL_KEYS) {
@@ -6539,8 +6666,8 @@ export function extractCatalogOnlineUrls(source: Record<string, unknown>): strin
       collectUrlsFromCatalogValue(source[key], urls, 0);
     }
   }
-  for (const rawNote of [...asRecordList(source['note']), ...asRecordList(source['notes'])]) {
-    collectUrlsFromCatalogValue(rawNote, urls, 0);
+  for (const key of CATALOG_ONLINE_LIST_KEYS) {
+    collectUrlsFromCatalogEntryList(source[key], urls);
   }
   return urls;
 }
@@ -6776,11 +6903,28 @@ export function normalizeCatalogItemResponse(
   }
 
   const notes: string[] = [];
-  for (const rawNote of asRecordList(source['note'])) {
-    const rawText = readNonEmptyString(rawNote['text']);
+  const collectCatalogNoteText = (rawEntry: unknown): void => {
+    if (typeof rawEntry === 'string') {
+      const cleaned = stripHtmlTags(rawEntry) || null;
+      pushUnique(notes, cleaned);
+      return;
+    }
+    if (Array.isArray(rawEntry)) {
+      for (const entry of rawEntry) {
+        collectCatalogNoteText(entry);
+      }
+      return;
+    }
+    const rec = readRecord(rawEntry);
+    if (!rec) {
+      return;
+    }
+    const rawText = readNonEmptyString(rec['text']) ?? readNonEmptyString(rec['value']);
     const cleaned = rawText ? stripHtmlTags(rawText) || null : null;
     pushUnique(notes, cleaned);
-  }
+  };
+  collectCatalogNoteText(source['note']);
+  collectCatalogNoteText(source['notes']);
 
   const repositories: string[] = [];
   for (const rawCopy of asRecordList(source['copy'])) {

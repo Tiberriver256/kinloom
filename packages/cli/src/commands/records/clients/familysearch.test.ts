@@ -23199,3 +23199,196 @@ describe('Between-Wave Pass #31 fixes (FS_IMAGE_NBR precedence, raw event_type a
     expect(FAMILYSEARCH_GUIDE.body).toContain('MilitaryDraftRegistration');
   });
 });
+
+describe('Between-Wave Pass #32: catalog online_urls note extraction and record DGS metadata keys', () => {
+  it('extracts deduplicated online_urls from string notes, HTML anchors, entity-encoded links, and copy/summary metadata alongside RSLINK', () => {
+    const urls = extractCatalogOnlineUrls({
+      summary: 'Digitized copy available at https://archive.example.com/details/county-history-1880.',
+      notes: [
+        'To view this book online <a href="https://www.familysearch.org/library/books/idurl/1/123456">click here</a>.',
+        'Encoded anchor: &lt;a href=&quot;https://digital.example.org/items/789?page=1&amp;view=full&quot;&gt;Read&lt;/a&gt;',
+        'Unquoted link: <a href=https://catalog.example.org/volumes/42>Volume 42</a>',
+        'Plain mirror at https://archive.example.com/details/county-history-1880 and http://www.familysearch.org/library/books/idurl/1/123456.',
+      ],
+      note: [
+        {
+          type: 'RSLINK',
+          note_link: {
+            text: '<a href="http://www.familysearch.org/library/books/idurl/1/123456">Online copy</a>',
+          },
+          text: 'Online copy',
+        },
+        {
+          type: 'GEN',
+          text: 'Companion index',
+          link: 'https://index.example.org/county/1880',
+        },
+      ],
+      copy: [
+        {
+          copy_location: 'Online',
+          note: 'Access online via <a href="https://library.example.org/open/123456">Library Portal</a>',
+        },
+      ],
+    });
+
+    expect(urls).toEqual([
+      'https://archive.example.com/details/county-history-1880',
+      'https://www.familysearch.org/library/books/idurl/1/123456',
+      'https://index.example.org/county/1880',
+      'https://digital.example.org/items/789?page=1&view=full',
+      'https://catalog.example.org/volumes/42',
+      'https://library.example.org/open/123456',
+    ]);
+
+    const detail = normalizeCatalogItemResponse(
+      {
+        source: {
+          titleno: 123456,
+          display_title: 'Synthetic Online-Only County Directory, 1890',
+          available_online: 'Y',
+          notes: [
+            'Online edition: <a href="https://archive.example.com/items/123456">click here</a>.',
+            'Mirror: https://mirror.example.org/dir/1890.',
+          ],
+        },
+      },
+      '123456',
+      'production',
+      'public'
+    );
+    expect(detail.available_online).toBe(true);
+    expect(detail.films).toEqual([]);
+    expect(detail.online_urls).toEqual([
+      'https://archive.example.com/items/123456',
+      'https://mirror.example.org/dir/1890',
+    ]);
+    expect(detail.notes).toEqual([
+      'Online edition: click here.',
+      'Mirror: https://mirror.example.org/dir/1890.',
+    ]);
+  });
+
+  it('extracts DGS numbers from extended FamilySearch metadata keys, typed sourceDescriptions identifiers, links, and explicit citation labels without guessing from FHL film numbers', () => {
+    expect(
+      extractRecordFilmMetadata({
+        recordFields: {
+          FS_FILM_NBR: '123456',
+          FS_IMAGE_GROUP_NBR: '1234567',
+        },
+      })
+    ).toEqual({
+      fhl_film_number: '123456',
+      digital_film_number: '001234567',
+      image_number: null,
+    });
+
+    expect(
+      extractRecordFilmMetadata({
+        recordFields: {
+          FS_DIGITAL_FILM_NO: '001234568',
+        },
+      })
+    ).toEqual({
+      fhl_film_number: null,
+      digital_film_number: '001234568',
+      image_number: null,
+    });
+
+    expect(
+      extractRecordFilmMetadata({
+        recordFields: {
+          FS_DGS_NBR: '4123456',
+        },
+      })
+    ).toEqual({
+      fhl_film_number: null,
+      digital_film_number: '004123456',
+      image_number: null,
+    });
+
+    expect(
+      extractRecordFilmMetadata({
+        sourceDescs: [
+          {
+            id: 'sd_rec',
+            identifiers: {
+              'http://familysearch.org/v1/DigitalFolderNumber': ['4123457'],
+            },
+          },
+        ],
+      })
+    ).toEqual({
+      fhl_film_number: null,
+      digital_film_number: '004123457',
+      image_number: null,
+    });
+
+    expect(
+      extractRecordFilmMetadata({
+        sourceDescs: [
+          {
+            id: 'sd_img',
+            about: 'https://www.familysearch.org/ark:/61903/3:1:33SQ-G123-456',
+            links: {
+              'image-set': {
+                href: 'https://www.familysearch.org/search/film/004123458',
+              },
+            },
+          },
+        ],
+      })
+    ).toEqual({
+      fhl_film_number: null,
+      digital_film_number: '004123458',
+      image_number: null,
+    });
+
+    expect(
+      extractRecordFilmMetadata({
+        sourceDescs: [
+          {
+            id: 'sd_cit',
+            citations: [
+              {
+                value:
+                  'Synthetic County Births, 1850-1900, FHL microfilm 123456; digital folder number 004123459; image number 00042.',
+              },
+            ],
+          },
+        ],
+      })
+    ).toEqual({
+      fhl_film_number: null,
+      digital_film_number: '004123459',
+      image_number: null,
+    });
+
+    // Vital records carrying only an FHL film number and image ARK (with no DGS field, URI, or citation label) keep dgs_number null.
+    const fhlOnlyRecord = normalizeRecordResponse(
+      {
+        persons: [{ id: 'p_1', principal: true, names: [{ nameForms: [{ fullText: 'Sidney Jones' }] }] }],
+        sourceDescriptions: [
+          {
+            id: 'sd_rec',
+            resourceType: 'http://gedcomx.org/Record',
+            citations: [{ value: 'Synthetic County Births, FHL microfilm 123456, p. 18.' }],
+            fields: [{ type: 'FS_FILM_NBR', values: [{ text: '123456' }] }],
+          },
+          {
+            id: 'sd_img',
+            resourceType: 'http://gedcomx.org/DigitalArtifact',
+            about: 'https://www.familysearch.org/ark:/61903/3:1:33SQ-G123-999',
+          },
+        ],
+      },
+      'ark:/61903/1:1:XXXX-XXX',
+      'https://www.familysearch.org/ark:/61903/1:1:XXXX-XXX',
+      'browser',
+      2026
+    );
+    expect(fhlOnlyRecord.film_number).toBe('123456');
+    expect(fhlOnlyRecord.image_ark).toBe('ark:/61903/3:1:33SQ-G123-999');
+    expect(fhlOnlyRecord.dgs_number).toBeNull();
+  });
+});

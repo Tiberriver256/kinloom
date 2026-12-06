@@ -391,7 +391,7 @@ describe('MediaPlayer and archival audio ergonomics', () => {
     act(() => root?.unmount());
 
     const pdfFullDom = renderMedia(pdfMedia, { variant: 'full' });
-    expect(pdfFullDom.querySelector('iframe')?.getAttribute('title')).toBe('Probate Will');
+    expect(pdfFullDom.querySelector('object')?.getAttribute('aria-label')).toBe('Probate Will');
     act(() => root?.unmount());
 
     // 4. Image preview with thumb_file & full
@@ -410,7 +410,7 @@ describe('MediaPlayer and archival audio ergonomics', () => {
     expect(imgFullDom.querySelector('img')?.getAttribute('src')).toBe('/media/portrait.jpg');
   });
 
-  it('renders an unsandboxed iframe when navigator.pdfViewerEnabled is true and a dignified archival card with zero iframe when false', () => {
+  it('renders a same-origin PDF object when navigator.pdfViewerEnabled is true and a dignified archival card with zero object or iframe when false', () => {
     const originalDescriptor = Object.getOwnPropertyDescriptor(Navigator.prototype, 'pdfViewerEnabled');
     const ownDescriptor = Object.getOwnPropertyDescriptor(navigator, 'pdfViewerEnabled');
 
@@ -441,11 +441,12 @@ describe('MediaPlayer and archival audio ergonomics', () => {
       setPdfViewerEnabled(true);
       expect(supportsInlinePdfViewer()).toBe(true);
       const desktopDom = renderMedia(pdfMedia, { variant: 'full' });
-      const iframe = desktopDom.querySelector('iframe');
-      expect(iframe).not.toBeNull();
-      expect(iframe?.getAttribute('src')).toBe('/media/deed-1884.pdf');
-      expect(iframe?.getAttribute('title')).toBe('County Land Deed 1884');
-      expect(iframe?.hasAttribute('sandbox')).toBe(false);
+      const pdfObject = desktopDom.querySelector('object');
+      expect(pdfObject).not.toBeNull();
+      expect(pdfObject?.getAttribute('data')).toBe('/media/deed-1884.pdf');
+      expect(pdfObject?.getAttribute('type')).toBe('application/pdf');
+      expect(pdfObject?.getAttribute('aria-label')).toBe('County Land Deed 1884');
+      expect(desktopDom.querySelector('iframe')).toBeNull();
       expect(desktopDom.querySelector('[data-testid="media-player-pdf-fallback"]')).toBeNull();
 
       const desktopOpenLink = desktopDom.querySelector<HTMLAnchorElement>(
@@ -465,7 +466,7 @@ describe('MediaPlayer and archival audio ergonomics', () => {
       expect(desktopDownloadLink?.textContent).toContain('Download PDF');
       act(() => root?.unmount());
 
-      // 2. Undefined pdfViewerEnabled (jsdom / legacy desktop) keeps inline iframe without sandbox
+      // 2. Undefined pdfViewerEnabled (jsdom / legacy desktop) keeps inline PDF object
       setPdfViewerEnabled(undefined);
       expect(supportsInlinePdfViewer()).toBe(true);
       const untitledPdf: MediaItem = {
@@ -476,10 +477,12 @@ describe('MediaPlayer and archival audio ergonomics', () => {
         caption: '',
       };
       const defaultDom = renderMedia(untitledPdf, { variant: 'full' });
-      const defaultIframe = defaultDom.querySelector('iframe');
-      expect(defaultIframe).not.toBeNull();
-      expect(defaultIframe?.getAttribute('title')).toBe('Archival PDF document');
-      expect(defaultIframe?.hasAttribute('sandbox')).toBe(false);
+      const defaultObject = defaultDom.querySelector('object');
+      expect(defaultObject).not.toBeNull();
+      expect(defaultObject?.getAttribute('data')).toBe('/sources/census-1900.pdf');
+      expect(defaultObject?.getAttribute('type')).toBe('application/pdf');
+      expect(defaultObject?.getAttribute('aria-label')).toBe('Archival PDF document');
+      expect(defaultDom.querySelector('iframe')).toBeNull();
       expect(
         defaultDom
           .querySelector<HTMLAnchorElement>('[data-testid="media-player-pdf-download-link"]')
@@ -488,10 +491,11 @@ describe('MediaPlayer and archival audio ergonomics', () => {
       act(() => root?.unmount());
 
       // 3. Mobile browser (navigator.pdfViewerEnabled === false) without thumb_file:
-      // renders archival PDF card with zero iframe and working open + download actions
+      // renders archival PDF card with zero object/iframe and working open + download actions
       setPdfViewerEnabled(false);
       expect(supportsInlinePdfViewer()).toBe(false);
       const mobileBadgeDom = renderMedia(pdfMedia, { variant: 'full' });
+      expect(mobileBadgeDom.querySelector('object')).toBeNull();
       expect(mobileBadgeDom.querySelector('iframe')).toBeNull();
       const fallbackCard = mobileBadgeDom.querySelector('[data-testid="media-player-pdf-fallback"]');
       expect(fallbackCard).not.toBeNull();
@@ -517,13 +521,14 @@ describe('MediaPlayer and archival audio ergonomics', () => {
       expect(mobileDownloadLink?.textContent).toContain('Download PDF');
       act(() => root?.unmount());
 
-      // 4. Mobile browser with thumb_file renders preview image instead of generic badge, still zero iframe
+      // 4. Mobile browser with thumb_file renders preview image instead of generic badge, still zero object/iframe
       const pdfWithThumb: MediaItem = {
         ...pdfMedia,
         id: 'm_pdf_thumb',
         thumb_file: '/media/deed-1884-thumb.jpg',
       };
       const mobileThumbDom = renderMedia(pdfWithThumb, { variant: 'full' });
+      expect(mobileThumbDom.querySelector('object')).toBeNull();
       expect(mobileThumbDom.querySelector('iframe')).toBeNull();
       expect(mobileThumbDom.querySelector('[data-testid="media-player-pdf-fallback"]')).not.toBeNull();
       expect(mobileThumbDom.querySelector('img')?.getAttribute('src')).toBe('/media/deed-1884-thumb.jpg');

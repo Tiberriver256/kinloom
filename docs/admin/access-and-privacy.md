@@ -160,9 +160,9 @@ Rotating `SESSION_SECRET` immediately invalidates every active browser session c
 
 `applySecurityHeaders` (`packages/server/src/http/securityHeaders.ts`) attaches strict headers to every response:
 
-- **Application CSP:** `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self' https://accounts.google.com` (no `'unsafe-inline'` scripts).
-- **Sandboxed media CSP:** Every `/media/*` and `/sources/*` response sets `Content-Security-Policy: default-src 'none'; sandbox` so uploaded PDFs or images cannot run scripts in the archive origin.
-- **Transport and framing headers:** `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, and `Strict-Transport-Security: max-age=31536000; includeSubDomains` on HTTPS origins.
+- **Application CSP:** `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob: https:; font-src 'self' data: https://fonts.gstatic.com https://www.openhistoricalmap.org https://*.openhistoricalmap.org; connect-src 'self' https://www.openhistoricalmap.org https://*.openhistoricalmap.org; media-src 'self' blob:; worker-src 'self' blob:; object-src 'self'; base-uri 'self'; frame-ancestors 'none'; form-action 'self' https://accounts.google.com` (no `'unsafe-inline'` scripts; `object-src 'self'` supports same-origin archival PDF `<object>` embedding).
+- **Sandboxed media CSP:** Non-PDF `/media/*` and `/sources/*` responses set `Content-Security-Policy: default-src 'none'; sandbox` and `X-Frame-Options: DENY` so uploaded images or documents cannot run scripts or embed in frames. `application/pdf` media responses set `Content-Security-Policy: default-src 'none'; frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN` so built-in browser PDF viewers render inline on the same origin.
+- **Transport and framing headers:** `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` (or `SAMEORIGIN` for `application/pdf` media), `Referrer-Policy: strict-origin-when-cross-origin`, and `Strict-Transport-Security: max-age=31536000; includeSubDomains` on HTTPS origins.
 
 ### CSRF origin checks, upload validation, and WAF rules
 

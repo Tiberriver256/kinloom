@@ -1889,7 +1889,9 @@ describe('MediaPlayer branch coverage', () => {
     expect(mounted.container.textContent).toContain('Open PDF in new tab');
     expect(mounted.container.querySelector('video source')).toBeTruthy();
     expect(mounted.container.querySelector('audio source')).toBeTruthy();
-    expect(mounted.container.querySelector('iframe')).toBeTruthy();
+    expect(mounted.container.querySelector('object[type="application/pdf"]')?.getAttribute('data')).toBe(
+      '/media/deed.pdf'
+    );
   });
 });
 

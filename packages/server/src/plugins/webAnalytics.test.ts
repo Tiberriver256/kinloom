@@ -36,7 +36,7 @@ const EXPECTED_SCOPED_CSP = [
   `connect-src 'self' https://www.openhistoricalmap.org https://*.openhistoricalmap.org ${CLOUDFLARE_WEB_ANALYTICS_CONNECT_ORIGIN}`,
   "media-src 'self' blob:",
   "worker-src 'self' blob:",
-  "object-src 'none'",
+  "object-src 'self'",
   "base-uri 'self'",
   "frame-ancestors 'none'",
   "form-action 'self' https://accounts.google.com",
