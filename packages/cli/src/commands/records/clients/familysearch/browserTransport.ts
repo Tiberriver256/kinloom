@@ -2045,7 +2045,9 @@ export function createBrowserTransport(options: {
           SERVICE_JSON_ACCEPT,
           dgsLabel
         );
-        const fetchedFrames = parseDasFilmChildrenResponse(childrenData, filmNode.dgs_number, env);
+        const fetchedFrames = parseDasFilmChildrenResponse(childrenData, filmNode.dgs_number, env, {
+          parentRestricted: filmNode.restricted,
+        });
         assertDasFilmFramesAvailable({
           dgsNumber: filmNode.dgs_number,
           totalImages: filmNode.total_images,
@@ -2061,6 +2063,7 @@ export function createBrowserTransport(options: {
           start,
           limit: filmOptions.limit,
           fetchedFrames,
+          filmRestricted: filmNode.restricted,
           currentImageNumber,
           currentImageArk,
           prevImageArk,

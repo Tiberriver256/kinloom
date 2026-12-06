@@ -1,6 +1,12 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import react from '@vitejs/plugin-react';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vite';
+
+const DEMO_HAS_STATIC_BOOK = fs.existsSync(
+  path.resolve(import.meta.dirname, 'public/books/manifest.json')
+);
 
 const ROUTE_CHUNK_PATTERNS: ReadonlyArray<readonly [string, string]> = [
   ['/person/', 'PersonPage'],
@@ -140,6 +146,7 @@ export default defineConfig({
   },
   define: {
     __APP_BUILD_ID__: JSON.stringify(process.env.GITHUB_SHA?.slice(0, 8) || 'demo-local'),
+    __DEMO_HAS_STATIC_BOOK__: JSON.stringify(DEMO_HAS_STATIC_BOOK),
   },
   base: process.env.VITE_BASE_PATH || '/',
   build: {

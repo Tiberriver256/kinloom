@@ -492,6 +492,7 @@ export interface DasFilmNodeInfo {
   readonly dgs_number: string;
   readonly film_apid: string | null;
   readonly total_images: number;
+  readonly restricted: boolean | null;
 }
 
 export interface DasFrameIdentity {
@@ -935,15 +936,47 @@ export function parseDasParentsResponse(payload: unknown): DasParentDgsInfo | nu
   };
 }
 
+const DAS_VIEWABLE_TEMPLATE_NAME_RE = /^(?:external-)?(?:das|dz)-image$/i;
+const DAS_VIEWABLE_STREAM_REL_RE = /^stream-(?:image|zip)-/i;
+
+function hasDasViewableImageSignals(root: Record<string, unknown>): boolean {
+  for (const tpl of readRecordArray(root['templates'])) {
+    const name = readNonEmptyString(tpl['name']);
+    const templateUrl = readNonEmptyString(tpl['template']);
+    if (name && templateUrl && DAS_VIEWABLE_TEMPLATE_NAME_RE.test(name) && /^https:\/\//i.test(templateUrl)) {
+      return true;
+    }
+  }
+  for (const linkItem of readRecordArray(root['link'])) {
+    const rel = readNonEmptyString(linkItem['rel']);
+    const href = readNonEmptyString(linkItem['href']);
+    if (rel && href && DAS_VIEWABLE_STREAM_REL_RE.test(rel) && /^https:\/\//i.test(href)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function parseDasFilmNodeResponse(payload: unknown, fallbackDgs: string): DasFilmNodeInfo {
   const root = readRecord(payload);
   const name = root ? readNonEmptyString(root['name']) : null;
   const filmApid = root ? readNonEmptyString(root['apid']) : null;
   const childCount = root ? readFiniteNumber(root['childCount']) : null;
+  const dgsNumber = normalizeDgsNumber(name && /^\d{1,12}$/.test(name) ? name : fallbackDgs);
+  const accessStatus = parseDasAccessControlStatus(payload, `DGS film ${dgsNumber}`);
+  const restricted =
+    accessStatus.state === 'restricted'
+      ? true
+      : accessStatus.state === 'unrestricted'
+        ? false
+        : root && hasDasViewableImageSignals(root)
+          ? false
+          : null;
   return {
-    dgs_number: normalizeDgsNumber(name && /^\d{1,12}$/.test(name) ? name : fallbackDgs),
+    dgs_number: dgsNumber,
     film_apid: filmApid,
     total_images: childCount !== null && Number.isInteger(childCount) && childCount >= 0 ? childCount : 0,
+    restricted,
   };
 }
 
@@ -1078,7 +1111,8 @@ export function extractDasNodeArk(payload: unknown): string | null {
 export function parseDasFilmChildrenResponse(
   payload: unknown,
   dgsNumber: string,
-  env: FamilySearchEnv
+  env: FamilySearchEnv,
+  options?: { readonly parentRestricted?: boolean | null | undefined }
 ): FsFilmFrame[] {
   const root = readRecord(payload);
   if (!root) {
@@ -1110,6 +1144,9 @@ export function parseDasFilmChildrenResponse(
       imageNumber = frames.length + 1;
     }
     const frameArk = extractDasNodeArk(child);
+    const frameRestricted = parseDasFrameRestricted(child, locator);
+    const restricted =
+      frameRestricted !== null ? frameRestricted : options?.parentRestricted === false ? false : null;
     frames.push({
       image_number: imageNumber,
       name,
@@ -1119,7 +1156,7 @@ export function parseDasFilmChildrenResponse(
       viewer_url: frameArk
         ? `${webOrigin}/${frameArk}`
         : buildFilmFrameViewerUrl(env, normalizedDgs, imageNumber),
-      restricted: parseDasFrameRestricted(child, locator),
+      restricted,
     });
   }
   return frames;
@@ -1150,6 +1187,7 @@ export function assembleFilmResult(options: {
   readonly start: number;
   readonly limit: number;
   readonly fetchedFrames: readonly FsFilmFrame[];
+  readonly filmRestricted?: boolean | null | undefined;
   readonly currentImageNumber: number | null;
   readonly currentImageArk: string | null;
   readonly prevImageArk: string | null;
@@ -1213,7 +1251,9 @@ export function assembleFilmResult(options: {
       ? true
       : frames.length > 0 && frames.every((frame) => frame.restricted === false)
         ? false
-        : null;
+        : options.filmRestricted === false && frames.every((frame) => frame.restricted !== true)
+          ? false
+          : null;
   const warnings: string[] =
     restrictedCount > 0
       ? [
@@ -1352,6 +1392,21 @@ function parseDasAccessControlStatus(payload: unknown, label: string): DasAccess
       return acStatus;
     }
     if (acStatus.state === 'unrestricted') {
+      sawUnrestricted = true;
+    }
+  }
+
+  const rawPermission = readNonEmptyString(root['permission']) ?? readNonEmptyString(root['permissions']);
+  if (rawPermission) {
+    const permClassified = classifyDasPermissionString(rawPermission, label);
+    if (permClassified) {
+      return { state: 'restricted', reason: permClassified.message };
+    }
+    const permTokens = rawPermission
+      .split(/[:,\s]+/)
+      .map((token) => token.trim())
+      .filter(Boolean);
+    if (permTokens.some((token) => /^ThemisPrmAnyone$/i.test(token))) {
       sawUnrestricted = true;
     }
   }
@@ -2125,6 +2180,27 @@ function resolveEventYearFieldPrefix(
   return 'anyDate';
 }
 
+function resolveEventPlaceFieldPrefix(
+  eventType: FamilySearchRecordType | undefined,
+  residencePlace: string | undefined,
+  birthPlace: string | undefined,
+  deathPlace: string | undefined
+): 'anyPlace' | 'birthLikePlace' | 'marriageLikePlace' | 'deathLikePlace' | 'residenceLikePlace' {
+  if (eventType === 'Census' && !residencePlace?.trim()) {
+    return 'residenceLikePlace';
+  }
+  if (eventType === 'Marriage') {
+    return 'marriageLikePlace';
+  }
+  if (eventType === 'Birth' && !birthPlace?.trim()) {
+    return 'birthLikePlace';
+  }
+  if (eventType === 'Death' && !deathPlace?.trim()) {
+    return 'deathLikePlace';
+  }
+  return 'anyPlace';
+}
+
 export function assertValidRecordsSearchParams(params: FsSearchParams): void {
   const normalizedEventType = normalizeSearchEventType(params.eventType);
   if (params.scope !== 'records') {
@@ -2269,6 +2345,9 @@ export function buildSearchQueryParams(params: FsSearchParams): URLSearchParams 
   const eventYearField = isRecords
     ? resolveEventYearFieldPrefix(eventType, params.birthYear, params.deathYear)
     : 'anyDate';
+  const eventPlaceField = isRecords
+    ? resolveEventPlaceFieldPrefix(eventType, params.residencePlace, params.birthPlace, params.deathPlace)
+    : 'anyPlace';
 
   const surnameExact = Boolean(params.exact || params.exactSurname);
   const yearExact = Boolean(params.exact || params.exactYear);
@@ -2280,7 +2359,7 @@ export function buildSearchQueryParams(params: FsSearchParams): URLSearchParams 
 
   setSearchFilterParam(qs, 'q.givenName', given, params.exact);
   setSearchFilterParam(qs, 'q.surname', surname, surnameExact);
-  setSearchFilterParam(qs, 'q.anyPlace', anyPlace, placeExact);
+  setSearchFilterParam(qs, `q.${eventPlaceField}`, anyPlace, placeExact, isRecords);
   appendYearRangeParams(qs, `q.${eventYearField}`, params.eventYear, yearExact, isRecords);
   setSearchFilterParam(qs, 'q.residenceLikePlace', params.residencePlace, placeExact);
   setSearchFilterParam(qs, 'q.birthLikePlace', params.birthPlace, placeExact);
@@ -2330,6 +2409,9 @@ export function buildGedcomXSearchQuery(params: FsSearchParams): string {
   const eventYearField = isRecords
     ? resolveEventYearFieldPrefix(eventType, params.birthYear, params.deathYear)
     : 'anyDate';
+  const eventPlaceField = isRecords
+    ? resolveEventPlaceFieldPrefix(eventType, params.residencePlace, params.birthPlace, params.deathPlace)
+    : 'anyPlace';
   const clauses: string[] = [];
   const { given, surname, residualQuery } = resolveEffectiveSearchFields(params);
   const anyPlace = resolveAnyPlace(params);
@@ -2340,7 +2422,7 @@ export function buildGedcomXSearchQuery(params: FsSearchParams): string {
     clauses.push(`surname:"${escapeGedcomXTerm(surname)}"`);
   }
   if (anyPlace) {
-    clauses.push(`anyPlace:"${escapeGedcomXTerm(anyPlace)}"`);
+    clauses.push(`${eventPlaceField}:"${escapeGedcomXTerm(anyPlace)}"`);
   }
   if (isRecords && eventType) {
     clauses.push(`recordType:"${eventType}"`);
@@ -2415,6 +2497,9 @@ export function buildSearchWebUrl(env: FamilySearchEnv, params: FsSearchParams):
   const eventYearField = isRecords
     ? resolveEventYearFieldPrefix(eventType, params.birthYear, params.deathYear)
     : 'anyDate';
+  const eventPlaceField = isRecords
+    ? resolveEventPlaceFieldPrefix(eventType, params.residencePlace, params.birthPlace, params.deathPlace)
+    : 'anyPlace';
   const qs = new URLSearchParams();
   const { given, surname, residualQuery } = resolveEffectiveSearchFields(params);
   const anyPlace = resolveAnyPlace(params);
@@ -2428,7 +2513,7 @@ export function buildSearchWebUrl(env: FamilySearchEnv, params: FsSearchParams):
 
   setSearchFilterParam(qs, 'q.givenName', given, params.exact);
   setSearchFilterParam(qs, 'q.surname', surname, surnameExact);
-  setSearchFilterParam(qs, 'q.anyPlace', anyPlace, placeExact);
+  setSearchFilterParam(qs, `q.${eventPlaceField}`, anyPlace, placeExact, isRecords);
   appendYearRangeParams(qs, `q.${eventYearField}`, params.eventYear, yearExact, isRecords);
   setSearchFilterParam(qs, 'q.residenceLikePlace', params.residencePlace, placeExact);
   setSearchFilterParam(qs, 'q.birthLikePlace', params.birthPlace, placeExact);

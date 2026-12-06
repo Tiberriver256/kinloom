@@ -45,7 +45,11 @@ test('default unconfigured archives render zero Recipes nav links, slots, or API
   await expect(
     page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Recipes' })
   ).toHaveCount(0);
-  await expect(page.locator('[data-slot="indexWidgets"]')).toHaveCount(0);
+  await expect(page.locator('[data-slot="indexWidgets"] [data-plugin-id="kinloom-recipes-ui"]')).toHaveCount(
+    0
+  );
+  await expect(page.locator('#index-recipes-widget-heading')).toHaveCount(0);
+  await expect(page.locator('a[href^="/recipes"]')).toHaveCount(0);
 
   const defaultWiki = await startLiveWikiTestServer();
   try {
@@ -53,6 +57,10 @@ test('default unconfigured archives render zero Recipes nav links, slots, or API
     await expect(
       page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Recipes' })
     ).toHaveCount(0);
+    await expect(
+      page.locator('[data-slot="indexWidgets"] [data-plugin-id="kinloom-recipes-ui"]')
+    ).toHaveCount(0);
+    await expect(page.locator('a[href^="/recipes"]')).toHaveCount(0);
     const res = await page.request.get(`${defaultWiki.baseUrl}/api/plugins/recipes`);
     expect(res.status()).toBe(404);
   } finally {

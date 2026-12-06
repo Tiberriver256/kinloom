@@ -12,6 +12,8 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { demoSiteConfig } from './generated/siteConfig.js';
 
+declare const __DEMO_HAS_STATIC_BOOK__: boolean | undefined;
+
 function readEnvFlag(name: string): string | undefined {
   const env = import.meta.env as Record<string, string | undefined>;
   return env[name];
@@ -71,8 +73,9 @@ async function bootstrap(container: Element): Promise<void> {
           globalThis.fetch(input, init)
         );
 
+  const hasStaticBook = typeof __DEMO_HAS_STATIC_BOOK__ === 'boolean' && __DEMO_HAS_STATIC_BOOK__;
   const plugins: KinloomUiPlugin[] = [narrativeAudioPlugin];
-  if (backendMode === 'static' && !isAllPluginsEnabled()) {
+  if (backendMode === 'static' && !isAllPluginsEnabled() && hasStaticBook) {
     const { createBookPublishingPlugin, createStaticBookPublishingClient } = await import(
       '@kinloom/ui/plugins/bookPublishingPlugin'
     );

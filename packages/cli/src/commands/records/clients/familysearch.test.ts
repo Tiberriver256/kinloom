@@ -13488,6 +13488,7 @@ describe('Between-Wave Pass #12: record film metadata, film command + download -
       dgs_number: '007600123',
       film_apid: 'TH-1961-44606-11693-30',
       total_images: 681,
+      restricted: null,
     });
     const parsedFrames = parseDasFilmChildrenResponse(
       {
@@ -14081,6 +14082,7 @@ describe('Between-Wave Pass #12: record film metadata, film command + download -
       dgs_number: '007600123',
       film_apid: null,
       total_images: 0,
+      restricted: null,
     });
     expect(parseDasFilmChildrenResponse(null, '007600123', 'production')).toEqual([]);
     const fallbackFrames = parseDasFilmChildrenResponse(
@@ -21362,5 +21364,409 @@ describe('Between-Wave Pass #27 fixes (Census q.residenceLikeDate, catalog --tit
       'public'
     );
     expect(wikiZeroHit.warnings).toEqual([]);
+  });
+
+  it('reports explicit restricted: false on open DAS manifests with viewable templates, stream links, or ThemisPrmAnyone while keeping restricted frames flagged', async () => {
+    const openTemplateNode = parseDasFilmNodeResponse(
+      {
+        name: '001122555',
+        apid: 'TH-1951-25166-11905-68',
+        childCount: 829,
+        streamCount: 5,
+        templates: [
+          {
+            name: 'das-image',
+            template: 'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/{id}/{image}',
+          },
+        ],
+      },
+      '001122555'
+    );
+    expect(openTemplateNode).toEqual({
+      dgs_number: '001122555',
+      film_apid: 'TH-1951-25166-11905-68',
+      total_images: 829,
+      restricted: false,
+    });
+
+    const openStreamLinkNode = parseDasFilmNodeResponse(
+      {
+        name: '001122556',
+        apid: 'TH-1951-25166-11905-69',
+        childCount: 12,
+        link: [
+          {
+            href: 'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/TH-1951-25166-11905-69/001122556_thumbs_128.zip',
+            rel: 'stream-zip-001122556_thumbs_128',
+            type: 'application/octet-stream',
+          },
+        ],
+      },
+      '001122556'
+    );
+    expect(openStreamLinkNode.restricted).toBe(false);
+
+    const openPermissionNode = parseDasFilmNodeResponse(
+      {
+        name: '001122557',
+        apid: 'TH-1951-25166-11905-70',
+        childCount: 4,
+        permission: 'CdsPrmAnyone:ThemisPrmAnyone',
+      },
+      '001122557'
+    );
+    expect(openPermissionNode.restricted).toBe(false);
+
+    const restrictedPermissionNode = parseDasFilmNodeResponse(
+      {
+        name: '001122558',
+        apid: 'TH-1951-25166-11905-71',
+        childCount: 4,
+        permission: 'CdsPrmAnyone:ThemisPrmAffiliate:ThemisPrmFhlc',
+      },
+      '001122558'
+    );
+    expect(restrictedPermissionNode.restricted).toBe(true);
+
+    const inheritedOpenFrames = parseDasFilmChildrenResponse(
+      {
+        children: [
+          { name: '001122555_00001', apid: 'TH-1-2-3-501', order: 1 },
+          { name: '001122555_00002', apid: 'TH-1-2-3-502', order: 2 },
+        ],
+      },
+      '001122555',
+      'production',
+      { parentRestricted: openTemplateNode.restricted }
+    );
+    expect(inheritedOpenFrames.map((frame) => frame.restricted)).toEqual([false, false]);
+
+    const mixedUnderOpenParent = parseDasFilmChildrenResponse(
+      {
+        children: [
+          { name: '001122555_00001', apid: 'TH-1-2-3-501', order: 1 },
+          { name: '001122555_00002', apid: 'TH-1-2-3-502', order: 2, permission: 'ThemisPrmAffiliate' },
+          { name: '001122555_00003', apid: 'TH-1-2-3-503', order: 3, authorized: false },
+        ],
+      },
+      '001122555',
+      'production',
+      { parentRestricted: false }
+    );
+    expect(mixedUnderOpenParent.map((frame) => frame.restricted)).toEqual([false, true, true]);
+
+    const mixedAssembled = assembleFilmResult({
+      dgsNumber: '001122555',
+      filmApid: 'TH-1951-25166-11905-68',
+      totalImages: 3,
+      start: 1,
+      limit: 3,
+      fetchedFrames: mixedUnderOpenParent,
+      filmRestricted: false,
+      currentImageNumber: null,
+      currentImageArk: null,
+      prevImageArk: null,
+      nextImageArk: null,
+      waypointImageIndex: null,
+      waypointImageCount: null,
+      env: 'production',
+      transport: 'oauth',
+    });
+    expect(mixedAssembled.restricted).toBe(true);
+    expect(mixedAssembled.warnings).toHaveLength(1);
+
+    const openEmptyFallback = assembleFilmResult({
+      dgsNumber: '001122555',
+      filmApid: 'TH-1951-25166-11905-68',
+      totalImages: 1,
+      start: 1,
+      limit: 1,
+      fetchedFrames: [
+        {
+          image_number: 1,
+          name: '001122555_00001',
+          apid: 'TH-1-2-3-501',
+          locator: 'dgs:001122555.001122555_00001',
+          ark: null,
+          viewer_url: 'https://www.familysearch.org/search/film/001122555?i=0',
+          restricted: null,
+        },
+      ],
+      filmRestricted: false,
+      currentImageNumber: null,
+      currentImageArk: null,
+      prevImageArk: null,
+      nextImageArk: null,
+      waypointImageIndex: null,
+      waypointImageCount: null,
+      env: 'production',
+      transport: 'oauth',
+    });
+    expect(openEmptyFallback.restricted).toBe(false);
+
+    const tmpDir = makeTempDir('kinloom-fs-p28-open-film-');
+    const env: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'synthetic-p28-open-film-token',
+    };
+    const fetchHandler = async (url: string): Promise<Response> => {
+      if (url.endsWith('/das/v2/dgs%3A001122555')) {
+        return new Response(
+          JSON.stringify({
+            name: '001122555',
+            apid: 'TH-1951-25166-11905-68',
+            childCount: 2,
+            streamCount: 5,
+            templates: [
+              {
+                name: 'das-image',
+                template:
+                  'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/{id}/{image}',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (url.includes('/das/v2/dgs%3A001122555/children')) {
+        return new Response(
+          JSON.stringify({
+            position: '2',
+            children: [
+              {
+                apid: 'TH-1-2-3-501',
+                locator: 'dgs:001122555.001122555_00001',
+                name: '001122555_00001',
+                order: 1,
+              },
+              {
+                apid: 'TH-1-2-3-502',
+                locator: 'dgs:001122555.001122555_00002',
+                name: '001122555_00002',
+                order: 2,
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      return new Response('Not Found', { status: 404 });
+    };
+
+    const oauthCap = makeTestContext({ env, fetchHandler });
+    const oauthRes = await runFamilySearchCommand(
+      ['film', '001122555', '--limit', '2', '--mode', 'oauth', '--json'],
+      oauthCap.ctx
+    );
+    expect(oauthRes.exitCode, oauthCap.stderr.join('\n')).toBe(0);
+    expect(JSON.parse(oauthCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      dgs_number: '001122555',
+      restricted: false,
+      warnings: [],
+      frames: [
+        { image_number: 1, restricted: false },
+        { image_number: 2, restricted: false },
+      ],
+    });
+  });
+
+  it('scopes --event-place and --exact-place to event-specific place fields with .require=on when paired with --event-type on records search', async () => {
+    const marriageQs = buildSearchQueryParams({
+      scope: 'records',
+      given: 'Sidney',
+      surname: 'Jones',
+      eventType: 'Marriage',
+      eventYear: '1842',
+      eventPlace: 'Illinois',
+      limit: 5,
+    });
+    expect(marriageQs.get('f.recordType')).toBe('Marriage');
+    expect(marriageQs.get('q.marriageLikePlace')).toBe('Illinois');
+    expect(marriageQs.get('q.marriageLikePlace.require')).toBe('on');
+    expect(marriageQs.get('q.marriageLikePlace.exact')).toBeNull();
+    expect(marriageQs.get('q.anyPlace')).toBeNull();
+
+    const marriageExactQs = buildSearchQueryParams({
+      scope: 'records',
+      given: 'Sidney',
+      surname: 'Jones',
+      eventType: 'Marriage',
+      eventYear: '1842',
+      eventPlace: 'Illinois',
+      exactPlace: true,
+      limit: 5,
+    });
+    expect(marriageExactQs.get('q.marriageLikePlace')).toBe('Illinois');
+    expect(marriageExactQs.get('q.marriageLikePlace.require')).toBe('on');
+    expect(marriageExactQs.get('q.marriageLikePlace.exact')).toBe('on');
+    expect(marriageExactQs.get('m.queryRequireDefault')).toBe('on');
+    expect(marriageExactQs.get('q.anyPlace')).toBeNull();
+
+    expect(
+      buildGedcomXSearchQuery({
+        scope: 'records',
+        given: 'Sidney',
+        surname: 'Jones',
+        eventType: 'Marriage',
+        eventYear: '1842',
+        eventPlace: 'Illinois',
+        exactPlace: true,
+        limit: 5,
+      })
+    ).toBe(
+      'givenName:"Sidney" surname:"Jones" marriageLikePlace:"Illinois" recordType:"Marriage" marriageLikeDate.from:+1842 marriageLikeDate.to:+1842 placeExact:on'
+    );
+
+    const marriageWeb = new URL(
+      buildSearchWebUrl('production', {
+        scope: 'records',
+        given: 'Sidney',
+        surname: 'Jones',
+        eventType: 'Marriage',
+        eventYear: '1842',
+        eventPlace: 'Illinois',
+        exactPlace: true,
+        limit: 5,
+      })
+    );
+    expect(marriageWeb.searchParams.get('q.marriageLikePlace')).toBe('Illinois');
+    expect(marriageWeb.searchParams.get('q.marriageLikePlace.require')).toBe('on');
+    expect(marriageWeb.searchParams.get('q.marriageLikePlace.exact')).toBe('on');
+    expect(marriageWeb.searchParams.get('q.anyPlace')).toBeNull();
+
+    const censusQs = buildSearchQueryParams({
+      scope: 'records',
+      given: 'Sidney',
+      surname: 'Jones',
+      eventType: 'Census',
+      eventYear: '1860',
+      eventPlace: 'Springfield, Illinois',
+      limit: 5,
+    });
+    expect(censusQs.get('q.residenceLikePlace')).toBe('Springfield, Illinois');
+    expect(censusQs.get('q.residenceLikePlace.require')).toBe('on');
+    expect(censusQs.get('q.anyPlace')).toBeNull();
+
+    const censusBothPlaces = buildSearchQueryParams({
+      scope: 'records',
+      given: 'Sidney',
+      surname: 'Jones',
+      eventType: 'Census',
+      residencePlace: 'Sangamon, Illinois',
+      eventPlace: 'Kentucky',
+      limit: 5,
+    });
+    expect(censusBothPlaces.get('q.residenceLikePlace')).toBe('Sangamon, Illinois');
+    expect(censusBothPlaces.get('q.anyPlace')).toBe('Kentucky');
+    expect(censusBothPlaces.get('q.anyPlace.require')).toBe('on');
+
+    const birthQs = buildSearchQueryParams({
+      scope: 'records',
+      given: 'Sidney',
+      surname: 'Jones',
+      eventType: 'Birth',
+      eventPlace: 'Kentucky',
+      limit: 5,
+    });
+    expect(birthQs.get('q.birthLikePlace')).toBe('Kentucky');
+    expect(birthQs.get('q.birthLikePlace.require')).toBe('on');
+    expect(birthQs.get('q.anyPlace')).toBeNull();
+
+    const birthBothPlaces = buildSearchQueryParams({
+      scope: 'records',
+      given: 'Sidney',
+      surname: 'Jones',
+      eventType: 'Birth',
+      birthPlace: 'Hardin, Kentucky',
+      eventPlace: 'Illinois',
+      limit: 5,
+    });
+    expect(birthBothPlaces.get('q.birthLikePlace')).toBe('Hardin, Kentucky');
+    expect(birthBothPlaces.get('q.anyPlace')).toBe('Illinois');
+
+    const deathQs = buildSearchQueryParams({
+      scope: 'records',
+      given: 'Sidney',
+      surname: 'Jones',
+      eventType: 'Death',
+      eventPlace: 'District of Columbia',
+      exactPlace: true,
+      limit: 5,
+    });
+    expect(deathQs.get('q.deathLikePlace')).toBe('District of Columbia');
+    expect(deathQs.get('q.deathLikePlace.require')).toBe('on');
+    expect(deathQs.get('q.deathLikePlace.exact')).toBe('on');
+
+    const deathBothPlaces = buildSearchQueryParams({
+      scope: 'records',
+      given: 'Sidney',
+      surname: 'Jones',
+      eventType: 'Death',
+      deathPlace: 'Springfield, Illinois',
+      eventPlace: 'Illinois',
+      limit: 5,
+    });
+    expect(deathBothPlaces.get('q.deathLikePlace')).toBe('Springfield, Illinois');
+    expect(deathBothPlaces.get('q.anyPlace')).toBe('Illinois');
+
+    const treeQs = buildSearchQueryParams({
+      scope: 'tree',
+      given: 'Sidney',
+      surname: 'Jones',
+      eventPlace: 'Illinois',
+      limit: 5,
+    });
+    expect(treeQs.get('q.anyPlace')).toBe('Illinois');
+    expect(treeQs.get('q.anyPlace.require')).toBeNull();
+
+    const env: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: makeTempDir('kinloom-fs-p28-event-place-'),
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'synthetic-p28-event-place-token',
+    };
+    const seenUrls: string[] = [];
+    const fetchHandler = async (url: string): Promise<Response> => {
+      seenUrls.push(url);
+      return new Response(JSON.stringify({ results: 0, entries: [] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+
+    const cliCap = makeTestContext({ env, fetchHandler });
+    const cliRes = await runFamilySearchCommand(
+      [
+        'search',
+        '--scope',
+        'records',
+        '--given',
+        'Sidney',
+        '--surname',
+        'Jones',
+        '--event-type',
+        'Marriage',
+        '--event-year',
+        '1842',
+        '--event-place',
+        'Illinois',
+        '--exact-place',
+        '--mode',
+        'oauth',
+        '--json',
+      ],
+      cliCap.ctx
+    );
+    expect(cliRes.exitCode, cliCap.stderr.join('\n')).toBe(0);
+    const parsedReq = new URL(seenUrls[0] ?? 'https://example.invalid');
+    expect(parsedReq.searchParams.get('q.marriageLikePlace')).toBe('Illinois');
+    expect(parsedReq.searchParams.get('q.marriageLikePlace.require')).toBe('on');
+    expect(parsedReq.searchParams.get('q.marriageLikePlace.exact')).toBe('on');
+    expect(parsedReq.searchParams.get('q.anyPlace')).toBeNull();
+
+    const helpCap = makeTestContext({ env });
+    const helpRes = await runFamilySearchCommand(['search', '--help'], helpCap.ctx);
+    expect(helpRes.exitCode).toBe(0);
+    expect(helpCap.stdout.join('\n')).toContain('q.marriageLikePlace');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('q.marriageLikePlace');
   });
 });
