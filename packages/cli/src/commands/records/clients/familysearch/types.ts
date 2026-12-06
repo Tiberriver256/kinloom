@@ -314,6 +314,7 @@ export interface FsDownloadResult {
   readonly ark: string | null;
   readonly dgs_number: string | null;
   readonly image_number: number | null;
+  readonly viewer_url: string | null;
   readonly transport: FamilySearchAuthMode;
 }
 
@@ -343,6 +344,7 @@ export interface FsSearchParams {
   readonly exactRelatives?: boolean | undefined;
   readonly collection?: string | undefined;
   readonly filmNumber?: string | undefined;
+  readonly dgs?: string | undefined;
   readonly country?: string | undefined;
   readonly query?: string | undefined;
   readonly offset?: number | undefined;
@@ -384,6 +386,7 @@ export interface FsSearchResult {
   readonly query_summary: string;
   readonly total: number;
   readonly hits: readonly FsSearchHit[];
+  readonly warnings: readonly string[];
   readonly web_url: string;
   readonly transport: FamilySearchAuthMode;
 }
@@ -583,7 +586,7 @@ export type FsDossierSection = 'person' | 'sources' | 'ancestry' | 'memories';
 
 export interface FsDossierWarning {
   readonly section: FsDossierSection;
-  readonly error_code: FamilySearchErrorCode | 'UNKNOWN_ERROR';
+  readonly error_code: FamilySearchErrorCode | 'TRUNCATED' | 'UNKNOWN_ERROR';
   readonly message: string;
 }
 

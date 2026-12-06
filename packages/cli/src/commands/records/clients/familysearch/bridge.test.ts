@@ -1758,4 +1758,118 @@ describe('FamilySearch dossier subcommand', () => {
       })
     ).rejects.toThrow(/Timed out after 1000ms waiting for the FamilySearch CDP bridge daemon/);
   });
+
+  it('reports authenticated browser_bridge status when warm CDP bridge is active without session.json or --verify', async () => {
+    const cfgDir = makeTempDir('kl-fsb-status-bridge-');
+    const env = makeIsolatedTestEnv({ KINLOOM_FAMILYSEARCH_CONFIG_DIR: cfgDir });
+    const browser = createFakeBridgeBrowser();
+
+    const srv = await startFamilySearchBridgeServer({
+      env,
+      familySearchEnv: 'production',
+      cdpTarget: 'http://127.0.0.1:9222/',
+      resolvedCdpUrl: 'http://127.0.0.1:9222/',
+      browserFactory: browser.factory,
+      idleTimeoutMs: 60_000,
+    });
+    activeServers.push(srv);
+
+    const handler = createFamilySearchCommand();
+
+    // --mode browser --json without --verify or --cdp-url reports browser_bridge instead of authenticated: false.
+    const browserStatusCap = makeTestContext(env);
+    const browserStatusRes = await handler(['status', '--mode', 'browser', '--json'], browserStatusCap.ctx);
+    expect(browserStatusRes.exitCode, browserStatusCap.stderr.join('\n')).toBe(0);
+    expect(JSON.parse(browserStatusCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      authenticated: true,
+      verified: false,
+      source: 'browser_bridge',
+      mode: 'browser',
+      env: 'production',
+      cdp_url: 'http://127.0.0.1:9222/',
+      expired: false,
+      bridge: { active: true, pid: process.pid, cdp_target: 'http://127.0.0.1:9222/' },
+    });
+
+    // Plain-text output confirms active warm CDP bridge.
+    const browserTextCap = makeTestContext(env);
+    expect((await handler(['status', '--mode', 'browser'], browserTextCap.ctx)).exitCode).toBe(0);
+    expect(browserTextCap.stdout.join('\n')).toContain('active via warm CDP bridge');
+    expect(browserTextCap.stdout.join('\n')).toContain('CDP bridge: active');
+
+    // --mode auto --json without session.json also recognizes the active warm bridge.
+    const autoStatusCap = makeTestContext(env);
+    expect((await handler(['status', '--json'], autoStatusCap.ctx)).exitCode).toBe(0);
+    expect(JSON.parse(autoStatusCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      authenticated: true,
+      verified: false,
+      source: 'browser_bridge',
+      mode: 'browser',
+    });
+
+    // --mode oauth --json does not claim browser bridge auth.
+    const oauthStatusCap = makeTestContext(env);
+    expect((await handler(['status', '--mode', 'oauth', '--json'], oauthStatusCap.ctx)).exitCode).toBe(0);
+    expect(JSON.parse(oauthStatusCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      authenticated: false,
+      verified: false,
+      source: 'none',
+      mode: null,
+      bridge: { active: true },
+    });
+
+    // --mode browser --verify --json verifies live through the active warm bridge without --cdp-url.
+    const verifyCap = makeTestContext(env);
+    const verifyRes = await handler(['status', '--mode', 'browser', '--verify', '--json'], verifyCap.ctx);
+    expect(verifyRes.exitCode, verifyCap.stderr.join('\n')).toBe(0);
+    expect(JSON.parse(verifyCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      authenticated: true,
+      verified: true,
+      mode: 'browser',
+      env: 'production',
+      user: { contact_name: 'Zhang Wei' },
+      bridge: { active: true },
+    });
+
+    // Even when an OAuth session.json exists, --mode browser --json reports the active warm bridge.
+    saveSession(env, {
+      schema: 1,
+      mode: 'oauth',
+      env: 'production',
+      client_id: 'cid-synthetic',
+      access_token: 'tok-synthetic',
+      token_type: 'Bearer',
+      obtained_at: '2026-12-05T10:00:00Z',
+    });
+    const oauthFileBrowserStatusCap = makeTestContext(env);
+    expect(
+      (await handler(['status', '--mode', 'browser', '--json'], oauthFileBrowserStatusCap.ctx)).exitCode
+    ).toBe(0);
+    expect(JSON.parse(oauthFileBrowserStatusCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      authenticated: true,
+      verified: false,
+      source: 'browser_bridge',
+      mode: 'browser',
+    });
+
+    // After stopping the bridge, --mode browser --json with only an OAuth session reports authenticated: false.
+    await srv.stop();
+    const stoppedBrowserCap = makeTestContext(env);
+    expect((await handler(['status', '--mode', 'browser', '--json'], stoppedBrowserCap.ctx)).exitCode).toBe(
+      0
+    );
+    expect(JSON.parse(stoppedBrowserCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      authenticated: false,
+      verified: false,
+      source: 'none',
+      mode: null,
+      bridge: { active: false },
+    });
+  });
 });

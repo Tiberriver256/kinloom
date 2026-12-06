@@ -815,4 +815,80 @@ describe('R2MediaStore, R2IncrementalPatchBundleCache, and CloudflareAssetHandle
     expect(spaFallback.status).toBe(200);
     expect(spaFallback.headers.get('content-type')).toBe('text/html; charset=utf-8');
   });
+
+  it('invalidates v2 cached R2 bundles after bumping BUNDLE_COMPILER_EPOCH to v3', async () => {
+    const siteConfig = createSyntheticSiteConfig();
+    const fnv1aHex = (input: string): string => {
+      let hash = 0x811c9dc5;
+      for (let i = 0; i < input.length; i += 1) {
+        hash ^= input.charCodeAt(i);
+        hash = Math.imul(hash, 0x01000193);
+      }
+      return (hash >>> 0).toString(16).padStart(8, '0');
+    };
+    const v2Hash = fnv1aHex(`v2:${JSON.stringify(siteConfig)}`);
+    const v3Hash = fnv1aHex(`v3:${JSON.stringify(siteConfig)}`);
+    expect(computeSiteConfigHash(siteConfig)).toBe(v3Hash);
+    expect(v3Hash).not.toBe(v2Hash);
+
+    const clock = new FixedClock(new Date('2026-12-05T12:00:00.000Z'));
+    const serialized = JSON.stringify(
+      compileArchive({
+        people: [],
+        sources: [],
+        events: [],
+        places: [],
+        kinship: [],
+        media: [],
+        narratives: [],
+        siteConfig,
+        mode: 'private',
+        generatedAt: '2026-12-05T12:00:00.000Z',
+        maxRevisionId: 3,
+      }).bundle
+    );
+    const encoded = new TextEncoder().encode(serialized);
+    const staleV2Bucket: R2Bucket = {
+      async head(key: string): Promise<R2Object | null> {
+        return {
+          key,
+          size: encoded.byteLength,
+          etag: 'r2-etag-v2',
+          uploaded: new Date('2026-12-05T12:00:00.000Z'),
+          customMetadata: {
+            revision: '3',
+            config_hash: v2Hash,
+            etag: `"r3-${v2Hash}"`,
+            generated_at: '2026-12-05T12:00:00.000Z',
+          },
+        };
+      },
+      async get(key: string): Promise<R2ObjectBody | null> {
+        return makeR2ObjectBody({
+          key,
+          bytes: encoded,
+          etag: 'r2-etag-v2',
+          uploaded: new Date('2026-12-05T12:00:00.000Z'),
+          customMetadata: {
+            revision: '3',
+            config_hash: v2Hash,
+            etag: `"r3-${v2Hash}"`,
+            generated_at: '2026-12-05T12:00:00.000Z',
+          },
+        });
+      },
+      async put() {
+        return null;
+      },
+      async delete() {},
+    };
+
+    const cache = new R2IncrementalPatchBundleCache({
+      bucket: staleV2Bucket,
+      siteConfig,
+      clock,
+    });
+    expect(await cache.getCached(`"r3-${v2Hash}"`)).toEqual({ status: 'miss' });
+    expect(await cache.getCached(null)).toEqual({ status: 'miss' });
+  });
 });

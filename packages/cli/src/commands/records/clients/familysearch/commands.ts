@@ -22,6 +22,7 @@ import {
   inspectBridgeStatus,
   MAX_ENV_BRIDGE_IDLE_TIMEOUT_MS,
   MIN_INJECTABLE_BRIDGE_IDLE_TIMEOUT_MS,
+  readBridgeMetadata,
   resolveBridgeIdleTimeoutMs,
   startFamilySearchBridgeServer,
   stopRunningBridge,
@@ -36,9 +37,12 @@ import {
 } from './browserTransport.js';
 import {
   assertValidRecordsSearchParams,
+  buildFilmFrameViewerUrl,
+  buildFilmViewerUrl,
   checkDownloadExtensionMismatch,
   computeDossierPrivacyWarning,
   computeDossierSourceMemoryIds,
+  normalizeSearchDgs,
   parseArkOrUrl,
   parseCatalogIdTarget,
   parseFilmTarget,
@@ -65,6 +69,7 @@ import {
   resolveSessionPath,
 } from './session.js';
 import {
+  FAMILYSEARCH_ENDPOINTS,
   FAMILYSEARCH_LIVING_WARNING,
   FAMILYSEARCH_MAX_BATCH_SIZE,
   type FamilySearchAuthMode,
@@ -245,12 +250,12 @@ const DOSSIER_OPTIONS: readonly OptionSpec[] = [
   {
     key: 'sourceLimit',
     kind: 'integer',
-    flags: ['--source-limit'],
+    flags: ['--source-limit', '--sources-limit'],
     min: 1,
-    max: 100,
-    default: 20,
+    max: 200,
+    default: 100,
     metavar: 'N',
-    help: 'Maximum sources to return (1..100, default: 20).',
+    help: 'Maximum sources to return (1..200, default: 100; --sources-limit is an alias).',
   },
   {
     key: 'memoryLimit',
@@ -540,7 +545,14 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     kind: 'string',
     flags: ['--film-number'],
     metavar: 'FILM',
-    help: 'Microfilm or DGS number filter (q.filmNumber; strongly ranks matching records).',
+    help: 'FHL microfilm number filter (q.filmNumber; for 9-digit digital film / DGS numbers such as 001122334, use --dgs instead).',
+  },
+  {
+    key: 'dgs',
+    kind: 'string',
+    flags: ['--dgs'],
+    metavar: 'DGS',
+    help: '9-digit digital film (DGS / Image Group Number) filter (normalized to 9 digits with leading zeros; sends q.digitalFilmNumber).',
   },
   {
     key: 'country',
@@ -733,8 +745,11 @@ const OPTION_SYNONYM_MAP: Readonly<Record<string, readonly string[]>> = {
   spousesurname: ['--spouse-surname'],
   film: ['--film-number'],
   filmnumber: ['--film-number'],
-  dgs: ['--film-number'],
   microfilm: ['--film-number'],
+  'digital-film': ['--dgs'],
+  digitalfilm: ['--dgs'],
+  'image-group': ['--dgs'],
+  ign: ['--dgs'],
   'collection-id': ['--collection'],
   collectionid: ['--collection'],
   nation: ['--country'],
@@ -1209,9 +1224,17 @@ export async function runStatusSubcommand(
       : '';
 
   if (verify) {
+    const preBridge = await inspectBridgeStatus(ctx.env);
+    const verifyCdpUrl =
+      cdpUrl?.trim() ||
+      (!effectiveCdpUrl &&
+      preBridge.active &&
+      ((mode === 'browser' && stored?.mode !== 'browser') || (mode === 'auto' && !stored && !envToken))
+        ? preBridge.cdp_target
+        : undefined);
     const transport = resolveAuthenticatedTransport({
       requestedMode: mode,
-      cdpUrl,
+      cdpUrl: verifyCdpUrl ?? cdpUrl,
       ctx,
       overrides,
       trackSecret,
@@ -1242,6 +1265,7 @@ export async function runStatusSubcommand(
   }
 
   const bridge = await inspectBridgeStatus(ctx.env);
+  const bridgeEnv = readBridgeMetadata(ctx.env)?.env ?? resolveFamilySearchEnv(undefined, ctx.env);
 
   const emitUnverifiedCdpStatus = (
     rawCdp: string,
@@ -1269,6 +1293,57 @@ export async function runStatusSubcommand(
       bytesOut: emitStdout(
         ctx.io,
         `FamilySearch status: active via Chrome CDP (browser, ${resolvedEnv}, cdp: ${normalizedCdp}). Run with --verify to confirm sign-in.${formatBridgeSuffix(bridge)}`
+      ),
+    };
+  };
+
+  const emitUnverifiedBridgeStatus = (activeBridge: Extract<FsBridgeStatus, { readonly active: true }>) => {
+    const payload = {
+      ok: true,
+      authenticated: true,
+      verified: false,
+      source: 'browser_bridge',
+      mode: 'browser',
+      env: bridgeEnv,
+      cdp_url: activeBridge.cdp_target,
+      expired: false,
+      user: null,
+      session_path: sessionPath,
+      bridge: activeBridge,
+    };
+    if (asJson) {
+      return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, payload) };
+    }
+    return {
+      exitCode: 0,
+      bytesOut: emitStdout(
+        ctx.io,
+        `FamilySearch status: active via warm CDP bridge (browser, ${bridgeEnv}, cdp: ${activeBridge.cdp_target}). Run with --verify to confirm sign-in.${formatBridgeSuffix(activeBridge)}`
+      ),
+    };
+  };
+
+  const emitNotSignedInStatus = () => {
+    const payload = {
+      ok: true,
+      authenticated: false,
+      verified: false,
+      source: 'none',
+      mode: null,
+      env: resolveFamilySearchEnv(undefined, ctx.env),
+      expired: false,
+      user: null,
+      session_path: sessionPath,
+      bridge,
+    };
+    if (asJson) {
+      return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, payload) };
+    }
+    return {
+      exitCode: 0,
+      bytesOut: emitStdout(
+        ctx.io,
+        `FamilySearch status: not signed in. Run \`kinloom familysearch login\` in an interactive terminal.${formatBridgeSuffix(bridge)}`
       ),
     };
   };
@@ -1303,32 +1378,31 @@ export async function runStatusSubcommand(
     };
   }
 
+  if (mode === 'browser' && stored?.mode !== 'browser') {
+    if (effectiveCdpUrl) {
+      return emitUnverifiedCdpStatus(
+        effectiveCdpUrl,
+        stored?.env ?? resolveFamilySearchEnv(undefined, ctx.env)
+      );
+    }
+    if (bridge.active) {
+      return emitUnverifiedBridgeStatus(bridge);
+    }
+    return emitNotSignedInStatus();
+  }
+
+  if (mode === 'oauth' && stored?.mode !== 'oauth') {
+    return emitNotSignedInStatus();
+  }
+
   if (!stored) {
-    if (effectiveCdpUrl && (mode === 'auto' || mode === 'browser')) {
+    if (effectiveCdpUrl) {
       return emitUnverifiedCdpStatus(effectiveCdpUrl, resolveFamilySearchEnv(undefined, ctx.env));
     }
-    const payload = {
-      ok: true,
-      authenticated: false,
-      verified: false,
-      source: 'none',
-      mode: null,
-      env: resolveFamilySearchEnv(undefined, ctx.env),
-      expired: false,
-      user: null,
-      session_path: sessionPath,
-      bridge,
-    };
-    if (asJson) {
-      return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, payload) };
+    if (bridge.active) {
+      return emitUnverifiedBridgeStatus(bridge);
     }
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        `FamilySearch status: not signed in. Run \`kinloom familysearch login\` in an interactive terminal.${formatBridgeSuffix(bridge)}`
-      ),
-    };
+    return emitNotSignedInStatus();
   }
 
   const expired = stored.mode === 'oauth' ? isOAuthSessionExpired(stored, ctx.nowMs()) : false;
@@ -1548,7 +1622,7 @@ export async function runDossierSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch dossier <PID> [--generations 1-8] [--source-limit N] [--memory-limit N] [--cdp-url URL|auto] [--mode auto|oauth|browser] [--json]',
+            'kinloom familysearch dossier <PID> [--generations 1-8] [--source-limit|--sources-limit N] [--memory-limit N] [--cdp-url URL|auto] [--mode auto|oauth|browser] [--json]',
           summary: 'Fetch person, sources, ancestry, and memories for a FamilySearch PID in one command.',
           options: DOSSIER_OPTIONS,
         })
@@ -1621,6 +1695,23 @@ export async function runDossierSubcommand(
 
   if (person === null && sources === null && ancestry === null && memories === null && firstNonFatalError) {
     throw firstNonFatalError;
+  }
+
+  if (sources?.truncated) {
+    const suggestedLimit = Math.min(sources.total, 200);
+    warnings.push({
+      section: 'sources',
+      error_code: 'TRUNCATED',
+      message: `Sources list truncated at ${sources.sources.length} of ${sources.total} items; run 'kinloom familysearch sources ${effectivePid} --limit ${suggestedLimit}' to fetch all.`,
+    });
+  }
+  if (memories?.truncated) {
+    const suggestedLimit = Math.min(memories.total, 100);
+    warnings.push({
+      section: 'memories',
+      error_code: 'TRUNCATED',
+      message: `Memories list truncated at ${memories.memories.length} of ${memories.total} items; run 'kinloom familysearch memories ${effectivePid} --limit ${suggestedLimit}' to fetch all.`,
+    });
   }
 
   const living = Boolean(person?.living || ancestry?.contains_living);
@@ -2089,7 +2180,7 @@ export async function runDownloadSubcommand(
             '  Viewable historical record image ARKs (ark:/61903/3:1:*, bare 3:1:*, or https://www.familysearch.org/ark:/61903/3:1:*), verified against FamilySearch accessControl rights; partner-restricted or non-downloadable scans fail cleanly with IMAGE_RESTRICTED or IMAGE_UNAVAILABLE.',
             '  DAS film frame locators (dgs:<DGS>.<FRAME> or dgs:<DGS>:<FRAME>, e.g. dgs:007621645.007621645_00143, dgs:7621645.143, or dgs:7621645:143) or DAS APIDs (TH-...) returned by `kinloom familysearch film`, verified against FamilySearch DAS node metadata and HTTP access controls.',
             '  Pass --offset <±N> (for example, --offset 1 for a facing ledger page or --offset -1 for the preceding page) with a 3:1 image ARK to resolve and download an adjacent frame on the same film.',
-            '  JSON output (--json) includes resolved ark, dgs_number, image_number (null for memory downloads), extension_mismatch, and suggested_extension.',
+            '  JSON output (--json) includes resolved ark, dgs_number, image_number, viewer_url (null for non-ARK memory downloads), extension_mismatch, and suggested_extension.',
           ],
         })
       ),
@@ -2122,6 +2213,14 @@ export async function runDownloadSubcommand(
   const downloaded = await transport.downloadMemory(target, offset !== undefined ? { offset } : undefined);
   atomicWriteFileSync(outputPath, downloaded.bytes);
   const extensionCheck = checkDownloadExtensionMismatch(downloaded.contentType, outputPath);
+  const webOrigin = FAMILYSEARCH_ENDPOINTS[transport.env].webOrigin;
+  const viewerUrl = downloaded.ark
+    ? `${webOrigin}/${downloaded.ark}`
+    : downloaded.dgsNumber && downloaded.imageNumber !== null
+      ? buildFilmFrameViewerUrl(transport.env, downloaded.dgsNumber, downloaded.imageNumber)
+      : downloaded.dgsNumber
+        ? buildFilmViewerUrl(transport.env, downloaded.dgsNumber)
+        : null;
   const result: FsDownloadResult = {
     ok: true,
     source_url: downloaded.sourceUrl,
@@ -2134,6 +2233,7 @@ export async function runDownloadSubcommand(
     ark: downloaded.ark,
     dgs_number: downloaded.dgsNumber,
     image_number: downloaded.imageNumber,
+    viewer_url: viewerUrl,
     transport: transport.mode,
   };
 
@@ -2250,7 +2350,7 @@ export async function runSearchSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch search [--scope records|tree] [--name NAME] [--given|--given-name NAME] [--surname NAME] [--place|--event-place PLACE] [--event-year YYYY[-YYYY]] [--residence-place PLACE] [--birth-place PLACE] [--birth-year YYYY[-YYYY]] [--death-place PLACE] [--death-year YYYY[-YYYY]] [--father-given|--father-given-name NAME] [--father-surname NAME] [--mother-given|--mother-given-name NAME] [--mother-surname NAME] [--spouse-given|--spouse-given-name NAME] [--spouse-surname NAME] [--exact] [--exact-surname] [--exact-year] [--exact-place] [--exact-relatives] [--collection ID] [--film-number FILM] [--country COUNTRY] [--query TEXT] [--limit N] [--offset N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+            'kinloom familysearch search [--scope records|tree] [--name NAME] [--given|--given-name NAME] [--surname NAME] [--place|--event-place PLACE] [--event-year YYYY[-YYYY]] [--residence-place PLACE] [--birth-place PLACE] [--birth-year YYYY[-YYYY]] [--death-place PLACE] [--death-year YYYY[-YYYY]] [--father-given|--father-given-name NAME] [--father-surname NAME] [--mother-given|--mother-given-name NAME] [--mother-surname NAME] [--spouse-given|--spouse-given-name NAME] [--spouse-surname NAME] [--exact] [--exact-surname] [--exact-year] [--exact-place] [--exact-relatives] [--collection ID] [--film-number FILM] [--dgs DGS] [--country COUNTRY] [--query TEXT] [--limit N] [--offset N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
           summary: 'Search FamilySearch historical records or Tree profiles.',
           options: SEARCH_OPTIONS,
           notes: [
@@ -2262,7 +2362,7 @@ export async function runSearchSubcommand(
             '  --father-given (--father-given-name), --father-surname, --mother-given (--mother-given-name), --mother-surname, --spouse-given (--spouse-given-name), and --spouse-surname map to q.fatherGivenName, q.fatherSurname, q.motherGivenName, q.motherSurname, q.spouseGivenName, and q.spouseSurname.',
             '  --collection (f.collectionId in web_url, q.collectionId on API) and --country (f.recordCountry) hard-filter the corpus; inspect hit.collection_title to verify the matched collection. Partner-restricted collections may limit search hits even when direct record <ARK> lookup succeeds.',
             '  Some collections (for example, 1675357) omit 3:1 DigitalArtifact image_ark values from hr/v2/personas search hits; run `record <1:1:ARK>` to inspect the full record image_ark and film metadata.',
-            '  --film-number (q.filmNumber), dates, and places rank matching records to the top.',
+            '  --film-number (q.filmNumber) targets legacy FHL microfilm numbers; --dgs (q.digitalFilmNumber, zero-padded to 9 digits) targets 9-digit digital film (DGS / Image Group) numbers. Passing a 9-digit zero-padded DGS (0XXXXXXXX) to --film-number auto-routes to q.digitalFilmNumber with a warning.',
             '  Free-text --query is not supported alongside structured name fields on --scope records.',
           ],
         })
@@ -2301,6 +2401,7 @@ export async function runSearchSubcommand(
     exactRelatives: getBooleanOption(parsed, 'exactRelatives') || undefined,
     collection: validateCollectionId(getStringOption(parsed, 'collection')),
     filmNumber: getStringOption(parsed, 'filmNumber')?.trim() || undefined,
+    dgs: normalizeSearchDgs(getStringOption(parsed, 'dgs')),
     country: getStringOption(parsed, 'country')?.trim() || undefined,
     query,
     offset: getNumberOption(parsed, 'offset'),
@@ -2326,11 +2427,12 @@ export async function runSearchSubcommand(
     !params.spouseSurname &&
     !params.collection &&
     !params.filmNumber &&
+    !params.dgs &&
     !params.country &&
     !params.query
   ) {
     throw new CliValidationError(
-      'Missing search criteria. Provide at least one of --name, --given, --surname, --place, --event-place, --event-year, --residence-place, --birth-place, --birth-year, --death-place, --death-year, --father-given, --father-surname, --mother-given, --mother-surname, --spouse-given, --spouse-surname, --collection, --film-number, --country, or --query.'
+      'Missing search criteria. Provide at least one of --name, --given, --surname, --place, --event-place, --event-year, --residence-place, --birth-place, --birth-year, --death-place, --death-year, --father-given, --father-surname, --mother-given, --mother-surname, --spouse-given, --spouse-surname, --collection, --film-number, --dgs, --country, or --query.'
     );
   }
 
@@ -2355,6 +2457,9 @@ export async function runSearchSubcommand(
   const lines: string[] = [
     `FamilySearch ${result.scope} search: ${result.total} hit(s) (showing ${result.hits.length})`,
   ];
+  for (const warning of result.warnings) {
+    lines.push(`Warning: ${warning}`);
+  }
   for (const hit of result.hits) {
     const primaryMeta =
       hit.birth_date || hit.birth_place

@@ -328,12 +328,14 @@ function parseRevisionMetadata(raw: string | undefined): RevisionId | null {
   return asRevisionId(num);
 }
 
-const BUNDLE_COMPILER_EPOCH = 'v2';
+// v3: deriveResidenceSpans emits standalone multi-year interval residence spans and accurate closing end_year values.
+const BUNDLE_COMPILER_EPOCH = 'v3';
 
 /**
  * Deterministic 8-char hex fingerprint of siteConfig + compiler epoch so any deploy
- * that changes kinloom.config.yaml or bundle pronunciation resolution automatically
- * invalidates both the R2 bundle cache and browser HTTP 304 ETag caches.
+ * that changes kinloom.config.yaml or bundle compiler output (such as v3 interval
+ * residence spans) automatically invalidates both the R2 bundle cache and browser
+ * HTTP 304 ETag caches.
  */
 export function computeSiteConfigHash(siteConfig: KinloomSiteConfig): string {
   const input = `${BUNDLE_COMPILER_EPOCH}:${JSON.stringify(siteConfig)}`;

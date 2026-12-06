@@ -63,9 +63,9 @@ const FORBIDDEN_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const YEAR_ONLY_DATE_RE = /^\d{4}$/;
 const PLAUSIBLE_NAME_DISALLOWED_RE = /[\d:=/?*<>()[\]{}"\\]/;
 const RECORDS_QUERY_UNSUPPORTED_MSG =
-  'FamilySearch historical records search (--scope records) does not support free-text --query alongside structured name fields. Use --collection, --country, --film-number, --place, --residence-place, --birth-place, or --death-place (or --event-place / --event-year) instead.';
+  'FamilySearch historical records search (--scope records) does not support free-text --query alongside structured name fields. Use --collection, --country, --film-number, --place, --residence-place, --birth-place, or --death-place (or --dgs / --event-place / --event-year) instead.';
 const RECORDS_QUERY_NOT_NAME_MSG =
-  'FamilySearch historical records search (--scope records) does not support free-text --query (hr/v2/personas rejects q.any with HTTP 400). Use structured filters such as --given, --surname, --name, --collection, --country, --film-number, --place, --residence-place, --birth-place, --death-place, --event-place, or --event-year.';
+  'FamilySearch historical records search (--scope records) does not support free-text --query (hr/v2/personas rejects q.any with HTTP 400). Use structured filters such as --given, --surname, --name, --collection, --country, --film-number, --dgs, --place, --residence-place, --birth-place, --death-place, --event-place, or --event-year.';
 const EXT_DATA_PROMOTED_FACT_DATES: readonly {
   readonly extKey: string;
   readonly factType: 'Birth' | 'Death' | 'Burial';
@@ -636,6 +636,16 @@ export function buildFilmViewerUrl(env: FamilySearchEnv, dgsNumber: string): str
   return `${FAMILYSEARCH_ENDPOINTS[env].webOrigin}/en/records/images/search-results?imageGroupNumbers=${encodeURIComponent(dgsNumber)}`;
 }
 
+export function buildFilmFrameViewerUrl(
+  env: FamilySearchEnv,
+  dgsNumber: string,
+  imageNumber: number
+): string {
+  const normalizedDgs = normalizeDgsNumber(dgsNumber);
+  const frameIndex = Number.isInteger(imageNumber) && imageNumber >= 1 ? imageNumber - 1 : 0;
+  return `${FAMILYSEARCH_ENDPOINTS[env].webOrigin}/search/film/${encodeURIComponent(normalizedDgs)}?i=${frameIndex}`;
+}
+
 export function parseFilmTarget(raw: string, _env: FamilySearchEnv = 'production'): ParsedFilmTarget {
   const trimmed = raw.trim();
   if (!trimmed) {
@@ -847,59 +857,132 @@ export function parseDasFilmNodeResponse(payload: unknown, fallbackDgs: string):
   };
 }
 
+const DAS_ARK_EXPLICIT_KEYS = [
+  'ark',
+  'imageArk',
+  'image_ark',
+  'arkName',
+  'digitalArtifactArk',
+  'pal',
+  'persistentIdentifier',
+  'persistentId',
+] as const;
+
+const DAS_ARK_URL_KEYS = ['about', 'uri', 'url', 'webUrl', 'viewerUrl', 'id'] as const;
+const DAS_ARK_NESTED_KEYS = ['metadata', 'properties', 'artifact', 'image', 'node', 'data'] as const;
+
 export function extractDasNodeArk(payload: unknown): string | null {
-  const root = readRecord(payload);
-  if (!root) {
-    return null;
-  }
-  const checkCandidate = (raw: unknown): string | null => {
+  let fallbackArk: string | null = null;
+
+  const inspectString = (raw: unknown, allowBareImageArk: boolean): string | null => {
     const text = readNonEmptyString(raw);
     if (!text) {
       return null;
     }
-    return extractImageArkFromCandidate(text) ?? extractArkFromText(text);
+    const imageArk = extractImageArkFromCandidate(text);
+    if (imageArk) {
+      return imageArk;
+    }
+    if (allowBareImageArk) {
+      const bare = BARE_IMAGE_ARK_RE.exec(text);
+      if (bare?.[1]) {
+        return `ark:/61903/${bare[1]}`;
+      }
+    }
+    if (!fallbackArk) {
+      fallbackArk = extractArkFromText(text);
+    }
+    return null;
   };
 
-  for (const key of ['ark', 'about', 'uri', 'url', 'webUrl', 'viewerUrl']) {
-    const found = checkCandidate(root[key]);
-    if (found) {
-      return found;
-    }
-  }
-
-  const links = readRecord(root['links']);
-  if (links) {
-    for (const val of Object.values(links)) {
-      const linkObj = readRecord(val);
-      const found = checkCandidate(linkObj ? linkObj['href'] : val);
+  const inspectRecord = (record: Record<string, unknown>, depth: number): string | null => {
+    for (const key of DAS_ARK_EXPLICIT_KEYS) {
+      const found = inspectString(record[key], true);
       if (found) {
         return found;
       }
     }
-  }
-
-  for (const linkItem of readRecordArray(root['link'])) {
-    const found = checkCandidate(linkItem['href']);
-    if (found) {
-      return found;
+    for (const key of DAS_ARK_URL_KEYS) {
+      const found = inspectString(record[key], false);
+      if (found) {
+        return found;
+      }
     }
-  }
 
-  for (const idStr of extractAllIdentifierStrings(root)) {
-    const found = checkCandidate(idStr);
-    if (found) {
-      return found;
+    const links = readRecord(record['links']);
+    if (links) {
+      for (const val of Object.values(links)) {
+        const linkObj = readRecord(val);
+        const found = inspectString(linkObj ? linkObj['href'] : val, false);
+        if (found) {
+          return found;
+        }
+      }
     }
-  }
 
-  for (const desc of readRecordArray(root['sourceDescriptions'])) {
-    const found = checkCandidate(desc['about']);
-    if (found) {
-      return found;
+    for (const linkItem of readRecordArray(record['link'])) {
+      const found = inspectString(linkItem['href'], false);
+      if (found) {
+        return found;
+      }
     }
-  }
 
-  return null;
+    const rawIdentifiers = record['identifiers'];
+    if (Array.isArray(rawIdentifiers)) {
+      for (const item of rawIdentifiers) {
+        if (typeof item === 'string') {
+          const found = inspectString(item, true);
+          if (found) {
+            return found;
+          }
+        } else {
+          const itemRec = readRecord(item);
+          if (itemRec) {
+            for (const key of ['value', 'uri', 'href', 'resource', 'ark']) {
+              const found = inspectString(itemRec[key], true);
+              if (found) {
+                return found;
+              }
+            }
+          }
+        }
+      }
+    } else {
+      for (const idStr of extractAllIdentifierStrings(record)) {
+        const found = inspectString(idStr, true);
+        if (found) {
+          return found;
+        }
+      }
+    }
+
+    for (const desc of readRecordArray(record['sourceDescriptions'])) {
+      const found = extractImageArkFromSourceDescription(desc) ?? inspectString(desc['about'], false);
+      if (found) {
+        return found;
+      }
+    }
+
+    if (depth < 2) {
+      for (const key of DAS_ARK_NESTED_KEYS) {
+        const nested = readRecord(record[key]);
+        if (nested) {
+          const found = inspectRecord(nested, depth + 1);
+          if (found) {
+            return found;
+          }
+        }
+      }
+    }
+
+    return null;
+  };
+
+  const root = readRecord(payload);
+  if (!root) {
+    return null;
+  }
+  return inspectRecord(root, 0) ?? fallbackArk;
 }
 
 export function parseDasFilmChildrenResponse(
@@ -913,7 +996,6 @@ export function parseDasFilmChildrenResponse(
   }
   const normalizedDgs = normalizeDgsNumber(dgsNumber);
   const webOrigin = FAMILYSEARCH_ENDPOINTS[env].webOrigin;
-  const viewerUrl = buildFilmViewerUrl(env, normalizedDgs);
   const frames: FsFilmFrame[] = [];
   for (const child of readRecordArray(root['children'])) {
     const apid = readNonEmptyString(child['apid']);
@@ -944,7 +1026,9 @@ export function parseDasFilmChildrenResponse(
       apid,
       locator,
       ark: frameArk,
-      viewer_url: frameArk ? `${webOrigin}/${frameArk}` : viewerUrl,
+      viewer_url: frameArk
+        ? `${webOrigin}/${frameArk}`
+        : buildFilmFrameViewerUrl(env, normalizedDgs, imageNumber),
     });
   }
   return frames;
@@ -994,10 +1078,18 @@ export function assembleFilmResult(options: {
     if (!assignedArk) {
       return frame;
     }
+    const frameFallbackViewerUrl = buildFilmFrameViewerUrl(
+      options.env,
+      options.dgsNumber,
+      frame.image_number
+    );
     return {
       ...frame,
       ark: assignedArk,
-      viewer_url: frame.viewer_url === filmViewerUrl ? `${webOrigin}/${assignedArk}` : frame.viewer_url,
+      viewer_url:
+        frame.viewer_url === filmViewerUrl || frame.viewer_url === frameFallbackViewerUrl
+          ? `${webOrigin}/${assignedArk}`
+          : frame.viewer_url,
     };
   };
 
@@ -1551,9 +1643,68 @@ export function extractSourceMemoryId(raw: string | null | undefined): string | 
   return null;
 }
 
+const SEARCH_DGS_RE = /^(?:dgs:)?(\d{1,9})$/i;
+const NINE_DIGIT_ZERO_PADDED_DGS_RE = /^0\d{8}$/;
+
+export interface ResolvedSearchFilmFilters {
+  readonly filmNumber?: string | undefined;
+  readonly digitalFilmNumber?: string | undefined;
+  readonly warnings: readonly string[];
+}
+
+export function normalizeSearchDgs(raw: string | undefined): string | undefined {
+  if (raw === undefined) {
+    return undefined;
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  const match = SEARCH_DGS_RE.exec(trimmed);
+  if (!match?.[1]) {
+    throw new FamilySearchError(
+      'INVALID_ARGUMENT',
+      `Invalid --dgs value '${raw}'. Expected a numeric 1-to-9-digit digital film (DGS) number (for example, 001122334 or dgs:001122334).`,
+      { exitCode: 2 }
+    );
+  }
+  return normalizeDgsNumber(match[1]);
+}
+
+export function resolveSearchFilmFilters(
+  params: Pick<FsSearchParams, 'filmNumber' | 'dgs'>
+): ResolvedSearchFilmFilters {
+  const rawFilm = params.filmNumber?.trim() || undefined;
+  const normalizedDgs = normalizeSearchDgs(params.dgs);
+  const warnings: string[] = [];
+
+  if (rawFilm && NINE_DIGIT_ZERO_PADDED_DGS_RE.test(rawFilm)) {
+    if (!normalizedDgs) {
+      warnings.push(
+        `--film-number '${rawFilm}' looks like a 9-digit digital film (DGS) number; routed to q.digitalFilmNumber=${rawFilm} because q.filmNumber expects a legacy FHL microfilm number and ignores 9-digit DGS numbers. Use --dgs ${rawFilm} directly.`
+      );
+      return {
+        filmNumber: undefined,
+        digitalFilmNumber: rawFilm,
+        warnings,
+      };
+    }
+    warnings.push(
+      `--film-number '${rawFilm}' looks like a 9-digit digital film (DGS) number; --film-number expects a legacy FHL microfilm number while --dgs filters by 9-digit DGS number.`
+    );
+  }
+
+  return {
+    filmNumber: rawFilm,
+    digitalFilmNumber: normalizedDgs,
+    warnings,
+  };
+}
+
 export function buildSearchQueryParams(params: FsSearchParams): URLSearchParams {
   assertValidRecordsSearchParams(params);
   const collectionId = validateCollectionId(params.collection);
+  const filmFilters = resolveSearchFilmFilters(params);
   const qs = new URLSearchParams();
   const { given, surname } = resolveEffectiveSearchFields(params);
   const anyPlace = resolveAnyPlace(params);
@@ -1578,7 +1729,8 @@ export function buildSearchQueryParams(params: FsSearchParams): URLSearchParams 
   setSearchFilterParam(qs, 'q.spouseGivenName', params.spouseGiven, relativesExact);
   setSearchFilterParam(qs, 'q.spouseSurname', params.spouseSurname, relativesExact);
   if (collectionId) qs.set('q.collectionId', collectionId);
-  if (params.filmNumber?.trim()) qs.set('q.filmNumber', params.filmNumber.trim());
+  if (filmFilters.filmNumber) qs.set('q.filmNumber', filmFilters.filmNumber);
+  if (filmFilters.digitalFilmNumber) qs.set('q.digitalFilmNumber', filmFilters.digitalFilmNumber);
   if (params.country?.trim()) qs.set('f.recordCountry', params.country.trim());
   if (params.exact || params.exactSurname || params.exactYear || params.exactPlace || params.exactRelatives) {
     qs.set('m.queryRequireDefault', 'on');
@@ -1602,6 +1754,7 @@ function appendGedcomXYearClauses(clauses: string[], prefix: string, rawYear: st
 
 export function buildGedcomXSearchQuery(params: FsSearchParams): string {
   const collectionId = validateCollectionId(params.collection);
+  const filmFilters = resolveSearchFilmFilters(params);
   const clauses: string[] = [];
   const { given, surname, residualQuery } = resolveEffectiveSearchFields(params);
   const anyPlace = resolveAnyPlace(params);
@@ -1647,8 +1800,11 @@ export function buildGedcomXSearchQuery(params: FsSearchParams): string {
   if (collectionId) {
     clauses.push(`collectionId:${collectionId}`);
   }
-  if (params.filmNumber?.trim()) {
-    clauses.push(`filmNumber:"${escapeGedcomXTerm(params.filmNumber)}"`);
+  if (filmFilters.filmNumber) {
+    clauses.push(`filmNumber:"${escapeGedcomXTerm(filmFilters.filmNumber)}"`);
+  }
+  if (filmFilters.digitalFilmNumber) {
+    clauses.push(`digitalFilmNumber:"${escapeGedcomXTerm(filmFilters.digitalFilmNumber)}"`);
   }
   if (params.country?.trim()) {
     clauses.push(`recordCountry:"${escapeGedcomXTerm(params.country)}"`);
@@ -1677,6 +1833,7 @@ export function buildGedcomXSearchQuery(params: FsSearchParams): string {
 
 export function buildSearchWebUrl(env: FamilySearchEnv, params: FsSearchParams): string {
   const collectionId = validateCollectionId(params.collection);
+  const filmFilters = resolveSearchFilmFilters(params);
   const pathSegment = params.scope === 'tree' ? 'tree' : 'record';
   const qs = new URLSearchParams();
   const { given, surname, residualQuery } = resolveEffectiveSearchFields(params);
@@ -1701,7 +1858,8 @@ export function buildSearchWebUrl(env: FamilySearchEnv, params: FsSearchParams):
   setSearchFilterParam(qs, 'q.spouseGivenName', params.spouseGiven, relativesExact);
   setSearchFilterParam(qs, 'q.spouseSurname', params.spouseSurname, relativesExact);
   if (collectionId) qs.set('f.collectionId', collectionId);
-  if (params.filmNumber?.trim()) qs.set('q.filmNumber', params.filmNumber.trim());
+  if (filmFilters.filmNumber) qs.set('q.filmNumber', filmFilters.filmNumber);
+  if (filmFilters.digitalFilmNumber) qs.set('q.digitalFilmNumber', filmFilters.digitalFilmNumber);
   if (params.country?.trim()) qs.set('f.recordCountry', params.country.trim());
   if (params.exact || params.exactSurname || params.exactYear || params.exactPlace || params.exactRelatives) {
     qs.set('m.queryRequireDefault', 'on');
@@ -3979,6 +4137,7 @@ export function normalizeSearchResponse(
     query_summary: buildGedcomXSearchQuery(params),
     total,
     hits,
+    warnings: resolveSearchFilmFilters(params).warnings,
     web_url: buildSearchWebUrl(env, params),
     transport,
   };
