@@ -1,25 +1,17 @@
 import type { MediaItem } from '@kinloom/core';
 import { formatPublicProvenance } from '@kinloom/core';
 import type React from 'react';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
+import { ArchivalLightbox, type ArchivalLightboxItem } from '../../components/ArchivalLightbox.js';
+import { ArchivalImage, resolveAssetUrl } from '../../components/Atoms.js';
 import mediaGalleryStyles from '../../components/MediaGallery.module.css';
 import { MediaPlayer } from '../../components/MediaPlayer.js';
-import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
+import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { cx, joinClasses } from '../../lib/cx.js';
-import { stepLightboxIndex } from '../../lib/lightboxModel.js';
-import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
+import { KINLOOM_VOCABULARY, MEDIA_KIND_LABELS } from '../../lib/vocabulary.js';
 import controlStyles from '../../styles/Controls.module.css';
-import overlayStyles from '../../styles/Overlays.module.css';
-import { PersonMediaLightboxHeader } from './PersonMediaLightboxHeader.js';
 import type { PersonLightboxState } from './personViewModel.js';
-import {
-  formatMediaDateEdtf,
-  isZoomableImageMedia,
-  resolveActiveLightboxMedia,
-  useLightboxKeyboardNav,
-  useLightboxScrollLock,
-  useLightboxSwipe,
-} from './usePersonMediaLightbox.js';
+import { formatMediaDateEdtf, isZoomableImageMedia } from './usePersonMediaLightbox.js';
 
 export interface PersonMediaSectionProps {
   readonly personMedia: readonly MediaItem[];
@@ -29,6 +21,21 @@ export interface PersonMediaSectionProps {
   readonly onOpenGalleryIndex: (index: number) => void;
 }
 
+function getThumbClassName(kind: MediaItem['kind']): string {
+  if (kind === 'record_scan' || kind === 'document_scan') {
+    return cx(mediaGalleryStyles, 'person-media-thumb person-media-thumb-scan');
+  }
+  return cx(mediaGalleryStyles, 'person-media-thumb');
+}
+
+function extractSortableYear(raw?: string | null): number {
+  if (!raw) {
+    return Number.POSITIVE_INFINITY;
+  }
+  const match = raw.match(/\d{4}/);
+  return match ? Number(match[0]) : Number.POSITIVE_INFINITY;
+}
+
 export const PersonMediaSection: React.FC<PersonMediaSectionProps> = ({
   personMedia,
   baseUrl,
@@ -36,9 +43,42 @@ export const PersonMediaSection: React.FC<PersonMediaSectionProps> = ({
   onToggleShowAll,
   onOpenGalleryIndex,
 }) => {
+  const { baseUrl: contextBaseUrl } = useArchiveData();
+  const effectiveBase = baseUrl ?? contextBaseUrl;
+  const [activeKind, setActiveKind] = useState<string>('all');
+
+  const indexedMedia = useMemo(
+    () => personMedia.map((item, originalIndex) => ({ item, originalIndex })),
+    [personMedia]
+  );
+
+  const portraitSpine = useMemo(() => {
+    const datedPortraits = indexedMedia
+      .filter(
+        ({ item }) =>
+          (item.kind === 'portrait' || item.kind === 'family_photo') && Boolean(item.date_edtf?.trim())
+      )
+      .sort((a, b) => extractSortableYear(a.item.date_edtf) - extractSortableYear(b.item.date_edtf));
+    return datedPortraits.length >= 2 ? datedPortraits : [];
+  }, [indexedMedia]);
+
+  const kindCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of personMedia) {
+      counts.set(item.kind, (counts.get(item.kind) ?? 0) + 1);
+    }
+    return counts;
+  }, [personMedia]);
+
+  const distinctKinds = useMemo(() => Array.from(kindCounts.keys()), [kindCounts]);
+
   if (personMedia.length === 0) {
     return null;
   }
+
+  const filteredEntries =
+    activeKind === 'all' ? indexedMedia : indexedMedia.filter(({ item }) => item.kind === activeKind);
+  const visibleEntries = showAllMedia ? filteredEntries : filteredEntries.slice(0, 8);
 
   return (
     <section
@@ -49,31 +89,138 @@ export const PersonMediaSection: React.FC<PersonMediaSectionProps> = ({
     >
       <div className={cx(mediaGalleryStyles, 'person-media-header')}>
         <h2>{KINLOOM_VOCABULARY.person.photosAndDocumentsHeading}</h2>
-        {personMedia.length > 8 && (
+        <div className={cx(mediaGalleryStyles, 'person-media-controls')}>
+          {filteredEntries.length > 8 && (
+            <button
+              type="button"
+              className={joinClasses(
+                cx(controlStyles, 'pill-btn print-hide'),
+                cx(mediaGalleryStyles, 'person-media-show-all-btn')
+              )}
+              onClick={onToggleShowAll}
+            >
+              {showAllMedia ? 'Show Fewer' : `Show All ${filteredEntries.length}`}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {portraitSpine.length >= 2 && (
+        <div
+          role="region"
+          className={cx(mediaGalleryStyles, 'portrait-spine')}
+          aria-label="Portraits across time"
+        >
+          <div className={cx(mediaGalleryStyles, 'portrait-spine-header')}>
+            <h3 className={cx(mediaGalleryStyles, 'portrait-spine-heading')}>Portraits Over Time</h3>
+            <span className={cx(mediaGalleryStyles, 'portrait-spine-count')}>
+              {portraitSpine.length} dated
+            </span>
+          </div>
+          <div className={cx(mediaGalleryStyles, 'portrait-spine-track')}>
+            {portraitSpine.map(({ item, originalIndex }) => {
+              const thumbSrc = resolveAssetUrl(item.thumb_file ?? item.file, effectiveBase);
+              return (
+                <button
+                  key={`spine-${item.id}`}
+                  type="button"
+                  className={cx(mediaGalleryStyles, 'portrait-spine-item')}
+                  onClick={() => {
+                    onOpenGalleryIndex(originalIndex);
+                  }}
+                >
+                  <div className={cx(mediaGalleryStyles, 'portrait-spine-frame')}>
+                    <ArchivalImage
+                      src={thumbSrc}
+                      alt=""
+                      loading="lazy"
+                      frameStyle={{ width: '100%' }}
+                      className={cx(mediaGalleryStyles, 'portrait-spine-thumb')}
+                      fallbackCaption={item.caption}
+                      fallbackCompact
+                    />
+                  </div>
+                  <span className={cx(mediaGalleryStyles, 'portrait-spine-year')}>
+                    {formatMediaDateEdtf(item.date_edtf ?? '')}
+                  </span>
+                  <span className={cx(mediaGalleryStyles, 'portrait-spine-caption')}>{item.caption}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {distinctKinds.length >= 2 && (
+        <div
+          className={cx(mediaGalleryStyles, 'person-media-filters')}
+          role="group"
+          aria-label="Filter person media by type"
+        >
           <button
             type="button"
-            className={joinClasses(
-              cx(controlStyles, 'pill-btn print-hide'),
-              cx(mediaGalleryStyles, 'person-media-show-all-btn')
+            className={cx(
+              mediaGalleryStyles,
+              activeKind === 'all'
+                ? 'person-media-filter-pill person-media-filter-pill-active'
+                : 'person-media-filter-pill'
             )}
-            onClick={onToggleShowAll}
+            aria-pressed={activeKind === 'all'}
+            onClick={() => {
+              setActiveKind('all');
+            }}
           >
-            {showAllMedia ? 'Show Fewer' : `Show All ${personMedia.length}`}
+            All ({personMedia.length})
           </button>
-        )}
-      </div>
+          {distinctKinds.map((kind) => (
+            <button
+              key={kind}
+              type="button"
+              className={cx(
+                mediaGalleryStyles,
+                activeKind === kind
+                  ? 'person-media-filter-pill person-media-filter-pill-active'
+                  : 'person-media-filter-pill'
+              )}
+              aria-pressed={activeKind === kind}
+              onClick={() => {
+                setActiveKind(kind);
+              }}
+            >
+              {MEDIA_KIND_LABELS[kind as MediaItem['kind']] ?? kind} ({kindCounts.get(kind) ?? 0})
+            </button>
+          ))}
+        </div>
+      )}
+
       <div className={cx(mediaGalleryStyles, 'person-media-grid')}>
-        {(showAllMedia ? personMedia : personMedia.slice(0, 8)).map((item, idx) => (
+        {visibleEntries.map(({ item, originalIndex }) => (
           <button
             key={item.id}
             type="button"
             className={cx(mediaGalleryStyles, 'person-media-card')}
             onClick={() => {
-              onOpenGalleryIndex(idx);
+              onOpenGalleryIndex(originalIndex);
             }}
           >
             <div className={cx(mediaGalleryStyles, 'person-media-thumb-wrap')}>
-              <MediaPlayer media={item} baseUrl={baseUrl} variant="preview" />
+              <MediaPlayer
+                media={item}
+                baseUrl={baseUrl}
+                variant="preview"
+                hideRedundantAlt
+                className={isZoomableImageMedia(item) ? getThumbClassName(item.kind) : undefined}
+              />
+            </div>
+            <div className={cx(mediaGalleryStyles, 'person-media-card-meta')}>
+              <span className={cx(mediaGalleryStyles, 'person-media-kind-kicker')}>
+                {MEDIA_KIND_LABELS[item.kind] ?? item.kind}
+              </span>
+              {item.date_edtf && (
+                <span className={cx(mediaGalleryStyles, 'person-media-year')}>
+                  {formatMediaDateEdtf(item.date_edtf)}
+                </span>
+              )}
             </div>
             <span className={cx(mediaGalleryStyles, 'person-media-caption')}>{item.caption}</span>
           </button>
@@ -90,133 +237,73 @@ export interface PersonMediaLightboxProps {
   readonly onSetLightbox: React.Dispatch<React.SetStateAction<PersonLightboxState>>;
 }
 
+function buildPersonLightboxItem(
+  media: MediaItem,
+  effectiveBase: string | undefined,
+  baseUrl: string | undefined
+): ArchivalLightboxItem {
+  const src = resolveAssetUrl(media.file, effectiveBase);
+  const thumbUrl = media.thumb_file ? resolveAssetUrl(media.thumb_file, effectiveBase) : src;
+  const zoomable = isZoomableImageMedia(media);
+  const provenance = formatPublicProvenance(media.provenance);
+  const dateLabel = media.date_edtf ? formatMediaDateEdtf(media.date_edtf) : undefined;
+
+  return {
+    id: media.id,
+    url: src,
+    thumbUrl,
+    alt: media.caption,
+    caption: media.caption,
+    kind: media.kind,
+    kindLabel: MEDIA_KIND_LABELS[media.kind] ?? media.kind,
+    dateLabel,
+    provenance: provenance || undefined,
+    downloadUrl: src,
+    zoomable,
+    renderStage: zoomable ? undefined : () => <MediaPlayer media={media} baseUrl={baseUrl} variant="full" />,
+  };
+}
+
 export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
   lightbox,
   personMedia,
   baseUrl,
   onSetLightbox,
 }) => {
-  const lightboxCloseBtnRef = useRef<HTMLButtonElement | null>(null);
-  const [zoomedMediaId, setZoomedMediaId] = useState<string | null>(null);
+  const { baseUrl: contextBaseUrl } = useArchiveData();
+  const effectiveBase = baseUrl ?? contextBaseUrl;
 
-  const isOpen = lightbox.kind !== 'closed';
   const closeLightbox = useCallback(() => {
     onSetLightbox({ kind: 'closed' });
   }, [onSetLightbox]);
 
-  const lightboxDialogRef = useDialogFocusTrap({
-    open: isOpen,
-    onClose: closeLightbox,
-    initialFocusRef: lightboxCloseBtnRef,
-  });
-
-  const activeLightboxMedia = resolveActiveLightboxMedia(lightbox, personMedia);
-  const canZoom = activeLightboxMedia ? isZoomableImageMedia(activeLightboxMedia) : false;
-  const isZoomed = Boolean(activeLightboxMedia && canZoom && zoomedMediaId === activeLightboxMedia.id);
-
-  const stepGallery = useCallback(
-    (direction: 'prev' | 'next') => {
-      if (personMedia.length <= 1) {
-        return;
-      }
-      onSetLightbox((prev) =>
-        prev.kind === 'gallery'
-          ? {
-              kind: 'gallery',
-              index: stepLightboxIndex(prev.index, personMedia.length, direction),
-            }
-          : prev
-      );
+  const handleChangeIndex = useCallback(
+    (nextIndex: number) => {
+      onSetLightbox((prev) => (prev.kind === 'gallery' ? { kind: 'gallery', index: nextIndex } : prev));
     },
-    [personMedia.length, onSetLightbox]
+    [onSetLightbox]
   );
 
-  useLightboxScrollLock(isOpen);
-  useLightboxKeyboardNav({
-    isOpen,
-    hasMedia: personMedia.length > 0,
-    activeMediaId: activeLightboxMedia?.id ?? null,
-    canZoom,
-    stepGallery,
-    onSetZoomedMediaId: setZoomedMediaId,
-  });
+  const items = useMemo<readonly ArchivalLightboxItem[]>(() => {
+    if (lightbox.kind === 'single') {
+      return [buildPersonLightboxItem(lightbox.media, effectiveBase, baseUrl)];
+    }
+    if (lightbox.kind === 'gallery') {
+      return personMedia.map((m) => buildPersonLightboxItem(m, effectiveBase, baseUrl));
+    }
+    return [];
+  }, [lightbox, personMedia, effectiveBase, baseUrl]);
 
-  const swipeHandlers = useLightboxSwipe({
-    enabled: !isZoomed && lightbox.kind === 'gallery' && personMedia.length > 1,
-    stepGallery,
-  });
-
-  if (!activeLightboxMedia) {
-    return null;
-  }
+  const activeIndex = lightbox.kind === 'gallery' ? lightbox.index : lightbox.kind === 'single' ? 0 : null;
 
   return (
-    <dialog
-      ref={lightboxDialogRef}
-      open
-      aria-modal="true"
-      className={joinClasses(
-        cx(overlayStyles, 'lightbox-backdrop photo-lightbox-overlay print-hide'),
-        cx(mediaGalleryStyles, 'media-lightbox-backdrop')
-      )}
-      aria-label={KINLOOM_VOCABULARY.person.mediaLightboxAria}
-    >
-      <button
-        type="button"
-        tabIndex={-1}
-        className={cx(overlayStyles, 'lightbox-backdrop-close')}
-        aria-label="Close lightbox"
-        onClick={closeLightbox}
-      />
-      <div
-        className={joinClasses(
-          cx(overlayStyles, 'scan-lightbox-card'),
-          cx(mediaGalleryStyles, 'media-lightbox-card')
-        )}
-      >
-        <PersonMediaLightboxHeader
-          activeMedia={activeLightboxMedia}
-          galleryIndex={lightbox.kind === 'gallery' ? lightbox.index : null}
-          galleryCount={personMedia.length}
-          canZoom={canZoom}
-          isZoomed={isZoomed}
-          closeBtnRef={lightboxCloseBtnRef}
-          onToggleZoom={() => {
-            setZoomedMediaId(isZoomed ? null : activeLightboxMedia.id);
-          }}
-          onStepGallery={stepGallery}
-          onClose={closeLightbox}
-        />
-        <div
-          className={joinClasses(
-            cx(overlayStyles, 'scan-lightbox-scroll'),
-            cx(mediaGalleryStyles, isZoomed ? 'media-lightbox-scroll is-zoomed' : 'media-lightbox-scroll')
-          )}
-          onPointerDown={swipeHandlers.onPointerDown}
-          onPointerUp={swipeHandlers.onPointerUp}
-          onPointerCancel={swipeHandlers.onPointerCancel}
-        >
-          <div
-            className={cx(
-              mediaGalleryStyles,
-              isZoomed ? 'media-lightbox-stage is-zoomed' : 'media-lightbox-stage'
-            )}
-          >
-            <MediaPlayer media={activeLightboxMedia} baseUrl={baseUrl} variant="full" />
-          </div>
-          <div className={cx(mediaGalleryStyles, 'media-lightbox-caption-block')}>
-            <div className={cx(mediaGalleryStyles, 'media-lightbox-caption')}>
-              {activeLightboxMedia.caption}
-            </div>
-            <div className={cx(mediaGalleryStyles, 'media-lightbox-provenance')}>
-              {activeLightboxMedia.date_edtf
-                ? `Date: ${formatMediaDateEdtf(activeLightboxMedia.date_edtf)} · `
-                : ''}
-              {formatPublicProvenance(activeLightboxMedia.provenance)}
-            </div>
-          </div>
-        </div>
-      </div>
-    </dialog>
+    <ArchivalLightbox
+      items={items}
+      activeIndex={activeIndex}
+      onClose={closeLightbox}
+      onChangeIndex={handleChangeIndex}
+      dialogAriaLabel={KINLOOM_VOCABULARY.person.mediaLightboxAria}
+      thumbnailsAriaLabel={KINLOOM_VOCABULARY.person.mediaLightboxAria}
+    />
   );
 };

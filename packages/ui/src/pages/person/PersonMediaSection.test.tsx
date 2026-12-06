@@ -135,7 +135,7 @@ describe('PersonProfileHeader lifespan typography, PersonMediaLightbox & Archiva
     expect(formatPersonHeaderLifespan('', '')).toBe('?–?');
   });
 
-  it('supports scroll-margin-top, image zoom button/keys, horizontal swipe navigation, show-all toggle, single-item mode, and non-zoomable PDF/audio guards', () => {
+  it('supports scroll-margin-top, unified ArchivalLightbox zoom/pan/folio drawer, horizontal swipe navigation, show-all toggle, single-item mode, and non-zoomable PDF/audio guards', () => {
     const nineMedia: readonly MediaItem[] = [
       ...SAMPLE_MEDIA,
       ...Array.from({ length: 6 }, (_, idx) => ({
@@ -165,7 +165,7 @@ describe('PersonProfileHeader lifespan typography, PersonMediaLightbox & Archiva
       )
     ).toBe(true);
 
-    // Click first card in grid (after header Show Fewer button) to open gallery at index 0 (image)
+    // Click first card in grid to open unified ArchivalLightbox at index 0 (image)
     const gridCards = container.querySelectorAll<HTMLButtonElement>(
       '#person-media [class*="person-media-card"]'
     );
@@ -176,41 +176,53 @@ describe('PersonProfileHeader lifespan typography, PersonMediaLightbox & Archiva
     expect(container.textContent).toContain('1 / 9');
     expect(container.textContent).toContain('Date: 1860–1864');
 
-    // Zoom via button, keyboard '-', '+', '0'
-    const zoomBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Zoom in"]');
-    expect(zoomBtn?.textContent).toBe('Zoom +');
-    act(() => {
-      zoomBtn?.click();
-    });
-    const resetZoomBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Reset zoom"]');
-    expect(resetZoomBtn?.textContent).toBe('100%');
+    const dialog = container.querySelector<HTMLDialogElement>('dialog');
+    expect(dialog).not.toBeNull();
 
-    // While zoomed in, horizontal swipe is ignored so user can pan scrolled container
-    const scrollBox = container.querySelector<HTMLElement>('[class*="scan-lightbox-scroll"]');
+    // Zoom via button, keyboard '-', '+', '0'
+    const zoomInBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Zoom in"]');
+    expect(zoomInBtn?.textContent).toBe('+');
     act(() => {
-      scrollBox?.dispatchEvent(new MouseEvent('pointerdown', { clientX: 250, clientY: 180, bubbles: true }));
-      scrollBox?.dispatchEvent(new MouseEvent('pointerup', { clientX: 120, clientY: 180, bubbles: true }));
+      zoomInBtn?.click();
+    });
+    expect(container.textContent).toContain('150%');
+
+    // While zoomed in, horizontal swipe pans instead of advancing slide
+    const stage = container.querySelector<HTMLElement>('[class*="archival-lightbox-stage"]');
+    act(() => {
+      stage?.dispatchEvent(new MouseEvent('pointerdown', { clientX: 250, clientY: 180, bubbles: true }));
+      stage?.dispatchEvent(new MouseEvent('pointerup', { clientX: 120, clientY: 180, bubbles: true }));
     });
     expect(container.textContent).toContain('1 / 9');
 
     // Reset zoom via keyboard '0', zoom via '+', reset via '-'
     act(() => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: '0' }));
+      dialog?.dispatchEvent(new KeyboardEvent('keydown', { key: '0', bubbles: true }));
     });
-    expect(container.querySelector('button[aria-label="Zoom in"]')).not.toBeNull();
+    expect(container.textContent).toContain('100%');
     act(() => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: '+' }));
+      dialog?.dispatchEvent(new KeyboardEvent('keydown', { key: '+', bubbles: true }));
     });
-    expect(container.querySelector('button[aria-label="Reset zoom"]')).not.toBeNull();
+    expect(container.textContent).toContain('150%');
     act(() => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: '-' }));
+      dialog?.dispatchEvent(new KeyboardEvent('keydown', { key: '-', bubbles: true }));
     });
-    expect(container.querySelector('button[aria-label="Zoom in"]')).not.toBeNull();
+    expect(container.textContent).toContain('100%');
+
+    // Toggle Reverse-Side Folio drawer and verify Document & Lens tools
+    const detailsBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Toggle archival details"]'
+    );
+    act(() => {
+      detailsBtn?.click();
+    });
+    expect(container.textContent).toContain('Document & Lens Tools');
+    expect(container.textContent).toContain('Copy Citation');
 
     // At 1x zoom, horizontal swipe left advances to item 2 (PDF — non-zoomable), swipe right steps back
     act(() => {
-      scrollBox?.dispatchEvent(new MouseEvent('pointerdown', { clientX: 260, clientY: 180, bubbles: true }));
-      scrollBox?.dispatchEvent(new MouseEvent('pointerup', { clientX: 140, clientY: 184, bubbles: true }));
+      stage?.dispatchEvent(new MouseEvent('pointerdown', { clientX: 260, clientY: 180, bubbles: true }));
+      stage?.dispatchEvent(new MouseEvent('pointerup', { clientX: 140, clientY: 184, bubbles: true }));
     });
     expect(container.textContent).toContain('2 / 9');
     expect(container.textContent).toContain('Springfield Deed PDF');
@@ -218,60 +230,60 @@ describe('PersonProfileHeader lifespan typography, PersonMediaLightbox & Archiva
 
     // Swipe right goes back to item 1, ArrowRight advances to item 2, ArrowRight to item 3 (audio)
     act(() => {
-      scrollBox?.dispatchEvent(new MouseEvent('pointerdown', { clientX: 120, clientY: 180, bubbles: true }));
-      scrollBox?.dispatchEvent(new MouseEvent('pointerup', { clientX: 250, clientY: 182, bubbles: true }));
+      stage?.dispatchEvent(new MouseEvent('pointerdown', { clientX: 120, clientY: 180, bubbles: true }));
+      stage?.dispatchEvent(new MouseEvent('pointerup', { clientX: 250, clientY: 182, bubbles: true }));
     });
     expect(container.textContent).toContain('1 / 9');
 
     act(() => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+      dialog?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
     });
     act(() => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+      dialog?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
     });
     expect(container.textContent).toContain('3 / 9');
     expect(container.querySelector('button[aria-label="Zoom in"]')).toBeNull();
 
     // ArrowLeft steps back cleanly
     act(() => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
+      dialog?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
     });
     expect(container.textContent).toContain('2 / 9');
 
     // Cancelled swipe is a no-op; Next / Prev buttons step cleanly
     act(() => {
-      scrollBox?.dispatchEvent(new MouseEvent('pointerdown', { clientX: 260, clientY: 180, bubbles: true }));
-      scrollBox?.dispatchEvent(
-        new MouseEvent('pointercancel', { clientX: 100, clientY: 180, bubbles: true })
-      );
+      stage?.dispatchEvent(new MouseEvent('pointerdown', { clientX: 260, clientY: 180, bubbles: true }));
+      stage?.dispatchEvent(new MouseEvent('pointercancel', { clientX: 100, clientY: 180, bubbles: true }));
     });
     expect(container.textContent).toContain('2 / 9');
 
     act(() => {
-      container.querySelector<HTMLButtonElement>('button[aria-label="Next media item"]')?.click();
+      container.querySelector<HTMLButtonElement>('button[aria-label="Next photo"]')?.click();
     });
     expect(container.textContent).toContain('3 / 9');
     act(() => {
-      container.querySelector<HTMLButtonElement>('button[aria-label="Previous media item"]')?.click();
+      container.querySelector<HTMLButtonElement>('button[aria-label="Previous photo"]')?.click();
     });
     expect(container.textContent).toContain('2 / 9');
 
-    // Backdrop close restores body scroll
-    const backdropClose = container.querySelector<HTMLButtonElement>('button[aria-label="Close lightbox"]');
-    expect(backdropClose).not.toBeNull();
+    // Close button restores body scroll
+    const closeDialogBtn = [...container.querySelectorAll<HTMLButtonElement>('dialog button')].find(
+      (b) => b.textContent?.trim() === 'Close'
+    );
+    expect(closeDialogBtn).not.toBeUndefined();
     act(() => {
-      backdropClose?.click();
+      closeDialogBtn?.click();
     });
     expect(document.body.style.overflow).toBe('');
 
-    // Single-item lightbox mode omits counter and closes via Close [Esc]
+    // Single-item lightbox mode omits counter and closes via Close
     const singleContainer = mount(
       <LightboxHarness initialState={{ kind: 'single', media: SAMPLE_MEDIA[0] as MediaItem }} />
     );
     expect(singleContainer.textContent).toContain('Mathew Brady Portrait');
     expect(singleContainer.textContent).not.toContain('1 / 3');
-    const closeBtn = [...singleContainer.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
-      b.textContent?.includes('Close [Esc]')
+    const closeBtn = [...singleContainer.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Close'
     );
     act(() => {
       closeBtn?.click();

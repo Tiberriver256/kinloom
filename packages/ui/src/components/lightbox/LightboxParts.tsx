@@ -5,18 +5,32 @@ import {
   LIGHTBOX_MAX_ZOOM,
   LIGHTBOX_MIN_ZOOM,
   LIGHTBOX_PAN_KEY_STEP_PX,
+  LIGHTBOX_QUADRANTS,
+  type LightboxOpticalFilter,
   type LightboxPanOffset,
+  type LightboxQuadrantSpec,
+  type LightboxRotationDeg,
   stepLightboxZoom,
 } from '../../lib/lightboxModel.js';
 import styles from '../ArchivalLightbox.module.css';
-import { ArchivalImage } from '../Atoms.js';
+import { ArchivalImage } from '../atoms/ArchivalImage.js';
 
 export interface ArchivalLightboxItem {
   readonly id: string;
   readonly url: string;
+  readonly thumbUrl?: string | undefined;
   readonly alt: string;
   readonly caption: string;
-  readonly meta?: string;
+  readonly meta?: string | undefined;
+  readonly kind?: string | undefined;
+  readonly kindLabel?: string | undefined;
+  readonly dateLabel?: string | undefined;
+  readonly provenance?: string | undefined;
+  readonly citation?: string | undefined;
+  readonly downloadUrl?: string | undefined;
+  readonly zoomable?: boolean | undefined;
+  readonly renderStage?: (() => React.ReactNode) | undefined;
+  readonly footerAction?: React.ReactNode | undefined;
 }
 
 const PRESERVED_CAPTION_ABBREV =
@@ -52,7 +66,7 @@ export function sanitizeArchivalAltText(rawAlt: string, visibleCaption: string):
   if (cleaned.length > 6 && cleaned === cleaned.toUpperCase() && /[A-Z]/.test(cleaned)) {
     cleaned = cleaned.charAt(0) + cleaned.slice(1).toLowerCase();
   } else {
-    cleaned = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+    cleaned = cleaned.charAt(0) + cleaned.slice(1);
   }
   return cleaned;
 }
@@ -61,12 +75,23 @@ export function resolveLightboxTextMeta(item: ArchivalLightboxItem): {
   headerTitle: string;
   distinctFooterCaption: string;
   imageAlt: string;
+  footerMetaLine: string;
 } {
   const headerTitle = formatTombstoneCaption(item.caption || item.alt);
   const distinctFooterCaption =
     item.caption.trim() && item.alt.trim() && item.alt.trim() !== headerTitle ? item.alt.trim() : '';
   const imageAlt = sanitizeArchivalAltText(item.alt, headerTitle);
-  return { headerTitle, distinctFooterCaption, imageAlt };
+  const metaParts: string[] = [];
+  if (item.dateLabel) {
+    metaParts.push(`Date: ${item.dateLabel}`);
+  }
+  if (item.provenance) {
+    metaParts.push(item.provenance);
+  } else if (item.meta) {
+    metaParts.push(formatTombstoneCaption(item.meta));
+  }
+  const footerMetaLine = metaParts.join(' · ');
+  return { headerTitle, distinctFooterCaption, imageAlt, footerMetaLine };
 }
 
 const PAN_KEY_DELTAS: Record<string, LightboxPanOffset> = {
@@ -76,47 +101,130 @@ const PAN_KEY_DELTAS: Record<string, LightboxPanOffset> = {
   ArrowDown: { x: 0, y: -LIGHTBOX_PAN_KEY_STEP_PX },
 };
 
+const QUADRANT_BY_KEY = new Map<string, LightboxQuadrantSpec>(LIGHTBOX_QUADRANTS.map((q) => [q.key, q]));
+
 export function dispatchLightboxKeyDown(params: {
   event: React.KeyboardEvent<HTMLDialogElement>;
   dialog: HTMLDialogElement | null;
   zoom: number;
+  isZoomable: boolean;
   onClose: () => void;
   applyZoom: (nextZoom: number) => void;
   applyPan: (updater: (currentPan: LightboxPanOffset) => LightboxPanOffset) => void;
+  onResetAll: () => void;
+  onRotate: () => void;
+  onToggleDrawer: () => void;
+  onToggleQuiet: () => void;
+  onToggleRuler: () => void;
+  onSelectQuadrant: (q: LightboxQuadrantSpec) => void;
   handlePrev: () => void;
   handleNext: () => void;
 }): void {
-  const { event, dialog, zoom, onClose, applyZoom, applyPan, handlePrev, handleNext } = params;
+  const {
+    event,
+    dialog,
+    zoom,
+    isZoomable,
+    onClose,
+    applyZoom,
+    applyPan,
+    onResetAll,
+    onRotate,
+    onToggleDrawer,
+    onToggleQuiet,
+    onToggleRuler,
+    onSelectQuadrant,
+    handlePrev,
+    handleNext,
+  } = params;
+
+  if (event.metaKey || event.ctrlKey || event.altKey) {
+    return;
+  }
+  const target = event.target as HTMLElement | null;
+  if (
+    target &&
+    (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')
+  ) {
+    return;
+  }
+
   if (event.key === 'Escape') {
+    if (isZoomable && zoom > LIGHTBOX_MIN_ZOOM) {
+      event.preventDefault();
+      applyZoom(LIGHTBOX_MIN_ZOOM);
+      return;
+    }
     if (dialog && typeof dialog.showModal !== 'function') {
       event.preventDefault();
       onClose();
     }
     return;
   }
-  if (event.key === '+' || event.key === '=') {
+
+  if (event.key === '[') {
     event.preventDefault();
-    applyZoom(stepLightboxZoom(zoom, 'in'));
+    handlePrev();
     return;
   }
-  if (event.key === '-' || event.key === '_') {
+  if (event.key === ']') {
     event.preventDefault();
-    applyZoom(stepLightboxZoom(zoom, 'out'));
+    handleNext();
     return;
   }
-  if (event.key === '0') {
+  if (event.key === 'i' || event.key === 'I') {
     event.preventDefault();
-    applyZoom(LIGHTBOX_MIN_ZOOM);
+    onToggleDrawer();
     return;
   }
-  if (zoom > LIGHTBOX_MIN_ZOOM) {
-    const delta = PAN_KEY_DELTAS[event.key];
-    if (delta) {
+  if (event.key === 'l' || event.key === 'L') {
+    event.preventDefault();
+    onToggleQuiet();
+    return;
+  }
+
+  if (isZoomable) {
+    if (event.key === '+' || event.key === '=') {
       event.preventDefault();
-      applyPan((prev) => ({ x: prev.x + delta.x, y: prev.y + delta.y }));
+      applyZoom(stepLightboxZoom(zoom, 'in'));
+      return;
     }
-    return;
+    if (event.key === '-' || event.key === '_') {
+      event.preventDefault();
+      applyZoom(stepLightboxZoom(zoom, 'out'));
+      return;
+    }
+    if (event.key === '0') {
+      event.preventDefault();
+      onResetAll();
+      return;
+    }
+    if (event.key === 'r' || event.key === 'R') {
+      event.preventDefault();
+      onRotate();
+      return;
+    }
+    if (event.key === 'g' || event.key === 'G') {
+      event.preventDefault();
+      onToggleRuler();
+      return;
+    }
+    if (zoom > LIGHTBOX_MIN_ZOOM) {
+      const quad = QUADRANT_BY_KEY.get(event.key);
+      if (quad) {
+        event.preventDefault();
+        onSelectQuadrant(quad);
+        return;
+      }
+      const delta = PAN_KEY_DELTAS[event.key];
+      if (delta) {
+        event.preventDefault();
+        applyPan((prev) => ({ x: prev.x + delta.x, y: prev.y + delta.y }));
+      }
+      return;
+    }
   }
+
   if (event.key === 'ArrowLeft') {
     event.preventDefault();
     handlePrev();
@@ -129,83 +237,148 @@ export function dispatchLightboxKeyDown(params: {
 export const LightboxHeader: React.FC<{
   readonly headingId: string;
   readonly headerTitle: string;
+  readonly kindLabel?: string | undefined;
   readonly activeIndex: number;
   readonly totalItems: number;
+  readonly isZoomable: boolean;
   readonly zoom: number;
-  readonly pan: LightboxPanOffset;
+  readonly isDefaultView: boolean;
+  readonly drawerOpen: boolean;
+  readonly quietMode: boolean;
   readonly closeButtonRef: React.RefObject<HTMLButtonElement | null>;
   readonly onZoomOut: () => void;
   readonly onZoomIn: () => void;
   readonly onReset: () => void;
+  readonly onToggleDrawer: () => void;
+  readonly onToggleQuiet: () => void;
   readonly onClose: () => void;
 }> = ({
   headingId,
   headerTitle,
+  kindLabel,
   activeIndex,
   totalItems,
+  isZoomable,
   zoom,
-  pan,
+  isDefaultView,
+  drawerOpen,
+  quietMode,
   closeButtonRef,
   onZoomOut,
   onZoomIn,
   onReset,
+  onToggleDrawer,
+  onToggleQuiet,
   onClose,
-}) => (
-  <header className={cx(styles, 'archival-lightbox-header')}>
-    <div className={cx(styles, 'archival-lightbox-heading-group')}>
-      <h1 id={headingId} className={cx(styles, 'archival-lightbox-title')}>
-        {headerTitle}
-      </h1>
-      {totalItems > 1 && (
-        <span className={cx(styles, 'archival-lightbox-counter')}>
-          {activeIndex + 1} / {totalItems}
-        </span>
-      )}
-    </div>
+}) => {
+  const canZoomOut = zoom > LIGHTBOX_MIN_ZOOM;
+  const canZoomIn = zoom < LIGHTBOX_MAX_ZOOM;
 
-    <div className={cx(styles, 'archival-lightbox-toolbar')}>
-      <button
-        type="button"
-        className={cx(styles, 'archival-lightbox-btn')}
-        aria-label="Zoom out"
-        disabled={zoom <= LIGHTBOX_MIN_ZOOM}
-        onClick={onZoomOut}
-      >
-        −
-      </button>
-      <span className={cx(styles, 'archival-lightbox-zoom-readout')} aria-live="polite">
-        {formatLightboxZoomPercent(zoom)}
-      </span>
-      <button
-        type="button"
-        className={cx(styles, 'archival-lightbox-btn')}
-        aria-label="Zoom in"
-        disabled={zoom >= LIGHTBOX_MAX_ZOOM}
-        onClick={onZoomIn}
-      >
-        +
-      </button>
-      <button
-        type="button"
-        className={cx(styles, 'archival-lightbox-btn')}
-        disabled={zoom === LIGHTBOX_MIN_ZOOM && pan.x === 0 && pan.y === 0}
-        onClick={onReset}
-      >
-        Reset
-      </button>
-      <button
-        ref={closeButtonRef}
-        type="button"
-        className={cx(styles, 'archival-lightbox-btn')}
-        onClick={onClose}
-      >
-        Close
-      </button>
-    </div>
-  </header>
-);
+  return (
+    <header className={cx(styles, 'archival-lightbox-header')}>
+      <div className={cx(styles, 'archival-lightbox-heading-group')}>
+        {kindLabel && <span className={cx(styles, 'archival-lightbox-kind-pill')}>{kindLabel}</span>}
+        <h2 id={headingId} className={cx(styles, 'archival-lightbox-title')}>
+          {headerTitle}
+        </h2>
+        {totalItems > 1 && (
+          <span className={cx(styles, 'archival-lightbox-counter')}>
+            {activeIndex + 1} / {totalItems}
+          </span>
+        )}
+      </div>
 
-function getStageClassName(isPanning: boolean, zoom: number): string {
+      <div className={cx(styles, 'archival-lightbox-toolbar')}>
+        {isZoomable && (
+          <>
+            <button
+              type="button"
+              className={cx(styles, 'archival-lightbox-btn')}
+              aria-label="Zoom out"
+              aria-disabled={!canZoomOut}
+              onClick={() => {
+                if (canZoomOut) {
+                  onZoomOut();
+                }
+              }}
+            >
+              −
+            </button>
+            <span className={cx(styles, 'archival-lightbox-zoom-readout')}>
+              {formatLightboxZoomPercent(zoom)}
+            </span>
+            <button
+              type="button"
+              className={cx(styles, 'archival-lightbox-btn')}
+              aria-label="Zoom in"
+              aria-disabled={!canZoomIn}
+              onClick={() => {
+                if (canZoomIn) {
+                  onZoomIn();
+                }
+              }}
+            >
+              +
+            </button>
+            <button
+              type="button"
+              className={cx(styles, 'archival-lightbox-btn archival-lightbox-btn-reset')}
+              aria-disabled={isDefaultView}
+              onClick={() => {
+                if (!isDefaultView) {
+                  onReset();
+                }
+              }}
+            >
+              Reset
+            </button>
+          </>
+        )}
+        <button
+          type="button"
+          className={cx(
+            styles,
+            drawerOpen
+              ? 'archival-lightbox-btn archival-lightbox-btn-active archival-lightbox-btn-details'
+              : 'archival-lightbox-btn archival-lightbox-btn-details'
+          )}
+          aria-pressed={drawerOpen}
+          aria-label="Toggle archival details"
+          onClick={onToggleDrawer}
+        >
+          Details
+        </button>
+        <button
+          type="button"
+          className={cx(
+            styles,
+            quietMode
+              ? 'archival-lightbox-btn archival-lightbox-btn-active archival-lightbox-btn-quiet'
+              : 'archival-lightbox-btn archival-lightbox-btn-quiet'
+          )}
+          aria-pressed={quietMode}
+          aria-label={quietMode ? 'Show chrome' : 'Lights out'}
+          onClick={onToggleQuiet}
+        >
+          {quietMode ? 'Chrome' : 'Quiet'}
+        </button>
+        <button
+          ref={closeButtonRef}
+          type="button"
+          className={cx(styles, 'archival-lightbox-btn archival-lightbox-btn-close')}
+          onClick={onClose}
+        >
+          Close
+        </button>
+      </div>
+    </header>
+  );
+};
+
+function getStageClassName(isPanning: boolean, zoom: number, isZoomable: boolean): string {
+  if (!isZoomable) {
+    return 'archival-lightbox-stage archival-lightbox-stage-media';
+  }
   if (isPanning) {
     return 'archival-lightbox-stage archival-lightbox-stage-panning';
   }
@@ -215,19 +388,35 @@ function getStageClassName(isPanning: boolean, zoom: number): string {
   return 'archival-lightbox-stage';
 }
 
+function getOpticalFilterCss(filter: LightboxOpticalFilter): string | undefined {
+  if (filter === 'invert') {
+    return 'invert(1) contrast(1.12)';
+  }
+  if (filter === 'pencil') {
+    return 'grayscale(1) contrast(1.45) brightness(1.06)';
+  }
+  return undefined;
+}
+
 export const LightboxStage: React.FC<{
   readonly stageRef: React.RefObject<HTMLDivElement | null>;
   readonly activeItem: ArchivalLightboxItem;
   readonly headerTitle: string;
   readonly imageAlt: string;
   readonly hasMultipleItems: boolean;
+  readonly isZoomable: boolean;
   readonly zoom: number;
   readonly pan: LightboxPanOffset;
+  readonly rotation: LightboxRotationDeg;
+  readonly opticalFilter: LightboxOpticalFilter;
+  readonly rulerOn: boolean;
+  readonly rulerPct: number;
   readonly isPanning: boolean;
   readonly onWheelZoom: (direction: 'in' | 'out') => void;
   readonly onPointerDown: (event: React.PointerEvent<HTMLDivElement>) => void;
   readonly onPointerMove: (event: React.PointerEvent<HTMLDivElement>) => void;
   readonly onPointerEnd: (event: React.PointerEvent<HTMLDivElement>) => void;
+  readonly onRulerDragPct: (nextPct: number) => void;
   readonly onPrev: () => void;
   readonly onNext: () => void;
 }> = ({
@@ -236,85 +425,171 @@ export const LightboxStage: React.FC<{
   headerTitle,
   imageAlt,
   hasMultipleItems,
+  isZoomable,
   zoom,
   pan,
+  rotation,
+  opticalFilter,
+  rulerOn,
+  rulerPct,
   isPanning,
   onWheelZoom,
   onPointerDown,
   onPointerMove,
   onPointerEnd,
+  onRulerDragPct,
   onPrev,
   onNext,
-}) => (
-  <div
-    ref={stageRef}
-    className={cx(styles, getStageClassName(isPanning, zoom))}
-    onWheel={(event) => {
-      event.preventDefault();
-      onWheelZoom(event.deltaY < 0 ? 'in' : 'out');
-    }}
-    onPointerDown={onPointerDown}
-    onPointerMove={onPointerMove}
-    onPointerUp={onPointerEnd}
-    onPointerCancel={onPointerEnd}
-  >
-    {hasMultipleItems && (
-      <button
-        type="button"
-        className={cx(styles, 'archival-lightbox-nav archival-lightbox-nav-prev')}
-        aria-label="Previous photo"
-        onClick={onPrev}
-      >
-        ←
-      </button>
-    )}
+}) => {
+  const filterCss = getOpticalFilterCss(opticalFilter);
 
-    <ArchivalImage
-      src={activeItem.url}
-      alt={imageAlt}
-      loading="eager"
-      allowOverflow
-      draggable={false}
-      fallbackCaption={headerTitle}
-      className={cx(
-        styles,
-        isPanning ? 'archival-lightbox-image archival-lightbox-image-panning' : 'archival-lightbox-image'
+  const handleRulerPointerMove = (event: React.PointerEvent<HTMLDivElement>): void => {
+    if (!event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      return;
+    }
+    const stageRect = stageRef.current?.getBoundingClientRect();
+    if (!stageRect || stageRect.height <= 0) {
+      return;
+    }
+    const pct = Math.max(8, Math.min(92, ((event.clientY - stageRect.top) / stageRect.height) * 100));
+    onRulerDragPct(Math.round(pct));
+  };
+
+  const handleRulerPointerRelease = (event: React.PointerEvent<HTMLDivElement>): void => {
+    event.stopPropagation();
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  };
+
+  return (
+    <div
+      ref={stageRef}
+      className={cx(styles, getStageClassName(isPanning, zoom, isZoomable))}
+      onWheel={(event) => {
+        if (!isZoomable) {
+          return;
+        }
+        event.preventDefault();
+        onWheelZoom(event.deltaY < 0 ? 'in' : 'out');
+      }}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerEnd}
+      onPointerCancel={onPointerEnd}
+    >
+      {hasMultipleItems && (
+        <button
+          type="button"
+          className={cx(styles, 'archival-lightbox-nav archival-lightbox-nav-prev')}
+          aria-label="Previous photo"
+          onClick={onPrev}
+        >
+          ←
+        </button>
       )}
-      style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}
-    />
 
-    {hasMultipleItems && (
-      <button
-        type="button"
-        className={cx(styles, 'archival-lightbox-nav archival-lightbox-nav-next')}
-        aria-label="Next photo"
-        onClick={onNext}
-      >
-        →
-      </button>
-    )}
-  </div>
-);
+      {activeItem.renderStage ? (
+        <div className={cx(styles, 'archival-lightbox-custom-stage')}>{activeItem.renderStage()}</div>
+      ) : (
+        <ArchivalImage
+          src={activeItem.url}
+          alt={imageAlt}
+          loading="eager"
+          allowOverflow
+          draggable={false}
+          fallbackCaption={headerTitle}
+          className={cx(
+            styles,
+            isPanning ? 'archival-lightbox-image archival-lightbox-image-panning' : 'archival-lightbox-image'
+          )}
+          style={{
+            transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom}) rotate(${rotation}deg)`,
+            filter: filterCss,
+          }}
+        />
+      )}
+
+      {isZoomable && rulerOn && (
+        <div
+          className={cx(styles, 'archival-lightbox-ruler')}
+          style={{ top: `${rulerPct}%` }}
+          role="slider"
+          tabIndex={0}
+          aria-label="Census reading ruler position"
+          aria-valuemin={8}
+          aria-valuemax={92}
+          aria-valuenow={rulerPct}
+          onPointerDown={(event) => {
+            event.stopPropagation();
+            event.currentTarget.setPointerCapture?.(event.pointerId);
+          }}
+          onPointerMove={handleRulerPointerMove}
+          onPointerUp={handleRulerPointerRelease}
+          onPointerCancel={handleRulerPointerRelease}
+          onKeyDown={(event) => {
+            if (event.key === 'ArrowUp') {
+              event.preventDefault();
+              event.stopPropagation();
+              onRulerDragPct(Math.max(8, rulerPct - 3));
+            } else if (event.key === 'ArrowDown') {
+              event.preventDefault();
+              event.stopPropagation();
+              onRulerDragPct(Math.min(92, rulerPct + 3));
+            }
+          }}
+        >
+          <span className={cx(styles, 'archival-lightbox-ruler-handle')}>Reading Ruler · Drag</span>
+        </div>
+      )}
+
+      {hasMultipleItems && (
+        <button
+          type="button"
+          className={cx(styles, 'archival-lightbox-nav archival-lightbox-nav-next')}
+          aria-label="Next photo"
+          onClick={onNext}
+        >
+          →
+        </button>
+      )}
+    </div>
+  );
+};
 
 export const LightboxFooter: React.FC<{
   readonly items: readonly ArchivalLightboxItem[];
   readonly activeIndex: number;
   readonly distinctFooterCaption: string;
-  readonly meta?: string | undefined;
+  readonly footerMetaLine: string;
+  readonly footerAction?: React.ReactNode | undefined;
   readonly thumbnailsAriaLabel: string;
   readonly onChangeIndex: (nextIndex: number) => void;
-}> = ({ items, activeIndex, distinctFooterCaption, meta, thumbnailsAriaLabel, onChangeIndex }) => {
-  if (!distinctFooterCaption && !meta && items.length <= 1) {
+}> = ({
+  items,
+  activeIndex,
+  distinctFooterCaption,
+  footerMetaLine,
+  footerAction,
+  thumbnailsAriaLabel,
+  onChangeIndex,
+}) => {
+  if (!distinctFooterCaption && !footerMetaLine && !footerAction && items.length <= 1) {
     return null;
   }
   return (
     <footer className={cx(styles, 'archival-lightbox-footer')}>
-      {(distinctFooterCaption || meta) && (
+      {(distinctFooterCaption || footerMetaLine || footerAction) && (
         <div className={cx(styles, 'archival-lightbox-caption-row')}>
-          {distinctFooterCaption && (
-            <p className={cx(styles, 'archival-lightbox-caption')}>{distinctFooterCaption}</p>
+          <div className={cx(styles, 'archival-lightbox-caption-stack')}>
+            {distinctFooterCaption && (
+              <p className={cx(styles, 'archival-lightbox-caption')}>{distinctFooterCaption}</p>
+            )}
+            {footerMetaLine && <p className={cx(styles, 'archival-lightbox-meta')}>{footerMetaLine}</p>}
+          </div>
+          {footerAction && (
+            <div className={cx(styles, 'archival-lightbox-footer-action')}>{footerAction}</div>
           )}
-          {meta && <p className={cx(styles, 'archival-lightbox-meta')}>{formatTombstoneCaption(meta)}</p>}
         </div>
       )}
       {items.length > 1 && (
@@ -331,7 +606,7 @@ export const LightboxFooter: React.FC<{
               }}
             >
               <ArchivalImage
-                src={item.url}
+                src={item.thumbUrl ?? item.url}
                 alt=""
                 frameClassName={cx(styles, 'archival-lightbox-thumb-img')}
                 className={cx(styles, 'archival-lightbox-thumb-img')}

@@ -1,14 +1,16 @@
 import type { MediaChecklistItem, MediaItem } from '@kinloom/core';
 import type React from 'react';
 import { Link } from 'react-router-dom';
-import { EmptyStateNotice } from '../../components/Atoms.js';
+import { ArchivalImage, EmptyStateNotice, resolveAssetUrl } from '../../components/Atoms.js';
 import mediaGalleryStyles from '../../components/MediaGallery.module.css';
 import { MediaPlayer } from '../../components/MediaPlayer.js';
+import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { KINLOOM_VOCABULARY, MEDIA_KIND_LABELS } from '../../lib/vocabulary.js';
 import controlStyles from '../../styles/Controls.module.css';
 import layoutStyles from '../../styles/Layout.module.css';
 import evidenceStyles from '../EvidencePage.module.css';
+import { formatMediaDateEdtf, isZoomableImageMedia } from '../person/usePersonMediaLightbox.js';
 import type { MediaKindFilter } from './evidenceViewModel.js';
 
 const PRESERVED_CAPTION_ABBREV =
@@ -73,9 +75,17 @@ export const EvidenceMediaEmptyState: React.FC<EvidenceMediaEmptyStateProps> = (
   );
 };
 
+function getEvidenceThumbClass(kind: MediaItem['kind']): string {
+  if (kind === 'record_scan' || kind === 'document_scan') {
+    return cx(mediaGalleryStyles, 'person-media-thumb person-media-thumb-scan');
+  }
+  return cx(mediaGalleryStyles, 'person-media-thumb');
+}
+
 export interface EvidenceMediaGridProps {
   readonly displayedMedia: readonly MediaItem[];
   readonly totalFilteredCount: number;
+  readonly viewMode?: 'contact' | 'table';
   readonly baseUrl?: string | undefined;
   readonly onLoadMoreMedia: () => void;
   readonly onOpenMediaItem: (item: MediaItem) => void;
@@ -84,47 +94,125 @@ export interface EvidenceMediaGridProps {
 export const EvidenceMediaGrid: React.FC<EvidenceMediaGridProps> = ({
   displayedMedia,
   totalFilteredCount,
+  viewMode = 'contact',
   baseUrl,
   onLoadMoreMedia,
   onOpenMediaItem,
-}) => (
-  <>
-    <div
-      className={joinClasses(
-        cx(mediaGalleryStyles, 'person-media-grid'),
-        cx(evidenceStyles, 'evidence-media-grid')
-      )}
-    >
-      {displayedMedia.map((m) => (
-        <button
-          key={m.id}
-          type="button"
-          className={cx(mediaGalleryStyles, 'person-media-card')}
-          onClick={() => {
-            onOpenMediaItem(m);
-          }}
+}) => {
+  const { baseUrl: contextBaseUrl } = useArchiveData();
+  const effectiveBase = baseUrl ?? contextBaseUrl;
+
+  return (
+    <>
+      {viewMode === 'table' ? (
+        <div className={cx(mediaGalleryStyles, 'folio-table-wrap')}>
+          <table className={cx(mediaGalleryStyles, 'folio-table')}>
+            <thead>
+              <tr>
+                <th scope="col">Item</th>
+                <th scope="col">Kind</th>
+                <th scope="col">Date</th>
+                <th scope="col">Person</th>
+                <th scope="col">Source</th>
+              </tr>
+            </thead>
+            <tbody>
+              {displayedMedia.map((m) => {
+                const thumbSrc = resolveAssetUrl(m.thumb_file ?? m.file, effectiveBase);
+                return (
+                  <tr key={m.id}>
+                    <td>
+                      <button
+                        type="button"
+                        className={cx(mediaGalleryStyles, 'folio-table-open-btn')}
+                        onClick={() => {
+                          onOpenMediaItem(m);
+                        }}
+                      >
+                        <ArchivalImage
+                          src={thumbSrc}
+                          alt=""
+                          loading="lazy"
+                          frameClassName={cx(mediaGalleryStyles, 'folio-table-thumb-frame')}
+                          className={cx(mediaGalleryStyles, 'folio-table-thumb')}
+                          fallbackCompact
+                        />
+                        <span>{formatTombstoneCaption(m.caption)}</span>
+                      </button>
+                    </td>
+                    <td className={cx(mediaGalleryStyles, 'folio-table-mono')}>
+                      {MEDIA_KIND_LABELS[m.kind] || m.kind}
+                    </td>
+                    <td className={cx(mediaGalleryStyles, 'folio-table-mono')}>
+                      {m.date_edtf ? formatMediaDateEdtf(m.date_edtf) : '—'}
+                    </td>
+                    <td>
+                      {m.person_slug ? (
+                        <Link to={`/person/${m.person_slug}`}>{m.person_name || 'Open profile'}</Link>
+                      ) : (
+                        '—'
+                      )}
+                    </td>
+                    <td>{m.provenance || '—'}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <div
+          className={joinClasses(
+            cx(mediaGalleryStyles, 'person-media-grid'),
+            cx(evidenceStyles, 'evidence-media-grid')
+          )}
         >
-          <div className={cx(mediaGalleryStyles, 'person-media-thumb-wrap')}>
-            <MediaPlayer media={m} baseUrl={baseUrl} variant="preview" hideRedundantAlt />
-            <span className={cx(mediaGalleryStyles, `media-kind-badge kind-${m.kind}`)}>
-              {MEDIA_KIND_LABELS[m.kind] || m.kind}
-            </span>
-          </div>
-          <div className={cx(mediaGalleryStyles, 'person-media-caption')}>
-            {formatTombstoneCaption(m.caption)}
-          </div>
-        </button>
-      ))}
-    </div>
-    {totalFilteredCount > displayedMedia.length && (
-      <div className={cx(evidenceStyles, 'evidence-media-load-more')}>
-        <button type="button" className={cx(controlStyles, 'pill-btn')} onClick={onLoadMoreMedia}>
-          {KINLOOM_VOCABULARY.evidence.loadMoreMedia} ({totalFilteredCount - displayedMedia.length} remaining)
-        </button>
-      </div>
-    )}
-  </>
-);
+          {displayedMedia.map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              className={cx(mediaGalleryStyles, 'person-media-card')}
+              onClick={() => {
+                onOpenMediaItem(m);
+              }}
+            >
+              <div className={cx(mediaGalleryStyles, 'person-media-thumb-wrap')}>
+                <MediaPlayer
+                  media={m}
+                  baseUrl={baseUrl}
+                  variant="preview"
+                  hideRedundantAlt
+                  className={isZoomableImageMedia(m) ? getEvidenceThumbClass(m.kind) : undefined}
+                />
+              </div>
+              <div className={cx(mediaGalleryStyles, 'person-media-card-meta')}>
+                <span className={cx(mediaGalleryStyles, 'person-media-kind-kicker')}>
+                  {MEDIA_KIND_LABELS[m.kind] || m.kind}
+                </span>
+                {m.date_edtf && (
+                  <span className={cx(mediaGalleryStyles, 'person-media-year')}>
+                    {formatMediaDateEdtf(m.date_edtf)}
+                  </span>
+                )}
+              </div>
+              <div className={cx(mediaGalleryStyles, 'person-media-caption')}>
+                {formatTombstoneCaption(m.caption)}
+              </div>
+            </button>
+          ))}
+        </div>
+      )}
+      {totalFilteredCount > displayedMedia.length && (
+        <div className={cx(evidenceStyles, 'evidence-media-load-more')}>
+          <button type="button" className={cx(controlStyles, 'pill-btn')} onClick={onLoadMoreMedia}>
+            {KINLOOM_VOCABULARY.evidence.loadMoreMedia} ({totalFilteredCount - displayedMedia.length}{' '}
+            remaining)
+          </button>
+        </div>
+      )}
+    </>
+  );
+};
 
 export interface EvidenceMediaChecklistProps {
   readonly mediaChecklist: readonly MediaChecklistItem[];

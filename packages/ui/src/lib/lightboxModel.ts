@@ -1,14 +1,38 @@
 export const LIGHTBOX_MIN_ZOOM = 1;
 export const LIGHTBOX_MAX_ZOOM = 4;
 export const LIGHTBOX_ZOOM_STEP = 0.5;
+export const LIGHTBOX_SMART_ZOOM = 2.25;
 export const LIGHTBOX_PAN_KEY_STEP_PX = 48;
 export const LIGHTBOX_SWIPE_THRESHOLD_PX = 48;
 export const LIGHTBOX_SWIPE_DOMINANCE_RATIO = 1.25;
+
+export type LightboxOpticalFilter = 'original' | 'invert' | 'pencil';
+export type LightboxRotationDeg = 0 | 90 | 180 | 270;
 
 export interface LightboxPanOffset {
   readonly x: number;
   readonly y: number;
 }
+
+export interface LightboxQuadrantSpec {
+  readonly key: string;
+  readonly label: string;
+  readonly ariaLabel: string;
+  readonly nx: number;
+  readonly ny: number;
+}
+
+export const LIGHTBOX_QUADRANTS: readonly LightboxQuadrantSpec[] = [
+  { key: '1', label: 'TL', ariaLabel: 'Pan to top-left quadrant', nx: 1, ny: 1 },
+  { key: '2', label: 'Top', ariaLabel: 'Pan to top-center quadrant', nx: 0, ny: 1 },
+  { key: '3', label: 'TR', ariaLabel: 'Pan to top-right quadrant', nx: -1, ny: 1 },
+  { key: '4', label: 'Left', ariaLabel: 'Pan to middle-left quadrant', nx: 1, ny: 0 },
+  { key: '5', label: 'Mid', ariaLabel: 'Center image', nx: 0, ny: 0 },
+  { key: '6', label: 'Right', ariaLabel: 'Pan to middle-right quadrant', nx: -1, ny: 0 },
+  { key: '7', label: 'BL', ariaLabel: 'Pan to bottom-left quadrant', nx: 1, ny: -1 },
+  { key: '8', label: 'Bot', ariaLabel: 'Pan to bottom-center quadrant', nx: 0, ny: -1 },
+  { key: '9', label: 'BR', ariaLabel: 'Pan to bottom-right quadrant', nx: -1, ny: -1 },
+];
 
 export function clampLightboxZoom(zoom: number): number {
   if (!Number.isFinite(zoom)) {
@@ -21,6 +45,14 @@ export function clampLightboxZoom(zoom: number): number {
 export function stepLightboxZoom(currentZoom: number, direction: 'in' | 'out'): number {
   const delta = direction === 'in' ? LIGHTBOX_ZOOM_STEP : -LIGHTBOX_ZOOM_STEP;
   return clampLightboxZoom(currentZoom + delta);
+}
+
+export function rotateLightboxAngle(
+  current: LightboxRotationDeg,
+  direction: 'cw' | 'ccw' = 'cw'
+): LightboxRotationDeg {
+  const next = direction === 'cw' ? (current + 90) % 360 : (current + 270) % 360;
+  return next as LightboxRotationDeg;
 }
 
 /**
@@ -41,6 +73,44 @@ export function clampLightboxPan(
     x: Math.max(-maxOffset, Math.min(maxOffset, Math.round(pan.x))),
     y: Math.max(-maxOffset, Math.min(maxOffset, Math.round(pan.y))),
   };
+}
+
+/**
+ * Per-axis rotation-aware pan clamp so wide census sheets and tall portraits
+ * pan cleanly to their true margins without over-panning.
+ */
+export function clampLightboxPan2D(
+  pan: LightboxPanOffset,
+  zoom: number,
+  stageWidthPx: number,
+  stageHeightPx: number,
+  rotation: LightboxRotationDeg = 0
+): LightboxPanOffset {
+  const safeZoom = clampLightboxZoom(zoom);
+  if (safeZoom <= LIGHTBOX_MIN_ZOOM) {
+    return { x: 0, y: 0 };
+  }
+  const rotated = rotation === 90 || rotation === 270;
+  const effW = Math.max(120, rotated ? stageHeightPx : stageWidthPx);
+  const effH = Math.max(120, rotated ? stageWidthPx : stageHeightPx);
+  const maxX = Math.round(((safeZoom - 1) * effW) / 2);
+  const maxY = Math.round(((safeZoom - 1) * effH) / 2);
+  return {
+    x: Math.max(-maxX, Math.min(maxX, Math.round(pan.x))),
+    y: Math.max(-maxY, Math.min(maxY, Math.round(pan.y))),
+  };
+}
+
+export function resolveQuadrantPanOffset(
+  quadrant: LightboxQuadrantSpec,
+  zoom: number,
+  stageWidthPx: number,
+  stageHeightPx: number
+): LightboxPanOffset {
+  const safeZoom = clampLightboxZoom(zoom);
+  const maxX = Math.round(((safeZoom - 1) * Math.max(120, stageWidthPx)) / 2.6);
+  const maxY = Math.round(((safeZoom - 1) * Math.max(120, stageHeightPx)) / 2.6);
+  return { x: Math.round(quadrant.nx * maxX), y: Math.round(quadrant.ny * maxY) };
 }
 
 export function stepLightboxIndex(

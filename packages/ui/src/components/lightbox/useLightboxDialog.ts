@@ -103,6 +103,21 @@ export function useLightboxDismiss(
       }
     };
 
+    const hasNativeModal = typeof dialog.showModal === 'function';
+    const handleWindowEscape = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || event.defaultPrevented) {
+        return;
+      }
+      if (event.target instanceof Node && dialog.contains(event.target)) {
+        return;
+      }
+      event.preventDefault();
+      handleCloseEvent();
+    };
+    if (!hasNativeModal) {
+      window.addEventListener('keydown', handleWindowEscape);
+    }
+
     if (!supportsClosedBy) {
       dialog.addEventListener('pointerdown', handlePointerDownOutside);
       dialog.addEventListener('pointerup', handlePointerUpOutside);
@@ -110,6 +125,9 @@ export function useLightboxDismiss(
 
     return (): void => {
       dialog.removeEventListener('close', handleNativeClose);
+      if (!hasNativeModal) {
+        window.removeEventListener('keydown', handleWindowEscape);
+      }
       if (!supportsClosedBy) {
         dialog.removeEventListener('pointerdown', handlePointerDownOutside);
         dialog.removeEventListener('pointerup', handlePointerUpOutside);

@@ -95,7 +95,7 @@ describe('ArchivalLightbox behavioral interactions', () => {
     const dialog = container.querySelector('dialog') as HTMLDialogElement;
     expect(dialog).not.toBeNull();
     expect(document.body.style.overflow).toBe('hidden');
-    expect(dialog.querySelector('h1')?.textContent).toBe('Homestead 1890');
+    expect(dialog.querySelector('h2')?.textContent).toBe('Homestead 1890');
     expect(dialog.querySelector('footer')?.textContent).toContain('Photo One Alt');
     expect(dialog.querySelector('nav')?.getAttribute('aria-label')).toBe('Archival photo thumbnails');
     expect(container.textContent).toContain('1 / 2');
@@ -310,7 +310,7 @@ describe('ArchivalLightbox behavioral interactions', () => {
         />
       );
     });
-    expect(dialog.querySelector('h1')?.textContent).toBe('Photo Two Alt');
+    expect(dialog.querySelector('h2')?.textContent).toBe('Photo Two Alt');
     expect(dialog.querySelector('footer p')).toBeNull();
     expect(dialog.querySelector('nav')?.getAttribute('aria-label')).toBe('Custom album thumbnails');
     expect(container.textContent).toContain('2 / 2');

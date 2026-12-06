@@ -2,14 +2,22 @@ import type React from 'react';
 import { useCallback, useId, useRef, useState } from 'react';
 import { cx } from '../lib/cx.js';
 import {
-  clampLightboxPan,
+  clampLightboxPan2D,
+  LIGHTBOX_MAX_ZOOM,
   LIGHTBOX_MIN_ZOOM,
+  LIGHTBOX_SMART_ZOOM,
+  type LightboxOpticalFilter,
   type LightboxPanOffset,
+  type LightboxQuadrantSpec,
+  type LightboxRotationDeg,
   resolveLightboxSwipeDirection,
+  resolveQuadrantPanOffset,
+  rotateLightboxAngle,
   stepLightboxIndex,
   stepLightboxZoom,
 } from '../lib/lightboxModel.js';
 import styles from './ArchivalLightbox.module.css';
+import { LightboxFolioDrawer } from './lightbox/LightboxFolioDrawer.js';
 import {
   type ArchivalLightboxItem,
   dispatchLightboxKeyDown,
@@ -31,6 +39,7 @@ export interface ArchivalLightboxProps {
   readonly activeIndex: number | null;
   readonly onClose: () => void;
   readonly onChangeIndex: (nextIndex: number) => void;
+  readonly dialogAriaLabel?: string;
   readonly thumbnailsAriaLabel?: string;
 }
 
@@ -47,77 +56,237 @@ interface SwipeState {
   readonly startY: number;
 }
 
+interface PinchState {
+  readonly startDistance: number;
+  readonly startZoom: number;
+}
+
+interface TapState {
+  readonly timeMs: number;
+  readonly x: number;
+  readonly y: number;
+}
+
 const ZERO_PAN: LightboxPanOffset = { x: 0, y: 0 };
 
 interface LightboxTransformState {
   readonly itemId: string | null;
   readonly zoom: number;
   readonly pan: LightboxPanOffset;
+  readonly rotation: LightboxRotationDeg;
+  readonly opticalFilter: LightboxOpticalFilter;
+  readonly rulerOn: boolean;
+  readonly rulerPct: number;
 }
 
+const INITIAL_TRANSFORM: LightboxTransformState = {
+  itemId: null,
+  zoom: LIGHTBOX_MIN_ZOOM,
+  pan: ZERO_PAN,
+  rotation: 0,
+  opticalFilter: 'original',
+  rulerOn: false,
+  rulerPct: 48,
+};
+
 function useLightboxTransform(activeItemId: string | null, stageRef: React.RefObject<HTMLDivElement | null>) {
-  const [transform, setTransform] = useState<LightboxTransformState>({
-    itemId: null,
-    zoom: LIGHTBOX_MIN_ZOOM,
-    pan: ZERO_PAN,
-  });
+  const [transform, setTransform] = useState<LightboxTransformState>(INITIAL_TRANSFORM);
 
-  const zoom = transform.itemId === activeItemId ? transform.zoom : LIGHTBOX_MIN_ZOOM;
-  const pan = transform.itemId === activeItemId ? transform.pan : ZERO_PAN;
+  const isCurrent = transform.itemId === activeItemId;
+  const zoom = isCurrent ? transform.zoom : LIGHTBOX_MIN_ZOOM;
+  const pan = isCurrent ? transform.pan : ZERO_PAN;
+  const rotation: LightboxRotationDeg = isCurrent ? transform.rotation : 0;
+  const opticalFilter: LightboxOpticalFilter = isCurrent ? transform.opticalFilter : 'original';
+  const rulerOn = isCurrent ? transform.rulerOn : false;
+  const rulerPct = isCurrent ? transform.rulerPct : 48;
 
-  const measureStageSpan = useCallback((): number => {
+  const measureStage = useCallback((): { width: number; height: number } => {
     const rect = stageRef.current?.getBoundingClientRect();
-    return rect && rect.width > 0 ? Math.max(rect.width, rect.height) : 420;
+    return rect && rect.width > 0 && rect.height > 0
+      ? { width: rect.width, height: rect.height }
+      : { width: 640, height: 480 };
   }, [stageRef]);
 
   const applyZoom = useCallback(
     (nextZoom: number) => {
-      const span = measureStageSpan();
+      const clampedZoom = Math.max(
+        LIGHTBOX_MIN_ZOOM,
+        Math.min(LIGHTBOX_MAX_ZOOM, Math.round(nextZoom * 100) / 100)
+      );
+      const { width, height } = measureStage();
       setTransform((prev) => {
-        const basePan = prev.itemId === activeItemId ? prev.pan : ZERO_PAN;
-        return { itemId: activeItemId, zoom: nextZoom, pan: clampLightboxPan(basePan, nextZoom, span) };
+        const base = prev.itemId === activeItemId ? prev : { ...INITIAL_TRANSFORM, itemId: activeItemId };
+        return {
+          ...base,
+          itemId: activeItemId,
+          zoom: clampedZoom,
+          pan: clampLightboxPan2D(base.pan, clampedZoom, width, height, base.rotation),
+        };
       });
     },
-    [activeItemId, measureStageSpan]
+    [activeItemId, measureStage]
   );
 
   const applyPan = useCallback(
     (updater: (currentPan: LightboxPanOffset) => LightboxPanOffset) => {
-      const span = measureStageSpan();
+      const { width, height } = measureStage();
       setTransform((prev) => {
-        const currentZoom = prev.itemId === activeItemId ? prev.zoom : LIGHTBOX_MIN_ZOOM;
-        const currentPan = prev.itemId === activeItemId ? prev.pan : ZERO_PAN;
+        const base = prev.itemId === activeItemId ? prev : { ...INITIAL_TRANSFORM, itemId: activeItemId };
         return {
+          ...base,
           itemId: activeItemId,
-          zoom: currentZoom,
-          pan: clampLightboxPan(updater(currentPan), currentZoom, span),
+          pan: clampLightboxPan2D(updater(base.pan), base.zoom, width, height, base.rotation),
         };
       });
     },
-    [activeItemId, measureStageSpan]
+    [activeItemId, measureStage]
   );
 
-  return { zoom, pan, applyZoom, applyPan };
+  const applyRotate = useCallback(() => {
+    const { width, height } = measureStage();
+    setTransform((prev) => {
+      const base = prev.itemId === activeItemId ? prev : { ...INITIAL_TRANSFORM, itemId: activeItemId };
+      const nextRot = rotateLightboxAngle(base.rotation, 'cw');
+      return {
+        ...base,
+        itemId: activeItemId,
+        rotation: nextRot,
+        pan: clampLightboxPan2D(base.pan, base.zoom, width, height, nextRot),
+      };
+    });
+  }, [activeItemId, measureStage]);
+
+  const applyOpticalFilter = useCallback(
+    (nextFilter: LightboxOpticalFilter) => {
+      setTransform((prev) => {
+        const base = prev.itemId === activeItemId ? prev : { ...INITIAL_TRANSFORM, itemId: activeItemId };
+        return { ...base, itemId: activeItemId, opticalFilter: nextFilter };
+      });
+    },
+    [activeItemId]
+  );
+
+  const applyToggleRuler = useCallback(() => {
+    setTransform((prev) => {
+      const base = prev.itemId === activeItemId ? prev : { ...INITIAL_TRANSFORM, itemId: activeItemId };
+      return { ...base, itemId: activeItemId, rulerOn: !base.rulerOn };
+    });
+  }, [activeItemId]);
+
+  const applyRulerPct = useCallback(
+    (nextPct: number) => {
+      setTransform((prev) => {
+        const base = prev.itemId === activeItemId ? prev : { ...INITIAL_TRANSFORM, itemId: activeItemId };
+        return { ...base, itemId: activeItemId, rulerPct: nextPct };
+      });
+    },
+    [activeItemId]
+  );
+
+  const applyQuadrant = useCallback(
+    (q: LightboxQuadrantSpec) => {
+      const { width, height } = measureStage();
+      setTransform((prev) => {
+        const base = prev.itemId === activeItemId ? prev : { ...INITIAL_TRANSFORM, itemId: activeItemId };
+        const targetZoom = base.zoom > LIGHTBOX_MIN_ZOOM ? base.zoom : LIGHTBOX_SMART_ZOOM;
+        return {
+          ...base,
+          itemId: activeItemId,
+          zoom: targetZoom,
+          pan: resolveQuadrantPanOffset(q, targetZoom, width, height),
+        };
+      });
+    },
+    [activeItemId, measureStage]
+  );
+
+  const resetAll = useCallback(() => {
+    setTransform({ ...INITIAL_TRANSFORM, itemId: activeItemId });
+  }, [activeItemId]);
+
+  return {
+    zoom,
+    pan,
+    rotation,
+    opticalFilter,
+    rulerOn,
+    rulerPct,
+    applyZoom,
+    applyPan,
+    applyRotate,
+    applyOpticalFilter,
+    applyToggleRuler,
+    applyRulerPct,
+    applyQuadrant,
+    resetAll,
+  };
 }
 
 function useLightboxGestures(params: {
   zoom: number;
   pan: LightboxPanOffset;
+  isZoomable: boolean;
   totalItems: number;
+  applyZoom: (nextZoom: number) => void;
   applyPan: (updater: (currentPan: LightboxPanOffset) => LightboxPanOffset) => void;
+  onSmartZoomToggle: () => void;
   handlePrev: () => void;
   handleNext: () => void;
 }) {
-  const { zoom, pan, totalItems, applyPan, handlePrev, handleNext } = params;
+  const {
+    zoom,
+    pan,
+    isZoomable,
+    totalItems,
+    applyZoom,
+    applyPan,
+    onSmartZoomToggle,
+    handlePrev,
+    handleNext,
+  } = params;
   const dragRef = useRef<DragState | null>(null);
   const swipeRef = useRef<SwipeState | null>(null);
+  const lastTapRef = useRef<TapState | null>(null);
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchRef = useRef<PinchState | null>(null);
   const [isPanning, setIsPanning] = useState(false);
 
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>): void => {
-    if ((event.target as HTMLElement | null)?.closest('button')) {
+    if ((event.target as HTMLElement | null)?.closest('button, a, input, video, audio, iframe')) {
       return;
     }
-    if (zoom <= LIGHTBOX_MIN_ZOOM) {
+    if (event.pointerId !== undefined) {
+      activePointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    }
+    if (isZoomable && activePointersRef.current.size === 2) {
+      const pts = Array.from(activePointersRef.current.values());
+      const dist = Math.hypot((pts[0]?.x ?? 0) - (pts[1]?.x ?? 0), (pts[0]?.y ?? 0) - (pts[1]?.y ?? 0));
+      if (dist > 10) {
+        pinchRef.current = { startDistance: dist, startZoom: zoom };
+        dragRef.current = null;
+        swipeRef.current = null;
+        lastTapRef.current = null;
+        setIsPanning(false);
+        return;
+      }
+    }
+    if (isZoomable && activePointersRef.current.size === 1) {
+      const now = Date.now();
+      const prevTap = lastTapRef.current;
+      if (
+        prevTap &&
+        now - prevTap.timeMs < 320 &&
+        Math.hypot(event.clientX - prevTap.x, event.clientY - prevTap.y) < 28
+      ) {
+        lastTapRef.current = null;
+        swipeRef.current = null;
+        dragRef.current = null;
+        onSmartZoomToggle();
+        return;
+      }
+      lastTapRef.current = { timeMs: now, x: event.clientX, y: event.clientY };
+    }
+    if (!isZoomable || zoom <= LIGHTBOX_MIN_ZOOM) {
       if (totalItems > 1) {
         swipeRef.current = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY };
       }
@@ -134,6 +303,17 @@ function useLightboxGestures(params: {
   };
 
   const onPointerMove = (event: React.PointerEvent<HTMLDivElement>): void => {
+    if (event.pointerId !== undefined && activePointersRef.current.has(event.pointerId)) {
+      activePointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    }
+    if (pinchRef.current && activePointersRef.current.size === 2) {
+      const pts = Array.from(activePointersRef.current.values());
+      const dist = Math.hypot((pts[0]?.x ?? 0) - (pts[1]?.x ?? 0), (pts[0]?.y ?? 0) - (pts[1]?.y ?? 0));
+      if (dist > 10) {
+        applyZoom(pinchRef.current.startZoom * (dist / pinchRef.current.startDistance));
+      }
+      return;
+    }
     const drag = dragRef.current;
     if (drag === null || drag.pointerId !== event.pointerId) {
       return;
@@ -145,6 +325,12 @@ function useLightboxGestures(params: {
   };
 
   const onPointerEnd = (event: React.PointerEvent<HTMLDivElement>): void => {
+    if (event.pointerId !== undefined) {
+      activePointersRef.current.delete(event.pointerId);
+    }
+    if (activePointersRef.current.size < 2) {
+      pinchRef.current = null;
+    }
     if (dragRef.current !== null && dragRef.current.pointerId === event.pointerId) {
       dragRef.current = null;
       setIsPanning(false);
@@ -181,15 +367,38 @@ function getActiveItem(
   return items[activeIndex] ?? null;
 }
 
+function isDefaultTransform(t: {
+  zoom: number;
+  pan: LightboxPanOffset;
+  rotation: LightboxRotationDeg;
+  opticalFilter: LightboxOpticalFilter;
+}): boolean {
+  return (
+    t.zoom === LIGHTBOX_MIN_ZOOM &&
+    t.pan.x === 0 &&
+    t.pan.y === 0 &&
+    t.rotation === 0 &&
+    t.opticalFilter === 'original'
+  );
+}
+
+function resolveDefaultDrawerOpen(activeItem: ArchivalLightboxItem | null): boolean {
+  const isWideViewport = typeof window === 'undefined' || window.innerWidth >= 900;
+  return Boolean(activeItem && activeItem.kind === 'record_scan' && isWideViewport);
+}
+
 /**
- * Accessible top-layer archival image lightbox built on the native `<dialog>` element
- * with 1×–4× zoom, pointer/keyboard pan, multi-photo keyboard & swipe navigation, and light-dismiss support.
+ * Canonical native top-layer `<dialog>` archival viewer implementing Quiet Folio + Smart Document Mode:
+ * 1×–4× zoom, 2-finger pinch & double-tap smart zoom, pointer/keyboard pan, 3×3 loupe quadrant pad,
+ * 90° rotation, Invert/Faded-Ink optical filters, draggable Census Reading Ruler, collapsible
+ * Reverse-Side Folio drawer, Quiet/Lights-Out mode, and multi-photo keyboard & swipe navigation.
  */
 export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
   items,
   activeIndex,
   onClose,
   onChangeIndex,
+  dialogAriaLabel,
   thumbnailsAriaLabel = 'Archival photo thumbnails',
 }) => {
   const headingId = useId();
@@ -197,9 +406,19 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
 
+  const [drawerOverride, setDrawerOverride] = useState<{ itemId: string; open: boolean } | null>(null);
+  const [quietMode, setQuietMode] = useState(false);
+  const [liveStatus, setLiveStatus] = useState('');
+
   const activeItem = getActiveItem(items, activeIndex);
   const isOpen = activeItem !== null;
-  const { zoom, pan, applyZoom, applyPan } = useLightboxTransform(activeItem?.id ?? null, stageRef);
+  const isZoomable = activeItem ? activeItem.zoomable !== false : false;
+  const drawerOpen =
+    activeItem && drawerOverride?.itemId === activeItem.id
+      ? drawerOverride.open
+      : resolveDefaultDrawerOpen(activeItem);
+
+  const transform = useLightboxTransform(activeItem?.id ?? null, stageRef);
 
   useLightboxScrollLock(isOpen);
   useLightboxModalSync(dialogRef, closeButtonRef, isOpen);
@@ -216,21 +435,55 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
 
   const handlePrev = useCallback(() => {
     if (activeIndex !== null && items.length > 1) {
-      onChangeIndex(stepLightboxIndex(activeIndex, items.length, 'prev'));
+      const next = stepLightboxIndex(activeIndex, items.length, 'prev');
+      onChangeIndex(next);
+      setLiveStatus(`Showing item ${next + 1} of ${items.length}`);
     }
   }, [activeIndex, items.length, onChangeIndex]);
 
   const handleNext = useCallback(() => {
     if (activeIndex !== null && items.length > 1) {
-      onChangeIndex(stepLightboxIndex(activeIndex, items.length, 'next'));
+      const next = stepLightboxIndex(activeIndex, items.length, 'next');
+      onChangeIndex(next);
+      setLiveStatus(`Showing item ${next + 1} of ${items.length}`);
     }
   }, [activeIndex, items.length, onChangeIndex]);
 
+  const toggleDrawer = useCallback(() => {
+    if (!activeItem) {
+      return;
+    }
+    const nextOpen = !drawerOpen;
+    setDrawerOverride({ itemId: activeItem.id, open: nextOpen });
+    setLiveStatus(nextOpen ? 'Archival details opened' : 'Archival details closed');
+  }, [activeItem, drawerOpen]);
+
+  const toggleQuiet = useCallback(() => {
+    const next = !quietMode;
+    setQuietMode(next);
+    setLiveStatus(next ? 'Lights out mode enabled' : 'Chrome restored');
+    if (next) {
+      closeButtonRef.current?.focus();
+    }
+  }, [quietMode]);
+
+  const handleSmartZoomToggle = useCallback(() => {
+    if (!isZoomable) {
+      return;
+    }
+    const nextZoom = transform.zoom > LIGHTBOX_MIN_ZOOM ? LIGHTBOX_MIN_ZOOM : LIGHTBOX_SMART_ZOOM;
+    transform.applyZoom(nextZoom);
+    setLiveStatus(`Zoom ${Math.round(nextZoom * 100)}%`);
+  }, [isZoomable, transform]);
+
   const gestures = useLightboxGestures({
-    zoom,
-    pan,
+    zoom: transform.zoom,
+    pan: transform.pan,
+    isZoomable,
     totalItems: items.length,
-    applyPan,
+    applyZoom: transform.applyZoom,
+    applyPan: transform.applyPan,
+    onSmartZoomToggle: handleSmartZoomToggle,
     handlePrev,
     handleNext,
   });
@@ -239,70 +492,151 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
     return null;
   }
 
-  const { headerTitle, distinctFooterCaption, imageAlt } = resolveLightboxTextMeta(activeItem);
+  const { headerTitle, distinctFooterCaption, imageAlt, footerMetaLine } =
+    resolveLightboxTextMeta(activeItem);
+  const applyZoomWithStatus = (z: number): void => {
+    transform.applyZoom(z);
+    setLiveStatus(`Zoom ${Math.round(z * 100)}%`);
+  };
+  const resetWithStatus = (): void => {
+    transform.resetAll();
+    setLiveStatus('View reset');
+  };
+  const rotateWithStatus = (): void => {
+    transform.applyRotate();
+    setLiveStatus('Rotated 90 degrees');
+  };
+  const toggleRulerWithStatus = (): void => {
+    const nextOn = !transform.rulerOn;
+    transform.applyToggleRuler();
+    setLiveStatus(nextOn ? 'Reading ruler shown' : 'Reading ruler hidden');
+  };
+  const selectQuadrantWithStatus = (q: LightboxQuadrantSpec): void => {
+    transform.applyQuadrant(q);
+    setLiveStatus(`Loupe centered on ${q.ariaLabel}`);
+  };
 
   return (
     <dialog
       ref={dialogRef}
-      aria-labelledby={headingId}
-      className={cx(styles, 'archival-lightbox-dialog')}
+      aria-label={dialogAriaLabel ?? headerTitle}
+      aria-labelledby={dialogAriaLabel ? undefined : headingId}
+      className={cx(
+        styles,
+        quietMode ? 'archival-lightbox-dialog archival-lightbox-quiet' : 'archival-lightbox-dialog'
+      )}
+      onCancel={(event) => {
+        if (isZoomable && transform.zoom > LIGHTBOX_MIN_ZOOM) {
+          event.preventDefault();
+          applyZoomWithStatus(LIGHTBOX_MIN_ZOOM);
+        }
+      }}
       onKeyDown={(event) => {
         dispatchLightboxKeyDown({
           event,
           dialog: dialogRef.current,
-          zoom,
+          zoom: transform.zoom,
+          isZoomable,
           onClose,
-          applyZoom,
-          applyPan,
+          applyZoom: applyZoomWithStatus,
+          applyPan: transform.applyPan,
+          onResetAll: resetWithStatus,
+          onRotate: rotateWithStatus,
+          onToggleDrawer: toggleDrawer,
+          onToggleQuiet: toggleQuiet,
+          onToggleRuler: toggleRulerWithStatus,
+          onSelectQuadrant: selectQuadrantWithStatus,
           handlePrev,
           handleNext,
         });
       }}
     >
+      <span className={cx(styles, 'archival-lightbox-sr-only')} aria-live="polite">
+        {liveStatus}
+      </span>
+
       <LightboxHeader
         headingId={headingId}
         headerTitle={headerTitle}
+        kindLabel={activeItem.kindLabel}
         activeIndex={activeIndex}
         totalItems={items.length}
-        zoom={zoom}
-        pan={pan}
+        isZoomable={isZoomable}
+        zoom={transform.zoom}
+        isDefaultView={isDefaultTransform(transform)}
+        drawerOpen={drawerOpen}
+        quietMode={quietMode}
         closeButtonRef={closeButtonRef}
         onZoomOut={() => {
-          applyZoom(stepLightboxZoom(zoom, 'out'));
+          applyZoomWithStatus(stepLightboxZoom(transform.zoom, 'out'));
         }}
         onZoomIn={() => {
-          applyZoom(stepLightboxZoom(zoom, 'in'));
+          applyZoomWithStatus(stepLightboxZoom(transform.zoom, 'in'));
         }}
-        onReset={() => {
-          applyZoom(LIGHTBOX_MIN_ZOOM);
-        }}
+        onReset={resetWithStatus}
+        onToggleDrawer={toggleDrawer}
+        onToggleQuiet={toggleQuiet}
         onClose={handleCloseButton}
       />
 
-      <LightboxStage
-        stageRef={stageRef}
-        activeItem={activeItem}
-        headerTitle={headerTitle}
-        imageAlt={imageAlt}
-        hasMultipleItems={items.length > 1}
-        zoom={zoom}
-        pan={pan}
-        isPanning={gestures.isPanning}
-        onWheelZoom={(direction) => {
-          applyZoom(stepLightboxZoom(zoom, direction));
-        }}
-        onPointerDown={gestures.onPointerDown}
-        onPointerMove={gestures.onPointerMove}
-        onPointerEnd={gestures.onPointerEnd}
-        onPrev={handlePrev}
-        onNext={handleNext}
-      />
+      <div
+        className={cx(
+          styles,
+          drawerOpen ? 'archival-lightbox-body archival-lightbox-body-with-drawer' : 'archival-lightbox-body'
+        )}
+      >
+        <LightboxStage
+          stageRef={stageRef}
+          activeItem={activeItem}
+          headerTitle={headerTitle}
+          imageAlt={imageAlt}
+          hasMultipleItems={items.length > 1}
+          isZoomable={isZoomable}
+          zoom={transform.zoom}
+          pan={transform.pan}
+          rotation={transform.rotation}
+          opticalFilter={transform.opticalFilter}
+          rulerOn={transform.rulerOn}
+          rulerPct={transform.rulerPct}
+          isPanning={gestures.isPanning}
+          onWheelZoom={(direction) => {
+            applyZoomWithStatus(stepLightboxZoom(transform.zoom, direction));
+          }}
+          onPointerDown={gestures.onPointerDown}
+          onPointerMove={gestures.onPointerMove}
+          onPointerEnd={gestures.onPointerEnd}
+          onRulerDragPct={transform.applyRulerPct}
+          onPrev={handlePrev}
+          onNext={handleNext}
+        />
+
+        <LightboxFolioDrawer
+          item={activeItem}
+          headerTitle={headerTitle}
+          isOpen={drawerOpen}
+          isZoomable={isZoomable}
+          zoom={transform.zoom}
+          rotation={transform.rotation}
+          opticalFilter={transform.opticalFilter}
+          rulerOn={transform.rulerOn}
+          onToggleOpen={toggleDrawer}
+          onRotate={rotateWithStatus}
+          onSetFilter={(filter) => {
+            transform.applyOpticalFilter(filter);
+            setLiveStatus(`Optical filter: ${filter}`);
+          }}
+          onToggleRuler={toggleRulerWithStatus}
+          onSelectQuadrant={selectQuadrantWithStatus}
+          onResetView={resetWithStatus}
+        />
+      </div>
 
       <LightboxFooter
         items={items}
         activeIndex={activeIndex}
         distinctFooterCaption={distinctFooterCaption}
-        meta={activeItem.meta}
+        footerMetaLine={footerMetaLine}
+        footerAction={activeItem.footerAction}
         thumbnailsAriaLabel={thumbnailsAriaLabel}
         onChangeIndex={onChangeIndex}
       />

@@ -1,17 +1,19 @@
 import type { MediaChecklistItem, MediaItem } from '@kinloom/core';
 import type React from 'react';
-import { useEffect, useEffectEvent, useRef } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { ArchivalLightbox, type ArchivalLightboxItem } from '../../components/ArchivalLightbox.js';
+import { resolveAssetUrl } from '../../components/Atoms.js';
 import mediaGalleryStyles from '../../components/MediaGallery.module.css';
 import { MediaPlayer } from '../../components/MediaPlayer.js';
-import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
+import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { useHorizontalScrollFade } from '../../hooks/useHorizontalScrollFade.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { KINLOOM_VOCABULARY, MEDIA_KIND_LABELS } from '../../lib/vocabulary.js';
 import controlStyles from '../../styles/Controls.module.css';
 import layoutStyles from '../../styles/Layout.module.css';
-import overlayStyles from '../../styles/Overlays.module.css';
 import evidenceStyles from '../EvidencePage.module.css';
+import { formatMediaDateEdtf, isZoomableImageMedia } from '../person/usePersonMediaLightbox.js';
 import {
   EvidenceMediaChecklist,
   EvidenceMediaEmptyState,
@@ -57,6 +59,7 @@ export const EvidenceMediaTab: React.FC<EvidenceMediaTabProps> = ({
   onOpenMediaItem,
 }) => {
   const mediaKindBarRef = useRef<HTMLDivElement | null>(null);
+  const [viewMode, setViewMode] = useState<'contact' | 'table'>('contact');
   const displayedMedia = filteredMedia.slice(0, mediaLimit);
   const availableKinds = MEDIA_KIND_FILTER_ORDER.filter((k) => (mediaCountsByKind[k] || 0) > 0);
 
@@ -80,17 +83,53 @@ export const EvidenceMediaTab: React.FC<EvidenceMediaTabProps> = ({
               document scans.
             </p>
           </div>
-          <input
-            type="search"
-            spellCheck={false}
-            className={cx(controlStyles, 'search-input')}
-            placeholder={KINLOOM_VOCABULARY.evidence.mediaSearchPlaceholder}
-            value={mediaQuery}
-            onChange={(e) => {
-              onMediaQueryChange(e.target.value);
-            }}
-            aria-label={KINLOOM_VOCABULARY.evidence.mediaSearchAria}
-          />
+          <div className={cx(mediaGalleryStyles, 'person-media-controls')}>
+            {filteredMedia.length > 0 && (
+              <div
+                className={cx(mediaGalleryStyles, 'folio-view-toggle')}
+                role="group"
+                aria-label="Gallery view mode"
+              >
+                <button
+                  type="button"
+                  className={cx(
+                    mediaGalleryStyles,
+                    viewMode === 'contact' ? 'folio-view-btn folio-view-btn-active' : 'folio-view-btn'
+                  )}
+                  aria-pressed={viewMode === 'contact'}
+                  onClick={() => {
+                    setViewMode('contact');
+                  }}
+                >
+                  Contact Sheet
+                </button>
+                <button
+                  type="button"
+                  className={cx(
+                    mediaGalleryStyles,
+                    viewMode === 'table' ? 'folio-view-btn folio-view-btn-active' : 'folio-view-btn'
+                  )}
+                  aria-pressed={viewMode === 'table'}
+                  onClick={() => {
+                    setViewMode('table');
+                  }}
+                >
+                  Folio Table
+                </button>
+              </div>
+            )}
+            <input
+              type="search"
+              spellCheck={false}
+              className={cx(controlStyles, 'search-input')}
+              placeholder={KINLOOM_VOCABULARY.evidence.mediaSearchPlaceholder}
+              value={mediaQuery}
+              onChange={(e) => {
+                onMediaQueryChange(e.target.value);
+              }}
+              aria-label={KINLOOM_VOCABULARY.evidence.mediaSearchAria}
+            />
+          </div>
         </div>
 
         <div
@@ -137,6 +176,7 @@ export const EvidenceMediaTab: React.FC<EvidenceMediaTabProps> = ({
           <EvidenceMediaGrid
             displayedMedia={displayedMedia}
             totalFilteredCount={filteredMedia.length}
+            viewMode={viewMode}
             baseUrl={baseUrl}
             onLoadMoreMedia={onLoadMoreMedia}
             onOpenMediaItem={onOpenMediaItem}
@@ -162,152 +202,85 @@ export const EvidenceMediaLightbox: React.FC<EvidenceMediaLightboxProps> = ({
   baseUrl,
   onSetLightboxItem,
 }) => {
-  const lightboxCloseRef = useRef<HTMLButtonElement | null>(null);
-  const lightboxDialogRef = useDialogFocusTrap({
-    open: Boolean(lightboxItem),
-    onClose: () => {
-      onSetLightboxItem(null);
-    },
-    initialFocusRef: lightboxCloseRef,
-  });
+  const { baseUrl: contextBaseUrl } = useArchiveData();
+  const effectiveBase = baseUrl ?? contextBaseUrl;
 
-  const hasLightboxItem = lightboxItem !== null;
-  const handleLightboxKeyDown = useEffectEvent((e: KeyboardEvent): void => {
+  const sourceList = useMemo<readonly MediaItem[]>(() => {
     if (!lightboxItem) {
-      return;
+      return [];
     }
-    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-      const idx = navMedia.findIndex((m) => m.id === lightboxItem.id);
-      if (idx === -1 || navMedia.length <= 1) {
-        return;
+    const idx = navMedia.findIndex((m) => m.id === lightboxItem.id);
+    return idx !== -1 ? navMedia : [lightboxItem];
+  }, [lightboxItem, navMedia]);
+
+  const activeIndex = useMemo<number | null>(() => {
+    if (!lightboxItem) {
+      return null;
+    }
+    const idx = sourceList.findIndex((m) => m.id === lightboxItem.id);
+    return idx !== -1 ? idx : 0;
+  }, [lightboxItem, sourceList]);
+
+  const handleClose = useCallback(() => {
+    onSetLightboxItem(null);
+  }, [onSetLightboxItem]);
+
+  const handleChangeIndex = useCallback(
+    (nextIndex: number) => {
+      const next = sourceList[nextIndex];
+      if (next) {
+        onSetLightboxItem(next);
       }
-      const delta = e.key === 'ArrowRight' ? 1 : -1;
-      onSetLightboxItem(navMedia[(idx + delta + navMedia.length) % navMedia.length] ?? null);
-    }
-  });
+    },
+    [sourceList, onSetLightboxItem]
+  );
 
-  useEffect(() => {
-    if (!hasLightboxItem) {
-      return undefined;
-    }
-    const onKey = (e: KeyboardEvent): void => {
-      handleLightboxKeyDown(e);
-    };
-    window.addEventListener('keydown', onKey);
-    return (): void => {
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [hasLightboxItem]);
-
-  if (!lightboxItem) {
-    return null;
-  }
-
-  const curIdx = navMedia.findIndex((m) => m.id === lightboxItem.id);
-  const hasNav = navMedia.length > 1 && curIdx !== -1;
-  const formattedCaption = formatTombstoneCaption(lightboxItem.caption);
+  const items = useMemo<readonly ArchivalLightboxItem[]>(
+    () =>
+      sourceList.map((m) => {
+        const src = resolveAssetUrl(m.file, effectiveBase);
+        const thumbUrl = m.thumb_file ? resolveAssetUrl(m.thumb_file, effectiveBase) : src;
+        const zoomable = isZoomableImageMedia(m);
+        const formattedCaption = formatTombstoneCaption(m.caption);
+        return {
+          id: m.id,
+          url: src,
+          thumbUrl,
+          alt: formattedCaption,
+          caption: formattedCaption,
+          kind: m.kind,
+          kindLabel: MEDIA_KIND_LABELS[m.kind] || m.kind,
+          dateLabel: m.date_edtf ? formatMediaDateEdtf(m.date_edtf) : undefined,
+          provenance: m.provenance || undefined,
+          downloadUrl: src,
+          zoomable,
+          renderStage: zoomable
+            ? undefined
+            : () => <MediaPlayer media={m} baseUrl={baseUrl} variant="full" hideRedundantAlt />,
+          footerAction: m.person_slug ? (
+            <Link
+              to={`/person/${m.person_slug}`}
+              className={joinClasses(
+                cx(evidenceStyles, 'evidence-lightbox-nav-btn'),
+                cx(evidenceStyles, 'evidence-lightbox-profile-link')
+              )}
+              onClick={handleClose}
+            >
+              Open {m.person_name || 'Person'} →
+            </Link>
+          ) : undefined,
+        };
+      }),
+    [sourceList, effectiveBase, baseUrl, handleClose]
+  );
 
   return (
-    <dialog
-      ref={lightboxDialogRef}
-      open
-      aria-modal="true"
-      className={cx(overlayStyles, 'lightbox-backdrop')}
-      aria-label={formattedCaption}
-    >
-      <button
-        type="button"
-        tabIndex={-1}
-        className={cx(overlayStyles, 'lightbox-backdrop-close')}
-        aria-label="Close lightbox"
-        onClick={() => {
-          onSetLightboxItem(null);
-        }}
-      />
-      <div className={cx(overlayStyles, 'scan-lightbox-card')}>
-        <div
-          className={joinClasses(
-            cx(overlayStyles, 'scan-lightbox-header'),
-            cx(evidenceStyles, 'evidence-lightbox-header')
-          )}
-        >
-          <div className={cx(evidenceStyles, 'evidence-lightbox-title-wrap')}>
-            <span
-              className={joinClasses(
-                cx(mediaGalleryStyles, `media-kind-badge kind-${lightboxItem.kind}`),
-                cx(evidenceStyles, 'evidence-lightbox-kind-badge')
-              )}
-            >
-              {MEDIA_KIND_LABELS[lightboxItem.kind] || lightboxItem.kind}
-            </span>
-            <strong className={cx(evidenceStyles, 'evidence-lightbox-title')}>{formattedCaption}</strong>
-          </div>
-          <button
-            ref={lightboxCloseRef}
-            type="button"
-            className={cx(evidenceStyles, 'evidence-lightbox-close-btn')}
-            onClick={() => {
-              onSetLightboxItem(null);
-            }}
-            aria-label="Close archival image lightbox"
-          >
-            <span>Close</span> <kbd className="kl-kbd">Esc</kbd>
-          </button>
-        </div>
-        <div
-          className={joinClasses(
-            cx(overlayStyles, 'scan-lightbox-scroll'),
-            cx(evidenceStyles, 'evidence-lightbox-scroll')
-          )}
-        >
-          <MediaPlayer media={lightboxItem} baseUrl={baseUrl} variant="full" hideRedundantAlt />
-        </div>
-        {lightboxItem.provenance && (
-          <div className={cx(evidenceStyles, 'evidence-lightbox-provenance')}>
-            Provenance: {lightboxItem.provenance}
-          </div>
-        )}
-        {(hasNav || lightboxItem.person_slug) && (
-          <div className={cx(evidenceStyles, 'evidence-lightbox-footer')}>
-            {hasNav && (
-              <div className={cx(evidenceStyles, 'evidence-lightbox-nav')}>
-                <button
-                  type="button"
-                  className={cx(evidenceStyles, 'evidence-lightbox-nav-btn')}
-                  onClick={() => {
-                    onSetLightboxItem(navMedia[(curIdx - 1 + navMedia.length) % navMedia.length] ?? null);
-                  }}
-                >
-                  ← Prev
-                </button>
-                <button
-                  type="button"
-                  className={cx(evidenceStyles, 'evidence-lightbox-nav-btn')}
-                  onClick={() => {
-                    onSetLightboxItem(navMedia[(curIdx + 1) % navMedia.length] ?? null);
-                  }}
-                >
-                  Next →
-                </button>
-              </div>
-            )}
-            {lightboxItem.person_slug && (
-              <Link
-                to={`/person/${lightboxItem.person_slug}`}
-                className={joinClasses(
-                  cx(evidenceStyles, 'evidence-lightbox-nav-btn'),
-                  cx(evidenceStyles, 'evidence-lightbox-profile-link')
-                )}
-                onClick={() => {
-                  onSetLightboxItem(null);
-                }}
-              >
-                Open {lightboxItem.person_name || 'Person'} →
-              </Link>
-            )}
-          </div>
-        )}
-      </div>
-    </dialog>
+    <ArchivalLightbox
+      items={items}
+      activeIndex={activeIndex}
+      onClose={handleClose}
+      onChangeIndex={handleChangeIndex}
+      thumbnailsAriaLabel="Evidence gallery thumbnails"
+    />
   );
 };
