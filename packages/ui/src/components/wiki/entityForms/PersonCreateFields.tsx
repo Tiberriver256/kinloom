@@ -133,7 +133,7 @@ const PersonNameFields: React.FC<PersonNameFieldsProps> = ({
         <input
           type="text"
           className={cx(uiStyles, 'wiki-input')}
-          placeholder="Stout"
+          placeholder="Morgan"
           autoComplete="family-name"
           autoCapitalize="words"
           enterKeyHint="next"

@@ -364,7 +364,7 @@ export async function executeCreateEntitySubmission(params: {
   built: BuildCreatePayloadResult | null;
   pendingCreatedPerson: { entityId: string; entity: EntityPayload } | null;
 }): Promise<SubmitCreateOutcome> {
-  const createEntity = params.dataSource.createEntity;
+  const createEntity = params.dataSource.createEntity?.bind(params.dataSource);
   if (!createEntity) {
     return { status: 'error', error: 'This archive is in read-only mode.' };
   }
