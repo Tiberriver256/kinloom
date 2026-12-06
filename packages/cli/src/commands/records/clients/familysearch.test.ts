@@ -8770,6 +8770,8 @@ describe('Wave 2–3 performance and schema optimizations', () => {
             name: 'Alden Mercer',
             role: 'principal',
             gender: null,
+            age: null,
+            birth_date: null,
             facts: [],
             indexed_fields: {},
           },
@@ -8779,6 +8781,8 @@ describe('Wave 2–3 performance and schema optimizations', () => {
             name: 'Alex Garcia',
             role: null,
             gender: null,
+            age: null,
+            birth_date: null,
             facts: [],
             indexed_fields: { BirthYear: '1938' },
           },
@@ -15683,6 +15687,8 @@ describe('Between-Wave Pass #15 fixes (catalog filtering, download MIME guard, r
           name: 'Sidney Jones',
           role: 'principal',
           gender: null,
+          age: null,
+          birth_date: null,
           facts: [{ type: 'Death', date: '12 Mar 1914', place: null, value: null }],
           indexed_fields: {},
         },
@@ -18209,5 +18215,443 @@ describe('Between-Wave Pass #17: film 403 IMAGE_RESTRICTED, merged-PID dossier r
     expect(
       normalizeSearchResponse({ results: 0, entries: [] }, censusParams, 'production', 'browser').warnings
     ).toEqual([]);
+  });
+
+  it('Pass #21: scrubs phone-number PII fields from record_fields, indexed_fields, ExtData, and facts while preserving film/image/event metadata', () => {
+    const publicRecordsPayload = {
+      description: '#sd_p1',
+      sourceDescriptions: [
+        {
+          id: 'sd_p1',
+          about: '#p1',
+          titles: [{ value: 'Sidney Jones, "United States, Public Records, 1970-2009"' }],
+          identifiers: {
+            'http://gedcomx.org/Persistent': ['https://www.familysearch.org/ark:/61903/1:1:AAAA-111'],
+          },
+        },
+        {
+          id: 'sd_r1',
+          resourceType: 'http://gedcomx.org/Record',
+          about: 'https://www.familysearch.org/ark:/61903/1:2:BBBB-222',
+          fields: [
+            {
+              type: 'http://familysearch.org/types/fields/DigitalFilmNbr',
+              values: [{ labelId: 'FS_DIGITAL_FILM_NBR', text: '001122334' }],
+            },
+            {
+              type: 'http://familysearch.org/types/fields/SourcePhoneNbr',
+              values: [{ labelId: 'SOURCE_PHONE_NBR', text: '555-0199' }],
+            },
+            {
+              type: 'http://familysearch.org/types/fields/TelephoneNumber',
+              values: [{ text: '(555) 555-0100' }],
+            },
+          ],
+        },
+      ],
+      persons: [
+        {
+          id: 'p1',
+          principal: true,
+          names: [{ nameForms: [{ fullText: 'Sidney Jones' }] }],
+          facts: [
+            {
+              type: 'http://gedcomx.org/Residence',
+              date: { original: '01 Jan 1985' },
+              place: { original: 'Springfield, Illinois, United States' },
+            },
+            {
+              type: 'http://gedcomx.org/Phone',
+              value: '555-0199',
+            },
+            {
+              type: 'http://familysearch.org/v1/SourcePhoneNbr',
+              value: '(555) 555-0100',
+            },
+          ],
+          fields: [
+            {
+              type: 'http://familysearch.org/types/fields/Phone',
+              values: [{ text: '555-0199' }],
+            },
+            {
+              type: 'http://familysearch.org/types/fields/PhoneNumber',
+              values: [{ text: '(555) 555-0100' }],
+            },
+            {
+              type: 'http://familysearch.org/types/fields/PhoneNbr',
+              values: [{ text: '555-0142' }],
+            },
+            {
+              type: 'http://familysearch.org/types/fields/MobilePhone',
+              values: [{ text: '555-0188' }],
+            },
+            {
+              type: 'http://familysearch.org/types/fields/HomePhone',
+              values: [{ text: '555-0177' }],
+            },
+            {
+              type: 'http://familysearch.org/types/fields/GuardianPhone',
+              values: [{ text: '555-0166' }],
+            },
+            {
+              type: 'http://gedcomx.org/Field',
+              values: [{ labelId: 'SOURCE_PHONE_NBR', text: '555-0155' }],
+            },
+            {
+              type: 'http://familysearch.org/types/fields/PhoneticName',
+              values: [{ text: 'J520' }],
+            },
+            {
+              type: 'http://familysearch.org/types/fields/HouseholdId',
+              values: [{ text: '404' }],
+            },
+          ],
+        },
+      ],
+      fields: [
+        {
+          type: 'http://familysearch.org/types/fields/SourcePhoneNbr',
+          values: [{ labelId: 'SOURCE_PHONE_NBR', text: '555-0199' }],
+        },
+        {
+          type: 'http://familysearch.org/types/fields/Telephone',
+          values: [{ text: '(555) 555-0100' }],
+        },
+        {
+          type: 'http://familysearch.org/types/fields/SourceTelNbr',
+          values: [{ text: '555-0123' }],
+        },
+        {
+          type: 'http://familysearch.org/types/fields/FilmNbr',
+          values: [{ labelId: 'FS_FILM_NBR', text: '1254078' }],
+        },
+        {
+          type: 'http://familysearch.org/types/fields/ImageNbr',
+          values: [{ labelId: 'FS_IMAGE_NBR', text: '00042' }],
+        },
+        {
+          type: 'http://familysearch.org/types/fields/HouseholdId',
+          values: [{ text: '404' }],
+        },
+        {
+          type: 'http://familysearch.org/types/fields/ExtData',
+          values: [
+            {
+              text: JSON.stringify({
+                SourcePhoneNbr: '555-0199',
+                HomePhone: '(555) 555-0100',
+                PR_PHONE_ORIG: '555-0111',
+                PR_CERT_NO: 'PUB-42',
+              }),
+            },
+          ],
+        },
+      ],
+    };
+
+    const rec = normalizeRecordResponse(
+      publicRecordsPayload,
+      'ark:/61903/1:1:AAAA-111',
+      'https://www.familysearch.org/ark:/61903/1:1:AAAA-111',
+      'browser',
+      2026
+    );
+    const serialized = JSON.stringify(rec);
+    for (const phoneVal of [
+      '555-0199',
+      '(555) 555-0100',
+      '555-0142',
+      '555-0188',
+      '555-0177',
+      '555-0166',
+      '555-0155',
+      '555-0123',
+      '555-0111',
+    ]) {
+      expect(serialized).not.toContain(phoneVal);
+    }
+    expect('SourcePhoneNbr' in rec.record_fields).toBe(false);
+    expect('Telephone' in rec.record_fields).toBe(false);
+    expect('TelephoneNumber' in rec.record_fields).toBe(false);
+    expect('SourceTelNbr' in rec.record_fields).toBe(false);
+    expect('HomePhone' in rec.record_fields).toBe(false);
+    expect('PR_PHONE_ORIG' in rec.record_fields).toBe(false);
+    expect(rec.record_fields['HouseholdId']).toBe('404');
+    expect(rec.record_fields['PR_CERT_NO']).toBe('PUB-42');
+    expect(rec.fhl_film_number).toBe('1254078');
+    expect(rec.digital_film_number).toBe('001122334');
+    expect(rec.image_number).toBe('42');
+    expect(rec.ark).toBe('ark:/61903/1:1:AAAA-111');
+    expect(rec.record_ark).toBe('ark:/61903/1:2:BBBB-222');
+    expect(rec.event_type).toBe('Residence');
+    expect(rec.event_date).toBe('01 Jan 1985');
+    expect(rec.principal?.facts).toEqual([
+      {
+        type: 'Residence',
+        date: '01 Jan 1985',
+        place: 'Springfield, Illinois, United States',
+        value: null,
+      },
+    ]);
+    expect(rec.principal?.indexed_fields).toEqual({
+      PhoneticName: 'J520',
+      HouseholdId: '404',
+    });
+  });
+
+  it('Pass #21: populates persons[].age and persons[].birth_date from GEDCOM X display, facts, qualifiers, and persona fields', () => {
+    const payload = {
+      description: '#sd_p1',
+      sourceDescriptions: [
+        {
+          id: 'sd_p1',
+          about: '#p1',
+          titles: [{ value: 'Household of Sidney Jones, "Synthetic Census, 1900"' }],
+        },
+      ],
+      fields: [
+        {
+          type: 'http://familysearch.org/types/fields/ExtData',
+          values: [
+            {
+              text: JSON.stringify({
+                PR_AGE: '51',
+                PR_BIR_YEAR_EST: '1849',
+              }),
+            },
+          ],
+        },
+      ],
+      persons: [
+        // 1. Principal falls back to root record_fields (ExtData PR_AGE + PR_BIR_YEAR_EST).
+        {
+          id: 'p1',
+          principal: true,
+          names: [{ nameForms: [{ fullText: 'Sidney Jones' }] }],
+        },
+        // 2. Display age + year-only display birthDate upgraded by detailed Birth fact.
+        {
+          id: 'p2',
+          names: [{ nameForms: [{ fullText: 'Clara Jones' }] }],
+          display: { age: '46', birthDate: '1854' },
+          facts: [
+            {
+              type: 'http://gedcomx.org/Birth',
+              date: { original: '12 Mar 1854' },
+              place: { original: 'Ohio' },
+            },
+          ],
+        },
+        // 3. Detailed display birthDate + http://gedcomx.org/Age fact (value).
+        {
+          id: 'p3',
+          names: [{ nameForms: [{ fullText: 'Alex Garcia' }] }],
+          display: { birthDate: '14 Jun 1878' },
+          facts: [
+            { type: 'http://gedcomx.org/Age', value: '22y' },
+            { type: 'http://gedcomx.org/Birth', date: { original: '1878' } },
+          ],
+        },
+        // 4. Fact qualifier http://gedcomx.org/Age + Birth fact Date inside rawFact.fields (ignoring non-Date Place field).
+        {
+          id: 'p4',
+          names: [{ nameForms: [{ fullText: 'Zhang Wei' }] }],
+          facts: [
+            {
+              type: 'http://gedcomx.org/Census',
+              date: { original: '1900' },
+              qualifiers: [
+                { name: 'http://gedcomx.org/Other', value: 'ignored' },
+                { name: 'http://gedcomx.org/Age', value: '29' },
+              ],
+            },
+            {
+              type: 'http://gedcomx.org/Birth',
+              fields: [
+                { type: 'http://gedcomx.org/Place', values: [{ text: 'Illinois' }] },
+                { type: 'http://gedcomx.org/Date', values: [{ text: '05 May 1871' }] },
+              ],
+            },
+          ],
+        },
+        // 5. Persona fields with labelId-only PR_AGE_ORIG and priority PR_BIR_DATE over PR_BIR_YEAR_EST.
+        {
+          id: 'p5',
+          names: [{ nameForms: [{ fullText: 'Morgan Lee' }] }],
+          fields: [
+            {
+              type: 'http://familysearch.org/types/fields/CustomAgeCarrier',
+              values: [{ labelId: 'PR_AGE_ORIG', text: '19' }],
+            },
+            {
+              type: 'http://familysearch.org/types/fields/PR_BIR_YEAR_EST',
+              values: [{ text: '1881' }],
+            },
+            {
+              type: 'http://familysearch.org/types/fields/PR_BIR_DATE',
+              values: [{ text: '02 Feb 1881' }],
+            },
+          ],
+        },
+        // 6. Fact-level Age field + Birth fact carrying PR_BIR_YEAR_EST inside rawFact.fields (no Date field).
+        {
+          id: 'p6',
+          names: [{ nameForms: [{ fullText: 'Pat Taylor' }] }],
+          facts: [
+            {
+              type: 'http://gedcomx.org/Marriage',
+              fields: [{ type: 'http://gedcomx.org/Age', values: [{ text: '24' }] }],
+            },
+            {
+              type: 'http://gedcomx.org/Birth',
+              fields: [
+                { type: 'http://gedcomx.org/Place', values: [{ text: 'Indiana' }] },
+                { type: 'http://familysearch.org/types/fields/PR_BIR_YEAR_EST', values: [{ text: '1876' }] },
+              ],
+            },
+          ],
+        },
+        // 7. Age fact with date fallback (no value) + non-principal with no birth info does NOT inherit principal record_fields.
+        {
+          id: 'p7',
+          names: [{ nameForms: [{ fullText: 'Robin Casey' }] }],
+          facts: [{ type: 'http://gedcomx.org/Age', date: { original: '11' } }],
+        },
+        // 8. Non-principal with zero age/birth info gets null/null (never inherits principal's record_fields).
+        {
+          id: 'p8',
+          names: [{ nameForms: [{ fullText: 'Jordan Quinn' }] }],
+          fields: [{ type: 'http://familysearch.org/types/fields/EmptyAge', values: [{ text: '   ' }] }],
+        },
+      ],
+    };
+
+    const rec = normalizeRecordResponse(
+      payload,
+      'ark:/61903/1:1:AAAA-111',
+      'https://www.familysearch.org/ark:/61903/1:1:AAAA-111',
+      'browser',
+      2026
+    );
+    expect(rec.principal?.age).toBe('51');
+    expect(rec.principal?.birth_date).toBe('1849');
+    expect(rec.queried_person?.age).toBe('51');
+    expect(rec.queried_person?.birth_date).toBe('1849');
+    expect(rec.persons.map((p) => [p.id, p.age, p.birth_date])).toEqual([
+      ['p1', '51', '1849'],
+      ['p2', '46', '12 Mar 1854'],
+      ['p3', '22y', '14 Jun 1878'],
+      ['p4', '29', '05 May 1871'],
+      ['p5', '19', '02 Feb 1881'],
+      ['p6', '24', '1876'],
+      ['p7', '11', null],
+      ['p8', null, null],
+    ]);
+  });
+
+  it('Pass #21: supports catalog --keyword alias, rejects conflicting --query + --keyword locally, and clarifies search/catalog/person schemas in help and guide', async () => {
+    const env: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: makeTempDir('kinloom-fs-p21-catalog-'),
+    };
+    const capturedUrls: string[] = [];
+    const fetchHandler = (url: string): Response => {
+      capturedUrls.push(url);
+      return new Response(JSON.stringify(CATALOG_FIXTURE), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+
+    // 1. --keyword works as an alias for --query on catalog.
+    const kwCap = makeTestContext({ env, fetchHandler });
+    const kwRes = await runFamilySearchCommand(
+      ['catalog', '--keyword', 'Probate records', '--place', 'Springfield, Illinois', '--json'],
+      kwCap.ctx
+    );
+    expect(kwRes.exitCode, kwCap.stderr.join('\n')).toBe(0);
+    expect(capturedUrls).toHaveLength(1);
+    const kwUrl = new URL(capturedUrls[0] ?? 'https://example.invalid');
+    expect(kwUrl.searchParams.get('query')).toBe(
+      '+place:"Springfield, Illinois" +keywords:"Probate" +keywords:"records"'
+    );
+    expect(JSON.parse(kwCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      mode: 'catalog',
+      items: [expect.objectContaining({ id: '456789' })],
+    });
+
+    // 2. Matching --query and --keyword succeed.
+    const sameCap = makeTestContext({ env, fetchHandler });
+    const sameRes = await runFamilySearchCommand(
+      ['catalog', '--query', 'Probate records', '--keyword', 'Probate records', '--json'],
+      sameCap.ctx
+    );
+    expect(sameRes.exitCode, sameCap.stderr.join('\n')).toBe(0);
+    expect(capturedUrls).toHaveLength(2);
+
+    // 3. Conflicting --query + --keyword (and --subject + --keyword, or empty --query + --keyword) fail locally with exit 2 and zero network calls.
+    let unexpectedCalls = 0;
+    const failFetch = async (): Promise<Response> => {
+      unexpectedCalls += 1;
+      return new Response('Should not run', { status: 500 });
+    };
+    for (const argv of [
+      ['catalog', '--query', 'Vital records', '--keyword', 'Probate', '--json'],
+      ['catalog', '--subject', 'Vital records', '--keyword', 'Probate', '--json'],
+      ['catalog', '--query', '', '--keyword', 'Probate', '--json'],
+    ] as const) {
+      const conflictCap = makeTestContext({ env, fetchHandler: failFetch });
+      const conflictRes = await runFamilySearchCommand([...argv], conflictCap.ctx);
+      expect(conflictRes.exitCode, argv.join(' ')).toBe(2);
+      expect(JSON.parse(conflictCap.stdout.join('\n'))).toMatchObject({
+        ok: false,
+        error_code: 'INVALID_ARGUMENT',
+      });
+      expect(conflictCap.stdout.join('\n')).toContain('Conflicting catalog queries');
+    }
+    expect(unexpectedCalls).toBe(0);
+
+    // 4. Typo --keywords suggests --keyword on catalog; empty catalog mentions --keyword.
+    const typoCap = makeTestContext({ env, fetchHandler: failFetch });
+    const typoRes = await runFamilySearchCommand(['catalog', '--keywords', 'Probate', '--json'], typoCap.ctx);
+    expect(typoRes.exitCode).toBe(2);
+    expect(JSON.parse(typoCap.stdout.join('\n')).message).toContain('--keyword');
+
+    const emptyCap = makeTestContext({ env });
+    expect((await runFamilySearchCommand(['catalog', '--json'], emptyCap.ctx)).exitCode).toBe(2);
+    expect(emptyCap.stdout.join('\n')).toContain('--keyword');
+
+    // 5. --help and guide clarify hits[] (search), items[] (catalog), results[i].result (batch person), and record persons[].age/birth_date.
+    const catalogHelpCap = makeTestContext({ env });
+    expect((await runFamilySearchCommand(['catalog', '--help'], catalogHelpCap.ctx)).exitCode).toBe(0);
+    const catalogHelp = catalogHelpCap.stdout.join('\n');
+    expect(catalogHelp).toContain('--keyword');
+    expect(catalogHelp).toContain('items[]');
+    expect(catalogHelp).toContain('hits[]');
+
+    const searchHelpCap = makeTestContext({ env });
+    expect((await runFamilySearchCommand(['search', '--help'], searchHelpCap.ctx)).exitCode).toBe(0);
+    const searchHelp = searchHelpCap.stdout.join('\n');
+    expect(searchHelp).toContain('hits[]');
+    expect(searchHelp).toContain('items[]');
+
+    const personHelpCap = makeTestContext({ env });
+    expect((await runFamilySearchCommand(['person', '--help'], personHelpCap.ctx)).exitCode).toBe(0);
+    const personHelp = personHelpCap.stdout.join('\n');
+    expect(personHelp).toContain('top-level person fields');
+    expect(personHelp).toContain('results[i].result');
+
+    const recordHelpCap = makeTestContext({ env });
+    expect((await runFamilySearchCommand(['record', '--help'], recordHelpCap.ctx)).exitCode).toBe(0);
+    const recordHelp = recordHelpCap.stdout.join('\n');
+    expect(recordHelp).toContain('age, birth_date');
+
+    expect(FAMILYSEARCH_GUIDE.body).toContain('--keyword');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('top-level `hits[]`');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('top-level `items[]`');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('results[i].result');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('SourcePhoneNbr');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('`age` and `birth_date`');
   });
 });

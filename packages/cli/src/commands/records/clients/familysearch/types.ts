@@ -416,6 +416,8 @@ export interface FsRecordPerson {
   readonly name: string;
   readonly role: string | null;
   readonly gender: string | null;
+  readonly age: string | null;
+  readonly birth_date: string | null;
   readonly facts: readonly FsFactSummary[];
   readonly indexed_fields: Readonly<Record<string, string>>;
 }

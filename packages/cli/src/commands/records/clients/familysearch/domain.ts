@@ -57,7 +57,33 @@ const RECORD_ARK_RE = /(ark:\/61903\/1:2:[A-Za-z0-9._-]+)/;
 const IMAGE_ARK_RE = /(ark:\/61903\/3:1:[A-Za-z0-9._-]+)/;
 const TREE_PERSON_URL_PID_RE =
   /\/(?:platform\/tree\/persons|service\/tree\/tree-data\/v\d+\/person|tree\/person\/(?:details|vitals|sources|memories|collaborate))\/([A-Za-z0-9]{4}-[A-Za-z0-9]{3})(?:\/|$|\?)/i;
-const SENSITIVE_FIELD_RE = /ssn|social[_\s-]*security|soc[_\s-]*sec|ss[_\s-]*(?:num|no|nbr|id)/i;
+const SENSITIVE_FIELD_RE =
+  /ssn|social[_\s-]*security|soc[_\s-]*sec|ss[_\s-]*(?:num|no|nbr|id)|(?:(?<![a-z])(?:tele)?phone|(?:source|home|work|cell|mobile|contact|business|office|personal|residential|day|evening|alt(?:ernate)?|other|landline|primary|secondary)[_\s-]*phone|telephone)(?!tic)|(?:(?<![a-z])|source[_\s-]*)tel[_\s-]*(?:num(?:ber)?|nbr|no)(?![a-z])/i;
+const CAMEL_PHONE_FIELD_RE = /[a-z]Phone(?!tic)/;
+const RECORD_PERSON_AGE_KEYS = [
+  'age',
+  'pr_age',
+  'pr_age_orig',
+  'pr_age_years',
+  'pr_age_years_orig',
+  'age_years',
+  'age_orig',
+] as const;
+const RECORD_PERSON_BIRTH_DATE_KEYS = [
+  'pr_bir_date',
+  'pr_bir_date_orig',
+  'pr_bir_date_alt_orig',
+  'birth_date',
+  'birthdate',
+  'pr_bir_year',
+  'pr_bir_year_orig',
+  'birth_year',
+  'birthyear',
+  'pr_bir_year_est',
+  'pr_bir_year_est_orig',
+  'birth_year_est',
+  'estimated_birth_year',
+] as const;
 const EXT_ID_FIELD_RE = /(?:^|[^a-z0-9])ext(?:ernal)?[_\s-]*id(?:$|[^a-z0-9])/i;
 const SSN_VALUE_RE = /^(?:\d{3}[-\s]\d{2}[-\s]\d{4}|\d{9})$/;
 const NUMIDENT_SSN_VALUE_RE = /^NUMIDENT\s*:\s*\d{3}-?\d{2}-?\d{4}$/i;
@@ -2206,8 +2232,12 @@ function normalizeFieldFilterToken(raw: string): string {
     .replace(/orig$/, '');
 }
 
+function isSensitiveFieldKey(raw: string): boolean {
+  return SENSITIVE_FIELD_RE.test(raw) || CAMEL_PHONE_FIELD_RE.test(raw);
+}
+
 function isDisallowedIndexedFieldKey(raw: string): boolean {
-  if (FORBIDDEN_OBJECT_KEYS.has(raw) || SENSITIVE_FIELD_RE.test(raw)) {
+  if (FORBIDDEN_OBJECT_KEYS.has(raw) || isSensitiveFieldKey(raw)) {
     return true;
   }
   const token = normalizeFieldFilterToken(raw);
@@ -2346,10 +2376,7 @@ function extractIndexedFields(rawFields: unknown): Record<string, string> {
       .map((v) => readNonEmptyString(v['labelId']))
       .filter((v): v is string => v !== null);
 
-    if (
-      (rawType && SENSITIVE_FIELD_RE.test(rawType)) ||
-      labelIds.some((label) => SENSITIVE_FIELD_RE.test(label))
-    ) {
+    if ((rawType && isSensitiveFieldKey(rawType)) || labelIds.some((label) => isSensitiveFieldKey(label))) {
       continue;
     }
 
@@ -2483,7 +2510,7 @@ function extractFacts(container: Record<string, unknown>): FsFactSummary[] {
   for (const rawFact of readRecordArray(container['facts'])) {
     const rawType = readNonEmptyString(rawFact['type']) ?? 'Fact';
     const shortType = shortFactType(rawType);
-    if (SENSITIVE_FIELD_RE.test(rawType) || SENSITIVE_FIELD_RE.test(shortType)) {
+    if (isSensitiveFieldKey(rawType) || isSensitiveFieldKey(shortType)) {
       continue;
     }
     const dateObj = readRecord(rawFact['date']);
@@ -4838,6 +4865,138 @@ export function extractRecordPrimaryEvent(options: {
   };
 }
 
+function findFieldValueByPriorityKeys(
+  rawFieldLists: readonly unknown[],
+  fieldSources: readonly Readonly<Record<string, string>>[],
+  priorityKeys: readonly string[]
+): string | null {
+  const lookup = new Map<string, string>();
+  for (const source of fieldSources) {
+    for (const [key, value] of Object.entries(source)) {
+      const lower = key.toLowerCase();
+      if (!lookup.has(lower)) {
+        lookup.set(lower, value);
+      }
+    }
+  }
+  for (const rawFields of rawFieldLists) {
+    for (const field of readRecordArray(rawFields)) {
+      const text = extractFieldValueText(field);
+      if (!text) {
+        continue;
+      }
+      const rawType = readNonEmptyString(field['type']);
+      const shortType = rawType ? shortFactType(rawType).toLowerCase() : null;
+      if (shortType && !lookup.has(shortType)) {
+        lookup.set(shortType, text);
+      }
+      for (const val of readRecordArray(field['values'])) {
+        const labelId = readNonEmptyString(val['labelId'])?.toLowerCase();
+        if (labelId && !lookup.has(labelId)) {
+          lookup.set(labelId, text);
+        }
+      }
+    }
+  }
+  for (const key of priorityKeys) {
+    const found = lookup.get(key);
+    if (found) {
+      return found;
+    }
+  }
+  return null;
+}
+
+function extractRecordPersonAge(
+  rawPerson: Record<string, unknown>,
+  facts: readonly FsFactSummary[],
+  fieldSources: readonly Readonly<Record<string, string>>[]
+): string | null {
+  const display = readRecord(rawPerson['display']);
+  const displayAge = display ? readNonEmptyString(display['age']) : null;
+  if (displayAge) {
+    return displayAge;
+  }
+
+  const ageFact = facts.find((fact) => fact.type.toLowerCase() === 'age');
+  const factAge = ageFact ? (ageFact.value ?? ageFact.date) : null;
+  if (factAge) {
+    return factAge;
+  }
+
+  const rawFactFieldLists: unknown[] = [];
+  for (const rawFact of readRecordArray(rawPerson['facts'])) {
+    for (const qualifier of readRecordArray(rawFact['qualifiers'])) {
+      const qName = readNonEmptyString(qualifier['name']);
+      if (qName && shortFactType(qName).toLowerCase() === 'age') {
+        const qVal = readNonEmptyString(qualifier['value']);
+        if (qVal) {
+          return qVal;
+        }
+      }
+    }
+    if (Array.isArray(rawFact['fields'])) {
+      rawFactFieldLists.push(rawFact['fields']);
+    }
+  }
+
+  return findFieldValueByPriorityKeys(
+    [rawPerson['fields'], ...rawFactFieldLists],
+    fieldSources,
+    RECORD_PERSON_AGE_KEYS
+  );
+}
+
+function extractRecordPersonBirthDate(
+  rawPerson: Record<string, unknown>,
+  facts: readonly FsFactSummary[],
+  fieldSources: readonly Readonly<Record<string, string>>[]
+): string | null {
+  const display = readRecord(rawPerson['display']);
+  const displayBirthDate = display ? readNonEmptyString(display['birthDate']) : null;
+  const birthFacts = facts.filter((fact) => fact.type.toLowerCase() === 'birth' && fact.date !== null);
+  const detailedBirthFactDate =
+    birthFacts.find((fact) => fact.date !== null && !YEAR_ONLY_DATE_RE.test(fact.date.trim()))?.date ?? null;
+  const birthFactDate = detailedBirthFactDate ?? birthFacts[0]?.date ?? null;
+
+  if (displayBirthDate) {
+    if (
+      YEAR_ONLY_DATE_RE.test(displayBirthDate.trim()) &&
+      birthFactDate !== null &&
+      !YEAR_ONLY_DATE_RE.test(birthFactDate.trim())
+    ) {
+      return birthFactDate;
+    }
+    return displayBirthDate;
+  }
+  if (birthFactDate) {
+    return birthFactDate;
+  }
+
+  const rawBirthFactFieldLists: unknown[] = [];
+  for (const rawFact of readRecordArray(rawPerson['facts'])) {
+    const rawType = readNonEmptyString(rawFact['type']);
+    if (rawType && shortFactType(rawType).toLowerCase() === 'birth' && Array.isArray(rawFact['fields'])) {
+      for (const field of readRecordArray(rawFact['fields'])) {
+        const fieldType = readNonEmptyString(field['type']);
+        if (fieldType && shortFactType(fieldType).toLowerCase() === 'date') {
+          const text = extractFieldValueText(field);
+          if (text) {
+            return text;
+          }
+        }
+      }
+      rawBirthFactFieldLists.push(rawFact['fields']);
+    }
+  }
+
+  return findFieldValueByPriorityKeys(
+    [rawPerson['fields'], ...rawBirthFactFieldLists],
+    fieldSources,
+    RECORD_PERSON_BIRTH_DATE_KEYS
+  );
+}
+
 export function normalizeRecordResponse(
   payload: unknown,
   ark: string,
@@ -4988,13 +5147,16 @@ export function normalizeRecordResponse(
       null;
     const indexedFields = extractIndexedFields(rawPerson['fields']);
     const extSources = i === principalIdx ? [indexedFields, recordFields] : [indexedFields];
+    const facts = promoteExtDataDatesOnFacts(extractFacts(rawPerson), extSources);
     const person: FsRecordPerson = {
       id,
       ark: personArk,
       name: extractPersonName(rawPerson),
       role: rawPerson['principal'] === true ? 'principal' : null,
       gender: extractPersonGender(rawPerson),
-      facts: promoteExtDataDatesOnFacts(extractFacts(rawPerson), extSources),
+      age: extractRecordPersonAge(rawPerson, facts, extSources),
+      birth_date: extractRecordPersonBirthDate(rawPerson, facts, extSources),
+      facts,
       indexed_fields: indexedFields,
     };
     persons.push(person);

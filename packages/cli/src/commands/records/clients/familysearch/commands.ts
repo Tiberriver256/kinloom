@@ -634,7 +634,14 @@ const CATALOG_OPTIONS: readonly OptionSpec[] = [
     kind: 'string',
     flags: ['--query', '-q', '--subject'],
     metavar: 'TEXT',
-    help: 'Free-text or subject query (--subject is an alias for --query).',
+    help: 'Free-text or subject query (--subject and --keyword are aliases for --query).',
+  },
+  {
+    key: 'keyword',
+    kind: 'string',
+    flags: ['--keyword'],
+    metavar: 'TEXT',
+    help: 'Alias for --query.',
   },
   { key: 'place', kind: 'string', flags: ['--place'], metavar: 'PLACE', help: 'Locality or place filter.' },
   { key: 'surname', kind: 'string', flags: ['--surname'], metavar: 'NAME', help: 'Surname filter.' },
@@ -797,7 +804,7 @@ const OPTION_SYNONYM_MAP: Readonly<Record<string, readonly string[]>> = {
   'debug-url': ['--cdp-url'],
   search: ['--query'],
   text: ['--query'],
-  keywords: ['--query'],
+  keywords: ['--keyword', '--query'],
   keyword: ['--query'],
   subjects: ['--subject', '--query'],
   'media-type': ['--type'],
@@ -1860,8 +1867,8 @@ export async function runPersonSubcommand(
           options: PERSON_OPTIONS,
           notes: [
             'JSON output shapes (--json):',
-            '  Single PID (1 arg): { ok: true, id, pid, name, gender, living, living_warning, lifespan, birth, death, facts, parents, spouses, children, url, transport }',
-            '  Batch mode (2..50 args): { ok, batch: true, requested, succeeded, failed, results: [{ target, pid, ok: true, result } | { target, pid, ok: false, error_code, message }] }',
+            '  Single PID (1 arg): top-level person fields: { ok: true, id, pid, name, gender, living, living_warning, lifespan, birth, death, facts, parents, spouses, children, url, transport }',
+            '  Batch mode (2..50 args): each person nested under results[i].result: { ok, batch: true, requested, succeeded, failed, results: [{ target, pid, ok: true, result } | { target, pid, ok: false, error_code, message }] }',
           ],
         })
       ),
@@ -2476,6 +2483,8 @@ export async function runSearchSubcommand(
             '  Some collections (for example, 1675357) omit 3:1 DigitalArtifact image_ark values from hr/v2/personas search hits; run `record <1:1:ARK>` to inspect the full record image_ark and film metadata.',
             '  --film-number and --dgs both map to q.filmNumber with q.filmNumber.require=on on records search (hr/v2/personas accepts both legacy FHL microfilm numbers and 9-digit DGS numbers on q.filmNumber and rejects q.digitalFilmNumber). --dgs normalizes 1-to-9-digit values with leading zeros.',
             '  Free-text --query is not supported alongside structured name fields on --scope records.',
+            'JSON output shape (--json):',
+            '  Returns hits[] (unlike catalog, which returns items[]): { ok: true, scope, query_summary, total, hits: [{ id, pid, living, title, citation, score, confidence, name, lifespan, parents, spouses, birth, death, birth_date, birth_place, death_date, death_place, event_type, event_date, event_place, collection_id, collection_title, ark, image_ark, url, snippet }], warnings, web_url, transport }',
           ],
         })
       ),
@@ -2667,7 +2676,7 @@ export async function runRecordSubcommand(
           options: RECORD_OPTIONS,
           notes: [
             'JSON output shapes (--json):',
-            '  Single target (1 arg): { ok: true, ark, record_ark, title, collection_id, collection_title, event_type, event_date, event_place, citation, principal, queried_person, persons, relationships, relationship_facts, record_fields, fhl_film_number, digital_film_number, image_number, privacy_warning, image_ark, image_url, url, transport }',
+            '  Single target (1 arg): { ok: true, ark, record_ark, title, collection_id, collection_title, event_type, event_date, event_place, citation, principal, queried_person, persons: [{ id, ark, name, role, gender, age, birth_date, facts, indexed_fields }], relationships, relationship_facts, record_fields, fhl_film_number, digital_film_number, image_number, privacy_warning, image_ark, image_url, url, transport }',
             '  Batch mode (2..50 args): { ok, batch: true, requested, succeeded, failed, results: [{ target, ok: true, result } | { target, ok: false, error_code, message }] }',
           ],
         })
@@ -2845,15 +2854,29 @@ export async function runCatalogSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch catalog [--id ID_OR_URL] [--query|--subject TEXT] [--place PLACE] [--surname NAME] [--author NAME] [--wiki] [--limit N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+            'kinloom familysearch catalog [--id ID_OR_URL] [--query|--subject|--keyword TEXT] [--place PLACE] [--surname NAME] [--author NAME] [--wiki] [--limit N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
           summary:
             'Search the FamilySearch Catalog or Research Wiki (--wiki), or inspect one catalog item by --id.',
           options: CATALOG_OPTIONS,
+          notes: [
+            'JSON output shapes (--json):',
+            '  Search mode (default or --wiki; returns items[], unlike search which returns hits[]): { ok: true, mode, query_summary, total, returned, total_is_corpus_estimate, items: [{ id, kind, title, author, place, url, summary, repositories, dgs_numbers, film_numbers, score }], web_url, transport }',
+            '  Detail mode (--id <ID>): { ok: true, mode: "catalog_item", id, title, author, format, inclusive_dates, available_online, subjects, notes, repositories, dgs_numbers, film_numbers, films, url, transport }',
+          ],
         })
       ),
     };
   }
 
+  const queryFlag = getStringOption(parsed, 'query')?.trim();
+  const keywordAlias = getStringOption(parsed, 'keyword')?.trim();
+  if (queryFlag !== undefined && keywordAlias !== undefined && queryFlag !== keywordAlias) {
+    throw new FamilySearchError(
+      'INVALID_ARGUMENT',
+      `Conflicting catalog queries: '--query' ('${queryFlag}') and '--keyword' ('${keywordAlias}') must match when both are provided.`,
+      { exitCode: 2 }
+    );
+  }
   const catalogIdRaw = getStringOption(parsed, 'id')?.trim() || undefined;
   const wiki = getBooleanOption(parsed, 'wiki');
   const mode = (getStringOption(parsed, 'mode') ?? 'auto') as FamilySearchResolveMode;
@@ -2894,7 +2917,7 @@ export async function runCatalogSubcommand(
     .map((p) => p.trim())
     .filter(Boolean)
     .join(' ');
-  const queryOpt = getStringOption(parsed, 'query')?.trim();
+  const queryOpt = queryFlag || keywordAlias || undefined;
   const query = [queryOpt, positionalText].filter(Boolean).join(' ').trim() || undefined;
   const params: FsCatalogParams = {
     query,
@@ -2907,7 +2930,7 @@ export async function runCatalogSubcommand(
 
   if (!params.query && !params.place && !params.surname && !params.author) {
     throw new CliValidationError(
-      'Missing catalog search criteria. Provide --id or at least one of --query (--subject), --place, --surname, or --author.'
+      'Missing catalog search criteria. Provide --id or at least one of --query (--subject, --keyword), --place, --surname, or --author.'
     );
   }
 
