@@ -14,6 +14,8 @@ import type { RecordCommandContext } from '../../runtime/types.js';
 import {
   assembleFilmResult,
   assertAllowedFamilySearchUrl,
+  assertDasFilmFramesAvailable,
+  assertDasFilmNodeAccessible,
   assertValidBinaryDownloadResponse,
   buildCatalogSearchQuery,
   buildRecordRequestUrl,
@@ -493,6 +495,7 @@ async function performFamilySearchHttp(options: {
   readonly allowRedirectOrNotFound?: boolean | undefined;
   readonly binary?: boolean | undefined;
   readonly treatForbiddenAsImageRestricted?: boolean | undefined;
+  readonly resourceLabel?: string | undefined;
   readonly random?: (() => number) | undefined;
 }): Promise<{
   readonly status: number;
@@ -573,9 +576,10 @@ async function performFamilySearchHttp(options: {
     response.status === 403 &&
     !detectFamilySearchLoginRedirect(response.url, sampleText)
   ) {
+    const label = options.resourceLabel ?? response.url;
     throw new FamilySearchError(
       'IMAGE_RESTRICTED',
-      `Image resource at ${response.url} is restricted or partner-controlled (HTTP 403).`,
+      `Resource '${label}' is restricted (HTTP 403): viewing requires a FamilySearch Center, affiliate library, or partner authorization.`,
       { exitCode: 1, requiresInteractiveHuman: false, status: 403 }
     );
   }
@@ -627,22 +631,24 @@ async function performFamilySearchHttp(options: {
   }
 
   if (response.status === 404) {
-    throw new FamilySearchError('NOT_FOUND', `FamilySearch resource not found (HTTP 404): ${response.url}`, {
+    const msg = options.resourceLabel
+      ? `Resource '${options.resourceLabel}' was not found or is not digitized online (HTTP 404): ${response.url}`
+      : `FamilySearch resource not found (HTTP 404): ${response.url}`;
+    throw new FamilySearchError('NOT_FOUND', msg, {
       exitCode: 1,
       requiresInteractiveHuman: false,
       status: 404,
     });
   }
   if (response.status === 410) {
-    throw new FamilySearchError(
-      'NOT_FOUND',
-      `FamilySearch resource is retired or gone (HTTP 410): ${response.url}`,
-      {
-        exitCode: 1,
-        requiresInteractiveHuman: false,
-        status: 410,
-      }
-    );
+    const msg = options.resourceLabel
+      ? `Resource '${options.resourceLabel}' is retired or no longer available online (HTTP 410): ${response.url}`
+      : `FamilySearch resource is retired or gone (HTTP 410): ${response.url}`;
+    throw new FamilySearchError('NOT_FOUND', msg, {
+      exitCode: 1,
+      requiresInteractiveHuman: false,
+      status: 410,
+    });
   }
 
   if (response.status === 204 && options.allowNoContent) {
@@ -679,6 +685,7 @@ async function fetchFamilySearchJson(options: {
   readonly ctx: RecordCommandContext;
   readonly allowNoContent?: boolean | undefined;
   readonly treatForbiddenAsImageRestricted?: boolean | undefined;
+  readonly resourceLabel?: string | undefined;
   readonly random?: (() => number) | undefined;
 }): Promise<unknown> {
   const res = await performFamilySearchHttp(options);
@@ -1251,7 +1258,9 @@ export function createOAuthTransport(options: {
           accept: GEDCOMX_JSON_ACCEPT,
           accessToken,
           ctx,
+          allowNoContent: true,
           treatForbiddenAsImageRestricted: true,
+          resourceLabel: parsedTarget.ark,
           random,
         });
         const resolution = resolveRecordImageDownload(imgMeta, parsedTarget.ark);
@@ -1278,7 +1287,9 @@ export function createOAuthTransport(options: {
           accept: 'application/json',
           accessToken,
           ctx,
+          allowNoContent: true,
           treatForbiddenAsImageRestricted: true,
+          resourceLabel: parsedTarget.ark,
           random,
         });
         const parentInfo = parseDasParentsResponse(parentsData);
@@ -1295,14 +1306,18 @@ export function createOAuthTransport(options: {
       }
 
       const encodedDgs = encodeURIComponent(`dgs:${dgsNumber}`);
+      const dgsLabel = `dgs:${dgsNumber}`;
       const nodeData = await fetchFamilySearchJson({
         url: `${endpoints.webOrigin}/das/v2/${encodedDgs}`,
         accept: 'application/json',
         accessToken,
         ctx,
+        allowNoContent: true,
         treatForbiddenAsImageRestricted: true,
+        resourceLabel: dgsLabel,
         random,
       });
+      assertDasFilmNodeAccessible(nodeData, dgsNumber);
       const filmNode = parseDasFilmNodeResponse(nodeData, dgsNumber);
       const start =
         filmOptions.start ?? (currentImageNumber !== null ? Math.max(1, currentImageNumber - 1) : 1);
@@ -1315,10 +1330,19 @@ export function createOAuthTransport(options: {
         accept: 'application/json',
         accessToken,
         ctx,
+        allowNoContent: true,
         treatForbiddenAsImageRestricted: true,
+        resourceLabel: dgsLabel,
         random,
       });
       const fetchedFrames = parseDasFilmChildrenResponse(childrenData, filmNode.dgs_number, env);
+      assertDasFilmFramesAvailable({
+        dgsNumber: filmNode.dgs_number,
+        totalImages: filmNode.total_images,
+        start,
+        fetchedFrames,
+        childrenData,
+      });
 
       return assembleFilmResult({
         dgsNumber: filmNode.dgs_number,

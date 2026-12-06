@@ -1659,6 +1659,10 @@ export async function runDossierSubcommand(
             'kinloom familysearch dossier <PID> [--generations 1-8] [--source-limit|--sources-limit N] [--memory-limit N] [--cdp-url URL|auto] [--mode auto|oauth|browser] [--json]',
           summary: 'Fetch person, sources, ancestry, and memories for a FamilySearch PID in one command.',
           options: DOSSIER_OPTIONS,
+          notes: [
+            'JSON output shape (--json):',
+            '  { ok: true, pid, living, living_warning, privacy_warning, person: { ..., parents[], spouses[], children[] }, sources: { total, truncated, sources[] }, ancestry: { generations, ancestors[] }, memories: { total, truncated, memories[] }, source_memory_ids[], warnings[], transport } (sources and memories nest under sources.sources[] and memories.memories[], unlike search hits[] or catalog items[]).',
+          ],
         })
       ),
     };
@@ -2423,8 +2427,12 @@ export async function runFilmSubcommand(
           notes: [
             'Supported targets:',
             '  DGS film numbers (for example, 007621645, dgs:007621645, or /en/records/images/search-results?imageGroupNumbers=007621645).',
-            '  Digitized record image ARKs (ark:/61903/3:1:..., bare 3:1:..., or full URL), resolving the parent DGS film plus prev_image_ark/next_image_ark (when exposed by FamilySearch) and prev_frame/next_frame locators; restricted 3:1:* ARKs fail with IMAGE_RESTRICTED.',
+            '  Digitized record image ARKs (ark:/61903/3:1:..., bare 3:1:..., or full URL), resolving the parent DGS film plus prev_image_ark/next_image_ark (when exposed by FamilySearch) and prev_frame/next_frame locators.',
             '  Pass returned frame locators (dgs:<DGS>.<FRAME> or dgs:<DGS>:<FRAME>) or APIDs (TH-...) to `kinloom familysearch download`.',
+            'Failure classification (--json error_code):',
+            '  IMAGE_RESTRICTED: HTTP 403 or accessControl restriction (FamilySearch Center, affiliate library, or partner authorization required).',
+            '  NOT_FOUND: HTTP 404/410 (DGS film or image not found or not digitized online) or --start past total_images.',
+            '  IMAGE_UNAVAILABLE: HTTP 200 with 0 digitized frames or unavailable DAS payload.',
             'JSON output shape (--json):',
             '  { ok: true, dgs_number, film_apid, total_images, start, limit, returned, truncated, current_image_number, current_image_ark, prev_image_ark, next_image_ark, prev_frame, next_frame, waypoint_image_index, waypoint_image_count, frames: [{ image_number, name, apid, locator, ark, viewer_url }], url, transport }',
           ],
@@ -2821,6 +2829,9 @@ function formatCatalogDetailLines(result: FsCatalogDetailResult): string[] {
   if (result.author) lines.push(`Author: ${result.author}`);
   if (result.format) lines.push(`Format: ${result.format}`);
   if (result.inclusive_dates) lines.push(`Dates: ${result.inclusive_dates}`);
+  if (result.available_online !== null) {
+    lines.push(`Available online: ${result.available_online ? 'yes' : 'no'}`);
+  }
   if (result.dgs_numbers.length > 0) lines.push(`DGS numbers: ${result.dgs_numbers.join(', ')}`);
   if (result.film_numbers.length > 0) lines.push(`Film numbers: ${result.film_numbers.join(', ')}`);
   if (result.repositories.length > 0) lines.push(`Repositories: ${result.repositories.join('; ')}`);
@@ -2861,7 +2872,7 @@ export async function runCatalogSubcommand(
           notes: [
             'JSON output shapes (--json):',
             '  Search mode (default or --wiki; returns items[], unlike search which returns hits[]): { ok: true, mode, query_summary, total, returned, total_is_corpus_estimate, items: [{ id, kind, title, author, place, url, summary, repositories, dgs_numbers, film_numbers, score }], web_url, transport }',
-            '  Detail mode (--id <ID>): { ok: true, mode: "catalog_item", id, title, author, format, inclusive_dates, available_online, subjects, notes, repositories, dgs_numbers, film_numbers, films, url, transport }',
+            '  Detail mode (--id <ID>): { ok: true, mode: "catalog_item", id, title, author, format, inclusive_dates, available_online, subjects, notes, repositories, dgs_numbers, film_numbers, films: [{ dgs_number, film_number, note, items, volume, inclusive_dates, digital_film_rights, available_online, location }], url, transport }',
           ],
         })
       ),

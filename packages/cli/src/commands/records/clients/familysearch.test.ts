@@ -11,6 +11,8 @@ import { createRecordContext, type RecordCommandContext, RecordRuntimeError } fr
 import {
   assembleFilmResult,
   assertAllowedFamilySearchUrl,
+  assertDasFilmFramesAvailable,
+  assertDasFilmNodeAccessible,
   assertValidBinaryDownloadResponse,
   assertValidRecordsSearchParams,
   buildAuthorizationUrl,
@@ -37,6 +39,7 @@ import {
   deriveCodeChallenge,
   detectFamilySearchChallenge,
   detectFamilySearchLoginRedirect,
+  extractAccessControlRestriction,
   extractArtifactUrlFromMemoryPayload,
   extractCollectionId,
   extractDasFrameIdentityFromName,
@@ -13001,6 +13004,7 @@ describe('Between-Wave Pass #11: HTTP 429 backoff/RATE_LIMITED, search image_ark
           volume: null,
           inclusive_dates: null,
           digital_film_rights: null,
+          available_online: true,
           location: 'FamilySearch Library',
         },
       ],
@@ -13230,13 +13234,14 @@ describe('Between-Wave Pass #11: HTTP 429 backoff/RATE_LIMITED, search image_ark
     expect(minimalDetail).toMatchObject({
       id: '777777',
       author: 'Clara Vance',
-      available_online: null,
+      available_online: true,
       dgs_numbers: ['007561280'],
       film_numbers: ['1697987'],
       repositories: ['State Archive', 'Branch Library'],
     });
     expect(minimalDetail.films).toHaveLength(1);
     expect(minimalDetail.films[0]?.volume).toBe('Vol. 2');
+    expect(minimalDetail.films[0]?.available_online).toBe(true);
 
     // Plain-text formatting with minimal catalog item (no optional fields populated).
     const minTextCap = makeTestContext({
@@ -14188,6 +14193,15 @@ describe('Between-Wave Pass #12: record film metadata, film command + download -
         };
       }
       if (url.includes('/das/v2/dgs%3A007600999/children')) {
+        if (url.includes('pos=0')) {
+          return {
+            status: 200,
+            ct: 'application/json',
+            body: JSON.stringify({
+              children: [{ apid: 'TH-1-2-3-1', name: '007600999_00001', order: 1 }],
+            }),
+          };
+        }
         return { status: 200, ct: 'application/json', body: JSON.stringify({ children: [] }) };
       }
       if (url.endsWith('/das/v2/dgs%3A007600999')) {
@@ -18857,5 +18871,461 @@ describe('Between-Wave Pass #17: film 403 IMAGE_RESTRICTED, merged-PID dossier r
       image_number: 10,
       viewer_url: 'https://www.familysearch.org/search/film/001122334?i=9',
     });
+  });
+});
+
+describe('Between-Wave Pass #23: catalog --id available_online, film failure classification, and dossier JSON docs', () => {
+  it('populates available_online accurately for online, restricted-online, microfilm-only, and unknown catalog film entries', () => {
+    // Online digitized DGS films without item-level available_online flag (Wave 22 regression)
+    const digitizedNoTopFlag = normalizeCatalogItemResponse(
+      {
+        source: {
+          titleno: 998877,
+          display_title: 'Synthetic County Deed Books, 1850-1890',
+          film_note: [
+            {
+              digital_film_no: '001122334',
+              filmno: '998801',
+              text: 'Deed books A-C',
+              digital_film_rights: '',
+            },
+            {
+              digitalFilmNumber: '001122335',
+              filmNumber: '998802',
+              text: 'Deed books D-F',
+              icon: 'camera',
+            },
+          ],
+        },
+      },
+      '998877',
+      'production',
+      'browser'
+    );
+    expect(digitizedNoTopFlag.available_online).toBe(true);
+    expect(digitizedNoTopFlag.films.map((film) => film.available_online)).toEqual([true, true]);
+
+    // Restricted-online films (FamilySearch Center / affiliate library / camera-key) remain available_online: true with rights preserved
+    const restrictedOnline = normalizeCatalogItemResponse(
+      {
+        source: {
+          titleno: 998878,
+          display_title: 'Synthetic County Probate Packets',
+          film_note: [
+            {
+              digital_film_no: '001122336',
+              filmno: '998803',
+              digital_film_rights: 'FHC',
+              text: 'Packets 1-200',
+            },
+            {
+              dgs_number: '001122337',
+              film_number: '998804',
+              digitalFilmRights: 'AFFILIATE',
+              icon: 'camera-key',
+              text: 'Packets 201-400',
+            },
+          ],
+        },
+      },
+      '998878',
+      'production',
+      'oauth'
+    );
+    expect(restrictedOnline.available_online).toBe(true);
+    expect(restrictedOnline.films).toEqual([
+      expect.objectContaining({
+        dgs_number: '001122336',
+        digital_film_rights: 'FHC',
+        available_online: true,
+      }),
+      expect.objectContaining({
+        dgs_number: '001122337',
+        digital_film_rights: 'AFFILIATE',
+        available_online: true,
+      }),
+    ]);
+
+    // Microfilm-only entries (no DGS, reel icon, offline rights, or explicit available_online: false) resolve to false
+    const microfilmOnly = normalizeCatalogItemResponse(
+      {
+        source: {
+          titleno: 998879,
+          display_title: 'Synthetic County Undigitized Tax Lists',
+          film_note: [
+            { filmno: '998805', text: 'Tax list 1840-1850' },
+            { filmno: '998806', icon: 'microfilm-reel', text: 'Tax list 1851-1860' },
+            {
+              digital_film_no: '001122338',
+              filmno: '998807',
+              digital_film_rights: 'MICROFILM_ONLY',
+              text: 'Vault master only',
+            },
+            {
+              digital_film_no: '001122339',
+              filmno: '998808',
+              available_online: false,
+              text: 'Offline reel',
+            },
+          ],
+        },
+      },
+      '998879',
+      'production',
+      'public'
+    );
+    expect(microfilmOnly.available_online).toBe(false);
+    expect(microfilmOnly.films.map((film) => film.available_online)).toEqual([false, false, false, false]);
+
+    // Mixed item: boolean online flag, explicit film online overriding item available_online: 'N', and microfilm-only sibling
+    const mixedItem = normalizeCatalogItemResponse(
+      {
+        source: {
+          titleno: 998880,
+          display_title: 'Synthetic Mixed County Register',
+          available_online: 'N',
+          film_note: [
+            { digital_film_no: '001122340', filmno: '998809', online: true, text: 'Online digitized volume' },
+            { digital_film_no: '001122341', filmno: '998810', text: 'Inherits item offline status' },
+            { filmno: '998811', text: 'Microfilm only' },
+          ],
+        },
+      },
+      '998880',
+      'production',
+      'browser'
+    );
+    expect(mixedItem.available_online).toBe(true);
+    expect(mixedItem.films.map((film) => film.available_online)).toEqual([true, false, false]);
+
+    // Top-level boolean available_online: true with mixed digitized + microfilm-only film entries + note-only entry
+    const topBoolItem = normalizeCatalogItemResponse(
+      {
+        source: {
+          titleno: 998881,
+          display_title: 'Synthetic Boolean Flag Register',
+          availableOnline: true,
+          film_note: [
+            { digital_film_no: '001122342', filmno: '998812', availability: 'unrecognized-token' },
+            { filmno: '998813', icon: 'unrecognized-icon' },
+            { volume: 'Vol. 1', text: 'Online index note only' },
+          ],
+        },
+      },
+      '998881',
+      'production',
+      'public'
+    );
+    expect(topBoolItem.available_online).toBe(true);
+    expect(topBoolItem.films.map((film) => film.available_online)).toEqual([true, false, true]);
+
+    // Top-level film_nos without film_note -> false; truly unknown item (no DGS, no film, no flags) -> null
+    const filmNosOnly = normalizeCatalogItemResponse(
+      { source: { titleno: 998882, display_title: 'Microfilm Only Stub', film_nos: ['998814'] } },
+      '998882',
+      'production',
+      'public'
+    );
+    expect(filmNosOnly.available_online).toBe(false);
+
+    const unknownItem = normalizeCatalogItemResponse(
+      {
+        source: {
+          titleno: 998883,
+          display_title: 'Synthetic Manuscript Note Only',
+          film_note: [{ volume: 'Vol. 1', text: 'Manuscript folder' }],
+        },
+      },
+      '998883',
+      'production',
+      'public'
+    );
+    expect(unknownItem.available_online).toBeNull();
+    expect(unknownItem.films[0]?.available_online).toBeNull();
+  });
+
+  it('classifies film HTTP 403 / accessControl as IMAGE_RESTRICTED, HTTP 404/410 / out-of-range as NOT_FOUND, and 0-frame / empty DAS payloads as IMAGE_UNAVAILABLE across both transports', async () => {
+    const tmpDir = makeTempDir('kinloom-fs-p23-film-errors-');
+
+    // Direct unit checks on extractAccessControlRestriction and DAS film assertions
+    expect(extractAccessControlRestriction(null, 'DGS film 001122334')).toBeNull();
+    expect(
+      extractAccessControlRestriction({ accessControl: { authorized: false } }, 'DGS film 001122334')
+    ).toContain('FamilySearch Center');
+    expect(
+      extractAccessControlRestriction({ accessControl: { allowDownload: false } }, 'DGS film 001122334')
+    ).toContain('allowDownload=false');
+    expect(
+      extractAccessControlRestriction({ accessControl: { restricted: true } }, 'DGS film 001122334')
+    ).toContain('restricted=true');
+    expect(
+      extractAccessControlRestriction(
+        { accessControl: { restricted: true, authorized: true } },
+        'DGS film 001122334'
+      )
+    ).toBeNull();
+
+    expect(() =>
+      assertDasFilmNodeAccessible({ accessControl: { authorized: false } }, '001122334')
+    ).toThrowError(FamilySearchError);
+    expect(() =>
+      assertDasFilmFramesAvailable({
+        dgsNumber: '001122334',
+        totalImages: 5,
+        start: 10,
+        fetchedFrames: [],
+        childrenData: { children: [] },
+      })
+    ).toThrow(/exceeds total images/);
+
+    const mkScenarioResponder = (url: string): { status: number; ct: string; body: string } => {
+      // 403 restricted reel
+      if (url.includes('dgs%3A001122403')) {
+        return { status: 403, ct: 'application/json', body: JSON.stringify({ error: 'Forbidden' }) };
+      }
+      // 200 accessControl restricted node
+      if (url.endsWith('/das/v2/dgs%3A001122401')) {
+        return {
+          status: 200,
+          ct: 'application/json',
+          body: JSON.stringify({
+            name: '001122401',
+            apid: 'TH-1-2-3-401',
+            childCount: 0,
+            rights: ['http://familysearch.org/accessControl?restricted=true&authorized=false'],
+          }),
+        };
+      }
+      // 200 accessControl restricted children
+      if (url.endsWith('/das/v2/dgs%3A001122402')) {
+        return {
+          status: 200,
+          ct: 'application/json',
+          body: JSON.stringify({ name: '001122402', apid: 'TH-1-2-3-402', childCount: 12 }),
+        };
+      }
+      if (url.includes('/das/v2/dgs%3A001122402/children')) {
+        return {
+          status: 200,
+          ct: 'application/json',
+          body: JSON.stringify({ accessControl: { authorized: false }, children: [] }),
+        };
+      }
+      // 404 not found / not digitized online
+      if (url.includes('dgs%3A001122404')) {
+        return { status: 404, ct: 'application/json', body: JSON.stringify({ error: 'Not Found' }) };
+      }
+      // 410 gone / retired
+      if (url.includes('dgs%3A001122410')) {
+        return { status: 410, ct: 'application/json', body: JSON.stringify({ error: 'Gone' }) };
+      }
+      // 200 zero-image reel (childCount: 0, children: [])
+      if (url.endsWith('/das/v2/dgs%3A001122200')) {
+        return {
+          status: 200,
+          ct: 'application/json',
+          body: JSON.stringify({ name: '001122200', apid: 'TH-1-2-3-200', childCount: 0 }),
+        };
+      }
+      if (url.includes('/das/v2/dgs%3A001122200/children')) {
+        return { status: 200, ct: 'application/json', body: JSON.stringify({ children: [] }) };
+      }
+      // 200 reported images > 0, but children: [] at start=1 -> IMAGE_UNAVAILABLE; at start=50 -> NOT_FOUND
+      if (url.endsWith('/das/v2/dgs%3A001122201')) {
+        return {
+          status: 200,
+          ct: 'application/json',
+          body: JSON.stringify({ name: '001122201', apid: 'TH-1-2-3-201', childCount: 25 }),
+        };
+      }
+      if (url.includes('/das/v2/dgs%3A001122201/children')) {
+        return { status: 200, ct: 'application/json', body: JSON.stringify({ children: [] }) };
+      }
+      // 204 / empty DAS payload -> IMAGE_UNAVAILABLE
+      if (url.includes('dgs%3A001122204')) {
+        return { status: 204, ct: 'application/json', body: '' };
+      }
+      return { status: 404, ct: 'application/json', body: '{}' };
+    };
+
+    const runFilmScenarios = async (
+      invoke: (args: string[]) => Promise<{ exitCode: number; json: Record<string, unknown> }>
+    ) => {
+      // HTTP 403 -> IMAGE_RESTRICTED
+      const res403 = await invoke(['film', '001122403', '--json']);
+      expect(res403.exitCode).toBe(1);
+      expect(res403.json).toMatchObject({
+        ok: false,
+        error_code: 'IMAGE_RESTRICTED',
+        requires_interactive_human: false,
+        status: 403,
+      });
+      expect(String(res403.json['message'])).toContain('FamilySearch Center');
+
+      // HTTP 200 accessControl on node -> IMAGE_RESTRICTED
+      const resNodeAcl = await invoke(['film', '001122401', '--json']);
+      expect(resNodeAcl.exitCode).toBe(1);
+      expect(resNodeAcl.json).toMatchObject({
+        ok: false,
+        error_code: 'IMAGE_RESTRICTED',
+        requires_interactive_human: false,
+      });
+      expect(String(resNodeAcl.json['message'])).toContain('authorized=false');
+
+      // HTTP 200 accessControl on children -> IMAGE_RESTRICTED
+      const resChildAcl = await invoke(['film', '001122402', '--json']);
+      expect(resChildAcl.exitCode).toBe(1);
+      expect(resChildAcl.json).toMatchObject({
+        ok: false,
+        error_code: 'IMAGE_RESTRICTED',
+        requires_interactive_human: false,
+      });
+
+      // HTTP 404 -> NOT_FOUND
+      const res404 = await invoke(['film', '001122404', '--json']);
+      expect(res404.exitCode).toBe(1);
+      expect(res404.json).toMatchObject({
+        ok: false,
+        error_code: 'NOT_FOUND',
+        requires_interactive_human: false,
+        status: 404,
+      });
+      expect(String(res404.json['message'])).toContain('not digitized online');
+
+      // HTTP 410 -> NOT_FOUND
+      const res410 = await invoke(['film', '001122410', '--json']);
+      expect(res410.exitCode).toBe(1);
+      expect(res410.json).toMatchObject({
+        ok: false,
+        error_code: 'NOT_FOUND',
+        requires_interactive_human: false,
+        status: 410,
+      });
+      expect(String(res410.json['message'])).toContain('retired or no longer available online');
+
+      // HTTP 200 with 0 images / 0 children -> IMAGE_UNAVAILABLE
+      const resZero = await invoke(['film', '001122200', '--json']);
+      expect(resZero.exitCode).toBe(1);
+      expect(resZero.json).toMatchObject({
+        ok: false,
+        error_code: 'IMAGE_UNAVAILABLE',
+        requires_interactive_human: false,
+      });
+      expect(String(resZero.json['message'])).toContain('0 digitized frames');
+
+      // HTTP 200 with childCount > 0 but 0 children at start=1 -> IMAGE_UNAVAILABLE
+      const resEmptySlice = await invoke(['film', '001122201', '--start', '1', '--json']);
+      expect(resEmptySlice.exitCode).toBe(1);
+      expect(resEmptySlice.json).toMatchObject({
+        ok: false,
+        error_code: 'IMAGE_UNAVAILABLE',
+        requires_interactive_human: false,
+      });
+      expect(String(resEmptySlice.json['message'])).toContain('reported 25 image(s)');
+
+      // HTTP 200 with --start beyond total_images -> NOT_FOUND
+      const resOutOfRange = await invoke(['film', '001122201', '--start', '50', '--json']);
+      expect(resOutOfRange.exitCode).toBe(1);
+      expect(resOutOfRange.json).toMatchObject({
+        ok: false,
+        error_code: 'NOT_FOUND',
+        requires_interactive_human: false,
+      });
+      expect(String(resOutOfRange.json['message'])).toContain('exceeds total images (25)');
+
+      // HTTP 204 empty DAS payload -> IMAGE_UNAVAILABLE
+      const res204 = await invoke(['film', '001122204', '--json']);
+      expect(res204.exitCode).toBe(1);
+      expect(res204.json).toMatchObject({
+        ok: false,
+        error_code: 'IMAGE_UNAVAILABLE',
+        requires_interactive_human: false,
+      });
+    };
+
+    // Browser transport
+    const browserEnv: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_NO_BRIDGE: '1',
+      KINLOOM_FAMILYSEARCH_CDP_URL: 'http://127.0.0.1:9222',
+    };
+    const browserCmd = createFamilySearchCommand({
+      browserFactory: async () => ({
+        kind: 'cdp',
+        cdpUrl: 'http://127.0.0.1:9222',
+        async goto(url) {
+          return { url, html: '<html><body>Signed in</body></html>' };
+        },
+        async currentState() {
+          return {
+            url: 'https://www.familysearch.org/tree/overview',
+            html: '<html><body>Signed in</body></html>',
+          };
+        },
+        async fetchInContext(url) {
+          const r = mkScenarioResponder(url);
+          return {
+            status: r.status,
+            url,
+            contentType: r.ct,
+            bodyBase64: Buffer.from(r.body).toString('base64'),
+          };
+        },
+        async close() {},
+      }),
+    });
+    await runFilmScenarios(async (args) => {
+      const cap = makeTestContext({ env: browserEnv });
+      const res = await browserCmd([...args, '--mode', 'browser'], cap.ctx);
+      return { exitCode: res.exitCode, json: JSON.parse(cap.stdout.join('\n')) as Record<string, unknown> };
+    });
+
+    // OAuth transport
+    const oauthEnv: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'tok-p23-film',
+    };
+    await runFilmScenarios(async (args) => {
+      const cap = makeTestContext({
+        env: oauthEnv,
+        fetchHandler: (url) => {
+          const r = mkScenarioResponder(url);
+          return new Response(r.status === 204 ? null : r.body, {
+            status: r.status,
+            headers: { 'content-type': r.ct },
+          });
+        },
+      });
+      const res = await runFamilySearchCommand([...args, '--mode', 'oauth'], cap.ctx);
+      return { exitCode: res.exitCode, json: JSON.parse(cap.stdout.join('\n')) as Record<string, unknown> };
+    });
+  });
+
+  it('documents dossier --json nested response keys in --help and the embedded FamilySearch guide', async () => {
+    const dossierHelpCap = makeTestContext({});
+    const dossierHelpRes = await runFamilySearchCommand(['dossier', '--help'], dossierHelpCap.ctx);
+    expect(dossierHelpRes.exitCode).toBe(0);
+    const dossierHelpOut = dossierHelpCap.stdout.join('\n');
+    for (const token of [
+      'person',
+      'parents[]',
+      'spouses[]',
+      'children[]',
+      'sources.sources[]',
+      'memories.memories[]',
+      'warnings[]',
+    ]) {
+      expect(dossierHelpOut).toContain(token);
+      expect(FAMILYSEARCH_GUIDE.body).toContain(token);
+    }
+
+    const filmHelpCap = makeTestContext({});
+    const filmHelpRes = await runFamilySearchCommand(['film', '--help'], filmHelpCap.ctx);
+    expect(filmHelpRes.exitCode).toBe(0);
+    const filmHelpOut = filmHelpCap.stdout.join('\n');
+    for (const code of ['IMAGE_RESTRICTED', 'NOT_FOUND', 'IMAGE_UNAVAILABLE']) {
+      expect(filmHelpOut).toContain(code);
+      expect(FAMILYSEARCH_GUIDE.body).toContain(code);
+    }
   });
 });

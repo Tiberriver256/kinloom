@@ -98,6 +98,8 @@ export { renderFamilySearchRootHelp, suggestFamilySearchOption } from './familys
 export {
   assembleFilmResult,
   assertAllowedFamilySearchUrl,
+  assertDasFilmFramesAvailable,
+  assertDasFilmNodeAccessible,
   assertValidBinaryDownloadResponse,
   assertValidRecordsSearchParams,
   buildAncestryWebUrl,
@@ -123,6 +125,7 @@ export {
   type DasParentDgsInfo,
   detectFamilySearchChallenge,
   detectFamilySearchLoginRedirect,
+  extractAccessControlRestriction,
   extractArtifactUrlFromMemoryPayload,
   extractCollectionId,
   extractDasFrameIdentityFromName,

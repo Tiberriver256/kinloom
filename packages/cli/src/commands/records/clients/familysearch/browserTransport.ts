@@ -21,6 +21,8 @@ import {
 import {
   assembleFilmResult,
   assertAllowedFamilySearchUrl,
+  assertDasFilmFramesAvailable,
+  assertDasFilmNodeAccessible,
   assertValidBinaryDownloadResponse,
   buildRecordImageDirectDownloadUrl,
   buildRecordRequestUrl,
@@ -1136,21 +1138,21 @@ export function createBrowserTransport(options: {
     if (metaRes.status === 403) {
       throw new FamilySearchError(
         'IMAGE_RESTRICTED',
-        `Image '${label}' is restricted or partner-controlled (HTTP 403). Open it in an authorized browser session or affiliate library.`,
+        `Resource '${label}' is restricted (HTTP 403): viewing requires a FamilySearch Center, affiliate library, or partner authorization.`,
         { exitCode: 1, requiresInteractiveHuman: false, status: 403 }
       );
     }
     if (metaRes.status === 404) {
       throw new FamilySearchError(
         'NOT_FOUND',
-        `FamilySearch record image not found (HTTP 404): ${metaRes.url}`,
+        `Resource '${label}' was not found or is not digitized online (HTTP 404): ${metaRes.url}`,
         { exitCode: 1, requiresInteractiveHuman: false, status: 404 }
       );
     }
     if (metaRes.status === 410) {
       throw new FamilySearchError(
         'NOT_FOUND',
-        `FamilySearch record image is retired or gone (HTTP 410): ${metaRes.url}`,
+        `Resource '${label}' is retired or no longer available online (HTTP 410): ${metaRes.url}`,
         { exitCode: 1, requiresInteractiveHuman: false, status: 410 }
       );
     }
@@ -1160,6 +1162,9 @@ export function createBrowserTransport(options: {
         `FamilySearch returned HTTP ${metaRes.status} for ${metaRes.url}.`,
         { exitCode: 1, requiresInteractiveHuman: false, status: metaRes.status }
       );
+    }
+    if (metaRes.status === 204 || metaText.trim().length === 0) {
+      return {};
     }
     try {
       return JSON.parse(metaText) as unknown;
@@ -2005,6 +2010,7 @@ export function createBrowserTransport(options: {
           SERVICE_JSON_ACCEPT,
           dgsLabel
         );
+        assertDasFilmNodeAccessible(nodeData, dgsNumber);
         const filmNode = parseDasFilmNodeResponse(nodeData, dgsNumber);
         const start =
           filmOptions.start ?? (currentImageNumber !== null ? Math.max(1, currentImageNumber - 1) : 1);
@@ -2019,6 +2025,13 @@ export function createBrowserTransport(options: {
           dgsLabel
         );
         const fetchedFrames = parseDasFilmChildrenResponse(childrenData, filmNode.dgs_number, env);
+        assertDasFilmFramesAvailable({
+          dgsNumber: filmNode.dgs_number,
+          totalImages: filmNode.total_images,
+          start,
+          fetchedFrames,
+          childrenData,
+        });
 
         return assembleFilmResult({
           dgsNumber: filmNode.dgs_number,

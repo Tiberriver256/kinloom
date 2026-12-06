@@ -546,6 +546,7 @@ export interface FsCatalogFilmNote {
   readonly volume: string | null;
   readonly inclusive_dates: string | null;
   readonly digital_film_rights: string | null;
+  readonly available_online: boolean | null;
   readonly location: string | null;
 }
 
