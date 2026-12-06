@@ -24,6 +24,7 @@ import {
   assertDasFilmFramesAvailable,
   assertDasFilmNodeAccessible,
   assertValidBinaryDownloadResponse,
+  buildDasFilmErrorHint,
   buildRecordImageDirectDownloadUrl,
   buildRecordRequestUrl,
   buildSearchQueryParams,
@@ -1139,21 +1140,36 @@ export function createBrowserTransport(options: {
       throw new FamilySearchError(
         'IMAGE_RESTRICTED',
         `Resource '${label}' is restricted (HTTP 403): viewing requires a FamilySearch Center, affiliate library, or partner authorization.`,
-        { exitCode: 1, requiresInteractiveHuman: false, status: 403 }
+        {
+          exitCode: 1,
+          requiresInteractiveHuman: false,
+          status: 403,
+          hint: buildDasFilmErrorHint('IMAGE_RESTRICTED', label, metaText),
+        }
       );
     }
     if (metaRes.status === 404) {
       throw new FamilySearchError(
         'NOT_FOUND',
         `Resource '${label}' was not found or is not digitized online (HTTP 404): ${metaRes.url}`,
-        { exitCode: 1, requiresInteractiveHuman: false, status: 404 }
+        {
+          exitCode: 1,
+          requiresInteractiveHuman: false,
+          status: 404,
+          hint: buildDasFilmErrorHint('NOT_FOUND', label),
+        }
       );
     }
     if (metaRes.status === 410) {
       throw new FamilySearchError(
         'NOT_FOUND',
         `Resource '${label}' is retired or no longer available online (HTTP 410): ${metaRes.url}`,
-        { exitCode: 1, requiresInteractiveHuman: false, status: 410 }
+        {
+          exitCode: 1,
+          requiresInteractiveHuman: false,
+          status: 410,
+          hint: buildDasFilmErrorHint('NOT_FOUND', label),
+        }
       );
     }
     if (metaRes.status < 200 || metaRes.status >= 300) {
@@ -1652,7 +1668,12 @@ export function createBrowserTransport(options: {
           throw new FamilySearchError(
             'IMAGE_RESTRICTED',
             `Image '${label}' cannot be downloaded (HTTP ${imgRes.status}). It may be partner-restricted or require affiliate library access.`,
-            { exitCode: 1, requiresInteractiveHuman: false, status: imgRes.status }
+            {
+              exitCode: 1,
+              requiresInteractiveHuman: false,
+              status: imgRes.status,
+              hint: buildDasFilmErrorHint('IMAGE_RESTRICTED', label, sample),
+            }
           );
         }
         assertValidBinaryDownloadResponse({

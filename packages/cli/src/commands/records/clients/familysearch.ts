@@ -105,6 +105,7 @@ export {
   buildAncestryWebUrl,
   buildCatalogSearchQuery,
   buildCatalogWebUrl,
+  buildDasFilmErrorHint,
   buildFilmFrameViewerUrl,
   buildFilmViewerUrl,
   buildGedcomXSearchQuery,
@@ -116,10 +117,12 @@ export {
   buildSearchWebUrl,
   buildSourcesWebUrl,
   checkDownloadExtensionMismatch,
+  classifyDasErrorPayload,
   computeDossierPrivacyWarning,
   computeDossierSourceMemoryIds,
   computeRateLimitDelayMs,
   computeRecordPrivacyWarning,
+  type DasErrorClassification,
   type DasFilmNodeInfo,
   type DasFrameIdentity,
   type DasParentDgsInfo,
@@ -156,6 +159,7 @@ export {
   normalizePlaceText,
   normalizeRecordResponse,
   normalizeSearchDgs,
+  normalizeSearchEventType,
   normalizeSearchResponse,
   normalizeServiceAncestryResponse,
   normalizeServiceMemoriesResponse,
@@ -225,12 +229,14 @@ export {
   FAMILYSEARCH_MAX_BATCH_SIZE,
   FAMILYSEARCH_RECORD_PRIVACY_EVENT_YEAR,
   FAMILYSEARCH_RECORD_PRIVACY_WARNING,
+  FAMILYSEARCH_RECORD_TYPES,
   FAMILYSEARCH_URL_POLICY,
   type FamilySearchAuthMode,
   type FamilySearchEnv,
   FamilySearchError,
   type FamilySearchErrorCode,
   type FamilySearchOverrides,
+  type FamilySearchRecordType,
   type FsBridgeStatus,
   type FsCatalogDetailResult,
   type FsCatalogFilmNote,
@@ -328,11 +334,13 @@ export function createFamilySearchCommand(overrides?: FamilySearchOverrides): Re
       const safeMessage = redactFamilySearchSecrets(rawMessage, secretList);
 
       if (err instanceof FamilySearchError) {
+        const safeHint = err.hint ? redactFamilySearchSecrets(err.hint, secretList) : undefined;
         const errorPayload = {
           ok: false as const,
           error_code: err.errorCode,
           requires_interactive_human: err.requiresInteractiveHuman,
           message: safeMessage,
+          ...(safeHint ? { hint: safeHint } : {}),
           ...(err.actionRequired ? { action_required: err.actionRequired } : {}),
           ...(err.status !== undefined ? { status: err.status } : {}),
         };
@@ -344,7 +352,11 @@ export function createFamilySearchCommand(overrides?: FamilySearchOverrides): Re
           ctx.io.stderr(JSON.stringify(errorPayload));
           return { exitCode: err.exitCode, bytesOut: 0 };
         }
-        ctx.io.stderr(`Error [${err.errorCode}]: ${safeMessage}`);
+        ctx.io.stderr(
+          safeHint
+            ? `Error [${err.errorCode}]: ${safeMessage}\nHint: ${safeHint}`
+            : `Error [${err.errorCode}]: ${safeMessage}`
+        );
         return { exitCode: err.exitCode, bytesOut: 0 };
       }
 

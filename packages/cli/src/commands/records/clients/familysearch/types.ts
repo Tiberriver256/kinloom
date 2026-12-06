@@ -85,10 +85,24 @@ export const FAMILYSEARCH_RECORD_PRIVACY_WARNING =
 export const FAMILYSEARCH_DOSSIER_PRIVACY_WARNING =
   'Potentially living relatives detected in this dossier. Verify living status before storing or publishing non-principal relatives in Kinloom archives.';
 
+export const FAMILYSEARCH_RECORD_TYPES = [
+  'Birth',
+  'Marriage',
+  'Death',
+  'Census',
+  'Migration',
+  'Military',
+  'Probate',
+  'Other',
+] as const;
+
+export type FamilySearchRecordType = (typeof FAMILYSEARCH_RECORD_TYPES)[number];
+
 export interface FamilySearchErrorOptions {
   readonly exitCode?: number | undefined;
   readonly requiresInteractiveHuman?: boolean | undefined;
   readonly actionRequired?: string | undefined;
+  readonly hint?: string | undefined;
   readonly status?: number | undefined;
 }
 
@@ -96,6 +110,7 @@ export class FamilySearchError extends RecordRuntimeError {
   readonly errorCode: FamilySearchErrorCode;
   readonly requiresInteractiveHuman: boolean;
   readonly actionRequired: string | undefined;
+  readonly hint: string | undefined;
   readonly status: number | undefined;
 
   constructor(code: FamilySearchErrorCode, message: string, options: FamilySearchErrorOptions = {}) {
@@ -115,6 +130,7 @@ export class FamilySearchError extends RecordRuntimeError {
         code === 'SESSION_EXPIRED' ||
         code === 'ANTI_BOT_CHALLENGE');
     this.actionRequired = options.actionRequired;
+    this.hint = options.hint;
     this.status = options.status;
   }
 }
@@ -330,6 +346,10 @@ export interface FsDownloadResult {
   readonly content_type: string;
   readonly extension_mismatch: boolean;
   readonly suggested_extension: string | null;
+  /**
+   * 3:1/3:2 ARK when the target or metadata includes one; null for raw DGS/APID
+   * downloads because FamilySearch /das/v2/ frame nodes omit 3:1:* ARKs.
+   */
   readonly ark: string | null;
   readonly dgs_number: string | null;
   readonly image_number: number | null;
@@ -344,6 +364,7 @@ export interface FsSearchParams {
   readonly surname?: string | undefined;
   readonly place?: string | undefined;
   readonly eventPlace?: string | undefined;
+  readonly eventType?: string | undefined;
   readonly eventYear?: string | undefined;
   readonly residencePlace?: string | undefined;
   readonly birthPlace?: string | undefined;

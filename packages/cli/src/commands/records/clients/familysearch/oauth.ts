@@ -18,6 +18,7 @@ import {
   assertDasFilmNodeAccessible,
   assertValidBinaryDownloadResponse,
   buildCatalogSearchQuery,
+  buildDasFilmErrorHint,
   buildRecordRequestUrl,
   buildSearchQueryParams,
   computeRateLimitDelayMs,
@@ -580,7 +581,12 @@ async function performFamilySearchHttp(options: {
     throw new FamilySearchError(
       'IMAGE_RESTRICTED',
       `Resource '${label}' is restricted (HTTP 403): viewing requires a FamilySearch Center, affiliate library, or partner authorization.`,
-      { exitCode: 1, requiresInteractiveHuman: false, status: 403 }
+      {
+        exitCode: 1,
+        requiresInteractiveHuman: false,
+        status: 403,
+        hint: buildDasFilmErrorHint('IMAGE_RESTRICTED', label, sampleText),
+      }
     );
   }
 
@@ -638,6 +644,7 @@ async function performFamilySearchHttp(options: {
       exitCode: 1,
       requiresInteractiveHuman: false,
       status: 404,
+      ...(options.resourceLabel ? { hint: buildDasFilmErrorHint('NOT_FOUND', options.resourceLabel) } : {}),
     });
   }
   if (response.status === 410) {
@@ -648,6 +655,7 @@ async function performFamilySearchHttp(options: {
       exitCode: 1,
       requiresInteractiveHuman: false,
       status: 410,
+      ...(options.resourceLabel ? { hint: buildDasFilmErrorHint('NOT_FOUND', options.resourceLabel) } : {}),
     });
   }
 

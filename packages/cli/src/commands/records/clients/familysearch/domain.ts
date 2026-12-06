@@ -13,12 +13,14 @@ import {
   FAMILYSEARCH_LIVING_WARNING,
   FAMILYSEARCH_RECORD_PRIVACY_EVENT_YEAR,
   FAMILYSEARCH_RECORD_PRIVACY_WARNING,
+  FAMILYSEARCH_RECORD_TYPES,
   FAMILYSEARCH_URL_POLICY,
   type FamilySearchAuthMode,
   type FamilySearchEnv,
   FamilySearchError,
   type FamilySearchMemoryFilter,
   type FamilySearchMemoryType,
+  type FamilySearchRecordType,
   type FamilySearchUserSummary,
   type FsAncestryEntry,
   type FsAncestryResult,
@@ -1114,10 +1116,17 @@ export function parseDasFilmChildrenResponse(
 
 export function resolveDasNodeDownload(payload: unknown, targetLabel: string): RecordImageResolution {
   const root = readRecord(payload);
-  if (!root) {
+  if (!root || Object.keys(root).length === 0) {
     return {
       status: 'unavailable',
       reason: `No DAS image node metadata returned for '${targetLabel}'.`,
+    };
+  }
+  const classified = classifyDasErrorPayload(root, targetLabel);
+  if (classified) {
+    return {
+      status: classified.errorCode === 'IMAGE_RESTRICTED' ? 'restricted' : 'unavailable',
+      reason: classified.message,
     };
   }
   return resolveRecordImageDownload(root, targetLabel);
@@ -1360,13 +1369,169 @@ export function extractAccessControlRestriction(payload: unknown, label: string)
   return status.state === 'restricted' ? status.reason : null;
 }
 
-export function assertDasFilmNodeAccessible(nodeData: unknown, dgsNumber: string): void {
-  const restrictedReason = extractAccessControlRestriction(nodeData, `DGS film ${dgsNumber}`);
+export interface DasErrorClassification {
+  readonly errorCode: 'IMAGE_RESTRICTED' | 'NOT_FOUND' | 'IMAGE_UNAVAILABLE';
+  readonly message: string;
+  readonly hint: string;
+  readonly status?: number | undefined;
+}
+
+const DAS_FORBIDDEN_TEXT_RE =
+  /\b(?:forbidden|access\s+to\s+artifact\s+denied|access\s+denied|not\s+authorized|unauthorized|restricted)\b/i;
+const DAS_NOT_FOUND_TEXT_RE = /\b(?:not\s+found|does\s+not\s+exist|no\s+such\s+artifact|retired|gone)\b/i;
+
+function extractDgsNumberFromLabel(label: string): string | null {
+  const match = /\b(?:dgs(?:\s+film)?[:\s]+)?(\d{5,12})\b/i.exec(label);
+  return match?.[1] ? normalizeDgsNumber(match[1]) : null;
+}
+
+export function buildDasFilmErrorHint(
+  errorCode: 'IMAGE_RESTRICTED' | 'NOT_FOUND' | 'IMAGE_UNAVAILABLE',
+  dgsOrLabel: string,
+  detail?: string
+): string {
+  const dgs = extractDgsNumberFromLabel(dgsOrLabel);
+  const dgsRef = dgs ?? dgsOrLabel;
+  if (errorCode === 'IMAGE_RESTRICTED') {
+    const mentionsAffiliateOrFhc = Boolean(detail && /ThemisPrmAffiliate|ThemisPrmFhlc/i.test(detail));
+    const accessRequirement = mentionsAffiliateOrFhc
+      ? 'This film requires a FamilySearch affiliate library or FamilySearch Center (ThemisPrmAffiliate/ThemisPrmFhlc).'
+      : 'Catalog available_online: true only means the film is digitized; viewing raw DAS images requires a FamilySearch Center, affiliate library, or partner authorization.';
+    return dgs
+      ? `${accessRequirement} Search indexed transcripts with 'kinloom familysearch search --scope records --dgs ${dgs}' or open the viewer URL at an authorized location.`
+      : `${accessRequirement} Open the viewer URL at an authorized location or search indexed transcripts by collection and name.`;
+  }
+  if (errorCode === 'NOT_FOUND') {
+    if (detail && /exceeds total images/i.test(detail)) {
+      return `Retry 'kinloom familysearch film ${dgsRef}' with a --start value within the reported total_images range.`;
+    }
+    return `Verify the DGS number with 'kinloom familysearch catalog --id <ID>' or check whether the reel is microfilm-only (available_online: false) and not digitized in DAS.`;
+  }
+  return dgs
+    ? `DAS did not return browsable frames for DGS ${dgs}. Inspect 'kinloom familysearch catalog --id <ID>' for film rights and holdings, or search indexed records with 'kinloom familysearch search --scope records --dgs ${dgs}'.`
+    : `DAS did not return browsable frames for '${dgsRef}'. Inspect 'kinloom familysearch catalog --id <ID>' for film rights and holdings.`;
+}
+
+function classifyDasPermissionString(rawPermission: string, label: string): DasErrorClassification | null {
+  const tokens = rawPermission
+    .split(/[:,\s]+/)
+    .map((token) => token.trim())
+    .filter(Boolean);
+  if (tokens.length === 0) {
+    return null;
+  }
+  const hasPublicGrant = tokens.some((token) => /^ThemisPrmAnyone$/i.test(token));
+  if (hasPublicGrant) {
+    return null;
+  }
+  const hasAffiliate = tokens.some((token) => /^ThemisPrmAffiliate$/i.test(token));
+  const hasFhlc = tokens.some((token) => /^ThemisPrmFhlc$/i.test(token));
+  const hasNoAccess = tokens.some((token) => /^(?:ThemisPrmNoAccess|CdsPrmNoAccess)$/i.test(token));
+  if (hasAffiliate || hasFhlc || hasNoAccess) {
+    const scopeText =
+      hasAffiliate && hasFhlc
+        ? 'a FamilySearch affiliate library or FamilySearch Center'
+        : hasAffiliate
+          ? 'a FamilySearch affiliate library'
+          : hasFhlc
+            ? 'a FamilySearch Center'
+            : 'authorized FamilySearch or partner access';
+    return {
+      errorCode: 'IMAGE_RESTRICTED',
+      status: 403,
+      message: `'${label}' is restricted by FamilySearch DAS permissions (${rawPermission}). Viewing requires ${scopeText}.`,
+      hint: buildDasFilmErrorHint('IMAGE_RESTRICTED', label, rawPermission),
+    };
+  }
+  return null;
+}
+
+export function classifyDasErrorPayload(payload: unknown, label: string): DasErrorClassification | null {
+  if (typeof payload === 'string') {
+    return classifyDasPermissionString(payload, label);
+  }
+  const root = readRecord(payload);
+  if (!root) {
+    return null;
+  }
+
+  const restrictedReason = extractAccessControlRestriction(root, label);
   if (restrictedReason) {
-    throw new FamilySearchError('IMAGE_RESTRICTED', restrictedReason, {
+    return {
+      errorCode: 'IMAGE_RESTRICTED',
+      message: restrictedReason,
+      hint: buildDasFilmErrorHint('IMAGE_RESTRICTED', label, restrictedReason),
+    };
+  }
+
+  const rawPermission = readNonEmptyString(root['permission']) ?? readNonEmptyString(root['permissions']);
+  if (rawPermission) {
+    const permClassification = classifyDasPermissionString(rawPermission, label);
+    if (permClassification) {
+      return permClassification;
+    }
+  }
+
+  const statusNum = readFiniteNumber(root['status'] ?? root['statusCode']);
+  const errorName = readNonEmptyString(root['error'] ?? root['errorCode']);
+  const errorMsg = readNonEmptyString(root['message'] ?? root['errorMessage'] ?? root['detail']);
+  const combined = [errorName, errorMsg].filter(Boolean).join(': ');
+
+  if (statusNum === 403 || (combined && DAS_FORBIDDEN_TEXT_RE.test(combined))) {
+    return {
+      errorCode: 'IMAGE_RESTRICTED',
+      status: 403,
+      message: `'${label}' is restricted by FamilySearch DAS (${combined || 'HTTP 403 Forbidden'}). Viewing requires a FamilySearch Center, affiliate library, or partner authorization.`,
+      hint: buildDasFilmErrorHint('IMAGE_RESTRICTED', label, combined),
+    };
+  }
+
+  if (statusNum === 404 || statusNum === 410 || (combined && DAS_NOT_FOUND_TEXT_RE.test(combined))) {
+    const code = statusNum === 410 ? 410 : 404;
+    return {
+      errorCode: 'NOT_FOUND',
+      status: code,
+      message: `'${label}' was not found or is not digitized online in FamilySearch DAS (${combined || `HTTP ${code}`}).`,
+      hint: buildDasFilmErrorHint('NOT_FOUND', label, combined),
+    };
+  }
+
+  if (errorName || (statusNum !== null && statusNum >= 400)) {
+    const statusSuffix = statusNum !== null ? ` (status ${statusNum})` : '';
+    const detailSuffix = combined ? `: ${combined}` : '';
+    return {
+      errorCode: 'IMAGE_UNAVAILABLE',
+      ...(statusNum !== null ? { status: statusNum } : {}),
+      message: `FamilySearch DAS returned an error for '${label}'${statusSuffix}${detailSuffix}.`,
+      hint: buildDasFilmErrorHint('IMAGE_UNAVAILABLE', label, combined),
+    };
+  }
+
+  return null;
+}
+
+export function assertDasFilmNodeAccessible(nodeData: unknown, dgsNumber: string): void {
+  const label = `DGS film ${dgsNumber}`;
+  const classified = classifyDasErrorPayload(nodeData, label);
+  if (classified) {
+    throw new FamilySearchError(classified.errorCode, classified.message, {
       exitCode: 1,
       requiresInteractiveHuman: false,
+      hint: classified.hint,
+      ...(classified.status !== undefined ? { status: classified.status } : {}),
     });
+  }
+  const root = readRecord(nodeData);
+  if (!root || Object.keys(root).length === 0) {
+    throw new FamilySearchError(
+      'IMAGE_UNAVAILABLE',
+      `DGS film '${dgsNumber}' returned an empty DAS manifest (0 digitized frames); the reel may be undigitized, unavailable online, or restricted to a FamilySearch Center or affiliate library.`,
+      {
+        exitCode: 1,
+        requiresInteractiveHuman: false,
+        hint: buildDasFilmErrorHint('IMAGE_UNAVAILABLE', dgsNumber),
+      }
+    );
   }
 }
 
@@ -1377,37 +1542,46 @@ export function assertDasFilmFramesAvailable(options: {
   readonly fetchedFrames: readonly FsFilmFrame[];
   readonly childrenData: unknown;
 }): void {
-  const restrictedReason = extractAccessControlRestriction(
-    options.childrenData,
-    `DGS film ${options.dgsNumber}`
-  );
-  if (restrictedReason) {
-    throw new FamilySearchError('IMAGE_RESTRICTED', restrictedReason, {
+  const label = `DGS film ${options.dgsNumber}`;
+  const classified = classifyDasErrorPayload(options.childrenData, label);
+  if (classified) {
+    throw new FamilySearchError(classified.errorCode, classified.message, {
       exitCode: 1,
       requiresInteractiveHuman: false,
+      hint: classified.hint,
+      ...(classified.status !== undefined ? { status: classified.status } : {}),
     });
   }
   if (options.fetchedFrames.length > 0) {
     return;
   }
   if (options.totalImages > 0 && options.start > options.totalImages) {
-    throw new FamilySearchError(
-      'NOT_FOUND',
-      `Requested start image ${options.start} exceeds total images (${options.totalImages}) for DGS film '${options.dgsNumber}'.`,
-      { exitCode: 1, requiresInteractiveHuman: false }
-    );
+    const message = `Requested start image ${options.start} exceeds total images (${options.totalImages}) for DGS film '${options.dgsNumber}'.`;
+    throw new FamilySearchError('NOT_FOUND', message, {
+      exitCode: 1,
+      requiresInteractiveHuman: false,
+      hint: buildDasFilmErrorHint('NOT_FOUND', options.dgsNumber, message),
+    });
   }
   if (options.totalImages > 0) {
     throw new FamilySearchError(
       'IMAGE_UNAVAILABLE',
       `DGS film '${options.dgsNumber}' reported ${options.totalImages} image(s) in DAS metadata but returned 0 frames starting at image ${options.start}; frames are unavailable online or restricted to a FamilySearch Center or affiliate library.`,
-      { exitCode: 1, requiresInteractiveHuman: false }
+      {
+        exitCode: 1,
+        requiresInteractiveHuman: false,
+        hint: buildDasFilmErrorHint('IMAGE_UNAVAILABLE', options.dgsNumber),
+      }
     );
   }
   throw new FamilySearchError(
     'IMAGE_UNAVAILABLE',
     `DGS film '${options.dgsNumber}' returned 0 digitized frames from FamilySearch DAS; the reel may be undigitized, unavailable online, or restricted to a FamilySearch Center or affiliate library.`,
-    { exitCode: 1, requiresInteractiveHuman: false }
+    {
+      exitCode: 1,
+      requiresInteractiveHuman: false,
+      hint: buildDasFilmErrorHint('IMAGE_UNAVAILABLE', options.dgsNumber),
+    }
   );
 }
 
@@ -1846,8 +2020,91 @@ export function isPlausiblePersonalNameQuery(raw: string): boolean {
   return tokens.length >= 1 && tokens.length <= 5;
 }
 
+const SEARCH_RECORD_TYPE_ALIASES: Readonly<Record<string, FamilySearchRecordType>> = {
+  '0': 'Birth',
+  birth: 'Birth',
+  births: 'Birth',
+  baptism: 'Birth',
+  christening: 'Birth',
+  '1': 'Marriage',
+  marriage: 'Marriage',
+  marriages: 'Marriage',
+  divorce: 'Marriage',
+  '2': 'Death',
+  death: 'Death',
+  deaths: 'Death',
+  burial: 'Death',
+  obituary: 'Death',
+  obituaries: 'Death',
+  '3': 'Census',
+  census: 'Census',
+  residence: 'Census',
+  '4': 'Migration',
+  migration: 'Migration',
+  immigration: 'Migration',
+  emigration: 'Migration',
+  naturalization: 'Migration',
+  passenger: 'Migration',
+  '5': 'Military',
+  military: 'Military',
+  pension: 'Military',
+  '6': 'Probate',
+  probate: 'Probate',
+  will: 'Probate',
+  wills: 'Probate',
+  '7': 'Other',
+  other: 'Other',
+  land: 'Other',
+  tax: 'Other',
+  vital: 'Other',
+};
+
+export function normalizeSearchEventType(raw: string | undefined): FamilySearchRecordType | undefined {
+  if (raw === undefined) {
+    return undefined;
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  const normalized = SEARCH_RECORD_TYPE_ALIASES[trimmed.toLowerCase()];
+  if (!normalized) {
+    throw new FamilySearchError(
+      'INVALID_ARGUMENT',
+      `Invalid --event-type value '${raw}'. Valid FamilySearch record types: ${FAMILYSEARCH_RECORD_TYPES.join(', ')} (or numeric codes 0-7).`,
+      { exitCode: 2 }
+    );
+  }
+  return normalized;
+}
+
+function resolveEventYearFieldPrefix(
+  eventType: FamilySearchRecordType | undefined,
+  birthYear: string | undefined,
+  deathYear: string | undefined
+): 'anyDate' | 'birthLikeDate' | 'marriageLikeDate' | 'deathLikeDate' {
+  if (eventType === 'Marriage') {
+    return 'marriageLikeDate';
+  }
+  if (eventType === 'Birth' && !birthYear?.trim()) {
+    return 'birthLikeDate';
+  }
+  if (eventType === 'Death' && !deathYear?.trim()) {
+    return 'deathLikeDate';
+  }
+  return 'anyDate';
+}
+
 export function assertValidRecordsSearchParams(params: FsSearchParams): void {
+  const normalizedEventType = normalizeSearchEventType(params.eventType);
   if (params.scope !== 'records') {
+    if (normalizedEventType) {
+      throw new FamilySearchError(
+        'INVALID_ARGUMENT',
+        "Option '--event-type' is only supported on '--scope records' (historical records search).",
+        { exitCode: 2 }
+      );
+    }
     return;
   }
   resolveSearchFilmFilters(params);
@@ -1974,10 +2231,14 @@ export function buildSearchQueryParams(params: FsSearchParams): URLSearchParams 
   assertValidRecordsSearchParams(params);
   const collectionId = validateCollectionId(params.collection);
   const filmFilters = resolveSearchFilmFilters(params);
+  const eventType = normalizeSearchEventType(params.eventType);
   const qs = new URLSearchParams();
   const { given, surname } = resolveEffectiveSearchFields(params);
   const anyPlace = resolveAnyPlace(params);
   const isRecords = params.scope === 'records';
+  const eventYearField = isRecords
+    ? resolveEventYearFieldPrefix(eventType, params.birthYear, params.deathYear)
+    : 'anyDate';
 
   const surnameExact = Boolean(params.exact || params.exactSurname);
   const yearExact = Boolean(params.exact || params.exactYear);
@@ -1990,7 +2251,7 @@ export function buildSearchQueryParams(params: FsSearchParams): URLSearchParams 
   setSearchFilterParam(qs, 'q.givenName', given, params.exact);
   setSearchFilterParam(qs, 'q.surname', surname, surnameExact);
   setSearchFilterParam(qs, 'q.anyPlace', anyPlace, placeExact);
-  appendYearRangeParams(qs, 'q.anyDate', params.eventYear, yearExact, isRecords);
+  appendYearRangeParams(qs, `q.${eventYearField}`, params.eventYear, yearExact, isRecords);
   setSearchFilterParam(qs, 'q.residenceLikePlace', params.residencePlace, placeExact);
   setSearchFilterParam(qs, 'q.birthLikePlace', params.birthPlace, placeExact);
   appendYearRangeParams(qs, 'q.birthLikeDate', params.birthYear, yearExact);
@@ -2002,6 +2263,7 @@ export function buildSearchQueryParams(params: FsSearchParams): URLSearchParams 
   setSearchFilterParam(qs, 'q.motherSurname', params.motherSurname, parentExact, parentRequire);
   setSearchFilterParam(qs, 'q.spouseGivenName', params.spouseGiven, relativesExact);
   setSearchFilterParam(qs, 'q.spouseSurname', params.spouseSurname, relativesExact);
+  if (isRecords && eventType) qs.set('f.recordType', eventType);
   if (collectionId) qs.set('q.collectionId', collectionId);
   if (filmFilters.filmNumber) {
     qs.set('q.filmNumber', filmFilters.filmNumber);
@@ -2033,6 +2295,11 @@ function appendGedcomXYearClauses(clauses: string[], prefix: string, rawYear: st
 export function buildGedcomXSearchQuery(params: FsSearchParams): string {
   const collectionId = validateCollectionId(params.collection);
   const filmFilters = resolveSearchFilmFilters(params);
+  const eventType = normalizeSearchEventType(params.eventType);
+  const isRecords = params.scope === 'records';
+  const eventYearField = isRecords
+    ? resolveEventYearFieldPrefix(eventType, params.birthYear, params.deathYear)
+    : 'anyDate';
   const clauses: string[] = [];
   const { given, surname, residualQuery } = resolveEffectiveSearchFields(params);
   const anyPlace = resolveAnyPlace(params);
@@ -2045,7 +2312,10 @@ export function buildGedcomXSearchQuery(params: FsSearchParams): string {
   if (anyPlace) {
     clauses.push(`anyPlace:"${escapeGedcomXTerm(anyPlace)}"`);
   }
-  appendGedcomXYearClauses(clauses, 'anyDate', params.eventYear);
+  if (isRecords && eventType) {
+    clauses.push(`recordType:"${eventType}"`);
+  }
+  appendGedcomXYearClauses(clauses, eventYearField, params.eventYear);
   if (params.residencePlace?.trim()) {
     clauses.push(`residenceLikePlace:"${escapeGedcomXTerm(params.residencePlace)}"`);
   }
@@ -2109,8 +2379,12 @@ export function buildGedcomXSearchQuery(params: FsSearchParams): string {
 export function buildSearchWebUrl(env: FamilySearchEnv, params: FsSearchParams): string {
   const collectionId = validateCollectionId(params.collection);
   const filmFilters = resolveSearchFilmFilters(params);
+  const eventType = normalizeSearchEventType(params.eventType);
   const pathSegment = params.scope === 'tree' ? 'tree' : 'record';
   const isRecords = params.scope === 'records';
+  const eventYearField = isRecords
+    ? resolveEventYearFieldPrefix(eventType, params.birthYear, params.deathYear)
+    : 'anyDate';
   const qs = new URLSearchParams();
   const { given, surname, residualQuery } = resolveEffectiveSearchFields(params);
   const anyPlace = resolveAnyPlace(params);
@@ -2125,7 +2399,7 @@ export function buildSearchWebUrl(env: FamilySearchEnv, params: FsSearchParams):
   setSearchFilterParam(qs, 'q.givenName', given, params.exact);
   setSearchFilterParam(qs, 'q.surname', surname, surnameExact);
   setSearchFilterParam(qs, 'q.anyPlace', anyPlace, placeExact);
-  appendYearRangeParams(qs, 'q.anyDate', params.eventYear, yearExact, isRecords);
+  appendYearRangeParams(qs, `q.${eventYearField}`, params.eventYear, yearExact, isRecords);
   setSearchFilterParam(qs, 'q.residenceLikePlace', params.residencePlace, placeExact);
   setSearchFilterParam(qs, 'q.birthLikePlace', params.birthPlace, placeExact);
   appendYearRangeParams(qs, 'q.birthLikeDate', params.birthYear, yearExact);
@@ -2137,6 +2411,7 @@ export function buildSearchWebUrl(env: FamilySearchEnv, params: FsSearchParams):
   setSearchFilterParam(qs, 'q.motherSurname', params.motherSurname, parentExact, parentRequire);
   setSearchFilterParam(qs, 'q.spouseGivenName', params.spouseGiven, relativesExact);
   setSearchFilterParam(qs, 'q.spouseSurname', params.spouseSurname, relativesExact);
+  if (isRecords && eventType) qs.set('f.recordType', eventType);
   if (collectionId) qs.set('f.collectionId', collectionId);
   if (filmFilters.filmNumber) {
     qs.set('q.filmNumber', filmFilters.filmNumber);
@@ -5805,14 +6080,18 @@ function parseCatalogContainersAvailability(containers: readonly Record<string, 
   return null;
 }
 
+const CATALOG_ONLINE_REPOSITORY_RE = /^(?:online|available\s+online|digital(?:\s+library|\s+images?)?)$/i;
+
 function resolveCatalogOnlineAvailability(options: {
   readonly explicitAvailableOnline: boolean | null;
   readonly hasExplicitOnlineFilm: boolean;
   readonly films: readonly FsCatalogFilmNote[];
   readonly dgsNumbers: readonly string[];
   readonly filmNumbers: readonly string[];
+  readonly repositories?: readonly string[] | undefined;
 }): boolean | null {
-  const { explicitAvailableOnline, hasExplicitOnlineFilm, films, dgsNumbers, filmNumbers } = options;
+  const { explicitAvailableOnline, hasExplicitOnlineFilm, films, dgsNumbers, filmNumbers, repositories } =
+    options;
   if (explicitAvailableOnline === true || hasExplicitOnlineFilm) {
     return true;
   }
@@ -5827,6 +6106,9 @@ function resolveCatalogOnlineAvailability(options: {
     (films.length === 0 && filmNumbers.length > 0)
   ) {
     return false;
+  }
+  if (repositories && repositories.length > 0) {
+    return repositories.some((repo) => CATALOG_ONLINE_REPOSITORY_RE.test(repo.trim()));
   }
   return null;
 }
@@ -6025,6 +6307,7 @@ export function normalizeCatalogItemResponse(
     films,
     dgsNumbers,
     filmNumbers,
+    repositories,
   });
 
   return {
@@ -6139,6 +6422,7 @@ export function normalizeCatalogResponse(
         films,
         dgsNumbers,
         filmNumbers,
+        repositories,
       });
       const author = extractCatalogAuthor(metadata, title);
       const place = extractCatalogPlace(metadata);
@@ -6208,6 +6492,7 @@ export function normalizeCatalogResponse(
       films,
       dgsNumbers,
       filmNumbers,
+      repositories,
     });
     return {
       id: parsedId.id,

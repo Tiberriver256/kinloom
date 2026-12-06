@@ -176,8 +176,8 @@ export interface StartBridgeServerOptions {
 
 export interface EnsureBridgeRunningOptions {
   readonly env: NodeJS.ProcessEnv;
-  readonly familySearchEnv: FamilySearchEnv;
-  readonly cdpTarget: string;
+  readonly familySearchEnv?: FamilySearchEnv | undefined;
+  readonly cdpTarget?: string | undefined;
   readonly idleTimeoutMs?: number | undefined;
   readonly readyTimeoutMs?: number | undefined;
   readonly pingTimeoutMs?: number | undefined;
@@ -1028,7 +1028,9 @@ export const defaultSpawnBridgeDaemon: BridgeDaemonSpawner = (options): BridgeSp
 };
 
 export async function ensureBridgeRunning(options: EnsureBridgeRunningOptions): Promise<HeadedBrowserHandle> {
-  const { env, familySearchEnv, cdpTarget } = options;
+  const { env } = options;
+  const familySearchEnv: FamilySearchEnv = options.familySearchEnv ?? 'production';
+  const cdpTarget = options.cdpTarget?.trim() || 'auto';
   const platform = options.platform ?? process.platform;
   const idleTimeoutMs = resolveBridgeIdleTimeoutMs(env, options.idleTimeoutMs);
   const readyTimeoutMs = resolveBridgeStartTimeoutMs(env, options.readyTimeoutMs);

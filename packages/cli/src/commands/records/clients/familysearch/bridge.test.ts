@@ -9,6 +9,7 @@ import {
   BRIDGE_TRANSIENT_BASE_DELAY_MS,
   BRIDGE_TRANSIENT_MAX_DELAY_MS,
   BRIDGE_TRANSIENT_MAX_RETRIES,
+  type BridgeDaemonSpawner,
   type BridgeServerHandle,
   buildBridgeSpawnArgs,
   callBridgeRpc,
@@ -2189,5 +2190,57 @@ describe('FamilySearch dossier subcommand', () => {
     });
     expect(fs.existsSync(missingOut)).toBe(false);
     expect(attempts.get('https://www.familysearch.org/das/v2/dgs%3A001122334.001122334_00004')).toBe(1);
+  });
+
+  it('normalizes missing or blank cdpTarget to auto in ensureBridgeRunning so a live auto bridge is reused instead of stopped', async () => {
+    const configDir = makeTempDir();
+    const env: NodeJS.ProcessEnv = { KINLOOM_FAMILYSEARCH_CONFIG_DIR: configDir };
+    const browser = createFakeBridgeBrowser();
+
+    const server = await startFamilySearchBridgeServer({
+      env,
+      familySearchEnv: 'production',
+      cdpTarget: 'auto',
+      resolvedCdpUrl: 'ws://127.0.0.1:9222/devtools/browser/poka-yoke',
+      idleTimeoutMs: 5_000,
+      registerSignalHandlers: false,
+      browserFactory: browser.factory,
+    });
+    activeServers.push(server);
+
+    let spawnCalls = 0;
+    const spawner: BridgeDaemonSpawner = () => {
+      spawnCalls += 1;
+      return { pid: 999999, exited: Promise.resolve(1) };
+    };
+
+    const blankHandle = await ensureBridgeRunning({
+      env,
+      familySearchEnv: 'production',
+      cdpTarget: '',
+      spawnDaemon: spawner,
+    });
+    const whitespaceHandle = await ensureBridgeRunning({
+      env,
+      familySearchEnv: 'production',
+      cdpTarget: '   ',
+      spawnDaemon: spawner,
+    });
+    const omittedHandle = await ensureBridgeRunning({
+      env,
+      spawnDaemon: spawner,
+    });
+
+    expect(blankHandle.cdpUrl).toBe('auto');
+    expect(whitespaceHandle.cdpUrl).toBe('auto');
+    expect(omittedHandle.cdpUrl).toBe('auto');
+    expect(spawnCalls).toBe(0);
+
+    const alive = await pingBridge(server.metadata, 2_000);
+    expect(alive).toMatchObject({
+      pid: process.pid,
+      env: 'production',
+      cdp_target: 'auto',
+    });
   });
 });
