@@ -732,9 +732,15 @@ export function buildCatalogRequestUrl(params: FsCatalogParams, env: FamilySearc
       srlimit: String(params.limit),
       format: 'json',
     });
+    if (params.offset !== undefined && params.offset > 0) {
+      qs.set('sroffset', String(params.offset));
+    }
     return `${webOrigin}/en/wiki/api.php?${qs.toString()}`;
   }
   const qs = new URLSearchParams({ count: String(params.limit) });
+  if (params.offset !== undefined && params.offset > 0) {
+    qs.set('offset', String(params.offset));
+  }
   const queryExpr = buildCatalogSearchQuery(params);
   if (queryExpr) {
     qs.set('query', queryExpr);

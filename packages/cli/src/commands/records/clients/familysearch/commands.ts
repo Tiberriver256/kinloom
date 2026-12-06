@@ -475,7 +475,7 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     kind: 'string',
     flags: ['--birth-year'],
     metavar: 'YYYY[-YYYY]',
-    help: '4-digit birth year or year range (for example, 1890 or 1880-1900; ranks matching records).',
+    help: '4-digit birth year or year range (for example, 1890 or 1880-1900; sends q.birthLikeDate.from/to plus q.birthLikeDate.require=on on records search; add --exact or --exact-year for .exact=on).',
   },
   {
     key: 'deathPlace',
@@ -489,7 +489,7 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     kind: 'string',
     flags: ['--death-year'],
     metavar: 'YYYY[-YYYY]',
-    help: '4-digit death year or year range (for example, 1954 or 1950-1960; ranks matching records).',
+    help: '4-digit death year or year range (for example, 1954 or 1950-1960; sends q.deathLikeDate.from/to plus q.deathLikeDate.require=on on records search; add --exact or --exact-year for .exact=on).',
   },
   {
     key: 'fatherGiven',
@@ -683,6 +683,15 @@ const CATALOG_OPTIONS: readonly OptionSpec[] = [
     default: 10,
     metavar: 'N',
     help: 'Maximum catalog/wiki entries to return (1..100, default: 10).',
+  },
+  {
+    key: 'offset',
+    kind: 'integer',
+    flags: ['--offset'],
+    min: 0,
+    max: 10_000,
+    metavar: 'N',
+    help: 'Result offset for pagination (default: 0; sends offset on Catalog v2 and sroffset on --wiki).',
   },
   MODE_OPTION,
   CDP_URL_OPTION,
@@ -2467,7 +2476,7 @@ export async function runFilmSubcommand(
             '  NOT_FOUND: HTTP 404/410 (DGS film or image not found or not digitized online) or --start past total_images.',
             '  IMAGE_UNAVAILABLE: empty DAS manifest, 0 digitized frames, or non-standard DAS error payload.',
             'Frame-level restriction notice:',
-            '  When the DAS manifest returns HTTP 200 with viewable image templates/streams or explicit unrestricted permissions (such as ThemisPrmAnyone) and no restriction flags, film sets restricted: false on the film and unrestricted frames. When frames carry restricted accessControl, authorized=false, restricted=true, permission restrictions, or rights flags, film sets restricted: true and populates warnings[] because raw DGS frame downloads may still fail with IMAGE_RESTRICTED (HTTP 403). When access metadata is absent, restricted is null.',
+            '  When the DAS manifest returns explicit unrestricted permission or access-control metadata (such as ThemisPrmAnyone, authorized=true, or restricted=false) and no restriction flags, film sets restricted: false on the film and unrestricted frames. When frames carry restricted accessControl, authorized=false, restricted=true, permission restrictions, or rights flags, film sets restricted: true and populates warnings[] because raw DGS frame downloads may still fail with IMAGE_RESTRICTED (HTTP 403). When only image templates or stream links exist without explicit authorization metadata, restricted remains null.',
             '  Catalog available_online: true or digital_film_rights "UNREST" indicates online digitization in FamilySearch Catalog and can still require FamilySearch Center, affiliate library, or partner authorization on raw DAS frames.',
             'JSON output shape (--json):',
             '  { ok: true, dgs_number, film_apid, total_images, start, limit, returned, truncated, restricted, warnings, current_image_number, current_image_ark, prev_image_ark, next_image_ark, prev_frame, next_frame, waypoint_image_index, waypoint_image_count, frames: [{ image_number, name, apid, locator, ark, viewer_url, restricted }], url, transport }',
@@ -2522,7 +2531,7 @@ export async function runSearchSubcommand(
             '  --exact-place requires matching the exact indexed locality string in FamilySearch (for example, "Springfield Township" vs "Springfield" can return 0 hits under --exact-place); omit --exact-place when township or county wording varies.',
             '  --given (--given-name) without --exact can match single-letter middle initials in noisy collections; combine with --exact-relatives or filter returned hits client-side when needed.',
             '  --event-type (--record-type) filters --scope records by f.recordType (Birth, Marriage, Death, Census, Migration, Military, Probate, or Other; also accepts numeric codes 0-7 and aliases like Immigration, Burial, or Obituary).',
-            '  --event-year sends q.anyDate.from/to (or q.residenceLikeDate for --event-type Census, q.marriageLikeDate for Marriage, q.birthLikeDate for Birth when --birth-year is unset, and q.deathLikeDate for Death when --death-year is unset) with .require=on on records search; add --exact or --exact-year for strict exact-year filtering.',
+            '  --event-year sends q.anyDate.from/to (or q.residenceLikeDate for --event-type Census, q.marriageLikeDate for Marriage, q.birthLikeDate for Birth when --birth-year is unset, and q.deathLikeDate for Death when --death-year is unset) with .require=on on records search; --birth-year and --death-year likewise send q.birthLikeDate.require=on and q.deathLikeDate.require=on on records search. Add --exact or --exact-year for strict exact-year filtering.',
             '  --place (--event-place) sends q.anyPlace (or q.residenceLikePlace for --event-type Census when --residence-place is unset, q.marriageLikePlace for Marriage, q.birthLikePlace for Birth when --birth-place is unset, and q.deathLikePlace for Death when --death-place is unset) with .require=on on records search; add --exact or --exact-place for .exact=on.',
             '  --father-given (--father-given-name), --father-surname, --mother-given (--mother-given-name), --mother-surname, --spouse-given (--spouse-given-name), and --spouse-surname map to q.fatherGivenName, q.fatherSurname, q.motherGivenName, q.motherSurname, q.spouseGivenName, and q.spouseSurname.',
             '  --collection (f.collectionId in web_url, q.collectionId on API) and --country (f.recordCountry) hard-filter the corpus; inspect hit.collection_title to verify the matched collection. Partner-restricted collections may limit search hits even when direct record <ARK> lookup succeeds.',
@@ -2530,7 +2539,7 @@ export async function runSearchSubcommand(
             '  --film-number and --dgs both map to q.filmNumber with q.filmNumber.require=on on records search (hr/v2/personas accepts both legacy FHL microfilm numbers and 9-digit DGS numbers on q.filmNumber and rejects q.digitalFilmNumber). --dgs normalizes 1-to-9-digit values with leading zeros. When combined with relative name filters (--father-*, --mother-*, --spouse-*) without --exact-relatives, FamilySearch ranks rather than hard-filters relative names on the reel and warnings[] emits a reminder.',
             '  Free-text --query is not supported alongside structured name fields on --scope records.',
             'JSON output shape (--json):',
-            '  Returns hits[] (unlike catalog, which returns items[]): { ok: true, scope, query_summary, total, hits: [{ id, pid, living, title, citation, score, confidence, name, lifespan, parents, spouses, birth, death, birth_date, birth_place, death_date, death_place, event_type, event_date, event_place, collection_id, collection_title, ark, image_ark, url, snippet }], warnings, web_url, transport }',
+            '  Returns hits[] (unlike catalog, which returns items[]): { ok: true, scope, query_summary, total, returned, hits: [{ id, pid, living, title, citation, score, confidence, name, lifespan, parents, spouses, birth, death, birth_date, birth_place, death_date, death_place, event_type, event_date, event_place, collection_id, collection_title, ark, image_ark, url, snippet }], warnings, web_url, transport }',
           ],
         })
       ),
@@ -2879,6 +2888,7 @@ function formatCatalogDetailLines(result: FsCatalogDetailResult): string[] {
   if (result.available_online !== null) {
     lines.push(`Available online: ${result.available_online ? 'yes' : 'no'}`);
   }
+  if (result.online_urls.length > 0) lines.push(`Online URLs: ${result.online_urls.join(', ')}`);
   if (result.dgs_numbers.length > 0) lines.push(`DGS numbers: ${result.dgs_numbers.join(', ')}`);
   if (result.film_numbers.length > 0) lines.push(`Film numbers: ${result.film_numbers.join(', ')}`);
   if (result.repositories.length > 0) lines.push(`Repositories: ${result.repositories.join('; ')}`);
@@ -2912,20 +2922,22 @@ export async function runCatalogSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch catalog [--id ID_OR_URL] [--query|--keyword TEXT] [--title TITLE] [--subject SUBJECT] [--place PLACE] [--surname NAME] [--author NAME] [--wiki] [--limit N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+            'kinloom familysearch catalog [--id ID_OR_URL] [--query|--keyword TEXT] [--title TITLE] [--subject SUBJECT] [--place PLACE] [--surname NAME] [--author NAME] [--wiki] [--limit N] [--offset N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
           summary:
             'Search the FamilySearch Catalog or Research Wiki (--wiki), or inspect one catalog item by --id.',
           options: CATALOG_OPTIONS,
           notes: [
-            'Query, title, subject, and online-availability notes:',
+            'Query, title, subject, pagination, and online-availability notes:',
             '  --title filters Catalog v2 by title (+title:"...", for example, --place "Sangamon, Illinois" --title "History") and handles leading English articles such as "The ..." without zero-hit keyword tokenization.',
             '  --subject filters Catalog v2 by subject heading (+subject:"...", for example, --place "Sangamon, Illinois" --subject "Land and property") and can be combined with --title and --query / --keyword (+keywords:"...").',
+            '  --offset <N> paginates Catalog v2 (offset=<N>) and Research Wiki (--wiki, sroffset=<N>) search results.',
             '  Catalog v2 tokenizes leading English articles (The, A, An) in --query as required keywords and does not stem singular keywords (for example, "will" vs "wills" or "obituary" vs "obituaries"); 0-hit searches emit retry hints in warnings[].',
             '  Catalog search resolves available_online from explicit availability fields, film/DGS metadata, or repositoryCalls ("Online" -> true; physical repositories without "Online" -> false; absent -> null).',
+            '  Catalog --id exposes online_urls[] extracted from digital-book RSLINK/note links and URL metadata, and never downgrades a film note with a valid DGS number to available_online: false without an explicit film-level offline/microfilm-only marker (conflicting item-level "N" + DGS resolves to null).',
             '  Catalog available_online: true or digital_film_rights "UNREST" indicates online digitization in FamilySearch Catalog and can still require FamilySearch Center, affiliate library, or partner authorization when downloading raw DAS frames.',
             'JSON output shapes (--json):',
-            '  Search mode (default or --wiki; returns items[], unlike search which returns hits[]): { ok: true, mode, query_summary, total, returned, total_is_corpus_estimate, items: [{ id, kind, title, author, place, url, summary, available_online, repositories, dgs_numbers, film_numbers, score }], warnings, web_url, transport }',
-            '  Detail mode (--id <ID>): { ok: true, mode: "catalog_item", id, title, author, format, inclusive_dates, available_online, subjects, notes, repositories, dgs_numbers, film_numbers, films: [{ dgs_number, film_number, note, items, volume, inclusive_dates, digital_film_rights, available_online, location }], url, transport }',
+            '  Search mode (default or --wiki; returns items[], unlike search which returns hits[]): { ok: true, mode, query_summary, total, offset, returned, total_is_corpus_estimate, items: [{ id, kind, title, author, place, url, summary, available_online, repositories, dgs_numbers, film_numbers, score }], warnings, web_url, transport }',
+            '  Detail mode (--id <ID>): { ok: true, mode: "catalog_item", id, title, author, format, inclusive_dates, available_online, online_urls, subjects, notes, repositories, dgs_numbers, film_numbers, films: [{ dgs_number, film_number, note, items, volume, inclusive_dates, digital_film_rights, available_online, location }], url, transport }',
           ],
         })
       ),
@@ -2943,6 +2955,7 @@ export async function runCatalogSubcommand(
   }
   const catalogIdRaw = getStringOption(parsed, 'id')?.trim() || undefined;
   const wiki = getBooleanOption(parsed, 'wiki');
+  const offset = getNumberOption(parsed, 'offset');
   const mode = (getStringOption(parsed, 'mode') ?? 'auto') as FamilySearchResolveMode;
   const cdpUrl = getStringOption(parsed, 'cdpUrl');
   const asJson = getBooleanOption(parsed, 'asJson');
@@ -2955,6 +2968,9 @@ export async function runCatalogSubcommand(
   if (catalogIdRaw !== undefined) {
     if (wiki) {
       throw new CliValidationError('Cannot combine --id with --wiki.');
+    }
+    if (offset !== undefined) {
+      throw new CliValidationError('Cannot combine --id with --offset.');
     }
     const safeId = parseCatalogIdTarget(catalogIdRaw);
     let detail: FsCatalogDetailResult;
@@ -2993,6 +3009,7 @@ export async function runCatalogSubcommand(
     surname: getStringOption(parsed, 'surname')?.trim() || undefined,
     author: getStringOption(parsed, 'author')?.trim() || undefined,
     wiki,
+    offset,
     limit: getNumberOption(parsed, 'limit') as number,
   };
 
@@ -3029,10 +3046,11 @@ export async function runCatalogSubcommand(
     return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, result) };
   }
 
+  const offsetSuffix = result.offset > 0 ? `, offset ${result.offset}` : '';
   const lines: string[] = [
     result.total_is_corpus_estimate
-      ? `FamilySearch ${result.mode}: showing ${result.returned} relevance-ranked result(s) (corpus total: ${result.total})`
-      : `FamilySearch ${result.mode}: ${result.total} result(s) (showing ${result.items.length})`,
+      ? `FamilySearch ${result.mode}: showing ${result.returned} relevance-ranked result(s) (corpus total: ${result.total}${offsetSuffix})`
+      : `FamilySearch ${result.mode}: ${result.total} result(s) (showing ${result.items.length}${offsetSuffix})`,
   ];
   for (const warning of result.warnings) {
     lines.push(`Warning: ${warning}`);

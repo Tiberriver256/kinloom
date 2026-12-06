@@ -426,6 +426,7 @@ export interface FsSearchResult {
   readonly scope: FamilySearchSearchScope;
   readonly query_summary: string;
   readonly total: number;
+  readonly returned: number;
   readonly hits: readonly FsSearchHit[];
   readonly warnings: readonly string[];
   readonly web_url: string;
@@ -550,6 +551,7 @@ export interface FsCatalogParams {
   readonly surname?: string | undefined;
   readonly author?: string | undefined;
   readonly wiki: boolean;
+  readonly offset?: number | undefined;
   readonly limit: number;
 }
 
@@ -589,6 +591,7 @@ export interface FsCatalogDetailResult {
   readonly format: string | null;
   readonly inclusive_dates: string | null;
   readonly available_online: boolean | null;
+  readonly online_urls: readonly string[];
   readonly subjects: readonly string[];
   readonly notes: readonly string[];
   readonly repositories: readonly string[];
@@ -604,6 +607,7 @@ export interface FsCatalogResult {
   readonly mode: 'catalog' | 'wiki';
   readonly query_summary: string;
   readonly total: number;
+  readonly offset: number;
   readonly returned: number;
   readonly total_is_corpus_estimate: boolean;
   readonly items: readonly FsCatalogItem[];

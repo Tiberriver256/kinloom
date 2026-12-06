@@ -936,27 +936,6 @@ export function parseDasParentsResponse(payload: unknown): DasParentDgsInfo | nu
   };
 }
 
-const DAS_VIEWABLE_TEMPLATE_NAME_RE = /^(?:external-)?(?:das|dz)-image$/i;
-const DAS_VIEWABLE_STREAM_REL_RE = /^stream-(?:image|zip)-/i;
-
-function hasDasViewableImageSignals(root: Record<string, unknown>): boolean {
-  for (const tpl of readRecordArray(root['templates'])) {
-    const name = readNonEmptyString(tpl['name']);
-    const templateUrl = readNonEmptyString(tpl['template']);
-    if (name && templateUrl && DAS_VIEWABLE_TEMPLATE_NAME_RE.test(name) && /^https:\/\//i.test(templateUrl)) {
-      return true;
-    }
-  }
-  for (const linkItem of readRecordArray(root['link'])) {
-    const rel = readNonEmptyString(linkItem['rel']);
-    const href = readNonEmptyString(linkItem['href']);
-    if (rel && href && DAS_VIEWABLE_STREAM_REL_RE.test(rel) && /^https:\/\//i.test(href)) {
-      return true;
-    }
-  }
-  return false;
-}
-
 export function parseDasFilmNodeResponse(payload: unknown, fallbackDgs: string): DasFilmNodeInfo {
   const root = readRecord(payload);
   const name = root ? readNonEmptyString(root['name']) : null;
@@ -965,13 +944,7 @@ export function parseDasFilmNodeResponse(payload: unknown, fallbackDgs: string):
   const dgsNumber = normalizeDgsNumber(name && /^\d{1,12}$/.test(name) ? name : fallbackDgs);
   const accessStatus = parseDasAccessControlStatus(payload, `DGS film ${dgsNumber}`);
   const restricted =
-    accessStatus.state === 'restricted'
-      ? true
-      : accessStatus.state === 'unrestricted'
-        ? false
-        : root && hasDasViewableImageSignals(root)
-          ? false
-          : null;
+    accessStatus.state === 'restricted' ? true : accessStatus.state === 'unrestricted' ? false : null;
   return {
     dgs_number: dgsNumber,
     film_apid: filmApid,
@@ -1396,7 +1369,21 @@ function parseDasAccessControlStatus(payload: unknown, label: string): DasAccess
     }
   }
 
-  const rawPermission = readNonEmptyString(root['permission']) ?? readNonEmptyString(root['permissions']);
+  const readPermissionField = (value: unknown): string | null => {
+    const direct = readNonEmptyString(value);
+    if (direct) {
+      return direct;
+    }
+    if (Array.isArray(value)) {
+      const joined = value
+        .map((entry) => readNonEmptyString(entry))
+        .filter((entry): entry is string => entry !== null)
+        .join(':');
+      return joined || null;
+    }
+    return null;
+  };
+  const rawPermission = readPermissionField(root['permission']) ?? readPermissionField(root['permissions']);
   if (rawPermission) {
     const permClassified = classifyDasPermissionString(rawPermission, label);
     if (permClassified) {
@@ -1530,7 +1517,21 @@ export function classifyDasErrorPayload(payload: unknown, label: string): DasErr
     };
   }
 
-  const rawPermission = readNonEmptyString(root['permission']) ?? readNonEmptyString(root['permissions']);
+  const readPermissionField = (value: unknown): string | null => {
+    const direct = readNonEmptyString(value);
+    if (direct) {
+      return direct;
+    }
+    if (Array.isArray(value)) {
+      const joined = value
+        .map((entry) => readNonEmptyString(entry))
+        .filter((entry): entry is string => entry !== null)
+        .join(':');
+      return joined || null;
+    }
+    return null;
+  };
+  const rawPermission = readPermissionField(root['permission']) ?? readPermissionField(root['permissions']);
   if (rawPermission) {
     const permClassification = classifyDasPermissionString(rawPermission, label);
     if (permClassification) {
@@ -2363,9 +2364,9 @@ export function buildSearchQueryParams(params: FsSearchParams): URLSearchParams 
   appendYearRangeParams(qs, `q.${eventYearField}`, params.eventYear, yearExact, isRecords);
   setSearchFilterParam(qs, 'q.residenceLikePlace', params.residencePlace, placeExact);
   setSearchFilterParam(qs, 'q.birthLikePlace', params.birthPlace, placeExact);
-  appendYearRangeParams(qs, 'q.birthLikeDate', params.birthYear, yearExact);
+  appendYearRangeParams(qs, 'q.birthLikeDate', params.birthYear, yearExact, isRecords);
   setSearchFilterParam(qs, 'q.deathLikePlace', params.deathPlace, placeExact);
-  appendYearRangeParams(qs, 'q.deathLikeDate', params.deathYear, yearExact);
+  appendYearRangeParams(qs, 'q.deathLikeDate', params.deathYear, yearExact, isRecords);
   setSearchFilterParam(qs, 'q.fatherGivenName', params.fatherGiven, parentExact, parentRequire);
   setSearchFilterParam(qs, 'q.fatherSurname', params.fatherSurname, parentExact, parentRequire);
   setSearchFilterParam(qs, 'q.motherGivenName', params.motherGiven, parentExact, parentRequire);
@@ -2517,9 +2518,9 @@ export function buildSearchWebUrl(env: FamilySearchEnv, params: FsSearchParams):
   appendYearRangeParams(qs, `q.${eventYearField}`, params.eventYear, yearExact, isRecords);
   setSearchFilterParam(qs, 'q.residenceLikePlace', params.residencePlace, placeExact);
   setSearchFilterParam(qs, 'q.birthLikePlace', params.birthPlace, placeExact);
-  appendYearRangeParams(qs, 'q.birthLikeDate', params.birthYear, yearExact);
+  appendYearRangeParams(qs, 'q.birthLikeDate', params.birthYear, yearExact, isRecords);
   setSearchFilterParam(qs, 'q.deathLikePlace', params.deathPlace, placeExact);
-  appendYearRangeParams(qs, 'q.deathLikeDate', params.deathYear, yearExact);
+  appendYearRangeParams(qs, 'q.deathLikeDate', params.deathYear, yearExact, isRecords);
   setSearchFilterParam(qs, 'q.fatherGivenName', params.fatherGiven, parentExact, parentRequire);
   setSearchFilterParam(qs, 'q.fatherSurname', params.fatherSurname, parentExact, parentRequire);
   setSearchFilterParam(qs, 'q.motherGivenName', params.motherGiven, parentExact, parentRequire);
@@ -2610,6 +2611,7 @@ export function buildCatalogWebUrl(env: FamilySearchEnv, params: FsCatalogParams
   if (params.place?.trim()) qs.set('place', params.place.trim());
   if (params.surname?.trim()) qs.set('surname', params.surname.trim());
   if (params.author?.trim()) qs.set('author', params.author.trim());
+  if (params.offset !== undefined && params.offset > 0) qs.set('offset', String(params.offset));
   return `${webOrigin}/search/catalog/results?${qs.toString()}`;
 }
 
@@ -4906,6 +4908,7 @@ export function normalizeSearchResponse(
     scope: params.scope,
     query_summary: buildGedcomXSearchQuery(params),
     total,
+    returned: hits.length,
     hits,
     warnings: collectSearchWarnings(params),
     web_url: buildSearchWebUrl(env, params),
@@ -6276,6 +6279,122 @@ function parseCatalogContainersAvailability(containers: readonly Record<string, 
 }
 
 const CATALOG_ONLINE_REPOSITORY_RE = /^(?:online|available\s+online|digital(?:\s+library|\s+images?)?)$/i;
+const CATALOG_ONLINE_URL_KEYS = [
+  'online_urls',
+  'onlineUrls',
+  'digital_urls',
+  'digitalUrls',
+  'electronic_location',
+  'electronicLocation',
+  'links',
+  'url',
+] as const;
+const HTML_HREF_RE = /href\s*=\s*(?:"([^"]+)"|'([^']+)')/gi;
+const BARE_HTTP_URL_RE = /https?:\/\/[^\s<>"']+/gi;
+
+function normalizeCatalogOnlineUrl(raw: string): string | null {
+  const decoded = raw
+    .trim()
+    .replaceAll('&amp;', '&')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&#39;', "'")
+    .replaceAll('&apos;', "'")
+    .replace(/[),.;:]+$/g, '');
+  if (!decoded) {
+    return null;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(decoded);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return null;
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (parsed.protocol === 'http:' && (host === 'familysearch.org' || host.endsWith('.familysearch.org'))) {
+    parsed.protocol = 'https:';
+  }
+  return parsed.toString();
+}
+
+function collectUrlsFromCatalogText(raw: string, out: string[]): void {
+  for (const match of raw.matchAll(HTML_HREF_RE)) {
+    const candidate = match[1] ?? match[2];
+    if (candidate) {
+      pushUnique(out, normalizeCatalogOnlineUrl(candidate));
+    }
+  }
+  const stripped = stripHtmlTags(raw);
+  for (const match of stripped.matchAll(BARE_HTTP_URL_RE)) {
+    pushUnique(out, normalizeCatalogOnlineUrl(match[0]));
+  }
+}
+
+function collectUrlsFromCatalogValue(value: unknown, out: string[], depth: number): void {
+  if (depth > 2) {
+    return;
+  }
+  if (typeof value === 'string') {
+    collectUrlsFromCatalogText(value, out);
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      collectUrlsFromCatalogValue(item, out, depth + 1);
+    }
+    return;
+  }
+  const rec = readRecord(value);
+  if (!rec) {
+    return;
+  }
+  let matchedDirect = false;
+  for (const key of ['href', 'url', 'uri', 'text', 'note_link']) {
+    if (rec[key] !== undefined) {
+      matchedDirect = true;
+      collectUrlsFromCatalogValue(rec[key], out, depth + 1);
+    }
+  }
+  if (!matchedDirect) {
+    for (const nested of Object.values(rec)) {
+      collectUrlsFromCatalogValue(nested, out, depth + 1);
+    }
+  }
+}
+
+export function extractCatalogOnlineUrls(source: Record<string, unknown>): string[] {
+  const urls: string[] = [];
+  for (const key of CATALOG_ONLINE_URL_KEYS) {
+    if (source[key] !== undefined) {
+      collectUrlsFromCatalogValue(source[key], urls, 0);
+    }
+  }
+  for (const rawNote of [...asRecordList(source['note']), ...asRecordList(source['notes'])]) {
+    collectUrlsFromCatalogValue(rawNote, urls, 0);
+  }
+  return urls;
+}
+
+export function resolveFilmNoteOnlineAvailability(options: {
+  readonly filmExplicit: boolean | null;
+  readonly itemExplicitAvailableOnline: boolean | null;
+  readonly dgsNumber: string | null;
+  readonly filmNumber: string | null;
+}): boolean | null {
+  const { filmExplicit, itemExplicitAvailableOnline, dgsNumber, filmNumber } = options;
+  if (filmExplicit !== null) {
+    return filmExplicit;
+  }
+  if (dgsNumber !== null) {
+    return itemExplicitAvailableOnline === false ? null : true;
+  }
+  if (filmNumber !== null) {
+    return false;
+  }
+  return itemExplicitAvailableOnline;
+}
 
 function resolveCatalogOnlineAvailability(options: {
   readonly explicitAvailableOnline: boolean | null;
@@ -6283,17 +6402,36 @@ function resolveCatalogOnlineAvailability(options: {
   readonly films: readonly FsCatalogFilmNote[];
   readonly dgsNumbers: readonly string[];
   readonly filmNumbers: readonly string[];
+  readonly onlineUrls?: readonly string[] | undefined;
   readonly repositories?: readonly string[] | undefined;
 }): boolean | null {
-  const { explicitAvailableOnline, hasExplicitOnlineFilm, films, dgsNumbers, filmNumbers, repositories } =
-    options;
+  const {
+    explicitAvailableOnline,
+    hasExplicitOnlineFilm,
+    films,
+    dgsNumbers,
+    filmNumbers,
+    onlineUrls,
+    repositories,
+  } = options;
   if (explicitAvailableOnline === true || hasExplicitOnlineFilm) {
     return true;
   }
   if (explicitAvailableOnline === false) {
+    const hasUncertainDigitizedFilm =
+      dgsNumbers.length > 0 &&
+      (films.length === 0 ||
+        films.some((film) => film.dgs_number !== null && film.available_online !== false));
+    if (hasUncertainDigitizedFilm || (onlineUrls && onlineUrls.length > 0)) {
+      return null;
+    }
     return false;
   }
-  if (films.some((film) => film.available_online === true) || (films.length === 0 && dgsNumbers.length > 0)) {
+  if (
+    (onlineUrls && onlineUrls.length > 0) ||
+    films.some((film) => film.available_online === true) ||
+    (films.length === 0 && dgsNumbers.length > 0)
+  ) {
     return true;
   }
   if (
@@ -6365,16 +6503,12 @@ function extractCatalogFilmNotes(
     if (filmExplicit === true) {
       hasExplicitOnlineFilm = true;
     }
-    const filmAvailableOnline =
-      filmExplicit !== null
-        ? filmExplicit
-        : itemExplicitAvailableOnline === false
-          ? false
-          : dgsNumber !== null
-            ? true
-            : filmNumber !== null
-              ? false
-              : itemExplicitAvailableOnline;
+    const filmAvailableOnline = resolveFilmNoteOnlineAvailability({
+      filmExplicit,
+      itemExplicitAvailableOnline,
+      dgsNumber,
+      filmNumber,
+    });
 
     pushUnique(dgsNumbers, dgsNumber);
     pushUnique(filmNumbers, filmNumber);
@@ -6486,6 +6620,8 @@ export function normalizeCatalogItemResponse(
     pushUnique(repositories, loc);
   }
 
+  const onlineUrls = extractCatalogOnlineUrls(source);
+
   const itemExplicitAvailableOnline = parseCatalogContainersAvailability([source]);
 
   const { dgsNumbers, filmNumbers, films, hasExplicitOnlineFilm } = extractCatalogFilmNotes(
@@ -6502,6 +6638,7 @@ export function normalizeCatalogItemResponse(
     films,
     dgsNumbers,
     filmNumbers,
+    onlineUrls,
     repositories,
   });
 
@@ -6514,6 +6651,7 @@ export function normalizeCatalogItemResponse(
     format: readNonEmptyString(source['format']),
     inclusive_dates: readNonEmptyString(source['inclusive_dates']),
     available_online: availableOnline,
+    online_urls: onlineUrls,
     subjects,
     notes,
     repositories,
@@ -6579,6 +6717,7 @@ export function normalizeCatalogResponse(
       mode: 'wiki',
       query_summary: querySummary,
       total,
+      offset: params.offset ?? 0,
       returned: items.length,
       total_is_corpus_estimate: false,
       items,
@@ -6665,6 +6804,7 @@ export function normalizeCatalogResponse(
       mode: 'catalog',
       query_summary: querySummary,
       total,
+      offset: params.offset ?? 0,
       returned: pagedItems.length,
       total_is_corpus_estimate: totalIsCorpusEstimate,
       items: pagedItems,
@@ -6732,6 +6872,7 @@ export function normalizeCatalogResponse(
     mode: 'catalog',
     query_summary: querySummary,
     total,
+    offset: params.offset ?? 0,
     returned: pagedFallback.length,
     total_is_corpus_estimate: false,
     items: pagedFallback,

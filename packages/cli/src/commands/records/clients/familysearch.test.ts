@@ -45,6 +45,7 @@ import {
   detectFamilySearchLoginRedirect,
   extractAccessControlRestriction,
   extractArtifactUrlFromMemoryPayload,
+  extractCatalogOnlineUrls,
   extractCollectionId,
   extractDasFrameIdentityFromName,
   extractDasFrameIdentityFromNode,
@@ -107,6 +108,7 @@ import {
   resolveDasNodeDownload,
   resolveDownloadTargetWithImage,
   resolveFamilySearchEnv,
+  resolveFilmNoteOnlineAvailability,
   resolveRecordImageDownload,
   resolveSearchFilmFilters,
   runFamilySearchCommand,
@@ -12997,6 +12999,7 @@ describe('Between-Wave Pass #11: HTTP 429 backoff/RATE_LIMITED, search image_ark
       format: 'Book, Microfilm 35mm',
       inclusive_dates: '1880',
       available_online: true,
+      online_urls: ['https://www.familysearch.org/library/books/1'],
       subjects: ['United States, Illinois, Sangamon - Census - 1880'],
       notes: ['Includes surname index.', 'View digital'],
       repositories: ['FamilySearch Library'],
@@ -13043,7 +13046,8 @@ describe('Between-Wave Pass #11: HTTP 429 backoff/RATE_LIMITED, search image_ark
       },
     };
     const multiDetail = normalizeCatalogItemResponse(multiFilmPayload, '233154', 'production', 'oauth');
-    expect(multiDetail.available_online).toBe(false);
+    expect(multiDetail.available_online).toBeNull();
+    expect(multiDetail.online_urls).toEqual([]);
     expect(multiDetail.dgs_numbers).toEqual(['009066406', '009066407']);
     expect(multiDetail.film_numbers).toEqual(['11316', '11317']);
     expect(multiDetail.films).toHaveLength(3);
@@ -19004,7 +19008,7 @@ describe('Between-Wave Pass #23: catalog --id available_online, film failure cla
       'browser'
     );
     expect(mixedItem.available_online).toBe(true);
-    expect(mixedItem.films.map((film) => film.available_online)).toEqual([true, false, false]);
+    expect(mixedItem.films.map((film) => film.available_online)).toEqual([true, null, false]);
 
     // Top-level boolean available_online: true with mixed digitized + microfilm-only film entries + note-only entry
     const topBoolItem = normalizeCatalogItemResponse(
@@ -21366,8 +21370,8 @@ describe('Between-Wave Pass #27 fixes (Census q.residenceLikeDate, catalog --tit
     expect(wikiZeroHit.warnings).toEqual([]);
   });
 
-  it('reports explicit restricted: false on open DAS manifests with viewable templates, stream links, or ThemisPrmAnyone while keeping restricted frames flagged', async () => {
-    const openTemplateNode = parseDasFilmNodeResponse(
+  it('reports explicit restricted: false only on explicit unrestricted DAS permission metadata while keeping templates-only manifests null and restricted frames flagged', async () => {
+    const templatesOnlyNode = parseDasFilmNodeResponse(
       {
         name: '001122555',
         apid: 'TH-1951-25166-11905-68',
@@ -21382,14 +21386,14 @@ describe('Between-Wave Pass #27 fixes (Census q.residenceLikeDate, catalog --tit
       },
       '001122555'
     );
-    expect(openTemplateNode).toEqual({
+    expect(templatesOnlyNode).toEqual({
       dgs_number: '001122555',
       film_apid: 'TH-1951-25166-11905-68',
       total_images: 829,
-      restricted: false,
+      restricted: null,
     });
 
-    const openStreamLinkNode = parseDasFilmNodeResponse(
+    const streamLinkOnlyNode = parseDasFilmNodeResponse(
       {
         name: '001122556',
         apid: 'TH-1951-25166-11905-69',
@@ -21404,7 +21408,7 @@ describe('Between-Wave Pass #27 fixes (Census q.residenceLikeDate, catalog --tit
       },
       '001122556'
     );
-    expect(openStreamLinkNode.restricted).toBe(false);
+    expect(streamLinkOnlyNode.restricted).toBeNull();
 
     const openPermissionNode = parseDasFilmNodeResponse(
       {
@@ -21431,13 +21435,13 @@ describe('Between-Wave Pass #27 fixes (Census q.residenceLikeDate, catalog --tit
     const inheritedOpenFrames = parseDasFilmChildrenResponse(
       {
         children: [
-          { name: '001122555_00001', apid: 'TH-1-2-3-501', order: 1 },
-          { name: '001122555_00002', apid: 'TH-1-2-3-502', order: 2 },
+          { name: '001122557_00001', apid: 'TH-1-2-3-501', order: 1 },
+          { name: '001122557_00002', apid: 'TH-1-2-3-502', order: 2 },
         ],
       },
-      '001122555',
+      '001122557',
       'production',
-      { parentRestricted: openTemplateNode.restricted }
+      { parentRestricted: openPermissionNode.restricted }
     );
     expect(inheritedOpenFrames.map((frame) => frame.restricted)).toEqual([false, false]);
 
@@ -21562,11 +21566,11 @@ describe('Between-Wave Pass #27 fixes (Census q.residenceLikeDate, catalog --tit
     expect(JSON.parse(oauthCap.stdout.join('\n'))).toMatchObject({
       ok: true,
       dgs_number: '001122555',
-      restricted: false,
+      restricted: null,
       warnings: [],
       frames: [
-        { image_number: 1, restricted: false },
-        { image_number: 2, restricted: false },
+        { image_number: 1, restricted: null },
+        { image_number: 2, restricted: null },
       ],
     });
   });
@@ -21768,5 +21772,647 @@ describe('Between-Wave Pass #27 fixes (Census q.residenceLikeDate, catalog --tit
     expect(helpRes.exitCode).toBe(0);
     expect(helpCap.stdout.join('\n')).toContain('q.marriageLikePlace');
     expect(FAMILYSEARCH_GUIDE.body).toContain('q.marriageLikePlace');
+  });
+});
+
+describe('Between-Wave Pass #29: catalog --offset, search returned & date .require=on, catalog --id online_urls/available_online, and film restricted tightening', () => {
+  it('supports --offset pagination on catalog and --wiki across URL builders, normalization, CLI transports, and help/guide', async () => {
+    const catPage1Url = new URL(
+      buildCatalogRequestUrl(
+        { place: 'Synthetic County, Illinois', wiki: false, offset: 0, limit: 5 },
+        'production'
+      )
+    );
+    expect(catPage1Url.searchParams.get('count')).toBe('5');
+    expect(catPage1Url.searchParams.get('offset')).toBeNull();
+
+    const catPage2Url = new URL(
+      buildCatalogRequestUrl(
+        {
+          place: 'Synthetic County, Illinois',
+          subject: 'Land and property',
+          wiki: false,
+          offset: 25,
+          limit: 10,
+        },
+        'production'
+      )
+    );
+    expect(catPage2Url.searchParams.get('count')).toBe('10');
+    expect(catPage2Url.searchParams.get('offset')).toBe('25');
+
+    const catWebUrl = new URL(
+      buildCatalogWebUrl('production', {
+        place: 'Synthetic County, Illinois',
+        wiki: false,
+        offset: 25,
+        limit: 10,
+      })
+    );
+    expect(catWebUrl.searchParams.get('offset')).toBe('25');
+
+    const wikiPage1Url = new URL(
+      buildCatalogRequestUrl({ query: 'Illinois', wiki: true, offset: 0, limit: 5 }, 'production')
+    );
+    expect(wikiPage1Url.searchParams.get('sroffset')).toBeNull();
+
+    const wikiPage2Url = new URL(
+      buildCatalogRequestUrl({ query: 'Illinois', wiki: true, offset: 15, limit: 5 }, 'production')
+    );
+    expect(wikiPage2Url.searchParams.get('sroffset')).toBe('15');
+    expect(wikiPage2Url.searchParams.get('srlimit')).toBe('5');
+
+    const normalizedCat = normalizeCatalogResponse(
+      {
+        totalHits: 45,
+        searchHits: [
+          {
+            metadataHit: {
+              score: 100,
+              metadata: {
+                identifier: { value: 'https://www.familysearch.org/service/search/catalog/item/koha:991026' },
+                title: [{ value: 'Synthetic County Deeds, Vol. 26' }],
+                repositoryCalls: [{ title: 'Online' }],
+              },
+            },
+          },
+        ],
+      },
+      { place: 'Synthetic County, Illinois', wiki: false, offset: 25, limit: 5 },
+      'production',
+      'public'
+    );
+    expect(normalizedCat.total).toBe(45);
+    expect(normalizedCat.offset).toBe(25);
+    expect(normalizedCat.returned).toBe(1);
+
+    const normalizedFallback = normalizeCatalogResponse(
+      {
+        total: 30,
+        entries: [{ id: 'koha:991011', title: 'Synthetic Fallback Entry' }],
+      },
+      { place: 'Synthetic County, Illinois', wiki: false, offset: 10, limit: 5 },
+      'production',
+      'public'
+    );
+    expect(normalizedFallback.offset).toBe(10);
+    expect(normalizedFallback.returned).toBe(1);
+
+    const normalizedWiki = normalizeCatalogResponse(
+      {
+        query: {
+          searchinfo: { totalhits: 18 },
+          search: [{ pageid: 4001, title: 'Synthetic County Genealogy', snippet: 'Records guide' }],
+        },
+      },
+      { query: 'Synthetic County', wiki: true, offset: 5, limit: 5 },
+      'production',
+      'public'
+    );
+    expect(normalizedWiki.offset).toBe(5);
+    expect(normalizedWiki.returned).toBe(1);
+
+    const seenUrls: string[] = [];
+    const env: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: makeTempDir('kinloom-fs-p29-cat-offset-'),
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'synthetic-p29-cat-offset-token',
+    };
+    const fetchHandler = async (url: string): Promise<Response> => {
+      seenUrls.push(url);
+      return new Response(
+        JSON.stringify({
+          totalHits: 45,
+          searchHits: [
+            {
+              metadataHit: {
+                score: 101,
+                metadata: {
+                  identifier: {
+                    value: 'https://www.familysearch.org/service/search/catalog/item/koha:991026',
+                  },
+                  title: [{ value: 'Synthetic County Probate Index' }],
+                  repositoryCalls: [{ title: 'Online' }],
+                },
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    };
+
+    const jsonCap = makeTestContext({ env, fetchHandler });
+    const jsonRes = await runFamilySearchCommand(
+      [
+        'catalog',
+        '--place',
+        'Synthetic County, Illinois',
+        '--limit',
+        '5',
+        '--offset',
+        '25',
+        '--mode',
+        'oauth',
+        '--json',
+      ],
+      jsonCap.ctx
+    );
+    expect(jsonRes.exitCode, jsonCap.stderr.join('\n')).toBe(0);
+    const parsedJson = JSON.parse(jsonCap.stdout.join('\n')) as {
+      readonly total: number;
+      readonly offset: number;
+      readonly returned: number;
+    };
+    expect(parsedJson).toMatchObject({ total: 45, offset: 25, returned: 1 });
+    expect(new URL(seenUrls[0] ?? 'https://example.invalid').searchParams.get('offset')).toBe('25');
+
+    const textCap = makeTestContext({ env, fetchHandler });
+    const textRes = await runFamilySearchCommand(
+      [
+        'catalog',
+        '--place',
+        'Synthetic County, Illinois',
+        '--limit',
+        '5',
+        '--offset',
+        '25',
+        '--mode',
+        'oauth',
+      ],
+      textCap.ctx
+    );
+    expect(textRes.exitCode).toBe(0);
+    expect(textCap.stdout.join('\n')).toContain('offset 25');
+
+    const invalidComboCap = makeTestContext({ env });
+    const invalidComboRes = await runFamilySearchCommand(
+      ['catalog', '--id', '513294', '--offset', '5', '--json'],
+      invalidComboCap.ctx
+    );
+    expect(invalidComboRes.exitCode).toBe(2);
+    expect(JSON.parse(invalidComboCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'INVALID_ARGUMENT',
+    });
+
+    const helpCap = makeTestContext({ env });
+    const helpRes = await runFamilySearchCommand(['catalog', '--help'], helpCap.ctx);
+    expect(helpRes.exitCode).toBe(0);
+    expect(helpCap.stdout.join('\n')).toContain('--offset');
+    expect(helpCap.stdout.join('\n')).toContain('online_urls');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('--offset <N>');
+  });
+
+  it('emits returned count on search results and aligns q.birthLikeDate.require=on and q.deathLikeDate.require=on on records search', async () => {
+    const birthRecordsQs = buildSearchQueryParams({
+      scope: 'records',
+      given: 'Sidney',
+      surname: 'Jones',
+      eventType: 'Birth',
+      birthYear: '1809',
+      limit: 10,
+    });
+    expect(birthRecordsQs.get('q.birthLikeDate.from')).toBe('1809');
+    expect(birthRecordsQs.get('q.birthLikeDate.to')).toBe('1809');
+    expect(birthRecordsQs.get('q.birthLikeDate.require')).toBe('on');
+    expect(birthRecordsQs.get('q.birthLikeDate.exact')).toBeNull();
+
+    const deathRecordsQs = buildSearchQueryParams({
+      scope: 'records',
+      given: 'Sidney',
+      surname: 'Jones',
+      eventType: 'Death',
+      deathYear: '1865',
+      exactYear: true,
+      limit: 10,
+    });
+    expect(deathRecordsQs.get('q.deathLikeDate.from')).toBe('1865');
+    expect(deathRecordsQs.get('q.deathLikeDate.to')).toBe('1865');
+    expect(deathRecordsQs.get('q.deathLikeDate.require')).toBe('on');
+    expect(deathRecordsQs.get('q.deathLikeDate.exact')).toBe('on');
+
+    const recordsWeb = new URL(
+      buildSearchWebUrl('production', {
+        scope: 'records',
+        given: 'Sidney',
+        surname: 'Jones',
+        birthYear: '1809',
+        deathYear: '1865',
+        limit: 10,
+      })
+    );
+    expect(recordsWeb.searchParams.get('q.birthLikeDate.require')).toBe('on');
+    expect(recordsWeb.searchParams.get('q.deathLikeDate.require')).toBe('on');
+
+    const treeQs = buildSearchQueryParams({
+      scope: 'tree',
+      given: 'Sidney',
+      surname: 'Jones',
+      birthYear: '1809',
+      deathYear: '1865',
+      limit: 10,
+    });
+    expect(treeQs.get('q.birthLikeDate.require')).toBeNull();
+    expect(treeQs.get('q.deathLikeDate.require')).toBeNull();
+
+    const recordsResult = normalizeSearchResponse(
+      {
+        results: 42,
+        entries: [
+          {
+            id: 'ABCD-1234',
+            title: 'Sidney Jones',
+            content: {
+              gedcomx: {
+                persons: [{ id: 'p1', principal: true, display: { name: 'Sidney Jones' } }],
+              },
+            },
+          },
+        ],
+      },
+      { scope: 'records', given: 'Sidney', surname: 'Jones', birthYear: '1809', limit: 10 },
+      'production',
+      'browser'
+    );
+    expect(recordsResult.total).toBe(42);
+    expect(recordsResult.returned).toBe(1);
+    expect(recordsResult.hits).toHaveLength(1);
+
+    const emptyTreeResult = normalizeSearchResponse(
+      { results: 0, entries: [] },
+      { scope: 'tree', given: 'Sidney', surname: 'Jones', limit: 10 },
+      'production',
+      'oauth'
+    );
+    expect(emptyTreeResult.total).toBe(0);
+    expect(emptyTreeResult.returned).toBe(0);
+
+    const env: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: makeTempDir('kinloom-fs-p29-search-'),
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'synthetic-p29-search-token',
+    };
+    const seenUrls: string[] = [];
+    const cliCap = makeTestContext({
+      env,
+      fetchHandler: async (url: string) => {
+        seenUrls.push(url);
+        return new Response(
+          JSON.stringify({
+            results: 12,
+            entries: [
+              {
+                id: 'WXYZ-9012',
+                title: 'Sidney Jones',
+                content: {
+                  gedcomx: {
+                    persons: [{ id: 'p1', principal: true, display: { name: 'Sidney Jones' } }],
+                  },
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      },
+    });
+    const cliRes = await runFamilySearchCommand(
+      [
+        'search',
+        '--scope',
+        'records',
+        '--given',
+        'Sidney',
+        '--surname',
+        'Jones',
+        '--event-type',
+        'Birth',
+        '--birth-year',
+        '1809',
+        '--mode',
+        'oauth',
+        '--json',
+      ],
+      cliCap.ctx
+    );
+    expect(cliRes.exitCode, cliCap.stderr.join('\n')).toBe(0);
+    expect(JSON.parse(cliCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      total: 12,
+      returned: 1,
+    });
+    const sentUrl = new URL(seenUrls[0] ?? 'https://example.invalid');
+    expect(sentUrl.searchParams.get('q.birthLikeDate.require')).toBe('on');
+
+    const helpCap = makeTestContext({ env });
+    const helpRes = await runFamilySearchCommand(['search', '--help'], helpCap.ctx);
+    expect(helpRes.exitCode).toBe(0);
+    expect(helpCap.stdout.join('\n')).toContain('q.birthLikeDate.require=on');
+    expect(helpCap.stdout.join('\n')).toContain('total, returned, hits:');
+  });
+
+  it('extracts online_urls from catalog --id digital book notes and prevents false available_online: false on DGS film notes', async () => {
+    expect(
+      extractCatalogOnlineUrls({
+        note: [
+          {
+            type: 'RSLINK',
+            note_link: {
+              text: '<strong><font color="red"><a href="http://www.familysearch.org/library/books/idurl/1/227151"Target="_blank">To view a digital version of this item click here.</a></font></strong>',
+            },
+            text: '<strong><font color="red"><a href="http://www.familysearch.org/library/books/idurl/1/227151"Target="_blank">To view a digital version of this item click here.</a></font></strong>',
+          },
+          {
+            type: 'SUMM',
+            text: 'Also mirrored at https://archive.example.com/books/100?a=1&amp;b=2.',
+          },
+          {
+            type: 'SUMM',
+            text: '<a href="javascript:alert(1)">ignore</a> and <a href="not-a-url">ignore</a>',
+          },
+        ],
+        links: {
+          external: { href: 'https://hathi.example.org/item/42' },
+          deep: { a: { b: { c: 'https://ignored-depth.example.org/x' } } },
+        },
+        digitalUrls: ['https://www.familysearch.org/library/books/idurl/1/227151'],
+      })
+    ).toEqual([
+      'https://www.familysearch.org/library/books/idurl/1/227151',
+      'https://hathi.example.org/item/42',
+      'https://archive.example.com/books/100?a=1&b=2',
+    ]);
+
+    expect(
+      resolveFilmNoteOnlineAvailability({
+        filmExplicit: false,
+        itemExplicitAvailableOnline: true,
+        dgsNumber: '001122334',
+        filmNumber: '998801',
+      })
+    ).toBe(false);
+    expect(
+      resolveFilmNoteOnlineAvailability({
+        filmExplicit: null,
+        itemExplicitAvailableOnline: false,
+        dgsNumber: '001122334',
+        filmNumber: '998801',
+      })
+    ).toBeNull();
+    expect(
+      resolveFilmNoteOnlineAvailability({
+        filmExplicit: null,
+        itemExplicitAvailableOnline: null,
+        dgsNumber: '001122334',
+        filmNumber: '998801',
+      })
+    ).toBe(true);
+    expect(
+      resolveFilmNoteOnlineAvailability({
+        filmExplicit: null,
+        itemExplicitAvailableOnline: true,
+        dgsNumber: null,
+        filmNumber: '998801',
+      })
+    ).toBe(false);
+
+    const digitalBook = normalizeCatalogItemResponse(
+      {
+        source: {
+          titleno: 2086558,
+          display_title: 'Synthetic County Local History, 1871',
+          available_online: 'Y',
+          note: {
+            type: 'RSLINK',
+            note_link: {
+              text: '<strong><a href="http://www.familysearch.org/library/books/idurl/1/227151"Target="_blank">View digital</a></strong>',
+            },
+            text: '<strong><a href="http://www.familysearch.org/library/books/idurl/1/227151"Target="_blank">View digital</a></strong>',
+          },
+        },
+      },
+      '2086558',
+      'production',
+      'browser'
+    );
+    expect(digitalBook.available_online).toBe(true);
+    expect(digitalBook.films).toEqual([]);
+    expect(digitalBook.online_urls).toEqual(['https://www.familysearch.org/library/books/idurl/1/227151']);
+
+    const urlOnlyNoFlag = normalizeCatalogItemResponse(
+      {
+        source: {
+          titleno: 2086559,
+          display_title: 'Synthetic Digital Pamphlet',
+          note: {
+            text: '<a href="https://www.familysearch.org/library/books/idurl/1/999001">Digital copy</a>',
+          },
+        },
+      },
+      '2086559',
+      'production',
+      'public'
+    );
+    expect(urlOnlyNoFlag.available_online).toBe(true);
+    expect(urlOnlyNoFlag.online_urls).toEqual(['https://www.familysearch.org/library/books/idurl/1/999001']);
+
+    const conflictingOfflineBook = normalizeCatalogItemResponse(
+      {
+        source: {
+          titleno: 2086560,
+          display_title: 'Synthetic Conflicting Flag Digital Book',
+          available_online: 'N',
+          note: {
+            text: '<a href="https://www.familysearch.org/library/books/idurl/1/999002">Digital copy</a>',
+          },
+        },
+      },
+      '2086560',
+      'production',
+      'public'
+    );
+    expect(conflictingOfflineBook.available_online).toBeNull();
+
+    const conflictingDgsOfflineFlag = normalizeCatalogItemResponse(
+      {
+        source: {
+          titleno: 533302,
+          display_title: 'Synthetic County Land Records',
+          available_online: 'N',
+          film_note: [
+            {
+              digital_film_no: '7820458',
+              filmno: '1543598',
+              digital_film_rights: '',
+              text: 'Books B & C',
+              copy_location: 'Granite Mountain Record Vault',
+            },
+          ],
+        },
+      },
+      '533302',
+      'production',
+      'browser'
+    );
+    expect(conflictingDgsOfflineFlag.available_online).toBeNull();
+    expect(conflictingDgsOfflineFlag.films[0]?.available_online).toBeNull();
+
+    const explicitOfflineDgs = normalizeCatalogItemResponse(
+      {
+        source: {
+          titleno: 533303,
+          display_title: 'Synthetic Vault Only Microfilm',
+          available_online: 'N',
+          film_note: [
+            {
+              digital_film_no: '7820459',
+              filmno: '1543599',
+              digital_film_rights: 'MICROFILM_ONLY',
+              text: 'Vault master only',
+            },
+          ],
+        },
+      },
+      '533303',
+      'production',
+      'browser'
+    );
+    expect(explicitOfflineDgs.available_online).toBe(false);
+    expect(explicitOfflineDgs.films[0]?.available_online).toBe(false);
+
+    const textCap = makeTestContext({
+      env: { KINLOOM_FAMILYSEARCH_CONFIG_DIR: makeTempDir('kinloom-fs-p29-cat-id-text-') },
+      fetchHandler: async () =>
+        new Response(
+          JSON.stringify({
+            source: {
+              titleno: 2086558,
+              display_title: 'Synthetic County Local History',
+              available_online: 'Y',
+              note: {
+                note_link: {
+                  text: '<a href="http://www.familysearch.org/library/books/idurl/1/227151"Target="_blank">View digital</a>',
+                },
+                text: '<a href="http://www.familysearch.org/library/books/idurl/1/227151"Target="_blank">View digital</a>',
+              },
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        ),
+    });
+    const textRes = await runFamilySearchCommand(['catalog', '--id', '2086558'], textCap.ctx);
+    expect(textRes.exitCode).toBe(0);
+    expect(textCap.stdout.join('\n')).toContain(
+      'Online URLs: https://www.familysearch.org/library/books/idurl/1/227151'
+    );
+  });
+
+  it('never infers restricted: false from DAS templates alone and accepts explicit permission arrays and authorized flags', async () => {
+    const arrayOpen = parseDasFilmNodeResponse(
+      {
+        name: '001122601',
+        apid: 'TH-1-2-3-601',
+        childCount: 5,
+        permissions: ['CdsPrmAnyone', 'ThemisPrmAnyone'],
+      },
+      '001122601'
+    );
+    expect(arrayOpen.restricted).toBe(false);
+
+    const arrayRestricted = parseDasFilmNodeResponse(
+      {
+        name: '001122602',
+        apid: 'TH-1-2-3-602',
+        childCount: 5,
+        permissions: ['ThemisPrmAffiliate', 'ThemisPrmFhlc'],
+      },
+      '001122602'
+    );
+    expect(arrayRestricted.restricted).toBe(true);
+
+    const authorizedOpen = parseDasFilmNodeResponse(
+      {
+        name: '001122603',
+        apid: 'TH-1-2-3-603',
+        childCount: 5,
+        accessControl: { authorized: true },
+      },
+      '001122603'
+    );
+    expect(authorizedOpen.restricted).toBe(false);
+
+    const templatesAndStreamsOnly = parseDasFilmNodeResponse(
+      {
+        name: '001122604',
+        apid: 'TH-1-2-3-604',
+        childCount: 5,
+        templates: [
+          {
+            name: 'das-image',
+            template: 'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/{id}/{image}',
+          },
+        ],
+        link: [
+          {
+            href: 'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/TH-1-2-3-604/001122604_thumbs_128.zip',
+            rel: 'stream-zip-001122604_thumbs_128',
+          },
+        ],
+      },
+      '001122604'
+    );
+    expect(templatesAndStreamsOnly.restricted).toBeNull();
+
+    const env: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: makeTempDir('kinloom-fs-p29-film-'),
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'synthetic-p29-film-token',
+    };
+    const openFilmCap = makeTestContext({
+      env,
+      fetchHandler: async (url: string) => {
+        if (url.endsWith('/das/v2/dgs%3A001122601')) {
+          return new Response(
+            JSON.stringify({
+              name: '001122601',
+              apid: 'TH-1-2-3-601',
+              childCount: 1,
+              permission: 'CdsPrmAnyone:ThemisPrmAnyone',
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            position: '1',
+            children: [
+              {
+                apid: 'TH-1-2-3-6010',
+                locator: 'dgs:001122601.001122601_00001',
+                name: '001122601_00001',
+                order: 1,
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      },
+    });
+    const openFilmRes = await runFamilySearchCommand(
+      ['film', '001122601', '--limit', '1', '--mode', 'oauth', '--json'],
+      openFilmCap.ctx
+    );
+    expect(openFilmRes.exitCode, openFilmCap.stderr.join('\n')).toBe(0);
+    expect(JSON.parse(openFilmCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      dgs_number: '001122601',
+      restricted: false,
+      frames: [{ image_number: 1, restricted: false }],
+    });
+
+    const filmHelpCap = makeTestContext({ env });
+    const filmHelpRes = await runFamilySearchCommand(['film', '--help'], filmHelpCap.ctx);
+    expect(filmHelpRes.exitCode).toBe(0);
+    expect(filmHelpCap.stdout.join('\n')).toContain(
+      'templates or stream links exist without explicit authorization'
+    );
   });
 });
