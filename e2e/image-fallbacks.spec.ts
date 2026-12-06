@@ -109,11 +109,10 @@ test('demo archive routes load all archival portraits and photos with zero broke
   await expect(kinshipPortraits).toHaveCount(2);
 
   // Portrait inner backing uses warm --surface-linen (#eae1ce = rgb(234, 225, 206)), never stark white
-  const backingBg = await page
-    .locator('.kinship-node-pill [data-portrait-status] > span')
-    .first()
-    .evaluate((el) => getComputedStyle(el).backgroundColor);
-  expect(backingBg).toBe('rgb(234, 225, 206)');
+  await expect(page.locator('.kinship-node-pill [data-portrait-status] > span').first()).toHaveCSS(
+    'background-color',
+    'rgb(234, 225, 206)'
+  );
 
   expect(errors).toEqual([]);
 });
