@@ -17,6 +17,13 @@ import {
 } from '../testing/adapterContractSuite.js';
 import { createKinloomServer } from './router.js';
 import { sanitizeDownloadFilename } from './routes/mediaAndTalkRoutes.js';
+import {
+  applySecurityHeaders,
+  DEFAULT_CONTENT_SECURITY_POLICY,
+  isPdfContentType,
+  MEDIA_CONTENT_SECURITY_POLICY,
+  PDF_MEDIA_CONTENT_SECURITY_POLICY,
+} from './securityHeaders.js';
 import { signSessionToken } from './session.js';
 
 const ORIGIN = 'https://alder.example.test';
@@ -1447,5 +1454,145 @@ describe('createKinloomServer end-to-end HTTP transport', () => {
     expect(rangeRes.headers.get('content-range')).toBe(`bytes 0-2/${audioBytes.byteLength}`);
     expect(rangeRes.headers.get('content-disposition')).toBe('inline');
     expect(await rangeRes.text()).toBe('ID3');
+  });
+
+  it('permits same-origin framing exclusively for application/pdf media responses while keeping DENY on all other routes', async () => {
+    expect(isPdfContentType('application/pdf')).toBe(true);
+    expect(isPdfContentType('APPLICATION/PDF; charset=binary')).toBe(true);
+    expect(isPdfContentType('image/jpeg')).toBe(false);
+    expect(isPdfContentType('text/html; charset=utf-8')).toBe(false);
+    expect(isPdfContentType(null)).toBe(false);
+    expect(isPdfContentType(undefined)).toBe(false);
+
+    // Non-media routes with application/pdf remain strictly DENY + frame-ancestors 'none'
+    const nonMediaPdf = applySecurityHeaders(
+      new Response('%PDF-1.4', { status: 200, headers: { 'content-type': 'application/pdf' } }),
+      { isSecure: true, isMedia: false }
+    );
+    expect(nonMediaPdf.headers.get('x-frame-options')).toBe('DENY');
+    expect(nonMediaPdf.headers.get('content-security-policy')).toBe(DEFAULT_CONTENT_SECURITY_POLICY);
+
+    // Media responses with application/pdf; parameter emit SAMEORIGIN + tight same-origin CSP
+    const paramPdfMedia = applySecurityHeaders(
+      new Response('%PDF-1.4', {
+        status: 200,
+        headers: { 'content-type': 'application/pdf; charset=binary' },
+      }),
+      { isSecure: true, isMedia: true }
+    );
+    expect(paramPdfMedia.headers.get('x-frame-options')).toBe('SAMEORIGIN');
+    expect(paramPdfMedia.headers.get('content-security-policy')).toBe(PDF_MEDIA_CONTENT_SECURITY_POLICY);
+    expect(paramPdfMedia.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(paramPdfMedia.headers.get('content-disposition')).toBe('inline');
+
+    const siteConfig = createSyntheticSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    const server = createKinloomServer({
+      siteConfig,
+      ports,
+      sessionSecret: SECRET,
+      mode: 'private',
+    });
+
+    const adminCookie = await createSessionCookie(ports, {
+      email: 'admin@example.test',
+      display_name: 'Archive Admin',
+      role: 'admin',
+    });
+
+    const pdfBytes = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a]);
+    const pdfForm = new FormData();
+    pdfForm.append('file', new File([pdfBytes], 'deed-1892.pdf', { type: 'application/pdf' }));
+    pdfForm.append('metadata', JSON.stringify({ kind: 'document_scan', caption: 'County Deed 1892' }));
+    pdfForm.append('summary', 'Upload archival deed PDF');
+
+    const uploadRes = await server.fetch(
+      new Request(`${ORIGIN}/api/media/upload`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, cookie: adminCookie },
+        body: pdfForm,
+      })
+    );
+    expect(uploadRes.status).toBe(201);
+    const { url: pdfUrl } = (await uploadRes.json()) as { url: string };
+
+    // 200 inline PDF media response permits same-origin iframe embedding
+    const pdfRes = await server.fetch(
+      new Request(`${ORIGIN}${pdfUrl}`, { headers: { cookie: adminCookie } })
+    );
+    expect(pdfRes.status).toBe(200);
+    expect(pdfRes.headers.get('content-type')).toBe('application/pdf');
+    expect(pdfRes.headers.get('x-frame-options')).toBe('SAMEORIGIN');
+    expect(pdfRes.headers.get('content-security-policy')).toBe("default-src 'none'; frame-ancestors 'self'");
+    expect(pdfRes.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(pdfRes.headers.get('content-disposition')).toBe('inline');
+
+    // 206 partial PDF range response also emits SAMEORIGIN + PDF CSP
+    const pdfRangeRes = await server.fetch(
+      new Request(`${ORIGIN}${pdfUrl}`, { headers: { cookie: adminCookie, range: 'bytes=0-3' } })
+    );
+    expect(pdfRangeRes.status).toBe(206);
+    expect(pdfRangeRes.headers.get('x-frame-options')).toBe('SAMEORIGIN');
+    expect(pdfRangeRes.headers.get('content-security-policy')).toBe(PDF_MEDIA_CONTENT_SECURITY_POLICY);
+
+    // ?download=1 PDF preserves attachment disposition
+    const pdfDownloadRes = await server.fetch(
+      new Request(`${ORIGIN}${pdfUrl}?download=1&filename=deed-1892.pdf`, {
+        headers: { cookie: adminCookie },
+      })
+    );
+    expect(pdfDownloadRes.status).toBe(200);
+    expect(pdfDownloadRes.headers.get('content-disposition')).toBe('attachment; filename="deed-1892.pdf"');
+    expect(pdfDownloadRes.headers.get('x-frame-options')).toBe('SAMEORIGIN');
+    expect(pdfDownloadRes.headers.get('content-security-policy')).toBe(PDF_MEDIA_CONTENT_SECURITY_POLICY);
+
+    // Unauthenticated 401 on PDF path stays strictly DENY + frame-ancestors 'none'
+    const unauthPdfRes = await server.fetch(new Request(`${ORIGIN}${pdfUrl}`));
+    expect(unauthPdfRes.status).toBe(401);
+    expect(unauthPdfRes.headers.get('x-frame-options')).toBe('DENY');
+    expect(unauthPdfRes.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
+
+    // Missing 404 on PDF path stays strictly DENY + frame-ancestors 'none'
+    const missingPdfRes = await server.fetch(
+      new Request(`${ORIGIN}/media/does-not-exist.pdf`, { headers: { cookie: adminCookie } })
+    );
+    expect(missingPdfRes.status).toBe(404);
+    expect(missingPdfRes.headers.get('x-frame-options')).toBe('DENY');
+    expect(missingPdfRes.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
+
+    // HTML privacy page and JSON API routes stay strictly DENY + frame-ancestors 'none'
+    const privacyRes = await server.fetch(new Request(`${ORIGIN}/privacy`));
+    expect(privacyRes.status).toBe(200);
+    expect(privacyRes.headers.get('x-frame-options')).toBe('DENY');
+    expect(privacyRes.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
+
+    const healthRes = await server.fetch(new Request(`${ORIGIN}/api/health`));
+    expect(healthRes.status).toBe(200);
+    expect(healthRes.headers.get('x-frame-options')).toBe('DENY');
+    expect(healthRes.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
+
+    // Non-PDF image media response keeps DENY + sandbox CSP
+    const jpegForm = new FormData();
+    jpegForm.append(
+      'file',
+      new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10])], 'photo.jpg', { type: 'image/jpeg' })
+    );
+    jpegForm.append('metadata', JSON.stringify({ kind: 'family_photo', caption: 'Portrait' }));
+    jpegForm.append('summary', 'Upload portrait JPEG');
+    const jpegUpload = await server.fetch(
+      new Request(`${ORIGIN}/api/media/upload`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, cookie: adminCookie },
+        body: jpegForm,
+      })
+    );
+    expect(jpegUpload.status).toBe(201);
+    const { url: jpegUrl } = (await jpegUpload.json()) as { url: string };
+    const jpegRes = await server.fetch(
+      new Request(`${ORIGIN}${jpegUrl}`, { headers: { cookie: adminCookie } })
+    );
+    expect(jpegRes.status).toBe(200);
+    expect(jpegRes.headers.get('x-frame-options')).toBe('DENY');
+    expect(jpegRes.headers.get('content-security-policy')).toBe(MEDIA_CONTENT_SECURITY_POLICY);
   });
 });

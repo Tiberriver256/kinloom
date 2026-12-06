@@ -89,7 +89,7 @@ function isServerMediaPathname(pathname: string): boolean {
   return pathname.startsWith('/media/') && pathname.length > '/media/'.length;
 }
 
-function buildDownloadHref(src: string, filename: string): string {
+export function buildMediaDownloadHref(src: string, filename: string): string {
   const trimmed = src.trim();
   if (!trimmed) {
     return '';
@@ -130,7 +130,7 @@ export function buildNarrativeAudioDownload(
   const stem = resolveDownloadStem(input);
   const filename = `${stem}.${extension}`;
   return {
-    href: buildDownloadHref(input.src, filename),
+    href: buildMediaDownloadHref(input.src, filename),
     filename,
     extension,
     formatLabel: extension.toUpperCase(),

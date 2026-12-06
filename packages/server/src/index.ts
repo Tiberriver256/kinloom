@@ -180,7 +180,9 @@ export {
   applySecurityHeaders,
   buildContentSecurityPolicy,
   DEFAULT_CONTENT_SECURITY_POLICY,
+  isPdfContentType,
   MEDIA_CONTENT_SECURITY_POLICY,
+  PDF_MEDIA_CONTENT_SECURITY_POLICY,
   type ServerCspDirectiveAdditions,
   STRICT_TRANSPORT_SECURITY_VALUE,
 } from './http/securityHeaders.js';

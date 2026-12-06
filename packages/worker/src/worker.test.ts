@@ -12,6 +12,8 @@ import {
   FakeAuthProvider,
   FixedClock,
   InMemoryEmailSender,
+  MEDIA_CONTENT_SECURITY_POLICY,
+  PDF_MEDIA_CONTENT_SECURITY_POLICY,
   readStreamToBytes,
   signSessionToken,
 } from '@kinloom/server';
@@ -1305,6 +1307,13 @@ describe('createCloudflareWorker full HTTP lifecycle (Miniflare)', () => {
           httpMetadata: { contentType: 'application/pdf' },
         }
       );
+      await fixture.bucket.put(
+        'media/docs/deed-1880.pdf',
+        new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34]),
+        {
+          httpMetadata: { contentType: 'application/pdf' },
+        }
+      );
 
       const fakeAssets: Fetcher = {
         async fetch(input) {
@@ -1349,6 +1358,8 @@ describe('createCloudflareWorker full HTTP lifecycle (Miniflare)', () => {
         env
       );
       expect(unauthSource.status).toBe(401);
+      expect(unauthSource.headers.get('x-frame-options')).toBe('DENY');
+      expect(unauthSource.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
       const unauthReadings = await worker.fetch(
         new Request(`${CONTRACT_TEST_ORIGIN}/data/readings.json`),
         env
@@ -1373,17 +1384,32 @@ describe('createCloudflareWorker full HTTP lifecycle (Miniflare)', () => {
       const cookie = cookiePairFromSetCookie(extractSetCookies(verifyRes)[0] ?? '');
       expect(cookie).toContain('kinloom_session=');
 
-      // Nested /media/photos/... returns 200 with ETag and bytes
+      // Nested /media/photos/... returns 200 with ETag, bytes, and DENY + sandbox CSP
       const mediaRes = await worker.fetch(
         new Request(`${CONTRACT_TEST_ORIGIN}/media/photos/portrait-1900.jpg`, { headers: { cookie } }),
         env
       );
       expect(mediaRes.status).toBe(200);
       expect(mediaRes.headers.get('content-type')).toBe('image/jpeg');
+      expect(mediaRes.headers.get('x-frame-options')).toBe('DENY');
+      expect(mediaRes.headers.get('content-security-policy')).toBe(MEDIA_CONTENT_SECURITY_POLICY);
       expect(mediaRes.headers.get('etag')).toBeTruthy();
       expect((await mediaRes.arrayBuffer()).byteLength).toBe(8);
 
-      // /sources/... supports HTTP 206 byte range streaming
+      // Nested /media/docs/*.pdf returns 200 with SAMEORIGIN + same-origin-only PDF CSP
+      const pdfMediaRes = await worker.fetch(
+        new Request(`${CONTRACT_TEST_ORIGIN}/media/docs/deed-1880.pdf`, { headers: { cookie } }),
+        env
+      );
+      expect(pdfMediaRes.status).toBe(200);
+      expect(pdfMediaRes.headers.get('content-type')).toBe('application/pdf');
+      expect(pdfMediaRes.headers.get('x-frame-options')).toBe('SAMEORIGIN');
+      expect(pdfMediaRes.headers.get('content-security-policy')).toBe(PDF_MEDIA_CONTENT_SECURITY_POLICY);
+      expect(pdfMediaRes.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(pdfMediaRes.headers.get('content-disposition')).toBe('inline');
+      expect((await pdfMediaRes.arrayBuffer()).byteLength).toBe(8);
+
+      // /sources/... PDF supports HTTP 206 byte range streaming with SAMEORIGIN + PDF CSP
       const sourceRes = await worker.fetch(
         new Request(`${CONTRACT_TEST_ORIGIN}/sources/memoir-1999.pdf`, {
           headers: { cookie, range: 'bytes=0-3' },
@@ -1392,9 +1418,12 @@ describe('createCloudflareWorker full HTTP lifecycle (Miniflare)', () => {
       );
       expect(sourceRes.status).toBe(206);
       expect(sourceRes.headers.get('content-range')).toBe('bytes 0-3/8');
+      expect(sourceRes.headers.get('x-frame-options')).toBe('SAMEORIGIN');
+      expect(sourceRes.headers.get('content-security-policy')).toBe(PDF_MEDIA_CONTENT_SECURITY_POLICY);
+      expect(sourceRes.headers.get('x-content-type-options')).toBe('nosniff');
       expect(new TextDecoder().decode(await sourceRes.arrayBuffer())).toBe('%PDF');
 
-      // Traversal attempt must return 404
+      // Traversal attempt must return 404 with DENY
       const traversalRes = await worker.fetch(
         new Request(`${CONTRACT_TEST_ORIGIN}/media/photos/%2e%2e/%2e%2e/compiled/archive.json`, {
           headers: { cookie },
@@ -1402,14 +1431,25 @@ describe('createCloudflareWorker full HTTP lifecycle (Miniflare)', () => {
         env
       );
       expect(traversalRes.status).toBe(404);
+      expect(traversalRes.headers.get('x-frame-options')).toBe('DENY');
 
-      // Auth-gated /data/readings.json returns 200 when signed in
+      // Auth-gated /data/readings.json and SPA HTML stay strictly DENY + frame-ancestors 'none'
       const readingsRes = await worker.fetch(
         new Request(`${CONTRACT_TEST_ORIGIN}/data/readings.json`, { headers: { cookie } }),
         env
       );
       expect(readingsRes.status).toBe(200);
+      expect(readingsRes.headers.get('x-frame-options')).toBe('DENY');
+      expect(readingsRes.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
       expect(await readingsRes.json()).toEqual({ documents: { doc1: { pages: [] } } });
+
+      const spaRes = await worker.fetch(
+        new Request(`${CONTRACT_TEST_ORIGIN}/`, { headers: { cookie } }),
+        env
+      );
+      expect(spaRes.status).toBe(200);
+      expect(spaRes.headers.get('x-frame-options')).toBe('DENY');
+      expect(spaRes.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
     } finally {
       await fixture.dispose();
     }

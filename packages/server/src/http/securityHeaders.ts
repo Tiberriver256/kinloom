@@ -72,7 +72,15 @@ export const DEFAULT_CONTENT_SECURITY_POLICY = buildContentSecurityPolicy();
 
 export const MEDIA_CONTENT_SECURITY_POLICY = "default-src 'none'; sandbox";
 
+export const PDF_MEDIA_CONTENT_SECURITY_POLICY = "default-src 'none'; frame-ancestors 'self'";
+
 export const STRICT_TRANSPORT_SECURITY_VALUE = 'max-age=31536000; includeSubDomains';
+
+const PDF_CONTENT_TYPE_PATTERN = /^application\/pdf(?:\s*;|$)/i;
+
+export function isPdfContentType(contentType: string | null | undefined): boolean {
+  return PDF_CONTENT_TYPE_PATTERN.test(contentType?.trim() ?? '');
+}
 
 export interface ApplySecurityHeadersOptions {
   isSecure: boolean;
@@ -82,11 +90,14 @@ export interface ApplySecurityHeadersOptions {
 
 /**
  * Applies standard edge HTTP security headers to API, HTML, static asset, and /media responses.
+ * Permits same-origin framing exclusively for application/pdf media responses so built-in
+ * browser PDF viewers render inside same-origin iframes without weakening non-PDF routes.
  */
 export function applySecurityHeaders(response: Response, options: ApplySecurityHeadersOptions): Response {
   const headers = new Headers(response.headers);
+  const isPdfMedia = Boolean(options.isMedia) && isPdfContentType(headers.get('content-type'));
   headers.set('x-content-type-options', 'nosniff');
-  headers.set('x-frame-options', 'DENY');
+  headers.set('x-frame-options', isPdfMedia ? 'SAMEORIGIN' : 'DENY');
   if (!headers.has('referrer-policy')) {
     headers.set('referrer-policy', 'strict-origin-when-cross-origin');
   }
@@ -94,7 +105,10 @@ export function applySecurityHeaders(response: Response, options: ApplySecurityH
     headers.set('strict-transport-security', STRICT_TRANSPORT_SECURITY_VALUE);
   }
   if (options.isMedia) {
-    headers.set('content-security-policy', MEDIA_CONTENT_SECURITY_POLICY);
+    headers.set(
+      'content-security-policy',
+      isPdfMedia ? PDF_MEDIA_CONTENT_SECURITY_POLICY : MEDIA_CONTENT_SECURITY_POLICY
+    );
     if (!headers.has('content-disposition')) {
       headers.set('content-disposition', 'inline');
     }

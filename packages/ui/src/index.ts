@@ -152,6 +152,7 @@ export {
   isPdfMedia,
   isVideoMedia,
   MediaPlayer,
+  supportsInlinePdfViewer,
 } from './components/MediaPlayer.js';
 export { MilestoneStoryCard } from './components/MilestoneStoryCard.js';
 export type { OnboardingChecklistCardProps } from './components/OnboardingChecklistCard.js';

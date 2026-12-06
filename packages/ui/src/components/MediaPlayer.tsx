@@ -3,7 +3,11 @@ import type React from 'react';
 import { useCallback, useRef, useState } from 'react';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { cx } from '../lib/cx.js';
-import { buildNarrativeAudioDownload } from '../lib/narrativeAudioDownload.js';
+import {
+  buildMediaDownloadHref,
+  buildNarrativeAudioDownload,
+  sanitizeAudioFilenameStem,
+} from '../lib/narrativeAudioDownload.js';
 import audioPluginStyles from '../plugins/narrativeAudioPlugin.module.css';
 import { useKinloomPlugins } from '../plugins/PluginContext.js';
 import controlStyles from '../styles/Controls.module.css';
@@ -83,6 +87,10 @@ export function isPdfMedia(media: MediaItem): boolean {
     return true;
   }
   return getLowerExtension(media.file) === 'pdf';
+}
+
+export function supportsInlinePdfViewer(): boolean {
+  return !(typeof navigator !== 'undefined' && navigator.pdfViewerEnabled === false);
 }
 
 export function formatDurationSeconds(seconds: number | null | undefined): string | null {
@@ -514,9 +522,11 @@ const AudioMediaView: React.FC<{
 const PdfMediaView: React.FC<{
   readonly media: MediaItem;
   readonly src: string;
+  readonly thumbSrc: string | undefined;
+  readonly imageAlt: string;
   readonly variant: 'preview' | 'full';
   readonly className: string | undefined;
-}> = ({ media, src, variant, className }) => {
+}> = ({ media, src, thumbSrc, imageAlt, variant, className }) => {
   if (variant === 'preview') {
     return (
       <div className={cx(mediaGalleryStyles, className ?? 'media-player-preview media-player-pdf-preview')}>
@@ -527,24 +537,94 @@ const PdfMediaView: React.FC<{
       </div>
     );
   }
+
+  const pdfStem =
+    sanitizeAudioFilenameStem(media.caption) || sanitizeAudioFilenameStem(media.id) || 'document';
+  const pdfFilename = `${pdfStem}.pdf`;
+  const downloadHref = buildMediaDownloadHref(src, pdfFilename);
+  const documentTitle = media.caption || 'Archival PDF document';
+
+  if (!supportsInlinePdfViewer()) {
+    return (
+      <div
+        className={cx(mediaGalleryStyles, className ?? 'media-player-shell media-player-pdf')}
+        data-testid="media-player-pdf-fallback"
+      >
+        <div className={cx(mediaGalleryStyles, 'media-player-pdf-card')}>
+          {thumbSrc ? (
+            <div className={cx(mediaGalleryStyles, 'media-player-pdf-card-thumb')}>
+              <ArchivalImage
+                src={thumbSrc}
+                alt={imageAlt}
+                loading="eager"
+                frameStyle={{ width: '100%' }}
+                fallbackCaption={media.caption}
+                className={cx(mediaGalleryStyles, 'media-player-pdf-thumb-img')}
+              />
+            </div>
+          ) : (
+            <div className={cx(mediaGalleryStyles, 'media-player-pdf-badge')} aria-hidden="true">
+              <span className={cx(mediaGalleryStyles, 'media-audio-glyph')}>PDF</span>
+              <span className={cx(mediaGalleryStyles, 'media-audio-label')}>Archival Document</span>
+            </div>
+          )}
+          {media.caption && (
+            <p className={cx(mediaGalleryStyles, 'media-player-pdf-caption')}>{media.caption}</p>
+          )}
+          <p className={cx(mediaGalleryStyles, 'media-player-pdf-note')}>
+            Inline PDF preview is unavailable in this browser. Open or download the document to read it.
+          </p>
+          <div className={cx(mediaGalleryStyles, 'media-player-pdf-actions')}>
+            <a
+              href={src}
+              target="_blank"
+              rel="noreferrer"
+              className={cx(controlStyles, 'cta-btn-primary')}
+              data-testid="media-player-pdf-open-link"
+            >
+              Open PDF in new tab ↗
+            </a>
+            {downloadHref && (
+              <a
+                href={downloadHref}
+                download={pdfFilename}
+                className={cx(controlStyles, 'cta-btn-secondary')}
+                data-testid="media-player-pdf-download-link"
+              >
+                <MediaDownloadIcon />
+                <span>Download PDF</span>
+              </a>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className={cx(mediaGalleryStyles, className ?? 'media-player-shell media-player-pdf')}>
-      <iframe
-        title={media.caption}
-        src={src}
-        sandbox="allow-same-origin"
-        className={cx(mediaGalleryStyles, 'media-player-pdf-frame')}
-      />
+      <iframe title={documentTitle} src={src} className={cx(mediaGalleryStyles, 'media-player-pdf-frame')} />
       <div className={cx(mediaGalleryStyles, 'media-player-meta')}>
         <a
           href={src}
           target="_blank"
           rel="noreferrer"
-          className={cx(controlStyles, 'pill-btn')}
-          style={{ textDecoration: 'none' }}
+          className={cx(controlStyles, 'cta-btn-secondary')}
+          data-testid="media-player-pdf-open-link"
         >
           Open PDF in new tab ↗
         </a>
+        {downloadHref && (
+          <a
+            href={downloadHref}
+            download={pdfFilename}
+            className={cx(controlStyles, 'cta-btn-secondary')}
+            data-testid="media-player-pdf-download-link"
+          >
+            <MediaDownloadIcon />
+            <span>Download PDF</span>
+          </a>
+        )}
       </div>
     </div>
   );
@@ -604,7 +684,17 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   }
 
   if (isPdfMedia(media)) {
-    return <PdfMediaView media={media} src={src} variant={variant} className={className} />;
+    const thumbSrc = media.thumb_file ? resolveAssetUrl(media.thumb_file, effectiveBase) : undefined;
+    return (
+      <PdfMediaView
+        media={media}
+        src={src}
+        thumbSrc={thumbSrc}
+        imageAlt={imageAlt}
+        variant={variant}
+        className={className}
+      />
+    );
   }
 
   const imgSrc =

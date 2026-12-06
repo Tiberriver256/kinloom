@@ -13,6 +13,7 @@ import {
   isPdfMedia,
   isVideoMedia,
   MediaPlayer,
+  supportsInlinePdfViewer,
 } from './MediaPlayer.js';
 
 declare global {
@@ -407,5 +408,144 @@ describe('MediaPlayer and archival audio ergonomics', () => {
 
     const imgFullDom = renderMedia(imgMedia, { variant: 'full' });
     expect(imgFullDom.querySelector('img')?.getAttribute('src')).toBe('/media/portrait.jpg');
+  });
+
+  it('renders an unsandboxed iframe when navigator.pdfViewerEnabled is true and a dignified archival card with zero iframe when false', () => {
+    const originalDescriptor = Object.getOwnPropertyDescriptor(Navigator.prototype, 'pdfViewerEnabled');
+    const ownDescriptor = Object.getOwnPropertyDescriptor(navigator, 'pdfViewerEnabled');
+
+    const setPdfViewerEnabled = (value: boolean | undefined) => {
+      if (value === undefined) {
+        Object.defineProperty(navigator, 'pdfViewerEnabled', {
+          configurable: true,
+          value: undefined,
+        });
+      } else {
+        Object.defineProperty(navigator, 'pdfViewerEnabled', {
+          configurable: true,
+          value,
+        });
+      }
+    };
+
+    const pdfMedia: MediaItem = {
+      id: 'm_pdf_deed',
+      kind: 'document_scan',
+      file: '/media/deed-1884.pdf',
+      mime_type: 'application/pdf',
+      caption: 'County Land Deed 1884',
+    };
+
+    try {
+      // 1. Desktop browser with built-in PDF viewer enabled
+      setPdfViewerEnabled(true);
+      expect(supportsInlinePdfViewer()).toBe(true);
+      const desktopDom = renderMedia(pdfMedia, { variant: 'full' });
+      const iframe = desktopDom.querySelector('iframe');
+      expect(iframe).not.toBeNull();
+      expect(iframe?.getAttribute('src')).toBe('/media/deed-1884.pdf');
+      expect(iframe?.getAttribute('title')).toBe('County Land Deed 1884');
+      expect(iframe?.hasAttribute('sandbox')).toBe(false);
+      expect(desktopDom.querySelector('[data-testid="media-player-pdf-fallback"]')).toBeNull();
+
+      const desktopOpenLink = desktopDom.querySelector<HTMLAnchorElement>(
+        '[data-testid="media-player-pdf-open-link"]'
+      );
+      expect(desktopOpenLink?.getAttribute('href')).toBe('/media/deed-1884.pdf');
+      expect(desktopOpenLink?.getAttribute('target')).toBe('_blank');
+      expect(desktopOpenLink?.textContent).toBe('Open PDF in new tab ↗');
+
+      const desktopDownloadLink = desktopDom.querySelector<HTMLAnchorElement>(
+        '[data-testid="media-player-pdf-download-link"]'
+      );
+      expect(desktopDownloadLink?.getAttribute('href')).toBe(
+        '/media/deed-1884.pdf?download=1&filename=county-land-deed-1884.pdf'
+      );
+      expect(desktopDownloadLink?.getAttribute('download')).toBe('county-land-deed-1884.pdf');
+      expect(desktopDownloadLink?.textContent).toContain('Download PDF');
+      act(() => root?.unmount());
+
+      // 2. Undefined pdfViewerEnabled (jsdom / legacy desktop) keeps inline iframe without sandbox
+      setPdfViewerEnabled(undefined);
+      expect(supportsInlinePdfViewer()).toBe(true);
+      const untitledPdf: MediaItem = {
+        id: '---',
+        kind: 'document_scan',
+        file: '/sources/census-1900.pdf',
+        mime_type: 'application/pdf',
+        caption: '',
+      };
+      const defaultDom = renderMedia(untitledPdf, { variant: 'full' });
+      const defaultIframe = defaultDom.querySelector('iframe');
+      expect(defaultIframe).not.toBeNull();
+      expect(defaultIframe?.getAttribute('title')).toBe('Archival PDF document');
+      expect(defaultIframe?.hasAttribute('sandbox')).toBe(false);
+      expect(
+        defaultDom
+          .querySelector<HTMLAnchorElement>('[data-testid="media-player-pdf-download-link"]')
+          ?.getAttribute('download')
+      ).toBe('document.pdf');
+      act(() => root?.unmount());
+
+      // 3. Mobile browser (navigator.pdfViewerEnabled === false) without thumb_file:
+      // renders archival PDF card with zero iframe and working open + download actions
+      setPdfViewerEnabled(false);
+      expect(supportsInlinePdfViewer()).toBe(false);
+      const mobileBadgeDom = renderMedia(pdfMedia, { variant: 'full' });
+      expect(mobileBadgeDom.querySelector('iframe')).toBeNull();
+      const fallbackCard = mobileBadgeDom.querySelector('[data-testid="media-player-pdf-fallback"]');
+      expect(fallbackCard).not.toBeNull();
+      expect(fallbackCard?.textContent).toContain('PDF');
+      expect(fallbackCard?.textContent).toContain('Archival Document');
+      expect(fallbackCard?.textContent).toContain('County Land Deed 1884');
+      expect(fallbackCard?.querySelector('img')).toBeNull();
+
+      const mobileOpenLink = mobileBadgeDom.querySelector<HTMLAnchorElement>(
+        '[data-testid="media-player-pdf-open-link"]'
+      );
+      expect(mobileOpenLink?.getAttribute('href')).toBe('/media/deed-1884.pdf');
+      expect(mobileOpenLink?.getAttribute('target')).toBe('_blank');
+      expect(mobileOpenLink?.textContent).toBe('Open PDF in new tab ↗');
+
+      const mobileDownloadLink = mobileBadgeDom.querySelector<HTMLAnchorElement>(
+        '[data-testid="media-player-pdf-download-link"]'
+      );
+      expect(mobileDownloadLink?.getAttribute('href')).toBe(
+        '/media/deed-1884.pdf?download=1&filename=county-land-deed-1884.pdf'
+      );
+      expect(mobileDownloadLink?.getAttribute('download')).toBe('county-land-deed-1884.pdf');
+      expect(mobileDownloadLink?.textContent).toContain('Download PDF');
+      act(() => root?.unmount());
+
+      // 4. Mobile browser with thumb_file renders preview image instead of generic badge, still zero iframe
+      const pdfWithThumb: MediaItem = {
+        ...pdfMedia,
+        id: 'm_pdf_thumb',
+        thumb_file: '/media/deed-1884-thumb.jpg',
+      };
+      const mobileThumbDom = renderMedia(pdfWithThumb, { variant: 'full' });
+      expect(mobileThumbDom.querySelector('iframe')).toBeNull();
+      expect(mobileThumbDom.querySelector('[data-testid="media-player-pdf-fallback"]')).not.toBeNull();
+      expect(mobileThumbDom.querySelector('img')?.getAttribute('src')).toBe('/media/deed-1884-thumb.jpg');
+      expect(
+        mobileThumbDom
+          .querySelector<HTMLAnchorElement>('[data-testid="media-player-pdf-open-link"]')
+          ?.getAttribute('href')
+      ).toBe('/media/deed-1884.pdf');
+      expect(
+        mobileThumbDom
+          .querySelector<HTMLAnchorElement>('[data-testid="media-player-pdf-download-link"]')
+          ?.getAttribute('href')
+      ).toBe('/media/deed-1884.pdf?download=1&filename=county-land-deed-1884.pdf');
+    } finally {
+      if (ownDescriptor) {
+        Object.defineProperty(navigator, 'pdfViewerEnabled', ownDescriptor);
+      } else {
+        Reflect.deleteProperty(navigator, 'pdfViewerEnabled');
+        if (originalDescriptor) {
+          Object.defineProperty(Navigator.prototype, 'pdfViewerEnabled', originalDescriptor);
+        }
+      }
+    }
   });
 });
