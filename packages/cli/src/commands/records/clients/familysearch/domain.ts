@@ -2109,7 +2109,10 @@ function resolveEventYearFieldPrefix(
   eventType: FamilySearchRecordType | undefined,
   birthYear: string | undefined,
   deathYear: string | undefined
-): 'anyDate' | 'birthLikeDate' | 'marriageLikeDate' | 'deathLikeDate' {
+): 'anyDate' | 'birthLikeDate' | 'marriageLikeDate' | 'deathLikeDate' | 'residenceLikeDate' {
+  if (eventType === 'Census') {
+    return 'residenceLikeDate';
+  }
   if (eventType === 'Marriage') {
     return 'marriageLikeDate';
   }
@@ -2479,6 +2482,9 @@ export function buildCatalogSearchQuery(params: FsCatalogParams): string {
   if (params.place?.trim()) {
     clauses.push(`+place:"${escapeGedcomXTerm(params.place)}"`);
   }
+  if (params.title?.trim()) {
+    clauses.push(`+title:"${escapeGedcomXTerm(params.title)}"`);
+  }
   if (params.subject?.trim()) {
     clauses.push(`+subject:"${escapeGedcomXTerm(params.subject)}"`);
   }
@@ -2499,7 +2505,14 @@ export function buildCatalogSearchQuery(params: FsCatalogParams): string {
 export function buildCatalogWebUrl(env: FamilySearchEnv, params: FsCatalogParams): string {
   const webOrigin = FAMILYSEARCH_ENDPOINTS[env].webOrigin;
   if (params.wiki) {
-    const searchTerms = [params.query, params.subject, params.place, params.surname, params.author]
+    const searchTerms = [
+      params.query,
+      params.title,
+      params.subject,
+      params.place,
+      params.surname,
+      params.author,
+    ]
       .filter((part): part is string => Boolean(part?.trim()))
       .join(' ')
       .trim();
@@ -2507,6 +2520,7 @@ export function buildCatalogWebUrl(env: FamilySearchEnv, params: FsCatalogParams
   }
   const qs = new URLSearchParams();
   if (params.query?.trim()) qs.set('query', params.query.trim());
+  if (params.title?.trim()) qs.set('title', params.title.trim());
   if (params.subject?.trim()) qs.set('subject', params.subject.trim());
   if (params.place?.trim()) qs.set('place', params.place.trim());
   if (params.surname?.trim()) qs.set('surname', params.surname.trim());
@@ -6051,15 +6065,35 @@ export function suggestPluralCatalogKeyword(query: string | undefined): string |
   return changed ? tokens.join(' ') : null;
 }
 
+const LEADING_ENGLISH_ARTICLE_RE = /^(?:the|a|an)\s+(.+)$/i;
+
+export function stripLeadingCatalogArticle(query: string | undefined): string | null {
+  const cleaned = readNonEmptyString(query);
+  if (!cleaned) {
+    return null;
+  }
+  const match = LEADING_ENGLISH_ARTICLE_RE.exec(cleaned);
+  const remainder = match?.[1]?.trim();
+  return remainder ? remainder : null;
+}
+
 function buildCatalogSearchWarnings(params: FsCatalogParams, returnedCount: number): string[] {
   if (params.wiki || returnedCount > 0) {
     return [];
   }
-  const suggested = suggestPluralCatalogKeyword(params.query);
-  if (!suggested) {
-    return [];
+  const warnings: string[] = [];
+  const strippedArticle = stripLeadingCatalogArticle(params.query);
+  if (strippedArticle) {
+    const rawQuery = readNonEmptyString(params.query) ?? strippedArticle;
+    warnings.push(
+      `Catalog v2 tokenizes leading English articles in --query as required keywords; retry with --query "${strippedArticle}" or --title "${rawQuery}".`
+    );
   }
-  return [`Catalog v2 does not stem singular keywords; retry with --keyword "${suggested}".`];
+  const suggested = suggestPluralCatalogKeyword(strippedArticle ?? params.query);
+  if (suggested) {
+    warnings.push(`Catalog v2 does not stem singular keywords; retry with --keyword "${suggested}".`);
+  }
+  return warnings;
 }
 
 function parseCatalogOnlineFlag(value: unknown): boolean | null {
@@ -6414,7 +6448,14 @@ export function normalizeCatalogResponse(
 ): FsCatalogResult {
   const webOrigin = FAMILYSEARCH_ENDPOINTS[env].webOrigin;
   const root = readRecord(payload);
-  const querySummary = [params.query, params.subject, params.place, params.surname, params.author]
+  const querySummary = [
+    params.query,
+    params.title,
+    params.subject,
+    params.place,
+    params.surname,
+    params.author,
+  ]
     .filter((v): v is string => Boolean(v?.trim()))
     .join(' | ');
 
@@ -6464,6 +6505,7 @@ export function normalizeCatalogResponse(
 
   const hasQuery = Boolean(
     params.query?.trim() ||
+      params.title?.trim() ||
       params.subject?.trim() ||
       params.place?.trim() ||
       params.surname?.trim() ||

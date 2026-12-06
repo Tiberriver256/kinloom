@@ -544,6 +544,7 @@ export interface FsFilmResult {
 
 export interface FsCatalogParams {
   readonly query?: string | undefined;
+  readonly title?: string | undefined;
   readonly subject?: string | undefined;
   readonly place?: string | undefined;
   readonly surname?: string | undefined;

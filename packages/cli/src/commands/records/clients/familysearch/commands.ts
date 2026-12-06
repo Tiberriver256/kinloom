@@ -447,14 +447,14 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     kind: 'string',
     flags: ['--event-type', '--record-type'],
     metavar: 'TYPE',
-    help: 'Historical records category filter (records scope only; maps to f.recordType: Birth, Marriage, Death, Census, Migration, Military, Probate, or Other, plus codes 0-7 and aliases such as Immigration, Burial, or Obituary). With --event-year, targets q.marriageLikeDate for Marriage, q.birthLikeDate for Birth (when --birth-year is unset), or q.deathLikeDate for Death (when --death-year is unset).',
+    help: 'Historical records category filter (records scope only; maps to f.recordType: Birth, Marriage, Death, Census, Migration, Military, Probate, or Other, plus codes 0-7 and aliases such as Immigration, Burial, or Obituary). With --event-year, targets q.residenceLikeDate for Census, q.marriageLikeDate for Marriage, q.birthLikeDate for Birth (when --birth-year is unset), or q.deathLikeDate for Death (when --death-year is unset).',
   },
   {
     key: 'eventYear',
     kind: 'string',
     flags: ['--event-year'],
     metavar: 'YYYY[-YYYY]',
-    help: '4-digit event year or year range (q.anyDate.from/to plus .require=on on records search, or q.marriageLikeDate / q.birthLikeDate / q.deathLikeDate when paired with --event-type Marriage/Birth/Death; with --exact or --exact-year adds .exact=on to hard-filter strictly to the exact year/range).',
+    help: '4-digit event year or year range (q.anyDate.from/to plus .require=on on records search, or q.residenceLikeDate / q.marriageLikeDate / q.birthLikeDate / q.deathLikeDate when paired with --event-type Census/Marriage/Birth/Death; with --exact or --exact-year adds .exact=on to hard-filter strictly to the exact year/range).',
   },
   {
     key: 'residencePlace',
@@ -549,7 +549,7 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     key: 'exactYear',
     kind: 'boolean',
     flags: ['--exact-year'],
-    help: 'Require exact year/range matching on active date filters without touching q.givenName.exact (sets q.anyDate.exact=on, q.birthLikeDate.exact=on, and/or q.deathLikeDate.exact=on plus m.queryRequireDefault=on).',
+    help: 'Require exact year/range matching on active date filters without touching q.givenName.exact (sets .exact=on on active q.anyDate, q.residenceLikeDate, q.marriageLikeDate, q.birthLikeDate, and/or q.deathLikeDate filters plus m.queryRequireDefault=on).',
   },
   {
     key: 'exactPlace',
@@ -650,6 +650,13 @@ const CATALOG_OPTIONS: readonly OptionSpec[] = [
     flags: ['--keyword'],
     metavar: 'TEXT',
     help: 'Alias for --query.',
+  },
+  {
+    key: 'title',
+    kind: 'string',
+    flags: ['--title'],
+    metavar: 'TITLE',
+    help: 'Catalog title filter (maps to +title:"..." in Catalog v2; handles phrases and leading English articles such as "The ..." cleanly).',
   },
   {
     key: 'subject',
@@ -2515,7 +2522,7 @@ export async function runSearchSubcommand(
             '  --exact-place requires matching the exact indexed locality string in FamilySearch (for example, "Springfield Township" vs "Springfield" can return 0 hits under --exact-place); omit --exact-place when township or county wording varies.',
             '  --given (--given-name) without --exact can match single-letter middle initials in noisy collections; combine with --exact-relatives or filter returned hits client-side when needed.',
             '  --event-type (--record-type) filters --scope records by f.recordType (Birth, Marriage, Death, Census, Migration, Military, Probate, or Other; also accepts numeric codes 0-7 and aliases like Immigration, Burial, or Obituary).',
-            '  --event-year sends q.anyDate.from/to (or q.marriageLikeDate for --event-type Marriage, q.birthLikeDate for Birth when --birth-year is unset, and q.deathLikeDate for Death when --death-year is unset) with .require=on on records search; add --exact or --exact-year for strict exact-year filtering.',
+            '  --event-year sends q.anyDate.from/to (or q.residenceLikeDate for --event-type Census, q.marriageLikeDate for Marriage, q.birthLikeDate for Birth when --birth-year is unset, and q.deathLikeDate for Death when --death-year is unset) with .require=on on records search; add --exact or --exact-year for strict exact-year filtering.',
             '  --father-given (--father-given-name), --father-surname, --mother-given (--mother-given-name), --mother-surname, --spouse-given (--spouse-given-name), and --spouse-surname map to q.fatherGivenName, q.fatherSurname, q.motherGivenName, q.motherSurname, q.spouseGivenName, and q.spouseSurname.',
             '  --collection (f.collectionId in web_url, q.collectionId on API) and --country (f.recordCountry) hard-filter the corpus; inspect hit.collection_title to verify the matched collection. Partner-restricted collections may limit search hits even when direct record <ARK> lookup succeeds.',
             '  Some collections (for example, 1675357) omit 3:1 DigitalArtifact image_ark values from hr/v2/personas search hits; run `record <1:1:ARK>` to inspect the full record image_ark and film metadata.',
@@ -2904,14 +2911,15 @@ export async function runCatalogSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch catalog [--id ID_OR_URL] [--query|--keyword TEXT] [--subject SUBJECT] [--place PLACE] [--surname NAME] [--author NAME] [--wiki] [--limit N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+            'kinloom familysearch catalog [--id ID_OR_URL] [--query|--keyword TEXT] [--title TITLE] [--subject SUBJECT] [--place PLACE] [--surname NAME] [--author NAME] [--wiki] [--limit N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
           summary:
             'Search the FamilySearch Catalog or Research Wiki (--wiki), or inspect one catalog item by --id.',
           options: CATALOG_OPTIONS,
           notes: [
-            'Query, subject, and online-availability notes:',
-            '  --subject filters Catalog v2 by subject heading (+subject:"...", for example, --place "Sangamon, Illinois" --subject "Land and property") and can be combined with --query / --keyword (+keywords:"...").',
-            '  Catalog v2 does not stem singular keywords (for example, "will" vs "wills" or "obituary" vs "obituaries"); 0-hit singular keyword searches emit a retry suggestion in warnings[].',
+            'Query, title, subject, and online-availability notes:',
+            '  --title filters Catalog v2 by title (+title:"...", for example, --place "Sangamon, Illinois" --title "History") and handles leading English articles such as "The ..." without zero-hit keyword tokenization.',
+            '  --subject filters Catalog v2 by subject heading (+subject:"...", for example, --place "Sangamon, Illinois" --subject "Land and property") and can be combined with --title and --query / --keyword (+keywords:"...").',
+            '  Catalog v2 tokenizes leading English articles (The, A, An) in --query as required keywords and does not stem singular keywords (for example, "will" vs "wills" or "obituary" vs "obituaries"); 0-hit searches emit retry hints in warnings[].',
             '  Catalog search resolves available_online from explicit availability fields, film/DGS metadata, or repositoryCalls ("Online" -> true; physical repositories without "Online" -> false; absent -> null).',
             '  Catalog available_online: true or digital_film_rights "UNREST" indicates online digitization in FamilySearch Catalog and can still require FamilySearch Center, affiliate library, or partner authorization when downloading raw DAS frames.',
             'JSON output shapes (--json):',
@@ -2974,9 +2982,11 @@ export async function runCatalogSubcommand(
     .join(' ');
   const queryOpt = queryFlag || keywordAlias || undefined;
   const query = [queryOpt, positionalText].filter(Boolean).join(' ').trim() || undefined;
+  const title = getStringOption(parsed, 'title')?.trim() || undefined;
   const subject = getStringOption(parsed, 'subject')?.trim() || undefined;
   const params: FsCatalogParams = {
     query,
+    title,
     subject,
     place: getStringOption(parsed, 'place')?.trim() || undefined,
     surname: getStringOption(parsed, 'surname')?.trim() || undefined,
@@ -2985,9 +2995,16 @@ export async function runCatalogSubcommand(
     limit: getNumberOption(parsed, 'limit') as number,
   };
 
-  if (!params.query && !params.subject && !params.place && !params.surname && !params.author) {
+  if (
+    !params.query &&
+    !params.title &&
+    !params.subject &&
+    !params.place &&
+    !params.surname &&
+    !params.author
+  ) {
     throw new CliValidationError(
-      'Missing catalog search criteria. Provide --id or at least one of --query (--keyword), --subject, --place, --surname, or --author.'
+      'Missing catalog search criteria. Provide --id or at least one of --query (--keyword), --title, --subject, --place, --surname, or --author.'
     );
   }
 

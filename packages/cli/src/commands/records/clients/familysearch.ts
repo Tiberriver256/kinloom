@@ -187,6 +187,7 @@ export {
   scrubSsnText,
   splitCombinedName,
   stripHtmlTags,
+  stripLeadingCatalogArticle,
   suggestPluralCatalogKeyword,
   validateCollectionId,
   validatePid,

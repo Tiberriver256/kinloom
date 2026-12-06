@@ -115,6 +115,7 @@ import {
   splitCombinedName,
   startLoopbackCallbackServer,
   stripHtmlTags,
+  stripLeadingCatalogArticle,
   suggestFamilySearchOption,
   suggestPluralCatalogKeyword,
   validateCdpUrl,
@@ -20039,8 +20040,22 @@ describe('Between-Wave Pass #25: search --event-type, catalog repository availab
       limit: 5,
     });
     expect(censusWithEventYear.get('f.recordType')).toBe('Census');
-    expect(censusWithEventYear.get('q.anyDate.from')).toBe('1860');
-    expect(censusWithEventYear.get('q.anyDate.require')).toBe('on');
+    expect(censusWithEventYear.get('q.residenceLikeDate.from')).toBe('1860');
+    expect(censusWithEventYear.get('q.residenceLikeDate.to')).toBe('1860');
+    expect(censusWithEventYear.get('q.residenceLikeDate.require')).toBe('on');
+    expect(censusWithEventYear.get('q.anyDate.from')).toBeNull();
+
+    const probateWithEventYear = buildSearchQueryParams({
+      scope: 'records',
+      given: 'Sidney',
+      surname: 'Jones',
+      eventType: 'Probate',
+      eventYear: '1860',
+      limit: 5,
+    });
+    expect(probateWithEventYear.get('f.recordType')).toBe('Probate');
+    expect(probateWithEventYear.get('q.anyDate.from')).toBe('1860');
+    expect(probateWithEventYear.get('q.anyDate.require')).toBe('on');
 
     expect(() =>
       assertValidRecordsSearchParams({
@@ -21099,5 +21114,253 @@ describe('Between-Wave Pass #26 fixes (bare record IDs, record dgs_number/film_n
       'browser'
     );
     expect(treeScopeWithRelatives.warnings).toEqual([]);
+  });
+});
+
+describe('Between-Wave Pass #27 fixes (Census q.residenceLikeDate, catalog --title, leading article warning)', () => {
+  it('scopes --event-type Census + --event-year to q.residenceLikeDate across API, GEDCOM X, web URL, and CLI dispatch', async () => {
+    const censusQs = buildSearchQueryParams({
+      scope: 'records',
+      given: 'Sidney',
+      surname: 'Jones',
+      eventType: 'Census',
+      eventYear: '1860',
+      exactYear: true,
+      limit: 10,
+    });
+    expect(censusQs.get('f.recordType')).toBe('Census');
+    expect(censusQs.get('q.residenceLikeDate.from')).toBe('1860');
+    expect(censusQs.get('q.residenceLikeDate.to')).toBe('1860');
+    expect(censusQs.get('q.residenceLikeDate.exact')).toBe('on');
+    expect(censusQs.get('q.residenceLikeDate.require')).toBe('on');
+    expect(censusQs.get('q.anyDate.from')).toBeNull();
+
+    expect(
+      buildGedcomXSearchQuery({
+        scope: 'records',
+        given: 'Sidney',
+        surname: 'Jones',
+        eventType: 'Census',
+        eventYear: '1860',
+        limit: 10,
+      })
+    ).toBe(
+      'givenName:"Sidney" surname:"Jones" recordType:"Census" residenceLikeDate.from:+1860 residenceLikeDate.to:+1860'
+    );
+
+    const censusWeb = new URL(
+      buildSearchWebUrl('production', {
+        scope: 'records',
+        given: 'Sidney',
+        surname: 'Jones',
+        eventType: 'Census',
+        eventYear: '1860',
+        exactYear: true,
+        limit: 10,
+      })
+    );
+    expect(censusWeb.searchParams.get('f.recordType')).toBe('Census');
+    expect(censusWeb.searchParams.get('q.residenceLikeDate.from')).toBe('1860');
+    expect(censusWeb.searchParams.get('q.residenceLikeDate.to')).toBe('1860');
+    expect(censusWeb.searchParams.get('q.residenceLikeDate.exact')).toBe('on');
+    expect(censusWeb.searchParams.get('q.anyDate.from')).toBeNull();
+
+    const env: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: makeTempDir('kinloom-fs-p27-census-'),
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'tok-p27-census-test',
+    };
+    const capturedUrls: string[] = [];
+    const fetchHandler = (url: string): Response => {
+      capturedUrls.push(url);
+      return new Response(JSON.stringify({ results: 0, entries: [] }), {
+        status: 200,
+        headers: { 'content-type': 'application/x-gedcomx-atom+json' },
+      });
+    };
+
+    const searchCap = makeTestContext({ env, fetchHandler });
+    const searchRes = await runFamilySearchCommand(
+      [
+        'search',
+        '--scope',
+        'records',
+        '--given',
+        'Sidney',
+        '--surname',
+        'Jones',
+        '--event-type',
+        'Census',
+        '--event-year',
+        '1860',
+        '--exact-year',
+        '--json',
+      ],
+      searchCap.ctx
+    );
+    expect(searchRes.exitCode, searchCap.stderr.join('\n')).toBe(0);
+    const requestedUrl = new URL(capturedUrls[0] ?? 'https://example.invalid');
+    expect(requestedUrl.searchParams.get('f.recordType')).toBe('Census');
+    expect(requestedUrl.searchParams.get('q.residenceLikeDate.from')).toBe('1860');
+    expect(requestedUrl.searchParams.get('q.residenceLikeDate.to')).toBe('1860');
+    expect(requestedUrl.searchParams.get('q.residenceLikeDate.exact')).toBe('on');
+    expect(requestedUrl.searchParams.get('q.anyDate.from')).toBeNull();
+
+    const helpCap = makeTestContext({ env });
+    const helpRes = await runFamilySearchCommand(['search', '--help'], helpCap.ctx);
+    expect(helpRes.exitCode).toBe(0);
+    expect(helpCap.stdout.join('\n')).toContain('q.residenceLikeDate');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('q.residenceLikeDate');
+  });
+
+  it('wires catalog --title to Catalog v2 +title:"..." and documents it in help and guide', async () => {
+    expect(
+      buildCatalogSearchQuery({
+        place: 'Sangamon, Illinois',
+        title: 'History',
+        wiki: false,
+        limit: 10,
+      })
+    ).toBe('+place:"Sangamon, Illinois" +title:"History"');
+
+    expect(
+      buildCatalogSearchQuery({
+        place: 'Sangamon, Illinois',
+        title: 'The History',
+        subject: 'Cemeteries',
+        query: 'index',
+        wiki: false,
+        limit: 10,
+      })
+    ).toBe('+place:"Sangamon, Illinois" +title:"The History" +subject:"Cemeteries" +keywords:"index"');
+
+    const webUrl = new URL(
+      buildCatalogWebUrl('production', {
+        place: 'Sangamon, Illinois',
+        title: 'History',
+        wiki: false,
+        limit: 10,
+      })
+    );
+    expect(webUrl.searchParams.get('place')).toBe('Sangamon, Illinois');
+    expect(webUrl.searchParams.get('title')).toBe('History');
+
+    const wikiUrl = new URL(
+      buildCatalogRequestUrl(
+        {
+          place: 'Sangamon, Illinois',
+          title: 'History',
+          wiki: true,
+          limit: 5,
+        },
+        'production'
+      )
+    );
+    expect(wikiUrl.searchParams.get('srsearch')).toBe('History Sangamon, Illinois');
+
+    const wikiWebUrl = new URL(
+      buildCatalogWebUrl('production', {
+        place: 'Sangamon, Illinois',
+        title: 'History',
+        wiki: true,
+        limit: 5,
+      })
+    );
+    expect(wikiWebUrl.searchParams.get('search')).toBe('History Sangamon, Illinois');
+
+    const env: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: makeTempDir('kinloom-fs-p27-catalog-title-'),
+    };
+    const capturedUrls: string[] = [];
+    const fetchHandler = (url: string): Response => {
+      capturedUrls.push(url);
+      return new Response(JSON.stringify(CATALOG_FIXTURE), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+
+    const titleCap = makeTestContext({ env, fetchHandler });
+    const titleRes = await runFamilySearchCommand(
+      ['catalog', '--place', 'Sangamon, Illinois', '--title', 'History', '--json'],
+      titleCap.ctx
+    );
+    expect(titleRes.exitCode, titleCap.stderr.join('\n')).toBe(0);
+    expect(new URL(capturedUrls[0] ?? 'https://example.invalid').searchParams.get('query')).toBe(
+      '+place:"Sangamon, Illinois" +title:"History"'
+    );
+    expect(JSON.parse(titleCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      mode: 'catalog',
+      query_summary: 'History | Sangamon, Illinois',
+    });
+
+    const titleOnlyCap = makeTestContext({ env, fetchHandler });
+    const titleOnlyRes = await runFamilySearchCommand(
+      ['catalog', '--title', 'History of Sangamon County', '--json'],
+      titleOnlyCap.ctx
+    );
+    expect(titleOnlyRes.exitCode, titleOnlyCap.stderr.join('\n')).toBe(0);
+    expect(new URL(capturedUrls[1] ?? 'https://example.invalid').searchParams.get('query')).toBe(
+      '+title:"History of Sangamon County"'
+    );
+
+    const helpCap = makeTestContext({ env });
+    const helpRes = await runFamilySearchCommand(['catalog', '--help'], helpCap.ctx);
+    expect(helpRes.exitCode).toBe(0);
+    expect(helpCap.stdout.join('\n')).toContain('--title');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('--title');
+
+    const emptyCap = makeTestContext({ env });
+    const emptyRes = await runFamilySearchCommand(['catalog', '--json'], emptyCap.ctx);
+    expect(emptyRes.exitCode).toBe(2);
+    expect(emptyCap.stdout.join('\n')).toContain('--title');
+  });
+
+  it('emits a leading English article retry hint in warnings[] when 0-hit catalog --query starts with The, A, or An', () => {
+    expect(stripLeadingCatalogArticle('The Banner')).toBe('Banner');
+    expect(stripLeadingCatalogArticle('A History of Sangamon County')).toBe('History of Sangamon County');
+    expect(stripLeadingCatalogArticle('An Index of Cemeteries')).toBe('Index of Cemeteries');
+    expect(stripLeadingCatalogArticle('the chronicle')).toBe('chronicle');
+    expect(stripLeadingCatalogArticle('The')).toBeNull();
+    expect(stripLeadingCatalogArticle('History')).toBeNull();
+    expect(stripLeadingCatalogArticle(undefined)).toBeNull();
+    expect(stripLeadingCatalogArticle('   ')).toBeNull();
+
+    const zeroHitThe = normalizeCatalogResponse(
+      { totalHits: 0, searchHits: [] },
+      { place: 'Sangamon, Illinois', query: 'The Banner', wiki: false, limit: 10 },
+      'production',
+      'public'
+    );
+    expect(zeroHitThe.warnings).toEqual([
+      'Catalog v2 tokenizes leading English articles in --query as required keywords; retry with --query "Banner" or --title "The Banner".',
+    ]);
+
+    const zeroHitBoth = normalizeCatalogResponse(
+      { totalHits: 0, searchHits: [] },
+      { place: 'Sangamon, Illinois', query: 'A Will', wiki: false, limit: 10 },
+      'production',
+      'public'
+    );
+    expect(zeroHitBoth.warnings).toHaveLength(2);
+    expect(zeroHitBoth.warnings[0]).toContain('--query "Will"');
+    expect(zeroHitBoth.warnings[0]).toContain('--title "A Will"');
+    expect(zeroHitBoth.warnings[1]).toContain('--keyword "wills"');
+
+    const nonZeroHitThe = normalizeCatalogResponse(
+      CATALOG_FIXTURE,
+      { place: 'Sangamon, Illinois', query: 'The Banner', wiki: false, limit: 10 },
+      'production',
+      'public'
+    );
+    expect(nonZeroHitThe.warnings).toEqual([]);
+
+    const wikiZeroHit = normalizeCatalogResponse(
+      { query: { searchinfo: { totalhits: 0 }, search: [] } },
+      { query: 'The Banner', wiki: true, limit: 10 },
+      'production',
+      'public'
+    );
+    expect(wikiZeroHit.warnings).toEqual([]);
   });
 });

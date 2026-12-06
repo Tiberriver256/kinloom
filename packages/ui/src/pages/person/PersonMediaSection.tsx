@@ -303,7 +303,7 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
       onClose={closeLightbox}
       onChangeIndex={handleChangeIndex}
       dialogAriaLabel={KINLOOM_VOCABULARY.person.mediaLightboxAria}
-      thumbnailsAriaLabel={KINLOOM_VOCABULARY.person.mediaLightboxAria}
+      thumbnailsAriaLabel="Lightbox thumbnails"
     />
   );
 };

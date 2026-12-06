@@ -227,13 +227,15 @@ test('recipe card photo upload strips EXIF, renders archival zoom lightbox, and 
     const servedText = (await imgRes.body()).toString('latin1');
     expect(servedText).not.toContain('E2E_EXIF_GPS_SECRET_39_78');
 
-    // Open archival lightbox, zoom in to 150%, then dismiss with Escape
+    // Open archival lightbox, zoom in to 150%, reset zoom on first Escape, then dismiss on second Escape
     await cardButton.click();
     const lightbox = page.locator('dialog[open]');
     await expect(lightbox).toBeVisible();
-    await expect(lightbox.getByText('100%')).toBeVisible();
+    await expect(lightbox.getByText('100%', { exact: true })).toBeVisible();
     await lightbox.getByRole('button', { name: 'Zoom in' }).click();
-    await expect(lightbox.getByText('150%')).toBeVisible();
+    await expect(lightbox.getByText('150%', { exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(lightbox.getByText('100%', { exact: true })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(lightbox).toBeHidden();
 

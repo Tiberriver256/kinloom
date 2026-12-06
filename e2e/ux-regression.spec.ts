@@ -838,7 +838,7 @@ test.describe('Wave 50B UX regression suite', () => {
     await expect(firstMediaCard).toBeVisible();
     await firstMediaCard.focus();
     await firstMediaCard.click();
-    const photoDialog = page.locator('dialog.photo-lightbox-overlay[open]');
+    const photoDialog = page.locator('dialog.archival-lightbox-dialog[open]');
     await expect(photoDialog).toBeVisible();
     await expect(photoDialog).toHaveAttribute('aria-modal', 'true');
     await page.keyboard.press('Escape');

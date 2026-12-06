@@ -494,6 +494,9 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
 
   const { headerTitle, distinctFooterCaption, imageAlt, footerMetaLine } =
     resolveLightboxTextMeta(activeItem);
+  const resolvedDialogAriaLabel = dialogAriaLabel ?? headerTitle;
+  const resolvedThumbnailsAriaLabel =
+    thumbnailsAriaLabel === resolvedDialogAriaLabel ? 'Lightbox thumbnails' : thumbnailsAriaLabel;
   const applyZoomWithStatus = (z: number): void => {
     transform.applyZoom(z);
     setLiveStatus(`Zoom ${Math.round(z * 100)}%`);
@@ -519,7 +522,8 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
   return (
     <dialog
       ref={dialogRef}
-      aria-label={dialogAriaLabel ?? headerTitle}
+      aria-modal="true"
+      aria-label={resolvedDialogAriaLabel}
       aria-labelledby={dialogAriaLabel ? undefined : headingId}
       className={cx(
         styles,
@@ -637,7 +641,7 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
         distinctFooterCaption={distinctFooterCaption}
         footerMetaLine={footerMetaLine}
         footerAction={activeItem.footerAction}
-        thumbnailsAriaLabel={thumbnailsAriaLabel}
+        thumbnailsAriaLabel={resolvedThumbnailsAriaLabel}
         onChangeIndex={onChangeIndex}
       />
     </dialog>

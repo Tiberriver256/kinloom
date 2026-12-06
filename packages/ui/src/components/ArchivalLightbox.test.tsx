@@ -94,6 +94,7 @@ describe('ArchivalLightbox behavioral interactions', () => {
 
     const dialog = container.querySelector('dialog') as HTMLDialogElement;
     expect(dialog).not.toBeNull();
+    expect(dialog.getAttribute('aria-modal')).toBe('true');
     expect(document.body.style.overflow).toBe('hidden');
     expect(dialog.querySelector('h2')?.textContent).toBe('Homestead 1890');
     expect(dialog.querySelector('footer')?.textContent).toContain('Photo One Alt');
@@ -410,6 +411,58 @@ describe('ArchivalLightbox behavioral interactions', () => {
     } finally {
       proto.showModal = origShowModal;
       proto.close = origClose;
+    }
+  });
+
+  it('keeps dialog and thumbnail landmark labels distinct and restores trigger focus on close', () => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    const trigger = document.createElement('button');
+    trigger.type = 'button';
+    trigger.textContent = 'Open photo';
+    document.body.appendChild(trigger);
+    trigger.focus();
+    expect(document.activeElement).toBe(trigger);
+
+    root = createRoot(container);
+    const onClose = vi.fn();
+    const onChangeIndex = vi.fn();
+
+    try {
+      act(() => {
+        root?.render(
+          <ArchivalLightbox
+            items={ITEMS}
+            activeIndex={0}
+            onClose={onClose}
+            onChangeIndex={onChangeIndex}
+            dialogAriaLabel="Photo and document lightbox"
+            thumbnailsAriaLabel="Photo and document lightbox"
+          />
+        );
+      });
+
+      const dialog = container.querySelector('dialog');
+      const nav = container.querySelector('nav');
+      expect(dialog?.getAttribute('aria-modal')).toBe('true');
+      expect(dialog?.getAttribute('aria-label')).toBe('Photo and document lightbox');
+      expect(nav?.getAttribute('aria-label')).toBe('Lightbox thumbnails');
+
+      act(() => {
+        root?.render(
+          <ArchivalLightbox
+            items={ITEMS}
+            activeIndex={null}
+            onClose={onClose}
+            onChangeIndex={onChangeIndex}
+            dialogAriaLabel="Photo and document lightbox"
+            thumbnailsAriaLabel="Photo and document lightbox"
+          />
+        );
+      });
+      expect(document.activeElement).toBe(trigger);
+    } finally {
+      trigger.remove();
     }
   });
 });

@@ -29,25 +29,44 @@ export function useLightboxModalSync(
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) {
-      return;
+      return undefined;
     }
-    if (isOpen) {
-      dialog.setAttribute('closedby', 'any');
-      if (!dialog.open) {
-        if (typeof dialog.showModal === 'function') {
-          dialog.showModal();
+    if (!isOpen) {
+      if (dialog.open) {
+        if (typeof dialog.close === 'function') {
+          dialog.close();
         } else {
-          dialog.setAttribute('open', '');
+          dialog.removeAttribute('open');
         }
       }
-      closeButtonRef.current?.focus();
-    } else if (dialog.open) {
-      if (typeof dialog.close === 'function') {
-        dialog.close();
+      return undefined;
+    }
+
+    const previousFocus =
+      typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+
+    dialog.setAttribute('closedby', 'any');
+    if (!dialog.open) {
+      if (typeof dialog.showModal === 'function') {
+        dialog.showModal();
       } else {
-        dialog.removeAttribute('open');
+        dialog.setAttribute('open', '');
       }
     }
+    closeButtonRef.current?.focus();
+
+    return (): void => {
+      if (
+        previousFocus &&
+        previousFocus !== document.body &&
+        !dialog.contains(previousFocus) &&
+        previousFocus.isConnected
+      ) {
+        previousFocus.focus({ preventScroll: true });
+      }
+    };
   }, [dialogRef, closeButtonRef, isOpen]);
 }
 
