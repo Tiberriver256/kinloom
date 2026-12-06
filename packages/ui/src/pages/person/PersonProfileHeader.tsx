@@ -37,6 +37,12 @@ export interface PersonProfileHeaderProps {
   readonly onOpenRelativeModal: (ctx: RelativeCreateContext) => void;
 }
 
+function formatCompactYearRange(birthEdtf?: string | null, deathEdtf?: string | null): string {
+  const b = birthEdtf?.match(/\d{4}/)?.[0] ?? '?';
+  const d = deathEdtf?.match(/\d{4}/)?.[0] ?? '?';
+  return `${b}–${d}`;
+}
+
 export function formatPersonHeaderLifespan(birthEdtf?: string | null, deathEdtf?: string | null): string {
   const birth = birthEdtf?.trim() || '?';
   const death = deathEdtf?.trim() || '?';
@@ -119,8 +125,8 @@ export const PersonProfileHeader: React.FC<PersonProfileHeaderProps> = ({
               {namesakes.map((other, idx) => (
                 <span key={other.id}>
                   {idx > 0 ? ' · ' : ''}
-                  <Link to={`/person/${other.slug}`} className={cx(atomStyles, 'ink-link-btn')}>
-                    {other.full_name} ({formatPersonHeaderLifespan(other.birth_edtf, other.death_edtf)})
+                  <Link to={`/person/${other.slug}`}>
+                    {other.full_name} ({formatCompactYearRange(other.birth_edtf, other.death_edtf)})
                   </Link>
                 </span>
               ))}
