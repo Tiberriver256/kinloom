@@ -270,3 +270,102 @@ export function createHttpBookPublishingClient(
     },
   };
 }
+
+export interface StaticBookPublishingClientOptions {
+  readonly baseUrl?: string | undefined;
+  readonly manifestPath?: string | undefined;
+  readonly fetchImpl?: typeof fetch | undefined;
+}
+
+function normalizeStaticBaseUrl(baseUrl?: string): string {
+  const raw = (baseUrl ?? '/').trim();
+  if (!raw) {
+    return '/';
+  }
+  return raw.endsWith('/') ? raw : `${raw}/`;
+}
+
+function resolveStaticAssetUrl(baseUrl: string, assetPath: string): string {
+  if (/^https?:\/\//i.test(assetPath) || assetPath.startsWith('data:')) {
+    return assetPath;
+  }
+  const trimmed = assetPath.startsWith('/') ? assetPath.slice(1) : assetPath;
+  return `${baseUrl}${trimmed}`;
+}
+
+/**
+ * Read-only static archive adapter for pre-built PDF editions (e.g. GitHub Pages demos).
+ * Loads `books/manifest.json` relative to `baseUrl` and omits `compileMemberBook` so the UI
+ * presents immediate Interior & Cover PDF downloads without server-side rebuild controls.
+ */
+export function createStaticBookPublishingClient(
+  options: StaticBookPublishingClientOptions = {}
+): BookPublishingClient {
+  const baseUrl = normalizeStaticBaseUrl(options.baseUrl);
+  const manifestPath = options.manifestPath ?? 'books/manifest.json';
+  const fetchImpl = options.fetchImpl ?? ((...args) => fetch(...args));
+
+  const readOnlyError = (): never => {
+    throw new ApiClientError(
+      501,
+      'STATIC_ARCHIVE_READ_ONLY',
+      'On-demand PDF compilation and print ordering require a live Kinloom server.'
+    );
+  };
+
+  return {
+    async getStatus(): Promise<UiBookStatusResponse | null> {
+      return null;
+    },
+    async compileBook(): Promise<UiBookCompileResponse> {
+      return readOnlyError();
+    },
+    async estimateCost(): Promise<UiBookEstimateResponse> {
+      return readOnlyError();
+    },
+    async submitPrintJob(): Promise<UiBookSubmitJobResponse> {
+      return readOnlyError();
+    },
+    async getJobStatus(): Promise<UiBookPrintJob> {
+      return readOnlyError();
+    },
+    async getMemberStatus(reqOptions?: {
+      readonly signal?: AbortSignal;
+    }): Promise<UiBookMemberStatusResponse | null> {
+      const res = await fetchImpl(resolveStaticAssetUrl(baseUrl, manifestPath), {
+        headers: { accept: 'application/json' },
+        ...(reqOptions?.signal ? { signal: reqOptions.signal } : {}),
+      });
+      if (!res.ok) {
+        return null;
+      }
+      const contentType = res.headers.get('content-type') ?? '';
+      if (contentType && !contentType.toLowerCase().includes('json')) {
+        return null;
+      }
+      try {
+        const raw: unknown = await res.json();
+        const parsed = parseUiBookMemberStatusResponse(raw);
+        if (!parsed.cached_render) {
+          return parsed;
+        }
+        return {
+          ...parsed,
+          cached_render: {
+            ...parsed.cached_render,
+            artifacts: {
+              ...parsed.cached_render.artifacts,
+              interior_pdf_url: resolveStaticAssetUrl(
+                baseUrl,
+                parsed.cached_render.artifacts.interior_pdf_url
+              ),
+              cover_pdf_url: resolveStaticAssetUrl(baseUrl, parsed.cached_render.artifacts.cover_pdf_url),
+            },
+          },
+        };
+      } catch {
+        return null;
+      }
+    },
+  };
+}

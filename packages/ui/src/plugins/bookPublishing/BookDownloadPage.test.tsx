@@ -3,7 +3,10 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { BookPublishingClient } from '../../adapters/bookPublishingClient.js';
+import {
+  type BookPublishingClient,
+  createStaticBookPublishingClient,
+} from '../../adapters/bookPublishingClient.js';
 import {
   parseUiBookMemberStatusResponse,
   type UiBookCompileResponse,
@@ -284,5 +287,80 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
     expect(parsed.pdf_available).toBe(true);
     expect(parsed.readiness?.estimated_pages).toBe(48);
     expect(() => parseUiBookMemberStatusResponse({})).toThrow(/Malformed member book status/);
+  });
+
+  it('serves immediate PDF downloads without rebuild controls for read-only static archives', async () => {
+    const compiled = makeMockCompiledResponse({
+      artifacts: {
+        interior_pdf_url: 'books/interior.pdf',
+        cover_pdf_url: 'books/cover.pdf',
+        interior_bytes: 2097152,
+        cover_bytes: 65536,
+        expires_at: '2099-12-31T23:59:59.000Z',
+      },
+    });
+    const manifestPayload = makeMockMemberStatus({
+      content_changed: false,
+      cached_render: {
+        content_hash: 'demo-0.2.0',
+        compiled_at: '2026-11-24T00:00:00.000Z',
+        renderer: 'playwright-chromium',
+        up_to_date: true,
+        spec: {
+          title: 'Abraham Lincoln Family Archive',
+          subtitle: '',
+          dedication: '',
+          trimPreset: 'us-letter-landscape',
+          binding: 'hardcover-casewrap-glossy',
+          paperStock: '80lb-coated-white-color',
+          edition: 'public',
+          includeLiving: false,
+          allowLivingPortraits: false,
+          branchId: '',
+          rootPersonId: '',
+          proofMarks: false,
+        },
+        report: compiled.report,
+        artifacts: compiled.artifacts,
+      },
+    });
+
+    const staticClient = createStaticBookPublishingClient({
+      baseUrl: '/kinloom/',
+      fetchImpl: vi.fn(
+        async () =>
+          new Response(JSON.stringify(manifestPayload), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })
+      ),
+    });
+
+    const container = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider client={staticClient}>
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+
+    const interiorLink = container.querySelector('[data-testid="member-book-download-interior"]');
+    const coverLink = container.querySelector('[data-testid="member-book-download-cover"]');
+    expect(interiorLink?.getAttribute('href')).toBe('/kinloom/books/interior.pdf');
+    expect(coverLink?.getAttribute('href')).toBe('/kinloom/books/cover.pdf');
+    expect(container.querySelector('[data-testid="member-book-compile-btn"]')).toBeNull();
+    expect(container.querySelector('select')).toBeNull();
+
+    const missingClient = createStaticBookPublishingClient({
+      baseUrl: '/kinloom/',
+      fetchImpl: vi.fn(
+        async () =>
+          new Response('<!doctype html><html></html>', {
+            status: 200,
+            headers: { 'content-type': 'text/html' },
+          })
+      ),
+    });
+    expect(await missingClient.getMemberStatus?.()).toBeNull();
   });
 });

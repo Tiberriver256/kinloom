@@ -58,6 +58,7 @@ const BookDownloadReadyBody: React.FC<{
   readonly status: UiBookMemberStatusResponse;
   readonly branchSelectId: string;
   readonly selectedBranchId: string;
+  readonly canCompile: boolean;
   readonly compiling: boolean;
   readonly compileError: string | null;
   readonly activeArtifacts: UiBookCompileResponse['artifacts'] | null;
@@ -68,6 +69,7 @@ const BookDownloadReadyBody: React.FC<{
   status,
   branchSelectId,
   selectedBranchId,
+  canCompile,
   compiling,
   compileError,
   activeArtifacts,
@@ -97,7 +99,7 @@ const BookDownloadReadyBody: React.FC<{
       </div>
     )}
 
-    {status.branches.length > 0 && (
+    {canCompile && status.branches.length > 0 && (
       <div className={cx(styles, 'bp-field')}>
         <label htmlFor={branchSelectId} className={cx(styles, 'bp-label')}>
           Family Branch
@@ -120,17 +122,19 @@ const BookDownloadReadyBody: React.FC<{
       </div>
     )}
 
-    <div className={cx(styles, 'bp-actions-row')}>
-      <button
-        type="button"
-        className={cx(wikiChromeStyles, activeArtifacts ? 'wiki-btn-secondary' : 'wiki-btn-primary')}
-        data-testid="member-book-compile-btn"
-        disabled={compiling}
-        onClick={onCompile}
-      >
-        {compiling ? 'Generating PDF Book…' : activeArtifacts ? 'Rebuild PDF Book' : 'Generate PDF Book'}
-      </button>
-    </div>
+    {canCompile && (
+      <div className={cx(styles, 'bp-actions-row')}>
+        <button
+          type="button"
+          className={cx(wikiChromeStyles, activeArtifacts ? 'wiki-btn-secondary' : 'wiki-btn-primary')}
+          data-testid="member-book-compile-btn"
+          disabled={compiling}
+          onClick={onCompile}
+        >
+          {compiling ? 'Generating PDF Book…' : activeArtifacts ? 'Rebuild PDF Book' : 'Generate PDF Book'}
+        </button>
+      </div>
+    )}
 
     {compileError && (
       <div className={cx(wikiPanelStyles, 'wiki-status-banner is-error')} role="alert">
@@ -212,6 +216,7 @@ function useBookDownloadController() {
     loading,
     loadError,
     selectedBranchId,
+    canCompile: Boolean(client.compileMemberBook),
     compiling,
     compileError,
     activeArtifacts,
@@ -266,6 +271,7 @@ export const BookDownloadPage: React.FC = () => {
         status={ctrl.status}
         branchSelectId={branchSelectId}
         selectedBranchId={ctrl.selectedBranchId}
+        canCompile={ctrl.canCompile}
         compiling={ctrl.compiling}
         compileError={ctrl.compileError}
         activeArtifacts={ctrl.activeArtifacts}

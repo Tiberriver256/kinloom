@@ -31,10 +31,21 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build demo for GitHub Pages subpath
+      - name: Install Playwright Chromium for archival PDF book build
+        run: npx playwright install --with-deps chromium
+
+      - name: Build workspace packages
         env:
           VITE_BASE_PATH: /kinloom/
         run: npm run build
+
+      - name: Build archival PDF book for Abraham Lincoln demo
+        run: npm run build:book --workspace=@kinloom/demo
+
+      - name: Rebuild demo bundle with generated archival PDF book
+        env:
+          VITE_BASE_PATH: /kinloom/
+        run: npm run build --workspace=@kinloom/demo
 
       - name: Add SPA 404 fallback
         run: cp examples/demo/dist/index.html examples/demo/dist/404.html

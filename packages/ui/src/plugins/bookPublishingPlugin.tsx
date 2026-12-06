@@ -1,7 +1,16 @@
 import {
   type BookPublishingClient,
   createHttpBookPublishingClient,
+  createStaticBookPublishingClient,
+  type StaticBookPublishingClientOptions,
 } from '../adapters/bookPublishingClient.js';
+
+export {
+  type BookPublishingClient,
+  createStaticBookPublishingClient,
+  type StaticBookPublishingClientOptions,
+};
+
 import { KINLOOM_UI_VERSION } from '../version.js';
 import { BookDownloadPage } from './bookPublishing/BookDownloadPage.js';
 import { BookPublishingAdminPanel } from './bookPublishing/BookPublishingAdminPanel.js';

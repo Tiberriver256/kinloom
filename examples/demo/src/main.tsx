@@ -72,6 +72,16 @@ async function bootstrap(container: Element): Promise<void> {
         );
 
   const plugins: KinloomUiPlugin[] = [narrativeAudioPlugin];
+  if (backendMode === 'static' && !isAllPluginsEnabled()) {
+    const { createBookPublishingPlugin, createStaticBookPublishingClient } = await import(
+      '@kinloom/ui/plugins/bookPublishingPlugin'
+    );
+    plugins.push(
+      createBookPublishingPlugin({
+        client: createStaticBookPublishingClient({ baseUrl: import.meta.env.BASE_URL }),
+      })
+    );
+  }
   if (isDemoPluginEnabled()) {
     plugins.push((await import('./demoStoryPlugin.js')).demoStoryPlugin);
   }

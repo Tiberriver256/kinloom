@@ -16,3 +16,6 @@ tools/tutorials-video/.cache/
 
 # Hegel property-based testing example database
 .hegel/
+
+# Generated static demo archival PDF books
+examples/demo/public/books/
