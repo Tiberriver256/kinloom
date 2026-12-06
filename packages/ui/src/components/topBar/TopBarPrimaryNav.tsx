@@ -32,6 +32,7 @@ const NavPillLink: React.FC<{
 const TopBarMoreMenu: React.FC<{
   readonly pathname: string;
   readonly navPluginRoutes: readonly VisiblePluginNavRoute[];
+  readonly canViewRevisions?: boolean;
   readonly moreOpen: boolean;
   readonly moreMenuId: string;
   readonly moreMenuRef: React.RefObject<HTMLDivElement | null>;
@@ -42,6 +43,7 @@ const TopBarMoreMenu: React.FC<{
 }> = ({
   pathname,
   navPluginRoutes,
+  canViewRevisions = false,
   moreOpen,
   moreMenuId,
   moreMenuRef,
@@ -51,7 +53,9 @@ const TopBarMoreMenu: React.FC<{
   onCloseMore,
 }) => {
   const isMoreNavActive =
-    pathname === '/kinship' || navPluginRoutes.some((route) => isPluginNavRouteActive(route, pathname));
+    pathname === '/kinship' ||
+    pathname === '/changes' ||
+    navPluginRoutes.some((route) => isPluginNavRouteActive(route, pathname));
 
   return (
     <div className={cx(topBarStyles, 'topbar-more-wrap nav-pill-desktop-only')} ref={moreMenuRef}>
@@ -115,6 +119,21 @@ const TopBarMoreMenu: React.FC<{
                 </li>
               );
             })}
+            {canViewRevisions && (
+              <li>
+                <Link
+                  to="/changes"
+                  className={joinClasses(
+                    cx(wikiChromeStyles, 'topbar-account-item'),
+                    pathname === '/changes' ? 'active' : ''
+                  )}
+                  aria-current={pathname === '/changes' ? 'page' : undefined}
+                  onClick={onCloseMore}
+                >
+                  {KINLOOM_VOCABULARY.nav.recentChanges}
+                </Link>
+              </li>
+            )}
           </ul>
         </div>
       )}
@@ -125,6 +144,7 @@ const TopBarMoreMenu: React.FC<{
 export interface TopBarPrimaryNavProps {
   readonly siteTitle: string;
   readonly pathname: string;
+  readonly canViewRevisions?: boolean;
   readonly navLinksRef: React.RefObject<HTMLElement | null>;
   readonly navPluginRoutes: readonly VisiblePluginNavRoute[];
   readonly moreOpen: boolean;
@@ -139,6 +159,7 @@ export interface TopBarPrimaryNavProps {
 export const TopBarPrimaryNav: React.FC<TopBarPrimaryNavProps> = ({
   siteTitle,
   pathname,
+  canViewRevisions = false,
   navLinksRef,
   navPluginRoutes,
   moreOpen,
@@ -182,6 +203,7 @@ export const TopBarPrimaryNav: React.FC<TopBarPrimaryNavProps> = ({
         <TopBarMoreMenu
           pathname={pathname}
           navPluginRoutes={navPluginRoutes}
+          canViewRevisions={canViewRevisions}
           moreOpen={moreOpen}
           moreMenuId={moreMenuId}
           moreMenuRef={moreMenuRef}

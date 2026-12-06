@@ -54,6 +54,13 @@ function buildPivotPersonUrl(
   return `/person/${item.person.slug}?${qs.toString()}`;
 }
 
+function normalizeNamesakeBase(fullName: string): string {
+  return fullName
+    .replace(/\s*\(\d{4}[^)]*\)\s*$/g, '')
+    .trim()
+    .toLowerCase();
+}
+
 export const PersonPage: React.FC = () => {
   const { slug } = useParams<{ slug: string }>();
   const navigate = useNavigate();
@@ -166,6 +173,17 @@ export const PersonPage: React.FC = () => {
             immediateFamily={data.immediateFamily}
             residenceSpans={data.personResidenceSpans}
             placesById={placesById}
+            namesakes={
+              bundle && !person.is_living
+                ? bundle.people.filter(
+                    (other) =>
+                      other.id !== person.id &&
+                      !other.is_living &&
+                      other.full_name !== 'Living' &&
+                      normalizeNamesakeBase(other.full_name) === normalizeNamesakeBase(person.full_name)
+                  )
+                : []
+            }
             onOpenPortraitLightbox={() => {
               const next = resolvePortraitLightboxState(person, data.personMedia, resolvedPortraitUrl);
               if (next) {

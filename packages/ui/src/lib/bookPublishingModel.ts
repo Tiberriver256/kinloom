@@ -562,3 +562,52 @@ export function parseUiBookSubmitJobResponse(raw: unknown): UiBookSubmitJobRespo
   }
   return { job: parsePrintJob(raw['job']) };
 }
+
+export interface UiBookMemberReadiness {
+  readonly included_people: number;
+  readonly excluded_living_people: number;
+  readonly included_media: number;
+  readonly excluded_living_media: number;
+  readonly estimated_pages: number;
+}
+
+export interface UiBookMemberStatusResponse {
+  readonly plugin_id: string;
+  readonly pdf_available: boolean;
+  readonly branches: readonly { readonly id: string; readonly label: string }[];
+  readonly readiness: UiBookMemberReadiness | null;
+  readonly content_changed?: boolean;
+  readonly cached_render?: UiBookCachedRender | null;
+}
+
+export interface UiBookMemberCompileInput {
+  readonly title?: string;
+  readonly branchId?: string;
+}
+
+export function parseUiBookMemberStatusResponse(raw: unknown): UiBookMemberStatusResponse {
+  if (!isRecord(raw) || typeof raw['plugin_id'] !== 'string') {
+    throw new Error('Malformed member book status response.');
+  }
+  const branchesRaw = Array.isArray(raw['branches']) ? raw['branches'] : [];
+  const readinessRaw = isRecord(raw['readiness']) ? raw['readiness'] : null;
+  const cachedRender = parseCachedRender(raw['cached_render']);
+  return {
+    plugin_id: raw['plugin_id'],
+    pdf_available: asBoolean(raw['pdf_available'], false),
+    branches: branchesRaw
+      .filter((b): b is Record<string, unknown> => isRecord(b) && typeof b['id'] === 'string')
+      .map((b) => ({ id: asString(b['id']), label: asString(b['label'], asString(b['id'])) })),
+    readiness: readinessRaw
+      ? {
+          included_people: asNumber(readinessRaw['included_people']),
+          excluded_living_people: asNumber(readinessRaw['excluded_living_people']),
+          included_media: asNumber(readinessRaw['included_media']),
+          excluded_living_media: asNumber(readinessRaw['excluded_living_media']),
+          estimated_pages: asNumber(readinessRaw['estimated_pages'], 24),
+        }
+      : null,
+    ...(typeof raw['content_changed'] === 'boolean' ? { content_changed: raw['content_changed'] } : {}),
+    cached_render: cachedRender,
+  };
+}

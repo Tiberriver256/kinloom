@@ -30,6 +30,7 @@ export interface PersonProfileHeaderProps {
   readonly immediateFamily: ImmediateFamilySummary;
   readonly residenceSpans: readonly ResidenceSpan[];
   readonly placesById: ReadonlyMap<string, Place>;
+  readonly namesakes?: readonly Person[];
   readonly onOpenPortraitLightbox: () => void;
   readonly onEditPronunciation: () => void;
   readonly onExportGedcom?: () => void;
@@ -64,6 +65,7 @@ export const PersonProfileHeader: React.FC<PersonProfileHeaderProps> = ({
   immediateFamily,
   residenceSpans,
   placesById,
+  namesakes = [],
   onOpenPortraitLightbox,
   onEditPronunciation,
   onOpenRelativeModal,
@@ -109,6 +111,19 @@ export const PersonProfileHeader: React.FC<PersonProfileHeaderProps> = ({
           {person.alt_names.length > 0 && (
             <div className={cx(personStyles, 'person-alt-names')}>
               {KINLOOM_VOCABULARY.person.alsoRecordedAs} {person.alt_names.join(', ')}
+            </div>
+          )}
+          {namesakes.length > 0 && (
+            <div className={cx(personStyles, 'person-alt-names')} data-testid="person-namesakes-strip">
+              Same name in archive:{' '}
+              {namesakes.map((other, idx) => (
+                <span key={other.id}>
+                  {idx > 0 ? ' · ' : ''}
+                  <Link to={`/person/${other.slug}`} className={cx(atomStyles, 'ink-link-btn')}>
+                    {other.full_name} ({formatPersonHeaderLifespan(other.birth_edtf, other.death_edtf)})
+                  </Link>
+                </span>
+              ))}
             </div>
           )}
         </div>

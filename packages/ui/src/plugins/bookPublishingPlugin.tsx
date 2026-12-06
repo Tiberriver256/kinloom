@@ -3,8 +3,10 @@ import {
   createHttpBookPublishingClient,
 } from '../adapters/bookPublishingClient.js';
 import { KINLOOM_UI_VERSION } from '../version.js';
+import { BookDownloadPage } from './bookPublishing/BookDownloadPage.js';
 import { BookPublishingAdminPanel } from './bookPublishing/BookPublishingAdminPanel.js';
 import { bindBookPublishingProvider } from './bookPublishing/BookPublishingContext.js';
+import { IndexBookWidget } from './bookPublishing/IndexBookWidget.js';
 import type { KinloomUiPlugin, KinloomUiPluginSlotContext } from './types.js';
 
 export const BOOK_PUBLISHING_UI_PLUGIN_ID = 'kinloom-book-publishing-ui';
@@ -42,6 +44,23 @@ const BOOK_PUBLISHING_UI_DOCS = {
   ],
 } as const;
 
+const FamilyBookIcon = (
+  <svg
+    width="15"
+    height="15"
+    viewBox="0 0 18 18"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.6"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <path d="M3 3.5h5a2 2 0 0 1 2 2v9.5H5a2 2 0 0 0-2 2v-13.5Z" />
+    <path d="M15 3.5h-5a2 2 0 0 0-2 2v9.5h5a2 2 0 0 1 2 2v-13.5Z" />
+  </svg>
+);
+
 export function createBookPublishingPlugin(options: BookPublishingUiPluginOptions = {}): KinloomUiPlugin {
   const id = options.id ?? BOOK_PUBLISHING_UI_PLUGIN_ID;
 
@@ -78,7 +97,18 @@ export function createBookPublishingPlugin(options: BookPublishingUiPluginOption
     version: KINLOOM_UI_VERSION,
     status: 'active',
     provider,
+    routes: [
+      {
+        path: '/books',
+        navLabel: 'Family Book',
+        navMatchPrefix: '/books',
+        navIcon: FamilyBookIcon,
+        navMinRole: 'viewer',
+        component: BookDownloadPage,
+      },
+    ],
     slots: {
+      indexWidgets: () => <IndexBookWidget />,
       adminSettings: (ctx: KinloomUiPluginSlotContext) =>
         ctx.capabilities.canManageSite ? <BookPublishingAdminPanel /> : null,
     },

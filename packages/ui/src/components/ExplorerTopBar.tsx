@@ -371,6 +371,7 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
         <TopBarPrimaryNav
           siteTitle={siteConfig.site.title}
           pathname={location.pathname}
+          canViewRevisions={isSignedInMember}
           navLinksRef={navLinksRef}
           navPluginRoutes={navPluginRoutes}
           moreOpen={menus.moreOpen}
@@ -404,7 +405,10 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
           accountMenuNode={accountMenuNode}
           guideMenuNode={guideMenuNode}
           onOpenSources={actions.handleOpenSources}
-          onOpenSearch={ui.openSearch}
+          onOpenSearch={() => {
+            menus.closeAllMenus();
+            ui.openSearch();
+          }}
           onTopBarShare={actions.handleTopBarShare}
           onToggleQuickTheme={toggleQuickTheme}
           onOpenSignIn={() => menus.setSignInOpen(true)}

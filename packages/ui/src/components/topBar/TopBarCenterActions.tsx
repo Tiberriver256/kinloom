@@ -63,6 +63,7 @@ export const TopBarCenterActions: React.FC<TopBarCenterActionsProps> = ({
         className={cx(topBarStyles, 'year-readout')}
         aria-live="polite"
         title={`Active timeline year ${activeYear} — see where everyone was in ${activeYear}`}
+        aria-label={`Timeline year ${activeYear} — see where everyone was in ${activeYear}`}
       >
         {activeYear}
       </Link>
@@ -71,6 +72,7 @@ export const TopBarCenterActions: React.FC<TopBarCenterActionsProps> = ({
     <button
       type="button"
       className={cx(topBarStyles, 'topbar-utility-btn nav-pill-desktop-only')}
+      title="Reading Room — Browse primary source transcriptions"
       onClick={onOpenSources}
     >
       {KINLOOM_VOCABULARY.nav.sources}

@@ -39,7 +39,28 @@ export const KinloomMark: React.FC<{ size?: number }> = ({ size = 18 }) => (
 );
 
 export const KinloomFooter: React.FC<{ hideNav?: boolean }> = ({ hideNav = false }) => {
-  const { siteConfig, capabilities } = useArchiveData();
+  const { siteConfig, capabilities, session, bundle } = useArchiveData();
+  const isSignedInMember = Boolean(session?.authenticated && session.principal_kind === 'user');
+  const featuredStoryPerson = (() => {
+    if (!bundle || !bundle.narratives || bundle.narratives.length === 0) return null;
+    const counts = new Map<string, number>();
+    for (const n of bundle.narratives) {
+      for (const pid of n.person_ids ?? []) {
+        counts.set(pid, (counts.get(pid) ?? 0) + 1);
+      }
+    }
+    let bestId: string | null = null;
+    let bestCount = 0;
+    for (const [pid, count] of counts.entries()) {
+      if (count > bestCount) {
+        bestCount = count;
+        bestId = pid;
+      }
+    }
+    if (!bestId) return null;
+    const p = bundle.people.find((person) => person.id === bestId && !person.is_living);
+    return p ?? null;
+  })();
   const inRouter = useInRouterContext();
   const credit = siteConfig.site.footerCredit || 'Built with Kinloom';
 
@@ -53,6 +74,19 @@ export const KinloomFooter: React.FC<{ hideNav?: boolean }> = ({ hideNav = false
           <NavLink to="/evidence" end className={cx(footerStyles, 'kinloom-footer-link')}>
             {KINLOOM_VOCABULARY.nav.evidenceFull}
           </NavLink>
+          {featuredStoryPerson && (
+            <NavLink
+              to={`/person/${featuredStoryPerson.slug}`}
+              className={cx(footerStyles, 'kinloom-footer-link')}
+            >
+              Family Stories
+            </NavLink>
+          )}
+          {isSignedInMember && (
+            <NavLink to="/changes" end className={cx(footerStyles, 'kinloom-footer-link')}>
+              {KINLOOM_VOCABULARY.nav.recentChanges}
+            </NavLink>
+          )}
           {capabilities.hasMcp === true && (
             <NavLink to="/ai-assistants" end className={cx(footerStyles, 'kinloom-footer-link')}>
               Use with an AI assistant

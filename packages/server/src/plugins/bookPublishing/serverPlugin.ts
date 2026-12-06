@@ -49,6 +49,8 @@ import {
   BOOK_PUBLISHING_COMPILE_ROUTE,
   BOOK_PUBLISHING_ESTIMATE_ROUTE,
   BOOK_PUBLISHING_JOBS_ROUTE,
+  BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE,
+  BOOK_PUBLISHING_MEMBER_STATUS_ROUTE,
   BOOK_PUBLISHING_PLUGIN_ID,
   BOOK_PUBLISHING_STATUS_ROUTE,
   BOOK_PUBLISHING_WEBHOOK_LULU_ROUTE,
@@ -170,6 +172,11 @@ const CompileBookRequestSchema = z.object({
   rootPersonId: z.string().trim().max(80).optional(),
   proofMarks: z.boolean().optional(),
   includeInlineBase64: z.boolean().optional(),
+});
+
+const MemberCompileBookRequestSchema = z.object({
+  title: z.string().trim().max(160).optional(),
+  branchId: z.string().trim().max(80).optional(),
 });
 
 const EstimateBookRequestSchema = z.object({
@@ -1596,6 +1603,313 @@ export function createBookPublishingServerPlugin(
               preview: {
                 interior_html: compiled.interiorHtml,
                 cover_html: compiled.coverHtml,
+              },
+            },
+            200,
+            { 'cache-control': 'no-store' }
+          );
+        },
+      },
+      {
+        method: 'GET',
+        pathPrefix: BOOK_PUBLISHING_MEMBER_STATUS_ROUTE,
+        minRole: 'viewer',
+        async handle(ctx): Promise<Response> {
+          if (ctx.url.pathname.replace(/\/+$/, '') !== BOOK_PUBLISHING_MEMBER_STATUS_ROUTE) {
+            throw new KinloomHttpError(404, 'NOT_FOUND', `Route GET ${ctx.url.pathname} was not found.`);
+          }
+          const serverPorts = ctx.ports as KinloomServerPorts;
+          const { config, secrets } = await loadEffectiveConfigAndSecrets(serverPorts);
+          const bundle = await loadArchiveBundleForBook(serverPorts, ctx.siteConfig);
+          const nowIso = serverPorts.clock.nowIso();
+
+          const activePdfRenderer = resolvePdfRenderer({
+            config,
+            secrets,
+            browserBinding: serverPorts.browserBinding,
+          });
+          const rendererKind = activePdfRenderer?.adapterKind ?? 'unconfigured';
+          const pdfAvailable = rendererKind !== 'unconfigured';
+
+          let previewReport: BookBuildReport | null = null;
+          try {
+            const compiled = compileArchivalBook({
+              bundle,
+              siteConfig: ctx.siteConfig,
+              options: {
+                trimPreset: config.defaultTrimPreset,
+                binding: config.defaultBinding,
+                paperStock: config.defaultPaperStock,
+                edition: 'public',
+                includeLiving: false,
+                allowLivingPortraits: false,
+                acknowledgeReviewFlags: true,
+                generatedAtIso: nowIso,
+                referenceYear: parseReferenceYear(nowIso),
+              },
+            });
+            previewReport = compiled.report;
+          } catch {
+            previewReport = null;
+          }
+
+          const nowMs = Date.parse(nowIso) || Date.now();
+          const latestCached = await loadCachedRenderManifest(serverPorts, BOOK_RENDER_CACHE_LATEST_KEY);
+          const isSafePublicCache =
+            latestCached !== null &&
+            latestCached.spec.edition === 'public' &&
+            !latestCached.spec.includeLiving &&
+            !latestCached.spec.allowLivingPortraits;
+          const safeCached = isSafePublicCache ? latestCached : null;
+          const effectiveSpec = safeCached
+            ? safeCached.spec
+            : normalizeBookRenderSpec(
+                { edition: 'public', includeLiving: false, allowLivingPortraits: false },
+                config
+              );
+          const currentContentHash = await computeBookContentHash({
+            bundle,
+            siteConfig: ctx.siteConfig,
+            spec: effectiveSpec,
+            rendererKind,
+          });
+          const contentChanged = !safeCached || safeCached.contentHash !== currentContentHash;
+
+          let cachedRenderPayload: Record<string, unknown> | null = null;
+          if (safeCached && pdfAvailable) {
+            const [interiorToken, coverToken] = await Promise.all([
+              signExistingArtifactToken({
+                ctx,
+                artifactId: safeCached.interiorArtifactId,
+                fileName: 'kinloom-book-interior.pdf',
+                nowMs,
+              }),
+              signExistingArtifactToken({
+                ctx,
+                artifactId: safeCached.coverArtifactId,
+                fileName: 'kinloom-book-cover.pdf',
+                nowMs,
+              }),
+            ]);
+            cachedRenderPayload = {
+              content_hash: safeCached.contentHash,
+              compiled_at: safeCached.compiledAt,
+              renderer: safeCached.renderer,
+              up_to_date: !contentChanged,
+              spec: safeCached.spec,
+              report: safeCached.report,
+              artifacts: {
+                interior_pdf_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${interiorToken.token}`,
+                cover_pdf_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${coverToken.token}`,
+                interior_bytes: safeCached.interiorBytes,
+                cover_bytes: safeCached.coverBytes,
+                expires_at: interiorToken.expiresAtIso,
+              },
+            };
+          }
+
+          return jsonResponse(
+            {
+              plugin_id: BOOK_PUBLISHING_PLUGIN_ID,
+              pdf_available: pdfAvailable,
+              branches: ctx.siteConfig.branches.map((b) => ({ id: b.id, label: b.label })),
+              readiness: previewReport
+                ? {
+                    included_people: previewReport.counts.includedPeople,
+                    excluded_living_people: previewReport.counts.excludedLivingPeople,
+                    included_media: previewReport.counts.includedMedia,
+                    excluded_living_media: previewReport.counts.excludedLivingMedia,
+                    estimated_pages: previewReport.counts.finalPageCount,
+                  }
+                : null,
+              content_changed: contentChanged,
+              cached_render: cachedRenderPayload,
+            },
+            200,
+            { 'cache-control': 'no-store' }
+          );
+        },
+      },
+      {
+        method: 'POST',
+        pathPrefix: BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE,
+        minRole: 'viewer',
+        async handle(ctx): Promise<Response> {
+          if (ctx.url.pathname.replace(/\/+$/, '') !== BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE) {
+            throw new KinloomHttpError(404, 'NOT_FOUND', `Route POST ${ctx.url.pathname} was not found.`);
+          }
+          let rawBody: unknown = {};
+          try {
+            const text = await ctx.request.text();
+            rawBody = text.trim() ? JSON.parse(text) : {};
+          } catch {
+            throw new KinloomHttpError(400, 'INVALID_JSON', 'Request body must be valid JSON.');
+          }
+          const parsed = MemberCompileBookRequestSchema.safeParse(rawBody);
+          if (!parsed.success) {
+            throw new KinloomHttpError(
+              422,
+              'VALIDATION_ERROR',
+              parsed.error.issues[0]?.message ?? 'Invalid member book compile request.'
+            );
+          }
+
+          const serverPorts = ctx.ports as KinloomServerPorts;
+          const { config, secrets } = await loadEffectiveConfigAndSecrets(serverPorts);
+          const activePdfRenderer = resolvePdfRenderer({
+            config,
+            secrets,
+            browserBinding: serverPorts.browserBinding,
+          });
+          if (!activePdfRenderer) {
+            throw new KinloomHttpError(
+              400,
+              'PDF_RENDERER_UNCONFIGURED',
+              'PDF book generation is not configured by your archive administrator yet.'
+            );
+          }
+
+          const rawBundle = await loadArchiveBundleForBook(serverPorts, ctx.siteConfig);
+          const nowIso = serverPorts.clock.nowIso();
+          const nowMs = Date.parse(nowIso) || Date.now();
+          const normalizedSpec = normalizeBookRenderSpec(
+            {
+              title: parsed.data.title,
+              branchId: parsed.data.branchId,
+              edition: 'public',
+              includeLiving: false,
+              allowLivingPortraits: false,
+              proofMarks: false,
+            },
+            config
+          );
+          const contentHash = await computeBookContentHash({
+            bundle: rawBundle,
+            siteConfig: ctx.siteConfig,
+            spec: normalizedSpec,
+            rendererKind: activePdfRenderer.adapterKind,
+          });
+
+          const cached = await loadCachedRenderManifest(serverPorts, cacheManifestKey(contentHash));
+          if (cached && cached.spec.edition === 'public' && !cached.spec.includeLiving) {
+            const [interiorHasBytes, coverHasBytes] = await Promise.all([
+              serverPorts.mediaStore.get(artifactMediaKey(cached.interiorArtifactId)),
+              serverPorts.mediaStore.get(artifactMediaKey(cached.coverArtifactId)),
+            ]);
+            if (interiorHasBytes && coverHasBytes) {
+              const [interiorArtifact, coverArtifact] = await Promise.all([
+                signExistingArtifactToken({
+                  ctx,
+                  artifactId: cached.interiorArtifactId,
+                  fileName: 'kinloom-book-interior.pdf',
+                  nowMs,
+                }),
+                signExistingArtifactToken({
+                  ctx,
+                  artifactId: cached.coverArtifactId,
+                  fileName: 'kinloom-book-cover.pdf',
+                  nowMs,
+                }),
+              ]);
+              return jsonResponse(
+                {
+                  cached: true,
+                  content_hash: contentHash,
+                  compiled_at: cached.compiledAt,
+                  spec: cached.spec,
+                  report: cached.report,
+                  renderer: cached.renderer,
+                  artifacts: {
+                    interior_pdf_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${interiorArtifact.token}`,
+                    cover_pdf_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${coverArtifact.token}`,
+                    interior_bytes: cached.interiorBytes,
+                    cover_bytes: cached.coverBytes,
+                    expires_at: interiorArtifact.expiresAtIso,
+                  },
+                },
+                200,
+                { 'cache-control': 'no-store' }
+              );
+            }
+          }
+
+          const { bundle, imageDimensionsByFile } = await prepareBookMediaForServerRender({
+            bundle: rawBundle,
+            ctx,
+            ports: serverPorts,
+            nowMs,
+          });
+          const compiled = compileArchivalBook({
+            bundle,
+            siteConfig: ctx.siteConfig,
+            options: {
+              title: normalizedSpec.title || undefined,
+              trimPreset: normalizedSpec.trimPreset,
+              binding: normalizedSpec.binding,
+              paperStock: normalizedSpec.paperStock,
+              edition: 'public',
+              includeLiving: false,
+              allowLivingPortraits: false,
+              acknowledgeReviewFlags: true,
+              branchId: normalizedSpec.branchId || undefined,
+              mediaBaseUrl: ctx.url.origin,
+              imageDimensionsByFile,
+              generatedAtIso: nowIso,
+              referenceYear: parseReferenceYear(nowIso),
+            },
+          });
+
+          const [interiorPdf, coverPdf] = await Promise.all([
+            activePdfRenderer.renderInterior(compiled),
+            activePdfRenderer.renderCover(compiled, compiled.report.coverDimensions),
+          ]);
+          const { interiorArtifactId, coverArtifactId } = cachedArtifactIdsForHash(contentHash);
+          const [interiorArtifact, coverArtifact] = await Promise.all([
+            storeSignedArtifact({
+              ctx,
+              ports: serverPorts,
+              bytes: interiorPdf,
+              fileName: 'kinloom-book-interior.pdf',
+              nowMs,
+              artifactId: interiorArtifactId,
+            }),
+            storeSignedArtifact({
+              ctx,
+              ports: serverPorts,
+              bytes: coverPdf,
+              fileName: 'kinloom-book-cover.pdf',
+              nowMs,
+              artifactId: coverArtifactId,
+            }),
+          ]);
+
+          await saveCachedRenderManifest(serverPorts, {
+            version: 1,
+            contentHash,
+            compiledAt: nowIso,
+            renderer: activePdfRenderer.adapterKind,
+            spec: normalizedSpec,
+            report: compiled.report,
+            interiorArtifactId,
+            coverArtifactId,
+            interiorBytes: interiorPdf.byteLength,
+            coverBytes: coverPdf.byteLength,
+          });
+
+          return jsonResponse(
+            {
+              cached: false,
+              content_hash: contentHash,
+              compiled_at: nowIso,
+              spec: normalizedSpec,
+              report: compiled.report,
+              renderer: activePdfRenderer.adapterKind,
+              artifacts: {
+                interior_pdf_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${interiorArtifact.token}`,
+                cover_pdf_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${coverArtifact.token}`,
+                interior_bytes: interiorPdf.byteLength,
+                cover_bytes: coverPdf.byteLength,
+                expires_at: interiorArtifact.expiresAtIso,
               },
             },
             200,

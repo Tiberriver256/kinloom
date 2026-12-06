@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import {
   createHttpRecipesClient,
   createStaticRecipesClient,
@@ -179,6 +180,7 @@ export function createRecipesUiPlugin(options: RecipesUiPluginOptions = {}): Kin
     ],
     slots: {
       ...(showIndexWidget ? { indexWidgets: () => <IndexRecipesWidget /> } : {}),
+      footer: () => <Link to={basePath}>{options.navLabel?.trim() || 'Recipes'}</Link>,
       personRelated: (ctx: KinloomUiPluginSlotContext) =>
         ctx.person && !ctx.person.is_living && ctx.person.full_name !== 'Living' ? (
           <PersonRecipesSlot person={ctx.person} />
