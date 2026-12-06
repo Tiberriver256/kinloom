@@ -378,8 +378,10 @@ export interface DasFrameIdentity {
 }
 
 const DAS_APID_RE = /^TH-\d+-\d+-\d+-\d+$/i;
-const DAS_FRAME_LOCATOR_RE = /^dgs:(\d{1,12})\.([A-Za-z0-9._-]+)$/i;
+const DAS_FRAME_LOCATOR_RE = /^dgs:(\d{1,12})[.:]([A-Za-z0-9][A-Za-z0-9._-]*)$/i;
 const DGS_BARE_RE = /^(?:dgs:(\d{1,12})|(\d{5,12}))$/i;
+const BARE_DOWNLOAD_ARK_RE = /^(3:[12]:[A-Za-z0-9._-]+)$/;
+const BARE_IMAGE_ARK_RE = /^(3:1:[A-Za-z0-9._-]+)$/;
 const DGS_CHILD_NAME_RE = /^(\d{1,12})_(\d+)$/;
 const DGS_CHILD_PREFIX_RE = /^(\d{1,12})_(\d+)(.*)$/;
 const DAS_URL_APID_RE = /\/das\/v2\/([^/?#]+)(?:\/|$)/i;
@@ -473,6 +475,14 @@ function classifyArkDownloadTarget(rawArk: string): ParsedMemoryDownloadTarget {
   return { kind: 'memory_ark', ark: rawArk };
 }
 
+function invalidDownloadTargetError(raw: string): FamilySearchError {
+  return new FamilySearchError(
+    'INVALID_ARGUMENT',
+    `Invalid FamilySearch download target '${raw}'. Expected a DGS frame locator (for example, dgs:005157315.742 or dgs:005157315:742), a record image or memory ARK (for example, ark:/61903/3:1:... or 3:1:...), a DAS APID (TH-...), a memory ID, or a FamilySearch URL.`,
+    { exitCode: 2 }
+  );
+}
+
 export function parseMemoryDownloadTarget(raw: string): ParsedMemoryDownloadTarget {
   const trimmed = raw.trim();
   if (!trimmed) {
@@ -501,12 +511,26 @@ export function parseMemoryDownloadTarget(raw: string): ParsedMemoryDownloadTarg
   }
 
   if (/^\/?ark:/i.test(trimmed)) {
-    const { ark } = parseArkOrUrl(trimmed);
-    return classifyArkDownloadTarget(ark);
+    const normalized = trimmed.replace(/^\/+/, '');
+    if (!ARK_RE.test(normalized) || normalized.includes('..')) {
+      throw invalidDownloadTargetError(raw);
+    }
+    return classifyArkDownloadTarget(normalized);
   }
 
-  const dasLocatorMatch = DAS_FRAME_LOCATOR_RE.exec(trimmed);
-  if (dasLocatorMatch?.[1] && dasLocatorMatch[2]) {
+  if (/^3:[12]:/.test(trimmed)) {
+    const bareMatch = BARE_DOWNLOAD_ARK_RE.exec(trimmed);
+    if (!bareMatch?.[1] || trimmed.includes('..')) {
+      throw invalidDownloadTargetError(raw);
+    }
+    return classifyArkDownloadTarget(`ark:/61903/${bareMatch[1]}`);
+  }
+
+  if (/^dgs:/i.test(trimmed)) {
+    const dasLocatorMatch = DAS_FRAME_LOCATOR_RE.exec(trimmed);
+    if (!dasLocatorMatch?.[1] || !dasLocatorMatch[2] || dasLocatorMatch[2].includes('..')) {
+      throw invalidDownloadTargetError(raw);
+    }
     const normalizedDgs = normalizeDgsNumber(dasLocatorMatch[1]);
     const normalizedFrame = normalizeDasFrameName(normalizedDgs, dasLocatorMatch[2]);
     return {
@@ -534,12 +558,12 @@ export function buildFilmViewerUrl(env: FamilySearchEnv, dgsNumber: string): str
   return `${FAMILYSEARCH_ENDPOINTS[env].webOrigin}/en/records/images/search-results?imageGroupNumbers=${encodeURIComponent(dgsNumber)}`;
 }
 
-export function parseFilmTarget(raw: string, env: FamilySearchEnv = 'production'): ParsedFilmTarget {
+export function parseFilmTarget(raw: string, _env: FamilySearchEnv = 'production'): ParsedFilmTarget {
   const trimmed = raw.trim();
   if (!trimmed) {
     throw new FamilySearchError(
       'INVALID_IDENTIFIER',
-      `Invalid FamilySearch film target '${raw}'. Expected a DGS number (for example, 007621645), dgs:<DGS>, or a 3:1 image ARK (ark:/61903/3:1:...).`,
+      `Invalid FamilySearch film target '${raw}'. Expected a DGS number (for example, 007621645), dgs:<DGS>, or a 3:1 image ARK (ark:/61903/3:1:... or 3:1:...).`,
       { exitCode: 2 }
     );
   }
@@ -579,12 +603,19 @@ export function parseFilmTarget(raw: string, env: FamilySearchEnv = 'production'
   }
 
   if (/^\/?ark:/i.test(trimmed)) {
-    const { ark } = parseArkOrUrl(trimmed, env);
-    const imgMatch = /^ark:\/61903\/(3:1:[A-Za-z0-9._-]+)$/i.exec(ark);
+    const normalized = trimmed.replace(/^\/+/, '');
+    if (!ARK_RE.test(normalized) || normalized.includes('..')) {
+      throw new FamilySearchError(
+        'INVALID_ARGUMENT',
+        `Invalid FamilySearch film target '${raw}'. Expected a DGS number (for example, 005157315 or dgs:005157315) or a 3:1 image ARK (for example, ark:/61903/3:1:... or 3:1:...).`,
+        { exitCode: 2 }
+      );
+    }
+    const imgMatch = /^ark:\/61903\/(3:1:[A-Za-z0-9._-]+)$/i.exec(normalized);
     if (!imgMatch?.[1]) {
       throw new FamilySearchError(
-        'INVALID_IDENTIFIER',
-        `Unsupported ARK '${ark}' for 'film'. Pass a digitized image ARK (ark:/61903/3:1:...) or a DGS number (for example, 007621645).`,
+        'INVALID_ARGUMENT',
+        `Unsupported ARK '${normalized}' for 'film'. Pass a digitized image ARK (ark:/61903/3:1:... or 3:1:...) or a DGS number (for example, 007621645).`,
         { exitCode: 2 }
       );
     }
@@ -595,15 +626,46 @@ export function parseFilmTarget(raw: string, env: FamilySearchEnv = 'production'
     };
   }
 
+  if (/^3:[12]:/.test(trimmed)) {
+    const bareImgMatch = BARE_IMAGE_ARK_RE.exec(trimmed);
+    if (bareImgMatch?.[1] && !trimmed.includes('..')) {
+      return {
+        kind: 'image_ark',
+        ark: `ark:/61903/${bareImgMatch[1]}`,
+        imageId: bareImgMatch[1],
+      };
+    }
+    if (BARE_DOWNLOAD_ARK_RE.test(trimmed) && !trimmed.includes('..')) {
+      throw new FamilySearchError(
+        'INVALID_ARGUMENT',
+        `Unsupported ARK 'ark:/61903/${trimmed}' for 'film'. Pass a digitized image ARK (ark:/61903/3:1:... or 3:1:...) or a DGS number (for example, 007621645).`,
+        { exitCode: 2 }
+      );
+    }
+    throw new FamilySearchError(
+      'INVALID_ARGUMENT',
+      `Invalid FamilySearch film target '${raw}'. Expected a DGS number (for example, 005157315 or dgs:005157315) or a 3:1 image ARK (for example, ark:/61903/3:1:... or 3:1:...).`,
+      { exitCode: 2 }
+    );
+  }
+
   const dgsMatch = DGS_BARE_RE.exec(trimmed);
   const matchedDgs = dgsMatch?.[1] ?? dgsMatch?.[2];
   if (matchedDgs) {
     return { kind: 'dgs', dgsNumber: normalizeDgsNumber(matchedDgs) };
   }
 
+  if (/^dgs:/i.test(trimmed)) {
+    throw new FamilySearchError(
+      'INVALID_ARGUMENT',
+      `Invalid FamilySearch film target '${raw}'. Expected a DGS film number (for example, 005157315 or dgs:005157315) or a 3:1 image ARK (for example, ark:/61903/3:1:... or 3:1:...). For a specific frame locator such as dgs:005157315.742 or dgs:005157315:742, use 'kinloom familysearch download'.`,
+      { exitCode: 2 }
+    );
+  }
+
   throw new FamilySearchError(
     'INVALID_IDENTIFIER',
-    `Invalid FamilySearch film target '${raw}'. Expected a DGS number (for example, 007621645), dgs:<DGS>, or a 3:1 image ARK (ark:/61903/3:1:...).`,
+    `Invalid FamilySearch film target '${raw}'. Expected a DGS number (for example, 007621645), dgs:<DGS>, or a 3:1 image ARK (ark:/61903/3:1:... or 3:1:...).`,
     { exitCode: 2 }
   );
 }

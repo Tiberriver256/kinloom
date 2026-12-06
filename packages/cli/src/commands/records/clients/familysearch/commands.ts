@@ -910,7 +910,7 @@ export function renderFamilySearchRootHelp(): string {
       {
         name: 'download',
         summary:
-          'Download a memory artifact, historical record scan (3:1:* with optional --offset), or DAS film frame (dgs:<DGS>.<FRAME> or TH-...).',
+          'Download a memory artifact, historical record scan (3:1:* with optional --offset), or DAS film frame (dgs:<DGS>.<FRAME>, dgs:<DGS>:<FRAME>, or TH-...).',
       },
       {
         name: 'film',
@@ -2071,9 +2071,9 @@ export async function runDownloadSubcommand(
           options: DOWNLOAD_OPTIONS,
           notes: [
             'Supported targets:',
-            '  Memory IDs (e.g. 123456789), /memories/memory/<ID> or /platform/memories/memories/<ID> URLs, memory ARKs (ark:/61903/3:2:*), and allowlisted artifact URLs.',
-            '  Viewable historical record image ARKs (ark:/61903/3:1:* or https://www.familysearch.org/ark:/61903/3:1:*), verified against FamilySearch accessControl rights; partner-restricted or non-downloadable scans fail cleanly with IMAGE_RESTRICTED or IMAGE_UNAVAILABLE.',
-            '  DAS film frame locators (dgs:<DGS>.<FRAME>, e.g. dgs:007621645.007621645_00143 or shorthand dgs:7621645.143) or DAS APIDs (TH-...) returned by `kinloom familysearch film`, verified against FamilySearch DAS node metadata and HTTP access controls.',
+            '  Memory IDs (e.g. 123456789), /memories/memory/<ID> or /platform/memories/memories/<ID> URLs, memory ARKs (ark:/61903/3:2:* or bare 3:2:*), and allowlisted artifact URLs.',
+            '  Viewable historical record image ARKs (ark:/61903/3:1:*, bare 3:1:*, or https://www.familysearch.org/ark:/61903/3:1:*), verified against FamilySearch accessControl rights; partner-restricted or non-downloadable scans fail cleanly with IMAGE_RESTRICTED or IMAGE_UNAVAILABLE.',
+            '  DAS film frame locators (dgs:<DGS>.<FRAME> or dgs:<DGS>:<FRAME>, e.g. dgs:007621645.007621645_00143, dgs:7621645.143, or dgs:7621645:143) or DAS APIDs (TH-...) returned by `kinloom familysearch film`, verified against FamilySearch DAS node metadata and HTTP access controls.',
             '  Pass --offset <±N> (for example, --offset 1 for a facing ledger page or --offset -1 for the preceding page) with a 3:1 image ARK to resolve and download an adjacent frame on the same film.',
             '  JSON output (--json) includes resolved ark, dgs_number, image_number (null for memory downloads), extension_mismatch, and suggested_extension.',
           ],
@@ -2190,7 +2190,8 @@ export async function runFilmSubcommand(
           notes: [
             'Supported targets:',
             '  DGS film numbers (for example, 007621645, dgs:007621645, or /en/records/images/search-results?imageGroupNumbers=007621645).',
-            '  Digitized record image ARKs (ark:/61903/3:1:... or full URL), resolving the parent DGS film plus prev_image_ark/next_image_ark (when exposed by FamilySearch) and prev_frame/next_frame locators.',
+            '  Digitized record image ARKs (ark:/61903/3:1:..., bare 3:1:..., or full URL), resolving the parent DGS film plus prev_image_ark/next_image_ark (when exposed by FamilySearch) and prev_frame/next_frame locators; restricted 3:1:* ARKs fail with IMAGE_RESTRICTED.',
+            '  Pass returned frame locators (dgs:<DGS>.<FRAME> or dgs:<DGS>:<FRAME>) or APIDs (TH-...) to `kinloom familysearch download`.',
             'JSON output shape (--json):',
             '  { ok: true, dgs_number, film_apid, total_images, start, limit, returned, truncated, current_image_number, current_image_ark, prev_image_ark, next_image_ark, prev_frame, next_frame, waypoint_image_index, waypoint_image_count, frames: [{ image_number, name, apid, locator, ark, viewer_url }], url, transport }',
           ],

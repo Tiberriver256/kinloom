@@ -1605,6 +1605,13 @@ export function createBrowserTransport(options: {
             `${endpoints.webOrigin}/${parsedTarget.ark}`,
             GEDCOMX_JSON_ACCEPT
           );
+          const resolution = resolveRecordImageDownload(imgMeta, parsedTarget.ark);
+          if (resolution.status === 'restricted') {
+            throw new FamilySearchError('IMAGE_RESTRICTED', resolution.reason, {
+              exitCode: 1,
+              requiresInteractiveHuman: false,
+            });
+          }
           const nav = extractRecordImageNavigation(imgMeta);
           prevImageArk = nav.prev_image_ark;
           nextImageArk = nav.next_image_ark;

@@ -15732,3 +15732,371 @@ describe('Between-Wave Pass #15 fixes (catalog filtering, download MIME guard, r
     expect(recCap.stdout.join('\n')).toContain('Event: Census | 1900 | Springfield, Illinois');
   });
 });
+
+describe('Between-Wave Pass #16: colon dgs locators, bare 3:1/3:2 ARKs, local INVALID_ARGUMENT rejection, and film IMAGE_RESTRICTED', () => {
+  it('accepts colon dgs locators and bare 3:1/3:2 ARKs in download and film, and rejects malformed prefixed targets locally with INVALID_ARGUMENT', async () => {
+    // 1. Colon-delimited dgs:<DGS>:<FRAME> normalizes identically to dot syntax
+    expect(parseMemoryDownloadTarget('dgs:004220975:2229')).toEqual({
+      kind: 'das_frame_locator',
+      locator: 'dgs:004220975.004220975_02229',
+      dgsNumber: '004220975',
+      frameName: '004220975_02229',
+    });
+    expect(parseMemoryDownloadTarget('dgs:005810090:1')).toEqual({
+      kind: 'das_frame_locator',
+      locator: 'dgs:005810090.005810090_00001',
+      dgsNumber: '005810090',
+      frameName: '005810090_00001',
+    });
+    expect(parseMemoryDownloadTarget('dgs:5157315:742')).toEqual({
+      kind: 'das_frame_locator',
+      locator: 'dgs:005157315.005157315_00742',
+      dgsNumber: '005157315',
+      frameName: '005157315_00742',
+    });
+    expect(parseMemoryDownloadTarget('dgs:5157315:5157315_742')).toEqual({
+      kind: 'das_frame_locator',
+      locator: 'dgs:005157315.005157315_00742',
+      dgsNumber: '005157315',
+      frameName: '005157315_00742',
+    });
+
+    // 2. Bare 3:1:<ID> and 3:2:<ID> normalize to canonical ark:/61903/... targets
+    expect(parseMemoryDownloadTarget('3:1:33SQ-TEST-001')).toEqual({
+      kind: 'record_image_ark',
+      ark: 'ark:/61903/3:1:33SQ-TEST-001',
+      imageId: '3:1:33SQ-TEST-001',
+    });
+    expect(parseMemoryDownloadTarget('3:2:MEM-SYNTH-001')).toEqual({
+      kind: 'memory_ark',
+      ark: 'ark:/61903/3:2:MEM-SYNTH-001',
+    });
+    expect(parseFilmTarget('3:1:33SQ-TEST-001')).toEqual({
+      kind: 'image_ark',
+      ark: 'ark:/61903/3:1:33SQ-TEST-001',
+      imageId: '3:1:33SQ-TEST-001',
+    });
+
+    // 3. Malformed dgs:, ark:, 3:1:, and 3:2: targets throw INVALID_ARGUMENT locally
+    const badDownloadTargets = [
+      'dgs:005157315',
+      'dgs:005157315:',
+      'dgs:005157315.',
+      'dgs:abc:1',
+      'dgs:005157315:1:2',
+      'dgs:005157315..742',
+      'dgs:005157315:a..b',
+      'ark:bad',
+      'ark:/61903/3:1:',
+      'ark:/61903/3:1:bad..id',
+      '3:1:',
+      '3:1:bad/id',
+      '3:1:bad..id',
+      '3:2:',
+    ];
+    for (const bad of badDownloadTargets) {
+      let caught: unknown;
+      try {
+        parseMemoryDownloadTarget(bad);
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(FamilySearchError);
+      const fsErr = caught as FamilySearchError;
+      expect(fsErr.errorCode).toBe('INVALID_ARGUMENT');
+      expect(fsErr.exitCode).toBe(2);
+      expect(fsErr.message).toContain('dgs:005157315.742');
+      expect(fsErr.message).toContain('dgs:005157315:742');
+      expect(fsErr.message).toContain('ark:/61903/3:1:...');
+    }
+
+    const badFilmTargets = [
+      'dgs:005157315:742',
+      'dgs:bad',
+      'ark:bad',
+      'ark:/61903/3:1:bad..id',
+      'ark:/61903/1:1:ABCD-1234',
+      '3:1:',
+      '3:1:bad..id',
+      '3:2:MEM-SYNTH-001',
+    ];
+    for (const bad of badFilmTargets) {
+      let caught: unknown;
+      try {
+        parseFilmTarget(bad);
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(FamilySearchError);
+      const fsErr = caught as FamilySearchError;
+      expect(fsErr.errorCode).toBe('INVALID_ARGUMENT');
+      expect(fsErr.exitCode).toBe(2);
+    }
+
+    // 4. End-to-end CLI rejects malformed targets with 0 network/browser calls and no file write
+    const tmpDir = makeTempDir('kinloom-fs-p16-targets-');
+    const outPath = path.join(tmpDir, 'should-not-exist.jpg');
+    let factoryCalls = 0;
+    const fetchedUrls: string[] = [];
+    const env: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'tok-p16-local',
+    };
+    const handler = createFamilySearchCommand({
+      browserFactory: async () => {
+        factoryCalls += 1;
+        throw new Error('browserFactory should not run for malformed targets');
+      },
+    });
+    for (const argv of [
+      ['download', 'dgs:005157315', '--out', outPath, '--json'],
+      ['download', 'ark:bad', '--out', outPath, '--json'],
+      ['download', '3:1:', '--out', outPath, '--json'],
+      ['film', 'dgs:005157315:742', '--json'],
+      ['film', '3:2:MEM-SYNTH-001', '--json'],
+    ]) {
+      const cap = makeTestContext({
+        env,
+        fetchHandler: (url) => {
+          fetchedUrls.push(url);
+          return new Response('{}', { status: 200 });
+        },
+      });
+      const res = await handler(argv, cap.ctx);
+      expect(res.exitCode).toBe(2);
+      expect(JSON.parse(cap.stdout.join('\n'))).toMatchObject({
+        ok: false,
+        error_code: 'INVALID_ARGUMENT',
+      });
+    }
+    expect(factoryCalls).toBe(0);
+    expect(fetchedUrls).toEqual([]);
+    expect(fs.existsSync(outPath)).toBe(false);
+
+    // 5. End-to-end OAuth download routes colon dgs: and bare 3:1: to DAS / record-image endpoints, never /platform/memories/memories/
+    const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9]);
+    const routedUrls: string[] = [];
+    const colonOut = path.join(tmpDir, 'colon-dgs.jpg');
+    const colonCap = makeTestContext({
+      env,
+      fetchHandler: (url) => {
+        routedUrls.push(url);
+        if (url.endsWith('/das/v2/dgs%3A005157315.005157315_00742')) {
+          return new Response(
+            JSON.stringify({
+              apid: 'TH-1961-44606-12211-48',
+              name: '005157315_00742',
+              order: 742,
+              links: {
+                'image-stream-image-dist': {
+                  href: 'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/TH-1961-44606-12211-48/dist.jpg',
+                },
+              },
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        if (url.includes('/TH-1961-44606-12211-48/dist.jpg')) {
+          return new Response(jpegBytes, { status: 200, headers: { 'content-type': 'image/jpeg' } });
+        }
+        return new Response('Not Found', { status: 404 });
+      },
+    });
+    const colonRes = await runFamilySearchCommand(
+      ['download', 'dgs:5157315:742', '--out', colonOut, '--json'],
+      colonCap.ctx
+    );
+    expect(colonRes.exitCode, colonCap.stderr.join('\n')).toBe(0);
+    expect(JSON.parse(colonCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      dgs_number: '005157315',
+      image_number: 742,
+    });
+    expect(routedUrls.some((u) => u.includes('/platform/memories/memories/'))).toBe(false);
+
+    const bareArkOut = path.join(tmpDir, 'bare-3-1.jpg');
+    const bareArkUrls: string[] = [];
+    const bareArkCap = makeTestContext({
+      env,
+      fetchHandler: (url) => {
+        bareArkUrls.push(url);
+        if (url.endsWith('/ark:/61903/3:1:33SQ-TEST-001')) {
+          return new Response(
+            JSON.stringify({
+              rights: [
+                'http://familysearch.org/accessControl?restricted=false&allowDownload=true&authorized=true',
+              ],
+              links: {
+                'image-stream-image-dist': {
+                  href: 'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/TH-1961-44606-12211-48/dist.jpg',
+                },
+              },
+            }),
+            { status: 200, headers: { 'content-type': 'application/x-gedcomx-v1+json' } }
+          );
+        }
+        if (url.includes('/das/v2/TH-1961-44606-12211-48/parents')) {
+          return new Response(
+            JSON.stringify({
+              parents: [{ parentApid: 'TH-1-2-3-0', nameSpace: 'dgs', childName: '005157315_00742' }],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        if (url.includes('/TH-1961-44606-12211-48/dist.jpg')) {
+          return new Response(jpegBytes, { status: 200, headers: { 'content-type': 'image/jpeg' } });
+        }
+        return new Response('Not Found', { status: 404 });
+      },
+    });
+    const bareArkRes = await runFamilySearchCommand(
+      ['download', '3:1:33SQ-TEST-001', '--out', bareArkOut, '--json'],
+      bareArkCap.ctx
+    );
+    expect(bareArkRes.exitCode, bareArkCap.stderr.join('\n')).toBe(0);
+    expect(JSON.parse(bareArkCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      ark: 'ark:/61903/3:1:33SQ-TEST-001',
+      dgs_number: '005157315',
+      image_number: 742,
+    });
+    expect(bareArkUrls.some((u) => u.includes('/platform/memories/memories/'))).toBe(false);
+  });
+
+  it('classifies restricted 3:1 ARKs without a DAS APID as IMAGE_RESTRICTED in film across both browser and OAuth transports, and updates help and guide', async () => {
+    const tmpDir = makeTempDir('kinloom-fs-p16-film-restricted-');
+    const mkMetaResponse = (url: string): { status: number; ct: string; body: string } => {
+      if (url.endsWith('/ark:/61903/3:1:33SQ-LOCKED-001')) {
+        return {
+          status: 200,
+          ct: 'application/x-gedcomx-v1+json',
+          body: JSON.stringify({
+            sourceDescriptions: [
+              {
+                rights: [
+                  'http://familysearch.org/accessControl?restricted=true&allowDownload=false&authorized=false',
+                ],
+              },
+            ],
+            links: {},
+          }),
+        };
+      }
+      if (url.endsWith('/ark:/61903/3:1:33SQ-NO-APID-002')) {
+        return {
+          status: 200,
+          ct: 'application/x-gedcomx-v1+json',
+          body: JSON.stringify({ links: {} }),
+        };
+      }
+      return { status: 404, ct: 'application/json', body: JSON.stringify({ error: 'Not Found' }) };
+    };
+
+    // Browser transport: restricted 3:1 (with bare 3:1 input) -> IMAGE_RESTRICTED; unrestricted missing APID -> IMAGE_UNAVAILABLE
+    const browserEnv: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_NO_BRIDGE: '1',
+      KINLOOM_FAMILYSEARCH_CDP_URL: 'http://127.0.0.1:9222',
+    };
+    const browserHandler = createFamilySearchCommand({
+      browserFactory: async () => ({
+        kind: 'cdp',
+        cdpUrl: 'http://127.0.0.1:9222',
+        async goto(url) {
+          return { url, html: '<html><body>Signed in</body></html>' };
+        },
+        async currentState() {
+          return {
+            url: 'https://www.familysearch.org/tree/overview',
+            html: '<html><body>Signed in</body></html>',
+          };
+        },
+        async fetchInContext(url) {
+          const r = mkMetaResponse(url);
+          return {
+            status: r.status,
+            url,
+            contentType: r.ct,
+            bodyBase64: Buffer.from(r.body).toString('base64'),
+          };
+        },
+        async close() {},
+      }),
+    });
+
+    const brRestrictedCap = makeTestContext({ env: browserEnv });
+    const brRestrictedRes = await browserHandler(
+      ['film', '3:1:33SQ-LOCKED-001', '--mode', 'browser', '--json'],
+      brRestrictedCap.ctx
+    );
+    expect(brRestrictedRes.exitCode).toBe(1);
+    expect(JSON.parse(brRestrictedCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'IMAGE_RESTRICTED',
+    });
+
+    const brUnavailCap = makeTestContext({ env: browserEnv });
+    const brUnavailRes = await browserHandler(
+      ['film', '3:1:33SQ-NO-APID-002', '--mode', 'browser', '--json'],
+      brUnavailCap.ctx
+    );
+    expect(brUnavailRes.exitCode).toBe(1);
+    expect(JSON.parse(brUnavailCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'IMAGE_UNAVAILABLE',
+    });
+
+    // OAuth transport: restricted 3:1 -> IMAGE_RESTRICTED; unrestricted missing APID -> IMAGE_UNAVAILABLE
+    const oauthEnv: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'tok-p16-film',
+    };
+    const oauthFetch = (url: string) => {
+      const r = mkMetaResponse(url);
+      return new Response(r.body, { status: r.status, headers: { 'content-type': r.ct } });
+    };
+
+    const oaRestrictedCap = makeTestContext({ env: oauthEnv, fetchHandler: oauthFetch });
+    const oaRestrictedRes = await runFamilySearchCommand(
+      ['film', '3:1:33SQ-LOCKED-001', '--mode', 'oauth', '--json'],
+      oaRestrictedCap.ctx
+    );
+    expect(oaRestrictedRes.exitCode).toBe(1);
+    expect(JSON.parse(oaRestrictedCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'IMAGE_RESTRICTED',
+    });
+
+    const oaUnavailCap = makeTestContext({ env: oauthEnv, fetchHandler: oauthFetch });
+    const oaUnavailRes = await runFamilySearchCommand(
+      ['film', 'ark:/61903/3:1:33SQ-NO-APID-002', '--mode', 'oauth', '--json'],
+      oaUnavailCap.ctx
+    );
+    expect(oaUnavailRes.exitCode).toBe(1);
+    expect(JSON.parse(oaUnavailCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'IMAGE_UNAVAILABLE',
+    });
+
+    // Help and embedded guide checks
+    const dlHelpCap = makeTestContext({ env: oauthEnv });
+    expect((await runFamilySearchCommand(['download', '--help'], dlHelpCap.ctx)).exitCode).toBe(0);
+    const dlHelp = dlHelpCap.stdout.join('\n');
+    expect(dlHelp).toContain('dgs:<DGS>.<FRAME>');
+    expect(dlHelp).toContain('dgs:<DGS>:<FRAME>');
+    expect(dlHelp).toContain('bare 3:1:*');
+
+    const filmHelpCap = makeTestContext({ env: oauthEnv });
+    expect((await runFamilySearchCommand(['film', '--help'], filmHelpCap.ctx)).exitCode).toBe(0);
+    const filmHelp = filmHelpCap.stdout.join('\n');
+    expect(filmHelp).toContain('dgs:<DGS>.<FRAME>');
+    expect(filmHelp).toContain('dgs:<DGS>:<FRAME>');
+    expect(filmHelp).toContain('bare 3:1:...');
+    expect(filmHelp).toContain('IMAGE_RESTRICTED');
+
+    expect(FAMILYSEARCH_GUIDE.body).toContain('dgs:<DGS>:<FRAME>');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('bare `3:1:...`');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('off by 1-2 frames');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('city-cataloged municipal holdings');
+  });
+});
