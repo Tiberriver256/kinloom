@@ -6,10 +6,14 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createRecordContext, type RecordCommandContext } from '../../runtime/types.js';
 import {
   BRIDGE_ENV_START_TIMEOUT_MS_VAR,
+  BRIDGE_TRANSIENT_BASE_DELAY_MS,
+  BRIDGE_TRANSIENT_MAX_DELAY_MS,
+  BRIDGE_TRANSIENT_MAX_RETRIES,
   type BridgeServerHandle,
   buildBridgeSpawnArgs,
   callBridgeRpc,
   cleanupBridgeFiles,
+  computeTransientRetryDelayMs,
   createBridgeClientHandle,
   createFamilySearchCommand,
   DEFAULT_BRIDGE_IDLE_TIMEOUT_MS,
@@ -22,6 +26,7 @@ import {
   type HeadedBrowserFetchResponse,
   inspectBridgeStatus,
   isBridgeDisabled,
+  isTransientBridgeOrCdpError,
   loadSession,
   MAX_ENV_BRIDGE_START_TIMEOUT_MS,
   MIN_ENV_BRIDGE_START_TIMEOUT_MS,
@@ -1871,5 +1876,318 @@ describe('FamilySearch dossier subcommand', () => {
       mode: null,
       bridge: { active: false },
     });
+  });
+
+  it('serializes concurrent download dgs --image requests through the bridge FIFO queue without stomping or premature idle shutdown', async () => {
+    const cfgDir = makeTempDir('kl-fsb-concurrent-dl-');
+    const outDir = makeTempDir('kl-fsb-concurrent-out-');
+    const env = makeIsolatedTestEnv({ KINLOOM_FAMILYSEARCH_CONFIG_DIR: cfgDir });
+
+    const payloadForFrame = (frameNum: number): Buffer =>
+      Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, frameNum, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9]);
+
+    const browser = createFakeBridgeBrowser({
+      delayMs: 15,
+      fetchHandler: (url) => {
+        const metaMatch = /\/das\/v2\/dgs%3A001122334\.001122334_(\d{5})$/.exec(url);
+        if (metaMatch?.[1]) {
+          const frameNum = Number.parseInt(metaMatch[1], 10);
+          const apid = `TH-1-2-3-${frameNum}`;
+          return makeJsonFetchResponse(url, {
+            apid,
+            name: `001122334_${String(frameNum).padStart(5, '0')}`,
+            order: frameNum,
+            ...(frameNum === 5 ? { ark: 'ark:/61903/3:1:33SQ-SYNTH-005' } : {}),
+            links: {
+              'image-stream-image-dist': {
+                href: `https://www.familysearch.org/das/v2/${apid}/dist.jpg`,
+              },
+            },
+          });
+        }
+        const imgMatch = /\/das\/v2\/TH-1-2-3-(\d+)\/dist\.jpg/.exec(url);
+        if (imgMatch?.[1]) {
+          const frameNum = Number.parseInt(imgMatch[1], 10);
+          return {
+            status: 200,
+            url,
+            contentType: 'image/jpeg',
+            bodyBase64: payloadForFrame(frameNum).toString('base64'),
+          };
+        }
+        return makeJsonFetchResponse(url, { error: 'not found' }, 404);
+      },
+    });
+
+    const srv = await startFamilySearchBridgeServer({
+      env,
+      familySearchEnv: 'production',
+      cdpTarget: 'http://127.0.0.1:9222/',
+      resolvedCdpUrl: 'http://127.0.0.1:9222/',
+      browserFactory: browser.factory,
+      idleTimeoutMs: 60,
+    });
+    activeServers.push(srv);
+
+    const handler = createFamilySearchCommand();
+    const frameNumbers = [1, 2, 3, 4, 5] as const;
+    const runs = await Promise.all(
+      frameNumbers.map(async (frameNum) => {
+        const cap = makeTestContext(env);
+        const outPath = path.join(outDir, `frame-${frameNum}.jpg`);
+        const outcome = await handler(
+          [
+            'download',
+            'dgs:001122334',
+            '--image',
+            String(frameNum),
+            '--out',
+            outPath,
+            '--cdp-url',
+            'http://127.0.0.1:9222',
+            '--json',
+          ],
+          cap.ctx
+        );
+        return { frameNum, outPath, outcome, cap };
+      })
+    );
+
+    for (const { frameNum, outPath, outcome, cap } of runs) {
+      expect(outcome.exitCode, cap.stderr.join('\n')).toBe(0);
+      expect(fs.readFileSync(outPath)).toEqual(payloadForFrame(frameNum));
+      expect(JSON.parse(cap.stdout.join('\n'))).toMatchObject({
+        ok: true,
+        dgs_number: '001122334',
+        image_number: frameNum,
+        bytes: 12,
+        viewer_url:
+          frameNum === 5
+            ? 'https://www.familysearch.org/ark:/61903/3:1:33SQ-SYNTH-005'
+            : `https://www.familysearch.org/search/film/001122334?i=${frameNum - 1}`,
+      });
+    }
+
+    expect(browser.getFactoryCalls()).toBe(1);
+    expect(browser.getMaxConcurrency()).toBe(1);
+    expect(browser.getCloseCalls()).toBe(0);
+  });
+
+  it('retries transient bridge/CDP contention and 0-byte downloads while failing cleanly with non-zero exit and zero partial file on terminal errors', async () => {
+    const cfgDir = makeTempDir('kl-fsb-retry-dl-');
+    const outDir = makeTempDir('kl-fsb-retry-out-');
+    const env = makeIsolatedTestEnv({ KINLOOM_FAMILYSEARCH_CONFIG_DIR: cfgDir });
+    const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0xff, 0xd9]);
+
+    expect(BRIDGE_TRANSIENT_MAX_RETRIES).toBe(2);
+    expect(computeTransientRetryDelayMs(0, () => 0)).toBe(Math.round(BRIDGE_TRANSIENT_BASE_DELAY_MS * 0.75));
+    expect(computeTransientRetryDelayMs(0, () => 1)).toBe(Math.round(BRIDGE_TRANSIENT_BASE_DELAY_MS * 1.25));
+    expect(computeTransientRetryDelayMs(10, () => 0.5)).toBe(BRIDGE_TRANSIENT_MAX_DELAY_MS);
+    expect(isTransientBridgeOrCdpError(new Error('Execution context was destroyed'))).toBe(true);
+    expect(isTransientBridgeOrCdpError(new Error('Target page, context or browser has been closed'))).toBe(
+      true
+    );
+    expect(
+      isTransientBridgeOrCdpError(Object.assign(new Error('socket reset'), { code: 'ECONNRESET' }))
+    ).toBe(true);
+    expect(
+      isTransientBridgeOrCdpError(
+        new FamilySearchError('TRANSPORT_ERROR', 'Bridge RPC socket error: read ETIMEDOUT')
+      )
+    ).toBe(true);
+    expect(
+      isTransientBridgeOrCdpError(
+        new FamilySearchError('TRANSPORT_ERROR', 'Download returned an empty 0-byte body')
+      )
+    ).toBe(true);
+    expect(isTransientBridgeOrCdpError('Target closed')).toBe(true);
+    expect(isTransientBridgeOrCdpError(new FamilySearchError('IMAGE_RESTRICTED', 'restricted'))).toBe(false);
+    expect(isTransientBridgeOrCdpError(new FamilySearchError('NOT_FOUND', 'missing'))).toBe(false);
+    expect(
+      isTransientBridgeOrCdpError(new FamilySearchError('TRANSPORT_ERROR', 'HTTP 403', { status: 403 }))
+    ).toBe(false);
+    expect(isTransientBridgeOrCdpError(new Error('generic page evaluation failure'))).toBe(false);
+
+    const attempts = new Map<string, number>();
+    let stateCalls = 0;
+    const browserFactory: HeadedBrowserFactory = async ({ cdpUrl }) => ({
+      kind: 'cdp',
+      cdpUrl,
+      async currentState() {
+        stateCalls += 1;
+        if (stateCalls === 1) {
+          throw new Error('read ECONNRESET');
+        }
+        return {
+          url: 'https://www.familysearch.org/tree/overview',
+          html: '<html><title>FamilySearch Tree</title></html>',
+        };
+      },
+      async goto(url) {
+        return { url, html: '<html><title>FamilySearch Tree</title></html>' };
+      },
+      async fetchInContext(url) {
+        const count = (attempts.get(url) ?? 0) + 1;
+        attempts.set(url, count);
+        if (url.endsWith('/das/v2/dgs%3A001122334.001122334_00001')) {
+          if (count === 1) {
+            throw new Error('Execution context was destroyed, most likely because of a navigation.');
+          }
+          return makeJsonFetchResponse(url, {
+            apid: 'TH-1-2-3-1',
+            name: '001122334_00001',
+            order: 1,
+            links: {
+              'image-stream-image-dist': { href: 'https://www.familysearch.org/das/v2/TH-1-2-3-1/dist.jpg' },
+            },
+          });
+        }
+        if (url.includes('/TH-1-2-3-1/dist.jpg')) {
+          if (count === 1) {
+            return { status: 200, url, contentType: 'image/jpeg', bodyBase64: '' };
+          }
+          return {
+            status: 200,
+            url,
+            contentType: 'image/jpeg',
+            bodyBase64: jpegBytes.toString('base64'),
+          };
+        }
+        if (url.endsWith('/das/v2/dgs%3A001122334.001122334_00002')) {
+          throw new Error('write EPIPE: broken pipe');
+        }
+        if (url.endsWith('/das/v2/dgs%3A001122334.001122334_00003')) {
+          return makeJsonFetchResponse(url, { error: 'restricted' }, 403);
+        }
+        if (url.endsWith('/das/v2/dgs%3A001122334.001122334_00004')) {
+          return makeJsonFetchResponse(url, { error: 'missing' }, 404);
+        }
+        return makeJsonFetchResponse(url, { error: 'not found' }, 404);
+      },
+      async close() {},
+    });
+
+    const srv = await startFamilySearchBridgeServer({
+      env,
+      familySearchEnv: 'production',
+      cdpTarget: 'http://127.0.0.1:9222/',
+      resolvedCdpUrl: 'http://127.0.0.1:9222/',
+      browserFactory,
+      idleTimeoutMs: 60_000,
+    });
+    activeServers.push(srv);
+
+    const handler = createFamilySearchCommand({ random: () => 0.5 });
+
+    const recoveredOut = path.join(outDir, 'recovered.jpg');
+    const recoveredCap = makeTestContext(env);
+    const recoveredRes = await handler(
+      [
+        'download',
+        'dgs:001122334',
+        '--image',
+        '1',
+        '--out',
+        recoveredOut,
+        '--cdp-url',
+        'http://127.0.0.1:9222',
+        '--json',
+      ],
+      recoveredCap.ctx
+    );
+    expect(recoveredRes.exitCode, recoveredCap.stderr.join('\n')).toBe(0);
+    expect(fs.readFileSync(recoveredOut)).toEqual(jpegBytes);
+    expect(attempts.get('https://www.familysearch.org/das/v2/dgs%3A001122334.001122334_00001')).toBe(2);
+    expect(attempts.get('https://www.familysearch.org/das/v2/TH-1-2-3-1/dist.jpg?redirect=false')).toBe(2);
+    expect(stateCalls).toBe(2);
+
+    // Exhausted broken-pipe transport error must NOT be treated as benign stdout EPIPE in either text or JSON mode.
+    const pipeTextOut = path.join(outDir, 'pipe-text.jpg');
+    const pipeTextCap = makeTestContext(env);
+    const pipeTextRes = await handler(
+      [
+        'download',
+        'dgs:001122334',
+        '--image',
+        '2',
+        '--out',
+        pipeTextOut,
+        '--cdp-url',
+        'http://127.0.0.1:9222',
+      ],
+      pipeTextCap.ctx
+    );
+    expect(pipeTextRes.exitCode).toBe(1);
+    expect(pipeTextCap.stderr.join('\n')).toContain('Error [TRANSPORT_ERROR]:');
+    expect(fs.existsSync(pipeTextOut)).toBe(false);
+    expect(attempts.get('https://www.familysearch.org/das/v2/dgs%3A001122334.001122334_00002')).toBe(3);
+
+    const pipeJsonOut = path.join(outDir, 'pipe-json.jpg');
+    const pipeJsonCap = makeTestContext(env);
+    const pipeJsonRes = await handler(
+      [
+        'download',
+        'dgs:001122334',
+        '--image',
+        '2',
+        '--out',
+        pipeJsonOut,
+        '--cdp-url',
+        'http://127.0.0.1:9222',
+        '--json',
+      ],
+      pipeJsonCap.ctx
+    );
+    expect(pipeJsonRes.exitCode).toBe(1);
+    expect(JSON.parse(pipeJsonCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'TRANSPORT_ERROR',
+    });
+    expect(fs.existsSync(pipeJsonOut)).toBe(false);
+
+    // Terminal 403 and 404 fail on the first attempt with zero retries and zero partial file.
+    const restrictedOut = path.join(outDir, 'restricted.jpg');
+    const restrictedCap = makeTestContext(env);
+    const restrictedRes = await handler(
+      [
+        'download',
+        'dgs:001122334',
+        '--image',
+        '3',
+        '--out',
+        restrictedOut,
+        '--cdp-url',
+        'http://127.0.0.1:9222',
+      ],
+      restrictedCap.ctx
+    );
+    expect(restrictedRes.exitCode).toBe(1);
+    expect(restrictedCap.stderr.join('\n')).toContain('Error [IMAGE_RESTRICTED]:');
+    expect(fs.existsSync(restrictedOut)).toBe(false);
+    expect(attempts.get('https://www.familysearch.org/das/v2/dgs%3A001122334.001122334_00003')).toBe(1);
+
+    const missingOut = path.join(outDir, 'missing.jpg');
+    const missingCap = makeTestContext(env);
+    const missingRes = await handler(
+      [
+        'download',
+        'dgs:001122334',
+        '--image',
+        '4',
+        '--out',
+        missingOut,
+        '--cdp-url',
+        'http://127.0.0.1:9222',
+        '--json',
+      ],
+      missingCap.ctx
+    );
+    expect(missingRes.exitCode).toBe(1);
+    expect(JSON.parse(missingCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'NOT_FOUND',
+    });
+    expect(fs.existsSync(missingOut)).toBe(false);
+    expect(attempts.get('https://www.familysearch.org/das/v2/dgs%3A001122334.001122334_00004')).toBe(1);
   });
 });

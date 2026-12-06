@@ -31,6 +31,49 @@ export const MIN_INJECTABLE_BRIDGE_START_TIMEOUT_MS = 10;
 export const BRIDGE_ENV_IDLE_MS_VAR = 'KINLOOM_FAMILYSEARCH_BRIDGE_IDLE_MS';
 export const BRIDGE_ENV_START_TIMEOUT_MS_VAR = 'KINLOOM_FAMILYSEARCH_BRIDGE_START_TIMEOUT_MS';
 export const BRIDGE_ENV_NO_BRIDGE_VAR = 'KINLOOM_FAMILYSEARCH_NO_BRIDGE';
+export const BRIDGE_TRANSIENT_MAX_RETRIES = 2;
+export const BRIDGE_TRANSIENT_BASE_DELAY_MS = 150;
+export const BRIDGE_TRANSIENT_MAX_DELAY_MS = 1_500;
+
+const TRANSIENT_ERRNO_CODES: ReadonlySet<string> = new Set([
+  'ECONNRESET',
+  'ETIMEDOUT',
+  'EPIPE',
+  'ECONNABORTED',
+]);
+
+const TRANSIENT_BRIDGE_OR_CDP_ERROR_RE =
+  /\b(?:ECONNRESET|ETIMEDOUT|EPIPE|ECONNABORTED|AbortError)\b|broken pipe|Bridge socket closed before returning a response|Timed out after \d+ms waiting for CDP bridge RPC|Execution context was destroyed|Target(?: page, context or browser has been)? closed|Cannot find context with specified id|Session closed|Protocol error|Failed to fetch|net::ERR_|empty 0-byte/i;
+
+export function isTransientBridgeOrCdpError(err: unknown): boolean {
+  if (err instanceof FamilySearchError) {
+    if (err.errorCode !== 'TRANSPORT_ERROR') {
+      return false;
+    }
+    if (err.status !== undefined && err.status >= 400 && err.status < 500) {
+      return false;
+    }
+    return TRANSIENT_BRIDGE_OR_CDP_ERROR_RE.test(err.message);
+  }
+  if (typeof err === 'object' && err !== null && 'code' in err) {
+    const code = (err as { readonly code?: unknown }).code;
+    if (typeof code === 'string' && TRANSIENT_ERRNO_CODES.has(code)) {
+      return true;
+    }
+  }
+  const message = err instanceof Error ? err.message : String(err);
+  return TRANSIENT_BRIDGE_OR_CDP_ERROR_RE.test(message);
+}
+
+export function computeTransientRetryDelayMs(retryIndex: number, random: () => number = Math.random): number {
+  const baseMs = Math.min(
+    BRIDGE_TRANSIENT_MAX_DELAY_MS,
+    BRIDGE_TRANSIENT_BASE_DELAY_MS * 2 ** Math.max(0, retryIndex)
+  );
+  const clampedRandom = Math.min(1, Math.max(0, random()));
+  const jitterFactor = 0.75 + clampedRandom * 0.5;
+  return Math.max(1, Math.round(baseMs * jitterFactor));
+}
 
 const MAX_RPC_LINE_BYTES = 64 * 1024 * 1024;
 const PING_TIMEOUT_MS = 5_000;
@@ -1288,29 +1331,30 @@ export async function startFamilySearchBridgeServer(
       return { response: { ok: true, result: buildPing() }, shouldShutdown: false };
     }
 
-    return enqueue(async () => {
-      if (state !== 'running') {
-        return {
-          response: {
-            ok: false,
-            error: {
-              kind: 'familysearch',
-              errorCode: 'TRANSPORT_ERROR',
-              message: 'FamilySearch CDP bridge daemon is shutting down.',
-              exitCode: 1,
-              requiresInteractiveHuman: false,
-            },
-          },
-          shouldShutdown: false,
-        };
-      }
+    inFlightCount += 1;
+    clearIdleTimer();
 
-      inFlightCount += 1;
-      clearIdleTimer();
-      touchActivity();
+    return enqueue(async () => {
       let shouldShutdown = false;
 
       try {
+        if (state !== 'running') {
+          return {
+            response: {
+              ok: false,
+              error: {
+                kind: 'familysearch',
+                errorCode: 'TRANSPORT_ERROR',
+                message: 'FamilySearch CDP bridge daemon is shutting down.',
+                exitCode: 1,
+                requiresInteractiveHuman: false,
+              },
+            },
+            shouldShutdown: false,
+          };
+        }
+
+        touchActivity();
         switch (parsed.method) {
           case 'currentState': {
             const pageState = await browserHandle.currentState();

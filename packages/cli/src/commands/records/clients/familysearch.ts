@@ -32,6 +32,9 @@ export {
   BRIDGE_ENV_IDLE_MS_VAR,
   BRIDGE_ENV_NO_BRIDGE_VAR,
   BRIDGE_ENV_START_TIMEOUT_MS_VAR,
+  BRIDGE_TRANSIENT_BASE_DELAY_MS,
+  BRIDGE_TRANSIENT_MAX_DELAY_MS,
+  BRIDGE_TRANSIENT_MAX_RETRIES,
   type BridgeMetadata,
   type BridgePingResult,
   type BridgeRpcPayload,
@@ -40,6 +43,7 @@ export {
   buildBridgeSpawnArgs,
   callBridgeRpc,
   cleanupBridgeFiles,
+  computeTransientRetryDelayMs,
   createBridgeClientHandle,
   DEFAULT_BRIDGE_IDLE_TIMEOUT_MS,
   DEFAULT_BRIDGE_READY_TIMEOUT_MS,
@@ -48,6 +52,7 @@ export {
   ensureBridgeRunning,
   inspectBridgeStatus,
   isBridgeDisabled,
+  isTransientBridgeOrCdpError,
   MAX_ENV_BRIDGE_IDLE_TIMEOUT_MS,
   MAX_ENV_BRIDGE_START_TIMEOUT_MS,
   MIN_ENV_BRIDGE_IDLE_TIMEOUT_MS,
@@ -309,7 +314,7 @@ export function createFamilySearchCommand(overrides?: FamilySearchOverrides): Re
           );
       }
     } catch (err: unknown) {
-      if (isBrokenPipeError(err)) {
+      if (!(err instanceof RecordRuntimeError) && isBrokenPipeError(err)) {
         return { exitCode: 0, bytesOut: 0 };
       }
       const secretList = [...trackedSecrets];

@@ -11,7 +11,13 @@ import {
   looksLikeHtmlErrorPage,
 } from '../../runtime/http.js';
 import type { RecordCommandContext } from '../../runtime/types.js';
-import { ensureBridgeRunning, isBridgeDisabled } from './bridge.js';
+import {
+  BRIDGE_TRANSIENT_MAX_RETRIES,
+  computeTransientRetryDelayMs,
+  ensureBridgeRunning,
+  isBridgeDisabled,
+  isTransientBridgeOrCdpError,
+} from './bridge.js';
 import {
   assembleFilmResult,
   assertAllowedFamilySearchUrl,
@@ -324,6 +330,15 @@ function wrapPlaywrightPage(options: {
   readonly onDisconnected?: ((listener: () => void) => void) | undefined;
 }): HeadedBrowserHandle {
   const { page, closeTarget } = options;
+  let pageQueueTail: Promise<void> = Promise.resolve();
+  const enqueuePageOp = <T>(work: () => Promise<T>): Promise<T> => {
+    const next = pageQueueTail.then(work, work);
+    pageQueueTail = next.then(
+      () => undefined,
+      () => undefined
+    );
+    return next;
+  };
   return {
     kind: options.kind,
     profileDir: options.profileDir,
@@ -332,18 +347,20 @@ function wrapPlaywrightPage(options: {
 
     async goto(url: string, timeoutMs: number) {
       assertAllowedFamilySearchUrl(url);
-      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
-      return {
-        url: page.url(),
-        html: await page.content(),
-      };
+      return enqueuePageOp(async () => {
+        await page.goto(url, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
+        return {
+          url: page.url(),
+          html: await page.content(),
+        };
+      });
     },
 
     async currentState() {
-      return {
+      return enqueuePageOp(async () => ({
         url: page.url(),
         html: await page.content(),
-      };
+      }));
     },
 
     async fetchInContext(
@@ -352,84 +369,87 @@ function wrapPlaywrightPage(options: {
       timeoutMs: number
     ): Promise<HeadedBrowserFetchResponse> {
       assertAllowedFamilySearchUrl(url);
-      return page.evaluate(
-        async (req: { readonly url: string; readonly accept: string; readonly timeoutMs: number }) => {
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), req.timeoutMs);
-          try {
-            const headers: Record<string, string> = { Accept: req.accept };
-            let shouldAttachBearer = false;
+      return enqueuePageOp(() =>
+        page.evaluate(
+          async (req: { readonly url: string; readonly accept: string; readonly timeoutMs: number }) => {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), req.timeoutMs);
             try {
-              const parsed = new URL(req.url);
-              const host = parsed.hostname.toLowerCase();
-              const isWebOriginHost =
-                host === 'familysearch.org' ||
-                host === 'www.familysearch.org' ||
-                host === 'beta.familysearch.org' ||
-                host === 'integration.familysearch.org';
-              const isApiPath =
-                parsed.pathname.startsWith('/platform/') ||
-                parsed.pathname.startsWith('/service/') ||
-                parsed.pathname.startsWith('/ark:/');
-              shouldAttachBearer = isWebOriginHost && isApiPath;
-            } catch {
-              shouldAttachBearer = false;
-            }
-            if (shouldAttachBearer) {
-              const maybeDoc = (globalThis as { readonly document?: { readonly cookie?: unknown } }).document;
-              const rawCookie = typeof maybeDoc?.cookie === 'string' ? maybeDoc.cookie : '';
-              for (const part of rawCookie.split(';')) {
-                const eqIdx = part.indexOf('=');
-                if (eqIdx === -1) {
-                  continue;
-                }
-                const name = part.slice(0, eqIdx).trim();
-                if (name === 'fssessionid') {
-                  const rawVal = part.slice(eqIdx + 1).trim();
-                  if (rawVal.length > 0) {
-                    let token = rawVal;
-                    try {
-                      token = decodeURIComponent(rawVal);
-                    } catch {
-                      token = rawVal;
-                    }
-                    if (token.length > 0) {
-                      headers['Authorization'] = `Bearer ${token}`;
-                    }
+              const headers: Record<string, string> = { Accept: req.accept };
+              let shouldAttachBearer = false;
+              try {
+                const parsed = new URL(req.url);
+                const host = parsed.hostname.toLowerCase();
+                const isWebOriginHost =
+                  host === 'familysearch.org' ||
+                  host === 'www.familysearch.org' ||
+                  host === 'beta.familysearch.org' ||
+                  host === 'integration.familysearch.org';
+                const isApiPath =
+                  parsed.pathname.startsWith('/platform/') ||
+                  parsed.pathname.startsWith('/service/') ||
+                  parsed.pathname.startsWith('/ark:/');
+                shouldAttachBearer = isWebOriginHost && isApiPath;
+              } catch {
+                shouldAttachBearer = false;
+              }
+              if (shouldAttachBearer) {
+                const maybeDoc = (globalThis as { readonly document?: { readonly cookie?: unknown } })
+                  .document;
+                const rawCookie = typeof maybeDoc?.cookie === 'string' ? maybeDoc.cookie : '';
+                for (const part of rawCookie.split(';')) {
+                  const eqIdx = part.indexOf('=');
+                  if (eqIdx === -1) {
+                    continue;
                   }
-                  break;
+                  const name = part.slice(0, eqIdx).trim();
+                  if (name === 'fssessionid') {
+                    const rawVal = part.slice(eqIdx + 1).trim();
+                    if (rawVal.length > 0) {
+                      let token = rawVal;
+                      try {
+                        token = decodeURIComponent(rawVal);
+                      } catch {
+                        token = rawVal;
+                      }
+                      if (token.length > 0) {
+                        headers['Authorization'] = `Bearer ${token}`;
+                      }
+                    }
+                    break;
+                  }
                 }
               }
+              const response = await fetch(req.url, {
+                method: 'GET',
+                credentials: 'include',
+                headers,
+                signal: controller.signal,
+              });
+              const buf = new Uint8Array(await response.arrayBuffer());
+              let binary = '';
+              const chunk = 0x8000;
+              for (let i = 0; i < buf.length; i += chunk) {
+                binary += String.fromCharCode(...buf.subarray(i, i + chunk));
+              }
+              const retryAfter = response.headers.get('retry-after');
+              const location = response.headers.get('location');
+              const xEntityForwardedId = response.headers.get('x-entity-forwarded-id');
+              return {
+                status: response.status,
+                url: response.url || req.url,
+                contentType: response.headers.get('content-type') ?? 'application/octet-stream',
+                bodyBase64: btoa(binary),
+                ...(retryAfter !== null ? { retryAfter } : {}),
+                ...(location !== null ? { location } : {}),
+                ...(xEntityForwardedId !== null ? { xEntityForwardedId } : {}),
+              };
+            } finally {
+              clearTimeout(timer);
             }
-            const response = await fetch(req.url, {
-              method: 'GET',
-              credentials: 'include',
-              headers,
-              signal: controller.signal,
-            });
-            const buf = new Uint8Array(await response.arrayBuffer());
-            let binary = '';
-            const chunk = 0x8000;
-            for (let i = 0; i < buf.length; i += chunk) {
-              binary += String.fromCharCode(...buf.subarray(i, i + chunk));
-            }
-            const retryAfter = response.headers.get('retry-after');
-            const location = response.headers.get('location');
-            const xEntityForwardedId = response.headers.get('x-entity-forwarded-id');
-            return {
-              status: response.status,
-              url: response.url || req.url,
-              contentType: response.headers.get('content-type') ?? 'application/octet-stream',
-              bodyBase64: btoa(binary),
-              ...(retryAfter !== null ? { retryAfter } : {}),
-              ...(location !== null ? { location } : {}),
-              ...(xEntityForwardedId !== null ? { xEntityForwardedId } : {}),
-            };
-          } finally {
-            clearTimeout(timer);
-          }
-        },
-        { url, accept: acceptHeader, timeoutMs }
+          },
+          { url, accept: acceptHeader, timeoutMs }
+        )
       );
     },
 
@@ -675,15 +695,60 @@ async function fetchInContextWithTreeDataWarmup(options: {
   });
 }
 
+async function runWithTransientBrowserRetry<T>(
+  operation: () => Promise<T>,
+  retry: RateLimitRetryOptions,
+  maxRetries: number = BRIDGE_TRANSIENT_MAX_RETRIES
+): Promise<T> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await operation();
+    } catch (err: unknown) {
+      if (attempt >= maxRetries || !isTransientBridgeOrCdpError(err)) {
+        throw err;
+      }
+      await retry.sleepFn(computeTransientRetryDelayMs(attempt, retry.random));
+    }
+  }
+}
+
 async function fetchInContextWithRateLimitRetry(options: {
   readonly handle: HeadedBrowserHandle;
   readonly url: string;
   readonly acceptHeader: string;
   readonly timeoutMs: number;
   readonly retry: RateLimitRetryOptions;
+  readonly retryEmptyBody?: boolean | undefined;
 }): Promise<HeadedBrowserFetchResponse> {
-  for (let retryIndex = 0; ; retryIndex += 1) {
-    const res = await options.handle.fetchInContext(options.url, options.acceptHeader, options.timeoutMs);
+  let transientAttempt = 0;
+  for (let retryIndex = 0; ; ) {
+    let res: HeadedBrowserFetchResponse;
+    try {
+      res = await options.handle.fetchInContext(options.url, options.acceptHeader, options.timeoutMs);
+    } catch (err: unknown) {
+      if (transientAttempt >= BRIDGE_TRANSIENT_MAX_RETRIES || !isTransientBridgeOrCdpError(err)) {
+        throw err;
+      }
+      const delayMs = computeTransientRetryDelayMs(transientAttempt, options.retry.random);
+      transientAttempt += 1;
+      await options.retry.sleepFn(delayMs);
+      continue;
+    }
+
+    if (
+      options.retryEmptyBody &&
+      res.status >= 200 &&
+      res.status < 300 &&
+      res.status !== 204 &&
+      Buffer.from(res.bodyBase64, 'base64').length === 0 &&
+      transientAttempt < BRIDGE_TRANSIENT_MAX_RETRIES
+    ) {
+      const delayMs = computeTransientRetryDelayMs(transientAttempt, options.retry.random);
+      transientAttempt += 1;
+      await options.retry.sleepFn(delayMs);
+      continue;
+    }
+
     if (res.status !== 429 || retryIndex >= FAMILYSEARCH_RATE_LIMIT_MAX_RETRIES) {
       return res;
     }
@@ -697,6 +762,7 @@ async function fetchInContextWithRateLimitRetry(options: {
       nowMs: options.retry.nowMs(),
       random: options.retry.random,
     });
+    retryIndex += 1;
     await options.retry.sleepFn(delayMs);
   }
 }
@@ -792,7 +858,7 @@ async function fetchBrowserJsonWithServiceFallback(
   }
 
   if ((primaryRes.status === 401 || primaryRes.status === 403) && spec.fallbackUrls.length > 0) {
-    const pageState = await handle.currentState();
+    const pageState = await runWithTransientBrowserRetry(() => handle.currentState(), retry);
     assertBrowserNotChallengedOrSignedOut(pageState.url, pageState.html);
 
     for (let i = 0; i < spec.fallbackUrls.length; i += 1) {
@@ -966,6 +1032,12 @@ export function createBrowserTransport(options: {
   const cdpTarget = options.cdpUrl ? parseCdpTarget(options.cdpUrl) : undefined;
   const storedCdpSetting = cdpTarget ? formatStoredCdpTarget(cdpTarget) : undefined;
 
+  const retryOpts: RateLimitRetryOptions = {
+    sleepFn: ctx.sleepFn,
+    nowMs: ctx.nowMs,
+    random: overrides?.random,
+  };
+
   let activeHandle: HeadedBrowserHandle | null = null;
 
   async function withAuthenticatedPage<T>(fn: (handle: HeadedBrowserHandle) => Promise<T>): Promise<T> {
@@ -982,25 +1054,22 @@ export function createBrowserTransport(options: {
     });
     try {
       if (handle.kind === 'cdp') {
-        const current = await handle.currentState();
+        const current = await runWithTransientBrowserRetry(() => handle.currentState(), retryOpts);
         if (isReusableFamilySearchPageUrl(current.url, endpoints.webOrigin)) {
           assertBrowserNotChallengedOrSignedOut(current.url, current.html);
           return await fn(handle);
         }
       }
-      const landing = await handle.goto(`${endpoints.webOrigin}/tree/overview`, timeoutMs);
+      const landing = await runWithTransientBrowserRetry(
+        () => handle.goto(`${endpoints.webOrigin}/tree/overview`, timeoutMs),
+        retryOpts
+      );
       assertBrowserNotChallengedOrSignedOut(landing.url, landing.html);
       return await fn(handle);
     } finally {
       await handle.close();
     }
   }
-
-  const retryOpts: RateLimitRetryOptions = {
-    sleepFn: ctx.sleepFn,
-    nowMs: ctx.nowMs,
-    random: overrides?.random,
-  };
 
   async function fetchJsonViaBrowser(
     handle: HeadedBrowserHandle,
@@ -1225,7 +1294,7 @@ export function createBrowserTransport(options: {
         });
 
         if (primaryRes.status === 401 || primaryRes.status === 403) {
-          const pageState = await handle.currentState();
+          const pageState = await runWithTransientBrowserRetry(() => handle.currentState(), retryOpts);
           assertBrowserNotChallengedOrSignedOut(pageState.url, pageState.html);
 
           const fallbackUrl = `${endpoints.webOrigin}/service/tree/tree-data/v8/person/${encodedPid}/all`;
@@ -1551,6 +1620,7 @@ export function createBrowserTransport(options: {
           acceptHeader: '*/*',
           timeoutMs,
           retry: retryOpts,
+          retryEmptyBody: true,
         });
         const bytes = Buffer.from(imgRes.bodyBase64, 'base64');
         const sample = bytes.subarray(0, 8192).toString('utf8');
@@ -1842,6 +1912,7 @@ export function createBrowserTransport(options: {
           acceptHeader: '*/*',
           timeoutMs,
           retry: retryOpts,
+          retryEmptyBody: true,
         });
         const bytes = Buffer.from(res.bodyBase64, 'base64');
         const sample = bytes.subarray(0, 8192).toString('utf8');

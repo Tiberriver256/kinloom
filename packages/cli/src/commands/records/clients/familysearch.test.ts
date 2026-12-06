@@ -18654,4 +18654,208 @@ describe('Between-Wave Pass #17: film 403 IMAGE_RESTRICTED, merged-PID dossier r
     expect(FAMILYSEARCH_GUIDE.body).toContain('SourcePhoneNbr');
     expect(FAMILYSEARCH_GUIDE.body).toContain('`age` and `birth_date`');
   });
+
+  it('Pass #22: serializes concurrent Playwright page operations, recovers transient 0-byte/CDP contention, and leaves zero partial file on terminal download failure', async () => {
+    const tmpDir = makeTempDir('kinloom-fs-p22-');
+    const env: NodeJS.ProcessEnv = { KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir };
+    const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0xff, 0xd9]);
+
+    let activePageOps = 0;
+    let maxPageConcurrency = 0;
+    const callOrder: string[] = [];
+    const trackPageOp = async <T>(label: string, work: () => Promise<T>): Promise<T> => {
+      activePageOps += 1;
+      if (activePageOps > maxPageConcurrency) {
+        maxPageConcurrency = activePageOps;
+      }
+      callOrder.push(`start:${label}`);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        return await work();
+      } finally {
+        callOrder.push(`end:${label}`);
+        activePageOps -= 1;
+      }
+    };
+
+    const mockPlaywright: PlaywrightHeadedModule = {
+      chromium: {
+        launchPersistentContext: async () => {
+          throw new Error('not expected');
+        },
+        connectOverCDP: async () => ({
+          contexts: () => [
+            {
+              pages: () => [
+                {
+                  goto: async () => trackPageOp('goto', async () => undefined),
+                  url: () => 'https://www.familysearch.org/tree/overview',
+                  content: async () => trackPageOp('content', async () => '<html>OK</html>'),
+                  evaluate: async <R, A>(_fn: (arg: A) => Promise<R> | R, arg: A) =>
+                    trackPageOp('eval', async () => {
+                      const req = arg as { readonly url: string };
+                      return {
+                        status: 200,
+                        url: req.url,
+                        contentType: 'application/json',
+                        bodyBase64: Buffer.from(JSON.stringify({ url: req.url })).toString('base64'),
+                      } as R;
+                    }),
+                  close: async () => {},
+                },
+              ],
+              newPage: async () => {
+                throw new Error('not expected');
+              },
+              close: async () => {},
+            },
+          ],
+          newContext: async () => {
+            throw new Error('not expected');
+          },
+          close: async () => {},
+        }),
+      },
+    };
+
+    const handle = await defaultHeadedBrowserFactory({
+      env,
+      profileDir: path.join(tmpDir, 'profile'),
+      cdpUrl: 'http://127.0.0.1:9222',
+      webOrigin: 'https://www.familysearch.org',
+      timeoutMs: 5_000,
+      loadPlaywright: async () => mockPlaywright,
+    });
+
+    const [st, f1, f2] = await Promise.all([
+      handle.currentState(),
+      handle.fetchInContext('https://www.familysearch.org/das/v2/TH-1-2-3-1', 'application/json', 5_000),
+      handle.fetchInContext('https://www.familysearch.org/das/v2/TH-1-2-3-2', 'application/json', 5_000),
+    ]);
+    await handle.close();
+
+    expect(st.url).toBe('https://www.familysearch.org/tree/overview');
+    expect(f1.status).toBe(200);
+    expect(f2.status).toBe(200);
+    expect(maxPageConcurrency).toBe(1);
+    expect(callOrder).toEqual([
+      'start:content',
+      'end:content',
+      'start:eval',
+      'end:eval',
+      'start:eval',
+      'end:eval',
+    ]);
+
+    // Persistent 0-byte download exhausts transient retries, exits non-zero, writes stderr, and leaves no file.
+    let zeroByteDistAttempts = 0;
+    const zeroByteFactory: HeadedBrowserFactory = async ({ cdpUrl }) => ({
+      kind: 'cdp',
+      cdpUrl,
+      async currentState() {
+        return {
+          url: 'https://www.familysearch.org/tree/overview',
+          html: '<html><title>FamilySearch Tree</title></html>',
+        };
+      },
+      async goto(url) {
+        return { url, html: '<html><title>FamilySearch Tree</title></html>' };
+      },
+      async fetchInContext(url) {
+        if (url.endsWith('/das/v2/dgs%3A001122334.001122334_00009')) {
+          return {
+            status: 200,
+            url,
+            contentType: 'application/json',
+            bodyBase64: Buffer.from(
+              JSON.stringify({
+                apid: 'TH-1-2-3-9',
+                name: '001122334_00009',
+                order: 9,
+                links: {
+                  'image-stream-image-dist': {
+                    href: 'https://www.familysearch.org/das/v2/TH-1-2-3-9/dist.jpg',
+                  },
+                },
+              })
+            ).toString('base64'),
+          };
+        }
+        if (url.includes('/TH-1-2-3-9/dist.jpg')) {
+          zeroByteDistAttempts += 1;
+          return { status: 200, url, contentType: 'image/jpeg', bodyBase64: '' };
+        }
+        if (url.endsWith('/das/v2/dgs%3A001122334.001122334_00010')) {
+          return {
+            status: 200,
+            url,
+            contentType: 'application/json',
+            bodyBase64: Buffer.from(
+              JSON.stringify({
+                apid: 'TH-1-2-3-10',
+                name: '001122334_00010',
+                order: 10,
+                links: {
+                  'image-stream-image-dist': {
+                    href: 'https://www.familysearch.org/das/v2/TH-1-2-3-10/dist.jpg',
+                  },
+                },
+              })
+            ).toString('base64'),
+          };
+        }
+        if (url.includes('/TH-1-2-3-10/dist.jpg')) {
+          return {
+            status: 200,
+            url,
+            contentType: 'image/jpeg',
+            bodyBase64: jpegBytes.toString('base64'),
+          };
+        }
+        return { status: 404, url, contentType: 'application/json', bodyBase64: '' };
+      },
+      async close() {},
+    });
+
+    const browserHandler = createFamilySearchCommand({
+      browserFactory: zeroByteFactory,
+      random: () => 0.25,
+    });
+    const zeroOut = path.join(tmpDir, 'zero-byte.jpg');
+    const zeroCap = makeTestContext({ env });
+    const zeroRes = await browserHandler(
+      ['download', 'dgs:001122334', '--image', '9', '--out', zeroOut, '--cdp-url', 'http://127.0.0.1:9222'],
+      zeroCap.ctx
+    );
+    expect(zeroRes.exitCode).toBe(1);
+    expect(zeroByteDistAttempts).toBe(3);
+    expect(zeroCap.stderr.join('\n')).toContain('Error [TRANSPORT_ERROR]:');
+    expect(zeroCap.stderr.join('\n')).toContain('empty 0-byte body');
+    expect(fs.existsSync(zeroOut)).toBe(false);
+
+    const okOut = path.join(tmpDir, 'frame10.jpg');
+    const okCap = makeTestContext({ env });
+    const okRes = await browserHandler(
+      [
+        'download',
+        'dgs:001122334',
+        '--image',
+        '10',
+        '--out',
+        okOut,
+        '--cdp-url',
+        'http://127.0.0.1:9222',
+        '--json',
+      ],
+      okCap.ctx
+    );
+    expect(okRes.exitCode, okCap.stderr.join('\n')).toBe(0);
+    expect(fs.readFileSync(okOut)).toEqual(jpegBytes);
+    expect(JSON.parse(okCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      dgs_number: '001122334',
+      image_number: 10,
+      viewer_url: 'https://www.familysearch.org/search/film/001122334?i=9',
+    });
+  });
 });
