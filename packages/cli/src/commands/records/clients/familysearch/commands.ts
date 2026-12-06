@@ -2398,9 +2398,15 @@ function formatFilmLines(result: FsFilmResult): string[] {
     const nextNum = result.next_frame ? `#${result.next_frame.image_number} ` : '';
     lines.push(`Next: ${nextNum}${nextTarget}`.trim());
   }
+  for (const warning of result.warnings) {
+    lines.push(`Warning: ${warning}`);
+  }
   for (const frame of result.frames) {
     const arkSuffix = frame.ark ? ` | ${frame.ark}` : '';
-    lines.push(`- #${frame.image_number} ${frame.name} | ${frame.locator} | ${frame.apid}${arkSuffix}`);
+    const restrictedSuffix = frame.restricted === true ? ' | [restricted]' : '';
+    lines.push(
+      `- #${frame.image_number} ${frame.name} | ${frame.locator} | ${frame.apid}${arkSuffix}${restrictedSuffix}`
+    );
   }
   lines.push(`URL: ${result.url}`);
   return lines;
@@ -2433,8 +2439,11 @@ export async function runFilmSubcommand(
             '  IMAGE_RESTRICTED: HTTP 403 or accessControl restriction (FamilySearch Center, affiliate library, or partner authorization required).',
             '  NOT_FOUND: HTTP 404/410 (DGS film or image not found or not digitized online) or --start past total_images.',
             '  IMAGE_UNAVAILABLE: HTTP 200 with 0 digitized frames or unavailable DAS payload.',
+            'Frame-level restriction notice:',
+            '  When the DAS manifest returns HTTP 200 but frames carry restricted accessControl, authorized=false, restricted=true, or rights flags, film sets restricted: true and populates warnings[] because raw DGS frame downloads may still fail with IMAGE_RESTRICTED (HTTP 403).',
+            '  Catalog available_online: true or digital_film_rights "UNREST" indicates online digitization in FamilySearch Catalog and can still require FamilySearch Center, affiliate library, or partner authorization on raw DAS frames.',
             'JSON output shape (--json):',
-            '  { ok: true, dgs_number, film_apid, total_images, start, limit, returned, truncated, current_image_number, current_image_ark, prev_image_ark, next_image_ark, prev_frame, next_frame, waypoint_image_index, waypoint_image_count, frames: [{ image_number, name, apid, locator, ark, viewer_url }], url, transport }',
+            '  { ok: true, dgs_number, film_apid, total_images, start, limit, returned, truncated, restricted, warnings, current_image_number, current_image_ark, prev_image_ark, next_image_ark, prev_frame, next_frame, waypoint_image_index, waypoint_image_count, frames: [{ image_number, name, apid, locator, ark, viewer_url, restricted }], url, transport }',
           ],
         })
       ),
@@ -2870,8 +2879,11 @@ export async function runCatalogSubcommand(
             'Search the FamilySearch Catalog or Research Wiki (--wiki), or inspect one catalog item by --id.',
           options: CATALOG_OPTIONS,
           notes: [
+            'Keyword stemming and online-availability notes:',
+            '  Catalog v2 does not stem singular keywords (for example, "will" vs "wills" or "obituary" vs "obituaries"); 0-hit singular keyword searches emit a retry suggestion in warnings[].',
+            '  Catalog available_online: true or digital_film_rights "UNREST" indicates online digitization in FamilySearch Catalog and can still require FamilySearch Center, affiliate library, or partner authorization when downloading raw DAS frames.',
             'JSON output shapes (--json):',
-            '  Search mode (default or --wiki; returns items[], unlike search which returns hits[]): { ok: true, mode, query_summary, total, returned, total_is_corpus_estimate, items: [{ id, kind, title, author, place, url, summary, repositories, dgs_numbers, film_numbers, score }], web_url, transport }',
+            '  Search mode (default or --wiki; returns items[], unlike search which returns hits[]): { ok: true, mode, query_summary, total, returned, total_is_corpus_estimate, items: [{ id, kind, title, author, place, url, summary, available_online, repositories, dgs_numbers, film_numbers, score }], warnings, web_url, transport }',
             '  Detail mode (--id <ID>): { ok: true, mode: "catalog_item", id, title, author, format, inclusive_dates, available_online, subjects, notes, repositories, dgs_numbers, film_numbers, films: [{ dgs_number, film_number, note, items, volume, inclusive_dates, digital_film_rights, available_online, location }], url, transport }',
           ],
         })
@@ -2970,9 +2982,14 @@ export async function runCatalogSubcommand(
       ? `FamilySearch ${result.mode}: showing ${result.returned} relevance-ranked result(s) (corpus total: ${result.total})`
       : `FamilySearch ${result.mode}: ${result.total} result(s) (showing ${result.items.length})`,
   ];
+  for (const warning of result.warnings) {
+    lines.push(`Warning: ${warning}`);
+  }
   for (const item of result.items) {
     const repoText = item.repositories.length > 0 ? item.repositories.join(', ') : null;
-    const meta = [item.place, item.author, repoText].filter(Boolean).join(' | ');
+    const onlineText =
+      item.available_online === true ? 'online' : item.available_online === false ? 'offline' : null;
+    const meta = [item.place, item.author, onlineText, repoText].filter(Boolean).join(' | ');
     lines.push(`- [${item.id}] ${item.title}${meta ? ` | ${meta}` : ''}`);
     lines.push(`  ${item.url}`);
   }

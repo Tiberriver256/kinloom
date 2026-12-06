@@ -1106,6 +1106,7 @@ export function parseDasFilmChildrenResponse(
       viewer_url: frameArk
         ? `${webOrigin}/${frameArk}`
         : buildFilmFrameViewerUrl(env, normalizedDgs, imageNumber),
+      restricted: parseDasFrameRestricted(child, locator),
     });
   }
   return frames;
@@ -1186,6 +1187,19 @@ export function assembleFilmResult(options: {
     frames.length > 0 ? (frames[frames.length - 1]?.image_number ?? 0) : 0
   );
   const lastReturned = frames.length > 0 ? (frames[frames.length - 1]?.image_number ?? 0) : 0;
+  const restrictedCount = frames.filter((frame) => frame.restricted === true).length;
+  const restricted =
+    restrictedCount > 0
+      ? true
+      : frames.length > 0 && frames.every((frame) => frame.restricted === false)
+        ? false
+        : null;
+  const warnings: string[] =
+    restrictedCount > 0
+      ? [
+          `DAS manifest is readable, but ${restrictedCount} of ${frames.length} returned frame(s) report restricted access. Raw DGS frame downloads may fail with IMAGE_RESTRICTED (HTTP 403) and require a FamilySearch Center, affiliate library, or partner authorization.`,
+        ]
+      : [];
 
   return {
     ok: true,
@@ -1196,6 +1210,8 @@ export function assembleFilmResult(options: {
     limit: options.limit,
     returned: frames.length,
     truncated: totalImages > 0 && lastReturned < totalImages,
+    restricted,
+    warnings,
     current_image_number: options.currentImageNumber,
     current_image_ark: options.currentImageArk,
     prev_image_ark: options.prevImageArk,
@@ -1219,10 +1235,40 @@ export function buildRecordImageDirectDownloadUrl(
   return `${webOrigin}/das/v2/${encodeURIComponent(dasId)}/dist.jpg?redirect=false`;
 }
 
-export function extractAccessControlRestriction(payload: unknown, label: string): string | null {
+type DasAccessControlStatus =
+  | { readonly state: 'restricted'; readonly reason: string }
+  | { readonly state: 'unrestricted' }
+  | { readonly state: 'unknown' };
+
+function inspectAccessFlags(obj: Record<string, unknown>, label: string): DasAccessControlStatus {
+  if (obj['authorized'] === false) {
+    return {
+      state: 'restricted',
+      reason: `'${label}' is restricted by FamilySearch access controls (authorized=false). Viewing requires a FamilySearch Center, affiliate library, or partner authorization.`,
+    };
+  }
+  if (obj['allowDownload'] === false) {
+    return {
+      state: 'restricted',
+      reason: `'${label}' does not permit download under FamilySearch access controls (allowDownload=false). Viewing requires a FamilySearch Center, affiliate library, or partner authorization.`,
+    };
+  }
+  if (obj['restricted'] === true && obj['authorized'] !== true) {
+    return {
+      state: 'restricted',
+      reason: `'${label}' is restricted by FamilySearch rights or partner controls (restricted=true). Viewing requires a FamilySearch Center, affiliate library, or partner authorization.`,
+    };
+  }
+  if (obj['authorized'] === true || obj['restricted'] === false) {
+    return { state: 'unrestricted' };
+  }
+  return { state: 'unknown' };
+}
+
+function parseDasAccessControlStatus(payload: unknown, label: string): DasAccessControlStatus {
   const root = readRecord(payload);
   if (!root) {
-    return null;
+    return { state: 'unknown' };
   }
 
   const rightsList: string[] = [];
@@ -1242,6 +1288,7 @@ export function extractAccessControlRestriction(payload: unknown, label: string)
     collectRights(desc['rights']);
   }
 
+  let sawUnrestricted = false;
   for (const rightsUri of rightsList) {
     if (!rightsUri.toLowerCase().includes('accesscontrol')) {
       continue;
@@ -1256,30 +1303,61 @@ export function extractAccessControlRestriction(payload: unknown, label: string)
     const allowDownload = parsedRights.searchParams.get('allowDownload')?.toLowerCase();
     const restricted = parsedRights.searchParams.get('restricted')?.toLowerCase();
     if (authorized === 'false') {
-      return `'${label}' is restricted by FamilySearch access controls (authorized=false). Viewing requires a FamilySearch Center, affiliate library, or partner authorization.`;
+      return {
+        state: 'restricted',
+        reason: `'${label}' is restricted by FamilySearch access controls (authorized=false). Viewing requires a FamilySearch Center, affiliate library, or partner authorization.`,
+      };
     }
     if (allowDownload === 'false') {
-      return `'${label}' does not permit download under FamilySearch access controls (allowDownload=false). Viewing requires a FamilySearch Center, affiliate library, or partner authorization.`;
+      return {
+        state: 'restricted',
+        reason: `'${label}' does not permit download under FamilySearch access controls (allowDownload=false). Viewing requires a FamilySearch Center, affiliate library, or partner authorization.`,
+      };
     }
     if (restricted === 'true' && authorized !== 'true') {
-      return `'${label}' is restricted by FamilySearch rights or partner controls (restricted=true). Viewing requires a FamilySearch Center, affiliate library, or partner authorization.`;
+      return {
+        state: 'restricted',
+        reason: `'${label}' is restricted by FamilySearch rights or partner controls (restricted=true). Viewing requires a FamilySearch Center, affiliate library, or partner authorization.`,
+      };
+    }
+    if (authorized === 'true' || restricted === 'false') {
+      sawUnrestricted = true;
     }
   }
 
   const accessControl = readRecord(root['accessControl']);
   if (accessControl) {
-    if (accessControl['authorized'] === false) {
-      return `'${label}' is restricted by FamilySearch access controls (authorized=false). Viewing requires a FamilySearch Center, affiliate library, or partner authorization.`;
+    const acStatus = inspectAccessFlags(accessControl, label);
+    if (acStatus.state === 'restricted') {
+      return acStatus;
     }
-    if (accessControl['allowDownload'] === false) {
-      return `'${label}' does not permit download under FamilySearch access controls (allowDownload=false). Viewing requires a FamilySearch Center, affiliate library, or partner authorization.`;
-    }
-    if (accessControl['restricted'] === true && accessControl['authorized'] !== true) {
-      return `'${label}' is restricted by FamilySearch rights or partner controls (restricted=true). Viewing requires a FamilySearch Center, affiliate library, or partner authorization.`;
+    if (acStatus.state === 'unrestricted') {
+      sawUnrestricted = true;
     }
   }
 
-  return null;
+  const directStatus = inspectAccessFlags(root, label);
+  if (directStatus.state === 'restricted') {
+    return directStatus;
+  }
+  if (directStatus.state === 'unrestricted' || sawUnrestricted) {
+    return { state: 'unrestricted' };
+  }
+
+  return { state: 'unknown' };
+}
+
+function parseDasFrameRestricted(child: Record<string, unknown>, label: string): boolean | null {
+  const status = parseDasAccessControlStatus(child, label);
+  if (status.state === 'restricted') {
+    return true;
+  }
+  return status.state === 'unrestricted' ? false : null;
+}
+
+export function extractAccessControlRestriction(payload: unknown, label: string): string | null {
+  const status = parseDasAccessControlStatus(payload, label);
+  return status.state === 'restricted' ? status.reason : null;
 }
 
 export function assertDasFilmNodeAccessible(nodeData: unknown, dgsNumber: string): void {
@@ -5537,6 +5615,7 @@ const CATALOG_ONLINE_TRUE_VALUES = new Set([
   'digital',
   'public',
   'restricted_online',
+  'online_restricted',
   'affiliate',
   'fhc',
   'fsc',
@@ -5576,7 +5655,61 @@ const CATALOG_AVAILABILITY_KEYS = [
   'availability',
 ] as const;
 
-const CATALOG_ICON_KEYS = ['icon', 'film_icon', 'availability_icon', 'format_icon'] as const;
+const CATALOG_ICON_KEYS = ['icon', 'film_icon', 'availability_icon', 'format_icon', 'icons'] as const;
+
+const SINGULAR_CATALOG_KEYWORDS: Readonly<Record<string, string>> = {
+  will: 'wills',
+  deed: 'deeds',
+  birth: 'births',
+  marriage: 'marriages',
+  death: 'deaths',
+  obituary: 'obituaries',
+  burial: 'burials',
+  baptism: 'baptisms',
+  christening: 'christenings',
+  divorce: 'divorces',
+  cemetery: 'cemeteries',
+  newspaper: 'newspapers',
+  directory: 'directories',
+  record: 'records',
+  estate: 'estates',
+  mortgage: 'mortgages',
+  grant: 'grants',
+  patent: 'patents',
+  pension: 'pensions',
+  naturalization: 'naturalizations',
+  inventory: 'inventories',
+  biography: 'biographies',
+  genealogy: 'genealogies',
+};
+
+export function suggestPluralCatalogKeyword(query: string | undefined): string | null {
+  const cleaned = readNonEmptyString(query);
+  if (!cleaned) {
+    return null;
+  }
+  let changed = false;
+  const tokens = cleaned.split(/\s+/).map((token) => {
+    const replacement = SINGULAR_CATALOG_KEYWORDS[token.toLowerCase()];
+    if (!replacement) {
+      return token;
+    }
+    changed = true;
+    return replacement;
+  });
+  return changed ? tokens.join(' ') : null;
+}
+
+function buildCatalogSearchWarnings(params: FsCatalogParams, returnedCount: number): string[] {
+  if (params.wiki || returnedCount > 0) {
+    return [];
+  }
+  const suggested = suggestPluralCatalogKeyword(params.query);
+  if (!suggested) {
+    return [];
+  }
+  return [`Catalog v2 does not stem singular keywords; retry with --keyword "${suggested}".`];
+}
 
 function parseCatalogOnlineFlag(value: unknown): boolean | null {
   if (typeof value === 'boolean') {
@@ -5596,20 +5729,47 @@ function parseCatalogOnlineFlag(value: unknown): boolean | null {
   return null;
 }
 
-function parseCatalogOnlineIcon(container: Record<string, unknown>): boolean | null {
-  for (const key of CATALOG_ICON_KEYS) {
-    const icon = readNonEmptyString(container[key]);
-    if (!icon) {
+function extractCatalogIconTokens(value: unknown): string[] {
+  const direct = readNonEmptyString(value);
+  if (direct) {
+    return [direct];
+  }
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const out: string[] = [];
+  for (const item of value) {
+    const str = readNonEmptyString(item);
+    if (str) {
+      out.push(str);
       continue;
     }
-    if (CATALOG_ONLINE_ICON_RE.test(icon)) {
-      return true;
+    const rec = readRecord(item);
+    if (!rec) {
+      continue;
     }
-    if (CATALOG_OFFLINE_ICON_RE.test(icon)) {
-      return false;
+    const token =
+      readNonEmptyString(rec['name']) ?? readNonEmptyString(rec['type']) ?? readNonEmptyString(rec['value']);
+    if (token) {
+      out.push(token);
     }
   }
-  return null;
+  return out;
+}
+
+function parseCatalogOnlineIcon(container: Record<string, unknown>): boolean | null {
+  let sawOffline = false;
+  for (const key of CATALOG_ICON_KEYS) {
+    for (const icon of extractCatalogIconTokens(container[key])) {
+      if (CATALOG_ONLINE_ICON_RE.test(icon)) {
+        return true;
+      }
+      if (CATALOG_OFFLINE_ICON_RE.test(icon)) {
+        sawOffline = true;
+      }
+    }
+  }
+  return sawOffline ? false : null;
 }
 
 function parseExplicitCatalogAvailability(
@@ -5628,6 +5788,45 @@ function parseExplicitCatalogAvailability(
   }
   if (rights) {
     return CATALOG_OFFLINE_RIGHTS_RE.test(rights) ? false : true;
+  }
+  return null;
+}
+
+function parseCatalogContainersAvailability(containers: readonly Record<string, unknown>[]): boolean | null {
+  for (const container of containers) {
+    const rights =
+      readNonEmptyString(container['digital_film_rights']) ??
+      readNonEmptyString(container['digitalFilmRights']);
+    const explicit = parseExplicitCatalogAvailability(container, rights);
+    if (explicit !== null) {
+      return explicit;
+    }
+  }
+  return null;
+}
+
+function resolveCatalogOnlineAvailability(options: {
+  readonly explicitAvailableOnline: boolean | null;
+  readonly hasExplicitOnlineFilm: boolean;
+  readonly films: readonly FsCatalogFilmNote[];
+  readonly dgsNumbers: readonly string[];
+  readonly filmNumbers: readonly string[];
+}): boolean | null {
+  const { explicitAvailableOnline, hasExplicitOnlineFilm, films, dgsNumbers, filmNumbers } = options;
+  if (explicitAvailableOnline === true || hasExplicitOnlineFilm) {
+    return true;
+  }
+  if (explicitAvailableOnline === false) {
+    return false;
+  }
+  if (films.some((film) => film.available_online === true) || (films.length === 0 && dgsNumbers.length > 0)) {
+    return true;
+  }
+  if (
+    (films.length > 0 && films.every((film) => film.available_online === false)) ||
+    (films.length === 0 && filmNumbers.length > 0)
+  ) {
+    return false;
   }
   return null;
 }
@@ -5810,9 +6009,7 @@ export function normalizeCatalogItemResponse(
     pushUnique(repositories, loc);
   }
 
-  const itemRights =
-    readNonEmptyString(source['digital_film_rights']) ?? readNonEmptyString(source['digitalFilmRights']);
-  const itemExplicitAvailableOnline = parseExplicitCatalogAvailability(source, itemRights);
+  const itemExplicitAvailableOnline = parseCatalogContainersAvailability([source]);
 
   const { dgsNumbers, filmNumbers, films, hasExplicitOnlineFilm } = extractCatalogFilmNotes(
     source,
@@ -5822,24 +6019,13 @@ export function normalizeCatalogItemResponse(
     pushUnique(repositories, film.location);
   }
 
-  let availableOnline: boolean | null;
-  if (itemExplicitAvailableOnline === true || hasExplicitOnlineFilm) {
-    availableOnline = true;
-  } else if (itemExplicitAvailableOnline === false) {
-    availableOnline = false;
-  } else if (
-    films.some((film) => film.available_online === true) ||
-    (films.length === 0 && dgsNumbers.length > 0)
-  ) {
-    availableOnline = true;
-  } else if (
-    (films.length > 0 && films.every((film) => film.available_online === false)) ||
-    (films.length === 0 && filmNumbers.length > 0)
-  ) {
-    availableOnline = false;
-  } else {
-    availableOnline = null;
-  }
+  const availableOnline = resolveCatalogOnlineAvailability({
+    explicitAvailableOnline: itemExplicitAvailableOnline,
+    hasExplicitOnlineFilm,
+    films,
+    dgsNumbers,
+    filmNumbers,
+  });
 
   return {
     ok: true,
@@ -5895,6 +6081,7 @@ export function normalizeCatalogResponse(
         place: params.place?.trim() || null,
         url: `${webOrigin}/en/wiki/${encodeURIComponent(title.replaceAll(' ', '_'))}`,
         summary: cleanSnippet,
+        available_online: null,
         repositories: [],
         dgs_numbers: [],
         film_numbers: [],
@@ -5910,6 +6097,7 @@ export function normalizeCatalogResponse(
       returned: items.length,
       total_is_corpus_estimate: false,
       items,
+      warnings: [],
       web_url: buildCatalogWebUrl(env, params),
       transport,
     };
@@ -5933,7 +6121,25 @@ export function normalizeCatalogResponse(
         readNonEmptyString(metadata['id']);
       const { id, url } = parseCatalogIdentifier(rawIdentifier, `cat-${idx + 1}`, webOrigin);
       const repositories = extractCatalogRepositories(metadata);
-      const { dgsNumbers, filmNumbers } = extractCatalogFilmNotes(metadata);
+      const availabilityContainers = [metadata];
+      if (metadataHit !== metadata) {
+        availabilityContainers.push(metadataHit);
+      }
+      if (hit !== metadataHit) {
+        availabilityContainers.push(hit);
+      }
+      const explicitAvailableOnline = parseCatalogContainersAvailability(availabilityContainers);
+      const { dgsNumbers, filmNumbers, films, hasExplicitOnlineFilm } = extractCatalogFilmNotes(
+        metadata,
+        explicitAvailableOnline
+      );
+      const availableOnline = resolveCatalogOnlineAvailability({
+        explicitAvailableOnline,
+        hasExplicitOnlineFilm,
+        films,
+        dgsNumbers,
+        filmNumbers,
+      });
       const author = extractCatalogAuthor(metadata, title);
       const place = extractCatalogPlace(metadata);
       const summary = readLocalizedText(metadata['summary'] ?? metadata['description'] ?? metadata['notes']);
@@ -5945,6 +6151,7 @@ export function normalizeCatalogResponse(
         place,
         url,
         summary,
+        available_online: availableOnline,
         repositories,
         dgs_numbers: dgsNumbers,
         film_numbers: filmNumbers,
@@ -5970,6 +6177,7 @@ export function normalizeCatalogResponse(
       returned: pagedItems.length,
       total_is_corpus_estimate: totalIsCorpusEstimate,
       items: pagedItems,
+      warnings: buildCatalogSearchWarnings(params, pagedItems.length),
       web_url: buildCatalogWebUrl(env, params),
       transport,
     };
@@ -5989,7 +6197,18 @@ export function normalizeCatalogResponse(
     const url = rawUrl && /^https?:\/\//i.test(rawUrl) ? rawUrl : parsedId.url;
     const summary = readLocalizedText(entry['summary']) ?? readLocalizedText(entry['description']);
     const repositories = extractCatalogRepositories(entry);
-    const { dgsNumbers, filmNumbers } = extractCatalogFilmNotes(entry);
+    const explicitAvailableOnline = parseCatalogContainersAvailability([entry]);
+    const { dgsNumbers, filmNumbers, films, hasExplicitOnlineFilm } = extractCatalogFilmNotes(
+      entry,
+      explicitAvailableOnline
+    );
+    const availableOnline = resolveCatalogOnlineAvailability({
+      explicitAvailableOnline,
+      hasExplicitOnlineFilm,
+      films,
+      dgsNumbers,
+      filmNumbers,
+    });
     return {
       id: parsedId.id,
       kind: 'catalog',
@@ -5998,6 +6217,7 @@ export function normalizeCatalogResponse(
       place,
       url,
       summary,
+      available_online: availableOnline,
       repositories,
       dgs_numbers: dgsNumbers,
       film_numbers: filmNumbers,
@@ -6023,6 +6243,7 @@ export function normalizeCatalogResponse(
     returned: pagedFallback.length,
     total_is_corpus_estimate: false,
     items: pagedFallback,
+    warnings: buildCatalogSearchWarnings(params, pagedFallback.length),
     web_url: buildCatalogWebUrl(env, params),
     transport,
   };

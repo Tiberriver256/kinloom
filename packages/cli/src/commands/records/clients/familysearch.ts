@@ -183,6 +183,7 @@ export {
   scrubSsnText,
   splitCombinedName,
   stripHtmlTags,
+  suggestPluralCatalogKeyword,
   validateCollectionId,
   validatePid,
 } from './familysearch/domain.js';
@@ -233,6 +234,8 @@ export {
   type FsBridgeStatus,
   type FsCatalogDetailResult,
   type FsCatalogFilmNote,
+  type FsCatalogItem,
+  type FsCatalogResult,
   type FsDossierResult,
   type FsDossierSection,
   type FsDossierWarning,

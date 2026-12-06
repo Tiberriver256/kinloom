@@ -491,6 +491,7 @@ export interface FsFilmFrame {
   readonly locator: string;
   readonly ark: string | null;
   readonly viewer_url: string;
+  readonly restricted: boolean | null;
 }
 
 export interface FsFilmResult {
@@ -502,6 +503,8 @@ export interface FsFilmResult {
   readonly limit: number;
   readonly returned: number;
   readonly truncated: boolean;
+  readonly restricted: boolean | null;
+  readonly warnings: readonly string[];
   readonly current_image_number: number | null;
   readonly current_image_ark: string | null;
   readonly prev_image_ark: string | null;
@@ -532,6 +535,7 @@ export interface FsCatalogItem {
   readonly place: string | null;
   readonly url: string;
   readonly summary: string | null;
+  readonly available_online: boolean | null;
   readonly repositories: readonly string[];
   readonly dgs_numbers: readonly string[];
   readonly film_numbers: readonly string[];
@@ -577,6 +581,7 @@ export interface FsCatalogResult {
   readonly returned: number;
   readonly total_is_corpus_estimate: boolean;
   readonly items: readonly FsCatalogItem[];
+  readonly warnings: readonly string[];
   readonly web_url: string;
   readonly transport: FamilySearchAuthMode | 'public';
 }

@@ -111,6 +111,7 @@ import {
   startLoopbackCallbackServer,
   stripHtmlTags,
   suggestFamilySearchOption,
+  suggestPluralCatalogKeyword,
   validateCdpUrl,
   validateCollectionId,
   validatePid,
@@ -19327,5 +19328,591 @@ describe('Between-Wave Pass #23: catalog --id available_online, film failure cla
       expect(filmHelpOut).toContain(code);
       expect(FAMILYSEARCH_GUIDE.body).toContain(code);
     }
+  });
+});
+
+describe('Between-Wave Pass #24: catalog search available_online, plural keyword warnings, and film frame restrictions', () => {
+  it('exposes available_online on catalog search items across searchHits, fallback entries, wiki mode, and CLI output', async () => {
+    const searchPayload = {
+      totalHits: 10,
+      searchHits: [
+        {
+          metadataHit: {
+            score: 10,
+            metadata: {
+              identifier: { value: 'koha:998801' },
+              title: 'Synthetic County Deed Index',
+              availableOnline: true,
+            },
+          },
+        },
+        {
+          metadataHit: {
+            score: 9,
+            online: false,
+            metadata: {
+              identifier: { value: 'koha:998802' },
+              title: 'Synthetic County Microfilm Ledger',
+            },
+          },
+        },
+        {
+          availability: 'ONLINE_RESTRICTED',
+          metadataHit: {
+            score: 8,
+            metadata: {
+              identifier: { value: 'koha:998803' },
+              title: 'Synthetic County Affiliate Register',
+            },
+          },
+        },
+        {
+          metadataHit: {
+            score: 7,
+            metadata: {
+              identifier: { value: 'koha:998804' },
+              title: 'Synthetic County Mixed Icons',
+              icons: ['microfilm', 'camera'],
+            },
+          },
+        },
+        {
+          metadataHit: {
+            score: 6,
+            metadata: {
+              identifier: { value: 'koha:998805' },
+              title: 'Synthetic County Offline Icons',
+              icons: [{ type: 'microfilm-reel' }, 42, { name: '' }],
+            },
+          },
+        },
+        {
+          metadataHit: {
+            score: 5,
+            metadata: {
+              identifier: { value: 'koha:998806' },
+              title: 'Synthetic County Named Icon Object',
+              icons: [{ name: 'camera-key' }],
+            },
+          },
+        },
+        {
+          metadataHit: {
+            score: 4,
+            metadata: {
+              identifier: { value: 'koha:998807' },
+              title: 'Synthetic County Value Icon Object',
+              icons: [{ value: 'globe' }],
+            },
+          },
+        },
+        {
+          metadataHit: {
+            score: 3,
+            metadata: {
+              identifier: { value: 'koha:998808' },
+              title: 'Synthetic County Digital Films Only',
+              digitalFilmNumbers: ['001122334'],
+            },
+          },
+        },
+        {
+          metadataHit: {
+            score: 2,
+            metadata: {
+              identifier: { value: 'koha:998809' },
+              title: 'Synthetic County Film Numbers Only',
+              filmNumbers: ['998810'],
+            },
+          },
+        },
+        {
+          metadataHit: {
+            score: 1,
+            metadata: {
+              identifier: { value: 'koha:998810' },
+              title: 'Synthetic County Unknown Availability',
+            },
+          },
+        },
+      ],
+    };
+
+    const result = normalizeCatalogResponse(
+      searchPayload,
+      { place: 'Synthetic County', wiki: false, limit: 20 },
+      'production',
+      'public'
+    );
+    expect(result.warnings).toEqual([]);
+    expect(result.items.map((item) => [item.id, item.available_online])).toEqual([
+      ['998801', true],
+      ['998802', false],
+      ['998803', true],
+      ['998804', true],
+      ['998805', false],
+      ['998806', true],
+      ['998807', true],
+      ['998808', true],
+      ['998809', false],
+      ['998810', null],
+    ]);
+
+    const fallbackResult = normalizeCatalogResponse(
+      {
+        total: 3,
+        entries: [
+          { id: '998821', title: 'Synthetic Online Entry', availableOnline: true },
+          { id: '998822', title: 'Synthetic Offline Entry', availability: 'microfilm_only' },
+          { id: '998823', title: 'Synthetic Unknown Entry' },
+        ],
+      },
+      { place: 'Synthetic County', wiki: false, limit: 10 },
+      'production',
+      'public'
+    );
+    expect(fallbackResult.items.map((item) => item.available_online)).toEqual([true, false, null]);
+    expect(fallbackResult.warnings).toEqual([]);
+
+    const wikiResult = normalizeCatalogResponse(
+      {
+        query: {
+          searchinfo: { totalhits: 1 },
+          search: [{ pageid: 101, title: 'Synthetic County Genealogy', snippet: 'Records guide' }],
+        },
+      },
+      { query: 'will', wiki: true, limit: 5 },
+      'production',
+      'public'
+    );
+    expect(wikiResult.items[0]?.available_online).toBeNull();
+    expect(wikiResult.warnings).toEqual([]);
+
+    const tmpDir = makeTempDir('kinloom-fs-p24-catalog-online-');
+    const jsonCap = makeTestContext({
+      env: { KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir },
+      fetchHandler: () =>
+        new Response(JSON.stringify(searchPayload), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+    });
+    const jsonRes = await runFamilySearchCommand(
+      ['catalog', '--place', 'Synthetic County', '--json'],
+      jsonCap.ctx
+    );
+    expect(jsonRes.exitCode).toBe(0);
+    const parsedJson = JSON.parse(jsonCap.stdout.join('\n')) as {
+      readonly items: readonly { readonly id: string; readonly available_online: boolean | null }[];
+      readonly warnings: readonly string[];
+    };
+    expect(parsedJson.items[0]).toMatchObject({ id: '998801', available_online: true });
+    expect(parsedJson.items[1]).toMatchObject({ id: '998802', available_online: false });
+    expect(parsedJson.items[9]).toMatchObject({ id: '998810', available_online: null });
+    expect(parsedJson.warnings).toEqual([]);
+
+    const textCap = makeTestContext({
+      env: { KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir },
+      fetchHandler: () =>
+        new Response(JSON.stringify(searchPayload), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+    });
+    const textRes = await runFamilySearchCommand(['catalog', '--place', 'Synthetic County'], textCap.ctx);
+    expect(textRes.exitCode).toBe(0);
+    const textOut = textCap.stdout.join('\n');
+    expect(textOut).toContain('[998801] Synthetic County Deed Index | online');
+    expect(textOut).toContain('[998802] Synthetic County Microfilm Ledger | offline');
+  });
+
+  it('emits an actionable plural-stemming warning on 0-hit singular catalog keyword searches without extra network calls', async () => {
+    expect(suggestPluralCatalogKeyword('will')).toBe('wills');
+    expect(suggestPluralCatalogKeyword('deed')).toBe('deeds');
+    expect(suggestPluralCatalogKeyword('birth')).toBe('births');
+    expect(suggestPluralCatalogKeyword('marriage')).toBe('marriages');
+    expect(suggestPluralCatalogKeyword('death')).toBe('deaths');
+    expect(suggestPluralCatalogKeyword('obituary')).toBe('obituaries');
+    expect(suggestPluralCatalogKeyword('Probate Will')).toBe('Probate wills');
+    expect(suggestPluralCatalogKeyword('wills')).toBeNull();
+    expect(suggestPluralCatalogKeyword('obituaries')).toBeNull();
+    expect(suggestPluralCatalogKeyword('census')).toBeNull();
+    expect(suggestPluralCatalogKeyword(undefined)).toBeNull();
+    expect(suggestPluralCatalogKeyword('   ')).toBeNull();
+
+    const emptyV2 = { totalHits: 0, searchHits: [] };
+    const singularWill = normalizeCatalogResponse(
+      emptyV2,
+      { query: 'will', place: 'Synthetic County', wiki: false, limit: 10 },
+      'production',
+      'public'
+    );
+    expect(singularWill.warnings).toEqual([
+      'Catalog v2 does not stem singular keywords; retry with --keyword "wills".',
+    ]);
+
+    const singularObituary = normalizeCatalogResponse(
+      emptyV2,
+      { query: 'obituary', place: 'Synthetic County', wiki: false, limit: 10 },
+      'production',
+      'public'
+    );
+    expect(singularObituary.warnings).toEqual([
+      'Catalog v2 does not stem singular keywords; retry with --keyword "obituaries".',
+    ]);
+
+    const singularBirth = normalizeCatalogResponse(
+      emptyV2,
+      { query: 'birth', place: 'Synthetic County', wiki: false, limit: 10 },
+      'production',
+      'public'
+    );
+    expect(singularBirth.warnings).toEqual([
+      'Catalog v2 does not stem singular keywords; retry with --keyword "births".',
+    ]);
+
+    const alreadyPlural = normalizeCatalogResponse(
+      emptyV2,
+      { query: 'wills', place: 'Synthetic County', wiki: false, limit: 10 },
+      'production',
+      'public'
+    );
+    expect(alreadyPlural.warnings).toEqual([]);
+
+    const nonEmptyHits = normalizeCatalogResponse(
+      {
+        totalHits: 1,
+        searchHits: [
+          {
+            metadataHit: {
+              score: 5,
+              metadata: {
+                identifier: { value: 'koha:998830' },
+                title: 'Synthetic County Will Book',
+              },
+            },
+          },
+        ],
+      },
+      { query: 'will', place: 'Synthetic County', wiki: false, limit: 10 },
+      'production',
+      'public'
+    );
+    expect(nonEmptyHits.warnings).toEqual([]);
+
+    const emptyFallback = normalizeCatalogResponse(
+      { entries: [] },
+      { query: 'deed', wiki: false, limit: 10 },
+      'production',
+      'public'
+    );
+    expect(emptyFallback.warnings).toEqual([
+      'Catalog v2 does not stem singular keywords; retry with --keyword "deeds".',
+    ]);
+
+    const emptyWiki = normalizeCatalogResponse(
+      { query: { searchinfo: { totalhits: 0 }, search: [] } },
+      { query: 'will', wiki: true, limit: 10 },
+      'production',
+      'public'
+    );
+    expect(emptyWiki.warnings).toEqual([]);
+
+    const tmpDir = makeTempDir('kinloom-fs-p24-catalog-plural-');
+    let fetchCount = 0;
+    const jsonCap = makeTestContext({
+      env: { KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir },
+      fetchHandler: () => {
+        fetchCount += 1;
+        return new Response(JSON.stringify(emptyV2), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      },
+    });
+    const jsonRes = await runFamilySearchCommand(
+      ['catalog', '--place', 'Synthetic County', '--keyword', 'will', '--json'],
+      jsonCap.ctx
+    );
+    expect(jsonRes.exitCode).toBe(0);
+    expect(fetchCount).toBe(1);
+    const jsonBody = JSON.parse(jsonCap.stdout.join('\n')) as {
+      readonly items: readonly unknown[];
+      readonly warnings: readonly string[];
+    };
+    expect(jsonBody.items).toEqual([]);
+    expect(jsonBody.warnings).toEqual([
+      'Catalog v2 does not stem singular keywords; retry with --keyword "wills".',
+    ]);
+
+    const textCap = makeTestContext({
+      env: { KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir },
+      fetchHandler: () =>
+        new Response(JSON.stringify(emptyV2), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+    });
+    const textRes = await runFamilySearchCommand(
+      ['catalog', '--place', 'Synthetic County', '--keyword', 'obituary'],
+      textCap.ctx
+    );
+    expect(textRes.exitCode).toBe(0);
+    expect(textCap.stdout.join('\n')).toContain(
+      'Warning: Catalog v2 does not stem singular keywords; retry with --keyword "obituaries".'
+    );
+  });
+
+  it('surfaces frame-level restriction signals on HTTP 200 DAS film manifests across unit helpers, transports, help, and guide', async () => {
+    const mixedChildren = parseDasFilmChildrenResponse(
+      {
+        children: [
+          {
+            name: '001122334_00001',
+            apid: 'TH-1-2-3-101',
+            order: 1,
+            accessControl: { authorized: false },
+          },
+          {
+            name: '001122334_00002',
+            apid: 'TH-1-2-3-102',
+            order: 2,
+            authorized: false,
+          },
+          {
+            name: '001122334_00003',
+            apid: 'TH-1-2-3-103',
+            order: 3,
+            allowDownload: false,
+          },
+          {
+            name: '001122334_00004',
+            apid: 'TH-1-2-3-104',
+            order: 4,
+            restricted: true,
+          },
+          {
+            name: '001122334_00005',
+            apid: 'TH-1-2-3-105',
+            order: 5,
+            rights: ['http://familysearch.org/accessControl?restricted=true&authorized=false'],
+          },
+          {
+            name: '001122334_00006',
+            apid: 'TH-1-2-3-106',
+            order: 6,
+            rights: ['http://familysearch.org/accessControl?authorized=true&allowDownload=true'],
+          },
+          {
+            name: '001122334_00007',
+            apid: 'TH-1-2-3-107',
+            order: 7,
+            accessControl: { restricted: false },
+          },
+          {
+            name: '001122334_00008',
+            apid: 'TH-1-2-3-108',
+            order: 8,
+            authorized: true,
+          },
+          {
+            name: '001122334_00009',
+            apid: 'TH-1-2-3-109',
+            order: 9,
+          },
+        ],
+      },
+      '001122334',
+      'production'
+    );
+    expect(mixedChildren.map((frame) => frame.restricted)).toEqual([
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      null,
+    ]);
+
+    const restrictedFilm = assembleFilmResult({
+      dgsNumber: '001122334',
+      filmApid: 'TH-1-2-3-100',
+      totalImages: 9,
+      start: 1,
+      limit: 9,
+      fetchedFrames: mixedChildren,
+      currentImageNumber: null,
+      currentImageArk: null,
+      prevImageArk: null,
+      nextImageArk: null,
+      waypointImageIndex: null,
+      waypointImageCount: null,
+      env: 'production',
+      transport: 'oauth',
+    });
+    expect(restrictedFilm.restricted).toBe(true);
+    expect(restrictedFilm.warnings).toEqual([
+      'DAS manifest is readable, but 5 of 9 returned frame(s) report restricted access. Raw DGS frame downloads may fail with IMAGE_RESTRICTED (HTTP 403) and require a FamilySearch Center, affiliate library, or partner authorization.',
+    ]);
+
+    const openFilm = assembleFilmResult({
+      dgsNumber: '001122334',
+      filmApid: 'TH-1-2-3-100',
+      totalImages: 3,
+      start: 6,
+      limit: 3,
+      fetchedFrames: mixedChildren.slice(5, 8),
+      currentImageNumber: null,
+      currentImageArk: null,
+      prevImageArk: null,
+      nextImageArk: null,
+      waypointImageIndex: null,
+      waypointImageCount: null,
+      env: 'production',
+      transport: 'oauth',
+    });
+    expect(openFilm.restricted).toBe(false);
+    expect(openFilm.warnings).toEqual([]);
+
+    const unknownFilm = assembleFilmResult({
+      dgsNumber: '001122334',
+      filmApid: 'TH-1-2-3-100',
+      totalImages: 1,
+      start: 9,
+      limit: 1,
+      fetchedFrames: mixedChildren.slice(8, 9),
+      currentImageNumber: null,
+      currentImageArk: null,
+      prevImageArk: null,
+      nextImageArk: null,
+      waypointImageIndex: null,
+      waypointImageCount: null,
+      env: 'production',
+      transport: 'oauth',
+    });
+    expect(unknownFilm.restricted).toBeNull();
+    expect(unknownFilm.warnings).toEqual([]);
+
+    const tmpDir = makeTempDir('kinloom-fs-p24-film-restricted-');
+    const mkManifestResponder = (url: string): { status: number; body: string } => {
+      if (url.endsWith('/das/v2/dgs%3A001122334')) {
+        return {
+          status: 200,
+          body: JSON.stringify({ name: '001122334', apid: 'TH-1-2-3-200', childCount: 2 }),
+        };
+      }
+      if (url.includes('/das/v2/dgs%3A001122334/children')) {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            children: [
+              {
+                name: '001122334_00001',
+                apid: 'TH-1-2-3-201',
+                order: 1,
+                accessControl: { authorized: false },
+              },
+              {
+                name: '001122334_00002',
+                apid: 'TH-1-2-3-202',
+                order: 2,
+                restricted: false,
+              },
+            ],
+          }),
+        };
+      }
+      return { status: 404, body: '{}' };
+    };
+
+    const oauthJsonCap = makeTestContext({
+      env: {
+        KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+        KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'tok-p24-film',
+      },
+      fetchHandler: (url) => {
+        const r = mkManifestResponder(url);
+        return new Response(r.body, {
+          status: r.status,
+          headers: { 'content-type': 'application/json' },
+        });
+      },
+    });
+    const oauthJsonRes = await runFamilySearchCommand(
+      ['film', '001122334', '--mode', 'oauth', '--json'],
+      oauthJsonCap.ctx
+    );
+    expect(oauthJsonRes.exitCode).toBe(0);
+    const oauthFilm = JSON.parse(oauthJsonCap.stdout.join('\n')) as {
+      readonly ok: boolean;
+      readonly restricted: boolean | null;
+      readonly warnings: readonly string[];
+      readonly frames: readonly { readonly restricted: boolean | null }[];
+    };
+    expect(oauthFilm.ok).toBe(true);
+    expect(oauthFilm.restricted).toBe(true);
+    expect(oauthFilm.frames.map((frame) => frame.restricted)).toEqual([true, false]);
+    expect(oauthFilm.warnings[0]).toContain('IMAGE_RESTRICTED');
+
+    const browserCmd = createFamilySearchCommand({
+      browserFactory: async () => ({
+        kind: 'cdp',
+        cdpUrl: 'http://127.0.0.1:9222',
+        async goto(url) {
+          return { url, html: '<html><body>Signed in</body></html>' };
+        },
+        async currentState() {
+          return {
+            url: 'https://www.familysearch.org/tree/overview',
+            html: '<html><body>Signed in</body></html>',
+          };
+        },
+        async fetchInContext(url) {
+          const r = mkManifestResponder(url);
+          return {
+            status: r.status,
+            url,
+            contentType: 'application/json',
+            bodyBase64: Buffer.from(r.body).toString('base64'),
+          };
+        },
+        async close() {},
+      }),
+    });
+    const browserTextCap = makeTestContext({
+      env: {
+        KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+        KINLOOM_FAMILYSEARCH_NO_BRIDGE: '1',
+        KINLOOM_FAMILYSEARCH_CDP_URL: 'http://127.0.0.1:9222',
+      },
+    });
+    const browserTextRes = await browserCmd(['film', '001122334', '--mode', 'browser'], browserTextCap.ctx);
+    expect(browserTextRes.exitCode).toBe(0);
+    const browserText = browserTextCap.stdout.join('\n');
+    expect(browserText).toContain('Warning: DAS manifest is readable');
+    expect(browserText).toContain('[restricted]');
+
+    const catalogHelpCap = makeTestContext({});
+    const catalogHelpRes = await runFamilySearchCommand(['catalog', '--help'], catalogHelpCap.ctx);
+    expect(catalogHelpRes.exitCode).toBe(0);
+    const catalogHelpOut = catalogHelpCap.stdout.join('\n');
+    expect(catalogHelpOut).toContain('available_online');
+    expect(catalogHelpOut).toContain('UNREST');
+    expect(catalogHelpOut).toContain('warnings');
+
+    const filmHelpCap = makeTestContext({});
+    const filmHelpRes = await runFamilySearchCommand(['film', '--help'], filmHelpCap.ctx);
+    expect(filmHelpRes.exitCode).toBe(0);
+    const filmHelpOut = filmHelpCap.stdout.join('\n');
+    expect(filmHelpOut).toContain('UNREST');
+    expect(filmHelpOut).toContain('restricted');
+    expect(filmHelpOut).toContain('warnings');
+
+    expect(FAMILYSEARCH_GUIDE.body).toContain('UNREST');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('Catalog v2 does not stem singular keywords');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('restricted: true');
   });
 });
