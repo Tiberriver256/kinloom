@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -5039,6 +5040,213 @@ describe('ops/sync', () => {
     ]);
     expect(plan.skippedDeletes).toBe(0);
     expect(plan.skippedDeletesByType).toEqual({});
+  });
+
+  it('re-uploads locally redacted or re-cropped media automatically during sync --sync-missing-media', async () => {
+    const repoDir = await createSyntheticRepo();
+    await mkdir(path.join(repoDir, 'media'), { recursive: true });
+
+    const redactedPng = makeMinimalPng(100, 100);
+    const unredactedSameSize = Buffer.from(redactedPng);
+    unredactedSameSize[unredactedSameSize.length - 1] =
+      (unredactedSameSize[unredactedSameSize.length - 1] ?? 0) ^ 0xff;
+    const recroppedPng = makeMinimalPng(64, 64);
+    const unchangedPng = makeMinimalPng(80, 80);
+    const newPng = makeMinimalPng(90, 90);
+
+    await writeFile(path.join(repoDir, 'media', 'arthur-redacted.png'), redactedPng);
+    await writeFile(path.join(repoDir, 'media', 'arthur-recropped.png'), recroppedPng);
+    await writeFile(path.join(repoDir, 'media', 'arthur-unchanged.png'), unchangedPng);
+    await writeFile(path.join(repoDir, 'media', 'arthur-new.png'), newPng);
+
+    await writeFile(
+      path.join(repoDir, 'data', 'media.yaml'),
+      serializeMediaYaml(
+        [
+          {
+            id: 'med_arthur_redacted',
+            kind: 'document_scan',
+            person_id: 'per_arthur_alder',
+            file: '/media/arthur-redacted.png',
+            caption: 'Arthur redacted obituary',
+          },
+          {
+            id: 'med_arthur_recropped',
+            kind: 'document_scan',
+            person_id: 'per_arthur_alder',
+            file: '/media/arthur-recropped.png',
+            caption: 'Arthur tightened census crop',
+          },
+          {
+            id: 'med_arthur_unchanged',
+            kind: 'document_scan',
+            person_id: 'per_arthur_alder',
+            file: '/media/arthur-unchanged.png',
+            caption: 'Arthur unchanged scan',
+          },
+          {
+            id: 'med_arthur_new',
+            kind: 'document_scan',
+            person_id: 'per_arthur_alder',
+            file: '/media/arthur-new.png',
+            caption: 'Arthur brand new scan',
+          },
+        ],
+        { sortById: true }
+      ),
+      'utf8'
+    );
+
+    await writeFile(
+      path.join(repoDir, 'wrangler.jsonc'),
+      JSON.stringify({
+        d1_databases: [{ database_name: 'alder-db' }],
+        r2_buckets: [{ bucket_name: 'alder-media' }],
+        routes: [{ pattern: 'alder.example.org/*' }],
+      }),
+      'utf8'
+    );
+
+    const oldRedactedMd5 = createHash('md5').update(unredactedSameSize).digest('hex');
+    const unchangedMd5 = createHash('md5').update(unchangedPng).digest('hex');
+
+    const r2PutTargets: string[] = [];
+    const execWrangler: WranglerExecutor = async (_bin, args) => {
+      if (args[0] === 'r2' && args[2] === 'put') {
+        r2PutTargets.push(args[3] ?? '');
+      }
+      if (args[0] === 'd1') {
+        const sql = args[args.indexOf('--command') + 1] ?? '';
+        if (sql.includes('DELETE FROM agent_tokens')) {
+          return {
+            stdout: JSON.stringify([
+              { success: true, results: [] },
+              { success: true, results: [] },
+              { success: true, results: [{ count: 1 }] },
+              { success: true, results: [{ count: 0 }] },
+            ]),
+            stderr: '',
+          };
+        }
+        return {
+          stdout: JSON.stringify([
+            { success: true, results: [] },
+            { success: true, results: [] },
+          ]),
+          stderr: '',
+        };
+      }
+      return { stdout: 'ok', stderr: '' };
+    };
+
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith('/api/export/snapshot')) {
+        return new Response(JSON.stringify({ head_revision_id: 5, entities: [], kinship: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', etag: '"rev-5"' },
+        });
+      }
+      if (url.endsWith('/media/arthur-redacted.png')) {
+        return new Response('x', {
+          status: 206,
+          headers: {
+            'content-range': `bytes 0-0/${unredactedSameSize.byteLength}`,
+            etag: `"${oldRedactedMd5}"`,
+          },
+        });
+      }
+      if (url.endsWith('/media/arthur-recropped.png')) {
+        return new Response('x', {
+          status: 206,
+          headers: {
+            'content-range': `bytes 0-0/${recroppedPng.byteLength + 1234}`,
+            etag: `"${createHash('md5').update('old-uncropped').digest('hex')}"`,
+          },
+        });
+      }
+      if (url.endsWith('/media/arthur-unchanged.png')) {
+        return new Response('x', {
+          status: 206,
+          headers: {
+            'content-range': `bytes 0-0/${unchangedPng.byteLength}`,
+            etag: `"${unchangedMd5}"`,
+          },
+        });
+      }
+      if (url.endsWith('/media/arthur-new.png')) {
+        return new Response(null, { status: 404 });
+      }
+      if (url.endsWith('/api/batches')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { batch_id: string };
+        return new Response(
+          JSON.stringify({ batch_id: body.batch_id, revisions: [], head_revision_id: 6, etag: '"rev-6"' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.endsWith('/api/bundle')) {
+        return new Response(
+          JSON.stringify({
+            meta: {
+              build_mode: 'private',
+              generated_at: '2026-01-01T00:00:00.000Z',
+              max_revision_id: 6,
+              counts: { people: 4, living_redacted: 1, events: 2, residence_spans: 0, places: 1, sources: 2 },
+            },
+            people: [],
+            events: [],
+            residence_spans: [],
+            places: [],
+            place_ancestors: {},
+            kinship: [],
+            sources: [],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json', etag: '"rev-6"' } }
+        );
+      }
+      return new Response('not found', { status: 404 });
+    };
+
+    const dryRes = await runSyncCommand({
+      repoDir,
+      dryRun: true,
+      syncMissingMedia: true,
+      fetchImpl,
+      execWrangler,
+    });
+    expect(dryRes.media.checkedRemoteCount).toBe(4);
+    expect(dryRes.media.missingKeys).toEqual(['media/arthur-new.png']);
+    expect(dryRes.media.driftedKeys).toEqual(['media/arthur-recropped.png', 'media/arthur-redacted.png']);
+    expect(dryRes.media.plannedUploads).toEqual([
+      'media/arthur-new.png',
+      'media/arthur-recropped.png',
+      'media/arthur-redacted.png',
+    ]);
+    expect(dryRes.rendered).toContain('missing=1, drifted=2');
+    expect(dryRes.rendered).toContain(
+      'Drifted local media queued for R2 overwrite: media/arthur-recropped.png, media/arthur-redacted.png'
+    );
+    expect(r2PutTargets).toEqual([]);
+
+    const liveRes = await runSyncCommand({
+      repoDir,
+      message: 'fix: Overwrite redacted obituary and tightened census crop in R2',
+      syncMissingMedia: true,
+      fetchImpl,
+      execWrangler,
+    });
+    expect(liveRes.media.missingKeys).toEqual(['media/arthur-new.png']);
+    expect(liveRes.media.driftedKeys).toEqual(['media/arthur-recropped.png', 'media/arthur-redacted.png']);
+    expect(liveRes.media.uploadedKeys).toEqual([
+      'media/arthur-new.png',
+      'media/arthur-recropped.png',
+      'media/arthur-redacted.png',
+    ]);
+    expect(r2PutTargets).toEqual([
+      'alder-media/media/arthur-new.png',
+      'alder-media/media/arthur-recropped.png',
+      'alder-media/media/arthur-redacted.png',
+    ]);
   });
 
   it('reports skippedDeletes and emits a clear human warning when remote-only rows are skipped without --allow-deletes', async () => {

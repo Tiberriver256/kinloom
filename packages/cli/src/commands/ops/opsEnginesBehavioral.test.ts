@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -86,6 +87,8 @@ import type { IntegrateExecutionOverlay } from './shared/integrateEngine/types.j
 import {
   detectSyncMediaLayout,
   findMissingRemoteMedia,
+  parseRemoteMediaTotalBytes,
+  parseStrongEtagDigest,
   resolveMediaUploadTarget,
   uploadMediaTargets,
 } from './sync/media.js';
@@ -2800,6 +2803,188 @@ describe('sync/media.ts', () => {
       r2Key: 'media/pronunciation-lexicon.wav',
       contentType: 'audio/wav',
     });
+  });
+
+  it('detects local media drift via Content-Range/Content-Length size and MD5/SHA-256 ETag comparison', async () => {
+    expect(
+      parseRemoteMediaTotalBytes(
+        new Response('a', {
+          status: 206,
+          headers: { 'content-range': 'bytes 0-0/4096', 'content-length': '1' },
+        })
+      )
+    ).toBe(4096);
+    expect(
+      parseRemoteMediaTotalBytes(new Response('a', { status: 206, headers: { 'content-length': '1' } }))
+    ).toBeNull();
+    expect(
+      parseRemoteMediaTotalBytes(new Response('ab', { status: 200, headers: { 'content-length': '2048' } }))
+    ).toBe(2048);
+    expect(
+      parseRemoteMediaTotalBytes(
+        new Response('ab', { status: 200, headers: { 'content-length': '512', 'content-encoding': 'gzip' } })
+      )
+    ).toBeNull();
+    expect(
+      parseRemoteMediaTotalBytes(
+        new Response('ab', {
+          status: 200,
+          headers: { 'content-length': '2048', 'content-encoding': 'identity' },
+        })
+      )
+    ).toBe(2048);
+
+    const sampleMd5 = createHash('md5').update('redacted-bytes').digest('hex');
+    const sampleSha = createHash('sha256').update('redacted-bytes').digest('hex');
+    expect(parseStrongEtagDigest(`"${sampleMd5.toUpperCase()}"`)).toEqual({
+      algorithm: 'md5',
+      hex: sampleMd5,
+    });
+    expect(parseStrongEtagDigest(sampleMd5)).toEqual({ algorithm: 'md5', hex: sampleMd5 });
+    expect(parseStrongEtagDigest(`"${sampleSha}"`)).toEqual({ algorithm: 'sha256', hex: sampleSha });
+    expect(parseStrongEtagDigest(`W/"${sampleMd5}"`)).toBeNull();
+    expect(parseStrongEtagDigest(`"${sampleMd5}-2"`)).toBeNull();
+    expect(parseStrongEtagDigest(null)).toBeNull();
+
+    const repoDir = await makeTempDir('kinloom-sync-drift-');
+    const scansDir = path.join(repoDir, 'media', 'scans');
+    await mkdir(scansDir, { recursive: true });
+
+    const redactedBytes = Buffer.from('REDACTED-OBITUARY-BYTES-1234');
+    const unredactedSameSize = Buffer.from('UNREDACT-OBITUARY-BYTES-1234');
+    expect(redactedBytes.byteLength).toBe(unredactedSameSize.byteLength);
+
+    const recroppedBytes = Buffer.from('TIGHTER-CROP');
+    const shaDriftedBytes = Buffer.from('UPDATED-SHA-FILE');
+    const shaOldBytes = Buffer.from('STALE-1-SHA-FILE');
+    expect(shaDriftedBytes.byteLength).toBe(shaOldBytes.byteLength);
+    const syncedMd5Bytes = Buffer.from('UNCHANGED-MD5-SCAN');
+    const syncedMultipartBytes = Buffer.from('UNCHANGED-MULTIPART');
+    const missingBytes = Buffer.from('BRAND-NEW-SCAN');
+
+    const redactedPath = path.join(scansDir, 'obituary-redacted.jpg');
+    const recroppedPath = path.join(scansDir, 'census-recropped.jpg');
+    const shaDriftedPath = path.join(scansDir, 'deed-sha-drifted.jpg');
+    const syncedMd5Path = path.join(scansDir, 'portrait-synced.jpg');
+    const syncedMultipartPath = path.join(scansDir, 'reel-multipart.jpg');
+    const missingPath = path.join(scansDir, 'new-scan.jpg');
+
+    await writeFile(redactedPath, redactedBytes);
+    await writeFile(recroppedPath, recroppedBytes);
+    await writeFile(shaDriftedPath, shaDriftedBytes);
+    await writeFile(syncedMd5Path, syncedMd5Bytes);
+    await writeFile(syncedMultipartPath, syncedMultipartBytes);
+    await writeFile(missingPath, missingBytes);
+
+    const oldUnredactedMd5 = createHash('md5').update(unredactedSameSize).digest('hex');
+    const oldSha256 = createHash('sha256').update(shaOldBytes).digest('hex');
+    const syncedMd5 = createHash('md5').update(syncedMd5Bytes).digest('hex');
+
+    const seenCacheControl: string[] = [];
+    const ctx = makeSyncContext(repoDir, {
+      mediaLayout: 'media',
+      fetchImpl: async (input, init) => {
+        const url = String(input);
+        const headers = new Headers(init?.headers);
+        seenCacheControl.push(headers.get('cache-control') ?? '');
+        if (url.endsWith('/media/scans/obituary-redacted.jpg')) {
+          return new Response('x', {
+            status: 206,
+            headers: {
+              'content-range': `bytes 0-0/${unredactedSameSize.byteLength}`,
+              etag: `"${oldUnredactedMd5}"`,
+            },
+          });
+        }
+        if (url.endsWith('/media/scans/census-recropped.jpg')) {
+          return new Response('x', {
+            status: 206,
+            headers: {
+              'content-range': `bytes 0-0/${recroppedBytes.byteLength + 500}`,
+              etag: `"${createHash('md5').update('old-wide-crop').digest('hex')}"`,
+            },
+          });
+        }
+        if (url.endsWith('/media/scans/deed-sha-drifted.jpg')) {
+          return new Response('x', {
+            status: 206,
+            headers: {
+              'content-range': `bytes 0-0/${shaOldBytes.byteLength}`,
+              etag: `"${oldSha256}"`,
+            },
+          });
+        }
+        if (url.endsWith('/media/scans/portrait-synced.jpg')) {
+          return new Response('x', {
+            status: 206,
+            headers: {
+              'content-range': `bytes 0-0/${syncedMd5Bytes.byteLength}`,
+              etag: `"${syncedMd5}"`,
+            },
+          });
+        }
+        if (url.endsWith('/media/scans/reel-multipart.jpg')) {
+          return new Response('x', {
+            status: 206,
+            headers: {
+              'content-range': `bytes 0-0/${syncedMultipartBytes.byteLength}`,
+              etag: `"${syncedMd5}-3"`,
+            },
+          });
+        }
+        return new Response(null, { status: 404 });
+      },
+    });
+
+    const entries = [
+      { id: 'm1', file: '/media/scans/obituary-redacted.jpg' },
+      { id: 'm2', file: '/media/scans/census-recropped.jpg' },
+      { id: 'm3', file: '/media/scans/deed-sha-drifted.jpg' },
+      { id: 'm4', file: '/media/scans/portrait-synced.jpg' },
+      { id: 'm5', file: '/media/scans/reel-multipart.jpg' },
+      { id: 'm6', file: '/media/scans/new-scan.jpg' },
+    ].map((item) => ({
+      entity_type: 'media' as const,
+      entity_id: item.id,
+      data: makeMedia({ id: item.id, file: item.file, mime_type: 'image/jpeg' }),
+      has_primary_source: true,
+      isLiving: false,
+    }));
+
+    const probe = await findMissingRemoteMedia(ctx, 'tok', entries);
+    expect(probe.checkedCount).toBe(6);
+    expect(seenCacheControl.every((v) => v === 'no-cache')).toBe(true);
+    expect(probe.missing).toEqual([
+      { localPath: missingPath, r2Key: 'media/scans/new-scan.jpg', contentType: 'image/jpeg' },
+    ]);
+    expect(probe.drifted).toEqual([
+      { localPath: redactedPath, r2Key: 'media/scans/obituary-redacted.jpg', contentType: 'image/jpeg' },
+      { localPath: recroppedPath, r2Key: 'media/scans/census-recropped.jpg', contentType: 'image/jpeg' },
+      { localPath: shaDriftedPath, r2Key: 'media/scans/deed-sha-drifted.jpg', contentType: 'image/jpeg' },
+    ]);
+    expect(probe.driftedDetails).toEqual([
+      {
+        r2Key: 'media/scans/obituary-redacted.jpg',
+        reason: 'md5_mismatch',
+        localSize: redactedBytes.byteLength,
+        remoteSize: unredactedSameSize.byteLength,
+        remoteEtag: `"${oldUnredactedMd5}"`,
+      },
+      {
+        r2Key: 'media/scans/census-recropped.jpg',
+        reason: 'size_mismatch',
+        localSize: recroppedBytes.byteLength,
+        remoteSize: recroppedBytes.byteLength + 500,
+        remoteEtag: `"${createHash('md5').update('old-wide-crop').digest('hex')}"`,
+      },
+      {
+        r2Key: 'media/scans/deed-sha-drifted.jpg',
+        reason: 'sha256_mismatch',
+        localSize: shaDriftedBytes.byteLength,
+        remoteSize: shaOldBytes.byteLength,
+        remoteEtag: `"${oldSha256}"`,
+      },
+    ]);
   });
 });
 

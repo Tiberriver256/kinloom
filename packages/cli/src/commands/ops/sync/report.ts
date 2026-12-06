@@ -62,9 +62,16 @@ export function formatSyncReport(report: Omit<SyncCommandResult, 'rendered'>): s
   }
 
   if (report.media.checkedRemoteCount > 0 || report.media.plannedUploads.length > 0) {
+    const driftSummary =
+      report.media.driftedKeys.length > 0
+        ? `, missing=${report.media.missingKeys.length}, drifted=${report.media.driftedKeys.length}`
+        : '';
     lines.push(
-      `Media R2 sync: checked=${report.media.checkedRemoteCount}, planned_uploads=${report.media.plannedUploads.length}, uploaded=${report.media.uploadedKeys.length}, concurrency=${report.media.concurrency}`
+      `Media R2 sync: checked=${report.media.checkedRemoteCount}${driftSummary}, planned_uploads=${report.media.plannedUploads.length}, uploaded=${report.media.uploadedKeys.length}, concurrency=${report.media.concurrency}`
     );
+    if (report.media.driftedKeys.length > 0) {
+      lines.push(`  Drifted local media queued for R2 overwrite: ${report.media.driftedKeys.join(', ')}`);
+    }
   }
 
   if (report.batchesSubmitted.length > 0) {

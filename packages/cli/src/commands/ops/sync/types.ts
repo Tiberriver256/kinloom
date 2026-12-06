@@ -169,6 +169,8 @@ export interface SyncCommandResult {
   filteredOutLivingMedia: number;
   media: {
     checkedRemoteCount: number;
+    missingKeys: string[];
+    driftedKeys: string[];
     plannedUploads: string[];
     uploadedKeys: string[];
     concurrency: number;

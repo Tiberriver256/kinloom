@@ -2120,16 +2120,24 @@ const SEARCH_RECORD_TYPE_ALIASES: Readonly<Record<string, FamilySearchRecordType
   '0': 'Birth',
   birth: 'Birth',
   births: 'Birth',
+  birthregistration: 'Birth',
   baptism: 'Birth',
   christening: 'Birth',
   '1': 'Marriage',
   marriage: 'Marriage',
   marriages: 'Marriage',
+  marriageregistration: 'Marriage',
+  marriagebanns: 'Marriage',
+  marriagelicense: 'Marriage',
+  marriagecontract: 'Marriage',
+  marriagenotice: 'Marriage',
   divorce: 'Marriage',
   '2': 'Death',
   death: 'Death',
   deaths: 'Death',
+  deathregistration: 'Death',
   burial: 'Death',
+  cremation: 'Death',
   obituary: 'Death',
   obituaries: 'Death',
   '3': 'Census',
@@ -2141,8 +2149,19 @@ const SEARCH_RECORD_TYPE_ALIASES: Readonly<Record<string, FamilySearchRecordType
   emigration: 'Migration',
   naturalization: 'Migration',
   passenger: 'Migration',
+  arrival: 'Migration',
+  departure: 'Migration',
+  passportapplication: 'Migration',
+  bordercrossing: 'Migration',
   '5': 'Military',
   military: 'Military',
+  militarydraftregistration: 'Military',
+  militaryinduction: 'Military',
+  militaryservice: 'Military',
+  militarydischarge: 'Military',
+  militaryaward: 'Military',
+  draftregistration: 'Military',
+  draft: 'Military',
   pension: 'Military',
   '6': 'Probate',
   probate: 'Probate',
@@ -2163,7 +2182,8 @@ export function normalizeSearchEventType(raw: string | undefined): FamilySearchR
   if (!trimmed) {
     return undefined;
   }
-  const normalized = SEARCH_RECORD_TYPE_ALIASES[trimmed.toLowerCase()];
+  const lookupKey = trimmed.toLowerCase().replace(/[\s_-]+/g, '');
+  const normalized = SEARCH_RECORD_TYPE_ALIASES[lookupKey];
   if (!normalized) {
     throw new FamilySearchError(
       'INVALID_ARGUMENT',
@@ -2178,12 +2198,21 @@ function resolveEventYearFieldPrefix(
   eventType: FamilySearchRecordType | undefined,
   birthYear: string | undefined,
   deathYear: string | undefined
-): 'anyDate' | 'birthLikeDate' | 'marriageLikeDate' | 'deathLikeDate' | 'residenceLikeDate' {
+):
+  | 'anyDate'
+  | 'birthLikeDate'
+  | 'marriageLikeDate'
+  | 'deathLikeDate'
+  | 'residenceLikeDate'
+  | 'otherLikeDate' {
   if (eventType === 'Census') {
     return 'residenceLikeDate';
   }
   if (eventType === 'Marriage') {
     return 'marriageLikeDate';
+  }
+  if (eventType === 'Migration' || eventType === 'Military') {
+    return 'otherLikeDate';
   }
   if (eventType === 'Birth' && !birthYear?.trim()) {
     return 'birthLikeDate';
@@ -5216,17 +5245,25 @@ const DIGITAL_FILM_TOKENS = new Set([
   'ign',
 ]);
 
-const IMAGE_NUMBER_TOKENS = new Set([
+const AUTHORITATIVE_IMAGE_NUMBER_TOKENS = new Set(['fsimagenbr', 'fsimagenumber']);
+
+const FALLBACK_IMAGE_NUMBER_TOKENS = new Set([
   'imagenbr',
   'imagenumber',
-  'fsimagenbr',
-  'fsimagenumber',
   'imageindex',
   'fsfolderimageseq',
   'folderimageseq',
 ]);
 
-const IMS_IMAGE_ID_TOKENS = new Set(['fsimsimageid', 'imsimageid', 'fsimageid', 'imageid']);
+const IMS_IMAGE_ID_TOKENS = new Set([
+  'fsimsimageid',
+  'imsimageid',
+  'fseasyimageid',
+  'easyimageid',
+  'fsimageid',
+  'imageid',
+]);
+const IMS_IMAGE_PATH_RE = /(?:^|\/)(\d{5,12})_(\d+)(?:\.[A-Za-z0-9]+)?$/;
 const DGS_URI_RE = /\bdgs:(\d{5,12})(?:_[A-Za-z0-9-]+)*(?!\d)/i;
 
 function normalizeImageNumberText(raw: string): string | null {
@@ -5282,6 +5319,18 @@ export function extractRecordFilmMetadata(options: {
   let fhlFilmNumber: string | null = null;
   let digitalFilmNumber: string | null = null;
   let imageNumber: string | null = null;
+  let imageNumberPriority = Number.POSITIVE_INFINITY;
+
+  const setImageNumberCandidate = (raw: string, priority: number): void => {
+    if (priority >= imageNumberPriority) {
+      return;
+    }
+    const normalized = normalizeImageNumberText(raw);
+    if (normalized !== null) {
+      imageNumber = normalized;
+      imageNumberPriority = priority;
+    }
+  };
 
   const applyKeyValue = (rawKey: string, rawValue: string): void => {
     const token = normalizeFieldFilterToken(rawKey);
@@ -5297,18 +5346,22 @@ export function extractRecordFilmMetadata(options: {
       digitalFilmNumber = normalizeDgsNumber(cleaned);
       return;
     }
-    if (!imageNumber && IMAGE_NUMBER_TOKENS.has(token)) {
-      imageNumber = normalizeImageNumberText(cleaned);
+    if (AUTHORITATIVE_IMAGE_NUMBER_TOKENS.has(token)) {
+      setImageNumberCandidate(cleaned, 1);
+      return;
+    }
+    if (FALLBACK_IMAGE_NUMBER_TOKENS.has(token)) {
+      setImageNumberCandidate(cleaned, 3);
       return;
     }
     if (IMS_IMAGE_ID_TOKENS.has(token)) {
-      const imsMatch = DGS_CHILD_NAME_RE.exec(cleaned);
+      const imsMatch = DGS_CHILD_NAME_RE.exec(cleaned) ?? IMS_IMAGE_PATH_RE.exec(cleaned);
       if (imsMatch?.[1]) {
         if (!digitalFilmNumber) {
           digitalFilmNumber = normalizeDgsNumber(imsMatch[1]);
         }
-        if (imsMatch[2] && !imageNumber) {
-          imageNumber = normalizeImageNumberText(imsMatch[2]);
+        if (imsMatch[2]) {
+          setImageNumberCandidate(imsMatch[2], 2);
         }
       } else if (!digitalFilmNumber) {
         const compoundMatch = COMPOUND_DGS_SUFFIX_RE.exec(cleaned);

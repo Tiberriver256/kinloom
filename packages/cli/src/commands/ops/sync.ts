@@ -198,6 +198,8 @@ export async function runSyncCommand(options: SyncCommandOptions = {}): Promise<
       }
 
       let checkedRemoteMediaCount = 0;
+      let missingRemoteMediaKeys: string[] = [];
+      let driftedRemoteMediaKeys: string[] = [];
       if (syncMissingMedia) {
         const missingRes = await findMissingRemoteMedia(ctx, writeToken, sanitizedLocal.byType.media, {
           siteConfig: local.siteConfig,
@@ -205,7 +207,9 @@ export async function runSyncCommand(options: SyncCommandOptions = {}): Promise<
           places: sanitizedLocal.byType.place,
         });
         checkedRemoteMediaCount = missingRes.checkedCount;
-        for (const item of missingRes.missing) {
+        missingRemoteMediaKeys = missingRes.missing.map((item) => item.r2Key);
+        driftedRemoteMediaKeys = missingRes.drifted.map((item) => item.r2Key);
+        for (const item of [...missingRes.missing, ...missingRes.drifted]) {
           mediaUploadTargetsMap.set(item.r2Key, item);
         }
       }
@@ -273,6 +277,8 @@ export async function runSyncCommand(options: SyncCommandOptions = {}): Promise<
         filteredOutLivingMedia: sanitizedLocal.filteredOutMediaCount,
         media: {
           checkedRemoteCount: checkedRemoteMediaCount,
+          missingKeys: missingRemoteMediaKeys,
+          driftedKeys: driftedRemoteMediaKeys,
           plannedUploads: mediaUploadTargets.map((t) => t.r2Key),
           uploadedKeys,
           concurrency,

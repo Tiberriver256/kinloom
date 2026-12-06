@@ -22968,3 +22968,234 @@ describe('Between-Wave Pass #30: compound DGS normalization, catalog --film-numb
     });
   });
 });
+
+describe('Between-Wave Pass #31 fixes (FS_IMAGE_NBR precedence, raw event_type aliases, Migration/Military q.otherLikeDate)', () => {
+  it('prioritizes FS_IMAGE_NBR and IMS image IDs over diverging ImageNbr, PageNumber, and FS_FOLDER_IMAGE_SEQ fields', () => {
+    const rawPayload = {
+      description: '#sd_p1',
+      sourceDescriptions: [
+        {
+          id: 'sd_p1',
+          about: '#p1',
+          titles: [{ value: 'Sidney Jones, "United States, Census, 1900"' }],
+          citations: [{ value: '"United States, Census, 1900", FamilySearch.' }],
+        },
+        {
+          id: 'sd_r1',
+          resourceType: 'http://gedcomx.org/Record',
+          about: 'https://www.familysearch.org/ark:/61903/1:2:SYN-P31',
+          fields: [
+            {
+              type: 'http://familysearch.org/types/fields/DigitalFilmNbr',
+              values: [{ labelId: 'FS_DIGITAL_FILM_NBR', text: '005157315' }],
+            },
+            {
+              type: 'http://familysearch.org/types/fields/ImageNbr',
+              values: [{ labelId: 'ImageNbr', text: '332' }],
+            },
+            {
+              type: 'http://familysearch.org/types/fields/PageNumber',
+              values: [{ labelId: 'PageNumber', text: '332' }],
+            },
+          ],
+        },
+      ],
+      persons: [
+        {
+          id: 'p1',
+          principal: true,
+          names: [{ nameForms: [{ fullText: 'Sidney Jones' }] }],
+          facts: [{ type: 'http://gedcomx.org/Census', date: { original: '1900' } }],
+        },
+      ],
+      fields: [
+        {
+          type: 'http://familysearch.org/types/fields/ImageNbr',
+          values: [{ labelId: 'ImageNbr', text: '332' }],
+        },
+        {
+          type: 'http://familysearch.org/types/fields/FsUnsupported',
+          values: [
+            {
+              labelId: 'FS_UNSUPPORTED',
+              text: '{"FS_FOLDER_IMAGE_SEQ":"332","FS_IMAGE_NBR":"00832","FS_IMS_IMAGE_ID":"005157315_00832"}',
+            },
+          ],
+        },
+      ],
+    };
+
+    const rec = normalizeRecordResponse(
+      rawPayload,
+      'ark:/61903/1:1:SYN-P31',
+      'https://www.familysearch.org/ark:/61903/1:1:SYN-P31',
+      'browser',
+      2026
+    );
+    expect(rec.digital_film_number).toBe('005157315');
+    expect(rec.image_number).toBe('832');
+
+    // Path-style FS_IMAGE_ID and FS_EASY_IMAGE_ID beat a diverging fallback ImageNbr when FS_IMAGE_NBR is absent.
+    expect(
+      extractRecordFilmMetadata({
+        recordFields: {
+          ImageNbr: '332',
+          PageNumber: '332',
+          FsUnsupported: '{"FS_IMAGE_ID":"/005157315/005157315_00832.jpg"}',
+        },
+      })
+    ).toEqual({
+      fhl_film_number: null,
+      digital_film_number: '005157315',
+      image_number: '832',
+    });
+
+    expect(
+      extractRecordFilmMetadata({
+        recordFields: {
+          ImageNbr: '332',
+          FsUnsupported: '{"FS_EASY_IMAGE_ID":"005157315_00832"}',
+        },
+      })
+    ).toEqual({
+      fhl_film_number: null,
+      digital_film_number: '005157315',
+      image_number: '832',
+    });
+
+    // Blank FS_IMAGE_NBR preserves fallback ImageNbr rather than wiping it out.
+    expect(
+      extractRecordFilmMetadata({
+        recordFields: {
+          ImageNbr: '00332',
+          FsUnsupported: '{"FS_IMAGE_NBR":"   "}',
+        },
+      })
+    ).toEqual({
+      fhl_film_number: null,
+      digital_film_number: null,
+      image_number: '332',
+    });
+  });
+
+  it('aliases raw FamilySearch event_type strings and scopes Migration/Military --event-year to q.otherLikeDate', async () => {
+    expect(normalizeSearchEventType('MilitaryDraftRegistration')).toBe('Military');
+    expect(normalizeSearchEventType('MilitaryInduction')).toBe('Military');
+    expect(normalizeSearchEventType('MilitaryService')).toBe('Military');
+    expect(normalizeSearchEventType('MilitaryDischarge')).toBe('Military');
+    expect(normalizeSearchEventType('military_draft_registration')).toBe('Military');
+    expect(normalizeSearchEventType('military-service')).toBe('Military');
+    expect(normalizeSearchEventType('Immigration')).toBe('Migration');
+    expect(normalizeSearchEventType('Emigration')).toBe('Migration');
+    expect(normalizeSearchEventType('Naturalization')).toBe('Migration');
+    expect(normalizeSearchEventType('PassportApplication')).toBe('Migration');
+    expect(normalizeSearchEventType('BorderCrossing')).toBe('Migration');
+    expect(normalizeSearchEventType('Burial')).toBe('Death');
+    expect(normalizeSearchEventType('Cremation')).toBe('Death');
+    expect(normalizeSearchEventType('Christening')).toBe('Birth');
+    expect(normalizeSearchEventType('Baptism')).toBe('Birth');
+    expect(normalizeSearchEventType('MarriageLicense')).toBe('Marriage');
+    expect(() => normalizeSearchEventType('NotAnEvent')).toThrowError(FamilySearchError);
+
+    const migrationQs = buildSearchQueryParams({
+      scope: 'records',
+      given: 'Sidney',
+      surname: 'Jones',
+      eventType: 'Immigration',
+      eventYear: '1890',
+      exactYear: true,
+      limit: 15,
+    });
+    expect(migrationQs.get('f.recordType')).toBe('Migration');
+    expect(migrationQs.get('q.otherLikeDate.from')).toBe('1890');
+    expect(migrationQs.get('q.otherLikeDate.to')).toBe('1890');
+    expect(migrationQs.get('q.otherLikeDate.exact')).toBe('on');
+    expect(migrationQs.get('q.otherLikeDate.require')).toBe('on');
+    expect(migrationQs.get('m.queryRequireDefault')).toBe('on');
+    expect(migrationQs.get('q.anyDate.from')).toBeNull();
+
+    expect(
+      buildGedcomXSearchQuery({
+        scope: 'records',
+        given: 'Sidney',
+        surname: 'Jones',
+        eventType: 'Immigration',
+        eventYear: '1890',
+        exactYear: true,
+        limit: 15,
+      })
+    ).toBe(
+      'givenName:"Sidney" surname:"Jones" recordType:"Migration" otherLikeDate.from:+1890 otherLikeDate.to:+1890 yearExact:on'
+    );
+
+    const migrationWeb = new URL(
+      buildSearchWebUrl('production', {
+        scope: 'records',
+        given: 'Sidney',
+        surname: 'Jones',
+        eventType: 'Immigration',
+        eventYear: '1890',
+        exactYear: true,
+        limit: 15,
+      })
+    );
+    expect(migrationWeb.searchParams.get('f.recordType')).toBe('Migration');
+    expect(migrationWeb.searchParams.get('q.otherLikeDate.from')).toBe('1890');
+    expect(migrationWeb.searchParams.get('q.otherLikeDate.to')).toBe('1890');
+    expect(migrationWeb.searchParams.get('q.otherLikeDate.exact')).toBe('on');
+    expect(migrationWeb.searchParams.get('q.anyDate.from')).toBeNull();
+
+    // End-to-end CLI dispatch with raw FamilySearch event_type MilitaryDraftRegistration
+    const env: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: makeTempDir('kinloom-fs-p31-event-type-'),
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'tok-p31-event-type-test',
+    };
+    const requestedUrls: string[] = [];
+    const cliCap = makeTestContext({
+      env,
+      fetchHandler: async (input) => {
+        requestedUrls.push(String(input));
+        return new Response(JSON.stringify({ results: 0, entries: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/x-gedcomx-atom+json' },
+        });
+      },
+    });
+    const cliRes = await runFamilySearchCommand(
+      [
+        'search',
+        '--scope',
+        'records',
+        '--given',
+        'Sidney',
+        '--surname',
+        'Jones',
+        '--event-type',
+        'MilitaryDraftRegistration',
+        '--event-year',
+        '1918',
+        '--exact-year',
+        '--mode',
+        'oauth',
+        '--json',
+      ],
+      cliCap.ctx
+    );
+    expect(cliRes.exitCode, cliCap.stderr.join('\n')).toBe(0);
+    const reqUrl = new URL(requestedUrls[0] ?? '');
+    expect(reqUrl.searchParams.get('f.recordType')).toBe('Military');
+    expect(reqUrl.searchParams.get('q.otherLikeDate.from')).toBe('1918');
+    expect(reqUrl.searchParams.get('q.otherLikeDate.to')).toBe('1918');
+    expect(reqUrl.searchParams.get('q.otherLikeDate.exact')).toBe('on');
+    expect(reqUrl.searchParams.get('q.otherLikeDate.require')).toBe('on');
+    expect(reqUrl.searchParams.get('m.queryRequireDefault')).toBe('on');
+    expect(reqUrl.searchParams.get('q.anyDate.from')).toBeNull();
+
+    const helpCap = makeTestContext({ env });
+    await runFamilySearchCommand(['search', '--help'], helpCap.ctx);
+    expect(helpCap.stdout.join('\n')).toContain('q.otherLikeDate');
+    expect(helpCap.stdout.join('\n')).toContain('MilitaryDraftRegistration');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('q.otherLikeDate');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('MilitaryDraftRegistration');
+  });
+});
