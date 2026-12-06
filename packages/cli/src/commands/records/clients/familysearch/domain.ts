@@ -56,7 +56,7 @@ const PERSONA_ARK_RE = /(ark:\/61903\/1:1:[A-Za-z0-9._-]+)/;
 const RECORD_ARK_RE = /(ark:\/61903\/1:2:[A-Za-z0-9._-]+)/;
 const IMAGE_ARK_RE = /(ark:\/61903\/3:1:[A-Za-z0-9._-]+)/;
 const TREE_PERSON_URL_PID_RE =
-  /\/(?:platform\/tree\/persons|tree\/person\/(?:details|vitals|sources|memories|collaborate))\/([A-Za-z0-9]{4}-[A-Za-z0-9]{3})(?:\/|$|\?)/i;
+  /\/(?:platform\/tree\/persons|service\/tree\/tree-data\/v\d+\/person|tree\/person\/(?:details|vitals|sources|memories|collaborate))\/([A-Za-z0-9]{4}-[A-Za-z0-9]{3})(?:\/|$|\?)/i;
 const SENSITIVE_FIELD_RE = /ssn|social[_\s-]*security|soc[_\s-]*sec|ss[_\s-]*(?:num|no|nbr|id)/i;
 const SSN_VALUE_RE = /^(?:\d{3}[-\s]\d{2}[-\s]\d{4}|\d{9})$/;
 const FORBIDDEN_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -242,6 +242,84 @@ export function assertAllowedFamilySearchUrl(rawUrl: string): URL {
     }
     throw err;
   }
+}
+
+export function extractPidFromCandidate(raw: unknown): string | null {
+  const cleaned = readNonEmptyString(raw);
+  if (!cleaned) {
+    return null;
+  }
+  const upper = cleaned.toUpperCase();
+  if (PID_RE.test(upper)) {
+    return upper;
+  }
+  const urlMatch = TREE_PERSON_URL_PID_RE.exec(cleaned);
+  if (urlMatch?.[1]) {
+    return urlMatch[1].toUpperCase();
+  }
+  return null;
+}
+
+export function extractForwardedPersonPid(options: {
+  readonly requestedPid: string;
+  readonly forwardedIdHeader?: string | null | undefined;
+  readonly locationHeader?: string | null | undefined;
+  readonly responseUrl?: string | null | undefined;
+  readonly payload?: unknown;
+}): string | null {
+  const requested = options.requestedPid.trim().toUpperCase();
+  const check = (candidate: unknown): string | null => {
+    const extracted = extractPidFromCandidate(candidate);
+    return extracted && extracted !== requested ? extracted : null;
+  };
+
+  for (const direct of [options.forwardedIdHeader, options.locationHeader, options.responseUrl]) {
+    const found = check(direct);
+    if (found) {
+      return found;
+    }
+  }
+
+  const root = readRecord(options.payload);
+  if (!root) {
+    return null;
+  }
+
+  const persons = readRecordArray(root['persons']);
+  if (persons.length > 0) {
+    if (persons.some((person) => extractPidFromCandidate(person['id']) === requested)) {
+      return null;
+    }
+    const surviving = check(persons[0]?.['id']);
+    if (surviving) {
+      return surviving;
+    }
+  }
+
+  const data = readRecord(root['data']);
+  const personObj = readRecord(root['person']) ?? (data ? readRecord(data['person']) : null);
+  for (const container of [root, data, personObj]) {
+    if (!container) {
+      continue;
+    }
+    for (const key of ['forwardedId', 'survivingPersonId', 'redirectedTo', 'targetId', 'personId', 'id']) {
+      const found = check(container[key]);
+      if (found) {
+        return found;
+      }
+    }
+    const links = readRecord(container['links']);
+    if (links) {
+      for (const rel of ['person', 'self', 'canonical']) {
+        const found = check(readLinkHref(links, rel));
+        if (found) {
+          return found;
+        }
+      }
+    }
+  }
+
+  return null;
 }
 
 export function validatePid(raw: string): string {
@@ -769,6 +847,61 @@ export function parseDasFilmNodeResponse(payload: unknown, fallbackDgs: string):
   };
 }
 
+export function extractDasNodeArk(payload: unknown): string | null {
+  const root = readRecord(payload);
+  if (!root) {
+    return null;
+  }
+  const checkCandidate = (raw: unknown): string | null => {
+    const text = readNonEmptyString(raw);
+    if (!text) {
+      return null;
+    }
+    return extractImageArkFromCandidate(text) ?? extractArkFromText(text);
+  };
+
+  for (const key of ['ark', 'about', 'uri', 'url', 'webUrl', 'viewerUrl']) {
+    const found = checkCandidate(root[key]);
+    if (found) {
+      return found;
+    }
+  }
+
+  const links = readRecord(root['links']);
+  if (links) {
+    for (const val of Object.values(links)) {
+      const linkObj = readRecord(val);
+      const found = checkCandidate(linkObj ? linkObj['href'] : val);
+      if (found) {
+        return found;
+      }
+    }
+  }
+
+  for (const linkItem of readRecordArray(root['link'])) {
+    const found = checkCandidate(linkItem['href']);
+    if (found) {
+      return found;
+    }
+  }
+
+  for (const idStr of extractAllIdentifierStrings(root)) {
+    const found = checkCandidate(idStr);
+    if (found) {
+      return found;
+    }
+  }
+
+  for (const desc of readRecordArray(root['sourceDescriptions'])) {
+    const found = checkCandidate(desc['about']);
+    if (found) {
+      return found;
+    }
+  }
+
+  return null;
+}
+
 export function parseDasFilmChildrenResponse(
   payload: unknown,
   dgsNumber: string,
@@ -779,6 +912,7 @@ export function parseDasFilmChildrenResponse(
     return [];
   }
   const normalizedDgs = normalizeDgsNumber(dgsNumber);
+  const webOrigin = FAMILYSEARCH_ENDPOINTS[env].webOrigin;
   const viewerUrl = buildFilmViewerUrl(env, normalizedDgs);
   const frames: FsFilmFrame[] = [];
   for (const child of readRecordArray(root['children'])) {
@@ -803,13 +937,14 @@ export function parseDasFilmChildrenResponse(
     if (imageNumber === null) {
       imageNumber = frames.length + 1;
     }
+    const frameArk = extractDasNodeArk(child);
     frames.push({
       image_number: imageNumber,
       name,
       apid,
       locator,
-      ark: null,
-      viewer_url: viewerUrl,
+      ark: frameArk,
+      viewer_url: frameArk ? `${webOrigin}/${frameArk}` : viewerUrl,
     });
   }
   return frames;
@@ -842,20 +977,28 @@ export function assembleFilmResult(options: {
   readonly env: FamilySearchEnv;
   readonly transport: FamilySearchAuthMode;
 }): FsFilmResult {
+  const filmViewerUrl = buildFilmViewerUrl(options.env, options.dgsNumber);
+  const webOrigin = FAMILYSEARCH_ENDPOINTS[options.env].webOrigin;
   const annotateFrame = (frame: FsFilmFrame): FsFilmFrame => {
     if (options.currentImageNumber === null) {
       return frame;
     }
+    let assignedArk: string | null = null;
     if (frame.image_number === options.currentImageNumber && options.currentImageArk) {
-      return { ...frame, ark: options.currentImageArk };
+      assignedArk = options.currentImageArk;
+    } else if (frame.image_number === options.currentImageNumber - 1 && options.prevImageArk) {
+      assignedArk = options.prevImageArk;
+    } else if (frame.image_number === options.currentImageNumber + 1 && options.nextImageArk) {
+      assignedArk = options.nextImageArk;
     }
-    if (frame.image_number === options.currentImageNumber - 1 && options.prevImageArk) {
-      return { ...frame, ark: options.prevImageArk };
+    if (!assignedArk) {
+      return frame;
     }
-    if (frame.image_number === options.currentImageNumber + 1 && options.nextImageArk) {
-      return { ...frame, ark: options.nextImageArk };
-    }
-    return frame;
+    return {
+      ...frame,
+      ark: assignedArk,
+      viewer_url: frame.viewer_url === filmViewerUrl ? `${webOrigin}/${assignedArk}` : frame.viewer_url,
+    };
   };
 
   const currentImageNumber = options.currentImageNumber;
@@ -2426,6 +2569,131 @@ function deduplicateSourceItems(items: readonly FsSourceItem[]): FsSourceItem[] 
   return deduped;
 }
 
+const SOURCE_METADATA_API_PATH_RE = /\/platform\/sources\/descriptions\/[^/?#]+(?:\/|$)/i;
+const CITATION_HTTP_URL_RE = /(https?:\/\/[^\s)>"']+)/i;
+
+function isSourceMetadataApiUrl(rawUrl: string): boolean {
+  return SOURCE_METADATA_API_PATH_RE.test(rawUrl);
+}
+
+function extractUrlFromCitationText(citation: string | null): string | null {
+  if (!citation) {
+    return null;
+  }
+  const match = CITATION_HTTP_URL_RE.exec(citation);
+  if (!match?.[1]) {
+    return null;
+  }
+  const trimmed = match[1].replace(/[.,;:]+$/, '');
+  return /^https?:\/\//i.test(trimmed) ? trimmed : null;
+}
+
+function collectSourceLocatorCandidates(
+  containers: readonly (Record<string, unknown> | null | undefined)[],
+  citation: string | null
+): {
+  readonly url: string | null;
+  readonly ark: string | null;
+  readonly memoryId: string | null;
+} {
+  const candidates: string[] = [];
+  const pushCandidate = (raw: unknown, allowMetadataApi = false): void => {
+    const text = readNonEmptyString(raw);
+    if (!text) {
+      return;
+    }
+    if (!allowMetadataApi && /^https?:\/\//i.test(text) && isSourceMetadataApiUrl(text)) {
+      return;
+    }
+    candidates.push(text);
+  };
+
+  for (const container of containers) {
+    if (!container) {
+      continue;
+    }
+    for (const key of [
+      'about',
+      'url',
+      'uri',
+      'webUrl',
+      'aboutUrl',
+      'resource',
+      'resourceUrl',
+      'sourceUrl',
+      'recordUrl',
+      'arkUrl',
+      'href',
+      'ark',
+    ]) {
+      pushCandidate(container[key]);
+    }
+    const resourceObj = readRecord(container['resource']);
+    if (resourceObj) {
+      pushCandidate(resourceObj['about']);
+      pushCandidate(resourceObj['url']);
+      pushCandidate(resourceObj['uri']);
+      pushCandidate(resourceObj['href']);
+    }
+    const links = readRecord(container['links']);
+    if (links) {
+      const preferredRels = [
+        'record',
+        'persona',
+        'description',
+        'source',
+        'web',
+        'source-description',
+        'artifact',
+        'memory',
+        'self',
+      ];
+      for (const rel of preferredRels) {
+        pushCandidate(readLinkHref(links, rel));
+      }
+      for (const [rel, val] of Object.entries(links)) {
+        if (preferredRels.includes(rel)) {
+          continue;
+        }
+        const rec = readRecord(val);
+        pushCandidate(rec ? rec['href'] : val);
+      }
+    }
+    for (const linkItem of readRecordArray(container['link'])) {
+      pushCandidate(linkItem['href']);
+    }
+    for (const idStr of extractAllIdentifierStrings(container)) {
+      pushCandidate(idStr);
+    }
+  }
+
+  const citationUrl = extractUrlFromCitationText(citation);
+  if (citationUrl) {
+    pushCandidate(citationUrl);
+  }
+
+  let resolvedUrl: string | null = null;
+  let ark: string | null = null;
+  let memoryId: string | null = null;
+
+  for (const candidate of candidates) {
+    if (!resolvedUrl && /^https?:\/\//i.test(candidate)) {
+      resolvedUrl = candidate;
+    }
+    if (!ark) {
+      ark = extractArkFromText(candidate);
+    }
+    if (!memoryId) {
+      memoryId = extractSourceMemoryId(candidate);
+    }
+    if (resolvedUrl && ark && memoryId) {
+      break;
+    }
+  }
+
+  return { url: resolvedUrl, ark, memoryId };
+}
+
 export function normalizeSourcesResponse(
   payload: unknown,
   pid: string,
@@ -2435,16 +2703,32 @@ export function normalizeSourcesResponse(
 ): FsSourcesResult {
   const root = readRecord(payload);
   const descriptions = root ? readRecordArray(root['sourceDescriptions']) : [];
+  const sourceRefByDescId = new Map<string, Record<string, unknown>>();
+  if (root) {
+    for (const person of readRecordArray(root['persons'])) {
+      for (const ref of readRecordArray(person['sources'])) {
+        const descId =
+          readNonEmptyString(ref['descriptionId']) ??
+          readNonEmptyString(ref['description'])?.replace(/^#/, '') ??
+          null;
+        if (descId && !sourceRefByDescId.has(descId)) {
+          sourceRefByDescId.set(descId, ref);
+        }
+      }
+    }
+  }
   const rawItems: FsSourceItem[] = [];
 
   for (const desc of descriptions) {
     const id = readNonEmptyString(desc['id']) ?? `src-${rawItems.length + 1}`;
+    const matchedRef = sourceRefByDescId.get(id);
     const about = readNonEmptyString(desc['about']);
     const rawTitle = readLocalizedText(desc['titles']);
     const citation = cleanCitationText(readLocalizedText(desc['citations']));
-    const resolvedUrl = about && /^https?:\/\//i.test(about) ? about : null;
-    const ark = extractArkFromText(resolvedUrl) ?? extractArkFromText(about);
-    const memoryId = extractSourceMemoryId(resolvedUrl) ?? extractSourceMemoryId(about);
+    const locator = collectSourceLocatorCandidates([desc, matchedRef], citation);
+    const resolvedUrl = locator.url;
+    const ark = locator.ark;
+    const memoryId = locator.memoryId;
     const title = resolveSourceTitle(rawTitle, citation, ark, resolvedUrl, memoryId);
     if (about === `#${pid}` && !citation && title === '(untitled source)') {
       continue;
@@ -2456,7 +2740,7 @@ export function normalizeSourcesResponse(
         notes.push(text);
       }
     }
-    const attribution = readRecord(desc['attribution']);
+    const attribution = readRecord(desc['attribution']) ?? readRecord(matchedRef?.['attribution']);
     const modifiedRaw = attribution?.['modified'];
     const modified =
       typeof modifiedRaw === 'number' && Number.isFinite(modifiedRaw)
@@ -5441,23 +5725,33 @@ export function normalizeServiceSourcesResponse(
 
   const normalizedItems: FsSourceItem[] = [];
   for (const entry of rawItems) {
+    const nestedDesc = readRecord(entry['sourceDescription']) ?? readRecord(entry['description']);
     const id =
       readNonEmptyString(entry['id']) ??
       readNonEmptyString(entry['sourceId']) ??
       readNonEmptyString(entry['descriptionId']) ??
+      readNonEmptyString(nestedDesc?.['id']) ??
       `src-${normalizedItems.length + 1}`;
-    const rawTitle = readLocalizedText(entry['title'] ?? entry['titles'] ?? entry['sourceTitle']);
-    const citation = cleanCitationText(
-      readLocalizedText(entry['citation'] ?? entry['citations'] ?? entry['sourceCitation'])
+    const rawTitle = readLocalizedText(
+      entry['title'] ??
+        entry['titles'] ??
+        entry['sourceTitle'] ??
+        nestedDesc?.['title'] ??
+        nestedDesc?.['titles']
     );
-    const rawUrl =
-      readNonEmptyString(entry['url']) ??
-      readNonEmptyString(entry['about']) ??
-      readNonEmptyString(entry['uri']) ??
-      readNonEmptyString(entry['webUrl']);
+    const citation = cleanCitationText(
+      readLocalizedText(
+        entry['citation'] ??
+          entry['citations'] ??
+          entry['sourceCitation'] ??
+          nestedDesc?.['citation'] ??
+          nestedDesc?.['citations']
+      )
+    );
     const notes: string[] = [];
-    if (Array.isArray(entry['notes'])) {
-      for (const note of entry['notes']) {
+    const rawNotes = entry['notes'] ?? nestedDesc?.['notes'];
+    if (Array.isArray(rawNotes)) {
+      for (const note of rawNotes) {
         const direct = readNonEmptyString(note);
         if (direct) {
           notes.push(direct);
@@ -5470,21 +5764,27 @@ export function normalizeServiceSourcesResponse(
         }
       }
     } else {
-      const singleNote = readNonEmptyString(entry['note']);
+      const singleNote = readNonEmptyString(entry['note'] ?? nestedDesc?.['note']);
       if (singleNote) {
         notes.push(singleNote);
       }
     }
-    const attribution = readRecord(entry['attribution']);
-    const modifiedRaw = entry['modified'] ?? entry['modifiedDate'] ?? attribution?.['modified'];
+    const attribution = readRecord(entry['attribution']) ?? readRecord(nestedDesc?.['attribution']);
+    const modifiedRaw =
+      entry['modified'] ??
+      entry['modifiedDate'] ??
+      nestedDesc?.['modified'] ??
+      nestedDesc?.['modifiedDate'] ??
+      attribution?.['modified'];
     const modified =
       typeof modifiedRaw === 'number' && Number.isFinite(modifiedRaw)
         ? new Date(modifiedRaw).toISOString()
         : readNonEmptyString(modifiedRaw);
 
-    const resolvedUrl = rawUrl && /^https?:\/\//i.test(rawUrl) ? rawUrl : null;
-    const ark = extractArkFromText(resolvedUrl) ?? extractArkFromText(rawUrl);
-    const memoryId = extractSourceMemoryId(resolvedUrl) ?? extractSourceMemoryId(rawUrl);
+    const locator = collectSourceLocatorCandidates([entry, nestedDesc], citation);
+    const resolvedUrl = locator.url;
+    const ark = locator.ark;
+    const memoryId = locator.memoryId;
     const title = resolveSourceTitle(rawTitle, citation, ark, resolvedUrl, memoryId);
     normalizedItems.push({
       id,

@@ -121,6 +121,8 @@ export {
   extractCollectionId,
   extractDasFrameIdentityFromName,
   extractDasFrameIdentityFromNode,
+  extractDasNodeArk,
+  extractForwardedPersonPid,
   extractMarcTitleAuthor,
   extractRecordFilmMetadata,
   extractRecordImageNavigation,

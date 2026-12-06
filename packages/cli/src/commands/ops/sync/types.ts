@@ -102,6 +102,8 @@ export interface SyncPlan {
   patches: EntityPatch[];
   countsByType: Partial<Record<EntityType, SyncTypeCounts>>;
   changedSamples: SyncChangedSample[];
+  skippedDeletes: number;
+  skippedDeletesByType: Partial<Record<EntityType, number>>;
 }
 
 export interface SyncSubmittedBatch {
@@ -158,6 +160,8 @@ export interface SyncCommandResult {
   remoteHeadBefore: number;
   remoteEtagBefore: string | null;
   countsByType: Partial<Record<EntityType, SyncTypeCounts>>;
+  skippedDeletes: number;
+  skippedDeletesByType: Partial<Record<EntityType, number>>;
   totalPatches: number;
   chunkSize: number;
   plannedBatches: number;

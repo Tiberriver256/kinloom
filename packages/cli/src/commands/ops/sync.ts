@@ -264,6 +264,8 @@ export async function runSyncCommand(options: SyncCommandOptions = {}): Promise<
         remoteHeadBefore: remoteSnap.headRevisionId,
         remoteEtagBefore: remoteSnap.etag,
         countsByType: plan.countsByType,
+        skippedDeletes: plan.skippedDeletes,
+        skippedDeletesByType: plan.skippedDeletesByType,
         totalPatches: plan.patches.length,
         chunkSize,
         plannedBatches: Math.ceil(plan.patches.length / chunkSize),

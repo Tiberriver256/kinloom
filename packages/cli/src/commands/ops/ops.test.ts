@@ -5037,6 +5037,103 @@ describe('ops/sync', () => {
         parent_revision_id: 9,
       },
     ]);
+    expect(plan.skippedDeletes).toBe(0);
+    expect(plan.skippedDeletesByType).toEqual({});
+  });
+
+  it('reports skippedDeletes and emits a clear human warning when remote-only rows are skipped without --allow-deletes', async () => {
+    const repoDir = await createSyntheticRepo();
+    await writeFile(
+      path.join(repoDir, 'wrangler.jsonc'),
+      JSON.stringify({
+        d1_databases: [{ database_name: 'alder-db' }],
+        r2_buckets: [{ bucket_name: 'alder-media' }],
+        routes: [{ pattern: 'alder.example.org/*' }],
+      }),
+      'utf8'
+    );
+
+    const execWrangler: WranglerExecutor = async (_bin, args) => {
+      const sql = args[args.indexOf('--command') + 1] ?? '';
+      if (sql.includes('DELETE FROM agent_tokens')) {
+        return {
+          stdout: JSON.stringify([
+            { success: true, results: [] },
+            { success: true, results: [] },
+            { success: true, results: [{ count: 1 }] },
+            { success: true, results: [{ count: 0 }] },
+          ]),
+          stderr: '',
+        };
+      }
+      return {
+        stdout: JSON.stringify([
+          { success: true, results: [] },
+          { success: true, results: [] },
+        ]),
+        stderr: '',
+      };
+    };
+
+    const mockFetch: typeof fetch = async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith('/api/export/snapshot')) {
+        return new Response(
+          JSON.stringify({
+            head_revision_id: 12,
+            entities: [],
+            kinship: [
+              {
+                edge_id: 'kin_stale_1',
+                edge: { from: 'per_arthur_alder', to: 'per_elena_alder', relation: 'parent' },
+                current_revision_id: 4,
+                deleted_at: null,
+                updated_at: '2026-01-01T00:00:00.000Z',
+              },
+              {
+                edge_id: 'kin_stale_2',
+                edge: { from: 'per_arthur_alder', to: 'per_sam_alder', relation: 'parent' },
+                current_revision_id: 5,
+                deleted_at: null,
+                updated_at: '2026-01-01T00:00:00.000Z',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json', etag: '"r12"' } }
+        );
+      }
+      return new Response('Not Found', { status: 404 });
+    };
+
+    const humanRes = await runSyncCommand({
+      repoDir,
+      types: ['kinship_edge'],
+      dryRun: true,
+      fetchImpl: mockFetch,
+      execWrangler,
+    });
+    expect(humanRes.skippedDeletes).toBe(2);
+    expect(humanRes.skippedDeletesByType).toEqual({ kinship_edge: 2 });
+    expect(humanRes.rendered).toContain('skipped_deletes=2');
+    expect(humanRes.rendered).toContain(
+      'WARNING: Skipped 2 remote-only entity delete(s) (kinship_edge=2) because --allow-deletes was not set.'
+    );
+
+    const jsonRes = await runSyncCommand({
+      repoDir,
+      types: ['kinship_edge'],
+      dryRun: true,
+      json: true,
+      explicitDeletes: [{ entity_type: 'kinship_edge', entity_id: 'kin_stale_1' }],
+      fetchImpl: mockFetch,
+      execWrangler,
+    });
+    const parsed = JSON.parse(jsonRes.rendered) as {
+      skippedDeletes: number;
+      skippedDeletesByType: Record<string, number>;
+    };
+    expect(parsed.skippedDeletes).toBe(1);
+    expect(parsed.skippedDeletesByType).toEqual({ kinship_edge: 1 });
   });
 
   it('always cleans up temp tokens in finally even when snapshot fetch fails', async () => {

@@ -175,6 +175,8 @@ export interface FsPersonResult {
   readonly ok: true;
   readonly id: string;
   readonly pid: string;
+  readonly requested_pid?: string | undefined;
+  readonly redirected_from?: string | undefined;
   readonly name: string;
   readonly gender: string | null;
   readonly living: boolean;
@@ -588,6 +590,8 @@ export interface FsDossierWarning {
 export interface FsDossierResult {
   readonly ok: true;
   readonly pid: string;
+  readonly requested_pid?: string | undefined;
+  readonly redirected_from?: string | undefined;
   readonly living: boolean;
   readonly living_warning: string | null;
   readonly privacy_warning: string | null;
@@ -636,6 +640,8 @@ export interface HeadedBrowserFetchResponse {
   readonly contentType: string;
   readonly bodyBase64: string;
   readonly retryAfter?: string | null | undefined;
+  readonly location?: string | null | undefined;
+  readonly xEntityForwardedId?: string | null | undefined;
 }
 
 export interface HeadedBrowserHandle {

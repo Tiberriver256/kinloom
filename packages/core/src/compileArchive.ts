@@ -463,7 +463,7 @@ function compileArchiveInternal(
       let idx = 0;
       for (const person of compiledPeople) {
         const anchors = anchorsByPersonIdx[idx];
-        if (anchors && anchors.length >= 2) {
+        if (anchors && anchors.length > 0) {
           appendResidenceSpansForPerson(
             person.id,
             anchors,

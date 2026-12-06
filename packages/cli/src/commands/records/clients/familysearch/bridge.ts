@@ -701,12 +701,17 @@ function parseFetchInContextResult(raw: unknown): HeadedBrowserFetchResponse {
     });
   }
   const retryAfter = typeof raw['retryAfter'] === 'string' ? raw['retryAfter'] : undefined;
+  const location = typeof raw['location'] === 'string' ? raw['location'] : undefined;
+  const xEntityForwardedId =
+    typeof raw['xEntityForwardedId'] === 'string' ? raw['xEntityForwardedId'] : undefined;
   return {
     status: raw['status'],
     url: raw['url'],
     contentType: raw['contentType'],
     bodyBase64: raw['bodyBase64'],
     ...(retryAfter !== undefined ? { retryAfter } : {}),
+    ...(location !== undefined ? { location } : {}),
+    ...(xEntityForwardedId !== undefined ? { xEntityForwardedId } : {}),
   };
 }
 

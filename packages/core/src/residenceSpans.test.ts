@@ -1,7 +1,12 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { edtfToBounds } from './edtf.js';
-import { buildPlaceAncestors, deriveResidenceSpans, samePlaceOrWithin15Miles } from './residenceSpans.js';
+import {
+  buildPlaceAncestors,
+  deriveResidenceSpans,
+  deriveResidenceSpansForPerson,
+  samePlaceOrWithin15Miles,
+} from './residenceSpans.js';
 import type { ArchiveEvent, Place, RawPerson } from './schemas/entities.js';
 
 function makePlace(overrides: Partial<Place> & { id: string }): Place {
@@ -175,28 +180,196 @@ describe('residenceSpans and place ancestors', () => {
     ]);
   });
 
+  it('emits Confirmed standalone spans for explicit closed multi-year intervals including single-anchor persons', () => {
+    const places = new Map<string, Place>([
+      ['plc_monument_ridge', makePlace({ id: 'plc_monument_ridge', lat: 40.0, lng: -83.0 })],
+      ['plc_far_harbor', makePlace({ id: 'plc_far_harbor', lat: 34.0, lng: -118.0 })],
+    ]);
+    const people: Pick<RawPerson, 'id' | 'is_living'>[] = [
+      { id: 'per_arthur_alder', is_living: false },
+      { id: 'per_living_solo', is_living: true },
+    ];
+
+    const singleAnchorEvents: ArchiveEvent[] = [
+      makeAnchor('ev_solo_span', 'per_arthur_alder', 'plc_monument_ridge', '1955/1974'),
+      makeAnchor('ev_living_span', 'per_living_solo', 'plc_monument_ridge', '1990/2005'),
+    ];
+
+    const soloSpans = deriveResidenceSpans(people, singleAnchorEvents, places);
+    expect(soloSpans).toEqual([
+      {
+        id: 'span_0001',
+        person_id: 'per_arthur_alder',
+        place_id: 'plc_monument_ridge',
+        time_min: edtfToBounds('1955/1974')?.[0],
+        time_max: edtfToBounds('1955/1974')?.[1],
+        start_year: 1955,
+        end_year: 1974,
+        confidence_tier: 'Confirmed',
+        from_event_id: 'ev_solo_span',
+        to_event_id: 'ev_solo_span',
+      },
+    ]);
+
+    const directSolo = deriveResidenceSpansForPerson(
+      'per_arthur_alder',
+      [
+        {
+          id: 'ev_day_span',
+          edtf_date: '1824-05-01/1845-03-10',
+          place_id: 'plc_monument_ridge',
+          time_min: edtfToBounds('1824-05-01/1845-03-10')?.[0] ?? 0,
+          time_max: edtfToBounds('1824-05-01/1845-03-10')?.[1] ?? 0,
+        },
+      ],
+      places
+    );
+    expect(directSolo).toMatchObject([
+      {
+        id: 'span_0001',
+        place_id: 'plc_monument_ridge',
+        start_year: 1824,
+        end_year: 1845,
+        confidence_tier: 'Confirmed',
+        from_event_id: 'ev_day_span',
+        to_event_id: 'ev_day_span',
+      },
+    ]);
+
+    const mixedEvents: ArchiveEvent[] = [
+      makeAnchor('ev_m1', 'per_arthur_alder', 'plc_monument_ridge', '1947-07/1948-07'),
+      makeAnchor('ev_m2', 'per_arthur_alder', 'plc_far_harbor', '1960'),
+      makeAnchor('ev_m3', 'per_arthur_alder', 'plc_far_harbor', '1965'),
+    ];
+    const mixedSpans = deriveResidenceSpans(people, mixedEvents, places);
+    expect(mixedSpans).toMatchObject([
+      {
+        id: 'span_0001',
+        place_id: 'plc_monument_ridge',
+        start_year: 1947,
+        end_year: 1948,
+        confidence_tier: 'Confirmed',
+        from_event_id: 'ev_m1',
+        to_event_id: 'ev_m1',
+      },
+      {
+        id: 'span_0002',
+        place_id: 'plc_far_harbor',
+        start_year: 1960,
+        end_year: 1965,
+        confidence_tier: 'Inferred',
+        from_event_id: 'ev_m2',
+        to_event_id: 'ev_m3',
+      },
+    ]);
+  });
+
+  it('ignores single-year dates, open-ended intervals, and same-year intervals for standalone spans', () => {
+    const places = new Map<string, Place>([
+      ['plc_monument_ridge', makePlace({ id: 'plc_monument_ridge', lat: 40.0, lng: -83.0 })],
+    ]);
+    const people: Pick<RawPerson, 'id' | 'is_living'>[] = [{ id: 'per_arthur_alder', is_living: false }];
+
+    for (const ignoredDate of ['1935', '1935~', '1955/', '1955/..', '../1974', '1920-01-17/1920-01-30']) {
+      const spans = deriveResidenceSpans(
+        people,
+        [makeAnchor('ev_one', 'per_arthur_alder', 'plc_monument_ridge', ignoredDate)],
+        places
+      );
+      expect(spans, `expected no standalone span for '${ignoredDate}'`).toHaveLength(0);
+    }
+    expect(deriveResidenceSpansForPerson('per_arthur_alder', [], places)).toEqual([]);
+  });
+
+  it('uses latest interval year as end_year on bridged anchors and coalesces without duplicate spans', () => {
+    const places = new Map<string, Place>([
+      ['plc_monument_ridge', makePlace({ id: 'plc_monument_ridge', lat: 40.0, lng: -83.0 })],
+      ['plc_neighbor_hill', makePlace({ id: 'plc_neighbor_hill', lat: 40.05, lng: -83.0 })],
+    ]);
+    const people: Pick<RawPerson, 'id' | 'is_living'>[] = [{ id: 'per_arthur_alder', is_living: false }];
+
+    // Bridged ending on a closed multi-year interval: 1974 + 1992-07/2005-08 -> single span 1974..2005
+    const endIntervalSpans = deriveResidenceSpans(
+      people,
+      [
+        makeAnchor('ev_1974', 'per_arthur_alder', 'plc_monument_ridge', '1974'),
+        makeAnchor('ev_92_05', 'per_arthur_alder', 'plc_monument_ridge', '1992-07/2005-08'),
+      ],
+      places
+    );
+    expect(endIntervalSpans).toEqual([
+      {
+        id: 'span_0001',
+        person_id: 'per_arthur_alder',
+        place_id: 'plc_monument_ridge',
+        time_min: edtfToBounds('1974')?.[0],
+        time_max: edtfToBounds('1992-07/2005-08')?.[1],
+        start_year: 1974,
+        end_year: 2005,
+        confidence_tier: 'Possible',
+        from_event_id: 'ev_1974',
+        to_event_id: 'ev_92_05',
+      },
+    ]);
+
+    // Bridged starting on a closed multi-year interval overlapping a contained anchor: 1955/1974 + 1970 -> 1955..1974
+    const startIntervalSpans = deriveResidenceSpans(
+      people,
+      [
+        makeAnchor('ev_55_74', 'per_arthur_alder', 'plc_monument_ridge', '1955/1974'),
+        makeAnchor('ev_1970', 'per_arthur_alder', 'plc_neighbor_hill', '1970'),
+      ],
+      places
+    );
+    expect(startIntervalSpans).toEqual([
+      {
+        id: 'span_0001',
+        person_id: 'per_arthur_alder',
+        place_id: 'plc_monument_ridge',
+        time_min: edtfToBounds('1955/1974')?.[0],
+        time_max: edtfToBounds('1955/1974')?.[1],
+        start_year: 1955,
+        end_year: 1974,
+        confidence_tier: 'Confirmed',
+        from_event_id: 'ev_55_74',
+        to_event_id: 'ev_1970',
+      },
+    ]);
+  });
+
   it('property: living people never receive residence spans and every span has time_min <= time_max', () => {
     fc.assert(
       fc.property(
         fc.boolean(),
-        fc.array(fc.integer({ min: 1750, max: 1960 }), { minLength: 2, maxLength: 6 }),
-        (isLiving, years) => {
+        fc.array(
+          fc.oneof(
+            fc.integer({ min: 1750, max: 1960 }).map((yr) => String(yr)),
+            fc
+              .tuple(fc.integer({ min: 1750, max: 1940 }), fc.integer({ min: 1, max: 25 }))
+              .map(([start, delta]) => `${start}/${start + delta}`)
+          ),
+          { minLength: 1, maxLength: 6 }
+        ),
+        (isLiving, dates) => {
           const places = new Map<string, Place>([
             ['plc_a', makePlace({ id: 'plc_a', lat: 40.0, lng: -83.0 })],
           ]);
           const people = [{ id: 'per_x', is_living: isLiving }];
-          const events = years.map((yr, idx) => makeAnchor(`ev_${idx}`, 'per_x', 'plc_a', String(yr)));
+          const events = dates.map((edtf, idx) => makeAnchor(`ev_${idx}`, 'per_x', 'plc_a', edtf));
           const spans = deriveResidenceSpans(people, events, places);
           if (isLiving) {
             expect(spans).toHaveLength(0);
           }
           for (const span of spans) {
             expect(span.time_min).toBeLessThanOrEqual(span.time_max);
+            if (span.start_year !== null && span.end_year !== null) {
+              expect(span.start_year).toBeLessThanOrEqual(span.end_year);
+            }
             expect(span.person_id).toBe('per_x');
           }
         }
       ),
-      { numRuns: 60 }
+      { numRuns: 80 }
     );
   });
 });

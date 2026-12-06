@@ -27,6 +27,8 @@ import {
   extractArtifactUrlFromMemoryPayload,
   extractDasFrameIdentityFromName,
   extractDasFrameIdentityFromNode,
+  extractDasNodeArk,
+  extractForwardedPersonPid,
   extractRecordImageNavigation,
   FAMILYSEARCH_RATE_LIMIT_MAX_RETRIES,
   normalizeAncestryResponse,
@@ -71,6 +73,7 @@ import {
   type FamilySearchTransport,
   type FamilySearchUserSummary,
   type FsCatalogParams,
+  type FsPersonResult,
   type FsSearchParams,
   type HeadedBrowserFactory,
   type HeadedBrowserFetchResponse,
@@ -411,12 +414,16 @@ function wrapPlaywrightPage(options: {
               binary += String.fromCharCode(...buf.subarray(i, i + chunk));
             }
             const retryAfter = response.headers.get('retry-after');
+            const location = response.headers.get('location');
+            const xEntityForwardedId = response.headers.get('x-entity-forwarded-id');
             return {
               status: response.status,
               url: response.url || req.url,
               contentType: response.headers.get('content-type') ?? 'application/octet-stream',
               bodyBase64: btoa(binary),
               ...(retryAfter !== null ? { retryAfter } : {}),
+              ...(location !== null ? { location } : {}),
+              ...(xEntityForwardedId !== null ? { xEntityForwardedId } : {}),
             };
           } finally {
             clearTimeout(timer);
@@ -575,12 +582,97 @@ interface BrowserFallbackFetchSpec {
   readonly primaryAccept: string;
   readonly fallbackUrls: readonly string[];
   readonly allowNoContent?: boolean | undefined;
+  readonly webOrigin?: string | undefined;
 }
 
 interface RateLimitRetryOptions {
   readonly sleepFn: (ms: number) => Promise<void>;
   readonly nowMs: () => number;
   readonly random?: (() => number) | undefined;
+}
+
+function isTreeDataRequestUrl(rawUrl: string): boolean {
+  try {
+    const pathname = new URL(rawUrl).pathname.toLowerCase();
+    return pathname.startsWith('/service/tree/tree-data/') && !pathname.endsWith('/current-user');
+  } catch {
+    return false;
+  }
+}
+
+function tryParseJsonBytes(bytes: Buffer): unknown {
+  if (bytes.length === 0 || looksLikeHtmlErrorPage(bytes)) {
+    return undefined;
+  }
+  try {
+    return JSON.parse(bytes.toString('utf8')) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+function attachPersonRedirectMetadata(person: FsPersonResult, requestedPid: string): FsPersonResult {
+  if (person.pid === requestedPid) {
+    return person;
+  }
+  return {
+    ...person,
+    requested_pid: requestedPid,
+    redirected_from: requestedPid,
+  };
+}
+
+async function fetchInContextWithTreeDataWarmup(options: {
+  readonly handle: HeadedBrowserHandle;
+  readonly url: string;
+  readonly acceptHeader: string;
+  readonly timeoutMs: number;
+  readonly retry: RateLimitRetryOptions;
+  readonly webOrigin?: string | undefined;
+}): Promise<HeadedBrowserFetchResponse> {
+  const res = await fetchInContextWithRateLimitRetry({
+    handle: options.handle,
+    url: options.url,
+    acceptHeader: options.acceptHeader,
+    timeoutMs: options.timeoutMs,
+    retry: options.retry,
+  });
+  if (res.status !== 401 || !options.webOrigin || !isTreeDataRequestUrl(options.url)) {
+    return res;
+  }
+  const sample = Buffer.from(res.bodyBase64, 'base64').subarray(0, 8192).toString('utf8');
+  if (detectFamilySearchChallenge(sample) || detectFamilySearchLoginRedirect(res.url, sample)) {
+    return res;
+  }
+  const probeUrl = `${options.webOrigin}/service/tree/tree-data/current-user`;
+  assertAllowedFamilySearchUrl(probeUrl);
+  const probeRes = await fetchInContextWithRateLimitRetry({
+    handle: options.handle,
+    url: probeUrl,
+    acceptHeader: SERVICE_JSON_ACCEPT,
+    timeoutMs: options.timeoutMs,
+    retry: options.retry,
+  });
+  const probeBytes = Buffer.from(probeRes.bodyBase64, 'base64');
+  const probeSample = probeBytes.subarray(0, 8192).toString('utf8');
+  if (detectFamilySearchChallenge(probeSample)) {
+    return probeRes;
+  }
+  if (
+    probeRes.status < 200 ||
+    probeRes.status >= 300 ||
+    detectFamilySearchLoginRedirect(probeRes.url, probeSample) ||
+    looksLikeHtmlErrorPage(probeBytes)
+  ) {
+    return res;
+  }
+  return fetchInContextWithRateLimitRetry({
+    handle: options.handle,
+    url: options.url,
+    acceptHeader: options.acceptHeader,
+    timeoutMs: options.timeoutMs,
+    retry: options.retry,
+  });
 }
 
 async function fetchInContextWithRateLimitRetry(options: {
@@ -678,12 +770,13 @@ async function fetchBrowserJsonWithServiceFallback(
 ): Promise<BrowserJsonFetchResult> {
   const allowNoContent = spec.allowNoContent ?? false;
   assertAllowedFamilySearchUrl(spec.primaryUrl);
-  const primaryRes = await fetchInContextWithRateLimitRetry({
+  const primaryRes = await fetchInContextWithTreeDataWarmup({
     handle,
     url: spec.primaryUrl,
     acceptHeader: spec.primaryAccept,
     timeoutMs,
     retry,
+    webOrigin: spec.webOrigin,
   });
   if (primaryRes.status === 204 && allowNoContent) {
     return { source: 'platform', data: {} };
@@ -708,12 +801,13 @@ async function fetchBrowserJsonWithServiceFallback(
         continue;
       }
       assertAllowedFamilySearchUrl(fallbackUrl);
-      const fbRes = await fetchInContextWithRateLimitRetry({
+      const fbRes = await fetchInContextWithTreeDataWarmup({
         handle,
         url: fallbackUrl,
         acceptHeader: SERVICE_JSON_ACCEPT,
         timeoutMs,
         retry,
+        webOrigin: spec.webOrigin,
       });
       const fbBytes = Buffer.from(fbRes.bodyBase64, 'base64');
       const fbSample = fbBytes.subarray(0, 8192).toString('utf8');
@@ -916,11 +1010,97 @@ export function createBrowserTransport(options: {
   ): Promise<unknown> {
     const result = await fetchBrowserJsonWithServiceFallback(
       handle,
-      { primaryUrl: url, primaryAccept: accept, fallbackUrls: [], allowNoContent },
+      {
+        primaryUrl: url,
+        primaryAccept: accept,
+        fallbackUrls: [],
+        allowNoContent,
+        webOrigin: endpoints.webOrigin,
+      },
       timeoutMs,
       retryOpts
     );
     return result.data;
+  }
+
+  async function fetchImageMetaJson(
+    handle: HeadedBrowserHandle,
+    url: string,
+    acceptHeader: string,
+    label: string
+  ): Promise<unknown> {
+    assertAllowedFamilySearchUrl(url);
+    const metaRes = await fetchInContextWithRateLimitRetry({
+      handle,
+      url,
+      acceptHeader,
+      timeoutMs,
+      retry: retryOpts,
+    });
+    const metaText = Buffer.from(metaRes.bodyBase64, 'base64').toString('utf8');
+    if (detectFamilySearchChallenge(metaText)) {
+      throw new FamilySearchError(
+        'ANTI_BOT_CHALLENGE',
+        `FamilySearch presented an anti-bot/WAF challenge while loading '${label}'. Complete it in your visible browser window before retrying.`,
+        { exitCode: 1, requiresInteractiveHuman: true, status: metaRes.status }
+      );
+    }
+    if (metaRes.status === 429) {
+      throw new FamilySearchError(
+        'RATE_LIMITED',
+        `FamilySearch rate limited image metadata request (HTTP 429) for ${metaRes.url} after ${FAMILYSEARCH_RATE_LIMIT_MAX_RETRIES + 1} attempts.`,
+        { exitCode: 1, requiresInteractiveHuman: false, status: 429 }
+      );
+    }
+    if (detectFamilySearchLoginRedirect(metaRes.url, metaText) || metaRes.status === 401) {
+      throw new FamilySearchError(
+        'SESSION_EXPIRED',
+        `FamilySearch browser session expired or unauthorized (HTTP ${metaRes.status}) for ${metaRes.url}.`,
+        {
+          exitCode: 1,
+          requiresInteractiveHuman: true,
+          status: metaRes.status,
+          actionRequired: INTERACTIVE_LOGIN_ACTION,
+        }
+      );
+    }
+    if (metaRes.status === 403) {
+      throw new FamilySearchError(
+        'IMAGE_RESTRICTED',
+        `Image '${label}' is restricted or partner-controlled (HTTP 403). Open it in an authorized browser session or affiliate library.`,
+        { exitCode: 1, requiresInteractiveHuman: false, status: 403 }
+      );
+    }
+    if (metaRes.status === 404) {
+      throw new FamilySearchError(
+        'NOT_FOUND',
+        `FamilySearch record image not found (HTTP 404): ${metaRes.url}`,
+        { exitCode: 1, requiresInteractiveHuman: false, status: 404 }
+      );
+    }
+    if (metaRes.status === 410) {
+      throw new FamilySearchError(
+        'NOT_FOUND',
+        `FamilySearch record image is retired or gone (HTTP 410): ${metaRes.url}`,
+        { exitCode: 1, requiresInteractiveHuman: false, status: 410 }
+      );
+    }
+    if (metaRes.status < 200 || metaRes.status >= 300) {
+      throw new FamilySearchError(
+        'TRANSPORT_ERROR',
+        `FamilySearch returned HTTP ${metaRes.status} for ${metaRes.url}.`,
+        { exitCode: 1, requiresInteractiveHuman: false, status: metaRes.status }
+      );
+    }
+    try {
+      return JSON.parse(metaText) as unknown;
+    } catch (err: unknown) {
+      const detail = err instanceof Error ? err.message : String(err);
+      throw new FamilySearchError('TRANSPORT_ERROR', `Invalid JSON metadata from ${metaRes.url}: ${detail}`, {
+        exitCode: 1,
+        requiresInteractiveHuman: false,
+      });
+    }
   }
 
   return {
@@ -965,19 +1145,191 @@ export function createBrowserTransport(options: {
       const pid = validatePid(rawPid);
       const encodedPid = encodeURIComponent(pid);
       return withAuthenticatedPage(async (handle) => {
-        const result = await fetchBrowserJsonWithServiceFallback(
+        const probePlatformRedirect = async (): Promise<{
+          readonly survivingPid: string | null;
+          readonly platformData: unknown;
+        }> => {
+          const probeUrl = `${endpoints.webOrigin}/platform/tree/persons/${encodedPid}`;
+          assertAllowedFamilySearchUrl(probeUrl);
+          const probeRes = await fetchInContextWithRateLimitRetry({
+            handle,
+            url: probeUrl,
+            acceptHeader: GEDCOMX_JSON_ACCEPT,
+            timeoutMs,
+            retry: retryOpts,
+          });
+          const probeBytes = Buffer.from(probeRes.bodyBase64, 'base64');
+          const probeSample = probeBytes.subarray(0, 8192).toString('utf8');
+          if (detectFamilySearchChallenge(probeSample)) {
+            assertBrowserNotChallengedOrSignedOut(probeRes.url, probeSample, probeRes.status);
+          }
+          const probeJson = tryParseJsonBytes(probeBytes);
+          const survivingPid = extractForwardedPersonPid({
+            requestedPid: pid,
+            forwardedIdHeader: probeRes.xEntityForwardedId,
+            locationHeader: probeRes.location,
+            responseUrl: probeRes.url,
+            payload: probeJson,
+          });
+          return {
+            survivingPid,
+            platformData: probeRes.status >= 200 && probeRes.status < 300 ? probeJson : undefined,
+          };
+        };
+
+        const fetchServicePersonOnce = async (targetPid: string): Promise<FsPersonResult> => {
+          const serviceUrl = `${endpoints.webOrigin}/service/tree/tree-data/v8/person/${encodeURIComponent(targetPid)}/all`;
+          assertAllowedFamilySearchUrl(serviceUrl);
+          const svcRes = await fetchInContextWithTreeDataWarmup({
+            handle,
+            url: serviceUrl,
+            acceptHeader: SERVICE_JSON_ACCEPT,
+            timeoutMs,
+            retry: retryOpts,
+            webOrigin: endpoints.webOrigin,
+          });
+          const svcBytes = Buffer.from(svcRes.bodyBase64, 'base64');
+          const svcSample = svcBytes.subarray(0, 8192).toString('utf8');
+          assertBrowserNotChallengedOrSignedOut(svcRes.url, svcSample, svcRes.status);
+          const svcData = parseBrowserJsonResponse(svcRes, svcBytes, false);
+          return attachPersonRedirectMetadata(
+            normalizeServicePersonResponse(svcData, targetPid, env, 'browser'),
+            pid
+          );
+        };
+
+        const primaryUrl = `${endpoints.webOrigin}/platform/tree/persons/${encodedPid}?relatives=true`;
+        assertAllowedFamilySearchUrl(primaryUrl);
+        const primaryRes = await fetchInContextWithRateLimitRetry({
           handle,
-          {
-            primaryUrl: `${endpoints.webOrigin}/platform/tree/persons/${encodedPid}?relatives=true`,
-            primaryAccept: GEDCOMX_JSON_ACCEPT,
-            fallbackUrls: [`${endpoints.webOrigin}/service/tree/tree-data/v8/person/${encodedPid}/all`],
-          },
+          url: primaryUrl,
+          acceptHeader: GEDCOMX_JSON_ACCEPT,
           timeoutMs,
-          retryOpts
+          retry: retryOpts,
+        });
+        const primaryBytes = Buffer.from(primaryRes.bodyBase64, 'base64');
+        const primarySample = primaryBytes.subarray(0, 8192).toString('utf8');
+        if (
+          detectFamilySearchChallenge(primarySample) ||
+          detectFamilySearchLoginRedirect(primaryRes.url, primarySample)
+        ) {
+          assertBrowserNotChallengedOrSignedOut(primaryRes.url, primarySample, primaryRes.status);
+        }
+
+        const primaryForwardedPid = extractForwardedPersonPid({
+          requestedPid: pid,
+          forwardedIdHeader: primaryRes.xEntityForwardedId,
+          locationHeader: primaryRes.location,
+          responseUrl: primaryRes.url,
+          payload: tryParseJsonBytes(primaryBytes),
+        });
+
+        if (primaryRes.status === 401 || primaryRes.status === 403) {
+          const pageState = await handle.currentState();
+          assertBrowserNotChallengedOrSignedOut(pageState.url, pageState.html);
+
+          const fallbackUrl = `${endpoints.webOrigin}/service/tree/tree-data/v8/person/${encodedPid}/all`;
+          assertAllowedFamilySearchUrl(fallbackUrl);
+          const fbRes = await fetchInContextWithTreeDataWarmup({
+            handle,
+            url: fallbackUrl,
+            acceptHeader: SERVICE_JSON_ACCEPT,
+            timeoutMs,
+            retry: retryOpts,
+            webOrigin: endpoints.webOrigin,
+          });
+          const fbBytes = Buffer.from(fbRes.bodyBase64, 'base64');
+          const fbSample = fbBytes.subarray(0, 8192).toString('utf8');
+          assertBrowserNotChallengedOrSignedOut(fbRes.url, fbSample, fbRes.status);
+
+          if (fbRes.status === 301 || fbRes.status === 302 || fbRes.status === 404 || fbRes.status === 410) {
+            let survivingPid =
+              extractForwardedPersonPid({
+                requestedPid: pid,
+                forwardedIdHeader: fbRes.xEntityForwardedId,
+                locationHeader: fbRes.location,
+                responseUrl: fbRes.url,
+                payload: tryParseJsonBytes(fbBytes),
+              }) ?? primaryForwardedPid;
+            let platformData: unknown;
+            if (!survivingPid) {
+              const probed = await probePlatformRedirect();
+              survivingPid = probed.survivingPid;
+              platformData = probed.platformData;
+            }
+            if (survivingPid) {
+              try {
+                return await fetchServicePersonOnce(survivingPid);
+              } catch (retryErr: unknown) {
+                if (platformData !== undefined) {
+                  return attachPersonRedirectMetadata(
+                    normalizePersonResponse(platformData, survivingPid, env, 'browser'),
+                    pid
+                  );
+                }
+                throw retryErr;
+              }
+            }
+          }
+
+          const fbData = parseBrowserJsonResponse(fbRes, fbBytes, false);
+          return attachPersonRedirectMetadata(
+            normalizeServicePersonResponse(fbData, pid, env, 'browser'),
+            pid
+          );
+        }
+
+        if (
+          primaryRes.status === 301 ||
+          primaryRes.status === 302 ||
+          primaryRes.status === 404 ||
+          primaryRes.status === 410
+        ) {
+          let survivingPid = primaryForwardedPid;
+          let platformData: unknown;
+          if (!survivingPid) {
+            const probed = await probePlatformRedirect();
+            survivingPid = probed.survivingPid;
+            platformData = probed.platformData;
+          }
+          if (survivingPid) {
+            if (platformData !== undefined) {
+              try {
+                return await fetchServicePersonOnce(survivingPid);
+              } catch {
+                return attachPersonRedirectMetadata(
+                  normalizePersonResponse(platformData, survivingPid, env, 'browser'),
+                  pid
+                );
+              }
+            }
+            const retryResult = await fetchBrowserJsonWithServiceFallback(
+              handle,
+              {
+                primaryUrl: `${endpoints.webOrigin}/platform/tree/persons/${encodeURIComponent(survivingPid)}?relatives=true`,
+                primaryAccept: GEDCOMX_JSON_ACCEPT,
+                fallbackUrls: [
+                  `${endpoints.webOrigin}/service/tree/tree-data/v8/person/${encodeURIComponent(survivingPid)}/all`,
+                ],
+                webOrigin: endpoints.webOrigin,
+              },
+              timeoutMs,
+              retryOpts
+            );
+            const normalized =
+              retryResult.source === 'service'
+                ? normalizeServicePersonResponse(retryResult.data, survivingPid, env, 'browser')
+                : normalizePersonResponse(retryResult.data, survivingPid, env, 'browser');
+            return attachPersonRedirectMetadata(normalized, pid);
+          }
+        }
+
+        assertBrowserNotChallengedOrSignedOut(primaryRes.url, primarySample, primaryRes.status);
+        const primaryData = parseBrowserJsonResponse(primaryRes, primaryBytes, false);
+        return attachPersonRedirectMetadata(
+          normalizePersonResponse(primaryData, primaryForwardedPid ?? pid, env, 'browser'),
+          pid
         );
-        return result.source === 'service'
-          ? normalizeServicePersonResponse(result.data, pid, env, 'browser')
-          : normalizePersonResponse(result.data, pid, env, 'browser');
       });
     },
 
@@ -995,6 +1347,7 @@ export function createBrowserTransport(options: {
               `${endpoints.webOrigin}/service/tree/tree-data/v8/person/${encodedPid}/source-references`,
             ],
             allowNoContent: true,
+            webOrigin: endpoints.webOrigin,
           },
           timeoutMs,
           retryOpts
@@ -1023,6 +1376,7 @@ export function createBrowserTransport(options: {
             fallbackUrls: [
               `${endpoints.webOrigin}/service/tree/tree-data/v8/person/${encodedPid}/ancestry?${fallbackQs.toString()}`,
             ],
+            webOrigin: endpoints.webOrigin,
           },
           timeoutMs,
           retryOpts
@@ -1176,86 +1530,6 @@ export function createBrowserTransport(options: {
           dgsNumber: null,
           imageNumber: null,
         };
-      };
-
-      const fetchImageMetaJson = async (
-        handle: HeadedBrowserHandle,
-        url: string,
-        acceptHeader: string,
-        label: string
-      ): Promise<unknown> => {
-        const metaRes = await fetchInContextWithRateLimitRetry({
-          handle,
-          url,
-          acceptHeader,
-          timeoutMs,
-          retry: retryOpts,
-        });
-        const metaText = Buffer.from(metaRes.bodyBase64, 'base64').toString('utf8');
-        if (detectFamilySearchChallenge(metaText)) {
-          throw new FamilySearchError(
-            'ANTI_BOT_CHALLENGE',
-            `FamilySearch presented an anti-bot/WAF challenge while loading '${label}'. Complete it in your visible browser window before retrying.`,
-            { exitCode: 1, requiresInteractiveHuman: true, status: metaRes.status }
-          );
-        }
-        if (metaRes.status === 429) {
-          throw new FamilySearchError(
-            'RATE_LIMITED',
-            `FamilySearch rate limited image metadata request (HTTP 429) for ${metaRes.url} after ${FAMILYSEARCH_RATE_LIMIT_MAX_RETRIES + 1} attempts.`,
-            { exitCode: 1, requiresInteractiveHuman: false, status: 429 }
-          );
-        }
-        if (detectFamilySearchLoginRedirect(metaRes.url, metaText) || metaRes.status === 401) {
-          throw new FamilySearchError(
-            'SESSION_EXPIRED',
-            `FamilySearch browser session expired or unauthorized (HTTP ${metaRes.status}) for ${metaRes.url}.`,
-            {
-              exitCode: 1,
-              requiresInteractiveHuman: true,
-              status: metaRes.status,
-              actionRequired: INTERACTIVE_LOGIN_ACTION,
-            }
-          );
-        }
-        if (metaRes.status === 403) {
-          throw new FamilySearchError(
-            'IMAGE_RESTRICTED',
-            `Image '${label}' is restricted or partner-controlled (HTTP 403). Open it in an authorized browser session or affiliate library.`,
-            { exitCode: 1, requiresInteractiveHuman: false, status: 403 }
-          );
-        }
-        if (metaRes.status === 404) {
-          throw new FamilySearchError(
-            'NOT_FOUND',
-            `FamilySearch record image not found (HTTP 404): ${metaRes.url}`,
-            { exitCode: 1, requiresInteractiveHuman: false, status: 404 }
-          );
-        }
-        if (metaRes.status === 410) {
-          throw new FamilySearchError(
-            'NOT_FOUND',
-            `FamilySearch record image is retired or gone (HTTP 410): ${metaRes.url}`,
-            { exitCode: 1, requiresInteractiveHuman: false, status: 410 }
-          );
-        }
-        if (metaRes.status < 200 || metaRes.status >= 300) {
-          throw new FamilySearchError(
-            'TRANSPORT_ERROR',
-            `FamilySearch returned HTTP ${metaRes.status} for ${metaRes.url}.`,
-            { exitCode: 1, requiresInteractiveHuman: false, status: metaRes.status }
-          );
-        }
-        try {
-          return JSON.parse(metaText) as unknown;
-        } catch (err: unknown) {
-          const detail = err instanceof Error ? err.message : String(err);
-          throw new FamilySearchError(
-            'TRANSPORT_ERROR',
-            `Invalid JSON metadata from ${metaRes.url}: ${detail}`,
-            { exitCode: 1, requiresInteractiveHuman: false }
-          );
-        }
       };
 
       const fetchDasImageBytes = async (
@@ -1412,7 +1686,15 @@ export function createBrowserTransport(options: {
           });
         }
         const frameIdentity = extractDasFrameIdentityFromNode(nodeJson, fallbackIdentity);
-        return fetchDasImageBytes(handle, resolution.apid ?? dasId, dasId, label, ark, frameIdentity);
+        const resolvedDasArk = ark ?? extractDasNodeArk(nodeJson);
+        return fetchDasImageBytes(
+          handle,
+          resolution.apid ?? dasId,
+          dasId,
+          label,
+          resolvedDasArk,
+          frameIdentity
+        );
       };
 
       if (target.kind === 'artifact_url' && !isSameOrigin(target.url)) {
@@ -1600,10 +1882,11 @@ export function createBrowserTransport(options: {
           dgsNumber = parsedTarget.dgsNumber;
         } else {
           currentImageArk = parsedTarget.ark;
-          const imgMeta = await fetchJsonViaBrowser(
+          const imgMeta = await fetchImageMetaJson(
             handle,
             `${endpoints.webOrigin}/${parsedTarget.ark}`,
-            GEDCOMX_JSON_ACCEPT
+            GEDCOMX_JSON_ACCEPT,
+            parsedTarget.ark
           );
           const resolution = resolveRecordImageDownload(imgMeta, parsedTarget.ark);
           if (resolution.status === 'restricted') {
@@ -1624,10 +1907,11 @@ export function createBrowserTransport(options: {
               { exitCode: 1, requiresInteractiveHuman: false }
             );
           }
-          const parentsData = await fetchJsonViaBrowser(
+          const parentsData = await fetchImageMetaJson(
             handle,
             `${endpoints.webOrigin}/das/v2/${encodeURIComponent(nav.apid)}/parents`,
-            SERVICE_JSON_ACCEPT
+            SERVICE_JSON_ACCEPT,
+            parsedTarget.ark
           );
           const parentInfo = parseDasParentsResponse(parentsData);
           if (!parentInfo) {
@@ -1643,10 +1927,12 @@ export function createBrowserTransport(options: {
         }
 
         const encodedDgs = encodeURIComponent(`dgs:${dgsNumber}`);
-        const nodeData = await fetchJsonViaBrowser(
+        const dgsLabel = `dgs:${dgsNumber}`;
+        const nodeData = await fetchImageMetaJson(
           handle,
           `${endpoints.webOrigin}/das/v2/${encodedDgs}`,
-          SERVICE_JSON_ACCEPT
+          SERVICE_JSON_ACCEPT,
+          dgsLabel
         );
         const filmNode = parseDasFilmNodeResponse(nodeData, dgsNumber);
         const start =
@@ -1655,10 +1941,11 @@ export function createBrowserTransport(options: {
           currentImageNumber !== null && filmOptions.start === undefined
             ? Math.max(filmOptions.limit, 3)
             : filmOptions.limit;
-        const childrenData = await fetchJsonViaBrowser(
+        const childrenData = await fetchImageMetaJson(
           handle,
           `${endpoints.webOrigin}/das/v2/${encodedDgs}/children?pos=${start - 1}&count=${fetchCount}`,
-          SERVICE_JSON_ACCEPT
+          SERVICE_JSON_ACCEPT,
+          dgsLabel
         );
         const fetchedFrames = parseDasFilmChildrenResponse(childrenData, filmNode.dgs_number, env);
 

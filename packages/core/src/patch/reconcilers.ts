@@ -493,7 +493,7 @@ export function reconcileResidenceSpans(state: PatchWorkingState): void {
       continue;
     }
     const anchors = anchorsByPerson.get(pid);
-    if (anchors && anchors.length >= 2) {
+    if (anchors && anchors.length > 0) {
       const buf: ResidenceSpan[] = [];
       appendResidenceSpansForPerson(pid, anchors, pMap, pairCache, buf, 0);
       recomputedSpansByPerson.set(pid, buf);

@@ -1660,6 +1660,8 @@ describe('ops reports and treeHygiene (verify/report, sync/report, integrateBatc
       countsByType: {
         person: { local: 2, remote: 1, create: 1, update: 0, delete: 0, unchanged: 1, skippedLiving: 1 },
       },
+      skippedDeletes: 0,
+      skippedDeletesByType: {},
       totalPatches: 1,
       chunkSize: 50,
       plannedBatches: 1,
@@ -1720,6 +1722,14 @@ describe('ops reports and treeHygiene (verify/report, sync/report, integrateBatc
       },
     });
     expect(passLvTxt).toContain('Live verification [PASS]');
+
+    const skippedDelTxt = formatSyncReport({
+      ...dryReport,
+      skippedDeletes: 2,
+      skippedDeletesByType: { person: 2 },
+    });
+    expect(skippedDelTxt).toContain('skipped_deletes=2');
+    expect(skippedDelTxt).toContain('WARNING: Skipped 2 remote-only entity delete(s) (person=2)');
   });
 
   it('covers integrateBatch/report dryRun, drifted skips, receipts, and removed counts', () => {

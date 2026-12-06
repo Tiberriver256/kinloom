@@ -40,6 +40,8 @@ import {
   extractCollectionId,
   extractDasFrameIdentityFromName,
   extractDasFrameIdentityFromNode,
+  extractDasNodeArk,
+  extractForwardedPersonPid,
   extractMarcTitleAuthor,
   extractRecordFilmMetadata,
   extractRecordImageNavigation,
@@ -16098,5 +16100,752 @@ describe('Between-Wave Pass #16: colon dgs locators, bare 3:1/3:2 ARKs, local IN
     expect(FAMILYSEARCH_GUIDE.body).toContain('bare `3:1:...`');
     expect(FAMILYSEARCH_GUIDE.body).toContain('off by 1-2 frames');
     expect(FAMILYSEARCH_GUIDE.body).toContain('city-cataloged municipal holdings');
+  });
+});
+
+describe('Between-Wave Pass #17: film 403 IMAGE_RESTRICTED, merged-PID dossier redirect, cold tree-data 401 warmup, sources URL parity, and DAS ARK surfacing', () => {
+  it('classifies HTTP 403 on film/DAS endpoints as IMAGE_RESTRICTED (not SESSION_EXPIRED) while preserving 401 as SESSION_EXPIRED in both transports', async () => {
+    const tmpDir = makeTempDir('kinloom-fs-p17-film-403-');
+
+    const browserEnv: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_NO_BRIDGE: '1',
+      KINLOOM_FAMILYSEARCH_CDP_URL: 'http://127.0.0.1:9222',
+    };
+
+    const mkBrowserHandler = (responder: (url: string) => { status: number; ct: string; body: string }) =>
+      createFamilySearchCommand({
+        browserFactory: async () => ({
+          kind: 'cdp',
+          cdpUrl: 'http://127.0.0.1:9222',
+          async goto(url) {
+            return { url, html: '<html><body>Signed in</body></html>' };
+          },
+          async currentState() {
+            return {
+              url: 'https://www.familysearch.org/tree/overview',
+              html: '<html><body>Signed in</body></html>',
+            };
+          },
+          async fetchInContext(url) {
+            const r = responder(url);
+            return {
+              status: r.status,
+              url,
+              contentType: r.ct,
+              bodyBase64: Buffer.from(r.body).toString('base64'),
+            };
+          },
+          async close() {},
+        }),
+      });
+
+    // Browser: HTTP 403 on /das/v2/dgs:<DGS>/children -> IMAGE_RESTRICTED (requires_interactive_human: false)
+    const children403Handler = mkBrowserHandler((url) => {
+      if (url.endsWith('/das/v2/dgs%3A001122334')) {
+        return {
+          status: 200,
+          ct: 'application/json',
+          body: JSON.stringify({ name: '001122334', apid: 'TH-1-2-3-4', childCount: 50 }),
+        };
+      }
+      if (url.includes('/das/v2/dgs%3A001122334/children')) {
+        return { status: 403, ct: 'application/json', body: JSON.stringify({ error: 'Forbidden' }) };
+      }
+      return { status: 404, ct: 'application/json', body: '{}' };
+    });
+
+    const br403Cap = makeTestContext({ env: browserEnv });
+    const br403Res = await children403Handler(
+      ['film', '001122334', '--mode', 'browser', '--json'],
+      br403Cap.ctx
+    );
+    expect(br403Res.exitCode).toBe(1);
+    expect(JSON.parse(br403Cap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'IMAGE_RESTRICTED',
+      requires_interactive_human: false,
+    });
+
+    // Browser: HTTP 403 on /das/v2/dgs:<DGS> node -> IMAGE_RESTRICTED
+    const node403Handler = mkBrowserHandler(() => ({
+      status: 403,
+      ct: 'application/json',
+      body: JSON.stringify({ error: 'Restricted' }),
+    }));
+    const brNode403Cap = makeTestContext({ env: browserEnv });
+    const brNode403Res = await node403Handler(
+      ['film', '001122334', '--mode', 'browser', '--json'],
+      brNode403Cap.ctx
+    );
+    expect(brNode403Res.exitCode).toBe(1);
+    expect(JSON.parse(brNode403Cap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'IMAGE_RESTRICTED',
+      requires_interactive_human: false,
+    });
+
+    // Browser: HTTP 401 on /das/v2/dgs:<DGS> -> still SESSION_EXPIRED (requires_interactive_human: true)
+    const node401Handler = mkBrowserHandler(() => ({
+      status: 401,
+      ct: 'application/json',
+      body: JSON.stringify({ error: 'Unauthorized' }),
+    }));
+    const br401Cap = makeTestContext({ env: browserEnv });
+    const br401Res = await node401Handler(['film', '001122334', '--mode', 'browser', '--json'], br401Cap.ctx);
+    expect(br401Res.exitCode).toBe(1);
+    expect(JSON.parse(br401Cap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'SESSION_EXPIRED',
+      requires_interactive_human: true,
+    });
+
+    // OAuth: HTTP 403 on /das/v2/dgs:<DGS>/children -> IMAGE_RESTRICTED; HTTP 401 -> SESSION_EXPIRED
+    const oauthEnv: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'tok-p17-film',
+    };
+    const oa403Cap = makeTestContext({
+      env: oauthEnv,
+      fetchHandler: (url) => {
+        if (url.endsWith('/das/v2/dgs%3A001122334')) {
+          return new Response(JSON.stringify({ name: '001122334', apid: 'TH-1-2-3-4', childCount: 10 }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify({ error: 'Forbidden' }), {
+          status: 403,
+          headers: { 'content-type': 'application/json' },
+        });
+      },
+    });
+    const oa403Res = await runFamilySearchCommand(
+      ['film', '001122334', '--mode', 'oauth', '--json'],
+      oa403Cap.ctx
+    );
+    expect(oa403Res.exitCode).toBe(1);
+    expect(JSON.parse(oa403Cap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'IMAGE_RESTRICTED',
+      requires_interactive_human: false,
+    });
+
+    const oa401Cap = makeTestContext({
+      env: oauthEnv,
+      fetchHandler: () =>
+        new Response(JSON.stringify({ error: 'Unauthorized' }), {
+          status: 401,
+          headers: { 'content-type': 'application/json' },
+        }),
+    });
+    const oa401Res = await runFamilySearchCommand(
+      ['film', '001122334', '--mode', 'oauth', '--json'],
+      oa401Cap.ctx
+    );
+    expect(oa401Res.exitCode).toBe(1);
+    expect(JSON.parse(oa401Cap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'SESSION_EXPIRED',
+      requires_interactive_human: true,
+    });
+  });
+
+  it('resolves merged/forwarded FamilySearch Tree PIDs once in dossier/person and preserves genuine 404 as NOT_FOUND', async () => {
+    expect(
+      extractForwardedPersonPid({
+        requestedPid: 'AAAA-111',
+        forwardedIdHeader: 'BBBB-222',
+      })
+    ).toBe('BBBB-222');
+    expect(
+      extractForwardedPersonPid({
+        requestedPid: 'AAAA-111',
+        locationHeader: 'https://www.familysearch.org/platform/tree/persons/CCCC-333',
+      })
+    ).toBe('CCCC-333');
+    expect(
+      extractForwardedPersonPid({
+        requestedPid: 'AAAA-111',
+        payload: { persons: [{ id: 'DDDD-444' }] },
+      })
+    ).toBe('DDDD-444');
+    expect(
+      extractForwardedPersonPid({
+        requestedPid: 'AAAA-111',
+        payload: { persons: [{ id: 'AAAA-111' }, { id: 'SPSP-999' }] },
+      })
+    ).toBeNull();
+    expect(
+      extractForwardedPersonPid({
+        requestedPid: 'AAAA-111',
+        forwardedIdHeader: 'AAAA-111',
+      })
+    ).toBeNull();
+
+    const tmpDir = makeTempDir('kinloom-fs-p17-redirect-');
+    const browserEnv: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_NO_BRIDGE: '1',
+      KINLOOM_FAMILYSEARCH_CDP_URL: 'http://127.0.0.1:9222',
+    };
+
+    const seenBrowserUrls: string[] = [];
+    const mergedBrowserHandler = createFamilySearchCommand({
+      browserFactory: async () => ({
+        kind: 'cdp',
+        cdpUrl: 'http://127.0.0.1:9222',
+        async goto(url) {
+          return { url, html: '<html><body>Signed in</body></html>' };
+        },
+        async currentState() {
+          return {
+            url: 'https://www.familysearch.org/tree/overview',
+            html: '<html><body>Signed in</body></html>',
+          };
+        },
+        async fetchInContext(url) {
+          seenBrowserUrls.push(url);
+          if (url.endsWith('/platform/tree/persons/AAAA-111?relatives=true')) {
+            return {
+              status: 401,
+              url,
+              contentType: 'application/json',
+              bodyBase64: Buffer.from('{}').toString('base64'),
+            };
+          }
+          if (url.endsWith('/service/tree/tree-data/v8/person/AAAA-111/all')) {
+            return {
+              status: 404,
+              url,
+              contentType: 'application/json',
+              bodyBase64: Buffer.from('{}').toString('base64'),
+            };
+          }
+          if (url.endsWith('/platform/tree/persons/AAAA-111')) {
+            return {
+              status: 301,
+              url,
+              contentType: 'application/json',
+              bodyBase64: Buffer.from('{}').toString('base64'),
+              xEntityForwardedId: 'BBBB-222',
+              location: 'https://www.familysearch.org/platform/tree/persons/BBBB-222',
+            };
+          }
+          if (url.endsWith('/service/tree/tree-data/v8/person/BBBB-222/all')) {
+            return {
+              status: 200,
+              url,
+              contentType: 'application/json',
+              bodyBase64: Buffer.from(
+                JSON.stringify({
+                  id: 'BBBB-222',
+                  name: 'Arthur Alder',
+                  living: false,
+                  lifeSpan: '1870-1940',
+                })
+              ).toString('base64'),
+            };
+          }
+          if (url.endsWith('/platform/tree/persons/BBBB-222/sources')) {
+            return {
+              status: 200,
+              url,
+              contentType: 'application/x-gedcomx-v1+json',
+              bodyBase64: Buffer.from(
+                JSON.stringify({
+                  sourceDescriptions: [
+                    {
+                      id: 'SD-1',
+                      about: 'https://www.familysearch.org/ark:/61903/1:1:SYNTH-1001',
+                      titles: [{ value: '1900 Census' }],
+                    },
+                  ],
+                })
+              ).toString('base64'),
+            };
+          }
+          if (url.includes('/platform/tree/ancestry?person=BBBB-222')) {
+            return {
+              status: 200,
+              url,
+              contentType: 'application/x-gedcomx-v1+json',
+              bodyBase64: Buffer.from(
+                JSON.stringify({
+                  persons: [
+                    {
+                      id: 'BBBB-222',
+                      living: false,
+                      display: { name: 'Arthur Alder', ascendancyNumber: '1' },
+                    },
+                  ],
+                })
+              ).toString('base64'),
+            };
+          }
+          if (url.endsWith('/platform/tree/persons/BBBB-222/memories')) {
+            return { status: 204, url, contentType: 'application/json', bodyBase64: '' };
+          }
+          return {
+            status: 404,
+            url,
+            contentType: 'application/json',
+            bodyBase64: Buffer.from('{}').toString('base64'),
+          };
+        },
+        async close() {},
+      }),
+    });
+
+    const mergedCap = makeTestContext({ env: browserEnv });
+    const mergedRes = await mergedBrowserHandler(
+      ['dossier', 'AAAA-111', '--mode', 'browser', '--json'],
+      mergedCap.ctx
+    );
+    expect(mergedRes.exitCode, mergedCap.stderr.join('\n')).toBe(0);
+    const mergedJson = JSON.parse(mergedCap.stdout.join('\n')) as Record<string, unknown>;
+    expect(mergedJson).toMatchObject({
+      ok: true,
+      pid: 'BBBB-222',
+      requested_pid: 'AAAA-111',
+      redirected_from: 'AAAA-111',
+      person: { pid: 'BBBB-222', id: 'BBBB-222', name: 'Arthur Alder', redirected_from: 'AAAA-111' },
+      warnings: [],
+    });
+    expect(
+      seenBrowserUrls.filter((u) => u.endsWith('/service/tree/tree-data/v8/person/BBBB-222/all'))
+    ).toHaveLength(1);
+
+    const textCap = makeTestContext({ env: browserEnv });
+    const textRes = await mergedBrowserHandler(['dossier', 'AAAA-111', '--mode', 'browser'], textCap.ctx);
+    expect(textRes.exitCode).toBe(0);
+    expect(textCap.stdout.join('\n')).toContain(
+      'Dossier for BBBB-222 (redirected from AAAA-111): Arthur Alder'
+    );
+
+    // Genuine 404 on browser transport still returns NOT_FOUND
+    const missingBrowserHandler = createFamilySearchCommand({
+      browserFactory: async () => ({
+        kind: 'cdp',
+        cdpUrl: 'http://127.0.0.1:9222',
+        async goto(url) {
+          return { url, html: '<html><body>Signed in</body></html>' };
+        },
+        async currentState() {
+          return {
+            url: 'https://www.familysearch.org/tree/overview',
+            html: '<html><body>Signed in</body></html>',
+          };
+        },
+        async fetchInContext(url) {
+          if (url.includes('/platform/tree/persons/')) {
+            return {
+              status: 401,
+              url,
+              contentType: 'application/json',
+              bodyBase64: Buffer.from('{}').toString('base64'),
+            };
+          }
+          return {
+            status: 404,
+            url,
+            contentType: 'application/json',
+            bodyBase64: Buffer.from('{}').toString('base64'),
+          };
+        },
+        async close() {},
+      }),
+    });
+    const missingCap = makeTestContext({ env: browserEnv });
+    const missingRes = await missingBrowserHandler(
+      ['person', 'ZZZZ-404', '--mode', 'browser', '--json'],
+      missingCap.ctx
+    );
+    expect(missingRes.exitCode).toBe(1);
+    expect(JSON.parse(missingCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'NOT_FOUND',
+    });
+
+    // OAuth transport: 410 with X-Entity-Forwarded-Id resolves once; genuine 404 returns NOT_FOUND
+    const oauthEnv: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'tok-p17-redirect',
+    };
+    const oaRedirectCap = makeTestContext({
+      env: oauthEnv,
+      fetchHandler: (url) => {
+        if (url.endsWith('/platform/tree/persons/AAAA-111?relatives=true')) {
+          return new Response('{}', {
+            status: 410,
+            headers: { 'content-type': 'application/json', 'x-entity-forwarded-id': 'BBBB-222' },
+          });
+        }
+        if (url.endsWith('/platform/tree/persons/BBBB-222?relatives=true')) {
+          return new Response(
+            JSON.stringify({
+              persons: [
+                { id: 'BBBB-222', living: false, display: { name: 'Arthur Alder', lifespan: '1870-1940' } },
+              ],
+            }),
+            { status: 200, headers: { 'content-type': 'application/x-gedcomx-v1+json' } }
+          );
+        }
+        return new Response('{}', { status: 404, headers: { 'content-type': 'application/json' } });
+      },
+    });
+    const oaRedirectRes = await runFamilySearchCommand(
+      ['person', 'AAAA-111', '--mode', 'oauth', '--json'],
+      oaRedirectCap.ctx
+    );
+    expect(oaRedirectRes.exitCode, oaRedirectCap.stderr.join('\n')).toBe(0);
+    expect(JSON.parse(oaRedirectCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      pid: 'BBBB-222',
+      requested_pid: 'AAAA-111',
+      redirected_from: 'AAAA-111',
+    });
+
+    const oaMissingCap = makeTestContext({
+      env: oauthEnv,
+      fetchHandler: () =>
+        new Response('{}', { status: 404, headers: { 'content-type': 'application/json' } }),
+    });
+    const oaMissingRes = await runFamilySearchCommand(
+      ['person', 'ZZZZ-404', '--mode', 'oauth', '--json'],
+      oaMissingCap.ctx
+    );
+    expect(oaMissingRes.exitCode).toBe(1);
+    expect(JSON.parse(oaMissingCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'NOT_FOUND',
+    });
+  });
+
+  it('recovers from a single cold tree-data HTTP 401 via bounded current-user warmup and fails immediately on a genuinely expired session', async () => {
+    const tmpDir = makeTempDir('kinloom-fs-p17-warmup-');
+    const browserEnv: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_NO_BRIDGE: '1',
+      KINLOOM_FAMILYSEARCH_CDP_URL: 'http://127.0.0.1:9222',
+    };
+
+    let personTreeDataCalls = 0;
+    let probeCalls = 0;
+    const warmupHandler = createFamilySearchCommand({
+      browserFactory: async () => ({
+        kind: 'cdp',
+        cdpUrl: 'http://127.0.0.1:9222',
+        async goto(url) {
+          return { url, html: '<html><body>Signed in</body></html>' };
+        },
+        async currentState() {
+          return {
+            url: 'https://www.familysearch.org/tree/overview',
+            html: '<html><body>Signed in</body></html>',
+          };
+        },
+        async fetchInContext(url) {
+          if (url.includes('/platform/tree/persons/COLD-111')) {
+            return {
+              status: 401,
+              url,
+              contentType: 'application/json',
+              bodyBase64: Buffer.from('{}').toString('base64'),
+            };
+          }
+          if (url.endsWith('/service/tree/tree-data/current-user')) {
+            probeCalls += 1;
+            return {
+              status: 200,
+              url,
+              contentType: 'application/json',
+              bodyBase64: Buffer.from(JSON.stringify({ id: 'usr-1', contactName: 'steward' })).toString(
+                'base64'
+              ),
+            };
+          }
+          if (url.endsWith('/service/tree/tree-data/v8/person/COLD-111/all')) {
+            personTreeDataCalls += 1;
+            if (personTreeDataCalls === 1) {
+              return {
+                status: 401,
+                url,
+                contentType: 'application/json',
+                bodyBase64: Buffer.from('{}').toString('base64'),
+              };
+            }
+            return {
+              status: 200,
+              url,
+              contentType: 'application/json',
+              bodyBase64: Buffer.from(
+                JSON.stringify({ id: 'COLD-111', name: 'Sidney Jones', living: false })
+              ).toString('base64'),
+            };
+          }
+          return { status: 204, url, contentType: 'application/json', bodyBase64: '' };
+        },
+        async close() {},
+      }),
+    });
+
+    const warmCap = makeTestContext({ env: browserEnv });
+    const warmRes = await warmupHandler(['person', 'COLD-111', '--mode', 'browser', '--json'], warmCap.ctx);
+    expect(warmRes.exitCode, warmCap.stderr.join('\n')).toBe(0);
+    expect(JSON.parse(warmCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      pid: 'COLD-111',
+      name: 'Sidney Jones',
+    });
+    expect(probeCalls).toBe(1);
+    expect(personTreeDataCalls).toBe(2);
+
+    let expiredTreeDataCalls = 0;
+    let expiredProbeCalls = 0;
+    const expiredHandler = createFamilySearchCommand({
+      browserFactory: async () => ({
+        kind: 'cdp',
+        cdpUrl: 'http://127.0.0.1:9222',
+        async goto(url) {
+          return { url, html: '<html><body>Signed in</body></html>' };
+        },
+        async currentState() {
+          return {
+            url: 'https://www.familysearch.org/tree/overview',
+            html: '<html><body>Signed in</body></html>',
+          };
+        },
+        async fetchInContext(url) {
+          if (url.endsWith('/service/tree/tree-data/current-user')) {
+            expiredProbeCalls += 1;
+            return {
+              status: 401,
+              url,
+              contentType: 'application/json',
+              bodyBase64: Buffer.from('{}').toString('base64'),
+            };
+          }
+          if (url.endsWith('/service/tree/tree-data/v8/person/REAL-401/all')) {
+            expiredTreeDataCalls += 1;
+            return {
+              status: 401,
+              url,
+              contentType: 'application/json',
+              bodyBase64: Buffer.from('{}').toString('base64'),
+            };
+          }
+          return {
+            status: 401,
+            url,
+            contentType: 'application/json',
+            bodyBase64: Buffer.from('{}').toString('base64'),
+          };
+        },
+        async close() {},
+      }),
+    });
+
+    const expiredCap = makeTestContext({ env: browserEnv });
+    const expiredRes = await expiredHandler(
+      ['person', 'REAL-401', '--mode', 'browser', '--json'],
+      expiredCap.ctx
+    );
+    expect(expiredRes.exitCode).toBe(1);
+    expect(JSON.parse(expiredCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'SESSION_EXPIRED',
+      requires_interactive_human: true,
+    });
+    expect(expiredProbeCalls).toBe(1);
+    expect(expiredTreeDataCalls).toBe(1);
+  });
+
+  it('extracts canonical source URLs consistently across links, resource, identifiers, nested sourceDescription, and citation text, and surfaces DAS frame ARKs', async () => {
+    const gedcomRes = normalizeSourcesResponse(
+      {
+        persons: [
+          {
+            id: 'AAAA-111',
+            sources: [
+              {
+                descriptionId: 'SD-REF-LINK',
+                links: { record: { href: 'https://www.familysearch.org/ark:/61903/1:1:REFL-1001' } },
+                attribution: { modified: 1700000000000 },
+              },
+            ],
+          },
+        ],
+        sourceDescriptions: [
+          {
+            id: 'SD-REF-LINK',
+            titles: [{ value: 'Source Linked Via Ref' }],
+            links: {
+              description: { href: 'https://api.familysearch.org/platform/sources/descriptions/SD-REF-LINK' },
+            },
+          },
+          {
+            id: 'SD-IDENT',
+            titles: [{ value: 'Source Via Persistent Identifier' }],
+            identifiers: {
+              'http://gedcomx.org/Persistent': ['https://www.familysearch.org/ark:/61903/1:1:IDEN-2002'],
+            },
+          },
+          {
+            id: 'SD-RESOURCE',
+            titles: [{ value: 'Source Via Resource Field' }],
+            resource: 'https://www.familysearch.org/ark:/61903/1:1:RSRC-3003',
+          },
+          {
+            id: 'SD-CIT-URL',
+            titles: [{ value: 'Source Via Citation URL' }],
+            citations: [
+              {
+                value:
+                  '"United States Census, 1910", FamilySearch (https://www.familysearch.org/ark:/61903/1:1:CITE-4004 : Tue Oct 07 2025).',
+              },
+            ],
+          },
+          {
+            id: 'SD-UNLOCATED',
+            titles: [{ value: 'Unlocated Oral Note' }],
+            links: {
+              description: {
+                href: 'https://api.familysearch.org/platform/sources/descriptions/SD-UNLOCATED',
+              },
+            },
+          },
+        ],
+      },
+      'AAAA-111',
+      20,
+      'production',
+      'oauth'
+    );
+
+    expect(gedcomRes.sources.map((s) => [s.id, s.url, s.ark])).toEqual([
+      ['SD-REF-LINK', 'https://www.familysearch.org/ark:/61903/1:1:REFL-1001', 'ark:/61903/1:1:REFL-1001'],
+      ['SD-IDENT', 'https://www.familysearch.org/ark:/61903/1:1:IDEN-2002', 'ark:/61903/1:1:IDEN-2002'],
+      ['SD-RESOURCE', 'https://www.familysearch.org/ark:/61903/1:1:RSRC-3003', 'ark:/61903/1:1:RSRC-3003'],
+      ['SD-CIT-URL', 'https://www.familysearch.org/ark:/61903/1:1:CITE-4004', 'ark:/61903/1:1:CITE-4004'],
+      ['SD-UNLOCATED', null, null],
+    ]);
+    expect(gedcomRes.sources[0]?.modified).toBe(new Date(1700000000000).toISOString());
+
+    const serviceRes = normalizeServiceSourcesResponse(
+      {
+        sourceReferences: [
+          {
+            id: 'SVC-NESTED',
+            sourceDescription: {
+              about: 'https://www.familysearch.org/ark:/61903/1:1:NEST-5005',
+              titles: [{ value: 'Nested Source Description' }],
+              citations: [{ value: 'County Marriage Book 3' }],
+              notes: [{ text: 'Verified copy' }],
+            },
+          },
+          {
+            id: 'SVC-LINK',
+            title: 'Service Source Link',
+            links: { record: { href: 'https://www.familysearch.org/ark:/61903/1:1:SVCL-6006' } },
+          },
+        ],
+      },
+      'AAAA-111',
+      20,
+      'production',
+      'browser'
+    );
+    expect(serviceRes.sources.map((s) => [s.id, s.title, s.url, s.ark])).toEqual([
+      [
+        'SVC-NESTED',
+        'Nested Source Description',
+        'https://www.familysearch.org/ark:/61903/1:1:NEST-5005',
+        'ark:/61903/1:1:NEST-5005',
+      ],
+      [
+        'SVC-LINK',
+        'Service Source Link',
+        'https://www.familysearch.org/ark:/61903/1:1:SVCL-6006',
+        'ark:/61903/1:1:SVCL-6006',
+      ],
+    ]);
+
+    expect(
+      extractDasNodeArk({
+        links: { image: { href: 'https://www.familysearch.org/ark:/61903/3:1:33SQ-DAS-777' } },
+      })
+    ).toBe('ark:/61903/3:1:33SQ-DAS-777');
+    const dasFrames = parseDasFilmChildrenResponse(
+      {
+        children: [
+          {
+            apid: 'TH-1-2-3-7',
+            name: '001122334_00007',
+            order: 7,
+            ark: 'ark:/61903/3:1:33SQ-DAS-777',
+          },
+          {
+            apid: 'TH-1-2-3-8',
+            name: '001122334_00008',
+            order: 8,
+          },
+        ],
+      },
+      '001122334',
+      'production'
+    );
+    expect(dasFrames[0]).toMatchObject({
+      ark: 'ark:/61903/3:1:33SQ-DAS-777',
+      viewer_url: 'https://www.familysearch.org/ark:/61903/3:1:33SQ-DAS-777',
+    });
+    expect(dasFrames[1]).toMatchObject({
+      ark: null,
+      viewer_url: 'https://www.familysearch.org/en/records/images/search-results?imageGroupNumbers=001122334',
+    });
+
+    // OAuth download dgs:<DGS>:<FRAME> surfaces ark when DAS node exposes one
+    const tmpDir = makeTempDir('kinloom-fs-p17-das-ark-');
+    const outPath = path.join(tmpDir, 'frame7.jpg');
+    const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9]);
+    const dlCap = makeTestContext({
+      env: {
+        KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+        KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'tok-p17-das',
+      },
+      fetchHandler: (url) => {
+        if (url.endsWith('/das/v2/dgs%3A001122334.001122334_00007')) {
+          return new Response(
+            JSON.stringify({
+              apid: 'TH-1-2-3-7',
+              name: '001122334_00007',
+              order: 7,
+              ark: 'ark:/61903/3:1:33SQ-DAS-777',
+              links: {
+                'image-stream-image-dist': {
+                  href: 'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/TH-1-2-3-7/dist.jpg',
+                },
+              },
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        if (url.includes('/TH-1-2-3-7/dist.jpg')) {
+          return new Response(jpegBytes, { status: 200, headers: { 'content-type': 'image/jpeg' } });
+        }
+        return new Response('Not Found', { status: 404 });
+      },
+    });
+    const dlRes = await runFamilySearchCommand(
+      ['download', 'dgs:001122334:7', '--out', outPath, '--mode', 'oauth', '--json'],
+      dlCap.ctx
+    );
+    expect(dlRes.exitCode, dlCap.stderr.join('\n')).toBe(0);
+    expect(JSON.parse(dlCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      ark: 'ark:/61903/3:1:33SQ-DAS-777',
+      dgs_number: '001122334',
+      image_number: 7,
+    });
   });
 });

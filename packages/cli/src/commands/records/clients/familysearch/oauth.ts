@@ -26,6 +26,8 @@ import {
   extractArtifactUrlFromMemoryPayload,
   extractDasFrameIdentityFromName,
   extractDasFrameIdentityFromNode,
+  extractDasNodeArk,
+  extractForwardedPersonPid,
   extractRecordImageNavigation,
   FAMILYSEARCH_RATE_LIMIT_MAX_RETRIES,
   normalizeAncestryResponse,
@@ -61,6 +63,7 @@ import {
   type FsCatalogDetailResult,
   type FsCatalogParams,
   type FsCatalogResult,
+  type FsPersonResult,
   type FsSearchParams,
   type OAuthCallbackResult,
   type StoredOAuthSession,
@@ -487,6 +490,7 @@ async function performFamilySearchHttp(options: {
   readonly accessToken?: string | undefined;
   readonly ctx: RecordCommandContext;
   readonly allowNoContent?: boolean | undefined;
+  readonly allowRedirectOrNotFound?: boolean | undefined;
   readonly binary?: boolean | undefined;
   readonly treatForbiddenAsImageRestricted?: boolean | undefined;
   readonly random?: (() => number) | undefined;
@@ -495,6 +499,7 @@ async function performFamilySearchHttp(options: {
   readonly url: string;
   readonly contentType: string;
   readonly bytes: Buffer;
+  readonly headers: Headers;
 }> {
   assertAllowedFamilySearchUrl(options.url);
   const headers: Record<string, string> = { Accept: options.accept };
@@ -599,7 +604,26 @@ async function performFamilySearchHttp(options: {
       contentType,
       bytes: response.bytes,
     });
-    return { status: response.status, url: response.url, contentType, bytes: response.bytes };
+    return {
+      status: response.status,
+      url: response.url,
+      contentType,
+      bytes: response.bytes,
+      headers: response.headers,
+    };
+  }
+
+  if (
+    options.allowRedirectOrNotFound &&
+    (response.status === 301 || response.status === 302 || response.status === 404 || response.status === 410)
+  ) {
+    return {
+      status: response.status,
+      url: response.url,
+      contentType,
+      bytes: response.bytes,
+      headers: response.headers,
+    };
   }
 
   if (response.status === 404) {
@@ -622,7 +646,13 @@ async function performFamilySearchHttp(options: {
   }
 
   if (response.status === 204 && options.allowNoContent) {
-    return { status: 204, url: response.url, contentType, bytes: Buffer.alloc(0) };
+    return {
+      status: 204,
+      url: response.url,
+      contentType,
+      bytes: Buffer.alloc(0),
+      headers: response.headers,
+    };
   }
 
   if (response.status < 200 || response.status >= 300) {
@@ -633,7 +663,13 @@ async function performFamilySearchHttp(options: {
     );
   }
 
-  return { status: response.status, url: response.url, contentType, bytes: response.bytes };
+  return {
+    status: response.status,
+    url: response.url,
+    contentType,
+    bytes: response.bytes,
+    headers: response.headers,
+  };
 }
 
 async function fetchFamilySearchJson(options: {
@@ -764,14 +800,108 @@ export function createOAuthTransport(options: {
 
     async getPerson(rawPid: string) {
       const pid = validatePid(rawPid);
-      const data = await fetchFamilySearchJson({
-        url: `${endpoints.apiOrigin}/platform/tree/persons/${encodeURIComponent(pid)}?relatives=true`,
+      const encodedPid = encodeURIComponent(pid);
+      const attachRedirect = (person: FsPersonResult): FsPersonResult =>
+        person.pid === pid ? person : { ...person, requested_pid: pid, redirected_from: pid };
+      const tryParseJson = (bytes: Buffer): unknown => {
+        if (bytes.length === 0 || looksLikeHtmlErrorPage(bytes)) {
+          return undefined;
+        }
+        try {
+          return JSON.parse(bytes.toString('utf8')) as unknown;
+        } catch {
+          return undefined;
+        }
+      };
+
+      const res = await performFamilySearchHttp({
+        url: `${endpoints.apiOrigin}/platform/tree/persons/${encodedPid}?relatives=true`,
         accept: GEDCOMX_JSON_ACCEPT,
         accessToken,
         ctx,
+        allowRedirectOrNotFound: true,
         random,
       });
-      return normalizePersonResponse(data, pid, env, 'oauth');
+
+      if (res.status === 301 || res.status === 302 || res.status === 404 || res.status === 410) {
+        let survivingPid = extractForwardedPersonPid({
+          requestedPid: pid,
+          forwardedIdHeader: res.headers.get('x-entity-forwarded-id'),
+          locationHeader: res.headers.get('location'),
+          responseUrl: res.url,
+          payload: tryParseJson(res.bytes),
+        });
+        if (!survivingPid) {
+          const probeRes = await performFamilySearchHttp({
+            url: `${endpoints.apiOrigin}/platform/tree/persons/${encodedPid}`,
+            accept: GEDCOMX_JSON_ACCEPT,
+            accessToken,
+            ctx,
+            allowRedirectOrNotFound: true,
+            random,
+          });
+          survivingPid = extractForwardedPersonPid({
+            requestedPid: pid,
+            forwardedIdHeader: probeRes.headers.get('x-entity-forwarded-id'),
+            locationHeader: probeRes.headers.get('location'),
+            responseUrl: probeRes.url,
+            payload: tryParseJson(probeRes.bytes),
+          });
+        }
+        if (survivingPid) {
+          const retryData = await fetchFamilySearchJson({
+            url: `${endpoints.apiOrigin}/platform/tree/persons/${encodeURIComponent(survivingPid)}?relatives=true`,
+            accept: GEDCOMX_JSON_ACCEPT,
+            accessToken,
+            ctx,
+            random,
+          });
+          return attachRedirect(normalizePersonResponse(retryData, survivingPid, env, 'oauth'));
+        }
+        if (res.status === 404 || res.status === 410) {
+          throw new FamilySearchError(
+            'NOT_FOUND',
+            res.status === 410
+              ? `FamilySearch resource is retired or gone (HTTP 410): ${res.url}`
+              : `FamilySearch resource not found (HTTP 404): ${res.url}`,
+            { exitCode: 1, requiresInteractiveHuman: false, status: res.status }
+          );
+        }
+        throw new FamilySearchError(
+          'TRANSPORT_ERROR',
+          `FamilySearch API returned HTTP ${res.status} for ${res.url}.`,
+          { exitCode: 1, requiresInteractiveHuman: false, status: res.status }
+        );
+      }
+
+      if (res.status === 204 || res.bytes.length === 0) {
+        return attachRedirect(normalizePersonResponse({}, pid, env, 'oauth'));
+      }
+      if (looksLikeHtmlErrorPage(res.bytes)) {
+        throw new FamilySearchError(
+          'TRANSPORT_ERROR',
+          `Expected JSON from ${res.url}, but received an HTML page (HTTP ${res.status}).`,
+          { exitCode: 1, requiresInteractiveHuman: false, status: res.status }
+        );
+      }
+      let data: unknown;
+      try {
+        data = JSON.parse(res.bytes.toString('utf8')) as unknown;
+      } catch (err: unknown) {
+        const detail = err instanceof Error ? err.message : String(err);
+        throw new FamilySearchError('TRANSPORT_ERROR', `Invalid JSON from ${res.url}: ${detail}`, {
+          exitCode: 1,
+          requiresInteractiveHuman: false,
+        });
+      }
+      const forwardedPid = extractForwardedPersonPid({
+        requestedPid: pid,
+        forwardedIdHeader: res.headers.get('x-entity-forwarded-id'),
+        locationHeader: res.headers.get('location'),
+        responseUrl: res.url,
+        payload: data,
+      });
+      return attachRedirect(normalizePersonResponse(data, forwardedPid ?? pid, env, 'oauth'));
     },
 
     async getSources(rawPid: string, limit: number) {
@@ -940,7 +1070,8 @@ export function createOAuthTransport(options: {
           });
         }
         const frameIdentity = extractDasFrameIdentityFromNode(nodeMeta, fallbackIdentity);
-        return downloadResolvedDistUrl(resolution.distUrl, ark, frameIdentity);
+        const resolvedDasArk = ark ?? extractDasNodeArk(nodeMeta);
+        return downloadResolvedDistUrl(resolution.distUrl, resolvedDasArk, frameIdentity);
       };
 
       if (target.kind === 'das_frame_locator') {

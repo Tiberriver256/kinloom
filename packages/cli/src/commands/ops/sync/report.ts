@@ -30,12 +30,28 @@ export function formatSyncReport(report: Omit<SyncCommandResult, 'rendered'>): s
     if (c.skippedLiving > 0) {
       parts.push(`skipped_living=${c.skippedLiving}`);
     }
+    const skippedDel = report.skippedDeletesByType[type] ?? 0;
+    if (skippedDel > 0) {
+      parts.push(`skipped_deletes=${skippedDel}`);
+    }
     lines.push(`  - ${type}: ${parts.join(', ')}`);
   }
 
   lines.push(
     `Planned patches: ${report.totalPatches} (chunk_size=${report.chunkSize}, planned_batches=${report.plannedBatches})`
   );
+
+  if (report.skippedDeletes > 0) {
+    const breakdown = SYNC_DEPENDENCY_ORDER.map((type) => {
+      const count = report.skippedDeletesByType[type] ?? 0;
+      return count > 0 ? `${type}=${count}` : null;
+    })
+      .filter((entry): entry is string => entry !== null)
+      .join(', ');
+    lines.push(
+      `WARNING: Skipped ${report.skippedDeletes} remote-only entity delete(s)${breakdown ? ` (${breakdown})` : ''} because --allow-deletes was not set. Re-run with --allow-deletes or --delete <type>:<id> to remove stale rows from live D1.`
+    );
+  }
 
   if (report.changedSamples.length > 0) {
     lines.push('Sample planned changes:');

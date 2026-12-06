@@ -1595,19 +1595,29 @@ export async function runDossierSubcommand(
     }
   };
 
-  const { person, sources, ancestry, memories } = await withTransportSession(transport, async () => {
-    const personRes: FsPersonResult | null = await fetchSection('person', () => transport.getPerson(pid));
-    const sourcesRes: FsSourcesResult | null = await fetchSection('sources', () =>
-      transport.getSources(pid, sourceLimit)
-    );
-    const ancestryRes: FsAncestryResult | null = await fetchSection('ancestry', () =>
-      transport.getAncestry(pid, generations)
-    );
-    const memoriesRes: FsMemoriesResult | null = await fetchSection('memories', () =>
-      transport.getMemories(pid, 'all', memoryLimit)
-    );
-    return { person: personRes, sources: sourcesRes, ancestry: ancestryRes, memories: memoriesRes };
-  });
+  const { person, sources, ancestry, memories, effectivePid } = await withTransportSession(
+    transport,
+    async () => {
+      const personRes: FsPersonResult | null = await fetchSection('person', () => transport.getPerson(pid));
+      const resolvedPid = personRes?.pid && personRes.pid !== pid ? personRes.pid : pid;
+      const sourcesRes: FsSourcesResult | null = await fetchSection('sources', () =>
+        transport.getSources(resolvedPid, sourceLimit)
+      );
+      const ancestryRes: FsAncestryResult | null = await fetchSection('ancestry', () =>
+        transport.getAncestry(resolvedPid, generations)
+      );
+      const memoriesRes: FsMemoriesResult | null = await fetchSection('memories', () =>
+        transport.getMemories(resolvedPid, 'all', memoryLimit)
+      );
+      return {
+        person: personRes,
+        sources: sourcesRes,
+        ancestry: ancestryRes,
+        memories: memoriesRes,
+        effectivePid: resolvedPid,
+      };
+    }
+  );
 
   if (person === null && sources === null && ancestry === null && memories === null && firstNonFatalError) {
     throw firstNonFatalError;
@@ -1622,10 +1632,12 @@ export async function runDossierSubcommand(
   });
 
   const sourceMemoryIds = computeDossierSourceMemoryIds(sources, memories);
+  const redirected = effectivePid !== pid;
 
   const result: FsDossierResult = {
     ok: true,
-    pid,
+    pid: effectivePid,
+    ...(redirected ? { requested_pid: pid, redirected_from: pid } : {}),
     living,
     living_warning: livingWarning,
     privacy_warning: privacyWarning,
@@ -1645,7 +1657,8 @@ export async function runDossierSubcommand(
   const headerName = person
     ? `${person.name}${person.lifespan ? ` (${person.lifespan})` : ''}`
     : 'unavailable';
-  const lines: string[] = [`Dossier for ${pid}: ${headerName}`];
+  const redirectNote = redirected ? ` (redirected from ${pid})` : '';
+  const lines: string[] = [`Dossier for ${effectivePid}${redirectNote}: ${headerName}`];
   if (livingWarning) {
     lines.push(`WARNING: ${livingWarning}`);
   } else if (privacyWarning) {
@@ -1715,6 +1728,7 @@ export async function runPersonSubcommand(
 
   const lines: string[] = [
     `${result.name} [${result.pid}]${result.lifespan ? ` (${result.lifespan})` : ''}`,
+    ...(result.redirected_from ? [`Redirected from: ${result.redirected_from}`] : []),
     `Living: ${result.living ? 'yes' : 'no'}`,
   ];
   if (result.living_warning) {

@@ -267,6 +267,11 @@ export function computeSyncPlan(params: {
   const countsByType: Partial<Record<EntityType, SyncTypeCounts>> = {};
   const changedSamples: SyncChangedSample[] = [];
   const plannedDeleteKeys = new Set<string>();
+  const explicitDeleteKeys = new Set<string>(
+    params.explicitDeletes.map((target) => `${target.entity_type}:${target.entity_id}`)
+  );
+  let skippedDeletes = 0;
+  const skippedDeletesByType: Partial<Record<EntityType, number>> = {};
 
   for (const entityType of params.selectedTypes) {
     const localEntries = params.localByType[entityType] ?? [];
@@ -357,6 +362,21 @@ export function computeSyncPlan(params: {
           });
         }
       }
+    } else {
+      let skippedDeleteCount = 0;
+      for (const remoteId of remoteMap.keys()) {
+        if (localIds.has(remoteId)) {
+          continue;
+        }
+        if (explicitDeleteKeys.has(`${entityType}:${remoteId}`)) {
+          continue;
+        }
+        skippedDeleteCount += 1;
+      }
+      if (skippedDeleteCount > 0) {
+        skippedDeletes += skippedDeleteCount;
+        skippedDeletesByType[entityType] = skippedDeleteCount;
+      }
     }
 
     countsByType[entityType] = {
@@ -410,5 +430,5 @@ export function computeSyncPlan(params: {
     }
   }
 
-  return { patches, countsByType, changedSamples };
+  return { patches, countsByType, changedSamples, skippedDeletes, skippedDeletesByType };
 }

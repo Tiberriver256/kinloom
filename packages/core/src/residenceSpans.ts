@@ -1,4 +1,4 @@
-import { edtfYear, haversineMiles } from './edtf.js';
+import { edtfYear, haversineMiles, parseEdtfInterval } from './edtf.js';
 import { fastLocaleCompare } from './fastCompare.js';
 import type { ArchiveEvent, ConfidenceTier, Place, RawPerson, ResidenceSpan } from './schemas/entities.js';
 
@@ -155,6 +155,39 @@ function formatSpanId(seq: number): string {
   return `span_${seq}`;
 }
 
+interface ClosedMultiYearInterval {
+  readonly startYear: number;
+  readonly endYear: number;
+}
+
+function parseClosedMultiYearInterval(edtf: string): ClosedMultiYearInterval | null {
+  if (!edtf.includes('/')) {
+    return null;
+  }
+  const parsed = parseEdtfInterval(edtf);
+  if (!parsed || !Number.isFinite(parsed.startMs) || !Number.isFinite(parsed.endMs)) {
+    return null;
+  }
+  const startYear = new Date(parsed.startMs).getUTCFullYear();
+  const endYear = new Date(parsed.endMs).getUTCFullYear();
+  if (endYear <= startYear) {
+    return null;
+  }
+  return { startYear, endYear };
+}
+
+function anchorStartYear(anchor: ResidenceAnchor): number | null {
+  return anchor.year !== undefined ? anchor.year : edtfYear(anchor.edtf_date);
+}
+
+function anchorEndYear(anchor: ResidenceAnchor): number | null {
+  const closed = parseClosedMultiYearInterval(anchor.edtf_date);
+  if (closed) {
+    return closed.endYear;
+  }
+  return anchor.year !== undefined ? anchor.year : edtfYear(anchor.edtf_date);
+}
+
 export function appendResidenceSpansForPerson(
   personId: string,
   anchors: readonly ResidenceAnchor[],
@@ -163,12 +196,81 @@ export function appendResidenceSpansForPerson(
   out: ResidenceSpan[],
   startOffset: number
 ): void {
-  const [firstAnchor, secondAnchor] = anchors;
-  if (!firstAnchor || !secondAnchor) {
+  const firstAnchor = anchors[0];
+  if (!firstAnchor) {
     return;
   }
+
+  const personStartIdx = out.length;
+
+  const pushOrCoalesceSpan = (
+    placeId: string,
+    timeMin: number,
+    timeMax: number,
+    startYear: number | null,
+    endYear: number | null,
+    tier: ConfidenceTier,
+    fromEventId: string,
+    toEventId: string
+  ): void => {
+    const prev = out.length > personStartIdx ? out[out.length - 1] : undefined;
+    if (prev && prev.place_id === placeId) {
+      const sameYearWindow =
+        prev.start_year !== null &&
+        prev.end_year !== null &&
+        prev.start_year === startYear &&
+        prev.end_year === endYear;
+      const overlappingSameTier = prev.confidence_tier === tier && timeMin <= prev.time_max;
+      if (sameYearWindow || overlappingSameTier) {
+        if (timeMin < prev.time_min) {
+          prev.time_min = timeMin;
+        }
+        if (timeMax > prev.time_max) {
+          prev.time_max = timeMax;
+        }
+        prev.start_year = minNullableYear(prev.start_year, startYear);
+        prev.end_year = maxNullableYear(prev.end_year, endYear);
+        prev.confidence_tier = higherConfidenceTier(prev.confidence_tier, tier);
+        prev.to_event_id = toEventId;
+        return;
+      }
+    }
+
+    const seq = startOffset + (out.length - personStartIdx) + 1;
+    out.push({
+      id: formatSpanId(seq),
+      person_id: personId,
+      place_id: placeId,
+      time_min: timeMin,
+      time_max: timeMax,
+      start_year: startYear,
+      end_year: endYear,
+      confidence_tier: tier,
+      from_event_id: fromEventId,
+      to_event_id: toEventId,
+    });
+  };
+
+  if (anchors.length === 1) {
+    const closed = parseClosedMultiYearInterval(firstAnchor.edtf_date);
+    if (closed) {
+      pushOrCoalesceSpan(
+        firstAnchor.place_id,
+        firstAnchor.time_min,
+        Math.max(firstAnchor.time_min, firstAnchor.time_max),
+        closed.startYear,
+        closed.endYear,
+        'Confirmed',
+        firstAnchor.id,
+        firstAnchor.id
+      );
+    }
+    return;
+  }
+
+  const secondAnchor = anchors[1];
   let sorted: readonly ResidenceAnchor[];
-  if (anchors.length === 2) {
+  if (anchors.length === 2 && secondAnchor) {
     sorted = compareResidenceAnchors(firstAnchor, secondAnchor) <= 0 ? anchors : [secondAnchor, firstAnchor];
   } else {
     let alreadySorted = true;
@@ -187,63 +289,50 @@ export function appendResidenceSpansForPerson(
     sorted = alreadySorted ? anchors : anchors.toSorted(compareResidenceAnchors);
   }
 
-  const personStartIdx = out.length;
-  let prevAnchor: ResidenceAnchor | undefined;
+  const pairTiers = new Array<ConfidenceTier | null>(sorted.length - 1);
+  for (let i = 0; i < sorted.length - 1; i += 1) {
+    const a = sorted[i];
+    const b = sorted[i + 1];
+    if (a && b && isWithin15MilesCached(placesById, pairCache, a.place_id, b.place_id)) {
+      pairTiers[i] = spanTier(b.time_min - a.time_max);
+    } else {
+      pairTiers[i] = null;
+    }
+  }
 
-  for (const b of sorted) {
-    const a = prevAnchor;
-    prevAnchor = b;
-    if (!a) {
+  for (let i = 0; i < sorted.length; i += 1) {
+    const cur = sorted[i];
+    if (!cur) {
       continue;
     }
-    if (!isWithin15MilesCached(placesById, pairCache, a.place_id, b.place_id)) {
-      continue;
-    }
-    const tier = spanTier(b.time_min - a.time_max);
-    if (!tier) {
+    const prevTier = i > 0 ? (pairTiers[i - 1] ?? null) : null;
+    if (prevTier !== null) {
+      const a = sorted[i - 1];
+      if (a) {
+        const startYear = anchorStartYear(a);
+        const endYear = maxNullableYear(anchorEndYear(a), anchorEndYear(cur));
+        const nextTimeMax = Math.max(a.time_max, cur.time_max);
+        pushOrCoalesceSpan(a.place_id, a.time_min, nextTimeMax, startYear, endYear, prevTier, a.id, cur.id);
+      }
       continue;
     }
 
-    const startYear = a.year !== undefined ? a.year : edtfYear(a.edtf_date);
-    const endYear = b.year !== undefined ? b.year : edtfYear(b.edtf_date);
-    const nextTimeMax = Math.max(a.time_max, b.time_max);
-
-    const prev = out.length > personStartIdx ? out[out.length - 1] : undefined;
-    if (prev && prev.place_id === a.place_id) {
-      const sameYearWindow =
-        prev.start_year !== null &&
-        prev.end_year !== null &&
-        prev.start_year === startYear &&
-        prev.end_year === endYear;
-      const overlappingSameTier = prev.confidence_tier === tier && a.time_min <= prev.time_max;
-      if (sameYearWindow || overlappingSameTier) {
-        if (a.time_min < prev.time_min) {
-          prev.time_min = a.time_min;
-        }
-        if (nextTimeMax > prev.time_max) {
-          prev.time_max = nextTimeMax;
-        }
-        prev.start_year = minNullableYear(prev.start_year, startYear);
-        prev.end_year = maxNullableYear(prev.end_year, endYear);
-        prev.confidence_tier = higherConfidenceTier(prev.confidence_tier, tier);
-        prev.to_event_id = b.id;
-        continue;
+    const nextTier = i < pairTiers.length ? (pairTiers[i] ?? null) : null;
+    if (nextTier === null) {
+      const closed = parseClosedMultiYearInterval(cur.edtf_date);
+      if (closed) {
+        pushOrCoalesceSpan(
+          cur.place_id,
+          cur.time_min,
+          Math.max(cur.time_min, cur.time_max),
+          closed.startYear,
+          closed.endYear,
+          'Confirmed',
+          cur.id,
+          cur.id
+        );
       }
     }
-
-    const seq = startOffset + (out.length - personStartIdx) + 1;
-    out.push({
-      id: formatSpanId(seq),
-      person_id: personId,
-      place_id: a.place_id,
-      time_min: a.time_min,
-      time_max: nextTimeMax,
-      start_year: startYear,
-      end_year: endYear,
-      confidence_tier: tier,
-      from_event_id: a.id,
-      to_event_id: b.id,
-    });
   }
 }
 
@@ -256,7 +345,7 @@ export function deriveResidenceSpansForPerson(
   placesById: ReadonlyMap<string, Place>,
   startIndex = 0
 ): ResidenceSpan[] {
-  if (anchors.length < 2) {
+  if (anchors.length === 0) {
     return [];
   }
   const out: ResidenceSpan[] = [];
@@ -321,7 +410,7 @@ export function deriveResidenceSpans(
   const spans: ResidenceSpan[] = [];
   people.forEach((person, i) => {
     const anchors = anchorsByPersonIdx[i];
-    if (!anchors || anchors.length < 2) {
+    if (!anchors || anchors.length === 0) {
       return;
     }
     appendResidenceSpansForPerson(person.id, anchors, placesById, pairCache, spans, spans.length);
