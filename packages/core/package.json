@@ -1,6 +1,6 @@
 {
   "name": "@kinloom/core",
-  "version": "0.124.0",
+  "version": "0.125.0",
   "type": "module",
   "sideEffects": false,
   "license": "MIT",
