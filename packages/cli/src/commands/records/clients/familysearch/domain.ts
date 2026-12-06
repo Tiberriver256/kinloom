@@ -49,6 +49,7 @@ import {
 } from './types.js';
 
 const PID_RE = /^[A-Z0-9]{4}-[A-Z0-9]{3}$/;
+const BARE_RECORD_ID_RE = /^[A-Z0-9]{4}-[A-Z0-9]{3,4}$/;
 const NUMERIC_COLLECTION_ID_RE = /^\d+$/;
 const SOURCE_MEMORY_URL_PATH_RE =
   /(?:^|\/)(?:photos\/artifacts|platform\/memories\/memories|memories\/memor(?:y|ies))\/(\d+)(?=$|\/)/i;
@@ -426,11 +427,21 @@ export function parseRecordTarget(
   raw: string,
   env: FamilySearchEnv = 'production'
 ): { readonly ark: string; readonly canonicalUrl: string } {
+  const trimmed = raw.trim();
+  const upper = trimmed.toUpperCase();
+  if (BARE_RECORD_ID_RE.test(upper)) {
+    const ark = `ark:/61903/1:1:${upper}`;
+    const webOrigin = FAMILYSEARCH_ENDPOINTS[env].webOrigin;
+    return {
+      ark,
+      canonicalUrl: `${webOrigin}/${ark}`,
+    };
+  }
   const parsed = parseArkOrUrl(raw, env);
   if (/^ark:\/61903\/3:1:/i.test(parsed.ark)) {
     throw new FamilySearchError(
       'INVALID_ARGUMENT',
-      `Cannot read record '${parsed.ark}': FamilySearch 3:1 ARKs are digitized record image pages (record.image_url). Use 'kinloom familysearch download ${parsed.ark} --out <PATH>' to download a viewable scan, or pass a persona/record ARK (ark:/61903/1:1:... or ark:/61903/1:2:...) to 'record'.`,
+      `Cannot read record '${parsed.ark}': FamilySearch 3:1 ARKs are digitized record image pages (record.image_url). Use 'kinloom familysearch download ${parsed.ark} --out <PATH>' to download a viewable scan, or pass a bare record ID (e.g. ABCD-1234) or persona/record ARK (ark:/61903/1:1:... or ark:/61903/1:2:...) to 'record'.`,
       { exitCode: 2 }
     );
   }
@@ -1724,7 +1735,7 @@ export function checkDownloadExtensionMismatch(
     return { extension_mismatch: false, suggested_extension: null };
   }
   const actualExt = extractLowercaseFileExtension(outputPath);
-  if (!actualExt || spec.accepted.includes(actualExt)) {
+  if (actualExt && spec.accepted.includes(actualExt)) {
     return { extension_mismatch: false, suggested_extension: null };
   }
   return { extension_mismatch: true, suggested_extension: spec.canonical };
@@ -1985,6 +1996,10 @@ function hasParentSearchFilter(params: FsSearchParams): boolean {
   );
 }
 
+function hasRelativeSearchFilter(params: FsSearchParams): boolean {
+  return Boolean(hasParentSearchFilter(params) || params.spouseGiven?.trim() || params.spouseSurname?.trim());
+}
+
 function shouldDowngradeNumidentParentExact(
   params: FsSearchParams,
   collectionId: string | undefined
@@ -1998,11 +2013,23 @@ function shouldDowngradeNumidentParentExact(
 }
 
 function collectSearchWarnings(params: FsSearchParams): readonly string[] {
-  const warnings = [...resolveSearchFilmFilters(params).warnings];
+  const filmFilters = resolveSearchFilmFilters(params);
+  const warnings = [...filmFilters.warnings];
   const collectionId = validateCollectionId(params.collection);
   if (shouldDowngradeNumidentParentExact(params, collectionId)) {
     warnings.push(
       'Collection 5000016 (NUMIDENT) indexes parents without gender, so q.father*.exact=on and q.mother*.exact=on return 0 hits on hr/v2/personas. Applied .require=on on parent name filters instead; verify mother vs father roles client-side.'
+    );
+  }
+  if (
+    params.scope === 'records' &&
+    filmFilters.filmNumber &&
+    hasRelativeSearchFilter(params) &&
+    !params.exact &&
+    !params.exactRelatives
+  ) {
+    warnings.push(
+      'FamilySearch ranks rather than hard-filters relative names on a DGS or film reel unless --exact-relatives is passed; add --exact-relatives to require matching parent or spouse names.'
     );
   }
   return warnings;
@@ -2452,6 +2479,9 @@ export function buildCatalogSearchQuery(params: FsCatalogParams): string {
   if (params.place?.trim()) {
     clauses.push(`+place:"${escapeGedcomXTerm(params.place)}"`);
   }
+  if (params.subject?.trim()) {
+    clauses.push(`+subject:"${escapeGedcomXTerm(params.subject)}"`);
+  }
   if (params.query?.trim()) {
     for (const token of tokenizeCatalogKeywords(params.query)) {
       clauses.push(`+keywords:"${escapeGedcomXTerm(token)}"`);
@@ -2469,7 +2499,7 @@ export function buildCatalogSearchQuery(params: FsCatalogParams): string {
 export function buildCatalogWebUrl(env: FamilySearchEnv, params: FsCatalogParams): string {
   const webOrigin = FAMILYSEARCH_ENDPOINTS[env].webOrigin;
   if (params.wiki) {
-    const searchTerms = [params.query, params.place, params.surname, params.author]
+    const searchTerms = [params.query, params.subject, params.place, params.surname, params.author]
       .filter((part): part is string => Boolean(part?.trim()))
       .join(' ')
       .trim();
@@ -2477,6 +2507,7 @@ export function buildCatalogWebUrl(env: FamilySearchEnv, params: FsCatalogParams
   }
   const qs = new URLSearchParams();
   if (params.query?.trim()) qs.set('query', params.query.trim());
+  if (params.subject?.trim()) qs.set('subject', params.subject.trim());
   if (params.place?.trim()) qs.set('place', params.place.trim());
   if (params.surname?.trim()) qs.set('surname', params.surname.trim());
   if (params.author?.trim()) qs.set('author', params.author.trim());
@@ -4987,15 +5018,20 @@ const FHL_FILM_TOKENS = new Set([
   'filmnumber',
   'fsfilmnbr',
   'fsfilmnumber',
+  'fhlfilm',
   'fhlfilmnbr',
   'fhlfilmnumber',
+  'gsfilm',
   'gsfilmnbr',
   'gsfilmnumber',
   'microfilmnbr',
   'microfilmnumber',
+  'sourcefilmnbr',
+  'sourcefilmnumber',
 ]);
 
 const DIGITAL_FILM_TOKENS = new Set([
+  'digitalfilm',
   'digitalfilmnbr',
   'digitalfilmnumber',
   'fsdigitalfilmnbr',
@@ -5003,14 +5039,27 @@ const DIGITAL_FILM_TOKENS = new Set([
   'dgsnbr',
   'dgsnumber',
   'dgs',
+  'digitalfolder',
   'digitalfoldernbr',
   'digitalfoldernumber',
   'fsdigitalfoldernbr',
+  'fsdigitalfoldernumber',
+  'imagegroupnbr',
+  'imagegroupnumber',
+  'ign',
 ]);
 
-const IMAGE_NUMBER_TOKENS = new Set(['imagenbr', 'imagenumber', 'fsimagenbr', 'fsimagenumber', 'imageindex']);
+const IMAGE_NUMBER_TOKENS = new Set([
+  'imagenbr',
+  'imagenumber',
+  'fsimagenbr',
+  'fsimagenumber',
+  'imageindex',
+  'fsfolderimageseq',
+  'folderimageseq',
+]);
 
-const IMS_IMAGE_ID_TOKENS = new Set(['fsimsimageid', 'imsimageid']);
+const IMS_IMAGE_ID_TOKENS = new Set(['fsimsimageid', 'imsimageid', 'fsimageid', 'imageid']);
 const DGS_URI_RE = /\bdgs:(\d{5,12})\b/i;
 
 function normalizeImageNumberText(raw: string): string | null {
@@ -5059,7 +5108,9 @@ function parseJsonObjectSegments(raw: string): Record<string, unknown>[] {
 export function extractRecordFilmMetadata(options: {
   readonly rootFields?: unknown;
   readonly sourceDescs?: readonly Record<string, unknown>[];
+  readonly rawPersons?: readonly Record<string, unknown>[];
   readonly recordFields?: Readonly<Record<string, string>>;
+  readonly personFields?: readonly Readonly<Record<string, string>>[];
 }): FsRecordFilmMetadata {
   let fhlFilmNumber: string | null = null;
   let digitalFilmNumber: string | null = null;
@@ -5151,16 +5202,23 @@ export function extractRecordFilmMetadata(options: {
   inspectRawFieldList(options.rootFields);
   for (const desc of options.sourceDescs ?? []) {
     const resType = (readNonEmptyString(desc['resourceType']) ?? '').toLowerCase();
+    const descId = readNonEmptyString(desc['id']) ?? '';
     if (
-      (resType.includes('record') || resType.includes('digitalartifact')) &&
+      !resType.includes('collection') &&
+      !COLLECTION_REF_ID_RE.test(descId) &&
       Array.isArray(desc['fields'])
     ) {
       inspectRawFieldList(desc['fields']);
     }
   }
+  for (const rawPerson of options.rawPersons ?? []) {
+    if (Array.isArray(rawPerson['fields'])) {
+      inspectRawFieldList(rawPerson['fields']);
+    }
+  }
 
-  if (options.recordFields) {
-    for (const [key, value] of Object.entries(options.recordFields)) {
+  const inspectStringFieldRecord = (fields: Readonly<Record<string, string>>): void => {
+    for (const [key, value] of Object.entries(fields)) {
       const tok = normalizeFieldFilterToken(key);
       if (tok === 'fsunsupported' || tok === 'extdata') {
         jsonBlobs.push(value);
@@ -5168,6 +5226,13 @@ export function extractRecordFilmMetadata(options: {
         applyKeyValue(key, value);
       }
     }
+  };
+
+  if (options.recordFields) {
+    inspectStringFieldRecord(options.recordFields);
+  }
+  for (const personFieldMap of options.personFields ?? []) {
+    inspectStringFieldRecord(personFieldMap);
   }
 
   for (const blob of jsonBlobs) {
@@ -5539,21 +5604,30 @@ export function normalizeRecordResponse(
       }
     }
   }
+  const rawPersons = readRecordArray(root['persons']);
+  const explicitPrincipalIdx = rawPersons.findIndex((rawPerson) => rawPerson['principal'] === true);
+  const principalIdx = explicitPrincipalIdx !== -1 ? explicitPrincipalIdx : rawPersons.length > 0 ? 0 : -1;
+  const orderedRawPersons =
+    principalIdx > 0
+      ? [
+          rawPersons[principalIdx] as Record<string, unknown>,
+          ...rawPersons.filter((_, idx) => idx !== principalIdx),
+        ]
+      : rawPersons;
+
   const filmMetadata = extractRecordFilmMetadata({
     rootFields: root['fields'],
     sourceDescs: descriptions,
+    rawPersons: orderedRawPersons,
     recordFields,
   });
 
-  const rawPersons = readRecordArray(root['persons']);
   const collectionId = extractCollectionId({
     sourceDescs: descriptions,
     gedcomx: root,
     persons: rawPersons,
     citation,
   });
-  const explicitPrincipalIdx = rawPersons.findIndex((rawPerson) => rawPerson['principal'] === true);
-  const principalIdx = explicitPrincipalIdx !== -1 ? explicitPrincipalIdx : rawPersons.length > 0 ? 0 : -1;
 
   const persons: FsRecordPerson[] = [];
   const personNameById = new Map<string, string>();
@@ -5691,6 +5765,8 @@ export function normalizeRecordResponse(
     relationships,
     relationship_facts: relationshipFacts,
     record_fields: recordFields,
+    dgs_number: filmMetadata.digital_film_number,
+    film_number: filmMetadata.fhl_film_number,
     fhl_film_number: filmMetadata.fhl_film_number,
     digital_film_number: filmMetadata.digital_film_number,
     image_number: filmMetadata.image_number,
@@ -6338,7 +6414,7 @@ export function normalizeCatalogResponse(
 ): FsCatalogResult {
   const webOrigin = FAMILYSEARCH_ENDPOINTS[env].webOrigin;
   const root = readRecord(payload);
-  const querySummary = [params.query, params.place, params.surname, params.author]
+  const querySummary = [params.query, params.subject, params.place, params.surname, params.author]
     .filter((v): v is string => Boolean(v?.trim()))
     .join(' | ');
 
@@ -6387,7 +6463,11 @@ export function normalizeCatalogResponse(
   }
 
   const hasQuery = Boolean(
-    params.query?.trim() || params.place?.trim() || params.surname?.trim() || params.author?.trim()
+    params.query?.trim() ||
+      params.subject?.trim() ||
+      params.place?.trim() ||
+      params.surname?.trim() ||
+      params.author?.trim()
   );
 
   const searchHits = root ? readRecordArray(root['searchHits']) : [];

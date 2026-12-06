@@ -42,13 +42,13 @@ import {
   normalizeRecordResponse,
   normalizeSearchResponse,
   normalizeSourcesResponse,
-  parseArkOrUrl,
   parseCatalogIdTarget,
   parseDasFilmChildrenResponse,
   parseDasFilmNodeResponse,
   parseDasParentsResponse,
   parseFilmTarget,
   parseMemoryDownloadTarget,
+  parseRecordTarget,
   resolveDasNodeDownload,
   resolveRecordImageDownload,
   validatePid,
@@ -721,7 +721,7 @@ async function fetchFamilySearchJson(options: {
 export function buildCatalogRequestUrl(params: FsCatalogParams, env: FamilySearchEnv): string {
   const webOrigin = FAMILYSEARCH_ENDPOINTS[env].webOrigin;
   if (params.wiki) {
-    const srsearch = [params.query, params.place, params.surname, params.author]
+    const srsearch = [params.query, params.subject, params.place, params.surname, params.author]
       .filter((v): v is string => Boolean(v?.trim()))
       .join(' ')
       .trim();
@@ -1388,7 +1388,7 @@ export function createOAuthTransport(options: {
     },
 
     async getRecord(arkOrUrl: string) {
-      const { ark, canonicalUrl } = parseArkOrUrl(arkOrUrl, env);
+      const { ark, canonicalUrl } = parseRecordTarget(arkOrUrl, env);
       const currentYear = new Date(ctx.nowMs()).getUTCFullYear();
       const data = await fetchFamilySearchJson({
         url: buildRecordRequestUrl(ark, endpoints.apiOrigin),

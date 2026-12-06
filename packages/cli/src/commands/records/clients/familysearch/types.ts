@@ -346,6 +346,7 @@ export interface FsDownloadResult {
   readonly content_type: string;
   readonly extension_mismatch: boolean;
   readonly suggested_extension: string | null;
+  readonly warning?: string | undefined;
   /**
    * 3:1/3:2 ARK when the target or metadata includes one; null for raw DGS/APID
    * downloads because FamilySearch /das/v2/ frame nodes omit 3:1:* ARKs.
@@ -477,6 +478,8 @@ export interface FsRecordResult {
   readonly relationships: readonly FsRecordRelationship[];
   readonly relationship_facts: readonly FsRecordRelationshipFact[];
   readonly record_fields: Readonly<Record<string, string>>;
+  readonly dgs_number: string | null;
+  readonly film_number: string | null;
   readonly fhl_film_number: string | null;
   readonly digital_film_number: string | null;
   readonly image_number: string | null;
@@ -541,6 +544,7 @@ export interface FsFilmResult {
 
 export interface FsCatalogParams {
   readonly query?: string | undefined;
+  readonly subject?: string | undefined;
   readonly place?: string | undefined;
   readonly surname?: string | undefined;
   readonly author?: string | undefined;

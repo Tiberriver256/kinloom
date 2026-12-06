@@ -640,9 +640,9 @@ const CATALOG_OPTIONS: readonly OptionSpec[] = [
   {
     key: 'query',
     kind: 'string',
-    flags: ['--query', '-q', '--subject'],
+    flags: ['--query', '-q'],
     metavar: 'TEXT',
-    help: 'Free-text or subject query (--subject and --keyword are aliases for --query).',
+    help: 'Free-text keyword query (--keyword is an alias for --query).',
   },
   {
     key: 'keyword',
@@ -650,6 +650,13 @@ const CATALOG_OPTIONS: readonly OptionSpec[] = [
     flags: ['--keyword'],
     metavar: 'TEXT',
     help: 'Alias for --query.',
+  },
+  {
+    key: 'subject',
+    kind: 'string',
+    flags: ['--subject'],
+    metavar: 'SUBJECT',
+    help: 'Catalog subject heading filter (maps to +subject:"..." in Catalog v2, for example, "Land and property" or "Probate records").',
   },
   { key: 'place', kind: 'string', flags: ['--place'], metavar: 'PLACE', help: 'Locality or place filter.' },
   { key: 'surname', kind: 'string', flags: ['--surname'], metavar: 'NAME', help: 'Surname filter.' },
@@ -731,7 +738,7 @@ const RECORD_SPEC: CommandParseSpec = {
   options: RECORD_OPTIONS,
   allowPositionals: true,
   minPositionals: 1,
-  positionalLabel: 'FamilySearch ARK or URL',
+  positionalLabel: 'FamilySearch record ID, ARK, or URL',
 };
 const CATALOG_SPEC: CommandParseSpec = { options: CATALOG_OPTIONS, allowPositionals: true };
 
@@ -2298,7 +2305,7 @@ export async function runDownloadSubcommand(
             '  Viewable historical record image ARKs (ark:/61903/3:1:*, bare 3:1:*, or https://www.familysearch.org/ark:/61903/3:1:*), verified against FamilySearch accessControl rights; partner-restricted or non-downloadable scans fail cleanly with IMAGE_RESTRICTED or IMAGE_UNAVAILABLE.',
             '  DAS film frame locators (dgs:<DGS>.<FRAME>, dgs:<DGS>:<FRAME>, or bare dgs:<DGS> --image <N>, e.g. dgs:007621645.007621645_00143, dgs:7621645.143, dgs:7621645:143, or dgs:007621645 --image 143) or DAS APIDs (TH-...) returned by `kinloom familysearch film`, verified against FamilySearch DAS node metadata and HTTP access controls.',
             '  Pass --offset <±N> (for example, --offset 1 for a facing ledger page or --offset -1 for the preceding page) with a 3:1 image ARK to resolve and download an adjacent frame on the same film.',
-            '  JSON output (--json) includes resolved ark, dgs_number, image_number, viewer_url (null for non-ARK memory downloads), extension_mismatch, and suggested_extension. For raw DGS/APID downloads, ark is null when FamilySearch /das/v2/ frame metadata omits a 3:1:* ARK (use dgs_number, image_number, viewer_url, and source_url to identify the downloaded frame).',
+            '  JSON output (--json) includes resolved ark, dgs_number, image_number, viewer_url (null for non-ARK memory downloads), extension_mismatch, suggested_extension, and optional warning (present when extension_mismatch is true, including when --out has no file extension for a known content_type). For raw DGS/APID downloads, ark is null when FamilySearch /das/v2/ frame metadata omits a 3:1:* ARK (use dgs_number, image_number, viewer_url, and source_url to identify the downloaded frame).',
           ],
         })
       ),
@@ -2344,6 +2351,13 @@ export async function runDownloadSubcommand(
   const downloaded = await transport.downloadMemory(target, offset !== undefined ? { offset } : undefined);
   atomicWriteFileSync(outputPath, downloaded.bytes);
   const extensionCheck = checkDownloadExtensionMismatch(downloaded.contentType, outputPath);
+  const actualExt = path.extname(outputPath).toLowerCase();
+  const extensionWarning =
+    extensionCheck.extension_mismatch && extensionCheck.suggested_extension
+      ? actualExt
+        ? `content type '${downloaded.contentType}' does not match output extension '${actualExt}' (suggested extension: ${extensionCheck.suggested_extension}).`
+        : `output path '${outputPath}' has no file extension for content type '${downloaded.contentType}' (suggested extension: ${extensionCheck.suggested_extension}; rename to '${outputPath}${extensionCheck.suggested_extension}' if needed).`
+      : undefined;
   const webOrigin = FAMILYSEARCH_ENDPOINTS[transport.env].webOrigin;
   const viewerUrl = downloaded.ark
     ? `${webOrigin}/${downloaded.ark}`
@@ -2361,6 +2375,7 @@ export async function runDownloadSubcommand(
     content_type: downloaded.contentType,
     extension_mismatch: extensionCheck.extension_mismatch,
     suggested_extension: extensionCheck.suggested_extension,
+    ...(extensionWarning ? { warning: extensionWarning } : {}),
     ark: downloaded.ark,
     dgs_number: downloaded.dgsNumber,
     image_number: downloaded.imageNumber,
@@ -2374,10 +2389,7 @@ export async function runDownloadSubcommand(
   const dgsLine = result.dgs_number
     ? `\nDGS: ${result.dgs_number}${result.image_number !== null ? ` (image #${result.image_number})` : ''}`
     : '';
-  const mismatchLine =
-    result.extension_mismatch && result.suggested_extension
-      ? `\nWarning: content type '${result.content_type}' does not match output extension '${path.extname(result.output_path).toLowerCase()}' (suggested extension: ${result.suggested_extension}).`
-      : '';
+  const mismatchLine = extensionWarning ? `\nWarning: ${extensionWarning}` : '';
   return {
     exitCode: 0,
     bytesOut: emitStdout(
@@ -2507,7 +2519,7 @@ export async function runSearchSubcommand(
             '  --father-given (--father-given-name), --father-surname, --mother-given (--mother-given-name), --mother-surname, --spouse-given (--spouse-given-name), and --spouse-surname map to q.fatherGivenName, q.fatherSurname, q.motherGivenName, q.motherSurname, q.spouseGivenName, and q.spouseSurname.',
             '  --collection (f.collectionId in web_url, q.collectionId on API) and --country (f.recordCountry) hard-filter the corpus; inspect hit.collection_title to verify the matched collection. Partner-restricted collections may limit search hits even when direct record <ARK> lookup succeeds.',
             '  Some collections (for example, 1675357) omit 3:1 DigitalArtifact image_ark values from hr/v2/personas search hits; run `record <1:1:ARK>` to inspect the full record image_ark and film metadata.',
-            '  --film-number and --dgs both map to q.filmNumber with q.filmNumber.require=on on records search (hr/v2/personas accepts both legacy FHL microfilm numbers and 9-digit DGS numbers on q.filmNumber and rejects q.digitalFilmNumber). --dgs normalizes 1-to-9-digit values with leading zeros.',
+            '  --film-number and --dgs both map to q.filmNumber with q.filmNumber.require=on on records search (hr/v2/personas accepts both legacy FHL microfilm numbers and 9-digit DGS numbers on q.filmNumber and rejects q.digitalFilmNumber). --dgs normalizes 1-to-9-digit values with leading zeros. When combined with relative name filters (--father-*, --mother-*, --spouse-*) without --exact-relatives, FamilySearch ranks rather than hard-filters relative names on the reel and warnings[] emits a reminder.',
             '  Free-text --query is not supported alongside structured name fields on --scope records.',
             'JSON output shape (--json):',
             '  Returns hits[] (unlike catalog, which returns items[]): { ok: true, scope, query_summary, total, hits: [{ id, pid, living, title, citation, score, confidence, name, lifespan, parents, spouses, birth, death, birth_date, birth_place, death_date, death_place, event_type, event_date, event_place, collection_id, collection_title, ark, image_ark, url, snippet }], warnings, web_url, transport }',
@@ -2679,9 +2691,13 @@ type ParsedRecordBatchTarget =
 
 function formatFailedRecordTarget(raw: string): string {
   try {
-    return parseArkOrUrl(raw).ark;
+    return parseRecordTarget(raw).ark;
   } catch {
-    return raw.trim();
+    try {
+      return parseArkOrUrl(raw).ark;
+    } catch {
+      return raw.trim();
+    }
   }
 }
 
@@ -2699,12 +2715,15 @@ export async function runRecordSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch record <ARK_OR_URL> [ARK_OR_URL2 ...] [--continue-on-error|--no-continue-on-error] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
-          summary: 'Inspect one FamilySearch historical record or a batch of up to 50 records by ARK or URL.',
+            'kinloom familysearch record <ID_OR_ARK_OR_URL> [ID_OR_ARK_OR_URL2 ...] [--continue-on-error|--no-continue-on-error] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+          summary:
+            'Inspect one FamilySearch historical record or a batch of up to 50 records by bare record ID (for example, ABCD-1234), ARK, or URL.',
           options: RECORD_OPTIONS,
           notes: [
+            'Supported targets:',
+            '  Bare short record IDs returned by search --scope records (for example, ABCD-123 or ABCD-1234; normalized to ark:/61903/1:1:<ID>), full persona/record ARKs (ark:/61903/1:1:... or ark:/61903/1:2:...), or FamilySearch ARK URLs.',
             'JSON output shapes (--json):',
-            '  Single target (1 arg): { ok: true, ark, record_ark, title, collection_id, collection_title, event_type, event_date, event_place, citation, principal, queried_person, persons: [{ id, ark, name, role, gender, age, birth_date, facts, indexed_fields }], relationships, relationship_facts, record_fields, fhl_film_number, digital_film_number, image_number, privacy_warning, image_ark, image_url, url, transport }',
+            '  Single target (1 arg): { ok: true, ark, record_ark, title, collection_id, collection_title, event_type, event_date, event_place, citation, principal, queried_person, persons: [{ id, ark, name, role, gender, age, birth_date, facts, indexed_fields }], relationships, relationship_facts, record_fields, dgs_number, film_number, fhl_film_number, digital_film_number, image_number, privacy_warning, image_ark, image_url, url, transport }',
             '  Batch mode (2..50 args): { ok, batch: true, requested, succeeded, failed, results: [{ target, ok: true, result } | { target, ok: false, error_code, message }] }',
           ],
         })
@@ -2885,12 +2904,13 @@ export async function runCatalogSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch catalog [--id ID_OR_URL] [--query|--subject|--keyword TEXT] [--place PLACE] [--surname NAME] [--author NAME] [--wiki] [--limit N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+            'kinloom familysearch catalog [--id ID_OR_URL] [--query|--keyword TEXT] [--subject SUBJECT] [--place PLACE] [--surname NAME] [--author NAME] [--wiki] [--limit N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
           summary:
             'Search the FamilySearch Catalog or Research Wiki (--wiki), or inspect one catalog item by --id.',
           options: CATALOG_OPTIONS,
           notes: [
-            'Keyword stemming and online-availability notes:',
+            'Query, subject, and online-availability notes:',
+            '  --subject filters Catalog v2 by subject heading (+subject:"...", for example, --place "Sangamon, Illinois" --subject "Land and property") and can be combined with --query / --keyword (+keywords:"...").',
             '  Catalog v2 does not stem singular keywords (for example, "will" vs "wills" or "obituary" vs "obituaries"); 0-hit singular keyword searches emit a retry suggestion in warnings[].',
             '  Catalog search resolves available_online from explicit availability fields, film/DGS metadata, or repositoryCalls ("Online" -> true; physical repositories without "Online" -> false; absent -> null).',
             '  Catalog available_online: true or digital_film_rights "UNREST" indicates online digitization in FamilySearch Catalog and can still require FamilySearch Center, affiliate library, or partner authorization when downloading raw DAS frames.',
@@ -2954,8 +2974,10 @@ export async function runCatalogSubcommand(
     .join(' ');
   const queryOpt = queryFlag || keywordAlias || undefined;
   const query = [queryOpt, positionalText].filter(Boolean).join(' ').trim() || undefined;
+  const subject = getStringOption(parsed, 'subject')?.trim() || undefined;
   const params: FsCatalogParams = {
     query,
+    subject,
     place: getStringOption(parsed, 'place')?.trim() || undefined,
     surname: getStringOption(parsed, 'surname')?.trim() || undefined,
     author: getStringOption(parsed, 'author')?.trim() || undefined,
@@ -2963,9 +2985,9 @@ export async function runCatalogSubcommand(
     limit: getNumberOption(parsed, 'limit') as number,
   };
 
-  if (!params.query && !params.place && !params.surname && !params.author) {
+  if (!params.query && !params.subject && !params.place && !params.surname && !params.author) {
     throw new CliValidationError(
-      'Missing catalog search criteria. Provide --id or at least one of --query (--subject, --keyword), --place, --surname, or --author.'
+      'Missing catalog search criteria. Provide --id or at least one of --query (--keyword), --subject, --place, --surname, or --author.'
     );
   }
 

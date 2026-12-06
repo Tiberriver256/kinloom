@@ -34,7 +34,9 @@ import {
   computeDossierSourceMemoryIds,
   computeRateLimitDelayMs,
   computeRecordPrivacyWarning,
+  createBrowserTransport,
   createFamilySearchCommand,
+  createOAuthTransport,
   DEFAULT_CDP_CONNECT_TIMEOUT_MS,
   defaultHeadedBrowserFactory,
   defaultOpenSystemBrowser,
@@ -8958,7 +8960,7 @@ describe('Wave 2–3 performance and schema optimizations', () => {
 
     const recHelpCap = makeTestContext({ env });
     expect((await runFamilySearchCommand(['record', '--help'], recHelpCap.ctx)).exitCode).toBe(0);
-    expect(recHelpCap.stdout.join('\n')).toContain('[ARK_OR_URL2 ...]');
+    expect(recHelpCap.stdout.join('\n')).toContain('[ID_OR_ARK_OR_URL2 ...]');
     expect(recHelpCap.stdout.join('\n')).toContain('--continue-on-error');
 
     const memHelpCap = makeTestContext({ env });
@@ -15381,7 +15383,7 @@ describe('Between-Wave Pass #14: dossier.person id consistency, catalog --subjec
     });
   });
 
-  it('supports --subject as an alias for --query on catalog and documents it in help and guide', async () => {
+  it('supports --subject as a Catalog v2 +subject filter and documents it in help and guide', async () => {
     const env: NodeJS.ProcessEnv = {
       KINLOOM_FAMILYSEARCH_CONFIG_DIR: makeTempDir('kinloom-fs-p14-catalog-'),
     };
@@ -15403,7 +15405,7 @@ describe('Between-Wave Pass #14: dossier.person id consistency, catalog --subjec
     expect(capturedUrls).toHaveLength(1);
     const catalogUrl = new URL(capturedUrls[0] ?? 'https://example.invalid');
     expect(catalogUrl.searchParams.get('query')).toBe(
-      '+place:"Springfield, Illinois" +keywords:"Vital" +keywords:"records"'
+      '+place:"Springfield, Illinois" +subject:"Vital records"'
     );
     expect(JSON.parse(subjectCap.stdout.join('\n'))).toMatchObject({
       ok: true,
@@ -15491,12 +15493,12 @@ describe('Between-Wave Pass #15 fixes (catalog filtering, download MIME guard, r
       suggested_extension: null,
     });
     expect(checkDownloadExtensionMismatch('application/pdf', '/tmp/noext')).toEqual({
-      extension_mismatch: false,
-      suggested_extension: null,
+      extension_mismatch: true,
+      suggested_extension: '.pdf',
     });
     expect(checkDownloadExtensionMismatch('application/pdf', '/tmp/.hidden')).toEqual({
-      extension_mismatch: false,
-      suggested_extension: null,
+      extension_mismatch: true,
+      suggested_extension: '.pdf',
     });
     expect(checkDownloadExtensionMismatch('constructor', '/tmp/foo.jpg')).toEqual({
       extension_mismatch: false,
@@ -18608,7 +18610,7 @@ describe('Between-Wave Pass #17: film 403 IMAGE_RESTRICTED, merged-PID dossier r
     expect(sameRes.exitCode, sameCap.stderr.join('\n')).toBe(0);
     expect(capturedUrls).toHaveLength(2);
 
-    // 3. Conflicting --query + --keyword (and --subject + --keyword, or empty --query + --keyword) fail locally with exit 2 and zero network calls.
+    // 3. Conflicting --query + --keyword (or empty --query + --keyword) fail locally with exit 2 and zero network calls.
     let unexpectedCalls = 0;
     const failFetch = async (): Promise<Response> => {
       unexpectedCalls += 1;
@@ -18616,7 +18618,6 @@ describe('Between-Wave Pass #17: film 403 IMAGE_RESTRICTED, merged-PID dossier r
     };
     for (const argv of [
       ['catalog', '--query', 'Vital records', '--keyword', 'Probate', '--json'],
-      ['catalog', '--subject', 'Vital records', '--keyword', 'Probate', '--json'],
       ['catalog', '--query', '', '--keyword', 'Probate', '--json'],
     ] as const) {
       const conflictCap = makeTestContext({ env, fetchHandler: failFetch });
@@ -20540,5 +20541,563 @@ describe('Between-Wave Pass #25: search --event-type, catalog repository availab
     expect(FAMILYSEARCH_GUIDE.body).toContain('--event-type');
     expect(FAMILYSEARCH_GUIDE.body).toContain('ThemisPrmAffiliate');
     expect(FAMILYSEARCH_GUIDE.body).toContain('frame metadata omits');
+  });
+});
+
+describe('Between-Wave Pass #26 fixes (bare record IDs, record dgs_number/film_number, download missing extension, catalog --subject, DGS relative warning)', () => {
+  it('accepts bare short record IDs in parseRecordTarget, single/batch record CLI, and OAuth/browser transports while rejecting malformed IDs', async () => {
+    expect(parseRecordTarget('abcd-123')).toEqual({
+      ark: 'ark:/61903/1:1:ABCD-123',
+      canonicalUrl: 'https://www.familysearch.org/ark:/61903/1:1:ABCD-123',
+    });
+    expect(parseRecordTarget('  6fsn-25cp  ', 'beta')).toEqual({
+      ark: 'ark:/61903/1:1:6FSN-25CP',
+      canonicalUrl: 'https://beta.familysearch.org/ark:/61903/1:1:6FSN-25CP',
+    });
+    expect(parseRecordTarget('ark:/61903/1:1:ABCD-1234').ark).toBe('ark:/61903/1:1:ABCD-1234');
+    expect(parseRecordTarget('ark:/61903/1:2:MHKR-TDY').ark).toBe('ark:/61903/1:2:MHKR-TDY');
+    expect(parseRecordTarget('https://www.familysearch.org/ark:/61903/1:1:ABCD-1234').ark).toBe(
+      'ark:/61903/1:1:ABCD-1234'
+    );
+
+    for (const badId of ['bad-ark', 'ABCD-12', 'ABCD-12345', 'ABC-1234', 'ABCD_1234', '']) {
+      let caught: unknown;
+      try {
+        parseRecordTarget(badId);
+      } catch (err: unknown) {
+        caught = err;
+      }
+      expect(caught, badId).toBeInstanceOf(FamilySearchError);
+      expect((caught as FamilySearchError).errorCode, badId).toBe('INVALID_IDENTIFIER');
+    }
+
+    let caught31: unknown;
+    try {
+      parseRecordTarget('ark:/61903/3:1:33S7-9YBT-XL7');
+    } catch (err: unknown) {
+      caught31 = err;
+    }
+    expect(caught31).toBeInstanceOf(FamilySearchError);
+    expect((caught31 as FamilySearchError).errorCode).toBe('INVALID_ARGUMENT');
+
+    const tmpDir = makeTempDir('kinloom-fs-p26-bare-rec-');
+    const env: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'syn-token-p26',
+    };
+    const requestedUrls: string[] = [];
+    const fetchHandler = (url: string): Response => {
+      requestedUrls.push(url);
+      const id = url.split('/').pop() ?? 'ABCD-123';
+      return new Response(
+        JSON.stringify({
+          description: '#sd_p_1',
+          fields: [
+            {
+              type: 'http://familysearch.org/types/fields/DigitalFilmNbr',
+              values: [{ labelId: 'FS_DIGITAL_FILM_NBR', text: '5165796' }],
+            },
+            {
+              type: 'http://familysearch.org/types/fields/ImageNbr',
+              values: [{ labelId: 'FS_IMAGE_NBR', text: '00142' }],
+            },
+          ],
+          persons: [
+            {
+              id: 'p_1',
+              principal: true,
+              names: [{ nameForms: [{ fullText: 'Alden Mercer' }] }],
+              fields: [
+                {
+                  type: 'http://familysearch.org/types/fields/FilmNbr',
+                  values: [{ labelId: 'FS_FILM_NBR', text: '803226' }],
+                },
+              ],
+            },
+          ],
+          sourceDescriptions: [
+            {
+              id: 'sd_p_1',
+              resourceType: 'http://gedcomx.org/Person',
+              about: '#p_1',
+              identifiers: {
+                'http://gedcomx.org/Persistent': [`https://www.familysearch.org/ark:/61903/1:1:${id}`],
+              },
+              titles: [{ value: 'Alden Mercer, "United States, Census, 1860"' }],
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/x-gedcomx-v1+json' } }
+      );
+    };
+
+    const singleCap = makeTestContext({ env, fetchHandler });
+    const singleRes = await runFamilySearchCommand(
+      ['record', 'abcd-123', '--mode', 'oauth', '--json'],
+      singleCap.ctx
+    );
+    expect(singleRes.exitCode, singleCap.stderr.join('\n')).toBe(0);
+    expect(requestedUrls).toEqual(['https://api.familysearch.org/platform/records/personas/ABCD-123']);
+    expect(JSON.parse(singleCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      ark: 'ark:/61903/1:1:ABCD-123',
+      dgs_number: '005165796',
+      film_number: '803226',
+      digital_film_number: '005165796',
+      fhl_film_number: '803226',
+      image_number: '142',
+    });
+
+    const batchCap = makeTestContext({ env, fetchHandler });
+    const batchRes = await runFamilySearchCommand(
+      ['record', '6fsn-25cp', 'not-valid-id', '--mode', 'oauth', '--json'],
+      batchCap.ctx
+    );
+    expect(batchRes.exitCode, batchCap.stderr.join('\n')).toBe(0);
+    const batchJson = JSON.parse(batchCap.stdout.join('\n')) as {
+      readonly ok: boolean;
+      readonly succeeded: number;
+      readonly failed: number;
+      readonly results: readonly {
+        readonly target: string;
+        readonly ok: boolean;
+        readonly error_code?: string;
+      }[];
+    };
+    expect(batchJson.ok).toBe(true);
+    expect(batchJson.succeeded).toBe(1);
+    expect(batchJson.failed).toBe(1);
+    expect(batchJson.results[0]?.target).toBe('ark:/61903/1:1:6FSN-25CP');
+    expect(batchJson.results[1]).toMatchObject({
+      target: 'not-valid-id',
+      ok: false,
+      error_code: 'INVALID_IDENTIFIER',
+    });
+
+    const oauthTransport = createOAuthTransport({
+      env: 'production',
+      accessToken: 'syn-token-p26',
+      ctx: makeTestContext({ env, fetchHandler }).ctx,
+    });
+    const oauthRec = await oauthTransport.getRecord('abcd-123');
+    expect(oauthRec.ark).toBe('ark:/61903/1:1:ABCD-123');
+    expect(oauthRec.dgs_number).toBe('005165796');
+    expect(oauthRec.film_number).toBe('803226');
+
+    const browserUrls: string[] = [];
+    const browserTransport = createBrowserTransport({
+      env: 'production',
+      cdpUrl: 'http://127.0.0.1:9222',
+      ctx: makeTestContext({
+        env: { ...env, KINLOOM_FAMILYSEARCH_NO_BRIDGE: '1' },
+      }).ctx,
+      overrides: {
+        browserFactory: async () => ({
+          kind: 'cdp',
+          cdpUrl: 'http://127.0.0.1:9222',
+          async goto(url: string) {
+            return { url, html: '<html><body>Signed in</body></html>' };
+          },
+          async currentState() {
+            return { url: 'https://www.familysearch.org/en/', html: '<html><body>Signed in</body></html>' };
+          },
+          async fetchInContext(url: string) {
+            browserUrls.push(url);
+            const resp = fetchHandler(url);
+            const body = await resp.text();
+            return {
+              status: 200,
+              url,
+              contentType: 'application/x-gedcomx-v1+json',
+              bodyBase64: Buffer.from(body).toString('base64'),
+            };
+          },
+          async close() {},
+        }),
+      },
+    });
+    const browserRec = await browserTransport.getRecord('6fsn-25cp');
+    expect(browserRec.ark).toBe('ark:/61903/1:1:6FSN-25CP');
+    expect(browserUrls).toEqual(['https://www.familysearch.org/platform/records/personas/6FSN-25CP']);
+
+    const helpCap = makeTestContext({});
+    expect((await runFamilySearchCommand(['record', '--help'], helpCap.ctx)).exitCode).toBe(0);
+    expect(helpCap.stdout.join('\n')).toContain('Bare short record IDs');
+    expect(helpCap.stdout.join('\n')).toContain('dgs_number, film_number');
+  });
+
+  it('extracts dgs_number and film_number on record from persona fields, FS_IMAGE_ID blobs, and non-collection sourceDescriptions', () => {
+    const rawPersonaHeavy = {
+      description: '#sd_p_2',
+      persons: [
+        {
+          id: 'p_other',
+          principal: false,
+          names: [{ nameForms: [{ fullText: 'Other Household Member' }] }],
+          fields: [
+            {
+              type: 'http://familysearch.org/types/fields/FilmNbr',
+              values: [{ labelId: 'FS_FILM_NBR', text: '999999' }],
+            },
+          ],
+        },
+        {
+          id: 'p_principal',
+          principal: true,
+          names: [{ nameForms: [{ fullText: 'Alden Mercer' }] }],
+          fields: [
+            {
+              type: 'http://familysearch.org/types/fields/FilmNbr',
+              values: [{ labelId: 'FS_FILM_NBR', text: '803226' }],
+            },
+            {
+              type: 'http://familysearch.org/types/fields/FsUnsupported',
+              values: [
+                {
+                  labelId: 'FS_UNSUPPORTED',
+                  text: '{"FS_IMAGE_ID":"005165796_00142","FS_FOLDER_IMAGE_SEQ":"142"}',
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      sourceDescriptions: [
+        {
+          id: 'sd_p_2',
+          resourceType: 'http://gedcomx.org/Person',
+          about: '#p_principal',
+          titles: [{ value: 'Alden Mercer, "United States, Census, 1860"' }],
+        },
+      ],
+    };
+
+    const rec = normalizeRecordResponse(
+      rawPersonaHeavy,
+      'ark:/61903/1:1:ABCD-123',
+      'https://www.familysearch.org/ark:/61903/1:1:ABCD-123',
+      'browser',
+      2026
+    );
+    expect(rec.dgs_number).toBe('005165796');
+    expect(rec.digital_film_number).toBe('005165796');
+    expect(rec.film_number).toBe('803226');
+    expect(rec.fhl_film_number).toBe('803226');
+    expect(rec.image_number).toBe('142');
+
+    const fromPersonSourceDescAndFields = extractRecordFilmMetadata({
+      sourceDescs: [
+        {
+          id: 'sd_col_1',
+          resourceType: 'http://gedcomx.org/Collection',
+          fields: [
+            {
+              type: 'http://familysearch.org/types/fields/FilmNbr',
+              values: [{ labelId: 'FS_FILM_NBR', text: '000000' }],
+            },
+          ],
+        },
+        {
+          id: 'sd_p_1',
+          resourceType: 'http://gedcomx.org/Person',
+          fields: [
+            {
+              type: 'http://familysearch.org/types/fields/DigitalFolderNumber',
+              values: [{ labelId: 'FS_DIGITAL_FOLDER_NUMBER', text: '4263705' }],
+            },
+          ],
+        },
+      ],
+      personFields: [{ 'GS Film Number': '000545766', FS_FOLDER_IMAGE_SEQ: '00631' }],
+    });
+    expect(fromPersonSourceDescAndFields).toEqual({
+      fhl_film_number: '000545766',
+      digital_film_number: '004263705',
+      image_number: '631',
+    });
+  });
+
+  it('flags missing file extensions on download --out without altering the written path and emits an actionable warning', async () => {
+    expect(checkDownloadExtensionMismatch('image/jpeg', '/var/scans/census-page')).toEqual({
+      extension_mismatch: true,
+      suggested_extension: '.jpg',
+    });
+    expect(checkDownloadExtensionMismatch('image/png', '/var/scans/portrait.')).toEqual({
+      extension_mismatch: true,
+      suggested_extension: '.png',
+    });
+    expect(checkDownloadExtensionMismatch('image/tiff', '/var/scans/deed')).toEqual({
+      extension_mismatch: true,
+      suggested_extension: '.tif',
+    });
+    expect(checkDownloadExtensionMismatch('image/webp', '/var/scans/photo')).toEqual({
+      extension_mismatch: true,
+      suggested_extension: '.webp',
+    });
+    expect(checkDownloadExtensionMismatch('application/octet-stream', '/var/scans/rawblob')).toEqual({
+      extension_mismatch: false,
+      suggested_extension: null,
+    });
+
+    const tmpDir = makeTempDir('kinloom-fs-p26-dl-noext-');
+    const env: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'syn-token-dl-p26',
+    };
+    const fakeJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]);
+    const fetchHandler = (url: string): Response => {
+      if (url.includes('/platform/memories/memories/777888')) {
+        return new Response(
+          JSON.stringify({
+            sourceDescriptions: [
+              {
+                id: '777888',
+                about: 'https://www.familysearch.org/photos/artifacts/777888',
+                mediaType: 'image/jpeg',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/x-gedcomx-v1+json' } }
+        );
+      }
+      return new Response(fakeJpeg, { status: 200, headers: { 'content-type': 'image/jpeg' } });
+    };
+
+    const noExtOut = path.join(tmpDir, 'census-page-noext');
+    const jsonCap = makeTestContext({ env, fetchHandler });
+    const jsonRes = await runFamilySearchCommand(
+      ['download', '777888', '--out', noExtOut, '--mode', 'oauth', '--json'],
+      jsonCap.ctx
+    );
+    expect(jsonRes.exitCode, jsonCap.stderr.join('\n')).toBe(0);
+    expect(fs.readFileSync(noExtOut)).toEqual(fakeJpeg);
+    const jsonOut = JSON.parse(jsonCap.stdout.join('\n')) as {
+      readonly ok: boolean;
+      readonly output_path: string;
+      readonly content_type: string;
+      readonly extension_mismatch: boolean;
+      readonly suggested_extension: string | null;
+      readonly warning?: string;
+    };
+    expect(jsonOut).toMatchObject({
+      ok: true,
+      output_path: noExtOut,
+      content_type: 'image/jpeg',
+      extension_mismatch: true,
+      suggested_extension: '.jpg',
+    });
+    expect(jsonOut.warning).toContain('has no file extension');
+    expect(jsonOut.warning).toContain('.jpg');
+
+    const noExtPlainOut = path.join(tmpDir, 'census-page-plain');
+    const plainCap = makeTestContext({ env, fetchHandler });
+    const plainRes = await runFamilySearchCommand(
+      ['download', '777888', '--out', noExtPlainOut, '--mode', 'oauth'],
+      plainCap.ctx
+    );
+    expect(plainRes.exitCode, plainCap.stderr.join('\n')).toBe(0);
+    expect(fs.readFileSync(noExtPlainOut)).toEqual(fakeJpeg);
+    expect(plainCap.stdout.join('\n')).toContain('Warning: output path');
+    expect(plainCap.stdout.join('\n')).toContain('suggested extension: .jpg');
+  });
+
+  it('wires catalog --subject to Catalog v2 +subject:"..." and supports combining --subject with --place and --keyword', async () => {
+    expect(
+      buildCatalogSearchQuery({
+        place: 'Sangamon, Illinois',
+        subject: 'Land and property',
+        wiki: false,
+        limit: 10,
+      })
+    ).toBe('+place:"Sangamon, Illinois" +subject:"Land and property"');
+
+    expect(
+      buildCatalogSearchQuery({
+        place: 'Sangamon, Illinois',
+        subject: 'Land and property',
+        query: 'deeds',
+        wiki: false,
+        limit: 10,
+      })
+    ).toBe('+place:"Sangamon, Illinois" +subject:"Land and property" +keywords:"deeds"');
+
+    const webUrl = new URL(
+      buildCatalogWebUrl('production', {
+        place: 'Sangamon, Illinois',
+        subject: 'Land and property',
+        wiki: false,
+        limit: 10,
+      })
+    );
+    expect(webUrl.searchParams.get('place')).toBe('Sangamon, Illinois');
+    expect(webUrl.searchParams.get('subject')).toBe('Land and property');
+
+    const wikiUrl = new URL(
+      buildCatalogRequestUrl(
+        {
+          place: 'Sangamon, Illinois',
+          subject: 'Probate records',
+          wiki: true,
+          limit: 5,
+        },
+        'production'
+      )
+    );
+    expect(wikiUrl.searchParams.get('srsearch')).toBe('Probate records Sangamon, Illinois');
+
+    const wikiWebUrl = new URL(
+      buildCatalogWebUrl('production', {
+        place: 'Sangamon, Illinois',
+        subject: 'Probate records',
+        wiki: true,
+        limit: 5,
+      })
+    );
+    expect(wikiWebUrl.searchParams.get('search')).toBe('Probate records Sangamon, Illinois');
+
+    const env: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: makeTempDir('kinloom-fs-p26-catalog-subject-'),
+    };
+    const capturedUrls: string[] = [];
+    const fetchHandler = (url: string): Response => {
+      capturedUrls.push(url);
+      return new Response(JSON.stringify(CATALOG_FIXTURE), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+
+    const combinedCap = makeTestContext({ env, fetchHandler });
+    const combinedRes = await runFamilySearchCommand(
+      [
+        'catalog',
+        '--place',
+        'Sangamon, Illinois',
+        '--subject',
+        'Land and property',
+        '--keyword',
+        'deeds',
+        '--json',
+      ],
+      combinedCap.ctx
+    );
+    expect(combinedRes.exitCode, combinedCap.stderr.join('\n')).toBe(0);
+    expect(new URL(capturedUrls[0] ?? 'https://example.invalid').searchParams.get('query')).toBe(
+      '+place:"Sangamon, Illinois" +subject:"Land and property" +keywords:"deeds"'
+    );
+    expect(JSON.parse(combinedCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      mode: 'catalog',
+      query_summary: 'deeds | Land and property | Sangamon, Illinois',
+    });
+
+    const subjectOnlyCap = makeTestContext({ env, fetchHandler });
+    const subjectOnlyRes = await runFamilySearchCommand(
+      ['catalog', '--subject', 'Probate records', '--json'],
+      subjectOnlyCap.ctx
+    );
+    expect(subjectOnlyRes.exitCode, subjectOnlyCap.stderr.join('\n')).toBe(0);
+    expect(new URL(capturedUrls[1] ?? 'https://example.invalid').searchParams.get('query')).toBe(
+      '+subject:"Probate records"'
+    );
+  });
+
+  it('emits an --exact-relatives warning when search --scope records combines --dgs or --film-number with relative filters without --exact-relatives', () => {
+    const emptyRecordsPayload = { results: 0, entries: [] };
+
+    const dgsWithFather = normalizeSearchResponse(
+      emptyRecordsPayload,
+      {
+        scope: 'records',
+        dgs: '005165796',
+        fatherGiven: 'Thomas',
+        limit: 10,
+      },
+      'production',
+      'browser'
+    );
+    expect(dgsWithFather.warnings).toHaveLength(1);
+    expect(dgsWithFather.warnings[0]).toContain('--exact-relatives');
+    expect(dgsWithFather.warnings[0]).toContain('ranks rather than hard-filters');
+
+    const filmWithSpouse = normalizeSearchResponse(
+      emptyRecordsPayload,
+      {
+        scope: 'records',
+        filmNumber: '803226',
+        spouseSurname: 'Mercer',
+        limit: 10,
+      },
+      'production',
+      'browser'
+    );
+    expect(filmWithSpouse.warnings).toHaveLength(1);
+    expect(filmWithSpouse.warnings[0]).toContain('--exact-relatives');
+
+    const dgsWithExactRelatives = normalizeSearchResponse(
+      emptyRecordsPayload,
+      {
+        scope: 'records',
+        dgs: '005165796',
+        motherGiven: 'Sarah',
+        exactRelatives: true,
+        limit: 10,
+      },
+      'production',
+      'browser'
+    );
+    expect(dgsWithExactRelatives.warnings).toEqual([]);
+
+    const dgsWithExact = normalizeSearchResponse(
+      emptyRecordsPayload,
+      {
+        scope: 'records',
+        dgs: '005165796',
+        spouseGiven: 'Clara',
+        exact: true,
+        limit: 10,
+      },
+      'production',
+      'browser'
+    );
+    expect(dgsWithExact.warnings).toEqual([]);
+
+    const dgsWithoutRelatives = normalizeSearchResponse(
+      emptyRecordsPayload,
+      {
+        scope: 'records',
+        dgs: '005165796',
+        surname: 'Mercer',
+        limit: 10,
+      },
+      'production',
+      'browser'
+    );
+    expect(dgsWithoutRelatives.warnings).toEqual([]);
+
+    const relativesWithoutFilm = normalizeSearchResponse(
+      emptyRecordsPayload,
+      {
+        scope: 'records',
+        fatherSurname: 'Mercer',
+        limit: 10,
+      },
+      'production',
+      'browser'
+    );
+    expect(relativesWithoutFilm.warnings).toEqual([]);
+
+    const treeScopeWithRelatives = normalizeSearchResponse(
+      emptyRecordsPayload,
+      {
+        scope: 'tree',
+        filmNumber: '803226',
+        fatherGiven: 'Thomas',
+        limit: 10,
+      },
+      'production',
+      'browser'
+    );
+    expect(treeScopeWithRelatives.warnings).toEqual([]);
   });
 });

@@ -53,13 +53,13 @@ import {
   normalizeServicePersonResponse,
   normalizeServiceSourcesResponse,
   normalizeSourcesResponse,
-  parseArkOrUrl,
   parseCatalogIdTarget,
   parseDasFilmChildrenResponse,
   parseDasFilmNodeResponse,
   parseDasParentsResponse,
   parseFilmTarget,
   parseMemoryDownloadTarget,
+  parseRecordTarget,
   resolveDasNodeDownload,
   resolveRecordImageDownload,
   validatePid,
@@ -2087,7 +2087,7 @@ export function createBrowserTransport(options: {
     },
 
     async getRecord(arkOrUrl: string) {
-      const { ark, canonicalUrl } = parseArkOrUrl(arkOrUrl, env);
+      const { ark, canonicalUrl } = parseRecordTarget(arkOrUrl, env);
       const requestUrl = buildRecordRequestUrl(ark, endpoints.webOrigin);
       const currentYear = new Date(ctx.nowMs()).getUTCFullYear();
       return withAuthenticatedPage(async (handle) => {
