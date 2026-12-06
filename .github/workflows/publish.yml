@@ -140,8 +140,19 @@ jobs:
             if ! git rev-parse "$TAG" >/dev/null 2>&1; then
               git tag -a "$TAG" -m "$TAG"
             fi
-            git push origin "HEAD:${GITHUB_REF_NAME}"
-            git push origin "$TAG"
+            pushed=false
+            for attempt in 1 2 3; do
+              if git push --atomic origin "HEAD:${GITHUB_REF_NAME}" "refs/tags/${TAG}"; then
+                pushed=true
+                break
+              fi
+              echo "Atomic release push attempt ${attempt} failed; retrying..." >&2
+              sleep $((attempt * 5))
+            done
+            if [ "$pushed" != "true" ]; then
+              echo "Failed to atomically push ${GITHUB_REF_NAME} and ${TAG} after 3 attempts." >&2
+              exit 1
+            fi
           fi
 
           repo="$GITHUB_REPOSITORY"
