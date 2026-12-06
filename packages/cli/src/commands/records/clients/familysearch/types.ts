@@ -550,6 +550,8 @@ export interface FsCatalogParams {
   readonly place?: string | undefined;
   readonly surname?: string | undefined;
   readonly author?: string | undefined;
+  readonly filmNumber?: string | undefined;
+  readonly dgs?: string | undefined;
   readonly wiki: boolean;
   readonly offset?: number | undefined;
   readonly limit: number;

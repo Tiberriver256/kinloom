@@ -501,9 +501,11 @@ export interface DasFrameIdentity {
 }
 
 const DAS_APID_RE = /^TH-\d+-\d+-\d+-\d+$/i;
-const DAS_FRAME_LOCATOR_RE = /^dgs:(\d{1,12})[.:]([A-Za-z0-9][A-Za-z0-9._-]*)$/i;
-const BARE_DGS_PREFIX_RE = /^dgs:(\d{1,12})$/i;
-const DGS_BARE_RE = /^(?:dgs:(\d{1,12})|(\d{5,12}))$/i;
+const COMPOUND_DGS_SUFFIX_RE = /^(\d{5,12})(?:_[A-Za-z0-9-]+)+$/;
+const DAS_FRAME_LOCATOR_RE =
+  /^dgs:(?:(\d{1,12})|(\d{5,12})(?:_[A-Za-z0-9-]+)+)[.:]([A-Za-z0-9][A-Za-z0-9._-]*)$/i;
+const BARE_DGS_PREFIX_RE = /^dgs:(?:(\d{1,12})|(\d{5,12})(?:_[A-Za-z0-9-]+)+)$/i;
+const DGS_BARE_RE = /^(?:dgs:(?:(\d{1,12})|(\d{5,12})(?:_[A-Za-z0-9-]+)+)|(\d{5,12})(?:_[A-Za-z0-9-]+)*)$/i;
 const BARE_DOWNLOAD_ARK_RE = /^(3:[12]:[A-Za-z0-9._-]+)$/;
 const BARE_IMAGE_ARK_RE = /^(3:1:[A-Za-z0-9._-]+)$/;
 const DGS_CHILD_NAME_RE = /^(\d{1,12})_(\d+)$/;
@@ -514,6 +516,14 @@ export function normalizeDgsNumber(raw: string): string {
   const trimmed = raw.trim();
   if (/^\d{1,9}$/.test(trimmed)) {
     return trimmed.padStart(9, '0');
+  }
+  if (/^\d{10,12}$/.test(trimmed)) {
+    return trimmed;
+  }
+  const compoundMatch = COMPOUND_DGS_SUFFIX_RE.exec(trimmed);
+  if (compoundMatch?.[1]) {
+    const digits = compoundMatch[1];
+    return digits.length <= 9 ? digits.padStart(9, '0') : digits;
   }
   return trimmed;
 }
@@ -623,8 +633,9 @@ export function resolveDownloadTargetWithImage(
     );
   }
   const bareDgsMatch = BARE_DGS_PREFIX_RE.exec(trimmed);
-  if (bareDgsMatch?.[1]) {
-    const resolvedTarget = `dgs:${normalizeDgsNumber(bareDgsMatch[1])}:${image}`;
+  const bareDgsDigits = bareDgsMatch?.[1] ?? bareDgsMatch?.[2];
+  if (bareDgsDigits) {
+    const resolvedTarget = `dgs:${normalizeDgsNumber(bareDgsDigits)}:${image}`;
     return { target: resolvedTarget, parsed: parseMemoryDownloadTarget(resolvedTarget) };
   }
   if (DAS_FRAME_LOCATOR_RE.test(trimmed)) {
@@ -689,11 +700,13 @@ export function parseMemoryDownloadTarget(raw: string): ParsedMemoryDownloadTarg
 
   if (/^dgs:/i.test(trimmed)) {
     const dasLocatorMatch = DAS_FRAME_LOCATOR_RE.exec(trimmed);
-    if (!dasLocatorMatch?.[1] || !dasLocatorMatch[2] || dasLocatorMatch[2].includes('..')) {
+    const locatorDgsDigits = dasLocatorMatch?.[1] ?? dasLocatorMatch?.[2];
+    const locatorFrame = dasLocatorMatch?.[3];
+    if (!locatorDgsDigits || !locatorFrame || locatorFrame.includes('..')) {
       throw invalidDownloadTargetError(raw);
     }
-    const normalizedDgs = normalizeDgsNumber(dasLocatorMatch[1]);
-    const normalizedFrame = normalizeDasFrameName(normalizedDgs, dasLocatorMatch[2]);
+    const normalizedDgs = normalizeDgsNumber(locatorDgsDigits);
+    const normalizedFrame = normalizeDasFrameName(normalizedDgs, locatorFrame);
     return {
       kind: 'das_frame_locator',
       locator: `dgs:${normalizedDgs}.${normalizedFrame}`,
@@ -756,12 +769,12 @@ export function parseFilmTarget(raw: string, _env: FamilySearchEnv = 'production
     if (dgsParam) {
       const firstDgs = dgsParam.split(',')[0]?.trim() ?? '';
       const dgsMatch = DGS_BARE_RE.exec(firstDgs);
-      const matchedDgs = dgsMatch?.[1] ?? dgsMatch?.[2];
+      const matchedDgs = dgsMatch?.[1] ?? dgsMatch?.[2] ?? dgsMatch?.[3];
       if (matchedDgs) {
         return { kind: 'dgs', dgsNumber: normalizeDgsNumber(matchedDgs) };
       }
     }
-    const filmPathMatch = /\/(?:search\/)?film\/(\d{5,12})(?:\/|$)/i.exec(parsed.pathname);
+    const filmPathMatch = /\/(?:search\/)?film\/(\d{5,12})(?:_[A-Za-z0-9-]+)*(?:\/|$)/i.exec(parsed.pathname);
     if (filmPathMatch?.[1]) {
       return { kind: 'dgs', dgsNumber: normalizeDgsNumber(filmPathMatch[1]) };
     }
@@ -829,7 +842,7 @@ export function parseFilmTarget(raw: string, _env: FamilySearchEnv = 'production
   }
 
   const dgsMatch = DGS_BARE_RE.exec(trimmed);
-  const matchedDgs = dgsMatch?.[1] ?? dgsMatch?.[2];
+  const matchedDgs = dgsMatch?.[1] ?? dgsMatch?.[2] ?? dgsMatch?.[3];
   if (matchedDgs) {
     return { kind: 'dgs', dgsNumber: normalizeDgsNumber(matchedDgs) };
   }
@@ -1434,7 +1447,7 @@ const DAS_FORBIDDEN_TEXT_RE =
 const DAS_NOT_FOUND_TEXT_RE = /\b(?:not\s+found|does\s+not\s+exist|no\s+such\s+artifact|retired|gone)\b/i;
 
 function extractDgsNumberFromLabel(label: string): string | null {
-  const match = /\b(?:dgs(?:\s+film)?[:\s]+)?(\d{5,12})\b/i.exec(label);
+  const match = /\b(?:dgs(?:\s+film)?[:\s]+)?(\d{5,12})(?:_[A-Za-z0-9-]+)*(?!\d)/i.exec(label);
   return match?.[1] ? normalizeDgsNumber(match[1]) : null;
 }
 
@@ -2275,7 +2288,8 @@ export function extractSourceMemoryId(raw: string | null | undefined): string | 
   return null;
 }
 
-const SEARCH_DGS_RE = /^(?:dgs:)?(\d{1,9})$/i;
+const SEARCH_DGS_RE = /^(?:dgs:)?(?:(\d{1,12})|(\d{5,12})(?:_[A-Za-z0-9-]+)+)$/i;
+const CATALOG_FHL_FILM_RE = /^(?:(?:film|fhl):)?(\d{1,12})$/i;
 
 export interface ResolvedSearchFilmFilters {
   readonly filmNumber?: string | undefined;
@@ -2292,26 +2306,69 @@ export function normalizeSearchDgs(raw: string | undefined): string | undefined 
     return undefined;
   }
   const match = SEARCH_DGS_RE.exec(trimmed);
-  if (!match?.[1]) {
+  const digits = match?.[1] ?? match?.[2];
+  if (!digits) {
     throw new FamilySearchError(
       'INVALID_ARGUMENT',
-      `Invalid --dgs value '${raw}'. Expected a numeric 1-to-9-digit digital film (DGS) number (for example, 001122334 or dgs:001122334).`,
+      `Invalid --dgs value '${raw}'. Expected a numeric digital film (DGS) number (for example, 001122334, dgs:001122334, or 001122334_002_M9SC-D2K).`,
       { exitCode: 2 }
     );
   }
-  return normalizeDgsNumber(match[1]);
+  return normalizeDgsNumber(digits);
+}
+
+export function normalizeCatalogFilmNumber(raw: string | undefined): string | undefined {
+  if (raw === undefined) {
+    return undefined;
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  const fhlMatch = CATALOG_FHL_FILM_RE.exec(trimmed);
+  if (fhlMatch?.[1]) {
+    return fhlMatch[1];
+  }
+  const dgsMatch = SEARCH_DGS_RE.exec(trimmed);
+  const dgsDigits = dgsMatch?.[1] ?? dgsMatch?.[2];
+  if (dgsDigits) {
+    return normalizeDgsNumber(dgsDigits);
+  }
+  throw new FamilySearchError(
+    'INVALID_ARGUMENT',
+    `Invalid --film-number value '${raw}'. Expected a numeric FHL microfilm number or DGS number (for example, 803226 or 005165796).`,
+    { exitCode: 2 }
+  );
+}
+
+export function resolveCatalogFilmNumbers(
+  params: Pick<FsCatalogParams, 'filmNumber' | 'dgs'>
+): readonly string[] {
+  const filmNumber = normalizeCatalogFilmNumber(params.filmNumber);
+  const dgs = normalizeSearchDgs(params.dgs);
+  if (filmNumber && dgs) {
+    if (filmNumber === dgs || normalizeDgsNumber(filmNumber) === dgs) {
+      return [dgs];
+    }
+    return [filmNumber, dgs];
+  }
+  const single = filmNumber ?? dgs;
+  return single ? [single] : [];
 }
 
 export function resolveSearchFilmFilters(
   params: Pick<FsSearchParams, 'filmNumber' | 'dgs'>
 ): ResolvedSearchFilmFilters {
-  const rawFilm = params.filmNumber?.trim() || undefined;
+  const rawFilmTrimmed = params.filmNumber?.trim() || undefined;
+  const rawFilmCompound = rawFilmTrimmed ? COMPOUND_DGS_SUFFIX_RE.exec(rawFilmTrimmed) : null;
+  const rawFilm = rawFilmCompound?.[1] ? normalizeDgsNumber(rawFilmCompound[1]) : rawFilmTrimmed;
   const normalizedDgs = normalizeSearchDgs(params.dgs);
 
   if (rawFilm && normalizedDgs) {
+    const rawFilmNormalized = normalizeDgsNumber(rawFilm);
     const sameFilm =
       rawFilm === normalizedDgs ||
-      (/^\d{1,9}$/.test(rawFilm) && normalizeDgsNumber(rawFilm) === normalizedDgs);
+      (/^\d{9,12}$/.test(rawFilmNormalized) && rawFilmNormalized === normalizedDgs);
     if (!sameFilm) {
       throw new FamilySearchError(
         'INVALID_ARGUMENT',
@@ -2585,11 +2642,15 @@ export function buildCatalogSearchQuery(params: FsCatalogParams): string {
   if (params.author?.trim()) {
     clauses.push(`+author:"${escapeGedcomXTerm(params.author)}"`);
   }
+  for (const film of resolveCatalogFilmNumbers(params)) {
+    clauses.push(`+film_number:"${escapeGedcomXTerm(film)}"`);
+  }
   return clauses.join(' ');
 }
 
 export function buildCatalogWebUrl(env: FamilySearchEnv, params: FsCatalogParams): string {
   const webOrigin = FAMILYSEARCH_ENDPOINTS[env].webOrigin;
+  const films = resolveCatalogFilmNumbers(params);
   if (params.wiki) {
     const searchTerms = [
       params.query,
@@ -2598,6 +2659,7 @@ export function buildCatalogWebUrl(env: FamilySearchEnv, params: FsCatalogParams
       params.place,
       params.surname,
       params.author,
+      ...films,
     ]
       .filter((part): part is string => Boolean(part?.trim()))
       .join(' ')
@@ -2611,6 +2673,9 @@ export function buildCatalogWebUrl(env: FamilySearchEnv, params: FsCatalogParams
   if (params.place?.trim()) qs.set('place', params.place.trim());
   if (params.surname?.trim()) qs.set('surname', params.surname.trim());
   if (params.author?.trim()) qs.set('author', params.author.trim());
+  for (const film of films) {
+    qs.append('film_number', film);
+  }
   if (params.offset !== undefined && params.offset > 0) qs.set('offset', String(params.offset));
   return `${webOrigin}/search/catalog/results?${qs.toString()}`;
 }
@@ -5162,7 +5227,7 @@ const IMAGE_NUMBER_TOKENS = new Set([
 ]);
 
 const IMS_IMAGE_ID_TOKENS = new Set(['fsimsimageid', 'imsimageid', 'fsimageid', 'imageid']);
-const DGS_URI_RE = /\bdgs:(\d{5,12})\b/i;
+const DGS_URI_RE = /\bdgs:(\d{5,12})(?:_[A-Za-z0-9-]+)*(?!\d)/i;
 
 function normalizeImageNumberText(raw: string): string | null {
   const trimmed = collapseWhitespace(raw);
@@ -5238,11 +5303,18 @@ export function extractRecordFilmMetadata(options: {
     }
     if (IMS_IMAGE_ID_TOKENS.has(token)) {
       const imsMatch = DGS_CHILD_NAME_RE.exec(cleaned);
-      if (imsMatch?.[1] && !digitalFilmNumber) {
-        digitalFilmNumber = normalizeDgsNumber(imsMatch[1]);
-      }
-      if (imsMatch?.[2] && !imageNumber) {
-        imageNumber = normalizeImageNumberText(imsMatch[2]);
+      if (imsMatch?.[1]) {
+        if (!digitalFilmNumber) {
+          digitalFilmNumber = normalizeDgsNumber(imsMatch[1]);
+        }
+        if (imsMatch[2] && !imageNumber) {
+          imageNumber = normalizeImageNumberText(imsMatch[2]);
+        }
+      } else if (!digitalFilmNumber) {
+        const compoundMatch = COMPOUND_DGS_SUFFIX_RE.exec(cleaned);
+        if (compoundMatch?.[1]) {
+          digitalFilmNumber = normalizeDgsNumber(compoundMatch[1]);
+        }
       }
     }
   };
@@ -6165,6 +6237,40 @@ export function stripLeadingCatalogArticle(query: string | undefined): string | 
   return remainder ? remainder : null;
 }
 
+const CATALOG_TITLE_SUBJECT_SUGGESTIONS: Readonly<Record<string, string>> = {
+  will: 'Probate',
+  estate: 'Probate',
+  inventory: 'Probate',
+  deed: 'Land and property',
+  mortgage: 'Land and property',
+  grant: 'Land and property',
+  patent: 'Land and property',
+  birth: 'Vital records',
+  marriage: 'Vital records',
+  death: 'Vital records',
+  divorce: 'Vital records',
+  cemetery: 'Cemeteries',
+  burial: 'Cemeteries',
+  obituary: 'Obituaries',
+  newspaper: 'Newspapers',
+  naturalization: 'Naturalization and citizenship',
+  pension: 'Military records',
+};
+
+function suggestCatalogSubjectForTitle(title: string | undefined): string | null {
+  const cleaned = readNonEmptyString(title);
+  if (!cleaned) {
+    return null;
+  }
+  for (const token of cleaned.split(/\s+/)) {
+    const subject = CATALOG_TITLE_SUBJECT_SUGGESTIONS[token.toLowerCase()];
+    if (subject) {
+      return subject;
+    }
+  }
+  return null;
+}
+
 function buildCatalogSearchWarnings(params: FsCatalogParams, returnedCount: number): string[] {
   if (params.wiki || returnedCount > 0) {
     return [];
@@ -6180,6 +6286,15 @@ function buildCatalogSearchWarnings(params: FsCatalogParams, returnedCount: numb
   const suggested = suggestPluralCatalogKeyword(strippedArticle ?? params.query);
   if (suggested) {
     warnings.push(`Catalog v2 does not stem singular keywords; retry with --keyword "${suggested}".`);
+  }
+  const suggestedTitle = suggestPluralCatalogKeyword(params.title);
+  if (suggestedTitle) {
+    const suggestedSubject = params.subject?.trim() ? null : suggestCatalogSubjectForTitle(params.title);
+    warnings.push(
+      suggestedSubject
+        ? `Catalog v2 does not stem singular title words; retry with --title "${suggestedTitle}" or --subject "${suggestedSubject}".`
+        : `Catalog v2 does not stem singular title words; retry with --title "${suggestedTitle}".`
+    );
   }
   return warnings;
 }
@@ -6678,6 +6793,8 @@ export function normalizeCatalogResponse(
     params.place,
     params.surname,
     params.author,
+    params.filmNumber,
+    params.dgs,
   ]
     .filter((v): v is string => Boolean(v?.trim()))
     .join(' | ');
@@ -6733,7 +6850,9 @@ export function normalizeCatalogResponse(
       params.subject?.trim() ||
       params.place?.trim() ||
       params.surname?.trim() ||
-      params.author?.trim()
+      params.author?.trim() ||
+      params.filmNumber?.trim() ||
+      params.dgs?.trim()
   );
 
   const searchHits = root ? readRecordArray(root['searchHits']) : [];

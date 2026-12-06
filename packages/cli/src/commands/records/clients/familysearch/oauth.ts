@@ -49,6 +49,7 @@ import {
   parseFilmTarget,
   parseMemoryDownloadTarget,
   parseRecordTarget,
+  resolveCatalogFilmNumbers,
   resolveDasNodeDownload,
   resolveRecordImageDownload,
   validatePid,
@@ -721,7 +722,16 @@ async function fetchFamilySearchJson(options: {
 export function buildCatalogRequestUrl(params: FsCatalogParams, env: FamilySearchEnv): string {
   const webOrigin = FAMILYSEARCH_ENDPOINTS[env].webOrigin;
   if (params.wiki) {
-    const srsearch = [params.query, params.title, params.subject, params.place, params.surname, params.author]
+    const films = resolveCatalogFilmNumbers(params);
+    const srsearch = [
+      params.query,
+      params.title,
+      params.subject,
+      params.place,
+      params.surname,
+      params.author,
+      ...films,
+    ]
       .filter((v): v is string => Boolean(v?.trim()))
       .join(' ')
       .trim();

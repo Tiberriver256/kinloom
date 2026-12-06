@@ -74,6 +74,7 @@ import {
   isReusableFamilySearchPageUrl,
   loadSession,
   normalizeAncestryResponse,
+  normalizeCatalogFilmNumber,
   normalizeCatalogItemResponse,
   normalizeCatalogResponse,
   normalizeCurrentUser,
@@ -103,6 +104,7 @@ import {
   parseYearOrRange,
   redactFamilySearchSecrets,
   resolveBrowserProfileDir,
+  resolveCatalogFilmNumbers,
   resolveCdpEndpoint,
   resolveConfigDir,
   resolveDasNodeDownload,
@@ -22414,5 +22416,555 @@ describe('Between-Wave Pass #29: catalog --offset, search returned & date .requi
     expect(filmHelpCap.stdout.join('\n')).toContain(
       'templates or stream links exist without explicit authorization'
     );
+  });
+});
+
+describe('Between-Wave Pass #30: compound DGS normalization, catalog --film-number/--dgs, --event-place/--event-year, and catalog --title plural hints', () => {
+  it('normalizes compound waypoint-qualified DGS strings across record, film, download, and search while rejecting garbage', async () => {
+    expect(normalizeDgsNumber('005165796_002_M9SC-D2K')).toBe('005165796');
+    expect(normalizeDgsNumber('5165796_002_M9SC-D2K')).toBe('005165796');
+    expect(normalizeDgsNumber('1005165796_002_M9SC-D2K')).toBe('1005165796');
+    expect(normalizeDgsNumber('005165796_M9SC-D2K')).toBe('005165796');
+    expect(normalizeDgsNumber('non-numeric')).toBe('non-numeric');
+    expect(normalizeDgsNumber('123_abc')).toBe('123_abc');
+    expect(normalizeDgsNumber('005165796_')).toBe('005165796_');
+    expect(normalizeDgsNumber('005165796__M9SC-D2K')).toBe('005165796__M9SC-D2K');
+
+    expect(
+      extractRecordFilmMetadata({
+        recordFields: { DigitalFilmNbr: '005165796_002_M9SC-D2K', FilmNbr: '803226' },
+      })
+    ).toEqual({
+      fhl_film_number: '803226',
+      digital_film_number: '005165796',
+      image_number: null,
+    });
+
+    expect(
+      extractRecordFilmMetadata({
+        recordFields: { FsImsImageId: '005165796_002_M9SC-D2K' },
+      })
+    ).toEqual({
+      fhl_film_number: null,
+      digital_film_number: '005165796',
+      image_number: null,
+    });
+
+    expect(
+      extractRecordFilmMetadata({
+        sourceDescs: [{ about: 'https://www.familysearch.org/das/v2/dgs:005165796_002_M9SC-D2K' }],
+      })
+    ).toEqual({
+      fhl_film_number: null,
+      digital_film_number: '005165796',
+      image_number: null,
+    });
+
+    const recordRes = normalizeRecordResponse(
+      {
+        sourceDescriptions: [
+          {
+            id: 'sd_rec',
+            resourceType: 'http://gedcomx.org/Record',
+            titles: [{ value: 'Synthetic Record With Compound DGS' }],
+            fields: [
+              {
+                type: 'http://familysearch.org/types/fields/DigitalFilmNbr',
+                values: [{ text: '005165796_002_M9SC-D2K' }],
+              },
+            ],
+          },
+        ],
+        persons: [{ id: 'p_1', principal: true, names: [{ nameForms: [{ fullText: 'Sidney Jones' }] }] }],
+      },
+      'ark:/61903/1:1:SYNTH-3001',
+      'https://www.familysearch.org/ark:/61903/1:1:SYNTH-3001',
+      'oauth',
+      2026
+    );
+    expect(recordRes.dgs_number).toBe('005165796');
+    expect(recordRes.digital_film_number).toBe('005165796');
+
+    expect(parseFilmTarget('005165796_002_M9SC-D2K')).toEqual({ kind: 'dgs', dgsNumber: '005165796' });
+    expect(parseFilmTarget('5165796_002_M9SC-D2K')).toEqual({ kind: 'dgs', dgsNumber: '005165796' });
+    expect(parseFilmTarget('1005165796_002_M9SC-D2K')).toEqual({ kind: 'dgs', dgsNumber: '1005165796' });
+    expect(parseFilmTarget('dgs:005165796_002_M9SC-D2K')).toEqual({ kind: 'dgs', dgsNumber: '005165796' });
+    expect(parseFilmTarget('https://www.familysearch.org/search/film/005165796_002_M9SC-D2K')).toEqual({
+      kind: 'dgs',
+      dgsNumber: '005165796',
+    });
+    expect(
+      parseFilmTarget(
+        'https://www.familysearch.org/en/records/images/search-results?imageGroupNumbers=005165796_002_M9SC-D2K'
+      )
+    ).toEqual({ kind: 'dgs', dgsNumber: '005165796' });
+    for (const badFilm of [
+      '123_abc',
+      '005165796_',
+      '005165796__M9SC-D2K',
+      '005165796_002_M9SC-D2K.142',
+      'dgs:005165796_002_M9SC-D2K:142',
+      'dgs:abc_123',
+    ]) {
+      expect(() => parseFilmTarget(badFilm)).toThrow(FamilySearchError);
+    }
+
+    expect(resolveDownloadTargetWithImage('dgs:005165796_002_M9SC-D2K', 142)).toEqual({
+      target: 'dgs:005165796:142',
+      parsed: {
+        kind: 'das_frame_locator',
+        locator: 'dgs:005165796.005165796_00142',
+        dgsNumber: '005165796',
+        frameName: '005165796_00142',
+      },
+    });
+    expect(parseMemoryDownloadTarget('dgs:005165796_002_M9SC-D2K:142')).toEqual({
+      kind: 'das_frame_locator',
+      locator: 'dgs:005165796.005165796_00142',
+      dgsNumber: '005165796',
+      frameName: '005165796_00142',
+    });
+    expect(parseMemoryDownloadTarget('dgs:5165796_002_M9SC-D2K.142')).toEqual({
+      kind: 'das_frame_locator',
+      locator: 'dgs:005165796.005165796_00142',
+      dgsNumber: '005165796',
+      frameName: '005165796_00142',
+    });
+    expect(() => parseMemoryDownloadTarget('dgs:005165796_002_M9SC-D2K')).toThrow(FamilySearchError);
+    expect(() => resolveDownloadTargetWithImage('dgs:005165796_002_M9SC-D2K:142', 142)).toThrow(
+      /already specifies a film frame/
+    );
+    expect(() => resolveDownloadTargetWithImage('dgs:123_abc', 1)).toThrow(FamilySearchError);
+
+    expect(normalizeSearchDgs('005165796_002_M9SC-D2K')).toBe('005165796');
+    expect(normalizeSearchDgs('dgs:5165796_002_M9SC-D2K')).toBe('005165796');
+    expect(normalizeSearchDgs('1005165796_002_M9SC-D2K')).toBe('1005165796');
+    for (const badDgs of ['123_abc', '005165796_', '005165796__bad', 'abc_M9SC-D2K']) {
+      expect(() => normalizeSearchDgs(badDgs)).toThrow(/Invalid --dgs value/);
+    }
+    expect(resolveSearchFilmFilters({ filmNumber: '005165796_002_M9SC-D2K', dgs: '005165796' })).toEqual({
+      filmNumber: '005165796',
+      requireFilm: true,
+      warnings: [],
+    });
+    expect(resolveSearchFilmFilters({ filmNumber: '005165796_002_M9SC-D2K' })).toEqual({
+      filmNumber: '005165796',
+      requireFilm: true,
+      warnings: [],
+    });
+
+    expect(buildDasFilmErrorHint('IMAGE_RESTRICTED', 'dgs:005165796_002_M9SC-D2K')).toContain(
+      '--dgs 005165796'
+    );
+
+    const env: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: makeTempDir('kinloom-fs-p30-dgs-'),
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'synthetic-p30-dgs-token',
+    };
+    const requestedUrls: string[] = [];
+    const filmCap = makeTestContext({
+      env,
+      fetchHandler: async (url: string) => {
+        requestedUrls.push(url);
+        if (url.endsWith('/das/v2/dgs%3A005165796')) {
+          return new Response(
+            JSON.stringify({
+              name: '005165796',
+              apid: 'TH-1-2-3-796',
+              childCount: 1,
+              permission: 'ThemisPrmAnyone',
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            position: '1',
+            children: [
+              {
+                apid: 'TH-1-2-3-7960',
+                locator: 'dgs:005165796.005165796_00001',
+                name: '005165796_00001',
+                order: 1,
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      },
+    });
+    const filmRes = await runFamilySearchCommand(
+      ['film', '005165796_002_M9SC-D2K', '--limit', '1', '--mode', 'oauth', '--json'],
+      filmCap.ctx
+    );
+    expect(filmRes.exitCode, filmCap.stderr.join('\n')).toBe(0);
+    expect(requestedUrls[0]).toBe('https://www.familysearch.org/das/v2/dgs%3A005165796');
+    expect(JSON.parse(filmCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      dgs_number: '005165796',
+      total_images: 1,
+    });
+  });
+
+  it('supports catalog --film-number and --dgs reverse lookup via +film_number in Catalog v2', async () => {
+    expect(normalizeCatalogFilmNumber(undefined)).toBeUndefined();
+    expect(normalizeCatalogFilmNumber('   ')).toBeUndefined();
+    expect(normalizeCatalogFilmNumber('803226')).toBe('803226');
+    expect(normalizeCatalogFilmNumber('film:803226')).toBe('803226');
+    expect(normalizeCatalogFilmNumber('fhl:803226')).toBe('803226');
+    expect(normalizeCatalogFilmNumber('dgs:5165796')).toBe('005165796');
+    expect(normalizeCatalogFilmNumber('005165796_002_M9SC-D2K')).toBe('005165796');
+    expect(() => normalizeCatalogFilmNumber('not-a-film')).toThrow(/Invalid --film-number value/);
+
+    expect(resolveCatalogFilmNumbers({})).toEqual([]);
+    expect(resolveCatalogFilmNumbers({ filmNumber: '803226' })).toEqual(['803226']);
+    expect(resolveCatalogFilmNumbers({ dgs: '5165796_002_M9SC-D2K' })).toEqual(['005165796']);
+    expect(resolveCatalogFilmNumbers({ filmNumber: '803226', dgs: '005165796' })).toEqual([
+      '803226',
+      '005165796',
+    ]);
+    expect(resolveCatalogFilmNumbers({ filmNumber: '5165796', dgs: '005165796' })).toEqual(['005165796']);
+
+    expect(buildCatalogSearchQuery({ filmNumber: '803226', wiki: false, limit: 10 })).toBe(
+      '+film_number:"803226"'
+    );
+    expect(buildCatalogSearchQuery({ dgs: '005165796_002_M9SC-D2K', wiki: false, limit: 10 })).toBe(
+      '+film_number:"005165796"'
+    );
+    expect(
+      buildCatalogSearchQuery({
+        place: 'Illinois',
+        filmNumber: '803226',
+        dgs: '005165796',
+        wiki: false,
+        limit: 10,
+      })
+    ).toBe('+place:"Illinois" +film_number:"803226" +film_number:"005165796"');
+
+    const reqUrl = new URL(
+      buildCatalogRequestUrl({ filmNumber: '803226', wiki: false, limit: 5 }, 'production')
+    );
+    expect(reqUrl.pathname).toBe('/service/search/catalog/v2/search');
+    expect(reqUrl.searchParams.get('query')).toBe('+film_number:"803226"');
+    expect(reqUrl.searchParams.get('count')).toBe('5');
+
+    const webUrl = new URL(
+      buildCatalogWebUrl('production', { filmNumber: '803226', dgs: '005165796', wiki: false, limit: 5 })
+    );
+    expect(webUrl.searchParams.getAll('film_number')).toEqual(['803226', '005165796']);
+
+    const wikiFallbackUrl = new URL(
+      buildCatalogRequestUrl({ filmNumber: '803226', wiki: true, limit: 5 }, 'production')
+    );
+    expect(wikiFallbackUrl.searchParams.get('srsearch')).toBe('803226');
+    expect(buildCatalogWebUrl('production', { filmNumber: '803226', wiki: true, limit: 5 })).toContain(
+      'search=803226'
+    );
+
+    const normalized = normalizeCatalogResponse(
+      {
+        totalHits: 2,
+        searchHits: [
+          {
+            metadataHit: {
+              score: 99,
+              metadata: {
+                identifier: { value: 'https://www.familysearch.org/service/search/catalog/item/koha:704761' },
+                title: [{ value: 'Illinois, 1860 federal census : population schedules' }],
+              },
+            },
+          },
+          {
+            metadataHit: {
+              score: 0,
+              metadata: {
+                identifier: { value: 'koha:999999' },
+                title: [{ value: 'Zero-score fallback noise' }],
+              },
+            },
+          },
+        ],
+      },
+      { filmNumber: '803226', wiki: false, limit: 10 },
+      'production',
+      'public'
+    );
+    expect(normalized.query_summary).toBe('803226');
+    expect(normalized.total).toBe(1);
+    expect(normalized.items).toHaveLength(1);
+    expect(normalized.items[0]?.id).toBe('704761');
+
+    const env: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: makeTempDir('kinloom-fs-p30-catalog-film-'),
+    };
+    const seenUrls: string[] = [];
+    const catalogFilmCap = makeTestContext({
+      env,
+      fetchHandler: async (url: string) => {
+        seenUrls.push(url);
+        return new Response(
+          JSON.stringify({
+            totalHits: 1,
+            searchHits: [
+              {
+                metadataHit: {
+                  score: 88,
+                  metadata: {
+                    identifier: { value: 'koha:704761' },
+                    title: [{ value: 'Illinois, 1860 federal census : population schedules' }],
+                  },
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      },
+    });
+    const fhlRes = await runFamilySearchCommand(
+      ['catalog', '--film-number', '803226', '--limit', '5', '--json'],
+      catalogFilmCap.ctx
+    );
+    expect(fhlRes.exitCode, catalogFilmCap.stderr.join('\n')).toBe(0);
+    expect(new URL(seenUrls[0] as string).searchParams.get('query')).toBe('+film_number:"803226"');
+    expect(JSON.parse(catalogFilmCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      mode: 'catalog',
+      query_summary: '803226',
+      total: 1,
+      items: [{ id: '704761' }],
+    });
+
+    const dgsCap = makeTestContext({
+      env,
+      fetchHandler: async (url: string) => {
+        seenUrls.push(url);
+        return new Response(
+          JSON.stringify({
+            totalHits: 1,
+            searchHits: [
+              {
+                metadataHit: {
+                  score: 88,
+                  metadata: {
+                    identifier: { value: 'koha:704761' },
+                    title: [{ value: 'Illinois, 1860 federal census : population schedules' }],
+                  },
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      },
+    });
+    const dgsRes = await runFamilySearchCommand(
+      ['catalog', '--dgs', '005165796_002_M9SC-D2K', '--limit', '5', '--json'],
+      dgsCap.ctx
+    );
+    expect(dgsRes.exitCode, dgsCap.stderr.join('\n')).toBe(0);
+    expect(new URL(seenUrls[1] as string).searchParams.get('query')).toBe('+film_number:"005165796"');
+
+    const badIdComboCap = makeTestContext({ env });
+    const badIdComboRes = await runFamilySearchCommand(
+      ['catalog', '--id', '704761', '--film-number', '803226', '--json'],
+      badIdComboCap.ctx
+    );
+    expect(badIdComboRes.exitCode).toBe(2);
+    expect(JSON.parse(badIdComboCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'INVALID_ARGUMENT',
+    });
+
+    const badWikiComboCap = makeTestContext({ env });
+    const badWikiComboRes = await runFamilySearchCommand(
+      ['catalog', '--wiki', '--dgs', '005165796', '--json'],
+      badWikiComboCap.ctx
+    );
+    expect(badWikiComboRes.exitCode).toBe(2);
+    expect(JSON.parse(badWikiComboCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'INVALID_ARGUMENT',
+    });
+
+    const helpCap = makeTestContext({ env });
+    const helpRes = await runFamilySearchCommand(['catalog', '--help'], helpCap.ctx);
+    expect(helpRes.exitCode).toBe(0);
+    const helpOut = helpCap.stdout.join('\n');
+    expect(helpOut).toContain('--film-number');
+    expect(helpOut).toContain('--dgs');
+    expect(helpOut).toContain('+film_number:');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('catalog --film-number 803226');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('catalog --dgs 005165796');
+  });
+
+  it('supports --event-place alias alongside bare --event-year with q.anyDate.require=on on records search', async () => {
+    const env: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: makeTempDir('kinloom-fs-p30-search-'),
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'synthetic-p30-search-token',
+    };
+    let capturedUrl = '';
+    const searchCap = makeTestContext({
+      env,
+      fetchHandler: async (url: string) => {
+        capturedUrl = url;
+        return new Response(JSON.stringify({ results: 0, entries: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      },
+    });
+    const res = await runFamilySearchCommand(
+      [
+        'search',
+        '--scope',
+        'records',
+        '--given',
+        'Abraham',
+        '--surname',
+        'Lincoln',
+        '--event-place',
+        'Sangamon, Illinois',
+        '--event-year',
+        '1860',
+        '--mode',
+        'oauth',
+        '--json',
+      ],
+      searchCap.ctx
+    );
+    expect(res.exitCode, searchCap.stderr.join('\n')).toBe(0);
+    const reqUrl = new URL(capturedUrl);
+    expect(reqUrl.searchParams.get('q.anyPlace')).toBe('Sangamon, Illinois');
+    expect(reqUrl.searchParams.get('q.anyPlace.require')).toBe('on');
+    expect(reqUrl.searchParams.get('q.anyDate.from')).toBe('1860');
+    expect(reqUrl.searchParams.get('q.anyDate.to')).toBe('1860');
+    expect(reqUrl.searchParams.get('q.anyDate.require')).toBe('on');
+    expect(reqUrl.searchParams.get('q.anyDate.exact')).toBeNull();
+    const body = JSON.parse(searchCap.stdout.join('\n')) as { readonly web_url: string };
+    expect(body.web_url).toContain('q.anyPlace=Sangamon%2C+Illinois');
+    expect(body.web_url).toContain('q.anyDate.require=on');
+
+    const helpCap = makeTestContext({ env });
+    const helpRes = await runFamilySearchCommand(['search', '--help'], helpCap.ctx);
+    expect(helpRes.exitCode).toBe(0);
+    expect(helpCap.stdout.join('\n')).toContain('fuzzy multi-year window');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('fuzzy multi-year window');
+  });
+
+  it('emits pluralization and subject hints in warnings[] for zero-hit catalog --title searches', async () => {
+    const emptyV2 = { totalHits: 0, searchHits: [] };
+
+    const willTitle = normalizeCatalogResponse(
+      emptyV2,
+      { place: 'Sangamon, Illinois', title: 'Will', wiki: false, limit: 10 },
+      'production',
+      'public'
+    );
+    expect(willTitle.warnings).toEqual([
+      'Catalog v2 does not stem singular title words; retry with --title "wills" or --subject "Probate".',
+    ]);
+
+    const deedTitle = normalizeCatalogResponse(
+      emptyV2,
+      { place: 'Sangamon, Illinois', title: 'Deed', wiki: false, limit: 10 },
+      'production',
+      'public'
+    );
+    expect(deedTitle.warnings).toEqual([
+      'Catalog v2 does not stem singular title words; retry with --title "deeds" or --subject "Land and property".',
+    ]);
+
+    const willWithSubject = normalizeCatalogResponse(
+      emptyV2,
+      { place: 'Sangamon, Illinois', title: 'Will', subject: 'Probate', wiki: false, limit: 10 },
+      'production',
+      'public'
+    );
+    expect(willWithSubject.warnings).toEqual([
+      'Catalog v2 does not stem singular title words; retry with --title "wills".',
+    ]);
+
+    const directoryTitle = normalizeCatalogResponse(
+      emptyV2,
+      { place: 'Sangamon, Illinois', title: 'Directory', wiki: false, limit: 10 },
+      'production',
+      'public'
+    );
+    expect(directoryTitle.warnings).toEqual([
+      'Catalog v2 does not stem singular title words; retry with --title "directories".',
+    ]);
+
+    const pluralTitle = normalizeCatalogResponse(
+      emptyV2,
+      { place: 'Sangamon, Illinois', title: 'Wills', wiki: false, limit: 10 },
+      'production',
+      'public'
+    );
+    expect(pluralTitle.warnings).toEqual([]);
+
+    const nonZeroTitle = normalizeCatalogResponse(
+      {
+        totalHits: 1,
+        searchHits: [
+          {
+            metadataHit: {
+              score: 10,
+              metadata: {
+                identifier: { value: 'koha:100778' },
+                title: [{ value: 'Sangamon County Will Records' }],
+              },
+            },
+          },
+        ],
+      },
+      { place: 'Sangamon, Illinois', title: 'Will', wiki: false, limit: 10 },
+      'production',
+      'public'
+    );
+    expect(nonZeroTitle.warnings).toEqual([]);
+
+    const wikiTitle = normalizeCatalogResponse(
+      { query: { searchinfo: { totalhits: 0 }, search: [] } },
+      { place: 'Sangamon, Illinois', title: 'Will', wiki: true, limit: 10 },
+      'production',
+      'public'
+    );
+    expect(wikiTitle.warnings).toEqual([]);
+
+    const bothQueryAndTitle = normalizeCatalogResponse(
+      emptyV2,
+      { place: 'Sangamon, Illinois', query: 'deed', title: 'Will', wiki: false, limit: 10 },
+      'production',
+      'public'
+    );
+    expect(bothQueryAndTitle.warnings).toEqual([
+      'Catalog v2 does not stem singular keywords; retry with --keyword "deeds".',
+      'Catalog v2 does not stem singular title words; retry with --title "wills" or --subject "Probate".',
+    ]);
+
+    const env: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: makeTempDir('kinloom-fs-p30-title-plural-'),
+    };
+    const cliCap = makeTestContext({
+      env,
+      fetchHandler: async () =>
+        new Response(JSON.stringify(emptyV2), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+    });
+    const cliRes = await runFamilySearchCommand(
+      ['catalog', '--place', 'Sangamon, Illinois', '--title', 'Will', '--json'],
+      cliCap.ctx
+    );
+    expect(cliRes.exitCode, cliCap.stderr.join('\n')).toBe(0);
+    expect(JSON.parse(cliCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      total: 0,
+      warnings: [
+        'Catalog v2 does not stem singular title words; retry with --title "wills" or --subject "Probate".',
+      ],
+    });
   });
 });
