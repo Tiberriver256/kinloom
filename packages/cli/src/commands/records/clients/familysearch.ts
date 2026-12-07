@@ -1,4 +1,5 @@
 import { CliValidationError } from '../../../errors.js';
+import { getCliPackageVersion, parseVersionInvocation } from '../../../version.js';
 import { isBrokenPipeError } from '../runtime/primitives.js';
 import {
   emitJsonStdout,
@@ -289,6 +290,18 @@ export function createFamilySearchCommand(overrides?: FamilySearchOverrides): Re
     try {
       if (args.length === 0 || args[0] === '--help' || args[0] === '-h') {
         return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderFamilySearchRootHelp()) };
+      }
+
+      const versionInvocation = parseVersionInvocation(args);
+      if (versionInvocation.matched) {
+        if (!versionInvocation.ok) {
+          throw new CliValidationError(
+            `Unknown option '${versionInvocation.invalidArg}' for --version. Run 'kinloom familysearch --version [--json]' or 'kinloom familysearch --help'.`
+          );
+        }
+        const version = getCliPackageVersion();
+        const output = versionInvocation.asJson ? JSON.stringify({ version }) : version;
+        return { exitCode: 0, bytesOut: emitStdout(ctx.io, output) };
       }
 
       const [rawSubcmd = '', ...rest] = args;

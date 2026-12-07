@@ -4,7 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import fc from 'fast-check';
 import { afterEach, describe, expect, it } from 'vitest';
+import { runCli } from '../../../cli/runCli.js';
 import { FAMILYSEARCH_GUIDE } from '../../../guides/records/familysearch.js';
+import { getCliPackageVersion } from '../../../version.js';
 import { detectAntiBotChallenge } from '../runtime/http.js';
 import { detectBotChallengeHtml } from '../runtime/primitives.js';
 import { createRecordContext, type RecordCommandContext, RecordRuntimeError } from '../runtime/types.js';
@@ -11840,6 +11842,7 @@ describe('Between-Wave Pass #10: records relatives, strict --exact, 3:1 image do
     expect(JSON.parse(okCap.stdout.join('\n'))).toEqual({
       ok: true,
       source_url: 'https://www.familysearch.org/das/v2/TH-SCAN-1/dist.jpg?redirect=false',
+      path: scanOut,
       output_path: scanOut,
       bytes: fakeJpeg.length,
       sha256: crypto.createHash('sha256').update(fakeJpeg).digest('hex'),
@@ -24779,5 +24782,159 @@ describe('Between-Wave Pass #37: film --dgs alias and bridge idle/Allow document
     expect(FAMILYSEARCH_GUIDE.body).toContain('film --dgs 007621645');
     expect(FAMILYSEARCH_GUIDE.body).toContain('4 hours (`14400000` ms)');
     expect(FAMILYSEARCH_GUIDE.body).toContain('`requires_interactive_human: true`');
+  });
+});
+
+describe('Between-Wave Pass #39: download resolved path and familysearch --version', () => {
+  it('includes resolved path alongside output_path in download --out/--output --json output and documents path in help', async () => {
+    const tmpDir = makeTempDir('kinloom-fs-pass39-download-');
+    const authEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'synthetic-oauth-token',
+    };
+    const fakeJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9]);
+
+    const fetchHandler = (url: string): Response => {
+      if (url === 'https://api.familysearch.org/platform/memories/memories/44556677') {
+        return new Response(
+          JSON.stringify({
+            sourceDescriptions: [
+              {
+                id: '44556677',
+                about: 'https://sg30p0.familysearchcdn.org/service/memories/44556677.jpg',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (url === 'https://sg30p0.familysearchcdn.org/service/memories/44556677.jpg') {
+        return new Response(fakeJpeg, { status: 200, headers: { 'content-type': 'image/jpeg' } });
+      }
+      return new Response('Not Found', { status: 404 });
+    };
+
+    const relativeCap = makeTestContext({ env: authEnv, cwd: tmpDir, fetchHandler });
+    const relativeRes = await runFamilySearchCommand(
+      ['download', '44556677', '--out', './scans/synthetic-memory.jpg', '--mode', 'oauth', '--json'],
+      relativeCap.ctx
+    );
+    expect(relativeRes.exitCode, relativeCap.stdout.join('\n') || relativeCap.stderr.join('\n')).toBe(0);
+    const expectedResolved = path.join(tmpDir, 'scans', 'synthetic-memory.jpg');
+    expect(fs.readFileSync(expectedResolved)).toEqual(fakeJpeg);
+    expect(JSON.parse(relativeCap.stdout.join('\n'))).toEqual({
+      ok: true,
+      source_url: 'https://sg30p0.familysearchcdn.org/service/memories/44556677.jpg',
+      path: expectedResolved,
+      output_path: expectedResolved,
+      bytes: fakeJpeg.length,
+      sha256: crypto.createHash('sha256').update(fakeJpeg).digest('hex'),
+      content_type: 'image/jpeg',
+      extension_mismatch: false,
+      suggested_extension: null,
+      ark: null,
+      dgs_number: null,
+      image_number: null,
+      viewer_url: null,
+      transport: 'oauth',
+    });
+
+    const aliasOut = path.join(tmpDir, 'alias-output.jpg');
+    const aliasCap = makeTestContext({ env: authEnv, cwd: tmpDir, fetchHandler });
+    const aliasRes = await runFamilySearchCommand(
+      ['download', 'memory:44556677', '--output', aliasOut, '--mode', 'oauth', '--json'],
+      aliasCap.ctx
+    );
+    expect(aliasRes.exitCode, aliasCap.stderr.join('\n')).toBe(0);
+    expect(JSON.parse(aliasCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      path: aliasOut,
+      output_path: aliasOut,
+      bytes: fakeJpeg.length,
+    });
+
+    const helpCap = makeTestContext({ env: authEnv });
+    expect((await runFamilySearchCommand(['download', '--help'], helpCap.ctx)).exitCode).toBe(0);
+    const downloadHelp = helpCap.stdout.join('\n');
+    expect(downloadHelp).toContain('resolved path (and output_path)');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('returning `path` (and `output_path`)');
+  });
+
+  it('prints CLI package version cleanly for familysearch --version and -V with optional --json', async () => {
+    const pkgJson = JSON.parse(
+      fs.readFileSync(new URL('../../../../package.json', import.meta.url), 'utf8')
+    ) as { version: string };
+    const expectedVersion = pkgJson.version;
+    expect(getCliPackageVersion()).toBe(expectedVersion);
+
+    for (const args of [['--version'], ['-V'], ['-v']]) {
+      const cap = makeTestContext({});
+      const res = await runFamilySearchCommand(args, cap.ctx);
+      expect(res.exitCode, cap.stderr.join('\n')).toBe(0);
+      expect(cap.stderr).toEqual([]);
+      expect(cap.stdout).toEqual([expectedVersion]);
+    }
+
+    for (const args of [
+      ['--version', '--json'],
+      ['-V', '--json'],
+      ['-v', '--json'],
+      ['--json', '--version'],
+      ['--json', '-V'],
+    ]) {
+      const cap = makeTestContext({});
+      const res = await runFamilySearchCommand(args, cap.ctx);
+      expect(res.exitCode, cap.stderr.join('\n')).toBe(0);
+      expect(cap.stderr).toEqual([]);
+      expect(cap.stdout).toEqual([JSON.stringify({ version: expectedVersion })]);
+    }
+
+    // End-to-end through runCli matching root `kinloom --version`.
+    const tmpDir = makeTempDir('kinloom-fs-pass39-version-');
+    const prevTelemetry = process.env['KINLOOM_TELEMETRY_FILE'];
+    process.env['KINLOOM_TELEMETRY_FILE'] = path.join(tmpDir, 'calls.jsonl');
+    try {
+      const plainOut: string[] = [];
+      const plainErr: string[] = [];
+      const plainCode = await runCli(['familysearch', '--version'], {
+        io: { stdout: (l) => plainOut.push(l), stderr: (l) => plainErr.push(l) },
+      });
+      expect(plainCode).toBe(0);
+      expect(plainErr).toEqual([]);
+      expect(plainOut).toEqual([expectedVersion]);
+
+      const jsonOut: string[] = [];
+      const jsonErr: string[] = [];
+      const jsonCode = await runCli(['familysearch', '-V', '--json'], {
+        io: { stdout: (l) => jsonOut.push(l), stderr: (l) => jsonErr.push(l) },
+      });
+      expect(jsonCode).toBe(0);
+      expect(jsonErr).toEqual([]);
+      expect(jsonOut).toEqual([JSON.stringify({ version: expectedVersion })]);
+    } finally {
+      if (prevTelemetry === undefined) {
+        delete process.env['KINLOOM_TELEMETRY_FILE'];
+      } else {
+        process.env['KINLOOM_TELEMETRY_FILE'] = prevTelemetry;
+      }
+    }
+
+    // Unknown extra options alongside --version fail cleanly with exit 2.
+    const badPlainCap = makeTestContext({});
+    const badPlainRes = await runFamilySearchCommand(['--version', '--bogus'], badPlainCap.ctx);
+    expect(badPlainRes.exitCode).toBe(2);
+    expect(badPlainCap.stderr.join('\n')).toContain('--bogus');
+
+    const badJsonCap = makeTestContext({});
+    const badJsonRes = await runFamilySearchCommand(['--version', '--bogus', '--json'], badJsonCap.ctx);
+    expect(badJsonRes.exitCode).toBe(2);
+    expect(JSON.parse(badJsonCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'INVALID_ARGUMENT',
+    });
+
+    const rootHelpCap = makeTestContext({});
+    expect((await runFamilySearchCommand(['--help'], rootHelpCap.ctx)).exitCode).toBe(0);
+    expect(rootHelpCap.stdout.join('\n')).toContain('--version');
   });
 });

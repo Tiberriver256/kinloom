@@ -340,6 +340,7 @@ export interface FsMemoriesBatchResult {
 export interface FsDownloadResult {
   readonly ok: true;
   readonly source_url: string;
+  readonly path: string;
   readonly output_path: string;
   readonly bytes: number;
   readonly sha256: string;

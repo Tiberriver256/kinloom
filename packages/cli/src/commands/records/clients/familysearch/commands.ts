@@ -1055,6 +1055,14 @@ export function renderFamilySearchRootHelp(): string {
       },
       { name: 'catalog', summary: 'Search the FamilySearch Catalog or Research Wiki (--wiki).' },
     ],
+    options: [
+      {
+        key: 'version',
+        kind: 'boolean',
+        flags: ['--version', '-V'],
+        help: 'Print the installed @kinloom/cli version (add --json for {"version":"0.x.y"}).',
+      },
+    ],
     notes: [
       'Interactive human login requirement:',
       '  FamilySearch authentication requires a live human in an interactive terminal and visible browser.',
@@ -2372,7 +2380,7 @@ export async function runDownloadSubcommand(
             '  Viewable historical record image ARKs (ark:/61903/3:1:*, bare 3:1:*, or https://www.familysearch.org/ark:/61903/3:1:*), verified against FamilySearch accessControl rights; partner-restricted or non-downloadable scans fail cleanly with IMAGE_RESTRICTED or IMAGE_UNAVAILABLE.',
             '  DAS film frame locators (dgs:<DGS>.<FRAME>, dgs:<DGS>:<FRAME>, bare dgs:<DGS> --image <N>, or --dgs <DGS> --image <N>, e.g. dgs:007621645.007621645_00143, dgs:7621645.143, dgs:7621645:143, dgs:005165796_002_M9SC-D2K:142, --dgs 005165796_002_M9SC-D2K --image 142, or dgs:007621645 --image 143) or DAS APIDs (TH-...) returned by `kinloom familysearch film`, verified against FamilySearch DAS node metadata and HTTP access controls.',
             '  Pass --offset <±N> (for example, --offset 1 for a facing ledger page or --offset -1 for the preceding page) with a 3:1 image ARK to resolve and download an adjacent frame on the same film.',
-            '  JSON output (--json) includes resolved ark, dgs_number, image_number, viewer_url (null for non-ARK memory downloads), extension_mismatch, suggested_extension, and optional warning (present when extension_mismatch is true, including when --out has no file extension for a known content_type). For raw DGS/APID downloads, ark is null when FamilySearch /das/v2/ frame metadata omits a 3:1:* ARK (use dgs_number, image_number, viewer_url, and source_url to identify the downloaded frame).',
+            '  JSON output (--json) includes resolved path (and output_path), bytes, sha256, content_type, source_url, ark, dgs_number, image_number, viewer_url (null for non-ARK memory downloads), extension_mismatch, suggested_extension, and optional warning (present when extension_mismatch is true, including when --out has no file extension for a known content_type). For raw DGS/APID downloads, ark is null when FamilySearch /das/v2/ frame metadata omits a 3:1:* ARK (use dgs_number, image_number, viewer_url, and source_url to identify the downloaded frame).',
           ],
         })
       ),
@@ -2451,6 +2459,7 @@ export async function runDownloadSubcommand(
   const result: FsDownloadResult = {
     ok: true,
     source_url: downloaded.sourceUrl,
+    path: outputPath,
     output_path: outputPath,
     bytes: downloaded.bytes.length,
     sha256: sha256Hex(downloaded.bytes),
