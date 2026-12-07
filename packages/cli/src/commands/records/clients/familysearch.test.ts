@@ -24202,3 +24202,424 @@ describe('Between-Wave Pass #35: catalog author/inclusive_dates extraction and b
     expect(json.warnings).toContain(json.hint);
   });
 });
+
+describe('Between-Wave Pass #36: catalog title inclusive_dates fallback, broad --place hint, and record relationship facts', () => {
+  it('falls back to plausible year ranges in catalog titles while ignoring volume/ID numbers and undated titles', () => {
+    const catalogPayload = {
+      totalHits: 10,
+      searchHits: [
+        {
+          metadataHit: {
+            score: 14.0,
+            metadata: {
+              identifier: { value: 'koha:800101' },
+              title: [{ value: 'Index to wills, 1860-1990', lang: 'en-US' }],
+            },
+          },
+        },
+        {
+          metadataHit: {
+            score: 13.0,
+            metadata: {
+              identifier: { value: 'koha:800102' },
+              title: [{ value: 'Parish registers, 1645\u20131832', lang: 'en-US' }],
+            },
+          },
+        },
+        {
+          metadataHit: {
+            score: 12.0,
+            metadata: {
+              identifier: { value: 'koha:800103' },
+              title: 'County probate dockets, 1840 to 1895',
+            },
+          },
+        },
+        {
+          metadataHit: {
+            score: 11.0,
+            metadata: {
+              identifier: { value: 'koha:800104' },
+              title: 'Tax assessments, ca. 1785-1830',
+            },
+          },
+        },
+        {
+          metadataHit: {
+            score: 10.5,
+            metadata: {
+              identifier: { value: 'koha:800105' },
+              title: 'Burial permits, 1918-1947',
+              coverage: [{ temporal: { original: '1915-1950' } }],
+            },
+          },
+        },
+        {
+          metadataHit: {
+            score: 9.0,
+            metadata: {
+              identifier: { value: 'koha:800106' },
+              title: 'Deed books, vol. 1500-1520',
+            },
+          },
+        },
+        {
+          metadataHit: {
+            score: 8.5,
+            metadata: {
+              identifier: { value: 'koha:800107' },
+              title: 'Catalog item no. 1800-1850',
+            },
+          },
+        },
+        {
+          metadataHit: {
+            score: 8.0,
+            metadata: {
+              identifier: { value: 'koha:800108' },
+              title: 'Synthetic records, 1250-1390 and 2105-2150 and 1950-1850',
+            },
+          },
+        },
+        {
+          metadataHit: {
+            score: 7.5,
+            metadata: {
+              identifier: { value: 'koha:800109' },
+              title: '1880 Federal Census Index',
+            },
+          },
+        },
+        {
+          metadataHit: {
+            score: 7.0,
+            metadata: {
+              identifier: { value: 'koha:800110' },
+              title: 'Synthetic General Land Index',
+            },
+          },
+        },
+      ],
+    };
+
+    const parsed = normalizeCatalogResponse(
+      catalogPayload,
+      { place: 'Springfield, Illinois', wiki: false, limit: 20 },
+      'production',
+      'public'
+    );
+    expect(parsed.items.map((item) => [item.id, item.inclusive_dates])).toEqual([
+      ['800101', '1860-1990'],
+      ['800102', '1645-1832'],
+      ['800103', '1840-1895'],
+      ['800104', 'ca. 1785-1830'],
+      ['800105', '1915-1950'],
+      ['800106', null],
+      ['800107', null],
+      ['800108', null],
+      ['800109', null],
+      ['800110', null],
+    ]);
+
+    const fallbackEntries = normalizeCatalogResponse(
+      {
+        total: 1,
+        entries: [{ id: '800201', title: 'Marriage licenses, 1872\u20131910' }],
+      },
+      { place: 'Springfield, Illinois', wiki: false, limit: 5 },
+      'production',
+      'public'
+    );
+    expect(fallbackEntries.items[0]?.inclusive_dates).toBe('1872-1910');
+  });
+
+  it('emits an --exact-place hint on broad records searches with --place without --exact-place while preserving higher-priority hints', async () => {
+    const tmpDir = makeTempDir('kinloom-fs-pass36-place-');
+    const authEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'synthetic-token',
+    };
+
+    const broadPlaceParams = {
+      scope: 'records' as const,
+      surname: 'Jones',
+      place: 'Sangamon, Illinois',
+      eventType: 'Birth',
+      eventYear: '1880',
+      exactYear: true,
+      limit: 10,
+    };
+    const broadPlaceRes = normalizeSearchResponse(
+      { results: 240, entries: [] },
+      broadPlaceParams,
+      'production',
+      'oauth'
+    );
+    expect(broadPlaceRes.hint).toContain('--exact-place');
+    expect(broadPlaceRes.hint).toContain('--collection <ID>');
+    expect(broadPlaceRes.warnings).toContain(broadPlaceRes.hint);
+
+    // Also works with --event-place alias when total > 100.
+    const eventPlaceRes = normalizeSearchResponse(
+      { results: 101, entries: [] },
+      { scope: 'records', surname: 'Jones', eventPlace: 'Springfield, Illinois', limit: 10 },
+      'production',
+      'oauth'
+    );
+    expect(eventPlaceRes.hint).toContain('--exact-place');
+    expect(eventPlaceRes.warnings).toContain(eventPlaceRes.hint);
+
+    // Higher-priority --exact-year hint takes precedence when both conditions hold.
+    const priorityRes = normalizeSearchResponse(
+      { results: 300, entries: [] },
+      {
+        scope: 'records',
+        surname: 'Jones',
+        place: 'Sangamon, Illinois',
+        eventYear: '1880',
+        spouseGiven: 'Alex',
+        limit: 10,
+      },
+      'production',
+      'oauth'
+    );
+    expect(priorityRes.hint).toContain('--exact-year');
+    expect(priorityRes.warnings).toContain(priorityRes.hint);
+
+    // Does NOT trigger when total <= 100, when --exact-place or --exact is set, without place, or on tree scope.
+    expect(
+      normalizeSearchResponse({ results: 100, entries: [] }, broadPlaceParams, 'production', 'oauth').hint
+    ).toBeUndefined();
+    expect(
+      normalizeSearchResponse(
+        { results: 400, entries: [] },
+        { ...broadPlaceParams, exactPlace: true },
+        'production',
+        'oauth'
+      ).hint
+    ).toBeUndefined();
+    expect(
+      normalizeSearchResponse(
+        { results: 400, entries: [] },
+        { ...broadPlaceParams, exact: true },
+        'production',
+        'oauth'
+      ).hint
+    ).toBeUndefined();
+    expect(
+      normalizeSearchResponse(
+        { results: 400, entries: [] },
+        { scope: 'records', surname: 'Jones', eventYear: '1880', exactYear: true, limit: 10 },
+        'production',
+        'oauth'
+      ).hint
+    ).toBeUndefined();
+    expect(
+      normalizeSearchResponse(
+        { results: 400, entries: [] },
+        { scope: 'tree', surname: 'Jones', place: 'Sangamon, Illinois', limit: 10 },
+        'production',
+        'oauth'
+      ).hint
+    ).toBeUndefined();
+
+    // End-to-end CLI JSON check.
+    const cap = makeTestContext({
+      env: authEnv,
+      fetchHandler: () =>
+        new Response(JSON.stringify({ results: 315, entries: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+    });
+    const cliRes = await runFamilySearchCommand(
+      [
+        'search',
+        '--scope',
+        'records',
+        '--surname',
+        'Jones',
+        '--place',
+        'Sangamon, Illinois',
+        '--event-type',
+        'Birth',
+        '--event-year',
+        '1880',
+        '--exact-year',
+        '--mode',
+        'oauth',
+        '--json',
+      ],
+      cap.ctx
+    );
+    expect(cliRes.exitCode, cap.stderr.join('\n')).toBe(0);
+    const json = JSON.parse(cap.stdout.join('\n')) as {
+      ok: boolean;
+      total: number;
+      hint?: string;
+      warnings: string[];
+    };
+    expect(json.ok).toBe(true);
+    expect(json.total).toBe(315);
+    expect(json.hint).toContain('--exact-place');
+    expect(json.warnings).toContain(json.hint);
+  });
+
+  it('surfaces Couple relationship facts and normalized/event vital facts on participating persons without fabricating missing facts', () => {
+    const coupleMarriagePayload = {
+      description: '#sd_p1',
+      sourceDescriptions: [
+        {
+          id: 'sd_p1',
+          about: '#p1',
+          titles: [{ value: 'County Marriages Entry for Sidney Jones and Alex Garcia' }],
+        },
+      ],
+      persons: [
+        {
+          id: 'p1',
+          principal: true,
+          identifiers: {
+            'http://gedcomx.org/Persistent': ['https://www.familysearch.org/ark:/61903/1:1:SYN1-1892'],
+          },
+          names: [{ nameForms: [{ fullText: 'Sidney Jones' }] }],
+        },
+        {
+          id: 'p2',
+          principal: false,
+          identifiers: {
+            'http://gedcomx.org/Persistent': ['https://www.familysearch.org/ark:/61903/1:1:SYN2-1892'],
+          },
+          names: [{ nameForms: [{ fullText: 'Alex Garcia' }] }],
+        },
+        {
+          id: 'p3',
+          principal: false,
+          names: [{ nameForms: [{ fullText: 'Zhang Wei' }] }],
+        },
+      ],
+      relationships: [
+        {
+          type: 'http://gedcomx.org/Couple',
+          person1: { resource: '#p1' },
+          person2: { resource: '#p2' },
+          facts: [
+            {
+              type: 'http://gedcomx.org/Marriage',
+              date: { normalized: [{ value: '14 Jun 1892' }] },
+              place: { normalized: [{ value: 'Springfield, Sangamon, Illinois' }] },
+            },
+          ],
+        },
+        {
+          type: 'http://gedcomx.org/ParentChild',
+          person1: { resource: '#p3' },
+          person2: { resource: '#p1' },
+          facts: [{ type: 'http://gedcomx.org/BiologicalParent', value: 'Father' }],
+        },
+      ],
+    };
+
+    const marriageRec = normalizeRecordResponse(
+      coupleMarriagePayload,
+      'ark:/61903/1:1:SYN1-1892',
+      'https://www.familysearch.org/ark:/61903/1:1:SYN1-1892',
+      'oauth',
+      2026
+    );
+    expect(marriageRec.event_type).toBe('Marriage');
+    expect(marriageRec.event_date).toBe('14 Jun 1892');
+    expect(marriageRec.event_place).toBe('Springfield, Sangamon, Illinois');
+    expect(marriageRec.principal?.facts).toEqual([
+      { type: 'Marriage', date: '14 Jun 1892', place: 'Springfield, Sangamon, Illinois', value: null },
+    ]);
+    expect(marriageRec.queried_person?.facts).toEqual(marriageRec.principal?.facts);
+    expect(marriageRec.persons[1]?.facts).toEqual(marriageRec.principal?.facts);
+    // Non-couple person does NOT receive Couple marriage facts or ParentChild facts.
+    expect(marriageRec.persons[2]?.facts).toEqual([]);
+    expect(marriageRec.relationship_facts).toHaveLength(2);
+
+    // Deduplicates when a person already carries the exact same Marriage fact as the Couple relationship.
+    const dedupRec = normalizeRecordResponse(
+      {
+        persons: [
+          {
+            id: 'p1',
+            principal: true,
+            names: [{ nameForms: [{ fullText: 'Sidney Jones' }] }],
+            facts: [
+              {
+                type: 'http://gedcomx.org/Marriage',
+                date: { original: '14 Jun 1892' },
+                place: { original: 'Springfield, Illinois' },
+              },
+            ],
+          },
+          { id: 'p2', names: [{ nameForms: [{ fullText: 'Alex Garcia' }] }] },
+        ],
+        relationships: [
+          {
+            type: 'http://gedcomx.org/Couple',
+            person1: { resourceId: 'p1' },
+            person2: { resourceId: 'p2' },
+            facts: [
+              {
+                type: 'http://gedcomx.org/Marriage',
+                date: { original: '14 Jun 1892' },
+                place: { original: 'Springfield, Illinois' },
+              },
+            ],
+          },
+        ],
+      },
+      'ark:/61903/1:1:SYND-1892',
+      'https://www.familysearch.org/ark:/61903/1:1:SYND-1892',
+      'oauth',
+      2026
+    );
+    expect(dedupRec.principal?.facts).toEqual([
+      { type: 'Marriage', date: '14 Jun 1892', place: 'Springfield, Illinois', value: null },
+    ]);
+    expect(dedupRec.persons[1]?.facts).toEqual([
+      { type: 'Marriage', date: '14 Jun 1892', place: 'Springfield, Illinois', value: null },
+    ]);
+
+    // Extracts root-level GedcomX events[] linked via roles[].person and keeps empty records empty.
+    const eventRec = normalizeRecordResponse(
+      {
+        persons: [{ id: 'p1', principal: true, names: [{ nameForms: [{ fullText: 'Sidney Jones' }] }] }],
+        events: [
+          {
+            type: 'http://gedcomx.org/Birth',
+            date: { original: '03 Apr 1875' },
+            place: { original: 'Springfield, Illinois' },
+            roles: [{ person: { resource: '#p1' }, type: 'http://gedcomx.org/Principal' }],
+          },
+        ],
+      },
+      'ark:/61903/1:1:SYNE-1875',
+      'https://www.familysearch.org/ark:/61903/1:1:SYNE-1875',
+      'oauth',
+      2026
+    );
+    expect(eventRec.principal?.facts).toEqual([
+      { type: 'Birth', date: '03 Apr 1875', place: 'Springfield, Illinois', value: null },
+    ]);
+    expect(eventRec.event_type).toBe('Birth');
+    expect(eventRec.event_date).toBe('03 Apr 1875');
+
+    // Never fabricates facts when neither persons, relationships, nor events contain facts.
+    const emptyRec = normalizeRecordResponse(
+      {
+        persons: [{ id: 'p1', principal: true, names: [{ nameForms: [{ fullText: 'Sidney Jones' }] }] }],
+      },
+      'ark:/61903/1:1:SYNO-0000',
+      'https://www.familysearch.org/ark:/61903/1:1:SYNO-0000',
+      'oauth',
+      2026
+    );
+    expect(emptyRec.principal?.facts).toEqual([]);
+    expect(emptyRec.event_type).toBeNull();
+    expect(emptyRec.event_date).toBeNull();
+  });
+});

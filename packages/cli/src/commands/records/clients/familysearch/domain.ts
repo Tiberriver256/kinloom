@@ -2081,7 +2081,7 @@ function shouldDowngradeNumidentParentExact(
   );
 }
 
-const BROAD_EVENT_YEAR_RELATIVES_THRESHOLD = 100;
+const BROAD_RECORDS_HINT_THRESHOLD = 100;
 
 function buildBroadEventYearRelativesHint(params: FsSearchParams, total: number): string | undefined {
   if (
@@ -2090,11 +2090,28 @@ function buildBroadEventYearRelativesHint(params: FsSearchParams, total: number)
     hasRelativeSearchFilter(params) &&
     !params.exact &&
     !params.exactYear &&
-    total > BROAD_EVENT_YEAR_RELATIVES_THRESHOLD
+    total > BROAD_RECORDS_HINT_THRESHOLD
   ) {
     return 'Broad records result set (>100 hits) with --event-year and relative filters without --exact-year; FamilySearch can rank cross-century matches unless --exact-year is passed. Retry with --exact-year (and optionally --exact-relatives) to tighten results.';
   }
   return undefined;
+}
+
+function buildBroadPlaceHint(params: FsSearchParams, total: number): string | undefined {
+  if (
+    params.scope === 'records' &&
+    Boolean(resolveAnyPlace(params)) &&
+    !params.exact &&
+    !params.exactPlace &&
+    total > BROAD_RECORDS_HINT_THRESHOLD
+  ) {
+    return 'Broad records result set (>100 hits) with --place without --exact-place; FamilySearch can return cross-region matches unless --exact-place is passed. Retry with --exact-place (or narrow with --collection <ID>) to restrict results to that locality.';
+  }
+  return undefined;
+}
+
+function buildRecordsSearchHint(params: FsSearchParams, total: number): string | undefined {
+  return buildBroadEventYearRelativesHint(params, total) ?? buildBroadPlaceHint(params, total);
 }
 
 function collectSearchWarnings(params: FsSearchParams, total?: number): readonly string[] {
@@ -2118,7 +2135,7 @@ function collectSearchWarnings(params: FsSearchParams, total?: number): readonly
     );
   }
   if (total !== undefined) {
-    const broadHint = buildBroadEventYearRelativesHint(params, total);
+    const broadHint = buildRecordsSearchHint(params, total);
     if (broadHint) {
       warnings.push(broadHint);
     }
@@ -2875,21 +2892,28 @@ function extractFieldValueText(field: Record<string, unknown>): string | null {
   return unique.join('; ');
 }
 
-function extractFirstFieldText(rawFields: unknown, preferredTail?: string): string | null {
-  const fields = readRecordArray(rawFields);
-  if (preferredTail) {
-    const target = preferredTail.toLowerCase();
-    for (const field of fields) {
-      const rawType = readNonEmptyString(field['type']);
-      if (rawType && shortFactType(rawType).toLowerCase() === target) {
-        const text = extractFieldValueText(field);
-        if (text) {
-          return text;
-        }
+function extractTypedFieldText(rawFields: unknown, targetTail: string): string | null {
+  const target = targetTail.toLowerCase();
+  for (const field of readRecordArray(rawFields)) {
+    const rawType = readNonEmptyString(field['type']);
+    if (rawType && shortFactType(rawType).toLowerCase() === target) {
+      const text = extractFieldValueText(field);
+      if (text) {
+        return text;
       }
     }
   }
-  for (const field of fields) {
+  return null;
+}
+
+function extractFirstFieldText(rawFields: unknown, preferredTail?: string): string | null {
+  if (preferredTail) {
+    const matched = extractTypedFieldText(rawFields, preferredTail);
+    if (matched) {
+      return matched;
+    }
+  }
+  for (const field of readRecordArray(rawFields)) {
     const text = extractFieldValueText(field);
     if (text) {
       return text;
@@ -3178,34 +3202,76 @@ function selectMostSpecificFactPlace(facts: readonly FsFactSummary[]): string | 
   return best;
 }
 
+function extractFactSummary(rawFact: Record<string, unknown>): FsFactSummary | null {
+  const rawType = readNonEmptyString(rawFact['type']) ?? 'Fact';
+  const shortType = shortFactType(rawType);
+  if (isSensitiveFieldKey(rawType) || isSensitiveFieldKey(shortType)) {
+    return null;
+  }
+  const dateObj = readRecord(rawFact['date']);
+  const placeObj = readRecord(rawFact['place']);
+  const date =
+    (dateObj
+      ? (readNonEmptyString(dateObj['original']) ??
+        extractFirstFieldText(dateObj['fields'], 'Date') ??
+        readLocalizedText(dateObj['normalized']) ??
+        readNonEmptyString(dateObj['formal']))
+      : readNonEmptyString(rawFact['date'])) ?? extractTypedFieldText(rawFact['fields'], 'Date');
+  const rawPlace =
+    (placeObj
+      ? (readNonEmptyString(placeObj['original']) ??
+        extractFirstFieldText(placeObj['fields'], 'Place') ??
+        readLocalizedText(placeObj['normalized']))
+      : readNonEmptyString(rawFact['place'])) ?? extractTypedFieldText(rawFact['fields'], 'Place');
+  const place = normalizePlaceText(rawPlace);
+  const rawValue = readNonEmptyString(rawFact['value']);
+  const valueIsSensitive = rawValue !== null && isSensitiveSsnValue(rawValue);
+  const value = valueIsSensitive ? null : scrubNullableSsnText(rawValue);
+  if (valueIsSensitive && date === null && place === null) {
+    return null;
+  }
+  return { type: shortType, date, place, value };
+}
+
 function extractFacts(container: Record<string, unknown>): FsFactSummary[] {
   const facts: FsFactSummary[] = [];
   for (const rawFact of readRecordArray(container['facts'])) {
-    const rawType = readNonEmptyString(rawFact['type']) ?? 'Fact';
-    const shortType = shortFactType(rawType);
-    if (isSensitiveFieldKey(rawType) || isSensitiveFieldKey(shortType)) {
-      continue;
+    const summary = extractFactSummary(rawFact);
+    if (summary) {
+      facts.push(summary);
     }
-    const dateObj = readRecord(rawFact['date']);
-    const placeObj = readRecord(rawFact['place']);
-    const date = dateObj
-      ? (readNonEmptyString(dateObj['original']) ??
-        extractFirstFieldText(dateObj['fields'], 'Date') ??
-        readNonEmptyString(dateObj['formal']))
-      : null;
-    const rawPlace = placeObj
-      ? (readNonEmptyString(placeObj['original']) ?? extractFirstFieldText(placeObj['fields'], 'Place'))
-      : null;
-    const place = normalizePlaceText(rawPlace);
-    const rawValue = readNonEmptyString(rawFact['value']);
-    const valueIsSensitive = rawValue !== null && isSensitiveSsnValue(rawValue);
-    const value = valueIsSensitive ? null : scrubNullableSsnText(rawValue);
-    if (valueIsSensitive && date === null && place === null) {
-      continue;
-    }
-    facts.push({ type: shortType, date, place, value });
   }
   return facts;
+}
+
+function factSummaryKey(fact: FsFactSummary): string {
+  return [
+    fact.type.toLowerCase(),
+    fact.date?.toLowerCase() ?? '',
+    fact.place?.toLowerCase() ?? '',
+    fact.value?.toLowerCase() ?? '',
+  ].join('\0');
+}
+
+function mergeUniqueFacts(
+  existing: readonly FsFactSummary[],
+  additions: readonly FsFactSummary[]
+): readonly FsFactSummary[] {
+  if (additions.length === 0) {
+    return existing;
+  }
+  const seen = new Set(existing.map(factSummaryKey));
+  const merged = [...existing];
+  let changed = false;
+  for (const fact of additions) {
+    const key = factSummaryKey(fact);
+    if (!seen.has(key)) {
+      seen.add(key);
+      merged.push(fact);
+      changed = true;
+    }
+  }
+  return changed ? merged : existing;
 }
 
 function extractVital(
@@ -5066,7 +5132,7 @@ export function normalizeSearchResponse(
     });
   }
 
-  const hint = buildBroadEventYearRelativesHint(params, total);
+  const hint = buildRecordsSearchHint(params, total);
   return {
     ok: true,
     scope: params.scope,
@@ -5675,11 +5741,12 @@ export interface FsRecordPrimaryEvent {
 export function extractRecordPrimaryEvent(options: {
   readonly principal: FsRecordPerson | null;
   readonly queriedPerson: FsRecordPerson | null;
+  readonly persons?: readonly FsRecordPerson[] | undefined;
   readonly relationshipFacts: readonly FsRecordRelationshipFact[];
   readonly sourceDescs: readonly Record<string, unknown>[];
   readonly recordFields: Readonly<Record<string, string>>;
 }): FsRecordPrimaryEvent {
-  const { principal, queriedPerson, relationshipFacts, sourceDescs, recordFields } = options;
+  const { principal, queriedPerson, persons, relationshipFacts, sourceDescs, recordFields } = options;
   const primaryFacts: readonly FsFactSummary[] =
     principal && principal.facts.length > 0
       ? principal.facts
@@ -5712,10 +5779,30 @@ export function extractRecordPrimaryEvent(options: {
   const fieldPlace = normalizePlaceText(readFirstRecordField(recordFields, RECORD_EVENT_PLACE_KEYS));
 
   if (eventType === null && eventDate === null && eventPlace === null) {
+    if (fieldType !== null || fieldDate !== null || fieldPlace !== null) {
+      return {
+        event_type: fieldType,
+        event_date: fieldDate,
+        event_place: fieldPlace,
+      };
+    }
+    const otherFacts = (persons ?? []).flatMap((person) => person.facts);
+    const nonVitalOther = otherFacts.filter((fact) => {
+      const lower = fact.type.toLowerCase();
+      return lower !== 'birth' && lower !== 'death';
+    });
+    const bestOther = pickBestEventFact(nonVitalOther) ?? pickBestEventFact(otherFacts);
+    if (bestOther) {
+      return {
+        event_type: bestOther.type,
+        event_date: bestOther.date,
+        event_place: bestOther.place,
+      };
+    }
     return {
-      event_type: fieldType,
-      event_date: fieldDate,
-      event_place: fieldPlace,
+      event_type: null,
+      event_date: null,
+      event_place: null,
     };
   }
 
@@ -6014,14 +6101,15 @@ export function normalizeRecordResponse(
     citation,
   });
 
-  const persons: FsRecordPerson[] = [];
+  const basePersons: FsRecordPerson[] = [];
   const personNameById = new Map<string, string>();
+  const personIdByRef = new Map<string, string>();
   for (let i = 0; i < rawPersons.length; i += 1) {
     const rawPerson = rawPersons[i];
     if (!rawPerson) {
       continue;
     }
-    const id = readNonEmptyString(rawPerson['id']) ?? `p-${persons.length + 1}`;
+    const id = readNonEmptyString(rawPerson['id']) ?? `p-${basePersons.length + 1}`;
     const personPersistentIds = extractPersistentIdentifiers(rawPerson);
     const personArk =
       personPersistentIds
@@ -6043,26 +6131,34 @@ export function normalizeRecordResponse(
       facts,
       indexed_fields: indexedFields,
     };
-    persons.push(person);
+    basePersons.push(person);
     personNameById.set(id, person.name);
+    personIdByRef.set(id, id);
+    if (personArk) {
+      personIdByRef.set(personArk, id);
+      const arkTail = personArk.slice(personArk.lastIndexOf('/') + 1);
+      if (arkTail) {
+        personIdByRef.set(arkTail, id);
+      }
+    }
   }
-  const principal: FsRecordPerson | null = principalIdx !== -1 ? (persons[principalIdx] ?? null) : null;
 
-  const primaryDescAbout = primaryDesc ? readNonEmptyString(primaryDesc['about']) : null;
-  const primaryDescTargetId = primaryDescAbout?.startsWith('#') ? primaryDescAbout.slice(1) : null;
-  const rootDescTargetId = rootDescId && rootDescId.startsWith('sd_') ? rootDescId.slice(3) : null;
-  const queriedPerson =
-    persons.find((p) => p.ark !== null && p.ark.toLowerCase() === ark.toLowerCase()) ??
-    (primaryDescTargetId ? persons.find((p) => p.id === primaryDescTargetId) : undefined) ??
-    (rootDescTargetId ? persons.find((p) => p.id === rootDescTargetId) : undefined) ??
-    null;
-
-  const resolvedTitlePersonName = isResolvedPersonName(queriedPerson?.name)
-    ? queriedPerson.name
-    : isResolvedPersonName(principal?.name)
-      ? principal.name
-      : null;
-  const resolvedTitle = replaceUnknownTitlePrefix(title, resolvedTitlePersonName);
+  const extraFactsByPersonId = new Map<string, FsFactSummary[]>();
+  const appendExtraPersonFacts = (personRef: string | null, factsToAdd: readonly FsFactSummary[]): void => {
+    if (!personRef || factsToAdd.length === 0) {
+      return;
+    }
+    const resolvedId = personIdByRef.get(personRef);
+    if (!resolvedId) {
+      return;
+    }
+    const bucket = extraFactsByPersonId.get(resolvedId);
+    if (bucket) {
+      bucket.push(...factsToAdd);
+    } else {
+      extraFactsByPersonId.set(resolvedId, [...factsToAdd]);
+    }
+  };
 
   const relationships: FsRecordRelationship[] = [];
   const relationshipFacts: FsRecordRelationshipFact[] = [];
@@ -6071,8 +6167,10 @@ export function normalizeRecordResponse(
     const relType = shortFactType(rawType);
     const person1Id = extractRecordPersonRefId(rawRel['person1']);
     const person2Id = extractRecordPersonRefId(rawRel['person2']);
-    const person1Name = person1Id ? (personNameById.get(person1Id) ?? null) : null;
-    const person2Name = person2Id ? (personNameById.get(person2Id) ?? null) : null;
+    const resolvedPerson1Id = person1Id ? (personIdByRef.get(person1Id) ?? person1Id) : null;
+    const resolvedPerson2Id = person2Id ? (personIdByRef.get(person2Id) ?? person2Id) : null;
+    const person1Name = resolvedPerson1Id ? (personNameById.get(resolvedPerson1Id) ?? null) : null;
+    const person2Name = resolvedPerson2Id ? (personNameById.get(resolvedPerson2Id) ?? null) : null;
     const relFacts = extractFacts(rawRel);
     relationships.push({
       type: relType,
@@ -6092,7 +6190,49 @@ export function normalizeRecordResponse(
         person2_name: person2Name,
       });
     }
+    if (relType.toLowerCase() === 'couple' && relFacts.length > 0) {
+      appendExtraPersonFacts(person1Id, relFacts);
+      appendExtraPersonFacts(person2Id, relFacts);
+    }
   }
+
+  for (const rawEvent of readRecordArray(root['events'])) {
+    const eventFact = extractFactSummary(rawEvent);
+    if (!eventFact) {
+      continue;
+    }
+    for (const role of readRecordArray(rawEvent['roles'])) {
+      const rolePersonRef = extractRecordPersonRefId(role['person']);
+      appendExtraPersonFacts(rolePersonRef, [eventFact]);
+    }
+  }
+
+  const persons: FsRecordPerson[] = basePersons.map((person) => {
+    const extraFacts = extraFactsByPersonId.get(person.id);
+    if (!extraFacts || extraFacts.length === 0) {
+      return person;
+    }
+    const mergedFacts = mergeUniqueFacts(person.facts, extraFacts);
+    return mergedFacts === person.facts ? person : { ...person, facts: mergedFacts };
+  });
+
+  const principal: FsRecordPerson | null = principalIdx !== -1 ? (persons[principalIdx] ?? null) : null;
+
+  const primaryDescAbout = primaryDesc ? readNonEmptyString(primaryDesc['about']) : null;
+  const primaryDescTargetId = primaryDescAbout?.startsWith('#') ? primaryDescAbout.slice(1) : null;
+  const rootDescTargetId = rootDescId && rootDescId.startsWith('sd_') ? rootDescId.slice(3) : null;
+  const queriedPerson =
+    persons.find((p) => p.ark !== null && p.ark.toLowerCase() === ark.toLowerCase()) ??
+    (primaryDescTargetId ? persons.find((p) => p.id === primaryDescTargetId) : undefined) ??
+    (rootDescTargetId ? persons.find((p) => p.id === rootDescTargetId) : undefined) ??
+    null;
+
+  const resolvedTitlePersonName = isResolvedPersonName(queriedPerson?.name)
+    ? queriedPerson.name
+    : isResolvedPersonName(principal?.name)
+      ? principal.name
+      : null;
+  const resolvedTitle = replaceUnknownTitlePrefix(title, resolvedTitlePersonName);
 
   const coverageDates: string[] = [];
   for (const desc of descriptions) {
@@ -6117,6 +6257,7 @@ export function normalizeRecordResponse(
   const primaryEvent = extractRecordPrimaryEvent({
     principal,
     queriedPerson,
+    persons,
     relationshipFacts,
     sourceDescs: descriptions,
     recordFields,
@@ -6471,10 +6612,47 @@ function extractCatalogInclusiveDatesFromContainer(container: Record<string, unk
   return null;
 }
 
+const CATALOG_TITLE_MIN_YEAR = 1400;
+const CATALOG_TITLE_MAX_YEAR = 2100;
+const CATALOG_TITLE_YEAR_RANGE_RE =
+  /(?:(?:\b(ca\.?|c\.)\s+)|(?<![\d.-]))(\d{4})\s*(?:[-–—]|\bto\b)\s*(\d{4})(?!\d|\.\d|-[\dA-Za-z])/gi;
+const CATALOG_TITLE_NON_DATE_PREFIX_RE =
+  /(?:^|[\s,;([/])(?:vol(?:ume)?s?|v|bk|book|books|no|nos|num|number|pt|part|parts|pp?|pages?|roll|rolls|reel|reels|film|films|dgs|item|items|id|box|boxes|folder|folders|call|isbn|issn|lccn|oclc)\.?\s*$|#\s*$/i;
+
+function extractCatalogInclusiveDatesFromTitle(title: string): string | null {
+  const ranges: string[] = [];
+  for (const match of title.matchAll(CATALOG_TITLE_YEAR_RANGE_RE)) {
+    const rawStart = match[2];
+    const rawEnd = match[3];
+    if (!rawStart || !rawEnd) {
+      continue;
+    }
+    const startYear = Number.parseInt(rawStart, 10);
+    const endYear = Number.parseInt(rawEnd, 10);
+    if (
+      startYear < CATALOG_TITLE_MIN_YEAR ||
+      startYear > CATALOG_TITLE_MAX_YEAR ||
+      endYear < CATALOG_TITLE_MIN_YEAR ||
+      endYear > CATALOG_TITLE_MAX_YEAR ||
+      startYear > endYear
+    ) {
+      continue;
+    }
+    const prefix = title.slice(0, match.index ?? 0);
+    if (!match[1] && CATALOG_TITLE_NON_DATE_PREFIX_RE.test(prefix)) {
+      continue;
+    }
+    const circaPrefix = match[1] ? 'ca. ' : '';
+    pushUnique(ranges, `${circaPrefix}${rawStart}-${rawEnd}`);
+  }
+  return ranges.length > 0 ? ranges.join('; ') : null;
+}
+
 function extractCatalogInclusiveDates(
   metadata: Record<string, unknown>,
   films?: readonly FsCatalogFilmNote[],
-  extraContainers?: readonly Record<string, unknown>[]
+  extraContainers?: readonly Record<string, unknown>[],
+  title?: string | null
 ): string | null {
   const fromMeta = extractCatalogInclusiveDatesFromContainer(metadata);
   if (fromMeta) {
@@ -6496,6 +6674,9 @@ function extractCatalogInclusiveDates(
     if (filmDates.length > 0) {
       return filmDates.join('; ');
     }
+  }
+  if (title) {
+    return extractCatalogInclusiveDatesFromTitle(title);
   }
   return null;
 }
@@ -7265,7 +7446,8 @@ export function normalizeCatalogItemResponse(
     author,
     format: readNonEmptyString(source['format']),
     inclusive_dates:
-      readNonEmptyString(source['inclusive_dates']) ?? extractCatalogInclusiveDates(source, films),
+      readNonEmptyString(source['inclusive_dates']) ??
+      extractCatalogInclusiveDates(source, films, undefined, title),
     available_online: availableOnline,
     online_urls: onlineUrls,
     subjects,
@@ -7400,7 +7582,7 @@ export function normalizeCatalogResponse(
       }
       const author = extractCatalogAuthor(metadata, title, extraContainers);
       const place = extractCatalogPlace(metadata);
-      const inclusiveDates = extractCatalogInclusiveDates(metadata, films, extraContainers);
+      const inclusiveDates = extractCatalogInclusiveDates(metadata, films, extraContainers, title);
       const summary = readLocalizedText(metadata['summary'] ?? metadata['description'] ?? metadata['notes']);
       return {
         id,
@@ -7471,7 +7653,7 @@ export function normalizeCatalogResponse(
       filmNumbers,
       repositories,
     });
-    const inclusiveDates = extractCatalogInclusiveDates(entry, films);
+    const inclusiveDates = extractCatalogInclusiveDates(entry, films, undefined, title);
     return {
       id: parsedId.id,
       kind: 'catalog',
