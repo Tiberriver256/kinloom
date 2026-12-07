@@ -19793,7 +19793,7 @@ describe('Between-Wave Pass #24: catalog search available_online, plural keyword
     expect(openFilm.restricted).toBe(false);
     expect(openFilm.warnings).toEqual([]);
 
-    const unknownFilm = assembleFilmResult({
+    const readableNoFlagsFilm = assembleFilmResult({
       dgsNumber: '001122334',
       filmApid: 'TH-1-2-3-100',
       totalImages: 1,
@@ -19809,8 +19809,27 @@ describe('Between-Wave Pass #24: catalog search available_online, plural keyword
       env: 'production',
       transport: 'oauth',
     });
-    expect(unknownFilm.restricted).toBeNull();
-    expect(unknownFilm.warnings).toEqual([]);
+    expect(readableNoFlagsFilm.restricted).toBe(false);
+    expect(readableNoFlagsFilm.warnings).toEqual([]);
+
+    const emptyUnknownFilm = assembleFilmResult({
+      dgsNumber: '001122334',
+      filmApid: 'TH-1-2-3-100',
+      totalImages: 0,
+      start: 1,
+      limit: 1,
+      fetchedFrames: [],
+      currentImageNumber: null,
+      currentImageArk: null,
+      prevImageArk: null,
+      nextImageArk: null,
+      waypointImageIndex: null,
+      waypointImageCount: null,
+      env: 'production',
+      transport: 'oauth',
+    });
+    expect(emptyUnknownFilm.restricted).toBeNull();
+    expect(emptyUnknownFilm.warnings).toEqual([]);
 
     const tmpDir = makeTempDir('kinloom-fs-p24-film-restricted-');
     const mkManifestResponder = (url: string): { status: number; body: string } => {
@@ -21571,7 +21590,7 @@ describe('Between-Wave Pass #27 fixes (Census q.residenceLikeDate, catalog --tit
     expect(JSON.parse(oauthCap.stdout.join('\n'))).toMatchObject({
       ok: true,
       dgs_number: '001122555',
-      restricted: null,
+      restricted: false,
       warnings: [],
       frames: [
         { image_number: 1, restricted: null },
@@ -26015,5 +26034,379 @@ describe('Between-Wave Pass #42: catalog capped-page truncation hint, place typo
     expect(helpText).toContain('film --dgs <DGS>');
     expect(FAMILYSEARCH_GUIDE.body).toContain('digital_film_rights: null');
     expect(FAMILYSEARCH_GUIDE.body).toContain('film --dgs <DGS>');
+  });
+});
+
+describe('Between-Wave Pass #43: catalog place typo rejection, FHL-only CD-Rom available_online, and explicit film restricted: false', () => {
+  it('rejects --any-place and --event-place with --title on familysearch catalog with INVALID_ARGUMENT and --place <location> hint', async () => {
+    let networkCalls = 0;
+    const fetchHandler = async (): Promise<Response> => {
+      networkCalls += 1;
+      throw new Error('catalog place typo must fail fast before any network call');
+    };
+
+    const cases: readonly { readonly argv: readonly string[]; readonly flag: string }[] = [
+      {
+        argv: ['catalog', '--any-place', 'Example County', '--title', 'Wills', '--json'],
+        flag: '--any-place',
+      },
+      {
+        argv: ['catalog', '--title', 'Wills', '--any-place', 'Example County', '--json'],
+        flag: '--any-place',
+      },
+      {
+        argv: ['catalog', '--any-place=Example County', '--title', 'Wills', '--json'],
+        flag: '--any-place',
+      },
+      {
+        argv: ['catalog', '--event-place', 'Example County', '--title', 'Wills', '--json'],
+        flag: '--event-place',
+      },
+    ];
+
+    for (const testCase of cases) {
+      const cap = makeTestContext({ env: {}, fetchHandler });
+      const res = await runFamilySearchCommand(testCase.argv, cap.ctx);
+      expect(res.exitCode).toBe(2);
+      const payload = JSON.parse(cap.stdout.join('\n')) as {
+        readonly ok: boolean;
+        readonly error_code: string;
+        readonly message: string;
+        readonly hint?: string;
+      };
+      expect(payload.ok).toBe(false);
+      expect(payload.error_code).toBe('INVALID_ARGUMENT');
+      expect(payload.message).toContain(`Unknown option '${testCase.flag}'.`);
+      expect(payload.message).toContain('Did you mean --place <location>?');
+      expect(payload.hint).toBe(`Use --place <location> instead of ${testCase.flag}.`);
+    }
+    expect(networkCalls).toBe(0);
+  });
+
+  it('returns available_online: false for FHL-only CD-Rom and physical-only catalog items without online URLs or digital films while preserving online books and DGS films', () => {
+    const fhlCdRom = normalizeCatalogItemResponse(
+      {
+        source: {
+          titleno: 700101,
+          display_title: 'Example County Wills Index',
+          format: 'CD-Rom',
+          available_online: 'Y',
+          note: [
+            {
+              text: 'Available only on Family History Library computers in Salt Lake City, Utah.',
+            },
+          ],
+          copy: [{ copy_location: 'Family History Library' }],
+        },
+      },
+      '700101',
+      'production',
+      'public'
+    );
+    expect(fhlCdRom.format).toBe('CD-Rom');
+    expect(fhlCdRom.online_urls).toEqual([]);
+    expect(fhlCdRom.films).toEqual([]);
+    expect(fhlCdRom.available_online).toBe(false);
+
+    const cdRomOnlineRepoNoAssets = normalizeCatalogItemResponse(
+      {
+        source: {
+          titleno: 700102,
+          display_title: 'Example County Marriage Index CD',
+          format: 'CD-Rom',
+          copy: [{ copy_location: 'Online' }],
+        },
+      },
+      '700102',
+      'production',
+      'public'
+    );
+    expect(cdRomOnlineRepoNoAssets.available_online).toBe(false);
+
+    const fhlOnlyBook = normalizeCatalogItemResponse(
+      {
+        source: {
+          titleno: 700103,
+          display_title: 'Example County Deed Abstracts',
+          format: 'Books/Monographs',
+          available_online: 'Y',
+          note: [{ text: 'For use in the Family History Library only.' }],
+        },
+      },
+      '700103',
+      'production',
+      'public'
+    );
+    expect(fhlOnlyBook.available_online).toBe(false);
+
+    const fhlOnlyFiche = normalizeCatalogItemResponse(
+      {
+        source: {
+          titleno: 700104,
+          display_title: 'Example County Tax Lists',
+          format: 'Microfiche',
+          available_online: 'Y',
+          notes: ['Available only at the FamilySearch Library in Salt Lake City.'],
+        },
+      },
+      '700104',
+      'production',
+      'public'
+    );
+    expect(fhlOnlyFiche.available_online).toBe(false);
+
+    const onlineBookWithUrl = normalizeCatalogItemResponse(
+      {
+        source: {
+          titleno: 700105,
+          display_title: 'Example County Local History',
+          format: 'Books/Monographs',
+          available_online: 'Y',
+          note: [
+            { text: 'Original held at the Family History Library in Salt Lake City.' },
+            {
+              text: '<a href="https://www.familysearch.org/library/books/idurl/1/700105">View digital copy</a>',
+            },
+          ],
+        },
+      },
+      '700105',
+      'production',
+      'public'
+    );
+    expect(onlineBookWithUrl.online_urls).toEqual([
+      'https://www.familysearch.org/library/books/idurl/1/700105',
+    ]);
+    expect(onlineBookWithUrl.available_online).toBe(true);
+
+    const digitizedDgsCatalogItem = normalizeCatalogItemResponse(
+      {
+        source: {
+          titleno: 700106,
+          display_title: 'Example County Probate Records',
+          format: 'Film/Digital Notes',
+          available_online: 'Y',
+          note: [{ text: 'Microfilm of original records at the Family History Library, Salt Lake City.' }],
+          film_note: [
+            {
+              digital_film_no: '000000001',
+              filmno: '100001',
+              text: 'Will books A-B',
+            },
+          ],
+        },
+      },
+      '700106',
+      'production',
+      'public'
+    );
+    expect(digitizedDgsCatalogItem.dgs_numbers).toEqual(['000000001']);
+    expect(digitizedDgsCatalogItem.available_online).toBe(true);
+
+    const normalBookWithFhlProvenanceNote = normalizeCatalogItemResponse(
+      {
+        source: {
+          titleno: 700107,
+          display_title: 'Example County Gazetteer',
+          format: 'Books/Monographs',
+          available_online: 'Y',
+          note: [{ text: 'Copy held at the Family History Library, Salt Lake City, Utah.' }],
+        },
+      },
+      '700107',
+      'production',
+      'public'
+    );
+    expect(normalBookWithFhlProvenanceNote.available_online).toBe(true);
+
+    const fhlOnlySearchResult = normalizeCatalogResponse(
+      {
+        totalHits: 1,
+        searchHits: [
+          {
+            metadataHit: {
+              score: 12.5,
+              metadata: {
+                identifier: { value: 'koha:700108' },
+                title: 'Example County CD Index',
+                available_online: true,
+                summary: 'Available on computers at the Family History Library in Salt Lake City.',
+              },
+            },
+          },
+        ],
+      },
+      { place: 'Example County', wiki: false, limit: 10 },
+      'production',
+      'public'
+    );
+    expect(fhlOnlySearchResult.items[0]?.available_online).toBe(false);
+  });
+
+  it('emits explicit restricted: false on open readable film results across oauth and browser transports while preserving restricted: true and empty null', async () => {
+    const openNoFlags = assembleFilmResult({
+      dgsNumber: '000000001',
+      filmApid: 'TH-1-2-3-701',
+      totalImages: 2,
+      start: 1,
+      limit: 2,
+      fetchedFrames: [
+        {
+          image_number: 1,
+          name: '000000001_00001',
+          apid: 'TH-1-2-3-702',
+          locator: 'dgs:000000001.000000001_00001',
+          ark: null,
+          viewer_url: 'https://www.familysearch.org/search/film/000000001?i=0',
+          restricted: null,
+        },
+      ],
+      filmRestricted: null,
+      currentImageNumber: null,
+      currentImageArk: null,
+      prevImageArk: null,
+      nextImageArk: null,
+      waypointImageIndex: null,
+      waypointImageCount: null,
+      env: 'production',
+      transport: 'oauth',
+    });
+    expect(openNoFlags.restricted).toBe(false);
+    expect(openNoFlags.warnings).toEqual([]);
+
+    const restrictedParent = assembleFilmResult({
+      dgsNumber: '000000001',
+      filmApid: 'TH-1-2-3-701',
+      totalImages: 1,
+      start: 1,
+      limit: 1,
+      fetchedFrames: [
+        {
+          image_number: 1,
+          name: '000000001_00001',
+          apid: 'TH-1-2-3-702',
+          locator: 'dgs:000000001.000000001_00001',
+          ark: null,
+          viewer_url: 'https://www.familysearch.org/search/film/000000001?i=0',
+          restricted: null,
+        },
+      ],
+      filmRestricted: true,
+      currentImageNumber: null,
+      currentImageArk: null,
+      prevImageArk: null,
+      nextImageArk: null,
+      waypointImageIndex: null,
+      waypointImageCount: null,
+      env: 'production',
+      transport: 'oauth',
+    });
+    expect(restrictedParent.restricted).toBe(true);
+    expect(restrictedParent.warnings).toHaveLength(1);
+
+    const dasNodeBody = JSON.stringify({
+      name: '000000001',
+      apid: 'TH-1-2-3-701',
+      childCount: 2,
+    });
+    const dasChildrenBody = JSON.stringify({
+      position: '2',
+      children: [
+        { apid: 'TH-1-2-3-702', locator: 'dgs:000000001.000000001_00001', name: '000000001_00001', order: 1 },
+        { apid: 'TH-1-2-3-703', locator: 'dgs:000000001.000000001_00002', name: '000000001_00002', order: 2 },
+      ],
+    });
+
+    const oauthCap = makeTestContext({
+      env: {
+        KINLOOM_FAMILYSEARCH_CONFIG_DIR: makeTempDir('kinloom-fs-p43-film-oauth-'),
+        KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'synthetic-p43-film-token',
+      },
+      fetchHandler: async (url: string) => {
+        if (url.endsWith('/das/v2/dgs%3A000000001')) {
+          return new Response(dasNodeBody, { status: 200, headers: { 'content-type': 'application/json' } });
+        }
+        if (url.includes('/das/v2/dgs%3A000000001/children')) {
+          return new Response(dasChildrenBody, {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        return new Response('Not Found', { status: 404 });
+      },
+    });
+    const oauthRes = await runFamilySearchCommand(
+      ['film', '--dgs', '000000001', '--limit', '2', '--mode', 'oauth', '--json'],
+      oauthCap.ctx
+    );
+    expect(oauthRes.exitCode, oauthCap.stderr.join('\n')).toBe(0);
+    const oauthPayload = JSON.parse(oauthCap.stdout.join('\n')) as {
+      readonly ok: boolean;
+      readonly dgs_number: string;
+      readonly restricted: boolean | null;
+      readonly returned: number;
+    };
+    expect(oauthPayload.ok).toBe(true);
+    expect(oauthPayload.dgs_number).toBe('000000001');
+    expect(oauthPayload.returned).toBe(2);
+    expect(oauthPayload.restricted).toBe(false);
+
+    const browserCmd = createFamilySearchCommand({
+      browserFactory: async () => ({
+        kind: 'cdp',
+        cdpUrl: 'http://127.0.0.1:9222',
+        async goto(url) {
+          return { url, html: '<html><body>Signed in</body></html>' };
+        },
+        async currentState() {
+          return {
+            url: 'https://www.familysearch.org/tree/overview',
+            html: '<html><body>Signed in</body></html>',
+          };
+        },
+        async fetchInContext(url) {
+          if (url.endsWith('/das/v2/dgs%3A000000001')) {
+            return {
+              status: 200,
+              url,
+              contentType: 'application/json',
+              bodyBase64: Buffer.from(dasNodeBody, 'utf8').toString('base64'),
+            };
+          }
+          if (url.includes('/das/v2/dgs%3A000000001/children')) {
+            return {
+              status: 200,
+              url,
+              contentType: 'application/json',
+              bodyBase64: Buffer.from(dasChildrenBody, 'utf8').toString('base64'),
+            };
+          }
+          return { status: 404, url, contentType: 'text/plain', bodyBase64: '' };
+        },
+        async close() {},
+      }),
+    });
+    const browserCap = makeTestContext({
+      env: {
+        KINLOOM_FAMILYSEARCH_CONFIG_DIR: makeTempDir('kinloom-fs-p43-film-browser-'),
+        KINLOOM_FAMILYSEARCH_CDP_URL: 'http://127.0.0.1:9222',
+        KINLOOM_FAMILYSEARCH_NO_BRIDGE: '1',
+      },
+    });
+    const browserRes = await browserCmd(
+      ['film', '--dgs', '000000001', '--limit', '2', '--mode', 'browser', '--json'],
+      browserCap.ctx
+    );
+    expect(browserRes.exitCode, browserCap.stderr.join('\n')).toBe(0);
+    const browserPayload = JSON.parse(browserCap.stdout.join('\n')) as {
+      readonly ok: boolean;
+      readonly dgs_number: string;
+      readonly restricted: boolean | null;
+      readonly returned: number;
+    };
+    expect(browserPayload.ok).toBe(true);
+    expect(browserPayload.dgs_number).toBe('000000001');
+    expect(browserPayload.returned).toBe(2);
+    expect(browserPayload.restricted).toBe(false);
   });
 });

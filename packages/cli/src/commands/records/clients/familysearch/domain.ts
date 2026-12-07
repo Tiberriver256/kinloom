@@ -1361,20 +1361,22 @@ export function assembleFilmResult(options: {
   );
   const lastReturned = frames.length > 0 ? (frames[frames.length - 1]?.image_number ?? 0) : 0;
   const restrictedCount = frames.filter((frame) => frame.restricted === true).length;
-  const restricted =
-    restrictedCount > 0
+  const restricted: boolean | null =
+    restrictedCount > 0 || options.filmRestricted === true
       ? true
-      : frames.length > 0 && frames.every((frame) => frame.restricted === false)
+      : frames.length > 0 || options.filmRestricted === false
         ? false
-        : options.filmRestricted === false && frames.every((frame) => frame.restricted !== true)
-          ? false
-          : null;
+        : null;
   const warnings: string[] =
     restrictedCount > 0
       ? [
           `DAS manifest is readable, but ${restrictedCount} of ${frames.length} returned frame(s) report restricted access. Raw DGS frame downloads may fail with IMAGE_RESTRICTED (HTTP 403) and require a FamilySearch Center, affiliate library, or partner authorization.`,
         ]
-      : [];
+      : options.filmRestricted === true
+        ? [
+            'DAS manifest reports restricted access on this film. Raw DGS frame downloads may fail with IMAGE_RESTRICTED (HTTP 403) and require a FamilySearch Center, affiliate library, or partner authorization.',
+          ]
+        : [];
 
   return {
     ok: true,
@@ -7324,6 +7326,37 @@ function parseCatalogContainersAvailability(containers: readonly Record<string, 
 }
 
 const CATALOG_ONLINE_REPOSITORY_RE = /^(?:online|available\s+online|digital(?:\s+library|\s+images?)?)$/i;
+const CATALOG_CD_DISC_FORMAT_RE = /\b(?:cd[-_\s]?rom|compact\s+dis[ck]|dvd(?:[-_\s]?rom)?)\b/i;
+const CATALOG_PHYSICAL_ONLY_FORMAT_RE =
+  /\b(?:cd[-_\s]?rom|compact\s+dis[ck]|dvd(?:[-_\s]?rom)?|microfiche|fiche|book(?:s)?|monograph(?:s)?|manuscript(?:s)?|microfilm|print)\b/i;
+const CATALOG_ONSITE_FHL_ONLY_NOTE_PATTERNS: readonly RegExp[] = [
+  /\b(?:family\s+(?:history|search)\s+library|fhl|fsl)\s+(?:computer|workstation|network|intranet)s?\b/i,
+  /\b(?:computer|workstation|network)s?\s+(?:at|in)\s+(?:the\s+)?(?:family\s+(?:history|search)\s+library|fhl|fsl)\b/i,
+  /\b(?:available\s+only|only\s+available|for\s+use|use\s+only|restricted\s+to|(?:must|may|can)\s+only\s+be\s+(?:viewed|used|accessed)|view(?:ed|able)?\s+only)\b[^.\n]{0,80}\b(?:family\s+(?:history|search)\s+library|salt\s+lake\s+city|fhl|fsl)\b/i,
+  /\b(?:family\s+(?:history|search)\s+library|salt\s+lake\s+city)\b[^.\n]{0,60}\b(?:only|on[- ]site|in[- ]library)\b/i,
+  /\b(?:in[- ]library\s+use\s+only|on[- ]site\s+(?:use|access)\s+only|library\s+use\s+only|not\s+available\s+(?:for\s+)?online(?:\s+viewing|\s+access)?)\b/i,
+];
+
+function hasCatalogOnsiteFhlOnlyNote(notes: readonly string[] | undefined): boolean {
+  if (!notes || notes.length === 0) {
+    return false;
+  }
+  return notes.some((note) => CATALOG_ONSITE_FHL_ONLY_NOTE_PATTERNS.some((pattern) => pattern.test(note)));
+}
+
+function isOnsiteOnlyPhysicalCatalogItem(
+  format: string | null | undefined,
+  notes: readonly string[] | undefined
+): boolean {
+  const normalizedFormat = format?.trim() ?? '';
+  if (normalizedFormat && CATALOG_CD_DISC_FORMAT_RE.test(normalizedFormat)) {
+    return true;
+  }
+  if (!hasCatalogOnsiteFhlOnlyNote(notes)) {
+    return false;
+  }
+  return !normalizedFormat || CATALOG_PHYSICAL_ONLY_FORMAT_RE.test(normalizedFormat);
+}
 const CATALOG_ONLINE_URL_KEYS = [
   'online_urls',
   'onlineUrls',
@@ -7489,6 +7522,8 @@ function resolveCatalogOnlineAvailability(options: {
   readonly filmNumbers: readonly string[];
   readonly onlineUrls?: readonly string[] | undefined;
   readonly repositories?: readonly string[] | undefined;
+  readonly format?: string | null | undefined;
+  readonly notes?: readonly string[] | undefined;
 }): boolean | null {
   const {
     explicitAvailableOnline,
@@ -7498,7 +7533,17 @@ function resolveCatalogOnlineAvailability(options: {
     filmNumbers,
     onlineUrls,
     repositories,
+    format,
+    notes,
   } = options;
+  const hasOnlineUrls = Boolean(onlineUrls && onlineUrls.length > 0);
+  const hasDigitalFilms =
+    hasExplicitOnlineFilm ||
+    dgsNumbers.length > 0 ||
+    films.some((film) => film.dgs_number !== null || film.available_online === true);
+  if (!hasOnlineUrls && !hasDigitalFilms && isOnsiteOnlyPhysicalCatalogItem(format, notes)) {
+    return false;
+  }
   if (explicitAvailableOnline === true || hasExplicitOnlineFilm) {
     return true;
   }
@@ -7507,13 +7552,13 @@ function resolveCatalogOnlineAvailability(options: {
       dgsNumbers.length > 0 &&
       (films.length === 0 ||
         films.some((film) => film.dgs_number !== null && film.available_online !== false));
-    if (hasUncertainDigitizedFilm || (onlineUrls && onlineUrls.length > 0)) {
+    if (hasUncertainDigitizedFilm || hasOnlineUrls) {
       return null;
     }
     return false;
   }
   if (
-    (onlineUrls && onlineUrls.length > 0) ||
+    hasOnlineUrls ||
     films.some((film) => film.available_online === true) ||
     (films.length === 0 && dgsNumbers.length > 0)
   ) {
@@ -7716,11 +7761,24 @@ export function normalizeCatalogItemResponse(
   collectCatalogNoteText(source['notes']);
 
   const repositories: string[] = [];
+  const availabilityNotes: string[] = [...notes];
+  const collectAvailabilityNote = (value: unknown): void => {
+    const text = readNonEmptyString(value);
+    if (text) {
+      pushUnique(availabilityNotes, stripHtmlTags(text) || null);
+    }
+  };
+  for (const key of ['access', 'restrictions', 'restriction', 'public_note']) {
+    collectAvailabilityNote(source[key]);
+  }
   for (const rawCopy of asRecordList(source['copy'])) {
     const loc = readNonEmptyString(rawCopy['copy_location']) ?? readNonEmptyString(rawCopy['location']);
     pushUnique(repositories, loc);
+    collectAvailabilityNote(rawCopy['note']);
+    collectAvailabilityNote(rawCopy['public_note']);
   }
 
+  const format = readNonEmptyString(source['format']);
   const onlineUrls = extractCatalogOnlineUrls(source);
 
   const itemExplicitAvailableOnline = parseCatalogContainersAvailability([source]);
@@ -7741,6 +7799,8 @@ export function normalizeCatalogItemResponse(
     filmNumbers,
     onlineUrls,
     repositories,
+    format,
+    notes: availabilityNotes,
   });
 
   return {
@@ -7749,7 +7809,7 @@ export function normalizeCatalogItemResponse(
     id: resolvedId,
     title,
     author,
-    format: readNonEmptyString(source['format']),
+    format,
     inclusive_dates:
       readNonEmptyString(source['inclusive_dates']) ??
       extractCatalogInclusiveDates(source, films, undefined, title),
@@ -7879,6 +7939,7 @@ export function normalizeCatalogResponse(
         metadata,
         explicitAvailableOnline
       );
+      const summary = readLocalizedText(metadata['summary'] ?? metadata['description'] ?? metadata['notes']);
       const availableOnline = resolveCatalogOnlineAvailability({
         explicitAvailableOnline,
         hasExplicitOnlineFilm,
@@ -7886,6 +7947,7 @@ export function normalizeCatalogResponse(
         dgsNumbers,
         filmNumbers,
         repositories,
+        notes: summary ? [summary] : undefined,
       });
       const extraContainers: Record<string, unknown>[] = [];
       if (metadataHit !== metadata) {
@@ -7897,7 +7959,6 @@ export function normalizeCatalogResponse(
       const author = extractCatalogAuthor(metadata, title, extraContainers);
       const place = extractCatalogPlace(metadata);
       const inclusiveDates = extractCatalogInclusiveDates(metadata, films, extraContainers, title);
-      const summary = readLocalizedText(metadata['summary'] ?? metadata['description'] ?? metadata['notes']);
       return {
         id,
         kind: 'catalog',
@@ -7976,6 +8037,7 @@ export function normalizeCatalogResponse(
       dgsNumbers,
       filmNumbers,
       repositories,
+      notes: summary ? [summary] : undefined,
     });
     const inclusiveDates = extractCatalogInclusiveDates(entry, films, undefined, title);
     return {
