@@ -6946,6 +6946,48 @@ const CATALOG_AVAILABILITY_KEYS = [
 
 const CATALOG_ICON_KEYS = ['icon', 'film_icon', 'availability_icon', 'format_icon', 'icons'] as const;
 
+const CATALOG_FILM_RIGHTS_KEYS = [
+  'digital_film_rights',
+  'digitalFilmRights',
+  'film_rights',
+  'filmRights',
+  'dgs_permissions',
+  'dgsPermissions',
+  'online_access',
+  'onlineAccess',
+  'access_rights',
+  'accessRights',
+  'restrictions',
+  'restriction',
+  'access',
+] as const;
+
+const CATALOG_RESTRICTION_ONLY_KEYS = new Set<string>(['restrictions', 'restriction']);
+const CATALOG_NO_RESTRICTION_SENTINEL_RE = /^(?:none|no|n|false|n\/a)$/i;
+const CATALOG_RESTRICTED_ICON_RE =
+  /(?:camera|digital|online|film)[-_ ]?(?:key|lock(?:ed)?|restrict(?:ed)?)|(?:key|lock(?:ed)?|restrict(?:ed)?)[-_ ]?(?:camera|digital|online|film)|^(?:fhc|fsc|affiliate|restricted)$/i;
+
+const CATALOG_V2_TOTAL_KEYS = [
+  'totalHits',
+  'total',
+  'totalResults',
+  'hitCount',
+  'numFound',
+  'count',
+] as const;
+
+const CATALOG_FALLBACK_TOTAL_KEYS = [
+  'total',
+  'totalHits',
+  'totalResults',
+  'hitCount',
+  'numFound',
+  'results',
+  'count',
+] as const;
+
+const CATALOG_NESTED_TOTAL_CONTAINERS = ['searchInfo', 'searchinfo', 'pagination', 'meta', 'page'] as const;
+
 const SINGULAR_CATALOG_KEYWORDS: Readonly<Record<string, string>> = {
   will: 'wills',
   deed: 'deeds',
@@ -7063,18 +7105,130 @@ function buildCatalogSearchWarnings(params: FsCatalogParams, returnedCount: numb
   return warnings;
 }
 
-function buildCatalogTruncationHint(
-  mode: 'catalog' | 'wiki',
-  shown: number,
-  total: number
-): string | undefined {
-  if (total <= shown) {
+function readNonNegativeInt(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
+    return Math.trunc(value);
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (/^\d+$/.test(trimmed)) {
+      const parsed = Number.parseInt(trimmed, 10);
+      return Number.isSafeInteger(parsed) ? parsed : null;
+    }
+  }
+  return null;
+}
+
+function readCatalogTotalCount(
+  container: Record<string, unknown> | null,
+  keys: readonly string[]
+): number | null {
+  if (!container) {
+    return null;
+  }
+  for (const key of keys) {
+    const parsed = readNonNegativeInt(container[key]);
+    if (parsed !== null) {
+      return parsed;
+    }
+  }
+  for (const nestedKey of CATALOG_NESTED_TOTAL_CONTAINERS) {
+    const nested = readRecord(container[nestedKey]);
+    if (!nested) {
+      continue;
+    }
+    for (const key of keys) {
+      const parsed = readNonNegativeInt(nested[key]);
+      if (parsed !== null) {
+        return parsed;
+      }
+    }
+  }
+  return null;
+}
+
+function buildCatalogTruncationHint(options: {
+  readonly mode: 'catalog' | 'wiki';
+  readonly shown: number;
+  readonly total: number;
+  readonly offset: number;
+  readonly requestedLimit?: number | undefined;
+}): string | undefined {
+  const { mode, shown, total, offset, requestedLimit } = options;
+  const safeOffset = Math.max(0, offset);
+  const nextOffset = safeOffset + shown;
+  const hasMoreAfterPage = nextOffset < total;
+  const isPartialSlice = shown < total;
+  if (!hasMoreAfterPage && !isPartialSlice) {
     return undefined;
   }
-  if (mode === 'wiki') {
-    return `Showing ${shown} of ${total} wiki matches; pass --limit <n>, --offset <n>, or a more specific --query <term> to narrow results.`;
+  const subjectLabel = mode === 'wiki' ? 'wiki' : 'catalog';
+  const narrowFlag = mode === 'wiki' ? 'a more specific --query <term>' : '--title <term>';
+  const offsetLabel = safeOffset > 0 ? ` (offset ${safeOffset})` : '';
+  if (hasMoreAfterPage) {
+    const cappedNote =
+      requestedLimit !== undefined && shown > 0 && shown < requestedLimit ? ` (page capped at ${shown})` : '';
+    const paginationFlag =
+      shown > 0 ? `--offset ${nextOffset} for the next page, --limit <n>` : '--limit <n>, --offset <n>';
+    return `Showing ${shown} of ${total} ${subjectLabel} matches${offsetLabel}${cappedNote}; pass ${paginationFlag}, or ${narrowFlag} to narrow results.`;
   }
-  return `Showing ${shown} of ${total} catalog matches; pass --limit <n>, --offset <n>, or --title <term> to narrow results.`;
+  return `Showing ${shown} of ${total} ${subjectLabel} matches (offset ${safeOffset}; end of results); pass --offset 0 or ${narrowFlag} to narrow results.`;
+}
+
+function readCatalogRightsValue(value: unknown, skipNegativeRestrictionSentinel = false): string | null {
+  const direct = readNonEmptyString(value);
+  if (direct) {
+    if (skipNegativeRestrictionSentinel && CATALOG_NO_RESTRICTION_SENTINEL_RE.test(direct)) {
+      return null;
+    }
+    return direct;
+  }
+  if (Array.isArray(value)) {
+    const tokens: string[] = [];
+    for (const item of value) {
+      const token = readCatalogRightsValue(item, skipNegativeRestrictionSentinel);
+      pushUnique(tokens, token);
+    }
+    return tokens.length > 0 ? tokens.join(', ') : null;
+  }
+  const rec = readRecord(value);
+  if (!rec) {
+    return null;
+  }
+  for (const key of [
+    'rights',
+    'restriction',
+    'restrictions',
+    'permission',
+    'code',
+    'name',
+    'type',
+    'value',
+    'text',
+  ]) {
+    const token = readCatalogRightsValue(rec[key], skipNegativeRestrictionSentinel);
+    if (token) {
+      return token;
+    }
+  }
+  return null;
+}
+
+function extractCatalogFilmRights(container: Record<string, unknown>): string | null {
+  for (const key of CATALOG_FILM_RIGHTS_KEYS) {
+    const rights = readCatalogRightsValue(container[key], CATALOG_RESTRICTION_ONLY_KEYS.has(key));
+    if (rights) {
+      return rights;
+    }
+  }
+  for (const key of CATALOG_ICON_KEYS) {
+    for (const icon of extractCatalogIconTokens(container[key])) {
+      if (CATALOG_RESTRICTED_ICON_RE.test(icon)) {
+        return icon;
+      }
+    }
+  }
+  return null;
 }
 
 function parseCatalogOnlineFlag(value: unknown): boolean | null {
@@ -7160,9 +7314,7 @@ function parseExplicitCatalogAvailability(
 
 function parseCatalogContainersAvailability(containers: readonly Record<string, unknown>[]): boolean | null {
   for (const container of containers) {
-    const rights =
-      readNonEmptyString(container['digital_film_rights']) ??
-      readNonEmptyString(container['digitalFilmRights']);
+    const rights = extractCatalogFilmRights(container);
     const explicit = parseExplicitCatalogAvailability(container, rights);
     if (explicit !== null) {
       return explicit;
@@ -7429,8 +7581,7 @@ function extractCatalogFilmNotes(
     const items = readNonEmptyString(raw['items']);
     const volume = readNonEmptyString(raw['volume']);
     const inclusiveDates = readNonEmptyString(raw['inclusive_dates']);
-    const rights =
-      readNonEmptyString(raw['digital_film_rights']) ?? readNonEmptyString(raw['digitalFilmRights']);
+    const rights = extractCatalogFilmRights(raw);
     const location = readNonEmptyString(raw['copy_location']) ?? readNonEmptyString(raw['location']);
     const filmExplicit = parseExplicitCatalogAvailability(raw, rights);
     if (filmExplicit === true) {
@@ -7623,6 +7774,7 @@ export function normalizeCatalogResponse(
 ): FsCatalogResult {
   const webOrigin = FAMILYSEARCH_ENDPOINTS[env].webOrigin;
   const root = readRecord(payload);
+  const offset = Math.max(0, params.offset ?? 0);
   const querySummary = [
     params.query,
     params.title,
@@ -7640,8 +7792,8 @@ export function normalizeCatalogResponse(
     const queryObj = root ? readRecord(root['query']) : null;
     const searchInfo = queryObj ? readRecord(queryObj['searchinfo']) : null;
     const rawHits = queryObj ? readRecordArray(queryObj['search']) : [];
-    const totalRaw = searchInfo?.['totalhits'];
-    const total = typeof totalRaw === 'number' && Number.isFinite(totalRaw) ? totalRaw : rawHits.length;
+    const totalRaw = readNonNegativeInt(searchInfo?.['totalhits']);
+    const total = totalRaw ?? offset + rawHits.length;
     const items: FsCatalogItem[] = rawHits.slice(0, params.limit).map((hit, idx) => {
       const title = readNonEmptyString(hit['title']) ?? `Wiki Article ${idx + 1}`;
       const pageId =
@@ -7667,13 +7819,19 @@ export function normalizeCatalogResponse(
       };
     });
 
-    const wikiHint = buildCatalogTruncationHint('wiki', items.length, total);
+    const wikiHint = buildCatalogTruncationHint({
+      mode: 'wiki',
+      shown: items.length,
+      total,
+      offset,
+      requestedLimit: params.limit,
+    });
     return {
       ok: true,
       mode: 'wiki',
       query_summary: querySummary,
       total,
-      offset: params.offset ?? 0,
+      offset,
       returned: items.length,
       total_is_corpus_estimate: false,
       items,
@@ -7696,7 +7854,7 @@ export function normalizeCatalogResponse(
   );
 
   const searchHits = root ? readRecordArray(root['searchHits']) : [];
-  if (searchHits.length > 0 || (root && typeof root['totalHits'] === 'number')) {
+  if (searchHits.length > 0 || (root && readNonNegativeInt(root['totalHits']) !== null)) {
     const mappedItems: FsCatalogItem[] = searchHits.map((hit, idx) => {
       const metadataHit = readRecord(hit['metadataHit']) ?? hit;
       const metadata = readRecord(metadataHit['metadata']) ?? metadataHit;
@@ -7757,23 +7915,31 @@ export function normalizeCatalogResponse(
       };
     });
 
-    const rawTotalHits = readFiniteNumber(root?.['totalHits']);
+    const rawTotalHits = readCatalogTotalCount(root, CATALOG_V2_TOTAL_KEYS);
     const hadZeroScoreNoise = hasQuery && mappedItems.some((item) => item.score !== null && item.score <= 0);
     const filteredItems = hadZeroScoreNoise
       ? mappedItems.filter((item) => item.score === null || item.score > 0)
       : mappedItems;
-    const total = hadZeroScoreNoise ? filteredItems.length : (rawTotalHits ?? filteredItems.length);
+    const total = hadZeroScoreNoise
+      ? offset + filteredItems.length
+      : (rawTotalHits ?? offset + filteredItems.length);
     const pagedItems = filteredItems.slice(0, params.limit);
     const totalIsCorpusEstimate =
       !hadZeroScoreNoise && rawTotalHits !== null && hasQuery && rawTotalHits >= 2_000_000;
 
-    const catalogHint = buildCatalogTruncationHint('catalog', pagedItems.length, total);
+    const catalogHint = buildCatalogTruncationHint({
+      mode: 'catalog',
+      shown: pagedItems.length,
+      total,
+      offset,
+      requestedLimit: params.limit,
+    });
     return {
       ok: true,
       mode: 'catalog',
       query_summary: querySummary,
       total,
-      offset: params.offset ?? 0,
+      offset,
       returned: pagedItems.length,
       total_is_corpus_estimate: totalIsCorpusEstimate,
       items: pagedItems,
@@ -7787,7 +7953,7 @@ export function normalizeCatalogResponse(
   const rawEntries = root
     ? readRecordArray(root['entries'] ?? root['items'] ?? root['hits'] ?? root['results'] ?? root['docs'])
     : [];
-  const totalRaw = root?.['total'] ?? root?.['results'] ?? root?.['count'];
+  const rawFallbackTotal = readCatalogTotalCount(root, CATALOG_FALLBACK_TOTAL_KEYS);
   const mappedFallback: FsCatalogItem[] = rawEntries.map((entry, idx) => {
     const rawId = readNonEmptyString(entry['id']) ?? readNonEmptyString(entry['titleno']);
     const parsedId = parseCatalogIdentifier(rawId, `cat-${idx + 1}`, webOrigin);
@@ -7833,19 +7999,23 @@ export function normalizeCatalogResponse(
     ? mappedFallback.filter((item) => item.score === null || item.score > 0)
     : mappedFallback;
   const total = fallbackZeroNoise
-    ? filteredFallback.length
-    : typeof totalRaw === 'number' && Number.isFinite(totalRaw)
-      ? totalRaw
-      : filteredFallback.length;
+    ? offset + filteredFallback.length
+    : (rawFallbackTotal ?? offset + filteredFallback.length);
   const pagedFallback = filteredFallback.slice(0, params.limit);
 
-  const fallbackHint = buildCatalogTruncationHint('catalog', pagedFallback.length, total);
+  const fallbackHint = buildCatalogTruncationHint({
+    mode: 'catalog',
+    shown: pagedFallback.length,
+    total,
+    offset,
+    requestedLimit: params.limit,
+  });
   return {
     ok: true,
     mode: 'catalog',
     query_summary: querySummary,
     total,
-    offset: params.offset ?? 0,
+    offset,
     returned: pagedFallback.length,
     total_is_corpus_estimate: false,
     items: pagedFallback,

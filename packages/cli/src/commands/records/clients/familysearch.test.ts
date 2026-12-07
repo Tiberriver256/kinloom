@@ -25072,7 +25072,7 @@ describe('Between-Wave Pass #40: search flag hints, catalog truncation hint, and
     expect(truncPayload.returned).toBe(10);
     expect(truncPayload.items).toHaveLength(10);
     expect(truncPayload.hint).toBe(
-      'Showing 10 of 100 catalog matches; pass --limit <n>, --offset <n>, or --title <term> to narrow results.'
+      'Showing 10 of 100 catalog matches; pass --offset 10 for the next page, --limit <n>, or --title <term> to narrow results.'
     );
 
     const truncTextCap = makeTestContext({ env: {}, fetchHandler: truncatedFetch });
@@ -25082,7 +25082,7 @@ describe('Between-Wave Pass #40: search flag hints, catalog truncation hint, and
     );
     expect(truncTextRes.exitCode, truncTextCap.stderr.join('\n')).toBe(0);
     expect(truncTextCap.stdout.join('\n')).toContain(
-      'Hint: Showing 10 of 100 catalog matches; pass --limit <n>, --offset <n>, or --title <term> to narrow results.'
+      'Hint: Showing 10 of 100 catalog matches; pass --offset 10 for the next page, --limit <n>, or --title <term> to narrow results.'
     );
 
     const completeFetch = async (): Promise<Response> =>
@@ -25124,7 +25124,7 @@ describe('Between-Wave Pass #40: search flag hints, catalog truncation hint, and
     expect(wikiRes.exitCode, wikiCap.stderr.join('\n')).toBe(0);
     const wikiPayload = JSON.parse(wikiCap.stdout.join('\n')) as { hint?: string };
     expect(wikiPayload.hint).toBe(
-      'Showing 1 of 25 wiki matches; pass --limit <n>, --offset <n>, or a more specific --query <term> to narrow results.'
+      'Showing 1 of 25 wiki matches; pass --offset 1 for the next page, --limit <n>, or a more specific --query <term> to narrow results.'
     );
   });
 
@@ -25743,5 +25743,277 @@ describe('Between-Wave Pass #41: search year-range hints, film TH- APID resoluti
     expect(dlHelpText).toContain('--memory <ID_OR_URL>');
     expect(FAMILYSEARCH_GUIDE.body).toContain('download --memory 98765432');
     expect(FAMILYSEARCH_GUIDE.body).toContain('--memory <ID_OR_URL>');
+  });
+});
+
+describe('Between-Wave Pass #42: catalog capped-page truncation hint, place typo hints, and film rights parsing', () => {
+  it('emits catalog truncation hint with next --offset on capped pages, string/fallback totals, and paginated slices', async () => {
+    const buildCatalogHit = (index: number) => ({
+      metadataHit: {
+        score: 100 - index,
+        metadata: {
+          identifier: { value: `koha:${800000 + index}` },
+          title: `Example County Deed Index Vol ${index + 1}`,
+          place: 'Example County, Example State',
+        },
+      },
+    });
+
+    const cappedV2 = normalizeCatalogResponse(
+      {
+        totalHits: 50,
+        searchHits: Array.from({ length: 40 }, (_, idx) => buildCatalogHit(idx)),
+      },
+      { place: 'Example County', wiki: false, limit: 50, offset: 0 },
+      'production',
+      'browser'
+    );
+    expect(cappedV2.total).toBe(50);
+    expect(cappedV2.returned).toBe(40);
+    expect(cappedV2.hint).toBe(
+      'Showing 40 of 50 catalog matches (page capped at 40); pass --offset 40 for the next page, --limit <n>, or --title <term> to narrow results.'
+    );
+
+    const stringTotalV2 = normalizeCatalogResponse(
+      {
+        totalHits: '50',
+        searchHits: Array.from({ length: 40 }, (_, idx) => buildCatalogHit(idx)),
+      },
+      { place: 'Example County', wiki: false, limit: 50 },
+      'production',
+      'oauth'
+    );
+    expect(stringTotalV2.total).toBe(50);
+    expect(stringTotalV2.hint).toBe(
+      'Showing 40 of 50 catalog matches (page capped at 40); pass --offset 40 for the next page, --limit <n>, or --title <term> to narrow results.'
+    );
+
+    const fallbackResultsWithCount = normalizeCatalogResponse(
+      {
+        count: 50,
+        results: Array.from({ length: 40 }, (_, idx) => ({
+          id: `koha:${810000 + idx}`,
+          title: `Example County Probate Vol ${idx + 1}`,
+          place: 'Example County',
+        })),
+      },
+      { place: 'Example County', wiki: false, limit: 50 },
+      'production',
+      'public'
+    );
+    expect(fallbackResultsWithCount.total).toBe(50);
+    expect(fallbackResultsWithCount.returned).toBe(40);
+    expect(fallbackResultsWithCount.hint).toBe(
+      'Showing 40 of 50 catalog matches (page capped at 40); pass --offset 40 for the next page, --limit <n>, or --title <term> to narrow results.'
+    );
+
+    const middlePage = normalizeCatalogResponse(
+      {
+        totalHits: 50,
+        searchHits: Array.from({ length: 20 }, (_, idx) => buildCatalogHit(idx + 20)),
+      },
+      { place: 'Example County', wiki: false, limit: 20, offset: 20 },
+      'production',
+      'browser'
+    );
+    expect(middlePage.hint).toBe(
+      'Showing 20 of 50 catalog matches (offset 20); pass --offset 40 for the next page, --limit <n>, or --title <term> to narrow results.'
+    );
+
+    const finalPage = normalizeCatalogResponse(
+      {
+        totalHits: 50,
+        searchHits: Array.from({ length: 10 }, (_, idx) => buildCatalogHit(idx + 40)),
+      },
+      { place: 'Example County', wiki: false, limit: 50, offset: 40 },
+      'production',
+      'browser'
+    );
+    expect(finalPage.hint).toBe(
+      'Showing 10 of 50 catalog matches (offset 40; end of results); pass --offset 0 or --title <term> to narrow results.'
+    );
+
+    const zeroNoiseAtOffset = normalizeCatalogResponse(
+      {
+        totalHits: 2049912,
+        searchHits: [
+          buildCatalogHit(0),
+          {
+            metadataHit: {
+              score: 0,
+              metadata: {
+                identifier: { value: 'koha:899999' },
+                title: 'Unrelated Volume',
+              },
+            },
+          },
+        ],
+      },
+      { place: 'Example County', wiki: false, limit: 10, offset: 40 },
+      'production',
+      'browser'
+    );
+    expect(zeroNoiseAtOffset.total).toBe(41);
+    expect(zeroNoiseAtOffset.returned).toBe(1);
+    expect(zeroNoiseAtOffset.hint).toBe(
+      'Showing 1 of 41 catalog matches (offset 40; end of results); pass --offset 0 or --title <term> to narrow results.'
+    );
+
+    const cappedWiki = normalizeCatalogResponse(
+      {
+        query: {
+          searchinfo: { totalhits: '50' },
+          search: Array.from({ length: 40 }, (_, idx) => ({
+            pageid: 9000 + idx,
+            title: `Example County Guide ${idx + 1}`,
+            snippet: 'Guide excerpt.',
+          })),
+        },
+      },
+      { query: 'Example County', wiki: true, limit: 50 },
+      'production',
+      'public'
+    );
+    expect(cappedWiki.hint).toBe(
+      'Showing 40 of 50 wiki matches (page capped at 40); pass --offset 40 for the next page, --limit <n>, or a more specific --query <term> to narrow results.'
+    );
+
+    const completePage = normalizeCatalogResponse(
+      {
+        totalHits: 40,
+        searchHits: Array.from({ length: 40 }, (_, idx) => buildCatalogHit(idx)),
+      },
+      { place: 'Example County', wiki: false, limit: 50 },
+      'production',
+      'public'
+    );
+    expect(completePage.hint).toBeUndefined();
+  });
+
+  it('suggests --place <location> for --any-place, --anyplace, --event-place, and --eventplace typo flags', async () => {
+    const authEnv = { KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'fs-tok-pass42-place-hints' };
+    let networkCalls = 0;
+    const fetchHandler = async (): Promise<Response> => {
+      networkCalls += 1;
+      throw new Error('place typo must fail locally before any network call');
+    };
+
+    for (const flag of ['--any-place', '--anyplace', '--eventplace']) {
+      const cap = makeTestContext({ env: authEnv, fetchHandler });
+      const res = await runFamilySearchCommand(
+        ['search', '--scope', 'records', '--surname', 'Jones', flag, 'Example County', '--json'],
+        cap.ctx
+      );
+      expect(res.exitCode).toBe(2);
+      const payload = JSON.parse(cap.stdout.join('\n')) as {
+        ok: boolean;
+        error_code: string;
+        message: string;
+        hint?: string;
+      };
+      expect(payload.ok).toBe(false);
+      expect(payload.error_code).toBe('INVALID_ARGUMENT');
+      expect(payload.message).toContain(`Unknown option '${flag}'.`);
+      expect(payload.message).toContain('Did you mean --place <location>?');
+      expect(payload.hint).toBe(`Use --place <location> instead of ${flag}.`);
+    }
+
+    for (const flag of ['--any-place', '--anyplace', '--event-place', '--eventplace']) {
+      const cap = makeTestContext({ env: {}, fetchHandler });
+      const res = await runFamilySearchCommand(['catalog', flag, 'Example County', '--json'], cap.ctx);
+      expect(res.exitCode).toBe(2);
+      const payload = JSON.parse(cap.stdout.join('\n')) as {
+        ok: boolean;
+        error_code: string;
+        message: string;
+        hint?: string;
+      };
+      expect(payload.ok).toBe(false);
+      expect(payload.error_code).toBe('INVALID_ARGUMENT');
+      expect(payload.message).toContain('Did you mean --place <location>?');
+      expect(payload.hint).toBe(`Use --place <location> instead of ${flag}.`);
+
+      expect(
+        suggestFamilySearchOption(flag, [{ key: 'place', kind: 'string', flags: ['--place'], help: 'Place' }])
+      ).toBe('--place');
+    }
+    expect(networkCalls).toBe(0);
+  });
+
+  it('extracts film rights from alternate catalog keys/icons while preserving null when omitted and documenting film --dgs verification', async () => {
+    const detail = normalizeCatalogItemResponse(
+      {
+        source: {
+          titleno: 700001,
+          display_title: 'Example County Court Records',
+          available_online: 'Y',
+          film_note: [
+            {
+              digital_film_no: '000000001',
+              filmno: '100001',
+              digital_film_rights: '',
+              text: 'Volume 1 (rights omitted by catalog API)',
+            },
+            {
+              digital_film_no: '000000002',
+              filmno: '100002',
+              filmRights: 'AFFILIATE',
+              text: 'Volume 2',
+            },
+            {
+              digital_film_no: '000000003',
+              filmno: '100003',
+              dgsPermissions: ['ThemisPrmAffiliate', 'ThemisPrmFhlc'],
+              text: 'Volume 3',
+            },
+            {
+              digital_film_no: '000000004',
+              filmno: '100004',
+              restrictions: 'FHC only',
+              text: 'Volume 4',
+            },
+            {
+              digital_film_no: '000000005',
+              filmno: '100005',
+              digital_film_rights: '',
+              icon: 'camera-key',
+              text: 'Volume 5',
+            },
+            {
+              digital_film_no: '000000006',
+              filmno: '100006',
+              restrictions: 'none',
+              icon: 'camera',
+              text: 'Volume 6',
+            },
+          ],
+        },
+      },
+      '700001',
+      'production',
+      'browser'
+    );
+
+    expect(detail.available_online).toBe(true);
+    expect(
+      detail.films.map((film) => [film.dgs_number, film.digital_film_rights, film.available_online])
+    ).toEqual([
+      ['000000001', null, true],
+      ['000000002', 'AFFILIATE', true],
+      ['000000003', 'ThemisPrmAffiliate, ThemisPrmFhlc', true],
+      ['000000004', 'FHC only', true],
+      ['000000005', 'camera-key', true],
+      ['000000006', null, true],
+    ]);
+
+    const helpCap = makeTestContext({ env: {} });
+    const helpRes = await runFamilySearchCommand(['catalog', '--help'], helpCap.ctx);
+    expect(helpRes.exitCode).toBe(0);
+    const helpText = helpCap.stdout.join('\n');
+    expect(helpText).toContain('digital_film_rights: null');
+    expect(helpText).toContain('UNREST');
+    expect(helpText).toContain('film --dgs <DGS>');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('digital_film_rights: null');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('film --dgs <DGS>');
   });
 });
