@@ -29,7 +29,9 @@ import {
   isBridgeDisabled,
   isTransientBridgeOrCdpError,
   loadSession,
+  MAX_ENV_BRIDGE_IDLE_TIMEOUT_MS,
   MAX_ENV_BRIDGE_START_TIMEOUT_MS,
+  MIN_ENV_BRIDGE_IDLE_TIMEOUT_MS,
   MIN_ENV_BRIDGE_START_TIMEOUT_MS,
   type PlaywrightHeadedModule,
   pingBridge,
@@ -817,16 +819,30 @@ describe('FamilySearch auto-closing CDP bridge daemon', () => {
 
     // Platform path and idle timeout validation helpers.
     expect(resolveBridgeSocketPath(env, 'win32')).toMatch(/^\\\\\.\\pipe\\kinloom-fs-[a-f0-9]{16}$/);
+    expect(DEFAULT_BRIDGE_IDLE_TIMEOUT_MS).toBe(4 * 60 * 60 * 1000);
+    expect(MAX_ENV_BRIDGE_IDLE_TIMEOUT_MS).toBeGreaterThanOrEqual(DEFAULT_BRIDGE_IDLE_TIMEOUT_MS);
     expect(resolveBridgeIdleTimeoutMs({})).toBe(DEFAULT_BRIDGE_IDLE_TIMEOUT_MS);
     expect(resolveBridgeIdleTimeoutMs({ KINLOOM_FAMILYSEARCH_BRIDGE_IDLE_MS: '60000' })).toBe(60_000);
+    expect(resolveBridgeIdleTimeoutMs({ KINLOOM_FAMILYSEARCH_BRIDGE_IDLE_MS: '14400000' })).toBe(14_400_000);
     expect(resolveBridgeIdleTimeoutMs({}, 100)).toBe(100);
+    expect(resolveBridgeIdleTimeoutMs({}, 14_400_000)).toBe(14_400_000);
     expect(() => resolveBridgeIdleTimeoutMs({ KINLOOM_FAMILYSEARCH_BRIDGE_IDLE_MS: 'abc' })).toThrow(
       /KINLOOM_FAMILYSEARCH_BRIDGE_IDLE_MS/
     );
-    expect(() => resolveBridgeIdleTimeoutMs({ KINLOOM_FAMILYSEARCH_BRIDGE_IDLE_MS: '1000' })).toThrow(
-      /KINLOOM_FAMILYSEARCH_BRIDGE_IDLE_MS/
-    );
+    expect(() =>
+      resolveBridgeIdleTimeoutMs({
+        KINLOOM_FAMILYSEARCH_BRIDGE_IDLE_MS: String(MIN_ENV_BRIDGE_IDLE_TIMEOUT_MS - 1),
+      })
+    ).toThrow(/KINLOOM_FAMILYSEARCH_BRIDGE_IDLE_MS/);
+    expect(() =>
+      resolveBridgeIdleTimeoutMs({
+        KINLOOM_FAMILYSEARCH_BRIDGE_IDLE_MS: String(MAX_ENV_BRIDGE_IDLE_TIMEOUT_MS + 1),
+      })
+    ).toThrow(/KINLOOM_FAMILYSEARCH_BRIDGE_IDLE_MS/);
     expect(() => resolveBridgeIdleTimeoutMs({}, 5)).toThrow(/Invalid bridge idle timeout/);
+    expect(() => resolveBridgeIdleTimeoutMs({}, MAX_ENV_BRIDGE_IDLE_TIMEOUT_MS + 1)).toThrow(
+      /Invalid bridge idle timeout/
+    );
     // Startup handshake timeout defaults to 300s (5 minutes) and supports env override.
     expect(DEFAULT_BRIDGE_READY_TIMEOUT_MS).toBe(300_000);
     expect(resolveBridgeStartTimeoutMs({})).toBe(300_000);
@@ -2241,6 +2257,99 @@ describe('FamilySearch dossier subcommand', () => {
       pid: process.pid,
       env: 'production',
       cdp_target: 'auto',
+    });
+  });
+
+  it('defaults warm bridge idle timeout to 4 hours, accepts --idle-ms >= 4h, and marks Chrome-Allow startup timeout with requires_interactive_human: true', async () => {
+    const cfgDir = makeTempDir('kl-fsb-p37-');
+    const env = makeIsolatedTestEnv({ KINLOOM_FAMILYSEARCH_CONFIG_DIR: cfgDir });
+    const browser = createFakeBridgeBrowser();
+
+    // Default startFamilySearchBridgeServer idle timeout is 4 hours (14,400,000 ms).
+    const defaultSrv = await startFamilySearchBridgeServer({
+      env,
+      familySearchEnv: 'production',
+      cdpTarget: 'http://127.0.0.1:9222/',
+      resolvedCdpUrl: 'http://127.0.0.1:9222/',
+      browserFactory: browser.factory,
+    });
+    activeServers.push(defaultSrv);
+    expect(defaultSrv.metadata.idle_timeout_ms).toBe(14_400_000);
+    const defaultPing = await pingBridge(defaultSrv.metadata);
+    expect(defaultPing?.idle_timeout_ms).toBe(14_400_000);
+    await defaultSrv.stop();
+
+    // _bridge accepts explicit --idle-ms 14400000 (4h) and rejects values above MAX_ENV_BRIDGE_IDLE_TIMEOUT_MS.
+    const bridgeHandler = createFamilySearchCommand({ browserFactory: browser.factory });
+    const overMaxCap = makeTestContext(env);
+    expect(
+      (
+        await bridgeHandler(
+          [
+            '_bridge',
+            '--env',
+            'production',
+            '--cdp-url',
+            'http://127.0.0.1:9222',
+            '--idle-ms',
+            String(MAX_ENV_BRIDGE_IDLE_TIMEOUT_MS + 1),
+          ],
+          overMaxCap.ctx
+        )
+      ).exitCode
+    ).toBe(2);
+
+    const fourHourPromise = bridgeHandler(
+      ['_bridge', '--env', 'production', '--cdp-url', 'http://127.0.0.1:9222', '--idle-ms', '14400000'],
+      makeTestContext(env).ctx
+    );
+    for (let i = 0; i < 40; i += 1) {
+      if ((await inspectBridgeStatus(env)).active) {
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    const activeStatus = await inspectBridgeStatus(env);
+    expect(activeStatus.active).toBe(true);
+    expect(activeStatus.idle_timeout_ms).toBe(14_400_000);
+    await stopRunningBridge(env);
+    expect((await fourHourPromise).exitCode).toBe(0);
+
+    // Chrome-Allow startup timeout emits BROWSER_UNAVAILABLE with requires_interactive_human: true in both API and CLI --json.
+    const timeoutCfg = makeTempDir('kl-fsb-p37-allow-');
+    const timeoutEnv = makeIsolatedTestEnv({
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: timeoutCfg,
+      [BRIDGE_ENV_START_TIMEOUT_MS_VAR]: '1000',
+    });
+    await expect(
+      ensureBridgeRunning({
+        env: timeoutEnv,
+        familySearchEnv: 'production',
+        cdpTarget: 'http://127.0.0.1:9222/',
+        pollIntervalMs: 25,
+        readyTimeoutMs: 45,
+        spawnDaemon: async () => ({ pid: 1 }),
+      })
+    ).rejects.toMatchObject({
+      errorCode: 'BROWSER_UNAVAILABLE',
+      requiresInteractiveHuman: true,
+      message: expect.stringContaining("Select Allow on Chrome's remote debugging prompt and retry."),
+    });
+
+    const cliTimeoutHandler = createFamilySearchCommand({
+      bridgeSpawner: async () => ({ pid: 1 }),
+    });
+    const cliCap = makeTestContext(timeoutEnv);
+    const cliRes = await cliTimeoutHandler(
+      ['person', 'KWC1-234', '--cdp-url', 'http://127.0.0.1:9222', '--json'],
+      cliCap.ctx
+    );
+    expect(cliRes.exitCode).toBe(1);
+    expect(JSON.parse(cliCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'BROWSER_UNAVAILABLE',
+      requires_interactive_human: true,
+      message: expect.stringContaining("Select Allow on Chrome's remote debugging prompt and retry."),
     });
   });
 });

@@ -20,9 +20,9 @@ import {
   type HeadedBrowserHandle,
 } from './types.js';
 
-export const DEFAULT_BRIDGE_IDLE_TIMEOUT_MS = 20 * 60 * 1000;
+export const DEFAULT_BRIDGE_IDLE_TIMEOUT_MS = 4 * 60 * 60 * 1000;
 export const MIN_ENV_BRIDGE_IDLE_TIMEOUT_MS = 5_000;
-export const MAX_ENV_BRIDGE_IDLE_TIMEOUT_MS = 7_200_000;
+export const MAX_ENV_BRIDGE_IDLE_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 export const MIN_INJECTABLE_BRIDGE_IDLE_TIMEOUT_MS = 10;
 export const DEFAULT_BRIDGE_READY_TIMEOUT_MS = 300_000;
 export const MIN_ENV_BRIDGE_START_TIMEOUT_MS = 1_000;
@@ -1135,7 +1135,7 @@ export async function ensureBridgeRunning(options: EnsureBridgeRunningOptions): 
           throw new FamilySearchError(
             'BROWSER_UNAVAILABLE',
             `Timed out after ${readyTimeoutMs}ms waiting for the FamilySearch CDP bridge daemon to connect to Chrome. Select Allow on Chrome's remote debugging prompt and retry.`,
-            { exitCode: 1, requiresInteractiveHuman: false }
+            { exitCode: 1, requiresInteractiveHuman: true }
           );
         }
       } finally {

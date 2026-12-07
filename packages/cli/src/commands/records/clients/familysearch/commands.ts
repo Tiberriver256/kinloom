@@ -236,7 +236,7 @@ const BRIDGE_OPTIONS: readonly OptionSpec[] = [
     min: MIN_INJECTABLE_BRIDGE_IDLE_TIMEOUT_MS,
     max: MAX_ENV_BRIDGE_IDLE_TIMEOUT_MS,
     metavar: 'MS',
-    help: 'Idle cool-off timeout in milliseconds before the bridge exits.',
+    help: 'Idle cool-off timeout in milliseconds before the bridge exits (default: 14400000, 4 hours).',
   },
 ];
 
@@ -388,6 +388,13 @@ const DOWNLOAD_OPTIONS: readonly OptionSpec[] = [
 ];
 
 const FILM_OPTIONS: readonly OptionSpec[] = [
+  {
+    key: 'dgs',
+    kind: 'string',
+    flags: ['--dgs'],
+    metavar: 'DGS',
+    help: 'Digital film (DGS) target alias for positional <DGS> (e.g., film --dgs 007621645 --start 1 --limit 10; normalizes leading zeros and compound waypoint-qualified strings identically to positional <DGS>).',
+  },
   {
     key: 'start',
     kind: 'integer',
@@ -767,7 +774,7 @@ const DOWNLOAD_SPEC: CommandParseSpec = {
 const FILM_SPEC: CommandParseSpec = {
   options: FILM_OPTIONS,
   allowPositionals: true,
-  minPositionals: 1,
+  minPositionals: 0,
   maxPositionals: 1,
   positionalLabel: 'DGS film number or 3:1 image ARK',
 };
@@ -1039,7 +1046,7 @@ export function renderFamilySearchRootHelp(): string {
       {
         name: 'film',
         summary:
-          'List digitized frames on a DGS film or inspect adjacent prev/next frames around a 3:1 image ARK.',
+          'List digitized frames on a DGS film (<DGS> or --dgs <DGS>) or inspect adjacent prev/next frames around a 3:1 image ARK.',
       },
       { name: 'search', summary: 'Search FamilySearch historical records or Tree profiles.' },
       {
@@ -2521,13 +2528,13 @@ export async function runFilmSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch film <DGS_OR_3_1_ARK> [--start N] [--limit N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+            'kinloom familysearch film [<DGS_OR_3_1_ARK> | --dgs <DGS>] [--start N] [--limit N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
           summary:
             'List digitized frames on a FamilySearch DGS film or inspect adjacent prev/next frames around a 3:1 image ARK.',
           options: FILM_OPTIONS,
           notes: [
             'Supported targets:',
-            '  DGS film numbers (for example, 007621645, dgs:007621645, compound waypoint-qualified 005165796_002_M9SC-D2K, or /en/records/images/search-results?imageGroupNumbers=007621645).',
+            '  DGS film numbers (for example, 007621645, dgs:007621645, --dgs 007621645, compound waypoint-qualified 005165796_002_M9SC-D2K or --dgs 005165796_002_M9SC-D2K, or /en/records/images/search-results?imageGroupNumbers=007621645).',
             '  Digitized record image ARKs (ark:/61903/3:1:..., bare 3:1:..., or full URL), resolving the parent DGS film plus prev_image_ark/next_image_ark (when exposed by FamilySearch) and prev_frame/next_frame locators.',
             '  Pass returned frame locators (dgs:<DGS>.<FRAME> or dgs:<DGS>:<FRAME>) or APIDs (TH-...) to `kinloom familysearch download`.',
             'Failure classification (--json error_code and actionable hint):',
@@ -2545,7 +2552,30 @@ export async function runFilmSubcommand(
     };
   }
 
-  const rawTarget = (parsed.positionals[0] as string).trim();
+  const dgsRaw = getStringOption(parsed, 'dgs');
+  const dgsFlag = dgsRaw?.trim();
+  const positionalTarget = parsed.positionals[0]?.trim() || undefined;
+  if (dgsRaw !== undefined && positionalTarget !== undefined) {
+    throw new FamilySearchError(
+      'INVALID_ARGUMENT',
+      `Cannot combine '--dgs' ('${dgsRaw}') with positional film target '${positionalTarget}'. Pass either '--dgs <DGS>' or a single positional target.`,
+      { exitCode: 2 }
+    );
+  }
+  if (dgsRaw !== undefined && !dgsFlag) {
+    throw new FamilySearchError(
+      'INVALID_ARGUMENT',
+      `Invalid '--dgs' value '${dgsRaw}'. Expected a DGS film number (for example, 007621645 or 005165796_002_M9SC-D2K).`,
+      { exitCode: 2 }
+    );
+  }
+  const rawTarget =
+    dgsFlag !== undefined ? (/^dgs:/i.test(dgsFlag) ? dgsFlag : `dgs:${dgsFlag}`) : positionalTarget;
+  if (!rawTarget) {
+    throw new CliValidationError(
+      'Missing required DGS film number, 3:1 image ARK, or --dgs <DGS> target (expected 1 target, got 0).'
+    );
+  }
   parseFilmTarget(rawTarget);
   const start = getNumberOption(parsed, 'start');
   const limit = getNumberOption(parsed, 'limit') as number;

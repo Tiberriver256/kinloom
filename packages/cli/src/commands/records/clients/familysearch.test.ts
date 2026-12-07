@@ -24623,3 +24623,161 @@ describe('Between-Wave Pass #36: catalog title inclusive_dates fallback, broad -
     expect(emptyRec.event_date).toBeNull();
   });
 });
+
+describe('Between-Wave Pass #37: film --dgs alias and bridge idle/Allow documentation', () => {
+  it('accepts --dgs <DGS> on film, normalizes short and compound waypoint-qualified DGS strings, and rejects conflicting positional + --dgs inputs', async () => {
+    const tmpDir = makeTempDir('kinloom-fs-p37-film-dgs-');
+    const authEnv: NodeJS.ProcessEnv = { KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir };
+    saveSession(authEnv, {
+      schema: 1,
+      mode: 'oauth',
+      env: 'production',
+      client_id: 'synthetic-app-key',
+      access_token: 'synthetic-token',
+      token_type: 'Bearer',
+      obtained_at: '2026-12-07T00:00:00Z',
+    });
+
+    const requestedUrls: string[] = [];
+    const filmFetch = async (url: string): Promise<Response> => {
+      requestedUrls.push(url);
+      if (url.includes('/das/v2/dgs%3A001234567/children')) {
+        return new Response(
+          JSON.stringify({
+            apid: 'TH-900-1000-2000-001',
+            children: [
+              {
+                apid: 'TH-900-1000-2000-101',
+                name: '001234567_00001',
+                order: 1,
+                permission: 'ThemisPrmAnyone',
+              },
+              {
+                apid: 'TH-900-1000-2000-102',
+                name: '001234567_00002',
+                order: 2,
+                permission: 'ThemisPrmAnyone',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (url.includes('/das/v2/dgs%3A001234567')) {
+        return new Response(
+          JSON.stringify({
+            apid: 'TH-900-1000-2000-001',
+            name: '001234567',
+            permission: 'ThemisPrmAnyone',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (url.includes('/das/v2/dgs%3A005165796/children')) {
+        return new Response(
+          JSON.stringify({
+            apid: 'TH-900-1000-3000-001',
+            children: [
+              {
+                apid: 'TH-900-1000-3000-101',
+                name: '005165796_00001',
+                order: 1,
+                permission: 'ThemisPrmAnyone',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (url.includes('/das/v2/dgs%3A005165796')) {
+        return new Response(
+          JSON.stringify({
+            apid: 'TH-900-1000-3000-001',
+            name: '005165796',
+            permission: 'ThemisPrmAnyone',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      return new Response('Not Found', { status: 404 });
+    };
+
+    // 1. Bare 9-digit DGS via --dgs
+    const bareCap = makeTestContext({ env: authEnv, fetchHandler: filmFetch });
+    const bareRes = await runFamilySearchCommand(
+      ['film', '--dgs', '001234567', '--start', '1', '--limit', '2', '--json'],
+      bareCap.ctx
+    );
+    expect(bareRes.exitCode, bareCap.stderr.join('\n')).toBe(0);
+    expect(JSON.parse(bareCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      dgs_number: '001234567',
+      total_images: 2,
+      returned: 2,
+      frames: [
+        { image_number: 1, locator: 'dgs:001234567.001234567_00001' },
+        { image_number: 2, locator: 'dgs:001234567.001234567_00002' },
+      ],
+    });
+
+    // 2. Short DGS via --dgs pads leading zeros identically to positional <DGS>
+    const shortCap = makeTestContext({ env: authEnv, fetchHandler: filmFetch });
+    const shortRes = await runFamilySearchCommand(
+      ['film', '--dgs', '1234567', '--limit', '1', '--json'],
+      shortCap.ctx
+    );
+    expect(shortRes.exitCode, shortCap.stderr.join('\n')).toBe(0);
+    expect(JSON.parse(shortCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      dgs_number: '001234567',
+      returned: 1,
+    });
+
+    // 3. Compound waypoint-qualified DGS (and dgs:-prefixed form) normalizes identically via --dgs
+    for (const rawDgs of ['005165796_002_M9SC-D2K', 'dgs:005165796_002_M9SC-D2K']) {
+      const compCap = makeTestContext({ env: authEnv, fetchHandler: filmFetch });
+      const compRes = await runFamilySearchCommand(
+        ['film', '--dgs', rawDgs, '--limit', '1', '--json'],
+        compCap.ctx
+      );
+      expect(compRes.exitCode, compCap.stderr.join('\n')).toBe(0);
+      expect(JSON.parse(compCap.stdout.join('\n'))).toMatchObject({
+        ok: true,
+        dgs_number: '005165796',
+        total_images: 1,
+        returned: 1,
+      });
+    }
+
+    // 4. Conflicting positional + --dgs, missing target, blank --dgs, and non-DGS --dgs fail fast with exit 2 and zero HTTP calls
+    const countBeforeErrors = requestedUrls.length;
+    const errorCases: readonly (readonly string[])[] = [
+      ['film', '001234567', '--dgs', '001234567', '--json'],
+      ['film', '001234567', '--dgs', '005165796', '--json'],
+      ['film', '--json'],
+      ['film', '--dgs', '   ', '--json'],
+      ['film', '--dgs', 'ark:/61903/3:1:33SQ-SYNTH-001', '--json'],
+    ];
+    for (const argv of errorCases) {
+      const errCap = makeTestContext({ env: authEnv, fetchHandler: filmFetch });
+      const errRes = await runFamilySearchCommand([...argv], errCap.ctx);
+      expect(errRes.exitCode, argv.join(' ')).toBe(2);
+      expect(JSON.parse(errCap.stdout.join('\n'))).toMatchObject({
+        ok: false,
+        error_code: 'INVALID_ARGUMENT',
+      });
+    }
+    expect(requestedUrls.length).toBe(countBeforeErrors);
+
+    // 5. film --help and FAMILYSEARCH_GUIDE document --dgs on film and 4h bridge idle timeout / Chrome-Allow flag
+    const helpCap = makeTestContext({ env: authEnv });
+    expect((await runFamilySearchCommand(['film', '--help'], helpCap.ctx)).exitCode).toBe(0);
+    const filmHelp = helpCap.stdout.join('\n');
+    expect(filmHelp).toContain('[<DGS_OR_3_1_ARK> | --dgs <DGS>]');
+    expect(filmHelp).toContain('--dgs');
+
+    expect(FAMILYSEARCH_GUIDE.body).toContain('film --dgs 007621645');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('4 hours (`14400000` ms)');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('`requires_interactive_human: true`');
+  });
+});
