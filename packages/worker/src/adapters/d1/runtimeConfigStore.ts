@@ -1,5 +1,6 @@
 import { type KinloomSiteConfig, parseKinloomConfig } from '@kinloom/core';
 import type { D1Database } from '../../types.js';
+import { withTransientD1Retry } from './sqlHelpers.js';
 
 export const SITE_RUNTIME_CONFIG_DDL = `CREATE TABLE IF NOT EXISTS site_runtime_config (
   id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -149,17 +150,19 @@ export async function persistSiteRuntimeConfig(
     }
     const siteConfigJson = JSON.stringify(params.siteConfig);
     const workerOptionsJson = JSON.stringify(params.workerOptions ?? {});
-    await db
-      .prepare(
-        `INSERT INTO site_runtime_config (id, site_config_json, worker_options_json, updated_at)
-         VALUES (1, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET
-           site_config_json = excluded.site_config_json,
-           worker_options_json = excluded.worker_options_json,
-           updated_at = excluded.updated_at`
-      )
-      .bind(siteConfigJson, workerOptionsJson, params.updatedAt)
-      .run();
+    await withTransientD1Retry(() =>
+      db
+        .prepare(
+          `INSERT INTO site_runtime_config (id, site_config_json, worker_options_json, updated_at)
+           VALUES (1, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             site_config_json = excluded.site_config_json,
+             worker_options_json = excluded.worker_options_json,
+             updated_at = excluded.updated_at`
+        )
+        .bind(siteConfigJson, workerOptionsJson, params.updatedAt)
+        .run()
+    );
     return true;
   } catch {
     return false;
@@ -172,11 +175,13 @@ export async function persistSiteRuntimeConfig(
  */
 export async function loadSiteRuntimeConfig(db: D1Database): Promise<PersistedSiteRuntimeRecord | null> {
   try {
-    const row = await db
-      .prepare(
-        'SELECT site_config_json, worker_options_json, updated_at FROM site_runtime_config WHERE id = 1'
-      )
-      .first<SiteRuntimeConfigRow>();
+    const row = await withTransientD1Retry(() =>
+      db
+        .prepare(
+          'SELECT site_config_json, worker_options_json, updated_at FROM site_runtime_config WHERE id = 1'
+        )
+        .first<SiteRuntimeConfigRow>()
+    );
     if (!row || typeof row.site_config_json !== 'string' || row.site_config_json.trim().length === 0) {
       return null;
     }

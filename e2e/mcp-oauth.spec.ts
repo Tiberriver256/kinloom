@@ -82,7 +82,11 @@ test.describe('MCP OAuth 2.1 cross-origin Chromium E2E', () => {
     await expect(mcpCard).toBeVisible();
     await mcpCard.locator('input[data-field-key="enabled"]').check();
     await mcpCard.locator('button[type="submit"]').click();
-    await expect(mcpCard.getByRole('status')).toContainText(/saved/i);
+    await expect(
+      mcpCard.getByRole('status'),
+      `MCP settings save failed; server 5xx errors: ${JSON.stringify(harness.serverErrors)}`
+    ).toContainText(/saved/i);
+    expect(harness.serverErrors).toEqual([]);
 
     harness.rotateIsolate();
     await harness.signInAs(page, 'editor');

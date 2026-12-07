@@ -24,7 +24,7 @@ import {
   parseDbTalkRow,
   parseDbUserRow,
 } from './rowMappers.js';
-import { extractErrorMessages, prepareD1Statement } from './sqlHelpers.js';
+import { extractErrorMessages, prepareD1Statement, withTransientD1Retry } from './sqlHelpers.js';
 
 function isMissingMagicLinkNextPathColumnError(error: unknown): boolean {
   return extractErrorMessages(error).some((text) => {
@@ -40,16 +40,18 @@ export class D1AccessAndTalkStore implements AccessControlStore, TalkCommentStor
   constructor(private readonly db: D1Database) {}
 
   async listTalkComments(entityType: EntityType, entityId: string): Promise<readonly TalkComment[]> {
-    const res = await prepareD1Statement(
-      this.db,
-      `SELECT comment_id, entity_type, entity_id, author_id, author_name,
-                body_md, created_at, edited_at, deleted_at
-         FROM talk_comments
-         WHERE entity_type = ? AND entity_id = ? AND deleted_at IS NULL
-         ORDER BY comment_id ASC`
-    )
-      .bind(entityType, entityId)
-      .all<unknown>();
+    const res = await withTransientD1Retry(() =>
+      prepareD1Statement(
+        this.db,
+        `SELECT comment_id, entity_type, entity_id, author_id, author_name,
+                  body_md, created_at, edited_at, deleted_at
+           FROM talk_comments
+           WHERE entity_type = ? AND entity_id = ? AND deleted_at IS NULL
+           ORDER BY comment_id ASC`
+      )
+        .bind(entityType, entityId)
+        .all<unknown>()
+    );
     return res.results.map((rawRow) => mapTalkRow(parseDbTalkRow(rawRow)));
   }
 
@@ -61,23 +63,27 @@ export class D1AccessAndTalkStore implements AccessControlStore, TalkCommentStor
     body_md: string;
     created_at: string;
   }): Promise<TalkComment> {
-    const rawRow = await prepareD1Statement(
-      this.db,
-      `INSERT INTO talk_comments (
-           entity_type, entity_id, author_id, author_name, body_md, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?)
-         RETURNING comment_id, entity_type, entity_id, author_id, author_name,
-                   body_md, created_at, edited_at, deleted_at`
-    )
-      .bind(
-        input.entity_type,
-        input.entity_id,
-        input.author_id,
-        input.author_name,
-        input.body_md,
-        input.created_at
-      )
-      .first<unknown>();
+    const rawRow = await withTransientD1Retry(
+      () =>
+        prepareD1Statement(
+          this.db,
+          `INSERT INTO talk_comments (
+               entity_type, entity_id, author_id, author_name, body_md, created_at
+             ) VALUES (?, ?, ?, ?, ?, ?)
+             RETURNING comment_id, entity_type, entity_id, author_id, author_name,
+                       body_md, created_at, edited_at, deleted_at`
+        )
+          .bind(
+            input.entity_type,
+            input.entity_id,
+            input.author_id,
+            input.author_name,
+            input.body_md,
+            input.created_at
+          )
+          .first<unknown>(),
+      { retryTransportErrors: false }
+    );
 
     if (rawRow === null) {
       throw new Error('Failed to insert talk comment.');
@@ -86,56 +92,64 @@ export class D1AccessAndTalkStore implements AccessControlStore, TalkCommentStor
   }
 
   async softDeleteTalkComment(commentId: number, deletedAt: string): Promise<boolean> {
-    const res = await prepareD1Statement(
-      this.db,
-      `UPDATE talk_comments
-         SET deleted_at = ?
-         WHERE comment_id = ? AND deleted_at IS NULL`
-    )
-      .bind(deletedAt, commentId)
-      .run();
+    const res = await withTransientD1Retry(() =>
+      prepareD1Statement(
+        this.db,
+        `UPDATE talk_comments
+           SET deleted_at = ?
+           WHERE comment_id = ? AND deleted_at IS NULL`
+      )
+        .bind(deletedAt, commentId)
+        .run()
+    );
     return (res.meta.changes ?? 0) > 0;
   }
 
   async getUser(email: string): Promise<UserRecord | null> {
     const normalized = email.trim().toLowerCase();
-    const rawRow = await prepareD1Statement(
-      this.db,
-      `SELECT email, display_name, role, added_by, added_at, last_login_at
-         FROM users
-         WHERE email = ?`
-    )
-      .bind(normalized)
-      .first<unknown>();
+    const rawRow = await withTransientD1Retry(() =>
+      prepareD1Statement(
+        this.db,
+        `SELECT email, display_name, role, added_by, added_at, last_login_at
+           FROM users
+           WHERE email = ?`
+      )
+        .bind(normalized)
+        .first<unknown>()
+    );
     return rawRow !== null ? mapUserRow(parseDbUserRow(rawRow)) : null;
   }
 
   async listUsers(): Promise<readonly UserRecord[]> {
-    const res = await prepareD1Statement(
-      this.db,
-      `SELECT email, display_name, role, added_by, added_at, last_login_at
-         FROM users
-         ORDER BY email ASC`
-    ).all<unknown>();
+    const res = await withTransientD1Retry(() =>
+      prepareD1Statement(
+        this.db,
+        `SELECT email, display_name, role, added_by, added_at, last_login_at
+           FROM users
+           ORDER BY email ASC`
+      ).all<unknown>()
+    );
     return res.results.map((rawRow) => mapUserRow(parseDbUserRow(rawRow)));
   }
 
   async upsertUser(user: UserRecord): Promise<UserRecord> {
     const normalizedEmail = user.email.trim().toLowerCase();
-    const rawRow = await prepareD1Statement(
-      this.db,
-      `INSERT INTO users (email, display_name, role, added_by, added_at, last_login_at)
-         VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(email) DO UPDATE SET
-           display_name = excluded.display_name,
-           role = excluded.role,
-           added_by = excluded.added_by,
-           added_at = excluded.added_at,
-           last_login_at = excluded.last_login_at
-         RETURNING email, display_name, role, added_by, added_at, last_login_at`
-    )
-      .bind(normalizedEmail, user.display_name, user.role, user.added_by, user.added_at, user.last_login_at)
-      .first<unknown>();
+    const rawRow = await withTransientD1Retry(() =>
+      prepareD1Statement(
+        this.db,
+        `INSERT INTO users (email, display_name, role, added_by, added_at, last_login_at)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(email) DO UPDATE SET
+             display_name = excluded.display_name,
+             role = excluded.role,
+             added_by = excluded.added_by,
+             added_at = excluded.added_at,
+             last_login_at = excluded.last_login_at
+           RETURNING email, display_name, role, added_by, added_at, last_login_at`
+      )
+        .bind(normalizedEmail, user.display_name, user.role, user.added_by, user.added_at, user.last_login_at)
+        .first<unknown>()
+    );
 
     if (rawRow === null) {
       throw new Error(`Failed to upsert user '${normalizedEmail}'.`);
@@ -145,72 +159,86 @@ export class D1AccessAndTalkStore implements AccessControlStore, TalkCommentStor
 
   async updateUserRole(email: string, role: UserRole): Promise<UserRecord | null> {
     const normalized = email.trim().toLowerCase();
-    const rawRow = await prepareD1Statement(
-      this.db,
-      `UPDATE users
-         SET role = ?
-         WHERE email = ?
-         RETURNING email, display_name, role, added_by, added_at, last_login_at`
-    )
-      .bind(role, normalized)
-      .first<unknown>();
+    const rawRow = await withTransientD1Retry(() =>
+      prepareD1Statement(
+        this.db,
+        `UPDATE users
+           SET role = ?
+           WHERE email = ?
+           RETURNING email, display_name, role, added_by, added_at, last_login_at`
+      )
+        .bind(role, normalized)
+        .first<unknown>()
+    );
     return rawRow !== null ? mapUserRow(parseDbUserRow(rawRow)) : null;
   }
 
   async deleteUser(email: string): Promise<boolean> {
     const normalized = email.trim().toLowerCase();
-    const res = await prepareD1Statement(this.db, 'DELETE FROM users WHERE email = ?').bind(normalized).run();
+    const res = await withTransientD1Retry(() =>
+      prepareD1Statement(this.db, 'DELETE FROM users WHERE email = ?').bind(normalized).run()
+    );
     return (res.meta.changes ?? 0) > 0;
   }
 
   async touchUserLogin(email: string, atIso: string): Promise<void> {
     const normalized = email.trim().toLowerCase();
-    await prepareD1Statement(this.db, 'UPDATE users SET last_login_at = ? WHERE email = ?')
-      .bind(atIso, normalized)
-      .run();
+    await withTransientD1Retry(() =>
+      prepareD1Statement(this.db, 'UPDATE users SET last_login_at = ? WHERE email = ?')
+        .bind(atIso, normalized)
+        .run()
+    );
   }
 
   async getInvite(token: string): Promise<InviteRecord | null> {
-    const rawRow = await prepareD1Statement(
-      this.db,
-      `SELECT token, label, created_by, created_at, expires_at, revoked_at, uses, last_used_at
-         FROM invites
-         WHERE token = ?`
-    )
-      .bind(token)
-      .first<unknown>();
+    const rawRow = await withTransientD1Retry(() =>
+      prepareD1Statement(
+        this.db,
+        `SELECT token, label, created_by, created_at, expires_at, revoked_at, uses, last_used_at
+           FROM invites
+           WHERE token = ?`
+      )
+        .bind(token)
+        .first<unknown>()
+    );
     return rawRow !== null ? mapInviteRow(parseDbInviteRow(rawRow)) : null;
   }
 
   async listInvites(): Promise<readonly InviteRecord[]> {
-    const res = await prepareD1Statement(
-      this.db,
-      `SELECT token, label, created_by, created_at, expires_at, revoked_at, uses, last_used_at
-         FROM invites
-         ORDER BY created_at DESC`
-    ).all<unknown>();
+    const res = await withTransientD1Retry(() =>
+      prepareD1Statement(
+        this.db,
+        `SELECT token, label, created_by, created_at, expires_at, revoked_at, uses, last_used_at
+           FROM invites
+           ORDER BY created_at DESC`
+      ).all<unknown>()
+    );
     return res.results.map((rawRow) => mapInviteRow(parseDbInviteRow(rawRow)));
   }
 
   async createInvite(invite: InviteRecord): Promise<InviteRecord> {
-    const rawRow = await prepareD1Statement(
-      this.db,
-      `INSERT INTO invites (
-           token, label, created_by, created_at, expires_at, revoked_at, uses, last_used_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-         RETURNING token, label, created_by, created_at, expires_at, revoked_at, uses, last_used_at`
-    )
-      .bind(
-        invite.token,
-        invite.label,
-        invite.created_by,
-        invite.created_at,
-        invite.expires_at,
-        invite.revoked_at,
-        invite.uses,
-        invite.last_used_at
-      )
-      .first<unknown>();
+    const rawRow = await withTransientD1Retry(
+      () =>
+        prepareD1Statement(
+          this.db,
+          `INSERT INTO invites (
+               token, label, created_by, created_at, expires_at, revoked_at, uses, last_used_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+             RETURNING token, label, created_by, created_at, expires_at, revoked_at, uses, last_used_at`
+        )
+          .bind(
+            invite.token,
+            invite.label,
+            invite.created_by,
+            invite.created_at,
+            invite.expires_at,
+            invite.revoked_at,
+            invite.uses,
+            invite.last_used_at
+          )
+          .first<unknown>(),
+      { retryTransportErrors: false }
+    );
 
     if (rawRow === null) {
       throw new Error(`Failed to create invite '${invite.token}'.`);
@@ -219,18 +247,21 @@ export class D1AccessAndTalkStore implements AccessControlStore, TalkCommentStor
   }
 
   async recordInviteUse(token: string, atIso: string): Promise<void> {
-    await prepareD1Statement(this.db, 'UPDATE invites SET uses = uses + 1, last_used_at = ? WHERE token = ?')
-      .bind(atIso, token)
-      .run();
+    await withTransientD1Retry(
+      () =>
+        prepareD1Statement(this.db, 'UPDATE invites SET uses = uses + 1, last_used_at = ? WHERE token = ?')
+          .bind(atIso, token)
+          .run(),
+      { retryTransportErrors: false }
+    );
   }
 
   async revokeInvite(token: string, atIso: string): Promise<boolean> {
-    const res = await prepareD1Statement(
-      this.db,
-      'UPDATE invites SET revoked_at = ? WHERE token = ? AND revoked_at IS NULL'
-    )
-      .bind(atIso, token)
-      .run();
+    const res = await withTransientD1Retry(() =>
+      prepareD1Statement(this.db, 'UPDATE invites SET revoked_at = ? WHERE token = ? AND revoked_at IS NULL')
+        .bind(atIso, token)
+        .run()
+    );
     return (res.meta.changes ?? 0) > 0;
   }
 
@@ -238,71 +269,85 @@ export class D1AccessAndTalkStore implements AccessControlStore, TalkCommentStor
     const normalizedEmail = record.email.trim().toLowerCase();
     const nextPath = record.next_path ?? null;
     try {
-      await prepareD1Statement(
-        this.db,
-        `INSERT INTO magic_links (token_hash, email, invite_token, next_path, expires_at, used_at)
-           VALUES (?, ?, ?, ?, ?, ?)`
-      )
-        .bind(
-          record.token_hash,
-          normalizedEmail,
-          record.invite_token,
-          nextPath,
-          record.expires_at,
-          record.used_at
-        )
-        .run();
+      await withTransientD1Retry(
+        () =>
+          prepareD1Statement(
+            this.db,
+            `INSERT INTO magic_links (token_hash, email, invite_token, next_path, expires_at, used_at)
+               VALUES (?, ?, ?, ?, ?, ?)`
+          )
+            .bind(
+              record.token_hash,
+              normalizedEmail,
+              record.invite_token,
+              nextPath,
+              record.expires_at,
+              record.used_at
+            )
+            .run(),
+        { retryTransportErrors: false }
+      );
     } catch (error) {
       if (!isMissingMagicLinkNextPathColumnError(error)) {
         throw error;
       }
-      await prepareD1Statement(
-        this.db,
-        `INSERT INTO magic_links (token_hash, email, invite_token, expires_at, used_at)
-           VALUES (?, ?, ?, ?, ?)`
-      )
-        .bind(record.token_hash, normalizedEmail, record.invite_token, record.expires_at, record.used_at)
-        .run();
+      await withTransientD1Retry(
+        () =>
+          prepareD1Statement(
+            this.db,
+            `INSERT INTO magic_links (token_hash, email, invite_token, expires_at, used_at)
+               VALUES (?, ?, ?, ?, ?)`
+          )
+            .bind(record.token_hash, normalizedEmail, record.invite_token, record.expires_at, record.used_at)
+            .run(),
+        { retryTransportErrors: false }
+      );
     }
   }
 
   async getMagicLink(tokenHash: Sha256Hex): Promise<MagicLinkRecord | null> {
     let rawRow: unknown;
     try {
-      rawRow = await prepareD1Statement(
-        this.db,
-        `SELECT token_hash, email, invite_token, next_path, expires_at, used_at
-           FROM magic_links
-           WHERE token_hash = ?`
-      )
-        .bind(tokenHash)
-        .first<unknown>();
+      rawRow = await withTransientD1Retry(() =>
+        prepareD1Statement(
+          this.db,
+          `SELECT token_hash, email, invite_token, next_path, expires_at, used_at
+             FROM magic_links
+             WHERE token_hash = ?`
+        )
+          .bind(tokenHash)
+          .first<unknown>()
+      );
     } catch (error) {
       if (!isMissingMagicLinkNextPathColumnError(error)) {
         throw error;
       }
-      rawRow = await prepareD1Statement(
-        this.db,
-        `SELECT token_hash, email, invite_token, expires_at, used_at
-           FROM magic_links
-           WHERE token_hash = ?`
-      )
-        .bind(tokenHash)
-        .first<unknown>();
+      rawRow = await withTransientD1Retry(() =>
+        prepareD1Statement(
+          this.db,
+          `SELECT token_hash, email, invite_token, expires_at, used_at
+             FROM magic_links
+             WHERE token_hash = ?`
+        )
+          .bind(tokenHash)
+          .first<unknown>()
+      );
     }
     return rawRow !== null ? mapMagicLinkRow(parseDbMagicLinkRow(rawRow)) : null;
   }
 
   async countRecentMagicLinks(email: string, sinceIso: string): Promise<number> {
     const normalized = email.trim().toLowerCase();
-    const rawRow = await prepareD1Statement(
-      this.db,
-      `SELECT COUNT(*) AS count
-         FROM magic_links
-         WHERE email = ? AND expires_at > ?`
-    )
-      .bind(normalized, sinceIso)
-      .first<unknown>();
+    const rawRow = await withTransientD1Retry(() =>
+      prepareD1Statement(
+        this.db,
+        `SELECT COUNT(*) AS count
+           FROM magic_links
+           WHERE email = ? AND expires_at > ?`
+      )
+        .bind(normalized, sinceIso)
+        .first<unknown>()
+    );
     const row = rawRow !== null ? parseDbCountRow(rawRow) : null;
     return row?.count ?? 0;
   }
@@ -311,76 +356,92 @@ export class D1AccessAndTalkStore implements AccessControlStore, TalkCommentStor
     // Single atomic UPDATE prevents replay races across concurrent verification requests.
     let rawRow: unknown;
     try {
-      rawRow = await prepareD1Statement(
-        this.db,
-        `UPDATE magic_links
-           SET used_at = ?
-           WHERE token_hash = ?
-             AND used_at IS NULL
-             AND expires_at > ?
-           RETURNING token_hash, email, invite_token, next_path, expires_at, used_at`
-      )
-        .bind(nowIso, tokenHash, nowIso)
-        .first<unknown>();
+      rawRow = await withTransientD1Retry(
+        () =>
+          prepareD1Statement(
+            this.db,
+            `UPDATE magic_links
+               SET used_at = ?
+               WHERE token_hash = ?
+                 AND used_at IS NULL
+                 AND expires_at > ?
+               RETURNING token_hash, email, invite_token, next_path, expires_at, used_at`
+          )
+            .bind(nowIso, tokenHash, nowIso)
+            .first<unknown>(),
+        { retryTransportErrors: false }
+      );
     } catch (error) {
       if (!isMissingMagicLinkNextPathColumnError(error)) {
         throw error;
       }
-      rawRow = await prepareD1Statement(
-        this.db,
-        `UPDATE magic_links
-           SET used_at = ?
-           WHERE token_hash = ?
-             AND used_at IS NULL
-             AND expires_at > ?
-           RETURNING token_hash, email, invite_token, expires_at, used_at`
-      )
-        .bind(nowIso, tokenHash, nowIso)
-        .first<unknown>();
+      rawRow = await withTransientD1Retry(
+        () =>
+          prepareD1Statement(
+            this.db,
+            `UPDATE magic_links
+               SET used_at = ?
+               WHERE token_hash = ?
+                 AND used_at IS NULL
+                 AND expires_at > ?
+               RETURNING token_hash, email, invite_token, expires_at, used_at`
+          )
+            .bind(nowIso, tokenHash, nowIso)
+            .first<unknown>(),
+        { retryTransportErrors: false }
+      );
     }
     return rawRow !== null ? mapMagicLinkRow(parseDbMagicLinkRow(rawRow)) : null;
   }
 
   async findActiveAgentTokenByHash(tokenHash: Sha256Hex): Promise<AgentTokenRecord | null> {
-    const rawRow = await prepareD1Statement(
-      this.db,
-      `SELECT token_id, token_hash, label, scope, created_by, created_at, revoked_at
-         FROM agent_tokens
-         WHERE token_hash = ? AND revoked_at IS NULL`
-    )
-      .bind(tokenHash)
-      .first<unknown>();
+    const rawRow = await withTransientD1Retry(() =>
+      prepareD1Statement(
+        this.db,
+        `SELECT token_id, token_hash, label, scope, created_by, created_at, revoked_at
+           FROM agent_tokens
+           WHERE token_hash = ? AND revoked_at IS NULL`
+      )
+        .bind(tokenHash)
+        .first<unknown>()
+    );
     return rawRow !== null ? mapAgentTokenRow(parseDbAgentTokenRow(rawRow)) : null;
   }
 
   async listAgentTokens(): Promise<readonly AgentTokenRecord[]> {
-    const res = await prepareD1Statement(
-      this.db,
-      `SELECT token_id, token_hash, label, scope, created_by, created_at, revoked_at
-         FROM agent_tokens
-         ORDER BY created_at DESC`
-    ).all<unknown>();
+    const res = await withTransientD1Retry(() =>
+      prepareD1Statement(
+        this.db,
+        `SELECT token_id, token_hash, label, scope, created_by, created_at, revoked_at
+           FROM agent_tokens
+           ORDER BY created_at DESC`
+      ).all<unknown>()
+    );
     return res.results.map((rawRow) => mapAgentTokenRow(parseDbAgentTokenRow(rawRow)));
   }
 
   async createAgentToken(record: AgentTokenRecord): Promise<AgentTokenRecord> {
-    const rawRow = await prepareD1Statement(
-      this.db,
-      `INSERT INTO agent_tokens (
-           token_id, token_hash, label, scope, created_by, created_at, revoked_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?)
-         RETURNING token_id, token_hash, label, scope, created_by, created_at, revoked_at`
-    )
-      .bind(
-        record.token_id,
-        record.token_hash,
-        record.label,
-        record.scope,
-        record.created_by,
-        record.created_at,
-        record.revoked_at
-      )
-      .first<unknown>();
+    const rawRow = await withTransientD1Retry(
+      () =>
+        prepareD1Statement(
+          this.db,
+          `INSERT INTO agent_tokens (
+               token_id, token_hash, label, scope, created_by, created_at, revoked_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?)
+             RETURNING token_id, token_hash, label, scope, created_by, created_at, revoked_at`
+        )
+          .bind(
+            record.token_id,
+            record.token_hash,
+            record.label,
+            record.scope,
+            record.created_by,
+            record.created_at,
+            record.revoked_at
+          )
+          .first<unknown>(),
+      { retryTransportErrors: false }
+    );
 
     if (rawRow === null) {
       throw new Error(`Failed to create agent token '${record.token_id}'.`);
@@ -389,12 +450,14 @@ export class D1AccessAndTalkStore implements AccessControlStore, TalkCommentStor
   }
 
   async revokeAgentToken(tokenId: string, atIso: string): Promise<boolean> {
-    const res = await prepareD1Statement(
-      this.db,
-      'UPDATE agent_tokens SET revoked_at = ? WHERE token_id = ? AND revoked_at IS NULL'
-    )
-      .bind(atIso, tokenId)
-      .run();
+    const res = await withTransientD1Retry(() =>
+      prepareD1Statement(
+        this.db,
+        'UPDATE agent_tokens SET revoked_at = ? WHERE token_id = ? AND revoked_at IS NULL'
+      )
+        .bind(atIso, tokenId)
+        .run()
+    );
     return (res.meta.changes ?? 0) > 0;
   }
 }

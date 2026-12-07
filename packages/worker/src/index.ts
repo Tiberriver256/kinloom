@@ -502,6 +502,7 @@ export function createCloudflareWorker(
   const { enabledBuiltinPluginIds, customServerPluginIds } = classifyWorkerServerPlugins(plugins);
   const isolateRecentErrors = new RecentErrorRingBuffer(options.recentErrorsCapacity);
   const runtimeConfigPersistedOriginByDb = new WeakMap<D1Database, string | null>();
+  const runtimeConfigInFlightByDb = new WeakMap<D1Database, Promise<void>>();
   let d1Bootstrapped = false;
 
   function isPluginAccessOrActivationPath(pathname: string): boolean {
@@ -546,7 +547,7 @@ export function createCloudflareWorker(
     clock: Clock,
     requestUrl?: string
   ): Promise<void> {
-    if (options.skipRuntimeConfigPersistence) {
+    if (options.skipRuntimeConfigPersistence || !env.DB) {
       return;
     }
     const observedOrigin =
@@ -559,18 +560,38 @@ export function createCloudflareWorker(
         return;
       }
     }
-    let effectiveOrigin = observedOrigin;
-    if (!effectiveOrigin) {
-      const existing = await loadSiteRuntimeConfig(env.DB);
-      effectiveOrigin = extractCanonicalHttpsOrigin(existing?.workerOptions.siteOrigin);
+    const pending = runtimeConfigInFlightByDb.get(env.DB);
+    if (pending) {
+      await pending;
+      if (runtimeConfigPersistedOriginByDb.has(env.DB)) {
+        const savedOrigin = runtimeConfigPersistedOriginByDb.get(env.DB) ?? null;
+        if (!observedOrigin || savedOrigin === observedOrigin) {
+          return;
+        }
+      }
     }
-    const saved = await persistSiteRuntimeConfig(env.DB, {
-      siteConfig: options.siteConfig,
-      workerOptions: buildPersistedWorkerOptions(env, effectiveOrigin),
-      updatedAt: clock.now().toISOString(),
-    });
-    if (saved) {
-      runtimeConfigPersistedOriginByDb.set(env.DB, effectiveOrigin);
+    const writePromise = (async () => {
+      let effectiveOrigin = observedOrigin;
+      if (!effectiveOrigin) {
+        const existing = await loadSiteRuntimeConfig(env.DB);
+        effectiveOrigin = extractCanonicalHttpsOrigin(existing?.workerOptions.siteOrigin);
+      }
+      const saved = await persistSiteRuntimeConfig(env.DB, {
+        siteConfig: options.siteConfig,
+        workerOptions: buildPersistedWorkerOptions(env, effectiveOrigin),
+        updatedAt: clock.now().toISOString(),
+      });
+      if (saved) {
+        runtimeConfigPersistedOriginByDb.set(env.DB, effectiveOrigin);
+      }
+    })();
+    runtimeConfigInFlightByDb.set(env.DB, writePromise);
+    try {
+      await writePromise;
+    } finally {
+      if (runtimeConfigInFlightByDb.get(env.DB) === writePromise) {
+        runtimeConfigInFlightByDb.delete(env.DB);
+      }
     }
   }
 

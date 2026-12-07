@@ -440,6 +440,14 @@ export interface MiniflarePluginHarness {
   readonly ttsCalls: RecordedTtsCall[];
   readonly observabilityLogs: WorkersObservabilityLogRecord[];
   readonly securityEvents: SecurityTelemetryLogRecord[];
+  readonly serverErrors: Array<{
+    readonly method: string;
+    readonly route: string;
+    readonly status: number;
+    readonly errorCode: string;
+    readonly message: string;
+    readonly stack?: string | undefined;
+  }>;
   getIsolateGeneration(): number;
   rotateIsolate(): void;
   flushWaitUntil(): Promise<void>;
@@ -581,6 +589,7 @@ export async function startMiniflarePluginHarness(
   const ttsCalls: RecordedTtsCall[] = [];
   const observabilityLogs: WorkersObservabilityLogRecord[] = [];
   const securityEvents: SecurityTelemetryLogRecord[] = [];
+  const serverErrors: MiniflarePluginHarness['serverErrors'] = [];
 
   const mockTtsFetch: typeof fetch = async (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
@@ -614,27 +623,57 @@ export async function startMiniflarePluginHarness(
       headers: { 'content-type': 'application/json' },
     });
 
-  const buildWorkerIsolate = (): ExportedHandler<KinloomWorkerEnv> =>
-    createCloudflareWorker({
+  const buildWorkerIsolate = (): ExportedHandler<KinloomWorkerEnv> => {
+    const baseObservabilityPlugin = createWorkersObservabilityPlugin({
+      clock,
+      sink: (record) => {
+        observabilityLogs.push(record);
+      },
+      securityTelemetry: {
+        enabled: true,
+        sink: (record) => {
+          securityEvents.push(record);
+        },
+      },
+      ...(options.includeWebAnalytics !== false
+        ? { webAnalytics: { enabled: true, token: MINIFLARE_E2E_WEB_ANALYTICS_TOKEN } }
+        : {}),
+    });
+    const baseOnError = baseObservabilityPlugin.onError;
+    const observabilityPlugin = {
+      ...baseObservabilityPlugin,
+      onError(event: Parameters<NonNullable<typeof baseOnError>>[0]) {
+        if (event.status >= 500) {
+          const err = event.error;
+          const causeText =
+            err instanceof Error && 'cause' in err && err.cause !== undefined
+              ? ` | cause: ${err.cause instanceof Error ? err.cause.message : String(err.cause)}`
+              : '';
+          const message = `${err instanceof Error ? err.message : String(err)}${causeText}`;
+          const stack = err instanceof Error ? err.stack : undefined;
+          serverErrors.push({
+            method: event.telemetry.method,
+            route: event.telemetry.route,
+            status: event.status,
+            errorCode: event.errorCode,
+            message,
+            stack,
+          });
+          if (event.errorCode === 'INTERNAL_ERROR') {
+            console.error(
+              `[miniflare-e2e-5xx] ${event.telemetry.method} ${event.telemetry.route} -> ${event.status} ${event.errorCode}: ${message}${stack ? `\n${stack}` : ''}`
+            );
+          }
+        }
+        return baseOnError?.(event);
+      },
+    };
+    return createCloudflareWorker({
       siteConfig,
       clock,
       pronunciationFetch: mockTtsFetch,
       plugins: [
-        createWorkersObservabilityPlugin({
-          clock,
-          sink: (record) => {
-            observabilityLogs.push(record);
-          },
-          securityTelemetry: {
-            enabled: true,
-            sink: (record) => {
-              securityEvents.push(record);
-            },
-          },
-          ...(options.includeWebAnalytics !== false
-            ? { webAnalytics: { enabled: true, token: MINIFLARE_E2E_WEB_ANALYTICS_TOKEN } }
-            : {}),
-        }),
+        observabilityPlugin,
         createPageVisitStatsPlugin(),
         createOpenFinancePlugin({
           config: {
@@ -656,6 +695,7 @@ export async function startMiniflarePluginHarness(
           : []),
       ],
     });
+  };
 
   let isolateGeneration = 1;
   let activeWorker = buildWorkerIsolate();
@@ -798,6 +838,7 @@ export async function startMiniflarePluginHarness(
     ttsCalls,
     observabilityLogs,
     securityEvents,
+    serverErrors,
     getIsolateGeneration: () => isolateGeneration,
     rotateIsolate(): void {
       isolateGeneration += 1;

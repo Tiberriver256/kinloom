@@ -438,4 +438,56 @@ describe('Cloudflare Worker behavioral lifecycle (talk, admin D1 store, and stat
       })
     ).not.toThrow();
   });
+
+  it('deduplicates concurrent cold-isolate site_runtime_config writes into a single D1 upsert', async () => {
+    const mf = new Miniflare({
+      modules: true,
+      script: 'export default { fetch() { return new Response("ok"); } };',
+      d1Databases: { DB: 'kinloom-behav-runtime-dedup-db' },
+      r2Buckets: { MEDIA_BUCKET: 'kinloom-behav-runtime-dedup-bucket' },
+    });
+
+    try {
+      const realDb = (await mf.getD1Database('DB')) as unknown as D1Database;
+      const bucket = (await mf.getR2Bucket('MEDIA_BUCKET')) as unknown as R2Bucket;
+      const runtimeConfigSql = readFileSync(
+        resolve(THIS_DIR, '../migrations/0010_site_update_runtime.sql'),
+        'utf8'
+      );
+      await applySqlScript(realDb, INITIAL_MIGRATION_SQL);
+      await applySqlScript(realDb, runtimeConfigSql);
+
+      let runtimeConfigWriteCount = 0;
+      const countedDb: D1Database = {
+        prepare(sql: string) {
+          if (sql.includes('INSERT INTO site_runtime_config')) {
+            runtimeConfigWriteCount += 1;
+          }
+          return realDb.prepare(sql);
+        },
+        batch: (stmts) => realDb.batch(stmts),
+        exec: (sql) => realDb.exec(sql),
+      };
+
+      const siteConfig = createSyntheticSiteConfig();
+      const clock = new FixedClock(new Date('2026-11-26T12:00:00.000Z'));
+      const worker = createCloudflareWorker({ siteConfig, clock });
+      const env: KinloomWorkerEnv = {
+        DB: countedDb,
+        MEDIA_BUCKET: bucket,
+        SESSION_SECRET: CONTRACT_SESSION_SECRET,
+        ARCHIVE_MODE: 'public',
+      };
+
+      const responses = await Promise.all(
+        Array.from({ length: 8 }, () => worker.fetch(new Request(`${CONTRACT_TEST_ORIGIN}/api/health`), env))
+      );
+      for (const res of responses) {
+        expect(res.status).toBe(200);
+      }
+      expect(runtimeConfigWriteCount).toBe(1);
+    } finally {
+      await mf.dispose();
+    }
+  }, 20_000);
 });

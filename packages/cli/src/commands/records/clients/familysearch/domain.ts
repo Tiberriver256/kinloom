@@ -6062,6 +6062,11 @@ export function normalizeRecordResponse(
     currentYear,
   });
 
+  const imageNumberNote =
+    imageArk && filmMetadata.image_number && filmMetadata.digital_film_number
+      ? `image_number (${filmMetadata.image_number}) may be waypoint-local on multi-item reels rather than a reel-global DGS frame index; use \`kinloom familysearch download ${imageArk} [--offset N]\` for exact frame targeting.`
+      : undefined;
+
   return {
     ok: true,
     ark,
@@ -6084,6 +6089,7 @@ export function normalizeRecordResponse(
     fhl_film_number: filmMetadata.fhl_film_number,
     digital_film_number: filmMetadata.digital_film_number,
     image_number: filmMetadata.image_number,
+    ...(imageNumberNote ? { image_number_note: imageNumberNote } : {}),
     privacy_warning: privacyWarning,
     image_ark: imageArk,
     image_url: imageUrl,

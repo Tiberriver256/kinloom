@@ -1,9 +1,13 @@
 import { asRevisionId } from '@kinloom/core';
 import { describe, expect, it } from 'vitest';
+import type { D1Database, D1PreparedStatement } from '../../types.js';
+import { D1AccessAndTalkStore } from './accessAndTalkStore.js';
 import {
   buildCommittedRevisionRecord,
   chunkJsonArrayWithRanges,
+  extractErrorMessages,
   isSqliteConstraintError,
+  isTransientD1Error,
   isTransientSqliteBusyError,
   resolveSlugForOp,
   withTransientD1Retry,
@@ -106,5 +110,81 @@ describe('d1 sqlHelpers seam', () => {
     expect(rev.parent_revision_id).toBe(6);
     expect(rev.entity_id).toBe('plc_1');
     expect(rev.summary).toBe('Correct coordinates');
+  });
+
+  it('extracts nested cause codes, classifies transient D1/transport errors, and gates transport retries for non-idempotent writes', async () => {
+    const socketErr = Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' });
+    const fetchErr = new TypeError('fetch failed', { cause: socketErr });
+    expect(extractErrorMessages(fetchErr)).toEqual(['fetch failed', 'other side closed', 'UND_ERR_SOCKET']);
+    expect(isTransientD1Error(fetchErr)).toBe(true);
+    expect(isTransientD1Error(fetchErr, { includeTransportErrors: false })).toBe(false);
+    expect(isTransientD1Error(new Error('D1_ERROR: Network connection lost.'))).toBe(true);
+    expect(isTransientD1Error(new Error('D1_ERROR: Cannot resolve overloaded D1 database'))).toBe(true);
+    expect(isTransientD1Error(new Error('SQLITE_CONSTRAINT: UNIQUE constraint failed'))).toBe(false);
+
+    let transportAttempts = 0;
+    const recoveredTransport = await withTransientD1Retry(
+      async () => {
+        transportAttempts += 1;
+        if (transportAttempts === 1) {
+          throw fetchErr;
+        }
+        return 'recovered';
+      },
+      { maxAttempts: 3, baseDelayMs: 1 }
+    );
+    expect(recoveredTransport).toBe('recovered');
+    expect(transportAttempts).toBe(2);
+
+    let nonIdempotentAttempts = 0;
+    await expect(
+      withTransientD1Retry(
+        async () => {
+          nonIdempotentAttempts += 1;
+          throw fetchErr;
+        },
+        { maxAttempts: 3, baseDelayMs: 1, retryTransportErrors: false }
+      )
+    ).rejects.toThrow(/fetch failed/);
+    expect(nonIdempotentAttempts).toBe(1);
+  });
+
+  it('recovers D1AccessAndTalkStore.getUser across transient SQLITE_BUSY and socket resets', async () => {
+    let calls = 0;
+    const makeStmt = (): D1PreparedStatement => ({
+      bind: () => makeStmt(),
+      first: async <T = unknown>() => {
+        calls += 1;
+        if (calls === 1) {
+          throw new Error('D1_ERROR: SQLITE_BUSY: database is locked');
+        }
+        if (calls === 2) {
+          throw new TypeError('fetch failed', {
+            cause: Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' }),
+          });
+        }
+        return {
+          email: 'steward@example.org',
+          display_name: 'Archive Steward',
+          role: 'admin',
+          added_by: 'bootstrap',
+          added_at: '2026-11-27T12:00:00.000Z',
+          last_login_at: null,
+        } as T;
+      },
+      all: async () => ({ success: true, results: [], meta: {} }),
+      run: async () => ({ success: true, results: [], meta: { changes: 0 } }),
+    });
+    const fakeDb: D1Database = {
+      prepare: () => makeStmt(),
+      batch: async () => [],
+      exec: async () => ({ count: 0, duration: 0 }),
+    };
+
+    const store = new D1AccessAndTalkStore(fakeDb);
+    const user = await store.getUser('steward@example.org');
+    expect(calls).toBe(3);
+    expect(user?.email).toBe('steward@example.org');
+    expect(user?.role).toBe('admin');
   });
 });

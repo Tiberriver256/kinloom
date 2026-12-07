@@ -484,6 +484,7 @@ export interface FsRecordResult {
   readonly fhl_film_number: string | null;
   readonly digital_film_number: string | null;
   readonly image_number: string | null;
+  readonly image_number_note?: string;
   readonly privacy_warning: string | null;
   readonly image_ark: string | null;
   readonly image_url: string | null;

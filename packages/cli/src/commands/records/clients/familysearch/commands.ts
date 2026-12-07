@@ -2696,6 +2696,9 @@ function formatRecordLines(result: FsRecordResult): string[] {
   if (filmParts.length > 0) {
     lines.push(`Film: ${filmParts.join(' | ')}`);
   }
+  if (result.image_number_note) {
+    lines.push(`Image note: ${result.image_number_note}`);
+  }
   if (result.citation) lines.push(`Citation: ${result.citation}`);
   if (result.persons.length > 0) {
     lines.push(`Persons: ${result.persons.map((p) => p.name).join('; ')}`);
@@ -2755,7 +2758,7 @@ export async function runRecordSubcommand(
             'Supported targets:',
             '  Bare short record IDs returned by search --scope records (for example, ABCD-123 or ABCD-1234; normalized to ark:/61903/1:1:<ID>), full persona/record ARKs (ark:/61903/1:1:... or ark:/61903/1:2:...), or FamilySearch ARK URLs.',
             'JSON output shapes (--json):',
-            '  Single target (1 arg): { ok: true, ark, record_ark, title, collection_id, collection_title, event_type, event_date, event_place, citation, principal, queried_person, persons: [{ id, ark, name, role, gender, age, birth_date, facts, indexed_fields }], relationships, relationship_facts, record_fields, dgs_number, film_number, fhl_film_number, digital_film_number, image_number, privacy_warning, image_ark, image_url, url, transport }',
+            '  Single target (1 arg): { ok: true, ark, record_ark, title, collection_id, collection_title, event_type, event_date, event_place, citation, principal, queried_person, persons: [{ id, ark, name, role, gender, age, birth_date, facts, indexed_fields }], relationships, relationship_facts, record_fields, dgs_number, film_number, fhl_film_number, digital_film_number, image_number, image_number_note?, privacy_warning, image_ark, image_url, url, transport }',
             '  Batch mode (2..50 args): { ok, batch: true, requested, succeeded, failed, results: [{ target, ok: true, result } | { target, ok: false, error_code, message }] }',
           ],
         })

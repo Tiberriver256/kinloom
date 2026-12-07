@@ -23392,3 +23392,170 @@ describe('Between-Wave Pass #32: catalog online_urls note extraction and record 
     expect(fhlOnlyRecord.dgs_number).toBeNull();
   });
 });
+
+describe('Between-Wave Pass #33: waypoint-local record.image_number poka-yoke guidance', () => {
+  it('emits image_number_note when record exposes image_ark, image_number, and dgs_number, and omits it when any of the three is absent', () => {
+    const withAllThree = normalizeRecordResponse(
+      {
+        persons: [{ id: 'p_1', principal: true, names: [{ nameForms: [{ fullText: 'Sidney Jones' }] }] }],
+        sourceDescriptions: [
+          {
+            id: 'sd_rec',
+            resourceType: 'http://gedcomx.org/Record',
+            fields: [
+              { type: 'FS_DIGITAL_FILM_NBR', values: [{ text: '004123456' }] },
+              { type: 'FS_IMAGE_NBR', values: [{ text: '00042' }] },
+            ],
+          },
+          {
+            id: 'sd_img',
+            resourceType: 'http://gedcomx.org/DigitalArtifact',
+            about: 'https://www.familysearch.org/ark:/61903/3:1:33SQ-G123-456',
+          },
+        ],
+      },
+      'ark:/61903/1:1:SYNTH-3301',
+      'https://www.familysearch.org/ark:/61903/1:1:SYNTH-3301',
+      'browser',
+      2026
+    );
+    expect(withAllThree.dgs_number).toBe('004123456');
+    expect(withAllThree.digital_film_number).toBe('004123456');
+    expect(withAllThree.image_number).toBe('42');
+    expect(withAllThree.image_ark).toBe('ark:/61903/3:1:33SQ-G123-456');
+    expect(withAllThree.image_number_note).toBe(
+      'image_number (42) may be waypoint-local on multi-item reels rather than a reel-global DGS frame index; use `kinloom familysearch download ark:/61903/3:1:33SQ-G123-456 [--offset N]` for exact frame targeting.'
+    );
+
+    const missingImageArk = normalizeRecordResponse(
+      {
+        persons: [{ id: 'p_1', principal: true, names: [{ nameForms: [{ fullText: 'Zhang Wei' }] }] }],
+        sourceDescriptions: [
+          {
+            id: 'sd_rec',
+            resourceType: 'http://gedcomx.org/Record',
+            fields: [
+              { type: 'FS_DIGITAL_FILM_NBR', values: [{ text: '004123456' }] },
+              { type: 'FS_IMAGE_NBR', values: [{ text: '00042' }] },
+            ],
+          },
+        ],
+      },
+      'ark:/61903/1:1:SYNTH-3302',
+      'https://www.familysearch.org/ark:/61903/1:1:SYNTH-3302',
+      'browser',
+      2026
+    );
+    expect(missingImageArk.image_ark).toBeNull();
+    expect(missingImageArk.image_number_note).toBeUndefined();
+
+    const missingImageNumber = normalizeRecordResponse(
+      {
+        persons: [{ id: 'p_1', principal: true, names: [{ nameForms: [{ fullText: 'Alex Garcia' }] }] }],
+        sourceDescriptions: [
+          {
+            id: 'sd_rec',
+            resourceType: 'http://gedcomx.org/Record',
+            fields: [{ type: 'FS_DIGITAL_FILM_NBR', values: [{ text: '004123456' }] }],
+          },
+          {
+            id: 'sd_img',
+            resourceType: 'http://gedcomx.org/DigitalArtifact',
+            about: 'https://www.familysearch.org/ark:/61903/3:1:33SQ-G123-456',
+          },
+        ],
+      },
+      'ark:/61903/1:1:SYNTH-3303',
+      'https://www.familysearch.org/ark:/61903/1:1:SYNTH-3303',
+      'browser',
+      2026
+    );
+    expect(missingImageNumber.image_number).toBeNull();
+    expect(missingImageNumber.image_number_note).toBeUndefined();
+
+    const missingDgsNumber = normalizeRecordResponse(
+      {
+        persons: [{ id: 'p_1', principal: true, names: [{ nameForms: [{ fullText: 'Sidney Jones' }] }] }],
+        sourceDescriptions: [
+          {
+            id: 'sd_rec',
+            resourceType: 'http://gedcomx.org/Record',
+            fields: [{ type: 'FS_IMAGE_NBR', values: [{ text: '00042' }] }],
+          },
+          {
+            id: 'sd_img',
+            resourceType: 'http://gedcomx.org/DigitalArtifact',
+            about: 'https://www.familysearch.org/ark:/61903/3:1:33SQ-G123-456',
+          },
+        ],
+      },
+      'ark:/61903/1:1:SYNTH-3304',
+      'https://www.familysearch.org/ark:/61903/1:1:SYNTH-3304',
+      'browser',
+      2026
+    );
+    expect(missingDgsNumber.dgs_number).toBeNull();
+    expect(missingDgsNumber.image_number_note).toBeUndefined();
+  });
+
+  it('surfaces image_number_note in record CLI plain-text and JSON output, --help, and FAMILYSEARCH_GUIDE', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kinloom-fs-pass33-'));
+    try {
+      const recordPayload = {
+        persons: [{ id: 'p_1', principal: true, names: [{ nameForms: [{ fullText: 'Sidney Jones' }] }] }],
+        sourceDescriptions: [
+          {
+            id: 'sd_rec',
+            resourceType: 'http://gedcomx.org/Record',
+            titles: [{ value: 'Synthetic County Births, 1890' }],
+            fields: [
+              { type: 'FS_DIGITAL_FILM_NBR', values: [{ text: '004123456' }] },
+              { type: 'FS_IMAGE_NBR', values: [{ text: '00042' }] },
+            ],
+          },
+          {
+            id: 'sd_img',
+            resourceType: 'http://gedcomx.org/DigitalArtifact',
+            about: 'https://www.familysearch.org/ark:/61903/3:1:33SQ-G123-456',
+          },
+        ],
+      };
+
+      const env = {
+        KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+        KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'fs_synth_pass33_token',
+      };
+      const fetchHandler = () =>
+        new Response(JSON.stringify(recordPayload), {
+          status: 200,
+          headers: { 'content-type': 'application/x-gedcomx-v1+json' },
+        });
+
+      const textCap = makeTestContext({ env, fetchHandler });
+      const textOutcome = await runFamilySearchCommand(['record', 'ark:/61903/1:1:SYNTH-3305'], textCap.ctx);
+      expect(textOutcome.exitCode, textCap.stderr.join('\n')).toBe(0);
+      expect(textCap.stdout.join('\n')).toContain('Image note: image_number (42) may be waypoint-local');
+
+      const jsonCap = makeTestContext({ env, fetchHandler });
+      const jsonOutcome = await runFamilySearchCommand(
+        ['record', 'ark:/61903/1:1:SYNTH-3305', '--json'],
+        jsonCap.ctx
+      );
+      expect(jsonOutcome.exitCode, jsonCap.stderr.join('\n')).toBe(0);
+      const parsedJson = JSON.parse(jsonCap.stdout.join('\n')) as ReturnType<typeof normalizeRecordResponse>;
+      expect(parsedJson.image_number).toBe('42');
+      expect(parsedJson.dgs_number).toBe('004123456');
+      expect(parsedJson.image_ark).toBe('ark:/61903/3:1:33SQ-G123-456');
+      expect(parsedJson.image_number_note).toContain('waypoint-local');
+      expect(parsedJson.image_number_note).toContain('download ark:/61903/3:1:33SQ-G123-456 [--offset N]');
+
+      const helpCap = makeTestContext({ env });
+      const helpOutcome = await runFamilySearchCommand(['record', '--help'], helpCap.ctx);
+      expect(helpOutcome.exitCode).toBe(0);
+      expect(helpCap.stdout.join('\n')).toContain('image_number_note?');
+      expect(FAMILYSEARCH_GUIDE.body).toContain('image_number_note');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});

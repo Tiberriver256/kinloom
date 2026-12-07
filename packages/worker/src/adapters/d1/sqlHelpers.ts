@@ -144,13 +144,21 @@ export function rowToEntityPayload(row: StoredEntityRow | StoredKinshipRow): Ent
 
 export function extractErrorMessages(error: unknown): string[] {
   const parts: string[] = [];
-  if (error instanceof Error) {
-    parts.push(error.message);
-    if ('cause' in error && error.cause !== undefined) {
-      parts.push(error.cause instanceof Error ? error.cause.message : String(error.cause));
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  for (let depth = 0; depth < 6 && current !== undefined && !seen.has(current); depth += 1) {
+    seen.add(current);
+    if (current instanceof Error) {
+      parts.push(current.message);
+      const code = Reflect.get(current, 'code');
+      if (typeof code === 'string' && code.length > 0) {
+        parts.push(code);
+      }
+      current = 'cause' in current ? current.cause : undefined;
+    } else {
+      parts.push(String(current));
+      break;
     }
-  } else {
-    parts.push(String(error));
   }
   return parts;
 }
@@ -194,31 +202,65 @@ export function isMissingChangesetSchemaError(error: unknown): boolean {
   });
 }
 
+const TRANSIENT_SQLITE_LOCK_TOKENS: readonly string[] = [
+  'SQLITE_BUSY',
+  'SQLITE_LOCKED',
+  'DATABASE IS LOCKED',
+  'DATABASE TABLE IS LOCKED',
+];
+
+const TRANSIENT_D1_TRANSPORT_TOKENS: readonly string[] = [
+  'NETWORK CONNECTION LOST',
+  'CANNOT RESOLVE OVERLOADED',
+  'STORAGE OPERATION TIMED OUT',
+  'DURABLE OBJECT RESET',
+  'RESET BECAUSE ITS CODE WAS UPDATED',
+  'OTHER SIDE CLOSED',
+  'UND_ERR_SOCKET',
+  'ECONNRESET',
+  'SOCKET HANG UP',
+  'EPIPE',
+];
+
 export function isTransientSqliteBusyError(error: unknown): boolean {
   return extractErrorMessages(error).some((msg) => {
     const upper = msg.toUpperCase();
-    return (
-      upper.includes('SQLITE_BUSY') ||
-      upper.includes('SQLITE_LOCKED') ||
-      upper.includes('DATABASE IS LOCKED') ||
-      upper.includes('DATABASE TABLE IS LOCKED')
-    );
+    return TRANSIENT_SQLITE_LOCK_TOKENS.some((token) => upper.includes(token));
+  });
+}
+
+export function isTransientD1Error(
+  error: unknown,
+  options?: { readonly includeTransportErrors?: boolean }
+): boolean {
+  const includeTransport = options?.includeTransportErrors !== false;
+  return extractErrorMessages(error).some((msg) => {
+    const upper = msg.toUpperCase();
+    if (TRANSIENT_SQLITE_LOCK_TOKENS.some((token) => upper.includes(token))) {
+      return true;
+    }
+    return includeTransport && TRANSIENT_D1_TRANSPORT_TOKENS.some((token) => upper.includes(token));
   });
 }
 
 export async function withTransientD1Retry<T>(
   operation: () => Promise<T>,
-  options?: { readonly maxAttempts?: number; readonly baseDelayMs?: number }
+  options?: {
+    readonly maxAttempts?: number;
+    readonly baseDelayMs?: number;
+    readonly retryTransportErrors?: boolean;
+  }
 ): Promise<T> {
-  const maxAttempts = Math.max(1, options?.maxAttempts ?? 4);
-  const baseDelayMs = Math.max(1, options?.baseDelayMs ?? 8);
+  const maxAttempts = Math.max(1, options?.maxAttempts ?? 5);
+  const baseDelayMs = Math.max(1, options?.baseDelayMs ?? 15);
+  const includeTransportErrors = options?.retryTransportErrors !== false;
   let lastError: unknown;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
       return await operation();
     } catch (error) {
       lastError = error;
-      if (attempt >= maxAttempts || !isTransientSqliteBusyError(error)) {
+      if (attempt >= maxAttempts || !isTransientD1Error(error, { includeTransportErrors })) {
         throw error;
       }
       const backoffMs = baseDelayMs * 2 ** (attempt - 1);
