@@ -386,3 +386,104 @@ test('Mobile 360px/390px Dark Mode & Desktop 1280px: zero title truncation, Trun
     expect(desktopTopbar.navToYearGap ?? 0).toBeGreaterThanOrEqual(24);
   }
 });
+
+test('mobile touch tap opens footnote popover on first tap without flicker, switches cleanly, and dismisses on re-tap or outside tap', async ({
+  browser,
+  baseURL,
+}) => {
+  const context = await browser.newContext({
+    ...(baseURL ? { baseURL } : {}),
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  const page = await context.newPage();
+
+  try {
+    await page.goto('/person/abraham-lincoln-1809', { waitUntil: 'networkidle' });
+
+    const footnotes = page.locator('button[data-citation-source-id]');
+    const firstFootnote = footnotes.first();
+    const secondFootnote = footnotes.nth(1);
+    await firstFootnote.scrollIntoViewIfNeeded();
+
+    // Record exact event + DOM mutation timeline around Tap #1 to ensure no pre-click hover/focus dialog mount
+    await page.evaluate(() => {
+      const target = document.querySelector('button[data-citation-source-id]');
+      const log: Array<{ ev: string; dialogCount: number }> = [];
+      (window as unknown as { __tapTimeline?: typeof log }).__tapTimeline = log;
+      if (target) {
+        for (const ev of ['pointerdown', 'mouseenter', 'focus', 'click', 'mouseleave']) {
+          target.addEventListener(
+            ev,
+            () => {
+              log.push({
+                ev,
+                dialogCount: document.querySelectorAll('dialog[aria-label^="Source citation"]').length,
+              });
+            },
+            true
+          );
+        }
+      }
+      const observer = new MutationObserver((mutations) => {
+        for (const mutation of mutations) {
+          for (const node of mutation.addedNodes) {
+            if (node instanceof HTMLElement && node.tagName === 'DIALOG') {
+              log.push({ ev: 'DIALOG_ADDED', dialogCount: 1 });
+            }
+          }
+          for (const node of mutation.removedNodes) {
+            if (node instanceof HTMLElement && node.tagName === 'DIALOG') {
+              log.push({ ev: 'DIALOG_REMOVED', dialogCount: 0 });
+            }
+          }
+        }
+      });
+      observer.observe(document.body, { childList: true });
+    });
+
+    // Tap #1 opens footnote [1] and keeps it visible well past synthetic mouseleave/150ms close delay
+    await firstFootnote.tap();
+    await page.waitForTimeout(300);
+
+    const dialog = page.locator('dialog[aria-label^="Source citation"]');
+    await expect(dialog).toHaveCount(1);
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toHaveAttribute('aria-label', 'Source citation 1');
+    await expect(firstFootnote).toHaveAttribute('aria-expanded', 'true');
+
+    const timeline = await page.evaluate(
+      () =>
+        (window as unknown as { __tapTimeline?: Array<{ ev: string; dialogCount: number }> }).__tapTimeline ??
+        []
+    );
+    const clickIdx = timeline.findIndex((entry) => entry.ev === 'click');
+    const addedIdx = timeline.findIndex((entry) => entry.ev === 'DIALOG_ADDED');
+    expect(clickIdx).toBeGreaterThanOrEqual(0);
+    expect(addedIdx).toBeGreaterThan(clickIdx);
+    expect(timeline.some((entry) => entry.ev === 'DIALOG_REMOVED')).toBe(false);
+
+    // Tapping a second footnote switches cleanly on its first tap
+    await secondFootnote.tap();
+    await page.waitForTimeout(300);
+    await expect(dialog).toHaveCount(1);
+    await expect(dialog).toHaveAttribute('aria-label', 'Source citation 2');
+
+    // Tapping the open footnote again closes it cleanly
+    await secondFootnote.tap();
+    await page.waitForTimeout(250);
+    await expect(dialog).toHaveCount(0);
+    await expect(secondFootnote).toHaveAttribute('aria-expanded', 'false');
+
+    // Re-opening footnote [1] and tapping outside dismisses it cleanly
+    await firstFootnote.tap();
+    await page.waitForTimeout(250);
+    await expect(dialog).toHaveAttribute('aria-label', 'Source citation 1');
+    await page.touchscreen.tap(24, 180);
+    await page.waitForTimeout(250);
+    await expect(dialog).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
+});

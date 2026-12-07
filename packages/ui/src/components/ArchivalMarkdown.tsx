@@ -50,6 +50,74 @@ export interface ArchivalMarkdownProps {
 const EMPTY_READABLE_IDS: ReadonlySet<string> = new Set();
 const EMPTY_SOURCE_IDS: readonly string[] = [];
 
+function renderMarkdownBlock(
+  block: MarkdownBlock,
+  blockKey: string,
+  citationCtx: InlineCitationRenderContext | undefined,
+  entityCtx: InlineEntityRenderContext | undefined
+): React.ReactNode {
+  switch (block.kind) {
+    case 'heading':
+      return block.level === 3 ? (
+        <h4 className={cx(markdownStyles, 'archival-md-heading')}>
+          {renderInlineMarkdownNodes(block.text, blockKey, citationCtx)}
+        </h4>
+      ) : (
+        <h5 className={cx(markdownStyles, 'archival-md-subheading')}>
+          {renderInlineMarkdownNodes(block.text, blockKey, citationCtx)}
+        </h5>
+      );
+    case 'blockquote':
+      return (
+        <blockquote className={cx(markdownStyles, 'archival-md-quote')}>
+          {renderInlineMarkdownNodes(block.text, blockKey, citationCtx, entityCtx, new Set())}
+        </blockquote>
+      );
+    case 'list':
+      return block.ordered ? (
+        <ol className={cx(markdownStyles, 'archival-md-list')}>
+          {block.items.map((item, itemIdx) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: markdown list items have no stable ID beyond block+index
+            <li key={`${blockKey}-li-${itemIdx}`}>
+              {renderInlineMarkdownNodes(
+                item,
+                `${blockKey}-li-${itemIdx}`,
+                citationCtx,
+                entityCtx,
+                new Set()
+              )}
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <ul className={cx(markdownStyles, 'archival-md-list')}>
+          {block.items.map((item, itemIdx) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: markdown list items have no stable ID beyond block+index
+            <li key={`${blockKey}-li-${itemIdx}`}>
+              {renderInlineMarkdownNodes(
+                item,
+                `${blockKey}-li-${itemIdx}`,
+                citationCtx,
+                entityCtx,
+                new Set()
+              )}
+            </li>
+          ))}
+        </ul>
+      );
+    case 'paragraph':
+      return (
+        <p className={cx(markdownStyles, 'archival-md-p')}>
+          {renderInlineMarkdownNodes(block.text, blockKey, citationCtx, entityCtx, new Set())}
+        </p>
+      );
+    default: {
+      const _exhaustive: never = block;
+      return _exhaustive;
+    }
+  }
+}
+
 export const ArchivalMarkdown: React.FC<ArchivalMarkdownProps> = ({
   markdown,
   className,
@@ -103,6 +171,9 @@ export const ArchivalMarkdown: React.FC<ArchivalMarkdownProps> = ({
     clearCloseTimer,
     closePopover,
     scheduleClose,
+    handleTriggerTouchInteraction,
+    handleTriggerPointerDown,
+    handleTriggerPointerCancel,
     handleTriggerHover,
     handleTriggerLeave,
     handleTriggerFocus,
@@ -128,6 +199,9 @@ export const ArchivalMarkdown: React.FC<ArchivalMarkdownProps> = ({
       highlightedSourceId,
       popoverId,
       onHoverSourceId: setHoveredSourceId,
+      onTriggerTouchInteraction: handleTriggerTouchInteraction,
+      onTriggerPointerDown: handleTriggerPointerDown,
+      onTriggerPointerCancel: handleTriggerPointerCancel,
       onTriggerHover: handleTriggerHover,
       onTriggerLeave: handleTriggerLeave,
       onTriggerFocus: handleTriggerFocus,
@@ -144,6 +218,9 @@ export const ArchivalMarkdown: React.FC<ArchivalMarkdownProps> = ({
     activePopover?.occurrenceKey,
     highlightedSourceId,
     popoverId,
+    handleTriggerTouchInteraction,
+    handleTriggerPointerDown,
+    handleTriggerPointerCancel,
     handleTriggerHover,
     handleTriggerLeave,
     handleTriggerFocus,
@@ -209,69 +286,6 @@ export const ArchivalMarkdown: React.FC<ArchivalMarkdownProps> = ({
     return null;
   }
 
-  const renderBlockContent = (block: MarkdownBlock, blockKey: string): React.ReactNode => {
-    switch (block.kind) {
-      case 'heading':
-        return block.level === 3 ? (
-          <h4 className={cx(markdownStyles, 'archival-md-heading')}>
-            {renderInlineMarkdownNodes(block.text, blockKey, citationCtx)}
-          </h4>
-        ) : (
-          <h5 className={cx(markdownStyles, 'archival-md-subheading')}>
-            {renderInlineMarkdownNodes(block.text, blockKey, citationCtx)}
-          </h5>
-        );
-      case 'blockquote':
-        return (
-          <blockquote className={cx(markdownStyles, 'archival-md-quote')}>
-            {renderInlineMarkdownNodes(block.text, blockKey, citationCtx, entityCtx, new Set())}
-          </blockquote>
-        );
-      case 'list':
-        return block.ordered ? (
-          <ol className={cx(markdownStyles, 'archival-md-list')}>
-            {block.items.map((item, itemIdx) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: markdown list items have no stable ID beyond block+index
-              <li key={`${blockKey}-li-${itemIdx}`}>
-                {renderInlineMarkdownNodes(
-                  item,
-                  `${blockKey}-li-${itemIdx}`,
-                  citationCtx,
-                  entityCtx,
-                  new Set()
-                )}
-              </li>
-            ))}
-          </ol>
-        ) : (
-          <ul className={cx(markdownStyles, 'archival-md-list')}>
-            {block.items.map((item, itemIdx) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: markdown list items have no stable ID beyond block+index
-              <li key={`${blockKey}-li-${itemIdx}`}>
-                {renderInlineMarkdownNodes(
-                  item,
-                  `${blockKey}-li-${itemIdx}`,
-                  citationCtx,
-                  entityCtx,
-                  new Set()
-                )}
-              </li>
-            ))}
-          </ul>
-        );
-      case 'paragraph':
-        return (
-          <p className={cx(markdownStyles, 'archival-md-p')}>
-            {renderInlineMarkdownNodes(block.text, blockKey, citationCtx, entityCtx, new Set())}
-          </p>
-        );
-      default: {
-        const _exhaustive: never = block;
-        return _exhaustive;
-      }
-    }
-  };
-
   const handleOpenMarginaliaScan = onOpenMedia
     ? (item: FolioMarginaliaCitation): void => {
         const media = resolveCitationMedia(item.sourceId, null, mediaItems, subjectPersonId, events);
@@ -286,7 +300,7 @@ export const ArchivalMarkdown: React.FC<ArchivalMarkdownProps> = ({
   return (
     <div className={cx(markdownStyles, className ? `archival-markdown ${className}` : 'archival-markdown')}>
       {keyedBlocks.map(({ block, key: blockKey }, idx) => {
-        const content = renderBlockContent(block, blockKey);
+        const content = renderMarkdownBlock(block, blockKey, citationCtx, entityCtx);
         if (!partitionedMarginalia) {
           return <div key={blockKey}>{content}</div>;
         }

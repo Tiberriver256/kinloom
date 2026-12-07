@@ -368,6 +368,156 @@ describe('ArchivalMarkdown inline footnote citations and CitationPopover', () =>
     expect(formatNarrativeDateSpan('~1851/1926')).toBe('c. 1851 — 1926');
     expect(formatNarrativeDateSpan('1851-03')).toBe('Mar 1851');
   });
+
+  it('opens footnote on first touch tap without pre-click hover/focus flicker, switches cleanly, and dismisses on re-tap or outside pointerdown', () => {
+    vi.useFakeTimers();
+    const sourcesById = new Map(TEST_SOURCES.map((s) => [s.id, s]));
+    const { container, unmount } = renderIntoDom(
+      <ArchivalMarkdown
+        markdown="Enumerated in 1880[^src_demo_census_1880] and married in Cedar County.[^src_demo_marriage_1872]"
+        sourcesById={sourcesById}
+        mediaItems={TEST_MEDIA}
+        subjectPersonId="p_harriet"
+      />
+    );
+
+    const [firstBtn, secondBtn] = [
+      ...container.querySelectorAll<HTMLButtonElement>('.archival-footnote-ref'),
+    ];
+    const fn1 = must(firstBtn, 'first footnote button');
+    const fn2 = must(secondBtn, 'second footnote button');
+
+    // Touch tap #1: touchstart -> synthetic mouseover/focus must NOT mount popover before click
+    act(() => {
+      fn1.dispatchEvent(new Event('touchstart', { bubbles: true }));
+      fn1.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      fn1.focus();
+    });
+    expect(document.body.querySelector('.citation-popover')).toBeNull();
+    expect(fn1.getAttribute('aria-expanded')).toBe('false');
+
+    // Click pins popover on Tap #1 and survives synthetic mouseout + 300ms
+    act(() => {
+      fn1.click();
+      fn1.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
+      vi.advanceTimersByTime(300);
+    });
+    const firstPopover = document.body.querySelector<HTMLElement>('.citation-popover');
+    expect(firstPopover?.getAttribute('aria-label')).toBe('Source citation 1');
+    expect(fn1.getAttribute('aria-expanded')).toBe('true');
+
+    // Tapping footnote #2 switches cleanly on its first tap
+    act(() => {
+      fn2.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      fn2.dispatchEvent(new Event('touchstart', { bubbles: true }));
+      fn2.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      fn2.focus();
+    });
+    expect(document.body.querySelector('.citation-popover')).toBeNull();
+
+    act(() => {
+      fn2.click();
+      fn2.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
+      vi.advanceTimersByTime(300);
+    });
+    expect(document.body.querySelector<HTMLElement>('.citation-popover')?.getAttribute('aria-label')).toBe(
+      'Source citation 2'
+    );
+
+    // Re-tapping open footnote #2 closes it and clears active/highlight styling
+    act(() => {
+      fn2.dispatchEvent(new Event('touchstart', { bubbles: true }));
+      fn2.click();
+      vi.advanceTimersByTime(200);
+    });
+    expect(document.body.querySelector('.citation-popover')).toBeNull();
+    expect(fn2.className).not.toContain('is-active');
+    expect(fn2.className).not.toContain('is-marginalia-highlighted');
+
+    // Re-open footnote #1, then dismiss via outside pointerdown
+    act(() => {
+      fn1.click();
+    });
+    expect(document.body.querySelector<HTMLElement>('.citation-popover')?.getAttribute('aria-label')).toBe(
+      'Source citation 1'
+    );
+    act(() => {
+      document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    });
+    expect(document.body.querySelector('.citation-popover')).toBeNull();
+
+    unmount();
+  });
+
+  it('ignores synthetic hover on coarse/no-hover viewports while keeping click-to-pin and keyboard Tab focus working', () => {
+    vi.useFakeTimers();
+    const origMatchMedia = window.matchMedia;
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: (query: string) => ({
+        matches: query === '(hover: none)' || query === '(pointer: coarse)',
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      }),
+    });
+
+    try {
+      const sourcesById = new Map(TEST_SOURCES.map((s) => [s.id, s]));
+      const { container, unmount } = renderIntoDom(
+        <ArchivalMarkdown
+          markdown="Married in Cedar County.[^src_demo_marriage_1872]"
+          sourcesById={sourcesById}
+        />
+      );
+      const btn = must(
+        container.querySelector<HTMLButtonElement>('.archival-footnote-ref') ?? undefined,
+        'footnote button'
+      );
+
+      // Synthetic mouseover without prior touchstart is still ignored on coarse/no-hover devices
+      act(() => {
+        btn.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      });
+      expect(document.body.querySelector('.citation-popover')).toBeNull();
+
+      // First click opens and stays open after synthetic mouseout
+      act(() => {
+        btn.click();
+        btn.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
+        vi.advanceTimersByTime(300);
+      });
+      expect(document.body.querySelector<HTMLElement>('.citation-popover')?.getAttribute('aria-label')).toBe(
+        'Source citation 1'
+      );
+
+      // Escape dismisses; keyboard focus without pointerdown still opens preview
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      });
+      expect(document.body.querySelector('.citation-popover')).toBeNull();
+
+      act(() => {
+        btn.focus();
+      });
+      expect(document.body.querySelector<HTMLElement>('.citation-popover')?.getAttribute('aria-label')).toBe(
+        'Source citation 1'
+      );
+
+      unmount();
+    } finally {
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: origMatchMedia,
+      });
+    }
+  });
 });
 
 describe('PersonPage synced footnote Sources (N), lightbox, and SourceInspectorDrawer integration', () => {

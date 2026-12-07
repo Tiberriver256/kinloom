@@ -1,5 +1,6 @@
 import type React from 'react';
 import { useCallback, useSyncExternalStore } from 'react';
+import { supportsFinePointerHover } from '../browser/pointerModality.js';
 import { cx } from '../lib/cx.js';
 import type { FolioMarginaliaCitation, FolioMarginaliaItem } from '../lib/marginaliaModel.js';
 import marginaliaStyles from '../styles/FolioMarginalia.module.css';
@@ -149,10 +150,14 @@ export const FolioMarginaliaRail: React.FC<FolioMarginaliaRailProps> = ({
                   `folio-marginalia-item${isHighlighted ? ' is-highlighted' : ''}`
                 )}
                 onMouseEnter={() => {
-                  onHoverSourceId?.(item.sourceId);
+                  if (supportsFinePointerHover()) {
+                    onHoverSourceId?.(item.sourceId);
+                  }
                 }}
                 onMouseLeave={() => {
-                  onHoverSourceId?.(null);
+                  if (supportsFinePointerHover()) {
+                    onHoverSourceId?.(null);
+                  }
                 }}
               >
                 <div className={cx(marginaliaStyles, 'folio-marginalia-head')}>

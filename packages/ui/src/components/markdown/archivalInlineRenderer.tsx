@@ -1,6 +1,7 @@
 import type { ArchiveEvent, MediaItem, SourceRecord } from '@kinloom/core';
 import { formatPublicCitation, resolveCitationMedia } from '@kinloom/core';
 import type React from 'react';
+import { isNonMousePointerType } from '../../browser/pointerModality.js';
 import { cx } from '../../lib/cx.js';
 import markdownStyles from '../ArchivalMarkdown.module.css';
 import { resolveAssetUrl } from '../atoms/formatters.js';
@@ -30,9 +31,12 @@ export interface InlineCitationRenderContext {
   highlightedSourceId?: string | null | undefined;
   popoverId: string;
   onHoverSourceId?: ((sourceId: string | null) => void) | undefined;
-  onTriggerHover: (payload: InlineCitationPayload, anchorEl: HTMLButtonElement) => void;
-  onTriggerLeave: (occurrenceKey: string) => void;
-  onTriggerFocus: (payload: InlineCitationPayload, anchorEl: HTMLButtonElement) => void;
+  onTriggerTouchInteraction: () => void;
+  onTriggerPointerDown: (pointerType?: string) => void;
+  onTriggerPointerCancel: () => void;
+  onTriggerHover: (payload: InlineCitationPayload, anchorEl: HTMLButtonElement) => boolean;
+  onTriggerLeave: (occurrenceKey: string) => boolean;
+  onTriggerFocus: (payload: InlineCitationPayload, anchorEl: HTMLButtonElement) => boolean;
   onTriggerBlur: (event: React.FocusEvent<HTMLButtonElement>) => void;
   onTriggerClick: (payload: InlineCitationPayload, anchorEl: HTMLButtonElement) => void;
 }
@@ -186,17 +190,34 @@ export function renderInlineMarkdownNodes(
               aria-expanded={isActive}
               aria-controls={isActive ? citationCtx.popoverId : undefined}
               aria-haspopup="dialog"
+              onPointerEnter={(e) => {
+                if (isNonMousePointerType(e.pointerType)) {
+                  citationCtx.onTriggerTouchInteraction();
+                }
+              }}
+              onPointerDown={(e) => {
+                citationCtx.onTriggerPointerDown(e.pointerType);
+              }}
+              onPointerCancel={() => {
+                citationCtx.onTriggerPointerCancel();
+              }}
+              onTouchStart={() => {
+                citationCtx.onTriggerTouchInteraction();
+              }}
               onMouseEnter={(e) => {
-                citationCtx.onHoverSourceId?.(sourceId);
-                citationCtx.onTriggerHover(payload, e.currentTarget);
+                if (citationCtx.onTriggerHover(payload, e.currentTarget)) {
+                  citationCtx.onHoverSourceId?.(sourceId);
+                }
               }}
               onMouseLeave={() => {
-                citationCtx.onHoverSourceId?.(null);
-                citationCtx.onTriggerLeave(key);
+                if (citationCtx.onTriggerLeave(key)) {
+                  citationCtx.onHoverSourceId?.(null);
+                }
               }}
               onFocus={(e) => {
-                citationCtx.onHoverSourceId?.(sourceId);
-                citationCtx.onTriggerFocus(payload, e.currentTarget);
+                if (citationCtx.onTriggerFocus(payload, e.currentTarget)) {
+                  citationCtx.onHoverSourceId?.(sourceId);
+                }
               }}
               onBlur={(e) => {
                 citationCtx.onHoverSourceId?.(null);
@@ -204,7 +225,7 @@ export function renderInlineMarkdownNodes(
               }}
               onClick={(e) => {
                 e.stopPropagation();
-                citationCtx.onHoverSourceId?.(sourceId);
+                citationCtx.onHoverSourceId?.(null);
                 citationCtx.onTriggerClick(payload, e.currentTarget);
               }}
             >

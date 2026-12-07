@@ -1518,4 +1518,57 @@ describe('Live-lexicon partial-update merge regression (PersonPage + EntityEditD
 
     unmount();
   });
+
+  it('suppresses InlineEntityMention synthetic hover and focus popovers during touch while keeping desktop hover and pointerdown outside dismiss', () => {
+    vi.useFakeTimers();
+    try {
+      const bundle = buildTestBundle();
+      const thomas = bundle.people.find((p) => p.id === 'per_thomas');
+      expect(thomas).toBeDefined();
+      if (!thomas) {
+        return;
+      }
+
+      const { container, unmount } = renderIntoDom(
+        <MemoryRouter>
+          <ArchivalMarkdown
+            markdown="Remembering [[person:per_thomas|Thomas Mercer]] in town."
+            peopleById={new Map([[thomas.id, thomas]])}
+          />
+        </MemoryRouter>
+      );
+
+      const mentionLink = container.querySelector<HTMLAnchorElement>('a.inline-entity-link');
+      expect(mentionLink).not.toBeNull();
+      if (!mentionLink) {
+        unmount();
+        return;
+      }
+
+      // Mobile touch tap: touchstart -> synthetic mouseover/focus must NOT mount entity popover before click
+      act(() => {
+        mentionLink.dispatchEvent(new Event('touchstart', { bubbles: true }));
+        mentionLink.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+        mentionLink.focus();
+      });
+      expect(document.body.querySelector('.entity-popover')).toBeNull();
+
+      // Advance past touch window -> desktop mouse hover still opens popover and outside pointerdown closes it
+      act(() => {
+        vi.advanceTimersByTime(800);
+        mentionLink.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      });
+      expect(document.body.querySelector('.entity-popover')?.getAttribute('aria-label')).toBe(
+        'Thomas Mercer preview'
+      );
+      act(() => {
+        document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      });
+      expect(document.body.querySelector('.entity-popover')).toBeNull();
+
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

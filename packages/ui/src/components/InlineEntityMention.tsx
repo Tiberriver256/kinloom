@@ -4,6 +4,13 @@ import type React from 'react';
 import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useInRouterContext } from 'react-router-dom';
+import {
+  isNonMousePointerType,
+  isWithinPointerWindow,
+  RECENT_POINTER_DOWN_WINDOW_MS,
+  RECENT_TOUCH_WINDOW_MS,
+  supportsFinePointerHover,
+} from '../browser/pointerModality.js';
 import { useOptionalArchiveData } from '../context/ArchiveDataContext.js';
 import { cx } from '../lib/cx.js';
 import markdownStyles from './ArchivalMarkdown.module.css';
@@ -110,6 +117,8 @@ function useEntityMentionPopover(
   popoverRef: React.RefObject<HTMLDialogElement | null>
 ) {
   const closeTimerRef = useRef<number | null>(null);
+  const lastTouchAtRef = useRef<number>(0);
+  const lastPointerDownAtRef = useRef<number>(0);
   const [openMode, setOpenMode] = useState<'closed' | 'hover' | 'focus'>('closed');
   const [coords, setCoords] = useState<PopoverCoordinates>({
     top: 0,
@@ -119,6 +128,11 @@ function useEntityMentionPopover(
   });
 
   const isOpen = openMode !== 'closed';
+  const canUseHoverPreview = useCallback(
+    () =>
+      supportsFinePointerHover() && !isWithinPointerWindow(lastTouchAtRef.current, RECENT_TOUCH_WINDOW_MS),
+    []
+  );
 
   const clearCloseTimer = useCallback(() => {
     if (closeTimerRef.current !== null) {
@@ -183,7 +197,7 @@ function useEntityMentionPopover(
     }
   });
 
-  const handleOutsidePointerDown = useEffectEvent((event: MouseEvent): void => {
+  const handleOutsidePointerDown = useEffectEvent((event: Event): void => {
     const target = event.target;
     if (!(target instanceof Node)) {
       return;
@@ -205,36 +219,78 @@ function useEntityMentionPopover(
     const onKeyDown = (event: KeyboardEvent): void => {
       handleEscapeKeyDown(event);
     };
-    const onOutsidePointerDown = (event: MouseEvent): void => {
+    const onOutsidePointerDown = (event: Event): void => {
       handleOutsidePointerDown(event);
     };
     const onViewportChange = (): void => {
       handleViewportChange();
     };
     window.addEventListener('keydown', onKeyDown);
+    document.addEventListener('pointerdown', onOutsidePointerDown);
     document.addEventListener('mousedown', onOutsidePointerDown);
     window.addEventListener('scroll', onViewportChange, { capture: true, passive: true });
     window.addEventListener('resize', onViewportChange, { passive: true });
     return (): void => {
       window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('pointerdown', onOutsidePointerDown);
       document.removeEventListener('mousedown', onOutsidePointerDown);
       window.removeEventListener('scroll', onViewportChange, true);
       window.removeEventListener('resize', onViewportChange);
     };
   }, [isOpen]);
 
+  const handleTouchInteraction = useCallback(() => {
+    lastTouchAtRef.current = Date.now();
+  }, []);
+
+  const handlePointerDown = useCallback((event: React.PointerEvent<HTMLElement>) => {
+    const now = Date.now();
+    lastPointerDownAtRef.current = now;
+    if (isNonMousePointerType(event.pointerType)) {
+      lastTouchAtRef.current = now;
+    }
+  }, []);
+
+  const handlePointerEnter = useCallback((event: React.PointerEvent<HTMLElement>) => {
+    if (isNonMousePointerType(event.pointerType)) {
+      lastTouchAtRef.current = Date.now();
+    }
+  }, []);
+
+  const handlePointerCancel = useCallback(() => {
+    lastPointerDownAtRef.current = 0;
+  }, []);
+
   const handleMouseEnter = useCallback(() => {
+    if (!canUseHoverPreview()) {
+      return;
+    }
     clearCloseTimer();
     setOpenMode('hover');
-  }, [clearCloseTimer]);
+  }, [canUseHoverPreview, clearCloseTimer]);
+
+  const handleMouseLeave = useCallback(() => {
+    if (!canUseHoverPreview()) {
+      return;
+    }
+    scheduleClose();
+  }, [canUseHoverPreview, scheduleClose]);
 
   const handleFocus = useCallback(() => {
+    const now = Date.now();
+    if (
+      isWithinPointerWindow(lastTouchAtRef.current, RECENT_TOUCH_WINDOW_MS, now) ||
+      isWithinPointerWindow(lastPointerDownAtRef.current, RECENT_POINTER_DOWN_WINDOW_MS, now)
+    ) {
+      return;
+    }
     clearCloseTimer();
     setOpenMode('focus');
   }, [clearCloseTimer]);
 
   const handleBlur = useCallback(
     (event: React.FocusEvent<HTMLElement>) => {
+      lastPointerDownAtRef.current = 0;
       const related = event.relatedTarget;
       const staysInside =
         related instanceof Node &&
@@ -246,14 +302,24 @@ function useEntityMentionPopover(
     [anchorRef, popoverRef]
   );
 
+  const handleAnchorClick = useCallback(() => {
+    lastPointerDownAtRef.current = 0;
+    closePopover();
+  }, [closePopover]);
+
   return {
     isOpen,
     coords,
     closePopover,
+    handleTouchInteraction,
+    handlePointerDown,
+    handlePointerEnter,
+    handlePointerCancel,
     handleMouseEnter,
-    handleMouseLeave: scheduleClose,
+    handleMouseLeave,
     handleFocus,
     handleBlur,
+    handleAnchorClick,
   };
 }
 
@@ -263,6 +329,10 @@ const RouterAwareLink: React.FC<{
   anchorRef?: React.RefObject<HTMLAnchorElement | null>;
   className: string;
   ariaDescribedBy?: string | undefined;
+  onPointerEnter?: (event: React.PointerEvent<HTMLElement>) => void;
+  onPointerDown?: (event: React.PointerEvent<HTMLElement>) => void;
+  onPointerCancel?: () => void;
+  onTouchStart?: () => void;
   onMouseEnter?: () => void;
   onMouseLeave?: () => void;
   onFocus?: () => void;
@@ -275,6 +345,10 @@ const RouterAwareLink: React.FC<{
   anchorRef,
   className,
   ariaDescribedBy,
+  onPointerEnter,
+  onPointerDown,
+  onPointerCancel,
+  onTouchStart,
   onMouseEnter,
   onMouseLeave,
   onFocus,
@@ -286,6 +360,10 @@ const RouterAwareLink: React.FC<{
     ref: anchorRef,
     className,
     'aria-describedby': ariaDescribedBy,
+    onPointerEnter,
+    onPointerDown,
+    onPointerCancel,
+    onTouchStart,
     onMouseEnter,
     onMouseLeave,
     onFocus,
@@ -425,11 +503,15 @@ export const InlineEntityMention: React.FC<InlineEntityMentionProps> = (props) =
         anchorRef={anchorRef}
         className={`inline-entity-link is-${kind}${popover.isOpen ? ' is-active' : ''}`}
         ariaDescribedBy={popover.isOpen ? popoverId : undefined}
+        onPointerEnter={popover.handlePointerEnter}
+        onPointerDown={popover.handlePointerDown}
+        onPointerCancel={popover.handlePointerCancel}
+        onTouchStart={popover.handleTouchInteraction}
         onMouseEnter={popover.handleMouseEnter}
         onMouseLeave={popover.handleMouseLeave}
         onFocus={popover.handleFocus}
         onBlur={popover.handleBlur}
-        onClick={popover.closePopover}
+        onClick={popover.handleAnchorClick}
       >
         {displayText}
       </RouterAwareLink>
