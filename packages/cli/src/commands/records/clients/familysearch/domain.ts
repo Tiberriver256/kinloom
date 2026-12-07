@@ -6217,6 +6217,9 @@ export function normalizeRecordResponse(
   });
 
   const principal: FsRecordPerson | null = principalIdx !== -1 ? (persons[principalIdx] ?? null) : null;
+  const principalName: string | null = isResolvedPersonName(principal?.name)
+    ? scrubNullableSsnText(principal.name)
+    : null;
 
   const primaryDescAbout = primaryDesc ? readNonEmptyString(primaryDesc['about']) : null;
   const primaryDescTargetId = primaryDescAbout?.startsWith('#') ? primaryDescAbout.slice(1) : null;
@@ -6290,6 +6293,7 @@ export function normalizeRecordResponse(
     event_date: primaryEvent.event_date,
     event_place: primaryEvent.event_place,
     citation: scrubNullableSsnText(citation),
+    principal_name: principalName,
     principal,
     queried_person: queriedPerson,
     persons,
@@ -6923,6 +6927,20 @@ function buildCatalogSearchWarnings(params: FsCatalogParams, returnedCount: numb
   return warnings;
 }
 
+function buildCatalogTruncationHint(
+  mode: 'catalog' | 'wiki',
+  shown: number,
+  total: number
+): string | undefined {
+  if (total <= shown) {
+    return undefined;
+  }
+  if (mode === 'wiki') {
+    return `Showing ${shown} of ${total} wiki matches; pass --limit <n>, --offset <n>, or a more specific --query <term> to narrow results.`;
+  }
+  return `Showing ${shown} of ${total} catalog matches; pass --limit <n>, --offset <n>, or --title <term> to narrow results.`;
+}
+
 function parseCatalogOnlineFlag(value: unknown): boolean | null {
   if (typeof value === 'boolean') {
     return value;
@@ -7513,6 +7531,7 @@ export function normalizeCatalogResponse(
       };
     });
 
+    const wikiHint = buildCatalogTruncationHint('wiki', items.length, total);
     return {
       ok: true,
       mode: 'wiki',
@@ -7523,6 +7542,7 @@ export function normalizeCatalogResponse(
       total_is_corpus_estimate: false,
       items,
       warnings: [],
+      ...(wikiHint ? { hint: wikiHint } : {}),
       web_url: buildCatalogWebUrl(env, params),
       transport,
     };
@@ -7611,6 +7631,7 @@ export function normalizeCatalogResponse(
     const totalIsCorpusEstimate =
       !hadZeroScoreNoise && rawTotalHits !== null && hasQuery && rawTotalHits >= 2_000_000;
 
+    const catalogHint = buildCatalogTruncationHint('catalog', pagedItems.length, total);
     return {
       ok: true,
       mode: 'catalog',
@@ -7621,6 +7642,7 @@ export function normalizeCatalogResponse(
       total_is_corpus_estimate: totalIsCorpusEstimate,
       items: pagedItems,
       warnings: buildCatalogSearchWarnings(params, pagedItems.length),
+      ...(catalogHint ? { hint: catalogHint } : {}),
       web_url: buildCatalogWebUrl(env, params),
       transport,
     };
@@ -7681,6 +7703,7 @@ export function normalizeCatalogResponse(
       : filteredFallback.length;
   const pagedFallback = filteredFallback.slice(0, params.limit);
 
+  const fallbackHint = buildCatalogTruncationHint('catalog', pagedFallback.length, total);
   return {
     ok: true,
     mode: 'catalog',
@@ -7691,6 +7714,7 @@ export function normalizeCatalogResponse(
     total_is_corpus_estimate: false,
     items: pagedFallback,
     warnings: buildCatalogSearchWarnings(params, pagedFallback.length),
+    ...(fallbackHint ? { hint: fallbackHint } : {}),
     web_url: buildCatalogWebUrl(env, params),
     transport,
   };

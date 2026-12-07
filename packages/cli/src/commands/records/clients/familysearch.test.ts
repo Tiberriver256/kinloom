@@ -24938,3 +24938,284 @@ describe('Between-Wave Pass #39: download resolved path and familysearch --versi
     expect(rootHelpCap.stdout.join('\n')).toContain('--version');
   });
 });
+
+describe('Between-Wave Pass #40: search flag hints, catalog truncation hint, and record principal_name', () => {
+  it('keeps search --given/--given-name consistent and emits targeted year-range typo hints', async () => {
+    const authEnv = { KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'fs-tok-pass40-search' };
+    const seenUrls: string[] = [];
+    const fetchHandler = async (url: string): Promise<Response> => {
+      seenUrls.push(url);
+      return new Response(JSON.stringify({ results: 0, entries: [] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+
+    const helpCap = makeTestContext({ env: authEnv });
+    expect((await runFamilySearchCommand(['search', '--help'], helpCap.ctx)).exitCode).toBe(0);
+    const searchHelp = helpCap.stdout.join('\n');
+    expect(searchHelp).toContain('--given, --given-name <NAME>');
+    expect(searchHelp).toContain('--given-name is an alias');
+    expect(searchHelp).toContain('[--given|--given-name NAME]');
+
+    const givenCap = makeTestContext({ env: authEnv, fetchHandler });
+    const givenRes = await runFamilySearchCommand(
+      ['search', '--scope', 'records', '--given', 'Jane', '--surname', 'Doe', '--json'],
+      givenCap.ctx
+    );
+    expect(givenRes.exitCode, givenCap.stderr.join('\n')).toBe(0);
+
+    const aliasCap = makeTestContext({ env: authEnv, fetchHandler });
+    const aliasRes = await runFamilySearchCommand(
+      ['search', '--scope', 'records', '--given-name', 'Jane', '--surname', 'Doe', '--json'],
+      aliasCap.ctx
+    );
+    expect(aliasRes.exitCode, aliasCap.stderr.join('\n')).toBe(0);
+    expect(seenUrls).toHaveLength(2);
+    expect(seenUrls[1]).toBe(seenUrls[0]);
+
+    const typoCases: readonly {
+      readonly flag: string;
+      readonly value: string;
+      readonly expectedDidYouMean: string;
+      readonly expectedHint: string;
+    }[] = [
+      {
+        flag: '--birth-year-range',
+        value: '1880-1890',
+        expectedDidYouMean: 'Did you mean --birth-year <YYYY-YYYY>?',
+        expectedHint: 'Use --birth-year <YYYY-YYYY> instead of --birth-year-range.',
+      },
+      {
+        flag: '--death-year-range',
+        value: '1930-1940',
+        expectedDidYouMean: 'Did you mean --death-year <YYYY-YYYY>?',
+        expectedHint: 'Use --death-year <YYYY-YYYY> instead of --death-year-range.',
+      },
+      {
+        flag: '--marriage-year-range',
+        value: '1900-1910',
+        expectedDidYouMean: 'Did you mean --event-type Marriage --event-year <YYYY-YYYY>?',
+        expectedHint: 'Use --event-type Marriage --event-year <YYYY-YYYY> instead of --marriage-year-range.',
+      },
+      {
+        flag: '--collection-id',
+        value: '1234567',
+        expectedDidYouMean: 'Did you mean --collection?',
+        expectedHint: 'Use --collection instead of --collection-id.',
+      },
+    ];
+
+    for (const tc of typoCases) {
+      const cap = makeTestContext({ env: authEnv });
+      const res = await runFamilySearchCommand(
+        ['search', '--surname', 'Doe', tc.flag, tc.value, '--json'],
+        cap.ctx
+      );
+      expect(res.exitCode).toBe(2);
+      const payload = JSON.parse(cap.stdout.join('\n')) as {
+        ok: boolean;
+        error_code: string;
+        message: string;
+        hint: string;
+      };
+      expect(payload.ok).toBe(false);
+      expect(payload.error_code).toBe('INVALID_ARGUMENT');
+      expect(payload.message).toContain(tc.expectedDidYouMean);
+      expect(payload.hint).toBe(tc.expectedHint);
+    }
+
+    const emptyCap = makeTestContext({ env: authEnv });
+    const emptyRes = await runFamilySearchCommand(['search', '--json'], emptyCap.ctx);
+    expect(emptyRes.exitCode).toBe(2);
+    expect((JSON.parse(emptyCap.stdout.join('\n')) as { message: string }).message).toContain(
+      '--given (--given-name)'
+    );
+  });
+
+  it('emits additive catalog truncation hint in JSON and text only when total exceeds returned items', async () => {
+    const buildCatalogHit = (index: number) => ({
+      metadataHit: {
+        score: 100 - index,
+        metadata: {
+          identifier: { value: `koha:${900000 + index}` },
+          title: `Example County Records Vol ${index + 1}`,
+          place: 'Example County, Example State',
+        },
+      },
+    });
+
+    const truncatedFetch = async (): Promise<Response> =>
+      new Response(
+        JSON.stringify({
+          totalHits: 100,
+          searchHits: Array.from({ length: 10 }, (_, idx) => buildCatalogHit(idx)),
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+
+    const truncJsonCap = makeTestContext({ env: {}, fetchHandler: truncatedFetch });
+    const truncJsonRes = await runFamilySearchCommand(
+      ['catalog', '--place', 'Example County', '--limit', '10', '--json'],
+      truncJsonCap.ctx
+    );
+    expect(truncJsonRes.exitCode, truncJsonCap.stderr.join('\n')).toBe(0);
+    const truncPayload = JSON.parse(truncJsonCap.stdout.join('\n')) as {
+      ok: boolean;
+      total: number;
+      returned: number;
+      items: readonly unknown[];
+      hint?: string;
+    };
+    expect(truncPayload.ok).toBe(true);
+    expect(truncPayload.total).toBe(100);
+    expect(truncPayload.returned).toBe(10);
+    expect(truncPayload.items).toHaveLength(10);
+    expect(truncPayload.hint).toBe(
+      'Showing 10 of 100 catalog matches; pass --limit <n>, --offset <n>, or --title <term> to narrow results.'
+    );
+
+    const truncTextCap = makeTestContext({ env: {}, fetchHandler: truncatedFetch });
+    const truncTextRes = await runFamilySearchCommand(
+      ['catalog', '--place', 'Example County', '--limit', '10'],
+      truncTextCap.ctx
+    );
+    expect(truncTextRes.exitCode, truncTextCap.stderr.join('\n')).toBe(0);
+    expect(truncTextCap.stdout.join('\n')).toContain(
+      'Hint: Showing 10 of 100 catalog matches; pass --limit <n>, --offset <n>, or --title <term> to narrow results.'
+    );
+
+    const completeFetch = async (): Promise<Response> =>
+      new Response(
+        JSON.stringify({
+          totalHits: 2,
+          searchHits: [buildCatalogHit(0), buildCatalogHit(1)],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+
+    const completeCap = makeTestContext({ env: {}, fetchHandler: completeFetch });
+    const completeRes = await runFamilySearchCommand(
+      ['catalog', '--place', 'Example County', '--limit', '10', '--json'],
+      completeCap.ctx
+    );
+    expect(completeRes.exitCode, completeCap.stderr.join('\n')).toBe(0);
+    const completePayload = JSON.parse(completeCap.stdout.join('\n')) as Record<string, unknown>;
+    expect(completePayload['total']).toBe(2);
+    expect(completePayload['returned']).toBe(2);
+    expect('hint' in completePayload).toBe(false);
+
+    const wikiTruncatedFetch = async (): Promise<Response> =>
+      new Response(
+        JSON.stringify({
+          query: {
+            searchinfo: { totalhits: 25 },
+            search: [{ pageid: 101, title: 'Example County Genealogy', snippet: 'Records guide.' }],
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+
+    const wikiCap = makeTestContext({ env: {}, fetchHandler: wikiTruncatedFetch });
+    const wikiRes = await runFamilySearchCommand(
+      ['catalog', '--wiki', '--query', 'Example County', '--limit', '1', '--json'],
+      wikiCap.ctx
+    );
+    expect(wikiRes.exitCode, wikiCap.stderr.join('\n')).toBe(0);
+    const wikiPayload = JSON.parse(wikiCap.stdout.join('\n')) as { hint?: string };
+    expect(wikiPayload.hint).toBe(
+      'Showing 1 of 25 wiki matches; pass --limit <n>, --offset <n>, or a more specific --query <term> to narrow results.'
+    );
+  });
+
+  it('emits top-level principal_name on record --json while preserving persons[]', async () => {
+    const authEnv = { KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'fs-tok-pass40-record' };
+    const fetchHandler = async (url: string): Promise<Response> => {
+      if (url.includes('TEST-0001')) {
+        return new Response(
+          JSON.stringify({
+            description: '#sd_rec',
+            sourceDescriptions: [{ id: 'sd_rec', titles: [{ value: 'Example County Census, 1900' }] }],
+            persons: [
+              { id: 'p_spouse', display: { name: 'John Roe' } },
+              {
+                id: 'p_principal',
+                principal: true,
+                identifiers: {
+                  'http://gedcomx.org/Persistent': ['https://www.familysearch.org/ark:/61903/1:1:TEST-0001'],
+                },
+                display: { name: 'Jane Doe' },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (url.includes('TEST-0002')) {
+        return new Response(
+          JSON.stringify({
+            description: '#sd_rec',
+            sourceDescriptions: [{ id: 'sd_rec', titles: [{ value: 'Example County Register, 1895' }] }],
+            persons: [{ id: 'p_only', display: { name: 'Alex Roe' } }],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          description: '#sd_rec',
+          sourceDescriptions: [{ id: 'sd_rec', titles: [{ value: 'Example County Fragment, 1890' }] }],
+          persons: [],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    };
+
+    const explicitCap = makeTestContext({ env: authEnv, fetchHandler });
+    const explicitRes = await runFamilySearchCommand(
+      ['record', 'ark:/61903/1:1:TEST-0001', '--json'],
+      explicitCap.ctx
+    );
+    expect(explicitRes.exitCode, explicitCap.stderr.join('\n')).toBe(0);
+    const explicitJson = JSON.parse(explicitCap.stdout.join('\n')) as {
+      principal_name: string | null;
+      principal: { name: string; role: string | null } | null;
+      persons: readonly { id: string; name: string; role: string | null }[];
+    };
+    expect(explicitJson.principal_name).toBe('Jane Doe');
+    expect(explicitJson.principal?.name).toBe('Jane Doe');
+    expect(explicitJson.persons.map((p) => p.name)).toEqual(['John Roe', 'Jane Doe']);
+
+    const fallbackCap = makeTestContext({ env: authEnv, fetchHandler });
+    const fallbackRes = await runFamilySearchCommand(
+      ['record', 'ark:/61903/1:1:TEST-0002', '--json'],
+      fallbackCap.ctx
+    );
+    expect(fallbackRes.exitCode, fallbackCap.stderr.join('\n')).toBe(0);
+    const fallbackJson = JSON.parse(fallbackCap.stdout.join('\n')) as {
+      principal_name: string | null;
+      persons: readonly { name: string }[];
+    };
+    expect(fallbackJson.principal_name).toBe('Alex Roe');
+    expect(fallbackJson.persons.map((p) => p.name)).toEqual(['Alex Roe']);
+
+    const emptyCap = makeTestContext({ env: authEnv, fetchHandler });
+    const emptyRes = await runFamilySearchCommand(
+      ['record', 'ark:/61903/1:1:TEST-0003', '--json'],
+      emptyCap.ctx
+    );
+    expect(emptyRes.exitCode, emptyCap.stderr.join('\n')).toBe(0);
+    const emptyJson = JSON.parse(emptyCap.stdout.join('\n')) as {
+      principal_name: string | null;
+      principal: unknown;
+      persons: readonly unknown[];
+    };
+    expect(emptyJson.principal_name).toBeNull();
+    expect(emptyJson.principal).toBeNull();
+    expect(emptyJson.persons).toEqual([]);
+
+    const recordHelpCap = makeTestContext({ env: authEnv });
+    expect((await runFamilySearchCommand(['record', '--help'], recordHelpCap.ctx)).exitCode).toBe(0);
+    expect(recordHelpCap.stdout.join('\n')).toContain('principal_name');
+  });
+});

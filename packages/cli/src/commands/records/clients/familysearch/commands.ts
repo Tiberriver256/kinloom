@@ -441,7 +441,7 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     kind: 'string',
     flags: ['--given', '--given-name'],
     metavar: 'NAME',
-    help: 'Given name filter (with --exact, enforces exact full-given-name equality and drops middle names or initials; without --exact, noisy collections can match single-letter middle initials, so pair with --exact-relatives or filter hits client-side when needed).',
+    help: 'Given name filter (--given-name is an alias; with --exact, enforces exact full-given-name equality and drops middle names or initials; without --exact, noisy collections can match single-letter middle initials, so pair with --exact-relatives or filter hits client-side when needed).',
   },
   {
     key: 'surname',
@@ -811,13 +811,23 @@ const OPTION_SYNONYM_MAP: Readonly<Record<string, readonly string[]>> = {
   residenceplace: ['--residence-place'],
   'res-place': ['--residence-place'],
   birthyear: ['--birth-year'],
+  'birth-year-range': ['--birth-year'],
+  birthyearrange: ['--birth-year'],
   born: ['--birth-year'],
   'birth-date': ['--birth-year'],
   deathyear: ['--death-year'],
+  'death-year-range': ['--death-year'],
+  deathyearrange: ['--death-year'],
   died: ['--death-year'],
   'death-date': ['--death-year'],
   eventyear: ['--event-year'],
+  'event-year-range': ['--event-year'],
+  eventyearrange: ['--event-year'],
   'event-date': ['--event-year'],
+  'marriage-year-range': ['--event-year'],
+  marriageyearrange: ['--event-year'],
+  'marriage-year': ['--event-year'],
+  marriageyear: ['--event-year'],
   year: ['--event-year'],
   date: ['--event-year'],
   eventplace: ['--event-place', '--place'],
@@ -973,8 +983,49 @@ export function suggestFamilySearchOption(
 
 const UNKNOWN_OPTION_ERROR_RE = /^Unknown option '([^']+)'\.$/;
 
+interface OptionTypoHint {
+  readonly requiredFlag: string;
+  readonly replacement: string;
+}
+
+const OPTION_TYPO_HINTS: Readonly<Record<string, OptionTypoHint>> = {
+  'birth-year-range': { requiredFlag: '--birth-year', replacement: '--birth-year <YYYY-YYYY>' },
+  birthyearrange: { requiredFlag: '--birth-year', replacement: '--birth-year <YYYY-YYYY>' },
+  'death-year-range': { requiredFlag: '--death-year', replacement: '--death-year <YYYY-YYYY>' },
+  deathyearrange: { requiredFlag: '--death-year', replacement: '--death-year <YYYY-YYYY>' },
+  'event-year-range': { requiredFlag: '--event-year', replacement: '--event-year <YYYY-YYYY>' },
+  eventyearrange: { requiredFlag: '--event-year', replacement: '--event-year <YYYY-YYYY>' },
+  'marriage-year-range': {
+    requiredFlag: '--event-year',
+    replacement: '--event-type Marriage --event-year <YYYY-YYYY>',
+  },
+  marriageyearrange: {
+    requiredFlag: '--event-year',
+    replacement: '--event-type Marriage --event-year <YYYY-YYYY>',
+  },
+  'marriage-year': {
+    requiredFlag: '--event-year',
+    replacement: '--event-type Marriage --event-year <YYYY-YYYY>',
+  },
+  marriageyear: {
+    requiredFlag: '--event-year',
+    replacement: '--event-type Marriage --event-year <YYYY-YYYY>',
+  },
+};
+
+function resolveTargetedOptionTypoHint(unknownFlag: string, options: readonly OptionSpec[]): string | null {
+  const body = unknownFlag.replace(/^-+/, '').replaceAll('_', '-').toLowerCase();
+  const entry = OPTION_TYPO_HINTS[body];
+  if (!entry) {
+    return null;
+  }
+  const hasRequiredFlag = options.some((opt) => opt.flags.includes(entry.requiredFlag));
+  return hasRequiredFlag ? entry.replacement : null;
+}
+
 function buildUnknownOptionError(unknownFlag: string, options: readonly OptionSpec[]): FamilySearchError {
-  const suggestion = suggestFamilySearchOption(unknownFlag, options);
+  const targetedReplacement = resolveTargetedOptionTypoHint(unknownFlag, options);
+  const suggestion = targetedReplacement ?? suggestFamilySearchOption(unknownFlag, options);
   const validFlags = options.map((opt) => opt.flags[0]);
   const validHint = validFlags.length > 0 ? ` Valid options: ${validFlags.join(', ')}.` : '';
   const didYouMean = suggestion ? ` Did you mean ${suggestion}?` : '';
@@ -2716,7 +2767,7 @@ export async function runSearchSubcommand(
     !params.query
   ) {
     throw new CliValidationError(
-      'Missing search criteria. Provide at least one of --name, --given, --surname, --place, --event-place, --event-type, --event-year, --residence-place, --birth-place, --birth-year, --death-place, --death-year, --father-given, --father-surname, --mother-given, --mother-surname, --spouse-given, --spouse-surname, --collection, --film-number, --dgs, --country, or --query.'
+      'Missing search criteria. Provide at least one of --name, --given (--given-name), --surname, --place (--event-place), --event-type (--record-type), --event-year, --residence-place, --birth-place, --birth-year, --death-place, --death-year, --father-given, --father-surname, --mother-given, --mother-surname, --spouse-given, --spouse-surname, --collection, --film-number, --dgs, --country, or --query.'
     );
   }
 
@@ -2849,7 +2900,7 @@ export async function runRecordSubcommand(
             'Supported targets:',
             '  Bare short record IDs returned by search --scope records (for example, ABCD-123 or ABCD-1234; normalized to ark:/61903/1:1:<ID>), full persona/record ARKs (ark:/61903/1:1:... or ark:/61903/1:2:...), or FamilySearch ARK URLs.',
             'JSON output shapes (--json):',
-            '  Single target (1 arg): { ok: true, ark, record_ark, title, collection_id, collection_title, event_type, event_date, event_place, citation, principal, queried_person, persons: [{ id, ark, name, role, gender, age, birth_date, facts, indexed_fields }], relationships, relationship_facts, record_fields, dgs_number, film_number, fhl_film_number, digital_film_number, image_number, image_number_note?, privacy_warning, image_ark, image_url, url, transport }',
+            '  Single target (1 arg): { ok: true, ark, record_ark, title, collection_id, collection_title, event_type, event_date, event_place, citation, principal_name, principal, queried_person, persons: [{ id, ark, name, role, gender, age, birth_date, facts, indexed_fields }], relationships, relationship_facts, record_fields, dgs_number, film_number, fhl_film_number, digital_film_number, image_number, image_number_note?, privacy_warning, image_ark, image_url, url, transport }',
             '  Batch mode (2..50 args): { ok, batch: true, requested, succeeded, failed, results: [{ target, ok: true, result } | { target, ok: false, error_code, message }] }',
           ],
         })
@@ -3046,7 +3097,7 @@ export async function runCatalogSubcommand(
             '  Catalog --id exposes online_urls[] extracted from digital-book RSLINK/note links and URL metadata, and never downgrades a film note with a valid DGS number to available_online: false without an explicit film-level offline/microfilm-only marker (conflicting item-level "N" + DGS resolves to null).',
             '  Catalog available_online: true or digital_film_rights "UNREST" indicates online digitization in FamilySearch Catalog and can still require FamilySearch Center, affiliate library, or partner authorization when downloading raw DAS frames.',
             'JSON output shapes (--json):',
-            '  Search mode (default or --wiki; returns items[], unlike search which returns hits[]): { ok: true, mode, query_summary, total, offset, returned, total_is_corpus_estimate, items: [{ id, kind, title, author, place, inclusive_dates, url, summary, available_online, repositories, dgs_numbers, film_numbers, score }], warnings, web_url, transport }',
+            '  Search mode (default or --wiki; returns items[], unlike search which returns hits[]): { ok: true, mode, query_summary, total, offset, returned, total_is_corpus_estimate, items: [{ id, kind, title, author, place, inclusive_dates, url, summary, available_online, repositories, dgs_numbers, film_numbers, score }], warnings, hint?, web_url, transport }',
             '  Detail mode (--id <ID>): { ok: true, mode: "catalog_item", id, title, author, format, inclusive_dates, available_online, online_urls, subjects, notes, repositories, dgs_numbers, film_numbers, films: [{ dgs_number, film_number, note, items, volume, inclusive_dates, digital_film_rights, available_online, location }], url, transport }',
           ],
         })
@@ -3199,6 +3250,9 @@ export async function runCatalogSubcommand(
   ];
   for (const warning of result.warnings) {
     lines.push(`Warning: ${warning}`);
+  }
+  if (result.hint) {
+    lines.push(`Hint: ${result.hint}`);
   }
   for (const item of result.items) {
     const repoText = item.repositories.length > 0 ? item.repositories.join(', ') : null;

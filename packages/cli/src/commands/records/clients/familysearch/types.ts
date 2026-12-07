@@ -475,6 +475,7 @@ export interface FsRecordResult {
   readonly event_date: string | null;
   readonly event_place: string | null;
   readonly citation: string | null;
+  readonly principal_name: string | null;
   readonly principal: FsRecordPerson | null;
   readonly queried_person: FsRecordPerson | null;
   readonly persons: readonly FsRecordPerson[];
@@ -618,6 +619,7 @@ export interface FsCatalogResult {
   readonly total_is_corpus_estimate: boolean;
   readonly items: readonly FsCatalogItem[];
   readonly warnings: readonly string[];
+  readonly hint?: string;
   readonly web_url: string;
   readonly transport: FamilySearchAuthMode | 'public';
 }
