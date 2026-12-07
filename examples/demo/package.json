@@ -1,7 +1,7 @@
 {
   "name": "@kinloom/demo",
   "private": true,
-  "version": "0.128.6",
+  "version": "0.129.0",
   "type": "module",
   "license": "MIT",
   "description": "Public-domain historical demo archive for Kinloom.",
@@ -13,9 +13,9 @@
     "preview": "vite preview --host 127.0.0.1 --port 4173 --strictPort"
   },
   "dependencies": {
-    "@kinloom/core": "0.128.6",
-    "@kinloom/tokens": "0.128.6",
-    "@kinloom/ui": "0.128.6",
+    "@kinloom/core": "0.129.0",
+    "@kinloom/tokens": "0.129.0",
+    "@kinloom/ui": "0.129.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   }
