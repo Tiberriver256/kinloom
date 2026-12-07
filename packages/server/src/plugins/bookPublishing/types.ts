@@ -35,6 +35,10 @@ export const BOOK_SHIPPING_LEVELS = ['mail', 'ground', 'expedited', 'express'] a
 export const BookShippingLevelSchema = z.enum(BOOK_SHIPPING_LEVELS);
 export type BookShippingLevel = z.infer<typeof BookShippingLevelSchema>;
 
+export const BOOK_DOWNLOAD_FORMATS = ['portrait-pdf', 'landscape-pdf', 'epub'] as const;
+export const BookDownloadFormatSchema = z.enum(BOOK_DOWNLOAD_FORMATS);
+export type BookDownloadFormat = z.infer<typeof BookDownloadFormatSchema>;
+
 export const BOOK_EDITIONS = ['public', 'private'] as const;
 export const BookEditionSchema = z.enum(BOOK_EDITIONS);
 export type BookEdition = z.infer<typeof BookEditionSchema>;

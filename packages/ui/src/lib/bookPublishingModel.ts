@@ -35,6 +35,29 @@ export const UI_BOOK_SHIPPING_LEVELS = [
 export type UiBookShippingLevel = (typeof UI_BOOK_SHIPPING_LEVELS)[number]['id'];
 export type UiBookEdition = 'public' | 'private';
 
+export const UI_BOOK_DOWNLOAD_FORMATS = [
+  {
+    id: 'portrait-pdf',
+    label: 'Portrait Print PDF (8.5 × 11 in)',
+    shortLabel: 'Portrait PDF',
+    description: 'Classic upright print layout for home printing and hardcover binding.',
+  },
+  {
+    id: 'landscape-pdf',
+    label: 'Landscape Monograph PDF (11 × 8.5 in)',
+    shortLabel: 'Landscape PDF',
+    description: 'Wide archival folio layout for large charts, maps, and spreads.',
+  },
+  {
+    id: 'epub',
+    label: 'Kindle / E-Reader (EPUB 3.0)',
+    shortLabel: 'Kindle EPUB',
+    description: 'Reflowable e-book for Kindle, Apple Books, Kobo, and tablets.',
+  },
+] as const;
+
+export type UiBookDownloadFormat = (typeof UI_BOOK_DOWNLOAD_FORMATS)[number]['id'];
+
 export interface UiBookShippingAddress {
   readonly name: string;
   readonly street1: string;
@@ -110,6 +133,7 @@ export interface UiBookCachedRender {
   readonly content_hash: string;
   readonly compiled_at: string;
   readonly renderer: string;
+  readonly format?: UiBookDownloadFormat;
   readonly up_to_date: boolean;
   readonly spec: UiBookRenderSpec;
   readonly report: UiBookCompileResponse['report'];
@@ -131,6 +155,7 @@ export interface UiBookCompileInput {
 
 export interface UiBookCompileResponse {
   readonly cached?: boolean;
+  readonly format?: UiBookDownloadFormat;
   readonly content_hash?: string;
   readonly compiled_at?: string;
   readonly spec?: UiBookRenderSpec;
@@ -163,6 +188,8 @@ export interface UiBookCompileResponse {
     readonly cover_pdf_url: string;
     readonly interior_bytes: number;
     readonly cover_bytes: number;
+    readonly epub_url?: string;
+    readonly epub_bytes?: number;
     readonly expires_at: string;
   };
 }
@@ -331,6 +358,15 @@ function asBoolean(value: unknown, fallback = false): boolean {
   return typeof value === 'boolean' ? value : fallback;
 }
 
+export function parseDownloadFormat(value: unknown): UiBookDownloadFormat | undefined {
+  for (const item of UI_BOOK_DOWNLOAD_FORMATS) {
+    if (item.id === value) {
+      return item.id;
+    }
+  }
+  return undefined;
+}
+
 function parseTrimPreset(value: unknown): UiBookTrimPresetId {
   for (const preset of UI_BOOK_TRIM_PRESETS) {
     if (preset.id === value) {
@@ -436,11 +472,14 @@ function parseBookReport(report: Record<string, unknown>): UiBookCompileResponse
 }
 
 function parseBookArtifacts(artifacts: Record<string, unknown>): UiBookCompileResponse['artifacts'] {
+  const epubUrl = asString(artifacts['epub_url']);
+  const epubBytes = asNumber(artifacts['epub_bytes']);
   return {
     interior_pdf_url: asString(artifacts['interior_pdf_url']),
     cover_pdf_url: asString(artifacts['cover_pdf_url']),
     interior_bytes: asNumber(artifacts['interior_bytes']),
     cover_bytes: asNumber(artifacts['cover_bytes']),
+    ...(epubUrl ? { epub_url: epubUrl, epub_bytes: epubBytes } : {}),
     expires_at: asString(artifacts['expires_at']),
   };
 }
@@ -453,10 +492,12 @@ function parseCachedRender(raw: unknown): UiBookCachedRender | null {
   if (!contentHash) {
     return null;
   }
+  const fmt = parseDownloadFormat(raw['format']);
   return {
     content_hash: contentHash,
     compiled_at: asString(raw['compiled_at']),
     renderer: asString(raw['renderer'], 'deterministic-pdf'),
+    ...(fmt ? { format: fmt } : {}),
     up_to_date: asBoolean(raw['up_to_date'], false),
     spec: parseRenderSpec(raw['spec']),
     report: parseBookReport(raw['report']),
@@ -517,8 +558,10 @@ export function parseUiBookCompileResponse(raw: unknown): UiBookCompileResponse 
   if (!isRecord(raw) || !isRecord(raw['report']) || !isRecord(raw['artifacts'])) {
     throw new Error('Malformed book compile response.');
   }
+  const fmt = parseDownloadFormat(raw['format']);
   return {
     ...(typeof raw['cached'] === 'boolean' ? { cached: raw['cached'] } : {}),
+    ...(fmt ? { format: fmt } : {}),
     ...(typeof raw['content_hash'] === 'string' ? { content_hash: raw['content_hash'] } : {}),
     ...(typeof raw['compiled_at'] === 'string' ? { compiled_at: raw['compiled_at'] } : {}),
     ...(isRecord(raw['spec']) ? { spec: parseRenderSpec(raw['spec']) } : {}),
@@ -574,15 +617,19 @@ export interface UiBookMemberReadiness {
 export interface UiBookMemberStatusResponse {
   readonly plugin_id: string;
   readonly pdf_available: boolean;
+  readonly epub_available?: boolean;
   readonly branches: readonly { readonly id: string; readonly label: string }[];
   readonly readiness: UiBookMemberReadiness | null;
   readonly content_changed?: boolean;
   readonly cached_render?: UiBookCachedRender | null;
+  readonly cached_renders_by_format?: Partial<Record<UiBookDownloadFormat, UiBookCachedRender>>;
 }
 
 export interface UiBookMemberCompileInput {
   readonly title?: string;
   readonly branchId?: string;
+  readonly format?: UiBookDownloadFormat;
+  readonly trimPreset?: UiBookTrimPresetId;
 }
 
 export function parseUiBookMemberStatusResponse(raw: unknown): UiBookMemberStatusResponse {
@@ -592,9 +639,22 @@ export function parseUiBookMemberStatusResponse(raw: unknown): UiBookMemberStatu
   const branchesRaw = Array.isArray(raw['branches']) ? raw['branches'] : [];
   const readinessRaw = isRecord(raw['readiness']) ? raw['readiness'] : null;
   const cachedRender = parseCachedRender(raw['cached_render']);
+  const cachedByFormatRaw = isRecord(raw['cached_renders_by_format'])
+    ? raw['cached_renders_by_format']
+    : null;
+  const cachedByFormat: Partial<Record<UiBookDownloadFormat, UiBookCachedRender>> = {};
+  if (cachedByFormatRaw) {
+    for (const item of UI_BOOK_DOWNLOAD_FORMATS) {
+      const parsedFmt = parseCachedRender(cachedByFormatRaw[item.id]);
+      if (parsedFmt) {
+        cachedByFormat[item.id] = parsedFmt;
+      }
+    }
+  }
   return {
     plugin_id: raw['plugin_id'],
     pdf_available: asBoolean(raw['pdf_available'], false),
+    ...(typeof raw['epub_available'] === 'boolean' ? { epub_available: raw['epub_available'] } : {}),
     branches: branchesRaw
       .filter((b): b is Record<string, unknown> => isRecord(b) && typeof b['id'] === 'string')
       .map((b) => ({ id: asString(b['id']), label: asString(b['label'], asString(b['id'])) })),
@@ -609,5 +669,6 @@ export function parseUiBookMemberStatusResponse(raw: unknown): UiBookMemberStatu
       : null,
     ...(typeof raw['content_changed'] === 'boolean' ? { content_changed: raw['content_changed'] } : {}),
     cached_render: cachedRender,
+    ...(Object.keys(cachedByFormat).length > 0 ? { cached_renders_by_format: cachedByFormat } : {}),
   };
 }

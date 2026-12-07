@@ -4,8 +4,10 @@ import {
   parseUiBookMemberStatusResponse,
   parseUiBookStatusResponse,
   parseUiBookSubmitJobResponse,
+  type UiBookCachedRender,
   type UiBookCompileInput,
   type UiBookCompileResponse,
+  type UiBookDownloadFormat,
   type UiBookEstimateInput,
   type UiBookEstimateResponse,
   type UiBookMemberCompileInput,
@@ -52,6 +54,28 @@ export function createHttpBookPublishingClient(
     }
     const normalized = url.startsWith('/') ? url : `/${url}`;
     return apiUrl(normalized);
+  };
+
+  const resolveArtifactsUrls = (
+    artifacts: UiBookCompileResponse['artifacts']
+  ): UiBookCompileResponse['artifacts'] => ({
+    ...artifacts,
+    interior_pdf_url: artifacts.interior_pdf_url ? resolveArtifactUrl(artifacts.interior_pdf_url) : '',
+    cover_pdf_url: artifacts.cover_pdf_url ? resolveArtifactUrl(artifacts.cover_pdf_url) : '',
+    ...(artifacts.epub_url ? { epub_url: resolveArtifactUrl(artifacts.epub_url) } : {}),
+  });
+
+  const resolveCachedMap = (
+    map?: Partial<Record<UiBookDownloadFormat, UiBookCachedRender>>
+  ): Partial<Record<UiBookDownloadFormat, UiBookCachedRender>> | undefined => {
+    if (!map) return undefined;
+    const out: Partial<Record<UiBookDownloadFormat, UiBookCachedRender>> = {};
+    for (const [k, v] of Object.entries(map) as [UiBookDownloadFormat, UiBookCachedRender | undefined][]) {
+      if (v) {
+        out[k] = { ...v, artifacts: resolveArtifactsUrls(v.artifacts) };
+      }
+    }
+    return out;
   };
 
   return {
@@ -111,11 +135,7 @@ export function createHttpBookPublishingClient(
         const parsed = parseUiBookCompileResponse(raw);
         return {
           ...parsed,
-          artifacts: {
-            ...parsed.artifacts,
-            interior_pdf_url: resolveArtifactUrl(parsed.artifacts.interior_pdf_url),
-            cover_pdf_url: resolveArtifactUrl(parsed.artifacts.cover_pdf_url),
-          },
+          artifacts: resolveArtifactsUrls(parsed.artifacts),
         };
       } catch (err) {
         throw new ApiClientError(
@@ -213,19 +233,18 @@ export function createHttpBookPublishingClient(
       try {
         const raw: unknown = await res.json();
         const parsed = parseUiBookMemberStatusResponse(raw);
-        if (!parsed.cached_render) {
-          return parsed;
-        }
+        const resolvedMap = resolveCachedMap(parsed.cached_renders_by_format);
         return {
           ...parsed,
-          cached_render: {
-            ...parsed.cached_render,
-            artifacts: {
-              ...parsed.cached_render.artifacts,
-              interior_pdf_url: resolveArtifactUrl(parsed.cached_render.artifacts.interior_pdf_url),
-              cover_pdf_url: resolveArtifactUrl(parsed.cached_render.artifacts.cover_pdf_url),
-            },
-          },
+          ...(parsed.cached_render
+            ? {
+                cached_render: {
+                  ...parsed.cached_render,
+                  artifacts: resolveArtifactsUrls(parsed.cached_render.artifacts),
+                },
+              }
+            : {}),
+          ...(resolvedMap ? { cached_renders_by_format: resolvedMap } : {}),
         };
       } catch (err) {
         throw new ApiClientError(
@@ -254,11 +273,7 @@ export function createHttpBookPublishingClient(
         const parsed = parseUiBookCompileResponse(raw);
         return {
           ...parsed,
-          artifacts: {
-            ...parsed.artifacts,
-            interior_pdf_url: resolveArtifactUrl(parsed.artifacts.interior_pdf_url),
-            cover_pdf_url: resolveArtifactUrl(parsed.artifacts.cover_pdf_url),
-          },
+          artifacts: resolveArtifactsUrls(parsed.artifacts),
         };
       } catch (err) {
         throw new ApiClientError(
@@ -346,22 +361,40 @@ export function createStaticBookPublishingClient(
       try {
         const raw: unknown = await res.json();
         const parsed = parseUiBookMemberStatusResponse(raw);
-        if (!parsed.cached_render) {
-          return parsed;
+        const resolveStaticArtifacts = (
+          artifacts: UiBookCompileResponse['artifacts']
+        ): UiBookCompileResponse['artifacts'] => ({
+          ...artifacts,
+          interior_pdf_url: artifacts.interior_pdf_url
+            ? resolveStaticAssetUrl(baseUrl, artifacts.interior_pdf_url)
+            : '',
+          cover_pdf_url: artifacts.cover_pdf_url
+            ? resolveStaticAssetUrl(baseUrl, artifacts.cover_pdf_url)
+            : '',
+          ...(artifacts.epub_url ? { epub_url: resolveStaticAssetUrl(baseUrl, artifacts.epub_url) } : {}),
+        });
+        const resolvedMap: Partial<Record<UiBookDownloadFormat, UiBookCachedRender>> = {};
+        if (parsed.cached_renders_by_format) {
+          for (const [k, v] of Object.entries(parsed.cached_renders_by_format) as [
+            UiBookDownloadFormat,
+            UiBookCachedRender | undefined,
+          ][]) {
+            if (v) {
+              resolvedMap[k] = { ...v, artifacts: resolveStaticArtifacts(v.artifacts) };
+            }
+          }
         }
         return {
           ...parsed,
-          cached_render: {
-            ...parsed.cached_render,
-            artifacts: {
-              ...parsed.cached_render.artifacts,
-              interior_pdf_url: resolveStaticAssetUrl(
-                baseUrl,
-                parsed.cached_render.artifacts.interior_pdf_url
-              ),
-              cover_pdf_url: resolveStaticAssetUrl(baseUrl, parsed.cached_render.artifacts.cover_pdf_url),
-            },
-          },
+          ...(parsed.cached_render
+            ? {
+                cached_render: {
+                  ...parsed.cached_render,
+                  artifacts: resolveStaticArtifacts(parsed.cached_render.artifacts),
+                },
+              }
+            : {}),
+          ...(Object.keys(resolvedMap).length > 0 ? { cached_renders_by_format: resolvedMap } : {}),
         };
       } catch {
         return null;

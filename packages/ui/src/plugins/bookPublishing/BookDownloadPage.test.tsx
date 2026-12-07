@@ -161,7 +161,7 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
       compileBtn.click();
     });
 
-    expect(compileMemberBook).toHaveBeenCalledWith({ branchId: 'lincoln' });
+    expect(compileMemberBook).toHaveBeenCalledWith({ format: 'portrait-pdf', branchId: 'lincoln' });
     const interiorLink = container.querySelector('[data-testid="member-book-download-interior"]');
     const coverLink = container.querySelector('[data-testid="member-book-download-cover"]');
     expect(interiorLink?.getAttribute('href')).toBe('/api/plugins/book-publishing/artifacts/tok_interior');
@@ -210,7 +210,7 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
 
     expect(container.querySelector('[data-testid="member-book-download-interior"]')).toBeTruthy();
     expect(container.querySelector('[data-testid="member-book-compile-btn"]')?.textContent).toBe(
-      'Rebuild PDF Book'
+      'Rebuild Landscape PDF'
     );
   });
 
@@ -362,5 +362,61 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
       ),
     });
     expect(await missingClient.getMemberStatus?.()).toBeNull();
+  });
+
+  it('lets a member switch between Portrait PDF, Landscape PDF, and Kindle EPUB 3.0 and download each', async () => {
+    const compileMemberBook = vi.fn(async (input?: { format?: string; branchId?: string }) => {
+      if (input?.format === 'epub') {
+        return {
+          ...makeMockCompiledResponse(),
+          format: 'epub' as const,
+          renderer: 'kinloom-epub3',
+          artifacts: {
+            interior_pdf_url: '',
+            cover_pdf_url: '',
+            interior_bytes: 0,
+            cover_bytes: 0,
+            epub_url: '/api/plugins/book-publishing/artifacts/tok_epub',
+            epub_bytes: 280_000,
+            expires_at: '2026-12-08T00:00:00.000Z',
+          },
+        };
+      }
+      return {
+        ...makeMockCompiledResponse(),
+        format: (input?.format ?? 'portrait-pdf') as 'portrait-pdf' | 'landscape-pdf',
+      };
+    });
+    const client = makeMockClient({
+      getMemberStatus: vi.fn(async () => makeMockMemberStatus({ epub_available: true })),
+      compileMemberBook,
+    });
+
+    const container = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider client={client}>
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+
+    const epubRadio = container.querySelector('[data-testid="member-book-format-epub"]') as HTMLButtonElement;
+    expect(epubRadio).toBeTruthy();
+    await act(async () => {
+      epubRadio.click();
+    });
+
+    const compileBtn = container.querySelector(
+      '[data-testid="member-book-compile-btn"]'
+    ) as HTMLButtonElement;
+    expect(compileBtn.textContent).toBe('Generate Kindle EPUB');
+    await act(async () => {
+      compileBtn.click();
+    });
+
+    expect(compileMemberBook).toHaveBeenCalledWith({ format: 'epub' });
+    const epubLink = container.querySelector('[data-testid="member-book-download-epub"]');
+    expect(epubLink?.getAttribute('href')).toBe('/api/plugins/book-publishing/artifacts/tok_epub');
+    expect(epubLink?.textContent).toContain('Download Kindle EPUB');
   });
 });

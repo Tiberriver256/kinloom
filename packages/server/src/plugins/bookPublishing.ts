@@ -1,4 +1,5 @@
 export { compileArchivalBook, renderBookCoverHtml } from './bookPublishing/compiler.js';
+export { type CompiledBookEpub, compileArchivalBookEpub } from './bookPublishing/epubEngine.js';
 export {
   BARCODE_HEIGHT_IN,
   BARCODE_INSET_IN,
@@ -80,6 +81,7 @@ export {
 } from './bookPublishing/serverPlugin.js';
 export {
   BOOK_BINDING_STYLES,
+  BOOK_DOWNLOAD_FORMATS,
   BOOK_EDITIONS,
   BOOK_PAPER_STOCKS,
   BOOK_PRINT_JOB_STATUSES,
@@ -104,6 +106,8 @@ export {
   type BookChapterSummary,
   type BookCompiledPage,
   type BookCompileOptions,
+  type BookDownloadFormat,
+  BookDownloadFormatSchema,
   type BookEdition,
   BookEditionSchema,
   type BookImageDimensions,

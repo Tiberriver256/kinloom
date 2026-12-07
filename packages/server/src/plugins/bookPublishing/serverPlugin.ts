@@ -23,6 +23,7 @@ import type { KinloomServerPlugin, KinloomServerPorts } from '../../http/pluginL
 import { KINLOOM_SERVER_VERSION } from '../../version.js';
 import { parseImageBytesDimensions } from './bookDataModel.js';
 import { compileArchivalBook } from './compiler.js';
+import { compileArchivalBookEpub } from './epubEngine.js';
 import { computeCoverDimensionsOffline, resolveLuluPodPackageId } from './geometry.js';
 import {
   BOOK_PUBLISHING_DATABASE_NAMESPACE,
@@ -57,6 +58,8 @@ import {
   type BookBindingStyle,
   BookBindingStyleSchema,
   type BookBuildReport,
+  type BookDownloadFormat,
+  BookDownloadFormatSchema,
   BookEditionSchema,
   type BookPaperStock,
   BookPaperStockSchema,
@@ -155,6 +158,9 @@ interface CachedBookRenderManifest {
   readonly coverArtifactId: string;
   readonly interiorBytes: number;
   readonly coverBytes: number;
+  readonly format?: BookDownloadFormat | undefined;
+  readonly epubArtifactId?: string | undefined;
+  readonly epubBytes?: number | undefined;
 }
 
 const CompileBookRequestSchema = z.object({
@@ -177,6 +183,8 @@ const CompileBookRequestSchema = z.object({
 const MemberCompileBookRequestSchema = z.object({
   title: z.string().trim().max(160).optional(),
   branchId: z.string().trim().max(80).optional(),
+  format: BookDownloadFormatSchema.optional(),
+  trimPreset: BookTrimPresetIdSchema.optional(),
 });
 
 const EstimateBookRequestSchema = z.object({
@@ -245,11 +253,15 @@ function sanitizePdfFilename(raw: string): string {
   if (!cleaned) {
     return 'kinloom-book.pdf';
   }
-  return cleaned.endsWith('.pdf') ? cleaned : `${cleaned}.pdf`;
+  if (cleaned.endsWith('.pdf') || cleaned.endsWith('.epub')) {
+    return cleaned;
+  }
+  return `${cleaned}.pdf`;
 }
 
 function artifactMediaKey(artifactId: string): string {
-  return `${ARTIFACT_MEDIA_PREFIX}${artifactId}.pdf`;
+  const ext = artifactId.endsWith('_epub') ? '.epub' : '.pdf';
+  return `${ARTIFACT_MEDIA_PREFIX}${artifactId}${ext}`;
 }
 
 function cacheManifestKey(contentHash: string): string {
@@ -259,12 +271,33 @@ function cacheManifestKey(contentHash: string): string {
 function cachedArtifactIdsForHash(contentHash: string): {
   readonly interiorArtifactId: string;
   readonly coverArtifactId: string;
+  readonly epubArtifactId: string;
 } {
   const shortHash = contentHash.slice(0, 24);
   return {
     interiorArtifactId: `cache_${shortHash}_interior`,
     coverArtifactId: `cache_${shortHash}_cover`,
+    epubArtifactId: `cache_${shortHash}_epub`,
   };
+}
+
+function memberFormatCacheKey(format: BookDownloadFormat): string {
+  return `${BOOK_RENDER_CACHE_PREFIX}member_${format}.json`;
+}
+
+function inferDownloadFormatFromTrimPreset(trimPreset: BookTrimPresetId): BookDownloadFormat {
+  return trimPreset === 'quarto-8.5x11' || trimPreset === 'trade-6x9' ? 'portrait-pdf' : 'landscape-pdf';
+}
+
+function resolveMemberTrimPresetForFormat(
+  format: BookDownloadFormat | undefined,
+  explicitTrimPreset: BookTrimPresetId | undefined,
+  fallbackTrimPreset: BookTrimPresetId
+): BookTrimPresetId {
+  if (format === 'portrait-pdf') return 'quarto-8.5x11';
+  if (format === 'landscape-pdf') return 'us-letter-landscape';
+  if (format === 'epub') return 'quarto-8.5x11';
+  return explicitTrimPreset ?? fallbackTrimPreset;
 }
 
 function normalizeBookRenderSpec(
@@ -807,10 +840,11 @@ export function createBookPublishingServerPlugin(
     const sha256 = await sha256Hex(params.bytes);
     const arrayBuffer = new Uint8Array(params.bytes).buffer;
 
+    const contentType = params.fileName.endsWith('.epub') ? 'application/epub+zip' : 'application/pdf';
     await params.ports.mediaStore.put({
       key: artifactMediaKey(artifactId),
       body: arrayBuffer,
-      contentType: 'application/pdf',
+      contentType,
       sha256,
     });
 
@@ -835,26 +869,37 @@ export function createBookPublishingServerPlugin(
         return null;
       }
       const raw = (await new Response(obj.body).json()) as Partial<CachedBookRenderManifest> | null;
+      const hasValidEpub =
+        typeof raw?.epubArtifactId === 'string' && SAFE_ARTIFACT_ID_PATTERN.test(raw.epubArtifactId);
+      const hasValidPdfs =
+        typeof raw?.interiorArtifactId === 'string' &&
+        typeof raw?.coverArtifactId === 'string' &&
+        SAFE_ARTIFACT_ID_PATTERN.test(raw.interiorArtifactId) &&
+        SAFE_ARTIFACT_ID_PATTERN.test(raw.coverArtifactId);
       if (
         raw?.version !== 1 ||
         typeof raw.contentHash !== 'string' ||
         typeof raw.compiledAt !== 'string' ||
         typeof raw.renderer !== 'string' ||
-        typeof raw.interiorArtifactId !== 'string' ||
-        typeof raw.coverArtifactId !== 'string' ||
-        !SAFE_ARTIFACT_ID_PATTERN.test(raw.interiorArtifactId) ||
-        !SAFE_ARTIFACT_ID_PATTERN.test(raw.coverArtifactId) ||
+        (!hasValidPdfs && !hasValidEpub) ||
         !raw.spec ||
         !raw.report
       ) {
         return null;
       }
-      const [intHead, covHead] = await Promise.all([
-        ports.mediaStore.head(artifactMediaKey(raw.interiorArtifactId)),
-        ports.mediaStore.head(artifactMediaKey(raw.coverArtifactId)),
-      ]);
-      if (!intHead.exists || !covHead.exists) {
-        return null;
+      if (hasValidEpub && !hasValidPdfs && raw.epubArtifactId) {
+        const epubHead = await ports.mediaStore.head(artifactMediaKey(raw.epubArtifactId));
+        if (!epubHead.exists) {
+          return null;
+        }
+      } else if (hasValidPdfs && raw.interiorArtifactId && raw.coverArtifactId) {
+        const [intHead, covHead] = await Promise.all([
+          ports.mediaStore.head(artifactMediaKey(raw.interiorArtifactId)),
+          ports.mediaStore.head(artifactMediaKey(raw.coverArtifactId)),
+        ]);
+        if (!intHead.exists || !covHead.exists) {
+          return null;
+        }
       }
       return raw as CachedBookRenderManifest;
     } catch {
@@ -1566,18 +1611,31 @@ export function createBookPublishingServerPlugin(
             }),
           ]);
 
-          await saveCachedRenderManifest(serverPorts, {
+          const adminFormat = inferDownloadFormatFromTrimPreset(normalizedSpec.trimPreset);
+          const memberPdfManifest: CachedBookRenderManifest = {
             version: 1,
             contentHash,
             compiledAt: nowIso,
             renderer: activePdfRenderer.adapterKind,
+            format: adminFormat,
             spec: normalizedSpec,
             report: compiled.report,
             interiorArtifactId,
             coverArtifactId,
             interiorBytes: interiorPdf.byteLength,
             coverBytes: coverPdf.byteLength,
-          });
+          };
+          await saveCachedRenderManifest(serverPorts, memberPdfManifest);
+          if (!normalizedSpec.branchId) {
+            const fmtBody = new TextEncoder().encode(JSON.stringify(memberPdfManifest));
+            const fmtSha = await sha256Hex(fmtBody);
+            await serverPorts.mediaStore.put({
+              key: memberFormatCacheKey(adminFormat),
+              body: fmtBody.buffer.slice(0),
+              contentType: 'application/json',
+              sha256: fmtSha,
+            });
+          }
 
           return jsonResponse(
             {
@@ -1708,10 +1766,100 @@ export function createBookPublishingServerPlugin(
             };
           }
 
+          const cachedRendersByFormat: Record<string, Record<string, unknown>> = {};
+          if (cachedRenderPayload && safeCached) {
+            const inferredFmt =
+              safeCached.format ?? inferDownloadFormatFromTrimPreset(safeCached.spec.trimPreset);
+            cachedRendersByFormat[inferredFmt] = cachedRenderPayload;
+          }
+          const formatChecks: readonly BookDownloadFormat[] = ['portrait-pdf', 'landscape-pdf', 'epub'];
+          await Promise.all(
+            formatChecks.map(async (fmt) => {
+              if (fmt !== 'epub' && !pdfAvailable) {
+                return;
+              }
+              const fmtCached = await loadCachedRenderManifest(serverPorts, memberFormatCacheKey(fmt));
+              if (
+                !fmtCached ||
+                fmtCached.spec.edition !== 'public' ||
+                fmtCached.spec.includeLiving ||
+                fmtCached.spec.allowLivingPortraits ||
+                fmtCached.spec.branchId
+              ) {
+                return;
+              }
+              const fmtHash = await computeBookContentHash({
+                bundle,
+                siteConfig: ctx.siteConfig,
+                spec: fmtCached.spec,
+                rendererKind: fmt === 'epub' ? 'kinloom-epub3' : rendererKind,
+              });
+              const upToDate = fmtCached.contentHash === fmtHash;
+              if (fmt === 'epub' && fmtCached.epubArtifactId) {
+                const epubTok = await signExistingArtifactToken({
+                  ctx,
+                  artifactId: fmtCached.epubArtifactId,
+                  fileName: 'kinloom-family-book.epub',
+                  nowMs,
+                });
+                cachedRendersByFormat['epub'] = {
+                  content_hash: fmtCached.contentHash,
+                  compiled_at: fmtCached.compiledAt,
+                  renderer: fmtCached.renderer,
+                  format: 'epub',
+                  up_to_date: upToDate,
+                  spec: fmtCached.spec,
+                  report: fmtCached.report,
+                  artifacts: {
+                    interior_pdf_url: '',
+                    cover_pdf_url: '',
+                    interior_bytes: 0,
+                    cover_bytes: 0,
+                    epub_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${epubTok.token}`,
+                    epub_bytes: fmtCached.epubBytes ?? 0,
+                    expires_at: epubTok.expiresAtIso,
+                  },
+                };
+              } else if (fmt !== 'epub' && fmtCached.interiorArtifactId && fmtCached.coverArtifactId) {
+                const [intTok, covTok] = await Promise.all([
+                  signExistingArtifactToken({
+                    ctx,
+                    artifactId: fmtCached.interiorArtifactId,
+                    fileName: `kinloom-book-${fmt}-interior.pdf`,
+                    nowMs,
+                  }),
+                  signExistingArtifactToken({
+                    ctx,
+                    artifactId: fmtCached.coverArtifactId,
+                    fileName: `kinloom-book-${fmt}-cover.pdf`,
+                    nowMs,
+                  }),
+                ]);
+                cachedRendersByFormat[fmt] = {
+                  content_hash: fmtCached.contentHash,
+                  compiled_at: fmtCached.compiledAt,
+                  renderer: fmtCached.renderer,
+                  format: fmt,
+                  up_to_date: upToDate,
+                  spec: fmtCached.spec,
+                  report: fmtCached.report,
+                  artifacts: {
+                    interior_pdf_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${intTok.token}`,
+                    cover_pdf_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${covTok.token}`,
+                    interior_bytes: fmtCached.interiorBytes,
+                    cover_bytes: fmtCached.coverBytes,
+                    expires_at: intTok.expiresAtIso,
+                  },
+                };
+              }
+            })
+          );
+
           return jsonResponse(
             {
               plugin_id: BOOK_PUBLISHING_PLUGIN_ID,
               pdf_available: pdfAvailable,
+              epub_available: true,
               branches: ctx.siteConfig.branches.map((b) => ({ id: b.id, label: b.label })),
               readiness: previewReport
                 ? {
@@ -1724,6 +1872,7 @@ export function createBookPublishingServerPlugin(
                 : null,
               content_changed: contentChanged,
               cached_render: cachedRenderPayload,
+              cached_renders_by_format: cachedRendersByFormat,
             },
             200,
             { 'cache-control': 'no-store' }
@@ -1756,6 +1905,169 @@ export function createBookPublishingServerPlugin(
 
           const serverPorts = ctx.ports as KinloomServerPorts;
           const { config, secrets } = await loadEffectiveConfigAndSecrets(serverPorts);
+          const requestedFormat = parsed.data.format;
+          const rawBundle = await loadArchiveBundleForBook(serverPorts, ctx.siteConfig);
+          const nowIso = serverPorts.clock.nowIso();
+          const nowMs = Date.parse(nowIso) || Date.now();
+
+          const resolvedTrimPreset = resolveMemberTrimPresetForFormat(
+            requestedFormat,
+            parsed.data.trimPreset,
+            config.defaultTrimPreset
+          );
+          const effectiveFormat: BookDownloadFormat =
+            requestedFormat ?? inferDownloadFormatFromTrimPreset(resolvedTrimPreset);
+
+          const normalizedSpec = normalizeBookRenderSpec(
+            {
+              title: parsed.data.title,
+              branchId: parsed.data.branchId,
+              trimPreset: resolvedTrimPreset,
+              edition: 'public',
+              includeLiving: false,
+              allowLivingPortraits: false,
+              proofMarks: false,
+            },
+            config
+          );
+
+          if (effectiveFormat === 'epub') {
+            const epubContentHash = await computeBookContentHash({
+              bundle: rawBundle,
+              siteConfig: ctx.siteConfig,
+              spec: normalizedSpec,
+              rendererKind: 'kinloom-epub3',
+            });
+            const cachedEpub = await loadCachedRenderManifest(serverPorts, cacheManifestKey(epubContentHash));
+            if (
+              cachedEpub?.epubArtifactId &&
+              cachedEpub.spec.edition === 'public' &&
+              !cachedEpub.spec.includeLiving
+            ) {
+              const epubExists = await serverPorts.mediaStore.get(
+                artifactMediaKey(cachedEpub.epubArtifactId)
+              );
+              if (epubExists) {
+                const epubArtifact = await signExistingArtifactToken({
+                  ctx,
+                  artifactId: cachedEpub.epubArtifactId,
+                  fileName: 'kinloom-family-book.epub',
+                  nowMs,
+                });
+                return jsonResponse(
+                  {
+                    cached: true,
+                    format: 'epub',
+                    content_hash: epubContentHash,
+                    compiled_at: cachedEpub.compiledAt,
+                    spec: cachedEpub.spec,
+                    report: cachedEpub.report,
+                    renderer: cachedEpub.renderer,
+                    artifacts: {
+                      interior_pdf_url: '',
+                      cover_pdf_url: '',
+                      interior_bytes: 0,
+                      cover_bytes: 0,
+                      epub_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${epubArtifact.token}`,
+                      epub_bytes: cachedEpub.epubBytes ?? 0,
+                      expires_at: epubArtifact.expiresAtIso,
+                    },
+                  },
+                  200,
+                  { 'cache-control': 'no-store' }
+                );
+              }
+            }
+
+            const { bundle, imageDimensionsByFile } = await prepareBookMediaForServerRender({
+              bundle: rawBundle,
+              ctx,
+              ports: serverPorts,
+              nowMs,
+            });
+            const epubResult = await compileArchivalBookEpub({
+              bundle,
+              siteConfig: ctx.siteConfig,
+              options: {
+                title: normalizedSpec.title || undefined,
+                trimPreset: normalizedSpec.trimPreset,
+                binding: normalizedSpec.binding,
+                paperStock: normalizedSpec.paperStock,
+                edition: 'public',
+                includeLiving: false,
+                allowLivingPortraits: false,
+                acknowledgeReviewFlags: true,
+                branchId: normalizedSpec.branchId || undefined,
+                mediaBaseUrl: ctx.url.origin,
+                imageDimensionsByFile,
+                generatedAtIso: nowIso,
+                referenceYear: parseReferenceYear(nowIso),
+              },
+            });
+            const { epubArtifactId } = cachedArtifactIdsForHash(epubContentHash);
+            const epubArtifact = await storeSignedArtifact({
+              ctx,
+              ports: serverPorts,
+              bytes: epubResult.bytes,
+              fileName: epubResult.fileName,
+              nowMs,
+              artifactId: epubArtifactId,
+            });
+            const epubManifest: CachedBookRenderManifest = {
+              version: 1,
+              contentHash: epubContentHash,
+              compiledAt: nowIso,
+              renderer: 'kinloom-epub3',
+              format: 'epub',
+              spec: normalizedSpec,
+              report: epubResult.report,
+              interiorArtifactId: '',
+              coverArtifactId: '',
+              interiorBytes: 0,
+              coverBytes: 0,
+              epubArtifactId,
+              epubBytes: epubResult.bytes.byteLength,
+            };
+            const epubManifestBody = new TextEncoder().encode(JSON.stringify(epubManifest));
+            const epubManifestSha = await sha256Hex(epubManifestBody);
+            await serverPorts.mediaStore.put({
+              key: cacheManifestKey(epubContentHash),
+              body: epubManifestBody.buffer.slice(0),
+              contentType: 'application/json',
+              sha256: epubManifestSha,
+            });
+            if (!normalizedSpec.branchId) {
+              await serverPorts.mediaStore.put({
+                key: memberFormatCacheKey('epub'),
+                body: epubManifestBody.buffer.slice(0),
+                contentType: 'application/json',
+                sha256: epubManifestSha,
+              });
+            }
+            return jsonResponse(
+              {
+                cached: false,
+                format: 'epub',
+                content_hash: epubContentHash,
+                compiled_at: nowIso,
+                spec: normalizedSpec,
+                report: epubResult.report,
+                renderer: 'kinloom-epub3',
+                artifacts: {
+                  interior_pdf_url: '',
+                  cover_pdf_url: '',
+                  interior_bytes: 0,
+                  cover_bytes: 0,
+                  epub_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${epubArtifact.token}`,
+                  epub_bytes: epubResult.bytes.byteLength,
+                  expires_at: epubArtifact.expiresAtIso,
+                },
+              },
+              200,
+              { 'cache-control': 'no-store' }
+            );
+          }
+
           const activePdfRenderer = resolvePdfRenderer({
             config,
             secrets,
@@ -1768,21 +2080,6 @@ export function createBookPublishingServerPlugin(
               'PDF book generation is not configured by your archive administrator yet.'
             );
           }
-
-          const rawBundle = await loadArchiveBundleForBook(serverPorts, ctx.siteConfig);
-          const nowIso = serverPorts.clock.nowIso();
-          const nowMs = Date.parse(nowIso) || Date.now();
-          const normalizedSpec = normalizeBookRenderSpec(
-            {
-              title: parsed.data.title,
-              branchId: parsed.data.branchId,
-              edition: 'public',
-              includeLiving: false,
-              allowLivingPortraits: false,
-              proofMarks: false,
-            },
-            config
-          );
           const contentHash = await computeBookContentHash({
             bundle: rawBundle,
             siteConfig: ctx.siteConfig,
@@ -1883,18 +2180,30 @@ export function createBookPublishingServerPlugin(
             }),
           ]);
 
-          await saveCachedRenderManifest(serverPorts, {
+          const memberFmtManifest: CachedBookRenderManifest = {
             version: 1,
             contentHash,
             compiledAt: nowIso,
             renderer: activePdfRenderer.adapterKind,
+            format: effectiveFormat,
             spec: normalizedSpec,
             report: compiled.report,
             interiorArtifactId,
             coverArtifactId,
             interiorBytes: interiorPdf.byteLength,
             coverBytes: coverPdf.byteLength,
-          });
+          };
+          await saveCachedRenderManifest(serverPorts, memberFmtManifest);
+          if (!normalizedSpec.branchId) {
+            const fmtBody = new TextEncoder().encode(JSON.stringify(memberFmtManifest));
+            const fmtSha = await sha256Hex(fmtBody);
+            await serverPorts.mediaStore.put({
+              key: memberFormatCacheKey(effectiveFormat),
+              body: fmtBody.buffer.slice(0),
+              contentType: 'application/json',
+              sha256: fmtSha,
+            });
+          }
 
           return jsonResponse(
             {
@@ -2269,11 +2578,12 @@ export function createBookPublishingServerPlugin(
               'Book artifact token is invalid, expired, or revoked.'
             );
           }
+          const isEpub = verified.fileName.endsWith('.epub') || verified.artifactId.endsWith('_epub');
           return new Response(stored.body, {
             status: 200,
             headers: {
-              'content-type': 'application/pdf',
-              'content-disposition': `inline; filename="${verified.fileName}"`,
+              'content-type': isEpub ? 'application/epub+zip' : 'application/pdf',
+              'content-disposition': `${isEpub ? 'attachment' : 'inline'}; filename="${verified.fileName}"`,
               'cache-control': 'no-store',
               'x-robots-tag': 'noindex, nofollow',
             },

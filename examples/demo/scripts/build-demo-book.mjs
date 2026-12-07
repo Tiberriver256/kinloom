@@ -11,7 +11,7 @@ import {
   parsePlacesYaml,
   parseSourcesYaml,
 } from '@kinloom/core';
-import { compileArchivalBook, inspectPdfPrepress } from '@kinloom/server';
+import { compileArchivalBook, compileArchivalBookEpub, inspectPdfPrepress } from '@kinloom/server';
 
 const demoRoot = path.resolve(import.meta.dirname, '..');
 const dataDir = path.join(demoRoot, 'data');
@@ -147,11 +147,30 @@ async function main() {
     })),
   };
 
-  const compiled = compileArchivalBook({
+  const compileEdition = (trimPreset) =>
+    compileArchivalBook({
+      bundle: bundleForBook,
+      siteConfig,
+      options: {
+        trimPreset,
+        binding: BINDING,
+        paperStock: PAPER_STOCK,
+        edition: 'public',
+        includeLiving: false,
+        allowLivingPortraits: false,
+        proofMarks: false,
+        generatedAtIso: GENERATED_AT_ISO,
+        referenceYear,
+      },
+    });
+
+  const compiled = compileEdition(TRIM_PRESET);
+  const compiledPortrait = compileEdition('quarto-8.5x11');
+  const compiledEpub = await compileArchivalBookEpub({
     bundle: bundleForBook,
     siteConfig,
     options: {
-      trimPreset: TRIM_PRESET,
+      trimPreset: 'quarto-8.5x11',
       binding: BINDING,
       paperStock: PAPER_STOCK,
       edition: 'public',
@@ -166,11 +185,28 @@ async function main() {
   const browser = await launchChromium();
   let interiorPdf;
   let coverPdf;
+  let portraitInteriorPdf;
+  let portraitCoverPdf;
   try {
     const geom = compiled.report.interiorGeometry;
     const coverDims = compiled.report.coverDimensions;
     interiorPdf = await renderHtmlToPdf(browser, compiled.interiorHtml, geom.bleedWidthIn, geom.bleedHeightIn);
     coverPdf = await renderHtmlToPdf(browser, compiled.coverHtml, coverDims.totalWidthIn, coverDims.totalHeightIn);
+
+    const pGeom = compiledPortrait.report.interiorGeometry;
+    const pCoverDims = compiledPortrait.report.coverDimensions;
+    portraitInteriorPdf = await renderHtmlToPdf(
+      browser,
+      compiledPortrait.interiorHtml,
+      pGeom.bleedWidthIn,
+      pGeom.bleedHeightIn
+    );
+    portraitCoverPdf = await renderHtmlToPdf(
+      browser,
+      compiledPortrait.coverHtml,
+      pCoverDims.totalWidthIn,
+      pCoverDims.totalHeightIn
+    );
   } finally {
     await browser.close().catch(() => {});
   }
@@ -181,54 +217,90 @@ async function main() {
   fs.mkdirSync(booksOutDir, { recursive: true });
   fs.writeFileSync(path.join(booksOutDir, 'interior.pdf'), interiorPdf);
   fs.writeFileSync(path.join(booksOutDir, 'cover.pdf'), coverPdf);
+  fs.writeFileSync(path.join(booksOutDir, 'portrait-interior.pdf'), portraitInteriorPdf);
+  fs.writeFileSync(path.join(booksOutDir, 'portrait-cover.pdf'), portraitCoverPdf);
+  fs.writeFileSync(path.join(booksOutDir, 'family-book.epub'), compiledEpub.bytes);
+
+  const buildCachedEntry = (doc, format, trimPreset, renderer, artifacts) => ({
+    content_hash: `demo-${bundle.meta.version}-${format}`,
+    compiled_at: GENERATED_AT_ISO,
+    renderer,
+    format,
+    up_to_date: true,
+    spec: {
+      title: doc.report.title,
+      subtitle: doc.report.subtitle,
+      dedication: '',
+      trimPreset,
+      binding: BINDING,
+      paperStock: PAPER_STOCK,
+      edition: 'public',
+      includeLiving: false,
+      allowLivingPortraits: false,
+      branchId: '',
+      rootPersonId: '',
+      proofMarks: false,
+    },
+    report: {
+      title: doc.report.title,
+      subtitle: doc.report.subtitle,
+      edition: doc.report.edition,
+      colophonNotice: doc.report.colophonNotice,
+      counts: doc.report.counts,
+      coverDimensions: doc.report.coverDimensions,
+      warnings: doc.report.warnings,
+    },
+    artifacts,
+  });
+
+  const landscapeCached = buildCachedEntry(compiled, 'landscape-pdf', TRIM_PRESET, 'playwright-chromium', {
+    interior_pdf_url: 'books/interior.pdf',
+    cover_pdf_url: 'books/cover.pdf',
+    interior_bytes: interiorPdf.byteLength,
+    cover_bytes: coverPdf.byteLength,
+    expires_at: '2099-12-31T23:59:59.000Z',
+  });
+  const portraitCached = buildCachedEntry(
+    compiledPortrait,
+    'portrait-pdf',
+    'quarto-8.5x11',
+    'playwright-chromium',
+    {
+      interior_pdf_url: 'books/portrait-interior.pdf',
+      cover_pdf_url: 'books/portrait-cover.pdf',
+      interior_bytes: portraitInteriorPdf.byteLength,
+      cover_bytes: portraitCoverPdf.byteLength,
+      expires_at: '2099-12-31T23:59:59.000Z',
+    }
+  );
+  const epubCached = buildCachedEntry(compiledEpub, 'epub', 'quarto-8.5x11', 'kinloom-epub3', {
+    interior_pdf_url: '',
+    cover_pdf_url: '',
+    interior_bytes: 0,
+    cover_bytes: 0,
+    epub_url: 'books/family-book.epub',
+    epub_bytes: compiledEpub.bytes.byteLength,
+    expires_at: '2099-12-31T23:59:59.000Z',
+  });
 
   const manifest = {
     plugin_id: 'kinloom-book-publishing',
     pdf_available: true,
+    epub_available: true,
     branches: [],
     readiness: {
-      included_people: compiled.report.counts.includedPeople,
-      excluded_living_people: compiled.report.counts.excludedLivingPeople,
-      included_media: compiled.report.counts.includedMedia,
-      excluded_living_media: compiled.report.counts.excludedLivingMedia,
-      estimated_pages: compiled.report.counts.finalPageCount,
+      included_people: compiledPortrait.report.counts.includedPeople,
+      excluded_living_people: compiledPortrait.report.counts.excludedLivingPeople,
+      included_media: compiledPortrait.report.counts.includedMedia,
+      excluded_living_media: compiledPortrait.report.counts.excludedLivingMedia,
+      estimated_pages: compiledPortrait.report.counts.finalPageCount,
     },
     content_changed: false,
-    cached_render: {
-      content_hash: `demo-${bundle.meta.version}`,
-      compiled_at: GENERATED_AT_ISO,
-      renderer: 'playwright-chromium',
-      up_to_date: true,
-      spec: {
-        title: compiled.report.title,
-        subtitle: compiled.report.subtitle,
-        dedication: '',
-        trimPreset: TRIM_PRESET,
-        binding: BINDING,
-        paperStock: PAPER_STOCK,
-        edition: 'public',
-        includeLiving: false,
-        allowLivingPortraits: false,
-        branchId: '',
-        rootPersonId: '',
-        proofMarks: false,
-      },
-      report: {
-        title: compiled.report.title,
-        subtitle: compiled.report.subtitle,
-        edition: compiled.report.edition,
-        colophonNotice: compiled.report.colophonNotice,
-        counts: compiled.report.counts,
-        coverDimensions: compiled.report.coverDimensions,
-        warnings: compiled.report.warnings,
-      },
-      artifacts: {
-        interior_pdf_url: 'books/interior.pdf',
-        cover_pdf_url: 'books/cover.pdf',
-        interior_bytes: interiorPdf.byteLength,
-        cover_bytes: coverPdf.byteLength,
-        expires_at: '2099-12-31T23:59:59.000Z',
-      },
+    cached_render: portraitCached,
+    cached_renders_by_format: {
+      'portrait-pdf': portraitCached,
+      'landscape-pdf': landscapeCached,
+      epub: epubCached,
     },
   };
 
