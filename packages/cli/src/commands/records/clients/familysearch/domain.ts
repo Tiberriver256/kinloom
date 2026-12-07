@@ -471,7 +471,31 @@ export type ParsedMemoryDownloadTarget =
 
 export type ParsedFilmTarget =
   | { readonly kind: 'dgs'; readonly dgsNumber: string }
-  | { readonly kind: 'image_ark'; readonly ark: string; readonly imageId: string };
+  | { readonly kind: 'image_ark'; readonly ark: string; readonly imageId: string }
+  | { readonly kind: 'das_apid'; readonly apid: string };
+
+export type DasApidNodeClassification =
+  | {
+      readonly kind: 'film_container';
+      readonly dgsNumber: string;
+      readonly filmNode: DasFilmNodeInfo;
+    }
+  | {
+      readonly kind: 'apid_container';
+      readonly filmApid: string;
+      readonly totalImages: number;
+      readonly restricted: boolean | null;
+    }
+  | {
+      readonly kind: 'frame_with_dgs';
+      readonly dgsNumber: string;
+      readonly imageNumber: number | null;
+      readonly currentImageArk: string | null;
+    }
+  | {
+      readonly kind: 'needs_parent_lookup';
+      readonly currentImageArk: string | null;
+    };
 
 export interface RecordImageNavigation {
   readonly apid: string | null;
@@ -750,12 +774,21 @@ export function buildFilmFrameViewerUrl(
   return `${FAMILYSEARCH_ENDPOINTS[env].webOrigin}/search/film/${encodeURIComponent(normalizedDgs)}?i=${frameIndex}`;
 }
 
+export function buildRmsFilmViewerUrl(env: FamilySearchEnv, apid: string): string {
+  return `${FAMILYSEARCH_ENDPOINTS[env].webOrigin}/records/images/image-details?rmsId=${encodeURIComponent(apid)}`;
+}
+
+export function buildRmsFilmFrameViewerUrl(env: FamilySearchEnv, apid: string, imageNumber: number): string {
+  const frameIndex = Number.isInteger(imageNumber) && imageNumber >= 1 ? imageNumber - 1 : 0;
+  return `${FAMILYSEARCH_ENDPOINTS[env].webOrigin}/records/images/image-details?rmsId=${encodeURIComponent(apid)}&imageIndex=${frameIndex}`;
+}
+
 export function parseFilmTarget(raw: string, _env: FamilySearchEnv = 'production'): ParsedFilmTarget {
   const trimmed = raw.trim();
   if (!trimmed) {
     throw new FamilySearchError(
       'INVALID_IDENTIFIER',
-      `Invalid FamilySearch film target '${raw}'. Expected a DGS number (for example, 007621645), dgs:<DGS>, or a 3:1 image ARK (ark:/61903/3:1:... or 3:1:...).`,
+      `Invalid FamilySearch film target '${raw}'. Expected a DGS number (for example, 007621645), dgs:<DGS>, a 3:1 image ARK (ark:/61903/3:1:... or 3:1:...), or a DAS APID (TH-...).`,
       { exitCode: 2 }
     );
   }
@@ -774,9 +807,17 @@ export function parseFilmTarget(raw: string, _env: FamilySearchEnv = 'production
         return { kind: 'dgs', dgsNumber: normalizeDgsNumber(matchedDgs) };
       }
     }
+    const rmsIdParam = (parsed.searchParams.get('rmsId') ?? parsed.searchParams.get('rmsid'))?.trim();
+    if (rmsIdParam && DAS_APID_RE.test(rmsIdParam)) {
+      return { kind: 'das_apid', apid: rmsIdParam.toUpperCase() };
+    }
     const filmPathMatch = /\/(?:search\/)?film\/(\d{5,12})(?:_[A-Za-z0-9-]+)*(?:\/|$)/i.exec(parsed.pathname);
     if (filmPathMatch?.[1]) {
       return { kind: 'dgs', dgsNumber: normalizeDgsNumber(filmPathMatch[1]) };
+    }
+    const dasUrlMatch = DAS_URL_APID_RE.exec(parsed.pathname);
+    if (dasUrlMatch?.[1] && DAS_APID_RE.test(dasUrlMatch[1])) {
+      return { kind: 'das_apid', apid: dasUrlMatch[1].toUpperCase() };
     }
     const stripped = parsed.pathname.replace(/^\/+/, '');
     const imgMatch = /^ark:\/61903\/(3:1:[A-Za-z0-9._-]+)$/i.exec(stripped);
@@ -789,7 +830,7 @@ export function parseFilmTarget(raw: string, _env: FamilySearchEnv = 'production
     }
     throw new FamilySearchError(
       'INVALID_IDENTIFIER',
-      `URL '${raw}' is not a FamilySearch DGS film URL or 3:1 image ARK URL.`,
+      `URL '${raw}' is not a FamilySearch DGS film URL, rmsId=TH-... URL, or 3:1 image ARK URL.`,
       { exitCode: 2 }
     );
   }
@@ -841,6 +882,10 @@ export function parseFilmTarget(raw: string, _env: FamilySearchEnv = 'production
     );
   }
 
+  if (DAS_APID_RE.test(trimmed)) {
+    return { kind: 'das_apid', apid: trimmed.toUpperCase() };
+  }
+
   const dgsMatch = DGS_BARE_RE.exec(trimmed);
   const matchedDgs = dgsMatch?.[1] ?? dgsMatch?.[2] ?? dgsMatch?.[3];
   if (matchedDgs) {
@@ -850,14 +895,14 @@ export function parseFilmTarget(raw: string, _env: FamilySearchEnv = 'production
   if (/^dgs:/i.test(trimmed)) {
     throw new FamilySearchError(
       'INVALID_ARGUMENT',
-      `Invalid FamilySearch film target '${raw}'. Expected a DGS film number (for example, 005157315 or dgs:005157315) or a 3:1 image ARK (for example, ark:/61903/3:1:... or 3:1:...). For a specific frame locator such as dgs:005157315.742 or dgs:005157315:742, use 'kinloom familysearch download'.`,
+      `Invalid FamilySearch film target '${raw}'. Expected a DGS film number (for example, 005157315 or dgs:005157315), a 3:1 image ARK (for example, ark:/61903/3:1:... or 3:1:...), or a DAS APID (TH-...). For a specific frame locator such as dgs:005157315.742 or dgs:005157315:742, use 'kinloom familysearch download'.`,
       { exitCode: 2 }
     );
   }
 
   throw new FamilySearchError(
     'INVALID_IDENTIFIER',
-    `Invalid FamilySearch film target '${raw}'. Expected a DGS number (for example, 007621645), dgs:<DGS>, or a 3:1 image ARK (ark:/61903/3:1:... or 3:1:...).`,
+    `Invalid FamilySearch film target '${raw}'. Expected a DGS number (for example, 007621645), dgs:<DGS>, a 3:1 image ARK (ark:/61903/3:1:... or 3:1:...), or a DAS APID (TH-...).`,
     { exitCode: 2 }
   );
 }
@@ -964,6 +1009,84 @@ export function parseDasFilmNodeResponse(payload: unknown, fallbackDgs: string):
     total_images: childCount !== null && Number.isInteger(childCount) && childCount >= 0 ? childCount : 0,
     restricted,
   };
+}
+
+export function classifyDasApidNode(payload: unknown, apid: string): DasApidNodeClassification {
+  const root = readRecord(payload);
+  if (!root || Object.keys(root).length === 0) {
+    return { kind: 'needs_parent_lookup', currentImageArk: null };
+  }
+  const name = readNonEmptyString(root['name']);
+  const childCount = readFiniteNumber(root['childCount']);
+  const resolvedApid = readNonEmptyString(root['apid']) ?? apid;
+  if (name && /^\d{1,12}$/.test(name)) {
+    const dgsNumber = normalizeDgsNumber(name);
+    const parsedNode = parseDasFilmNodeResponse(payload, dgsNumber);
+    return {
+      kind: 'film_container',
+      dgsNumber: parsedNode.dgs_number,
+      filmNode: {
+        ...parsedNode,
+        film_apid: parsedNode.film_apid ?? resolvedApid,
+      },
+    };
+  }
+  if (childCount !== null && Number.isInteger(childCount) && childCount > 0) {
+    const accessStatus = parseDasAccessControlStatus(payload, `DAS film ${resolvedApid}`);
+    const restricted =
+      accessStatus.state === 'restricted' ? true : accessStatus.state === 'unrestricted' ? false : null;
+    return {
+      kind: 'apid_container',
+      filmApid: resolvedApid,
+      totalImages: childCount,
+      restricted,
+    };
+  }
+  const currentImageArk = extractDasNodeArk(payload);
+  const frameIdentity = extractDasFrameIdentityFromNode(payload);
+  if (frameIdentity.dgs_number) {
+    return {
+      kind: 'frame_with_dgs',
+      dgsNumber: frameIdentity.dgs_number,
+      imageNumber: frameIdentity.image_number,
+      currentImageArk,
+    };
+  }
+  return { kind: 'needs_parent_lookup', currentImageArk };
+}
+
+export function extractDgsNumberFromDasChildren(payload: unknown): string | null {
+  const root = readRecord(payload);
+  if (!root) {
+    return null;
+  }
+  for (const child of readRecordArray(root['children'])) {
+    const fromName = extractDasFrameIdentityFromName(readNonEmptyString(child['name'])).dgs_number;
+    if (fromName) {
+      return fromName;
+    }
+    const rawLocator = readNonEmptyString(child['locator']);
+    if (rawLocator) {
+      const locatorMatch = DAS_FRAME_LOCATOR_RE.exec(rawLocator);
+      const locatorDgs = locatorMatch?.[1] ?? locatorMatch?.[2];
+      if (locatorDgs) {
+        return normalizeDgsNumber(locatorDgs);
+      }
+    }
+  }
+  return null;
+}
+
+export function buildDasApidUnresolvableError(apid: string): FamilySearchError {
+  return new FamilySearchError(
+    'IMAGE_UNAVAILABLE',
+    `DAS APID '${apid}' did not expose a parent DGS film or browsable film children in FamilySearch DAS metadata.`,
+    {
+      exitCode: 1,
+      requiresInteractiveHuman: false,
+      hint: `Download this image directly with 'kinloom familysearch download ${apid} --out <PATH>' or locate its parent DGS film with 'kinloom familysearch catalog'.`,
+    }
+  );
 }
 
 const DAS_ARK_EXPLICIT_KEYS = [
@@ -1096,15 +1219,18 @@ export function extractDasNodeArk(payload: unknown): string | null {
 
 export function parseDasFilmChildrenResponse(
   payload: unknown,
-  dgsNumber: string,
+  dgsNumber: string | null,
   env: FamilySearchEnv,
-  options?: { readonly parentRestricted?: boolean | null | undefined }
+  options?: {
+    readonly parentRestricted?: boolean | null | undefined;
+    readonly filmApid?: string | null | undefined;
+  }
 ): FsFilmFrame[] {
   const root = readRecord(payload);
   if (!root) {
     return [];
   }
-  const normalizedDgs = normalizeDgsNumber(dgsNumber);
+  const normalizedDgs = dgsNumber ? normalizeDgsNumber(dgsNumber) : null;
   const webOrigin = FAMILYSEARCH_ENDPOINTS[env].webOrigin;
   const frames: FsFilmFrame[] = [];
   for (const child of readRecordArray(root['children'])) {
@@ -1113,7 +1239,8 @@ export function parseDasFilmChildrenResponse(
     if (!apid || !name) {
       continue;
     }
-    const locator = readNonEmptyString(child['locator']) ?? `dgs:${normalizedDgs}.${name}`;
+    const locator =
+      readNonEmptyString(child['locator']) ?? (normalizedDgs ? `dgs:${normalizedDgs}.${name}` : apid);
     const orderRaw = readFiniteNumber(child['order']);
     let imageNumber: number | null =
       orderRaw !== null && Number.isInteger(orderRaw) && orderRaw >= 1 ? orderRaw : null;
@@ -1141,7 +1268,9 @@ export function parseDasFilmChildrenResponse(
       ark: frameArk,
       viewer_url: frameArk
         ? `${webOrigin}/${frameArk}`
-        : buildFilmFrameViewerUrl(env, normalizedDgs, imageNumber),
+        : normalizedDgs
+          ? buildFilmFrameViewerUrl(env, normalizedDgs, imageNumber)
+          : buildRmsFilmFrameViewerUrl(env, options?.filmApid ?? apid, imageNumber),
       restricted,
     });
   }
@@ -1167,7 +1296,7 @@ export function resolveDasNodeDownload(payload: unknown, targetLabel: string): R
 }
 
 export function assembleFilmResult(options: {
-  readonly dgsNumber: string;
+  readonly dgsNumber: string | null;
   readonly filmApid: string | null;
   readonly totalImages: number;
   readonly start: number;
@@ -1183,7 +1312,9 @@ export function assembleFilmResult(options: {
   readonly env: FamilySearchEnv;
   readonly transport: FamilySearchAuthMode;
 }): FsFilmResult {
-  const filmViewerUrl = buildFilmViewerUrl(options.env, options.dgsNumber);
+  const filmViewerUrl = options.dgsNumber
+    ? buildFilmViewerUrl(options.env, options.dgsNumber)
+    : buildRmsFilmViewerUrl(options.env, options.filmApid ?? '');
   const webOrigin = FAMILYSEARCH_ENDPOINTS[options.env].webOrigin;
   const annotateFrame = (frame: FsFilmFrame): FsFilmFrame => {
     if (options.currentImageNumber === null) {
@@ -1200,11 +1331,9 @@ export function assembleFilmResult(options: {
     if (!assignedArk) {
       return frame;
     }
-    const frameFallbackViewerUrl = buildFilmFrameViewerUrl(
-      options.env,
-      options.dgsNumber,
-      frame.image_number
-    );
+    const frameFallbackViewerUrl = options.dgsNumber
+      ? buildFilmFrameViewerUrl(options.env, options.dgsNumber, frame.image_number)
+      : buildRmsFilmFrameViewerUrl(options.env, options.filmApid ?? frame.apid, frame.image_number);
     return {
       ...frame,
       ark: assignedArk,
@@ -1267,7 +1396,7 @@ export function assembleFilmResult(options: {
     waypoint_image_index: options.waypointImageIndex,
     waypoint_image_count: options.waypointImageCount,
     frames,
-    url: buildFilmViewerUrl(options.env, options.dgsNumber),
+    url: filmViewerUrl,
     transport: options.transport,
   };
 }
@@ -1471,6 +1600,10 @@ export function buildDasFilmErrorHint(
     if (detail && /exceeds total images/i.test(detail)) {
       return `Retry 'kinloom familysearch film ${dgsRef}' with a --start value within the reported total_images range.`;
     }
+    if (DAS_APID_RE.test(dgsOrLabel.trim())) {
+      const normalizedApid = dgsOrLabel.trim().toUpperCase();
+      return `DAS APID '${normalizedApid}' was not found as a film node. Try 'kinloom familysearch download ${normalizedApid} --out <PATH>' or locate the DGS with 'kinloom familysearch catalog'.`;
+    }
     return `Verify the DGS number with 'kinloom familysearch catalog --id <ID>' or check whether the reel is microfilm-only (available_online: false) and not digitized in DAS.`;
   }
   return dgs
@@ -1616,13 +1749,16 @@ export function assertDasFilmNodeAccessible(nodeData: unknown, dgsNumber: string
 }
 
 export function assertDasFilmFramesAvailable(options: {
-  readonly dgsNumber: string;
+  readonly dgsNumber: string | null;
+  readonly filmApid?: string | null | undefined;
   readonly totalImages: number;
   readonly start: number;
   readonly fetchedFrames: readonly FsFilmFrame[];
   readonly childrenData: unknown;
 }): void {
-  const label = `DGS film ${options.dgsNumber}`;
+  const ref = options.dgsNumber ?? options.filmApid ?? '(unknown)';
+  const label = options.dgsNumber ? `DGS film ${options.dgsNumber}` : `DAS film ${ref}`;
+  const targetDesc = options.dgsNumber ? `DGS film '${options.dgsNumber}'` : `DAS film '${ref}'`;
   const classified = classifyDasErrorPayload(options.childrenData, label);
   if (classified) {
     throw new FamilySearchError(classified.errorCode, classified.message, {
@@ -1636,31 +1772,31 @@ export function assertDasFilmFramesAvailable(options: {
     return;
   }
   if (options.totalImages > 0 && options.start > options.totalImages) {
-    const message = `Requested start image ${options.start} exceeds total images (${options.totalImages}) for DGS film '${options.dgsNumber}'.`;
+    const message = `Requested start image ${options.start} exceeds total images (${options.totalImages}) for ${targetDesc}.`;
     throw new FamilySearchError('NOT_FOUND', message, {
       exitCode: 1,
       requiresInteractiveHuman: false,
-      hint: buildDasFilmErrorHint('NOT_FOUND', options.dgsNumber, message),
+      hint: buildDasFilmErrorHint('NOT_FOUND', ref, message),
     });
   }
   if (options.totalImages > 0) {
     throw new FamilySearchError(
       'IMAGE_UNAVAILABLE',
-      `DGS film '${options.dgsNumber}' reported ${options.totalImages} image(s) in DAS metadata but returned 0 frames starting at image ${options.start}; frames are unavailable online or restricted to a FamilySearch Center or affiliate library.`,
+      `${targetDesc} reported ${options.totalImages} image(s) in DAS metadata but returned 0 frames starting at image ${options.start}; frames are unavailable online or restricted to a FamilySearch Center or affiliate library.`,
       {
         exitCode: 1,
         requiresInteractiveHuman: false,
-        hint: buildDasFilmErrorHint('IMAGE_UNAVAILABLE', options.dgsNumber),
+        hint: buildDasFilmErrorHint('IMAGE_UNAVAILABLE', ref),
       }
     );
   }
   throw new FamilySearchError(
     'IMAGE_UNAVAILABLE',
-    `DGS film '${options.dgsNumber}' returned 0 digitized frames from FamilySearch DAS; the reel may be undigitized, unavailable online, or restricted to a FamilySearch Center or affiliate library.`,
+    `${targetDesc} returned 0 digitized frames from FamilySearch DAS; the reel may be undigitized, unavailable online, or restricted to a FamilySearch Center or affiliate library.`,
     {
       exitCode: 1,
       requiresInteractiveHuman: false,
-      hint: buildDasFilmErrorHint('IMAGE_UNAVAILABLE', options.dgsNumber),
+      hint: buildDasFilmErrorHint('IMAGE_UNAVAILABLE', ref),
     }
   );
 }

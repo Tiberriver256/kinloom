@@ -525,7 +525,7 @@ export interface FsFilmFrame {
 
 export interface FsFilmResult {
   readonly ok: true;
-  readonly dgs_number: string;
+  readonly dgs_number: string | null;
   readonly film_apid: string | null;
   readonly total_images: number;
   readonly start: number;

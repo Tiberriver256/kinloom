@@ -367,6 +367,13 @@ const DOWNLOAD_OPTIONS: readonly OptionSpec[] = [
     help: 'Adjacent film frame offset for 3:1 image ARKs (for example, 1 for facing/next page, -1 for previous page; range -50..50).',
   },
   {
+    key: 'memory',
+    kind: 'string',
+    flags: ['--memory'],
+    metavar: 'ID_OR_URL',
+    help: 'Memory target alias for positional <memory-id>, memory:<ID>, memory ARK (ark:/61903/3:2:*), or memory URL (cannot be combined with --dgs, --image, --offset, or a positional target).',
+  },
+  {
     key: 'dgs',
     kind: 'string',
     flags: ['--dgs'],
@@ -776,7 +783,7 @@ const FILM_SPEC: CommandParseSpec = {
   allowPositionals: true,
   minPositionals: 0,
   maxPositionals: 1,
-  positionalLabel: 'DGS film number or 3:1 image ARK',
+  positionalLabel: 'DGS film number, 3:1 image ARK, or DAS APID (TH-...)',
 };
 const SEARCH_SPEC: CommandParseSpec = { options: SEARCH_OPTIONS, allowPositionals: true };
 const RECORD_SPEC: CommandParseSpec = {
@@ -823,6 +830,10 @@ const OPTION_SYNONYM_MAP: Readonly<Record<string, readonly string[]>> = {
   eventyear: ['--event-year'],
   'event-year-range': ['--event-year'],
   eventyearrange: ['--event-year'],
+  'any-year-range': ['--event-year'],
+  anyyearrange: ['--event-year'],
+  'year-range': ['--event-year'],
+  yearrange: ['--event-year'],
   'event-date': ['--event-year'],
   'marriage-year-range': ['--event-year'],
   marriageyearrange: ['--event-year'],
@@ -907,6 +918,8 @@ const OPTION_SYNONYM_MAP: Readonly<Record<string, readonly string[]>> = {
   frame: ['--image'],
   'image-number': ['--image'],
   'image-num': ['--image'],
+  'memory-id': ['--memory'],
+  memoryid: ['--memory'],
 };
 
 function levenshteinDistance(a: string, b: string): number {
@@ -995,6 +1008,10 @@ const OPTION_TYPO_HINTS: Readonly<Record<string, OptionTypoHint>> = {
   deathyearrange: { requiredFlag: '--death-year', replacement: '--death-year <YYYY-YYYY>' },
   'event-year-range': { requiredFlag: '--event-year', replacement: '--event-year <YYYY-YYYY>' },
   eventyearrange: { requiredFlag: '--event-year', replacement: '--event-year <YYYY-YYYY>' },
+  'any-year-range': { requiredFlag: '--event-year', replacement: '--event-year <YYYY-YYYY>' },
+  anyyearrange: { requiredFlag: '--event-year', replacement: '--event-year <YYYY-YYYY>' },
+  'year-range': { requiredFlag: '--event-year', replacement: '--event-year <YYYY-YYYY>' },
+  yearrange: { requiredFlag: '--event-year', replacement: '--event-year <YYYY-YYYY>' },
   'marriage-year-range': {
     requiredFlag: '--event-year',
     replacement: '--event-type Marriage --event-year <YYYY-YYYY>',
@@ -1092,12 +1109,12 @@ export function renderFamilySearchRootHelp(): string {
       {
         name: 'download',
         summary:
-          'Download a memory artifact, historical record scan (3:1:* with optional --offset), or DAS film frame (dgs:<DGS>.<FRAME>, dgs:<DGS>:<FRAME>, dgs:<DGS> --image <N>, --dgs <DGS> --image <N>, or TH-...).',
+          'Download a memory artifact (<ID>, --memory <ID_OR_URL>), historical record scan (3:1:* with optional --offset), or DAS film frame (dgs:<DGS>.<FRAME>, dgs:<DGS>:<FRAME>, dgs:<DGS> --image <N>, --dgs <DGS> --image <N>, or TH-...).',
       },
       {
         name: 'film',
         summary:
-          'List digitized frames on a DGS film (<DGS> or --dgs <DGS>) or inspect adjacent prev/next frames around a 3:1 image ARK.',
+          'List digitized frames on a DGS film (<DGS> or --dgs <DGS>), a DAS APID (TH-... or rmsId=TH-... URL), or adjacent prev/next frames around a 3:1 image ARK.',
       },
       { name: 'search', summary: 'Search FamilySearch historical records or Tree profiles.' },
       {
@@ -2421,13 +2438,13 @@ export async function runDownloadSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch download [<MEMORY_ID_OR_ARK_OR_FRAME_OR_URL> | --dgs <DGS>] --out <PATH> [--image N] [--offset N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+            'kinloom familysearch download [<MEMORY_ID_OR_ARK_OR_FRAME_OR_URL> | --memory <ID_OR_URL> | --dgs <DGS>] --out <PATH> [--image N] [--offset N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
           summary:
             'Download a memory artifact, viewable historical record scan (ark:/61903/3:1:*), or DAS film frame from an allowlisted FamilySearch host atomically.',
           options: DOWNLOAD_OPTIONS,
           notes: [
             'Supported targets:',
-            '  Memory IDs (e.g. 123456789 or memory:123456789), /memories/memory/<ID> or /platform/memories/memories/<ID> URLs, memory ARKs (ark:/61903/3:2:* or bare 3:2:*), and allowlisted artifact URLs.',
+            '  Memory IDs (e.g. 123456789, memory:123456789, or --memory 123456789), /memories/memory/<ID> or /platform/memories/memories/<ID> URLs (positional or via --memory <URL>), memory ARKs (ark:/61903/3:2:* or bare 3:2:*), and allowlisted artifact URLs.',
             '  Viewable historical record image ARKs (ark:/61903/3:1:*, bare 3:1:*, or https://www.familysearch.org/ark:/61903/3:1:*), verified against FamilySearch accessControl rights; partner-restricted or non-downloadable scans fail cleanly with IMAGE_RESTRICTED or IMAGE_UNAVAILABLE.',
             '  DAS film frame locators (dgs:<DGS>.<FRAME>, dgs:<DGS>:<FRAME>, bare dgs:<DGS> --image <N>, or --dgs <DGS> --image <N>, e.g. dgs:007621645.007621645_00143, dgs:7621645.143, dgs:7621645:143, dgs:005165796_002_M9SC-D2K:142, --dgs 005165796_002_M9SC-D2K --image 142, or dgs:007621645 --image 143) or DAS APIDs (TH-...) returned by `kinloom familysearch film`, verified against FamilySearch DAS node metadata and HTTP access controls.',
             '  Pass --offset <±N> (for example, --offset 1 for a facing ledger page or --offset -1 for the preceding page) with a 3:1 image ARK to resolve and download an adjacent frame on the same film.',
@@ -2451,24 +2468,73 @@ export async function runDownloadSubcommand(
   if (outRaw === undefined) {
     throw new CliValidationError("Missing required option '--out'.");
   }
-  const dgsFlag = getStringOption(parsed, 'dgs')?.trim() || undefined;
+  const dgsRaw = getStringOption(parsed, 'dgs');
+  const dgsFlag = dgsRaw?.trim() || undefined;
+  const memoryRaw = getStringOption(parsed, 'memory');
+  const memoryFlag = memoryRaw?.trim() || undefined;
   const positionalTarget = parsed.positionals[0]?.trim() || undefined;
-  if (dgsFlag !== undefined && positionalTarget !== undefined) {
+  if (memoryRaw !== undefined && dgsRaw !== undefined) {
     throw new FamilySearchError(
       'INVALID_ARGUMENT',
-      `Cannot combine '--dgs' ('${dgsFlag}') with positional download target '${positionalTarget}'. Pass either '--dgs <DGS> --image <N>' or a single positional target.`,
+      `Cannot combine '--memory' ('${memoryRaw}') with '--dgs' ('${dgsRaw}'). Pass either '--memory <ID_OR_URL>' or '--dgs <DGS> --image <N>'.`,
+      { exitCode: 2 }
+    );
+  }
+  if (memoryRaw !== undefined && positionalTarget !== undefined) {
+    throw new FamilySearchError(
+      'INVALID_ARGUMENT',
+      `Cannot combine '--memory' ('${memoryRaw}') with positional download target '${positionalTarget}'. Pass either '--memory <ID_OR_URL>' or a single positional target.`,
+      { exitCode: 2 }
+    );
+  }
+  if (dgsRaw !== undefined && positionalTarget !== undefined) {
+    throw new FamilySearchError(
+      'INVALID_ARGUMENT',
+      `Cannot combine '--dgs' ('${dgsRaw}') with positional download target '${positionalTarget}'. Pass either '--dgs <DGS> --image <N>' or a single positional target.`,
+      { exitCode: 2 }
+    );
+  }
+  if (memoryRaw !== undefined && !memoryFlag) {
+    throw new FamilySearchError(
+      'INVALID_ARGUMENT',
+      `Invalid '--memory' value '${memoryRaw}'. Expected a FamilySearch memory ID (for example, 12345678), memory:<ID>, memory ARK (ark:/61903/3:2:*), or memory URL.`,
+      { exitCode: 2 }
+    );
+  }
+  if (dgsRaw !== undefined && !dgsFlag) {
+    throw new FamilySearchError(
+      'INVALID_ARGUMENT',
+      `Invalid '--dgs' value '${dgsRaw}'. Expected a DGS film number (for example, 007621645 or 005165796_002_M9SC-D2K).`,
       { exitCode: 2 }
     );
   }
   const rawTarget =
-    dgsFlag !== undefined ? (/^dgs:/i.test(dgsFlag) ? dgsFlag : `dgs:${dgsFlag}`) : positionalTarget;
+    memoryFlag !== undefined
+      ? memoryFlag
+      : dgsFlag !== undefined
+        ? /^dgs:/i.test(dgsFlag)
+          ? dgsFlag
+          : `dgs:${dgsFlag}`
+        : positionalTarget;
   if (!rawTarget) {
     throw new CliValidationError(
-      'Missing required memory ID, ARK, URL, or --dgs <DGS> target (expected 1 target, got 0).'
+      'Missing required memory ID, ARK, URL, --memory <ID_OR_URL>, or --dgs <DGS> target (expected 1 target, got 0).'
     );
   }
   const image = getNumberOption(parsed, 'image');
   const { target, parsed: parsedTarget } = resolveDownloadTargetWithImage(rawTarget, image);
+  if (
+    memoryFlag !== undefined &&
+    parsedTarget.kind !== 'memory_id' &&
+    parsedTarget.kind !== 'memory_ark' &&
+    parsedTarget.kind !== 'artifact_url'
+  ) {
+    throw new FamilySearchError(
+      'INVALID_ARGUMENT',
+      `Option '--memory' expects a memory ID, memory ARK (ark:/61903/3:2:*), or memory URL, not '${memoryFlag}'. Pass record image ARKs, DAS APIDs, or DGS locators positionally or with '--dgs'.`,
+      { exitCode: 2 }
+    );
+  }
   const offset = getNumberOption(parsed, 'offset');
   if (offset !== undefined && offset !== 0 && parsedTarget.kind !== 'record_image_ark') {
     throw new FamilySearchError(
@@ -2543,8 +2609,11 @@ export async function runDownloadSubcommand(
 
 function formatFilmLines(result: FsFilmResult): string[] {
   const truncatedNote = result.truncated ? ', truncated' : '';
+  const filmHeading = result.dgs_number
+    ? `DGS Film ${result.dgs_number}`
+    : `DAS Film ${result.film_apid ?? '(unknown)'}`;
   const lines: string[] = [
-    `DGS Film ${result.dgs_number} (${result.total_images} images, start=${result.start}, showing=${result.returned}${truncatedNote})`,
+    `${filmHeading} (${result.total_images} images, start=${result.start}, showing=${result.returned}${truncatedNote})`,
   ];
   if (result.current_image_number !== null) {
     const arkNote = result.current_image_ark ? ` [${result.current_image_ark}]` : '';
@@ -2588,14 +2657,15 @@ export async function runFilmSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch film [<DGS_OR_3_1_ARK> | --dgs <DGS>] [--start N] [--limit N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+            'kinloom familysearch film [<DGS_OR_3_1_ARK_OR_TH_APID> | --dgs <DGS>] [--start N] [--limit N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
           summary:
-            'List digitized frames on a FamilySearch DGS film or inspect adjacent prev/next frames around a 3:1 image ARK.',
+            'List digitized frames on a FamilySearch DGS film, resolve a DAS APID (TH-... or rmsId=TH-... URL), or inspect adjacent prev/next frames around a 3:1 image ARK.',
           options: FILM_OPTIONS,
           notes: [
             'Supported targets:',
             '  DGS film numbers (for example, 007621645, dgs:007621645, --dgs 007621645, compound waypoint-qualified 005165796_002_M9SC-D2K or --dgs 005165796_002_M9SC-D2K, or /en/records/images/search-results?imageGroupNumbers=007621645).',
             '  Digitized record image ARKs (ark:/61903/3:1:..., bare 3:1:..., or full URL), resolving the parent DGS film plus prev_image_ark/next_image_ark (when exposed by FamilySearch) and prev_frame/next_frame locators.',
+            '  DAS APIDs (TH-... or /records/images/image-details?rmsId=TH-... URLs), resolving the DAS film container or parent DGS film directly via /das/v2/.',
             '  Pass returned frame locators (dgs:<DGS>.<FRAME> or dgs:<DGS>:<FRAME>) or APIDs (TH-...) to `kinloom familysearch download`.',
             'Failure classification (--json error_code and actionable hint):',
             '  IMAGE_RESTRICTED: HTTP 403, DAS permission restriction (ThemisPrmAffiliate/ThemisPrmFhlc/ThemisPrmNoAccess), or accessControl restriction (FamilySearch Center, affiliate library, or partner authorization required).',
@@ -2633,7 +2703,7 @@ export async function runFilmSubcommand(
     dgsFlag !== undefined ? (/^dgs:/i.test(dgsFlag) ? dgsFlag : `dgs:${dgsFlag}`) : positionalTarget;
   if (!rawTarget) {
     throw new CliValidationError(
-      'Missing required DGS film number, 3:1 image ARK, or --dgs <DGS> target (expected 1 target, got 0).'
+      'Missing required DGS film number, 3:1 image ARK, DAS APID (TH-...), or --dgs <DGS> target (expected 1 target, got 0).'
     );
   }
   parseFilmTarget(rawTarget);

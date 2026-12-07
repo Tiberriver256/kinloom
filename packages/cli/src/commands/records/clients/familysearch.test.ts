@@ -24776,7 +24776,7 @@ describe('Between-Wave Pass #37: film --dgs alias and bridge idle/Allow document
     const helpCap = makeTestContext({ env: authEnv });
     expect((await runFamilySearchCommand(['film', '--help'], helpCap.ctx)).exitCode).toBe(0);
     const filmHelp = helpCap.stdout.join('\n');
-    expect(filmHelp).toContain('[<DGS_OR_3_1_ARK> | --dgs <DGS>]');
+    expect(filmHelp).toContain('[<DGS_OR_3_1_ARK_OR_TH_APID> | --dgs <DGS>]');
     expect(filmHelp).toContain('--dgs');
 
     expect(FAMILYSEARCH_GUIDE.body).toContain('film --dgs 007621645');
@@ -25217,5 +25217,531 @@ describe('Between-Wave Pass #40: search flag hints, catalog truncation hint, and
     const recordHelpCap = makeTestContext({ env: authEnv });
     expect((await runFamilySearchCommand(['record', '--help'], recordHelpCap.ctx)).exitCode).toBe(0);
     expect(recordHelpCap.stdout.join('\n')).toContain('principal_name');
+  });
+});
+
+describe('Between-Wave Pass #41: search year-range hints, film TH- APID resolution, and download --memory', () => {
+  it('suggests --event-year <YYYY-YYYY> for --any-year-range, --year-range, and --event-year-range on search', async () => {
+    const authEnv = { KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'fs-tok-pass41-hints' };
+    let networkCalls = 0;
+    const fetchHandler = async (): Promise<Response> => {
+      networkCalls += 1;
+      throw new Error('search year-range typo must fail locally before any network call');
+    };
+
+    for (const flag of [
+      '--any-year-range',
+      '--anyyearrange',
+      '--year-range',
+      '--yearrange',
+      '--event-year-range',
+    ]) {
+      const cap = makeTestContext({ env: authEnv, fetchHandler });
+      const res = await runFamilySearchCommand(
+        ['search', '--scope', 'records', '--surname', 'Mercer', flag, '1880-1900', '--json'],
+        cap.ctx
+      );
+      expect(res.exitCode).toBe(2);
+      const payload = JSON.parse(cap.stdout.join('\n')) as {
+        ok: boolean;
+        error_code: string;
+        message: string;
+        hint?: string;
+      };
+      expect(payload.ok).toBe(false);
+      expect(payload.error_code).toBe('INVALID_ARGUMENT');
+      expect(payload.message).toContain(`Unknown option '${flag}'.`);
+      expect(payload.message).toContain('Did you mean --event-year <YYYY-YYYY>?');
+      expect(payload.hint).toBe(`Use --event-year <YYYY-YYYY> instead of ${flag}.`);
+    }
+
+    expect(
+      suggestFamilySearchOption('--any-year-range', [
+        { key: 'eventYear', kind: 'string', flags: ['--event-year'], help: 'Event year' },
+      ])
+    ).toBe('--event-year');
+    expect(
+      suggestFamilySearchOption('--year-range', [
+        { key: 'eventYear', kind: 'string', flags: ['--event-year'], help: 'Event year' },
+      ])
+    ).toBe('--event-year');
+    expect(
+      suggestFamilySearchOption('--event-year-range', [
+        { key: 'eventYear', kind: 'string', flags: ['--event-year'], help: 'Event year' },
+      ])
+    ).toBe('--event-year');
+    expect(networkCalls).toBe(0);
+  });
+
+  it('parses and resolves film TH- APIDs and rmsId=TH-... URLs across container, frame, parent, and error cases', async () => {
+    expect(parseFilmTarget('TH-1000-00001-00001-01')).toEqual({
+      kind: 'das_apid',
+      apid: 'TH-1000-00001-00001-01',
+    });
+    expect(parseFilmTarget('th-1000-00001-00001-02')).toEqual({
+      kind: 'das_apid',
+      apid: 'TH-1000-00001-00001-02',
+    });
+    expect(
+      parseFilmTarget(
+        'https://www.familysearch.org/records/images/image-details?rmsId=TH-1000-00001-00001-01&imageIndex=0'
+      )
+    ).toEqual({
+      kind: 'das_apid',
+      apid: 'TH-1000-00001-00001-01',
+    });
+    expect(
+      parseFilmTarget(
+        'https://www.familysearch.org/en/records/images/image-details?rmsId=th-1000-00001-00001-03'
+      )
+    ).toEqual({
+      kind: 'das_apid',
+      apid: 'TH-1000-00001-00001-03',
+    });
+    expect(parseFilmTarget('https://www.familysearch.org/das/v2/TH-1000-00001-00001-04')).toEqual({
+      kind: 'das_apid',
+      apid: 'TH-1000-00001-00001-04',
+    });
+    expect(() =>
+      parseFilmTarget('https://www.familysearch.org/records/images/image-details?rmsId=not-valid')
+    ).toThrow(FamilySearchError);
+
+    const authEnv = { KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'fs-tok-pass41-film' };
+    const fetchHandler = async (url: string): Promise<Response> => {
+      if (url === 'https://www.familysearch.org/das/v2/TH-1000-00001-00001-01') {
+        return new Response(
+          JSON.stringify({
+            apid: 'TH-1000-00001-00001-01',
+            name: '007600999',
+            childCount: 3,
+            permission: 'ThemisPrmAnyone',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (url === 'https://www.familysearch.org/das/v2/TH-1000-00001-00002-01') {
+        return new Response(
+          JSON.stringify({
+            apid: 'TH-1000-00001-00002-01',
+            name: 'RMS-GROUP-01',
+            childCount: 2,
+            permission: 'ThemisPrmAnyone',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (url.startsWith('https://www.familysearch.org/das/v2/TH-1000-00001-00002-01/children')) {
+        return new Response(
+          JSON.stringify({
+            children: [
+              { apid: 'TH-1000-00001-00002-11', name: 'frame_0001', order: 1 },
+              { apid: 'TH-1000-00001-00002-12', name: 'frame_0002', order: 2 },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (url === 'https://www.familysearch.org/das/v2/TH-1000-00001-00003-02') {
+        return new Response(
+          JSON.stringify({
+            apid: 'TH-1000-00001-00003-02',
+            name: '007600999_00002',
+            order: 2,
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (url === 'https://www.familysearch.org/das/v2/TH-1000-00001-00004-02') {
+        return new Response(
+          JSON.stringify({
+            apid: 'TH-1000-00001-00004-02',
+            name: 'unindexed_scan',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (url === 'https://www.familysearch.org/das/v2/TH-1000-00001-00004-02/parents') {
+        return new Response(
+          JSON.stringify({
+            parents: [
+              {
+                parentApid: 'TH-1000-00001-00001-01',
+                nameSpace: 'dgs',
+                childName: '007600999_00002',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (url === 'https://www.familysearch.org/das/v2/TH-1000-00001-00005-01') {
+        return new Response(
+          JSON.stringify({
+            apid: 'TH-1000-00001-00005-01',
+            name: 'orphan_scan',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (url === 'https://www.familysearch.org/das/v2/TH-1000-00001-00005-01/parents') {
+        return new Response(JSON.stringify({ parents: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url === 'https://www.familysearch.org/das/v2/TH-1000-00001-00006-01') {
+        return new Response(JSON.stringify({ error: 'not found' }), {
+          status: 404,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url === 'https://www.familysearch.org/das/v2/dgs%3A007600999') {
+        return new Response(
+          JSON.stringify({
+            apid: 'TH-1000-00001-00001-01',
+            name: '007600999',
+            childCount: 3,
+            permission: 'ThemisPrmAnyone',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (url.startsWith('https://www.familysearch.org/das/v2/dgs%3A007600999/children')) {
+        return new Response(
+          JSON.stringify({
+            children: [
+              { apid: 'TH-1000-00001-00003-01', name: '007600999_00001', order: 1 },
+              { apid: 'TH-1000-00001-00003-02', name: '007600999_00002', order: 2 },
+              { apid: 'TH-1000-00001-00003-03', name: '007600999_00003', order: 3 },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      return new Response('not found', { status: 404 });
+    };
+
+    // 1. Direct film container TH- APID (OAuth)
+    const filmContainerCap = makeTestContext({ env: authEnv, fetchHandler });
+    const filmContainerRes = await runFamilySearchCommand(
+      ['film', 'TH-1000-00001-00001-01', '--json'],
+      filmContainerCap.ctx
+    );
+    expect(filmContainerRes.exitCode, filmContainerCap.stderr.join('\n')).toBe(0);
+    const filmContainerJson = JSON.parse(filmContainerCap.stdout.join('\n')) as {
+      ok: boolean;
+      dgs_number: string | null;
+      film_apid: string | null;
+      total_images: number;
+      restricted: boolean | null;
+      frames: readonly { image_number: number; apid: string; locator: string }[];
+    };
+    expect(filmContainerJson.ok).toBe(true);
+    expect(filmContainerJson.dgs_number).toBe('007600999');
+    expect(filmContainerJson.film_apid).toBe('TH-1000-00001-00001-01');
+    expect(filmContainerJson.total_images).toBe(3);
+    expect(filmContainerJson.restricted).toBe(false);
+    expect(filmContainerJson.frames.map((f) => f.locator)).toEqual([
+      'dgs:007600999.007600999_00001',
+      'dgs:007600999.007600999_00002',
+      'dgs:007600999.007600999_00003',
+    ]);
+
+    // 2. rmsId=TH-... URL on browser transport
+    const tmpDir = makeTempDir('kinloom-fs-pass41-browser-');
+    const browserEnv: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_NO_BRIDGE: '1',
+      KINLOOM_FAMILYSEARCH_CDP_URL: 'http://127.0.0.1:9222',
+    };
+    const browserCmd = createFamilySearchCommand({
+      browserFactory: createFakeBrowserFactory({
+        fetchOverride: (url) => {
+          if (url === 'https://www.familysearch.org/das/v2/TH-1000-00001-00001-01') {
+            return {
+              status: 200,
+              url,
+              contentType: 'application/json',
+              bodyBase64: Buffer.from(
+                JSON.stringify({
+                  apid: 'TH-1000-00001-00001-01',
+                  name: '007600999',
+                  childCount: 3,
+                  permission: 'ThemisPrmAnyone',
+                })
+              ).toString('base64'),
+            };
+          }
+          if (url.startsWith('https://www.familysearch.org/das/v2/dgs%3A007600999/children')) {
+            return {
+              status: 200,
+              url,
+              contentType: 'application/json',
+              bodyBase64: Buffer.from(
+                JSON.stringify({
+                  children: [
+                    { apid: 'TH-1000-00001-00003-01', name: '007600999_00001', order: 1 },
+                    { apid: 'TH-1000-00001-00003-02', name: '007600999_00002', order: 2 },
+                    { apid: 'TH-1000-00001-00003-03', name: '007600999_00003', order: 3 },
+                  ],
+                })
+              ).toString('base64'),
+            };
+          }
+          return {
+            status: 404,
+            url,
+            contentType: 'application/json',
+            bodyBase64: Buffer.from(JSON.stringify({ error: 'Not Found' })).toString('base64'),
+          };
+        },
+      }),
+    });
+    const browserCap = makeTestContext({ env: browserEnv });
+    const browserRes = await browserCmd(
+      [
+        'film',
+        'https://www.familysearch.org/records/images/image-details?rmsId=TH-1000-00001-00001-01&imageIndex=0',
+        '--json',
+      ],
+      browserCap.ctx
+    );
+    expect(browserRes.exitCode, browserCap.stdout.join('\n')).toBe(0);
+    const browserJson = JSON.parse(browserCap.stdout.join('\n')) as {
+      dgs_number: string | null;
+      film_apid: string | null;
+      total_images: number;
+      transport: string;
+    };
+    expect(browserJson.dgs_number).toBe('007600999');
+    expect(browserJson.film_apid).toBe('TH-1000-00001-00001-01');
+    expect(browserJson.total_images).toBe(3);
+    expect(browserJson.transport).toBe('browser');
+
+    // 3. RMS-only container APID without a DGS number (JSON + plain text)
+    const rmsOnlyCap = makeTestContext({ env: authEnv, fetchHandler });
+    const rmsOnlyRes = await runFamilySearchCommand(
+      ['film', 'TH-1000-00001-00002-01', '--json'],
+      rmsOnlyCap.ctx
+    );
+    expect(rmsOnlyRes.exitCode, rmsOnlyCap.stderr.join('\n')).toBe(0);
+    const rmsOnlyJson = JSON.parse(rmsOnlyCap.stdout.join('\n')) as {
+      dgs_number: string | null;
+      film_apid: string | null;
+      total_images: number;
+      url: string;
+      frames: readonly { locator: string; apid: string; viewer_url: string }[];
+    };
+    expect(rmsOnlyJson.dgs_number).toBeNull();
+    expect(rmsOnlyJson.film_apid).toBe('TH-1000-00001-00002-01');
+    expect(rmsOnlyJson.total_images).toBe(2);
+    expect(rmsOnlyJson.url).toBe(
+      'https://www.familysearch.org/records/images/image-details?rmsId=TH-1000-00001-00002-01'
+    );
+    expect(rmsOnlyJson.frames.map((f) => f.locator)).toEqual([
+      'TH-1000-00001-00002-11',
+      'TH-1000-00001-00002-12',
+    ]);
+
+    const rmsTextCap = makeTestContext({ env: authEnv, fetchHandler });
+    expect((await runFamilySearchCommand(['film', 'TH-1000-00001-00002-01'], rmsTextCap.ctx)).exitCode).toBe(
+      0
+    );
+    expect(rmsTextCap.stdout.join('\n')).toContain('DAS Film TH-1000-00001-00002-01 (2 images');
+
+    // 4. Frame APID with <DGS>_<FRAME> name resolves parent DGS and prev/next frames
+    const frameNodeCap = makeTestContext({ env: authEnv, fetchHandler });
+    const frameNodeRes = await runFamilySearchCommand(
+      ['film', 'TH-1000-00001-00003-02', '--json'],
+      frameNodeCap.ctx
+    );
+    expect(frameNodeRes.exitCode, frameNodeCap.stderr.join('\n')).toBe(0);
+    const frameNodeJson = JSON.parse(frameNodeCap.stdout.join('\n')) as {
+      dgs_number: string | null;
+      current_image_number: number | null;
+      prev_frame: { image_number: number } | null;
+      next_frame: { image_number: number } | null;
+    };
+    expect(frameNodeJson.dgs_number).toBe('007600999');
+    expect(frameNodeJson.current_image_number).toBe(2);
+    expect(frameNodeJson.prev_frame?.image_number).toBe(1);
+    expect(frameNodeJson.next_frame?.image_number).toBe(3);
+
+    // 5. Frame APID without DGS name falls back to /das/v2/<APID>/parents
+    const parentFallbackCap = makeTestContext({ env: authEnv, fetchHandler });
+    const parentFallbackRes = await runFamilySearchCommand(
+      ['film', 'TH-1000-00001-00004-02', '--json'],
+      parentFallbackCap.ctx
+    );
+    expect(parentFallbackRes.exitCode, parentFallbackCap.stderr.join('\n')).toBe(0);
+    const parentFallbackJson = JSON.parse(parentFallbackCap.stdout.join('\n')) as {
+      dgs_number: string | null;
+      current_image_number: number | null;
+    };
+    expect(parentFallbackJson.dgs_number).toBe('007600999');
+    expect(parentFallbackJson.current_image_number).toBe(2);
+
+    // 6. Unresolvable APID and 404 APID return structured errors with actionable download/catalog hints
+    const unresolvableCap = makeTestContext({ env: authEnv, fetchHandler });
+    const unresolvableRes = await runFamilySearchCommand(
+      ['film', 'TH-1000-00001-00005-01', '--json'],
+      unresolvableCap.ctx
+    );
+    expect(unresolvableRes.exitCode).toBe(1);
+    const unresolvablePayload = JSON.parse(unresolvableCap.stdout.join('\n')) as {
+      error_code: string;
+      hint?: string;
+    };
+    expect(unresolvablePayload.error_code).toBe('IMAGE_UNAVAILABLE');
+    expect(unresolvablePayload.hint).toContain(
+      'kinloom familysearch download TH-1000-00001-00005-01 --out <PATH>'
+    );
+    expect(unresolvablePayload.hint).toContain('kinloom familysearch catalog');
+
+    const missingApidCap = makeTestContext({ env: authEnv, fetchHandler });
+    const missingApidRes = await runFamilySearchCommand(
+      ['film', 'TH-1000-00001-00006-01', '--json'],
+      missingApidCap.ctx
+    );
+    expect(missingApidRes.exitCode).toBe(1);
+    const missingApidPayload = JSON.parse(missingApidCap.stdout.join('\n')) as {
+      error_code: string;
+      hint?: string;
+    };
+    expect(missingApidPayload.error_code).toBe('NOT_FOUND');
+    expect(missingApidPayload.hint).toContain(
+      'kinloom familysearch download TH-1000-00001-00006-01 --out <PATH>'
+    );
+
+    // 7. film --help and FAMILYSEARCH_GUIDE document TH- APIDs and rmsId=TH-... URLs
+    const filmHelpCap = makeTestContext({ env: authEnv });
+    expect((await runFamilySearchCommand(['film', '--help'], filmHelpCap.ctx)).exitCode).toBe(0);
+    const filmHelpText = filmHelpCap.stdout.join('\n');
+    expect(filmHelpText).toContain('rmsId=TH-...');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('rmsId=TH-...');
+  });
+
+  it('supports download --memory <id-or-url>, rejects conflicting --memory + --dgs, and documents --memory in help and guide', async () => {
+    const tmpDir = makeTempDir('kinloom-fs-pass41-download-');
+    const authEnv = { KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'fs-tok-pass41-memory' };
+    const sampleJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9]);
+    const requestedUrls: string[] = [];
+
+    const fetchHandler = async (url: string): Promise<Response> => {
+      requestedUrls.push(url);
+      if (
+        url === 'https://api.familysearch.org/platform/memories/memories/12345678' ||
+        url === 'https://api.familysearch.org/platform/memories/memories/MEM-0001'
+      ) {
+        return new Response(
+          JSON.stringify({
+            sourceDescriptions: [
+              {
+                id: 'MEM-0001',
+                about: 'https://familysearch.org/patron/v2/TH-1/12345678.jpg',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/x-gedcomx-v1+json' } }
+        );
+      }
+      if (url === 'https://familysearch.org/patron/v2/TH-1/12345678.jpg') {
+        return new Response(sampleJpeg, {
+          status: 200,
+          headers: { 'content-type': 'image/jpeg' },
+        });
+      }
+      return new Response('not found', { status: 404 });
+    };
+
+    // 1. Bare numeric ID, synthetic ID, and memory URL via --memory
+    const byNumOut = path.join(tmpDir, 'by-num.jpg');
+    const byNumCap = makeTestContext({ env: authEnv, fetchHandler });
+    const byNumRes = await runFamilySearchCommand(
+      ['download', '--memory', '12345678', '--out', byNumOut, '--json'],
+      byNumCap.ctx
+    );
+    expect(byNumRes.exitCode, byNumCap.stderr.join('\n')).toBe(0);
+    const byNumJson = JSON.parse(byNumCap.stdout.join('\n')) as {
+      ok: boolean;
+      path: string;
+      output_path: string;
+      bytes: number;
+      content_type: string;
+    };
+    expect(byNumJson.ok).toBe(true);
+    expect(byNumJson.path).toBe(byNumOut);
+    expect(byNumJson.output_path).toBe(byNumOut);
+    expect(byNumJson.bytes).toBe(sampleJpeg.length);
+    expect(byNumJson.content_type).toBe('image/jpeg');
+    expect(fs.readFileSync(byNumOut)).toEqual(sampleJpeg);
+
+    const byIdOut = path.join(tmpDir, 'by-id.jpg');
+    const byIdCap = makeTestContext({ env: authEnv, fetchHandler });
+    expect(
+      (
+        await runFamilySearchCommand(
+          ['download', '--memory', 'MEM-0001', '--out', byIdOut, '--json'],
+          byIdCap.ctx
+        )
+      ).exitCode
+    ).toBe(0);
+    expect(fs.readFileSync(byIdOut)).toEqual(sampleJpeg);
+
+    const byUrlOut = path.join(tmpDir, 'by-url.jpg');
+    const byUrlCap = makeTestContext({ env: authEnv, fetchHandler });
+    expect(
+      (
+        await runFamilySearchCommand(
+          [
+            'download',
+            '--memory',
+            'https://www.familysearch.org/memories/memory/12345678',
+            '--out',
+            byUrlOut,
+            '--json',
+          ],
+          byUrlCap.ctx
+        )
+      ).exitCode
+    ).toBe(0);
+    expect(fs.readFileSync(byUrlOut)).toEqual(sampleJpeg);
+
+    // 2. Mutually conflicting and invalid --memory combinations fail locally with INVALID_ARGUMENT
+    const countBeforeErrors = requestedUrls.length;
+    const conflictCases: readonly (readonly string[])[] = [
+      ['download', '--memory', '12345678', '--dgs', '007600999', '--image', '1', '--out', byNumOut, '--json'],
+      ['download', '12345678', '--memory', '12345678', '--out', byNumOut, '--json'],
+      ['download', '--memory', '   ', '--out', byNumOut, '--json'],
+      ['download', '--memory', 'dgs:007600999:1', '--out', byNumOut, '--json'],
+      ['download', '--memory', 'TH-1000-00001-00001-01', '--out', byNumOut, '--json'],
+      ['download', '--memory', 'ark:/61903/3:1:33SQ-SYNTH-002', '--out', byNumOut, '--json'],
+    ];
+    for (const argv of conflictCases) {
+      const cap = makeTestContext({ env: authEnv, fetchHandler });
+      const res = await runFamilySearchCommand(argv, cap.ctx);
+      expect(res.exitCode).toBe(2);
+      const errJson = JSON.parse(cap.stdout.join('\n')) as { ok: boolean; error_code: string };
+      expect(errJson).toMatchObject({ ok: false, error_code: 'INVALID_ARGUMENT' });
+    }
+    expect(requestedUrls.length).toBe(countBeforeErrors);
+
+    // 3. --memory-id typo hint suggests --memory, and help/guide document --memory
+    const typoCap = makeTestContext({ env: authEnv, fetchHandler });
+    const typoRes = await runFamilySearchCommand(
+      ['download', '--memory-id', '12345678', '--out', byNumOut, '--json'],
+      typoCap.ctx
+    );
+    expect(typoRes.exitCode).toBe(2);
+    const typoJson = JSON.parse(typoCap.stdout.join('\n')) as { error_code: string; message: string };
+    expect(typoJson.error_code).toBe('INVALID_ARGUMENT');
+    expect(typoJson.message).toContain('Did you mean --memory?');
+
+    const dlHelpCap = makeTestContext({ env: authEnv });
+    expect((await runFamilySearchCommand(['download', '--help'], dlHelpCap.ctx)).exitCode).toBe(0);
+    const dlHelpText = dlHelpCap.stdout.join('\n');
+    expect(dlHelpText).toContain('--memory <ID_OR_URL>');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('download --memory 98765432');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('--memory <ID_OR_URL>');
   });
 });
