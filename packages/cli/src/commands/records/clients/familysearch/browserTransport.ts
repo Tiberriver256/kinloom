@@ -40,6 +40,7 @@ import {
   extractForwardedPersonPid,
   extractRecordImageNavigation,
   FAMILYSEARCH_RATE_LIMIT_MAX_RETRIES,
+  isExplicitlySignedOutUserPayload,
   normalizeAncestryResponse,
   normalizeCatalogItemResponse,
   normalizeCatalogResponse,
@@ -600,12 +601,24 @@ type BrowserJsonFetchResult =
   | { readonly source: 'platform'; readonly data: unknown }
   | { readonly source: 'service'; readonly data: unknown };
 
+type BrowserFallbackTarget = string | { readonly url: string; readonly accept: string };
+
 interface BrowserFallbackFetchSpec {
   readonly primaryUrl: string;
   readonly primaryAccept: string;
-  readonly fallbackUrls: readonly string[];
+  readonly fallbackUrls: readonly BrowserFallbackTarget[];
   readonly allowNoContent?: boolean | undefined;
+  readonly fallbackNotFoundIsAuthError?: boolean | undefined;
   readonly webOrigin?: string | undefined;
+}
+
+function buildCurrentUserFallbacks(webOrigin: string): readonly BrowserFallbackTarget[] {
+  return [
+    { url: `${webOrigin}/service/tree/tf/current-user`, accept: SERVICE_JSON_ACCEPT },
+    { url: `${webOrigin}/service/tree/tree-data/v8/current-user`, accept: SERVICE_JSON_ACCEPT },
+    { url: `${webOrigin}/service/tree/tree-data/current-user`, accept: SERVICE_JSON_ACCEPT },
+    { url: `${webOrigin}/platform/tree/current-person`, accept: GEDCOMX_JSON_ACCEPT },
+  ];
 }
 
 interface RateLimitRetryOptions {
@@ -667,26 +680,40 @@ async function fetchInContextWithTreeDataWarmup(options: {
   if (detectFamilySearchChallenge(sample) || detectFamilySearchLoginRedirect(res.url, sample)) {
     return res;
   }
-  const probeUrl = `${options.webOrigin}/service/tree/tree-data/current-user`;
-  assertAllowedFamilySearchUrl(probeUrl);
-  const probeRes = await fetchInContextWithRateLimitRetry({
-    handle: options.handle,
-    url: probeUrl,
-    acceptHeader: SERVICE_JSON_ACCEPT,
-    timeoutMs: options.timeoutMs,
-    retry: options.retry,
-  });
-  const probeBytes = Buffer.from(probeRes.bodyBase64, 'base64');
-  const probeSample = probeBytes.subarray(0, 8192).toString('utf8');
-  if (detectFamilySearchChallenge(probeSample)) {
-    return probeRes;
+  const warmupProbeUrls = [
+    `${options.webOrigin}/service/tree/tree-data/current-user`,
+    `${options.webOrigin}/service/tree/tf/current-user`,
+    `${options.webOrigin}/service/tree/tree-data/v8/current-user`,
+  ];
+  let warmedUp = false;
+  for (const probeUrl of warmupProbeUrls) {
+    assertAllowedFamilySearchUrl(probeUrl);
+    const probeRes = await fetchInContextWithRateLimitRetry({
+      handle: options.handle,
+      url: probeUrl,
+      acceptHeader: SERVICE_JSON_ACCEPT,
+      timeoutMs: options.timeoutMs,
+      retry: options.retry,
+    });
+    const probeBytes = Buffer.from(probeRes.bodyBase64, 'base64');
+    const probeSample = probeBytes.subarray(0, 8192).toString('utf8');
+    if (detectFamilySearchChallenge(probeSample)) {
+      return probeRes;
+    }
+    if (probeRes.status === 404 || probeRes.status === 410) {
+      continue;
+    }
+    if (
+      probeRes.status >= 200 &&
+      probeRes.status < 300 &&
+      !detectFamilySearchLoginRedirect(probeRes.url, probeSample) &&
+      !looksLikeHtmlErrorPage(probeBytes)
+    ) {
+      warmedUp = true;
+    }
+    break;
   }
-  if (
-    probeRes.status < 200 ||
-    probeRes.status >= 300 ||
-    detectFamilySearchLoginRedirect(probeRes.url, probeSample) ||
-    looksLikeHtmlErrorPage(probeBytes)
-  ) {
+  if (!warmedUp) {
     return res;
   }
   return fetchInContextWithRateLimitRetry({
@@ -865,15 +892,17 @@ async function fetchBrowserJsonWithServiceFallback(
     assertBrowserNotChallengedOrSignedOut(pageState.url, pageState.html);
 
     for (let i = 0; i < spec.fallbackUrls.length; i += 1) {
-      const fallbackUrl = spec.fallbackUrls[i];
-      if (!fallbackUrl) {
+      const rawFallback = spec.fallbackUrls[i];
+      if (!rawFallback) {
         continue;
       }
+      const fallbackUrl = typeof rawFallback === 'string' ? rawFallback : rawFallback.url;
+      const fallbackAccept = typeof rawFallback === 'string' ? SERVICE_JSON_ACCEPT : rawFallback.accept;
       assertAllowedFamilySearchUrl(fallbackUrl);
       const fbRes = await fetchInContextWithTreeDataWarmup({
         handle,
         url: fallbackUrl,
-        acceptHeader: SERVICE_JSON_ACCEPT,
+        acceptHeader: fallbackAccept,
         timeoutMs,
         retry,
         webOrigin: spec.webOrigin,
@@ -882,8 +911,13 @@ async function fetchBrowserJsonWithServiceFallback(
       const fbSample = fbBytes.subarray(0, 8192).toString('utf8');
       assertBrowserNotChallengedOrSignedOut(fbRes.url, fbSample, fbRes.status);
 
-      if (fbRes.status === 404 && i < spec.fallbackUrls.length - 1) {
-        continue;
+      if (fbRes.status === 404 || fbRes.status === 410) {
+        if (i < spec.fallbackUrls.length - 1) {
+          continue;
+        }
+        if (spec.fallbackNotFoundIsAuthError) {
+          break;
+        }
       }
       return {
         source: 'service',
@@ -986,11 +1020,24 @@ export async function runBrowserLogin(options: {
         {
           primaryUrl: `${endpoints.webOrigin}/platform/users/current`,
           primaryAccept: GEDCOMX_JSON_ACCEPT,
-          fallbackUrls: [`${endpoints.webOrigin}/service/tree/tree-data/current-user`],
+          fallbackUrls: buildCurrentUserFallbacks(endpoints.webOrigin),
+          fallbackNotFoundIsAuthError: true,
         },
         options.timeoutMs,
         { sleepFn: ctx.sleepFn, nowMs: ctx.nowMs, random: overrides?.random }
       );
+      if (isExplicitlySignedOutUserPayload(userResult.data)) {
+        throw new FamilySearchError(
+          'SESSION_EXPIRED',
+          'FamilySearch browser session is signed out. Sign in interactively in a visible browser with `kinloom familysearch login --mode browser`.',
+          {
+            exitCode: 1,
+            requiresInteractiveHuman: true,
+            status: 401,
+            actionRequired: INTERACTIVE_LOGIN_ACTION,
+          }
+        );
+      }
       user = normalizeCurrentUser(userResult.data);
     } catch (err: unknown) {
       if (
@@ -1218,11 +1265,24 @@ export function createBrowserTransport(options: {
           {
             primaryUrl: `${endpoints.webOrigin}/platform/users/current`,
             primaryAccept: GEDCOMX_JSON_ACCEPT,
-            fallbackUrls: [`${endpoints.webOrigin}/service/tree/tree-data/current-user`],
+            fallbackUrls: buildCurrentUserFallbacks(endpoints.webOrigin),
+            fallbackNotFoundIsAuthError: true,
           },
           timeoutMs,
           retryOpts
         );
+        if (isExplicitlySignedOutUserPayload(result.data)) {
+          throw new FamilySearchError(
+            'SESSION_EXPIRED',
+            'FamilySearch browser session is signed out. Sign in interactively in a visible browser with `kinloom familysearch login --mode browser`.',
+            {
+              exitCode: 1,
+              requiresInteractiveHuman: true,
+              status: 401,
+              actionRequired: INTERACTIVE_LOGIN_ACTION,
+            }
+          );
+        }
         return {
           verified: true,
           authenticated: true,

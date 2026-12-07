@@ -5249,6 +5249,269 @@ describe('ops/sync', () => {
     ]);
   });
 
+  it('detects drift and re-uploads modified narrative_audio MP3s and referenced entity media while excluding living-person narratives', async () => {
+    const repoDir = await createSyntheticRepo();
+    // Create both archive-media/ and ./media/ so we verify narrative_audio prefers ./media/ even in archive-media layout.
+    await mkdir(path.join(repoDir, 'archive-media', 'media'), { recursive: true });
+    await mkdir(path.join(repoDir, 'media'), { recursive: true });
+
+    const staleAudioBytes = Buffer.alloc(4800, 0x41);
+    const regeneratedAudioBytes = Buffer.alloc(14800, 0x42);
+    const livingAudioBytes = Buffer.alloc(2400, 0x43);
+    const updatedPortraitBytes = makeMinimalPng(72, 72);
+    const stalePortraitBytes = makeMinimalPng(32, 32);
+
+    await writeFile(
+      path.join(repoDir, 'archive-media', 'media', 'audio-example-biography.mp3'),
+      staleAudioBytes
+    );
+    await writeFile(path.join(repoDir, 'media', 'audio-example-biography.mp3'), regeneratedAudioBytes);
+    await writeFile(path.join(repoDir, 'media', 'audio-living-profile.mp3'), livingAudioBytes);
+    await writeFile(
+      path.join(repoDir, 'archive-media', 'media', 'arthur-portrait.png'),
+      updatedPortraitBytes
+    );
+
+    await writeFile(
+      path.join(repoDir, 'data', 'media.yaml'),
+      serializeMediaYaml([], { sortById: true }),
+      'utf8'
+    );
+    await writeFile(
+      path.join(repoDir, 'data', 'people.yaml'),
+      serializePeopleYaml(
+        [
+          {
+            id: 'per_arthur_alder',
+            slug: 'arthur-alder',
+            full_name: 'Arthur Alder',
+            given_name: 'Arthur',
+            surname: 'Alder',
+            alt_names: [],
+            sex: 'M',
+            lineage_group: 'paternal',
+            birth_edtf: '1880-04-12',
+            death_edtf: '1954-11-03',
+            is_living: false,
+            portrait_url: '/media/arthur-portrait.png',
+          },
+          {
+            id: 'per_living_descendant',
+            slug: 'living-descendant',
+            full_name: 'Sidney Jones',
+            given_name: 'Sidney',
+            surname: 'Jones',
+            alt_names: [],
+            sex: 'U',
+            lineage_group: 'paternal',
+            birth_edtf: '1992-06-15',
+            death_edtf: '',
+            is_living: true,
+            portrait_url: '/media/living-portrait.png',
+          },
+        ],
+        { sortById: true }
+      ),
+      'utf8'
+    );
+    await writeFile(
+      path.join(repoDir, 'data', 'narratives.yaml'),
+      serializeNarrativesYaml(
+        [
+          {
+            id: 'nar_arthur_bio',
+            slug: 'example-biography',
+            kind: 'biography',
+            subject_person_id: 'per_arthur_alder',
+            title: 'Arthur Alder Biography',
+            body_md: 'Synthetic biography prose.',
+            person_ids: ['per_arthur_alder'],
+            place_ids: [],
+            event_ids: [],
+            source_ids: ['src_1900_census'],
+            extensions: {
+              narrative_audio: {
+                file: '/media/audio-example-biography.mp3',
+                duration_seconds: 120,
+              },
+            },
+          },
+          {
+            id: 'nar_living_bio',
+            slug: 'living-profile',
+            kind: 'biography',
+            subject_person_id: 'per_living_descendant',
+            title: 'Living Profile',
+            body_md: 'Should never sync audio.',
+            person_ids: ['per_living_descendant'],
+            place_ids: [],
+            event_ids: [],
+            source_ids: [],
+            extensions: {
+              narrative_audio: {
+                file: '/media/audio-living-profile.mp3',
+                duration_seconds: 30,
+              },
+            },
+          },
+        ],
+        { sortById: true }
+      ),
+      'utf8'
+    );
+    await writeFile(
+      path.join(repoDir, 'wrangler.jsonc'),
+      JSON.stringify({
+        d1_databases: [{ database_name: 'alder-db' }],
+        r2_buckets: [{ bucket_name: 'alder-media' }],
+        routes: [{ pattern: 'alder.example.org/*' }],
+      }),
+      'utf8'
+    );
+
+    const r2PutCalls: Array<{ target: string; file: string; contentType: string }> = [];
+    const execWrangler: WranglerExecutor = async (_bin, args) => {
+      if (args[0] === 'r2' && args[2] === 'put') {
+        r2PutCalls.push({
+          target: args[3] ?? '',
+          file: args[args.indexOf('--file') + 1] ?? '',
+          contentType: args[args.indexOf('--content-type') + 1] ?? '',
+        });
+      }
+      if (args[0] === 'd1') {
+        const sql = args[args.indexOf('--command') + 1] ?? '';
+        if (sql.includes('DELETE FROM agent_tokens')) {
+          return {
+            stdout: JSON.stringify([
+              { success: true, results: [] },
+              { success: true, results: [] },
+              { success: true, results: [{ count: 1 }] },
+              { success: true, results: [{ count: 0 }] },
+            ]),
+            stderr: '',
+          };
+        }
+        return {
+          stdout: JSON.stringify([
+            { success: true, results: [] },
+            { success: true, results: [] },
+          ]),
+          stderr: '',
+        };
+      }
+      return { stdout: 'ok', stderr: '' };
+    };
+
+    const probedUrls: string[] = [];
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith('/api/export/snapshot')) {
+        return new Response(JSON.stringify({ head_revision_id: 5, entities: [], kinship: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', etag: '"rev-5"' },
+        });
+      }
+      if (url.includes('/media/')) {
+        probedUrls.push(url);
+        if (url.endsWith('/media/audio-example-biography.mp3')) {
+          return new Response('x', {
+            status: 206,
+            headers: {
+              'content-range': `bytes 0-0/${staleAudioBytes.byteLength}`,
+              etag: `"${createHash('md5').update(staleAudioBytes).digest('hex')}"`,
+            },
+          });
+        }
+        if (url.endsWith('/media/arthur-portrait.png')) {
+          return new Response('x', {
+            status: 206,
+            headers: {
+              'content-range': `bytes 0-0/${stalePortraitBytes.byteLength}`,
+              etag: `"${createHash('md5').update(stalePortraitBytes).digest('hex')}"`,
+            },
+          });
+        }
+        return new Response(null, { status: 404 });
+      }
+      if (url.endsWith('/api/batches')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { batch_id: string };
+        return new Response(
+          JSON.stringify({ batch_id: body.batch_id, revisions: [], head_revision_id: 6, etag: '"rev-6"' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.endsWith('/api/bundle')) {
+        return new Response(
+          JSON.stringify({
+            meta: {
+              build_mode: 'private',
+              generated_at: '2026-01-01T00:00:00.000Z',
+              max_revision_id: 6,
+              counts: { people: 2, living_redacted: 1, events: 0, residence_spans: 0, places: 0, sources: 1 },
+            },
+            people: [],
+            events: [],
+            residence_spans: [],
+            places: [],
+            place_ancestors: {},
+            kinship: [],
+            sources: [],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json', etag: '"rev-6"' } }
+        );
+      }
+      return new Response('not found', { status: 404 });
+    };
+
+    const dryRes = await runSyncCommand({
+      repoDir,
+      dryRun: true,
+      syncMissingMedia: true,
+      fetchImpl,
+      execWrangler,
+    });
+    expect(dryRes.media.checkedRemoteCount).toBe(2);
+    expect(dryRes.media.missingKeys).toEqual([]);
+    expect(dryRes.media.driftedKeys).toEqual([
+      'media/arthur-portrait.png',
+      'media/audio-example-biography.mp3',
+    ]);
+    expect(dryRes.media.plannedUploads).toEqual([
+      'media/arthur-portrait.png',
+      'media/audio-example-biography.mp3',
+    ]);
+    expect(probedUrls.some((u) => u.includes('living'))).toBe(false);
+    expect(r2PutCalls).toEqual([]);
+
+    const liveRes = await runSyncCommand({
+      repoDir,
+      message: 'fix: Overwrite regenerated narrative audio MP3 and portrait in R2',
+      syncMissingMedia: true,
+      fetchImpl,
+      execWrangler,
+    });
+    expect(liveRes.media.driftedKeys).toEqual([
+      'media/arthur-portrait.png',
+      'media/audio-example-biography.mp3',
+    ]);
+    expect(liveRes.media.uploadedKeys).toEqual([
+      'media/arthur-portrait.png',
+      'media/audio-example-biography.mp3',
+    ]);
+    expect(r2PutCalls).toEqual([
+      {
+        target: 'alder-media/media/arthur-portrait.png',
+        file: path.join(repoDir, 'archive-media', 'media', 'arthur-portrait.png'),
+        contentType: 'image/png',
+      },
+      {
+        target: 'alder-media/media/audio-example-biography.mp3',
+        file: path.join(repoDir, 'media', 'audio-example-biography.mp3'),
+        contentType: 'audio/mpeg',
+      },
+    ]);
+  });
+
   it('reports skippedDeletes and emits a clear human warning when remote-only rows are skipped without --allow-deletes', async () => {
     const repoDir = await createSyntheticRepo();
     await writeFile(

@@ -205,6 +205,9 @@ export async function runSyncCommand(options: SyncCommandOptions = {}): Promise<
           siteConfig: local.siteConfig,
           people: sanitizedLocal.byType.person,
           places: sanitizedLocal.byType.place,
+          events: sanitizedLocal.byType.event,
+          narratives: sanitizedLocal.byType.narrative,
+          livingIds: sanitizedLocal.livingIds,
         });
         checkedRemoteMediaCount = missingRes.checkedCount;
         missingRemoteMediaKeys = missingRes.missing.map((item) => item.r2Key);

@@ -367,13 +367,20 @@ const DOWNLOAD_OPTIONS: readonly OptionSpec[] = [
     help: 'Adjacent film frame offset for 3:1 image ARKs (for example, 1 for facing/next page, -1 for previous page; range -50..50).',
   },
   {
+    key: 'dgs',
+    kind: 'string',
+    flags: ['--dgs'],
+    metavar: 'DGS',
+    help: 'Digital film (DGS) target alias for dgs:<DGS> (pair with --image <N>, e.g., download --dgs 001122334 --image 5 --out page.jpg; normalizes leading zeros and compound waypoint-qualified strings identically to dgs:<DGS>).',
+  },
+  {
     key: 'image',
     kind: 'integer',
     flags: ['--image'],
     min: 1,
     max: 100_000,
     metavar: 'N',
-    help: '1-based frame index for a bare dgs:<DGS> target (for example, download dgs:001122334 --image 5 --out page.jpg).',
+    help: '1-based frame index for a bare dgs:<DGS> or --dgs <DGS> target (for example, download --dgs 001122334 --image 5 --out page.jpg).',
   },
   MODE_OPTION,
   CDP_URL_OPTION,
@@ -753,7 +760,7 @@ const MEMORIES_SPEC: CommandParseSpec = {
 const DOWNLOAD_SPEC: CommandParseSpec = {
   options: DOWNLOAD_OPTIONS,
   allowPositionals: true,
-  minPositionals: 1,
+  minPositionals: 0,
   maxPositionals: 1,
   positionalLabel: 'memory ID or URL',
 };
@@ -819,13 +826,22 @@ const OPTION_SYNONYM_MAP: Readonly<Record<string, readonly string[]>> = {
   spousesurname: ['--spouse-surname'],
   film: ['--film-number'],
   filmnumber: ['--film-number'],
+  'film-id': ['--film-number'],
+  filmid: ['--film-number'],
   microfilm: ['--film-number'],
   'digital-film': ['--dgs'],
   digitalfilm: ['--dgs'],
+  'dgs-number': ['--dgs'],
+  dgsnumber: ['--dgs'],
   'image-group': ['--dgs'],
   ign: ['--dgs'],
   'collection-id': ['--collection'],
   collectionid: ['--collection'],
+  col: ['--collection'],
+  cid: ['--collection'],
+  collections: ['--collection'],
+  eventtype: ['--event-type'],
+  recordtype: ['--event-type'],
   nation: ['--country'],
   'record-country': ['--country'],
   location: ['--place'],
@@ -903,7 +919,7 @@ export function suggestFamilySearchOption(
   unknownFlag: string,
   options: readonly OptionSpec[]
 ): string | null {
-  const body = unknownFlag.replace(/^-+/, '').toLowerCase();
+  const body = unknownFlag.replace(/^-+/, '').replaceAll('_', '-').toLowerCase();
   if (!body) {
     return null;
   }
@@ -950,6 +966,24 @@ export function suggestFamilySearchOption(
 
 const UNKNOWN_OPTION_ERROR_RE = /^Unknown option '([^']+)'\.$/;
 
+function buildUnknownOptionError(unknownFlag: string, options: readonly OptionSpec[]): FamilySearchError {
+  const suggestion = suggestFamilySearchOption(unknownFlag, options);
+  const validFlags = options.map((opt) => opt.flags[0]);
+  const validHint = validFlags.length > 0 ? ` Valid options: ${validFlags.join(', ')}.` : '';
+  const didYouMean = suggestion ? ` Did you mean ${suggestion}?` : '';
+  const hint = suggestion
+    ? `Use ${suggestion} instead of ${unknownFlag}.`
+    : 'Run with --help to list all supported options.';
+  return new FamilySearchError(
+    'INVALID_ARGUMENT',
+    `Unknown option '${unknownFlag}'.${didYouMean}${validHint}`,
+    {
+      exitCode: 2,
+      hint,
+    }
+  );
+}
+
 function parseFamilySearchArgs(argv: readonly string[], spec: CommandParseSpec): ParsedCommandArgs {
   try {
     return parseCommandArgs(argv, spec);
@@ -957,12 +991,7 @@ function parseFamilySearchArgs(argv: readonly string[], spec: CommandParseSpec):
     if (err instanceof CliValidationError) {
       const match = UNKNOWN_OPTION_ERROR_RE.exec(err.message);
       if (match?.[1]) {
-        const unknownFlag = match[1];
-        const suggestion = suggestFamilySearchOption(unknownFlag, spec.options);
-        const validFlags = spec.options.map((opt) => opt.flags[0]);
-        const validHint = validFlags.length > 0 ? ` Valid options: ${validFlags.join(', ')}.` : '';
-        const didYouMean = suggestion ? ` Did you mean ${suggestion}?` : '';
-        throw new CliValidationError(`Unknown option '${unknownFlag}'.${didYouMean}${validHint}`);
+        throw buildUnknownOptionError(match[1], spec.options);
       }
     }
     throw err;
@@ -1005,7 +1034,7 @@ export function renderFamilySearchRootHelp(): string {
       {
         name: 'download',
         summary:
-          'Download a memory artifact, historical record scan (3:1:* with optional --offset), or DAS film frame (dgs:<DGS>.<FRAME>, dgs:<DGS>:<FRAME>, dgs:<DGS> --image <N>, or TH-...).',
+          'Download a memory artifact, historical record scan (3:1:* with optional --offset), or DAS film frame (dgs:<DGS>.<FRAME>, dgs:<DGS>:<FRAME>, dgs:<DGS> --image <N>, --dgs <DGS> --image <N>, or TH-...).',
       },
       {
         name: 'film',
@@ -2326,7 +2355,7 @@ export async function runDownloadSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch download <MEMORY_ID_OR_ARK_OR_FRAME_OR_URL> --out <PATH> [--image N] [--offset N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+            'kinloom familysearch download [<MEMORY_ID_OR_ARK_OR_FRAME_OR_URL> | --dgs <DGS>] --out <PATH> [--image N] [--offset N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
           summary:
             'Download a memory artifact, viewable historical record scan (ark:/61903/3:1:*), or DAS film frame from an allowlisted FamilySearch host atomically.',
           options: DOWNLOAD_OPTIONS,
@@ -2334,7 +2363,7 @@ export async function runDownloadSubcommand(
             'Supported targets:',
             '  Memory IDs (e.g. 123456789 or memory:123456789), /memories/memory/<ID> or /platform/memories/memories/<ID> URLs, memory ARKs (ark:/61903/3:2:* or bare 3:2:*), and allowlisted artifact URLs.',
             '  Viewable historical record image ARKs (ark:/61903/3:1:*, bare 3:1:*, or https://www.familysearch.org/ark:/61903/3:1:*), verified against FamilySearch accessControl rights; partner-restricted or non-downloadable scans fail cleanly with IMAGE_RESTRICTED or IMAGE_UNAVAILABLE.',
-            '  DAS film frame locators (dgs:<DGS>.<FRAME>, dgs:<DGS>:<FRAME>, or bare dgs:<DGS> --image <N>, e.g. dgs:007621645.007621645_00143, dgs:7621645.143, dgs:7621645:143, dgs:005165796_002_M9SC-D2K:142, or dgs:007621645 --image 143) or DAS APIDs (TH-...) returned by `kinloom familysearch film`, verified against FamilySearch DAS node metadata and HTTP access controls.',
+            '  DAS film frame locators (dgs:<DGS>.<FRAME>, dgs:<DGS>:<FRAME>, bare dgs:<DGS> --image <N>, or --dgs <DGS> --image <N>, e.g. dgs:007621645.007621645_00143, dgs:7621645.143, dgs:7621645:143, dgs:005165796_002_M9SC-D2K:142, --dgs 005165796_002_M9SC-D2K --image 142, or dgs:007621645 --image 143) or DAS APIDs (TH-...) returned by `kinloom familysearch film`, verified against FamilySearch DAS node metadata and HTTP access controls.',
             '  Pass --offset <±N> (for example, --offset 1 for a facing ledger page or --offset -1 for the preceding page) with a 3:1 image ARK to resolve and download an adjacent frame on the same film.',
             '  JSON output (--json) includes resolved ark, dgs_number, image_number, viewer_url (null for non-ARK memory downloads), extension_mismatch, suggested_extension, and optional warning (present when extension_mismatch is true, including when --out has no file extension for a known content_type). For raw DGS/APID downloads, ark is null when FamilySearch /das/v2/ frame metadata omits a 3:1:* ARK (use dgs_number, image_number, viewer_url, and source_url to identify the downloaded frame).',
           ],
@@ -2356,7 +2385,22 @@ export async function runDownloadSubcommand(
   if (outRaw === undefined) {
     throw new CliValidationError("Missing required option '--out'.");
   }
-  const rawTarget = (parsed.positionals[0] as string).trim();
+  const dgsFlag = getStringOption(parsed, 'dgs')?.trim() || undefined;
+  const positionalTarget = parsed.positionals[0]?.trim() || undefined;
+  if (dgsFlag !== undefined && positionalTarget !== undefined) {
+    throw new FamilySearchError(
+      'INVALID_ARGUMENT',
+      `Cannot combine '--dgs' ('${dgsFlag}') with positional download target '${positionalTarget}'. Pass either '--dgs <DGS> --image <N>' or a single positional target.`,
+      { exitCode: 2 }
+    );
+  }
+  const rawTarget =
+    dgsFlag !== undefined ? (/^dgs:/i.test(dgsFlag) ? dgsFlag : `dgs:${dgsFlag}`) : positionalTarget;
+  if (!rawTarget) {
+    throw new CliValidationError(
+      'Missing required memory ID, ARK, URL, or --dgs <DGS> target (expected 1 target, got 0).'
+    );
+  }
   const image = getNumberOption(parsed, 'image');
   const { target, parsed: parsedTarget } = resolveDownloadTargetWithImage(rawTarget, image);
   const offset = getNumberOption(parsed, 'offset');
@@ -2561,6 +2605,14 @@ export async function runSearchSubcommand(
     };
   }
 
+  for (const positional of parsed.positionals) {
+    const trimmed = positional.trim();
+    if (trimmed.startsWith('--') && trimmed.length > 2) {
+      const eqIdx = trimmed.indexOf('=');
+      const flagHead = eqIdx === -1 ? trimmed : trimmed.slice(0, eqIdx);
+      throw buildUnknownOptionError(flagHead, SEARCH_SPEC.options);
+    }
+  }
   const positionalText = parsed.positionals
     .map((p) => p.trim())
     .filter(Boolean)
@@ -2940,9 +2992,9 @@ export async function runCatalogSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch catalog [--id ID_OR_URL] [--query|--keyword TEXT] [--title TITLE] [--subject SUBJECT] [--place PLACE] [--surname NAME] [--author NAME] [--film-number FILM] [--dgs DGS] [--wiki] [--limit N] [--offset N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+            'kinloom familysearch catalog [<ID>] [--id ID_OR_URL] [--query|--keyword TEXT] [--title TITLE] [--subject SUBJECT] [--place PLACE] [--surname NAME] [--author NAME] [--film-number FILM] [--dgs DGS] [--wiki] [--limit N] [--offset N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
           summary:
-            'Search the FamilySearch Catalog or Research Wiki (--wiki), or inspect one catalog item by --id.',
+            'Search the FamilySearch Catalog or Research Wiki (--wiki), or inspect one catalog item by --id (or a bare numeric catalog ID).',
           options: CATALOG_OPTIONS,
           notes: [
             'Query, title, subject, film/DGS reverse lookup, pagination, and online-availability notes:',
@@ -2972,11 +3024,36 @@ export async function runCatalogSubcommand(
       { exitCode: 2 }
     );
   }
-  const catalogIdRaw = getStringOption(parsed, 'id')?.trim() || undefined;
+  const title = getStringOption(parsed, 'title')?.trim() || undefined;
+  const subject = getStringOption(parsed, 'subject')?.trim() || undefined;
+  const place = getStringOption(parsed, 'place')?.trim() || undefined;
+  const surname = getStringOption(parsed, 'surname')?.trim() || undefined;
+  const author = getStringOption(parsed, 'author')?.trim() || undefined;
   const wiki = getBooleanOption(parsed, 'wiki');
   const offset = getNumberOption(parsed, 'offset');
   const filmNumber = normalizeCatalogFilmNumber(getStringOption(parsed, 'filmNumber'));
   const dgs = normalizeSearchDgs(getStringOption(parsed, 'dgs'));
+  const trimmedPositionals = parsed.positionals.map((p) => p.trim()).filter(Boolean);
+  const singleBareNumericPositional =
+    trimmedPositionals.length === 1 && /^\d+$/.test(trimmedPositionals[0] ?? '')
+      ? trimmedPositionals[0]
+      : undefined;
+  const hasCatalogSearchFilters = Boolean(
+    queryFlag ||
+      keywordAlias ||
+      title ||
+      subject ||
+      place ||
+      surname ||
+      author ||
+      filmNumber ||
+      dgs ||
+      wiki ||
+      offset !== undefined
+  );
+  const catalogIdRaw =
+    getStringOption(parsed, 'id')?.trim() ||
+    (!hasCatalogSearchFilters ? singleBareNumericPositional : undefined);
   const mode = (getStringOption(parsed, 'mode') ?? 'auto') as FamilySearchResolveMode;
   const cdpUrl = getStringOption(parsed, 'cdpUrl');
   const asJson = getBooleanOption(parsed, 'asJson');
@@ -3023,21 +3100,16 @@ export async function runCatalogSubcommand(
     );
   }
 
-  const positionalText = parsed.positionals
-    .map((p) => p.trim())
-    .filter(Boolean)
-    .join(' ');
+  const positionalText = trimmedPositionals.join(' ');
   const queryOpt = queryFlag || keywordAlias || undefined;
   const query = [queryOpt, positionalText].filter(Boolean).join(' ').trim() || undefined;
-  const title = getStringOption(parsed, 'title')?.trim() || undefined;
-  const subject = getStringOption(parsed, 'subject')?.trim() || undefined;
   const params: FsCatalogParams = {
     query,
     title,
     subject,
-    place: getStringOption(parsed, 'place')?.trim() || undefined,
-    surname: getStringOption(parsed, 'surname')?.trim() || undefined,
-    author: getStringOption(parsed, 'author')?.trim() || undefined,
+    place,
+    surname,
+    author,
     filmNumber,
     dgs,
     wiki,

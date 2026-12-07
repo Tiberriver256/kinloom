@@ -11,11 +11,29 @@ import {
   type SyncExecutionContext,
 } from './types.js';
 
-export interface PronunciationMediaSources {
+export interface ReferencedMediaSources {
   readonly siteConfig?: Pick<KinloomSiteConfig, 'pronunciations'>;
   readonly people?: readonly SanitizedLocalEntry[];
   readonly places?: readonly SanitizedLocalEntry[];
+  readonly events?: readonly SanitizedLocalEntry[];
+  readonly narratives?: readonly SanitizedLocalEntry[];
+  readonly livingIds?: ReadonlySet<string>;
 }
+
+export type PronunciationMediaSources = ReferencedMediaSources;
+
+const RENDERED_ASSET_EXTENSION_KEYS: ReadonlySet<string> = new Set([
+  'audio_url',
+  'token_audio_urls',
+  'portrait_url',
+  'thumb_url',
+  'photo_url',
+  'poster_url',
+  'file',
+  'thumb_file',
+]);
+
+const DIRECT_MEDIA_EXTENSION_BRANCHES: ReadonlySet<string> = new Set(['narrative_audio', 'audio']);
 
 const MIME_BY_EXT: Readonly<Record<string, string>> = {
   '.jpg': 'image/jpeg',
@@ -36,7 +54,69 @@ const MIME_BY_EXT: Readonly<Record<string, string>> = {
 };
 
 const MEDIA_PROBE_CONCURRENCY = 12;
-const PRONUNCIATION_MEDIA_PREFIX = '/media/pronunciation-';
+
+function isExistingFile(filePath: string): boolean {
+  return Boolean(fs.statSync(filePath, { throwIfNoEntry: false })?.isFile());
+}
+
+function isSafeMediaKey(r2Key: string): boolean {
+  if (!r2Key.startsWith('media/')) {
+    return false;
+  }
+  const segments = r2Key.split('/');
+  return segments.every((segment) => segment.length > 0 && segment !== '.' && segment !== '..');
+}
+
+function collectExtensionMediaUrls(
+  value: unknown,
+  out: Array<{ readonly url: string; readonly preferDirectRepoMedia: boolean }>,
+  preferDirectRepoMedia = false
+): void {
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      collectExtensionMediaUrls(item, out, preferDirectRepoMedia);
+    }
+    return;
+  }
+  if (!isPlainRecord(value)) {
+    return;
+  }
+  for (const [key, entry] of Object.entries(value)) {
+    const nextPreferDirect = preferDirectRepoMedia || DIRECT_MEDIA_EXTENSION_BRANCHES.has(key);
+    if (RENDERED_ASSET_EXTENSION_KEYS.has(key)) {
+      if (key === 'token_audio_urls' && Array.isArray(entry)) {
+        for (const item of entry) {
+          if (typeof item === 'string' && item.trim()) {
+            out.push({ url: item.trim(), preferDirectRepoMedia: true });
+          }
+        }
+      } else if (typeof entry === 'string' && entry.trim()) {
+        out.push({ url: entry.trim(), preferDirectRepoMedia: nextPreferDirect || key === 'audio_url' });
+      }
+    } else if (Array.isArray(entry) || isPlainRecord(entry)) {
+      collectExtensionMediaUrls(entry, out, nextPreferDirect);
+    }
+  }
+}
+
+function narrativeTouchesLiving(data: Record<string, unknown>, livingIds: ReadonlySet<string>): boolean {
+  if (livingIds.size === 0) {
+    return false;
+  }
+  const subjectId = typeof data['subject_person_id'] === 'string' ? data['subject_person_id'].trim() : '';
+  if (subjectId && livingIds.has(subjectId)) {
+    return true;
+  }
+  const personIds = data['person_ids'];
+  if (Array.isArray(personIds)) {
+    for (const pid of personIds) {
+      if (typeof pid === 'string' && livingIds.has(pid.trim())) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
 
 function guessMimeType(filePath: string): string {
   const ext = path.extname(filePath).toLowerCase();
@@ -66,21 +146,29 @@ function extractEntityPronunciation(data: unknown): Pronunciation | null {
   return data['pronunciation'] as Pronunciation;
 }
 
-function resolvePronunciationLocalPath(
+function resolveLocalMediaPath(
   repoDir: string,
   mediaLayout: 'archive-media' | 'media',
-  r2Key: string
+  r2Key: string,
+  preferDirectRepoMedia: boolean
 ): string | null {
-  // Check <repo>/media/ before <repo>/archive-media/media/ because `pronounce synth` defaults to ./media/.
   const directPath = path.join(repoDir, r2Key);
-  if (fs.existsSync(directPath)) {
-    return directPath;
-  }
-  if (mediaLayout === 'archive-media') {
-    const archivePath = path.join(repoDir, 'archive-media', r2Key);
-    if (fs.existsSync(archivePath)) {
+  const archivePath = mediaLayout === 'archive-media' ? path.join(repoDir, 'archive-media', r2Key) : null;
+  if (preferDirectRepoMedia) {
+    // Check <repo>/media/ before <repo>/archive-media/media/ because `pronounce synth` and `narrative-audio` default to ./media/.
+    if (isExistingFile(directPath)) {
+      return directPath;
+    }
+    if (archivePath && isExistingFile(archivePath)) {
       return archivePath;
     }
+    return null;
+  }
+  if (archivePath && isExistingFile(archivePath)) {
+    return archivePath;
+  }
+  if (isExistingFile(directPath)) {
+    return directPath;
   }
   return null;
 }
@@ -105,10 +193,9 @@ export function resolveMediaUploadTarget(
 
   if (rawInput.startsWith('/media/') || rawInput.startsWith('media/')) {
     const cleanRel = rawInput.replace(/^\/+/, '');
-    const preferredPath = cleanRel.startsWith('media/pronunciation-')
-      ? (resolvePronunciationLocalPath(repoDir, mediaLayout, cleanRel) ?? path.join(mediaRoot, cleanRel))
-      : path.join(mediaRoot, cleanRel);
-    localPath = preferredPath;
+    const preferDirect = cleanRel.startsWith('media/pronunciation-') || cleanRel.startsWith('media/audio-');
+    localPath =
+      resolveLocalMediaPath(repoDir, mediaLayout, cleanRel, preferDirect) ?? path.join(mediaRoot, cleanRel);
     r2Key = cleanRel;
   } else {
     localPath = path.isAbsolute(rawInput) ? path.resolve(rawInput) : path.resolve(repoDir, rawInput);
@@ -210,80 +297,123 @@ async function hashFileHex(filePath: string, algorithm: 'md5' | 'sha256'): Promi
   return hash.digest('hex');
 }
 
+/**
+ * Probes local `/media/*` files referenced by pre-filtered archive entities against live R2 objects
+ * to detect missing uploads and local-vs-remote byte-size or strong-ETag drift.
+ *
+ * Living-person privacy state: expects pre-filtered `mediaEntries`, `people`, and `events` from
+ * `buildSanitizedLocalEntries()` and enforces an additional living-person skip on `people` and
+ * `narratives` (`subject_person_id` / `person_ids` in `livingIds`) before probing or queueing uploads.
+ */
 export async function findMissingRemoteMedia(
   ctx: SyncExecutionContext,
   writeToken: string,
   mediaEntries: readonly SanitizedLocalEntry[],
-  pronunciationSources?: PronunciationMediaSources
+  referencedSources?: ReferencedMediaSources
 ): Promise<FindMissingRemoteMediaResult> {
-  const mediaRoot =
-    ctx.mediaLayout === 'archive-media' ? path.join(ctx.repoDir, 'archive-media') : ctx.repoDir;
-
   const candidates: Array<MediaUploadTarget & { url: string }> = [];
   const seenKeys = new Set<string>();
-  for (const entry of mediaEntries) {
-    const fileUrl = typeof entry.data['file'] === 'string' ? entry.data['file'].trim() : '';
-    if (!fileUrl.startsWith('/media/')) {
-      continue;
+
+  const addCandidate = (
+    rawUrl: unknown,
+    options?: { readonly mimeType?: string | undefined; readonly preferDirectRepoMedia?: boolean }
+  ): void => {
+    if (typeof rawUrl !== 'string') {
+      return;
     }
-    const r2Key = fileUrl.replace(/^\/+/, '');
-    if (seenKeys.has(r2Key)) {
-      continue;
+    const trimmed = rawUrl.trim();
+    if (!trimmed.startsWith('/media/')) {
+      return;
+    }
+    const r2Key = trimmed.replace(/^\/+/, '');
+    if (!isSafeMediaKey(r2Key) || seenKeys.has(r2Key)) {
+      return;
+    }
+    const localPath = resolveLocalMediaPath(
+      ctx.repoDir,
+      ctx.mediaLayout,
+      r2Key,
+      Boolean(options?.preferDirectRepoMedia)
+    );
+    if (!localPath) {
+      return;
     }
     seenKeys.add(r2Key);
-    const localPath = path.join(mediaRoot, r2Key);
-    if (!fs.existsSync(localPath)) {
-      continue;
-    }
-    const mime =
-      typeof entry.data['mime_type'] === 'string' && entry.data['mime_type'].trim()
-        ? entry.data['mime_type'].trim()
-        : guessMimeType(localPath);
     candidates.push({
       localPath,
       r2Key,
-      contentType: mime,
+      contentType: options?.mimeType || guessMimeType(localPath),
       url: `${ctx.bindings.baseUrl}/${r2Key}`,
     });
+  };
+
+  const addExtensionsCandidates = (data: Record<string, unknown>): void => {
+    const ext = data['extensions'];
+    if (!isPlainRecord(ext)) {
+      return;
+    }
+    const urls: Array<{ readonly url: string; readonly preferDirectRepoMedia: boolean }> = [];
+    collectExtensionMediaUrls(ext, urls);
+    for (const item of urls) {
+      addCandidate(item.url, { preferDirectRepoMedia: item.preferDirectRepoMedia });
+    }
+  };
+
+  for (const entry of mediaEntries) {
+    const explicitMime =
+      typeof entry.data['mime_type'] === 'string' && entry.data['mime_type'].trim()
+        ? entry.data['mime_type'].trim()
+        : undefined;
+    addCandidate(entry.data['file'], { mimeType: explicitMime });
+    addCandidate(entry.data['thumb_file']);
+    addCandidate(entry.data['poster_url']);
+    addCandidate(entry.data['transcript_url']);
+    addExtensionsCandidates(entry.data);
   }
 
-  if (pronunciationSources) {
-    const rawAudioUrls: string[] = [];
-    for (const entry of Object.values(pronunciationSources.siteConfig?.pronunciations ?? {})) {
-      collectPronunciationEntryAudioUrls(entry, rawAudioUrls);
-    }
-    for (const personEntry of pronunciationSources.people ?? []) {
-      if (personEntry.isLiving) {
-        continue;
-      }
-      if (isPlainRecord(personEntry.data) && personEntry.data['full_name'] === 'Living') {
-        continue;
-      }
-      collectPronunciationEntryAudioUrls(extractEntityPronunciation(personEntry.data), rawAudioUrls);
-    }
-    for (const placeEntry of pronunciationSources.places ?? []) {
-      collectPronunciationEntryAudioUrls(extractEntityPronunciation(placeEntry.data), rawAudioUrls);
+  if (referencedSources) {
+    const effectiveLivingIds = new Set<string>(referencedSources.livingIds ?? []);
+    const rawPronunciationUrls: string[] = [];
+
+    for (const entry of Object.values(referencedSources.siteConfig?.pronunciations ?? {})) {
+      collectPronunciationEntryAudioUrls(entry, rawPronunciationUrls);
     }
 
-    for (const audioUrl of rawAudioUrls) {
-      if (!audioUrl.startsWith(PRONUNCIATION_MEDIA_PREFIX)) {
+    for (const personEntry of referencedSources.people ?? []) {
+      const isLiving =
+        personEntry.isLiving ||
+        effectiveLivingIds.has(personEntry.entity_id) ||
+        (isPlainRecord(personEntry.data) && personEntry.data['full_name'] === 'Living');
+      if (isLiving) {
+        effectiveLivingIds.add(personEntry.entity_id);
         continue;
       }
-      const r2Key = audioUrl.replace(/^\/+/, '');
-      if (r2Key.includes('..') || seenKeys.has(r2Key)) {
+      addCandidate(personEntry.data['portrait_url']);
+      addCandidate(personEntry.data['thumb_url']);
+      collectPronunciationEntryAudioUrls(extractEntityPronunciation(personEntry.data), rawPronunciationUrls);
+      addExtensionsCandidates(personEntry.data);
+    }
+
+    for (const placeEntry of referencedSources.places ?? []) {
+      addCandidate(placeEntry.data['photo_url']);
+      collectPronunciationEntryAudioUrls(extractEntityPronunciation(placeEntry.data), rawPronunciationUrls);
+      addExtensionsCandidates(placeEntry.data);
+    }
+
+    for (const eventEntry of referencedSources.events ?? []) {
+      addCandidate(eventEntry.data['photo_url']);
+      addExtensionsCandidates(eventEntry.data);
+    }
+
+    for (const narrativeEntry of referencedSources.narratives ?? []) {
+      if (narrativeTouchesLiving(narrativeEntry.data, effectiveLivingIds)) {
         continue;
       }
-      const localPath = resolvePronunciationLocalPath(ctx.repoDir, ctx.mediaLayout, r2Key);
-      if (!localPath) {
-        continue;
-      }
-      seenKeys.add(r2Key);
-      candidates.push({
-        localPath,
-        r2Key,
-        contentType: guessMimeType(localPath),
-        url: `${ctx.bindings.baseUrl}/${r2Key}`,
-      });
+      addExtensionsCandidates(narrativeEntry.data);
+    }
+
+    for (const audioUrl of rawPronunciationUrls) {
+      addCandidate(audioUrl, { preferDirectRepoMedia: true });
     }
   }
 

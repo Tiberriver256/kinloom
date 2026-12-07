@@ -3220,6 +3220,27 @@ function extractResourceId(ref: unknown): string | null {
   return match?.[1] ? match[1].toUpperCase() : null;
 }
 
+export function isExplicitlySignedOutUserPayload(payload: unknown): boolean {
+  const root = readRecord(payload);
+  if (!root) {
+    return false;
+  }
+  const data = readRecord(root['data']);
+  for (const container of [root, data]) {
+    if (!container) {
+      continue;
+    }
+    if (
+      container['authenticated'] === false ||
+      container['loggedIn'] === false ||
+      container['isLoggedIn'] === false
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function normalizeCurrentUser(payload: unknown): FamilySearchUserSummary {
   const root = readRecord(payload);
   if (!root) {
@@ -3228,12 +3249,38 @@ export function normalizeCurrentUser(payload: unknown): FamilySearchUserSummary 
   const users = readRecordArray(root['users']);
   const data = readRecord(root['data']);
   const first = users[0] ?? readRecord(data?.['user']) ?? data ?? readRecord(root['user']) ?? root;
-  return {
-    id: readNonEmptyString(first['id']) ?? readNonEmptyString(first['cisId']) ?? undefined,
-    contact_name:
-      readNonEmptyString(first['contactName']) ?? readNonEmptyString(first['displayName']) ?? undefined,
-    person_id: readNonEmptyString(first['personId'])?.toUpperCase() ?? undefined,
-  };
+  const id =
+    readNonEmptyString(first['id']) ??
+    readNonEmptyString(first['cisId']) ??
+    readNonEmptyString(first['treeUserId']) ??
+    undefined;
+  const contactName =
+    readNonEmptyString(first['contactName']) ?? readNonEmptyString(first['displayName']) ?? undefined;
+  const personId =
+    readNonEmptyString(first['personId'])?.toUpperCase() ??
+    readNonEmptyString(first['treePersonId'])?.toUpperCase() ??
+    undefined;
+  if (id || contactName || personId) {
+    return {
+      id,
+      contact_name: contactName,
+      person_id: personId,
+    };
+  }
+  const persons = readRecordArray(root['persons']);
+  const firstPerson = persons[0];
+  if (firstPerson) {
+    const display = readRecord(firstPerson['display']);
+    return {
+      id: undefined,
+      contact_name:
+        (display ? readNonEmptyString(display['name']) : null) ??
+        readNonEmptyString(firstPerson['name']) ??
+        undefined,
+      person_id: readNonEmptyString(firstPerson['id'])?.toUpperCase() ?? undefined,
+    };
+  }
+  return {};
 }
 
 function extractCoupleMarriage(rel: Record<string, unknown>): {

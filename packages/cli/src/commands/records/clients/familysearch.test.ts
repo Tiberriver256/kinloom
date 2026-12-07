@@ -23559,3 +23559,380 @@ describe('Between-Wave Pass #33: waypoint-local record.image_number poka-yoke gu
     }
   });
 });
+
+describe('Between-Wave Pass #34: status --verify 404 fallback classification and CLI ergonomics', () => {
+  it('classifies retired current-user 404 fallbacks as SESSION_EXPIRED and verifies active sessions via live current-user fallbacks', async () => {
+    const tmpDir = makeTempDir('kinloom-fs-pass34-status-verify-');
+    const env: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_NO_BRIDGE: '1',
+    };
+
+    // 1. Signed-out browser: /platform/users/current returns 401 and all fallback endpoints return 404.
+    // Must report SESSION_EXPIRED (401), never NOT_FOUND (404).
+    const seenExpiredUrls: string[] = [];
+    const expiredHandler = createFamilySearchCommand({
+      browserFactory: createFakeBrowserFactory({
+        landingUrl: 'https://www.familysearch.org/tree/overview',
+        fetchOverride: (url) => {
+          seenExpiredUrls.push(url);
+          if (url.endsWith('/platform/users/current')) {
+            return {
+              status: 401,
+              url,
+              contentType: 'application/json',
+              bodyBase64: Buffer.from('{"error":"unauthorized"}').toString('base64'),
+            };
+          }
+          return {
+            status: 404,
+            url,
+            contentType: 'text/plain',
+            bodyBase64: Buffer.from('Not Found').toString('base64'),
+          };
+        },
+      }),
+    });
+    const expiredCap = makeTestContext({ env });
+    const expiredRes = await expiredHandler(
+      ['status', '--mode', 'browser', '--cdp-url', 'http://127.0.0.1:9222', '--verify', '--json'],
+      expiredCap.ctx
+    );
+    expect(expiredRes.exitCode).toBe(1);
+    expect(JSON.parse(expiredCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'SESSION_EXPIRED',
+      requires_interactive_human: true,
+      status: 401,
+    });
+    expect(seenExpiredUrls).toEqual([
+      'https://www.familysearch.org/platform/users/current',
+      'https://www.familysearch.org/service/tree/tf/current-user',
+      'https://www.familysearch.org/service/tree/tree-data/v8/current-user',
+      'https://www.familysearch.org/service/tree/tree-data/current-user',
+      'https://www.familysearch.org/platform/tree/current-person',
+    ]);
+
+    // 2. Signed-in browser: /platform/users/current returns 401, /service/tree/tf/current-user returns 200.
+    const tfHandler = createFamilySearchCommand({
+      browserFactory: createFakeBrowserFactory({
+        landingUrl: 'https://www.familysearch.org/tree/overview',
+        fetchOverride: (url) => {
+          if (url.endsWith('/platform/users/current')) {
+            return { status: 401, url, contentType: 'application/json', bodyBase64: '' };
+          }
+          if (url.endsWith('/service/tree/tf/current-user')) {
+            return {
+              status: 200,
+              url,
+              contentType: 'application/json',
+              bodyBase64: Buffer.from(
+                JSON.stringify({ cisId: 'cis.user.77', displayName: 'Alex Garcia', personId: 'kwc1-234' })
+              ).toString('base64'),
+            };
+          }
+          return { status: 404, url, contentType: 'text/plain', bodyBase64: '' };
+        },
+      }),
+    });
+    const tfCap = makeTestContext({ env });
+    const tfRes = await tfHandler(
+      ['status', '--mode', 'browser', '--cdp-url', 'http://127.0.0.1:9222', '--verify', '--json'],
+      tfCap.ctx
+    );
+    expect(tfRes.exitCode, tfCap.stderr.join('\n')).toBe(0);
+    expect(JSON.parse(tfCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      authenticated: true,
+      verified: true,
+      mode: 'browser',
+      user: { id: 'cis.user.77', contact_name: 'Alex Garcia', person_id: 'KWC1-234' },
+    });
+
+    // 3. Signed-in browser falling back to /platform/tree/current-person GedcomX persons[] payload.
+    const currentPersonHandler = createFamilySearchCommand({
+      browserFactory: createFakeBrowserFactory({
+        landingUrl: 'https://www.familysearch.org/tree/overview',
+        fetchOverride: (url) => {
+          if (url.endsWith('/platform/users/current')) {
+            return { status: 401, url, contentType: 'application/json', bodyBase64: '' };
+          }
+          if (url.endsWith('/platform/tree/current-person')) {
+            return {
+              status: 200,
+              url: 'https://www.familysearch.org/platform/tree/persons/KWC1-234',
+              contentType: 'application/x-gedcomx-v1+json',
+              bodyBase64: Buffer.from(
+                JSON.stringify({ persons: [{ id: 'KWC1-234', display: { name: 'Zhang Wei' } }] })
+              ).toString('base64'),
+            };
+          }
+          return { status: 404, url, contentType: 'text/plain', bodyBase64: '' };
+        },
+      }),
+    });
+    const cpCap = makeTestContext({ env });
+    const cpRes = await currentPersonHandler(
+      ['status', '--mode', 'browser', '--cdp-url', 'http://127.0.0.1:9222', '--verify', '--json'],
+      cpCap.ctx
+    );
+    expect(cpRes.exitCode, cpCap.stderr.join('\n')).toBe(0);
+    expect(JSON.parse(cpCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      authenticated: true,
+      verified: true,
+      user: { contact_name: 'Zhang Wei', person_id: 'KWC1-234' },
+    });
+
+    // 4. Signed-out 200 payload ({ authenticated: false }) reports SESSION_EXPIRED.
+    const signedOut200Handler = createFamilySearchCommand({
+      browserFactory: createFakeBrowserFactory({
+        landingUrl: 'https://www.familysearch.org/tree/overview',
+        fetchOverride: (url) => {
+          if (url.endsWith('/platform/users/current')) {
+            return { status: 401, url, contentType: 'application/json', bodyBase64: '' };
+          }
+          if (url.endsWith('/service/tree/tf/current-user')) {
+            return {
+              status: 200,
+              url,
+              contentType: 'application/json',
+              bodyBase64: Buffer.from(JSON.stringify({ authenticated: false })).toString('base64'),
+            };
+          }
+          return { status: 404, url, contentType: 'text/plain', bodyBase64: '' };
+        },
+      }),
+    });
+    const soCap = makeTestContext({ env });
+    const soRes = await signedOut200Handler(
+      ['status', '--mode', 'browser', '--cdp-url', 'http://127.0.0.1:9222', '--verify', '--json'],
+      soCap.ctx
+    );
+    expect(soRes.exitCode).toBe(1);
+    expect(JSON.parse(soCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'SESSION_EXPIRED',
+      requires_interactive_human: true,
+    });
+  });
+
+  it('supports Wave 34 ergonomics: catalog <numeric-id> positional, download --dgs <DGS>, and search unknown-flag fail-fast', async () => {
+    const tmpDir = makeTempDir('kinloom-fs-pass34-ergonomics-');
+    const authEnv: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'tok_pass34',
+    };
+
+    // 1. catalog <numeric-id> positional routes directly to catalog item detail (/item/<ID>),
+    // while pairing a numeric token with search filters (e.g. --place) stays in catalog search mode.
+    const catalogUrls: string[] = [];
+    const catalogFetch = async (url: string): Promise<Response> => {
+      catalogUrls.push(url);
+      if (url.includes('/service/search/catalog/item/513294')) {
+        return new Response(
+          JSON.stringify({
+            id: 'koha:513294',
+            title: 'Synthetic County Deed Records, 1850-1890',
+            author: 'County Recorder',
+            filmNotes: [{ digitalFilmNumber: '005165796', text: 'Deeds v. 1-3' }],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (url.includes('/service/search/catalog/v2/search')) {
+        return new Response(
+          JSON.stringify({
+            total: 1,
+            hits: [
+              {
+                id: 'koha:513294',
+                title: 'Synthetic County 1880 Tax List',
+                place: 'Springfield, Illinois',
+                score: 1.0,
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      return new Response('Not Found', { status: 404 });
+    };
+
+    const bareIdCap = makeTestContext({
+      env: { KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir },
+      fetchHandler: catalogFetch,
+    });
+    const bareIdRes = await runFamilySearchCommand(['catalog', '513294', '--json'], bareIdCap.ctx);
+    expect(bareIdRes.exitCode, bareIdCap.stderr.join('\n')).toBe(0);
+    expect(JSON.parse(bareIdCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      mode: 'catalog_item',
+      id: '513294',
+      title: 'Synthetic County Deed Records, 1850-1890',
+      dgs_numbers: ['005165796'],
+    });
+    expect(catalogUrls[0]).toContain('/service/search/catalog/item/513294');
+
+    const withPlaceCap = makeTestContext({
+      env: { KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir },
+      fetchHandler: catalogFetch,
+    });
+    const withPlaceRes = await runFamilySearchCommand(
+      ['catalog', '1880', '--place', 'Springfield, Illinois', '--json'],
+      withPlaceCap.ctx
+    );
+    expect(withPlaceRes.exitCode, withPlaceCap.stderr.join('\n')).toBe(0);
+    expect(JSON.parse(withPlaceCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      mode: 'catalog',
+      total: 1,
+    });
+    expect(catalogUrls[1]).toContain('/service/search/catalog/v2/search');
+
+    // 2. download --dgs <DGS> alias normalizes compound waypoint-qualified DGS and short DGS identically to dgs:<DGS>.
+    const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9]);
+    const downloadFetch = async (url: string): Promise<Response> => {
+      if (url.includes('005165796.005165796_00142')) {
+        return new Response(
+          JSON.stringify({
+            apid: 'TH-900-1000-2000-142',
+            name: '005165796_00142',
+            order: 142,
+            link: [
+              {
+                rel: 'stream-image-dist',
+                href: 'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/TH-900-1000-2000-142/dist.jpg',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (url.includes('005165796.005165796_00005')) {
+        return new Response(
+          JSON.stringify({
+            apid: 'TH-900-1000-2000-005',
+            name: '005165796_00005',
+            order: 5,
+            link: [
+              {
+                rel: 'stream-image-dist',
+                href: 'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/TH-900-1000-2000-005/dist.jpg',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (url.includes('/dist.jpg')) {
+        return new Response(jpegBytes, {
+          status: 200,
+          headers: { 'content-type': 'image/jpeg' },
+        });
+      }
+      return new Response('Not Found', { status: 404 });
+    };
+
+    const compoundOut = path.join(tmpDir, 'compound-142.jpg');
+    const compoundCap = makeTestContext({ env: authEnv, fetchHandler: downloadFetch });
+    const compoundRes = await runFamilySearchCommand(
+      ['download', '--dgs', '005165796_002_M9SC-D2K', '--image', '142', '--out', compoundOut, '--json'],
+      compoundCap.ctx
+    );
+    expect(compoundRes.exitCode, compoundCap.stderr.join('\n')).toBe(0);
+    expect(JSON.parse(compoundCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      output_path: compoundOut,
+      dgs_number: '005165796',
+      image_number: 142,
+      bytes: jpegBytes.length,
+    });
+    expect(fs.readFileSync(compoundOut)).toEqual(jpegBytes);
+
+    const shortOut = path.join(tmpDir, 'short-5.jpg');
+    const shortCap = makeTestContext({ env: authEnv, fetchHandler: downloadFetch });
+    const shortRes = await runFamilySearchCommand(
+      ['download', '--dgs', '5165796', '--image', '5', '--out', shortOut, '--json'],
+      shortCap.ctx
+    );
+    expect(shortRes.exitCode, shortCap.stderr.join('\n')).toBe(0);
+    expect(JSON.parse(shortCap.stdout.join('\n'))).toMatchObject({
+      ok: true,
+      dgs_number: '005165796',
+      image_number: 5,
+    });
+
+    // Conflicting positional + --dgs and missing both fail fast with INVALID_ARGUMENT.
+    const conflictCap = makeTestContext({ env: authEnv });
+    const conflictRes = await runFamilySearchCommand(
+      ['download', 'dgs:005165796', '--dgs', '005165796', '--image', '5', '--out', shortOut, '--json'],
+      conflictCap.ctx
+    );
+    expect(conflictRes.exitCode).toBe(2);
+    expect(JSON.parse(conflictCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'INVALID_ARGUMENT',
+    });
+
+    const missingTargetCap = makeTestContext({ env: authEnv });
+    const missingTargetRes = await runFamilySearchCommand(
+      ['download', '--out', shortOut, '--json'],
+      missingTargetCap.ctx
+    );
+    expect(missingTargetRes.exitCode).toBe(2);
+    expect(JSON.parse(missingTargetCap.stdout.join('\n'))).toMatchObject({
+      ok: false,
+      error_code: 'INVALID_ARGUMENT',
+    });
+
+    // 3. search unknown flags (--collection-id, --collection_id, or after --) fail fast with INVALID_ARGUMENT
+    // and structured hint without issuing any HTTP request.
+    let searchFetchCalls = 0;
+    const neverCalledFetch = async (): Promise<Response> => {
+      searchFetchCalls += 1;
+      return new Response('{}', { status: 200 });
+    };
+    const unknownSearchCases: readonly { readonly argv: readonly string[]; readonly expectedFlag: string }[] =
+      [
+        {
+          argv: ['search', '--scope', 'records', '--surname', 'Jones', '--collection-id', '123456', '--json'],
+          expectedFlag: '--collection',
+        },
+        {
+          argv: ['search', '--scope', 'records', '--surname', 'Jones', '--collection_id', '123456', '--json'],
+          expectedFlag: '--collection',
+        },
+        {
+          argv: [
+            'search',
+            '--scope',
+            'records',
+            '--surname',
+            'Jones',
+            '--',
+            '--collection-id',
+            '123456',
+            '--json',
+          ],
+          expectedFlag: '--collection',
+        },
+      ];
+    for (const c of unknownSearchCases) {
+      const cap = makeTestContext({ env: authEnv, fetchHandler: neverCalledFetch });
+      const res = await runFamilySearchCommand([...c.argv], cap.ctx);
+      expect(res.exitCode).toBe(2);
+      const payload = JSON.parse(cap.stdout.join('\n')) as {
+        ok: boolean;
+        error_code: string;
+        message: string;
+        hint?: string;
+      };
+      expect(payload.ok).toBe(false);
+      expect(payload.error_code).toBe('INVALID_ARGUMENT');
+      expect(payload.message).toContain(`Did you mean ${c.expectedFlag}?`);
+      expect(payload.hint).toContain(c.expectedFlag);
+    }
+    expect(searchFetchCalls).toBe(0);
+  });
+});

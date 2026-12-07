@@ -204,7 +204,7 @@ Options:
   --repo <dir>              Archive repository root (default: current working directory)
   --site-url <url>          Live archive URL (alias: --site; default: derived from wrangler.jsonc/json/toml routes[0].pattern)
   --types <csv>             Comma-separated entity types to sync (default: all 7 in dependency order)
-  --sync-missing-media      Probe live /media/* paths from media.yaml and upload missing or locally modified (size/ETag drift) files to R2
+  --sync-missing-media      Probe live /media/* paths from media.yaml, narrative audio, pronunciations, and entity portraits/photos and upload missing or locally modified (size/ETag drift) files to R2
   --upload-media <paths...> Upload one or more local media files to R2 in parallel
   --concurrency <N>         Parallel R2 upload concurrency (default: 6)
   --chunk-size <N>          Max patches per POST /api/batches request (default: 25)
