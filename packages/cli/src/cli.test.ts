@@ -72,6 +72,40 @@ describe('unified kinloom CLI dispatch', () => {
     expect(output).toContain('archive-org');
     expect(output).toContain('prep-scan');
     expect(output).toContain('ocr');
+    expect(output).toContain('--version');
+  });
+
+  it('prints the installed @kinloom/cli version for --version, -V, -v, and --version --json', async () => {
+    const pkgJson = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')) as {
+      version: string;
+    };
+    const expectedVersion = pkgJson.version;
+
+    for (const args of [['--version'], ['-V'], ['-v']]) {
+      const cap = createCaptureIo();
+      const code = await runCli(args, { io: cap.io });
+      expect(code).toBe(EXIT_OK);
+      expect(cap.stderr).toEqual([]);
+      expect(cap.stdout).toEqual([expectedVersion]);
+    }
+
+    for (const args of [
+      ['--version', '--json'],
+      ['-V', '--json'],
+      ['-v', '--json'],
+      ['--json', '--version'],
+    ]) {
+      const cap = createCaptureIo();
+      const code = await runCli(args, { io: cap.io });
+      expect(code).toBe(EXIT_OK);
+      expect(cap.stderr).toEqual([]);
+      expect(JSON.parse(cap.stdout.join('\n'))).toEqual({ version: expectedVersion });
+    }
+
+    const invalidFlagCap = createCaptureIo();
+    const invalidCode = await runCli(['--version', '--unknown-flag'], { io: invalidFlagCap.io });
+    expect(invalidCode).toBe(EXIT_USAGE);
+    expect(invalidFlagCap.stderr.join('\n')).toContain('--unknown-flag');
   });
 
   it('renders embedded guides with kinloom invocations for help <cmd> and <cmd> --help', async () => {

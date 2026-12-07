@@ -23936,3 +23936,269 @@ describe('Between-Wave Pass #34: status --verify 404 fallback classification and
     expect(searchFetchCalls).toBe(0);
   });
 });
+
+describe('Between-Wave Pass #35: catalog author/inclusive_dates extraction and broad event-year + relatives hint', () => {
+  it('extracts author and inclusive_dates across Catalog v2 searchHits, fallback entries, and wiki mode', async () => {
+    const tmpDir = makeTempDir('kinloom-fs-pass35-cat-');
+    const catalogPayload = {
+      totalHits: 5,
+      searchHits: [
+        {
+          metadataHit: {
+            score: 12.5,
+            metadata: {
+              identifier: { value: 'https://www.familysearch.org/service/search/catalog/item/koha:700101' },
+              title: [{ value: 'Synthetic County Probate Index', lang: 'en-US' }],
+              author: [{ display_text: 'Sidney Jones' }, { fullname: 'Alex Garcia' }],
+              coverage: [
+                {
+                  spatial: { original: 'Springfield, Illinois' },
+                  temporal: { original: '1850-1916' },
+                },
+              ],
+            },
+          },
+        },
+        {
+          metadataHit: {
+            score: 10.2,
+            metadata: {
+              identifier: { value: 'koha:700102' },
+              title: [{ value: 'Synthetic Parish Register', lang: 'en-US' }],
+              contributors: [{ names: [{ value: 'Zhang Wei', lang: 'en-US' }] }],
+              coverage: [{ temporal: { formal: '+1820/+1895' } }],
+            },
+          },
+        },
+        {
+          metadataHit: {
+            score: 9.1,
+            metadata: {
+              identifier: { value: 'koha:700103' },
+              title: 'Synthetic Deed Book',
+              attribution: { contributor: { givenName: 'Jordan', surname: 'Taylor' } },
+              coverage: [{ temporal: { from: '1840', to: '1888' } }],
+            },
+          },
+        },
+        {
+          metadataHit: {
+            score: 8.4,
+            authorName: 'Morgan Lee',
+            metadata: {
+              identifier: { value: 'koha:700104' },
+              title: 'Synthetic Microfilm Roll',
+              film_note: [
+                {
+                  digital_film_no: '005165796',
+                  inclusive_dates: '1870-1905',
+                },
+              ],
+            },
+          },
+        },
+        {
+          metadataHit: {
+            score: 7.0,
+            metadata: {
+              identifier: { value: 'koha:700105' },
+              title: 'Synthetic Undated Ledger',
+              coverage: [{ spatial: { original: 'Riverdale, Ohio' }, temporal: {} }],
+            },
+          },
+        },
+      ],
+    };
+
+    const parsed = normalizeCatalogResponse(
+      catalogPayload,
+      { place: 'Springfield, Illinois', wiki: false, limit: 10 },
+      'production',
+      'public'
+    );
+    expect(parsed.items.map((item) => [item.id, item.author, item.inclusive_dates])).toEqual([
+      ['700101', 'Sidney Jones; Alex Garcia', '1850-1916'],
+      ['700102', 'Zhang Wei', '1820-1895'],
+      ['700103', 'Jordan Taylor', '1840-1888'],
+      ['700104', 'Morgan Lee', '1870-1905'],
+      ['700105', null, null],
+    ]);
+
+    const fallback = normalizeCatalogResponse(
+      {
+        total: 1,
+        entries: [
+          {
+            id: '700201',
+            title: 'Fallback Tax Roll',
+            authorDisplay: 'Casey Brooks',
+            inclusiveDates: '1861-1875',
+          },
+        ],
+      },
+      { query: 'Tax', wiki: false, limit: 5 },
+      'production',
+      'public'
+    );
+    expect(fallback.items[0]?.author).toBe('Casey Brooks');
+    expect(fallback.items[0]?.inclusive_dates).toBe('1861-1875');
+
+    const wiki = normalizeCatalogResponse(
+      {
+        query: {
+          searchinfo: { totalhits: 1 },
+          search: [{ pageid: 42, title: 'Synthetic County, Illinois Genealogy', snippet: 'Records guide' }],
+        },
+      },
+      { query: 'Synthetic County', wiki: true, limit: 5 },
+      'production',
+      'public'
+    );
+    expect(wiki.items[0]?.inclusive_dates).toBeNull();
+
+    // CLI text output renders extracted inclusive_dates alongside place and author.
+    const cap = makeTestContext({
+      env: { KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir },
+      fetchHandler: () =>
+        new Response(JSON.stringify(catalogPayload), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+    });
+    const res = await runFamilySearchCommand(['catalog', '--place', 'Springfield, Illinois'], cap.ctx);
+    expect(res.exitCode, cap.stderr.join('\n')).toBe(0);
+    const out = cap.stdout.join('\n');
+    expect(out).toContain('1850-1916');
+    expect(out).toContain('Sidney Jones; Alex Garcia');
+  });
+
+  it('keeps q.anyDate.require=on and emits an --exact-year hint when records search combines --event-year and relative filters with >100 hits', async () => {
+    const tmpDir = makeTempDir('kinloom-fs-pass35-search-');
+    const authEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: tmpDir,
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'synthetic-token',
+    };
+
+    const broadParams = {
+      scope: 'records' as const,
+      surname: 'Jones',
+      eventYear: '1880',
+      spouseGiven: 'Alex',
+      limit: 10,
+    };
+    const qs = buildSearchQueryParams(broadParams);
+    expect(qs.get('q.anyDate.from')).toBe('1880');
+    expect(qs.get('q.anyDate.to')).toBe('1880');
+    expect(qs.get('q.anyDate.require')).toBe('on');
+    expect(qs.has('q.anyDate.exact')).toBe(false);
+    expect(qs.get('q.spouseGivenName')).toBe('Alex');
+
+    const broadRes = normalizeSearchResponse(
+      { results: 250, entries: [] },
+      broadParams,
+      'production',
+      'oauth'
+    );
+    expect(broadRes.hint).toContain('--exact-year');
+    expect(broadRes.warnings).toContain(broadRes.hint);
+
+    // Also triggers for --father-given and --mother-given when total > 100.
+    for (const rel of [{ fatherGiven: 'Sidney' }, { motherGiven: 'Zhang' }] as const) {
+      const res = normalizeSearchResponse(
+        { results: 101, entries: [] },
+        { scope: 'records', surname: 'Jones', eventYear: '1880', ...rel, limit: 10 },
+        'production',
+        'oauth'
+      );
+      expect(res.hint).toContain('--exact-year');
+    }
+
+    // Does NOT trigger when total <= 100, when --exact-year or --exact is set, without relatives, or on tree scope.
+    const smallRes = normalizeSearchResponse(
+      { results: 100, entries: [] },
+      broadParams,
+      'production',
+      'oauth'
+    );
+    expect(smallRes.hint).toBeUndefined();
+    expect(smallRes.warnings).toEqual([]);
+
+    const exactYearRes = normalizeSearchResponse(
+      { results: 500, entries: [] },
+      { ...broadParams, exactYear: true },
+      'production',
+      'oauth'
+    );
+    expect(exactYearRes.hint).toBeUndefined();
+    expect(exactYearRes.warnings).toEqual([]);
+
+    const exactAllRes = normalizeSearchResponse(
+      { results: 500, entries: [] },
+      { ...broadParams, exact: true },
+      'production',
+      'oauth'
+    );
+    expect(exactAllRes.hint).toBeUndefined();
+    expect(exactAllRes.warnings).toEqual([]);
+
+    const noRelativeRes = normalizeSearchResponse(
+      { results: 500, entries: [] },
+      { scope: 'records', surname: 'Jones', eventYear: '1880', limit: 10 },
+      'production',
+      'oauth'
+    );
+    expect(noRelativeRes.hint).toBeUndefined();
+    expect(noRelativeRes.warnings).toEqual([]);
+
+    const treeRes = normalizeSearchResponse(
+      { results: 500, entries: [] },
+      { ...broadParams, scope: 'tree' },
+      'production',
+      'oauth'
+    );
+    expect(treeRes.hint).toBeUndefined();
+    expect(treeRes.warnings).toEqual([]);
+
+    // End-to-end CLI JSON check.
+    let seenUrl = '';
+    const cap = makeTestContext({
+      env: authEnv,
+      fetchHandler: (url) => {
+        seenUrl = url;
+        return new Response(JSON.stringify({ results: 412, entries: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      },
+    });
+    const cliRes = await runFamilySearchCommand(
+      [
+        'search',
+        '--scope',
+        'records',
+        '--surname',
+        'Jones',
+        '--event-year',
+        '1880',
+        '--spouse-given',
+        'Alex',
+        '--mode',
+        'oauth',
+        '--json',
+      ],
+      cap.ctx
+    );
+    expect(cliRes.exitCode, cap.stderr.join('\n')).toBe(0);
+    expect(seenUrl).toContain('q.anyDate.require=on');
+    const json = JSON.parse(cap.stdout.join('\n')) as {
+      ok: boolean;
+      total: number;
+      hint?: string;
+      warnings: string[];
+    };
+    expect(json.ok).toBe(true);
+    expect(json.total).toBe(412);
+    expect(json.hint).toContain('--exact-year');
+    expect(json.warnings).toContain(json.hint);
+  });
+});

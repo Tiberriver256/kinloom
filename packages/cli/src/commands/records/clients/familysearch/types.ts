@@ -429,6 +429,7 @@ export interface FsSearchResult {
   readonly returned: number;
   readonly hits: readonly FsSearchHit[];
   readonly warnings: readonly string[];
+  readonly hint?: string;
   readonly web_url: string;
   readonly transport: FamilySearchAuthMode;
 }
@@ -564,6 +565,7 @@ export interface FsCatalogItem {
   readonly title: string;
   readonly author: string | null;
   readonly place: string | null;
+  readonly inclusive_dates: string | null;
   readonly url: string;
   readonly summary: string | null;
   readonly available_online: boolean | null;

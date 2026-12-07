@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { KINLOOM_CORE_VERSION } from '@kinloom/core';
 import { renderRecordCommandHelp } from '../commands/records/help.js';
 import { resolveRecordCommand } from '../commands/records/registry.js';
 import { type CliExitCode, EXIT_ERROR, EXIT_OK, EXIT_USAGE } from '../errors.js';
@@ -16,6 +18,62 @@ import { COMMAND_HELP, ROOT_HELP } from './builtinCatalog.js';
 import { type CliDispatchContext, normalizeExitCode } from './types.js';
 
 export { COMMAND_HELP, ROOT_HELP };
+
+const VERSION_FLAGS = new Set(['--version', '-V', '-v']);
+let cachedCliPackageVersion: string | undefined;
+
+export function getCliPackageVersion(): string {
+  if (cachedCliPackageVersion !== undefined) {
+    return cachedCliPackageVersion;
+  }
+  try {
+    const raw = readFileSync(new URL('../../package.json', import.meta.url), 'utf8');
+    const parsed: unknown = JSON.parse(raw);
+    if (
+      typeof parsed === 'object' &&
+      parsed !== null &&
+      'version' in parsed &&
+      typeof parsed.version === 'string' &&
+      parsed.version.trim().length > 0
+    ) {
+      cachedCliPackageVersion = parsed.version.trim();
+      return cachedCliPackageVersion;
+    }
+  } catch {
+    // Fall back to @kinloom/core version if package.json is unavailable.
+  }
+  cachedCliPackageVersion = KINLOOM_CORE_VERSION;
+  return cachedCliPackageVersion;
+}
+
+export function tryHandleVersionInvocation(argv: readonly string[], io: CliIo): CliExitCode | undefined {
+  const first = argv[0];
+  if (first === undefined) {
+    return undefined;
+  }
+  const startsWithVersionFlag = VERSION_FLAGS.has(first);
+  const startsWithJsonThenVersion =
+    first === '--json' && argv.length > 1 && argv.slice(1).some((arg) => VERSION_FLAGS.has(arg));
+  if (!startsWithVersionFlag && !startsWithJsonThenVersion) {
+    return undefined;
+  }
+
+  const invalidArg = argv.find((arg) => !VERSION_FLAGS.has(arg) && arg !== '--json');
+  if (invalidArg !== undefined) {
+    io.stderr(
+      `Unknown option '${invalidArg}' for --version. Run \`kinloom --version [--json]\` or \`kinloom --help\`.`
+    );
+    return EXIT_USAGE;
+  }
+
+  const version = getCliPackageVersion();
+  if (argv.includes('--json')) {
+    io.stdout(JSON.stringify({ version }));
+  } else {
+    io.stdout(version);
+  }
+  return EXIT_OK;
+}
 
 export interface LoadedSitePlugins {
   discovered: DiscoverSiteCliPluginsResult;

@@ -390,6 +390,7 @@ ${formatCategorySection('Research & archive ops', 'ops')}
 ${formatRecordCommandsHelp()}
 
 Global options:
+  -V, -v, --version  Show the installed @kinloom/cli version (supports --json)
   -h, --help         Show help for kinloom or a specific command
   help <command>     Show full help or research guide for any command
   <command> --guide  Show the embedded workflow guide for any supported command

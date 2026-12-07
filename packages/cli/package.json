@@ -16,7 +16,7 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "bin": {
-    "kinloom": "./dist/cli.js"
+    "kinloom": "dist/cli.js"
   },
   "exports": {
     ".": {

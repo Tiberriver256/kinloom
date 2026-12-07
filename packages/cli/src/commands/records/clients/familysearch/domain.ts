@@ -2081,7 +2081,23 @@ function shouldDowngradeNumidentParentExact(
   );
 }
 
-function collectSearchWarnings(params: FsSearchParams): readonly string[] {
+const BROAD_EVENT_YEAR_RELATIVES_THRESHOLD = 100;
+
+function buildBroadEventYearRelativesHint(params: FsSearchParams, total: number): string | undefined {
+  if (
+    params.scope === 'records' &&
+    Boolean(params.eventYear?.trim()) &&
+    hasRelativeSearchFilter(params) &&
+    !params.exact &&
+    !params.exactYear &&
+    total > BROAD_EVENT_YEAR_RELATIVES_THRESHOLD
+  ) {
+    return 'Broad records result set (>100 hits) with --event-year and relative filters without --exact-year; FamilySearch can rank cross-century matches unless --exact-year is passed. Retry with --exact-year (and optionally --exact-relatives) to tighten results.';
+  }
+  return undefined;
+}
+
+function collectSearchWarnings(params: FsSearchParams, total?: number): readonly string[] {
   const filmFilters = resolveSearchFilmFilters(params);
   const warnings = [...filmFilters.warnings];
   const collectionId = validateCollectionId(params.collection);
@@ -2100,6 +2116,12 @@ function collectSearchWarnings(params: FsSearchParams): readonly string[] {
     warnings.push(
       'FamilySearch ranks rather than hard-filters relative names on a DGS or film reel unless --exact-relatives is passed; add --exact-relatives to require matching parent or spouse names.'
     );
+  }
+  if (total !== undefined) {
+    const broadHint = buildBroadEventYearRelativesHint(params, total);
+    if (broadHint) {
+      warnings.push(broadHint);
+    }
   }
   return warnings;
 }
@@ -5044,6 +5066,7 @@ export function normalizeSearchResponse(
     });
   }
 
+  const hint = buildBroadEventYearRelativesHint(params, total);
   return {
     ok: true,
     scope: params.scope,
@@ -5051,7 +5074,8 @@ export function normalizeSearchResponse(
     total,
     returned: hits.length,
     hits,
-    warnings: collectSearchWarnings(params),
+    warnings: collectSearchWarnings(params, total),
+    ...(hint ? { hint } : {}),
     web_url: buildSearchWebUrl(env, params),
     transport,
   };
@@ -6217,37 +6241,263 @@ export function extractMarcTitleAuthor(title: string): string | null {
   return statement;
 }
 
+function isLocalizedTextArray(value: unknown): boolean {
+  if (!Array.isArray(value) || value.length === 0) {
+    return false;
+  }
+  return value.every((entry) => {
+    const rec = readRecord(entry);
+    return rec !== null && typeof rec['lang'] === 'string' && typeof rec['value'] === 'string';
+  });
+}
+
+function extractSingleCreatorName(rec: Record<string, unknown>): string | null {
+  const direct =
+    readNonEmptyString(rec['display_text']) ??
+    readNonEmptyString(rec['displayText']) ??
+    readNonEmptyString(rec['fullname']) ??
+    readNonEmptyString(rec['fullName']) ??
+    readNonEmptyString(rec['full_name']) ??
+    readNonEmptyString(rec['name']) ??
+    readNonEmptyString(rec['displayName']) ??
+    readNonEmptyString(rec['display_name']) ??
+    readLocalizedText(rec['names']) ??
+    readLocalizedText(rec['value']) ??
+    readLocalizedText(rec['text']) ??
+    readLocalizedText(rec['label']) ??
+    readLocalizedText(rec['title']) ??
+    readNonEmptyString(rec['original']);
+  if (direct) {
+    return direct;
+  }
+  const given =
+    readNonEmptyString(rec['given']) ??
+    readNonEmptyString(rec['givenName']) ??
+    readNonEmptyString(rec['forename']);
+  const surname = readNonEmptyString(rec['surname']);
+  if (given && surname) {
+    return `${given} ${surname}`;
+  }
+  if (surname) {
+    return surname;
+  }
+  if (rec['contributor'] !== undefined) {
+    return extractNameFromCreatorField(rec['contributor']);
+  }
+  return null;
+}
+
 function extractNameFromCreatorField(value: unknown): string | null {
-  const localized = readLocalizedText(value);
-  if (localized) {
-    return localized;
+  if (typeof value === 'string' || isLocalizedTextArray(value)) {
+    return readLocalizedText(value);
+  }
+  if (Array.isArray(value)) {
+    const names: string[] = [];
+    for (const item of value) {
+      if (typeof item === 'string') {
+        pushUnique(names, readNonEmptyString(item));
+        continue;
+      }
+      const rec = readRecord(item);
+      if (rec) {
+        pushUnique(names, extractSingleCreatorName(rec));
+      }
+    }
+    return names.length > 0 ? names.join('; ') : null;
   }
   const single = readRecord(value);
   if (single) {
-    const singleName = readNonEmptyString(single['name']) ?? readLocalizedText(single['value']);
-    if (singleName) {
-      return singleName;
-    }
+    return extractSingleCreatorName(single);
   }
-  for (const item of readRecordArray(value)) {
-    const name = readNonEmptyString(item['name']) ?? readLocalizedText(item['value']);
-    if (name) {
-      return name;
+  return null;
+}
+
+const CATALOG_AUTHOR_KEYS = [
+  'author',
+  'authors',
+  'creator',
+  'creators',
+  'main_author',
+  'mainAuthor',
+  'primary_author',
+  'primaryAuthor',
+  'author_name',
+  'authorName',
+  'author_display',
+  'authorDisplay',
+  'contributor',
+  'contributors',
+  'agent',
+  'agents',
+  'attribution',
+] as const;
+
+function extractCatalogAuthorFromMetadata(metadata: Record<string, unknown>): string | null {
+  for (const key of CATALOG_AUTHOR_KEYS) {
+    const extracted = extractNameFromCreatorField(metadata[key]);
+    if (extracted) {
+      return extracted;
     }
   }
   return null;
 }
 
-function extractCatalogAuthor(metadata: Record<string, unknown>, title: string): string | null {
-  const fromMeta =
-    extractNameFromCreatorField(metadata['author']) ??
-    extractNameFromCreatorField(metadata['authors']) ??
-    extractNameFromCreatorField(metadata['creator']) ??
-    extractNameFromCreatorField(metadata['creators']);
+function extractCatalogAuthor(
+  metadata: Record<string, unknown>,
+  title: string,
+  extraContainers?: readonly Record<string, unknown>[]
+): string | null {
+  const fromMeta = extractCatalogAuthorFromMetadata(metadata);
   if (fromMeta) {
     return fromMeta;
   }
+  if (extraContainers) {
+    for (const container of extraContainers) {
+      const fromContainer = extractCatalogAuthorFromMetadata(container);
+      if (fromContainer) {
+        return fromContainer;
+      }
+    }
+  }
   return extractMarcTitleAuthor(title);
+}
+
+function normalizeCatalogFormalDate(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const yearRange = /^\+?(\d{4})\/\+?(\d{4})$/.exec(trimmed);
+  if (yearRange?.[1] && yearRange[2]) {
+    return yearRange[1] === yearRange[2] ? yearRange[1] : `${yearRange[1]}-${yearRange[2]}`;
+  }
+  const singleDate = /^\+(\d{4}(?:-\d{2}(?:-\d{2})?)?)$/.exec(trimmed);
+  if (singleDate?.[1]) {
+    return singleDate[1];
+  }
+  const fullRange = /^\+?(\d{4}-\d{2}(?:-\d{2})?)\/\+?(\d{4}-\d{2}(?:-\d{2})?)$/.exec(trimmed);
+  if (fullRange?.[1] && fullRange[2]) {
+    return `${fullRange[1]}/${fullRange[2]}`;
+  }
+  return trimmed;
+}
+
+function extractCatalogDateValue(value: unknown): string | null {
+  if (typeof value === 'string' || isLocalizedTextArray(value)) {
+    return readLocalizedText(value);
+  }
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 1000 && value <= 9999) {
+    return String(value);
+  }
+  if (Array.isArray(value)) {
+    const values: string[] = [];
+    for (const entry of value) {
+      pushUnique(values, extractCatalogDateValue(entry));
+    }
+    return values.length > 0 ? values.join('; ') : null;
+  }
+  const rec = readRecord(value);
+  if (!rec) {
+    return null;
+  }
+  const direct =
+    readNonEmptyString(rec['original']) ??
+    readNonEmptyString(rec['display']) ??
+    readNonEmptyString(rec['display_text']) ??
+    readNonEmptyString(rec['displayText']) ??
+    readNonEmptyString(rec['inclusive_dates']) ??
+    readNonEmptyString(rec['inclusiveDates']) ??
+    readLocalizedText(rec['value']) ??
+    readLocalizedText(rec['text']) ??
+    readLocalizedText(rec['label']);
+  if (direct) {
+    return direct;
+  }
+  const formalRaw = readNonEmptyString(rec['formal']);
+  if (formalRaw) {
+    return normalizeCatalogFormalDate(formalRaw);
+  }
+  const start =
+    readStringOrInt(rec['from']) ??
+    readStringOrInt(rec['start']) ??
+    readStringOrInt(rec['startYear']) ??
+    readStringOrInt(rec['start_year']) ??
+    readStringOrInt(rec['begin']);
+  const end =
+    readStringOrInt(rec['to']) ??
+    readStringOrInt(rec['end']) ??
+    readStringOrInt(rec['endYear']) ??
+    readStringOrInt(rec['end_year']);
+  if (start && end) {
+    return start === end ? start : `${start}-${end}`;
+  }
+  return start ?? end ?? null;
+}
+
+const CATALOG_DATE_KEYS = [
+  'inclusive_dates',
+  'inclusiveDates',
+  'coverage_dates',
+  'coverageDates',
+  'year_range',
+  'yearRange',
+  'temporal',
+  'dates',
+  'date',
+  'publication_date',
+  'publicationDate',
+] as const;
+
+function extractCatalogInclusiveDatesFromContainer(container: Record<string, unknown>): string | null {
+  for (const key of CATALOG_DATE_KEYS) {
+    const extracted = extractCatalogDateValue(container[key]);
+    if (extracted) {
+      return extracted;
+    }
+  }
+  const coverageDates: string[] = [];
+  for (const cov of readRecordArray(container['coverage'])) {
+    const covDate =
+      extractCatalogDateValue(cov['temporal']) ??
+      extractCatalogDateValue(cov['inclusive_dates']) ??
+      extractCatalogDateValue(cov['inclusiveDates']) ??
+      extractCatalogDateValue(cov['dates']) ??
+      extractCatalogDateValue(cov['date']);
+    pushUnique(coverageDates, covDate);
+  }
+  if (coverageDates.length > 0) {
+    return coverageDates.join('; ');
+  }
+  return null;
+}
+
+function extractCatalogInclusiveDates(
+  metadata: Record<string, unknown>,
+  films?: readonly FsCatalogFilmNote[],
+  extraContainers?: readonly Record<string, unknown>[]
+): string | null {
+  const fromMeta = extractCatalogInclusiveDatesFromContainer(metadata);
+  if (fromMeta) {
+    return fromMeta;
+  }
+  if (extraContainers) {
+    for (const container of extraContainers) {
+      const fromContainer = extractCatalogInclusiveDatesFromContainer(container);
+      if (fromContainer) {
+        return fromContainer;
+      }
+    }
+  }
+  if (films) {
+    const filmDates: string[] = [];
+    for (const film of films) {
+      pushUnique(filmDates, film.inclusive_dates);
+    }
+    if (filmDates.length > 0) {
+      return filmDates.join('; ');
+    }
+  }
+  return null;
 }
 
 function extractCatalogPlace(metadata: Record<string, unknown>): string | null {
@@ -7014,7 +7264,8 @@ export function normalizeCatalogItemResponse(
     title,
     author,
     format: readNonEmptyString(source['format']),
-    inclusive_dates: readNonEmptyString(source['inclusive_dates']),
+    inclusive_dates:
+      readNonEmptyString(source['inclusive_dates']) ?? extractCatalogInclusiveDates(source, films),
     available_online: availableOnline,
     online_urls: onlineUrls,
     subjects,
@@ -7069,6 +7320,7 @@ export function normalizeCatalogResponse(
         title,
         author: null,
         place: params.place?.trim() || null,
+        inclusive_dates: null,
         url: `${webOrigin}/en/wiki/${encodeURIComponent(title.replaceAll(' ', '_'))}`,
         summary: cleanSnippet,
         available_online: null,
@@ -7139,8 +7391,16 @@ export function normalizeCatalogResponse(
         filmNumbers,
         repositories,
       });
-      const author = extractCatalogAuthor(metadata, title);
+      const extraContainers: Record<string, unknown>[] = [];
+      if (metadataHit !== metadata) {
+        extraContainers.push(metadataHit);
+      }
+      if (hit !== metadataHit) {
+        extraContainers.push(hit);
+      }
+      const author = extractCatalogAuthor(metadata, title, extraContainers);
       const place = extractCatalogPlace(metadata);
+      const inclusiveDates = extractCatalogInclusiveDates(metadata, films, extraContainers);
       const summary = readLocalizedText(metadata['summary'] ?? metadata['description'] ?? metadata['notes']);
       return {
         id,
@@ -7148,6 +7408,7 @@ export function normalizeCatalogResponse(
         title,
         author,
         place,
+        inclusive_dates: inclusiveDates,
         url,
         summary,
         available_online: availableOnline,
@@ -7210,12 +7471,14 @@ export function normalizeCatalogResponse(
       filmNumbers,
       repositories,
     });
+    const inclusiveDates = extractCatalogInclusiveDates(entry, films);
     return {
       id: parsedId.id,
       kind: 'catalog',
       title,
       author,
       place,
+      inclusive_dates: inclusiveDates,
       url,
       summary,
       available_online: availableOnline,

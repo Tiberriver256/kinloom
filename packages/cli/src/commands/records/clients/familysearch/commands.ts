@@ -2598,7 +2598,7 @@ export async function runSearchSubcommand(
             '  --film-number and --dgs both map to q.filmNumber with q.filmNumber.require=on on records search (hr/v2/personas accepts both legacy FHL microfilm numbers and 9-digit DGS numbers on q.filmNumber and rejects q.digitalFilmNumber). --dgs normalizes 1-to-9-digit values with leading zeros. When combined with relative name filters (--father-*, --mother-*, --spouse-*) without --exact-relatives, FamilySearch ranks rather than hard-filters relative names on the reel and warnings[] emits a reminder.',
             '  Free-text --query is not supported alongside structured name fields on --scope records.',
             'JSON output shape (--json):',
-            '  Returns hits[] (unlike catalog, which returns items[]): { ok: true, scope, query_summary, total, returned, hits: [{ id, pid, living, title, citation, score, confidence, name, lifespan, parents, spouses, birth, death, birth_date, birth_place, death_date, death_place, event_type, event_date, event_place, collection_id, collection_title, ark, image_ark, url, snippet }], warnings, web_url, transport }',
+            '  Returns hits[] (unlike catalog, which returns items[]): { ok: true, scope, query_summary, total, returned, hits: [{ id, pid, living, title, citation, score, confidence, name, lifespan, parents, spouses, birth, death, birth_date, birth_place, death_date, death_place, event_type, event_date, event_place, collection_id, collection_title, ark, image_ark, url, snippet }], warnings, hint?, web_url, transport }',
           ],
         })
       ),
@@ -3007,7 +3007,7 @@ export async function runCatalogSubcommand(
             '  Catalog --id exposes online_urls[] extracted from digital-book RSLINK/note links and URL metadata, and never downgrades a film note with a valid DGS number to available_online: false without an explicit film-level offline/microfilm-only marker (conflicting item-level "N" + DGS resolves to null).',
             '  Catalog available_online: true or digital_film_rights "UNREST" indicates online digitization in FamilySearch Catalog and can still require FamilySearch Center, affiliate library, or partner authorization when downloading raw DAS frames.',
             'JSON output shapes (--json):',
-            '  Search mode (default or --wiki; returns items[], unlike search which returns hits[]): { ok: true, mode, query_summary, total, offset, returned, total_is_corpus_estimate, items: [{ id, kind, title, author, place, url, summary, available_online, repositories, dgs_numbers, film_numbers, score }], warnings, web_url, transport }',
+            '  Search mode (default or --wiki; returns items[], unlike search which returns hits[]): { ok: true, mode, query_summary, total, offset, returned, total_is_corpus_estimate, items: [{ id, kind, title, author, place, inclusive_dates, url, summary, available_online, repositories, dgs_numbers, film_numbers, score }], warnings, web_url, transport }',
             '  Detail mode (--id <ID>): { ok: true, mode: "catalog_item", id, title, author, format, inclusive_dates, available_online, online_urls, subjects, notes, repositories, dgs_numbers, film_numbers, films: [{ dgs_number, film_number, note, items, volume, inclusive_dates, digital_film_rights, available_online, location }], url, transport }',
           ],
         })
@@ -3165,7 +3165,9 @@ export async function runCatalogSubcommand(
     const repoText = item.repositories.length > 0 ? item.repositories.join(', ') : null;
     const onlineText =
       item.available_online === true ? 'online' : item.available_online === false ? 'offline' : null;
-    const meta = [item.place, item.author, onlineText, repoText].filter(Boolean).join(' | ');
+    const meta = [item.place, item.inclusive_dates, item.author, onlineText, repoText]
+      .filter(Boolean)
+      .join(' | ');
     lines.push(`- [${item.id}] ${item.title}${meta ? ` | ${meta}` : ''}`);
     lines.push(`  ${item.url}`);
   }

@@ -14,6 +14,7 @@ import {
   tryDispatchRecordCommand,
   tryHandleCommandHelpOrGuideFlag,
   tryHandleHelpInvocation,
+  tryHandleVersionInvocation,
 } from './pluginAndGuideCommands.js';
 import type { CliDispatchContext, RunCliOptions } from './types.js';
 
@@ -33,6 +34,11 @@ export async function runCli(argv: readonly string[], options?: RunCliOptions): 
   };
 
   try {
+    const versionExit = tryHandleVersionInvocation(argv, io);
+    if (versionExit !== undefined) {
+      return versionExit;
+    }
+
     const loadedPlugins = await loadSitePlugins(ctx.cwd, io, options?.plugins);
 
     const rootHelpExit = tryHandleHelpInvocation(argv, io, loadedPlugins.merged);
