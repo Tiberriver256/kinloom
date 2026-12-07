@@ -521,6 +521,7 @@ export {
 export {
   analyzeTreeHygiene,
   checkBrandkitManifest,
+  checkDuplicateEntityIds,
   checkExtensionThemeTokens,
   diffTreeHygieneWarnings,
   extractExternalAssetHost,
@@ -542,6 +543,7 @@ export {
   type VerifyCommandOptions,
   type VerifyCommandResult,
   type VerifyCompileResult,
+  type VerifyDuplicateIdsResult,
   type VerifyDuplicateMediaFile,
   type VerifyDuplicateMediaHash,
   type VerifyExtensionColorHit,

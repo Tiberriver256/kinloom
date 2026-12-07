@@ -10,6 +10,7 @@ import {
   fastLocaleCompare,
   filterMediaForPrivacy,
   filterNarrativesForPrivacy,
+  findDuplicateEntityIds,
   getCurrentReferenceYear,
   type LivingNameTarget,
   type MediaItem,
@@ -29,6 +30,7 @@ import { auditBundlePrivacy } from '../shared/bundlePrivacy.js';
 import type {
   LoadedVerifyArchive,
   VerifyCompileResult,
+  VerifyDuplicateIdsResult,
   VerifyInvalidPlace,
   VerifyLivingNamesResult,
   VerifyPlacesResult,
@@ -51,6 +53,16 @@ function sortByIdIfNeeded<T extends { readonly id: string }>(items: readonly T[]
     }
   }
   return items;
+}
+
+export function checkDuplicateEntityIds(
+  archive: Pick<LoadedVerifyArchive, 'people' | 'places' | 'sources' | 'events' | 'media' | 'narratives'>
+): VerifyDuplicateIdsResult {
+  const duplicates = findDuplicateEntityIds(archive);
+  return {
+    ok: duplicates.length === 0,
+    duplicates,
+  };
 }
 
 export function validatePlaceCoordinates(places: readonly Place[]): VerifyPlacesResult {

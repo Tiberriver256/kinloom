@@ -21,7 +21,7 @@ import type {
   RawPerson,
   SourceRecord,
 } from './schemas/entities.js';
-import { validateArchive } from './validateArchive.js';
+import { findDuplicateEntityIds, type ValidateArchiveInput, validateArchive } from './validateArchive.js';
 import {
   parseNarrativeEnrichmentsYaml,
   parseYaml,
@@ -140,6 +140,84 @@ describe('validateArchive referential integrity checks', () => {
     expect(broken.errors.some((e) => e.includes('med_bad'))).toBe(true);
     expect(broken.errors.some((e) => e.includes('per_missing_subj'))).toBe(true);
     expect(broken.errors.some((e) => e.includes('not listed in person_ids'))).toBe(true);
+  });
+
+  it('rejects duplicate entity IDs across every collection before Set deduplication', () => {
+    const dupInput = {
+      people: [{ id: 'per_test_dup' }, { id: 'per_test_dup' }],
+      places: [{ id: 'plc_test_dup' }, { id: 'plc_test_dup' }],
+      sources: [{ id: 'src_test_dup' }, { id: 'src_test_dup' }, { id: 'src_test_dup' }],
+      events: [
+        {
+          id: 'evt_test_dup',
+          place_id: 'plc_test_dup',
+          participants: [{ person_id: 'per_test_dup', role: 'subject' }],
+          sources: [{ source_id: 'src_test_dup', confidence: 'high' }],
+        },
+        {
+          id: 'evt_test_dup',
+          place_id: 'plc_test_dup',
+          participants: [{ person_id: 'per_test_dup', role: 'subject' }],
+          sources: [{ source_id: 'src_test_dup', confidence: 'high' }],
+        },
+      ],
+      media: [
+        {
+          id: 'med_test_dup',
+          person_id: 'per_test_dup',
+          event_id: 'evt_test_dup',
+          source_id: 'src_test_dup',
+        },
+        {
+          id: 'med_test_dup',
+          person_id: 'per_test_dup',
+          event_id: 'evt_test_dup',
+          source_id: 'src_test_dup',
+        },
+      ],
+      narratives: [
+        {
+          id: 'nar_test_dup',
+          kind: 'biography',
+          subject_person_id: 'per_test_dup',
+          person_ids: ['per_test_dup'],
+          place_ids: ['plc_test_dup'],
+          event_ids: ['evt_test_dup'],
+          source_ids: ['src_test_dup'],
+          body_md: 'Documented life [^src_test_dup].',
+        },
+        {
+          id: 'nar_test_dup',
+          kind: 'biography',
+          subject_person_id: 'per_test_dup',
+          person_ids: ['per_test_dup'],
+          place_ids: ['plc_test_dup'],
+          event_ids: ['evt_test_dup'],
+          source_ids: ['src_test_dup'],
+          body_md: 'Documented life [^src_test_dup].',
+        },
+      ],
+    } satisfies ValidateArchiveInput;
+
+    expect(findDuplicateEntityIds(dupInput)).toEqual([
+      { collection: 'people', file: 'data/people.yaml', id: 'per_test_dup', count: 2 },
+      { collection: 'places', file: 'data/places.yaml', id: 'plc_test_dup', count: 2 },
+      { collection: 'sources', file: 'data/sources.yaml', id: 'src_test_dup', count: 3 },
+      { collection: 'events', file: 'data/events.yaml', id: 'evt_test_dup', count: 2 },
+      { collection: 'media', file: 'data/media.yaml', id: 'med_test_dup', count: 2 },
+      { collection: 'narratives', file: 'data/narratives.yaml', id: 'nar_test_dup', count: 2 },
+    ]);
+
+    const validation = validateArchive(dupInput);
+    expect(validation.ok).toBe(false);
+    expect(validation.errors).toEqual([
+      "Duplicate people id 'per_test_dup' in data/people.yaml (2 occurrences).",
+      "Duplicate places id 'plc_test_dup' in data/places.yaml (2 occurrences).",
+      "Duplicate sources id 'src_test_dup' in data/sources.yaml (3 occurrences).",
+      "Duplicate events id 'evt_test_dup' in data/events.yaml (2 occurrences).",
+      "Duplicate media id 'med_test_dup' in data/media.yaml (2 occurrences).",
+      "Duplicate narratives id 'nar_test_dup' in data/narratives.yaml (2 occurrences).",
+    ]);
   });
 });
 

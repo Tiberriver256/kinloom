@@ -24,6 +24,7 @@ import {
   scanTrackedBinaryMedia,
 } from './verify/assetChecks.js';
 import {
+  checkDuplicateEntityIds,
   findDuplicateResidenceSpans,
   runDualCompileCheck,
   runDualCompileCheckWithArtifacts,
@@ -44,6 +45,7 @@ export type {
   VerifyCommandOptions,
   VerifyCommandResult,
   VerifyCompileResult,
+  VerifyDuplicateIdsResult,
   VerifyDuplicateMediaFile,
   VerifyDuplicateMediaHash,
   VerifyExtensionColorHit,
@@ -64,6 +66,7 @@ export type {
 export {
   analyzeTreeHygiene,
   checkBrandkitManifest,
+  checkDuplicateEntityIds,
   checkExtensionThemeTokens,
   diffTreeHygieneWarnings,
   extractExternalAssetHost,
@@ -90,6 +93,9 @@ export async function runVerifyCommand(options: VerifyCommandOptions = {}): Prom
   const archive = await loadVerifyArchive(options.repoDir);
   const { repoDir, dataDir, siteConfig, people, events, places, sources, kinship, media, narratives } =
     archive;
+
+  // 0. Reject duplicate entity IDs across every raw collection before any Map or Set deduplication.
+  const duplicateIdsCheck = checkDuplicateEntityIds(archive);
 
   // 1. Validate narrative inline citations against known source and media IDs.
   const sourceIds = new Set<string>();
@@ -193,6 +199,7 @@ export async function runVerifyCommand(options: VerifyCommandOptions = {}): Prom
   }
 
   const { warnings, errors } = collectVerifyDiagnostics({
+    duplicateIds: duplicateIdsCheck,
     citations,
     places: placesCheck,
     ssn: ssnCheck,
@@ -227,6 +234,7 @@ export async function runVerifyCommand(options: VerifyCommandOptions = {}): Prom
     strictBrandkit,
     strictExtensionCss,
     checks: {
+      duplicateIds: duplicateIdsCheck,
       citations,
       places: placesCheck,
       ssn: ssnCheck,

@@ -26410,3 +26410,215 @@ describe('Between-Wave Pass #43: catalog place typo rejection, FHL-only CD-Rom a
     expect(browserPayload.restricted).toBe(false);
   });
 });
+
+describe('Between-Wave Pass #44: download --ark alias and film --film-number typo hint', () => {
+  it('supports download --ark <ark-or-url> with optional --offset, rejects conflicts, and updates help and guide', async () => {
+    const tmpDir = makeTempDir('kinloom-fs-pass44-ark-');
+    const authEnv = { KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'fs-tok-pass44-ark' };
+    const sampleJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9]);
+    const requestedUrls: string[] = [];
+
+    const fetchHandler = async (url: string): Promise<Response> => {
+      requestedUrls.push(url);
+      if (url.endsWith('/ark:/61903/3:1:TEST-0001')) {
+        return new Response(
+          JSON.stringify({
+            rights: [
+              'http://familysearch.org/accessControl?restricted=false&allowDownload=true&authorized=true',
+            ],
+            links: {
+              next: { href: 'https://www.familysearch.org/ark:/61903/3:1:TEST-0002' },
+              'image-stream-image-dist': {
+                href: 'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/TH-1000-00001-00001-01/dist.jpg',
+              },
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/x-gedcomx-v1+json' } }
+        );
+      }
+      if (url.endsWith('/ark:/61903/3:1:TEST-0002')) {
+        return new Response(
+          JSON.stringify({
+            rights: [
+              'http://familysearch.org/accessControl?restricted=false&allowDownload=true&authorized=true',
+            ],
+            links: {
+              'image-stream-image-dist': {
+                href: 'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/TH-1000-00001-00002-01/dist.jpg',
+              },
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/x-gedcomx-v1+json' } }
+        );
+      }
+      if (
+        url ===
+          'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/TH-1000-00001-00001-01/dist.jpg' ||
+        url ===
+          'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/TH-1000-00001-00002-01/dist.jpg'
+      ) {
+        return new Response(sampleJpeg, {
+          status: 200,
+          headers: { 'content-type': 'image/jpeg' },
+        });
+      }
+      return new Response('not found', { status: 404 });
+    };
+
+    const byArkOut = path.join(tmpDir, 'by-ark.jpg');
+    const byArkCap = makeTestContext({ env: authEnv, fetchHandler });
+    const byArkRes = await runFamilySearchCommand(
+      ['download', '--ark', 'ark:/61903/3:1:TEST-0001', '--out', byArkOut, '--json'],
+      byArkCap.ctx
+    );
+    expect(byArkRes.exitCode, byArkCap.stderr.join('\n')).toBe(0);
+    const byArkJson = JSON.parse(byArkCap.stdout.join('\n')) as {
+      ok: boolean;
+      ark: string;
+      bytes: number;
+    };
+    expect(byArkJson).toMatchObject({
+      ok: true,
+      ark: 'ark:/61903/3:1:TEST-0001',
+      bytes: sampleJpeg.length,
+    });
+    expect(fs.readFileSync(byArkOut)).toEqual(sampleJpeg);
+
+    const byUrlOut = path.join(tmpDir, 'by-url.jpg');
+    const byUrlCap = makeTestContext({ env: authEnv, fetchHandler });
+    const byUrlRes = await runFamilySearchCommand(
+      [
+        'download',
+        '--ark',
+        'https://www.familysearch.org/ark:/61903/3:1:TEST-0001',
+        '--offset',
+        '1',
+        '--out',
+        byUrlOut,
+        '--json',
+      ],
+      byUrlCap.ctx
+    );
+    expect(byUrlRes.exitCode, byUrlCap.stderr.join('\n')).toBe(0);
+    const byUrlJson = JSON.parse(byUrlCap.stdout.join('\n')) as {
+      ok: boolean;
+      ark: string;
+      bytes: number;
+    };
+    expect(byUrlJson).toMatchObject({
+      ok: true,
+      ark: 'ark:/61903/3:1:TEST-0002',
+      bytes: sampleJpeg.length,
+    });
+    expect(fs.readFileSync(byUrlOut)).toEqual(sampleJpeg);
+
+    const countBeforeConflicts = requestedUrls.length;
+    const conflictCases: readonly (readonly string[])[] = [
+      [
+        'download',
+        '--ark',
+        'ark:/61903/3:1:TEST-0001',
+        '--dgs',
+        '007600999',
+        '--image',
+        '1',
+        '--out',
+        byArkOut,
+        '--json',
+      ],
+      ['download', '--ark', 'ark:/61903/3:1:TEST-0001', '--memory', '12345678', '--out', byArkOut, '--json'],
+      [
+        'download',
+        'ark:/61903/3:1:TEST-0001',
+        '--ark',
+        'ark:/61903/3:1:TEST-0001',
+        '--out',
+        byArkOut,
+        '--json',
+      ],
+      ['download', '--ark', 'ark:/61903/3:1:TEST-0001', '--image', '1', '--out', byArkOut, '--json'],
+      ['download', '--ark', '   ', '--out', byArkOut, '--json'],
+      ['download', '--ark', 'dgs:007600999:1', '--out', byArkOut, '--json'],
+      ['download', '--ark', '12345678', '--out', byArkOut, '--json'],
+    ];
+    for (const argv of conflictCases) {
+      const cap = makeTestContext({ env: authEnv, fetchHandler });
+      const res = await runFamilySearchCommand(argv, cap.ctx);
+      expect(res.exitCode).toBe(2);
+      const errJson = JSON.parse(cap.stdout.join('\n')) as { ok: boolean; error_code: string };
+      expect(errJson).toMatchObject({ ok: false, error_code: 'INVALID_ARGUMENT' });
+    }
+    expect(requestedUrls.length).toBe(countBeforeConflicts);
+
+    const dlHelpCap = makeTestContext({ env: authEnv });
+    expect((await runFamilySearchCommand(['download', '--help'], dlHelpCap.ctx)).exitCode).toBe(0);
+    expect(dlHelpCap.stdout.join('\n')).toContain('--ark <ARK_OR_URL>');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('--ark <ARK_OR_URL>');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('download --ark ark:/61903/3:1:33SQ-GYBZ-R43');
+  });
+
+  it('hints --dgs <DGS> on film --film-number typos without breaking catalog --film-number or search --filmnumber', async () => {
+    const authEnv = { KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'fs-tok-pass44-film-hint' };
+
+    for (const badFlag of ['--film-number', '--filmnumber', '--film-num']) {
+      const cap = makeTestContext({ env: authEnv });
+      const res = await runFamilySearchCommand(['film', badFlag, '007600999', '--json'], cap.ctx);
+      expect(res.exitCode).toBe(2);
+      const payload = JSON.parse(cap.stdout.join('\n')) as {
+        ok: boolean;
+        error_code: string;
+        message: string;
+        hint: string;
+      };
+      expect(payload.ok).toBe(false);
+      expect(payload.error_code).toBe('INVALID_ARGUMENT');
+      expect(payload.message).toContain('Did you mean --dgs <DGS>?');
+      expect(payload.hint).toBe(`Use --dgs <DGS> instead of ${badFlag}.`);
+    }
+
+    const catalogCap = makeTestContext({
+      env: authEnv,
+      fetchHandler: async (url) => {
+        expect(url).toContain('film_number');
+        return new Response(
+          JSON.stringify({
+            totalHits: 1,
+            searchHits: [
+              {
+                metadataHit: {
+                  score: 100,
+                  metadata: {
+                    identifier: { value: 'koha:513294' },
+                    title: 'Example County Deeds',
+                    film_number: ['803226'],
+                  },
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      },
+    });
+    const catalogRes = await runFamilySearchCommand(
+      ['catalog', '--film-number', '803226', '--json'],
+      catalogCap.ctx
+    );
+    expect(catalogRes.exitCode, catalogCap.stderr.join('\n')).toBe(0);
+    const catalogJson = JSON.parse(catalogCap.stdout.join('\n')) as {
+      ok: boolean;
+      items: Array<{ id: string }>;
+    };
+    expect(catalogJson.ok).toBe(true);
+    expect(catalogJson.items[0]?.id).toBe('513294');
+
+    const catalogTypoCap = makeTestContext({ env: authEnv });
+    const catalogTypoRes = await runFamilySearchCommand(
+      ['catalog', '--filmnumber', '803226', '--json'],
+      catalogTypoCap.ctx
+    );
+    expect(catalogTypoRes.exitCode).toBe(2);
+    const catalogTypoJson = JSON.parse(catalogTypoCap.stdout.join('\n')) as { message: string };
+    expect(catalogTypoJson.message).toContain('Did you mean --film-number?');
+  });
+});

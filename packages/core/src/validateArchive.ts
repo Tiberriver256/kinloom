@@ -1,4 +1,5 @@
 import { validateNarrativeCitations } from './citations.js';
+import { fastLocaleCompare } from './fastCompare.js';
 import type {
   KinshipEdge,
   MediaItem,
@@ -9,6 +10,83 @@ import type {
   SourceRecord,
 } from './schemas/entities.js';
 import { getMediaPersonIds } from './schemas/pureHelpers.js';
+
+/**
+ * Entity collection keys checked for duplicate IDs.
+ */
+export type DuplicateEntityCollection = 'people' | 'places' | 'sources' | 'events' | 'media' | 'narratives';
+
+/**
+ * One duplicate entity ID detected within an archive collection.
+ */
+export interface DuplicateEntityIdEntry {
+  readonly collection: DuplicateEntityCollection;
+  readonly file: string;
+  readonly id: string;
+  readonly count: number;
+}
+
+/**
+ * Raw archive collections checked by {@link findDuplicateEntityIds}.
+ */
+export interface DuplicateEntityIdInput {
+  readonly people?: readonly Pick<RawPerson, 'id'>[];
+  readonly places?: readonly Pick<Place, 'id'>[];
+  readonly sources?: readonly Pick<SourceRecord, 'id'>[];
+  readonly events?: readonly Pick<RawEvent, 'id'>[];
+  readonly media?: readonly Pick<MediaItem, 'id'>[];
+  readonly narratives?: readonly Pick<Narrative, 'id'>[];
+}
+
+const DUPLICATE_ID_COLLECTIONS: readonly {
+  readonly collection: DuplicateEntityCollection;
+  readonly file: string;
+}[] = [
+  { collection: 'people', file: 'data/people.yaml' },
+  { collection: 'places', file: 'data/places.yaml' },
+  { collection: 'sources', file: 'data/sources.yaml' },
+  { collection: 'events', file: 'data/events.yaml' },
+  { collection: 'media', file: 'data/media.yaml' },
+  { collection: 'narratives', file: 'data/narratives.yaml' },
+];
+
+/**
+ * Scans raw entity collections before any Map or Set deduplication and reports every duplicate ID
+ * with its collection name, YAML file path, and occurrence count in deterministic order.
+ *
+ * @remarks
+ * Operates on raw pre-filtered collections without emitting living-person PII beyond the duplicate
+ * entity identifier itself.
+ */
+export function findDuplicateEntityIds(input: DuplicateEntityIdInput): DuplicateEntityIdEntry[] {
+  const duplicates: DuplicateEntityIdEntry[] = [];
+  for (const { collection, file } of DUPLICATE_ID_COLLECTIONS) {
+    const items = input[collection];
+    if (!items || items.length < 2) {
+      continue;
+    }
+    const counts = new Map<string, number>();
+    for (const item of items) {
+      counts.set(item.id, (counts.get(item.id) ?? 0) + 1);
+    }
+    const collectionDuplicates: DuplicateEntityIdEntry[] = [];
+    for (const [id, count] of counts.entries()) {
+      if (count > 1) {
+        collectionDuplicates.push({ collection, file, id, count });
+      }
+    }
+    collectionDuplicates.sort((a, b) => fastLocaleCompare(a.id, b.id));
+    duplicates.push(...collectionDuplicates);
+  }
+  return duplicates;
+}
+
+/**
+ * Formats one {@link DuplicateEntityIdEntry} into a human-readable validation error.
+ */
+export function formatDuplicateEntityIdError(dup: DuplicateEntityIdEntry): string {
+  return `Duplicate ${dup.collection} id '${dup.id}' in ${dup.file} (${dup.count} occurrences).`;
+}
 
 /**
  * Raw archive collections passed to {@link validateArchive} for referential integrity checks.
@@ -35,17 +113,22 @@ export interface ArchiveValidationResult {
 }
 
 /**
- * Validates cross-entity referential integrity across raw archive collections.
+ * Validates duplicate entity IDs and cross-entity referential integrity across raw archive collections.
  *
  * @remarks
- * Checks event participants, places, and source references, kinship endpoints, media links,
- * narrative entity references, and inline Markdown citation tokens against known IDs.
+ * Checks duplicate IDs across `people`, `places`, `sources`, `events`, `media`, and `narratives`
+ * before building lookup sets, then checks event participants, places, and source references,
+ * kinship endpoints, media links, narrative entity references, and inline Markdown citation tokens
+ * against known IDs.
  *
  * @param input - Raw archive collections to cross-check.
  * @returns {@link ArchiveValidationResult} with `ok: true` when `errors` is empty.
  */
 export function validateArchive(input: ValidateArchiveInput): ArchiveValidationResult {
   const errors: string[] = [];
+  for (const dup of findDuplicateEntityIds(input)) {
+    errors.push(formatDuplicateEntityIdError(dup));
+  }
   const personIds = new Set(input.people.map((p) => p.id));
   const placeIds = input.places ? new Set(input.places.map((p) => p.id)) : null;
   const eventIds = input.events ? new Set(input.events.map((e) => e.id)) : null;

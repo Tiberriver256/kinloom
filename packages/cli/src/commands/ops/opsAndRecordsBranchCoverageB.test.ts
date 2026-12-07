@@ -1425,6 +1425,7 @@ describe('ops reports and treeHygiene (verify/report, sync/report, integrateBatc
       },
     ];
     const diag = collectVerifyDiagnostics({
+      duplicateIds: { ok: true, duplicates: [] },
       citations: { ok: false, narrativesChecked: 1, errors: ['bad cite'] },
       places: { ok: false, placesChecked: 1, invalidPlaces: [{ id: 'plc_0', reason: 'zero' }] },
       ssn: { ok: false, filesScanned: 1, hits: [{ file: 'a.yaml', line: 1, match: '000-00-0000' }] },
@@ -1517,6 +1518,7 @@ describe('ops reports and treeHygiene (verify/report, sync/report, integrateBatc
       strictBrandkit: true,
       strictExtensionCss: true,
       checks: {
+        duplicateIds: { ok: true, duplicates: [] },
         citations: { ok: false, narrativesChecked: 1, errors: ['bad cite'] },
         places: { ok: false, placesChecked: 1, invalidPlaces: [] },
         ssn: { ok: false, filesScanned: 1, hits: [] },

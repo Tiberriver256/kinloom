@@ -5,6 +5,8 @@ import {
   type EntityPayload,
   type EntityType,
   filterMediaForPrivacy,
+  findDuplicateEntityIds,
+  formatDuplicateEntityIdError,
   getCurrentReferenceYear,
   parseEntityPayload,
   type RawEvent,
@@ -120,6 +122,13 @@ export function buildSanitizedLocalEntries(local: LocalArchiveFiles): {
   livingIds: Set<string>;
   filteredOutMediaCount: number;
 } {
+  const duplicateIds = findDuplicateEntityIds(local);
+  if (duplicateIds.length > 0) {
+    const details = duplicateIds.map(formatDuplicateEntityIdError).join(' ');
+    throw new CliValidationError(
+      `Duplicate entity IDs found in local archive YAML files: ${details} Deduplicate the conflicting entries and run 'kinloom verify' before syncing.`
+    );
+  }
   const privacy = local.siteConfig.privacy;
   const referenceYear = privacy.referenceYear ?? getCurrentReferenceYear();
   const livingIds = new Set<string>();

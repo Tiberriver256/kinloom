@@ -6084,6 +6084,150 @@ describe('ops/verify', () => {
     expect(broken.checks.media.missingFiles[0]?.id).toBe('med_arthur_census');
   });
 
+  it('rejects duplicate entity IDs in verify and sync before Map or Set deduplication', async () => {
+    const repoDir = await createSyntheticRepo();
+    await writeFile(
+      path.join(repoDir, 'wrangler.jsonc'),
+      JSON.stringify({
+        name: 'alder-archive',
+        routes: [{ pattern: 'archive.example.com/*', custom_domain: true }],
+        d1_databases: [
+          { binding: 'DB', database_name: 'alder-db', database_id: '00000000-0000-0000-0000-000000000001' },
+        ],
+        r2_buckets: [{ binding: 'MEDIA', bucket_name: 'alder-media' }],
+      }),
+      'utf8'
+    );
+    await mkdir(path.join(repoDir, 'media'), { recursive: true });
+    await writeFile(path.join(repoDir, 'media', 'arthur-census.png'), makeMinimalPng(40, 40));
+    await writeFile(
+      path.join(repoDir, 'data', 'sources.yaml'),
+      [
+        '- id: src_1880_census',
+        '  title: 1880 US Federal Census',
+        '  source_type: Original',
+        '  information_type: Primary',
+        '  evidence_type: Direct',
+        '  repository: National Archives',
+        '  citation: 1880 US Census, Oak County, Ohio.',
+        '- id: src_test_dup',
+        '  title: Synthetic Duplicate Source A',
+        '  source_type: Original',
+        '  information_type: Primary',
+        '  evidence_type: Direct',
+        '  repository: Example County Courthouse',
+        '  citation: Synthetic Record Book A, p. 1.',
+        '- id: src_test_dup',
+        '  title: Synthetic Duplicate Source B',
+        '  source_type: Original',
+        '  information_type: Primary',
+        '  evidence_type: Direct',
+        '  repository: Example County Courthouse',
+        '  citation: Synthetic Record Book A, p. 1.',
+        '- id: src_test_dup',
+        '  title: Synthetic Duplicate Source C',
+        '  source_type: Original',
+        '  information_type: Primary',
+        '  evidence_type: Direct',
+        '  repository: Example County Courthouse',
+        '  citation: Synthetic Record Book A, p. 1.',
+      ].join('\n'),
+      'utf8'
+    );
+    const existingPeopleYaml = await readFile(path.join(repoDir, 'data', 'people.yaml'), 'utf8');
+    await writeFile(
+      path.join(repoDir, 'data', 'people.yaml'),
+      `${existingPeopleYaml.trimEnd()}\n- id: per_test_dup\n  slug: zhang-wei-dup-1\n  full_name: Zhang Wei\n  given_name: Zhang\n  surname: Wei\n  is_living: false\n  birth_edtf: '1855'\n  death_edtf: '1920'\n- id: per_test_dup\n  slug: zhang-wei-dup-2\n  full_name: Zhang Wei\n  given_name: Zhang\n  surname: Wei\n  is_living: false\n  birth_edtf: '1855'\n  death_edtf: '1920'\n`,
+      'utf8'
+    );
+    const existingEventsYaml = await readFile(path.join(repoDir, 'data', 'events.yaml'), 'utf8');
+    await writeFile(
+      path.join(repoDir, 'data', 'events.yaml'),
+      `${existingEventsYaml.trimEnd()}\n- id: evt_test_dup\n  title: Synthetic Duplicate Event\n  scope: personal\n  event_kind: point_event\n  edtf_date: '1880'\n  place_id: plc_oak_county_ohio\n  participants:\n    - person_id: per_arthur_alder\n      role: subject\n  sources:\n    - source_id: src_1880_census\n      confidence: high\n- id: evt_test_dup\n  title: Synthetic Duplicate Event Copy\n  scope: personal\n  event_kind: point_event\n  edtf_date: '1880'\n  place_id: plc_oak_county_ohio\n  participants:\n    - person_id: per_arthur_alder\n      role: subject\n  sources:\n    - source_id: src_1880_census\n      confidence: high\n`,
+      'utf8'
+    );
+    await writeFile(
+      path.join(repoDir, 'data', 'media.yaml'),
+      [
+        '- id: med_test_dup',
+        '  kind: document_scan',
+        '  file: /media/arthur-census.png',
+        '  person_id: per_arthur_alder',
+        '  caption: Synthetic census scan A',
+        '  source_id: src_1880_census',
+        '- id: med_test_dup',
+        '  kind: document_scan',
+        '  file: /media/arthur-census.png',
+        '  person_id: per_arthur_alder',
+        '  caption: Synthetic census scan B',
+        '  source_id: src_1880_census',
+      ].join('\n'),
+      'utf8'
+    );
+
+    const verifyRes = await runVerifyCommand({ repoDir, json: true, plugins: [] });
+    expect(verifyRes.ok).toBe(false);
+    expect(verifyRes.checks.duplicateIds.ok).toBe(false);
+    expect(verifyRes.checks.duplicateIds.duplicates).toEqual([
+      { collection: 'people', file: 'data/people.yaml', id: 'per_test_dup', count: 2 },
+      { collection: 'sources', file: 'data/sources.yaml', id: 'src_test_dup', count: 3 },
+      { collection: 'events', file: 'data/events.yaml', id: 'evt_test_dup', count: 2 },
+      { collection: 'media', file: 'data/media.yaml', id: 'med_test_dup', count: 2 },
+    ]);
+    expect(verifyRes.errors).toContain(
+      "duplicate-id: Duplicate sources id 'src_test_dup' in data/sources.yaml (3 occurrences)."
+    );
+    expect(verifyRes.errors).toContain(
+      "duplicate-id: Duplicate people id 'per_test_dup' in data/people.yaml (2 occurrences)."
+    );
+    expect(verifyRes.errors).toContain(
+      "duplicate-id: Duplicate events id 'evt_test_dup' in data/events.yaml (2 occurrences)."
+    );
+    expect(verifyRes.errors).toContain(
+      "duplicate-id: Duplicate media id 'med_test_dup' in data/media.yaml (2 occurrences)."
+    );
+
+    const cliOut: string[] = [];
+    const cliErr: string[] = [];
+    const cliExit = await runCli(['verify', '--repo', repoDir, '--json'], {
+      io: {
+        stdout: (line) => cliOut.push(line),
+        stderr: (line) => cliErr.push(line),
+      },
+      plugins: [],
+    });
+    expect(cliExit, cliErr.join('\n')).toBe(1);
+    const cliJson = JSON.parse(cliOut.join('\n')) as {
+      ok: boolean;
+      checks: {
+        duplicateIds: { ok: boolean; duplicates: Array<{ id: string; count: number; file: string }> };
+      };
+      errors: string[];
+    };
+    expect(cliJson.ok).toBe(false);
+    expect(cliJson.checks.duplicateIds.ok).toBe(false);
+    expect(cliJson.checks.duplicateIds.duplicates).toHaveLength(4);
+
+    let wranglerCalls = 0;
+    let fetchCalls = 0;
+    await expect(
+      runSyncCommand({
+        repoDir,
+        dryRun: true,
+        execWrangler: async () => {
+          wranglerCalls += 1;
+          return { stdout: '', stderr: '' };
+        },
+        fetchImpl: async () => {
+          fetchCalls += 1;
+          return new Response('{}', { status: 200 });
+        },
+      })
+    ).rejects.toThrow(/Duplicate sources id 'src_test_dup' in data\/sources\.yaml \(3 occurrences\)/);
+    expect(wranglerCalls).toBe(0);
+    expect(fetchCalls).toBe(0);
+  });
+
   it('flags a living First Surname in a public narrative and skips a deceased namesake', async () => {
     const caughtRepo = await createSyntheticRepo();
     const caughtPeople = parsePeopleYaml(

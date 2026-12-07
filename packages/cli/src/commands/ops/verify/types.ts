@@ -1,5 +1,6 @@
 import type {
   ArchiveBundle,
+  DuplicateEntityIdEntry,
   KinloomSiteConfig,
   KinshipEdge,
   LivingNameHit,
@@ -24,6 +25,11 @@ export interface VerifyCommandOptions {
   strictBrandkit?: boolean;
   strictExtensionCss?: boolean;
   plugins?: readonly KinloomCliPlugin[];
+}
+
+export interface VerifyDuplicateIdsResult {
+  ok: boolean;
+  duplicates: DuplicateEntityIdEntry[];
 }
 
 export interface VerifyCitationsResult {
@@ -163,6 +169,7 @@ export interface VerifyCommandResult {
   strictBrandkit: boolean;
   strictExtensionCss: boolean;
   checks: {
+    duplicateIds: VerifyDuplicateIdsResult;
     citations: VerifyCitationsResult;
     places: VerifyPlacesResult;
     ssn: VerifySsnResult;

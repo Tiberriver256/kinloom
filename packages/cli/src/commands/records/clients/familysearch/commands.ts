@@ -367,11 +367,18 @@ const DOWNLOAD_OPTIONS: readonly OptionSpec[] = [
     help: 'Adjacent film frame offset for 3:1 image ARKs (for example, 1 for facing/next page, -1 for previous page; range -50..50).',
   },
   {
+    key: 'ark',
+    kind: 'string',
+    flags: ['--ark'],
+    metavar: 'ARK_OR_URL',
+    help: 'Record image or memory ARK alias for positional <ark-or-url> (for example, ark:/61903/3:1:..., bare 3:1:..., ark:/61903/3:2:..., or a FamilySearch ARK URL; supports --offset for 3:1 image ARKs; cannot be combined with --dgs, --memory, --image, or a positional target).',
+  },
+  {
     key: 'memory',
     kind: 'string',
     flags: ['--memory'],
     metavar: 'ID_OR_URL',
-    help: 'Memory target alias for positional <memory-id>, memory:<ID>, memory ARK (ark:/61903/3:2:*), or memory URL (cannot be combined with --dgs, --image, --offset, or a positional target).',
+    help: 'Memory target alias for positional <memory-id>, memory:<ID>, memory ARK (ark:/61903/3:2:*), or memory URL (cannot be combined with --ark, --dgs, --image, --offset, or a positional target).',
   },
   {
     key: 'dgs',
@@ -857,6 +864,7 @@ const OPTION_SYNONYM_MAP: Readonly<Record<string, readonly string[]>> = {
   spousesurname: ['--spouse-surname'],
   film: ['--film-number'],
   filmnumber: ['--film-number'],
+  'film-num': ['--film-number'],
   'film-id': ['--film-number'],
   filmid: ['--film-number'],
   microfilm: ['--film-number'],
@@ -923,6 +931,9 @@ const OPTION_SYNONYM_MAP: Readonly<Record<string, readonly string[]>> = {
   'image-num': ['--image'],
   'memory-id': ['--memory'],
   memoryid: ['--memory'],
+  'image-ark': ['--ark'],
+  'record-ark': ['--ark'],
+  'ark-url': ['--ark'],
 };
 
 function levenshteinDistance(a: string, b: string): number {
@@ -1001,6 +1012,7 @@ const UNKNOWN_OPTION_ERROR_RE = /^Unknown option '([^']+)'\.$/;
 
 interface OptionTypoHint {
   readonly requiredFlag: string;
+  readonly excludedFlag?: string;
   readonly replacement: string;
 }
 
@@ -1035,6 +1047,9 @@ const OPTION_TYPO_HINTS: Readonly<Record<string, OptionTypoHint>> = {
     requiredFlag: '--event-year',
     replacement: '--event-type Marriage --event-year <YYYY-YYYY>',
   },
+  'film-number': { requiredFlag: '--dgs', excludedFlag: '--film-number', replacement: '--dgs <DGS>' },
+  filmnumber: { requiredFlag: '--dgs', excludedFlag: '--film-number', replacement: '--dgs <DGS>' },
+  'film-num': { requiredFlag: '--dgs', excludedFlag: '--film-number', replacement: '--dgs <DGS>' },
 };
 
 function resolveTargetedOptionTypoHint(unknownFlag: string, options: readonly OptionSpec[]): string | null {
@@ -1044,7 +1059,14 @@ function resolveTargetedOptionTypoHint(unknownFlag: string, options: readonly Op
     return null;
   }
   const hasRequiredFlag = options.some((opt) => opt.flags.includes(entry.requiredFlag));
-  return hasRequiredFlag ? entry.replacement : null;
+  if (!hasRequiredFlag) {
+    return null;
+  }
+  const excludedFlag = entry.excludedFlag;
+  if (excludedFlag && options.some((opt) => opt.flags.includes(excludedFlag))) {
+    return null;
+  }
+  return entry.replacement;
 }
 
 function buildUnknownOptionError(unknownFlag: string, options: readonly OptionSpec[]): FamilySearchError {
@@ -1116,7 +1138,7 @@ export function renderFamilySearchRootHelp(): string {
       {
         name: 'download',
         summary:
-          'Download a memory artifact (<ID>, --memory <ID_OR_URL>), historical record scan (3:1:* with optional --offset), or DAS film frame (dgs:<DGS>.<FRAME>, dgs:<DGS>:<FRAME>, dgs:<DGS> --image <N>, --dgs <DGS> --image <N>, or TH-...).',
+          'Download a memory artifact (<ID>, --memory <ID_OR_URL>), historical record scan (3:1:* or --ark <ARK_OR_URL> with optional --offset), or DAS film frame (dgs:<DGS>.<FRAME>, dgs:<DGS>:<FRAME>, dgs:<DGS> --image <N>, --dgs <DGS> --image <N>, or TH-...).',
       },
       {
         name: 'film',
@@ -2445,14 +2467,14 @@ export async function runDownloadSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch download [<MEMORY_ID_OR_ARK_OR_FRAME_OR_URL> | --memory <ID_OR_URL> | --dgs <DGS>] --out <PATH> [--image N] [--offset N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+            'kinloom familysearch download [<MEMORY_ID_OR_ARK_OR_FRAME_OR_URL> | --ark <ARK_OR_URL> | --memory <ID_OR_URL> | --dgs <DGS>] --out <PATH> [--image N] [--offset N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
           summary:
             'Download a memory artifact, viewable historical record scan (ark:/61903/3:1:*), or DAS film frame from an allowlisted FamilySearch host atomically.',
           options: DOWNLOAD_OPTIONS,
           notes: [
             'Supported targets:',
-            '  Memory IDs (e.g. 123456789, memory:123456789, or --memory 123456789), /memories/memory/<ID> or /platform/memories/memories/<ID> URLs (positional or via --memory <URL>), memory ARKs (ark:/61903/3:2:* or bare 3:2:*), and allowlisted artifact URLs.',
-            '  Viewable historical record image ARKs (ark:/61903/3:1:*, bare 3:1:*, or https://www.familysearch.org/ark:/61903/3:1:*), verified against FamilySearch accessControl rights; partner-restricted or non-downloadable scans fail cleanly with IMAGE_RESTRICTED or IMAGE_UNAVAILABLE.',
+            '  Memory IDs (e.g. 123456789, memory:123456789, or --memory 123456789), /memories/memory/<ID> or /platform/memories/memories/<ID> URLs (positional or via --memory <URL>), memory ARKs (ark:/61903/3:2:*, bare 3:2:*, or --ark <ARK_OR_URL>), and allowlisted artifact URLs.',
+            '  Viewable historical record image ARKs (ark:/61903/3:1:*, bare 3:1:*, https://www.familysearch.org/ark:/61903/3:1:*, or --ark <ARK_OR_URL>), verified against FamilySearch accessControl rights; partner-restricted or non-downloadable scans fail cleanly with IMAGE_RESTRICTED or IMAGE_UNAVAILABLE.',
             '  DAS film frame locators (dgs:<DGS>.<FRAME>, dgs:<DGS>:<FRAME>, bare dgs:<DGS> --image <N>, or --dgs <DGS> --image <N>, e.g. dgs:007621645.007621645_00143, dgs:7621645.143, dgs:7621645:143, dgs:005165796_002_M9SC-D2K:142, --dgs 005165796_002_M9SC-D2K --image 142, or dgs:007621645 --image 143) or DAS APIDs (TH-...) returned by `kinloom familysearch film`, verified against FamilySearch DAS node metadata and HTTP access controls.',
             '  Pass --offset <±N> (for example, --offset 1 for a facing ledger page or --offset -1 for the preceding page) with a 3:1 image ARK to resolve and download an adjacent frame on the same film.',
             '  JSON output (--json) includes resolved path (and output_path), bytes, sha256, content_type, source_url, ark, dgs_number, image_number, viewer_url (null for non-ARK memory downloads), extension_mismatch, suggested_extension, and optional warning (present when extension_mismatch is true, including when --out has no file extension for a known content_type). For raw DGS/APID downloads, ark is null when FamilySearch /das/v2/ frame metadata omits a 3:1:* ARK (use dgs_number, image_number, viewer_url, and source_url to identify the downloaded frame).',
@@ -2475,11 +2497,34 @@ export async function runDownloadSubcommand(
   if (outRaw === undefined) {
     throw new CliValidationError("Missing required option '--out'.");
   }
+  const arkRaw = getStringOption(parsed, 'ark');
+  const arkFlag = arkRaw?.trim() || undefined;
   const dgsRaw = getStringOption(parsed, 'dgs');
   const dgsFlag = dgsRaw?.trim() || undefined;
   const memoryRaw = getStringOption(parsed, 'memory');
   const memoryFlag = memoryRaw?.trim() || undefined;
   const positionalTarget = parsed.positionals[0]?.trim() || undefined;
+  if (arkRaw !== undefined && dgsRaw !== undefined) {
+    throw new FamilySearchError(
+      'INVALID_ARGUMENT',
+      `Cannot combine '--ark' ('${arkRaw}') with '--dgs' ('${dgsRaw}'). Pass either '--ark <ARK_OR_URL>' or '--dgs <DGS> --image <N>'.`,
+      { exitCode: 2 }
+    );
+  }
+  if (arkRaw !== undefined && memoryRaw !== undefined) {
+    throw new FamilySearchError(
+      'INVALID_ARGUMENT',
+      `Cannot combine '--ark' ('${arkRaw}') with '--memory' ('${memoryRaw}'). Pass either '--ark <ARK_OR_URL>' or '--memory <ID_OR_URL>'.`,
+      { exitCode: 2 }
+    );
+  }
+  if (arkRaw !== undefined && positionalTarget !== undefined) {
+    throw new FamilySearchError(
+      'INVALID_ARGUMENT',
+      `Cannot combine '--ark' ('${arkRaw}') with positional download target '${positionalTarget}'. Pass either '--ark <ARK_OR_URL>' or a single positional target.`,
+      { exitCode: 2 }
+    );
+  }
   if (memoryRaw !== undefined && dgsRaw !== undefined) {
     throw new FamilySearchError(
       'INVALID_ARGUMENT',
@@ -2501,6 +2546,13 @@ export async function runDownloadSubcommand(
       { exitCode: 2 }
     );
   }
+  if (arkRaw !== undefined && !arkFlag) {
+    throw new FamilySearchError(
+      'INVALID_ARGUMENT',
+      `Invalid '--ark' value '${arkRaw}'. Expected a FamilySearch ARK (for example, ark:/61903/3:1:... or 3:1:...) or ARK URL.`,
+      { exitCode: 2 }
+    );
+  }
   if (memoryRaw !== undefined && !memoryFlag) {
     throw new FamilySearchError(
       'INVALID_ARGUMENT',
@@ -2516,20 +2568,34 @@ export async function runDownloadSubcommand(
     );
   }
   const rawTarget =
-    memoryFlag !== undefined
-      ? memoryFlag
-      : dgsFlag !== undefined
-        ? /^dgs:/i.test(dgsFlag)
-          ? dgsFlag
-          : `dgs:${dgsFlag}`
-        : positionalTarget;
+    arkFlag !== undefined
+      ? arkFlag
+      : memoryFlag !== undefined
+        ? memoryFlag
+        : dgsFlag !== undefined
+          ? /^dgs:/i.test(dgsFlag)
+            ? dgsFlag
+            : `dgs:${dgsFlag}`
+          : positionalTarget;
   if (!rawTarget) {
     throw new CliValidationError(
-      'Missing required memory ID, ARK, URL, --memory <ID_OR_URL>, or --dgs <DGS> target (expected 1 target, got 0).'
+      'Missing required memory ID, ARK, URL, --ark <ARK_OR_URL>, --memory <ID_OR_URL>, or --dgs <DGS> target (expected 1 target, got 0).'
     );
   }
   const image = getNumberOption(parsed, 'image');
   const { target, parsed: parsedTarget } = resolveDownloadTargetWithImage(rawTarget, image);
+  if (
+    arkFlag !== undefined &&
+    parsedTarget.kind !== 'record_image_ark' &&
+    parsedTarget.kind !== 'memory_ark' &&
+    parsedTarget.kind !== 'artifact_url'
+  ) {
+    throw new FamilySearchError(
+      'INVALID_ARGUMENT',
+      `Option '--ark' expects a FamilySearch ARK (for example, ark:/61903/3:1:..., bare 3:1:..., ark:/61903/3:2:...) or FamilySearch URL, not '${arkFlag}'. Pass memory IDs with '--memory' or DGS locators with '--dgs'.`,
+      { exitCode: 2 }
+    );
+  }
   if (
     memoryFlag !== undefined &&
     parsedTarget.kind !== 'memory_id' &&
