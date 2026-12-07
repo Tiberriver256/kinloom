@@ -8,12 +8,12 @@ A data-agnostic, multi-format genealogy book publishing pipeline that transforms
 
 ## Architecture
 
-| Module | Responsibility |
-| :--- | :--- |
-| `kinloom_data.py` | Single-source archive loader: living-relative privacy masking (`Living`), event/place/media normalization, branch grouping, community portraits, lore-vs-records extraction, open mysteries, pronunciation & patronymic normalization, and repository reconciliation. |
-| `kinloom_charts.py` | 300 DPI Matplotlib + GeoPandas archival graphics: multi-generation pedigree charts, immediate family trees, transatlantic & regional migration atlases with collision-free labeling, personal route maps, and lifespan timelines. |
-| `kinloom_book.py` | Typst 0.13 monograph generator (Portrait & Landscape) with branch-grouped Sources & Citations compendia, fleuron-separated continuous biographies, native multi-column Master Indexes, and hardened EPUB 3.0 builder. |
-| `kinloom_audit.py` | End-to-end build runner and automated preflight auditor (pedigree collisions, living-person privacy verification, atlas fill & label overlap checks, duplicate-image detection, pixel-level whitespace audit, and `EPUBCheck` verification). |
+| Module              | Responsibility                                                                                                                                                                                                                                                        |
+| :------------------ | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kinloom_data.py`   | Single-source archive loader: living-relative privacy masking (`Living`), event/place/media normalization, branch grouping, community portraits, lore-vs-records extraction, open mysteries, pronunciation & patronymic normalization, and repository reconciliation. |
+| `kinloom_charts.py` | 300 DPI Matplotlib + GeoPandas archival graphics: multi-generation pedigree charts, immediate family trees, transatlantic & regional migration atlases with collision-free labeling, personal route maps, and lifespan timelines.                                     |
+| `kinloom_book.py`   | Typst 0.13 monograph generator (Portrait & Landscape) with branch-grouped Sources & Citations compendia, fleuron-separated continuous biographies, native multi-column Master Indexes, and hardened EPUB 3.0 builder.                                                 |
+| `kinloom_audit.py`  | End-to-end build runner and automated preflight auditor (pedigree collisions, living-person privacy verification, atlas fill & label overlap checks, duplicate-image detection, pixel-level whitespace audit, and `EPUBCheck` verification).                          |
 
 ## Usage
 
