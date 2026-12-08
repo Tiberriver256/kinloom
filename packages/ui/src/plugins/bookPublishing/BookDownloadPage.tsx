@@ -53,6 +53,60 @@ function inferCachedFormat(cached: UiBookCachedRender): UiBookDownloadFormat {
   return cached.spec.trimPreset === 'us-letter-landscape' ? 'landscape-pdf' : 'portrait-pdf';
 }
 
+function resolveAvailableFormats(
+  status: UiBookMemberStatusResponse,
+  canCompile: boolean
+): (typeof UI_BOOK_DOWNLOAD_FORMATS)[number][] {
+  return UI_BOOK_DOWNLOAD_FORMATS.filter((fmt) => {
+    if (!canCompile) {
+      if (status.cached_renders_by_format) {
+        return Boolean(status.cached_renders_by_format[fmt.id]);
+      }
+      return Boolean(status.cached_render && inferCachedFormat(status.cached_render) === fmt.id);
+    }
+    if (fmt.id === 'epub') {
+      return status.epub_available !== false || Boolean(status.cached_renders_by_format?.epub);
+    }
+    return status.pdf_available || Boolean(status.cached_renders_by_format?.[fmt.id]);
+  });
+}
+
+function formatEditionBadgeLabel(
+  formatId: UiBookDownloadFormat,
+  volumePlan: UiBookVolumePlan | null
+): string {
+  if (formatId === 'epub') {
+    return 'Single e-book';
+  }
+  if (volumePlan?.is_multi_volume) {
+    return `${volumePlan.total_volumes} volumes`;
+  }
+  return '1 volume';
+}
+
+function formatBatchCompileLabel(params: {
+  readonly compiling: boolean;
+  readonly activeVolumeNumber: number | null;
+  readonly totalVolumes: number;
+  readonly remainingCount: number;
+  readonly readyCount: number;
+  readonly shortLabel: string;
+}): string {
+  if (params.compiling) {
+    return params.activeVolumeNumber !== null
+      ? `Generating Volume ${params.activeVolumeNumber} of ${params.totalVolumes}…`
+      : `Generating ${params.shortLabel} Set…`;
+  }
+  if (params.remainingCount === 0) {
+    return `Rebuild All ${params.totalVolumes} Volumes`;
+  }
+  if (params.readyCount > 0) {
+    const noun = params.remainingCount === 1 ? 'Volume' : 'Volumes';
+    return `Generate Remaining ${params.remainingCount} ${noun}`;
+  }
+  return `Generate All ${params.totalVolumes} Volumes`;
+}
+
 const PDF_PROGRESS_STEPS: readonly {
   readonly stage: UiBookCompileProgressStage;
   readonly label: string;
@@ -193,6 +247,106 @@ const BookDownloadArtifactsSection: React.FC<{
   );
 };
 
+type VolumeArtifactLookup = (
+  volNumber: number
+) => { readonly artifacts: UiBookCompileResponse['artifacts']; readonly pageCount: number | null } | null;
+
+const BookVolumeCard: React.FC<{
+  readonly vol: UiBookVolumePlanEntry;
+  readonly format: UiBookDownloadFormat;
+  readonly filePrefix: string;
+  readonly ready: ReturnType<VolumeArtifactLookup>;
+  readonly canCompile: boolean;
+  readonly compiling: boolean;
+  readonly isActiveVolume: boolean;
+  readonly compileProgress: UiBookCompileProgress | null;
+  readonly elapsedSeconds: number;
+  readonly onCompileVolume: (volNumber: number) => void;
+}> = ({
+  vol,
+  format,
+  filePrefix,
+  ready,
+  canCompile,
+  compiling,
+  isActiveVolume,
+  compileProgress,
+  elapsedSeconds,
+  onCompileVolume,
+}) => {
+  const displayPages = ready?.pageCount ?? vol.estimated_pages;
+  return (
+    <li
+      className={cx(styles, ready ? 'bp-volume-card bp-volume-card-ready' : 'bp-volume-card')}
+      data-testid={`member-book-volume-${vol.volume_number}`}
+    >
+      <div className={cx(styles, 'bp-volume-card-header')}>
+        <h3 className={cx(styles, 'bp-volume-card-title')}>{vol.title}</h3>
+        <div className={cx(styles, 'bp-volume-card-meta')}>
+          <span className={cx(styles, 'bp-volume-pill')}>
+            {ready ? `${displayPages} pages` : `~${displayPages} pages`}
+          </span>
+          <span className={cx(styles, 'bp-volume-pill')}>{vol.people_count} people</span>
+          {ready && <span className={cx(styles, 'bp-volume-pill bp-volume-pill-ready')}>Ready</span>}
+        </div>
+      </div>
+
+      {vol.subtitle && <p className={cx(styles, 'bp-volume-card-subtitle')}>{vol.subtitle}</p>}
+
+      {isActiveVolume && compileProgress && (
+        <BookCompileProgressPanel
+          format={format}
+          progress={compileProgress}
+          elapsedSeconds={elapsedSeconds}
+        />
+      )}
+
+      <div className={cx(styles, 'bp-volume-card-actions')}>
+        {ready ? (
+          <>
+            <a
+              href={ready.artifacts.interior_pdf_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              download={`${filePrefix}-vol-${vol.volume_number}-interior.pdf`}
+              className={cx(wikiChromeStyles, 'wiki-btn-primary')}
+              data-testid={`member-book-volume-${vol.volume_number}-download-interior`}
+            >
+              Download Interior ({formatFileSizeKb(ready.artifacts.interior_bytes)})
+            </a>
+            <a
+              href={ready.artifacts.cover_pdf_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              download={`${filePrefix}-vol-${vol.volume_number}-cover.pdf`}
+              className={cx(wikiChromeStyles, 'wiki-btn-secondary')}
+              data-testid={`member-book-volume-${vol.volume_number}-download-cover`}
+            >
+              Download Cover ({formatFileSizeKb(ready.artifacts.cover_bytes)})
+            </a>
+          </>
+        ) : (
+          canCompile && (
+            <button
+              type="button"
+              className={cx(wikiChromeStyles, 'wiki-btn-secondary')}
+              data-testid={`member-book-volume-${vol.volume_number}-compile-btn`}
+              disabled={compiling}
+              onClick={() => {
+                onCompileVolume(vol.volume_number);
+              }}
+            >
+              {isActiveVolume
+                ? `Generating Vol. ${vol.roman_numeral}…`
+                : `Generate Vol. ${vol.roman_numeral}`}
+            </button>
+          )
+        )}
+      </div>
+    </li>
+  );
+};
+
 const BookVolumeRosterSection: React.FC<{
   readonly format: UiBookDownloadFormat;
   readonly volumePlan: UiBookVolumePlan;
@@ -201,9 +355,7 @@ const BookVolumeRosterSection: React.FC<{
   readonly activeVolumeNumber: number | null;
   readonly compileProgress: UiBookCompileProgress | null;
   readonly elapsedSeconds: number;
-  readonly getVolumeArtifacts: (
-    volNumber: number
-  ) => { readonly artifacts: UiBookCompileResponse['artifacts']; readonly pageCount: number | null } | null;
+  readonly getVolumeArtifacts: VolumeArtifactLookup;
   readonly onCompileVolume: (volNumber: number) => void;
   readonly onCompileAllVolumes: () => void;
 }> = ({
@@ -222,16 +374,14 @@ const BookVolumeRosterSection: React.FC<{
   const filePrefix = format === 'landscape-pdf' ? 'kinloom-landscape-monograph' : 'kinloom-portrait-book';
   const readyCount = volumePlan.volumes.filter((v) => Boolean(getVolumeArtifacts(v.volume_number))).length;
   const remainingCount = volumePlan.volumes.length - readyCount;
-
-  const batchButtonLabel = compiling
-    ? activeVolumeNumber !== null
-      ? `Generating Volume ${activeVolumeNumber} of ${volumePlan.total_volumes}…`
-      : `Generating ${formatMeta.shortLabel} Set…`
-    : remainingCount === 0
-      ? `Rebuild All ${volumePlan.total_volumes} Volumes`
-      : readyCount > 0
-        ? `Generate Remaining ${remainingCount} ${remainingCount === 1 ? 'Volume' : 'Volumes'}`
-        : `Generate All ${volumePlan.total_volumes} Volumes`;
+  const batchButtonLabel = formatBatchCompileLabel({
+    compiling,
+    activeVolumeNumber,
+    totalVolumes: volumePlan.total_volumes,
+    remainingCount,
+    readyCount,
+    shortLabel: formatMeta.shortLabel,
+  });
 
   return (
     <div className={cx(styles, 'bp-volume-section')} data-testid="member-book-volume-roster">
@@ -260,84 +410,192 @@ const BookVolumeRosterSection: React.FC<{
       )}
 
       <ol className={cx(styles, 'bp-volume-list')}>
-        {volumePlan.volumes.map((vol: UiBookVolumePlanEntry) => {
-          const ready = getVolumeArtifacts(vol.volume_number);
-          const isActiveVolume = compiling && activeVolumeNumber === vol.volume_number;
-          const displayPages = ready?.pageCount ?? vol.estimated_pages;
-
-          return (
-            <li
-              key={vol.volume_key}
-              className={cx(styles, ready ? 'bp-volume-card bp-volume-card-ready' : 'bp-volume-card')}
-              data-testid={`member-book-volume-${vol.volume_number}`}
-            >
-              <div className={cx(styles, 'bp-volume-card-header')}>
-                <h3 className={cx(styles, 'bp-volume-card-title')}>{vol.title}</h3>
-                <div className={cx(styles, 'bp-volume-card-meta')}>
-                  <span className={cx(styles, 'bp-volume-pill')}>
-                    {ready ? `${displayPages} pages` : `~${displayPages} pages`}
-                  </span>
-                  <span className={cx(styles, 'bp-volume-pill')}>{vol.people_count} people</span>
-                  {ready && <span className={cx(styles, 'bp-volume-pill bp-volume-pill-ready')}>Ready</span>}
-                </div>
-              </div>
-
-              {vol.subtitle && <p className={cx(styles, 'bp-volume-card-subtitle')}>{vol.subtitle}</p>}
-
-              {isActiveVolume && compileProgress && (
-                <BookCompileProgressPanel
-                  format={format}
-                  progress={compileProgress}
-                  elapsedSeconds={elapsedSeconds}
-                />
-              )}
-
-              <div className={cx(styles, 'bp-volume-card-actions')}>
-                {ready ? (
-                  <>
-                    <a
-                      href={ready.artifacts.interior_pdf_url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      download={`${filePrefix}-vol-${vol.volume_number}-interior.pdf`}
-                      className={cx(wikiChromeStyles, 'wiki-btn-primary')}
-                      data-testid={`member-book-volume-${vol.volume_number}-download-interior`}
-                    >
-                      Download Interior ({formatFileSizeKb(ready.artifacts.interior_bytes)})
-                    </a>
-                    <a
-                      href={ready.artifacts.cover_pdf_url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      download={`${filePrefix}-vol-${vol.volume_number}-cover.pdf`}
-                      className={cx(wikiChromeStyles, 'wiki-btn-secondary')}
-                      data-testid={`member-book-volume-${vol.volume_number}-download-cover`}
-                    >
-                      Download Cover ({formatFileSizeKb(ready.artifacts.cover_bytes)})
-                    </a>
-                  </>
-                ) : (
-                  canCompile && (
-                    <button
-                      type="button"
-                      className={cx(wikiChromeStyles, 'wiki-btn-secondary')}
-                      data-testid={`member-book-volume-${vol.volume_number}-compile-btn`}
-                      disabled={compiling}
-                      onClick={() => {
-                        onCompileVolume(vol.volume_number);
-                      }}
-                    >
-                      {isActiveVolume
-                        ? `Generating Vol. ${vol.roman_numeral}…`
-                        : `Generate Vol. ${vol.roman_numeral}`}
-                    </button>
-                  )
-                )}
-              </div>
-            </li>
-          );
-        })}
+        {volumePlan.volumes.map((vol) => (
+          <BookVolumeCard
+            key={vol.volume_key}
+            vol={vol}
+            format={format}
+            filePrefix={filePrefix}
+            ready={getVolumeArtifacts(vol.volume_number)}
+            canCompile={canCompile}
+            compiling={compiling}
+            isActiveVolume={compiling && activeVolumeNumber === vol.volume_number}
+            compileProgress={compileProgress}
+            elapsedSeconds={elapsedSeconds}
+            onCompileVolume={onCompileVolume}
+          />
+        ))}
       </ol>
+    </div>
+  );
+};
+
+const BookKpiGrid: React.FC<{
+  readonly readiness: NonNullable<UiBookMemberStatusResponse['readiness']>;
+  readonly activeVolumePlan: UiBookVolumePlan | null;
+  readonly activePageCount: number | null;
+}> = ({ readiness, activeVolumePlan, activePageCount }) => {
+  const includedPeople = activeVolumePlan ? activeVolumePlan.total_people_count : readiness.included_people;
+  const estimatedPages =
+    activePageCount ?? activeVolumePlan?.total_estimated_pages ?? readiness.estimated_pages;
+
+  return (
+    <div className={cx(styles, 'bp-kpi-grid')}>
+      <div className={cx(styles, 'bp-kpi-card')}>
+        <span className={cx(styles, 'bp-kpi-label')}>People Included</span>
+        <strong className={cx(styles, 'bp-kpi-value')}>{includedPeople}</strong>
+      </div>
+      <div className={cx(styles, 'bp-kpi-card')}>
+        <span className={cx(styles, 'bp-kpi-label')}>Estimated Pages</span>
+        <strong className={cx(styles, 'bp-kpi-value')}>{estimatedPages}</strong>
+      </div>
+      <div className={cx(styles, 'bp-kpi-card')}>
+        <span className={cx(styles, 'bp-kpi-label')}>Privacy Protection</span>
+        <strong className={cx(styles, 'bp-kpi-value')}>
+          {readiness.excluded_living_people} living redacted
+        </strong>
+      </div>
+    </div>
+  );
+};
+
+const BookFormatSelector: React.FC<{
+  readonly formatGroupId: string;
+  readonly availableFormats: readonly (typeof UI_BOOK_DOWNLOAD_FORMATS)[number][];
+  readonly selectedFormat: UiBookDownloadFormat;
+  readonly activeVolumePlan: UiBookVolumePlan | null;
+  readonly compiling: boolean;
+  readonly onSelectFormat: (format: UiBookDownloadFormat) => void;
+}> = ({ formatGroupId, availableFormats, selectedFormat, activeVolumePlan, compiling, onSelectFormat }) => (
+  <div className={cx(styles, 'bp-field')}>
+    <span id={formatGroupId} className={cx(styles, 'bp-label')}>
+      Edition Format
+    </span>
+    <div
+      role="radiogroup"
+      aria-labelledby={formatGroupId}
+      className={cx(styles, 'bp-format-group')}
+      data-testid="member-book-format-group"
+    >
+      {availableFormats.map((fmt) => {
+        const isSelected = fmt.id === selectedFormat;
+        const badge = formatEditionBadgeLabel(fmt.id, activeVolumePlan);
+        return (
+          <button
+            key={fmt.id}
+            type="button"
+            role="radio"
+            aria-checked={isSelected}
+            disabled={compiling}
+            data-testid={`member-book-format-${fmt.id}`}
+            className={cx(
+              styles,
+              isSelected ? 'bp-format-option bp-format-option-active' : 'bp-format-option'
+            )}
+            onClick={() => {
+              onSelectFormat(fmt.id);
+            }}
+          >
+            <span className={cx(styles, 'bp-format-header')}>
+              <span className={cx(styles, 'bp-format-title')}>{fmt.label}</span>
+              <span className={cx(styles, 'bp-format-badge')}>{badge}</span>
+            </span>
+            <span className={cx(styles, 'bp-format-desc')}>{fmt.description}</span>
+          </button>
+        );
+      })}
+    </div>
+  </div>
+);
+
+const BookSingleCompileSection: React.FC<{
+  readonly selectedFormat: UiBookDownloadFormat;
+  readonly canCompile: boolean;
+  readonly compiling: boolean;
+  readonly compileProgress: UiBookCompileProgress | null;
+  readonly elapsedSeconds: number;
+  readonly activeArtifacts: UiBookCompileResponse['artifacts'] | null;
+  readonly activePageCount: number | null;
+  readonly onCompile: () => void;
+}> = ({
+  selectedFormat,
+  canCompile,
+  compiling,
+  compileProgress,
+  elapsedSeconds,
+  activeArtifacts,
+  activePageCount,
+  onCompile,
+}) => {
+  const formatMeta = getFormatMeta(selectedFormat);
+  const actionVerb = compiling
+    ? `Generating ${formatMeta.shortLabel}…`
+    : activeArtifacts
+      ? `Rebuild ${formatMeta.shortLabel}`
+      : `Generate ${formatMeta.shortLabel}`;
+
+  return (
+    <>
+      {canCompile && (
+        <div className={cx(styles, 'bp-actions-row')}>
+          <button
+            type="button"
+            className={cx(wikiChromeStyles, activeArtifacts ? 'wiki-btn-secondary' : 'wiki-btn-primary')}
+            data-testid="member-book-compile-btn"
+            disabled={compiling}
+            onClick={onCompile}
+          >
+            {actionVerb}
+          </button>
+        </div>
+      )}
+
+      {compiling && compileProgress && (
+        <BookCompileProgressPanel
+          format={selectedFormat}
+          progress={compileProgress}
+          elapsedSeconds={elapsedSeconds}
+        />
+      )}
+
+      {!compiling && activeArtifacts && (
+        <BookDownloadArtifactsSection
+          format={selectedFormat}
+          artifacts={activeArtifacts}
+          pageCount={activePageCount}
+        />
+      )}
+    </>
+  );
+};
+
+const BookCompileErrorAlert: React.FC<{
+  readonly selectedFormat: UiBookDownloadFormat;
+  readonly compileError: string;
+  readonly epubAvailable: boolean;
+  readonly onSelectFormat: (format: UiBookDownloadFormat) => void;
+}> = ({ selectedFormat, compileError, epubAvailable, onSelectFormat }) => {
+  const formatMeta = getFormatMeta(selectedFormat);
+  return (
+    <div
+      className={`${cx(wikiPanelStyles, 'wiki-status-banner is-error')} ${cx(styles, 'bp-error-panel')}`}
+      role="alert"
+    >
+      <p className={cx(styles, 'bp-error-title')}>Could not generate {formatMeta.shortLabel}</p>
+      <p className={cx(styles, 'bp-error-body')}>{compileError}</p>
+      {selectedFormat !== 'epub' && epubAvailable && (
+        <div className={cx(styles, 'bp-error-actions')}>
+          <button
+            type="button"
+            className={cx(wikiChromeStyles, 'wiki-btn-secondary')}
+            onClick={() => {
+              onSelectFormat('epub');
+            }}
+          >
+            Switch to Kindle EPUB 3.0
+          </button>
+        </div>
+      )}
     </div>
   );
 };
@@ -357,9 +615,7 @@ const BookDownloadReadyBody: React.FC<{
   readonly compileError: string | null;
   readonly activeArtifacts: UiBookCompileResponse['artifacts'] | null;
   readonly activePageCount: number | null;
-  readonly getVolumeArtifacts: (
-    volNumber: number
-  ) => { readonly artifacts: UiBookCompileResponse['artifacts']; readonly pageCount: number | null } | null;
+  readonly getVolumeArtifacts: VolumeArtifactLookup;
   readonly onSelectFormat: (format: UiBookDownloadFormat) => void;
   readonly onSelectBranch: (branchId: string) => void;
   readonly onCompile: () => void;
@@ -387,101 +643,31 @@ const BookDownloadReadyBody: React.FC<{
   onCompileVolume,
   onCompileAllVolumes,
 }) => {
-  const formatMeta = getFormatMeta(selectedFormat);
-  const availableFormats = UI_BOOK_DOWNLOAD_FORMATS.filter((fmt) => {
-    if (!canCompile) {
-      if (status.cached_renders_by_format) {
-        return Boolean(status.cached_renders_by_format[fmt.id]);
-      }
-      return Boolean(status.cached_render && inferCachedFormat(status.cached_render) === fmt.id);
-    }
-    if (fmt.id === 'epub') {
-      return status.epub_available !== false || Boolean(status.cached_renders_by_format?.epub);
-    }
-    return status.pdf_available || Boolean(status.cached_renders_by_format?.[fmt.id]);
-  });
-
+  const availableFormats = resolveAvailableFormats(status, canCompile);
   const isMultiVolumePdf = Boolean(
     selectedFormat !== 'epub' && activeVolumePlan?.is_multi_volume && activeVolumePlan.volumes.length > 1
   );
   const epubAvailable = availableFormats.some((fmt) => fmt.id === 'epub');
 
-  const actionVerb = compiling
-    ? `Generating ${formatMeta.shortLabel}…`
-    : activeArtifacts
-      ? `Rebuild ${formatMeta.shortLabel}`
-      : `Generate ${formatMeta.shortLabel}`;
-
   return (
     <>
       {status.readiness && (
-        <div className={cx(styles, 'bp-kpi-grid')}>
-          <div className={cx(styles, 'bp-kpi-card')}>
-            <span className={cx(styles, 'bp-kpi-label')}>People Included</span>
-            <strong className={cx(styles, 'bp-kpi-value')}>
-              {activeVolumePlan ? activeVolumePlan.total_people_count : status.readiness.included_people}
-            </strong>
-          </div>
-          <div className={cx(styles, 'bp-kpi-card')}>
-            <span className={cx(styles, 'bp-kpi-label')}>Estimated Pages</span>
-            <strong className={cx(styles, 'bp-kpi-value')}>
-              {activePageCount ?? activeVolumePlan?.total_estimated_pages ?? status.readiness.estimated_pages}
-            </strong>
-          </div>
-          <div className={cx(styles, 'bp-kpi-card')}>
-            <span className={cx(styles, 'bp-kpi-label')}>Privacy Protection</span>
-            <strong className={cx(styles, 'bp-kpi-value')}>
-              {status.readiness.excluded_living_people} living redacted
-            </strong>
-          </div>
-        </div>
+        <BookKpiGrid
+          readiness={status.readiness}
+          activeVolumePlan={activeVolumePlan}
+          activePageCount={activePageCount}
+        />
       )}
 
       {availableFormats.length > 1 && (
-        <div className={cx(styles, 'bp-field')}>
-          <span id={formatGroupId} className={cx(styles, 'bp-label')}>
-            Edition Format
-          </span>
-          <div
-            role="radiogroup"
-            aria-labelledby={formatGroupId}
-            className={cx(styles, 'bp-format-group')}
-            data-testid="member-book-format-group"
-          >
-            {availableFormats.map((fmt) => {
-              const isSelected = fmt.id === selectedFormat;
-              const formatBadge =
-                fmt.id === 'epub'
-                  ? 'Single e-book'
-                  : activeVolumePlan?.is_multi_volume
-                    ? `${activeVolumePlan.total_volumes} volumes`
-                    : '1 volume';
-              return (
-                <button
-                  key={fmt.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={isSelected}
-                  disabled={compiling}
-                  data-testid={`member-book-format-${fmt.id}`}
-                  className={cx(
-                    styles,
-                    isSelected ? 'bp-format-option bp-format-option-active' : 'bp-format-option'
-                  )}
-                  onClick={() => {
-                    onSelectFormat(fmt.id);
-                  }}
-                >
-                  <span className={cx(styles, 'bp-format-header')}>
-                    <span className={cx(styles, 'bp-format-title')}>{fmt.label}</span>
-                    <span className={cx(styles, 'bp-format-badge')}>{formatBadge}</span>
-                  </span>
-                  <span className={cx(styles, 'bp-format-desc')}>{fmt.description}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
+        <BookFormatSelector
+          formatGroupId={formatGroupId}
+          availableFormats={availableFormats}
+          selectedFormat={selectedFormat}
+          activeVolumePlan={activeVolumePlan}
+          compiling={compiling}
+          onSelectFormat={onSelectFormat}
+        />
       )}
 
       {canCompile && status.branches.length > 0 && (
@@ -522,64 +708,42 @@ const BookDownloadReadyBody: React.FC<{
           onCompileAllVolumes={onCompileAllVolumes}
         />
       ) : (
-        <>
-          {canCompile && (
-            <div className={cx(styles, 'bp-actions-row')}>
-              <button
-                type="button"
-                className={cx(wikiChromeStyles, activeArtifacts ? 'wiki-btn-secondary' : 'wiki-btn-primary')}
-                data-testid="member-book-compile-btn"
-                disabled={compiling}
-                onClick={onCompile}
-              >
-                {actionVerb}
-              </button>
-            </div>
-          )}
-
-          {compiling && compileProgress && (
-            <BookCompileProgressPanel
-              format={selectedFormat}
-              progress={compileProgress}
-              elapsedSeconds={elapsedSeconds}
-            />
-          )}
-
-          {!compiling && activeArtifacts && (
-            <BookDownloadArtifactsSection
-              format={selectedFormat}
-              artifacts={activeArtifacts}
-              pageCount={activePageCount}
-            />
-          )}
-        </>
+        <BookSingleCompileSection
+          selectedFormat={selectedFormat}
+          canCompile={canCompile}
+          compiling={compiling}
+          compileProgress={compileProgress}
+          elapsedSeconds={elapsedSeconds}
+          activeArtifacts={activeArtifacts}
+          activePageCount={activePageCount}
+          onCompile={onCompile}
+        />
       )}
 
       {compileError && (
-        <div
-          className={`${cx(wikiPanelStyles, 'wiki-status-banner is-error')} ${cx(styles, 'bp-error-panel')}`}
-          role="alert"
-        >
-          <p className={cx(styles, 'bp-error-title')}>Could not generate {formatMeta.shortLabel}</p>
-          <p className={cx(styles, 'bp-error-body')}>{compileError}</p>
-          {selectedFormat !== 'epub' && epubAvailable && (
-            <div className={cx(styles, 'bp-error-actions')}>
-              <button
-                type="button"
-                className={cx(wikiChromeStyles, 'wiki-btn-secondary')}
-                onClick={() => {
-                  onSelectFormat('epub');
-                }}
-              >
-                Switch to Kindle EPUB 3.0
-              </button>
-            </div>
-          )}
-        </div>
+        <BookCompileErrorAlert
+          selectedFormat={selectedFormat}
+          compileError={compileError}
+          epubAvailable={epubAvailable}
+          onSelectFormat={onSelectFormat}
+        />
       )}
     </>
   );
 };
+
+function resolveInitialMemberFormat(res: UiBookMemberStatusResponse): UiBookDownloadFormat {
+  if (!res.pdf_available && res.epub_available) {
+    return 'epub';
+  }
+  if (res.cached_renders_by_format?.['portrait-pdf']) {
+    return 'portrait-pdf';
+  }
+  if (res.cached_render) {
+    return inferCachedFormat(res.cached_render);
+  }
+  return 'portrait-pdf';
+}
 
 function useBookDownloadController() {
   const { client } = useBookPublishingContext();
@@ -604,13 +768,7 @@ function useBookDownloadController() {
         if (!signal?.aborted) {
           setStatus(res);
           if (res) {
-            if (!res.pdf_available && res.epub_available) {
-              setSelectedFormat('epub');
-            } else if (res.cached_renders_by_format?.['portrait-pdf']) {
-              setSelectedFormat('portrait-pdf');
-            } else if (res.cached_render) {
-              setSelectedFormat(inferCachedFormat(res.cached_render));
-            }
+            setSelectedFormat(resolveInitialMemberFormat(res));
           }
         }
       } catch (err) {
@@ -645,23 +803,14 @@ function useBookDownloadController() {
     };
   }, [compiling]);
 
-  const activeVolumePlan: UiBookVolumePlan | null = (() => {
-    if (!status) {
-      return null;
-    }
-    if (status.volume_plans_by_branch?.[selectedBranchId]) {
-      return status.volume_plans_by_branch[selectedBranchId];
-    }
-    if (selectedBranchId === '' && status.volume_plan) {
-      return status.volume_plan;
-    }
-    return null;
-  })();
+  const activeVolumePlan: UiBookVolumePlan | null =
+    status?.volume_plans_by_branch?.[selectedBranchId] ??
+    (selectedBranchId === '' ? (status?.volume_plan ?? null) : null);
 
   const compileKey = `${selectedFormat}::${selectedBranchId}`;
   const compiled = compiledByKey[compileKey] ?? null;
 
-  const getVolumeArtifacts = useCallback(
+  const getVolumeArtifacts = useCallback<VolumeArtifactLookup>(
     (volNumber: number) => {
       const volKey = `${selectedFormat}::${selectedBranchId}::vol-${volNumber}`;
       const fresh = compiledByKey[volKey];
@@ -756,38 +905,46 @@ function useBookDownloadController() {
   );
 
   const handleCompileAllVolumes = useCallback(async (): Promise<void> => {
-    if (!client.compileMemberBook || !activeVolumePlan) {
+    const compileFn = client.compileMemberBook;
+    if (!compileFn || !activeVolumePlan) {
       return;
     }
     const pendingVolumes = activeVolumePlan.volumes.filter((v) => !getVolumeArtifacts(v.volume_number));
     const queue = pendingVolumes.length > 0 ? pendingVolumes : activeVolumePlan.volumes;
 
+    const compileSequentially = async (idx: number): Promise<void> => {
+      const vol = queue[idx];
+      if (!vol) {
+        return;
+      }
+      setActiveVolumeNumber(vol.volume_number);
+      setElapsedSeconds(0);
+      setCompileProgress({
+        stage: 'checking_cache',
+        percent: 5,
+        message: `${vol.title} · Checking archive & cached edition…`,
+      });
+      const res = await compileFn(
+        {
+          format: selectedFormat,
+          ...(selectedBranchId ? { branchId: selectedBranchId } : {}),
+          volumeNumber: vol.volume_number,
+        },
+        {
+          onProgress: (evt) => {
+            setCompileProgress(evt);
+          },
+        }
+      );
+      const volKey = `${selectedFormat}::${selectedBranchId}::vol-${vol.volume_number}`;
+      setCompiledByKey((prev) => ({ ...prev, [volKey]: res }));
+      await compileSequentially(idx + 1);
+    };
+
     setCompiling(true);
     setCompileError(null);
     try {
-      for (const vol of queue) {
-        setActiveVolumeNumber(vol.volume_number);
-        setElapsedSeconds(0);
-        setCompileProgress({
-          stage: 'checking_cache',
-          percent: 5,
-          message: `${vol.title} · Checking archive & cached edition…`,
-        });
-        const res = await client.compileMemberBook(
-          {
-            format: selectedFormat,
-            ...(selectedBranchId ? { branchId: selectedBranchId } : {}),
-            volumeNumber: vol.volume_number,
-          },
-          {
-            onProgress: (evt) => {
-              setCompileProgress(evt);
-            },
-          }
-        );
-        const volKey = `${selectedFormat}::${selectedBranchId}::vol-${vol.volume_number}`;
-        setCompiledByKey((prev) => ({ ...prev, [volKey]: res }));
-      }
+      await compileSequentially(0);
     } catch (err) {
       setCompileError(err instanceof Error ? err.message : 'Could not complete the volume set.');
     } finally {
