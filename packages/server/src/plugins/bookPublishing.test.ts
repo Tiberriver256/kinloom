@@ -1632,7 +1632,7 @@ describe('createBookPublishingServerPlugin off-by-default isolation, RBAC, secre
     expect(calls).toHaveLength(2);
     expect(calls[0]?.action).toBe('pdf');
     expect(calls[0]?.payload.html).toContain('book-running-head');
-    expect(calls[0]?.payload.gotoOptions).toEqual({ waitUntil: 'load' });
+    expect(calls[0]?.payload.gotoOptions).toEqual({ waitUntil: 'load', timeout: 60000 });
     expect(calls[0]?.payload.pdfOptions).toEqual({
       preferCSSPageSize: true,
       printBackground: true,

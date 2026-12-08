@@ -6,6 +6,7 @@ import {
   parseUiBookSubmitJobResponse,
   type UiBookCachedRender,
   type UiBookCompileInput,
+  type UiBookCompileProgress,
   type UiBookCompileResponse,
   type UiBookDownloadFormat,
   type UiBookEstimateInput,
@@ -27,7 +28,10 @@ export interface BookPublishingClient {
   submitPrintJob(input: UiBookSubmitJobInput): Promise<UiBookSubmitJobResponse>;
   getJobStatus(jobId: string): Promise<UiBookPrintJob>;
   getMemberStatus?(options?: { readonly signal?: AbortSignal }): Promise<UiBookMemberStatusResponse | null>;
-  compileMemberBook?(input?: UiBookMemberCompileInput): Promise<UiBookCompileResponse>;
+  compileMemberBook?(
+    input?: UiBookMemberCompileInput,
+    options?: { readonly onProgress?: (progress: UiBookCompileProgress) => void }
+  ): Promise<UiBookCompileResponse>;
 }
 
 export interface HttpBookPublishingClientOptions {
@@ -255,18 +259,81 @@ export function createHttpBookPublishingClient(
       }
     },
 
-    async compileMemberBook(input: UiBookMemberCompileInput = {}): Promise<UiBookCompileResponse> {
+    async compileMemberBook(
+      input: UiBookMemberCompileInput = {},
+      reqOptions?: { readonly onProgress?: (progress: UiBookCompileProgress) => void }
+    ): Promise<UiBookCompileResponse> {
+      const wantsStream = Boolean(reqOptions?.onProgress);
       const res = await fetchImpl(apiUrl('/api/plugins/book-publishing/member/compile'), {
         method: 'POST',
         credentials,
         headers: {
-          accept: 'application/json',
+          accept: wantsStream ? 'application/x-ndjson, application/json' : 'application/json',
           'content-type': 'application/json',
         },
         body: JSON.stringify(input),
       });
       if (!res.ok) {
         throw await parseErrorEnvelope(res);
+      }
+      const contentType = (res.headers?.get?.('content-type') ?? '').toLowerCase();
+      if (contentType.includes('application/x-ndjson') && res.body) {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let finalResult: UiBookCompileResponse | null = null;
+        const processLine = (line: string): void => {
+          const trimmed = line.trim();
+          if (!trimmed) {
+            return;
+          }
+          const parsedLine = JSON.parse(trimmed) as Record<string, unknown>;
+          if (parsedLine['type'] === 'progress') {
+            reqOptions?.onProgress?.({
+              stage: String(parsedLine['stage'] ?? 'typesetting') as UiBookCompileProgress['stage'],
+              percent: typeof parsedLine['percent'] === 'number' ? parsedLine['percent'] : 0,
+              message: String(parsedLine['message'] ?? 'Generating book…'),
+              ...(typeof parsedLine['completed'] === 'number' ? { completed: parsedLine['completed'] } : {}),
+              ...(typeof parsedLine['total'] === 'number' ? { total: parsedLine['total'] } : {}),
+            });
+          } else if (parsedLine['type'] === 'error') {
+            throw new ApiClientError(
+              typeof parsedLine['status'] === 'number' ? parsedLine['status'] : 502,
+              typeof parsedLine['code'] === 'string' ? parsedLine['code'] : 'PDF_RENDER_FAILED',
+              typeof parsedLine['message'] === 'string'
+                ? parsedLine['message']
+                : 'Could not generate the family book.'
+            );
+          } else if (parsedLine['type'] === 'result') {
+            const parsed = parseUiBookCompileResponse(parsedLine['data']);
+            finalResult = {
+              ...parsed,
+              artifacts: resolveArtifactsUrls(parsed.artifacts),
+            };
+          }
+        };
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) {
+            break;
+          }
+          buffer += decoder.decode(value, { stream: true });
+          let nlIdx = buffer.indexOf('\n');
+          while (nlIdx !== -1) {
+            const line = buffer.slice(0, nlIdx);
+            buffer = buffer.slice(nlIdx + 1);
+            processLine(line);
+            nlIdx = buffer.indexOf('\n');
+          }
+        }
+        buffer += decoder.decode();
+        if (buffer.trim()) {
+          processLine(buffer);
+        }
+        if (finalResult) {
+          return finalResult;
+        }
+        throw new ApiClientError(502, 'INCOMPLETE_STREAM', 'Book generation stream ended before completing.');
       }
       try {
         const raw: unknown = await res.json();

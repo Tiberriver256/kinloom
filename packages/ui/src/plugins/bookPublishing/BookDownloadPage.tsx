@@ -9,6 +9,8 @@ import { useOptionalArchiveData } from '../../context/ArchiveDataContext.js';
 import {
   UI_BOOK_DOWNLOAD_FORMATS,
   type UiBookCachedRender,
+  type UiBookCompileProgress,
+  type UiBookCompileProgressStage,
   type UiBookCompileResponse,
   type UiBookDownloadFormat,
   type UiBookMemberStatusResponse,
@@ -23,6 +25,12 @@ function formatFileSizeKb(bytes: number): string {
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   }
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+function formatElapsedSeconds(totalSec: number): string {
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
 }
 
 function inferCachedFormat(cached: UiBookCachedRender): UiBookDownloadFormat {
@@ -40,6 +48,79 @@ function inferCachedFormat(cached: UiBookCachedRender): UiBookDownloadFormat {
 function getFormatMeta(format: UiBookDownloadFormat) {
   return UI_BOOK_DOWNLOAD_FORMATS.find((f) => f.id === format) ?? UI_BOOK_DOWNLOAD_FORMATS[0];
 }
+
+const PDF_PROGRESS_STEPS: readonly { readonly id: UiBookCompileProgressStage; readonly label: string }[] = [
+  { id: 'checking_cache', label: 'Archive & Privacy' },
+  { id: 'preparing_media', label: 'Photos & Scans' },
+  { id: 'typesetting', label: 'Typesetting' },
+  { id: 'rendering_interior', label: 'Interior PDF' },
+  { id: 'rendering_cover', label: 'Cover PDF' },
+  { id: 'saving', label: 'Saving' },
+];
+
+const EPUB_PROGRESS_STEPS: readonly { readonly id: UiBookCompileProgressStage; readonly label: string }[] = [
+  { id: 'checking_cache', label: 'Archive & Privacy' },
+  { id: 'typesetting', label: 'Building Chapters' },
+  { id: 'saving', label: 'Packaging EPUB' },
+];
+
+const BookCompileProgressPanel: React.FC<{
+  readonly format: UiBookDownloadFormat;
+  readonly progress: UiBookCompileProgress;
+  readonly elapsedSeconds: number;
+}> = ({ format, progress, elapsedSeconds }) => {
+  const steps = format === 'epub' ? EPUB_PROGRESS_STEPS : PDF_PROGRESS_STEPS;
+  const activeIdx = Math.max(
+    0,
+    steps.findIndex((s) => s.id === progress.stage)
+  );
+  const clampedPct = Math.max(4, Math.min(99, Math.round(progress.percent)));
+
+  return (
+    <div
+      className={cx(styles, 'bp-progress-card')}
+      data-testid="member-book-progress"
+      role="status"
+      aria-live="polite"
+    >
+      <div className={cx(styles, 'bp-progress-header')}>
+        <p className={cx(styles, 'bp-progress-message')}>{progress.message}</p>
+        <span className={cx(styles, 'bp-progress-meta')}>
+          {clampedPct}% · {formatElapsedSeconds(elapsedSeconds)}
+        </span>
+      </div>
+      <div
+        className={cx(styles, 'bp-progress-track')}
+        role="progressbar"
+        aria-label="Book generation progress"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={clampedPct}
+      >
+        <div className={cx(styles, 'bp-progress-fill')} style={{ width: `${clampedPct}%` }} />
+      </div>
+      <ol className={cx(styles, 'bp-progress-steps')}>
+        {steps.map((step, idx) => {
+          const isDone = idx < activeIdx;
+          const isActive = idx === activeIdx;
+          const cls = isDone ? 'bp-progress-step-done' : isActive ? 'bp-progress-step-active' : '';
+          const glyph = isDone ? '✓' : isActive ? '●' : '○';
+          return (
+            <li key={step.id} className={cls ? cx(styles, cls) : undefined}>
+              {glyph} {step.label}
+            </li>
+          );
+        })}
+      </ol>
+      {elapsedSeconds >= 4 && (
+        <p className={cx(styles, 'bp-subtitle')}>
+          Large archival books with many photographs can take 15–45 seconds. Once built, your edition is
+          cached for instant download next time.
+        </p>
+      )}
+    </div>
+  );
+};
 
 const BookDownloadArtifactsSection: React.FC<{
   readonly format: UiBookDownloadFormat;
@@ -115,6 +196,8 @@ const BookDownloadReadyBody: React.FC<{
   readonly selectedBranchId: string;
   readonly canCompile: boolean;
   readonly compiling: boolean;
+  readonly compileProgress: UiBookCompileProgress | null;
+  readonly elapsedSeconds: number;
   readonly compileError: string | null;
   readonly activeArtifacts: UiBookCompileResponse['artifacts'] | null;
   readonly activePageCount: number | null;
@@ -129,6 +212,8 @@ const BookDownloadReadyBody: React.FC<{
   selectedBranchId,
   canCompile,
   compiling,
+  compileProgress,
+  elapsedSeconds,
   compileError,
   activeArtifacts,
   activePageCount,
@@ -198,6 +283,7 @@ const BookDownloadReadyBody: React.FC<{
                   type="button"
                   role="radio"
                   aria-checked={isSelected}
+                  disabled={compiling}
                   data-testid={`member-book-format-${fmt.id}`}
                   className={cx(
                     styles,
@@ -224,6 +310,7 @@ const BookDownloadReadyBody: React.FC<{
           <select
             id={branchSelectId}
             className={cx(styles, 'bp-select')}
+            disabled={compiling}
             value={selectedBranchId}
             onChange={(e) => {
               onSelectBranch(e.target.value);
@@ -253,13 +340,21 @@ const BookDownloadReadyBody: React.FC<{
         </div>
       )}
 
+      {compiling && compileProgress && (
+        <BookCompileProgressPanel
+          format={selectedFormat}
+          progress={compileProgress}
+          elapsedSeconds={elapsedSeconds}
+        />
+      )}
+
       {compileError && (
         <div className={cx(wikiPanelStyles, 'wiki-status-banner is-error')} role="alert">
           <p>{compileError}</p>
         </div>
       )}
 
-      {activeArtifacts && (
+      {!compiling && activeArtifacts && (
         <BookDownloadArtifactsSection
           format={selectedFormat}
           artifacts={activeArtifacts}
@@ -278,6 +373,8 @@ function useBookDownloadController() {
   const [selectedFormat, setSelectedFormat] = useState<UiBookDownloadFormat>('portrait-pdf');
   const [selectedBranchId, setSelectedBranchId] = useState<string>('');
   const [compiling, setCompiling] = useState<boolean>(false);
+  const [compileProgress, setCompileProgress] = useState<UiBookCompileProgress | null>(null);
+  const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
   const [compiledByKey, setCompiledByKey] = useState<Record<string, UiBookCompileResponse>>({});
   const [compileError, setCompileError] = useState<string | null>(null);
 
@@ -318,6 +415,19 @@ function useBookDownloadController() {
     };
   }, [loadMemberStatus]);
 
+  useEffect(() => {
+    if (!compiling) {
+      return;
+    }
+    setElapsedSeconds(0);
+    const timer = window.setInterval(() => {
+      setElapsedSeconds((prev) => prev + 1);
+    }, 1000);
+    return (): void => {
+      window.clearInterval(timer);
+    };
+  }, [compiling]);
+
   const compileKey = `${selectedFormat}::${selectedBranchId}`;
   const compiled = compiledByKey[compileKey] ?? null;
 
@@ -327,16 +437,29 @@ function useBookDownloadController() {
     }
     setCompiling(true);
     setCompileError(null);
+    setCompileProgress({
+      stage: 'checking_cache',
+      percent: 5,
+      message: 'Starting book compilation…',
+    });
     try {
-      const res = await client.compileMemberBook({
-        format: selectedFormat,
-        ...(selectedBranchId ? { branchId: selectedBranchId } : {}),
-      });
+      const res = await client.compileMemberBook(
+        {
+          format: selectedFormat,
+          ...(selectedBranchId ? { branchId: selectedBranchId } : {}),
+        },
+        {
+          onProgress: (evt) => {
+            setCompileProgress(evt);
+          },
+        }
+      );
       setCompiledByKey((prev) => ({ ...prev, [compileKey]: res }));
     } catch (err) {
       setCompileError(err instanceof Error ? err.message : 'Could not generate the family book.');
     } finally {
       setCompiling(false);
+      setCompileProgress(null);
     }
   }, [client, compileKey, selectedBranchId, selectedFormat]);
 
@@ -369,6 +492,8 @@ function useBookDownloadController() {
     selectedBranchId,
     canCompile: Boolean(client.compileMemberBook),
     compiling,
+    compileProgress,
+    elapsedSeconds,
     compileError,
     activeArtifacts,
     activePageCount,
@@ -387,7 +512,8 @@ function useBookDownloadController() {
 /**
  * Member-facing Family Book download page (`/books`).
  * Lets any archive viewer or editor compile and download privacy-redacted editions
- * in Portrait Print PDF, Landscape Monograph PDF, or Kindle / E-Reader (EPUB 3.0).
+ * in Portrait Print PDF, Landscape Monograph PDF, or Kindle / E-Reader (EPUB 3.0),
+ * with live stage-by-stage progress streaming for long-running builds.
  */
 export const BookDownloadPage: React.FC = () => {
   const archiveData = useOptionalArchiveData();
@@ -433,6 +559,8 @@ export const BookDownloadPage: React.FC = () => {
         selectedBranchId={ctrl.selectedBranchId}
         canCompile={ctrl.canCompile}
         compiling={ctrl.compiling}
+        compileProgress={ctrl.compileProgress}
+        elapsedSeconds={ctrl.elapsedSeconds}
         compileError={ctrl.compileError}
         activeArtifacts={ctrl.activeArtifacts}
         activePageCount={ctrl.activePageCount}

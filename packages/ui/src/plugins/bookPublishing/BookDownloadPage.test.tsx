@@ -164,7 +164,10 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
       compileBtn.click();
     });
 
-    expect(compileMemberBook).toHaveBeenCalledWith({ format: 'portrait-pdf', branchId: 'lincoln' });
+    expect(compileMemberBook).toHaveBeenCalledWith(
+      { format: 'portrait-pdf', branchId: 'lincoln' },
+      expect.objectContaining({ onProgress: expect.any(Function) })
+    );
     const interiorLink = container.querySelector('[data-testid="member-book-download-interior"]');
     const coverLink = container.querySelector('[data-testid="member-book-download-cover"]');
     expect(interiorLink?.getAttribute('href')).toBe('/api/plugins/book-publishing/artifacts/tok_interior');
@@ -417,7 +420,10 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
       compileBtn.click();
     });
 
-    expect(compileMemberBook).toHaveBeenCalledWith({ format: 'epub' });
+    expect(compileMemberBook).toHaveBeenCalledWith(
+      { format: 'epub' },
+      expect.objectContaining({ onProgress: expect.any(Function) })
+    );
     const epubLink = container.querySelector('[data-testid="member-book-download-epub"]');
     expect(epubLink?.getAttribute('href')).toBe('/api/plugins/book-publishing/artifacts/tok_epub');
     expect(epubLink?.textContent).toContain('Download Kindle EPUB');
@@ -792,5 +798,59 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
     expect(authEl.querySelector('[data-testid="index-book-widget-link"]')?.getAttribute('href')).toBe(
       '/books'
     );
+  });
+
+  it('renders live stage progress, percentage, and progressbar while compiling', async () => {
+    let resolveCompile: ((res: ReturnType<typeof makeMockCompiledResponse>) => void) | null = null;
+    let emitProgress: ((p: { stage: string; percent: number; message: string }) => void) | undefined;
+    const compileMemberBook = vi.fn(
+      (
+        _input?: { format?: string; branchId?: string },
+        opts?: { onProgress?: (p: { stage: string; percent: number; message: string }) => void }
+      ) => {
+        emitProgress = opts?.onProgress;
+        return new Promise<ReturnType<typeof makeMockCompiledResponse>>((resolve) => {
+          resolveCompile = resolve;
+        });
+      }
+    );
+    const client = makeMockClient({ compileMemberBook });
+
+    const container = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider client={client}>
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+
+    const compileBtn = container.querySelector(
+      '[data-testid="member-book-compile-btn"]'
+    ) as HTMLButtonElement;
+    await act(async () => {
+      compileBtn.click();
+    });
+
+    const progressPanel = container.querySelector('[data-testid="member-book-progress"]');
+    expect(progressPanel).toBeTruthy();
+
+    await act(async () => {
+      emitProgress?.({
+        stage: 'rendering_interior',
+        percent: 62,
+        message: 'Rendering 120-page Portrait Print PDF interior…',
+      });
+    });
+
+    expect(progressPanel?.textContent).toContain('Rendering 120-page Portrait Print PDF interior…');
+    expect(progressPanel?.textContent).toContain('62%');
+    expect(container.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('62');
+
+    await act(async () => {
+      resolveCompile?.(makeMockCompiledResponse());
+    });
+
+    expect(container.querySelector('[data-testid="member-book-progress"]')).toBeNull();
+    expect(container.querySelector('[data-testid="member-book-download-interior"]')).toBeTruthy();
   });
 });

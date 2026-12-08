@@ -777,7 +777,7 @@ describe('Cloudflare Worker multi-isolate D1 + R2 persistence (Book Publishing, 
     expect(((await compileRes.json()) as { renderer: string }).renderer).toBe('cloudflare-browser-binding');
     expect(browserCalls).toHaveLength(2);
     expect(browserCalls[0]?.action).toBe('pdf');
-    expect(browserCalls[0]?.payload['gotoOptions']).toEqual({ waitUntil: 'load' });
+    expect(browserCalls[0]?.payload['gotoOptions']).toEqual({ waitUntil: 'load', timeout: 60000 });
     expect(browserCalls[0]?.payload['pdfOptions']).toMatchObject({
       preferCSSPageSize: true,
       printBackground: true,

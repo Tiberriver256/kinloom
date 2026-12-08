@@ -1354,10 +1354,22 @@ function trimTrailingSlashes(value: string): string {
   return end === value.length ? value : value.slice(0, end);
 }
 
+const TRANSIENT_BROWSER_HTTP_STATUSES = new Set([429, 502, 503, 504]);
+
+function isTransientBrowserStatus(status: number): boolean {
+  return TRANSIENT_BROWSER_HTTP_STATUSES.has(status);
+}
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
 function buildCloudflareBrowserPdfPayload(html: string, widthIn: number, heightIn: number) {
   return {
     html,
-    gotoOptions: { waitUntil: 'load' },
+    gotoOptions: { waitUntil: 'load', timeout: 60000 },
     pdfOptions: {
       preferCSSPageSize: true,
       printBackground: true,
@@ -1380,21 +1392,32 @@ export function createCloudflareBrowserPdfRenderer(
 
   async function renderHtmlToPdf(html: string, widthIn: number, heightIn: number): Promise<Uint8Array> {
     const endpoint = `${baseUrl}/accounts/${encodeURIComponent(options.accountId)}/browser-rendering/pdf`;
-    const res = await fetchImpl(endpoint, {
-      method: 'POST',
-      headers: {
-        authorization: `Bearer ${options.apiToken}`,
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify(buildCloudflareBrowserPdfPayload(html, widthIn, heightIn)),
-    });
-    if (!res.ok) {
-      const detail = await res.text().catch(() => '');
-      throw new Error(
-        `Cloudflare Browser Rendering PDF request failed (${res.status}): ${detail.slice(0, 240)}`
-      );
+    const payloadJson = JSON.stringify(buildCloudflareBrowserPdfPayload(html, widthIn, heightIn));
+    let lastStatus = 0;
+    let lastDetail = '';
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const res = await fetchImpl(endpoint, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${options.apiToken}`,
+          'content-type': 'application/json',
+        },
+        body: payloadJson,
+      });
+      if (res.ok) {
+        return new Uint8Array(await res.arrayBuffer());
+      }
+      lastStatus = res.status;
+      lastDetail = await res.text().catch(() => '');
+      if (attempt === 0 && isTransientBrowserStatus(res.status)) {
+        await sleepMs(1200);
+        continue;
+      }
+      break;
     }
-    return new Uint8Array(await res.arrayBuffer());
+    throw new Error(
+      `Cloudflare Browser Rendering PDF request failed (${lastStatus}): ${lastDetail.slice(0, 240)}`
+    );
   }
 
   return {
@@ -1428,23 +1451,40 @@ export function createCloudflareBrowserBindingPdfRenderer(
       );
     }
 
-    let res: Response;
-    try {
-      res = await options.binding.quickAction(
-        'pdf',
-        buildCloudflareBrowserPdfPayload(html, widthIn, heightIn)
-      );
-    } catch (err) {
-      const detail = err instanceof Error ? err.message : String(err);
+    const payload = buildCloudflareBrowserPdfPayload(html, widthIn, heightIn);
+    let res: Response | null = null;
+    let lastStatus = 0;
+    let lastDetail = '';
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        res = await options.binding.quickAction('pdf', payload);
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : String(err);
+        if (attempt === 0 && /429|rate|timeout|temporar|busy/i.test(detail)) {
+          await sleepMs(1200);
+          continue;
+        }
+        throw new Error(
+          `Cloudflare Browser Binding env.BROWSER.quickAction('pdf', ...) threw an error (requires compatibility_date >= "${CLOUDFLARE_BROWSER_QUICK_ACTION_MIN_COMPATIBILITY_DATE}"): ${detail.slice(0, 240)}`
+        );
+      }
+      if (res.ok) {
+        break;
+      }
+      lastStatus = res.status;
+      lastDetail = await res.text().catch(() => '');
+      if (attempt === 0 && isTransientBrowserStatus(res.status)) {
+        res = null;
+        await sleepMs(1200);
+        continue;
+      }
       throw new Error(
-        `Cloudflare Browser Binding env.BROWSER.quickAction('pdf', ...) threw an error (requires compatibility_date >= "${CLOUDFLARE_BROWSER_QUICK_ACTION_MIN_COMPATIBILITY_DATE}"): ${detail.slice(0, 240)}`
+        `Cloudflare Browser Binding env.BROWSER.quickAction('pdf', ...) failed (${lastStatus}; requires compatibility_date >= "${CLOUDFLARE_BROWSER_QUICK_ACTION_MIN_COMPATIBILITY_DATE}"): ${lastDetail.slice(0, 240)}`
       );
     }
-
-    if (!res.ok) {
-      const detail = await res.text().catch(() => '');
+    if (!res) {
       throw new Error(
-        `Cloudflare Browser Binding env.BROWSER.quickAction('pdf', ...) failed (${res.status}; requires compatibility_date >= "${CLOUDFLARE_BROWSER_QUICK_ACTION_MIN_COMPATIBILITY_DATE}"): ${detail.slice(0, 240)}`
+        `Cloudflare Browser Binding env.BROWSER.quickAction('pdf', ...) failed (${lastStatus}): ${lastDetail.slice(0, 240)}`
       );
     }
 

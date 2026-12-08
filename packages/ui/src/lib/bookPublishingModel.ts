@@ -625,6 +625,22 @@ export interface UiBookMemberStatusResponse {
   readonly cached_renders_by_format?: Partial<Record<UiBookDownloadFormat, UiBookCachedRender>>;
 }
 
+export type UiBookCompileProgressStage =
+  | 'checking_cache'
+  | 'preparing_media'
+  | 'typesetting'
+  | 'rendering_interior'
+  | 'rendering_cover'
+  | 'saving';
+
+export interface UiBookCompileProgress {
+  readonly stage: UiBookCompileProgressStage;
+  readonly percent: number;
+  readonly message: string;
+  readonly completed?: number;
+  readonly total?: number;
+}
+
 export interface UiBookMemberCompileInput {
   readonly title?: string;
   readonly branchId?: string;
