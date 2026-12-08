@@ -11,6 +11,7 @@ import {
   FAMILYSEARCH_ENDPOINTS,
   FAMILYSEARCH_LIVING_BIRTH_WINDOW_YEARS,
   FAMILYSEARCH_LIVING_WARNING,
+  FAMILYSEARCH_MAX_DOWNLOAD_BATCH_SIZE,
   FAMILYSEARCH_RECORD_PRIVACY_EVENT_YEAR,
   FAMILYSEARCH_RECORD_PRIVACY_WARNING,
   FAMILYSEARCH_RECORD_TYPES,
@@ -661,6 +662,132 @@ function invalidDownloadTargetError(raw: string): FamilySearchError {
     `Invalid FamilySearch download target '${raw}'. Expected a DGS frame locator (for example, dgs:005157315.742, dgs:005157315:742, or dgs:005157315 --image 742), a record image or memory ARK (for example, ark:/61903/3:1:... or 3:1:...), a DAS APID (TH-...), a memory ID, or a FamilySearch URL.`,
     { exitCode: 2 }
   );
+}
+
+const MAX_DOWNLOAD_IMAGE_INDEX = 100_000;
+const SINGLE_IMAGE_TOKEN_RE = /^(\d+)$/;
+const RANGE_IMAGE_TOKEN_RE = /^(\d+)\s*(?:-|\.\.)\s*(\d+)$/;
+
+function parsePositiveImageIndex(raw: string, rawSpec: string): number {
+  const value = Number.parseInt(raw, 10);
+  if (!Number.isSafeInteger(value) || value < 1 || value > MAX_DOWNLOAD_IMAGE_INDEX) {
+    throw new FamilySearchError(
+      'INVALID_ARGUMENT',
+      `Invalid '--images' value '${rawSpec}'. Frame numbers must be integers between 1 and ${MAX_DOWNLOAD_IMAGE_INDEX}.`,
+      { exitCode: 2 }
+    );
+  }
+  return value;
+}
+
+export function parseDownloadImageSpec(
+  rawSpec: string,
+  maxTargets: number = FAMILYSEARCH_MAX_DOWNLOAD_BATCH_SIZE
+): readonly number[] {
+  const trimmed = rawSpec.trim();
+  if (!trimmed) {
+    throw new FamilySearchError(
+      'INVALID_ARGUMENT',
+      `Invalid '--images' value '${rawSpec}'. Expected comma-separated 1-based integers and/or inclusive ranges (for example, 10,12,15-18 or 10..15).`,
+      { exitCode: 2 }
+    );
+  }
+
+  const seen = new Set<number>();
+  const ordered: number[] = [];
+  const addFrame = (frame: number): void => {
+    if (seen.has(frame)) {
+      return;
+    }
+    if (ordered.length >= maxTargets) {
+      throw new FamilySearchError(
+        'INVALID_ARGUMENT',
+        `Too many frames in '--images' ('${rawSpec}'). Maximum download batch size is ${maxTargets}.`,
+        { exitCode: 2 }
+      );
+    }
+    seen.add(frame);
+    ordered.push(frame);
+  };
+
+  for (const rawToken of trimmed.split(',')) {
+    const token = rawToken.trim();
+    if (!token) {
+      throw new FamilySearchError(
+        'INVALID_ARGUMENT',
+        `Invalid '--images' value '${rawSpec}'. Empty entry found; expected 1-based integers or inclusive ranges (for example, 10,12,15-18).`,
+        { exitCode: 2 }
+      );
+    }
+    const singleMatch = SINGLE_IMAGE_TOKEN_RE.exec(token);
+    if (singleMatch?.[1]) {
+      addFrame(parsePositiveImageIndex(singleMatch[1], rawSpec));
+      continue;
+    }
+    const rangeMatch = RANGE_IMAGE_TOKEN_RE.exec(token);
+    if (rangeMatch?.[1] && rangeMatch[2]) {
+      const start = parsePositiveImageIndex(rangeMatch[1], rawSpec);
+      const end = parsePositiveImageIndex(rangeMatch[2], rawSpec);
+      if (start > end) {
+        throw new FamilySearchError(
+          'INVALID_ARGUMENT',
+          `Invalid '--images' range '${token}' in '${rawSpec}'. Range start (${start}) must be <= end (${end}).`,
+          { exitCode: 2 }
+        );
+      }
+      if (end - start + 1 > maxTargets) {
+        throw new FamilySearchError(
+          'INVALID_ARGUMENT',
+          `Range '${token}' in '--images' requests ${end - start + 1} frames, exceeding the maximum download batch size of ${maxTargets}.`,
+          { exitCode: 2 }
+        );
+      }
+      for (let frame = start; frame <= end; frame += 1) {
+        addFrame(frame);
+      }
+      continue;
+    }
+    throw new FamilySearchError(
+      'INVALID_ARGUMENT',
+      `Invalid '--images' entry '${token}' in '${rawSpec}'. Expected 1-based integers and/or inclusive ranges (for example, 10,12,15-18 or 10..15).`,
+      { exitCode: 2 }
+    );
+  }
+
+  return ordered;
+}
+
+export function resolveDownloadTargetsWithImages(
+  rawTarget: string,
+  rawSpec: string,
+  maxTargets: number = FAMILYSEARCH_MAX_DOWNLOAD_BATCH_SIZE
+): readonly { readonly target: string; readonly parsed: ParsedMemoryDownloadTarget }[] {
+  const trimmed = rawTarget.trim();
+  const bareDgsMatch = BARE_DGS_PREFIX_RE.exec(trimmed);
+  const bareDgsDigits = bareDgsMatch?.[1] ?? bareDgsMatch?.[2];
+  if (!bareDgsDigits) {
+    if (DAS_FRAME_LOCATOR_RE.test(trimmed)) {
+      throw new FamilySearchError(
+        'INVALID_ARGUMENT',
+        `Cannot combine '--images' with target '${rawTarget}' because it already specifies a film frame. Pass a bare DGS target such as '--dgs 009999999 --images 10,12,15-18'.`,
+        { exitCode: 2 }
+      );
+    }
+    if (/^dgs:/i.test(trimmed)) {
+      throw invalidDownloadTargetError(rawTarget);
+    }
+    throw new FamilySearchError(
+      'INVALID_ARGUMENT',
+      `Option '--images' is only supported for bare DGS targets (for example, '--dgs 009999999 --images 10,12,15-18' or 'dgs:009999999 --images 10..15').`,
+      { exitCode: 2 }
+    );
+  }
+  const normalizedDgs = normalizeDgsNumber(bareDgsDigits);
+  const frames = parseDownloadImageSpec(rawSpec, maxTargets);
+  return frames.map((frame) => {
+    const resolvedTarget = `dgs:${normalizedDgs}:${frame}`;
+    return { target: resolvedTarget, parsed: parseMemoryDownloadTarget(resolvedTarget) };
+  });
 }
 
 export function resolveDownloadTargetWithImage(
@@ -2156,6 +2283,89 @@ function extractLowercaseFileExtension(filePath: string): string {
 export interface FsDownloadExtensionCheck {
   readonly extension_mismatch: boolean;
   readonly suggested_extension: string | null;
+}
+
+function sanitizeDownloadFilenameToken(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .replace(/[^A-Za-z0-9._-]+/g, '-')
+    .replace(/\.{2,}/g, '.')
+    .replace(/^[.-]+|[.-]+$/g, '');
+  return cleaned.length > 0 ? cleaned.slice(0, 120) : 'item';
+}
+
+export function inferDownloadExtension(contentType: string): string {
+  const normalizedMime = (contentType.split(';')[0] ?? '').trim().toLowerCase();
+  const spec = Object.hasOwn(DOWNLOAD_MIME_EXTENSIONS, normalizedMime)
+    ? DOWNLOAD_MIME_EXTENSIONS[normalizedMime]
+    : undefined;
+  return spec?.canonical ?? '.bin';
+}
+
+export function buildDownloadOutputFilename(options: {
+  readonly parsedTarget: ParsedMemoryDownloadTarget;
+  readonly resolvedIdentity: DasFrameIdentity;
+  readonly ark: string | null;
+  readonly contentType: string;
+  readonly urlHash?: string | undefined;
+  readonly usedNames?: Set<string> | undefined;
+}): string {
+  const ext = inferDownloadExtension(options.contentType);
+  let stem: string;
+  const target = options.parsedTarget;
+  switch (target.kind) {
+    case 'das_frame_locator': {
+      const dgs = options.resolvedIdentity.dgs_number ?? target.dgsNumber;
+      const imageNum =
+        options.resolvedIdentity.image_number ??
+        extractDasFrameIdentityFromName(target.frameName).image_number;
+      stem =
+        imageNum !== null
+          ? `dgs-${dgs}-img-${String(imageNum).padStart(4, '0')}`
+          : `dgs-${dgs}-${sanitizeDownloadFilenameToken(target.frameName)}`;
+      break;
+    }
+    case 'record_image_ark':
+    case 'memory_ark': {
+      const rawArk = options.ark ?? target.ark;
+      const arkId = rawArk.replace(/^ark:\/61903\//i, '');
+      stem = `ark-${sanitizeDownloadFilenameToken(arkId)}`;
+      break;
+    }
+    case 'memory_id': {
+      stem = `memory-${sanitizeDownloadFilenameToken(target.memoryId)}`;
+      break;
+    }
+    case 'das_apid': {
+      if (options.resolvedIdentity.dgs_number && options.resolvedIdentity.image_number !== null) {
+        stem = `dgs-${options.resolvedIdentity.dgs_number}-img-${String(options.resolvedIdentity.image_number).padStart(4, '0')}`;
+      } else {
+        stem = `apid-${sanitizeDownloadFilenameToken(target.apid)}`;
+      }
+      break;
+    }
+    case 'artifact_url': {
+      stem = `artifact-${sanitizeDownloadFilenameToken(options.urlHash ?? target.url)}`;
+      break;
+    }
+    default: {
+      const _exhaustive: never = target;
+      return _exhaustive;
+    }
+  }
+
+  const used = options.usedNames;
+  let candidate = `${stem}${ext}`;
+  if (!used) {
+    return candidate;
+  }
+  let suffix = 2;
+  while (used.has(candidate.toLowerCase())) {
+    candidate = `${stem}-${suffix}${ext}`;
+    suffix += 1;
+  }
+  used.add(candidate.toLowerCase());
+  return candidate;
 }
 
 export function checkDownloadExtensionMismatch(

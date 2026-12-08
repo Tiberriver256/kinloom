@@ -76,6 +76,9 @@ export const FAMILYSEARCH_LIVING_WARNING =
   'Living person record detected. Never publish living people details (exact birth dates, portraits, addresses, or pronunciations) in public Kinloom archives or public repositories.';
 
 export const FAMILYSEARCH_MAX_BATCH_SIZE = 50;
+export const FAMILYSEARCH_MAX_DOWNLOAD_BATCH_SIZE = 25;
+export const FAMILYSEARCH_DEFAULT_DOWNLOAD_CONCURRENCY = 2;
+export const FAMILYSEARCH_MAX_DOWNLOAD_CONCURRENCY = 4;
 export const FAMILYSEARCH_RECORD_PRIVACY_EVENT_YEAR = 1945;
 export const FAMILYSEARCH_LIVING_BIRTH_WINDOW_YEARS = 105;
 
@@ -364,6 +367,25 @@ export interface FsDownloadResult {
   readonly image_number: number | null;
   readonly viewer_url: string | null;
   readonly transport: FamilySearchAuthMode;
+}
+
+export type FsDownloadBatchItem =
+  | { readonly target: string; readonly ok: true; readonly result: FsDownloadResult }
+  | {
+      readonly target: string;
+      readonly ok: false;
+      readonly error_code: FamilySearchErrorCode | 'UNKNOWN_ERROR';
+      readonly message: string;
+    };
+
+export interface FsDownloadBatchResult {
+  readonly ok: boolean;
+  readonly batch: true;
+  readonly out_dir: string;
+  readonly requested: number;
+  readonly succeeded: number;
+  readonly failed: number;
+  readonly results: readonly FsDownloadBatchItem[];
 }
 
 export interface FsSearchParams {

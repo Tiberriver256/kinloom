@@ -39,6 +39,7 @@ import {
 } from './browserTransport.js';
 import {
   assertValidRecordsSearchParams,
+  buildDownloadOutputFilename,
   buildFilmFrameViewerUrl,
   buildFilmViewerUrl,
   checkDownloadExtensionMismatch,
@@ -48,12 +49,15 @@ import {
   normalizeCatalogFilmNumber,
   normalizeSearchDgs,
   normalizeSearchEventType,
+  type ParsedMemoryDownloadTarget,
   parseArkOrUrl,
   parseCatalogIdTarget,
   parseFilmTarget,
+  parseMemoryDownloadTarget,
   parseRecordTarget,
   parseYearOrRange,
   resolveDownloadFrameIdentity,
+  resolveDownloadTargetsWithImages,
   resolveDownloadTargetWithImage,
   validateCollectionId,
   validatePid,
@@ -75,9 +79,12 @@ import {
   resolveSessionPath,
 } from './session.js';
 import {
+  FAMILYSEARCH_DEFAULT_DOWNLOAD_CONCURRENCY,
   FAMILYSEARCH_ENDPOINTS,
   FAMILYSEARCH_LIVING_WARNING,
   FAMILYSEARCH_MAX_BATCH_SIZE,
+  FAMILYSEARCH_MAX_DOWNLOAD_BATCH_SIZE,
+  FAMILYSEARCH_MAX_DOWNLOAD_CONCURRENCY,
   type FamilySearchAuthMode,
   FamilySearchError,
   type FamilySearchErrorCode,
@@ -93,6 +100,8 @@ import {
   type FsDossierResult,
   type FsDossierSection,
   type FsDossierWarning,
+  type FsDownloadBatchItem,
+  type FsDownloadBatchResult,
   type FsDownloadResult,
   type FsFilmResult,
   type FsMemoriesBatchItem,
@@ -374,7 +383,7 @@ const DOWNLOAD_OPTIONS: readonly OptionSpec[] = [
     kind: 'string',
     flags: ['--out', '-o'],
     metavar: 'PATH',
-    help: 'Destination file path for the downloaded memory artifact or historical record scan (--output is an alias).',
+    help: 'Destination file path for a single downloaded artifact or scan (--output is an alias; use --out-dir for multi-target batches).',
   },
   {
     key: 'output',
@@ -384,34 +393,41 @@ const DOWNLOAD_OPTIONS: readonly OptionSpec[] = [
     help: 'Alias for --out.',
   },
   {
+    key: 'outDir',
+    kind: 'string',
+    flags: ['--out-dir'],
+    metavar: 'DIR',
+    help: 'Destination directory for downloaded files (created recursively if needed; required for multi-target batches and supported for single-target downloads with deterministic filenames).',
+  },
+  {
     key: 'offset',
     kind: 'integer',
     flags: ['--offset'],
     min: -50,
     max: 50,
     metavar: 'N',
-    help: 'Adjacent film frame offset for 3:1 image ARKs (for example, 1 for facing/next page, -1 for previous page; range -50..50).',
+    help: 'Adjacent film frame offset for a single 3:1 image ARK (for example, 1 for facing/next page, -1 for previous page; range -50..50).',
   },
   {
     key: 'ark',
     kind: 'string',
     flags: ['--ark'],
     metavar: 'ARK_OR_URL',
-    help: 'Record image or memory ARK alias for positional <ark-or-url> (for example, ark:/61903/3:1:..., bare 3:1:..., ark:/61903/3:2:..., or a FamilySearch ARK URL; supports --offset for 3:1 image ARKs; cannot be combined with --dgs, --memory, --image, or a positional target).',
+    help: 'Record image or memory ARK alias for positional <ark-or-url> (for example, ark:/61903/3:1:..., bare 3:1:..., ark:/61903/3:2:..., or a FamilySearch ARK URL; supports --offset for 3:1 image ARKs; cannot be combined with --dgs, --memory, --image, --images, or positional targets).',
   },
   {
     key: 'memory',
     kind: 'string',
     flags: ['--memory'],
     metavar: 'ID_OR_URL',
-    help: 'Memory target alias for positional <memory-id>, memory:<ID>, memory ARK (ark:/61903/3:2:*), or memory URL (cannot be combined with --ark, --dgs, --image, --offset, or a positional target).',
+    help: 'Memory target alias for positional <memory-id>, memory:<ID>, memory ARK (ark:/61903/3:2:*), or memory URL (cannot be combined with --ark, --dgs, --image, --images, --offset, or positional targets).',
   },
   {
     key: 'dgs',
     kind: 'string',
     flags: ['--dgs'],
     metavar: 'DGS',
-    help: 'Digital film (DGS) target alias for dgs:<DGS> (pair with --image <N>, e.g., download --dgs 001122334 --image 5 --out page.jpg; normalizes leading zeros and compound waypoint-qualified strings identically to dgs:<DGS>).',
+    help: 'Digital film (DGS) target alias for dgs:<DGS> (pair with --image <N> for one frame or --images <SPEC> for a batch up to 25 frames, e.g., download --dgs 009999999 --images 10,12,15-18 --out-dir ./frames).',
   },
   {
     key: 'image',
@@ -422,6 +438,24 @@ const DOWNLOAD_OPTIONS: readonly OptionSpec[] = [
     metavar: 'N',
     help: '1-based frame index for a bare dgs:<DGS> or --dgs <DGS> target (for example, download --dgs 001122334 --image 5 --out page.jpg).',
   },
+  {
+    key: 'images',
+    kind: 'string',
+    flags: ['--images'],
+    metavar: 'SPEC',
+    help: `Comma-separated 1-based frame numbers and/or inclusive ranges for a bare dgs:<DGS> or --dgs <DGS> target (for example, 10,12,15-18 or 10..15; max ${FAMILYSEARCH_MAX_DOWNLOAD_BATCH_SIZE} frames per batch).`,
+  },
+  {
+    key: 'concurrency',
+    kind: 'integer',
+    flags: ['--concurrency'],
+    min: 1,
+    max: FAMILYSEARCH_MAX_DOWNLOAD_CONCURRENCY,
+    default: FAMILYSEARCH_DEFAULT_DOWNLOAD_CONCURRENCY,
+    metavar: 'N',
+    help: `Maximum concurrent downloads in multi-target batch mode (1..${FAMILYSEARCH_MAX_DOWNLOAD_CONCURRENCY}, default: ${FAMILYSEARCH_DEFAULT_DOWNLOAD_CONCURRENCY}).`,
+  },
+  CONTINUE_ON_ERROR_OPTION,
   MODE_OPTION,
   CDP_URL_OPTION,
   JSON_OPTION,
@@ -814,8 +848,8 @@ const DOWNLOAD_SPEC: CommandParseSpec = {
   options: DOWNLOAD_OPTIONS,
   allowPositionals: true,
   minPositionals: 0,
-  maxPositionals: 1,
-  positionalLabel: 'memory ID or URL',
+  commaSplitFlags: ['--images'],
+  positionalLabel: 'memory ID, ARK, DGS frame locator, or URL',
 };
 const FILM_SPEC: CommandParseSpec = {
   options: FILM_OPTIONS,
@@ -936,6 +970,14 @@ const OPTION_SYNONYM_MAP: Readonly<Record<string, readonly string[]>> = {
   file: ['--out'],
   'output-file': ['--out'],
   dest: ['--out'],
+  outdir: ['--out-dir'],
+  'output-dir': ['--out-dir'],
+  outputdir: ['--out-dir'],
+  dir: ['--out-dir'],
+  frames: ['--images'],
+  'image-range': ['--images'],
+  parallel: ['--concurrency'],
+  jobs: ['--concurrency'],
   format: ['--json'],
   cdp: ['--cdp-url'],
   'debug-url': ['--cdp-url'],
@@ -1191,7 +1233,7 @@ export function renderFamilySearchRootHelp(): string {
       {
         name: 'download',
         summary:
-          'Download a memory artifact (<ID>, --memory <ID_OR_URL>), historical record scan (3:1:* or --ark <ARK_OR_URL> with optional --offset), or DAS film frame (dgs:<DGS>.<FRAME>, dgs:<DGS>:<FRAME>, dgs:<DGS> --image <N>, --dgs <DGS> --image <N>, or TH-...).',
+          'Download one or up to 25 memory artifacts, historical record scans (3:1:*), or DAS film frames (positional targets or --dgs <DGS> --image <N> | --images <SPEC> into --out or --out-dir).',
       },
       {
         name: 'film',
@@ -1870,8 +1912,22 @@ const FATAL_BATCH_ERROR_CODES: ReadonlySet<FamilySearchErrorCode> = new Set<Fami
   'INVALID_ARGUMENT',
 ]);
 
+const FATAL_DOWNLOAD_BATCH_ERROR_CODES: ReadonlySet<FamilySearchErrorCode> = new Set<FamilySearchErrorCode>([
+  'INTERACTIVE_HUMAN_AUTH_REQUIRED',
+  'SESSION_EXPIRED',
+  'ANTI_BOT_CHALLENGE',
+  'BROWSER_UNAVAILABLE',
+  'UNSUPPORTED_HOST',
+  'INVALID_IDENTIFIER',
+  'INVALID_ARGUMENT',
+]);
+
 function isFatalBatchError(err: unknown): boolean {
   return err instanceof FamilySearchError && FATAL_BATCH_ERROR_CODES.has(err.errorCode);
+}
+
+function isFatalDownloadBatchError(err: unknown): boolean {
+  return err instanceof FamilySearchError && FATAL_DOWNLOAD_BATCH_ERROR_CODES.has(err.errorCode);
 }
 
 async function withTransportSession<T>(transport: FamilySearchTransport, fn: () => Promise<T>): Promise<T> {
@@ -2514,57 +2570,29 @@ export async function runMemoriesSubcommand(
   return { exitCode, bytesOut: emitStdout(ctx.io, lines.join('\n')) };
 }
 
-export async function runDownloadSubcommand(
-  argv: readonly string[],
-  ctx: RecordCommandContext,
-  overrides: FamilySearchOverrides | undefined,
-  trackSecret: (secret: string | undefined) => void
-): Promise<RecordCommandOutcome> {
-  const parsed = parseFamilySearchArgs(argv, DOWNLOAD_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage:
-            'kinloom familysearch download [<MEMORY_ID_OR_ARK_OR_FRAME_OR_URL> | --ark <ARK_OR_URL> | --memory <ID_OR_URL> | --dgs <DGS>] --out <PATH> [--image N] [--offset N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
-          summary:
-            'Download a memory artifact, viewable historical record scan (ark:/61903/3:1:*), or DAS film frame from an allowlisted FamilySearch host atomically.',
-          options: DOWNLOAD_OPTIONS,
-          notes: [
-            'Supported targets:',
-            '  Memory IDs (e.g. 123456789, memory:123456789, or --memory 123456789), /memories/memory/<ID> or /platform/memories/memories/<ID> URLs (positional or via --memory <URL>), memory ARKs (ark:/61903/3:2:*, bare 3:2:*, or --ark <ARK_OR_URL>), and allowlisted artifact URLs.',
-            '  Viewable historical record image ARKs (ark:/61903/3:1:*, bare 3:1:*, https://www.familysearch.org/ark:/61903/3:1:*, or --ark <ARK_OR_URL>), verified against FamilySearch accessControl rights; partner-restricted or non-downloadable scans fail cleanly with IMAGE_RESTRICTED or IMAGE_UNAVAILABLE.',
-            '  DAS film frame locators (dgs:<DGS>.<FRAME>, dgs:<DGS>:<FRAME>, bare dgs:<DGS> --image <N>, or --dgs <DGS> --image <N>, e.g. dgs:007621645.007621645_00143, dgs:7621645.143, dgs:7621645:143, dgs:005165796_002_M9SC-D2K:142, --dgs 005165796_002_M9SC-D2K --image 142, or dgs:007621645 --image 143) or DAS APIDs (TH-...) returned by `kinloom familysearch film`, verified against FamilySearch DAS node metadata and HTTP access controls.',
-            '  Pass --offset <±N> (for example, --offset 1 for a facing ledger page or --offset -1 for the preceding page) with a 3:1 image ARK to resolve and download an adjacent frame on the same film.',
-            '  JSON output (--json) includes resolved path (and output_path), bytes, sha256, content_type, source_url, ark, dgs_number, image_number, viewer_url (null for non-ARK memory downloads), extension_mismatch, suggested_extension, and optional warning (present when extension_mismatch is true, including when --out has no file extension for a known content_type). Note: the DGS field is named dgs_number (not dgs) and the 1-indexed frame field is image_number; both are always populated for --dgs <DGS> --image <N> and dgs:<DGS>:<N> downloads alongside viewer_url. For raw DGS/APID downloads, ark is null when FamilySearch /das/v2/ frame metadata omits a 3:1:* ARK.',
-          ],
-        })
-      ),
-    };
-  }
+interface ResolvedDownloadRequestTarget {
+  readonly rawTarget: string;
+  readonly target: string;
+  readonly parsed: ParsedMemoryDownloadTarget;
+}
 
-  const outFlag = getStringOption(parsed, 'out');
-  const outputAlias = getStringOption(parsed, 'output');
-  if (outFlag !== undefined && outputAlias !== undefined && outFlag !== outputAlias) {
-    throw new FamilySearchError(
-      'INVALID_ARGUMENT',
-      `Conflicting output paths: '--out' ('${outFlag}') and '--output' ('${outputAlias}') must match when both are provided.`,
-      { exitCode: 2 }
-    );
-  }
-  const outRaw = outFlag ?? outputAlias;
-  if (outRaw === undefined) {
-    throw new CliValidationError("Missing required option '--out'.");
-  }
+type DownloadDestination =
+  | { readonly kind: 'file'; readonly outputPath: string }
+  | { readonly kind: 'dir'; readonly outDirPath: string };
+
+function resolveDownloadRequestTargets(parsed: ParsedCommandArgs): {
+  readonly targets: readonly ResolvedDownloadRequestTarget[];
+  readonly offset: number | undefined;
+} {
   const arkRaw = getStringOption(parsed, 'ark');
   const arkFlag = arkRaw?.trim() || undefined;
   const dgsRaw = getStringOption(parsed, 'dgs');
   const dgsFlag = dgsRaw?.trim() || undefined;
   const memoryRaw = getStringOption(parsed, 'memory');
   const memoryFlag = memoryRaw?.trim() || undefined;
-  const positionalTarget = parsed.positionals[0]?.trim() || undefined;
+  const positionalFirst = parsed.positionals[0]?.trim() || undefined;
+  const hasPositionals = parsed.positionals.length > 0;
+
   if (arkRaw !== undefined && dgsRaw !== undefined) {
     throw new FamilySearchError(
       'INVALID_ARGUMENT',
@@ -2579,10 +2607,10 @@ export async function runDownloadSubcommand(
       { exitCode: 2 }
     );
   }
-  if (arkRaw !== undefined && positionalTarget !== undefined) {
+  if (arkRaw !== undefined && hasPositionals) {
     throw new FamilySearchError(
       'INVALID_ARGUMENT',
-      `Cannot combine '--ark' ('${arkRaw}') with positional download target '${positionalTarget}'. Pass either '--ark <ARK_OR_URL>' or a single positional target.`,
+      `Cannot combine '--ark' ('${arkRaw}') with positional download target '${positionalFirst ?? ''}'. Pass either '--ark <ARK_OR_URL>' or positional targets.`,
       { exitCode: 2 }
     );
   }
@@ -2593,17 +2621,17 @@ export async function runDownloadSubcommand(
       { exitCode: 2 }
     );
   }
-  if (memoryRaw !== undefined && positionalTarget !== undefined) {
+  if (memoryRaw !== undefined && hasPositionals) {
     throw new FamilySearchError(
       'INVALID_ARGUMENT',
-      `Cannot combine '--memory' ('${memoryRaw}') with positional download target '${positionalTarget}'. Pass either '--memory <ID_OR_URL>' or a single positional target.`,
+      `Cannot combine '--memory' ('${memoryRaw}') with positional download target '${positionalFirst ?? ''}'. Pass either '--memory <ID_OR_URL>' or positional targets.`,
       { exitCode: 2 }
     );
   }
-  if (dgsRaw !== undefined && positionalTarget !== undefined) {
+  if (dgsRaw !== undefined && hasPositionals) {
     throw new FamilySearchError(
       'INVALID_ARGUMENT',
-      `Cannot combine '--dgs' ('${dgsRaw}') with positional download target '${positionalTarget}'. Pass either '--dgs <DGS> --image <N>' or a single positional target.`,
+      `Cannot combine '--dgs' ('${dgsRaw}') with positional download target '${positionalFirst ?? ''}'. Pass either '--dgs <DGS> --image <N>' or positional targets.`,
       { exitCode: 2 }
     );
   }
@@ -2624,85 +2652,250 @@ export async function runDownloadSubcommand(
   if (dgsRaw !== undefined && !dgsFlag) {
     throw new FamilySearchError(
       'INVALID_ARGUMENT',
-      `Invalid '--dgs' value '${dgsRaw}'. Expected a DGS film number (for example, 007621645 or 005165796_002_M9SC-D2K).`,
+      `Invalid '--dgs' value '${dgsRaw}'. Expected a DGS film number (for example, 009999999 or 005165796_002_M9SC-D2K).`,
       { exitCode: 2 }
     );
   }
-  const rawTarget =
-    arkFlag !== undefined
-      ? arkFlag
-      : memoryFlag !== undefined
-        ? memoryFlag
-        : dgsFlag !== undefined
-          ? /^dgs:/i.test(dgsFlag)
-            ? dgsFlag
-            : `dgs:${dgsFlag}`
-          : positionalTarget;
-  if (!rawTarget) {
-    throw new CliValidationError(
-      'Missing required memory ID, ARK, URL, --ark <ARK_OR_URL>, --memory <ID_OR_URL>, or --dgs <DGS> target (expected 1 target, got 0).'
-    );
-  }
+
   const image = getNumberOption(parsed, 'image');
-  const { target, parsed: parsedTarget } = resolveDownloadTargetWithImage(rawTarget, image);
-  if (
-    arkFlag !== undefined &&
-    parsedTarget.kind !== 'record_image_ark' &&
-    parsedTarget.kind !== 'memory_ark' &&
-    parsedTarget.kind !== 'artifact_url'
-  ) {
-    throw new FamilySearchError(
-      'INVALID_ARGUMENT',
-      `Option '--ark' expects a FamilySearch ARK (for example, ark:/61903/3:1:..., bare 3:1:..., ark:/61903/3:2:...) or FamilySearch URL, not '${arkFlag}'. Pass memory IDs with '--memory' or DGS locators with '--dgs'.`,
-      { exitCode: 2 }
-    );
-  }
-  if (
-    memoryFlag !== undefined &&
-    parsedTarget.kind !== 'memory_id' &&
-    parsedTarget.kind !== 'memory_ark' &&
-    parsedTarget.kind !== 'artifact_url'
-  ) {
-    throw new FamilySearchError(
-      'INVALID_ARGUMENT',
-      `Option '--memory' expects a memory ID, memory ARK (ark:/61903/3:2:*), or memory URL, not '${memoryFlag}'. Pass record image ARKs, DAS APIDs, or DGS locators positionally or with '--dgs'.`,
-      { exitCode: 2 }
-    );
-  }
+  const imagesRaw = getStringOption(parsed, 'images');
   const offset = getNumberOption(parsed, 'offset');
-  if (offset !== undefined && offset !== 0 && parsedTarget.kind !== 'record_image_ark') {
+
+  if (image !== undefined && imagesRaw !== undefined) {
     throw new FamilySearchError(
       'INVALID_ARGUMENT',
-      `Option '--offset' is only supported for historical record image ARKs (ark:/61903/3:1:*).`,
+      `Cannot combine '--image' with '--images'. Pass '--image <N>' for a single frame or '--images <SPEC>' (for example, 10,12,15-18) for multiple frames.`,
       { exitCode: 2 }
     );
   }
+
+  let targets: readonly ResolvedDownloadRequestTarget[];
+
+  if (imagesRaw !== undefined) {
+    if (arkFlag !== undefined || memoryFlag !== undefined || parsed.positionals.length > 1) {
+      throw new FamilySearchError(
+        'INVALID_ARGUMENT',
+        `Option '--images' is only supported for a single bare DGS target (for example, '--dgs 009999999 --images 10,12,15-18' or 'dgs:009999999 --images 10..15').`,
+        { exitCode: 2 }
+      );
+    }
+    const baseDgsTarget =
+      dgsFlag !== undefined ? (/^dgs:/i.test(dgsFlag) ? dgsFlag : `dgs:${dgsFlag}`) : positionalFirst;
+    if (!baseDgsTarget) {
+      throw new FamilySearchError(
+        'INVALID_ARGUMENT',
+        `Option '--images' requires a bare DGS target (for example, '--dgs 009999999 --images 10,12,15-18').`,
+        { exitCode: 2 }
+      );
+    }
+    const expanded = resolveDownloadTargetsWithImages(
+      baseDgsTarget,
+      imagesRaw,
+      FAMILYSEARCH_MAX_DOWNLOAD_BATCH_SIZE
+    );
+    targets = expanded.map((item) => ({
+      rawTarget: item.target,
+      target: item.target,
+      parsed: item.parsed,
+    }));
+  } else if (parsed.positionals.length > 1) {
+    if (image !== undefined) {
+      throw new FamilySearchError(
+        'INVALID_ARGUMENT',
+        `Option '--image' is only supported for a single bare DGS target (for example, 'dgs:009999999 --image 5').`,
+        { exitCode: 2 }
+      );
+    }
+    if (parsed.positionals.length > FAMILYSEARCH_MAX_DOWNLOAD_BATCH_SIZE) {
+      throw new FamilySearchError(
+        'INVALID_ARGUMENT',
+        `Too many download targets (${parsed.positionals.length}). Maximum download batch size is ${FAMILYSEARCH_MAX_DOWNLOAD_BATCH_SIZE}.`,
+        { exitCode: 2 }
+      );
+    }
+    targets = parsed.positionals.map((raw) => {
+      const trimmed = raw.trim();
+      return {
+        rawTarget: trimmed,
+        target: trimmed,
+        parsed: parseMemoryDownloadTarget(raw),
+      };
+    });
+  } else {
+    const rawTarget =
+      arkFlag !== undefined
+        ? arkFlag
+        : memoryFlag !== undefined
+          ? memoryFlag
+          : dgsFlag !== undefined
+            ? /^dgs:/i.test(dgsFlag)
+              ? dgsFlag
+              : `dgs:${dgsFlag}`
+            : positionalFirst;
+    if (!rawTarget) {
+      throw new CliValidationError(
+        'Missing required memory ID, ARK, URL, --ark <ARK_OR_URL>, --memory <ID_OR_URL>, or --dgs <DGS> target (expected at least 1 target, got 0).'
+      );
+    }
+    const resolved = resolveDownloadTargetWithImage(rawTarget, image);
+    if (
+      arkFlag !== undefined &&
+      resolved.parsed.kind !== 'record_image_ark' &&
+      resolved.parsed.kind !== 'memory_ark' &&
+      resolved.parsed.kind !== 'artifact_url'
+    ) {
+      throw new FamilySearchError(
+        'INVALID_ARGUMENT',
+        `Option '--ark' expects a FamilySearch ARK (for example, ark:/61903/3:1:..., bare 3:1:..., ark:/61903/3:2:...) or FamilySearch URL, not '${arkFlag}'. Pass memory IDs with '--memory' or DGS locators with '--dgs'.`,
+        { exitCode: 2 }
+      );
+    }
+    if (
+      memoryFlag !== undefined &&
+      resolved.parsed.kind !== 'memory_id' &&
+      resolved.parsed.kind !== 'memory_ark' &&
+      resolved.parsed.kind !== 'artifact_url'
+    ) {
+      throw new FamilySearchError(
+        'INVALID_ARGUMENT',
+        `Option '--memory' expects a memory ID, memory ARK (ark:/61903/3:2:*), or memory URL, not '${memoryFlag}'. Pass record image ARKs, DAS APIDs, or DGS locators positionally or with '--dgs'.`,
+        { exitCode: 2 }
+      );
+    }
+    targets = [{ rawTarget, target: resolved.target, parsed: resolved.parsed }];
+  }
+
+  if (offset !== undefined && offset !== 0) {
+    if (targets.length > 1) {
+      throw new FamilySearchError(
+        'INVALID_ARGUMENT',
+        `Option '--offset' is only supported for a single historical record image ARK (ark:/61903/3:1:*).`,
+        { exitCode: 2 }
+      );
+    }
+    if (targets[0]?.parsed.kind !== 'record_image_ark') {
+      throw new FamilySearchError(
+        'INVALID_ARGUMENT',
+        `Option '--offset' is only supported for historical record image ARKs (ark:/61903/3:1:*).`,
+        { exitCode: 2 }
+      );
+    }
+  }
+
+  return { targets, offset };
+}
+
+function resolveDownloadDestination(
+  parsed: ParsedCommandArgs,
+  targetCount: number,
+  ctx: RecordCommandContext
+): DownloadDestination {
+  const outFlag = getStringOption(parsed, 'out');
+  const outputAlias = getStringOption(parsed, 'output');
+  if (outFlag !== undefined && outputAlias !== undefined && outFlag !== outputAlias) {
+    throw new FamilySearchError(
+      'INVALID_ARGUMENT',
+      `Conflicting output paths: '--out' ('${outFlag}') and '--output' ('${outputAlias}') must match when both are provided.`,
+      { exitCode: 2 }
+    );
+  }
+  const outRaw = outFlag ?? outputAlias;
+  const outDirRaw = getStringOption(parsed, 'outDir');
+
+  if (outRaw !== undefined && outDirRaw !== undefined) {
+    throw new FamilySearchError(
+      'INVALID_ARGUMENT',
+      `Cannot combine '--out' with '--out-dir'. Pass '--out <PATH>' for a single file or '--out-dir <DIR>' for a directory destination.`,
+      { exitCode: 2 }
+    );
+  }
+  if (outDirRaw !== undefined && outDirRaw.trim().length === 0) {
+    throw new FamilySearchError(
+      'INVALID_ARGUMENT',
+      `Invalid '--out-dir' value '${outDirRaw}'. Directory path cannot be empty.`,
+      { exitCode: 2 }
+    );
+  }
+
+  if (targetCount > 1) {
+    if (outRaw !== undefined) {
+      throw new FamilySearchError(
+        'INVALID_ARGUMENT',
+        `Option '--out' cannot be used with multiple download targets (${targetCount}). Pass '--out-dir <DIR>' instead.`,
+        { exitCode: 2 }
+      );
+    }
+    if (outDirRaw === undefined) {
+      throw new FamilySearchError(
+        'INVALID_ARGUMENT',
+        `Missing required option '--out-dir <DIR>' for multi-target download (${targetCount} targets).`,
+        { exitCode: 2 }
+      );
+    }
+  } else if (outRaw === undefined && outDirRaw === undefined) {
+    throw new CliValidationError("Missing required option '--out' (or '--out-dir').");
+  }
+
+  if (outDirRaw !== undefined) {
+    const outDirPath = resolveUserPathFromContext(outDirRaw.trim(), ctx);
+    const existingStat = fs.statSync(outDirPath, { throwIfNoEntry: false });
+    if (existingStat && !existingStat.isDirectory()) {
+      throw new FamilySearchError(
+        'INVALID_ARGUMENT',
+        `Output directory '${outDirPath}' already exists and is not a directory.`,
+        { exitCode: 2 }
+      );
+    }
+    return { kind: 'dir', outDirPath };
+  }
+
+  return { kind: 'file', outputPath: resolveUserPathFromContext(outRaw as string, ctx) };
+}
+
+async function downloadAndWriteTarget(options: {
+  readonly transport: FamilySearchTransport;
+  readonly entry: ResolvedDownloadRequestTarget;
+  readonly destination: DownloadDestination;
+  readonly offset?: number | undefined;
+  readonly usedNames?: Set<string> | undefined;
+}): Promise<FsDownloadResult> {
+  const { transport, entry, destination, offset, usedNames } = options;
   const fallbackFrameIdentity =
-    parsedTarget.kind === 'das_frame_locator'
+    entry.parsed.kind === 'das_frame_locator'
       ? {
-          dgs_number: parsedTarget.dgsNumber,
-          image_number: extractDasFrameIdentityFromName(parsedTarget.frameName).image_number,
+          dgs_number: entry.parsed.dgsNumber,
+          image_number: extractDasFrameIdentityFromName(entry.parsed.frameName).image_number,
         }
       : undefined;
-  const outputPath = resolveUserPathFromContext(outRaw, ctx);
-  const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
-  const cdpUrl = getStringOption(parsed, 'cdpUrl');
-  const asJson = getBooleanOption(parsed, 'asJson');
-  const transport = resolveAuthenticatedTransport({
-    requestedMode: mode,
-    cdpUrl,
-    ctx,
-    overrides,
-    trackSecret,
-  });
 
-  const downloaded = await transport.downloadMemory(target, offset !== undefined ? { offset } : undefined);
+  const downloaded = await transport.downloadMemory(
+    entry.target,
+    offset !== undefined ? { offset } : undefined
+  );
   if (downloaded.bytes.length === 0) {
-    throw new FamilySearchError('IMAGE_UNAVAILABLE', `Download returned 0 bytes for '${rawTarget}'.`, {
+    throw new FamilySearchError('IMAGE_UNAVAILABLE', `Download returned 0 bytes for '${entry.rawTarget}'.`, {
       exitCode: 1,
       requiresInteractiveHuman: false,
     });
   }
+
+  const resolvedIdentity = resolveDownloadFrameIdentity(downloaded, fallbackFrameIdentity);
+  const outputPath =
+    destination.kind === 'file'
+      ? destination.outputPath
+      : path.join(
+          destination.outDirPath,
+          buildDownloadOutputFilename({
+            parsedTarget: entry.parsed,
+            resolvedIdentity,
+            ark: downloaded.ark,
+            contentType: downloaded.contentType,
+            urlHash:
+              entry.parsed.kind === 'artifact_url' ? sha256Hex(entry.parsed.url).slice(0, 12) : undefined,
+            usedNames,
+          })
+        );
+
   atomicWriteFileSync(outputPath, downloaded.bytes);
   const writtenStat = fs.statSync(outputPath, { throwIfNoEntry: false });
   if (!writtenStat?.isFile() || writtenStat.size !== downloaded.bytes.length) {
@@ -2712,6 +2905,7 @@ export async function runDownloadSubcommand(
       { exitCode: 1, requiresInteractiveHuman: false }
     );
   }
+
   const extensionCheck = checkDownloadExtensionMismatch(downloaded.contentType, outputPath);
   const actualExt = path.extname(outputPath).toLowerCase();
   const extensionWarning =
@@ -2721,7 +2915,6 @@ export async function runDownloadSubcommand(
         : `output path '${outputPath}' has no file extension for content type '${downloaded.contentType}' (suggested extension: ${extensionCheck.suggested_extension}; rename to '${outputPath}${extensionCheck.suggested_extension}' if needed).`
       : undefined;
   const webOrigin = FAMILYSEARCH_ENDPOINTS[transport.env].webOrigin;
-  const resolvedIdentity = resolveDownloadFrameIdentity(downloaded, fallbackFrameIdentity);
   const viewerUrl = downloaded.ark
     ? `${webOrigin}/${downloaded.ark}`
     : resolvedIdentity.dgs_number && resolvedIdentity.image_number !== null
@@ -2729,7 +2922,8 @@ export async function runDownloadSubcommand(
       : resolvedIdentity.dgs_number
         ? buildFilmViewerUrl(transport.env, resolvedIdentity.dgs_number)
         : null;
-  const result: FsDownloadResult = {
+
+  return {
     ok: true,
     source_url: downloaded.sourceUrl,
     path: outputPath,
@@ -2746,21 +2940,166 @@ export async function runDownloadSubcommand(
     viewer_url: viewerUrl,
     transport: transport.mode,
   };
+}
+
+export async function runDownloadSubcommand(
+  argv: readonly string[],
+  ctx: RecordCommandContext,
+  overrides: FamilySearchOverrides | undefined,
+  trackSecret: (secret: string | undefined) => void
+): Promise<RecordCommandOutcome> {
+  const parsed = parseFamilySearchArgs(argv, DOWNLOAD_SPEC);
+  if (parsed.helpRequested) {
+    return {
+      exitCode: 0,
+      bytesOut: emitStdout(
+        ctx.io,
+        formatCommandUsage({
+          usage:
+            'kinloom familysearch download [<TARGET...> | --ark <ARK_OR_URL> | --memory <ID_OR_URL> | --dgs <DGS>] (--out <PATH> | --out-dir <DIR>) [--image N | --images SPEC] [--offset N] [--concurrency 1-4] [--continue-on-error|--no-continue-on-error] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+          summary:
+            'Download one or up to 25 memory artifacts, viewable historical record scans (ark:/61903/3:1:*), or DAS film frames from allowlisted FamilySearch hosts atomically.',
+          options: DOWNLOAD_OPTIONS,
+          notes: [
+            'Supported targets:',
+            '  Memory IDs (e.g. 123456789, memory:123456789, or --memory 123456789), /memories/memory/<ID> or /platform/memories/memories/<ID> URLs (positional or via --memory <URL>), memory ARKs (ark:/61903/3:2:*, bare 3:2:*, or --ark <ARK_OR_URL>), and allowlisted artifact URLs.',
+            '  Viewable historical record image ARKs (ark:/61903/3:1:*, bare 3:1:*, https://www.familysearch.org/ark:/61903/3:1:*, or --ark <ARK_OR_URL>), verified against FamilySearch accessControl rights; partner-restricted or non-downloadable scans fail cleanly with IMAGE_RESTRICTED or IMAGE_UNAVAILABLE.',
+            '  DAS film frame locators (dgs:<DGS>.<FRAME>, dgs:<DGS>:<FRAME>, bare dgs:<DGS> --image <N>, --dgs <DGS> --image <N>, or --dgs <DGS> --images <SPEC>, e.g. --dgs 009999999 --images 10,12,15-18 --out-dir ./frames or --dgs 009999999 --images 10..15 --out-dir ./frames) or DAS APIDs (TH-...) returned by `kinloom familysearch film`.',
+            '  Pass --offset <±N> (for example, --offset 1 for a facing ledger page or --offset -1 for the preceding page) with a single 3:1 image ARK to resolve and download an adjacent frame on the same film.',
+            'Batch downloads (2..25 targets):',
+            '  Supply multiple positional targets or `--dgs <DGS> --images <SPEC>` with `--out-dir <DIR>` (created recursively if needed). Writes deterministic, collision-free filenames (`dgs-<DGS>-img-<NNNN>.<ext>`, `ark-<id>.<ext>`, `memory-<id>.<ext>`), shares one transport session with bounded concurrency (`--concurrency 1-4`, default 2), and aborts immediately on SESSION_EXPIRED, ANTI_BOT_CHALLENGE, or BROWSER_UNAVAILABLE.',
+            'JSON output shapes (--json):',
+            '  Single target (1 target, --out or --out-dir): includes resolved path (and output_path), bytes, sha256, content_type, source_url, ark, dgs_number, image_number, viewer_url, extension_mismatch, suggested_extension, warning?, and transport. Note: the DGS field is named dgs_number (not dgs) and the 1-indexed frame field is image_number; for raw DGS/APID downloads, ark is null when FamilySearch /das/v2/ frame metadata omits a 3:1:* ARK.',
+            '  Batch mode (2..25 targets, --out-dir): { ok, batch: true, out_dir, requested, succeeded, failed, results: [{ target, ok: true, result } | { target, ok: false, error_code, message }] }',
+          ],
+        })
+      ),
+    };
+  }
+
+  const { targets, offset } = resolveDownloadRequestTargets(parsed);
+  const destination = resolveDownloadDestination(parsed, targets.length, ctx);
+  const continueOnError = getBooleanOption(parsed, 'continueOnError');
+  const concurrency = getNumberOption(parsed, 'concurrency') as number;
+  const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
+  const cdpUrl = getStringOption(parsed, 'cdpUrl');
+  const asJson = getBooleanOption(parsed, 'asJson');
+  const transport = resolveAuthenticatedTransport({
+    requestedMode: mode,
+    cdpUrl,
+    ctx,
+    overrides,
+    trackSecret,
+  });
+
+  if (targets.length === 1) {
+    const singleEntry = targets[0] as ResolvedDownloadRequestTarget;
+    if (destination.kind === 'dir') {
+      fs.mkdirSync(destination.outDirPath, { recursive: true });
+    }
+    const result = await downloadAndWriteTarget({
+      transport,
+      entry: singleEntry,
+      destination,
+      offset,
+    });
+
+    if (asJson) {
+      return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, result) };
+    }
+    const dgsLine = result.dgs_number
+      ? `\nDGS: ${result.dgs_number}${result.image_number !== null ? ` (image #${result.image_number})` : ''}`
+      : '';
+    const mismatchLine = result.warning ? `\nWarning: ${result.warning}` : '';
+    return {
+      exitCode: 0,
+      bytesOut: emitStdout(
+        ctx.io,
+        `Downloaded ${result.bytes} bytes (${result.content_type}) to ${result.output_path}\nSHA-256: ${result.sha256}${dgsLine}${mismatchLine}`
+      ),
+    };
+  }
+
+  const dirDestination = destination as Extract<DownloadDestination, { readonly kind: 'dir' }>;
+  const batchItems: (FsDownloadBatchItem | undefined)[] = new Array(targets.length);
+  const usedNames = new Set<string>();
+  const workerCount = continueOnError ? Math.min(concurrency, targets.length) : 1;
+  let nextIndex = 0;
+  let fatalError: unknown = undefined;
+
+  await withTransportSession(transport, async () => {
+    fs.mkdirSync(dirDestination.outDirPath, { recursive: true });
+    const runWorker = async (): Promise<void> => {
+      while (fatalError === undefined) {
+        const currentIndex = nextIndex;
+        if (currentIndex >= targets.length) {
+          return;
+        }
+        nextIndex += 1;
+        const entry = targets[currentIndex] as ResolvedDownloadRequestTarget;
+        try {
+          const result = await downloadAndWriteTarget({
+            transport,
+            entry,
+            destination: dirDestination,
+            usedNames,
+          });
+          batchItems[currentIndex] = { target: entry.target, ok: true, result };
+        } catch (err: unknown) {
+          if (!continueOnError || isFatalDownloadBatchError(err)) {
+            if (fatalError === undefined) {
+              fatalError = err;
+            }
+            return;
+          }
+          const rawMessage = err instanceof Error ? err.message : String(err);
+          batchItems[currentIndex] = {
+            target: entry.target,
+            ok: false,
+            error_code: err instanceof FamilySearchError ? err.errorCode : 'UNKNOWN_ERROR',
+            message: redactFamilySearchSecrets(rawMessage),
+          };
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+  });
+
+  if (fatalError !== undefined) {
+    throw fatalError;
+  }
+
+  const finalResults = batchItems.filter((item): item is FsDownloadBatchItem => item !== undefined);
+  const succeeded = finalResults.filter((item) => item.ok).length;
+  const failed = finalResults.length - succeeded;
+  const batchResult: FsDownloadBatchResult = {
+    ok: succeeded > 0,
+    batch: true,
+    out_dir: dirDestination.outDirPath,
+    requested: targets.length,
+    succeeded,
+    failed,
+    results: finalResults,
+  };
+  const exitCode = batchResult.ok ? 0 : 1;
 
   if (asJson) {
-    return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, result) };
+    return { exitCode, bytesOut: emitJsonStdout(ctx.io, batchResult) };
   }
-  const dgsLine = result.dgs_number
-    ? `\nDGS: ${result.dgs_number}${result.image_number !== null ? ` (image #${result.image_number})` : ''}`
-    : '';
-  const mismatchLine = extensionWarning ? `\nWarning: ${extensionWarning}` : '';
-  return {
-    exitCode: 0,
-    bytesOut: emitStdout(
-      ctx.io,
-      `Downloaded ${result.bytes} bytes (${result.content_type}) to ${result.output_path}\nSHA-256: ${result.sha256}${dgsLine}${mismatchLine}`
-    ),
-  };
+
+  const lines: string[] = [
+    `Download batch: ${succeeded}/${batchResult.requested} succeeded (${failed} failed) -> ${dirDestination.outDirPath}`,
+  ];
+  for (const item of finalResults) {
+    if (item.ok) {
+      lines.push(
+        `- ${item.target}: ${item.result.bytes} bytes (${item.result.content_type}) -> ${item.result.output_path}`
+      );
+    } else {
+      lines.push(`- ${item.target}: ERROR [${item.error_code}] ${item.message}`);
+    }
+  }
+  return { exitCode, bytesOut: emitStdout(ctx.io, lines.join('\n')) };
 }
 
 function formatFilmLines(result: FsFilmResult): string[] {
