@@ -28091,3 +28091,326 @@ describe('Between-Wave Pass #48: download --dgs/--offset dgs_number & image_numb
     expect(FAMILYSEARCH_GUIDE.body).toContain('strict catalog title phrases');
   });
 });
+
+describe('Between-Wave Pass #49: --pid alias for person, sources, memories, and dossier', () => {
+  it('supports --pid (single, repeatable batch, and mixed with positionals) across person, sources, memories, and dossier while preserving validation and positional compatibility', async () => {
+    const authEnv: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: makeTempDir('kinloom-fs-pass49-pid-'),
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'fs-tok-pass49-pid',
+    };
+    let networkCalls = 0;
+
+    const personPayload = (pid: string, fullName: string) => ({
+      persons: [
+        {
+          id: pid,
+          living: false,
+          display: {
+            name: fullName,
+            gender: 'Female',
+            lifespan: '1850-1920',
+            birthDate: '1850',
+            birthPlace: 'Springfield, Illinois',
+            deathDate: '1920',
+            deathPlace: 'Springfield, Illinois',
+          },
+          names: [{ nameForms: [{ fullText: fullName }] }],
+          facts: [],
+        },
+      ],
+    });
+
+    const sourcesPayload = (pid: string) => ({
+      persons: [{ id: pid, sources: [{ descriptionId: `SD-${pid}` }] }],
+      sourceDescriptions: [
+        {
+          id: `SD-${pid}`,
+          titles: [{ value: `Synthetic Census for ${pid}` }],
+          citations: [{ value: `1880 Census entry for ${pid}` }],
+          about: `https://www.familysearch.org/ark:/61903/1:1:${pid}`,
+        },
+      ],
+    });
+
+    const memoriesPayload = (pid: string) => ({
+      sourceDescriptions: [
+        {
+          id: `MEM-${pid}`,
+          mediaType: 'image/jpeg',
+          titles: [{ value: `Synthetic Portrait for ${pid}` }],
+          about: `https://www.familysearch.org/photos/artifacts/1000${pid.slice(-3)}`,
+          artifactMetadata: [{ filename: `${pid.toLowerCase()}.jpg`, width: 400, height: 300, size: 12345 }],
+        },
+      ],
+    });
+
+    const ancestryPayload = (pid: string, fullName: string) => ({
+      persons: [
+        {
+          id: pid,
+          living: false,
+          display: {
+            ascendancyNumber: '1',
+            name: fullName,
+            lifespan: '1850-1920',
+          },
+        },
+      ],
+    });
+
+    const namesByPid: Readonly<Record<string, string>> = {
+      'XXXX-111': 'Sidney Jones',
+      'YYYY-222': 'Alex Garcia',
+      'ABCD-123': 'Zhang Wei',
+    };
+
+    const fetchHandler = async (url: string): Promise<Response> => {
+      networkCalls += 1;
+      const parsedUrl = new URL(url);
+      if (parsedUrl.pathname.endsWith('/platform/tree/ancestry')) {
+        const pid = parsedUrl.searchParams.get('person') ?? 'XXXX-111';
+        return new Response(JSON.stringify(ancestryPayload(pid, namesByPid[pid] ?? 'Synthetic Person')), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      const match = /\/platform\/tree\/persons\/([A-Z0-9]{4}-[A-Z0-9]{3})(?:\/(sources|memories))?$/.exec(
+        parsedUrl.pathname
+      );
+      if (match?.[1]) {
+        const pid = match[1];
+        const section = match[2];
+        if (section === 'sources') {
+          return new Response(JSON.stringify(sourcesPayload(pid)), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (section === 'memories') {
+          return new Response(JSON.stringify(memoriesPayload(pid)), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify(personPayload(pid, namesByPid[pid] ?? 'Synthetic Person')), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ error: 'Not Found' }), {
+        status: 404,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+
+    const runJson = async (argv: readonly string[]) => {
+      const cap = makeTestContext({ env: authEnv, fetchHandler });
+      const res = await runFamilySearchCommand([...argv, '--json'], cap.ctx);
+      return {
+        exitCode: res.exitCode,
+        json: JSON.parse(cap.stdout.join('\n')) as Record<string, unknown>,
+        stderr: cap.stderr.join('\n'),
+      };
+    };
+
+    const personByFlag = await runJson(['person', '--pid', 'XXXX-111']);
+    expect(personByFlag.exitCode, personByFlag.stderr).toBe(0);
+    expect(personByFlag.json).toMatchObject({
+      ok: true,
+      id: 'XXXX-111',
+      pid: 'XXXX-111',
+      name: 'Sidney Jones',
+    });
+
+    const personByInlineFlag = await runJson(['person', '--pid=ABCD-123']);
+    expect(personByInlineFlag.exitCode, personByInlineFlag.stderr).toBe(0);
+    expect(personByInlineFlag.json).toMatchObject({ ok: true, pid: 'ABCD-123', name: 'Zhang Wei' });
+
+    const personByUrlFlag = await runJson([
+      'person',
+      '--pid',
+      'https://www.familysearch.org/tree/person/details/XXXX-111',
+    ]);
+    expect(personByUrlFlag.exitCode, personByUrlFlag.stderr).toBe(0);
+    expect(personByUrlFlag.json).toMatchObject({ ok: true, pid: 'XXXX-111', name: 'Sidney Jones' });
+
+    const personPositional = await runJson(['person', 'XXXX-111']);
+    expect(personPositional.exitCode, personPositional.stderr).toBe(0);
+    expect(personPositional.json).toEqual(personByFlag.json);
+
+    const personBatchFlag = await runJson(['person', '--pid', 'XXXX-111', '--pid', 'YYYY-222']);
+    expect(personBatchFlag.exitCode, personBatchFlag.stderr).toBe(0);
+    expect(personBatchFlag.json).toMatchObject({
+      ok: true,
+      batch: true,
+      requested: 2,
+      succeeded: 2,
+      failed: 0,
+      results: [
+        { target: 'XXXX-111', pid: 'XXXX-111', ok: true, result: { name: 'Sidney Jones' } },
+        { target: 'YYYY-222', pid: 'YYYY-222', ok: true, result: { name: 'Alex Garcia' } },
+      ],
+    });
+
+    const personBatchMixed = await runJson(['person', 'XXXX-111', '--pid', 'YYYY-222']);
+    expect(personBatchMixed.exitCode, personBatchMixed.stderr).toBe(0);
+    expect(personBatchMixed.json).toEqual(personBatchFlag.json);
+
+    const personBatchPositional = await runJson(['person', 'XXXX-111', 'YYYY-222']);
+    expect(personBatchPositional.exitCode, personBatchPositional.stderr).toBe(0);
+    expect(personBatchPositional.json).toEqual(personBatchFlag.json);
+
+    const sourcesByFlag = await runJson(['sources', '--pid', 'XXXX-111']);
+    expect(sourcesByFlag.exitCode, sourcesByFlag.stderr).toBe(0);
+    expect(sourcesByFlag.json).toMatchObject({
+      ok: true,
+      pid: 'XXXX-111',
+      total: 1,
+      sources: [{ title: 'Synthetic Census for XXXX-111' }],
+    });
+
+    const sourcesPositional = await runJson(['sources', 'XXXX-111']);
+    expect(sourcesPositional.exitCode, sourcesPositional.stderr).toBe(0);
+    expect(sourcesPositional.json).toEqual(sourcesByFlag.json);
+
+    const sourcesBatchFlag = await runJson(['sources', '--pid', 'XXXX-111', '--pid', 'YYYY-222']);
+    expect(sourcesBatchFlag.exitCode, sourcesBatchFlag.stderr).toBe(0);
+    expect(sourcesBatchFlag.json).toMatchObject({
+      ok: true,
+      batch: true,
+      requested: 2,
+      succeeded: 2,
+      failed: 0,
+    });
+
+    const sourcesBatchMixed = await runJson(['sources', 'XXXX-111', '--pid', 'YYYY-222']);
+    expect(sourcesBatchMixed.exitCode, sourcesBatchMixed.stderr).toBe(0);
+    expect(sourcesBatchMixed.json).toEqual(sourcesBatchFlag.json);
+
+    const memoriesByFlag = await runJson(['memories', '--pid', 'XXXX-111']);
+    expect(memoriesByFlag.exitCode, memoriesByFlag.stderr).toBe(0);
+    expect(memoriesByFlag.json).toMatchObject({
+      ok: true,
+      pid: 'XXXX-111',
+      total: 1,
+      memories: [{ title: 'Synthetic Portrait for XXXX-111' }],
+    });
+
+    const memoriesPositional = await runJson(['memories', 'XXXX-111']);
+    expect(memoriesPositional.exitCode, memoriesPositional.stderr).toBe(0);
+    expect(memoriesPositional.json).toEqual(memoriesByFlag.json);
+
+    const memoriesBatchFlag = await runJson(['memories', '--pid', 'XXXX-111', '--pid', 'YYYY-222']);
+    expect(memoriesBatchFlag.exitCode, memoriesBatchFlag.stderr).toBe(0);
+    expect(memoriesBatchFlag.json).toMatchObject({
+      ok: true,
+      batch: true,
+      requested: 2,
+      succeeded: 2,
+      failed: 0,
+    });
+
+    const memoriesBatchMixed = await runJson(['memories', 'XXXX-111', '--pid', 'YYYY-222']);
+    expect(memoriesBatchMixed.exitCode, memoriesBatchMixed.stderr).toBe(0);
+    expect(memoriesBatchMixed.json).toEqual(memoriesBatchFlag.json);
+
+    const dossierByFlag = await runJson(['dossier', '--pid', 'XXXX-111', '--generations', '2']);
+    expect(dossierByFlag.exitCode, dossierByFlag.stderr).toBe(0);
+    expect(dossierByFlag.json).toMatchObject({
+      ok: true,
+      pid: 'XXXX-111',
+      person: { pid: 'XXXX-111', name: 'Sidney Jones' },
+      sources: { total: 1 },
+      ancestry: { generations: 2 },
+      memories: { total: 1 },
+    });
+
+    const dossierPositional = await runJson(['dossier', 'XXXX-111', '--generations', '2']);
+    expect(dossierPositional.exitCode, dossierPositional.stderr).toBe(0);
+    expect(dossierPositional.json).toEqual(dossierByFlag.json);
+
+    const callsBeforeErrors = networkCalls;
+    for (const subcmd of ['person', 'sources', 'memories', 'dossier'] as const) {
+      const missingRes = await runJson([subcmd]);
+      expect(missingRes.exitCode, subcmd).toBe(2);
+      expect(missingRes.json).toMatchObject({ ok: false, error_code: 'INVALID_ARGUMENT' });
+      expect(String(missingRes.json['message'])).toContain('Missing required FamilySearch PID');
+
+      const emptyRes = await runJson([subcmd, '--pid', '   ']);
+      expect(emptyRes.exitCode, subcmd).toBe(2);
+      expect(emptyRes.json).toMatchObject({ ok: false, error_code: 'INVALID_ARGUMENT' });
+      expect(String(emptyRes.json['message'])).toContain("Invalid '--pid' value");
+
+      const danglingCap = makeTestContext({ env: authEnv, fetchHandler });
+      const danglingRes = await runFamilySearchCommand([subcmd, '--json', '--pid'], danglingCap.ctx);
+      expect(danglingRes.exitCode, subcmd).toBe(2);
+      const danglingJson = JSON.parse(danglingCap.stdout.join('\n')) as Record<string, unknown>;
+      expect(danglingJson).toMatchObject({ ok: false, error_code: 'INVALID_ARGUMENT' });
+      expect(String(danglingJson['message'])).toContain("Option '--pid' requires a value.");
+
+      const badPidRes = await runJson([subcmd, '--pid', 'NOT-A-PID']);
+      expect(badPidRes.exitCode, subcmd).toBe(2);
+      expect(badPidRes.json).toMatchObject({ ok: false, error_code: 'INVALID_IDENTIFIER' });
+
+      const typoRes = await runJson([subcmd, '--person-id', 'ABCD-123']);
+      expect(typoRes.exitCode, subcmd).toBe(2);
+      expect(typoRes.json).toMatchObject({ ok: false, error_code: 'INVALID_ARGUMENT' });
+      expect(String(typoRes.json['message'])).toContain('Did you mean --pid?');
+    }
+
+    for (const dossierMultiArgv of [
+      ['dossier', 'XXXX-111', '--pid', 'YYYY-222'],
+      ['dossier', '--pid', 'XXXX-111', '--pid', 'YYYY-222'],
+      ['dossier', 'XXXX-111', 'YYYY-222'],
+    ] as const) {
+      const multiRes = await runJson(dossierMultiArgv);
+      expect(multiRes.exitCode).toBe(2);
+      expect(multiRes.json).toMatchObject({ ok: false, error_code: 'INVALID_ARGUMENT' });
+      expect(String(multiRes.json['message'])).toContain('Too many FamilySearch PIDs');
+    }
+
+    const fiftyOneFlagArgs = Array.from({ length: FAMILYSEARCH_MAX_BATCH_SIZE + 1 }, (_, idx) => [
+      '--pid',
+      `XXXX-${String(100 + idx)}`,
+    ]).flat();
+    for (const subcmd of ['person', 'sources', 'memories'] as const) {
+      const overLimitRes = await runJson([subcmd, ...fiftyOneFlagArgs]);
+      expect(overLimitRes.exitCode, subcmd).toBe(2);
+      expect(overLimitRes.json).toMatchObject({ ok: false, error_code: 'INVALID_ARGUMENT' });
+      expect(String(overLimitRes.json['message'])).toContain(
+        `Maximum batch size is ${FAMILYSEARCH_MAX_BATCH_SIZE}`
+      );
+    }
+    const mixedOverLimitArgs = [
+      'ABCD-123',
+      ...Array.from({ length: FAMILYSEARCH_MAX_BATCH_SIZE }, (_, idx) => [
+        '--pid',
+        `YYYY-${String(100 + idx)}`,
+      ]).flat(),
+    ];
+    const mixedOverLimitRes = await runJson(['person', ...mixedOverLimitArgs]);
+    expect(mixedOverLimitRes.exitCode).toBe(2);
+    expect(mixedOverLimitRes.json).toMatchObject({ ok: false, error_code: 'INVALID_ARGUMENT' });
+    expect(networkCalls).toBe(callsBeforeErrors);
+
+    for (const subcmd of ['person', 'sources', 'memories', 'dossier'] as const) {
+      const helpCap = makeTestContext({ env: {} });
+      expect((await runFamilySearchCommand([subcmd, '--help'], helpCap.ctx)).exitCode).toBe(0);
+      expect(helpCap.stdout.join('\n'), subcmd).toContain('--pid <PID>');
+    }
+    const rootHelpCap = makeTestContext({ env: {} });
+    expect((await runFamilySearchCommand(['--help'], rootHelpCap.ctx)).exitCode).toBe(0);
+    expect(rootHelpCap.stdout.join('\n')).toContain('--pid');
+
+    expect(FAMILYSEARCH_GUIDE.body).toContain('kinloom familysearch dossier --pid KWC1-234 --json');
+    expect(FAMILYSEARCH_GUIDE.body).toContain(
+      'kinloom familysearch person --pid KWC1-234 --pid M2AB-345 --json'
+    );
+    expect(FAMILYSEARCH_GUIDE.body).toContain(
+      'kinloom familysearch sources --pid KWC1-234 --limit 25 --json'
+    );
+    expect(FAMILYSEARCH_GUIDE.body).toContain(
+      'kinloom familysearch memories --pid KWC1-234 --type photo --limit 10 --json'
+    );
+  });
+});

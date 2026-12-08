@@ -5,6 +5,7 @@ import {
   formatCommandUsage,
   getBooleanOption,
   getNumberOption,
+  getStringListOption,
   getStringOption,
   type OptionSpec,
   type ParsedCommandArgs,
@@ -143,6 +144,24 @@ const CONTINUE_ON_ERROR_OPTION: OptionSpec = {
   help: 'In multi-target batch mode, keep processing remaining targets after per-item errors such as HTTP 404/401 (default: true; pass --no-continue-on-error to fail fast).',
 };
 
+const SINGLE_PID_OPTION: OptionSpec = {
+  key: 'pid',
+  kind: 'string',
+  flags: ['--pid'],
+  multiple: true,
+  metavar: 'PID',
+  help: 'FamilySearch Person ID alias for positional <PID> (for example, KWC1-234 or a Tree person URL).',
+};
+
+const BATCH_PID_OPTION: OptionSpec = {
+  key: 'pid',
+  kind: 'string',
+  flags: ['--pid'],
+  multiple: true,
+  metavar: 'PID',
+  help: 'FamilySearch Person ID alias for positional <PID> (repeatable for up to 50 PIDs, for example, --pid KWC1-234 --pid M2AB-345).',
+};
+
 const LOGIN_OPTIONS: readonly OptionSpec[] = [
   {
     key: 'mode',
@@ -243,6 +262,7 @@ const BRIDGE_OPTIONS: readonly OptionSpec[] = [
 ];
 
 const DOSSIER_OPTIONS: readonly OptionSpec[] = [
+  SINGLE_PID_OPTION,
   {
     key: 'generations',
     kind: 'integer',
@@ -279,6 +299,7 @@ const DOSSIER_OPTIONS: readonly OptionSpec[] = [
 ];
 
 const PERSON_OPTIONS: readonly OptionSpec[] = [
+  BATCH_PID_OPTION,
   CONTINUE_ON_ERROR_OPTION,
   MODE_OPTION,
   CDP_URL_OPTION,
@@ -286,6 +307,7 @@ const PERSON_OPTIONS: readonly OptionSpec[] = [
 ];
 
 const SOURCES_OPTIONS: readonly OptionSpec[] = [
+  BATCH_PID_OPTION,
   {
     key: 'limit',
     kind: 'integer',
@@ -319,6 +341,7 @@ const ANCESTRY_OPTIONS: readonly OptionSpec[] = [
 ];
 
 const MEMORIES_OPTIONS: readonly OptionSpec[] = [
+  BATCH_PID_OPTION,
   {
     key: 'type',
     kind: 'string',
@@ -758,20 +781,19 @@ const BRIDGE_SPEC: CommandParseSpec = { options: BRIDGE_OPTIONS, allowPositional
 const DOSSIER_SPEC: CommandParseSpec = {
   options: DOSSIER_OPTIONS,
   allowPositionals: true,
-  minPositionals: 1,
-  maxPositionals: 1,
+  minPositionals: 0,
   positionalLabel: 'FamilySearch PID',
 };
 const PERSON_SPEC: CommandParseSpec = {
   options: PERSON_OPTIONS,
   allowPositionals: true,
-  minPositionals: 1,
+  minPositionals: 0,
   positionalLabel: 'FamilySearch PID',
 };
 const SOURCES_SPEC: CommandParseSpec = {
   options: SOURCES_OPTIONS,
   allowPositionals: true,
-  minPositionals: 1,
+  minPositionals: 0,
   positionalLabel: 'FamilySearch PID',
 };
 const ANCESTRY_SPEC: CommandParseSpec = {
@@ -784,7 +806,7 @@ const ANCESTRY_SPEC: CommandParseSpec = {
 const MEMORIES_SPEC: CommandParseSpec = {
   options: MEMORIES_OPTIONS,
   allowPositionals: true,
-  minPositionals: 1,
+  minPositionals: 0,
   positionalLabel: 'FamilySearch PID',
 };
 const DOWNLOAD_SPEC: CommandParseSpec = {
@@ -948,6 +970,9 @@ const OPTION_SYNONYM_MAP: Readonly<Record<string, readonly string[]>> = {
   'image-ark': ['--ark'],
   'record-ark': ['--ark'],
   'ark-url': ['--ark'],
+  'person-id': ['--pid'],
+  personid: ['--pid'],
+  pids: ['--pid'],
 };
 
 function levenshteinDistance(a: string, b: string): number {
@@ -1143,17 +1168,24 @@ export function renderFamilySearchRootHelp(): string {
       },
       {
         name: 'dossier',
-        summary: 'Fetch person, sources, ancestry, and memories for a PID in one read-only call.',
+        summary:
+          'Fetch person, sources, ancestry, and memories for a PID (<PID> or --pid <PID>) in one read-only call.',
       },
       {
         name: 'person',
-        summary: 'Read one or more FamilySearch Tree person profiles and relatives by PID (XXXX-XXX).',
+        summary:
+          'Read one or more FamilySearch Tree person profiles and relatives by PID (XXXX-XXX or --pid).',
       },
-      { name: 'sources', summary: 'List attached source descriptions and citations for one or more PIDs.' },
+      {
+        name: 'sources',
+        summary:
+          'List attached source descriptions and citations for one or more PIDs (positional or --pid).',
+      },
       { name: 'ancestry', summary: 'Read 1-8 generations of ancestors for a PID.' },
       {
         name: 'memories',
-        summary: 'List photos, documents, stories, and audio memories attached to one or more PIDs.',
+        summary:
+          'List photos, documents, stories, and audio memories attached to one or more PIDs (positional or --pid).',
       },
       {
         name: 'download',
@@ -1849,6 +1881,38 @@ function isFatalDossierError(err: unknown): boolean {
   return err instanceof FamilySearchError && FATAL_DOSSIER_ERROR_CODES.has(err.errorCode);
 }
 
+function resolvePidTargets(parsed: ParsedCommandArgs, maxTargets: number): readonly [string, ...string[]] {
+  const flagPids = getStringListOption(parsed, 'pid');
+  for (const rawFlagPid of flagPids) {
+    if (rawFlagPid.trim().length === 0) {
+      throw new FamilySearchError(
+        'INVALID_ARGUMENT',
+        `Invalid '--pid' value '${rawFlagPid}'. Expected a FamilySearch PID (for example, KWC1-234) or Tree person URL.`,
+        { exitCode: 2 }
+      );
+    }
+  }
+
+  const rawTargets = [...parsed.positionals, ...flagPids];
+  const [firstRaw, ...restRaw] = rawTargets;
+  if (firstRaw === undefined) {
+    throw new CliValidationError(
+      'Missing required FamilySearch PID (expected at least 1 positional <PID> or --pid <PID>, got 0).'
+    );
+  }
+  if (rawTargets.length > maxTargets) {
+    throw new FamilySearchError(
+      'INVALID_ARGUMENT',
+      maxTargets === 1
+        ? `Too many FamilySearch PIDs (${rawTargets.length}). Pass a single positional <PID> or one '--pid <PID>'.`
+        : `Too many PIDs (${rawTargets.length}). Maximum batch size is ${maxTargets}.`,
+      { exitCode: 2 }
+    );
+  }
+
+  return [validatePid(firstRaw), ...restRaw.map((raw) => validatePid(raw))];
+}
+
 export async function runDossierSubcommand(
   argv: readonly string[],
   ctx: RecordCommandContext,
@@ -1863,7 +1927,7 @@ export async function runDossierSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch dossier <PID> [--generations 1-8] [--source-limit|--sources-limit N] [--memory-limit N] [--cdp-url URL|auto] [--mode auto|oauth|browser] [--json]',
+            'kinloom familysearch dossier <PID> | --pid <PID> [--generations 1-8] [--source-limit|--sources-limit N] [--memory-limit N] [--cdp-url URL|auto] [--mode auto|oauth|browser] [--json]',
           summary: 'Fetch person, sources, ancestry, and memories for a FamilySearch PID in one command.',
           options: DOSSIER_OPTIONS,
           notes: [
@@ -1875,7 +1939,7 @@ export async function runDossierSubcommand(
     };
   }
 
-  const pid = validatePid(parsed.positionals[0] as string);
+  const [pid] = resolvePidTargets(parsed, 1);
   const generations = getNumberOption(parsed, 'generations') as number;
   const sourceLimit = getNumberOption(parsed, 'sourceLimit') as number;
   const memoryLimit = getNumberOption(parsed, 'memoryLimit') as number;
@@ -2073,7 +2137,7 @@ export async function runPersonSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch person <PID> [PID2 ...] [--continue-on-error|--no-continue-on-error] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+            'kinloom familysearch person <PID> [PID2 ...] [--pid <PID> ...] [--continue-on-error|--no-continue-on-error] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
           summary: 'Read one FamilySearch Tree person profile and relatives, or a batch of up to 50 PIDs.',
           options: PERSON_OPTIONS,
           notes: [
@@ -2086,15 +2150,7 @@ export async function runPersonSubcommand(
     };
   }
 
-  if (parsed.positionals.length > FAMILYSEARCH_MAX_BATCH_SIZE) {
-    throw new FamilySearchError(
-      'INVALID_ARGUMENT',
-      `Too many PIDs (${parsed.positionals.length}). Maximum batch size is ${FAMILYSEARCH_MAX_BATCH_SIZE}.`,
-      { exitCode: 2 }
-    );
-  }
-
-  const pids = parsed.positionals.map((raw) => validatePid(raw));
+  const pids = resolvePidTargets(parsed, FAMILYSEARCH_MAX_BATCH_SIZE);
   const continueOnError = getBooleanOption(parsed, 'continueOnError');
   const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
   const cdpUrl = getStringOption(parsed, 'cdpUrl');
@@ -2108,7 +2164,7 @@ export async function runPersonSubcommand(
   });
 
   if (pids.length === 1) {
-    const result = await transport.getPerson(pids[0] as string);
+    const result = await transport.getPerson(pids[0]);
     if (asJson) {
       return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, result) };
     }
@@ -2197,7 +2253,7 @@ export async function runSourcesSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch sources <PID> [PID2 ...] [--limit N] [--continue-on-error|--no-continue-on-error] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+            'kinloom familysearch sources <PID> [PID2 ...] [--pid <PID> ...] [--limit N] [--continue-on-error|--no-continue-on-error] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
           summary:
             'List attached source citations for one FamilySearch Tree PID or a batch of up to 50 PIDs.',
           options: SOURCES_OPTIONS,
@@ -2211,15 +2267,7 @@ export async function runSourcesSubcommand(
     };
   }
 
-  if (parsed.positionals.length > FAMILYSEARCH_MAX_BATCH_SIZE) {
-    throw new FamilySearchError(
-      'INVALID_ARGUMENT',
-      `Too many PIDs (${parsed.positionals.length}). Maximum batch size is ${FAMILYSEARCH_MAX_BATCH_SIZE}.`,
-      { exitCode: 2 }
-    );
-  }
-
-  const pids = parsed.positionals.map((raw) => validatePid(raw));
+  const pids = resolvePidTargets(parsed, FAMILYSEARCH_MAX_BATCH_SIZE);
   const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
   const cdpUrl = getStringOption(parsed, 'cdpUrl');
   const limit = getNumberOption(parsed, 'limit') as number;
@@ -2234,7 +2282,7 @@ export async function runSourcesSubcommand(
   });
 
   if (pids.length === 1) {
-    const result = await transport.getSources(pids[0] as string, limit);
+    const result = await transport.getSources(pids[0], limit);
     if (asJson) {
       return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, result) };
     }
@@ -2374,7 +2422,7 @@ export async function runMemoriesSubcommand(
         ctx.io,
         formatCommandUsage({
           usage:
-            'kinloom familysearch memories <PID> [PID2 ...] [--type photo|document|story|audio|all] [--limit N] [--continue-on-error|--no-continue-on-error] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+            'kinloom familysearch memories <PID> [PID2 ...] [--pid <PID> ...] [--type photo|document|story|audio|all] [--limit N] [--continue-on-error|--no-continue-on-error] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
           summary:
             'List attached memories (photos, documents, stories, audio) for one PID or a batch of up to 50 PIDs.',
           options: MEMORIES_OPTIONS,
@@ -2388,15 +2436,7 @@ export async function runMemoriesSubcommand(
     };
   }
 
-  if (parsed.positionals.length > FAMILYSEARCH_MAX_BATCH_SIZE) {
-    throw new FamilySearchError(
-      'INVALID_ARGUMENT',
-      `Too many PIDs (${parsed.positionals.length}). Maximum batch size is ${FAMILYSEARCH_MAX_BATCH_SIZE}.`,
-      { exitCode: 2 }
-    );
-  }
-
-  const pids = parsed.positionals.map((raw) => validatePid(raw));
+  const pids = resolvePidTargets(parsed, FAMILYSEARCH_MAX_BATCH_SIZE);
   const filterType = getStringOption(parsed, 'type') as FamilySearchMemoryFilter;
   const limit = getNumberOption(parsed, 'limit') as number;
   const continueOnError = getBooleanOption(parsed, 'continueOnError');
@@ -2412,7 +2452,7 @@ export async function runMemoriesSubcommand(
   });
 
   if (pids.length === 1) {
-    const result = await transport.getMemories(pids[0] as string, filterType, limit);
+    const result = await transport.getMemories(pids[0], filterType, limit);
     if (asJson) {
       return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, result) };
     }
