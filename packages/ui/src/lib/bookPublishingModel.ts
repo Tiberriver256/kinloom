@@ -134,6 +134,9 @@ export interface UiBookCachedRender {
   readonly compiled_at: string;
   readonly renderer: string;
   readonly format?: UiBookDownloadFormat;
+  readonly volume_number?: number | null;
+  readonly total_volumes?: number;
+  readonly volume_title?: string | null;
   readonly up_to_date: boolean;
   readonly spec: UiBookRenderSpec;
   readonly report: UiBookCompileResponse['report'];
@@ -156,6 +159,9 @@ export interface UiBookCompileInput {
 export interface UiBookCompileResponse {
   readonly cached?: boolean;
   readonly format?: UiBookDownloadFormat;
+  readonly volume_number?: number | null;
+  readonly total_volumes?: number;
+  readonly volume_title?: string | null;
   readonly content_hash?: string;
   readonly compiled_at?: string;
   readonly spec?: UiBookRenderSpec;
@@ -614,6 +620,41 @@ export interface UiBookMemberReadiness {
   readonly estimated_pages: number;
 }
 
+export interface UiBookVolumeSegment {
+  readonly chapter_id: string;
+  readonly chapter_title: string;
+  readonly part_index: number | null;
+  readonly part_count: number;
+  readonly label: string;
+  readonly people_count: number;
+  readonly year_span: string;
+  readonly first_person_name: string;
+  readonly last_person_name: string;
+}
+
+export interface UiBookVolumePlanEntry {
+  readonly volume_number: number;
+  readonly total_volumes: number;
+  readonly roman_numeral: string;
+  readonly volume_key: string;
+  readonly title: string;
+  readonly subtitle: string;
+  readonly people_count: number;
+  readonly cited_sources_count: number;
+  readonly media_count: number;
+  readonly estimated_pages: number;
+  readonly segments: readonly UiBookVolumeSegment[];
+}
+
+export interface UiBookVolumePlan {
+  readonly is_multi_volume: boolean;
+  readonly total_volumes: number;
+  readonly total_people_count: number;
+  readonly total_estimated_pages: number;
+  readonly max_volume_pages: number;
+  readonly volumes: readonly UiBookVolumePlanEntry[];
+}
+
 export interface UiBookMemberStatusResponse {
   readonly plugin_id: string;
   readonly pdf_available: boolean;
@@ -623,6 +664,9 @@ export interface UiBookMemberStatusResponse {
   readonly content_changed?: boolean;
   readonly cached_render?: UiBookCachedRender | null;
   readonly cached_renders_by_format?: Partial<Record<UiBookDownloadFormat, UiBookCachedRender>>;
+  readonly volume_plan?: UiBookVolumePlan | null;
+  readonly volume_plans_by_branch?: Readonly<Record<string, UiBookVolumePlan>>;
+  readonly cached_renders_by_volume?: Readonly<Record<string, UiBookCachedRender>>;
 }
 
 export type UiBookCompileProgressStage =
@@ -646,6 +690,50 @@ export interface UiBookMemberCompileInput {
   readonly branchId?: string;
   readonly format?: UiBookDownloadFormat;
   readonly trimPreset?: UiBookTrimPresetId;
+  readonly volumeNumber?: number;
+}
+
+function parseVolumePlan(raw: unknown): UiBookVolumePlan | null {
+  if (!isRecord(raw) || !Array.isArray(raw['volumes'])) {
+    return null;
+  }
+  const volumes: UiBookVolumePlanEntry[] = raw['volumes']
+    .filter((v): v is Record<string, unknown> => isRecord(v))
+    .map((v) => ({
+      volume_number: asNumber(v['volume_number'], 1),
+      total_volumes: asNumber(v['total_volumes'], 1),
+      roman_numeral: asString(v['roman_numeral'], 'I'),
+      volume_key: asString(v['volume_key'], 'vol-1'),
+      title: asString(v['title'], 'Volume I'),
+      subtitle: asString(v['subtitle']),
+      people_count: asNumber(v['people_count']),
+      cited_sources_count: asNumber(v['cited_sources_count']),
+      media_count: asNumber(v['media_count']),
+      estimated_pages: asNumber(v['estimated_pages'], 24),
+      segments: Array.isArray(v['segments'])
+        ? v['segments']
+            .filter((seg): seg is Record<string, unknown> => isRecord(seg))
+            .map((seg) => ({
+              chapter_id: asString(seg['chapter_id']),
+              chapter_title: asString(seg['chapter_title']),
+              part_index: typeof seg['part_index'] === 'number' ? seg['part_index'] : null,
+              part_count: asNumber(seg['part_count'], 1),
+              label: asString(seg['label']),
+              people_count: asNumber(seg['people_count']),
+              year_span: asString(seg['year_span']),
+              first_person_name: asString(seg['first_person_name']),
+              last_person_name: asString(seg['last_person_name']),
+            }))
+        : [],
+    }));
+  return {
+    is_multi_volume: asBoolean(raw['is_multi_volume'], volumes.length > 1),
+    total_volumes: asNumber(raw['total_volumes'], volumes.length || 1),
+    total_people_count: asNumber(raw['total_people_count']),
+    total_estimated_pages: asNumber(raw['total_estimated_pages']),
+    max_volume_pages: asNumber(raw['max_volume_pages'], 240),
+    volumes,
+  };
 }
 
 export function parseUiBookMemberStatusResponse(raw: unknown): UiBookMemberStatusResponse {
@@ -686,5 +774,37 @@ export function parseUiBookMemberStatusResponse(raw: unknown): UiBookMemberStatu
     ...(typeof raw['content_changed'] === 'boolean' ? { content_changed: raw['content_changed'] } : {}),
     cached_render: cachedRender,
     ...(Object.keys(cachedByFormat).length > 0 ? { cached_renders_by_format: cachedByFormat } : {}),
+    ...(() => {
+      const volumePlan = parseVolumePlan(raw['volume_plan']);
+      const plansRaw = isRecord(raw['volume_plans_by_branch']) ? raw['volume_plans_by_branch'] : null;
+      const volumePlansByBranch: Record<string, UiBookVolumePlan> = {};
+      if (plansRaw) {
+        for (const [k, v] of Object.entries(plansRaw)) {
+          const parsedPlan = parseVolumePlan(v);
+          if (parsedPlan) {
+            volumePlansByBranch[k] = parsedPlan;
+          }
+        }
+      }
+      const volCacheRaw = isRecord(raw['cached_renders_by_volume']) ? raw['cached_renders_by_volume'] : null;
+      const cachedRendersByVolume: Record<string, UiBookCachedRender> = {};
+      if (volCacheRaw) {
+        for (const [k, v] of Object.entries(volCacheRaw)) {
+          const parsedVol = parseCachedRender(v);
+          if (parsedVol) {
+            cachedRendersByVolume[k] = parsedVol;
+          }
+        }
+      }
+      return {
+        ...(volumePlan ? { volume_plan: volumePlan } : {}),
+        ...(Object.keys(volumePlansByBranch).length > 0
+          ? { volume_plans_by_branch: volumePlansByBranch }
+          : {}),
+        ...(Object.keys(cachedRendersByVolume).length > 0
+          ? { cached_renders_by_volume: cachedRendersByVolume }
+          : {}),
+      };
+    })(),
   };
 }

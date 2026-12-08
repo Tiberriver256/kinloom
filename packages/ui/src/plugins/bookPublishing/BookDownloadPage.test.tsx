@@ -853,4 +853,164 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
     expect(container.querySelector('[data-testid="member-book-progress"]')).toBeNull();
     expect(container.querySelector('[data-testid="member-book-download-interior"]')).toBeTruthy();
   });
+
+  it('renders a multi-volume print set roster for large PDFs, generates volumes sequentially, and collapses to single e-book on EPUB', async () => {
+    const compileMemberBook = vi.fn(async (input?: { format?: string; volumeNumber?: number }) => {
+      const vol = input?.volumeNumber ?? 1;
+      const base = makeMockCompiledResponse();
+      return {
+        ...base,
+        volume_number: vol,
+        total_volumes: 2,
+        volume_title: vol === 1 ? 'Volume I of II' : 'Volume II of II',
+        artifacts: {
+          ...base.artifacts,
+          interior_pdf_url: `/api/plugins/book-publishing/artifacts/vol-${vol}-int`,
+          cover_pdf_url: `/api/plugins/book-publishing/artifacts/vol-${vol}-cov`,
+        },
+      };
+    });
+
+    const client = makeMockClient({
+      getMemberStatus: vi.fn(async () => ({
+        plugin_id: 'book-publishing',
+        pdf_available: true,
+        epub_available: true,
+        branches: [],
+        readiness: {
+          included_people: 62,
+          excluded_living_people: 14,
+          included_media: 200,
+          excluded_living_media: 0,
+          estimated_pages: 380,
+        },
+        volume_plan: {
+          is_multi_volume: true,
+          total_volumes: 2,
+          total_people_count: 62,
+          total_estimated_pages: 380,
+          max_volume_pages: 240,
+          volumes: [
+            {
+              volume_number: 1,
+              total_volumes: 2,
+              roman_numeral: 'I',
+              volume_key: 'vol-1',
+              title: 'Volume I of II',
+              subtitle: 'Gillman Line (Part 1 of 2) · 1525–1784',
+              people_count: 31,
+              cited_sources_count: 250,
+              media_count: 100,
+              estimated_pages: 192,
+              segments: [],
+            },
+            {
+              volume_number: 2,
+              total_volumes: 2,
+              roman_numeral: 'II',
+              volume_key: 'vol-2',
+              title: 'Volume II of II',
+              subtitle: 'Gillman Line (Part 2 of 2) · 1811–1926',
+              people_count: 31,
+              cited_sources_count: 240,
+              media_count: 100,
+              estimated_pages: 188,
+              segments: [],
+            },
+          ],
+        },
+      })),
+      compileMemberBook,
+    });
+
+    const container = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider client={client}>
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+
+    const roster = container.querySelector('[data-testid="member-book-volume-roster"]');
+    expect(roster).toBeTruthy();
+    expect(roster?.textContent).toContain('2-Volume Print Set');
+    expect(roster?.textContent).toContain('Volume I of II');
+    expect(roster?.textContent).toContain('Volume II of II');
+    expect(container.querySelector('[data-testid="member-book-format-portrait-pdf"]')?.textContent).toContain(
+      '2 volumes'
+    );
+    expect(container.querySelector('[data-testid="member-book-format-epub"]')?.textContent).toContain(
+      'Single e-book'
+    );
+
+    const batchBtn = container.querySelector(
+      '[data-testid="member-book-compile-all-btn"]'
+    ) as HTMLButtonElement;
+    await act(async () => {
+      batchBtn.click();
+    });
+
+    expect(compileMemberBook).toHaveBeenCalledTimes(2);
+    expect(compileMemberBook).toHaveBeenNthCalledWith(
+      1,
+      { format: 'portrait-pdf', volumeNumber: 1 },
+      { onProgress: expect.any(Function) }
+    );
+    expect(compileMemberBook).toHaveBeenNthCalledWith(
+      2,
+      { format: 'portrait-pdf', volumeNumber: 2 },
+      { onProgress: expect.any(Function) }
+    );
+    expect(container.querySelector('[data-testid="member-book-volume-1-download-interior"]')).toBeTruthy();
+    expect(container.querySelector('[data-testid="member-book-volume-2-download-interior"]')).toBeTruthy();
+
+    // Switching to EPUB collapses the volume roster to a single e-book button
+    const epubRadio = container.querySelector('[data-testid="member-book-format-epub"]') as HTMLButtonElement;
+    await act(async () => {
+      epubRadio.click();
+    });
+    expect(container.querySelector('[data-testid="member-book-volume-roster"]')).toBeNull();
+    expect(container.querySelector('[data-testid="member-book-compile-btn"]')?.textContent).toContain(
+      'Kindle EPUB'
+    );
+  });
+
+  it('shows an actionable Switch to Kindle EPUB recovery CTA when PDF compilation fails', async () => {
+    const client = makeMockClient({
+      compileMemberBook: vi.fn(async () => {
+        throw new Error('PDF rendering timed out.');
+      }),
+    });
+
+    const container = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider client={client}>
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+
+    const compileBtn = container.querySelector(
+      '[data-testid="member-book-compile-btn"]'
+    ) as HTMLButtonElement;
+    await act(async () => {
+      compileBtn.click();
+    });
+
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain('PDF rendering timed out.');
+    const switchBtn = Array.from(alert?.querySelectorAll('button') ?? []).find((b) =>
+      b.textContent?.includes('Switch to Kindle EPUB 3.0')
+    );
+    expect(switchBtn).toBeTruthy();
+
+    await act(async () => {
+      switchBtn?.click();
+    });
+
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(
+      container.querySelector('[data-testid="member-book-format-epub"]')?.getAttribute('aria-checked')
+    ).toBe('true');
+  });
 });

@@ -1,0 +1,187 @@
+import type { ArchiveBundle, KinloomSiteConfig, Person } from '@kinloom/core';
+import { describe, expect, it } from 'vitest';
+import { filterBundleForBookVolume, planArchivalBookVolumes } from './volumePlanner.js';
+
+function makeTestPerson(idx: number, overrides: Partial<Person> = {}): Person {
+  const birthYear = 1750 + idx * 8;
+  return {
+    id: `per_${idx}`,
+    slug: `person-${idx}`,
+    gedcom_xref: `@I${idx}@`,
+    full_name: `Ancestor ${idx} Gillman`,
+    given_name: `Ancestor ${idx}`,
+    surname: 'Gillman',
+    alt_names: [],
+    sex: idx % 2 === 0 ? 'M' : 'F',
+    is_living: false,
+    lineage_group: 'gillman_main',
+    branch: 'gillman',
+    birth_edtf: `${birthYear}`,
+    death_edtf: `${birthYear + 65}`,
+    portrait_url: null,
+    extensions: {},
+    has_primary_source: true,
+    birth_year: birthYear,
+    death_year: birthYear + 65,
+    event_count: 10,
+    media_count: 4,
+    primary_place_id: `plc_${idx % 5}`,
+    ...overrides,
+  };
+}
+
+function makeLargeBundle(personCount: number): {
+  readonly bundle: ArchiveBundle;
+  readonly siteConfig: KinloomSiteConfig;
+} {
+  const people = Array.from({ length: personCount }, (_, i) => makeTestPerson(i + 1));
+  const sources = Array.from({ length: personCount * 6 }, (_, i) => ({
+    id: `src_${i + 1}`,
+    title: `Archival Record ${i + 1}`,
+    kind: 'census' as const,
+    repository: 'County Archives',
+    url: null,
+    citation_text: `Record ${i + 1}`,
+    confidence: 'high' as const,
+    extensions: {},
+  }));
+  const places = Array.from({ length: 5 }, (_, i) => ({
+    id: `plc_${i}`,
+    name: `Town ${i}, Michigan`,
+    normalized_name: `Town ${i}, Michigan, USA`,
+    kind: 'city' as const,
+    lat: 42.9 + i * 0.1,
+    lng: -85.6 - i * 0.1,
+    parent_id: null,
+    extensions: {},
+  }));
+  const events = people.map((p, idx) => ({
+    id: `evt_${idx + 1}`,
+    title: `Life record of ${p.full_name}`,
+    scope: 'personal' as const,
+    event_kind: 'point_event' as const,
+    category: 'life_milestone' as const,
+    edtf_date: `${p.birth_year ?? 1800}`,
+    alternate_dates: [],
+    place_id: p.primary_place_id ?? `plc_${idx % 5}`,
+    place_precision: 'city' as const,
+    summary: `Documented vital record for ${p.full_name}.`,
+    severity_rank: 1,
+    participants: [{ person_id: p.id, role: 'primary' as const }],
+    sources: Array.from({ length: 6 }, (_, j) => ({
+      source_id: `src_${idx * 6 + j + 1}`,
+      page: `p. ${j + 1}`,
+    })),
+    has_primary_source: true,
+    time_min: p.birth_year ?? 1800,
+    time_max: p.birth_year ?? 1800,
+    display_date: `${p.birth_year ?? 1800}`,
+    year: p.birth_year ?? 1800,
+    place_ancestors: [],
+  }));
+  const narratives = people.map((p, idx) => ({
+    id: `nar_${idx + 1}`,
+    slug: `bio-${idx + 1}`,
+    kind: 'biography' as const,
+    subject_person_id: p.id,
+    title: `Biography of ${p.full_name}`,
+    summary: `Summary for ${p.full_name}`,
+    body_md: `Detailed archival biography for ${p.full_name}. `.repeat(180),
+    date_edtf: `${p.birth_year ?? 1800}`,
+    person_ids: [p.id],
+    place_ids: [p.primary_place_id ?? `plc_${idx % 5}`],
+    event_ids: [`evt_${idx + 1}`],
+    source_ids: [`src_${idx * 6 + 1}`],
+    updated_at: '2026-01-01T00:00:00Z',
+    has_primary_source: true,
+    extensions: {},
+  }));
+
+  const bundle = {
+    meta: {
+      build_mode: 'public' as const,
+      generated_at: '2026-01-01T00:00:00Z',
+      counts: {
+        people: people.length,
+        places: places.length,
+        events: events.length,
+        sources: sources.length,
+        media: 0,
+        kinship: 0,
+        narratives: narratives.length,
+      },
+    },
+    people,
+    places,
+    events,
+    sources,
+    media: [],
+    kinship: [],
+    narratives,
+  } as unknown as ArchiveBundle;
+
+  const siteConfig = {
+    site: {
+      title: 'Gillman Family Archive',
+      familyName: 'Gillman',
+    },
+    branches: [{ id: 'gillman', label: 'Gillman Line' }],
+    lineageSections: [
+      {
+        id: 'gillman_main',
+        title: 'Gillman Line & Descendants',
+        lineageGroups: ['gillman_main'],
+        branchId: 'gillman',
+      },
+    ],
+  } as unknown as KinloomSiteConfig;
+
+  return { bundle, siteConfig };
+}
+
+describe('planArchivalBookVolumes & filterBundleForBookVolume', () => {
+  it('returns a single-volume plan for compact archives under the page cap', () => {
+    const { bundle, siteConfig } = makeLargeBundle(8);
+    const plan = planArchivalBookVolumes({ bundle, siteConfig });
+
+    expect(plan.isMultiVolume).toBe(false);
+    expect(plan.totalVolumes).toBe(1);
+    expect(plan.totalPeopleCount).toBe(8);
+    expect(plan.volumes).toHaveLength(1);
+    expect(plan.volumes[0]?.title).toBe('Complete Edition');
+    expect(plan.volumes[0]?.personIds).toHaveLength(8);
+  });
+
+  it('automatically splits oversized archives into balanced chronological volumes covering every person once', () => {
+    const { bundle, siteConfig } = makeLargeBundle(50);
+    const plan = planArchivalBookVolumes({
+      bundle,
+      siteConfig,
+      targetVolumePages: 180,
+      maxVolumePages: 220,
+    });
+
+    expect(plan.isMultiVolume).toBe(true);
+    expect(plan.totalVolumes).toBeGreaterThanOrEqual(2);
+    expect(plan.totalPeopleCount).toBe(50);
+
+    const allPlannedIds = plan.volumes.flatMap((v) => v.personIds);
+    expect(allPlannedIds).toHaveLength(50);
+    expect(new Set(allPlannedIds).size).toBe(50);
+
+    expect(plan.volumes[0]?.romanNumeral).toBe('I');
+    expect(plan.volumes[0]?.title).toContain('Volume I of');
+    expect(plan.volumes[0]?.segments[0]?.yearSpan).toMatch(/^\d{4}–\d{4}$/);
+  });
+
+  it('scopes events, narratives, sources, and places strictly to the selected volume people', () => {
+    const { bundle } = makeLargeBundle(12);
+    const slice = filterBundleForBookVolume(bundle, ['per_1', 'per_2']);
+
+    expect(slice.people.map((p) => p.id)).toEqual(['per_1', 'per_2']);
+    expect(slice.events.map((e) => e.id)).toEqual(['evt_1', 'evt_2']);
+    expect((slice.narratives ?? []).map((n) => n.id)).toEqual(['nar_1', 'nar_2']);
+    expect(slice.sources).toHaveLength(12);
+    expect(slice.places.length).toBeLessThanOrEqual(2);
+  });
+});

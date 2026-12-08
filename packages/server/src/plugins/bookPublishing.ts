@@ -143,3 +143,13 @@ export {
   type PdfBoxPt,
   type PdfRendererPort,
 } from './bookPublishing/types.js';
+export {
+  type BookVolumePlan,
+  type BookVolumePlanEntry,
+  type BookVolumeSegmentSummary,
+  DEFAULT_MAX_VOLUME_PAGES,
+  DEFAULT_TARGET_VOLUME_PAGES,
+  filterBundleForBookVolume,
+  type PlanArchivalBookVolumesParams,
+  planArchivalBookVolumes,
+} from './bookPublishing/volumePlanner.js';
