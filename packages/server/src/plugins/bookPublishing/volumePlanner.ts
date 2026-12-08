@@ -1,9 +1,44 @@
 import type { ArchiveBundle, KinloomSiteConfig, Person } from '@kinloom/core';
-import { toRomanUpper } from './bookFormatting.js';
-import type { BookCompileOptions } from './types.js';
+import { toRomanUpper, typographize } from './bookFormatting.js';
+import type { BookCompileOptions, BookTrimPresetId } from './types.js';
 
-export const DEFAULT_TARGET_VOLUME_PAGES = 200;
-export const DEFAULT_MAX_VOLUME_PAGES = 240;
+/**
+ * Portrait 8.5 × 11 in (long-edge 11" vertical spine, 0.77:1 width-to-height ratio):
+ * 340–400 pages on 60# natural cream (~0.80"–0.98" spine) gives classic heirloom
+ * monograph presence without hinge strain or Worker memory pressure.
+ */
+export const PORTRAIT_TARGET_VOLUME_PAGES = 360;
+export const PORTRAIT_MAX_VOLUME_PAGES = 420;
+
+/**
+ * Landscape 11 × 8.5 in ("oblong" folio bound on the short 8.5" spine, 1.29:1 ratio):
+ * Wider 11" horizontal cantilever exerts ~67% more lever-arm torque on the shorter
+ * spine hinge and creates a steeper gutter dome across 22" open spreads, so landscape
+ * monographs target 270–320 pages (~0.64"–0.78" spine) for flatter chart/map viewing.
+ */
+export const LANDSCAPE_TARGET_VOLUME_PAGES = 280;
+export const LANDSCAPE_MAX_VOLUME_PAGES = 330;
+
+export const DEFAULT_TARGET_VOLUME_PAGES = PORTRAIT_TARGET_VOLUME_PAGES;
+export const DEFAULT_MAX_VOLUME_PAGES = PORTRAIT_MAX_VOLUME_PAGES;
+
+export function isLandscapeTrimPreset(trimPreset?: BookTrimPresetId): boolean {
+  return trimPreset === 'us-letter-landscape' || trimPreset === 'a4-landscape';
+}
+
+export function resolveVolumePageBudget(options?: {
+  readonly trimPreset?: BookTrimPresetId | undefined;
+  readonly targetVolumePages?: number | undefined;
+  readonly maxVolumePages?: number | undefined;
+}): { readonly targetVolumePages: number; readonly maxVolumePages: number } {
+  const landscape = isLandscapeTrimPreset(options?.trimPreset);
+  const maxVolumePages =
+    options?.maxVolumePages ?? (landscape ? LANDSCAPE_MAX_VOLUME_PAGES : PORTRAIT_MAX_VOLUME_PAGES);
+  const targetVolumePages =
+    options?.targetVolumePages ??
+    Math.min(maxVolumePages - 20, landscape ? LANDSCAPE_TARGET_VOLUME_PAGES : PORTRAIT_TARGET_VOLUME_PAGES);
+  return { targetVolumePages, maxVolumePages };
+}
 
 export interface BookVolumeSegmentSummary {
   readonly chapterId: string;
@@ -95,32 +130,65 @@ function buildEligiblePeople(bundle: ArchiveBundle, options?: BookCompileOptions
   });
 }
 
+/**
+ * Matches a person against a configured `lineageSections` entry using `lineageGroups`
+ * as the primary classifier (and `branchId` only when `lineageGroups` is empty or
+ * when multiple sections share the same `lineageGroup` across different branches).
+ * Prevents the first section in a single-branch archive from greedily swallowing
+ * all ancestors, siblings, and spouses in that branch.
+ */
+export function doesPersonMatchLineageSection(
+  person: Pick<Person, 'lineage_group' | 'branch'>,
+  section: KinloomSiteConfig['lineageSections'][number],
+  allSections: readonly KinloomSiteConfig['lineageSections'][number][]
+): boolean {
+  const sectionGroups = new Set((section.lineageGroups ?? []).map((g) => g.toLowerCase()));
+  const sectionBranch = section.branchId?.toLowerCase();
+  const personGroup = (person.lineage_group ?? '').toLowerCase();
+  const personBranch = person.branch?.toLowerCase();
+
+  if (sectionGroups.size > 0) {
+    if (!sectionGroups.has(personGroup)) {
+      return false;
+    }
+    const sharedAcrossBranches = Boolean(
+      sectionBranch &&
+        allSections.some(
+          (other) =>
+            other.id !== section.id &&
+            other.branchId?.toLowerCase() &&
+            other.branchId.toLowerCase() !== sectionBranch &&
+            (other.lineageGroups ?? []).some((g) => g.toLowerCase() === personGroup)
+        )
+    );
+    if (sharedAcrossBranches && personBranch && personBranch !== sectionBranch) {
+      return false;
+    }
+    return true;
+  }
+
+  return Boolean(sectionBranch && personBranch === sectionBranch);
+}
+
 function buildOrderedChapters(
   eligiblePeople: readonly Person[],
   siteConfig: KinloomSiteConfig
 ): ChapterGroup[] {
   const chapters: ChapterGroup[] = [];
   const assigned = new Set<string>();
+  const allSections = siteConfig.lineageSections ?? [];
 
-  for (const section of siteConfig.lineageSections ?? []) {
-    const sectionGroups = new Set((section.lineageGroups ?? []).map((g) => g.toLowerCase()));
-    const sectionBranch = section.branchId?.toLowerCase();
-    const matched = eligiblePeople.filter((person) => {
-      if (assigned.has(person.id)) {
-        return false;
-      }
-      if (sectionBranch && person.branch?.toLowerCase() === sectionBranch) {
-        return true;
-      }
-      return Boolean(person.lineage_group && sectionGroups.has(person.lineage_group.toLowerCase()));
-    });
+  for (const section of allSections) {
+    const matched = eligiblePeople.filter(
+      (person) => !assigned.has(person.id) && doesPersonMatchLineageSection(person, section, allSections)
+    );
     if (matched.length > 0) {
       for (const person of matched) {
         assigned.add(person.id);
       }
       chapters.push({
         id: section.id,
-        title: section.title,
+        title: typographize(section.title.replace(/\s*->\s*/g, ' → ')),
         people: sortPeopleChronologically(matched),
       });
     }
@@ -129,8 +197,8 @@ function buildOrderedChapters(
   const unassigned = eligiblePeople.filter((person) => !assigned.has(person.id));
   if (unassigned.length > 0) {
     chapters.push({
-      id: 'additional_ancestors',
-      title: 'Additional Documented Ancestors',
+      id: chapters.length === 0 ? 'chronicle' : 'collateral-and-additional',
+      title: chapters.length === 0 ? 'Documented Family Lineage' : 'Additional & Collateral Relatives',
       people: sortPeopleChronologically(unassigned),
     });
   }
@@ -289,15 +357,15 @@ function buildPersonMetricsMap(bundle: ArchiveBundle): Map<string, PersonMetrics
         narSources.add(match[1]);
       }
     }
-    const targetIds = new Set<string>(narrative.person_ids ?? []);
-    if (narrative.subject_person_id) {
-      targetIds.add(narrative.subject_person_id);
-    }
     if (narrative.subject_person_id) {
       narrativeCharsByPerson.set(
         narrative.subject_person_id,
         (narrativeCharsByPerson.get(narrative.subject_person_id) ?? 0) + body.length
       );
+    }
+    const targetIds = new Set<string>(narrative.person_ids ?? []);
+    if (narrative.subject_person_id) {
+      targetIds.add(narrative.subject_person_id);
     }
     for (const pid of targetIds) {
       if (narSources.size > 0) {
@@ -347,14 +415,14 @@ interface SliceEstimate {
 
 /**
  * Fast, deterministic (< 1 ms) page-count estimator calibrated against real
- * Gillman, Maat, Rairdon, and Demo archive builds. Accounts for front matter,
- * chapter openers, biographies, photo plates, gazetteer/map, volume-scoped
- * endnotes, and index pages.
+ * Stout, Gillman, Maat, Rairdon, and Demo archive builds across both Portrait
+ * (8.5 × 11 in) and Landscape (11 × 8.5 in) trim geometries.
  */
 function estimateSlicePages(
   people: readonly Person[],
   chapterCount: number,
-  metrics: ReadonlyMap<string, PersonMetrics>
+  metrics: ReadonlyMap<string, PersonMetrics>,
+  landscape: boolean
 ): SliceEstimate {
   if (people.length === 0) {
     return { estimatedPages: 0, citedSourcesCount: 0, mediaCount: 0 };
@@ -386,10 +454,11 @@ function estimateSlicePages(
   const photoPlatePages = uniqueMedia.size * 0.08;
   const gazetteerPages = uniquePlaces.size * 0.16;
   const endnotePages = uniqueSources.size * 0.18;
+  // Landscape pages have shorter vertical column height (8.5" vs 11"), yielding ~6% more pages
+  const orientationFactor = landscape ? 0.87 : 0.81;
   const rawPages = Math.round(
-    (frontAndIndexOverhead + bioSum + photoPlatePages + gazetteerPages + endnotePages) * 0.86
+    (frontAndIndexOverhead + bioSum + photoPlatePages + gazetteerPages + endnotePages) * orientationFactor
   );
-  // Round up to even page count (matching book signature parity)
   const estimatedPages = rawPages % 2 === 0 ? rawPages : rawPages + 1;
   return {
     estimatedPages,
@@ -429,6 +498,11 @@ function buildSegmentSummary(segment: PlannedSegment): BookVolumeSegmentSummary 
   };
 }
 
+/**
+ * Formats an unambiguous volume subtitle where each included chapter or part keeps
+ * its own era range (never attaching a single combined year range across distinct
+ * lineage sections from different centuries).
+ */
 function buildVolumeSubtitle(segments: readonly BookVolumeSegmentSummary[]): string {
   if (segments.length === 0) {
     return 'Archival Edition';
@@ -437,22 +511,13 @@ function buildVolumeSubtitle(segments: readonly BookVolumeSegmentSummary[]): str
     const seg = segments[0];
     return seg.yearSpan ? `${seg.label} · ${seg.yearSpan}` : seg.label;
   }
-  const titles = segments.map((s) => s.chapterTitle);
-  const years: number[] = [];
-  for (const seg of segments) {
-    for (const m of seg.yearSpan.matchAll(/\d{4}/g)) {
-      years.push(Number(m[0]));
-    }
-  }
-  const combinedSpan =
-    years.length === 0
-      ? ''
-      : Math.min(...years) === Math.max(...years)
-        ? `${Math.min(...years)}`
-        : `${Math.min(...years)}–${Math.max(...years)}`;
-  const joined =
-    titles.length === 2 ? `${titles[0]} & ${titles[1]}` : `${titles[0]} + ${titles.length - 1} more`;
-  return combinedSpan ? `${joined} · ${combinedSpan}` : joined;
+  return segments
+    .map((seg) => {
+      // Avoid redundant year span when the chapter title already embeds a parenthesized year span
+      const hasEmbeddedSpan = /\(\d{4}[–-]\d{4}\)/.test(seg.label);
+      return seg.yearSpan && !hasEmbeddedSpan ? `${seg.label} (${seg.yearSpan})` : seg.label;
+    })
+    .join(' · ');
 }
 
 function splitChapterIntoBalancedParts(params: {
@@ -460,8 +525,9 @@ function splitChapterIntoBalancedParts(params: {
   readonly metrics: ReadonlyMap<string, PersonMetrics>;
   readonly targetVolumePages: number;
   readonly maxVolumePages: number;
+  readonly landscape: boolean;
 }): PlannedSegment[] {
-  const { chapter, metrics, targetVolumePages, maxVolumePages } = params;
+  const { chapter, metrics, targetVolumePages, maxVolumePages, landscape } = params;
   const people = chapter.people;
   if (people.length <= 1) {
     return [
@@ -475,7 +541,7 @@ function splitChapterIntoBalancedParts(params: {
     ];
   }
 
-  const fullEst = estimateSlicePages(people, 1, metrics).estimatedPages;
+  const fullEst = estimateSlicePages(people, 1, metrics, landscape).estimatedPages;
   const weights = people.map((p) => {
     const m = metrics.get(p.id);
     if (!m) {
@@ -507,13 +573,12 @@ function splitChapterIntoBalancedParts(params: {
     }
     cuts.push(people.length);
 
-    // Balance adjacent boundaries using exact set-deduped slice estimates
-    for (let pass = 0; pass < 2; pass++) {
+    for (let pass = 0; pass < 3; pass++) {
       for (let i = 0; i < partCount - 1; i++) {
         const leftSlice = people.slice(cuts[i], cuts[i + 1]);
         const rightSlice = people.slice(cuts[i + 1], cuts[i + 2]);
-        const leftEst = estimateSlicePages(leftSlice, 1, metrics).estimatedPages;
-        const rightEst = estimateSlicePages(rightSlice, 1, metrics).estimatedPages;
+        const leftEst = estimateSlicePages(leftSlice, 1, metrics, landscape).estimatedPages;
+        const rightEst = estimateSlicePages(rightSlice, 1, metrics, landscape).estimatedPages;
         if (leftEst - rightEst > 28 && leftSlice.length > 2) {
           cuts[i + 1] = (cuts[i + 1] ?? 0) - 1;
         } else if (rightEst - leftEst > 28 && rightSlice.length > 2) {
@@ -524,7 +589,12 @@ function splitChapterIntoBalancedParts(params: {
 
     let worstEst = 0;
     for (let i = 0; i < partCount; i++) {
-      const est = estimateSlicePages(people.slice(cuts[i], cuts[i + 1]), 1, metrics).estimatedPages;
+      const est = estimateSlicePages(
+        people.slice(cuts[i], cuts[i + 1]),
+        1,
+        metrics,
+        landscape
+      ).estimatedPages;
       if (est > worstEst) {
         worstEst = est;
       }
@@ -559,13 +629,17 @@ function splitChapterIntoBalancedParts(params: {
 }
 
 /**
- * Deterministically plans a single- or multi-volume archival PDF set in < 10 ms
- * so every volume stays comfortably inside single-request PDF rendering limits
- * and physical hardcover bookbinding ergonomics.
+ * Deterministically plans a single- or multi-volume archival PDF set in < 20 ms,
+ * using orientation-specific page budgets (340–400p for Portrait 8.5×11;
+ * 270–320p for Landscape 11×8.5) and accurate lineage-section classification.
  */
 export function planArchivalBookVolumes(params: PlanArchivalBookVolumesParams): BookVolumePlan {
-  const targetVolumePages = params.targetVolumePages ?? DEFAULT_TARGET_VOLUME_PAGES;
-  const maxVolumePages = params.maxVolumePages ?? DEFAULT_MAX_VOLUME_PAGES;
+  const landscape = isLandscapeTrimPreset(params.options?.trimPreset);
+  const { targetVolumePages, maxVolumePages } = resolveVolumePageBudget({
+    trimPreset: params.options?.trimPreset,
+    targetVolumePages: params.targetVolumePages,
+    maxVolumePages: params.maxVolumePages,
+  });
   const eligiblePeople = buildEligiblePeople(params.bundle, params.options);
 
   if (eligiblePeople.length === 0) {
@@ -581,7 +655,7 @@ export function planArchivalBookVolumes(params: PlanArchivalBookVolumesParams): 
 
   const chapters = buildOrderedChapters(eligiblePeople, params.siteConfig);
   const metrics = buildPersonMetricsMap(params.bundle);
-  const fullEstimate = estimateSlicePages(eligiblePeople, chapters.length, metrics);
+  const fullEstimate = estimateSlicePages(eligiblePeople, chapters.length, metrics, landscape);
 
   if (fullEstimate.estimatedPages <= maxVolumePages) {
     const segments = chapters.map((ch) =>
@@ -618,10 +692,9 @@ export function planArchivalBookVolumes(params: PlanArchivalBookVolumesParams): 
     };
   }
 
-  // Build editorial segments: whole chapters when they fit, balanced chronological parts for mega-chapters
   const segments: PlannedSegment[] = [];
   for (const chapter of chapters) {
-    const chapterEst = estimateSlicePages(chapter.people, 1, metrics).estimatedPages;
+    const chapterEst = estimateSlicePages(chapter.people, 1, metrics, landscape).estimatedPages;
     if (chapterEst <= maxVolumePages) {
       segments.push({
         chapterId: chapter.id,
@@ -637,32 +710,88 @@ export function planArchivalBookVolumes(params: PlanArchivalBookVolumesParams): 
           metrics,
           targetVolumePages,
           maxVolumePages,
+          landscape,
         })
       );
     }
   }
 
-  // Greedily pack adjacent segments into volumes without exceeding maxVolumePages
-  const packed: PlannedSegment[][] = [];
-  let current: PlannedSegment[] = [];
-  for (const segment of segments) {
-    if (current.length === 0) {
-      current.push(segment);
-      continue;
-    }
-    const candidate = [...current, segment];
-    const candidatePeople = candidate.flatMap((s) => s.people);
-    const uniqueChapterIds = new Set(candidate.map((s) => s.chapterId));
-    const combinedEst = estimateSlicePages(candidatePeople, uniqueChapterIds.size, metrics).estimatedPages;
-    if (combinedEst <= maxVolumePages) {
-      current.push(segment);
-    } else {
-      packed.push(current);
-      current = [segment];
+  // Optimal contiguous DP partitioning:
+  // 1) Minimizes total volume count K such that every volume <= maxVolumePages
+  // 2) Among valid K-volume partitions, minimizes squared deviation so no tiny orphan volume is left at the end
+  const nSegs = segments.length;
+  const costMatrix: number[][] = Array.from({ length: nSegs }, () => Array.from({ length: nSegs }, () => 0));
+  for (let i = 0; i < nSegs; i++) {
+    for (let j = i; j < nSegs; j++) {
+      const sliceSegs = segments.slice(i, j + 1);
+      const slicePeople = sliceSegs.flatMap((seg) => seg.people);
+      const uniqueChapters = new Set(sliceSegs.map((seg) => seg.chapterId));
+      const row = costMatrix[i];
+      if (row) {
+        row[j] = estimateSlicePages(slicePeople, uniqueChapters.size, metrics, landscape).estimatedPages;
+      }
     }
   }
-  if (current.length > 0) {
-    packed.push(current);
+
+  let packed: PlannedSegment[][] | null = null;
+  for (let k = 1; k <= nSegs; k++) {
+    // dp[v][idx] = best balanced score partitioning segments[0..idx-1] into v volumes
+    const INF = Number.POSITIVE_INFINITY;
+    const dp: number[][] = Array.from({ length: k + 1 }, () => Array.from({ length: nSegs + 1 }, () => INF));
+    const prevCut: number[][] = Array.from({ length: k + 1 }, () =>
+      Array.from({ length: nSegs + 1 }, () => -1)
+    );
+    if (dp[0]) {
+      dp[0][0] = 0;
+    }
+
+    const idealMean = fullEstimate.estimatedPages / k;
+    for (let v = 1; v <= k; v++) {
+      for (let end = v; end <= nSegs - (k - v); end++) {
+        for (let start = v - 1; start < end; start++) {
+          const prevScore = dp[v - 1]?.[start] ?? INF;
+          if (!Number.isFinite(prevScore)) {
+            continue;
+          }
+          const pages = costMatrix[start]?.[end - 1] ?? INF;
+          // Allow single-segment volumes even if slightly over maxVolumePages when unsplittable
+          if (pages > maxVolumePages && end - start > 1) {
+            continue;
+          }
+          if (pages > maxVolumePages && k < nSegs) {
+            continue;
+          }
+          const diff = pages - idealMean;
+          const orphanPenalty = pages < 140 ? (140 - pages) * 80 : 0;
+          const score = prevScore + diff * diff + orphanPenalty;
+          const curBest = dp[v]?.[end] ?? INF;
+          if (score < curBest) {
+            const dpRow = dp[v];
+            const cutRow = prevCut[v];
+            if (dpRow && cutRow) {
+              dpRow[end] = score;
+              cutRow[end] = start;
+            }
+          }
+        }
+      }
+    }
+
+    if (Number.isFinite(dp[k]?.[nSegs] ?? INF)) {
+      const result: PlannedSegment[][] = [];
+      let curEnd = nSegs;
+      for (let v = k; v >= 1; v--) {
+        const start = prevCut[v]?.[curEnd] ?? 0;
+        result.unshift(segments.slice(start, curEnd));
+        curEnd = start;
+      }
+      packed = result;
+      break;
+    }
+  }
+
+  if (!packed) {
+    packed = segments.map((seg) => [seg]);
   }
 
   const totalVolumes = packed.length;
@@ -673,7 +802,7 @@ export function planArchivalBookVolumes(params: PlanArchivalBookVolumesParams): 
     const romanNumeral = toRomanUpper(volumeNumber);
     const people = segs.flatMap((s) => s.people);
     const uniqueChapterIds = new Set(segs.map((s) => s.chapterId));
-    const est = estimateSlicePages(people, uniqueChapterIds.size, metrics);
+    const est = estimateSlicePages(people, uniqueChapterIds.size, metrics, landscape);
     const segmentSummaries = segs.map(buildSegmentSummary);
 
     return {

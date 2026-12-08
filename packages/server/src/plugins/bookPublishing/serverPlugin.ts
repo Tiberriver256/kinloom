@@ -957,7 +957,10 @@ export function createBookPublishingServerPlugin(
   }): Promise<{ readonly artifactId: string; readonly token: string; readonly expiresAtIso: string }> {
     const artifactId = params.artifactId ?? `art_${randomBase64Url(12)}`;
     const sha256 = await sha256Hex(params.bytes);
-    const arrayBuffer = new Uint8Array(params.bytes).buffer;
+    const arrayBuffer =
+      params.bytes.byteOffset === 0 && params.bytes.byteLength === params.bytes.buffer.byteLength
+        ? (params.bytes.buffer as ArrayBuffer)
+        : params.bytes.slice().buffer;
 
     const contentType = params.fileName.endsWith('.epub') ? 'application/epub+zip' : 'application/pdf';
     await params.ports.mediaStore.put({
@@ -2033,100 +2036,119 @@ export function createBookPublishingServerPlugin(
             })
           );
 
-          const completeVolumePlan = planArchivalBookVolumes({
-            bundle,
-            siteConfig: ctx.siteConfig,
-            options: {
-              trimPreset: config.defaultTrimPreset,
-              binding: config.defaultBinding,
-              paperStock: config.defaultPaperStock,
-              edition: 'public',
-              includeLiving: false,
-              allowLivingPortraits: false,
-            },
-          });
-          const volumePlansByBranch: Record<string, Record<string, unknown>> = {
-            '': serializeVolumePlan(completeVolumePlan),
-          };
-          for (const branch of ctx.siteConfig.branches) {
-            const branchPlan = planArchivalBookVolumes({
+          const buildPlansForTrim = (trimPreset: BookTrimPresetId) => {
+            const complete = planArchivalBookVolumes({
               bundle,
               siteConfig: ctx.siteConfig,
               options: {
-                trimPreset: config.defaultTrimPreset,
+                trimPreset,
                 binding: config.defaultBinding,
                 paperStock: config.defaultPaperStock,
                 edition: 'public',
                 includeLiving: false,
                 allowLivingPortraits: false,
-                branchId: branch.id,
               },
             });
-            volumePlansByBranch[branch.id] = serializeVolumePlan(branchPlan);
-          }
+            const byBranch: Record<string, Record<string, unknown>> = {
+              '': serializeVolumePlan(complete),
+            };
+            for (const branch of ctx.siteConfig.branches) {
+              const branchPlan = planArchivalBookVolumes({
+                bundle,
+                siteConfig: ctx.siteConfig,
+                options: {
+                  trimPreset,
+                  binding: config.defaultBinding,
+                  paperStock: config.defaultPaperStock,
+                  edition: 'public',
+                  includeLiving: false,
+                  allowLivingPortraits: false,
+                  branchId: branch.id,
+                },
+              });
+              byBranch[branch.id] = serializeVolumePlan(branchPlan);
+            }
+            return { complete, byBranch };
+          };
+
+          const portraitPlans = buildPlansForTrim('quarto-8.5x11');
+          const landscapePlans = buildPlansForTrim('us-letter-landscape');
+          const defaultIsLandscape =
+            inferDownloadFormatFromTrimPreset(config.defaultTrimPreset) === 'landscape-pdf';
+          const completeVolumePlan = defaultIsLandscape ? landscapePlans.complete : portraitPlans.complete;
+          const volumePlansByBranch = defaultIsLandscape ? landscapePlans.byBranch : portraitPlans.byBranch;
+          const volumePlansByFormat: Record<string, Record<string, Record<string, unknown>>> = {
+            'portrait-pdf': portraitPlans.byBranch,
+            'landscape-pdf': landscapePlans.byBranch,
+          };
 
           const cachedRendersByVolume: Record<string, Record<string, unknown>> = {};
-          if (pdfAvailable && completeVolumePlan.isMultiVolume) {
-            const pdfFormats: readonly BookDownloadFormat[] = ['portrait-pdf', 'landscape-pdf'];
+          if (pdfAvailable) {
+            const formatPlanPairs: readonly [BookDownloadFormat, BookVolumePlan][] = [
+              ['portrait-pdf', portraitPlans.complete],
+              ['landscape-pdf', landscapePlans.complete],
+            ];
             await Promise.all(
-              pdfFormats.flatMap((fmt) =>
-                completeVolumePlan.volumes.map(async (vol) => {
-                  const volCached = await loadCachedRenderManifest(
-                    serverPorts,
-                    memberVolumeCacheKey(fmt, '', vol.volumeNumber)
-                  );
-                  if (
-                    !volCached ||
-                    volCached.spec.edition !== 'public' ||
-                    volCached.spec.includeLiving ||
-                    volCached.spec.allowLivingPortraits ||
-                    !volCached.interiorArtifactId ||
-                    !volCached.coverArtifactId
-                  ) {
-                    return;
-                  }
-                  const volBundle = filterBundleForBookVolume(bundle, vol.personIds);
-                  const volHash = await computeBookContentHash({
-                    bundle: volBundle,
-                    siteConfig: ctx.siteConfig,
-                    spec: volCached.spec,
-                    rendererKind,
-                  });
-                  const [intTok, covTok] = await Promise.all([
-                    signExistingArtifactToken({
-                      ctx,
-                      artifactId: volCached.interiorArtifactId,
-                      fileName: `kinloom-book-${fmt}-vol-${vol.volumeNumber}-interior.pdf`,
-                      nowMs,
-                    }),
-                    signExistingArtifactToken({
-                      ctx,
-                      artifactId: volCached.coverArtifactId,
-                      fileName: `kinloom-book-${fmt}-vol-${vol.volumeNumber}-cover.pdf`,
-                      nowMs,
-                    }),
-                  ]);
-                  cachedRendersByVolume[`${fmt}::::vol-${vol.volumeNumber}`] = {
-                    content_hash: volCached.contentHash,
-                    compiled_at: volCached.compiledAt,
-                    renderer: volCached.renderer,
-                    format: fmt,
-                    volume_number: vol.volumeNumber,
-                    total_volumes: completeVolumePlan.totalVolumes,
-                    volume_title: vol.title,
-                    up_to_date: volCached.contentHash === volHash,
-                    spec: volCached.spec,
-                    report: volCached.report,
-                    artifacts: {
-                      interior_pdf_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${intTok.token}`,
-                      cover_pdf_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${covTok.token}`,
-                      interior_bytes: volCached.interiorBytes,
-                      cover_bytes: volCached.coverBytes,
-                      expires_at: intTok.expiresAtIso,
-                    },
-                  };
-                })
-              )
+              formatPlanPairs
+                .filter(([, plan]) => plan.isMultiVolume)
+                .flatMap(([fmt, plan]) =>
+                  plan.volumes.map(async (vol) => {
+                    const volCached = await loadCachedRenderManifest(
+                      serverPorts,
+                      memberVolumeCacheKey(fmt, '', vol.volumeNumber)
+                    );
+                    if (
+                      !volCached ||
+                      volCached.spec.edition !== 'public' ||
+                      volCached.spec.includeLiving ||
+                      volCached.spec.allowLivingPortraits ||
+                      !volCached.interiorArtifactId ||
+                      !volCached.coverArtifactId
+                    ) {
+                      return;
+                    }
+                    const volBundle = filterBundleForBookVolume(bundle, vol.personIds);
+                    const volHash = await computeBookContentHash({
+                      bundle: volBundle,
+                      siteConfig: ctx.siteConfig,
+                      spec: volCached.spec,
+                      rendererKind,
+                    });
+                    const [intTok, covTok] = await Promise.all([
+                      signExistingArtifactToken({
+                        ctx,
+                        artifactId: volCached.interiorArtifactId,
+                        fileName: `kinloom-book-${fmt}-vol-${vol.volumeNumber}-interior.pdf`,
+                        nowMs,
+                      }),
+                      signExistingArtifactToken({
+                        ctx,
+                        artifactId: volCached.coverArtifactId,
+                        fileName: `kinloom-book-${fmt}-vol-${vol.volumeNumber}-cover.pdf`,
+                        nowMs,
+                      }),
+                    ]);
+                    cachedRendersByVolume[`${fmt}::::vol-${vol.volumeNumber}`] = {
+                      content_hash: volCached.contentHash,
+                      compiled_at: volCached.compiledAt,
+                      renderer: volCached.renderer,
+                      format: fmt,
+                      volume_number: vol.volumeNumber,
+                      total_volumes: plan.totalVolumes,
+                      volume_title: vol.title,
+                      up_to_date: volCached.contentHash === volHash,
+                      spec: volCached.spec,
+                      report: volCached.report,
+                      artifacts: {
+                        interior_pdf_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${intTok.token}`,
+                        cover_pdf_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${covTok.token}`,
+                        interior_bytes: volCached.interiorBytes,
+                        cover_bytes: volCached.coverBytes,
+                        expires_at: intTok.expiresAtIso,
+                      },
+                    };
+                  })
+                )
             );
           }
 
@@ -2161,6 +2183,7 @@ export function createBookPublishingServerPlugin(
               cached_renders_by_format: cachedRendersByFormat,
               volume_plan: volumePlansByBranch[''],
               volume_plans_by_branch: volumePlansByBranch,
+              volume_plans_by_format: volumePlansByFormat,
               cached_renders_by_volume: cachedRendersByVolume,
             },
             200,

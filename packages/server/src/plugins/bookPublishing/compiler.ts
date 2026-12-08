@@ -178,10 +178,28 @@ function groupPeopleIntoChapters(
       if (assigned.has(p.id)) {
         return false;
       }
-      if (sectionBranch && p.branch?.toLowerCase() === sectionBranch) {
+      const pGroup = p.lineage_group.toLowerCase();
+      const pBranch = p.branch?.toLowerCase();
+      if (sectionGroups.size > 0) {
+        if (!sectionGroups.has(pGroup)) {
+          return false;
+        }
+        const groupSharedAcrossBranches = Boolean(
+          sectionBranch &&
+            siteConfig.lineageSections.some(
+              (other) =>
+                other.id !== section.id &&
+                other.branchId?.toLowerCase() &&
+                other.branchId.toLowerCase() !== sectionBranch &&
+                other.lineageGroups.some((g) => g.toLowerCase() === pGroup)
+            )
+        );
+        if (groupSharedAcrossBranches && pBranch && pBranch !== sectionBranch) {
+          return false;
+        }
         return true;
       }
-      return sectionGroups.has(p.lineage_group.toLowerCase());
+      return Boolean(sectionBranch && pBranch === sectionBranch);
     });
     if (members.length > 0) {
       for (const member of members) {
@@ -189,7 +207,7 @@ function groupPeopleIntoChapters(
       }
       chapters.push({
         id: section.id,
-        title: typographize(section.title),
+        title: typographize(section.title.replace(/\s*->\s*/g, ' → ')),
         subtitle: typographize(section.subtitle ?? 'Biographical dossiers and archival records'),
         people: members,
       });
@@ -2667,7 +2685,9 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
 
   // Enforce hardcover minimum 24 pages & even page count (Lulu/IngramSpark POD gate)
   const rawContentPages = pages.length;
-  const pageCountNorm = normalizeBookPageCount(rawContentPages);
+  const pageCountNorm = normalizeBookPageCount(rawContentPages, {
+    allowExceedMaxPages: opts.allowExceedMaxPages,
+  });
   for (let i = 0; i < pageCountNorm.ledgerPages; i += 1) {
     pushPage({
       kind: 'notes-ledger',

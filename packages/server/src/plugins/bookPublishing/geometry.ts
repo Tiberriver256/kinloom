@@ -113,11 +113,14 @@ export interface NormalizedPageCountResult {
  * Pads short books to 24 pages with Family Notes & Provenance Ledger leaves,
  * pads odd page counts by 1 verso leaf, and fails fast above 800 pages.
  */
-export function normalizeBookPageCount(rawPages: number): NormalizedPageCountResult {
+export function normalizeBookPageCount(
+  rawPages: number,
+  options?: { readonly allowExceedMaxPages?: boolean | undefined }
+): NormalizedPageCountResult {
   if (!Number.isInteger(rawPages) || rawPages < 1) {
     throw new RangeError(`Book interior page count must be a positive integer; received ${rawPages}.`);
   }
-  if (rawPages > MAX_HARDCOVER_PAGES) {
+  if (!options?.allowExceedMaxPages && rawPages > MAX_HARDCOVER_PAGES) {
     throw new RangeError(
       `Book interior has ${rawPages} pages, exceeding the ${MAX_HARDCOVER_PAGES}-page hardcover casewrap maximum. Split the volume using --branch or --root-person.`
     );

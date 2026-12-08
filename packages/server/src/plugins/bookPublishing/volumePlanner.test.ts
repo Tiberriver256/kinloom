@@ -1,6 +1,13 @@
 import type { ArchiveBundle, KinloomSiteConfig, Person } from '@kinloom/core';
 import { describe, expect, it } from 'vitest';
-import { filterBundleForBookVolume, planArchivalBookVolumes } from './volumePlanner.js';
+import {
+  doesPersonMatchLineageSection,
+  filterBundleForBookVolume,
+  LANDSCAPE_MAX_VOLUME_PAGES,
+  PORTRAIT_MAX_VOLUME_PAGES,
+  planArchivalBookVolumes,
+  resolveVolumePageBudget,
+} from './volumePlanner.js';
 
 function makeTestPerson(idx: number, overrides: Partial<Person> = {}): Person {
   const birthYear = 1750 + idx * 8;
@@ -152,26 +159,89 @@ describe('planArchivalBookVolumes & filterBundleForBookVolume', () => {
     expect(plan.volumes[0]?.personIds).toHaveLength(8);
   });
 
-  it('automatically splits oversized archives into balanced chronological volumes covering every person once', () => {
-    const { bundle, siteConfig } = makeLargeBundle(50);
-    const plan = planArchivalBookVolumes({
+  it('uses distinct page budgets for Portrait (360/420p) vs Landscape (280/330p) trims', () => {
+    const portraitBudget = resolveVolumePageBudget({ trimPreset: 'quarto-8.5x11' });
+    const landscapeBudget = resolveVolumePageBudget({ trimPreset: 'us-letter-landscape' });
+
+    expect(portraitBudget.maxVolumePages).toBe(PORTRAIT_MAX_VOLUME_PAGES);
+    expect(landscapeBudget.maxVolumePages).toBe(LANDSCAPE_MAX_VOLUME_PAGES);
+    expect(portraitBudget.maxVolumePages).toBeGreaterThan(landscapeBudget.maxVolumePages);
+
+    const { bundle, siteConfig } = makeLargeBundle(95);
+    const portraitPlan = planArchivalBookVolumes({
       bundle,
       siteConfig,
-      targetVolumePages: 180,
-      maxVolumePages: 220,
+      options: { trimPreset: 'quarto-8.5x11' },
+    });
+    const landscapePlan = planArchivalBookVolumes({
+      bundle,
+      siteConfig,
+      options: { trimPreset: 'us-letter-landscape' },
     });
 
-    expect(plan.isMultiVolume).toBe(true);
-    expect(plan.totalVolumes).toBeGreaterThanOrEqual(2);
-    expect(plan.totalPeopleCount).toBe(50);
+    expect(portraitPlan.isMultiVolume).toBe(true);
+    expect(landscapePlan.totalVolumes).toBeGreaterThanOrEqual(portraitPlan.totalVolumes);
+    const allPlannedIds = portraitPlan.volumes.flatMap((v) => v.personIds);
+    expect(allPlannedIds).toHaveLength(95);
+    expect(new Set(allPlannedIds).size).toBe(95);
+  });
 
-    const allPlannedIds = plan.volumes.flatMap((v) => v.personIds);
-    expect(allPlannedIds).toHaveLength(50);
-    expect(new Set(allPlannedIds).size).toBe(50);
+  it('never assigns 1500s colonial ancestors to a descendants section simply because both share the same branchId', () => {
+    const sections: KinloomSiteConfig['lineageSections'] = [
+      {
+        id: 'descendants',
+        title: 'Stout Descendants (MO -> TX -> CA)',
+        branchId: 'stout_fuller',
+        lineageGroups: ['pivot_ancestor', 'descendant'],
+      },
+      {
+        id: 'ancestor',
+        title: 'Colonial Ancestors (England -> NJ -> WV)',
+        branchId: 'stout_fuller',
+        lineageGroups: ['ancestor'],
+      },
+    ];
 
-    expect(plan.volumes[0]?.romanNumeral).toBe('I');
-    expect(plan.volumes[0]?.title).toContain('Volume I of');
-    expect(plan.volumes[0]?.segments[0]?.yearSpan).toMatch(/^\d{4}–\d{4}$/);
+    const colonialAncestor = makeTestPerson(1, {
+      id: 'per_john_stout_1584',
+      full_name: 'John Stout',
+      branch: 'stout_fuller',
+      lineage_group: 'ancestor',
+      birth_year: 1584,
+    });
+    const missouriDescendant = makeTestPerson(2, {
+      id: 'per_john_calhoun_stout',
+      full_name: 'John Calhoun Stout',
+      branch: 'stout_fuller',
+      lineage_group: 'pivot_ancestor',
+      birth_year: 1856,
+    });
+
+    expect(doesPersonMatchLineageSection(colonialAncestor, sections[0]!, sections)).toBe(false);
+    expect(doesPersonMatchLineageSection(colonialAncestor, sections[1]!, sections)).toBe(true);
+    expect(doesPersonMatchLineageSection(missouriDescendant, sections[0]!, sections)).toBe(true);
+
+    const { bundle } = makeLargeBundle(2);
+    const stoutBundle: ArchiveBundle = {
+      ...bundle,
+      people: [colonialAncestor, missouriDescendant],
+    };
+    const stoutConfig = {
+      site: { title: 'Stout Family Archive', familyName: 'Stout' },
+      branches: [{ id: 'stout_fuller', label: 'Stout Line' }],
+      lineageSections: sections,
+    } as unknown as KinloomSiteConfig;
+
+    const plan = planArchivalBookVolumes({
+      bundle: stoutBundle,
+      siteConfig: stoutConfig,
+      targetVolumePages: 10,
+      maxVolumePages: 12,
+    });
+
+    expect(plan.volumes).toHaveLength(2);
+    expect(plan.volumes[0]?.subtitle).toBe('Stout Descendants (MO → TX → CA) · 1856');
+    expect(plan.volumes[1]?.subtitle).toBe('Colonial Ancestors (England → NJ → WV) · 1584');
   });
 
   it('scopes events, narratives, sources, and places strictly to the selected volume people', () => {

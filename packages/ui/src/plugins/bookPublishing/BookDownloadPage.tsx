@@ -71,15 +71,36 @@ function resolveAvailableFormats(
   });
 }
 
-function formatEditionBadgeLabel(
+function resolveVolumePlanForFormat(
+  status: UiBookMemberStatusResponse | null,
   formatId: UiBookDownloadFormat,
-  volumePlan: UiBookVolumePlan | null
+  branchId: string
+): UiBookVolumePlan | null {
+  if (!status || formatId === 'epub') {
+    return null;
+  }
+  const byFmt = status.volume_plans_by_format?.[formatId]?.[branchId];
+  if (byFmt) {
+    return byFmt;
+  }
+  const byBranch = status.volume_plans_by_branch?.[branchId];
+  if (byBranch) {
+    return byBranch;
+  }
+  return branchId === '' ? (status.volume_plan ?? null) : null;
+}
+
+function formatEditionBadgeLabel(
+  status: UiBookMemberStatusResponse,
+  formatId: UiBookDownloadFormat,
+  branchId: string
 ): string {
   if (formatId === 'epub') {
     return 'Single e-book';
   }
-  if (volumePlan?.is_multi_volume) {
-    return `${volumePlan.total_volumes} volumes`;
+  const plan = resolveVolumePlanForFormat(status, formatId, branchId);
+  if (plan?.is_multi_volume) {
+    return `${plan.total_volumes} volumes`;
   }
   return '1 volume';
 }
@@ -460,13 +481,22 @@ const BookKpiGrid: React.FC<{
 };
 
 const BookFormatSelector: React.FC<{
+  readonly status: UiBookMemberStatusResponse;
   readonly formatGroupId: string;
   readonly availableFormats: readonly (typeof UI_BOOK_DOWNLOAD_FORMATS)[number][];
   readonly selectedFormat: UiBookDownloadFormat;
-  readonly activeVolumePlan: UiBookVolumePlan | null;
+  readonly selectedBranchId: string;
   readonly compiling: boolean;
   readonly onSelectFormat: (format: UiBookDownloadFormat) => void;
-}> = ({ formatGroupId, availableFormats, selectedFormat, activeVolumePlan, compiling, onSelectFormat }) => (
+}> = ({
+  status,
+  formatGroupId,
+  availableFormats,
+  selectedFormat,
+  selectedBranchId,
+  compiling,
+  onSelectFormat,
+}) => (
   <div className={cx(styles, 'bp-field')}>
     <span id={formatGroupId} className={cx(styles, 'bp-label')}>
       Edition Format
@@ -479,7 +509,7 @@ const BookFormatSelector: React.FC<{
     >
       {availableFormats.map((fmt) => {
         const isSelected = fmt.id === selectedFormat;
-        const badge = formatEditionBadgeLabel(fmt.id, activeVolumePlan);
+        const badge = formatEditionBadgeLabel(status, fmt.id, selectedBranchId);
         return (
           <button
             key={fmt.id}
@@ -661,10 +691,11 @@ const BookDownloadReadyBody: React.FC<{
 
       {availableFormats.length > 1 && (
         <BookFormatSelector
+          status={status}
           formatGroupId={formatGroupId}
           availableFormats={availableFormats}
           selectedFormat={selectedFormat}
-          activeVolumePlan={activeVolumePlan}
+          selectedBranchId={selectedBranchId}
           compiling={compiling}
           onSelectFormat={onSelectFormat}
         />
@@ -803,9 +834,7 @@ function useBookDownloadController() {
     };
   }, [compiling]);
 
-  const activeVolumePlan: UiBookVolumePlan | null =
-    status?.volume_plans_by_branch?.[selectedBranchId] ??
-    (selectedBranchId === '' ? (status?.volume_plan ?? null) : null);
+  const activeVolumePlan = resolveVolumePlanForFormat(status, selectedFormat, selectedBranchId);
 
   const compileKey = `${selectedFormat}::${selectedBranchId}`;
   const compiled = compiledByKey[compileKey] ?? null;

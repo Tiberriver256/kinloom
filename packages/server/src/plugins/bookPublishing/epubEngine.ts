@@ -371,6 +371,7 @@ export async function compileArchivalBookEpub(params: {
       includeLiving: opts.includeLiving ?? false,
       allowLivingPortraits: opts.allowLivingPortraits ?? false,
       acknowledgeReviewFlags: true,
+      allowExceedMaxPages: true,
       generatedAtIso,
     },
   });

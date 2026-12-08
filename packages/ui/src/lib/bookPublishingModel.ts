@@ -666,6 +666,9 @@ export interface UiBookMemberStatusResponse {
   readonly cached_renders_by_format?: Partial<Record<UiBookDownloadFormat, UiBookCachedRender>>;
   readonly volume_plan?: UiBookVolumePlan | null;
   readonly volume_plans_by_branch?: Readonly<Record<string, UiBookVolumePlan>>;
+  readonly volume_plans_by_format?: Partial<
+    Record<UiBookDownloadFormat, Readonly<Record<string, UiBookVolumePlan>>>
+  >;
   readonly cached_renders_by_volume?: Readonly<Record<string, UiBookCachedRender>>;
 }
 
@@ -786,6 +789,25 @@ export function parseUiBookMemberStatusResponse(raw: unknown): UiBookMemberStatu
           }
         }
       }
+      const byFmtRaw = isRecord(raw['volume_plans_by_format']) ? raw['volume_plans_by_format'] : null;
+      const volumePlansByFormat: Partial<Record<UiBookDownloadFormat, Record<string, UiBookVolumePlan>>> = {};
+      if (byFmtRaw) {
+        for (const fmtItem of UI_BOOK_DOWNLOAD_FORMATS) {
+          const fmtMapRaw = byFmtRaw[fmtItem.id];
+          if (isRecord(fmtMapRaw)) {
+            const parsedMap: Record<string, UiBookVolumePlan> = {};
+            for (const [bk, bv] of Object.entries(fmtMapRaw)) {
+              const pPlan = parseVolumePlan(bv);
+              if (pPlan) {
+                parsedMap[bk] = pPlan;
+              }
+            }
+            if (Object.keys(parsedMap).length > 0) {
+              volumePlansByFormat[fmtItem.id] = parsedMap;
+            }
+          }
+        }
+      }
       const volCacheRaw = isRecord(raw['cached_renders_by_volume']) ? raw['cached_renders_by_volume'] : null;
       const cachedRendersByVolume: Record<string, UiBookCachedRender> = {};
       if (volCacheRaw) {
@@ -800,6 +822,9 @@ export function parseUiBookMemberStatusResponse(raw: unknown): UiBookMemberStatu
         ...(volumePlan ? { volume_plan: volumePlan } : {}),
         ...(Object.keys(volumePlansByBranch).length > 0
           ? { volume_plans_by_branch: volumePlansByBranch }
+          : {}),
+        ...(Object.keys(volumePlansByFormat).length > 0
+          ? { volume_plans_by_format: volumePlansByFormat }
           : {}),
         ...(Object.keys(cachedRendersByVolume).length > 0
           ? { cached_renders_by_volume: cachedRendersByVolume }
